@@ -5,6 +5,7 @@
 #include <AP_Param/AP_Param.h>
 #include <AP_GPS/AP_GPS_config.h>
 #include <AP_BoardConfig/IMU_heater_config.h>
+#include <RC_Channel/RC_Channel_config.h>
 
 #include "AP_Arming_config.h"
 #include "AP_InertialSensor/AP_InertialSensor_config.h"
@@ -224,6 +225,11 @@ protected:
     bool rc_option_checks(bool report);
 
     bool manual_transmitter_checks(bool report);
+
+#if AP_RC_CHANNEL_ENABLED
+    // returns true if an RC failsafe should prevent arming
+    virtual bool rc_failsafe_prevents_arming() const;
+#endif  // AP_RC_CHANNEL_ENABLED
 
 #if AP_MISSION_ENABLED
     virtual bool mission_checks(bool report);
