@@ -19678,6 +19678,25 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
         return current_log_filepath
 
+    def WPSetAfterMissionEnd(self):
+        alt = 15
+        items = [
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 10, 10, alt),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 10, -10, alt),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, -10, -10, alt),
+        ]
+
+        self.upload_simple_relhome_mission(items)
+
+        self.takeoff(10, mode='LOITER')
+        self.change_mode('AUTO')
+
+        self.wait_waypoint(0, 2, timeout=500)
+        self.delay_sim_time(5)
+        self.set_current_waypoint(1)
+        self.wait_waypoint(0, 2, timeout=500)
+        self.do_RTL()
+
     def GPSBlendingLog(self):
         '''Test GPS Blending'''
         '''ensure we get dataflash log messages for blended instance'''
@@ -27442,6 +27461,7 @@ return update, 1000
             self.GPSTypes,
             self.MultipleGPS,
             self.GuidedEKFLaneChange,
+            self.WPSetAfterMissionEnd,
             self.TerrainDBPreArm,
             self.MountTopotekNetwork,
             self.MountAVTCM62Dual,
