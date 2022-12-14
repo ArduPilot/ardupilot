@@ -1176,6 +1176,13 @@ private:
 
 };
 
+
+// class to act as repository for joystick parameters
+class AP_JoystickParameters {
+public:
+    static const struct AP_Param::GroupInfo var_info[];
+};
+
 /// @class GCS
 /// @brief global GCS object
 class GCS

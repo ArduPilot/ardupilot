@@ -140,6 +140,11 @@ const AP_Param::GroupInfo AP_Vehicle::var_info[] = {
     // @Path: ../AP_DDS/AP_DDS_Client.cpp
     AP_SUBGROUPPTR(dds_client, "DDS", 18, AP_Vehicle, AP_DDS_Client),
 #endif
+#if HAL_GCS_ENABLED
+    // @Group: TEMP
+    // @Path: ../AP_TemperatureSensor/AP_TemperatureSensor.cpp
+    AP_SUBGROUPINFO(gcs.joystick, "JOY", 19, AP_Vehicle, AP_JoystickParameters),
+#endif
 
 #if AP_KDECAN_ENABLED
     // @Group: KDE_
