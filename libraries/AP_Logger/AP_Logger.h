@@ -429,6 +429,8 @@ public:
     // the pointer passed can be freed after return.
     void log_file_content(const char *name);
 
+    AP_BackendIterator<AP_Logger_Backend> backends{backends_array, _next_backend};
+
 protected:
 
     const struct LogStructure *_structures;
@@ -447,7 +449,7 @@ protected:
 private:
     #define LOGGER_MAX_BACKENDS 2
     uint8_t _next_backend;
-    AP_Logger_Backend *backends[LOGGER_MAX_BACKENDS];
+    AP_Logger_Backend *backends_array[LOGGER_MAX_BACKENDS];
     const AP_UInt32 *_log_bitmask;
 
     enum class Backend_Type : uint8_t {
