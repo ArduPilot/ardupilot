@@ -318,6 +318,10 @@ void AP_Periph_FW::init()
     actuator_telem.init();
 #endif
 
+#if AP_INERTIALSENSOR_ENABLED
+    ins.init(100);  // the loop rate here, 100,  is completely made up
+#endif  // AP_INERTIALSENSOR_ENABLED
+
     start_ms = AP_HAL::millis();
 }
 
@@ -415,6 +419,11 @@ void AP_Periph_FW::show_stack_free()
 
 void AP_Periph_FW::update()
 {
+#if AP_INERTIALSENSOR_ENABLED
+    // NOTE!  this *does* wait for a sample from the sensors!
+    ins.update();
+#endif
+
 #if AP_STATS_ENABLED
     node_stats.update();
 #endif
