@@ -642,6 +642,9 @@ protected:
 
     void handle_common_param_message(const mavlink_message_t &msg);
     void handle_param_set(const mavlink_message_t &msg);
+#if AP_MAVLINK_MSG_PARAM_UNSET_ENABLED
+    void handle_param_unset(const mavlink_message_t &msg);
+#endif  // AP_MAVLINK_MSG_PARAM_UNSET_ENABLED
     void handle_param_request_list(const mavlink_message_t &msg);
     void handle_param_request_read(const mavlink_message_t &msg);
     virtual bool params_ready() const { return true; }

@@ -330,6 +330,55 @@ void GCS_MAVLINK::handle_param_set(const mavlink_message_t &msg)
 #endif
 }
 
+#if AP_MAVLINK_MSG_PARAM_UNSET_ENABLED
+void GCS_MAVLINK::handle_param_unset(const mavlink_message_t &msg)
+{
+    mavlink_param_unset_t packet;
+    mavlink_msg_param_unset_decode(&msg, &packet);
+    enum ap_var_type var_type;
+
+    // set parameter
+    char key[AP_MAX_NAME_SIZE+1];
+    strncpy(key, (char *)packet.param_id, AP_MAX_NAME_SIZE);
+    key[AP_MAX_NAME_SIZE] = 0;
+
+    // find existing param so we can get the old value
+    uint16_t parameter_flags = 0;
+    AP_Param *vp = AP_Param::find(key, &var_type, &parameter_flags);
+    // a Vector3f's base name is found, but only its _X, _Y and _Z
+    // elements are parameters
+    if (vp == nullptr || var_type == AP_PARAM_VECTOR3F) {
+        send_param_error(msg, key, MAV_PARAM_ERROR_DOES_NOT_EXIST);
+        return;
+    }
+
+    if (!vp->allow_set_via_mavlink(parameter_flags)) {
+        if (gcs().get_allow_param_set()) {
+            GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "Param write denied (%s)", key);
+            send_param_error(msg, key, MAV_PARAM_ERROR_PERMISSION_DENIED);
+        }
+        // send the readonly value
+        send_parameter_value(key, var_type, vp->cast_to_float(var_type));
+        return;
+    }
+
+    // unset the value; the IO thread sends the new value once the
+    // storage has been updated
+    vp->unset();
+
+    if (parameter_flags & AP_PARAM_FLAG_ENABLE) {
+        AP_Param::invalidate_count();
+    }
+
+#if HAL_LOGGING_ENABLED
+    AP_Logger *logger = AP_Logger::get_singleton();
+    if (logger != nullptr) {
+        logger->Write_Parameter(key, vp->cast_to_float(var_type));
+    }
+#endif  // HAL_LOGGING_ENABLED
+}
+#endif  // AP_MAVLINK_MSG_PARAM_UNSET_ENABLED
+
 void GCS_MAVLINK::send_parameter_value(const char *param_name, ap_var_type param_type, float param_value)
 {
     if (!HAVE_PAYLOAD_SPACE(chan, PARAM_VALUE)) {
@@ -531,6 +580,11 @@ void GCS_MAVLINK::handle_common_param_message(const mavlink_message_t &msg)
     case MAVLINK_MSG_ID_PARAM_SET:
         handle_param_set(msg);
         break;
+#if AP_MAVLINK_MSG_PARAM_UNSET_ENABLED
+    case MAVLINK_MSG_ID_PARAM_UNSET:
+        handle_param_unset(msg);
+        break;
+#endif  // AP_MAVLINK_MSG_PARAM_UNSET_ENABLED
     case MAVLINK_MSG_ID_PARAM_REQUEST_READ:
         handle_param_request_read(msg);
         break;
