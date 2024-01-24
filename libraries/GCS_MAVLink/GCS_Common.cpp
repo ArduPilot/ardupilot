@@ -4386,6 +4386,9 @@ void GCS_MAVLINK::handle_message(const mavlink_message_t &msg)
 
     case MAVLINK_MSG_ID_PARAM_REQUEST_LIST:
     case MAVLINK_MSG_ID_PARAM_SET:
+#if AP_MAVLINK_MSG_PARAM_UNSET_ENABLED
+    case MAVLINK_MSG_ID_PARAM_UNSET:
+#endif  // AP_MAVLINK_MSG_PARAM_UNSET_ENABLED
     case MAVLINK_MSG_ID_PARAM_REQUEST_READ:
         handle_common_param_message(msg);
         break;

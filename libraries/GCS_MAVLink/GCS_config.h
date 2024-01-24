@@ -71,6 +71,11 @@
 #define AP_MAVLINK_MSG_SET_MODE_ENABLED HAL_GCS_ENABLED
 #endif  // AP_MAVLINK_MSG_SET_MODE_ENABLED
 
+// PARAM_UNSET is a work-in-progress message (development.xml)
+#ifndef AP_MAVLINK_MSG_PARAM_UNSET_ENABLED
+#define AP_MAVLINK_MSG_PARAM_UNSET_ENABLED HAL_GCS_ENABLED
+#endif  // AP_MAVLINK_MSG_PARAM_UNSET_ENABLED
+
 // handling of MAV_CMD_GET_MESSAGE_INTERVAL is slated to be removed; it
 // was deprecated in April 2022, and MESSAGE_INTERVAL can be requested
 // with MAV_CMD_REQUEST_MESSAGE (handled since ArduPilot 4.7).  SITL keeps
