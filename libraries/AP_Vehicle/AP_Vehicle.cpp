@@ -302,6 +302,9 @@ const AP_Param::GroupInfo AP_Vehicle::var_info[] = {
 
     // parameters for the objects in PARAM_VEHICLE_OBJECTS:
 
+    // @Group: CAN_
+    // @Path: ../AP_CANManager/AP_CANManager.cpp
+
     AP_GROUPEND
 };
 

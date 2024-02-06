@@ -674,6 +674,13 @@ extern const AP_Param::Info vehicle_var_info[];
   these are in AP_Vehicle.cpp.  Replay does not include this; it
   declares only the objects it needs.
  */
-#define PARAM_VEHICLE_OBJECTS
+#if HAL_CANMANAGER_ENABLED
+#define AP_VEHICLE_CAN_INFO GOBJECT(can_mgr, "CAN_", AP_CANManager),
+#else
+#define AP_VEHICLE_CAN_INFO
+#endif  // HAL_CANMANAGER_ENABLED
+
+#define PARAM_VEHICLE_OBJECTS \
+    AP_VEHICLE_CAN_INFO
 
 #endif  // AP_VEHICLE_ENABLED
