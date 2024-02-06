@@ -308,6 +308,9 @@ const AP_Param::GroupInfo AP_Vehicle::var_info[] = {
     // @Group: GPS
     // @Path: ../AP_GPS/AP_GPS.cpp
 
+    // @Group: CAN_
+    // @Path: ../AP_CANManager/AP_CANManager.cpp
+
     AP_GROUPEND
 };
 
