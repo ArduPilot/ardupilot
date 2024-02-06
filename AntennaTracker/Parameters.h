@@ -88,7 +88,7 @@ public:
         k_param_gcs3_unused,        // unused in ArduPilot-4.7
         k_param_log_bitmask,        // 140
         k_param_notify,
-        k_param_can_mgr,
+        k_param_can_mgr_old,
         k_param_battery,
 
         k_param_serial_manager_old = 144,     // serial manager library
