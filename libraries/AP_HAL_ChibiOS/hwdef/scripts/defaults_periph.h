@@ -707,12 +707,36 @@
 #define AP_FILTER_ENABLED 0
 #endif
 
+#ifndef AC_PRECLAND_ENABLED
+#define AC_PRECLAND_ENABLED 0
+#endif
+
+#ifndef AC_AUTOTUNE_ENABLED
+#define AC_AUTOTUNE_ENABLED 0
+#endif
+
 #ifndef AP_ADVANCEDFAILSAFE_ENABLED
 #define AP_ADVANCEDFAILSAFE_ENABLED 0
 #endif
 
 #ifndef AP_ARMING_ENABLED
 #define AP_ARMING_ENABLED 0
+#endif
+
+#ifndef HAL_RUNCAM_ENABLED
+#define HAL_RUNCAM_ENABLED 0
+#endif
+
+#ifndef HAL_WITH_MSP_DISPLAYPORT
+#define HAL_WITH_MSP_DISPLAYPORT 0
+#endif
+
+#ifndef HAL_PICCOLO_CAN_ENABLE
+#define HAL_PICCOLO_CAN_ENABLE 0
+#endif
+
+#ifndef AP_RSSI_ENABLED
+#define AP_RSSI_ENABLED 0
 #endif
 
 #ifndef AP_LTM_TELEM_ENABLED
@@ -729,6 +753,22 @@
 
 #ifndef AP_VEHICLE_ENABLED
 #define AP_VEHICLE_ENABLED 0
+#endif
+
+#ifndef HAL_SOARING_ENABLED
+#define HAL_SOARING_ENABLED 0
+#endif
+
+#ifndef AP_FOLLOW_ENABLED
+#define AP_FOLLOW_ENABLED 0
+#endif
+
+#ifndef AP_WINDVANE_ENABLED
+#define AP_WINDVANE_ENABLED 0
+#endif
+
+#ifndef AP_TUNING_ENABLED
+#define AP_TUNING_ENABLED 0
 #endif
 
 #ifndef OSD_ENABLED
@@ -753,9 +793,9 @@
 
 #ifndef AP_QUICKTUNE_ENABLED
 #define AP_QUICKTUNE_ENABLED 0
-#endif
+#endif  // AP_QUICKTUNE_ENABLED
 
-#ifndef HAL_OS_POSIX_IO
+#ifndef HAL_OS_POSIX_IOa
 #define HAL_OS_POSIX_IO 0
 #endif
 
@@ -765,7 +805,7 @@
 
 #ifndef AP_SERVO_TELEM_ENABLED
 #define AP_SERVO_TELEM_ENABLED 0
-#endif
+#endif  // AP_SERVO_TELEM_ENABLED
 
 #ifndef SERVO_TELEM_MAX_SERVOS
 // On periph we handle a sub-set of outputs from a vehicle, because we don't know
@@ -774,3 +814,7 @@
 // This should be reported to the vehicle as ID 10 not ID 1.
 #define SERVO_TELEM_MAX_SERVOS 32
 #endif  // SERVO_TELEM_MAX_SERVOS
+
+#ifndef HAL_LANDING_DEEPSTALL_ENABLED
+#define HAL_LANDING_DEEPSTALL_ENABLED 0
+#endif  // HAL_LANDING_DEEPSTALL_ENABLED
