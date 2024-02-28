@@ -21637,6 +21637,47 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             )
         self.wait_disarmed()
 
+    def interrupt_smart_rtl(self, north, east, alt):
+        '''Brake as SmartRTL passes a position, then re-enter SmartRTL'''
+        position = (north, east, -alt)
+        self.wait_distance_to_local_position(position, 0, 8, timeout=60)
+        self.change_mode('BRAKE')
+        self.delay_sim_time(5, reason="vehicle to stop")
+        distance = self.distance_to_local_position(position)
+        if distance > 20:
+            raise NotAchievedException(f"SmartRTL interrupted {distance:.1f}m from wanted position")
+        self.change_mode('SMART_RTL')
+
+    def SMART_RTL_Interrupted(self):
+        '''Check SmartRTL retraces its path after being interrupted'''
+        # we had a bug where the point being flown to was lost from
+        # the path if SmartRTL was exited before reaching it, so the
+        # vehicle cut the corner when SmartRTL was re-entered
+        self.context_set_speedup(10)  # interruptions must be timely
+        alt = 20
+        self.takeoff(alt, mode='GUIDED')
+        corners = [
+            (60, 0),
+            (60, 60),
+            (0, 60),
+        ]
+        for (north, east) in corners:
+            self.fly_guided_move_local(north, east, alt)
+
+        self.change_mode('SMART_RTL')
+
+        # interrupt SmartRTL half way along each of the first two legs
+        # home, and check the corner at the end of the leg is still visited:
+        for (midpoint, corner) in [
+                ((30, 60), (60, 60)),
+                ((60, 30), (60, 0)),
+        ]:
+            self.interrupt_smart_rtl(*midpoint, alt)
+            self.wait_distance_to_local_position((*corner, -alt), 0, 8, timeout=60)
+
+        self.wait_disarmed(timeout=120)
+        self.assert_at_home()
+
     def get_ground_effect_duration_from_current_onboard_log(self, bit, ignore_multi=False):
         '''returns a duration in seconds we were expecting to interact with
         the ground.  Will die if there's more than one such block of
@@ -30373,6 +30414,7 @@ gcs:send_text(6, 'VTX set')
             self.MissionRTLAltFinalContinue,
             self.SMART_RTL_EnterLeave,
             self.SMART_RTL_Repeat,
+            self.SMART_RTL_Interrupted,
             self.RTL_TO_RALLY,
             self.Replay,
             self.ReplayShortMessage,
