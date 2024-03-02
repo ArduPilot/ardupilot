@@ -50,7 +50,7 @@ void CompassLearn::update(void)
         return;
     }
 
-    AP_Notify::flags.compass_cal_running = true;
+    AP_Notify::set_flag(AP_Notify::Flag::COMPASS_CAL_RUNNING, true);
 
     ftype yaw_rad, yaw_variance;
     uint8_t n_clips;
@@ -64,7 +64,7 @@ void CompassLearn::update(void)
 
     const bool result = compass.mag_cal_fixed_yaw(degrees(yaw_rad), (1U<<HAL_COMPASS_MAX_SENSORS)-1, 0, 0, true);
     if (result) {
-        AP_Notify::flags.compass_cal_running = false;
+        AP_Notify::set_flag(AP_Notify::Flag::COMPASS_CAL_RUNNING, false);
         compass.set_learn_type(Compass::LearnType::NONE, true);
         GCS_SEND_TEXT(MAV_SEVERITY_INFO, "CompassLearn: Finished");
     }
