@@ -809,11 +809,11 @@ bool AP_DDS_Client::update_topic(ardupilot_msgs_msg_Status& msg)
         msg.failsafe[fs_iter++] = Status::FS_BATTERY;
     }
     // TODO: replace flag with function.
-    if (AP_Notify::flags.failsafe_gcs) {
+    if (AP_Notify::flag_is_set(AP_Notify::Flag::GCS_FAILSAFE)) {
         msg.failsafe[fs_iter++] = Status::FS_GCS;
     }
     // TODO: replace flag with function.
-    if (AP_Notify::flags.failsafe_ekf) {
+    if (AP_Notify::flag_is_set(AP_Notify::Flag::EKF_FAILSAFE)) {
         msg.failsafe[fs_iter++] = Status::FS_EKF;
     }
     msg.failsafe_size = fs_iter;
