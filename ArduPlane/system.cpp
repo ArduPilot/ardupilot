@@ -252,7 +252,7 @@ bool Plane::set_mode(Mode &new_mode, const ModeReason reason)
         // don't switch modes if we are already in the correct mode.
         // only make happy noise if using a different method to switch, this stops beeping for repeated change mode requests from GCS
         if ((reason != control_mode_reason) && (reason != ModeReason::INITIALISED)) {
-            AP_Notify::events.user_mode_change = 1;
+            AP_Notify::event(AP_Notify::Event::USER_MODE_CHANGE);
         }
         return true;
     }
@@ -263,7 +263,7 @@ bool Plane::set_mode(Mode &new_mode, const ModeReason reason)
         gcs().send_text(MAV_SEVERITY_INFO,"Q_ENABLE 0");
         // make sad noise
         if (reason != ModeReason::INITIALISED) {
-            AP_Notify::events.user_mode_change_failed = 1;
+            AP_Notify::event(AP_Notify::Event::USER_MODE_CHANGE_FAILED);
         }
         return false;
     }
@@ -274,7 +274,7 @@ bool Plane::set_mode(Mode &new_mode, const ModeReason reason)
         gcs().send_text(MAV_SEVERITY_INFO,"HAL_QUADPLANE_ENABLED=0");
         // make sad noise
         if (reason != ModeReason::INITIALISED) {
-            AP_Notify::events.user_mode_change_failed = 1;
+            AP_Notify::event(AP_Notify::Event::USER_MODE_CHANGE_FAILED);
         }
         return false;
     }
@@ -289,7 +289,7 @@ bool Plane::set_mode(Mode &new_mode, const ModeReason reason)
         in_fence_recovery() &&
         !mode_reason_is_landing_sequence(reason)) {
         gcs().send_text(MAV_SEVERITY_NOTICE,"Mode change to %s denied, in fence recovery", new_mode.name());
-        AP_Notify::events.user_mode_change_failed = 1;
+        AP_Notify::event(AP_Notify::Event::USER_MODE_CHANGE_FAILED);
         return false;
     }
 #endif
@@ -329,7 +329,7 @@ bool Plane::set_mode(Mode &new_mode, const ModeReason reason)
 
         // make sad noise
         if (reason != ModeReason::INITIALISED) {
-            AP_Notify::events.user_mode_change_failed = 1;
+            AP_Notify::event(AP_Notify::Event::USER_MODE_CHANGE_FAILED);
         }
         return false;
     }
@@ -346,7 +346,7 @@ bool Plane::set_mode(Mode &new_mode, const ModeReason reason)
 
     // make happy noise
     if (reason != ModeReason::INITIALISED) {
-        AP_Notify::events.user_mode_change = 1;
+        AP_Notify::event(AP_Notify::Event::USER_MODE_CHANGE);
     }
     return true;
 }
@@ -452,7 +452,7 @@ void Plane::startup_INS(void)
 // sets notify object flight mode information
 void Plane::notify_mode(const Mode& mode)
 {
-    notify.flags.flight_mode = mode.mode_number();
+    notify.set_flight_mode(mode.mode_number());
     notify.set_flight_mode_str(mode.name4());
 }
 

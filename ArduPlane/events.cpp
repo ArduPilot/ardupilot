@@ -111,7 +111,7 @@ void Plane::failsafe_long_on_event(enum failsafe_state fstype, ModeReason reason
 {
 
     if (reason == ModeReason::GCS_FAILSAFE) {
-        AP_Notify::flags.failsafe_gcs = true;
+        AP_Notify::set_flag(AP_Notify::Flag::GCS_FAILSAFE, true);
     }
 
     // This is how to handle a long loss of control signal failsafe.
@@ -257,7 +257,7 @@ void Plane::failsafe_long_off_event(ModeReason reason)
     long_failsafe_pending = false;
     // We're back in radio contact with RC or GCS
     if (reason == ModeReason:: GCS_FAILSAFE) {
-        AP_Notify::flags.failsafe_gcs = false;
+        AP_Notify::set_flag(AP_Notify::Flag::GCS_FAILSAFE, false);
         gcs().send_text(MAV_SEVERITY_WARNING, "GCS Failsafe Cleared");
     }
     else {
