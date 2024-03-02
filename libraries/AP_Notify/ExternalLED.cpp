@@ -62,7 +62,7 @@ void ExternalLED::update(void)
     }
 
     // initialising
-    if (AP_Notify::flags.initialising) {
+    if (AP_Notify::flag_is_set(AP_Notify::Flag::INITIALISING)) {
         // blink arming and gps leds at 5hz
         switch(_counter2) {
             case 0:
@@ -86,7 +86,7 @@ void ExternalLED::update(void)
     }
 
     // arming led control
-    if (AP_Notify::flags.armed) {
+    if (AP_Notify::flag_is_set(AP_Notify::Flag::ARMED)) {
         armed_led(true);
     }else{
         // blink arming led at 2hz
@@ -109,7 +109,7 @@ void ExternalLED::update(void)
     }
 
     // GPS led control
-    switch (AP_Notify::flags.gps_status) {
+    switch (AP_Notify::gps_status()) {
         case AP_GPS_FixType::NO_GPS:
             // no GPS attached
             gps_led(false);
@@ -189,7 +189,7 @@ void ExternalLED::update(void)
                 break;
         }
     }else{
-        if (AP_Notify::flags.failsafe_battery || AP_Notify::flags.failsafe_radio || AP_Notify::flags.failsafe_gcs) {
+        if (AP_Notify::flag_is_set(AP_Notify::Flag::BATTERY_FAILSAFE) || AP_Notify::flag_is_set(AP_Notify::Flag::RADIO_FAILSAFE) || AP_Notify::flag_is_set(AP_Notify::Flag::GCS_FAILSAFE)) {
             // radio or battery failsafe indicated by fast flashing
             set_pattern(FAST_FLASH);
         } else {

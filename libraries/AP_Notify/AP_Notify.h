@@ -114,68 +114,120 @@ public:
         UAVCAN                  = (1 << 2), // UAVCAN Alarm
     };
 
-    /// notify_flags_type - bitmask of notification flags
-    struct notify_flags_and_values_type {
-        bool initialising;        // true if initialising and the vehicle should not be moved
-        AP_GPS_FixType gps_status; // GPS fix type
-        uint8_t gps_num_sats;     // number of sats
-        uint8_t flight_mode;      // flight mode
-        bool armed;               // 0 = disarmed, 1 = armed
-        bool flying;              // 0 = not flying, 1 = flying/driving/diving/tracking
-        bool pre_arm_check;       // true if passing pre arm checks
-        bool pre_arm_gps_check;   // true if passing pre arm gps checks
-        bool save_trim;           // true if gathering trim data
-        bool esc_calibration;     // true if calibrating escs
-        bool failsafe_radio;      // true if radio failsafe
-        bool failsafe_battery;    // true if battery failsafe
-        bool failsafe_gcs;        // true if GCS failsafe
-        bool failsafe_ekf;        // true if ekf failsafe
-        bool parachute_release;   // true if parachute is being released
-        bool ekf_bad;             // true if ekf is reporting problems
-        bool autopilot_mode;      // true if vehicle is in an autopilot flight mode (only used by OreoLEDs)
-        bool firmware_update;     // true just before vehicle firmware is updated
-        bool compass_cal_running; // true if a compass calibration is running
-        bool leak_detected;       // true if leak detected
-        bool gps_fusion;          // true if the GPS is in use by EKF, usable for flight
-        bool gps_glitching;       // true f the GPS is believed to be glitching is affecting navigation accuracy
-        bool have_pos_abs;        // true if absolute position is available
-        bool vehicle_lost;        // true when lost copter tone is requested (normally only used for copter)
-        bool waiting_for_throw;   // true when copter is in THROW mode and waiting to detect the user hand launch
-        bool powering_off;        // true when the vehicle is powering off
-        bool video_recording;     // true when the vehicle is recording video
-        bool temp_cal_running;    // true if a temperature calibration is running
-        bool gyro_calibrated;     // true if calibrated gyro/acc
+
+    enum class Flag {
+        INITIALISING        =  0,
+        RADIO_FAILSAFE      =  1,
+        GCS_FAILSAFE        =  2,
+        BATTERY_FAILSAFE    =  3,
+        EKF_FAILSAFE        =  4,
+        PRE_ARMS_OK         =  5,
+        COMPASS_CAL_RUNNING =  6,
+        ARMED               =  7,
+        TEMP_CAL_RUNNING    =  8,
+        EKF_BAD             =  9,
+        FIRMWARE_UPDATE     = 10,
+        PARACHUTE_RELEASED  = 11,
+        POWERING_OFF        = 12,
+        GYRO_CALIBRATED     = 13,
+        FLYING              = 14,
+        ESC_CALIBRATION     = 15,
+        GPS_FUSION          = 16,
+        HAVE_POS_ABS        = 17,
+        GPS_GLITCHING       = 18,
+        VEHICLE_LOST        = 19,
+        LEAK_DETECTED       = 20,
+        PRE_ARM_GPS_CHECK   = 21,
+        SAVE_TRIM           = 22,
+        VIDEO_RECORDING     = 23,
+        WAITING_FOR_THROW   = 24,
+        AUTOPILOT_MODE      = 25,
     };
 
-    /// notify_events_type - bitmask of active events.
-    //      Notify library is responsible for setting back to zero after notification has been completed
-    struct notify_events_type {
-        uint32_t arming_failed          : 1;    // 1 if copter failed to arm after user input
-        uint32_t user_mode_change       : 1;    // 1 if user has initiated a flight mode change
-        uint32_t user_mode_change_failed: 1;    // 1 when user initiated flight mode change fails
-        uint32_t failsafe_mode_change   : 1;    // 1 when failsafe has triggered a flight mode change
-        uint32_t autotune_complete      : 1;    // 1 when autotune has successfully completed
-        uint32_t autotune_failed        : 1;    // 1 when autotune has failed
-        uint32_t autotune_next_axis     : 1;    // 1 when autotune has completed one axis and is moving onto the next
-        uint32_t mission_complete       : 1;    // 1 when the mission has completed successfully
-        uint32_t waypoint_complete      : 1;    // 1 as vehicle completes a waypoint
-        uint32_t initiated_compass_cal  : 1;    // 1 when user input to begin compass cal was accepted
-        uint32_t compass_cal_saved      : 1;    // 1 when compass calibration was just saved
-        uint32_t compass_cal_failed     : 1;    // 1 when compass calibration has just failed
-        uint32_t compass_cal_canceled   : 1;    // 1 when compass calibration was just canceled
-        uint32_t tune_started           : 1;    // tuning a parameter has started
-        uint32_t tune_next              : 3;    // tuning switched to next parameter
-        uint32_t tune_save              : 1;    // tuning saved parameters
-        uint32_t tune_error             : 1;    // tuning controller error
-        uint32_t initiated_temp_cal     : 1;    // 1 when temperature calibration starts
-        uint32_t temp_cal_saved         : 1;    // 1 when temperature calibration was just saved
-        uint32_t temp_cal_failed        : 1;    // 1 when temperature calibration has just failed
+    static bool flag_is_set(Flag flag) { return flags & (1U << (uint8_t)flag); }
+    static void set_flag(Flag flag, bool value);
+
+    static void set_flight_mode(uint8_t flight_mode) { _flight_mode = flight_mode; }
+    static uint8_t flight_mode() { return _flight_mode; }
+
+    static void set_gps_status(AP_GPS_FixType status) { _gps_status = status; }
+    static AP_GPS_FixType gps_status() { return _gps_status; }
+
+    static void set_gps_num_sats(uint8_t num_sats) { _gps_num_sats = num_sats; }
+    static uint8_t gps_num_sats() { return _gps_num_sats; }
+
+    static void set_tune_next(uint8_t _tune) { tune = _tune; }
+    static uint8_t get_tune_next() { return tune; }
+
+    enum class Event {
+        ARMING_FAILED                         =  0,
+        USER_MODE_CHANGE                      =  1,
+        USER_MODE_CHANGE_FAILED               =  2,
+        FAILSAFE_MODE_CHANGE                  =  3,
+        AUTOTUNE_COMPLETE                     =  4,
+        AUTOTUNE_FAILED                       =  5,
+        AUTOTUNE_NEXT_AXIS                    =  6,
+        MISSION_COMPLETE                      =  7,
+        WAYPOINT_COMPLETE                     =  8,
+        INITIATED_COMPASS_CAL                 =  9,
+        COMPASS_CAL_SAVED                     = 10,
+        COMPASS_CAL_FAILED                    = 11,
+        COMPASS_CAL_CANCELED                  = 12,
+        TUNE_STARTED                          = 13,
+        TUNE_SAVE                             = 14,
+        TUNE_ERROR                            = 15,
+        INITIATED_TEMP_CAL                    = 16,
+        TEMP_CAL_SAVED                        = 17,
+        TEMP_CAL_FAILED                       = 18,
+
+        FLAG_CHANGED_ARMED_ON                 = 19,
+        FLAG_CHANGED_ARMED_OFF                = 20,
+        FLAG_CHANGED_BATTERY_FAILSAFE_ON      = 21,
+        FLAG_CHANGED_BATTERY_FAILSAFE_OFF     = 22,
+        FLAG_CHANGED_PARACHUTE_RELEASED_ON    = 23,
+        FLAG_CHANGED_PARACHUTE_RELEASED_OFF   = 24,
+        FLAG_CHANGED_PRE_ARMS_OK_ON           = 25,
+        FLAG_CHANGED_PRE_ARMS_OK_OFF          = 26,
+        FLAG_CHANGED_RADIO_FAILSAFE_ON        = 27,
+        FLAG_CHANGED_RADIO_FAILSAFE_OFF       = 28,
+        FLAG_CHANGED_GCS_FAILSAFE_ON          = 29,
+        FLAG_CHANGED_GCS_FAILSAFE_OFF         = 30,
+        FLAG_CHANGED_EKF_FAILSAFE_ON          = 31,
+        FLAG_CHANGED_EKF_FAILSAFE_OFF         = 32,
+        FLAG_CHANGED_VEHICLE_LOST_ON          = 33,
+        FLAG_CHANGED_VEHICLE_LOST_OFF         = 34,
+        FLAG_CHANGED_COMPASS_CAL_RUNNING_ON   = 35,
+        FLAG_CHANGED_COMPASS_CAL_RUNNING_OFF  = 36,
+        FLAG_CHANGED_WAITING_FOR_THROW_ON     = 37,
+        FLAG_CHANGED_WAITING_FOR_THROW_OFF    = 38,
+        FLAG_CHANGED_LEAK_DETECTED_ON         = 39,
+        FLAG_CHANGED_LEAK_DETECTED_OFF        = 40,
+        FLAG_CHANGED_POWERING_OFF_ON          = 41,
+        FLAG_CHANGED_POWERING_OFF_OFF         = 42,
+        FLAG_CHANGED_TEMP_CAL_RUNNING_ON      = 43,
+        FLAG_CHANGED_TEMP_CAL_RUNNING_OFF     = 44,
+        FLAG_CHANGED_EKF_BAD_ON               = 45,
+        FLAG_CHANGED_EKF_BAD_OFF              = 46,
     };
+
+    static void event(Event event) { events |= (1U<<(uint8_t)event); }
+    static bool event_triggered(Event event) { return events & (1U<<(uint8_t)event); }
+
+private:
+
+    static AP_GPS_FixType _gps_status; // GPS fix type
+    static uint8_t _gps_num_sats;     // number of sats
+    static uint8_t _flight_mode;      // flight mode
+
+    static uint32_t flags;
+
+    static uint8_t tune;
 
     // The notify flags and values are static to allow direct class access
     // without declaring the object.
-    static struct notify_flags_and_values_type flags;
-    static struct notify_events_type events;
+    static uint64_t events;
+
+public:
 
     // initialisation
     void init(void);
