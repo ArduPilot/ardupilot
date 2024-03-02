@@ -765,14 +765,14 @@ void Copter::AHRSTrimming::auto_start()
     }
     copter.gcs().send_text(MAV_SEVERITY_INFO, "AutoTrim running");
     // flash the leds
-    AP_Notify::flags.save_trim = true;
+    AP_Notify::set_flag(AP_Notify::Flag::SAVE_TRIM, true);
     running = true;
 }
 
 void Copter::AHRSTrimming::auto_stop()
 {
     if (running) {
-        AP_Notify::flags.save_trim = false;
+        AP_Notify::set_flag(AP_Notify::Flag::SAVE_TRIM, false);
         save_trim();
     }
 }
@@ -795,7 +795,7 @@ void RC_Channels_Copter::do_aux_function_ahrs_auto_trim(const RC_Channel::AuxSwi
 void Copter::AHRSTrimming::auto_cancel()
 {
     running = false;
-    AP_Notify::flags.save_trim = false;
+    AP_Notify::set_flag(AP_Notify::Flag::SAVE_TRIM, false);
     copter.gcs().send_text(MAV_SEVERITY_INFO, "AutoTrim cancelled");
     // restore original trims
 }
