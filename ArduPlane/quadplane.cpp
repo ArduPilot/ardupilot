@@ -2210,10 +2210,14 @@ void QuadPlane::run_xy_controller(float accel_limit_mss)
 /*
   initialise QPOS_APPROACH
  */
-void QuadPlane::poscontrol_init_approach(void)
+void QuadPlane::poscontrol_init_approach(bool force_pos1)
 {
     const float dist = plane.current_loc.get_distance(plane.next_WP_loc);
-    if (option_is_set(QuadPlane::Option::DISABLE_APPROACH) ||
+    if (force_pos1) {
+        // caller has already decided, and reported, that we should go straight to QPOS_POSITION1
+        poscontrol.set_state(QPOS_POSITION1);
+
+    } else if (option_is_set(QuadPlane::Option::DISABLE_APPROACH) ||
         (is_positive(approach_distance_m) && dist < approach_distance_m)) {
         // go straight to QPOS_POSITION1
         poscontrol.set_state(QPOS_POSITION1);
