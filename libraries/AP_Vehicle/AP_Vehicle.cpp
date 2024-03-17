@@ -301,6 +301,12 @@ const AP_Param::GroupInfo AP_Vehicle::var_info[] = {
     AP_SUBGROUPINFO(beacon, "BCN", 33, AP_Vehicle, AP_Beacon),
 #endif  // AP_BEACON_ENABLED
 
+#if AP_BOARDCONFIG_SINGLETON_ENABLED
+    // @Group: BRD_
+    // @Path: ../AP_BoardConfig/AP_BoardConfig.cpp
+    AP_SUBGROUPINFO(boardconfig, "BRD_", 35, AP_Vehicle, AP_BoardConfig),
+#endif  // AP_BOARDCONFIG_SINGLETON_ENABLED
+
     AP_GROUPEND
 };
 
@@ -381,7 +387,7 @@ void AP_Vehicle::setup()
 
 #if AP_SERIALMANAGER_ENABLED
 #if HAL_WITH_IO_MCU
-    if (BoardConfig.io_enabled()) {
+    if (AP_BoardConfig::io_enabled()) {
         serial_manager.set_protocol_and_baud(HAL_UART_IOMCU_IDX, AP_SerialManager::SerialProtocol_IOMCU, 0);
     }
 #endif
@@ -411,7 +417,7 @@ void AP_Vehicle::setup()
 #endif
 
 #if AP_BOARDCONFIG_SINGLETON_ENABLED
-    BoardConfig.init();
+    boardconfig.init();
 #endif
 
 #if HAL_CANMANAGER_ENABLED
@@ -596,6 +602,7 @@ void AP_Vehicle::loop()
     G_Dt = 0.001;
 #endif
 
+#if AP_BOARDCONFIG_SINGLETON_ENABLED
     if (!done_safety_init) {
         /*
           disable safety if requested. This is delayed till after the
@@ -605,8 +612,11 @@ void AP_Vehicle::loop()
           range which could damage hardware
         */
         done_safety_init = true;
-        BoardConfig.init_safety();
-
+        boardconfig.init_safety();
+    }
+#endif  // AP_BOARDCONFIG_SINGLETON_ENABLED
+    if (!emitted_rc_output_mode_banner) {
+        emitted_rc_output_mode_banner = true;
         // send RC output mode info if available
         char banner_msg[50];
         if (hal.rcout->get_output_mode_banner(banner_msg, sizeof(banner_msg))) {
