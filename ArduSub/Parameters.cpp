@@ -591,10 +591,6 @@ const AP_Param::Info Sub::var_info[] = {
     // @Path: AP_Arming_Sub.cpp,../libraries/AP_Arming/AP_Arming.cpp
     GOBJECT(arming, "ARMING_", AP_Arming_Sub),
 
-    // @Group: BRD_
-    // @Path: ../libraries/AP_BoardConfig/AP_BoardConfig.cpp
-    GOBJECT(BoardConfig,            "BRD_",       AP_BoardConfig),
-
 #if AP_SIM_ENABLED
     // @Group: SIM_
     // @Path: ../libraries/SITL/SITL.cpp
