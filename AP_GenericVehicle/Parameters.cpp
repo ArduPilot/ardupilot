@@ -10,6 +10,7 @@ const AP_Param::Info AP_GenericVehicle::var_info[] = {
     // @Group:
     // @Path: ../libraries/AP_Vehicle/AP_Vehicle.cpp
     PARAM_VEHICLE_INFO,
+    PARAM_VEHICLE_OBJECTS
 
 #if HAL_GCS_ENABLED
     // @Param: SYSID_THISMAV

@@ -19,6 +19,12 @@ public:
 #if HAL_GCS_ENABLED
         k_param_sysid_this_mav =   2,
 #endif
+
+        // objects in PARAM_VEHICLE_OBJECTS
+        k_param_BoardConfig = 3,
+        k_param_barometer = 5,
+        k_param_gps = 6,
+        k_param_can_mgr = 7,
     };
 
     AP_Int16 format_version;
