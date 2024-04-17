@@ -229,10 +229,6 @@ const AP_Param::Info Rover::var_info[] = {
     GOBJECT(sitl, "SIM_", SITL::SIM),
 #endif
 
-    // @Group: AHRS_
-    // @Path: ../libraries/AP_AHRS/AP_AHRS.cpp
-    GOBJECT(ahrs,                   "AHRS_",    AP_AHRS),
-
 #if AP_CAMERA_ENABLED
     // @Group: CAM
     // @Path: ../libraries/AP_Camera/AP_Camera.cpp
