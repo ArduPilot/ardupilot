@@ -371,6 +371,8 @@ protected:
     // sensor drivers
 #if AP_GPS_ENABLED
     AP_GPS gps;
+    virtual void update_gps();
+    virtual uint32_t gps_log_bit() const { return -1; }
 #endif
 #if AP_BARO_ENABLED
     AP_Baro barometer;
@@ -685,7 +687,14 @@ extern const AP_Param::Info vehicle_var_info[];
 #define AP_VEHICLE_BARO_INFO
 #endif  // AP_BARO_ENABLED
 
+#if AP_GPS_ENABLED
+#define AP_VEHICLE_GPS_INFO GOBJECT(gps, "GPS", AP_GPS),
+#else
+#define AP_VEHICLE_GPS_INFO
+#endif  // AP_GPS_ENABLED
+
 #define PARAM_VEHICLE_OBJECTS \
-    AP_VEHICLE_BARO_INFO
+    AP_VEHICLE_BARO_INFO \
+    AP_VEHICLE_GPS_INFO
 
 #endif  // AP_VEHICLE_ENABLED
