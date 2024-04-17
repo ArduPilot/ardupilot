@@ -315,6 +315,9 @@ const AP_Param::GroupInfo AP_Vehicle::var_info[] = {
     // @Group: BRD_
     // @Path: ../AP_BoardConfig/AP_BoardConfig.cpp
 
+    // @Group: AHRS_
+    // @Path: ../AP_AHRS/AP_AHRS.cpp
+
     AP_GROUPEND
 };
 
