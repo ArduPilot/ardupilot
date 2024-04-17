@@ -765,11 +765,6 @@ const AP_Param::Info Plane::var_info[] = {
     // @User: Advanced
     ASCALAR(crash_detection_enable,         "CRASH_DETECT",   0),
 
-    // GPS driver
-    // @Group: GPS
-    // @Path: ../libraries/AP_GPS/AP_GPS.cpp
-    GOBJECT(gps, "GPS", AP_GPS),
-
 #if AP_CAMERA_ENABLED
     // @Group: CAM
     // @Path: ../libraries/AP_Camera/AP_Camera.cpp

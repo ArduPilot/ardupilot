@@ -1104,8 +1104,11 @@ private:
                              uint32_t &log_bit) override;
     void ahrs_update();
     void update_speed_height(void);
-    void update_GPS_50Hz(void);
+    void update_gps(void) override;  // reads the GPS and updates current_loc
     void update_GPS_10Hz(void);
+#if AP_GPS_ENABLED
+    uint32_t gps_log_bit() const override { return MASK_LOG_GPS; }
+#endif
     void update_compass(void);
     void update_barometer(void) override;
 #if AP_ADVANCEDFAILSAFE_ENABLED
