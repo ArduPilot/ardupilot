@@ -25,6 +25,7 @@ public:
         k_param_barometer = 5,
         k_param_gps = 6,
         k_param_can_mgr = 7,
+        k_param_ahrs = 8,
 
 #if HAL_LOGGING_ENABLED
         k_param_log_bitmask = 4,
