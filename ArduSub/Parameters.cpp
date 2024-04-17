@@ -607,11 +607,6 @@ const AP_Param::Info Sub::var_info[] = {
     GOBJECT(sitl, "SIM_", SITL::SIM),
 #endif
 
-    // GPS driver
-    // @Group: GPS
-    // @Path: ../libraries/AP_GPS/AP_GPS.cpp
-    GOBJECT(gps, "GPS", AP_GPS),
-
     // Leak detector
     // @Group: LEAK
     // @Path: ../libraries/AP_LeakDetector/AP_LeakDetector.cpp
