@@ -302,6 +302,9 @@ const AP_Param::GroupInfo AP_Vehicle::var_info[] = {
 
     // parameters for the objects in PARAM_VEHICLE_OBJECTS:
 
+    // @Group: GPS
+    // @Path: ../AP_GPS/AP_GPS.cpp
+
     AP_GROUPEND
 };
 
@@ -457,6 +460,12 @@ void AP_Vehicle::setup()
 #if AP_BEACON_ENABLED
     beacon.init();
 #endif  // AP_BEACON_ENABLED
+
+#if AP_GPS_ENABLED && !APM_BUILD_TYPE(APM_BUILD_Replay)
+    // Replay gets its sensor data from the log
+    gps.init();
+    gps.set_log_gps_bit(gps_log_bit());
+#endif
 
     // init_ardupilot is where the vehicle does most of its initialisation.
     init_ardupilot();
@@ -655,6 +664,9 @@ const AP_Scheduler::Task AP_Vehicle::scheduler_tasks[] = {
 #if HAL_GYROFFT_ENABLED
     FAST_TASK_CLASS(AP_GyroFFT,    &vehicle.gyro_fft,       sample_gyros),
 #endif
+#if AP_GPS_ENABLED
+    SCHED_TASK(update_gps,               50, 200,  9),
+#endif  // AP_GPS_ENABLED
 #if AP_BEACON_ENABLED
     SCHED_TASK_CLASS(AP_Beacon,    &vehicle.beacon,         update,                  400, 200, 24),
 #endif  // AP_BEACON_ENABLED
@@ -1357,6 +1369,15 @@ void AP_Vehicle::fence_init()
     hal.scheduler->register_io_process(FUNCTOR_BIND_MEMBER(&AP_Vehicle::fence_checks_async, void));
 }
 #endif  // AP_FENCE_ENABLED
+
+#if AP_GPS_ENABLED
+// provide a method which the sub-classes can override to do things
+// immediately after the GPS is read:
+void AP_Vehicle::update_gps()
+{
+    gps.update();
+}
+#endif  // AP_GPS_ENABLED
 
 AP_Vehicle *AP_Vehicle::_singleton = nullptr;
 

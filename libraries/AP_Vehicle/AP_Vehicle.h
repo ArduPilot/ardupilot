@@ -371,6 +371,8 @@ protected:
     // sensor drivers
 #if AP_GPS_ENABLED
     AP_GPS gps;
+    virtual void update_gps();
+    virtual uint32_t gps_log_bit() const { return -1; }
 #endif
     AP_Baro barometer;
 #if AP_COMPASS_ENABLED
@@ -674,6 +676,13 @@ extern const AP_Param::Info vehicle_var_info[];
   these are in AP_Vehicle.cpp.  Replay does not include this; it
   declares only the objects it needs.
  */
-#define PARAM_VEHICLE_OBJECTS
+#if AP_GPS_ENABLED
+#define AP_VEHICLE_GPS_INFO GOBJECT(gps, "GPS", AP_GPS),
+#else
+#define AP_VEHICLE_GPS_INFO
+#endif  // AP_GPS_ENABLED
+
+#define PARAM_VEHICLE_OBJECTS \
+    AP_VEHICLE_GPS_INFO
 
 #endif  // AP_VEHICLE_ENABLED
