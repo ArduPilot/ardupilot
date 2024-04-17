@@ -2,6 +2,8 @@
 
 #include "AP_Compass_config.h"
 
+#if AP_COMPASS_ENABLED
+
 #include <inttypes.h>
 
 #include <AP_Common/AP_Common.h>
@@ -29,7 +31,11 @@
 
 #ifndef COMPASS_MOT_ENABLED
 #define COMPASS_MOT_ENABLED 1
-#endif
+#endif  // COMPASS_MOT_ENABLED
+
+#ifndef COMPASS_LEARN_ENABLED
+#define COMPASS_LEARN_ENABLED AP_COMPASS_CALIBRATION_FIXED_YAW_ENABLED
+#endif  // COMPASS_LEARN_ENABLED
 
 // define default compass calibration fitness and consistency checks
 #define AP_COMPASS_CALIBRATION_FITNESS_DEFAULT 16.0f
@@ -730,3 +736,5 @@ private:
 namespace AP {
     Compass &compass();
 };
+
+#endif  // AP_COMPASS_ENABLED
