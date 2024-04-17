@@ -308,6 +308,12 @@ const AP_Param::GroupInfo AP_Vehicle::var_info[] = {
     AP_SUBGROUPINFO(barometer, "BARO", 34, AP_Vehicle, AP_Baro),
 #endif  // AP_BARO_ENABLED
 
+#if AP_GPS_ENABLED
+    // @Group: GPS
+    // @Path: ../AP_GPS/AP_GPS.cpp
+    AP_SUBGROUPINFO(gps, "GPS", 36, AP_Vehicle, AP_GPS),
+#endif  // AP_GPS_ENABLED
+
     AP_GROUPEND
 };
 
@@ -470,6 +476,10 @@ void AP_Vehicle::setup()
     barometer.init();
     barometer.set_log_baro_bit(baro_log_bit());
 #endif  // AP_BARO_ENABLED
+
+#if AP_GPS_ENABLED
+    gps.init();
+#endif
 
     // init_ardupilot is where the vehicle does most of its initialisation.
     init_ardupilot();
@@ -681,6 +691,9 @@ const AP_Scheduler::Task AP_Vehicle::scheduler_tasks[] = {
 #if AP_BARO_ENABLED
     SCHED_TASK(update_barometer,         10, 200, 40),
 #endif  // AP_BARO_ENABLED
+#if AP_GPS_ENABLED
+    SCHED_TASK_CLASS(AP_GPS,               &vehicle.gps,                 update,          50, 200,   9),
+#endif  // AP_GPS_ENABLED
 #if AP_AIRSPEED_ENABLED
     SCHED_TASK_CLASS(AP_Airspeed,  &vehicle.airspeed,       update,                   10, 100, 41),    // NOTE: the priority number here should be right before Plane's calc_airspeed_errors
 #endif
