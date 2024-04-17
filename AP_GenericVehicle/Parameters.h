@@ -25,10 +25,19 @@ public:
         k_param_barometer = 5,
         k_param_gps = 6,
         k_param_can_mgr = 7,
+
+#if HAL_LOGGING_ENABLED
+        k_param_log_bitmask = 4,
+#endif
     };
 
     AP_Int16 format_version;
 #if HAL_GCS_ENABLED
     AP_Int16 sysid_this_mav;
 #endif
+
+#if HAL_LOGGING_ENABLED
+    AP_Int32 log_bitmask;
+#endif
+
 };

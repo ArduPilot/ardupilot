@@ -21,6 +21,14 @@ const AP_Param::Info AP_GenericVehicle::var_info[] = {
     GSCALAR(sysid_this_mav,         "SYSID_THISMAV",  MAV_SYSTEM_ID),
 #endif
 
+#if HAL_LOGGING_ENABLED
+    // @Param: LOG_BITMASK
+    // @DisplayName: Log bitmask
+    // @Description: yes
+    // @User: Standard
+    GSCALAR(log_bitmask,    "LOG_BITMASK",          65535),
+#endif
+
     AP_VAREND
 };
 
