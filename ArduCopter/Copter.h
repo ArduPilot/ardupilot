@@ -721,7 +721,7 @@ private:
     void init_simple_bearing();
     void update_super_simple_bearing(bool force_update);
     void read_AHRS(void);
-    void update_altitude();
+    void update_barometer(void) override;
     bool get_wp_distance_m(float &distance) const override;
 #if AP_MOUNT_ROI_WPNEXT_OFFSET_ENABLED
     bool get_wp_location(Location &loc) const override;
@@ -999,7 +999,6 @@ private:
     int16_t get_throttle_mid(void);
 
     // sensors.cpp
-    void read_barometer(void);
     void init_rangefinder(void);
     void read_rangefinder(void);
     bool rangefinder_alt_ok() const;
