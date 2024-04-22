@@ -26,8 +26,6 @@ void Blimp::init_ardupilot()
     rssi.init();
 #endif
 
-    barometer.init();
-
     init_rc_in();               // sets up rc channels from radio
 
     // allocate the motors class
@@ -71,8 +69,6 @@ void Blimp::init_ardupilot()
 
     // read Baro pressure at ground
     //-----------------------------
-    barometer.set_log_baro_bit(MASK_LOG_IMU);
-    barometer.calibrate();
     mode_auto.mission.init();
 
 #if HAL_LOGGING_ENABLED
