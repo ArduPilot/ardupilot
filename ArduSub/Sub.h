@@ -387,7 +387,6 @@ private:
     void one_hz_loop();
     void update_turn_counter();
     void read_AHRS(void);
-    void update_altitude();
     float get_smoothing_gain();
     void get_pilot_desired_lean_angles(float roll_in, float pitch_in, float &roll_out, float &pitch_out, float angle_max);
     float get_pilot_desired_yaw_rate(int16_t stick_angle) const;
@@ -491,7 +490,8 @@ private:
     void default_js_buttons(void);
     void clear_input_hold();
     bool jsbutton_function_is_assigned(JSButton::button_function_t function);
-    void read_barometer(void);
+
+    void update_barometer(void) override;
     void init_rangefinder(void);
     void read_rangefinder(void);
     void terrain_update();
