@@ -75,6 +75,12 @@ class HWDef:
         # {define: 0 or 1} for the build options given to waf configure
         self.build_option_defines = build_option_defines or {}
 
+        # list of alt configs by type
+        self.alttype = {}
+
+        # list of configs by type
+        self.bytype = {}
+
         # dictionary of all config lines, indexed by first word
         self.config = {}
 
@@ -374,6 +380,44 @@ class HWDef:
         for k in sorted(self.romfs.keys()):
             romfs_list.append((k, self.romfs[k]))
         self.env_vars['ROMFS_FILES'] = romfs_list
+
+    def get_config(self, name, column=0, required=True, default=None, type=None, spaces=False, aslist=False):
+        '''get a value from config dictionary'''
+        if name not in self.config:
+            if required and default is None:
+                self.error("missing required value %s in hwdef.dat" % name)
+            return default
+        if aslist:
+            return self.config[name]
+        if len(self.config[name]) < column + 1:
+            if not required:
+                return None
+            self.error("missing required value %s in hwdef.dat (column %u)" %
+                       (name, column))
+        if spaces:
+            ret = ' '.join(self.config[name][column:])
+        else:
+            ret = self.config[name][column]
+
+        if type is not None:
+            if type is int and ret.startswith('0x'):
+                try:
+                    ret = int(ret, 16)
+                except Exception:
+                    self.error("Badly formed config value %s (got %s)" % (name, ret))
+            else:
+                try:
+                    ret = type(ret)
+                except Exception:
+                    self.error("Badly formed config value %s (got %s)" % (name, ret))
+        return ret
+
+    def have_type_prefix(self, ptype):
+        '''return True if we have a peripheral starting with the given peripheral type'''
+        for t in list(self.bytype.keys()) + list(self.alttype.keys()):
+            if t.startswith(ptype):
+                return True
+        return False
 
     def process_line_undef(self, line, depth, a):
         for u in a[1:]:
@@ -852,3 +896,6 @@ class HWDef:
         f.write(f'#define {define_name} \\\n')
         f.write(',\\\n'.join([f"   {x}" for x in devlist]))
         f.write("\n")
+
+    def has_sdcard_spi(self):
+        return False
