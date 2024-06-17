@@ -16843,6 +16843,25 @@ return update, 200
         self.change_mode('LOITER')
         land(5)
 
+    def ArmInRCFailsafe(self):
+        '''test THR_FAILSAFE determines whether we can arm in an RC failsafe'''
+        self.set_parameter("THR_FAILSAFE", 0)
+        self.set_parameter("SIM_RC_FAIL", 1)
+        self.delay_sim_time(2, reason="RC failsafe to take effect")
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.disarm_vehicle()
+        self.set_parameter("THR_FAILSAFE", 2)
+        self.delay_sim_time(2, reason="RC failsafe to take effect")
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.disarm_vehicle()
+
+        self.progress("Can't arm if the failsafe is enabled")
+        self.set_parameter("THR_FAILSAFE", 1)
+        self.delay_sim_time(2, reason="RC failsafe to take effect")
+        self.assert_prearm_failure("Radio failsafe on", other_prearm_failures_fatal=False)
+
     def tests(self):
         '''return list of all tests'''
         ret = []
@@ -16945,6 +16964,7 @@ return update, 200
             self.FenceMinAltAutoEnable,
             self.FenceMinAltAutoEnableAbort,
             self.GuidedRejectOutsideFence,
+            self.ArmInRCFailsafe,
             self.FenceBreachedChangeMode,
             self.FenceNoFenceReturnPoint,
             self.FenceDisableUnderAction,
