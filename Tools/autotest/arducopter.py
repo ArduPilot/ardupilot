@@ -26511,6 +26511,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         # against the climb leaving that sphere
         self.run_cmd(mavutil.mavlink.MAV_CMD_DO_SET_SERVO, p1=11, p2=2000)
         self.wait_statustext("SITL: Clamp: grabbed vehicle", check_context=True)
+        self.wait_ready_to_arm()
         self.arm_vehicle()
         self.set_rc(3, 2000)
         self.wait_altitude(0, 5, minimum_duration=5, relative=True)
