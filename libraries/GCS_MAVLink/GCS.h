@@ -254,7 +254,8 @@ public:
                                      msg.sysid,
                                      msg.compid,
                                      result,
-                                     mission_type);
+                                     mission_type,
+                                     opaque_id_for_mission_type(mission_type));
     }
 
     // packetReceived is called on any successful decode of a mavlink
@@ -356,6 +357,7 @@ public:
     // generate a MISSION_STATE enumeration value for where the
     // mission is up to:
     virtual MISSION_STATE mission_state(const class AP_Mission &mission) const;
+    uint32_t opaque_id_for_mission_type(MAV_MISSION_TYPE type) const;
     // send a mission_current message for the supplied waypoint
     void send_mission_current(const class AP_Mission &mission, uint16_t seq);
 
@@ -1278,6 +1280,11 @@ public:
 
     void update_send();
     void update_receive();
+#if AP_MAVLINK_MISSION_OPAQUE_ID_ENABLED
+    // calculates the opaque IDs of the mission, fence and rally
+    // points in the IO thread
+    void update_opaque_ids_io();
+#endif  // AP_MAVLINK_MISSION_OPAQUE_ID_ENABLED
 
     // minimum amount of time (in microseconds) that must remain in
     // the main scheduler loop before we are allowed to send any
