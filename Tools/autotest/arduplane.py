@@ -8977,6 +8977,12 @@ return update()
             'AHRS_EKF_TYPE': 0,
             'ARSPD_USE': 0,
         })
+        self.set_parameters({
+            "LOG_DISARMED": 1,
+            "LOG_REPLAY": 1,
+            "LOG_FILE_RATEMAX": 0,
+            "LOG_DARM_RATEMAX": 0,
+        })
         self.reboot_sitl()
         self.wait_gps_fix_type_gte(3)
         self.delay_sim_time(5, reason="let DCM settle after GPS lock")
