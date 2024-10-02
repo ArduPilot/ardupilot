@@ -8965,6 +8965,26 @@ return update()
         self.reboot_sitl()
         self.assert_parameter_value("COMPASS_OFS_X", old_compass_ofs_x, epsilon=30)
 
+    def MAV_CMD_EXTERNAL_WIND_ESTIMATE_nans(self):
+        '''test supplying MAV_CMD_EXTERNAL_WIND_ESTIMATE with nans'''
+        self.set_parameters({
+            "LOG_DISARMED": 1,
+            "LOG_REPLAY": 1,
+            "LOG_FILE_RATEMAX": 0,
+            "LOG_DARM_RATEMAX": 0,
+        })
+        self.reboot_sitl()
+
+        self.wait_ready_to_arm()
+        self.run_cmd_int(
+            mavutil.mavlink.MAV_CMD_EXTERNAL_WIND_ESTIMATE,
+            p1=5,             # speed
+            p2=float("NaN"),  # speed accuracy
+            p3=90,            # direction
+            p4=float("NaN"),  # direction accuracy
+        )
+        self.delay_sim_time(10)
+
     def _MAV_CMD_EXTERNAL_WIND_ESTIMATE(self, command):
         # the external wind estimate is only used by DCM, and WIND
         # reports the active estimator's wind, so keep DCM active
@@ -16809,6 +16829,7 @@ return update, 200
             self.ScriptStats,
             self.SetHomeAltChange2,
             self.MAV_CMD_EXTERNAL_WIND_ESTIMATE,
+            self.MAV_CMD_EXTERNAL_WIND_ESTIMATE_nans,
             self.GliderPullup,
             self.LoggedNamedValueString,
             self.DO_CHANGE_ALTITUDE,
