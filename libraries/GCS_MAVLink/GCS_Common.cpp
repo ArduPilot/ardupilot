@@ -969,6 +969,13 @@ void GCS_MAVLINK::handle_mission_item_guided_mode_request(const mavlink_message_
 {
     const uint8_t current = mission_item_int.current;
 
+    const uint32_t now_ms = AP_HAL::millis();
+    if (now_ms - last_guided_mission_request_received_ms > 60000) {
+        GCS_SEND_TEXT(MAV_SEVERITY_NOTICE, "Guided mode mission request received; use %s instead",
+                      current == 3 ? "MAV_CMD_DO_CHANGE_ALTITUDE" : "SET_POSITION_TARGET_GLOBAL_INT");
+        last_guided_mission_request_received_ms = now_ms;
+    }
+
     struct AP_Mission::Mission_Command cmd = {};
     MAV_MISSION_RESULT result = AP_Mission::mavlink_int_to_mission_cmd(mission_item_int, cmd);
     if (result != MAV_MISSION_ACCEPTED) {
