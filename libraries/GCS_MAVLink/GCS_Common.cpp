@@ -964,7 +964,7 @@ void GCS_MAVLINK::handle_radio_status(const mavlink_message_t &msg)
 #endif
 }
 
-#if AP_MISSION_ENABLED
+#if HAL_GCS_GUIDED_MISSION_REQUESTS_ENABLED
 void GCS_MAVLINK::handle_mission_item_guided_mode_request(const mavlink_message_t &msg, const mavlink_mission_item_int_t &mission_item_int)
 {
     const uint8_t current = mission_item_int.current;
@@ -992,7 +992,7 @@ void GCS_MAVLINK::handle_mission_item_guided_mode_request(const mavlink_message_
     }
     send_mission_ack(msg, MAV_MISSION_TYPE_MISSION, result);
 }
-#endif  // AP_MISSION_ENABLED
+#endif  // HAL_GCS_GUIDED_MISSION_REQUESTS_ENABLED
 
 #if AP_MAVLINK_MSG_MISSION_ITEM_ENABLED
 void GCS_MAVLINK::handle_mission_item(const mavlink_message_t &msg)
@@ -1034,14 +1034,17 @@ void GCS_MAVLINK::handle_mission_item_int(const mavlink_message_t &msg, const ma
 {
     const MAV_MISSION_TYPE type = (MAV_MISSION_TYPE)mission_item_int.mission_type;
 
-#if AP_MISSION_ENABLED
     const uint8_t current = mission_item_int.current;
 
     if (type == MAV_MISSION_TYPE_MISSION && (current == 2 || current == 3)) {
+#if HAL_GCS_GUIDED_MISSION_REQUESTS_ENABLED
         handle_mission_item_guided_mode_request(msg, mission_item_int);
+#else
+        // never treat these as part of a mission upload
+        send_mission_ack(msg, MAV_MISSION_TYPE_MISSION, MAV_MISSION_UNSUPPORTED);
+#endif  // HAL_GCS_GUIDED_MISSION_REQUESTS_ENABLED
         return;
     }
-#endif
 
     // not a guided-mode reqest
     MissionItemProtocol *prot = gcs().get_prot_for_mission_type(type);
