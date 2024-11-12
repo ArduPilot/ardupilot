@@ -49,7 +49,9 @@ private:
     void handle_message_set_position_target_global_int(const mavlink_message_t &msg);
     void handle_message_sys_status(const mavlink_message_t &msg);
 
+#if HAL_GCS_GUIDED_MISSION_REQUESTS_ENABLED
     bool handle_guided_request(AP_Mission::Mission_Command &cmd) override;
+#endif
     bool try_send_message(enum ap_message id) override;
 
     bool send_info(void);
