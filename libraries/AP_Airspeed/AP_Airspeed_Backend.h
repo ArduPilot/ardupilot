@@ -72,6 +72,10 @@ public:
     virtual bool handle_script_temperature(float temperature_c) { return false; }
 #endif // AP_AIRSPEED_SCRIPTING_ENABLED
 
+#if HAL_LOGGING_ENABLED
+    void Log_Airspeed(uint64_t now);
+#endif  // HAL_LOGGING_ENABLED
+
 protected:
     int8_t get_pin(void) const;
     float get_psi_range(void) const;
