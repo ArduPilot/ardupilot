@@ -201,7 +201,9 @@ class AutoTestHelicopter(AutoTestCopter):
         self.progress("TAKEOFF COMPLETE")
 
     # no known-broken helicopter frames:
-    fly_each_frame_known_broken = {}
+    fly_each_frame_known_broken = {
+        'statespace-heli': "needs a model JSON file",
+    }
 
     def FlyFrame(self, frame):
         '''Fly a supported internal frame'''

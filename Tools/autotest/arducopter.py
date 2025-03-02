@@ -21510,6 +21510,9 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         'heli-ddfptail': "wrong binary, different takeoff regime",
         'heli-quad': "wrong binary, different takeoff regime",
         "quad-can" : "needs CAN periph",
+        'statespace-multi': "needs a model JSON file",
+        'statespace-heli': "wrong binary and needs a model JSON file",
+
     }
 
     def FlyEachFrameTests(self):
