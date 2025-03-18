@@ -293,7 +293,7 @@ AP_OSD::AP_OSD()
     previous_pwm_screen = -1;
 #endif
 #ifdef WITH_SITL_OSD
-    osd_type.set_default(OSD_SITL);
+    osd_type.set_default(int8_t(Type::SITL));
 #endif
 
 #ifdef HAL_OSD_TYPE_DEFAULT
@@ -304,9 +304,9 @@ AP_OSD::AP_OSD()
 
 void AP_OSD::init()
 {
-    const AP_OSD::osd_types types[OSD_MAX_INSTANCES] = {
-        osd_types(osd_type.get()),
-        osd_types(osd_type2.get())
+    const Type types[OSD_MAX_INSTANCES] = {
+        osd_type,
+        osd_type2
     };
     for (uint8_t instance = 0; instance < OSD_MAX_INSTANCES; instance++) {
         // pack the backends that start, so none sits beyond _backend_count
@@ -319,7 +319,7 @@ void AP_OSD::init()
     }
 }
 
-bool AP_OSD::init_backend(const AP_OSD::osd_types type, const uint8_t instance)
+bool AP_OSD::init_backend(const AP_OSD::Type type, const uint8_t instance)
 {
     // don't re-initialize if backend already exists
     if (_backends[instance] != nullptr) {
@@ -333,12 +333,12 @@ bool AP_OSD::init_backend(const AP_OSD::osd_types type, const uint8_t instance)
         }
     }
     switch (type) {
-    case OSD_NONE:
-    case OSD_TXONLY:
+    case Type::NONE:
+    case Type::TXONLY:
     default:
         break;
 
-    case OSD_MAX7456: {
+    case Type::MAX7456: {
 #ifdef HAL_WITH_SPI_OSD
         AP_HAL::OwnPtr<AP_HAL::Device> spi_dev = std::move(hal.spi->get_device("osd"));
         if (!spi_dev) {
@@ -356,7 +356,7 @@ bool AP_OSD::init_backend(const AP_OSD::osd_types type, const uint8_t instance)
     }
 
 #ifdef WITH_SITL_OSD
-    case OSD_SITL: {
+    case Type::SITL: {
         _backends[instance] = AP_OSD_SITL::probe(*this);
         if (_backends[instance] == nullptr) {
             break;
@@ -365,7 +365,7 @@ bool AP_OSD::init_backend(const AP_OSD::osd_types type, const uint8_t instance)
         break;
     }
 #endif
-    case OSD_MSP: {
+    case Type::MSP: {
         _backends[instance] = AP_OSD_MSP::probe(*this);
         if (_backends[instance] == nullptr) {
             break;
@@ -374,7 +374,7 @@ bool AP_OSD::init_backend(const AP_OSD::osd_types type, const uint8_t instance)
         break;
     }
 #if HAL_WITH_MSP_DISPLAYPORT
-    case OSD_MSP_DISPLAYPORT: {
+    case Type::MSPDISPLAYPORT: {
         _backends[instance] = AP_OSD_MSP_DisplayPort::probe(*this);
         if (_backends[instance] == nullptr) {
             break;
@@ -441,7 +441,7 @@ void AP_OSD::update_osd(bool flush_scripting_backend)
         if (!_disable) {
             get_screen(current_screen).set_backend(_backends[instance]);
             // skip drawing for MSP OSD backends to save some resources
-            if (_backends[instance]->get_backend_type() != OSD_MSP) {
+            if (_backends[instance]->get_backend_type() != Type::MSP) {
                 get_screen(current_screen).draw();
             }
         }
@@ -661,8 +661,8 @@ bool AP_OSD::pre_arm_check(char *failure_msg, const uint8_t failure_msg_len) con
 #endif  
 
     //check if second backend was requested by user but not instantiated
-    if (osd_type.get() != OSD_NONE && _backend_count == 1 && osd_type2.get() != OSD_NONE &&
-        _backends[0]->get_backend_type() == osd_types(osd_type.get())) {
+    if (osd_type != Type::NONE && _backend_count == 1 && osd_type2 != Type::NONE &&
+        _backends[0]->get_backend_type() == osd_type) {
         hal.util->snprintf(failure_msg, failure_msg_len, "OSD_TYPE2 not compatible with first OSD");
         return false; 
     }
