@@ -3815,7 +3815,7 @@ void QuadPlane::Log_Write_QControl_Tuning()
         target_climb_rate   : int16_t(target_climb_rate_ms * 100.0),
         climb_rate          : int16_t(inertial_nav.get_velocity_z_up_cms()),
         throttle_mix        : attitude_control->get_throttle_mix(),
-        transition_state    : transition->get_log_transition_state(),
+        transition_state    : uint8_t(transition->get_log_enum()),
         assist              : assist_flags,
     };
     plane.logger.WriteBlock(&pkt, sizeof(pkt));
@@ -4387,6 +4387,20 @@ bool QuadPlane::in_vtol_airbrake(void) const
 bool QuadPlane::show_vtol_view() const
 {
     return available() && transition->show_vtol_view() && !force_fw_control_recovery;
+}
+
+// return the transition state for logging
+Transition::LogEnum SLT_Transition::get_log_enum() const
+{
+    switch (transition_state) {
+    case State::AIRSPEED_WAIT:
+        return LogEnum::SLT_AIRSPEED_WAIT;
+    case State::TIMER:
+        return LogEnum::SLT_TIMER;
+    case State::DONE:
+        break;
+    }
+    return LogEnum::SLT_DONE;
 }
 
 // return true if we should show VTOL view
