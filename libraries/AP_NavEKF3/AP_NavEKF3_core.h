@@ -627,6 +627,7 @@ private:
 
     struct range_elements : EKF_obs_element_t {
         ftype       rng;            // distance measured by the range sensor (m)
+        ftype       rngOnGnd;       // expected reading of this range sensor when the vehicle is on the ground (m)
         uint8_t     sensor_idx;     // integer either 0 or 1 uniquely identifying up to two range sensors
     };
 

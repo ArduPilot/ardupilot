@@ -36,6 +36,17 @@ void NavEKF3_core::readRangeFinder(void)
         // reset the timer used to control the measurement rate
         lastRngMeasTime_ms =  imuSampleTime_ms;
 
+        // the ground clearance is only used if no downward range finder has a valid reading
+        bool downwardGood = false;
+        for (uint8_t sensorIndex = 0; sensorIndex < ARRAY_SIZE(rngMeasIndex); sensorIndex++) {
+            const auto *sensor = _rng->get_backend(sensorIndex);
+            if ((sensor != nullptr) && (sensor->orientation() == ROTATION_PITCH_270) &&
+                (sensor->status() == AP_DAL_RangeFinder::Status::Good)) {
+                downwardGood = true;
+                break;
+            }
+        }
+
         // store samples and sample time into a ring buffer if valid
         // use data from two range finders if available
 
@@ -44,16 +55,28 @@ void NavEKF3_core::readRangeFinder(void)
             if (sensor == nullptr) {
                 continue;
             }
-            if ((sensor->orientation() == ROTATION_PITCH_270) && (sensor->status() == AP_DAL_RangeFinder::Status::Good)) {
-                rngMeasIndex[sensorIndex] ++;
-                if (rngMeasIndex[sensorIndex] > 2) {
-                    rngMeasIndex[sensorIndex] = 0;
-                }
-                storedRngMeasTime_ms[sensorIndex][rngMeasIndex[sensorIndex]] = imuSampleTime_ms - 25;
-                storedRngMeas[sensorIndex][rngMeasIndex[sensorIndex]] = sensor->distance();
-            } else {
+            if (sensor->orientation() != ROTATION_PITCH_270) {
                 continue;
             }
+            const float sensor_rng_on_gnd = MAX(sensor->ground_clearance(), EK3_RNG_ON_GND_MIN);
+            float range_distance;
+            if (sensor->status() == AP_DAL_RangeFinder::Status::Good) {
+                range_distance = sensor->distance();
+            } else if (onGround && !downwardGood && sensor->status() == AP_DAL_RangeFinder::Status::OutOfRangeLow) {
+                // use ground clearance range if on ground
+                range_distance = sensor_rng_on_gnd;
+            } else {
+                // no usable data from this sensor
+                continue;
+            }
+
+            // place distance in the range data buffer
+            rngMeasIndex[sensorIndex]++;
+            if (rngMeasIndex[sensorIndex] > 2) {
+                rngMeasIndex[sensorIndex] = 0;
+            }
+            storedRngMeasTime_ms[sensorIndex][rngMeasIndex[sensorIndex]] = imuSampleTime_ms - 25;
+            storedRngMeas[sensorIndex][rngMeasIndex[sensorIndex]] = range_distance;
 
             // check for three fresh samples
             bool sampleFresh[DOWNWARD_RANGEFINDER_MAX_INSTANCES][3] = {};
@@ -84,7 +107,8 @@ void NavEKF3_core::readRangeFinder(void)
                 }
 
                 // limit the measured range to be no less than the on-ground range
-                rangeDataNew.rng = MAX(storedRngMeas[sensorIndex][midIndex],rngOnGnd);
+                rangeDataNew.rng = MAX(storedRngMeas[sensorIndex][midIndex], sensor_rng_on_gnd);
+                rangeDataNew.rngOnGnd = sensor_rng_on_gnd;
 
                 // get position in body frame for the current sensor
                 rangeDataNew.sensor_idx = sensorIndex;
@@ -94,18 +118,6 @@ void NavEKF3_core::readRangeFinder(void)
 
                 // indicate we have updated the measurement
                 rngValidMeaTime_ms = imuSampleTime_ms;
-
-            } else if (onGround && ((imuSampleTime_ms - rngValidMeaTime_ms) > 200)) {
-                // before takeoff we assume on-ground range value if there is no data
-                rangeDataNew.time_ms = imuSampleTime_ms;
-                rangeDataNew.rng = rngOnGnd;
-
-                // write data to buffer with time stamp to be fused when the fusion time horizon catches up with it
-                storedRange.push(rangeDataNew);
-
-                // indicate we have updated the measurement
-                rngValidMeaTime_ms = imuSampleTime_ms;
-
             }
         }
     }
