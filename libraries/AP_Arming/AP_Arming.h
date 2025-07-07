@@ -47,6 +47,7 @@ public:
         FFT         = (1U << 19),
         OSD         = (1U << 20),
         CHECK_LAST  = (1U << 21), // must be last
+        RALLY       = (1U << 22),
     };
 
     enum class Method {
@@ -189,6 +190,7 @@ protected:
     AP_UInt32               _arming_options;
     AP_Int16                magfield_error_threshold;
     AP_Enum<RequireLocation> require_location;
+    AP_Int16                rally_distance_max_km;
 
     // internal members
     bool                    armed;
@@ -228,6 +230,8 @@ protected:
 #if AP_MISSION_ENABLED
     virtual bool mission_checks(bool report);
 #endif  // AP_MISSION_ENABLED
+
+    bool rally_checks(bool report);
 
     bool terrain_checks(bool report) const;
 
