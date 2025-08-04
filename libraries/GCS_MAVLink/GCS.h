@@ -30,6 +30,8 @@
 #include <AP_Arming/AP_Arming_config.h>
 #include <AP_Airspeed/AP_Airspeed_config.h>
 #include <AP_Follow/AP_Follow.h>
+#include <AP_Gripper/AP_Gripper_config.h>
+#include <AC_Sprayer/AC_Sprayer_config.h>
 
 #include "ap_message.h"
 
@@ -1469,6 +1471,26 @@ private:
     // time in which they are permitted to send messages.
     uint8_t first_backend_to_send;
 
+};
+
+class CommandIntHandler {
+public:
+    CommandIntHandler(const mavlink_command_int_t &_packet, const mavlink_message_t &_msg) :
+        packet{_packet},
+        msg{_msg}
+        { }
+    virtual ~CommandIntHandler() { }
+
+    const mavlink_command_int_t &packet;
+    const mavlink_message_t &msg;
+
+    MAV_RESULT run();
+    virtual MAV_RESULT _run() = 0;
+
+    virtual uint8_t used_param_mask() const = 0;
+
+    bool check_float_param(uint8_t ofs, float value, MAV_RESULT &ret) const;
+    bool check_int_param(uint8_t ofs, int32_t value, MAV_RESULT &ret) const;
 };
 
 GCS &gcs();
