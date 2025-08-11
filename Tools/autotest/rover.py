@@ -7312,7 +7312,7 @@ return update()
                             0, position.lat, position.lon, position.alt, position.relative_alt, 0, 0, 0, 0)
                         self.delay_sim_time(0.1, reason="update follow estimate")
                         # blocking, because delay_sim_time() above waits on
-                        # SYSTEM_TIME and recv_match discards everything it
+                        # sim time and recv_match discards everything it
                         # does not match on the way - a non-blocking poll here
                         # sees nothing at all
                         message = self.mav.recv_match(
@@ -8877,7 +8877,7 @@ return update()
             # drift_fraction: in no_lockstep SITL paces itself instead of
             # waiting for the physics, so the two clocks are only as close as
             # the machine lets them be, and delay_sim_time() returns on the
-            # first SYSTEM_TIME past its deadline - which puts the SITL side
+            # first time_boot_ms past its deadline - which puts the SITL side
             # exactly on the top of the physics window.  Measured over six
             # Rover rounds at --parallel=32: sim 4.200000 every time against a
             # window of 4.100000-4.200000, with the physics holding real time
