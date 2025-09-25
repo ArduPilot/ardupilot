@@ -446,6 +446,12 @@ uint16_t AP_GyroFFT::run_cycle()
         return 0;
     }
 
+    // before start_analysis(): returning after it would leave _analysis_started set
+    if (!_config.valid) {
+        _sem.give();
+        return 0;
+    }
+
     // do we have enough samples for another pass?
     if (!start_analysis()) {
         uint16_t new_sample_count =  get_available_samples(_update_axis);
@@ -561,17 +567,31 @@ void AP_GyroFFT::update_parameters(bool force)
 
     WITH_SEMAPHORE(_sem);
 
-    // don't allow MAXHZ to go to Nyquist
-    _fft_max_hz.set(MIN(_fft_max_hz, _fft_sampling_rate_hz * 0.48));
+    // read the parameters once: they can be changed from another thread
+    const int16_t min_hz = _fft_min_hz;
+    const int16_t max_hz = MIN(_fft_max_hz.get(), nyquist_limit_hz());
+
+    // on failure only clear valid: _config keeps the last good range, as
+    // stop_notch_tune() uses its bins without checking valid
+    if (min_hz >= max_hz) {
+        // the parameters were just configured badly, or we don't get
+        // data fast enough to run an FFT above the minimum configured
+        // frequency
+        _config.valid = false;
+        return;
+    }
+
+    _fft_max_hz.set(max_hz);
     _config._snr_threshold_db = _snr_threshold_db;
-    _config._fft_min_hz = _fft_min_hz;
-    _config._fft_max_hz = _fft_max_hz;
+    _config._fft_min_hz = min_hz;
+    _config._fft_max_hz = max_hz;
     // determine the start FFT bin for all frequency detection
-    _config._fft_start_bin = MAX(floorf(_fft_min_hz.get() / _state->_bin_resolution), 1);
+    _config._fft_start_bin = MAX(floorf(min_hz / _state->_bin_resolution), 1);
     // determine the endt FFT bin for all frequency detection
-    _config._fft_end_bin = MIN(ceilf(_fft_max_hz.get() / _state->_bin_resolution), _state->_bin_count);
+    _config._fft_end_bin = MIN(ceilf(max_hz / _state->_bin_resolution), _state->_bin_count);
     // actual attenuation from the db value
     _config._attenuation_cutoff = powf(10.0f, -_attenuation_power_db * 0.1f);
+    _config.valid = true;
 }
 
 // thread for processing gyro data via FFT
@@ -621,9 +641,31 @@ bool AP_GyroFFT::pre_arm_check(char *failure_msg, const uint8_t failure_msg_len)
         return true;
     }
 
+    // before _calibrated: the config can go bad after the self-test has passed.
+    // check the parameters too, as _config.valid is only updated at 1Hz
+    // the limit comes first as no value of MAXHZ can fix that
+    if (_fft_min_hz >= nyquist_limit_hz()) {
+        hal.util->snprintf(failure_msg, failure_msg_len, "FFT config MINHZ must be < %uHz", unsigned(nyquist_limit_hz()));
+        return false;
+    }
+    if (_fft_min_hz >= _fft_max_hz) {
+        hal.util->snprintf(failure_msg, failure_msg_len, "FFT config MINHZ >= MAXHZ");
+        return false;
+    }
+    if (!_config.valid) {
+        hal.util->snprintf(failure_msg, failure_msg_len, "FFT config invalid");
+        return false;
+    }
+
     // already calibrated
     if (_calibrated) {
         return true;
+    }
+
+    // make sure the frequency maximum is below Nyquist
+    if (_fft_max_hz > _fft_sampling_rate_hz * 0.5f) {
+        hal.util->snprintf(failure_msg, failure_msg_len, "FFT config MAXHZ %dHz > %dHz", _fft_max_hz.get(), _fft_sampling_rate_hz / 2);
+        return false;
     }
 
     // analysis is started in the main thread, don't trample on in-flight analysis
@@ -635,12 +677,6 @@ bool AP_GyroFFT::pre_arm_check(char *failure_msg, const uint8_t failure_msg_len)
     // still calibrating noise so not ready
     if (_global_state._noise_needs_calibration) {
         hal.util->snprintf(failure_msg, failure_msg_len, "FFT calibrating noise");
-        return false;
-    }
-
-    // make sure the frequency maximum is below Nyquist
-    if (_fft_max_hz > _fft_sampling_rate_hz * 0.5f) {
-        hal.util->snprintf(failure_msg, failure_msg_len, "FFT config MAXHZ %dHz > %dHz", _fft_max_hz.get(), _fft_sampling_rate_hz / 2);
         return false;
     }
 
