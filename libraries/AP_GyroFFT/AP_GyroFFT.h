@@ -141,6 +141,8 @@ private:
         float _attenuation_cutoff;
         // SNR Threshold
         float _snr_threshold_db;
+        // indicates whether anything in this structure is valid:
+        bool valid;
     } _config;
 
     // smoothing filter that first takes the median from a sliding window and then
@@ -315,6 +317,9 @@ private:
 
     // configured sampling rate
     uint16_t _fft_sampling_rate_hz;
+    // highest frequency the FFT can analyse at the configured sample
+    // rate.  In whole Hz because MAXHZ is clamped to this, and is an AP_Int16
+    uint16_t nyquist_limit_hz() const { return _fft_sampling_rate_hz * 48U / 100U; }
     // number of cycles without a detected signal
     uint8_t _missed_cycles[XYZ_AXIS_COUNT][FrequencyPeak::MAX_TRACKED_PEAKS];
     // number of cycles where peaks have swapped places
