@@ -894,6 +894,8 @@ private:
         float alt_delta_m;  // height above the QRTL destination altitude
         float dist_m;       // distance to the QRTL destination
     } approach_start;
+
+    bool enter_should_just_qland() const;
 };
 
 class ModeQAcro : public Mode
