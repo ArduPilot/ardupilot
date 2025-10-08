@@ -7990,8 +7990,10 @@ class TestSuite(abc.ABC):
     def assert_mode(self, mode):
         self.wait_mode(mode, timeout=0)
 
-    def change_mode(self, mode, timeout=60):
+    def change_mode(self, mode, timeout=60, expect_mode=None):
         '''change vehicle flightmode'''
+        if expect_mode is None:
+            expect_mode = mode
         self.progress("Changing mode to %s" % mode)
         tstart = self.get_sim_time()
         self.send_cmd_do_set_mode(mode)
@@ -8000,7 +8002,7 @@ class TestSuite(abc.ABC):
         # for a scheduled heartbeat.  If the vehicle refuses the mode
         # change, pace the resends on the scheduled heartbeat instead:
         poll = True
-        while not self.mode_is(mode, poll=poll):
+        while not self.mode_is(expect_mode, poll=poll):
             poll = False
             custom_num = self.mav.messages['HEARTBEAT'].custom_mode
             self.progress("mav.flightmode=%s Want=%s custom=%u" % (
