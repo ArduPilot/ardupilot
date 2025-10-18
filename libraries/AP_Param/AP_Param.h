@@ -328,16 +328,24 @@ public:
     /// Uses token to look up AP_Param::Info for the variable
     void copy_name_token(const ParamToken &token, char *buffer, size_t bufferSize, bool force_scalar=false) const;
 
+    /// information about a variable returned by find(),
+    /// find_by_index() and find_by_name()
+    struct FoundParamInfo {
+        AP_Param *param;    // nullptr if the variable was not found
+        ap_var_type var_type;
+        uint16_t flags;     // filled in by find() only
+        ParamToken token;   // filled in by find_by_index() and find_by_name() only
+    };
+
     /// Find a variable by name.
     ///
     /// If the variable has no name, it cannot be found by this interface.
     ///
     /// @param  name            The full name of the variable to be found.
-    /// @param  flags           If non-null will be filled with parameter flags
-    /// @return                 A pointer to the variable, or nullptr if
-    ///                         it does not exist.
+    /// @param  found_param     Filled in with the variable, its type and its flags
+    /// @return                 true if the variable was found
     ///
-    static AP_Param * find(const char *name, enum ap_var_type *ptype, uint16_t *flags = nullptr);
+    static bool find(const char *name, FoundParamInfo &found_param);
 
     /// set a default value by name
     ///
@@ -378,13 +386,13 @@ public:
     ///
     ///
     /// @param  idx             The index of the variable
-    /// @return                 A pointer to the variable, or nullptr if
-    ///                         it does not exist.
+    /// @param  found_param     Filled in with the variable, its type and its token
+    /// @return                 true if the variable was found
     ///
-    static AP_Param * find_by_index(uint16_t idx, enum ap_var_type *ptype, ParamToken *token);
+    static bool find_by_index(uint16_t idx, FoundParamInfo &found_param);
 
     // by-name equivalent of find_by_index()
-    static AP_Param* find_by_name(const char* name, enum ap_var_type *ptype, ParamToken *token);
+    static bool find_by_name(const char* name, FoundParamInfo &found_param);
 
     /// Find a variable by pointer
     ///
@@ -752,12 +760,12 @@ private:
                                     char *buffer,
                                     size_t buffer_size,
                                     uint8_t idx) const;
-    static AP_Param *           find_group(
+    static bool                 find_group(
                                     const char *name,
                                     uint16_t vindex,
                                     ptrdiff_t group_offset,
                                     const struct GroupInfo *group_info,
-                                    enum ap_var_type *ptype);
+                                    FoundParamInfo &found_param);
     static void                 write_sentinel(uint16_t ofs);
     static uint16_t             get_key(const Param_header &phdr);
     static void                 set_key(Param_header &phdr, uint16_t key);

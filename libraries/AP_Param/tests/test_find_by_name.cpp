@@ -83,10 +83,9 @@ TEST(FindByName, Bob)
             // end of the table
             break;
         }
-        enum ap_var_type ptype = (ap_var_type)-1;
-        AP_Param::ParamToken token = AP_Param::ParamToken {};
-        AP_Param *p = AP_Param::find_by_name(x.name, &ptype, &token);
-        EXPECT_TRUE(p);
+        AP_Param::FoundParamInfo found;
+        EXPECT_TRUE(AP_Param::find_by_name(x.name, found));
+        EXPECT_TRUE(found.param);
     }
 }
 

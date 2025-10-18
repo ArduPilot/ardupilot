@@ -871,9 +871,8 @@ void AP_Param::copy_name_info(const struct AP_Param::Info *info,
 }
 
 // Find a variable by name in a group
-AP_Param *
-AP_Param::find_group(const char *name, uint16_t vindex, ptrdiff_t group_offset,
-                     const struct GroupInfo *group_info, enum ap_var_type *ptype)
+bool AP_Param::find_group(const char *name, uint16_t vindex, ptrdiff_t group_offset,
+                          const struct GroupInfo *group_info, FoundParamInfo &found_param)
 {
     uint8_t type;
     for (uint8_t i=0;
@@ -893,17 +892,18 @@ AP_Param::find_group(const char *name, uint16_t vindex, ptrdiff_t group_offset,
                 continue;
             }
 
-            AP_Param *ap = find_group(name+strlen(group_info[i].name), vindex, new_offset, ginfo, ptype);
-            if (ap != nullptr) {
-                return ap;
+            if (find_group(name+strlen(group_info[i].name), vindex, new_offset, ginfo, found_param)) {
+                return true;
             }
         } else if (strcasecmp(name, group_info[i].name) == 0) {
             ptrdiff_t base;
             if (!get_base(var_info(vindex), base)) {
                 continue;
             }
-            *ptype = (enum ap_var_type)type;
-            return (AP_Param *)(base + group_info[i].offset + group_offset);
+            found_param.param = (AP_Param *)(base + group_info[i].offset + group_offset);
+            found_param.var_type = (enum ap_var_type)type;
+            found_param.flags = group_info[i].flags;
+            return true;
         } else if (type == AP_PARAM_VECTOR3F) {
             // special case for finding Vector3f elements
             uint8_t suffix_len = strnlen(group_info[i].name, AP_MAX_NAME_SIZE);
@@ -917,27 +917,22 @@ AP_Param::find_group(const char *name, uint16_t vindex, ptrdiff_t group_offset,
                     continue;
                 }
                 AP_Float *v = (AP_Float *)(base + group_info[i].offset + group_offset);
-                *ptype = AP_PARAM_FLOAT;
-                switch (name[suffix_len+1]) {
-                case 'X':
-                    return (AP_Float *)&v[0];
-                case 'Y':
-                    return (AP_Float *)&v[1];
-                case 'Z':
-                    return (AP_Float *)&v[2];
-                }
+                found_param.param = &v[name[suffix_len+1] - 'X'];
+                found_param.var_type = AP_PARAM_FLOAT;
+                found_param.flags = group_info[i].flags;
+                return true;
             }
         }
     }
-    return nullptr;
+    return false;
 }
 
 
 // Find a variable by name.
 //
-AP_Param *
-AP_Param::find(const char *name, enum ap_var_type *ptype, uint16_t *flags)
+bool AP_Param::find(const char *name, FoundParamInfo &found_param)
 {
+    found_param.param = nullptr;
     for (uint16_t i=0; i<_num_vars; i++) {
         const auto &info = var_info(i);
         uint8_t type = info.type;
@@ -950,45 +945,35 @@ AP_Param::find(const char *name, enum ap_var_type *ptype, uint16_t *flags)
             if (group_info == nullptr) {
                 continue;
             }
-            AP_Param *ap = find_group(name + len, i, 0, group_info, ptype);
-            if (ap != nullptr) {
-                if (flags != nullptr) {
-                    uint32_t group_element = 0;
-                    const struct GroupInfo *ginfo;
-                    struct GroupNesting group_nesting {};
-                    uint8_t idx;
-                    ap->find_var_info(&group_element, ginfo, group_nesting, &idx);
-                    if (ginfo != nullptr) {
-                        *flags = ginfo->flags;
-                    } else {
-                        *flags = 0;
-                    }
-                }
-                return ap;
+            if (find_group(name + len, i, 0, group_info, found_param)) {
+                return true;
             }
             // we continue looking as we want to allow top level
             // parameter to have the same prefix name as group
             // parameters, for example CAM_P_G
         } else if (strcasecmp(name, info.name) == 0) {
-            *ptype = (enum ap_var_type)type;
             ptrdiff_t base;
             if (!get_base(info, base)) {
-                return nullptr;
+                return false;
             }
-            if (flags != nullptr) {
-                *flags = 0;
-            }
-            return (AP_Param *)base;
+            found_param.param = (AP_Param *)base;
+            found_param.var_type = (enum ap_var_type)type;
+            found_param.flags = 0;
+            // an unused dynamic (scripting) slot has an empty name and a
+            // null pointer
+            return found_param.param != nullptr;
         }
     }
-    return nullptr;
+    return false;
 }
 
 // Find a variable by index. Note that this is quite slow.
 //
-AP_Param *
-AP_Param::find_by_index(uint16_t idx, enum ap_var_type *ptype, ParamToken *token)
+bool AP_Param::find_by_index(uint16_t idx, FoundParamInfo &found_param)
 {
+    found_param.token = {};
+    ParamToken *token = &found_param.token;
+    enum ap_var_type *ptype = &found_param.var_type;
     AP_Param *ap;
     uint16_t count=0;
     for (ap=AP_Param::first(token, ptype);
@@ -996,12 +981,16 @@ AP_Param::find_by_index(uint16_t idx, enum ap_var_type *ptype, ParamToken *token
          ap=AP_Param::next_scalar(token, ptype)) {
         count++;
     }
-    return ap;    
+    found_param.param = ap;
+    return ap != nullptr;
 }
 
 // by-name equivalent of find_by_index()
-AP_Param* AP_Param::find_by_name(const char* name, enum ap_var_type *ptype, ParamToken *token)
+bool AP_Param::find_by_name(const char* name, FoundParamInfo &found_param)
 {
+    found_param.token = {};
+    ParamToken *token = &found_param.token;
+    enum ap_var_type *ptype = &found_param.var_type;
     AP_Param *ap;
     for (ap = AP_Param::first(token, ptype);
          ap && *ptype != AP_PARAM_GROUP && *ptype != AP_PARAM_NONE;
@@ -1021,7 +1010,8 @@ AP_Param* AP_Param::find_by_name(const char* name, enum ap_var_type *ptype, Para
             }
         }
     }
-    return ap;
+    found_param.param = ap;
+    return ap != nullptr;
 }
 
 /*
@@ -2028,12 +2018,13 @@ void AP_Param::convert_old_parameter(const struct ConversionInfo *info, float sc
     }
 
     // find the new variable in the variable structures
-    enum ap_var_type ptype;
-    AP_Param *ap2 = find(&info->new_name[0], &ptype);
-    if (ap2 == nullptr) {
+    FoundParamInfo found;
+    if (!find(&info->new_name[0], found)) {
         DEV_PRINTF("Unknown conversion '%s'\n", info->new_name);
         return;
     }
+    AP_Param *ap2 = found.param;
+    const enum ap_var_type ptype = found.var_type;
 
     // see if we can load it from EEPROM
     if (!(flags & CONVERT_FLAG_FORCE) && ap2->configured_in_storage()) {
@@ -2399,8 +2390,8 @@ bool AP_Param::count_defaults_in_file(const char *filename, uint16_t &num_defaul
         if (!parse_param_line(line, &pname, value, read_only)) {
             continue;
         }
-        enum ap_var_type var_type;
-        if (!find(pname, &var_type)) {
+        FoundParamInfo found;
+        if (!find(pname, found)) {
             continue;
         }
         num_defaults++;
@@ -2428,9 +2419,8 @@ bool AP_Param::read_param_defaults_file(const char *filename, bool last_pass, ui
         if (!parse_param_line(line, &pname, value, read_only)) {
             continue;
         }
-        enum ap_var_type var_type;
-        AP_Param *vp = find(pname, &var_type);
-        if (!vp) {
+        FoundParamInfo found;
+        if (!find(pname, found)) {
             if (last_pass) {
 #if ENABLE_DEBUG
                 ::printf("Ignored unknown param %s in defaults file %s\n",
@@ -2447,6 +2437,7 @@ bool AP_Param::read_param_defaults_file(const char *filename, bool last_pass, ui
             INTERNAL_ERROR(AP_InternalError::error_t::flow_of_control);
             break;
         }
+        AP_Param *vp = found.param;
         param_overrides[idx].object_ptr = vp;
         param_overrides[idx].value = value;
         param_overrides[idx].read_only = read_only;
@@ -2455,7 +2446,7 @@ bool AP_Param::read_param_defaults_file(const char *filename, bool last_pass, ui
         }
         idx++;
         if (!vp->configured_in_storage()) {
-            vp->set_float(value, var_type);
+            vp->set_float(value, found.var_type);
         }
     }
     AP::FS().close(file_apfs);
@@ -2571,8 +2562,8 @@ bool AP_Param::count_param_defaults(const volatile char *ptr, int32_t length, ui
             continue;
         }
 
-        enum ap_var_type var_type;
-        if (!find(pname, &var_type)) {
+        FoundParamInfo found;
+        if (!find(pname, found)) {
             continue;
         }
 
@@ -2634,9 +2625,8 @@ void AP_Param::load_param_defaults(const volatile char *ptr, int32_t length, boo
         if (!parse_param_line(line, &pname, value, read_only)) {
             continue;
         }
-        enum ap_var_type var_type;
-        AP_Param *vp = find(pname, &var_type);
-        if (!vp) {
+        FoundParamInfo found;
+        if (!find(pname, found)) {
             if (last_pass) {
 #if ENABLE_DEBUG && (AP_PARAM_MAX_EMBEDDED_PARAM > 0)
                 ::printf("Ignored unknown param %s from embedded region (offset=%u)\n",
@@ -2648,6 +2638,7 @@ void AP_Param::load_param_defaults(const volatile char *ptr, int32_t length, boo
             }
             continue;
         }
+        AP_Param *vp = found.param;
         param_overrides[idx].object_ptr = vp;
         param_overrides[idx].value = value;
         param_overrides[idx].read_only = read_only;
@@ -2656,7 +2647,7 @@ void AP_Param::load_param_defaults(const volatile char *ptr, int32_t length, boo
         }
         idx++;
         if (!vp->configured_in_storage()) {
-            vp->set_float(value, var_type);
+            vp->set_float(value, found.var_type);
         }
     }
     num_param_overrides = num_defaults;
@@ -2799,11 +2790,12 @@ void AP_Param::invalidate_count(void)
  */
 bool AP_Param::set_default_by_name(const char *name, float value)
 {
-    enum ap_var_type vtype;
-    AP_Param *vp = find(name, &vtype);
-    if (vp == nullptr) {
+    FoundParamInfo found;
+    if (!find(name, found)) {
         return false;
     }
+    AP_Param *vp = found.param;
+    const enum ap_var_type vtype = found.var_type;
     switch (vtype) {
     case AP_PARAM_INT8:
         ((AP_Int8 *)vp)->set_default(value);
@@ -2842,11 +2834,12 @@ void AP_Param::set_defaults_from_table(const struct defaults_table_struct *table
  */
 bool AP_Param::set_by_name(const char *name, float value)
 {
-    enum ap_var_type vtype;
-    AP_Param *vp = find(name, &vtype);
-    if (vp == nullptr) {
+    FoundParamInfo found;
+    if (!find(name, found)) {
         return false;
     }
+    AP_Param *vp = found.param;
+    const enum ap_var_type vtype = found.var_type;
     switch (vtype) {
     case AP_PARAM_INT8:
         ((AP_Int8 *)vp)->set(value);
@@ -2872,11 +2865,12 @@ bool AP_Param::set_by_name(const char *name, float value)
  */
 bool AP_Param::get(const char *name, float &value)
 {
-    enum ap_var_type vtype;
-    AP_Param *vp = find(name, &vtype);
-    if (vp == nullptr) {
+    FoundParamInfo found;
+    if (!find(name, found)) {
         return false;
     }
+    AP_Param *vp = found.param;
+    const enum ap_var_type vtype = found.var_type;
     switch (vtype) {
     case AP_PARAM_INT8:
         value = ((AP_Int8 *)vp)->get();
@@ -2905,11 +2899,12 @@ bool AP_Param::get(const char *name, float &value)
  */
 bool AP_Param::set_and_save_by_name(const char *name, float value)
 {
-    enum ap_var_type vtype;
-    AP_Param *vp = find(name, &vtype);
-    if (vp == nullptr) {
+    FoundParamInfo found;
+    if (!find(name, found)) {
         return false;
     }
+    AP_Param *vp = found.param;
+    const enum ap_var_type vtype = found.var_type;
     switch (vtype) {
     case AP_PARAM_INT8:
         ((AP_Int8 *)vp)->set_and_save(value);
@@ -2935,11 +2930,12 @@ bool AP_Param::set_and_save_by_name(const char *name, float value)
  */
 bool AP_Param::set_and_save_by_name_ifchanged(const char *name, float value)
 {
-    enum ap_var_type vtype;
-    AP_Param *vp = find(name, &vtype);
-    if (vp == nullptr) {
+    FoundParamInfo found;
+    if (!find(name, found)) {
         return false;
     }
+    AP_Param *vp = found.param;
+    const enum ap_var_type vtype = found.var_type;
     switch (vtype) {
     case AP_PARAM_INT8:
         ((AP_Int8 *)vp)->set_and_save_ifchanged(value);
@@ -3347,9 +3343,8 @@ bool AP_Param::add_param(uint8_t _key, uint8_t param_num, const char *pname, flo
     AP_Float &p = pvalues[param_num];
 
     // Check for conflicting name
-    enum ap_var_type existingType;
-    AP_Param* existingParam = find(fullName, &existingType);
-    if ((existingParam != nullptr) && ((existingType != AP_PARAM_FLOAT) || ((AP_Float*)existingParam != &p))) {
+    FoundParamInfo existing;
+    if (find(fullName, existing) && ((existing.var_type != AP_PARAM_FLOAT) || ((AP_Float*)existing.param != &p))) {
         // There is a existing parameter with this name (which is not this parameter from a previous script run)
         return false;
     }
