@@ -75,17 +75,6 @@ AP_Baro_Backend *AP_Baro_MS5611::probe(AP_HAL::Device &dev)
 }
 #endif  // AP_BARO_MS5611_ENABLED
 
-#if AP_BARO_MS5837_ENABLED
-bool AP_Baro_MS5837::init()
-{
-    if (!AP_Baro_MS56XX::init()) {
-        return false;
-    }
-    _frontend.set_type(_instance, AP_Baro::BARO_TYPE_WATER);
-    return true;
-}
-#endif // AP_BARO_MS5837_ENABLED
-
 bool AP_Baro_MS56XX::init()
 {
     _dev->get_semaphore()->take_blocking();
@@ -118,11 +107,6 @@ bool AP_Baro_MS56XX::init()
     _state = 0;
 
     memset(&_accum, 0, sizeof(_accum));
-
-    _instance = _frontend.register_sensor();
-
-    _dev->set_device_type(devtype());
-    set_bus_id(_instance, _dev->get_bus_id());
 
     // lower retries for run
     _dev->set_retries(3);
@@ -353,7 +337,7 @@ void AP_Baro_MS5611::_calculate()
 
     float pressure = (_D1*SENS/2097152 - OFF)/32768;
     float temperature = TEMP * 0.01f;
-    _copy_to_frontend(_instance, pressure, temperature);
+    _copy_to_frontend(instance, pressure, temperature);
 }
 #endif  // AP_BARO_MS5611_ENABLED
 
@@ -393,7 +377,7 @@ void AP_Baro_MS5607::_calculate()
 
     float pressure = (_D1*SENS/2097152 - OFF)/32768;
     float temperature = TEMP * 0.01f;
-    _copy_to_frontend(_instance, pressure, temperature);
+    _copy_to_frontend(instance, pressure, temperature);
 }
 #endif  // AP_BARO_MS5607_ENABLED
 
@@ -430,7 +414,7 @@ void AP_Baro_MS5637::_calculate()
 
     int32_t pressure = ((int64_t)raw_pressure * SENS / (int64_t)2097152 - OFF) / (int64_t)32768;
     float temperature = TEMP * 0.01f;
-    _copy_to_frontend(_instance, (float)pressure, temperature);
+    _copy_to_frontend(instance, (float)pressure, temperature);
 }
 #endif  // AP_BARO_MS5637_ENABLED
 
@@ -438,7 +422,7 @@ void AP_Baro_MS5637::_calculate()
 // Calculate Temperature and compensated Pressure in real units (Celsius degrees*100, mbar*100).
 void AP_Baro_MS5837::_calculate()
 {
-    if (devtype() == DEVTYPE_BARO_MS5837_02BA) {
+    if (device_type() == DEVTYPE_BARO_MS5837_02BA) {
         _calculate_5837_02ba();
     } else {
         _calculate_5837_30ba();
@@ -484,7 +468,7 @@ void AP_Baro_MS5837::_calculate_5837_30ba()
     pressure = pressure * 10; // MS5837 only reports to 0.1 mbar
     float temperature = TEMP * 0.01f;
 
-    _copy_to_frontend(_instance, (float)pressure, temperature);
+    _copy_to_frontend(instance, (float)pressure, temperature);
 }
 // Calculate Temperature and compensated Pressure in real units (Celsius degrees*100, mbar*100).
 void AP_Baro_MS5837::_calculate_5837_02ba() {
@@ -510,13 +494,13 @@ void AP_Baro_MS5837::_calculate_5837_02ba() {
     int64_t pressure = ((((int64_t)_D1 * SENS) >> 21) - OFF) >> 15;
 
     // Update frontend with calculated values
-    _copy_to_frontend(_instance, (float)pressure, (float)TEMP / 100);
+    _copy_to_frontend(instance, (float)pressure, (float)TEMP / 100);
 }
 
 // Use pressure sensitivity as a proxy for range determination
 // High sensitivity for the same number size implies the lower-range sensor variant
 // Threshold determined from datasheet example values and some sample sensors
-AP_Baro_Backend::DevTypes AP_Baro_MS5837::devtype() const {
+AP_Baro_Backend::DevTypes AP_Baro_MS5837::device_type() const {
     if (_cal_reg.c1 > MS5837_30BA_02BA_SELECTION_THRESHOLD) {
         return DEVTYPE_BARO_MS5837_02BA;
     }

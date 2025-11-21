@@ -26,13 +26,26 @@ public:
 
     AP_Baro_HALDev(AP_HAL::Device &__dev);
 
-    // calls init() on sensor; deletes it and returns nullptr if that fails
+    // calls init() on sensor and registers it with the frontend; deletes
+    // it and returns nullptr if init() fails
     static AP_Baro_HALDev *probe_sensor(AP_Baro_HALDev *sensor);
 
 protected:
 
-    // probe for and configure the sensor; returns false if it is not present
+    // probe for and configure the sensor; returns false if it is not
+    // present.  The sensor is not registered until this has succeeded, so
+    // instance must not be used here.
     virtual bool init() = 0;
+
+    // type of the sensor found by init(), used in the sensor's bus ID
+    virtual DevTypes device_type() const = 0;
+
+    // medium the sensor measures the pressure of
+    virtual AP_Baro::baro_type_t baro_type() const { return AP_Baro::BARO_TYPE_AIR; }
+
+    // frontend instance number, set after init() has succeeded.  The
+    // periodic callback can run before then, so must not use this.
+    uint8_t instance;
 
     // the same device under both of the names the drivers use for it
     AP_HAL::Device *dev;

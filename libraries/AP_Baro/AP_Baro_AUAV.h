@@ -34,14 +34,14 @@ public:
         return probe_sensor(NEW_NOTHROW AP_Baro_AUAV(dev));
     }
 
+    DevTypes device_type() const override { return DEVTYPE_BARO_AUAV; }
+
 protected:
     bool init() override;
 
     void timer();
 
     AUAV_Pressure_sensor sensor { dev, AUAV_Pressure_sensor::Type::Absolute };
-
-    uint8_t instance;
 
     uint32_t count;
     float pressure_sum;

@@ -75,10 +75,10 @@ bool AP_Baro_BMP388::init()
 
     switch (whoami) {
     case BMP388_ID:
-        dev->set_device_type(DEVTYPE_BARO_BMP388);
+        devtype = DEVTYPE_BARO_BMP388;
         break;
     case BMP390_ID:
-        dev->set_device_type(DEVTYPE_BARO_BMP390);
+        devtype = DEVTYPE_BARO_BMP390;
         break;
     default:
         return false;
@@ -103,10 +103,6 @@ bool AP_Baro_BMP388::init()
 
     // normal mode, temp and pressure
     dev->write_register(BMP388_REG_PWR_CTRL, 0x33, true);
-
-    instance = _frontend.register_sensor();
-
-    set_bus_id(instance, dev->get_bus_id());
 
     // request 50Hz update
     dev->register_periodic_callback(20 * AP_USEC_PER_MSEC, FUNCTOR_BIND_MEMBER(&AP_Baro_BMP388::timer, void));

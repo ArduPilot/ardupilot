@@ -11,8 +11,8 @@ AP_Baro_HALDev::AP_Baro_HALDev(AP_HAL::Device &__dev)
     , _dev(&__dev)
 { }
 
-// initialise sensor, returning it if it was found.  Deletes sensor and
-// returns nullptr if it was not.
+// initialise sensor and register it with the frontend, returning it if
+// it was found.  Deletes sensor and returns nullptr if it was not.
 AP_Baro_HALDev *AP_Baro_HALDev::probe_sensor(AP_Baro_HALDev *sensor)
 {
     if (sensor == nullptr) {
@@ -22,6 +22,17 @@ AP_Baro_HALDev *AP_Baro_HALDev::probe_sensor(AP_Baro_HALDev *sensor)
         delete sensor;
         return nullptr;
     }
+
+    // device_type() may depend on what init() found, so register afterwards
+    sensor->instance = sensor->_frontend.register_sensor();
+    {
+        // init() has registered the periodic callback, so take the bus lock
+        WITH_SEMAPHORE(sensor->dev->get_semaphore());
+        sensor->dev->set_device_type(sensor->device_type());
+        sensor->set_bus_id(sensor->instance, sensor->dev->get_bus_id());
+    }
+    sensor->_frontend.set_type(sensor->instance, sensor->baro_type());
+
     return sensor;
 }
 

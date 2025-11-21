@@ -40,9 +40,7 @@ protected:
     void fix_config_bits32(int32_t &v, uint8_t bits) const;
     virtual void set_config_registers(void);
     void check_health();
-    virtual DevTypes device_type(void) const { return DEVTYPE_BARO_DPS280; }
-
-    uint8_t instance;
+    DevTypes device_type(void) const override { return DEVTYPE_BARO_DPS280; }
 
     uint32_t count;
     uint8_t err_count;
