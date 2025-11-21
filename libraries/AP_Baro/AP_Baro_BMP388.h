@@ -1,11 +1,10 @@
 #pragma once
 
-#include "AP_Baro_Backend.h"
+#include "AP_Baro_config.h"
 
 #if AP_BARO_BMP388_ENABLED
 
-#include <AP_HAL/AP_HAL.h>
-#include <AP_HAL/Device.h>
+#include "AP_Baro_HALDev.h"
 
 #ifndef HAL_BARO_BMP388_I2C_ADDR
  #define HAL_BARO_BMP388_I2C_ADDR  (0x76)
@@ -14,24 +13,30 @@
  #define HAL_BARO_BMP388_I2C_ADDR2 (0x77)
 #endif
 
-class AP_Baro_BMP388 : public AP_Baro_Backend
+namespace AP_HAL {
+    class Device;
+}
+
+class AP_Baro_BMP388 : public AP_Baro_HALDev
 {
 public:
-    AP_Baro_BMP388(AP_Baro &baro, AP_HAL::Device &_dev);
+
+    using AP_Baro_HALDev::AP_Baro_HALDev;
 
     /* AP_Baro public interface: */
     void update() override;
 
-    static AP_Baro_Backend *probe(AP_Baro &baro, AP_HAL::Device &_dev);
+    static AP_Baro_Backend *probe(AP_Baro &baro, AP_HAL::Device &_dev) {
+        // probe_sensor will have deleted this allocation if it returns nullptr:
+        return probe_sensor(NEW_NOTHROW AP_Baro_BMP388(_dev));
+    }
 
 private:
 
-    bool init(void);
+    bool init(void) override;
     void timer(void);
     void update_temperature(uint32_t);
     void update_pressure(uint32_t);
-
-    AP_HAL::Device *dev;
 
     uint8_t instance;
     float pressure_sum;
