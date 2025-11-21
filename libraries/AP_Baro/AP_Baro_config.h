@@ -17,6 +17,11 @@
 #define AP_BARO_CALIBRATION_ENABLED 1
 #endif
 
+// base class for backends which talk to a sensor through an AP_HAL::Device
+#ifndef AP_BARO_HALDEV_ENABLED
+#define AP_BARO_HALDEV_ENABLED 1
+#endif
+
 // backend support:
 #ifndef AP_BARO_BACKEND_DEFAULT_ENABLED
 #define AP_BARO_BACKEND_DEFAULT_ENABLED 1

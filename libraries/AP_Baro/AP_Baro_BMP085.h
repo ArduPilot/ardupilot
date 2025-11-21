@@ -1,29 +1,38 @@
 #pragma once
 
-#include "AP_Baro_Backend.h"
+#include "AP_Baro_config.h"
 
 #if AP_BARO_BMP085_ENABLED
 
-#include <AP_HAL/AP_HAL.h>
-#include <AP_HAL/I2CDevice.h>
+#include "AP_Baro_HALDev.h"
+
 #include <Filter/Filter.h>
 
 #ifndef HAL_BARO_BMP085_I2C_ADDR
 #define HAL_BARO_BMP085_I2C_ADDR        (0x77)
 #endif
 
-class AP_Baro_BMP085 : public AP_Baro_Backend {
+namespace AP_HAL {
+    class Device;
+    class DigitalSource;
+};
+
+class AP_Baro_BMP085 : public AP_Baro_HALDev {
 public:
-    AP_Baro_BMP085(AP_Baro &baro, AP_HAL::Device &dev);
 
     /* AP_Baro public interface: */
     void update() override;
 
-    static AP_Baro_Backend *probe(AP_Baro &baro, AP_HAL::Device &dev);
-
+    static AP_Baro_Backend *probe(class AP_Baro &unused, AP_HAL::Device &dev) {
+        // probe_sensor will have deleted this allocation if it returns nullptr:
+        return probe_sensor(NEW_NOTHROW AP_Baro_BMP085(dev));
+    }
 
 private:
-    bool _init();
+
+    using AP_Baro_HALDev::AP_Baro_HALDev;
+
+    bool init() override;
 
     void _cmd_read_pressure();
     void _cmd_read_temp();
@@ -38,7 +47,6 @@ private:
     bool     _read_prom(uint16_t *prom);
 
 
-    AP_HAL::Device *_dev;
     AP_HAL::DigitalSource *_eoc;
 
     uint8_t _instance;

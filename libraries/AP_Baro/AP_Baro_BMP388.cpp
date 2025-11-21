@@ -12,11 +12,15 @@
    You should have received a copy of the GNU General Public License
    along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
-#include "AP_Baro_BMP388.h"
+#include "AP_Baro_config.h"
 
 #if AP_BARO_BMP388_ENABLED
 
+#include "AP_Baro_BMP388.h"
+
 #include <AP_Math/AP_Math.h>
+#include <AP_HAL/AP_HAL.h>
+#include <AP_HAL/Device.h>
 
 extern const AP_HAL::HAL &hal;
 
@@ -54,27 +58,8 @@ extern const AP_HAL::HAL &hal;
 
 #define BMP388_SOFT_RESET    0xB6
 
-AP_Baro_BMP388::AP_Baro_BMP388(AP_Baro &baro, AP_HAL::Device &_dev)
-    : AP_Baro_Backend(baro)
-    , dev(&_dev)
-{
-}
-
-AP_Baro_Backend *AP_Baro_BMP388::probe(AP_Baro &baro, AP_HAL::Device &_dev)
-{
-    AP_Baro_BMP388 *sensor = NEW_NOTHROW AP_Baro_BMP388(baro, _dev);
-    if (!sensor || !sensor->init()) {
-        delete sensor;
-        return nullptr;
-    }
-    return sensor;
-}
-
 bool AP_Baro_BMP388::init()
 {
-    if (!dev) {
-        return false;
-    }
     WITH_SEMAPHORE(dev->get_semaphore());
 
     dev->set_speed(AP_HAL::Device::SPEED_HIGH);
