@@ -23,7 +23,7 @@ public:
     /* AP_Baro public interface: */
     void update() override;
 
-    static AP_Baro_Backend *probe(AP_Baro &baro, AP_HAL::Device &dev) {
+    static AP_Baro_Backend *probe(AP_HAL::Device &dev) {
         // probe_sensor will have deleted this allocation if it returns nullptr:
         return probe_sensor(NEW_NOTHROW AP_Baro_DPS280(dev));
     }
@@ -69,7 +69,7 @@ class AP_Baro_DPS310 : public AP_Baro_DPS280 {
     // like DPS280 but workaround for temperature bug
 public:
     using AP_Baro_DPS280::AP_Baro_DPS280;
-    static AP_Baro_Backend *probe(AP_Baro &baro, AP_HAL::Device &dev) {
+    static AP_Baro_Backend *probe(AP_HAL::Device &dev) {
         // probe_sensor will have deleted this allocation if it returns nullptr:
         return probe_sensor(NEW_NOTHROW AP_Baro_DPS310(dev));
     }

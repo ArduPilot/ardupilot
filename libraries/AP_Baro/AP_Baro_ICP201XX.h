@@ -11,7 +11,7 @@ class AP_Baro_ICP201XX : public AP_Baro_HALDev
 public:
     void update() override;
 
-    static AP_Baro_Backend *probe(AP_Baro &baro, AP_HAL::Device &dev) {
+    static AP_Baro_Backend *probe(AP_HAL::Device &dev) {
         // probe_sensor will have deleted this allocation if it returns nullptr:
         return probe_sensor(NEW_NOTHROW AP_Baro_ICP201XX(dev));
     }
