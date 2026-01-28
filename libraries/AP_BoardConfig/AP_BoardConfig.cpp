@@ -514,7 +514,7 @@ void AP_BoardConfig::init()
     
 #if CONFIG_HAL_BOARD == HAL_BOARD_CHIBIOS && HAL_OS_POSIX_IO
     const int8_t configured_slowdown = _sdcard_slowdown.get();
-    uint8_t slowdown = constrain_int16(configured_slowdown, 0, 32);
+    uint8_t slowdown = constrain_int8(configured_slowdown, 0, 32);
     const uint8_t max_slowdown = 8;
     bool mounted;
     do {
