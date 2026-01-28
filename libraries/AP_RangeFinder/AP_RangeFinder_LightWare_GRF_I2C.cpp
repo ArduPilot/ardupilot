@@ -105,7 +105,7 @@ void AP_RangeFinder_LightWare_GRF_I2C::run_config_step()
     // Cap the user-set rate so a misconfigured GRF_RATE doesn't escape onto
     // the bus. The ceiling is well above the datasheet max — sane values
     // pass through untouched.
-    const uint32_t rate_value = constrain_int16(update_rate, 1, GRF_MAX_RATE_HZ);
+    const uint32_t rate_value = constrain_int16(int16_t(update_rate.get()), 1, GRF_MAX_RATE_HZ);
 
     switch (_config_step) {
     case ConfigStep::WRITE_UPDATE_RATE:
