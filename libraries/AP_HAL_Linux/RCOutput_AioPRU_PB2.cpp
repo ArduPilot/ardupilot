@@ -244,7 +244,9 @@ void RCOutput_AioPRU_PB2::push_internal()
       for (uint8_t i = 0; i < (RC_CHAN_COUNT); i++) {
          if (pending_mask & (1U << i)) {
             uint16_t pwm = period[i];
-            pwm = constrain_int16(pwm, 1000, 2000);
+            // int16_t is deliberate: a PWM of 32768 or more wraps negative and
+            // clamps to the low bound, as it did before constrain became type-safe
+            pwm = constrain_int16(int16_t(pwm), 1000, 2000);
             uint16_t value = 2 * (pwm - 1000);
             if (value != 0) {
                // dshot values are from 48 to 2047. Zero means off.
