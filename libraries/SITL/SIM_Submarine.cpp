@@ -234,7 +234,7 @@ float Submarine::calculate_buoyancy_acceleration()
 {
     // position.z is the depth of the centre of the frame, so the frame starts to enter the
     // water at -height/2 and is completely below the water level at +height/2
-    const float submerged_proportion = constrain_float(position.z + frame_property.height/2, 0, frame_property.height) / frame_property.height;
+    const float submerged_proportion = constrain_double(position.z + frame_property.height/2, 0, frame_property.height) / frame_property.height;
 
     // Gravity is applied separately in Aircraft::update_dynamics. This return is buoyant
     // acceleration only (upward in NED), which scales with displaced volume. Fully
