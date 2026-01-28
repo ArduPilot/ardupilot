@@ -171,7 +171,7 @@ void Copter::rate_controller_thread()
     RateControllerRates rates;
     rates.gyro_instance = ins.get_rate_loop_gyro_instance();
 
-    uint8_t target_rate_decimation = constrain_int16(g2.att_decimation.get(), 1,
+    uint8_t target_rate_decimation = constrain_int16(int16_t(g2.att_decimation.get()), 1,
                                                      MAX(DIV_ROUND_INT(ins.get_raw_gyro_rate_hz(rates.gyro_instance), AP::scheduler().get_loop_rate_hz()), 1));
     uint8_t rate_decimation = target_rate_decimation;
 
@@ -247,8 +247,8 @@ void Copter::rate_controller_thread()
         if (gyro_instance != rates.gyro_instance) {
             const uint16_t prev_gyro_rate_hz = MAX(ins.get_raw_gyro_rate_hz(rates.gyro_instance), 1U);
             const uint8_t max_rate_decimation = MAX(DIV_ROUND_INT(gyro_rate_hz, AP::scheduler().get_loop_rate_hz()), 1);
-            target_rate_decimation = constrain_int16(g2.att_decimation.get(), 1, max_rate_decimation);
-            rate_decimation = constrain_int16(DIV_ROUND_INT(uint32_t(rate_decimation) * gyro_rate_hz, prev_gyro_rate_hz),
+            target_rate_decimation = constrain_int16(int16_t(g2.att_decimation.get()), 1, max_rate_decimation);
+            rate_decimation = constrain_uint32(DIV_ROUND_INT(uint32_t(rate_decimation) * gyro_rate_hz, prev_gyro_rate_hz),
                                               target_rate_decimation, max_rate_decimation);
             rates.gyro_instance = gyro_instance;
             rate_controller_set_rates(rate_decimation, rates, false);
@@ -385,7 +385,7 @@ void Copter::rate_controller_thread()
         now_ms = AP_HAL::millis();
 
         // make sure we have the latest target rate
-        target_rate_decimation = constrain_int16(g2.att_decimation.get(), 1,
+        target_rate_decimation = constrain_int16(int16_t(g2.att_decimation.get()), 1,
                                                  MAX(DIV_ROUND_INT(gyro_rate_hz, AP::scheduler().get_loop_rate_hz()), 1));
         if (now_ms - last_notch_sample_ms >= 1000 || !was_using_rate_thread) {
             // update the PID notch sample rate at 1Hz if we are
