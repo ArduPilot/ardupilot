@@ -414,7 +414,16 @@ public:
         Type type;
     };
 
-    static const ParamMetadata* const _param_metadata[];
+    // tables for the types whose names belong to the vehicle, defined
+    // at compile time by Copter and Plane
+    struct VehicleMetadata {
+        const ParamMetadata &servo_function;
+        const ParamMetadata &flight_mode;
+        const ParamMetadata &failsafe_action;
+        const ParamMetadata &failsafe_action_1;
+        const ParamMetadata &failsafe_action_2;
+    };
+    static const VehicleMetadata vehicle_metadata;
 
     AP_OSD_ParamSetting() {};
     AP_OSD_ParamSetting(uint8_t param_number);
@@ -437,10 +446,7 @@ public:
     void guess_ranges(bool force = false);
     void save_as_new();
 
-    const ParamMetadata* get_custom_metadata() const {
-        return (_type > 0 && _type < uint8_t(Type::NUM_TYPES))
-            ? _param_metadata[_type - 1] : nullptr;
-    }
+    const ParamMetadata* get_custom_metadata() const;
 
     // User settable parameters
     static const struct AP_Param::GroupInfo var_info[];
