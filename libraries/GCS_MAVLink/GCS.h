@@ -598,6 +598,9 @@ protected:
     virtual MAV_RESULT handle_command_int_packet(const mavlink_command_int_t &packet, const mavlink_message_t &msg);
     MAV_RESULT handle_command_int_external_position_estimate(const mavlink_command_int_t &packet);
     MAV_RESULT handle_command_int_external_wind_estimate(const mavlink_command_int_t &packet);
+    // defined only when AP_ACTUATORS_ENABLED; that depends on the vehicle
+    // type, which is not available to all files including this header
+    MAV_RESULT handle_command_do_set_actuator(const mavlink_command_int_t &packet);
 
 #if AP_HOME_ENABLED
     MAV_RESULT handle_command_do_set_home(const mavlink_command_int_t &packet);
@@ -898,7 +901,20 @@ private:
     MAV_RESULT handle_servorelay_message(const mavlink_command_int_t &packet);
     bool send_relay_status() const;
 
-    static bool command_long_stores_location(const MAV_CMD command);
+    // how a command's param5/param6 are converted when a COMMAND_LONG
+    // is canonicalised into a COMMAND_INT's x/y
+    enum class CommandLongScaling : uint8_t {
+        NONE,       // values are truncated to integers
+        LOCATION,   // latitude/longitude, scaled by 1e7 (p5/p6 and p7 form a Location)
+        UNIT_RANGE, // value in [-1,1], scaled by 1e7; NaN is carried as INT32_MAX
+    };
+    static CommandLongScaling command_long_scaling(const MAV_CMD command);
+    // returns a value suitable for COMMAND_INT.x or y based on a value
+    // coming in from COMMAND_LONG.p5 or p6:
+    static int32_t convert_COMMAND_LONG_loc_param(float param, CommandLongScaling scaling);
+    static bool command_long_stores_location(const MAV_CMD command) {
+        return command_long_scaling(command) == CommandLongScaling::LOCATION;
+    }
 
     bool calibrate_gyros();
 
