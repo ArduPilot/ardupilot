@@ -15,6 +15,13 @@ from unittest.mock import patch
 
 from test_new_boards import TestNewBoards
 
+README_SECTIONS = ['Features', 'Pinout', 'UART Mapping', 'RC Input', 'PWM Output', 'Battery Monitoring']
+
+
+def readme(sections=README_SECTIONS):
+    '''returns README.md content with the given second-level headings'''
+    return '# Test board\n\n![Board](board.png)\n' + ''.join(f'\n## {s}\n\ntext\n' for s in sections)
+
 
 class NewBoardChecksTest(unittest.TestCase):
     def setUp(self):
@@ -78,7 +85,7 @@ class NewBoardChecksTest(unittest.TestCase):
 
     def test_new_board_with_documentation_and_binary_builds_both(self):
         Path(self.main_hwdef).write_text('')
-        (self.hwdef_dir / 'README.md').write_text('# Test board\n\n![Board](board.png)\n')
+        (self.hwdef_dir / 'README.md').write_text(readme())
         (self.hwdef_dir / 'board.png').write_bytes(b'')
         self.added.update({self.main_hwdef, self.binary, str(self.hwdef_dir / 'board.png')})
         self.checker.run_git.return_value = ''
@@ -86,9 +93,49 @@ class NewBoardChecksTest(unittest.TestCase):
         self.checker.build_board.assert_called_once_with(self.board)
         self.checker.build_bootloader.assert_called_once_with(self.board)
 
+    def run_with_readme(self, content):
+        '''run the checks on a new board with the given README.md'''
+        Path(self.main_hwdef).write_text('')
+        (self.hwdef_dir / 'README.md').write_text(content)
+        (self.hwdef_dir / 'board.png').write_bytes(b'')
+        self.added.update({self.main_hwdef, self.binary, str(self.hwdef_dir / 'board.png')})
+        self.checker.run_git.return_value = ''
+        self.checker.run()
+
+    def test_readme_missing_heading_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, 'missing required headings: ## Pinout$'):
+            self.run_with_readme(readme([s for s in README_SECTIONS if s != 'Pinout']))
+
+    def test_readme_todo_comment_is_not_a_heading(self):
+        content = readme().replace('## Pinout', '<!-- TODO: add Pinout content -->')
+        with self.assertRaisesRegex(ValueError, 'missing required headings: ## Pinout$'):
+            self.run_with_readme(content)
+
+    def test_readme_heading_in_code_block_is_ignored(self):
+        content = readme().replace('## Pinout', '```\n## Pinout\n```')
+        with self.assertRaisesRegex(ValueError, 'missing required headings: ## Pinout$'):
+            self.run_with_readme(content)
+
+    def test_readme_headings_out_of_order_are_rejected(self):
+        with self.assertRaisesRegex(ValueError, 'wrong order'):
+            self.run_with_readme(readme(['Pinout', 'Features'] + README_SECTIONS[2:]))
+
+    def test_readme_other_headings_are_accepted_anywhere(self):
+        content = readme(['Where to Buy', 'Specifications', 'Pinout', 'UART Mapping', 'RC input',
+                          'PWM Outputs', 'OSD Support', 'Battery Monitoring', 'Loading Firmware'])
+        self.run_with_readme(content.replace('## Pinout\n', '## Pinout\n\n### Top side\n'))
+        self.checker.build_board.assert_called_once_with(self.board)
+
+    def test_readme_headings_not_required_for_periph_or_sitl(self):
+        for (hal, is_ap_periph) in (('SITL', False), ('ChibiOS', True)):
+            with self.subTest(hal=hal):
+                self.board.hal = hal
+                self.board.is_ap_periph = is_ap_periph
+                self.run_with_readme(readme([]))
+
     def test_image_over_1MB_is_rejected(self):
         Path(self.main_hwdef).write_text('')
-        (self.hwdef_dir / 'README.md').write_text('# Test board\n\n![Board](board.png)\n')
+        (self.hwdef_dir / 'README.md').write_text(readme())
         image = self.hwdef_dir / 'board.png'
         image.write_bytes(b'\0' * (1024 * 1024 + 1))
         self.added.update({self.main_hwdef, self.binary, str(image)})
@@ -98,7 +145,7 @@ class NewBoardChecksTest(unittest.TestCase):
 
     def test_image_of_exactly_1MB_is_accepted(self):
         Path(self.main_hwdef).write_text('')
-        (self.hwdef_dir / 'README.md').write_text('# Test board\n\n![Board](board.png)\n')
+        (self.hwdef_dir / 'README.md').write_text(readme())
         image = self.hwdef_dir / 'board.png'
         image.write_bytes(b'\0' * (1024 * 1024))
         self.added.update({self.main_hwdef, self.binary, str(image)})
