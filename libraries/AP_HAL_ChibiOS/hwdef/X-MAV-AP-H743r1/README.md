@@ -7,7 +7,7 @@ It brings you ultimate performance, stability, and reliability in every aspect.
 
 ![AP-H743-R1](ap-h743r1-main.png)
 
-## Processors & Sensors
+## Features
 
 - FMU Processor: STM32H743VIT6
 - 32 Bit Arm® Cortex®-M7, 480MHz, 2MB flash memory, 1MB RAM
@@ -18,7 +18,7 @@ It brings you ultimate performance, stability, and reliability in every aspect.
 - Mag: QMC5883P
 - Barometer: SPL06
 
-## Interfaces
+### Interfaces
 
 - 15x PWM Servo Outputs
 - 1x Dedicated S.Bus Input
@@ -31,19 +31,9 @@ It brings you ultimate performance, stability, and reliability in every aspect.
 - FMU Debug
 - IO Debug
 
-## Purchase Channels
+## Pinout
 
-Order from [X-MAV](https://www.x-mav.cn/).
-
-## Radio Control
-
-The SBUS-in pin supports all unidirectional RC protocols. For bi-directional RC systems (CRSF/ELRS,etc.) you will need to use a UART/SERIAL port such as SERIAL4:
-
-- Set SERIAL4_PROTOCOL to "23"
-- PPM is not supported.
-- FPort requires connection to TX4 and RX4 via a bi-directional inverter. See [FPort receivers](https://ardupilot.org/copter/docs/common-FPort-receivers.html)
-- CRSF/ELRS also requires a TX4 connection, in addition to RX4, and automatically provides telemetry.
-- SRXL2 requires a connection to TX4 and automatically provides telemetry. Set SERIAL4_OPTIONS to "4".
+![AP-H743-R1 pinouts](ap-h743r1-pinouts.png)
 
 ## UART Mapping
 
@@ -56,6 +46,16 @@ all UARTs have DMA
 - SERIAL4 -> UART4 (MAVLink2)
 - SERIAL5 -> UART7 (User)
 - SERIAL6 -> UART8 (User)
+
+## RC Input
+
+The SBUS-in pin supports all unidirectional RC protocols. For bi-directional RC systems (CRSF/ELRS,etc.) you will need to use a UART/SERIAL port such as SERIAL4:
+
+- Set SERIAL4_PROTOCOL to "23"
+- PPM is not supported.
+- FPort requires connection to TX4 and RX4 via a bi-directional inverter. See [FPort receivers](https://ardupilot.org/copter/docs/common-FPort-receivers.html)
+- CRSF/ELRS also requires a TX4 connection, in addition to RX4, and automatically provides telemetry.
+- SRXL2 requires a connection to TX4 and automatically provides telemetry. Set SERIAL4_OPTIONS to "4".
 
 ## PWM Output
 
@@ -113,9 +113,9 @@ The default battery parameters are:
 - BATT_VOLT_MULT 18.5
 - BATT_AMP_PERVLT 40
 
-## Pinouts
+## Purchase Channels
 
-![AP-H743-R1 pinouts](ap-h743r1-pinouts.png)
+Order from [X-MAV](https://www.x-mav.cn/).
 
 ## Mechanical
 

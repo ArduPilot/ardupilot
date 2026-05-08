@@ -6,7 +6,7 @@ the above image and some content courtesy of [ATOMRC](http://atomrc.com/)
 
 > **Note:** Due to flash memory limitations, this board does not include all ArduPilot features. See [Firmware Limitations](https://ardupilot.org/copter/docs/common-limited-firmware.html) for details.
 
-## Specifications
+## Features
 
 - **Processor**
 
@@ -43,10 +43,6 @@ the above image and some content courtesy of [ATOMRC](http://atomrc.com/)
   - 50mm x 30mm x 12mm
   - 21g
 
-## Where to Buy
-
-[ATOMRC](https://atomrc.com)
-
 ## Pinout
 
 tbd
@@ -62,14 +58,6 @@ tbd
 - SERIAL6 = USER = USART6 (DMA capable)
 
 Serial protocols shown are defaults, but can be adjusted to personal preferences.
-
-## Dshot capability
-
-All motor/servo outputs are Dshot and PWM capable. Outputs 1/2 and 6/7 are Bi-Directional DSHot capable.
-
-Mixing Dshot and normal PWM operation for outputs is restricted into groups, ie. enabling Dshot for an output in a group requires that ALL outputs in that group be configured and used as Dshot, rather than PWM outputs. The output groups that must be the same (PWM rate or Dshot, when configured as a normal servo/motor output) are: 1/2, 3/4, 5/6/7, 8/9/10, and 11/12(LED).
-
-> **Note:** PWM12 is marked as "LED" and defaulted to serial led protocol, so output 11 must also be used for serial LED unless output 12 function is changed.
 
 ## RC Input
 
@@ -87,6 +75,14 @@ The SBUS pin, is passed by an inverter to RX2 (UART2 RX). UART2 is defaulted to 
 
 > **Note:** the 5v pin above the SBUS pin is powered when USB is connected. All other 5V pins are only powered when battery is present.
 
+## PWM Output
+
+All motor/servo outputs are Dshot and PWM capable. Outputs 1/2 and 6/7 are Bi-Directional DSHot capable.
+
+Mixing Dshot and normal PWM operation for outputs is restricted into groups, ie. enabling Dshot for an output in a group requires that ALL outputs in that group be configured and used as Dshot, rather than PWM outputs. The output groups that must be the same (PWM rate or Dshot, when configured as a normal servo/motor output) are: 1/2, 3/4, 5/6/7, 8/9/10, and 11/12(LED).
+
+> **Note:** PWM12 is marked as "LED" and defaulted to serial led protocol, so output 11 must also be used for serial LED unless output 12 function is changed.
+
 ## Battery Monitoring
 
 These settings are set as defaults when the firmware is loaded (except `BATT_AMP_PERVLT` which needs to be changed from the default value). However, if they are ever lost, you can manually set the parameters:
@@ -97,6 +93,10 @@ Enable Battery monitor with `BATT_MONITOR=4`, then reboot, then set:
 - BATT_CURR_PIN = 11
 - BATT_VOLT_MULT = 11
 - BATT_AMP_PERVLT = 30
+
+## Where to Buy
+
+[ATOMRC](https://atomrc.com)
 
 ## Connecting a GPS/Compass module
 

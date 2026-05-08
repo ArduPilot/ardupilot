@@ -24,21 +24,7 @@ The PixPilot-V6PRO flight controller is sold by a range of resellers listed at [
 - servo rail BEC independent power input for servos
 - external safety Switch
 
-## Picture
-
-![PixPilot-V6PRO](PixPilot-V6Pro-1.png "PixPilot-V6Pro-1")
-![PixPilot-V6PRO](PixPilot-V6Pro-2.png "PixPilot-V6Pro-2")
-
-## UART Mapping
-
-- SERIAL0 -> console (primary mavlink, usually USB)
-- SERIAL1 -> USART2 (Telem1,MAVLINK2) (DMA capable)
-- SERIAL2 -> USART3 (Telem2, MAVLink2) (DMA capable)
-- SERIAL3 -> UART4 (GPS1) (TX is DMA capable)
-- SERIAL4 -> UART8 (GPS2) (RX is DMA capable)
-- SERIAL5 -> UART7   (USER)
-
-## Connector pin assignments
+## Pinout
 
 ### POWER_CAN1 port, POWER_CAN2 ports
 
@@ -125,13 +111,22 @@ The PixPilot-V6PRO flight controller is sold by a range of resellers listed at [
 | 5 | GND | GND |
 | 6 | GND | GND |
 
-## PWM Output
+## UART Mapping
 
-The first 8 outputs (MAIN) are controlled by the STM32F103 IO controller and support all PWM output formats. DShot on these outputs requires [BRD_IO_DSHOT](https://ardupilot.org/copter/docs/parameters.html#brd-io-dshot-load-dshot-fw-on-io) to be set to 1, followed by a reboot, which loads the DShot firmware onto the IO controller. Doing so disables PPM, DSM, iBus, SUMD, SRXL and ST24 input on the IO controller's RC input pin. SBUS and FPort on that pin, and DSM receivers on the DSM port, continue to work.
+- SERIAL0 -> console (primary mavlink, usually USB)
+- SERIAL1 -> USART2 (Telem1,MAVLINK2) (DMA capable)
+- SERIAL2 -> USART3 (Telem2, MAVLink2) (DMA capable)
+- SERIAL3 -> UART4 (GPS1) (TX is DMA capable)
+- SERIAL4 -> UART8 (GPS2) (RX is DMA capable)
+- SERIAL5 -> UART7   (USER)
 
 ## RC Input
 
 All compatible RC protocols can be decoded by attaching the Receiver's output to the SBUS input pin next to the Servo/Output VCC input connector. Note that some protocols such as CRSF or FPort including telemetry, require connection to, and setup of, one of the UARTs instead of this pin.
+
+## PWM Output
+
+The first 8 outputs (MAIN) are controlled by the STM32F103 IO controller and support all PWM output formats. DShot on these outputs requires [BRD_IO_DSHOT](https://ardupilot.org/copter/docs/parameters.html#brd-io-dshot-load-dshot-fw-on-io) to be set to 1, followed by a reboot, which loads the DShot firmware onto the IO controller. Doing so disables PPM, DSM, iBus, SUMD, SRXL and ST24 input on the IO controller's RC input pin. SBUS and FPort on that pin, and DSM receivers on the DSM port, continue to work.
 
 ## Battery Monitoring
 
@@ -147,6 +142,11 @@ Enable Battery monitor with `BATT_MONITOR=4`, then reboot, then set:
 - BATT2_CURR_PIN = 4
 - BATT2_VOLT_MULT = 18.0
 - BATT2_AMP_PERVLT = 24.0
+
+## Picture
+
+![PixPilot-V6PRO](PixPilot-V6Pro-1.png "PixPilot-V6Pro-1")
+![PixPilot-V6PRO](PixPilot-V6Pro-2.png "PixPilot-V6Pro-2")
 
 ## DroneCAN capability
 

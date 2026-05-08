@@ -6,11 +6,7 @@ Raspberry Pi Zero 2 for low cost onboard computing applications.
 
 ![PrincipIoT H7 Pi](H7-Pi-board-image.jpg)
 
-## Where to Buy
-
-[PrincipIoT Website](https://principiot.com>)
-
-## Specifications
+## Features
 
 - Processor
 
@@ -110,6 +106,24 @@ All outputs are directly wired to the H743 MCU. All 8 outputs support normal
 PWM output formats. All outputs support DShot, outputs 1-6 support
 Bi-Directional DShot.
 
+## Battery Monitoring
+
+The board has a internal voltage sensor and connections on the ESC connector
+for an external current sensor input.
+The voltage sensor can handle up to 6S LiPo batteries.
+
+The default battery parameters are:
+
+- [BATT_MONITOR](https://ardupilot.org/copter/docs/parameters.html#batt-monitor-battery-monitoring) = 4
+- [BATT_VOLT_PIN](https://ardupilot.org/copter/docs/parameters.html#batt-volt-pin-ap-battmonitor-analog-battery-voltage-sensing-pin) = 10
+- [BATT_CURR_PIN](https://ardupilot.org/copter/docs/parameters.html#batt-curr-pin-ap-battmonitor-analog-battery-current-sensing-pin) = 11 (CURR pin)
+- [BATT_VOLT_MULT](https://ardupilot.org/copter/docs/parameters.html#batt-volt-mult-ap-battmonitor-analog-voltage-multiplier) = 11.0
+- [BATT_AMP_PERVLT](https://ardupilot.org/copter/docs/parameters.html#batt-amp-pervlt-ap-battmonitor-analog-amps-per-volt) = 40
+
+## Where to Buy
+
+[PrincipIoT Website](https://principiot.com>)
+
 ## Analog Video and OSD Support
 
 The Raspberry Pi Zero 2 support analog video output through a pad on its PCB.
@@ -158,20 +172,6 @@ model or desolder the onboard one.
 |USER SW       | 82         |GPIO Switch     |
 |LED0          | 90         |Blue LED        |
 |LED1          | 91         |Green LED       |
-
-## Battery Monitoring
-
-The board has a internal voltage sensor and connections on the ESC connector
-for an external current sensor input.
-The voltage sensor can handle up to 6S LiPo batteries.
-
-The default battery parameters are:
-
-- [BATT_MONITOR](https://ardupilot.org/copter/docs/parameters.html#batt-monitor-battery-monitoring) = 4
-- [BATT_VOLT_PIN](https://ardupilot.org/copter/docs/parameters.html#batt-volt-pin-ap-battmonitor-analog-battery-voltage-sensing-pin) = 10
-- [BATT_CURR_PIN](https://ardupilot.org/copter/docs/parameters.html#batt-curr-pin-ap-battmonitor-analog-battery-current-sensing-pin) = 11 (CURR pin)
-- [BATT_VOLT_MULT](https://ardupilot.org/copter/docs/parameters.html#batt-volt-mult-ap-battmonitor-analog-voltage-multiplier) = 11.0
-- [BATT_AMP_PERVLT](https://ardupilot.org/copter/docs/parameters.html#batt-amp-pervlt-ap-battmonitor-analog-amps-per-volt) = 40
 
 ## Firmware
 

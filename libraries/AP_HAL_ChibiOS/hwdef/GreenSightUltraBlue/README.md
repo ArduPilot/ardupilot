@@ -12,25 +12,11 @@ The UltraBlue flight controller is sold by [GreenSight](https://greensightag.com
 - microSD card slot
 - DF9-41S-1V(32) Hirose Mezzanine Connector
 
-## Connector Overview
+## Pinout
 
 ![UltraBlue Board Connector Overview - Top View](UltraBlue_connector_overview_top.png)
 
 ![UltraBlue Board Connector Overview - Bottom View](UltraBlue_connector_overview_bottom.png)
-
-## UART Mapping
-
-- SERIAL0 -> USB (console)
-- SERIAL1 -> USART2 (Jetson telem, no DMA)
-- SERIAL2 -> USART6 (telem2)
-- SERIAL3 -> USART1 (primary GPS)
-- SERIAL4 -> UART4 (GPS2, no DMA)
-- SERIAL5 -> UART8 (USER/[RCin: DSM/PPM/SBus])
-- SERIAL6 -> USART3 (ESC telemetry)
-- SERIAL7 -> UART7 (USER/[debug tx/rx], no DMA)
-- SERIAL8 -> USB2
-
-## Connectors
 
 All connectors are JST GH type unless otherwise specified.
 
@@ -279,6 +265,18 @@ External Pin Information:
 | 38 | Serial LED Controller Output, AP FMU CAP1 Port (3.3v) |
 | 40 | One Wire Bus to Jetson (3.3v PU) |
 
+## UART Mapping
+
+- SERIAL0 -> USB (console)
+- SERIAL1 -> USART2 (Jetson telem, no DMA)
+- SERIAL2 -> USART6 (telem2)
+- SERIAL3 -> USART1 (primary GPS)
+- SERIAL4 -> UART4 (GPS2, no DMA)
+- SERIAL5 -> UART8 (USER/[RCin: DSM/PPM/SBus])
+- SERIAL6 -> USART3 (ESC telemetry)
+- SERIAL7 -> UART7 (USER/[debug tx/rx], no DMA)
+- SERIAL8 -> USB2
+
 ## RC Input
 
 The RCIN pin, which is physically mapped to UART8 and configured by default as SERIAL5, can be used for most ArduPilot supported unidirectional receiver protocols. For this reason SERIAL5_PROTOCOL defaults to “23” (RCIN).
@@ -310,6 +308,10 @@ The 16 PWM outputs are in 5 groups:
 
 Channels within the same group need to use the same output rate and protocol. Outputs 1 - 8 support bi-directional DShot.
 
+## Battery Monitoring
+
+The J1 - Mezzanine Connector has inputs for battery voltage and current. It also has an I2C bus connection, Bus 1 (I2C3), intended for use with SMBus batteries and BMSs. The BATT_I2C_BUS parameter should be set to 1.
+
 ## GPIOs
 
 All PWM outputs can be used as GPIO (relays, buttons, RPM, etc.). To use them you need to set the output's SERVOx_FUNCTION to -1. See GPIOs page for more information.
@@ -334,10 +336,6 @@ The numbering of the GPIOs for PIN parameters in ArduPilot is:
 ## Firmware
 
 The board comes pre-installed with an ArduPilot compatible bootloader, allowing the loading of *.apj firmware files with any ArduPilot compatible ground station.
-
-## Battery Monitoring
-
-The J1 - Mezzanine Connector has inputs for battery voltage and current. It also has an I2C bus connection, Bus 1 (I2C3), intended for use with SMBus batteries and BMSs. The BATT_I2C_BUS parameter should be set to 1.
 
 ## Camera Control
 

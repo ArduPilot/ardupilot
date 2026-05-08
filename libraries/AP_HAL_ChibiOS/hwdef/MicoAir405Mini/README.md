@@ -13,11 +13,9 @@ The MicoAir405Mini is a flight controller designed and produced by [MicoAir Tech
 - 6 UARTs
 - 9 PWM outputs
 
-## Physical
+## Pinout
 
-![MicoAir F405 Mini V2.1 Front View](MicoAir405Mini_FrontView.jpg)
-
-![MicoAir F405 Mini V2.1 Back View](MicoAir405Mini_BackView.jpg)
+![MicoAir F405 Mini V2.1 Ports Connection](MicoAir405Mini_PortsConnection.jpg)
 
 ## UART Mapping
 
@@ -32,14 +30,6 @@ The MicoAir405Mini is a flight controller designed and produced by [MicoAir Tech
 ## RC Input
 
 The default RC input is configured as SBUS via the SBUS pin. Other RC  protocols  should be applied at a UART port such as UART1 or UART4, and set the protocol to receive RC data: `SERIALn_PROTOCOL=23` and change SERIAL6 _Protocol to something other than '23'
-
-## OSD Support
-
-The MicoAir405Mini supports onboard OSD using OSD_TYPE 1 (MAX7456 driver).
-
-## VTX Support
-
-The SH1.0-6P connector supports a DJI O3 Air Unit connection. Pin 1 of the connector is 9v so be careful not to connect this to a peripheral requiring 5v.
 
 ## PWM Output
 
@@ -72,6 +62,20 @@ The default battery parameters are:
 - BATT_VOLT_MULT 21.2
 - BATT_AMP_PERVLT 40.2
 
+## Physical
+
+![MicoAir F405 Mini V2.1 Front View](MicoAir405Mini_FrontView.jpg)
+
+![MicoAir F405 Mini V2.1 Back View](MicoAir405Mini_BackView.jpg)
+
+## OSD Support
+
+The MicoAir405Mini supports onboard OSD using OSD_TYPE 1 (MAX7456 driver).
+
+## VTX Support
+
+The SH1.0-6P connector supports a DJI O3 Air Unit connection. Pin 1 of the connector is 9v so be careful not to connect this to a peripheral requiring 5v.
+
 ## Compass
 
 The MicoAir405Mini does not have a built-in compass, but you can attach an external compass using I2C on the SDA and SCL connector.
@@ -81,10 +85,6 @@ The MicoAir405Mini does not have a built-in compass, but you can attach an exter
 - Mounting: 20 x 20mm, Φ3.5mm
 - Dimensions: 30 x 30 x 8 mm
 - Weight: 6g
-
-## Ports Connector
-
-![MicoAir F405 Mini V2.1 Ports Connection](MicoAir405Mini_PortsConnection.jpg)
 
 ## Loading Firmware
 
