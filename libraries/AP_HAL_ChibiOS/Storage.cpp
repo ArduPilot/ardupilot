@@ -23,6 +23,9 @@
 #include "hwdef/common/flash.h"
 #include <AP_Filesystem/AP_Filesystem.h>
 #include <stdio.h>
+#if HAL_WITH_PAGE_EEPROM
+#include <GCS_MAVLink/GCS.h>
+#endif
 
 using namespace ChibiOS;
 
@@ -52,6 +55,10 @@ extern const AP_HAL::HAL& hal;
 #define HAL_RAMTRON_ALLOW_FALLBACK 0
 #endif
 
+#ifndef HAL_PAGE_EEPROM_ALLOW_FALLBACK
+#define HAL_PAGE_EEPROM_ALLOW_FALLBACK 0
+#endif
+
 void Storage::_storage_open(void)
 {
     if (_initialisedType != StorageBackend::None) {
@@ -73,6 +80,23 @@ void Storage::_storage_open(void)
 #endif
 
 #endif // HAL_WITH_RAMTRON
+
+#if HAL_WITH_PAGE_EEPROM
+    if (pg_eeprom.init() && _ab_storage.init(pg_eeprom.get_size())) {
+        _save_backup();
+        _initialisedType = StorageBackend::Page_EEPROM;
+        ::printf("Initialised Storage type=%d\n", (int)_initialisedType);
+        return;
+    }
+
+#if !HAL_PAGE_EEPROM_ALLOW_FALLBACK
+    AP_HAL::panic("Unable to init Page EEPROM storage");
+#else
+    // a failed init can leave a partly loaded bank behind
+    memset(_buffer, 0, sizeof(_buffer));
+#endif
+
+#endif // HAL_WITH_PAGE_EEPROM
 
 // allow for devices with no FRAM chip to fall through to other storage
 #ifdef STORAGE_FLASH_PAGE
@@ -240,6 +264,12 @@ void Storage::write_block(uint16_t loc, const void *src, size_t n)
         _storage_open();
         WITH_SEMAPHORE(sem);
         memcpy(&_buffer[loc], src, n);
+#if HAL_WITH_PAGE_EEPROM
+        if (_initialisedType == StorageBackend::Page_EEPROM) {
+            _ab_storage.mark_dirty(loc, n);
+            return;
+        }
+#endif
         _mark_dirty(loc, n);
     }
 }
@@ -249,6 +279,31 @@ void Storage::_timer_tick(void)
     if (_initialisedType == StorageBackend::None) {
         return;
     }
+#if HAL_WITH_PAGE_EEPROM
+    if (_initialisedType == StorageBackend::Page_EEPROM) {
+        _ab_storage.timer_tick();
+        // repeat until first armed so a GCS connecting later still sees it
+        if (_ab_storage.recovery() != AP_PageEEPROM_AB::RECOVERY_NONE && !_ab_recovery_done) {
+            const uint32_t now_ms = AP_HAL::millis();
+            if (hal.util->get_soft_armed()) {
+                _ab_recovery_done = true;
+            } else if (_last_ab_recovery_ms == 0 || now_ms - _last_ab_recovery_ms >= 30000U) {
+                _last_ab_recovery_ms = now_ms;
+                if (_ab_storage.recovery() == AP_PageEEPROM_AB::RECOVERY_REFORMATTED) {
+                    GCS_SEND_TEXT(MAV_SEVERITY_CRITICAL, "Param storage reset: reload params");
+                } else {
+                    GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "Param storage: older copy loaded, check params");
+                }
+            }
+        }
+        // once: on the ground the arming check keeps reporting it
+        if (_ab_storage.fault() && !_ab_fault_sent) {
+            _ab_fault_sent = true;
+            GCS_SEND_TEXT(MAV_SEVERITY_CRITICAL, "Param storage fault: changes not saved");
+        }
+        return;
+    }
+#endif
     if (_dirty_mask.empty()) {
         _last_empty_ms = AP_HAL::millis();
         return;
@@ -449,6 +504,26 @@ bool Storage::_flash_erase_ok(void)
     return !hal.util->get_soft_armed();
 }
 
+#if HAL_WITH_PAGE_EEPROM
+void Storage::flush(void)
+{
+    if (_initialisedType != StorageBackend::Page_EEPROM) {
+        return;
+    }
+    // the storage thread does the writing
+    _ab_storage.request_flush();
+    EXPECT_DELAY_MS(2100);
+    const uint32_t start_ms = AP_HAL::millis();
+    while (!_ab_storage.synced() && !_ab_storage.fault() &&
+           AP_HAL::millis() - start_ms < 2000) {
+        hal.scheduler->delay(1);
+    }
+    if (!_ab_storage.synced()) {
+        ::printf("PageEEPROM: flush incomplete, changes may be lost\n");
+    }
+}
+#endif
+
 /*
   consider storage healthy if we have nothing to write sometime in the
   last 2 seconds
@@ -459,6 +534,11 @@ bool Storage::healthy(void)
     // SD card storage is really slow
     if (_initialisedType == StorageBackend::SDCard) {
         return log_fd != -1 || AP_HAL::millis() - _last_empty_ms < 30000U;
+    }
+#endif
+#if HAL_WITH_PAGE_EEPROM
+    if (_initialisedType == StorageBackend::Page_EEPROM) {
+        return _ab_storage.healthy();
     }
 #endif
     return ((_initialisedType != StorageBackend::None) &&
@@ -475,6 +555,11 @@ bool Storage::erase(void)
         return AP_HAL::Storage::erase();
     }
 #endif
+#if HAL_WITH_PAGE_EEPROM
+    if (_initialisedType == StorageBackend::Page_EEPROM) {
+        return AP_HAL::Storage::erase();
+    }
+#endif
 #ifdef USE_POSIX
     if (_initialisedType == StorageBackend::SDCard) {
         return AP_HAL::Storage::erase();
@@ -486,6 +571,18 @@ bool Storage::erase(void)
     return false;
 #endif
 }
+
+#if HAL_WITH_PAGE_EEPROM
+bool Storage::_ab_pg_read(uint32_t offset, uint8_t *buf, uint32_t size)
+{
+    return pg_eeprom.read(offset, buf, size);
+}
+
+bool Storage::_ab_pg_write(uint32_t offset, const uint8_t *buf, uint32_t size)
+{
+    return pg_eeprom.write(offset, buf, size);
+}
+#endif
 
 /*
   get storage size and ptr
