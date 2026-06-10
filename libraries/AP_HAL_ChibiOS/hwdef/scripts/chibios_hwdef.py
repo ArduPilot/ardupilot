@@ -1065,8 +1065,13 @@ class ChibiOSHWDef(hwdef.HWDef):
             f.write('#define HAL_USE_FATFS FALSE\n\n')
             f.write('#define HAL_USE_SDC FALSE\n')
             self.build_flags.append('USE_FATFS=no')
+        otghs_as_otg1 = str(self.env_vars.get('STM32_OTGHS_AS_OTG1', '')).lower() in ('1', 'true')
+        if otghs_as_otg1:
+            serial_order = self.get_config('SERIAL_ORDER', required=False, aslist=True) or []
+            if any(dev.startswith('OTG2') for dev in serial_order):
+                self.error('STM32_OTGHS_AS_OTG1 is not supported with dual CDC (OTG2 in SERIAL_ORDER)')
         if 'OTG1' in self.bytype:
-            if self.get_mcu_config('STM32_OTG2_IS_OTG1', False) is not None:
+            if self.get_mcu_config('STM32_OTG2_IS_OTG1', False) is not None or otghs_as_otg1:
                 f.write('#define STM32_USB_USE_OTG2                  TRUE\n')
                 f.write('#define STM32_OTG2_IS_OTG1                  TRUE\n')
             else:
