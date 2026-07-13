@@ -29,23 +29,32 @@ class VehicleInfo(object):
         default_frame = self.default_frame(vehicle)
         return self.options[vehicle]["frames"][default_frame]["waf_target"]
 
+    def frames_for_vehicle(self, vehicle):
+        """Return the frames which can be simulated from vehicle's source tree"""
+        frames = self.options[vehicle]["frames"]
+        if vehicle == "ArduCopter":
+            # the Helicopter frames are also built from the ArduCopter
+            # directory, so "-v ArduCopter -f heli" must find them
+            frames = {**self.options["Helicopter"]["frames"], **frames}
+        return frames
+
     def options_for_frame(self, frame, vehicle, opts):
         """Return information about how to sitl for frame e.g. build-type==sitl"""
         ret = None
-        frames = self.options[vehicle]["frames"]
+        frames = self.frames_for_vehicle(vehicle)
         if frame in frames:
             # copied, as the fields below are adjusted for this launch
-            ret = dict(self.options[vehicle]["frames"][frame])
+            ret = dict(frames[frame])
             # SITL can resolve this frame's model and defaults by itself
             ret["frame"] = frame
         else:
             for p in ["octa", "tri", "y6", "firefly", "heli", "last_letter", "jsbsim", "quadplane", "plane-elevon", "plane-vtail", "plane", "airsim"]:
                 if frame.startswith(p):
-                    ret = dict(self.options[vehicle]["frames"][p])
+                    ret = dict(frames[p])
                     break
         if ret is None:
             if frame.endswith("-heli"):
-                ret = dict(self.options[vehicle]["frames"]["heli"])
+                ret = dict(frames["heli"])
         if ret is None:
             print("WARNING: no config for frame (%s)" % frame)
             ret = {}
