@@ -1255,7 +1255,7 @@ vehicle_options_string = '|'.join(vinfo.options.keys())
 def generate_frame_help():
     ret = ""
     for vehicle in vinfo.options:
-        frame_options = sorted(vinfo.options[vehicle]["frames"].keys())
+        frame_options = sorted(vinfo.frames_for_vehicle(vehicle).keys())
         frame_options_string = '|'.join(frame_options)
         ret += "%s: %s\n" % (vehicle, frame_options_string)
     return ret
@@ -1711,13 +1711,14 @@ if cmd_opts.gui:
 
     if cmd_opts.vehicle == 'Helicopter':
         cmd_opts.vehicle = 'ArduCopter'
-        cmd_opts.frame = 'heli'
+        if cmd_opts.frame is None:
+            cmd_opts.frame = 'heli'
 
 if cmd_opts.list_vehicle:
     print(' '.join(vinfo.options.keys()))
     sys.exit(1)
 if cmd_opts.list_frame:
-    frame_options = sorted(vinfo.options[cmd_opts.list_frame]["frames"].keys())
+    frame_options = sorted(vinfo.frames_for_vehicle(cmd_opts.list_frame).keys())
     frame_options_string = ' '.join(frame_options)
     print(frame_options_string)
     sys.exit(1)

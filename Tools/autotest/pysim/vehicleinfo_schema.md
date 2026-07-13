@@ -27,6 +27,10 @@ Top-level keys are vehicle names: `ArduCopter`, `ArduPlane`, `Rover`,
 `sitl_periph_PPP`. Every vehicle except the `sitl_periph_*` boards needs a
 `default_frame`, which `sim_vehicle.py` uses when started without `-f`.
 
+The `heli*` frames are listed only under `Helicopter`, although they are built
+from the `ArduCopter` directory. `VehicleInfo.frames_for_vehicle()` includes
+them for `ArduCopter`, so `sim_vehicle.py -v ArduCopter -f heli` finds them.
+
 ## Per-frame fields
 
 | Field | Type | Required | Meaning |
