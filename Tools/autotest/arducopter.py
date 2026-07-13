@@ -21501,14 +21501,6 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
     # frames FlyFrame cannot fly, and why.  These are turned into
     # disabled_tests() entries so the per-frame tests report as skipped:
     fly_each_frame_known_broken = {
-        'heli-compound': "wrong binary, different takeoff regime",
-        'heli-dual': "wrong binary, different takeoff regime",
-        'heli': "wrong binary, different takeoff regime",
-        'heli-gas': "wrong binary, different takeoff regime",
-        'heli-blade360': "wrong binary, different takeoff regime",
-        'heli-ddvptail': "wrong binary, different takeoff regime",
-        'heli-ddfptail': "wrong binary, different takeoff regime",
-        'heli-quad': "wrong binary, different takeoff regime",
         "quad-can" : "needs CAN periph",
     }
 
