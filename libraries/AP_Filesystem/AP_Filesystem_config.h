@@ -1,5 +1,6 @@
 #pragma once
 
+#include <hwdef_filesystem.h>
 #include <AP_HAL/AP_HAL_Boards.h>
 #include <AP_ROMFS/AP_ROMFS_config.h>
 
