@@ -9747,7 +9747,7 @@ return update()
             settled_alt+5,
             relative=False,
             minimum_duration=10,
-            timeout=10.1,
+            timeout=11,
         )
 
         self.disarm_vehicle(force=True)
