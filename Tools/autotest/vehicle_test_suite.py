@@ -11938,7 +11938,8 @@ Also, ignores heartbeats not from our target system'''
             )
             mavproxy.send("sitl_magcal\n")
 
-        def do_prep_mag_cal_test(mavproxy, params):
+        def do_prep_mag_cal_test(params):
+            nonlocal mavproxy
             self.progress("Preparing the vehicle for magcal")
             MAG_OFS = 100
             MAG_DIA = 1.0
@@ -11968,7 +11969,20 @@ Also, ignores heartbeats not from our target system'''
                 ]
             self.progress("Setting calibration mode")
             self.wait_heartbeat()
+            # MAVProxy holds its own TCP connection to SITL, separate from
+            # the one this suite uses.  Restarting SITL underneath it
+            # leaves it on a dead socket which it does not notice until
+            # it next tries to use it - and a command sent into that
+            # window is simply lost, leaving us waiting out a timeout for
+            # a reply to something the vehicle never received.  Loading
+            # modules does not prove otherwise; that is MAVProxy talking
+            # to itself.  So stand it back up after the restart.
+            # It is None in between, so that the cleanup below does not
+            # drive a closed MAVProxy and raise over the real error.
+            self.stop_mavproxy(mavproxy)
+            mavproxy = None
             self.customise_SITL_commandline(["-M", "calibration"])
+            mavproxy = self.start_mavproxy()
             self.mavproxy_load_module(mavproxy, "sitl_calibration")
             self.mavproxy_load_module(mavproxy, "calibration")
             self.mavproxy_load_module(mavproxy, "relay")
@@ -12285,15 +12299,16 @@ Also, ignores heartbeats not from our target system'''
                 else:
                     target_mask |= (1 << run)
                     ntest_compass = run + 1
-                do_prep_mag_cal_test(mavproxy, curr_params)
+                do_prep_mag_cal_test(curr_params)
                 do_test_mag_cal(mavproxy, curr_params, ntest_compass)
 
         except Exception as e:  # noqa: BLE001
             self.progress("Caught exception: %s" %
                           self.get_exception_stacktrace(e))
             ex = e
-            self.mavproxy_unload_module(mavproxy, "relay")
-            self.mavproxy_unload_module(mavproxy, "sitl_calibration")
+            if mavproxy is not None:
+                self.mavproxy_unload_module(mavproxy, "relay")
+                self.mavproxy_unload_module(mavproxy, "sitl_calibration")
         if ex is not None:
             raise ex
 
@@ -15581,7 +15596,20 @@ switch value'''
                     initial_params[ins_prefix + "_" + axis] = getattr(pre_value, axis.lower())
                     initial_params[sim_prefix + "_" + axis] = getattr(post_value, axis.lower())
             self.set_parameters(initial_params)
+            # MAVProxy holds its own TCP connection to SITL, separate from
+            # the one this suite uses.  Restarting SITL underneath it
+            # leaves it on a dead socket which it does not notice until
+            # it next tries to use it - and a command sent into that
+            # window is simply lost, leaving us waiting out a timeout for
+            # a reply to something the vehicle never received.  Loading
+            # modules does not prove otherwise; that is MAVProxy talking
+            # to itself.  So stand it back up after the restart.
+            # It is None in between, so that the cleanup below does not
+            # drive a closed MAVProxy and raise over the real error.
+            self.stop_mavproxy(mavproxy)
+            mavproxy = None
             self.customise_SITL_commandline(["-M", "calibration"])
+            mavproxy = self.start_mavproxy()
             self.mavproxy_load_module(mavproxy, "sitl_calibration")
             self.mavproxy_load_module(mavproxy, "calibration")
             self.mavproxy_load_module(mavproxy, "relay")
@@ -15623,10 +15651,11 @@ switch value'''
         except Exception as e:  # noqa: BLE001
             self.print_exception_caught(e)
             ex = e
-        self.mavproxy_unload_module(mavproxy, "relay")
-        self.mavproxy_unload_module(mavproxy, "calibration")
-        self.mavproxy_unload_module(mavproxy, "sitl_calibration")
-        self.stop_mavproxy(mavproxy)
+        if mavproxy is not None:
+            self.mavproxy_unload_module(mavproxy, "relay")
+            self.mavproxy_unload_module(mavproxy, "calibration")
+            self.mavproxy_unload_module(mavproxy, "sitl_calibration")
+            self.stop_mavproxy(mavproxy)
         if ex is not None:
             raise ex
 
