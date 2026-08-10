@@ -15748,6 +15748,18 @@ return update, 200
         # Set a roll offset
         self.set_parameter("SIM_AHRS_OFF_RLL", 60)
 
+        # rotate onto a fresh onboard log so the roll-error scan below
+        # sees only this test's flying - tests can share a boot, and
+        # hence an onboard log, with earlier tests.  LOG_FILE_DSRMROT
+        # is reverted before the flight so the landing disarm does not
+        # rotate the flight's log away before we scan it
+        self.context_push()
+        self.set_parameter("LOG_FILE_DSRMROT", 1)
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.disarm_vehicle()
+        self.context_pop()
+
         # Takeoff in TAKEOFF mode
         self.takeoff(alt=50, mode="TAKEOFF")
 
@@ -15772,6 +15784,7 @@ return update, 200
         # Check the roll error in the log in FBWA
         dfreader = self.dfreader_for_current_onboard_log()
         max_roll_error = 0.0
+        fbwa_samples = 0
         mode = None
         FBWA_mode_num = 5
         while True:
@@ -15782,14 +15795,23 @@ return update, 200
                 mode = m.ModeNum
                 continue
             if mode == FBWA_mode_num:
+                if not math.isfinite(m.rErr):
+                    # max() would quietly ignore a NaN
+                    raise NotAchievedException("Non-finite ATIS.rErr %s" % str(m.rErr))
+                fbwa_samples += 1
                 max_roll_error = max(max_roll_error, abs(m.rErr))
+
+        # a log with no FBWA flying in it would pass with no error at all
+        if fbwa_samples == 0:
+            raise NotAchievedException("No ATIS samples in FBWA in the onboard log")
 
         # If input shaping was not working correctly we would see an error nearly as large as the roll offset
         roll_threshold = 15
         if max_roll_error > roll_threshold:
             raise NotAchievedException("Large roll error %0.1f > %0.1f" % (max_roll_error, roll_threshold))
 
-        self.progress("Roll error check passed %0.1f <= %0.1f" % (max_roll_error, roll_threshold))
+        self.progress("Roll error check passed %0.1f <= %0.1f (%u samples)" %
+                      (max_roll_error, roll_threshold, fbwa_samples))
 
     def AVAILABLE_MODES(self):
         '''check AVAILABLE_MODES lists Plane's modes'''
