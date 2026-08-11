@@ -7953,6 +7953,14 @@ class TestSuite(abc.ABC):
         for script in dead.installed_scripts:
             self.remove_installed_script(script)
         for (message_id, interval_us) in dead.overridden_message_intervals.items():
+            if interval_us == -1:
+                # the vehicle reports -1 for a message it was not
+                # streaming when we asked.  Sending -1 back would
+                # disable the message for the rest of the session, even
+                # if its default is to be streamed; 0 means "back to the
+                # default".  Note that this does not put back a message
+                # which an outer context had deliberately disabled.
+                interval_us = 0
             self.set_message_interval(message_id, interval_us)
         for module in dead.installed_modules:
             print("Removing module (%s)" % module)
