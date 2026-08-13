@@ -6014,9 +6014,16 @@ return update()
 
         # wait until we get home
         self.wait_distance_to_home(50, 100, timeout=200)
-        # now check we are now not in breach.  Allow as long as the check
-        # before the breach does: the default 5s has been seen to be too
-        # short here
+        # now check we are now not in breach.  The mode change into RTL
+        # was itself a mode change during a breach, so
+        # ArduPlane/mode.cpp calls AC_Fence::manual_recovery_start() for
+        # it - deliberately, see the comment there - and the fence then
+        # reports neither present nor enabled for
+        # AC_FENCE_MANUAL_RECOVERY_TIME_MIN, which is 10s.  Any further
+        # breach and mode change restarts that window.  The default 5s
+        # budget here is half of it, so an assertion landing inside a
+        # window could never pass however long the fence was healthy
+        # afterwards.
         self.assert_fence_sys_status(True, True, True, timeout=30)
         # Turn fence off with aux function
         self.run_auxfunc(
