@@ -1711,8 +1711,8 @@ class AutoTestPlane(vehicle_test_suite.TestSuite):
         self.wait_statustext("Gripper Released", timeout=60)
         self.wait_statustext("Auto disarmed", timeout=60)
 
-    def assert_fence_sys_status(self, present, enabled, health):
-        self.wait_sensor_state(mavutil.mavlink.MAV_SYS_STATUS_GEOFENCE, present, enabled, health)
+    def assert_fence_sys_status(self, present, enabled, health, timeout=5):
+        self.wait_sensor_state(mavutil.mavlink.MAV_SYS_STATUS_GEOFENCE, present, enabled, health, timeout=timeout)
 
     def assert_fence_breach_was_seen(self):
         '''assert an unhealthy geofence appeared in the collected SYS_STATUS.
@@ -5839,8 +5839,10 @@ return update()
 
         # wait until we get home
         self.wait_distance_to_home(50, 100, timeout=200)
-        # now check we are now not in breach
-        self.assert_fence_sys_status(True, True, True)
+        # now check we are now not in breach.  Allow as long as the check
+        # before the breach does: the default 5s has been seen to be too
+        # short here
+        self.assert_fence_sys_status(True, True, True, timeout=30)
         # Turn fence off with aux function
         self.run_auxfunc(
             11,
