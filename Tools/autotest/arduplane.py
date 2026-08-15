@@ -3661,8 +3661,14 @@ return update()
         # thread cannot keep the simulated GPS within its health window
         # on a loaded CI runner, producing intermittent "GPS 1: not
         # healthy" arm failures.  Run these tests at a reduced speedup so
-        # the thread keeps up.
-        self.context_set_speedup(20)
+        # the thread keeps up.  20 was not enough on a 32-thread machine
+        # running the suite --parallel=32 (the external AHRS dropped to
+        # DCM exactly as the arm command landed and the arm was
+        # refused); at 10 a 16-core machine at --parallel=32 still
+        # blipped often enough that the 5s continuous-health pre-arm
+        # hold below could not complete within its budget, and at 5 the
+        # same machine still could not string the hold together.
+        self.context_set_speedup(2)
         self.customise_SITL_commandline(["--serial4=sim:%s" % sim])
 
         self.set_parameters({
@@ -3683,6 +3689,30 @@ return update()
         )
 
         self.wait_ready_to_arm()
+        # wait_ready_to_arm() returns as soon as everything is momentarily
+        # good, which is not the same as the vehicle being willing to arm
+        # a moment later.  The real-time thread noted above lets the GPS
+        # health bit flicker under load, so the arm gets refused with
+        # "Arm: GPS 1: not healthy" having been told we were armable a
+        # tenth of a second earlier - seen at --parallel=32.  Require the
+        # health to hold before asking.
+        self.wait_and_maintain_range(
+            value_name="GPS and AHRS healthy",
+            minimum=1,
+            maximum=1,
+            # the AHRS bit covers the external AHRS dropping to DCM
+            # when its parser thread starves - that blip refused an arm
+            # after the GPS-only guard had been satisfied
+            current_value_getter=lambda: int(
+                self.sensor_has_state(
+                    mavutil.mavlink.MAV_SYS_STATUS_SENSOR_GPS,
+                    present=True, enabled=True, healthy=True) and
+                self.sensor_has_state(
+                    mavutil.mavlink.MAV_SYS_STATUS_AHRS,
+                    present=True, enabled=True, healthy=True)),
+            minimum_duration=5,
+            timeout=60,
+        )
         self.arm_vehicle()
         self.fly_generic_mission("externalahrs.txt", dist_to_final_wp_threshold_m=dist_to_final_wp_threshold_m)
         self.check_EAHRS_position_lag(max_position_lag_m)
