@@ -22,12 +22,18 @@
 #include "AP_Compass_IIS2MDC.h"
 
 // IIS2MDC Registers
+#define IIS2MDC_ADDR_OFFSET_X_L 0x45
+#define IIS2MDC_ADDR_OFFSET_Z_H 0x4A
 #define IIS2MDC_ADDR_CFG_REG_A  0x60
 #define IIS2MDC_ADDR_CFG_REG_B  0x61
 #define IIS2MDC_ADDR_CFG_REG_C  0x62
 #define IIS2MDC_ADDR_STATUS_REG 0x67
 #define IIS2MDC_ADDR_OUTX_L_REG 0x68
 #define IIS2MDC_ADDR_WHO_AM_I   0x4F
+
+// on SPI the register address is preceded by a read/write bit; the address
+// field is 7 bits wide, so there is no auto-increment bit to set
+#define IIS2MDC_SPI_READ_FLAG   0x80
 
 // IIS2MDC Definitions
 #define IIS2MDC_WHO_AM_I         0b01000000
@@ -39,6 +45,7 @@
 // CFG_REG_B
 #define OFF_CANC        (1 << 1)
 // CFG_REG_C
+#define I2C_DIS         (1 << 5)
 #define BDU             (1 << 4)
 
 extern const AP_HAL::HAL &hal;
@@ -72,6 +79,17 @@ bool AP_Compass_IIS2MDC::init()
 
     _dev->set_retries(10);
 
+    const bool is_spi = _dev->bus_type() == AP_HAL::Device::BUS_TYPE_SPI;
+
+    uint8_t cfg_reg_c = BDU;
+
+    if (is_spi) {
+        _dev->set_read_flag(IIS2MDC_SPI_READ_FLAG);
+        // the two interfaces share pins, so leaving I2C enabled lets traffic to
+        // the other devices on the SPI bus be mistaken for an I2C start
+        cfg_reg_c |= I2C_DIS;
+    }
+
     if (!check_whoami()) {
         return false;
     }
@@ -86,7 +104,11 @@ bool AP_Compass_IIS2MDC::init()
         return false;
     }
 
-    if (!_dev->write_register(IIS2MDC_ADDR_CFG_REG_C, BDU, true)) {
+    if (!_dev->write_register(IIS2MDC_ADDR_CFG_REG_C, cfg_reg_c, true)) {
+        return false;
+    }
+
+    if (is_spi && !clear_hard_iron()) {
         return false;
     }
 
@@ -108,6 +130,32 @@ bool AP_Compass_IIS2MDC::init()
 
     // Enable 100HZ
     _dev->register_periodic_callback(10000, FUNCTOR_BIND_MEMBER(&AP_Compass_IIS2MDC::timer, void));
+
+    return true;
+}
+
+/*
+  the device subtracts the hard-iron offset registers from the field it reports,
+  and those registers keep their contents across a reset for as long as the part
+  stays powered. Clear them, so what this driver reports does not depend on what
+  ran before it.
+
+  Only called on SPI: it is not this driver's place to change what the I2C
+  boards already in the tree report.
+ */
+bool AP_Compass_IIS2MDC::clear_hard_iron()
+{
+    for (uint8_t reg = IIS2MDC_ADDR_OFFSET_X_L; reg <= IIS2MDC_ADDR_OFFSET_Z_H; reg++) {
+        uint8_t value;
+        // a write is not acknowledged on SPI, so read back rather than assume.
+        // One register at a time, so this does not rest on the address
+        // auto-incrementing
+        if (!_dev->write_register(reg, 0) ||
+            !_dev->read_registers(reg, &value, 1) ||
+            value != 0) {
+            return false;
+        }
+    }
 
     return true;
 }
