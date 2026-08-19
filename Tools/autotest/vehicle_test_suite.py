@@ -12171,12 +12171,21 @@ Also, ignores heartbeats not from our target system'''
             # drive a closed MAVProxy and raise over the real error.
             self.stop_mavproxy(mavproxy)
             mavproxy = None
+            # the EKF says "is using GPS" within a few seconds of the boot
+            # below, which can be while the restart is still reading the
+            # link or while we are standing MAVProxy up and loading its
+            # modules - so collect from before the boot rather than
+            # waiting out a timeout for something which has already been
+            # said.  Empty the collection too: on every mask but the
+            # first it holds what the previous boot said.
+            self.context_collect('STATUSTEXT')
+            self.context_clear_collection('STATUSTEXT')
             self.customise_SITL_commandline(["-M", "calibration"])
             mavproxy = self.start_mavproxy()
             self.mavproxy_load_module(mavproxy, "sitl_calibration")
             self.mavproxy_load_module(mavproxy, "calibration")
             self.mavproxy_load_module(mavproxy, "relay")
-            self.wait_statustext("is using GPS", timeout=60)
+            self.wait_statustext("is using GPS", timeout=60, check_context=True)
             mavproxy.send("accelcalsimple\n")
             mavproxy.expect("Calibrated")
             # disable it to not interfert with calibration acceptation
