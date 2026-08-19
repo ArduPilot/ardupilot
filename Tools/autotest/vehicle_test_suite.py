@@ -13221,10 +13221,15 @@ Also, ignores heartbeats not from our target system'''
         '''Test DataFlash over MAVLink'''
         self.context_push()
         ex = None
-        mavproxy = self.start_mavproxy()
+        mavproxy = None
         try:
             self.set_parameter("LOG_BACKEND_TYPE", 2)
             self.reboot_sitl()
+            # as in DataFlash(): MAVProxy started before that reboot is
+            # left holding a dead socket, and the commands which start
+            # the logger below go nowhere - the vehicle then refuses to
+            # arm because logging never started
+            mavproxy = self.start_mavproxy()
             self.wait_ready_to_arm(check_prearm_bit=False)
             mavproxy.send('arm throttle\n')
             mavproxy.expect('PreArm: Logging failed')
@@ -13264,28 +13269,32 @@ Also, ignores heartbeats not from our target system'''
             self.print_exception_caught(e)
             self.disarm_vehicle()
             ex = e
-        self.mavproxy_unload_module(mavproxy, 'dataflash_logger')
+        # mavproxy is None if setup failed before it was started; the
+        # exception from that failure is the one to report
+        if mavproxy is not None:
+            self.mavproxy_unload_module(mavproxy, 'dataflash_logger')
 
-        # the following things won't work - but they shouldn't die either:
-        self.mavproxy_load_module(mavproxy, 'log')
+            # the following things won't work - but they shouldn't die either:
+            self.mavproxy_load_module(mavproxy, 'log')
 
-        self.progress("Try log list")
-        mavproxy.send("log list\n")
-        mavproxy.expect("No logs")
+            self.progress("Try log list")
+            mavproxy.send("log list\n")
+            mavproxy.expect("No logs")
 
-        self.progress("Try log erase")
-        mavproxy.send("log erase\n")
-        # no response to this...
+            self.progress("Try log erase")
+            mavproxy.send("log erase\n")
+            # no response to this...
 
-        self.progress("Try log download")
-        mavproxy.send("log download 1\n")
-        # no response to this...
+            self.progress("Try log download")
+            mavproxy.send("log download 1\n")
+            # no response to this...
 
-        self.mavproxy_unload_module(mavproxy, 'log')
+            self.mavproxy_unload_module(mavproxy, 'log')
 
         self.context_pop()
 
-        self.stop_mavproxy(mavproxy)
+        if mavproxy is not None:
+            self.stop_mavproxy(mavproxy)
         self.reboot_sitl()
         if ex is not None:
             raise ex
