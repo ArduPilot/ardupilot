@@ -36,6 +36,12 @@ public:
     // on reboot, just before exec(): get queued output to the peer
     void drain_before_exec(uint32_t timeout_ms, uint64_t deadline_ms);
 
+    // true if the simulation should be held back while this port's
+    // outbound queue is backed up, as wait_clock() always does for
+    // serial0; set with the "pace" option in the device string's
+    // comma-separated flags list, e.g. tcp:2:pace or tcp:2:wait,pace
+    bool pacing() const { return _pace_sim; }
+
     bool tx_pending() override {
         return false;
     }
@@ -44,6 +50,7 @@ public:
     uint32_t txspace() override;
 
     bool _unbuffered_writes;
+    bool _pace_sim;
 
     enum flow_control get_flow_control(void) override;
 
