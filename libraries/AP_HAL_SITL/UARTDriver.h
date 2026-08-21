@@ -5,6 +5,7 @@
 
 #include <stdint.h>
 #include <stdarg.h>
+#include <atomic>
 #include "AP_HAL_SITL_Namespace.h"
 #include <AP_HAL/utility/Socket_native.h>
 #include <AP_HAL/utility/RingBuffer.h>
@@ -110,6 +111,7 @@ private:
     enum flow_control _flow_control = FLOW_CONTROL_DISABLE;
     uint32_t _auto_flow_start_ms;   // time AUTO mode first had pending data to write
     bool _auto_flow_detected;   // true once CTS confirmed active in AUTO mode
+    std::atomic<bool> _transmit_stopped;
 
     void _tcp_start_connection(uint16_t port, bool wait_for_connection);
     void _unix_start_connection(const char *path, bool wait_for_connection);
@@ -163,6 +165,7 @@ protected:
     void _end() override;
     void _flush() override;
     bool _discard_input() override;
+    bool _stop_transmit(bool stop) override;
     void _set_flow_control(enum flow_control flow_control_setting) override;
     void _configure_parity(uint8_t v) override;
     void _set_stop_bits(int n) override;
