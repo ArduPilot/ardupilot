@@ -19423,6 +19423,19 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         expected_alt = 5
         self.user_takeoff(alt_min=expected_alt)
 
+        # Climbing past EKF*_MAG_FINAL_RESET_ALT (2.5m, a compile-time
+        # constant in both estimators) makes the EKF realign yaw from
+        # the magnetometer.  With the compass 180 degrees out that reset
+        # just re-applies the same error, so it cannot recover the
+        # vehicle - but it does reset the innovation baseline, and
+        # ekf_check only asks for a GSF reset once it has seen
+        # EKF_CHECK_ITERATIONS_MAX-2 iterations of *continuously* bad
+        # variance, so a realignment landing mid-count defers the
+        # request.  Wait for it before waiting for the GSF reset: from
+        # here on the GSF is the only thing which can recover the yaw.
+        self.wait_statustext("EKF%u IMU. MAG. in-flight yaw alignment complete" % active_type,
+                             timeout=30, regex=True, check_context=True)
+
         # watch for emergency yaw reset
         self.wait_statustext("EKF%u IMU. emergency yaw reset" % active_type,
                              timeout=10, regex=True, check_context=True)
