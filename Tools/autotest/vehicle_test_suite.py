@@ -9348,12 +9348,15 @@ class TestSuite(abc.ABC):
             "called_function",
             "minimum_duration",
             "altitude_source",
+            "drain_mav",
         ]))
 
         if print_diagnostics_as_target_not_range:
             target = (minimum + maximum) / 2
             accuracy = (maximum - minimum) / 2
-        tstart = self.get_sim_time()
+        # drain_mav=False suits a current_value_getter which reads queued
+        # messages: draining here to read the clock would discard them
+        tstart = self.get_sim_time(drain_mav=kwargs.get("drain_mav", True))
         achieving_duration_start = None
         sum_of_achieved_values = 0.0
         last_value = 0.0
@@ -9588,6 +9591,7 @@ class TestSuite(abc.ABC):
                      location_source: str = None,
                      frame: AltFrame = AltFrame.ABSOLUTE,
                      timeout: float = 60,
+                     drain_mav: bool = True,
                      ) -> Location:
         '''return the current vehicle location as a (frame-aware)
         Location, with the altitude taken in the requested frame.  Use
@@ -9596,11 +9600,19 @@ class TestSuite(abc.ABC):
         from a single GLOBAL_POSITION_INT, unlike mavfile.location()
         which mixes GPS_RAW_INT and VFR_HUD.  location_source of
         SIMSTATE returns a lat/lng-only Location as SIMSTATE carries no
-        altitude'''
-        # drain the link so the message we then block for reflects the
-        # current position rather than being one which has sat in the
-        # receive queue:
-        self.drain_mav()
+        altitude.
+
+        drain_mav=False skips the drain below.  The drain discards every
+        position which is already queued, and if we have been slow to
+        read the link those are the samples showing how the vehicle got
+        to where it is now.  A caller polling for the vehicle to reach a
+        position wants to see each of them more than it wants each
+        individual sample to be the freshest possible.'''
+        if drain_mav:
+            # drain the link so the message we then block for reflects
+            # the current position rather than being one which has sat
+            # in the receive queue:
+            self.drain_mav()
         if location_source == 'SIMSTATE':
             self.send_poll_message('SIMSTATE')
             m = self.assert_receive_message('SIMSTATE')
@@ -9640,10 +9652,19 @@ class TestSuite(abc.ABC):
 
     def wait_distance(self, distance, accuracy=2, timeout=30, location_source=None, **kwargs):
         """Wait for flight of a given distance."""
+        # the start must be where the vehicle is now, so this one does
+        # drain; a queued position would count movement from before we
+        # were called:
         start = self.get_location(location_source)
 
         def get_distance():
-            return self.get_distance(start, self.get_location(location_source))
+            # no drain: it discards the queued positions, so if we fall
+            # behind the simulation the samples inside the band can be
+            # thrown away unseen.  Rover.DriveSquare asks for 50m +-2m
+            # at full throttle, and was seen to go from short of the
+            # band to 202.79m between samples.
+            return self.get_distance(
+                start, self.get_location(location_source, drain_mav=False))
 
         def validator(value2, target2):
             return math.fabs(value2 - target2) <= accuracy
@@ -9655,6 +9676,7 @@ class TestSuite(abc.ABC):
             validator=lambda value2, target2: validator(value2, target2),
             accuracy=accuracy,
             timeout=timeout,
+            drain_mav=False,
             **kwargs
         )
 
