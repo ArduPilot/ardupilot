@@ -17543,17 +17543,27 @@ return update, 200
         # re-enable periodic resets; the next 5 s tick fires
         # update_home -> resetHeightDatum
         self.set_parameter("HOME_RESET_ALT", 0)
-        self.delay_sim_time(8, reason="home reset to trigger")
+        self.delay_sim_time(12, reason="home reset to trigger and be logged")
 
         # find the reset in the dataflash log: PD jumps by >0.5 m
         # between adjacent samples when resetHeightDatum fires
         # (drift makes PD change at ~0.5 m/s, far slower than
         # one sample interval).  Then measure peak |PD| in the
         # 2 s window post-reset.
-        dfreader = self.dfreader_for_current_onboard_log()
+        # What can be read of a log lags the vehicle, as the logger writes
+        # through a buffer.  Note the path, then reboot: the vehicle moves
+        # on to another log, so this one stops changing under the scan.
+        # The reboot does not flush the buffer, so the end of the log can
+        # be missing; the scan insists on having seen the whole window.
+        log_path = self.current_onboard_log_filepath()
+        self.reboot_sitl()
+
+        dfreader = self.dfreader_for_path(log_path)
         last_pd = None
         reset_us = None
         seen_test_window = False
+        seen_post_reset_window = False
+        post_reset_samples = 0
         peak_excursion = 0.0
         while True:
             m = dfreader.recv_match(type='XKF1', condition='XKF1.C==0')
@@ -17561,6 +17571,9 @@ return update, 200
                 break
             if m.TimeUS < drift_start_us:
                 continue
+            if not math.isfinite(m.PD):
+                # max() would quietly ignore a NaN
+                raise NotAchievedException("Non-finite XKF1.PD %s" % str(m.PD))
             seen_test_window = True
             if reset_us is None:
                 if last_pd is not None and abs(m.PD - last_pd) > 0.5:
@@ -17570,7 +17583,9 @@ return update, 200
                 last_pd = m.PD
                 continue
             if m.TimeUS - reset_us > 2.0e6:
+                seen_post_reset_window = True
                 break
+            post_reset_samples += 1
             peak_excursion = max(peak_excursion, abs(m.PD))
 
         if not seen_test_window:
@@ -17583,18 +17598,26 @@ return update, 200
                 "Did not detect resetHeightDatum in log "
                 "(was update_home triggered?)")
 
-        self.progress("Peak |XKF1.PD| over 2 s post-reset: %.3f m" %
-                      peak_excursion)
+        if not seen_post_reset_window:
+            raise NotAchievedException(
+                "Onboard log ends less than 2 s after the reset")
+
+        # a log which jumps straight past the window would leave the peak
+        # at zero and pass without measuring anything
+        if post_reset_samples == 0:
+            raise NotAchievedException(
+                "No XKF1 samples in the 2 s after the reset")
+
+        self.progress("Peak |XKF1.PD| over 2 s post-reset: %.3f m (%u samples)" %
+                      (peak_excursion, post_reset_samples))
         if peak_excursion > 0.1:
             raise NotAchievedException(
                 "Post-reset altitude transient exceeds 0.1 m: %.3f m "
                 "(stale baro buffer not flushed on resetHeightDatum)" %
                 peak_excursion)
 
-        # we have played with SIM_BARO_DRIFT and that causes the
-        # estimators to build up state that takes time to decay - so
-        # just reboot.
-        self.reboot_sitl()
+        # the reboot before the scan above also serves to clear the
+        # estimator state SIM_BARO_DRIFT builds up
 
     def PPPPeriph(self):
         '''verify PPP-over-TCP link to an AP_Periph (sitl_periph_PPP) companion'''
