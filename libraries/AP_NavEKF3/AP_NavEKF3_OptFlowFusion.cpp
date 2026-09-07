@@ -44,10 +44,10 @@ void NavEKF3_core::SelectFlowFusion()
     gndOffsetValid = ((imuSampleTime_ms - gndHgtValidTime_ms) < 5000) || (activeHgtSource == AP_NavEKF_Source::SourceZ::RANGEFINDER);
     // Perform tilt check
     bool tiltOK = (prevTnb.c.z > frontend->DCM33FlowMin);
-    // Constrain measurements to zero if takeoff is not detected and the height above ground
+    // Constrain measurements to zero if the vehicle has not moved since arming and the height above ground
     // is insufficient to achieve acceptable focus. This allows the vehicle to be picked up
     // and carried to test optical flow operation
-    if (!takeOffDetected && ((terrainState - stateStruct.position.z) < 0.5f)) {
+    if (!movedSinceArming && ((terrainState - stateStruct.position.z) < 0.5f)) {
         ofDataDelayed.flowRadXYcomp.zero();
         ofDataDelayed.flowRadXY.zero();
         flowDataValid = true;
@@ -362,7 +362,7 @@ void NavEKF3_core::FuseOptFlow(const of_elements &ofDataDelayed, bool really_fus
     // not motion. Don't fuse them but still calculate the innovations so they can be reported.
     // On the ground before takeoff the flow is fused as zero instead, see SelectFlowFusion(),
     // so that relative aiding is not lost. Skipped if the altitude is a user specified override
-    flowRngBelowAltMin = takeOffDetected && rangeIsEstimated && (range < ofDataDelayed.altMin);
+    flowRngBelowAltMin = movedSinceArming && rangeIsEstimated && (range < ofDataDelayed.altMin);
     if (flowRngBelowAltMin) {
         really_fuse = false;
     }
