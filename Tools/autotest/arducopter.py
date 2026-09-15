@@ -21797,6 +21797,38 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.replay_setup()
         self.test_replay_bit(self.test_replay_optical_flow_bit)
 
+    def ReplayAccelBiasInhibit(self):
+        '''test replay correctness with accel bias learning inhibited'''
+        self.replay_setup()
+        self.test_replay_bit(self.test_replay_accel_bias_inhibit_bit)
+
+    def test_replay_accel_bias_inhibit_bit(self):
+        # the inhibit is set while disarmed, before logging has started, and an
+        # accelerating platform makes any bias learned in replay but not in flight large
+        self.set_parameters({
+            "LOG_REPLAY": 1,
+            "LOG_DISARMED": 1,
+            "ACC_ZBIAS_LEARN": 4,
+            "SIM_PLAT_ACC_Z": -1.0,
+        })
+        self.reboot_sitl()
+
+        self.wait_sensor_state(mavutil.mavlink.MAV_SYS_STATUS_LOGGING, True, True, True)
+
+        current_log_filepath = self.current_onboard_log_filepath()
+        self.progress("Current log path: %s" % str(current_log_filepath))
+
+        self.wait_ready_to_arm()
+        self.delay_sim_time(30, "sit on the accelerating platform")
+        self.takeoff(10, mode='LOITER')
+        self.set_parameter("SIM_PLAT_ACC_Z", 0)
+        self.delay_sim_time(10, "hover clear of the platform")
+        self.land_and_disarm()
+
+        self.reboot_sitl()
+
+        return current_log_filepath
+
     def test_replay_bit(self, bit):
 
         self.context_push()
@@ -31046,6 +31078,7 @@ gcs:send_text(6, 'VTX set')
             self.ReplayBodyOdom,
             self.ReplayBeacon,
             self.ReplayOpticalFlow,
+            self.ReplayAccelBiasInhibit,
             self.ReplayShortMessage,
             self.ReplayOriginFrame,
             self.GroundEffectCompensation_touchDownExpected,
