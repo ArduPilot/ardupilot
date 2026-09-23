@@ -33,6 +33,16 @@
 #define HAL_HAVE_LOW_NOISE_UART 0
 #endif
 
+// smallest buffers a serial port is given, whatever its protocol asks for;
+// the RP2350 PIO UARTs take the same
+#ifndef HAL_UART_MIN_TX_SIZE
+#define HAL_UART_MIN_TX_SIZE 512
+#endif
+
+#ifndef HAL_UART_MIN_RX_SIZE
+#define HAL_UART_MIN_RX_SIZE 512
+#endif
+
 class ChibiOS::UARTDriver : public AP_HAL::UARTDriver {
 public:
     UARTDriver(uint8_t serial_num);
