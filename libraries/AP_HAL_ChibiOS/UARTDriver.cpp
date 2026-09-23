@@ -92,14 +92,6 @@ static const eventmask_t EVT_TRANSMIT_DMA_COMPLETE = EVENT_MASK(1);
 static const eventmask_t EVT_TRANSMIT_DATA_READY = EVENT_MASK(2);
 static const eventmask_t EVT_TRANSMIT_UNBUFFERED = EVENT_MASK(3);
 
-#ifndef HAL_UART_MIN_TX_SIZE
-#define HAL_UART_MIN_TX_SIZE 512
-#endif
-
-#ifndef HAL_UART_MIN_RX_SIZE
-#define HAL_UART_MIN_RX_SIZE 512
-#endif
-
 #ifndef HAL_UART_STACK_SIZE
 #define HAL_UART_STACK_SIZE 320
 #endif
