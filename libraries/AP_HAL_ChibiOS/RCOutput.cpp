@@ -463,7 +463,9 @@ void RCOutput::dshot_collect_dma_locks(rcout_timer_t cycle_start_us, rcout_timer
                 }
             }
 #endif
-            group.dma_handle->unlock();
+            if (group.dma_handle != nullptr) {
+                group.dma_handle->unlock();
+            }
         }
     }
 }
@@ -1961,16 +1963,25 @@ void RCOutput::dshot_send(pwm_group &group, rcout_timer_t cycle_start_us, rcout_
     }
 
 #if AP_HAL_SHARED_DMA_ENABLED
-    // first make sure we have the DMA channel before anything else
-    osalDbgAssert(!group.dma_handle->is_locked(), "DMA handle is already locked");
-    group.dma_handle->lock();
+    /*
+      There is no handle at all on RP2350: DShot comes out of the PIO and
+      setup_group_DMA() refuses before one is ever created, so there is nothing
+      to arbitrate for and nothing to lock.
+     */
+    if (group.dma_handle != nullptr) {
+        // first make sure we have the DMA channel before anything else
+        osalDbgAssert(!group.dma_handle->is_locked(), "DMA handle is already locked");
+        group.dma_handle->lock();
+    }
 #endif
     // if we are sharing UP channels then it might have taken a long time to get here,
     // if there's not enough time to actually send a pulse then cancel. RP2350 has no DMA to
     // wait for, and dshot_wait_ready() has already made room for the frame
 #if AP_HAL_SHARED_DMA_ENABLED && !defined(RP2350)
     if (AP_HAL::timeout_remaining(cycle_start_us, rcout_micros(), timeout_period_us) < group.dshot_pulse_time_us) {
-        group.dma_handle->unlock();
+        if (group.dma_handle != nullptr) {
+            group.dma_handle->unlock();
+        }
         return;
     }
 #endif
