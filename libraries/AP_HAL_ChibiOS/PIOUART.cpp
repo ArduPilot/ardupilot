@@ -455,33 +455,63 @@ void PIORXDriver::_start_rx_sm(uint32_t int_div, uint32_t frac_div)
   ArduPilot's convention is the other way round, and the ST driver drops it in
   the HAL behind `hd_tx_active`. Same thing here.
 
-  The purge has to happen before the flag clears and with the interrupt held
-  off, or the last echoed byte - which reaches the FIFO at its stop bit, right
-  as the transmitter finishes - gets committed by an interrupt landing in
-  between.
+  The window closes on the transmitter's own end-of-transmission flag, raised
+  just before it releases the line. The receiver pushes each byte at the centre
+  of its stop bit, so the last echoed byte is already in the FIFO when the flag
+  goes up, and nothing from the far end can start before the release. Closing
+  it from flush() or available() instead discards any reply that lands before
+  the caller next looks, and FPort and SRXL2 never flush.
+
+  The window opens in _drain_tx_fifo(), as each byte goes to the FIFO. That
+  runs under the same lock as this, so neither core can close the window on a
+  byte the other has just sent. The flag can also belong to a transmission that
+  ended before more was sent, and the window then stays open for the later
+  transmission's own flag. A byte the state machine has already pulled is in
+  the shift register, with its program counter past the pull; one still in the
+  ring has not been sent, and opens the window again when it is. The FIFO is
+  read before the program counter: nothing refills it while this holds the
+  lock, so a byte it held a moment ago is in the shift register by then.
+
+  If this interrupt is itself held off past the far end's turnaround, the
+  first bytes of the reply are in the FIFO with the echo and go with it.
  */
 void PIORXDriver::_hd_echo_check()
 {
-    if (!_hd_echo_active || tx_pending()) {
+    PIO_TypeDef *const pio   = cfg().pio;
+    const uint8_t      sm_tx = cfg().sm_tx;
+    const uint8_t      sm_rx = cfg().sm_rx;
+
+    if ((pio->IRQ & PIO_IRQ_TX_DONE_FLAG(sm_tx)) == 0U) {
         return;
     }
-    nvicDisableVector(cfg().irq_num);
-    {
-        PIO_TypeDef *const pio = cfg().pio;
-        const uint8_t      sm  = cfg().sm_rx;
-        while (!(pio->FSTAT & (1u << (PIO_FSTAT_RXEMPTY_LSB + sm)))) {
-            (void)pio->RXF[sm];
-        }
-        _hd_echo_active = false;
+    pio->IRQ = PIO_IRQ_TX_DONE_FLAG(sm_tx);
+
+    if (!_hd_echo_active
+        || !(pio->FSTAT & (1u << (PIO_FSTAT_TXEMPTY_LSB + sm_tx)))) {
+        return;
     }
-    nvicEnableVector(cfg().irq_num, PIO_UART_IRQ_PRIO);
+    const uint32_t pc = pio->SM[sm_tx].ADDR;
+    if (pc > PIO_UART_TX_PROG_OFFSET + 1U
+        && pc < PIO_UART_TX_PROG_OFFSET + PIO_UART_TX_PROG_LEN - 1U) {
+        return;
+    }
+    while (!(pio->FSTAT & (1u << (PIO_FSTAT_RXEMPTY_LSB + sm_rx)))) {
+        (void)pio->RXF[sm_rx];
+    }
+    _hd_echo_active = false;
 }
 
 void PIORXDriver::_enable_rx_irq()
 {
     PIO_TypeDef *const pio   = cfg().pio;
     const uint8_t      sm_rx = cfg().sm_rx;
-    const uint32_t rx_mask = PIO_INTE_RX_NOTEMPTY(sm_rx);
+    uint32_t rx_mask = PIO_INTE_RX_NOTEMPTY(sm_rx);
+    if (_hd_enabled) {
+        // the transmitter's end-of-transmission flag closes the echo window;
+        // full duplex leaves it raised, which would interrupt at once
+        pio->IRQ = PIO_IRQ_TX_DONE_FLAG(cfg().sm_tx);
+        rx_mask |= PIO_IRQ_SM(cfg().sm_tx);
+    }
 
 // Drop any stale pending data before enabling IRQ-driven RX.
 // During bring-up, random FIFO residue can otherwise cause an immediate IRQ retrigger loop before the driver is fully initialized.
@@ -511,6 +541,20 @@ volatile uint32_t *PIORXDriver::_inte_reg() const
 {
     PIO_TypeDef *const pio = cfg().pio;
     return (cfg().sm_rx <= 1U) ? &pio->IRQ0_INTE : &pio->IRQ1_INTE;
+}
+
+uint32_t PIORXDriver::_lock_thread()
+{
+    const uint32_t basepri = __get_BASEPRI();
+    __set_BASEPRI_MAX(CORTEX_BASEPRI_KERNEL);
+    _lock_isr();
+    return basepri;
+}
+
+void PIORXDriver::_unlock_thread(uint32_t basepri)
+{
+    _unlock_isr();
+    __set_BASEPRI(basepri);
 }
 
 /*
@@ -552,9 +596,14 @@ void PIORXDriver::_service_irq()
     const uint32_t entry_us = TIMER0->TIMERAWL;
 #endif  // HAL_UART_STATS_ENABLED
 
+    // apart from the purges and _write() on either core; masking the vector
+    // only reaches the core that does it
+    _lock_isr();
     _poll_pio_errors();
     _service_rx_fifo();
     _drain_tx_fifo();
+    _hd_echo_check();
+    _unlock_isr();
 
 #if HAL_UART_STATS_ENABLED
     // RXNEMPTY has no watermark, so at 420 kbaud this runs once per byte
@@ -779,9 +828,9 @@ void PIORXDriver::_begin(uint32_t b, uint16_t rxSpace, uint16_t txSpace)
 
 // Start each session from a clean RX state.
 // During clock/pin bring-up, the RX SM can capture transient bits
-    // on a re-begin the RX IRQ is still live and writes _readbuf, so mask it
-    // for the purge as _discard_input() does; _enable_rx_irq() below unmasks it
-    nvicDisableVector(cfg().irq_num);
+    // on a re-begin the RX IRQ is still live and writes _readbuf, so purge
+    // under the port lock as _discard_input() does
+    const uint32_t basepri = _lock_thread();
     {
         PIO_TypeDef *const pio = cfg().pio;
         const uint8_t sm = cfg().sm_rx;
@@ -792,6 +841,7 @@ void PIORXDriver::_begin(uint32_t b, uint16_t rxSpace, uint16_t txSpace)
             _readbuf->clear();
         }
     }
+    _unlock_thread(basepri);
 
     // Mark initialized before enabling RX IRQ so ISR writes can safely append
     // into the software ring buffer as soon as bytes start arriving.
@@ -816,11 +866,12 @@ void PIORXDriver::_end()
                  | (1u << (PIO_CTRL_SM_ENABLE_LSB + sm_rx)));
 
     nvicDisableVector(cfg().irq_num);
-    if (sm_rx <= 1U) {
-        pio->IRQ0_INTE &= ~PIO_INTE_RX_NOTEMPTY(sm_rx);
-    } else {
-        pio->IRQ1_INTE &= ~PIO_INTE_RX_NOTEMPTY(sm_rx);
-    }
+    // the PIO's own enables reach both cores, unlike the vector; a stopped
+    // transmitter's FIFO is never full, so its source would fire for ever
+    const uint32_t basepri = _lock_thread();
+    *_inte_reg() &= ~(PIO_INTE_RX_NOTEMPTY(sm_rx) | PIO_INTE_TX_NOTFULL(sm_tx)
+                      | PIO_IRQ_SM(sm_tx));
+    _unlock_thread(basepri);
 
     _initialized = false;
     _active_baud = 0;
@@ -845,14 +896,12 @@ void PIORXDriver::_flush()
     while (tx_pending() && (AP_HAL::millis() - start_ms) < 50U) {
         hal.scheduler->delay_microseconds(50);
     }
-    _hd_echo_check();
 }
 
 uint32_t PIORXDriver::_available()
 {
     if (_initialized) {
         _poll_pio_errors();
-        _hd_echo_check();
     }
     if (!_initialized || !_readbuf) {
         return 0;
@@ -867,8 +916,8 @@ bool PIORXDriver::_discard_input()
     }
 // ByteBuffer::clear() (head=tail=0) is not ISR-safe
 // the RX ISR also writes to _readbuf via _service_rx_fifo().
-// _begin() does the same purge, also with the IRQ masked.
-    nvicDisableVector(cfg().irq_num);
+// _begin() does the same purge, also under the port lock.
+    const uint32_t basepri = _lock_thread();
     {
         PIO_TypeDef *const pio = cfg().pio;
         const uint8_t      sm  = cfg().sm_rx;
@@ -877,7 +926,7 @@ bool PIORXDriver::_discard_input()
         }
         _readbuf->clear();
     }
-    nvicEnableVector(cfg().irq_num, PIO_UART_IRQ_PRIO);
+    _unlock_thread(basepri);
     return true;
 }
 
@@ -901,6 +950,10 @@ void PIORXDriver::_drain_tx_fifo()
     uint8_t byte;
     while (pio_tx_level(pio, sm) < PIO_TX_FIFO_DEPTH
            && _writebuf->read_byte(&byte)) {
+        // in half duplex the byte comes back to us; see _hd_echo_check()
+        if (_hd_enabled) {
+            _hd_echo_active = true;
+        }
         pio->TXF[sm] = (uint32_t)byte;
     }
 
@@ -939,24 +992,20 @@ size_t PIORXDriver::_write(const uint8_t *buffer, size_t size)
         written = _writebuf->write(buffer, size);
     }
 
-    if (_hd_enabled && written > 0) {
-        _hd_echo_active = true;
-    }
-
     // Start it moving now rather than waiting for the first interrupt, then
     // let the interrupt finish the job. Locked because _service_irq() drains
-    // the same ring into the same FIFO: the drain reads a byte and then writes
-    // it, and an interrupt landing between those two puts later bytes on the
-    // wire first.
+    // the same ring into the same FIFO, possibly on the other core: the drain
+    // reads a byte and then writes it, and the interrupt draining in between
+    // puts later bytes on the wire first.
     {
-        chSysLock();
+        const uint32_t basepri = _lock_thread();
         _drain_tx_fifo();
         // inside the lock as well: the drain clears PIO_INTE_TX_NOTFULL when it
         // empties the ring, so testing out here would re-arm it for nothing
         if (_writebuf->available() > 0) {
             _enable_tx_irq();
         }
-        chSysUnlock();
+        _unlock_thread(basepri);
     }
 
 #if HAL_UART_STATS_ENABLED
