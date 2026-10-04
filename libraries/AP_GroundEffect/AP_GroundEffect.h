@@ -136,14 +136,27 @@ private:
     bool _pilot_slow_horizontal;
     bool _high_vibrations;
 
+    // a height the touchdown window measures descent progress from, kept for each height
+    // source, as heights above ground and since takeoff cannot be compared
+    struct TouchdownProgressRef {
+        float height_m;
+        bool  valid;    // height_m has been taken since touchdown_time_ms was last set
+    };
+
     struct {
         bool     takeoff_expected;
         bool     touchdown_expected;
         uint32_t takeoff_time_ms;
+        uint32_t touchdown_time_ms; // when the touchdown signal went true or last made descent progress, 0 while it is false
+        TouchdownProgressRef touchdown_ref_hagl;          // height above ground descent progress is measured from
+        TouchdownProgressRef touchdown_ref_since_takeoff; // height since takeoff descent progress is measured from
         float    takeoff_alt_m;
         float    takeoff_hagl_m;    // HAGL while on the ground, 0 if HAGL was unavailable
         Vector2f takeoff_pos_ne_m;  // EKF-origin XY at takeoff, used by the relative-to-takeoff fallback
         bool     takeoff_pos_ne_valid;
+        Vector2f last_pos_ne_m;     // EKF-origin XY on the previous update, to measure a position reset
+        bool     last_pos_ne_valid;
+        uint16_t ne_reset_count;    // AHRS NE position reset count at the previous update
     } _state;
 };
 
