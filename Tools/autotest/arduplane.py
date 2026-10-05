@@ -7803,21 +7803,53 @@ return update()
         self.set_rc(7, 1500) # show selected trick
 
         self.wait_text("Trick 1 selected (SuperAirShow)", check_context=True)
+
+        # grade every PERR the script sends, including any which arrive
+        # while something else - wait_text(), get_sim_time() - is
+        # draining the link: a hook sees each message however it is read
+        highest_error = 0
+        perr_count = 0
+        bad_perr = None
+
+        def perr_hook(mav, m):
+            nonlocal highest_error, perr_count, bad_perr
+            if m.get_type() != 'NAMED_VALUE_FLOAT' or m.name != 'PERR':
+                return
+            if not math.isfinite(m.value):
+                # max() would quietly ignore a NaN
+                bad_perr = m.value
+                return
+            perr_count += 1
+            highest_error = max(highest_error, m.value)
+
+        self.install_message_hook_context(perr_hook)
         self.set_rc(7, 2000) # activate trick
         self.wait_text("Trick 1 started (SuperAirShow)", check_context=True)
 
-        highest_error = 0
-        while True:
-            m = self.mav.recv_match(type='NAMED_VALUE_FLOAT', timeout=2, blocking=True)
-            if not m:
-                break
-            if m.name != 'PERR':
-                continue
-            highest_error = max(highest_error, m.value)
+        # PERR comes from inside the script's path follower, so it stops
+        # between tricks: silence means the schedule is between
+        # manoeuvres, not that it has finished.  Wait for the script to
+        # say it has finished instead.  The schedule takes ~132 simulated
+        # seconds; allow half as much again.
+        tstart = self.get_sim_time()
+        while "Finishing SuperAirShow!" not in [m.text for m in self.context_collection('STATUSTEXT')]:
             if highest_error > 15:
                 raise NotAchievedException("path error %.1f" % highest_error)
+            if self.get_sim_time_cached() - tstart > 200:
+                raise NotAchievedException("SuperAirShow did not finish")
+            self.mav.recv_match(type='NAMED_VALUE_FLOAT', timeout=2, blocking=True)
+        if highest_error > 15:
+            raise NotAchievedException("path error %.1f" % highest_error)
+        if bad_perr is not None:
+            raise NotAchievedException("path error %s" % str(bad_perr))
+        # the script says "Finishing" after an abort as well, so look for
+        # the abort ("aborting ...", "Trick aborted") too
+        aborts = [m.text for m in self.context_collection('STATUSTEXT') if "abort" in m.text.lower()]
+        if len(aborts) > 0:
+            raise NotAchievedException("SuperAirShow aborted: %s" % str(aborts))
 
-        if highest_error == 0:
+        self.progress("%u PERR samples" % perr_count)
+        if perr_count == 0:
             raise NotAchievedException("path error not reported")
         self.progress("Finished trick, max error=%.1fm" % highest_error)
         self.disarm_vehicle(force=True)
