@@ -4496,6 +4496,31 @@ class TestSuite(abc.ABC):
         util.pexpect_close(self.sitl)
         self.sitl = None
 
+    @contextmanager
+    def SITL_stopped(self, reason):
+        """stop the SITL for the duration of a long blocking operation.
+
+        A running SITL whose MAVLink nobody reads fills its serial0
+        output queue and then wedges in the outqueue-full loop in
+        SITL_State::wait_clock(), which stops simulated time - and so
+        heartbeats - until we start reading again.  Anything which
+        blocks the test for minutes is long enough to do it: a
+        mid-test build of the Replay tool left the SITL unread for
+        8 minutes on a slow host, after which it never answered
+        another heartbeat and the harness dumped a core of the stalled
+        process (ReplayShortMessage, 3 runs of 6).
+        """
+        self.progress("Stopping SITL for %s" % reason)
+        self.mav.close()
+        self.stop_SITL()
+        try:
+            yield
+        finally:
+            self.start_SITL(wipe=False)
+            self.mav.do_connect()
+            self.wait_heartbeat(drain_mav=True)
+            self.set_streamrate(self.sitl_streamrate())
+
     def start_test(self, description):
         self.progress("##################################################################################")
         self.progress("########## %s  ##########" % description)
@@ -20563,10 +20588,13 @@ return update, 1000
         # of them a build from scratch.  Concurrent builds in the shared
         # directory are prevented by util.isolated_build_lock().
         self.replay_tool = os.path.join(os.getcwd(), 'Replay-tool')
-        util.build_SITL('tool/Replay', board='sitl',
-                        isolated='build-replay-tool-%s' % self.log_name(),
-                        artefact_dst=self.replay_tool,
-                        **build_opts)
+        # the SITL is not needed for the build and must not be left
+        # running through it; see SITL_stopped()
+        with self.SITL_stopped("the Replay tool build"):
+            util.build_SITL('tool/Replay', board='sitl',
+                            isolated='build-replay-tool-%s' % self.log_name(),
+                            artefact_dst=self.replay_tool,
+                            **build_opts)
 
     def log_with_most_replay_data(self, logs):
         '''return the one of logs holding the most to replay
@@ -20670,10 +20698,7 @@ return update, 1000
         # left running there are two writers in there and no way to tell
         # afterwards which of the new logs is Replay's: "the latest log"
         # can just as easily be the one the SITL is still appending to.
-        self.mav.close()
-        self.stop_SITL()
-
-        try:
+        with self.SITL_stopped("the replay"):
             # an empty log does not count as being there already: the
             # logger reuses the number of the last log if that is empty,
             # so Replay's output can go into a file the SITL left behind
@@ -20681,8 +20706,8 @@ return update, 1000
             # run Replay where autotest runs, not in the checkout: its
             # input path and the logs/ it writes into are relative, and
             # must be the logs/ log_list() reads, which need not be in
-            # the checkout (build_autotest.sh runs autotest from above it)
-            # this suite's own Replay build, so concurrent suites do not
+            # the checkout (build_autotest.sh runs autotest from above it).
+            # This suite's own Replay build, so concurrent suites do not
             # share one tool path:
             cmd = [self.replay_tool, filepath]
             self.progress("Running: %s" % util.cmd_as_shell(cmd))
@@ -20700,14 +20725,6 @@ return update, 1000
             # this out before restarting the SITL, which opens a log of
             # its own:
             new_logs = [x for x in self.log_list() if x not in logs_before and os.path.getsize(x) > 0]
-        finally:
-            # whatever happened above, the vehicle has to come back:
-            # stop_SITL() leaves self.sitl as None, and the tests after
-            # this one expect a running vehicle.
-            self.start_SITL(wipe=False)
-            self.mav.do_connect()
-            self.wait_heartbeat(drain_mav=True)
-            self.set_streamrate(self.sitl_streamrate())
 
         if len(new_logs) != 1:
             raise NotAchievedException(
