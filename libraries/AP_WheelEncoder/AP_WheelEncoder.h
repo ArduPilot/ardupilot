@@ -20,8 +20,15 @@
 
 #include "AP_WheelEncoder_config.h"
 
+#if AP_WHEELENCODER_MAVLINK_ENABLED
+#include <GCS_MAVLink/GCS_MAVLink.h>
+#endif
+
 #define WHEELENCODER_CPR_DEFAULT        3200    // default encoder counts per full revolution of the wheel
 #define WHEELENCODER_RADIUS_DEFAULT     0.05f   // default wheel radius of 5cm (0.05m)
+#define WHEELENCODER_STREAM_TIMEOUT_MS  500     // streamed readings further apart than this are treated as a gap in the data
+#define WHEELENCODER_CLOCK_MISMATCH_MS  100     // a streamed reading interval this far from ours by the sender's clock is treated as a gap
+#define WHEELENCODER_STREAM_MIN_MS      25      // streamed readings sent to EKF3 are at least this far apart by the sender's clock
 
 class AP_WheelEncoder_Backend; 
  
@@ -31,6 +38,7 @@ public:
     friend class AP_WheelEncoder_Backend;
     friend class AP_WheelEncoder_Quadrature;
     friend class AP_WheelEncoder_SITL_Quadrature;
+    friend class AP_WheelEncoder_MAVLink;
 
     AP_WheelEncoder(void);
 
@@ -46,6 +54,7 @@ public:
     enum WheelEncoder_Type : uint8_t {
         WheelEncoder_TYPE_NONE             =   0,
         WheelEncoder_TYPE_QUADRATURE       =   1,
+        WheelEncoder_TYPE_MAVLINK          =   2,
         WheelEncoder_TYPE_SITL_QUADRATURE  =  10,
     };
 
@@ -59,6 +68,9 @@ public:
         uint32_t               last_reading_ms; // time of last reading
         int32_t                dist_count_change; // distance count change during the last update (used to calculating rate)
         uint32_t               dt_ms;             // time change (in milliseconds) for the previous period (used to calculating rate)
+#if AP_WHEELENCODER_MAVLINK_ENABLED
+        uint32_t               sender_ms;         // time of last reading on a streaming sender's clock
+#endif
     };
 
     // detect and initialise any available rpm sensors
@@ -78,6 +90,16 @@ public:
 
     // return true if the instance is enabled
     bool enabled(uint8_t instance) const;
+
+    // return true if readings from the instance are pushed to us by an
+    // external device, so an unchanged reading means no new data rather
+    // than no movement
+    bool streamed(uint8_t instance) const;
+
+#if AP_WHEELENCODER_MAVLINK_ENABLED
+    // handle an incoming MAVLink message
+    void handle_msg(const mavlink_message_t &msg);
+#endif
 
     // get the counts per revolution of the encoder
     uint16_t get_counts_per_revolution(uint8_t instance) const;
@@ -108,6 +130,12 @@ public:
 
     // get the system time (in milliseconds) of the last update
     uint32_t get_last_reading_ms(uint8_t instance) const;
+
+#if AP_WHEELENCODER_MAVLINK_ENABLED
+    // get the time (in milliseconds) of the last update on a streaming
+    // sender's clock
+    uint32_t get_sender_ms(uint8_t instance) const;
+#endif
 
     static const struct AP_Param::GroupInfo var_info[];
 
