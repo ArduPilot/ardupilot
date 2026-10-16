@@ -227,6 +227,9 @@ private:
     float wheel_encoder_last_angle_rad[WHEELENCODER_MAX_INSTANCES];     // distance in radians at time of last update to EKF
     uint32_t wheel_encoder_last_reading_ms[WHEELENCODER_MAX_INSTANCES]; // system time of last ping from each encoder
     uint8_t wheel_encoder_last_index_sent;                              // index of the last wheel encoder sent to the EKF
+    uint32_t wheel_encoder_last_stream_ms;                              // reading time of the last streamed wheel encoder reading used
+    uint8_t wheel_encoder_last_stream_index;                            // index of the last streamed wheel encoder sent to the EKF
+    uint32_t wheel_encoder_last_local_age_ms;                           // age of the last sample sent to the EKF if from a local wheel encoder, else 0
 
     // True when we are doing motor test
     bool motor_test;
