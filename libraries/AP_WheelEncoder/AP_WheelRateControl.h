@@ -85,5 +85,5 @@ private:
 
     // internal variables
     const AP_WheelEncoder&  _wheel_encoder;     // pointer to accompanying wheel encoder
-    uint32_t                _last_update_ms;    // system time of last call to get_rate_controlled_throttle
+    uint32_t                _last_update_ms[2]; // system time of last call to get_rate_controlled_throttle for each instance
 };
