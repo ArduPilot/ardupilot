@@ -44,6 +44,7 @@ from vehicle_test_suite import validate_max_instance
 
 tester = None
 
+# wall-clock, not monotonic: this is compared against file mtimes
 autotest_start_time = time.time()
 
 
