@@ -1064,7 +1064,6 @@ void GCS_MAVLINK_Copter::handle_message_set_position_target_local_ned(const mavl
         // rotate to earth-frame if necessary
         switch (packet.coordinate_frame) {
 #if AP_MAVLINK_MAV_FRAMES_BODY_NED_ENABLED
-        case MAV_FRAME_BODY_NED:
         case MAV_FRAME_BODY_OFFSET_NED:
 #endif  // AP_MAVLINK_MAV_FRAMES_BODY_NED_ENABLED
             pos_ned_m.xy() = copter.ahrs.body_to_earth2D_p(pos_ned_m.xy());
@@ -1076,7 +1075,6 @@ void GCS_MAVLINK_Copter::handle_message_set_position_target_local_ned(const mavl
         switch (packet.coordinate_frame) {
         case MAV_FRAME_LOCAL_OFFSET_NED:
 #if AP_MAVLINK_MAV_FRAMES_BODY_NED_ENABLED
-        case MAV_FRAME_BODY_NED:
         case MAV_FRAME_BODY_OFFSET_NED:
 #endif  // AP_MAVLINK_MAV_FRAMES_BODY_NED_ENABLED
         {
