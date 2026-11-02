@@ -16434,6 +16434,16 @@ switch value'''
                            relative=True,
                            timeout=timeout)
 
+    def cins_built_in(self) -> bool:
+        '''returns True if the firmware includes the CINS AHRS backend,
+        which is not built by default'''
+        try:
+            self.get_parameter("AHRS_CINS_GPATT", timeout=5, verbose=False)
+        except NotAchievedException:
+            self.progress("CINS is not built in")
+            return False
+        return True
+
     def ahrstrim_attitude_correctness_test_attitude(self, ahrs_type: int):
         self.context_set_message_rate_hz(mavutil.mavlink.MAVLINK_MSG_ID_SIM_STATE, 10)
         # CINS (type 12) is a developmental estimator with a larger at-rest
@@ -16546,6 +16556,9 @@ switch value'''
 
     def AHRSTrimAttitude(self, ahrs_type):
         '''AHRS trim attitude correctness for an AHRS_EKF_TYPE'''
+        if ahrs_type == 12 and not self.cins_built_in():
+            self.progress("Skipping: CINS is not built in")
+            return
         self.wait_ready_to_arm()
         for heading in self.ahrstrim_headings:
             self.start_subtest("Heading %u" % heading)
