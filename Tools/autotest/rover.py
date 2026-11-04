@@ -7030,11 +7030,20 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
         import urllib.error
         import urllib.request
 
-        main_page = urllib.request.urlopen(url).read().decode('utf-8')
+        # an opener with the proxies given explicitly, rather than
+        # urlopen's default of looking them up.  The vehicle is on
+        # loopback (or, for the PPP test, on the link to us), so a proxy
+        # in the environment must not be consulted - and on macOS that
+        # lookup is the first call into the ObjC runtime a forked
+        # parallel worker makes, which aborts the worker outright
+        # (objc_initializeAfterForkError).
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+        main_page = opener.open(url).read().decode('utf-8')
         if main_page.find('ArduPilot Web Server') == -1:
             raise NotAchievedException("Expected banner on main page")
 
-        board_status = urllib.request.urlopen(url + '/@DYNAMIC/board_status.shtml').read().decode('utf-8')
+        board_status = opener.open(url + '/@DYNAMIC/board_status.shtml').read().decode('utf-8')
         if board_status.find('0 hours') == -1:
             raise NotAchievedException("Expected uptime in board status")
         if board_status.find('40.713') == -1:
@@ -7044,7 +7053,7 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
         for (path, want) in (('/@ROMFS/autotest_fixtures/', 'nested/'),
                              ('/@ROMFS/autotest_fixtures/nested/', 'sub/')):
             try:
-                listing = urllib.request.urlopen(url + path).read().decode('utf-8')
+                listing = opener.open(url + path).read().decode('utf-8')
             except urllib.error.HTTPError as e:
                 raise NotAchievedException(f"Listing {path} failed: {e}")
             if listing.find(f'href="{want}"') == -1:
