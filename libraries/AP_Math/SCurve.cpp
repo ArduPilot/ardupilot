@@ -439,6 +439,34 @@ void SCurve::set_speed_max(float speed_xy, float speed_up, float speed_down)
     }
 }
 
+// set maximum speed, accel, jerk and snap and re-calculate the path using the existing origin and destination
+// returns false (and leaves the path unchanged) if the path has already started or is zero length
+bool SCurve::set_limits(float speed_xy, float speed_up, float speed_down,
+                        float accel_xy, float accel_z, float accel_c,
+                        float snap_maximum, float jerk_maximum)
+{
+    // zero length paths have no geometry to rebuild and started paths cannot be recalculated without a discontinuity
+    if (num_segs != segments_max || !is_zero(time)) {
+        return false;
+    }
+
+    // remember the origin and destination speeds so they can be restored after the path is rebuilt
+    const float Vstart = segment[SEG_INIT].end_vel;
+    const float Vend = segment[SEG_DECEL_END].end_vel;
+
+    // reset the path to its initial state and rebuild it from the stored geometry
+    num_segs = SEG_INIT;
+    add_segment(num_segs, 0.0f, SegmentType::CONSTANT_JERK, 0.0f, 0.0f, 0.0f, 0.0f);
+    generate_path(fabsf(speed_xy), fabsf(speed_up), fabsf(speed_down),
+                  fabsf(accel_xy), fabsf(accel_z), accel_c,
+                  snap_maximum, jerk_maximum);
+
+    // restore origin and destination speeds
+    set_origin_speed_max(MIN(vel_max, Vstart));
+    set_destination_speed_max(MIN(vel_max, Vend));
+    return true;
+}
+
 // set the maximum vehicle speed at the origin
 // returns the expected speed at the origin which will always be equal or lower than speed
 float SCurve::set_origin_speed_max(float speed)
