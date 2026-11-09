@@ -101,6 +101,27 @@ public:
     // get an item by its upload sequence number
     bool get_item(uint16_t seq, Item &item) const WARN_IF_UNUSED;
 
+    // a route from a location to a landing site along the graph
+    struct Route {
+        Location *points;       // entry point (if not a node), then nodes
+        uint16_t *node_ids;     // node ID of each point, 0 for the entry point
+        uint16_t num_points;
+        uint16_t site;          // node ID of the landing site
+        NodeType site_type;
+        float entry_distance_m; // from the location to the first point
+        float cost;             // route weight from the first point
+    };
+
+    // plan a route from loc onto the graph and along it to a landing
+    // site.  The vehicle joins the graph at the closest point of the
+    // nearest edge (or node), then takes the cheapest path to a nest;
+    // failing that, to a divert site; failing that, to a ditch site.
+    // Ties go to the node uploaded first.  The route's arrays are
+    // allocated here and must be freed with free_route().  Returns
+    // false if no landing site can be reached.
+    bool plan_route(const Location &loc, Route &route) const WARN_IF_UNUSED;
+    static void free_route(Route &route);
+
 private:
     static AP_Corridor *_singleton;
 
@@ -109,6 +130,25 @@ private:
     Edge *_edges;
     uint16_t _num_nodes;
     uint16_t _num_edges;
+
+    // the edges out of each node, for routing: the edges out of node
+    // n are _links[_first_link[n]] up to _links[_first_link[n+1]]
+    struct Link {
+        uint16_t edge;      // index into _edges
+        uint16_t to;        // index of the destination node
+    };
+    Link *_links;
+    uint16_t *_first_link;
+
+    // index of the node with the given ID, or UINT16_MAX if there is none
+    static uint16_t node_index(const Node *nodes, uint16_t num_nodes, uint16_t id);
+
+    // weight of an edge between two nodes (by index) for routing: its
+    // cost if it has one, otherwise the 3D distance between its nodes
+    float edge_weight(uint16_t from, uint16_t to, const Edge &edge) const;
+
+    // position of node relative to loc, metres north/east/up
+    Vector3f node_offset_NEU(const Location &loc, uint16_t node) const;
 };
 
 namespace AP {
