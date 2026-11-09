@@ -538,6 +538,7 @@ void AP_Follow::handle_msg(const mavlink_message_t &msg)
         (AP_HAL::millis() - _last_location_update_ms > AP_FOLLOW_ESTIMATE_TIMEOUT_MS)) {
         _estimate_valid = false;   // mark estimate as invalid
         _using_follow_target = false; // reset follow-target usage flag
+        _have_target_absolute_id = false; // allow a different TARGET_ABSOLUTE id to be picked up
     }
 
     if (!should_handle_message(msg)) {
@@ -561,6 +562,10 @@ void AP_Follow::handle_msg(const mavlink_message_t &msg)
     case MAVLINK_MSG_ID_FOLLOW_TARGET: {
         // handle follow-target specific messages
         updated = handle_follow_target_message(msg);
+        break;
+    }
+    case MAVLINK_MSG_ID_TARGET_ABSOLUTE: {
+        updated = handle_target_absolute_message(msg);
         break;
     }
     }
@@ -781,6 +786,78 @@ bool AP_Follow::handle_follow_target_message(const mavlink_message_t &msg)
     return true;
 }
 
+// Decodes a TARGET_ABSOLUTE MAVLink message to update the target’s position, velocity, acceleration, and orientation.
+bool AP_Follow::handle_target_absolute_message(const mavlink_message_t &msg)
+{
+    mavlink_target_absolute_t packet;
+    mavlink_msg_target_absolute_decode(&msg, &packet);
+
+    // position is required; fields the sender did not measure carry their invalid values
+    if ((packet.lat == INT32_MAX) || (packet.lon == INT32_MAX) || !isfinite(packet.alt)) {
+        return false;
+    }
+
+    // ids are unique within a sender (system and component).  Follow the
+    // first component and id heard until its data times out
+    if (_have_target_absolute_id &&
+        ((msg.compid != _target_absolute_compid) || (packet.id != _target_absolute_id))) {
+        return false;
+    }
+
+    // alt may be relative to home or terrain; the helper wants it AMSL
+    Location::AltFrame alt_frame;
+    switch (packet.frame) {
+    case MAV_FRAME_GLOBAL:
+        alt_frame = Location::AltFrame::ABSOLUTE;
+        break;
+    case MAV_FRAME_GLOBAL_RELATIVE_ALT:
+        alt_frame = Location::AltFrame::ABOVE_HOME;
+        break;
+    case MAV_FRAME_GLOBAL_TERRAIN_ALT:
+        alt_frame = Location::AltFrame::ABOVE_TERRAIN;
+        break;
+    default:
+        return false;
+    }
+    const Location target_location {
+        packet.lat,
+        packet.lon,
+        int32_t(packet.alt * 100),  // convert meters to centimeters
+        alt_frame
+    };
+    int32_t alt_amsl_cm;
+    if (!target_location.get_alt_cm(Location::AltFrame::ABSOLUTE, alt_amsl_cm)) {
+        // e.g. no home, or no terrain data at the target
+        return false;
+    }
+
+    // a vector is used only if all of its components are known
+    const bool have_vel = isfinite(packet.vel[0]) && isfinite(packet.vel[1]) && isfinite(packet.vel[2]);
+    const bool have_accel = isfinite(packet.acc[0]) && isfinite(packet.acc[1]) && isfinite(packet.acc[2]);
+    // an unknown attitude is sent as [0, 0, 0, 0]
+    const Quaternion q_target{packet.q_target[0], packet.q_target[1], packet.q_target[2], packet.q_target[3]};
+    const bool have_attitude = !q_target.is_nan() && !q_target.is_zero();
+    // body rates can only be rotated into the earth frame if the attitude is known
+    const bool have_rates = have_attitude &&
+                            isfinite(packet.rates[0]) && isfinite(packet.rates[1]) && isfinite(packet.rates[2]);
+    if (!update_target_absolute(packet.lat, packet.lon, alt_amsl_cm * 0.01f,
+                                have_vel ? packet.vel : nullptr,
+                                have_accel ? packet.acc : nullptr,
+                                have_attitude ? packet.q_target : nullptr,
+                                have_rates ? packet.rates : nullptr)) {
+        return false;
+    }
+
+    _target_absolute_compid = msg.compid;
+    _target_absolute_id = packet.id;
+    _have_target_absolute_id = true;
+
+    // apply jitter-corrected timestamp to this update
+    _last_location_update_ms = _jitter.correct_offboard_timestamp_usec(packet.time_usec, AP_HAL::micros64()) / 1000U;
+
+    return true;
+}
+
 // Updates the target’s position, velocity, acceleration, and orientation from a global position.
 // A nullptr marks a field the sender did not supply.
 bool AP_Follow::update_target_absolute(int32_t lat, int32_t lon, float alt_amsl_m,
@@ -863,7 +940,7 @@ bool AP_Follow::update_target_absolute(int32_t lat, int32_t lon, float alt_amsl_
         _target_accel_ned_mss.zero();
     }
 
-    // prefer FOLLOW_TARGET over GLOBAL_POSITION_INT from now on
+    // prefer FOLLOW_TARGET and TARGET_ABSOLUTE over GLOBAL_POSITION_INT from now on
     _using_follow_target = true;
 
     return true;
