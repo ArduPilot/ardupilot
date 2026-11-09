@@ -1510,6 +1510,17 @@ const AP_InertialSensor_Backend *AP_InertialSensor::_find_gyro_backend(uint8_t i
     return nullptr;
 }
 
+// look up the backend that owns the given accel instance, or nullptr
+const AP_InertialSensor_Backend *AP_InertialSensor::_find_accel_backend(uint8_t instance) const
+{
+    for (uint8_t i = 0; i < _backend_count; i++) {
+        if (_backends[i] != nullptr && _backends[i]->get_accel_instance() == instance) {
+            return _backends[i];
+        }
+    }
+    return nullptr;
+}
+
 float AP_InertialSensor::get_gyro_bias_limit_rads(uint8_t instance) const
 {
     const auto *backend = _find_gyro_backend(instance);
@@ -2228,13 +2239,17 @@ AuxiliaryBus *AP_InertialSensor::get_auxiliary_bus(int16_t backend_id, uint8_t i
 // calculate vibration levels and check for accelerometer clipping (called by a backends)
 void AP_InertialSensor::calc_vibration_and_clipping(uint8_t instance, const Vector3f &accel, float dt)
 {
-    // check for clipping
-    if (_backends[instance] == nullptr) {
+    // check for clipping against the limit of the backend that owns this
+    // accel. Backend and accel numbers differ once a backend registers a
+    // gyro without an accel
+    const auto *backend = _find_accel_backend(instance);
+    if (backend == nullptr) {
         return;
     }
-    if (fabsf(accel.x) >  _backends[instance]->get_clip_limit() ||
-        fabsf(accel.y) >  _backends[instance]->get_clip_limit() ||
-        fabsf(accel.z) > _backends[instance]->get_clip_limit()) {
+    const float clip_limit = backend->get_clip_limit();
+    if (fabsf(accel.x) > clip_limit ||
+        fabsf(accel.y) > clip_limit ||
+        fabsf(accel.z) > clip_limit) {
         _accel_clip_count[instance]++;
     }
 
