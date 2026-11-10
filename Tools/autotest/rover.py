@@ -7180,9 +7180,14 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
                     messages[record.ID] += record.Message
             missing = [m for m in expected if m not in messages.values()]
             if missing:
+                # not as a statustext: that would be logged as a MSG record of
+                # its own, with a fresh id each time, and the 8-bit id wraps
+                # after a couple of hundred polls - at which point one of
+                # these would displace a record we are looking for
                 self.progress("%u of %u MSG records not in the log yet, first missing "
                               "(%u bytes): %.60s" %
-                              (len(missing), len(expected), len(missing[0]), missing[0]))
+                              (len(missing), len(expected), len(missing[0]), missing[0]),
+                              send_statustext=False)
             return not missing
 
         self.wait_current_onboard_log(every_message_logged, "every logged STATUSTEXT")

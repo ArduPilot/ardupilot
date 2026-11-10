@@ -15726,7 +15726,8 @@ switch value'''
         This waits rather than looking once: the caller is asserting the
         message *should* be there, and how much of the vehicle's
         dataflash buffer has reached disk by now is not something the
-        caller controls (see wait_current_onboard_log_contains_message).
+        caller controls (see wait_current_onboard_log, which explains the
+        polling and the real-time deadline).
         A test which wants a one-shot answer - checking a message is
         absent, say - should call
         current_onboard_log_contains_message().'''
