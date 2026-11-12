@@ -211,6 +211,77 @@ bool stm32_was_software_reset(void)
 }
 
 /*
+  return the reasons for the last reset as STM32_RESET_REASON_* flags
+ */
+uint8_t stm32_reset_reason(void)
+{
+    stm32_watchdog_save_reason();
+    const uint32_t r = reset_reason;
+    uint8_t reason = 0;
+#if defined(STM32H7)
+#if !defined(RCC_RSR_SFTRSTF)
+    // dual-core parts have a flag per core; we run on the M7, core 1
+#define RCC_RSR_SFTRSTF RCC_RSR_SFT1RSTF
+#define RCC_RSR_LPWRRSTF RCC_RSR_LPWR1RSTF
+#endif // !defined(RCC_RSR_SFTRSTF)
+    if (r & RCC_RSR_PORRSTF) {
+        reason |= STM32_RESET_REASON_POWER_ON;
+    } else if (r & RCC_RSR_BORRSTF) {
+        // a power-on reset sets the BOR flag too
+        reason |= STM32_RESET_REASON_BROWNOUT;
+    }
+    if (r & RCC_RSR_PINRSTF) {
+        reason |= STM32_RESET_REASON_PIN;
+    }
+    if (r & RCC_RSR_SFTRSTF) {
+        reason |= STM32_RESET_REASON_SOFTWARE;
+    }
+    if (r & RCC_RSR_IWDG1RSTF) {
+        reason |= STM32_RESET_REASON_IWDG;
+    }
+    if (r & RCC_RSR_WWDG1RSTF) {
+        reason |= STM32_RESET_REASON_WWDG;
+    }
+    if (r & RCC_RSR_LPWRRSTF) {
+        reason |= STM32_RESET_REASON_LOW_POWER;
+    }
+#else
+#if defined(RCC_CSR_PORRSTF)
+    if (r & RCC_CSR_PORRSTF) {
+        reason |= STM32_RESET_REASON_POWER_ON;
+    }
+#if defined(RCC_CSR_BORRSTF)
+    else if (r & RCC_CSR_BORRSTF) {
+        // a power-on reset sets the BOR flag too
+        reason |= STM32_RESET_REASON_BROWNOUT;
+    }
+#endif // defined(RCC_CSR_BORRSTF)
+#elif defined(RCC_CSR_BORRSTF)
+    // G4 and L4 have no separate power-on flag
+    if (r & RCC_CSR_BORRSTF) {
+        reason |= STM32_RESET_REASON_POWER_ON;
+    }
+#endif // defined(RCC_CSR_PORRSTF)
+    if (r & RCC_CSR_PINRSTF) {
+        reason |= STM32_RESET_REASON_PIN;
+    }
+    if (r & RCC_CSR_SFTRSTF) {
+        reason |= STM32_RESET_REASON_SOFTWARE;
+    }
+    if (r & RCC_CSR_IWDGRSTF) {
+        reason |= STM32_RESET_REASON_IWDG;
+    }
+    if (r & RCC_CSR_WWDGRSTF) {
+        reason |= STM32_RESET_REASON_WWDG;
+    }
+    if (r & RCC_CSR_LPWRRSTF) {
+        reason |= STM32_RESET_REASON_LOW_POWER;
+    }
+#endif // defined(STM32H7)
+    return reason;
+}
+
+/*
   save persistent watchdog data
  */
 void stm32_watchdog_save(const uint32_t *data, uint32_t nwords)
