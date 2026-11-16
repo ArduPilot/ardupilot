@@ -78,8 +78,8 @@ private:
     void output_servos(const struct sitl_input &input);
     void recv_fdm(const struct sitl_input &input);
 
-    // parse received bytes, returning the fields of the last complete
-    // valid packet in them, or 0 if there was none
+    // parse received bytes, returning the fields of all complete valid
+    // packets in them, or 0 if there were none
     uint64_t parse_sensors(const uint8_t *data, size_t len);
 
     uint64_t handle_parse_result(AP_JSON_FieldParser::Result result);
