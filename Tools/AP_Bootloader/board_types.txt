@@ -716,7 +716,7 @@ AP_HW_CoreWingF405WingV2             7130
 AP_HW_CoreWingF405WMiniV2            7131
 
 # IDs 7140-7149 reserved for Lectron
-AP_HW_LECTRON_Pi5_H7            7140
+AP_HW_LECTRON_Pi5_Pro           7140
 AP_HW_LECTRON_H7_CORE           7141
 AP_HW_LECTRON_H7_MATRIX         7142
 AP_HW_LECTRON_H7_FPV            7144
