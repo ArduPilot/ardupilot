@@ -6530,6 +6530,21 @@ class TestSuite(abc.ABC):
         self.progress("log list: %s" % str(ret), send_statustext=False)
         return ret
 
+    def log_stat_list(self):
+        '''return a dict of log filepath to (size, mtime) in the logging dir
+
+        which names are present is not the same question as which logs
+        have been written.  SITL has been seen to hand out a log number
+        the logging directory already holds, and the writer then opens
+        that name and overwrites the log in place: a name-to-stat mapping
+        sees that happen, a list of names cannot.
+        '''
+        ret = {}
+        for log in self.log_list():
+            st = os.stat(log)
+            ret[log] = (st.st_size, st.st_mtime_ns)
+        return ret
+
     def assert_parameter_values(self, parameters, epsilon=None):
         names = parameters.keys()
         got = self.get_parameters(names)
@@ -21146,10 +21161,17 @@ return update, 1000
         # afterwards which of the new logs is Replay's: "the latest log"
         # can just as easily be the one the SITL is still appending to.
         with self.SITL_stopped("the replay"):
-            # an empty log does not count as being there already: the
-            # logger reuses the number of the last log if that is empty,
-            # so Replay's output can go into a file the SITL left behind
-            logs_before = set(x for x in self.log_list() if os.path.getsize(x) > 0)
+            # (size, mtime) for each log rather than just the names.
+            # Replay takes its log number from LASTLOG.TXT, and that is
+            # not always a number the logging directory is free to use: a
+            # restarted SITL has been seen calling 00000004.BIN the most
+            # recent log in a directory holding 52 of them.  Replay then
+            # writes its output over a log which is already there, the set
+            # of names does not change at all, and a replay which worked
+            # perfectly reports
+            #     Expected exactly one new log from Replay, got ([])
+            # with its output sitting in the directory the whole time.
+            logs_before = self.log_stat_list()
             # run Replay where autotest runs, not in the checkout: its
             # input path and the logs/ it writes into are relative, and
             # must be the logs/ log_list() reads, which need not be in
@@ -21168,14 +21190,18 @@ return update, 1000
             if replay.returncode != 0:
                 raise NotAchievedException("Replay failed (%d): %s" % (replay.returncode, output[-1000:]))
             # with the SITL stopped Replay is the only writer, so its
-            # output is simply the log which appeared while it ran.  Work
-            # this out before restarting the SITL, which opens a log of
-            # its own:
-            new_logs = [x for x in self.log_list() if x not in logs_before and os.path.getsize(x) > 0]
+            # output is simply the non-empty log which appeared or changed
+            # while it ran.  Work this out before restarting the SITL,
+            # which opens a log of its own:
+            new_logs = sorted([
+                path for (path, stat) in self.log_stat_list().items()
+                if logs_before.get(path) != stat and stat[0] > 0
+            ])
 
         if len(new_logs) != 1:
             raise NotAchievedException(
-                "Expected exactly one new log from Replay, got (%s)" % str(new_logs))
+                "Expected exactly one log written by Replay, got (%s) of %u log(s)" %
+                (str(new_logs), len(logs_before)))
 
         return new_logs[0]
 
