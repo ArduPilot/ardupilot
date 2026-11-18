@@ -32,6 +32,15 @@ public:
     virtual ~AP_RCProtocol_Backend() {}
     virtual void process_pulse(uint32_t width_s0, uint32_t width_s1) {}
     virtual void process_byte(uint8_t byte, uint32_t baudrate) {}
+    // process a block of bytes read together from a UART
+    virtual void process_bytes(const uint8_t *bytes, uint16_t count, uint32_t baudrate) {
+        for (uint16_t i = 0; i < count; i++) {
+            process_byte(bytes[i], baudrate);
+        }
+    }
+    // the most bytes to read from the UART for one process_bytes() call. A backend that times its
+    // replies with receive_time_constraint_us(), which counts the bytes still unread, has to leave this at 1
+    virtual uint8_t max_block_len() const { return 1; }
     virtual void process_handshake(uint32_t baudrate) {}
     uint16_t read(uint8_t chan);
     void read(uint16_t *pwm, uint8_t n);
