@@ -21042,14 +21042,45 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             "LOG_DISARMED": 1,
         })
 
-        old_onboard_logs = sorted(self.log_list())
+        # leave empty logs out: one whose number a flight's log reuses
+        # would otherwise hide that flight from the difference below
+        old_onboard_logs = sorted(x for x in self.log_list() if os.path.getsize(x) > 0)
         self.BeaconPosition()
         new_onboard_logs = sorted(self.log_list())
 
         self.reboot_sitl()
 
         log_difference = [x for x in new_onboard_logs if x not in old_onboard_logs]
-        return log_difference[1] # index depends on the reboots and ordering thereof in BeaconPosition!
+        # BeaconPosition flies each beacon backend in turn, so each of these
+        # logs holds a flight of its own.  Replay them all: taking the one
+        # with the most frames left the backend which got covered to a
+        # couple of percent of frame count, and so to chance.
+        logs = self.logs_with_replay_data(log_difference)
+
+        # make sure that did not leave a backend out.  Go by the first
+        # BCN_TYPE in each log: BeaconPosition selects the next backend
+        # while the previous one's log is still open.
+        beacon_types = []
+        for log in logs:
+            dfreader = self.dfreader_for_path(log)
+            while True:
+                m = dfreader.recv_match(type='PARM')
+                if m is None:
+                    raise NotAchievedException("No BCN_TYPE in %s" % log)
+                if m.Name == 'BCN_TYPE':
+                    beacon_types.append(int(m.Value))
+                    break
+            self.close_dfreader(dfreader)
+        # there can be more than these two: the wait for an absolute
+        # position before the first backend is selected may be long enough
+        # to be worth replaying as well
+        for (name, beacon_type) in ("SITL", 10), ("NoopLoop", 3):
+            if beacon_type not in beacon_types:
+                raise NotAchievedException(
+                    "No log to replay for beacon backend %s, got BCN_TYPEs %s from %s" %
+                    (name, beacon_types, logs))
+
+        return logs
 
     def test_replay_optical_flow_bit(self):
         self.set_parameters({
@@ -21057,13 +21088,17 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             "LOG_DISARMED": 1,
         })
 
-        old_onboard_logs = sorted(self.log_list())
+        # leave empty logs out: one whose number the flight's log reuses
+        # would otherwise hide the flight from the difference below
+        old_onboard_logs = sorted(x for x in self.log_list() if os.path.getsize(x) > 0)
         self.OpticalFlowLimits()
         new_onboard_logs = sorted(self.log_list())
 
         log_difference = [x for x in new_onboard_logs if x not in old_onboard_logs]
-        print("log difference: %s" % str(log_difference))
-        return log_difference[0]
+        # OpticalFlowLimits reboots before the flight and again after it, so
+        # the flight is not the first of these logs; pick the log by what is
+        # in it rather than by its position in this list
+        return self.log_with_most_replay_data(log_difference)
 
     def test_replay_wind_and_airspeed_bit(self):
         self.set_parameters({
@@ -21745,32 +21780,39 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
     def test_replay_bit(self, bit):
 
         self.context_push()
-        current_log_filepath = bit()
+        # a bit which leaves behind more than one flight worth replaying
+        # returns them all; most return the single log they produced
+        current_log_filepaths = bit()
+        if isinstance(current_log_filepaths, str):
+            current_log_filepaths = [current_log_filepaths]
 
-        self.progress("Running replay on (%s) (%u bytes)" % (
-            (current_log_filepath, os.path.getsize(current_log_filepath))
-        ))
+        replay_log_filepaths = []
+        for current_log_filepath in current_log_filepaths:
+            self.progress("Running replay on (%s) (%u bytes)" % (
+                (current_log_filepath, os.path.getsize(current_log_filepath))
+            ))
 
-        # a log with dropped blocks is incomplete and cannot be replayed
-        # faithfully, so check before wasting time on the replay itself:
-        self.assert_log_has_no_dropped_blocks(current_log_filepath)
+            # a log with dropped blocks is incomplete and cannot be replayed
+            # faithfully, so check before wasting time on the replay itself:
+            self.assert_log_has_no_dropped_blocks(current_log_filepath)
 
-        self.zero_throttle()
-        replay_log_filepath = self.run_replay(current_log_filepath)
+            self.zero_throttle()
+            replay_log_filepaths.append(self.run_replay(current_log_filepath))
 
         self.context_pop()
 
-        self.progress("Replay log path: %s" % str(replay_log_filepath))
-
         check_replay = util.load_local_module("Tools/Replay/check_replay.py")
 
-        ok = check_replay.check_log(replay_log_filepath, self.progress, verbose=True)
-        if not ok:
-            # name the log which was checked, not the one Replay read:
-            # reporting the input sends whoever reads the failure to a
-            # flight log, which has no replayed messages in it at all
-            # and so "fails" the check however healthy the replay was.
-            raise NotAchievedException("check_replay (%s) failed" % replay_log_filepath)
+        for replay_log_filepath in replay_log_filepaths:
+            self.progress("Replay log path: %s" % str(replay_log_filepath))
+
+            ok = check_replay.check_log(replay_log_filepath, self.progress, verbose=True)
+            if not ok:
+                # name the log which was checked, not the one Replay read:
+                # reporting the input sends whoever reads the failure to a
+                # flight log, which has no replayed messages in it at all
+                # and so "fails" the check however healthy the replay was.
+                raise NotAchievedException("check_replay (%s) failed" % replay_log_filepath)
 
     def DefaultIntervalsFromFiles(self):
         '''Test setting default mavlink message intervals from files'''
