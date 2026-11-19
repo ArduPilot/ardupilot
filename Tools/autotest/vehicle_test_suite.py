@@ -21154,6 +21154,16 @@ return update, 1000
 
     def run_replay(self, filepath):
         '''runs replay in filepath, returns filepath to Replay logfile'''
+        (log_filepath, _) = self.run_replay_get_output(filepath)
+        return log_filepath
+
+    def run_replay_get_output(self, filepath):
+        '''run replay in filepath, return (Replay logfile, Replay's output)
+
+        for a caller which has to check what Replay said rather than
+        only what it wrote - ReplayShortMessage wants its warning about
+        the short message.
+        '''
         # stop the SITL for the duration of the replay.  Replay writes
         # its output into the same logs/ directory the SITL logs into,
         # and these tests run with LOG_DISARMED set, so with the SITL
@@ -21203,7 +21213,7 @@ return update, 1000
                 "Expected exactly one log written by Replay, got (%s) of %u log(s)" %
                 (str(new_logs), len(logs_before)))
 
-        return new_logs[0]
+        return (new_logs[0], output)
 
     def AHRS_ORIENTATION(self):
         '''test AHRS_ORIENTATION parameter works'''
