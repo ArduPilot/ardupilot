@@ -111,7 +111,7 @@ case ${RELEASE_DISTRIBUTOR} in
 esac
 
 PYTHON_V="python3"  # starting from ubuntu 20.04, python isn't symlink to default Python interpreter
-PIP=pip3
+PIP="python3 -m pip"
 
 case "${RELEASE_CODENAME}" in
     bionic)   ;&
@@ -145,25 +145,15 @@ case "${RELEASE_CODENAME}" in
         ;;
 esac
 
-if false; then :
-elif [ ${RELEASE_CODENAME} == 'trixie' ]; then
-    PYTHON_V="python3"
-    PIP=pip3
-elif [ ${RELEASE_CODENAME} == 'bookworm' ]; then
-    PYTHON_V="python3"
-    PIP=pip3
-elif [ ${RELEASE_CODENAME} == 'forky' ]; then
-    PYTHON_V="python3"
-    PIP=pip3
-elif [ ${RELEASE_CODENAME} == 'jammy' ]; then
-    PYTHON_V="python3"
-    PIP=pip3
-elif [ ${RELEASE_CODENAME} == 'noble' ]; then
-    PYTHON_V="python3"
-    PIP=pip3
-elif [ ${RELEASE_CODENAME} == 'resolute' ]; then
-    PYTHON_V="python3"
-    PIP="python3 -m pip"
+# Jammy is the last supported release that predates PEP 668: Python
+# packages come from apt or pip --user there, and from a venv on every
+# other release. Jammy reaches end of standard support in June 2027;
+# then add it to the end-of-life list above and remove IS_JAMMY and
+# every branch that tests it.
+if [ ${RELEASE_CODENAME} == 'jammy' ]; then
+    IS_JAMMY=true
+else
+    IS_JAMMY=false
 fi
 
 # Check whether the specific ARM pkg-config package is available or whether we should emulate the effect of installing it.
@@ -202,14 +192,8 @@ fi
 ARM_LINUX_PKGS="g++-arm-linux-gnueabihf $INSTALL_PKG_CONFIG"
 # python-wxgtk packages are added to SITL_PKGS below
 
-if false ||
-   [ ${RELEASE_CODENAME} == 'trixie' ] ||
-   [ ${RELEASE_CODENAME} == 'bookworm' ] ||
-   [ ${RELEASE_CODENAME} == 'forky' ] ||
-   [ ${RELEASE_CODENAME} == 'noble' ] ||
-   [ ${RELEASE_CODENAME} == 'resolute' ] ||
-   false; then
-    # on Ubuntu 23.04 Lunar (and presumably later releases), we install in venv, below
+if ! $IS_JAMMY; then
+    # installed in the venv, below
     PYTHON_PKGS+=" numpy pyparsing psutil"
     SITL_PKGS="python3-dev"
 else
@@ -218,13 +202,7 @@ fi
 
 # add some packages required for commonly-used MAVProxy modules:
 if [[ $SKIP_AP_GRAPHIC_ENV -ne 1 ]]; then
-    if false ||
-       [ ${RELEASE_CODENAME} == 'trixie' ] ||
-       [ ${RELEASE_CODENAME} == 'bookworm' ] ||
-       [ ${RELEASE_CODENAME} == 'forky' ] ||
-       [ ${RELEASE_CODENAME} == 'noble' ] ||
-       [ ${RELEASE_CODENAME} == 'resolute' ] ||
-       false; then
+    if ! $IS_JAMMY; then
         PYTHON_PKGS+=" matplotlib scipy opencv-python pyyaml"
         # the -dev packages pull in the matching versioned libraries
         SITL_PKGS+=" xterm xfonts-base libcsfml-dev libsfml-dev"
@@ -305,17 +283,9 @@ heading "Add user to dialout group to allow managing serial ports"
 sudo usermod -a -G dialout $USER
 echo "Done!"
 
-# Add back python symlink to python interpreter on Ubuntu >= 20.04
-if false; then :
-elif [ ${RELEASE_CODENAME} == 'jammy' ]; then
+# Add back python symlink to python interpreter on jammy
+if $IS_JAMMY; then
     BASE_PKGS+=" python-is-python3"
-    SITL_PKGS+=" libpython3-stdlib" # for argparse
-elif [ ${RELEASE_CODENAME} == 'trixie' ]; then
-    SITL_PKGS+=" libpython3-stdlib" # for argparse
-elif [ ${RELEASE_CODENAME} == 'bookworm' ]; then
-    SITL_PKGS+=" libpython3-stdlib" # for argparse
-elif [ ${RELEASE_CODENAME} == 'forky' ]; then
-    SITL_PKGS+=" libpython3-stdlib" # for argparse
 fi
 
 # Check for graphical package for MAVProxy
@@ -365,13 +335,7 @@ ARDUPILOT_ROOT=$(realpath "$SCRIPT_DIR/../../")
 PIP_USER_ARGUMENT="--user"
 
 # create a Python venv on more recent releases:
-if false ||
-     [ ${RELEASE_CODENAME} == 'bookworm' ] ||
-     [ ${RELEASE_CODENAME} == 'trixie' ] ||
-     [ ${RELEASE_CODENAME} == 'forky' ] ||
-     [ ${RELEASE_CODENAME} == 'noble' ] ||
-     [ ${RELEASE_CODENAME} == 'resolute' ] ||
-     false; then
+if ! $IS_JAMMY; then
     $APT_GET install python3-venv
 
     # Check if venv already exists in ARDUPILOT_ROOT (check both venv-ardupilot and venv)
@@ -417,13 +381,7 @@ if [ "$GITHUB_ACTIONS" == "true" ]; then
     PIP_USER_ARGUMENT+=" --progress-bar off"
 fi
 
-if false ||
-   [ ${RELEASE_CODENAME} == 'trixie' ] ||
-   [ ${RELEASE_CODENAME} == 'bookworm' ] ||
-   [ ${RELEASE_CODENAME} == 'forky' ] ||
-   [ ${RELEASE_CODENAME} == 'noble' ] ||
-   [ ${RELEASE_CODENAME} == 'resolute' ] ||
-   false; then
+if ! $IS_JAMMY; then
     # must do this ahead of wxPython pip3 run :-/
     $PIP install $PIP_USER_ARGUMENT --upgrade attrdict3
 fi
@@ -439,17 +397,19 @@ for PACKAGE in $PYTHON_PKGS; do
             continue
         fi
         # PyPI only has the wxPython sources for Linux, try the prebuilt
-        # wheel from the latest GitHub release before building it
-        case ${RELEASE_CODENAME} in
-            jammy)    WX_UBUNTU="ubuntu2204" ;;
-            noble)    WX_UBUNTU="ubuntu2404" ;;
-            resolute) WX_UBUNTU="ubuntu2604" ;;
-            *)        WX_UBUNTU="none" ;;
-        esac
-        WX_TAG=$(python3 -c 'import urllib.request; print(urllib.request.urlopen("https://github.com/wxWidgets/Phoenix/releases/latest").geturl().rsplit("/", 1)[1])' || true)
-        PY_TAG=$(python3 -c 'import sys; print("cp%d%d" % sys.version_info[:2])')
-        WX_WHEEL="https://github.com/wxWidgets/Phoenix/releases/download/$WX_TAG/wxpython-${WX_TAG#wxPython-}%2B$WX_UBUNTU-$PY_TAG-$PY_TAG-linux_$(uname -m).whl"
-        time $PIP install $PIP_USER_ARGUMENT --upgrade "$WX_WHEEL" || {
+        # wheel from the latest GitHub release before building it.
+        # Wheels are built per Ubuntu release, e.g. ubuntu2404: take it from
+        # Ubuntu or a derivative giving it, in upstream-release (Mint) or
+        # in os-release (Pop!_OS, KDE neon); other systems build the sources
+        WX_RELEASE=$( (. /etc/upstream-release/lsb-release && echo "$DISTRIB_RELEASE") 2>/dev/null ||
+                      (. /etc/os-release && [[ " $ID $ID_LIKE " == *" ubuntu "* ]] && echo "$VERSION_ID") )
+        WX_WHEEL=""
+        if [[ "$WX_RELEASE" =~ ^[0-9][0-9]\.(04|10)$ ]]; then
+            WX_TAG=$(python3 -c 'import urllib.request; print(urllib.request.urlopen("https://github.com/wxWidgets/Phoenix/releases/latest").geturl().rsplit("/", 1)[1])' || true)
+            PY_TAG=$(python3 -c 'import sys; print("cp%d%d" % sys.version_info[:2])')
+            WX_WHEEL="https://github.com/wxWidgets/Phoenix/releases/download/$WX_TAG/wxpython-${WX_TAG#wxPython-}%2Bubuntu${WX_RELEASE//./}-$PY_TAG-$PY_TAG-linux_$(uname -m).whl"
+        fi
+        [ -n "$WX_WHEEL" ] && time $PIP install $PIP_USER_ARGUMENT --upgrade "$WX_WHEEL" || {
             echo "##### No prebuilt $PACKAGE wheel, building it takes a *VERY* long time (~30 minutes).  Be patient."
             # the PyPI sources build their own copy of wxWidgets
             $APT_GET install libgtk-3-dev
