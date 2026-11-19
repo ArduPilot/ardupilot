@@ -160,6 +160,35 @@ public:
     /// get_action - getter for user requested action on limit breach
     Action get_action() const { return _action; }
 
+#if AP_FENCE_BREACH_ACTIONS_ENABLED
+    /// set_supported_breach_actions - the vehicle's bitmask of the
+    /// MAVLink MAV_FENCE_ACTION values (bit n for value n) it can take
+    void set_supported_breach_actions(uint16_t mask) { _supported_breach_actions = mask; }
+
+    /// breach_action_supported - returns true if a polygon or circle
+    /// fence area may carry this MAVLink MAV_FENCE_ACTION on this vehicle
+    bool breach_action_supported(uint8_t action) const;
+
+    /// get_breach_actions - the breach actions (MAVLink MAV_FENCE_ACTION
+    /// values, AC_POLYFENCE_NUM_BREACH_ACTIONS of them, to be tried in
+    /// order) of the fence whose breach check() last reported.
+    /// MAV_FENCE_ACTION_DEFAULT means the FENCE_ACTION parameter.
+    const uint8_t *get_breach_actions() const { return _breach_actions; }
+#endif  // AP_FENCE_BREACH_ACTIONS_ENABLED
+
+    /// breach_has_own_actions - returns true if the fence whose
+    /// breach check() last reported has breach actions of its own
+    bool breach_has_own_actions() const;
+
+    /// breach_is_report_only - returns true if the last breach
+    /// reported by check() only needs to be reported
+    bool breach_is_report_only() const;
+
+    /// new_area_breached - returns true if the last check() reported
+    /// a further polygon or circle area breached while the polygon
+    /// fence was already breached
+    bool new_area_breached() const { return _new_area_breached; }
+
     /// get_relative_safe_alt_max_m - returns maximum safe altitude in relative frame
     float get_relative_safe_alt_max_m() const { return _safe_relhome_alt_max_m ; }
 
@@ -264,8 +293,9 @@ private:
     /// check_fence_alt_min - true if min alt fence has been newly breached
     bool check_fence_alt_min();
 
-    /// check_fence_polygon - true if polygon fence has been newly breached
-    bool check_fence_polygon();
+    /// check_fence_polygon - true if polygon fence has been newly breached.
+    /// hold is true during the pilot's manual recovery period.
+    bool check_fence_polygon(bool hold);
 
     /// check_fence_circle - true if circle fence has been newly breached
     bool check_fence_circle();
@@ -346,6 +376,9 @@ private:
     float           _circle_breach_distance_m;  // distance beyond the circular fence
     float           _polygon_breach_distance_m; // distance beyond the polygon fence
     Vector2f        _polygon_nearest_point;     // direction towards the polygon breach
+#if AP_FENCE_BREACH_ACTIONS_ENABLED
+    uint8_t         _polygon_breach_actions[AC_POLYFENCE_NUM_BREACH_ACTIONS]; // actions of the polygon or circle area last breached
+#endif  // AP_FENCE_BREACH_ACTIONS_ENABLED
     Vector2f        _circle_breach_direction;   // direction towards the circle breach
     Location        _last_fence_check_loc;      // position used in the last fence check
     bool            _last_fence_check_loc_valid;// whether the position determined in the last fence check was valid
@@ -366,6 +399,12 @@ private:
     uint32_t _last_margin_breach_notify_sent_ms;  // last time we sent a message about newly-breaching the fences
 
     uint32_t        _manual_recovery_start_ms;  // system time in milliseconds that pilot re-took manual control
+
+#if AP_FENCE_BREACH_ACTIONS_ENABLED
+    uint16_t        _supported_breach_actions;  // bitmask of the MAV_FENCE_ACTION values the vehicle can take
+    uint8_t         _breach_actions[AC_POLYFENCE_NUM_BREACH_ACTIONS]; // actions for the last breach reported by check()
+#endif  // AP_FENCE_BREACH_ACTIONS_ENABLED
+    bool            _new_area_breached;         // true if the last check() reported a further area breached
 
     enum class MinAltState
     {

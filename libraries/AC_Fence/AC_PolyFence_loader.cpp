@@ -124,6 +124,7 @@ bool AC_PolyFence_loader::find_storage_offset_for_seq(const uint16_t seq, uint16
         offset += (delta * 8);
         break;
     case AC_PolyFenceType::RETURN_POINT:
+    case AC_PolyFenceType::BREACH_ACTION:
         if (delta != 0) {
             INTERNAL_ERROR(AP_InternalError::error_t::flow_of_control);
             return false;
@@ -149,6 +150,7 @@ bool AC_PolyFence_loader::get_item(const uint16_t seq, AC_PolyFenceItem &item)
         return false;
     }
 
+    item = {};
     item.type = type;
 
     switch (type) {
@@ -188,6 +190,11 @@ bool AC_PolyFence_loader::get_item(const uint16_t seq, AC_PolyFenceItem &item)
     case AC_PolyFenceType::RETURN_POINT:
         if (!read_latlon_from_storage(offset, item.loc)) {
             return false;
+        }
+        break;
+    case AC_PolyFenceType::BREACH_ACTION:
+        for (auto &action : item.actions) {
+            action = fence_storage.read_uint8(offset++);
         }
         break;
     case AC_PolyFenceType::END_OF_STORAGE:
@@ -339,6 +346,198 @@ bool AC_PolyFence_loader::breached(const Location& loc, float& distance_outside_
     // no fence breached
     return false;
 }
+
+#if AP_FENCE_BREACH_ACTIONS_ENABLED
+// true if an area's breach actions are its own, rather than FENCE_ACTION's
+static bool has_actions(const uint8_t actions[AC_POLYFENCE_NUM_BREACH_ACTIONS])
+{
+    return actions[0] != MAV_FENCE_ACTION_DEFAULT;
+}
+
+bool AC_PolyFence_loader::update_breached_areas(const Location& loc, bool hold, uint8_t actions[AC_POLYFENCE_NUM_BREACH_ACTIONS])
+{
+    if (!loaded()) {
+        return false;
+    }
+
+    const Vector2l pos { loc.lat, loc.lng };
+    bool newly_breached = false;
+
+    // true if an area newly breached should be reported in preference
+    // to the one found so far: the first found, unless a later one
+    // has actions of its own and that one does not
+    auto prefer = [&](const uint8_t area_actions[AC_POLYFENCE_NUM_BREACH_ACTIONS]) {
+        return !newly_breached || (!has_actions(actions) && has_actions(area_actions));
+    };
+
+    // records an area's breach state, reporting one found to have
+    // become breached
+    auto update = [&](AreaState &area, bool now_breached, const uint8_t area_actions[AC_POLYFENCE_NUM_BREACH_ACTIONS]) {
+        if (now_breached && !area.breached) {
+            if (hold) {
+                area.pending = true;
+                _any_pending = true;
+            }
+            if (prefer(area_actions)) {
+                memcpy(actions, area_actions, AC_POLYFENCE_NUM_BREACH_ACTIONS);
+                newly_breached = true;
+            }
+        }
+        if (!now_breached) {
+            area.pending = false;
+        }
+        area.breached = now_breached;
+    };
+
+    for (uint8_t i=0; i<_num_loaded_exclusion_boundaries; i++) {
+        ExclusionBoundary &boundary = _loaded_exclusion_boundary[i];
+        update(boundary.state, !Polygon_outside(pos, boundary.points_lla, boundary.count), boundary.state.actions);
+    }
+
+    for (uint8_t i=0; i<_num_loaded_circle_exclusion_boundaries; i++) {
+        ExclusionCircle &circle = _loaded_circle_exclusion_boundary[i];
+        Location circle_center;
+        circle_center.lat = circle.point.x;
+        circle_center.lng = circle.point.y;
+        update(circle.state, loc.get_distance(circle_center) < circle.radius, circle.state.actions);
+    }
+
+    // inclusion areas are breached on the same terms as in breached():
+    // each one on its own, or with INCLUSION_UNION all of them together
+    // once outside every one.  Each area's flag records whether the
+    // vehicle is outside it; with INCLUSION_UNION the area just left
+    // when the union becomes breached supplies the actions.
+    const bool use_union = AC_Fence::option_enabled(AC_Fence::OPTIONS::INCLUSION_UNION, _options);
+    uint16_t num_outside = 0;
+    const uint8_t *left_actions = nullptr;
+    auto update_inclusion = [&](AreaState &area, bool outside) {
+        num_outside += outside;
+        if (!use_union) {
+            update(area, outside, area.actions);
+            return;
+        }
+        if (outside && !area.breached &&
+            (left_actions == nullptr || (!has_actions(left_actions) && has_actions(area.actions)))) {
+            left_actions = area.actions;
+        }
+        area.breached = outside;
+        // only the union is held for take_pending_area(), e.g. after
+        // INCLUSION_UNION was set during manual recovery
+        area.pending = false;
+    };
+    for (uint8_t i=0; i<_num_loaded_inclusion_boundaries; i++) {
+        InclusionBoundary &boundary = _loaded_inclusion_boundary[i];
+        update_inclusion(boundary.state, Polygon_outside(pos, boundary.points_lla, boundary.count));
+    }
+    for (uint8_t i=0; i<_num_loaded_circle_inclusion_boundaries; i++) {
+        InclusionCircle &circle = _loaded_circle_inclusion_boundary[i];
+        Location circle_center;
+        if (circle.is_home_centered()) {
+            circle_center = AP::ahrs().get_home();
+        } else {
+            circle_center.lat = circle.point.x;
+            circle_center.lng = circle.point.y;
+        }
+        update_inclusion(circle.state, loc.get_distance(circle_center) > circle.radius);
+    }
+    if (use_union) {
+        const uint16_t num_inclusion = _num_loaded_inclusion_boundaries + _num_loaded_circle_inclusion_boundaries;
+        const bool union_breached = num_inclusion > 0 && num_outside == num_inclusion;
+        if (union_breached && !_inclusion_union.breached) {
+            if (left_actions == nullptr) {
+                // outside every area at once (e.g. on loading); any of them will do
+                left_actions = (_num_loaded_inclusion_boundaries > 0) ? _loaded_inclusion_boundary[0].state.actions : _loaded_circle_inclusion_boundary[0].state.actions;
+            }
+            // the union keeps these actions while it is breached, for
+            // take_pending_area() and get_breached_area_actions()
+            memcpy(_inclusion_union.actions, left_actions, AC_POLYFENCE_NUM_BREACH_ACTIONS);
+        }
+        update(_inclusion_union, union_breached, _inclusion_union.actions);
+    }
+
+    return newly_breached;
+}
+
+bool AC_PolyFence_loader::take_pending_area(uint8_t actions[AC_POLYFENCE_NUM_BREACH_ACTIONS])
+{
+    if (!loaded() || !_any_pending) {
+        return false;
+    }
+    const uint8_t *found = nullptr;
+    auto take = [&](AreaState &area, const uint8_t area_actions[AC_POLYFENCE_NUM_BREACH_ACTIONS]) {
+        if (area.pending && found == nullptr && has_actions(area_actions)) {
+            found = area_actions;
+        }
+        area.pending = false;
+    };
+    for (uint8_t i=0; i<_num_loaded_exclusion_boundaries; i++) {
+        take(_loaded_exclusion_boundary[i].state, _loaded_exclusion_boundary[i].state.actions);
+    }
+    for (uint8_t i=0; i<_num_loaded_circle_exclusion_boundaries; i++) {
+        take(_loaded_circle_exclusion_boundary[i].state, _loaded_circle_exclusion_boundary[i].state.actions);
+    }
+    for (uint8_t i=0; i<_num_loaded_inclusion_boundaries; i++) {
+        take(_loaded_inclusion_boundary[i].state, _loaded_inclusion_boundary[i].state.actions);
+    }
+    for (uint8_t i=0; i<_num_loaded_circle_inclusion_boundaries; i++) {
+        take(_loaded_circle_inclusion_boundary[i].state, _loaded_circle_inclusion_boundary[i].state.actions);
+    }
+    take(_inclusion_union, _inclusion_union.actions);
+    _any_pending = false;
+
+    if (found == nullptr) {
+        return false;
+    }
+    memcpy(actions, found, AC_POLYFENCE_NUM_BREACH_ACTIONS);
+    return true;
+}
+
+void AC_PolyFence_loader::clear_pending_areas()
+{
+    if (_any_pending) {
+        uint8_t actions[AC_POLYFENCE_NUM_BREACH_ACTIONS];
+        UNUSED_RESULT(take_pending_area(actions));
+        _any_pending = false;
+    }
+}
+
+bool AC_PolyFence_loader::get_breached_area_actions(uint8_t actions[AC_POLYFENCE_NUM_BREACH_ACTIONS]) const
+{
+    if (!loaded()) {
+        return false;
+    }
+    // as in update_breached_areas(): the first breached area, unless a
+    // later one has actions of its own and that one does not
+    const uint8_t *found = nullptr;
+    auto consider = [&](const AreaState &area) {
+        if (area.breached && (found == nullptr || (!has_actions(found) && has_actions(area.actions)))) {
+            found = area.actions;
+        }
+    };
+    for (uint8_t i=0; i<_num_loaded_exclusion_boundaries; i++) {
+        consider(_loaded_exclusion_boundary[i].state);
+    }
+    for (uint8_t i=0; i<_num_loaded_circle_exclusion_boundaries; i++) {
+        consider(_loaded_circle_exclusion_boundary[i].state);
+    }
+    if (AC_Fence::option_enabled(AC_Fence::OPTIONS::INCLUSION_UNION, _options)) {
+        // inclusion areas are only breached all together
+        consider(_inclusion_union);
+    } else {
+        for (uint8_t i=0; i<_num_loaded_inclusion_boundaries; i++) {
+            consider(_loaded_inclusion_boundary[i].state);
+        }
+        for (uint8_t i=0; i<_num_loaded_circle_inclusion_boundaries; i++) {
+            consider(_loaded_circle_inclusion_boundary[i].state);
+        }
+    }
+    if (found == nullptr) {
+        return false;
+    }
+    memcpy(actions, found, AC_POLYFENCE_NUM_BREACH_ACTIONS);
+    return true;
+}
+#endif  // AP_FENCE_BREACH_ACTIONS_ENABLED
 
 #if AP_OA_SCRIPTING_ENABLED
 // returns the closest distance in metres from (start_NE_cm, end_NE_cm) to the inclusion fences,
@@ -836,6 +1035,7 @@ bool AC_PolyFence_loader::scan_eeprom(scan_fn_t scan_fn)
     }
     read_offset += 4;
     bool all_done = false;
+    bool action_pending = false;
     while (!all_done) {
         if (read_offset > fence_storage.size()) {
 #if CONFIG_HAL_BOARD == HAL_BOARD_SITL
@@ -845,8 +1045,8 @@ bool AC_PolyFence_loader::scan_eeprom(scan_fn_t scan_fn)
         }
         const AC_PolyFenceType type = (AC_PolyFenceType)fence_storage.read_uint8(read_offset);
         // validate what we've just pulled back from storage:
+        bool valid = true;
         switch (type) {
-        case AC_PolyFenceType::END_OF_STORAGE:
         case AC_PolyFenceType::POLYGON_INCLUSION:
         case AC_PolyFenceType::POLYGON_EXCLUSION:
         case AC_PolyFenceType::CIRCLE_INCLUSION:
@@ -856,9 +1056,27 @@ bool AC_PolyFence_loader::scan_eeprom(scan_fn_t scan_fn)
         case AC_PolyFenceType::CIRCLE_INCLUSION_INT:
         case AC_PolyFenceType::CIRCLE_EXCLUSION_INT:
 #endif  // AC_POLYFENCE_CIRCLE_INT_SUPPORT_ENABLED
+            action_pending = false;
+            break;
+        case AC_PolyFenceType::BREACH_ACTION:
+#if AP_FENCE_BREACH_ACTIONS_ENABLED
+            // must be followed by a polygon or circle
+            valid = !action_pending;
+            action_pending = true;
+#else
+            // as on firmware without breach actions
+            valid = false;
+#endif  // AP_FENCE_BREACH_ACTIONS_ENABLED
+            break;
+        case AC_PolyFenceType::END_OF_STORAGE:
         case AC_PolyFenceType::RETURN_POINT:
+            valid = !action_pending;
             break;
         default:
+            valid = false;
+            break;
+        }
+        if (!valid) {
 #if CONFIG_HAL_BOARD == HAL_BOARD_SITL
             AP_HAL::panic("Fence corrupt (offset=%u)", read_offset);
 #endif
@@ -897,6 +1115,9 @@ bool AC_PolyFence_loader::scan_eeprom(scan_fn_t scan_fn)
         case AC_PolyFenceType::RETURN_POINT:
             read_offset += 8; // for latlon
             break;
+        case AC_PolyFenceType::BREACH_ACTION:
+            read_offset += AC_POLYFENCE_NUM_BREACH_ACTIONS;
+            break;
         }
     }
     return true;
@@ -927,6 +1148,7 @@ void AC_PolyFence_loader::scan_eeprom_count_fences(const AC_PolyFenceType type, 
     case AC_PolyFenceType::CIRCLE_EXCLUSION_INT:
 #endif  // AC_POLYFENCE_CIRCLE_INT_SUPPORT_ENABLED
     case AC_PolyFenceType::RETURN_POINT:
+    case AC_PolyFenceType::BREACH_ACTION:
         _eeprom_item_count++;
         break;
     }
@@ -970,6 +1192,7 @@ void AC_PolyFence_loader::scan_eeprom_index_fences(const AC_PolyFenceType type, 
     case AC_PolyFenceType::CIRCLE_EXCLUSION:
     case AC_PolyFenceType::HOME_CIRCLE_INCLUSION:
     case AC_PolyFenceType::RETURN_POINT:
+    case AC_PolyFenceType::BREACH_ACTION:
         index.count = 1;
         break;
     }
@@ -1054,6 +1277,10 @@ void AC_PolyFence_loader::unload()
 
     _loaded_return_point = nullptr;
     _loaded_return_point_lla = nullptr;
+#if AP_FENCE_BREACH_ACTIONS_ENABLED
+    _inclusion_union = {};
+    _any_pending = false;
+#endif  // AP_FENCE_BREACH_ACTIONS_ENABLED
     _load_time_ms = 0;
 }
 
@@ -1083,6 +1310,7 @@ uint16_t AC_PolyFence_loader::sum_of_polygon_point_counts_and_returnpoint()
         case AC_PolyFenceType::CIRCLE_INCLUSION:
         case AC_PolyFenceType::CIRCLE_EXCLUSION:
         case AC_PolyFenceType::HOME_CIRCLE_INCLUSION:
+        case AC_PolyFenceType::BREACH_ACTION:
             break;
         case AC_PolyFenceType::RETURN_POINT:
             ret += 1;
@@ -1227,6 +1455,10 @@ bool AC_PolyFence_loader::load_from_storage()
 
     // use index to load fences from eeprom
     bool storage_valid = true;
+#if AP_FENCE_BREACH_ACTIONS_ENABLED
+    // actions from a BREACH_ACTION record, for the area after it
+    uint8_t actions[AC_POLYFENCE_NUM_BREACH_ACTIONS] {};
+#endif  // AP_FENCE_BREACH_ACTIONS_ENABLED
     for (uint16_t i=0; i<_eeprom_fence_count; i++) {
         if (!storage_valid) {
             break;
@@ -1234,7 +1466,19 @@ bool AC_PolyFence_loader::load_from_storage()
         const FenceIndex &index = _index[i];
         uint16_t storage_offset = index.storage_offset;
         storage_offset += 1; // skip type
+#if AP_FENCE_BREACH_ACTIONS_ENABLED
+        if (index.type == AC_PolyFenceType::BREACH_ACTION) {
+            for (auto &action : actions) {
+                action = fence_storage.read_uint8(storage_offset++);
+            }
+            continue;
+        }
+#endif  // AP_FENCE_BREACH_ACTIONS_ENABLED
         switch (index.type) {
+        case AC_PolyFenceType::BREACH_ACTION:
+            // handled above (scan_eeprom() rejects these records when
+            // AP_FENCE_BREACH_ACTIONS_ENABLED is off)
+            break;
         case AC_PolyFenceType::END_OF_STORAGE:
 #if CONFIG_HAL_BOARD == HAL_BOARD_SITL
             AP_HAL::panic("indexed end of storage found");
@@ -1247,6 +1491,9 @@ bool AC_PolyFence_loader::load_from_storage()
             boundary.points = next_storage_point;
             boundary.points_lla = next_storage_point_lla;
             boundary.count = index.count;
+#if AP_FENCE_BREACH_ACTIONS_ENABLED
+            memcpy(boundary.state.actions, actions, sizeof(actions));
+#endif  // AP_FENCE_BREACH_ACTIONS_ENABLED
             if (index.count < 3) {
                 GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "AC_Fence: invalid polygon vertex count %u", index.count);
                 storage_valid = false;
@@ -1266,6 +1513,9 @@ bool AC_PolyFence_loader::load_from_storage()
             boundary.points = next_storage_point;
             boundary.points_lla = next_storage_point_lla;
             boundary.count = index.count;
+#if AP_FENCE_BREACH_ACTIONS_ENABLED
+            memcpy(boundary.state.actions, actions, sizeof(actions));
+#endif  // AP_FENCE_BREACH_ACTIONS_ENABLED
             if (index.count < 3) {
                 GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "AC_Fence: invalid polygon vertex count %u", index.count);
                 storage_valid = false;
@@ -1285,6 +1535,9 @@ bool AC_PolyFence_loader::load_from_storage()
 #endif  // AC_POLYFENCE_CIRCLE_INT_SUPPORT_ENABLED
         case AC_PolyFenceType::CIRCLE_EXCLUSION: {
             ExclusionCircle &circle = _loaded_circle_exclusion_boundary[_num_loaded_circle_exclusion_boundaries];
+#if AP_FENCE_BREACH_ACTIONS_ENABLED
+            memcpy(circle.state.actions, actions, sizeof(actions));
+#endif  // AP_FENCE_BREACH_ACTIONS_ENABLED
             if (!read_latlon_from_storage(storage_offset, circle.point)) {
                 GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "AC_Fence: latlon read failed");
                 storage_valid = false;
@@ -1317,6 +1570,9 @@ bool AC_PolyFence_loader::load_from_storage()
 #endif  // AC_POLYFENCE_CIRCLE_INT_SUPPORT_ENABLED
         case AC_PolyFenceType::CIRCLE_INCLUSION: {
             InclusionCircle &circle = _loaded_circle_inclusion_boundary[_num_loaded_circle_inclusion_boundaries];
+#if AP_FENCE_BREACH_ACTIONS_ENABLED
+            memcpy(circle.state.actions, actions, sizeof(actions));
+#endif  // AP_FENCE_BREACH_ACTIONS_ENABLED
             if (!read_latlon_from_storage(storage_offset, circle.point)) {
                 GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "AC_Fence: latlon read failed");
                 storage_valid = false;
@@ -1352,6 +1608,9 @@ bool AC_PolyFence_loader::load_from_storage()
                 return false;
             }
             InclusionCircle &circle = _loaded_circle_inclusion_boundary[_num_loaded_circle_inclusion_boundaries];
+#if AP_FENCE_BREACH_ACTIONS_ENABLED
+            memcpy(circle.state.actions, actions, sizeof(actions));
+#endif  // AP_FENCE_BREACH_ACTIONS_ENABLED
             circle.set_home_centered();
             // now read the radius
             circle.radius = fence_storage.read_float(storage_offset);
@@ -1391,6 +1650,9 @@ bool AC_PolyFence_loader::load_from_storage()
             next_storage_point_lla++;
             break;
         }
+#if AP_FENCE_BREACH_ACTIONS_ENABLED
+        memset(actions, 0, sizeof(actions));
+#endif  // AP_FENCE_BREACH_ACTIONS_ENABLED
     }
 
     if (!storage_valid) {
@@ -1553,6 +1815,32 @@ bool AC_PolyFence_loader::validate_fence(const AC_PolyFenceItem *new_items, uint
             }
             // Rely on the AHRS home checking.
             break;
+        case AC_PolyFenceType::BREACH_ACTION: {
+            if (expected_type_count) {
+                GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "Received incorrect type (want=%u got=%u)", (unsigned)expecting_type, (unsigned)new_items[i].type);
+                return false;
+            }
+            // the actions apply to the polygon or circle after them
+            bool area_follows = false;
+            if (i+1 < count) {
+                switch (new_items[i+1].type) {
+                case AC_PolyFenceType::POLYGON_INCLUSION:
+                case AC_PolyFenceType::POLYGON_EXCLUSION:
+                case AC_PolyFenceType::CIRCLE_INCLUSION:
+                case AC_PolyFenceType::CIRCLE_EXCLUSION:
+                case AC_PolyFenceType::HOME_CIRCLE_INCLUSION:
+                    area_follows = true;
+                    break;
+                default:
+                    break;
+                }
+            }
+            if (!area_follows) {
+                GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "Fence action not followed by a polygon or circle");
+                return false;
+            }
+            break;
+        }
         case AC_PolyFenceType::RETURN_POINT:
             if (expected_type_count) {
                 GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "Received incorrect type (want=%u got=%u)", (unsigned)expecting_type, (unsigned)new_items[i].type);
@@ -1618,6 +1906,9 @@ uint16_t AC_PolyFence_loader::fence_storage_space_required(const AC_PolyFenceIte
             break;
         case AC_PolyFenceType::RETURN_POINT:
             ret += 8; // 4 lat, 4 lon
+            break;
+        case AC_PolyFenceType::BREACH_ACTION:
+            ret += AC_POLYFENCE_NUM_BREACH_ACTIONS;
             break;
         }
         i++;
@@ -1704,6 +1995,14 @@ bool AC_PolyFence_loader::write_fence(const AC_PolyFenceItem *new_items, uint16_
             }
             if (!write_latlon_to_storage(offset, new_item.loc)) {
                 return false;
+            }
+            break;
+        case AC_PolyFenceType::BREACH_ACTION:
+            if (!write_type_to_storage(offset, new_item.type)) {
+                return false;
+            }
+            for (const auto action : new_item.actions) {
+                fence_storage.write_uint8(offset++, action);
             }
             break;
         }
