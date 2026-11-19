@@ -32,7 +32,13 @@ enum class AC_PolyFenceType : uint8_t {
     CIRCLE_EXCLUSION      = 93,
     CIRCLE_INCLUSION      = 92,
     HOME_CIRCLE_INCLUSION = 91,
+    // BREACH_ACTION is not a fence area: it holds the breach actions
+    // (MAVLink MAV_FENCE_ACTION values, tried in order) of the polygon or
+    // circle stored immediately after it
+    BREACH_ACTION         = 90,
 };
+
+#define AC_POLYFENCE_NUM_BREACH_ACTIONS 3
 
 // a FenceItem is just a means of passing data about an item into
 // and out of the polyfence loader.  It uses a AC_PolyFenceType to
@@ -45,6 +51,7 @@ public:
     Vector2l loc;
     uint8_t vertex_count;
     float radius;
+    uint8_t actions[AC_POLYFENCE_NUM_BREACH_ACTIONS]; // BREACH_ACTION only
 };
 
 #if AP_FENCE_ENABLED
@@ -153,6 +160,32 @@ public:
         Vector2f breach_direction;
         return breached(loc, distance_outside_fence, breach_direction);
     }
+
+#if AP_FENCE_BREACH_ACTIONS_ENABLED
+    // update_breached_areas - records which fence areas loc breaches.
+    // Returns true if an area has become breached since the last
+    // call, and fills in actions with that area's breach actions.  If
+    // several areas become breached together, one with actions of its
+    // own is reported; which one is undefined.  While hold is true,
+    // areas that become breached are also marked pending, until they
+    // are left again (see take_pending_area()).
+    bool update_breached_areas(const Location& loc, bool hold, uint8_t actions[AC_POLYFENCE_NUM_BREACH_ACTIONS]) WARN_IF_UNUSED;
+
+    // take_pending_area - fills in actions with the breach actions of
+    // an area marked pending (and so still breached) which has actions
+    // of its own.  Returns false if there is none.  Clears every
+    // pending mark.
+    bool take_pending_area(uint8_t actions[AC_POLYFENCE_NUM_BREACH_ACTIONS]) WARN_IF_UNUSED;
+
+    // clear_pending_areas - clears every pending mark
+    void clear_pending_areas();
+
+    // get_breached_area_actions - fills in actions with the breach
+    // actions of an area that update_breached_areas() last found
+    // breached, one with actions of its own if there is one.  Returns
+    // false if it found none.
+    bool get_breached_area_actions(uint8_t actions[AC_POLYFENCE_NUM_BREACH_ACTIONS]) const WARN_IF_UNUSED;
+#endif  // AP_FENCE_BREACH_ACTIONS_ENABLED
 
     // get_closest_loc_within_fence - finds the closest point to loc that does not breach
     // any loaded inclusion/exclusion polygon or circle, expanded/contracted by margin_cm.
@@ -320,11 +353,24 @@ private:
     // can be found:
     Vector2l *_loaded_return_point_lla;
 
+#if AP_FENCE_BREACH_ACTIONS_ENABLED
+    // a fence area's breach actions, and its state in
+    // update_breached_areas()
+    struct AreaState {
+        uint8_t actions[AC_POLYFENCE_NUM_BREACH_ACTIONS];
+        bool breached : 1;  // breached when update_breached_areas() was last called
+        bool pending : 1;   // became breached while breaches were held, and not left since
+    };
+#endif  // AP_FENCE_BREACH_ACTIONS_ENABLED
+
     class InclusionBoundary {
     public:
         Vector2f *points; // pointer into the _loaded_offsets_from_origin array
         Vector2l *points_lla; // pointer into the _loaded_points_lla array
         uint8_t count; // count of points in the boundary
+#if AP_FENCE_BREACH_ACTIONS_ENABLED
+        AreaState state;
+#endif  // AP_FENCE_BREACH_ACTIONS_ENABLED
     };
     InclusionBoundary *_loaded_inclusion_boundary;
 
@@ -335,6 +381,9 @@ private:
         Vector2f *points; // pointer into the _loaded_offsets_from_origin array
         Vector2l *points_lla; // pointer into the _loaded_points_lla_lla array
         uint8_t count; // count of points in the boundary
+#if AP_FENCE_BREACH_ACTIONS_ENABLED
+        AreaState state;
+#endif  // AP_FENCE_BREACH_ACTIONS_ENABLED
     };
     ExclusionBoundary *_loaded_exclusion_boundary;
 
@@ -353,6 +402,9 @@ private:
         Vector2f pos_cm; // vector offset from home in cm
         Vector2l point;  // lat/lng of zone
         float radius;
+#if AP_FENCE_BREACH_ACTIONS_ENABLED
+        AreaState state;
+#endif  // AP_FENCE_BREACH_ACTIONS_ENABLED
     };
     ExclusionCircle *_loaded_circle_exclusion_boundary;
     
@@ -363,6 +415,9 @@ private:
         Vector2f pos_cm;    // vector offset from home in cm
         Vector2l point;     // scaled lat/lng of zone; INT32_MAX signifies home-centered
         float radius;
+#if AP_FENCE_BREACH_ACTIONS_ENABLED
+        AreaState state;
+#endif  // AP_FENCE_BREACH_ACTIONS_ENABLED
         bool is_home_centered() const WARN_IF_UNUSED {
             return point.x == INT32_MAX && point.y == INT32_MAX;
         }
@@ -374,6 +429,15 @@ private:
     InclusionCircle *_loaded_circle_inclusion_boundary;
 
     uint8_t _num_loaded_circle_inclusion_boundaries;
+
+#if AP_FENCE_BREACH_ACTIONS_ENABLED
+    // with INCLUSION_UNION, the state of all the inclusion areas
+    // together; its actions are those of the area whose leaving
+    // breached it
+    AreaState _inclusion_union;
+    // true if any area may be marked pending
+    bool _any_pending;
+#endif  // AP_FENCE_BREACH_ACTIONS_ENABLED
 
     // _load_attempted - true if we have attempted to load the fences
     // from storage into _loaded_circle_exclusion_boundary,
