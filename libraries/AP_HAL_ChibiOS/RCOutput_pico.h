@@ -38,11 +38,12 @@ public:
 
 #if HAL_DSHOT_ENABLED
     /*
-      Claim the PIO block and load the program for the requested direction.
-      Safe to call again to change direction; the block is reloaded. Returns
-      false if the PIO could not be claimed.
+      Claim the PIO block and load the program for the requested direction,
+      clocked for the DShot bitrate in bits per second. Safe to call again to
+      change either; the block is reloaded. Returns false if the PIO could not
+      be claimed.
      */
-    static bool init(bool bidir);
+    static bool init(bool bidir, uint32_t bitrate);
 
     // bind a channel to a GPIO, by its absolute number. init() must have
     // been called first. Returns false for a GPIO the block cannot reach.
@@ -64,9 +65,6 @@ public:
       RCOutput::bdshot_decode_telemetry_from_erpm() expects.
      */
     static TelemetryResult read_telemetry(uint8_t chan, uint16_t &encoded);
-
-    // write_frame() held the last frame back, so the next reply is for a frame already counted as missing
-    static bool frame_held(uint8_t chan) { return _stall_count[chan] != 0; }
 
     static bool is_bidir(void) { return _bidir; }
     static bool is_initialised(void) { return _initialised; }
@@ -147,15 +145,15 @@ private:
 
     static bool     _initialised;
     static bool     _bidir;
+    static uint32_t _bitrate;
     static uint32_t _chan_mask;
     static uint8_t  _gpio[MAX_CHANNELS];
 
     // sample counts at which a run becomes 1, 2, 3 or 4 bits long
     static uint8_t  _len_transition[4];
 
-    // consecutive updates found parked on a wait, and how often that has
-    // forced a restart - the second is a diagnostic for a flaky ESC or wiring
-    static uint8_t  _stall_count[MAX_CHANNELS];
+    // frames that found the last one unanswered and restarted the state
+    // machine, a diagnostic for a flaky ESC or wiring
     static uint32_t _stall_restarts[MAX_CHANNELS];
 
 #if HAL_SERIAL_ESC_COMM_ENABLED

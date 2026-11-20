@@ -789,9 +789,6 @@ uint32_t RCOutput::bdshot_decode_telemetry_packet(dmar_uint_t* buffer, uint32_t 
 #if defined(RP2350)
 void RCOutput::bdshot_count_reply(uint8_t chan, bool good)
 {
-    if (RCOutput_pico::frame_held(chan)) {
-        return;
-    }
     const uint32_t now = AP_HAL::millis();
     if (good) {
         _bdshot.erpm_clean_frames[chan]++;
