@@ -249,7 +249,7 @@ void NavEKF3_core::Log_Write_XKF5(uint64_t time_us) const
 // log XKF7: optical flow lockout recovery diagnostics
 void NavEKF3_core::Log_Write_XKF7(uint64_t time_us) const
 {
-    if (!frontend->option_is_enabled(NavEKF3::Option::AglKfForOptflow)) {
+    if (!flowLockoutRecoveryConfigured()) {
         return;
     }
 
