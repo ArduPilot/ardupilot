@@ -17,7 +17,7 @@ public:
         k_param_format_version =   0,
         k_param_vehicle =   1,
 #if HAL_GCS_ENABLED
-        k_param_sysid_this_mav =   2,
+        k_param_gcs =   2,
 #endif
 
 #if AP_BOARDCONFIG_SINGLETON_ENABLED
@@ -30,12 +30,8 @@ public:
     };
 
     AP_Int16 format_version;
-#if HAL_GCS_ENABLED
-    AP_Int16 sysid_this_mav;
-#endif
-
 #if HAL_LOGGING_ENABLED
-    AP_Int32 log_bitmask;
+    AP_UInt32 log_bitmask;
 #endif
 
 };
