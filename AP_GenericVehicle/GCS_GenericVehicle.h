@@ -22,13 +22,11 @@ public:
 
 protected:
 
-    uint8_t sysid_this_mav() const override;
     uint32_t custom_mode() const override { return 0; }
     MAV_TYPE frame_type() const override { return MAV_TYPE_GENERIC; }
 
-    GCS_MAVLINK_GenericVehicle *new_gcs_mavlink_backend(GCS_MAVLINK_Parameters &params,
-                                               AP_HAL::UARTDriver &uart) override {
-        return new GCS_MAVLINK_GenericVehicle(params, uart);
+    GCS_MAVLINK_GenericVehicle *new_gcs_mavlink_backend(AP_HAL::UARTDriver &uart) override {
+        return NEW_NOTHROW GCS_MAVLINK_GenericVehicle(uart);
     }
 };
 
