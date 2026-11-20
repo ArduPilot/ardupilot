@@ -17,18 +17,17 @@ public:
 
     using GCS_MAVLINK::GCS_MAVLINK;
 
-    uint8_t sysid_my_gcs() const override { return 0; }
-
 protected:
-
-    uint32_t telem_delay() const override { return 0; }
 
     void send_nav_controller_output() const override {}
     void send_pid_tuning() override {}
 
+    // no modes to report
+    uint8_t send_available_mode(uint8_t index) const override { return 0; }
+
 private:
 
-    MAV_MODE base_mode() const override { return (MAV_MODE)MAV_MODE_FLAG_CUSTOM_MODE_ENABLED; }
+    uint8_t base_mode() const override { return MAV_MODE_FLAG_CUSTOM_MODE_ENABLED; }
     MAV_STATE vehicle_system_status() const override { return MAV_STATE_ACTIVE; }
 
 };
