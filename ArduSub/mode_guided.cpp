@@ -164,6 +164,10 @@ void ModeGuided::guided_angle_control_start()
     guided_angle_state.yaw_cd = ahrs.yaw_sensor;
     guided_angle_state.climb_rate_cms = 0.0f;
 
+    // do not carry horizontal thrust over from the previous mode
+    motors.set_lateral(0.0f);
+    motors.set_forward(0.0f);
+
     // pilot always controls yaw
     sub.yaw_rate_only = false;
     set_auto_yaw_mode(AUTO_YAW_HOLD);
