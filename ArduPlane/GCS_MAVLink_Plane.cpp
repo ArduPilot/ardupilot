@@ -162,21 +162,44 @@ void GCS_MAVLINK_Plane::send_attitude() const
         omega.z);
 }
 
-// ATTITUDE shows the VTOL view in VTOL modes (pitched by 90 degrees
-// for a tailsitter, plus Q_TRIM_PITCH); tell the GCS how to get the
-// same view from ATTITUDE_QUATERNION, which carries the AHRS attitude
-void GCS_MAVLINK_Plane::attitude_quaternion_repr_offset(float repr_offset_q[4]) const
+// get the rotation a GCS should apply to the AHRS attitude for display,
+// as a body-frame quaternion the AHRS attitude is multiplied by.
+// Returns false if there is none
+bool GCS_MAVLINK_Plane::get_attitude_display_offset(Quaternion &offset) const
 {
 #if HAL_QUADPLANE_ENABLED
+    if (plane.quadplane.show_vtol_view()) {
+        // the VTOL view: pitched by 90 degrees for a tailsitter, plus Q_TRIM_PITCH
+        return plane.quadplane.ahrs_view->get_quat_view_offset(offset);
+    }
+#endif
+    if (plane.flight_option_enabled(FlightOptions::GCS_REMOVE_TRIM_PITCH) ||
+        is_zero(plane.g.pitch_trim)) {
+        return false;
+    }
+    // remove PTCH_TRIM_DEG the way send_attitude() does, from the
+    // Euler pitch, which is what the pitch controller adds it to.
+    // That is a rotation by the trim about the body Y axis of the
+    // attitude with the roll taken out, so the offset depends on roll
+    Quaternion roll_quat;
+    roll_quat.from_euler(AP::ahrs().get_roll_rad(), 0, 0);
+    Quaternion trim_quat;
+    trim_quat.from_euler(0, -radians(plane.g.pitch_trim), 0);
+    offset = roll_quat.inverse() * trim_quat * roll_quat;
+    return true;
+}
+
+// ATTITUDE_QUATERNION carries the AHRS attitude; repr_offset_q tells
+// the GCS how to rotate it for display
+void GCS_MAVLINK_Plane::attitude_quaternion_repr_offset(float repr_offset_q[4]) const
+{
     Quaternion offset;
-    if (plane.quadplane.show_vtol_view() &&
-        plane.quadplane.ahrs_view->get_quat_view_offset(offset)) {
+    if (get_attitude_display_offset(offset)) {
         repr_offset_q[0] = offset.q1;
         repr_offset_q[1] = offset.q2;
         repr_offset_q[2] = offset.q3;
         repr_offset_q[3] = offset.q4;
     }
-#endif
 }
 
 void GCS_MAVLINK_Plane::send_attitude_target()
