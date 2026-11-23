@@ -1918,7 +1918,24 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
                     return (last['ATTITUDE_QUATERNION'], last['ATTITUDE'])
             raise NotAchievedException("No ATTITUDE and ATTITUDE_QUATERNION sent at the same time")
 
+        def pitch_offset(pitch_deg):
+            return [float(x) for x in quaternion.Quaternion([0, math.radians(pitch_deg), 0]).q]
+
+        def trim_offset(trim_deg):
+            '''ATTITUDE subtracts PTCH_TRIM_DEG from the Euler pitch: a
+            rotation by -trim about the body Y axis with the roll taken
+            out, so the expected offset depends on the roll'''
+            def offset(att):
+                roll = quaternion.Quaternion([att.roll, 0, 0])
+                trim = quaternion.Quaternion([0, -math.radians(trim_deg), 0])
+                return [float(x) for x in (roll.inversed * trim * roll).q]
+            return offset
+
         def check_attitude_quaternion(expected_offset):
+            '''expected_offset: None for [0, 0, 0, 0], otherwise the
+            expected offset or a function of the ATTITUDE message
+            giving it'''
+            max_error = {"roll": 0, "pitch": 0, "yaw": 0}
             for i in range(10):
                 (aq, att) = receive_same_time_pair()
                 if i == 0:
@@ -1930,37 +1947,52 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
                         raise NotAchievedException(f"Expected no offset, got {offset}")
                     shown = q
                 else:
+                    want_offset = expected_offset(att) if callable(expected_offset) else expected_offset
                     # q and -q are the same rotation
-                    sign = 1 if offset[0] * expected_offset[0] >= 0 else -1
-                    for got, want in zip(offset, expected_offset):
+                    sign = 1 if offset[0] * want_offset[0] >= 0 else -1
+                    for got, want in zip(offset, want_offset):
                         if abs(sign * got - want) > 0.01:
-                            raise NotAchievedException(f"Expected offset {expected_offset}, got {offset}")
+                            raise NotAchievedException(f"Expected offset {want_offset}, got {offset}")
                     shown = q * quaternion.Quaternion(list(offset))
                 (roll, pitch, yaw) = shown.euler
+                tolerance = 0.1
                 for (name, got, want) in (("roll", roll, att.roll),
                                           ("pitch", pitch, att.pitch),
                                           ("yaw", yaw, att.yaw)):
                     error = angle_error_deg(got, want)
-                    if error > 3:
+                    max_error[name] = max(max_error[name], error)
+                    if error > tolerance:
                         raise NotAchievedException(
                             f"{name}: ATTITUDE_QUATERNION shows {math.degrees(got):.1f}, "
-                            f"ATTITUDE shows {math.degrees(want):.1f}")
-            self.progress(f"ATTITUDE_QUATERNION offset {offset} matches ATTITUDE")
+                            f"ATTITUDE shows {math.degrees(want):.1f} (roll {math.degrees(att.roll):.1f})")
+            errors = ", ".join([f"{k} {v:.2f}" for (k, v) in max_error.items()])
+            self.progress(f"ATTITUDE_QUATERNION offset {offset} matches ATTITUDE (max error deg: {errors})")
             return q
 
+        pitch_trim = 3
+        self.set_parameter('PTCH_TRIM_DEG', pitch_trim)
         self.wait_ready_to_arm()
         self.takeoff(30, mode='GUIDED')
 
-        self.progress("Hovering: offset is the VTOL view")
-        expected = quaternion.Quaternion([0, -math.radians(90 + self.get_parameter('Q_TRIM_PITCH')), 0])
-        q = check_attitude_quaternion([float(x) for x in expected.q])
+        self.progress("Hovering: offset is the VTOL view, without PTCH_TRIM_DEG")
+        q = check_attitude_quaternion(pitch_offset(-(90 + self.get_parameter('Q_TRIM_PITCH'))))
         raw_pitch = math.degrees(q.euler[1])
         if raw_pitch < 60:
             raise NotAchievedException(f"Expected AHRS pitch near 90 in hover, got {raw_pitch:.1f}")
 
-        self.progress("Fixed-wing flight: no offset")
+        self.progress("Fixed-wing flight: offset is PTCH_TRIM_DEG")
         self.change_mode("LOITER")
         self.delay_sim_time(20, reason="transition to complete")
+        check_attitude_quaternion(trim_offset(pitch_trim))
+
+        self.progress("Fixed-wing flight, trim not removed on the GCS horizon: no offset")
+        flight_options = int(self.get_parameter('FLIGHT_OPTIONS'))
+        self.set_parameter('FLIGHT_OPTIONS', flight_options | (1 << 8))  # GCS_REMOVE_TRIM_PITCH
+        check_attitude_quaternion(None)
+        self.set_parameter('FLIGHT_OPTIONS', flight_options)
+
+        self.progress("Fixed-wing flight, no PTCH_TRIM_DEG: no offset")
+        self.set_parameter('PTCH_TRIM_DEG', 0)
         check_attitude_quaternion(None)
 
         self.change_mode("QLAND")
