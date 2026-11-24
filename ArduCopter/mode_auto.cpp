@@ -94,7 +94,7 @@ void ModeAuto::run()
     if (waiting_to_start) {
         // don't start the mission until we have an origin and home, as
         // mission altitudes may be relative to home
-        Location loc;
+        AbsAltLocation loc;
         if (copter.ahrs.get_origin(loc) && copter.ahrs.home_is_set()) {
             // start/resume the mission (based on MIS_RESTART parameter)
             mission.start_or_resume();
@@ -2087,7 +2087,8 @@ void ModeAuto::do_set_home(const AP_Mission::Mission_Command& cmd)
             // ignore failure
         }
     } else {
-        if (!copter.set_home(cmd.content.location, false)) {
+        AbsAltLocation loc;
+        if (!loc.from(cmd.content.location) || !copter.set_home(loc, false)) {
             // ignore failure
         }
     }
