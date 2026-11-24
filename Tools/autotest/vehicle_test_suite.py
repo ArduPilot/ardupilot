@@ -4787,7 +4787,18 @@ class TestSuite(abc.ABC):
             if opts.get('frame', None) is not None:
                 frame = opts.get('frame')
             p1 = opts.get('p1', 0)  # should we pass `None` instead?
-            ret.append(self.create_MISSION_ITEM_INT(t, seq=seq, frame=frame, p1=p1, x=int(lat*1e7), y=int(lng*1e7), z=alt))
+            ret.append(self.create_MISSION_ITEM_INT(
+                t,
+                seq=seq,
+                frame=frame,
+                p1=p1,
+                p2=opts.get('p2', 0),
+                p3=opts.get('p3', 0),
+                p4=opts.get('p4', 0),
+                x=int(lat*1e7),
+                y=int(lng*1e7),
+                z=alt,
+            ))
             seq += 1
 
         return ret
