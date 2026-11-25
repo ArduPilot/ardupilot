@@ -34,6 +34,11 @@ extern const AP_HAL::HAL& hal;
 //   statement, with some exceptions and extensions.
 // See https://firmware.ardupilot.org/Tools/ToneTester/
 const AP_ToneAlarm::Tone AP_ToneAlarm::_tones[] {
+// a repeating tune we are playing is sent to the GCS this often, so a
+// GCS which misses the empty tune stopping it doesn't play it for ever:
+// GCSs end a repeating tune which is not sent again for 5 seconds
+#define AP_NOTIFY_GCS_TUNE_RESEND_MS 2000
+
 #define AP_NOTIFY_TONE_QUIET_NEG_FEEDBACK 0
     { "MFT200L4<<<B#A#2", false },
 #define AP_NOTIFY_TONE_LOUD_NEG_FEEDBACK 1
@@ -178,8 +183,28 @@ void AP_ToneAlarm::play_tune(const char *str)
 
 #if AP_NOTIFY_SEND_TUNES_TO_GCS_ENABLED
     AP::notify().tune_played(_tone_buf);
+    _gcs_tune_sent_ms = AP_HAL::millis();
 #endif  // AP_NOTIFY_SEND_TUNES_TO_GCS_ENABLED
 }
+
+#if AP_NOTIFY_SEND_TUNES_TO_GCS_ENABLED
+// every AP_NOTIFY_GCS_TUNE_RESEND_MS after a tune starts, send it to
+// the GCS again if it repeats
+void AP_ToneAlarm::resend_repeating_tune_to_gcs()
+{
+    const uint32_t now_ms = AP_HAL::millis();
+    if (now_ms - _gcs_tune_sent_ms < AP_NOTIFY_GCS_TUNE_RESEND_MS) {
+        return;
+    }
+    WITH_SEMAPHORE(_sem);
+    // check again in AP_NOTIFY_GCS_TUNE_RESEND_MS
+    _gcs_tune_sent_ms = now_ms;
+    if (!_mml_player.repeating()) {
+        return;
+    }
+    AP::notify().tune_played(_tone_buf);
+}
+#endif  // AP_NOTIFY_SEND_TUNES_TO_GCS_ENABLED
 
 void AP_ToneAlarm::stop_cont_tone()
 {
@@ -211,6 +236,10 @@ void AP_ToneAlarm::update()
     }
 
     check_cont_tone();
+
+#if AP_NOTIFY_SEND_TUNES_TO_GCS_ENABLED
+    resend_repeating_tune_to_gcs();
+#endif  // AP_NOTIFY_SEND_TUNES_TO_GCS_ENABLED
 
     if (AP_Notify::flags.powering_off) {
         if (!flags.powering_off) {

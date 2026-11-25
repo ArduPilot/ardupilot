@@ -149,6 +149,10 @@ void MMLPlayer::next_action()
                 // invalid strings is suboptimal.  The next call to
                 // update() will push things out as appropriate.
                 prepare_to_play_string(_string);
+                // the string will set this again before its end, which
+                // is the only place it is checked; keep it set so that
+                // repeating() stays true while the tune starts again
+                _repeat = true;
             } else {
                 stop();
             }

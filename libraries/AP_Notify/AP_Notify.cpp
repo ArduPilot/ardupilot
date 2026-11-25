@@ -15,6 +15,8 @@
 
 #include "AP_Notify.h"
 
+#include <GCS_MAVLink/GCS.h>
+
 #include "AP_BoardLED.h"
 #include "PixRacerLED.h"
 #include "Buzzer.h"
@@ -211,7 +213,7 @@ const AP_Param::GroupInfo AP_Notify::var_info[] = {
 #if AP_NOTIFY_SEND_TUNES_TO_GCS_ENABLED
     // @Param: OPTIONS
     // @DisplayName: Notify options
-    // @Description: Notify options. Send tunes to GCS: every tune the buzzer plays, including alert tones and tunes requested via MAVLink or scripting, is also sent in a PLAY_TUNE message addressed to the ground station (MAV_GCS_SYSID) so it can play the tune too. This works on vehicles with no buzzer fitted, but they must be rebooted after setting this option. NTF_BUZZ_TYPES must not be zero.
+    // @Description: Notify options. Send tunes to GCS: every tune the buzzer plays, including alert tones and tunes requested via MAVLink or scripting, is also sent in a PLAY_TUNE message addressed to the ground station (MAV_GCS_SYSID) so it can play the tune too. A repeating tune is sent again every 2 seconds while it plays. This works on vehicles with no buzzer fitted, but they must be rebooted after setting this option. NTF_BUZZ_TYPES must not be zero.
     // @Bitmask: 0:Send tunes to GCS
     // @User: Advanced
     AP_GROUPINFO("OPTIONS", 10, AP_Notify, _options, 0),
@@ -434,6 +436,21 @@ void AP_Notify::update(void)
 
     //reset the events
     memset(&AP_Notify::events, 0, sizeof(AP_Notify::events));
+
+#if AP_NOTIFY_SEND_TUNES_TO_GCS_ENABLED
+    // queue any newly-played tune for sending to the GCS.  This is
+    // done here rather than in tune_played() as tunes may be played
+    // from threads other than the main thread
+    bool send_tune;
+    {
+        WITH_SEMAPHORE(_gcs_tune.sem);
+        send_tune = _gcs_tune.send_pending;
+        _gcs_tune.send_pending = false;
+    }
+    if (send_tune) {
+        gcs().send_message(MSG_PLAY_TUNE);
+    }
+#endif  // AP_NOTIFY_SEND_TUNES_TO_GCS_ENABLED
 }
 
 #if AP_NOTIFY_MAVLINK_LED_CONTROL_SUPPORT_ENABLED
@@ -478,8 +495,8 @@ void AP_Notify::play_tune(const char *tune)
 }
 
 #if AP_NOTIFY_SEND_TUNES_TO_GCS_ENABLED
-// record a tune the tone alarm has started playing, so it can be sent
-// to the GCS
+// record a tune the tone alarm has started playing, or a repeating
+// tune it is still playing, so it can be sent to the GCS
 void AP_Notify::tune_played(const char *tune)
 {
     if (!option_is_set(Option::SEND_TUNES_TO_GCS)) {

@@ -213,8 +213,9 @@ public:
     }
 
     // called by the tone alarm with each tune it starts playing
-    // (including "" when it stops); records the tune for sending to
-    // the GCS if that option is set
+    // (including "" when it stops), and again every few seconds while a
+    // repeating tune plays; records the tune for sending to the GCS if
+    // that option is set
     void tune_played(const char *tune);
 
     // copy the tune most recently recorded by tune_played into buf;
