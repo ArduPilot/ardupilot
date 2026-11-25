@@ -146,6 +146,13 @@
 #define AP_NOTIFY_TONEALARM_ENABLED 0
 #endif
 
+// allows tunes played on the buzzer to also be sent to the GCS in
+// PLAY_TUNE_V2 messages (NTF_OPTIONS).  Only on boards with more than
+// 2MB of flash by default
+#ifndef AP_NOTIFY_SEND_TUNES_TO_GCS_ENABLED
+#define AP_NOTIFY_SEND_TUNES_TO_GCS_ENABLED (HAL_GCS_ENABLED && AP_NOTIFY_TONEALARM_ENABLED && HAL_PROGRAM_SIZE_LIMIT_KB > 2048)
+#endif  // AP_NOTIFY_SEND_TUNES_TO_GCS_ENABLED
+
 #ifndef AP_NOTIFY_BUZZER_ENABLED
 #define AP_NOTIFY_BUZZER_ENABLED 0
 #endif
