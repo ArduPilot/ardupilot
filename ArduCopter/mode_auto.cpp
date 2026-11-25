@@ -1622,7 +1622,8 @@ void ModeAuto::do_nav_wp(const AP_Mission::Mission_Command& cmd)
 
     // get waypoint's location from command and send to wp_nav
     Location target_loc;
-    const float arc_rad = (cmd.id == MAV_CMD_NAV_ARC_WAYPOINT) ? cmd.get_arc_angle_rad() : 0.0f;
+    // an arc is only flown from a start the mission defines, otherwise the leg is straight
+    const float arc_rad = (cmd.id == MAV_CMD_NAV_ARC_WAYPOINT && mission.nav_cmd_follows_prev()) ? cmd.get_arc_angle_rad() : 0.0f;
     if (!get_loc_from_cmd(cmd, default_loc, target_loc) || !wp_start(target_loc, arc_rad)) {
         // failure to get the location or set next destination can only be because of missing terrain data or unhealthy rangefinder
         copter.failsafe_terrain_on_event();
@@ -1888,7 +1889,11 @@ void ModeAuto::do_spline_wp(const AP_Mission::Mission_Command& cmd)
         copter.failsafe_terrain_on_event();
         return;
     }
-    if (!wp_nav->set_spline_destination_loc(dest_loc, next_dest_loc, next_dest_loc_is_spline)) {
+    // a spline is only flown from a start the mission defines, otherwise the leg is straight
+    const bool dest_set = mission.nav_cmd_follows_prev() ?
+        wp_nav->set_spline_destination_loc(dest_loc, next_dest_loc, next_dest_loc_is_spline) :
+        wp_nav->set_wp_destination_loc(dest_loc);
+    if (!dest_set) {
         // failure to set destination can only be because of missing terrain data
         copter.failsafe_terrain_on_event();
         return;
