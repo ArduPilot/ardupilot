@@ -1265,6 +1265,10 @@ bool GCS_MAVLINK::should_send_message_in_delay_callback(const ap_message id) con
     case MSG_HIGH_LATENCY2:
 #endif
     case MSG_AUTOPILOT_VERSION:
+#if AP_NOTIFY_SEND_TUNES_TO_GCS_ENABLED
+    // the startup tune is played while the vehicle is initialising
+    case MSG_PLAY_TUNE:
+#endif  // AP_NOTIFY_SEND_TUNES_TO_GCS_ENABLED
         return true;
     default:
         return false;
@@ -6611,6 +6615,49 @@ void GCS_MAVLINK::send_autopilot_state_for_gimbal_device() const
 #endif  // AP_AHRS_ENABLED
 }
 
+#if AP_NOTIFY_SEND_TUNES_TO_GCS_ENABLED
+/*
+  send the tune the vehicle has just started playing to our GCS
+  (NTF_OPTIONS "Send tunes to GCS")
+ */
+void GCS_MAVLINK::send_play_tune()
+{
+    // only ever address this to a GCS.  Broadcasting it would ask
+    // other vehicles to play the tune - and possibly send it on again.
+    // If there is a range of GCS system IDs only the lowest is sent it
+    const uint32_t target_sysid = gcs().lowest_gcs_sysid();
+    if (target_sysid == 0) {
+        return;
+    }
+    // a tune queued before the option was cleared
+    if (!AP::notify().option_is_set(AP_Notify::Option::SEND_TUNES_TO_GCS)) {
+        return;
+    }
+
+    // the tune playing now is sent, not the one which queued this
+    // message.  If another tune starts before this link sends, this
+    // link sends only the newer one, which has replaced the older one
+    // on the buzzer too, and may send it twice; a GCS plays a second
+    // copy of a one-shot tune arriving within 0.5s only once.
+
+    // the message's tune2 field carries on from where its tune field
+    // ends, so the tune can be sent from a single buffer.  This must be
+    // zeroed, so that tune2 is empty for a short tune
+    char tune[MAVLINK_MSG_PLAY_TUNE_FIELD_TUNE_LEN + MAVLINK_MSG_PLAY_TUNE_FIELD_TUNE2_LEN] {};
+    if (!AP::notify().get_tune_for_gcs(tune, sizeof(tune))) {
+        return;
+    }
+
+    mavlink_msg_play_tune_send(
+        chan,
+        target_sysid,
+        0,  // target_component
+        tune,
+        &tune[MAVLINK_MSG_PLAY_TUNE_FIELD_TUNE_LEN]
+        );
+}
+#endif  // AP_NOTIFY_SEND_TUNES_TO_GCS_ENABLED
+
 #if AP_MAVLINK_MSG_FLIGHT_INFORMATION_ENABLED
 void GCS_MAVLINK::send_flight_information()
 {
@@ -7171,6 +7218,13 @@ bool GCS_MAVLINK::try_send_message(const enum ap_message id)
         send_flight_information();
         break;
 #endif
+
+#if AP_NOTIFY_SEND_TUNES_TO_GCS_ENABLED
+    case MSG_PLAY_TUNE:
+        CHECK_PAYLOAD_SIZE(PLAY_TUNE);
+        send_play_tune();
+        break;
+#endif  // AP_NOTIFY_SEND_TUNES_TO_GCS_ENABLED
 
 #if AP_TERRAIN_AVAILABLE
     case MSG_TERRAIN_REQUEST: {
