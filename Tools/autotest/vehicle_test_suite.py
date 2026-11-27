@@ -15776,11 +15776,11 @@ switch value'''
                     "(waited %us)" % (what, timeout))
             self.delay_sim_time(0.5, reason="let the logger flush %s" % what)
 
-    def wait_current_onboard_log_contains_message(self, messagetype, timeout=30):
-        '''wait for messagetype to appear in the current onboard log'''
+    def wait_current_onboard_log_contains_message(self, messagetype, timeout=30, condition=None):
+        '''wait for messagetype, meeting condition if one is given, to appear in the current onboard log'''
         self.wait_current_onboard_log(
-            lambda dfreader: dfreader.recv_match(type=messagetype) is not None,
-            "message %s" % messagetype,
+            lambda dfreader: dfreader.recv_match(type=messagetype, condition=condition) is not None,
+            "message %s%s" % (messagetype, "" if condition is None else " with %s" % condition),
             timeout=timeout)
 
     def run_tests(self, tests) -> List[Result]:
