@@ -83,8 +83,9 @@ larger servos from their own BEC.
 
 Output 8 shares its PWM slice with the buzzer. As an LED strip, its default,
 the two work together, and so do they when a script drives a strip there.
-Given any other function, 0 included, output 8 runs as PWM and the buzzer is
-off; the RCOut banner then ends ", buzzer off".
+With function 0 output 8 is off and the buzzer works. Given a servo
+function, output 8 runs as PWM and the buzzer is off; the RCOut banner then
+ends ", buzzer off".
 
 Channels within the same group need to use the same output rate. If any
 channel in a group uses DShot then all channels in the group need to use
@@ -127,6 +128,14 @@ The LED strip connector is output 8, and `SERVO8_FUNCTION` defaults to 120
 number of LEDs; both need a reboot. The connector's 5 V comes from the
 switched peripheral rail, so check a long strip's current against that
 regulator. ProfiLED is not supported.
+
+## Buzzer
+
+The board has pads for a buzzer, not a buzzer. Fit one across the BZ and
+3V3 pads, + to 3V3: GPIO3 switches the BZ pad to ground through a MOSFET,
+so a buzzer across BZ and ground never sees a voltage. It runs from 3.3 V
+and every tone is driven at 4 kHz, so a passive 4 kHz magnetic transducer
+rated for 3.3 V suits it best; a 5 V part will be quiet.
 
 ## Compass
 
@@ -204,6 +213,5 @@ ArduPilot ground station.
 - The battery current input does not track load on the vehicles tested.
 - ESC calibration works with the throttle-high procedure only;
   `ESC_CALIBRATION` 2 or 3 makes the board reboot repeatedly.
-- The buzzer and output 8 share a PWM slice, so output 8 as anything but an
-  LED strip turns the buzzer off. A NeoPixel strip there comes from the PIO
-  and leaves the slice to the buzzer; that has not been checked on hardware.
+- The buzzer and output 8 share a PWM slice, so output 8 as a servo output
+  turns the buzzer off.
