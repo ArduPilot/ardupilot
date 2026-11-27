@@ -646,8 +646,7 @@ void NavEKF3_core::FuseDragForces()
 bool NavEKF3_core::setWind(float speed, float speed_accuracy, float direction, float direction_accuracy)
 {
     // reset the corresponding covariances
-    zeroRows(P,22,23);
-    zeroCols(P,22,23);
+    zeroStatesVarCov(22, 23);
 
     // set the wind state variances
     if (!isnan(speed_accuracy) && is_positive(speed_accuracy)) {
@@ -662,15 +661,15 @@ bool NavEKF3_core::setWind(float speed, float speed_accuracy, float direction, f
             const ftype PS4 = dirnVar*sq(speed);
             const ftype PS5 = PS0*PS2*(-PS4 + spdVar);
 
-            P[22][22] = PS1*spdVar + PS3*PS4;
-            P[23][22] = PS5;
-            P[22][23] = PS5;
-            P[23][23] = PS1*PS4 + PS3*spdVar;
+            Pmut[22][22] = PS1*spdVar + PS3*PS4;
+            Pmut[23][22] = PS5;
+            Pmut[22][23] = PS5;
+            Pmut[23][23] = PS1*PS4 + PS3*spdVar;
         } else {
-            P[22][22] = P[23][23] = sq(speed_accuracy);
+            Pmut[22][22] = Pmut[23][23] = sq(speed_accuracy);
         }
     } else {
-        P[22][22] = P[23][23] = sq(WIND_SPD_UNCERTAINTY);
+        Pmut[22][22] = Pmut[23][23] = sq(WIND_SPD_UNCERTAINTY);
     }
 
     // reset the NE wind velocity states to the measurement
@@ -680,8 +679,7 @@ bool NavEKF3_core::setWind(float speed, float speed_accuracy, float direction, f
 
     // update the vehicle velocity states to be consistent with the new wind estimate if dead reckoning
     if ((imuSampleTime_ms - lastGpsPosPassTime_ms) > frontend->deadReckonDeclare_ms) {
-        velResetNE = stateStruct.wind_vel - wind_vel_prev;
-        stateStruct.velocity.xy() += velResetNE;
+        stateStruct.velocity.xy() += stateStruct.wind_vel - wind_vel_prev;
 
         // update the output buffer
         for (uint8_t i=0; i<imu_buffer_length; i++) {
@@ -689,9 +687,6 @@ bool NavEKF3_core::setWind(float speed, float speed_accuracy, float direction, f
         }
         outputDataNew.velocity.xy() = stateStruct.velocity.xy();
         outputDataDelayed.velocity.xy() = stateStruct.velocity.xy();
-
-        // store the time of the reset
-        lastVelReset_ms = imuSampleTime_ms;
     }
 
     // store the time of the reset
