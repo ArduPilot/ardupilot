@@ -576,6 +576,10 @@ struct log_RSLL {
 
 // @LoggerMessage: RSWS
 // @Description: Replay set wind speed event
+// @Field: Spd: wind speed
+// @Field: SpdErr: wind speed 1-sigma uncertainty
+// @Field: Dirn: wind direction
+// @Field: DirnErr: wind direction 1-sigma uncertainty
 struct log_RSWS {
     float speed; // wind speed (m/s)
     float speed_accuracy; // wind speed 1-sigma uncertainty (m/s)
