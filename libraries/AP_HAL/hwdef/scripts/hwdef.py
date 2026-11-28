@@ -636,7 +636,7 @@ class HWDef:
                 else:
                     raise ValueError(f"Unknown device ({d=}) ({orig_a=})")
 
-            # some compass backends take force-external, some don't:
+            # force-external is optional; it is passed as false if absent:
             if len(dev) == 2:
                 (force_external, rotation) = dev
             elif len(dev) == 1:
@@ -707,6 +707,8 @@ class HWDef:
 
                 if compass.force_external is not None:
                     args.append(str(compass.force_external))
+                else:
+                    args.append('false')
                 args.append(str(compass.rotation))
             elif probe == 'probe_ICM20948':
                 compass_probe_method = 'probe_ak09916_via_icm20948'
