@@ -94,15 +94,12 @@ bool AP_Compass_AK09940A::init()
 
         /* register the compass instance in the frontend */
         _dev->set_device_type(DEVTYPE_AK09940A);
-        if (!register_compass(_dev->get_bus_id())) {
+        if (!register_compass(_dev->get_bus_id(), name)) {
             return false;
         }
 
         _dev->set_retries(3);
     }
-
-    DEV_PRINTF("Found  AK09940A on 0x%x as compass %u \n",
-           unsigned(_dev->get_bus_id()), instance);
 
     _dev->register_periodic_callback(1000000U/100U, FUNCTOR_BIND_MEMBER(&AP_Compass_AK09940A::_update, void));
 
