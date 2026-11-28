@@ -136,7 +136,7 @@ struct PlaneServoFunctionMeta : AP_OSD_ParamSetting::ParamMetadata {
         case SRV_Channel::k_cam_focus:           return "CAM_FOC";
         case SRV_Channel::k_cam_shutter_speed:   return "CAM_SH_SPD";
 #endif
-#if AP_SCRIPTING_ENABLED
+#if AP_EXTERNAL_BINDING_ENABLED
         case SRV_Channel::k_scripting1:          return "SCRPT_1";
         case SRV_Channel::k_scripting2:          return "SCRPT_2";
         case SRV_Channel::k_scripting3:          return "SCRPT_3";
@@ -290,7 +290,7 @@ struct PlaneShortFailsafeMeta : AP_OSD_ParamSetting::ParamMetadata {
         switch ((failsafe_action_short)v) {
         case FS_ACTION_SHORT_BESTGUESS: return "CRC_NOCHNGE";
         case FS_ACTION_SHORT_CIRCLE:    return "CIRC";
-        case FS_ACTION_SHORT_FBWA:      return "FBWA";
+        case FS_ACTION_SHORT_GLIDE:     return "GLIDE";
         case FS_ACTION_SHORT_DISABLED:  return "DSABLE";
         case FS_ACTION_SHORT_FBWB:      return "FBWB";
         }
