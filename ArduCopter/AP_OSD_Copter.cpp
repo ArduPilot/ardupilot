@@ -114,7 +114,7 @@ struct CopterServoFunctionMeta : AP_OSD_ParamSetting::ParamMetadata {
         case SRV_Channel::k_cam_focus:           return "CAM_FOC";
         case SRV_Channel::k_cam_shutter_speed:   return "CAM_SH_SPD";
 #endif
-#if AP_SCRIPTING_ENABLED
+#if AP_EXTERNAL_BINDING_ENABLED
         case SRV_Channel::k_scripting1:          return "SCRPT_1";
         case SRV_Channel::k_scripting2:          return "SCRPT_2";
         case SRV_Channel::k_scripting3:          return "SCRPT_3";
@@ -318,15 +318,17 @@ struct CopterFailsafeActionMeta : AP_OSD_ParamSetting::ParamMetadata {
 static const CopterFailsafeActionMeta meta_fs_act;
 
 struct CopterThrFailsafeActionMeta : AP_OSD_ParamSetting::ParamMetadata {
-    CopterThrFailsafeActionMeta() : AP_OSD_ParamSetting::ParamMetadata(0, 5, 1) {}
+    CopterThrFailsafeActionMeta() : AP_OSD_ParamSetting::ParamMetadata(0, 7, 1) {}
     const char *name_for_value(uint8_t v) const override {
-        switch (v) {
-        case FS_THR_DISABLED:                        return "NONE";
-        case FS_THR_ENABLED_ALWAYS_RTL:              return "RTL";
-        case FS_THR_ENABLED_CONTINUE_MISSION:        return "CONT";
-        case FS_THR_ENABLED_ALWAYS_LAND:             return "LAND";
-        case FS_THR_ENABLED_ALWAYS_SMARTRTL_OR_RTL:  return "SRTL_RTL";
-        case FS_THR_ENABLED_ALWAYS_SMARTRTL_OR_LAND: return "SRTL_LAND";
+        switch (Parameters::FS_THR_Action(v)) {
+        case Parameters::FS_THR_Action::DISABLED:                return "NONE";
+        case Parameters::FS_THR_Action::ALWAYS_RTL:              return "RTL";
+        case Parameters::FS_THR_Action::CONTINUE_MISSION:        return "CONT";
+        case Parameters::FS_THR_Action::ALWAYS_LAND:             return "LAND";
+        case Parameters::FS_THR_Action::ALWAYS_SMARTRTL_OR_RTL:  return "SRTL_RTL";
+        case Parameters::FS_THR_Action::ALWAYS_SMARTRTL_OR_LAND: return "SRTL_LAND";
+        case Parameters::FS_THR_Action::AUTO_RTL_OR_RTL:         return "DO_LAND_ST";
+        case Parameters::FS_THR_Action::BRAKE_OR_LAND:           return "BRK_LAND";
         }
         return nullptr;
     }
