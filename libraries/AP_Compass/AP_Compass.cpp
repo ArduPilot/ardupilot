@@ -1046,6 +1046,21 @@ void Compass::add_backend(Compass::DriverType driver_type, AP_Compass_Backend *b
     _backends[_backend_count++] = backend;
 }
 
+/*
+  apply the rotation and external setting a probe was configured with
+  to a successfully-probed backend, then add it.  external only ever
+  forces the compass to be external; when it is false the existing
+  COMPASS_EXTERNAL/COMPASS_EXTERNn value is left alone
+ */
+void Compass::add_probed_backend(DriverType driver_type, AP_Compass_Backend *backend, bool external, Rotation rotation)
+{
+    backend->set_rotation(rotation);
+    if (external) {
+        backend->set_external(true);
+    }
+    add_backend(driver_type, backend);
+}
+
 #define GET_I2C_DEVICE_PTR(bus, address) _i2c_sensor_is_registered(bus, address)?nullptr:hal.i2c_mgr->get_device_ptr(bus, address)
 
 /*
@@ -1501,8 +1516,7 @@ void Compass::probe_ak8963_via_mpu9250(uint8_t imu_instance, Rotation rotation)
     if (backend == nullptr) {
         return;
     }
-    backend->set_rotation(rotation);
-    add_backend(DRIVER_AK8963, backend);
+    add_probed_backend(DRIVER_AK8963, backend, false, rotation);
 }
 void Compass::probe_ak8963_via_mpu9250(uint8_t i2c_bus, uint8_t ak8963_addr, Rotation rotation)
 {
@@ -1518,8 +1532,7 @@ void Compass::probe_ak8963_via_mpu9250(uint8_t i2c_bus, uint8_t ak8963_addr, Rot
         delete dev;
         return;
     }
-    backend->set_rotation(rotation);
-    add_backend(DRIVER_AK8963, backend);
+    add_probed_backend(DRIVER_AK8963, backend, false, rotation);
 }
 #endif  // AP_COMPASS_AK8963_ENABLED
 
@@ -1545,11 +1558,7 @@ void Compass::probe_ak09916_via_icm20948(uint8_t i2c_bus, uint8_t ak09916_addr, 
         return;
     }
 
-    backend->set_rotation(rotation);
-    if (external) {
-        backend->set_external(true);
-    }
-    add_backend(DRIVER_ICM20948, backend);
+    add_probed_backend(DRIVER_ICM20948, backend, external, rotation);
 }
 
 void Compass::probe_ak09916_via_icm20948(uint8_t ins_instance, Rotation rotation)
@@ -1562,9 +1571,7 @@ void Compass::probe_ak09916_via_icm20948(uint8_t ins_instance, Rotation rotation
     if (backend == nullptr) {
         return;
     }
-    backend->set_rotation(rotation);
-
-    add_backend(DRIVER_AK09916, backend);
+    add_probed_backend(DRIVER_AK09916, backend, false, rotation);
 }
 
 void Compass::probe_ak09916_via_icm20948_i2c(uint8_t ins_instance, Rotation rotation)
@@ -1577,9 +1584,7 @@ void Compass::probe_ak09916_via_icm20948_i2c(uint8_t ins_instance, Rotation rota
     if (backend == nullptr) {
         return;
     }
-    backend->set_rotation(rotation);
-
-    add_backend(DRIVER_AK09916, backend);
+    add_probed_backend(DRIVER_AK09916, backend, false, rotation);
 }
 
 #endif  // #if AP_COMPASS_AK09916_ENABLED && AP_COMPASS_ICM20948_ENABLED
@@ -1599,11 +1604,7 @@ void Compass::probe_i2c_dev(DriverType driver_type, probe_dev_probefn_t probefn,
         return;
     }
 
-    backend->set_rotation(rotation);
-    if (external) {
-        backend->set_external(true);
-    }
-    add_backend(driver_type, backend);
+    add_probed_backend(driver_type, backend, external, rotation);
 }
 
 void Compass::probe_spi_dev(DriverType driver_type, probe_dev_probefn_t probefn, const char *name, bool external, Rotation rotation)
@@ -1621,11 +1622,7 @@ void Compass::probe_spi_dev(DriverType driver_type, probe_dev_probefn_t probefn,
         return;
     }
 
-    backend->set_rotation(rotation);
-    if (external) {
-        backend->set_external(true);
-    }
-    add_backend(driver_type, backend);
+    add_probed_backend(driver_type, backend, external, rotation);
 }
 
 #if AP_COMPASS_DRONECAN_ENABLED

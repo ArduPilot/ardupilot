@@ -531,6 +531,8 @@ private:
 
     bool _driver_enabled(enum DriverType driver_type);
     void add_backend(DriverType driver_type, AP_Compass_Backend *backend);
+    // backend must not be nullptr
+    void add_probed_backend(DriverType driver_type, AP_Compass_Backend *backend, bool external, Rotation rotation);
 
     // helper probe functions
     void probe_ak09916_via_icm20948(uint8_t i2c_bus, uint8_t ak09916_addr, uint8_t icm20948_addr, bool external, Rotation rotation);
