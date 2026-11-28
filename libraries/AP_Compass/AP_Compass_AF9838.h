@@ -36,6 +36,8 @@ public:
 
     static AP_Compass_Backend *probe(AP_HAL::Device &dev);
 
+    static constexpr const char *name = "AF9838";
+
 private:
     bool init();
     void timer();

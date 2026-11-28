@@ -82,7 +82,7 @@ bool AP_Compass_AF9838::init()
 
     _dev->set_device_type(DEVTYPE_AF9838);
 
-    if (!register_compass(_dev->get_bus_id())) {
+    if (!register_compass(_dev->get_bus_id(), name)) {
         DEV_PRINTF("AF9838: compass registration failed\n");
         return false;
     }
