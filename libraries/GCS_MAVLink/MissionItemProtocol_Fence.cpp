@@ -30,6 +30,21 @@ bool MissionItemProtocol_Fence::get_item_as_mission_item(uint16_t seq,
         return false;
     }
 
+#if AP_FENCE_BREACH_ACTIONS_ENABLED
+    if (fenceitem.type == AC_PolyFenceType::BREACH_ACTION) {
+        ret_packet = {
+            param1: float(fenceitem.actions[0]),
+            param2: float(fenceitem.actions[1]),
+            param3: float(fenceitem.actions[2]),
+            seq: seq,
+            command: uint16_t(MAV_CMD_NAV_SET_FENCE_ACTION),
+            frame: MAV_FRAME_GLOBAL,
+            mission_type: MAV_MISSION_TYPE_FENCE,
+        };
+        return true;
+    }
+#endif  // AP_FENCE_BREACH_ACTIONS_ENABLED
+
     MAV_CMD ret_cmd = MAV_CMD_NAV_FENCE_POLYGON_VERTEX_INCLUSION; // initialised to avoid compiler warning
     float p1 = 0;
     switch (fenceitem.type) {
@@ -63,6 +78,7 @@ bool MissionItemProtocol_Fence::get_item_as_mission_item(uint16_t seq,
         INTERNAL_ERROR(AP_InternalError::error_t::flow_of_control);
         FALLTHROUGH;
 #endif  // AC_POLYFENCE_CIRCLE_INT_SUPPORT_ENABLED
+    case AC_PolyFenceType::BREACH_ACTION:
     case AC_PolyFenceType::END_OF_STORAGE:
         return false;
     }
@@ -101,8 +117,54 @@ uint16_t MissionItemProtocol_Fence::item_count() const
     return _fence.polyfence().num_stored_items();
 }
 
+#if AP_FENCE_BREACH_ACTIONS_ENABLED
+// params 1-3 of MAV_CMD_NAV_SET_FENCE_ACTION are MAV_FENCE_ACTION values,
+// tried in order; MAV_FENCE_ACTION_DEFAULT (or NaN) ends the list
+MAV_MISSION_RESULT MissionItemProtocol_Fence::convert_breach_actions(const mavlink_mission_item_int_t &mission_item_int, AC_PolyFenceItem &ret)
+{
+    const AC_Fence *fence = AP::fence();
+    if (fence == nullptr) {
+        return MAV_MISSION_ERROR;
+    }
+    static const MAV_MISSION_RESULT invalid_param[] {
+        MAV_MISSION_INVALID_PARAM1,
+        MAV_MISSION_INVALID_PARAM2,
+        MAV_MISSION_INVALID_PARAM3,
+    };
+    static_assert(ARRAY_SIZE(invalid_param) == AC_POLYFENCE_NUM_BREACH_ACTIONS, "one result per action");
+    const float params[] { mission_item_int.param1, mission_item_int.param2, mission_item_int.param3 };
+    bool ended = false;
+    for (uint8_t i=0; i<AC_POLYFENCE_NUM_BREACH_ACTIONS; i++) {
+        uint8_t action = MAV_FENCE_ACTION_DEFAULT;
+        if (!isnan(params[i])) {
+            if (params[i] < 0 || params[i] > UINT8_MAX || !is_equal(params[i], roundf(params[i]))) {
+                return invalid_param[i];
+            }
+            action = uint8_t(params[i]);
+        }
+        if (action == MAV_FENCE_ACTION_DEFAULT) {
+            ended = true;
+        } else if (ended || !fence->breach_action_supported(action)) {
+            // nothing may follow the end of the list
+            return invalid_param[i];
+        }
+        ret.actions[i] = action;
+    }
+    return MAV_MISSION_ACCEPTED;
+}
+#endif  // AP_FENCE_BREACH_ACTIONS_ENABLED
+
 MAV_MISSION_RESULT MissionItemProtocol_Fence::convert_MISSION_ITEM_INT_to_AC_PolyFenceItem(const mavlink_mission_item_int_t &mission_item_int, AC_PolyFenceItem &ret)
 {
+#if AP_FENCE_BREACH_ACTIONS_ENABLED
+    if (mission_item_int.command == MAV_CMD_NAV_SET_FENCE_ACTION) {
+        // carries no location, so any frame is accepted
+        ret = {};
+        ret.type = AC_PolyFenceType::BREACH_ACTION;
+        return convert_breach_actions(mission_item_int, ret);
+    }
+#endif  // AP_FENCE_BREACH_ACTIONS_ENABLED
+
     switch (mission_item_int.frame) {
     case MAV_FRAME_GLOBAL:
     case MAV_FRAME_GLOBAL_RELATIVE_ALT:
