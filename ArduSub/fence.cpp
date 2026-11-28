@@ -4,6 +4,14 @@
 
 #if AP_FENCE_ENABLED
 
+#if AP_FENCE_BREACH_ACTIONS_ENABLED
+// the MAVLink MAV_FENCE_ACTIONs a fence area may carry; Sub only reports
+void Sub::fence_init()
+{
+    fence.set_supported_breach_actions(1U << MAV_FENCE_ACTION_REPORT);
+}
+#endif  // AP_FENCE_BREACH_ACTIONS_ENABLED
+
 // fence_check - ask fence library to check for breaches and initiate the response
 // async fence checking io callback at 1Khz
 void Sub::fence_checks_async()
@@ -25,7 +33,8 @@ void Sub::fence_checks_async()
 
     // if the user wants some kind of response and motors are armed
     if (new_breaches) {
-        if (fence.get_action() != AC_Fence::Action::REPORT_ONLY) {
+        fence.print_fence_message("breached", new_breaches);
+        if (!fence.breach_is_report_only()) {
             //
             //            // disarm immediately if we think we are on the ground or in a manual flight mode with zero throttle
             //            // don't disarm if the high-altitude fence has been broken because it's likely the user has pulled their throttle to zero to bring it down
