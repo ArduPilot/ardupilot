@@ -20329,12 +20329,23 @@ return update, 1000
 
         self.progress("A receiver not known by name keeps the rate of its rf_mode")
         crsf = connect_receiver()
-        # custom telemetry frames only start once the version ping is answered,
-        # and a second link rate report comes after the rate settles
-        act_as_receiver(crsf, device_info("CRSF RX", 6, 66),
+        unnamed_info = device_info("CRSF RX", 6, 66)
+        # custom telemetry frames only start once the version ping is
+        # answered.  Wait for one link rate report, not two: the report is
+        # emitted on change, so whether a second one follows depends on
+        # whether the telemetry rate was still settling when the receiver
+        # connected - a startup transient.  Connect late enough and the
+        # first report already carries the settled rate, leaving nothing to
+        # change and no second report to wait for.
+        act_as_receiver(crsf, unnamed_info,
                         lambda sub_types: (CRSF.CUSTOM_TELEM_MULTI_PACKET_PASSTHROUGH in sub_types and
-                                           len(link_rate_messages()) >= 2),
-                        "multi packet passthrough and a second link rate report")
+                                           len(link_rate_messages()) >= 1),
+                        "multi packet passthrough and a link rate report")
+        # stay on the link for a moment so that a report of a rate taken
+        # from the receiver, which is what this is checking for, has time to
+        # arrive before it is ruled out
+        tstart = self.get_sim_time_cached()
+        act_as_receiver(crsf, unnamed_info, lambda sub_types: self.get_sim_time_cached() - tstart > 1, "1s")
         if any("Link rate %uHz" % frame_rate_hz in text for text in link_rate_messages()):
             raise NotAchievedException("Reported frame rate used for a receiver not known by name")
         crsf.port.close()
