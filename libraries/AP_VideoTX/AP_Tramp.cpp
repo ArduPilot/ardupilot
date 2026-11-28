@@ -594,8 +594,9 @@ void AP_Tramp::update()
                 vtx.get_frequency_mhz() != 0 && _freq_answered < VTX_MAX_FREQUENCY_ATTEMPTS) {
                 // the VTX has not answered enough sends of this frequency
                 // to have refused it (it is unpowered, came back part way
-                // through, or the replies are being lost): keep asking
-                retry_count = VTX_TRAMP_MAX_RETRIES;
+                // through, or the replies are being lost): keep asking, if
+                // it is in the VTX's range
+                set_frequency(_last_conf_freq);
                 returned = true;
             } else if (vtx.update_frequency() && vtx.get_configured_frequency_mhz() == _last_conf_freq &&
                 vtx.get_frequency_mhz() != 0 && _status_rcvd == _freq_sent_rcvd) {
