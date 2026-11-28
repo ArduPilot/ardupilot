@@ -15,6 +15,10 @@ static void failsafe_check_static()
 
 void Copter::init_ardupilot()
 {
+#if AP_FENCE_BREACH_ACTIONS_ENABLED
+    fence_init();
+#endif  // AP_FENCE_BREACH_ACTIONS_ENABLED
+
     // init winch
 #if AP_WINCH_ENABLED
     g2.winch.init();
