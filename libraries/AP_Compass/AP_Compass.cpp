@@ -1442,14 +1442,14 @@ void Compass::probe_i2c_spi_compasses(void)
         RETURN_IF_NO_SPACE;
 #endif
 #if AP_COMPASS_LSM303D_ENABLED
-        probe_spi_dev(DRIVER_LSM303D, AP_Compass_LSM303D::probe, HAL_INS_LSM9DS0_A_NAME, ROTATION_NONE);
+        probe_spi_dev(DRIVER_LSM303D, AP_Compass_LSM303D::probe, HAL_INS_LSM9DS0_A_NAME, false, ROTATION_NONE);
         RETURN_IF_NO_SPACE;
 #endif
         break;
 
     case AP_BoardConfig::PX4_BOARD_PIXHAWK2:
 #if AP_COMPASS_LSM303D_ENABLED
-        probe_spi_dev(DRIVER_LSM303D, AP_Compass_LSM303D::probe, HAL_INS_LSM9DS0_EXT_A_NAME, ROTATION_YAW_270);
+        probe_spi_dev(DRIVER_LSM303D, AP_Compass_LSM303D::probe, HAL_INS_LSM9DS0_EXT_A_NAME, false, ROTATION_YAW_270);
         RETURN_IF_NO_SPACE;
 #endif
 #if AP_COMPASS_AK8963_ENABLED
@@ -1584,7 +1584,7 @@ void Compass::probe_ak09916_via_icm20948_i2c(uint8_t ins_instance, Rotation rota
 
 #endif  // #if AP_COMPASS_AK09916_ENABLED && AP_COMPASS_ICM20948_ENABLED
 
-void Compass::probe_i2c_dev(DriverType driver_type, probe_i2c_dev_probefn_t probefn, uint8_t i2c_bus, uint8_t i2c_addr, bool external, Rotation rotation)
+void Compass::probe_i2c_dev(DriverType driver_type, probe_dev_probefn_t probefn, uint8_t i2c_bus, uint8_t i2c_addr, bool external, Rotation rotation)
 {
     if (!_driver_enabled(driver_type)) {
         return;
@@ -1606,28 +1606,7 @@ void Compass::probe_i2c_dev(DriverType driver_type, probe_i2c_dev_probefn_t prob
     add_backend(driver_type, backend);
 }
 
-// short-lived method which expects a probe function that doesn't
-// offer the ability to specify the compass as external:
-void Compass::probe_i2c_dev(DriverType driver_type, probe_i2c_dev_noexternal_probefn_t probefn, uint8_t i2c_bus, uint8_t i2c_addr, Rotation rotation)
-{
-    if (!_driver_enabled(driver_type)) {
-        return;
-    }
-    auto *dev = GET_I2C_DEVICE_PTR(i2c_bus, i2c_addr);
-    if (dev == nullptr) {
-        return;
-    }
-    auto *backend = probefn(*dev);
-    if (backend == nullptr) {
-        delete dev;
-        return;
-    }
-    backend->set_rotation(rotation);
-
-    add_backend(driver_type, backend);
-}
-
-void Compass::probe_spi_dev(DriverType driver_type, probe_spi_dev_probefn_t probefn, const char *name, bool external, Rotation rotation)
+void Compass::probe_spi_dev(DriverType driver_type, probe_dev_probefn_t probefn, const char *name, bool external, Rotation rotation)
 {
     if (!_driver_enabled(driver_type)) {
         return;
@@ -1646,27 +1625,6 @@ void Compass::probe_spi_dev(DriverType driver_type, probe_spi_dev_probefn_t prob
     if (external) {
         backend->set_external(true);
     }
-    add_backend(driver_type, backend);
-}
-
-// short-lived method which expects a probe function that doesn't
-// offer the ability to specify an external rotation:
-void Compass::probe_spi_dev(DriverType driver_type, probe_spi_dev_noexternal_probefn_t probefn, const char *name, Rotation rotation)
-{
-    if (!_driver_enabled(driver_type)) {
-        return;
-    }
-    auto *dev = hal.spi->get_device_ptr(name);
-    if (dev == nullptr) {
-        return;
-    }
-    auto *backend = probefn(*dev);
-    if (backend == nullptr) {
-        delete dev;
-        return;
-    }
-
-    backend->set_rotation(rotation);
     add_backend(driver_type, backend);
 }
 
