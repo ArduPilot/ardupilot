@@ -25613,6 +25613,18 @@ return update, 1000
             self.delay_sim_time(5, reason="any send of the frequency would be made by now")
             if vtx.count('F') != 0:
                 raise NotAchievedException("A frequency outside the VTX's range was sent")
+            # nor is it sent by the retries of a power change, when the
+            # refusal is forgotten while they are being made
+            vtx.set_behaviour("refuse_power")
+            powers = vtx.count('P')
+            self.set_parameter("VTX_POWER", 200)
+            self.set_parameter("VTX_BND1_CH1", 5710)
+            self.delay_sim_time(5, reason="any send of the frequency would be made by now")
+            if vtx.count('P') == powers:
+                raise NotAchievedException("The power was not sent")
+            if vtx.count('F') != 0:
+                raise NotAchievedException("A frequency outside the VTX's range was sent with the power")
+            self.wait_statustext_count_vtx("rejected frequency 5880MHz", refusals + 4)
         finally:
             vtx.close()
         self.reboot_sitl()
