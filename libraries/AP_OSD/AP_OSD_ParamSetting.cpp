@@ -233,7 +233,7 @@ struct SerialProtocolMeta : AP_OSD_ParamSetting::ParamMetadata {
 #if HAL_HOTT_TELEM_ENABLED
         case AP_SerialManager::SerialProtocol_Hott:                 return "HOT_TLM";
 #endif
-#if AP_SCRIPTING_ENABLED
+#if AP_EXTERNAL_BINDING_ENABLED
         case AP_SerialManager::SerialProtocol_Scripting:            return "SCRIPT";
 #endif
 #if AP_CRSF_ENABLED
