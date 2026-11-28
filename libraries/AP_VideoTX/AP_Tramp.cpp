@@ -377,7 +377,10 @@ void AP_Tramp::process_requests()
             // Advance state
             set_status(TrampStatus::TRAMP_STATUS_ONLINE_CONFIG);
         } else if (retry_count > 0 && ((now - last_time_us) >= TRAMP_MIN_REQUEST_PERIOD_US)) {
-            if (!is_race_lock_enabled() && vtx.update_frequency() && vtx.configured_selectable()) {
+            // these retries may have been armed for a power or pit mode
+            // change, with the frequency not yet through set_frequency()
+            if (!is_race_lock_enabled() && vtx.update_frequency() && vtx.configured_selectable() &&
+                frequency_in_range(vtx.get_configured_frequency_mhz())) {
                 debug("Updating frequency to %uMhz", vtx.get_configured_frequency_mhz());
                 if (_freq_sent && _status_rcvd != _freq_sent_rcvd && _freq_answered < UINT8_MAX) {
                     // the VTX has answered since the frequency was last
@@ -488,19 +491,19 @@ bool AP_Tramp::is_device_ready()
     return status >= TrampStatus::TRAMP_STATUS_ONLINE_MONITOR_FREQPWRPIT;
 }
 
+// the frequency is one the VTX says it can be set to
+bool AP_Tramp::frequency_in_range(uint16_t freq) const
+{
+    if (device_limits.rf_freq_min != 0 && device_limits.rf_freq_max != 0) {
+        return freq >= device_limits.rf_freq_min && freq <= device_limits.rf_freq_max;
+    }
+    return freq >= VTX_TRAMP_MIN_FREQUENCY_MHZ && freq <= VTX_TRAMP_MAX_FREQUENCY_MHZ;
+}
+
 void AP_Tramp::set_frequency(uint16_t freq)
 {
-    uint8_t freqValid;
-
-    // Check frequency valid
-    if (device_limits.rf_freq_min != 0 && device_limits.rf_freq_max != 0) {
-        freqValid = (freq >= device_limits.rf_freq_min && freq <= device_limits.rf_freq_max);
-    } else {
-        freqValid = (freq >= VTX_TRAMP_MIN_FREQUENCY_MHZ && freq <= VTX_TRAMP_MAX_FREQUENCY_MHZ);
-    }
-
     // Is frequency valid?
-    if (freqValid) {
+    if (frequency_in_range(freq)) {
         // Requested freq changed, reset retry count
         retry_count = VTX_TRAMP_MAX_RETRIES;
     } else {

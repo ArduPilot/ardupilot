@@ -91,6 +91,7 @@ private:
     // send power while in pit mode, and a frequency change cannot be seen on
     // a dark video feed.
     bool is_pitmode_disagreed() const;
+    bool frequency_in_range(uint16_t freq) const;
     void set_frequency(uint16_t freq);
     // change baud automatically when request-response fails many times
     void update_baud_rate();
