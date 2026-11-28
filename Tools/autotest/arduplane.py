@@ -12615,12 +12615,29 @@ return update()
         self.wait_current_waypoint(2, timeout=120)
         self.wait_text("Plane DAA", check_context=True, timeout=60)
 
-        # inject the diverging drone steadily for 25 s; the CPA gate must NOT avoid it
+        # Inject the diverging drone steadily for 25 s of simulated time.  The
+        # cadence has to be paced in simulated time: the script drops a contact
+        # it has not heard from for a few seconds, and a contact re-acquired
+        # after that has no history to judge as opening, so it gets avoided.  A
+        # receive which waits on a STATUSTEXT paces the loop by wall clock
+        # instead - fine while the vehicle is talking, but on a loaded machine
+        # the full timeout elapses, which at this speedup is several seconds of
+        # simulated time, and the contact goes stale between injections.
         tstart = self.get_sim_time()
-        while self.get_sim_time() - tstart < 25:
-            inject_diverging_drone()
-            m = self.mav.recv_match(type='STATUSTEXT', blocking=True, timeout=1)
-            if m is not None and "AVOIDING" in m.text and "Drone" in m.text:
+        last_injection = None
+        while True:
+            now = self.get_sim_time_cached()
+            if now - tstart > 25:
+                break
+            if last_injection is None or now - last_injection >= 0.5:
+                inject_diverging_drone()
+                last_injection = now
+            # any message keeps the cached simulated time moving; a short
+            # timeout keeps the injections on schedule when none arrives
+            m = self.mav.recv_match(blocking=True, timeout=0.1)
+            if m is None or m.get_type() != 'STATUSTEXT':
+                continue
+            if "AVOIDING" in m.text and "Drone" in m.text:
                 raise NotAchievedException(
                     "avoided a diverging drone ('%s') - the type-aware CPA standoff should "
                     "have treated it as leaving" % m.text.strip())
