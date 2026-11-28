@@ -12237,12 +12237,43 @@ return update()
         self.wait_current_waypoint(2, timeout=120)
         self.wait_text("Plane DAA", check_context=True, timeout=60)
 
-        # inject the diverging drone steadily for 25 s; the CPA gate must NOT avoid it
+        # Inject the diverging drone steadily for 25 s of simulated time.  The
+        # cadence has to be paced in simulated time: each injection reports the
+        # contact 150 m ahead of where the vehicle is now, so the gap only stays
+        # open while the reports keep coming.  Let them lapse and the vehicle
+        # closes on a position which is no longer being refreshed, the script
+        # warns that the feed is stale and prunes the contact, and what it is
+        # offered next is a contact it is closing on.  A receive which waits on
+        # a STATUSTEXT paces the loop by wall clock instead - fine while the
+        # vehicle is talking, but on a loaded machine the full timeout elapses,
+        # which at this speedup is several seconds of simulated time.
+        def avoiding_drone(text):
+            return "AVOIDING" in text and "Drone" in text
+
         tstart = self.get_sim_time()
-        while self.get_sim_time() - tstart < 25:
-            inject_diverging_drone()
-            m = self.mav.recv_match(type='STATUSTEXT', blocking=True, timeout=1)
-            if m is not None and "AVOIDING" in m.text and "Drone" in m.text:
+        last_injection = None
+        while True:
+            now = self.get_sim_time_cached()
+            if now - tstart > 25:
+                break
+            if last_injection is None or now - last_injection >= 0.5:
+                inject_diverging_drone()
+                last_injection = now
+            # any message keeps the cached simulated time moving; a short
+            # timeout keeps the injections on schedule when none arrives
+            m = self.mav.recv_match(blocking=True, timeout=0.1)
+            if m is None or m.get_type() != 'STATUSTEXT':
+                continue
+            if avoiding_drone(m.text):
+                raise NotAchievedException(
+                    "avoided a diverging drone ('%s') - the type-aware CPA standoff should "
+                    "have treated it as leaving" % m.text.strip())
+        # the receive above is not the only reader of the link: get_location(),
+        # inside the injection, waits for a GLOBAL_POSITION_INT and discards
+        # what it sees on the way, so an announcement can arrive where the loop
+        # cannot see it.  The collection started above catches those.
+        for m in self.context_collection('STATUSTEXT'):
+            if avoiding_drone(m.text):
                 raise NotAchievedException(
                     "avoided a diverging drone ('%s') - the type-aware CPA standoff should "
                     "have treated it as leaving" % m.text.strip())
