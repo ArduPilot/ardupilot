@@ -7,6 +7,10 @@ static void failsafe_check_static()
 
 void Rover::init_ardupilot()
 {
+#if AP_FENCE_BREACH_ACTIONS_ENABLED
+    fence_init();
+#endif  // AP_FENCE_BREACH_ACTIONS_ENABLED
+
     // initialise notify system
     notify.init();
     notify_mode(control_mode);
@@ -265,8 +269,11 @@ bool Rover::set_mode(Mode &new_mode, ModeReason reason)
 #if AP_FENCE_ENABLED
     // pilot requested flight mode change during a fence breach indicates pilot is attempting to manually recover
     // this flight mode change could be automatic (i.e. fence, battery, GPS or GCS failsafe)
-    // but it should be harmless to disable the fence temporarily in these situations as well
-    fence.manual_recovery_start();
+    // but it should be harmless to disable the fence temporarily in these situations as well.
+    // The fence's own mode changes are not a recovery.
+    if (reason != ModeReason::FENCE_BREACHED) {
+        fence.manual_recovery_start();
+    }
 #endif
 
 #if AP_CAMERA_ENABLED

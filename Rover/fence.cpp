@@ -2,6 +2,59 @@
 
 #if AP_FENCE_ENABLED
 
+#if AP_FENCE_BREACH_ACTIONS_ENABLED
+// the MAVLink MAV_FENCE_ACTIONs a fence area may carry
+void Rover::fence_init()
+{
+    fence.set_supported_breach_actions((1U << MAV_FENCE_ACTION_REPORT) |
+                                       (1U << MAV_FENCE_ACTION_HOLD) |
+                                       (1U << MAV_FENCE_ACTION_SMART_RTL) |
+                                       (1U << MAV_FENCE_ACTION_RTL) |
+                                       (1U << MAV_FENCE_ACTION_TERMINATE));
+}
+
+// try one MAVLink MAV_FENCE_ACTION, returning true if it was taken
+bool Rover::fence_take_action(uint8_t action)
+{
+    switch (action) {
+    case MAV_FENCE_ACTION_REPORT:
+        return true;
+    case MAV_FENCE_ACTION_HOLD:
+        return set_mode(mode_hold, ModeReason::FENCE_BREACHED);
+    case MAV_FENCE_ACTION_SMART_RTL:
+        return set_mode(mode_smartrtl, ModeReason::FENCE_BREACHED);
+    case MAV_FENCE_ACTION_RTL:
+        return set_mode(mode_rtl, ModeReason::FENCE_BREACHED);
+    case MAV_FENCE_ACTION_TERMINATE:
+        // as FENCE_ACTION Terminate does
+        return arming.disarm(AP_Arming::Method::FENCEBREACH);
+    default:
+        return false;
+    }
+}
+#endif  // AP_FENCE_BREACH_ACTIONS_ENABLED
+
+// try the breach actions of the fence breached, in order.  Returns
+// false if none was taken, so that FENCE_ACTION's should be.
+bool Rover::fence_take_breach_actions()
+{
+#if AP_FENCE_BREACH_ACTIONS_ENABLED
+    const uint8_t *actions = fence.get_breach_actions();
+    for (uint8_t i=0; i<AC_POLYFENCE_NUM_BREACH_ACTIONS; i++) {
+        if (actions[i] == MAV_FENCE_ACTION_DEFAULT) {
+            break;
+        }
+        if (fence_take_action(actions[i])) {
+            return true;
+        }
+        if (i == AC_POLYFENCE_NUM_BREACH_ACTIONS-1 || actions[i+1] == MAV_FENCE_ACTION_DEFAULT) {
+            GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "Fence actions failed, using FENCE_ACTION");
+        }
+    }
+#endif  // AP_FENCE_BREACH_ACTIONS_ENABLED
+    return false;
+}
+
 // async fence checking io callback at 1Khz
 void Rover::fence_checks_async()
 {
@@ -42,10 +95,15 @@ void Rover::fence_check()
     }
 
     if (fence_breaches.new_breaches) {
+        fence.print_fence_message("breached", fence_breaches.new_breaches);
+
         // if the user wants some kind of response and motors are armed
-        if ((FailsafeAction)fence.get_action() != FailsafeAction::None) {
-            // if within 100m of the fence, it will take the action specified by the FENCE_ACTION parameter
-            if (fence.get_breach_distance(fence_breaches.new_breaches) <= AC_FENCE_GIVE_UP_DISTANCE) {
+        if (!fence.breach_is_report_only()) {
+            // within 100m of the fence it takes the breached fence area's own actions, or the action specified by the FENCE_ACTION parameter
+            if (fence.get_breach_distance(fence_breaches.new_breaches) > AC_FENCE_GIVE_UP_DISTANCE) {
+                // if more than 100m outside the fence just force to HOLD
+                set_mode(mode_hold, ModeReason::FENCE_BREACHED);
+            } else if (!fence_take_breach_actions()) {
                 switch ((FailsafeAction)fence.get_action()) {
                 case FailsafeAction::None:
                     break;
@@ -76,9 +134,6 @@ void Rover::fence_check()
                     arming.disarm(AP_Arming::Method::FENCEBREACH);
                     break;
                 }
-            } else {
-                // if more than 100m outside the fence just force to HOLD
-                set_mode(mode_hold, ModeReason::FENCE_BREACHED);
             }
         }
         LOGGER_WRITE_ERROR(LogErrorSubsystem::FAILSAFE_FENCE, LogErrorCode(fence_breaches.new_breaches));
