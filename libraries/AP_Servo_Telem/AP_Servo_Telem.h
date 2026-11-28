@@ -40,6 +40,9 @@ public:
         // last update time in milliseconds, determines data is stale
         uint32_t last_update_ms;
 
+        // Time of the last update carrying measured_position
+        uint32_t last_position_ms;
+
         // telemetry types present
         enum Types {
             COMMANDED_POSITION = 1 << 0,
