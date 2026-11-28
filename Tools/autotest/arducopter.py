@@ -25606,6 +25606,11 @@ return update, 1000
                 self.mav.mav.param_set_send(self.sysid_thismav(), 1, name.encode(), value,
                                             mavutil.mavlink.MAV_PARAM_TYPE_REAL32)
             self.wait_statustext_count_vtx("rejected frequency 5880MHz", refusals + 2)
+            # a change to the bands forgets the refusal, and the frequency
+            # is checked against the range again
+            self.set_parameter("VTX_BND1_CH1", 5700)
+            self.wait_statustext_count_vtx("rejected frequency 5880MHz", refusals + 3)
+            self.delay_sim_time(5, reason="any send of the frequency would be made by now")
             if vtx.count('F') != 0:
                 raise NotAchievedException("A frequency outside the VTX's range was sent")
         finally:
