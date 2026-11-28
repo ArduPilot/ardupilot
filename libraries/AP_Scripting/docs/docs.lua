@@ -4354,6 +4354,10 @@ local ServoTelemetryData_ud = {}
 ---@return ServoTelemetryData_ud
 function ServoTelemetryData() end
 
+-- Get timestamp of last measured position update
+---@return uint32_t_ud -- milliseconds since boot
+function ServoTelemetryData_ud:last_position_ms() end
+
 -- Get timestamp of last telem update
 ---@return uint32_t_ud -- milliseconds since boot
 function ServoTelemetryData_ud:last_update_ms() end
