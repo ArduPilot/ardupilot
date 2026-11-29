@@ -25627,6 +25627,31 @@ return update, 1000
             self.wait_statustext_count_vtx("rejected frequency 5880MHz", refusals + 4)
         finally:
             vtx.close()
+
+        self.start_subtest("A channel disabled while it is selected is still selected after a reboot")
+        vtx = self.start_simulated_vtx(vehicle_test_suite.TrampVTX, 44)
+        try:
+            # 5880MHz is F8 too, which the band and channel are not moved to
+            self.set_parameter("VTX_CHANNEL", 6)
+            self.wait_vtx_frequency(vtx, 5880)
+            self.set_parameters({
+                "VTX_BND1_REPL": 4,
+                "VTX_BND1_CH7": -1,
+            })
+            self.delay_sim_time(2, reason="let the band table rebuild")
+            self.assert_parameter_values({"VTX_BAND": 4, "VTX_CHANNEL": 6, "VTX_FREQ": 5880})
+        finally:
+            vtx.close()
+        self.reboot_sitl()
+        # a VTX on another frequency, which would be moved
+        vtx = vehicle_test_suite.TrampVTX(("127.0.0.1", self.spare_network_port()), self.progress)
+        try:
+            self.delay_sim_time(15, reason="VTX to be found and any frequency sent")
+            self.assert_parameter_values({"VTX_BAND": 4, "VTX_CHANNEL": 6})
+            if vtx.count('F') != 0 or vtx.frequency != 5732:
+                raise NotAchievedException("A frequency was sent with a disabled channel selected")
+        finally:
+            vtx.close()
         self.reboot_sitl()
 
     def MSPVTXUserBands(self):
