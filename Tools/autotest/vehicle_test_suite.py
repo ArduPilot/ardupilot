@@ -16812,6 +16812,10 @@ switch value'''
         # other worker idles out the tail.
         self.test_buckets = {}
         self.bucket_remaining = {}
+        # the suite step each worker was last given a test from, so a
+        # worker which exits non-zero is blamed on that suite rather
+        # than on the pool's first one
+        self.worker_last_suite_step = {}
         for test in tests:
             # can't pickle functions, so pass a string instead:
             test.function = test.function.__name__
@@ -16925,6 +16929,7 @@ switch value'''
                       key=lambda k: (getattr(buckets[k][0], 'expected_duration', None) or 300.0))
         test = buckets[key].pop(0)
         self.bucket_remaining[key] -= (getattr(test, 'expected_duration', None) or 300.0)
+        self.worker_last_suite_step['TestRunner-%u' % instance] = key
         self.assign_queues[instance].put(test)
 
     def handle_worker_requests(self):
@@ -17161,7 +17166,9 @@ switch value'''
             # teardown, say - used to be printed here and otherwise
             # ignored, leaving a passing run.
             for (name, code) in worker_failures:
-                results.append(WorkerFailedResult(name, code))
+                result = WorkerFailedResult(name, code)
+                result.suite_step = self.worker_last_suite_step.get(name)
+                results.append(result)
 
         return results
 
