@@ -598,24 +598,22 @@ static void check_ecc_flash_region(uint16_t start_page, uint16_t num_pages_chk)
     uint32_t page_size = stm32_flash_getpagesize(start_page);
     uint32_t ofs = page_size * start_page;
     uint32_t ofs_hwm = page_size * (start_page + num_pages_chk);
-    while (ofs < ofs_hwm) {
-        if (FLASH->SR1 & (FLASH_SR_DBECCERR)) {
-            break;
-        }
-#if BOARD_FLASH_SIZE > 1024
-        if (FLASH->SR2 & (FLASH_SR_DBECCERR)) {
-            break;
-        }
-#endif
+    bool ecc_error = false;
+    while (ofs < ofs_hwm && !ecc_error) {
         dmaStartMemCopy(dma,
                         STM32_DMA_CR_PL(0) | STM32_DMA_CR_PSIZE_BYTE |
                         STM32_DMA_CR_MSIZE_BYTE,
                         ofs+(uint8_t*)FLASH_BASE, buf, ECC_CHECK_CHUNK_SIZE);
         dmaWaitCompletion(dma);
         ofs += ECC_CHECK_CHUNK_SIZE;
+        // check after each read so an error in the last chunk is caught
+        ecc_error = (FLASH->SR1 & FLASH_SR_DBECCERR) != 0;
+#if BOARD_FLASH_SIZE > 1024
+        ecc_error = ecc_error || (FLASH->SR2 & FLASH_SR_DBECCERR) != 0;
+#endif
     }
 
-    if (ofs < ofs_hwm) {
+    if (ecc_error) {
 #if ECC_CHECK_DEBUG
         const uint32_t SR1 = FLASH->SR1;
         const uint32_t SR2 = FLASH->SR2;
@@ -631,7 +629,7 @@ static void check_ecc_flash_region(uint16_t start_page, uint16_t num_pages_chk)
         init_uarts();
 
         while (true) {
-            usb_printf("ECC error! ofs=0x%08x SR1=0x%08x SR2=0x%08x\r\n", unsigned(ofs), unsigned(SR1), unsigned(SR2));
+            usb_printf("ECC error! ofs=0x%08x SR1=0x%08x SR2=0x%08x\r\n", unsigned(ofs - ECC_CHECK_CHUNK_SIZE), unsigned(SR1), unsigned(SR2));
             thread_sleep_ms(1000);
         }
 #endif
