@@ -14038,24 +14038,26 @@ Also, ignores heartbeats not from our target system'''
             self.print_exception_caught(e)
             self.disarm_vehicle()
             ex = e
-        self.mavproxy_unload_module(mavproxy, 'dataflash_logger')
-
-        # the following things won't work - but they shouldn't die either:
-        self.mavproxy_load_module(mavproxy, 'log')
-
-        self.progress("Try log list")
-        mavproxy.send("log list\n")
-        mavproxy.expect("No logs")
-
-        self.progress("Try log erase")
-        mavproxy.send("log erase\n")
-        # no response to this...
-
-        self.progress("Try log download")
-        mavproxy.send("log download 1\n")
-        # no response to this...
-
+        # mavproxy is None if setup failed before it was started; the
+        # exception from that failure is the one to report
         if mavproxy is not None:
+            self.mavproxy_unload_module(mavproxy, 'dataflash_logger')
+
+            # the following things won't work - but they shouldn't die either:
+            self.mavproxy_load_module(mavproxy, 'log')
+
+            self.progress("Try log list")
+            mavproxy.send("log list\n")
+            mavproxy.expect("No logs")
+
+            self.progress("Try log erase")
+            mavproxy.send("log erase\n")
+            # no response to this...
+
+            self.progress("Try log download")
+            mavproxy.send("log download 1\n")
+            # no response to this...
+
             self.mavproxy_unload_module(mavproxy, 'log')
 
         self.context_pop()
