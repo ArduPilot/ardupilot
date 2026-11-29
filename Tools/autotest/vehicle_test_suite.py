@@ -4066,9 +4066,11 @@ class TestSuite(abc.ABC):
             periph_bin = periph_artefact
             self.progress("Spawning periph: %s %s" %
                           (periph_bin, " ".join(periph_cmd)))
+            spawning_pid = os.getpid()
             periph = pexpect.spawn(periph_bin, periph_cmd,
                                    logfile=sys.stdout, encoding='ascii',
-                                   timeout=30)
+                                   timeout=30,
+                                   preexec_fn=lambda: util.die_with_parent(spawning_pid))
             util.pexpect_autoclose(periph)
             self.context_register_periph_child(periph)
 
