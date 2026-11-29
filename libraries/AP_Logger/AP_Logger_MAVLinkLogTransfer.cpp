@@ -92,6 +92,12 @@ void AP_Logger::handle_log_request_list(GCS_MAVLINK &link, const mavlink_message
         if (_log_next_list_entry < 1) {
             _log_next_list_entry = 1;
         }
+        if (_log_next_list_entry > _log_last_list_entry) {
+            // empty range: send one LOG_ENTRY (id 0) carrying the
+            // number of logs, as if there were no logs
+            _log_next_list_entry = 0;
+            _log_last_list_entry = 0;
+        }
     }
 
     transfer_activity = TransferActivity::LISTING;
