@@ -357,6 +357,14 @@ private:
 #endif // OSD_ENABLED
 
 #if OSD_PARAM_ENABLED
+// the OSD parameter value name tables are packed to save flash, except
+// on Apple, whose arm64 linker refuses the unaligned pointers in them
+#if defined(__APPLE__)
+#define AP_OSD_TABLE_PACKED
+#else
+#define AP_OSD_TABLE_PACKED PACKED
+#endif  // defined(__APPLE__)
+
 /*
   class to hold one setting
  */
@@ -401,9 +409,29 @@ public:
         float min_value;
         float max_value;
         float increment;
-        virtual const char *name_for_value(uint8_t value) const = 0;
+        // longest name, including the terminating null
+        static constexpr uint8_t NAME_BUF_LEN = 17;
+        // name for value, or nullptr if it has none.  A name may be
+        // formatted into buf, which is returned
+        virtual const char *name_for_value(uint8_t value, char *buf, uint8_t buflen) const = 0;
+        // a value and its name
+        struct AP_OSD_TABLE_PACKED NamedValue {
+            uint8_t value;
+            const char *name;
+        };
+        // a run of values named by formatting a number into fmt
+        struct AP_OSD_TABLE_PACKED NumberedName {
+            uint8_t first;
+            uint8_t last;
+            uint8_t number;     // the number given to first
+            const char *fmt;
+        };
+        // look value up in names, then in the numbered runs, formatting into buf
+        static const char *name_from_tables(const NamedValue *names, uint8_t num_names,
+                                            const NumberedName *numbered, uint8_t num_numbered,
+                                            uint8_t value, char *buf, uint8_t buflen);
     protected:
-        ParamMetadata(float min, float max, float incr)
+        constexpr ParamMetadata(float min, float max, float incr)
             : min_value(min), max_value(max), increment(incr) {}
     };
 

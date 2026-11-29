@@ -161,8 +161,8 @@ static_assert((uint32_t)AP_OSD_ParamSetting::Type::NUM_TYPES == (uint32_t)AP_OSD
 #if APM_BUILD_TYPE(APM_BUILD_ArduPlane) || APM_BUILD_COPTER_OR_HELI
 
 struct SerialProtocolMeta : AP_OSD_ParamSetting::ParamMetadata {
-    SerialProtocolMeta() : AP_OSD_ParamSetting::ParamMetadata(-1, AP_SerialManager::SerialProtocol_NumProtocols - 1, 1) {}
-    const char *name_for_value(uint8_t v) const override {
+    constexpr SerialProtocolMeta() : AP_OSD_ParamSetting::ParamMetadata(-1, AP_SerialManager::SerialProtocol_NumProtocols - 1, 1) {}
+    const char *name_for_value(uint8_t v, char *buf, uint8_t buflen) const override {
         switch (v) {
 #if HAL_GCS_ENABLED
         case AP_SerialManager::SerialProtocol_MAVLink:              return "MAV";
@@ -306,8 +306,8 @@ static const SerialProtocolMeta meta_serial_protocol;
 #if APM_BUILD_TYPE(APM_BUILD_ArduPlane)
 
 struct PlaneAuxOptionsMeta : AP_OSD_ParamSetting::ParamMetadata {
-    PlaneAuxOptionsMeta() : AP_OSD_ParamSetting::ParamMetadata(0, 105, 1) {}
-    const char *name_for_value(uint8_t v) const override {
+    constexpr PlaneAuxOptionsMeta() : AP_OSD_ParamSetting::ParamMetadata(0, 105, 1) {}
+    const char *name_for_value(uint8_t v, char *buf, uint8_t buflen) const override {
         switch (RC_Channel::AUX_FUNC(v)) {
         case RC_Channel::AUX_FUNC::DO_NOTHING:          return "NONE";
         case RC_Channel::AUX_FUNC::RTL:                 return "RTL";
@@ -381,8 +381,8 @@ static const PlaneAuxOptionsMeta meta_aux_options;
 #elif APM_BUILD_COPTER_OR_HELI
 
 struct CopterAuxOptionsMeta : AP_OSD_ParamSetting::ParamMetadata {
-    CopterAuxOptionsMeta() : AP_OSD_ParamSetting::ParamMetadata(0, 105, 1) {}
-    const char *name_for_value(uint8_t v) const override {
+    constexpr CopterAuxOptionsMeta() : AP_OSD_ParamSetting::ParamMetadata(0, 105, 1) {}
+    const char *name_for_value(uint8_t v, char *buf, uint8_t buflen) const override {
         switch (RC_Channel::AUX_FUNC(v)) {
         case RC_Channel::AUX_FUNC::DO_NOTHING:          return "NONE";
         case RC_Channel::AUX_FUNC::FLIP:                return "FLIP";
@@ -754,6 +754,25 @@ void AP_OSD_ParamSetting::save_as_new()
     if (_param_incr.configured()) {
         _param_incr.save();
     }
+}
+
+const char *AP_OSD_ParamSetting::ParamMetadata::name_from_tables(const NamedValue *names, uint8_t num_names,
+                                                                 const NumberedName *numbered, uint8_t num_numbered,
+                                                                 uint8_t value, char *buf, uint8_t buflen)
+{
+    for (uint8_t i = 0; i < num_names; i++) {
+        if (names[i].value == value) {
+            return names[i].name;
+        }
+    }
+    for (uint8_t i = 0; i < num_numbered; i++) {
+        const NumberedName &n = numbered[i];
+        if (value >= n.first && value <= n.last) {
+            hal.util->snprintf(buf, buflen, n.fmt, unsigned(n.number + value - n.first));
+            return buf;
+        }
+    }
+    return nullptr;
 }
 
 #endif // OSD_PARAM_ENABLED
