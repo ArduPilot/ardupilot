@@ -1097,8 +1097,10 @@ bool AP_VideoTX::set_defaults()
         _channel.set(_current_channel);
         const uint16_t slot_freq = get_frequency_mhz(_current_band, _current_channel);
         _frequency_mhz.set(slot_freq != 0 ? slot_freq : _current_frequency);
-    } else if (_frequency_mhz != get_frequency_mhz(_band, _channel)) {
-        // the user's settings disagree, e.g. a frequency set without a band
+    } else if (configured_slot_selectable() && _frequency_mhz != get_frequency_mhz(_band, _channel)) {
+        // the user's settings disagree, e.g. a frequency set without a band.
+        // A disabled channel is left selected, as it is when it is disabled
+        // or selected after startup
         if (_frequency_mhz > 0) {
             update_configured_channel_and_band();
         } else {
