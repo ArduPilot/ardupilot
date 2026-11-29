@@ -1573,9 +1573,10 @@ bool AP_CRSF_Telem::calc_scripted_parameter()
 // maximum, extended to include names above it
 static uint8_t text_selection_count(const AP_OSD_ParamSetting::ParamMetadata* metadata)
 {
+    char buf[AP_OSD_ParamSetting::ParamMetadata::NAME_BUF_LEN];
     uint8_t count = uint8_t(metadata->max_value) + 1;
     for (uint16_t v = count; v < UINT8_MAX; v++) {
-        if (metadata->name_for_value(v) != nullptr) {
+        if (metadata->name_for_value(v, buf, sizeof(buf)) != nullptr) {
             count = v + 1;
         }
     }
@@ -1600,8 +1601,9 @@ void AP_CRSF_Telem::calc_text_selection(AP_OSD_ParamSetting* param, uint8_t chun
     chunker.put_byte(0);  // trailing null
 
     const uint8_t values_max = text_selection_count(metadata);
+    char vbuf[AP_OSD_ParamSetting::ParamMetadata::NAME_BUF_LEN];
     for (uint8_t i = 0; i < values_max; i++) {
-        const char *vname = metadata->name_for_value(i);
+        const char *vname = metadata->name_for_value(i, vbuf, sizeof(vbuf));
         if (vname == nullptr || vname[0] == '\0') {
             chunker.put_string("---", 3);
         } else {
