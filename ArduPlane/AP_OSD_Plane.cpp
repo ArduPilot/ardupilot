@@ -152,7 +152,7 @@ struct PlaneServoFunctionMeta : AP_OSD_ParamSetting::ParamMetadata {
 static const PlaneServoFunctionMeta meta_servo_function;
 
 struct PlaneFlightModesMeta : AP_OSD_ParamSetting::ParamMetadata {
-    constexpr PlaneFlightModesMeta() : AP_OSD_ParamSetting::ParamMetadata(0, 25, 1) {}
+    constexpr PlaneFlightModesMeta() : AP_OSD_ParamSetting::ParamMetadata(0, 27, 1) {}
     const char *name_for_value(uint8_t v, char *buf, uint8_t buflen) const override {
         switch (Mode::Number(v)) {
         case Mode::Number::MANUAL:        return "MAN";
@@ -185,6 +185,10 @@ struct PlaneFlightModesMeta : AP_OSD_ParamSetting::ParamMetadata {
 #if HAL_QUADPLANE_ENABLED
         case Mode::Number::LOITER_ALT_QLAND: return "L2QLND";
 #endif
+#if MODE_AUTOLAND_ENABLED
+        case Mode::Number::AUTOLAND:      return "AUTOLND";
+#endif
+        case Mode::Number::GLIDE:         return "GLIDE";
         default: return nullptr;
         }
     }
