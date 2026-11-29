@@ -1569,6 +1569,19 @@ bool AP_CRSF_Telem::calc_scripted_parameter()
 #endif // AP_CRSF_SCRIPTING_ENABLED
 
 #if HAL_CRSF_TELEM_TEXT_SELECTION_ENABLED
+// the number of entries in a text selection: every value up to the editing
+// maximum, extended to include names above it
+static uint8_t text_selection_count(const AP_OSD_ParamSetting::ParamMetadata* metadata)
+{
+    uint8_t count = uint8_t(metadata->max_value) + 1;
+    for (uint16_t v = count; v < UINT8_MAX; v++) {
+        if (metadata->name_for_value(v) != nullptr) {
+            count = v + 1;
+        }
+    }
+    return count;
+}
+
 // provide information about a text selection, possibly over multiple chunks
 void AP_CRSF_Telem::calc_text_selection(AP_OSD_ParamSetting* param, uint8_t chunk)
 {
@@ -1586,13 +1599,7 @@ void AP_CRSF_Telem::calc_text_selection(AP_OSD_ParamSetting* param, uint8_t chun
     chunker.put_string(name, strnlen(name, 16)); // parameter name
     chunker.put_byte(0);  // trailing null
 
-    // offer every named value, including names above the editing maximum
-    uint8_t values_max = uint8_t(metadata->max_value) + 1;
-    for (uint16_t v = values_max; v < UINT8_MAX; v++) {
-        if (metadata->name_for_value(v) != nullptr) {
-            values_max = v + 1;
-        }
-    }
+    const uint8_t values_max = text_selection_count(metadata);
     for (uint8_t i = 0; i < values_max; i++) {
         const char *vname = metadata->name_for_value(i);
         if (vname == nullptr || vname[0] == '\0') {
@@ -1626,7 +1633,7 @@ void AP_CRSF_Telem::calc_text_selection(AP_OSD_ParamSetting* param, uint8_t chun
     val = constrain_int16(val, 0, int32_t(values_max) - 1);
     chunker.put_byte(val);  // value
     chunker.put_byte(0);  // min
-    chunker.put_byte(values_max); // max
+    chunker.put_byte(values_max - 1); // max, inclusive
     chunker.put_byte(0);  // default
     chunker.put_byte(0); // units
 
@@ -1669,7 +1676,13 @@ void AP_CRSF_Telem::process_param_write_frame(ParameterSettingsWriteFrame* write
     }
 
 #if HAL_CRSF_TELEM_TEXT_SELECTION_ENABLED
-    bool text_selection = param->get_custom_metadata() != nullptr;
+    // read once, as the slot's type can be changed from another thread
+    const AP_OSD_ParamSetting::ParamMetadata* metadata = param->get_custom_metadata();
+    bool text_selection = metadata != nullptr;
+    // only accept one of the values the menu offered
+    if (text_selection && write_frame->payload[0] >= text_selection_count(metadata)) {
+        return;
+    }
 #else
     bool text_selection = false;
 #endif
