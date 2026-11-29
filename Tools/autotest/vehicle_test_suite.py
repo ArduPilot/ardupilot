@@ -4459,6 +4459,52 @@ class TestSuite(abc.ABC):
         # cleanup
         shutil.rmtree(logspath, ignore_errors=True)
 
+    def TestLogRequestListEmptyRange(self):
+        """Test LOG_REQUEST_LIST for a range which contains no logs."""
+        if self.is_tracker():
+            # tracker starts armed, which is annoying
+            return
+        self.progress("Ensuring we have logs to list")
+        self.set_parameter("LOG_FILE_DSRMROT", 1)
+        self.set_parameter("LOG_DISARMED", 0)
+        self.reboot_sitl()
+        for i in range(0, 3):
+            self.wait_ready_to_arm()
+            self.arm_vehicle()
+            self.delay_sim_time(1, reason="log data to accumulate")
+            self.disarm_vehicle()
+        num_logs = len(self.download_full_log_list(print_logs=False))
+        if num_logs < 3:
+            raise NotAchievedException(f"Expected at least 3 logs, got {num_logs}")
+
+        for (start, end) in [
+                (0, 0),
+                (num_logs, 1),
+                (num_logs + 5, num_logs + 5),
+                (num_logs + 5, 0xffff),
+        ]:
+            self.start_subtest(f"Request empty range {start=} {end=}")
+            self.drain_mav()
+            self.mav.mav.log_request_list_send(self.sysid_thismav(),
+                                               1, # target component
+                                               start,
+                                               end)
+            try:
+                m = self.assert_receive_message('LOG_ENTRY', timeout=5)
+                self.assert_not_receive_message('LOG_ENTRY', timeout=2)
+                if (m.id != 0 or m.num_logs != num_logs or m.last_log_num != 0 or
+                        m.size != 0 or m.time_utc != 0):
+                    raise NotAchievedException(f"Bad LOG_ENTRY {m} ({num_logs=})")
+            except Exception:
+                self.mav.mav.log_request_end_send(self.sysid_thismav(), 1)
+                self.drain_mav()
+                raise
+
+        self.start_subtest("Normal request still lists every log")
+        logs = self.download_full_log_list(print_logs=False)
+        if len(logs) != num_logs:
+            raise NotAchievedException(f"Expected {num_logs} logs, got {len(logs)}")
+
     def TestLogDownload(self):
         """Test Onboard Log Download."""
         if self.is_tracker():
