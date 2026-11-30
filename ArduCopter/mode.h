@@ -1264,6 +1264,7 @@ private:
     float _orbit_rate_degs = 20.0f;  // desired orbit rate in deg/s (signed for direction)
     ORBIT_YAW_BEHAVIOUR _orbit_yaw_behaviour = ORBIT_YAW_BEHAVIOUR_HOLD_FRONT_TO_CIRCLE_CENTER;
     float _orbit_turns;
+    float _orbit_initial_yaw_rad;  // heading held by ORBIT_YAW_BEHAVIOUR_HOLD_INITIAL_HEADING
     // true while moving to circle edge before orbiting
     bool _circle_moving_to_edge;
 #endif  // AC_COPTER_MODEGUIDED_ORBIT_ENABLED

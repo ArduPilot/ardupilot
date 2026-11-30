@@ -1382,7 +1382,18 @@ bool ModeGuided::orbit_start(const Location &circle_center, float radius_m, bool
     } else if (!already_orbiting) {
         _orbit_turns = 0;
     }
-    _orbit_yaw_behaviour = yaw_behaviour;
+    // ORBIT_YAW_BEHAVIOUR_UNCHANGED keeps a running orbit's yaw behaviour
+    // and selects the default one for a new orbit
+    if (yaw_behaviour != ORBIT_YAW_BEHAVIOUR_UNCHANGED) {
+        _orbit_yaw_behaviour = yaw_behaviour;
+    } else if (!already_orbiting) {
+        _orbit_yaw_behaviour = ORBIT_YAW_BEHAVIOUR_HOLD_FRONT_TO_CIRCLE_CENTER;
+    }
+    if (yaw_behaviour == ORBIT_YAW_BEHAVIOUR_HOLD_INITIAL_HEADING) {
+        // hold the heading at the time of the command, not the heading
+        // an approach arrives at the edge with
+        _orbit_initial_yaw_rad = ahrs.get_yaw_rad();
+    }
 
     // check distance to edge of circle
     Vector3p circle_edge_ned_m;
@@ -1426,7 +1437,7 @@ void ModeGuided::orbit_apply_yaw_behaviour()
         auto_yaw.set_mode(AutoYaw::Mode::CIRCLE);
         break;
     case ORBIT_YAW_BEHAVIOUR_HOLD_INITIAL_HEADING:
-        auto_yaw.set_fixed_yaw_rad(copter.ahrs.get_yaw_rad(), 0.0f, 0, false);
+        auto_yaw.set_fixed_yaw_rad(_orbit_initial_yaw_rad, 0.0f, 0, false);
         break;
     case ORBIT_YAW_BEHAVIOUR_UNCONTROLLED:
         auto_yaw.set_mode(AutoYaw::Mode::HOLD);
@@ -1438,7 +1449,7 @@ void ModeGuided::orbit_apply_yaw_behaviour()
         auto_yaw.set_mode(AutoYaw::Mode::PILOT_RATE);
         break;
     case ORBIT_YAW_BEHAVIOUR_UNCHANGED:
-        // do not change yaw mode
+        // not stored: orbit_start() resolves it to a real behaviour
         break;
     }
 }
