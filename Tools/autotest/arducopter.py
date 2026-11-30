@@ -23707,16 +23707,36 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT,
         )
         self.wait_circling_point_with_radius(orbit_center, want_radius=10, epsilon=5, min_circle_time=5, track_angle=False)
+        self.assert_facing_point_for(orbit_center, 10)
+
+        self.start_subtest("Still facing the centre after a finite orbit completes")
+        self.run_cmd_int(
+            mavutil.mavlink.MAV_CMD_DO_ORBIT,
+            p1=10,
+            p2=3,
+            p3=mavutil.mavlink.ORBIT_YAW_BEHAVIOUR_HOLD_FRONT_TO_CIRCLE_CENTER,
+            p4=2*math.pi,
+            p5=int(orbit_center.lat * 1e7),
+            p6=int(orbit_center.lng * 1e7),
+            p7=20,
+            frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT,
+        )
+        self.wait_orbit_complete_measure_swept(orbit_center, want_radius=10)
+        self.assert_facing_point_for(orbit_center, 10)
+        self.do_RTL()
+
+    def assert_facing_point_for(self, loc, duration):
+        '''raise if the vehicle's heading strays more than 20 degrees
+        from the bearing to loc during the next duration seconds'''
         tstart = self.get_sim_time()
-        while self.get_sim_time_cached() - tstart < 10:
+        while self.get_sim_time_cached() - tstart < duration:
             m = self.assert_receive_message('GLOBAL_POSITION_INT')
             here = vehicle_test_suite.Location.latlon_only(m.lat * 1e-7, m.lon * 1e-7)
-            want = self.get_bearing(here, orbit_center)
+            want = self.get_bearing(here, loc)
             got = m.hdg * 0.01
             self.progress("heading=%.0f bearing-to-centre=%.0f" % (got, want))
             if self.heading_delta(got, want) > 20:
                 raise NotAchievedException("Not facing the centre (heading %.0f, centre at %.0f)" % (got, want))
-        self.do_RTL()
 
     def DO_CHANGE_SPEED_in_guided(self):
         '''test Copter DO_CHANGE_SPEED handling in guided mode'''
