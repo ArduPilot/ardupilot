@@ -635,6 +635,10 @@ MAV_RESULT GCS_MAVLINK_Plane::handle_command_int_guided_slew_commands(const mavl
             return MAV_RESULT_FAILED;
         }
 
+        if (!isfinite(packet.param1) || !isfinite(packet.param2) || !isfinite(packet.param3)) {
+            return MAV_RESULT_DENIED;
+        }
+
         // only airspeed commands are supported right now...
         if (int(packet.param1) != SPEED_TYPE_AIRSPEED) {  // since SPEED_TYPE is int in range 0-1 and packet.param1 is a *float* this works.
             return MAV_RESULT_DENIED;
@@ -650,6 +654,10 @@ MAV_RESULT GCS_MAVLINK_Plane::handle_command_int_guided_slew_commands(const mavl
         // command is only valid in guided
         if (plane.control_mode != &plane.mode_guided) {
             return MAV_RESULT_FAILED;
+        }
+
+        if (!isfinite(packet.z) || !isfinite(packet.param3)) {
+            return MAV_RESULT_DENIED;
         }
 
         // disallow default value of -1 and dangerous value of zero
@@ -684,6 +692,10 @@ MAV_RESULT GCS_MAVLINK_Plane::handle_command_int_guided_slew_commands(const mavl
         // command is only valid in guided mode
         if (plane.control_mode != &plane.mode_guided) {
             return MAV_RESULT_FAILED;
+        }
+
+        if (!isfinite(packet.param1) || !isfinite(packet.param2) || !isfinite(packet.param3)) {
+            return MAV_RESULT_DENIED;
         }
 
          // don't accept packets outside of [0-360] degree range
