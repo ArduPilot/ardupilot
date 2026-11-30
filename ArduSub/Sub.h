@@ -68,6 +68,7 @@
 #include "config.h"
 #include "GCS_MAVLink_Sub.h"
 #include "RC_Channel_Sub.h"         // RC Channel Library
+#include <AP_AuxFunc/AP_AuxFunc.h>
 #include "Parameters.h"
 #include "AP_Arming_Sub.h"
 #include "GCS_Sub.h"
@@ -275,6 +276,8 @@ private:
                            _failsafe_priorities};
 
     AP_Arming_Sub arming;
+
+    AP_AuxFunc auxfunc;
 
     // Turn counter
     int32_t quarter_turn_count;
