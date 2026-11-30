@@ -7654,6 +7654,162 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.wait_heartbeat()
         self.wait_heartbeat()
 
+    def auto_rtl_recursion_mission_items(self):
+        '''return a mission whose AUTO_RTL join starts a command that requests AUTO_RTL'''
+        home = self.home_position_as_location()
+
+        # AUTO_RTL joins the return path and starts the DO_AUX_FUNCTION.  That
+        # command requests AUTO_RTL again, which attempts to start the same
+        # mission command before its first invocation has returned.  This
+        # previously recursed until the main thread stack overflowed.
+        # Co-located navigation items ensure closest-leg selection starts at
+        # the unsupported command instead of bypassing the malformed chain.
+        return [
+            self.create_MISSION_ITEM_INT(188),  # MAV_CMD_DO_RETURN_PATH_START
+            # This Plane-only navigation command is skipped by Copter.
+            self.create_MISSION_ITEM_INT(
+                mavutil.mavlink.MAV_CMD_NAV_CONTINUE_AND_CHANGE_ALT,
+                x=int(home.lat * 1e7),
+                y=int(home.lng * 1e7),
+                z=0,
+                frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT_INT,
+            ),
+            self.create_MISSION_ITEM_INT(
+                mavutil.mavlink.MAV_CMD_DO_AUX_FUNCTION,
+                p1=99,  # AUX_FUNC::AUTO_RTL
+                p2=2,   # AuxSwitchPos::HIGH
+            ),
+            self.create_MISSION_ITEM_INT(
+                mavutil.mavlink.MAV_CMD_NAV_WAYPOINT,
+                x=int(home.lat * 1e7),
+                y=int(home.lng * 1e7),
+                frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT_INT,
+            ),
+            self.create_MISSION_ITEM_INT(mavutil.mavlink.MAV_CMD_DO_LAND_START),
+            self.create_MISSION_ITEM_INT(
+                mavutil.mavlink.MAV_CMD_NAV_LAND,
+                x=int(home.lat * 1e7),
+                y=int(home.lng * 1e7),
+                frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT_INT,
+            ),
+        ]
+
+    def AutoRTLRecursion(self):
+        '''Test an AUTO_RTL request made by a mission command is rejected'''
+
+        self.wait_ready_to_arm()
+        self.upload_simple_relhome_mission(self.auto_rtl_recursion_mission_items())
+
+        self.context_collect('STATUSTEXT')
+        self.change_mode('AUTO_RTL')
+        self.wait_statustext("Auto RTL failed: nested request", check_context=True)
+
+        # the first request must still join the return path and the main loop must keep running
+        self.wait_statustext("Return path started", check_context=True)
+        self.wait_heartbeat()
+        self.wait_heartbeat()
+        if self.armed():
+            raise NotAchievedException("Vehicle armed during recursion test")
+
+    def AutoRTLRecursionNoPosition(self):
+        '''Test a rejected AUTO_RTL request leaves the active mode unchanged without a position estimate'''
+
+        # Exercise the same recursion while airborne without a horizontal
+        # position estimate.  The nested AUTO entry completes the mission
+        # before AUTO is active; its completion callback must not switch the
+        # active ALT_HOLD mode to LAND.
+        self.wait_ready_to_arm()
+        home = self.home_position_as_location()
+        mission_items = self.auto_rtl_recursion_mission_items()
+        mission_items[3] = self.create_MISSION_ITEM_INT(
+            mavutil.mavlink.MAV_CMD_NAV_CONTINUE_AND_CHANGE_ALT,
+            x=int(home.lat * 1e7),
+            y=int(home.lng * 1e7),
+            z=0,
+            frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT_INT,
+        )
+        self.upload_simple_relhome_mission(mission_items[:4])
+        self.set_parameters({
+            "GPS1_TYPE": 2,
+            "SIM_GPS1_ENABLE": 0,
+            "EK3_SRC1_POSXY": 0,
+            "EK3_SRC1_VELZ": 0,
+            "EK3_SRC1_VELXY": 0,
+        })
+        self.reboot_sitl()
+        self.delay_sim_time(30, reason="accels/gyros to settle")
+
+        expected_ekf_flags = (mavutil.mavlink.ESTIMATOR_ATTITUDE |
+                              mavutil.mavlink.ESTIMATOR_VELOCITY_VERT |
+                              mavutil.mavlink.ESTIMATOR_POS_VERT_ABS |
+                              mavutil.mavlink.ESTIMATOR_CONST_POS_MODE)
+        if self.get_parameter("AHRS_EKF_TYPE") == 2:
+            expected_ekf_flags |= mavutil.mavlink.ESTIMATOR_PRED_POS_HORIZ_REL
+        self.wait_ekf_flags(expected_ekf_flags, 0, timeout=120)
+
+        self.change_mode('STABILIZE')
+        self.arm_vehicle()
+        self.takeoff(10, require_absolute=False, mode='ALT_HOLD')
+        self.context_collect('STATUSTEXT')
+        self.run_cmd_do_set_mode(
+            "AUTO_RTL",
+            want_result=mavutil.mavlink.MAV_RESULT_FAILED,
+        )
+        self.wait_statustext("Auto RTL failed: nested request", check_context=True)
+        self.assert_mode_is('ALT_HOLD')
+
+        self.disarm_vehicle(force=True)
+
+    def AutoRTLRecursionInAuto(self):
+        '''Test a rejected AUTO_RTL request made while in AUTO lands when there is no position estimate'''
+
+        # When AUTO is already active, nested command dispatch can complete
+        # its mission while handling an AUTO_RTL request.  The completion
+        # callback must fall back to LAND only after the recursion unwinds.
+        self.wait_ready_to_arm()
+        home = self.home_position_as_location()
+        mission_items = self.auto_rtl_recursion_mission_items()
+        mission_items[3] = self.create_MISSION_ITEM_INT(
+            mavutil.mavlink.MAV_CMD_NAV_CONTINUE_AND_CHANGE_ALT,
+            x=int(home.lat * 1e7),
+            y=int(home.lng * 1e7),
+            z=0,
+            frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT_INT,
+        )
+        self.set_parameter("FS_EKF_ACTION", 0)
+        self.upload_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 0, 0, 10),
+            (mavutil.mavlink.MAV_CMD_NAV_LOITER_UNLIM, 0, 0, 10),
+        ])
+        self.takeoff(10, mode='LOITER')
+        self.change_mode('AUTO')
+        self.upload_simple_relhome_mission(mission_items[:4])
+        self.set_parameters({
+            "SIM_GPS1_ENABLE": 0,
+            "EK3_SRC1_POSXY": 0,
+            "EK3_SRC1_VELZ": 0,
+            "EK3_SRC1_VELXY": 0,
+        })
+        expected_ekf_flags = (mavutil.mavlink.ESTIMATOR_ATTITUDE |
+                              mavutil.mavlink.ESTIMATOR_VELOCITY_VERT |
+                              mavutil.mavlink.ESTIMATOR_POS_VERT_ABS |
+                              mavutil.mavlink.ESTIMATOR_CONST_POS_MODE)
+        if self.get_parameter("AHRS_EKF_TYPE") == 2:
+            expected_ekf_flags |= mavutil.mavlink.ESTIMATOR_PRED_POS_HORIZ_REL
+        self.wait_ekf_flags(expected_ekf_flags, 0, timeout=120)
+        self.context_collect('STATUSTEXT')
+        self.run_cmd_do_set_mode(
+            "AUTO_RTL",
+            want_result=mavutil.mavlink.MAV_RESULT_FAILED,
+        )
+        self.wait_statustext("Auto RTL failed: nested request", check_context=True)
+        self.wait_mode('LAND')
+
+        self.disarm_vehicle(force=True)
+        # without a position estimate the vehicle drifts and cannot fly back
+        # to the startup location, so restart the simulation
+        self.reboot_sitl()
+
     def MissionUnstartableNavCommandLoop(self):
         '''Test a mission ends when its jump loop holds only a nav command the vehicle cannot start'''
 
@@ -22837,6 +22993,9 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.MissionIndexValidity,
             self.MAV_CMD_DO_SET_MISSION_CURRENT_no_nav_command,
             self.MissionUnstartableNavCommandLoop,
+            self.AutoRTLRecursion,
+            self.AutoRTLRecursionNoPosition,
+            self.AutoRTLRecursionInAuto,
             self.RPLidarA2,
             self.MAV_CMD_NAV_TAKEOFF_no_location,
             self.DualTuningChannels,
