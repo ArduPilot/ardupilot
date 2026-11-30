@@ -639,6 +639,25 @@ def pexpect_drain(p):
         pass
 
 
+def pexpect_drain_all(p, limit=1024*1024):
+    """Read everything the child has written so far.
+
+    pexpect_drain() takes at most 1000 bytes a call.  When the child has
+    exited, whatever it wrote last is still in the pty, and closing the
+    child throws it away - for a SITL run with SITL_PANIC_EXIT, that is
+    its PANIC: line and stack trace.  limit stops a child which is still
+    writing from keeping us here."""
+    total = 0
+    while total < limit:
+        try:
+            data = p.read_nonblocking(65536, timeout=0)
+        except Exception:  # noqa: BLE001 - TIMEOUT, EOF or already closed
+            return
+        if not data:
+            return
+        total += len(data)
+
+
 def cmd_as_shell(cmd):
     return (" ".join(['"%s"' % x for x in cmd]))
 

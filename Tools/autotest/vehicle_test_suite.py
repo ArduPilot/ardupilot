@@ -2542,9 +2542,9 @@ class TestSuite(abc.ABC):
         """The message from SITL's most recent panic, or None.
 
         AP_HAL::panic() prints "PANIC: <message>", dumps its stack and
-        core, and then spins for ever, so the process stays alive while
-        answering nothing.  Whatever the test was waiting for times out
-        first and reports itself, which says nothing about why; this
+        core, and then spins for ever (or exits, with SITL_PANIC_EXIT set,
+        as parallel workers set it), answering nothing.  Whatever the test
+        was waiting for times out first and reports itself, which says nothing about why; this
         line is the part worth reading.
 
         "since" is an offset into the capture file, as returned by
@@ -2553,6 +2553,10 @@ class TestSuite(abc.ABC):
         panic would go on being reported against each later test too.
         """
         try:
+            if getattr(self, "sitl", None) is not None:
+                # with SITL_PANIC_EXIT the SITL has gone, and the line
+                # we want may still be sitting unread in its pty
+                util.pexpect_drain_all(self.sitl)
             handle = self.sitl_stdout_file()
             if handle is not None:
                 handle.flush()
@@ -4184,6 +4188,9 @@ class TestSuite(abc.ABC):
     def stop_SITL(self):
         self.progress("Stopping SITL")
         self.expect_list_remove(self.sitl)
+        if self.sitl is not None:
+            # a SITL which has exited still has its last output unread
+            util.pexpect_drain_all(self.sitl)
         util.pexpect_close(self.sitl)
         self.sitl = None
 
@@ -11993,8 +12000,9 @@ Also, ignores heartbeats not from our target system'''
             self.progress("No SITL to dump")
             return
 
-        # say so if it panicked.  A panicked SITL is alive and silent, so
-        # the failure the test reports is whichever wait timed out first:
+        # say so if it panicked.  A panicked SITL is silent (and, without
+        # SITL_PANIC_EXIT, still alive), so the failure the test reports
+        # is whichever wait timed out first:
         # a "Failed to log replay block" panic was reported as
         # "sim_time_cached is not updating!", and took a core dump to
         # explain.
@@ -17349,6 +17357,13 @@ switch value'''
         self.stack_dump_file = open(self.stack_dump_path, "a")
         faulthandler.register(signal.SIGUSR1, file=self.stack_dump_file,
                               all_threads=True)
+        # a SITL which panics otherwise spins at 100% CPU forever.  If
+        # this worker is then abandoned as hung and killed, nothing stops
+        # that SITL on macOS (die_with_parent() is Linux-only): it holds
+        # this instance's ports, and every later run's worker on this
+        # instance fails at startup with "Did not receive heartbeat".
+        # Make SITL exit after printing its PANIC: line and stack trace.
+        os.environ["SITL_PANIC_EXIT"] = "1"
         # move into this worker's private working directory; from here on
         # all cwd-relative paths (logs/, eeprom.bin, terrain/, ...) are
         # isolated from the other workers:
