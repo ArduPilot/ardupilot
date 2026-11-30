@@ -23645,6 +23645,47 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.wait_heading(90, accuracy=10, minimum_duration=5, timeout=30)
         self.do_RTL()
 
+    def DO_ORBIT_Defaults(self):
+        '''check MAV_CMD_DO_ORBIT's NaN and INT32_MAX defaults'''
+        self.takeoff(20, mode='GUIDED')
+        m = self.assert_receive_message('GLOBAL_POSITION_INT')
+        start = vehicle_test_suite.Location.latlon_only(m.lat * 1e-7, m.lon * 1e-7)
+
+        self.start_subtest("New orbit with every default")
+        # vehicle default radius (CIRCLE_RADIUS_M, 10m) and direction
+        # (CIRCLE_RATE, clockwise) around the current position
+        nan = float('nan')
+        self.run_cmd_int(
+            mavutil.mavlink.MAV_CMD_DO_ORBIT,
+            p1=nan,
+            p2=nan,
+            p3=mavutil.mavlink.ORBIT_YAW_BEHAVIOUR_UNCHANGED,
+            p4=nan,
+            p5=2**31-1,
+            p6=2**31-1,
+            p7=nan,
+            frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT,
+        )
+        self.wait_circling_point_with_radius(start, want_radius=10, epsilon=3, track_angle=False)
+        self.wait_circle_direction(start, 10, ccw=False, epsilon_m=3)
+
+        self.start_subtest("Change only the speed of the running orbit")
+        self.run_cmd_int(
+            mavutil.mavlink.MAV_CMD_DO_ORBIT,
+            p1=nan,
+            p2=3,
+            p3=mavutil.mavlink.ORBIT_YAW_BEHAVIOUR_UNCHANGED,
+            p4=nan,
+            p5=2**31-1,
+            p6=2**31-1,
+            p7=nan,
+            frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT,
+        )
+        self.wait_groundspeed(2.5, 3.5, minimum_duration=5, timeout=60)
+        self.wait_circling_point_with_radius(start, want_radius=10, epsilon=3, track_angle=False)
+        self.wait_circle_direction(start, 10, ccw=False, epsilon_m=3)
+        self.do_RTL()
+
     def DO_CHANGE_SPEED_in_guided(self):
         '''test Copter DO_CHANGE_SPEED handling in guided mode'''
         self.takeoff(20, mode='GUIDED')
@@ -27810,6 +27851,7 @@ return update, 1000
             self.DO_ORBIT_Rejected,
             self.DO_ORBIT_NaNTurnsNewOrbit,
             self.DO_ORBIT_InitialHeading,
+            self.DO_ORBIT_Defaults,
             self.DO_CHANGE_SPEED_in_guided,
             self.RPLidarA1,
             self.RCProtocolFailsafe,
