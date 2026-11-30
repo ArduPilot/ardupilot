@@ -147,6 +147,9 @@ private:
     // buffer for fifo read
     uint8_t *_fifo_buffer;
 
+    // true once the backlog found by the first _read_fifo() has been discarded
+    bool _discarded_first_read;
+
     uint8_t _current_bank = 0xFF;
     /*
       accumulators for sensor_rate sampling
