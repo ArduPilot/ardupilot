@@ -393,6 +393,25 @@ def test_existing_cxx_blacklist(checker, monkeypatch):
     task.run()
 
 
+@pytest.mark.parametrize("symbol, error", [
+    ("operator new(unsigned int, std::align_val_t)", True),
+    ("operator new[](unsigned long, std::align_val_t)", True),
+    ("operator new(unsigned int, std::align_val_t, std::nothrow_t const&)", False),
+    ("operator new[](unsigned long, std::align_val_t, std::nothrow_t const&)", False),
+    ("operator delete(void*, std::align_val_t)", False),
+])
+def test_cxx_blacklist_aligned_new(checker, monkeypatch, symbol, error):
+    waf, task = checker
+    task.env.CHECK_MALLOC_WRAPPING = False
+    task.env.CHECK_SYMBOLS = True
+    monkeypatch.setattr(waf.subprocess, "check_output", lambda *a, **kw: "00001000 T %s\n" % symbol)
+    if error:
+        with pytest.raises(waf.Errors.WafError, match="Disallowed symbol.*align_val_t"):
+            task.run()
+    else:
+        task.run()
+
+
 def compile_fixture(tmp_path, source, flags):
     if sys.platform == "darwin":
         pytest.skip("these link fixtures require GNU --wrap support")
