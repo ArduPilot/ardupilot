@@ -1428,6 +1428,16 @@ void ModeGuided::orbit_apply_yaw_behaviour()
 // orbit_run - run circle controller
 void ModeGuided::orbit_run()
 {
+    // if not armed set throttle to zero and exit immediately
+    if (is_disarmed_or_landed()) {
+        // do not spool down tradheli when on the ground with motor interlock enabled
+        make_safe_ground_handling(copter.is_tradheli() && motors->get_interlock());
+        return;
+    }
+
+    // set motors to full range
+    motors->set_desired_spool_state(AP_Motors::DesiredSpoolState::THROTTLE_UNLIMITED);
+
     // call circle controller
     copter.failsafe_terrain_set_status(copter.circle_nav->update_ms(0.0f));
     // check if we've completed the requested number of turns
