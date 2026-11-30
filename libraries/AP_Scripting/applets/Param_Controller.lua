@@ -147,7 +147,7 @@ function update()
       return update, 200
    end
 
-   local sw_current = rc:get_aux_cached(SEL_CH)
+   local sw_current = auxfunc:get_cached(SEL_CH)
    if (sw_current == sw_last) or (sw_current == nil) then
       return update, 500
    end

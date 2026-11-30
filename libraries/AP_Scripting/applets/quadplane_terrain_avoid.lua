@@ -1158,7 +1158,7 @@ local function check_activation_switch()
     if switch_function == nil then
         return
     end
-    local switch_state = rc:get_aux_cached(switch_function) or -1
+    local switch_state = auxfunc:get_cached(switch_function) or -1
     if (switch_state ~= last_switch_state) then
         if switch_state == 0 then -- switch Low to activate - so defaults to on
             -- activate Terrain Avoidance

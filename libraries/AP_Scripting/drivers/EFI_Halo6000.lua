@@ -267,7 +267,7 @@ local function engine_control()
        if start_fn == 0 then
           return
        end
-       local start_state = rc:get_aux_cached(start_fn)
+       local start_state = auxfunc:get_cached(start_fn)
        if start_state == nil then
           start_state = 0
        end

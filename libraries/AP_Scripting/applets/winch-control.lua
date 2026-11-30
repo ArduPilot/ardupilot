@@ -72,7 +72,7 @@ gcs:send_text(MAV_SEVERITY.INFO, "WinchControl: started")
 function update()
 
   -- get RC switch position
-  local rc_switch_pos = rc:get_aux_cached(WINCH_RC_FUNC:get())
+  local rc_switch_pos = auxfunc:get_cached(WINCH_RC_FUNC:get())
   if not rc_switch_pos then
     -- if rc switch has never been set the return immediately
     return update, UPDATE_INTERVAL_MS
