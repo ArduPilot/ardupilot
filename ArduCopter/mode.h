@@ -1201,6 +1201,7 @@ public:
     bool orbit_start(const Location &requested_center, bool default_center_ne, bool default_alt, float radius_m, float speed_ms, float turns, ORBIT_YAW_BEHAVIOUR yaw_behaviour);
     void orbit_run();
     void orbit_apply_yaw_behaviour();
+    bool orbit_yaw_to_center_rad(const Vector2p &pos_ne_m, float &yaw_rad) const;
     bool circle_moving_to_edge() const { return _circle_moving_to_edge; }
 #endif  // AC_COPTER_MODEGUIDED_ORBIT_ENABLED
 

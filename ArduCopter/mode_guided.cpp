@@ -1525,6 +1525,16 @@ void ModeGuided::orbit_run()
             // orbit complete - hold position and maintain yaw behaviour
             hold_position();
             orbit_apply_yaw_behaviour();
+            // AutoYaw::CIRCLE takes its heading from AC_Circle, which is no
+            // longer updated, and which faces the direction of travel when
+            // CIRCLE_OPTIONS asks for it.  Face the centre from where the
+            // vehicle will stop
+            Vector2p stopping_point_ne_m;
+            pos_control->get_stopping_point_NE_m(stopping_point_ne_m);
+            float yaw_to_center_rad;
+            if (auto_yaw.mode() == AutoYaw::Mode::CIRCLE && orbit_yaw_to_center_rad(stopping_point_ne_m, yaw_to_center_rad)) {
+                auto_yaw.set_fixed_yaw_rad(yaw_to_center_rad, 0.0f, 0, false);
+            }
             return;
         }
     }
@@ -1537,12 +1547,21 @@ void ModeGuided::orbit_run()
         // ORBIT_YAW_BEHAVIOUR_HOLD_FRONT_TO_CIRCLE_CENTER always faces the
         // centre.  Like AC_Circle, use the position target rather than the
         // estimate
-        const Vector2f pos_to_center_ne = (copter.circle_nav->get_center_NED_m().xy() - pos_control->get_pos_desired_NED_m().xy()).tofloat();
-        if (!pos_to_center_ne.is_zero()) {
-            heading.yaw_angle_rad = pos_to_center_ne.angle();
-        }
+        UNUSED_RESULT(orbit_yaw_to_center_rad(pos_control->get_pos_desired_NED_m().xy(), heading.yaw_angle_rad));
     }
     attitude_control->input_thrust_vector_heading(pos_control->get_thrust_vector(), heading);
+}
+
+// orbit_yaw_to_center_rad - heading from pos_ne_m (from the EKF origin) to
+// the orbit centre.  returns false, leaving yaw_rad unchanged, at the centre
+bool ModeGuided::orbit_yaw_to_center_rad(const Vector2p &pos_ne_m, float &yaw_rad) const
+{
+    const Vector2f pos_to_center_ne = (copter.circle_nav->get_center_NED_m().xy() - pos_ne_m).tofloat();
+    if (pos_to_center_ne.is_zero()) {
+        return false;
+    }
+    yaw_rad = pos_to_center_ne.angle();
+    return true;
 }
 #endif  // AC_COPTER_MODEGUIDED_ORBIT_ENABLED
 #endif  // MODE_GUIDED_ENABLED
