@@ -757,7 +757,8 @@ bool AP_Arming_Copter::arm(const AP_Arming::Method method, const bool do_arming_
         reset_height_datum();
 
         // Reset home position if it has already been set before (but not locked)
-        if (!copter.set_home_to_current_location(false)) {
+        // a re-arm after a mid-air disarm is no takeoff, so home stays where it was
+        if (!copter.ap.disarmed_in_air && !copter.set_home_to_current_location(false)) {
             // ignore failure
         }
 
