@@ -23824,6 +23824,34 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             raise NotAchievedException("Target altitude %.1fm AMSL, want %.1fm" % (m.alt, want_alt))
         self.do_RTL()
 
+    def DO_ORBIT_AutoNavGuided(self):
+        '''check DO_ORBIT flies in Auto's NAV_GUIDED, which runs Guided'''
+        self.upload_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_GUIDED_ENABLE, 0, 0, 0, {'p1': 1}),
+            (mavutil.mavlink.MAV_CMD_NAV_RETURN_TO_LAUNCH, 0, 0, 0),
+        ])
+        self.change_mode('LOITER')
+        self.set_current_waypoint(1)
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.change_mode('AUTO')
+        self.run_cmd(mavutil.mavlink.MAV_CMD_MISSION_START)
+        self.wait_current_waypoint(2)
+        home = self.home_position_as_location()
+        orbit_center = self.offset_location_ne(home, 30, 0)
+        self.run_cmd_int(
+            mavutil.mavlink.MAV_CMD_DO_ORBIT,
+            p1=10,
+            p5=int(orbit_center.lat * 1e7),
+            p6=int(orbit_center.lng * 1e7),
+            p7=20,
+            frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT,
+        )
+        self.wait_circling_point_with_radius(orbit_center, want_radius=10, epsilon=5, min_circle_time=5, track_angle=False)
+        self.assert_mode('AUTO')
+        self.do_RTL()
+
     def DO_CHANGE_SPEED_in_guided(self):
         '''test Copter DO_CHANGE_SPEED handling in guided mode'''
         self.takeoff(20, mode='GUIDED')
@@ -27992,6 +28020,7 @@ return update, 1000
             self.DO_ORBIT_Defaults,
             self.DO_ORBIT_FaceCentreWithCircleOptions,
             self.DO_ORBIT_TerrainRelative,
+            self.DO_ORBIT_AutoNavGuided,
             self.DO_CHANGE_SPEED_in_guided,
             self.RPLidarA1,
             self.RCProtocolFailsafe,
