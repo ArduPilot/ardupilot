@@ -6764,7 +6764,13 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.reboot_sitl()
 
         self.wait_ready_to_arm()
-        self.takeoff(3)
+        # hover under altitude control.  A STABILIZE takeoff leaves the
+        # stick at mid, which gives MOT_THST_HOVER: a learned value an
+        # earlier test in the same SITL session may have moved, so the
+        # vehicle either climbs away or sinks back to the ground and
+        # takes the glitches sitting there.  20m leaves room for the
+        # baro glitch below to pull the primary core's height down 10m.
+        self.takeoff(20, mode='GUIDED')
         self.delay_sim_time(5, reason="EKF to stabilise after takeoff")
 
         self.progress("Injecting VICON glitch")
