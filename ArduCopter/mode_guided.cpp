@@ -1389,6 +1389,14 @@ bool ModeGuided::orbit_start(const Location &requested_center, bool default_lat,
     }
 #endif  // AP_FENCE_ENABLED
 
+    // a terrain-relative orbit needs terrain data whether or not it starts
+    // with an approach
+    float terrain_u_m;
+    if (circle_center.get_alt_frame() == Location::AltFrame::ABOVE_TERRAIN && !wp_nav->get_terrain_U_m(terrain_u_m)) {
+        LOGGER_WRITE_ERROR(LogErrorSubsystem::NAVIGATION, LogErrorCode::FAILED_TO_SET_DESTINATION);
+        return false;
+    }
+
     const float current_radius_m = copter.circle_nav->get_radius_m();
     float radius_abs_m;
     bool ccw;
