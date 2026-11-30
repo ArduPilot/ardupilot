@@ -783,6 +783,9 @@ private:
     // True if we have entered AUTO to perform a DO_LAND_START landing sequence and we should report as AUTO RTL mode
     bool auto_RTL;
 
+    // True while an Auto RTL request is repositioning the mission, used to reject nested Auto RTL requests
+    bool auto_RTL_request_active;
+
 #if AP_EXTERNAL_BINDING_ENABLED
     // nav_script_time command variables
     struct {
