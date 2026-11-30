@@ -690,6 +690,7 @@ void NavEKF2_core::readBaroData()
     const auto &baro = dal.baro();
     if (baro.get_last_update() - lastBaroReceived_ms > 70) {
 
+        baro_elements baroDataNew {};
         baroDataNew.hgt = baro.get_altitude();
 
         // If we are in takeoff mode, the height measurement is limited to be no less than the measurement at start of takeoff
