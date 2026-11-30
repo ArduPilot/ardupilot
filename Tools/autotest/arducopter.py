@@ -23612,6 +23612,21 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.delay_sim_time(5, reason="vehicle to act on the refused orbit")
         self.assert_mode('GUIDED')
 
+        self.start_subtest("Orbit in GuidedNoGPS, which cannot fly it")
+        self.change_mode('GUIDED_NOGPS')
+        orbit_center = self.offset_location_ne(home, 30, 0)
+        self.run_cmd_int(
+            mavutil.mavlink.MAV_CMD_DO_ORBIT,
+            p1=10,
+            p5=int(orbit_center.lat * 1e7),
+            p6=int(orbit_center.lng * 1e7),
+            p7=20,
+            frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT,
+            want_result=mavutil.mavlink.MAV_RESULT_FAILED,
+        )
+        self.assert_mode('GUIDED_NOGPS')
+        self.change_mode('GUIDED')
+
         self.do_RTL()
 
     def DO_ORBIT_NaNTurnsNewOrbit(self):
