@@ -1296,7 +1296,9 @@ void RC_Channel::do_aux_function_fence(const AuxSwitchPos ch_flag)
 void RC_Channel::do_aux_function_clear_wp(const AuxSwitchPos ch_flag)
 {
     if (ch_flag == AuxSwitchPos::HIGH) {
-        AP::mission().clear();
+        if (!AP::mission().clear()) {
+            GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "Clear WP refused: mission running");
+        }
     }
 }
 #endif  // AP_MISSION_ENABLED
