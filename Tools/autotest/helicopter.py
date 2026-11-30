@@ -200,31 +200,23 @@ class AutoTestHelicopter(AutoTestCopter):
         self.hover()
         self.progress("TAKEOFF COMPLETE")
 
-    def FlyEachFrame(self):
-        '''Fly each supported internal frame'''
+    # no known-broken helicopter frames:
+    fly_each_frame_known_broken = {}
+
+    def FlyFrame(self, frame):
+        '''Fly a supported internal frame'''
         vinfo = vehicleinfo.VehicleInfo()
         vinfo_options = vinfo.options[self.vehicleinfo_key()]
-        known_broken_frames = {
-        }
-        for frame in sorted(vinfo_options["frames"].keys()):
-            self.start_subtest("Testing frame (%s)" % str(frame))
-            if frame in known_broken_frames:
-                self.progress("Actually, no I'm not - it is known-broken (%s)" %
-                              (known_broken_frames[frame]))
-                continue
-            frame_bits = vinfo_options["frames"][frame]
-            print("frame_bits: %s" % str(frame_bits))
-            if frame_bits.get("external", False):
-                self.progress("Actually, no I'm not - it is an external simulation")
-                continue
-            model = frame_bits.get("model", frame)
-            self.customise_SITL_commandline(
-                [],
-                model=model,
-                wipe=True,
-            )
-            self.takeoff(10)
-            self.do_RTL()
+        frame_bits = vinfo_options["frames"][frame]
+        print("frame_bits: %s" % str(frame_bits))
+        model = frame_bits.get("model", frame)
+        self.customise_SITL_commandline(
+            [],
+            model=model,
+            wipe=True,
+        )
+        self.takeoff(10)
+        self.do_RTL()
 
     def governortest(self):
         '''Test Heli Internal Throttle Curve and Governor'''
@@ -1118,10 +1110,12 @@ class AutoTestHelicopter(AutoTestCopter):
         """Check Turbine Start Feature"""
         RAMP_TIME = 4
         # set option for Turbine Start
-        self.set_parameter("RC6_OPTION", 161)
-        self.set_parameter("H_RSC_RAMP_TIME", RAMP_TIME)
-        self.set_parameter("H_RSC_SETPOINT", 66)
-        self.set_parameter("DISARM_DELAY", 0)
+        self.set_parameters({
+            "RC6_OPTION": 161,
+            "H_RSC_RAMP_TIME": RAMP_TIME,
+            "H_RSC_SETPOINT": 66,
+            "DISARM_DELAY": 0,
+        })
         self.set_rc_from_map({3: 1000, 8: 1000})
 
         # check that turbine start doesn't activate while disarmed
@@ -1426,6 +1420,7 @@ class AutoTestHelicopter(AutoTestCopter):
     def tests(self):
         '''return list of all tests'''
         ret = vehicle_test_suite.TestSuite.tests(self)
+        ret.extend(self.FlyEachFrameTests())
         ret.extend([
             self.AVCMission,
             self.RotorRunup,
@@ -1437,7 +1432,6 @@ class AutoTestHelicopter(AutoTestCopter):
             self.ManAutorotation,
             self.governortest,
             self.GovernorNotEngagedManualThrottle,
-            self.FlyEachFrame,
             self.AirspeedDrivers,
             self.TurbineStart,
             self.TurbineCoolDown,
