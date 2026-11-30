@@ -1,5 +1,59 @@
 ArduPilot Plane Release Notes:
 ------------------------------------------------------------------
+Release 4.7.4-beta1 30-Nov-2026
+
+Changes from 4.7.3
+
+1) Board specific changes
+
+- DroneerX6 board added (@wszy2021, PR:33573)
+- MatekH743, MatekH7A3 and TBS_LUCID_H7_WING bootloaders rebuilt to avoid firmware erase on flash ECC error (@andyp1per, PR:35003)
+- SaamPixV1_1 board added (@ashwanisihag, PR:34367)
+- SIYI-UniFC-6-PICO board added (@AI-ZCG, PR:33294)
+- SIYI-UniFC-6-PICO-ODID board added (@AI-ZCG, PR:33477)
+- ZenFC743 board added (@ztdrones, PR:34232)
+
+2) New sensors
+
+- LSM6DSV32X and LSM6DSK320X IMU support including ARK_FPV rev 1 (@dakejahl, PR:34484)
+- SCH16T-K10 IMU support including ZeroOneX6 Ultra (@ZeroOne-Aero, PR:35278)
+
+3) Library/Driver bugfixes
+
+- Bidirectional DShot error rate of working ESCs fixed when another ESC is silent (@tridge, PR:35229)
+- CRSF parameter menu field numbering fixed (@j-w9, PR:35367)
+- Fence message reporting "margin cleared" reports only the cleared fences (@Darkzxx, PR:34672)
+- Firmware signing security fixes (@tridge, PR:35314)
+- Harmonic notch INS_HNTC2_MODE and INS_HNTC2_HMNCS no longer change across a reboot (@andyp1per, PR:34251)
+- Himark DroneCAN servo telemetry index fixed (@CleiK, PR:34586)
+- ICM45686 IMU invalid FIFO samples rejected (@andyp1per, PR:35372)
+- ICM45686 IMU sample rate corrected when using CLKIN (@peterbarker, PR:35333)
+- Mission endless loop fixed when DO_JUMP target has no nav commands (@rmackay9, PR:35041)
+- Networking TCP stalls over a saturated PPP link fixed (@tridge, PR:34803)
+- Object avoidance startup race that could stop path planning fixed (@Hellek1, PR:34170)
+- Serial passthrough restores UART state, fixes passthrough for devices such as ELRS (@hendjoshsr71, PR:35376)
+- Xacti camera lat/lon precision loss fixed (@tatsuy, PR:34925)
+
+4) Library/Driver changes and improvements
+
+- GPS PPP fix type support added including Septentrio SBF driver (@Huibean, PR:35384)
+
+5) Copter specific changes
+
+- AutoTune negative rate tests fixed (@LostPatrol, PR:34880)
+- Fast rate thread applies landed gain, acro I scaling and SystemID on every rate loop (@andyp1per, PR:34584)
+- NAV_CONTROLLER_OUTPUT alt_error sign corrected (@peterbarker, PR:34952)
+- Throttle gain boost (see ATC_THR_G_BOOST) and throttle mix fixed with the fast rate thread (@andyp1per, PR:34583)
+
+6) Sub specific changes
+
+- Guided mode rejects force inputs in position-velocity-acceleration targets (@clydemcqueen, PR:34850)
+
+7) AP_Periph specific changes
+
+- Tunnel serial port bounds check fixed (@daydaytoup166, PR:35064)
+
+------------------------------------------------------------------
 Release 4.7.3 14-November-2026 / 4.7.3-beta1 13-Oct-2026
 
 Changes from 4.7.2
