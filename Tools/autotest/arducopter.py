@@ -23424,6 +23424,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             timeout=60,
             track_angle=False,
         )
+        self.wait_circle_direction(orbit_center, 10, ccw=False, epsilon_m=5)
         self.progress("Clockwise orbit verified")
         self.wait_groundspeed(1.0, 15, minimum_duration=5, timeout=30)
         self.progress("Clockwise orbit speed verified")
@@ -23448,9 +23449,10 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             timeout=60,
             track_angle=False,
         )
+        self.wait_circle_direction(orbit_center, 10, ccw=True, epsilon_m=5)
         self.progress("Counter-clockwise orbit verified")
         self.wait_groundspeed(1.0, 15, minimum_duration=5, timeout=30)
-        self.progress("Clockwise orbit speed verified")
+        self.progress("Counter-clockwise orbit speed verified")
         self.start_subtest("NaN turns: second orbit command updates speed but preserves turn count")
         # Start a 1.5-turn orbit at 2 m/s; param4 is an angle in radians
         self.run_cmd_int(
