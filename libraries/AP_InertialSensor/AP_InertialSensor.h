@@ -867,6 +867,10 @@ public:
     bool push_next_gyro_sample(const Vector3f& gyro);
     // run the filter parmeter update code.
     void update_backend_filters();
+    // get the gyro whose samples feed the fast rate buffer
+    uint8_t get_rate_loop_gyro_instance() const;
+    // get the raw sample rate of the gyro feeding the fast rate buffer
+    uint16_t get_rate_loop_gyro_rate_hz() const;
     // are rate loop samples enabled for this instance?
     bool is_rate_loop_gyro_enabled(uint8_t instance) const;
     // is dynamic fifo enabled for this instance
