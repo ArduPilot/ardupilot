@@ -281,7 +281,16 @@ bool ModeAuto::jump_to_landing_sequence_auto_RTL(ModeReason reason)
 // Join mission after DO_RETURN_PATH_START waypoint, if succeeds pretend to be Auto RTL mode
 bool ModeAuto::return_path_start_auto_RTL(ModeReason reason)
 {
-    if (!mission.jump_to_closest_mission_leg(get_stopping_point())) {
+    // reject nested requests to Auto_RTL
+    if (auto_RTL_request_active) {
+        GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "Mode change to Auto RTL failed: nested request");
+        return false;
+    }
+
+    auto_RTL_request_active = true;
+    const bool success = mission.jump_to_closest_mission_leg(get_stopping_point());
+    auto_RTL_request_active = false;
+    if (!success) {
         LOGGER_WRITE_ERROR(LogErrorSubsystem::FLIGHT_MODE, LogErrorCode(Number::AUTO_RTL));
         // make sad noise
         if (copter.ap.initialised) {
@@ -297,8 +306,17 @@ bool ModeAuto::return_path_start_auto_RTL(ModeReason reason)
 // Try join return path else do land start
 bool ModeAuto::return_path_or_jump_to_landing_sequence_auto_RTL(ModeReason reason)
 {
+    // reject nested requests to Auto_RTL
+    if (auto_RTL_request_active) {
+        GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "Mode change to Auto RTL failed: nested request");
+        return false;
+    }
+
     const Location stopping_point = get_stopping_point();
-    if (!mission.jump_to_closest_mission_leg(stopping_point) && !mission.jump_to_landing_sequence(stopping_point)) {
+    auto_RTL_request_active = true;
+    const bool success = mission.jump_to_closest_mission_leg(stopping_point) || mission.jump_to_landing_sequence(stopping_point);
+    auto_RTL_request_active = false;
+    if (!success) {
         LOGGER_WRITE_ERROR(LogErrorSubsystem::FLIGHT_MODE, LogErrorCode(Number::AUTO_RTL));
         // make sad noise
         if (copter.ap.initialised) {
