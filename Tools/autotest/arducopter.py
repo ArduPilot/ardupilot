@@ -23548,6 +23548,47 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.wait_circling_point_with_radius(near_center, want_radius=10, epsilon=5, track_angle=False)
         self.do_RTL()
 
+    def DO_ORBIT_Rejected(self):
+        '''check MAV_CMD_DO_ORBIT is refused, and Guided kept, when the orbit cannot be flown'''
+        self.set_parameters({
+            "FENCE_ENABLE": 1,
+            "FENCE_TYPE": 2,  # circle
+            "FENCE_RADIUS": 100,
+            "TERRAIN_ENABLE": 0,
+        })
+        self.takeoff(20, mode='GUIDED')
+        home = self.home_position_as_location()
+
+        self.start_subtest("Orbit centred outside the fence")
+        outside_fence = self.offset_location_ne(home, 300, 0)
+        self.run_cmd_int(
+            mavutil.mavlink.MAV_CMD_DO_ORBIT,
+            p1=10,
+            p5=int(outside_fence.lat * 1e7),
+            p6=int(outside_fence.lng * 1e7),
+            p7=20,
+            frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT,
+            want_result=mavutil.mavlink.MAV_RESULT_FAILED,
+        )
+        self.delay_sim_time(5, reason="vehicle to act on the refused orbit")
+        self.assert_mode('GUIDED')
+
+        self.start_subtest("Terrain-relative orbit without terrain data")
+        terrain_center = self.offset_location_ne(home, 50, 0)
+        self.run_cmd_int(
+            mavutil.mavlink.MAV_CMD_DO_ORBIT,
+            p1=10,
+            p5=int(terrain_center.lat * 1e7),
+            p6=int(terrain_center.lng * 1e7),
+            p7=20,
+            frame=mavutil.mavlink.MAV_FRAME_GLOBAL_TERRAIN_ALT,
+            want_result=mavutil.mavlink.MAV_RESULT_FAILED,
+        )
+        self.delay_sim_time(5, reason="vehicle to act on the refused orbit")
+        self.assert_mode('GUIDED')
+
+        self.do_RTL()
+
     def DO_CHANGE_SPEED_in_guided(self):
         '''test Copter DO_CHANGE_SPEED handling in guided mode'''
         self.takeoff(20, mode='GUIDED')
@@ -27710,6 +27751,7 @@ return update, 1000
             self.NoArmWithoutMissionItems,
             self.DO_ORBIT,
             self.DO_ORBIT_InterruptedApproach,
+            self.DO_ORBIT_Rejected,
             self.DO_CHANGE_SPEED_in_guided,
             self.RPLidarA1,
             self.RCProtocolFailsafe,
