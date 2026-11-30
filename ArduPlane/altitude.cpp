@@ -795,7 +795,7 @@ void Plane::rangefinder_height_update(void)
 #if HAL_QUADPLANE_ENABLED
             if (control_mode == &mode_qland ||
                 control_mode == &mode_qrtl ||
-                (control_mode == &mode_auto && quadplane.is_vtol_land(plane.mission.get_current_nav_cmd().id))) {
+                (control_mode == &mode_auto && quadplane.is_vtol_land(plane.mode_auto.mission.get_current_nav_cmd().id))) {
                 flightstage_good_for_rangefinder_landing = true;
             }
 #endif
