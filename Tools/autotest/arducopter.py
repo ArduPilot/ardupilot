@@ -23689,6 +23689,27 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.wait_groundspeed(2.5, 3.5, minimum_duration=5, timeout=60)
         self.wait_circling_point_with_radius(start, want_radius=10, epsilon=3, track_angle=False)
         self.wait_circle_direction(start, 10, ccw=False, epsilon_m=3)
+
+        # each of latitude and longitude has its own INT32_MAX default
+        east = self.offset_location_ne(start, 0, 20)
+        north_east = self.offset_location_ne(east, 20, 0)
+        for (name, p5, p6, want_center) in [
+                ("longitude", 2**31-1, int(east.lng * 1e7), east),
+                ("latitude", int(north_east.lat * 1e7), 2**31-1, north_east),
+        ]:
+            self.start_subtest("Move the running orbit's centre in %s only" % name)
+            self.run_cmd_int(
+                mavutil.mavlink.MAV_CMD_DO_ORBIT,
+                p1=nan,
+                p2=nan,
+                p3=mavutil.mavlink.ORBIT_YAW_BEHAVIOUR_UNCHANGED,
+                p4=nan,
+                p5=p5,
+                p6=p6,
+                p7=nan,
+                frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT,
+            )
+            self.wait_circling_point_with_radius(want_center, want_radius=10, epsilon=3, track_angle=False)
         self.do_RTL()
 
     def DO_ORBIT_FaceCentreWithCircleOptions(self):
