@@ -903,38 +903,41 @@ MAV_RESULT GCS_MAVLINK_Copter::handle_MAV_CMD_DO_ORBIT(const mavlink_command_int
         return MAV_RESULT_FAILED;
     }
 
+    // NaN and INT32_MAX select MAV_CMD_DO_ORBIT's defaults, which depend on
+    // the running orbit and are resolved by ModeGuided::orbit_start()
+
     // param1: radius (m) - positive = CW, negative = CCW (MAVLink spec)
-    if (isnan(packet.param1) || fabsf(packet.param1) < 0.1f) {
-        return MAV_RESULT_DENIED;
-    }
-    const float radius_m = fabsf(packet.param1);
-    const bool ccw = (packet.param1 < 0.0f);
-
-    // param2: tangential velocity (m/s) - optional, 0 or NaN = use default
-    const float speed_ms = (isnan(packet.param2) || is_zero(packet.param2)) ? 0.0f : fabsf(packet.param2);
-
-    // x/y: center coordinates
-    if (packet.x == INT32_MAX || packet.y == INT32_MAX) {
+    if (!isnan(packet.param1) && fabsf(packet.param1) < 0.1f) {
         return MAV_RESULT_DENIED;
     }
 
-    // build center Location from packet
-    if (!check_latlng(packet.x, packet.y)) {
-        return MAV_RESULT_DENIED;
+    // param2: tangential velocity (m/s), 0 = vehicle default
+    const float speed_ms = isnan(packet.param2) ? packet.param2 : fabsf(packet.param2);
+
+    // param3: yaw behaviour (ORBIT_YAW_BEHAVIOUR enum), NaN = face center
+    const ORBIT_YAW_BEHAVIOUR yaw_behaviour = (isnan(packet.param3) || packet.param3 < 0) ? ORBIT_YAW_BEHAVIOUR_HOLD_FRONT_TO_CIRCLE_CENTER : (ORBIT_YAW_BEHAVIOUR)(int)packet.param3;
+
+    // param4: orbit for this many radians, 0 = orbit forever;
+    // converted to full turns, as counted by AC_Circle
+    const float turns = isnan(packet.param4) ? packet.param4 : fabsf(packet.param4) / M_2PI;
+
+    // x/y/z: centre; defaulted fields are filled in by orbit_start()
+    const bool default_center_ne = (packet.x == INT32_MAX || packet.y == INT32_MAX);
+    const bool default_alt = isnan(packet.z);
+    mavlink_command_int_t center_packet = packet;
+    if (default_center_ne) {
+        center_packet.x = 0;
+        center_packet.y = 0;
+    }
+    if (default_alt) {
+        center_packet.z = 0;
     }
     Location circle_center;
-    if (!location_from_command_t(packet, circle_center)) {
+    if (!location_from_command_t(center_packet, circle_center)) {
         return MAV_RESULT_DENIED;
     }
 
-    // param4: Orbit around the centre point for this many radians. 0: Orbit forever
-    // NaN means "do not change" - preserve existing turn count
-    // convert to full turns, as counted by AC_Circle
-    const bool update_turns = !isnan(packet.param4);
-    const float turns = update_turns ? fabsf(packet.param4) / M_2PI : 0.0f;
-    // param3: yaw behaviour (ORBIT_YAW_BEHAVIOUR enum), NaN or 0 = face center
-    const ORBIT_YAW_BEHAVIOUR yaw_behaviour = (isnan(packet.param3) || packet.param3 < 0) ? ORBIT_YAW_BEHAVIOUR_HOLD_FRONT_TO_CIRCLE_CENTER : (ORBIT_YAW_BEHAVIOUR)(int)packet.param3;
-    if (!copter.mode_guided.orbit_start(circle_center, radius_m, ccw, speed_ms, update_turns, turns, yaw_behaviour)) {
+    if (!copter.mode_guided.orbit_start(circle_center, default_center_ne, default_alt, packet.param1, speed_ms, turns, yaw_behaviour)) {
         return MAV_RESULT_FAILED;
     }
 

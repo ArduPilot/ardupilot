@@ -1341,9 +1341,41 @@ bool ModeGuided::resume()
 
 #if AC_COPTER_MODEGUIDED_ORBIT_ENABLED
 // orbit_start - initialise guided controller to fly a circle around a specified location
+// MAV_CMD_DO_ORBIT's defaults are resolved here: default_center_ne uses the
+// current centre while orbiting and the current position otherwise,
+// default_alt uses the current altitude, a NaN radius_m (signed, negative
+// for counter-clockwise) keeps the current radius and direction while
+// orbiting and uses CIRCLE_RADIUS_M and CIRCLE_RATE's direction otherwise,
+// a NaN speed_ms keeps the current speed while orbiting, a NaN or zero
+// speed_ms otherwise uses CIRCLE_RATE, and NaN turns keeps the current turn
+// count while orbiting and orbits forever otherwise
 // returns false if the orbit cannot be flown
-bool ModeGuided::orbit_start(const Location &circle_center, float radius_m, bool ccw, float speed_ms, bool update_turns, float turns, ORBIT_YAW_BEHAVIOUR yaw_behaviour)
+bool ModeGuided::orbit_start(const Location &requested_center, bool default_center_ne, bool default_alt, float radius_m, float speed_ms, float turns, ORBIT_YAW_BEHAVIOUR yaw_behaviour)
 {
+    // a finished orbit has switched to holding position
+    const bool already_orbiting = (guided_mode == SubMode::Orbit);
+
+    Location circle_center = requested_center;
+    if (default_center_ne || default_alt) {
+        Location here;
+        if (!ahrs.get_location(here)) {
+            return false;
+        }
+        if (default_center_ne) {
+            Location center_ne = here;
+            if (already_orbiting) {
+                // only the horizontal position is used, so a terrain-relative
+                // centre needs no altitude conversion
+                UNUSED_RESULT(ahrs.get_location_from_origin_offset_NED(center_ne, copter.circle_nav->get_center_NED_m()));
+            }
+            circle_center.lat = center_ne.lat;
+            circle_center.lng = center_ne.lng;
+        }
+        if (default_alt) {
+            circle_center.copy_alt_from(here);
+        }
+    }
+
 #if AP_FENCE_ENABLED
     // reject a centre outside the fence, as set_destination() does for a destination
     if (!copter.fence.check_location_within_fence(circle_center)) {
@@ -1352,9 +1384,37 @@ bool ModeGuided::orbit_start(const Location &circle_center, float radius_m, bool
     }
 #endif  // AP_FENCE_ENABLED
 
-    // MAV_CMD_DO_ORBIT's NaN defaults depend on whether an orbit is
-    // already running; a finished orbit has switched to holding position
-    const bool already_orbiting = (guided_mode == SubMode::Orbit);
+    const float current_radius_m = copter.circle_nav->get_radius_m();
+    float radius_abs_m;
+    bool ccw;
+    if (!isnan(radius_m)) {
+        radius_abs_m = fabsf(radius_m);
+        ccw = is_negative(radius_m);
+    } else if (already_orbiting) {
+        radius_abs_m = current_radius_m;
+        ccw = is_negative(_orbit_rate_degs);
+    } else {
+        // a zero commanded radius makes AC_Circle report CIRCLE_RADIUS_M
+        copter.circle_nav->set_radius_m(0);
+        radius_abs_m = copter.circle_nav->get_radius_m();
+        ccw = is_negative(copter.circle_nav->get_rate_degs());
+    }
+    if (radius_abs_m < 0.1f) {
+        return false;
+    }
+
+    // convert tangential speed to angular rate.  NaN is tested first as
+    // comparing it raises a floating point exception
+    float rate_abs_degs;
+    if (isnan(speed_ms) && already_orbiting) {
+        // keep the tangential speed of the running orbit
+        rate_abs_degs = fabsf(_orbit_rate_degs) * current_radius_m / radius_abs_m;
+    } else if (!isnan(speed_ms) && is_positive(speed_ms)) {
+        rate_abs_degs = degrees(speed_ms / radius_abs_m);
+    } else {
+        rate_abs_degs = fabsf(copter.circle_nav->get_rate_degs());
+    }
+    _orbit_rate_degs = ccw ? -rate_abs_degs : rate_abs_degs;
 
     // set circle center, radius and direction
     copter.circle_nav->set_center(circle_center);
@@ -1363,21 +1423,10 @@ bool ModeGuided::orbit_start(const Location &circle_center, float radius_m, bool
     pos_control->NE_set_correction_speed_accel_m(wp_nav->get_default_speed_NE_ms(), wp_nav->get_wp_acceleration_mss());
     pos_control->D_set_max_speed_accel_m(wp_nav->get_default_speed_down_ms(), wp_nav->get_default_speed_up_ms(), wp_nav->get_accel_D_mss());
     pos_control->D_set_correction_speed_accel_m(wp_nav->get_default_speed_down_ms(), wp_nav->get_default_speed_up_ms(), wp_nav->get_accel_D_mss());
-    copter.circle_nav->set_radius_m(radius_m);
-
-    // convert tangential speed to angular rate, or use default rate with correct direction
-    if (is_positive(speed_ms) && is_positive(radius_m)) {
-        _orbit_rate_degs = degrees(speed_ms / radius_m);
-    } else {
-        _orbit_rate_degs = fabsf(copter.circle_nav->get_rate_degs());
-    }
-    if (ccw) {
-        _orbit_rate_degs = -_orbit_rate_degs;
-    }
+    copter.circle_nav->set_radius_m(radius_abs_m);
     copter.circle_nav->set_rate_degs(_orbit_rate_degs);
-    // store requested number of turns (0 = orbit forever).  Without one,
-    // keep the current count while orbiting and orbit forever otherwise
-    if (update_turns) {
+    // store requested number of turns (0 = orbit forever)
+    if (!isnan(turns)) {
         _orbit_turns = turns;
     } else if (!already_orbiting) {
         _orbit_turns = 0;

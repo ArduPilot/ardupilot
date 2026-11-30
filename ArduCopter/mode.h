@@ -1195,10 +1195,10 @@ public:
     void angle_control_start();
     void angle_control_run();
 #if AC_COPTER_MODEGUIDED_ORBIT_ENABLED
-    // orbit_start - start orbiting around a location
-    // speed_ms: tangential speed in m/s, 0 or NaN means use default circle rate
+    // orbit_start - start orbiting around a location, resolving
+    // MAV_CMD_DO_ORBIT's defaults (see mode_guided.cpp)
     // returns false if the orbit cannot be flown
-    bool orbit_start(const Location &circle_center, float radius_m, bool ccw, float speed_ms, bool update_turns, float turns, ORBIT_YAW_BEHAVIOUR yaw_behaviour = ORBIT_YAW_BEHAVIOUR_HOLD_FRONT_TO_CIRCLE_CENTER);
+    bool orbit_start(const Location &requested_center, bool default_center_ne, bool default_alt, float radius_m, float speed_ms, float turns, ORBIT_YAW_BEHAVIOUR yaw_behaviour);
     void orbit_run();
     void orbit_apply_yaw_behaviour();
     bool circle_moving_to_edge() const { return _circle_moving_to_edge; }
