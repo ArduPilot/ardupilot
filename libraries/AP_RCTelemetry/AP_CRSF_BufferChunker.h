@@ -15,94 +15,54 @@
 #pragma once
 
 #include <stdint.h>
-#include <string.h>
-#include <AP_Common/AP_Common.h>
+#include <AP_Math/AP_Math.h>
 
-// class that spits out a chunk of data from a larger stream of contiguous chunks
-// the caller describes which chunk it needs and provides this class with all of the data
-// data is not written until the start position is reached and after a whole chunk
-// is accumulated the rest of the data is skipped in order to determine how many chunks
-// are left to be sent
+// class that picks one chunk out of a stream of data too long to hold at
+// once.  The caller puts the whole stream through it; the bytes of the chunk
+// asked for are written to the buffer, and the rest are only counted, so
+// that the number of chunks after the one asked for is known
 class BufferChunker {
 public:
-    BufferChunker(uint8_t* buf, uint16_t chunk_size, uint16_t start_chunk) :
+    BufferChunker(uint8_t* buf, uint16_t chunk_size, uint16_t chunk) :
         _buf(buf),
-        _idx(0),
-        _bytes(0),
-        _chunk(0),
-        _start_chunk(start_chunk),
+        _chunk_start(chunk * chunk_size),
         _chunk_size(chunk_size)
     { }
 
     // accumulate a string, writing to the underlying buffer as required
     void put_string(const char* str, uint16_t str_len) {
-        // skip over data we have already written or have yet to write
-        if (_chunk != _start_chunk) {
-            if (skip_bytes(str_len)) {
-                // partial write
-                strncpy((char*)_buf, &str[str_len - _idx], _idx);
-                _bytes += _idx;
-            }
-            return;
-        }
-
-        uint16_t rem = remaining();
-        if (rem > str_len) {
-            strncpy_noterm((char*)&_buf[_idx], str, str_len);
-            _idx += str_len;
-            _bytes += str_len;
-        } else {
-            strncpy_noterm((char*)&_buf[_idx], str, rem);
-            _chunk++;
-            _idx += str_len;
-            _bytes += rem;
-            _idx %= _chunk_size;
+        for (uint16_t i = 0; i < str_len; i++) {
+            put_byte(str[i]);
         }
     }
 
     // accumulate a byte, writing to the underlying buffer as required
     void put_byte(uint8_t b) {
-        if (_chunk != _start_chunk) {
-            if (skip_bytes(1)) {
-                _buf[0] = b;
-                _bytes++;
-            }
-            return;
+        if (_len >= _chunk_start && _len - _chunk_start < _chunk_size) {
+            _buf[_len - _chunk_start] = b;
         }
-        if (remaining() > 0) {
-            _buf[_idx++] = b;
-            _bytes++;
-        } else {
-            _chunk++;
-            _idx = 0;
-        }
+        _len++;
     }
 
-    uint8_t chunks_remaining() const { return _chunk - _start_chunk; }
-    uint8_t bytes_written() const { return _bytes; }
+    // the number of chunks after the one asked for
+    uint8_t chunks_remaining() const {
+        if (_len <= _chunk_start + _chunk_size) {
+            return 0;
+        }
+        return (_len - _chunk_start - 1) / _chunk_size;
+    }
+
+    // the number of bytes in the chunk asked for
+    uint8_t bytes_written() const {
+        if (_len <= _chunk_start) {
+            return 0;
+        }
+        return MIN(_len - _chunk_start, _chunk_size);
+    }
 
 private:
-    uint16_t remaining() const { return _chunk_size - _bytes; }
-
-    // skip over the requested number of bytes
-    // returns true if we overflow into a chunk that needs to be written
-    bool skip_bytes(uint16_t len) {
-        _idx += len;
-        if (_idx >= _chunk_size) {
-            _chunk++;
-            _idx %= _chunk_size;
-            // partial write
-            if (_chunk == _start_chunk && _idx > 0) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     uint8_t* _buf;
-    uint16_t _idx;
-    uint16_t _bytes;
-    uint8_t _chunk;
-    const uint16_t _start_chunk;
+    uint16_t _len = 0;  // the number of bytes of the stream put so far
+    const uint16_t _chunk_start;  // the offset in the stream of the chunk asked for
     const uint16_t _chunk_size;
 };
