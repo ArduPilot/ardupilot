@@ -23589,6 +23589,41 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
         self.do_RTL()
 
+    def DO_ORBIT_NaNTurnsNewOrbit(self):
+        '''check a NaN turn count on a new orbit means orbit forever'''
+        self.takeoff(20, mode='GUIDED')
+        home = self.home_position_as_location()
+        orbit_center = self.offset_location_ne(home, 30, 0)
+
+        self.start_subtest("One-turn orbit")
+        self.run_cmd_int(
+            mavutil.mavlink.MAV_CMD_DO_ORBIT,
+            p1=10,
+            p2=3,
+            p4=2*math.pi,
+            p5=int(orbit_center.lat * 1e7),
+            p6=int(orbit_center.lng * 1e7),
+            p7=20,
+            frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT,
+        )
+        (swept, _) = self.wait_orbit_complete_measure_swept(orbit_center, want_radius=10)
+        self.progress("One-turn orbit stopped after %.1f degrees" % swept)
+
+        self.start_subtest("New orbit with a NaN turn count")
+        self.run_cmd_int(
+            mavutil.mavlink.MAV_CMD_DO_ORBIT,
+            p1=10,
+            p2=3,
+            p4=float('nan'),
+            p5=int(orbit_center.lat * 1e7),
+            p6=int(orbit_center.lng * 1e7),
+            p7=20,
+            frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT,
+        )
+        # well past the one turn the previous orbit asked for
+        self.wait_circle_direction(orbit_center, 10, ccw=False, sweep_deg=540, epsilon_m=5, timeout=120)
+        self.do_RTL()
+
     def DO_CHANGE_SPEED_in_guided(self):
         '''test Copter DO_CHANGE_SPEED handling in guided mode'''
         self.takeoff(20, mode='GUIDED')
@@ -27752,6 +27787,7 @@ return update, 1000
             self.DO_ORBIT,
             self.DO_ORBIT_InterruptedApproach,
             self.DO_ORBIT_Rejected,
+            self.DO_ORBIT_NaNTurnsNewOrbit,
             self.DO_CHANGE_SPEED_in_guided,
             self.RPLidarA1,
             self.RCProtocolFailsafe,
