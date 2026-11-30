@@ -18324,10 +18324,11 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
     def EK3GlitchRadiusZeroLimitsGPS(self):
         '''with EK3_GLITCH_RAD=0 a GPS step is fused with limited weight, not full weight'''
         # EK3_GLITCH_RAD=0 asks EKF3 to fuse GPS innovations which
-        # fail the innovation gate with their variance inflated so the
-        # state update is limited to that of a test ratio of 1, rather
-        # than rejecting them.  A GPS step should therefore pull the
-        # estimate across only slowly.
+        # fail the innovation gate with their variance inflated, so
+        # the state update is limited to about that of an innovation
+        # clipped to the gate, rather than rejecting them.  A large GPS
+        # step should therefore pull the estimate across at a steady
+        # rate, whatever the size of the step.
         self.set_parameter("EK3_GLITCH_RAD", 0)
 
         failures = []
@@ -18345,17 +18346,17 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
                 self.progress(f"EKF3 shift={shift:.1f}m")
             self.set_parameter(glitch_param, 0)
             self.progress(f"EKF3 moved {shift:.1f}m in 5s towards a {description} GPS glitch")
-            # limited, EKF3 creeps a few metres in this time; at full
-            # weight it follows the whole glitch, and if the glitch were
-            # rejected instead it would not move at all
-            if shift > 10:
+            # limited, EKF3 moves about 25m in this time; at full
+            # weight it follows most or all of the glitch, and if the
+            # glitch were rejected it would not move at all
+            if shift > 100:
                 failures.append(f"EKF3 followed the {description} GPS glitch {shift:.1f}m")
-            elif shift < 0.5:
+            elif shift < 5:
                 failures.append(f"EKF3 ignored the {description} GPS glitch ({shift:.1f}m)")
 
         self.start_subtest("Horizontal position")
         measure_shift(
-            "SIM_GPS1_GLTCH_X", 0.0003, "33m north",
+            "SIM_GPS1_GLTCH_X", 0.003, "333m north",
             self.get_location,
             self.get_distance,
         )
@@ -18366,7 +18367,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.set_parameter("EK3_SRC1_POSZ", 3)  # GPS
         self.reboot_sitl()
         measure_shift(
-            "SIM_GPS1_GLTCH_Z", 30, "30m up",
+            "SIM_GPS1_GLTCH_Z", 300, "300m up",
             lambda: self.get_altitude(altitude_source='GLOBAL_POSITION_INT.alt'),
             lambda a, b: abs(b - a),
         )
