@@ -1530,7 +1530,19 @@ void ModeGuided::orbit_run()
     }
     // call attitude, position and yaw controllers
     pos_control->D_update_controller();
-    attitude_control->input_thrust_vector_heading(pos_control->get_thrust_vector(), auto_yaw.get_heading());
+    AC_AttitudeControl::HeadingCommand heading = auto_yaw.get_heading();
+    if (auto_yaw.mode() == AutoYaw::Mode::CIRCLE && copter.circle_nav->face_direction_of_travel()) {
+        // AC_Circle's yaw follows the direction of travel when CIRCLE_OPTIONS
+        // asks for it in Circle mode, but
+        // ORBIT_YAW_BEHAVIOUR_HOLD_FRONT_TO_CIRCLE_CENTER always faces the
+        // centre.  Like AC_Circle, use the position target rather than the
+        // estimate
+        const Vector2f pos_to_center_ne = (copter.circle_nav->get_center_NED_m().xy() - pos_control->get_pos_desired_NED_m().xy()).tofloat();
+        if (!pos_to_center_ne.is_zero()) {
+            heading.yaw_angle_rad = pos_to_center_ne.angle();
+        }
+    }
+    attitude_control->input_thrust_vector_heading(pos_control->get_thrust_vector(), heading);
 }
 #endif  // AC_COPTER_MODEGUIDED_ORBIT_ENABLED
 #endif  // MODE_GUIDED_ENABLED
