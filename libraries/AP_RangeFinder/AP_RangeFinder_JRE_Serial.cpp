@@ -88,7 +88,7 @@ bool AP_RangeFinder_JRE_Serial::get_reading(float &reading_m)
 
     while ((bytes_available > 0) || (data_buff_ofs > 0)) {
         // fill buffer
-        const auto num_bytes_to_read = MIN(bytes_available, ARRAY_SIZE(data_buff) - data_buff_ofs);
+        const auto num_bytes_to_read = (int32_t)MIN(bytes_available, ARRAY_SIZE(data_buff) - data_buff_ofs);
         if (0 < num_bytes_to_read) {
             const auto num_bytes_read = uart->read(&data_buff[data_buff_ofs], num_bytes_to_read);
 
