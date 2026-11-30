@@ -300,6 +300,13 @@ const AP_Param::GroupInfo AP_Vehicle::var_info[] = {
     AP_SUBGROUPINFO(beacon, "BCN", 33, AP_Vehicle, AP_Beacon),
 #endif  // AP_BEACON_ENABLED
 
+#if AP_BARO_ENABLED
+    // barometer library
+    // @Group: BARO
+    // @Path: ../AP_Baro/AP_Baro.cpp
+    AP_SUBGROUPINFO(barometer, "BARO", 34, AP_Vehicle, AP_Baro),
+#endif  // AP_BARO_ENABLED
+
     AP_GROUPEND
 };
 
@@ -456,8 +463,20 @@ void AP_Vehicle::setup()
     beacon.init();
 #endif  // AP_BEACON_ENABLED
 
+#if AP_BARO_ENABLED
+    barometer.init();
+    barometer.set_log_baro_bit(baro_log_bit());
+#endif  // AP_BARO_ENABLED
+
     // init_ardupilot is where the vehicle does most of its initialisation.
     init_ardupilot();
+
+#if AP_BARO_ENABLED
+    // calibrate call currently split from init call as
+    // ConfigErrorLoop points out that we try to send mission messages
+    // without setting wpnav pointer in mode object in Copter.
+    calibrate_barometer();
+#endif  // AP_BARO_ENABLED
 
 #if AP_SCRIPTING_LUA_ENABLED
     scripting.init();
@@ -656,6 +675,9 @@ const AP_Scheduler::Task AP_Vehicle::scheduler_tasks[] = {
 #if AP_BEACON_ENABLED
     SCHED_TASK_CLASS(AP_Beacon,    &vehicle.beacon,         update,                  400, 200, 24),
 #endif  // AP_BEACON_ENABLED
+#if AP_BARO_ENABLED
+    SCHED_TASK(update_barometer,         10, 200, 40),
+#endif  // AP_BARO_ENABLED
 #if AP_AIRSPEED_ENABLED
     SCHED_TASK_CLASS(AP_Airspeed,  &vehicle.airspeed,       update,                   10, 100, 41),    // NOTE: the priority number here should be right before Plane's calc_airspeed_errors
 #endif
@@ -1323,6 +1345,15 @@ void AP_Vehicle::fence_init()
     hal.scheduler->register_io_process(FUNCTOR_BIND_MEMBER(&AP_Vehicle::fence_checks_async, void));
 }
 #endif  // AP_FENCE_ENABLED
+
+#if AP_BARO_ENABLED
+// provide a method which the sub-classes can override to do things
+// immediately after the barometer is read:
+void AP_Vehicle::update_barometer()
+{
+    barometer.update();
+}
+#endif  // AP_BARO_ENABLED
 
 AP_Vehicle *AP_Vehicle::_singleton = nullptr;
 
