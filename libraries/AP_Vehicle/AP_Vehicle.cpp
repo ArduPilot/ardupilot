@@ -1045,6 +1045,20 @@ bool AP_Vehicle::poweroff_pending() const
 // flashing LEDs as appropriate
 void AP_Vehicle::reboot(bool hold_in_bootloader)
 {
+    prepare_for_reboot();
+    hal.scheduler->reboot(hold_in_bootloader);
+}
+
+#if HAL_ENABLE_DFU_BOOT
+void AP_Vehicle::reboot_to_rom_bootloader()
+{
+    prepare_for_reboot();
+    hal.util->boot_to_dfu();
+}
+#endif  // HAL_ENABLE_DFU_BOOT
+
+void AP_Vehicle::prepare_for_reboot()
+{
     SRV_Channels::prepare_for_reboot();
 
     // Notify might want to blink some LEDs:
@@ -1067,8 +1081,6 @@ void AP_Vehicle::reboot(bool hold_in_bootloader)
 #if HAL_WITH_IO_MCU
     iomcu.soft_reboot();
 #endif
-
-    hal.scheduler->reboot(hold_in_bootloader);
 }
 
 #if OSD_ENABLED
