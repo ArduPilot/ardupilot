@@ -759,6 +759,17 @@ void AP_InertialSensor_Invensense::_read_fifo()
         goto check_registers;
     }
 
+    if (!_discarded_first_read) {
+        // the first read holds everything that accumulated since
+        // start() reset the FIFO, which can be tens of milliseconds
+        // if the bus thread was asleep; delivering it would make the
+        // samples appear to arrive in a burst and skew the sample
+        // rate estimate, so discard it
+        _discarded_first_read = true;
+        _fifo_reset(false);
+        goto check_registers;
+    }
+
     /*
       testing has shown that if we have more than 32 samples in the
       FIFO then some of those samples will be corrupt. It always is
