@@ -179,6 +179,9 @@ private:
     // buffer for fifo read
     void* fifo_buffer;
 
+    // true once the backlog found by the first read_fifo() has been discarded
+    bool discarded_first_read;
+
     float temp_filtered;
     LowPassFilter2pFloat temp_filter;
     uint32_t sampling_rate_hz;
