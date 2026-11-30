@@ -512,18 +512,23 @@ bool ModeGuided::get_nav_target(NavTarget& target) const
         break;
 
 #if AC_COPTER_MODEGUIDED_ORBIT_ENABLED
-    case SubMode::Orbit:
+    case SubMode::Orbit: {
         if (_circle_moving_to_edge) {
             return get_wpnav_target(target, true);
         }
-        // already orbiting - report the circle center
-        if (!ahrs.get_location_from_origin_offset_NED(target.loc, copter.circle_nav->get_center_NED_m())) {
+        // already orbiting - report the circle center, whose altitude is
+        // above terrain for a terrain-relative orbit.  As in
+        // get_target_pos_loc(), the origin is checked first
+        Location origin;
+        if (!ahrs.get_origin(origin)) {
             return false;
         }
+        target.loc = Location::from_ekf_offset_NED_m(copter.circle_nav->get_center_NED_m(), copter.circle_nav->center_is_terrain_alt() ? Location::AltFrame::ABOVE_TERRAIN : Location::AltFrame::ABOVE_ORIGIN);
         target.type_mask &= ~(POSITION_TARGET_TYPEMASK_X_IGNORE |
                               POSITION_TARGET_TYPEMASK_Y_IGNORE |
                               POSITION_TARGET_TYPEMASK_Z_IGNORE);
         break;
+    }
 #endif  // AC_COPTER_MODEGUIDED_ORBIT_ENABLED
 
     case SubMode::Angle:
