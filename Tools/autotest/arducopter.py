@@ -23592,6 +23592,26 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.delay_sim_time(5, reason="vehicle to act on the refused orbit")
         self.assert_mode('GUIDED')
 
+        self.start_subtest("Terrain-relative orbit without terrain data, starting on its edge")
+        # AC_Circle counts the vehicle as on the edge only within 0.1m in
+        # three dimensions.  Without terrain data the terrain altitude is
+        # compared with the altitude above the EKF origin
+        m = self.assert_receive_message('GLOBAL_POSITION_INT')
+        here = vehicle_test_suite.Location.latlon_only(m.lat * 1e-7, m.lon * 1e-7)
+        alt_above_origin = -self.assert_receive_message('LOCAL_POSITION_NED').z
+        edge_center = self.offset_location_ne(here, 0, 10)
+        self.run_cmd_int(
+            mavutil.mavlink.MAV_CMD_DO_ORBIT,
+            p1=10,
+            p5=int(edge_center.lat * 1e7),
+            p6=int(edge_center.lng * 1e7),
+            p7=alt_above_origin,
+            frame=mavutil.mavlink.MAV_FRAME_GLOBAL_TERRAIN_ALT,
+            want_result=mavutil.mavlink.MAV_RESULT_FAILED,
+        )
+        self.delay_sim_time(5, reason="vehicle to act on the refused orbit")
+        self.assert_mode('GUIDED')
+
         self.do_RTL()
 
     def DO_ORBIT_NaNTurnsNewOrbit(self):
