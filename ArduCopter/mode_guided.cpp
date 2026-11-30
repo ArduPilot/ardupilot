@@ -1352,6 +1352,10 @@ bool ModeGuided::orbit_start(const Location &circle_center, float radius_m, bool
     }
 #endif  // AP_FENCE_ENABLED
 
+    // MAV_CMD_DO_ORBIT's NaN defaults depend on whether an orbit is
+    // already running; a finished orbit has switched to holding position
+    const bool already_orbiting = (guided_mode == SubMode::Orbit);
+
     // set circle center, radius and direction
     copter.circle_nav->set_center(circle_center);
     // configure position controller speeds and accelerations
@@ -1371,9 +1375,12 @@ bool ModeGuided::orbit_start(const Location &circle_center, float radius_m, bool
         _orbit_rate_degs = -_orbit_rate_degs;
     }
     copter.circle_nav->set_rate_degs(_orbit_rate_degs);
-    // store requested number of turns (0 = orbit forever)
+    // store requested number of turns (0 = orbit forever).  Without one,
+    // keep the current count while orbiting and orbit forever otherwise
     if (update_turns) {
         _orbit_turns = turns;
+    } else if (!already_orbiting) {
+        _orbit_turns = 0;
     }
     _orbit_yaw_behaviour = yaw_behaviour;
 
