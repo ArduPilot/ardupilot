@@ -1164,6 +1164,35 @@ bool NavEKF3::setPosVelYawSourceSet(uint8_t source_set_idx)
     return true;
 }
 
+// prefer as primary the core running on IMU imu_index, setting EK3_PRIMARY without saving it.
+// Returns false, saying why, for an IMU no core runs on, and while armed without EK3_OPTIONS bit 1,
+// when the primary would not move until disarmed. armed is the vehicle's state now, as the DAL holds
+// it only as it was at the last EKF update. Core i runs on the i-th IMU set in EK3_IMU_MASK, which is
+// trimmed to the IMUs present when the cores start. An RC switch can be read before then, so an IMU
+// the mask names is taken even if it turns out to be missing, and the EKF then falls back to core 0,
+// as it does for any EK3_PRIMARY with no core. Replay applies the change from its PARM message
+bool NavEKF3::setPrimaryIMU(uint8_t imu_index, bool armed)
+{
+    // MAX_EKF_CORES is left for an IMU with no core
+    uint8_t core_index = MAX_EKF_CORES;
+    if (_enable != 0 && imu_index < INS_MAX_INSTANCES && (_imuMask & (1U<<imu_index)) != 0) {
+        core_index = __builtin_popcount(_imuMask & ((1U<<imu_index) - 1U));
+    }
+    if (core_index >= MAX_EKF_CORES) {
+        GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "EKF3 has no core on IMU%u", (unsigned)imu_index);
+        return false;
+    }
+    if (armed && !option_is_enabled(Option::ManualLaneSwitch)) {
+        GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "EKF3 core change armed needs EK3_OPTIONS bit 1");
+        return false;
+    }
+    // Replay runs a frame's update when it reads the frame's end, which is logged when the next frame
+    // starts. End it now, so the parameter change is logged after the update that ran without it
+    dal.end_frame();
+    _primary_core.set_and_notify(core_index);
+    return true;
+}
+
 // Check basic filter health metrics and return a consolidated health status
 bool NavEKF3::healthy(void) const
 {
