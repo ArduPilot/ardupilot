@@ -19,35 +19,27 @@
 */
 void NavEKF2_core::FuseAirspeed()
 {
-    // declarations
-    ftype vn;
-    ftype ve;
-    ftype vd;
-    ftype vwn;
-    ftype vwe;
-    ftype EAS2TAS = dal.get_EAS2TAS();
-    const ftype R_TAS = sq(constrain_ftype(frontend->_easNoise, 0.5f, 5.0f) * constrain_ftype(EAS2TAS, 0.9f, 10.0f));
-    Vector3 SH_TAS;
-    ftype SK_TAS;
-    Vector24 H_TAS;
-    ftype VtasPred;
-
     // copy required states to local variable names
-    vn = stateStruct.velocity.x;
-    ve = stateStruct.velocity.y;
-    vd = stateStruct.velocity.z;
-    vwn = stateStruct.wind_vel.x;
-    vwe = stateStruct.wind_vel.y;
+    const ftype vn = stateStruct.velocity.x;
+    const ftype ve = stateStruct.velocity.y;
+    const ftype vd = stateStruct.velocity.z;
+    const ftype vwn = stateStruct.wind_vel.x;
+    const ftype vwe = stateStruct.wind_vel.y;
 
     // calculate the predicted airspeed
-    VtasPred = norm((ve - vwe) , (vn - vwn) , vd);
+    const ftype VtasPred = norm((ve - vwe) , (vn - vwn) , vd);
     // perform fusion of True Airspeed measurement
     if (VtasPred > 1.0f)
     {
+        const ftype EAS2TAS = dal.get_EAS2TAS();
+        const ftype R_TAS = sq(constrain_ftype(frontend->_easNoise, 0.5f, 5.0f) * constrain_ftype(EAS2TAS, 0.9f, 10.0f));
+
         // calculate observation jacobians
+        Vector3 SH_TAS;
         SH_TAS[0] = 1.0f/(sqrtF(sq(ve - vwe) + sq(vn - vwn) + sq(vd)));
         SH_TAS[1] = (SH_TAS[0]*(2*ve - 2*vwe))/2;
         SH_TAS[2] = (SH_TAS[0]*(2*vn - 2*vwn))/2;
+        Vector24 H_TAS;
         for (uint8_t i=0; i<=2; i++) H_TAS[i] = 0.0f;
         H_TAS[3] = SH_TAS[2];
         H_TAS[4] = SH_TAS[1];
@@ -57,6 +49,7 @@ void NavEKF2_core::FuseAirspeed()
         for (uint8_t i=6; i<=21; i++) H_TAS[i] = 0.0f;
         // calculate Kalman gains
         ftype temp = (R_TAS + SH_TAS[2]*(P[3][3]*SH_TAS[2] + P[4][3]*SH_TAS[1] - P[22][3]*SH_TAS[2] - P[23][3]*SH_TAS[1] + P[5][3]*vd*SH_TAS[0]) + SH_TAS[1]*(P[3][4]*SH_TAS[2] + P[4][4]*SH_TAS[1] - P[22][4]*SH_TAS[2] - P[23][4]*SH_TAS[1] + P[5][4]*vd*SH_TAS[0]) - SH_TAS[2]*(P[3][22]*SH_TAS[2] + P[4][22]*SH_TAS[1] - P[22][22]*SH_TAS[2] - P[23][22]*SH_TAS[1] + P[5][22]*vd*SH_TAS[0]) - SH_TAS[1]*(P[3][23]*SH_TAS[2] + P[4][23]*SH_TAS[1] - P[22][23]*SH_TAS[2] - P[23][23]*SH_TAS[1] + P[5][23]*vd*SH_TAS[0]) + vd*SH_TAS[0]*(P[3][5]*SH_TAS[2] + P[4][5]*SH_TAS[1] - P[22][5]*SH_TAS[2] - P[23][5]*SH_TAS[1] + P[5][5]*vd*SH_TAS[0]));
+        ftype SK_TAS;
         if (temp >= R_TAS) {
             SK_TAS = 1.0f / temp;
             faultStatus.bad_airspeed = false;
@@ -100,7 +93,7 @@ void NavEKF2_core::FuseAirspeed()
         }
 
         // calculate measurement innovation variance
-        varInnovVtas = 1.0f/SK_TAS;
+        const ftype varInnovVtas = 1.0f/SK_TAS;
 
         // calculate measurement innovation
         innovVtas = VtasPred - tasDataDelayed.tas;
@@ -109,7 +102,7 @@ void NavEKF2_core::FuseAirspeed()
         tasTestRatio = sq(innovVtas) / (sq(MAX(0.01f * (ftype)frontend->_tasInnovGate, 1.0f)) * varInnovVtas);
 
         // fail if the ratio is > 1, but don't fail if bad IMU data
-        bool tasHealth = ((tasTestRatio < 1.0f) || badIMUdata);
+        const bool tasHealth = ((tasTestRatio < 1.0f) || badIMUdata);
         tasTimeout = (imuSampleTime_ms - lastTasPassTime_ms) > frontend->tasRetryTime_ms;
 
         if (!tasHealth) {
