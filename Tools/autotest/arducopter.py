@@ -29203,6 +29203,7 @@ return update, 1000
             self.AmslAltPreservedOnRearmAtDifferentElevation,
             self.HeightDatumKeptOnMidairRearm,
             self.MidairRearmLandedAtRest,
+            self.FenceFloorMidairRearm,
             self.BaroDriftClearedAfterMidairDisarm,
         ])
         return ret
@@ -29610,10 +29611,8 @@ return update()
             raise NotAchievedException(
                 "Descent not arrested above 30 m (%.1f m)" % -m.z)
         # the fall and the ALT_HOLD coast leave the vehicle a few metres
-        # from where it took off, so fly back before landing.  Come down
-        # to 20 m first: arming in the air moved home up to the vehicle,
-        # so LAND reads its height above home as negative and descends at
-        # the minimum rate, which from 100 m outlasts the disarm wait
+        # from where it took off, so fly back before landing, and come
+        # down to 20 m first so the descent fits land_and_disarm's wait
         start = self.sitl_start_location()
         ground_amsl_m = start.get_alt_m(AltFrame.ABSOLUTE)
         self.change_mode('GUIDED')
@@ -29736,6 +29735,57 @@ return update()
         if landed_us > hit_us + 3e6:
             raise NotAchievedException("landed reported %.1f s after hitting the ground" %
                                        ((landed_us - hit_us) * 1e-6))
+
+    def FenceFloorMidairRearm(self):
+        '''a re-arm after a mid-air disarm keeps home on the ground, so a fence floor does not disarm it'''
+        # rebooted so home is set at the first arm and left unlocked, and a re-arm takes the
+        # !home_is_locked() branch of arming
+        self.reboot_sitl()
+        self.set_parameters({
+            "FENCE_ENABLE": 1,
+            "FENCE_TYPE": 8,        # floor only
+            "FENCE_ALT_MIN": 25,
+            "FENCE_ACTION": 1,      # RTL
+        })
+        self.takeoff(100, mode='GUIDED', altitude_max=105)
+        # enabled by command, the floor is not auto-disabled by the landed state the disarm sets
+        self.do_fence_enable()
+        self.assert_fence_enabled()
+        home_before = self.poll_home_position(quiet=False)
+        # the fence reports a breach to the GCS while landed is set, where its text does not
+        breaches_before = self.assert_receive_message('FENCE_STATUS', timeout=5).breach_count
+
+        # keep the throttle up through the mode change; the margin above the floor comes from the
+        # 100 m takeoff, as the re-arm takes some 2 s of fall
+        self.set_rc(3, 1500)
+        self.change_mode('STABILIZE')
+        self.set_rc(3, 1000)
+        self.disarm_vehicle(force=True)
+        try:
+            self.arm_vehicle()
+        except AutoTestTimeoutException:
+            raise NotAchievedException("the re-arm in the air did not stay armed")
+        self.set_rc(3, 1800)
+        # above the ground home was set on, measured without home
+        alt_m = self.get_altitude() - home_before.altitude * 0.001
+        if alt_m < 45:
+            raise NotAchievedException("re-armed %.1f m up, too near the floor to test" % alt_m)
+        # nothing marks a breach that did not happen, so watch for one through the climb
+        self.delay_sim_time(5, "the climb after the re-arm")
+        if not self.armed():
+            raise NotAchievedException("disarmed after the re-arm in the air")
+        breaches = self.assert_receive_message('FENCE_STATUS', timeout=5).breach_count - breaches_before
+        if breaches != 0:
+            raise NotAchievedException("the floor breached %u times %.0f m above the ground" % (breaches, alt_m))
+        self.assert_mode('STABILIZE')
+        home_after = self.poll_home_position(quiet=False)
+        moved_m = abs(home_after.altitude - home_before.altitude) * 0.001
+        if moved_m > 0.5:
+            raise NotAchievedException("home moved %.1f m at the re-arm in the air" % moved_m)
+
+        self.do_fence_disable()
+        self.change_mode('LAND')
+        self.wait_landed_and_disarmed(timeout=120)
 
     def BaroDriftClearedAfterMidairDisarm(self):
         '''a ground arm after a mid-air disarm must still clear baro drift'''
