@@ -898,8 +898,10 @@ MAV_RESULT GCS_MAVLINK_Copter::handle_command_pause_continue(const mavlink_comma
 #if AC_COPTER_MODEGUIDED_ORBIT_ENABLED
 MAV_RESULT GCS_MAVLINK_Copter::handle_MAV_CMD_DO_ORBIT(const mavlink_command_int_t &packet)
 {
-    // reject if not in Guided mode
-    if (!copter.flightmode->in_guided_mode()) {
+    // only Guided itself flies the orbit; GuidedNoGPS, scripted custom
+    // Guided modes and Auto's NAV_GUIDED and NAV_SCRIPT_TIME would accept
+    // and ignore it
+    if (copter.flightmode != &copter.mode_guided) {
         return MAV_RESULT_FAILED;
     }
 
