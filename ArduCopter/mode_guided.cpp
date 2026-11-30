@@ -1395,6 +1395,7 @@ void ModeGuided::orbit_start(const Location &circle_center, float radius_m, bool
         // set yaw behaviour
         orbit_apply_yaw_behaviour();
         guided_mode = SubMode::Orbit;
+        _circle_moving_to_edge = false;
     }
 }
 
