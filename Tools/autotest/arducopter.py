@@ -23686,6 +23686,33 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.wait_circle_direction(start, 10, ccw=False, epsilon_m=3)
         self.do_RTL()
 
+    def DO_ORBIT_FaceCentreWithCircleOptions(self):
+        '''check a centre-facing orbit faces the centre whatever CIRCLE_OPTIONS says'''
+        self.set_parameter("CIRCLE_OPTIONS", 2)  # face direction of travel, for Circle mode
+        self.takeoff(20, mode='GUIDED')
+        home = self.home_position_as_location()
+        orbit_center = self.offset_location_ne(home, 30, 0)
+        self.run_cmd_int(
+            mavutil.mavlink.MAV_CMD_DO_ORBIT,
+            p1=10,
+            p3=mavutil.mavlink.ORBIT_YAW_BEHAVIOUR_HOLD_FRONT_TO_CIRCLE_CENTER,
+            p5=int(orbit_center.lat * 1e7),
+            p6=int(orbit_center.lng * 1e7),
+            p7=20,
+            frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT,
+        )
+        self.wait_circling_point_with_radius(orbit_center, want_radius=10, epsilon=5, min_circle_time=5, track_angle=False)
+        tstart = self.get_sim_time()
+        while self.get_sim_time_cached() - tstart < 10:
+            m = self.assert_receive_message('GLOBAL_POSITION_INT')
+            here = vehicle_test_suite.Location.latlon_only(m.lat * 1e-7, m.lon * 1e-7)
+            want = self.get_bearing(here, orbit_center)
+            got = m.hdg * 0.01
+            self.progress("heading=%.0f bearing-to-centre=%.0f" % (got, want))
+            if self.heading_delta(got, want) > 20:
+                raise NotAchievedException("Not facing the centre (heading %.0f, centre at %.0f)" % (got, want))
+        self.do_RTL()
+
     def DO_CHANGE_SPEED_in_guided(self):
         '''test Copter DO_CHANGE_SPEED handling in guided mode'''
         self.takeoff(20, mode='GUIDED')
@@ -27852,6 +27879,7 @@ return update, 1000
             self.DO_ORBIT_NaNTurnsNewOrbit,
             self.DO_ORBIT_InitialHeading,
             self.DO_ORBIT_Defaults,
+            self.DO_ORBIT_FaceCentreWithCircleOptions,
             self.DO_CHANGE_SPEED_in_guided,
             self.RPLidarA1,
             self.RCProtocolFailsafe,
