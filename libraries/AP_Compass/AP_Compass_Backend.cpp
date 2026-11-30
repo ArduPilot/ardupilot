@@ -213,6 +213,18 @@ bool AP_Compass_Backend::register_compass(uint32_t dev_id, const char *name)
         return false;
     }
     set_dev_id(dev_id);
+
+    // apply the settings of the probe that created this backend.
+    // external only ever forces the compass to be external; when it
+    // is false the COMPASS_EXTERNAL/COMPASS_EXTERNn value is left alone
+    const auto &probe = _compass._probe_settings;
+    if (probe.active) {
+        set_rotation(probe.rotation);
+        if (probe.external) {
+            set_external(true);
+        }
+    }
+
     if (name != nullptr) {
         DEV_PRINTF("%s found on bus %u id %u address 0x%02x\n",
                    name,
@@ -248,7 +260,6 @@ void AP_Compass_Backend::set_external(bool external)
     if (_compass._state[Compass::StateIndex(instance)].external != 2) {
         _compass._state[Compass::StateIndex(instance)].external.set_and_notify(external);
     }
-    discard_accumulated_samples();
 }
 
 bool AP_Compass_Backend::is_external()
@@ -260,23 +271,6 @@ bool AP_Compass_Backend::is_external()
 void AP_Compass_Backend::set_rotation(enum Rotation rotation)
 {
     _compass._state[Compass::StateIndex(instance)].rotation = rotation;
-    discard_accumulated_samples();
-}
-
-/*
-  rotation and external state are applied by the frontend after the
-  driver has been probed, and a driver may already have accumulated
-  samples by then; those were rotated using the old settings.  The
-  field-length filter mean was also built from those samples (offsets
-  are applied after rotation), so restart it too
- */
-void AP_Compass_Backend::discard_accumulated_samples()
-{
-    WITH_SEMAPHORE(_sem);
-    Compass::mag_state &state = _compass._state[Compass::StateIndex(instance)];
-    state.accum.zero();
-    state.accum_count = 0;
-    _mean_field_length = 0;
 }
 
 static constexpr float FILTER_KOEF = 0.1f;

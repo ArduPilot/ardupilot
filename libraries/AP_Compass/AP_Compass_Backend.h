@@ -90,13 +90,7 @@ public:
 #if AP_COMPASS_EXTERNALAHRS_ENABLED
     virtual void handle_external(const AP_ExternalAHRS::mag_data_message_t &pkt) {}
 #endif
-
-    // set external state for an instance
-    void set_external(bool external);
-
-    // set rotation of an instance
-    void set_rotation(enum Rotation rotation);
-
+    
 protected:
 
     // this backend's instance number
@@ -125,9 +119,10 @@ protected:
                            uint32_t max_samples = 10);
     void drain_accumulated_samples(const Vector3f *scale = NULL);
 
-    // register compass instance with the frontend.  On success prints
-    // a "<name> found on bus N id N address 0xN" discovery message
-    // unless name is nullptr
+    // register compass instance with the frontend.  On success
+    // applies the rotation and force-external setting of the probe in
+    // progress, if any, and prints a "<name> found on bus N id N
+    // address 0xN" discovery message unless name is nullptr
     bool register_compass(uint32_t dev_id, const char *name) WARN_IF_UNUSED;
 
     // set dev_id for an instance
@@ -136,8 +131,14 @@ protected:
     // save dev_id, used by SITL
     void save_dev_id();
 
+    // set external state for an instance
+    void set_external(bool external);
+
     // tell if instance is an external compass
     bool is_external();
+
+    // set rotation of an instance
+    void set_rotation(enum Rotation rotation);
 
     // get board orientation (for SITL)
     enum Rotation get_board_orientation(void) const;
@@ -147,10 +148,6 @@ protected:
 
     // semaphore for access to shared frontend data
     HAL_Semaphore _sem;
-
-    // throw away samples accumulated but not yet published, and
-    // restart the field-length filter
-    void discard_accumulated_samples();
 
     // Check that the compass field is valid by using a mean filter on the vector length
     bool field_ok(const Vector3f &field);
