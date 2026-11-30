@@ -12759,6 +12759,25 @@ return run, 1000
 
     def _PlaneDAAHungTrapFires(self, alert_only, cancel=None):
         self.install_planedaa_scripts()
+        if cancel is not None:
+            # Cancellation needs an active trap. Seed only the timer after
+            # real avoidance starts so the normal code still raises HUNG
+            # and enters RTL. The other callers exercise natural detection.
+            with open(self.installed_script_path("planedaa.lua")) as f:
+                content = f.read()
+            declaration = "    local function hung_update()\n"
+            progress_check = "        if hung_best_m == nil or range_m < (hung_best_m - progress_m) then\n"
+            if content.count(declaration) != 1 or content.count(progress_check) != 1:
+                raise NotAchievedException("DAA cancellation timer injection point changed")
+            content = content.replace(declaration, "    local cancellation_timer_primed = false\n" + declaration)
+            injection = '''        if not cancellation_timer_primed then
+            cancellation_timer_primed = true
+            hung_best_m = range_m
+            hung_since_ms = now_ms - uint32_t(hung_alrt_s * 1000)
+            gcs:send_text(6, "DAA cancellation timer primed")
+        end
+'''
+            self.install_script_content("planedaa.lua", content.replace(progress_check, injection + progress_check))
 
         self.set_parameters({
             "SCR_ENABLE": 1,
@@ -12798,12 +12817,13 @@ return run, 1000
         self.wait_ready_to_arm()
 
         self.set_parameters({
-            "WP_RADIUS": 20,            # the shortfall must not be swallowed by acceptance
+            "WP_RADIUS": 20,
+            "WP_MAX_RADIUS": 20,  # crossing the finish line outside this radius must not advance the mission
             "DAA_MARGIN_FENCE": margin_m,
             "DAA_HUNG_ALRT_S": 20,
             "DAA_TRAP_S": 0,  # latch the genuine HUNG event before the orbit geometry changes
-            "DAA_TRAP_ACT": 0 if alert_only else 1,  # RTL: no VTOL on this airframe, and it retargets to
-                                        # home - which is what the release rule must survive
+            # RTL retargets this fixed-wing airframe to home during the trap.
+            "DAA_TRAP_ACT": 0 if alert_only else 1,
             # The 100 m shortfall this test is built around (excl_radius/margin/
             # wp_from_centre above) was tuned against 1000 m probe/target-placement
             # distances - pin them explicitly rather than riding whatever DAA_LKAHD_M/
@@ -12834,6 +12854,8 @@ return run, 1000
             except AutoTestTimeoutException:
                 raise NotAchievedException(why)
 
+        if cancel is not None:
+            require_text("DAA cancellation timer primed", "avoidance never started for trap cancellation", timeout=60)
         require_text(
             "HUNG: no progress",
             "avoidance orbited an unreachable waypoint without ever reporting it as hung",
