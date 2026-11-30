@@ -714,6 +714,17 @@ void AP_InertialSensor_Invensensev3::read_fifo()
         dev->adjust_periodic_callback(periodic_handle, backend_period_us);
     }
 
+    if (!discarded_first_read) {
+        // the first read holds everything that accumulated since
+        // start() reset the FIFO, which can be tens of milliseconds
+        // if the bus thread was asleep; delivering it would make the
+        // samples appear to arrive in a burst and skew the sample
+        // rate estimate, so discard it
+        discarded_first_read = true;
+        fifo_reset();
+        goto check_registers;
+    }
+
     while (n_samples > 0) {
         uint8_t n = MIN(n_samples, INV3_FIFO_BUFFER_LEN);
 
