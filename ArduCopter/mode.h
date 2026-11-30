@@ -1197,7 +1197,8 @@ public:
 #if AC_COPTER_MODEGUIDED_ORBIT_ENABLED
     // orbit_start - start orbiting around a location
     // speed_ms: tangential speed in m/s, 0 or NaN means use default circle rate
-    void orbit_start(const Location &circle_center, float radius_m, bool ccw, float speed_ms, bool update_turns, float turns, ORBIT_YAW_BEHAVIOUR yaw_behaviour = ORBIT_YAW_BEHAVIOUR_HOLD_FRONT_TO_CIRCLE_CENTER);
+    // returns false if the orbit cannot be flown
+    bool orbit_start(const Location &circle_center, float radius_m, bool ccw, float speed_ms, bool update_turns, float turns, ORBIT_YAW_BEHAVIOUR yaw_behaviour = ORBIT_YAW_BEHAVIOUR_HOLD_FRONT_TO_CIRCLE_CENTER);
     void orbit_run();
     void orbit_apply_yaw_behaviour();
     bool circle_moving_to_edge() const { return _circle_moving_to_edge; }

@@ -1341,8 +1341,17 @@ bool ModeGuided::resume()
 
 #if AC_COPTER_MODEGUIDED_ORBIT_ENABLED
 // orbit_start - initialise guided controller to fly a circle around a specified location
-void ModeGuided::orbit_start(const Location &circle_center, float radius_m, bool ccw, float speed_ms, bool update_turns, float turns, ORBIT_YAW_BEHAVIOUR yaw_behaviour)
+// returns false if the orbit cannot be flown
+bool ModeGuided::orbit_start(const Location &circle_center, float radius_m, bool ccw, float speed_ms, bool update_turns, float turns, ORBIT_YAW_BEHAVIOUR yaw_behaviour)
 {
+#if AP_FENCE_ENABLED
+    // reject a centre outside the fence, as set_destination() does for a destination
+    if (!copter.fence.check_location_within_fence(circle_center)) {
+        LOGGER_WRITE_ERROR(LogErrorSubsystem::NAVIGATION, LogErrorCode::DEST_OUTSIDE_FENCE);
+        return false;
+    }
+#endif  // AP_FENCE_ENABLED
+
     // set circle center, radius and direction
     copter.circle_nav->set_center(circle_center);
     // configure position controller speeds and accelerations
@@ -1378,9 +1387,10 @@ void ModeGuided::orbit_start(const Location &circle_center, float radius_m, bool
         Location circle_edge = Location::from_ekf_offset_NED_m(circle_edge_ned_m, Location::AltFrame::ABOVE_ORIGIN);
         circle_edge.copy_alt_from(circle_center);
         if (!wp_nav->set_wp_destination_loc(circle_edge)) {
-            // terrain data missing
-            copter.failsafe_terrain_on_event();
-            return;
+            // failure to set destination can only be because of missing terrain data
+            LOGGER_WRITE_ERROR(LogErrorSubsystem::NAVIGATION, LogErrorCode::FAILED_TO_SET_DESTINATION);
+            hold_position();
+            return false;
         }
         // during approach look in direction of travel (default WP yaw behaviour)
         auto_yaw.set_mode_to_default(false);
@@ -1397,6 +1407,7 @@ void ModeGuided::orbit_start(const Location &circle_center, float radius_m, bool
         guided_mode = SubMode::Orbit;
         _circle_moving_to_edge = false;
     }
+    return true;
 }
 
 // orbit_apply_yaw_behaviour - set yaw mode based on ORBIT_YAW_BEHAVIOUR parameter
