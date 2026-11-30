@@ -916,11 +916,11 @@ void NavEKF3_core::FuseVelPosNED()
                 lastGpsPosPassTime_ms = imuSampleTime_ms;
             } else if ((frontend->_gpsGlitchRadiusMax <= 0) && (PV_AidingMode != AID_NONE)) {
                 // Handle the special case where the glitch radius parameter has been set to a non-positive number.
-                // The innovation variance is increased to limit the state update to an amount corresponding
-                // to a test ratio of 1.
+                // The innovation variance is increased by the square root of the test ratio, which limits
+                // the state update to about that from an innovation clipped to the gate size.
                 lastGpsPosPassTime_ms = imuSampleTime_ms;
-                varInnovScale[3] = posTestRatio;
-                varInnovScale[4] = posTestRatio;
+                varInnovScale[3] = sqrtF(posTestRatio);
+                varInnovScale[4] = sqrtF(posTestRatio);
                 posCheckPassed = true;
                 lastGpsPosPassTime_ms = imuSampleTime_ms;
             }
@@ -990,11 +990,11 @@ void NavEKF3_core::FuseVelPosNED()
                 lastVelPassTime_ms = imuSampleTime_ms;
             } else if (frontend->_gpsGlitchRadiusMax <= 0) {
                 // Handle the special case where the glitch radius parameter has been set to a non-positive number.
-                // The innovation variance is increased to limit the state update to an amount corresponding
-                // to a test ratio of 1.
+                // The innovation variance is increased by the square root of the test ratio, which limits
+                // the state update to about that from an innovation clipped to the gate size.
                 lastGpsPosPassTime_ms = imuSampleTime_ms;
                 for (uint8_t i = 0; i<=imax; i++) {
-                    varInnovScale[i] = velTestRatio;
+                    varInnovScale[i] = sqrtF(velTestRatio);
                 }
                 velCheckPassed = true;
                 lastVelPassTime_ms = imuSampleTime_ms;
@@ -1038,10 +1038,10 @@ void NavEKF3_core::FuseVelPosNED()
                 lastHgtPassTime_ms = imuSampleTime_ms;
             } else if ((frontend->_gpsGlitchRadiusMax <= 0) && !onGroundNotNavigating && (activeHgtSource == AP_NavEKF_Source::SourceZ::GPS)) {
                 // Handle the special case where the glitch radius parameter has been set to a non-positive number.
-                // The innovation variance is increased to limit the state update to an amount corresponding
-                // to a test ratio of 1.
+                // The innovation variance is increased by the square root of the test ratio, which limits
+                // the state update to about that from an innovation clipped to the gate size.
                 lastGpsPosPassTime_ms = imuSampleTime_ms;
-                varInnovScale[5] = hgtTestRatio;
+                varInnovScale[5] = sqrtF(hgtTestRatio);
                 hgtCheckPassed = true;
                 lastHgtPassTime_ms = imuSampleTime_ms;
             }
