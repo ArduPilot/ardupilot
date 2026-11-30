@@ -592,10 +592,10 @@ MAV_RESULT GCS_MAVLINK_Copter::handle_command_int_packet(const mavlink_command_i
         return MAV_RESULT_FAILED;
 #endif
 
-#if AP_MAVLINK_MAV_CMD_DO_ORBIT_ENABLED
+#if AC_COPTER_MODEGUIDED_ORBIT_ENABLED
     case MAV_CMD_DO_ORBIT:
         return handle_MAV_CMD_DO_ORBIT(packet);
-#endif  // AP_MAVLINK_MAV_CMD_DO_ORBIT_ENABLED
+#endif  // AC_COPTER_MODEGUIDED_ORBIT_ENABLED
 
     default:
         return GCS_MAVLINK::handle_command_int_packet(packet, msg);
@@ -895,7 +895,7 @@ MAV_RESULT GCS_MAVLINK_Copter::handle_command_pause_continue(const mavlink_comma
     return MAV_RESULT_DENIED;
 }
 
-#if AP_MAVLINK_MAV_CMD_DO_ORBIT_ENABLED
+#if AC_COPTER_MODEGUIDED_ORBIT_ENABLED
 MAV_RESULT GCS_MAVLINK_Copter::handle_MAV_CMD_DO_ORBIT(const mavlink_command_int_t &packet)
 {
     // reject if not in Guided mode
@@ -940,7 +940,7 @@ MAV_RESULT GCS_MAVLINK_Copter::handle_MAV_CMD_DO_ORBIT(const mavlink_command_int
 
     return MAV_RESULT_ACCEPTED;
 }
-#endif  // AP_MAVLINK_MAV_CMD_DO_ORBIT_ENABLED
+#endif  // AC_COPTER_MODEGUIDED_ORBIT_ENABLED
 
 // this is called on receipt of a MANUAL_CONTROL packet and is
 // expected to call manual_override to override RC input on desired

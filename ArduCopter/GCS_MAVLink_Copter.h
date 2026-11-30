@@ -211,8 +211,8 @@ private:
     MAV_RESULT handle_MAV_CMD_DO_WINCH(const mavlink_command_int_t &packet);
 #endif
 
-#if AP_MAVLINK_MAV_CMD_DO_ORBIT_ENABLED
+#if AC_COPTER_MODEGUIDED_ORBIT_ENABLED
     MAV_RESULT handle_MAV_CMD_DO_ORBIT(const mavlink_command_int_t &packet);
-#endif
+#endif  // AC_COPTER_MODEGUIDED_ORBIT_ENABLED
 
 };

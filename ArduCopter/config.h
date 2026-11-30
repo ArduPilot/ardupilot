@@ -32,6 +32,7 @@
 #include <AC_Avoidance/AC_Avoidance_config.h>
 #include <AC_CustomControl/AC_CustomControl_config.h>
 #include <AP_Mission/AP_Mission_config.h>
+#include <GCS_MAVLink/GCS_config.h>
 
 //////////////////////////////////////////////////////////////////////////////
 //////////////////////////////////////////////////////////////////////////////
@@ -197,7 +198,7 @@
 #endif
 
 #ifndef AC_COPTER_MODEGUIDED_ORBIT_ENABLED
-# define AC_COPTER_MODEGUIDED_ORBIT_ENABLED (MODE_GUIDED_ENABLED && HAL_PROGRAM_SIZE_LIMIT_KB>1024)
+# define AC_COPTER_MODEGUIDED_ORBIT_ENABLED (MODE_GUIDED_ENABLED && AP_MAVLINK_MAV_CMD_DO_ORBIT_ENABLED)
 #endif
 
 //////////////////////////////////////////////////////////////////////////////
