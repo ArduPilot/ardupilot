@@ -159,7 +159,7 @@ bool ModeGuided::move_vehicle_on_ekf_reset() const
     case SubMode::PosVelAccel:
 #if AC_COPTER_MODEGUIDED_ORBIT_ENABLED
     case SubMode::Orbit:
-#endif
+#endif  // AC_COPTER_MODEGUIDED_ORBIT_ENABLED
         // these submodes have absolute position targets so we smoothly slew the target upon an ekf reset
         return true;
     }
@@ -266,7 +266,7 @@ void ModeGuided::wp_control_run()
         orbit_apply_yaw_behaviour();
         guided_mode = SubMode::Orbit;
     }
-#endif  // AP_MAVLINK_MAV_CMD_DO_ORBIT_ENABLED
+#endif  // AC_COPTER_MODEGUIDED_ORBIT_ENABLED
 
     // call z-axis position controller (wpnav should have already updated it's alt target)
     pos_control->D_update_controller();
@@ -1260,10 +1260,10 @@ float ModeGuided::wp_distance_m() const
         return pos_control->get_pos_error_NE_m();
 #if AC_COPTER_MODEGUIDED_ORBIT_ENABLED
     case SubMode::Orbit:
-        return _circle_moving_to_edge ? 
+        return _circle_moving_to_edge ?
             wp_nav->get_wp_distance_to_destination_m() :
             copter.circle_nav->get_distance_to_target_m();
-#endif
+#endif  // AC_COPTER_MODEGUIDED_ORBIT_ENABLED
     default:
         return 0.0f;
     }
@@ -1283,7 +1283,7 @@ float ModeGuided::wp_bearing_deg() const
         return _circle_moving_to_edge ?
             degrees(wp_nav->get_wp_bearing_to_destination_rad()) :
             degrees(copter.circle_nav->get_bearing_to_target_rad());
-#endif
+#endif  // AC_COPTER_MODEGUIDED_ORBIT_ENABLED
     case SubMode::TakeOff:
     case SubMode::Accel:
     case SubMode::VelAccel:
@@ -1310,7 +1310,7 @@ float ModeGuided::crosstrack_error_m() const
     case SubMode::Orbit:
         return _circle_moving_to_edge ?
             wp_nav->crosstrack_error_m() : 0;
-#endif
+#endif  // AC_COPTER_MODEGUIDED_ORBIT_ENABLED
     case SubMode::Angle:
         // no track to have a crosstrack to
         return 0;

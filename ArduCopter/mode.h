@@ -1173,11 +1173,6 @@ public:
     bool set_speed_up_ms(float speed_up_ms) override;
     bool set_speed_down_ms(float speed_down_ms) override;
 
-#if AC_COPTER_MODEGUIDED_ORBIT_ENABLED
-    // true while moving to circle edge before orbiting
-    bool _circle_moving_to_edge = false;
-#endif
-
     // initialises position controller to implement take-off
     // takeoff_alt_m is interpreted as alt-above-home (in m) or alt-above-terrain if a rangefinder is available
     bool do_user_takeoff_start_m(float takeoff_alt_m) override;
@@ -1206,7 +1201,7 @@ public:
     void orbit_run();
     void orbit_apply_yaw_behaviour();
     bool circle_moving_to_edge() const { return _circle_moving_to_edge; }
-#endif  // AP_MAVLINK_MAV_CMD_DO_ORBIT_ENABLED
+#endif  // AC_COPTER_MODEGUIDED_ORBIT_ENABLED
 
     // return guided mode timeout in milliseconds. Only used for velocity, acceleration, angle control, and angular rate control
     uint32_t get_timeout_ms() const;
@@ -1268,7 +1263,9 @@ private:
     float _orbit_rate_degs = 20.0f;  // desired orbit rate in deg/s (signed for direction)
     ORBIT_YAW_BEHAVIOUR _orbit_yaw_behaviour = ORBIT_YAW_BEHAVIOUR_HOLD_FRONT_TO_CIRCLE_CENTER;
     float _orbit_turns;
-#endif
+    // true while moving to circle edge before orbiting
+    bool _circle_moving_to_edge;
+#endif  // AC_COPTER_MODEGUIDED_ORBIT_ENABLED
 
     // returns the Pos and PosVelAccel position target as a Location.
     // Returns false if there is no EKF origin to convert it with.

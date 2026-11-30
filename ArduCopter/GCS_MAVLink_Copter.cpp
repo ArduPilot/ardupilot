@@ -167,7 +167,7 @@ void GCS_MAVLINK_Copter::send_position_target_local_ned()
                     POSITION_TARGET_TYPEMASK_YAW_IGNORE| POSITION_TARGET_TYPEMASK_YAW_RATE_IGNORE; // ignore everything except velocity & acceleration
         target_accel_ned_mss = copter.mode_guided.get_target_accel_NED_mss();
         break;
-#if AC_COPTER_MODEGUIDED_ORBIT_ENABLED        
+#if AC_COPTER_MODEGUIDED_ORBIT_ENABLED
     case ModeGuided::SubMode::Orbit:
         if (copter.mode_guided.circle_moving_to_edge()) {
             // moving to edge - report WP position target
@@ -912,8 +912,6 @@ MAV_RESULT GCS_MAVLINK_Copter::handle_MAV_CMD_DO_ORBIT(const mavlink_command_int
 
     // param2: tangential velocity (m/s) - optional, 0 or NaN = use default
     const float speed_ms = (isnan(packet.param2) || is_zero(packet.param2)) ? 0.0f : fabsf(packet.param2);
-
-    // param3: yaw behaviour (ORBIT_YAW_BEHAVIOUR enum), NaN or 0 = face center
 
     // x/y: center coordinates
     if (packet.x == INT32_MAX || packet.y == INT32_MAX) {
