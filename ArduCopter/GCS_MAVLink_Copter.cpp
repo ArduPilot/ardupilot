@@ -922,11 +922,14 @@ MAV_RESULT GCS_MAVLINK_Copter::handle_MAV_CMD_DO_ORBIT(const mavlink_command_int
     const float turns = isnan(packet.param4) ? packet.param4 : fabsf(packet.param4) / M_2PI;
 
     // x/y/z: centre; defaulted fields are filled in by orbit_start()
-    const bool default_center_ne = (packet.x == INT32_MAX || packet.y == INT32_MAX);
+    const bool default_lat = (packet.x == INT32_MAX);
+    const bool default_lng = (packet.y == INT32_MAX);
     const bool default_alt = isnan(packet.z);
     mavlink_command_int_t center_packet = packet;
-    if (default_center_ne) {
+    if (default_lat) {
         center_packet.x = 0;
+    }
+    if (default_lng) {
         center_packet.y = 0;
     }
     if (default_alt) {
@@ -937,7 +940,7 @@ MAV_RESULT GCS_MAVLINK_Copter::handle_MAV_CMD_DO_ORBIT(const mavlink_command_int
         return MAV_RESULT_DENIED;
     }
 
-    if (!copter.mode_guided.orbit_start(circle_center, default_center_ne, default_alt, packet.param1, speed_ms, turns, yaw_behaviour)) {
+    if (!copter.mode_guided.orbit_start(circle_center, default_lat, default_lng, default_alt, packet.param1, speed_ms, turns, yaw_behaviour)) {
         return MAV_RESULT_FAILED;
     }
 

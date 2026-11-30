@@ -1198,7 +1198,7 @@ public:
     // orbit_start - start orbiting around a location, resolving
     // MAV_CMD_DO_ORBIT's defaults (see mode_guided.cpp)
     // returns false if the orbit cannot be flown
-    bool orbit_start(const Location &requested_center, bool default_center_ne, bool default_alt, float radius_m, float speed_ms, float turns, ORBIT_YAW_BEHAVIOUR yaw_behaviour);
+    bool orbit_start(const Location &requested_center, bool default_lat, bool default_lng, bool default_alt, float radius_m, float speed_ms, float turns, ORBIT_YAW_BEHAVIOUR yaw_behaviour);
     void orbit_run();
     void orbit_apply_yaw_behaviour();
     bool orbit_yaw_to_center_rad(const Vector2p &pos_ne_m, float &yaw_rad) const;

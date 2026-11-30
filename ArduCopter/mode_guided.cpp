@@ -1341,8 +1341,9 @@ bool ModeGuided::resume()
 
 #if AC_COPTER_MODEGUIDED_ORBIT_ENABLED
 // orbit_start - initialise guided controller to fly a circle around a specified location
-// MAV_CMD_DO_ORBIT's defaults are resolved here: default_center_ne uses the
-// current centre while orbiting and the current position otherwise,
+// MAV_CMD_DO_ORBIT's defaults are resolved here: default_lat and
+// default_lng each use that coordinate of the current centre while
+// orbiting and of the current position otherwise,
 // default_alt uses the current altitude, a NaN radius_m (signed, negative
 // for counter-clockwise) keeps the current radius and direction while
 // orbiting and uses CIRCLE_RADIUS_M and CIRCLE_RATE's direction otherwise,
@@ -1350,26 +1351,30 @@ bool ModeGuided::resume()
 // speed_ms otherwise uses CIRCLE_RATE, and NaN turns keeps the current turn
 // count while orbiting and orbits forever otherwise
 // returns false if the orbit cannot be flown
-bool ModeGuided::orbit_start(const Location &requested_center, bool default_center_ne, bool default_alt, float radius_m, float speed_ms, float turns, ORBIT_YAW_BEHAVIOUR yaw_behaviour)
+bool ModeGuided::orbit_start(const Location &requested_center, bool default_lat, bool default_lng, bool default_alt, float radius_m, float speed_ms, float turns, ORBIT_YAW_BEHAVIOUR yaw_behaviour)
 {
     // a finished orbit has switched to holding position
     const bool already_orbiting = (guided_mode == SubMode::Orbit);
 
     Location circle_center = requested_center;
-    if (default_center_ne || default_alt) {
+    if (default_lat || default_lng || default_alt) {
         Location here;
         if (!ahrs.get_location(here)) {
             return false;
         }
-        if (default_center_ne) {
+        if (default_lat || default_lng) {
             Location center_ne = here;
             if (already_orbiting) {
                 // only the horizontal position is used, so a terrain-relative
                 // centre needs no altitude conversion
                 UNUSED_RESULT(ahrs.get_location_from_origin_offset_NED(center_ne, copter.circle_nav->get_center_NED_m()));
             }
-            circle_center.lat = center_ne.lat;
-            circle_center.lng = center_ne.lng;
+            if (default_lat) {
+                circle_center.lat = center_ne.lat;
+            }
+            if (default_lng) {
+                circle_center.lng = center_ne.lng;
+            }
         }
         if (default_alt) {
             circle_center.copy_alt_from(here);
