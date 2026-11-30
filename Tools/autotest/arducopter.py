@@ -23624,6 +23624,27 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.wait_circle_direction(orbit_center, 10, ccw=False, sweep_deg=540, epsilon_m=5, timeout=120)
         self.do_RTL()
 
+    def DO_ORBIT_InitialHeading(self):
+        '''check ORBIT_YAW_BEHAVIOUR_HOLD_INITIAL_HEADING holds the heading the command arrived at'''
+        self.takeoff(20, mode='GUIDED')
+        self.guided_achieve_heading(90, timeout=60)
+
+        # the approach flies north, facing its direction of travel
+        home = self.home_position_as_location()
+        orbit_center = self.offset_location_ne(home, 60, 0)
+        self.run_cmd_int(
+            mavutil.mavlink.MAV_CMD_DO_ORBIT,
+            p1=10,
+            p3=mavutil.mavlink.ORBIT_YAW_BEHAVIOUR_HOLD_INITIAL_HEADING,
+            p5=int(orbit_center.lat * 1e7),
+            p6=int(orbit_center.lng * 1e7),
+            p7=20,
+            frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT,
+        )
+        self.wait_circling_point_with_radius(orbit_center, want_radius=10, epsilon=5, min_circle_time=5, track_angle=False)
+        self.wait_heading(90, accuracy=10, minimum_duration=5, timeout=30)
+        self.do_RTL()
+
     def DO_CHANGE_SPEED_in_guided(self):
         '''test Copter DO_CHANGE_SPEED handling in guided mode'''
         self.takeoff(20, mode='GUIDED')
@@ -27788,6 +27809,7 @@ return update, 1000
             self.DO_ORBIT_InterruptedApproach,
             self.DO_ORBIT_Rejected,
             self.DO_ORBIT_NaNTurnsNewOrbit,
+            self.DO_ORBIT_InitialHeading,
             self.DO_CHANGE_SPEED_in_guided,
             self.RPLidarA1,
             self.RCProtocolFailsafe,
