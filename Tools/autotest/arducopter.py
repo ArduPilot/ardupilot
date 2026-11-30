@@ -23416,6 +23416,12 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             p7=20,    # altitude 20m
             frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT,
         )
+        # during the approach the local position target is the nearest
+        # point on the circle, 40m north of home (the EKF origin)
+        self.set_message_rate_hz(mavutil.mavlink.MAVLINK_MSG_ID_POSITION_TARGET_LOCAL_NED, 10)
+        m = self.assert_receive_message('POSITION_TARGET_LOCAL_NED', timeout=2, verbose=True)
+        if abs(m.x - 40) > 2 or abs(m.y) > 2:
+            raise NotAchievedException("Approach target (%.1f, %.1f) is not the circle edge" % (m.x, m.y))
         self.wait_circling_point_with_radius(
             orbit_center,
             want_radius=10,
