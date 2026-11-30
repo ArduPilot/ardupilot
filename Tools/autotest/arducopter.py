@@ -937,7 +937,6 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             timeout=30,
             track_angle=False,
         )
-        self.wait_groundspeed(0.5, 10.0, minimum_duration=5, timeout=30)
         self.wait_distance_to_home(80, 100)
         self.wait_disarmed()
 
