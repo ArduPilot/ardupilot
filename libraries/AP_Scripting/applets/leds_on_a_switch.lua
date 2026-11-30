@@ -12,7 +12,7 @@ local MAV_SEVERITY = {EMERGENCY=0, ALERT=1, CRITICAL=2, ERROR=3, WARNING=4, NOTI
 local prev_pos = -1
 
 function update()
-    local sw_pos = rc:get_aux_cached(300)
+    local sw_pos = auxfunc:get_cached(300)
     if sw_pos ~= prev_pos then
         if sw_pos == AuxSwitchPos.LOW then
             NTF_LED_BRIGHT:set(0)

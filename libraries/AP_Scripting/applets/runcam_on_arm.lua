@@ -2,7 +2,7 @@
 --
 -- ArduPilot can turn a RUNCAM on and off with a TX switch if you set
 -- its function to 78:RunCamControl. This script uses
--- `rc:run_aux_function()' to start and stop the camera without human
+-- `auxfunc:run_function()' to start and stop the camera without human
 -- intervention or a separate RC channel.
 --
 -- An interesting aspect of this script is variable rescheduling
@@ -49,10 +49,10 @@ function update()
       -- a state transition has occurred
       if is_armed then
          gcs:send_text(MAV_SEVERITY.INFO, "RUNCAM on")
-         rc:run_aux_function(RC_OPTION.RunCamControl, AuxSwitchPos.HIGH)
+         auxfunc:run_function(RC_OPTION.RunCamControl, AuxSwitchPos.HIGH)
       else
          gcs:send_text(MAV_SEVERITY.INFO, "RUNCAM off")
-         rc:run_aux_function(RC_OPTION.RunCamControl, AuxSwitchPos.LOW)
+         auxfunc:run_function(RC_OPTION.RunCamControl, AuxSwitchPos.LOW)
       end
       delay = DELAY_LONG
    end

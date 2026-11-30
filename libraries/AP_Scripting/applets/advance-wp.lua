@@ -107,7 +107,7 @@ function update()
     local advance_opt = WAYPT_ADVANCE:get()
     if not advance_opt then return update, RUN_INTERVAL_MS end
 
-    local adv_sw_pos = rc:get_aux_cached(advance_opt)
+    local adv_sw_pos = auxfunc:get_cached(advance_opt)
     if not adv_sw_pos then return update, RUN_INTERVAL_MS end
 
     local num_commands = mission:num_commands()
@@ -129,7 +129,7 @@ function update()
     local announce_opt = WAYPT_ANNOUNCE:get()
     if not announce_opt then return update, RUN_INTERVAL_MS end
 
-    local ann_sw_pos = rc:get_aux_cached(announce_opt)
+    local ann_sw_pos = auxfunc:get_cached(announce_opt)
     if not ann_sw_pos then return update, RUN_INTERVAL_MS end
 
     local now = millis()

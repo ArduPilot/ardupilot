@@ -72,7 +72,7 @@ local function update_kill()
    if THR_KILL_CHAN:get() <= 0 then
       return
    end
-   local sw_pos = rc:get_aux_cached(THR_KILL_FUNC:get())
+   local sw_pos = auxfunc:get_cached(THR_KILL_FUNC:get())
    if not sw_pos then
       sw_pos = THR_KILL_DEF:get()
    end
