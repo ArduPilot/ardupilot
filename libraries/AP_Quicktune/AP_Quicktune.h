@@ -10,7 +10,7 @@
 
 #include <AC_AttitudeControl/AC_AttitudeControl.h>
 #include <AP_Param/AP_Param.h>
-#include <RC_Channel/RC_Channel.h>
+#include <AP_AuxFunc/AP_AuxFunc.h>
 
 class AP_Quicktune {
 public:
@@ -29,7 +29,7 @@ public:
     static const struct AP_Param::GroupInfo var_info[];
 
     void update(bool mode_supports_quicktune);
-    void update_switch_pos(const RC_Channel::AuxSwitchPos ch_flag);
+    void update_switch_pos(const AP_AuxFunc::SwitchPos ch_flag);
 
 private:
 
@@ -49,7 +49,7 @@ private:
     AP_UInt16 options;
     AP_Int8 angle_max;
 
-    // Low, Mid and High must be in the same positions as they are in RC_Channel::AuxSwitchPos
+    // Low, Mid and High must be in the same positions as they are in AP_AuxFunc::SwitchPos
     enum class SwitchPos : uint8_t {
         LOW,
         MID,
