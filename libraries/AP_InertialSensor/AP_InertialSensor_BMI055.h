@@ -64,4 +64,8 @@ private:
 
     enum Rotation rotation;
     uint8_t temperature_counter;
+
+    // true once the backlog found by the first FIFO read has been discarded
+    bool discarded_first_accel_read;
+    bool discarded_first_gyro_read;
 };
