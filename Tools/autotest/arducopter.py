@@ -23503,6 +23503,51 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.progress("NaN turns test passed - turn count preserved, speed updated")
         self.do_RTL()
 
+    def DO_ORBIT_InterruptedApproach(self):
+        '''check an orbit started at its edge after an interrupted approach stays on its own circle'''
+        self.takeoff(20, mode='GUIDED')
+        home = self.home_position_as_location()
+
+        self.progress("Start an orbit far away, then interrupt the approach to it")
+        far_center = self.offset_location_ne(home, 200, 0)
+        self.run_cmd_int(
+            mavutil.mavlink.MAV_CMD_DO_ORBIT,
+            p1=10,
+            p5=int(far_center.lat * 1e7),
+            p6=int(far_center.lng * 1e7),
+            p7=20,
+            frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT,
+        )
+        self.wait_distance_to_home(30, 1000)
+        self.set_rc(3, 1500)
+        self.change_mode('LOITER')
+        self.wait_groundspeed(0, 0.2, minimum_duration=5)
+        self.change_mode('GUIDED')
+        self.delay_sim_time(5, reason="vehicle to settle in Guided")
+
+        self.progress("Orbit a new centre with the vehicle already on its edge")
+        # AC_Circle counts the vehicle as on the edge only within 0.1m in
+        # three dimensions, so the centre is placed at the current altitude
+        m = self.assert_receive_message('GLOBAL_POSITION_INT')
+        here = vehicle_test_suite.Location.latlon_only(m.lat * 1e-7, m.lon * 1e-7)
+        near_center = self.offset_location_ne(here, 0, 10)
+        self.run_cmd_int(
+            mavutil.mavlink.MAV_CMD_DO_ORBIT,
+            p1=10,
+            p5=int(near_center.lat * 1e7),
+            p6=int(near_center.lng * 1e7),
+            p7=m.relative_alt * 0.001,
+            frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT,
+        )
+        tstart = self.get_sim_time()
+        while self.get_sim_time_cached() - tstart < 30:
+            distance = self.get_distance(near_center, self.get_location())
+            self.progress("distance from new centre: %.1fm" % distance)
+            if distance > 20:
+                raise NotAchievedException("Left the new orbit (%.1fm from its centre)" % distance)
+        self.wait_circling_point_with_radius(near_center, want_radius=10, epsilon=5, track_angle=False)
+        self.do_RTL()
+
     def DO_CHANGE_SPEED_in_guided(self):
         '''test Copter DO_CHANGE_SPEED handling in guided mode'''
         self.takeoff(20, mode='GUIDED')
@@ -27664,6 +27709,7 @@ return update, 1000
             self.RudderDisarmMidair,
             self.NoArmWithoutMissionItems,
             self.DO_ORBIT,
+            self.DO_ORBIT_InterruptedApproach,
             self.DO_CHANGE_SPEED_in_guided,
             self.RPLidarA1,
             self.RCProtocolFailsafe,
