@@ -27428,6 +27428,17 @@ return update, 1000
         downloaded = self.download_using_mission_protocol(mavutil.mavlink.MAV_MISSION_TYPE_MISSION)
         self.check_mission_waypoint_items_same(short_mission, downloaded)
 
+        self.start_subtest("A rejected FTP mission upload leaves the mission unchanged")
+        self.upload_using_mission_protocol(mavutil.mavlink.MAV_MISSION_TYPE_MISSION, long_mission)
+        bad_mission = make_mission([(100, 0), (100, -100), (0, -100)], 30)
+        # the vehicle refuses a DO_JUMP to item 0
+        bad_mission[3] = self.create_MISSION_ITEM_INT(mavutil.mavlink.MAV_CMD_DO_JUMP, p1=0, p2=1)
+        self.correct_wp_seq_numbers(bad_mission)
+        if ftp_upload_mission(bad_mission):
+            raise NotAchievedException("FTP mission upload with a bad item succeeded")
+        downloaded = self.download_using_mission_protocol(mavutil.mavlink.MAV_MISSION_TYPE_MISSION)
+        self.check_mission_waypoint_items_same(long_mission, downloaded)
+
         self.start_subtest("A shorter mission uploaded over FTP replaces the running mission")
         new_offsets = [(100, 0), (100, -100), (0, -100)]
         new_mission = make_mission(new_offsets, 30)
