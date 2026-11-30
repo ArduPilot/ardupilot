@@ -415,7 +415,9 @@ bool AP_Filesystem_Mission::finish_upload_mission(const struct header &hdr, cons
     auto &mission = AP::mission();
     WITH_SEMAPHORE(mission.get_semaphore());
     if ((hdr.options & unsigned(Options::NO_CLEAR)) == 0) {
-        mission.clear();
+        // replace the mission as a MAVLink mission upload does.
+        // clear() is not used as it refuses while the mission is running
+        mission.truncate(hdr.num_items);
     }
     for (uint32_t i=0; i<hdr.num_items; i++) {
         mavlink_mission_item_int_t m {};
