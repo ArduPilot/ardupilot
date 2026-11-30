@@ -23794,6 +23794,36 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             if self.heading_delta(got, want) > 20:
                 raise NotAchievedException("Not facing the centre (heading %.0f, centre at %.0f)" % (got, want))
 
+    def DO_ORBIT_TerrainRelative(self):
+        '''check a terrain-relative orbit reports its centre at its terrain altitude'''
+        self.install_terrain_handlers_context()
+        self.takeoff(20, mode='GUIDED')
+        home = self.home_position_as_location()
+        # the ground rises about 8m from home to here
+        orbit_center = self.offset_location_ne(home, 0, -400)
+        terrain_amsl = self.get_terrain_height_at(orbit_center)
+        home_amsl = home.get_alt_m(AltFrame.ABSOLUTE)
+        # the EKF origin is at home, so a target reported relative to the
+        # origin rather than the terrain is wrong by the difference
+        self.progress("terrain at centre %.1fm, home %.1fm" % (terrain_amsl, home_amsl))
+        if abs(terrain_amsl - home_amsl) < 3:
+            raise NotAchievedException("Terrain at the centre is too close to home's altitude to test with")
+        self.run_cmd_int(
+            mavutil.mavlink.MAV_CMD_DO_ORBIT,
+            p1=10,
+            p5=int(orbit_center.lat * 1e7),
+            p6=int(orbit_center.lng * 1e7),
+            p7=30,
+            frame=mavutil.mavlink.MAV_FRAME_GLOBAL_TERRAIN_ALT,
+        )
+        self.wait_circling_point_with_radius(orbit_center, want_radius=10, epsilon=5, min_circle_time=5, track_angle=False)
+        self.set_message_rate_hz(mavutil.mavlink.MAVLINK_MSG_ID_POSITION_TARGET_GLOBAL_INT, 10)
+        m = self.assert_receive_message('POSITION_TARGET_GLOBAL_INT', timeout=2, verbose=True)
+        want_alt = terrain_amsl + 30
+        if abs(m.alt - want_alt) > 1:
+            raise NotAchievedException("Target altitude %.1fm AMSL, want %.1fm" % (m.alt, want_alt))
+        self.do_RTL()
+
     def DO_CHANGE_SPEED_in_guided(self):
         '''test Copter DO_CHANGE_SPEED handling in guided mode'''
         self.takeoff(20, mode='GUIDED')
@@ -27961,6 +27991,7 @@ return update, 1000
             self.DO_ORBIT_InitialHeading,
             self.DO_ORBIT_Defaults,
             self.DO_ORBIT_FaceCentreWithCircleOptions,
+            self.DO_ORBIT_TerrainRelative,
             self.DO_CHANGE_SPEED_in_guided,
             self.RPLidarA1,
             self.RCProtocolFailsafe,
