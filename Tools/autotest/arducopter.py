@@ -27472,6 +27472,32 @@ return update, 1000
         self.change_mode('RTL')
         self.wait_disarmed(timeout=180)
 
+    def ClearWaypointsWhileRunning(self):
+        '''the Clear Waypoints aux function reports that it is refused while the mission is running'''
+        self.set_parameter("RC7_OPTION", 58)  # clear waypoints
+        self.set_rc(7, 1000)
+        self.wait_ready_to_arm()
+        self.upload_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 300, 0, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_RETURN_TO_LAUNCH, 0, 0, 0),
+        ])
+        self.assert_mission_count(4)
+        self.change_mode('LOITER')
+        self.arm_vehicle()
+        self.change_mode('AUTO')
+        self.set_rc(3, 1500)
+        self.wait_current_waypoint(2, timeout=60)
+
+        self.context_collect('STATUSTEXT')
+        self.set_rc(7, 2000)
+        self.wait_statustext("Clear WP refused: mission running", check_context=True)
+        self.set_rc(7, 1000)
+        self.assert_mission_count(4)
+
+        self.change_mode('RTL')
+        self.wait_disarmed(timeout=120)
+
     def tests2b(self):
         '''return list of all tests'''
         ret = ([
@@ -27486,6 +27512,7 @@ return update, 1000
             self.FenceFloorEnabledLanding,
             self.FenceUpload_MissionItem,
             self.FTPMissionUploadWhileRunning,
+            self.ClearWaypointsWhileRunning,
             self.GPSGlitchLoiter,
             self.AirModeStabZeroThrottle,
             self.SimpleMode,
