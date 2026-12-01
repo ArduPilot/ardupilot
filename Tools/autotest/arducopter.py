@@ -22759,6 +22759,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.MotorTest,
             self.EKFSource,
             self.StabilizeEntryInRCFailsafeWhileDisarmed,
+            self.TurtleEntryWithThrottleUpWhileDisarmed,
             self.HeightKeptOnAidingLossWithAltOffset,
             self.HeightKeptOnAidingLossWithOgnHgtMask,
             self.AHRSSwitchBackendPositionReset,
@@ -26526,6 +26527,42 @@ return update()
         self.context_pop()
         self.change_mode('LOITER')
         self.do_RTL()
+
+    def TurtleEntryWithThrottleUpWhileDisarmed(self):
+        '''test Turtle may be entered with the throttle up while disarmed, but is not armed'''
+        self.set_parameter("SERVO_DSHOT_ESC", 1)
+        self.wait_ready_to_arm()
+        # Turtle's throttle is centred on its trim, so 1000 is raised
+        self.set_rc(3, 1000)
+        self.change_mode('TURTLE', timeout=10)
+        # turtle must not arm itself as the sticks have not been
+        # centred with the throttle at zero since entering the mode
+        self.delay_sim_time(3, reason="turtle must not arm itself")
+        if self.armed():
+            raise NotAchievedException("Turtle armed itself with throttle raised on entry")
+        # nor may it be armed in the normal way
+        self.try_arm(result=False)
+        if self.armed():
+            raise NotAchievedException("Turtle armed with throttle raised on entry")
+        # nor by forcing the arm
+        self.run_cmd(
+            mavutil.mavlink.MAV_CMD_COMPONENT_ARM_DISARM,
+            p1=1,  # ARM
+            p2=2989,  # force
+            want_result=mavutil.mavlink.MAV_RESULT_FAILED,
+        )
+        if self.armed():
+            raise NotAchievedException("Turtle force-armed with throttle raised on entry")
+        # once the sticks are centred with the throttle at zero,
+        # raising the throttle arms turtle mode, and lowering it disarms
+        self.set_rc(3, 1500)
+        self.delay_sim_time(1, reason="turtle to see the sticks centred")
+        self.set_rc(3, 2000)
+        self.wait_armed()
+        self.set_rc(3, 1500)
+        self.wait_disarmed()
+        self.change_mode('LOITER')
+        self.set_rc(3, 1000)
 
     def StabilizeEntryInRCFailsafeWhileDisarmed(self):
         '''test Stabilize may be entered in RC failsafe while disarmed, but not armed'''
