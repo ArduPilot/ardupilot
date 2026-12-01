@@ -232,7 +232,7 @@ FOLLP_SIM_TLF_FN = bind_add_param("SIM_TLF_FN", 17, 302)
     // @Description: P term for the crosstrack/heading PID controller
     // @Range: 0 1
 --]]
-FOLLP_XT_P = bind_add_param("XT_P", 20, 0.8)
+FOLLP_XT_P = bind_add_param("XT_P", 20, 0.4)
 
 --[[
     // @Param: FOLLP_XT_I
@@ -240,7 +240,7 @@ FOLLP_XT_P = bind_add_param("XT_P", 20, 0.8)
     // @Description: I term for the crosstrack/heading PID controller
     // @Range: 0 1
 --]]
-FOLLP_XT_I = bind_add_param("XT_I", 21, 0.01)
+FOLLP_XT_I = bind_add_param("XT_I", 21, 0)
 
 --[[
     // @Param: FOLLP_XT_D
@@ -248,7 +248,7 @@ FOLLP_XT_I = bind_add_param("XT_I", 21, 0.01)
     // @Description: D term for the crosstrack/heading PID controller
     // @Range: 0 1
 --]]
-FOLLP_XT_D = bind_add_param("XT_D", 22, 0.5)
+FOLLP_XT_D = bind_add_param("XT_D", 22, 1.5)
 
 --[[
     // @Param: FOLLP_XT_MAX
