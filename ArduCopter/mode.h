@@ -1986,12 +1986,30 @@ public:
     bool enabled() const override;
 
 protected:
+
+    bool _pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const override;
+
     const char *name() const override { return "Turtle"; }
     const char *name4() const override { return "TRTL"; }
 
 private:
     void arm_motors();
     void disarm_motors();
+
+    // returns true if the motors may be armed by raising the throttle;
+    // sends the reason to the GCS if not
+    bool ok_to_arm_motors();
+
+    // true once the sticks have been centred with the throttle at zero
+    // since entering the mode
+    bool sticks_centred_seen;
+    // the checks for arming the motors are made once each time the
+    // throttle is raised from zero; these hold the result
+    bool arm_checks_done;
+    bool arm_checks_passed;
+    // true while arm_motors() is telling the arming library it is
+    // arming; the mode's pre-arm checks refuse any other arming
+    bool arming_itself;
 
     float motors_output;
     Vector2f motors_input;
