@@ -1863,6 +1863,8 @@ public:
 
 protected:
 
+    bool _pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const override;
+
     const char *name() const override { return "SystemID"; }
     const char *name4() const override { return "SYSI"; }
 
@@ -1903,6 +1905,10 @@ private:
     AP_Float time_fade_out;     // Time to reach zero amplitude after chirp finishes
 
     bool att_bf_feedforward;        // Setting of attitude_control->get_bf_feedforward
+
+    // true if the mode was entered while disarmed, in which case it
+    // does nothing; system identification can only be done in flight
+    bool entered_disarmed;
     float waveform_time;            // Time reference for waveform
     float waveform_sample;          // Current waveform sample
     float waveform_freq_rads;       // Instantaneous waveform frequency
