@@ -1029,6 +1029,46 @@ class AutoTestSub(vehicle_test_suite.TestSuite):
         self._MAV_CMD_CONDITION_YAW(self.run_cmd)
         self._MAV_CMD_CONDITION_YAW(self.run_cmd_int)
 
+    def TetherTurns(self):
+        '''check TetherTrn counts yaw turns in both directions'''
+        def turn_to(heading):
+            self.run_cmd(
+                mavutil.mavlink.MAV_CMD_CONDITION_YAW,
+                p1=heading,
+                p2=30,  # deg/s
+                p3=0,  # shortest direction
+                p4=0,  # absolute angle
+            )
+            self.wait_heading(heading, minimum_duration=2, timeout=60)
+            self.drain_mav()
+            return self.assert_receive_named_value_float('TetherTrn').value
+
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.change_mode('GUIDED')
+
+        # turns are counted in quarters, so stop in the middle of each
+        # one.  The count can be non-zero at boot, so only check
+        # changes from the first reading.
+        heading = 225
+        start_turns = turn_to(heading)
+
+        quarters = 0
+        for name, direction, count in [
+                ("Clockwise", 1, 4),
+                ("Counter-clockwise, past the starting point", -1, 8),
+                ("Clockwise, back to the starting point", 1, 4),
+        ]:
+            self.start_subtest(name)
+            for _ in range(count):
+                heading = (heading + direction * 90) % 360
+                quarters += direction
+                turns = turn_to(heading) - start_turns
+                if abs(turns - quarters / 4) > 0.01:
+                    raise NotAchievedException("Expected %.2f turns, got %.2f" % (quarters / 4, turns))
+
+        self.disarm_vehicle()
+
     def MAV_CMD_DO_REPOSITION(self):
         """Move vehicle using MAV_CMD_DO_REPOSITION"""
         # Dive so that rangefinder is in range, required for MAV_FRAME_GLOBAL_TERRAIN_ALT
@@ -2012,6 +2052,7 @@ class AutoTestSub(vehicle_test_suite.TestSuite):
             self.MAV_CMD_MISSION_START,
             self.MAV_CMD_DO_CHANGE_SPEED,
             self.MAV_CMD_CONDITION_YAW,
+            self.TetherTurns,
             self.MAV_CMD_DO_REPOSITION,
             self.TerrainMission,
             self.SetGlobalOrigin,
