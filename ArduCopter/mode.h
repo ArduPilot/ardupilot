@@ -889,8 +889,16 @@ public:
 
 protected:
 
+    bool _pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const override;
+
     const char *name() const override { return "Autotune"; }
     const char *name4() const override { return "ATUN"; }
+
+private:
+
+    // true if the mode was entered while disarmed, in which case it
+    // does nothing; autotune can only be started in flight
+    bool entered_disarmed;
 };
 #endif
 
