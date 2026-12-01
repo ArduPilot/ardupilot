@@ -28,6 +28,7 @@ public:
     AP_CustomControl_INDI(AP_CustomControl& frontend, float dt);
 
     void update() override;
+    bool can_run() override;
     void reset(void) override;
 
     static const struct AP_Param::GroupInfo var_info[];
@@ -39,6 +40,7 @@ private:
     float _q_scale;            // dynamic pressure relative to the reference, last step
     bool _was_flying;
     bool _rate_warned;        // the loop-rate warning has been sent
+    bool _prior_warned;       // the invalid-prior warning has been sent
     uint32_t _airborne_ms;    // when the vehicle left the ground, 0 while on it
     bool _airborne_latched;   // has been above the launch height this flight
 
