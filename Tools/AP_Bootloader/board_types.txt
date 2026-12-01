@@ -719,6 +719,7 @@ AP_HW_CoreWingF405WMiniV2            7131
 AP_HW_LECTRON_Pi5_H7            7140
 AP_HW_LECTRON_H7_CORE           7141
 AP_HW_LECTRON_H7_FPV            7144
+AP_HW_LECTRON_H7_FPV_PRO        7145
 
 # IDs 7150-7159 reserved for SED
 AP_HW_SED_FC_H753                    7150
