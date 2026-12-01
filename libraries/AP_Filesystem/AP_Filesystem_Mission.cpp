@@ -434,6 +434,10 @@ bool AP_Filesystem_Mission::finish_upload_mission(const struct header &hdr, cons
     const uint8_t *items = &b[sizeof(hdr)];
 
     // check every item, and that they fit, before changing the mission
+    const bool full_upload = (hdr.options & unsigned(Options::NO_CLEAR)) == 0;
+    if (full_upload && hdr.start != 0) {
+        return false;
+    }
     if (uint32_t(hdr.start) + hdr.num_items > mission.num_commands_max()) {
         return false;
     }
@@ -444,7 +448,7 @@ bool AP_Filesystem_Mission::finish_upload_mission(const struct header &hdr, cons
         }
     }
 
-    if ((hdr.options & unsigned(Options::NO_CLEAR)) == 0) {
+    if (full_upload) {
         // replace the mission as a MAVLink mission upload does.
         // clear() is not used as it refuses while the mission is running
         mission.truncate(hdr.num_items);
