@@ -887,7 +887,7 @@ void AP_INDI::write_log()
                                 _omega_dot.x, _omega_dot.y, _omega_dot.z,
                                 _fallback_mask, _triggers, _pulse_count, _sat_mask, _align_adj);
     _triggers = 0;
-#endif
+#endif  // HAL_LOGGING_ENABLED
 }
 
 #endif // AP_INDI_ENABLED

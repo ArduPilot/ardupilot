@@ -7,4 +7,4 @@
 // SITL only until the validation in SPEC.md is complete.
 #ifndef AP_INDI_ENABLED
 #define AP_INDI_ENABLED CONFIG_HAL_BOARD == HAL_BOARD_SITL
-#endif
+#endif  // AP_INDI_ENABLED
