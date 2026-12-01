@@ -1005,6 +1005,8 @@ public:
 
 protected:
 
+    bool _pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const override;
+
     const char *name() const override { return "Flip"; }
     const char *name4() const override { return "FLIP"; }
 
@@ -1021,6 +1023,10 @@ private:
         Abandon
     };
     bool abandon_requested;
+
+    // true if the mode was entered while disarmed, in which case it
+    // does nothing; Flip can only be performed in flight
+    bool entered_disarmed;
     FlipState _state;                   // current state of flip
     Mode::Number  orig_control_mode;    // flight mode when flip was initiated
     uint32_t start_time_ms;
