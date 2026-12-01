@@ -27495,6 +27495,11 @@ return update, 1000
         self.set_rc(7, 1000)
         self.assert_mission_count(4)
 
+        # over MAVLink the refusal is reported in the command's result
+        self.run_auxfunc(58, 2, want_result=mavutil.mavlink.MAV_RESULT_FAILED)
+        self.assert_mission_count(4)
+        self.run_auxfunc(58, 0)
+
         self.change_mode('RTL')
         self.wait_disarmed(timeout=120)
 
