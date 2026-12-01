@@ -27,7 +27,7 @@ public:
 
     void init(void);
     void update(void);
-    void motor_set(Vector3f motor_out, uint8_t skip_mask);
+    void motor_set(Vector3f motor_out);
     void set_custom_controller(bool enabled);
     void reset_main_att_controller(void);
     bool is_safe_to_run(void);
@@ -61,7 +61,6 @@ protected:
     // Intersampling period in seconds
     float _dt;
     bool _custom_controller_active;
-    uint8_t _fallback_mask;     // axes the backend handed back to the main controller
 
     // References to external libraries
     AP_AHRS_View*& _ahrs;

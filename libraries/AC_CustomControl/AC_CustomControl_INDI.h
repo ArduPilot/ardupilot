@@ -15,8 +15,7 @@
   see libraries/AP_INDI/SPEC.md. The attitude loop is a fixed-gain P
   on the attitude error from the stock attitude controller's target,
   over-driven while the effectiveness is uncertain. Axes the
-  identification gives up on are reported through get_fallback_mask()
-  and the frontend leaves them to the stock rate PID.
+  identification gives up on fall back internally to the stock rate PID.
 
   This backend builds on the earlier, unmerged INDI work by Emre
   Saldiran: the INDI custom controller backend of ArduPilot/ardupilot
@@ -31,7 +30,6 @@ public:
 
     Vector3f update() override;
     void reset(void) override;
-    uint8_t get_fallback_mask() const override { return _indi.get_fallback_mask(); }
 
     static const struct AP_Param::GroupInfo var_info[];
 
@@ -64,6 +62,8 @@ protected:
 
     float _motor_speed_meas_radps[4];  // current motor speed in rad/s, quad-X order of PR 21699
     bool _act_src_warned;      // the frame-not-supported warning has been sent
+    uint8_t _fallback_mask;    // axes currently handed back to the stock rate PID
+    Vector3f _fallback_integrator;  // tracked stock rate PID integrator on fallen-back axes
 };
 
 #endif // AP_COPTER_CUSTOMCONTROL_INDI_ENABLED
