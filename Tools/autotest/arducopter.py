@@ -22760,6 +22760,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.EKFSource,
             self.StabilizeEntryInRCFailsafeWhileDisarmed,
             self.TurtleEntryWithThrottleUpWhileDisarmed,
+            self.FlipAuxSwitchWhileDisarmed,
             self.HeightKeptOnAidingLossWithAltOffset,
             self.HeightKeptOnAidingLossWithOgnHgtMask,
             self.AHRSSwitchBackendPositionReset,
@@ -26527,6 +26528,20 @@ return update()
         self.context_pop()
         self.change_mode('LOITER')
         self.do_RTL()
+
+    def FlipAuxSwitchWhileDisarmed(self):
+        '''test the Flip aux switch while disarmed enters Flip and releasing it returns to the mode switch's mode'''
+        self.set_parameter("RC9_OPTION", 2)  # Flip
+        self.set_rc(9, 1000)
+        self.set_rc(5, 1700)  # FLTMODE5, Loiter
+        self.wait_mode('LOITER')
+        self.wait_ready_to_arm()
+        self.set_rc(9, 2000)
+        self.wait_mode('FLIP')
+        self.set_rc(9, 1000)
+        self.wait_mode('LOITER')
+        self.arm_vehicle()
+        self.disarm_vehicle()
 
     def TurtleEntryWithThrottleUpWhileDisarmed(self):
         '''test Turtle may be entered with the throttle up while disarmed, but is not armed'''
