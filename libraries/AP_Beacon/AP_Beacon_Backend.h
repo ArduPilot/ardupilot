@@ -29,7 +29,7 @@ public:
     AP_Beacon_Backend(AP_Beacon &frontend);
 
     // return true if sensor is basically healthy (we are receiving data)
-    virtual bool healthy() = 0;
+    bool healthy() const;
 
     // update
     virtual void update() = 0;
@@ -64,6 +64,8 @@ protected:
     Vector3f correct_for_orient_yaw(const Vector3f &vector);
 
     AP_HAL::UARTDriver *uart;
+
+    uint32_t last_update_ms;    // last time data was received, zero if never
 };
 
 #endif  // AP_BEACON_ENABLED

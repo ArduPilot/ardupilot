@@ -13,16 +13,12 @@ public:
     // constructor
     AP_Beacon_SITL(AP_Beacon &frontend);
 
-    // return true if sensor is basically healthy (we are receiving data)
-    bool healthy() override;
-
     // update
     void update() override;
 
 private:
     SITL::SIM *sitl;
     uint8_t next_beacon;
-    uint32_t last_update_ms;
 };
 
 #endif // AP_BEACON_SITL_ENABLED
