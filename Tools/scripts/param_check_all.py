@@ -31,9 +31,6 @@ periph_hwdefs_to_skip = set([  # Most of these fail due to NET_ params
 sitl_params_to_skip = set([
     'default_params/blimp.parm',
     'default_params/stratoblimp.parm',
-    'default_params/motorboat.parm',
-    'default_params/sub.parm',
-    'default_params/sub-6dof.parm',
     # PPP-only AP_Periph params (NET_PPP_BAUD) are not in the default
     # AP_Periph metadata, the same reason CubeRedPrimary-PPPGW and
     # Pixhawk6X-PPPGW are in periph_hwdefs_to_skip above.
