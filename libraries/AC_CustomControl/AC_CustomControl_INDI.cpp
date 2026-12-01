@@ -191,9 +191,17 @@ Vector3f AC_CustomControl_INDI::update()
         in.rate_target[i] = _ang_bw * _indi.get_att_gain_scale(i) * attitude_error[i] + ang_vel_body_feedforward[i];
     }
     in.gyro = _ahrs->get_gyro_latest();
-    // the main rate controller has already run this loop; on axes handed
-    // back to it these are the commands the motors will see
-    in.u_applied = Vector3f(_motors->get_roll(), _motors->get_pitch(), _motors->get_yaw());
+    // the main rate controller has already run this loop with a zeroed
+    // integrator (AC_CustomControl::motor_set() clears it each tick).
+    // On axes already handed back, add our tracked integrator so
+    // u_applied matches what the motors will see.
+    const Vector3f stock_out(_motors->get_roll(), _motors->get_pitch(), _motors->get_yaw());
+    in.u_applied = stock_out;
+    for (uint8_t i = 0; i < AP_INDI::NUM_AXES; i++) {
+        if (_fallback_mask & (1U << i)) {
+            in.u_applied[i] = stock_out[i] + _fallback_integrator[i];
+        }
+    }
     in.saturated[0] = _motors->limit.roll;
     in.saturated[1] = _motors->limit.pitch;
     in.saturated[2] = _motors->limit.yaw;
@@ -221,7 +229,37 @@ Vector3f AC_CustomControl_INDI::update()
     }
 
     _indi.update(in);
-    return _indi.get_output();
+    Vector3f out = _indi.get_output();
+
+    // Handle per-axis fallback internally so AC_CustomControl stays
+    // untouched. Because motor_set() zeroes the stock rate PID
+    // integrators after update(), we track the stock integrator here on
+    // fallen-back axes and seed it from the last INDI output on handover.
+    const uint8_t fallback = _indi.get_fallback_mask();
+    if (fallback != 0) {
+        const uint8_t newly = fallback & ~_fallback_mask;
+        AC_PID *const pids[AP_INDI::NUM_AXES] = {
+            &_att_control->get_rate_roll_pid(),
+            &_att_control->get_rate_pitch_pid(),
+            &_att_control->get_rate_yaw_pid(),
+        };
+        for (uint8_t i = 0; i < AP_INDI::NUM_AXES; i++) {
+            const uint8_t bit = 1U << i;
+            if (!(fallback & bit)) {
+                continue;
+            }
+            const float imax = pids[i]->imax();
+            if (newly & bit) {
+                _fallback_integrator[i] = constrain_float(out[i], -imax, imax);
+            } else {
+                const float i_step = pids[i]->get_i();
+                out[i] = stock_out[i] + _fallback_integrator[i];
+                _fallback_integrator[i] = constrain_float(_fallback_integrator[i] + i_step, -imax, imax);
+            }
+        }
+    }
+    _fallback_mask = fallback;
+    return out;
 }
 
 /*
@@ -278,7 +316,7 @@ bool AC_CustomControl_INDI::get_motor_speed(void)
     motor_speed_hz[3] = temp[2];
 #else
     return false;
-#endif
+#endif  // HAL_WITH_ESC_TELEM
     for (uint8_t i=0; i < 4; i++) {
         _motor_speed_meas_radps[i] = motor_speed_hz[i] * M_2PI;
     }
@@ -345,6 +383,8 @@ bool AC_CustomControl_INDI::motor_speed_actuator_state(Vector3f &u_measured)
 void AC_CustomControl_INDI::reset(void)
 {
     init_indi();
+    _fallback_mask = 0;
+    _fallback_integrator.zero();
     _indi.reset(Vector3f(_motors->get_roll(), _motors->get_pitch(), _motors->get_yaw()));
 }
 

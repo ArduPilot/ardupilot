@@ -40,7 +40,7 @@ const AP_Param::GroupInfo AC_CustomControl::var_info[] = {
     // @Group: 3_
     // @Path: AC_CustomControl_INDI.cpp
     AP_SUBGROUPVARPTR(_backend, "3_", 8, AC_CustomControl, _backend_var_info[2]),
-#endif
+#endif  // AP_COPTER_CUSTOMCONTROL_INDI_ENABLED
 
     AP_GROUPEND
 };
@@ -77,7 +77,7 @@ void AC_CustomControl::init(void)
             _backend = NEW_NOTHROW AC_CustomControl_INDI(*this, _ahrs, _att_control, _motors, _dt);
             _backend_var_info[get_type()] = AC_CustomControl_INDI::var_info;
             break;
-#endif
+#endif  // AP_COPTER_CUSTOMCONTROL_INDI_ENABLED
         default:
             return;
     }
@@ -95,43 +95,21 @@ void AC_CustomControl::update(void)
 
         motor_out_rpy = _backend->update();
 
-        // a backend may hand axes back to the main controller. The main
-        // rate PID ran this loop with a zero integrator, so seed it with
-        // the custom output on the axes that just switched over to keep
-        // the handover bumpless.
-        const uint8_t fallback = _backend->get_fallback_mask() & _custom_controller_mask;
-        const uint8_t newly = fallback & ~_fallback_mask;
-        if (newly & (uint8_t)CustomControlOption::ROLL) {
-            _att_control->get_rate_roll_pid().set_integrator(motor_out_rpy.x);
-        }
-        if (newly & (uint8_t)CustomControlOption::PITCH) {
-            _att_control->get_rate_pitch_pid().set_integrator(motor_out_rpy.y);
-        }
-        if (newly & (uint8_t)CustomControlOption::YAW) {
-            _att_control->get_rate_yaw_pid().set_integrator(motor_out_rpy.z);
-        }
-        if (fallback != _fallback_mask) {
-            _fallback_mask = fallback;
-            log_switch();
-        }
-
-        motor_set(motor_out_rpy, fallback);
+        motor_set(motor_out_rpy);
     }
 }
 
-// choose which axis to apply custom controller output; axes in
-// skip_mask are left to the main controller
-void AC_CustomControl::motor_set(Vector3f rpy, uint8_t skip_mask) {
-    const uint8_t mask = _custom_controller_mask & ~skip_mask;
-    if (mask & (uint8_t)CustomControlOption::ROLL) {
+// choose which axis to apply custom controller output
+void AC_CustomControl::motor_set(Vector3f rpy) {
+    if (_custom_controller_mask & (uint8_t)CustomControlOption::ROLL) {
         _motors->set_roll(rpy.x);
         _att_control->get_rate_roll_pid().set_integrator(0.0);
     }
-    if (mask & (uint8_t)CustomControlOption::PITCH) {
+    if (_custom_controller_mask & (uint8_t)CustomControlOption::PITCH) {
         _motors->set_pitch(rpy.y);
         _att_control->get_rate_pitch_pid().set_integrator(0.0);
     }
-    if (mask & (uint8_t)CustomControlOption::YAW) {
+    if (_custom_controller_mask & (uint8_t)CustomControlOption::YAW) {
         _motors->set_yaw(rpy.z);
         _att_control->get_rate_yaw_pid().set_integrator(0.0);
     }
@@ -200,7 +178,6 @@ void AC_CustomControl::set_custom_controller(bool enabled)
     }
 
     _custom_controller_active = enabled;
-    _fallback_mask = 0;
 
 #if HAL_LOGGING_ENABLED
     // log successful switch
@@ -228,13 +205,10 @@ void AC_CustomControl::log_switch(void) {
     // @Field: Type: controller type
     // @FieldValueEnum: Type: AC_CustomControl::CustomControlType
     // @Field: Act: true if controller is active
-    // @Field: Fb: axes handed back to the main controller
-    // @FieldBitmaskEnum: Fb: AC_CustomControl::CustomControlOption
-    AP::logger().Write("CC", "TimeUS,Type,Act,Fb","QBBB",
+    AP::logger().Write("CC", "TimeUS,Type,Act","QBB",
                             AP_HAL::micros64(),
                             _controller_type,
-                            _custom_controller_active,
-                            _fallback_mask);
+                            _custom_controller_active);
 }
 #endif  // HAL_LOGGING_ENABLED
 
