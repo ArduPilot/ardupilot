@@ -110,6 +110,10 @@ protected:
         drv = NEW_NOTHROW TestNooploop(beacon);
         ASSERT_NE(drv, nullptr);
         drv->set_uart(&test_uart);
+        // the driver records no frame as a zero time
+        while (AP_HAL::millis() == 0) {
+            usleep(100);
+        }
     }
     void TearDown() override { delete drv; }
 
@@ -133,6 +137,7 @@ protected:
 TEST_F(NooploopTest, IgnoredUntilAnchorsKnown)
 {
     feed(node_frame2(4, 120 + 4 * 13, 5000));
+    EXPECT_FALSE(drv->healthy());
     EXPECT_FALSE(is_equal(beacon.beacon_distance(0), 5.0f));
 }
 
