@@ -1928,6 +1928,8 @@ public:
 
 protected:
 
+    bool _pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const override;
+
     const char *name() const override { return "Throw"; }
     const char *name4() const override { return "THRW"; }
 
