@@ -182,6 +182,24 @@ void Copter::mode_change_failed(const Mode *mode, const char *reason)
     }
 }
 
+// pre_arm_checks - returns true if the vehicle may be armed in this
+// mode now.  If it may not, a reason is written into failure_msg.  See
+// mode.h
+bool Mode::pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const
+{
+    if (failure_msg_len > 0) {
+        failure_msg[0] = '\0';
+    }
+    if (!_pre_arm_checks(failure_msg, failure_msg_len)) {
+        if (failure_msg_len > 0 && failure_msg[0] == '\0') {
+            // if no message is provided add a generic one
+            hal.util->snprintf(failure_msg, failure_msg_len, "not ready to arm");
+        }
+        return false;
+    }
+    return true;
+}
+
 // Check if this mode can be entered from the GCS
 bool Copter::gcs_mode_enabled(const Mode::Number mode_num)
 {

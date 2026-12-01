@@ -129,6 +129,16 @@ public:
     virtual bool requires_position() const = 0;
     virtual bool has_manual_throttle() const = 0;
     virtual bool allows_arming(AP_Arming::Method method) const = 0;
+
+    // pre_arm_checks - returns true if the vehicle may be armed in
+    // this mode now.  If it may not, a reason is written into
+    // failure_msg, a buffer of failure_msg_len bytes.  These checks
+    // are made even when arming checks are skipped or arming is
+    // forced: modes may be entered while disarmed without their entry
+    // checks, so these checks are what stop the vehicle being armed in
+    // a mode it can't fly in.  Mode-specific checks go in
+    // _pre_arm_checks()
+    bool pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const;
     virtual bool is_autopilot() const = 0;
     virtual bool has_user_takeoff(bool must_navigate) const { return false; }
     virtual bool in_guided_mode() const { return false; }
@@ -215,6 +225,12 @@ public:
     virtual bool enabled() const { return true; }
 
 protected:
+
+    // _pre_arm_checks - mode-specific checks for whether the vehicle
+    // may be armed in this mode now, called by pre_arm_checks().
+    // Return false and write a reason into failure_msg to refuse
+    // arming; if no reason is written a generic one is supplied
+    virtual bool _pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const { return true; }
 
     // helper functions
     bool is_disarmed_or_landed() const;
