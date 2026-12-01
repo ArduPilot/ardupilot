@@ -29,15 +29,17 @@ bool ModeSmartRTL::_pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) c
     return true;
 }
 
-bool ModeSmartRTL::init(bool ignore_checks)
+// _enter_checks - SmartRTL can't be flown without a return path
+bool ModeSmartRTL::_enter_checks(char *failure_msg, uint8_t failure_msg_len) const
 {
-    // may be entered while disarmed without a return path, in which
-    // case it waits in WAIT_FOR_PATH_CLEANUP; the pre-arm checks stop
-    // arming
-    if (!ignore_checks && !(enabled() && g2.smart_rtl.is_active())) {
-        return false;
-    }
+    // the same checks as for arming
+    return _pre_arm_checks(failure_msg, failure_msg_len);
+}
 
+// enter - may be called while disarmed without a return path, in
+// which case it waits in WAIT_FOR_PATH_CLEANUP
+void ModeSmartRTL::enter()
+{
     // initialise waypoint and spline controller
     wp_nav->wp_and_spline_init_m();
 
@@ -52,7 +54,6 @@ bool ModeSmartRTL::init(bool ignore_checks)
 
     // wait for cleanup of return path
     set_submode(SubMode::WAIT_FOR_PATH_CLEANUP);
-    return true;
 }
 
 // set_submode - the only writer of smart_rtl_state; runs the stage's entry init
@@ -62,7 +63,7 @@ void ModeSmartRTL::set_submode(SubMode submode)
 
     switch (submode) {
     case SubMode::WAIT_FOR_PATH_CLEANUP:
-        // initialised in init()
+        // initialised in enter()
         break;
     case SubMode::PATH_FOLLOW:
         path_follow_last_pop_fail_ms = 0;

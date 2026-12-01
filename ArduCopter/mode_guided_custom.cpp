@@ -19,16 +19,16 @@ bool ModeGuidedCustom::_pre_arm_checks(char *failure_msg, uint8_t failure_msg_le
     return ModeGuided::_pre_arm_checks(failure_msg, failure_msg_len);
 }
 
-bool ModeGuidedCustom::init(bool ignore_checks)
+// _enter_checks - a script may block entry to its custom mode
+bool ModeGuidedCustom::_enter_checks(char *failure_msg, uint8_t failure_msg_len) const
 {
-    // Script can block entry while armed; while disarmed it blocks
-    // arming instead
-    if (!ignore_checks && !state.allow_entry) {
+    if (!state.allow_entry) {
+        hal.util->snprintf(failure_msg, failure_msg_len, "blocked by script");
         return false;
     }
 
     // Guided entry checks must also pass
-    return ModeGuided::init(ignore_checks);
+    return ModeGuided::_enter_checks(failure_msg, failure_msg_len);
 }
 
 #endif

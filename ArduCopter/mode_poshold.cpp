@@ -68,7 +68,7 @@ void ModePosHold::convert_params()
 }
 
 // poshold_init - initialise PosHold controller
-bool ModePosHold::init(bool ignore_checks)
+void ModePosHold::enter()
 {
     // set vertical speed and acceleration limits
     pos_control->D_set_max_speed_accel_m(get_pilot_speed_dn_ms(), get_pilot_speed_up_ms(), get_pilot_accel_D_mss());
@@ -102,8 +102,6 @@ bool ModePosHold::init(bool ignore_checks)
 
     // initialise wind_comp each time PosHold is switched on
     init_wind_comp_estimate();
-
-    return true;
 }
 
 // poshold_run - runs the PosHold controller

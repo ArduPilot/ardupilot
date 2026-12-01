@@ -58,34 +58,44 @@ bool ModeFlip::_pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const
     return false;
 }
 
+// _enter_checks - returns true if a flip may be started now
+bool ModeFlip::_enter_checks(char *failure_msg, uint8_t failure_msg_len) const
+{
+    // only allow flip from some flight modes, for example ACRO, Stabilize, AltHold or FlowHold flight modes
+    if (!copter.flightmode->allows_flip()) {
+        hal.util->snprintf(failure_msg, failure_msg_len, "not allowed from %s", copter.flightmode->name());
+        return false;
+    }
+
+    // if in acro or stabilize ensure throttle is above zero
+    if (copter.ap.throttle_zero && (copter.flightmode->mode_number() == Mode::Number::ACRO || copter.flightmode->mode_number() == Mode::Number::STABILIZE)) {
+        hal.util->snprintf(failure_msg, failure_msg_len, "throttle is zero");
+        return false;
+    }
+
+    if (input_is_high_magnitude(*channel_roll) || input_is_high_magnitude(*channel_pitch)) {
+        hal.util->snprintf(failure_msg, failure_msg_len, "roll/pitch input too high");
+        return false;
+    }
+
+    // only allow flip when flying
+    if (copter.ap.land_complete) {
+        hal.util->snprintf(failure_msg, failure_msg_len, "must be flying");
+        return false;
+    }
+
+    return true;
+}
+
 // flip_init - initialise flip controller
-bool ModeFlip::init(bool ignore_checks)
+void ModeFlip::enter()
 {
     // may be entered while disarmed, in which case it does nothing
     // and the pre-arm checks stop arming
     entered_disarmed = !motors->armed();
     if (entered_disarmed) {
         abandon_requested = false;
-        return true;
-    }
-
-    // only allow flip from some flight modes, for example ACRO, Stabilize, AltHold or FlowHold flight modes
-    if (!copter.flightmode->allows_flip()) {
-        return false;
-    }
-
-    // if in acro or stabilize ensure throttle is above zero
-    if (copter.ap.throttle_zero && (copter.flightmode->mode_number() == Mode::Number::ACRO || copter.flightmode->mode_number() == Mode::Number::STABILIZE)) {
-        return false;
-    }
-
-    if (input_is_high_magnitude(*channel_roll) || input_is_high_magnitude(*channel_pitch)) {
-        return false;
-    }
-
-    // only allow flip when flying
-    if (!motors->armed() || copter.ap.land_complete) {
-        return false;
+        return;
     }
 
     // capture original flight mode so that we can return to it after completion
@@ -117,8 +127,6 @@ bool ModeFlip::init(bool ignore_checks)
     orig_attitude_euler_rad.x = constrain_float(ahrs.get_roll_rad(), -angle_max_rad, angle_max_rad);
     orig_attitude_euler_rad.y = constrain_float(ahrs.get_pitch_rad(), -angle_max_rad, angle_max_rad);
     orig_attitude_euler_rad.z = ahrs.get_yaw_rad();
-
-    return true;
 }
 
 // run - runs the flip controller

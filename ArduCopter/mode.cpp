@@ -182,6 +182,23 @@ void Copter::mode_change_failed(const Mode *mode, const char *reason)
     }
 }
 
+// enter_checks - returns true if this mode may be entered now.  If it
+// may not, a reason is written into failure_msg.  See mode.h
+bool Mode::enter_checks(char *failure_msg, uint8_t failure_msg_len) const
+{
+    if (failure_msg_len > 0) {
+        failure_msg[0] = '\0';
+    }
+    if (!_enter_checks(failure_msg, failure_msg_len)) {
+        if (failure_msg_len > 0 && failure_msg[0] == '\0') {
+            // if no message is provided add a generic one
+            hal.util->snprintf(failure_msg, failure_msg_len, "mode entry checks failed");
+        }
+        return false;
+    }
+    return true;
+}
+
 // pre_arm_checks - returns true if the vehicle may be armed in this
 // mode now.  If it may not, a reason is written into failure_msg.  See
 // mode.h
@@ -444,10 +461,17 @@ bool Copter::set_mode(Mode::Number mode, ModeReason reason)
         return false;
     }
 
-    if (!new_flightmode->init(ignore_checks)) {
-        mode_change_failed(new_flightmode, "init failed");
-        return false;
+    // any mode may be entered while disarmed; the pre-arm checks stop
+    // arming in a mode which can't be flown
+    if (!ignore_checks) {
+        char failure_msg[50] {};
+        if (!new_flightmode->enter_checks(failure_msg, ARRAY_SIZE(failure_msg))) {
+            mode_change_failed(new_flightmode, failure_msg);
+            return false;
+        }
     }
+
+    new_flightmode->enter();
 
     // perform any cleanup required by previous flight mode
     exit_mode(flightmode, new_flightmode);
