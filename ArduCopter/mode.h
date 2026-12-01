@@ -1299,6 +1299,8 @@ public:
     AP_Vehicle::custom_mode_state state;
 
 private:
+
+    bool _pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const override;
     const Number number;
     const char* full_name;
     const char* short_name;
