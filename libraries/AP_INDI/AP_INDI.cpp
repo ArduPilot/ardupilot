@@ -166,10 +166,14 @@ void AP_INDI::reset(const Vector3f &u_current)
     _pulse_next_axis = 0;
     _align_last_ms = 0;
     _align_samples = 0;
+    _act_speedups = 0;
     _last_log_ms = 0;
     for (uint8_t i = 0; i < NUM_AXES; i++) {
         _last_accept_ms[i] = 0;
         _sign_flipped[i] = false;
+        for (uint8_t l = 0; l < FAST_LAG_COUNT; l++) {
+            _raw_sign_corr[i][l] = 0.0f;
+        }
         _att_scale[i] = 1.0f;
         _last_innov_abs[i] = 0;
         _innov_grow_count[i] = 0;
@@ -411,6 +415,16 @@ void AP_INDI::update_identification(const Inputs &in, uint32_t now_ms)
         if (_fallback_mask & (1U << i)) {
             continue;
         }
+        const float sgn = is_negative(_ident.get_prior(i, i)) ? -1.0f : 1.0f;
+        for (uint8_t l = 0; l < FAST_LAG_COUNT; l++) {
+            const uint8_t lag = SG_DELAY + l * FAST_LAG_STEP;
+            if (lag + _window < _u_hist.count) {
+                const float du_raw = _u_hist.at(lag)[i] - _u_hist.at(lag + _window)[i];
+                if (fabsf(du_raw) >= stroke_min() * 0.5f) {
+                    _raw_sign_corr[i][l] = 0.9f * _raw_sign_corr[i][l] + 0.1f * (sgn * du_raw * dwd[i]);
+                }
+            }
+        }
         if (_ident.get_state(i) == AP_INDI_Ident::AxisState::FAILED) {
             continue;
         }
@@ -493,8 +507,36 @@ void AP_INDI::update_identification(const Inputs &in, uint32_t now_ms)
 
         if (_ident.get_state(i) == AP_INDI_Ident::AxisState::FAILED) {
             switch (_ident.get_fail_reason(i)) {
-            case AP_INDI_Ident::FailReason::SIGN:
-                if (!_sign_flipped[i]) {
+            case AP_INDI_Ident::FailReason::SIGN: {
+                float best_fast_corr = _raw_sign_corr[i][0];
+                for (uint8_t l = 1; l < FAST_LAG_COUNT; l++) {
+                    best_fast_corr = MAX(best_fast_corr, _raw_sign_corr[i][l]);
+                }
+                if (is_positive(best_fast_corr) && _act_speedups < 4 &&
+                    (_p.act_tau_s > 0.005f || _delay_samples > 1)) {
+                    // Raw command at a faster lag agrees in sign with angular acceleration,
+                    // so the axis is not reversed: the modelled actuator lag/delay is
+                    // slower than the real servo and phase-inverted the filtered increment.
+                    _act_speedups++;
+                    _p.act_tau_s = MAX(_p.act_tau_s * 0.5f, 0.005f);
+                    _delay_samples = MAX(uint8_t(_delay_samples / 2), uint8_t(1));
+                    _u_f = _u;
+                    _uf_hist.clear(_u);
+                    _align_adj = 0;
+                    for (uint8_t k = 0; k < NUM_AXES; k++) {
+                        for (uint8_t l = 0; l < FAST_LAG_COUNT; l++) {
+                            _raw_sign_corr[k][l] = 0.0f;
+                        }
+                        if ((_fallback_mask & (1U << k)) == 0 &&
+                            (k == i || _ident.get_state(k) < AP_INDI_Ident::AxisState::CONVERGED)) {
+                            _ident.restart_axis(k, false);
+                            _last_accept_ms[k] = now_ms;
+                        }
+                    }
+                    _triggers |= TRIG_ALIGN;
+                    GCS_SEND_TEXT(MAV_SEVERITY_INFO, "INDI: fast act, tau=%.0fms dly=%.0fms",
+                                  double(_p.act_tau_s * 1000.0f), double(_delay_samples * _dt * 1000.0f));
+                } else if (!_sign_flipped[i]) {
                     // the sign-reversal response: mirror the prior once
                     _sign_flipped[i] = true;
                     _ident.restart_axis(i, true);
@@ -505,6 +547,7 @@ void AP_INDI::update_identification(const Inputs &in, uint32_t now_ms)
                     set_fallback(i, TRIG_SIGN_FAIL, "sign failed twice");
                 }
                 break;
+            }
             case AP_INDI_Ident::FailReason::BAND:
                 set_fallback(i, TRIG_BAND_FAIL, "out of band");
                 break;

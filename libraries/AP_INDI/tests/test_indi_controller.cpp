@@ -267,6 +267,49 @@ TEST(INDIController, RecoversReversedAxis)
     EXPECT_GE(uint8_t(indi.ident().get_state(0)), uint8_t(AP_INDI_Ident::AxisState::USABLE));
 }
 
+// Modelled actuator lag and delay (80 ms / 20 ms) are much slower than
+// the real plant (20 ms / 0 ms), so the filtered increment can phase-invert
+// against angular acceleration and trip the fast sign test. The multi-lag
+// raw-command correlation must recognise the real actuator is faster (not
+// reversed), halve the modelled lag/delay without flipping the prior sign,
+// avoid fallback, and converge on the true effectiveness.
+TEST(INDIController, SpeedsUpSlowActuatorModel)
+{
+    AP_INDI indi;
+    AP_INDI::Params p = default_params();
+    p.g_prior[0] = 18.0f;
+    p.g_prior[1] = 9.0f;
+    p.g_prior[2] = 7.0f;
+    p.act_tau_s = 0.080f;
+    p.act_delay_s = 0.020f;
+    p.window_s = 0.025f;
+    p.rate_gain = 10.0f;
+    indi.init(DT, p);
+    indi.disable_axis(2);
+    indi.reset(Vector3f());
+    const Vector3f g_true(36.0f, 16.0f, 10.0f);
+    Plant plant(DT, g_true, 0.020f, 0);
+
+    Vector3f gyro;
+    for (uint32_t k = 0; k < 1600; k++) {
+        const float amplitude[3] = { 1.0f, 1.0f, 0.0f };
+        Vector3f target;
+        for (uint8_t i = 0; i < 3; i++) {
+            target[i] = (((k + 13 * i) / 40) % 2 == 0) ? amplitude[i] : -amplitude[i];
+        }
+        indi.update(make_inputs(gyro, target));
+        gyro = plant.step(indi.get_output());
+        ASSERT_LT(fabsf(gyro.x), 8.0f) << "roll diverged at step " << k;
+        ASSERT_LT(fabsf(gyro.y), 8.0f) << "pitch diverged at step " << k;
+    }
+    EXPECT_LT(indi.get_act_tau_s(), p.act_tau_s);
+    EXPECT_EQ(indi.get_fallback_mask() & 0x3, 0);
+    for (uint8_t i = 0; i < 2; i++) {
+        EXPECT_GT(indi.ident().get_prior(i, i), 0.0f) << "axis " << int(i) << " falsely flipped sign";
+        EXPECT_GE(uint8_t(indi.ident().get_state(i)), uint8_t(AP_INDI_Ident::AxisState::USABLE)) << "axis " << int(i);
+    }
+}
+
 // An unhealthy gyro freezes the loop and, held long enough, falls
 // every axis back: nothing the controller measures can be trusted.
 TEST(INDIController, GyroUnhealthyFallsBack)
