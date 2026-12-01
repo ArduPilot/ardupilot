@@ -151,6 +151,7 @@ public:
     void disable_axis(uint8_t axis);
 
     ActuatorSource get_actuator_source() const { return _act_source; }
+    float get_act_tau_s() const { return _p.act_tau_s; }
 
     // time the vehicle left the ground with identification enabled; 0 if not launched
     uint32_t get_launch_ms() const { return _launch_ms; }
@@ -239,9 +240,13 @@ private:
     Vector3f _omega_dot;        // measured angular acceleration (delayed by SG_DELAY)
     bool _omega_dot_valid;
 
+    static constexpr uint8_t FAST_LAG_COUNT = 4;
+    static constexpr uint8_t FAST_LAG_STEP = 3;
     uint32_t _launch_ms;
     uint32_t _last_accept_ms[NUM_AXES];
     bool _sign_flipped[NUM_AXES];
+    float _raw_sign_corr[NUM_AXES][FAST_LAG_COUNT]; // undelayed command vs accel correlation across fast lags
+    uint8_t _act_speedups;              // runtime actuator lag/delay halvings performed
     uint8_t _fallback_mask;
     uint8_t _disabled_mask = 0; // axes the backend never controls, kept in _fallback_mask across resets
     uint8_t _triggers;          // latched since the last log write
