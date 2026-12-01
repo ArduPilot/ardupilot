@@ -2226,6 +2226,8 @@ public:
 
 protected:
 
+    bool _pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const override;
+
     const char *name() const override { return "Autorotate"; }
     const char *name4() const override { return "AROT"; }
 
@@ -2233,6 +2235,10 @@ private:
 
     uint32_t _entry_time_start_ms;  // time remaining until entry phase moves on to glide phase
     uint32_t _last_logged_ms;       // used for timing slow rate autorotation log
+
+    // true if the mode was entered while disarmed, in which case it
+    // does nothing; autorotation can only be performed in flight
+    bool entered_disarmed;
 
     enum class Phase {
         ENTRY_INIT,
