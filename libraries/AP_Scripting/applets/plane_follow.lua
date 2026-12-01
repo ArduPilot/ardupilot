@@ -55,6 +55,7 @@ local now_ms = millis()
 local now_target_heading_ms = now_ms
 local now_follow_lost_ms = now_ms
 local now_heading_ms = now_ms
+local xt_pid_active = false
 local too_close_follow_up = 0
 local save_target_heading1 = -400.0
 local save_target_heading2 = -400.0
@@ -231,7 +232,7 @@ FOLLP_SIM_TLF_FN = bind_add_param("SIM_TLF_FN", 17, 302)
     // @Description: P term for the crosstrack/heading PID controller
     // @Range: 0 1
 --]]
-FOLLP_XT_P = bind_add_param("XT_P", 20, 0.8)
+FOLLP_XT_P = bind_add_param("XT_P", 20, 0.4)
 
 --[[
     // @Param: FOLLP_XT_I
@@ -239,7 +240,7 @@ FOLLP_XT_P = bind_add_param("XT_P", 20, 0.8)
     // @Description: I term for the crosstrack/heading PID controller
     // @Range: 0 1
 --]]
-FOLLP_XT_I = bind_add_param("XT_I", 21, 0.01)
+FOLLP_XT_I = bind_add_param("XT_I", 21, 0)
 
 --[[
     // @Param: FOLLP_XT_D
@@ -247,7 +248,7 @@ FOLLP_XT_I = bind_add_param("XT_I", 21, 0.01)
     // @Description: D term for the crosstrack/heading PID controller
     // @Range: 0 1
 --]]
-FOLLP_XT_D = bind_add_param("XT_D", 22, 0.5)
+FOLLP_XT_D = bind_add_param("XT_D", 22, 1.5)
 
 --[[
     // @Param: FOLLP_XT_MAX
@@ -589,7 +590,7 @@ local follow_mode = {
       lost_target_countdown = LOST_TARGET_TIMEOUT
       pid_controller_distance.reset()
       pid_controller_velocity.reset()
-      xt_pid.reset()
+      xt_pid:reset()
       gcs:send_text(MAV_SEVERITY.INFO, SCRIPT_NAME_SHORT .. ": enabled")
    end
    function follow_mode.disable()
@@ -922,8 +923,18 @@ function Update()
    end
 
    -- The desired heading needs a PID controller for crosstrack, but only when it gets close.
+   local xt_dt = (now_ms - now_heading_ms):tofloat() * 0.001
+   now_heading_ms = now_ms
    if close or too_close_follow_up > 0 then
-      desired_heading = xt_pid:compute(desired_heading, cross_track_distance, (now_ms - now_heading_ms):tofloat() * 0.001)
+      if not xt_pid_active or xt_dt <= 0 or xt_dt > 1.0 then
+         -- first sample after being inactive: discard stale state
+         xt_pid:reset()
+         xt_dt = refresh_rate
+      end
+      xt_pid_active = true
+      desired_heading = xt_pid:compute(desired_heading, cross_track_distance, xt_dt)
+   else
+      xt_pid_active = false
    end
 
    -- dv = interim delta velocity based on the pid controller using projected_distance per loop as the error (we want distance == 0)
