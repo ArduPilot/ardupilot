@@ -103,7 +103,7 @@ const AP_Param::GroupInfo AP_CustomControl_INDI::var_info[] = {
     // @Units: s
     // @Range: 0 0.2
     // @User: Advanced
-    AP_GROUPINFO("ACT_TAU", 9, AP_CustomControl_INDI, _act_tau, 0.040f),
+    AP_GROUPINFO("ACT_TAU", 9, AP_CustomControl_INDI, _act_tau, 0.080f),
 
     // @Param: ACT_DLY
     // @DisplayName: INDI servo and sensor delay
@@ -111,7 +111,7 @@ const AP_Param::GroupInfo AP_CustomControl_INDI::var_info[] = {
     // @Units: s
     // @Range: 0 0.1
     // @User: Advanced
-    AP_GROUPINFO("ACT_DLY", 10, AP_CustomControl_INDI, _act_delay, 0.010f),
+    AP_GROUPINFO("ACT_DLY", 10, AP_CustomControl_INDI, _act_delay, 0.020f),
 
     // @Param: DU_MIN
     // @DisplayName: INDI minimum stroke
