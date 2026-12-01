@@ -623,7 +623,13 @@ class WaitAndMaintain(object):
                  comparator=None,
                  fn=None,
                  fn_interval=None,
+                 require_from_start=False,
                  ):
+        '''wait up to timeout for a value to be attained, then for it
+        to be maintained for minimum_duration.  If require_from_start
+        is True the value must already be attained when run() is called
+        and must not lapse; any sample which does not attain it fails
+        immediately rather than restarting the wait'''
         self.test_suite = test_suite
         self.minimum_duration = minimum_duration
         self.achieving_duration_start = None
@@ -639,6 +645,7 @@ class WaitAndMaintain(object):
         self.fn = fn
         self.fn_interval = fn_interval
         self.last_fn_run_time = 0
+        self.require_from_start = require_from_start
 
     def run(self):
         self.announce_test_start()
@@ -673,6 +680,10 @@ class WaitAndMaintain(object):
                 continue
 
             # handle the case where we are not achieving our value:
+            if self.require_from_start:
+                self.print_failure_text(now, current_value)
+                raise NotAchievedException(
+                    f"Value not maintained from start: {self.progress_text(current_value)}")
             self.achieving_duration_start = None
 
     def progress(self, text):
