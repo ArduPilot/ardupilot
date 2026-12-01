@@ -1,10 +1,11 @@
 #pragma once
 
 #include "quadplane.h"
+#include <AP_Logger/AP_Logger_config.h>
 
 #ifndef AP_PLANE_SYSTEMID_ENABLED
 // enable via custom build server
-#define AP_PLANE_SYSTEMID_ENABLED CONFIG_HAL_BOARD == HAL_BOARD_SITL && HAL_QUADPLANE_ENABLED
+#define AP_PLANE_SYSTEMID_ENABLED CONFIG_HAL_BOARD == HAL_BOARD_SITL && HAL_QUADPLANE_ENABLED && HAL_LOGGING_ENABLED
 #endif
 
 #if AP_PLANE_SYSTEMID_ENABLED
