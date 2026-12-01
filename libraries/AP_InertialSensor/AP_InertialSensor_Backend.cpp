@@ -73,36 +73,90 @@ bool AP_InertialSensor_Backend::sensors_converging() const
   update the sensor rate for FIFO sensors
 
   FIFO sensors produce samples at a fixed rate, but the clock in the
-  sensor may vary slightly from the system clock. This slowly adjusts
-  the rate to the observed rate
+  sensor may vary slightly from the system clock. The rate is first
+  measured over at least RATE_MEASURE_SAMPLES samples and
+  RATE_MEASURE_MIN_US, and used directly, then it slowly follows the
+  observed rate (e.g. as the sensor's temperature changes). If the
+  measurement has not finished by the end of the convergence period
+  (sensors_converging()), whatever has been measured is used instead.
 */
-void AP_InertialSensor_Backend::_update_sensor_rate(uint16_t &count, uint32_t &start_us, float &rate_hz) const
+// the count is out by about a sample at each end, and the time by a
+// couple of hundred microseconds, so 4000 samples and 1 second
+// measure the rate to within ~0.02%
+#ifndef RATE_MEASURE_SAMPLES
+#define RATE_MEASURE_SAMPLES 4000U
+#endif
+#ifndef RATE_MEASURE_MIN_US
+#define RATE_MEASURE_MIN_US 1000000U
+#endif
+
+void AP_InertialSensor_Backend::_update_sensor_rate(uint16_t &count, uint32_t &start_us, uint32_t &prev_us,
+                                                    float &rate_hz, uint8_t &state) const
 {
-    uint32_t now = AP_HAL::micros();
+    const uint32_t now = AP_HAL::micros();
+    // a FIFO read delivers its samples back to back, so a gap of
+    // more than a quarter of a sample period starts a new read
+    const bool new_read = (now - prev_us) * rate_hz > 250000.0f;
+    prev_us = now;
     if (start_us == 0) {
         count = 0;
         start_us = now;
-    } else {
-        count++;
-        if (now - start_us > 1000000UL) {
-            float observed_rate_hz = count * 1.0e6f / (now - start_us);
-#if 0
-            printf("IMU RATE: %.1f should be %.1f\n", observed_rate_hz, rate_hz);
-#endif
-            float filter_constant = 0.98f;
-            float upper_limit = 1.05f;
-            float lower_limit = 0.95f;
-            if (sensors_converging()) {
-                // converge quickly for first 30s, then more slowly
-                filter_constant = 0.8f;
-                upper_limit = 2.0f;
-                lower_limit = 0.5f;
-            }
-            observed_rate_hz = constrain_float(observed_rate_hz, rate_hz*lower_limit, rate_hz*upper_limit);
-            rate_hz = filter_constant * rate_hz + (1-filter_constant) * observed_rate_hz;
+        if (state != RATE_STATE_MEASURED) {
+            state = RATE_STATE_WAIT_FOR_READ;
+        }
+        return;
+    }
+    if (state != RATE_STATE_MEASURED && !sensors_converging()) {
+        // out of time to measure (the convergence period is over, or
+        // the vehicle has armed): this covers sensors too slow to
+        // reach RATE_MEASURE_SAMPLES in that time and FIFO resets
+        // that keep restarting the measurement.  Use the partial
+        // measurement if it is long enough, then follow the rate
+        // slowly
+        if (state == RATE_STATE_MEASURING && now - start_us >= RATE_MEASURE_MIN_US) {
+            const float measured_rate_hz = count * 1.0e6f / (now - start_us);
+            rate_hz = constrain_float(measured_rate_hz, rate_hz*0.5f, rate_hz*2.0f);
+        }
+        count = 0;
+        start_us = now;
+        state = RATE_STATE_MEASURED;
+        return;
+    }
+    switch (state) {
+    case RATE_STATE_WAIT_FOR_READ:
+        // counting from the first read after a FIFO reset read
+        // about one sample high on an ICM42688; counting between
+        // the starts of two later reads does not, so start at the
+        // next read
+        if (new_read) {
             count = 0;
             start_us = now;
+            state = RATE_STATE_MEASURING;
         }
+        return;
+    case RATE_STATE_MEASURING:
+        if (count < UINT16_MAX) {
+            count++;
+        }
+        // end on the first sample of a read, as the measurement started
+        if (count >= RATE_MEASURE_SAMPLES && now - start_us >= RATE_MEASURE_MIN_US && new_read) {
+            const float measured_rate_hz = count * 1.0e6f / (now - start_us);
+            rate_hz = constrain_float(measured_rate_hz, rate_hz*0.5f, rate_hz*2.0f);
+            count = 0;
+            start_us = now;
+            state = RATE_STATE_MEASURED;
+        }
+        return;
+    default:
+        break;
+    }
+    count++;
+    if (now - start_us > 1000000UL) {
+        float observed_rate_hz = count * 1.0e6f / (now - start_us);
+        observed_rate_hz = constrain_float(observed_rate_hz, rate_hz*0.95f, rate_hz*1.05f);
+        rate_hz = 0.98f * rate_hz + 0.02f * observed_rate_hz;
+        count = 0;
+        start_us = now;
     }
 }
 
@@ -298,7 +352,8 @@ void AP_InertialSensor_Backend::_notify_new_gyro_raw_sample(uint8_t instance,
     float dt;
 
     _update_sensor_rate(_imu._sample_gyro_count[instance], _imu._sample_gyro_start_us[instance],
-                        _imu._gyro_raw_sample_rates[instance]);
+                        _imu._sample_gyro_prev_us[instance],
+                        _imu._gyro_raw_sample_rates[instance], _imu._gyro_rate_state[instance]);
 
     uint64_t last_sample_us = _imu._gyro_last_sample_us[instance];
 
@@ -400,7 +455,8 @@ void AP_InertialSensor_Backend::_notify_new_delta_angle(uint8_t instance, const 
     float dt;
 
     _update_sensor_rate(_imu._sample_gyro_count[instance], _imu._sample_gyro_start_us[instance],
-                        _imu._gyro_raw_sample_rates[instance]);
+                        _imu._sample_gyro_prev_us[instance],
+                        _imu._gyro_raw_sample_rates[instance], _imu._gyro_rate_state[instance]);
 
     uint64_t last_sample_us = _imu._gyro_last_sample_us[instance];
 
@@ -554,7 +610,8 @@ void AP_InertialSensor_Backend::_notify_new_accel_raw_sample(uint8_t instance,
     float dt;
 
     _update_sensor_rate(_imu._sample_accel_count[instance], _imu._sample_accel_start_us[instance],
-                        _imu._accel_raw_sample_rates[instance]);
+                        _imu._sample_accel_prev_us[instance],
+                        _imu._accel_raw_sample_rates[instance], _imu._accel_rate_state[instance]);
 
     uint64_t last_sample_us = _imu._accel_last_sample_us[instance];
 
@@ -643,7 +700,8 @@ void AP_InertialSensor_Backend::_notify_new_delta_velocity(uint8_t instance, con
     float dt;
 
     _update_sensor_rate(_imu._sample_accel_count[instance], _imu._sample_accel_start_us[instance],
-                        _imu._accel_raw_sample_rates[instance]);
+                        _imu._sample_accel_prev_us[instance],
+                        _imu._accel_raw_sample_rates[instance], _imu._accel_rate_state[instance]);
 
     uint64_t last_sample_us = _imu._accel_last_sample_us[instance];
 
