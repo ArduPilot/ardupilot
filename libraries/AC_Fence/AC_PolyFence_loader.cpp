@@ -1061,7 +1061,7 @@ void AC_PolyFence_loader::unload()
 uint16_t AC_PolyFence_loader::index_fence_count(const AC_PolyFenceType type)
 {
     uint16_t ret = 0;
-    for (uint8_t i=0; i<_eeprom_fence_count; i++) {
+    for (uint16_t i=0; i<_eeprom_fence_count; i++) {
         const FenceIndex &index = _index[i];
         if (index.type == type) {
             ret++;
@@ -1073,7 +1073,7 @@ uint16_t AC_PolyFence_loader::index_fence_count(const AC_PolyFenceType type)
 uint16_t AC_PolyFence_loader::sum_of_polygon_point_counts_and_returnpoint()
 {
     uint16_t ret = 0;
-    for (uint8_t i=0; i<_eeprom_fence_count; i++) {
+    for (uint16_t i=0; i<_eeprom_fence_count; i++) {
         const FenceIndex &index = _index[i];
         switch (index.type) {
 #if AC_POLYFENCE_CIRCLE_INT_SUPPORT_ENABLED
@@ -1144,10 +1144,24 @@ bool AC_PolyFence_loader::load_from_storage()
 
     // FIXME: find some way of factoring out all of these allocation routines.
 
+    // the counts of loaded areas of each kind are 8 bits wide
+    auto too_many_areas = [&](uint32_t count) {
+        if (count <= UINT8_MAX) {
+            return false;
+        }
+        GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "PolyFence: more than 255 areas of one kind");
+        unload();
+        get_loaded_fence_semaphore().give();
+        return true;
+    };
+
     { // allocate storage for inclusion polyfences:
         const auto count = index_fence_count(AC_PolyFenceType::POLYGON_INCLUSION);
         Debug("Fence: Allocating %u bytes for inc. fences",
               (unsigned)(count * sizeof(InclusionBoundary)));
+        if (too_many_areas(count)) {
+            return false;
+        }
         _loaded_inclusion_boundary = NEW_NOTHROW InclusionBoundary[count];
         if (_loaded_inclusion_boundary == nullptr) {
             unload();
@@ -1160,6 +1174,9 @@ bool AC_PolyFence_loader::load_from_storage()
         const auto count = index_fence_count(AC_PolyFenceType::POLYGON_EXCLUSION);
         Debug("Fence: Allocating %u bytes for exc. fences",
               (unsigned)(count * sizeof(ExclusionBoundary)));
+        if (too_many_areas(count)) {
+            return false;
+        }
         _loaded_exclusion_boundary = NEW_NOTHROW ExclusionBoundary[count];
         if (_loaded_exclusion_boundary == nullptr) {
             unload();
@@ -1176,6 +1193,9 @@ bool AC_PolyFence_loader::load_from_storage()
 #endif  // AC_POLYFENCE_CIRCLE_INT_SUPPORT_ENABLED
         Debug("Fence: Allocating %u bytes for circ. inc. fences",
               (unsigned)(count * sizeof(InclusionCircle)));
+        if (too_many_areas(count)) {
+            return false;
+        }
         _loaded_circle_inclusion_boundary = NEW_NOTHROW InclusionCircle[count];
         if (_loaded_circle_inclusion_boundary == nullptr) {
             unload();
@@ -1191,6 +1211,9 @@ bool AC_PolyFence_loader::load_from_storage()
 #endif  // AC_POLYFENCE_CIRCLE_INT_SUPPORT_ENABLED
         Debug("Fence: Allocating %u bytes for circ. exc. fences",
               (unsigned)(count * sizeof(ExclusionCircle)));
+        if (too_many_areas(count)) {
+            return false;
+        }
         _loaded_circle_exclusion_boundary = NEW_NOTHROW ExclusionCircle[count];
         if (_loaded_circle_exclusion_boundary == nullptr) {
             unload();
@@ -1204,7 +1227,7 @@ bool AC_PolyFence_loader::load_from_storage()
 
     // use index to load fences from eeprom
     bool storage_valid = true;
-    for (uint8_t i=0; i<_eeprom_fence_count; i++) {
+    for (uint16_t i=0; i<_eeprom_fence_count; i++) {
         if (!storage_valid) {
             break;
         }
@@ -1799,7 +1822,7 @@ AC_PolyFence_loader::FenceIndex *AC_PolyFence_loader::find_first_fence(const AC_
     if (_index == nullptr) {
         return nullptr;
     }
-    for (uint8_t i=0; i<_num_fences; i++) {
+    for (uint16_t i=0; i<_num_fences; i++) {
         if (_index[i].type == type) {
             return &_index[i];
         }
