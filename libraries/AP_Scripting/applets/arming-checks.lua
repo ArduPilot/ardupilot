@@ -10,7 +10,7 @@
 --
 -- Thanks to @yuri_rage and Peter Barker for help with the Lua and Autotests
 
-SCRIPT_VERSION = "4.7.0-022"
+SCRIPT_VERSION = "4.7.0-023"
 SCRIPT_NAME = "Arming Checks"
 SCRIPT_NAME_SHORT = "ArmCk"
 
@@ -127,6 +127,7 @@ elseif FWVersion:type() == FIRMWARE.PLANE then -- Plane specific Parameters
     AIRSPEED_CRUISE = Parameter("AIRSPEED_CRUISE")
     AIRSPEED_MAX = Parameter("AIRSPEED_MAX")
     SCALING_SPEED = Parameter("SCALING_SPEED")
+    FENCE_OPTIONS = Parameter("FENCE_OPTIONS")
 end
 
 -- this is the pre 4.7 name for the SYSID parameter
@@ -380,6 +381,19 @@ local function geofence_present_enabled()
     return false
 end
 
+-- FENCE_OPTIONS bit 0 blocks mode changes until a fence breach clears
+local function fence_recovery_locks_mode()
+    return fence_present() and (FENCE_OPTIONS:get() & 1) ~= 0
+end
+
+-- these two are the same condition reported both ways (cf. Q_FS_LAND/Q_FS_RTL), each with its own severity
+local function fence_mode_lock_check()
+    return not fence_recovery_locks_mode()
+end
+local function fence_mode_change_check()
+    return not fence_present() or fence_recovery_locks_mode()
+end
+
 -- Arming checks can be deleted if not required, or set the parameter to MAV_SEVERITY.NONE to avoid changing the script
 -- or new arming checks added. The position/number of the check should not be changed. If you delete a check, do not renumber the rest.
 -- First add checks that can apply to all vehicles.
@@ -543,6 +557,24 @@ elseif FWVersion:type() == FIRMWARE.PLANE then -- add Plane specific Parameters
 --]]
     table.insert(arming_checks, Arming_Check(FIRMWARE.PLANE, 7,
                     q_rtl_alt_legal, "QRTL_ALT", "Q_RTL_ALT too high", MAV_SEVERITY.ERROR, false, false))
+--[[
+    // @Param: ARM_P_FENCE_LOCK
+    // @DisplayName: Fence breach recovery locks out mode changes
+    // @Description: Fails if fences are present and FENCE_OPTIONS bit 0 (disable mode change following fence action) is set, so the pilot cannot change mode during fence breach recovery. 3 or less to prevent arming. -1 to disable.
+    // @Values: -1:Disabled,0:Emergency(PreArm),1:Alert(PreArm),2:Critical(PreArm),3:Error(PreArm),4:Warning,5:Notice,6:Info,7:Debug
+    // @User: Standard
+--]]
+    table.insert(arming_checks, Arming_Check(FIRMWARE.PLANE, 8,
+                    fence_mode_lock_check, "FENCE_LOCK", "Fence breach blocks mode chg", MAV_SEVERITY.ERROR, true, false))
+--[[
+    // @Param: ARM_P_FENCE_MCHG
+    // @DisplayName: Fence breach recovery allows mode changes
+    // @Description: Notify the user that fences are present and FENCE_OPTIONS bit 0 is clear, so the pilot can change mode during fence breach recovery. 3 or less to prevent arming. -1 to disable.
+    // @Values: -1:Disabled,0:Emergency(PreArm),1:Alert(PreArm),2:Critical(PreArm),3:Error(PreArm),4:Warning,5:Notice,6:Info,7:Debug
+    // @User: Standard
+--]]
+    table.insert(arming_checks, Arming_Check(FIRMWARE.PLANE, 9,
+                    fence_mode_change_check, "FENCE_MCHG", "Fence breach allows mode chg", MAV_SEVERITY.NOTICE, true, false))
 end
 
 -- No need to actively check while armed.
