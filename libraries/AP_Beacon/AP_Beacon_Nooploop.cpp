@@ -50,7 +50,7 @@ extern const AP_HAL::HAL& hal;
 bool AP_Beacon_Nooploop::healthy()
 {
     // healthy if we have parsed a message within the past 300ms
-    return ((AP_HAL::millis() - _last_update_ms) < AP_BEACON_TIMEOUT_MS);
+    return (_last_update_ms != 0) && ((AP_HAL::millis() - _last_update_ms) < AP_BEACON_TIMEOUT_MS);
 }
 
 // update the state of the sensor
