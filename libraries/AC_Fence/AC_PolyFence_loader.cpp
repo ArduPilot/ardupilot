@@ -1617,6 +1617,7 @@ bool AC_PolyFence_loader::write_fence(const AC_PolyFenceItem *new_items, uint16_
     if (!format()) {
         return false;
     }
+    _change_count++;
 
     uint16_t total_vertex_count = 0;
     uint16_t offset = 4; // skipping magic
@@ -1689,6 +1690,13 @@ bool AC_PolyFence_loader::write_fence(const AC_PolyFenceItem *new_items, uint16_
         return false;
     }
 
+    // format() zeroed the fence and item counts; count what we have
+    // just written so they are right now rather than after the next
+    // reindex
+    if (!count_eeprom_fences()) {
+        return false;
+    }
+
 #if CONFIG_HAL_BOARD == HAL_BOARD_SITL
     // sanity-check the EEPROM in SITL to make sure we can read what
     // we've just written.
@@ -1714,6 +1722,8 @@ bool AC_PolyFence_loader::write_fence(const AC_PolyFenceItem *new_items, uint16_
         new_total = total_vertex_count+2;
     }
     _total.set_and_save(new_total);
+
+    _change_count++;
 
     return true;
 }
