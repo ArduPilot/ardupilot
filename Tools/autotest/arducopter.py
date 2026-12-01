@@ -22842,6 +22842,8 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.DualTuningChannels,
             self.AutoRTL,
             self.AutoRTLReturnPathTrack,
+            self.AutoRTLRefusedByGCSBlock,
+            self.AutoRTLRefusedWithoutPosition,
             self.GripperReleaseOnThrustLoss,
             self.ScriptingAHRSSource,
             self.CompassLearnCopyFromSIM,
@@ -24575,6 +24577,113 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
         # the test must finish at home
         self.do_RTL()
+
+    def upload_auto_rtl_away_from_home_mission(self, alt):
+        '''return path and landing sequence well away from home, to the west'''
+        # pymavlink does not understand the return path command yet
+        cmd_return_path_start = 188  # mavutil.mavlink.MAV_CMD_DO_RETURN_PATH_START
+        self.upload_simple_relhome_mission([
+            self.create_MISSION_ITEM_INT(cmd_return_path_start),   # 1
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 0, -400, alt),  # 2
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 0, -450, alt),  # 3
+            (mavutil.mavlink.MAV_CMD_DO_LAND_START, 0, 0, alt),    # 4
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 0, -500, alt),  # 5
+            (mavutil.mavlink.MAV_CMD_NAV_LAND, 0, -500, 0),        # 6
+        ])
+
+    def assert_auto_rtl_refused_in_rtl(self):
+        '''refused Auto RTL requests must leave RTL flying home'''
+        cmd_return_path_start = 188  # mavutil.mavlink.MAV_CMD_DO_RETURN_PATH_START
+        home = self.poll_home_position()
+
+        def assert_near_home(mav, m):
+            if m.get_type() != 'GLOBAL_POSITION_INT':
+                return
+            distance = self.get_distance_int(home, m)
+            if distance > 150:
+                raise NotAchievedException(f"RTL flew {distance:.0f}m from home")
+
+        mission_current = self.assert_receive_message('MISSION_CURRENT').seq
+
+        def assert_mission_not_moved():
+            seq = self.assert_receive_message('MISSION_CURRENT').seq
+            if seq != mission_current:
+                raise NotAchievedException(f"Refused Auto RTL moved the mission from item {mission_current} to {seq}")
+
+        self.context_push()
+        self.install_message_hook_context(assert_near_home)
+
+        self.run_cmd_do_set_mode("AUTO_RTL", want_result=mavutil.mavlink.MAV_RESULT_FAILED)
+        self.run_cmd_int(mavutil.mavlink.MAV_CMD_DO_LAND_START, want_result=mavutil.mavlink.MAV_RESULT_FAILED)
+        self.run_cmd_int(cmd_return_path_start, want_result=mavutil.mavlink.MAV_RESULT_FAILED)
+        self.assert_mode_is("RTL")
+        assert_mission_not_moved()
+
+        self.progress("RTL must still return home")
+        self.wait_distance_to_home(0, 10, timeout=120)
+        self.wait_disarmed(timeout=120)
+        self.assert_mode_is("RTL")
+        assert_mission_not_moved()
+        self.context_pop()
+        self.zero_throttle()
+
+    def AutoRTLRefusedByGCSBlock(self):
+        '''Test Auto RTL refused by FLTMODE_GCSBLOCK does not move RTL's destination'''
+        self.set_parameters({
+            "FLTMODE_GCSBLOCK": 8,  # AUTO
+        })
+
+        alt = 20
+        self.upload_auto_rtl_away_from_home_mission(alt)
+
+        self.change_mode("LOITER")
+        self.wait_ready_to_arm()
+        self.poll_home_position(quiet=False)
+        self.takeoff(alt, mode="LOITER")
+        self.progress("Flying north away from home")
+        self.set_rc(2, 1100)
+        self.wait_distance_to_home(60, 1000, timeout=60)
+        self.set_rc(2, 1500)
+        self.change_mode("RTL")
+
+        self.progress("Auto RTL must be refused with AUTO blocked from the GCS")
+        self.assert_auto_rtl_refused_in_rtl()
+
+    def AutoRTLRefusedWithoutPosition(self):
+        '''Test Auto RTL refused for no position does not move the mission'''
+        self.set_parameters({
+            "AUTO_OPTIONS": 3,
+        })
+        alt = 20
+        self.start_flying_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, alt),      # 1
+            self.create_MISSION_ITEM_INT(mavutil.mavlink.MAV_CMD_NAV_ATTITUDE_TIME, p1=60),  # 2
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 0, 0, alt),     # 3
+            (mavutil.mavlink.MAV_CMD_DO_LAND_START, 0, 0, alt),    # 4
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 10, 10, alt),   # 5
+            (mavutil.mavlink.MAV_CMD_NAV_LAND, 10, 10, 0),         # 6
+        ])
+
+        self.progress("Leaving AUTO in NAV_ATTITUDE_TIME, which does not require a position")
+        self.wait_current_waypoint(2, timeout=60)
+        self.set_rc(3, 1500)
+        self.change_mode('ALT_HOLD')
+        self.wait_gps_disable()
+
+        mission_current = self.assert_receive_message('MISSION_CURRENT').seq
+        self.context_push()
+        self.context_collect('STATUSTEXT')
+        self.run_cmd_int(mavutil.mavlink.MAV_CMD_DO_LAND_START, want_result=mavutil.mavlink.MAV_RESULT_FAILED)
+        self.wait_statustext("failed: requires position", check_context=True)
+        self.context_pop()
+        seq = self.assert_receive_message('MISSION_CURRENT').seq
+        if seq != mission_current:
+            raise NotAchievedException(f"Refused Auto RTL moved the mission from item {mission_current} to {seq}")
+        self.assert_mode_is('ALT_HOLD')
+
+        self.change_mode('LAND')
+        self.wait_disarmed(timeout=120)
+        self.reboot_sitl()  # GPS was disabled in flight
 
     def EK3_OGN_HGT_MASK(self):
         '''test baraometer-alt-compensation based on long-term GPS readings'''
