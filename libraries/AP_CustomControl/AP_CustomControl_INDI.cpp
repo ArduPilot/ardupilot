@@ -192,6 +192,23 @@ void AP_CustomControl_INDI::init_indi()
     }
 }
 
+bool AP_CustomControl_INDI::can_run()
+{
+    const uint32_t mask = _frontend.get_mask();
+    const bool bad_roll = (mask & (1U << 0)) && !is_positive(_g_roll.get());
+    const bool bad_pitch = (mask & (1U << 1)) && !is_positive(_g_pitch.get());
+    const bool bad_yaw = (mask & (1U << 2)) && !is_positive(_g_yaw.get());
+    if (bad_roll || bad_pitch || bad_yaw) {
+        if (!_prior_warned) {
+            _prior_warned = true;
+            GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "INDI: invalid G prior (must be > 0)");
+        }
+        return false;
+    }
+    _prior_warned = false;
+    return true;
+}
+
 void AP_CustomControl_INDI::update()
 {
     const AP_AHRS &ahrs = AP::ahrs();
