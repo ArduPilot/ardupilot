@@ -125,9 +125,11 @@ public:
     // into failure_msg, a buffer of failure_msg_len bytes, for
     // set_mode() to report.  Only called while armed: any mode may be
     // entered while disarmed, and pre_arm_checks() stops arming in a
-    // mode which can't be flown.  The mode-specific checks are done by
-    // _enter_checks().  enter_checks() changes no state; enter() is
-    // called separately to initialise the mode.
+    // mode which can't be flown.  Performs the checks common to all
+    // modes (rotor runup, throttle, position, altitude estimate, RC
+    // failsafe) and then calls _enter_checks() for the mode-specific
+    // ones.  enter_checks() changes no state; enter() is called
+    // separately to initialise the mode.
     bool enter_checks(char *failure_msg, uint8_t failure_msg_len) const;
 
     // child classes should override these methods
@@ -239,10 +241,11 @@ public:
 protected:
 
     // _enter_checks - mode-specific checks for whether this mode may be
-    // entered now, called by enter_checks() while armed.  Return false
-    // and write a reason into failure_msg to refuse entry; if no reason
-    // is written a generic one is supplied.  Must not change any
-    // state: initialisation belongs in enter()
+    // entered now, called by enter_checks() while armed once the checks
+    // common to all modes have passed.  Return false and write a reason
+    // into failure_msg to refuse entry; if no reason is written a
+    // generic one is supplied.  Must not change any state:
+    // initialisation belongs in enter()
     virtual bool _enter_checks(char *failure_msg, uint8_t failure_msg_len) const { return true; }
 
     // _pre_arm_checks - mode-specific checks for whether the vehicle
