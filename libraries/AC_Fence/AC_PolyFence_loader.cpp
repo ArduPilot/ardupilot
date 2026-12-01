@@ -519,7 +519,7 @@ bool AC_PolyFence_loader::find_closest_pos_within_fence(const Vector2f &pos_cm, 
     ClosestCandidate best_inside {};
 
     // polygon edges: the closest point on each edge, and where it crosses every later edge and every circle
-    for (uint8_t p1 = 0; p1 < offset_polygon_count(); p1++) {
+    for (uint16_t p1 = 0; p1 < offset_polygon_count(); p1++) {
         const Vector2f *points1;
         uint16_t count1;
         float inset1_cm;
@@ -531,7 +531,7 @@ bool AC_PolyFence_loader::find_closest_pos_within_fence(const Vector2f &pos_cm, 
             const Vector2f end1_cm = inset_vertex(points1, count1, e1, inset1_cm);
             consider_candidate(Vector2f::closest_point(pos_cm, start1_cm, end1_cm), pos_cm, margin_cm, best_clear, best_inside);
 
-            for (uint8_t p2 = p1; p2 < offset_polygon_count(); p2++) {
+            for (uint16_t p2 = p1; p2 < offset_polygon_count(); p2++) {
                 const Vector2f *points2;
                 uint16_t count2;
                 float inset2_cm;
@@ -554,7 +554,7 @@ bool AC_PolyFence_loader::find_closest_pos_within_fence(const Vector2f &pos_cm, 
                 }
             }
 
-            for (uint8_t c = 0; c < offset_circle_count(); c++) {
+            for (uint16_t c = 0; c < offset_circle_count(); c++) {
                 Vector2f center_cm;
                 float radius_cm;
                 if (!get_offset_circle(c, margin_cm, center_cm, radius_cm)) {
@@ -574,7 +574,7 @@ bool AC_PolyFence_loader::find_closest_pos_within_fence(const Vector2f &pos_cm, 
     }
 
     // circles: the closest point on each circle, and where it crosses every later circle
-    for (uint8_t c1 = 0; c1 < offset_circle_count(); c1++) {
+    for (uint16_t c1 = 0; c1 < offset_circle_count(); c1++) {
         Vector2f center1_cm;
         float radius1_cm;
         if (!get_offset_circle(c1, margin_cm, center1_cm, radius1_cm)) {
@@ -584,7 +584,7 @@ bool AC_PolyFence_loader::find_closest_pos_within_fence(const Vector2f &pos_cm, 
         const Vector2f center_to_pos_cm = pos_cm - center1_cm;
         const Vector2f direction = center_to_pos_cm.is_zero() ? Vector2f{1.0f, 0.0f} : center_to_pos_cm.normalized();
         consider_candidate(center1_cm + direction * radius1_cm, pos_cm, margin_cm, best_clear, best_inside);
-        for (uint8_t c2 = c1 + 1; c2 < offset_circle_count(); c2++) {
+        for (uint16_t c2 = c1 + 1; c2 < offset_circle_count(); c2++) {
             Vector2f center2_cm;
             float radius2_cm;
             if (!get_offset_circle(c2, margin_cm, center2_cm, radius2_cm)) {
@@ -681,14 +681,14 @@ bool AC_PolyFence_loader::clears_margin(const Vector2f &pos_cm, float margin_cm)
 }
 
 // helper for get_closest_loc_within_fence: returns the number of loaded inclusion and exclusion polygons
-uint8_t AC_PolyFence_loader::offset_polygon_count() const
+uint16_t AC_PolyFence_loader::offset_polygon_count() const
 {
     return _num_loaded_inclusion_boundaries + _num_loaded_exclusion_boundaries;
 }
 
 // helper for get_closest_loc_within_fence: gets polygon idx (inclusion polygons first, then exclusion
 // polygons) and the distance each of its edges must move to its left to move margin_cm into the fence
-bool AC_PolyFence_loader::get_offset_polygon(uint8_t idx, float margin_cm, const Vector2f *&points, uint16_t &count, float &inset_cm) const
+bool AC_PolyFence_loader::get_offset_polygon(uint16_t idx, float margin_cm, const Vector2f *&points, uint16_t &count, float &inset_cm) const
 {
     // inclusion edges move inwards and exclusion edges move outwards
     float move_cm;
@@ -723,14 +723,14 @@ bool AC_PolyFence_loader::get_offset_polygon(uint8_t idx, float margin_cm, const
 }
 
 // helper for get_closest_loc_within_fence: returns the number of loaded inclusion and exclusion circles
-uint8_t AC_PolyFence_loader::offset_circle_count() const
+uint16_t AC_PolyFence_loader::offset_circle_count() const
 {
     return get_inclusion_circle_count() + get_exclusion_circle_count();
 }
 
 // helper for get_closest_loc_within_fence: gets circle idx (inclusion circles first, then exclusion
 // circles) with its radius changed so that its edge is margin_cm into the fence
-bool AC_PolyFence_loader::get_offset_circle(uint8_t idx, float margin_cm, Vector2f &center_pos_cm, float &radius_cm) const
+bool AC_PolyFence_loader::get_offset_circle(uint16_t idx, float margin_cm, Vector2f &center_pos_cm, float &radius_cm) const
 {
     float radius_m;
     if (idx < get_inclusion_circle_count()) {
@@ -1061,7 +1061,7 @@ void AC_PolyFence_loader::unload()
 uint16_t AC_PolyFence_loader::index_fence_count(const AC_PolyFenceType type)
 {
     uint16_t ret = 0;
-    for (uint8_t i=0; i<_eeprom_fence_count; i++) {
+    for (uint16_t i=0; i<_eeprom_fence_count; i++) {
         const FenceIndex &index = _index[i];
         if (index.type == type) {
             ret++;
@@ -1073,7 +1073,7 @@ uint16_t AC_PolyFence_loader::index_fence_count(const AC_PolyFenceType type)
 uint16_t AC_PolyFence_loader::sum_of_polygon_point_counts_and_returnpoint()
 {
     uint16_t ret = 0;
-    for (uint8_t i=0; i<_eeprom_fence_count; i++) {
+    for (uint16_t i=0; i<_eeprom_fence_count; i++) {
         const FenceIndex &index = _index[i];
         switch (index.type) {
 #if AC_POLYFENCE_CIRCLE_INT_SUPPORT_ENABLED
@@ -1144,10 +1144,24 @@ bool AC_PolyFence_loader::load_from_storage()
 
     // FIXME: find some way of factoring out all of these allocation routines.
 
+    // the counts of loaded areas of each kind are 8 bits wide
+    auto too_many_areas = [&](uint32_t count) {
+        if (count <= UINT8_MAX) {
+            return false;
+        }
+        GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "PolyFence: more than 255 areas of one kind");
+        unload();
+        get_loaded_fence_semaphore().give();
+        return true;
+    };
+
     { // allocate storage for inclusion polyfences:
         const auto count = index_fence_count(AC_PolyFenceType::POLYGON_INCLUSION);
         Debug("Fence: Allocating %u bytes for inc. fences",
               (unsigned)(count * sizeof(InclusionBoundary)));
+        if (too_many_areas(count)) {
+            return false;
+        }
         _loaded_inclusion_boundary = NEW_NOTHROW InclusionBoundary[count];
         if (_loaded_inclusion_boundary == nullptr) {
             unload();
@@ -1160,6 +1174,9 @@ bool AC_PolyFence_loader::load_from_storage()
         const auto count = index_fence_count(AC_PolyFenceType::POLYGON_EXCLUSION);
         Debug("Fence: Allocating %u bytes for exc. fences",
               (unsigned)(count * sizeof(ExclusionBoundary)));
+        if (too_many_areas(count)) {
+            return false;
+        }
         _loaded_exclusion_boundary = NEW_NOTHROW ExclusionBoundary[count];
         if (_loaded_exclusion_boundary == nullptr) {
             unload();
@@ -1176,6 +1193,9 @@ bool AC_PolyFence_loader::load_from_storage()
 #endif  // AC_POLYFENCE_CIRCLE_INT_SUPPORT_ENABLED
         Debug("Fence: Allocating %u bytes for circ. inc. fences",
               (unsigned)(count * sizeof(InclusionCircle)));
+        if (too_many_areas(count)) {
+            return false;
+        }
         _loaded_circle_inclusion_boundary = NEW_NOTHROW InclusionCircle[count];
         if (_loaded_circle_inclusion_boundary == nullptr) {
             unload();
@@ -1191,6 +1211,9 @@ bool AC_PolyFence_loader::load_from_storage()
 #endif  // AC_POLYFENCE_CIRCLE_INT_SUPPORT_ENABLED
         Debug("Fence: Allocating %u bytes for circ. exc. fences",
               (unsigned)(count * sizeof(ExclusionCircle)));
+        if (too_many_areas(count)) {
+            return false;
+        }
         _loaded_circle_exclusion_boundary = NEW_NOTHROW ExclusionCircle[count];
         if (_loaded_circle_exclusion_boundary == nullptr) {
             unload();
@@ -1204,7 +1227,7 @@ bool AC_PolyFence_loader::load_from_storage()
 
     // use index to load fences from eeprom
     bool storage_valid = true;
-    for (uint8_t i=0; i<_eeprom_fence_count; i++) {
+    for (uint16_t i=0; i<_eeprom_fence_count; i++) {
         if (!storage_valid) {
             break;
         }
@@ -1799,7 +1822,7 @@ AC_PolyFence_loader::FenceIndex *AC_PolyFence_loader::find_first_fence(const AC_
     if (_index == nullptr) {
         return nullptr;
     }
-    for (uint8_t i=0; i<_num_fences; i++) {
+    for (uint16_t i=0; i<_num_fences; i++) {
         if (_index[i].type == type) {
             return &_index[i];
         }

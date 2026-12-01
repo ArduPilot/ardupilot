@@ -416,22 +416,22 @@ private:
     bool clears_margin(const Vector2f &pos_cm, float margin_cm) const;
 
     // helper for get_closest_loc_within_fence: returns the number of loaded inclusion and exclusion polygons
-    uint8_t offset_polygon_count() const;
+    uint16_t offset_polygon_count() const;
 
     // helper for get_closest_loc_within_fence: gets polygon idx (inclusion polygons first, then exclusion
     // polygons) and the distance each of its edges must move to its left to move margin_cm into the fence
     //   points, count: polygon vertices (unclosed), as offsets in cm from the fence origin
     // returns false if the polygon has fewer than 3 vertices
-    bool get_offset_polygon(uint8_t idx, float margin_cm, const Vector2f *&points, uint16_t &count, float &inset_cm) const;
+    bool get_offset_polygon(uint16_t idx, float margin_cm, const Vector2f *&points, uint16_t &count, float &inset_cm) const;
 
     // helper for get_closest_loc_within_fence: returns the number of loaded inclusion and exclusion circles
-    uint8_t offset_circle_count() const;
+    uint16_t offset_circle_count() const;
 
     // helper for get_closest_loc_within_fence: gets circle idx (inclusion circles first, then exclusion
     // circles) with its radius changed so that its edge is margin_cm into the fence
     //   center_pos_cm: offset in cm from the fence origin
     // returns false if the circle could not be retrieved or an inclusion circle is smaller than margin_cm
-    bool get_offset_circle(uint8_t idx, float margin_cm, Vector2f &center_pos_cm, float &radius_cm) const;
+    bool get_offset_circle(uint16_t idx, float margin_cm, Vector2f &center_pos_cm, float &radius_cm) const;
 
     // helper for get_closest_loc_within_fence: returns vertex i of the polygon moved to where its two
     // neighbouring edges meet once each is moved inset_cm to its left.  At a near hairpin corner the
