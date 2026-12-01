@@ -9647,7 +9647,7 @@ return update()
             local held_bearing = self.test_missed_sweep
             self.test_missed_sweep = "checked"
             local retained = target_loc ~= nil
-                and math.abs(wrap_180(math.deg(current_loc:get_bearing(target_loc)) - held_bearing)) < 1
+                and math.abs(mavextra.wrap_180(math.deg(current_loc:get_bearing(target_loc)) - held_bearing)) < 1
             gcs:send_text(6, retained and "DAA test kept blocked detour" or "DAA test rejected blocked detour")
         end
 ''')
@@ -12438,7 +12438,7 @@ return update()
         end
         local function check(raw, distance, expected, expected_distance, label)
             local bearing, clearance = refine_avoidance_bearing(0, raw, distance, motion, threat, Location())
-            assert(math.abs(wrap_180(bearing - expected)) < 0.01, label .. ": wrong heading " .. bearing)
+            assert(math.abs(mavextra.wrap_180(bearing - expected)) < 0.01, label .. ": wrong heading " .. bearing)
             assert(math.abs(clearance - expected_distance) < 0.01, label .. ": wrong clearance " .. clearance)
             last_avoid_bearing_deg = bearing
             now_ms = now_ms + uint32_t(100)
@@ -15421,10 +15421,35 @@ return update, 200
 
     def PlaneFollowApplet(self):
         '''Test plane_follow.lua applet against a second live SITL target'''
-        FOLL_OFS_TYPE = 0  # north/east/down
-        FOLL_OFS_X = 50
-        FOLL_OFS_Y = 0
+        self.run_plane_follow_applet()
+
+    def PlaneFollowAppletTurnOffset(self):
+        '''Test plane_follow.lua with a lateral offset through the target's turns'''
+        # offset relative to the target's heading, off to the side so that
+        # the follower is on the inside or outside of each turn.  Without
+        # anticipating the target's roll the follower runs about 40 degrees
+        # behind the target's heading through its turns, and with it about 15.
+        MAX_TURN_HEADING_ERROR_DEG = 22
+        self.run_plane_follow_applet(
+            FOLL_OFS_TYPE=1,
+            FOLL_OFS_X=-15,
+            FOLL_OFS_Y=15,
+            enforce_offset=False,
+            max_turn_heading_error_deg=MAX_TURN_HEADING_ERROR_DEG,
+        )
+
+    def run_plane_follow_applet(self, FOLL_OFS_TYPE=0, FOLL_OFS_X=50, FOLL_OFS_Y=0, enforce_offset=True,
+                                max_turn_heading_error_deg=None):
+        '''run the dual-SITL plane_follow.lua test.  FOLL_OFS_TYPE 0 is
+        north/east/down, 1 is relative to the target's heading.  Without
+        enforce_offset the offset error is reported per target leg but does
+        not fail the test.  If max_turn_heading_error_deg is given, the mean
+        difference between the follower's and the target's heading while the
+        target is turning must stay below it.'''
         FOLL_OFS_Z = -10
+        # the target is turning when its heading changes faster than this
+        TURNING_RATE_DEG_S = 5
+        HEADING_SAMPLE_INTERVAL_S = 0.5
         FOLL_DIST_MAX = 1000
         # Airspeed envelope both vehicles fly.  The defaults claim 10..30 but
         # this airframe flies no slower than about 16.2m/s and tops out a
@@ -15649,7 +15674,7 @@ return update, 200
             target_arm_attempted = True  # prearm timeout may attempt a diagnostic arm
             self.wait_ready_to_arm(mav=target_mav, target_sysid=target_sysid)
             self.load_mission_from_filepath(
-                os.path.join(testdir, self.current_test_name_directory, "ap1_target.txt"),
+                os.path.join(testdir, "ArduPlane_Tests/PlaneFollowApplet", "ap1_target.txt"),
                 target_system=target_sysid,
                 target_component=1,
                 strict=True,
@@ -15666,7 +15691,7 @@ return update, 200
             follower_arm_attempted = True
             self.wait_ready_to_arm()
             self.load_mission_from_filepath(
-                os.path.join(testdir, self.current_test_name_directory, "ap1.txt"),
+                os.path.join(testdir, "ArduPlane_Tests/PlaneFollowApplet", "ap1.txt"),
                 target_system=self.sysid_thismav(),
                 target_component=1,
                 strict=True,
@@ -15758,7 +15783,14 @@ return update, 200
                     target_gpi.lon * 1e-7,
                 )
                 separation = self.get_distance(follower_loc, target_loc)
-                expected_loc = self.offset_location_ne(target_loc, FOLL_OFS_X, FOLL_OFS_Y)
+                ofs_n = FOLL_OFS_X
+                ofs_e = FOLL_OFS_Y
+                if FOLL_OFS_TYPE == 1:
+                    # rotate the body-frame offset by the target's heading
+                    heading = math.radians(target_gpi.hdg * 0.01)
+                    ofs_n = FOLL_OFS_X * math.cos(heading) - FOLL_OFS_Y * math.sin(heading)
+                    ofs_e = FOLL_OFS_X * math.sin(heading) + FOLL_OFS_Y * math.cos(heading)
+                expected_loc = self.offset_location_ne(target_loc, ofs_n, ofs_e)
                 follower_alt = follower_gpi.alt * 1e-3
                 target_alt = target_gpi.alt * 1e-3
                 vertical_error = follower_alt - (target_alt - FOLL_OFS_Z)
@@ -15885,6 +15917,9 @@ return update, 200
                 raise AutoTestTimeoutException(
                     "Follower failed to re-acquire moving target within %us" % ACQUIRE_TIME_S)
 
+            leg_errors = {}
+            heading_samples = []
+            last_heading_sample = None
             converged_reported = False
             last_target_wp = 3
             last_wp_time = None
@@ -15928,6 +15963,15 @@ return update, 200
                         self.progress("TARGET reached final waypoint, mission complete")
                         break  # <-- normal successful exit
 
+                # sample both headings to measure how well the follower tracks the target through turns
+                now = self.get_sim_time_cached()
+                if last_heading_sample is None or now - last_heading_sample >= HEADING_SAMPLE_INTERVAL_S:
+                    follower_gpi = latest_gpi(self.mav)
+                    target_gpi = latest_gpi(target_mav)
+                    if follower_gpi is not None and target_gpi is not None:
+                        heading_samples.append((now, target_gpi.hdg * 0.01, follower_gpi.hdg * 0.01))
+                        last_heading_sample = now
+
                 # print any statustext from follower as it arrives
                 st = self.mav.recv_match(type='STATUSTEXT', blocking=False)
                 if st is not None:
@@ -15948,6 +15992,7 @@ return update, 200
                         last_report = now
                         continue
                     reports_since_wp += 1
+                    leg_errors.setdefault(last_target_wp, []).append(ofs_err)
 
                     # settling window: relax threshold for first SETTLE_REPORTS
                     # reports after each waypoint transition, and before the
@@ -15981,7 +16026,7 @@ return update, 200
                     else:
                         distance_violation_streak = 0
 
-                    if not settling and ofs_err > OFFSET_CONVERGE_M:
+                    if enforce_offset and not settling and ofs_err > OFFSET_CONVERGE_M:
                         offset_violation_streak += 1
                         self.progress(
                             "Offset error %.1fm exceeds threshold %.0fm "
@@ -16001,6 +16046,26 @@ return update, 200
 
                 time.sleep(DRAIN_INTERVAL_S)
 
+            for wp, errors in sorted(leg_errors.items()):
+                self.progress("Offset error on leg to WP%u: max %.1fm mean %.1fm (%u reports)" % (
+                    wp, max(errors), sum(errors) / len(errors), len(errors)))
+            turn_errors = []
+            for (t0, target_hdg0, _), (t1, target_hdg1, follower_hdg1) in zip(heading_samples, heading_samples[1:]):
+                if t1 - t0 <= 0:
+                    continue
+                turn_rate = abs(mavextra.wrap_180(target_hdg1 - target_hdg0)) / (t1 - t0)
+                if turn_rate > TURNING_RATE_DEG_S:
+                    turn_errors.append(abs(mavextra.wrap_180(follower_hdg1 - target_hdg1)))
+            if turn_errors:
+                mean_turn_error = sum(turn_errors) / len(turn_errors)
+                self.progress("Heading error while target turning: mean %.1f deg max %.1f deg (%u samples)" % (
+                    mean_turn_error, max(turn_errors), len(turn_errors)))
+                if max_turn_heading_error_deg is not None and mean_turn_error > max_turn_heading_error_deg:
+                    raise NotAchievedException(
+                        "Follower heading error while the target turns averaged %.1f deg, limit %.1f deg" % (
+                            mean_turn_error, max_turn_heading_error_deg))
+            elif max_turn_heading_error_deg is not None:
+                raise NotAchievedException("Target never turned, cannot measure heading error")
             self.progress("FOLLOWER successfully tracked target through mission")
 
             # ------------------------------------------------------------
@@ -17316,6 +17381,7 @@ return update, 200
             self.ScriptedArmingChecksAppletEStop,
             self.ScriptedArmingChecksAppletRally,
             Test(self.PlaneFollowApplet, speedup=15),
+            Test(self.PlaneFollowAppletTurnOffset, speedup=10),
             self.AVAILABLE_MODES,
             self.MAVLinkCommandRejections,
             self.MAV_CMD_GUIDED_CHANGE_HEADING,
