@@ -15285,6 +15285,16 @@ return update, 200
         self.set_parameter("FENCE_AUTOENABLE", 0)
         self.wait_text("warn: Fence not enabled", check_context=True)
 
+        self.start_subsubtest("ArmCk: Fence breach recovery mode-change lockout, both ways")
+        # Plane defaults FENCE_OPTIONS bit 0 on, and a fence is loaded above
+        self.assert_prearm_failure("ArmCk: fail: Fence breach blocks mode chg", other_prearm_failures_fatal=False)
+        self.set_parameter("FENCE_OPTIONS", 0)
+        self.wait_text("clear: Fence breach blocks mode chg", check_context=True)
+        self.wait_text("ArmCk: note: Fence breach allows mode chg", check_context=True)
+        self.set_parameter("FENCE_OPTIONS", 1)
+        self.wait_text("clear: Fence breach allows mode chg", check_context=True)
+        self.assert_prearm_failure("ArmCk: fail: Fence breach blocks mode chg", other_prearm_failures_fatal=False)
+
     def ScriptedArmingChecksAppletEStop(self):
         """ Applet for Arming Checks will prevent a vehicle from arming based on scripted checks
             """
