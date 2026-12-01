@@ -131,10 +131,25 @@ function MAVLinkAttitude.mavlink_attitude_receiver()
     --[[
        get an ATTITUDE incoming message from the target vehicle, handling jitter correction
     --]]
+    local layout_warned = false
+    -- if the MAVLink module's header layout is not the firmware's (e.g. a 1 byte vs 32 bit
+    -- sysid in mavlink_message_t) every message decodes with the wrong msgid. Report it once
+    -- if the ATTITUDE id shows up at the msgid offset of the firmware's layout, which is
+    -- given by the size of the message (298 bytes or more has the 32 bit sysid)
+    local function check_layout(msg, parsed_msg)
+       if layout_warned or parsed_msg.msgid == ATTITUDE_map.id then
+          return
+       end
+       if string.unpack("<I3", msg, #msg >= 298 and 13 or 10) == ATTITUDE_map.id then
+          layout_warned = true
+          gcs:send_text(MAV_SEVERITY.ERROR, MAVLinkAttitude.SCRIPT_NAME_SHORT .. ": stale MAVLink module")
+       end
+    end
     function self.get_attitude(target_sysid)
        local msg,_,timestamp_ms = mavlink:receive_chan()
        if msg then
           local parsed_msg = self.decode(msg, ATTITUDE_map)
+          check_layout(msg, parsed_msg)
 
           if (parsed_msg ~= nil) and (parsed_msg.msgid == ATTITUDE_map.id) then
                local sysid = parsed_msg.sysid
