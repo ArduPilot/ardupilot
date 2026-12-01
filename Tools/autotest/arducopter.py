@@ -22758,6 +22758,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.FenceRelativeToAMSLMaxAlt,
             self.MotorTest,
             self.EKFSource,
+            self.StabilizeEntryInRCFailsafeWhileDisarmed,
             self.HeightKeptOnAidingLossWithAltOffset,
             self.HeightKeptOnAidingLossWithOgnHgtMask,
             self.AHRSSwitchBackendPositionReset,
@@ -26525,6 +26526,19 @@ return update()
         self.context_pop()
         self.change_mode('LOITER')
         self.do_RTL()
+
+    def StabilizeEntryInRCFailsafeWhileDisarmed(self):
+        '''test Stabilize may be entered in RC failsafe while disarmed, but not armed'''
+        self.set_parameter('FS_THR_ENABLE', 1)
+        self.change_mode('LOITER')
+        self.wait_ready_to_arm()
+        self.context_collect('STATUSTEXT')
+        self.set_rc(3, 900)
+        self.wait_statustext('Radio Failsafe', check_context=True)
+        self.change_mode('STABILIZE', timeout=10)
+        self.try_arm(result=False, expect_msg='Stabilize: in RC failsafe')
+        self.set_rc(3, 1000)
+        self.wait_statustext('Radio Failsafe Cleared', check_context=True)
 
     def ModeAllowsEntryWhenNoPilotInput(self):
         '''test we can't enter modes when no RC input'''
