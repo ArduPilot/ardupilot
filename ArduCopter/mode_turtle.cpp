@@ -31,14 +31,18 @@ bool ModeTurtle::_pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) con
     return true;
 }
 
-bool ModeTurtle::init(bool ignore_checks)
+// _enter_checks - only called while armed; turtle mode starts disarmed
+bool ModeTurtle::_enter_checks(char *failure_msg, uint8_t failure_msg_len) const
+{
+    // do not enter the mode when already armed or when flying
+    hal.util->snprintf(failure_msg, failure_msg_len, "must be disarmed");
+    return false;
+}
+
+// enter - turtle mode arms the motors itself later, see output_to_motors()
+void ModeTurtle::enter()
 {
     WITH_SEMAPHORE(msem);
-
-    // do not enter the mode when already armed or when flying
-    if (motors->armed()) {
-        return false;
-    }
 
     // turtle mode arms the motors itself when the throttle is raised,
     // bypassing the arming checks.  The checks which used to stop
@@ -47,8 +51,6 @@ bool ModeTurtle::init(bool ignore_checks)
     sticks_centred_seen = false;
     arm_checks_done = false;
     arm_checks_passed = false;
-
-    return true;
 }
 
 // returns true if the motors may be armed by raising the throttle;

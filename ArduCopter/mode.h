@@ -120,10 +120,22 @@ public:
     // returns a unique number specific to this mode
     virtual Number mode_number() const = 0;
 
+    // enter_checks - returns true if this mode may be entered now.
+    // If it may not, a reason (e.g. "Set FOLL_ENABLE = 1") is written
+    // into failure_msg, a buffer of failure_msg_len bytes, for
+    // set_mode() to report.  Only called while armed: any mode may be
+    // entered while disarmed, and pre_arm_checks() stops arming in a
+    // mode which can't be flown.  The mode-specific checks are done by
+    // _enter_checks().  enter_checks() changes no state; enter() is
+    // called separately to initialise the mode.
+    bool enter_checks(char *failure_msg, uint8_t failure_msg_len) const;
+
     // child classes should override these methods
-    virtual bool init(bool ignore_checks) {
-        return true;
-    }
+    // enter() is called when switching into the mode, while armed only
+    // after enter_checks() has returned true.  It is also called by
+    // code (e.g. Auto borrowing RTL or Guided) which knows the mode can
+    // always be entered
+    virtual void enter() {}
     virtual void exit() {};
     virtual void run() = 0;
     virtual bool requires_position() const = 0;
@@ -225,6 +237,13 @@ public:
     virtual bool enabled() const { return true; }
 
 protected:
+
+    // _enter_checks - mode-specific checks for whether this mode may be
+    // entered now, called by enter_checks() while armed.  Return false
+    // and write a reason into failure_msg to refuse entry; if no reason
+    // is written a generic one is supplied.  Must not change any
+    // state: initialisation belongs in enter()
+    virtual bool _enter_checks(char *failure_msg, uint8_t failure_msg_len) const { return true; }
 
     // _pre_arm_checks - mode-specific checks for whether the vehicle
     // may be armed in this mode now, called by pre_arm_checks().
@@ -477,7 +496,7 @@ public:
     bool has_manual_throttle() const override { return true; }
     bool allows_arming(AP_Arming::Method method) const override { return true; };
     bool is_autopilot() const override { return false; }
-    bool init(bool ignore_checks) override;
+    void enter() override;
     void exit() override;
     // Called when air mode is enabled via AUX switch; prevents automatic reset to default air_mode state
     void air_mode_aux_changed();
@@ -508,7 +527,7 @@ public:
     // inherit constructor
     using ModeAcro::Mode;
 
-    bool init(bool ignore_checks) override;
+    void enter() override;
     void run() override;
     void virtual_flybar( float &roll_out_rads, float &pitch_out_rads, float &yaw_out_rads, float pitch_leak, float roll_leak);
 
@@ -525,7 +544,7 @@ public:
     using Mode::Mode;
     Number mode_number() const override { return Number::ALT_HOLD; }
 
-    bool init(bool ignore_checks) override;
+    void enter() override;
     void run() override;
 
     bool requires_position() const override { return false; }
@@ -561,7 +580,7 @@ public:
     using Mode::Mode;
     Number mode_number() const override { return auto_RTL? Number::AUTO_RTL : Number::AUTO; }
 
-    bool init(bool ignore_checks) override;
+    void enter() override;
     void exit() override;
     void run() override;
 
@@ -654,6 +673,8 @@ public:
     float get_alt_above_ground_m() const override;
 
 protected:
+
+    bool _enter_checks(char *failure_msg, uint8_t failure_msg_len) const override;
 
     const char *name() const override { return auto_RTL? "Auto RTL" : "Auto"; }
     const char *name4() const override { return auto_RTL? "ARTL" : "AUTO"; }
@@ -879,7 +900,7 @@ public:
     using Mode::Mode;
     Number mode_number() const override { return Number::AUTOTUNE; }
 
-    bool init(bool ignore_checks) override;
+    void enter() override;
     void exit() override;
     void run() override;
 
@@ -892,6 +913,7 @@ public:
 
 protected:
 
+    bool _enter_checks(char *failure_msg, uint8_t failure_msg_len) const override;
     bool _pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const override;
 
     const char *name() const override { return "Autotune"; }
@@ -913,7 +935,7 @@ public:
     using Mode::Mode;
     Number mode_number() const override { return Number::BRAKE; }
 
-    bool init(bool ignore_checks) override;
+    void enter() override;
     void run() override;
 
     bool requires_position() const override { return true; }
@@ -943,7 +965,7 @@ public:
     using Mode::Mode;
     Number mode_number() const override { return Number::CIRCLE; }
 
-    bool init(bool ignore_checks) override;
+    void enter() override;
     void run() override;
 
     bool requires_position() const override { return true; }
@@ -952,6 +974,8 @@ public:
     bool is_autopilot() const override { return true; }
 
 protected:
+
+    bool _enter_checks(char *failure_msg, uint8_t failure_msg_len) const override;
 
     const char *name() const override { return "Circle"; }
     const char *name4() const override { return "CIRC"; }
@@ -973,7 +997,6 @@ public:
     using Mode::Mode;
     Number mode_number() const override { return Number::DRIFT; }
 
-    bool init(bool ignore_checks) override;
     void run() override;
 
     bool requires_position() const override { return true; }
@@ -1001,7 +1024,7 @@ public:
     ModeFlip(void);
     Number mode_number() const override { return Number::FLIP; }
 
-    bool init(bool ignore_checks) override;
+    void enter() override;
     void run() override;
 
     bool requires_position() const override { return false; }
@@ -1016,6 +1039,7 @@ public:
 
 protected:
 
+    bool _enter_checks(char *failure_msg, uint8_t failure_msg_len) const override;
     bool _pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const override;
 
     const char *name() const override { return "Flip"; }
@@ -1061,7 +1085,7 @@ public:
     ModeFlowHold(void);
     Number mode_number() const override { return Number::FLOWHOLD; }
 
-    bool init(bool ignore_checks) override;
+    void enter() override;
     void run(void) override;
 
     bool requires_position() const override { return false; }
@@ -1080,6 +1104,7 @@ public:
 
 protected:
 
+    bool _enter_checks(char *failure_msg, uint8_t failure_msg_len) const override;
     bool _pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const override;
     const char *name() const override { return "Flow Hold"; }
     const char *name4() const override { return "FHLD"; }
@@ -1099,7 +1124,6 @@ private:
 
     LowPassFilterConstDtVector2f flow_filter;
 
-    bool flowhold_init(bool ignore_checks);
     void flowhold_run();
     void flowhold_flow_to_angle(Vector2f &bf_angles_rad, bool stick_input);
     void update_height_estimate(void);
@@ -1154,7 +1178,7 @@ public:
     using Mode::Mode;
     Number mode_number() const override { return Number::GUIDED; }
 
-    bool init(bool ignore_checks) override;
+    void enter() override;
     void run() override;
 
     bool requires_position() const override { return true; }
@@ -1305,7 +1329,6 @@ public:
     // constructor registers custom number and names
     ModeGuidedCustom(const Number _number, const char* _full_name, const char* _short_name);
 
-    bool init(bool ignore_checks) override;
 
     Number mode_number() const override { return number; }
 
@@ -1317,6 +1340,7 @@ public:
 
 private:
 
+    bool _enter_checks(char *failure_msg, uint8_t failure_msg_len) const override;
     bool _pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const override;
     const Number number;
     const char* full_name;
@@ -1331,7 +1355,7 @@ public:
     using ModeGuided::Mode;
     Number mode_number() const override { return Number::GUIDED_NOGPS; }
 
-    bool init(bool ignore_checks) override;
+    void enter() override;
     void run() override;
 
     bool requires_position() const override { return false; }
@@ -1355,7 +1379,7 @@ public:
     ModeLand(void);
     Number mode_number() const override { return Number::LAND; }
 
-    bool init(bool ignore_checks) override;
+    void enter() override;
     void run() override;
 
     bool requires_position() const override { return false; }
@@ -1417,7 +1441,7 @@ public:
     using Mode::Mode;
     Number mode_number() const override { return Number::LOITER; }
 
-    bool init(bool ignore_checks) override;
+    void enter() override;
     void run() override;
 
     bool requires_position() const override { return true; }
@@ -1467,7 +1491,7 @@ public:
     ModePosHold(void);
     Number mode_number() const override { return Number::POSHOLD; }
 
-    bool init(bool ignore_checks) override;
+    void enter() override;
     void run() override;
 
     bool requires_position() const override { return true; }
@@ -1561,7 +1585,7 @@ public:
     ModeRTL(void);
     Number mode_number() const override { return Number::RTL; }
 
-    bool init(bool ignore_checks) override;
+    void enter() override;
     void run() override {
         return run(true);
     }
@@ -1627,6 +1651,8 @@ public:
     static const struct AP_Param::GroupInfo var_info[];
 
 protected:
+
+    bool _enter_checks(char *failure_msg, uint8_t failure_msg_len) const override;
 
     const char *name() const override { return "RTL"; }
     const char *name4() const override { return "RTL "; }
@@ -1706,7 +1732,7 @@ public:
     using ModeRTL::Mode;
     Number mode_number() const override { return Number::SMART_RTL; }
 
-    bool init(bool ignore_checks) override;
+    void enter() override;
     void run() override;
 
     bool requires_position() const override { return true; }
@@ -1734,6 +1760,7 @@ public:
 
 protected:
 
+    bool _enter_checks(char *failure_msg, uint8_t failure_msg_len) const override;
     bool _pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const override;
 
     const char *name() const override { return "Smart RTL"; }
@@ -1771,7 +1798,7 @@ public:
     using Mode::Mode;
     Number mode_number() const override { return Number::SPORT; }
 
-    bool init(bool ignore_checks) override;
+    void enter() override;
     void run() override;
 
     bool requires_position() const override { return false; }
@@ -1827,7 +1854,7 @@ public:
     // inherit constructor
     using ModeStabilize::Mode;
 
-    bool init(bool ignore_checks) override;
+    void enter() override;
     void run() override;
 
     bool allows_inverted() const override { return true; };
@@ -1845,7 +1872,7 @@ public:
     ModeSystemId(void);
     Number mode_number() const override { return Number::SYSTEMID; }
 
-    bool init(bool ignore_checks) override;
+    void enter() override;
     void run() override;
     void exit() override;
 
@@ -1866,6 +1893,7 @@ public:
 
 protected:
 
+    bool _enter_checks(char *failure_msg, uint8_t failure_msg_len) const override;
     bool _pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const override;
 
     const char *name() const override { return "SystemID"; }
@@ -1934,7 +1962,7 @@ public:
     using Mode::Mode;
     Number mode_number() const override { return Number::THROW; }
 
-    bool init(bool ignore_checks) override;
+    void enter() override;
     void run() override;
 
     bool requires_position() const override { return true; }
@@ -1955,6 +1983,7 @@ public:
 
 protected:
 
+    bool _enter_checks(char *failure_msg, uint8_t failure_msg_len) const override;
     bool _pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const override;
 
     const char *name() const override { return "Throw"; }
@@ -1993,7 +2022,7 @@ public:
     using Mode::Mode;
     Number mode_number() const override { return Number::TURTLE; }
 
-    bool init(bool ignore_checks) override;
+    void enter() override;
     void run() override;
     void exit() override;
 
@@ -2010,6 +2039,7 @@ public:
 
 protected:
 
+    bool _enter_checks(char *failure_msg, uint8_t failure_msg_len) const override;
     bool _pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const override;
 
     const char *name() const override { return "Turtle"; }
@@ -2054,7 +2084,6 @@ public:
     using ModeGuided::Mode;
     Number mode_number() const override { return Number::AVOID_ADSB; }
 
-    bool init(bool ignore_checks) override;
     void run() override;
 
     bool requires_position() const override { return true; }
@@ -2083,7 +2112,7 @@ public:
     using Mode::Mode;
     Number mode_number() const override { return Number::FOLLOW; }
 
-    bool init(bool ignore_checks) override;
+    void enter() override;
     void exit() override;
     void run() override;
 
@@ -2106,6 +2135,7 @@ public:
 
 protected:
 
+    bool _enter_checks(char *failure_msg, uint8_t failure_msg_len) const override;
     bool _pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const override;
 
     const char *name() const override { return "Follow"; }
@@ -2142,7 +2172,7 @@ public:
         LEFT,           // moving left from the yaw direction
     } zigzag_direction;
 
-    bool init(bool ignore_checks) override;
+    void enter() override;
     void exit() override;
     void run() override;
 
@@ -2227,7 +2257,7 @@ public:
     using Mode::Mode;
     Number mode_number() const override { return Number::AUTOROTATE; }
 
-    bool init(bool ignore_checks) override;
+    void enter() override;
     void run() override;
 
     bool is_autopilot() const override { return true; }
@@ -2239,6 +2269,7 @@ public:
 
 protected:
 
+    bool _enter_checks(char *failure_msg, uint8_t failure_msg_len) const override;
     bool _pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const override;
 
     const char *name() const override { return "Autorotate"; }

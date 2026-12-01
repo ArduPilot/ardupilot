@@ -18,31 +18,39 @@ bool ModeAutorotate::_pre_arm_checks(char *failure_msg, uint8_t failure_msg_len)
     return false;
 }
 
-bool ModeAutorotate::init(bool ignore_checks)
+// _enter_checks - returns true if autorotation may be started now
+bool ModeAutorotate::_enter_checks(char *failure_msg, uint8_t failure_msg_len) const
+{
+#if FRAME_CONFIG != HELI_FRAME
+    // Only allow trad heli to use autorotation mode
+    hal.util->snprintf(failure_msg, failure_msg_len, "only available on helicopters");
+    return false;
+#else
+    // Check that mode is enabled, make sure this is the first check as this is the most
+    // important thing for users to fix if they are planning to use autorotation mode
+    if (!g2.arot.enabled()) {
+        hal.util->snprintf(failure_msg, failure_msg_len, "AROT not enabled");
+        return false;
+    }
+
+    // Must be flying to use mode, prevent triggering state machine on the ground
+    if (copter.ap.land_complete || copter.ap.land_complete_maybe) {
+        hal.util->snprintf(failure_msg, failure_msg_len, "Must be armed and flying");
+        return false;
+    }
+
+    return true;
+#endif
+}
+
+// enter - initialise autorotation
+void ModeAutorotate::enter()
 {
     // may be entered while disarmed, in which case it does nothing
     // and the pre-arm checks stop arming
     entered_disarmed = !motors->armed();
     if (entered_disarmed) {
-        return true;
-    }
-
-#if FRAME_CONFIG != HELI_FRAME
-    // Only allow trad heli to use autorotation mode
-    return false;
-#endif
-
-    // Check that mode is enabled, make sure this is the first check as this is the most
-    // important thing for users to fix if they are planning to use autorotation mode
-    if (!g2.arot.enabled()) {
-        GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "AROT: Mode not enabled");
-        return false;
-    }
-
-    // Must be armed to use mode, prevent triggering state machine on the ground
-    if (!motors->armed() || copter.ap.land_complete || copter.ap.land_complete_maybe) {
-        GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "AROT: Must be armed and flying");
-        return false;
+        return;
     }
 
     // Initialise controller
@@ -56,8 +64,6 @@ bool ModeAutorotate::init(bool ignore_checks)
 
     // reset logging timer
     _last_logged_ms = 0;
-
-    return true;
 }
 
 void ModeAutorotate::run()
