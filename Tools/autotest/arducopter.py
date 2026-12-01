@@ -27387,9 +27387,9 @@ return update, 1000
 
     def FTPMissionUploadWhileRunning(self):
         '''a mission upload over FTP replaces the mission, even while it is running'''
-        def ftp_upload_mission(items):
+        def ftp_upload_mission(items, start=0):
             # AP_Filesystem_Mission header: magic, data_type, options, start, num_items
-            data = struct.pack("<HHHHH", 0x763d, mavutil.mavlink.MAV_MISSION_TYPE_MISSION, 0, 0, len(items))
+            data = struct.pack("<HHHHH", 0x763d, mavutil.mavlink.MAV_MISSION_TYPE_MISSION, 0, start, len(items))
             for item in items:
                 data += item.unpacker.pack(*[getattr(item, f) for f in item.ordered_fieldnames])
             return self.ftp_write_file("@MISSION/mission.dat", data)
@@ -27438,6 +27438,14 @@ return update, 1000
             raise NotAchievedException("FTP mission upload with a bad item succeeded")
         downloaded = self.download_using_mission_protocol(mavutil.mavlink.MAV_MISSION_TYPE_MISSION)
         self.check_mission_waypoint_items_same(long_mission, downloaded)
+
+        self.start_subtest("A full FTP mission upload must start at item 0")
+        for start in 2, 5:
+            # takeoff and two waypoints, written from item start
+            if ftp_upload_mission(make_mission([(100, 0), (100, -100)], 30)[1:], start=start):
+                raise NotAchievedException(f"Full FTP mission upload starting at item {start} succeeded")
+            downloaded = self.download_using_mission_protocol(mavutil.mavlink.MAV_MISSION_TYPE_MISSION)
+            self.check_mission_waypoint_items_same(long_mission, downloaded)
 
         self.start_subtest("A shorter mission uploaded over FTP replaces the running mission")
         new_offsets = [(100, 0), (100, -100), (0, -100)]
