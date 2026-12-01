@@ -46,13 +46,6 @@
 
 extern const AP_HAL::HAL& hal;
 
-// return true if sensor is basically healthy (we are receiving data)
-bool AP_Beacon_Nooploop::healthy()
-{
-    // healthy if we have parsed a message within the past 300ms
-    return (_last_update_ms != 0) && ((AP_HAL::millis() - _last_update_ms) < AP_BEACON_TIMEOUT_MS);
-}
-
 // update the state of the sensor
 void AP_Beacon_Nooploop::update(void)
 {
@@ -205,7 +198,7 @@ void AP_Beacon_Nooploop::parse_node_frame2()
     }
 
     // a message has been received
-    _last_update_ms = AP_HAL::millis();
+    last_update_ms = AP_HAL::millis();
 
     // estimated precision for x,y position in meters
     const float precision_x = _msgbuf[NOOPLOOP_NODE_FRAME2_PRECISION_X] * 0.01;
