@@ -25,7 +25,7 @@
    FOLLP_TURN_DEG - if the target is more than this many degrees left or right, assume it's turning
 --]]
 
-SCRIPT_VERSION = "4.8.0-085"
+SCRIPT_VERSION = "4.8.0-086"
 SCRIPT_NAME = "Plane Follow"
 SCRIPT_NAME_SHORT = "PFollow"
 
@@ -55,6 +55,7 @@ local now_ms = millis()
 local now_target_heading_ms = now_ms
 local now_follow_lost_ms = now_ms
 local now_heading_ms = now_ms
+local now_xt_params_ms = now_ms
 local xt_pid_active = false
 local too_close_follow_up = 0
 local save_target_heading1 = -400.0
@@ -774,11 +775,15 @@ function Update()
    foll_ofs_y = FOLL_OFS_Y:get()
    foll_alt_type = FOLL_ALT_TYPE:get()
    use_wide_turns = FOLLP_WIDE_TURNS:get()
-   xt_pid.kp = FOLLP_XT_P:get()
-   xt_pid.ki = FOLLP_XT_I:get()
-   xt_pid.kd = FOLLP_XT_D:get()
-   xt_pid.max_correction = FOLLP_XT_MAX:get()
-   xt_pid.integral_limit = FOLLP_XT_I_MAX:get()
+   -- refresh the crosstrack gains every 5 seconds, it is not urgent that we know about changes
+   if (now_ms - now_xt_params_ms) > 5000 then
+      xt_pid.kp = FOLLP_XT_P:get()
+      xt_pid.ki = FOLLP_XT_I:get()
+      xt_pid.kd = FOLLP_XT_D:get()
+      xt_pid.max_correction = FOLLP_XT_MAX:get()
+      xt_pid.integral_limit = FOLLP_XT_I_MAX:get()
+      now_xt_params_ms = now_ms
+   end
 
    --[[
       get the current navigation target. 
