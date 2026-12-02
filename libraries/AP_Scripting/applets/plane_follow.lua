@@ -72,6 +72,7 @@ local hdg_ff = 0.0 -- heading feed-forward in degrees
 local HDG_FF_FILTER_S = 1.0 -- time constant of the filter on the target's roll
 local HDG_FF_SLEW_DEG_S = 20.0 -- the most the feed-forward may change per second
 local HDG_FF_MAX_ROLL_DEG = 45 -- the bank limit the script's heading acceleration (10 m/s/s) allows
+local HDG_FF_MAX_DEG = 90 -- limit on the heading offset, so a low GUIDED_P cannot wrap it past 180
 
 local PARAM_TABLE_KEY = 123
 local PARAM_TABLE_PREFIX = "FOLLP_"
@@ -613,6 +614,8 @@ local follow_mode = {
       pid_controller_velocity.reset()
       xt_pid:reset()
       xt_pid_active = false
+      hdg_ff = 0.0
+      hdg_ff_roll = 0.0
       gcs:send_text(MAV_SEVERITY.INFO, SCRIPT_NAME_SHORT .. ": enabled")
    end
    function follow_mode.disable()
@@ -923,6 +926,7 @@ function Update()
    if guided_p ~= nil and guided_p > 0 then
       local roll_deg = constrain(math.deg(hdg_ff_roll), -HDG_FF_MAX_ROLL_DEG, HDG_FF_MAX_ROLL_DEG)
       hdg_ff_target = hdg_ff_gain * roll_deg / (guided_p * 0.01 * math.pi / 180.0)
+      hdg_ff_target = constrain(hdg_ff_target, -HDG_FF_MAX_DEG, HDG_FF_MAX_DEG)
    end
    hdg_ff = hdg_ff + constrain(hdg_ff_target - hdg_ff, -HDG_FF_SLEW_DEG_S * refresh_rate, HDG_FF_SLEW_DEG_S * refresh_rate)
 
