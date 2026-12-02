@@ -15458,9 +15458,33 @@ return update, 200
             max_turn_heading_error_deg=MAX_TURN_HEADING_ERROR_DEG,
         )
 
+    def PlaneFollowAppletFarLeadTurn(self):
+        '''Test plane_follow.lua does not turn with a distant target that turns'''
+        self.run_plane_follow_applet(
+            FOLL_OFS_TYPE=1,
+            FOLL_OFS_X=-35,
+            FOLL_OFS_Y=10,
+            follower_params={
+                "FOLL_DIST_MAX": 0,
+                "ROLL_LIMIT_DEG": 40,
+                "RLL2SRV_TCONST": 0.6,
+                "NAVL1_PERIOD": 19,
+                "NAVL1_DAMPING": 0.9,
+                "AIRSPEED_MIN": 19,
+                "AIRSPEED_MAX": 26,
+            },
+            target_params={
+                "ROLL_LIMIT_DEG": 20,
+                "RLL2SRV_TCONST": 0.6,
+                "NAVL1_PERIOD": 19,
+                "NAVL1_DAMPING": 0.9,
+            },
+            far_lead_turn=True,
+        )
+
     def run_plane_follow_applet(self, FOLL_OFS_TYPE=0, FOLL_OFS_X=50, FOLL_OFS_Y=0, enforce_offset=True,
                                 follower_params=None, target_params=None, lead_roll_wobble_deg=0,
-                                max_roll_amplification=None, max_turn_heading_error_deg=None):
+                                max_roll_amplification=None, max_turn_heading_error_deg=None, far_lead_turn=False):
         '''run the dual-SITL plane_follow.lua test.  FOLL_OFS_TYPE 0 is
         north/east/down, 1 is relative to the target's heading.  Without
         enforce_offset the offset error is reported per target leg but does
@@ -15474,8 +15498,21 @@ return update, 200
         stay below that multiple of the target's.  If
         max_turn_heading_error_deg is given the mean difference between the
         follower's and the target's heading while the target turns must stay
-        below it.'''
+        below it.  With far_lead_turn the follower is enabled while the target
+        is far away and the target is then sent back the way it came; the
+        follower must keep heading for the target rather than turning to the
+        target's new heading, and the rest of the test is skipped.'''
         FOLL_OFS_Z = -10
+        # far_lead_turn: follow is enabled once the target is this far away
+        FAR_ENABLE_SEPARATION_M = 900
+        # the applet only steers by the target's heading and roll inside
+        # 4 * FOLLP_DIST_CLOSE (300m with the default 75), so check beyond that
+        FAR_CHECK_SEPARATION_M = 400
+        FAR_ALIGNED_ERROR_DEG = 20
+        FAR_MAX_HEADING_ERROR_DEG = 60
+        FAR_TIMEOUT_S = 120
+        # the target's mission item that takes it back toward home
+        FAR_TURN_MISSION_ITEM = 9
         # the target is turning when its heading changes faster than this
         TURNING_RATE_DEG_S = 5
         HEADING_SAMPLE_INTERVAL_S = 0.5
@@ -15832,6 +15869,17 @@ return update, 200
                 offset_error = math.hypot(self.get_distance(follower_loc, expected_loc), vertical_error)
                 return separation, offset_error, follower_alt, target_alt
 
+            if far_lead_turn:
+                self.far_lead_turn_check(
+                    target_mav, target_sysid, latest_gpi, DRAIN_INTERVAL_S,
+                    FAR_ENABLE_SEPARATION_M, FAR_CHECK_SEPARATION_M, FAR_ALIGNED_ERROR_DEG,
+                    FAR_MAX_HEADING_ERROR_DEG, FAR_TIMEOUT_S, FAR_TURN_MISSION_ITEM)
+                self.set_rc(7, 1000)
+                self.wait_text("PFollow: disabled", check_context=True, timeout=10)
+                self.disarm_vehicle(force=True)
+                self.disarm_vehicle(mav=target_mav, force=True, target_sysid=target_sysid)
+                return
+
             # ------------------------------------------------------------
             # 6. Enable Follow mode; target is loitering close by
             # ------------------------------------------------------------
@@ -16183,6 +16231,74 @@ return update, 200
             raise
         finally:
             self.stop_additional_vehicle(target_sitl, target_mav)
+
+    def far_lead_turn_check(self, target_mav, target_sysid, latest_gpi, drain_interval_s,
+                            enable_separation_m, check_separation_m, aligned_error_deg,
+                            max_heading_error_deg, timeout_s, turn_mission_item):
+        '''follower is holding near home and the target is loitering.  Send the
+        target away, enable follow once it is enable_separation_m away, wait for
+        the follower to head for it, then send the target back toward home.
+        While the target is still further than check_separation_m the follower
+        must stay within max_heading_error_deg of the bearing to the target.'''
+        def bearing_and_separation():
+            follower_gpi = latest_gpi(self.mav)
+            target_gpi = latest_gpi(target_mav)
+            if follower_gpi is None or target_gpi is None:
+                return None
+            follower_loc = Location.latlon_only(follower_gpi.lat * 1e-7, follower_gpi.lon * 1e-7)
+            target_loc = Location.latlon_only(target_gpi.lat * 1e-7, target_gpi.lon * 1e-7)
+            error = mavextra.wrap_180(follower_gpi.hdg * 0.01 - self.get_bearing(follower_loc, target_loc))
+            return error, self.get_distance(follower_loc, target_loc)
+
+        def wait_for(description, done):
+            tstart = self.get_sim_time_cached()
+            while self.get_sim_time_cached() - tstart < timeout_s:
+                self.drain_all_pexpects()
+                state = bearing_and_separation()
+                if state is not None and done(*state):
+                    return state
+                time.sleep(drain_interval_s)
+            raise AutoTestTimeoutException("Timed out waiting for %s" % description)
+
+        self.start_subtest("Send the target away, follower holds near home")
+        self.change_mode("LOITER")
+        target_mav.mav.mission_set_current_send(target_sysid, 1, 3)
+        wait_for("the target to be %um away" % enable_separation_m,
+                 lambda error, separation: separation >= enable_separation_m)
+
+        self.start_subtest("Enable follow, wait for the follower to head for the distant target")
+        self.set_rc(7, 2000)
+        self.wait_text("PFollow: enabled", check_context=True, timeout=10)
+        error, separation = wait_for(
+            "the follower to head for the target",
+            lambda error, separation: abs(error) < aligned_error_deg and separation > check_separation_m * 1.5)
+        self.progress("Follower heading for the target: error %.0f deg, separation %.0fm" % (error, separation))
+
+        self.start_subtest("Send the target back toward the follower")
+        target_mav.mav.mission_set_current_send(target_sysid, 1, turn_mission_item)
+        max_error = 0
+        tstart = self.get_sim_time_cached()
+        last_report = tstart
+        while True:
+            now = self.get_sim_time_cached()
+            if now - tstart > timeout_s:
+                raise AutoTestTimeoutException("Target never came within %um" % check_separation_m)
+            self.drain_all_pexpects()
+            state = bearing_and_separation()
+            if state is not None:
+                error, separation = state
+                if separation <= check_separation_m:
+                    break
+                max_error = max(max_error, abs(error))
+                if now - last_report >= 2:
+                    self.progress("Target turned: heading error %.0f deg, separation %.0fm" % (error, separation))
+                    last_report = now
+                if abs(error) > max_heading_error_deg:
+                    raise NotAchievedException(
+                        "Follower turned %.0f deg away from a target %.0fm away that turned (limit %.0f deg)" % (
+                            error, separation, max_heading_error_deg))
+            time.sleep(drain_interval_s)
+        self.progress("Follower stayed within %.0f deg of the target's bearing while it was far away" % max_error)
 
     def PreflightRebootComponent(self):
         '''Ensure that PREFLIGHT_REBOOT commands sent to components don't reboot Autopilot'''
@@ -17476,6 +17592,7 @@ return update, 200
             self.ScriptedArmingChecksAppletRally,
             Test(self.PlaneFollowApplet, speedup=15),
             Test(self.PlaneFollowAppletTurnOffset, speedup=10),
+            Test(self.PlaneFollowAppletFarLeadTurn, speedup=10),
             self.AVAILABLE_MODES,
             self.MAVLinkCommandRejections,
             self.MAV_CMD_GUIDED_CHANGE_HEADING,
