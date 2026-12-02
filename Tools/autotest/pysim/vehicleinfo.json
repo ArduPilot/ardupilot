@@ -204,6 +204,12 @@
                 ],
                 "external": true
             },
+            "last_letter": {
+                "model": "last_letter:ardupilot_copter",
+                "waf_target": "bin/arducopter",
+                "default_params_filename": "default_params/copter.parm",
+                "external": true
+            },
             "heli": {
                 "waf_target": "bin/arducopter-heli",
                 "default_params_filename": "default_params/copter-heli.parm"
