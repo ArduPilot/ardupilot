@@ -4645,6 +4645,30 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             # the battery failsafe latches until reboot
             self.reboot_sitl()
 
+    def QHoverPilotDescentSpeed(self):
+        '''check QHOVER full-down stick descends at the fractional Q_PILOT_SPD_DN/UP rate'''
+        self.takeoff(40, mode="QHOVER", timeout=60)
+
+        # (Q_PILOT_SPD_DN, Q_PILOT_SPD_UP, expected descent rate in m/s).
+        # Q_PILOT_SPD_DN=0 falls back to Q_PILOT_SPD_UP.  The rates are
+        # kept below 1 m/s: they used to be truncated to 0, so the
+        # vehicle did not descend at all.  Faster rates are not used as
+        # the SITL quadplane only descends at about 1.4 m/s at full-down
+        # stick.
+        for spd_dn, spd_up, want in (0.8, 2.5, 0.8), (0, 0.8, 0.8):
+            self.start_subtest(f"Q_PILOT_SPD_DN={spd_dn} Q_PILOT_SPD_UP={spd_up}")
+            self.set_parameters({
+                "Q_PILOT_SPD_DN": spd_dn,
+                "Q_PILOT_SPD_UP": spd_up,
+            })
+            self.set_rc(3, 1000)
+            self.wait_climbrate(-want - 0.2, -want + 0.2, minimum_duration=3, timeout=30)
+            self.set_rc(3, 1500)
+            self.wait_climbrate(-0.3, 0.3, minimum_duration=1, timeout=30)
+
+        self.change_mode('QLAND')
+        self.wait_disarmed(timeout=120)
+
     def TiltrotorVectoringRoll(self):
         '''check tilt-vectoring drives the tilt servos the correct way for roll'''
 
@@ -4898,6 +4922,7 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             self.VTOLCommandRejections,
             self.LANDING_TARGET,
             self.BatteryFailsafeLandAUTORefused,
+            self.QHoverPilotDescentSpeed,
             self.TiltrotorVectoringRoll,
         ])
         return ret
