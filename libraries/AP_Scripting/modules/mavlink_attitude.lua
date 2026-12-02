@@ -142,7 +142,7 @@ function MAVLinkAttitude.mavlink_attitude_receiver()
        end
        if string.unpack("<I3", msg, #msg >= 298 and 13 or 10) == ATTITUDE_map.id then
           layout_warned = true
-          gcs:send_text(MAV_SEVERITY.ERROR, MAVLinkAttitude.SCRIPT_NAME_SHORT .. ": mavlink module does not match firmware, replace scripts/modules/MAVLink with the firmware's")
+          gcs:send_text(MAV_SEVERITY.ERROR, MAVLinkAttitude.SCRIPT_NAME_SHORT .. ": stale MAVLink module")
        end
     end
     function self.get_attitude(target_sysid)
