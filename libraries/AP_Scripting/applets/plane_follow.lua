@@ -25,7 +25,7 @@
    FOLLP_TURN_DEG - if the target is more than this many degrees left or right, assume it's turning
 --]]
 
-SCRIPT_VERSION = "4.8.0-083"
+SCRIPT_VERSION = "4.8.0-084"
 SCRIPT_NAME = "Plane Follow"
 SCRIPT_NAME_SHORT = "PFollow"
 
@@ -71,6 +71,7 @@ local hdg_ff = 0.0 -- heading feed-forward in degrees
 local HDG_FF_FILTER_S = 1.0 -- time constant of the filter on the target's roll
 local HDG_FF_SLEW_DEG_S = 20.0 -- the most the feed-forward may change per second
 local HDG_FF_MAX_ROLL_DEG = 45 -- the bank limit the script's heading acceleration (10 m/s/s) allows
+local HDG_FF_MAX_DEG = 90 -- limit on the heading offset, so a low GUIDED_P cannot wrap it past 180
 
 local PARAM_TABLE_KEY = 123
 local PARAM_TABLE_PREFIX = "FOLLP_"
@@ -257,7 +258,7 @@ FOLLP_XT_I = bind_add_param("XT_I", 21, 0)
     // @Param: FOLLP_XT_D
     // @DisplayName: Plane Follow crosstrack PID controller D term
     // @Description: D term for the crosstrack/heading PID controller
-    // @Range: 0 1
+    // @Range: 0 2
 --]]
 FOLLP_XT_D = bind_add_param("XT_D", 22, 1.5)
 
@@ -400,12 +401,12 @@ function crosstrackpid.new(kp, ki, kd, max_correction, integral_limit)
 end
 
 -- reset integrator to an initial value
-function crosstrackpid.reset(self)
+function crosstrackpid.reset(self, initial_error)
    if self == nil then
       self = setmetatable({}, { __index = crosstrackpid })
    end
    self.integral = 0
-   self.last_error = 0
+   self.last_error = initial_error or 0
 end
 
 function crosstrackpid:compute(desired_track_heading, cross_track_error, dt)
@@ -619,6 +620,9 @@ local follow_mode = {
       pid_controller_distance.reset()
       pid_controller_velocity.reset()
       xt_pid:reset()
+      xt_pid_active = false
+      hdg_ff = 0.0
+      hdg_ff_roll = 0.0
       gcs:send_text(MAV_SEVERITY.INFO, SCRIPT_NAME_SHORT .. ": enabled")
    end
    function follow_mode.disable()
@@ -930,6 +934,7 @@ function Update()
    if guided_p ~= nil and guided_p > 0 then
       local roll_deg = constrain(math.deg(hdg_ff_roll), -HDG_FF_MAX_ROLL_DEG, HDG_FF_MAX_ROLL_DEG)
       hdg_ff_target = hdg_ff_gain * roll_deg / (guided_p * 0.01 * math.pi / 180.0)
+      hdg_ff_target = constrain(hdg_ff_target, -HDG_FF_MAX_DEG, HDG_FF_MAX_DEG)
    end
    hdg_ff = hdg_ff + constrain(hdg_ff_target - hdg_ff, -HDG_FF_SLEW_DEG_S * refresh_rate, HDG_FF_SLEW_DEG_S * refresh_rate)
 
@@ -993,7 +998,7 @@ function Update()
    if close or too_close_follow_up > 0 then
       if not xt_pid_active or xt_dt <= 0 or xt_dt > 1.0 then
          -- first sample after being inactive: discard stale state
-         xt_pid:reset()
+         xt_pid:reset(cross_track_distance)
          xt_dt = refresh_rate
       end
       xt_pid_active = true
