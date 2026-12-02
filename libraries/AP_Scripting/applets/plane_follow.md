@@ -59,6 +59,9 @@ of the target plane is to trigger different behavior when the target location is
 How close is determined by this value, likely a larger number makes more sense for larger
 and faster vehicles and lower values for smaller and slower vehicles. Tune for your circumstances.
 
+A target more than 4 times this distance away is too far for its heading and roll to matter,
+so the follow vehicle steers at the offset position and ignores them.
+
 ### FOLLP_ALT_OVR
 
 The follow logic can have the follow vehicle track the altitude of the target, but setting a value

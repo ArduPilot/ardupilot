@@ -25,7 +25,7 @@
    FOLLP_TURN_DEG - if the target is more than this many degrees left or right, assume it's turning
 --]]
 
-SCRIPT_VERSION = "4.7.0-078"
+SCRIPT_VERSION = "4.7.0-079"
 SCRIPT_NAME = "Plane Follow"
 SCRIPT_NAME_SHORT = "PFollow"
 
@@ -152,7 +152,7 @@ FOLLP_TURN_DEG = bind_add_param("TURN_DEG", 6, 15)
 --[[
     // @Param: FOLLP_DIST_CLOSE
     // @DisplayName: Plane Follow Scripting Close Distance
-    // @Description: When closer than this distance assume we track by heading
+    // @Description: When closer than this distance assume we track by heading. A target more than 4 times this distance away is steered at by position, ignoring its heading and roll
     // @Range: 0 100
     // @Units: m
 --]]
@@ -827,6 +827,8 @@ function Update()
 
    -- calculate the target_distance from target distance offset so we don't need to call get_target_dist_and_vel_NED
    local new_target_distance = current_location:get_distance_NED(target_location_offset)
+   -- a distant target's heading and roll say nothing about where to fly: head for its position instead
+   local target_is_far = new_target_distance:xy():length() > long_distance
    local along_track_distance, cross_track_distance = calculate_track_distance(current_location, target_location_offset)
 
    -- target_velocity from MAVLink (via AP_Follow) is groundspeed, need to convert to airspeed, 
@@ -877,7 +879,7 @@ function Update()
    local pre_roll_target_heading = target_heading
    local turning_airspeed_ratio = 1.0
    tight_turn = false
-   if target_attitude ~= nil and target_airspeed ~= nil and target_airspeed > airspeed_min then
+   if not target_is_far and target_attitude ~= nil and target_airspeed ~= nil and target_airspeed > airspeed_min then
       local attitude_age_ms = now_ms:tofloat() - target_attitude.timestamp_ms
       if attitude_age_ms < ATTITUDE_MAX_AGE_MS and
          (math.abs(target_attitude.roll) > 0.1 or math.abs(target_attitude.rollspeed) > 1) then
@@ -917,7 +919,7 @@ function Update()
    -- the target's bank needs a heading error. Provide it up front from the target's filtered roll, with its rate of
    -- change limited, so that wobbles in the target's roll are not passed on to the commanded heading.
    local ff_roll = 0.0
-   if target_attitude ~= nil and (now_ms:tofloat() - target_attitude.timestamp_ms) < ATTITUDE_MAX_AGE_MS then
+   if not target_is_far and target_attitude ~= nil and (now_ms:tofloat() - target_attitude.timestamp_ms) < ATTITUDE_MAX_AGE_MS then
       ff_roll = target_attitude.roll
    end
    -- Update() returns early while follow is not active or the target is lost, so after a gap the old offset is stale
@@ -977,10 +979,11 @@ function Update()
    local desired_heading = target_heading
 
    -- target_heading - vehicle_heading catches the circumstance where the target vehicle is heading in completely the opposite direction
-   if (math.abs(along_track_distance) < airspeed_max * 0.75 or (math.abs(cross_track_distance) < airspeed_max * 0.25)) or
+   if not target_is_far and
+         ((math.abs(along_track_distance) < airspeed_max * 0.75 or (math.abs(cross_track_distance) < airspeed_max * 0.25)) or
          ((turning and ((tight_turn and turn_starting) or use_wide_turns or foll_ofs_y == 0)) or -- turning 
          ((close or overshot) and not too_wide) -- we are very close to the target
-         ) then
+         )) then
       -- set the desired heading to the targt heading
       mechanism = 2 -- heading - for logging
    elseif target_location_offset ~= nil then
@@ -992,7 +995,7 @@ function Update()
    -- The desired heading needs a PID controller for crosstrack, but only when it gets close.
    local xt_dt = (now_ms - now_heading_ms):tofloat() * 0.001
    now_heading_ms = now_ms
-   if close or too_close_follow_up > 0 then
+   if not target_is_far and (close or too_close_follow_up > 0) then
       if not xt_pid_active or xt_dt <= 0 or xt_dt > 1.0 then
          -- first sample after being inactive: discard stale state
          xt_pid:reset(cross_track_distance)
