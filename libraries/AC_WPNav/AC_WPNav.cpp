@@ -9,6 +9,7 @@ extern const AP_HAL::HAL& hal;
 #define WP_SPD_MIN              0.01f   // minimum horizontal speed allowed (m/s)
 #define WP_RADIUS_M_DEFAULT     2.0f    // default radius within which a waypoint is considered reached (m)
 #define WP_RADIUS_M_MIN         0.05f   // minimum allowable waypoint radius (m)
+#define WP_NEXT_LEG_MATCH_M     0.1f    // a preloaded next leg is reused if it ends this close to the new destination, allowing for Location's 1 cm resolution (m)
 #define WP_SPD_UP_DEFAULT       2.5f    // default maximum climb speed (m/s)
 #define WP_SPD_DOWN_DEFAULT     1.5f    // default maximum descent speed (m/s)
 #define WP_ACC_Z_DEFAULT        1.0f    // default vertical acceleration limit (m/s²)
@@ -382,8 +383,12 @@ bool AC_WPNav::set_wp_destination_NEU_cm(const Vector3f& destination_neu_cm, boo
 // Returns false if terrain offset cannot be determined when required.
 bool AC_WPNav::set_wp_destination_NED_m(const Vector3p& destination_ned_m, bool is_terrain_alt, float arc_rad)
 {
-    // re-initialise if previous destination has been interrupted
-    if (!is_active() || !_flags.reached_destination) {
+    // a preloaded next leg that does not end at the new destination must not be flown
+    const bool next_leg_goes_elsewhere = _flags.fast_waypoint && !_this_leg_is_spline && !_next_leg_is_spline && !_scurve_next_leg.finished() &&
+        ((is_terrain_alt != _is_terrain_alt) || ((_next_destination_ned_m - destination_ned_m).tofloat().length_squared() > sq(WP_NEXT_LEG_MATCH_M)));
+
+    // re-initialise if previous destination has been interrupted or the preloaded next leg goes elsewhere
+    if (!is_active() || !_flags.reached_destination || next_leg_goes_elsewhere) {
         wp_and_spline_init_m(_wp_desired_speed_ne_ms);
     }
 
