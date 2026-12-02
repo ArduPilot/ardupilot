@@ -82,6 +82,7 @@
 #include <AP_Landing/AP_Landing.h>
 #include <AP_LandingGear/AP_LandingGear.h>     // Landing Gear library
 #include <AP_Follow/AP_Follow.h>
+#include <AP_ReturnEnergyMonitor/AP_ReturnEnergyMonitor.h>
 #include <AP_ExternalControl/AP_ExternalControl_config.h>
 #if AP_EXTERNAL_CONTROL_ENABLED
 #include "AP_ExternalControl_Plane.h"
@@ -654,6 +655,11 @@ private:
     // this controls throttle suppression in auto modes
     bool throttle_suppressed;
 
+#if AP_RETURN_ENERGY_MONITOR_ENABLED
+    // arming at which REM_ENABLE without a quadplane was last reported
+    uint64_t rem_unsupported_arm_time_us;
+#endif
+
 #if AP_BATTERY_WATT_MAX_ENABLED
     // reduce throttle to eliminate battery over-current
     int8_t  throttle_watt_limit_max;
@@ -1115,6 +1121,9 @@ private:
     void afs_fs_check(void);
 #endif
     void one_second_loop(void);
+#if AP_RETURN_ENERGY_MONITOR_ENABLED
+    void update_return_energy_monitor(void);
+#endif
     void three_hz_loop(void);
 #if AP_AIRSPEED_AUTOCAL_ENABLE
     void airspeed_ratio_update(void);

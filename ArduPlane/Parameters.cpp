@@ -1323,6 +1323,12 @@ const AP_Param::GroupInfo ParametersG2::var_info[] = {
     AP_GROUPINFO("RNGFND_LND_DIST", 41, ParametersG2, rangefinder_land_engage_dist_m, 0),
 #endif
 
+#if AP_RETURN_ENERGY_MONITOR_ENABLED
+    // @Group: REM_
+    // @Path: ../libraries/AP_ReturnEnergyMonitor/AP_ReturnEnergyMonitor.cpp
+    AP_SUBGROUPINFO(return_energy_monitor, "REM_", 42, ParametersG2, AP_ReturnEnergyMonitor),
+#endif
+
     AP_GROUPEND
 };
 
