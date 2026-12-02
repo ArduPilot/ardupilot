@@ -25,7 +25,7 @@
    FOLLP_TURN_DEG - if the target is more than this many degrees left or right, assume it's turning
 --]]
 
-SCRIPT_VERSION = "4.8.0-082"
+SCRIPT_VERSION = "4.8.0-083"
 SCRIPT_NAME = "Plane Follow"
 SCRIPT_NAME_SHORT = "PFollow"
 
@@ -65,6 +65,12 @@ local ATTITUDE_MAX_AGE_MS = 1000
 local ATTITUDE_LOOKAHEAD_S = 1.0
 local ATTITUDE_MAX_ROLL = 1.2
 local ATTITUDE_MIN_ROLL = 0.05
+local hdg_ff_gain = 1.0
+local hdg_ff_roll = 0.0 -- filtered roll of the target in radians
+local hdg_ff = 0.0 -- heading feed-forward in degrees
+local HDG_FF_FILTER_S = 1.0 -- time constant of the filter on the target's roll
+local HDG_FF_SLEW_DEG_S = 20.0 -- the most the feed-forward may change per second
+local HDG_FF_MAX_ROLL_DEG = 45 -- the bank limit the script's heading acceleration (10 m/s/s) allows
 
 local PARAM_TABLE_KEY = 123
 local PARAM_TABLE_PREFIX = "FOLLP_"
@@ -281,6 +287,15 @@ FOLLP_XT_I_MAX = bind_add_param("XT_I_MAX", 24, 100)
     // @Units: s
 --]]
 FOLLP_REFRESH = bind_add_param("REFRESH", 25, 0.05)
+
+--[[
+    // @Param: FOLLP_HDG_FF
+    // @DisplayName: Plane Follow turn heading feed-forward
+    // @Description: scales how far ahead of the target's heading the commanded heading is placed while the target is banked. 1 is the heading error GUIDED_P needs to hold the target's bank, 0 disables
+    // @Range: 0 2
+--]]
+FOLLP_HDG_FF = bind_add_param("HDG_FF", 26, 1.0)
+GUIDED_P = Parameter('GUIDED_P')
 
 local refresh_rate = FOLLP_REFRESH:get()
 LOST_TARGET_TIMEOUT = FOLLP_TIMEOUT:get() / refresh_rate
@@ -751,6 +766,7 @@ function Update()
    LOST_TARGET_TIMEOUT = FOLLP_TIMEOUT:get() / refresh_rate
    OVERSHOOT_ANGLE = FOLLP_OVRSHT_DEG:get()
    TURNING_ANGLE = FOLLP_TURN_DEG:get()
+   hdg_ff_gain = constrain(FOLLP_HDG_FF:get(), 0, 2)
    foll_ofs_y = FOLL_OFS_Y:get()
    foll_alt_type = FOLL_ALT_TYPE:get()
    use_wide_turns = FOLLP_WIDE_TURNS:get()
@@ -901,6 +917,22 @@ function Update()
       end
    end
 
+   -- The guided heading controller is proportional (GUIDED_P centidegrees of roll per radian of heading error), so holding
+   -- the target's bank needs a heading error. Provide it up front from the target's filtered roll, with its rate of
+   -- change limited, so that wobbles in the target's roll are not passed on to the commanded heading.
+   local ff_roll = 0.0
+   if target_attitude ~= nil and (now_ms:tofloat() - target_attitude.timestamp_ms) < ATTITUDE_MAX_AGE_MS then
+      ff_roll = target_attitude.roll
+   end
+   hdg_ff_roll = hdg_ff_roll + (ff_roll - hdg_ff_roll) * refresh_rate / (HDG_FF_FILTER_S + refresh_rate)
+   local guided_p = GUIDED_P:get()
+   local hdg_ff_target = 0.0
+   if guided_p ~= nil and guided_p > 0 then
+      local roll_deg = constrain(math.deg(hdg_ff_roll), -HDG_FF_MAX_ROLL_DEG, HDG_FF_MAX_ROLL_DEG)
+      hdg_ff_target = hdg_ff_gain * roll_deg / (guided_p * 0.01 * math.pi / 180.0)
+   end
+   hdg_ff = hdg_ff + constrain(hdg_ff_target - hdg_ff, -HDG_FF_SLEW_DEG_S * refresh_rate, HDG_FF_SLEW_DEG_S * refresh_rate)
+
    -- don't count it as close if the heading is diverging (i.e. the target plane has overshot the target so extremely that it's pointing in the wrong direction)
    local too_close = (projected_distance > 0) and (math.abs(projected_distance) < close_distance) and (offset_angle < OVERSHOOT_ANGLE)
 
@@ -986,6 +1018,11 @@ function Update()
    if dv_error ~= nil then
       dv = pid_controller_distance.update(airspeed_error, dv_error)
       airspeed_new = pid_controller_velocity.update(vehicle_airspeed, dv)
+   end
+
+   -- only when matching the target's heading, not when steering towards its position
+   if mechanism == 2 then
+      desired_heading = (desired_heading + hdg_ff) % 360
    end
 
    -- Finally after all the calculations - send the target heading, altitude and airspeed to AP
