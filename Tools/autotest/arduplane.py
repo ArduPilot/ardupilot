@@ -9647,7 +9647,7 @@ return update()
             local held_bearing = self.test_missed_sweep
             self.test_missed_sweep = "checked"
             local retained = target_loc ~= nil
-                and math.abs(mavextra.wrap_180(math.deg(current_loc:get_bearing(target_loc)) - held_bearing)) < 1
+                and math.abs(wrap_180(math.deg(current_loc:get_bearing(target_loc)) - held_bearing)) < 1
             gcs:send_text(6, retained and "DAA test kept blocked detour" or "DAA test rejected blocked detour")
         end
 ''')
@@ -12438,7 +12438,7 @@ return update()
         end
         local function check(raw, distance, expected, expected_distance, label)
             local bearing, clearance = refine_avoidance_bearing(0, raw, distance, motion, threat, Location())
-            assert(math.abs(mavextra.wrap_180(bearing - expected)) < 0.01, label .. ": wrong heading " .. bearing)
+            assert(math.abs(wrap_180(bearing - expected)) < 0.01, label .. ": wrong heading " .. bearing)
             assert(math.abs(clearance - expected_distance) < 0.01, label .. ": wrong clearance " .. clearance)
             last_avoid_bearing_deg = bearing
             now_ms = now_ms + uint32_t(100)
