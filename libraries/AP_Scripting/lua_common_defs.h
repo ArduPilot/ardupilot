@@ -16,4 +16,9 @@
 int lua_get_current_env_ref();
 const char* lua_get_modules_path();
 void lua_abort(void) __attribute__((noreturn));
+#if AP_SCRIPTING_LUA_IMAGE_ENABLED
+// a file's check value: its code in the flash image is used only while
+// the file still has the value the image recorded
+unsigned int lua_image_file_key(const char *filename);
+#endif
 

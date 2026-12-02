@@ -94,6 +94,9 @@ private:
     static void hook(lua_State *L, lua_Debug *ar);
 
     const AP_Int32 & _vm_steps;
+#if AP_SCRIPTING_LUA_IMAGE_ENABLED
+    const AP_Int32 & _heap_size;
+#endif
     AP_UInt8 & _debug_options;
 
     bool option_is_set(AP_Scripting::DebugOption option) const {
