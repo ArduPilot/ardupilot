@@ -235,9 +235,9 @@ void MMLPlayer::next_action()
                 return;
             }
             if (note == 0) {
-                uint8_t num = next_number();
+                // a rest for the current note length
                 uint8_t dots = next_dots();
-                start_silence(rest_duration(num, dots));
+                start_silence(rest_duration(_default_note_length, dots));
                 return;
             }
             break;
