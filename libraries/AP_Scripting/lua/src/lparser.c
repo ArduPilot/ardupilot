@@ -18,6 +18,7 @@
 #include "ldebug.h"
 #include "ldo.h"
 #include "lfunc.h"
+#include "limage.h"
 #include "llex.h"
 #include "lmem.h"
 #include "lobject.h"
@@ -780,6 +781,113 @@ static void parlist (LexState *ls) {
 }
 
 
+#if LUA_IMAGE_ENABLED
+/*
+** anchor a string in the scanner table, which then gives the scanner the
+** same object whenever it meets the same contents
+*/
+static void anchorstring (LexState *ls, TString *ts) {
+  TValue key;
+  TValue *o;
+  setsvalue(ls->L, &key, ts);
+  o = luaH_set(ls->L, ls->h, &key);
+  if (ttisnil(o))
+    setbvalue(o, 1);
+}
+
+
+static int hasstring (Token *t) {
+  return t->token == TK_NAME || t->token == TK_STRING;
+}
+
+
+/* anchor a string as a key of 'held' */
+static void holdstring (lua_State *L, Table *held, TString *ts) {
+  TValue key;
+  setsvalue(L, &key, ts);
+  setbvalue(luaH_set(L, held, &key), 1);
+}
+
+
+/*
+** Once a function the compiler has finished is in an image, the strings
+** only it used need no anchor. The scanner table anchors every string the
+** scanner makes, for the whole file, so once it has grown large it is
+** emptied of all but what the parse still needs from it:
+** - the strings of the current and next tokens and of pending gotos and
+**   labels, which nothing else anchors;
+** - the names longer than LUAI_MAXSHORTLEN of the locals in scope or
+**   being declared, and of the upvalues, of the open functions: the
+**   parser finds a variable by comparing its name's address, and long
+**   strings are not interned, so the table is what keeps one object for
+**   each;
+** - the string constants of the function being compiled, with their
+**   indices, so 'addk' still reuses them; numbers are left out, as a
+**   function can have thousands, and reusing them saves less.
+** Until the function whose constants were kept closes, it is emptied
+** again only once it has doubled, so a function with many constants is
+** not put back into it at every function it closes.
+*/
+static void trimscanner (LexState *ls) {
+  lua_State *L = ls->L;
+  Dyndata *dyd = ls->dyd;
+  Table *held;
+  FuncState *fs;
+  int i, end;
+  if (sizenode(ls->h) < LUA_IMAGE_TRIM_NODES || sizenode(ls->h) < 2 * ls->trimnodes)
+    return;
+  /* hold the strings nothing else anchors in a table of their own while
+     the scanner table is rebuilt, in case that collects */
+  held = luaH_new(L);
+  sethvalue(L, L->top, held);
+  luaD_inctop(L);
+  if (hasstring(&ls->t))
+    holdstring(L, held, ls->t.seminfo.ts);
+  if (hasstring(&ls->lookahead))
+    holdstring(L, held, ls->lookahead.seminfo.ts);
+  for (i = 0; i < dyd->gt.n; i++)
+    holdstring(L, held, dyd->gt.arr[i].name);
+  for (i = 0; i < dyd->label.n; i++)
+    holdstring(L, held, dyd->label.arr[i].name);
+  /* resizing keeps what is in a table, so empty it first */
+  for (i = 0; i < cast_int(ls->h->sizearray); i++)
+    setnilvalue(&ls->h->array[i]);
+  for (i = 0; i < sizenode(ls->h); i++)
+    setnilvalue(gval(gnode(ls->h, i)));
+  luaH_resize(L, ls->h, 0, 0);
+  /* each function's active and pending locals follow its 'firstlocal' in
+     'actvar', up to the first local of the function it encloses */
+  end = dyd->actvar.n;
+  for (fs = ls->fs; fs != NULL; fs = fs->prev) {
+    for (i = fs->firstlocal; i < end; i++) {
+      TString *name = fs->f->locvars[dyd->actvar.arr[i].idx].varname;
+      if (name->tt == LUA_TLNGSTR)
+        anchorstring(ls, name);
+    }
+    end = fs->firstlocal;
+    for (i = 0; i < fs->nups; i++) {
+      if (fs->f->upvalues[i].name->tt == LUA_TLNGSTR)
+        anchorstring(ls, fs->f->upvalues[i].name);
+    }
+  }
+  for (i = 0; i < sizenode(held); i++) {
+    Node *n = gnode(held, i);
+    if (!ttisnil(gval(n)))
+      anchorstring(ls, tsvalue(gkey(n)));
+  }
+  for (i = 0; i < ls->fs->nk; i++) {
+    if (ttisstring(&ls->fs->f->k[i])) {
+      TValue *idx = luaH_set(L, ls->h, &ls->fs->f->k[i]);
+      setivalue(idx, i);
+    }
+  }
+  ls->trimnodes = sizenode(ls->h);
+  ls->trimfs = ls->fs;
+  L->top--;
+}
+#endif
+
+
 static void body (LexState *ls, expdesc *e, int ismethod, int line) {
   /* body ->  '(' parlist ')' block END */
   FuncState new_fs;
@@ -799,6 +907,16 @@ static void body (LexState *ls, expdesc *e, int ismethod, int line) {
   check_match(ls, TK_END, TK_FUNCTION, line);
   codeclosure(ls, e);
   close_func(ls);
+#if LUA_IMAGE_ENABLED
+  if (ls->trimfs == &new_fs) {
+    /* the constants the last trim kept are this function's, which no
+       longer needs them */
+    ls->trimfs = NULL;
+    ls->trimnodes = 0;
+  }
+  if (luaI_imagefunction(ls->L, ls->fs->f, ls->fs->np - 1))
+    trimscanner(ls);
+#endif
 }
 
 
