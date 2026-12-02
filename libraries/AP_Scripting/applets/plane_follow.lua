@@ -25,7 +25,7 @@
    FOLLP_TURN_DEG - if the target is more than this many degrees left or right, assume it's turning
 --]]
 
-SCRIPT_VERSION = "4.8.0-086"
+SCRIPT_VERSION = "4.8.0-087"
 SCRIPT_NAME = "Plane Follow"
 SCRIPT_NAME_SHORT = "PFollow"
 
@@ -937,6 +937,11 @@ function Update()
    local ff_roll = 0.0
    if target_attitude ~= nil and (now_ms:tofloat() - target_attitude.timestamp_ms) < ATTITUDE_MAX_AGE_MS then
       ff_roll = target_attitude.roll
+   end
+   -- Update() returns early while follow is not active or the target is lost, so after a gap the old offset is stale
+   if (now_ms - now_heading_ms):tofloat() > 1000 then
+      hdg_ff_roll = 0.0
+      hdg_ff = 0.0
    end
    hdg_ff_roll = hdg_ff_roll + (ff_roll - hdg_ff_roll) * refresh_rate / (HDG_FF_FILTER_S + refresh_rate)
    local guided_p = GUIDED_P:get()
