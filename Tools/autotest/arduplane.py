@@ -15426,6 +15426,7 @@ return update, 200
     def PlaneFollowAppletTurnOffset(self):
         '''Test plane_follow.lua with a lateral offset through the target's turns'''
         MAX_ROLL_AMPLIFICATION = 1.5
+        MAX_TURN_HEADING_ERROR_DEG = 12
         # offset relative to the target's heading, off to the side so that
         # the follower is on the inside or outside of each turn.
         # Roll response, navigation and roll limits close to those of the
@@ -15454,11 +15455,12 @@ return update, 200
             },
             lead_roll_wobble_deg=5,
             max_roll_amplification=MAX_ROLL_AMPLIFICATION,
+            max_turn_heading_error_deg=MAX_TURN_HEADING_ERROR_DEG,
         )
 
     def run_plane_follow_applet(self, FOLL_OFS_TYPE=0, FOLL_OFS_X=50, FOLL_OFS_Y=0, enforce_offset=True,
                                 follower_params=None, target_params=None, lead_roll_wobble_deg=0,
-                                max_roll_amplification=None):
+                                max_roll_amplification=None, max_turn_heading_error_deg=None):
         '''run the dual-SITL plane_follow.lua test.  FOLL_OFS_TYPE 0 is
         north/east/down, 1 is relative to the target's heading.  Without
         enforce_offset the offset error is reported per target leg but does
@@ -15469,7 +15471,10 @@ return update, 200
         target_params) is alternated by that much every
         WOBBLE_HALF_PERIOD_S, which makes its roll ring while it turns.  If
         max_roll_amplification is given the follower's roll oscillation must
-        stay below that multiple of the target's.'''
+        stay below that multiple of the target's.  If
+        max_turn_heading_error_deg is given the mean difference between the
+        follower's and the target's heading while the target turns must stay
+        below it.'''
         FOLL_OFS_Z = -10
         # the target is turning when its heading changes faster than this
         TURNING_RATE_DEG_S = 5
@@ -16112,6 +16117,8 @@ return update, 200
                 mean_turn_error = sum(turn_errors) / len(turn_errors)
                 self.progress("Heading error while target turning: mean %.1f deg max %.1f deg (%u samples)" % (
                     mean_turn_error, max(turn_errors), len(turn_errors)))
+            elif max_turn_heading_error_deg is not None:
+                raise NotAchievedException("Target never turned, cannot measure heading error")
 
             # roll oscillation: how far the follower's roll strays from its own short-term average while
             # the target turns.  A follower that tracks a steady turn smoothly stays close to that average.
@@ -16149,6 +16156,10 @@ return update, 200
                         raise NotAchievedException(
                             "Follower amplified the target's roll oscillation %.1f times, limit %.1f" % (
                                 amplification, max_roll_amplification))
+            if turn_errors and max_turn_heading_error_deg is not None and mean_turn_error > max_turn_heading_error_deg:
+                raise NotAchievedException(
+                    "Follower heading error while the target turns averaged %.1f deg, limit %.1f deg" % (
+                        mean_turn_error, max_turn_heading_error_deg))
             self.progress("FOLLOWER successfully tracked target through mission")
 
             # ------------------------------------------------------------
