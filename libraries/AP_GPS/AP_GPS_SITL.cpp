@@ -60,26 +60,31 @@ static void gps_time(uint16_t *time_week, uint32_t *time_week_ms)
 
 bool AP_GPS_SITL::read(void)
 {
+    auto *sitl = AP::sitl();
+
+    // with SIM_GPSn_TYPE 100 the samples come from the GPS simulation,
+    // with every SIM_GPSn_ error and fault applied; otherwise the fix
+    // is the simulation state
+    const SITL::SIM::GPSParms *sim_params = nullptr;
+    if (state.instance < ARRAY_SIZE(sitl->gps) &&
+        sitl->gps[state.instance].type == SITL::GPS::Type::DIRECT) {
+        sim_params = &sitl->gps[state.instance];
+    }
+
     const uint32_t now = AP_HAL::millis();
-    if (now - last_update_ms < 200) {
+    const uint32_t interval_ms = sim_params != nullptr ? 1000U/sim_params->hertz : 200U;
+    if (now - last_update_ms < interval_ms) {
         return false;
     }
     last_update_ms = now;
 
-    auto *sitl = AP::sitl();
-
-    SITL::GPS_Data d {};
-    d.latitude = sitl->state.latitude;
-    d.longitude = sitl->state.longitude;
-    d.altitude = sitl->state.altitude;
-    d.speedN = sitl->state.speedN;
-    d.speedE = sitl->state.speedE;
-    d.speedD = sitl->state.speedD;
-    d.have_lock = true;
-    d.num_sats = 15;
-
-    if (state.instance < ARRAY_SIZE(sitl->gps)) {
-        apply_sim_faults(d, sitl->gps[state.instance]);
+    SITL::GPS_Data d;
+    if (sim_params != nullptr) {
+        d = model.sample(state.instance);
+    } else {
+        d = SITL::GPS_Model::truth(false);
+        d.have_lock = true;
+        d.num_sats = 15;
     }
 
     uint16_t time_week;
@@ -120,56 +125,6 @@ bool AP_GPS_SITL::read(void)
     state.last_gps_time_ms = now;
 
     return true;
-}
-
-/*
-  apply the SIM_GPSn_ ENABLE, LCKTIME, VERR, GLTCH and JAM fault
-  parameters the same way the simulated serial GPS devices do (see
-  SITL::GPS::update). With the parameters at their defaults the
-  sample is left unchanged
- */
-void AP_GPS_SITL::apply_sim_faults(SITL::GPS_Data &d, SITL::SIM::GPSParms &sim_params)
-{
-    const uint32_t now_ms = AP_HAL::millis();
-
-    // a GPS selected with GPS_TYPE 100 is enabled unless the user has
-    // set SIM_GPSn_ENABLE, so the default fix is unchanged.  This is
-    // done once, as the simulated serial GPS devices do in their
-    // constructor, so that a later write of 0 which is not saved
-    // (e.g. param:set() from a script) stays in effect
-    if (!sim_enable_checked) {
-        sim_enable_checked = true;
-        if (!sim_params.enabled.configured()) {
-            // ENABLE unhides the other SIM_GPSn_ parameters, so the
-            // parameter count must be recalculated
-            sim_params.enabled.set_enable(1);
-        }
-    }
-
-    // SIM_GPSn_ENABLE and SIM_GPSn_LCKTIME
-    d.have_lock = sim_params.enabled && now_ms >= sim_params.lock_time*1000UL;
-
-    // SIM_GPSn_VERR
-    // no random draws while unset, so the default sample does not
-    // change the shared random sequence other simulations use
-    const Vector3f vel_err = sim_params.vel_err;
-    if (!vel_err.is_zero()) {
-        d.speedN += vel_err.x * rand_float();
-        d.speedE += vel_err.y * rand_float();
-        d.speedD += vel_err.z * rand_float();
-    }
-    d.speed_acc = vel_err.xy().length();
-
-    // SIM_GPSn_GLTCH
-    const Vector3f glitch = sim_params.glitch;
-    d.latitude += glitch.x;
-    d.longitude += glitch.y;
-    d.altitude += glitch.z;
-
-    // SIM_GPSn_JAM
-    if (sim_params.jam == 1) {
-        jamming.simulate(d);
-    }
 }
 
 #endif  // AP_SIM_GPS_ENABLED
