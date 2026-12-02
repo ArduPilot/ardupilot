@@ -1060,7 +1060,7 @@ function Update()
    if too_close then
          log_too_close = 1
    end
-   if too_close_follow_up then 
+   if too_close_follow_up > 0 then
       log_too_close_follow_up = 1
    end
    if overshot then
