@@ -25,7 +25,7 @@
    FOLLP_TURN_DEG - if the target is more than this many degrees left or right, assume it's turning
 --]]
 
-SCRIPT_VERSION = "4.7.0-075"
+SCRIPT_VERSION = "4.7.0-076"
 SCRIPT_NAME = "Plane Follow"
 SCRIPT_NAME_SHORT = "PFollow"
 
@@ -60,6 +60,17 @@ local too_close_follow_up = 0
 local save_target_heading1 = -400.0
 local save_target_heading2 = -400.0
 local tight_turn = false
+local last_target_attitude = nil
+local ATTITUDE_MAX_AGE_MS = 1000
+local ATTITUDE_LOOKAHEAD_S = 1.0
+local ATTITUDE_MAX_ROLL = 1.2
+local ATTITUDE_MIN_ROLL = 0.05
+local hdg_ff_gain = 1.0
+local hdg_ff_roll = 0.0 -- filtered roll of the target in radians
+local hdg_ff = 0.0 -- heading feed-forward in degrees
+local HDG_FF_FILTER_S = 1.0 -- time constant of the filter on the target's roll
+local HDG_FF_SLEW_DEG_S = 20.0 -- the most the feed-forward may change per second
+local HDG_FF_MAX_ROLL_DEG = 45 -- the bank limit the script's heading acceleration (10 m/s/s) allows
 
 local PARAM_TABLE_KEY = 123
 local PARAM_TABLE_PREFIX = "FOLLP_"
@@ -276,6 +287,15 @@ FOLLP_XT_I_MAX = bind_add_param("XT_I_MAX", 24, 100)
     // @Units: s
 --]]
 FOLLP_REFRESH = bind_add_param("REFRESH", 25, 0.05)
+
+--[[
+    // @Param: FOLLP_HDG_FF
+    // @DisplayName: Plane Follow turn heading feed-forward
+    // @Description: scales how far ahead of the target's heading the commanded heading is placed while the target is banked. 1 is the heading error GUIDED_P needs to hold the target's bank, 0 disables
+    // @Range: 0 2
+--]]
+FOLLP_HDG_FF = bind_add_param("HDG_FF", 26, 1.0)
+GUIDED_P = Parameter('GUIDED_P')
 
 local refresh_rate = FOLLP_REFRESH:get()
 LOST_TARGET_TIMEOUT = FOLLP_TIMEOUT:get() / refresh_rate
@@ -738,6 +758,7 @@ function Update()
    LOST_TARGET_TIMEOUT = FOLLP_TIMEOUT:get() / refresh_rate
    OVERSHOOT_ANGLE = FOLLP_OVRSHT_DEG:get()
    TURNING_ANGLE = FOLLP_TURN_DEG:get()
+   hdg_ff_gain = constrain(FOLLP_HDG_FF:get(), 0, 2)
    foll_ofs_y = FOLL_OFS_Y:get()
    foll_alt_type = FOLL_ALT_TYPE:get()
    use_wide_turns = FOLLP_WIDE_TURNS:get()
@@ -833,40 +854,66 @@ function Update()
    --]]
    local turning = (math.abs(projected_distance) < long_distance and math.abs(target_angle) > TURNING_ANGLE)
    local turn_starting = false
-   local target_attitude = mavlink_attitude_receiver.get_attitude(foll_sysid)
+   -- attitude messages arrive less often than this script runs, so keep the last one
+   local fresh_attitude = mavlink_attitude_receiver.get_attitude(foll_sysid)
+   if fresh_attitude ~= nil then
+      last_target_attitude = fresh_attitude
+   end
+   local target_attitude = last_target_attitude
    local pre_roll_target_heading = target_heading
    local turning_airspeed_ratio = 1.0
    tight_turn = false
    if target_attitude ~= nil and target_airspeed ~= nil and target_airspeed > airspeed_min then
-      if ((now_ms - target_attitude.timestamp_ms) < LOST_TARGET_TIMEOUT) and
-         math.abs(target_attitude.roll) > 0.1 or math.abs(target_attitude.rollspeed) > 1 then
-         -- the roll and rollspeed are delayed values from the target plane, try to extrapolate them to at least "now" + 1 second
-         local rollspeed_impact = target_attitude.rollspeed * (target_attitude.delay_ms + 1000)
-         local target_turn_radius = vehicle_airspeed * vehicle_airspeed / (9.80665 * math.tan(target_attitude.roll + rollspeed_impact))
+      local attitude_age_ms = now_ms:tofloat() - target_attitude.timestamp_ms
+      if attitude_age_ms < ATTITUDE_MAX_AGE_MS and
+         (math.abs(target_attitude.roll) > 0.1 or math.abs(target_attitude.rollspeed) > 1) then
+         -- the roll is a delayed value from the target plane, extrapolate it to "now" + ATTITUDE_LOOKAHEAD_S
+         local roll = target_attitude.roll + target_attitude.rollspeed * (attitude_age_ms * 0.001 + ATTITUDE_LOOKAHEAD_S)
+         roll = constrain(roll, -ATTITUDE_MAX_ROLL, ATTITUDE_MAX_ROLL)
+         -- don't extrapolate through zero, a roll that is levelling out is not a turn in the other direction
+         if roll * target_attitude.roll > 0 and math.abs(roll) > ATTITUDE_MIN_ROLL then
+            local target_turn_radius = target_airspeed * target_airspeed / (9.80665 * math.tan(math.abs(roll)))
 
-         turning = true
+            turning = true
 
-         -- if the roll direction is the same as the y offset, then we are turning on the "inside" (a tight turn) 
-         if (target_attitude.roll < 0 and foll_ofs_y < 0) or
-            (target_attitude.roll > 0 and foll_ofs_y > 0) then
-            tight_turn = true
-         end
+            -- if the roll direction is the same as the y offset, then we are turning on the "inside" (a tight turn)
+            if (roll < 0 and foll_ofs_y < 0) or
+               (roll > 0 and foll_ofs_y > 0) then
+               tight_turn = true
+            end
 
-         -- calculate the path/distance around the turn for the lead and follow vehicle so we can slow down or speed up
-         -- depending on which is flying the shorter path
-         local turn_radius = target_turn_radius + foll_ofs_y
-         if tight_turn then
-            turn_radius = target_turn_radius - foll_ofs_y
-         end
-         -- theta = l/r - i.e. the angle of the arc is the length of the arc divided by the radius
-         local theta = target_airspeed / target_turn_radius
-         -- now calculate what my airspeed would need to be to match the target, given I'm flying an arc with a different radius
-         local my_airspeed = theta * turn_radius
-         if my_airspeed > 0 and my_airspeed > airspeed_min and target_airspeed > 0 then 
-            turning_airspeed_ratio = constrain(my_airspeed / target_airspeed, 0.0, 2.0)
+            -- calculate the path/distance around the turn for the lead and follow vehicle so we can slow down or speed up
+            -- depending on which is flying the shorter path
+            local turn_radius = target_turn_radius + math.abs(foll_ofs_y)
+            if tight_turn then
+               turn_radius = target_turn_radius - math.abs(foll_ofs_y)
+            end
+            -- theta = l/r - i.e. the angle of the arc is the length of the arc divided by the radius
+            local theta = target_airspeed / target_turn_radius
+            -- now calculate what my airspeed would need to be to match the target, given I'm flying an arc with a different radius
+            local my_airspeed = theta * turn_radius
+            if my_airspeed > 0 and my_airspeed > airspeed_min and target_airspeed > 0 then
+               turning_airspeed_ratio = constrain(my_airspeed / target_airspeed, 0.0, 2.0)
+            end
          end
       end
    end
+
+   -- The guided heading controller is proportional (GUIDED_P centidegrees of roll per radian of heading error), so holding
+   -- the target's bank needs a heading error. Provide it up front from the target's filtered roll, with its rate of
+   -- change limited, so that wobbles in the target's roll are not passed on to the commanded heading.
+   local ff_roll = 0.0
+   if target_attitude ~= nil and (now_ms:tofloat() - target_attitude.timestamp_ms) < ATTITUDE_MAX_AGE_MS then
+      ff_roll = target_attitude.roll
+   end
+   hdg_ff_roll = hdg_ff_roll + (ff_roll - hdg_ff_roll) * refresh_rate / (HDG_FF_FILTER_S + refresh_rate)
+   local guided_p = GUIDED_P:get()
+   local hdg_ff_target = 0.0
+   if guided_p ~= nil and guided_p > 0 then
+      local roll_deg = constrain(math.deg(hdg_ff_roll), -HDG_FF_MAX_ROLL_DEG, HDG_FF_MAX_ROLL_DEG)
+      hdg_ff_target = hdg_ff_gain * roll_deg / (guided_p * 0.01 * math.pi / 180.0)
+   end
+   hdg_ff = hdg_ff + constrain(hdg_ff_target - hdg_ff, -HDG_FF_SLEW_DEG_S * refresh_rate, HDG_FF_SLEW_DEG_S * refresh_rate)
 
    -- don't count it as close if the heading is diverging (i.e. the target plane has overshot the target so extremely that it's pointing in the wrong direction)
    local too_close = (projected_distance > 0) and (math.abs(projected_distance) < close_distance) and (offset_angle < OVERSHOOT_ANGLE)
@@ -953,6 +1000,11 @@ function Update()
    if dv_error ~= nil then
       dv = pid_controller_distance.update(airspeed_error, dv_error)
       airspeed_new = pid_controller_velocity.update(vehicle_airspeed, dv)
+   end
+
+   -- only when matching the target's heading, not when steering towards its position
+   if mechanism == 2 then
+      desired_heading = (desired_heading + hdg_ff) % 360
    end
 
    -- Finally after all the calculations - send the target heading, altitude and airspeed to AP
