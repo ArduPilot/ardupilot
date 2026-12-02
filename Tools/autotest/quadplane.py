@@ -5094,6 +5094,1277 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
                 raise NotAchievedException(
                     "Landed %.1fm from home" % distance)
 
+    def ReturnEnergyMonitor(self):
+        '''test the return energy monitor'''
+        self.set_parameters({
+            "REM_ENABLE": 1,
+            "BATT_MONITOR": 4,
+        })
+        self.reboot_sitl()
+
+        self.context_collect('STATUSTEXT')
+        self.start_flying_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 100),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 1500, 0, 100),
+            # stay out of RTL, which keeps the destination it chose
+            (mavutil.mavlink.MAV_CMD_NAV_LOITER_UNLIM, 1500, 0, 100),
+        ])
+
+        self.start_subtest("Takeoff sets the landing reserve and usable energy")
+        self.wait_statustext("REM learned: land", check_context=True, timeout=120)
+        self.wait_statustext("usable calc'd", check_context=True, timeout=10)
+
+        self.start_subtest("Cruise power is learned in level flight")
+        self.wait_current_waypoint(2, timeout=180)
+        self.wait_statustext("REM learned: cruise", check_context=True, timeout=120)
+
+        self.start_subtest("A return without an approach is flown in hover")
+        q_options = int(self.get_parameter("Q_OPTIONS"))
+        no_approach_start_us = self.get_sim_time() * 1e6
+        self.set_parameter("Q_OPTIONS", q_options | (1 << 16))  # DisableApproach
+        self.delay_sim_time(10, reason="estimate a hover return")
+        no_approach_end_us = self.get_sim_time() * 1e6
+        self.set_parameter("Q_OPTIONS", q_options)
+
+        self.start_subtest("The end of a return within Q_APPROACH_DIST is flown in hover")
+        approach_dist = 300
+        approach_start_us = self.get_sim_time() * 1e6
+        self.set_parameter("Q_APPROACH_DIST", approach_dist)
+        self.delay_sim_time(10, reason="estimate a return ending in hover")
+        approach_end_us = self.get_sim_time() * 1e6
+        self.set_parameter("Q_APPROACH_DIST", 0)
+
+        # the hover return may warn, which must not satisfy the next subtest
+        self.delay_sim_time(2, reason="estimate a fixed-wing return")
+        self.context_clear_collection('STATUSTEXT')
+
+        self.start_subtest("Too little usable energy is critical")
+        self.set_parameter("REM_USE_WH", 1)
+        self.wait_statustext("REM CRIT:", check_context=True, timeout=10)
+        self.set_parameter("REM_USE_WH", 0)
+
+        self.start_subtest("A rally point is the return destination")
+        self.set_parameter("RALLY_INCL_HOME", 0)
+        home = self.home_position_as_location()
+        # far enough that QRTL makes a fixed-wing approach to it
+        rally_loc = self.offset_location_ne(home, 400, 0)
+        rally_loc.set_alt_m(100, AltFrame.ABOVE_HOME)
+        rally_start_us = self.get_sim_time() * 1e6
+        self.upload_rally_points_from_locations([rally_loc])
+        rally_time_us = self.get_sim_time() * 1e6
+        self.delay_sim_time(10, reason="estimate the return to the rally point")
+
+        self.start_subtest("Disarm reports the landing energy used")
+        self.change_mode('QRTL')
+        self.wait_disarmed(timeout=300)
+        self.wait_statustext("REM stats: land", check_context=True, timeout=10)
+        m = self.wait_statustext("REM stats: landing used", check_context=True, timeout=10)
+        used_wh = float(m.text.split("used ")[1].rstrip("Wh"))
+        if used_wh <= 0:
+            raise NotAchievedException("Landing used %.1fWh" % used_wh)
+
+        self.assert_current_onboard_log_contains_message("REM")
+
+        # the travel model must follow Q_OPTIONS DisableApproach
+        dfreader = self.dfreader_for_current_onboard_log()
+        models = {1: 0, 2: 0}
+        while True:
+            m = dfreader.recv_match(type='REM')
+            if m is None or m.TimeUS > no_approach_end_us:
+                break
+            if m.TimeUS < no_approach_start_us - 10e6:
+                continue
+            want = 2 if m.TimeUS > no_approach_start_us + 2e6 else 1
+            if m.TimeUS > no_approach_start_us and m.TimeUS <= no_approach_start_us + 2e6:
+                continue
+            if m.Model != want:
+                raise NotAchievedException("REM.Model %u at %.1fs, want %u" % (m.Model, m.TimeUS * 1e-6, want))
+            models[want] += 1
+        if models[1] == 0 or models[2] == 0:
+            raise NotAchievedException("REM.Model records: %s" % str(models))
+
+        # the hover end of a return within Q_APPROACH_DIST must raise
+        # the fixed-wing return energy per metre
+        dfreader = self.dfreader_for_current_onboard_log()
+        ret_wh_per_m = {False: [], True: []}
+        while True:
+            m = dfreader.recv_match(type='REM')
+            if m is None or m.TimeUS > approach_end_us:
+                break
+            if m.Model != 1 or m.Dist < approach_dist + 100:
+                continue
+            if m.TimeUS > no_approach_start_us - 10e6 and m.TimeUS < no_approach_start_us:
+                ret_wh_per_m[False].append(m.RetWh / m.Dist)
+            elif m.TimeUS > approach_start_us + 2e6:
+                ret_wh_per_m[True].append(m.RetWh / m.Dist)
+        if len(ret_wh_per_m[False]) == 0 or len(ret_wh_per_m[True]) == 0:
+            raise NotAchievedException("REM records: %s" % str(ret_wh_per_m))
+        self.progress("REM.RetWh per km: %.2f to %.2f without Q_APPROACH_DIST, %.2f to %.2f with it" %
+                      (1000 * min(ret_wh_per_m[False]), 1000 * max(ret_wh_per_m[False]),
+                       1000 * min(ret_wh_per_m[True]), 1000 * max(ret_wh_per_m[True])))
+        if min(ret_wh_per_m[True]) < 2 * max(ret_wh_per_m[False]):
+            raise NotAchievedException("Q_APPROACH_DIST did not raise the return energy: %s" % str(ret_wh_per_m))
+
+        # REM.Dist must follow the rally point rather than home
+        dfreader = self.dfreader_for_current_onboard_log()
+        pos = None
+        checked = 0
+        while checked < 5:
+            m = dfreader.recv_match(type=['POS', 'REM'])
+            if m is None:
+                break
+            if m.get_type() == 'POS':
+                pos = m
+                continue
+            if pos is None or m.TimeUS < rally_time_us + 2e6:
+                continue
+            here = Location.latlon_only(pos.Lat, pos.Lng)
+            to_rally = self.get_distance(here, rally_loc)
+            to_home = self.get_distance(here, home)
+            if abs(m.Dist - to_rally) > 20 or abs(m.Dist - to_home) < 100:
+                raise NotAchievedException("REM.Dist %.0fm, rally %.0fm, home %.0fm" % (m.Dist, to_rally, to_home))
+            checked += 1
+        if checked == 0:
+            raise NotAchievedException("No REM records after uploading the rally point")
+
+        # the landing reserve must start from the rally point's height
+        # rather than Q_RTL_ALT
+        dfreader = self.dfreader_for_current_onboard_log()
+        land_wh = {False: [], True: []}
+        while True:
+            m = dfreader.recv_match(type='REM')
+            if m is None or m.TimeUS > rally_time_us + 10e6:
+                break
+            if m.Model != 1:
+                continue
+            if m.TimeUS > no_approach_end_us + 2e6 and m.TimeUS < rally_start_us:
+                land_wh[False].append(m.LandWh)
+            elif m.TimeUS > rally_time_us + 2e6:
+                land_wh[True].append(m.LandWh)
+        if len(land_wh[False]) == 0 or len(land_wh[True]) == 0:
+            raise NotAchievedException("REM.LandWh records: %s" % str(land_wh))
+        if min(land_wh[True]) < 1.5 * max(land_wh[False]):
+            raise NotAchievedException("REM.LandWh %s at Q_RTL_ALT, %s to the rally point" %
+                                       (str(land_wh[False]), str(land_wh[True])))
+
+    def ReturnEnergyMonitorRecovery(self):
+        '''test the return energy monitor recovers from configuration changes in flight'''
+        self.set_parameters({
+            "REM_ENABLE": 1,
+            "REM_BAT_IDX": 1,  # SITL has a single battery monitor
+            "BATT_MONITOR": 4,
+        })
+        self.reboot_sitl()
+
+        self.context_collect('STATUSTEXT')
+        self.start_flying_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 100),
+            # keep flying in fixed-wing flight for the cruise changes
+            (mavutil.mavlink.MAV_CMD_NAV_LOITER_UNLIM, 1500, 0, 100),
+        ])
+
+        self.start_subtest("Correcting an invalid battery index in flight recovers")
+        self.wait_statustext("REM battery instance invalid", check_context=True, timeout=120)
+        self.set_parameter("REM_BAT_IDX", 0)
+        self.wait_current_waypoint(2, timeout=180)
+        self.wait_statustext("REM learned: cruise", check_context=True, timeout=120)
+        if self.statustext_in_collections("REM learned: land"):
+            raise NotAchievedException("Takeoff learned without a battery at arming")
+
+        self.start_subtest("Enabling in flight starts a new flight")
+        self.set_parameter("REM_ENABLE", 0)
+        self.delay_sim_time(5, reason="let the monitor see it disabled")
+        self.context_clear_collection('STATUSTEXT')
+        self.set_parameter("REM_ENABLE", 1)
+        self.wait_statustext("REM return energy monitoring active", check_context=True, timeout=10)
+        m = self.wait_statustext("REM learned: cruise", check_context=True, timeout=120)
+        if self.statustext_in_collections("REM learned: land"):
+            raise NotAchievedException("Takeoff learned after enabling in flight")
+
+        self.start_subtest("Raising AIRSPEED_CRUISE relearns cruise power")
+        cruise_w = float(m.text.split(" ")[-1].rstrip("W"))
+        self.context_clear_collection('STATUSTEXT')
+        self.set_parameter("AIRSPEED_CRUISE", self.get_parameter("AIRSPEED_CRUISE") + 4)
+        m = self.wait_statustext("REM learned: cruise", check_context=True, timeout=120)
+        relearned_w = float(m.text.split(" ")[-1].rstrip("W"))
+        if relearned_w < 1.1 * cruise_w:
+            raise NotAchievedException("Cruise %.0fW relearned as %.0fW at a higher airspeed" % (cruise_w, relearned_w))
+
+        self.change_mode('QRTL')
+        self.wait_disarmed(timeout=300)
+
+        self.start_subtest("A low hover without an estimate says so")
+        self.context_clear_collection('STATUSTEXT')
+        self.change_mode('QLOITER')
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.set_rc(3, 1650)
+        self.wait_altitude(2, 4, relative=True, timeout=30)
+        self.set_rc(3, 1500)
+        self.wait_statustext("REM hover power unknown", check_context=True, timeout=90)
+        self.wait_altitude(0, 5, relative=True, timeout=1)
+        self.change_mode('QLAND')
+        self.wait_disarmed(timeout=60)
+
+        self.start_subtest("A low hover without usable energy says so")
+        self.context_clear_collection('STATUSTEXT')
+        capacity = self.get_parameter("BATT_CAPACITY")
+        self.set_parameter("BATT_CAPACITY", 0)
+        self.change_mode('QLOITER')
+        self.set_rc(3, 1000)
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.set_rc(3, 1650)
+        self.wait_altitude(2, 4, relative=True, timeout=30)
+        self.set_rc(3, 1500)
+        self.wait_statustext("REM set USE_WH or battery capacity", check_context=True, timeout=90)
+        self.wait_altitude(0, 5, relative=True, timeout=1)
+        self.change_mode('QLAND')
+        self.wait_disarmed(timeout=60)
+        self.set_parameter("BATT_CAPACITY", capacity)
+
+        self.start_subtest("A VTOL climb of over a minute is a normal takeoff")
+        self.context_clear_collection('STATUSTEXT')
+        self.set_parameter("Q_PILOT_SPD_UP", 1)
+        self.change_mode('QLOITER')
+        self.set_rc(3, 1000)
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        climb_start_s = self.get_sim_time()
+        self.set_rc(3, 2000)
+        self.wait_altitude(75, 85, relative=True, timeout=150)
+        self.set_rc(3, 1500)
+        if self.get_sim_time() - climb_start_s < 65:
+            raise NotAchievedException("Climb was not over a minute")
+        self.wait_statustext("REM learned: land", check_context=True, timeout=30)
+        if self.statustext_in_collections("REM hover power unknown"):
+            raise NotAchievedException("Hover power unknown during a normal takeoff")
+        self.change_mode('QLAND')
+        self.wait_disarmed(timeout=180)
+
+    def ReturnEnergyMonitorNoAirspeedControl(self):
+        '''test the return energy monitor learns cruise without airspeed control'''
+        self.set_parameters({
+            "REM_ENABLE": 1,
+            "BATT_MONITOR": 4,
+            # TECS flies on TRIM_THROTTLE, faster than AIRSPEED_CRUISE
+            "ARSPD_USE": 0,
+            "AIRSPEED_MIN": 8,
+            "AIRSPEED_CRUISE": 9,
+        })
+        self.reboot_sitl()
+
+        self.context_collect('STATUSTEXT')
+        self.start_flying_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 100),
+            # far enough to relearn in level flight before the mission ends
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 6000, 0, 100),
+        ])
+
+        self.start_subtest("Cruise power and airspeed are learned at cruise throttle")
+        self.wait_current_waypoint(2, timeout=180)
+        m = self.wait_statustext("REM learned: cruise", check_context=True, timeout=120)
+        learned_airspeed = float(m.text.split(" ")[-1].rstrip("m/s"))
+        if learned_airspeed < 9 * 1.2:
+            raise NotAchievedException("Learned airspeed %.1fm/s is not above AIRSPEED_CRUISE" % learned_airspeed)
+        learned_us = self.get_sim_time() * 1e6
+
+        self.start_subtest("MIN_GROUNDSPEED does not raise the return power")
+        self.delay_sim_time(10, reason="estimate the return")
+        min_gs_us = self.get_sim_time() * 1e6
+        self.set_parameter("MIN_GROUNDSPEED", 30)
+        self.delay_sim_time(10, reason="estimate the return with MIN_GROUNDSPEED")
+        min_gs_end_us = self.get_sim_time() * 1e6
+        self.set_parameter("MIN_GROUNDSPEED", 0)
+        if self.statustext_in_collections("REM return estimate"):
+            raise NotAchievedException("No return estimate without airspeed control")
+
+        self.start_subtest("Raising TRIM_THROTTLE relearns cruise power and airspeed")
+        self.context_clear_collection('STATUSTEXT')
+        self.set_parameter("TRIM_THROTTLE", self.get_parameter("TRIM_THROTTLE") + 15)
+        m = self.wait_statustext("REM learned: cruise", check_context=True, timeout=120)
+        relearned_airspeed = float(m.text.split(" ")[-1].rstrip("m/s"))
+        if relearned_airspeed < learned_airspeed + 1:
+            raise NotAchievedException("Airspeed %.1fm/s relearned as %.1fm/s at a higher throttle" %
+                                       (learned_airspeed, relearned_airspeed))
+
+        self.change_mode('QRTL')
+        self.wait_disarmed(timeout=400)
+
+        # the return must be estimated at the learned airspeed
+        dfreader = self.dfreader_for_current_onboard_log()
+        ret_wh_per_m = {False: [], True: []}
+        while True:
+            m = dfreader.recv_match(type='REM')
+            if m is None or m.TimeUS > min_gs_end_us:
+                break
+            if m.TimeUS < learned_us or m.Model != 1:
+                continue
+            if m.TimeUS > min_gs_us and m.TimeUS <= min_gs_us + 2e6:
+                continue
+            # the learned airspeed keeps following samples after it is announced
+            if abs(m.AS - learned_airspeed) > 0.5:
+                raise NotAchievedException("REM.AS %.1f, learned %.1f" % (m.AS, learned_airspeed))
+            if m.Dist > 100:
+                ret_wh_per_m[m.TimeUS > min_gs_us + 2e6].append(m.RetWh / m.Dist)
+        if len(ret_wh_per_m[False]) == 0 or len(ret_wh_per_m[True]) == 0:
+            raise NotAchievedException("REM records: %s" % str(ret_wh_per_m))
+        if max(ret_wh_per_m[True]) > 1.1 * max(ret_wh_per_m[False]):
+            raise NotAchievedException("MIN_GROUNDSPEED raised the return energy: %s" % str(ret_wh_per_m))
+
+    def ReturnEnergyMonitorNoAirspeedControlBattComp(self):
+        '''test the return energy monitor learns cruise with battery compensation'''
+        self.set_parameters({
+            "REM_ENABLE": 1,
+            "BATT_MONITOR": 4,
+            "ARSPD_USE": 0,
+            "AIRSPEED_MIN": 8,
+            "AIRSPEED_CRUISE": 9,
+            # scales the throttle output by about 1.5
+            "FWD_BAT_VOLT_MAX": 18.9,
+            "FWD_BAT_VOLT_MIN": 10,
+        })
+        self.reboot_sitl()
+
+        self.context_collect('STATUSTEXT')
+        self.start_flying_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 100),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 1500, 0, 100),
+        ])
+        self.wait_current_waypoint(2, timeout=180)
+        self.wait_statustext("REM learned: cruise", check_context=True, timeout=120)
+
+        self.change_mode('QRTL')
+        self.wait_disarmed(timeout=400)
+
+        self.start_subtest("FBWA at the raw trim throttle")
+        # FBWA has no battery compensation but the return does, so power
+        # at the raw trim throttle is below the return power.  The
+        # transition is made in FBWA, which does not run TECS, so its
+        # synthetic airspeed must not be taken for airspeed control
+        trim = self.get_parameter("TRIM_THROTTLE")
+        # a changed capacity recharges the simulated battery
+        self.set_parameters({
+            "SIM_BATT_CAP_AH": 2 * self.get_parameter("SIM_BATT_CAP_AH"),
+            "BATT_CAPACITY": 2 * self.get_parameter("BATT_CAPACITY"),
+        })
+        self.reboot_sitl()
+        self.change_mode('QLOITER')
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.takeoff(150, 'QLOITER', timeout=180)
+        self.context_clear_collection('STATUSTEXT')
+        self.change_mode('FBWA')
+        self.set_rc(3, 2000)
+        self.wait_statustext("Transition done", check_context=True, timeout=120)
+        # fly straight out, as close to home the return is in hover
+        self.set_rc(3, int(1000 + 10 * trim))
+        self.delay_sim_time(60, reason="fly at the raw trim throttle")
+        if self.statustext_in_collections("REM learned: cruise"):
+            raise NotAchievedException("Learned cruise below the return throttle")
+
+        # the battery is at about 12.6V, so the compensated trim is
+        # about 1.5 times the raw trim
+        self.set_rc(3, int(1000 + 15 * trim))
+        self.wait_statustext("REM learned: cruise", check_context=True, timeout=120)
+        self.set_rc(3, 1500)
+        self.change_mode('QRTL')
+        self.wait_disarmed(timeout=600)
+        self.zero_throttle()
+
+    def ReturnEnergyMonitorNoAirspeedControlWind(self):
+        '''test the return energy monitor forgets airspeed learned before the wind estimate'''
+        self.set_parameters({
+            "REM_ENABLE": 1,
+            "BATT_MONITOR": 4,
+            "ARSPD_USE": 0,
+            "AIRSPEED_MIN": 8,
+            "AIRSPEED_CRUISE": 9,
+            # a tailwind on the first leg, before the wind is estimated
+            "SIM_WIND_SPD": 8,
+            "SIM_WIND_DIR": 180,
+        })
+        self.reboot_sitl()
+
+        self.start_flying_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 100),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 1500, 0, 100),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 1500, 1000, 100),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 0, 1000, 100),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 0, 0, 100),
+        ])
+        self.wait_current_waypoint(4, timeout=600)
+        self.delay_sim_time(60, reason="forget the downwind first leg")
+        end_us = self.get_sim_time() * 1e6
+        self.change_mode('QRTL')
+        self.wait_disarmed(timeout=400)
+
+        # the wind is estimated soon after the first turn, so the learned
+        # airspeed must then follow the true airspeed, not the
+        # groundspeed of the downwind first leg
+        dfreader = self.dfreader_for_current_onboard_log()
+        true_airspeed = []
+        rem_airspeed = None
+        while True:
+            m = dfreader.recv_match(type=['ARSP', 'REM'])
+            if m is None or m.TimeUS > end_us:
+                break
+            if m.TimeUS < end_us - 30e6:
+                continue
+            if m.get_type() == 'ARSP':
+                true_airspeed.append(m.Airspeed)
+            elif m.Model == 1:
+                rem_airspeed = m.AS
+        if rem_airspeed is None or len(true_airspeed) == 0:
+            raise NotAchievedException("No REM or ARSP records on the third leg")
+        true_airspeed = sum(true_airspeed) / len(true_airspeed)
+        self.progress("REM.AS %.1fm/s, true airspeed %.1fm/s" % (rem_airspeed, true_airspeed))
+        if abs(rem_airspeed - true_airspeed) > 0.04 * true_airspeed:
+            raise NotAchievedException("REM.AS %.1fm/s, true airspeed %.1fm/s" % (rem_airspeed, true_airspeed))
+
+    def ReturnEnergyMonitorZeroRadius(self):
+        '''test the return energy monitor at home with a zero QRTL return radius'''
+        self.set_parameters({
+            "REM_ENABLE": 0,
+            "BATT_MONITOR": 4,
+            "WP_LOITER_RAD": 0,
+            "RTL_RADIUS": 0,
+        })
+        self.reboot_sitl()
+        self.change_mode('QLOITER')
+
+        for enable in 0, 1:
+            self.start_subtest("A disarmed Q mode at home with REM_ENABLE %u" % enable)
+            self.set_parameter("REM_ENABLE", enable)
+            self.delay_sim_time(10, reason="let the monitor run")
+            self.wait_heartbeat()
+            if self.get_parameter("REM_ENABLE") != enable:
+                raise NotAchievedException("REM_ENABLE not %u" % enable)
+
+    def ReturnEnergyMonitorVoltageOnly(self):
+        '''test the return energy monitor reports a battery monitor without energy in fixed-wing flight'''
+        self.set_parameters({
+            "REM_ENABLE": 1,
+            "BATT_MONITOR": 3,  # voltage only
+        })
+        self.reboot_sitl()
+
+        self.context_collect('STATUSTEXT')
+        self.start_flying_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 100),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 1500, 0, 100),
+        ])
+        self.wait_current_waypoint(2, timeout=180)
+        self.wait_statustext("Transition done", check_context=True, timeout=60)
+        # only a message in fixed-wing flight counts
+        self.context_clear_collection('STATUSTEXT')
+        self.wait_statustext("REM consumed energy unavailable", check_context=True, timeout=60)
+
+        self.change_mode('QRTL')
+        self.wait_disarmed(timeout=300)
+
+    def ReturnEnergyMonitorVoltageLost(self):
+        '''test the return energy monitor reports a battery voltage that drops to zero'''
+        self.set_parameters({
+            "REM_ENABLE": 1,
+            "BATT_MONITOR": 4,
+        })
+        self.reboot_sitl()
+
+        # the voltage pin moved to an unused one, which reads 0V in SITL:
+        # the monitor stays healthy and counts mAh, but no longer Wh.
+        # Disarmed, as for a pack unplugged on the bench, it is not a loss
+        volt_pin = self.get_parameter("BATT_VOLT_PIN")
+        self.wait_ready_to_arm()
+        self.set_parameter("BATT_VOLT_PIN", 5)
+        self.delay_sim_time(3, reason="let the monitor see 0V disarmed")
+        self.set_parameter("BATT_VOLT_PIN", volt_pin)
+
+        self.context_collect('STATUSTEXT')
+        self.start_flying_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 100),
+            (mavutil.mavlink.MAV_CMD_NAV_LOITER_UNLIM, 1500, 0, 100),
+        ])
+        self.wait_statustext("REM learned: cruise", check_context=True, timeout=240)
+        if self.statustext_in_collections("REM consumed energy unavailable"):
+            raise NotAchievedException("0V while disarmed taken for lost energy")
+
+        self.context_clear_collection('STATUSTEXT')
+        self.set_parameter("BATT_VOLT_PIN", 5)
+        # errors are held back for 30s after the last REM message
+        self.wait_statustext("REM consumed energy unavailable", check_context=True, timeout=60)
+
+        # the Wh missed while the voltage read 0V are not recovered, so the
+        # flight stays without an estimate when the voltage returns
+        self.set_parameter("BATT_VOLT_PIN", volt_pin)
+        restore_time_us = self.get_sim_time() * 1e6
+        self.context_clear_collection('STATUSTEXT')
+        self.wait_statustext("REM consumed energy unavailable", check_context=True, timeout=60)
+
+        self.context_clear_collection('STATUSTEXT')
+        self.change_mode('QRTL')
+        self.wait_disarmed(timeout=300)
+        self.wait_statustext("REM stats: consumed energy unavailable", check_context=True, timeout=10)
+
+        dfreader = self.dfreader_for_current_onboard_log()
+        while True:
+            m = dfreader.recv_match(type='REM')
+            if m is None:
+                break
+            if m.TimeUS > restore_time_us + 2e6:
+                raise NotAchievedException("REM estimated %.0fs after the voltage returned" %
+                                           ((m.TimeUS - restore_time_us) * 1e-6))
+
+        self.start_subtest("The Wh missed stay missing on the next flight")
+        self.context_clear_collection('STATUSTEXT')
+        self.change_mode('QLOITER')
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.takeoff(30, 'QLOITER')
+        self.wait_statustext("REM consumed energy unavailable", check_context=True, timeout=60)
+        self.change_mode('QLAND')
+        self.wait_disarmed(timeout=120)
+
+    def ReturnEnergyMonitorLateVoltage(self):
+        '''test the return energy monitor reports energy missed before the battery voltage first appeared'''
+        # a monitor reading 0V from boot is taken for a current-only one
+        # until its voltage appears.  Current counted before then gave no Wh
+        self.set_parameters({
+            "REM_ENABLE": 1,
+            "REM_USE_WH": 50,
+            "BATT_MONITOR": 4,
+        })
+        self.reboot_sitl()
+        volt_pin = self.get_parameter("BATT_VOLT_PIN")
+        self.set_parameter("BATT_VOLT_PIN", 5)
+        self.reboot_sitl()
+
+        self.context_collect('STATUSTEXT')
+        self.change_mode('QLOITER')
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.takeoff(30, 'QLOITER')
+        self.delay_sim_time(10, reason="draw current with no voltage")
+        self.context_clear_collection('STATUSTEXT')
+        self.set_parameter("BATT_VOLT_PIN", volt_pin)
+        self.wait_statustext("REM consumed energy unavailable", check_context=True, timeout=60)
+        self.change_mode('QLAND')
+        self.wait_disarmed(timeout=120)
+
+        self.start_subtest("A voltage first appearing after the flight")
+        self.zero_throttle()
+        self.set_parameter("BATT_VOLT_PIN", 5)
+        self.reboot_sitl()
+        self.change_mode('QLOITER')
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.takeoff(30, 'QLOITER')
+        self.context_clear_collection('STATUSTEXT')
+        self.change_mode('QLAND')
+        self.wait_disarmed(timeout=120)
+        self.zero_throttle()
+        # no Wh were counted, so the summary has no energy left either.
+        # Restoring the voltage only after it also makes sure the
+        # monitor saw the disarm at 0V
+        self.wait_statustext("REM stats: consumed energy unavailable", check_context=True, timeout=10)
+        self.set_parameter("BATT_VOLT_PIN", volt_pin)
+        self.delay_sim_time(3, reason="let the monitor see the voltage disarmed")
+        self.change_mode('QLOITER')
+        self.context_clear_collection('STATUSTEXT')
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.takeoff(30, 'QLOITER')
+        self.wait_statustext("REM consumed energy unavailable", check_context=True, timeout=60)
+        self.change_mode('QLAND')
+        self.wait_disarmed(timeout=120)
+
+    def ReturnEnergyMonitorLossWhileDisabled(self):
+        '''test the return energy monitor reports a voltage dropout in flight while it was disabled'''
+        self.set_parameters({
+            "REM_ENABLE": 1,
+            "REM_USE_WH": 50,
+            "BATT_MONITOR": 4,
+        })
+        self.reboot_sitl()
+        volt_pin = self.get_parameter("BATT_VOLT_PIN")
+
+        self.context_collect('STATUSTEXT')
+        self.change_mode('QLOITER')
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.takeoff(30, 'QLOITER')
+        self.set_parameter("REM_ENABLE", 0)
+        self.set_parameter("BATT_VOLT_PIN", 5)
+        self.delay_sim_time(5, reason="draw current with no voltage")
+        self.set_parameter("BATT_VOLT_PIN", volt_pin)
+        self.delay_sim_time(3, reason="let the monitor see the voltage")
+        self.context_clear_collection('STATUSTEXT')
+        self.set_parameter("REM_ENABLE", 1)
+        self.wait_statustext("REM consumed energy unavailable", check_context=True, timeout=60)
+        self.change_mode('QLAND')
+        self.wait_disarmed(timeout=120)
+
+    def ReturnEnergyMonitorUnhealthy(self):
+        '''test the return energy monitor reports energy missed while the battery monitor was unhealthy'''
+        self.set_parameters({
+            "REM_ENABLE": 1,
+            "BATT_MONITOR": 4,
+        })
+        self.reboot_sitl()
+
+        self.context_collect('STATUSTEXT')
+        self.start_flying_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 100),
+            (mavutil.mavlink.MAV_CMD_NAV_LOITER_UNLIM, 1500, 0, 100),
+        ])
+        self.wait_statustext("REM learned: cruise", check_context=True, timeout=240)
+
+        # an unset current pin makes the analog monitor unhealthy.  Many
+        # monitors count no energy while unhealthy, so once it recovers
+        # the flight stays without an estimate
+        curr_pin = self.get_parameter("BATT_CURR_PIN")
+        self.context_clear_collection('STATUSTEXT')
+        self.set_parameter("BATT_CURR_PIN", -1)
+        self.wait_statustext("REM battery monitor unhealthy", check_context=True, timeout=60)
+        self.set_parameter("BATT_CURR_PIN", curr_pin)
+        restore_time_us = self.get_sim_time() * 1e6
+        self.context_clear_collection('STATUSTEXT')
+        self.wait_statustext("REM consumed energy unavailable", check_context=True, timeout=60)
+
+        self.change_mode('QRTL')
+        self.wait_disarmed(timeout=300)
+
+        dfreader = self.dfreader_for_current_onboard_log()
+        while True:
+            m = dfreader.recv_match(type='REM')
+            if m is None:
+                break
+            if m.TimeUS > restore_time_us + 2e6:
+                raise NotAchievedException("REM estimated %.0fs after the monitor recovered" %
+                                           ((m.TimeUS - restore_time_us) * 1e-6))
+
+    def ReturnEnergyMonitorCurrentLost(self):
+        '''test the return energy monitor reports energy missed while a healthy battery had no current'''
+        self.set_parameters({
+            "REM_ENABLE": 1,
+            "REM_USE_WH": 50,
+            "BATT_MONITOR": 29,  # scripting
+            "SCR_ENABLE": 1,
+        })
+        # the battery stays healthy without a current while SCR_USER1 is
+        # set, and counts no energy
+        self.install_script_content_context("rem-battery.lua", """
+local no_current = Parameter("SCR_USER1")
+function update()
+    local state = BattMonitorScript_State()
+    state:healthy(true)
+    state:voltage(12.6)
+    if no_current:get() == 0 then
+        state:current_amps(20)
+    end
+    battery:handle_scripting(0, state)
+    return update, 100
+end
+return update()
+""")
+        self.reboot_sitl()
+
+        def lose_current():
+            self.set_parameter("SCR_USER1", 1)
+            self.delay_sim_time(3, reason="draw power with no current reading")
+            self.set_parameter("SCR_USER1", 0)
+            self.delay_sim_time(2, reason="let the monitor see the current")
+
+        self.context_collect('STATUSTEXT')
+
+        self.start_subtest("No current in a hover")
+        self.change_mode('QLOITER')
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.takeoff(30, 'QLOITER')
+        self.wait_statustext("REM learned: land", check_context=True, timeout=60)
+        if self.statustext_in_collections("REM consumed energy unavailable"):
+            raise NotAchievedException("Energy lost with a current reading")
+        lose_current()
+        # the Wh missed are not recovered, so the flight stays without an
+        # estimate when the current returns
+        self.context_clear_collection('STATUSTEXT')
+        self.wait_statustext("REM consumed energy unavailable", check_context=True, timeout=60)
+        self.change_mode('QLAND')
+        self.wait_disarmed(timeout=120)
+        self.wait_statustext("REM stats: consumed energy unavailable", check_context=True, timeout=10)
+
+        self.start_subtest("No current during the takeoff")
+        self.zero_throttle()
+        self.reboot_sitl()
+        self.change_mode('QLOITER')
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.context_clear_collection('STATUSTEXT')
+        self.set_rc(3, 1700)
+        self.wait_altitude(3, 15, relative=True, timeout=30)
+        lose_current()
+        if self.statustext_in_collections("REM learned: land"):
+            raise NotAchievedException("Learned a takeoff before it finished")
+        self.context_clear_collection('STATUSTEXT')
+        self.set_rc(3, 1500)
+        self.wait_statustext("REM consumed energy unavailable", check_context=True, timeout=60)
+        if self.statustext_in_collections("REM learned: land"):
+            raise NotAchievedException("Learned a takeoff with energy missing")
+        self.change_mode('QLAND')
+        self.wait_disarmed(timeout=120)
+
+    def ReturnEnergyMonitorNoCruisePower(self):
+        '''test the return energy monitor reports cruise power that cannot be learned'''
+        self.set_parameters({
+            "REM_ENABLE": 1,
+            "REM_USE_WH": 50,
+            "BATT_MONITOR": 31,  # current only, so no battery power
+        })
+        self.reboot_sitl()
+
+        self.context_collect('STATUSTEXT')
+        self.start_flying_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 100),
+            (mavutil.mavlink.MAV_CMD_NAV_LOITER_UNLIM, 1500, 0, 100),
+        ])
+        self.wait_statustext("Transition done", check_context=True, timeout=120)
+        self.wait_statustext("REM cruise power not learned", check_context=True, timeout=180)
+        if self.statustext_in_collections("REM learned: cruise"):
+            raise NotAchievedException("Cruise power learned without battery power")
+
+        self.change_mode('QRTL')
+        self.wait_disarmed(timeout=300)
+
+    def ReturnEnergyMonitorPauseTime(self):
+        '''test the return energy monitor adds Q_RTL_PAUSE_TIME to the landing reserve'''
+        self.set_parameters({
+            "REM_ENABLE": 1,
+            "BATT_MONITOR": 4,
+        })
+        self.reboot_sitl()
+
+        self.context_collect('STATUSTEXT')
+        self.change_mode('QLOITER')
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.set_rc(3, 1800)
+        self.wait_altitude(18, 22, relative=True, timeout=30)
+        self.set_rc(3, 1500)
+        self.wait_statustext("REM learned: land", check_context=True, timeout=30)
+        self.delay_sim_time(10, reason="estimate the landing reserve")
+        pause_us = self.get_sim_time() * 1e6
+        self.set_parameter("Q_RTL_PAUSE_TIME", 10)
+        self.delay_sim_time(10, reason="estimate the landing reserve with a pause")
+        pause_end_us = self.get_sim_time() * 1e6
+        self.change_mode('QLAND')
+        self.wait_disarmed(timeout=120)
+
+        # the pause is hover time, so it must raise the reserve
+        dfreader = self.dfreader_for_current_onboard_log()
+        land_wh = {False: [], True: []}
+        while True:
+            m = dfreader.recv_match(type='REM')
+            if m is None or m.TimeUS > pause_end_us:
+                break
+            if m.TimeUS > pause_us - 8e6 and m.TimeUS < pause_us:
+                land_wh[False].append(m.LandWh)
+            elif m.TimeUS > pause_us + 2e6:
+                land_wh[True].append(m.LandWh)
+        if len(land_wh[False]) == 0 or len(land_wh[True]) == 0:
+            raise NotAchievedException("REM.LandWh records: %s" % str(land_wh))
+        self.progress("REM.LandWh %.2f to %.2f without Q_RTL_PAUSE_TIME, %.2f to %.2f with it" %
+                      (min(land_wh[False]), max(land_wh[False]), min(land_wh[True]), max(land_wh[True])))
+        if min(land_wh[True]) < 1.1 * max(land_wh[False]):
+            raise NotAchievedException("Q_RTL_PAUSE_TIME did not raise the landing reserve: %s" % str(land_wh))
+
+    def ReturnEnergyMonitorForcedAssist(self):
+        '''test the return energy monitor reports forward flight with VTOL assist forced on'''
+        self.set_parameters({
+            "REM_ENABLE": 1,
+            "BATT_MONITOR": 4,
+            "Q_OPTIONS": 128,  # force VTOL assist on
+        })
+        self.reboot_sitl()
+
+        self.context_collect('STATUSTEXT')
+        self.start_flying_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 100),
+            (mavutil.mavlink.MAV_CMD_NAV_LOITER_UNLIM, 1500, 0, 100),
+        ])
+        self.wait_current_waypoint(2, timeout=180)
+        self.wait_statustext("REM no estimate in assisted flight", check_context=True, timeout=120)
+
+        self.change_mode('QRTL')
+        self.wait_disarmed(timeout=300)
+
+    def ReturnEnergyMonitorGlide(self):
+        '''test the return energy monitor does not learn cruise power in a descent'''
+        self.set_parameters({
+            "REM_ENABLE": 1,
+            "BATT_MONITOR": 4,
+            "TECS_SINK_MAX": 1.4,  # a glide slow enough to pass the climb rate check
+        })
+        self.reboot_sitl()
+
+        self.context_collect('STATUSTEXT')
+        self.start_flying_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 100),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 1500, 0, 250),
+            (mavutil.mavlink.MAV_CMD_NAV_LOITER_UNLIM, 1500, 0, 100),
+        ])
+        self.wait_current_waypoint(3, timeout=240)
+        self.wait_altitude(240, 260, relative=True, timeout=60)
+        self.wait_climbrate(-1.5, -1.0, timeout=60)
+
+        # a new cruise airspeed restarts learning, so the glide comes first
+        self.context_clear_collection('STATUSTEXT')
+        cruise_airspeed = self.get_parameter("AIRSPEED_CRUISE")
+        self.set_parameter("AIRSPEED_CRUISE", cruise_airspeed * 0.95)
+        self.delay_sim_time(60, reason="glide at cruise airspeed")
+        self.wait_climbrate(-1.5, -1.0, timeout=1)
+        if self.statustext_in_collections("REM learned: cruise"):
+            raise NotAchievedException("Cruise power learned in a glide")
+
+        self.wait_altitude(90, 110, relative=True, timeout=120)
+        m = self.wait_statustext("REM learned: cruise", check_context=True, timeout=120)
+        cruise_w = float(m.text.split("cruise ")[1].split("W")[0])
+        if cruise_w < 100:
+            raise NotAchievedException("Cruise power %.0fW learned in a glide" % cruise_w)
+
+        self.change_mode('QRTL')
+        self.wait_disarmed(timeout=300)
+
+    def ReturnEnergyMonitorUpdraft(self):
+        '''test the return energy monitor does not learn cruise power on low throttle in rising air'''
+        self.set_parameters({
+            "REM_ENABLE": 1,
+            "BATT_MONITOR": 4,
+        })
+        self.reboot_sitl()
+
+        self.context_collect('STATUSTEXT')
+        self.start_flying_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 100),
+            (mavutil.mavlink.MAV_CMD_NAV_LOITER_UNLIM, 1500, 0, 100),
+        ])
+        self.wait_current_waypoint(2, timeout=180)
+        self.wait_statustext("REM learned: cruise", check_context=True, timeout=120)
+
+        self.set_parameters({
+            "SIM_WIND_DIR_Z": 90,  # pure updraft
+            "SIM_WIND_SPD": 7,
+        })
+        self.delay_sim_time(20, reason="settle in the updraft")
+
+        # a new cruise airspeed restarts learning, so the updraft comes first
+        self.context_clear_collection('STATUSTEXT')
+        cruise_airspeed = self.get_parameter("AIRSPEED_CRUISE")
+        self.set_parameter("AIRSPEED_CRUISE", cruise_airspeed * 0.95)
+        self.delay_sim_time(60, reason="fly level in the updraft")
+        if self.statustext_in_collections("REM learned: cruise"):
+            raise NotAchievedException("Cruise power learned on low throttle in an updraft")
+
+        self.set_parameter("SIM_WIND_SPD", 0)
+        self.wait_statustext("REM learned: cruise", check_context=True, timeout=120)
+
+        self.change_mode('QRTL')
+        self.wait_disarmed(timeout=300)
+
+    def ReturnEnergyMonitorQuickRearm(self):
+        '''test the return energy monitor sees a disarm and rearm between two of its updates'''
+        self.set_parameters({
+            "REM_ENABLE": 1,
+            "BATT_MONITOR": 4,
+        })
+        self.reboot_sitl()
+        self.change_mode('QLOITER')
+        self.wait_ready_to_arm()
+        self.context_collect('STATUSTEXT')
+        self.arm_vehicle()
+        self.wait_statustext("REM return energy monitoring active", check_context=True, timeout=10)
+
+        # a forced disarm and arm sent without waiting for the first
+        # ACK usually fall within one 1Hz update.  Each must still be a
+        # new arming
+        for i in range(5):
+            self.delay_sim_time(2, reason="let the monitor see the arming")
+            self.context_clear_collection('STATUSTEXT')
+            self.send_cmd(mavutil.mavlink.MAV_CMD_COMPONENT_ARM_DISARM, p1=0, p2=21196)
+            self.send_cmd(mavutil.mavlink.MAV_CMD_COMPONENT_ARM_DISARM, p1=1, p2=2989)
+            self.wait_armed()
+            self.wait_statustext("REM return energy monitoring active", check_context=True, timeout=5)
+        self.disarm_vehicle(force=True)
+
+    def ReturnEnergyMonitorQRTLDestination(self):
+        '''test the return energy monitor prices the destination QRTL chose'''
+        self.return_energy_monitor_destination('QRTL')
+
+    def ReturnEnergyMonitorRTLDestination(self):
+        '''test the return energy monitor prices the destination RTL chose'''
+        # QRTL takes over at RTL_ALTITUDE and lands from there
+        self.return_energy_monitor_destination('RTL', {"Q_RTL_MODE": 1, "RTL_ALTITUDE": 150}, rtl_landing=True)
+
+    def ReturnEnergyMonitorRTLApproach(self):
+        '''test the return energy monitor prices an RTL VTOL approach landing from Q_RTL_ALT'''
+        self.set_parameters({
+            "REM_ENABLE": 1,
+            "BATT_MONITOR": 4,
+            "Q_RTL_MODE": 2,
+            "RTL_ALTITUDE": 150,
+        })
+        self.reboot_sitl()
+
+        self.start_flying_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 100),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 2000, 0, 100),
+            (mavutil.mavlink.MAV_CMD_NAV_LOITER_UNLIM, 2000, 0, 100),
+        ])
+        self.wait_current_waypoint(2, timeout=180)
+        self.wait_distance_to_home(1500, 2100, timeout=120)
+
+        # a VTOL approach loiters down to Q_RTL_ALT in fixed-wing flight,
+        # so neither RTL_ALTITUDE nor the height while loitering down near
+        # home may raise the landing reserve
+        return_time_us = self.get_sim_time() * 1e6
+        self.change_mode('RTL')
+        self.wait_disarmed(timeout=600)
+
+        dfreader = self.dfreader_for_current_onboard_log()
+        land_wh_before = None
+        near_home = 0
+        while True:
+            m = dfreader.recv_match(type=['REM', 'MODE'])
+            if m is None:
+                break
+            if m.get_type() == 'MODE':
+                if m.TimeUS > return_time_us and m.Mode != 11:
+                    # RTL hands over to QRTL for the VTOL landing
+                    break
+                continue
+            if m.TimeUS < return_time_us:
+                land_wh_before = m.LandWh
+                continue
+            if m.TimeUS < return_time_us + 10e6:
+                continue
+            if m.LandWh > 1.1 * land_wh_before:
+                raise NotAchievedException("REM.LandWh %.1f in RTL, %.1f before it" % (m.LandWh, land_wh_before))
+            if m.Dist < 300:
+                near_home += 1
+        if near_home == 0:
+            raise NotAchievedException("No REM records near home in RTL")
+
+    def return_energy_monitor_takeoff_land_wh(self, low_hover_s=0, slow_climb_ms=0, ground_wait_s=0, shift_hold_s=0,
+                                              stats=False):
+        '''take off in QLOITER and return the landing energy REM learned
+        from it'''
+        self.change_mode('QLOITER')
+        self.set_rc(3, 1000)
+        self.wait_ready_to_arm()
+        self.context_push()
+        self.context_collect('STATUSTEXT')
+        self.arm_vehicle()
+        top_alt = 20
+        if ground_wait_s > 0:
+            # lift the motors briefly, then settle back on the ground
+            # with the throttle released, where REM takes no samples
+            self.change_mode('QSTABILIZE')
+            self.set_rc(3, 1600)
+            self.delay_sim_time(3, reason="blip the motors")
+            self.set_rc(3, 1000)
+            self.wait_altitude(-1, 0.3, relative=True, timeout=30)
+            self.delay_sim_time(ground_wait_s, reason="wait on the ground")
+            self.change_mode('QLOITER')
+        if low_hover_s > 0:
+            self.set_rc(3, 1700)
+            self.wait_altitude(1.5, 3, relative=True, timeout=30)
+            self.set_rc(3, 1500)
+            self.wait_statustext("REM takeoff learning waiting for 5m", check_context=True, timeout=30)
+            # a hover flight may never climb above 5m, so the loaded
+            # voltage of the low hover sets the usable energy
+            self.wait_statustext("usable calc'd", check_context=True, timeout=10)
+            self.delay_sim_time(low_hover_s, reason="hover low down")
+        if shift_hold_s > 0:
+            # a small height change too slow to count as climbing, then
+            # a hold at the new height
+            alt = self.get_altitude(relative=True)
+            spd_up = self.get_parameter("Q_PILOT_SPD_UP")
+            self.set_parameter("Q_PILOT_SPD_UP", 0.2)
+            self.set_rc(3, 2000)
+            self.wait_altitude(alt + 0.35, alt + 0.6, relative=True, timeout=30)
+            self.set_rc(3, 1500)
+            self.set_parameter("Q_PILOT_SPD_UP", spd_up)
+            self.delay_sim_time(shift_hold_s, reason="hold at the new height")
+        if slow_climb_ms > 0:
+            # below TAKEOFF_LEVEL_CLIMB_MS, to a takeoff just above 5m,
+            # so leaving the climb out would leave almost nothing of
+            # the takeoff.  After a low hover this is a gentle climb
+            # away from it
+            spd_up = self.get_parameter("Q_PILOT_SPD_UP")
+            self.set_parameter("Q_PILOT_SPD_UP", slow_climb_ms)
+            self.set_rc(3, 2000)
+            self.wait_altitude(4.3, 4.8, relative=True, timeout=4.5 / slow_climb_ms + 30)
+            self.set_parameter("Q_PILOT_SPD_UP", spd_up)
+            top_alt = 7
+        self.set_rc(3, 1800)
+        self.wait_altitude(top_alt - 2, top_alt + 2, relative=True, timeout=60)
+        self.set_rc(3, 1500)
+        m = self.wait_statustext("REM learned: land", check_context=True, timeout=30)
+        self.change_mode('QLAND')
+        self.wait_disarmed(timeout=120)
+        learned_wh = float(m.text.split("land ")[1].split("Wh")[0])
+        if stats:
+            # the reserve REM held, reported at disarm
+            m = self.wait_statustext(r"REM stats: land \d", regex=True, check_context=True, timeout=10)
+            reserve_wh = float(m.text.split("land ")[1].split("Wh")[0])
+            self.context_pop()
+            return learned_wh, reserve_wh
+        if ground_wait_s > 0:
+            # the measurement starts again after the wait, as the samples
+            # REM takes before and after it cannot tell how long it was
+            started = [x for x in self.context_collection('STATUSTEXT')
+                       if "REM takeoff learning started" in x.text]
+            if len(started) != 2:
+                raise NotAchievedException("Takeoff learning started %u times" % len(started))
+        self.context_pop()
+        return learned_wh
+
+    def ReturnEnergyMonitorLandOverride(self):
+        '''test REM_LAND_WH replaces the learned landing reserve'''
+        self.set_parameters({
+            "REM_ENABLE": 1,
+            "BATT_MONITOR": 4,
+        })
+        self.reboot_sitl()
+
+        self.start_subtest("A value below the learned landing energy")
+        self.set_parameter("REM_LAND_WH", 1)
+        learned_wh, reserve_wh = self.return_energy_monitor_takeoff_land_wh(stats=True)
+        self.progress("REM_LAND_WH 1: learned %.1fWh, reserve %.1fWh" % (learned_wh, reserve_wh))
+        if learned_wh < 2 or abs(reserve_wh - 1) > 0.05:
+            raise NotAchievedException("REM_LAND_WH not used: learned %.1fWh, reserve %.1fWh" %
+                                       (learned_wh, reserve_wh))
+
+        self.start_subtest("A value above the learned landing energy")
+        self.set_parameter("REM_LAND_WH", 50)
+        learned_wh, reserve_wh = self.return_energy_monitor_takeoff_land_wh(stats=True)
+        self.progress("REM_LAND_WH 50: learned %.1fWh, reserve %.1fWh" % (learned_wh, reserve_wh))
+        if learned_wh >= 50 or abs(reserve_wh - 50) > 0.05:
+            raise NotAchievedException("REM_LAND_WH not used: learned %.1fWh, reserve %.1fWh" %
+                                       (learned_wh, reserve_wh))
+
+    def ReturnEnergyMonitorLowHover(self):
+        '''test the return energy monitor leaves a hover low down out of the takeoff, but not a slow climb'''
+        self.set_parameters({
+            "REM_ENABLE": 1,
+            "BATT_MONITOR": 4,
+        })
+        self.reboot_sitl()
+
+        self.start_subtest("A straight climb")
+        straight_wh = self.return_energy_monitor_takeoff_land_wh()
+
+        self.start_subtest("A hover at 2m before the climb is left out")
+        low_hover_wh = self.return_energy_monitor_takeoff_land_wh(low_hover_s=40)
+
+        self.start_subtest("A slow climb is kept")
+        slow_climb_wh = self.return_energy_monitor_takeoff_land_wh(slow_climb_ms=0.2)
+
+        self.start_subtest("A climb slow enough to stay in the pause band is kept")
+        slower_climb_wh = self.return_energy_monitor_takeoff_land_wh(slow_climb_ms=0.08)
+
+        self.start_subtest("A gentle climb away from a hover at 2m is kept")
+        short_hover_climb_wh = self.return_energy_monitor_takeoff_land_wh(low_hover_s=5, slow_climb_ms=0.2)
+        hover_climb_wh = self.return_energy_monitor_takeoff_land_wh(low_hover_s=40, slow_climb_ms=0.2)
+
+        self.start_subtest("A hold after a small height change is left out")
+        shift_hold_wh = self.return_energy_monitor_takeoff_land_wh(low_hover_s=5, shift_hold_s=60)
+
+        self.start_subtest("A wait on the ground before the climb is left out")
+        # a long landing time, so the takeoff's average power sets the
+        # landing reserve rather than its scaled energy
+        self.set_parameter("Q_RTL_PAUSE_TIME", 60)
+        straight_pause_wh = self.return_energy_monitor_takeoff_land_wh()
+        ground_wait_wh = self.return_energy_monitor_takeoff_land_wh(ground_wait_s=40)
+
+        self.progress("REM learned land %.1fWh straight, %.1fWh after a low hover, %.1fWh and %.1fWh after slow "
+                      "climbs, %.1fWh and %.1fWh after short and long low hovers and a slow climb, %.1fWh after a "
+                      "hold at a shifted height; with Q_RTL_PAUSE_TIME %.1fWh straight, %.1fWh after a wait on the "
+                      "ground" %
+                      (straight_wh, low_hover_wh, slow_climb_wh, slower_climb_wh, short_hover_climb_wh,
+                       hover_climb_wh, shift_hold_wh, straight_pause_wh, ground_wait_wh))
+        for hover_wh in low_hover_wh, shift_hold_wh:
+            if hover_wh > 1.1 * straight_wh:
+                raise NotAchievedException("Low hover raised the landing energy: %.1fWh vs %.1fWh" %
+                                           (hover_wh, straight_wh))
+        # a slow climb uses more energy per metre than a fast one
+        for climb_wh in slow_climb_wh, slower_climb_wh:
+            if climb_wh < straight_wh:
+                raise NotAchievedException("Slow climb lowered the landing energy: %.1fWh vs %.1fWh" %
+                                           (climb_wh, straight_wh))
+        if slower_climb_wh < slow_climb_wh:
+            raise NotAchievedException("Slower climb learned less than a slow one: %.1fWh vs %.1fWh" %
+                                       (slower_climb_wh, slow_climb_wh))
+        # the pause is left out however gently the climb leaves it
+        if hover_climb_wh > 1.1 * short_hover_climb_wh:
+            raise NotAchievedException("Low hover before a slow climb raised the landing energy: %.1fWh vs %.1fWh" %
+                                       (hover_climb_wh, short_hover_climb_wh))
+        if ground_wait_wh < 0.8 * straight_pause_wh:
+            raise NotAchievedException("Wait on the ground lowered the landing energy: %.1fWh vs %.1fWh" %
+                                       (ground_wait_wh, straight_pause_wh))
+
+    def ReturnEnergyMonitorEnableInHover(self):
+        '''test the return energy monitor measures the usable energy when enabled in a hover'''
+        self.set_parameters({
+            "REM_ENABLE": 1,
+            "BATT_MONITOR": 4,
+        })
+        self.reboot_sitl()
+
+        self.start_subtest("A hover at 2m")
+        # a hover flight may never climb above 5m
+        self.set_parameter("REM_ENABLE", 0)
+        self.change_mode('QLOITER')
+        self.set_rc(3, 1000)
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.set_rc(3, 1700)
+        self.wait_altitude(1.5, 3, relative=True, timeout=30)
+        self.set_rc(3, 1500)
+        self.context_push()
+        self.context_collect('STATUSTEXT')
+        self.set_parameter("REM_ENABLE", 1)
+        self.wait_statustext("usable calc'd", check_context=True, timeout=30)
+        self.context_pop()
+        self.change_mode('QLAND')
+        self.wait_disarmed(timeout=120)
+
+        self.start_subtest("A hover at 10m")
+        self.set_parameter("REM_ENABLE", 0)
+        self.set_rc(3, 1000)
+        self.takeoff(10, 'QLOITER')
+
+        # the takeoff cannot be measured, but the voltage under load
+        # still sets the usable energy once the height is held
+        self.context_collect('STATUSTEXT')
+        self.set_parameter("REM_ENABLE", 1)
+        self.wait_statustext("REM return energy monitoring active", check_context=True, timeout=10)
+        self.wait_statustext("usable calc'd", check_context=True, timeout=30)
+
+        self.change_mode('QLAND')
+        self.wait_disarmed(timeout=120)
+        if self.statustext_in_collections("REM learned: land"):
+            raise NotAchievedException("Learned a takeoff that was not measured")
+
+    def ReturnEnergyMonitorHighHover(self):
+        '''test the return energy monitor prices a VTOL descent from a high hover inside the QRTL return radius'''
+        # as in QRTLInsideRadiusStaysVTOL the VTOL return radius is 225m
+        # and the transition threshold 117m.  QRTL from a hover between
+        # the two goes straight to POSITION1 and descends in VTOL flight
+        # from the current height, not from Q_RTL_ALT
+        self.set_parameters({
+            "REM_ENABLE": 1,
+            "BATT_MONITOR": 4,
+            "RTL_RADIUS": 150,
+            "Q_TRANS_DECEL": 4,
+        })
+        self.reboot_sitl()
+        self.change_mode('QLOITER')
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.context_collect('STATUSTEXT')
+        self.takeoff(150, 'QLOITER', timeout=180)
+        # REM starts estimating once the takeoff is measured
+        self.wait_statustext("REM learned: land", check_context=True, timeout=60)
+        self.delay_sim_time(5, reason="estimate the landing above home")
+
+        self.set_rc(2, 1100)
+        self.wait_distance_to_home(150, 190, timeout=120)
+        self.set_rc(2, 1500)
+        self.wait_groundspeed(0, 1, timeout=60)
+        self.wait_distance_to_home(130, 210)
+        out_us = self.get_sim_time() * 1e6
+        self.delay_sim_time(5, reason="estimate the return")
+        self.change_mode('QLAND')
+        self.wait_disarmed(timeout=300)
+
+        dfreader = self.dfreader_for_current_onboard_log()
+        land_wh_home = None
+        land_wh_out = None
+        while True:
+            m = dfreader.recv_match(type='REM')
+            if m is None:
+                break
+            if land_wh_home is None:
+                land_wh_home = m.LandWh
+            elif m.TimeUS > out_us:
+                land_wh_out = m.LandWh
+                break
+        if land_wh_home is None or land_wh_out is None:
+            raise NotAchievedException("No REM records")
+        if land_wh_out < 0.9 * land_wh_home:
+            raise NotAchievedException("REM.LandWh %.1f inside the radius, %.1f above home" % (land_wh_out, land_wh_home))
+
+    def return_energy_monitor_destination(self, mode, params={}, rtl_landing=False):
+        '''check REM keeps pricing the destination a return mode chose on
+        entry when a closer rally point appears'''
+        self.set_parameters({
+            "REM_ENABLE": 1,
+            "BATT_MONITOR": 4,
+            "RALLY_INCL_HOME": 0,
+            "RALLY_LIMIT_KM": 0,
+        })
+        self.set_parameters(params)
+        self.reboot_sitl()
+
+        self.start_flying_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 100),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 2000, 0, 100),
+            (mavutil.mavlink.MAV_CMD_NAV_LOITER_UNLIM, 2000, 0, 100),
+        ])
+        self.wait_current_waypoint(2, timeout=180)
+        self.wait_distance_to_home(1500, 2100, timeout=120)
+
+        # the return heads home, and keeps going there when a closer
+        # rally point appears
+        return_time_us = self.get_sim_time() * 1e6
+        self.change_mode(mode)
+        self.delay_sim_time(5, reason="return home")
+        home = self.home_position_as_location()
+        rally_loc = self.offset_location_ne(home, 700, 0)
+        rally_loc.set_alt_m(100, AltFrame.ABOVE_HOME)
+        self.upload_rally_points_from_locations([rally_loc])
+        rally_time_us = self.get_sim_time() * 1e6
+        self.delay_sim_time(10, reason="estimate the return with a rally point")
+        self.wait_disarmed(timeout=300)
+
+        # REM.Dist must follow home, as the return does, not the rally point
+        dfreader = self.dfreader_for_current_onboard_log()
+        pos = None
+        checked = 0
+        land_wh_before = None
+        while checked < 5:
+            m = dfreader.recv_match(type=['POS', 'REM'])
+            if m is None:
+                break
+            if m.get_type() == 'POS':
+                pos = m
+                continue
+            if m.TimeUS < return_time_us:
+                land_wh_before = m.LandWh
+            if pos is None or m.TimeUS < rally_time_us + 2e6:
+                continue
+            if rtl_landing and m.LandWh < 1.3 * land_wh_before:
+                raise NotAchievedException("REM.LandWh %.1f in RTL, %.1f before it" % (m.LandWh, land_wh_before))
+            here = Location.latlon_only(pos.Lat, pos.Lng)
+            to_rally = self.get_distance(here, rally_loc)
+            to_home = self.get_distance(here, home)
+            if abs(m.Dist - to_home) > 20 or abs(m.Dist - to_rally) < 100:
+                raise NotAchievedException("REM.Dist %.0fm, rally %.0fm, home %.0fm" % (m.Dist, to_rally, to_home))
+            checked += 1
+        if checked == 0:
+            raise NotAchievedException("No REM records after uploading the rally point")
+
     def tests(self):
         '''return list of all tests'''
         ret = []
@@ -5153,6 +6424,31 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             self.FenceRelativeToOriginMaxAltHomeAbove,
             self.FenceRelativeToOriginMinAltHomeAbove,
             self.CompassLearnCopyFromEKFAffinity,
+            self.ReturnEnergyMonitor,
+            self.ReturnEnergyMonitorRecovery,
+            self.ReturnEnergyMonitorNoAirspeedControl,
+            self.ReturnEnergyMonitorNoAirspeedControlBattComp,
+            self.ReturnEnergyMonitorNoAirspeedControlWind,
+            self.ReturnEnergyMonitorZeroRadius,
+            self.ReturnEnergyMonitorVoltageOnly,
+            self.ReturnEnergyMonitorVoltageLost,
+            self.ReturnEnergyMonitorNoCruisePower,
+            self.ReturnEnergyMonitorPauseTime,
+            self.ReturnEnergyMonitorForcedAssist,
+            self.ReturnEnergyMonitorGlide,
+            self.ReturnEnergyMonitorUpdraft,
+            self.ReturnEnergyMonitorQRTLDestination,
+            self.ReturnEnergyMonitorRTLDestination,
+            self.ReturnEnergyMonitorQuickRearm,
+            self.ReturnEnergyMonitorUnhealthy,
+            self.ReturnEnergyMonitorCurrentLost,
+            self.ReturnEnergyMonitorLateVoltage,
+            self.ReturnEnergyMonitorRTLApproach,
+            self.ReturnEnergyMonitorHighHover,
+            self.ReturnEnergyMonitorLowHover,
+            self.ReturnEnergyMonitorLandOverride,
+            self.ReturnEnergyMonitorEnableInHover,
+            self.ReturnEnergyMonitorLossWhileDisabled,
         ])
         return ret
 

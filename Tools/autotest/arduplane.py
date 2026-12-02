@@ -836,6 +836,30 @@ class AutoTestPlane(vehicle_test_suite.TestSuite):
         self.set_parameter("LAND_TYPE", 0)
         self.fly_home_land_and_disarm(timeout=240)
 
+    def ReturnEnergyMonitorNotQuadPlane(self):
+        '''test the return energy monitor reports it needs a QuadPlane'''
+        self.set_parameters({
+            "REM_ENABLE": 1,
+            "BATT_MONITOR": 4,
+        })
+        self.reboot_sitl()
+
+        self.context_collect('STATUSTEXT')
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.wait_statustext("REM requires a QuadPlane", check_context=True, timeout=10)
+        self.disarm_vehicle()
+
+        # once a flight, so it is reported again at the next arming
+        self.context_clear_collection('STATUSTEXT')
+        self.arm_vehicle()
+        self.wait_statustext("REM requires a QuadPlane", check_context=True, timeout=10)
+        self.delay_sim_time(5, reason="check it is not repeated")
+        self.disarm_vehicle()
+        count = len([m for m in self.context_collection('STATUSTEXT') if "REM requires a QuadPlane" in m.text])
+        if count != 1:
+            raise NotAchievedException("REM requires a QuadPlane reported %u times in a flight" % count)
+
     def SmartBattery(self):
         '''Test smart battery logging etc'''
         self.set_parameters({
@@ -17345,6 +17369,7 @@ return update, 200
             self.steplessAHRSSwitch,
             self.DO_REPOSITION_mode_change_refused,
             self.JSONAirData,
+            self.ReturnEnergyMonitorNotQuadPlane,
         ])
         return ret
 
