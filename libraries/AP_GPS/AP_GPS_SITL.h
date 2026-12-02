@@ -37,13 +37,9 @@ private:
 
     uint32_t last_update_ms;
 
-    // jamming simulation, shared with the simulated serial GPS devices
-    SITL::GPS_Jamming jamming;
-
-    // SIM_GPSn_ENABLE default has been checked (done once)
-    bool sim_enable_checked;
-
-    void apply_sim_faults(SITL::GPS_Data &d, SITL::SIM::GPSParms &sim_params);
+    // samples with the SIM_GPSn_ errors and faults applied, used
+    // when SIM_GPSn_TYPE is 100
+    SITL::GPS_Model model;
 };
 
 #endif  // AP_SIM_GPS_ENABLED
