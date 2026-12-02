@@ -25,7 +25,7 @@
    FOLLP_TURN_DEG - if the target is more than this many degrees left or right, assume it's turning
 --]]
 
-SCRIPT_VERSION = "4.7.0-076"
+SCRIPT_VERSION = "4.7.0-077"
 SCRIPT_NAME = "Plane Follow"
 SCRIPT_NAME_SHORT = "PFollow"
 
@@ -55,6 +55,7 @@ local now_ms = millis()
 local now_target_heading_ms = now_ms
 local now_follow_lost_ms = now_ms
 local now_heading_ms = now_ms
+local now_xt_params_ms = now_ms
 local xt_pid_active = false
 local too_close_follow_up = 0
 local save_target_heading1 = -400.0
@@ -257,7 +258,7 @@ FOLLP_XT_I = bind_add_param("XT_I", 21, 0)
     // @Param: FOLLP_XT_D
     // @DisplayName: Plane Follow crosstrack PID controller D term
     // @Description: D term for the crosstrack/heading PID controller
-    // @Range: 0 1
+    // @Range: 0 2
 --]]
 FOLLP_XT_D = bind_add_param("XT_D", 22, 1.5)
 
@@ -392,12 +393,12 @@ function crosstrackpid.new(kp, ki, kd, max_correction, integral_limit)
 end
 
 -- reset integrator to an initial value
-function crosstrackpid.reset(self)
+function crosstrackpid.reset(self, initial_error)
    if self == nil then
       self = setmetatable({}, { __index = crosstrackpid })
    end
    self.integral = 0
-   self.last_error = 0
+   self.last_error = initial_error or 0
 end
 
 function crosstrackpid:compute(desired_track_heading, cross_track_error, dt)
@@ -611,6 +612,7 @@ local follow_mode = {
       pid_controller_distance.reset()
       pid_controller_velocity.reset()
       xt_pid:reset()
+      xt_pid_active = false
       gcs:send_text(MAV_SEVERITY.INFO, SCRIPT_NAME_SHORT .. ": enabled")
    end
    function follow_mode.disable()
@@ -762,6 +764,15 @@ function Update()
    foll_ofs_y = FOLL_OFS_Y:get()
    foll_alt_type = FOLL_ALT_TYPE:get()
    use_wide_turns = FOLLP_WIDE_TURNS:get()
+   -- refresh the crosstrack gains every 5 seconds, it is not urgent that we know about changes
+   if (now_ms - now_xt_params_ms) > 5000 then
+      xt_pid.kp = FOLLP_XT_P:get()
+      xt_pid.ki = FOLLP_XT_I:get()
+      xt_pid.kd = FOLLP_XT_D:get()
+      xt_pid.max_correction = FOLLP_XT_MAX:get()
+      xt_pid.integral_limit = FOLLP_XT_I_MAX:get()
+      now_xt_params_ms = now_ms
+   end
 
    --[[
       get the current navigation target. 
@@ -975,7 +986,7 @@ function Update()
    if close or too_close_follow_up > 0 then
       if not xt_pid_active or xt_dt <= 0 or xt_dt > 1.0 then
          -- first sample after being inactive: discard stale state
-         xt_pid:reset()
+         xt_pid:reset(cross_track_distance)
          xt_dt = refresh_rate
       end
       xt_pid_active = true
