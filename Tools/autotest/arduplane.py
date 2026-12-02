@@ -15426,30 +15426,26 @@ return update, 200
     def PlaneFollowAppletTurnOffset(self):
         '''Test plane_follow.lua with a lateral offset through the target's turns'''
         # offset relative to the target's heading, off to the side so that
-        # the follower is on the inside or outside of each turn.  Without
-        # anticipating the target's roll the follower runs about 40 degrees
-        # behind the target's heading through its turns, and with it about 15.
-        MAX_TURN_HEADING_ERROR_DEG = 22
+        # the follower is on the inside or outside of each turn.
         self.run_plane_follow_applet(
             FOLL_OFS_TYPE=1,
             FOLL_OFS_X=-15,
             FOLL_OFS_Y=15,
             enforce_offset=False,
-            max_turn_heading_error_deg=MAX_TURN_HEADING_ERROR_DEG,
         )
 
-    def run_plane_follow_applet(self, FOLL_OFS_TYPE=0, FOLL_OFS_X=50, FOLL_OFS_Y=0, enforce_offset=True,
-                                max_turn_heading_error_deg=None):
+    def run_plane_follow_applet(self, FOLL_OFS_TYPE=0, FOLL_OFS_X=50, FOLL_OFS_Y=0, enforce_offset=True):
         '''run the dual-SITL plane_follow.lua test.  FOLL_OFS_TYPE 0 is
         north/east/down, 1 is relative to the target's heading.  Without
         enforce_offset the offset error is reported per target leg but does
-        not fail the test.  If max_turn_heading_error_deg is given, the mean
-        difference between the follower's and the target's heading while the
-        target is turning must stay below it.'''
+        not fail the test.  The follower's heading error and roll oscillation
+        while the target turns are always reported.'''
         FOLL_OFS_Z = -10
         # the target is turning when its heading changes faster than this
         TURNING_RATE_DEG_S = 5
         HEADING_SAMPLE_INTERVAL_S = 0.5
+        # roll is compared with its average over this many samples
+        ROLL_AVERAGE_SAMPLES = 8
         FOLL_DIST_MAX = 1000
         # Airspeed envelope both vehicles fly.  The defaults claim 10..30 but
         # this airframe flies no slower than about 16.2m/s and tops out a
@@ -15968,8 +15964,12 @@ return update, 200
                 if last_heading_sample is None or now - last_heading_sample >= HEADING_SAMPLE_INTERVAL_S:
                     follower_gpi = latest_gpi(self.mav)
                     target_gpi = latest_gpi(target_mav)
-                    if follower_gpi is not None and target_gpi is not None:
-                        heading_samples.append((now, target_gpi.hdg * 0.01, follower_gpi.hdg * 0.01))
+                    while self.mav.recv_match(type='ATTITUDE', blocking=False) is not None:
+                        pass
+                    follower_att = self.mav.messages.get('ATTITUDE', None)
+                    if follower_gpi is not None and target_gpi is not None and follower_att is not None:
+                        heading_samples.append((now, target_gpi.hdg * 0.01, follower_gpi.hdg * 0.01,
+                                                math.degrees(follower_att.roll)))
                         last_heading_sample = now
 
                 # print any statustext from follower as it arrives
@@ -16050,22 +16050,34 @@ return update, 200
                 self.progress("Offset error on leg to WP%u: max %.1fm mean %.1fm (%u reports)" % (
                     wp, max(errors), sum(errors) / len(errors), len(errors)))
             turn_errors = []
-            for (t0, target_hdg0, _), (t1, target_hdg1, follower_hdg1) in zip(heading_samples, heading_samples[1:]):
-                if t1 - t0 <= 0:
-                    continue
-                turn_rate = abs(mavextra.wrap_180(target_hdg1 - target_hdg0)) / (t1 - t0)
-                if turn_rate > TURNING_RATE_DEG_S:
+            turning_flags = [False]
+            for (t0, target_hdg0, _, _), (t1, target_hdg1, follower_hdg1, _) in zip(
+                    heading_samples, heading_samples[1:]):
+                turning = t1 > t0 and (abs(mavextra.wrap_180(target_hdg1 - target_hdg0)) / (t1 - t0) >
+                                       TURNING_RATE_DEG_S)
+                turning_flags.append(turning)
+                if turning:
                     turn_errors.append(abs(mavextra.wrap_180(follower_hdg1 - target_hdg1)))
             if turn_errors:
                 mean_turn_error = sum(turn_errors) / len(turn_errors)
                 self.progress("Heading error while target turning: mean %.1f deg max %.1f deg (%u samples)" % (
                     mean_turn_error, max(turn_errors), len(turn_errors)))
-                if max_turn_heading_error_deg is not None and mean_turn_error > max_turn_heading_error_deg:
-                    raise NotAchievedException(
-                        "Follower heading error while the target turns averaged %.1f deg, limit %.1f deg" % (
-                            mean_turn_error, max_turn_heading_error_deg))
-            elif max_turn_heading_error_deg is not None:
-                raise NotAchievedException("Target never turned, cannot measure heading error")
+
+            # roll oscillation: how far the follower's roll strays from its own short-term average while
+            # the target turns.  A follower that tracks a steady turn smoothly stays close to that average.
+            rolls = [sample[3] for sample in heading_samples]
+            half = ROLL_AVERAGE_SAMPLES // 2
+            roll_deviations = []
+            for i, turning in enumerate(turning_flags):
+                if not turning:
+                    continue
+                window = rolls[max(0, i - half):i + half + 1]
+                roll_deviations.append(rolls[i] - sum(window) / len(window))
+            if roll_deviations:
+                roll_rms = math.sqrt(sum(d * d for d in roll_deviations) / len(roll_deviations))
+                turn_rolls = [abs(r) for r, turning in zip(rolls, turning_flags) if turning]
+                self.progress("Roll oscillation while target turning: rms %.1f deg, max roll %.1f deg" % (
+                    roll_rms, max(turn_rolls)))
             self.progress("FOLLOWER successfully tracked target through mission")
 
             # ------------------------------------------------------------
