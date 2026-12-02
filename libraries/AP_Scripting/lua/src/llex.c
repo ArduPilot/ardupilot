@@ -20,6 +20,7 @@
 #include "ldo.h"
 #include "lgc.h"
 #include "llex.h"
+#include "limage.h"
 #include "lobject.h"
 #include "lparser.h"
 #include "lstate.h"
@@ -76,6 +77,12 @@ void luaX_init (lua_State *L) {
   for (i=0; i<NUM_RESERVED; i++) {
     TString *ts = luaS_new(L, luaX_tokens[i]);
     luaC_fix(L, obj2gco(ts));  /* reserved words are never collected */
+#if LUA_IMAGE_ENABLED
+    if (luaI_isimage(G(L), ts)) {  /* read-only, and built with its number */
+      lua_assert(ts->extra == i+1);
+      continue;
+    }
+#endif
     ts->extra = cast_byte(i+1);  /* reserved word */
   }
 }
@@ -172,6 +179,10 @@ void luaX_setinput (lua_State *L, LexState *ls, ZIO *z, TString *source,
   ls->linenumber = 1;
   ls->lastline = 1;
   ls->source = source;
+#if LUA_IMAGE_ENABLED
+  ls->trimnodes = 0;
+  ls->trimfs = NULL;
+#endif
   ls->envn = luaS_newliteral(L, LUA_ENV);  /* get env name */
   luaZ_resizebuffer(ls->L, ls->buff, LUA_MINBUFFER);  /* initialize buffer */
 }

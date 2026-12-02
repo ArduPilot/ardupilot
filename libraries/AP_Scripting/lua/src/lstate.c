@@ -20,6 +20,7 @@
 #include "ldo.h"
 #include "lfunc.h"
 #include "lgc.h"
+#include "limage.h"
 #include "llex.h"
 #include "lmem.h"
 #include "lstate.h"
@@ -300,7 +301,12 @@ void luaE_freethread (lua_State *L, lua_State *L1) {
 }
 
 
-LUA_API lua_State *lua_newstate (lua_Alloc f, void *ud) {
+/*
+** 'useimage' gives the state the hash seed of images, which a state that
+** builds or uses one needs, and 'image' is the image it runs code from
+*/
+static lua_State *newstate (lua_Alloc f, void *ud, int useimage,
+                            const void *image) {
   int i;
   lua_State *L;
   global_State *g;
@@ -317,6 +323,17 @@ LUA_API lua_State *lua_newstate (lua_Alloc f, void *ud) {
   g->ud = ud;
   g->mainthread = L;
   g->seed = makeseed(L);
+#if LUA_IMAGE_ENABLED
+  if (useimage)
+    g->seed = LUA_IMAGE_SEED;
+  g->image = cast(const LuaImageHeader *, image);
+  g->imagebuild = NULL;
+  g->imagebuildbase = NULL;
+  g->imagebuildsize = 0;
+#else
+  (void)useimage;
+  (void)image;
+#endif
   g->gcrunning = 0;  /* no GC while building state */
   g->GCestimate = 0;
   g->strt.size = g->strt.nuse = 0;
@@ -344,6 +361,19 @@ LUA_API lua_State *lua_newstate (lua_Alloc f, void *ud) {
   }
   return L;
 }
+
+
+LUA_API lua_State *lua_newstate (lua_Alloc f, void *ud) {
+  return newstate(f, ud, 0, NULL);
+}
+
+
+#if LUA_IMAGE_ENABLED
+LUA_API lua_State *lua_newimagestate (lua_Alloc f, void *ud,
+                                      const void *image) {
+  return newstate(f, ud, 1, image);
+}
+#endif
 
 
 LUA_API void lua_close (lua_State *L) {

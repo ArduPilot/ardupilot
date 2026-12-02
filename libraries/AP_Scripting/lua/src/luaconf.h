@@ -20,6 +20,13 @@
 #include <AP_Scripting/lua_common_defs.h>
 
 /*
+@@ LUA_IMAGE_ENABLED lets a state run compiled code from a read-only
+** image, see limage.h; it follows ArduPilot's define, as the loader
+** needs lua_image_file_key() from ArduPilot's side
+*/
+#define LUA_IMAGE_ENABLED AP_SCRIPTING_LUA_IMAGE_ENABLED
+
+/*
 ** ===================================================================
 ** Search for "@@" to find all configurable definitions.
 ** ===================================================================

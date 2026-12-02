@@ -18,6 +18,7 @@
 #include "ldo.h"
 #include "lfunc.h"
 #include "lgc.h"
+#include "limage.h"
 #include "lmem.h"
 #include "lobject.h"
 #include "lstate.h"
@@ -193,6 +194,10 @@ void luaC_upvalbarrier_ (lua_State *L, UpVal *uv) {
 
 void luaC_fix (lua_State *L, GCObject *o) {
   global_State *g = G(L);
+#if LUA_IMAGE_ENABLED
+  if (luaI_isimage(g, o))  /* never collected already */
+    return;
+#endif
   lua_assert(g->allgc == o);  /* object must be 1st in 'allgc' list! */
   white2gray(o);  /* they will be gray forever */
   g->allgc = o->next;  /* remove object from 'allgc' list */
@@ -485,8 +490,13 @@ static int traverseproto (global_State *g, Proto *f) {
     markvalue(g, &f->k[i]);
   for (i = 0; i < f->sizeupvalues; i++)  /* mark upvalue names */
     markobjectN(g, f->upvalues[i].name);
-  for (i = 0; i < f->sizep; i++)  /* mark nested protos */
+  for (i = 0; i < f->sizep; i++) {  /* mark nested protos */
+#if LUA_IMAGE_ENABLED
+    if (luaI_isbuilding(g, f->p[i]))  /* the compiler gave it to an image */
+      continue;
+#endif
     markobjectN(g, f->p[i]);
+  }
   for (i = 0; i < f->sizelocvars; i++)  /* mark local-variable names */
     markobjectN(g, f->locvars[i].varname);
   return sizeof(Proto) + sizeof(Instruction) * f->sizecode +
