@@ -93,8 +93,8 @@ when setting up an aircraft, but not to reset SCALING_SPEED. The aircraft should
 #### ARM_P_FENCE_LOCK and ARM_P_FENCE_MCHG
 
 These two checks report FENCE_OPTIONS bit 0 ("Disable mode change following fence action until fence breach is cleared")
-both ways when fences are present. Bit 0 is set by default on Plane, which stops the pilot changing mode until a fence
-breach clears. ARM_P_FENCE_LOCK fails when bit 0 is set and by default prevents arming. ARM_P_FENCE_MCHG fails when
+both ways when fences are present and FENCE_ACTION is not 0 (report only, which never starts breach recovery). Bit 0
+is set by default on Plane, which stops the pilot changing mode until a fence breach clears. ARM_P_FENCE_LOCK fails when bit 0 is set and by default prevents arming. ARM_P_FENCE_MCHG fails when
 bit 0 is clear and by default only displays a notice that fence breach recovery allows mode changes.
 
 ## Operation
