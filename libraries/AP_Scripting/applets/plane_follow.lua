@@ -25,7 +25,7 @@
    FOLLP_TURN_DEG - if the target is more than this many degrees left or right, assume it's turning
 --]]
 
-SCRIPT_VERSION = "4.8.0-084"
+SCRIPT_VERSION = "4.8.0-085"
 SCRIPT_NAME = "Plane Follow"
 SCRIPT_NAME_SHORT = "PFollow"
 
@@ -774,6 +774,11 @@ function Update()
    foll_ofs_y = FOLL_OFS_Y:get()
    foll_alt_type = FOLL_ALT_TYPE:get()
    use_wide_turns = FOLLP_WIDE_TURNS:get()
+   xt_pid.kp = FOLLP_XT_P:get()
+   xt_pid.ki = FOLLP_XT_I:get()
+   xt_pid.kd = FOLLP_XT_D:get()
+   xt_pid.max_correction = FOLLP_XT_MAX:get()
+   xt_pid.integral_limit = FOLLP_XT_I_MAX:get()
 
    --[[
       get the current navigation target. 
