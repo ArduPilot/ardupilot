@@ -29,6 +29,21 @@ void SerialRangeFinder::update(float range)
     }
     last_sent_ms = now;
 
+    const auto *sitl = AP::sitl();
+    if (sitl != nullptr &&
+        !is_network_attached() &&
+        serial_port < AP_HAL::HAL::num_serial &&
+        (uint16_t(sitl->sonar_fail_mask.get()) & (1U << serial_port))) {
+        const SIM::SonarFailType fail_type = sitl->sonar_fail_type;
+        switch (fail_type) {
+        case SIM::SonarFailType::NO_DATA:
+            return;
+        case SIM::SonarFailType::OUT_OF_RANGE:
+            range = INFINITY;
+            break;
+        }
+    }
+
     // the model returns an infinite range when the rangefinder can't
     // see the ground, e.g. when pointing at the sky.  Send what the
     // sensor sends when nothing is in range; most drivers convert the
