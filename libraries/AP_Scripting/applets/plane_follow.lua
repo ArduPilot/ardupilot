@@ -25,7 +25,7 @@
    FOLLP_TURN_DEG - if the target is more than this many degrees left or right, assume it's turning
 --]]
 
-SCRIPT_VERSION = "4.8.0-081"
+SCRIPT_VERSION = "4.8.0-082"
 SCRIPT_NAME = "Plane Follow"
 SCRIPT_NAME_SHORT = "PFollow"
 
@@ -61,12 +61,10 @@ local save_target_heading1 = -400.0
 local save_target_heading2 = -400.0
 local tight_turn = false
 local last_target_attitude = nil
-local hdg_ff_gain = 1.0
 local ATTITUDE_MAX_AGE_MS = 1000
 local ATTITUDE_LOOKAHEAD_S = 1.0
 local ATTITUDE_MAX_ROLL = 1.2
 local ATTITUDE_MIN_ROLL = 0.05
-local HDG_FF_MAX_ROLL_DEG = 45 -- the bank limit the script's heading acceleration (10 m/s/s) allows
 
 local PARAM_TABLE_KEY = 123
 local PARAM_TABLE_PREFIX = "FOLLP_"
@@ -283,15 +281,6 @@ FOLLP_XT_I_MAX = bind_add_param("XT_I_MAX", 24, 100)
     // @Units: s
 --]]
 FOLLP_REFRESH = bind_add_param("REFRESH", 25, 0.05)
-
---[[
-    // @Param: FOLLP_HDG_FF
-    // @DisplayName: Plane Follow turn heading feed-forward
-    // @Description: scales how far ahead of the target's heading the commanded heading is placed while the target is banked, so a turn starts as the target rolls in. 1 is the heading error GUIDED_P needs to hold the target's bank, 0 disables
-    // @Range: 0 2
---]]
-FOLLP_HDG_FF = bind_add_param("HDG_FF", 26, 1.5)
-GUIDED_P = Parameter('GUIDED_P')
 
 local refresh_rate = FOLLP_REFRESH:get()
 LOST_TARGET_TIMEOUT = FOLLP_TIMEOUT:get() / refresh_rate
@@ -762,7 +751,6 @@ function Update()
    LOST_TARGET_TIMEOUT = FOLLP_TIMEOUT:get() / refresh_rate
    OVERSHOOT_ANGLE = FOLLP_OVRSHT_DEG:get()
    TURNING_ANGLE = FOLLP_TURN_DEG:get()
-   hdg_ff_gain = constrain(FOLLP_HDG_FF:get(), 0, 2)
    foll_ofs_y = FOLL_OFS_Y:get()
    foll_alt_type = FOLL_ALT_TYPE:get()
    use_wide_turns = FOLLP_WIDE_TURNS:get()
@@ -876,7 +864,6 @@ function Update()
    local target_attitude = last_target_attitude
    local pre_roll_target_heading = target_heading
    local turning_airspeed_ratio = 1.0
-   local heading_ff = 0.0 -- degrees
    tight_turn = false
    if target_attitude ~= nil and target_airspeed ~= nil and target_airspeed > airspeed_min then
       local attitude_age_ms = now_ms:tofloat() - target_attitude.timestamp_ms
@@ -890,17 +877,6 @@ function Update()
             local target_turn_radius = target_airspeed * target_airspeed / (9.80665 * math.tan(math.abs(roll)))
 
             turning = true
-
-            -- the guided heading controller is proportional, GUIDED_P centidegrees of roll per radian of heading error,
-            -- so holding the target's bank needs a heading error. Provide it up front instead of waiting for the lag to build.
-            local guided_p = GUIDED_P:get()
-            if guided_p ~= nil and guided_p > 0 then
-               local ff_roll = math.min(math.abs(math.deg(roll)), HDG_FF_MAX_ROLL_DEG)
-               heading_ff = hdg_ff_gain * ff_roll / (guided_p * 0.01 * math.pi / 180.0)
-               if roll < 0 then
-                  heading_ff = -heading_ff
-               end
-            end
 
             -- if the roll direction is the same as the y offset, then we are turning on the "inside" (a tight turn)
             if (roll < 0 and foll_ofs_y < 0) or
@@ -1010,11 +986,6 @@ function Update()
    if dv_error ~= nil then
       dv = pid_controller_distance.update(airspeed_error, dv_error)
       airspeed_new = pid_controller_velocity.update(vehicle_airspeed, dv)
-   end
-
-   -- only when matching the target's heading, not when steering towards its position
-   if mechanism == 2 then
-      desired_heading = (desired_heading + heading_ff) % 360
    end
 
    -- Finally after all the calculations - send the target heading, altitude and airspeed to AP
