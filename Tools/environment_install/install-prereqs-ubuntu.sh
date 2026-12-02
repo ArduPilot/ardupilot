@@ -402,7 +402,7 @@ for PACKAGE in $PYTHON_PKGS; do
         # Ubuntu or a derivative giving it, in upstream-release (Mint) or
         # in os-release (Pop!_OS, KDE neon); other systems build the sources
         WX_RELEASE=$( (. /etc/upstream-release/lsb-release && echo "$DISTRIB_RELEASE") 2>/dev/null ||
-                      (. /etc/os-release && [[ " $ID $ID_LIKE " == *" ubuntu "* ]] && echo "$VERSION_ID") )
+                      (. /etc/os-release && [[ " $ID $ID_LIKE " == *" ubuntu "* ]] && echo "$VERSION_ID") || true)
         WX_WHEEL=""
         if [[ "$WX_RELEASE" =~ ^[0-9][0-9]\.(04|10)$ ]]; then
             WX_TAG=$(python3 -c 'import urllib.request; print(urllib.request.urlopen("https://github.com/wxWidgets/Phoenix/releases/latest").geturl().rsplit("/", 1)[1])' || true)
