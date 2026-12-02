@@ -29,6 +29,15 @@ void SerialRangeFinder::update(float range)
     }
     last_sent_ms = now;
 
+    // the model returns an infinite range when the rangefinder can't
+    // see the ground, e.g. when pointing at the sky.  The drivers
+    // convert the range to an integer distance, which raises a
+    // floating point exception for infinity, so send nothing instead,
+    // as AP_RangeFinder_SITL reports NoData for it:
+    if (!isfinite(range)) {
+        return;
+    }
+
     uint8_t data[255];
     const uint32_t packetlen = packet_for_alt(range,
                                               data,
