@@ -169,6 +169,14 @@ typedef struct global_State {
   TString *tmname[TM_N];  /* array with tag-method names */
   struct Table *mt[LUA_NUMTAGS];  /* metatables for basic types */
   TString *strcache[STRCACHE_N][STRCACHE_M];  /* cache for strings in API */
+#if LUA_IMAGE_ENABLED
+  const struct LuaImageHeader *image;  /* compiled code to run, or NULL */
+  void *imagebuild;  /* image being built, which takes each compiled function */
+  /* where that image is, which its objects may not be readable in until
+     it is finished */
+  const void *imagebuildbase;
+  size_t imagebuildsize;
+#endif
 } global_State;
 
 

@@ -2,6 +2,7 @@
 
 #include <AP_Filesystem/AP_Filesystem_config.h>
 #include <AP_HAL/AP_HAL_Boards.h>
+#include "AP_Scripting_config.h"
 
 #ifndef SCRIPTING_DIRECTORY
   // can't use HAL_OS_POSIX_IO here ebcause SITL assumes no APM prefix

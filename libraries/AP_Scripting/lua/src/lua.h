@@ -281,6 +281,62 @@ LUA_API int   (lua_load) (lua_State *L, lua_Reader reader, void *dt,
 
 LUA_API int (lua_dump) (lua_State *L, lua_Writer writer, void *data, int strip);
 
+#if LUA_IMAGE_ENABLED
+/*
+** images of compiled code in read-only memory (see limage.h)
+*/
+typedef struct lua_ImageWriter {
+  const void *base;  /* address the image will be read at */
+  size_t capacity;  /* bytes available at 'base' */
+  /* write bytes at an offset, each byte at most once; 0 on success */
+  int (*write) (void *ud, size_t offset, const void *data, size_t len);
+  /* bytes already written at an offset, valid until the next call */
+  const void *(*read) (void *ud, size_t offset, size_t len);
+  void *ud;
+} lua_ImageWriter;
+
+LUA_API lua_State *(lua_newimagestate) (lua_Alloc f, void *ud,
+                                        const void *image);
+/* true if 'image' is a whole image built by 'buildid', fitting in
+   'capacity' bytes */
+LUA_API int (lua_imagevalid) (const void *image, unsigned int buildid,
+                              size_t capacity);
+/* the value the builder gave lua_imagefinish */
+LUA_API unsigned int (lua_imagenote) (const void *image);
+LUA_API int (lua_imagekey) (const void *image, const char *name,
+                            unsigned int *key);
+LUA_API unsigned int (lua_imagecount) (const void *image);
+LUA_API size_t (lua_imagesize) (const void *image);
+/* how an error from building an image that ran out of room starts */
+#define LUA_IMAGEFULL "image full"
+
+/* bytes at the start of an image kept for its header, which is written
+   last; a multiple of every flash's write size */
+#define LUA_IMAGE_HEADER_SPACE 256
+
+/* a file's check value, for lua_imageload to compare with the image's */
+typedef unsigned int (*lua_ImageKey) (const char *name);
+
+/* push the image's function for a file and return 1, or return 0 if the
+   image does not hold it, or holds it with a check value other than
+   'key' gives now */
+LUA_API int (lua_imageload) (lua_State *L, const char *name, lua_ImageKey key);
+LUA_API void (lua_imagebegin) (lua_State *L, const lua_ImageWriter *w,
+                               unsigned int nbuckets, unsigned int maxentries,
+                               unsigned int buildid);
+/* name every file, in order, before adding the first */
+LUA_API void (lua_imagefile) (lua_State *L, int idx, const char *name);
+/* add the function at the top of the stack, or nil, as the next file;
+   true if its code went into the image */
+LUA_API int (lua_imageadd) (lua_State *L, int idx, const char *name,
+                            unsigned int key);
+/* true once the image has no room for more code */
+LUA_API int (lua_imagefull) (lua_State *L, int idx);
+/* write the string table, the file list and the header, keeping 'note'
+   for the builder; returns the image's size */
+LUA_API size_t (lua_imagefinish) (lua_State *L, int idx, unsigned int note);
+#endif
+
 
 /*
 ** coroutine functions
