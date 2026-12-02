@@ -6,6 +6,7 @@
 #include "AP_HAL_SITL.h"
 #include "AP_HAL_SITL_Namespace.h"
 #include "HAL_SITL_Class.h"
+#include "Flash.h"
 #include "UARTDriver.h"
 #include <AP_HAL/utility/getopt_cpp.h>
 #include <AP_HAL_SITL/Storage.h>
@@ -769,6 +770,7 @@ void SITL_State::_parse_command_line(int argc, char * const argv[])
     if (erase_all_storage) {
         AP_Param::erase_all();
         unlink("flash.dat");
+        HALSITL::Flash::wipe();
         hal.set_wipe_storage(wiping_storage);
     }
 
