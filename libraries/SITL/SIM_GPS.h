@@ -183,6 +183,7 @@ public:
 #if AP_SIM_GPS_MSP_ENABLED
         MSP   = 19,
 #endif
+        DIRECT = 100, // matches GPS_TYPE; AP_GPS_SITL takes the samples
     };
 
     GPS(uint8_t _instance);
