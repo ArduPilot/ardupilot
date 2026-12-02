@@ -15399,10 +15399,67 @@ return update, 200
 
     def PlaneFollowApplet(self):
         '''Test plane_follow.lua applet against a second live SITL target'''
-        FOLL_OFS_TYPE = 0  # north/east/down
-        FOLL_OFS_X = 50
-        FOLL_OFS_Y = 0
+        self.run_plane_follow_applet()
+
+    def PlaneFollowAppletTurnOffset(self):
+        '''Test plane_follow.lua with a lateral offset through the target's turns'''
+        MAX_ROLL_AMPLIFICATION = 1.5
+        MAX_TURN_HEADING_ERROR_DEG = 12
+        # offset relative to the target's heading, off to the side so that
+        # the follower is on the inside or outside of each turn.
+        # Roll response, navigation and roll limits close to those of the
+        # bushranger flown in PteroSim, with the target limited to 20 degrees
+        # of roll and its roll made to ring by +-5 degrees at about 0.3Hz
+        # while it turns, as that vehicle's did.  A follower that amplifies
+        # the target's roll ringing fails the roll amplification limit.
+        self.run_plane_follow_applet(
+            FOLL_OFS_TYPE=1,
+            FOLL_OFS_X=-15,
+            FOLL_OFS_Y=15,
+            enforce_offset=False,
+            follower_params={
+                "ROLL_LIMIT_DEG": 40,
+                "RLL2SRV_TCONST": 0.6,
+                "NAVL1_PERIOD": 19,
+                "NAVL1_DAMPING": 0.9,
+                "AIRSPEED_MIN": 19,
+                "AIRSPEED_MAX": 26,
+            },
+            target_params={
+                "ROLL_LIMIT_DEG": 20,
+                "RLL2SRV_TCONST": 0.6,
+                "NAVL1_PERIOD": 19,
+                "NAVL1_DAMPING": 0.9,
+            },
+            lead_roll_wobble_deg=5,
+            max_roll_amplification=MAX_ROLL_AMPLIFICATION,
+            max_turn_heading_error_deg=MAX_TURN_HEADING_ERROR_DEG,
+        )
+
+    def run_plane_follow_applet(self, FOLL_OFS_TYPE=0, FOLL_OFS_X=50, FOLL_OFS_Y=0, enforce_offset=True,
+                                follower_params=None, target_params=None, lead_roll_wobble_deg=0,
+                                max_roll_amplification=None, max_turn_heading_error_deg=None):
+        '''run the dual-SITL plane_follow.lua test.  FOLL_OFS_TYPE 0 is
+        north/east/down, 1 is relative to the target's heading.  Without
+        enforce_offset the offset error is reported per target leg but does
+        not fail the test.  The follower's heading error and roll oscillation
+        while the target turns are always reported.  follower_params and
+        target_params are extra parameters for each vehicle.  With
+        lead_roll_wobble_deg the target's ROLL_LIMIT_DEG (which must be in
+        target_params) is alternated by that much every
+        WOBBLE_HALF_PERIOD_S, which makes its roll ring while it turns.  If
+        max_roll_amplification is given the follower's roll oscillation must
+        stay below that multiple of the target's.  If
+        max_turn_heading_error_deg is given the mean difference between the
+        follower's and the target's heading while the target turns must stay
+        below it.'''
         FOLL_OFS_Z = -10
+        # the target is turning when its heading changes faster than this
+        TURNING_RATE_DEG_S = 5
+        HEADING_SAMPLE_INTERVAL_S = 0.5
+        # roll is compared with its average over this many samples
+        ROLL_AVERAGE_SAMPLES = 8
+        WOBBLE_HALF_PERIOD_S = 1.65
         FOLL_DIST_MAX = 1000
         # Airspeed envelope both vehicles fly.  The defaults claim 10..30 but
         # this airframe flies no slower than about 16.2m/s and tops out a
@@ -15494,6 +15551,8 @@ return update, 200
                 "FOLL_DIST_MAX": FOLL_DIST_MAX,
                 "RC7_OPTION": 301,
             })
+            if follower_params:
+                self.set_parameters(follower_params)
 
             self.context_collect('STATUSTEXT')
 
@@ -15518,6 +15577,12 @@ return update, 200
             # budget below, so allow longer before abandoning the target and
             # let the wait below decide when the test has actually failed.
             self.set_parameter("FOLLP_TIMEOUT", 30)
+            # the heading feed-forward is not in every version of the applet,
+            # and only a follower that has it can be held to the heading limit
+            try:
+                self.get_parameter("FOLLP_HDG_FF", timeout=5)
+            except NotAchievedException:
+                max_turn_heading_error_deg = None
             # The follower streams telemetry at the *simulated* rate, so the
             # default 10Hz becomes 150Hz of wall-clock traffic at fifteen
             # times realtime.  When the harness cannot read that fast enough
@@ -15541,6 +15606,7 @@ return update, 200
                     util.reltopdir('Tools/autotest/models'), 'plane.parm'),
                 customisations=['--serial5=mcast:'],
                 param_defaults={
+                    **(target_params or {}),
                     "SERIAL5_PROTOCOL": 2,
                     # Same airspeed envelope as the follower, but cruising
                     # slower than it so the follower can close a gap.
@@ -15627,7 +15693,7 @@ return update, 200
             target_arm_attempted = True  # prearm timeout may attempt a diagnostic arm
             self.wait_ready_to_arm(mav=target_mav, target_sysid=target_sysid)
             self.load_mission_from_filepath(
-                os.path.join(testdir, self.current_test_name_directory, "ap1_target.txt"),
+                os.path.join(testdir, "ArduPlane_Tests/PlaneFollowApplet", "ap1_target.txt"),
                 target_system=target_sysid,
                 target_component=1,
                 strict=True,
@@ -15644,7 +15710,7 @@ return update, 200
             follower_arm_attempted = True
             self.wait_ready_to_arm()
             self.load_mission_from_filepath(
-                os.path.join(testdir, self.current_test_name_directory, "ap1.txt"),
+                os.path.join(testdir, "ArduPlane_Tests/PlaneFollowApplet", "ap1.txt"),
                 target_system=self.sysid_thismav(),
                 target_component=1,
                 strict=True,
@@ -15736,7 +15802,14 @@ return update, 200
                     target_gpi.lon * 1e-7,
                 )
                 separation = self.get_distance(follower_loc, target_loc)
-                expected_loc = self.offset_location_ne(target_loc, FOLL_OFS_X, FOLL_OFS_Y)
+                ofs_n = FOLL_OFS_X
+                ofs_e = FOLL_OFS_Y
+                if FOLL_OFS_TYPE == 1:
+                    # rotate the body-frame offset by the target's heading
+                    heading = math.radians(target_gpi.hdg * 0.01)
+                    ofs_n = FOLL_OFS_X * math.cos(heading) - FOLL_OFS_Y * math.sin(heading)
+                    ofs_e = FOLL_OFS_X * math.sin(heading) + FOLL_OFS_Y * math.cos(heading)
+                expected_loc = self.offset_location_ne(target_loc, ofs_n, ofs_e)
                 follower_alt = follower_gpi.alt * 1e-3
                 target_alt = target_gpi.alt * 1e-3
                 vertical_error = follower_alt - (target_alt - FOLL_OFS_Z)
@@ -15863,6 +15936,11 @@ return update, 200
                 raise AutoTestTimeoutException(
                     "Follower failed to re-acquire moving target within %us" % ACQUIRE_TIME_S)
 
+            leg_errors = {}
+            heading_samples = []
+            last_wobble_change = None
+            wobble_high = False
+            last_heading_sample = None
             converged_reported = False
             last_target_wp = 3
             last_wp_time = None
@@ -15906,6 +15984,33 @@ return update, 200
                         self.progress("TARGET reached final waypoint, mission complete")
                         break  # <-- normal successful exit
 
+                # sample both headings to measure how well the follower tracks the target through turns
+                now = self.get_sim_time_cached()
+                if last_heading_sample is None or now - last_heading_sample >= HEADING_SAMPLE_INTERVAL_S:
+                    follower_gpi = latest_gpi(self.mav)
+                    target_gpi = latest_gpi(target_mav)
+                    while self.mav.recv_match(type='ATTITUDE', blocking=False) is not None:
+                        pass
+                    follower_att = self.mav.messages.get('ATTITUDE', None)
+                    while target_mav.recv_match(type='ATTITUDE', blocking=False) is not None:
+                        pass
+                    target_att = target_mav.messages.get('ATTITUDE', None)
+                    if (follower_gpi is not None and target_gpi is not None and follower_att is not None and
+                            target_att is not None):
+                        heading_samples.append((now, target_gpi.hdg * 0.01, follower_gpi.hdg * 0.01,
+                                                math.degrees(follower_att.roll), math.degrees(target_att.roll)))
+                        last_heading_sample = now
+
+                # make the target's roll ring by alternating its roll limit
+                if lead_roll_wobble_deg and (last_wobble_change is None or
+                                             now - last_wobble_change >= WOBBLE_HALF_PERIOD_S):
+                    wobble_high = not wobble_high
+                    target_mav.mav.param_set_send(
+                        target_sysid, target_mav.target_component, b"ROLL_LIMIT_DEG",
+                        target_params["ROLL_LIMIT_DEG"] + (lead_roll_wobble_deg if wobble_high else -lead_roll_wobble_deg),
+                        mavutil.mavlink.MAV_PARAM_TYPE_REAL32)
+                    last_wobble_change = now
+
                 # print any statustext from follower as it arrives
                 st = self.mav.recv_match(type='STATUSTEXT', blocking=False)
                 if st is not None:
@@ -15926,6 +16031,7 @@ return update, 200
                         last_report = now
                         continue
                     reports_since_wp += 1
+                    leg_errors.setdefault(last_target_wp, []).append(ofs_err)
 
                     # settling window: relax threshold for first SETTLE_REPORTS
                     # reports after each waypoint transition, and before the
@@ -15959,7 +16065,7 @@ return update, 200
                     else:
                         distance_violation_streak = 0
 
-                    if not settling and ofs_err > OFFSET_CONVERGE_M:
+                    if enforce_offset and not settling and ofs_err > OFFSET_CONVERGE_M:
                         offset_violation_streak += 1
                         self.progress(
                             "Offset error %.1fm exceeds threshold %.0fm "
@@ -15979,6 +16085,65 @@ return update, 200
 
                 time.sleep(DRAIN_INTERVAL_S)
 
+            for wp, errors in sorted(leg_errors.items()):
+                self.progress("Offset error on leg to WP%u: max %.1fm mean %.1fm (%u reports)" % (
+                    wp, max(errors), sum(errors) / len(errors), len(errors)))
+            turn_errors = []
+            turning_flags = [False]
+            for (t0, target_hdg0, _, _, _), (t1, target_hdg1, follower_hdg1, _, _) in zip(
+                    heading_samples, heading_samples[1:]):
+                turning = t1 > t0 and (abs(mavextra.wrap_180(target_hdg1 - target_hdg0)) / (t1 - t0) >
+                                       TURNING_RATE_DEG_S)
+                turning_flags.append(turning)
+                if turning:
+                    turn_errors.append(abs(mavextra.wrap_180(follower_hdg1 - target_hdg1)))
+            if turn_errors:
+                mean_turn_error = sum(turn_errors) / len(turn_errors)
+                self.progress("Heading error while target turning: mean %.1f deg max %.1f deg (%u samples)" % (
+                    mean_turn_error, max(turn_errors), len(turn_errors)))
+            elif max_turn_heading_error_deg is not None:
+                raise NotAchievedException("Target never turned, cannot measure heading error")
+
+            # roll oscillation: how far the follower's roll strays from its own short-term average while
+            # the target turns.  A follower that tracks a steady turn smoothly stays close to that average.
+            def roll_deviation_rms(rolls):
+                half = ROLL_AVERAGE_SAMPLES // 2
+                deviations = []
+                for i, turning in enumerate(turning_flags):
+                    if not turning:
+                        continue
+                    window = rolls[max(0, i - half):i + half + 1]
+                    deviations.append(rolls[i] - sum(window) / len(window))
+                if not deviations:
+                    return 0
+                return math.sqrt(sum(d * d for d in deviations) / len(deviations))
+
+            follower_rolls = [sample[3] for sample in heading_samples]
+            target_rolls = [sample[4] for sample in heading_samples]
+            follower_roll_rms = roll_deviation_rms(follower_rolls)
+            target_roll_rms = roll_deviation_rms(target_rolls)
+            if turn_errors:
+                self.progress("Roll oscillation while target turning: follower rms %.1f deg (max roll %.1f), "
+                              "target rms %.1f deg (max roll %.1f)" % (
+                                  follower_roll_rms,
+                                  max(abs(r) for r, t in zip(follower_rolls, turning_flags) if t),
+                                  target_roll_rms,
+                                  max(abs(r) for r, t in zip(target_rolls, turning_flags) if t)))
+                if max_roll_amplification is not None:
+                    if target_roll_rms < 1:
+                        raise NotAchievedException(
+                            "Target roll only varied %.1f deg rms while turning, cannot measure amplification" %
+                            target_roll_rms)
+                    amplification = follower_roll_rms / target_roll_rms
+                    self.progress("Roll oscillation amplification: %.1f" % amplification)
+                    if amplification > max_roll_amplification:
+                        raise NotAchievedException(
+                            "Follower amplified the target's roll oscillation %.1f times, limit %.1f" % (
+                                amplification, max_roll_amplification))
+            if turn_errors and max_turn_heading_error_deg is not None and mean_turn_error > max_turn_heading_error_deg:
+                raise NotAchievedException(
+                    "Follower heading error while the target turns averaged %.1f deg, limit %.1f deg" % (
+                        mean_turn_error, max_turn_heading_error_deg))
             self.progress("FOLLOWER successfully tracked target through mission")
 
             # ------------------------------------------------------------
@@ -17294,6 +17459,7 @@ return update, 200
             self.ScriptedArmingChecksAppletEStop,
             self.ScriptedArmingChecksAppletRally,
             Test(self.PlaneFollowApplet, speedup=15),
+            Test(self.PlaneFollowAppletTurnOffset, speedup=10),
             self.AVAILABLE_MODES,
             self.MAVLinkCommandRejections,
             self.MAV_CMD_GUIDED_CHANGE_HEADING,
