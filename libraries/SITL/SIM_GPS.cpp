@@ -50,8 +50,8 @@ const AP_Param::GroupInfo SIM::GPSParms::var_info[] = {
 
     // @Param: TYPE
     // @DisplayName: GPS type
-    // @Description: Sets the type of simulation used for GPS
-    // @Values: 0:None, 1:UBlox, 5:NMEA, 6:SBP, 7:File, 8:Nova, 9:SBP2, 11:Trimble, 19:MSP
+    // @Description: Sets the type of simulation used for GPS. 100 sends the samples to the autopilot's SITL GPS backend (GPS_TYPE 100) instead of a serial port
+    // @Values: 0:None, 1:UBlox, 5:NMEA, 6:SBP, 7:File, 8:Nova, 9:SBP2, 11:Trimble, 19:MSP, 100:GPS_TYPE 100
     // @User: Advanced
     AP_GROUPINFO("TYPE",       3, GPSParms, type,  GPS::Type::UBLOX),
 
@@ -397,6 +397,10 @@ void GPS::check_backend_allocation()
         // no GPS attached
         break;
 
+    case Type::DIRECT:
+        // AP_GPS_SITL takes the samples; no serial device
+        break;
+
 #if AP_SIM_GPS_UBLOX_ENABLED
     case Type::UBLOX:
         backend = NEW_NOTHROW GPS_UBlox(*this, instance);
@@ -452,7 +456,7 @@ void GPS::check_backend_allocation()
 #endif
     };
 
-    if (configured_type != Type::NONE && backend == nullptr) {
+    if (configured_type != Type::NONE && configured_type != Type::DIRECT && backend == nullptr) {
         GCS_SEND_TEXT(MAV_SEVERITY_INFO, "SIM_GPS: No backend for %u", (unsigned)configured_type);
     }
     allocated_type = configured_type;
