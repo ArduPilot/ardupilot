@@ -18,6 +18,7 @@
 #if AP_SCRIPTING_LUA_ENABLED
 
 #include "lua_scripts.h"
+#include "lua_image.h"
 #include <AP_HAL/AP_HAL.h>
 #include "AP_Scripting.h"
 #include <AP_Logger/AP_Logger.h>
@@ -54,6 +55,9 @@ static const char *get_error_object_message(lua_State *L) {
 
 lua_scripts::lua_scripts(const AP_Int32 &vm_steps, const AP_Int32 &heap_size, AP_UInt8 &debug_options)
     : _vm_steps(vm_steps),
+#if AP_SCRIPTING_LUA_IMAGE_ENABLED
+      _heap_size(heap_size),
+#endif
       _debug_options(debug_options)
 {
     const bool allow_heap_expansion = !option_is_set(AP_Scripting::DebugOption::DISABLE_HEAP_EXPANSION);
@@ -556,7 +560,17 @@ void lua_scripts::run(void) {
         return;
     }
 
+#if AP_SCRIPTING_LUA_IMAGE_ENABLED
+    // compiled code comes from the image, where there is one
+    const void *image = lua_image::prepare(alloc, AP_Scripting::get_singleton()->get_disabled_dir(), uint32_t(_heap_size.get()));
+    if (image != nullptr && option_is_set(AP_Scripting::DebugOption::RUNTIME_MSG)) {
+        GCS_SEND_TEXT(MAV_SEVERITY_DEBUG, "Lua: running from a %u KB image of %u files",
+                      unsigned(lua_imagesize(image) / 1024), unsigned(lua_imagecount(image)));
+    }
+    lua_State *L = (image != nullptr) ? lua_newimagestate(alloc, NULL, image) : lua_newstate(alloc, NULL);
+#else
     lua_State *L = lua_newstate(alloc, NULL);
+#endif
     if (L == nullptr) {
         GCS_SEND_TEXT(MAV_SEVERITY_CRITICAL, "Lua: Couldn't allocate a lua state");
         return;
@@ -706,6 +720,7 @@ int lua_scripts::run_engine(lua_State *L) {
 
             // garbage collect after each script, this shouldn't matter, but seems to resolve a memory leak
             lua_gc(L, LUA_GCCOLLECT, 0);
+
 
         } else {
             if (option_is_set(AP_Scripting::DebugOption::NO_SCRIPTS_TO_RUN)) {
