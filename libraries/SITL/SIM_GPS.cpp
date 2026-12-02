@@ -459,80 +459,58 @@ void GPS::check_backend_allocation()
 }
 
 /*
-  possibly send a new GPS packet
+  vehicle position and velocity from the simulation
  */
-void GPS::update()
+GPS_Data GPS_Model::truth(bool init_offsets)
 {
-    if (!init_sitl_pointer()) {
-        return;
-    }
+    const auto *sitl = AP::sitl();
 
-    check_backend_allocation();
-    if (backend == nullptr) {
-        return;
-    }
+    GPS_Data d {};
+    d.latitude = sitl->state.latitude;
+    d.longitude = sitl->state.longitude;
+    d.altitude = sitl->state.altitude;
+    d.speedN = sitl->state.speedN;
+    d.speedE = sitl->state.speedE;
+    d.speedD = sitl->state.speedD;
 
-    double latitude =_sitl->state.latitude;
-    double longitude = _sitl->state.longitude;
-    float altitude = _sitl->state.altitude;
-    const double speedN = _sitl->state.speedN;
-    const double speedE = _sitl->state.speedE;
-    const double speedD = _sitl->state.speedD;
-    const uint32_t now_ms = AP_HAL::millis();
-
-    if (now_ms < 20000) {
+    if (init_offsets && AP_HAL::millis() < 20000) {
         // apply the init offsets for the first 20s. This allows for
         // having the origin a long way from the takeoff location,
         // which makes testing long flights easier
-        latitude += _sitl->gps_init_lat_ofs;
-        longitude += _sitl->gps_init_lon_ofs;
-        altitude += _sitl->gps_init_alt_ofs;
+        d.latitude += sitl->gps_init_lat_ofs;
+        d.longitude += sitl->gps_init_lon_ofs;
+        d.altitude += sitl->gps_init_alt_ofs;
     }
 
-    //Capture current position as basestation location for
-    if (!_gps_has_basestation_position &&
-        now_ms >= _sitl->gps[0].lock_time*1000UL) {
-        _gps_basestation_data.latitude = latitude;
-        _gps_basestation_data.longitude = longitude;
-        _gps_basestation_data.altitude = altitude;
-        _gps_basestation_data.speedN = speedN;
-        _gps_basestation_data.speedE = speedE;
-        _gps_basestation_data.speedD = speedD;
-        _gps_has_basestation_position = true;
-    }
+    return d;
+}
 
-    const auto &params = _sitl->gps[instance];
+/*
+  a GPS sample with the SIM_GPSn_ errors and faults applied
+ */
+GPS_Data GPS_Model::sample(uint8_t instance)
+{
+    const auto *sitl = AP::sitl();
+    const auto &params = sitl->gps[instance];
+    const uint32_t now_ms = AP_HAL::millis();
 
-    // Only let physics run and GPS write at configured GPS rate (default 5Hz).
-    if ((now_ms - last_write_update_ms) < (uint32_t)(1000/params.hertz)) {
-        // Reading runs every iteration.
-        // Beware- physics don't update every iteration with this approach.
-        // Currently, none of the drivers rely on quickly updated physics.
-        backend->update_read();
-        return;
-    }
-
-    last_write_update_ms = now_ms;
-
-    struct GPS_Data d {};
+    GPS_Data d = truth();
 
     d.num_sats = params.numsats;
     d.fix_type = params.fix_type;
-    d.latitude = latitude;
-    d.longitude = longitude;
-    d.yaw_deg = wrap_360(_sitl->state.yawDeg + params.heading_offset);
-    d.roll_deg = _sitl->state.rollDeg;
-    d.pitch_deg = _sitl->state.pitchDeg;
+    d.yaw_deg = wrap_360(sitl->state.yawDeg + params.heading_offset);
+    d.roll_deg = sitl->state.rollDeg;
+    d.pitch_deg = sitl->state.pitchDeg;
 
     const float gps_wander_angle_rad = now_ms * 0.0005f;  // choosing T=12.6 sec arbitrarily
     // add an altitude error controlled by a slow sine wave
-    d.altitude = altitude + params.noise_vertical * sinf(gps_wander_angle_rad) + params.alt_offset;
+    d.altitude = d.altitude + params.noise_vertical * sinf(gps_wander_angle_rad) + params.alt_offset;
 
     // Add offset to c.g. velocity to get velocity at antenna and add simulated error
     Vector3f velErrorNED = params.vel_err;
-    d.speedN = speedN + (velErrorNED.x * rand_float());
-    d.speedE = speedE + (velErrorNED.y * rand_float());
-    d.speedD = speedD + (velErrorNED.z * rand_float());
+    d.speedN += velErrorNED.x * rand_float();
+    d.speedE += velErrorNED.y * rand_float();
+    d.speedD += velErrorNED.z * rand_float();
 
     // simulate delayed lock times
     d.have_lock = (params.enabled && now_ms >= params.lock_time*1000UL);
@@ -553,7 +531,7 @@ void GPS::update()
     if (!posRelOffsetBF.is_zero()) {
         // get a rotation matrix following DCM conventions (body to earth)
         Matrix3f rotmat;
-        _sitl->state.quaternion.rotation_matrix(rotmat);
+        sitl->state.quaternion.rotation_matrix(rotmat);
 
         // rotate the antenna offset into the earth frame
         Vector3f posRelOffsetEF = rotmat * posRelOffsetBF;
@@ -567,9 +545,9 @@ void GPS::update()
 
         // calculate a velocity offset due to the antenna position offset and body rotation rate
         // note: % operator is overloaded for cross product
-        Vector3f gyro(radians(_sitl->state.rollRate),
-                      radians(_sitl->state.pitchRate),
-                      radians(_sitl->state.yawRate));
+        Vector3f gyro(radians(sitl->state.rollRate),
+                      radians(sitl->state.pitchRate),
+                      radians(sitl->state.yawRate));
         Vector3f velRelOffsetBF = gyro % posRelOffsetBF;
 
         // rotate the velocity offset into earth frame and add to the c.g. velocity
@@ -619,6 +597,46 @@ void GPS::update()
         jamming.simulate(d);
     }
 
+    return d;
+}
+
+/*
+  possibly send a new GPS packet
+ */
+void GPS::update()
+{
+    if (!init_sitl_pointer()) {
+        return;
+    }
+
+    check_backend_allocation();
+    if (backend == nullptr) {
+        return;
+    }
+
+    const uint32_t now_ms = AP_HAL::millis();
+
+    //Capture current position as basestation location for
+    if (!_gps_has_basestation_position &&
+        now_ms >= _sitl->gps[0].lock_time*1000UL) {
+        _gps_basestation_data = GPS_Model::truth();
+        _gps_has_basestation_position = true;
+    }
+
+    const auto &params = _sitl->gps[instance];
+
+    // Only let physics run and GPS write at configured GPS rate (default 5Hz).
+    if ((now_ms - last_write_update_ms) < (uint32_t)(1000/params.hertz)) {
+        // Reading runs every iteration.
+        // Beware- physics don't update every iteration with this approach.
+        // Currently, none of the drivers rely on quickly updated physics.
+        backend->update_read();
+        return;
+    }
+
+    last_write_update_ms = now_ms;
+
+    const GPS_Data d = model.sample(instance);
     backend->publish(&d);
 }
 
@@ -632,23 +650,23 @@ void GPS_Backend::update_read()
 /*
   get delayed data by interpolation
 */
-GPS_Data GPS::interpolate_data(const GPS_Data &d, uint32_t delay_ms)
+GPS_Data GPS_Model::interpolate_data(const GPS_Data &d, uint32_t delay_ms)
 {
-    const uint8_t N = ARRAY_SIZE(_gps_history);
+    const uint8_t N = ARRAY_SIZE(history);
     const uint32_t now_ms = d.timestamp_ms;
 
     // add in into history array, shifting old elements
-    memmove(&_gps_history[1], &_gps_history[0], sizeof(_gps_history[0])*(ARRAY_SIZE(_gps_history)-1));
-    _gps_history[0] = d;
+    memmove(&history[1], &history[0], sizeof(history[0])*(ARRAY_SIZE(history)-1));
+    history[0] = d;
 
     for (uint8_t i=0; i<N-1; i++) {
-        uint32_t dt1 = now_ms - _gps_history[i].timestamp_ms;
-        uint32_t dt2 = now_ms - _gps_history[i+1].timestamp_ms;
+        uint32_t dt1 = now_ms - history[i].timestamp_ms;
+        uint32_t dt2 = now_ms - history[i+1].timestamp_ms;
         if (delay_ms >= dt1 && delay_ms <= dt2) {
             // we will interpolate this pair of samples. Start with
             // the older sample
-            const GPS_Data &s1 = _gps_history[i+1];
-            const GPS_Data &s2 = _gps_history[i];
+            const GPS_Data &s1 = history[i+1];
+            const GPS_Data &s2 = history[i];
             GPS_Data d2 = s1;
             const float p = (dt2 - delay_ms) / MAX(1,float(dt2 - dt1));
             d2.latitude += p * (s2.latitude - s1.latitude);
@@ -662,7 +680,7 @@ GPS_Data GPS::interpolate_data(const GPS_Data &d, uint32_t delay_ms)
         }
     }
     // delay is too long, use last sample
-    return _gps_history[N-1];
+    return history[N-1];
 }
 
 float GPS_Data::ground_track_rad() const
