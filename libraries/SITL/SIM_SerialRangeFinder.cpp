@@ -30,12 +30,16 @@ void SerialRangeFinder::update(float range)
     last_sent_ms = now;
 
     // the model returns an infinite range when the rangefinder can't
-    // see the ground, e.g. when pointing at the sky.  The drivers
-    // convert the range to an integer distance, which raises a
-    // floating point exception for infinity, so send nothing instead,
-    // as AP_RangeFinder_SITL reports NoData for it:
+    // see the ground, e.g. when pointing at the sky.  Send what the
+    // sensor sends when nothing is in range; most drivers convert the
+    // range to an integer distance, which raises a floating point
+    // exception for infinity, so send nothing if the sensor can't
+    // report that, as AP_RangeFinder_SITL reports NoData for it:
     if (!isfinite(range)) {
-        return;
+        range = out_of_range_m();
+        if (isnan(range)) {
+            return;
+        }
     }
 
     uint8_t data[255];

@@ -27,6 +27,9 @@ public:
 
     uint32_t packet_for_alt(float alt_m, uint8_t *buffer, uint8_t buflen) override;
 
+    // the driver treats any distance from 327.68m as out of range
+    float out_of_range_m() const override { return 400; }
+
 private:
 
     virtual uint8_t byte4() const = 0;
