@@ -913,6 +913,59 @@ class ChibiOSHWDef(hwdef.HWDef):
                 return ret
         return None
 
+    def get_app_config(self, name, default, bootloader_may_set=False):
+        '''get an integer config value describing the firmware: from this
+           hwdef, or, for a bootloader, from hwdef.dat in the same
+           directory, as the bootloader's own hwdef describes the
+           bootloader. With bootloader_may_set, a value the bootloader's
+           own hwdef gives, as --extra-hwdef can, comes first.'''
+        if not self.is_bootloader_fw():
+            return self.get_config(name, default=default, type=int, required=False)
+        if bootloader_may_set:
+            value = self.get_config(name, default=None, type=int, required=False)
+            if value is not None:
+                return value
+        value = default
+        if os.path.basename(self.hwdef[0]).find("-bl") == -1:
+            return value
+        hwdefdat = os.path.join(os.path.dirname(self.hwdef[0]), os.path.basename(self.hwdef[0]).replace("-bl", ""))
+        if not os.path.exists(hwdefdat):
+            return value
+        for line in self.load_file_with_include(hwdefdat):
+            result = re.match(r'%s\s+(\S+)' % name, line)
+            if result:
+                # as get_config() reads it for the firmware
+                text = result.group(1)
+                try:
+                    value = int(text, 16) if text.startswith('0x') else int(text)
+                except ValueError:
+                    self.error("Badly formed config value %s (got %s)" % (name, text))
+        return value
+
+    def get_spare_flash_kb(self):
+        '''the flash SPARE_FLASH_KB reserves for the firmware to keep data
+           in, as (offset KB, size KB), or None: directly below storage that
+           is after the firmware, else at the end of flash. Both the
+           firmware and the bootloader keep it out of the firmware.'''
+        spare_kb = self.get_app_config('SPARE_FLASH_KB', 0, bootloader_may_set=True)
+        if spare_kb == 0:
+            return None
+        flash_size = self.get_config('FLASH_SIZE_KB', type=int)
+        end_kb = flash_size - self.get_app_config('FLASH_RESERVE_END_KB', 0)
+        reserve_start = self.get_app_config('FLASH_RESERVE_START_KB', 16)
+        storage_flash_page = self.get_storage_flash_page()
+        if storage_flash_page is not None:
+            offset = self.get_flash_page_offset_kb(storage_flash_page)
+            if offset > reserve_start:
+                end_kb = min(end_kb, offset)
+        start_kb = end_kb - spare_kb
+        if start_kb <= reserve_start:
+            self.error("SPARE_FLASH_KB %u leaves no room for the firmware" % spare_kb)
+        boundaries = [self.get_flash_page_offset_kb(i) for i in range(len(self.get_flash_pages_sizes()))]
+        if start_kb not in boundaries:
+            self.error("SPARE_FLASH_KB %u does not start on a flash page boundary" % spare_kb)
+        return (start_kb, spare_kb)
+
     def validate_flash_storage_size(self):
         '''check there is room for storage with HAL_STORAGE_SIZE'''
         if self.intdefines.get('HAL_WITH_RAMTRON', 0) == 1:
@@ -1211,6 +1264,16 @@ class ChibiOSHWDef(hwdef.HWDef):
             if self.is_bootloader_fw():
                 f.write('#define STORAGE_FLASH_START_PAGE %u\n' % storage_flash_page)
 
+        spare_flash = self.get_spare_flash_kb()
+        if spare_flash is not None:
+            (spare_start_kb, spare_kb) = spare_flash
+            f.write('#define HAL_SPARE_FLASH_START 0x%08x\n' % (0x08000000 + spare_start_kb * 1024))
+            f.write('#define HAL_SPARE_FLASH_SIZE_KB %u\n' % spare_kb)
+            if self.is_bootloader_fw():
+                # the bootloader neither loads firmware there nor counts it
+                # as firmware when checking for ECC errors
+                flash_reserve_end = max(flash_reserve_end, flash_size - spare_start_kb)
+
         self.write_crashdump_config(f, flash_size)
 
         if self.is_bootloader_fw():
@@ -1447,10 +1510,15 @@ class ChibiOSHWDef(hwdef.HWDef):
                 if flash_reserve_start < offset2:
                     self.error("Storage overlaps flash")
 
-        self.env_vars['FLASH_RESERVE_START_KB'] = str(flash_reserve_start)
-
-        # space to reserve for storage at end of flash
+        # space to reserve at the end of flash
         flash_reserve_end = self.get_config('FLASH_RESERVE_END_KB', default=0, type=int)
+
+        spare_flash = self.get_spare_flash_kb()
+        if spare_flash is not None and not self.is_bootloader_fw():
+            # the firmware stops where the spare flash starts
+            flash_size = min(flash_size, spare_flash[0] + flash_reserve_end)
+
+        self.env_vars['FLASH_RESERVE_START_KB'] = str(flash_reserve_start)
 
         # space to reserve for bootloader and storage at start of external flash
         ext_flash_reserve_start = self.get_config(
