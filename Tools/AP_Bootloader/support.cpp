@@ -663,6 +663,24 @@ void check_ecc_errors(void)
     check_ecc_flash_region(STORAGE_FLASH_START_PAGE, 2);
 #endif
 
+#ifdef HAL_SPARE_FLASH_START
+    // and the flash the board reserves for the firmware's own data, which
+    // an interrupted write there must not cost the firmware
+    const uint32_t spare_start = HAL_SPARE_FLASH_START;
+    const uint32_t spare_end = spare_start + HAL_SPARE_FLASH_SIZE_KB * 1024U;
+    for (uint32_t page = 0; page < stm32_flash_getnumpages(); page++) {
+        if (stm32_flash_getpageaddr(page) == spare_start) {
+            uint16_t spare_pages = 0;
+            while (page + spare_pages < stm32_flash_getnumpages() &&
+                   stm32_flash_getpageaddr(page + spare_pages) < spare_end) {
+                spare_pages++;
+            }
+            check_ecc_flash_region(page, spare_pages);
+            break;
+        }
+    }
+#endif
+
     __enable_fault_irq();
 }
 #endif // AP_FLASH_ECC_CHECK_ENABLED
