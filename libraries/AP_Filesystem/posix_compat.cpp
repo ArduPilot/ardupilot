@@ -113,7 +113,11 @@ size_t apfs_fread(void *ptr, size_t size, size_t nmemb, APFS_FILE *stream)
 {
     CHECK_STREAM(stream, 0);
     ssize_t ret = AP::FS().read(stream->fd, ptr, size*nmemb);
-    if (ret <= 0) {
+    if (ret < 0) {
+        stream->error = true;
+        return 0;
+    }
+    if (ret == 0) {
         stream->eof = true;
         return 0;
     }
@@ -211,7 +215,11 @@ int apfs_getc(APFS_FILE *stream)
         return c;
     }
     ssize_t ret = AP::FS().read(stream->fd, &c, 1);
-    if (ret <= 0) {
+    if (ret < 0) {
+        stream->error = true;
+        return EOF;
+    }
+    if (ret == 0) {
         stream->eof = true;
         return EOF;
     }
