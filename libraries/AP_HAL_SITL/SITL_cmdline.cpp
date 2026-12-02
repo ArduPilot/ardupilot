@@ -6,6 +6,7 @@
 #include "AP_HAL_SITL.h"
 #include "AP_HAL_SITL_Namespace.h"
 #include "HAL_SITL_Class.h"
+#include "Flash.h"
 #include "UARTDriver.h"
 #include <AP_HAL/utility/getopt_cpp.h>
 #include <AP_HAL_SITL/Storage.h>
@@ -119,7 +120,11 @@ void SITL_State::_usage(void)
 {
     printf("Options:\n"
            "\t--help|-h                display this help information\n"
-           "\t--wipe|-w                wipe eeprom\n"
+           "\t--wipe|-w                wipe eeprom"
+#if AP_HAL_FLASH_SPARE_PAGES_ENABLED
+           " and spare flash"
+#endif
+           "\n"
            "\t--unhide-groups|-u       parameter enumeration ignores AP_PARAM_FLAG_ENABLE\n"
            "\t--speedup|-s SPEEDUP     set simulation speedup\n"
            "\t--rate|-r RATE           set SITL framerate\n"
@@ -769,6 +774,9 @@ void SITL_State::_parse_command_line(int argc, char * const argv[])
     if (erase_all_storage) {
         AP_Param::erase_all();
         unlink("flash.dat");
+#if AP_HAL_FLASH_SPARE_PAGES_ENABLED
+        HALSITL::Flash::wipe();
+#endif
         hal.set_wipe_storage(wiping_storage);
     }
 
