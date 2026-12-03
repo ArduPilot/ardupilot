@@ -387,10 +387,13 @@ void AP_ADSB_Sagetech_MXS::auto_config_installation()
 
 void AP_ADSB_Sagetech_MXS::auto_config_flightid()
 {
-    if (!strlen(_frontend.out_state.cfg.callsign)) {
+    // the callsign is at most 8 characters; when set from
+    // UAVIONIX_ADSB_OUT_CFG its 9th byte is copied as-is and need not be NUL
+    const char *callsign = _frontend.out_state.cfg.callsign;
+    if (strnlen(callsign, sizeof(_frontend.out_state.cfg.callsign) - 1) == 0) {
         snprintf(mxs_state.fid.flightId, sizeof(mxs_state.fid.flightId), "%-8s", "TESTMXS0");
     } else {
-        snprintf(mxs_state.fid.flightId, sizeof(mxs_state.fid.flightId), "%-8s", _frontend.out_state.cfg.callsign);
+        snprintf(mxs_state.fid.flightId, sizeof(mxs_state.fid.flightId), "%-8.8s", callsign);
     }
     last.msg.type = SG_MSG_TYPE_HOST_FLIGHT;
 
@@ -533,10 +536,14 @@ void AP_ADSB_Sagetech_MXS::send_install_msg()
 
 void AP_ADSB_Sagetech_MXS::send_flight_id_msg()
 {
-    if (!strlen((char*) _frontend.out_state.ctrl.callsign)) {
+    // copied from UAVIONIX_ADSB_OUT_CONTROL.flight_id: 8 bytes, not
+    // NUL-terminated when all 8 are used
+    const char *callsign = (const char *)_frontend.out_state.ctrl.callsign;
+    static_assert(sizeof(_frontend.out_state.ctrl.callsign) == 8, "flight ID is 8 characters");
+    if (strnlen(callsign, sizeof(_frontend.out_state.ctrl.callsign)) == 0) {
         return;
     }
-    snprintf(mxs_state.fid.flightId, sizeof(mxs_state.fid.flightId), "%-8s", (char*) _frontend.out_state.ctrl.callsign);
+    snprintf(mxs_state.fid.flightId, sizeof(mxs_state.fid.flightId), "%-8.8s", callsign);
 
     last.msg.type = SG_MSG_TYPE_HOST_FLIGHT;
 
