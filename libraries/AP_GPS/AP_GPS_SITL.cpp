@@ -72,7 +72,11 @@ bool AP_GPS_SITL::read(void)
     }
 
     const uint32_t now = AP_HAL::millis();
-    const uint32_t interval_ms = sim_params != nullptr ? 1000U/sim_params->hertz : 200U;
+    // SIM_GPSn_HZ of zero or less would divide by zero; keep 5Hz then
+    uint32_t interval_ms = 200U;
+    if (sim_params != nullptr && sim_params->hertz.get() > 0) {
+        interval_ms = 1000U/sim_params->hertz.get();
+    }
     if (now - last_update_ms < interval_ms) {
         return false;
     }
