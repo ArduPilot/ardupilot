@@ -28712,6 +28712,153 @@ return update, 2000
         ])
         return ret
 
+    def install_large_lua_program(self, size_kb, modules=0):
+        '''install a Lua program of about size_kb from Tools/scripts/lua_large_program.py,
+        split into that many modules if modules is set; returns the main script\'s text'''
+        with tempfile.TemporaryDirectory() as program_dir:
+            cmd = [
+                "python3",
+                os.path.join(self.rootdir(), "Tools", "scripts", "lua_large_program.py"),
+                "--size-kb", str(size_kb),
+            ]
+            if modules > 0:
+                cmd += ["--modules", str(modules)]
+            subprocess.check_call(cmd + [program_dir])
+            if modules > 0:
+                modules_dir = os.path.join(program_dir, "modules")
+                for name in sorted(os.listdir(modules_dir)):
+                    self.install_script_module_context(os.path.join(modules_dir, name), name)
+            program = pathlib.Path(program_dir, "large_program.lua").read_text(encoding="utf-8")
+        self.install_script_content_context("large_program.lua", program)
+        return program
+
+    def LuaHeapNeeded(self):
+        '''measure the smallest scripting heap a large Lua program loads in
+
+        A measurement rather than a test, so CI skips it. LUA_HEAP_PROGRAM_KB
+        sets the program's size (200), LUA_HEAP_MODULES splits it into that
+        many modules (0, one file), and LUA_HEAP_REBUILD=1 changes the program
+        before each try, so its image is compiled again: the heap needed to
+        build the image, rather than to run from the one the first try built.
+        '''
+        size_kb = int(os.environ.get("LUA_HEAP_PROGRAM_KB", "200"))
+        modules = int(os.environ.get("LUA_HEAP_MODULES", "0"))
+        rebuild = os.environ.get("LUA_HEAP_REBUILD", "0") == "1"
+        program = self.install_large_lua_program(size_kb, modules)
+
+        # 2: memory used after each run; 64: no heap expansion, so the heap
+        # used is the heap set
+        self.context_collect('STATUSTEXT')
+        self.set_parameters({"SCR_ENABLE": 1, "SCR_DEBUG_OPTS": 66})
+        outcome = (".*(LARGE_PROGRAM: loaded|memory loading|not enough mem|error loading"
+                   "|allocate a lua state|Unable to allocate)")
+        memory = r"Lua: Time: \d+ Mem: (\d+) \+ (-?\d+)"
+        tries = 0
+
+        def held_with(heap_kb):
+            '''bytes the program holds with this heap, or None if it does not load'''
+            nonlocal tries
+            tries += 1
+            if rebuild:
+                self.install_script_content("large_program.lua", program + "-- try %u\n" % tries)
+            self.set_parameter("SCR_HEAP_SIZE", heap_kb * 1024)
+            self.context_clear_collection('STATUSTEXT')
+            self.reboot_sitl()
+            m = self.wait_statustext(outcome, regex=True, check_context=True, timeout=60)
+            if "LARGE_PROGRAM: loaded" not in m.text:
+                self.progress("%u KB heap: does not load (%s)" % (heap_kb, m.text))
+                return None
+            # the second run's figure, once the main chunk is garbage
+            self.context_clear_collection('STATUSTEXT')
+            self.wait_statustext(memory, regex=True, check_context=True)
+            self.context_clear_collection('STATUSTEXT')
+            m = self.wait_statustext(memory, regex=True, check_context=True)
+            held = int(re.search(memory, m.text).group(1))
+            self.progress("%u KB heap: loads, holding %u bytes" % (heap_kb, held))
+            return held
+
+        low, high = 16, 1024
+        held = held_with(high)
+        if held is None:
+            raise NotAchievedException("Program does not load in a %u KB heap" % high)
+        held_low = held_with(low)
+        if held_low is not None:
+            self.progress("%u KB program: loads in a %u KB heap, holding %u bytes" % (size_kb, low, held_low))
+            return
+        while high - low > 4:
+            mid = (low + high) // 2
+            held_mid = held_with(mid)
+            if held_mid is None:
+                low = mid
+            else:
+                high = mid
+                held = held_mid
+        self.progress("%u KB program, %u modules%s: needs a %u KB heap and holds %u bytes" %
+                      (size_kb, modules, ", image rebuilt each try" if rebuild else "", high, held))
+
+    def ScriptingLuaImage(self):
+        '''a script far larger than the scripting heap runs from its compiled image in flash
+
+        Images are off by default, so CI skips this; build SITL with
+        --define AP_SCRIPTING_LUA_IMAGE_ENABLED=1 and run it by name.
+        '''
+        # unique to this run, so an image an earlier run left is not current
+        program = self.install_large_lua_program(200) + "-- %f\n" % time.time()
+        self.install_script_content("large_program.lua", program)
+
+        # without the image this script needs a 480KB heap to load in
+        # SITL; 64 stops the heap expanding past the size set here
+        self.context_collect('STATUSTEXT')
+        self.set_parameters({
+            "SCR_ENABLE": 1,
+            "SCR_HEAP_SIZE": 100 * 1024,
+            "SCR_DEBUG_OPTS": 64,
+        })
+        self.reboot_sitl()
+        self.wait_statustext("Lua: image of 1/1 files", check_context=True, timeout=60)
+        self.wait_statustext("LARGE_PROGRAM: loaded", check_context=True, timeout=60)
+
+        # unchanged, it runs from the image without being compiled again
+        self.context_clear_collection('STATUSTEXT')
+        self.reboot_sitl()
+        self.wait_statustext("LARGE_PROGRAM: loaded", check_context=True, timeout=60)
+        if self.statustext_in_collections("Lua: image of") is not None:
+            raise NotAchievedException("Image rebuilt for an unchanged script")
+
+        # a header damaged since it was written fails the check value, so
+        # the image is built again rather than run: its note (the heap a
+        # build was short of memory in, at offset 12) set this high would
+        # otherwise pass the image as current
+        self.stop_SITL()
+        with open("spare_flash.bin", "r+b") as f:
+            f.seek(12)
+            f.write((0xFFFFFFF0).to_bytes(4, "little"))
+        self.context_clear_collection('STATUSTEXT')
+        self.start_SITL(wipe=False)
+        self.set_streamrate(self.sitl_streamrate())
+        self.wait_statustext("Lua: image of 1/1 files", check_context=True, timeout=60)
+        self.wait_statustext("LARGE_PROGRAM: loaded", check_context=True, timeout=60)
+
+        # changed, it is compiled into a new image
+        self.context_clear_collection('STATUSTEXT')
+        self.install_script_content("large_program.lua", program + "-- changed\n")
+        self.reboot_sitl()
+        self.wait_statustext("Lua: image of 1/1 files", check_context=True, timeout=60)
+        self.wait_statustext("LARGE_PROGRAM: loaded", check_context=True, timeout=60)
+
+        # armed, a changed script is not compiled into flash, as erasing
+        # flash would stall the vehicle, so it compiles into the heap,
+        # where it does not fit; the vehicle must not disarm itself first
+        self.set_parameter("DISARM_DELAY", 0)
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.context_clear_collection('STATUSTEXT')
+        self.install_script_content("large_program.lua", program + "-- changed while armed\n")
+        self.scripting_restart()
+        self.wait_statustext("Lua: image out of date, not rebuilt while armed", check_context=True, timeout=60)
+        self.wait_statustext("memory loading", check_context=True, timeout=60)
+        self.disarm_vehicle(force=True)
+
     def tests2d(self):
         '''return list of all tests'''
         ret = ([
@@ -28772,6 +28919,8 @@ return update, 2000
             self.AHRSTrim,
             self.PeriphMultiUARTTunnel,
             self.NavControllerOutputAltError,
+            self.ScriptingLuaImage,
+            self.LuaHeapNeeded,
         ])
         return ret
 
@@ -29083,6 +29232,8 @@ return update()
             "SMART_RTL_Repeat": "Currently fails due to issue with loop detection",
             "RTLStoppingDistanceSpeed": "Currently fails due to vehicle going off-course",
             "ScriptingOSD": "Requires SFML which is not available in CI",
+            "LuaHeapNeeded": "A measurement, not a test; run it by name",
+            "ScriptingLuaImage": "Needs a build with --define AP_SCRIPTING_LUA_IMAGE_ENABLED=1",
         }
 
 
