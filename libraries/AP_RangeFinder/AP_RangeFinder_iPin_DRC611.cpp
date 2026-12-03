@@ -1,17 +1,11 @@
 #include "AP_RangeFinder_config.h"
-
 #if AP_RANGEFINDER_IPIN_DRC611_ENABLED
 #include "AP_RangeFinder_iPin_DRC611.h"
 #include <AP_HAL/AP_HAL.h>
-
 #include <cstring>
-
 extern const AP_HAL::HAL& hal;
-
 #define DRC611_HEADER             0xFA
 #define DRC611_FRAME_LENGTH      6
-#define DRC611_MIN_CM             15
-#define DRC611_MAX_CM           1300
 
 // Search the buffered candidate for another possible header.
 // Preserve the remaining bytes instead of discarding them.
@@ -73,79 +67,67 @@ bool AP_RangeFinder_iPin_DRC611::get_reading(float &reading_m)
         if (frame_len == 0) {
             if (c == DRC611_HEADER || c == 0x0E) {
                 frame[frame_len++] = c;
-            } 
+            }
             continue;
         }
-
         frame[frame_len++] = c;
-		
-		if (frame[0] == 0x0E){
-	       if  ( frame_len < 2) {
+        if (frame[0] == DRC611_HEADER){
+		    if (frame_len < DRC611_FRAME_LENGTH) {
+            continue;
+            }
+			// Validate fixed header fields.
+            if (frame[1] != 0x00 || frame[2] != 0x03) {
+            resync_frame();
+            continue;
+            }
+            uint8_t checksum = 0;
+            for (uint8_t i = 1; i < DRC611_FRAME_LENGTH - 1;i++) {
+            checksum += frame[i];
+            }
+            if (checksum != frame[5]) {
+               resync_frame();
                continue;
-	    	}
-		    if ( frame[1] == 0x83 ){
-			   out_of_range_cm = 2000;
-			   have_out_of_range = true;
-               continue;
-		    }
-		    if (frame[1] == 0x89){
-			   out_of_range_cm = 2000;
-			   have_out_of_range = true;
-               continue;
-		    }
-		    if ( frame[1] == 0x8E){
-			   out_of_range_cm = 0;
-			   have_out_of_range = true;
-               continue;
-		    }
-        } else if (frame[0] == DRC611_HEADER){
-		           if (frame_len < DRC611_FRAME_LENGTH) {
-                      continue;
+            }
+		    // ZZ is the low byte; YY is the high byte.
+            distance_cm = (uint16_t(frame[4]) << 8) | frame[3];
+        } else if (frame[0] == 0x0E){
+                    if  ( frame_len < 2) {
+                        continue;
                     }
-                    // Validate fixed header fields.
-                    if (frame[1] != 0x00 || frame[2] != 0x03) {
-                       resync_frame();
+                    frame_len = 0;
+                    if ( frame[1] == 0x83 ){
+                       out_of_range_cm = max_distance() + 1;
+                       have_out_of_range = true;
                        continue;
                     }
-		
-                    uint8_t checksum = 0;
-
-                    for (uint8_t i = 1;
-                    i < DRC611_FRAME_LENGTH - 1;
-                    i++) {
-                    checksum += frame[i];
+                    if (frame[1] == 0x89){
+                       out_of_range_cm = max_distance() + 1;
+                       have_out_of_range = true;
+                       continue;
                     }
- 
-                    if (checksum != frame[5]) {
-                       resync_frame();
-                    continue;
+                    if ( frame[1] == 0x8E){
+                       out_of_range_cm = 0;
+                       have_out_of_range = true;
+                       continue;
                     }
-                // ZZ is the low byte; YY is the high byte.
-                distance_cm = (uint16_t(frame[4]) << 8) | frame[3];
                 }
-				
-		if (distance_cm == 0) {
+           if (distance_cm == 0) {
            continue;
         }
-
         frame_len = 0;
         sum_cm += distance_cm;
         valid_count++;
     }
-	
-	
-
-    if (valid_count > 0) {
+	if (valid_count > 0) {
         reading_m = (sum_cm * 0.01f) / valid_count;
         last_valid_ms = AP_HAL::millis();
         return true;
     }
-	if (have_out_of_range) {
+    if (have_out_of_range) {
         reading_m = out_of_range_cm * 0.01f;
         last_valid_ms = AP_HAL::millis();
         return true;
     }
     return false;
 }
-
 #endif // AP_RANGEFINDER_IPIN_DRC611_ENABLED

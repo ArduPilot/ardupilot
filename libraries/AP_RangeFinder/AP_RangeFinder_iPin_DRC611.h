@@ -31,7 +31,7 @@ private:
     bool get_reading(float &reading_m) override;
     void resync_frame();
 
-    uint8_t frame[6] {};
+    uint8_t frame[6];
     uint8_t frame_len;
 
     uint32_t last_start_ms;
