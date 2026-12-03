@@ -356,6 +356,21 @@ def _without_toolchain_libc(includes):
                     path.endswith('/arm-none-eabi/usr/include'))]
 
 
+def _gcc_include_dirs(compiler, abi_flags):
+    '''GCC's own include and include-fixed directories'''
+    return {os.path.realpath(host_path(subprocess.check_output(
+        compiler + abi_flags + ['-print-file-name=%s' % name], text=True).strip()))
+        for name in ('include', 'include-fixed')}
+
+
+def _with_picolibc_includes(includes, picolibc_includes, gcc_dirs):
+    # GCC's limits.h only chains to the libc limits.h on some toolchains, so
+    # search Picolibc before GCC's own headers and let it chain to them
+    includes = _without_toolchain_libc(includes)
+    gcc = [path for path in includes if os.path.realpath(path) in gcc_dirs]
+    return [path for path in includes if path not in gcc] + picolibc_includes + gcc
+
+
 def _write_if_changed(path, contents):
     try:
         with open(path, 'r', encoding='utf-8') as existing:
@@ -495,15 +510,19 @@ def configure(cfg):
             if os.path.isfile(path) and in_multilib:
                 cfg.env.PICOLIBC_STDCXX = name
                 break
+        else:
+            cfg.fatal('Unable to locate toolchain libstdc++ for the board ABI')
         public_include_dirs = [
             config_dir,
             os.path.join(source, 'libc', 'machine', 'arm'),
             os.path.join(source, 'libc', 'include'),
         ]
-        c_system_dirs = _without_toolchain_libc(
-            _compiler_include_dirs(_program(cfg.env, 'CC'), abi_flags, 'c')) + public_include_dirs
-        cxx_system_dirs = _without_toolchain_libc(
-            _compiler_include_dirs(_program(cfg.env, 'CXX'), abi_flags, 'c++')) + public_include_dirs
+        c_system_dirs = _with_picolibc_includes(
+            _compiler_include_dirs(_program(cfg.env, 'CC'), abi_flags, 'c'), public_include_dirs,
+            _gcc_include_dirs(_program(cfg.env, 'CC'), abi_flags))
+        cxx_system_dirs = _with_picolibc_includes(
+            _compiler_include_dirs(_program(cfg.env, 'CXX'), abi_flags, 'c++'), public_include_dirs,
+            _gcc_include_dirs(_program(cfg.env, 'CXX'), abi_flags))
         # some toolchains enable _FORTIFY_SOURCE by default; the checked
         # libc functions it needs are not built
         no_fortify = ['-U_FORTIFY_SOURCE']
