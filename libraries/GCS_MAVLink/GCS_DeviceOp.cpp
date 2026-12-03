@@ -44,7 +44,7 @@ void GCS_MAVLINK::handle_device_op_read(const mavlink_message_t &msg)
     if (packet.bustype == DEVICE_OP_BUSTYPE_I2C) {
         dev = hal.i2c_mgr->get_device_ptr(packet.bus, packet.address);
     } else if (packet.bustype == DEVICE_OP_BUSTYPE_SPI) {
-        dev = hal.spi->get_device_ptr(packet.busname);
+        dev = hal.spi->get_device_ptr(mavlink_string(packet.busname).c_str());
     } else {
         retcode = 1;
         goto fail;
@@ -110,7 +110,7 @@ void GCS_MAVLINK::handle_device_op_write(const mavlink_message_t &msg)
     if (packet.bustype == DEVICE_OP_BUSTYPE_I2C) {
         dev = hal.i2c_mgr->get_device_ptr(packet.bus, packet.address);
     } else if (packet.bustype == DEVICE_OP_BUSTYPE_SPI) {
-        dev = hal.spi->get_device_ptr(packet.busname);
+        dev = hal.spi->get_device_ptr(mavlink_string(packet.busname).c_str());
     } else {
         retcode = 1;
         goto fail;
