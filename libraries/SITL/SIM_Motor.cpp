@@ -111,7 +111,7 @@ void Motor::calculate_forces(const struct sitl_input &input,
     }
 
     // calculate velocity into prop, clipping at zero
-    float velocity_in = MAX(0, -motor_vel.projected(actual_thrust_vector).z);
+    float velocity_in = MAX(0, motor_vel * actual_thrust_vector.normalized());
 
     // get thrust for motor at its current tilt
     float motor_thrust = thrust_sign * calc_thrust(command, air_density, velocity_in, voltage_scale);
