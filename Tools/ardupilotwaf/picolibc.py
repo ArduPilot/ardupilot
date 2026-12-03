@@ -487,10 +487,17 @@ def configure(cfg):
             _compiler_include_dirs(_program(cfg.env, 'CC'), abi_flags, 'c')) + public_include_dirs
         cxx_system_dirs = _without_toolchain_libc(
             _compiler_include_dirs(_program(cfg.env, 'CXX'), abi_flags, 'c++')) + public_include_dirs
-        c_system_flags = ['-nostdinc'] + ['-isystem%s' % tool_path(path) for path in c_system_dirs]
-        cxx_system_flags = ['-nostdinc'] + ['-isystem%s' % tool_path(path) for path in cxx_system_dirs]
+        # some toolchains enable _FORTIFY_SOURCE by default; the checked
+        # libc functions it needs are not built
+        no_fortify = ['-U_FORTIFY_SOURCE']
+        c_system_flags = (['-nostdinc'] + ['-isystem%s' % tool_path(path) for path in c_system_dirs] +
+                          no_fortify)
+        cxx_system_flags = (['-nostdinc'] + ['-isystem%s' % tool_path(path) for path in cxx_system_dirs] +
+                            no_fortify)
         cfg.env.prepend_value('CFLAGS', c_system_flags)
         cfg.env.prepend_value('CXXFLAGS', cxx_system_flags)
+        # waf passes CPPFLAGS last, after any inherited definition
+        cfg.env.append_value('CPPFLAGS', no_fortify)
         cfg.env.PICOLIBC_C_SYSTEM_FLAGS = c_system_flags
         cfg.env.PICOLIBC_INCLUDE_DIRS = public_include_dirs
         cfg.env.CHIBIOS_BUILD_FLAGS = (
