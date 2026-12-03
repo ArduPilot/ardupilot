@@ -350,6 +350,18 @@ void abort(void)
 }
 #endif // AP_SIM_ENABLED
 
+#if AP_SIM_ENABLED || APM_BUILD_TYPE(APM_BUILD_UNKNOWN)
+// simulator and example code may use the STL. Replace the libstdc++ verbose
+// terminate handler, which needs stdio
+void _ZN9__gnu_cxx27__verbose_terminate_handlerEv(void);
+void _ZN9__gnu_cxx27__verbose_terminate_handlerEv(void)
+{
+    chSysHalt("terminate");
+    while (true) {
+    }
+}
+#endif // AP_SIM_ENABLED || APM_BUILD_TYPE(APM_BUILD_UNKNOWN)
+
 #if defined(HAL_BOOTLOADER_BUILD) && HAL_ENABLE_DFU_BOOT
 void __entry_hook(void);
 void __entry_hook()
