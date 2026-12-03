@@ -337,6 +337,7 @@ class check_elf_symbols(Task.Task):
             'vehicle_binary', 'ALLOW_NONFLIGHT_SYMBOLS', 'SIM_ENABLED',
             'LINKFLAGS', 'DEST_OS', 'NM',
             'PICOLIBC', 'PICOLIBC_LIB', 'PICOLIBC_MAP_PATH', 'PICOLIBC_MODE', 'NEWLIB_LIBM',
+            'PICOLIBC_STDCXX',
             'TOOLCHAIN']
     color='CYAN'
     def keyword(self):
@@ -387,10 +388,9 @@ class check_elf_symbols(Task.Task):
             with open(map_path, 'r', encoding='utf-8', errors='replace') as map_file:
                 map_contents = map_file.read()
             picolibc_archive = os.path.realpath(self.env.PICOLIBC_LIB)
-            forbidden_archives = (
-                'libc_nano.a', 'libm_nano.a', 'libnosys.a',
-                'libstdc++.a',
-            )
+            forbidden_archives = ['libc_nano.a', 'libm_nano.a', 'libnosys.a']
+            if self.env.PICOLIBC_STDCXX != 'stdc++':
+                forbidden_archives.append('libstdc++.a')
             for archive in forbidden_archives:
                 # Linker scripts name archives in section patterns. An archive
                 # contributed code only when the map names one of its members.

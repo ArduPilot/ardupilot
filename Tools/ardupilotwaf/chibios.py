@@ -912,9 +912,9 @@ def build(bld):
         bld.env.LIB += ['DSP']
     bld.env.LIB += ['ch']
     if bld.env.PICOLIBC:
-        # Keep the no-exceptions C++ runtime after ChibiOS so its ABI stubs
+        # Keep the C++ runtime after ChibiOS so its ABI stubs
         # take precedence. Retain the toolchain math library with Picolibc libc.
-        bld.env.LIB += ['stdc++_nano', 'm', 'c']
+        bld.env.LIB += [bld.env.PICOLIBC_STDCXX or 'stdc++_nano', 'm', 'c']
     bld.env.LIBPATH += ['modules/ChibiOS/']
     if bld.env.ENABLE_CRASHDUMP:
         # Link the handler directly so it overrides ChibiOS's weak fault handler.
