@@ -151,12 +151,9 @@ void AP_OpenDroneID::get_persistent_params(ExpandingString &str) const
     if ((pkt_basic_id.id_type == MAV_ODID_ID_TYPE_SERIAL_NUMBER)
         && option_enabled(Options::LockUASIDOnFirstBasicIDRx)
         && id_len == 0) {
-        static constexpr size_t uas_id_size = sizeof(pkt_basic_id.uas_id);
-        char buffer[uas_id_size+1];
-        memcpy(buffer, pkt_basic_id.uas_id, uas_id_size);
-        buffer[uas_id_size] = '\0'; // make null terminated
-        GCS_SEND_TEXT(MAV_SEVERITY_CRITICAL, "OpenDroneID: ID is locked as %s", buffer);
-        str.printf("DID_UAS_ID=%s\nDID_UAS_ID_TYPE=%u\nDID_UA_TYPE=%u\n", buffer, pkt_basic_id.id_type, pkt_basic_id.ua_type);
+        const auto uas_id = mavlink_string(pkt_basic_id.uas_id);
+        GCS_SEND_TEXT(MAV_SEVERITY_CRITICAL, "OpenDroneID: ID is locked as %s", uas_id.c_str());
+        str.printf("DID_UAS_ID=%s\nDID_UAS_ID_TYPE=%u\nDID_UA_TYPE=%u\n", uas_id.c_str(), pkt_basic_id.id_type, pkt_basic_id.ua_type);
     }
 }
 
@@ -201,7 +198,7 @@ bool AP_OpenDroneID::pre_arm_check(char* failmsg, uint8_t failmsg_len)
     }
     
     if (arm_status.status != MAV_ODID_ARM_STATUS_GOOD_TO_ARM) {
-        strncpy(failmsg, arm_status.error, failmsg_len);
+        hal.util->snprintf(failmsg, failmsg_len, "%s", mavlink_string(arm_status.error).c_str());
         return false;
     }
     
