@@ -91,7 +91,7 @@ EXCLUDE_DIRS = [
 
 # each entry: (file, {clang major version: issue_hash}, reason)
 SUPPRESSIONS = [
-    # The AK8963/AK09916/HMC5843 auxiliary bus drivers read the _started
+    # The AK8963/AK09916 auxiliary bus drivers read the _started
     # member in their destructor and block_read() before any code sets it.
     # They are always heap-allocated via NEW_NOTHROW, and ArduPilot's
     # operator new (libraries/AP_Common/c++.cpp) uses calloc(), so _started
@@ -99,8 +99,6 @@ SUPPRESSIONS = [
     ('libraries/AP_Compass/AP_Compass_AK09916.cpp', {16: 'f7eb1fcb5260ad3ca150dcf86a14e4d8', 17: 'f7eb1fcb5260ad3ca150dcf86a14e4d8', 18: 'f7eb1fcb5260ad3ca150dcf86a14e4d8', 19: 'f7eb1fcb5260ad3ca150dcf86a14e4d8', 20: 'f7eb1fcb5260ad3ca150dcf86a14e4d8'}, 'calloc-zeroed _started'),  # noqa:E501
     ('libraries/AP_Compass/AP_Compass_AK8963.cpp', {16: '11aa0f7e0ddce3de9ff31e25f42a5bb9', 17: '11aa0f7e0ddce3de9ff31e25f42a5bb9', 18: '11aa0f7e0ddce3de9ff31e25f42a5bb9', 19: '11aa0f7e0ddce3de9ff31e25f42a5bb9', 20: '11aa0f7e0ddce3de9ff31e25f42a5bb9'}, 'calloc-zeroed _started'),  # noqa:E501
     ('libraries/AP_Compass/AP_Compass_AK8963.cpp', {16: 'd0fe6f2c38d2de8b607d9070bc13442b', 17: 'd0fe6f2c38d2de8b607d9070bc13442b', 18: 'd0fe6f2c38d2de8b607d9070bc13442b', 19: 'd0fe6f2c38d2de8b607d9070bc13442b', 20: 'd0fe6f2c38d2de8b607d9070bc13442b'}, 'calloc-zeroed _started'),  # noqa:E501
-    ('libraries/AP_Compass/AP_Compass_HMC5843.cpp', {16: '1a2901a5092c3562bca77d88e640dd98', 17: '1a2901a5092c3562bca77d88e640dd98', 18: '1a2901a5092c3562bca77d88e640dd98', 19: '1a2901a5092c3562bca77d88e640dd98', 20: '1a2901a5092c3562bca77d88e640dd98'}, 'calloc-zeroed _started'),  # noqa:E501
-    ('libraries/AP_Compass/AP_Compass_HMC5843.cpp', {16: '9095515a32dcc9703804167d367ae803', 17: '9095515a32dcc9703804167d367ae803', 18: '9095515a32dcc9703804167d367ae803', 19: '9095515a32dcc9703804167d367ae803', 20: '9095515a32dcc9703804167d367ae803'}, 'calloc-zeroed _started'),  # noqa:E501
 
     # AP_SmartAudio::parse_response_buffer() reads header->length from the
     # response buffer.  On the "split response" path the buffer is a member
