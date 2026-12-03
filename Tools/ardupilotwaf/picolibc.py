@@ -478,6 +478,23 @@ def configure(cfg):
         if not os.path.isfile(libm):
             cfg.fatal('Unable to locate toolchain libm.a for the board ABI')
         cfg.env.NEWLIB_LIBM = os.path.realpath(libm)
+        # not every toolchain ships the nano C++ runtime. -print-file-name
+        # falls back to the default ABI, so require the board's multilib
+        multilib = subprocess.check_output(
+            _program(cfg.env, 'CXX') + abi_flags + ['-print-multi-directory'], text=True).strip()
+        for name in ('stdc++_nano', 'stdc++'):
+            path = host_path(subprocess.check_output(
+                _program(cfg.env, 'CXX') + abi_flags + ['-print-file-name=lib%s.a' % name],
+                text=True).strip())
+            archive_dir = os.path.dirname(os.path.abspath(path))
+            if multilib:
+                in_multilib = multilib == '.' or archive_dir.endswith(os.sep + os.path.normpath(multilib))
+            else:
+                # Clang can omit the multilib name. Use the board's libm directory.
+                in_multilib = archive_dir == os.path.dirname(os.path.abspath(libm))
+            if os.path.isfile(path) and in_multilib:
+                cfg.env.PICOLIBC_STDCXX = name
+                break
         public_include_dirs = [
             config_dir,
             os.path.join(source, 'libc', 'machine', 'arm'),

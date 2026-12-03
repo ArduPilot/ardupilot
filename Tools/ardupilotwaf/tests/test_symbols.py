@@ -146,7 +146,12 @@ def test_emscripten_skips_elf_symbol_check(checker, monkeypatch):
     ("/other-toolchain/lib/libm.a(sin.o)\n", "Unexpected libm archive"),
     ("/toolchain/lib/libstdc++.a(string.o)\n", "Forbidden toolchain archive"),
 ])
-def test_chibios_picolibc_archive_check(checker, monkeypatch, tmp_path, map_contents, error):
+@pytest.mark.parametrize("stdcxx", ["stdc++_nano", "stdc++"])
+def test_chibios_picolibc_archive_check(checker, monkeypatch, tmp_path, map_contents, error, stdcxx):
+    if stdcxx == "stdc++" and "libstdc++.a(" in map_contents:
+        # toolchains without the nano C++ runtime link the full one
+        map_contents = "/build/modules/picolibc/libc.a(strtod.o)\n" + map_contents
+        error = None
     waf, task = checker
     elf = tmp_path / "build" / "bin" / "firmware"
     elf.parent.mkdir(parents=True)
@@ -156,6 +161,7 @@ def test_chibios_picolibc_archive_check(checker, monkeypatch, tmp_path, map_cont
     task.env.PICOLIBC = True
     task.env.PICOLIBC_MODE = "chibios"
     task.env.PICOLIBC_LIB = "/build/modules/picolibc/libc.a"
+    task.env.PICOLIBC_STDCXX = stdcxx
     task.env.CHECK_MALLOC_WRAPPING = False
     task.env.SYMBOLS_BLACKLIST = []
     monkeypatch.setattr(waf.subprocess, "check_output", lambda *a, **kw: "00001000 T main\n")
