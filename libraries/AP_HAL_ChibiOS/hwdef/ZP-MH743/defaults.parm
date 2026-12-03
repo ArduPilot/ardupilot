@@ -1,0 +1,8 @@
+# Enable MSP DisplayPort OSD on SERIAL2 (DJI O3/O4 connector) in addition to
+# the onboard analog OSD enabled by HAL_OSD_TYPE_DEFAULT in hwdef.dat.
+OSD_TYPE2 5
+
+# Serial LED output on the LED pad (SERVO11). Enabling it switches the whole TIM4
+# group to LED mode, so M7 and M8 cannot drive motors. Set SERVO11_FUNCTION 0 and
+# reboot if either M7 or M8 is needed for a motor.
+SERVO11_FUNCTION 120
