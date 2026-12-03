@@ -366,6 +366,7 @@ private:
     uint32_t _last_margin_breach_notify_sent_ms;  // last time we sent a message about newly-breaching the fences
 
     uint32_t        _manual_recovery_start_ms;  // system time in milliseconds that pilot re-took manual control
+    uint8_t         _manual_recovery_breaches;  // bitmask of new breaches held back during manual recovery
 
     enum class MinAltState
     {
