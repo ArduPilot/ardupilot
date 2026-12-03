@@ -99,7 +99,7 @@ THREAD_ENTRIES = [
     ('log_io', r'^void Functor<void>::method_wrapper<AP_Logger, &AP_Logger::io_thread>'),
     ('FTP', r'^void Functor<void>::method_wrapper<GCS_FTP, &GCS_FTP::worker>'),
     ('dronecan', r'^void Functor<void>::method_wrapper<AP_DroneCAN, &AP_DroneCAN::loop>'),
-    ('mount_calc_po', r'^void Functor<void>::method_wrapper<AP_Mount, '),
+    ('mount_calc_po', r'^void Functor<void>::method_wrapper<AP_Mount_Backend, &AP_Mount_Backend::calculate_poi>'),
     ('idle', r'^__idle_thread$'),
 ]
 
@@ -108,14 +108,17 @@ THREAD_ENTRIES = [
 THREAD_PREFIX = {
     'main': [r'^main$', r'^HAL_ChibiOS::run\(', r'^main_loop\(\)$'],
     'functor': [r'^ChibiOS::Scheduler::thread_create_trampoline\('],
+    'UART': [r'^ChibiOS::UARTDriver::uart_thread_trampoline\('],
 }
 
 # map names from @SYS/threads.txt onto the entries above
 THREAD_NAME_MAP = [
-    (r'^Ardu|^AP_Periph$|^main$', 'main'),
+    (r'^Ardu|^(AP_Periph|main|Rover|Blimp|AntennaTracker)$', 'main'),
     (r'^(OTG\d|UART\d+)$', 'UART'),
     (r'^(I2C|SPI)\d+$', 'bus'),
     (r'^dronecan_\d+$', 'dronecan'),
+    # ChibiOS truncates thread names
+    (r'^mount_calc_poi?$', 'mount_calc_po'),
 ]
 
 # Functor calls in these functions call callbacks from these task tables
@@ -146,7 +149,11 @@ THREAD_WORKING_AREAS = {
     'io': '_io_thread_wa',
     'storage': '_storage_thread_wa',
     'monitor': '_monitor_thread_wa',
+    'idle': 'ch_c0_idle_thread_wa',
 }
+
+# bump when the cached DWARF class model changes
+CLASS_CACHE_VERSION = 1
 
 # ChibiOS structures that share a thread's working area with its stack
 THREAD_STRUCTS = ('ch_thread', 'port_intctx', 'port_extctx')
@@ -396,16 +403,28 @@ class Program:
 
     def disassemble(self, elf_file):
         '''frame sizes, direct calls and constants for every function in the ELF'''
-        out = subprocess.run(['arm-none-eabi-objdump', '-d', '--no-show-raw-insn', elf_file],
-                             capture_output=True, text=True).stdout
+        objdump = re.sub(r'c\+\+filt$', 'objdump', self.cxxfilt)
+        res = subprocess.run([objdump, '-d', '--no-show-raw-insn', elf_file],
+                             capture_output=True, text=True)
+        if res.returncode != 0:
+            raise RuntimeError('%s failed: %s' % (objdump, res.stderr.strip()))
+        out = res.stdout
         func = None
         func_addr = None
         regs = {}
         insns = []
+        # local symbols can name several bodies; merge them conservatively
+        dup_names = set()
+        dup_prev = None
+
+        def finish_body():
+            if dup_prev is not None:
+                self.elf_frames[func] = max(self.elf_frames[func], dup_prev[0])
+                self.elf_indirect[func] = max(self.elf_indirect[func], dup_prev[1])
 
         def constant_return():
             # Only accept an unconditional, two-instruction constant return.
-            if func is not None and len(insns) == 2 and re.fullmatch(r'bx\s+lr', insns[1]):
+            if func is not None and func not in dup_names and len(insns) == 2 and re.fullmatch(r'bx\s+lr', insns[1]):
                 m = re.fullmatch(r'movs?(?:\.w)?\s+r0,\s*#(\d+)', insns[0])
                 if m:
                     for name in self.elf_names_at.get(func_addr, (func,)):
@@ -415,14 +434,20 @@ class Program:
             m = re.match(r'^([0-9a-f]+) <(.+)>:$', line)
             if m:
                 constant_return()
+                finish_body()
                 func = m.group(2)
                 func_addr = int(m.group(1), 16)
                 insns = []
-                self.elf_func_addr[func] = func_addr
+                if func in self.elf_frames:
+                    dup_names.add(func)
+                    dup_prev = (self.elf_frames[func], self.elf_indirect[func])
+                else:
+                    dup_prev = None
+                    self.elf_func_addr[func] = func_addr
+                    self.elf_calls[func] = set()
+                    self.consts[func] = set()
                 self.elf_frames[func] = 0
                 self.elf_indirect[func] = 0
-                self.elf_calls[func] = set()
-                self.consts[func] = set()
                 regs = {}
                 continue
             if func is None:
@@ -500,6 +525,9 @@ class Program:
             if m and m.group(1) in regs:
                 self.consts[func].add(regs.pop(m.group(1)) | (int(m.group(2)) << 16))
         constant_return()
+        finish_body()
+        for name in dup_names:
+            self.elf_returns.pop(name, None)
 
     def load_inline_sites(self, elf_file):
         '''DWARF inline call chains for final LTO call instructions'''
@@ -656,7 +684,7 @@ class ClassModel:
 
     def load(self, elf_file, cache):
         st = os.stat(elf_file)
-        key = '%u:%u' % (st.st_size, st.st_mtime_ns)
+        key = '%u:%u:%u' % (CLASS_CACHE_VERSION, st.st_size, st.st_mtime_ns)
         if cache and os.path.exists(cache):
             with open(cache) as f:
                 d = json.load(f)
@@ -1159,7 +1187,8 @@ class Analyser:
             for f in funcs:
                 for t in self.raw_succ[f.title]:
                     sites = self.raw_edge_callers.get((f.title, t.title), ({dem[f.title]},))
-                    if b.search(dem[t.title]) and all(any(a.search(name) for name in names) for names in sites):
+                    # every possible inline caller at every site must match
+                    if b.search(dem[t.title]) and all(all(a.search(name) for name in names) for names in sites):
                         edges.add((f.title, t.title))
             self.supp_edges.append(edges)
         self.variants = {}
@@ -1354,7 +1383,9 @@ class Variant:
         self.unbounded = set()
         for members in comps:
             titles = set(m.title for m in members)
-            rec = len(members) > 1 or any(t.title == members[0].title for t in self.succ[members[0].title])
+            # family grouping can join contexts that have no real cycle
+            order = self.callees_first(members, titles)
+            rec = order is None
             best_exit = (0, None)
             for m in members:
                 for t in self.succ[m.title]:
@@ -1394,14 +1425,39 @@ class Variant:
                         self.depth[m.title] = total
                         self.next[m.title] = best_exit[1]
             else:
-                m = members[0]
-                self.depth[m.title] = m.size + best_exit[0]
-                self.next[m.title] = best_exit[1]
+                for m in order:
+                    best = (0, None)
+                    for t in self.succ[m.title]:
+                        if self.depth[t.title] > best[0]:
+                            best = (self.depth[t.title], t)
+                    self.depth[m.title] = m.size + best[0]
+                    self.next[m.title] = best[1]
+
+    def callees_first(self, members, titles):
+        '''members ordered callees first over real call edges, None if they form a cycle'''
+        callers = {m.title: [] for m in members}
+        pending = {}
+        for m in members:
+            internal = [t.title for t in self.succ[m.title] if t.title in titles]
+            pending[m.title] = len(internal)
+            for t in internal:
+                callers[t].append(m)
+        todo = [m for m in members if pending[m.title] == 0]
+        order = []
+        while todo:
+            m = todo.pop()
+            order.append(m)
+            for c in callers[m.title]:
+                pending[c.title] -= 1
+                if pending[c.title] == 0:
+                    todo.append(c)
+        return order if len(order) == len(members) else None
 
     @staticmethod
     def source_function(f):
-        '''analysis contexts share a bound; compiler-generated symbols remain distinct'''
-        return strip_partition(f.title.split('#', 1)[0])
+        '''analysis contexts share a bound; compiler-generated symbols remain distinct.
+        Keyed by definition too, so same-named file-local functions stay separate'''
+        return (f.loc or '', strip_partition(f.title.split('#', 1)[0]))
 
     def bounds_cover_cycles(self, members, titles, limits):
         '''removing bounded functions must leave an acyclic graph'''
@@ -1733,8 +1789,9 @@ def registered_thread_entries(analyser):
                 continue
             method, name = tm.groups()
             name = thread_key(name)
-            marker = '&' + method + '>'
-            matches = [wrapper for wrapper, demangled in wrappers if marker in demangled]
+            # the registration may omit the enclosing namespace
+            marker = re.compile(r'&(?:[A-Za-z_]\w*::)*' + re.escape(method) + '>')
+            matches = [wrapper for wrapper, demangled in wrappers if marker.search(demangled)]
             if matches:
                 result.setdefault(name, set()).update(matches)
     return {name: sorted(matches, key=lambda f: f.title) for name, matches in result.items()}
@@ -1768,6 +1825,11 @@ def main():
         sys.exit('no .ci files found below %s, see --help for build flags' % args.builddir)
     dump_files = glob.glob(os.path.join(args.builddir, '**', '*i.cgraph'), recursive=True)
 
+    if args.elf and not os.path.exists(args.elf):
+        parser.error('%s does not exist' % args.elf)
+    if args.check and not dump_files:
+        parser.error('--check needs the IPA call graph dumps; see --help for build flags')
+
     prog = Program(args.cxxfilt)
     prog.lto = any(tu_of(f) == 'LTO' for f in ci_files)
     classes = ClassModel()
@@ -1783,7 +1845,16 @@ def main():
         dump_files = [f for f in dump_files if linked(f)]
         if skipped:
             print('ignoring %u .ci files for sources not linked into the firmware' % len(skipped))
-    if args.elf and os.path.exists(args.elf):
+    if args.elf:
+        # LTO partitions are named after their link output; drop other firmware's
+        stem = os.path.basename(args.elf) + '.'
+        lto = [f for f in ci_files + dump_files if tu_of(f) == 'LTO']
+        if any(os.path.basename(f).startswith(stem) for f in lto):
+            foreign = {f for f in lto if not os.path.basename(f).startswith(stem)}
+            if foreign:
+                print('ignoring %u LTO graph files from other firmware' % len(foreign))
+                ci_files = [f for f in ci_files if f not in foreign]
+                dump_files = [f for f in dump_files if f not in foreign]
         newer = graph_files_newer_than_elf(ci_files + dump_files, args.elf)
         if newer:
             parser.error('%u call graph files are newer than %s; rebuild this firmware before analysing it' %
@@ -1848,7 +1919,8 @@ def main():
             rows.append((name, key, total, used))
     else:
         rows = [(k, k, None, None) for k in entries]
-    for key in allocs:
+    # explicit roots keep their recursion check when absent from the snapshot
+    for key in list(allocs) + [k for k in sorted(explicit_entries) if k in entries]:
         if not any(k == key for _, k, _, _ in rows):
             rows.append((key, key, None, None))
 
