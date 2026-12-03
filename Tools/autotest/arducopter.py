@@ -1396,6 +1396,54 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             10: [("spline after set current", "straight", None, (140, 60))],
         }, during_flight=set_current_to_spline))
 
+        # Dijkstra's detours the leg to (90, 0) around the exclusion polygon.  With fast
+        # waypoints it preloads the arc again when the detour ends, so the arc keeps its
+        # shape because it still starts from its own waypoint, and the vehicle keeps its
+        # speed through the corner instead of stopping there to start the arc
+        self.start_subtest("Arc after a Dijkstra's detour")
+        self.context_set_speedup(4)
+        self.set_parameters({
+            "FENCE_ENABLE": 1,
+            "OA_TYPE": 2,        # Dijkstra's
+            "OA_OPTIONS": 4,     # allow fast waypoints
+        })
+        self.reboot_sitl()
+        self.upload_fences_from_locations([
+            (mavutil.mavlink.MAV_CMD_NAV_FENCE_POLYGON_VERTEX_EXCLUSION, [
+                self.offset_location_ne(self.home_position_as_location(), 30, -40),
+                self.offset_location_ne(self.home_position_as_location(), 60, -40),
+                self.offset_location_ne(self.home_position_as_location(), 60, 10),
+                self.offset_location_ne(self.home_position_as_location(), 30, 10),
+            ]),
+        ])
+        corner_speed = [None]
+
+        def record_corner_speed(mav, m):
+            if m.get_type() != 'LOCAL_POSITION_NED' or math.hypot(m.x - 90, m.y) > 10:
+                return
+            speed = math.hypot(m.vx, m.vy)
+            if corner_speed[0] is None or speed < corner_speed[0]:
+                corner_speed[0] = speed
+
+        self.context_push()
+        self.install_message_hook_context(record_corner_speed)
+        failures.extend(fly_checking_legs([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 90, 0, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_ARC_WAYPOINT, 90, 40, 20, {"p1": 180}),
+            (mavutil.mavlink.MAV_CMD_NAV_RETURN_TO_LAUNCH, 0, 0, 0),
+        ], {
+            3: [("arc after a Dijkstra's detour", "arc", (90, 0), (90, 40))],
+        }))
+        self.context_pop()
+        if corner_speed[0] is None:
+            failures.append("arc after a Dijkstra's detour did not pass its corner")
+        else:
+            self.progress(f"arc after a Dijkstra's detour: lowest speed at the corner {corner_speed[0]:.1f}m/s")
+            if corner_speed[0] < 3:
+                failures.append(f"arc after a Dijkstra's detour slowed to {corner_speed[0]:.1f}m/s at its corner")
+        self.clear_fence()
+
         if len(failures) > 0:
             raise NotAchievedException(f"{failures}")
 
