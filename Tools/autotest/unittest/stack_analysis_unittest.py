@@ -27,6 +27,11 @@ class GraphFixture:
         self.classes = sa.ClassModel()
         self.lines = []
 
+    def elf(self):
+        path = os.path.join(self.root, 'firmware.elf')
+        open(path, 'wb').close()
+        return path
+
     def func(self, name, size=8, dynamic=False):
         f = sa.Func(name, sa.short_name(name), 'fixture', size, dynamic, 'fixture', 'ci')
         f.names = {f.name}
@@ -261,6 +266,7 @@ class StackAnalysisTests(unittest.TestCase):
 '''
         with patch.object(sa.subprocess, 'run') as run:
             run.return_value.stdout = disassembly
+            run.return_value.returncode = 0
             self.g.p.disassemble('unused')
         self.assertEqual(self.g.p.elf_returns, {'true': 1, 'last': 0})
 
@@ -272,6 +278,7 @@ class StackAnalysisTests(unittest.TestCase):
         self.g.p.elf_names_at[0x10] = ['first', 'second']
         with patch.object(sa.subprocess, 'run') as run:
             run.return_value.stdout = disassembly
+            run.return_value.returncode = 0
             self.g.p.disassemble('unused')
         self.assertEqual(self.g.p.elf_returns, {'first': 1, 'second': 1})
 
@@ -292,6 +299,7 @@ class StackAnalysisTests(unittest.TestCase):
         self.g.p.sym_values.update({'flash_func': (0x100, 8), 'other_func': (0x200, 8)})
         with patch.object(sa.subprocess, 'run') as run:
             run.return_value.stdout = disassembly
+            run.return_value.returncode = 0
             self.g.p.disassemble('unused')
         self.assertEqual(self.g.p.elf_calls['__flash_func_veneer'], {'flash_func'})
         self.assertEqual(self.g.p.elf_calls['__other_func_veneer'], {'other_func'})
@@ -299,6 +307,39 @@ class StackAnalysisTests(unittest.TestCase):
         self.assertEqual(self.g.p.elf_indirect['__other_func_veneer'], 0)
         self.assertEqual(self.g.p.elf_indirect['ordinary_indirect'], 1)
         self.assertEqual(self.g.p.elf_indirect['__missing_func_veneer'], 1)
+
+    def test_same_named_local_bodies_merge_conservatively(self):
+        disassembly = '''00000010 <__tcf_0>:
+  10:\tpush\t{r4, r5, r6, lr}
+  12:\tsub\tsp, #32
+  14:\tbl\t40 <first_callee>
+00000020 <__tcf_0>:
+  20:\tpush\t{r4, lr}
+  22:\tbl\t50 <second_callee>
+  24:\tbx\tlr
+'''
+        with patch.object(sa.subprocess, 'run') as run:
+            run.return_value.stdout = disassembly
+            run.return_value.returncode = 0
+            self.g.p.disassemble('unused')
+        self.assertEqual(self.g.p.elf_frames['__tcf_0'], 48)
+        self.assertEqual(self.g.p.elf_calls['__tcf_0'], {'first_callee', 'second_callee'})
+        self.assertEqual(self.g.p.elf_func_addr['__tcf_0'], 0x10)
+
+    def test_objdump_failure_is_fatal(self):
+        with patch.object(sa.subprocess, 'run') as run:
+            run.return_value.stdout = ''
+            run.return_value.stderr = 'bad elf'
+            run.return_value.returncode = 1
+            with self.assertRaises(RuntimeError):
+                self.g.p.disassemble('unused')
+
+    def test_same_named_local_functions_have_separate_budgets(self):
+        a = sa.Func('a.cpp:helper', 'helper', 'libraries/A/a.cpp:10:1', 8, False, 'a', 'ci')
+        b = sa.Func('b.cpp:helper', 'helper', 'libraries/B/b.cpp:20:1', 8, False, 'b', 'ci')
+        ctx = sa.Func('a.cpp:helper#ctx', 'helper', 'libraries/A/a.cpp:10:1', 8, False, 'a', 'ci')
+        self.assertNotEqual(sa.Variant.source_function(a), sa.Variant.source_function(b))
+        self.assertEqual(sa.Variant.source_function(a), sa.Variant.source_function(ctx))
 
     def test_literal_thread_create_names_resolve_method_wrappers(self):
         g = self.g
@@ -359,6 +400,7 @@ class StackAnalysisTests(unittest.TestCase):
                   '0x104\n??\n??:0\nleaf()\nleaf.cpp:3\n')
         with patch.object(sa.subprocess, 'run') as run:
             run.return_value.stdout = output
+            run.return_value.returncode = 0
             chains = sa.Program('arm-none-eabi-c++filt').addr2line_chains(
                 'arm-none-eabi-addr2line', 'firmware', [0x100, 0x104])
         self.assertEqual(chains, {0x100: ['outer()', 'inlined()'], 0x104: ['leaf()']})
@@ -699,8 +741,9 @@ class StackAnalysisTests(unittest.TestCase):
                         stack.enter_context(patch.object(g.p, name))
                     stack.enter_context(patch.object(g.p, 'remove_unlinked', return_value=0))
                     stack.enter_context(patch.object(g.classes, 'load'))
+                    stack.enter_context(patch.object(sa, 'graph_files_newer_than_elf', return_value=[]))
                     stack.enter_context(patch.object(sa, 'static_allocations', return_value={'rcin': allocation}))
-                    argv = ['stack_analysis', g.root, '--srcroot', g.root, '--elf', 'unused', '--check']
+                    argv = ['stack_analysis', g.root, '--srcroot', g.root, '--elf', g.elf(), '--check']
                     stack.enter_context(patch.object(sa.sys, 'argv', argv))
                     stack.enter_context(redirect_stdout(output))
                     if expected:
@@ -737,8 +780,9 @@ class StackAnalysisTests(unittest.TestCase):
                 stack.enter_context(patch.object(g.p, name))
             stack.enter_context(patch.object(g.p, 'remove_unlinked', return_value=0))
             stack.enter_context(patch.object(g.classes, 'load'))
+            stack.enter_context(patch.object(sa, 'graph_files_newer_than_elf', return_value=[]))
             stack.enter_context(patch.object(sa, 'static_allocations', return_value={'rcin': 1000}))
-            argv = ['stack_analysis', g.root, '--srcroot', g.root, '--elf', 'unused', '--check']
+            argv = ['stack_analysis', g.root, '--srcroot', g.root, '--elf', g.elf(), '--check']
             stack.enter_context(patch.object(sa.sys, 'argv', argv))
             stack.enter_context(redirect_stdout(output))
             sa.main()
@@ -762,8 +806,9 @@ class StackAnalysisTests(unittest.TestCase):
                 stack.enter_context(patch.object(g.p, name))
             stack.enter_context(patch.object(g.p, 'remove_unlinked', return_value=0))
             stack.enter_context(patch.object(g.classes, 'load'))
+            stack.enter_context(patch.object(sa, 'graph_files_newer_than_elf', return_value=[]))
             stack.enter_context(patch.object(sa, 'static_allocations', return_value={'rcin': 1000}))
-            argv = ['stack_analysis', g.root, '--srcroot', g.root, '--elf', 'unused', '--check']
+            argv = ['stack_analysis', g.root, '--srcroot', g.root, '--elf', g.elf(), '--check']
             stack.enter_context(patch.object(sa.sys, 'argv', argv))
             stack.enter_context(redirect_stdout(output))
             with self.assertRaises(SystemExit) as error:
