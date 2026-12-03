@@ -566,13 +566,6 @@ bool NavEKF3_core::useAirspeed(void) const
     return airspeed != nullptr && airspeed->healthy(selected_airspeed) && airspeed->use(selected_airspeed);
 }
 
-// return true if we should use the range finder sensor
-bool NavEKF3_core::useRngFinder(void) const
-{
-    // TO-DO add code to set this based in setting of optical flow use parameter and presence of sensor
-    return true;
-}
-
 #if EK3_FEATURE_OPTFLOW_FUSION
 // return true if the filter is ready to start using optical flow measurements
 bool NavEKF3_core::readyToUseOptFlow(void) const
