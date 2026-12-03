@@ -435,6 +435,7 @@ bool AC_WPNav::set_wp_destination_NED_m(const Vector3p& destination_ned_m, bool 
     _this_leg_is_circle = false;
     _scurve_next_leg.init();
     _next_destination_ned_m.zero(); // clear next destination_ned_m
+    _next_arc_rad = 0.0f;
     _flags.fast_waypoint = false;   // default waypoint back to slow
     _flags.reached_destination = false;
 
@@ -478,6 +479,7 @@ bool AC_WPNav::set_circle_destination_NED_m(const Vector2f& center_ne_m, float t
     _this_leg_is_circle = true;
     _scurve_next_leg.init();
     _next_destination_ned_m.zero();
+    _next_arc_rad = 0.0f;
     _flags.fast_waypoint = false;
     _flags.reached_destination = false;
 
@@ -514,6 +516,7 @@ bool AC_WPNav::set_wp_destination_next_NED_m(const Vector3p& destination_ned_m, 
 
     // Store the upcoming destination for reference
     _next_destination_ned_m = destination_ned_m;
+    _next_arc_rad = arc_rad;
 
     return true;
 }
