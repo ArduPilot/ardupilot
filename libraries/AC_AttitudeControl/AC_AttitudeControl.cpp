@@ -1312,7 +1312,13 @@ void AC_AttitudeControl::reset_yaw_target_and_rate(bool reset_rate)
     if (reset_rate) {
         // set yaw rate to zero
         _euler_rate_target_rads.z = 0.0f;
-        _ang_accel_target_rads.z = 0.0;
+
+        // zero the yaw acceleration in the euler frame, as the rate is; zeroing body z would
+        // move part of it into euler roll and pitch when the target is tilted
+        Vector3f euler_accel_target_rads;
+        body_to_euler_derivative(_attitude_target, _ang_accel_target_rads, euler_accel_target_rads);
+        euler_accel_target_rads.z = 0.0f;
+        euler_derivative_to_body(_attitude_target, euler_accel_target_rads, _ang_accel_target_rads);
 
         // Convert euler angle derivative of desired attitude into a body-frame angular velocity vector for feedforward
         euler_derivative_to_body(_attitude_target, _euler_rate_target_rads, _ang_vel_target_rads);
