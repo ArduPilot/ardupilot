@@ -139,6 +139,9 @@ void AP_Mission::stop()
 ///     previous running commands will be re-initialized
 void AP_Mission::resume()
 {
+    // the resumed command starts from wherever the vehicle is, not from the previous nav command
+    _flags.nav_cmd_follows_prev = false;
+
     // if mission had completed then start it from the first command
     if (_flags.state == MISSION_COMPLETE) {
         start();
@@ -295,6 +298,7 @@ void AP_Mission::start_or_resume()
 void AP_Mission::reset()
 {
     _flags.nav_cmd_loaded  = false;
+    _flags.nav_cmd_follows_prev = false;
     _flags.do_cmd_loaded   = false;
     _flags.do_cmd_all_done = false;
     _flags.in_landing_sequence = false;
@@ -2282,6 +2286,10 @@ bool AP_Mission::advance_current_nav_cmd(uint16_t starting_index)
         cmd_index++;
     }
 
+    // the next nav command follows on from the previous one unless it was chosen from outside the sequence.
+    // A command the vehicle skips does not run so the commands after it are judged the same way
+    const bool follows_prev = (starting_index == 0) && (_nav_cmd.index != AP_MISSION_CMD_INDEX_NONE);
+
     // avoid endless loops
     uint8_t max_loops = 255;
 
@@ -2302,6 +2310,7 @@ bool AP_Mission::advance_current_nav_cmd(uint16_t starting_index)
 
         // check if navigation or "do" command
         if (is_nav_cmd(cmd)) {
+            _flags.nav_cmd_follows_prev = follows_prev;
             // save previous nav command index
             _prev_nav_cmd_id = _nav_cmd.id;
             _prev_nav_cmd_index = _nav_cmd.index;
