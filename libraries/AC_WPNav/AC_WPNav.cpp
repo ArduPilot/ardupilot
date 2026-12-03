@@ -383,9 +383,10 @@ bool AC_WPNav::set_wp_destination_NEU_cm(const Vector3f& destination_neu_cm, boo
 // Returns false if terrain offset cannot be determined when required.
 bool AC_WPNav::set_wp_destination_NED_m(const Vector3p& destination_ned_m, bool is_terrain_alt, float arc_rad)
 {
-    // a preloaded next leg that does not end at the new destination must not be flown
+    // a preloaded next leg that does not end at the new destination with the same arc must not be flown
     const bool next_leg_goes_elsewhere = _flags.fast_waypoint && !_this_leg_is_spline && !_next_leg_is_spline && !_scurve_next_leg.finished() &&
-        ((is_terrain_alt != _is_terrain_alt) || ((_next_destination_ned_m - destination_ned_m).tofloat().length_squared() > sq(WP_NEXT_LEG_MATCH_M)));
+        ((is_terrain_alt != _is_terrain_alt) || ((_next_destination_ned_m - destination_ned_m).tofloat().length_squared() > sq(WP_NEXT_LEG_MATCH_M)) ||
+         !is_equal(_next_arc_rad, arc_rad));
 
     // re-initialise if previous destination has been interrupted or the preloaded next leg goes elsewhere
     if (!is_active() || !_flags.reached_destination || next_leg_goes_elsewhere) {
