@@ -7967,6 +7967,35 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             loop_end_wp=7,
             loop_centre=loop_centre)
 
+    def ExternalNavPositionAlignment(self):
+        """Check that inactive visual odometry follows the GPS horizontal position"""
+        for backend in (1, 2, 3):
+            self.set_parameters({
+                "VISO_TYPE": backend,
+                "SERIAL5_PROTOCOL": 2,
+                "EK3_SRC2_POSXY": 6,
+                "EK3_SRC2_POSZ": 1,
+                "SIM_VICON_GLIT_X": 30,
+                "LOG_DISARMED": 1,
+            })
+            self.customise_SITL_commandline(["--serial5=sim:vicon:"])
+            self.wait_ready_to_arm()
+            self.delay_sim_time(5, reason="Wait for visual position alignment")
+            position = self.get_local_position_NED()
+            log = self.dfreader_for_current_onboard_log()
+            latest = None
+            while True:
+                sample = log.recv_match(type="VISP")
+                if sample is None:
+                    break
+                latest = sample
+            if latest is None:
+                raise NotAchievedException("No visual position samples in log")
+            error = math.hypot(latest.PX - position.x, latest.PY - position.y)
+            self.progress(f"VISO_TYPE={backend} horizontal position difference: {error:.2f} m")
+            if error > 2:
+                raise NotAchievedException(f"Visual position differs from GPS-aided EKF by {error:.1f} m")
+
     def GPSViconSwitching(self):
         """Fly GPS and Vicon switching test"""
         """Setup parameters including switching to EKF3"""
@@ -27652,6 +27681,7 @@ return update, 1000
             self.LoiterCoordinatedTurn,
             self.Gripper,
             self.BaseLoggingRates,
+            self.ExternalNavPositionAlignment,
             self.GPSViconSwitching,
             self.Button,
             self.Parachute,
