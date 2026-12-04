@@ -597,6 +597,8 @@ protected:
 
     MAV_RESULT handle_command_do_follow(const mavlink_command_int_t &packet, const mavlink_message_t &msg);
     virtual MAV_RESULT handle_command_int_packet(const mavlink_command_int_t &packet, const mavlink_message_t &msg);
+    MAV_RESULT handle_restricted_command(const mavlink_command_int_t &packet, const mavlink_message_t &msg, MAV_RESULT rejected);
+    MAV_RESULT dispatch_command_int_packet(const mavlink_command_int_t &packet, const mavlink_message_t &msg);
     MAV_RESULT handle_command_int_external_position_estimate(const mavlink_command_int_t &packet);
     MAV_RESULT handle_command_int_external_wind_estimate(const mavlink_command_int_t &packet);
 
