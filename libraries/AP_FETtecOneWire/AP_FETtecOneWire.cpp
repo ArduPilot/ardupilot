@@ -588,6 +588,9 @@ void AP_FETtecOneWire::pack_fast_throttle_command(const uint16_t *motor_values, 
         crc8_dvb_update(0, fast_throttle_command, length-1);
 }
 
+// @StackDynamicMax: 24
+// 20 bits of framing plus 11 per ESC, for at most 15 ESCs; the byte count
+// is only set with ESC telemetry
 void AP_FETtecOneWire::escs_set_values(const uint16_t* motor_values)
 {
     uint8_t esc_id_to_request_telem_from = 0;
