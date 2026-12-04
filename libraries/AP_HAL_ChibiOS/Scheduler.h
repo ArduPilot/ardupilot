@@ -69,7 +69,7 @@
 #endif
 
 #ifndef RCIN_THD_WA_SIZE
-#define RCIN_THD_WA_SIZE    1088
+#define RCIN_THD_WA_SIZE    1344
 #endif
 
 #ifndef IO_THD_WA_SIZE
