@@ -29,8 +29,14 @@ class AStyleChecker(object):
             pathlib.Path(s) for s in [
                 'ArduCopter/AP_ExternalControl_Copter.cpp',
                 'ArduCopter/AP_ExternalControl_Copter.h',
+                'libraries/AP_ExternalAHRS/AP_ExternalAHRS_AdvancedNavigation.cpp',
+                'libraries/AP_ExternalAHRS/AP_ExternalAHRS_AdvancedNavigation.h',
+                'libraries/AP_ExternalAHRS/AP_ExternalAHRS_AdvancedNavigation_Parser.cpp',
+                'libraries/AP_ExternalAHRS/AP_ExternalAHRS_AdvancedNavigation_Parser.h',
                 'libraries/AP_ExternalAHRS/AP_ExternalAHRS_MicroStrain7.cpp',
                 'libraries/AP_ExternalAHRS/AP_ExternalAHRS_MicroStrain7.h',
+                'libraries/SITL/SIM_AdNav.cpp',
+                'libraries/SITL/SIM_AdNav.h',
                 'Rover/AP_ExternalControl_Rover.cpp',
                 'Rover/AP_ExternalControl_Rover.h',
             ]
