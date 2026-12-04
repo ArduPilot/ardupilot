@@ -261,7 +261,7 @@ int DroneCAN_Handle::request(lua_State *L)
 #if CANARD_ENABLE_CANFD
     transfer.canfd = h->canfd;
 #endif
-    transfer.timeout_ms = 10;
+    transfer.timeout_ms = 100;
 
     WITH_SEMAPHORE(iface.get_sem_rx());
 
