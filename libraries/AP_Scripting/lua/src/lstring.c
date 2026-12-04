@@ -20,6 +20,7 @@
 #include "lobject.h"
 #include "lstate.h"
 #include "lstring.h"
+#include "limage.h"
 
 
 #define MEMERRMSG       "not enough mem, increase SCR_HEAP_SIZE"
@@ -175,6 +176,13 @@ static TString *internshrstr (lua_State *L, const char *str, size_t l) {
   unsigned int h = luaS_hash(str, l, g->seed);
   TString **list = &g->strt.hash[lmod(h, g->strt.size)];
   lua_assert(str != NULL);  /* otherwise 'memcmp'/'memcpy' are undefined */
+#if LUA_IMAGE_ENABLED
+  if (g->image != NULL) {  /* the image's copy is the only copy */
+    ts = luaI_findshrstr(g, str, l, h);
+    if (ts != NULL)
+      return ts;
+  }
+#endif
   for (ts = *list; ts != NULL; ts = ts->u.hnext) {
     if (l == ts->shrlen &&
         (memcmp(str, getstr(ts), l * sizeof(char)) == 0)) {
