@@ -5,6 +5,7 @@
 #include <cstring>
 extern const AP_HAL::HAL& hal;
 #define DRC611_HEADER             0xFA
+#define DRC611_STATUS_HEADER      0x0E
 #define DRC611_FRAME_LENGTH      6
 
 // Search the buffered candidate for another possible header.
@@ -12,7 +13,8 @@ extern const AP_HAL::HAL& hal;
 void AP_RangeFinder_iPin_DRC611::resync_frame()
 {
     for (uint8_t i = 1; i < frame_len; i++) {
-        if (frame[i] == DRC611_HEADER) {
+        if (frame[i] == DRC611_HEADER ||
+            frame[i] == DRC611_STATUS_HEADER) {
             const uint8_t remaining = frame_len - i;
             memmove(frame, &frame[i], remaining);
             frame_len = remaining;
@@ -55,8 +57,7 @@ bool AP_RangeFinder_iPin_DRC611::get_reading(float &reading_m)
 
     uint32_t sum_cm = 0;
     uint16_t valid_count = 0;
-	uint16_t distance_cm = 0;
-	uint16_t out_of_range_cm = 0;
+    float out_of_range_m = 0.0f;
     bool have_out_of_range = false;
 
     for (uint16_t byte_index = 0; byte_index < 8192; byte_index++) {
@@ -64,67 +65,89 @@ bool AP_RangeFinder_iPin_DRC611::get_reading(float &reading_m)
         if (!uart->read(c)) {
             break;
         }
-        if (frame_len == 0) {
-            if (c == DRC611_HEADER || c == 0x0E) {
-                frame[frame_len++] = c;
-            }
+        // Prevent writing beyond the frame buffer.
+        if (frame_len >= sizeof(frame)) {
+            frame_len = 0;
+        }
+        // Search for the beginning of a frame.
+        if (frame_len == 0 && c != DRC611_HEADER && c != DRC611_STATUS_HEADER) {
             continue;
         }
         frame[frame_len++] = c;
-        if (frame[0] == DRC611_HEADER){
-		    if (frame_len < DRC611_FRAME_LENGTH) {
-            continue;
-            }
-			// Validate fixed header fields.
-            if (frame[1] != 0x00 || frame[2] != 0x03) {
-            resync_frame();
-            continue;
-            }
-            uint8_t checksum = 0;
-            for (uint8_t i = 1; i < DRC611_FRAME_LENGTH - 1;i++) {
-            checksum += frame[i];
-            }
-            if (checksum != frame[5]) {
-               resync_frame();
-               continue;
-            }
-		    // ZZ is the low byte; YY is the high byte.
-            distance_cm = (uint16_t(frame[4]) << 8) | frame[3];
-        } else if (frame[0] == 0x0E){
-                    if  ( frame_len < 2) {
-                        continue;
-                    }
-                    frame_len = 0;
-                    if ( frame[1] == 0x83 ){
-                       out_of_range_cm = max_distance() + 1;
-                       have_out_of_range = true;
-                       continue;
-                    }
-                    if (frame[1] == 0x89){
-                       out_of_range_cm = max_distance() + 1;
-                       have_out_of_range = true;
-                       continue;
-                    }
-                    if ( frame[1] == 0x8E){
-                       out_of_range_cm = 0;
-                       have_out_of_range = true;
-                       continue;
-                    }
+        // Process buffered data, including bytes retained
+        // after resynchronisation.
+        while (frame_len > 0) {
+            if (frame[0] == DRC611_HEADER){
+                // Validate fixed header fields.
+                if ((frame_len >= 2 && frame[1] != 0x00) || (frame_len >= 3 && frame[2] != 0x03)) {
+                    resync_frame();
+                    continue;
                 }
-           if (distance_cm == 0) {
-           continue;
+                if (frame_len < DRC611_FRAME_LENGTH) {
+                    break;
+                }
+                uint8_t checksum = 0;
+                for (uint8_t i = 1; i < DRC611_FRAME_LENGTH - 1;i++) {
+                    checksum += frame[i];
+                }
+                if (checksum != frame[5]) {
+                   resync_frame();
+                   continue;
+                }
+                // ZZ is the low byte; YY is the high byte.
+                const uint16_t distance_cm = (uint16_t(frame[4]) << 8) | frame[3];
+                // Consume the complete measurement frame.
+                const uint8_t remaining = frame_len - DRC611_FRAME_LENGTH;
+                if (remaining > 0) {
+                    memmove(frame,&frame[DRC611_FRAME_LENGTH],remaining);
+                }
+                frame_len = remaining;
+                sum_cm += distance_cm;
+                valid_count++;
+                break;
+            } 
+            if (frame[0] == DRC611_STATUS_HEADER) {
+                if (frame_len < 2) {
+                    break;
+                }
+                const uint8_t status = frame[1];
+                switch (status) {
+                    case 0x83:
+                    case 0x89:
+                        // max_distance() is expressed in metres.
+                        out_of_range_m = max_distance() + 1.0f;
+                        have_out_of_range = true;
+                        break;
+
+                    case 0x8E:
+                        out_of_range_m = 0.0f;
+                        have_out_of_range = true;
+                        break;
+                    default:
+                        // Unknown status. Search for another
+                        // possible header without adding a reading.
+                    resync_frame();
+                    continue;
+                }
+                // Consume only the two-byte status frame.
+                const uint8_t remaining = frame_len - 2;
+                if (remaining > 0) {
+                    memmove(frame, &frame[2], remaining);
+                }
+                frame_len = remaining;
+                continue;
+            }
+            // Recover from an unexpected frame header.
+            resync_frame();
         }
-        frame_len = 0;
-        sum_cm += distance_cm;
-        valid_count++;
     }
-	if (valid_count > 0) {
+    if (valid_count > 0) {
         reading_m = (sum_cm * 0.01f) / valid_count;
         last_valid_ms = AP_HAL::millis();
         return true;
     }
     if (have_out_of_range) {
-        reading_m = out_of_range_cm * 0.01f;
+        reading_m = out_of_range_m;
         last_valid_ms = AP_HAL::millis();
         return true;
     }
