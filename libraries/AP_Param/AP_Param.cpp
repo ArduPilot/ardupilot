@@ -2755,8 +2755,7 @@ uint16_t AP_Param::count_parameters(void)
 {
     // if we haven't cached the parameter count yet...
     WITH_SEMAPHORE(_count_sem);
-    if (_parameter_count != 0 &&
-        _count_marker == _count_marker_done) {
+    if (count_is_current()) {
         return _parameter_count;
     }
     /*
@@ -2764,9 +2763,7 @@ uint16_t AP_Param::count_parameters(void)
       counting
      */
     uint8_t limit = 4;
-    while ((_parameter_count == 0 ||
-            _count_marker != _count_marker_done) &&
-           limit--) {
+    while (!count_is_current() && limit--) {
         AP_Param  *vp;
         AP_Param::ParamToken token {};
         uint16_t count = 0;
