@@ -112,6 +112,10 @@ int apfs_fflush(APFS_FILE *stream)
 size_t apfs_fread(void *ptr, size_t size, size_t nmemb, APFS_FILE *stream)
 {
     CHECK_STREAM(stream, 0);
+    if (size == 0 || nmemb == 0) {
+        // reads nothing, so says nothing about the end of the file
+        return 0;
+    }
     ssize_t ret = AP::FS().read(stream->fd, ptr, size*nmemb);
     if (ret < 0) {
         stream->error = true;
@@ -160,6 +164,7 @@ char *apfs_fgets(char *s, int size, APFS_FILE *stream)
 void apfs_clearerr(APFS_FILE *stream)
 {
     stream->error = false;
+    stream->eof = false;
 }
 
 int apfs_fseek(APFS_FILE *stream, long offset, int whence)
