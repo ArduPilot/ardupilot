@@ -1293,8 +1293,12 @@ void RCOutput::set_telem_request_mask(uint32_t mask)
 /*
  * get output mode banner to inform user of how outputs are configured
  */
+// @StackDynamicMax: 256
+// chan_offset is at most 8, and boards have at most 14 PWM groups
 bool RCOutput::get_output_mode_banner(char banner_msg[], uint8_t banner_msg_len) const
 {
+    static_assert(NUM_GROUPS <= 14, "@StackDynamicMax assumes at most 14 PWM groups");
+
     if (!hal.scheduler->is_system_initialized()) {
         hal.util->snprintf(banner_msg, banner_msg_len, "RCOut: Initialising");
         return true;
