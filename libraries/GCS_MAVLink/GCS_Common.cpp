@@ -2177,8 +2177,18 @@ void GCS_MAVLINK::log_mavlink_stats()
 void GCS_MAVLINK::send_system_time() const
 {
     uint64_t time_unix = 0;
+#if AP_GPS_ENABLED
+    // GPS time, unlike the RTC, is followed while armed, so other vehicles can time our messages with it
+    const bool have_gps_time = AP::gps().get_utc_usec(time_unix);
+#else
+    const bool have_gps_time = false;
+#endif
 #if AP_RTC_ENABLED
-    AP::rtc().get_utc_usec(time_unix); // may fail, leaving time_unix at 0
+    if (!have_gps_time) {
+        AP::rtc().get_utc_usec(time_unix); // may fail, leaving time_unix at 0
+    }
+#else
+    (void)have_gps_time;
 #endif
 
     mavlink_msg_system_time_send(
