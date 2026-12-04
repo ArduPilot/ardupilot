@@ -23727,6 +23727,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.AHRSSwitchBackendYawReset,
             self.SMART_RTL,
             self.ScriptParamRegistration,
+            self.ScriptParamCount,
             self.PerfInfo,
             self.FETtecESC,
             self.DO_CHANGE_SPEED,
@@ -28505,6 +28506,57 @@ return update, 1000
         for pname in ["TST_A"]:
             if pname in all_params:
                 raise ValueError(f"{pname} in fetched-all-parameters when it should have gone away")
+
+    def ScriptParamCount(self):
+        '''check the parameter count as a script adds its parameters one at a time'''
+        self.set_parameters({
+            'SCR_ENABLE': 1,
+        })
+        self.reboot_sitl()
+        target_system = self.sysid_thismav()
+        (base, _) = self.download_parameters(target_system, 1)
+
+        # the parameters are added from update(), well after add_table(),
+        # so each add finds the count current; the gaps it leaves stay
+        # hidden, and a parameter added twice is counted once
+        script_content = """
+local KEY = 11
+assert(param:add_table(KEY, "TCNT_", 8), 'could not add param table')
+local ORDER = {%s}
+local added = 0
+function update()
+  if added < #ORDER then
+    added = added + 1
+    assert(param:add_param(KEY, ORDER[added], "P" .. ORDER[added], ORDER[added]))
+    return update, 500
+  end
+  gcs:send_text(6, "TCNT added " .. added)
+  return update, 5000
+end
+return update, 2000
+"""
+
+        def add_and_check(order, present, absent):
+            self.install_script_content_context("tcnt.lua", script_content % ", ".join(str(n) for n in order))
+            self.scripting_restart()
+            self.wait_statustext('restart')
+            self.wait_statustext(f"TCNT added {len(order)}", timeout=30)
+            (params, _) = self.download_parameters(target_system, 1)
+            for n in present:
+                if f"TCNT_P{n}" not in params:
+                    raise NotAchievedException(f"TCNT_P{n} not downloaded")
+            for n in absent:
+                if f"TCNT_P{n}" in params:
+                    raise NotAchievedException(f"TCNT_P{n} downloaded after it went away")
+            if len(params) != len(base) + len(present):
+                raise NotAchievedException(f"{len(params)} parameters, want {len(base) + len(present)}")
+
+        self.start_subtest("add with gaps and a repeat")
+        add_and_check([5, 2, 7, 5], [2, 5, 7], [])
+        self.start_subtest("restart: hidden by add_table, then added again")
+        add_and_check([5, 2, 7, 5], [2, 5, 7], [])
+        self.start_subtest("restart with fewer parameters")
+        add_and_check([2], [2], [5, 7])
 
     def tests2b(self):
         '''return list of all tests'''
