@@ -376,6 +376,8 @@ uint16_t DSP::fft_stop_average(FFTWindowState* fft, uint16_t start_bin, uint16_t
 // find all the peaks in the fft window using https://terpconnect.umd.edu/~toh/spectrum/PeakFindingandMeasurement.htm
 // in general peakgrup > 2 is only good for very broad noisy peaks, <= 2 better for spikey peaks, although 1 will miss
 // a true spike 50% of the time
+// @StackDynamicMax: 16
+// callers pass peakgroup 2
 uint16_t DSP::find_peaks(const float* input, uint16_t length, float* d, uint16_t* peaks, uint16_t peaklen,
     float slopeThreshold, float ampThreshold, uint16_t smoothwidth, uint16_t peakgroup) const
 {
@@ -465,6 +467,8 @@ void DSP::derivative(const float* input, float* output, uint16_t n) const
 }
 
 // smooth a vector in-place
+// @StackDynamicMax: 16
+// callers pass smoothwidth of at most 3
 void DSP::fastsmooth(float* input, uint16_t n, uint16_t smoothwidth) const
 {
     float window[smoothwidth];
