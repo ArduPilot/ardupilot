@@ -18,6 +18,7 @@
 #include "ldebug.h"
 #include "ldo.h"
 #include "lfunc.h"
+#include "lgc.h"
 #include "limage.h"
 #include "llex.h"
 #include "lmem.h"
@@ -914,8 +915,13 @@ static void body (LexState *ls, expdesc *e, int ismethod, int line) {
     ls->trimfs = NULL;
     ls->trimnodes = 0;
   }
-  if (luaI_imagefunction(ls->L, ls->fs->f, ls->fs->np - 1))
+  if (luaI_imagefunction(ls->L, ls->fs->f, ls->fs->np - 1)) {
     trimscanner(ls);
+    /* the function's heap copy, and any strings the trim let go, are
+       garbage now; left for the incremental collector they fragment the
+       heap the rest of the file is compiled in */
+    luaC_fullgc(ls->L, 0);
+  }
 #endif
 }
 
