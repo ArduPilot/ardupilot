@@ -4370,6 +4370,10 @@ SERIAL_SOURCE_CLASSIFICATIONS = {
     'AP_EFI/AP_EFI_Serial_Hirth.cpp': ('device', 'efi-hirth'),
     'AP_EFI/AP_EFI_Serial_Lutan.cpp': ('device', 'efi-lutan'),
     'AP_EFI/AP_EFI_Serial_MS.cpp': ('device', 'efi-megasquirt'),
+    'AP_ExternalAHRS/AP_ExternalAHRS_AdvancedNavigation.cpp': (
+        'device', 'ahrs-advancednavigation'),
+    'AP_ExternalAHRS/AP_ExternalAHRS_AdvancedNavigation_Parser.cpp': (
+        'base', 'ahrs-advancednavigation'),
     'AP_ExternalAHRS/AP_ExternalAHRS_Aeron_plx.cpp': (
         'device', 'ahrs-aeron'),
     'AP_ExternalAHRS/AP_ExternalAHRS_GSOF.cpp': ('device', 'ahrs-gsof'),
