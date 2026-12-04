@@ -140,6 +140,11 @@ bool AP_CRSF_Telem::init(void)
     }
 #endif
 
+#if AP_CRSF_MAVLITE_ENABLED
+    // MAVlite requests are handled on the IO thread, as FrSky S.Port's
+    hal.scheduler->register_io_process(FUNCTOR_BIND_MEMBER(&AP_CRSF_Telem::process_mavlite_rx_queue, void));
+#endif
+
     return AP_RCTelemetry::init();
 }
 
@@ -497,7 +502,7 @@ bool AP_CRSF_Telem::is_packet_ready(uint8_t idx, bool queue_empty)
             return true;
         }
 #if AP_CRSF_MAVLITE_ENABLED
-        if (_mavlite_reply_pending) {
+        if (!_mavlite_tx_queue.is_empty()) {
             return true;
         }
 #endif
@@ -541,7 +546,7 @@ void AP_CRSF_Telem::process_packet(uint8_t idx)
         case PARAMETERS: // update parameter settings
 #if AP_CRSF_MAVLITE_ENABLED
             // a MAVlite reply goes out in this slot when no CRSF parameter request is waiting
-            if (_mavlite_reply_pending && _pending_request.frame_type == 0) {
+            if (!_mavlite_tx_queue.is_empty() && _pending_request.frame_type == 0) {
                 calc_mavlite();
                 break;
             }
@@ -909,31 +914,43 @@ void AP_CRSF_Telem::process_mavlite_frame(const MAVliteRequestFrame* frame, uint
     if (frame->len > MAVLITE_MAX_PAYLOAD_LEN || header_len + frame->len > length) {
         return;
     }
-    AP_Frsky_MAVlite_Message msg;
+    AP_Frsky_MAVlite_Message msg {};
     msg.msgid = frame->msgid;
     msg.len = frame->len;
     memcpy(msg.payload, frame->payload, frame->len);
-    _mavlite_handler.process_message(msg);
+    // handled on the IO thread (process_mavlite_rx_queue); if the queue is full the request is
+    // dropped and the radio asks again
+    _mavlite_rx_queue.push(msg);
+}
+
+// IO thread: one request per call, as FrSky S.Port's process_rx_queue()
+void AP_CRSF_Telem::process_mavlite_rx_queue()
+{
+    AP_Frsky_MAVlite_Message msg;
+    if (_mavlite_rx_queue.pop(msg)) {
+        _mavlite_handler.process_message(msg);
+    }
 }
 
 bool AP_CRSF_Telem::mavlite_send(const AP_Frsky_MAVlite_Message &msg)
 {
-    _mavlite_reply = msg;
-    _mavlite_reply_pending = true;
-    return true;
+    return _mavlite_tx_queue.push(msg);
 }
 
 void AP_CRSF_Telem::calc_mavlite()
 {
-    const uint8_t len = MIN(_mavlite_reply.len, (uint8_t)MAVLITE_MAX_PAYLOAD_LEN);
+    AP_Frsky_MAVlite_Message reply;
+    if (!_mavlite_tx_queue.pop(reply)) {
+        return;
+    }
+    const uint8_t len = MIN(reply.len, (uint8_t)MAVLITE_MAX_PAYLOAD_LEN);
     _telem.bcast.custom_telem.mavlite.sub_type = AP_CRSF_Protocol::CustomTelemSubTypeID::CRSF_AP_CUSTOM_TELEM_MAVLITE;
     _telem.bcast.custom_telem.mavlite.len = len;
-    _telem.bcast.custom_telem.mavlite.msgid = _mavlite_reply.msgid;
-    memcpy(_telem.bcast.custom_telem.mavlite.payload, _mavlite_reply.payload, len);
+    _telem.bcast.custom_telem.mavlite.msgid = reply.msgid;
+    memcpy(_telem.bcast.custom_telem.mavlite.payload, reply.payload, len);
     _telem_size = offsetof(MAVliteFrame, payload) + len;
     _telem_type = get_custom_telem_frame_id();
     _telem_pending = true;
-    _mavlite_reply_pending = false;
 }
 #endif // AP_CRSF_MAVLITE_ENABLED
 

@@ -25,6 +25,7 @@
 #include <AP_HAL/utility/sparse-endian.h>
 #if AP_CRSF_MAVLITE_ENABLED
 #include <AP_Frsky_Telem/AP_Frsky_MAVliteMsgHandler.h>
+#include <AP_HAL/utility/RingBuffer.h>
 #endif
 
 class AP_OSD_ParamSetting;
@@ -439,11 +440,15 @@ private:
     // MAVlite over CRSF: a radio script sends one message in a custom frame addressed to the
     // flight controller, the reply goes out in the PARAMETERS slot (one at a time)
     void process_mavlite_frame(const MAVliteRequestFrame* frame, uint8_t length);
+    void process_mavlite_rx_queue();
     bool mavlite_send(const AP_Frsky_MAVlite_Message &msg);
     void calc_mavlite();
     AP_Frsky_MAVliteMsgHandler _mavlite_handler{FUNCTOR_BIND_MEMBER(&AP_CRSF_Telem::mavlite_send, bool, const AP_Frsky_MAVlite_Message &)};
-    AP_Frsky_MAVlite_Message _mavlite_reply;
-    bool _mavlite_reply_pending;
+    // as FrSky S.Port: requests arrive on the RC input thread and are handled on the IO thread
+    // (process_mavlite_rx_queue), so a command such as a mode change doesn't run on the RC
+    // thread's small stack; replies go back through the second queue
+    ObjectBuffer_TS<AP_Frsky_MAVlite_Message> _mavlite_rx_queue{2};
+    ObjectBuffer_TS<AP_Frsky_MAVlite_Message> _mavlite_tx_queue{2};
 #endif
 
     // setup ready for passthrough operation
