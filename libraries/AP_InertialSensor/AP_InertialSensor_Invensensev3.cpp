@@ -991,6 +991,18 @@ void AP_InertialSensor_Invensensev3::set_filter_and_scaling_icm456xy(void)
     register_write(INV3REG_456_FIFO_CONFIG3, 0x00);
     register_write(INV3REG_456_FIFO_CONFIG0, 0x00);
 
+#ifdef ICM45686_CLKIN
+    // 4.7 uses CLKIN at both ODRs: the change that stops CLKIN at 6.4kHz
+    // (AN-000364 erratum 2.5) is not in 4.7. Correct the registered rate
+    // at 3200Hz only, as master does.
+    const bool use_clkin = sampling_rate_hz <= 3200;
+    if (use_clkin) {
+        // in RTC mode the ODR is derived from the 32.768kHz CLKIN rather
+        // than the internal 32kHz clock, so 3200Hz becomes 3276.8Hz
+        sampling_rate_hz = 3277;
+    }
+#endif
+
     // setup gyro for 1.6-6.4kHz, 4000dps range
     register_write(INV3REG_456_GYRO_CONFIG0, (0x0 << 4) | odr_config); // GYRO_UI_FS_SEL b4-7, GYRO_ODR b0-3
 
