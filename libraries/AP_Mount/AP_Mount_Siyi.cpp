@@ -525,6 +525,8 @@ void AP_Mount_Siyi::process_packet()
 
 // methods to send commands to gimbal
 // returns true on success, false if outgoing serial buffer is full
+// @StackDynamicMax: 48
+// packets are at most AP_MOUNT_SIYI_PACKETLEN_MAX
 bool AP_Mount_Siyi::send_packet(SiyiCommandId cmd_id, const uint8_t* databuff, uint8_t databuff_len)
 {
     if (!_initialised) {
