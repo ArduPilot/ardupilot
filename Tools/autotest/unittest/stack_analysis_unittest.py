@@ -49,17 +49,18 @@ class GraphFixture:
             loc = 'missing.cpp:1:%u' % col if missing else 'fixture.cpp:%u:%u' % (len(self.lines), col)
         caller.edges.append((callee if isinstance(callee, str) else callee.title, loc))
 
-    def analyser(self, rules=(), call_limits=()):
+    def analyser(self, rules=(), call_limits=(), dynamic_limits=()):
         with open(os.path.join(self.root, 'fixture.cpp'), 'w') as f:
             f.write('\n'.join(self.lines) + '\n')
         self.classes.index()
-        return sa.Analyser(self.p, self.classes, self.root, self.root, [], 'none', rules, call_limits)
+        return sa.Analyser(self.p, self.classes, self.root, self.root, [], 'none', rules, call_limits,
+                           dynamic_limits)
 
-    def annotation(self, f, value, block=False):
+    def annotation(self, f, value, block=False, tag='StackCallLimit'):
         if block:
-            self.lines.extend(['/*', ' * @StackCallLimit: %s' % value, ' * Bound justified by the caller.', ' */'])
+            self.lines.extend(['/*', ' * @%s: %s' % (tag, value), ' * Bound justified by the caller.', ' */'])
         else:
-            self.lines.append('// @StackCallLimit: %s' % value)
+            self.lines.append('// @%s: %s' % (tag, value))
         self.lines.append('void %s {}' % f.title)
         f.loc = 'fixture.cpp:%u:1' % len(self.lines)
 
@@ -293,6 +294,8 @@ class StackAnalysisTests(unittest.TestCase):
   20:\tldr.w\tpc, [pc, #4]
 00000028 <ordinary_indirect>:
   28:\tbx\tip
+0000002a <stack_return>:
+  2a:\tldr.w\tpc, [sp], #4
 00000030 <__missing_func_veneer>:
   30:\tbx\tip
 '''
@@ -305,6 +308,7 @@ class StackAnalysisTests(unittest.TestCase):
         self.assertEqual(self.g.p.elf_calls['__other_func_veneer'], {'other_func'})
         self.assertEqual(self.g.p.elf_indirect['__flash_func_veneer'], 0)
         self.assertEqual(self.g.p.elf_indirect['__other_func_veneer'], 0)
+        self.assertEqual(self.g.p.elf_indirect['stack_return'], 0)
         self.assertEqual(self.g.p.elf_indirect['ordinary_indirect'], 1)
         self.assertEqual(self.g.p.elf_indirect['__missing_func_veneer'], 1)
 
@@ -353,17 +357,49 @@ class StackAnalysisTests(unittest.TestCase):
         ])
         # GCC may attribute the call to the last line of a multi-line call.
         caller.edges.append((sa.INDIRECT, 'fixture.cpp:3:16'))
-        entries = sa.registered_thread_entries(g.analyser())
+        analyser = g.analyser()
+        entries = sa.registered_thread_entries(analyser)
         self.assertEqual(entries, {'rate': [rate]})
+        self.assertEqual(sa.registered_threads(analyser)[1:], ({'rate': 1536}, []))
 
-    def test_variable_thread_create_names_are_not_guessed(self):
+    def test_thread_create_resolves_constant_stack_expression(self):
+        g = self.g
+        caller = g.func('Creator::start()')
+        worker = g.func('void Functor<void>::method_wrapper<Worker, &Worker::run>(void*)')
+        g.lines.extend([
+            '#define BASE_STACK 512U',
+            'static const uint16_t EXTRA_STACK = 128;',
+            'hal.scheduler->thread_create(FUNCTOR_BIND_MEMBER(&Worker::run, void),',
+            '                             "worker", (BASE_STACK << 1) - 2 * EXTRA_STACK, 0, 0);',
+        ])
+        caller.edges.append((sa.INDIRECT, 'fixture.cpp:4:16'))
+        entries, allocations, errors = sa.registered_threads(g.analyser())
+        self.assertEqual(entries, {'worker': [worker]})
+        self.assertEqual(allocations, {'worker': 768})
+        self.assertEqual(errors, [])
+
+    def test_thread_create_reports_unknown_name_and_size(self):
+        g = self.g
+        caller = g.func('Creator::start()')
+        g.func('void Functor<void>::method_wrapper<Worker, &Worker::run>(void*)')
+        g.lines.append('hal.scheduler->thread_create(FUNCTOR_BIND_MEMBER(&Worker::run, void), '
+                       'thread_name, stack_size, 0, 0);')
+        caller.edges.append((sa.INDIRECT, 'fixture.cpp:1:16'))
+        entries, allocations, errors = sa.registered_threads(g.analyser())
+        self.assertEqual(entries, {})
+        self.assertEqual(allocations, {})
+        self.assertIn('fixture.cpp:1: cannot determine thread name from thread_name', errors)
+        output = self.run_check(g, {'rcin': 1000})
+        self.assertIn('INCOMPLETE: fixture.cpp:1: cannot determine thread name from thread_name', output)
+
+    def test_variable_thread_create_name_uses_explicit_entry(self):
         g = self.g
         caller = g.func('AP_DroneCAN::init()')
-        g.func('void Functor<void>::method_wrapper<AP_DroneCAN, &AP_DroneCAN::loop>(void*)')
+        worker = g.func('void Functor<void>::method_wrapper<AP_DroneCAN, &AP_DroneCAN::loop>(void*)')
         g.lines.append('hal.scheduler->thread_create(FUNCTOR_BIND_MEMBER(&AP_DroneCAN::loop, void), '
                        '_thread_name, 4096, AP_HAL::Scheduler::PRIORITY_CAN, 0);')
         caller.edges.append((sa.INDIRECT, 'fixture.cpp:1:16'))
-        self.assertEqual(sa.registered_thread_entries(g.analyser()), {})
+        self.assertEqual(sa.registered_threads(g.analyser()), ({'dronecan': [worker]}, {'dronecan': 4096}, []))
 
     def test_suppression_parser_preserves_original_and_contextual_rules(self):
         path = os.path.join(self.temp.name, 'rules.txt')
@@ -758,7 +794,7 @@ class StackAnalysisTests(unittest.TestCase):
                     # 16 bytes of caller + three 24-byte recursive frames.
                     self.assertIn('STACK OVERFLOW: rcin needs up to 88 bytes', output.getvalue())
 
-    def test_strict_check_ignores_unsized_dynamic_thread_recursion(self):
+    def test_strict_check_rejects_unsized_dynamic_thread_recursion(self):
         g = self.g
         g.func('ChibiOS::Scheduler::_rcin_thread(void*)', 16)
         creator = g.func('Copter::one_hz_loop()', 8)
@@ -771,23 +807,8 @@ class StackAnalysisTests(unittest.TestCase):
                        '"Scripting", 2048, AP_HAL::Scheduler::PRIORITY_SCRIPTING, 0);')
         creator.edges.append((sa.INDIRECT, 'fixture.cpp:1:16'))
         g.analyser()  # write the fixture source
-        output = StringIO()
-        with ExitStack() as stack:
-            stack.enter_context(patch.object(sa, 'Program', return_value=g.p))
-            stack.enter_context(patch.object(sa, 'ClassModel', return_value=g.classes))
-            stack.enter_context(patch.object(sa.glob, 'glob', return_value=['fixture.ci']))
-            for name in ('load_ci', 'load_cgraph_dumps', 'load_elf', 'add_elf_funcs', 'demangle_all'):
-                stack.enter_context(patch.object(g.p, name))
-            stack.enter_context(patch.object(g.p, 'remove_unlinked', return_value=0))
-            stack.enter_context(patch.object(g.classes, 'load'))
-            stack.enter_context(patch.object(sa, 'graph_files_newer_than_elf', return_value=[]))
-            stack.enter_context(patch.object(sa, 'static_allocations', return_value={'rcin': 1000}))
-            argv = ['stack_analysis', g.root, '--srcroot', g.root, '--elf', g.elf(), '--check']
-            stack.enter_context(patch.object(sa.sys, 'argv', argv))
-            stack.enter_context(redirect_stdout(output))
-            sa.main()
-        self.assertIn('Scripting', output.getvalue())
-        self.assertNotIn('UNBOUNDED RECURSION:', output.getvalue())
+        output = self.run_check(g, {'rcin': 1000})
+        self.assertIn('UNBOUNDED RECURSION: Scripting;', output)
 
     def test_strict_check_rejects_unsized_explicit_thread_recursion(self):
         g = self.g
@@ -960,7 +981,7 @@ class StackAnalysisTests(unittest.TestCase):
 
     def test_config_error_can_disarm_but_cannot_enter_arming_checks(self):
         g = self.g
-        restricted = g.func('GCS_MAVLINK::handle_config_error_message(status, msg)', 10)
+        restricted = g.func('GCS_MAVLINK::handle_restricted_command(packet, msg, rejected)', 10)
         handler = g.func('GCS_MAVLINK::handle_command_component_arm_disarm(packet)', 20)
         arm = g.func('AP_Arming_Plane::arm(method, bool)', 100)
         disarm = g.func('AP_Arming_Plane::disarm(method, bool)', 30)
@@ -1045,6 +1066,14 @@ class StackAnalysisTests(unittest.TestCase):
         self.assertTrue(sites, p.inline_sites)
         self.assertTrue(all(sa.source_tu(loc) == source for loc, _ in sites))
 
+    def test_multibyte_vtable_slot_expression(self):
+        from elftools.dwarf.dwarf_expr import DWARFExprParser
+        from elftools.dwarf.structs import DWARFStructs
+
+        structs = DWARFStructs(little_endian=True, dwarf_format=32, address_size=4, dwarf_version=4)
+        parser = DWARFExprParser(structs)
+        self.assertEqual(sa.dwarf_vtable_slot(parser, [0x10, 0x80, 0x01]), 128)
+
     def test_graph_files_newer_than_elf(self):
         elf = os.path.join(self.temp.name, 'firmware')
         old_graph = os.path.join(self.temp.name, 'old.ci')
@@ -1059,17 +1088,213 @@ class StackAnalysisTests(unittest.TestCase):
 
     def test_external_annotation_parser_rejects_bad_values_and_regexes(self):
         path = os.path.join(self.temp.name, 'bounds.txt')
-        for annotation in ('# @StackCallLimit: 0 ^f$', '# @StackCallLimit: 2', '# @StackCallLimit: 2 ['):
-            with self.subTest(annotation=annotation):
-                with open(path, 'w') as f:
-                    f.write(annotation + '\n')
-                with self.assertRaises(ValueError):
-                    sa.load_call_limits(path)
+        for tag in ('StackCallLimit', 'StackDynamicMax'):
+            for annotation in ('# @%s: 0 ^f$', '# @%s: 2', '# @%s: 2 ['):
+                annotation = annotation % tag
+                with self.subTest(annotation=annotation):
+                    with open(path, 'w') as f:
+                        f.write(annotation + '\n')
+                    with self.assertRaises(ValueError):
+                        sa.load_external_annotations(path, tag)
         with open(path, 'w') as f:
-            f.write('# Explanation\n# @StackCallLimit: 2 ^f$\n')
-        pattern, bound = sa.load_call_limits(path)[0]
+            f.write('# Explanation\n# @StackCallLimit: 2 ^f$\n# @StackDynamicMax: 64 ^g$\n')
+        pattern, bound = sa.load_external_annotations(path, 'StackCallLimit')[0]
         self.assertEqual(bound, 2)
         self.assertRegex('f', pattern)
+        self.assertEqual([b for _, b in sa.load_external_annotations(path, 'StackDynamicMax')], [64])
+
+    def test_dynamic_frame_annotation_adds_to_the_frame(self):
+        g = self.g
+        root = g.func('root()', 8)
+        dynamic = g.func('dynamic()', 16, dynamic=True)
+        g.edge(root, dynamic)
+        g.annotation(dynamic, 40, tag='StackDynamicMax')
+        v = g.analyser().variant('rcin', 'rcin')
+        self.assertEqual(v.worst(root)[0], 64)
+        self.assertEqual(v.reachable([root])[1], [])
+
+    def test_external_dynamic_annotation_is_specific_to_elf_functions(self):
+        g = self.g
+        root = g.func('root()', 8)
+        elf = g.func('elf_dynamic()', 16, dynamic=True)
+        src = g.func('src_dynamic()', 16, dynamic=True)
+        elf.origin = elf.loc = 'elf'
+        g.edge(root, elf)
+        g.edge(root, src)
+        pattern = re.compile('_dynamic')
+        v = g.analyser(dynamic_limits=[(pattern, 32)]).variant('rcin', 'rcin')
+        self.assertEqual(v.worst(elf)[0], 48)
+        self.assertEqual([f.title for f in v.reachable([root])[1]], ['src_dynamic()'])
+
+    def test_strict_check_rejects_unannotated_dynamic_frame(self):
+        g = self.g
+        rcin = g.func('ChibiOS::Scheduler::_rcin_thread(void*)', 16)
+        dynamic = g.func('dynamic()', 16, dynamic=True)
+        g.edge(rcin, dynamic)
+        g.analyser()  # write the fixture source
+        output = self.run_check(g, {'rcin': 1000})
+        self.assertIn('DYNAMIC FRAME: rcin; add @StackDynamicMax', output)
+
+    def test_cut_function_keeps_its_own_frame(self):
+        g = self.g
+        root = g.func('root()', 8)
+        panic = g.func('AP_HAL::panic(char const*, ...)', 40)
+        deep = g.func('deep()', 100)
+        g.edge(root, panic)
+        g.edge(panic, deep)
+        g.analyser()
+        a = sa.Analyser(g.p, g.classes, g.root, g.root, sa.DEFAULT_CUT, 'none')
+        self.assertEqual(a.variant('rcin', 'rcin').worst(root)[0], 48)
+
+    def test_ancestor_rule_needs_every_inline_caller_to_match(self):
+        g = self.g
+        root = g.func('root()', 8)
+        helper = g.func('helper()', 16)
+        worker = g.func('worker()', 100)
+        g.edge(root, helper, 'helper();')
+        g.edge(helper, worker)
+        rule = (None, '^helper', '^worker', False, '^ancestor', None)
+        for chains, depth in (([['ancestor()']], 24), ([['ancestor()'], ['other()']], 124)):
+            with self.subTest(chains=chains):
+                def contexts(f, loc, chains=chains):
+                    return chains if f is root else []
+                with patch.object(g.p, 'inline_contexts', side_effect=contexts):
+                    a = g.analyser(rules=[rule])
+                self.assertEqual(a.variant('rcin', 'rcin').worst(root)[0], depth)
+
+    def test_thread_snapshot_keeps_discovered_thread_checks(self):
+        g = self.g
+        g.func('ChibiOS::Scheduler::_rcin_thread(void*)', 16)
+        creator = g.func('Copter::one_hz_loop()', 8)
+        scripting = g.func('void Functor<void>::method_wrapper<AP_Scripting, '
+                           '&AP_Scripting::thread>(void*)', 24)
+        recursive = g.func('recursive()', 32)
+        g.edge(scripting, recursive)
+        g.edge(recursive, recursive)
+        g.lines.append('hal.scheduler->thread_create(FUNCTOR_BIND_MEMBER(&AP_Scripting::thread, void), '
+                       '"Scripting", 2048, AP_HAL::Scheduler::PRIORITY_SCRIPTING, 0);')
+        creator.edges.append((sa.INDIRECT, 'fixture.cpp:1:16'))
+        g.analyser()  # write the fixture source
+        threads = os.path.join(g.root, 'threads.txt')
+        with open(threads, 'w') as f:
+            f.write('rcin           PRI=177 sp=0x30000000 STACK= 500/1000\n')
+        output = self.run_check(g, {'rcin': 1000}, ['--threads', threads])
+        self.assertIn('UNBOUNDED RECURSION: Scripting;', output)
+
+    def test_guard_page_is_not_usable_stack(self):
+        g = self.g
+        g.p.sym_values = {'_rcin_thread_wa': (0, 1000), '__main_thread_stack_base__': (1000, 0),
+                          '__main_thread_stack_end__': (2000, 0)}
+        g.classes.struct_sizes = {'ch_thread': 100}
+        for hwdef, size in (('', 1000 - 104 - 200), ('#define PORT_ENABLE_GUARD_PAGES TRUE\n', 1000 - 136 - 200)):
+            with self.subTest(hwdef=hwdef):
+                with open(os.path.join(g.root, 'hwdef.h'), 'w') as f:
+                    f.write(hwdef)
+                with patch.object(sa, 'THREAD_WORKING_AREAS', {'rcin': '_rcin_thread_wa'}):
+                    reserved = 200 + sa.guard_page_size(g.root)
+                    self.assertEqual(sa.static_allocations(g.p, g.classes, reserved), {'rcin': size, 'main': size + 104})
+
+    def test_runtime_allocation_matches_working_area_accounting(self):
+        self.g.classes.struct_sizes = {'ch_thread': 101}
+        self.assertEqual(sa.runtime_allocation(1024, self.g.classes, 200), 1088)
+
+    def test_direct_thread_size_uses_hwdef_before_hal_default(self):
+        source = os.path.join(self.temp.name, 'thread.h')
+        with open(source, 'w') as f:
+            f.write('#ifndef THREAD_STACK\n#define THREAD_STACK 100\n#endif\n')
+        with open(os.path.join(self.temp.name, 'hwdef.h'), 'w') as f:
+            f.write('#define THREAD_STACK (128U << 1)\n')
+        direct = {'worker': ('THREAD_STACK', 'thread.h')}
+        with patch.object(sa, 'DIRECT_THREAD_STACKS', direct):
+            self.assertEqual(sa.direct_thread_sizes(self.temp.name, self.temp.name), {'worker': 256})
+            open(os.path.join(self.temp.name, 'hwdef.h'), 'w').close()
+            self.assertEqual(sa.direct_thread_sizes(self.temp.name, self.temp.name), {'worker': 100})
+
+    def test_check_rejects_discovered_thread_without_stack_size(self):
+        g = self.g
+        g.func('ChibiOS::Scheduler::_rcin_thread(void*)', 16)
+        g.analyser()
+        output = self.run_check(g, {})
+        self.assertIn('INCOMPLETE: rcin: stack size unknown', output)
+
+    def test_snapshot_matches_long_thread_name_and_excludes_guard(self):
+        g = self.g
+        creator = g.func('creator()')
+        g.func('void Functor<void>::method_wrapper<Sensor, &Sensor::run>(void*)', 80)
+        g.lines.append('hal.scheduler->thread_create(FUNCTOR_BIND_MEMBER(&Sensor::run, void), '
+                       '"AHRS_SensAItion", 120, 0, 0);')
+        creator.edges.append((sa.INDIRECT, 'fixture.cpp:1:16'))
+        g.analyser()
+        threads = os.path.join(g.root, 'threads.txt')
+        with open(threads, 'w') as f:
+            f.write('AHRS_SensAIti PRI=100 sp=0x30000000 STACK= 100/120\n')
+        with open(os.path.join(g.root, 'hwdef.h'), 'w') as f:
+            f.write('#define PORT_ENABLE_GUARD_PAGES TRUE\n')
+        with patch.object(sa, 'context_size', return_value=16):
+            output = self.run_check(g, {}, ['--threads', threads])
+        self.assertIn('AHRS_SensAIti needs up to 80 bytes of its 72 byte stack', output)
+        self.assertNotIn('no entry point found', output)
+
+    def test_snapshot_runtime_use_is_checked_against_margin(self):
+        g = self.g
+        g.func('ChibiOS::Scheduler::_rcin_thread(void*)', 16)
+        g.analyser()
+        threads = os.path.join(g.root, 'threads.txt')
+        with open(threads, 'w') as f:
+            f.write('rcin           PRI=177 sp=0x30000000 STACK= 32/1000\n')
+        output = self.run_check(g, {'rcin': 1000}, ['--threads', threads, '--margin', '128'])
+        self.assertIn('rcin             1000     968      16      32', output)
+        self.assertIn('STACK OVERFLOW: rcin needs up to 968 bytes', output)
+
+    def test_check_requires_dump_for_each_linked_cpp_unit(self):
+        g = self.g
+        g.classes.cu_names = {'libraries/A/a.cpp', 'libraries/B/b.cpp', 'libraries/C/c.c'}
+        elf = g.elf()
+        for name in ('libraries/A/a.cpp.000i.cgraph', 'firmware.elf.ltrans0.ltrans.ci'):
+            path = os.path.join(g.root, name)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            open(path, 'w').close()
+        os.utime(elf)
+        with patch.object(sa, 'ClassModel', return_value=g.classes), patch.object(g.classes, 'load'), \
+                patch.object(sa.sys, 'argv', ['stack_analysis', g.root, '--elf', elf, '--check']), \
+                patch.object(sa.sys, 'stderr', new_callable=StringIO) as err, self.assertRaises(SystemExit):
+            sa.main()
+        self.assertIn('missing IPA call graph dumps for libraries/B/b.cpp', err.getvalue())
+
+    def test_check_requires_ci_for_each_linked_cpp_unit(self):
+        g = self.g
+        g.classes.cu_names = {'libraries/A/a.cpp', 'libraries/B/b.cpp'}
+        elf = g.elf()
+        for name in ('libraries/A/a.cpp.0.ci', 'libraries/A/a.cpp.000i.cgraph',
+                     'libraries/B/b.cpp.000i.cgraph'):
+            path = os.path.join(g.root, name)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            open(path, 'w').close()
+        os.utime(elf)
+        with patch.object(sa, 'ClassModel', return_value=g.classes), patch.object(g.classes, 'load'), \
+                patch.object(sa.sys, 'argv', ['stack_analysis', g.root, '--elf', elf, '--check']), \
+                patch.object(sa.sys, 'stderr', new_callable=StringIO) as err, self.assertRaises(SystemExit):
+            sa.main()
+        self.assertIn('missing .ci call graphs for libraries/B/b.cpp', err.getvalue())
+
+    def run_check(self, g, allocs, extra=()):
+        output = StringIO()
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(sa, 'Program', return_value=g.p))
+            stack.enter_context(patch.object(sa, 'ClassModel', return_value=g.classes))
+            stack.enter_context(patch.object(sa.glob, 'glob', return_value=['fixture.ci']))
+            for name in ('load_ci', 'load_cgraph_dumps', 'load_elf', 'add_elf_funcs', 'demangle_all'):
+                stack.enter_context(patch.object(g.p, name))
+            stack.enter_context(patch.object(g.p, 'remove_unlinked', return_value=0))
+            stack.enter_context(patch.object(g.classes, 'load'))
+            stack.enter_context(patch.object(sa, 'graph_files_newer_than_elf', return_value=[]))
+            stack.enter_context(patch.object(sa, 'static_allocations', return_value=allocs))
+            argv = ['stack_analysis', g.root, '--srcroot', g.root, '--elf', g.elf(), '--check'] + list(extra)
+            stack.enter_context(patch.object(sa.sys, 'argv', argv))
+            stack.enter_context(redirect_stdout(output))
+            with self.assertRaises(SystemExit):
+                sa.main()
+        return output.getvalue()
 
 
 if __name__ == '__main__':

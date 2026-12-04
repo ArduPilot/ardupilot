@@ -40,6 +40,14 @@ by the author, not a runtime check or an automatically verified invariant.
 With --check, every reachable recursive cycle must have such bounds.
 For ELF-only functions, stack_analysis_suppressions.txt can contain
 "# @StackCallLimit: N function-regex" with the justification nearby.
+A function with a variable-length stack array or alloca() declares its
+largest dynamic allocation in bytes the same way:
+
+  // @StackDynamicMax: 64
+  // Reason for the bound.
+
+The value is added to the function's fixed frame. With --check, every
+reachable dynamic frame must have such a bound.
 Unbounded cycles count each function once for the diagnostic estimate;
 they cannot pass --check. Calls that cannot be resolved are counted and
 can be listed with --unresolved.
@@ -56,11 +64,13 @@ and too low because of these known gaps:
  - virtual calls through a secondary base class can miss the override
  - Functor callbacks registered with the scheduler and device buses are
    mostly not found yet, so timer, io and bus thread callbacks are missing
+ - threads created with a callback or name held in a variable, such as
+   networking ports, are only found in a --threads snapshot
  - interrupt and exception frames pushed onto a thread's stack are not
    included
  - stacks of threads created at runtime are not known, so their stack depth
-   cannot be checked against an allocation; recursion is still checked for
-   explicit THREAD_ENTRIES, but not dynamically discovered unsized threads
+   cannot be checked against an allocation; recursion and dynamic frames
+   are still checked
  - only the vehicle setup()/loop() and the code of their callers are
    analysed for the main thread, not other code run during startup by
    functions called through pointers
@@ -69,6 +79,7 @@ AP_FLAKE8_CLEAN
 '''
 
 import argparse
+import ast
 import bisect
 import glob
 import json
@@ -99,6 +110,7 @@ THREAD_ENTRIES = [
     ('log_io', r'^void Functor<void>::method_wrapper<AP_Logger, &AP_Logger::io_thread>'),
     ('FTP', r'^void Functor<void>::method_wrapper<GCS_FTP, &GCS_FTP::worker>'),
     ('dronecan', r'^void Functor<void>::method_wrapper<AP_DroneCAN, &AP_DroneCAN::loop>'),
+    ('CANSensor', r'^void Functor<void>::method_wrapper<CANSensor, &CANSensor::loop>'),
     ('mount_calc_po', r'^void Functor<void>::method_wrapper<AP_Mount_Backend, &AP_Mount_Backend::calculate_poi>'),
     ('idle', r'^__idle_thread$'),
 ]
@@ -152,11 +164,20 @@ THREAD_WORKING_AREAS = {
     'idle': 'ch_c0_idle_thread_wa',
 }
 
+# dynamically allocated HAL threads whose entry points have fixed keys
+DIRECT_THREAD_STACKS = {
+    'bus': ('HAL_DEVICE_THREAD_STACK', 'libraries/AP_HAL_ChibiOS/Device.cpp'),
+    'UART_RX': ('HAL_UART_RX_STACK_SIZE', 'libraries/AP_HAL_ChibiOS/UARTDriver.cpp'),
+    'UART': ('HAL_UART_STACK_SIZE', 'libraries/AP_HAL_ChibiOS/UARTDriver.cpp'),
+}
+
 # bump when the cached DWARF class model changes
-CLASS_CACHE_VERSION = 1
+CLASS_CACHE_VERSION = 2
 
 # ChibiOS structures that share a thread's working area with its stack
 THREAD_STRUCTS = ('ch_thread', 'port_intctx', 'port_extctx')
+THREAD_STACK_ALIGNMENT = 8
+THREAD_INTERRUPT_SPARE = 64
 
 # calls into these are not followed
 DEFAULT_CUT = [r'^AP_HAL::panic\(', r'^chSysHalt$']
@@ -195,7 +216,7 @@ def tu_of(fname):
     base = os.path.basename(fname)
     if '.ltrans' in base or '.wpa.' in base:
         return 'LTO'
-    m = re.match(r'(.*\.(?:cpp|c|cc|S))(?:\.\d+)?\.(?:ci|\d+i\.cgraph)$', fname)
+    m = re.match(r'(.*\.(?:cpp|c|cc|cxx|C|S))(?:\.\d+)?\.(?:ci|\d+i\.cgraph)$', fname)
     return normalise_path(m.group(1)) if m else fname
 
 
@@ -222,7 +243,7 @@ def validate_graph_files(files):
 
 def source_tu(loc):
     '''translation unit containing a source call site'''
-    m = re.match(r'(.*\.(?:cpp|c|cc|S)):\d+:\d+$', loc)
+    m = re.match(r'(.*\.(?:cpp|c|cc|cxx|C|S)):\d+:\d+$', loc)
     return normalise_path(m.group(1)) if m else None
 
 
@@ -488,6 +509,9 @@ class Program:
                 # variable sized frame
                 self.elf_dynamic.add(func)
                 continue
+            if re.match(r'ldr(?:\.w)?\s+pc,\s*\[sp\],\s*#4\b', insn):
+                # Thumb-2 single-register pop returning to the saved PC.
+                continue
             vm = re.fullmatch(r'__(.+)_veneer', func)
             if vm and (re.match(r'ldr\S*\s+pc,', insn) or re.match(r'bx\s+(?:r\d+|ip)\b', insn)):
                 # Linker long-branch veneers tail-call the function named by
@@ -550,9 +574,13 @@ class Program:
                         first = bisect.bisect_left(addrs, previous.address)
                         last = bisect.bisect_left(addrs, state.address)
                         if first != last:
-                            file_entry = lines['file_entry'][previous.file - 1]
+                            # DWARF 5 indices are zero based, with entry 0 for the CU
+                            v5 = lines.header.version >= 5
+                            file_entry = lines['file_entry'][previous.file - (0 if v5 else 1)]
                             dirname = ''
-                            if file_entry.dir_index:
+                            if v5:
+                                dirname = lines['include_directory'][file_entry.dir_index].decode(errors='replace')
+                            elif file_entry.dir_index:
                                 dirname = lines['include_directory'][file_entry.dir_index - 1].decode(errors='replace')
                             path = normalise_path(os.path.join(dirname,
                                                                file_entry.name.decode(errors='replace')))
@@ -671,6 +699,15 @@ class Program:
         return list(self.funcs.values())
 
 
+def dwarf_vtable_slot(expression_parser, loc):
+    if not isinstance(loc, list):
+        return None
+    expression = expression_parser.parse_expr(loc)
+    if len(expression) == 1 and expression[0].op_name == 'DW_OP_constu':
+        return expression[0].args[0]
+    return None
+
+
 class ClassModel:
     '''class hierarchy and vtable slots from DWARF'''
 
@@ -703,6 +740,7 @@ class ClassModel:
         self.index()
 
     def parse(self, elf_file):
+        from elftools.dwarf.dwarf_expr import DWARFExprParser
         from elftools.elf.elffile import ELFFile
 
         def qname(die):
@@ -716,6 +754,7 @@ class ClassModel:
 
         with open(elf_file, 'rb') as f:
             dw = ELFFile(f).get_dwarf_info()
+            expression_parser = DWARFExprParser(dw.structs)
             for cu in dw.iter_CUs():
                 n = cu.get_top_DIE().attributes.get('DW_AT_name')
                 if n is not None:
@@ -738,8 +777,9 @@ class ClassModel:
                         elif c.tag == 'DW_TAG_subprogram' and 'DW_AT_vtable_elem_location' in c.attributes:
                             loc = c.attributes['DW_AT_vtable_elem_location'].value
                             ln = c.attributes.get('DW_AT_linkage_name')
-                            if isinstance(loc, list) and len(loc) == 2 and ln is not None:
-                                slots[loc[1]] = ln.value.decode(errors='replace')
+                            slot = dwarf_vtable_slot(expression_parser, loc)
+                            if slot is not None and ln is not None:
+                                slots[slot] = ln.value.decode(errors='replace')
 
     def index(self):
         for c, bases in self.bases.items():
@@ -790,7 +830,8 @@ class ClassModel:
 
 
 class Analyser:
-    def __init__(self, prog, classes, srcroot, builddir, cut, functors, suppressions=(), call_limits=()):
+    def __init__(self, prog, classes, srcroot, builddir, cut, functors, suppressions=(), call_limits=(),
+                 dynamic_limits=()):
         self.p = prog
         self.suppressions = [(scope, re.compile(a), re.compile(b), leaf,
                               re.compile(via) if via else None, re.compile(through) if through else None)
@@ -805,9 +846,11 @@ class Analyser:
         self.source_files = {}
         self.call_limit_cache = {}
         self.call_limits = call_limits
+        self.dynamic_limits = dynamic_limits
         self.site_info = {}
         self.poly_cache = {}
         self.dispatchers = []
+        self.apply_dynamic_limits()
         self.setup_callbacks()
         self.build()
 
@@ -898,54 +941,75 @@ class Analyser:
         self.callback_succ[g.title] = set(self.callback_succ.get(f.title, ()))
         return g
 
+    def definition_comments(self, f):
+        '''comment lines attached above the source definition of f'''
+        m = re.match(r'(.*):(\d+):(\d+)$', f.loc)
+        if not m:
+            return []
+        path, lineno = m.group(1), int(m.group(2))
+        comments = []
+        in_block = False
+        found_comment = False
+        for n in range(lineno - 1, max(0, lineno - 100), -1):
+            line = self.source_line(path, n)
+            if line is None:
+                break
+            line = line.strip()
+            if not line:
+                continue
+            if in_block or line.endswith('*/'):
+                comments.append(line)
+                in_block = '/*' not in line
+                found_comment = True
+            elif line.startswith('//'):
+                comments.append(line)
+                found_comment = True
+            elif found_comment or re.search(r'[;{}]|^#', line):
+                break
+            # Before the first comment, allow a multiline signature
+            # or template declaration, but never cross a function body.
+        return comments
+
+    def annotation(self, f, tag, external):
+        '''positive integer from "@tag: N" above the definition of f, or from
+        a matching external annotation for an ELF-only function'''
+        bound = None
+        marks = [m.group(1) for line in self.definition_comments(f)
+                 for m in re.finditer(r'@%s:[ \t]*([^ \t]*)' % tag, line)]
+        if marks:
+            if len(marks) != 1 or not re.fullmatch(r'[1-9][0-9]*', marks[0]):
+                raise ValueError('%s: @%s must occur once and contain a positive integer' % (f.loc, tag))
+            bound = int(marks[0])
+        if f.origin == 'elf':
+            matches = [limit for pattern, limit in external if pattern.search(self.p.demangle(f))]
+            if len(matches) > 1:
+                raise ValueError('%s: multiple external @%s annotations match' % (self.p.demangle(f), tag))
+            if matches:
+                bound = matches[0]
+        return bound
+
     def call_limit(self, f):
         '''read a bound from the comment attached to the source definition'''
         symbol = strip_partition(f.title.split('#', 1)[0])
         key = (f.loc, symbol)
-        if key in self.call_limit_cache:
-            return self.call_limit_cache[key]
-        m = re.match(r'(.*):(\d+):(\d+)$', f.loc)
-        bound = None
-        # An outlined .part body is within its parent's invocation.  It can
-        # share the definition's source location, but must not consume a
-        # second unit from the parent's recursion bound.
-        if m and not re.search(r'\.part\.\d+$', symbol):
-            path, lineno = m.group(1), int(m.group(2))
-            comments = []
-            in_block = False
-            found_comment = False
-            for n in range(lineno - 1, max(0, lineno - 100), -1):
-                line = self.source_line(path, n)
-                if line is None:
-                    break
-                line = line.strip()
-                if not line:
-                    continue
-                if in_block or line.endswith('*/'):
-                    comments.append(line)
-                    in_block = '/*' not in line
-                    found_comment = True
-                elif line.startswith('//'):
-                    comments.append(line)
-                    found_comment = True
-                elif found_comment or re.search(r'[;{}]|^#', line):
-                    break
-                # Before the first comment, allow a multiline signature
-                # or template declaration, but never cross a function body.
-            marks = [m.group(1) for line in comments
-                     for m in re.finditer(r'@StackCallLimit:[ \t]*([^ \t]*)', line)]
-            if marks:
-                if len(marks) != 1 or not re.fullmatch(r'[1-9][0-9]*', marks[0]):
-                    raise ValueError('%s: @StackCallLimit must occur once and contain a positive integer' % f.loc)
-                bound = int(marks[0])
-        if f.origin == 'elf':
-            matches = [limit for pattern, limit in self.call_limits if pattern.search(self.p.demangle(f))]
-            if len(matches) > 1:
-                raise ValueError('%s: multiple external @StackCallLimit annotations match' % self.p.demangle(f))
-            if matches:
-                bound = matches[0]
-        self.call_limit_cache[key] = bound
-        return bound
+        if key not in self.call_limit_cache:
+            # An outlined .part body is within its parent's invocation.  It can
+            # share the definition's source location, but must not consume a
+            # second unit from the parent's recursion bound.
+            if re.search(r'\.part\.\d+$', symbol) and f.origin != 'elf':
+                self.call_limit_cache[key] = None
+            else:
+                self.call_limit_cache[key] = self.annotation(f, 'StackCallLimit', self.call_limits)
+        return self.call_limit_cache[key]
+
+    def apply_dynamic_limits(self):
+        '''add each @StackDynamicMax to its function's fixed frame'''
+        for f in self.p.all_funcs():
+            if f.dynamic:
+                extra = self.annotation(f, 'StackDynamicMax', self.dynamic_limits)
+                if extra is not None:
+                    f.size += extra
+                    f.dynamic = False
 
     def add_receiver_contexts(self, cut):
         '''specialise shared methods only across calls on the same object;
@@ -966,15 +1030,13 @@ class Analyser:
 
         def successors(f, cls):
             out = {}
-            for dst, loc in f.edges:
+            for dst, loc in ([] if f.title in cut else f.edges):
                 ts, why = self.targets(f, dst, loc)
                 site_owners = self.inline_owners(f, loc) or {owners[f.title]}
                 site_owners.discard(None)
                 own = bool(site_owners) and all(self.own_receiver(loc, owner) for owner in site_owners)
                 shared_caller = bool(site_owners) and all(owner in RECEIVER_BASES for owner in site_owners)
                 for t in ts:
-                    if t.title in cut:
-                        continue
                     owner = owners.get(t.title)
                     if own and why == 'virtual' and shared_caller and owner is not None:
                         if not (self.classes.is_base(cls, owner) or self.classes.is_base(owner, cls)):
@@ -1160,20 +1222,20 @@ class Analyser:
             out = {}
             unres = set()
             callbacks = set()
-            for dst, loc in f.edges:
+            # a cut function's own frame counts, but not its calls
+            for dst, loc in ([] if f.title in cut else f.edges):
                 ts, why = self.targets(f, dst, loc)
                 if not ts:
                     unres.add((loc, why))
                 if why == 'callback':
                     callbacks.update(t.title for t in ts)
                 for t in ts:
-                    if t.title not in cut:
-                        out[t.title] = t
-                        callers = {self.p.demangled.get(chain[0], chain[0])
-                                   for chain in self.p.inline_contexts(f, loc) if chain}
-                        if not callers:
-                            callers = {self.p.demangle(f)}
-                        self.raw_edge_callers.setdefault((f.title, t.title), []).append(callers)
+                    out[t.title] = t
+                    callers = {self.p.demangled.get(chain[0], chain[0])
+                               for chain in self.p.inline_contexts(f, loc) if chain}
+                    if not callers:
+                        callers = {self.p.demangle(f)}
+                    self.raw_edge_callers.setdefault((f.title, t.title), []).append(callers)
             self.raw_succ[f.title] = list(out.values())
             self.unresolved[f.title] = unres
             self.callback_succ[f.title] = callbacks
@@ -1272,7 +1334,7 @@ class Variant:
             for t in original[f.title]:
                 sites = self.a.raw_edge_callers.get((f.title, t.title), ())
                 matched = frozenset(i for i in rules if sites and
-                                    all(any(self.a.suppressions[i][4].search(name) for name in names)
+                                    all(all(self.a.suppressions[i][4].search(name) for name in names)
                                         for names in sites))
                 if matched:
                     edge_starts[(f.title, t.title)] = matched
@@ -1694,22 +1756,22 @@ def load_suppressions(fname):
     return result
 
 
-def load_call_limits(fname):
+def load_external_annotations(fname, tag):
     '''comment annotations for ELF-only functions whose definitions have no
-    source location: "# @StackCallLimit: N demangled-function-regex"'''
+    source location: "# @tag: N demangled-function-regex"'''
     result = []
     with open(fname) as f:
         for n, line in enumerate(f, 1):
-            if not re.match(r'^\s*#\s*@StackCallLimit:', line):
+            if not re.match(r'^\s*#\s*@%s:' % tag, line):
                 continue
-            m = re.fullmatch(r'\s*#\s*@StackCallLimit:\s*([1-9][0-9]*)\s+(.+?)\s*', line)
+            m = re.fullmatch(r'\s*#\s*@%s:\s*([1-9][0-9]*)\s+(.+?)\s*' % tag, line)
             if not m:
-                raise ValueError('%s:%u: external @StackCallLimit needs a positive integer and function regex' %
-                                 (fname, n))
+                raise ValueError('%s:%u: external @%s needs a positive integer and function regex' %
+                                 (fname, n, tag))
             try:
                 result.append((re.compile(m.group(2)), int(m.group(1))))
             except re.error as e:
-                raise ValueError('%s:%u: invalid @StackCallLimit regex: %s' % (fname, n, e)) from e
+                raise ValueError('%s:%u: invalid @%s regex: %s' % (fname, n, tag, e)) from e
     return result
 
 
@@ -1729,22 +1791,62 @@ def context_size(classes, builddir):
     return sizes['port_intctx'] + sizes['port_extctx'] * (1 if simplified else 2)
 
 
-def static_allocations(prog, classes, ctx):
+def guard_page_size(builddir):
+    hwdef_h = os.path.join(builddir, 'hwdef.h')
+    if os.path.exists(hwdef_h):
+        with open(hwdef_h) as f:
+            if re.search(r'^#define PORT_ENABLE_GUARD_PAGES\s+(TRUE|1)\b', f.read(), re.M):
+                return 32
+    return 0
+
+
+def static_allocations(prog, classes, reserved):
     '''usable stack sizes of threads with statically allocated stacks'''
     result = {}
-    if ctx is None:
+    if reserved is None:
         return result
-    # ChibiOS places the thread structure at the top of the working
-    # area, aligned to the stack alignment
-    overhead = ((classes.struct_sizes['ch_thread'] + 7) & ~7) + ctx
+    # ChibiOS places the aligned thread structure above non-main stacks.
+    overhead = ((classes.struct_sizes['ch_thread'] + 7) & ~7) + reserved
     for key, sym in THREAD_WORKING_AREAS.items():
         v = prog.sym_values.get(sym)
         if v is not None and v[1] > overhead:
             result[key] = v[1] - overhead
     base = prog.sym_values.get('__main_thread_stack_base__')
     end = prog.sym_values.get('__main_thread_stack_end__')
-    if base is not None and end is not None and end[0] - base[0] > ctx:
-        result['main'] = end[0] - base[0] - ctx
+    if base is not None and end is not None and end[0] - base[0] > reserved:
+        result['main'] = end[0] - base[0] - reserved
+    return result
+
+
+def runtime_allocation(requested, classes, reserved):
+    '''usable stack in a ChibiOS THD_WORKING_AREA_SIZE allocation'''
+    thread = classes.struct_sizes['ch_thread']
+    total = thread + reserved + requested + THREAD_INTERRUPT_SPARE
+    total = (total + THREAD_STACK_ALIGNMENT - 1) & ~(THREAD_STACK_ALIGNMENT - 1)
+    overhead = ((thread + THREAD_STACK_ALIGNMENT - 1) & ~(THREAD_STACK_ALIGNMENT - 1)) + reserved
+    return total - overhead
+
+
+def direct_thread_sizes(srcroot, builddir):
+    '''requested sizes for direct ChibiOS thread_create_alloc sites'''
+    hwdefs = {}
+    hwdef_h = os.path.join(builddir, 'hwdef.h')
+    if os.path.exists(hwdef_h):
+        with open(hwdef_h) as source_file:
+            hwdefs = source_integer_definitions(source_file.read())
+    result = {}
+    for key, (macro, path) in DIRECT_THREAD_STACKS.items():
+        definitions = {}
+        try:
+            with open(os.path.join(srcroot, path)) as source_file:
+                definitions = source_integer_definitions(source_file.read())
+        except OSError:
+            pass
+        # Generated hwdef values override defaults protected by #ifndef.
+        definitions.update(hwdefs)
+        sizes = integer_expression(macro, definitions)
+        if sizes is not None:
+            result[key] = min(sizes)
     return result
 
 
@@ -1752,15 +1854,140 @@ def thread_key(name):
     for pattern, key in THREAD_NAME_MAP:
         if re.match(pattern, name):
             return key
-    return name
+    # @SYS/threads.txt prints names with %-13.13s.
+    return name[:13]
 
 
-def registered_thread_entries(analyser):
-    '''map literal thread_create names to their bound method wrappers;
-    variable names remain covered by explicit THREAD_ENTRIES mappings'''
+def split_arguments(text):
+    '''split a C++ argument list without splitting nested expressions'''
+    result = []
+    start = 0
+    level = 0
+    quote = None
+    escaped = False
+    for i, char in enumerate(text):
+        if quote is not None:
+            if escaped:
+                escaped = False
+            elif char == '\\':
+                escaped = True
+            elif char == quote:
+                quote = None
+        elif char in ('"', "'"):
+            quote = char
+        elif char in '([{':
+            level += 1
+        elif char in ')]}':
+            level -= 1
+        elif char == ',' and level == 0:
+            result.append(text[start:i].strip())
+            start = i + 1
+    result.append(text[start:].strip())
+    return result
+
+
+def thread_create_arguments(statement):
+    m = re.search(r'\bhal\.scheduler\s*->\s*thread_create\s*\(', statement)
+    if m is None:
+        return None
+    start = m.end()
+    level = 1
+    quote = None
+    escaped = False
+    for i in range(start, len(statement)):
+        char = statement[i]
+        if quote is not None:
+            if escaped:
+                escaped = False
+            elif char == '\\':
+                escaped = True
+            elif char == quote:
+                quote = None
+        elif char in ('"', "'"):
+            quote = char
+        elif char == '(':
+            level += 1
+        elif char == ')':
+            level -= 1
+            if level == 0:
+                return split_arguments(statement[start:i])
+    return []
+
+
+def integer_expression(expr, definitions):
+    '''evaluate a side-effect-free integer constant expression'''
+    binary = {ast.Add: lambda a, b: a + b, ast.Sub: lambda a, b: a - b,
+              ast.Mult: lambda a, b: a * b, ast.FloorDiv: lambda a, b: a // b,
+              ast.Div: lambda a, b: a // b, ast.Mod: lambda a, b: a % b,
+              ast.LShift: lambda a, b: a << b, ast.RShift: lambda a, b: a >> b,
+              ast.BitOr: lambda a, b: a | b, ast.BitAnd: lambda a, b: a & b,
+              ast.BitXor: lambda a, b: a ^ b}
+    unary = {ast.UAdd: lambda a: a, ast.USub: lambda a: -a, ast.Invert: lambda a: ~a}
+
+    def evaluate(node, active):
+        if isinstance(node, ast.Constant) and isinstance(node.value, int):
+            return {node.value}
+        if isinstance(node, ast.Name) and node.id not in active:
+            values = set()
+            for value in definitions.get(node.id, ()):
+                values.update(parse(value, active | {node.id}))
+            return values
+        if isinstance(node, ast.BinOp) and type(node.op) in binary:
+            left = evaluate(node.left, active)
+            right = evaluate(node.right, active)
+            division = isinstance(node.op, (ast.Div, ast.FloorDiv, ast.Mod))
+            return {binary[type(node.op)](a, b) for a in left for b in right if not (b == 0 and division)}
+        if isinstance(node, ast.UnaryOp) and type(node.op) in unary:
+            return {unary[type(node.op)](a) for a in evaluate(node.operand, active)}
+        return set()
+
+    def parse(value, active):
+        value = re.sub(r'(?<=\d)[uUlL]+\b', '', value)
+        value = re.sub(r'\b(?:uint(?:8|16|32|64)_t|int(?:8|16|32|64)_t|size_t)\s*\(', '(', value)
+        try:
+            return evaluate(ast.parse(value, mode='eval').body, active)
+        except SyntaxError:
+            return set()
+
+    values = parse(expr, set())
+    return values or None
+
+
+def source_integer_definitions(text):
+    result = {}
+    for name, value in re.findall(r'^\s*#\s*define\s+([A-Za-z_]\w*)\s+([^\n/]+)', text, re.M):
+        result.setdefault(name, []).append(value.strip())
+    pattern = (r'\b(?:static\s+)?(?:constexpr\s+)?const\s+[A-Za-z_:][\w:<>]*\s+'
+               r'([A-Za-z_]\w*)\s*=\s*([^;]+);')
+    for name, value in re.findall(pattern, text):
+        result.setdefault(name, []).append(value.strip())
+    return result
+
+
+def thread_create_statement(analyser, path, lineno):
+    lines = []
+    for n in range(max(1, lineno - 11), lineno):
+        line = analyser.source_line(path, n)
+        if line is not None:
+            lines.append(line)
+    statement = ''.join(lines).rsplit(';', 1)[-1]
+    for n in range(lineno, lineno + 12):
+        line = analyser.source_line(path, n)
+        if line is None:
+            break
+        statement += line
+        if ';' in line:
+            break
+    return statement
+
+
+def registered_threads(analyser):
+    '''map compiled thread_create sites to entries and requested stack sizes'''
     wrappers = [(f, analyser.p.demangle(f)) for f in analyser.p.all_funcs()
                 if 'method_wrapper' in analyser.p.demangle(f)]
-    result = {}
+    entries = {}
+    allocations = {}
+    errors = []
     seen_sites = set()
     for f in analyser.p.all_funcs():
         for _, loc in f.edges:
@@ -1769,32 +1996,55 @@ def registered_thread_entries(analyser):
                 continue
             seen_sites.add(loc)
             path, lineno = m.group(1), int(m.group(2))
-            lines = []
-            for n in range(max(1, lineno - 11), lineno):
-                line = analyser.source_line(path, n)
-                if line is not None:
-                    lines.append(line)
-            statement = ''.join(lines).rsplit(';', 1)[-1]
-            for n in range(lineno, lineno + 12):
-                line = analyser.source_line(path, n)
-                if line is None:
-                    break
-                statement += line
-                if ';' in line:
-                    break
+            statement = thread_create_statement(analyser, path, lineno)
+            args = thread_create_arguments(statement)
+            if args is None:
+                continue
+            site = '%s:%u' % (path, lineno)
+            if len(args) != 5:
+                errors.append('%s: cannot parse thread_create arguments' % site)
+                continue
             tm = re.search(r'thread_create\s*\(\s*FUNCTOR_BIND(?:_MEMBER)?\s*\('
                            r'\s*(?:this\s*,\s*)?&([A-Za-z_][A-Za-z0-9_:]*)\s*,\s*void\s*\)'
-                           r'\s*,\s*"([^"]+)"', statement)
+                           r'\s*,', statement)
             if tm is None:
+                errors.append('%s: cannot determine thread entry from %s' % (site, args[0]))
                 continue
-            method, name = tm.groups()
-            name = thread_key(name)
+            method = tm.group(1)
             # the registration may omit the enclosing namespace
             marker = re.compile(r'&(?:[A-Za-z_]\w*::)*' + re.escape(method) + '>')
             matches = [wrapper for wrapper, demangled in wrappers if marker.search(demangled)]
+            nm = re.fullmatch(r'"([^"]+)"', args[1])
+            if nm is not None:
+                name = thread_key(nm.group(1))
+            else:
+                explicit = {key for key, pattern in THREAD_ENTRIES
+                            if any(re.search(pattern, analyser.p.demangle(wrapper)) for wrapper in matches)}
+                if len(explicit) != 1:
+                    errors.append('%s: cannot determine thread name from %s' % (site, args[1]))
+                    continue
+                name = explicit.pop()
             if matches:
-                result.setdefault(name, set()).update(matches)
-    return {name: sorted(matches, key=lambda f: f.title) for name, matches in result.items()}
+                entries.setdefault(name, set()).update(matches)
+            source = analyser.source_line(path, 1)
+            fullpath = path if os.path.isabs(path) else os.path.join(analyser.srcroot, path)
+            try:
+                with open(fullpath) as source_file:
+                    source = ''.join(source_file.readlines()[:lineno])
+            except OSError:
+                source = source or ''
+            sizes = integer_expression(args[2], source_integer_definitions(source))
+            if sizes is None:
+                errors.append('%s: cannot determine stack size from %s' % (site, args[2]))
+            else:
+                size = min(sizes)
+                allocations[name] = min(size, allocations.get(name, size))
+    return ({name: sorted(matches, key=lambda f: f.title) for name, matches in entries.items()},
+            allocations, errors)
+
+
+def registered_thread_entries(analyser):
+    return registered_threads(analyser)[0]
 
 
 def main():
@@ -1827,9 +2077,6 @@ def main():
 
     if args.elf and not os.path.exists(args.elf):
         parser.error('%s does not exist' % args.elf)
-    if args.check and not dump_files:
-        parser.error('--check needs the IPA call graph dumps; see --help for build flags')
-
     prog = Program(args.cxxfilt)
     prog.lto = any(tu_of(f) == 'LTO' for f in ci_files)
     classes = ClassModel()
@@ -1849,16 +2096,27 @@ def main():
         # LTO partitions are named after their link output; drop other firmware's
         stem = os.path.basename(args.elf) + '.'
         lto = [f for f in ci_files + dump_files if tu_of(f) == 'LTO']
-        if any(os.path.basename(f).startswith(stem) for f in lto):
-            foreign = {f for f in lto if not os.path.basename(f).startswith(stem)}
-            if foreign:
-                print('ignoring %u LTO graph files from other firmware' % len(foreign))
-                ci_files = [f for f in ci_files if f not in foreign]
-                dump_files = [f for f in dump_files if f not in foreign]
+        foreign = {f for f in lto if not os.path.basename(f).startswith(stem)}
+        if foreign:
+            print('ignoring %u LTO graph files from other firmware' % len(foreign))
+            ci_files = [f for f in ci_files if f not in foreign]
+            dump_files = [f for f in dump_files if f not in foreign]
         newer = graph_files_newer_than_elf(ci_files + dump_files, args.elf)
         if newer:
             parser.error('%u call graph files are newer than %s; rebuild this firmware before analysing it' %
                          (len(newer), args.elf))
+    if args.check and not dump_files:
+        parser.error('--check needs the IPA call graph dumps; see --help for build flags')
+    if args.check:
+        linked_units = classes.cu_names.union(tu_of(f) for f in ci_files)
+        missing = {tu for tu in linked_units if tu.endswith(('.cpp', '.cc', '.cxx', '.C'))}
+        missing.difference_update(tu_of(f) for f in dump_files)
+        if missing:
+            parser.error('missing IPA call graph dumps for ' + ', '.join(sorted(missing)))
+        missing = {tu for tu in classes.cu_names if tu.endswith(('.cpp', '.cc', '.cxx', '.C'))}
+        missing.difference_update(tu_of(f) for f in ci_files)
+        if missing:
+            parser.error('missing .ci call graphs for ' + ', '.join(sorted(missing)))
     try:
         prog.load_ci(ci_files)
         prog.load_cgraph_dumps(dump_files)
@@ -1879,27 +2137,36 @@ def main():
             if f.name == '__port_switch':
                 f.size = 0
     suppressions = load_suppressions(args.suppressions) if os.path.exists(args.suppressions) else []
+    call_limits = []
+    dynamic_limits = []
     try:
-        call_limits = load_call_limits(args.suppressions) if os.path.exists(args.suppressions) else []
+        if os.path.exists(args.suppressions):
+            call_limits = load_external_annotations(args.suppressions, 'StackCallLimit')
+            dynamic_limits = load_external_annotations(args.suppressions, 'StackDynamicMax')
+        a = Analyser(prog, classes, os.path.abspath(args.srcroot), os.path.abspath(args.builddir),
+                     args.cut if args.cut is not None else DEFAULT_CUT, args.functors, suppressions, call_limits,
+                     dynamic_limits)
     except ValueError as e:
         parser.error(str(e))
-    a = Analyser(prog, classes, os.path.abspath(args.srcroot), os.path.abspath(args.builddir),
-                 args.cut if args.cut is not None else DEFAULT_CUT, args.functors, suppressions, call_limits)
-    allocs = static_allocations(prog, classes, ctx)
+    reserved = None if ctx is None else ctx + guard_page_size(args.builddir)
+    allocs = static_allocations(prog, classes, reserved)
     if ctx is not None:
         print('stack sizes exclude %u bytes for saved contexts' % ctx)
 
     entries = {}
-    explicit_entries = set()
     for key, pattern in THREAD_ENTRIES:
         r = re.compile(pattern)
         matches = [f for f in prog.all_funcs() if r.search(prog.demangle(f))]
         if matches:
             entries[key] = matches
-            explicit_entries.add(key)
-    for key, matches in registered_thread_entries(a).items():
+    runtime_entries, runtime_sizes, registration_errors = registered_threads(a)
+    runtime_sizes.update(direct_thread_sizes(a.srcroot, args.builddir))
+    for key, matches in runtime_entries.items():
         known = {f.title for f in entries.get(key, ())}
         entries.setdefault(key, []).extend(f for f in matches if f.title not in known)
+    if reserved is not None and 'ch_thread' in classes.struct_sizes:
+        for key, size in runtime_sizes.items():
+            allocs[key] = runtime_allocation(size, classes, reserved)
     how = {}
     for h, n in a.site_info.values():
         how[h] = how.get(h, 0) + 1
@@ -1914,13 +2181,13 @@ def main():
     if args.threads:
         for name, total, used in parse_threads_txt(args.threads):
             key = thread_key(name)
-            if ctx is not None and key != 'ISR':
-                total -= ctx
+            if reserved is not None and key != 'ISR':
+                total -= reserved
             rows.append((name, key, total, used))
     else:
         rows = [(k, k, None, None) for k in entries]
-    # explicit roots keep their recursion check when absent from the snapshot
-    for key in list(allocs) + [k for k in sorted(explicit_entries) if k in entries]:
+    # threads absent from the snapshot keep their recursion and frame checks
+    for key in list(allocs) + sorted(entries):
         if not any(k == key for _, k, _, _ in rows):
             rows.append((key, key, None, None))
 
@@ -1935,8 +2202,9 @@ def main():
     print('%-14s %6s %7s %7s %7s %8s %s' % ('thread', 'alloc', 'runtime', 'static', 'margin',
                                             'unresolv', 'entry'))
     failures = []
-    incomplete = []
+    incomplete = list(registration_errors)
     unbounded_recursion = {}
+    unbounded_dynamic = {}
     checked = 0
     for name, key, total, used in rows:
         if key == 'ISR':
@@ -1952,6 +2220,8 @@ def main():
             if total is not None:
                 incomplete.append('%s: no entry point found' % name)
             continue
+        if total is None:
+            incomplete.append('%s: stack size unknown' % name)
         try:
             v = a.variant(name, key)
         except ValueError as e:
@@ -1973,21 +2243,21 @@ def main():
                 path = levels[:i] + p
             above += lv.size
         unresolved, dynamic, cycles = v.reachable(roots + levels, skip)
-        margin = '' if total is None else str(total - depth)
-        # Explicit thread roots predate dynamic discovery and must retain
-        # strict recursion checking even when their allocation is unknown.
-        # Dynamically discovered unsized threads remain report-only.
-        if total is not None or key in explicit_entries:
-            for c in cycles & v.unbounded:
-                members = v.cycles[c]
-                signature = tuple(sorted({v.source_function(m) for m in members}))
-                if signature not in unbounded_recursion:
-                    unbounded_recursion[signature] = (set(), {v.source_function(m): m for m in members})
-                unbounded_recursion[signature][0].add(name)
+        required = max(depth, used or 0)
+        margin = '' if total is None else str(total - required)
+        # a cycle or a dynamic frame needs a bound even if the stack size is unknown
+        for c in cycles & v.unbounded:
+            members = v.cycles[c]
+            signature = tuple(sorted({v.source_function(m) for m in members}))
+            if signature not in unbounded_recursion:
+                unbounded_recursion[signature] = (set(), {v.source_function(m): m for m in members})
+            unbounded_recursion[signature][0].add(name)
+        for x in dynamic:
+            unbounded_dynamic.setdefault(v.source_function(x), (set(), x))[0].add(name)
         if total is not None:
             checked += 1
-            if depth + args.margin > total:
-                failures.append((name, total, depth, path))
+            if required + args.margin > total:
+                failures.append((name, total, required, path))
         flags = []
         if dynamic:
             flags.append('dynamic frames')
@@ -2024,8 +2294,8 @@ def main():
         for key, sym in THREAD_WORKING_AREAS.items():
             if sym in prog.sym_values and key not in allocs:
                 incomplete.append('%s: stack size unknown, %s missing from DWARF' % (key, '/'.join(THREAD_STRUCTS)))
-        # Unresolved calls and dynamic frames are reported separately.
-        # A recursive cycle without sufficient bounds cannot pass --check.
+        # Unresolved calls are reported separately. A recursive cycle or
+        # dynamic frame without a bound cannot pass --check.
         print('checked %u threads with known stack sizes, %u can overflow' % (checked, len(failures)))
         for msg in incomplete:
             print('INCOMPLETE: %s' % msg)
@@ -2037,6 +2307,9 @@ def main():
                 bound = a.call_limit(m)
                 note = 'max simultaneous calls %u' % bound if bound is not None else 'no source bound'
                 print('        %s  %s (%s)' % (prog.demangle(m), m.loc, note))
+        for sym, (threads, f) in sorted(unbounded_dynamic.items()):
+            print('DYNAMIC FRAME: %s; add @StackDynamicMax: N bytes to %s  %s' %
+                  (', '.join(sorted(threads)), prog.demangle(f), f.loc))
         for name, total, depth, path in failures:
             print('STACK OVERFLOW: %s needs up to %u bytes of its %u byte stack, deepest path:' % (name, depth, total))
             for p in path:
@@ -2044,7 +2317,7 @@ def main():
                     print('           %s' % p)
                 else:
                     print('    %6u %s' % (p.size, prog.describe(p)[:140]))
-        if failures or incomplete or unbounded_recursion:
+        if failures or incomplete or unbounded_recursion or unbounded_dynamic:
             sys.exit(1)
 
 

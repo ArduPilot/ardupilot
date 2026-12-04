@@ -30,9 +30,9 @@
 # Delays reached below that loop cannot run the normal vehicle receiver.
 ^AP_HAL::Scheduler::call_delay_cb\( -> ^AP_Vehicle::scheduler_delay_callback\( via ^AP_BoardConfig::throw_error_loop\(
 
-# The restricted receiver calls the shared arm/disarm handler only for
+# The restricted command dispatcher calls the arm/disarm handler only for
 # param1=0. Its arming branch is unreachable, while disarming stays counted.
-^GCS_MAVLINK::handle_command_component_arm_disarm\( -> ^AP_Arming(_\w+)?::arm\( via ^GCS_MAVLINK::handle_config_error_message\( through ^GCS_MAVLINK::handle_command_component_arm_disarm\(
+^GCS_MAVLINK::handle_command_component_arm_disarm\( -> ^AP_Arming(_\w+)?::arm\( via ^GCS_MAVLINK::handle_restricted_command\( through ^GCS_MAVLINK::handle_command_component_arm_disarm\(
 
 # AP_Logger_File::StartNewLogOK() is false in the main thread and
 # AP_Logger_Backend::StartNewLogOK() is false outside it, so writes never
@@ -157,3 +157,39 @@
 # so the NAV_LAND issued directly by _enter() cannot become a VTOL landing.
 ^Plane::start_command\( -> ^QuadPlane::do_vtol_takeoff\( via ^ModeAutoLand::(_enter|update)\( through ^Plane::start_command\(
 ^Plane::start_command\( -> ^QuadPlane::do_vtol_land\( via ^ModeAutoLand::_enter\( through ^Plane::start_command\(
+
+# A delay callback runs only a short list of commands, none of which
+# reaches the vehicle's command dispatcher. Its arm/disarm command only
+# disarms, and nothing else arms from a delay callback.
+^GCS_MAVLINK::dispatch_command_int_packet\( -> ^GCS_MAVLINK(_\w+)?::handle_command_int_packet\( via ^AP_Vehicle::scheduler_delay_callback\(
+^GCS_MAVLINK::handle_command_component_arm_disarm\( -> ^AP_Arming(_\w+)?::arm\( via ^AP_Vehicle::scheduler_delay_callback\(
+
+# Lua's recursion is bounded by the interpreter's own limits rather than
+# annotations in the bundled sources. These rules count one level of each.
+# Re-entry from metamethods, generic for, error handlers and __gc finalizers
+# is limited to LUAI_MAXCCALLS nested C calls by luaD_call().
+[Scripting] ^(luaV_execute|luaT_callTM|luaG_errormsg)$ -> ^luaD_call(noyield)?$ leaf
+[Scripting] ^GCTM$ -> ^luaD_pcall$ leaf
+# An emergency collection only frees or shrinks blocks, so it cannot start
+# another one.
+[Scripting] ^luaM_realloc_$ -> ^luaC_fullgc$ via ^luaC_fullgc$
+# A coroutine error is re-thrown once, to the main thread's handler.
+[Scripting] ^luaD_throw$ -> ^luaD_throw$ leaf
+# Without any handler, luaD_throw() sets the error object for the panic
+# function. A memory error there uses the preallocated message.
+[Scripting] . -> ^luaD_throw$ via ^seterrorobj$ leaf
+# A second error while formatting an error message overflows the reserved
+# error stack and throws LUA_ERRERR from luaD_growstack().
+[Scripting] . -> ^luaG_runerror$ via ^luaG_runerror$ leaf
+# luaO_pushvfstring() formats a non-printable %c with "<\\%d>" only.
+[Scripting] ^luaO_pushvfstring$ -> ^luaO_pushfstring$ via ^luaO_pushvfstring$
+# luaO_pushvfstring() concatenates only strings, so no __concat metamethod.
+[Scripting] ^luaV_concat$ -> ^luaT_trybinTM$ via ^luaO_pushvfstring$
+# luaH_resize() sizes the table for every key, and luaH_newkey() calls
+# luaH_set() only after resizing, so a nested insert cannot resize again.
+[Scripting] ^luaH_(set|setint)$ -> ^luaH_newkey$ via ^luaH_newkey$ leaf
+[Scripting] ^luaH_resize$ -> ^luaH_(set|setint)$ leaf
+# Each nested getobjname() starts from an earlier instruction.
+[Scripting] ^kname$ -> ^getobjname$ leaf
+# Marking a userdata marks its metatable without recursing further.
+[Scripting] ^reallymarkobject$ -> ^reallymarkobject$ leaf
