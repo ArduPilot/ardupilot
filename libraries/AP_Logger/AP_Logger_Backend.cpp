@@ -197,11 +197,10 @@ bool AP_Logger_Backend::Write_Emit_FMT(uint8_t msg_type)
     return true;
 }
 
+// @StackDynamicMax: 128
+// longer messages are built on the heap
 bool AP_Logger_Backend::Write(const uint8_t msg_type, va_list arg_list, bool is_critical, bool is_streaming)
 {
-    // stack-allocate a buffer so we can WriteBlock(); this could be
-    // 255 bytes!  If we were willing to lose the WriteBlock
-    // abstraction we could do WriteBytes() here instead?
     const char *fmt  = nullptr;
     uint8_t msg_len;
     AP_Logger::log_write_fmt *f;
@@ -220,7 +219,22 @@ bool AP_Logger_Backend::Write(const uint8_t msg_type, va_list arg_list, bool is_
         return false;
     }
 
-    uint8_t buffer[msg_len];
+    if (msg_len <= 128) {
+        uint8_t buffer[msg_len];
+        return Write_buffer(buffer, msg_type, fmt, msg_len, arg_list, is_critical, is_streaming);
+    }
+    uint8_t *buffer = (uint8_t *)malloc(msg_len);
+    if (buffer == nullptr) {
+        return false;
+    }
+    const bool ret = Write_buffer(buffer, msg_type, fmt, msg_len, arg_list, is_critical, is_streaming);
+    free(buffer);
+    return ret;
+}
+
+bool AP_Logger_Backend::Write_buffer(uint8_t *buffer, const uint8_t msg_type, const char *fmt, const uint8_t msg_len,
+                                     va_list arg_list, bool is_critical, bool is_streaming)
+{
     uint8_t offset = 0;
     buffer[offset++] = HEAD_BYTE1;
     buffer[offset++] = HEAD_BYTE2;
