@@ -455,6 +455,10 @@ for t in $CI_BUILD_TARGET; do
         $waf clean
         $waf plane
         Tools/scripts/stack_analysis.py build/CubeOrange --elf build/CubeOrange/bin/arduplane --check
+        echo "Building CubeOrange copter for static stack analysis"
+        $waf clean
+        $waf copter
+        Tools/scripts/stack_analysis.py build/CubeOrange --elf build/CubeOrange/bin/arducopter --check
         continue
     fi
 
