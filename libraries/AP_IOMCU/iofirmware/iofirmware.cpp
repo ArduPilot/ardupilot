@@ -1334,27 +1334,32 @@ void AP_IOMCU_FW::rcout_config_update(void)
 {
     // channels cannot be changed from within a lock zone
     // so needs to be done here
-    if (GPIO.channel_mask != last_GPIO_channel_mask) {
+    // the masks are written from the FMU packet interrupt, so take a
+    // single copy of each: applying one value and recording another
+    // leaves channels disabled until the FMU next changes the mask
+    const uint8_t gpio_channel_mask = GPIO.channel_mask;
+    if (gpio_channel_mask != last_GPIO_channel_mask) {
         for (uint8_t i=0; i<8; i++) {
-            if ((GPIO.channel_mask & (1U << i)) != 0) {
+            if ((gpio_channel_mask & (1U << i)) != 0) {
                 hal.rcout->disable_ch(i);
                 hal.gpio->pinMode(101+i, HAL_GPIO_OUTPUT);
             } else {
                 hal.rcout->enable_ch(i);
             }
         }
-        last_GPIO_channel_mask = GPIO.channel_mask;
+        last_GPIO_channel_mask = gpio_channel_mask;
     }
 
-    if (last_channel_mask != reg_setup.channel_mask) {
+    const uint16_t channel_mask = reg_setup.channel_mask;
+    if (last_channel_mask != channel_mask) {
         for (uint8_t i=0; i<IOMCU_MAX_CHANNELS; i++) {
-            if (reg_setup.channel_mask & 1U << i) {
+            if (channel_mask & 1U << i) {
                 hal.rcout->enable_ch(i);
             } else {
                 hal.rcout->disable_ch(i);
             }
         }
-        last_channel_mask = reg_setup.channel_mask;
+        last_channel_mask = channel_mask;
         // channel enablement will affect the reported output mode
         uint32_t output_mask = 0;
         reg_status.rcout_mode = hal.rcout->get_output_mode(output_mask);
