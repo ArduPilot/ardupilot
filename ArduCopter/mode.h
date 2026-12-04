@@ -102,6 +102,7 @@ public:
         AUTOROTATE =   26,  // Autonomous autorotation
         AUTO_RTL =     27,  // Auto RTL, this is not a true mode, AUTO will report as this mode if entered to perform a DO_LAND_START Landing sequence
         TURTLE =       28,  // Flip over after crash
+        SWARM_DROP =    29,  // fly to lat/lon/alt received in NODE_SERVICE message from node 0
 
         // Mode number 30 reserved for "offboard" for external/lua control.
 
@@ -2044,6 +2045,46 @@ protected:
     float wp_bearing_deg() const override;
 
     uint32_t last_log_ms;   // system time of last time desired velocity was logging
+};
+#endif
+
+#if MODE_SWARM_DROP_ENABLED
+class ModeSwarmDrop : public Mode {
+
+public:
+    // Inherit constructor
+    using Mode::Mode;
+    Number mode_number() const override { return Number::SWARM_DROP; }
+
+    bool init(bool ignore_checks) override;
+    void run() override;
+
+    bool requires_position() const override { return true; }
+    bool has_manual_throttle() const override { return false; }
+    bool allows_arming(AP_Arming::Method method) const override { return false; }
+    bool is_autopilot() const override { return true; }
+
+    // called by the GCS_MAVLink layer for every NODE_SERVICE message received
+    void handle_node_service(const mavlink_node_service_t &packet);
+
+    // broadcast this vehicle's NODE_SERVICE (own NODE_ID and position), called at 1Hz in every mode
+    void send_node_status() const;
+
+protected:
+
+    const char *name() const override { return "SWARM DROP"; }
+    const char *name4() const override { return "SWMD"; }
+    float wp_distance_m() const override;
+    float wp_bearing_deg() const override;
+
+private:
+
+    // send the stored target to the waypoint controller
+    void start_to_target();
+
+    Location target_loc;            // latest target from node 0
+    bool have_target;               // true once a valid target has been received
+    bool reached_notified;          // true once "target reached" has been reported
 };
 #endif
 

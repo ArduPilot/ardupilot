@@ -743,6 +743,11 @@ public:
     void *mode_flip_ptr;
 #endif
 
+#if MODE_SWARM_DROP_ENABLED
+    AP_Int16 node_id;          // NODE_ID
+    AP_Float node_speed_ms;    // NODE_SPEED (m/s)
+#endif
+
 };
 
 extern const AP_Param::Info        var_info[];

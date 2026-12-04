@@ -150,7 +150,7 @@ const AP_Param::Info Copter::var_info[] = {
     // @Param: FLTMODE1
     // @DisplayName: Flight Mode 1
     // @Description: Flight mode when pwm of Flightmode channel(FLTMODE_CH) is <= 1230
-    // @Values: 0:Stabilize,1:Acro,2:AltHold,3:Auto,4:Guided,5:Loiter,6:RTL,7:Circle,9:Land,11:Drift,13:Sport,14:Flip,15:AutoTune,16:PosHold,17:Brake,18:Throw,19:Avoid_ADSB,20:Guided_NoGPS,21:Smart_RTL,22:FlowHold,23:Follow,24:ZigZag,25:SystemID,26:Heli_Autorotate,27:Auto RTL,28:Turtle
+    // @Values: 0:Stabilize,1:Acro,2:AltHold,3:Auto,4:Guided,5:Loiter,6:RTL,7:Circle,9:Land,11:Drift,13:Sport,14:Flip,15:AutoTune,16:PosHold,17:Brake,18:Throw,19:Avoid_ADSB,20:Guided_NoGPS,21:Smart_RTL,22:FlowHold,23:Follow,24:ZigZag,25:SystemID,26:Heli_Autorotate,27:Auto RTL,28:Turtle,29:Swarm Drop
     // @User: Standard
     GARRAY(flight_modes, 0, "FLTMODE1", (uint8_t)FLIGHT_MODE_1),
 
@@ -1190,6 +1190,24 @@ const AP_Param::GroupInfo ParametersG2::var_info2[] = {
     // @Group: FLIP_
     // @Path: mode_flip.cpp
     AP_SUBGROUPPTR(mode_flip_ptr, "FLIP_", 23, ParametersG2, ModeFlip),
+#endif
+
+#if MODE_SWARM_DROP_ENABLED
+    // @Param: NODE_ID
+    // @DisplayName: Node ID
+    // @Description: ID of this node. NODE_SERVICE messages are accepted by SWARM DROP mode when their node_id is 0.
+    // @Range: 1 255
+    // @User: Standard
+    AP_GROUPINFO("NODE_ID", 25, ParametersG2, node_id, 1),
+
+    // @Param: NODE_SPEED
+    // @DisplayName: Node Speed
+    // @Description: Horizontal speed used by SWARM DROP mode when flying to a node target.
+    // @Units: m/s
+    // @Range: 0.5 20
+    // @Increment: 0.1
+    // @User: Standard
+    AP_GROUPINFO("NODE_SPEED", 26, ParametersG2, node_speed_ms, 5.0f),
 #endif
 
     // ID 62 is reserved for the AP_SUBGROUPEXTENSION

@@ -223,6 +223,7 @@ public:
     friend class ModeSystemId;
     friend class ModeThrow;
     friend class ModeZigZag;
+    friend class ModeSwarmDrop;
     friend class ModeAutorotate;
     friend class ModeTurtle;
 
@@ -1116,6 +1117,9 @@ private:
 #endif
 #if MODE_FLOWHOLD_ENABLED
     ModeFlowHold mode_flowhold;
+#endif
+#if MODE_SWARM_DROP_ENABLED
+    ModeSwarmDrop mode_swarm_drop;
 #endif
 #if MODE_ZIGZAG_ENABLED
     ModeZigZag mode_zigzag;

@@ -1295,6 +1295,16 @@ void GCS_MAVLINK_Copter::handle_message(const mavlink_message_t &msg)
         copter.g2.toy_mode.handle_message(msg);
         break;
 #endif
+
+#if MODE_SWARM_DROP_ENABLED
+    case MAVLINK_MSG_ID_NODE_SERVICE: {
+        mavlink_node_service_t packet;
+        mavlink_msg_node_service_decode(&msg, &packet);
+        copter.mode_swarm_drop.handle_node_service(packet);
+        break;
+    }
+#endif
+
     default:
         GCS_MAVLINK::handle_message(msg);
         break;
@@ -1528,6 +1538,9 @@ uint8_t GCS_MAVLINK_Copter::send_available_mode(uint8_t index) const
 #endif
 #if MODE_ZIGZAG_ENABLED
         &copter.mode_zigzag,
+#endif
+#if MODE_SWARM_DROP_ENABLED
+        &copter.mode_swarm_drop,
 #endif
 #if MODE_SYSTEMID_ENABLED
         (Mode *)copter.g2.mode_systemid_ptr,

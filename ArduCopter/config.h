@@ -245,6 +245,12 @@
 #endif
 
 //////////////////////////////////////////////////////////////////////////////
+// Swarm Drop - fly to position received in NODE_SERVICE mavlink message
+#ifndef MODE_SWARM_DROP_ENABLED
+# define MODE_SWARM_DROP_ENABLED 1
+#endif
+
+//////////////////////////////////////////////////////////////////////////////
 // ZigZag - allow vehicle to fly in a zigzag manner with predefined point A B
 #ifndef MODE_ZIGZAG_ENABLED
 # define MODE_ZIGZAG_ENABLED 1
