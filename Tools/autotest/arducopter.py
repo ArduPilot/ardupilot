@@ -22413,6 +22413,62 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.disarm_vehicle()
         self.context_pop()
 
+    def AP_AvoidanceVertical(self):
+        '''ADSB avoidance descends away from threats above and climbs away from threats below'''
+        self.set_parameters({
+            "AVD_ENABLE": 1,
+            "ADSB_TYPE": 1,  # mavlink
+            "AVD_F_ACTION": mavutil.mavlink.MAV_COLLISION_ACTION_ASCEND_OR_DESCEND,
+            "RTL_ALT_M": 15,  # AVOID_ADSB will not descend below this
+        })
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+        self.takeoff(40, mode='GUIDED')
+
+        def avoid_threat(threat_offset_up_m, expect_climb):
+            here = self.get_location()
+            # test_adsb_send_threatening_adsb_message places the threat 10m
+            # above the passed location; offset to get the requested height
+            threat_loc = copy.copy(here)
+            threat_loc.offset_up_m(threat_offset_up_m - 10)
+            start_alt = self.get_altitude(relative=True)
+            self.test_adsb_send_threatening_adsb_message(threat_loc)
+            self.wait_mode('AVOID_ADSB')
+            min_alt = start_alt
+            max_alt = start_alt
+            tstart = self.get_sim_time()
+            while self.get_sim_time_cached() - tstart < 6:
+                # keep the stationary threat alive
+                self.test_adsb_send_threatening_adsb_message(threat_loc)
+                alt = self.get_altitude(relative=True)
+                min_alt = min(min_alt, alt)
+                max_alt = max(max_alt, alt)
+                self.delay_sim_time(0.5, reason="poll interval")
+            self.progress("start=%.1fm min=%.1fm max=%.1fm" % (start_alt, min_alt, max_alt))
+            if expect_climb:
+                if start_alt - min_alt > 2:
+                    raise NotAchievedException("Descended towards threat below")
+                if max_alt - start_alt < 5:
+                    raise NotAchievedException("Did not climb away from threat below")
+            else:
+                if max_alt - start_alt > 2:
+                    raise NotAchievedException("Climbed towards threat above")
+                if start_alt - min_alt < 5:
+                    raise NotAchievedException("Did not descend away from threat above")
+            # let the threat expire (AP_Avoidance drops obstacles after 5s)
+            self.delay_sim_time(10, reason="threat to expire")
+
+        self.start_subtest("Threat above: descend")
+        avoid_threat(10, expect_climb=False)
+
+        self.start_subtest("Threat below: climb")
+        self.change_mode('GUIDED')
+        self.fly_guided_move_local(0, 0, 40)
+        avoid_threat(-10, expect_climb=True)
+
+        self.change_mode('GUIDED')
+        self.do_RTL()
+
     def PAUSE_CONTINUE(self):
         '''Test MAV_CMD_DO_PAUSE_CONTINUE in AUTO mode'''
         self.load_mission(filename="copter_mission.txt", strict=False)
@@ -23622,6 +23678,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.RefindGPS,
             self.EK3SrcSwitchPosDownReset,
             self.AP_Avoidance,
+            self.AP_AvoidanceVertical,
             self.GPSBlending,
             self.GPSWeightedBlending,
             self.DataFlashErase,
