@@ -7980,21 +7980,16 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             })
             self.customise_SITL_commandline(["--serial5=sim:vicon:"])
             self.wait_ready_to_arm()
-            self.delay_sim_time(5, reason="Wait for visual position alignment")
-            position = self.get_local_position_NED()
-            log = self.dfreader_for_current_onboard_log()
-            latest = None
-            while True:
-                sample = log.recv_match(type="VISP")
-                if sample is None:
-                    break
-                latest = sample
-            if latest is None:
-                raise NotAchievedException("No visual position samples in log")
-            error = math.hypot(latest.PX - position.x, latest.PY - position.y)
-            self.progress(f"VISO_TYPE={backend} horizontal position difference: {error:.2f} m")
-            if error > 2:
-                raise NotAchievedException(f"Visual position differs from GPS-aided EKF by {error:.1f} m")
+            self.drain_mav()
+            position = self.assert_receive_message("LOCAL_POSITION_NED")
+            self.wait_current_onboard_log_contains_message(
+                "VISP",
+                timeout=5,
+                condition=(
+                    f"VISP.TimeUS >= {position.time_boot_ms * 1000} and VISP.Ign == 0 and "
+                    f"hypot(VISP.PX - {position.x}, VISP.PY - {position.y}) <= 2"
+                ),
+            )
 
     def GPSViconSwitching(self):
         """Fly GPS and Vicon switching test"""
