@@ -80,9 +80,10 @@ LUAI_FUNC TString *luaI_findshrstr (global_State *g, const char *str,
 LUAI_FUNC int luaI_imagefunction (lua_State *L, Proto *parent, int i);
 
 /* size the compiler's scanner table reaches before it is emptied of the
-   strings of functions already in an image: 512 nodes is 10KB on a 32-bit
-   build, against several times that for a large file's strings */
-#define LUA_IMAGE_TRIM_NODES  512
+   strings of functions already in an image: 256 nodes is 5KB on a 32-bit
+   build. Growing it to 512 first took 3KB more heap to build a 79KB file
+   on an RP2350, and 128 took no less than 256 */
+#define LUA_IMAGE_TRIM_NODES  256
 
 #endif
 
