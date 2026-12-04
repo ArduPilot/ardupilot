@@ -201,6 +201,8 @@ static uint32_t gen_dir_entry_mtime(const struct stat &st)
 
 // stat the entry named by entry->d_name in the directory path.  returns false
 // if it could not be stat'ed
+// @StackDynamicMax: 496
+// 238 byte request path, 255 byte name and 2 more
 static bool gen_dir_entry_stat(const char *path, const struct dirent *entry, struct stat &st)
 {
 #ifdef MAX_NAME_LEN
