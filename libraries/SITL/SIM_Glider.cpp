@@ -173,7 +173,7 @@ Vector3f Glider::getForce(float inputAileron, float inputElevator, float inputRu
     CY += m.deltaCYperRadianAil * aileron_rad;
     
     float Fx = -CA * qPa * m.Sref;
-    float Fy =  CY * qPa * m.Sref;
+    const auto Fy =  CY * qPa * m.Sref;
     float Fz = -CN * qPa * m.Sref;
 
     Vector3f ret = Vector3f(Fx, Fy, Fz);
