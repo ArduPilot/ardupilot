@@ -81,16 +81,18 @@ void AP_RangeFinder_LightWareI2C::sf20_disable_address_tagging()
 /*
   send a native command and check for an expected reply
  */
+// @StackDynamicMax: 40
+// replies are at most lx20_max_reply_len_bytes
 bool AP_RangeFinder_LightWareI2C::sf20_send_and_expect(const char* send_msg, const char* expected_reply)
 {
     const size_t expected_reply_len = strlen(expected_reply);
-    uint8_t rx_bytes[expected_reply_len + 1];
-    memset(rx_bytes, 0, sizeof(rx_bytes));
-
     if ((expected_reply_len > lx20_max_reply_len_bytes) ||
         (expected_reply_len < 2)) {
         return false;
     }
+
+    uint8_t rx_bytes[expected_reply_len + 1];
+    memset(rx_bytes, 0, sizeof(rx_bytes));
 
     if (!write_bytes((uint8_t*)send_msg,
                      strlen(send_msg))) {
