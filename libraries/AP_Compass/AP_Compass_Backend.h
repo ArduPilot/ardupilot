@@ -119,8 +119,11 @@ protected:
                            uint32_t max_samples = 10);
     void drain_accumulated_samples(const Vector3f *scale = NULL);
 
-    // register compass instance with the frontend
-    bool register_compass(uint32_t dev_id) WARN_IF_UNUSED;
+    // register compass instance with the frontend.  On success
+    // applies the rotation and force-external setting of the probe in
+    // progress, if any, and prints a "<name> found on bus N id N
+    // address 0xN" discovery message unless name is nullptr
+    bool register_compass(uint32_t dev_id, const char *name) WARN_IF_UNUSED;
 
     // set dev_id for an instance
     void set_dev_id(uint32_t dev_id);
