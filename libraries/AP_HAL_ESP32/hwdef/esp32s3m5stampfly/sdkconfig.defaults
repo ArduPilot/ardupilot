@@ -1,0 +1,11 @@
+# This file is intended to allow a board specific adaption of the sdkconfig.defaults in AP_HAL_ESP32/targets/
+# Configurations in this file take precedence over the ones in the targets folder
+
+# Enable High Performance Mode on Stampfly
+# Stampfly Flash comes back with JEDEC ID 0xC84017
+# This corresponds to GD25Q64C or GD25Q64E which both feature HPM 
+# The loop rate increases from ~230Hz to ~306Hz
+CONFIG_SPI_FLASH_HPM_ENA=y
+CONFIG_SPI_FLASH_HPM_DC_AUTO=y
+CONFIG_BOOTLOADER_FLASH_DC_AWARE=y
+CONFIG_ESPTOOLPY_FLASHFREQ_120M=y
