@@ -110,6 +110,15 @@ void Rover::failsafe_trigger(uint8_t failsafe_type, const char* type_str, bool o
                     set_mode(mode_hold, ModeReason::FAILSAFE);
                 }
                 break;
+            case FailsafeAction::Auto_DO_LAND_START_RTL:
+                if (mode_auto.jump_to_landing_sequence(ModeReason::FAILSAFE)) {
+                    break;
+                }
+                if (set_mode(mode_rtl, ModeReason::FAILSAFE)) {
+                    break;
+                }
+                set_mode(mode_hold, ModeReason::FAILSAFE);
+                break;
             case FailsafeAction::Terminate:
                 arming.disarm(AP_Arming::Method::FAILSAFE_ACTION_TERMINATE);
                 break;
@@ -138,6 +147,12 @@ void Rover::handle_battery_failsafe(const char* type_str, const int8_t action)
                 break;
             case FailsafeAction::Loiter_Hold:
                 if (!set_mode(mode_loiter, ModeReason::BATTERY_FAILSAFE)) {
+                    set_mode(mode_hold, ModeReason::BATTERY_FAILSAFE);
+                }
+                break;
+            case FailsafeAction::Auto_DO_LAND_START_RTL:
+                // not offered for battery failsafe; behave like RTL
+                if (!set_mode(mode_rtl, ModeReason::BATTERY_FAILSAFE)) {
                     set_mode(mode_hold, ModeReason::BATTERY_FAILSAFE);
                 }
                 break;
