@@ -10182,14 +10182,12 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.change_mode('AUTO')
 
         self.wait_current_waypoint(3)
-        # the 30 here is because the vehicle is pitching down and the
-        # gimbal is compensating
-        self.wait_mount_roll_pitch_yaw_deg(r=0, p=30, y=0)
+        # roll and pitch are reported relative to the horizon, so the
+        # vehicle pitching down to fly forward does not show here
+        self.wait_mount_roll_pitch_yaw_deg(r=0, p=0, y=0)
 
         self.wait_current_waypoint(5)
-        # the -15 here is because the vehicle is pitching down and the
-        # gimbal is compensating, and is being asked to pitch down 45 degrees
-        self.wait_mount_roll_pitch_yaw_deg(r=0, p=-15, y=0)
+        self.wait_mount_roll_pitch_yaw_deg(r=0, p=-45, y=0)
 
         self.wait_current_waypoint(7)
         self.wait_mount_roll_pitch_yaw_deg(y=45)
@@ -10412,8 +10410,59 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.set_rc(12, 1500)
             self.test_mount_pitch(0, 0.1, mavutil.mavlink.MAV_MOUNT_MODE_RC_TARGETING)
 
+    def assert_mount_neutral(self, neutral_tol_deg, neutral_follows_vehicle, timeout=5):
+        '''wait for the mount to report its neutral attitude.  A mount
+        which cannot stabilise itself points where the vehicle points
+        in neutral, and reports (horizon-relative) roll and pitch equal
+        to the vehicle's'''
+        tstart = self.get_sim_time()
+        while True:
+            expected_roll_deg = 0
+            expected_pitch_deg = 0
+            tol_deg = neutral_tol_deg
+            if neutral_follows_vehicle:
+                att = self.assert_receive_message('ATTITUDE')
+                expected_roll_deg = math.degrees(att.roll)
+                expected_pitch_deg = math.degrees(att.pitch)
+                tol_deg = max(neutral_tol_deg, 0.5)
+            mount_roll_deg, mount_pitch_deg, mount_yaw_deg, mount_yaw_is_absolute = self.get_mount_roll_pitch_yaw_deg()
+            if (abs(mount_roll_deg - expected_roll_deg) <= tol_deg and
+                    abs(mount_pitch_deg - expected_pitch_deg) <= tol_deg and
+                    abs(mount_yaw_deg) <= tol_deg):
+                return
+            if self.get_sim_time() - tstart > timeout:
+                raise NotAchievedException(
+                    "Mount not neutral (r=%f p=%f y=%f, want r=%f p=%f y=0 +/- %f)" % (
+                        mount_roll_deg, mount_pitch_deg, mount_yaw_deg,
+                        expected_roll_deg, expected_pitch_deg, tol_deg))
+
+    def hold_vehicle_attitude_hook(self, roll=0, pitch=0):
+        '''returns a message hook which keeps re-sending the GUIDED
+        attitude target (degrees), so the vehicle stays leaning for
+        longer than GUID_TIMEOUT'''
+        last_sent = [None]
+
+        def hook(mav, m):
+            if m.get_type() != 'ATTITUDE':
+                return
+            now = self.get_sim_time_cached()
+            if last_sent[0] is not None and now - last_sent[0] < 0.5:
+                return
+            last_sent[0] = now
+            self.mav.mav.set_attitude_target_send(
+                0, # time_boot_ms
+                1, # target sysid
+                1, # target compid
+                0, # bitmask of things to ignore
+                mavextra.euler_to_quat([math.radians(roll), math.radians(pitch), 0]), # att
+                0, # roll rate  (rad/s)
+                0, # pitch rate (rad/s)
+                0, # yaw rate   (rad/s)
+                0.5) # thrust, 0 to 1, translated to a climb/descent rate
+        return hook
+
     def mount_test_body(self, pitch_rc_neutral=1500, do_rate_tests=True, constrain_sysid_target=True, neutral_tol_deg=0,
-                        rc_targetting_pitch_tolerance=0.1):
+                        rc_targetting_pitch_tolerance=0.1, neutral_follows_vehicle=False):
         '''Test Camera/Antenna Mount - assumes a camera is set up and ready to go'''
         if True:
             # make sure we're getting gimbal device attitude status
@@ -10424,16 +10473,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
             # wait for mount to report neutral angles (external MAVLink gimbals may
             # have in-flight messages from the previous mode in the receive queue)
-            tstart = self.get_sim_time()
-            while True:
-                mount_roll_deg, mount_pitch_deg, mount_yaw_deg, mount_yaw_is_absolute = self.get_mount_roll_pitch_yaw_deg()
-                if (abs(mount_roll_deg) <= neutral_tol_deg and
-                        abs(mount_pitch_deg) <= neutral_tol_deg and
-                        abs(mount_yaw_deg) <= neutral_tol_deg):
-                    break
-                if self.get_sim_time() - tstart > 5:
-                    raise NotAchievedException("Mount not neutral (r=%f p=%f y=%f)" % (
-                        mount_roll_deg, mount_pitch_deg, mount_yaw_deg))
+            self.assert_mount_neutral(neutral_tol_deg, neutral_follows_vehicle)
 
             self.takeoff(30, mode='GUIDED')
 
@@ -10441,28 +10481,30 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             despitch = 10
             despitch_tolerance = 3
 
+            # keep the vehicle pitched while we look at the mount;
+            # a single attitude target times out after GUID_TIMEOUT
+            # and the vehicle levels, which hides frame errors in the
+            # reported mount attitude
             self.progress("Pitching vehicle")
-            self.do_pitch(despitch) # will time out!
+            hold_pitch = self.hold_vehicle_attitude_hook(pitch=despitch)
+            self.install_message_hook(hold_pitch)
+            try:
+                self.wait_pitch(despitch, despitch_tolerance)
 
-            self.wait_pitch(despitch, despitch_tolerance)
+                # check gimbal is still not stabilising
+                self.assert_mount_neutral(neutral_tol_deg, neutral_follows_vehicle, timeout=0)
 
-            # check gimbal is still not stabilising
-            mount_roll_deg, mount_pitch_deg, mount_yaw_deg, mount_yaw_is_absolute = self.get_mount_roll_pitch_yaw_deg()
-            if (abs(mount_roll_deg) > neutral_tol_deg or
-                    abs(mount_pitch_deg) > neutral_tol_deg or
-                    abs(mount_yaw_deg) > neutral_tol_deg):
-                raise NotAchievedException("Mount stabilising when not requested")
+                # center RC tilt control and change mount to RC_TARGETING mode
+                self.progress("Gimbal to RC Targeting mode")
+                self.set_rc(6, pitch_rc_neutral)
+                self.set_mount_mode(mavutil.mavlink.MAV_MOUNT_MODE_RC_TARGETING)
 
-            # center RC tilt control and change mount to RC_TARGETING mode
-            self.progress("Gimbal to RC Targeting mode")
-            self.set_rc(6, pitch_rc_neutral)
-            self.set_mount_mode(mavutil.mavlink.MAV_MOUNT_MODE_RC_TARGETING)
-
-            # pitch vehicle back and confirm gimbal is stabilising
-            self.progress("Pitching vehicle")
-            self.do_pitch(despitch)
-            self.wait_pitch(despitch, despitch_tolerance)
-            self.test_mount_pitch(0, 1, mavutil.mavlink.MAV_MOUNT_MODE_RC_TARGETING)
+                # confirm gimbal is stabilising
+                self.wait_pitch(despitch, despitch_tolerance)
+                self.test_mount_pitch(0, 1, mavutil.mavlink.MAV_MOUNT_MODE_RC_TARGETING, hold=2)
+                self.wait_pitch(despitch, despitch_tolerance)
+            finally:
+                self.remove_message_hook(hold_pitch)
 
             # point gimbal at specified angle
             self.progress("Point gimbal using GIMBAL_MANAGER_PITCHYAW (ANGLE)")
@@ -10753,7 +10795,77 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.setup_servo_mount()
         self.reboot_sitl() # to handle MNT_TYPE changing
         self.test_mount_configure_invalid_modes()
-        self.mount_test_body()
+        # the servos only move the camera relative to the vehicle, so
+        # in neutral it points wherever the vehicle points
+        self.mount_test_body(neutral_follows_vehicle=True)
+        self.mount_test_rolled_vehicle()
+        self.mount_test_yaw_lock_capture()
+
+    def mount_test_yaw_lock_capture(self):
+        '''engaging yaw lock must not move the pan servo'''
+        self.set_parameters({
+            "RC10_OPTION": 212,  # MOUNT1_ROLL
+            "RC11_OPTION": 214,  # MOUNT1_YAW
+            "RC12_OPTION": 163,  # MOUNT_YAW_LOCK
+        })
+        self.set_rc(12, 1000)
+        self.reboot_sitl()
+        # yaw lock holds an earth-frame heading, so the vehicle's
+        # heading estimate must have settled
+        self.wait_ready_to_arm()
+        self.set_mount_mode(mavutil.mavlink.MAV_MOUNT_MODE_RC_TARGETING)
+
+        # roll and pitch the camera; with both non-zero the Euler yaw
+        # of the camera's attitude is not the pan servo angle
+        self.set_rc_from_map({
+            10: 1700,  # 15 degrees roll (RC10 is 1100-1900)
+            6: 1722,   # 20 degrees pitch
+        })
+        self.wait_mount_roll_pitch_yaw_deg(*self.servo_mount_rpy(15, 20, 0), tolerance=1, minimum_duration=1)
+        pan_pwm = self.get_servo_channel_value(7)
+        heading = self.assert_receive_message('GLOBAL_POSITION_INT').hdg * 0.01
+        self.progress("Pan servo at %u before yaw lock" % pan_pwm)
+
+        self.set_rc(12, 2000)
+        self.delay_sim_time(2, reason="pan servo to respond to yaw lock")
+        self.assert_heading(heading, accuracy=0.5)
+        self.wait_servo_channel_value(7, pan_pwm, epsilon=2)
+
+        self.set_rc_from_map({
+            6: 1500,
+            10: 1500,
+            12: 1000,
+        })
+
+    def mount_test_rolled_vehicle(self):
+        '''with the vehicle banked, a servo mount must report the
+        horizon-relative attitude it holds the camera at'''
+        self.takeoff(30, mode='GUIDED')
+        desroll = 20
+        desroll_tolerance = 3
+        self.progress("Rolling vehicle")
+        hold_roll = self.hold_vehicle_attitude_hook(roll=desroll)
+        self.install_message_hook(hold_roll)
+        try:
+            self.wait_roll(desroll, desroll_tolerance)
+
+            # not stabilising, so the camera points where the vehicle points
+            self.set_mount_mode(mavutil.mavlink.MAV_MOUNT_MODE_NEUTRAL)
+            self.assert_mount_neutral(0, neutral_follows_vehicle=True)
+
+            self.run_cmd(
+                mavutil.mavlink.MAV_CMD_DO_MOUNT_CONTROL,
+                p1=-30,  # pitch
+                p2=0,    # roll
+                p3=0,    # yaw
+                p7=mavutil.mavlink.MAV_MOUNT_MODE_MAVLINK_TARGETING,
+            )
+            self.wait_mount_roll_pitch_yaw_deg(r=0, p=-30, y=0, tolerance=1, minimum_duration=2)
+            self.wait_roll(desroll, desroll_tolerance)
+        finally:
+            self.remove_message_hook(hold_roll)
+        self.set_mount_mode(mavutil.mavlink.MAV_MOUNT_MODE_RC_TARGETING)
+        self.do_RTL()
 
     def MountRCFailAngle(self):
         '''check mount behaviour when RC input becomes bad'''
@@ -13552,13 +13664,24 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
                 raise NotAchievedException("%s incorrect; want=%f got=%f" %
                                            (name, want, got))
 
+    def servo_mount_rpy(self, r, p, y):
+        '''returns the roll, pitch and yaw (degrees) a servo mount on a
+        level vehicle reports for these servo angles.  The servos are
+        yaw (outermost), then roll, then pitch, so angles combining
+        roll and pitch are not the same Euler angles'''
+        m = rotmat.Matrix3()
+        m.from_euler312(math.radians(r), math.radians(p), math.radians(y))
+        return tuple(math.degrees(a) for a in m.to_euler())
+
     def neutralise_gimbal(self):
-        '''put mount into neutralise mode, assert it is at zero angles'''
+        '''put (servo) mount into neutralise mode, assert it is at zero
+        angles relative to the vehicle'''
         self.run_cmd(
             mavutil.mavlink.MAV_CMD_DO_MOUNT_CONTROL,
             p7=mavutil.mavlink.MAV_MOUNT_MODE_NEUTRAL,
         )
-        self.test_mount_pitch(0, 0, mavutil.mavlink.MAV_MOUNT_MODE_RETRACT)
+        self.set_mount_mode(mavutil.mavlink.MAV_MOUNT_MODE_RETRACT)
+        self.assert_mount_neutral(0, neutral_follows_vehicle=True)
 
     def MAV_CMD_DO_MOUNT_CONTROL(self):
         '''test MAV_CMD_DO_MOUNT_CONTROL mavlink command'''
@@ -13633,7 +13756,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
                 p7=mavutil.mavlink.MAV_MOUNT_MODE_MAVLINK_TARGETING,
             )
             self.delay_sim_time(2, reason="mount to reach target angles")
-            self.assert_mount_rpy(r, p, y)
+            self.assert_mount_rpy(*self.servo_mount_rpy(r, p, y))
             self.neutralise_gimbal()
 
             self.start_subtest("MAV_MOUNT_MODE_RC_TARGETING")
@@ -13658,7 +13781,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
                 p7=mavutil.mavlink.MAV_MOUNT_MODE_RETRACT,
             )
             self.delay_sim_time(3, reason="mount to reach retract position")
-            self.assert_mount_rpy(retract_r, retract_p, retract_y)
+            self.assert_mount_rpy(*self.servo_mount_rpy(retract_r, retract_p, retract_y))
             self.context_pop()
 
         self.do_RTL()
@@ -13699,8 +13822,8 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
                 p7=mavutil.mavlink.MAV_MOUNT_MODE_MAVLINK_TARGETING,
             )
             self.wait_heading(heading + mount_yaw, accuracy=1, minimum_duration=2)
-            # We have disabled yaw servo, so expect mount yaw to be zero
-            self.assert_mount_rpy(r, p, 0)
+            # We have disabled yaw servo, so expect no yaw servo angle
+            self.assert_mount_rpy(*self.servo_mount_rpy(r, p, 0))
             # But we expect the copter to yaw instead
             self.assert_heading(heading + mount_yaw)
 
