@@ -27959,6 +27959,124 @@ return update, 1000
             if pname in all_params:
                 raise ValueError(f"{pname} in fetched-all-parameters when it should have gone away")
 
+    def FTPMissionUploadWhileRunning(self):
+        '''a mission upload over FTP replaces the mission, even while it is running'''
+        def ftp_upload_mission(items, start=0):
+            # AP_Filesystem_Mission header: magic, data_type, options, start, num_items
+            data = struct.pack("<HHHHH", 0x763d, mavutil.mavlink.MAV_MISSION_TYPE_MISSION, 0, start, len(items))
+            for item in items:
+                data += item.unpacker.pack(*[getattr(item, f) for f in item.ordered_fieldnames])
+            return self.ftp_write_file("@MISSION/mission.dat", data)
+
+        def make_mission(offsets, alt):
+            home = self.home_position_as_location()
+            items = [
+                # home; the vehicle keeps its own
+                self.create_MISSION_ITEM_INT(mavutil.mavlink.MAV_CMD_NAV_WAYPOINT),
+                self.create_MISSION_ITEM_INT(
+                    mavutil.mavlink.MAV_CMD_NAV_TAKEOFF,
+                    z=alt,
+                    frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT,
+                ),
+            ]
+            for (north, east) in offsets:
+                loc = self.offset_location_ne(home, north, east)
+                items.append(self.create_MISSION_ITEM_INT(
+                    mavutil.mavlink.MAV_CMD_NAV_WAYPOINT,
+                    x=int(loc.lat*1e7),
+                    y=int(loc.lng*1e7),
+                    z=alt,
+                    frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT,
+                ))
+            self.correct_wp_seq_numbers(items)
+            return items
+
+        self.wait_ready_to_arm()
+        long_mission = make_mission([(200, 0), (200, 200), (0, 200), (-200, 200), (-200, 0)], 30)
+        short_mission = make_mission([(50, 50)], 25)
+
+        self.start_subtest("A shorter mission uploaded over FTP replaces the mission while disarmed")
+        self.upload_using_mission_protocol(mavutil.mavlink.MAV_MISSION_TYPE_MISSION, long_mission)
+        if not ftp_upload_mission(short_mission):
+            raise NotAchievedException("FTP mission upload failed while disarmed")
+        downloaded = self.download_using_mission_protocol(mavutil.mavlink.MAV_MISSION_TYPE_MISSION)
+        self.check_mission_waypoint_items_same(short_mission, downloaded)
+
+        self.start_subtest("A rejected FTP mission upload leaves the mission unchanged")
+        self.upload_using_mission_protocol(mavutil.mavlink.MAV_MISSION_TYPE_MISSION, long_mission)
+        bad_mission = make_mission([(100, 0), (100, -100), (0, -100)], 30)
+        # the vehicle refuses a DO_JUMP to item 0
+        bad_mission[3] = self.create_MISSION_ITEM_INT(mavutil.mavlink.MAV_CMD_DO_JUMP, p1=0, p2=1)
+        self.correct_wp_seq_numbers(bad_mission)
+        if ftp_upload_mission(bad_mission):
+            raise NotAchievedException("FTP mission upload with a bad item succeeded")
+        downloaded = self.download_using_mission_protocol(mavutil.mavlink.MAV_MISSION_TYPE_MISSION)
+        self.check_mission_waypoint_items_same(long_mission, downloaded)
+
+        self.start_subtest("A full FTP mission upload must start at item 0")
+        for start in 2, 5:
+            # takeoff and two waypoints, written from item start
+            if ftp_upload_mission(make_mission([(100, 0), (100, -100)], 30)[1:], start=start):
+                raise NotAchievedException(f"Full FTP mission upload starting at item {start} succeeded")
+            downloaded = self.download_using_mission_protocol(mavutil.mavlink.MAV_MISSION_TYPE_MISSION)
+            self.check_mission_waypoint_items_same(long_mission, downloaded)
+
+        self.start_subtest("A shorter mission uploaded over FTP replaces the running mission")
+        new_offsets = [(100, 0), (100, -100), (0, -100)]
+        new_mission = make_mission(new_offsets, 30)
+        self.upload_using_mission_protocol(mavutil.mavlink.MAV_MISSION_TYPE_MISSION, long_mission)
+        self.change_mode('LOITER')
+        self.arm_vehicle()
+        self.change_mode('AUTO')
+        self.set_rc(3, 1500)
+        self.wait_current_waypoint(3, timeout=120)
+        if not ftp_upload_mission(new_mission):
+            raise NotAchievedException("FTP mission upload failed while the mission is running")
+        downloaded = self.download_using_mission_protocol(mavutil.mavlink.MAV_MISSION_TYPE_MISSION)
+        self.check_mission_waypoint_items_same(new_mission, downloaded)
+        # the vehicle restarts its current item, 3, from the new mission
+        (north, east) = new_offsets[1]
+        self.wait_location(
+            self.offset_location_ne(self.home_position_as_location(), north, east),
+            height_accuracy=None,
+            timeout=120,
+        )
+        self.wait_current_waypoint(4)
+
+        self.change_mode('RTL')
+        self.wait_disarmed(timeout=180)
+
+    def ClearWaypointsWhileRunning(self):
+        '''the Clear Waypoints aux function reports that it is refused while the mission is running'''
+        self.set_parameter("RC7_OPTION", 58)  # clear waypoints
+        self.set_rc(7, 1000)
+        self.wait_ready_to_arm()
+        self.upload_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 300, 0, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_RETURN_TO_LAUNCH, 0, 0, 0),
+        ])
+        self.assert_mission_count(4)
+        self.change_mode('LOITER')
+        self.arm_vehicle()
+        self.change_mode('AUTO')
+        self.set_rc(3, 1500)
+        self.wait_current_waypoint(2, timeout=60)
+
+        self.context_collect('STATUSTEXT')
+        self.set_rc(7, 2000)
+        self.wait_statustext("Clear WP refused: mission running", check_context=True)
+        self.set_rc(7, 1000)
+        self.assert_mission_count(4)
+
+        # over MAVLink the refusal is reported in the command's result
+        self.run_auxfunc(58, 2, want_result=mavutil.mavlink.MAV_RESULT_FAILED)
+        self.assert_mission_count(4)
+        self.run_auxfunc(58, 0)
+
+        self.change_mode('RTL')
+        self.wait_disarmed(timeout=120)
+
     def tests2b(self):
         '''return list of all tests'''
         ret = ([
@@ -27972,6 +28090,8 @@ return update, 1000
             self.MinAltFenceAvoid,
             self.FenceFloorEnabledLanding,
             self.FenceUpload_MissionItem,
+            self.FTPMissionUploadWhileRunning,
+            self.ClearWaypointsWhileRunning,
             self.GPSGlitchLoiter,
             self.AirModeStabZeroThrottle,
             self.SimpleMode,
