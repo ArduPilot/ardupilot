@@ -27,6 +27,7 @@ import shutil
 import signal
 import socket
 import struct
+import subprocess
 import sys
 import tempfile
 import threading
@@ -56,7 +57,6 @@ from pymavlink import mavparm
 from pymavlink import mavutil
 from pymavlink import mavwp
 from pymavlink import quaternion
-from pymavlink.generator import mavgen
 from pymavlink.mavftp import MAVFTP as MavFTP
 from pymavlink.mavftp import FtpError
 from pymavlink.mavftp import MAX_Payload as FTP_MAX_PAYLOAD
@@ -10057,7 +10057,14 @@ Also, ignores heartbeats not from our target system'''
         dest = os.path.join("scripts", "modules", modulename)
         ardupilotmega_xml = os.path.join(self.rootdir(), "modules", "mavlink",
                                          "message_definitions", "v1.0", "ardupilotmega.xml")
-        mavgen.mavgen(mavgen.Opts(output=dest, wire_protocol='2.0', language='Lua', validate=False), [ardupilotmega_xml])
+        # generate with the in-tree pymavlink rather than whatever is installed: the Lua
+        # decoder's message layout has to match the one the firmware is built with
+        env = dict(os.environ)
+        in_tree_pymavlink = os.path.join(self.rootdir(), "modules", "mavlink")
+        env["PYTHONPATH"] = os.pathsep.join(filter(None, [in_tree_pymavlink, env.get("PYTHONPATH")]))
+        subprocess.run([sys.executable, "-m", "pymavlink.tools.mavgen", "--lang=Lua", "--wire-protocol=2.0",
+                        "--no-validate", "--output", dest, ardupilotmega_xml],
+                       check=True, env=env, stdout=subprocess.DEVNULL)
         self.progress("Installed mavlink module")
 
     def install_script_content(self, scriptname, content):
