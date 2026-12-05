@@ -10,7 +10,7 @@
 --
 -- Thanks to @yuri_rage and Peter Barker for help with the Lua and Autotests
 
-SCRIPT_VERSION = "4.7.0-022"
+SCRIPT_VERSION = "4.7.0-024"
 SCRIPT_NAME = "Arming Checks"
 SCRIPT_NAME_SHORT = "ArmCk"
 
@@ -107,8 +107,6 @@ end
 ARM_V_ALT_LEGAL = Parameter()
 local alt_legal_max = 120.0
 
-FENCE_TYPE = Parameter("FENCE_TYPE")
-FENCE_TOTAL = Parameter("FENCE_TOTAL")
 FENCE_ENABLE = Parameter("FENCE_ENABLE")
 FENCE_AUTOENABLE = Parameter("FENCE_AUTOENABLE")
 FOLL_ENABLE = Parameter("FOLL_ENABLE")
@@ -127,6 +125,8 @@ elseif FWVersion:type() == FIRMWARE.PLANE then -- Plane specific Parameters
     AIRSPEED_CRUISE = Parameter("AIRSPEED_CRUISE")
     AIRSPEED_MAX = Parameter("AIRSPEED_MAX")
     SCALING_SPEED = Parameter("SCALING_SPEED")
+    FENCE_OPTIONS = Parameter("FENCE_OPTIONS")
+    FENCE_ACTION = Parameter("FENCE_ACTION")
 end
 
 -- this is the pre 4.7 name for the SYSID parameter
@@ -332,15 +332,12 @@ local function motors_emergency_stopped()
     return not SRV_Channels:get_emergency_stop()
 end
 
--- Logic provided by Peter Barker 
--- Fences present if 
--- a. there are basic fences (assume this includes min(8)/max(1) and home circle(2) fences) or 
--- b. there are polygon_fences (fence type bit 2 = 4) with at least one side 
+-- configured fence types that are actually usable; includes inclusion/exclusion circles, which FENCE_TOTAL may not count
 local function fence_present()
-    local enabled_fences = FENCE_TYPE:get()
-    local basic_fence = (enabled_fences & (8+2+1)) ~= 0
-    local polygon_fence = ((enabled_fences & 4) ~= 0) and FENCE_TOTAL:get() > 0
-    return basic_fence or polygon_fence
+    if fence == nil then
+        return false
+    end
+    return fence:present() ~= 0
 end
 
 -- check if any rally point is too far away aka further than RALLY_LIMIT_KM away from home
@@ -378,6 +375,24 @@ local function geofence_present_enabled()
         return true
     end
     return false
+end
+
+-- a breach only starts recovery if there is a fence and FENCE_ACTION is not 0 (report only)
+local function fence_recovery_possible()
+    return fence_present() and FENCE_ACTION:get() ~= 0
+end
+
+-- FENCE_OPTIONS bit 0 blocks mode changes until a fence breach clears
+local function fence_recovery_locks_mode()
+    return (FENCE_OPTIONS:get() & 1) ~= 0
+end
+
+-- these two are the same condition reported both ways (cf. Q_FS_LAND/Q_FS_RTL), each with its own severity
+local function fence_mode_lock_check()
+    return not fence_recovery_possible() or not fence_recovery_locks_mode()
+end
+local function fence_mode_change_check()
+    return not fence_recovery_possible() or fence_recovery_locks_mode()
 end
 
 -- Arming checks can be deleted if not required, or set the parameter to MAV_SEVERITY.NONE to avoid changing the script
@@ -543,6 +558,24 @@ elseif FWVersion:type() == FIRMWARE.PLANE then -- add Plane specific Parameters
 --]]
     table.insert(arming_checks, Arming_Check(FIRMWARE.PLANE, 7,
                     q_rtl_alt_legal, "QRTL_ALT", "Q_RTL_ALT too high", MAV_SEVERITY.ERROR, false, false))
+--[[
+    // @Param: ARM_P_FENCE_LOCK
+    // @DisplayName: Fence breach recovery locks out mode changes
+    // @Description: Fails if fences are present, FENCE_ACTION is not 0 (report only) and FENCE_OPTIONS bit 0 (disable mode change following fence action) is set, so the pilot cannot change mode during fence breach recovery. 3 or less to prevent arming. -1 to disable.
+    // @Values: -1:Disabled,0:Emergency(PreArm),1:Alert(PreArm),2:Critical(PreArm),3:Error(PreArm),4:Warning,5:Notice,6:Info,7:Debug
+    // @User: Standard
+--]]
+    table.insert(arming_checks, Arming_Check(FIRMWARE.PLANE, 8,
+                    fence_mode_lock_check, "FENCE_LOCK", "Fence breach blocks mode chg", MAV_SEVERITY.ERROR, true, false))
+--[[
+    // @Param: ARM_P_FENCE_MCHG
+    // @DisplayName: Fence breach recovery allows mode changes
+    // @Description: Notify the user that fences are present, FENCE_ACTION is not 0 (report only) and FENCE_OPTIONS bit 0 is clear, so the pilot can change mode during fence breach recovery. 3 or less to prevent arming. -1 to disable.
+    // @Values: -1:Disabled,0:Emergency(PreArm),1:Alert(PreArm),2:Critical(PreArm),3:Error(PreArm),4:Warning,5:Notice,6:Info,7:Debug
+    // @User: Standard
+--]]
+    table.insert(arming_checks, Arming_Check(FIRMWARE.PLANE, 9,
+                    fence_mode_change_check, "FENCE_MCHG", "Fence breach allows mode chg", MAV_SEVERITY.NOTICE, true, false))
 end
 
 -- No need to actively check while armed.

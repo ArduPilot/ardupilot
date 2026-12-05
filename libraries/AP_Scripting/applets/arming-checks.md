@@ -90,6 +90,13 @@ AIRSPEED_MIN.
 The SCALING_SPEED should be close to AIRSPEED_CRUISE. Its quite easy to remember to set AIRSPEED_CRUISE correctly
 when setting up an aircraft, but not to reset SCALING_SPEED. The aircraft should be retuned if SCALING_SPEED is changed. The airThis gives a warning if the values are very different.
 
+#### ARM_P_FENCE_LOCK and ARM_P_FENCE_MCHG
+
+These two checks report FENCE_OPTIONS bit 0 ("Disable mode change following fence action until fence breach is cleared")
+both ways when fences are present and FENCE_ACTION is not 0 (report only, which never starts breach recovery). Bit 0
+is set by default on Plane, which stops the pilot changing mode until a fence breach clears. ARM_P_FENCE_LOCK fails when bit 0 is set and by default prevents arming. ARM_P_FENCE_MCHG fails when
+bit 0 is clear and by default only displays a notice that fence breach recovery allows mode changes.
+
 ## Operation
 
 Copy this file to the APM/scripts folder on your SD card and make sure

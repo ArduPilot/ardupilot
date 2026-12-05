@@ -15338,6 +15338,37 @@ return update, 200
         self.set_parameter("FENCE_AUTOENABLE", 0)
         self.wait_text("warn: Fence not enabled", check_context=True)
 
+        self.start_subsubtest("ArmCk: Fence breach recovery mode-change lockout, both ways")
+        # Plane defaults FENCE_OPTIONS bit 0 on, and a fence is loaded above
+        self.assert_prearm_failure("ArmCk: fail: Fence breach blocks mode chg", other_prearm_failures_fatal=False)
+        self.set_parameter("FENCE_OPTIONS", 0)
+        self.wait_text("clear: Fence breach blocks mode chg", check_context=True)
+        self.wait_text("ArmCk: note: Fence breach allows mode chg", check_context=True)
+        self.set_parameter("FENCE_OPTIONS", 1)
+        self.wait_text("clear: Fence breach allows mode chg", check_context=True)
+        self.assert_prearm_failure("ArmCk: fail: Fence breach blocks mode chg", other_prearm_failures_fatal=False)
+
+        self.start_subsubtest("ArmCk: FENCE_ACTION report-only never enters recovery")
+        fence_action = self.get_parameter("FENCE_ACTION")
+        self.context_clear_collection("STATUSTEXT")
+        self.set_parameter("FENCE_ACTION", 0)
+        self.wait_text("clear: Fence breach blocks mode chg", check_context=True)
+        self.set_parameter("FENCE_ACTION", fence_action)
+        self.assert_prearm_failure("ArmCk: fail: Fence breach blocks mode chg", other_prearm_failures_fatal=False)
+
+        self.start_subsubtest("ArmCk: a circle-only fence counts as present")
+        self.set_parameter("FENCE_TYPE", 4)  # polygon/circle items only
+        self.context_clear_collection("STATUSTEXT")
+        self.clear_fence()
+        self.wait_text("clear: Fence breach blocks mode chg", check_context=True)
+        self.upload_fences_from_locations([(
+            mavutil.mavlink.MAV_CMD_NAV_FENCE_CIRCLE_INCLUSION,
+            {"radius": 500, "loc": self.home_position_as_location()},
+        )])
+        if self.get_parameter("FENCE_TOTAL") != 0:
+            raise NotAchievedException("expected a single circle to leave FENCE_TOTAL at 0")
+        self.assert_prearm_failure("ArmCk: fail: Fence breach blocks mode chg", other_prearm_failures_fatal=False)
+
     def ScriptedArmingChecksAppletEStop(self):
         """ Applet for Arming Checks will prevent a vehicle from arming based on scripted checks
             """
