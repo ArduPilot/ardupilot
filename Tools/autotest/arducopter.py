@@ -46,6 +46,7 @@ from vehicle_test_suite import PreconditionFailedException
 from vehicle_test_suite import Test
 from vehicle_test_suite import WaitAndMaintainArmed
 from vehicle_test_suite import WaitAndMaintainAttitude
+from vehicle_test_suite import WaitAndMaintainDisarmed
 from vehicle_test_suite import WaitAndMaintainLocation
 from vehicle_test_suite import WaitModeTimeout
 
@@ -23300,6 +23301,9 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.FenceRelativeToAMSLMaxAlt,
             self.MotorTest,
             self.EKFSource,
+            self.StabilizeEntryInRCFailsafeWhileDisarmed,
+            self.TurtleEntryWithThrottleUpWhileDisarmed,
+            self.FlipAuxSwitchWhileDisarmed,
             self.HeightKeptOnAidingLossWithAltOffset,
             self.HeightKeptOnAidingLossWithOgnHgtMask,
             self.AHRSSwitchBackendPositionReset,
@@ -23310,6 +23314,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.Callisto,
             self.ModelDefaults,
             self.ModeAllowsEntryWhenNoPilotInput,
+            self.ModeEntryWhileDisarmed,
             self.WP_SPEED_UP,
             self.DO_WINCH,
             self.DefaultIntervalsFromFiles,
@@ -27071,6 +27076,69 @@ return update()
         self.change_mode('LOITER')
         self.do_RTL()
 
+    def FlipAuxSwitchWhileDisarmed(self):
+        '''test the Flip aux switch while disarmed enters Flip and releasing it returns to the mode switch's mode'''
+        self.set_parameter("RC9_OPTION", 2)  # Flip
+        self.set_rc(9, 1000)
+        self.set_rc(5, 1700)  # FLTMODE5, Loiter
+        self.wait_mode('LOITER')
+        self.wait_ready_to_arm()
+        self.set_rc(9, 2000)
+        self.wait_mode('FLIP')
+        self.set_rc(9, 1000)
+        self.wait_mode('LOITER')
+        self.arm_vehicle()
+        self.disarm_vehicle()
+
+    def TurtleEntryWithThrottleUpWhileDisarmed(self):
+        '''test Turtle may be entered with the throttle up while disarmed, but is not armed'''
+        self.set_parameter("SERVO_DSHOT_ESC", 1)
+        self.wait_ready_to_arm()
+        # Turtle's throttle is centred on its trim, so 1000 is raised
+        self.set_rc(3, 1000)
+        self.change_mode('TURTLE', timeout=10)
+        # turtle must not arm itself as the sticks have not been
+        # centred with the throttle at zero since entering the mode
+        self.delay_sim_time(3, reason="turtle must not arm itself")
+        if self.armed():
+            raise NotAchievedException("Turtle armed itself with throttle raised on entry")
+        # nor may it be armed in the normal way
+        self.try_arm(result=False)
+        if self.armed():
+            raise NotAchievedException("Turtle armed with throttle raised on entry")
+        # nor by forcing the arm
+        self.run_cmd(
+            mavutil.mavlink.MAV_CMD_COMPONENT_ARM_DISARM,
+            p1=1,  # ARM
+            p2=2989,  # force
+            want_result=mavutil.mavlink.MAV_RESULT_FAILED,
+        )
+        if self.armed():
+            raise NotAchievedException("Turtle force-armed with throttle raised on entry")
+        # once the sticks are centred with the throttle at zero,
+        # raising the throttle arms turtle mode, and lowering it disarms
+        self.set_rc(3, 1500)
+        self.delay_sim_time(1, reason="turtle to see the sticks centred")
+        self.set_rc(3, 2000)
+        self.wait_armed()
+        self.set_rc(3, 1500)
+        self.wait_disarmed()
+        self.change_mode('LOITER')
+        self.set_rc(3, 1000)
+
+    def StabilizeEntryInRCFailsafeWhileDisarmed(self):
+        '''test Stabilize may be entered in RC failsafe while disarmed, but not armed'''
+        self.set_parameter('FS_THR_ENABLE', 1)
+        self.change_mode('LOITER')
+        self.wait_ready_to_arm()
+        self.context_collect('STATUSTEXT')
+        self.set_rc(3, 900)
+        self.wait_statustext('Radio Failsafe', check_context=True)
+        self.change_mode('STABILIZE', timeout=10)
+        self.try_arm(result=False, expect_msg='Stabilize: in RC failsafe')
+        self.set_rc(3, 1000)
+        self.wait_statustext('Radio Failsafe Cleared', check_context=True)
+
     def ModeAllowsEntryWhenNoPilotInput(self):
         '''test we can't enter modes when no RC input'''
         self.upload_simple_relhome_mission([
@@ -27093,6 +27161,67 @@ return update()
         self.wait_statustext('in RC failsafe', check_context=True)
         self.hover()
         self.wait_statustext('Radio Failsafe Cleared', check_context=True)
+        self.do_RTL()
+
+    def ModeEntryWhileDisarmed(self):
+        '''test any mode may be entered while disarmed, with arming refused where the mode can't be flown'''
+        self.wait_ready_to_arm()
+        original_rll_p = self.get_parameter('ATC_RAT_RLL_P')
+
+        # (mode, expected arming failure); FOLL_ENABLE, FLOW_TYPE and
+        # SID_AXIS are all at their defaults, which disable the modes
+        for (mode, failure) in [
+                ('FLIP', 'Flip: must be flying'),
+                ('AUTOTUNE', 'Autotune: must be flying'),
+                ('SYSTEMID', 'SystemID: must be flying'),
+                ('FLOWHOLD', 'Flow Hold: optical flow not enabled'),
+                ('FOLLOW', 'Follow: Set FOLL_ENABLE = 1'),
+        ]:
+            self.start_subsubtest(mode)
+            self.change_mode(mode)
+            self.try_arm(result=False, expect_msg=failure)
+            # forcing the arm must not get around the mode's checks
+            self.run_cmd(
+                mavutil.mavlink.MAV_CMD_COMPONENT_ARM_DISARM,
+                p1=1,  # ARM
+                p2=2989,  # force
+                want_result=mavutil.mavlink.MAV_RESULT_FAILED,
+            )
+            WaitAndMaintainDisarmed(self, minimum_duration=2, require_from_start=True).run()
+            self.assert_mode(mode)
+            self.change_mode('LOITER')
+
+        self.start_subsubtest("AutoTune entered disarmed must not change gains")
+        self.assert_parameter_value('ATC_RAT_RLL_P', original_rll_p)
+
+        self.start_subsubtest("Turtle without DShot must not spin the motors")
+        # Turtle's throttle is centred on its trim, so 1500 is zero
+        self.set_rc(3, 1500)
+        self.change_mode('TURTLE')
+        self.context_collect('STATUSTEXT')
+        self.set_rc(3, 2000)
+        self.wait_statustext('Turtle: requires DShot', check_context=True)
+        WaitAndMaintainDisarmed(self, minimum_duration=5, require_from_start=True).run()
+        self.set_rc(3, 1500)
+        self.change_mode('LOITER')
+        self.set_rc(3, 1000)
+        self.context_stop_collecting('STATUSTEXT')
+
+        self.start_subsubtest("Pilot-input modes may be entered in RC failsafe while disarmed")
+        self.set_parameter('FS_THR_ENABLE', 1)
+        self.context_collect('STATUSTEXT')
+        self.set_rc(3, 900)
+        self.wait_statustext('Radio Failsafe', check_context=True)
+        self.change_mode('STABILIZE')
+        self.try_arm(result=False, expect_msg='Stabilize: in RC failsafe')
+        self.set_rc(3, 1000)
+        self.wait_statustext('Radio Failsafe Cleared', check_context=True)
+        self.context_stop_collecting('STATUSTEXT')
+
+        self.start_subsubtest("Still flies")
+        self.change_mode('LOITER')
+        self.wait_ready_to_arm()
+        self.takeoff(10, mode='LOITER')
         self.do_RTL()
 
     def RCOverridesNoRCReceiver(self):

@@ -129,6 +129,16 @@ public:
     virtual bool requires_position() const = 0;
     virtual bool has_manual_throttle() const = 0;
     virtual bool allows_arming(AP_Arming::Method method) const = 0;
+
+    // pre_arm_checks - returns true if the vehicle may be armed in
+    // this mode now.  If it may not, a reason is written into
+    // failure_msg, a buffer of failure_msg_len bytes.  These checks
+    // are made even when arming checks are skipped or arming is
+    // forced: modes may be entered while disarmed without their entry
+    // checks, so these checks are what stop the vehicle being armed in
+    // a mode it can't fly in.  Mode-specific checks go in
+    // _pre_arm_checks()
+    bool pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const;
     virtual bool is_autopilot() const = 0;
     virtual bool has_user_takeoff(bool must_navigate) const { return false; }
     virtual bool in_guided_mode() const { return false; }
@@ -215,6 +225,12 @@ public:
     virtual bool enabled() const { return true; }
 
 protected:
+
+    // _pre_arm_checks - mode-specific checks for whether the vehicle
+    // may be armed in this mode now, called by pre_arm_checks().
+    // Return false and write a reason into failure_msg to refuse
+    // arming; if no reason is written a generic one is supplied
+    virtual bool _pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const { return true; }
 
     // helper functions
     bool is_disarmed_or_landed() const;
@@ -876,8 +892,16 @@ public:
 
 protected:
 
+    bool _pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const override;
+
     const char *name() const override { return "Autotune"; }
     const char *name4() const override { return "ATUN"; }
+
+private:
+
+    // true if the mode was entered while disarmed, in which case it
+    // does nothing; autotune can only be started in flight
+    bool entered_disarmed;
 };
 #endif
 
@@ -992,6 +1016,8 @@ public:
 
 protected:
 
+    bool _pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const override;
+
     const char *name() const override { return "Flip"; }
     const char *name4() const override { return "FLIP"; }
 
@@ -1008,6 +1034,10 @@ private:
         Abandon
     };
     bool abandon_requested;
+
+    // true if the mode was entered while disarmed, in which case it
+    // does nothing; Flip can only be performed in flight
+    bool entered_disarmed;
     FlipState _state;                   // current state of flip
     Mode::Number  orig_control_mode;    // flight mode when flip was initiated
     uint32_t start_time_ms;
@@ -1049,6 +1079,8 @@ public:
     static const struct AP_Param::GroupInfo var_info[];
 
 protected:
+
+    bool _pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const override;
     const char *name() const override { return "Flow Hold"; }
     const char *name4() const override { return "FHLD"; }
 
@@ -1284,6 +1316,8 @@ public:
     AP_Vehicle::custom_mode_state state;
 
 private:
+
+    bool _pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const override;
     const Number number;
     const char* full_name;
     const char* short_name;
@@ -1700,6 +1734,8 @@ public:
 
 protected:
 
+    bool _pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const override;
+
     const char *name() const override { return "Smart RTL"; }
     const char *name4() const override { return "SRTL"; }
 
@@ -1830,6 +1866,8 @@ public:
 
 protected:
 
+    bool _pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const override;
+
     const char *name() const override { return "SystemID"; }
     const char *name4() const override { return "SYSI"; }
 
@@ -1870,6 +1908,10 @@ private:
     AP_Float time_fade_out;     // Time to reach zero amplitude after chirp finishes
 
     bool att_bf_feedforward;        // Setting of attitude_control->get_bf_feedforward
+
+    // true if the mode was entered while disarmed, in which case it
+    // does nothing; system identification can only be done in flight
+    bool entered_disarmed;
     float waveform_time;            // Time reference for waveform
     float waveform_sample;          // Current waveform sample
     float waveform_freq_rads;       // Instantaneous waveform frequency
@@ -1912,6 +1954,8 @@ public:
     };
 
 protected:
+
+    bool _pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const override;
 
     const char *name() const override { return "Throw"; }
     const char *name4() const override { return "THRW"; }
@@ -1965,12 +2009,30 @@ public:
     bool enabled() const override;
 
 protected:
+
+    bool _pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const override;
+
     const char *name() const override { return "Turtle"; }
     const char *name4() const override { return "TRTL"; }
 
 private:
     void arm_motors();
     void disarm_motors();
+
+    // returns true if the motors may be armed by raising the throttle;
+    // sends the reason to the GCS if not
+    bool ok_to_arm_motors();
+
+    // true once the sticks have been centred with the throttle at zero
+    // since entering the mode
+    bool sticks_centred_seen;
+    // the checks for arming the motors are made once each time the
+    // throttle is raised from zero; these hold the result
+    bool arm_checks_done;
+    bool arm_checks_passed;
+    // true while arm_motors() is telling the arming library it is
+    // arming; the mode's pre-arm checks refuse any other arming
+    bool arming_itself;
 
     float motors_output;
     Vector2f motors_input;
@@ -2034,6 +2096,8 @@ public:
     bool enabled() const override;
 
 protected:
+
+    bool _pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const override;
 
     const char *name() const override { return "Follow"; }
     const char *name4() const override { return "FOLL"; }
@@ -2165,6 +2229,8 @@ public:
 
 protected:
 
+    bool _pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const override;
+
     const char *name() const override { return "Autorotate"; }
     const char *name4() const override { return "AROT"; }
 
@@ -2172,6 +2238,10 @@ private:
 
     uint32_t _entry_time_start_ms;  // time remaining until entry phase moves on to glide phase
     uint32_t _last_logged_ms;       // used for timing slow rate autorotation log
+
+    // true if the mode was entered while disarmed, in which case it
+    // does nothing; autorotation can only be performed in flight
+    bool entered_disarmed;
 
     enum class Phase {
         ENTRY_INIT,

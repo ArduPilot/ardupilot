@@ -2966,11 +2966,11 @@ function vehicle:register_custom_mode(number, full_name, short_name) end
 ---@class (exact) AP_Vehicle__custom_mode_state_ud
 local AP_Vehicle__custom_mode_state_ud = {}
 
--- get allow_entry, if true the vehicle is allowed to enter this custom mode
+-- get allow_entry, if false the vehicle may not enter this custom mode while armed, nor be armed in it
 ---@return boolean
 function AP_Vehicle__custom_mode_state_ud:allow_entry() end
 
--- set allow_entry, if true the vehicle is allowed to enter this custom mode
+-- set allow_entry, if false the vehicle may not enter this custom mode while armed, nor be armed in it
 ---@param value boolean
 function AP_Vehicle__custom_mode_state_ud:allow_entry(value) end
 
