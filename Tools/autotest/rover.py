@@ -7896,6 +7896,63 @@ return update()
         self.reboot_sitl()
         self.wait_statustext('Tests OK')
 
+    def ScriptingEngineError(self):
+        '''test that scripting engine errors block arming while intentional stop does not'''
+        self.context_push()
+        self.install_script_content_context("engine_error_test.lua", """
+function update()
+  return update, 1000
+end
+return update()
+""")
+
+        self.start_subtest("Engine error blocks arming")
+        self.context_collect('STATUSTEXT')
+        self.set_parameters({
+            "SCR_ENABLE": 1,
+            "SCR_HEAP_SIZE": 10000,
+        })
+        self.reboot_sitl()
+        self.wait_statustext("Lua: Engine Error:", check_context=True)
+        self.wait_statustext("Scripting: stopped", check_context=True)
+        self.wait_ekf_happy()
+        self.assert_prearm_failure("Scripting: engine error")
+        self.assert_arm_failure("Scripting: engine error")
+
+        self.start_subtest("Restart clears engine error prearm failure")
+        self.set_parameter("SCR_HEAP_SIZE", 200000)
+        self.context_clear_collection('STATUSTEXT')
+        self.scripting_restart()
+        self.wait_statustext("Scripting: restarted", check_context=True)
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.disarm_vehicle()
+
+        self.start_subtest("Intentional stop does not block arming")
+        self.context_clear_collection('STATUSTEXT')
+        self.run_cmd_int(
+            mavutil.mavlink.MAV_CMD_SCRIPTING,
+            p1=mavutil.mavlink.SCRIPTING_CMD_STOP,
+            timeout=5,
+        )
+        self.wait_statustext("Scripting: stopped", check_context=True)
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.disarm_vehicle()
+
+        self.start_subtest("Lua state allocation failure blocks arming")
+        self.context_clear_collection('STATUSTEXT')
+        self.set_parameter("SCR_HEAP_SIZE", 1024)
+        self.reboot_sitl()
+        self.wait_statustext("Lua: Couldn't allocate a lua state", check_context=True)
+        self.wait_statustext("Scripting: stopped", check_context=True)
+        self.wait_ekf_happy()
+        self.assert_prearm_failure("Scripting: engine error")
+        self.assert_arm_failure("Scripting: engine error")
+
+        self.context_pop()
+        self.reboot_sitl()
+
     def DriveEachFrame(self):
         '''drive each frame (except BalanceBot) in a mission to ensure basic functionality'''
         vinfo = vehicleinfo.VehicleInfo()
@@ -8704,6 +8761,7 @@ return update()
             self.NetworkingWebServerPPP,
             self.RTL_SPEED,
             self.ScriptingLocationBindings,
+            self.ScriptingEngineError,
             self.MissionRetransfer,
             self.FenceFullAndPartialTransfer,
             self.MissionPolyEnabledPreArm,
