@@ -635,13 +635,16 @@ hot path is a soft-float library call. Full PGO is not implemented.
 ### Clock and flash timing
 
 All three boards run the defaults in `rp2350_mcuconf.h`, a 1200 MHz VCO with
-post-dividers 6 and 1, `RP_QMI_CLKDIV 2` / `RP_QMI_RXDELAY 2` (a 100 MHz
+post-dividers 6 and 1, `RP_QMI_CLKDIV 2` / `RP_QMI_RXDELAY 3` (a 100 MHz
 flash clock) and `RP_VREG_VSEL 12` (1.15 V), and declare
 `MCU_CLOCKRATE_MHZ 200` in their hwdef. The bootloader keeps the stock
 150 MHz. 200 MHz is 1.33x the
 datasheet's 150 MHz clk_sys/clk_peri limit, validated by testing on the
 bring-up boards only, not across process, voltage and temperature, and the
-flash read window was measured on RPI_UAVFC alone. Armed on the RPI_UAVFC bench,
+flash read window was measured on RPI_UAVFC alone. Hardware testing on
+RPI_UAVFC supports 1.15 V at 200 MHz, with the core seeing 30 mV or more
+below the setting through the switching regulator; the worst-case droop has
+never been measured. Armed on the RPI_UAVFC bench,
 200 MHz with 100 MHz flash took the scheduler load from 36% to 31% and
 core0 from 55% to 51% busy against 225 MHz with 75 MHz, and core1, whose
 code is all in SRAM, from 46% to 50%.
@@ -657,14 +660,18 @@ going lower.
 - The QMI samples `(CLKDIV + RXDELAY) / (2 x sysclk)` after the SCK falling
   edge, but the board's round trip delays the data, so measure the read
   window rather than derive it: on RPI_UAVFC at 100 MHz, samples from 7.5 to
-  15 ns read correctly, past the 10 ns SCK period. Halt both cores, write
-  `M0_TIMING` (0x400d000c) over SWD, and read the app through the uncached
-  alias at 0x14000000 so every read goes to the flash; compare with the
-  `.bin`. RPI_UAVFC's `hwdef.dat` records the sweep.
+  15 ns read correctly, past the 10 ns SCK period, and later hardware
+  testing chose RXDELAY 3 (12.5 ns) over 2 for margin. Halt both cores,
+  write `M0_TIMING` (0x400d000c) over SWD, and read the app through the
+  uncached alias at 0x14000000 so every read goes to the flash; compare with
+  the `.bin`. `rp2350_mcuconf.h` records the sweep.
 - `rp_clock_init()` (ChibiOS `rp_clocks.c`) applies the timing and the
   regulator setting before the PLL switch, while the core runs from flash
   on the ring oscillator. At that clock the round trip is negligible, so
-  RXDELAY above CLKDIV samples the next bit and the board does not boot.
+  RXDELAY above CLKDIV would sample the next bit: it applies RXDELAY capped
+  at CLKDIV there, and the board's value once PLL_SYS clocks the core. A
+  board with RXDELAY above CLKDIV therefore also needs RXDELAY equal to
+  CLKDIV inside its window at the full clock.
 - `RP_QMI_MIN_DESELECT` sets how many system clocks chip select stays high
   between reads; the bootrom leaves 7. All three boards set 3 (15 ns at
   200 MHz), against the W25Q32JV's 10 ns; the Pico 2's W25Q32RV figure is
@@ -1901,9 +1908,12 @@ build on a flight board comes from
 - 200 MHz at 1.15 V is 1.33 times the datasheet clock, validated only on
   bring-up samples, and has flown on one RPI_UAVFC, three flights on
   2026-11-07. The 100 MHz flash window was measured on another RPI_UAVFC,
-  at room temperature. Laurel and Pico2 run its settings without a sweep
-  of their own. Both have run them on the bench
-  (whole-flash readbacks, reboots, parameter writes).
+  at room temperature. Those flights read the flash with RXDELAY 2; 3,
+  chosen later for margin, has run on the RPI_UAVFC bench only (whole-app
+  readbacks, a cold reset, reboots, a parameter write). Laurel and Pico2 run
+  its settings without a sweep of their own. Both have run them with
+  RXDELAY 2 on the bench (whole-flash readbacks, reboots, parameter writes),
+  and neither has run RXDELAY 3.
 - Until a board has soaked past the 71.6 minute `micros()` wrap while
   arming and disarming (`AP_RCOUT_USE_32BIT_TIME`), reboot before flying.
 - After an SWD flash and OpenOCD detach, core1 sometimes never launches
