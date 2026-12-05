@@ -8969,15 +8969,11 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.set_parameters({
             "SIM_ENGINE_FAIL": 1 << 1, # motor 2
         })
-        tstart = self.get_sim_time()
-        while self.get_sim_time_cached() < tstart + 5:
-            m = self.assert_receive_message('STATUSTEXT')
-            if m is None:
-                continue
-            if "BANG" in m.text:
-                self.set_rc(9, 1000)
-                self.reboot_sitl()
-                raise NotAchievedException("Parachute deployed when disabled")
+        self.assert_not_receive_message(
+            'STATUSTEXT',
+            timeout=5,
+            condition="'BANG' in STATUSTEXT.text",
+        )
         self.set_rc(9, 1000)
         self.disarm_vehicle(force=True)
         self.reboot_sitl()
