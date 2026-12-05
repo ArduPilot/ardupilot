@@ -261,6 +261,11 @@ public:
     // enable/disable rangefinder.  Returns true on success
     virtual bool set_rangefinder_enable(bool enable) { return false; }
 
+    // called by a vehicle to indicate the vehicle has moved into a
+    // landing phase.  For example, a Copter moving into LAND mode
+    // should call this method.
+    void vehicle_has_started_to_land();
+
 protected:
 
     enum class MountTargetType {
@@ -341,6 +346,7 @@ protected:
         RCTARGETING_LOCK_FROM_PREVMODE = (1U << 0), // RC_TARGETING mode's lock/follow state maintained from previous mode
         NEUTRAL_ON_RC_FS               = (1U << 1), // move mount to netral position on RC failsafe
         FPV_LOCK                       = (1U << 2), // if mount supports, force body frame FPV lock on yaw/roll/pitch unconditionally in RC Targeting mode
+        RETRACT_ON_LANDING = (1U << 3), // Retract the gimbal when vehicle enters landing mode
     };
     bool option_set(Options opt) const { return (_params.options.get() & (uint8_t)opt) != 0; }
 
