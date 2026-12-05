@@ -116,7 +116,7 @@ class DecodeWatchDog(object):
             return "Fault ICS Register"   # ?? FIXME: expand further
 
         def string_value(self):
-            return hex(int(self.value, 16))
+            return hex(int(self.value))
 
         def decode(self):
             return "[Below]"
@@ -151,6 +151,9 @@ class DecodeWatchDog(object):
 
         def expansion(self):
             return "Internal Error Mask"
+
+        def string_value(self):
+            return hex(int(self.value))
 
     class ComponentIEHex(ComponentIE):
 
@@ -193,7 +196,7 @@ class DecodeWatchDog(object):
         self.components["FICSR"] = DecodeWatchDog.ComponentFICSR
         self.components["MM"] = DecodeWatchDog.ComponentMM
         self.components["MC"] = DecodeWatchDog.ComponentMC
-        self.components["IE"] = DecodeWatchDog.ComponentIEHex
+        self.components["IE"] = DecodeWatchDog.ComponentIE
         self.components["IEC"] = DecodeWatchDog.ComponentIEC
         self.components["TN"] = DecodeWatchDog.ComponentTN
 
@@ -250,7 +253,7 @@ class DecodeWatchDog(object):
                     continue
                 value = value.strip()
 #                print("(%s)=(%s)" % (name, value))
-                if name in ["LR", "FICSR", "FA"]:
+                if name in ["LR", "FA"]:
                     value = int(value, 10)
                     value = hex(value)
                     value = value[2:]
@@ -273,7 +276,7 @@ class DecodeWatchDog(object):
                     continue
                 value = m.group(i+1)
                 # convert some things from base10 to hex:
-                if name in ["LR", "FICSR", "FA"]:
+                if name in ["LR", "FA"]:
                     value = int(value, 10)
                     value = hex(value)
                     value = value[2:]
