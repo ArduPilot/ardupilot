@@ -354,6 +354,71 @@ class AutoTestSub(vehicle_test_suite.TestSuite):
 
         self.set_rc_default()
 
+    def LostManualControl(self):
+        '''check pilot input failsafe only fires once pilot input has been received'''
+        self.context_push()
+        self.context_collect('STATUSTEXT')
+        # the autotest framework's own RC input counts as pilot input,
+        # so ignore the RC receiver to have none at all
+        self.set_parameters({
+            "RC_OPTIONS": 1,  # ignore RC receiver
+            "MAV_GCS_SYSID": self.mav.source_system,
+            "SCR_ENABLE": 1,
+        })
+        # overrides the throttle channel while SCR_USER1 is 1
+        self.install_script_content_context("lost_manual_control_override.lua", """
+local function update()
+    if param:get("SCR_USER1") == 1 then
+        rc:get_channel(3):set_override(1500)
+    end
+    return update, 100
+end
+
+return update, 100
+""")
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+
+        timeout = self.get_parameter("FS_PILOT_TIMEOUT")
+        self.delay_sim_time(timeout + 3, reason="pilot input timeout to pass")
+        if self.statustext_in_collections("Lost manual control") is not None:
+            raise NotAchievedException("Lost manual control before any pilot input received")
+
+        self.progress("Sending MANUAL_CONTROL")
+        tstart = self.get_sim_time()
+        tnow = tstart
+        while tnow - tstart < 2:
+            self.mav.mav.manual_control_send(
+                1,  # target system
+                0,  # forward
+                0,  # lateral
+                500,  # throttle
+                0,  # yaw
+                0,  # buttons
+            )
+            self.delay_sim_time(0.1, reason="MANUAL_CONTROL rate")
+            tnow = self.get_sim_time()
+
+        self.progress("Stopped sending MANUAL_CONTROL")
+        self.wait_statustext("Lost manual control", timeout=10, check_context=True)
+
+        self.start_subtest("scripted RC overrides")
+        # start again with no pilot input received and no failsafe;
+        # the reboot also empties the STATUSTEXT collection
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+
+        self.set_parameter("SCR_USER1", 1)
+        self.delay_sim_time(timeout + 3, reason="script overriding RC")
+        if self.statustext_in_collections("Lost manual control") is not None:
+            raise NotAchievedException("Lost manual control while script overriding RC")
+
+        self.set_parameter("SCR_USER1", 0)
+        self.progress("Script stopped overriding RC")
+        self.wait_statustext("Lost manual control", timeout=10, check_context=True)
+        self.context_pop()
+        self.reboot_sitl()
+
     # Tests actions and logic behind the radio failsafe
     def ThrottleFailsafe(self):
         '''Test RC and RC Failsafe'''
@@ -1987,6 +2052,7 @@ class AutoTestSub(vehicle_test_suite.TestSuite):
             self.SIMCompare,
             self.GCSFailsafe,
             self.MANUAL_CONTROL,
+            self.LostManualControl,
             self.ThrottleFailsafe,
             self.AltitudeHold,
             self.Surftrak,
