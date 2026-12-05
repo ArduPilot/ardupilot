@@ -121,6 +121,7 @@
 #endif // AP_PLANE_CUSTOMCONTROL_ENABLED
 
 #include "RC_Channel_Plane.h"     // RC Channel Library
+#include "AP_AuxFunc_Plane.h"
 #include "Parameters.h"
 #if AP_ADSB_AVOIDANCE_ENABLED
 #include "avoidance_adsb.h"
@@ -149,6 +150,7 @@ public:
     friend class GCS_Plane;
     friend class RC_Channel_Plane;
     friend class RC_Channels_Plane;
+    friend class AP_AuxFunc_Plane;
     friend class Tailsitter;
     friend class Tiltrotor;
     friend class SLT_Transition;
@@ -838,6 +840,8 @@ private:
 
     // Arming/Disarming management class
     AP_Arming_Plane arming;
+
+    AP_AuxFunc_Plane auxfunc;
 
     AP_Param param_loader {var_info};
 

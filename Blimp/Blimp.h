@@ -59,6 +59,7 @@
 #include "Loiter.h"
 
 #include "RC_Channel_Blimp.h"         // RC Channel Library
+#include "AP_AuxFunc_Blimp.h"
 
 #include "GCS_MAVLink_Blimp.h"
 #include "GCS_Blimp.h"
@@ -83,6 +84,7 @@ public:
     friend class AP_Arming_Blimp;
     friend class RC_Channel_Blimp;
     friend class RC_Channels_Blimp;
+    friend class AP_AuxFunc_Blimp;
 
     friend class Mode;
     friend class ModeManual;
@@ -112,6 +114,8 @@ private:
 
     // Arming/Disarming management class
     AP_Arming_Blimp arming;
+
+    AP_AuxFunc_Blimp auxfunc;
 
     // vibration check
     struct {

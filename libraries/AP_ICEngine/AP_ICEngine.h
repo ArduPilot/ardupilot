@@ -27,7 +27,7 @@
 #include <AP_RPM/AP_RPM_config.h>
 #include <AP_HAL/I2CDevice.h>
 #include <AP_Relay/AP_Relay_config.h>
-#include <RC_Channel/RC_Channel.h>
+#include <AP_AuxFunc/AP_AuxFunc.h>
 
 class AP_ICEngine {
 public:
@@ -64,7 +64,7 @@ public:
     bool allow_throttle_while_disarmed(void) const;
 
     // Handle incoming aux function trigger
-    void do_aux_function(const RC_Channel::AuxFuncTrigger &trigger);
+    void do_aux_function(const AP_AuxFunc::Trigger &trigger);
 
 #if AP_RELAY_ENABLED
     // Needed for param conversion from relay numbers to functions
@@ -175,7 +175,7 @@ private:
     }
 
     // Last aux function value
-    RC_Channel::AuxSwitchPos aux_pos = RC_Channel::AuxSwitchPos::MIDDLE;
+    AP_AuxFunc::SwitchPos aux_pos = AP_AuxFunc::SwitchPos::MIDDLE;
 
 #if AP_RPM_ENABLED
     // redline rpm

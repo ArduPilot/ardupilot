@@ -2567,6 +2567,7 @@ function rc:has_valid_input() end
 -- return cached level of aux function
 ---@param aux_fn integer
 ---@return integer|nil
+---@deprecated Use auxfunc:get_cached
 function rc:get_aux_cached(aux_fn) end
 
 -- desc
@@ -2576,6 +2577,7 @@ function rc:get_aux_cached(aux_fn) end
 ---| '1' # middle
 ---| '2' # high
 ---@return boolean
+---@deprecated Use auxfunc:run_function
 function rc:run_aux_function(aux_fun, ch_flag) end
 
 -- desc
@@ -2587,6 +2589,25 @@ function rc:find_channel_for_option(aux_fun) end
 ---@param chan_num integer -- input channel number, 1 indexed
 ---@return integer|nil -- pwm input or nil if not availables
 function rc:get_pwm(chan_num) end
+
+
+-- Auxiliary functions (RCx_OPTION values), which may be triggered from RC
+-- switches, buttons, MAVLink, missions or scripts
+auxfunc = {}
+
+-- run an auxiliary function
+---@param aux_fun integer -- auxiliary function number (RCx_OPTION value)
+---@param ch_flag integer -- switch position
+---| '0' # low
+---| '1' # middle
+---| '2' # high
+---@return boolean -- true if the function was run successfully
+function auxfunc:run_function(aux_fun, ch_flag) end
+
+-- return the last position an auxiliary function was triggered with
+---@param aux_fn integer -- auxiliary function number (RCx_OPTION value)
+---@return integer|nil -- 0, 1 or 2 for low, middle, high; nil if never triggered
+function auxfunc:get_cached(aux_fn) end
 
 
 -- desc

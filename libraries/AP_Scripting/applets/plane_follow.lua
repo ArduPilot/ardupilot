@@ -520,10 +520,10 @@ local simulate_failure = {
    telemetry = false,
 }
 (function ()
-   local last_tel_fail_state = rc:get_aux_cached(FOLLP_SIM_TLF_FN:get())
+   local last_tel_fail_state = auxfunc:get_cached(FOLLP_SIM_TLF_FN:get())
    function simulate_failure.check()
       local sim_tel_fail = FOLLP_SIM_TLF_FN:get()
-      local tel_fail_state = rc:get_aux_cached(sim_tel_fail)
+      local tel_fail_state = auxfunc:get_cached(sim_tel_fail)
       if tel_fail_state ~= last_tel_fail_state then
          if tel_fail_state == 0 then
             --simulate_telemetry_failed = false
@@ -614,13 +614,13 @@ local follow_mode = {
             - exits from GUIDED to the FOLLP_EXIT_MODE
             - disables follow
    --]]
-   local last_follow_active_state = rc:get_aux_cached(FOLLP_ACT_FN:get())
+   local last_follow_active_state = auxfunc:get_cached(FOLLP_ACT_FN:get())
    function follow_mode.check()
       if FOLLP_ACT_FN == nil then
          return
       end
       local foll_act_fn = FOLLP_ACT_FN:get()
-      local active_state = rc:get_aux_cached(foll_act_fn)
+      local active_state = auxfunc:get_cached(foll_act_fn)
       if (active_state == last_follow_active_state) then
          return
       end

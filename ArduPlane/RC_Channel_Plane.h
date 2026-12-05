@@ -9,27 +9,9 @@ public:
 
 protected:
 
-    void init_aux_function(AUX_FUNC ch_option,
-                           AuxSwitchPos ch_flag) override;
-    bool do_aux_function(const AuxFuncTrigger &trigger) override;
-
     // called when the mode switch changes position:
     void mode_switch_changed(modeswitch_pos_t new_pos) override;
 
-private:
-
-    void do_aux_function_change_mode(Mode::Number number,
-                                     AuxSwitchPos ch_flag);
-
-#if HAL_QUADPLANE_ENABLED
-    void do_aux_function_q_assist_state(AuxSwitchPos ch_flag);
-#endif
-
-    void do_aux_function_crow_mode(AuxSwitchPos ch_flag);
-
-    void do_aux_function_soaring_3pos(AuxSwitchPos ch_flag);
-
-    void do_aux_function_flare(AuxSwitchPos ch_flag);
 };
 
 class RC_Channels_Plane : public RC_Channels

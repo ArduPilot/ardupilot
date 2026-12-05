@@ -500,7 +500,7 @@ local function engine_control(driver)
        if start_fn == 0 then
           return
        end
-       local start_state = rc:get_aux_cached(start_fn)
+       local start_state = auxfunc:get_cached(start_fn)
        if start_state == nil then
           start_state = 0
        end
@@ -545,7 +545,7 @@ local function engine_control(driver)
        if EFI_SP_GEN_CTRL:get() == 0 then
           return
        end
-       local gen_state = rc:get_aux_cached(EFI_SP_GEN_FN:get())
+       local gen_state = auxfunc:get_cached(EFI_SP_GEN_FN:get())
        if gen_state == 0 and generator_started then
           generator_started = false
           gcs:send_text(0, string.format("EFISP: stopping generator"))
