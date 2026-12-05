@@ -249,8 +249,8 @@ void GCS_MAVLINK::handle_param_request_read(const mavlink_message_t &msg)
     req.src_component_id = msg.compid;
     req.chan = chan;
     req.param_index = packet.param_index;
-    memcpy(req.param_name, packet.param_id, MIN(sizeof(packet.param_id), sizeof(req.param_name)));
-    req.param_name[AP_MAX_NAME_SIZE] = 0;
+    static_assert(sizeof(req.param_name) == MAVLINK_STRING_LEN(packet.param_id) + 1, "param_name must hold param_id plus NUL");
+    mavlink_string_copy(req.param_name, packet.param_id);
 
     // queue it for processing by io timer
     param_requests.push(req);
@@ -270,9 +270,8 @@ void GCS_MAVLINK::handle_param_set(const mavlink_message_t &msg)
 
     // set parameter
     AP_Param *vp;
-    char key[AP_MAX_NAME_SIZE+1];
-    strncpy(key, (char *)packet.param_id, AP_MAX_NAME_SIZE);
-    key[AP_MAX_NAME_SIZE] = 0;
+    const auto key_str = mavlink_string(packet.param_id);
+    const char *key = key_str.c_str();
 
     // find existing param so we can get the old value
     uint16_t parameter_flags = 0;

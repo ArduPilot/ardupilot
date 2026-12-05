@@ -209,8 +209,8 @@ void AP_Mount_MAVLink::handle_gimbal_device_information(const mavlink_message_t 
 
     // display gimbal info to user
     GCS_SEND_TEXT(MAV_SEVERITY_INFO, "Mount: %s %s fw:%u.%u.%u.%u",
-            info.vendor_name,
-            info.model_name,
+            mavlink_string(info.vendor_name).c_str(),
+            mavlink_string(info.model_name).c_str(),
             (unsigned)fw_ver_major,
             (unsigned)fw_ver_minor,
             (unsigned)fw_ver_revision,

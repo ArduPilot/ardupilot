@@ -254,7 +254,7 @@ void AP_Camera_Backend::send_camera_information(mavlink_channel_t chan) const
 #if AP_CAMERA_INFO_FROM_SCRIPT_ENABLED
 void AP_Camera_Backend::set_camera_information(mavlink_camera_information_t camera_info)
 {
-    GCS_SEND_TEXT(MAV_SEVERITY_INFO, "Camera %u CAMERA_INFORMATION (%s %s) set from script", _instance, camera_info.vendor_name, camera_info.model_name);
+    GCS_SEND_TEXT(MAV_SEVERITY_INFO, "Camera %u CAMERA_INFORMATION (%s %s) set from script", _instance, mavlink_string(camera_info.vendor_name).c_str(), mavlink_string(camera_info.model_name).c_str());
     _camera_info = camera_info;
 };
 #endif // AP_CAMERA_INFO_FROM_SCRIPT_ENABLED

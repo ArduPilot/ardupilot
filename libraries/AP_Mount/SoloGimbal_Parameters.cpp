@@ -189,16 +189,17 @@ void SoloGimbal_Parameters::handle_param_value(const mavlink_message_t &msg)
 {
     mavlink_param_value_t packet;
     mavlink_msg_param_value_decode(&msg, &packet);
+    const auto param_id = mavlink_string(packet.param_id);
 
 #if HAL_LOGGING_ENABLED
     AP_Logger *logger = AP_Logger::get_singleton();
     if (logger != nullptr) {
-        logger->Write_Parameter(packet.param_id, packet.param_value);
+        logger->Write_Parameter(param_id.c_str(), packet.param_value);
     }
 #endif
 
     for(uint8_t i=0; i<MAVLINK_GIMBAL_NUM_TRACKED_PARAMS; i++) {
-        if (!strcmp(packet.param_id, get_param_name((gmb_param_t)i))) {
+        if (!strcmp(param_id.c_str(), get_param_name((gmb_param_t)i))) {
             _params[i].seen = true;
             switch(_params[i].state) {
                 case GMB_PARAMSTATE_NONEXISTANT:
