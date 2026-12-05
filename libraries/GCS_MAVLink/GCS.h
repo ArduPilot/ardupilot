@@ -30,6 +30,7 @@
 #include <AP_Arming/AP_Arming_config.h>
 #include <AP_Airspeed/AP_Airspeed_config.h>
 #include <AP_Follow/AP_Follow.h>
+#include <AP_Common/AP_BackendIterator.h>
 
 #include "ap_message.h"
 
@@ -1249,6 +1250,9 @@ public:
     virtual const GCS_MAVLINK *chan(const uint8_t ofs) const = 0;
     // return the number of valid GCS objects
     uint8_t num_gcs() const { return _num_gcs; };
+
+    AP_BackendIterator<GCS_MAVLINK> links{_chan, _num_gcs};
+
     void send_message(enum ap_message id);
     void send_mission_item_reached_message(uint16_t mission_index);
     void send_named_float(const char *name, float value) const;
@@ -1351,6 +1355,7 @@ public:
     MAV_RESULT set_message_interval(uint8_t port_num, uint32_t msg_id, int32_t interval_us);
 
     uint8_t get_channel_from_port_number(uint8_t port_num);
+    GCS_MAVLINK *get_link_from_port_number(uint8_t port_num);
 
 #if HAL_HIGH_LATENCY2_ENABLED
     bool high_latency_link_enabled;
