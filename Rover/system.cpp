@@ -19,8 +19,6 @@ void Rover::init_ardupilot()
 
     g2.windvane.init(serial_manager);
 
-    barometer.init();
-
 #if OSD_ENABLED
     osd.init();
 #endif
@@ -44,13 +42,8 @@ void Rover::init_ardupilot()
     g2.proximity.init();
 #endif
 
-    // and baro for EKF
-    barometer.set_log_baro_bit(MASK_LOG_IMU);
-    barometer.calibrate();
-
     // Do GPS init
     gps.set_log_gps_bit(MASK_LOG_GPS);
-    gps.init();
 
     ins.set_log_raw_bit(MASK_LOG_IMU_RAW);
 
