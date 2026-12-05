@@ -4224,6 +4224,76 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.wait_disarmed()
         self.assert_at_home()
 
+    def BackupFenceDuringManualRecovery(self):
+        '''ensure backup fences breached during manual recovery are acted on when recovery ends'''
+        fence_radius = 20
+        self.set_parameters({
+            "FENCE_RADIUS": fence_radius,
+            "FENCE_TYPE": 2,  # circle only
+            "FENCE_ENABLE": 1,
+            "AVOID_ENABLE": 0,
+            "LOIT_SPEED_MS": 6,  # cross a backup fence every few seconds
+        })
+        self.wait_sensor_state(mavutil.mavlink.MAV_SYS_STATUS_GEOFENCE,
+                               present=True,
+                               enabled=True,
+                               healthy=True,
+                               timeout=30)
+        self.assert_fence_not_breached()
+        self.takeoff(10, mode='LOITER')
+        self.set_rc(2, 1100)
+        self.wait_mode('RTL', timeout=30)
+        self.assert_fence_breached()
+        # the fence places a backup fence 20m beyond each breach point;
+        # estimate where, for progress messages
+        backup_distance = self.distance_to_home(use_cached_home=True) + 20
+
+        # changing mode while breached starts a 10 second manual recovery
+        self.context_collect('STATUSTEXT')
+        self.change_mode('LOITER')
+        recovery_start = self.get_sim_time_cached()
+        self.wait_statustext("Manual recovery started", check_context=True)
+
+        # keep flying outwards for 20 seconds, tracking roughly where the
+        # fence will have placed each backup fence
+        crossing_times = []
+        rtl_time = None
+        while True:
+            t = self.get_sim_time_cached() - recovery_start
+            if t > 20:
+                break
+            distance = self.distance_to_home(use_cached_home=True)
+            if rtl_time is None and self.mode_is('RTL', cached=True):
+                rtl_time = t
+                rtl_distance = distance
+                self.progress("RTL %.1fs after manual recovery started, %.1fm from home" %
+                              (rtl_time, rtl_distance))
+            if distance >= backup_distance:
+                self.progress("Crossed backup fence (~%.1fm) %.1fs into recovery" % (backup_distance, t))
+                crossing_times.append(t)
+                backup_distance = distance + 20
+        self.set_rc(2, 1500)
+
+        if len(crossing_times) == 0 or crossing_times[0] > 9:
+            raise NotAchievedException("Did not cross a backup fence in the recovery window")
+        if rtl_time is None:
+            raise NotAchievedException("No RTL")
+        # the backup fence breach should be acted on as soon as recovery ends
+        if rtl_time < 9.5 or rtl_time > 10.5:
+            raise NotAchievedException("RTL not at the end of the manual recovery period")
+        # each backup fence is at least 20m beyond the last, so after
+        # k crossings a fresh breach is no closer than radius+20*(k+1).
+        # Don't count a crossing seen just before the RTL; it may be the
+        # breach which caused it
+        crossings = len([t for t in crossing_times if t < rtl_time - 0.5])
+        fresh_breach_min_distance = fence_radius + 20 * (crossings + 1)
+        if rtl_distance >= fresh_breach_min_distance:
+            raise NotAchievedException(
+                "RTL %.1fm from home could be a fresh backup fence breach (%u crossed, next >= %.1fm)" %
+                (rtl_distance, crossings, fresh_breach_min_distance))
+        self.wait_disarmed()
+        self.assert_at_home()
+
     def GPSGlitchLoiter(self, timeout=30, max_distance=20):
         """fly_gps_glitch_loiter_test. Fly south east in loiter and test
         reaction to gps glitch."""
@@ -28119,6 +28189,7 @@ return update, 1000
             self.PayloadPlaceMissionOpenGripper,
             self.PrecisionLoiterCompanion,
             self.BackupFence,
+            self.BackupFenceDuringManualRecovery,
             self.CorrectedDeltaVelocity,
             self.TakeoffGroundEffectAlt,
             self.BaroGroundEffectRangefinderSwitch,
