@@ -650,9 +650,6 @@ private:
     // return true if optical flow data is available
     bool optFlowDataPresent(void) const;
 
-    // return true if we should use the range finder sensor
-    bool useRngFinder(void) const;
-
     // determine when to perform fusion of optical flow measurements
     void SelectFlowFusion();
 

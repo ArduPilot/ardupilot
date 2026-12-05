@@ -928,9 +928,6 @@ private:
     // return true if the filter to be ready to use external nav data
     bool readyToUseExtNav(void) const;
 
-    // return true if we should use the range finder sensor
-    bool useRngFinder(void) const;
-
 #if EK3_FEATURE_OPTFLOW_FUSION
     // determine when to perform fusion of optical flow measurements
     void SelectFlowFusion();
