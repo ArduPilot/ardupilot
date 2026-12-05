@@ -121,7 +121,7 @@ void NavEKF2_core::EstimateTerrainOffset()
             ftype K_RNG = Popt/(SK_RNG*(R_RNG + Popt/sq(SK_RNG)));
 
             // Calculate the innovation variance for data logging
-            varInnovRng = (R_RNG + Popt/sq(SK_RNG));
+            const ftype varInnovRng = (R_RNG + Popt/sq(SK_RNG));
 
             // constrain terrain height to be below the vehicle
             terrainState = MAX(terrainState, stateStruct.position[2] + rngOnGnd);
@@ -193,6 +193,9 @@ void NavEKF2_core::EstimateTerrainOffset()
 
             // calculate observation noise variance from parameter
             ftype flow_noise_variance = sq(MAX(frontend->_flowNoise, 0.05f));
+
+            // sum of squares of optical flow innovation divided by fail threshold
+            Vector2F auxFlowTestRatio;
 
             // Fuse Y axis data
 
@@ -271,6 +274,7 @@ void NavEKF2_core::FuseOptFlow()
     Vector3F relVelSensor;
     Vector14 SH_LOS;
     Vector2 losPred;
+    Vector2 varInnovOptFlow;  // optical flow innovations variances (rad/sec)^2
 
     // Copy required states to local variable names
     ftype q0  = stateStruct.quat[0];
