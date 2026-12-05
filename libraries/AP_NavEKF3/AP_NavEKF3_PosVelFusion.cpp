@@ -758,6 +758,10 @@ void NavEKF3_core::FuseVelPosNED()
     Vector6 R_OBS; // Measurement variances used for fusion
     Vector6 R_OBS_DATA_CHECKS; // Measurement variances used for data checks only
     ftype SK;
+    // factors by which the innovation variances used for fusion are
+    // increased to limit the state update when an innovation consistency
+    // check fails and EK3_GLITCH_RAD is not positive
+    ftype varInnovScale[6] {1, 1, 1, 1, 1, 1};
 
     // perform sequential fusion of measurements. This assumes that the
     // errors in the different velocity and position components are
@@ -912,11 +916,11 @@ void NavEKF3_core::FuseVelPosNED()
                 lastGpsPosPassTime_ms = imuSampleTime_ms;
             } else if ((frontend->_gpsGlitchRadiusMax <= 0) && (PV_AidingMode != AID_NONE)) {
                 // Handle the special case where the glitch radius parameter has been set to a non-positive number.
-                // The innovation variance is increased to limit the state update to an amount corresponding
-                // to a test ratio of 1.
+                // The innovation variance is increased by the square root of the test ratio, which limits
+                // the state update to about that from an innovation clipped to the gate size.
                 lastGpsPosPassTime_ms = imuSampleTime_ms;
-                varInnovVelPos[3] *= posTestRatio;
-                varInnovVelPos[4] *= posTestRatio;
+                varInnovScale[3] = sqrtF(posTestRatio);
+                varInnovScale[4] = sqrtF(posTestRatio);
                 posCheckPassed = true;
                 lastGpsPosPassTime_ms = imuSampleTime_ms;
             }
@@ -986,11 +990,11 @@ void NavEKF3_core::FuseVelPosNED()
                 lastVelPassTime_ms = imuSampleTime_ms;
             } else if (frontend->_gpsGlitchRadiusMax <= 0) {
                 // Handle the special case where the glitch radius parameter has been set to a non-positive number.
-                // The innovation variance is increased to limit the state update to an amount corresponding
-                // to a test ratio of 1.
+                // The innovation variance is increased by the square root of the test ratio, which limits
+                // the state update to about that from an innovation clipped to the gate size.
                 lastGpsPosPassTime_ms = imuSampleTime_ms;
                 for (uint8_t i = 0; i<=imax; i++) {
-                    varInnovVelPos[i] *= velTestRatio;
+                    varInnovScale[i] = sqrtF(velTestRatio);
                 }
                 velCheckPassed = true;
                 lastVelPassTime_ms = imuSampleTime_ms;
@@ -1034,10 +1038,10 @@ void NavEKF3_core::FuseVelPosNED()
                 lastHgtPassTime_ms = imuSampleTime_ms;
             } else if ((frontend->_gpsGlitchRadiusMax <= 0) && !onGroundNotNavigating && (activeHgtSource == AP_NavEKF_Source::SourceZ::GPS)) {
                 // Handle the special case where the glitch radius parameter has been set to a non-positive number.
-                // The innovation variance is increased to limit the state update to an amount corresponding
-                // to a test ratio of 1.
+                // The innovation variance is increased by the square root of the test ratio, which limits
+                // the state update to about that from an innovation clipped to the gate size.
                 lastGpsPosPassTime_ms = imuSampleTime_ms;
-                varInnovVelPos[5] *= hgtTestRatio;
+                varInnovScale[5] = sqrtF(hgtTestRatio);
                 hgtCheckPassed = true;
                 lastHgtPassTime_ms = imuSampleTime_ms;
             }
@@ -1121,7 +1125,7 @@ void NavEKF3_core::FuseVelPosNED()
                 }
 
                 // calculate the Kalman gain and calculate innovation variances
-                varInnovVelPos[obsIndex] = P[stateIndex][stateIndex] + R_OBS[obsIndex];
+                varInnovVelPos[obsIndex] = (P[stateIndex][stateIndex] + R_OBS[obsIndex]) * varInnovScale[obsIndex];
                 SK = 1.0f/varInnovVelPos[obsIndex];
 
                 uint32_t kalman_mask = (1<<10)-1; // values to calculate in Kfusion (others are set to zero)

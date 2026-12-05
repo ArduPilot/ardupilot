@@ -18889,6 +18889,61 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
         self.do_RTL()
 
+    def EK3GlitchRadiusZeroLimitsGPS(self):
+        '''with EK3_GLITCH_RAD=0 a GPS step is fused with limited weight, not full weight'''
+        # EK3_GLITCH_RAD=0 asks EKF3 to fuse GPS innovations which
+        # fail the innovation gate with their variance inflated, so
+        # the state update is limited to about that of an innovation
+        # clipped to the gate, rather than rejecting them.  A large GPS
+        # step should therefore pull the estimate across at a steady
+        # rate, whatever the size of the step.
+        self.set_parameter("EK3_GLITCH_RAD", 0)
+
+        failures = []
+
+        def measure_shift(glitch_param, glitch_value, description, get_position, distance):
+            '''apply a GPS glitch and check how far the EKF3 estimate follows it in 5s'''
+            self.wait_ready_to_arm()
+            start = get_position()
+            self.progress(f"Applying {description} GPS glitch")
+            self.set_parameter(glitch_param, glitch_value)
+            shift = 0
+            tstart = self.get_sim_time()
+            while self.get_sim_time_cached() - tstart < 5:
+                shift = max(shift, distance(start, get_position()))
+                self.progress(f"EKF3 shift={shift:.1f}m")
+            self.set_parameter(glitch_param, 0)
+            self.progress(f"EKF3 moved {shift:.1f}m in 5s towards a {description} GPS glitch")
+            # limited, EKF3 moves about 25m in this time; at full
+            # weight it follows most or all of the glitch, and if the
+            # glitch were rejected it would not move at all
+            if shift > 100:
+                failures.append(f"EKF3 followed the {description} GPS glitch {shift:.1f}m")
+            elif shift < 5:
+                failures.append(f"EKF3 ignored the {description} GPS glitch ({shift:.1f}m)")
+
+        self.start_subtest("Horizontal position")
+        measure_shift(
+            "SIM_GPS1_GLTCH_X", 0.003, "333m north",
+            self.get_location,
+            self.get_distance,
+        )
+
+        self.start_subtest("Height")
+        # the reboot also discards the estimate the horizontal glitch
+        # dragged away:
+        self.set_parameter("EK3_SRC1_POSZ", 3)  # GPS
+        self.reboot_sitl()
+        measure_shift(
+            "SIM_GPS1_GLTCH_Z", 300, "300m up",
+            lambda: self.get_altitude(altitude_source='GLOBAL_POSITION_INT.alt'),
+            lambda a, b: abs(b - a),
+        )
+
+        if failures:
+            raise NotAchievedException(
+                "; ".join(failures) + "; it should have been fused with limited weight")
+
     def EK3SrcSwitchPosDownReset(self):
         '''in-filter EKF position-down resets must be handled by the position controller'''
         # EKF3 uses the baro for height by default; drift the baro,
@@ -23057,6 +23112,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.DynamicRpmNotchesESCMask,
             self.WPYawBehaviour1RTL,
             self.AHRSSwitchBackendPositionNEReset,
+            self.EK3GlitchRadiusZeroLimitsGPS,
             self.GPSForYawAttitudeCorrection,
             self.EK3_RNG_USE_HGT,
             self.NoRC,
