@@ -51,9 +51,24 @@ ModeFlip::ModeFlip(void) : Mode()
     AP_Param::setup_object_defaults(this, var_info);
 }
 
+// _pre_arm_checks - Flip can only be entered in flight
+bool ModeFlip::_pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const
+{
+    hal.util->snprintf(failure_msg, failure_msg_len, "must be flying");
+    return false;
+}
+
 // flip_init - initialise flip controller
 bool ModeFlip::init(bool ignore_checks)
 {
+    // may be entered while disarmed, in which case it does nothing
+    // and the pre-arm checks stop arming
+    entered_disarmed = !motors->armed();
+    if (entered_disarmed) {
+        abandon_requested = false;
+        return true;
+    }
+
     // only allow flip from some flight modes, for example ACRO, Stabilize, AltHold or FlowHold flight modes
     if (!copter.flightmode->allows_flip()) {
         return false;
@@ -110,6 +125,18 @@ bool ModeFlip::init(bool ignore_checks)
 // should be called at 100hz or more
 void ModeFlip::run()
 {
+    if (entered_disarmed) {
+        // releasing the flip switch returns to the flight mode switch's
+        // mode, as it does for other aux-switch modes
+        if (abandon_requested) {
+            abandon_requested = false;
+            rc().reset_mode_switch();
+            return;
+        }
+        make_safe_ground_handling();
+        return;
+    }
+
     // get flip rotation rate parameter and constrain to range from 60 to 1000 deg/s.
     const float flip_rate_rads = radians(constrain_float(flip_rate_dps.get(), 60.0f, 1000.0f));
     // determine timeout for flip based on rotation rate.  Time is doubled to allow for poorly tuned vehicles.

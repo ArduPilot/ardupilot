@@ -12,12 +12,64 @@ bool ModeTurtle::enabled() const
     return SRV_Channels::get_dshot_esc_type() != AP_HAL::RCOutput::DshotEscType::DSHOT_ESC_NONE;
 }
 
+// _pre_arm_checks - turtle mode needs DShot to reverse the motors, and
+// may only be armed by itself
+bool ModeTurtle::_pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const
+{
+    if (!enabled()) {
+        hal.util->snprintf(failure_msg, failure_msg_len, "requires DShot");
+        return false;
+    }
+    // turtle mode arms the motors itself once its own checks pass, see
+    // ok_to_arm_motors().  Any other arming, including a forced one,
+    // would skip those checks and leave the motors spinning in their
+    // normal direction
+    if (!arming_itself) {
+        hal.util->snprintf(failure_msg, failure_msg_len, "arms itself when throttle raised");
+        return false;
+    }
+    return true;
+}
+
 bool ModeTurtle::init(bool ignore_checks)
 {
     WITH_SEMAPHORE(msem);
 
     // do not enter the mode when already armed or when flying
-    if (motors->armed() || !enabled()) {
+    if (motors->armed()) {
+        return false;
+    }
+
+    // turtle mode arms the motors itself when the throttle is raised,
+    // bypassing the arming checks.  The checks which used to stop
+    // entry to the mode are made by ok_to_arm_motors() before it does
+    shutdown = false;
+    sticks_centred_seen = false;
+    arm_checks_done = false;
+    arm_checks_passed = false;
+
+    return true;
+}
+
+// returns true if the motors may be armed by raising the throttle;
+// sends the reason to the GCS if not.  Called once each time the
+// throttle is raised from zero
+bool ModeTurtle::ok_to_arm_motors()
+{
+    if (!enabled()) {
+        gcs().send_text(MAV_SEVERITY_WARNING, "Turtle: requires DShot");
+        return false;
+    }
+
+    if (rc().in_rc_failsafe()) {
+        gcs().send_text(MAV_SEVERITY_WARNING, "Turtle: in RC failsafe");
+        return false;
+    }
+
+    // do not spin the motors unless the sticks have been centred with
+    // the throttle at zero since entering the mode
+    if (!sticks_centred_seen) {
+        gcs().send_text(MAV_SEVERITY_WARNING, "Turtle: centre sticks with throttle at zero");
         return false;
     }
 
@@ -25,16 +77,6 @@ bool ModeTurtle::init(bool ignore_checks)
     if (!copter.mavlink_motor_control_check(*gcs().chan(0), true, "Turtle Mode")) {
         return false;
     }
-
-    // do not enter the mode if sticks are not centered or throttle is not at zero
-    if (!is_zero(channel_pitch->norm_input_dz())
-        || !is_zero(channel_roll->norm_input_dz())
-        || !is_zero(channel_yaw->norm_input_dz())
-        || !is_zero(channel_throttle->norm_input_dz())) {
-        return false;
-    }
-
-    shutdown = false;
 
     return true;
 }
@@ -61,7 +103,9 @@ void ModeTurtle::arm_motors()
 
     // ensure the arming library is aware of our meddling
     // even if it fails we don't want to prevent people getting into turtle mode
+    arming_itself = true;
     AP::arming().AP_Arming::arm(AP_Arming::Method::TURTLE_MODE, false);
+    arming_itself = false;
     // arm
     motors->armed(true);
     hal.util->set_soft_armed(true);
@@ -69,7 +113,10 @@ void ModeTurtle::arm_motors()
 
 bool ModeTurtle::allows_arming(AP_Arming::Method method) const
 {
-    return true;
+    // turtle mode arms the motors itself once its own checks pass, see
+    // ok_to_arm_motors().  Arming in any other way would skip those
+    // checks and leave the motors spinning in their normal direction
+    return method == AP_Arming::Method::TURTLE_MODE;
 }
 
 void ModeTurtle::exit()
@@ -199,6 +246,14 @@ void ModeTurtle::output_to_motors()
 
     // throttle needs to be raised
     if (is_zero(channel_throttle->norm_input_dz())) {
+        if (is_zero(channel_pitch->norm_input_dz()) &&
+            is_zero(channel_roll->norm_input_dz()) &&
+            is_zero(channel_yaw->norm_input_dz())) {
+            sticks_centred_seen = true;
+        }
+        // check again when the throttle is next raised
+        arm_checks_done = false;
+
         const uint32_t now = AP_HAL::millis();
         if (now - last_throttle_warning_output_ms > 5000) {
             gcs().send_text(MAV_SEVERITY_WARNING, "Turtle: raise throttle to arm");
@@ -207,6 +262,18 @@ void ModeTurtle::output_to_motors()
 
         disarm_motors();
         return;
+    }
+
+    // check once each time the throttle is raised that the motors may
+    // be armed
+    if (!hal.util->get_soft_armed()) {
+        if (!arm_checks_done) {
+            arm_checks_passed = ok_to_arm_motors();
+            arm_checks_done = true;
+        }
+        if (!arm_checks_passed) {
+            return;
+        }
     }
 
     // turn on notify leds
