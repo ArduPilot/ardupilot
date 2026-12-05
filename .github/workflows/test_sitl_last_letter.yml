@@ -1,4 +1,4 @@
-name: test plane last_letter
+name: test last_letter
 
 on:
   push:
@@ -7,7 +7,6 @@ on:
       - 'Tools/renode/**'
       # remove other vehicles
       - 'AntennaTracker/**'
-      - 'ArduCopter/**'
       - 'ArduSub/**'
       - 'Blimp/**'
       - 'Rover/**'
@@ -50,7 +49,6 @@ on:
       - 'Tools/scripts/signing/**'
       # Remove other vehicles autotest
       - 'Tools/autotest/antennatracker.py'
-      - 'Tools/autotest/arducopter.py'
       - 'Tools/autotest/ardusub.py'
       - 'Tools/autotest/balancebot.py'
       - 'Tools/autotest/blimp.py'
@@ -86,7 +84,6 @@ on:
       - 'Tools/renode/**'
       # remove other vehicles
       - 'AntennaTracker/**'
-      - 'ArduCopter/**'
       - 'ArduSub/**'
       - 'Blimp/**'
       - 'Rover/**'
@@ -129,7 +126,6 @@ on:
       - 'Tools/scripts/signing/**'
       # Remove other vehicles autotest
       - 'Tools/autotest/antennatracker.py'
-      - 'Tools/autotest/arducopter.py'
       - 'Tools/autotest/ardusub.py'
       - 'Tools/autotest/balancebot.py'
       - 'Tools/autotest/blimp.py'
@@ -180,6 +176,19 @@ jobs:
       actions: write  # save-ccache prunes the previous cache entry
     runs-on: ubuntu-22.04
     container: ardupilot/ardupilot-dev-base:v0.2.0
+    strategy:
+      fail-fast: false  # don't cancel if a job from the matrix fails
+      matrix:
+        # The configure line must match the one build_ci.sh produces for the
+        # vehicle, or the test-time build shares no ccache entries with this
+        # one. run_autotest passes --num-aux-imus=2 for Plane, and autotest.py
+        # adds --debug by default. The two configure lines differ, so each
+        # vehicle keeps its own cache.
+        include:
+          - vehicle: plane
+            configure-args: --num-aux-imus=2
+          - vehicle: copter
+            configure-args: ''
     steps:
       # git checkout the PR
       - uses: actions/checkout@v7
@@ -187,23 +196,22 @@ jobs:
           submodules: 'recursive'
       - uses: ./.github/actions/setup-ccache
         with:
-          key-suffix: base
-      # The configure line must match the one build_ci.sh produces for the
-      # vehicle, or the test-time build shares no ccache entries with this
-      # one. run_autotest passes --num-aux-imus=2 for Plane, and autotest.py
-      # adds --debug by default.
-      - name: build plane
+          key-suffix: base-${{ matrix.vehicle }}
+      - name: build ${{ matrix.vehicle }}
         shell: bash
+        env:
+          CONFIGURE_ARGS: ${{ matrix.configure-args }}
+          VEHICLE: ${{ matrix.vehicle }}
         run: |
           git config --global --add safe.directory ${GITHUB_WORKSPACE}
           PATH="/github/home/.local/bin:$PATH"
-          ./waf configure --board sitl --debug --num-aux-imus=2
-          ./waf build --target bin/arduplane
+          ./waf configure --board sitl --debug ${CONFIGURE_ARGS}
+          ./waf build --target "bin/ardu${VEHICLE}"
           ccache -s
           ccache -z
       - uses: ./.github/actions/save-ccache
         with:
-          key-suffix: base
+          key-suffix: base-${{ matrix.vehicle }}
 
   autotest:
     needs: build  # don't try to launch the tests matrix if it doesn't build first, profit from caching for fast build
@@ -217,14 +225,16 @@ jobs:
     env:
       # last_letter release under test. Bump these two lines together; the
       # checksum is published as SHA256SUMS beside the tarball in the release.
-      LAST_LETTER_VERSION: '2.102.0'
-      LAST_LETTER_SHA256: '02d69396939a21d88d1ee28e7e5b289be38367a2373fe6f6fab20eb3ab30cfc6'
+      LAST_LETTER_VERSION: '2.104.0'
+      LAST_LETTER_SHA256: '00df9b7ca0b3d14fa2c62b3f83aa0fba8fb82e123d119c36a2307d5ab84a490a'
     strategy:
       fail-fast: false  # don't cancel if a job from the matrix fails
       matrix:
-        config: [
-            sitltest-plane-last_letter,
-        ]
+        include:
+          - config: sitltest-plane-last_letter
+            vehicle: plane
+          - config: sitltest-copter-last_letter
+            vehicle: copter
 
     steps:
       # git checkout the PR
@@ -233,9 +243,11 @@ jobs:
           submodules: 'recursive'
 
       # Before the build, so a release that has moved or been re-uploaded fails
-      # in ten seconds rather than after a full plane compile.
+      # in ten seconds rather than after a full vehicle compile.
       - name: install last_letter ${{ env.LAST_LETTER_VERSION }}
         shell: bash
+        env:
+          VEHICLE: ${{ matrix.vehicle }}
         run: |
           set -eo pipefail
           pkg="last_letter_ardupilot-${LAST_LETTER_VERSION}-linux-x86_64"
@@ -249,7 +261,7 @@ jobs:
           models="${dest}/${pkg}/models"
           # bin/ and lib/ must stay siblings: the binary's RPATH is $ORIGIN/../lib
           test -x "${bin}"
-          test -d "${models}/aircraft/ardupilot_plane"
+          test -d "${models}/aircraft/ardupilot_${VEHICLE}"
           # Check for link and library issues.
           ldd "${bin}"
           if ldd "${bin}" | grep -q 'not found'; then
@@ -259,13 +271,13 @@ jobs:
           # SITL fork/execvp()s $LAST_LETTER_SITL_BIN, and the bridge reads its
           # aircraft from $LAST_LETTER_MODELS_DIR. GITHUB_ENV puts both into the
           # *later* steps' environment, whence they are inherited down the chain
-          # build_ci.sh -> autotest.py -> arduplane SITL -> the forked bridge.
+          # build_ci.sh -> autotest.py -> vehicle SITL -> the forked bridge.
           echo "LAST_LETTER_SITL_BIN=${bin}" >> "$GITHUB_ENV"
           echo "LAST_LETTER_MODELS_DIR=${models}" >> "$GITHUB_ENV"
 
       - uses: ./.github/actions/setup-ccache
         with:
-          key-suffix: base
+          key-suffix: base-${{ matrix.vehicle }}
       - name: test ${{ matrix.config }}
         env:
           CI_BUILD_TARGET: ${{ matrix.config }}
