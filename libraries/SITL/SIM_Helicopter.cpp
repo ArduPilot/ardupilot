@@ -28,8 +28,8 @@ Helicopter::Helicopter(const char *frame_str) :
 {
     mass = 4.54f;
 
-    if (strstr(frame_str, "-dual")) {
-        frame_type = HELI_FRAME_DUAL;
+    if (strstr(frame_str, "-dual") || strstr(frame_str, "-coaxial")) {
+        frame_type = strstr(frame_str, "-coaxial") ? HELI_FRAME_COAXIAL : HELI_FRAME_DUAL;
         _time_delay = 30;
         nominal_rpm = 1300;
         mass = 9.08f;
@@ -327,7 +327,8 @@ void Helicopter::update(const struct sitl_input &input)
         break;
     }
 
-    case HELI_FRAME_DUAL: {
+    case HELI_FRAME_DUAL:
+    case HELI_FRAME_COAXIAL: {
 
         float Ma1s = 617.5f/5.0f;
         float Lb1s = 3588.6f;
@@ -342,7 +343,7 @@ void Helicopter::update(const struct sitl_input &input)
         float swash5 = (_servos_delayed[4]-1000) / 1000.0f;
         float swash6 = (_servos_delayed[5]-1000) / 1000.0f;
 
-        // Forward rotor is number 1
+        // Forward rotor (tandem) or counterclockwise rotor (coaxial)
         // thrust calculated based on 5 deg hover collective for 10lb aircraft at 1500RPM
         float coll_1 = 50.0f * (swash1+swash2+swash3) / 3.0f - 25.0f;
 
@@ -352,7 +353,7 @@ void Helicopter::update(const struct sitl_input &input)
         Vector2f ctrl_pos_1 = Vector2f(roll_cyclic_1, pitch_cyclic_1);
         update_rotor_dynamics(gyro, ctrl_pos_1, _tpp_angle_1, dt);
 
-        // Aft rotor is number 2
+        // Aft rotor (tandem) or clockwise rotor (coaxial)
         // thrust calculated based on 5 deg hover collective for 10lb aircraft at 1500RPM
         float coll_2 = 50.0f * (swash4+swash5+swash6) / 3.0f - 25.0f;
 
@@ -370,8 +371,17 @@ void Helicopter::update(const struct sitl_input &input)
 
         // rotational acceleration, in rad/s/s, in body frame
         rot_accel.x = (_tpp_angle_1.x + _tpp_angle_2.x) * Lb1s + Lv * velocity_air_bf.y;
-        rot_accel.y = (_tpp_angle_1.y + _tpp_angle_2.y) * Ma1s + (thrust_1 - thrust_2) * hub_dist / iyy + Mu * velocity_air_bf.x;
-        rot_accel.z = (_tpp_angle_1.x * thrust_1 - _tpp_angle_2.x * thrust_2) * hub_dist / (iyy * 2.0f) - 0.5f * gyro.z;
+        if (frame_type == HELI_FRAME_COAXIAL) {
+            // The rotor axes coincide. Yaw comes from the difference in drag torque.
+            // Reuse the rotor model's collective-dependent drag at half scale per rotor.
+            const float drag_scale = 0.5f * torque_scale * sq(rpm[0] * 0.104667f);
+            const float torque_diff = drag_scale * (powf(fabsf(coll_1), 1.5f) - powf(fabsf(coll_2), 1.5f));
+            rot_accel.y = (_tpp_angle_1.y + _tpp_angle_2.y) * Ma1s + Mu * velocity_air_bf.x;
+            rot_accel.z = torque_diff / izz - 0.5f * gyro.z;
+        } else {
+            rot_accel.y = (_tpp_angle_1.y + _tpp_angle_2.y) * Ma1s + (thrust_1 - thrust_2) * hub_dist / iyy + Mu * velocity_air_bf.x;
+            rot_accel.z = (_tpp_angle_1.x * thrust_1 - _tpp_angle_2.x * thrust_2) * hub_dist / (iyy * 2.0f) - 0.5f * gyro.z;
+        }
 
         lateral_y_thrust = GRAVITY_MSS * (_tpp_angle_1.x + _tpp_angle_2.x) + Yv * velocity_air_bf.y;
         lateral_x_thrust = -1.0f * GRAVITY_MSS * (_tpp_angle_1.y + _tpp_angle_2.y) + Xu * velocity_air_bf.x;
@@ -462,7 +472,7 @@ void Helicopter::update_rotor_dynamics(Vector3f gyros, Vector2f ctrl_pos, Vector
         Lflg = -0.0286f;
         Mflt = 0.0344f;
         Mflg = 0.2292f;
-    } else if (frame_type == HELI_FRAME_DUAL) { // remove coupling in rotor
+    } else if (frame_type == HELI_FRAME_DUAL || frame_type == HELI_FRAME_COAXIAL) { // remove coupling in rotor
         tf_inv = 1.0f / 0.068232f;
         Lfa1s = 0.0f;
         Mfb1s = 0.0f;
