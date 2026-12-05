@@ -1,0 +1,102 @@
+# hw definition file for processing by chibios_hwdef.py
+# for the ST STM32F407G-DISC1 (STM32F4DISCOVERY) development board.
+# The board has no IMU or barometer that ArduPilot supports, so this
+# hwdef expects external sensors (see SENSORS_WIRING.md in the repo root):
+#  - ICM-20948 IMU (+ AK09916 compass) on SPI2, CS PB12
+#  - BMP280 barometer on SPI1 (shared with the on-board LIS3DSH), CS PC4
+#  - u-blox NEO-6M GPS on USART3 (SERIAL2), PD8 TX / PD9 RX
+
+AUTOBUILD_TARGETS None
+
+# MCU class and specific type
+MCU STM32F4xx STM32F407xx
+
+# board ID. See Tools/AP_Bootloader/board_types.txt
+APJ_BOARD_ID TARGET_HW_PX4_DISCOVERY_V1
+
+FLASH_SIZE_KB 1024
+
+# reserve 32k for bootloader and 32k for flash storage
+FLASH_RESERVE_START_KB 64
+STORAGE_FLASH_PAGE 2
+define HAL_STORAGE_SIZE 15360
+
+# 8MHz crystal (X2)
+OSCILLATOR_HZ 8000000
+
+STM32_ST_USE_TIMER 5
+
+# USB OTG FS on CN5
+PA9  VBUS INPUT OPENDRAIN
+PA11 OTG_FS_DM OTG1
+PA12 OTG_FS_DP OTG1
+
+PA13 JTMS-SWDIO SWD
+PA14 JTCK-SWCLK SWD
+
+# SERIAL0: USB, SERIAL1: USART2 telem, SERIAL2: USART3 GPS
+SERIAL_ORDER OTG1 USART2 USART3
+define DEFAULT_SERIAL2_PROTOCOL SerialProtocol_GPS
+# Cheap NEO-6M modules default to NMEA at 9600 and may not accept UBX
+# configuration, so keep the NMEA driver (dropped by default on 1 MB boards)
+define AP_GPS_NMEA_ENABLED 1
+define DEFAULT_SERIAL2_BAUD 38
+
+PA2 USART2_TX USART2
+PA3 USART2_RX USART2
+
+PD8 USART3_TX USART3 NODMA
+PD9 USART3_RX USART3 NODMA
+
+# SPI1 is wired to the on-board LIS3DSH; the BMP280 shares it.
+# The LIS3DSH is not used, its CS is held high so it stays off the bus.
+PA5 SPI1_SCK SPI1
+PA6 SPI1_MISO SPI1
+PA7 SPI1_MOSI SPI1
+PE3 LIS3DSH_CS CS
+PC4 BMP280_CS CS
+
+# SPI2 on the P1 header for the IMU
+PB13 SPI2_SCK SPI2
+PB14 SPI2_MISO SPI2
+PB15 SPI2_MOSI SPI2
+PB12 ICM20948_CS CS
+
+SPIDEV bmp280   SPI1 DEVID1 BMP280_CS   MODE3 1*MHZ 8*MHZ
+# Max 4 MHz (2.6 MHz on SPI2): the breakout sits on flying leads and reads
+# fail at 5.25 MHz
+SPIDEV icm20948 SPI2 DEVID1 ICM20948_CS MODE3 4*MHZ 4*MHZ
+
+# ICM-20948 IMU, with its AK09916 compass read through the IMU's aux I2C master
+IMU Invensensev2 SPI:icm20948 ROTATION_NONE
+COMPASS AK09916:probe_ICM20948 0 ROTATION_NONE
+
+# BMP280 barometer
+BARO BMP280 SPI:bmp280
+
+# PWM outputs on the P2 header
+PE9  TIM1_CH1 TIM1 PWM(1) GPIO(50)
+PE11 TIM1_CH2 TIM1 PWM(2) GPIO(51)
+PE13 TIM1_CH3 TIM1 PWM(3) GPIO(52)
+PE14 TIM1_CH4 TIM1 PWM(4) GPIO(53)
+
+# on-board LEDs (active high): LD5 red, LD4 green, LD6 blue, LD3 orange
+PD14 LED_RED OUTPUT LOW GPIO(10)
+PD12 LED_GREEN OUTPUT LOW GPIO(11)
+PD15 LED_BLUE OUTPUT LOW GPIO(12)
+PD13 LED_ORANGE OUTPUT LOW GPIO(13)
+define HAL_GPIO_LED_ON 1
+define AP_NOTIFY_GPIO_LED_RGB_ENABLED 1
+define AP_NOTIFY_GPIO_LED_RGB_RED_PIN 10
+define AP_NOTIFY_GPIO_LED_RGB_GREEN_PIN 11
+define AP_NOTIFY_GPIO_LED_RGB_BLUE_PIN 12
+
+# analog inputs on free header pins, for a battery monitor
+PC1 BATT_VOLTAGE_SENS ADC1 SCALE(1)
+PC2 BATT_CURRENT_SENS ADC1 SCALE(1)
+define HAL_BATT_VOLT_PIN 11
+define HAL_BATT_CURR_PIN 12
+define HAL_BATT_VOLT_SCALE 10.1
+define HAL_BATT_CURR_SCALE 17.0
+
+include ../include/minimize_features.inc
