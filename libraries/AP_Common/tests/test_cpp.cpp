@@ -88,6 +88,39 @@ TEST(AP_Common, PlacementNewZeroInitialisation)
     p->~AP_ZeroInitTest();
 }
 
+#ifdef __cpp_aligned_new
+struct alignas(64) AP_AlignedNewTest {
+    AP_AlignedNewTest() : constructed(42) {}
+
+    int untouched[20];
+    int constructed;
+};
+
+TEST(AP_Common, AlignedNewZeroInitialisation)
+{
+    for (unsigned n = 0; n < 8; n++) {
+        auto *p = NEW_NOTHROW AP_AlignedNewTest;
+        ASSERT_NE(p, nullptr);
+        EXPECT_EQ(uintptr_t(p) % 64, 0U);
+        for (const int v : p->untouched) {
+            EXPECT_EQ(v, 0);
+        }
+        EXPECT_EQ(p->constructed, 42);
+        memset(p->untouched, 0xA5, sizeof(p->untouched));
+        delete p;
+
+        auto *a = NEW_NOTHROW AP_AlignedNewTest[3];
+        ASSERT_NE(a, nullptr);
+        for (unsigned i = 0; i < 3; i++) {
+            EXPECT_EQ(uintptr_t(&a[i]) % 64, 0U);
+            EXPECT_EQ(a[i].untouched[0], 0);
+        }
+        memset((void *)a, 0xA5, 3 * sizeof(AP_AlignedNewTest));
+        delete[] a;
+    }
+}
+#endif  // __cpp_aligned_new
+
 TEST(AP_Common, MallocZeroInitialisation)
 {
     // dirty a block so a reused allocation would show stale data

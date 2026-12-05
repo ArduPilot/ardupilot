@@ -473,7 +473,12 @@ class check_elf_symbols(Task.Task):
             cxx_blacklist += ['operator new[](unsigned int)',
                               'operator new[](unsigned long)',
                               'operator new(unsigned int)',
-                              'operator new(unsigned long)']
+                              'operator new(unsigned long)',
+                              'operator new[](unsigned int, std::align_val_t)',
+                              'operator new[](unsigned long, std::align_val_t)',
+                              'operator new(unsigned int, std::align_val_t)',
+                              'operator new(unsigned long, std::align_val_t)',
+                              ]
         # Prefix/substring matching covers every __throw helper supplied by
         # current or future libstdc++ versions.
         for symbol in cxx_blacklist:
