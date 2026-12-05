@@ -810,19 +810,39 @@ void UARTDriver::_end()
  * Polling TX drain for USB CDC.
  * bypasses obnotify (full-buffer only) and SOF interrupt flush entirely.
  * Worst case spins for ~80 x 125 us = 10 ms, which covers many 64-byte packets at USB FS 12 Mbit/s.
+ * A host that has not opened the port collects no IN transfer. A completed
+ * transfer releases its buffer and moves the output queue's read pointer on,
+ * so a drain that spins its whole 10 ms without the pointer moving records it
+ * in stalled_at, and later drains do not wait until it moves.
+ * stalled_at is nullptr while the host collects, and is shared by every thread
+ * writing to the port: access it only under the system lock.
  */
-static bool usb_tx_poll_drain(SerialUSBDriver *sdu)
+static bool usb_tx_poll_drain(SerialUSBDriver *sdu, const uint8_t *&stalled_at)
 {
     bool started_transfer = false;
+    const uint8_t *rdptr_at_start = nullptr;
+    bool transfer_completed = false;
 
     for (uint8_t i = 0; i < 80; i++) {
         osalSysLock();
-        if ((usbGetDriverStateI(sdu->config->usbp) != USB_ACTIVE) ||
-            (sdu->state != SDU_READY)) {
+        // state first: an _end() during the last sleep has sduStop() clear config
+        if ((sdu->state != SDU_READY) ||
+            (usbGetDriverStateI(sdu->config->usbp) != USB_ACTIVE)) {
+            stalled_at = nullptr;
             osalSysUnlock();
             return started_transfer;
         }
+        const uint8_t *rdptr = sdu->obqueue.brdptr;
+        if (i == 0) {
+            rdptr_at_start = rdptr;
+        } else if (rdptr != rdptr_at_start) {
+            transfer_completed = true;
+        }
+        if (rdptr != stalled_at) {
+            stalled_at = nullptr;
+        }
         if (!usbGetTransmitStatusI(sdu->config->usbp, sdu->config->bulk_in)) {
+            stalled_at = nullptr;
             /* TX idle -- grab next full buffer or force-flush a partial one */
             size_t n;
             uint8_t *buf = obqGetFullBufferI(&sdu->obqueue, &n);
@@ -841,18 +861,28 @@ static bool usb_tx_poll_drain(SerialUSBDriver *sdu)
             osalSysUnlock();
             return started_transfer; /* queue empty, all data sent */
         }
+        const bool stalled = (stalled_at != nullptr);
         osalSysUnlock();
+        if (stalled) {
+            return started_transfer;
+        }
         chThdSleepMicroseconds(125); /* TX in progress -- yield and retry */
     }
 
+    osalSysLock();
+    if (sdu->state == SDU_READY && !transfer_completed && sdu->obqueue.brdptr == rdptr_at_start &&
+        usbGetTransmitStatusI(sdu->config->usbp, sdu->config->bulk_in)) {
+        stalled_at = rdptr_at_start;
+    }
+    osalSysUnlock();
     return started_transfer;
 }
 
-static uint16_t usb_try_write_direct(SerialUSBDriver *sdu, const uint8_t *data, uint16_t len)
+static uint16_t usb_try_write_direct(SerialUSBDriver *sdu, const uint8_t *data, uint16_t len, const uint8_t *&stalled_at)
 {
     int ret = chnWriteTimeout(sdu, data, len, TIME_IMMEDIATE);
     if (ret > 0) {
-        (void)usb_tx_poll_drain(sdu);
+        (void)usb_tx_poll_drain(sdu, stalled_at);
         return ret;
     }
 
@@ -884,7 +914,7 @@ void UARTDriver::_flush()
 #if HAL_USB_CDC_DIRECT_IO
         /* Poll-drain bypasses both obnotify (full-buffer only) and SOF flush. */
         _usb_tx_poll_calls++;
-        if (usb_tx_poll_drain((SerialUSBDriver*)sdef.serial)) {
+        if (usb_tx_poll_drain((SerialUSBDriver*)sdef.serial, _usb_tx_stalled_at)) {
             _usb_tx_poll_success++;
         }
 #else
@@ -1087,7 +1117,7 @@ size_t UARTDriver::_write(const uint8_t *buffer, size_t size)
         auto *sdu = (SerialUSBDriver *)sdef.serial;
         _usb_tx_attempts++;
         _usb_tx_bytes_requested += size;
-        direct_written = usb_try_write_direct(sdu, buffer, size);
+        direct_written = usb_try_write_direct(sdu, buffer, size, _usb_tx_stalled_at);
         if (direct_written == 0) {
             _usb_tx_zero_returns++;
         } else {
@@ -1380,7 +1410,7 @@ void UARTDriver::write_pending_bytes_NODMA(uint32_t n)
 
             /* Immediately poll-drain: don't wait for obnotify or SOF ISR */
             _usb_tx_poll_calls++;
-            if (usb_tx_poll_drain((SerialUSBDriver*)sdef.serial)) {
+            if (usb_tx_poll_drain((SerialUSBDriver*)sdef.serial, _usb_tx_stalled_at)) {
                 _usb_tx_poll_success++;
             }
 
@@ -1396,7 +1426,7 @@ void UARTDriver::write_pending_bytes_NODMA(uint32_t n)
                         _usb_tx_zero_returns++;
                     }
                     _usb_tx_poll_calls++;
-                    if (usb_tx_poll_drain((SerialUSBDriver*)sdef.serial)) {
+                    if (usb_tx_poll_drain((SerialUSBDriver*)sdef.serial, _usb_tx_stalled_at)) {
                         _usb_tx_poll_success++;
                     }
                 }
@@ -1412,7 +1442,7 @@ void UARTDriver::write_pending_bytes_NODMA(uint32_t n)
                     ret = retry;
                 }
                 _usb_tx_poll_calls++;
-                if (usb_tx_poll_drain((SerialUSBDriver*)sdef.serial)) {
+                if (usb_tx_poll_drain((SerialUSBDriver*)sdef.serial, _usb_tx_stalled_at)) {
                     _usb_tx_poll_success++;
                 }
             }
