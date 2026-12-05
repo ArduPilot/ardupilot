@@ -4790,6 +4790,7 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             self.TestMotorMask,
             self.ParameterChecks,
             self.TestLogDownload,
+            self.TestLogRequestListEmptyRange,
             self.QRTLGradualAltDescent,
             self.QAssist,
             self.SLTTransition,
