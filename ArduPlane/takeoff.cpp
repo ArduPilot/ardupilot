@@ -115,7 +115,12 @@ bool Plane::auto_takeoff_check(void)
         // Check aircraft attitude for bad launch
         if (ahrs.pitch_sensor <= -3000 || ahrs.pitch_sensor >= 4500 ||
             (!fly_inverted() && labs(ahrs.roll_sensor) > 3000)) {
-            gcs().send_text(MAV_SEVERITY_WARNING, "Bad launch AUTO");
+            // reached on every loop while the attitude stays bad
+            if (AP_HAL::timeout_expired(takeoff_state.bad_launch_report_ms, now, 2000U)) {
+                GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "Bad launch AUTO, pitch %d roll %d",
+                              int(roundf(ahrs.get_pitch_deg())), int(roundf(ahrs.get_roll_deg())));
+                takeoff_state.bad_launch_report_ms = now;
+            }
             takeoff_state.accel_event_counter = 0;
             goto no_launch;
         }
