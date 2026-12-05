@@ -409,6 +409,7 @@ private:
         SmartRTL_Hold = 4,
         Terminate     = 5,
         Loiter_Hold   = 6,
+        Auto_DO_LAND_START_RTL = 7,
     };
 
     enum class Failsafe_Options : uint32_t {

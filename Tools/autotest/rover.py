@@ -1994,6 +1994,53 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
             raise NotAchievedException("Uploaded fence when should not be possible")
         self.progress("Fence rightfully bounced")
 
+    def FailsafeDoLandStart(self):
+        '''Test FS_ACTION=7 jumps to DO_LAND_START, else falls back to RTL'''
+        self.context_push()
+        try:
+            self.set_parameters({
+                "MAV_GCS_SYSID": self.mav.source_system,
+                "FS_THR_ENABLE": 0,  # radio failsafe would pre-empt the GCS one
+                "FS_GCS_ENABLE": 1,
+                "FS_ACTION": 7,
+            })
+
+            self.start_subtest("DO_LAND_START present: stay in AUTO and jump")
+            self.upload_simple_relhome_mission([
+                (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 100, 0, 0),    # 1
+                (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 100, 100, 0),  # 2
+                (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 0, 100, 0),    # 3
+                (mavutil.mavlink.MAV_CMD_DO_LAND_START, 20, 20, 0),   # 4
+                (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 20, 20, 0),    # 5
+            ])
+            self.change_mode("MANUAL")
+            self.wait_ready_to_arm()
+            self.arm_vehicle()
+            self.change_mode("AUTO")
+            self.wait_current_waypoint(2)
+            self.set_heartbeat_rate(0)
+            self.wait_current_waypoint(5, timeout=60)
+            self.wait_mode("AUTO")
+            self.set_heartbeat_rate(self.speedup)
+            self.wait_statustext("GCS Failsafe Cleared", timeout=60)
+            self.change_mode("MANUAL")
+
+            self.start_subtest("No DO_LAND_START: fall back to RTL")
+            self.upload_simple_relhome_mission([
+                (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 100, 0, 0),
+                (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 100, 100, 0),
+            ])
+            self.change_mode("AUTO")
+            self.wait_current_waypoint(2)
+            self.set_heartbeat_rate(0)
+            self.wait_mode("RTL")
+            self.set_heartbeat_rate(self.speedup)
+            self.wait_statustext("GCS Failsafe Cleared", timeout=60)
+        finally:
+            self.set_heartbeat_rate(self.speedup)
+            self.context_pop()
+            self.disarm_vehicle(force=True)
+
     def GCSFailsafe(self, side=60, timeout=360):
         """Test GCS Failsafe"""
         try:
@@ -8683,6 +8730,7 @@ return update()
             self.AutoDock,
             self.BeaconPosition,
             self.PrivateChannel,
+            self.FailsafeDoLandStart,
             self.GCSFailsafe,
             self.RoverInitialMode,
             self.DriveMaxRCIN,
