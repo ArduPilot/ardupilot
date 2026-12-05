@@ -38,6 +38,9 @@ public:
 
     static SerialRangeFinder *create() { return NEW_NOTHROW RF_Benewake_TF03(); }
 
+    // the TF03 sends exactly 180m when out of range
+    float out_of_range_m() const override { return 180; }
+
     // see AP_RangeFinder_Benewake.cpp for definitions
     uint8_t byte4() const override { return 0; } // reserved
     uint8_t byte5() const override { return 0; } // reserved

@@ -1590,6 +1590,18 @@ const AP_Param::GroupInfo SIM::var_sonar[] = {
     // @Description: Sonar measurement offset, in meters. Can be used for error injection.
     // @User: Advanced
     AP_GROUPINFO("SONAR_OFFSET",     57, SIM,  sonar_offset, 0),
+    // @Param: SONAR_FMASK
+    // @DisplayName: Simulated serial rangefinder failure mask
+    // @Description: Serial ports whose simulated rangefinder fails as set by SIM_SONAR_FTYPE
+    // @Bitmask: 0:SERIAL0,1:SERIAL1,2:SERIAL2,3:SERIAL3,4:SERIAL4,5:SERIAL5,6:SERIAL6,7:SERIAL7,8:SERIAL8,9:SERIAL9
+    // @User: Advanced
+    AP_GROUPINFO("SONAR_FMASK",   58, SIM,  sonar_fail_mask, 0),
+    // @Param: SONAR_FTYPE
+    // @DisplayName: Simulated serial rangefinder failure type
+    // @Description: How the simulated rangefinders selected by SIM_SONAR_FMASK fail. No data stops the data; out of range sends what the sensor sends when nothing is in range, or no data if the sensor can't report that.
+    // @Values: 0:No data,1:Out of range
+    // @User: Advanced
+    AP_GROUPINFO("SONAR_FTYPE",   59, SIM,  sonar_fail_type, 0),
     AP_GROUPEND
 };
 

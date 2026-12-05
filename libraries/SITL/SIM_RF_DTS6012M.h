@@ -46,6 +46,9 @@ public:
 
     uint32_t packet_for_alt(float alt_m, uint8_t *buffer, uint8_t buflen) override;
 
+    // beyond 20m packet_for_alt() sends 0xFFFF, as the sensor does
+    float out_of_range_m() const override { return 25; }
+
     uint16_t reading_interval_ms() const override { return 100; }  // (Downsampled to 100 for 10Hz, sensor capable of 10 for 100Hz)
 
 };

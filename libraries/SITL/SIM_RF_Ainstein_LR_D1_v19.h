@@ -48,6 +48,10 @@ public:
 
     uint32_t packet_for_alt(float alt_m, uint8_t *buffer, uint8_t buflen) override;
 
+    // beyond 500m packet_for_alt() sends a zero SNR (out of range),
+    // and beyond 525m it also reports overheating
+    float out_of_range_m() const override { return 510; }
+
     uint16_t reading_interval_ms() const override { return 100; }
 
 private:

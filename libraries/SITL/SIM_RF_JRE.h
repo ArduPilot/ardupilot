@@ -41,6 +41,9 @@ public:
 
     uint32_t packet_for_alt(float alt_m, uint8_t *buffer, uint8_t buflen) override;
 
+    // beyond 500m packet_for_alt() sets the not-tracking status bit
+    float out_of_range_m() const override { return 510; }
+
 private:
     uint8_t frame_count;  // sequence number
 };
