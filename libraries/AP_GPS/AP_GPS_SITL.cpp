@@ -70,7 +70,7 @@ bool AP_GPS_SITL::read(void)
 
     double latitude =sitl->state.latitude;
     double longitude = sitl->state.longitude;
-    float altitude = sitl->state.altitude;
+    const auto altitude = sitl->state.altitude;
     const double speedN = sitl->state.speedN;
     const double speedE = sitl->state.speedE;
     const double speedD = sitl->state.speedD;

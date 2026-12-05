@@ -300,7 +300,7 @@ void Aircraft::sync_frame_time(void)
     uint64_t now = get_wall_time_us();
     uint64_t dt_us = now - last_wall_time_us;
 
-    const float target_dt_us = 1.0e6/(rate_hz*target_speedup);
+    const auto target_dt_us = 1.0e6/(rate_hz*target_speedup);
 
     // accumulate sleep debt if we're running too fast
     sleep_debt_us += target_dt_us - dt_us;
@@ -323,7 +323,7 @@ void Aircraft::sync_frame_time(void)
     last_wall_time_us = get_wall_time_us();
 
     uint32_t now_ms = last_wall_time_us / 1000ULL;
-    float dt_wall = (now_ms - last_fps_report_ms) * 0.001;
+    const auto dt_wall = (now_ms - last_fps_report_ms) * 0.001;
     if (dt_wall > 0.01) {  // 0.01s average
         achieved_rate_hz = (frame_counter - last_frame_count) / dt_wall;
 #if 0
@@ -1100,7 +1100,7 @@ bool Aircraft::Clamp::clamped(Aircraft &aircraft, const struct sitl_input &input
         // re-clamp if < 10cm from home
         if (servo_pos > 1800 && !grab_attempted) {
             const Vector3d pos = aircraft.get_position_relhome();
-            const float distance_from_home = pos.length();
+            const auto distance_from_home = pos.length();
             // GCS_SEND_TEXT(MAV_SEVERITY_INFO, "SITL: Clamp: dist=%f", distance_from_home);
             if (distance_from_home < 0.5) {
                 GCS_SEND_TEXT(MAV_SEVERITY_INFO, "SITL: Clamp: grabbed vehicle");
