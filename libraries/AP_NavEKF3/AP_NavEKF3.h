@@ -340,6 +340,9 @@ public:
     // set position, velocity and yaw sources to either 0=primary, 1=secondary, 2=tertiary, returning false if not selected
     bool setPosVelYawSourceSet(uint8_t source_set_idx);
 
+    // prefer as primary the core on IMU imu_index without saving it, given whether the vehicle is armed now; false if refused
+    bool setPrimaryIMU(uint8_t imu_index, bool armed);
+
     // write EKF information to on-board logs
     void Log_Write();
 
