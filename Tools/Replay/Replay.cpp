@@ -183,9 +183,12 @@ void Replay::_parse_command_line(uint8_t argc, char * const argv[])
             break;
 
         case 'h':
-        default:
             usage();
             exit(0);
+
+        default:
+            usage();
+            exit(1);
         }
     }
 
