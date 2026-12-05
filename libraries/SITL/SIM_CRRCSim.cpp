@@ -56,10 +56,10 @@ void CRRCSim::send_servos_heli(const struct sitl_input &input)
     float tail_rotor = (input.servos[3]-1000) / 1000.0f;
     float rsc = (input.servos[7]-1000) / 1000.0f;
 
-    float col_pitch = (swash1+swash2+swash3)/3.0 - 0.5f;
+    const auto col_pitch = (swash1+swash2+swash3)/3.0 - 0.5f;
     float roll_rate = (swash1 - swash2)/2;
-    float pitch_rate = -((swash1 + swash2)/2.0 - swash3)/2;
-    float yaw_rate = -(tail_rotor - 0.5);
+    const auto pitch_rate = -((swash1 + swash2)/2.0 - swash3)/2;
+    const auto yaw_rate = -(tail_rotor - 0.5);
 
     servo_packet pkt;
     pkt.roll_rate  = constrain_float(roll_rate, -0.5, 0.5);

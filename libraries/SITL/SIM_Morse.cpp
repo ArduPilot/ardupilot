@@ -389,7 +389,7 @@ void Morse::output_rover_skid(const struct sitl_input &input)
     const float max_speed = 2;
 
     const float steering_rps = (motor1 - motor2) * radians(steer_rate_max_dps);
-    const float speed_ms = 0.5*(motor1 + motor2) * max_speed;
+    const auto speed_ms = 0.5*(motor1 + motor2) * max_speed;
 
     // construct a JSON packet for v and w
     char buf[60];
@@ -477,7 +477,7 @@ void Morse::update(const struct sitl_input &input)
     }
 
     if (dt_s < 0.00001f) {
-        float delta_time = 0.001;
+        auto delta_time = 0.001;
         // don't go past the next expected frame
         if (delta_time + extrapolated_s > average_frame_time_s) {
             delta_time = average_frame_time_s - extrapolated_s;
