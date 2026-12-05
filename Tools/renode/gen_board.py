@@ -988,6 +988,9 @@ def _imu_children(imu, resolved_devices, defines, name):
         whoami = _imu_whoami(cs.label.replace('_', ''), {})
     if whoami is not None:
         properties.append('    whoAmI: 0x%02X' % whoami)
+    if driver == 'LSM6DSV' and _define_enabled(defines, 'LSM6DSV32X_ACCEL_32G_ENABLED'):
+        # a board asks for the 32X's 32g range because it fits that part
+        properties.append('    Lsm6dsv32x: true')
     return [(name, model, bus, cs, properties)]
 
 

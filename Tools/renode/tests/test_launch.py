@@ -804,6 +804,19 @@ def test_single_die_st_and_bosch_imus_get_fixed_whoami(driver, whoami):
         '    whoAmI: 0x%02X' % whoami])]
 
 
+@pytest.mark.parametrize('driver, defines, is_32x', [
+    ('LSM6DSV', {}, False),
+    ('LSM6DSV', {'LSM6DSV32X_ACCEL_32G_ENABLED': '0'}, False),
+    ('LSM6DSV', {'LSM6DSV32X_ACCEL_32G_ENABLED': '1'}, True),
+    ('LSM6DSV', {'LSM6DSV32X_ACCEL_32G_ENABLED': 'TRUE'}, True),
+    ('ASM330', {'LSM6DSV32X_ACCEL_32G_ENABLED': '1'}, False)])
+def test_lsm6dsv32x_fitted_when_board_runs_it_at_32g(driver, defines, is_32x):
+    children = gen_board._imu_children(
+        [driver, 'SPI:imu', 'ROTATION_NONE'], [('imu', 'SPI1', None)],
+        defines, 'imu0')
+    assert ('    Lsm6dsv32x: true' in children[0][4]) == is_32x
+
+
 @pytest.mark.parametrize('device_name, product', [
     ('adis16470', None), ('adis16477', 0x405D), ('adis16507', 0x407B)])
 def test_adis1647x_product_from_device_name(device_name, product):
