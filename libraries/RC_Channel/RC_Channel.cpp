@@ -262,6 +262,8 @@ const AP_Param::GroupInfo RC_Channel::var_info[] = {
     // @Values{Copter, Rover, Plane, Sub}: 212:Mount1 Roll, 213:Mount1 Pitch, 214:Mount1 Yaw, 215:Mount2 Roll, 216:Mount2 Pitch, 217:Mount2 Yaw
     // @Values{Copter, Rover, Plane, Blimp, Sub}:  218:Loweheiser throttle
     // @Values{Copter}: 219:Transmitter Tuning
+    // @Values{Copter, Rover, Plane, Sub}: 221:Mount2 Yaw Lock
+    // @Values{Copter, Rover, Plane, Blimp, Sub}: 222:Mount2 LRF enable, 223:Mount2 Roll/Pitch Lock, 224:Mount2 POI Lock
     // @Values{All-Vehicles}: 300:Scripting1, 301:Scripting2, 302:Scripting3, 303:Scripting4, 304:Scripting5, 305:Scripting6, 306:Scripting7, 307:Scripting8, 308:Scripting9, 309:Scripting10, 310:Scripting11, 311:Scripting12, 312:Scripting13, 313:Scripting14, 314:Scripting15, 315:Scripting16
     // @Values{All-Vehicles}: 316:Stop-Restart Scripting
     // @User: Standard
@@ -779,6 +781,7 @@ void RC_Channel::init_aux_function(const AUX_FUNC ch_option, const AuxSwitchPos 
 #endif
 #if HAL_MOUNT_ENABLED
     case AUX_FUNC::MOUNT_LRF_ENABLE:
+    case AUX_FUNC::MOUNT2_LRF_ENABLE:
 #endif
 #if HAL_GENERATOR_ENABLED
     case AUX_FUNC::LOWEHEISER_THROTTLE:
@@ -822,9 +825,12 @@ void RC_Channel::init_aux_function(const AUX_FUNC ch_option, const AuxSwitchPos 
     case AUX_FUNC::RETRACT_MOUNT1:
     case AUX_FUNC::RETRACT_MOUNT2:
     case AUX_FUNC::MOUNT_YAW_LOCK:
+    case AUX_FUNC::MOUNT2_YAW_LOCK:
     case AUX_FUNC::MOUNT_RP_LOCK:
+    case AUX_FUNC::MOUNT2_RP_LOCK:
 #if AP_MOUNT_POI_LOCK_ENABLED
     case AUX_FUNC::MOUNT_POI_LOCK:
+    case AUX_FUNC::MOUNT2_POI_LOCK:
 #endif //AP_MOUNT_POI_LOCK_ENABLED
 #endif //HAL_MOUNT_ENABLED
 #if HAL_LOGGING_ENABLED
@@ -947,7 +953,9 @@ const RC_Channel::LookupTable RC_Channel::lookuptable[] = {
     { AUX_FUNC::FFT_NOTCH_TUNE, "FFT Notch Tuning"},
 #if HAL_MOUNT_ENABLED
     { AUX_FUNC::MOUNT_YAW_LOCK, "Mount Yaw Lock"},
+    { AUX_FUNC::MOUNT2_YAW_LOCK, "Mount2 Yaw Lock"},
     { AUX_FUNC::MOUNT_RP_LOCK, "Mount Roll/Pitch Lock"},
+    { AUX_FUNC::MOUNT2_RP_LOCK, "Mount2 Roll/Pitch Lock"},
 #endif //HAL_MOUNT_ENABLED
 #if HAL_LOGGING_ENABLED
     { AUX_FUNC::LOG_PAUSE, "Pause Stream Logging"},
@@ -962,6 +970,7 @@ const RC_Channel::LookupTable RC_Channel::lookuptable[] = {
 #endif
 #if HAL_MOUNT_ENABLED
     { AUX_FUNC::MOUNT_LRF_ENABLE, "Mount LRF Enable"},
+    { AUX_FUNC::MOUNT2_LRF_ENABLE, "Mount2 LRF Enable"},
 #endif
 };
 
@@ -1454,6 +1463,50 @@ void RC_Channel::do_aux_function_retract_mount(const AuxSwitchPos ch_flag, const
         break;
     }
 }
+
+void RC_Channel::do_aux_function_mount_rp_lock(const AuxSwitchPos ch_flag, const uint8_t instance)
+{
+    AP_Mount *mount = AP::mount();
+    if (mount == nullptr) {
+        return;
+    }
+    // low is FPV:no ef locks, high is HORIZON lock:roll/pitch ef lock, middle is only pitch ef lock
+    switch (ch_flag) {
+    case AuxSwitchPos::HIGH:
+        mount->set_roll_lock(instance, true);
+        mount->set_pitch_lock(instance, true);
+        break;
+    case AuxSwitchPos::MIDDLE:
+        mount->set_roll_lock(instance, false);
+        mount->set_pitch_lock(instance, true);
+        break;
+    case AuxSwitchPos::LOW:
+        mount->set_roll_lock(instance, false);
+        mount->set_pitch_lock(instance, false);
+        break;
+    }
+}
+
+#if AP_MOUNT_POI_LOCK_ENABLED
+void RC_Channel::do_aux_function_mount_poi_lock(const AuxSwitchPos ch_flag, const uint8_t instance)
+{
+    AP_Mount *mount = AP::mount();
+    if (mount == nullptr) {
+        return;
+    }
+    switch (ch_flag) {
+    case AuxSwitchPos::HIGH:
+        mount->set_poi_lock(instance);
+        break;
+    case AuxSwitchPos::MIDDLE:
+        mount->suspend_poi_lock(instance);
+        break;
+    case AuxSwitchPos::LOW:
+        mount->clear_poi_lock(instance);
+        break;
+    }
+}
+#endif  // AP_MOUNT_POI_LOCK_ENABLED
 #endif  // HAL_MOUNT_ENABLED
 
 bool RC_Channel::run_aux_function(AUX_FUNC ch_option, AuxSwitchPos pos, AuxFuncTrigger::Source source, uint16_t source_index)
@@ -1818,47 +1871,31 @@ bool RC_Channel::do_aux_function(const AuxFuncTrigger &trigger)
         break;
     }
 
-    case AUX_FUNC::MOUNT_RP_LOCK: {
+    case AUX_FUNC::MOUNT2_YAW_LOCK: {
         AP_Mount *mount = AP::mount();
         if (mount == nullptr) {
             break;
         }
-        //low is FPV:no ef locks,high is HORIZON lock:roll/pitch ef lock,middle is only pitch ef lock
-        switch (ch_flag) {
-        case AuxSwitchPos::HIGH:
-            mount->set_roll_lock(true);
-            mount->set_pitch_lock(true);
-            break;
-        case AuxSwitchPos::MIDDLE:
-            mount->set_roll_lock(false);
-            mount->set_pitch_lock(true);
-            break;
-        case AuxSwitchPos::LOW:
-            mount->set_roll_lock(false);
-            mount->set_pitch_lock(false);
-            break;
-        }
+        mount->set_yaw_lock(1, ch_flag == AuxSwitchPos::HIGH);
         break;
     }
-#if AP_MOUNT_POI_LOCK_ENABLED    
-   case AUX_FUNC::MOUNT_POI_LOCK: {
-        AP_Mount *mount = AP::mount();
-        if (mount == nullptr) {
-            break;
-        }
-        switch (ch_flag) {
-        case AuxSwitchPos::HIGH:
-            mount->set_poi_lock();
-            break;
-        case AuxSwitchPos::MIDDLE:
-            mount->suspend_poi_lock();
-            break;
-        case AuxSwitchPos::LOW:
-            mount->clear_poi_lock();
-            break;
-        }
+
+    case AUX_FUNC::MOUNT_RP_LOCK:
+        do_aux_function_mount_rp_lock(ch_flag, 0);
         break;
-    }
+
+    case AUX_FUNC::MOUNT2_RP_LOCK:
+        do_aux_function_mount_rp_lock(ch_flag, 1);
+        break;
+
+#if AP_MOUNT_POI_LOCK_ENABLED
+    case AUX_FUNC::MOUNT_POI_LOCK:
+        do_aux_function_mount_poi_lock(ch_flag, 0);
+        break;
+
+    case AUX_FUNC::MOUNT2_POI_LOCK:
+        do_aux_function_mount_poi_lock(ch_flag, 1);
+        break;
 #endif // AP_MOUNT_POI_LOCK_ENABLED
 
     case AUX_FUNC::MOUNT_LRF_ENABLE: {
@@ -1867,6 +1904,15 @@ bool RC_Channel::do_aux_function(const AuxFuncTrigger &trigger)
             break;
         }
         mount->set_rangefinder_enable(0, ch_flag == AuxSwitchPos::HIGH);
+        break;
+    }
+
+    case AUX_FUNC::MOUNT2_LRF_ENABLE: {
+        AP_Mount *mount = AP::mount();
+        if (mount == nullptr) {
+            break;
+        }
+        mount->set_rangefinder_enable(1, ch_flag == AuxSwitchPos::HIGH);
         break;
     }
 #endif
