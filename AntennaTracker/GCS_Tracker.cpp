@@ -3,17 +3,24 @@
 
 void GCS_Tracker::request_datastream_position(const uint32_t _sysid, const uint8_t compid)
 {
+    if (tracker.g.mavlink_update_rate <= 0) {
+        return;
+    }
+
+    const float interval_us = 1000000.0f / tracker.g.mavlink_update_rate;
     for (uint8_t i=0; i < num_gcs(); i++) {
-            // request position
-            if (HAVE_PAYLOAD_SPACE((mavlink_channel_t)i, REQUEST_DATA_STREAM)) {
-                mavlink_msg_request_data_stream_send(
-                    (mavlink_channel_t)i,
-                    _sysid,
-                    compid,
-                    MAV_DATA_STREAM_POSITION,
-                    tracker.g.mavlink_update_rate,
-                    1); // start streaming
-            }
+        // request position
+        if (HAVE_PAYLOAD_SPACE((mavlink_channel_t)i, COMMAND_LONG)) {
+            mavlink_msg_command_long_send(
+                (mavlink_channel_t)i,
+                _sysid,
+                compid,
+                MAV_CMD_SET_MESSAGE_INTERVAL,
+                0,
+                MAVLINK_MSG_ID_GLOBAL_POSITION_INT,
+                interval_us,
+                0, 0, 0, 0, 0);
+        }
     }
 }
 
