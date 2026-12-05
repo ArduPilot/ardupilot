@@ -87,7 +87,7 @@ exec "$GDB" \
 def hwdef_value(hwdef_h, name):
     '''integer value of a #define in a generated hwdef.h, or None'''
     try:
-        for line in open(hwdef_h):
+        for line in gen_board.generated_header_text(hwdef_h).splitlines():
             parts = line.split()
             if len(parts) >= 3 and parts[0] == '#define' and parts[1] == name:
                 try:
@@ -106,7 +106,7 @@ def storage_region(hwdef_h):
     page = hwdef_value(hwdef_h, 'STORAGE_FLASH_PAGE')
     if page is None:
         return None
-    text = open(hwdef_h).read() if os.path.exists(hwdef_h) else ''
+    text = gen_board.generated_header_text(hwdef_h) if os.path.exists(hwdef_h) else ''
     if 'STM32H7' in text:
         sectors = [128 * 1024] * 16          # uniform on the H743
     elif 'STM32G4' in text:
