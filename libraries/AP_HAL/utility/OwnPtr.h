@@ -58,7 +58,10 @@ public:
     {
         T *old = _ptr;
         _ptr = other.leak();
-        delete old;
+        // on self-assignment old is the object we still own
+        if (old != _ptr) {
+            delete old;
+        }
         return *this;
     }
 
@@ -67,7 +70,10 @@ public:
     {
         T *old = _ptr;
         _ptr = other;
-        delete old;
+        // assigning the pointer we already own must not delete it
+        if (old != _ptr) {
+            delete old;
+        }
         return *this;
     }
 
