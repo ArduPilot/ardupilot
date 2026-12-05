@@ -227,7 +227,6 @@ bool Compass::_accept_calibration(uint8_t i)
 
         Vector3f ofs(cal_report.ofs), diag(cal_report.diag), offdiag(cal_report.offdiag);
         float scale_factor = cal_report.scale_factor;
-
         set_and_save_offsets(i, ofs);
 #if AP_COMPASS_DIAGONALS_ENABLED
         set_and_save_diagonals(i,diag);
@@ -491,7 +490,7 @@ MAV_RESULT Compass::handle_mag_cal_command(const mavlink_command_int_t &packet)
 
 #if AP_COMPASS_CALIBRATION_FIXED_YAW_ENABLED
 /*
-  get mag field with the effects of offsets, diagonals and
+  get mag field with the effects of offsets, scale, diagonals and
   off-diagonals removed
  */
 bool Compass::get_uncorrected_field(uint8_t instance, Vector3f &field) const
@@ -519,6 +518,11 @@ bool Compass::get_uncorrected_field(uint8_t instance, Vector3f &field) const
         field = mat * field;
     }
 #endif
+
+    // remove impact of the scalar scale factor, which is applied after offsets
+    if (have_scale_factor(instance)) {
+        field /= _get_state(Priority(instance)).scale_factor;
+    }
 
     // remove impact of offsets
     field -= get_offsets(instance);
@@ -597,8 +601,11 @@ bool Compass::mag_cal_fixed_yaw(float yaw_deg, uint8_t compass_mask,
             GCS_SEND_TEXT(MAV_SEVERITY_ERROR, "Mag[%u]: bad uncorrected field", i);
             return false;
         }
-
-        Vector3f offsets = field - measurement;
+        float scale_factor = 1.0f; // Default scale factor
+        if (have_scale_factor(i)) {
+            scale_factor = _get_state(Priority(i)).scale_factor;
+        }
+        Vector3f offsets = (field / scale_factor) - measurement;
         set_and_save_offsets(i, offsets);
 #if AP_COMPASS_DIAGONALS_ENABLED
         Vector3f one{1,1,1};
