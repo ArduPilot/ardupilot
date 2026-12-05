@@ -53,11 +53,13 @@ void AP_Servo_Telem::update_telem_data(const uint8_t servo_index, const Telemetr
 
     volatile TelemetryData &telemdata = _telem_data[servo_index];
 
+    const uint32_t now_ms = AP_HAL::millis();
     if (new_data.present(TelemetryData::Types::COMMANDED_POSITION)) {
         telemdata.command_position = new_data.command_position;
     }
     if (new_data.present(TelemetryData::Types::MEASURED_POSITION)) {
         telemdata.measured_position = new_data.measured_position;
+        telemdata.last_position_ms = now_ms;
     }
     if (new_data.present(TelemetryData::Types::FORCE)) {
         telemdata.force = new_data.force;
@@ -85,7 +87,7 @@ void AP_Servo_Telem::update_telem_data(const uint8_t servo_index, const Telemetr
     }
 
     telemdata.present_types |= new_data.present_types;
-    telemdata.last_update_ms = AP_HAL::millis();
+    telemdata.last_update_ms = now_ms;
 }
 
 void AP_Servo_Telem::update()

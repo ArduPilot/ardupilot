@@ -8,6 +8,9 @@ AP_FLAKE8_CLEAN
 import math
 import operator
 import os
+import re
+import socket
+import struct
 import tempfile
 
 import numpy
@@ -4029,6 +4032,229 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
 
         self.do_RTL()
 
+    def install_servo_fail_detect_test_config(self):
+        # Commission the supplied report-only applet for the simulated aircraft.
+        name = "ServoFailDetect.lua"
+        with open(self.script_applet_source_path(name)) as script:
+            source = script.read()
+        for side, motor in (("Left", 11), ("Right", 13)):
+            source, matches = re.subn(rf'("{side} Tilt",\s*)nil,', rf'\g<1>{motor},', source)
+            if matches != 1:
+                raise PreconditionFailedException(f"Expected one report-only {side} Tilt row")
+        with tempfile.NamedTemporaryFile(mode='w') as configured:
+            configured.write(source)
+            configured.flush()
+            self.install_script_module_context(configured.name, name)
+
+    def ServoFailDetectRegression(self):
+        '''run servo failure regression cases in ArduPilot Lua'''
+        self.context_collect('STATUSTEXT')
+        self.install_servo_fail_detect_test_config()
+        self.install_test_script_context("ServoFailDetect_test.lua")
+        self.set_parameters({
+            "SCR_ENABLE": 1,
+            # Invalid configurations repeatedly compile isolated copies of the applet.
+            "SCR_HEAP_SIZE": 1000000,
+            # Each case runs many simulated applet updates in one callback.
+            # The CAN integration test uses the normal 10000 instruction limit.
+            "SCR_VM_I_COUNT": 1000000,
+        })
+        self.reboot_sitl()
+        self.wait_text("Passed 24 ServoFailDetect regression tests", check_context=True, timeout=60)
+
+    def ServoFailDetect(self):
+        '''test servo failure detection with CAN feedback and delayed Lua callbacks'''
+        import dronecan
+
+        self.context_set_speedup(3)
+        self.context_collect('STATUSTEXT')
+        self.install_servo_fail_detect_test_config()
+        self.install_test_script_context("ServoFailDetect_sitl.lua")
+        # The applet monitors outputs 11/13. Mirror Motor1/2 there and keep
+        # outputs 5/6 driving the flight model for the restart-in-hover test.
+        self.set_parameters({
+            "SCR_ENABLE": 1,
+            "SCR_HEAP_SIZE": 300000,
+            "SCR_VM_I_COUNT": 10000,
+            "SCR_USER1": 0,
+            "CAN_P1_DRIVER": 1,
+            "CAN_D1_PROTOCOL": 1,
+            "SIM_CAN_TYPE1": 1,
+            "Q_TILT_ENABLE": 1,
+            "Q_TILT_TYPE": 2,
+            "Q_TILT_MASK": 3,
+            "Q_M_PWM_MIN": 1000,
+            "Q_M_PWM_MAX": 2000,
+            "SERVO11_FUNCTION": 33,
+            "SERVO13_FUNCTION": 34,
+            "SERVO15_FUNCTION": 75,
+            "SERVO16_FUNCTION": 76,
+            "SERVO15_MIN": 1000,
+            "SERVO15_MAX": 2000,
+            "SERVO16_MIN": 1000,
+            "SERVO16_MAX": 2000,
+            "FLTMODE_CH": 0,
+            "LOG_DISARMED": 1,
+        })
+        self.reboot_sitl()
+        # QuadPlane assigns the default model outputs only if Motor1/2 are
+        # unassigned at boot. Explicitly enable the mirrors after reboot.
+        self.set_parameters({
+            "SERVO5_FUNCTION": 33,
+            "SERVO6_FUNCTION": 34,
+            "CAN_D1_UC_SRV_BM": (1 << 14) | (1 << 15),
+        })
+        self.context_set_message_rate_hz('SERVO_OUTPUT_RAW', 50)
+        self.wait_text("SRVFAIL: Left Tilt servo 15 motor 11", check_context=True)
+        self.wait_text("SRVFAIL: Right Tilt servo 16 motor 13", check_context=True)
+
+        faulty = set()
+        missing = set()
+        enforce_motor_check = False
+        expect_healthy_motors = False
+        transfer_ids = {}
+        actuator_id_offset = 1  # initially simulate the old one-based telemetry slots
+        # Use the same multicast framing as AP_HAL_SITL/CAN_Multicast.cpp.
+        # Sending in this process avoids a separately scheduled Python CAN
+        # node, and respects the test runner's interface and port isolation.
+        address = os.environ.get('SITL_MULTICAST_IF_ADDR') or '127.0.0.1'
+        port = int(os.environ.get('SITL_CAN_MCAST_PORT') or 57732)
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as can_socket:
+            can_socket.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(address))
+
+            def send_can(payload):
+                data_type = dronecan.get_dronecan_data_type(payload).default_dtid
+                tid = transfer_ids.get(data_type, 0)
+                transfer = dronecan.transport.Transfer(transfer_id=tid, source_node_id=121, payload=payload)
+                transfer_ids[data_type] = (tid + 1) % 32
+                for frame in transfer.to_frames():
+                    body = struct.pack('<HI', 0, frame.message_id | (1 << 31)) + bytes(frame.bytes)
+                    packet = struct.pack('<HH', 0x2934, dronecan.dsdl.common.crc16_from_bytes(body)) + body
+                    can_socket.sendto(packet, ('239.65.82.0', port))
+
+            def feedback(mav, msg):
+                if msg.get_type() == 'STATUSTEXT' and msg.text.startswith('Lua:'):
+                    raise NotAchievedException(msg.text)
+                if msg.get_type() != 'SERVO_OUTPUT_RAW' or msg.port != 0:
+                    return
+                if enforce_motor_check and msg.servo11_raw == 1000 and msg.servo13_raw == 1000:
+                    raise NotAchievedException("Both tilt motors stopped")
+                if expect_healthy_motors and min(msg.servo11_raw, msg.servo13_raw) <= 1000:
+                    raise NotAchievedException("Unexpected tilt motor shutdown during scripting restart")
+                for channel in (15, 16):
+                    send_can(dronecan.uavcan.equipment.power.CircuitStatus(
+                        circuit_id=channel, voltage=24, current=1, error_flags=0))
+                    if channel in missing:
+                        continue
+                    pwm = getattr(msg, f'servo{channel}_raw')
+                    position = (pwm - 1000) * 115 / 1000 - 57.5
+                    if channel in faulty:
+                        position += 120
+                    send_can(dronecan.uavcan.equipment.actuator.Status(
+                        actuator_id=channel + actuator_id_offset, position=math.radians(position),
+                        force=0, speed=0, power_rating_pct=127))
+
+            def check_outputs(left_cut, right_cut, duration=5):
+                start = self.get_sim_time()
+                checked = 0
+                while self.get_sim_time_cached() - start < duration:
+                    msg = self.assert_receive_message('SERVO_OUTPUT_RAW')
+                    if msg.port != 0 or self.get_sim_time_cached() - start < duration - 1:
+                        continue
+                    for channel, cut in ((11, left_cut), (13, right_cut)):
+                        pwm = getattr(msg, f'servo{channel}_raw')
+                        if (cut and pwm != 1000) or (not cut and pwm <= 1000):
+                            raise NotAchievedException(f"SERVO{channel}={pwm}, expected shutdown={cut}")
+                    checked += 1
+                if checked < 10:
+                    raise NotAchievedException("Insufficient motor output samples")
+
+            with self.Context(self):
+                self.context_collect('STATUSTEXT')
+                self.install_message_hook_context(feedback)
+                self.change_mode('QSTABILIZE')
+                self.set_rc(3, 1000)
+                self.wait_ready_to_arm(check_prearm_bit=False)
+                self.assert_arm_failure("SERVO15 slot 14: no fresh position")
+                actuator_id_offset = 0
+                self.wait_ready_to_arm()
+                self.start_subtest('reassigned motor output prevents arming')
+                self.set_parameter('SERVO11_FUNCTION', 21)  # rudder
+                self.assert_arm_failure("SRVFAIL: SERVO11_FUNCTION changed")
+                self.set_parameter('SERVO11_FUNCTION', 33)
+                self.wait_ready_to_arm()
+                self.arm_vehicle()
+                check_outputs(False, False)
+                enforce_motor_check = True
+
+                for name, bad, lost, expected in [
+                    ('left position error', {15}, set(), (True, False)),
+                    ('both position errors', {15, 16}, set(), (False, False)),
+                    ('right after left recovery', {16}, set(), (False, True)),
+                    ('position recovery', set(), set(), (False, False)),
+                    ('left feedback loss', set(), {15}, (True, False)),
+                    ('both feedback loss', set(), {15, 16}, (False, False)),
+                    ('feedback recovery', set(), set(), (False, False)),
+                    ('left fault before scheduling gap', {15}, set(), (True, False)),
+                ]:
+                    self.start_subtest(name)
+                    faulty, missing = bad, lost
+                    check_outputs(*expected)
+
+                self.wait_text('SFD test: circuit updates without position', check_context=True)
+                self.start_subtest('override expires while applet is paused')
+                self.set_parameter('SCR_USER1', 2)
+                check_outputs(False, False, duration=2)
+                self.start_subtest('resume after five-second gap')
+                faulty.clear()
+                self.set_parameter('SCR_USER1', 1)
+                check_outputs(False, False, duration=9)
+                self.wait_text('SFD test: resumed without shutdown pulse', check_context=True)
+
+                self.start_subtest('failure detection resumes after scheduling gap')
+                self.set_parameter('SCR_USER1', 0)
+                faulty.add(16)
+                check_outputs(False, True)
+                faulty.clear()
+                check_outputs(False, False)
+                self.start_subtest('restart scripting while hovering')
+                self.change_mode('QLOITER')
+                self.set_rc(3, 1800)
+                self.wait_altitude(10, 15, relative=True)
+                self.set_rc(3, 1500)
+                expect_healthy_motors = True
+                self.context_clear_collection('STATUSTEXT')
+                self.scripting_restart()
+                self.wait_text("SRVFAIL: Right Tilt servo 16 motor 13", check_context=True)
+                self.wait_text('SRVFAIL: report only until disarmed checks pass', check_context=True)
+                faulty.add(15)
+                self.wait_text('Left Tilt servo stuck', check_context=True)
+                check_outputs(False, False)
+                faulty.clear()
+                self.wait_altitude(8, 18, relative=True)
+                expect_healthy_motors = False
+                enforce_motor_check = False
+                self.do_RTL()
+
+                self.start_subtest('pre-arm checks after scripting restart')
+                self.change_mode('QSTABILIZE')
+                missing.add(15)
+                self.delay_sim_time(2, reason='Let the last left servo position expire')
+                self.assert_arm_failure("SERVO15 slot 14: no fresh position")
+                missing.clear()
+                self.wait_ready_to_arm()
+                self.arm_vehicle()
+                faulty.add(15)
+                check_outputs(True, False, duration=6)
+
+                self.start_subtest('restart with an existing motor shutdown')
+                self.context_clear_collection('STATUSTEXT')
+                self.scripting_restart()
+                self.wait_text('SRVFAIL: report only until disarmed checks pass', check_context=True)
+                self.wait_text('Left Tilt servo stuck', check_context=True)
+                check_outputs(False, False)
+                self.disarm_vehicle()
+
     def CircuitStatusScript(self):
         '''test CircuitStatus lua driver against a CAN periph'''
         self.context_collect('STATUSTEXT')
@@ -4841,6 +5067,8 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             self.FenceRelativeToAMSLMinAlt,
             self.FenceRelativeToTerrainMaxAlt,
             self.FenceRelativeToTerrainMinAlt,
+            self.ServoFailDetectRegression,
+            self.ServoFailDetect,
             # anomalous: ~9 minutes on CI against ~20s on a desktop; to be investigated
             self.CircuitStatusScript,
         ])
