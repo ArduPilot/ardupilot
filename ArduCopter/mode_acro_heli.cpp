@@ -8,13 +8,10 @@
  */
 
 // heli_acro_init - initialise acro controller
-bool ModeAcro_Heli::init(bool ignore_checks)
+void ModeAcro_Heli::enter()
 {
     // set stab collective false to use full collective pitch range
     copter.input_manager.set_use_stab_col(false);
-
-    // always successfully enter acro
-    return true;
 }
 
 // heli_acro_run - runs the acro controller

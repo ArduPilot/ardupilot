@@ -6,23 +6,9 @@
 
 #if AUTOTUNE_ENABLED
 
+// the checks on whether autotune may start are in ModeAutoTune::_enter_checks
 bool AutoTune::init()
 {
-    // only allow AutoTune from some flight modes, for example Stabilize, AltHold,  PosHold or Loiter modes
-    if (!copter.flightmode->allows_autotune()) {
-        return false;
-    }
-
-    // ensure throttle is above zero
-    if (copter.ap.throttle_zero) {
-        return false;
-    }
-
-    // ensure we are flying
-    if (!copter.motors->armed() || !copter.ap.auto_armed || copter.ap.land_complete) {
-        return false;
-    }
-
     // use position hold while tuning if we were in QLOITER
     bool position_hold = (copter.flightmode->mode_number() == Mode::Number::LOITER || copter.flightmode->mode_number() == Mode::Number::POSHOLD);
 
@@ -103,18 +89,75 @@ bool AutoTune::position_ok()
 /*
   initialise autotune mode
 */
-bool ModeAutoTune::init(bool ignore_checks)
+/*
+  returns true if autotune may be started now
+*/
+bool ModeAutoTune::_enter_checks(char *failure_msg, uint8_t failure_msg_len) const
 {
-    return autotune.init();
+    // only allow AutoTune from some flight modes, for example Stabilize, AltHold,  PosHold or Loiter modes
+    if (!copter.flightmode->allows_autotune()) {
+        hal.util->snprintf(failure_msg, failure_msg_len, "not allowed from %s", copter.flightmode->name());
+        return false;
+    }
+
+    // ensure throttle is above zero
+    if (copter.ap.throttle_zero) {
+        hal.util->snprintf(failure_msg, failure_msg_len, "throttle is zero");
+        return false;
+    }
+
+    // ensure we are flying
+    if (!copter.ap.auto_armed || copter.ap.land_complete) {
+        hal.util->snprintf(failure_msg, failure_msg_len, "must be flying");
+        return false;
+    }
+
+    return true;
+}
+
+/*
+  initialise autotune mode
+*/
+void ModeAutoTune::enter()
+{
+    // may be entered while disarmed, in which case it does nothing
+    // and the pre-arm checks stop arming
+    entered_disarmed = !motors->armed();
+    if (entered_disarmed) {
+        return;
+    }
+    if (!autotune.init()) {
+        // this should never happen because _enter_checks requires the
+        // vehicle to be armed, which is all AutoTune::init checks
+        INTERNAL_ERROR(AP_InternalError::error_t::flow_of_control);
+    }
+}
+
+/*
+  autotune can only be started in flight
+*/
+bool ModeAutoTune::_pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const
+{
+    hal.util->snprintf(failure_msg, failure_msg_len, "must be flying");
+    return false;
 }
 
 void ModeAutoTune::run()
 {
+    if (entered_disarmed) {
+        make_safe_ground_handling();
+        return;
+    }
     autotune.run();
 }
 
 void ModeAutoTune::exit()
 {
+    // autotune was never started if we entered while disarmed, so
+    // there are no original gains to restore
+    if (entered_disarmed) {
+        return;
+    }
     autotune.stop();
 }
 

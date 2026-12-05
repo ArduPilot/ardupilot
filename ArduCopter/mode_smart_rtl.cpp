@@ -15,27 +15,45 @@ bool ModeSmartRTL::enabled() const
     return g2.smart_rtl.enabled();
 }
 
-bool ModeSmartRTL::init(bool ignore_checks)
+// _pre_arm_checks - SmartRTL can't be flown without a return path
+bool ModeSmartRTL::_pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const
 {
-    if (enabled() && g2.smart_rtl.is_active()) {
-        // initialise waypoint and spline controller
-        wp_nav->wp_and_spline_init_m();
-
-        // set current target to a reasonable stopping point
-        Vector3p stopping_point_ned_m;
-        pos_control->get_stopping_point_NE_m(stopping_point_ned_m.xy());
-        pos_control->get_stopping_point_D_m(stopping_point_ned_m.z);
-        wp_nav->set_wp_destination_NED_m(stopping_point_ned_m);
-
-        // initialise yaw to obey user parameter
-        auto_yaw.set_mode_to_default(true);
-
-        // wait for cleanup of return path
-        set_submode(SubMode::WAIT_FOR_PATH_CLEANUP);
-        return true;
+    if (!enabled()) {
+        hal.util->snprintf(failure_msg, failure_msg_len, "not enabled");
+        return false;
     }
+    if (!g2.smart_rtl.is_active()) {
+        hal.util->snprintf(failure_msg, failure_msg_len, "no return path");
+        return false;
+    }
+    return true;
+}
 
-    return false;
+// _enter_checks - SmartRTL can't be flown without a return path
+bool ModeSmartRTL::_enter_checks(char *failure_msg, uint8_t failure_msg_len) const
+{
+    // the same checks as for arming
+    return _pre_arm_checks(failure_msg, failure_msg_len);
+}
+
+// enter - may be called while disarmed without a return path, in
+// which case it waits in WAIT_FOR_PATH_CLEANUP
+void ModeSmartRTL::enter()
+{
+    // initialise waypoint and spline controller
+    wp_nav->wp_and_spline_init_m();
+
+    // set current target to a reasonable stopping point
+    Vector3p stopping_point_ned_m;
+    pos_control->get_stopping_point_NE_m(stopping_point_ned_m.xy());
+    pos_control->get_stopping_point_D_m(stopping_point_ned_m.z);
+    wp_nav->set_wp_destination_NED_m(stopping_point_ned_m);
+
+    // initialise yaw to obey user parameter
+    auto_yaw.set_mode_to_default(true);
+
+    // wait for cleanup of return path
+    set_submode(SubMode::WAIT_FOR_PATH_CLEANUP);
 }
 
 // set_submode - the only writer of smart_rtl_state; runs the stage's entry init
@@ -45,7 +63,7 @@ void ModeSmartRTL::set_submode(SubMode submode)
 
     switch (submode) {
     case SubMode::WAIT_FOR_PATH_CLEANUP:
-        // initialised in init()
+        // initialised in enter()
         break;
     case SubMode::PATH_FOLLOW:
         path_follow_last_pop_fail_ms = 0;

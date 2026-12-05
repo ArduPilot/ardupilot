@@ -7,11 +7,10 @@
  */
 
 // initialise guided_nogps controller
-bool ModeGuidedNoGPS::init(bool ignore_checks)
+void ModeGuidedNoGPS::enter()
 {
     // start in angle control mode
     ModeGuided::angle_control_start();
-    return true;
 }
 
 // guided_run - runs the guided controller

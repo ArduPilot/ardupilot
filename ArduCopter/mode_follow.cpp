@@ -19,14 +19,29 @@ bool ModeFollow::enabled() const
     return g2.follow.enabled();
 }
 
-// initialise follow mode
-bool ModeFollow::init(const bool ignore_checks)
+// _pre_arm_checks - Follow can't be flown with the follow library disabled
+bool ModeFollow::_pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const
 {
     if (!enabled()) {
-        gcs().send_text(MAV_SEVERITY_WARNING, "Set FOLL_ENABLE = 1");
+        hal.util->snprintf(failure_msg, failure_msg_len, "Set FOLL_ENABLE = 1");
         return false;
     }
+    return ModeGuided::_pre_arm_checks(failure_msg, failure_msg_len);
+}
 
+// _enter_checks - Follow can't be flown with the follow library disabled
+bool ModeFollow::_enter_checks(char *failure_msg, uint8_t failure_msg_len) const
+{
+    if (!enabled()) {
+        hal.util->snprintf(failure_msg, failure_msg_len, "Set FOLL_ENABLE = 1");
+        return false;
+    }
+    return true;
+}
+
+// initialise follow mode
+void ModeFollow::enter()
+{
 #if HAL_MOUNT_ENABLED
     AP_Mount *mount = AP_Mount::get_singleton();
     // follow the lead vehicle using sysid
@@ -49,8 +64,6 @@ bool ModeFollow::init(const bool ignore_checks)
 
     // initialise yaw
     auto_yaw.set_mode_to_default(false);
-
-    return true;
 }
 
 // perform cleanup required when leaving follow mode

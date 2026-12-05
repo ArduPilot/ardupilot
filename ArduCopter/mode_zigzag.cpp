@@ -65,7 +65,7 @@ ModeZigZag::ModeZigZag(void) : Mode()
 }
 
 // initialise zigzag controller
-bool ModeZigZag::init(bool ignore_checks)
+void ModeZigZag::enter()
 {
     // convert pilot input to lean angles
     float target_roll_rad, target_pitch_rad;
@@ -92,8 +92,6 @@ bool ModeZigZag::init(bool ignore_checks)
 
     // initialize zigzag auto
     init_auto();
-
-    return true;
 }
 
 // perform cleanup required when leaving zigzag mode

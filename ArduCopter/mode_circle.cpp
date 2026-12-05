@@ -8,7 +8,23 @@
  */
 
 // circle_init - initialise circle controller flight mode
-bool ModeCircle::init(bool ignore_checks)
+// _enter_checks - pointing the mount at the circle's centre needs an
+// origin to turn the centre into a location
+bool ModeCircle::_enter_checks(char *failure_msg, uint8_t failure_msg_len) const
+{
+#if HAL_MOUNT_ENABLED
+    Location origin;
+    if (copter.circle_nav->roi_at_center() && !AP::ahrs().get_origin(origin)) {
+        hal.util->snprintf(failure_msg, failure_msg_len, "ROI at center needs origin");
+        return false;
+    }
+#endif
+    return true;
+}
+
+// enter - while disarmed this may be called without an origin, in
+// which case the mount is not pointed at the circle's centre
+void ModeCircle::enter()
 {
     speed_changing = false;
 
@@ -26,20 +42,17 @@ bool ModeCircle::init(bool ignore_checks)
     if (copter.circle_nav->roi_at_center()) {
         const Vector3p &pos_ned_m { copter.circle_nav->get_center_NED_m() };
         Location circle_center;
-        if (!AP::ahrs().get_location_from_origin_offset_NED(circle_center, pos_ned_m)) {
-            return false;
+        if (AP::ahrs().get_location_from_origin_offset_NED(circle_center, pos_ned_m)) {
+            // point at the ground:
+            circle_center.set_alt_m(0, Location::AltFrame::ABOVE_TERRAIN);
+            AP_Mount *s = AP_Mount::get_singleton();
+            s->set_roi_target(circle_center);
         }
-        // point at the ground:
-        circle_center.set_alt_m(0, Location::AltFrame::ABOVE_TERRAIN);
-        AP_Mount *s = AP_Mount::get_singleton();
-        s->set_roi_target(circle_center);
     }
 #endif
 
     // set auto yaw circle mode
     auto_yaw.set_mode(AutoYaw::Mode::CIRCLE);
-
-    return true;
 }
 
 // circle_run - runs the circle flight mode

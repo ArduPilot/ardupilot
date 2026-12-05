@@ -49,6 +49,7 @@ protected:
     bool winch_checks(bool display_failure) const;
     bool alt_checks(bool display_failure);
     bool rc_throttle_failsafe_checks(bool display_failure) const;
+    bool mode_checks(bool display_failure) const;
 
     void set_pre_arm_check(bool b);
 
