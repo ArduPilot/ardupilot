@@ -17186,6 +17186,7 @@ return update, 1000
         # and reports its RF frame rate, in tens of Hz, in its TX link statistics
         frame_rate_hz = 670
         rf_mode_50hz = 1
+        rf_mode_150hz = 2
         link_statistics = [50, 50, 100, 10, 0, rf_mode_50hz, 3, 50, 100, 10]
         link_statistics_tx = [30, 100, 100, 10, 13, frame_rate_hz // 10]
 
@@ -17240,14 +17241,34 @@ return update, 1000
 
         self.progress("A receiver not known by name keeps the rate of its rf_mode")
         crsf = connect_receiver()
-        # custom telemetry frames only start once the version ping is answered,
-        # and a second link rate report comes after the rate settles
-        act_as_receiver(crsf, device_info("CRSF RX", 6, 66),
-                        lambda sub_types: (CRSF.CUSTOM_TELEM_MULTI_PACKET_PASSTHROUGH in sub_types and
-                                           len(link_rate_messages()) >= 2),
-                        "multi packet passthrough and a second link rate report")
+        unnamed_info = device_info("CRSF RX", 6, 66)
+        # custom telemetry frames only start once the version ping is
+        # answered, so their arrival is also how we know the receiver has
+        # been identified and its reported frame rate is available to be
+        # used - or, here, not used
+        act_as_receiver(crsf, unnamed_info,
+                        lambda sub_types: CRSF.CUSTOM_TELEM_MULTI_PACKET_PASSTHROUGH in sub_types,
+                        "multi packet passthrough")
+        # Now provoke a report we know postdates that identification.  The
+        # autopilot reports the link rate at most once every 5s and only on
+        # an rf_mode change or a telemetry rate change of more than 25Hz, so
+        # any report which has already arrived may well predate the device
+        # info and say nothing about what was done with it.  Change rf_mode
+        # and require a report after the change, then require that report to
+        # carry the rate of the new rf_mode rather than the receiver's own.
+        reports_before = len(link_rate_messages())
+        link_statistics[5] = rf_mode_150hz
+        act_as_receiver(crsf, unnamed_info,
+                        lambda sub_types: len(link_rate_messages()) > reports_before,
+                        "a link rate report after the receiver was identified")
+        reports = link_rate_messages()[reports_before:]
+        want = "Link rate 150Hz"
+        if not any(want in text for text in reports):
+            raise NotAchievedException("Expected '%s' for rf_mode %u, got %s" %
+                                       (want, rf_mode_150hz, reports))
         if any("Link rate %uHz" % frame_rate_hz in text for text in link_rate_messages()):
             raise NotAchievedException("Reported frame rate used for a receiver not known by name")
+        link_statistics[5] = rf_mode_50hz
         crsf.port.close()
 
         self.progress("A Tracer on firmware 6.66 reports its frame rate")
