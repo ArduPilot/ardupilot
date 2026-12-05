@@ -7,7 +7,7 @@
  */
 
 // brake_init - initialise brake controller
-bool ModeBrake::init(bool ignore_checks)
+void ModeBrake::enter()
 {
     // initialise pos controller speed and acceleration
     pos_control->NE_set_max_speed_accel_m(pos_control->get_vel_estimate_NED_ms().xy().length(), BRAKE_MODE_DECEL_RATE_MSS);
@@ -26,8 +26,6 @@ bool ModeBrake::init(bool ignore_checks)
     }
 
     _timeout_ms = 0;
-
-    return true;
 }
 
 // brake_run - runs the brake controller

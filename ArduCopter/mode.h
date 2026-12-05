@@ -120,15 +120,39 @@ public:
     // returns a unique number specific to this mode
     virtual Number mode_number() const = 0;
 
+    // enter_checks - returns true if this mode may be entered now.
+    // If it may not, a reason (e.g. "Set FOLL_ENABLE = 1") is written
+    // into failure_msg, a buffer of failure_msg_len bytes, for
+    // set_mode() to report.  Only called while armed: any mode may be
+    // entered while disarmed, and pre_arm_checks() stops arming in a
+    // mode which can't be flown.  Performs the checks common to all
+    // modes (rotor runup, throttle, position, altitude estimate, RC
+    // failsafe) and then calls _enter_checks() for the mode-specific
+    // ones.  enter_checks() changes no state; enter() is called
+    // separately to initialise the mode.
+    bool enter_checks(char *failure_msg, uint8_t failure_msg_len) const;
+
     // child classes should override these methods
-    virtual bool init(bool ignore_checks) {
-        return true;
-    }
+    // enter() is called when switching into the mode, while armed only
+    // after enter_checks() has returned true.  It is also called by
+    // code (e.g. Auto borrowing RTL or Guided) which knows the mode can
+    // always be entered
+    virtual void enter() {}
     virtual void exit() {};
     virtual void run() = 0;
     virtual bool requires_position() const = 0;
     virtual bool has_manual_throttle() const = 0;
     virtual bool allows_arming(AP_Arming::Method method) const = 0;
+
+    // pre_arm_checks - returns true if the vehicle may be armed in
+    // this mode now.  If it may not, a reason is written into
+    // failure_msg, a buffer of failure_msg_len bytes.  These checks
+    // are made even when arming checks are skipped or arming is
+    // forced: modes may be entered while disarmed without their entry
+    // checks, so these checks are what stop the vehicle being armed in
+    // a mode it can't fly in.  Mode-specific checks go in
+    // _pre_arm_checks()
+    bool pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const;
     virtual bool is_autopilot() const = 0;
     virtual bool has_user_takeoff(bool must_navigate) const { return false; }
     virtual bool in_guided_mode() const { return false; }
@@ -215,6 +239,20 @@ public:
     virtual bool enabled() const { return true; }
 
 protected:
+
+    // _enter_checks - mode-specific checks for whether this mode may be
+    // entered now, called by enter_checks() while armed once the checks
+    // common to all modes have passed.  Return false and write a reason
+    // into failure_msg to refuse entry; if no reason is written a
+    // generic one is supplied.  Must not change any state:
+    // initialisation belongs in enter()
+    virtual bool _enter_checks(char *failure_msg, uint8_t failure_msg_len) const { return true; }
+
+    // _pre_arm_checks - mode-specific checks for whether the vehicle
+    // may be armed in this mode now, called by pre_arm_checks().
+    // Return false and write a reason into failure_msg to refuse
+    // arming; if no reason is written a generic one is supplied
+    virtual bool _pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const { return true; }
 
     // helper functions
     bool is_disarmed_or_landed() const;
@@ -461,7 +499,7 @@ public:
     bool has_manual_throttle() const override { return true; }
     bool allows_arming(AP_Arming::Method method) const override { return true; };
     bool is_autopilot() const override { return false; }
-    bool init(bool ignore_checks) override;
+    void enter() override;
     void exit() override;
     // Called when air mode is enabled via AUX switch; prevents automatic reset to default air_mode state
     void air_mode_aux_changed();
@@ -492,7 +530,7 @@ public:
     // inherit constructor
     using ModeAcro::Mode;
 
-    bool init(bool ignore_checks) override;
+    void enter() override;
     void run() override;
     void virtual_flybar( float &roll_out_rads, float &pitch_out_rads, float &yaw_out_rads, float pitch_leak, float roll_leak);
 
@@ -509,7 +547,7 @@ public:
     using Mode::Mode;
     Number mode_number() const override { return Number::ALT_HOLD; }
 
-    bool init(bool ignore_checks) override;
+    void enter() override;
     void run() override;
 
     bool requires_position() const override { return false; }
@@ -545,7 +583,7 @@ public:
     using Mode::Mode;
     Number mode_number() const override { return auto_RTL? Number::AUTO_RTL : Number::AUTO; }
 
-    bool init(bool ignore_checks) override;
+    void enter() override;
     void exit() override;
     void run() override;
 
@@ -638,6 +676,8 @@ public:
     float get_alt_above_ground_m() const override;
 
 protected:
+
+    bool _enter_checks(char *failure_msg, uint8_t failure_msg_len) const override;
 
     const char *name() const override { return auto_RTL? "Auto RTL" : "Auto"; }
     const char *name4() const override { return auto_RTL? "ARTL" : "AUTO"; }
@@ -863,7 +903,7 @@ public:
     using Mode::Mode;
     Number mode_number() const override { return Number::AUTOTUNE; }
 
-    bool init(bool ignore_checks) override;
+    void enter() override;
     void exit() override;
     void run() override;
 
@@ -876,8 +916,17 @@ public:
 
 protected:
 
+    bool _enter_checks(char *failure_msg, uint8_t failure_msg_len) const override;
+    bool _pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const override;
+
     const char *name() const override { return "Autotune"; }
     const char *name4() const override { return "ATUN"; }
+
+private:
+
+    // true if the mode was entered while disarmed, in which case it
+    // does nothing; autotune can only be started in flight
+    bool entered_disarmed;
 };
 #endif
 
@@ -889,7 +938,7 @@ public:
     using Mode::Mode;
     Number mode_number() const override { return Number::BRAKE; }
 
-    bool init(bool ignore_checks) override;
+    void enter() override;
     void run() override;
 
     bool requires_position() const override { return true; }
@@ -919,7 +968,7 @@ public:
     using Mode::Mode;
     Number mode_number() const override { return Number::CIRCLE; }
 
-    bool init(bool ignore_checks) override;
+    void enter() override;
     void run() override;
 
     bool requires_position() const override { return true; }
@@ -928,6 +977,8 @@ public:
     bool is_autopilot() const override { return true; }
 
 protected:
+
+    bool _enter_checks(char *failure_msg, uint8_t failure_msg_len) const override;
 
     const char *name() const override { return "Circle"; }
     const char *name4() const override { return "CIRC"; }
@@ -949,7 +1000,6 @@ public:
     using Mode::Mode;
     Number mode_number() const override { return Number::DRIFT; }
 
-    bool init(bool ignore_checks) override;
     void run() override;
 
     bool requires_position() const override { return true; }
@@ -977,7 +1027,7 @@ public:
     ModeFlip(void);
     Number mode_number() const override { return Number::FLIP; }
 
-    bool init(bool ignore_checks) override;
+    void enter() override;
     void run() override;
 
     bool requires_position() const override { return false; }
@@ -991,6 +1041,9 @@ public:
     static const struct AP_Param::GroupInfo var_info[];
 
 protected:
+
+    bool _enter_checks(char *failure_msg, uint8_t failure_msg_len) const override;
+    bool _pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const override;
 
     const char *name() const override { return "Flip"; }
     const char *name4() const override { return "FLIP"; }
@@ -1008,6 +1061,10 @@ private:
         Abandon
     };
     bool abandon_requested;
+
+    // true if the mode was entered while disarmed, in which case it
+    // does nothing; Flip can only be performed in flight
+    bool entered_disarmed;
     FlipState _state;                   // current state of flip
     Mode::Number  orig_control_mode;    // flight mode when flip was initiated
     uint32_t start_time_ms;
@@ -1031,7 +1088,7 @@ public:
     ModeFlowHold(void);
     Number mode_number() const override { return Number::FLOWHOLD; }
 
-    bool init(bool ignore_checks) override;
+    void enter() override;
     void run(void) override;
 
     bool requires_position() const override { return false; }
@@ -1049,6 +1106,9 @@ public:
     static const struct AP_Param::GroupInfo var_info[];
 
 protected:
+
+    bool _enter_checks(char *failure_msg, uint8_t failure_msg_len) const override;
+    bool _pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const override;
     const char *name() const override { return "Flow Hold"; }
     const char *name4() const override { return "FHLD"; }
 
@@ -1067,7 +1127,6 @@ private:
 
     LowPassFilterConstDtVector2f flow_filter;
 
-    bool flowhold_init(bool ignore_checks);
     void flowhold_run();
     void flowhold_flow_to_angle(Vector2f &bf_angles_rad, bool stick_input);
     void update_height_estimate(void);
@@ -1122,7 +1181,7 @@ public:
     using Mode::Mode;
     Number mode_number() const override { return Number::GUIDED; }
 
-    bool init(bool ignore_checks) override;
+    void enter() override;
     void run() override;
 
     bool requires_position() const override { return true; }
@@ -1273,7 +1332,6 @@ public:
     // constructor registers custom number and names
     ModeGuidedCustom(const Number _number, const char* _full_name, const char* _short_name);
 
-    bool init(bool ignore_checks) override;
 
     Number mode_number() const override { return number; }
 
@@ -1284,6 +1342,9 @@ public:
     AP_Vehicle::custom_mode_state state;
 
 private:
+
+    bool _enter_checks(char *failure_msg, uint8_t failure_msg_len) const override;
+    bool _pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const override;
     const Number number;
     const char* full_name;
     const char* short_name;
@@ -1297,7 +1358,7 @@ public:
     using ModeGuided::Mode;
     Number mode_number() const override { return Number::GUIDED_NOGPS; }
 
-    bool init(bool ignore_checks) override;
+    void enter() override;
     void run() override;
 
     bool requires_position() const override { return false; }
@@ -1321,7 +1382,7 @@ public:
     ModeLand(void);
     Number mode_number() const override { return Number::LAND; }
 
-    bool init(bool ignore_checks) override;
+    void enter() override;
     void run() override;
 
     bool requires_position() const override { return false; }
@@ -1383,7 +1444,7 @@ public:
     using Mode::Mode;
     Number mode_number() const override { return Number::LOITER; }
 
-    bool init(bool ignore_checks) override;
+    void enter() override;
     void run() override;
 
     bool requires_position() const override { return true; }
@@ -1433,7 +1494,7 @@ public:
     ModePosHold(void);
     Number mode_number() const override { return Number::POSHOLD; }
 
-    bool init(bool ignore_checks) override;
+    void enter() override;
     void run() override;
 
     bool requires_position() const override { return true; }
@@ -1527,7 +1588,7 @@ public:
     ModeRTL(void);
     Number mode_number() const override { return Number::RTL; }
 
-    bool init(bool ignore_checks) override;
+    void enter() override;
     void run() override {
         return run(true);
     }
@@ -1593,6 +1654,8 @@ public:
     static const struct AP_Param::GroupInfo var_info[];
 
 protected:
+
+    bool _enter_checks(char *failure_msg, uint8_t failure_msg_len) const override;
 
     const char *name() const override { return "RTL"; }
     const char *name4() const override { return "RTL "; }
@@ -1672,7 +1735,7 @@ public:
     using ModeRTL::Mode;
     Number mode_number() const override { return Number::SMART_RTL; }
 
-    bool init(bool ignore_checks) override;
+    void enter() override;
     void run() override;
 
     bool requires_position() const override { return true; }
@@ -1699,6 +1762,9 @@ public:
     };
 
 protected:
+
+    bool _enter_checks(char *failure_msg, uint8_t failure_msg_len) const override;
+    bool _pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const override;
 
     const char *name() const override { return "Smart RTL"; }
     const char *name4() const override { return "SRTL"; }
@@ -1735,7 +1801,7 @@ public:
     using Mode::Mode;
     Number mode_number() const override { return Number::SPORT; }
 
-    bool init(bool ignore_checks) override;
+    void enter() override;
     void run() override;
 
     bool requires_position() const override { return false; }
@@ -1791,7 +1857,7 @@ public:
     // inherit constructor
     using ModeStabilize::Mode;
 
-    bool init(bool ignore_checks) override;
+    void enter() override;
     void run() override;
 
     bool allows_inverted() const override { return true; };
@@ -1809,7 +1875,7 @@ public:
     ModeSystemId(void);
     Number mode_number() const override { return Number::SYSTEMID; }
 
-    bool init(bool ignore_checks) override;
+    void enter() override;
     void run() override;
     void exit() override;
 
@@ -1829,6 +1895,9 @@ public:
     Chirp chirp_input;
 
 protected:
+
+    bool _enter_checks(char *failure_msg, uint8_t failure_msg_len) const override;
+    bool _pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const override;
 
     const char *name() const override { return "SystemID"; }
     const char *name4() const override { return "SYSI"; }
@@ -1870,6 +1939,10 @@ private:
     AP_Float time_fade_out;     // Time to reach zero amplitude after chirp finishes
 
     bool att_bf_feedforward;        // Setting of attitude_control->get_bf_feedforward
+
+    // true if the mode was entered while disarmed, in which case it
+    // does nothing; system identification can only be done in flight
+    bool entered_disarmed;
     float waveform_time;            // Time reference for waveform
     float waveform_sample;          // Current waveform sample
     float waveform_freq_rads;       // Instantaneous waveform frequency
@@ -1892,7 +1965,7 @@ public:
     using Mode::Mode;
     Number mode_number() const override { return Number::THROW; }
 
-    bool init(bool ignore_checks) override;
+    void enter() override;
     void run() override;
 
     bool requires_position() const override { return true; }
@@ -1912,6 +1985,9 @@ public:
     };
 
 protected:
+
+    bool _enter_checks(char *failure_msg, uint8_t failure_msg_len) const override;
+    bool _pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const override;
 
     const char *name() const override { return "Throw"; }
     const char *name4() const override { return "THRW"; }
@@ -1949,7 +2025,7 @@ public:
     using Mode::Mode;
     Number mode_number() const override { return Number::TURTLE; }
 
-    bool init(bool ignore_checks) override;
+    void enter() override;
     void run() override;
     void exit() override;
 
@@ -1965,12 +2041,31 @@ public:
     bool enabled() const override;
 
 protected:
+
+    bool _enter_checks(char *failure_msg, uint8_t failure_msg_len) const override;
+    bool _pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const override;
+
     const char *name() const override { return "Turtle"; }
     const char *name4() const override { return "TRTL"; }
 
 private:
     void arm_motors();
     void disarm_motors();
+
+    // returns true if the motors may be armed by raising the throttle;
+    // sends the reason to the GCS if not
+    bool ok_to_arm_motors();
+
+    // true once the sticks have been centred with the throttle at zero
+    // since entering the mode
+    bool sticks_centred_seen;
+    // the checks for arming the motors are made once each time the
+    // throttle is raised from zero; these hold the result
+    bool arm_checks_done;
+    bool arm_checks_passed;
+    // true while arm_motors() is telling the arming library it is
+    // arming; the mode's pre-arm checks refuse any other arming
+    bool arming_itself;
 
     float motors_output;
     Vector2f motors_input;
@@ -1992,7 +2087,6 @@ public:
     using ModeGuided::Mode;
     Number mode_number() const override { return Number::AVOID_ADSB; }
 
-    bool init(bool ignore_checks) override;
     void run() override;
 
     bool requires_position() const override { return true; }
@@ -2021,7 +2115,7 @@ public:
     using ModeGuided::Mode;
     Number mode_number() const override { return Number::FOLLOW; }
 
-    bool init(bool ignore_checks) override;
+    void enter() override;
     void exit() override;
     void run() override;
 
@@ -2034,6 +2128,9 @@ public:
     bool enabled() const override;
 
 protected:
+
+    bool _enter_checks(char *failure_msg, uint8_t failure_msg_len) const override;
+    bool _pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const override;
 
     const char *name() const override { return "Follow"; }
     const char *name4() const override { return "FOLL"; }
@@ -2068,7 +2165,7 @@ public:
         LEFT,           // moving left from the yaw direction
     } zigzag_direction;
 
-    bool init(bool ignore_checks) override;
+    void enter() override;
     void exit() override;
     void run() override;
 
@@ -2153,7 +2250,7 @@ public:
     using Mode::Mode;
     Number mode_number() const override { return Number::AUTOROTATE; }
 
-    bool init(bool ignore_checks) override;
+    void enter() override;
     void run() override;
 
     bool is_autopilot() const override { return true; }
@@ -2165,6 +2262,9 @@ public:
 
 protected:
 
+    bool _enter_checks(char *failure_msg, uint8_t failure_msg_len) const override;
+    bool _pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const override;
+
     const char *name() const override { return "Autorotate"; }
     const char *name4() const override { return "AROT"; }
 
@@ -2172,6 +2272,10 @@ private:
 
     uint32_t _entry_time_start_ms;  // time remaining until entry phase moves on to glide phase
     uint32_t _last_logged_ms;       // used for timing slow rate autorotation log
+
+    // true if the mode was entered while disarmed, in which case it
+    // does nothing; autorotation can only be performed in flight
+    bool entered_disarmed;
 
     enum class Phase {
         ENTRY_INIT,

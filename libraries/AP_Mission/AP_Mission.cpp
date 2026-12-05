@@ -222,7 +222,7 @@ void AP_Mission::resume()
 }
 
 /// check if the next nav command is a takeoff, skipping delays
-bool AP_Mission::is_takeoff_next(uint16_t cmd_index)
+bool AP_Mission::is_takeoff_next(uint16_t cmd_index) const
 {
     Mission_Command cmd = {};
 
@@ -257,7 +257,7 @@ bool AP_Mission::is_takeoff_next(uint16_t cmd_index)
 }
 
 /// check mission starts with a takeoff command
-bool AP_Mission::starts_with_takeoff_cmd()
+bool AP_Mission::starts_with_takeoff_cmd() const
 {
     uint16_t cmd_index = _restart ? AP_MISSION_CMD_INDEX_NONE : _nav_cmd.index;
     if (cmd_index == AP_MISSION_CMD_INDEX_NONE) {
@@ -614,7 +614,7 @@ bool AP_Mission::get_next_nav_cmd(uint16_t start_index, Mission_Command& cmd)
 
 /// get_next_nav_cmd - as above, but follows jumps on the supplied jump_state and leaves it advanced,
 ///     so a caller chaining several look-aheads can keep one copy across the whole scan
-bool AP_Mission::get_next_nav_cmd(uint16_t start_index, Mission_Command& cmd, jump_tracking_array_t &jump_state)
+bool AP_Mission::get_next_nav_cmd(uint16_t start_index, Mission_Command& cmd, jump_tracking_array_t &jump_state) const
 {
     // avoid endless loops, as advance_current_nav_cmd does: a DO_JUMP loop containing no nav
     // command (e.g. a forever jump back over only do-commands) would otherwise spin here
@@ -2403,7 +2403,7 @@ void AP_Mission::advance_current_do_cmd()
 ///     after the one returned, not after the index the scan was asked to start at.  Following a
 ///     jump moves the scan elsewhere in the mission, so a caller that steps its own index instead
 ///     would silently discard the jump.  Its value is unspecified on failure
-bool AP_Mission::get_next_cmd(uint16_t &scan_index, Mission_Command& cmd, jump_tracking_array_t &jump_state)
+bool AP_Mission::get_next_cmd(uint16_t &scan_index, Mission_Command& cmd, jump_tracking_array_t &jump_state) const
 {
     Mission_Command temp_cmd;
 
@@ -2564,7 +2564,7 @@ void AP_Mission::init_jump_tracking()
 }
 
 /// get_jump_times_run - returns number of times the jump command has been run
-int16_t AP_Mission::get_jump_times_run(const Mission_Command& cmd, jump_tracking_array_t &jump_state)
+int16_t AP_Mission::get_jump_times_run(const Mission_Command& cmd, jump_tracking_array_t &jump_state) const
 {
     // exit immediately if cmd is not a do-jump command or target is invalid
     if ((cmd.id != MAV_CMD_DO_JUMP) || (cmd.content.jump.target >= (unsigned)_cmd_total) || (cmd.content.jump.target == 0)) {
@@ -2590,7 +2590,7 @@ int16_t AP_Mission::get_jump_times_run(const Mission_Command& cmd, jump_tracking
 }
 
 /// increment_jump_times_run - increments the recorded number of times the jump command has been run
-void AP_Mission::increment_jump_times_run(Mission_Command& cmd, jump_tracking_array_t &jump_state)
+void AP_Mission::increment_jump_times_run(Mission_Command& cmd, jump_tracking_array_t &jump_state) const
 {
     // only the running mission takes the jumps recorded in the live counters, so only those are
     // worth telling the GCS about; a look-ahead on a private cursor stays quiet

@@ -59,7 +59,7 @@ void ModeLand::convert_params()
 }
 
 // land_init - initialise land controller
-bool ModeLand::init(bool ignore_checks)
+void ModeLand::enter()
 {
     // check if we have GPS and decide which LAND we're going to do
     control_position = copter.position_ok();
@@ -103,8 +103,6 @@ bool ModeLand::init(bool ignore_checks)
     // initialise precland state machine
     copter.precland_statemachine.init();
 #endif
-
-    return true;
 }
 
 // land_run - runs the land controller

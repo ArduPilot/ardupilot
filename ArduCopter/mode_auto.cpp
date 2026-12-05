@@ -7,7 +7,7 @@
  *
  * This file contains the implementation for Land, Waypoint navigation and Takeoff from Auto mode
  * Command execution code should:
- *      a) switch to Auto flight mode with set_mode() function.  This will cause init to be called
+ *      a) switch to Auto flight mode with set_mode() function.  This will cause enter to be called
  *      b) call one of the submode start functions, e.g. wp_start(), takeoff_start(), land_start()
  *      c) call one of the verify functions, e.g. verify_nav_wp(), verify_takeoff(), verify_land(), repeatedly to check if the command has completed
  * The main loop (i.e. fast loop) will call update_flight_mode() which will in turn call run() which, based upon the _mode submode will call
@@ -19,58 +19,64 @@
  *  Code in this file implements the navigation commands
  */
 
-// init - initialise auto controller
-bool ModeAuto::init(bool ignore_checks)
+// returns true if auto mode may be entered now
+bool ModeAuto::_enter_checks(char *failure_msg, uint8_t failure_msg_len) const
 {
-    auto_RTL = false;
-    if (mission.present() || ignore_checks) {
-        // reject switching to auto mode if landed with motors armed but first command is not a takeoff (reduce chance of flips)
-        if (motors->armed() && copter.ap.land_complete && !mission.starts_with_takeoff_cmd()) {
-            gcs().send_text(MAV_SEVERITY_CRITICAL, "Auto: Missing Takeoff Cmd");
-            return false;
-        }
-
-        // set _mode directly rather than via set_submode(): a stale NAV_ATTITUDE_TIME
-        // from a previous Auto session must not trigger an EKF failsafe recheck (and
-        // possible mode change) from inside init()
-        _mode = SubMode::STARTING;
-
-        // stop ROI from carrying over from previous runs of the mission
-        // To-Do: reset the yaw as part of wp_start when the previous command was not a wp command to remove the need for this special ROI check
-        if (auto_yaw.mode() == AutoYaw::Mode::ROI) {
-            auto_yaw.set_mode(AutoYaw::Mode::HOLD);
-        }
-
-        // initialise waypoint and spline controller
-        wp_nav->wp_and_spline_init_m();
-
-        // initialise desired speed overrides
-        desired_speed_override_ms = {0, 0, 0};
-
-        // initialise LOITER_TURNS circle state
-        circle = {};
-
-        // set flag to start mission
-        waiting_to_start = true;
-
-        // initialise mission change check (ignore results)
-        IGNORE_RETURN(mis_change_detector.check_for_mission_change());
-
-        // clear guided limits
-        copter.mode_guided.limit_clear();
-
-        // reset flag indicating if pilot has applied roll or pitch inputs during landing
-        copter.ap.land_repo_active = false;
-
-#if AC_PRECLAND_ENABLED
-        // initialise precland state machine
-        copter.precland_statemachine.init();
-#endif
-
-        return true;
-    } else {
+    if (!mission.present()) {
+        hal.util->snprintf(failure_msg, failure_msg_len, "no mission");
         return false;
     }
+
+    // reject switching to auto mode if landed but first command is not a takeoff (reduce chance of flips)
+    if (copter.ap.land_complete && !mission.starts_with_takeoff_cmd()) {
+        hal.util->snprintf(failure_msg, failure_msg_len, "Missing Takeoff Cmd");
+        return false;
+    }
+
+    return true;
+}
+
+// enter - initialise auto controller
+void ModeAuto::enter()
+{
+    auto_RTL = false;
+
+    // set _mode directly rather than via set_submode(): a stale NAV_ATTITUDE_TIME
+    // from a previous Auto session must not trigger an EKF failsafe recheck (and
+    // possible mode change) from inside enter()
+    _mode = SubMode::STARTING;
+
+    // stop ROI from carrying over from previous runs of the mission
+    // To-Do: reset the yaw as part of wp_start when the previous command was not a wp command to remove the need for this special ROI check
+    if (auto_yaw.mode() == AutoYaw::Mode::ROI) {
+        auto_yaw.set_mode(AutoYaw::Mode::HOLD);
+    }
+
+    // initialise waypoint and spline controller
+    wp_nav->wp_and_spline_init_m();
+
+    // initialise desired speed overrides
+    desired_speed_override_ms = {0, 0, 0};
+
+    // initialise LOITER_TURNS circle state
+    circle = {};
+
+    // set flag to start mission
+    waiting_to_start = true;
+
+    // initialise mission change check (ignore results)
+    IGNORE_RETURN(mis_change_detector.check_for_mission_change());
+
+    // clear guided limits
+    copter.mode_guided.limit_clear();
+
+    // reset flag indicating if pilot has applied roll or pitch inputs during landing
+    copter.ap.land_repo_active = false;
+
+#if AC_PRECLAND_ENABLED
+    // initialise precland state machine
+    copter.precland_statemachine.init();
+#endif
 }
 
 // stop mission when we leave auto mode
@@ -416,13 +422,9 @@ bool ModeAuto::loiter_start()
 // rtl_start - initialises RTL in AUTO flight mode
 void ModeAuto::rtl_start()
 {
-    // call regular rtl flight mode initialisation and ask it to ignore checks
-    if (copter.mode_rtl.init(true)) {
-        set_submode(SubMode::RTL);
-    } else {
-        // this should never happen because RTL never fails init if argument is true
-        INTERNAL_ERROR(AP_InternalError::error_t::flow_of_control);
-    }
+    // call regular rtl flight mode initialisation, bypassing its entry checks
+    copter.mode_rtl.enter();
+    set_submode(SubMode::RTL);
 }
 
 // initialise waypoint controller to implement take-off
@@ -677,11 +679,7 @@ void ModeAuto::circle_start()
 void ModeAuto::nav_guided_start()
 {
     // call regular guided flight mode initialisation
-    if (!copter.mode_guided.init(true)) {
-        // this should never happen because guided mode never fails to init
-        INTERNAL_ERROR(AP_InternalError::error_t::flow_of_control);
-        return;
-    }
+    copter.mode_guided.enter();
 
     // initialise guided start time and position as reference for limit checking
     copter.mode_guided.limit_init_time_and_pos();
@@ -2000,21 +1998,18 @@ void ModeAuto::do_nav_delay(const AP_Mission::Mission_Command& cmd)
 void ModeAuto::do_nav_script_time(const AP_Mission::Mission_Command& cmd)
 {
     // call regular guided flight mode initialisation
-    if (copter.mode_guided.init(true)) {
-        nav_scripting.done = false;
-        nav_scripting.id++;
-        nav_scripting.start_ms = millis();
-        nav_scripting.command = cmd.content.nav_script_time.command;
-        nav_scripting.timeout_s = cmd.content.nav_script_time.timeout_s;
-        nav_scripting.arg1 = cmd.content.nav_script_time.arg1.get();
-        nav_scripting.arg2 = cmd.content.nav_script_time.arg2.get();
-        nav_scripting.arg3 = cmd.content.nav_script_time.arg3;
-        nav_scripting.arg4 = cmd.content.nav_script_time.arg4;
-        set_submode(SubMode::NAV_SCRIPT_TIME);
-    } else {
-        // for safety we set nav_scripting to done to protect against the mission getting stuck
-        nav_scripting.done = true;
-    }
+    copter.mode_guided.enter();
+
+    nav_scripting.done = false;
+    nav_scripting.id++;
+    nav_scripting.start_ms = millis();
+    nav_scripting.command = cmd.content.nav_script_time.command;
+    nav_scripting.timeout_s = cmd.content.nav_script_time.timeout_s;
+    nav_scripting.arg1 = cmd.content.nav_script_time.arg1.get();
+    nav_scripting.arg2 = cmd.content.nav_script_time.arg2.get();
+    nav_scripting.arg3 = cmd.content.nav_script_time.arg3;
+    nav_scripting.arg4 = cmd.content.nav_script_time.arg4;
+    set_submode(SubMode::NAV_SCRIPT_TIME);
 }
 #endif
 
