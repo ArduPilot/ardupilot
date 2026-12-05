@@ -47,6 +47,8 @@ message("WAF_BUILD_TARGET=${WAF_BUILD_TARGET}")
 
 string(REGEX MATCH "^(examples|tool)/" IS_EXAMPLE "${WAF_BUILD_TARGET}")
 
+# a vehicle's archives are linked as a group, as a library may use a
+# symbol that only the vehicle defines
 if (IS_EXAMPLE)
     string(REPLACE "/" ";" A ${WAF_BUILD_TARGET})
     list(GET A 0 EXAMPLE_BASE)
@@ -56,20 +58,16 @@ if (IS_EXAMPLE)
     target_link_libraries(${elf_file} "${ARDUPILOT_LIB}/libap.a")
 ELSEIF(${ARDUPILOT_CMD} STREQUAL "plane")
     message("Building for plane")
-    target_link_libraries(${elf_file} "${ARDUPILOT_BIN}/libarduplane.a")
-    target_link_libraries(${elf_file} "${ARDUPILOT_LIB}/libArduPlane_libs.a")
+    target_link_libraries(${elf_file} -Wl,--start-group "${ARDUPILOT_BIN}/libarduplane.a" "${ARDUPILOT_LIB}/libArduPlane_libs.a" -Wl,--end-group)
 ELSEIF(${ARDUPILOT_CMD} STREQUAL "copter")
     message("Building for copter")
-    target_link_libraries(${elf_file} "${ARDUPILOT_BIN}/libarducopter.a")
-    target_link_libraries(${elf_file} "${ARDUPILOT_LIB}/libArduCopter_libs.a")
+    target_link_libraries(${elf_file} -Wl,--start-group "${ARDUPILOT_BIN}/libarducopter.a" "${ARDUPILOT_LIB}/libArduCopter_libs.a" -Wl,--end-group)
 ELSEIF(${ARDUPILOT_CMD} STREQUAL "rover")
     message("Building for rover")
-    target_link_libraries(${elf_file} "${ARDUPILOT_BIN}/libardurover.a")
-    target_link_libraries(${elf_file} "${ARDUPILOT_LIB}/libRover_libs.a")
+    target_link_libraries(${elf_file} -Wl,--start-group "${ARDUPILOT_BIN}/libardurover.a" "${ARDUPILOT_LIB}/libRover_libs.a" -Wl,--end-group)
 ELSEIF(${ARDUPILOT_CMD} STREQUAL "sub")
     message("Building for submarine")
-    target_link_libraries(${elf_file} "${ARDUPILOT_BIN}/libardusub.a")
-    target_link_libraries(${elf_file} "${ARDUPILOT_LIB}/libArduSub_libs.a")
+    target_link_libraries(${elf_file} -Wl,--start-group "${ARDUPILOT_BIN}/libardusub.a" "${ARDUPILOT_LIB}/libArduSub_libs.a" -Wl,--end-group)
 ENDIF()
 
 add_custom_target(showinc ALL

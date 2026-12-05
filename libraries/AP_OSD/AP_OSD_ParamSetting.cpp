@@ -24,9 +24,34 @@
 #include "AP_OSD.h"
 #include <AP_Vehicle/AP_Vehicle_Type.h>
 #include <GCS_MAVLink/GCS.h>
-#include <SRV_Channel/SRV_Channel.h>
 #include <AP_SerialManager/AP_SerialManager.h>
 #include <ctype.h>
+#include <AP_ADSB/AP_ADSB_config.h>
+#include <AP_AIS/AP_AIS_config.h>
+#include <AP_Beacon/AP_Beacon_config.h>
+#include <AP_CRSF/AP_CRSF_config.h>
+#include <AP_DDS/AP_DDS_config.h>
+#include <AP_Devo_Telem/AP_Devo_Telem.h>
+#include <AP_EFI/AP_EFI_config.h>
+#include <AP_FETtecOneWire/AP_FETtecOneWire.h>
+#include <AP_Frsky_Telem/AP_Frsky_config.h>
+#include <AC_Sprayer/AC_Sprayer_config.h>
+#include <AP_Generator/AP_Generator_config.h>
+#include <AP_Gripper/AP_Gripper_config.h>
+#include <AP_Hott_Telem/AP_Hott_Telem.h>
+#include <AP_IBus_Telem/AP_IBus_Telem.h>
+#include <AP_InertialSensor/AP_InertialSensor_config.h>
+#include <AP_LTM_Telem/AP_LTM_Telem.h>
+#include <AP_Mount/AP_Mount_config.h>
+#include <AP_MSP/AP_MSP_config.h>
+#include <AP_Networking/AP_Networking_Config.h>
+#include <AP_NMEA_Output/AP_NMEA_Output_config.h>
+#include <AP_Proximity/AP_Proximity_config.h>
+#include <AP_RobotisServo/AP_RobotisServo.h>
+#include <AP_SBusOut/AP_SBusOut_config.h>
+#include <AP_Scripting/AP_Scripting_config.h>
+#include <AP_Volz_Protocol/AP_Volz_Protocol.h>
+#include <AP_WindVane/AP_WindVane_config.h>
 
 #if OSD_PARAM_ENABLED
 
@@ -132,130 +157,347 @@ static_assert((uint32_t)AP_OSD_ParamSetting::Type::NUM_TYPES == (uint32_t)AP_OSD
 
 // at the cost of a little flash, we can create much better ranges and values for certain important settings
 // common labels - all strings must be upper case
+
 #if APM_BUILD_TYPE(APM_BUILD_ArduPlane) || APM_BUILD_COPTER_OR_HELI
 
-static const char* SERIAL_PROTOCOL_VALUES[] = {
-    "", "MAV", "MAV2", "FSKY_D", "FSKY_S", "GPS", "", "ALEX", "STORM", "RNG", 
-    "FSKY_TX", "LID360", "", "BEACN", "VOLZ", "SBUS", "ESC_TLM", "DEV_TLM", "OPTFLW", "RBTSRV",
-    "NMEA", "WNDVNE", "SLCAN", "RCIN", "MGSQRT", "LTM", "RUNCAM", "HOT_TLM", "SCRIPT", "CRSF",
-    "GEN", "WNCH", "MSP", "DJI", "AIRSPD", "ADSB", "AHRS", "AUDIO", "FETTEC", "TORQ",
-    "AIS", "CD_ESC", "MSP_DP", "MAV_HL", "TRAMP", "DDS", "IMUOUT", "IQ", "PPP", "IBUS_TLM", "IOMCU"
-};
-static_assert(AP_SerialManager::SerialProtocol_NumProtocols == ARRAY_SIZE(SERIAL_PROTOCOL_VALUES), "Wrong size SerialProtocol_NumProtocols");
-
-static const char* SERVO_FUNCTIONS[] = {
-    "NONE", "RCPASS", "FLAP", "FLAP_AUTO", "AIL", "", "MNT_PAN", "MNT_TLT", "MNT_RLL", "MNT_OPEN", 
-    "CAM_TRG", "", "MNT2_PAN", "MNT2_TLT", "MNT2_RLL", "MNT2_OPEN", "DIF_SPL_L1", "DIF_SPL_R1", "", "ELE",
-    "", "RUD", "SPR_PMP", "SPR_SPIN", "FLPRON_L", "FLPRON_R", "GRND_STEER", "PARACHT", "GRIP", "GEAR",
-    "ENG_RUN_EN", "HELI_RSC", "HELI_TAIL_RSC", "MOT_1", "MOT_2", "MOT_3", "MOT_4", "MOT_5", "MOT_6", "MOT_7",
-    "MOT_8", "MOT_TLT", "", "", "", "", "", "", "", "",
-    "", "RCIN_1", "RCIN_2", "RCIN_3", "RCIN_4", "RCIN_5", "RCIN_6", "RCIN_7", "RCIN_8", "RCIN_9",
-    "RCIN_10", "RCIN_11", "RCIN_12", "RCIN_13", "RCIN_14", "RCIN_15", "RCIN_16", "IGN", "", "START",
-    "THR", "TRCK_YAW", "TRCK_PIT", "THR_L", "THR_R", "TLTMOT_L", "TLTMOT_R", "ELEVN_L", "ELEVN_R", "VTAIL_L",
-    "VTAIL_R", "BOOST_THR", "MOT_9", "MOT_10", "MOT_11", "MOT_12", "DIF_SPL_L2", "DIF_SPL_R2", "", "MAIN_SAIL",
-    "CAM_ISO", "CAM_APTR", "CAM_FOC", "CAM_SH_SPD", "SCRPT_1", "SCRPT_2", "SCRPT_3", "SCRPT_4", "SCRPT_5", "SCRPT_6",
-    "SCRPT_7", "SCRPT_8", "SCRPT_9", "SCRPT_10", "SCRPT_11", "SCRPT_12", "SCRPT_13", "SCRPT_14", "SCRPT_15", "SCRPT_16",
-    "", "", "", "", "", "", "", "", "", "",
-    "NEOPX_1", "NEOPX_2", "NEOPX_3", "NEOPX_4", "RAT_RLL", "RAT_PIT","RAT_THRST", "RAT_YAW", "WSAIL_EL", "PRLED_1",
-    "PRLED_2", "PRLED_3", "PRLED_CLK", "WNCH_CL"
-};
-
+struct SerialProtocolMeta : AP_OSD_ParamSetting::ParamMetadata {
+    constexpr SerialProtocolMeta() : AP_OSD_ParamSetting::ParamMetadata(-1, AP_SerialManager::SerialProtocol_NumProtocols - 1, 1) {}
+    const char *name_for_value(uint8_t v, char *buf, uint8_t buflen) const override {
+        switch (v) {
+#if HAL_GCS_ENABLED
+        case AP_SerialManager::SerialProtocol_MAVLink:              return "MAV";
+        case AP_SerialManager::SerialProtocol_MAVLink2:             return "MAV2";
 #endif
+#if AP_FRSKY_D_TELEM_ENABLED
+        case AP_SerialManager::SerialProtocol_FrSky_D:              return "FSKY_D";
+#endif
+#if AP_FRSKY_SPORT_TELEM_ENABLED
+        case AP_SerialManager::SerialProtocol_FrSky_SPort:          return "FSKY_S";
+#endif
+#if AP_GPS_ENABLED
+        case AP_SerialManager::SerialProtocol_GPS:                  return "GPS";
+#endif
+#if HAL_MOUNT_ENABLED
+        case AP_SerialManager::SerialProtocol_AlexMos:              return "ALEX";
+        case AP_SerialManager::SerialProtocol_Gimbal:               return "STORM";
+#endif
+#if AP_RANGEFINDER_ENABLED
+        case AP_SerialManager::SerialProtocol_Rangefinder:          return "RNG";
+#endif
+#if AP_FRSKY_SPORT_TELEM_ENABLED
+        case AP_SerialManager::SerialProtocol_FrSky_SPort_Passthrough: return "FSKY_TX";
+#endif
+#if HAL_PROXIMITY_ENABLED
+        case AP_SerialManager::SerialProtocol_Lidar360:             return "LID360";
+#endif
+#if AP_BEACON_ENABLED
+        case AP_SerialManager::SerialProtocol_Beacon:               return "BEACN";
+#endif
+#if AP_VOLZ_ENABLED
+        case AP_SerialManager::SerialProtocol_Volz:                 return "VOLZ";
+#endif
+#if AP_SBUSOUTPUT_ENABLED
+        case AP_SerialManager::SerialProtocol_Sbus1:                return "SBUS";
+#endif
+#if HAL_WITH_ESC_TELEM
+        case AP_SerialManager::SerialProtocol_ESCTelemetry:         return "ESC_TLM";
+#endif
+#if AP_DEVO_TELEM_ENABLED
+        case AP_SerialManager::SerialProtocol_Devo_Telem:           return "DEV_TLM";
+#endif
+#if AP_OPTICALFLOW_ENABLED
+        case AP_SerialManager::SerialProtocol_OpticalFlow:          return "OPTFLW";
+#endif
+#if AP_ROBOTISSERVO_ENABLED
+        case AP_SerialManager::SerialProtocol_Robotis:              return "RBTSRV";
+#endif
+#if HAL_NMEA_OUTPUT_ENABLED
+        case AP_SerialManager::SerialProtocol_NMEAOutput:           return "NMEA";
+#endif
+#if AP_WINDVANE_ENABLED
+        case AP_SerialManager::SerialProtocol_WindVane:             return "WNDVNE";
+#endif
+#if HAL_CANMANAGER_ENABLED
+        case AP_SerialManager::SerialProtocol_SLCAN:                return "SLCAN";
+#endif
+        case AP_SerialManager::SerialProtocol_RCIN:                 return "RCIN";
+#if HAL_EFI_ENABLED
+        case AP_SerialManager::SerialProtocol_EFI:                  return "MGSQRT";
+#endif
+#if AP_LTM_TELEM_ENABLED
+        case AP_SerialManager::SerialProtocol_LTM_Telem:            return "LTM";
+#endif
+#if AP_CAMERA_RUNCAM_ENABLED
+        case AP_SerialManager::SerialProtocol_RunCam:               return "RUNCAM";
+#endif
+#if HAL_HOTT_TELEM_ENABLED
+        case AP_SerialManager::SerialProtocol_Hott:                 return "HOT_TLM";
+#endif
+#if AP_EXTERNAL_BINDING_ENABLED
+        case AP_SerialManager::SerialProtocol_Scripting:            return "SCRIPT";
+#endif
+#if AP_CRSF_ENABLED
+        case AP_SerialManager::SerialProtocol_CRSF:                 return "CRSF";
+#endif
+#if HAL_GENERATOR_ENABLED
+        case AP_SerialManager::SerialProtocol_Generator:            return "GEN";
+#endif
+#if AP_WINCH_ENABLED
+        case AP_SerialManager::SerialProtocol_Winch:                return "WNCH";
+#endif
+#if HAL_MSP_ENABLED
+        case AP_SerialManager::SerialProtocol_MSP:                  return "MSP";
+        case AP_SerialManager::SerialProtocol_DJI_FPV:              return "DJI";
+#endif
+#if AP_AIRSPEED_ENABLED
+        case AP_SerialManager::SerialProtocol_AirSpeed:             return "AIRSPD";
+#endif
+#if HAL_ADSB_ENABLED
+        case AP_SerialManager::SerialProtocol_ADSB:                 return "ADSB";
+#endif
+#if AP_AHRS_ENABLED
+        case AP_SerialManager::SerialProtocol_AHRS:                 return "AHRS";
+#endif
+#if AP_SMARTAUDIO_ENABLED
+        case AP_SerialManager::SerialProtocol_SmartAudio:           return "AUDIO";
+#endif
+#if AP_FETTEC_ONEWIRE_ENABLED
+        case AP_SerialManager::SerialProtocol_FETtecOneWire:        return "FETTEC";
+#endif
+#if HAL_TORQEEDO_ENABLED
+        case AP_SerialManager::SerialProtocol_Torqeedo:             return "TORQ";
+#endif
+#if AP_AIS_ENABLED
+        case AP_SerialManager::SerialProtocol_AIS:                  return "AIS";
+#endif
+        case AP_SerialManager::SerialProtocol_CoDevESC:             return "CD_ESC";
+#if HAL_WITH_MSP_DISPLAYPORT
+        case AP_SerialManager::SerialProtocol_MSP_DisplayPort:      return "MSP_DP";
+#endif
+#if HAL_GCS_ENABLED
+        case AP_SerialManager::SerialProtocol_MAVLinkHL:            return "MAV_HL";
+#endif
+#if AP_TRAMP_ENABLED
+        case AP_SerialManager::SerialProtocol_Tramp:                return "TRAMP";
+#endif
+#if AP_DDS_ENABLED
+        case AP_SerialManager::SerialProtocol_DDS_XRCE:             return "DDS";
+#endif
+#if AP_SERIALMANAGER_IMUOUT_ENABLED
+        case AP_SerialManager::SerialProtocol_IMUOUT:               return "IMUOUT";
+#endif
+#if AP_NETWORKING_BACKEND_PPP
+        case AP_SerialManager::SerialProtocol_PPP:                  return "PPP";
+#endif
+#if AP_IBUS_TELEM_ENABLED
+        case AP_SerialManager::SerialProtocol_IBUS_Telem:           return "IBUS_TLM";
+#endif
+#if HAL_WITH_IO_MCU
+        case AP_SerialManager::SerialProtocol_IOMCU:                return "IOMCU";
+#endif
+        default: return nullptr;
+        }
+    }
+};
+static const SerialProtocolMeta meta_serial_protocol;
+
+#endif  // APM_BUILD_TYPE(APM_BUILD_ArduPlane) || APM_BUILD_COPTER_OR_HELI
 
 #if APM_BUILD_TYPE(APM_BUILD_ArduPlane)
 
-static const char* AUX_OPTIONS[] = {
-    "NONE", "", "", "", "RTL", "", "", "", "", "CAM_TRG",
-    "", "", "", "", "", "", "AUTO", "", "", "",
-    "", "", "", "", "MIS_RST", "", "", "", "RLY", "LAND_GR",
-    "LOST_SND", "M_ESTOP", "", "", "", "RLY3", "RLY4", "", "OA_ADSB", "",
-    "", "ARM/DS", "", "INVERT", "", "", "RC_OVRD", "", "", "",
-    "", "MANUAL", "", "", "", "GUIDE", "LOIT", "", "CLR_WP", "",
-    "", "", "COMP_LRN", "", "REV_THR", "GPS_DIS", "RLY5", "RLY6", "", "",
-    "", "", "CIRCLE", "", "", "", "", "TAKEOFF", "RCAM_CTL", "RCAM_OSD",
-    "", "DSARM", "QASS3POS", "", "AIR", "GEN", "TER_AUTO", "CROW_SEL", "SOAR", "", 
-    "", "", "", "", "", "", "", "", "", "",
-    "KILLIMU1", "KILLIMU2", "CAM_TOG", "", "", "GPSYAW_DIS"
+struct PlaneAuxOptionsMeta : AP_OSD_ParamSetting::ParamMetadata {
+    constexpr PlaneAuxOptionsMeta() : AP_OSD_ParamSetting::ParamMetadata(0, 105, 1) {}
+    const char *name_for_value(uint8_t v, char *buf, uint8_t buflen) const override {
+        switch (RC_Channel::AUX_FUNC(v)) {
+        case RC_Channel::AUX_FUNC::DO_NOTHING:          return "NONE";
+        case RC_Channel::AUX_FUNC::RTL:                 return "RTL";
+#if AP_CAMERA_ENABLED
+        case RC_Channel::AUX_FUNC::CAMERA_TRIGGER:      return "CAM_TRG";
+#endif
+        case RC_Channel::AUX_FUNC::AUTO:                return "AUTO";
+#if AP_MISSION_ENABLED
+        case RC_Channel::AUX_FUNC::MISSION_RESET:       return "MIS_RST";
+#endif
+#if AP_SERVORELAYEVENTS_ENABLED && AP_RELAY_ENABLED
+        case RC_Channel::AUX_FUNC::RELAY:               return "RLY";
+#endif
+        case RC_Channel::AUX_FUNC::LANDING_GEAR:        return "LAND_GR";
+        case RC_Channel::AUX_FUNC::LOST_VEHICLE_SOUND:  return "LOST_SND";
+        case RC_Channel::AUX_FUNC::MOTOR_ESTOP:         return "M_ESTOP";
+#if AP_SERVORELAYEVENTS_ENABLED && AP_RELAY_ENABLED
+        case RC_Channel::AUX_FUNC::RELAY3:              return "RLY3";
+        case RC_Channel::AUX_FUNC::RELAY4:              return "RLY4";
+#endif
+        case RC_Channel::AUX_FUNC::AVOID_ADSB:          return "OA_ADSB";
+        case RC_Channel::AUX_FUNC::ARMDISARM_UNUSED:    return "ARM/DS";
+        case RC_Channel::AUX_FUNC::INVERTED:            return "INVERT";
+        case RC_Channel::AUX_FUNC::RC_OVERRIDE_ENABLE:  return "RC_OVRD";
+        case RC_Channel::AUX_FUNC::MANUAL:              return "MANUAL";
+        case RC_Channel::AUX_FUNC::GUIDED:              return "GUIDE";
+        case RC_Channel::AUX_FUNC::LOITER:              return "LOIT";
+#if AP_MISSION_ENABLED
+        case RC_Channel::AUX_FUNC::CLEAR_WP:            return "CLR_WP";
+#endif
+        case RC_Channel::AUX_FUNC::COMPASS_LEARN:       return "COMP_LRN";
+        case RC_Channel::AUX_FUNC::REVERSE_THROTTLE:    return "REV_THR";
+#if AP_GPS_ENABLED
+        case RC_Channel::AUX_FUNC::GPS_DISABLE:         return "GPS_DIS";
+#endif
+#if AP_SERVORELAYEVENTS_ENABLED && AP_RELAY_ENABLED
+        case RC_Channel::AUX_FUNC::RELAY5:              return "RLY5";
+        case RC_Channel::AUX_FUNC::RELAY6:              return "RLY6";
+#endif
+        case RC_Channel::AUX_FUNC::CIRCLE:              return "CIRCLE";
+        case RC_Channel::AUX_FUNC::TAKEOFF:             return "TAKEOFF";
+#if AP_CAMERA_RUNCAM_ENABLED
+        case RC_Channel::AUX_FUNC::RUNCAM_CONTROL:      return "RCAM_CTL";
+        case RC_Channel::AUX_FUNC::RUNCAM_OSD_CONTROL:  return "RCAM_OSD";
+#endif
+        case RC_Channel::AUX_FUNC::DISARM:              return "DSARM";
+        case RC_Channel::AUX_FUNC::Q_ASSIST:            return "QASS3POS";
+        case RC_Channel::AUX_FUNC::AIRMODE:             return "AIR";
+#if HAL_GENERATOR_ENABLED
+        case RC_Channel::AUX_FUNC::GENERATOR:           return "GEN";
+#endif
+        case RC_Channel::AUX_FUNC::TER_DISABLE:         return "TER_AUTO";
+        case RC_Channel::AUX_FUNC::CROW_SELECT:         return "CROW_SEL";
+        case RC_Channel::AUX_FUNC::SOARING:             return "SOAR";
+#if AP_INERTIALSENSOR_KILL_IMU_ENABLED
+        case RC_Channel::AUX_FUNC::KILL_IMU1:           return "KILLIMU1";
+        case RC_Channel::AUX_FUNC::KILL_IMU2:           return "KILLIMU2";
+#endif
+#if AP_CAMERA_ENABLED
+        case RC_Channel::AUX_FUNC::CAM_MODE_TOGGLE:     return "CAM_TOG";
+#endif
+#if AP_GPS_ENABLED
+        case RC_Channel::AUX_FUNC::GPS_DISABLE_YAW:     return "GPSYAW_DIS";
+#endif
+        default: return nullptr;
+        }
+    }
 };
-
-static const char* FLTMODES[] = {
-    "MAN", "CIRC", "STAB", "TRAIN", "ACRO", "FBWA", "FBWB", "CRUISE", "ATUNE", "", "AUTO",
-    "RTL", "LOIT", "TKOF", "ADSB", "GUID", "", "QSTAB", "QHOV", "QLOIT", "QLAND",
-    "QRTL", "QTUNE", "QACRO", "THRML", "L2QLND"
-};
-
-static const char* FS_ACT[] = {
-    "NONE", "RTL", "LAND", "TERM", "QLAND", "PARA"
-};
-
-static const char* FS_SHRT_ACTNS[] = {
-    "CRC_NOCHNGE", "CIRC", "FBWA", "DSABLE"
-};
-
-static const char* FS_LNG_ACTNS[] = {
-    "CNTNUE", "RTL", "GLIDE", "PARACHT"
-};
-
-// plane parameters
-const AP_OSD_ParamSetting::ParamMetadata AP_OSD_ParamSetting::_param_metadata[unsigned(AP_OSD_ParamSetting::Type::NUM_TYPES)] = {
-    { -1, AP_SerialManager::SerialProtocol_NumProtocols - 1,    1, ARRAY_SIZE(SERIAL_PROTOCOL_VALUES), SERIAL_PROTOCOL_VALUES },  // OSD_PARAM_SERIAL_PROTOCOL
-    { 0, SRV_Channel::k_nr_aux_servo_functions - 1,             1, ARRAY_SIZE(SERVO_FUNCTIONS), SERVO_FUNCTIONS },                // OSD_PARAM_SERVO_FUNCTION
-    { 0, 105, 1, ARRAY_SIZE(AUX_OPTIONS), AUX_OPTIONS },                        // OSD_PARAM_AUX_FUNCTION
-    { 0, 25, 1,  ARRAY_SIZE(FLTMODES), FLTMODES },                              // OSD_PARAM_FLIGHT_MODE
-    { 0, 5, 1,   ARRAY_SIZE(FS_ACT), FS_ACT },                                  // OSD_PARAM_FAILSAFE_ACTION
-    { 0, 3, 1,   ARRAY_SIZE(FS_SHRT_ACTNS), FS_SHRT_ACTNS },                    // OSD_PARAM_FAILSAFE_ACTION_1
-    { 0, 3, 1,   ARRAY_SIZE(FS_LNG_ACTNS), FS_LNG_ACTNS },                      // OSD_PARAM_FAILSAFE_ACTION_2
-};
+static const PlaneAuxOptionsMeta meta_aux_options;
 
 #elif APM_BUILD_COPTER_OR_HELI
 
-static const char* AUX_OPTIONS[] = {
-    "NONE", "", "FLIP", "SIMP", "RTL", "SAV_TRM", "", "SAV_WP", "", "CAM_TRG",
-    "RNG", "FENCE", "", "SSIMP", "ACRO_TRN", "SPRAY", "AUTO", "AUTOTN", "LAND", "GRIP",
-    "", "CHUTE_EN", "CHUTE_RL", "CHUTE_3P", "MIS_RST", "ATT_FF", "ATT_ACC", "RET_MNT", "RLY", "LAND_GR",
-    "LOST_SND", "M_ESTOP", "M_ILOCK", "BRAKE", "RLY2", "RLY3", "RLY4", "THROW", "OA_ADSB", "PR_LOIT",
-    "OA_PROX", "ARM/DS", "SMRT_RTL", "INVERT", "", "", "RC_OVRD", "USR1", "USR2", "USR3",
-    "", "", "ACRO", "", "", "GUIDE", "LOIT", "FOLLOW", "CLR_WP", "",
-    "ZZAG", "ZZ_SVWP", "COMP_LRN", "", "", "GPS_DIS", "RLY5", "RLY6", "STAB", "PHOLD",
-    "AHOLD", "FHOLD", "CIRCLE", "DRIFT", "", "", "STANDBY", "", "RCAM_CTL", "RCAM_OSD",
-    "VISO_CAL", "DISARM", "", "ZZ_Auto", "AIR", "", "", "", "", "",
-    "", "", "", "", "", "", "", "", "", "",
-    "KILLIMU1", "KILLIMU2", "CAM_MOD_TOG", "", "", "GPSYAW_DIS"
+struct CopterAuxOptionsMeta : AP_OSD_ParamSetting::ParamMetadata {
+    constexpr CopterAuxOptionsMeta() : AP_OSD_ParamSetting::ParamMetadata(0, 105, 1) {}
+    const char *name_for_value(uint8_t v, char *buf, uint8_t buflen) const override {
+        switch (RC_Channel::AUX_FUNC(v)) {
+        case RC_Channel::AUX_FUNC::DO_NOTHING:          return "NONE";
+        case RC_Channel::AUX_FUNC::FLIP:                return "FLIP";
+        case RC_Channel::AUX_FUNC::SIMPLE_MODE:         return "SIMP";
+        case RC_Channel::AUX_FUNC::RTL:                 return "RTL";
+        case RC_Channel::AUX_FUNC::SAVE_TRIM:           return "SAV_TRM";
+#if AP_MISSION_ENABLED
+        case RC_Channel::AUX_FUNC::SAVE_WP:             return "SAV_WP";
+#endif
+#if AP_CAMERA_ENABLED
+        case RC_Channel::AUX_FUNC::CAMERA_TRIGGER:      return "CAM_TRG";
+#endif
+#if AP_RANGEFINDER_ENABLED
+        case RC_Channel::AUX_FUNC::RANGEFINDER:         return "RNG";
+#endif
+#if AP_FENCE_ENABLED
+        case RC_Channel::AUX_FUNC::FENCE:               return "FENCE";
+#endif
+        case RC_Channel::AUX_FUNC::SUPERSIMPLE_MODE:    return "SSIMP";
+        case RC_Channel::AUX_FUNC::ACRO_TRAINER:        return "ACRO_TRN";
+#if HAL_SPRAYER_ENABLED
+        case RC_Channel::AUX_FUNC::SPRAYER:             return "SPRAY";
+#endif
+        case RC_Channel::AUX_FUNC::AUTO:                return "AUTO";
+        case RC_Channel::AUX_FUNC::AUTOTUNE_MODE:       return "AUTOTN";
+        case RC_Channel::AUX_FUNC::LAND:                return "LAND";
+#if AP_GRIPPER_ENABLED
+        case RC_Channel::AUX_FUNC::GRIPPER:             return "GRIP";
+#endif
+#if HAL_PARACHUTE_ENABLED
+        case RC_Channel::AUX_FUNC::PARACHUTE_ENABLE:    return "CHUTE_EN";
+        case RC_Channel::AUX_FUNC::PARACHUTE_RELEASE:   return "CHUTE_RL";
+        case RC_Channel::AUX_FUNC::PARACHUTE_3POS:      return "CHUTE_3P";
+#endif
+#if AP_MISSION_ENABLED
+        case RC_Channel::AUX_FUNC::MISSION_RESET:       return "MIS_RST";
+#endif
+        case RC_Channel::AUX_FUNC::ATTCON_FEEDFWD:      return "ATT_FF";
+        case RC_Channel::AUX_FUNC::ATTCON_ACCEL_LIM:    return "ATT_ACC";
+#if HAL_MOUNT_ENABLED
+        case RC_Channel::AUX_FUNC::RETRACT_MOUNT1:      return "RET_MNT";
+#endif
+#if AP_SERVORELAYEVENTS_ENABLED && AP_RELAY_ENABLED
+        case RC_Channel::AUX_FUNC::RELAY:               return "RLY";
+#endif
+        case RC_Channel::AUX_FUNC::LANDING_GEAR:        return "LAND_GR";
+        case RC_Channel::AUX_FUNC::LOST_VEHICLE_SOUND:  return "LOST_SND";
+        case RC_Channel::AUX_FUNC::MOTOR_ESTOP:         return "M_ESTOP";
+        case RC_Channel::AUX_FUNC::MOTOR_INTERLOCK:     return "M_ILOCK";
+        case RC_Channel::AUX_FUNC::BRAKE:               return "BRAKE";
+#if AP_SERVORELAYEVENTS_ENABLED && AP_RELAY_ENABLED
+        case RC_Channel::AUX_FUNC::RELAY2:              return "RLY2";
+        case RC_Channel::AUX_FUNC::RELAY3:              return "RLY3";
+        case RC_Channel::AUX_FUNC::RELAY4:              return "RLY4";
+#endif
+        case RC_Channel::AUX_FUNC::THROW:               return "THROW";
+        case RC_Channel::AUX_FUNC::AVOID_ADSB:          return "OA_ADSB";
+        case RC_Channel::AUX_FUNC::PRECISION_LOITER:    return "PR_LOIT";
+        case RC_Channel::AUX_FUNC::AVOID_PROXIMITY:     return "OA_PROX";
+        case RC_Channel::AUX_FUNC::ARMDISARM_UNUSED:    return "ARM/DS";
+        case RC_Channel::AUX_FUNC::SMART_RTL:           return "SMRT_RTL";
+        case RC_Channel::AUX_FUNC::INVERTED:            return "INVERT";
+        case RC_Channel::AUX_FUNC::RC_OVERRIDE_ENABLE:  return "RC_OVRD";
+        case RC_Channel::AUX_FUNC::USER_FUNC1:          return "USR1";
+        case RC_Channel::AUX_FUNC::USER_FUNC2:          return "USR2";
+        case RC_Channel::AUX_FUNC::USER_FUNC3:          return "USR3";
+        case RC_Channel::AUX_FUNC::ACRO:                return "ACRO";
+        case RC_Channel::AUX_FUNC::GUIDED:              return "GUIDE";
+        case RC_Channel::AUX_FUNC::LOITER:              return "LOIT";
+        case RC_Channel::AUX_FUNC::FOLLOW:              return "FOLLOW";
+#if AP_MISSION_ENABLED
+        case RC_Channel::AUX_FUNC::CLEAR_WP:            return "CLR_WP";
+#endif
+        case RC_Channel::AUX_FUNC::ZIGZAG:              return "ZZAG";
+        case RC_Channel::AUX_FUNC::ZIGZAG_SaveWP:       return "ZZ_SVWP";
+        case RC_Channel::AUX_FUNC::COMPASS_LEARN:       return "COMP_LRN";
+#if AP_GPS_ENABLED
+        case RC_Channel::AUX_FUNC::GPS_DISABLE:         return "GPS_DIS";
+#endif
+#if AP_SERVORELAYEVENTS_ENABLED && AP_RELAY_ENABLED
+        case RC_Channel::AUX_FUNC::RELAY5:              return "RLY5";
+        case RC_Channel::AUX_FUNC::RELAY6:              return "RLY6";
+#endif
+        case RC_Channel::AUX_FUNC::STABILIZE:           return "STAB";
+        case RC_Channel::AUX_FUNC::POSHOLD:             return "PHOLD";
+        case RC_Channel::AUX_FUNC::ALTHOLD:             return "AHOLD";
+        case RC_Channel::AUX_FUNC::FLOWHOLD:            return "FHOLD";
+        case RC_Channel::AUX_FUNC::CIRCLE:              return "CIRCLE";
+        case RC_Channel::AUX_FUNC::DRIFT:               return "DRIFT";
+        case RC_Channel::AUX_FUNC::STANDBY:             return "STANDBY";
+#if AP_CAMERA_RUNCAM_ENABLED
+        case RC_Channel::AUX_FUNC::RUNCAM_CONTROL:      return "RCAM_CTL";
+        case RC_Channel::AUX_FUNC::RUNCAM_OSD_CONTROL:  return "RCAM_OSD";
+#endif
+#if HAL_VISUALODOM_ENABLED
+        case RC_Channel::AUX_FUNC::VISODOM_ALIGN:       return "VISO_CAL";
+#endif
+        case RC_Channel::AUX_FUNC::DISARM:              return "DISARM";
+        case RC_Channel::AUX_FUNC::ZIGZAG_Auto:         return "ZZ_Auto";
+        case RC_Channel::AUX_FUNC::AIRMODE:             return "AIR";
+#if AP_INERTIALSENSOR_KILL_IMU_ENABLED
+        case RC_Channel::AUX_FUNC::KILL_IMU1:           return "KILLIMU1";
+        case RC_Channel::AUX_FUNC::KILL_IMU2:           return "KILLIMU2";
+#endif
+#if AP_CAMERA_ENABLED
+        case RC_Channel::AUX_FUNC::CAM_MODE_TOGGLE:     return "CAM_MOD_TOG";
+#endif
+#if AP_GPS_ENABLED
+        case RC_Channel::AUX_FUNC::GPS_DISABLE_YAW:     return "GPSYAW_DIS";
+#endif
+        default: return nullptr;
+        }
+    }
 };
-
-static const char* FLTMODES[] = {
-    "STAB", "ACRO", "ALTHOLD", "AUTO", "GUIDED", "LOIT", "RTL", "CIRC", "", "LAND",
-    "", "DRFT", "", "SPORT", "FLIP", "ATUN", "POSHLD", "BRAKE", "THROW", "AVD_ADSB",
-    "GUID_NOGPS", "SMRTRTL", "FLOHOLD", "FOLLOW", "ZIGZAG", "SYSID", "HELI_ARO", "AUTORTL",
-    "TRTLE"
-};
-
-static const char* FS_OPTIONS[] = {
-    "NONE", "CONT_RCFS", "CONT_GCSFS", "CONT_RC/GCSFS", "CONT_GUID_RC", "", "", "", "CONT_LAND", "",
-    "", "", "", "", "", "CONT_CTRL_GCS", "", "", "CONTNUE"
-};
-
-static const char* THR_FS_ACT[] = {
-    "NONE", "RTL", "CONT", "LAND", "SRTL_RTL", "SRTL_LAND"
-};
-
-static const char* FS_ACT[] = {
-    "NONE", "LAND", "RTL", "SRTL_RTL", "SRTL_LAND", "TERM"
-};
-
-// copter parameters
-const AP_OSD_ParamSetting::ParamMetadata AP_OSD_ParamSetting::_param_metadata[unsigned(AP_OSD_ParamSetting::Type::NUM_TYPES)] = {
-    { -1, AP_SerialManager::SerialProtocol_NumProtocols - 1,    1, ARRAY_SIZE(SERIAL_PROTOCOL_VALUES), SERIAL_PROTOCOL_VALUES },  // OSD_PARAM_SERIAL_PROTOCOL
-    { 0, SRV_Channel::k_nr_aux_servo_functions - 1,             1, ARRAY_SIZE(SERVO_FUNCTIONS), SERVO_FUNCTIONS },                // OSD_PARAM_SERVO_FUNCTION
-    { 0, 105, 1, ARRAY_SIZE(AUX_OPTIONS), AUX_OPTIONS },                        // OSD_PARAM_AUX_FUNCTION
-    { 0, 28, 1,  ARRAY_SIZE(FLTMODES), FLTMODES },                              // OSD_PARAM_FLIGHT_MODE
-    { 0, 3, 1,   ARRAY_SIZE(FS_OPTIONS), FS_OPTIONS },                          // OSD_PARAM_FAILSAFE_ACTION
-    { 0, 5, 1,   ARRAY_SIZE(FS_ACT), FS_ACT },                                  // OSD_PARAM_FAILSAFE_ACTION_1
-    { 0, 5, 1,   ARRAY_SIZE(THR_FS_ACT), THR_FS_ACT },                          // OSD_PARAM_FAILSAFE_ACTION_2
-};
-
-#else
-const AP_OSD_ParamSetting::ParamMetadata AP_OSD_ParamSetting::_param_metadata[unsigned(AP_OSD_ParamSetting::Type::NUM_TYPES)] = {};
+static const CopterAuxOptionsMeta meta_aux_options;
 #endif
 
 extern const AP_HAL::HAL& hal;
@@ -456,16 +698,42 @@ void AP_OSD_ParamSetting::copy_name_camel_case(char* name, size_t len) const
     }
 }
 
+const AP_OSD_ParamSetting::ParamMetadata* AP_OSD_ParamSetting::get_custom_metadata() const
+{
+#if APM_BUILD_TYPE(APM_BUILD_ArduPlane) || APM_BUILD_COPTER_OR_HELI
+    switch (Type(_type)) {
+    case Type::NONE:
+    case Type::NUM_TYPES:
+        break;
+    case Type::SERIAL_PROTOCOL:
+        return &meta_serial_protocol;
+    case Type::SERVO_FUNCTION:
+        return &vehicle_metadata.servo_function;
+    case Type::AUX_FUNCTION:
+        return &meta_aux_options;
+    case Type::FLIGHT_MODE:
+        return &vehicle_metadata.flight_mode;
+    case Type::FAILSAFE_ACTION:
+        return &vehicle_metadata.failsafe_action;
+    case Type::FAILSAFE_ACTION_1:
+        return &vehicle_metadata.failsafe_action_1;
+    case Type::FAILSAFE_ACTION_2:
+        return &vehicle_metadata.failsafe_action_2;
+    }
+#endif
+    return nullptr;
+}
+
 bool AP_OSD_ParamSetting::set_from_metadata()
 {
-    // check for statically configured setting metadata
-    if (_type > 0 && _type < uint8_t(Type::NUM_TYPES) && _param_metadata[_type - 1].values_max > 0) {
-        _param_incr.set(_param_metadata[_type - 1].increment);
-        _param_min.set(_param_metadata[_type - 1].min_value);
-        _param_max.set(_param_metadata[_type - 1].max_value);
-        return true;
+    const ParamMetadata* m = get_custom_metadata();
+    if (m == nullptr) {
+        return false;
     }
-    return false;
+    _param_incr.set(m->increment);
+    _param_min.set(m->min_value);
+    _param_max.set(m->max_value);
+    return true;
 }
 
 // modify the selected parameter values
@@ -486,6 +754,25 @@ void AP_OSD_ParamSetting::save_as_new()
     if (_param_incr.configured()) {
         _param_incr.save();
     }
+}
+
+const char *AP_OSD_ParamSetting::ParamMetadata::name_from_tables(const NamedValue *names, uint8_t num_names,
+                                                                 const NumberedName *numbered, uint8_t num_numbered,
+                                                                 uint8_t value, char *buf, uint8_t buflen)
+{
+    for (uint8_t i = 0; i < num_names; i++) {
+        if (names[i].value == value) {
+            return names[i].name;
+        }
+    }
+    for (uint8_t i = 0; i < num_numbered; i++) {
+        const NumberedName &n = numbered[i];
+        if (value >= n.first && value <= n.last) {
+            hal.util->snprintf(buf, buflen, n.fmt, unsigned(n.number + value - n.first));
+            return buf;
+        }
+    }
+    return nullptr;
 }
 
 #endif // OSD_PARAM_ENABLED
