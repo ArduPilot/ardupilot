@@ -382,11 +382,10 @@ flt_oper:
                     }
                 }
 
-                while (size) {
-                    s->write(*pnt++);
-                    if (width) width -= 1;
-                    size -= 1;
-                }
+                // write the string in one call; anything which does
+                // not fit is dropped rather than retried
+                s->write((const uint8_t *)pnt, size);
+                width -= (size < width) ? size : width;
                 goto tail;
             }
 
