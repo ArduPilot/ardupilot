@@ -17858,7 +17858,9 @@ return update, 1000
         return data, eof_nack
 
     def ftp_write_file(self, path, data):
-        '''write bytes to a remote path via MAVLink FTP (CreateFile + WriteFile)'''
+        '''write bytes to a remote path via MAVLink FTP (CreateFile + WriteFile).
+        Returns True if the vehicle acknowledged closing the file, which
+        is when it acts on files such as @MISSION/mission.dat'''
         data = bytearray(data)
 
         seq = self.ftp_reset_sessions()
@@ -17902,7 +17904,8 @@ return update, 1000
             size=0, req_opcode=0, burst_complete=0, offset=0, payload=None,
         )
         self.ftp_send(op)
-        self.ftp_recv(timeout=5)
+        reply = self.ftp_recv(timeout=5)
+        return reply is not None and reply.opcode == mavftp_op.OP_Ack
 
     def ftp_create_directory(self, path):
         '''create a remote directory via MAVLink FTP; ignores error if it already exists'''
