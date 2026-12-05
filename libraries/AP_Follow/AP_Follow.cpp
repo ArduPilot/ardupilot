@@ -37,6 +37,7 @@
 #include <GCS_MAVLink/GCS.h>
 #include <AP_Vehicle/AP_Vehicle_Type.h>
 #include <AP_Scheduler/AP_Scheduler.h>
+#include <AP_GPS/AP_GPS.h>
 
 extern const AP_HAL::HAL& hal;
 
@@ -52,6 +53,16 @@ extern const AP_HAL::HAL& hal;
 #define AP_FOLLOW_OFFSET_TYPE_RELATIVE  1   // offsets are relative to lead vehicle's heading
 
 #define AP_FOLLOW_POS_P_DEFAULT 0.1f    // position error gain default
+
+// the target's clock offset is used for this long after its SYSTEM_TIME, as the
+// target's clock then drifts from GPS time: 6 ms for a 50 ppm crystal error
+#define AP_FOLLOW_TARGET_CLOCK_HOLD_MS 120000U
+// SYSTEM_TIME is taken as GPS time if the target reported a 3D fix this recently. This
+// must be shorter than the two minutes AP_GPS keeps giving GPS time after losing its fix
+#define AP_FOLLOW_TARGET_FIX_TIMEOUT_MS 15000U
+// how far a correct sample time can be after the JitterCorrection time: the error of
+// the GPS times on both systems plus rounding
+#define AP_FOLLOW_TARGET_CLOCK_TOLERANCE_MS 20
 
 #if APM_BUILD_TYPE(APM_BUILD_ArduPlane)
  #define AP_FOLLOW_ALT_TYPE_DEFAULT static_cast<float>(Location::AltFrame::ABSOLUTE)
@@ -157,8 +168,8 @@ const AP_Param::GroupInfo AP_Follow::var_info[] = {
 
     // @Param: _OPTIONS
     // @DisplayName: Follow options
-    // @Description: Follow options bitmask
-    // @Bitmask: 0:Mount follows lead vehicle on mode enter
+    // @Description: Follow options bitmask. Timing samples with the target's GPS clock compensates for the link delay. The target must send SYSTEM_TIME and GPS_RAW_INT and run firmware that sends its GPS time in SYSTEM_TIME, otherwise its position will be projected wrongly.
+    // @Bitmask: 0:Mount follows lead vehicle on mode enter, 1:Time samples with the target's GPS clock
     // @User: Standard
     AP_GROUPINFO("_OPTIONS", 11, AP_Follow, _options, 0),
 
@@ -531,6 +542,9 @@ void AP_Follow::handle_msg(const mavlink_message_t &msg)
     if (_sysid != _sysid_of_data) {
         _using_follow_target = false;
         _last_location_update_ms = 0;   // 0 = nothing heard from this target
+        // the old target's clock offset doesn't apply to the new target
+        _target_clock_ms = 0;
+        _target_fix_ms = 0;
     }
 
     // Invalidate the estimate if no position update has been received within the timeout period.
@@ -563,6 +577,12 @@ void AP_Follow::handle_msg(const mavlink_message_t &msg)
         updated = handle_follow_target_message(msg);
         break;
     }
+    case MAVLINK_MSG_ID_GPS_RAW_INT:
+        handle_gps_raw_int_message(msg);
+        break;
+    case MAVLINK_MSG_ID_SYSTEM_TIME:
+        handle_system_time_message(msg);
+        break;
     }
 
     if (updated) {
@@ -647,6 +667,94 @@ bool AP_Follow::estimate_error_too_large() const
     const bool vel_vert_bad = fabsf(vel_error_z) > vel_thresh_vert_ms;
 
     return pos_horiz_bad || vel_horiz_bad || pos_vert_bad || vel_vert_bad;
+}
+
+// A 3D fix shows the target component is sending GPS time in its SYSTEM_TIME.
+void AP_Follow::handle_gps_raw_int_message(const mavlink_message_t &msg)
+{
+    if (mavlink_msg_gps_raw_int_get_fix_type(&msg) >= GPS_FIX_TYPE_3D_FIX) {
+        _target_fix_ms = AP_HAL::millis();
+        _target_fix_compid = msg.compid;
+    } else if (msg.compid == _target_fix_compid) {
+        _target_fix_ms = 0;
+    }
+}
+
+// The target's SYSTEM_TIME gives its GPS time minus its boot time, if the component sending it
+// has a recent 3D fix. Another component's SYSTEM_TIME, such as a companion computer's, may not be GPS time.
+void AP_Follow::handle_system_time_message(const mavlink_message_t &msg)
+{
+    const uint32_t now_ms = AP_HAL::millis();
+    if ((_target_fix_ms == 0) || (msg.compid != _target_fix_compid) ||
+        ((now_ms - _target_fix_ms) > AP_FOLLOW_TARGET_FIX_TIMEOUT_MS)) {
+        return;
+    }
+    mavlink_system_time_t packet;
+    mavlink_msg_system_time_decode(&msg, &packet);
+    if (packet.time_unix_usec == 0) {
+        // the target does not know the time
+        return;
+    }
+    _target_clock_offset_us = int64_t(packet.time_unix_usec) - int64_t(packet.time_boot_ms) * 1000;
+    _target_clock_ms = now_ms;
+    _target_clock_compid = msg.compid;
+}
+
+// Returns the local time a target sample was taken, from its remote timestamp.
+// JitterCorrection treats the shortest link delay it has seen as zero, and hides a sustained
+// queueing delay. With the TARGET_GPS_CLOCK option the GPS times of both systems give the
+// whole link delay, and JitterCorrection is the fallback.
+uint32_t AP_Follow::sample_time_ms(const mavlink_message_t &msg, uint32_t remote_ms)
+{
+    const uint32_t now_ms = AP_HAL::millis();
+
+    // never earlier than the true sample time, because the link delay is never below its shortest
+    const uint32_t jitter_ms = _jitter.correct_offboard_timestamp_msec(remote_ms, now_ms);
+
+    if (!option_is_enabled(Option::TARGET_GPS_CLOCK)) {
+        return jitter_ms;
+    }
+
+    uint32_t clock_ms = 0;
+    bool from_clock = false;
+    uint64_t utc_us;
+    // a timestamp of 0 is not filled in
+    if ((remote_ms != 0) && (_target_clock_ms != 0) && (msg.compid == _target_clock_compid) &&
+        ((now_ms - _target_clock_ms) <= AP_FOLLOW_TARGET_CLOCK_HOLD_MS) &&
+        AP::gps().get_utc_usec(utc_us)) {
+        // the sample's age by the GPS times of both systems
+        const int64_t age_us = int64_t(utc_us) - (int64_t(remote_ms) * 1000 + _target_clock_offset_us);
+        // a time just after now is rounding and clock error, and one before we booted is far
+        // older than the timeout
+        clock_ms = now_ms - uint32_t(constrain_int64(age_us, 0, int64_t(now_ms) * 1000) / 1000);
+        // a correct age is never much below the JitterCorrection age, which takes the shortest
+        // delay as zero. One above the timeout is from a stale offset, as after a target reboot
+        const int64_t jitter_age_us = int64_t(now_ms - jitter_ms) * 1000;
+        from_clock = (age_us >= jitter_age_us - int64_t(AP_FOLLOW_TARGET_CLOCK_TOLERANCE_MS) * 1000) &&
+                     (age_us <= int64_t(_timeout * 1.0e6f));
+    }
+    const uint32_t sample_ms = from_clock ? clock_ms : jitter_ms;
+
+#if HAL_LOGGING_ENABLED
+    // @LoggerMessage: FTIM
+    // @Description: Follow target sample timing
+    // @Field: TimeUS: Time since system startup
+    // @Field: Rem: sample timestamp in the target's boot time
+    // @Field: Jit: sample time from JitterCorrection
+    // @Field: Clk: sample time from the target's GPS time, 0 if unavailable
+    // @Field: Src: sample time source used, 0 = JitterCorrection, 1 = target clock
+    // @Field: Age: age of the sample when received
+    AP::logger().Write("FTIM", "TimeUS,Rem,Jit,Clk,Src,Age",
+                       "ssss-s", "FCCC-C", "QIIIBi",
+                       AP_HAL::micros64(),
+                       remote_ms,
+                       jitter_ms,
+                       clock_ms,
+                       uint8_t(from_clock),
+                       int32_t(now_ms - sample_ms));
+#endif
+
+    return sample_ms;
 }
 
 // Projects the last received target position and velocity forward by dt seconds at constant acceleration.
@@ -747,8 +855,7 @@ bool AP_Follow::handle_global_position_int_message(const mavlink_message_t &msg)
     // target acceleration not available in GLOBAL_POSITION_INT
     _target_accel_ned_mss.zero();
 
-    // apply jitter-corrected timestamp to this update
-    _last_location_update_ms = _jitter.correct_offboard_timestamp_msec(packet.time_boot_ms, AP_HAL::millis());
+    _last_location_update_ms = sample_time_ms(msg, packet.time_boot_ms);
 
     return true;
 }
@@ -837,8 +944,7 @@ bool AP_Follow::handle_follow_target_message(const mavlink_message_t &msg)
         _target_accel_ned_mss.zero();
     }
 
-    // apply jitter-corrected timestamp to this update
-    _last_location_update_ms = _jitter.correct_offboard_timestamp_msec(packet.timestamp, AP_HAL::millis());
+    _last_location_update_ms = sample_time_ms(msg, packet.timestamp);
 
     // prefer FOLLOW_TARGET over GLOBAL_POSITION_INT from now on
     _using_follow_target = true;
