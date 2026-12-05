@@ -211,7 +211,7 @@ void NavEKF3_core::InitialiseVariables()
     lastGpsPosPassTime_ms = 0;
     lastHgtPassTime_ms = 0;
     lastSynthYawTime_ms = 0;
-    lastTimeGpsReceived_ms = 0;
+    memset(lastTimeGpsReceived_ms, 0, sizeof(lastTimeGpsReceived_ms));
     timeAtLastAuxEKF_ms = imuSampleTime_ms;
     flowValidMeaTime_ms = imuSampleTime_ms;
     rngValidMeaTime_ms = imuSampleTime_ms;
