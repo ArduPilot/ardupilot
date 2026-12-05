@@ -436,6 +436,7 @@ public:
         // 5 was EXTERNAL_YAW (do not use)
         // 6 was EXTERNAL_YAW_FALLBACK (do not use)
         GROUND_AND_INFLIGHT = 7,
+        AFTER_FIRST_CLIMB_OR_DESCENT = 8,
     };
 
     // magnetometer fusion selections
