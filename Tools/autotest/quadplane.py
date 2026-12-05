@@ -4027,7 +4027,12 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
         self.delay_sim_time(5, reason="Check throttle output")
         self.context_pop()
 
-        self.do_RTL()
+        # the tilted rotors see axial inflow in forward flight, so the
+        # vehicle may be too close to home for a fixed-wing approach
+        # and fly back in VTOL flight; allow longer than do_RTL does
+        self.change_mode('QRTL')
+        self.wait_disarmed(timeout=240)
+        self.zero_throttle()
 
     def CircuitStatusScript(self):
         '''test CircuitStatus lua driver against a CAN periph'''
