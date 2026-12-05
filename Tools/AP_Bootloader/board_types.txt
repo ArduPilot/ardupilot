@@ -381,6 +381,9 @@ AP_HW_LEVIA_H7                       1268
 
 AP_HW_GPILOT_P1						 1275
 
+# IDs 1280-1289 reserved for Aesir Electronics
+AP_HW_AESIR_SLP_MK2                  1280
+
 AP_HW_MicoAir743v3                   1299
 AP_HW_SKYDROID-S3                    1300
 
