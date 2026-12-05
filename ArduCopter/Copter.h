@@ -634,6 +634,11 @@ private:
     };
 
     FastRateType get_fast_rate_type() const { return FastRateType(g2.att_enable.get()); }
+    // true when the fast rate divisor is FSTRATE_DIV rather than set by the CPU load
+    bool fast_rate_divisor_fixed() const {
+        return get_fast_rate_type() == FastRateType::FAST_RATE_FIXED ||
+               (get_fast_rate_type() == FastRateType::FAST_RATE_FIXED_ARMED && motors->armed());
+    }
 
     // returns true if option is enabled for this vehicle
     bool option_is_enabled(FlightOption option) const {
@@ -746,6 +751,7 @@ private:
         uint8_t medium_logging_rate;
         uint8_t filter_rate;
         uint8_t main_loop_rate;
+        uint8_t gyro_instance;  // the gyro feeding the rate loop when these were set
     };
 
     uint8_t calc_gyro_decimation(uint8_t gyro_decimation, uint16_t rate_hz);

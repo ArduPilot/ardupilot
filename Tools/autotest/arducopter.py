@@ -14482,6 +14482,140 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
                     raise NotAchievedException("ESC[%u] logged at %.1fHz, want %uHz" %
                                                (instance, achieved_hz, w["rate_hz"]))
 
+    def SITLGyroRate(self):
+        '''SITL gyro rate follows INS_GYRO_RATE with fast sampling enabled'''
+        self.set_parameters({
+            "FSTRATE_ENABLE": 3,
+            "FSTRATE_DIV": 1,
+        })
+        self.context_collect("STATUSTEXT")
+        # the rate thread reports the rate it runs at, which is the gyro
+        # rate with FSTRATE_DIV at 1
+        for gyro_rate, pattern, rate_hz in ((0, r".*rate set to (99[0-9]|1000)Hz", 1000),
+                                            (1, r".*rate set to (199[0-9]|2000)Hz", 2000),
+                                            (2, r".*rate set to (399[0-9]|4000)Hz", 4000)):
+            self.set_parameter("INS_GYRO_RATE", gyro_rate)
+            self.reboot_sitl()
+            self.wait_statustext(pattern, regex=True, timeout=60, check_context=True)
+            # the reported rate is the one the backend asked for; IMU.GHz
+            # follows the rate samples actually arrive at, and nothing
+            # marks when it has converged so give it time
+            self.delay_sim_time(20, "gyro rate to converge")
+            dfreader = self.dfreader_for_current_onboard_log()
+            ghz = None
+            while True:
+                m = dfreader.recv_match(type='IMU')
+                if m is None:
+                    break
+                if m.I == 0:
+                    ghz = m.GHz
+            if ghz is None or abs(ghz - rate_hz) > 0.02 * rate_hz:
+                raise NotAchievedException(f"IMU.GHz {ghz} not at {rate_hz}Hz")
+            self.progress(f"IMU.GHz {ghz} at INS_GYRO_RATE {gyro_rate}")
+
+    def RateThreadFollowsPrimaryGyroRate(self):
+        '''the fast rate thread times its samples by the gyro the AHRS uses, as the lane moves between gyros'''
+        # only the first IMU is fast sampled, so the second samples several times slower, and a lane
+        # switch moves the rate loop's samples from one to the other. With EK3_IMU_MASK 3 core n uses IMU n
+        self.set_parameters({
+            "INS_GYRO_RATE": 2,     # 4kHz on the fast sampled IMU
+            "EK3_IMU_MASK": 3,
+        })
+
+        def wait_primary_core(core_index):
+            '''wait for XKF4 to log core_index as the primary core'''
+            tstart = self.get_sim_time()
+            while True:
+                primary = None
+                dfreader = self.dfreader_for_current_onboard_log()
+                try:
+                    while True:
+                        m = dfreader.recv_match(type='XKF4', condition='XKF4.C==0')
+                        if m is None:
+                            break
+                        primary = m.PI
+                finally:
+                    dfreader.close()
+                if primary == core_index:
+                    return
+                if self.get_sim_time_cached() - tstart > 10:
+                    raise NotAchievedException("primary core %s, want %u" % (primary, core_index))
+                self.delay_sim_time(1, "the primary core to reach the log")
+
+        def median(values):
+            return sorted(values)[len(values) // 2]
+
+        # each switch sets the rates again for the new gyro, keeping the attitude rate where the new gyro
+        # allows: 760 Hz on the second, from any divisor up to 7 on the first. Back on the first, a fixed
+        # divisor is set again at once; a dynamic one starts from the 800 Hz the second ran at and moves
+        # with the CPU load, which in SITL varies. FSTRATE_DIV 2 on the dynamic leg tells keeping the
+        # attitude rate from keeping the divisor, which would give 380 Hz on the second gyro
+        for fstrate_enable, fstrate_div, name, back_pattern in (
+                (3, 1, "fixed divisor", r".*rate set to (399[0-9]|4000)Hz"),
+                (1, 2, "dynamic divisor", r".*rate set to (79[0-9]|800)Hz")):
+            self.start_subtest("FSTRATE_ENABLE %u, %s" % (fstrate_enable, name))
+            self.set_parameters({
+                "FSTRATE_ENABLE": fstrate_enable,
+                "FSTRATE_DIV": fstrate_div,
+                "EK3_PRIMARY": 0,
+            })
+            self.reboot_sitl()
+            self.wait_ready_to_arm()
+            self.context_collect('STATUSTEXT')
+
+            # disarmed, EK3_PRIMARY moves the lane, as an automatic lane switch does armed
+            self.delay_sim_time(10, "the rate loop on gyro 0")
+            for core_index, pattern in (1, r".*rate set to 7[0-9][0-9]Hz"), (0, back_pattern):
+                self.context_clear_collection('STATUSTEXT')
+                self.set_parameter("EK3_PRIMARY", core_index)
+                wait_primary_core(core_index)
+                self.wait_statustext(pattern, regex=True, check_context=True, timeout=10)
+                # a fixed divisor goes straight to FSTRATE_DIV, not by way of the dynamic one's 800 Hz
+                if fstrate_enable == 3 and any(re.match(r".*rate set to (79[0-9]|80[0-9])Hz", m.text)
+                                               for m in self.context_collection('STATUSTEXT')):
+                    raise NotAchievedException("a fixed divisor was set by way of 800 Hz")
+                self.delay_sim_time(10, "the rate loop on gyro %u" % core_index)
+            self.context_stop_collecting('STATUSTEXT')
+
+            # each spell on one gyro, from 2 s after its switch, against that gyro's logged rate
+            dfreader = self.dfreader_for_current_onboard_log()
+            primary = None
+            spells = []
+            gyro_hz = {0: [], 1: []}
+            while True:
+                m = dfreader.recv_match(type=['XKF4', 'IMU', 'RTDT'])
+                if m is None:
+                    break
+                mtype = m.get_type()
+                if mtype == 'XKF4':
+                    if m.C == 0 and m.PI != primary:
+                        primary = m.PI
+                        spells.append((primary, m.TimeUS, []))
+                elif mtype == 'IMU':
+                    if m.I in gyro_hz:
+                        gyro_hz[m.I].append(m.GHz)
+                elif len(spells) > 0 and m.TimeUS - spells[-1][1] > 2e6:
+                    spells[-1][2].append(m.dtAvg)
+            dfreader.close()
+
+            rates = {i: median(hz) for i, hz in gyro_hz.items()}
+            self.progress("gyro rates %.0f and %.0f Hz" % (rates[0], rates[1]))
+            if rates[0] < 2 * rates[1]:
+                raise NotAchievedException("gyros at %.0f and %.0f Hz are too alike to test" % (rates[0], rates[1]))
+            if [s[0] for s in spells] != [0, 1, 0]:
+                raise NotAchievedException("primary cores %s, want 0, 1, 0" % [s[0] for s in spells])
+            # the dynamic divisor moves with the CPU load, so the timestep is a whole number of the
+            # gyro's sample periods rather than one; a period of the other gyro is never close to one
+            for core_index, _, dts in spells:
+                if len(dts) < 10:
+                    raise NotAchievedException("only %u RTDT on core %u" % (len(dts), core_index))
+                dt = median(dts)
+                periods = dt * rates[core_index]
+                self.progress("core %u: rate loop dt %.1f us, %.3f gyro periods" % (core_index, dt * 1e6, periods))
+                if round(periods) < 1 or abs(periods - round(periods)) > 0.02 * round(periods):
+                    raise NotAchievedException("rate loop dt %.1f us on gyro %u at %.1f us" %
+                                               (dt * 1e6, core_index, 1e6 / rates[core_index]))
+
     def hover_and_check_matched_frequency(self, *, dblevel=-15, minhz=200, maxhz=300, fftLength=32, peakhz=None):
         '''do a simple up-and-down test flight with current vehicle state.
         Check that the onboard filter comes up with the same peak-frequency that
@@ -27994,6 +28128,8 @@ return update, 1000
             self.FenceRelativeToAMSLMinAlt,
             self.MotorVibration,
             Test(self.DynamicNotches, attempts=4),
+            self.SITLGyroRate,
+            self.RateThreadFollowsPrimaryGyroRate,
             self.StaticNotches,
             Test(self.GyroFFTContinuousAveraging, attempts=4, speedup=8),
             self.GyroFFTMotorNoiseCheck,
