@@ -114,9 +114,9 @@ void Plane::init_ardupilot()
     //save_EEPROM_groundstart();
 
     // initialise mission library
-    mission.init();
+    mode_auto.mission.init();
 #if HAL_LOGGING_ENABLED
-    mission.set_log_start_mission_item_bit(MASK_LOG_CMD);
+    mode_auto.mission.set_log_start_mission_item_bit(MASK_LOG_CMD);
 #endif
 
     // initialise AP_Logger library

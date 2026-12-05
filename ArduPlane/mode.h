@@ -303,6 +303,12 @@ public:
     // true if throttle min/max limits should be applied
     bool use_throttle_limits() const override;
 
+    // Mission library
+    AP_Mission mission{
+        FUNCTOR_BIND_MEMBER(&ModeAuto::start_command_callback, bool, const AP_Mission::Mission_Command &),
+        FUNCTOR_BIND_MEMBER(&ModeAuto::verify_command_callback, bool, const AP_Mission::Mission_Command &),
+        FUNCTOR_BIND_MEMBER(&ModeAuto::exit_mission_callback, void)};
+
 protected:
 
     bool _enter() override;
@@ -310,6 +316,11 @@ protected:
     bool _pre_arm_checks(size_t buflen, char *buffer) const override;
 
 private:
+
+    // callbacks from the mission library
+    bool start_command_callback(const AP_Mission::Mission_Command &cmd);
+    bool verify_command_callback(const AP_Mission::Mission_Command &cmd);
+    void exit_mission_callback();
 
     // Delay the next navigation command
     struct {

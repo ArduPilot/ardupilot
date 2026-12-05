@@ -456,7 +456,7 @@ void Plane::update_fbwb_speed_height(void)
  */
 void Plane::setup_turn_angle(void)
 {
-    int32_t next_ground_course_cd = mission.get_next_ground_course_cd(-1);
+    int32_t next_ground_course_cd = mode_auto.mission.get_next_ground_course_cd(-1);
     if (next_ground_course_cd == -1) {
         // the mission library can't determine a turn angle, assume 90 degrees
         auto_state.next_turn_angle = 90.0f;
