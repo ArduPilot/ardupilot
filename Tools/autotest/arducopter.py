@@ -28397,6 +28397,28 @@ return update, 1000
         ])
         return ret
 
+    def LastLetterCopterMission(self):
+        '''Fly CopterMission with the last_letter external simulator'''
+        self.customise_SITL_commandline(
+            [],
+            model="last_letter",
+            defaults_filepath=self.model_defaults_filepath("last_letter"),
+            wipe=True,
+        )
+        self.CopterMission()
+
+    def testsLastLetter(self):
+        '''tests flown against the last_letter external simulator
+
+        Deliberately not part of tests(): these need last_letter_ardupilot
+        installed, which only .github/workflows/test_sitl_last_letter.yml does,
+        so they are reached through AutoTestLastLetterCopter below and run as
+        test.LastLetterCopter rather than as part of test.Copter.
+        '''
+        return [
+            self.LastLetterCopterMission,
+        ]
+
     def tests(self):
         ret = []
         ret.extend(self.tests1a())
@@ -28477,3 +28499,8 @@ class AutoTestBattCAN(AutoTestCopter):
 
     def tests(self):
         return self.testcanbatt()
+
+
+class AutoTestLastLetterCopter(AutoTestCopter):
+    def tests(self):
+        return self.testsLastLetter()
