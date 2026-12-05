@@ -37,6 +37,13 @@ AP_Beacon_Backend::AP_Beacon_Backend(AP_Beacon &frontend) :
     uart->begin(serialmanager.find_baudrate(AP_SerialManager::SerialProtocol_Beacon, 0));
 }
 
+// return true if sensor is basically healthy (we are receiving data)
+bool AP_Beacon_Backend::healthy() const
+{
+    // healthy if we have parsed a message within the past 300ms
+    return (last_update_ms != 0) && ((AP_HAL::millis() - last_update_ms) < AP_BEACON_TIMEOUT_MS);
+}
+
 // set vehicle position
 // pos should be in meters in NED frame from the beacon's local origin
 // accuracy_estimate is also in meters

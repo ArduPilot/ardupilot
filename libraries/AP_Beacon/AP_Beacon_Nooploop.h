@@ -13,9 +13,6 @@ public:
     // constructor
     using AP_Beacon_Backend::AP_Beacon_Backend;
 
-    // return true if sensor is basically healthy (we are receiving data)
-    bool healthy() override;
-
     // update the state of the sensor
     void update() override;
 
@@ -54,7 +51,6 @@ private:
     uint16_t _msg_len;                          // number of bytes received from the current message (may be larger than size of _msgbuf)
     uint16_t _frame_len;                        // message supplied frame length
     uint8_t _crc_expected;                      // calculated crc which is compared against actual received crc
-    uint32_t _last_update_ms;                   // last time we receive data from tag
     bool _anchor_pos_avail;                     // flag indicates if we got anchor position or not
     uint32_t _last_request_setting_ms;          // last time we sent request_setting0 packet to tag
 };

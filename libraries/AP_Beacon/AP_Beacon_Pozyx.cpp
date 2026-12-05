@@ -23,13 +23,6 @@
 
 extern const AP_HAL::HAL& hal;
 
-// return true if sensor is basically healthy (we are receiving data)
-bool AP_Beacon_Pozyx::healthy()
-{
-    // healthy if we have parsed a message within the past 300ms
-    return ((AP_HAL::millis() - last_update_ms) < AP_BEACON_TIMEOUT_MS);
-}
-
 // update the state of the sensor
 void AP_Beacon_Pozyx::update(void)
 {
