@@ -376,7 +376,7 @@ void JSBSim::send_servos(const struct sitl_input &input)
              "set atmosphere/turbulence/milspec/severity %f\n"
              "iterate 1\n",
              aileron, elevator, rudder, throttle,
-             radians(input.wind.direction),
+             radians(input.wind.direction + 180),
              wind_speed_fps,
              wind_speed_fps/3,
              input.wind.turbulence);
