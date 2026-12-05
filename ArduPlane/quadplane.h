@@ -693,6 +693,12 @@ private:
      */
     void poscontrol_init_approach(void);
 
+    // true if a landing dist_m from the destination skips the fixed wing approach
+    bool approach_disabled(float dist_m) const;
+
+    // estimated time to descend height_m in a VTOL landing
+    float landing_descent_time_s(float height_m) const;
+
     /*
       calculate our closing velocity vector on the landing
       point. Takes account of the landing point having a velocity

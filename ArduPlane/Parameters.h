@@ -594,6 +594,10 @@ public:
 #if AP_PLANE_SYSTEMID_ENABLED
     AP_SystemID systemid;
 #endif
+
+#if AP_RETURN_ENERGY_MONITOR_ENABLED
+    AP_ReturnEnergyMonitor return_energy_monitor;
+#endif
 };
 
 extern const AP_Param::Info var_info[];
