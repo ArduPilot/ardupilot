@@ -111,6 +111,9 @@ private:
     AP_HAL::OwnPtr<AP_HAL::Device> _dev;
     AP_HAL::Device::PeriodicHandle periodic_handle;
 
+    // true once the backlog found by the first FIFO read has been discarded
+    bool discarded_first_read;
+
     enum Rotation _rotation;
 
     uint8_t temperature_counter;
