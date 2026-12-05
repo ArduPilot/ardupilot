@@ -37,6 +37,7 @@
 #define NOOPLOOP_NODE_FRAME2_POSZ           19      // start of 3 bytes holding z position in m*1000
 #define NOOPLOOP_NODE_FRAME2_VALID_NODES    118
 #define NOOPLOOP_NODE_FRAME2_NODE_BLOCK     119
+#define NOOPLOOP_NODE_FRAME2_NODE_BLOCK_LEN 13
 
 #define NOOPLOOP_HEADER2                    0x54    // message header
 #define NOOPLOOP_FUNCTION_MARK_SETTING_FRAME0  0
@@ -49,7 +50,7 @@ extern const AP_HAL::HAL& hal;
 bool AP_Beacon_Nooploop::healthy()
 {
     // healthy if we have parsed a message within the past 300ms
-    return ((AP_HAL::millis() - _last_update_ms) < AP_BEACON_TIMEOUT_MS);
+    return (_last_update_ms != 0) && ((AP_HAL::millis() - _last_update_ms) < AP_BEACON_TIMEOUT_MS);
 }
 
 // update the state of the sensor
@@ -143,9 +144,11 @@ AP_Beacon_Nooploop::MsgType AP_Beacon_Nooploop::parse_byte(uint8_t b)
         break;
 
     case ParseState::LEN_H:
-        // extract and sanity check frame length
+        // extract and sanity check frame length: it must hold the fixed fields,
+        // the node count and the crc
         _frame_len = UINT16_VALUE(b, _msgbuf[2]);
-        if (_frame_len > NOOPLOOP_NODE_FRAME2_FRAMELEN_MAX) {
+        if (_frame_len < NOOPLOOP_NODE_FRAME2_NODE_BLOCK + 1 ||
+            _frame_len > NOOPLOOP_NODE_FRAME2_FRAMELEN_MAX) {
             _state = ParseState::HEADER;
         } else {
             _msgbuf[3] = b;
@@ -195,6 +198,12 @@ AP_Beacon_Nooploop::MsgType AP_Beacon_Nooploop::parse_byte(uint8_t b)
 
 void AP_Beacon_Nooploop::parse_node_frame2()
 {
+    // reject frames whose length does not match the node count they report
+    const uint8_t valid_nodes = _msgbuf[NOOPLOOP_NODE_FRAME2_VALID_NODES];
+    if (_frame_len != NOOPLOOP_NODE_FRAME2_NODE_BLOCK + valid_nodes * NOOPLOOP_NODE_FRAME2_NODE_BLOCK_LEN + 1) {
+        return;
+    }
+
     // a message has been received
     _last_update_ms = AP_HAL::millis();
 
@@ -214,9 +223,10 @@ void AP_Beacon_Nooploop::parse_node_frame2()
 
     set_vehicle_position(pos_m, pos_err);
 
-    const uint8_t valid_nodes = _msgbuf[NOOPLOOP_NODE_FRAME2_VALID_NODES];
-    for (uint8_t i = 0; i < valid_nodes; i++) {
-        uint16_t offset = NOOPLOOP_NODE_FRAME2_NODE_BLOCK + i * 13;
+    // frames longer than _msgbuf are valid, only read the node blocks it holds
+    static constexpr uint8_t nodes_in_buf =(NOOPLOOP_MSG_BUF_MAX - NOOPLOOP_NODE_FRAME2_NODE_BLOCK) / NOOPLOOP_NODE_FRAME2_NODE_BLOCK_LEN;
+    for (uint8_t i = 0; i < MIN(valid_nodes, nodes_in_buf); i++) {
+        uint16_t offset = NOOPLOOP_NODE_FRAME2_NODE_BLOCK + i * NOOPLOOP_NODE_FRAME2_NODE_BLOCK_LEN;
         uint8_t id = _msgbuf[offset+1]; //nooploop id starts from 0, increments clockwise, 0 -> 1 define Y axis.
         const int32_t dist = ((int32_t)_msgbuf[offset+2+2] << 24 | (int32_t)_msgbuf[offset+2+1] << 16 | (int32_t)_msgbuf[offset+2] << 8) >> 8;
         set_beacon_distance(id, dist * 0.001f);
