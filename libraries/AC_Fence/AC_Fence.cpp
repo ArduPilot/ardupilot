@@ -387,6 +387,7 @@ uint8_t AC_Fence::enable(bool value, uint8_t fence_types, bool update_auto_enabl
             // explicit user disable resets the manual-recovery suppression
             // window so that a fresh fence enable will check immediately
             _manual_recovery_start_ms = 0;
+            _manual_recovery_breaches = 0;
         }
     }
 
@@ -1052,12 +1053,16 @@ uint8_t AC_Fence::check(bool disable_auto_fences)
     if (_manual_recovery_start_ms != 0) {
         // we ignore any fence breaches during the manual recovery period which is about 10 seconds
         if ((AP_HAL::millis() - _manual_recovery_start_ms) < AC_FENCE_MANUAL_RECOVERY_TIME_MIN) {
+            // hold new breaches (e.g. of a backup fence) until the period ends
+            _manual_recovery_breaches |= ret;
             _poly_loader.get_loaded_fence_semaphore().give();
             return 0;
         }
         // recovery period has passed so reset manual recovery time
-        // and continue with fence breach checks
+        // and report any held breaches which are still current
         _manual_recovery_start_ms = 0;
+        ret |= _manual_recovery_breaches & _breached_fences;
+        _manual_recovery_breaches = 0;
     }
 
     _poly_loader.get_loaded_fence_semaphore().give();
