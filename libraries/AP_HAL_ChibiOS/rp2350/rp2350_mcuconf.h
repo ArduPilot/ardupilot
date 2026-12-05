@@ -56,10 +56,13 @@
  * has communicated privately that it has verified the RP2350 at 200 MHz and
  * 1.15 V, with the flash at 100 MHz, across process, voltage and temperature;
  * this is not published, and the published rating is still 150 MHz.
- * Bring-up ran at 375 MHz at 1.30 V, then at 225 MHz with a 75 MHz flash
- * clock. The bidirectional DShot and OSD programs want a 75 MHz PIO clock,
- * which 200 MHz reaches with a fractional divider. A board declares the rate
- * with MCU_CLOCKRATE_MHZ, and system.cpp checks that the two agree.
+ * Hardware testing on RPI_UAVFC supports 1.15 V at 200 MHz, with the core
+ * seeing 30 mV or more below the setting through the switching regulator;
+ * its worst-case droop has never been measured. Bring-up ran at 375 MHz at
+ * 1.30 V, then at 225 MHz with a 75 MHz flash clock. The bidirectional
+ * DShot and OSD programs want a 75 MHz PIO clock, which 200 MHz reaches with
+ * a fractional divider. A board declares the rate with MCU_CLOCKRATE_MHZ,
+ * and system.cpp checks that the two agree.
  */
 #ifndef RP_PLL_SYS_VCO_FREQ
 #define RP_PLL_SYS_VCO_FREQ                 1200000000
@@ -87,20 +90,22 @@
  * measured. At 200 MHz with CLKDIV 2 (SCK 100 MHz), two reads of the 1.46 MB
  * app per setting with both cores halted: RXDELAY 0 (5 ns) and 5-7
  * (17.5-22.5 ns) read nothing right, 1-4 (7.5-15 ns) read every byte right.
- * RXDELAY 2 (10 ns) has a passing setting either side. Running from flash,
- * ChibiOS's rp_clock_init() may only raise CLKDIV: it keeps the RXDELAY in
- * effect and raises CLKDIV just far enough to sample no earlier than these
- * settings, and rp_qmi_init() then writes both from RAM with the QMI idle.
- * From the bootloader's CLKDIV 3 / RXDELAY 2 nothing changes before then;
- * 3/2 samples at 12.5 ns at 200 MHz, inside the window. A board with
- * another flash sweeps its own window (rp2350/DEVELOPMENT.md, "Clock and
- * flash timing") and sets these in its hwdef.dat if it differs.
+ * Later hardware testing on RPI_UAVFC found RXDELAY 3 (12.5 ns) good and
+ * chose it over 2 for margin. Running from flash, ChibiOS's rp_clock_init()
+ * may only raise CLKDIV: it keeps the RXDELAY in effect and raises CLKDIV
+ * just far enough to sample no earlier than these settings, and
+ * rp_qmi_init() then writes both from RAM with the QMI idle. From the
+ * bootloader's CLKDIV 3 / RXDELAY 2 nothing changes before then, and 3/2
+ * samples at the same 12.5 ns at 200 MHz; a readback of the whole app at
+ * 3/2 matched too. A
+ * board with another flash sweeps its own window (rp2350/DEVELOPMENT.md,
+ * "Clock and flash timing") and sets these in its hwdef.dat if it differs.
  */
 #ifndef RP_QMI_CLKDIV
 #define RP_QMI_CLKDIV                       2
 #endif
 #ifndef RP_QMI_RXDELAY
-#define RP_QMI_RXDELAY                      2
+#define RP_QMI_RXDELAY                      3
 #endif
 // 15 ns, 3 clocks at 200 MHz, against the W25Q32JV's 10 ns /CS deselect
 // time between reads (tSHSL1). The bootrom leaves 7 clocks (35 ns).
