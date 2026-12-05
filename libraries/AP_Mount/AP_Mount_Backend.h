@@ -69,6 +69,10 @@ public:
     // yaw is in body-frame.
     virtual bool get_attitude_quaternion(Quaternion& att_quat) = 0;
 
+    // get the body-frame yaw the mount is pointing at, as an RC
+    // targeting yaw angle, in radians.  returns true on success
+    virtual bool get_yaw_bf_rad(float& yaw_bf_rad);
+
     // get angular velocity of mount. Only available on some backends
     virtual bool get_angular_velocity(Vector3f& rates) { return false; }
 
