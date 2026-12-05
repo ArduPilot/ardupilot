@@ -8511,41 +8511,40 @@ return update()
 
         self.disarm_vehicle()
 
-    def WaypointPassBy(self):
-        '''test NAV_WAYPOINT param3 (pass-by distance) and its interaction with param2'''
+    def WaypointLegExtension(self):
+        '''test NAV_WAYPOINT param3 (leg extension) and its interaction with param2'''
         # Fly a rectangle where each corner is a waypoint with a
         # different combination of param2 (acceptance radius) and
-        # param3 (pass-by distance).  For each corner record where the
+        # param3 (leg extension).  For each corner record where the
         # vehicle is when the waypoint completes, measured along the
         # inbound leg from the corner (positive is beyond the corner).
         #
         # Expected behaviour:
         #  - p3=0: normal early turn, completes before the corner
-        #  - p3=60: target moves 60m beyond the corner along the
+        #  - p3=70: target moves 70m beyond the corner along the
         #    inbound leg and the acceptance distance becomes zero, so
-        #    the waypoint completes on the finish line 60m beyond it
+        #    the waypoint completes on the finish line 70m beyond it
         #  - p3=60, p2=80: the 80m acceptance radius applies around
-        #    the moved target, so the waypoint completes about 20m
-        #    before the corner
+        #    the end of the leg extension, so the waypoint completes
+        #    about 20m before the corner
+        #  - p2=80: the 80m acceptance radius applies around the
+        #    corner itself, so the waypoint completes about 80m before
+        #    it
         corners = {
             # seq: (north, east, p2, p3, inbound unit vector (n, e), min along, max along, completion text)
             3: (800, 0, 0, 0, (1, 0), -200, 0, "Reached"),
-            4: (800, 700, 0, 60, (0, 1), 45, 75, "Passed"),
+            4: (800, 700, 0, 70, (0, 1), 55, 85, "Passed"),
             5: (100, 700, 80, 60, (-1, 0), -40, -5, "Reached"),
+            6: (100, 0, 80, 0, (0, -1), -95, -65, "Reached"),
         }
 
-        items = self.create_simple_relhome_mission([
-            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 50),
-            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 100, 0, 100),  # 2, start of the first leg
-            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 800, 0, 100),  # 3
-            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 800, 700, 100),  # 4
-            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 100, 700, 100),  # 5
-            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 100, 0, 100),  # 6
-        ])
+        items = [
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 25),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 100, 0, 50),  # 2, start of the first leg
+        ]
         for seq, (north, east, p2, p3, inbound, along_min, along_max, text) in corners.items():
-            items[seq].param2 = p2
-            items[seq].param3 = p3
-        self.check_mission_upload_download(items)
+            items.append((mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, north, east, 50, {'p2': p2, 'p3': p3}))  # 3 to 6
+        items.append((mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 500, 0, 50))  # 7, so #6 is a corner too
 
         home = self.home_position_as_location()
         completions = {}
@@ -8563,12 +8562,10 @@ return update()
         self.context_push()
         self.install_message_hook_context(record_completions)
 
-        self.change_mode('AUTO')
-        self.wait_ready_to_arm()
-        self.arm_vehicle()
-        self.wait_current_waypoint(6, timeout=300)
+        self.start_flying_simple_relhome_mission(items)
+        self.wait_current_waypoint(7, timeout=300)
 
-        # "Reached waypoint #5" can arrive after MISSION_CURRENT has
+        # "Reached waypoint #6" can arrive after MISSION_CURRENT has
         # moved on, so keep processing messages until every corner is
         # recorded
         tstart = self.get_sim_time()
@@ -8600,7 +8597,7 @@ return update()
             if abs(cross) > 25:
                 raise NotAchievedException("waypoint #%u completed %.1fm off the inbound leg" % (seq, cross))
 
-        self.fly_home_land_and_disarm()
+        self.disarm_vehicle(force=True)
 
     def InteractTest(self):
         '''just takeoff'''
@@ -16659,7 +16656,7 @@ return update, 200
             self.RudderArmedTakeoffRequiresNeutralThrottle,
             self.MAV_CMD_DO_AUTOTUNE_ENABLE,
             self.MAV_CMD_NAV_ALTITUDE_WAIT,
-            self.WaypointPassBy,
+            self.WaypointLegExtension,
             self.InteractTest,
             self.MAV_CMD_MISSION_START,
             self.TerrainRally,
