@@ -177,7 +177,9 @@ public:
     }
 #endif
 
+#if AP_COMPASS_ENABLED
     AP_DAL_Compass &compass() { return _compass; }
+#endif
 
     // get apparent to true airspeed ratio; this is a sensor input
     // to the EKFs, captured from the barometer's atmosphere model
@@ -336,10 +338,14 @@ public:
 #endif
 
     void handle_message(const log_RMGH &msg) {
+#if AP_COMPASS_ENABLED
         _compass.handle_message(msg);
+#endif
     }
     void handle_message(const log_RMGI &msg) {
+#if AP_COMPASS_ENABLED
         _compass.handle_message(msg);
+#endif
     }
 
     void handle_message(const log_RBCH &msg) {

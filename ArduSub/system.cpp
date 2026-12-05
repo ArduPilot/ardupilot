@@ -20,8 +20,6 @@ void Sub::init_ardupilot()
     // initialise battery monitor
     battery.init();
 
-    barometer.init();
-
 #if AP_FEATURE_BOARD_DETECT
     // Detection won't work until after BoardConfig.init()
     switch (AP_BoardConfig::get_board_type()) {
@@ -68,7 +66,6 @@ void Sub::init_ardupilot()
 
     // Do GPS init
     gps.set_log_gps_bit(MASK_LOG_GPS);
-    gps.init();
 
     AP::compass().set_log_bit(MASK_LOG_COMPASS);
     AP::compass().init();
@@ -99,30 +96,6 @@ void Sub::init_ardupilot()
 #ifdef USERHOOK_INIT
     USERHOOK_INIT
 #endif
-
-    // Init baro and determine if we have external (depth) pressure sensor
-    barometer.set_log_baro_bit(MASK_LOG_IMU);
-    barometer.calibrate(false);
-    barometer.update();
-
-    for (uint8_t i = 0; i < barometer.num_instances(); i++) {
-        if (barometer.get_type(i) == AP_Baro::BARO_TYPE_WATER) {
-            barometer.set_primary_baro(i);
-            depth_sensor_idx = i;
-            ap.depth_sensor_present = true;
-            sensor_health.depth = barometer.healthy(depth_sensor_idx); // initialize health flag
-            break; // Go with the first one we find
-        }
-    }
-
-    if (!ap.depth_sensor_present) {
-        // We only have onboard baro
-        // No external underwater depth sensor detected
-        barometer.set_primary_baro(0);
-        ahrs.set_alt_measurement_noise(10.0f);  // Readings won't correspond with rest of INS
-    } else {
-        ahrs.set_alt_measurement_noise(0.1f);
-    }
 
     leak_detector.init();
 
@@ -186,6 +159,33 @@ void Sub::startup_INS_ground()
 
     // reset ahrs including gyro bias
     ahrs.reset();
+}
+
+void Sub::calibrate_barometer()
+{
+    // calibrate without saving the ground pressure
+    barometer.calibrate(false);
+
+    // determine if we have external (depth) pressure sensor
+    barometer.update();
+    for (uint8_t i = 0; i < barometer.num_instances(); i++) {
+        if (barometer.get_type(i) == AP_Baro::BARO_TYPE_WATER) {
+            barometer.set_primary_baro(i);
+            depth_sensor_idx = i;
+            ap.depth_sensor_present = true;
+            sensor_health.depth = barometer.healthy(depth_sensor_idx); // initialize health flag
+            break; // Go with the first one we find
+        }
+    }
+
+    if (!ap.depth_sensor_present) {
+        // We only have onboard baro
+        // No external underwater depth sensor detected
+        barometer.set_primary_baro(0);
+        ahrs.set_alt_measurement_noise(10.0f);  // Readings won't correspond with rest of INS
+    } else {
+        ahrs.set_alt_measurement_noise(0.1f);
+    }
 }
 
 // calibrate gyros - returns true if successfully calibrated
