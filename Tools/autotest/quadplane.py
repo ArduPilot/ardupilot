@@ -2338,6 +2338,70 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
         self.set_parameter("SIM_SHIP_ENABLE", 0)
         self.reboot_sitl()
 
+    def ShipDeckLanding(self):
+        '''land on a 20 m ship's 5 m stern deck, going slowly through a swell'''
+        self.install_applet_script_context("plane_ship_landing.lua")
+        self.set_parameters({
+            "SCR_ENABLE": 1,
+            "SIM_SHIP_ENABLE": 1,
+            "SIM_SHIP_SPEED": 2,
+            "SIM_SHIP_PSIZE": 400,
+            "SIM_SHIP_OFS_X": 0,
+            "SIM_SHIP_OFS_Y": 100,  # east of home, heading north
+            "SIM_SHIP_OFS_Z": -1.2,  # deck above home
+            "SIM_SHIP_DSIZE": 5,
+            "Q_WP_SPD": 7.0,
+            "Q_P_NE_POS_P": 0.25,
+            "Q_P_NE_VEL_D": 0.25,
+            "Q_P_NE_VEL_I": 0.25,
+            "Q_P_NE_VEL_P": 1.0,
+            "FOLL_ENABLE": 1,
+            "FOLL_SYSID": 17,
+            "FOLL_OFS_TYPE": 1,
+            "SIM_TERRAIN": 0,
+            "TERRAIN_ENABLE": 0,
+        })
+        here = os.path.dirname(os.path.realpath(__file__))
+        self.load_mission_from_filepath(os.path.join(here, "ArduPlane_Tests", "ShipLanding", "takeoff100.txt"))
+        if self.godot:
+            self.godot_world = ("--ship=2,400,0,100,1.2", "--lake=300,0",  # as SIM_SHIP_* above
+                                "--lake-radius=270", "--lake-depth=8")
+            self.customise_SITL_commandline([])  # restarts Godot with the ship
+            self.godot_world = ()  # the harness's reset drops it
+        else:
+            self.reboot_sitl(check_position=False)
+        self.context_collect('STATUSTEXT')
+        self.set_parameter("SHIP_ENABLE", 1)
+        self.scripting_restart()
+        self.wait_text("ShipLanding: loaded", check_context=True)
+        self.wait_ready_to_arm()
+        self.change_mode("AUTO")
+        self.arm_vehicle()
+        self.wait_altitude(95, 105, relative=True, timeout=90)
+        self.wait_text("Mission complete, changing mode to RTL", check_context=True, timeout=60)
+        self.wait_text("Starting approach", check_context=True, timeout=240)
+        self.wait_text("Land complete", check_context=True, timeout=180)
+        self.wait_disarmed(timeout=180)
+        self.wait_groundspeed(1.7, 2.3)  # carried by the deck
+        ship_gpi = None
+        vehicle_gpi = None
+        tstart = self.get_sim_time_cached()
+        while ship_gpi is None or vehicle_gpi is None:
+            if self.get_sim_time_cached() - tstart > 5:
+                raise NotAchievedException("Did not get GPI for ship")
+            gpi = self.assert_receive_message('GLOBAL_POSITION_INT')
+            if gpi.get_srcSystem() == 17:
+                ship_gpi = gpi
+            elif gpi.get_srcSystem() == 1:
+                vehicle_gpi = gpi
+        distance = self.get_distance_int(vehicle_gpi, ship_gpi)
+        self.progress(f"{distance=}")
+        if distance > 2.5:
+            raise NotAchievedException(f"Not on the 5 m deck: {distance=}")
+        self.delay_sim_time(10, reason="riding the deck")
+        self.set_parameter("SIM_SHIP_ENABLE", 0)
+        self.reboot_sitl()
+
     def RCDisableAirspeedUse(self):
         '''check disabling airspeed using RC switch'''
         self.set_parameter("RC9_OPTION", 106)
@@ -4803,6 +4867,7 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             self.LoiterAltQLand,
             self.VTOLLandSpiral,
             self.ShipLanding,
+            self.ShipDeckLanding,
             Test(self.MotorTest, kwargs={  # tests motors 4 and 2
                 "mot1_servo_chan": 8,  # quad-x second motor cw from f-r
                 "mot4_servo_chan": 6,  # quad-x third motor cw from f-r
