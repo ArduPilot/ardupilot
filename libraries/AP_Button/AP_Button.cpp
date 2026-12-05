@@ -21,6 +21,7 @@
 #include <GCS_MAVLink/GCS_MAVLink.h>
 #include <GCS_MAVLink/GCS.h>
 #include <RC_Channel/RC_Channel.h>
+#include <AP_AuxFunc/AP_AuxFunc.h>
 
 // very crude debounce method
 #define DEBOUNCE_MS 50
@@ -109,22 +110,22 @@ const AP_Param::GroupInfo AP_Button::var_info[] = {
     // @DisplayName: Button Pin 1 RC Channel function
     // @Description: Auxiliary RC Options function executed on pin change
     // @User: Standard
-    AP_GROUPINFO("FUNC1",  10, AP_Button, pin_func[0], (uint16_t)RC_Channel::AUX_FUNC::DO_NOTHING),
+    AP_GROUPINFO("FUNC1",  10, AP_Button, pin_func[0], (uint16_t)AP_AuxFunc::Function::DO_NOTHING),
 
     // @Param: FUNC2
     // @CopyFieldsFrom: BTN_FUNC1
     // @DisplayName: Button Pin 2 RC Channel function
-    AP_GROUPINFO("FUNC2",  11, AP_Button, pin_func[1], (uint16_t)RC_Channel::AUX_FUNC::DO_NOTHING),
+    AP_GROUPINFO("FUNC2",  11, AP_Button, pin_func[1], (uint16_t)AP_AuxFunc::Function::DO_NOTHING),
 
     // @Param: FUNC3
     // @CopyFieldsFrom: BTN_FUNC1
     // @DisplayName: Button Pin 3 RC Channel function
-    AP_GROUPINFO("FUNC3",  12, AP_Button, pin_func[2], (uint16_t)RC_Channel::AUX_FUNC::DO_NOTHING),
+    AP_GROUPINFO("FUNC3",  12, AP_Button, pin_func[2], (uint16_t)AP_AuxFunc::Function::DO_NOTHING),
 
     // @Param: FUNC4
     // @CopyFieldsFrom: BTN_FUNC1
     // @DisplayName: Button Pin 4 RC Channel function
-    AP_GROUPINFO("FUNC4",  13, AP_Button, pin_func[3], (uint16_t)RC_Channel::AUX_FUNC::DO_NOTHING),
+    AP_GROUPINFO("FUNC4",  13, AP_Button, pin_func[3], (uint16_t)AP_AuxFunc::Function::DO_NOTHING),
 
     AP_GROUPEND    
 };
@@ -242,14 +243,14 @@ void AP_Button::update(void)
 
 void AP_Button::run_aux_functions(bool force)
 {
-    RC_Channel *rc_channel = rc().channel(1);
-    if (rc_channel == nullptr) {
+    AP_AuxFunc *auxfunc = AP_AuxFunc::get_singleton();
+    if (auxfunc == nullptr) {
         return;
     }
 
     for (uint8_t i=0; i<AP_BUTTON_NUM_PINS; i++) {
-        const RC_Channel::AUX_FUNC func = RC_Channel::AUX_FUNC(pin_func[i].get());
-        if (func == RC_Channel::AUX_FUNC::DO_NOTHING) {
+        const AP_AuxFunc::Function func = AP_AuxFunc::Function(pin_func[i].get());
+        if (func == AP_AuxFunc::Function::DO_NOTHING) {
             continue;
         }
         const uint8_t value_mask = (1U<<i);
@@ -274,15 +275,15 @@ void AP_Button::run_aux_functions(bool force)
             state_actioned_mask &= ~value_mask;
         }
 
-        const RC_Channel::AuxSwitchPos pos = value ? RC_Channel::AuxSwitchPos::HIGH : RC_Channel::AuxSwitchPos::LOW;
+        const AP_AuxFunc::SwitchPos pos = value ? AP_AuxFunc::SwitchPos::HIGH : AP_AuxFunc::SwitchPos::LOW;
         // I wonder if we can do better here:
-#if AP_RC_CHANNEL_AUX_FUNCTION_STRINGS_ENABLED
-        const char *str = rc_channel->string_for_aux_function(func);
+#if AP_AUXFUNC_STRINGS_ENABLED
+        const char *str = AP_AuxFunc::string_for_function(func);
         if (str != nullptr) {
-            GCS_SEND_TEXT(MAV_SEVERITY_INFO, "Button %i: executing (%s %s)", i+1, str, rc_channel->string_for_aux_pos(pos));
+            GCS_SEND_TEXT(MAV_SEVERITY_INFO, "Button %i: executing (%s %s)", i+1, str, AP_AuxFunc::string_for_pos(pos));
         }
 #endif
-        rc_channel->run_aux_function(func, pos, RC_Channel::AuxFuncTrigger::Source::BUTTON, i);
+        auxfunc->run_function(func, pos, AP_AuxFunc::Trigger::Source::BUTTON, i);
     }
 }
 

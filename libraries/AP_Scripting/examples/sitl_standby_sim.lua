@@ -49,14 +49,14 @@ function update() -- this is the loop which periodically runs
               if not JSON_MASTER:set(0) then
                   gcs:send_text(6, string.format('LUA: failed to set SIM_JSON_MASTER'))
               else
-                  rc:run_aux_function(standby_function, switch_high)
+                  auxfunc:run_function(standby_function, switch_high)
                   gcs:send_text(6, string.format('LUA: set SIM_JSON_MASTER to 0'))
               end
           else
               if not JSON_MASTER:set(1) then
                   gcs:send_text(6, string.format('LUA: failed to set SIM_JSON_MASTER'))
               else
-                  rc:run_aux_function(standby_function, switch_low)
+                  auxfunc:run_function(standby_function, switch_low)
                   gcs:send_text(6, string.format('LUA: set SIM_JSON_MASTER to 1'))
               end
           end
@@ -66,14 +66,14 @@ function update() -- this is the loop which periodically runs
               if not JSON_MASTER:set(0) then
                   gcs:send_text(6, string.format('LUA: failed to set SIM_JSON_MASTER'))
               else
-                  rc:run_aux_function(standby_function, switch_low)
+                  auxfunc:run_function(standby_function, switch_low)
                   gcs:send_text(6, string.format('LUA: set SIM_JSON_MASTER to 0'))
               end
           else
               if not JSON_MASTER:set(1) then
                   gcs:send_text(6, string.format('LUA: failed to set SIM_JSON_MASTER'))
               else
-                  rc:run_aux_function(standby_function, switch_high)
+                  auxfunc:run_function(standby_function, switch_high)
                   gcs:send_text(6, string.format('LUA: set SIM_JSON_MASTER to 1'))
               end
           end

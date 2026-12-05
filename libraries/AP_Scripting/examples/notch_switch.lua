@@ -24,7 +24,7 @@ if not attenuation then
 end
 
 function update()
-   local sw_current = rc:get_aux_cached(AUX_FN)
+   local sw_current = auxfunc:get_cached(AUX_FN)
    if not sw_current then
       -- treat unset as notch1
       sw_current = 0

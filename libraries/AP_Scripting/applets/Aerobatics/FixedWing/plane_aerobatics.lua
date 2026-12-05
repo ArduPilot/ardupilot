@@ -365,7 +365,7 @@ if TRIK_ENABLE:get() > 0 then
    TRIK_COUNT  = bind_add_param2("_COUNT",  4, 3)
    TRICKS = {}
 
-   last_trick_action_state = rc:get_aux_cached(TRIK_ACT_FN:get())
+   last_trick_action_state = auxfunc:get_cached(TRIK_ACT_FN:get())
 
    -- setup parameters for tricks
    local count = math.floor(constrain(TRIK_COUNT:get(),1,11))
@@ -3163,7 +3163,7 @@ end
 --]]
 function check_trick()
    local selection = get_trick_selection()
-   local action = rc:get_aux_cached(TRIK_ACT_FN:get())
+   local action = auxfunc:get_cached(TRIK_ACT_FN:get())
    if action == 0 and current_task ~= nil then
       gcs:send_text(MAV_SEVERITY.ALERT,string.format("Trick aborted"))
       current_task = nil

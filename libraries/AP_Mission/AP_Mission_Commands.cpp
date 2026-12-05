@@ -12,30 +12,34 @@
 #include <AP_ServoRelayEvents/AP_ServoRelayEvents.h>
 #include <AC_Sprayer/AC_Sprayer.h>
 #include <AP_Scripting/AP_Scripting.h>
-#include <RC_Channel/RC_Channel.h>
+#include <AP_AuxFunc/AP_AuxFunc.h>
 #include <AP_Mount/AP_Mount.h>
 #include <AC_Fence/AC_Fence.h>
 
-#if AP_RC_CHANNEL_ENABLED
+#if AP_AUXFUNC_ENABLED
 bool AP_Mission::start_command_do_aux_function(const AP_Mission::Mission_Command& cmd)
 {
-    const RC_Channel::AUX_FUNC function = (RC_Channel::AUX_FUNC)cmd.content.auxfunction.function;
-    const RC_Channel::AuxSwitchPos pos = (RC_Channel::AuxSwitchPos)cmd.content.auxfunction.switchpos;
+    const AP_AuxFunc::Function function = (AP_AuxFunc::Function)cmd.content.auxfunction.function;
+    const AP_AuxFunc::SwitchPos pos = (AP_AuxFunc::SwitchPos)cmd.content.auxfunction.switchpos;
 
     // sanity check the switch position.  Could map from the mavlink
     // enumeration if we were really keen
     switch (pos) {
-    case RC_Channel::AuxSwitchPos::HIGH:
-    case RC_Channel::AuxSwitchPos::MIDDLE:
-    case RC_Channel::AuxSwitchPos::LOW:
+    case AP_AuxFunc::SwitchPos::HIGH:
+    case AP_AuxFunc::SwitchPos::MIDDLE:
+    case AP_AuxFunc::SwitchPos::LOW:
         break;
     default:
         return false;
     }
-    rc().run_aux_function(function, pos, RC_Channel::AuxFuncTrigger::Source::MISSION, cmd.index);
+    AP_AuxFunc *auxfunc = AP_AuxFunc::get_singleton();
+    if (auxfunc == nullptr) {
+        return false;
+    }
+    auxfunc->run_function(function, pos, AP_AuxFunc::Trigger::Source::MISSION, cmd.index);
     return true;
 }
-#endif  // AP_RC_CHANNEL_ENABLED
+#endif  // AP_AUXFUNC_ENABLED
 
 #if AP_GRIPPER_ENABLED
 bool AP_Mission::start_command_do_gripper(const AP_Mission::Mission_Command& cmd)

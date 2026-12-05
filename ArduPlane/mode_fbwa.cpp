@@ -18,10 +18,10 @@ void ModeFBWA::update()
         plane.nav_pitch_cd = -plane.nav_pitch_cd;
     }
 
-    RC_Channel *chan = rc().find_channel_for_option(RC_Channel::AUX_FUNC::FBWA_TAILDRAGGER);
+    RC_Channel *chan = rc().find_channel_for_option(AP_AuxFunc::Function::FBWA_TAILDRAGGER);
     if (chan != nullptr) {
         // check for the user enabling FBWA taildrag takeoff mode
-        bool tdrag_mode = chan->get_aux_switch_pos() == RC_Channel::AuxSwitchPos::HIGH;
+        bool tdrag_mode = chan->get_aux_switch_pos() == AP_AuxFunc::SwitchPos::HIGH;
         if (tdrag_mode && !plane.auto_state.fbwa_tdrag_takeoff_mode) {
             if (plane.auto_state.highest_airspeed < plane.g.takeoff_tdrag_speed1) {
                 plane.auto_state.fbwa_tdrag_takeoff_mode = true;

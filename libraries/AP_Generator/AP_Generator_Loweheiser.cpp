@@ -351,7 +351,7 @@ void AP_Generator_Loweheiser::check_rc_input_channels()
 
     // update our manual control throttle channel every now and then
     // (for runtime configuration):
-    RC_Channel *x = rc().find_channel_for_option(RC_Channel::AUX_FUNC::LOWEHEISER_THROTTLE);
+    RC_Channel *x = rc().find_channel_for_option(AP_AuxFunc::Function::LOWEHEISER_THROTTLE);
     if (x != rc_channel_manual_throttle) {
         rc_channel_manual_throttle = x;
         if (rc_channel_manual_throttle != nullptr) {
@@ -361,7 +361,7 @@ void AP_Generator_Loweheiser::check_rc_input_channels()
 
     // see if the user has defined a starter motor input channel.
     // This allows for manual control of the starter motor
-    rc_channel_starter_motor = rc().find_channel_for_option(RC_Channel::AUX_FUNC::LOWEHEISER_STARTER);
+    rc_channel_starter_motor = rc().find_channel_for_option(AP_AuxFunc::Function::LOWEHEISER_STARTER);
 }
 
 // command_generator assembles COMMAND_LONG messages to send to the
@@ -423,10 +423,10 @@ void AP_Generator_Loweheiser::command_generator()
             if (rc_channel_starter_motor != nullptr) {
                 user_controlled_starter = true;
                 switch (rc_channel_starter_motor->get_aux_switch_pos()) {
-                case RC_Channel::AuxSwitchPos::LOW:
-                case RC_Channel::AuxSwitchPos::MIDDLE:
+                case AP_AuxFunc::SwitchPos::LOW:
+                case AP_AuxFunc::SwitchPos::MIDDLE:
                     break;
-                case RC_Channel::AuxSwitchPos::HIGH:
+                case AP_AuxFunc::SwitchPos::HIGH:
                     run_electric_starter = 1;
                     break;
                 }

@@ -395,24 +395,24 @@ void AP_OSD_ParamScreen::modify_configured_parameter(uint8_t number, Event ev)
 // map rc input to an event
 AP_OSD_ParamScreen::Event AP_OSD_ParamScreen::map_rc_input_to_event() const
 {
-    const RC_Channel::AuxSwitchPos throttle = rc().get_throttle_channel().get_stick_gesture_pos();
-    const RC_Channel::AuxSwitchPos yaw = rc().get_yaw_channel().get_stick_gesture_pos();
-    const RC_Channel::AuxSwitchPos roll = rc().get_roll_channel().get_stick_gesture_pos();
-    const RC_Channel::AuxSwitchPos pitch = rc().get_pitch_channel().get_stick_gesture_pos();
+    const AP_AuxFunc::SwitchPos throttle = rc().get_throttle_channel().get_stick_gesture_pos();
+    const AP_AuxFunc::SwitchPos yaw = rc().get_yaw_channel().get_stick_gesture_pos();
+    const AP_AuxFunc::SwitchPos roll = rc().get_roll_channel().get_stick_gesture_pos();
+    const AP_AuxFunc::SwitchPos pitch = rc().get_pitch_channel().get_stick_gesture_pos();
 
     Event result = Event::NONE;
 
-    if (yaw != RC_Channel::AuxSwitchPos::MIDDLE || throttle != RC_Channel::AuxSwitchPos::LOW) {
+    if (yaw != AP_AuxFunc::SwitchPos::MIDDLE || throttle != AP_AuxFunc::SwitchPos::LOW) {
         return result;
     }
 
-    if (pitch == RC_Channel::AuxSwitchPos::MIDDLE && roll == RC_Channel::AuxSwitchPos::LOW) {
+    if (pitch == AP_AuxFunc::SwitchPos::MIDDLE && roll == AP_AuxFunc::SwitchPos::LOW) {
         result = Event::MENU_EXIT;
-    } else if (pitch == RC_Channel::AuxSwitchPos::MIDDLE && roll == RC_Channel::AuxSwitchPos::HIGH) {
+    } else if (pitch == AP_AuxFunc::SwitchPos::MIDDLE && roll == AP_AuxFunc::SwitchPos::HIGH) {
         result = Event::MENU_ENTER;
-    } else if (pitch == RC_Channel::AuxSwitchPos::LOW && roll == RC_Channel::AuxSwitchPos::MIDDLE) {
+    } else if (pitch == AP_AuxFunc::SwitchPos::LOW && roll == AP_AuxFunc::SwitchPos::MIDDLE) {
         result = Event::MENU_UP;
-    } else if (pitch == RC_Channel::AuxSwitchPos::HIGH && roll == RC_Channel::AuxSwitchPos::MIDDLE) {
+    } else if (pitch == AP_AuxFunc::SwitchPos::HIGH && roll == AP_AuxFunc::SwitchPos::MIDDLE) {
         result = Event::MENU_DOWN;
     } else {
         // OSD option has not changed so assume stick re-centering

@@ -9,17 +9,7 @@ class RC_Channel_Copter : public RC_Channel
 
 public:
 
-protected:
-
-    __INITFUNC__ void init_aux_function(AUX_FUNC ch_option, AuxSwitchPos) override;
-    bool do_aux_function(const AuxFuncTrigger &trigger) override;
-
 private:
-
-    void do_aux_function_change_mode(const Mode::Number mode,
-                                     const AuxSwitchPos ch_flag);
-    void do_aux_function_change_air_mode(const AuxSwitchPos ch_flag);
-    void do_aux_function_change_force_flying(const AuxSwitchPos ch_flag);
 
     // called when the mode switch changes position:
     void mode_switch_changed(modeswitch_pos_t new_pos) override;
@@ -51,12 +41,6 @@ public:
 
     // returns true if throttle arming checks should be run
     bool arming_check_throttle() const override;
-
-    // support for trimming AHRS using RC stick inputs, enabled via an
-    // aux function
-#if AP_COPTER_AHRS_AUTO_TRIM_ENABLED
-    void do_aux_function_ahrs_auto_trim(const RC_Channel::AuxSwitchPos ch_flag);
-#endif  // AP_COPTER_AHRS_AUTO_TRIM_ENABLED
 
 protected:
 

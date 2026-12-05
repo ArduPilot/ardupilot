@@ -18,10 +18,10 @@ bool AP_Arming_Sub::has_disarm_function() const {
         return true;
     }
     // check if an AUX function that disarms or estops is setup
-    if (rc().find_channel_for_option(RC_Channel::AUX_FUNC::MOTOR_ESTOP) || 
-        rc().find_channel_for_option(RC_Channel::AUX_FUNC::DISARM) || 
-        rc().find_channel_for_option(RC_Channel::AUX_FUNC::ARMDISARM) || 
-        rc().find_channel_for_option(RC_Channel::AUX_FUNC::ARM_EMERGENCY_STOP)) {
+    if (rc().find_channel_for_option(AP_AuxFunc::Function::MOTOR_ESTOP) || 
+        rc().find_channel_for_option(AP_AuxFunc::Function::DISARM) || 
+        rc().find_channel_for_option(AP_AuxFunc::Function::ARMDISARM) || 
+        rc().find_channel_for_option(AP_AuxFunc::Function::ARM_EMERGENCY_STOP)) {
         return true;
     }  
     return false;

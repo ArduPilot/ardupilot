@@ -112,7 +112,7 @@ end
    check for user activating precision loiter
 --]]
 local function precloiter_check()
-   local precloiter_pos = rc:get_aux_cached(AUX_PRECLOITER)
+   local precloiter_pos = auxfunc:get_cached(AUX_PRECLOITER)
    if precloiter_pos then
       enabled = precloiter_pos == 2
       if enabled ~= precloiter_enabled then

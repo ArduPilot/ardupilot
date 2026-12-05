@@ -68,7 +68,7 @@ private:
         return (options[n] & (1U<<1)) != 0;
     }
 
-    AP_Int16 pin_func[AP_BUTTON_NUM_PINS];  // from the RC_Channel functions
+    AP_Int16 pin_func[AP_BUTTON_NUM_PINS];  // from AP_AuxFunc::Function
 
     // number of seconds to send change notifications
     AP_Int16 report_send_time;

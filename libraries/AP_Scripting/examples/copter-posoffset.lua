@@ -97,7 +97,7 @@ function update()
   end
 
   -- Scripting1 aux switch enables/disables offsets
-  local aux_sw_pos = rc:get_aux_cached(300)
+  local aux_sw_pos = auxfunc:get_cached(300)
   if aux_sw_pos == nil then
     aux_sw_pos = 0
   end

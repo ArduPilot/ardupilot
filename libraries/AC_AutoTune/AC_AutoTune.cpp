@@ -104,25 +104,25 @@ void AC_AutoTune::stop()
 }
 
 // Autotune aux function trigger
-void AC_AutoTune::do_aux_function(const RC_Channel::AuxSwitchPos ch_flag)
+void AC_AutoTune::do_aux_function(const AP_AuxFunc::SwitchPos ch_flag)
 {
     if (mode != TuneMode::FINISHED) {
-        if (ch_flag == RC_Channel::AuxSwitchPos::HIGH) {
+        if (ch_flag == AP_AuxFunc::SwitchPos::HIGH) {
             gcs().send_text(MAV_SEVERITY_NOTICE,"AutoTune: must be complete to test gains");
         }
         return;
     }
 
     switch(ch_flag) {
-        case RC_Channel::AuxSwitchPos::LOW:
+        case AP_AuxFunc::SwitchPos::LOW:
             // load original gains
             load_gains(GainType::ORIGINAL);
             update_gcs(AUTOTUNE_MESSAGE_TESTING_END);
             break;
-        case RC_Channel::AuxSwitchPos::MIDDLE:
+        case AP_AuxFunc::SwitchPos::MIDDLE:
             // Middle position is unused for now_ms
             break;
-        case RC_Channel::AuxSwitchPos::HIGH:
+        case AP_AuxFunc::SwitchPos::HIGH:
             // Load tuned gains
             load_gains(GainType::TUNED);
             update_gcs(AUTOTUNE_MESSAGE_TESTING);

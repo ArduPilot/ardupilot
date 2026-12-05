@@ -22,6 +22,10 @@
 #define AP_RC_CHANNEL_ENABLED 0
 #endif
 
+#ifndef AP_AUXFUNC_ENABLED
+#define AP_AUXFUNC_ENABLED 0
+#endif
+
 #ifndef AP_VIDEOTX_ENABLED
 #define AP_VIDEOTX_ENABLED 0
 #endif
