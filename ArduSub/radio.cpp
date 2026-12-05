@@ -45,6 +45,12 @@ void Sub::init_rc_in()
         cam_tilt_chan->set_override(1500, tnow);
     }
 #endif  // HAL_MOUNT_ENABLED
+
+    // consume the neutral overrides set above so the first read_radio()
+    // does not count them as pilot input; last_pilot_input_ms stays zero
+    // until real pilot input (RC receiver, MANUAL_CONTROL,
+    // RC_CHANNELS_OVERRIDE, scripting or DDS overrides) arrives
+    rc().read_input();
 }
 
 // init_rc_out -- initialise motors and check if pilot wants to perform ESC calibration

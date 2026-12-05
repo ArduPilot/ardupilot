@@ -186,6 +186,12 @@ void Sub::failsafe_pilot_input_check()
 
     failsafe.pilot_input = true;
 
+    // last_pilot_input_ms stays zero until pilot input is first
+    // received; there is no manual control to lose before then
+    if (failsafe.last_pilot_input_ms == 0) {
+        return;
+    }
+
     LOGGER_WRITE_ERROR(LogErrorSubsystem::PILOT_INPUT, LogErrorCode::FAILSAFE_OCCURRED);
     gcs().send_text(MAV_SEVERITY_CRITICAL, "Lost manual control");
 
