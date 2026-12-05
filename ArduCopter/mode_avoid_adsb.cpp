@@ -25,8 +25,8 @@ bool ModeAvoidADSB::set_velocity_NEU_ms(const Vector3f& velocity_neu_ms)
         return false;
     }
 
-    // re-use guided mode's velocity controller
-    ModeGuided::set_vel_NED_ms(velocity_neu_ms);
+    // re-use guided mode's velocity controller, which takes NED (down-positive) velocities
+    ModeGuided::set_vel_NED_ms(Vector3f{velocity_neu_ms.x, velocity_neu_ms.y, -velocity_neu_ms.z});
     return true;
 }
 
