@@ -596,6 +596,9 @@ bool stm32_flash_erasepage(uint32_t page)
     FLASH->CR |= FLASH_CR_PER;
     if (page >= 256) {
       FLASH->CR |= FLASH_CR_BKER;
+    } else {
+      // a bank two erase before this one left the bit set
+      FLASH->CR &= ~FLASH_CR_BKER;
     }
     FLASH->CR &= ~FLASH_CR_PNB;
 
