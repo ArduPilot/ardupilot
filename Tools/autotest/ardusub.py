@@ -2166,6 +2166,103 @@ return update, 100
         if len(failures):
             raise NotAchievedException("; ".join(failures))
 
+    def RelayControl(self):
+        '''Test relay control via MAV_CMD_DO_SET_RELAY and joystick buttons'''
+        # JSButton::button_function_t values from libraries/AP_JSButton/AP_JSButton.h
+        # (name, button_bit, function_number)
+        button_configs = [
+            ('Relay 1 On', 0, 51),
+            ('Relay 1 Off', 1, 52),
+            ('Relay 1 Toggle', 2, 53),
+            ('Relay 1 Momentary', 3, 104),
+            ('Relay 2 On', 4, 54),
+            ('Relay 2 Off', 5, 55),
+            ('Relay 2 Toggle', 6, 56),
+            ('Relay 2 Momentary', 7, 105),
+        ]
+        params = {
+            "RELAY1_FUNCTION": 1,
+            "RELAY2_FUNCTION": 1,
+            "RELAY2_PIN": 14,
+            "RELAY2_DEFAULT": 1,
+        }
+        button_mask = {}
+        for name, bit, func in button_configs:
+            params[f"BTN{bit}_FUNCTION"] = func
+            button_mask[name] = 1 << bit
+
+        self.set_parameters(params)
+        self.reboot_sitl()
+        self.set_parameter("MAV_GCS_SYSID", self.mav.source_system)
+        self.set_message_rate_hz("RELAY_STATUS", 10)
+
+        def wait_relay_state(expected_on):
+            self.wait_message_field_values('RELAY_STATUS', {
+                "present": 0b11,
+                "on": expected_on,
+            }, timeout=2)
+
+        def set_buttons(buttons):
+            self.mav.mav.manual_control_send(
+                self.sysid_thismav(),
+                0,    # x
+                0,    # y
+                500,  # z (neutral)
+                0,    # r
+                buttons,
+            )
+            self.do_timesync_roundtrip()
+
+        # Verify default-on state for Relay 2 after boot, then turn it off
+        wait_relay_state(0b10)
+        self.run_cmd(mavutil.mavlink.MAV_CMD_DO_SET_RELAY, p1=1, p2=0)
+        wait_relay_state(0b00)
+
+        # Test MAV_CMD_DO_SET_RELAY via COMMAND_LONG and COMMAND_INT
+        for method in self.run_cmd, self.run_cmd_int:
+            off_mask = self.get_parameter("SIM_PIN_MASK")
+            method(mavutil.mavlink.MAV_CMD_DO_SET_RELAY, p1=0, p2=1)
+            wait_relay_state(0b01)
+            on_mask = self.get_parameter("SIM_PIN_MASK")
+            if on_mask == off_mask:
+                raise NotAchievedException("SIM_PIN_MASK unchanged after relay 1 on")
+
+            method(mavutil.mavlink.MAV_CMD_DO_SET_RELAY, p1=1, p2=1)
+            wait_relay_state(0b11)
+
+            method(mavutil.mavlink.MAV_CMD_DO_SET_RELAY, p1=0, p2=0)
+            wait_relay_state(0b10)
+
+            method(mavutil.mavlink.MAV_CMD_DO_SET_RELAY, p1=1, p2=0)
+            wait_relay_state(0b00)
+
+        # Test joystick button functions (on, off, toggle, momentary) for relays 1 & 2
+        set_buttons(0)
+        for relay_num, mask in ((1, 0b01), (2, 0b10)):
+            # on / off
+            set_buttons(button_mask[f'Relay {relay_num} On'])
+            wait_relay_state(mask)
+            set_buttons(0)
+            wait_relay_state(mask)
+
+            set_buttons(button_mask[f'Relay {relay_num} Off'])
+            wait_relay_state(0b00)
+            set_buttons(0)
+
+            # toggle
+            set_buttons(button_mask[f'Relay {relay_num} Toggle'])
+            wait_relay_state(mask)
+            set_buttons(0)
+            set_buttons(button_mask[f'Relay {relay_num} Toggle'])
+            wait_relay_state(0b00)
+            set_buttons(0)
+
+            # momentary (on while held, off when released)
+            set_buttons(button_mask[f'Relay {relay_num} Momentary'])
+            wait_relay_state(mask)
+            set_buttons(0)
+            wait_relay_state(0b00)
+
     def tests(self):
         '''return list of all tests'''
         ret = super(AutoTestSub, self).tests()
@@ -2225,6 +2322,7 @@ return update, 100
             self.GuidedAboveTerrain,
             self.DisarmMidRollRearm,
             self.DoRepositionUnsupportedFrame,
+            self.RelayControl,
         ])
 
         return ret
