@@ -19220,14 +19220,9 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.fly_rangefinder_drivers_fly([("unused", "sitl")])
         self.wait_disarmed()
 
-    def RangeFinderDrivers(self):
-        '''Test rangefinder drivers'''
-        self.set_parameters({
-            "RTL_ALT_M": 5,
-            "RTL_ALT_TYPE": 1,
-            "SIM_TERRAIN": 0,
-        })
-        drivers = [
+    def serial_rangefinder_drivers(self):
+        '''(simulator name, RNGFND_TYPE[, options]) for the simulated serial rangefinders'''
+        return [
             ("lightwareserial", 8),  # autodetected between this and -binary
             ("lightwareserial-binary", 8),
             ("USD1_v0", 11),
@@ -19249,32 +19244,49 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             ("lightware_grf", 45),
             ("dts6012m", 47),
         ]
+
+    def start_serial_rangefinders(self, drivers):
+        '''restart SITL with up to three simulated serial rangefinders
+        on SERIAL4 onwards, as RNGFND1 onwards; returns the serial
+        port numbers used'''
+        command_line_args = []
+        serial_nums = []
+        for offs, driver in enumerate(drivers[0:3]):
+            serial_num = offs + 4
+            if len(driver) > 2:
+                (sim_name, rngfnd_param_value, kwargs) = driver
+            else:
+                (sim_name, rngfnd_param_value) = driver
+                kwargs = {}
+            command_line_args.append("--serial%s=sim:%s" %
+                                     (serial_num, sim_name))
+            sets = {
+                "SERIAL%u_PROTOCOL" % serial_num: 9, # rangefinder
+                "RNGFND%u_TYPE" % (offs+1): rngfnd_param_value,
+            }
+            if "baud" in kwargs:
+                sets["SERIAL%u_BAUD" % serial_num] = kwargs["baud"]
+            self.set_parameters(sets)
+            serial_nums.append(serial_num)
+        self.customise_SITL_commandline(command_line_args)
+        return serial_nums
+
+    def RangeFinderDrivers(self):
+        '''Test rangefinder drivers'''
+        self.set_parameters({
+            "RTL_ALT_M": 5,
+            "RTL_ALT_TYPE": 1,
+            "SIM_TERRAIN": 0,
+        })
+        drivers = self.serial_rangefinder_drivers()
         # you can use terrain - if you don't the vehicle just uses a
         # plane based on home.
         # self.install_terrain_handlers_context()
         while len(drivers):
             do_drivers = drivers[0:3]
             drivers = drivers[3:]
-            command_line_args = []
             self.context_push()
-            for offs in range(3):
-                serial_num = offs + 4
-                if len(do_drivers) > offs:
-                    if len(do_drivers[offs]) > 2:
-                        (sim_name, rngfnd_param_value, kwargs) = do_drivers[offs]
-                    else:
-                        (sim_name, rngfnd_param_value) = do_drivers[offs]
-                        kwargs = {}
-                    command_line_args.append("--serial%s=sim:%s" %
-                                             (serial_num, sim_name))
-                    sets = {
-                        "SERIAL%u_PROTOCOL" % serial_num: 9, # rangefinder
-                        "RNGFND%u_TYPE" % (offs+1): rngfnd_param_value,
-                    }
-                    if "baud" in kwargs:
-                        sets["SERIAL%u_BAUD" % serial_num] = kwargs["baud"]
-                    self.set_parameters(sets)
-            self.customise_SITL_commandline(command_line_args)
+            self.start_serial_rangefinders(do_drivers)
             self.fly_rangefinder_drivers_fly([x[0] for x in do_drivers])
             self.context_pop()
 
@@ -19308,6 +19320,70 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
             self.reboot_sitl()
             self.fly_rangefinder_drivers_fly([x.name for x in do_drivers])
+
+    def RangeFinderDriversFailures(self):
+        '''Test serial rangefinder drivers with failed simulated sensors'''
+        # simulators which can send their sensor's out-of-range report:
+        can_report_out_of_range = frozenset([
+            "lightwareserial",
+            "lightwareserial-binary",
+            "benewake_tf02",
+            "benewake_tfmini",
+            "benewake_tf03",
+            "teraranger_serial",
+            "ainsteinlrd1",
+            "lightware_grf",
+            "dts6012m",
+        ])
+        self.set_parameters({
+            # read a few metres on the ground, within every sensor's range:
+            "SIM_SONAR_OFFSET": 3,
+        })
+        drivers = self.serial_rangefinder_drivers()
+        while len(drivers):
+            do_drivers = drivers[0:3]
+            drivers = drivers[3:]
+            self.context_push()
+            serial_nums = self.start_serial_rangefinders(do_drivers)
+            self.context_set_message_rate_hz('DISTANCE_SENSOR', 10)
+            for instance, (driver, serial_num) in enumerate(zip(do_drivers, serial_nums)):
+                sim_name = driver[0]
+                self.start_subtest(f"{sim_name} on SERIAL{serial_num}")
+                ds_id = f"DISTANCE_SENSOR.id=={instance}"
+                in_range = f"{ds_id} and DISTANCE_SENSOR.current_distance <= DISTANCE_SENSOR.max_distance"
+                # an out-of-range reading is above the maximum but still a
+                # distance, not the 65535 the message is capped at:
+                out_of_range = (f"{ds_id} and DISTANCE_SENSOR.current_distance > DISTANCE_SENSOR.max_distance"
+                                " and DISTANCE_SENSOR.current_distance < 65535")
+                self.assert_receive_message("DISTANCE_SENSOR", timeout=10, condition=in_range, verbose=True)
+
+                self.progress("No data: no DISTANCE_SENSOR for this sensor")
+                self.set_parameters({
+                    "SIM_SONAR_FTYPE": 0,
+                    "SIM_SONAR_FMASK": 1 << serial_num,
+                })
+                self.delay_sim_time(4, reason="driver to time out")
+                self.assert_not_receive_message("DISTANCE_SENSOR", timeout=3, condition=ds_id)
+                for other in range(len(serial_nums)):
+                    if other != instance:
+                        self.assert_receive_message(
+                            "DISTANCE_SENSOR",
+                            timeout=3,
+                            condition=f"DISTANCE_SENSOR.id=={other}",
+                        )
+
+                self.progress("Out of range")
+                self.set_parameter("SIM_SONAR_FTYPE", 1)
+                if sim_name in can_report_out_of_range:
+                    self.assert_receive_message("DISTANCE_SENSOR", timeout=5, condition=out_of_range, verbose=True)
+                else:
+                    self.delay_sim_time(4, reason="driver to time out")
+                    self.assert_not_receive_message("DISTANCE_SENSOR", timeout=3, condition=ds_id)
+
+                self.progress("Recovered")
+                self.set_parameter("SIM_SONAR_FMASK", 0)
+                self.assert_receive_message("DISTANCE_SENSOR", timeout=10, condition=in_range, verbose=True)
+            self.context_pop()
 
     def RangeFinderDriversMaxAlt_FlyDriver(self,
                                            name : str,
@@ -23233,6 +23309,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.ModeZigZag,
             self.ModeFollow,
             self.RangeFinderDrivers,
+            self.RangeFinderDriversFailures,
             self.RichenPower,
             self.MAV_CMD_NAV_VTOL_LAND,
             self.FenceRelativeToHomeMinAltOriginAbove,

@@ -40,6 +40,9 @@ public:
 
     uint32_t packet_for_alt(float alt_m, uint8_t *buffer, uint8_t buflen) override;
 
+    // 130m is one of the lost-signal distances the driver recognises
+    float out_of_range_m() const override { return 130; }
+
 };
 
 }
