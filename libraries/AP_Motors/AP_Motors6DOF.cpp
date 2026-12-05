@@ -466,9 +466,9 @@ bool AP_Motors6DOF::set_reversed(int motor_number, bool reversed) {
         return false;
     }
     if (reversed) {
-        _motor_reverse[motor_number].set_and_save(-1);
+        _motor_reverse[motor_number].set_and_save_ifchanged(-1);
     } else {
-        _motor_reverse[motor_number].set_and_save(1);
+        _motor_reverse[motor_number].set_and_save_ifchanged(1);
     }
     return true;
 }

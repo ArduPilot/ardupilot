@@ -9,6 +9,8 @@
  *  are connected to the correct ESCs.
  *
  *  For each motor:
+ *      skip it if it doesn't rotate the vehicle (zero roll, pitch and yaw factors),
+ *          as its direction can't be detected from the gyro
  *      wait until vehicle is stopped for > 500ms
  *      apply throttle up for 500ms
  *      If results are good:
@@ -79,6 +81,16 @@ void ModeMotordetect::run()
 
     // Wait until sub stays for 500ms not spinning and leveled.
     case SETTLING:
+        // Skip thrusters that don't rotate the vehicle, their direction can't be detected
+        while (motors.motor_is_enabled(current_motor) && motors.get_motor_angular_factors(current_motor).is_zero()) {
+            gcs().send_text(MAV_SEVERITY_INFO, "Thruster %d direction can't be detected, skipping", current_motor + 1);
+            current_motor++;
+        }
+        if (!motors.motor_is_enabled(current_motor)) {
+            md_state = DONE;
+            gcs().send_text(MAV_SEVERITY_WARNING, "Motor direction detection is complete.");
+            break;
+        }
         // Force all motors to stop
         for (uint8_t i=0; i <AP_MOTORS_MAX_NUM_MOTORS; i++) {
             if (motors.motor_is_enabled(i)) {
@@ -162,10 +174,6 @@ void ModeMotordetect::run()
         // Test the next motor, if it exists
         current_motor++;
         current_direction = UP;
-        if (!motors.motor_is_enabled(current_motor)) {
-            md_state = DONE;
-            gcs().send_text(MAV_SEVERITY_WARNING, "Motor direction detection is complete.");
-        }
         break;
     }
     case DONE:
