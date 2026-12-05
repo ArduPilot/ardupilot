@@ -134,6 +134,7 @@ void AP_AHRS_SIM::get_results(AP_AHRS_Backend::Estimates &results)
     const AP_InertialSensor &_ins = AP::ins();
 
     results.attitude_valid = true;
+    results.yaw_initialised = true;
 
     // populate vehicle body attitude:
     results.quaternion = fdm.quaternion;

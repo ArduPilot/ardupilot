@@ -102,6 +102,11 @@ public:
         uint16_t attitude_reset_count;  // counter incremented each time a sudden shift happens in attitude
         uint16_t yaw_reset_count;  // incremented when a sudden shift happens in yaw
 
+        // true once yaw_rad is settled enough to be used as a heading
+        // reference (e.g. to align an external navigation system to).
+        // attitude_valid alone does not imply this:
+        bool yaw_initialised;
+
         // true when the state estimates are significantly degraded by vibration:
         bool is_vibration_affected;
 

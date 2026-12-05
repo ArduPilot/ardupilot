@@ -111,6 +111,7 @@ void AP_AHRS_NavEKF2::get_results(AP_AHRS_Backend::Estimates &results)
     results.derive_attitude_from_quaternion();
 
     results.attitude_valid = started;
+    results.yaw_initialised = results.initialised;
 
     results.attitude_reset_count = attitude_reset_tracker.count();
 
