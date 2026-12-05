@@ -133,10 +133,12 @@
 #endif
 
 // we also send MISSION_REQUEST to ask the GCS for each item during an
-// upload.  Mission Planner (as of November 2026) ignores
-// MISSION_REQUEST_INT when uploading MISSION_ITEM_INT and only recovers
-// after resending each item and getting MAV_MISSION_INVALID_SEQUENCE,
-// so keep sending MISSION_REQUEST by default.  When disabled,
+// upload.  Mission Planner 1.3.83 and earlier ignore
+// MISSION_REQUEST_INT when uploading MISSION_ITEM_INT and only recover
+// after resending each item and getting MAV_MISSION_INVALID_SEQUENCE.
+// Mission Planner fixed this in November 2026 (MissionPlanner PR
+// #3869); keep sending MISSION_REQUEST by default until a stable
+// Mission Planner release includes that fix.  When disabled,
 // MISSION_REQUEST_INT is sent.
 #ifndef AP_MAVLINK_MSG_MISSION_REQUEST_SENDING_ENABLED
 #define AP_MAVLINK_MSG_MISSION_REQUEST_SENDING_ENABLED 1
