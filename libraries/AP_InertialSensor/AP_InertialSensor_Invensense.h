@@ -182,6 +182,9 @@ private:
     // buffer for fifo read
     uint8_t *_fifo_buffer;
 
+    // true once the backlog found by the first _read_fifo() has been discarded
+    bool _discarded_first_read;
+
     /*
       accumulators for sensor_rate sampling
       See description in _accumulate_sensor_rate_sampling()
