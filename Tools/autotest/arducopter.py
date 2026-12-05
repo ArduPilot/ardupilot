@@ -6371,6 +6371,55 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.set_parameter("SIM_FLOW_OFS_X", 0)
         self.disarm_vehicle(force=True)
 
+    def EK3_FlowNoUsableSampleNoAiding(self):
+        '''Flow reports with no usable sample do not restart relative aiding'''
+        # no compass, as on many flow-only airframes: the gyro bias check before aiding starts then
+        # tests only the horizontal biases and passes, leaving the flow to decide. With compass yaw
+        # it also waits on the Z bias, which in a SITL hover held aiding off for the whole spell. The
+        # restart once good flow returns shows the check was passing
+        self.set_parameters({
+            "SIM_FLOW_ENABLE": 1,
+            "FLOW_TYPE": 10,
+            "SIM_GPS1_ENABLE": 0,
+            "COMPASS_USE": 0,
+            "COMPASS_USE2": 0,
+            "COMPASS_USE3": 0,
+        })
+        self.configure_EKFs_to_use_optical_flow_instead_of_GPS()
+        self.set_analog_rangefinder_parameters()
+        self.reboot_sitl()
+        self.wait_ready_to_arm(require_absolute=False, timeout=120)
+        self.context_collect('STATUSTEXT')
+
+        def spell_without_usable_flow(name, bad, good, what):
+            '''aiding times out once and does not restart over two more timeouts, then good flow restarts it'''
+            self.context_clear_collection('STATUSTEXT')
+            self.set_parameter(name, bad)
+            self.wait_statustext("EKF3 IMU0 stopped aiding", check_context=True, timeout=15)
+            if name == "SIM_FLOW_QUAL":
+                # the reports still arrive, or this is the silent case again
+                self.assert_receive_message('OPTICAL_FLOW', condition='OPTICAL_FLOW.quality==0', timeout=2)
+            self.context_clear_collection('STATUSTEXT')
+            self.delay_sim_time(12, what)
+            if self.statustext_in_collections("EKF3 IMU0 started relative aiding"):
+                raise NotAchievedException("relative aiding restarted with %s" % what)
+            self.set_parameter(name, good)
+            self.wait_statustext("EKF3 IMU0 started relative aiding", check_context=True, timeout=5)
+
+        self.start_subtest("On the ground, a sensor reporting only quality 0 does not restart aiding")
+        spell_without_usable_flow("SIM_FLOW_QUAL", 0, 51, "the sensor reporting quality 0 on the ground")
+
+        self.takeoff(altitude_min=4, mode='ALT_HOLD', require_absolute=False, takeoff_throttle=1700)
+
+        self.start_subtest("In flight, a sensor reporting only quality 0 does not restart aiding")
+        spell_without_usable_flow("SIM_FLOW_QUAL", 0, 51, "the sensor reporting quality 0 in flight")
+
+        self.start_subtest("A silent sensor does not restart aiding")
+        spell_without_usable_flow("SIM_FLOW_ENABLE", 0, 1, "the sensor silent")
+
+        self.disarm_vehicle(force=True)
+        self.reboot_sitl()
+
     def OpticalFlowCalibration(self):
         '''test optical flow calibration'''
         ex = None
@@ -23220,6 +23269,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.OpticalFlow,
             self.OpticalFlowLimits,
             self.OpticalFlowFocusAlt,
+            self.EK3_FlowNoUsableSampleNoAiding,
             self.OpticalFlowTiltNoTimeout,
             self.OpticalFlowTiltTurnRecovery,
             self.OpticalFlowTiltTimeoutNotFlying,
