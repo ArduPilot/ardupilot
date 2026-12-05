@@ -1881,7 +1881,7 @@ void QuadPlane::update_throttle_suppression(void)
     }
 
     // allow for takeoff
-    if (plane.control_mode == &plane.mode_auto && is_vtol_takeoff(plane.mission.get_current_nav_cmd().id)) {
+    if (plane.control_mode == &plane.mode_auto && is_vtol_takeoff(plane.mode_auto.mission.get_current_nav_cmd().id)) {
         return;
     }
 
@@ -2077,7 +2077,7 @@ bool QuadPlane::in_vtol_auto(void) const
     if (plane.auto_state.vtol_mode) {
         return true;
     }
-    uint16_t id = plane.mission.get_current_nav_cmd().id;
+    uint16_t id = plane.mode_auto.mission.get_current_nav_cmd().id;
     switch (id) {
     case MAV_CMD_NAV_VTOL_TAKEOFF:
         return true;
@@ -2839,7 +2839,7 @@ void QuadPlane::vtol_position_controller(void)
     case QPOS_POSITION2: {
         bool vtol_loiter_auto = false;
         if (plane.control_mode == &plane.mode_auto) {
-            switch (plane.mission.get_current_nav_cmd().id) {
+            switch (plane.mode_auto.mission.get_current_nav_cmd().id) {
             case MAV_CMD_NAV_LOITER_UNLIM:
             case MAV_CMD_NAV_LOITER_TIME:
             case MAV_CMD_NAV_LOITER_TURNS:
@@ -3366,7 +3366,7 @@ void QuadPlane::control_auto(void)
         }
     }
 
-    uint16_t id = plane.mission.get_current_nav_cmd().id;
+    uint16_t id = plane.mode_auto.mission.get_current_nav_cmd().id;
     switch (id) {
     case MAV_CMD_NAV_VTOL_TAKEOFF:
     case MAV_CMD_NAV_TAKEOFF:
@@ -3617,7 +3617,7 @@ bool QuadPlane::check_land_complete(void)
         }
 
         if (plane.control_mode != &plane.mode_auto ||
-            !plane.mission.continue_after_land()) {
+            !plane.mode_auto.mission.continue_after_land()) {
             // disarm on land unless we have MIS_OPTIONS setup to
             // continue after land in AUTO
             plane.arming.disarm(AP_Arming::Method::LANDED);
@@ -3713,7 +3713,7 @@ bool QuadPlane::verify_vtol_land(void)
             // set height to mission height, so we can use the mission
             // WP height for triggering land final if no rangefinder
             // available
-            plane.set_next_WP(plane.mission.get_current_nav_cmd().content.location);
+            plane.set_next_WP(plane.mode_auto.mission.get_current_nav_cmd().content.location);
         } else {
             plane.set_next_WP(plane.next_WP_loc);
             plane.next_WP_loc.copy_alt_from(ahrs.get_home());
@@ -3743,14 +3743,14 @@ bool QuadPlane::verify_vtol_land(void)
     if (plane.in_auto_mission_id(MAV_CMD_NAV_PAYLOAD_PLACE) &&
         (poscontrol.get_state() == QPOS_LAND_DESCEND ||
          poscontrol.get_state() == QPOS_LAND_FINAL)) {
-        const auto &cmd = plane.mission.get_current_nav_cmd();
+        const auto &cmd = plane.mode_auto.mission.get_current_nav_cmd();
         if (cmd.p1 > 0 && plane.current_loc.alt * 0.01 < land_descend_start_alt_m - cmd.p1 * 0.01) {
             gcs().send_text(MAV_SEVERITY_INFO,"Payload place aborted");
             poscontrol.set_state(QPOS_LAND_ABORT);
         }
     }
     
-    if (check_land_complete() && plane.mission.continue_after_land()) {
+    if (check_land_complete() && plane.mode_auto.mission.continue_after_land()) {
         gcs().send_text(MAV_SEVERITY_INFO,"Mission continue");
         return true;
     }
@@ -3984,7 +3984,7 @@ float QuadPlane::get_weathervane_yaw_rate_cds(void)
         return 0.0;
     }
 
-    const bool is_takeoff = in_vtol_auto() && is_vtol_takeoff(plane.mission.get_current_nav_cmd().id);
+    const bool is_takeoff = in_vtol_auto() && is_vtol_takeoff(plane.mode_auto.mission.get_current_nav_cmd().id);
     float wv_output;
     if (weathervane->get_yaw_out(wv_output,
                                      plane.channel_rudder->get_control_in(),
@@ -4057,7 +4057,7 @@ bool QuadPlane::guided_mode_enabled(void)
         return false;
     }
     if (plane.control_mode == &plane.mode_auto &&
-        plane.mission.get_current_nav_cmd().id == MAV_CMD_NAV_LOITER_TURNS) {
+        plane.mode_auto.mission.get_current_nav_cmd().id == MAV_CMD_NAV_LOITER_TURNS) {
         // loiter turns is a fixed wing only operation
         return false;
     }
@@ -4301,7 +4301,7 @@ bool QuadPlane::in_vtol_land_approach(void) const
         poscontrol.get_state() <= QPOS_PAUSE) {
         return true;
     }
-    if (in_vtol_auto() && is_vtol_land(plane.mission.get_current_nav_cmd().id)) {
+    if (in_vtol_auto() && is_vtol_land(plane.mode_auto.mission.get_current_nav_cmd().id)) {
         switch (poscontrol.get_state()) {
             case QPOS_APPROACH:
             case QPOS_AIRBRAKE:
@@ -4331,7 +4331,7 @@ bool QuadPlane::in_vtol_land_descent(void) const
         (state == QPOS_LAND_DESCEND || state == QPOS_LAND_FINAL || state == QPOS_LAND_ABORT)) {
         return true;
     }
-    if (in_vtol_auto() && is_vtol_land(plane.mission.get_current_nav_cmd().id) &&
+    if (in_vtol_auto() && is_vtol_land(plane.mode_auto.mission.get_current_nav_cmd().id) &&
         (state == QPOS_LAND_DESCEND || state == QPOS_LAND_FINAL || state == QPOS_LAND_ABORT)) {
         return true;
     }
@@ -4359,7 +4359,7 @@ bool QuadPlane::in_vtol_land_sequence(void) const
  */
 bool QuadPlane::in_vtol_land_poscontrol(void) const
 {
-    if (in_vtol_auto() && is_vtol_land(plane.mission.get_current_nav_cmd().id) &&
+    if (in_vtol_auto() && is_vtol_land(plane.mode_auto.mission.get_current_nav_cmd().id) &&
         poscontrol.get_state() >= QPOS_POSITION1) {
         return true;
     }
@@ -4376,7 +4376,7 @@ bool QuadPlane::in_vtol_airbrake(void) const
         return true;
     }
     if (plane.control_mode == &plane.mode_auto &&
-        is_vtol_land(plane.mission.get_current_nav_cmd().id) &&
+        is_vtol_land(plane.mode_auto.mission.get_current_nav_cmd().id) &&
         poscontrol.get_state() == QPOS_AIRBRAKE) {
         return true;
     }
@@ -4815,7 +4815,7 @@ void SLT_Transition::set_FW_roll_pitch(int32_t& nav_pitch_cd, int32_t& nav_roll_
  */
 bool QuadPlane::in_vtol_takeoff(void) const
 {
-    if (in_vtol_auto() && is_vtol_takeoff(plane.mission.get_current_nav_cmd().id)) {
+    if (in_vtol_auto() && is_vtol_takeoff(plane.mode_auto.mission.get_current_nav_cmd().id)) {
         return true;
     }
     return false;
@@ -4887,7 +4887,7 @@ bool QuadPlane::allow_servo_auto_trim()
 
 bool QuadPlane::landing_with_fixed_wing_spiral_approach(void) const
 {
-    const AP_Mission::Mission_Command cmd = plane.mission.get_current_nav_cmd();
+    const AP_Mission::Mission_Command cmd = plane.mode_auto.mission.get_current_nav_cmd();
 
     if (cmd.id == MAV_CMD_NAV_PAYLOAD_PLACE &&
         option_is_set(QuadPlane::Option::MISSION_LAND_FW_APPROACH)) {
