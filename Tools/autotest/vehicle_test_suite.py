@@ -10066,7 +10066,7 @@ Also, ignores heartbeats not from our target system'''
         if not os.path.exists(destdir):
             os.mkdir(destdir)
         destPath = pathlib.Path(dest)
-        destPath.write_text(content)
+        destPath.write_text(content, encoding="utf-8")
 
     def install_example_script(self, scriptname):
         source = self.script_example_source_path(scriptname)

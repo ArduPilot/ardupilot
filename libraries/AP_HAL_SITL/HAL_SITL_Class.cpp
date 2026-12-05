@@ -26,6 +26,7 @@
 #include "SITL_State.h"
 #include "Util.h"
 #include "DSP.h"
+#include "Flash.h"
 #include "CANSocketIface.h"
 #include "SPIDevice.h"
 
@@ -62,10 +63,11 @@ static AP_HAL::SIMState xsimstate;
 static DSP dspDriver;
 #endif
 
+static Flash sitlFlash;
+
 
 // use the Empty HAL for hardware we don't emulate
 static Empty::OpticalFlow emptyOpticalFlow;
-static Empty::Flash emptyFlash;
 
 static UARTDriver sitlSerial0Driver(0, &sitlState);
 static UARTDriver sitlSerial1Driver(1, &sitlState);
@@ -117,7 +119,7 @@ HAL_SITL::HAL_SITL() :
         &sitlScheduler,     /* scheduler */
         &utilInstance,      /* util */
         &emptyOpticalFlow,  /* onboard optical flow */
-        &emptyFlash,        /* flash driver */
+        &sitlFlash,         /* flash driver */
 #if AP_SIM_ENABLED
 &xsimstate,
 #endif
