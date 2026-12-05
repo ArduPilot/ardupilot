@@ -77,7 +77,7 @@ enum LoggingParameters {
 
 // missing terrain data failsafe
 #ifndef FS_TERRAIN_TIMEOUT_MS
-#define FS_TERRAIN_TIMEOUT_MS          1000     // 1 second of unhealthy rangefinder and/or missing terrain data will trigger failsafe
+#define FS_TERRAIN_TIMEOUT_MS          5000     // 5 seconds of unhealthy rangefinder and/or missing terrain data will trigger failsafe
 #endif
 
 //////////////////////////////////////////////////////////////////////////////
