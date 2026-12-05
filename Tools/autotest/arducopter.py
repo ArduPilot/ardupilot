@@ -28339,10 +28339,73 @@ return update, 1000
             # post-test reboot_sitl() location check passes
             self.customise_SITL_commandline([])
 
+    def DroneCANLuaRequest(self):
+        '''check Lua DroneCAN requests get every reply across the transfer ID wrap'''
+        self.install_script_content_context("dronecan_request.lua", """
+local GETSET_ID = 11
+local GETSET_SIG = uint64_t(0xA7B622F9, 0x39D1A4D5)
+local NODESTATUS_ID = 341
+local NODESTATUS_SIG = uint64_t(0x0F0868D0, 0xC1A7C6F1)
+local NUM_REQUESTS = 40 -- more than the 32 transfer IDs
+
+local nodestatus = DroneCAN_Handle(0, NODESTATUS_SIG, NODESTATUS_ID)
+nodestatus:subscribe()
+local getset = DroneCAN_Handle(0, GETSET_SIG, GETSET_ID)
+
+local node = nil
+local sent = 0
+local replies = 0
+local sent_ms = nil
+
+function update()
+  if node == nil then
+    local payload, nodeid = nodestatus:check_message()
+    if payload then
+      node = nodeid
+    end
+    return update, 100
+  end
+  if sent_ms then
+    if getset:check_message() then
+      replies = replies + 1
+      sent_ms = nil
+    elseif millis() - sent_ms > uint32_t(500) then
+      gcs:send_text(6, string.format("DCREQ: no reply to request %u", sent))
+      sent_ms = nil
+    else
+      return update, 10
+    end
+  end
+  if sent == NUM_REQUESTS then
+    gcs:send_text(6, string.format("DCREQ: %u/%u replies", replies, NUM_REQUESTS))
+    return
+  end
+  -- GetSet request for parameter index 0
+  if getset:request(node, string.pack("<BB", 0, 0)) then
+    sent = sent + 1
+    sent_ms = millis()
+  end
+  return update, 10
+end
+
+return update()
+""")
+        self.set_parameters({
+            "CAN_P1_DRIVER": 1,
+            "SCR_ENABLE": 1,
+        })
+        self.context_collect('STATUSTEXT')
+        self.reboot_sitl()
+        text = self.wait_text(r"DCREQ: \d+/\d+ replies", regex=True, timeout=60, check_context=True)
+        replies, requests = text.split()[1].split("/")
+        if replies != requests:
+            raise NotAchievedException(f"Missing DroneCAN replies: {text}")
+
     def testcan(self):
         ret = ([
             self.CANGPSCopterMission,
             self.TestLogDownloadMAVProxyCAN,
+            self.DroneCANLuaRequest,
         ])
         return ret
 
