@@ -287,6 +287,10 @@ private:
     uint32_t _usb_tx_backlog_drops;
     uint32_t _usb_tx_timer_ticks;
     uint32_t _usb_tx_timer_ticks_with_pending;
+    // USB output queue read pointer at which the host left an IN transfer uncollected
+    // for a whole drain, so drains do not wait; nullptr while the host collects.
+    // Accessed only under the system lock
+    const uint8_t *_usb_tx_stalled_at;
 #endif  // HAL_USB_CDC_DIRECT_IO
 
     // we remember config options from set_options to apply on sdStart()
