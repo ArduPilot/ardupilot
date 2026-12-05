@@ -253,7 +253,20 @@ void AP_InertialSensor_BMI055::read_fifo_accel(void)
     if (num_frames == 0) {
         return;
     }
-    
+
+    if (!discarded_first_accel_read) {
+        // the first read holds everything that accumulated since
+        // the FIFO was set up, which can be tens of milliseconds if
+        // the bus thread was asleep; delivering it would make the
+        // samples appear to arrive in a burst and skew the sample
+        // rate estimate, so discard it.  Writing FIFO_CONFIG_1
+        // clears the FIFO
+        discarded_first_accel_read = true;
+        dev_accel->write_register(REGA_FIFO_CONFIG_1, 0x80, true);
+        notify_accel_fifo_reset(accel_instance);
+        return;
+    }
+
     uint8_t data[6*num_frames];
     if (!dev_accel->read_registers(REGA_FIFO_DATA, data, num_frames*6)) {
         _inc_accel_error_count(accel_instance);
@@ -312,6 +325,20 @@ void AP_InertialSensor_BMI055::read_fifo_gyro(void)
     if (num_frames == 0) {
         return;
     }
+
+    if (!discarded_first_gyro_read) {
+        // the first read holds everything that accumulated since
+        // the FIFO was set up, which can be tens of milliseconds if
+        // the bus thread was asleep; delivering it would make the
+        // samples appear to arrive in a burst and skew the sample
+        // rate estimate, so discard it.  Writing FIFO_CONFIG_1
+        // clears the FIFO
+        discarded_first_gyro_read = true;
+        dev_gyro->write_register(REGG_FIFO_CONFIG_1, 0x80, true);
+        notify_gyro_fifo_reset(gyro_instance);
+        return;
+    }
+
     uint8_t data[6*num_frames];
     if (!dev_gyro->read_registers(REGG_FIFO_DATA, data, num_frames*6)) {
         _inc_gyro_error_count(gyro_instance);
