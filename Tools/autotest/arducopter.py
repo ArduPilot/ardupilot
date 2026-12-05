@@ -15615,6 +15615,212 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
         self.do_RTL()
 
+    def AcroToStabilizeAttitudeTargetRunaway(self):
+        '''check Stabilize attitude target does not run away after a trip through Acro, and takeoff is level'''
+        '''
+        Reproduces https://github.com/ArduPilot/ardupilot/issues/35406 : with
+        small, steady roll and yaw stick inputs, slow roll/pitch input
+        shaping and no yaw acceleration limit, switching STABILIZE -> ACRO ->
+        STABILIZE while disarmed leaves the attitude target running away
+        although the vehicle never moves.  Staying in STABILIZE is fine.
+        (The roll input can be swapped for the vehicle sitting slightly
+        rolled; one of the two is needed.)
+
+        Only the runaway is in scope: the target must stay within a loose
+        bound throughout and settle back to the target it had before ACRO.
+        The size of the transient on re-entering STABILIZE is reported but
+        not checked.
+
+        The test then centres the sticks (arming requires it), arms and
+        takes off in STABILIZE; the vehicle must stay within the same loose
+        bound, reach 10m and hover for 5s.  With the runaway target it flips
+        on takeoff.
+        '''
+        test_params = {
+            "ATC_INPUT_TC": 1,
+            "ATC_ACC_Y_MAX": 0,
+        }
+        default_params = {n: self.get_parameter(n) for n in test_params}
+        self.set_parameters(test_params)
+
+        # roll and yaw sticks held just outside the default 20us deadzone:
+        self.set_rc(1, 1525)
+        self.set_rc(4, 1464)
+        self.set_rc(3, 1000)
+
+        self.set_message_rate_hz('ATTITUDE_TARGET', 50)
+
+        def thrust_axis(q):
+            '''return the body z axis in the earth frame for quaternion [w, x, y, z]'''
+            (w, x, y, z) = q
+            return (2 * (x * z + w * y), 2 * (y * z - w * x), 1 - 2 * (x * x + y * y))
+
+        def angle_between_deg(a, b):
+            '''return the angle (deg) between two unit vectors'''
+            dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+            return math.degrees(math.acos(max(-1.0, min(1.0, dot))))
+
+        vertical = (0, 0, 1)
+
+        def sample_targets(duration, phase):
+            '''return (time, roll, pitch, thrust axis) attitude-target samples (s, deg) over duration'''
+            tstart = self.get_sim_time()
+            samples = []
+            while self.get_sim_time_cached() - tstart < duration:
+                m = self.assert_receive_message('ATTITUDE_TARGET')
+                q = quaternion.Quaternion([m.q[0], m.q[1], m.q[2], m.q[3]])
+                (roll, pitch, yaw) = [math.degrees(x) for x in q.euler]
+                samples.append((self.get_sim_time_cached() - tstart, roll, pitch, thrust_axis(m.q)))
+            self.progress("%s: max target |roll|=%.2fdeg |pitch|=%.2fdeg tilt=%.2fdeg" %
+                          (phase,
+                           max([abs(s[1]) for s in samples]),
+                           max([abs(s[2]) for s in samples]),
+                           max_deviation(samples, vertical)))
+            return samples
+
+        def max_deviation(samples, axis):
+            '''return worst angle (deg) between the samples' thrust axes and axis'''
+            return max([angle_between_deg(s[3], axis) for s in samples])
+
+        # the vehicle sits level on the ground; a runaway target tilts far
+        # past this bound
+        runaway_bound_deg = 10
+        # after re-entering STABILIZE the target must be back within this
+        # of its pre-ACRO value for the final settled_window seconds:
+        settled_tolerance_deg = 1
+        settled_window = 10
+        post_acro_duration = 30
+
+        self.change_mode('STABILIZE')
+        self.wait_ready_to_arm()
+        samples = sample_targets(10, "STABILIZE (before ACRO)")
+        (_, want_roll, want_pitch, want_axis) = samples[-1]
+        self.progress("Pre-ACRO target roll=%.2fdeg pitch=%.2fdeg" % (want_roll, want_pitch))
+        if max_deviation(samples, vertical) > 3:
+            raise NotAchievedException("Target tilted before ACRO; test setup is wrong")
+
+        self.change_mode('ACRO')
+        sample_targets(15, "ACRO")
+
+        self.change_mode('STABILIZE')
+        samples = sample_targets(post_acro_duration, "STABILIZE (after ACRO)")
+
+        self.assert_mode('STABILIZE')
+        if self.armed():
+            raise NotAchievedException("Expected to be disarmed")
+
+        failures = []
+
+        settle_start = post_acro_duration - settled_window
+        transient = [s for s in samples if s[0] < settle_start]
+        settled = [s for s in samples if s[0] >= settle_start]
+        self.progress("Re-entry transient: up to %.2fdeg from the pre-ACRO target (not checked)" %
+                      max_deviation(transient, want_axis))
+
+        worst = max_deviation(samples, vertical)
+        if worst > runaway_bound_deg:
+            failures.append(
+                "Disarmed STABILIZE attitude target tilted to %.1fdeg (>%.1f) "
+                "after a trip through ACRO" %
+                (worst, runaway_bound_deg))
+
+        worst_settled = max_deviation(settled, want_axis)
+        if worst_settled > settled_tolerance_deg:
+            failures.append(
+                "Disarmed STABILIZE attitude target still %.1fdeg (>%.1f) from its pre-ACRO "
+                "value %us after a trip through ACRO" %
+                (worst_settled, settled_tolerance_deg, settle_start))
+
+        # now arm and take off in STABILIZE to see what the target does to
+        # the vehicle.  Arming requires the roll and yaw sticks inside
+        # their deadzones, so centre them first, as a pilot would have to:
+        self.set_rc_from_map({1: 1500, 4: 1500})
+        sample_targets(2, "STABILIZE (sticks centred, before arming)")
+        self.set_message_rate_hz('ATTITUDE', 50)
+        self.set_message_rate_hz('GLOBAL_POSITION_INT', 10)
+        self.arm_vehicle()
+        self.set_rc(3, 1700)
+        # climb to takeoff_alt within takeoff_timeout, then hover for
+        # hover_duration, staying within runaway_bound_deg of level throughout
+        takeoff_timeout = 10
+        takeoff_alt = 10
+        hover_duration = 5
+        min_hover_alt = takeoff_alt / 2
+        tstart = self.get_sim_time()
+        max_tilt = 0
+        max_target_tilt = 0
+        alt = 0
+        reached_alt_time = None
+        lowest_hover_alt = None
+        next_report_tilt = 10
+        while True:
+            now = self.get_sim_time_cached() - tstart
+            if reached_alt_time is None:
+                if now > takeoff_timeout:
+                    break
+            elif now - reached_alt_time > hover_duration:
+                break
+            m = self.mav.recv_match(type=['ATTITUDE', 'ATTITUDE_TARGET', 'GLOBAL_POSITION_INT'],
+                                    blocking=True, timeout=1)
+            if m is None:
+                raise NotAchievedException("No telemetry during takeoff")
+            mtype = m.get_type()
+            if mtype == 'ATTITUDE':
+                tilt = math.degrees(math.acos(math.cos(m.roll) * math.cos(m.pitch)))
+                if tilt >= next_report_tilt:
+                    self.progress("t=%.2fs vehicle tilt=%.1fdeg roll=%.1fdeg pitch=%.1fdeg alt=%.1fm" %
+                                  (now, tilt, math.degrees(m.roll), math.degrees(m.pitch), alt))
+                    next_report_tilt = tilt + 30
+                max_tilt = max(max_tilt, tilt)
+            elif mtype == 'ATTITUDE_TARGET':
+                max_target_tilt = max(max_target_tilt, angle_between_deg(thrust_axis(m.q), vertical))
+            else:
+                alt = m.relative_alt * 0.001
+                if reached_alt_time is None:
+                    if alt >= takeoff_alt:
+                        reached_alt_time = now
+                        self.progress("Reached %.1fm at t=%.2fs; hovering" % (alt, now))
+                        # don't wait for the RC echo; keep sampling
+                        self.set_rc(3, 1500, timeout=None)
+                elif lowest_hover_alt is None or alt < lowest_hover_alt:
+                    lowest_hover_alt = alt
+        self.progress("Takeoff: max vehicle tilt=%.1fdeg max target tilt=%.1fdeg altitude=%.1fm "
+                      "lowest hover altitude=%s" %
+                      (max_tilt, max_target_tilt, alt,
+                       "n/a" if lowest_hover_alt is None else "%.1fm" % lowest_hover_alt))
+
+        takeoff_failures = []
+        if max_tilt > runaway_bound_deg:
+            takeoff_failures.append(
+                "STABILIZE takeoff after a trip through ACRO tilted the vehicle to %.1fdeg (>%.1f)" %
+                (max_tilt, runaway_bound_deg))
+        if reached_alt_time is None:
+            takeoff_failures.append(
+                "STABILIZE takeoff after a trip through ACRO reached only %.1fm (want %.1f) in %us" %
+                (alt, takeoff_alt, takeoff_timeout))
+        elif lowest_hover_alt is not None and lowest_hover_alt < min_hover_alt:
+            takeoff_failures.append(
+                "STABILIZE hover after a trip through ACRO dropped to %.1fm (want >%.1f)" %
+                (lowest_hover_alt, min_hover_alt))
+        failures.extend(takeoff_failures)
+
+        if len(takeoff_failures):
+            # the vehicle may be upside down or on the ground; don't try to land it
+            self.disarm_vehicle(force=True)
+        else:
+            # LAND's position controller oscillates through the slow input
+            # shaping and is left requesting a large lean angle on the
+            # ground, which stops the land detector; land with defaults.
+            self.set_parameters(default_params)
+            # LAND before lowering the throttle: zero throttle in STABILIZE
+            # idles the motors in flight
+            self.change_mode('LAND')
+            self.set_rc(3, 1000)
+            self.wait_disarmed()
+
+        if len(failures):
+            raise NotAchievedException("issue #35406: " + "; ".join(failures))
+
     def initial_mode(self):
         return "STABILIZE"
 
@@ -27985,6 +28191,7 @@ return update, 1000
             self.Parachute,
             self.MANUAL_CONTROL,
             self.PosHoldDesiredAttitudeMonotonic,
+            self.AcroToStabilizeAttitudeTargetRunaway,
             self.RangeFinderDriversMaxAlt_LightwareSerial,
             self.RangeFinderPowerDown,
             self.PAUSE_CONTINUE,
