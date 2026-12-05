@@ -9457,7 +9457,7 @@ class TestSuite(abc.ABC):
             self.delay_sim_time(0.2, "let RC inputs settle")
             self.context_pop()
 
-    def send_do_reposition(self, loc: Location):
+    def send_do_reposition(self, loc: Location, want_result=mavutil.mavlink.MAV_RESULT_ACCEPTED):
         '''send a DO_REPOSITION command for a Location; the MAV_FRAME
         comes from the Location's own altitude frame'''
         frame, alt = self.mav_frame_and_alt_m(loc)
@@ -9470,7 +9470,8 @@ class TestSuite(abc.ABC):
             int(loc.lat*1e7), # lat* 1e7
             int(loc.lng*1e7), # lon* 1e7
             alt,
-            frame=frame
+            frame=frame,
+            want_result=want_result
         )
 
     def wait_location(self, loc, **kwargs):
