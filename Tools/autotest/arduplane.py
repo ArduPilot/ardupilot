@@ -2453,6 +2453,43 @@ class AutoTestPlane(vehicle_test_suite.TestSuite):
 
         self.fly_home_land_and_disarm(timeout=240)
 
+    def ClimbBeforeTurnRally(self):
+        '''Test climb-before-turn when RTL goes to a rally point above home'''
+        # A rally point's altitude is relative to home, while the plane's
+        # current altitude is AMSL.  Comparing the two directly finished
+        # the climb at once whenever home is well above sea level (it is
+        # about 584m at the default SITL location), so the plane turned
+        # back without climbing first.
+        self.wait_ready_to_arm()
+        home = self.home_position_as_location()
+        rally_alt = 100
+        rally_loc = Location(home.lat, home.lng, rally_alt, AltFrame.ABOVE_HOME)
+        self.upload_rally_points_from_locations([rally_loc])
+        self.set_parameters({
+            "FLIGHT_OPTIONS": 16,   # CLIMB_BEFORE_TURN
+            "RALLY_INCL_HOME": 0,   # always return to the rally point
+            "RTL_AUTOLAND": 1,
+        })
+        takeoff_alt = 10
+        self.takeoff(alt=takeoff_alt)
+        self.change_mode("CRUISE")
+        self.wait_distance_to_home(500, 1000, timeout=60)
+        self.change_mode("RTL")
+
+        distance = self.get_distance(home, self.get_location())
+
+        self.wait_altitude(rally_alt - 10, rally_alt + 10, relative=True, timeout=80)
+
+        new_distance = self.get_distance(home, self.get_location())
+        # The plane should have climbed before turning, so it is farther from home.
+        if new_distance < distance:
+            raise NotAchievedException(
+                "Expected to be farther from home (was %fm, now %fm)."
+                % (distance, new_distance)
+            )
+
+        self.fly_home_land_and_disarm(timeout=240)
+
     def AltOffsetReset(self):
         '''Test automatic ALT_OFFSET reset'''
         reset_alt_offset_option = 1 << 17
@@ -16533,6 +16570,7 @@ return update, 200
             self.AeronEAHRS,
             self.EKFlaneswitch,
             self.ClimbBeforeTurn,
+            self.ClimbBeforeTurnRally,
             self.AltOffsetReset,
             self.MAV_CMD_DO_AUX_FUNCTION,
             self.AHRS_ORIENTATION,
