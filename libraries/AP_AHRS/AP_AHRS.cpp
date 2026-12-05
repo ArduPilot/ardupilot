@@ -858,6 +858,33 @@ bool AP_AHRS::use_compass(void)
     return active_backend->use_compass();
 }
 
+// returns a yaw suitable for aligning an external-nav system to the
+// vehicle's yaw
+bool AP_AHRS::get_extnav_alignment_yaw_rad(float &yaw_rad)
+{
+    // may be called from outside the main thread (e.g. DDS):
+    WITH_SEMAPHORE(_rsem);
+
+    if (active_estimates->attitude_valid &&
+        active_estimates->yaw_initialised &&
+        !active_estimates->using_extnav_for_yaw) {
+        // ahrs yaw is settled and not derived from external nav, so
+        // external nav can be aligned directly to it:
+        yaw_rad = active_estimates->yaw_rad;
+        return true;
+    }
+
+    if (secondary_estimates != nullptr &&
+        secondary_estimates->attitude_valid &&
+        secondary_estimates->yaw_initialised &&
+        !secondary_estimates->using_extnav_for_yaw) {
+        yaw_rad = secondary_estimates->yaw_rad;
+        return true;
+    }
+
+    return false;
+}
+
 AP_AHRS_Backend::Estimates *AP_AHRS::estimates_for_type(EKFType type)
 {
     switch (type) {
@@ -1976,19 +2003,6 @@ bool AP_AHRS::using_noncompass_for_yaw(void) const
     }
 #endif
     return active_estimates->using_noncompass_for_yaw;
-}
-
-// check if external nav is providing yaw
-bool AP_AHRS::using_extnav_for_yaw(void) const
-{
-#if AP_AHRS_DCM_ENABLED && HAL_NAVEKF3_AVAILABLE
-    // FIXME: DCM uses EKF3's answer (which is not necessarily the
-    // configured type)
-    if (active_estimates == &dcm_estimates) {
-        return ekf3_estimates.using_extnav_for_yaw;
-    }
-#endif
-    return active_estimates->using_extnav_for_yaw;
 }
 
 // set and save the alt noise parameter value
