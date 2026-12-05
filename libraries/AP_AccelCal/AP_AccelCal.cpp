@@ -21,9 +21,9 @@
 
 #define AP_ACCELCAL_POSITION_REQUEST_INTERVAL_MS 1000
 
-#define _printf(fmt, args ...) do {                                     \
+#define _printf(sev, fmt, args ...) do {                                \
         if (_gcs != nullptr) {                                          \
-            _gcs->send_text(MAV_SEVERITY_CRITICAL, fmt, ## args);       \
+            _gcs->send_text(sev, fmt, ## args);                         \
         }                                                               \
     } while (0)
 
@@ -104,7 +104,7 @@ void AP_AccelCal::update()
                                 fail();
                                 return;
                         }
-                        _printf("Place vehicle %s and press any key.", msg);
+                        _printf(MAV_SEVERITY_INFO, "Place vehicle %s and press any key.", msg);
                         _waiting_for_mavlink_ack = true;
                     }
                 }
@@ -214,7 +214,7 @@ void AP_AccelCal::start(GCS_MAVLINK *gcs, uint32_t sysid, uint8_t compid)
 
 void AP_AccelCal::success()
 {
-    _printf("Calibration successful");
+    _printf(MAV_SEVERITY_INFO, "Calibration successful");
 
     for(uint8_t i=0 ; i < _num_clients ; i++) {
         _clients[i]->_acal_event_success();
@@ -227,7 +227,7 @@ void AP_AccelCal::success()
 
 void AP_AccelCal::cancel()
 {
-    _printf("Calibration cancelled");
+    _printf(MAV_SEVERITY_WARNING, "Calibration cancelled");
 
     for(uint8_t i=0 ; i < _num_clients ; i++) {
         _clients[i]->_acal_event_cancellation();
@@ -240,7 +240,7 @@ void AP_AccelCal::cancel()
 
 void AP_AccelCal::fail()
 {
-    _printf("Calibration FAILED");
+    _printf(MAV_SEVERITY_ERROR, "Calibration FAILED");
 
     for(uint8_t i=0 ; i < _num_clients ; i++) {
         _clients[i]->_acal_event_failure();
@@ -277,7 +277,7 @@ void AP_AccelCal::collect_sample()
 
     for(uint8_t i=0; i<_num_clients; i++) {
         if (client_active(i) && !_clients[i]->_acal_get_ready_to_sample()) {
-            _printf("Not ready to sample");
+            _printf(MAV_SEVERITY_WARNING, "Not ready to sample");
             return;
         }
     }
