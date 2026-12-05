@@ -24491,7 +24491,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         '''test loiter can be changed via Ch6 tuning knob'''
         self.set_parameters({
             "RC6_OPTION": 219,  # RC6 used for tuning
-            "TUNE": 60,  # 60 is x/y loiter speed
+            "TUNE": 62,  # 62 is x/y loiter speed (m/s)
             "TUNE_MIN": 0.2,  # 0.2m/s
             "TUNE_MAX": 10,  # 10m/s
             "AUTO_OPTIONS": 3,
@@ -24518,6 +24518,23 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
         self.do_RTL()
 
+    def Ch6TuningLoitSpeedRetiredOption(self):
+        '''check retired TUNE=60 (loiter speed in cm/s, 4.6 and earlier) no longer changes loiter speed'''
+        # a pre-4.7 configuration: TUNE_MIN/TUNE_MAX are in cm/s and
+        # must not be applied as m/s
+        self.set_parameters({
+            "RC6_OPTION": 219,  # RC6 used for tuning
+            "TUNE": 60,
+            "TUNE_MIN": 500,   # 5m/s in cm/s
+            "TUNE_MAX": 1500,  # 15m/s in cm/s
+        })
+        self.reboot_sitl()
+        loit_speed = self.get_parameter("LOIT_SPEED_MS")
+        for pwm in 1000, 1500, 2000:
+            self.set_rc(6, pwm)
+            self.delay_sim_time(2, reason="tuning knob to be polled")
+            self.assert_parameter_value("LOIT_SPEED_MS", loit_speed)
+
     def DualTuningChannels(self):
         '''check tuning channel options work independently'''
         RC6_MIN = 1100    # yes, this is strange!
@@ -24533,7 +24550,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             "RC6_OPTION": 219,  # RC6 used for tuning
             "RC6_MIN": RC6_MIN,
             "RC6_MAX": RC6_MAX,
-            "TUNE": 60,         # 60 is x/y loiter speed
+            "TUNE": 62,         # 62 is x/y loiter speed (m/s)
             "TUNE_MIN": TUNE_MIN,
             "TUNE_MAX": TUNE_MAX,
 
@@ -28109,6 +28126,7 @@ return update, 1000
             self.Scripting6DoFMotors,
             self.CompassLearnCopyFromEKF,
             self.Ch6TuningLoitMaxXYSpeed,
+            self.Ch6TuningLoitSpeedRetiredOption,
         ])
         return ret
 
