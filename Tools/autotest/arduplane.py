@@ -15685,6 +15685,23 @@ return update, 200
             p2=1000,
             want_result=FAILED,
         )
+        for bad_val in float('nan'), float('inf'), float('-inf'):
+            for kwargs in (
+                {"p1": bad_val, "p2": 20},
+                {"p1": mavutil.mavlink.SPEED_TYPE_AIRSPEED, "p2": bad_val},
+                {"p1": mavutil.mavlink.SPEED_TYPE_AIRSPEED, "p2": 20, "p3": bad_val},
+            ):
+                self.run_cmd_int(
+                    mavutil.mavlink.MAV_CMD_GUIDED_CHANGE_SPEED,
+                    want_result=DENIED,
+                    **kwargs,
+                )
+        self.run_cmd(
+            mavutil.mavlink.MAV_CMD_GUIDED_CHANGE_SPEED,
+            p1=mavutil.mavlink.SPEED_TYPE_AIRSPEED,
+            p2=float('nan'),
+            want_result=DENIED,
+        )
 
         self.start_subtest("GUIDED_CHANGE_ALTITUDE bad parameters")
         # zero, and the -1 default, are refused:
@@ -15701,6 +15718,17 @@ return update, 200
             frame=mavutil.mavlink.MAV_FRAME_LOCAL_NED,
             want_result=DENIED,
         )
+        for bad_val in float('nan'), float('inf'), float('-inf'):
+            for kwargs in (
+                {"p7": bad_val},
+                {"p7": 100, "p3": bad_val},
+            ):
+                self.run_cmd_int(
+                    mavutil.mavlink.MAV_CMD_GUIDED_CHANGE_ALTITUDE,
+                    frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT,
+                    want_result=DENIED,
+                    **kwargs,
+                )
 
         self.start_subtest("GUIDED_CHANGE_HEADING bad parameters")
         for heading in -1, 360:
@@ -15716,6 +15744,17 @@ return update, 200
             p2=90,
             want_result=DENIED,
         )
+        for bad_val in float('nan'), float('inf'), float('-inf'):
+            for kwargs in (
+                {"p1": bad_val, "p2": 90},
+                {"p1": mavutil.mavlink.HEADING_TYPE_HEADING, "p2": bad_val},
+                {"p1": mavutil.mavlink.HEADING_TYPE_HEADING, "p2": 90, "p3": bad_val},
+            ):
+                self.run_cmd_int(
+                    mavutil.mavlink.MAV_CMD_GUIDED_CHANGE_HEADING,
+                    want_result=DENIED,
+                    **kwargs,
+                )
 
         self.start_subtest("MISSION_START with first/last items")
         self.run_cmd(mavutil.mavlink.MAV_CMD_MISSION_START, p1=1, want_result=DENIED)
