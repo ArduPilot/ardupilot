@@ -16493,6 +16493,41 @@ return update, 200
                 self.wait_message_field_values('VFR_HUD', {'airspeed': airspeed}, epsilon=0.5)
                 self.wait_message_field_values('WIND', {'direction': direction, 'speed': speed}, epsilon=0.1)
 
+    def IBusAirspeed(self):
+        '''check the iBus SPEED sensor reports airspeed in 0.1 km/h'''
+        self.set_parameter("SERIAL5_PROTOCOL", 49)
+        self.customise_SITL_commandline([
+            "--serial5=tcp:6735"  # serial5 spews to localhost:6735
+        ])
+        ibus = vehicle_test_suite.IBus(("127.0.0.1", 6735))
+        ibus.connect()
+
+        self.takeoff(50)
+        self.change_mode('CRUISE')
+        self.delay_sim_time(10, reason="airspeed to settle")
+
+        # find the sensor of type IBUS_SENSOR_TYPE_SPEED
+        speed_addr = None
+        for addr in range(1, 16):
+            ibus.port.sendall(vehicle_test_suite.IBusRequest_DISCOVER(addr).for_wire())
+            self.test_ibus_get_response(ibus)
+            ibus.port.sendall(vehicle_test_suite.IBusRequest_GET_SENSOR_TYPE(addr).for_wire())
+            if self.test_ibus_get_response(ibus).sensor_type == 0x7e:
+                speed_addr = addr
+                break
+        if speed_addr is None:
+            raise NotAchievedException("No iBus SPEED sensor")
+
+        ibus.port.sendall(vehicle_test_suite.IBusRequest_GET_SENSOR_VALUE(speed_addr).for_wire())
+        got = self.test_ibus_get_response(ibus).get_sensor_value()
+        airspeed = self.assert_receive_message('VFR_HUD').airspeed
+        want = airspeed * 3.6 * 10
+        if abs(got - want) > 36:  # 1 m/s
+            raise NotAchievedException(f"iBus SPEED want={want:.0f} got={got} (airspeed {airspeed:.1f} m/s)")
+        self.progress(f"iBus SPEED {got} for airspeed {airspeed:.1f} m/s")
+
+        self.disarm_vehicle(force=True)
+
     def tests(self):
         '''return list of all tests'''
         ret = []
@@ -16998,6 +17033,7 @@ return update, 200
             self.FenceNoFenceReturnPointInclusion,
             self.FRSkyMAVlite,
             self.LTM,
+            self.IBusAirspeed,
             self.AdvancedFailsafe,
             self.DeepStall,
             self.LargeMissions,
