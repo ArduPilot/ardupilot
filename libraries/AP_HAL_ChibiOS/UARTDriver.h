@@ -22,6 +22,7 @@
 #include "shared_dma.h"
 #include "Semaphores.h"
 #include "USB_Debug.h"
+#include <atomic>
 
 #define RX_BOUNCE_BUFSIZE 64U
 #define TX_BOUNCE_BUFSIZE 64U
@@ -219,6 +220,7 @@ private:
 
     // handling of flow control
     enum flow_control _flow_control = FLOW_CONTROL_DISABLE;
+    std::atomic<bool> _transmit_stopped;
     bool _rts_is_active;
     uint32_t _last_write_completed_us;
     uint32_t _first_write_started_us;
@@ -298,6 +300,7 @@ protected:
     uint32_t _available() override;
     bool _discard_input() override;
     bool _set_options(uint16_t options) override;
+    bool _stop_transmit(bool stop) override;
     void _set_flow_control(enum flow_control flow_control) override;
     void _configure_parity(uint8_t v) override;
     void _set_stop_bits(int n) override;
