@@ -162,8 +162,11 @@ bool RC_Channel_Rover::do_aux_function(const AuxFuncTrigger &trigger)
 
             // if disarmed clear mission and set home to current location
             if (!rover.arming.is_armed()) {
-                rover.mode_auto.mission.clear();
-                GCS_SEND_TEXT(MAV_SEVERITY_NOTICE, "SaveWP: Mission cleared!");
+                if (rover.mode_auto.mission.clear()) {
+                    GCS_SEND_TEXT(MAV_SEVERITY_NOTICE, "SaveWP: Mission cleared!");
+                } else {
+                    GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "SaveWP: Mission clear failed");
+                }
                 if (!rover.set_home_to_current_location(false)) {
                     // ignored
                 }
