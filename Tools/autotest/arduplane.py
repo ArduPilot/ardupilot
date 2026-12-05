@@ -6508,6 +6508,47 @@ return update()
 
         self.wait_disarmed(timeout=180)
 
+    def TakeoffBadLaunchReport(self):
+        '''a launch refused for its attitude is reported, but not on every loop'''
+        self.customise_SITL_commandline(
+            [],
+            model='plane-catapult',
+        )
+        self.set_parameters({
+            "TKOFF_THR_MINACC": 3.0,
+            # the board declared rolled 45 degrees: the AHRS sees the plane rolled past the
+            # launch attitude check's 30 degrees, while the catapult still pushes along X
+            "AHRS_ORIENTATION": 42,  # Roll45
+        })
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+        self.upload_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 50),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 500, 0, 50),
+        ])
+        self.change_mode('AUTO')
+        self.arm_vehicle()
+
+        self.context_collect('STATUSTEXT')
+        self.set_servo(7, 2000)  # throw the catapult
+        self.wait_statustext("Bad launch AUTO", check_context=True, timeout=30)
+        self.delay_sim_time(5, reason="let the catapult's push end")
+        texts = [m.text for m in self.context_collection('STATUSTEXT')]
+        self.disarm_vehicle(force=True)
+
+        if any(t.startswith("Triggered AUTO") for t in texts):
+            raise NotAchievedException("the launch was not refused")
+        # the catapult pushes for 2 s, so a report every 2 s allows two
+        reports_max = 2
+        reports = [t for t in texts if t.startswith("Bad launch AUTO")]
+        self.progress("%u Bad launch AUTO reports" % len(reports))
+        if len(reports) > reports_max:
+            raise NotAchievedException("%u Bad launch AUTO reports (max %u)" % (len(reports), reports_max))
+        # the report says which attitude failed: the roll the board's rotation gives
+        match = re.match(r"Bad launch AUTO, pitch -?\d+ roll (-?\d+)$", reports[0])
+        if match is None or abs(abs(int(match.group(1))) - 45) > 5:
+            raise NotAchievedException("report does not give the 45 degree roll: %s" % reports[0])
+
     def TakeoffAuto1(self):
         '''Test the behaviour of an AUTO takeoff, pt1.'''
         '''
@@ -17066,6 +17107,7 @@ return update, 200
             self.AutoLandMode,
             self.AHRSTrim,
             self.TakeoffAuto1,
+            self.TakeoffBadLaunchReport,
             self.TakeoffTakeoff4,
             self.TakeoffTakeoff5,
             self.TakeoffLevelOffWind,
