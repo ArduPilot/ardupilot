@@ -16535,7 +16535,7 @@ return update, 200
             self.ClimbBeforeTurn,
             self.AltOffsetReset,
             self.MAV_CMD_DO_AUX_FUNCTION,
-            self.AHRS_ORIENTATION,
+            self.BRD_ORIENTATION,
             self.AHRS2Logging,
             self.TakeoffAuto2,
             self.TakeoffAuto3,
