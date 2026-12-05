@@ -41,16 +41,15 @@ TEST(DataRateLimit, Basic)
     set_time(1000000);
     DataRateLimit limit {};
 
-    // first call has seen 1 second elapse since construction (time
-    // zero), so a 1000 byte/s limit yields 1000 bytes
-    EXPECT_EQ(limit.max_bytes(1000.0f), 1000U);
+    // first call sees all the time since boot, limited to 0.1s
+    EXPECT_EQ(limit.max_bytes(1000.0f), 100U);
 
     // no time elapsed, no bytes allowed
     EXPECT_EQ(limit.max_bytes(1000.0f), 0U);
 
-    // half a second at 1000 bytes/s
-    advance_time(500000);
-    EXPECT_EQ(limit.max_bytes(1000.0f), 500U);
+    // 50ms at 1000 bytes/s
+    advance_time(50000);
+    EXPECT_EQ(limit.max_bytes(1000.0f), 50U);
 
     // 1ms at 1000 bytes/s is a single byte
     advance_time(1000);
@@ -71,8 +70,8 @@ TEST(DataRateLimit, RemainderAccumulates)
 {
     set_time(3000000);
     DataRateLimit limit {};
-    // flush the time since construction
-    limit.max_bytes(5.0f);
+    // first call is limited to 0.1s, i.e. 0.5 bytes
+    EXPECT_EQ(limit.max_bytes(5.0f), 0U);
 
     // 5 bytes/s polled every 100ms is 0.5 bytes per call; the
     // fractional part must carry over rather than being lost
@@ -90,10 +89,45 @@ TEST(DataRateLimit, HighRate)
 {
     set_time(5000000);
     DataRateLimit limit {};
-    limit.max_bytes(1.0e6f);
+    EXPECT_EQ(limit.max_bytes(1.0e6f), 100000U);
 
-    advance_time(1000000);
-    EXPECT_EQ(limit.max_bytes(1.0e6f), 1000000U);
+    advance_time(50000);
+    EXPECT_EQ(limit.max_bytes(1.0e6f), 50000U);
+}
+
+/*
+  a limiter first used long after boot must not allow a burst
+  covering all the time since boot
+ */
+TEST(DataRateLimit, NoBurstOnFirstCall)
+{
+    set_time(100000000);  // 100 seconds after boot
+    DataRateLimit limit {};
+
+    EXPECT_EQ(limit.max_bytes(1000.0f), 100U);
+
+    advance_time(10000);
+    EXPECT_EQ(limit.max_bytes(1000.0f), 10U);
+}
+
+/*
+  a long gap between calls must not allow a burst covering the
+  whole gap either
+ */
+TEST(DataRateLimit, NoBurstAfterLongGap)
+{
+    set_time(200000000);
+    DataRateLimit limit {};
+    limit.max_bytes(1000.0f);
+
+    advance_time(10000);
+    EXPECT_EQ(limit.max_bytes(1000.0f), 10U);
+
+    advance_time(10000000);  // 10 seconds without a call
+    EXPECT_EQ(limit.max_bytes(1000.0f), 100U);
+
+    advance_time(10000);
+    EXPECT_EQ(limit.max_bytes(1000.0f), 10U);
 }
 
 AP_GTEST_MAIN()
