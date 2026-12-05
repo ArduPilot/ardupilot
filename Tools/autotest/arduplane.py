@@ -7915,6 +7915,49 @@ return update()
         if dist > 1000:
             raise NotAchievedException("Plane landed %.0fm from home" % dist)
 
+    def BatteryFailsafeCriticalAfterLow(self):
+        '''check a critical AUTOLAND_OR_RTL battery failsafe fires after a low failsafe with no action'''
+
+        # AP_BattMonitor only runs a failsafe action whose priority is at
+        # least as high as any action already taken.  An action missing
+        # from Plane's _failsafe_priorities list ranks below "None", so
+        # the critical action was skipped once the low failsafe had fired
+        self.set_parameters({
+            "BATT_LOW_VOLT": 11,
+            "BATT_CRT_VOLT": 10,
+            "BATT_LOW_TIMER": 1,
+            "BATT_FS_LOW_ACT": 0,   # warn only
+            "BATT_FS_CRT_ACT": 7,   # AUTOLAND or RTL
+        })
+        alt = 60
+        # AUTOLAND needs the takeoff direction, which the mission takeoff captures
+        self.upload_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, alt, {'p1': 15}),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 0, 1000, alt),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 1000, 1000, alt),
+        ])
+
+        self.change_mode("AUTO")
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.wait_current_waypoint(2, timeout=120)
+        self.wait_altitude(alt-10, alt+20, relative=True, timeout=120)
+
+        self.context_push()
+        self.context_collect('STATUSTEXT')
+        self.set_parameter("SIM_BATT_VOLTAGE", 10.5)
+        self.wait_statustext("Battery 1 is low", check_context=True)
+        # warn only, so the mission carries on
+        self.delay_sim_time(5, "check the low failsafe takes no action")
+        self.assert_mode("AUTO")
+
+        self.set_parameter("SIM_BATT_VOLTAGE", 9.5)
+        self.wait_statustext("Battery 1 is critical", check_context=True)
+        self.wait_mode("AUTOLAND", timeout=10)
+        self.context_pop()
+
+        self.wait_disarmed(timeout=400)
+
     def AltResetBadGPS(self):
         '''Tests the handling of poor GPS lock pre-arm alt resets'''
         self.set_parameters({
@@ -16652,6 +16695,7 @@ return update, 200
             self.AirspeedScripting,
             self.MissionJumpTags,
             self.JumpBestLandSequence,
+            self.BatteryFailsafeCriticalAfterLow,
             Test(self.GCSFailsafe, speedup=8),
             self.GlideFailsafeThrottle,
             self.GlideFailsafeThrottleReverse,

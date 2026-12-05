@@ -1283,8 +1283,10 @@ private:
                                                       Failsafe_Action_Parachute,
 #if HAL_QUADPLANE_ENABLED
                                                       Failsafe_Action_QLand,
+                                                      Failsafe_Action_Loiter_alt_QLand,
 #endif
                                                       Failsafe_Action_Land,
+                                                      Failsafe_Action_AUTOLAND_OR_RTL,
                                                       Failsafe_Action_RTL,
                                                       Failsafe_Action_None,
                                                       -1 // the priority list must end with a sentinel of -1
