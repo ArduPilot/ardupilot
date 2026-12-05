@@ -40,8 +40,17 @@ bool Mode::enter()
     // don't cross-track when starting a mission
     plane.auto_state.next_wp_crosstrack = false;
 
-    // reset landing check
-    plane.auto_state.checked_for_autoland = false;
+    // reset landing check unless entering AUTO for RTL autoland or returning directly to RTL from it
+    const bool entering_autoland_auto =
+        (this == &plane.mode_auto) &&
+        (plane.control_mode_reason == ModeReason::RTL_COMPLETE_SWITCHING_TO_FIXEDWING_AUTOLAND);
+    const bool returning_from_autoland_auto =
+        (this == &plane.mode_rtl) &&
+        (plane.previous_mode == &plane.mode_auto) &&
+        (plane.previous_mode_reason == ModeReason::RTL_COMPLETE_SWITCHING_TO_FIXEDWING_AUTOLAND);
+    if (!entering_autoland_auto && !returning_from_autoland_auto) {
+        plane.auto_state.checked_for_autoland = false;
+    }
 
     // zero locked course
     plane.steer_state.locked_course_err = 0;
