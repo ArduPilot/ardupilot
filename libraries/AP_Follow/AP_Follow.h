@@ -41,7 +41,8 @@ public:
 
     // enum for FOLLOW_OPTIONS parameter
     enum class Option {
-        MOUNT_FOLLOW_ON_ENTER = 1
+        MOUNT_FOLLOW_ON_ENTER = 1,
+        TARGET_GPS_CLOCK = 2
     };
 
     // enum for YAW_BEHAVE parameter
@@ -200,6 +201,13 @@ private:
     bool handle_global_position_int_message(const mavlink_message_t &msg);
     bool handle_follow_target_message(const mavlink_message_t &msg);
 
+    // learn the target's clock offset from its GPS fix and the GPS time in its SYSTEM_TIME
+    void handle_gps_raw_int_message(const mavlink_message_t &msg);
+    void handle_system_time_message(const mavlink_message_t &msg);
+
+    // Returns the local time a target sample was taken, from its remote timestamp.
+    uint32_t sample_time_ms(const mavlink_message_t &msg, uint32_t remote_ms);
+
     // write out an onboard-log message to help diagnose follow problems:
     void Log_Write_FOLL();
 
@@ -255,6 +263,12 @@ private:
     float       _bearing_to_target_deg;         // Bearing to target from vehicle (degrees, 0 = North)
     bool        _offsets_were_zero;             // True if initial offset was zero before being initialized
     bool        _using_follow_target;           // True if FOLLOW_TARGET messages are being used instead of GLOBAL_POSITION_INT
+
+    int64_t     _target_clock_offset_us;        // target's GPS time minus its boot time, from its SYSTEM_TIME
+    uint32_t    _target_clock_ms;               // time the target clock offset was received, 0 = none
+    uint8_t     _target_clock_compid;           // component whose clock the offset is
+    uint32_t    _target_fix_ms;                 // time the target last reported a 3D fix, 0 = none
+    uint8_t     _target_fix_compid;             // component that reported the fix
 
     HAL_Semaphore   _follow_sem;                // semaphore for multi-thread use of update_estimates and LUA calls
 
