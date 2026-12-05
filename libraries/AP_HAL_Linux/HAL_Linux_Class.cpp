@@ -436,7 +436,13 @@ void HAL_Linux::run(int argc, char* const argv[], Callbacks* callbacks) const
             _usage();
             exit(0);
         default:
-            printf("Unknown option '%c'\n", (char)opt);
+            // optopt names the bad short option, and is 0 for a
+            // long option
+            if (gopt.optopt != 0) {
+                printf("Invalid option '-%c'\n", (char)gopt.optopt);
+            } else {
+                printf("Invalid option '%s'\n", argv[gopt.optind - 1]);
+            }
             exit(1);
         }
     }
