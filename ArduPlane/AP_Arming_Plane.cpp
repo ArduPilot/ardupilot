@@ -314,6 +314,9 @@ bool AP_Arming_Plane::arm(const AP_Arming::Method method, const bool do_arming_c
         plane.takeoff_state.rudder_takeoff_warn_ms = AP_HAL::millis();
     }
 
+    // reset autoland check for the new flight
+    plane.auto_state.checked_for_autoland = false;
+
     send_arm_disarm_statustext("Throttle armed");
 
     return true;

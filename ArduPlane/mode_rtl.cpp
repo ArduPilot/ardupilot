@@ -112,6 +112,7 @@ void ModeRTL::navigate()
                     // switch from RTL -> AUTO
                     plane.mission.set_force_resume(true);
                     if (plane.set_mode(plane.mode_auto, ModeReason::RTL_COMPLETE_SWITCHING_TO_FIXEDWING_AUTOLAND)) {
+                        plane.auto_state.checked_for_autoland = true;
                         // return here so we don't change the radius and don't run the rtl update_loiter()
                         return;
                     }
@@ -127,6 +128,7 @@ void ModeRTL::navigate()
             if (plane.have_position && plane.mission.jump_to_closest_mission_leg(plane.current_loc)) {
                 plane.mission.set_force_resume(true);
                 if (plane.set_mode(plane.mode_auto, ModeReason::RTL_COMPLETE_SWITCHING_TO_FIXEDWING_AUTOLAND)) {
+                    plane.auto_state.checked_for_autoland = true;
                     // return here so we don't change the radius and don't run the rtl update_loiter()
                     return;
                 }
