@@ -61,6 +61,57 @@ struct GPS_Data {
 };
 
 
+/*
+  simple simulation of GPS jamming. Shared by the simulated serial GPS
+  devices and the AP_GPS_SITL backend (GPS_TYPE 100)
+ */
+class GPS_Jamming {
+public:
+    // apply jamming to a GPS sample
+    void simulate(GPS_Data &d);
+
+private:
+    uint32_t last_jam_ms;
+    uint32_t jam_start_ms;
+    uint32_t last_sats_change_ms;
+    uint32_t last_vz_change_ms;
+    uint32_t last_vel_change_ms;
+    uint32_t last_pos_change_ms;
+    uint32_t last_acc_change_ms;
+    double latitude;
+    double longitude;
+};
+
+/*
+  GPS samples generated from the simulation state, with the errors and
+  faults set in the SIM_GPSn_ parameters applied.  Used by the
+  simulated serial GPS devices and by the AP_GPS_SITL backend
+  (GPS_TYPE 100).  Each user keeps its own, as the delay, jamming and
+  velocity glitch simulations carry state from one sample to the next
+ */
+class GPS_Model {
+public:
+    // vehicle position and velocity, optionally with the
+    // SIM_INIT_*_OFS offsets applied for the first 20 seconds
+    static GPS_Data truth(bool init_offsets=true);
+
+    // a sample for the SIM_GPSn_ parameters of instance
+    GPS_Data sample(uint8_t instance);
+
+private:
+    // last 20 samples, allowing for up to 20 samples of delay
+    GPS_Data history[20];
+
+    GPS_Jamming jamming;
+
+    // position offset accumulated from the velocity glitch (NED, metres)
+    Vector3f vel_glitch_pos_ofs;
+    uint32_t last_vel_glitch_ms;
+
+    // get delayed data
+    GPS_Data interpolate_data(const GPS_Data &d, uint32_t delay_ms);
+};
+
 class GPS_Backend {
 public:
     CLASS_NO_COPY(GPS_Backend);
@@ -132,6 +183,7 @@ public:
 #if AP_SIM_GPS_MSP_ENABLED
         MSP   = 19,
 #endif
+        DIRECT = 100, // matches GPS_TYPE; AP_GPS_SITL takes the samples
     };
 
     GPS(uint8_t _instance);
@@ -150,33 +202,10 @@ private:
     // The last time GPS data was written [mS]
     uint32_t last_write_update_ms;
 
-    // last 20 samples, allowing for up to 20 samples of delay
-    GPS_Data _gps_history[20];
-
-    // state of jamming simulation
-    struct {
-        uint32_t last_jam_ms;
-        uint32_t jam_start_ms;
-        uint32_t last_sats_change_ms;
-        uint32_t last_vz_change_ms;
-        uint32_t last_vel_change_ms;
-        uint32_t last_pos_change_ms;
-        uint32_t last_acc_change_ms;
-        double latitude;
-        double longitude;
-    } jamming[2];
-
-    // position offset accumulated from the velocity glitch (NED, metres)
-    Vector3f vel_glitch_pos_ofs;
-    uint32_t last_vel_glitch_ms;
+    GPS_Model model;
 
     bool _gps_has_basestation_position;
     GPS_Data _gps_basestation_data;
-
-    void simulate_jamming(GPS_Data &d);
-
-    // get delayed data
-    GPS_Data interpolate_data(const GPS_Data &d, uint32_t delay_ms);
 
     uint8_t allocated_type;
     GPS_Backend *backend;
