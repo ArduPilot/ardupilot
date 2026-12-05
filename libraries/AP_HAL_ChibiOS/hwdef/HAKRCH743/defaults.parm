@@ -1,0 +1,19 @@
+# Board options
+BRD_OPTIONS 9
+
+# GPS configuration
+GPS_SAVE_CFG 0
+
+# Analog inputs
+ARSPD_PIN 4
+RSSI_ANA_PIN 8
+
+# Buzzer
+NTF_BUZZ_PIN 80
+
+# Sensors
+INS_FAST_SAMPLE 1
+COMPASS_AUTO_ROT 2
+
+# Analog OSD
+OSD_TYPE 1
