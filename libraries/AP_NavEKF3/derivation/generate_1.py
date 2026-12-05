@@ -588,13 +588,6 @@ def generate_code():
 
     u = Matrix([d_ang, d_v])
 
-    # input noise
-    d_ang_x_var, d_ang_y_var, d_ang_z_var = symbols("daxVar dayVar dazVar", real=True)
-
-    d_v_x_var, d_v_y_var, d_v_z_var = symbols("dvxVar dvyVar dvzVar", real=True)
-
-    var_u = Matrix.diag(d_ang_x_var, d_ang_y_var, d_ang_z_var, d_v_x_var, d_v_y_var, d_v_z_var)
-
     # define state vector
 
     # attitude quaternion
@@ -659,22 +652,56 @@ def generate_code():
 
     P = create_symmetric_cov_matrix(24)
 
-    print('Computing covariance propagation ...')
-    P_new = A * P * A.T + G * var_u * G.T
+    # EKF3_predict_covariance() computes A*P*A.T + G*Q*G.T, Q being the
+    # diagonal IMU noise variance, for this structure of A and G, so check it
+    # still holds
+    print('Checking the structure of the state propagation jacobian ...')
 
-    for index in range(24):
-        for j in range(24):
-            if index > j:
-                P_new[index,j] = 0
+    def nonzero_cols(row):
+        return set(j for j in range(24) if A[row, j] != 0)
+    for i in range(4):
+        assert nonzero_cols(i) <= {0, 1, 2, 3, 10, 11, 12}, "quaternion row %u" % i
+    for i in range(4, 7):
+        assert nonzero_cols(i) <= {0, 1, 2, 3, i, 13, 14, 15}, "velocity row %u" % i
+        assert A[i, i] == 1, "velocity row %u" % i
+    for i in range(7, 10):
+        assert nonzero_cols(i) == {i, i-3}, "position row %u" % i
+        assert A[i, i] == 1 and A[i, i-3] == dt, "position row %u" % i
+    for i in range(10, 24):
+        assert nonzero_cols(i) == {i} and A[i, i] == 1, "row %u" % i
+    # the IMU noise enters through the bias columns: G is minus them
+    for i in range(24):
+        for k in range(6):
+            if i < 4 and k < 3:
+                expected = -A[i, 10 + k]
+            elif 4 <= i < 7 and k >= 3:
+                expected = -A[i, 10 + k]
+            else:
+                expected = 0
+            assert simplify(G[i, k] - expected) == 0, "G[%u][%u]" % (i, k)
 
-    print('Simplifying covariance propagation ...')
-    P_new_simple = cse(P_new, symbols("PS0:400"), optimizations='basic')
+    # the coefficients of rows 0..6 of A over the four quaternion states and
+    # the row's three bias states, in terms of the bias corrected delta angle
+    # and delta velocity, which take the names dax..daz and dvx..dvz
+    F = zeros(7, 7)
+    for i in range(7):
+        bias_col = 10 if i < 4 else 13
+        for j in range(7):
+            F[i, j] = A[i, j if j < 4 else bias_col + j - 4]
+    F = F.subs({d_ang_x: d_ang_x + d_ang_bx, d_ang_y: d_ang_y + d_ang_by, d_ang_z: d_ang_z + d_ang_bz,
+                d_v_x: d_v_x + d_vel_bx, d_v_y: d_v_y + d_vel_by, d_v_z: d_v_z + d_vel_bz}).expand()
+    # the C++ supplies only these inputs
+    inputs = set(q) | set(d_ang) | set(d_v)
+    assert F.free_symbols <= inputs, "F depends on %s" % (F.free_symbols - inputs)
 
-    print('Writing covariance propagation to file ...')
+    print('Simplifying state propagation coefficients ...')
+    F_simple = cse(F, symbols("PS0:400"), optimizations='basic')
+
+    print('Writing state propagation coefficients to file ...')
     cov_code_generator = CodeGenerator("./generated/covariance_generated.cpp")
-    cov_code_generator.print_string("Equations for covariance matrix prediction, without process noise!")
-    cov_code_generator.write_subexpressions(P_new_simple[0])
-    cov_code_generator.write_matrix(Matrix(P_new_simple[1]), "nextP", True, "[", "]")
+    cov_code_generator.print_string("State propagation jacobian coefficients for EKF3_predict_covariance()")
+    cov_code_generator.write_subexpressions(F_simple[0])
+    cov_code_generator.write_matrix(Matrix(F_simple[1]), "F", False, "[", "]")
 
     cov_code_generator.close()
 
