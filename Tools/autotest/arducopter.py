@@ -8294,6 +8294,30 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             loop_end_wp=7,
             loop_centre=loop_centre)
 
+    def ExternalNavPositionAlignment(self):
+        """Check that inactive visual odometry follows the GPS horizontal position"""
+        for backend in (1, 2, 3):
+            self.set_parameters({
+                "VISO_TYPE": backend,
+                "SERIAL5_PROTOCOL": 2,
+                "EK3_SRC2_POSXY": 6,
+                "EK3_SRC2_POSZ": 1,
+                "SIM_VICON_GLIT_X": 30,
+                "LOG_DISARMED": 1,
+            })
+            self.customise_SITL_commandline(["--serial5=sim:vicon:"])
+            self.wait_ready_to_arm()
+            self.drain_mav()
+            position = self.assert_receive_message("LOCAL_POSITION_NED")
+            self.wait_current_onboard_log_contains_message(
+                "VISP",
+                timeout=5,
+                condition=(
+                    f"VISP.TimeUS >= {position.time_boot_ms * 1000} and VISP.Ign == 0 and "
+                    f"hypot(VISP.PX - {position.x}, VISP.PY - {position.y}) <= 2"
+                ),
+            )
+
     def GPSViconSwitching(self):
         """Fly GPS and Vicon switching test"""
         """Setup parameters including switching to EKF3"""
@@ -27980,6 +28004,7 @@ return update, 1000
             self.LoiterCoordinatedTurn,
             self.Gripper,
             self.BaseLoggingRates,
+            self.ExternalNavPositionAlignment,
             self.GPSViconSwitching,
             self.Button,
             self.Parachute,

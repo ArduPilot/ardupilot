@@ -14598,8 +14598,8 @@ switch value'''
         current_onboard_log_contains_message().'''
         self.wait_current_onboard_log_contains_message(messagetype)
 
-    def wait_current_onboard_log_contains_message(self, messagetype, timeout=30):
-        '''wait for messagetype to appear in the current onboard log.
+    def wait_current_onboard_log_contains_message(self, messagetype, timeout=30, condition=None):
+        '''wait for a message of the given type satisfying the optional pymavlink condition.
 
         Checking once is at the mercy of whatever the logger has put
         on disk by then.  The vehicle buffers its dataflash writes and
@@ -14619,7 +14619,7 @@ switch value'''
         while True:
             dfreader = self.dfreader_for_path(self.current_onboard_log_filepath())
             try:
-                found = dfreader.recv_match(type=messagetype) is not None
+                found = dfreader.recv_match(type=messagetype, condition=condition) is not None
             finally:
                 dfreader.close()
                 if dfreader in self.dfreaders:
@@ -14627,6 +14627,9 @@ switch value'''
             if found:
                 return
             if time.monotonic() - tstart > timeout:
+                if condition is not None:
+                    latest = dfreader.messages.get(messagetype)
+                    raise NotAchievedException(f"No {messagetype} matched {condition} within {timeout}s (latest: {latest})")
                 raise NotAchievedException(
                     "Current onboard log does not contain message %s "
                     "(waited %us)" % (messagetype, timeout))
