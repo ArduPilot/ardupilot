@@ -50,7 +50,11 @@ public:
     virtual void request_align_yaw_to_ahrs() {}
 
     // handle request to align position with AHRS
-    virtual void align_position_to_ahrs(bool align_xy, bool align_z) {}
+    void align_position_to_ahrs(bool align_xy, bool align_z)
+    {
+        _align_posxy = align_xy;
+        _align_posz = align_z;
+    }
 
     // arming check - by default no checks performed
     virtual bool pre_arm_check(char *failure_msg, uint8_t failure_msg_len) const { return true; }
