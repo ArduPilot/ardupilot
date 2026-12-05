@@ -14592,14 +14592,15 @@ switch value'''
         This waits rather than looking once: the caller is asserting the
         message *should* be there, and how much of the vehicle's
         dataflash buffer has reached disk by now is not something the
-        caller controls (see wait_current_onboard_log_contains_message).
+        caller controls (see wait_current_onboard_log, which explains the
+        polling and the real-time deadline).
         A test which wants a one-shot answer - checking a message is
         absent, say - should call
         current_onboard_log_contains_message().'''
         self.wait_current_onboard_log_contains_message(messagetype)
 
-    def wait_current_onboard_log_contains_message(self, messagetype, timeout=30):
-        '''wait for messagetype to appear in the current onboard log.
+    def wait_current_onboard_log(self, scan, what, timeout=30):
+        '''wait for scan(dfreader) to accept the current onboard log.
 
         Checking once is at the mercy of whatever the logger has put
         on disk by then.  The vehicle buffers its dataflash writes and
@@ -14619,7 +14620,7 @@ switch value'''
         while True:
             dfreader = self.dfreader_for_path(self.current_onboard_log_filepath())
             try:
-                found = dfreader.recv_match(type=messagetype) is not None
+                found = scan(dfreader)
             finally:
                 dfreader.close()
                 if dfreader in self.dfreaders:
@@ -14628,9 +14629,16 @@ switch value'''
                 return
             if time.monotonic() - tstart > timeout:
                 raise NotAchievedException(
-                    "Current onboard log does not contain message %s "
-                    "(waited %us)" % (messagetype, timeout))
-            self.delay_sim_time(0.5, reason="let the logger flush %s" % messagetype)
+                    "Current onboard log does not contain %s "
+                    "(waited %us)" % (what, timeout))
+            self.delay_sim_time(0.5, reason="let the logger flush %s" % what)
+
+    def wait_current_onboard_log_contains_message(self, messagetype, timeout=30):
+        '''wait for messagetype to appear in the current onboard log'''
+        self.wait_current_onboard_log(
+            lambda dfreader: dfreader.recv_match(type=messagetype) is not None,
+            "message %s" % messagetype,
+            timeout=timeout)
 
     def run_tests(self, tests) -> List[Result]:
         """Autotest vehicle in SITL."""
