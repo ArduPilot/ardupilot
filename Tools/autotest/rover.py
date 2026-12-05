@@ -8592,6 +8592,59 @@ return update()
                     'yaw': yaw,
                 }, epsilon=0.01)
 
+    def ORCAMotor(self):
+        '''test ORCAMotor Lua module driver over simulated Modbus serial'''
+        self.context_push()
+        self.context_collect('STATUSTEXT')
+
+        # Install ORCAMotor.lua into scripts/modules/
+        self.install_script_module_context(
+            self.script_driver_source_path("ORCAMotor.lua"),
+            "ORCAMotor.lua",
+        )
+
+        # Install the test harness script into scripts/
+        self.install_test_script_context("orcamotor_test.lua")
+
+        # Enable scripting and create a virtual scripting serial port
+        self.set_parameters({
+            "SCR_ENABLE": 1,
+            "SCR_HEAP_SIZE": 262144,
+            "SCR_VM_I_COUNT": 100000,
+            "SCR_SDEV_EN": 1,
+            "SCR_SDEV1_PROTO": 28,
+        })
+
+        # First reboot loads the Lua VM and creates the ORCA1_* parameter table
+        self.reboot_sitl()
+        self.wait_statustext("ORCA_TEST: loaded", check_context=True, timeout=30)
+
+        # Verify dynamic parameter creation and set custom config values at runtime
+        self.assert_parameter_value("ORCA1_FORCE_SAT", 300000)
+        self.set_parameters({
+            "ORCA1_FORCE_SAT": 250000,
+            "ORCA1_P_PID": 1200,
+            "ORCA1_ENABLE": 1,  # Triggers stage 0 -> stage 1 in orcamotor_test.lua
+            "ORCA1_AZ_MODE": 2  # Enable the auto zero functionality
+        })
+
+        # Wait through the test stages
+        for expected_msg in [
+                "ORCA_TEST: params queued",
+                "ORCA_TEST: params written",
+                "ORCA_TEST: position verified",
+                "ORCA_TEST: force verified",
+                "ORCA_TEST: kinematics verified",
+                "ORCA_TEST: auto zero verified",
+                "ORCA_TEST: error detection passed",
+        ]:
+            self.wait_statustext(expected_msg, check_context=True, timeout=30)
+
+        # Clean up installed scripts/modules and parameters for subsequent tests
+        self.context_get().sitl_commandline_customised = True
+        self.context_pop()
+        self.reboot_sitl()
+
     def tests(self):
         '''return list of all tests'''
         ret = super(AutoTestRover, self).tests()
@@ -8733,6 +8786,7 @@ return update()
             self.JSONNoTimeSync,
             self.JSONClock,
             self.JSONSensors,
+            self.ORCAMotor
         ])
         return ret
 
