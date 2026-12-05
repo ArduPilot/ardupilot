@@ -352,6 +352,7 @@ MISSION_STATE GCS_MAVLINK_Copter::mission_state(const class AP_Mission &mission)
 }
 #endif  // MODE_AUTO_ENABLED
 
+#if HAL_GCS_GUIDED_MISSION_REQUESTS_ENABLED
 // sets the Guided destination or yaw from a guided request sent as a mission item
 bool GCS_MAVLINK_Copter::handle_guided_request(AP_Mission::Mission_Command &cmd)
 {
@@ -361,6 +362,7 @@ bool GCS_MAVLINK_Copter::handle_guided_request(AP_Mission::Mission_Command &cmd)
     return false;
 #endif
 }
+#endif  // HAL_GCS_GUIDED_MISSION_REQUESTS_ENABLED
 
 // passes received packets to MAVLink ADSB avoidance when enabled, before normal handling
 void GCS_MAVLINK_Copter::packetReceived(const mavlink_status_t &status,
