@@ -127,6 +127,9 @@ public:
     // returns active source set 
     uint8_t get_active_source_set() const;
 
+    // returns true if each core uses its own source set (SRC_PER_CORE option)
+    bool source_per_core_enabled() const { return option_is_set(SourceOptions::SRC_PER_CORE); }
+
     static const struct AP_Param::GroupInfo var_info[];
 
 private:
