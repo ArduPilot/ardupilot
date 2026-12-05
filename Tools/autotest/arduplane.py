@@ -5911,6 +5911,93 @@ return update()
         self.do_fence_disable()
         self.fly_home_land_and_disarm()
 
+    def FencePerFenceAction(self):
+        '''a further fence area breached during a fence recovery takes its own action'''
+        # MAV_CMD_NAV_SET_FENCE_ACTION and MAV_FENCE_ACTION values; the
+        # installed pymavlink may not know them yet
+        SET_FENCE_ACTION = 5006
+        GOTO_RETURN_POINT = 3
+        RTL = 5
+        LAND = 6
+        FENCE = mavutil.mavlink.MAV_MISSION_TYPE_FENCE
+
+        home = self.home_position_as_location()
+
+        def action(p1):
+            return self.create_MISSION_ITEM_INT(
+                SET_FENCE_ACTION,
+                p1=p1,
+                frame=mavutil.mavlink.MAV_FRAME_GLOBAL,
+                mission_type=FENCE,
+            )
+
+        def circle(radius):
+            return self.create_MISSION_ITEM_INT(
+                mavutil.mavlink.MAV_CMD_NAV_FENCE_CIRCLE_INCLUSION,
+                p1=radius,
+                x=int(home.lat*1e7),
+                y=int(home.lng*1e7),
+                mission_type=FENCE,
+            )
+
+        # LAND is QLAND, which only a QuadPlane has
+        items = [action(LAND), circle(400)]
+        self.correct_wp_seq_numbers(items)
+        self.mav.mav.mission_count_send(1, 1, len(items), FENCE)
+        tstart = self.get_sim_time_cached()
+        while True:
+            if self.get_sim_time_cached() - tstart > 10:
+                raise NotAchievedException("Timeout uploading fence")
+            m = self.mav.recv_match(type=['MISSION_REQUEST', 'MISSION_ACK'], blocking=True, timeout=1)
+            if m is None or m.mission_type != FENCE:
+                continue
+            if m.get_type() == 'MISSION_ACK':
+                if m.target_system != self.mav.mav.srcSystem:
+                    continue
+                break
+            items[m.seq].pack(self.mav.mav)
+            self.mav.mav.send(items[m.seq])
+        if m.type != mavutil.mavlink.MAV_MISSION_INVALID_PARAM1:
+            raise NotAchievedException("Fixed-wing LAND action: want INVALID_PARAM1 got %s" %
+                                       mavutil.mavlink.enums["MAV_MISSION_RESULT"][m.type].name)
+
+        # the return point lies beyond the outer fence, so the GUIDED
+        # recovery from the inner fence carries the plane across it
+        return_point = self.offset_location_ne(home, 2000, 0)
+        items = [
+            action(GOTO_RETURN_POINT),
+            circle(400),
+            action(RTL),
+            circle(1000),
+            self.create_MISSION_ITEM_INT(
+                mavutil.mavlink.MAV_CMD_NAV_FENCE_RETURN_POINT,
+                x=int(return_point.lat*1e7),
+                y=int(return_point.lng*1e7),
+                mission_type=FENCE,
+            ),
+        ]
+        self.correct_wp_seq_numbers(items)
+        self.check_fence_upload_download(items)
+        self.set_parameters({
+            "FENCE_ACTION": 0,   # report only; no fence uses it
+            "FENCE_TYPE": 4,     # polygons and circles only
+            "FENCE_RET_RALLY": 0,
+        })
+        self.wait_ready_to_arm()
+        self.takeoff(alt=50)
+        self.set_rc(3, 1500)
+        self.change_mode("CRUISE")
+        self.do_fence_enable()
+        self.assert_fence_enabled()
+        self.wait_mode("GUIDED", timeout=60)
+        self.wait_mode("RTL", timeout=120)
+        distance = self.distance_to_home(use_cached_home=True)
+        self.progress("Switched to RTL %.1fm from home" % distance)
+        if distance < 1000:
+            raise NotAchievedException("RTL %.1fm from home, inside the outer fence" % distance)
+        self.do_fence_disable()
+        self.fly_home_land_and_disarm()
+
     def FenceNoFenceReturnPointInclusion(self):
         '''Tests using home as fence return point when none is present, and no inclusion fence is uploaded'''
         """ Test result when a breach occurs and No fence return point is present and
@@ -16996,6 +17083,7 @@ return update, 200
             self.FenceEnableDisableSwitch,
             self.FenceEnableDisableAux,
             self.FenceNoFenceReturnPointInclusion,
+            self.FencePerFenceAction,
             self.FRSkyMAVlite,
             self.LTM,
             self.AdvancedFailsafe,

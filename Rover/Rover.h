@@ -318,6 +318,11 @@ private:
     // fence.cpp
     void fence_checks_async() override;
     void fence_check();
+#if AP_FENCE_BREACH_ACTIONS_ENABLED
+    void fence_init();
+    bool fence_take_action(uint8_t action);
+#endif  // AP_FENCE_BREACH_ACTIONS_ENABLED
+    bool fence_take_breach_actions();
 #endif
     // GCS_Mavlink.cpp
     void send_wheel_encoder_distance(mavlink_channel_t chan);

@@ -1093,6 +1093,13 @@ private:
     void fence_checks_async() override;
     bool fence_stickmixing() const;
     bool in_fence_recovery() const;
+#if AP_FENCE_BREACH_ACTIONS_ENABLED
+    void fence_init();
+    bool fence_take_action(uint8_t action);
+    bool fence_already_landing() const;
+#endif  // AP_FENCE_BREACH_ACTIONS_ENABLED
+    bool fence_take_breach_actions();
+    bool fence_goto_return_point();
     uint8_t orig_breaches;
 #endif
 

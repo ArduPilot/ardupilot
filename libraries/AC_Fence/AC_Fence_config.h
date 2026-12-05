@@ -12,6 +12,12 @@
 #define AP_FENCE_ENABLED 2
 #endif
 
+// polygon and circle fence areas carrying their own breach actions
+// (MAV_CMD_NAV_SET_FENCE_ACTION fence items)
+#ifndef AP_FENCE_BREACH_ACTIONS_ENABLED
+#define AP_FENCE_BREACH_ACTIONS_ENABLED AP_FENCE_ENABLED
+#endif
+
 // CODE_REMOVAL
 
 // ArduPilot 4.7 no longer stores circle radiuses that look like

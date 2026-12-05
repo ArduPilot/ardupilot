@@ -23148,6 +23148,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.WaitAndMaintainAttitude_RCFlight,
             self.HomeCircleInclusionFence_MultipleHomeCircle,
             self.HomeCircleInclusionFence_Avoidance,
+            self.FencePerFenceAction,
             self.HomeAltResetTest,
         ])
         return ret
@@ -24237,6 +24238,429 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.wait_distance_to_home(40, 100, timeout=0.01)
         self.wait_mode('RTL')
         self.wait_disarmed()
+
+    def FencePerFenceAction(self):
+        '''fence areas carrying their own breach actions'''
+        # MAV_CMD_NAV_SET_FENCE_ACTION and MAV_FENCE_ACTION values; the
+        # installed pymavlink may not know them yet
+        SET_FENCE_ACTION = 5006
+        DEFAULT = 0
+        REPORT = 1
+        HOLD = 2
+        GOTO_RETURN_POINT = 3
+        SMART_RTL = 4
+        RTL = 5
+        LAND = 6
+        DESCEND = 7
+        TERMINATE = 8
+        FENCE = mavutil.mavlink.MAV_MISSION_TYPE_FENCE
+
+        home = self.home_position_as_location()
+
+        def action(p1, p2=DEFAULT, p3=DEFAULT):
+            return self.create_MISSION_ITEM_INT(
+                SET_FENCE_ACTION,
+                p1=p1,
+                p2=p2,
+                p3=p3,
+                frame=mavutil.mavlink.MAV_FRAME_GLOBAL,
+                mission_type=FENCE,
+            )
+
+        def circle(radius, command=mavutil.mavlink.MAV_CMD_NAV_FENCE_CIRCLE_INCLUSION):
+            return self.create_MISSION_ITEM_INT(
+                command,
+                p1=radius,
+                x=int(home.lat*1e7),
+                y=int(home.lng*1e7),
+                mission_type=FENCE,
+            )
+
+        def polygon(command, size):
+            corners = [(size, size), (size, -size), (-size, -size), (-size, size)]
+            items = []
+            for (n, e) in corners:
+                loc = self.offset_location_ne(home, n, e)
+                items.append(self.create_MISSION_ITEM_INT(
+                    command,
+                    p1=len(corners),
+                    x=int(loc.lat*1e7),
+                    y=int(loc.lng*1e7),
+                    mission_type=FENCE,
+                ))
+            return items
+
+        def return_point():
+            loc = self.offset_location_ne(home, 10, 10)
+            return self.create_MISSION_ITEM_INT(
+                mavutil.mavlink.MAV_CMD_NAV_FENCE_RETURN_POINT,
+                x=int(loc.lat*1e7),
+                y=int(loc.lng*1e7),
+                mission_type=FENCE,
+            )
+
+        def assert_upload_result(items, want):
+            '''upload items, expecting the vehicle to answer with want'''
+            self.correct_wp_seq_numbers(items)
+            self.mav.mav.mission_count_send(1, 1, len(items), FENCE)
+            tstart = self.get_sim_time_cached()
+            while True:
+                if self.get_sim_time_cached() - tstart > 10:
+                    raise NotAchievedException("Timeout uploading fence")
+                m = self.mav.recv_match(type=['MISSION_REQUEST', 'MISSION_ACK'], blocking=True, timeout=1)
+                if m is None or m.mission_type != FENCE:
+                    continue
+                if m.get_type() == 'MISSION_ACK':
+                    if m.target_system != self.mav.mav.srcSystem:
+                        continue
+                    break
+                items[m.seq].pack(self.mav.mav)
+                self.mav.mav.send(items[m.seq])
+            self.progress("Fence upload result: %s" % mavutil.mavlink.enums["MAV_MISSION_RESULT"][m.type].name)
+            if m.type != want:
+                raise NotAchievedException("Fence upload: want %s got %s" % (
+                    mavutil.mavlink.enums["MAV_MISSION_RESULT"][want].name,
+                    mavutil.mavlink.enums["MAV_MISSION_RESULT"][m.type].name))
+
+        def assert_actions(items, want):
+            '''want is a list of (seq, [p1, p2, p3]) for the action items'''
+            got = [(i.seq, [int(i.param1), int(i.param2), int(i.param3)]) for i in items if i.command == SET_FENCE_ACTION]
+            if got != want:
+                raise NotAchievedException("Fence actions: want %s got %s" % (str(want), str(got)))
+
+        self.start_subtest("Actions the vehicle can not take, and malformed actions, are rejected")
+        self.clear_fence()
+        P1 = mavutil.mavlink.MAV_MISSION_INVALID_PARAM1
+        P2 = mavutil.mavlink.MAV_MISSION_INVALID_PARAM2
+        P3 = mavutil.mavlink.MAV_MISSION_INVALID_PARAM3
+        for (actions, want) in [
+                ((TERMINATE,), P1),
+                ((GOTO_RETURN_POINT,), P1),
+                ((DESCEND,), P1),  # Land uses its position estimate
+                ((1.5,), P1),
+                ((-1,), P1),
+                ((256,), P1),
+                ((RTL, TERMINATE), P2),
+                ((RTL, DEFAULT, LAND), P3),
+        ]:
+            assert_upload_result([action(*actions), circle(100)], want)
+
+        self.start_subtest("An action must be followed by a polygon or circle")
+        ERROR = mavutil.mavlink.MAV_MISSION_ERROR
+        assert_upload_result([circle(100), action(RTL)], ERROR)
+        assert_upload_result([action(RTL), return_point(), circle(100)], ERROR)
+        assert_upload_result([action(RTL), action(LAND), circle(100)], ERROR)
+        inclusion = polygon(mavutil.mavlink.MAV_CMD_NAV_FENCE_POLYGON_VERTEX_INCLUSION, 300)
+        assert_upload_result(inclusion[:2] + [action(RTL)] + inclusion[2:], ERROR)
+        if len(self.download_using_mission_protocol(FENCE)) != 0:
+            raise NotAchievedException("Rejected fence was stored")
+
+        self.start_subtest("Actions survive upload, download and reboot")
+        items = (
+            [action(HOLD, LAND)] +
+            polygon(mavutil.mavlink.MAV_CMD_NAV_FENCE_POLYGON_VERTEX_INCLUSION, 300) +
+            [action(REPORT), circle(50)] +
+            polygon(mavutil.mavlink.MAV_CMD_NAV_FENCE_POLYGON_VERTEX_EXCLUSION, 20) +
+            [action(SMART_RTL, RTL, LAND),
+             circle(100, command=mavutil.mavlink.MAV_CMD_NAV_FENCE_CIRCLE_EXCLUSION),
+             return_point()]
+        )
+        self.correct_wp_seq_numbers(items)
+        want_actions = [(0, [HOLD, LAND, DEFAULT]), (5, [REPORT, DEFAULT, DEFAULT]), (11, [SMART_RTL, RTL, LAND])]
+        self.check_fence_upload_download(items)
+        assert_actions(self.download_using_mission_protocol(FENCE), want_actions)
+        self.reboot_sitl()
+        assert_actions(self.download_using_mission_protocol(FENCE), want_actions)
+
+        self.start_subtest("NaN reads as the default action")
+        items = [action(float('nan'), float('nan'), float('nan')), circle(100)]
+        self.correct_wp_seq_numbers(items)
+        self.upload_using_mission_protocol(FENCE, items)
+        assert_actions(self.download_using_mission_protocol(FENCE), [(0, [DEFAULT, DEFAULT, DEFAULT])])
+
+        def fly_out(items, want_mode, min_distance, intermediate_check=None):
+            '''fly away from home in LOITER until the fence changes mode'''
+            self.correct_wp_seq_numbers(items)
+            self.check_fence_upload_download(items)
+            self.takeoff(10, mode='LOITER')
+            self.set_rc(2, 1300)
+            if intermediate_check is not None:
+                intermediate_check()
+            self.wait_mode(want_mode, timeout=60)
+            self.set_rc(2, 1500)
+            distance = self.distance_to_home(use_cached_home=True)
+            self.progress("Switched to %s %.1fm from home" % (want_mode, distance))
+            if distance < min_distance:
+                raise NotAchievedException("%s %.1fm from home, want at least %.1fm" % (want_mode, distance, min_distance))
+            # an RTL brings the vehicle back inside the fence for the next flight
+            self.wait_disarmed(timeout=120)
+
+        self.set_parameters({
+            "FENCE_ENABLE": 1,
+            "FENCE_TYPE": 4,     # polygons and circles only
+            "FENCE_ACTION": 1,   # RTL
+            "AVOID_ENABLE": 0,   # do not stop at the inner fence
+        })
+
+        self.start_subtest("Each fence's actions are taken when it is breached")
+        # the inner fence only reports; crossing the outer one lands
+
+        def report_at_inner_fence():
+            self.context_collect('STATUSTEXT')
+            self.wait_statustext("Polygon fence breached", check_context=True)
+            self.wait_distance_to_home(60, 90, timeout=60)
+            self.assert_mode('LOITER')
+
+        self.context_push()
+        fly_out([action(REPORT), circle(50), action(LAND), circle(100)], 'LAND', 100,
+                intermediate_check=report_at_inner_fence)
+        self.context_pop()
+        self.reboot_sitl()  # put the vehicle back at home, inside the fence
+
+        self.start_subtest("With INCLUSION_UNION the inclusion area left last supplies the actions")
+        # leaving the inner circle keeps the vehicle inside the union;
+        # leaving the outer one breaches it, so the outer one's REPORT
+        # is taken rather than the inner one's LAND
+        self.context_push()
+        self.set_parameter("FENCE_OPTIONS", int(self.get_parameter("FENCE_OPTIONS")) | (1 << 1))
+        items = [action(LAND), circle(40), action(REPORT), circle(80)]
+        self.correct_wp_seq_numbers(items)
+        self.check_fence_upload_download(items)
+        self.takeoff(10, mode='LOITER')
+        self.context_collect('STATUSTEXT')
+        self.set_rc(2, 1300)
+        self.wait_statustext("Polygon fence breached", check_context=True, timeout=60)
+        distance = self.distance_to_home(use_cached_home=True)
+        self.progress("Polygon fence breached %.1fm from home" % distance)
+        if distance < 80:
+            raise NotAchievedException("Union breached %.1fm from home, inside the outer circle" % distance)
+        self.delay_sim_time(5, reason="REPORT must not change mode")
+        self.assert_mode('LOITER')
+        self.set_rc(2, 1500)
+        self.change_mode('RTL')
+        self.wait_disarmed(timeout=120)
+        self.context_pop()
+
+        self.start_subtest("Re-enabling the fence while outside an area takes that area's actions")
+        self.context_push()
+        items = [action(LAND), circle(50)]
+        self.correct_wp_seq_numbers(items)
+        self.check_fence_upload_download(items)
+        self.takeoff(10, mode='LOITER')
+        self.set_rc(2, 1300)
+        self.wait_mode('LAND', timeout=60)
+        self.set_rc(2, 1500)
+        # the pilot takes over, outside the fence, and turns it off and on
+        self.change_mode('LOITER')
+        self.do_fence_disable()
+        self.delay_sim_time(12, reason="manual recovery period ignores breaches")
+        self.assert_mode('LOITER')
+        self.do_fence_enable()
+        self.wait_mode('LAND', timeout=10)
+        self.wait_disarmed(timeout=120)
+        self.context_pop()
+        self.reboot_sitl()  # put the vehicle back at home, inside the fence
+
+        self.start_subtest("Fallback actions are tried in order")
+        # SmartRTL can not be entered without its path buffer
+        self.context_push()
+        self.set_parameter("SRTL_POINTS", 0)
+        self.reboot_sitl()
+        fly_out([action(SMART_RTL, RTL), circle(50)], 'RTL', 50)
+
+        self.start_subtest("FENCE_ACTION is taken once the fence's actions are exhausted")
+        self.set_parameter("FENCE_ACTION", 2)  # always land
+        fly_out([action(SMART_RTL), circle(50)], 'LAND', 50)
+        self.context_pop()
+        self.reboot_sitl()
+
+        def take_over_after_breach(items):
+            '''fly out until the first fence's FENCE_ACTION (RTL), then
+            take over in LOITER, which starts the manual recovery period'''
+            self.correct_wp_seq_numbers(items)
+            self.check_fence_upload_download(items)
+            self.takeoff(10, mode='LOITER')
+            self.set_rc(2, 1300)
+            self.wait_mode('RTL', timeout=60)
+            self.change_mode('LOITER')
+            return self.get_sim_time()
+
+        def finish():
+            self.set_rc(2, 1500)
+            self.change_mode('RTL')
+            self.wait_disarmed(timeout=120)
+
+        self.start_subtest("Fences without actions are not breached again by a further area")
+        # as before per-fence actions: crossing the outer circle while
+        # still outside the inner one is not a new breach
+        self.context_push()
+        take_over_after_breach([circle(30), circle(60)])
+        self.set_rc(2, 1500)
+        self.delay_sim_time(12, reason="manual recovery period ignores breaches")
+        self.set_rc(2, 1300)
+        self.wait_distance_to_home(70, 100, timeout=60)
+        self.set_rc(2, 1500)
+        self.delay_sim_time(3, reason="no new breach")
+        self.assert_mode('LOITER')
+        finish()
+        self.context_pop()
+        self.reboot_sitl()
+
+        def fly_north(speed):
+            self.mav.mav.set_position_target_local_ned_send(
+                0, 1, 1,
+                mavutil.mavlink.MAV_FRAME_LOCAL_NED,
+                (MAV_POS_TARGET_TYPE_MASK.POS_IGNORE |
+                 MAV_POS_TARGET_TYPE_MASK.ACC_IGNORE |
+                 MAV_POS_TARGET_TYPE_MASK.YAW_IGNORE |
+                 MAV_POS_TARGET_TYPE_MASK.YAW_RATE_IGNORE),
+                0, 0, 0,
+                speed, 0, 0,
+                0, 0, 0,
+                0, 0)
+
+        def north_of_home():
+            here = self.get_location()
+            return self.get_distance(home, here) * math.cos(math.radians(self.get_bearing(home, here)))
+
+        def recover_north(items, distance):
+            '''fly north in GUIDED until the first fence's FENCE_ACTION
+            (RTL), then take over in GUIDED, which starts the manual
+            recovery period, and fly on north to distance metres from
+            home within it.  Returns a time no later than the start of
+            the period'''
+            self.correct_wp_seq_numbers(items)
+            self.check_fence_upload_download(items)
+            self.set_rc(3, 1000)  # arming in GUIDED needs zero throttle
+            self.takeoff(10, mode='GUIDED')
+            tstart = self.get_sim_time()
+            while self.mav.flightmode != 'RTL':
+                if self.get_sim_time_cached() - tstart > 60:
+                    raise NotAchievedException("Inner fence not breached")
+                fly_north(5)
+                self.wait_heartbeat()
+            # the period starts when the vehicle takes the mode change
+            recovery_start = self.get_sim_time()
+            self.change_mode('GUIDED')
+            while north_of_home() < distance:
+                if self.get_sim_time_cached() - recovery_start > 9:
+                    raise NotAchievedException("Not %.0fm north within the recovery period (%.1fm north)" %
+                                               (distance, north_of_home()))
+                fly_north(5)
+                self.wait_heartbeat()
+            fly_north(0)
+            return recovery_start
+
+        def band(command, north_min, north_max):
+            '''a polygon across the flight path from north_min to
+            north_max metres north of home'''
+            items = []
+            for (n, e) in [(north_max, 100), (north_max, -100), (north_min, -100), (north_min, 100)]:
+                loc = self.offset_location_ne(home, n, e)
+                items.append(self.create_MISSION_ITEM_INT(
+                    command,
+                    p1=4,
+                    x=int(loc.lat*1e7),
+                    y=int(loc.lng*1e7),
+                    mission_type=FENCE,
+                ))
+            return items
+
+        self.start_subtest("A further area left again during manual recovery is not acted on")
+        # the LAND exclusion area, a band across the flight path 35m to
+        # 55m out, is crossed and left during the recovery period; the
+        # inner circle stays breached
+        self.context_push()
+        recovery_start = recover_north(
+            [circle(30), action(LAND)] + band(mavutil.mavlink.MAV_CMD_NAV_FENCE_POLYGON_VERTEX_EXCLUSION, 35, 55),
+            62)
+        self.delay_sim_time(recovery_start + 13 - self.get_sim_time(), reason="past the recovery period")
+        self.assert_mode('GUIDED')
+        self.change_mode('RTL')
+        self.wait_disarmed(timeout=120)
+        self.context_pop()
+        self.reboot_sitl()
+
+        self.start_subtest("An area breached during manual recovery is acted on when it ends")
+        # leaving the LAND circle during the recovery period, then
+        # crossing a REPORT band, 50m to 55m out, and leaving it again:
+        # the LAND circle is still breached when the period ends
+        self.context_push()
+        recovery_start = recover_north(
+            [circle(30), action(LAND), circle(45), action(REPORT)] +
+            band(mavutil.mavlink.MAV_CMD_NAV_FENCE_POLYGON_VERTEX_EXCLUSION, 50, 55),
+            60)
+        self.assert_mode('GUIDED')  # within the recovery period
+        self.wait_mode('LAND', timeout=recovery_start + 15 - self.get_sim_time())
+        self.wait_disarmed(timeout=120)
+        self.context_pop()
+        self.reboot_sitl()
+
+        self.start_subtest("With INCLUSION_UNION, the union breached during manual recovery takes the area left last")
+        # an action-less exclusion band 30m to 35m out starts the
+        # recovery period; leaving the REPORT circle (40m) keeps the
+        # vehicle inside the union, and leaving the LAND circle (50m)
+        # breaches it
+        self.context_push()
+        self.set_parameter("FENCE_OPTIONS", int(self.get_parameter("FENCE_OPTIONS")) | (1 << 1))
+        recovery_start = recover_north(
+            band(mavutil.mavlink.MAV_CMD_NAV_FENCE_POLYGON_VERTEX_EXCLUSION, 30, 35) +
+            [action(REPORT), circle(40), action(LAND), circle(50)],
+            57)
+        self.assert_mode('GUIDED')  # within the recovery period
+        self.wait_mode('LAND', timeout=recovery_start + 15 - self.get_sim_time())
+        self.wait_disarmed(timeout=120)
+        self.context_pop()
+        self.reboot_sitl()
+
+        self.start_subtest("Turning the fence off and on outside two areas takes the one with actions")
+        # both circles are left, the inner one first; turning the fence
+        # off ends the recovery period, and turning it on again while
+        # outside both takes the outer circle's LAND
+        self.context_push()
+        recover_north([circle(30), action(LAND), circle(45)], 55)
+        self.do_fence_disable()
+        self.do_fence_enable()
+        self.wait_mode('LAND', timeout=10)
+        self.wait_disarmed(timeout=120)
+        self.context_pop()
+        self.reboot_sitl()
+
+        self.start_subtest("An area breached during manual recovery is not acted on once the polygon fence is off")
+        self.context_push()
+        recovery_start = recover_north([circle(30), action(LAND), circle(45)], 55)
+        self.set_parameters({
+            "FENCE_RADIUS": 150,
+            "FENCE_TYPE": 2,  # FENCE_RADIUS only
+        })
+        self.delay_sim_time(recovery_start + 13 - self.get_sim_time(), reason="past the recovery period")
+        self.assert_mode('GUIDED')
+        self.change_mode('RTL')
+        self.wait_disarmed(timeout=120)
+        self.context_pop()
+        self.reboot_sitl()
+
+        self.start_subtest("A radius fence breached with a REPORT area takes FENCE_ACTION")
+        # enabling the fence outside both breaches the FENCE_RADIUS
+        # circle and the REPORT circle in the same check
+        self.context_push()
+        self.set_parameters({
+            "FENCE_TYPE": 6,  # FENCE_RADIUS circle, polygons and circles
+            "FENCE_RADIUS": 50,
+        })
+        items = [action(REPORT), circle(50)]
+        self.correct_wp_seq_numbers(items)
+        self.check_fence_upload_download(items)
+        self.do_fence_disable()
+        self.takeoff(10, mode='LOITER')
+        self.set_rc(2, 1300)
+        self.wait_distance_to_home(70, 100, timeout=60)
+        self.set_rc(2, 1500)
+        self.do_fence_enable()
+        self.wait_mode('RTL', timeout=10)
+        self.wait_disarmed(timeout=120)
+        self.context_pop()
+        self.reboot_sitl()
 
     def HomeCircleInclusionFence_Avoidance(self):
         '''Avoidance holds vehicle inside home-centered circle inclusion fence'''

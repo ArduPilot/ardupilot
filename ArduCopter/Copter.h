@@ -858,6 +858,11 @@ private:
     // fence.cpp
 #if AP_FENCE_ENABLED
     void fence_check();
+#if AP_FENCE_BREACH_ACTIONS_ENABLED
+    void fence_init();
+    bool fence_take_action(uint8_t action);
+#endif  // AP_FENCE_BREACH_ACTIONS_ENABLED
+    bool fence_take_breach_actions();
     void fence_checks_async() override;
 #endif
 

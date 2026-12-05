@@ -4,6 +4,64 @@
 
 #if AP_FENCE_ENABLED
 
+#if AP_FENCE_BREACH_ACTIONS_ENABLED
+// the MAVLink MAV_FENCE_ACTIONs a fence area may carry
+void Copter::fence_init()
+{
+    // not DESCEND: Land uses its position estimate when it has one
+    uint16_t supported = (1U << MAV_FENCE_ACTION_REPORT) |
+                         (1U << MAV_FENCE_ACTION_RTL) |
+                         (1U << MAV_FENCE_ACTION_LAND);
+#if MODE_BRAKE_ENABLED
+    supported |= 1U << MAV_FENCE_ACTION_HOLD;
+#endif  // MODE_BRAKE_ENABLED
+#if MODE_SMARTRTL_ENABLED
+    supported |= 1U << MAV_FENCE_ACTION_SMART_RTL;
+#endif  // MODE_SMARTRTL_ENABLED
+    fence.set_supported_breach_actions(supported);
+}
+
+// try one MAVLink MAV_FENCE_ACTION, returning true if it was taken
+bool Copter::fence_take_action(uint8_t action)
+{
+    switch (action) {
+    case MAV_FENCE_ACTION_REPORT:
+        return true;
+    case MAV_FENCE_ACTION_HOLD:
+        return set_mode(Mode::Number::BRAKE, ModeReason::FENCE_BREACHED);
+    case MAV_FENCE_ACTION_SMART_RTL:
+        return set_mode(Mode::Number::SMART_RTL, ModeReason::FENCE_BREACHED);
+    case MAV_FENCE_ACTION_RTL:
+        return set_mode(Mode::Number::RTL, ModeReason::FENCE_BREACHED);
+    case MAV_FENCE_ACTION_LAND:
+        return set_mode(Mode::Number::LAND, ModeReason::FENCE_BREACHED);
+    default:
+        return false;
+    }
+}
+#endif  // AP_FENCE_BREACH_ACTIONS_ENABLED
+
+// try the breach actions of the fence breached, in order.  Returns
+// false if none was taken, so that FENCE_ACTION's should be.
+bool Copter::fence_take_breach_actions()
+{
+#if AP_FENCE_BREACH_ACTIONS_ENABLED
+    const uint8_t *actions = fence.get_breach_actions();
+    for (uint8_t i=0; i<AC_POLYFENCE_NUM_BREACH_ACTIONS; i++) {
+        if (actions[i] == MAV_FENCE_ACTION_DEFAULT) {
+            break;
+        }
+        if (fence_take_action(actions[i])) {
+            return true;
+        }
+        if (i == AC_POLYFENCE_NUM_BREACH_ACTIONS-1 || actions[i+1] == MAV_FENCE_ACTION_DEFAULT) {
+            GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "Fence actions failed, using FENCE_ACTION");
+        }
+    }
+#endif  // AP_FENCE_BREACH_ACTIONS_ENABLED
+    return false;
+}
+
 // async fence checking io callback at 1Khz
 void Copter::fence_checks_async()
 {
@@ -58,8 +116,7 @@ void Copter::fence_check()
         }
 
         // if the user wants some kind of response and motors are armed
-        const auto fence_act = fence.get_action();
-        if (fence_act != AC_Fence::Action::REPORT_ONLY ) {
+        if (!fence.breach_is_report_only()) {
 
             // disarm immediately if we think we are on the ground or in a manual flight mode with zero throttle
             // don't disarm if the high-altitude fence has been broken because it's likely the user has pulled their throttle to zero to bring it down
@@ -71,8 +128,11 @@ void Copter::fence_check()
                 // if more than 100m outside the fence just force a land
                 if (fence.get_breach_distance(fence_breaches.new_breaches) > AC_FENCE_GIVE_UP_DISTANCE) {
                     set_mode(Mode::Number::LAND, ModeReason::FENCE_BREACHED);
-                } else {
-                    switch (fence_act) {
+                } else if (!fence_take_breach_actions()) {
+                    switch (fence.get_action()) {
+                    case AC_Fence::Action::REPORT_ONLY:
+                        // the fence's own actions could not be taken
+                        break;
                     case AC_Fence::Action::RTL_AND_LAND:
                     default:
                         // switch to RTL, if that fails then Land
