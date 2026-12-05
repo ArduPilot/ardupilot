@@ -269,7 +269,13 @@ protected:
     }
 
     // update the sensor rate for FIFO sensors
-    void _update_sensor_rate(uint16_t &count, uint32_t &start_us, float &rate_hz) const __RAMFUNC__;
+    enum {
+        RATE_STATE_WAIT_FOR_READ = 0,   // skipping the rest of the first FIFO read
+        RATE_STATE_MEASURING,           // counting the first RATE_MEASURE_SAMPLES samples
+        RATE_STATE_MEASURED,            // slowly following the observed rate
+    };
+    void _update_sensor_rate(uint16_t &count, uint32_t &start_us, uint32_t &prev_us,
+                             float &rate_hz, uint8_t &state) const __RAMFUNC__;
 
     // return true if the sensors are still converging and sampling rates could change significantly
     bool sensors_converging() const;
