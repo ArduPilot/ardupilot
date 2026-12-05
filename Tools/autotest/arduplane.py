@@ -1520,6 +1520,34 @@ class AutoTestPlane(vehicle_test_suite.TestSuite):
             raise NotAchievedException("Fence not enabled after RC fail")
         self.do_fence_disable() # Ensure the fence is disabled after test
 
+    def GSOFRawDataLogging(self):
+        '''check GPS_RAW_DATA controls logging on a GSOF receiver'''
+        self.set_parameters({
+            "SIM_GPS1_TYPE": 11,
+            "GPS1_TYPE": 11,
+            "SERIAL3_PROTOCOL": 5,
+            "GPS_RAW_DATA": 0,
+        })
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+        self.context_collect("STATUSTEXT")
+
+        def expect(state, action):
+            self.context_clear_collection("STATUSTEXT")
+            action()
+            self.wait_statustext("SIM_GSOF: logging %s" % state, check_context=True)
+
+        self.start_subtest("Stop logging on disarm when GPS_RAW_DATA is 2")
+        expect("started", lambda: self.set_parameter("GPS_RAW_DATA", 2))
+        self.arm_vehicle()
+        expect("stopped", self.disarm_vehicle)
+        expect("started", self.arm_vehicle)
+        expect("stopped", self.disarm_vehicle)
+
+        self.start_subtest("Always log, then ignore")
+        expect("started", lambda: self.set_parameter("GPS_RAW_DATA", 1))
+        expect("stopped", lambda: self.set_parameter("GPS_RAW_DATA", 0))
+
     def NoShortFailsafe(self):
         '''No short failsafe in auto mode'''
         self.set_parameters({
@@ -16988,6 +17016,7 @@ return update, 200
             self.AuxModeSwitch,
             self.TestRCCamera,
             self.NoShortFailsafe,
+            self.GSOFRawDataLogging,
             self.TestFlaps,
             self.GuidedThrottleNudge,
             self.DO_PARACHUTE,
