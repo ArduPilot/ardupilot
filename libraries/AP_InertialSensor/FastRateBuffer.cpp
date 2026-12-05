@@ -13,7 +13,6 @@
    along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-#include <AP_AHRS/AP_AHRS.h>
 #include "AP_InertialSensor_rate_config.h"
 #include "AP_InertialSensor.h"
 #include "AP_InertialSensor_Backend.h"
@@ -70,13 +69,26 @@ void AP_InertialSensor::set_rate_decimation(uint8_t rdec)
     fast_rate_buffer->set_rate_decimation(rdec);
 }
 
+// the gyro whose samples feed the fast rate buffer, the primary the AHRS sets. A lane switch can move it to a
+// gyro sampling at a different rate
+uint8_t AP_InertialSensor::get_rate_loop_gyro_instance() const
+{
+    return _primary;
+}
+
+// the raw sample rate of the gyro feeding the fast rate buffer, which the samples taken from it are timed by
+uint16_t AP_InertialSensor::get_rate_loop_gyro_rate_hz() const
+{
+    return get_raw_gyro_rate_hz(get_rate_loop_gyro_instance());
+}
+
 // whether or not to push the current gyro sample
 bool AP_InertialSensor::is_rate_loop_gyro_enabled(uint8_t instance) const
 {
     if (!fast_rate_buffer_enabled || fast_rate_buffer == nullptr) {
         return false;
     }
-    return fast_rate_buffer->use_rate_loop_gyro_samples() && instance == AP::ahrs().get_primary_gyro_index();
+    return fast_rate_buffer->use_rate_loop_gyro_samples() && instance == get_rate_loop_gyro_instance();
 }
 
 // whether or not to use the dynamic fifo
