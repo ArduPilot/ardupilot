@@ -21,27 +21,14 @@ bool ModeQRTL::_enter()
         Location destination = plane.calc_best_rally_or_home_location(plane.current_loc, RTL_alt_abs_cm);
         const float dist = plane.current_loc.get_distance(destination);
         const float radius = get_VTOL_return_radius();
-
-        // Climb at least to a cone around home of height of QRTL alt and radius of radius
-        // Always climb up to at least Q_RTL_ALT_MIN, constrain Q_RTL_ALT_MIN between Q_LAND_FINAL_ALT and Q_RTL_ALT
-        const float min_climb = constrain_float(quadplane.qrtl_alt_min_m, quadplane.land_final_alt_m, quadplane.qrtl_alt_m);
-        const float target_alt = MAX(quadplane.qrtl_alt_m * (dist / MAX(radius, dist)), min_climb);
-
-
-#if AP_TERRAIN_AVAILABLE
-        const bool use_terrain = plane.terrain_enabled_in_mode(mode_number());
-#else
-        const bool use_terrain = false;
-#endif
-
-        const float dist_to_climb = target_alt - plane.relative_ground_altitude(RangeFinderUse::CLIMB, use_terrain);
+        const float dist_to_climb = get_VTOL_return_climb_m(dist);
         if (is_positive(dist_to_climb)) {
             // climb before returning, only next waypoint altitude is used
             submode = SubMode::climb;
             plane.next_WP_loc = plane.current_loc;
 #if AP_TERRAIN_AVAILABLE
             int32_t curent_alt_terrain_cm;
-            if (use_terrain && plane.current_loc.get_alt_cm(Location::AltFrame::ABOVE_TERRAIN, curent_alt_terrain_cm)) {
+            if (use_terrain_for_climb() && plane.current_loc.get_alt_cm(Location::AltFrame::ABOVE_TERRAIN, curent_alt_terrain_cm)) {
                 plane.next_WP_loc.set_alt_cm(curent_alt_terrain_cm + dist_to_climb * 100UL, Location::AltFrame::ABOVE_TERRAIN);
                 return true;
             }
@@ -326,6 +313,31 @@ bool ModeQRTL::allows_throttle_nudging() const
 float ModeQRTL::get_VTOL_return_radius() const
 {
     return MAX(fabsf(float(plane.aparm.loiter_radius)), fabsf(float(plane.g.rtl_radius))) * 1.5;
+}
+
+bool ModeQRTL::use_terrain_for_climb() const
+{
+#if AP_TERRAIN_AVAILABLE
+    return plane.terrain_enabled_in_mode(mode_number());
+#else
+    return false;
+#endif
+}
+
+/*
+  height to climb in VTOL flight before returning from dist_m away
+  from the destination, negative if no climb is needed
+ */
+float ModeQRTL::get_VTOL_return_climb_m(float dist_m) const
+{
+    const float radius = get_VTOL_return_radius();
+
+    // Climb at least to a cone around home of height of QRTL alt and radius of radius
+    // Always climb up to at least Q_RTL_ALT_MIN, constrain Q_RTL_ALT_MIN between Q_LAND_FINAL_ALT and Q_RTL_ALT
+    const float min_climb = constrain_float(quadplane.qrtl_alt_min_m, quadplane.land_final_alt_m, quadplane.qrtl_alt_m);
+    const float target_alt = MAX(quadplane.qrtl_alt_m * (dist_m / MAX(radius, dist_m)), min_climb);
+
+    return target_alt - plane.relative_ground_altitude(RangeFinderUse::CLIMB, use_terrain_for_climb());
 }
 
 #endif
