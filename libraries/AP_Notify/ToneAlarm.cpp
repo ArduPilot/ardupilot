@@ -27,6 +27,7 @@
 #include <stdio.h>
 
 #include <AP_Filesystem/AP_Filesystem.h>
+#include <GCS_MAVLink/GCS.h>
 
 extern const AP_HAL::HAL& hal;
 
@@ -107,7 +108,14 @@ bool AP_ToneAlarm::init()
     }
 #if AP_NOTIFY_TONEALARM_ENABLED
     if (!hal.util->toneAlarm_init(pNotify->get_buzzer_types())) {
-        return false;
+#if AP_NOTIFY_SEND_TUNES_TO_GCS_ENABLED
+        // with no buzzer hardware we still play tunes so they can be
+        // sent to the GCS
+        if (!pNotify->option_is_set(AP_Notify::Option::SEND_TUNES_TO_GCS))
+#endif  // AP_NOTIFY_SEND_TUNES_TO_GCS_ENABLED
+        {
+            return false;
+        }
     }
 #endif
 
@@ -168,6 +176,10 @@ void AP_ToneAlarm::play_tune(const char *str)
     strncpy(_tone_buf, str, AP_NOTIFY_TONEALARM_TONE_BUF_SIZE);
     _tone_buf[AP_NOTIFY_TONEALARM_TONE_BUF_SIZE-1] = 0;
     _mml_player.play(_tone_buf);
+
+#if AP_NOTIFY_SEND_TUNES_TO_GCS_ENABLED
+    AP::notify().tune_played(_tone_buf);
+#endif  // AP_NOTIFY_SEND_TUNES_TO_GCS_ENABLED
 }
 
 void AP_ToneAlarm::stop_cont_tone()
@@ -469,3 +481,34 @@ void AP_Notify::handle_play_tune(const mavlink_message_t &msg)
     play_tune(_tone_buf);
 }
 #endif
+
+#if AP_NOTIFY_MAVLINK_PLAY_TUNE_V2_SUPPORT_ENABLED
+/*
+ *  handle a PLAY_TUNE_V2 message.  MMLPlayer accepts QBasic 1.1 PLAY
+ *  strings as well as the modern MML additions (V for volume, R for
+ *  rests)
+ */
+void AP_Notify::handle_play_tune_v2(const mavlink_message_t &msg)
+{
+    mavlink_play_tune_v2_t packet;
+    mavlink_msg_play_tune_v2_decode(&msg, &packet);
+
+    switch (packet.format) {
+    case TUNE_FORMAT_QBASIC1_1:
+    case TUNE_FORMAT_MML_MODERN:
+        break;
+    default:
+        GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "PLAY_TUNE_V2: unsupported format %u", (unsigned)packet.format);
+        return;
+    }
+
+    char tune[AP_NOTIFY_TONEALARM_TONE_BUF_SIZE] {};  // ~100 bytes
+    const size_t len = strnlen(packet.tune, sizeof(packet.tune));
+    if (len >= sizeof(tune)) {
+        GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "PLAY_TUNE_V2: tune truncated to %u chars", unsigned(sizeof(tune)-1));
+    }
+    memcpy(tune, packet.tune, MIN(len, sizeof(tune)-1));
+
+    play_tune(tune);
+}
+#endif  // AP_NOTIFY_MAVLINK_PLAY_TUNE_V2_SUPPORT_ENABLED
