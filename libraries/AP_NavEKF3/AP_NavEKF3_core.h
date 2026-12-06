@@ -797,7 +797,7 @@ private:
 
     // helper functions for readIMUData
     bool readDeltaVelocity(uint8_t ins_index, Vector3F &dVel, ftype &dVel_dt);
-    bool readDeltaAngle(uint8_t ins_index, Vector3F &dAng, ftype &dAng_dt);
+    bool readDeltaAngle(uint8_t ins_index, Vector3F &dAng, Vector3F &dAngNotched, ftype &dAng_dt);
 
     // helper functions for correcting IMU data
     void correctDeltaAngle(Vector3F &delAng, ftype delAngDT, uint8_t gyro_index);
@@ -1240,6 +1240,7 @@ private:
     output_elements outputDataNew;  // output state data at the current time step
     output_elements outputDataDelayed; // output state data at the current time step
     Vector3F delAngCorrection;      // correction applied to delta angles used by output observer to track the EKF
+    Vector3F delAngOutput;          // delta angle integrated by the output observer, may be notch filtered (rad)
     Vector3F velErrintegral;        // integral of output predictor NED velocity tracking error (m)
     Vector3F posErrintegral;        // integral of output predictor NED position tracking error (m.sec)
     ftype badImuVelErrIntegral;     // integral of output predictor D velocity tracking error when bad IMU data is detected (m)
