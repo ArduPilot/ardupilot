@@ -318,17 +318,15 @@ void AP_OSD_ParamSetting::update()
 // update parameter settings from the named parameter
 bool AP_OSD_ParamSetting::set_by_name(const char* name, uint8_t config_type, float pmin, float pmax, float pincr)
 {
-    AP_Param::ParamToken token = AP_Param::ParamToken {};
-    ap_var_type type;
-    AP_Param* param = AP_Param::find_by_name(name, &type, &token);
+    AP_Param::FoundParamInfo found;
 
-    if (param == nullptr) {
+    if (!AP_Param::find_by_name(name, found)) {
         // leave unchanged
         return false;
     } else {
-        _current_token = token;
-        _param_type = type;
-        _param = param;
+        _current_token = found.token;
+        _param_type = found.var_type;
+        _param = found.param;
         enabled.set_and_save_ifchanged(true);
     }
 
