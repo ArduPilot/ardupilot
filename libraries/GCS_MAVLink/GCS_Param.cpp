@@ -278,11 +278,11 @@ void GCS_MAVLINK::handle_param_set(const mavlink_message_t &msg)
     uint16_t parameter_flags = 0;
     vp = AP_Param::find(key, &var_type, &parameter_flags);
     if (vp == nullptr) {
-        send_param_error(msg, packet, MAV_PARAM_ERROR_DOES_NOT_EXIST);
+        send_param_error(msg, packet.param_id, MAV_PARAM_ERROR_DOES_NOT_EXIST);
         return;
     }
     if (isnan(packet.param_value) || isinf(packet.param_value)) {
-        send_param_error(msg, packet, MAV_PARAM_ERROR_VALUE_OUT_OF_RANGE);
+        send_param_error(msg, packet.param_id, MAV_PARAM_ERROR_VALUE_OUT_OF_RANGE);
         send_parameter_value(key, var_type, vp->cast_to_float(var_type));
         return;
     }
@@ -296,7 +296,7 @@ void GCS_MAVLINK::handle_param_set(const mavlink_message_t &msg)
         // the value instead of us.
         if (gcs().get_allow_param_set()) {
             GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "Param write denied (%s)", key);
-            send_param_error(msg, packet, MAV_PARAM_ERROR_PERMISSION_DENIED);
+            send_param_error(msg, packet.param_id, MAV_PARAM_ERROR_PERMISSION_DENIED);
         }
         // send the readonly value
         send_parameter_value(key, var_type, old_value);
@@ -428,13 +428,13 @@ void GCS_MAVLINK::param_io_timer(void)
 /*
   A variant of send_param_error which sends based off the received mavlink message information
  */
-void GCS_MAVLINK::send_param_error(const mavlink_message_t &msg, const mavlink_param_set_t &param_set, MAV_PARAM_ERROR error)
+void GCS_MAVLINK::send_param_error(const mavlink_message_t &msg, const char *param_id_in, MAV_PARAM_ERROR error)
 {
     if (!HAVE_PAYLOAD_SPACE(chan, PARAM_ERROR)) {
         return;
     }
     char param_id[MAVLINK_MSG_PARAM_ERROR_FIELD_PARAM_ID_LEN] {};
-    strncpy_noterm(param_id, param_set.param_id, ARRAY_SIZE(param_id));
+    strncpy_noterm(param_id, param_id_in, ARRAY_SIZE(param_id));
     mavlink_msg_param_error_send(
         chan,
         msg.sysid,
