@@ -447,9 +447,18 @@ void NavEKF3_core::readIMUData(bool startPredictEnabled)
     imuDataNew.accel_index = accel_index_active;
     
     // Get delta angle data from primary gyro or primary if not available
-    readDeltaAngle(gyro_index_active, imuDataNew.delAng, imuDataNew.delAngDT);
+    Vector3F delAngNotched;
+    const bool haveDelAng = readDeltaAngle(gyro_index_active, imuDataNew.delAng, delAngNotched, imuDataNew.delAngDT);
     imuDataNew.delAngDT = MAX(imuDataNew.delAngDT, 1.0e-4f);
     imuDataNew.gyro_index = gyro_index_active;
+
+    // the output predictor can optionally integrate notch filtered delta angles
+    // to keep motor noise out of the attitude output
+    if (haveDelAng && frontend->option_is_enabled(NavEKF3::Option::NotchedOutputPredictor)) {
+        delAngOutput = delAngNotched;
+    } else {
+        delAngOutput = imuDataNew.delAng;
+    }
 
     // Get current time stamp
     imuDataNew.time_ms = imuSampleTime_ms;
@@ -763,14 +772,16 @@ void NavEKF3_core::readGpsYawData()
 
 // read the delta angle and corresponding time interval from the IMU
 // return false if data is not available
-bool NavEKF3_core::readDeltaAngle(uint8_t ins_index, Vector3F &dAng, ftype &dAngDT) {
+bool NavEKF3_core::readDeltaAngle(uint8_t ins_index, Vector3F &dAng, Vector3F &dAngNotched, ftype &dAngDT) {
     const auto &ins = dal.ins();
 
     if (ins_index < ins.get_gyro_count()) {
         Vector3f dAngF;
+        Vector3f dAngNotchedF;
         float dAngDTF;
-        ins.get_delta_angle(ins_index, dAngF, dAngDTF);
+        ins.get_delta_angle(ins_index, dAngF, dAngNotchedF, dAngDTF);
         dAng = dAngF.toftype();
+        dAngNotched = dAngNotchedF.toftype();
         dAngDT = dAngDTF;
         return true;
     }
