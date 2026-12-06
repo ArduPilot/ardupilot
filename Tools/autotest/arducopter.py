@@ -27906,6 +27906,11 @@ end
 local PARAM_A = bind_add_param("A", 5, 22)
 local PARAM_B = bind_add_param("B", 1, 33)
 
+-- a failed init() must leave the object unbound, not bound to its old parameter
+local rebound = Parameter(PARAM_TABLE_PREFIX .. "A")
+assert(not rebound:init(PARAM_TABLE_PREFIX .. "NO_SUCH"), 'init of a missing parameter succeeded')
+assert(rebound:get() == nil, 'failed init kept the previous binding')
+
 function update()
   gcs:send_text(3, string.format("test script running"))
   return update, 1000
@@ -27918,6 +27923,19 @@ return update, 1000
         self.wait_statustext('test script running')
         self.assert_parameter_value('TST_A', 22)
         self.assert_parameter_value('TST_B', 33)
+
+        # the table's unused slots have an empty name; an empty name
+        # must still not be found
+        self.start_subtest("Empty parameter name with a script parameter table")
+        self.context_push()
+        self.context_collect('PARAM_ERROR')
+        self.send_set_parameter_direct("", 1)
+        self.assert_received_message_field_values('PARAM_ERROR', {
+            "param_id": '',
+            "error": mavutil.mavlink.MAV_PARAM_ERROR_DOES_NOT_EXIST,
+        }, check_context=True, very_verbose=True)
+        self.context_pop()
+        self.assert_parameter_value('TST_A', 22)
 
         all_params = self.fetch_all_parameters()
         for pname in "TST_A", "TST_B":
