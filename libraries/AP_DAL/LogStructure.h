@@ -145,6 +145,11 @@ struct log_RISH {
 // @Field: DADT: delta-angle-delta-time
 // @Field: Flags: use-accel, use-gyro, delta-vel-valid, delta-accel-valid
 // @Field: I: IMU instance
+// @Field: U1: unused1
+// @Field: U2: unused2
+// @Field: NDAX: x-axis notch filtered delta-angle
+// @Field: NDAY: y-axis notch filtered delta-angle
+// @Field: NDAZ: z-axis notch filtered delta-angle
 struct log_RISI {
     Vector3f delta_velocity;
     Vector3f delta_angle;
@@ -155,6 +160,11 @@ struct log_RISI {
     uint8_t get_delta_velocity_ret:1;
     uint8_t get_delta_angle_ret:1;
     uint8_t instance;
+    uint8_t unused1;    // 2 bytes of padding so delta_angle_notched is aligned
+    uint8_t unused2;
+    // new fields must be added at the end so that older logs can still be replayed,
+    // Replay sets delta_angle_notched to delta_angle for logs that do not have it
+    Vector3f delta_angle_notched;
     uint8_t _end;
 };
 
@@ -675,7 +685,7 @@ struct log_RTER {
     { LOG_RISH_MSG, RLOG_SIZE(RISH),                                   \
       "RISH", "HBBfBB", "LR,PG,PA,LD,AC,GC", "------", "------" }, \
     { LOG_RISI_MSG, RLOG_SIZE(RISI),                                   \
-      "RISI", "ffffffffBB", "DVX,DVY,DVZ,DAX,DAY,DAZ,DVDT,DADT,Flags,I", "---------#", "----------" }, \
+      "RISI", "ffffffffBBBBfff", "DVX,DVY,DVZ,DAX,DAY,DAZ,DVDT,DADT,Flags,I,U1,U2,NDAX,NDAY,NDAZ", "---------#-----", "---------------" }, \
     { LOG_RISJ_MSG, RLOG_SIZE(RISJ),                                   \
       "RISJ", "ffB", "GBL,GBI,I", "--#", "---" }, \
     { LOG_RASH_MSG, RLOG_SIZE(RASH),                                   \
