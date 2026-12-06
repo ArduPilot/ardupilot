@@ -204,6 +204,10 @@ void LR_MsgHandler_RISH::process_message(uint8_t *msgbytes)
 void LR_MsgHandler_RISI::process_message(uint8_t *msgbytes)
 {
     MSG_CREATE(RISI, msgbytes);
+    if (f.length < 3 + offsetof(log_RISI, delta_angle_notched) + sizeof(msg.delta_angle_notched)) {
+        // older logs do not have the notch filtered delta angle
+        msg.delta_angle_notched = msg.delta_angle;
+    }
     AP::dal().handle_message(msg);
 }
 void LR_MsgHandler_RISJ::process_message(uint8_t *msgbytes)
