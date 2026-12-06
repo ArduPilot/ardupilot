@@ -21032,6 +21032,37 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             )
         self.wait_disarmed()
 
+    def SMART_RTL_ALT_FINAL_M(self):
+        '''Check SMART_RTL holds at RTL_ALT_FINAL_M above home when home is not at the EKF origin altitude'''
+        self.takeoff(20, mode='GUIDED')
+
+        # set home to the current location, 20m above the EKF origin.
+        # This also restarts the SmartRTL path here, as happens when a
+        # vehicle is armed at a different height to where it booted
+        self.run_cmd(mavutil.mavlink.MAV_CMD_DO_SET_HOME, p1=1)
+        self.context_get().context_pop_requires_reboot = True
+
+        # local position targets are relative to the EKF origin
+        self.fly_guided_move_local(30, 0, 30)
+        self.fly_guided_move_local(30, 30, 30)
+
+        target_alt = 1
+        self.set_parameter('RTL_ALT_FINAL_M', target_alt)
+        self.change_mode('SMART_RTL')
+
+        # Expect to return and hold 1m above home.  Before the fix the
+        # vehicle descended towards 1m above the EKF origin, i.e. to the
+        # ground 20m below home
+        self.wait_distance_to_home(0, 3, timeout=120, use_cached_home=False)
+        self.wait_altitude(target_alt - 0.5, target_alt + 0.5, relative=True, timeout=60, minimum_duration=10)
+        if not self.armed():
+            raise NotAchievedException("Should still be armed")
+        self.assert_mode('SMART_RTL')
+
+        # home is 20m above the ground, so allow time to land
+        self.change_mode('LAND')
+        self.wait_disarmed(timeout=120)
+
     def get_ground_effect_duration_from_current_onboard_log(self, bit, ignore_multi=False):
         '''returns a duration in seconds we were expecting to interact with
         the ground.  Will die if there's more than one such block of
@@ -28004,6 +28035,7 @@ return update, 1000
             self.RTL_ALT_FINAL_M,
             self.MissionRTLAltFinalContinue,
             self.SMART_RTL_EnterLeave,
+            self.SMART_RTL_ALT_FINAL_M,
             self.SMART_RTL_Repeat,
             self.RTL_TO_RALLY,
             self.Replay,
