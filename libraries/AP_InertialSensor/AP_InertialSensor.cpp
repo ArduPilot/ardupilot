@@ -2165,9 +2165,9 @@ check_sample:
 
 
 /*
-  get delta angles
+  get delta angles, both unfiltered and after the harmonic notch filters
  */
-bool AP_InertialSensor::get_delta_angle(uint8_t i, Vector3f &delta_angle, float &delta_angle_dt) const
+bool AP_InertialSensor::get_delta_angle(uint8_t i, Vector3f &delta_angle, Vector3f &delta_angle_notched, float &delta_angle_dt) const
 {
     if (_delta_angle_valid[i] && _delta_angle_dt[i] > 0) {
         delta_angle_dt = _delta_angle_dt[i];
@@ -2178,11 +2178,17 @@ bool AP_InertialSensor::get_delta_angle(uint8_t i, Vector3f &delta_angle, float 
 
     if (_delta_angle_valid[i]) {
         delta_angle = _delta_angle[i];
+#if AP_INERTIALSENSOR_HARMONICNOTCH_ENABLED
+        delta_angle_notched = _delta_angle_notched[i];
+#else
+        delta_angle_notched = delta_angle;
+#endif
         return true;
     } else if (get_gyro_health(i)) {
         // provide delta angle from raw gyro, so we use the same code
         // at higher level
         delta_angle = get_gyro(i) * get_delta_time();
+        delta_angle_notched = delta_angle;
         return true;
     }
     return false;
@@ -2795,7 +2801,8 @@ void AP_InertialSensor::send_uart_data(void)
     data.length = sizeof(data);
     data.timestamp_us = AP_HAL::micros();
 
-    get_delta_angle(get_first_usable_gyro(), data.delta_angle, data.delta_angle_dt);
+    Vector3f delta_angle_notched;
+    get_delta_angle(get_first_usable_gyro(), data.delta_angle, delta_angle_notched, data.delta_angle_dt);
     get_delta_velocity(get_first_usable_accel(), data.delta_velocity, data.delta_velocity_dt);
 
     data.counter = uart.counter++;
