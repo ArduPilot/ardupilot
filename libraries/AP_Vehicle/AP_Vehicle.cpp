@@ -1045,6 +1045,20 @@ bool AP_Vehicle::poweroff_pending() const
 // flashing LEDs as appropriate
 void AP_Vehicle::reboot(bool hold_in_bootloader)
 {
+    prepare_for_reboot();
+    hal.scheduler->reboot(hold_in_bootloader);
+}
+
+#if HAL_ENABLE_DFU_BOOT
+void AP_Vehicle::reboot_to_rom_bootloader()
+{
+    prepare_for_reboot();
+    hal.util->boot_to_dfu();
+}
+#endif  // HAL_ENABLE_DFU_BOOT
+
+void AP_Vehicle::prepare_for_reboot()
+{
     SRV_Channels::prepare_for_reboot();
 
     // Notify might want to blink some LEDs:
@@ -1067,8 +1081,6 @@ void AP_Vehicle::reboot(bool hold_in_bootloader)
 #if HAL_WITH_IO_MCU
     iomcu.soft_reboot();
 #endif
-
-    hal.scheduler->reboot(hold_in_bootloader);
 }
 
 #if OSD_ENABLED
@@ -1260,6 +1272,26 @@ bool AP_Vehicle::motors_takeoff_check(float rpm_min, float rpm_max)
     if (!motors->armed()) {
         takeoff_check_state.warning_ms = now_ms;
         return false;
+    }
+
+    // once the motors have actually left ground idle the takeoff has
+    // been allowed; RPM is expected to leave the takeoff window, so
+    // the check is moot - and must not warn.  A blocked takeoff never
+    // advances the spool state, so this cannot mask a genuine block.
+    // SPOOLING_DOWN counts as having left ground idle too: it is only
+    // reached after the motors have been above ground idle in this
+    // arming, and taking off again from there goes through
+    // SPOOLING_UP, so the only state left warning is the one the
+    // warning is for - sitting at ground idle awaiting permission.
+    switch (motors->get_spool_state()) {
+    case AP_Motors::SpoolState::SHUT_DOWN:
+    case AP_Motors::SpoolState::GROUND_IDLE:
+        break;
+    case AP_Motors::SpoolState::SPOOLING_UP:
+    case AP_Motors::SpoolState::THROTTLE_UNLIMITED:
+    case AP_Motors::SpoolState::SPOOLING_DOWN:
+        takeoff_check_state.warning_ms = now_ms;
+        return true;
     }
 
     // check ESCs are sending RPM at expected level

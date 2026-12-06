@@ -156,6 +156,7 @@ jobs:
                 if (
                   filename.startsWith(vehicle) ||
                   filename.startsWith(`Tools/autotest/${vehicle}_Test`) ||
+                  filename.toLowerCase().includes(`_${label.toLowerCase()}.`) ||
                   filename === `Tools/autotest/${vehicle.toLowerCase()}.py`
                 ) {
                   labels.add(label);

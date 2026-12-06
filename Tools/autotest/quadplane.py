@@ -1589,6 +1589,78 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
                 raise NotAchievedException("Changed throttle output on mode change to QHOVER")
         self.disarm_vehicle()
 
+    def TailsitterTransition(self):
+        '''simple transition for tailsitter'''
+        self.customise_SITL_commandline(
+            [],
+            defaults_filepath=self.model_defaults_filepath('plane-tailsitter'),
+            model="plane-tailsitter",
+            wipe=True,
+        )
+        self.reboot_sitl()
+
+        self.fly_simple_transition('Transition FW done')
+
+        self.assert_transition_state_logging((10, 11, 12), [10, 12, 11, 10])
+
+    def assert_transition_state_logging(self, allowed_states, expected_states):
+        '''check that QTUN.Trn in the current onboard log only took values
+        from allowed_states and passed through expected_states in order'''
+        dfreader = self.dfreader_for_current_onboard_log()
+        states = []
+        while True:
+            m = dfreader.recv_match(type='QTUN')
+            if m is None:
+                break
+            if len(states) == 0 or states[-1] != m.Trn:
+                states.append(m.Trn)
+        self.progress(f"QTUN.Trn sequence: {states}")
+        if any(s not in allowed_states for s in states):
+            raise NotAchievedException(f"QTUN.Trn {states} not all in {allowed_states}")
+        remaining = iter(states)
+        if not all(s in remaining for s in expected_states):
+            raise NotAchievedException(f"QTUN.Trn {states} does not pass through {expected_states}")
+
+    def fly_simple_transition(self, transition_done_text):
+        '''take off in VTOL, transition to fixed-wing, fly for a while
+        and return in QRTL, failing on any ground strike before the
+        final landing descent and on a hard one at any time'''
+        self.context_push()
+        self.install_message_hook_context(vehicle_test_suite.TestSuite.FailFastHardGroundStrike(self, 5))
+        self.takeoff(30, mode='GUIDED')
+        self.context_push()
+        self.install_message_hook_context(vehicle_test_suite.TestSuite.FailFastStatusText(self, "SIM Hit ground"))
+        self.context_collect('STATUSTEXT')
+        self.set_rc(3, 2000)
+        self.change_mode('FBWA')
+        self.wait_statustext(transition_done_text, check_context=True, timeout=120)
+        self.delay_sim_time(10, reason="fly fixed-wing")
+        self.change_mode('QRTL')
+        self.wait_statustext('Land final started', check_context=True, timeout=300)
+        self.context_pop()
+        self.wait_disarmed(timeout=300)
+        self.context_pop()
+
+    def SLTTransition(self):
+        '''simple transition for separate lift thrust quadplane'''
+        self.fly_simple_transition('Transition done')
+
+        self.assert_transition_state_logging((0, 1, 2), [0, 1, 2])
+
+    def CopterTailsitterTransition(self):
+        '''simple transition for copter tailsitter'''
+        self.customise_SITL_commandline(
+            [],
+            defaults_filepath=self.model_defaults_filepath('quadplane-copter_tailsitter'),
+            model="quadplane-copter_tailsitter",
+            wipe=True,
+        )
+        self.reboot_sitl()
+
+        self.fly_simple_transition('Transition FW done')
+
+        self.assert_transition_state_logging((10, 11, 12), [10, 12, 11, 10])
+
     def CopterTailsitter(self):
         '''copter tailsitter test'''
         self.customise_SITL_commandline(
@@ -3649,8 +3721,11 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             'Q_TKOFF_RPM_MIN': 900,
             'Q_TKOFF_RPM_MAX': 1100,
         })
+        # take off far enough that the climb outlasts the check's 2s
+        # warning timer: a 1m takeoff finishes while the timer is still
+        # running, so it only sometimes caught the spurious warning
         self.upload_simple_relhome_mission([
-            (mavutil.mavlink.MAV_CMD_NAV_VTOL_TAKEOFF, 0, 0, 1),
+            (mavutil.mavlink.MAV_CMD_NAV_VTOL_TAKEOFF, 0, 0, 5),
             (mavutil.mavlink.MAV_CMD_NAV_VTOL_LAND, 0, 0, 0),
         ])
         self.change_mode('AUTO')
@@ -3689,6 +3764,7 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
 
     def PlaneWindFailsafe(self):
         '''test the plane-wind-failsafe.lua example script'''
+        self.install_lua_coverage_context()
         self.install_example_script_context("plane-wind-failsafe.lua")
         self.set_parameters({
             "SCR_ENABLE": 1,
@@ -3767,6 +3843,8 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
         self.wait_altitude(-5, 1, relative=True, timeout=60)
         self.wait_disarmed(timeout=60)
         self.zero_throttle()
+
+        self.lua_coverage_report(self.script_example_source_path("plane-wind-failsafe.lua"))
 
     def HighServoFunctionDefault(self):
         '''check that stale constructor set_default() is purged when param_overrides are loaded'''
@@ -4714,6 +4792,8 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             self.TestLogDownload,
             self.QRTLGradualAltDescent,
             self.QAssist,
+            self.SLTTransition,
+            self.CopterTailsitterTransition,
             self.CopterTailsitter,
             self.ICEngine,
             self.ICEngineMission,
@@ -4782,6 +4862,7 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             self.Weathervane,
             self.GyroFFT,
             self.Tailsitter,
+            self.TailsitterTransition,
             self.ICEngineRPMGovernor,
             self.MidAirDisarmDisallowed,
             self.GUIDEDToAUTO,

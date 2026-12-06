@@ -950,6 +950,20 @@ void Tailsitter_Transition::VTOL_update()
     restart();
 }
 
+// return the transition state for logging
+Transition::LogEnum Tailsitter_Transition::get_log_enum() const
+{
+    switch (transition_state) {
+    case State::ANGLE_WAIT_FW:
+        return LogEnum::TAILSITTER_ANGLE_WAIT_FW;
+    case State::ANGLE_WAIT_VTOL:
+        return LogEnum::TAILSITTER_ANGLE_WAIT_VTOL;
+    case State::DONE:
+        break;
+    }
+    return LogEnum::TAILSITTER_DONE;
+}
+
 // return true if we should show VTOL view
 bool Tailsitter_Transition::show_vtol_view() const
 {

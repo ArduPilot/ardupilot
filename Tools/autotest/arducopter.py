@@ -881,7 +881,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.arm_vehicle()
         self.disarm_vehicle()
 
-        # this will move but won't arc (it should...):
+        # the arc follows a takeoff so is not preloaded; WPArcSplineDefinedStart checks it is flown as an arc
         self.start_subtest("Should move if no start waypoint")
         self.context_push()
         self.start_flying_simple_relhome_mission([
@@ -1119,6 +1119,333 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             (mavutil.mavlink.MAV_CMD_NAV_ARC_WAYPOINT, 90, 0, 20, {"p1": 90}),
             (mavutil.mavlink.MAV_CMD_NAV_RETURN_TO_LAUNCH, 0, 0, 0),
         ])
+
+    def WPArcSplineDefinedStart(self):
+        '''arc and spline waypoints are curved only from a start the mission defines'''
+        self.set_parameters({
+            "AUTO_OPTIONS": 3,
+        })
+
+        def offset_from_chord(pos, start, end):
+            '''distance from the chord, positive on the side a clockwise arc bulges to'''
+            chord = (end[0] - start[0], end[1] - start[1])
+            rel = (pos[0] - start[0], pos[1] - start[1])
+            return (chord[1] * rel[0] - chord[0] * rel[1]) / math.hypot(chord[0], chord[1])
+
+        def fly_checking_legs(items, legs, during_flight=None, start=None):
+            '''fly items and check the shape of each leg in legs.  legs maps seq to a list of
+            (name, kind, start NE, end NE), one per visit.  A start of None is the vehicle's
+            position when the item becomes current.  kind is "arc" for a clockwise 180 degree
+            arc, which must bulge to the clockwise side by close to half the chord length,
+            "spline" for a spline, which must leave the chord, or "straight" for a leg that
+            must stay on the chord.
+            during_flight, if given, is called once the vehicle is flying the mission.
+            start, if given, replaces starting the mission from the ground with the items'''
+            visits = {seq: [] for seq in legs}
+            current_seq = [None]
+            position = [None]
+
+            def record_offset(mav, m):
+                m_type = m.get_type()
+                if m_type == 'LOCAL_POSITION_NED':
+                    position[0] = (m.x, m.y)
+                    if current_seq[0] not in legs:
+                        return
+                    visit = visits[current_seq[0]][-1]
+                    if visit is None:
+                        return
+                    (start, end, max_offset, min_offset) = visit
+                    if start is None:
+                        start = position[0]
+                    offset = offset_from_chord(position[0], start, end)
+                    visits[current_seq[0]][-1] = (start, end, max(max_offset, offset), min(min_offset, offset))
+                    return
+                if m_type != 'MISSION_CURRENT' or m.seq == current_seq[0]:
+                    return
+                current_seq[0] = m.seq
+                if m.seq not in legs:
+                    return
+                visit = len(visits[m.seq])
+                if visit >= len(legs[m.seq]):
+                    visits[m.seq].append(None)
+                    return
+                (_, _, start, end) = legs[m.seq][visit]
+                visits[m.seq].append((start, end, 0.0, 0.0))
+
+            self.change_mode('STABILIZE')  # needed to ensure Copter mission state machine works
+            self.context_push()
+            self.install_message_hook_context(record_offset)
+            if start is not None:
+                start(items)
+            else:
+                self.start_flying_simple_relhome_mission(items)
+            if during_flight is not None:
+                during_flight()
+            self.wait_disarmed(timeout=600)
+            self.context_pop()
+
+            failures = []
+            for (seq, expected) in legs.items():
+                for (visit, (name, kind, _, _)) in enumerate(expected):
+                    if visit >= len(visits[seq]) or visits[seq][visit] is None:
+                        failures.append(f"{name} was not flown")
+                        continue
+                    (start, end, max_offset, min_offset) = visits[seq][visit]
+                    chord = math.hypot(end[0] - start[0], end[1] - start[1])
+                    sagitta = 0.5 * chord
+                    peak = max(max_offset, -min_offset)
+                    self.progress(f"{name}: offset from chord {min_offset:.1f}m to {max_offset:.1f}m, chord {chord:.1f}m")
+                    if kind == "arc":
+                        if max_offset < 0.7 * sagitta:
+                            failures.append(f"{name} was flown straight or the wrong way")
+                        elif max_offset > 1.3 * sagitta:
+                            failures.append(f"{name} was flown too large")
+                    elif kind == "spline":
+                        if peak < 0.1 * chord:
+                            failures.append(f"{name} was flown straight")
+                    elif peak > 0.1 * sagitta:
+                        failures.append(f"{name} was not flown straight")
+            return failures
+
+        def loiter_turns(n, e, radius):
+            loc = self.offset_location_ne(self.home_position_as_location(), n, e)
+            return self.create_MISSION_ITEM_INT(
+                mavutil.mavlink.MAV_CMD_NAV_LOITER_TURNS,
+                p1=1,
+                p3=radius,
+                x=int(loc.lat * 1e7),
+                y=int(loc.lng * 1e7),
+                z=20,
+                frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT_INT,
+            )
+
+        failures = []
+
+        self.start_subtest("Arcs after each kind of navigation command")
+        failures.extend(fly_checking_legs([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_ARC_WAYPOINT, 0, 40, 20, {"p1": 180}),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 0, 60, 20, {"p1": 1}),
+            (mavutil.mavlink.MAV_CMD_NAV_ARC_WAYPOINT, 40, 60, 20, {"p1": 180}),
+            (mavutil.mavlink.MAV_CMD_NAV_SPLINE_WAYPOINT, 60, 60, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_ARC_WAYPOINT, 60, 20, 20, {"p1": 180}),
+            (mavutil.mavlink.MAV_CMD_NAV_LOITER_TIME, 60, 0, 20,
+             {"p1": 1, "frame": mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT_INT}),
+            (mavutil.mavlink.MAV_CMD_NAV_ARC_WAYPOINT, 100, 0, 20, {"p1": 180}),
+            (mavutil.mavlink.MAV_CMD_NAV_LOITER_TO_ALT, 120, 0, 30),
+            (mavutil.mavlink.MAV_CMD_NAV_ARC_WAYPOINT, 120, 40, 30, {"p1": 180}),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 120, 60, 20),
+            self.create_MISSION_ITEM_INT(mavutil.mavlink.MAV_CMD_NAV_DELAY, p1=1),
+            (mavutil.mavlink.MAV_CMD_NAV_ARC_WAYPOINT, 80, 60, 20, {"p1": 180}),
+            loiter_turns(80, 80, 10),
+            (mavutil.mavlink.MAV_CMD_NAV_ARC_WAYPOINT, 80, 110, 20, {"p1": 180}),
+            (mavutil.mavlink.MAV_CMD_NAV_RETURN_TO_LAUNCH, 0, 0, 0),
+        ], {
+            2: [("arc after takeoff", "arc", (0, 0), (0, 40))],
+            4: [("arc after waypoint with a hold time", "arc", (0, 60), (40, 60))],
+            6: [("arc after spline", "arc", (60, 60), (60, 20))],
+            8: [("arc after loiter time", "arc", (60, 0), (100, 0))],
+            10: [("arc after loiter to alt", "arc", (120, 0), (120, 40))],
+            13: [("arc after waypoint then delay", "arc", (120, 60), (80, 60))],
+            15: [("arc after loiter turns", "arc", None, (80, 110))],
+        }))
+
+        # the hold before the jump stops the arc being preloaded, so the
+        # jump starts it from that waypoint, where the vehicle is
+        self.start_subtest("Jump to an arc")
+        failures.extend(fly_checking_legs([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 10, 0, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_ARC_WAYPOINT, 10, 40, 20, {"p1": 180}),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 50, 40, 20, {"p1": 1}),
+            self.create_MISSION_ITEM_INT(mavutil.mavlink.MAV_CMD_DO_JUMP, p1=3, p2=1),
+            (mavutil.mavlink.MAV_CMD_NAV_RETURN_TO_LAUNCH, 0, 0, 0),
+        ], {
+            3: [("arc after its waypoint", "arc", (10, 0), (10, 40)),
+                ("arc reached by a jump", "arc", (50, 40), (10, 40))],
+        }))
+
+        # Copter cannot fly NAV_ALTITUDE_WAIT so skips it, and the guided limit
+        # ends NAV_GUIDED_ENABLE where the vehicle holds; neither preloads the arc
+        self.start_subtest("Arcs after a skipped command and after guided")
+        failures.extend(fly_checking_legs([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 0, 10, 20),
+            self.create_MISSION_ITEM_INT(mavutil.mavlink.MAV_CMD_NAV_ALTITUDE_WAIT, p1=20, p2=1),
+            (mavutil.mavlink.MAV_CMD_NAV_ARC_WAYPOINT, 40, 10, 20, {"p1": 180}),
+            self.create_MISSION_ITEM_INT(mavutil.mavlink.MAV_CMD_DO_GUIDED_LIMITS, p1=2),
+            self.create_MISSION_ITEM_INT(mavutil.mavlink.MAV_CMD_NAV_GUIDED_ENABLE, p1=1),
+            (mavutil.mavlink.MAV_CMD_NAV_ARC_WAYPOINT, 40, 50, 20, {"p1": 180}),
+            (mavutil.mavlink.MAV_CMD_NAV_RETURN_TO_LAUNCH, 0, 0, 0),
+        ], {
+            4: [("arc after skipped command", "arc", (0, 10), (40, 10))],
+            7: [("arc after guided", "arc", None, (40, 50))],
+        }))
+
+        # a skipped command at the start of the mission is not a defined start for the arc after it
+        self.start_subtest("Arc after a skipped first command")
+
+        def start_in_air(items):
+            self.takeoff(20, mode='GUIDED')
+            self.upload_simple_relhome_mission(items)
+            # entering AUTO with MIS_RESTART set starts the mission from its first command
+            self.set_parameter("MIS_RESTART", 1)
+            self.change_mode('AUTO')
+            self.set_parameter("MIS_RESTART", 0)
+
+        failures.extend(fly_checking_legs([
+            self.create_MISSION_ITEM_INT(mavutil.mavlink.MAV_CMD_NAV_ALTITUDE_WAIT, p1=20, p2=1),
+            (mavutil.mavlink.MAV_CMD_NAV_ARC_WAYPOINT, 0, 40, 20, {"p1": 180}),
+            (mavutil.mavlink.MAV_CMD_NAV_RETURN_TO_LAUNCH, 0, 0, 0),
+        ], {
+            2: [("arc after skipped first command", "straight", None, (0, 40))],
+        }, start=start_in_air))
+
+        # setting the current command to an arc starts it from where the vehicle is holding
+        self.start_subtest("Set current to an arc")
+
+        def set_current_to_arc():
+            self.wait_current_waypoint(3, timeout=120)
+            self.delay_sim_time(5, reason="hold on the LOITER_TIME")
+            self.set_current_waypoint(5)
+
+        failures.extend(fly_checking_legs([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 0, 10, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_LOITER_TIME, 20, 0, 20,
+             {"p1": 60, "frame": mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT_INT}),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 20, 40, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_ARC_WAYPOINT, 60, 40, 20, {"p1": 180}),
+            (mavutil.mavlink.MAV_CMD_NAV_RETURN_TO_LAUNCH, 0, 0, 0),
+        ], {
+            5: [("arc after set current", "straight", None, (60, 40))],
+        }, during_flight=set_current_to_arc))
+
+        # the mission resumes on the arc from where the vehicle stopped in LOITER
+        self.start_subtest("Resume on an arc")
+
+        def resume_on_arc():
+            self.wait_current_waypoint(3, timeout=120)
+            self.change_mode('LOITER')
+            self.wait_groundspeed(0, 0.5, minimum_duration=3)
+            self.set_current_waypoint(4)
+            self.change_mode('AUTO')
+
+        failures.extend(fly_checking_legs([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 0, 10, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 40, 10, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_ARC_WAYPOINT, 40, 50, 20, {"p1": 180}),
+            (mavutil.mavlink.MAV_CMD_NAV_RETURN_TO_LAUNCH, 0, 0, 0),
+        ], {
+            4: [("arc after resume", "straight", None, (40, 50))],
+        }, during_flight=resume_on_arc))
+
+        # restarting a completed mission on an arc starts it from where the vehicle loiters
+        self.start_subtest("Restart on an arc after the mission completed")
+
+        def wait_mission_complete():
+            self.wait_message_field_values('MISSION_CURRENT', {
+                'mission_state': mavutil.mavlink.MISSION_STATE_COMPLETE,
+            }, timeout=120)
+
+        def restart_on_arc():
+            wait_mission_complete()
+            self.wait_groundspeed(0, 0.5, minimum_duration=3)
+            self.set_current_waypoint_using_mav_cmd_do_set_mission_current(seq=3, reset=1)
+            self.wait_current_waypoint(3, timeout=10)
+            self.wait_current_waypoint(4, timeout=120)
+            wait_mission_complete()
+            self.change_mode('RTL')
+
+        failures.extend(fly_checking_legs([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 0, 10, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_ARC_WAYPOINT, 40, 10, 20, {"p1": 180}),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 40, 50, 20),
+        ], {
+            3: [("arc after its waypoint", "arc", (0, 10), (40, 10)),
+                ("arc after restart of a completed mission", "straight", None, (40, 10))],
+        }, during_flight=restart_on_arc))
+
+        # each spline is followed by a waypoint that a spline leg curves towards
+        self.start_subtest("Splines")
+
+        def set_current_to_spline():
+            self.wait_current_waypoint(8, timeout=240)
+            self.delay_sim_time(5, reason="hold on the LOITER_TIME")
+            self.set_current_waypoint(10)
+
+        failures.extend(fly_checking_legs([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 0, 40, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_SPLINE_WAYPOINT, 40, 40, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 40, 0, 20),
+            loiter_turns(40, -20, 10),
+            (mavutil.mavlink.MAV_CMD_NAV_SPLINE_WAYPOINT, 80, -10, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 80, 30, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_LOITER_TIME, 100, 30, 20,
+             {"p1": 60, "frame": mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT_INT}),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 100, 60, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_SPLINE_WAYPOINT, 140, 60, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 140, 20, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_RETURN_TO_LAUNCH, 0, 0, 0),
+        ], {
+            3: [("spline after waypoint", "spline", (0, 40), (40, 40))],
+            6: [("spline after loiter turns", "spline", None, (80, -10))],
+            10: [("spline after set current", "straight", None, (140, 60))],
+        }, during_flight=set_current_to_spline))
+
+        # Dijkstra's detours the leg to (90, 0) around the exclusion polygon.  With fast
+        # waypoints it preloads the arc again when the detour ends, so the arc keeps its
+        # shape because it still starts from its own waypoint, and the vehicle keeps its
+        # speed through the corner instead of stopping there to start the arc
+        self.start_subtest("Arc after a Dijkstra's detour")
+        self.context_set_speedup(4)
+        self.set_parameters({
+            "FENCE_ENABLE": 1,
+            "OA_TYPE": 2,        # Dijkstra's
+            "OA_OPTIONS": 4,     # allow fast waypoints
+        })
+        self.reboot_sitl()
+        self.upload_fences_from_locations([
+            (mavutil.mavlink.MAV_CMD_NAV_FENCE_POLYGON_VERTEX_EXCLUSION, [
+                self.offset_location_ne(self.home_position_as_location(), 30, -40),
+                self.offset_location_ne(self.home_position_as_location(), 60, -40),
+                self.offset_location_ne(self.home_position_as_location(), 60, 10),
+                self.offset_location_ne(self.home_position_as_location(), 30, 10),
+            ]),
+        ])
+        corner_speed = [None]
+
+        def record_corner_speed(mav, m):
+            if m.get_type() != 'LOCAL_POSITION_NED' or math.hypot(m.x - 90, m.y) > 10:
+                return
+            speed = math.hypot(m.vx, m.vy)
+            if corner_speed[0] is None or speed < corner_speed[0]:
+                corner_speed[0] = speed
+
+        self.context_push()
+        self.install_message_hook_context(record_corner_speed)
+        failures.extend(fly_checking_legs([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 90, 0, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_ARC_WAYPOINT, 90, 40, 20, {"p1": 180}),
+            (mavutil.mavlink.MAV_CMD_NAV_RETURN_TO_LAUNCH, 0, 0, 0),
+        ], {
+            3: [("arc after a Dijkstra's detour", "arc", (90, 0), (90, 40))],
+        }))
+        self.context_pop()
+        if corner_speed[0] is None:
+            failures.append("arc after a Dijkstra's detour did not pass its corner")
+        else:
+            self.progress(f"arc after a Dijkstra's detour: lowest speed at the corner {corner_speed[0]:.1f}m/s")
+            if corner_speed[0] < 3:
+                failures.append(f"arc after a Dijkstra's detour slowed to {corner_speed[0]:.1f}m/s at its corner")
+        self.clear_fence()
+
+        if len(failures) > 0:
+            raise NotAchievedException(f"{failures}")
 
     # test circle speed - should be constant degrees/second:
     def CircleSpeed(self):
@@ -2844,6 +3171,63 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             "Fence test failed to reach home (%fm distance) - "
             "timed out after %u seconds" % (home_distance, timeout,))
 
+    def FenceActionAutoRTL(self):
+        '''Test FENCE_ACTION 9: Auto RTL, else RTL, else Land'''
+        self.set_parameters({
+            "FENCE_ENABLE": 1,
+            "FENCE_TYPE": 2,        # circle
+            "FENCE_RADIUS": 100,
+            "FENCE_ACTION": 9,
+            "AVOID_ENABLE": 0,
+            "AUTO_OPTIONS": 3,
+        })
+
+        alt = 10
+        mission = [
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, alt),        # 1
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 300, 0, alt),     # 2
+            (mavutil.mavlink.MAV_CMD_DO_LAND_START, 0, 0, alt),      # 3
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 20, 0, alt),      # 4
+            (mavutil.mavlink.MAV_CMD_NAV_RETURN_TO_LAUNCH, 0, 0, 0),  # 5
+        ]
+
+        def fly_loiter_into_fence(want_mode):
+            self.takeoff(alt, mode="LOITER")
+            self.progress("Flying north until the fence is breached")
+            self.set_rc(2, 1100)
+            self.wait_mode(want_mode, timeout=60)
+            self.set_rc(2, 1500)
+
+        self.change_mode("LOITER")
+        self.wait_ready_to_arm()
+        self.poll_home_position(quiet=False)
+
+        self.start_subtest("No landing sequence: falls back to RTL")
+        self.clear_mission(mavutil.mavlink.MAV_MISSION_TYPE_MISSION)
+        fly_loiter_into_fence("RTL")
+        self.wait_disarmed(timeout=120)
+        self.zero_throttle()
+        self.end_subtest("No landing sequence: falls back to RTL")
+
+        self.start_subtest("Breach in LOITER enters AUTO_RTL")
+        self.upload_simple_relhome_mission(mission)
+        self.change_mode("LOITER")
+        self.wait_ready_to_arm()
+        fly_loiter_into_fence("AUTO_RTL")
+        self.assert_current_waypoint(4)
+        self.wait_disarmed(timeout=120)
+        self.zero_throttle()
+        self.end_subtest("Breach in LOITER enters AUTO_RTL")
+
+        self.start_subtest("Breach in AUTO enters AUTO_RTL")
+        self.start_flying_simple_relhome_mission(mission)
+        self.wait_current_waypoint(2)
+        self.wait_mode("AUTO_RTL", timeout=60)
+        self.assert_current_waypoint(4)
+        self.wait_disarmed(timeout=120)
+        self.zero_throttle()
+        self.end_subtest("Breach in AUTO enters AUTO_RTL")
+
     # MaxAltFence - fly up until you hit the fence ceiling
     def max_alt_fence_frame(self, frame, alt, expected_breach_alt, terrain=0):
         self.start_subtest("Test Max Alt Fence in frame %u" % frame)
@@ -3177,6 +3561,34 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         # the circle subtest left the vehicle 60m out, and a test has to end
         # where it started, so come home rather than landing where we are
         self.do_RTL()
+
+    def FenceBreachEKFFailsafeLand(self):
+        '''EKF failsafe must change to LAND while in fence RTL with FENCE_OPTIONS bit 0 set'''
+        self.set_parameters({
+            "FENCE_ENABLE": 1,
+            "AVOID_ENABLE": 0,
+            "FENCE_TYPE": 1,        # alt max
+            "FENCE_ALT_MAX": 50,
+            "FENCE_ACTION": 1,      # RTL or Land
+            "FENCE_OPTIONS": 1,     # Plane only, must not block Copter mode changes
+        })
+        self.takeoff(40, mode="LOITER")
+        self.progress("Lowering the altitude fence well below the vehicle")
+        self.set_parameter("FENCE_ALT_MAX", 10)
+        self.wait_mode("RTL", timeout=30)
+        self.context_collect('STATUSTEXT')
+        self.progress("Failing the GPS to trigger the EKF failsafe")
+        self.set_parameter('SIM_GPS1_ENABLE', 0)
+        try:
+            self.wait_mode("LAND", timeout=30)
+        except AutoTestTimeoutException:
+            if self.statustext_in_collections("Mode change to Land failed: in fence recovery"):
+                raise NotAchievedException("EKF failsafe LAND refused by the fence mode-change lock")
+            raise
+        self.assert_fence_breached()  # else the old lock was not tested
+        self.wait_disarmed(timeout=120)
+        self.set_parameter('SIM_GPS1_ENABLE', 1)
+        self.reboot_sitl()  # reset the EKF after flying without GPS
 
     # MaxAltFence - fly up until you hit the fence ceiling
     def MaxAltFence(self):
@@ -7568,6 +7980,162 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         # and must still be talking to us afterwards
         self.wait_heartbeat()
         self.wait_heartbeat()
+
+    def auto_rtl_recursion_mission_items(self):
+        '''return a mission whose AUTO_RTL join starts a command that requests AUTO_RTL'''
+        home = self.home_position_as_location()
+
+        # AUTO_RTL joins the return path and starts the DO_AUX_FUNCTION.  That
+        # command requests AUTO_RTL again, which attempts to start the same
+        # mission command before its first invocation has returned.  This
+        # previously recursed until the main thread stack overflowed.
+        # Co-located navigation items ensure closest-leg selection starts at
+        # the unsupported command instead of bypassing the malformed chain.
+        return [
+            self.create_MISSION_ITEM_INT(188),  # MAV_CMD_DO_RETURN_PATH_START
+            # This Plane-only navigation command is skipped by Copter.
+            self.create_MISSION_ITEM_INT(
+                mavutil.mavlink.MAV_CMD_NAV_CONTINUE_AND_CHANGE_ALT,
+                x=int(home.lat * 1e7),
+                y=int(home.lng * 1e7),
+                z=0,
+                frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT_INT,
+            ),
+            self.create_MISSION_ITEM_INT(
+                mavutil.mavlink.MAV_CMD_DO_AUX_FUNCTION,
+                p1=99,  # AUX_FUNC::AUTO_RTL
+                p2=2,   # AuxSwitchPos::HIGH
+            ),
+            self.create_MISSION_ITEM_INT(
+                mavutil.mavlink.MAV_CMD_NAV_WAYPOINT,
+                x=int(home.lat * 1e7),
+                y=int(home.lng * 1e7),
+                frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT_INT,
+            ),
+            self.create_MISSION_ITEM_INT(mavutil.mavlink.MAV_CMD_DO_LAND_START),
+            self.create_MISSION_ITEM_INT(
+                mavutil.mavlink.MAV_CMD_NAV_LAND,
+                x=int(home.lat * 1e7),
+                y=int(home.lng * 1e7),
+                frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT_INT,
+            ),
+        ]
+
+    def AutoRTLRecursion(self):
+        '''Test an AUTO_RTL request made by a mission command is rejected'''
+
+        self.wait_ready_to_arm()
+        self.upload_simple_relhome_mission(self.auto_rtl_recursion_mission_items())
+
+        self.context_collect('STATUSTEXT')
+        self.change_mode('AUTO_RTL')
+        self.wait_statustext("Auto RTL failed: nested request", check_context=True)
+
+        # the first request must still join the return path and the main loop must keep running
+        self.wait_statustext("Return path started", check_context=True)
+        self.wait_heartbeat()
+        self.wait_heartbeat()
+        if self.armed():
+            raise NotAchievedException("Vehicle armed during recursion test")
+
+    def AutoRTLRecursionNoPosition(self):
+        '''Test a rejected AUTO_RTL request leaves the active mode unchanged without a position estimate'''
+
+        # Exercise the same recursion while airborne without a horizontal
+        # position estimate.  The nested AUTO entry completes the mission
+        # before AUTO is active; its completion callback must not switch the
+        # active ALT_HOLD mode to LAND.
+        self.wait_ready_to_arm()
+        home = self.home_position_as_location()
+        mission_items = self.auto_rtl_recursion_mission_items()
+        mission_items[3] = self.create_MISSION_ITEM_INT(
+            mavutil.mavlink.MAV_CMD_NAV_CONTINUE_AND_CHANGE_ALT,
+            x=int(home.lat * 1e7),
+            y=int(home.lng * 1e7),
+            z=0,
+            frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT_INT,
+        )
+        self.upload_simple_relhome_mission(mission_items[:4])
+        self.set_parameters({
+            "GPS1_TYPE": 2,
+            "SIM_GPS1_ENABLE": 0,
+            "EK3_SRC1_POSXY": 0,
+            "EK3_SRC1_VELZ": 0,
+            "EK3_SRC1_VELXY": 0,
+        })
+        self.reboot_sitl()
+        self.delay_sim_time(30, reason="accels/gyros to settle")
+
+        expected_ekf_flags = (mavutil.mavlink.ESTIMATOR_ATTITUDE |
+                              mavutil.mavlink.ESTIMATOR_VELOCITY_VERT |
+                              mavutil.mavlink.ESTIMATOR_POS_VERT_ABS |
+                              mavutil.mavlink.ESTIMATOR_CONST_POS_MODE)
+        if self.get_parameter("AHRS_EKF_TYPE") == 2:
+            expected_ekf_flags |= mavutil.mavlink.ESTIMATOR_PRED_POS_HORIZ_REL
+        self.wait_ekf_flags(expected_ekf_flags, 0, timeout=120)
+
+        self.change_mode('STABILIZE')
+        self.arm_vehicle()
+        self.takeoff(10, require_absolute=False, mode='ALT_HOLD')
+        self.context_collect('STATUSTEXT')
+        self.run_cmd_do_set_mode(
+            "AUTO_RTL",
+            want_result=mavutil.mavlink.MAV_RESULT_FAILED,
+        )
+        self.wait_statustext("Auto RTL failed: nested request", check_context=True)
+        self.assert_mode_is('ALT_HOLD')
+
+        self.disarm_vehicle(force=True)
+
+    def AutoRTLRecursionInAuto(self):
+        '''Test a rejected AUTO_RTL request made while in AUTO lands when there is no position estimate'''
+
+        # When AUTO is already active, nested command dispatch can complete
+        # its mission while handling an AUTO_RTL request.  The completion
+        # callback must fall back to LAND only after the recursion unwinds.
+        self.wait_ready_to_arm()
+        home = self.home_position_as_location()
+        mission_items = self.auto_rtl_recursion_mission_items()
+        mission_items[3] = self.create_MISSION_ITEM_INT(
+            mavutil.mavlink.MAV_CMD_NAV_CONTINUE_AND_CHANGE_ALT,
+            x=int(home.lat * 1e7),
+            y=int(home.lng * 1e7),
+            z=0,
+            frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT_INT,
+        )
+        self.set_parameter("FS_EKF_ACTION", 0)
+        self.upload_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 0, 0, 10),
+            (mavutil.mavlink.MAV_CMD_NAV_LOITER_UNLIM, 0, 0, 10),
+        ])
+        self.takeoff(10, mode='LOITER')
+        self.change_mode('AUTO')
+        self.upload_simple_relhome_mission(mission_items[:4])
+        self.set_parameters({
+            "SIM_GPS1_ENABLE": 0,
+            "EK3_SRC1_POSXY": 0,
+            "EK3_SRC1_VELZ": 0,
+            "EK3_SRC1_VELXY": 0,
+        })
+        expected_ekf_flags = (mavutil.mavlink.ESTIMATOR_ATTITUDE |
+                              mavutil.mavlink.ESTIMATOR_VELOCITY_VERT |
+                              mavutil.mavlink.ESTIMATOR_POS_VERT_ABS |
+                              mavutil.mavlink.ESTIMATOR_CONST_POS_MODE)
+        if self.get_parameter("AHRS_EKF_TYPE") == 2:
+            expected_ekf_flags |= mavutil.mavlink.ESTIMATOR_PRED_POS_HORIZ_REL
+        self.wait_ekf_flags(expected_ekf_flags, 0, timeout=120)
+        self.context_collect('STATUSTEXT')
+        self.run_cmd_do_set_mode(
+            "AUTO_RTL",
+            want_result=mavutil.mavlink.MAV_RESULT_FAILED,
+        )
+        self.wait_statustext("Auto RTL failed: nested request", check_context=True)
+        self.wait_mode('LAND')
+
+        self.disarm_vehicle(force=True)
+        # without a position estimate the vehicle drifts and cannot fly back
+        # to the startup location, so restart the simulation
+        self.reboot_sitl()
 
     def MissionUnstartableNavCommandLoop(self):
         '''Test a mission ends when its jump loop holds only a nav command the vehicle cannot start'''
@@ -22447,6 +23015,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.SetModesViaModeSwitch,
             self.WPArcs2,
             self.WPArcDelay,
+            self.WPArcSplineDefinedStart,
             self.BatteryFailsafeBrakeLandNoGPS,
             self.AC_Avoidance_Proximity,
             self.AC_Avoidance_Fence,
@@ -22644,6 +23213,8 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.ThrowDoubleDrop,
             self.HorizontalFence,
             self.FenceTypeChangeTakesEffect,
+            self.FenceActionAutoRTL,
+            self.FenceBreachEKFFailsafeLand,
             self.MaxAltFence,
             self.ModeAltHold,
             self.OpticalFlow,
@@ -22750,6 +23321,9 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.MissionIndexValidity,
             self.MAV_CMD_DO_SET_MISSION_CURRENT_no_nav_command,
             self.MissionUnstartableNavCommandLoop,
+            self.AutoRTLRecursion,
+            self.AutoRTLRecursionNoPosition,
+            self.AutoRTLRecursionInAuto,
             self.RPLidarA2,
             self.MAV_CMD_NAV_TAKEOFF_no_location,
             self.DualTuningChannels,

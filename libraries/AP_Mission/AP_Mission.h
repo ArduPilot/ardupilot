@@ -629,6 +629,14 @@ public:
         return _prev_nav_cmd_index;
     }
 
+    /// nav_cmd_follows_prev - true if the current nav command was started because the previous
+    ///     nav command completed or was skipped.  False if it was started from outside the sequence:
+    ///     mission start, resume, set_current_cmd or a restart of the current command
+    bool nav_cmd_follows_prev() const
+    {
+        return _flags.nav_cmd_follows_prev;
+    }
+
     /// get_prev_nav_cmd_with_wp_index - returns the previous "navigation" commands index that contains a waypoint (i.e. position in the mission command list)
     ///     if there was no previous nav command it returns AP_MISSION_CMD_INDEX_NONE
     ///     we do not return the entire command to save on RAM
@@ -845,6 +853,7 @@ private:
     struct Mission_Flags {
         mission_state state;
         bool nav_cmd_loaded;         // true if a "navigation" command has been loaded into _nav_cmd
+        bool nav_cmd_follows_prev;   // true if _nav_cmd was started because the previous nav command completed or was skipped
         bool do_cmd_loaded;          // true if a "do"/"conditional" command has been loaded into _do_cmd
         bool do_cmd_all_done;        // true if all "do"/"conditional" commands have been completed (stops unnecessary searching through eeprom for do commands)
         bool in_landing_sequence;   // true if the mission has jumped to a landing

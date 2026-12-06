@@ -414,6 +414,7 @@ protected:
     Vector3p _origin_ned_m;              // origin of the current leg in meters (NED frame)
     Vector3p _destination_ned_m;         // destination of the current leg in meters (NED frame)
     Vector3p _next_destination_ned_m;    // destination of the next leg in meters (NED frame)
+    float _next_arc_rad;                 // signed arc angle of the next leg in radians (0 for straight)
     float _track_dt_scalar;              // scalar to reduce or increase the advancement along the track (0.0–1.0)
     float _offset_vel_ms;                // filtered horizontal speed target (used for terrain following or pause handling)
     float _offset_accel_mss;             // filtered horizontal acceleration target (used for terrain following or pause handling)
