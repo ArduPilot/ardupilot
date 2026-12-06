@@ -54,7 +54,11 @@ void ModeSmartRTL::set_submode(SubMode submode)
         // wp destination is data-dependent and set by the caller
         break;
     case SubMode::DESCEND:
-        set_descent_target_alt(get_alt_final_m() * 100);
+        if (!set_descent_target_alt_above_home_m(get_alt_final_m())) {
+            // can't hold at RTL_ALT_FINAL_M without a valid target, land instead
+            set_submode(SubMode::LAND);
+            return;
+        }
         descent_start();
         break;
     case SubMode::LAND:
