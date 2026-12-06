@@ -36,10 +36,13 @@ int lua_new_Parameter(lua_State *L) {
 // init by name
 bool Parameter::init(const char *name)
 {
-    vp = AP_Param::find(name, &vtype);
-    if (vp == nullptr) {
+    AP_Param::FoundParamInfo found;
+    if (!AP_Param::find(name, found)) {
+        vp = nullptr;
         return false;
     }
+    vp = found.param;
+    vtype = found.var_type;
     return true;
 }
 
