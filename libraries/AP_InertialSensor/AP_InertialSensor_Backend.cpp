@@ -196,6 +196,11 @@ void AP_InertialSensor_Backend::_publish_gyro(uint8_t instance, const Vector3f &
 
     _imu._delta_angle_acc[instance].zero();
     _imu._delta_angle_acc_dt[instance] = 0;
+
+#if AP_INERTIALSENSOR_HARMONICNOTCH_ENABLED
+    _imu._delta_angle_notched[instance] = _imu._delta_angle_notched_acc[instance];
+    _imu._delta_angle_notched_acc[instance].zero();
+#endif
 }
 
 
@@ -224,8 +229,9 @@ void AP_InertialSensor_Backend::save_gyro_window(const uint8_t instance, const V
 
 /*
   apply harmonic notch and low pass gyro filters
+  gyro_notched is set to the gyro after the notch filters but before the low pass
  */
-Vector3f AP_InertialSensor_Backend::apply_gyro_filters(const uint8_t instance, const Vector3f &gyro)
+Vector3f AP_InertialSensor_Backend::apply_gyro_filters(const uint8_t instance, const Vector3f &gyro, Vector3f &gyro_notched)
 {
     uint8_t filter_phase = 0;
     save_gyro_window(instance, gyro, filter_phase++);
@@ -255,6 +261,7 @@ Vector3f AP_InertialSensor_Backend::apply_gyro_filters(const uint8_t instance, c
         save_gyro_window(instance, gyro_filtered, filter_phase++);
     }
 #endif  // AP_INERTIALSENSOR_HARMONICNOTCH_ENABLED
+    gyro_notched = gyro_filtered;
 
     // apply the low pass filter last to attenuate any notch induced noise
     gyro_filtered = _imu._gyro_filter[instance].apply(gyro_filtered);
@@ -271,6 +278,7 @@ Vector3f AP_InertialSensor_Backend::apply_gyro_filters(const uint8_t instance, c
         }
 #endif
         gyro_filtered = _imu._gyro_filtered[instance];
+        gyro_notched = gyro;
     }
 
 #if AP_INERTIALSENSOR_FAST_SAMPLE_WINDOW_ENABLED
@@ -359,6 +367,9 @@ void AP_InertialSensor_Backend::_notify_new_gyro_raw_sample(uint8_t instance,
             // zero accumulator if sensor was unhealthy for 0.1s
             _imu._delta_angle_acc[instance].zero();
             _imu._delta_angle_acc_dt[instance] = 0;
+#if AP_INERTIALSENSOR_HARMONICNOTCH_ENABLED
+            _imu._delta_angle_notched_acc[instance].zero();
+#endif
             dt = 0;
             delta_angle.zero();
         }
@@ -375,7 +386,15 @@ void AP_InertialSensor_Backend::_notify_new_gyro_raw_sample(uint8_t instance,
         _imu._last_raw_gyro[instance] = gyro;
 
         // apply gyro filters and sample for FFT
-        gyro_filtered = apply_gyro_filters(instance, gyro);
+        Vector3f gyro_notched;
+        gyro_filtered = apply_gyro_filters(instance, gyro, gyro_notched);
+
+#if AP_INERTIALSENSOR_HARMONICNOTCH_ENABLED
+        // integrate the notch filtered gyro, keeping the coning
+        // correction from the unfiltered gyro
+        _imu._delta_angle_notched_acc[instance] += (gyro_notched + _imu._last_notched_gyro[instance]) * 0.5f * dt + delta_coning;
+        _imu._last_notched_gyro[instance] = gyro_notched;
+#endif
 
         _imu._new_gyro_data[instance] = true;
     }
@@ -444,6 +463,9 @@ void AP_InertialSensor_Backend::_notify_new_delta_angle(uint8_t instance, const 
             // zero accumulator if sensor was unhealthy for 0.1s
             _imu._delta_angle_acc[instance].zero();
             _imu._delta_angle_acc_dt[instance] = 0;
+#if AP_INERTIALSENSOR_HARMONICNOTCH_ENABLED
+            _imu._delta_angle_notched_acc[instance].zero();
+#endif
             dt = 0;
             delta_angle.zero();
         }
@@ -460,7 +482,15 @@ void AP_InertialSensor_Backend::_notify_new_delta_angle(uint8_t instance, const 
         _imu._last_raw_gyro[instance] = gyro;
 
         // apply gyro filters and sample for FFT
-        gyro_filtered = apply_gyro_filters(instance, gyro);
+        Vector3f gyro_notched;
+        gyro_filtered = apply_gyro_filters(instance, gyro, gyro_notched);
+
+#if AP_INERTIALSENSOR_HARMONICNOTCH_ENABLED
+        // integrate the notch filtered gyro, keeping the coning
+        // correction from the unfiltered gyro
+        _imu._delta_angle_notched_acc[instance] += gyro_notched * dt + delta_coning;
+        _imu._last_notched_gyro[instance] = gyro_notched;
+#endif
 
         _imu._new_gyro_data[instance] = true;
     }

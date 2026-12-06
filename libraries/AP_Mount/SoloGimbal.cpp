@@ -225,7 +225,8 @@ void SoloGimbal::readVehicleDeltaAngle(uint8_t ins_index, Vector3f &dAng) {
 
     if (ins_index < ins.get_gyro_count()) {
         float dAng_dt;
-        if (!ins.get_delta_angle(ins_index,dAng, dAng_dt)) {
+        Vector3f dAngNotched;
+        if (!ins.get_delta_angle(ins_index, dAng, dAngNotched, dAng_dt)) {
             dAng = ins.get_gyro(ins_index) / ins.get_loop_rate_hz();
         }
     }

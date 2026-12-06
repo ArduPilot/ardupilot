@@ -37,8 +37,10 @@ public:
     float get_gyro_bias_init_dps(uint8_t instance) const { return _RISJ[instance].gyro_bias_init_dps; }
     const Vector3f     &get_gyro(uint8_t i) const { return gyro_filtered[i]; }
     const Vector3f     &get_gyro() const { return get_gyro(_primary_gyro); }
-    bool get_delta_angle(uint8_t i, Vector3f &delta_angle, float &delta_angle_dt) const {
+    // delta_angle_notched is integrated from the notch filtered gyro
+    bool get_delta_angle(uint8_t i, Vector3f &delta_angle, Vector3f &delta_angle_notched, float &delta_angle_dt) const {
         delta_angle = _RISI[i].delta_angle;
+        delta_angle_notched = _RISI[i].delta_angle_notched;
         delta_angle_dt = _RISI[i].delta_angle_dt;
         return _RISI[i].get_delta_angle_ret;
     }

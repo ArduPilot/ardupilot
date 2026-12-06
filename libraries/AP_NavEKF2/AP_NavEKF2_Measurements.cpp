@@ -668,7 +668,8 @@ bool NavEKF2_core::readDeltaAngle(uint8_t ins_index, Vector3F &dAng, ftype &dAng
     if (ins_index < ins.get_gyro_count()) {
         Vector3f dAngF;
         float dAng_dtF;
-        ins.get_delta_angle(ins_index, dAngF, dAng_dtF);
+        Vector3f dAngNotchedF;
+        ins.get_delta_angle(ins_index, dAngF, dAngNotchedF, dAng_dtF);
         dAng = dAngF.toftype();
         dAng_dt = dAng_dtF;
         dAng_dt = MAX(dAng_dt,1.0e-4f);

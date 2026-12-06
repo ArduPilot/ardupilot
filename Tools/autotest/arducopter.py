@@ -14256,6 +14256,80 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
                 "Notch-per-motor peak was higher than single-notch peak %fdB > %fdB" %
                 (esc_peakdb2, esc_peakdb1))
 
+    def attitude_noise_rms(self, tstart, tend, min_hz=30):
+        '''return the rms (deg) of the logged roll and pitch above min_hz
+        between the two times (in seconds since boot)'''
+        mlog = self.dfreader_for_current_onboard_log()
+        times = []
+        roll = []
+        pitch = []
+        while True:
+            # ANG is the attitude logged at the loop rate
+            m = mlog.recv_match(type="ANG")
+            if m is None:
+                break
+            t = m.TimeUS * 1.0e-6
+            if t < tstart or t > tend:
+                continue
+            times.append(t)
+            roll.append(m.Roll)
+            pitch.append(m.Pitch)
+        if len(times) < 1000:
+            raise NotAchievedException("Only got %u ANG messages" % len(times))
+        sample_rate = 1.0 / numpy.median(numpy.diff(times))
+        if sample_rate < 4 * min_hz:
+            raise NotAchievedException("ANG logging rate too low (%.0fHz)" % sample_rate)
+        freq = numpy.fft.rfftfreq(len(times), 1.0 / sample_rate)
+        ret = []
+        for data in roll, pitch:
+            data = numpy.array(data)
+            spectrum = numpy.fft.rfft(data - numpy.mean(data)) / len(data)
+            # single sided spectrum, so twice the power in each bin
+            ret.append(math.sqrt(2 * numpy.sum(numpy.abs(spectrum[freq >= min_hz])**2)))
+        return ret
+
+    def EKF3NotchedOutputPredictor(self):
+        '''check EK3_OPTIONS notch filtered output predictor removes motor noise from the attitude'''
+        self.set_parameters({
+            "LOG_BITMASK": int(self.get_parameter("LOG_BITMASK")) | 1,  # fast attitude logging
+            "LOG_FILE_RATEMAX": 0,  # the autotest default limits ANG to 10Hz, the motor noise needs the full rate
+            "SIM_VIB_MOT_MAX": 120,  # motor noise at about 70Hz in the hover
+            "SIM_GYR1_RND": 20,
+            "SIM_ESC_TELEM": 1,
+            "INS_HNTCH_ENABLE": 1,
+            "INS_HNTCH_FREQ": 30,
+            "INS_HNTCH_REF": 1.0,
+            "INS_HNTCH_ATT": 50,
+            "INS_HNTCH_BW": 15,
+            "INS_HNTCH_MODE": 3,  # ESC telemetry
+            "EK3_OPTIONS": 0,
+        })
+        self.reboot_sitl()
+
+        self.takeoff(10, mode="ALT_HOLD")
+
+        # the gyro noise should be seen in the attitude
+        (tstart_raw, tend_raw, _) = self.hover_for_interval(15)
+
+        # use the notch filtered delta angles in the output predictor
+        self.set_parameter("EK3_OPTIONS", 16)
+        self.delay_sim_time(2, reason='option to take effect')
+        (tstart_notched, tend_notched, _) = self.hover_for_interval(15)
+
+        self.do_RTL()
+
+        noise_raw = self.attitude_noise_rms(tstart_raw, tend_raw)
+        noise_notched = self.attitude_noise_rms(tstart_notched, tend_notched)
+        self.progress("Attitude noise roll/pitch: unfiltered %.4f/%.4f deg, notch filtered %.4f/%.4f deg" %
+                      (noise_raw[0], noise_raw[1], noise_notched[0], noise_notched[1]))
+
+        for (axis, raw, notched) in zip(("roll", "pitch"), noise_raw, noise_notched):
+            if raw < 0.005:
+                raise NotAchievedException("Did not see motor noise in %s (%.4f deg)" % (axis, raw))
+            if notched > raw * 0.2:
+                raise NotAchievedException(
+                    "Motor noise not removed from %s (%.4f deg > 20%% of %.4f deg)" % (axis, notched, raw))
+
     def DynamicRpmNotchesESCMask(self):
         """Check INS_HNTCH_ESCMSK excludes motors from the ESC telemetry notch."""
         self.progress("Checking ESC mask for ESC telemetry driven dynamic notches")
@@ -23051,6 +23125,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.FenceRelativeToHomeMaxAltOriginAbove,
             self.FenceRelativeToHomeCliff,
             self.DynamicRpmNotches, # Do not add attempts to this - failure is sign of a bug
+            self.EKF3NotchedOutputPredictor,
             self.DynamicRpmNotchesRateThread,
             self.ESCTelemLogRate,
             self.RateThreadPostFilterGyroLog,
