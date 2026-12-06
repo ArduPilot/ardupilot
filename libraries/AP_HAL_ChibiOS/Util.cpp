@@ -626,9 +626,9 @@ void Util::apply_persistent_params(void) const
                 bool new_acc_id = strncmp(pname, "INS", 3) == 0 &&
                     strcmp(pname+strlen(pname)-6, "ACC_ID") == 0;
                 if (legacy_acc_id || new_acc_id) {
-                    enum ap_var_type ptype;
-                    AP_Int32 *ap = (AP_Int32 *)AP_Param::find(pname, &ptype);
-                    if (ap && ptype == AP_PARAM_INT32) {
+                    AP_Param::FoundParamInfo found;
+                    if (AP_Param::find(pname, found) && found.var_type == AP_PARAM_INT32) {
+                        AP_Int32 *ap = (AP_Int32 *)found.param;
                         if (ap->get() != int32_t(value)) {
                             // the accelerometer ID has changed since
                             // this persistent data was saved. Stop
