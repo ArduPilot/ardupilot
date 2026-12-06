@@ -1978,6 +1978,122 @@ class AutoTestSub(vehicle_test_suite.TestSuite):
 
         self.disarm_vehicle()
 
+    def RelayControl(self):
+        '''Test relay control via MAV_CMD_DO_SET_RELAY and joystick buttons'''
+        # JSButton::button_function_t values from libraries/AP_JSButton/AP_JSButton.h
+        k_relay_1_on = 51
+        k_relay_1_off = 52
+        k_relay_1_toggle = 53
+        k_relay_2_on = 54
+        k_relay_2_off = 55
+        k_relay_2_toggle = 56
+        k_relay_1_momentary = 104
+        k_relay_2_momentary = 105
+
+        self.set_parameters({
+            "RELAY1_FUNCTION": 1,
+            "RELAY2_FUNCTION": 1,
+            "RELAY2_PIN": 14,
+            "BTN0_FUNCTION": k_relay_1_on,
+            "BTN1_FUNCTION": k_relay_1_off,
+            "BTN2_FUNCTION": k_relay_1_toggle,
+            "BTN3_FUNCTION": k_relay_1_momentary,
+            "BTN4_FUNCTION": k_relay_2_on,
+            "BTN5_FUNCTION": k_relay_2_off,
+            "BTN6_FUNCTION": k_relay_2_toggle,
+            "BTN7_FUNCTION": k_relay_2_momentary,
+        })
+        self.reboot_sitl()
+        self.set_parameter("MAV_GCS_SYSID", self.mav.source_system)
+        self.set_message_rate_hz("RELAY_STATUS", 10)
+
+        def assert_relay_state(expected_on):
+            self.wait_message_field_values('RELAY_STATUS', {
+                "present": 3,
+                "on": expected_on,
+            }, timeout=2)
+
+        def send_buttons(buttons):
+            self.mav.mav.manual_control_send(
+                self.sysid_thismav(),
+                0,    # x
+                0,    # y
+                500,  # z (neutral)
+                0,    # r
+                buttons,
+            )
+
+        assert_relay_state(0)
+
+        # Test MAV_CMD_DO_SET_RELAY via COMMAND_LONG and COMMAND_INT
+        for method in self.run_cmd, self.run_cmd_int:
+            off_mask = self.get_parameter("SIM_PIN_MASK")
+            method(mavutil.mavlink.MAV_CMD_DO_SET_RELAY, p1=0, p2=1)
+            assert_relay_state(1)
+            on_mask = self.get_parameter("SIM_PIN_MASK")
+            if on_mask == off_mask:
+                raise NotAchievedException("SIM_PIN_MASK unchanged after relay 1 on")
+
+            method(mavutil.mavlink.MAV_CMD_DO_SET_RELAY, p1=1, p2=1)
+            assert_relay_state(3)
+
+            method(mavutil.mavlink.MAV_CMD_DO_SET_RELAY, p1=0, p2=0)
+            assert_relay_state(2)
+
+            method(mavutil.mavlink.MAV_CMD_DO_SET_RELAY, p1=1, p2=0)
+            assert_relay_state(0)
+
+        # Test joystick button functions (on, off, toggle, momentary) for relays 1 & 2
+        send_buttons(0)
+
+        # Relay 1: on / off
+        send_buttons(1 << 0)
+        assert_relay_state(1)
+        send_buttons(0)
+        assert_relay_state(1)
+
+        send_buttons(1 << 1)
+        assert_relay_state(0)
+        send_buttons(0)
+
+        # Relay 1: toggle
+        send_buttons(1 << 2)
+        assert_relay_state(1)
+        send_buttons(0)
+        send_buttons(1 << 2)
+        assert_relay_state(0)
+        send_buttons(0)
+
+        # Relay 1: momentary (on while held, off when released)
+        send_buttons(1 << 3)
+        assert_relay_state(1)
+        send_buttons(0)
+        assert_relay_state(0)
+
+        # Relay 2: on / off
+        send_buttons(1 << 4)
+        assert_relay_state(2)
+        send_buttons(0)
+        assert_relay_state(2)
+
+        send_buttons(1 << 5)
+        assert_relay_state(0)
+        send_buttons(0)
+
+        # Relay 2: toggle
+        send_buttons(1 << 6)
+        assert_relay_state(2)
+        send_buttons(0)
+        send_buttons(1 << 6)
+        assert_relay_state(0)
+        send_buttons(0)
+
+        # Relay 2: momentary
+        send_buttons(1 << 7)
+        assert_relay_state(2)
+        send_buttons(0)
+        assert_relay_state(0)
+
     def tests(self):
         '''return list of all tests'''
         ret = super(AutoTestSub, self).tests()
@@ -2032,6 +2148,7 @@ class AutoTestSub(vehicle_test_suite.TestSuite):
             self.IgnoreGPSDrift,
             self.GuidedPosVelAccel,
             self.GuidedAboveTerrain,
+            self.RelayControl,
         ])
 
         return ret
