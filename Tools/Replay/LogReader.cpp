@@ -174,13 +174,14 @@ bool LogReader::set_parameter(const char *name, float value, bool force)
         // ignore user set parameters
         return false;
     }
-    enum ap_var_type var_type;
-    AP_Param *vp = AP_Param::find(name, &var_type);
-    if (vp == NULL) {
+    AP_Param::FoundParamInfo found;
+    if (!AP_Param::find(name, found)) {
         // a lot of parameters will not be found - e.g. FORMAT_VERSION
         // and all of the vehicle-specific parameters, ....
         return false;
     }
+    AP_Param *vp = found.param;
+    const enum ap_var_type var_type = found.var_type;
     float old_value = 0;
     if (var_type == AP_PARAM_FLOAT) {
         old_value = ((AP_Float *)vp)->cast_to_float();
