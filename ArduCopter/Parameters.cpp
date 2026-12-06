@@ -1370,10 +1370,11 @@ void Copter::load_parameters(void)
             Parameters::k_param_g2, 5, AP_PARAM_INT8, nullptr
         };
         if (AP_Param::find_old_parameter(&info, &old_gndeff) && old_gndeff.get() == 0) {
-            enum ap_var_type ptype;
-            AP_Param *p = AP_Param::find("GNDEFF_ALT", &ptype);
-            if (p != nullptr && ptype == AP_PARAM_FLOAT && !p->configured()) {
-                ((AP_Float *)p)->set_and_save(-1.0f);
+            AP_Param::FoundParamInfo found;
+            if (AP_Param::find("GNDEFF_ALT", found) &&
+                found.var_type == AP_PARAM_FLOAT &&
+                !found.param->configured()) {
+                ((AP_Float *)found.param)->set_and_save(-1.0f);
             }
         }
     }

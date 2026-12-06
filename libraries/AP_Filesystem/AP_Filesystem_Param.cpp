@@ -595,8 +595,6 @@ bool AP_Filesystem_Param::param_upload_parse(const rfile &r, bool apply, bool &n
         name[common_len+name_len] = 0;
 
         memcpy(last_name, name, sizeof(name));
-        enum ap_var_type ptype2 = AP_PARAM_NONE;
-        uint16_t flags2;
 
         b += 2 + name_len;
 
@@ -607,11 +605,14 @@ bool AP_Filesystem_Param::param_upload_parse(const rfile &r, bool apply, bool &n
 
         // assume that this write to the Param filesystem is coming
         // via mavftp:
-        AP_Param *p = AP_Param::find(name, &ptype2, &flags2);
-        if (p == nullptr || !p->allow_set_via_mavlink(flags2)) {
+        AP_Param::FoundParamInfo found;
+        if (!AP_Param::find(name, found) || !found.param->allow_set_via_mavlink(found.flags)) {
             b += value_size;
             continue;
         }
+        AP_Param *p = found.param;
+        const enum ap_var_type ptype2 = found.var_type;
+        const uint16_t flags2 = found.flags;
 
         /*
           if we are enabling a subsystem we need a small delay between

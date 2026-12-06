@@ -240,32 +240,32 @@ void AP_Periph_FW::handle_param_getset(CanardInstance* canard_instance, CanardRx
 
     uavcan_protocol_param_GetSetResponse pkt {};
 
-    AP_Param *vp;
-    enum ap_var_type ptype;
+    AP_Param *vp = nullptr;
+    AP_Param::FoundParamInfo found {};
 
     if (req.name.len != 0 && req.name.len > AP_MAX_NAME_SIZE) {
-        vp = nullptr;
+        // name too long
     } else if (req.name.len != 0 && req.name.len <= AP_MAX_NAME_SIZE) {
         memcpy((char *)pkt.name.data, (char *)req.name.data, req.name.len);
+        const char *name = (char *)pkt.name.data;
 #if AP_PERIPH_GPS_TYPE_COMPATABILITY_ENABLED
         // cope with older versions of ArduPilot attempting to
         // auto-configure AP_Periph using "GPS_TYPE" by
         // auto-converting to "GPS1_TYPE":
         if (strncmp((char*)req.name.data, "GPS_TYPE", req.name.len) == 0) {
-            vp = AP_Param::find("GPS1_TYPE", &ptype);
-        } else {
-            vp = AP_Param::find((char *)pkt.name.data, &ptype);
+            name = "GPS1_TYPE";
         }
-#else
-        vp = AP_Param::find((char *)pkt.name.data, &ptype);
 #endif
+        if (AP_Param::find(name, found)) {
+            vp = found.param;
+        }
     } else {
-        AP_Param::ParamToken token {};
-        vp = AP_Param::find_by_index(req.index, &ptype, &token);
-        if (vp != nullptr) {
-            vp->copy_name_token(token, (char *)pkt.name.data, AP_MAX_NAME_SIZE+1, true);
+        if (AP_Param::find_by_index(req.index, found)) {
+            vp = found.param;
+            vp->copy_name_token(found.token, (char *)pkt.name.data, AP_MAX_NAME_SIZE+1, true);
         }
     }
+    const enum ap_var_type ptype = found.var_type;
     if (vp != nullptr && req.name.len != 0 && req.value.union_tag != UAVCAN_PROTOCOL_PARAM_VALUE_EMPTY) {
         // param set
         switch (ptype) {
