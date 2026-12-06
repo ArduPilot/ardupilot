@@ -275,12 +275,14 @@ void GCS_MAVLINK::handle_param_set(const mavlink_message_t &msg)
     key[AP_MAX_NAME_SIZE] = 0;
 
     // find existing param so we can get the old value
-    uint16_t parameter_flags = 0;
-    vp = AP_Param::find(key, &var_type, &parameter_flags);
-    if (vp == nullptr) {
+    AP_Param::FoundParamInfo found;
+    if (!AP_Param::find(key, found)) {
         send_param_error(msg, packet, MAV_PARAM_ERROR_DOES_NOT_EXIST);
         return;
     }
+    vp = found.param;
+    var_type = found.var_type;
+    const uint16_t parameter_flags = found.flags;
     if (isnan(packet.param_value) || isinf(packet.param_value)) {
         send_param_error(msg, packet, MAV_PARAM_ERROR_VALUE_OUT_OF_RANGE);
         send_parameter_value(key, var_type, vp->cast_to_float(var_type));
@@ -392,20 +394,23 @@ void GCS_MAVLINK::param_io_timer(void)
     }
 
     struct pending_param_reply reply;
-    AP_Param *vp;
+    AP_Param *vp = nullptr;
+    AP_Param::FoundParamInfo found {};
 
     if (req.param_index != -1) {
-        AP_Param::ParamToken token {};
-        vp = AP_Param::find_by_index(req.param_index, &reply.p_type, &token);
-        if (vp != nullptr) {
-            vp->copy_name_token(token, reply.param_name, AP_MAX_NAME_SIZE, true);
+        if (AP_Param::find_by_index(req.param_index, found)) {
+            vp = found.param;
+            vp->copy_name_token(found.token, reply.param_name, AP_MAX_NAME_SIZE, true);
         } else {
             memset(reply.param_name, '\0', sizeof(reply.param_name));
         }
     } else {
         strncpy(reply.param_name, req.param_name, AP_MAX_NAME_SIZE+1);
-        vp = AP_Param::find(req.param_name, &reply.p_type);
+        if (AP_Param::find(req.param_name, found)) {
+            vp = found.param;
+        }
     }
+    reply.p_type = found.var_type;
 
     reply.chan = req.chan;
     reply.src_system_id = req.src_system_id;
