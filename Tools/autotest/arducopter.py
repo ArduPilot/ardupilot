@@ -16189,6 +16189,51 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
                          [expected_distances[o] for o in orientations],
                          [latest.get(o) for o in orientations]))
 
+        # Verify PRX1_ORIENT and PRX1_YAW_CORR on terarangertower (still active from last iteration)
+        orient_cases = [
+            ("terarangertower orient=1", {"PRX1_ORIENT": 1, "PRX1_YAW_CORR": 0},
+             mavutil.mavlink.MAV_SENSOR_ROTATION_YAW_315),
+            ("terarangertower yaw_corr=45", {"PRX1_ORIENT": 0, "PRX1_YAW_CORR": 45},
+             mavutil.mavlink.MAV_SENSOR_ROTATION_YAW_90),
+        ]
+        for subtest_name, params, expected_orient in orient_cases:
+            self.start_subtest("Testing %s" % subtest_name)
+            self.set_parameters(params)
+            expected_distances = {
+                o: (282 if o == expected_orient else 450)
+                for o in (
+                    mavutil.mavlink.MAV_SENSOR_ROTATION_NONE,
+                    mavutil.mavlink.MAV_SENSOR_ROTATION_YAW_45,
+                    mavutil.mavlink.MAV_SENSOR_ROTATION_YAW_90,
+                    mavutil.mavlink.MAV_SENSOR_ROTATION_YAW_135,
+                    mavutil.mavlink.MAV_SENSOR_ROTATION_YAW_180,
+                    mavutil.mavlink.MAV_SENSOR_ROTATION_YAW_225,
+                    mavutil.mavlink.MAV_SENSOR_ROTATION_YAW_270,
+                    mavutil.mavlink.MAV_SENSOR_ROTATION_YAW_315,
+                )
+            }
+            latest = {}
+            tstart = self.get_sim_time()
+            while True:
+                m = self.assert_receive_message("DISTANCE_SENSOR")
+                if m.orientation in expected_distances:
+                    latest[m.orientation] = m.current_distance
+                settled = (
+                    len(latest) == len(expected_distances) and
+                    all(abs(expected_distances[o] - latest[o]) <= epsilon
+                        for o in expected_distances)
+                )
+                if settled:
+                    break
+                if self.get_sim_time_cached() - tstart > 30:
+                    orientations = sorted(expected_distances.keys())
+                    raise NotAchievedException(
+                        "Distance too great (%s) (want=%s != got=%s)" %
+                        (subtest_name,
+                         [expected_distances[o] for o in orientations],
+                         [latest.get(o) for o in orientations]))
+        self.set_parameters({"PRX1_ORIENT": 0, "PRX1_YAW_CORR": 0})
+
     def AC_Avoidance_Proximity_AVOID_ALT_MIN(self):
         '''Test proximity avoidance with AVOID_ALT_MIN'''
         self.set_parameters({
