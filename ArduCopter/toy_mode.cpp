@@ -1003,10 +1003,9 @@ void ToyMode::handle_message(const mavlink_message_t &msg)
         // immediately update AP_Notify recording flag
         AP_Notify::flags.video_recording = true;
     } else if (strncmp(m.name, "LOGDISARM", 10) == 0) {
-        enum ap_var_type vtype;
-        AP_Int8 *log_disarmed = (AP_Int8 *)AP_Param::find("LOG_DISARMED", &vtype);
-        if (log_disarmed) {
-            log_disarmed->set(int8_t(m.value));
+        AP_Param::FoundParamInfo found;
+        if (AP_Param::find("LOG_DISARMED", found)) {
+            ((AP_Int8 *)found.param)->set(int8_t(m.value));
         }
     }
 }
