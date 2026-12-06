@@ -350,7 +350,7 @@ public:
     /// @param  found_param     Filled in with the variable, its type and its flags
     /// @return                 true if the variable was found
     ///
-    static bool find(const char *name, FoundParamInfo &found_param);
+    static bool find(const char *name, FoundParamInfo &found_param) WARN_IF_UNUSED;
 
     /// set a default value by name
     ///
@@ -394,10 +394,10 @@ public:
     /// @param  found_param     Filled in with the variable, its type and its token
     /// @return                 true if the variable was found
     ///
-    static bool find_by_index(uint16_t idx, FoundParamToken &found_param);
+    static bool find_by_index(uint16_t idx, FoundParamToken &found_param) WARN_IF_UNUSED;
 
     // by-name equivalent of find_by_index()
-    static bool find_by_name(const char* name, FoundParamToken &found_param);
+    static bool find_by_name(const char* name, FoundParamToken &found_param) WARN_IF_UNUSED;
 
     /// Find a variable by pointer
     ///
