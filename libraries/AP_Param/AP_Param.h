@@ -413,7 +413,7 @@ public:
     ///
     /// @return                True if the variable was saved successfully.
     ///
-    void save_sync(bool force_save, bool send_to_gcs);
+    void save_sync(bool force_save, bool send_to_gcs, bool unset=false);
 
     /// flush all pending parameter saves
     /// used on reboot
@@ -465,6 +465,8 @@ public:
       set a parameter to a float
     */
     void set_float(float value, enum ap_var_type var_type);
+
+    void unset();
 
     // load default values for scalars in a group
     static void         setup_object_defaults(const void *object_pointer, const struct GroupInfo *group_info);
@@ -683,6 +685,12 @@ private:
     static const uint8_t        _sentinel_type  = 0x1F;
     static const uint8_t        _sentinel_group = 0xFF;
 
+    // key marking the storage record of an unset parameter.  No
+    // parameter may use this key; check_var_info() and add_table()
+    // enforce that at runtime
+    static const uint16_t       _unset_key   = 0x1FE;
+    static_assert(_unset_key < _sentinel_key, "unset key must fit in Param_header and not be the sentinel");
+
     static uint16_t             _frame_type_flags;
 
     /*
@@ -765,6 +773,7 @@ private:
     static bool                 scan(
                                     const struct Param_header *phdr,
                                     uint16_t *pofs);
+    static bool                 scan_for_unset(enum ap_var_type type, uint16_t &pofs);
     static void                 eeprom_write_check(
                                     const void *ptr,
                                     uint16_t ofs,
@@ -873,10 +882,12 @@ private:
     struct PACKED param_save {
         AP_Param *param;
         bool force_save;
+        bool unset;
     };
     static ObjectBuffer_TS<struct param_save> save_queue;
     static HAL_Semaphore save_sem;
     static bool registered_save_handler;
+    void enqueue_param_save(const struct param_save &p);
 
     // background function for saving parameters
     void save_io_handler(void);

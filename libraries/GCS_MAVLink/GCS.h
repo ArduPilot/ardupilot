@@ -642,6 +642,7 @@ protected:
 
     void handle_common_param_message(const mavlink_message_t &msg);
     void handle_param_set(const mavlink_message_t &msg);
+    void handle_param_unset(const mavlink_message_t &msg);
     void handle_param_request_list(const mavlink_message_t &msg);
     void handle_param_request_read(const mavlink_message_t &msg);
     virtual bool params_ready() const { return true; }
@@ -1054,7 +1055,7 @@ private:
     void param_io_timer(void);
 
     // support for returning explicit error for parameter protocol
-    void send_param_error(const mavlink_message_t &msg, const mavlink_param_set_t &param_set, MAV_PARAM_ERROR error);
+    void send_param_error(const mavlink_message_t &msg, const char *param_id, MAV_PARAM_ERROR error);
     void send_param_error(const pending_param_reply &msg, MAV_PARAM_ERROR error);
     uint8_t send_parameter_async_replies();
 

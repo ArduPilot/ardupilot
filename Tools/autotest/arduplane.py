@@ -16493,6 +16493,122 @@ return update, 200
                 self.wait_message_field_values('VFR_HUD', {'airspeed': airspeed}, epsilon=0.5)
                 self.wait_message_field_values('WIND', {'direction': direction, 'speed': speed}, epsilon=0.1)
 
+    def send_unset_parameter_direct(self, name):
+        self.mav.mav.param_unset_send(
+            self.sysid_thismav(),
+            1,
+            name.encode('ascii')
+        )
+
+    def unset_parameter(self, name, expected_values):
+        '''send PARAM_UNSET for name, then wait for the PARAM_VALUE
+        replies carrying expected_values, a dict of name to value'''
+        self.send_unset_parameter_direct(name)
+        for (n, v) in expected_values.items():
+            self.wait_message_field_values('PARAM_VALUE', {
+                'param_id': n,
+                'param_value': v,
+            }, epsilon=0.0001)
+
+    def assert_unset_parameter_error(self, name, error):
+        '''send PARAM_UNSET for name and check it is refused with error'''
+        self.context_push()
+        self.context_collect('PARAM_ERROR')
+        self.send_unset_parameter_direct(name)
+        self.assert_received_message_field_values('PARAM_ERROR', {
+            "target_system": self.mav.source_system,
+            "target_component": self.mav.source_component,
+            "param_id": name,
+            "param_index": -1,
+            "error": error,
+        }, check_context=True)
+        self.context_pop()
+
+    def assert_last_logged_parameter_values(self, values):
+        '''check the last PARM record in the current onboard log for
+        each name in values carries that value'''
+        self.delay_sim_time(2, reason="logger to write out PARM records")
+        dfreader = self.dfreader_for_current_onboard_log()
+        last = {}
+        while True:
+            m = dfreader.recv_match(type='PARM')
+            if m is None:
+                break
+            if m.Name in values:
+                last[m.Name] = m.Value
+        for (name, value) in values.items():
+            if name not in last:
+                raise NotAchievedException(f"No PARM record for {name}")
+            if abs(last[name] - value) > 0.0001:
+                raise NotAchievedException(f"Last PARM record for {name} has {last[name]}, want {value}")
+
+    def ParamUnset(self):
+        '''check unsetting of parameters'''
+        vector_names = ['INS_POS1_X', 'INS_POS1_Y', 'INS_POS1_Z']
+        old_values = self.get_parameters(['AHRS_EKF_TYPE', 'LOG_BITMASK'] + vector_names)
+        self.set_parameters({
+            'LOG_DISARMED': 1,
+            'AHRS_EKF_TYPE': 37,
+            'LOG_BITMASK': 2,
+            'INS_POS1_X': 0.1,
+            'INS_POS1_Y': 0.2,
+        })
+
+        self.start_subtest("refusals")
+        self.assert_unset_parameter_error('BOB', mavutil.mavlink.MAV_PARAM_ERROR_DOES_NOT_EXIST)
+        # the base name of a vector is not a parameter:
+        self.assert_unset_parameter_error('INS_POS1', mavutil.mavlink.MAV_PARAM_ERROR_DOES_NOT_EXIST)
+        # internal-use-only:
+        devid = self.get_parameter('BARO1_DEVID')
+        self.assert_unset_parameter_error('BARO1_DEVID', mavutil.mavlink.MAV_PARAM_ERROR_PERMISSION_DENIED)
+        self.assert_parameter_value('BARO1_DEVID', devid)
+
+        self.start_subtest("unsetting returns to a default set at runtime")
+        # Plane sets SERVO3_FUNCTION's default to throttle (70) at
+        # startup with set_default(); its parameter table default is 0
+        self.set_parameter('SERVO3_FUNCTION', 0)
+        self.unset_parameter('SERVO3_FUNCTION', {'SERVO3_FUNCTION': 70})
+        self.assert_parameter_value('SERVO3_FUNCTION', 70)
+
+        self.start_subtest("unsetting scalars")
+        self.unset_parameter('AHRS_EKF_TYPE', {
+            'AHRS_EKF_TYPE': old_values['AHRS_EKF_TYPE'],
+        })
+        self.assert_parameter_values({
+            'AHRS_EKF_TYPE': old_values['AHRS_EKF_TYPE'],
+            'LOG_BITMASK': 2,
+        })
+        self.unset_parameter('LOG_BITMASK', {
+            'LOG_BITMASK': old_values['LOG_BITMASK'],
+        })
+        self.assert_parameter_values({
+            'AHRS_EKF_TYPE': old_values['AHRS_EKF_TYPE'],
+            'LOG_BITMASK': old_values['LOG_BITMASK'],
+        })
+
+        self.start_subtest("unsetting one element of a vector unsets all of them")
+        self.unset_parameter('INS_POS1_Y', {n: old_values[n] for n in vector_names})
+        self.assert_parameter_values({n: old_values[n] for n in vector_names})
+        self.assert_last_logged_parameter_values({n: old_values[n] for n in vector_names})
+
+        self.start_subtest("unset values stay unset across a reboot")
+        self.reboot_sitl()
+        self.assert_parameter_values({n: old_values[n] for n in old_values.keys()})
+
+        self.start_subtest("parameters can be set after a parameter is unset")
+        self.set_parameters({
+            'INS_POS1_Z': 0.3,
+            'RTL_AUTOLAND': 1,
+        })
+        self.reboot_sitl()
+        self.assert_parameter_values({
+            'AHRS_EKF_TYPE': old_values['AHRS_EKF_TYPE'],
+            'LOG_BITMASK': old_values['LOG_BITMASK'],
+            'INS_POS1_X': old_values['INS_POS1_X'],
+            'INS_POS1_Z': 0.3,
+            'RTL_AUTOLAND': 1,
+        }, epsilon=0.0001)
+
     def tests(self):
         '''return list of all tests'''
         ret = []
@@ -17059,6 +17175,7 @@ return update, 200
             self.steplessAHRSSwitch,
             self.DO_REPOSITION_mode_change_refused,
             self.JSONAirData,
+            self.ParamUnset,
         ])
         return ret
 

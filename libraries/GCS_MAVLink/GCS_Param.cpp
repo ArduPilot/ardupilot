@@ -278,11 +278,11 @@ void GCS_MAVLINK::handle_param_set(const mavlink_message_t &msg)
     uint16_t parameter_flags = 0;
     vp = AP_Param::find(key, &var_type, &parameter_flags);
     if (vp == nullptr) {
-        send_param_error(msg, packet, MAV_PARAM_ERROR_DOES_NOT_EXIST);
+        send_param_error(msg, packet.param_id, MAV_PARAM_ERROR_DOES_NOT_EXIST);
         return;
     }
     if (isnan(packet.param_value) || isinf(packet.param_value)) {
-        send_param_error(msg, packet, MAV_PARAM_ERROR_VALUE_OUT_OF_RANGE);
+        send_param_error(msg, packet.param_id, MAV_PARAM_ERROR_VALUE_OUT_OF_RANGE);
         send_parameter_value(key, var_type, vp->cast_to_float(var_type));
         return;
     }
@@ -296,7 +296,7 @@ void GCS_MAVLINK::handle_param_set(const mavlink_message_t &msg)
         // the value instead of us.
         if (gcs().get_allow_param_set()) {
             GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "Param write denied (%s)", key);
-            send_param_error(msg, packet, MAV_PARAM_ERROR_PERMISSION_DENIED);
+            send_param_error(msg, packet.param_id, MAV_PARAM_ERROR_PERMISSION_DENIED);
         }
         // send the readonly value
         send_parameter_value(key, var_type, old_value);
@@ -319,6 +319,53 @@ void GCS_MAVLINK::handle_param_set(const mavlink_message_t &msg)
     vp->save(force_save);
 
     if (force_save && (parameter_flags & AP_PARAM_FLAG_ENABLE)) {
+        AP_Param::invalidate_count();
+    }
+
+#if HAL_LOGGING_ENABLED
+    AP_Logger *logger = AP_Logger::get_singleton();
+    if (logger != nullptr) {
+        logger->Write_Parameter(key, vp->cast_to_float(var_type));
+    }
+#endif
+}
+
+void GCS_MAVLINK::handle_param_unset(const mavlink_message_t &msg)
+{
+    mavlink_param_unset_t packet;
+    mavlink_msg_param_unset_decode(&msg, &packet);
+    enum ap_var_type var_type;
+
+    // set parameter
+    char key[AP_MAX_NAME_SIZE+1];
+    strncpy(key, (char *)packet.param_id, AP_MAX_NAME_SIZE);
+    key[AP_MAX_NAME_SIZE] = 0;
+
+    // find existing param so we can get the old value
+    uint16_t parameter_flags = 0;
+    AP_Param *vp = AP_Param::find(key, &var_type, &parameter_flags);
+    // a Vector3f's base name is found, but only its _X, _Y and _Z
+    // elements are parameters
+    if (vp == nullptr || var_type == AP_PARAM_VECTOR3F) {
+        send_param_error(msg, key, MAV_PARAM_ERROR_DOES_NOT_EXIST);
+        return;
+    }
+
+    if (!vp->allow_set_via_mavlink(parameter_flags)) {
+        if (gcs().get_allow_param_set()) {
+            GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "Param write denied (%s)", key);
+            send_param_error(msg, key, MAV_PARAM_ERROR_PERMISSION_DENIED);
+        }
+        // send the readonly value
+        send_parameter_value(key, var_type, vp->cast_to_float(var_type));
+        return;
+    }
+
+    // unset the value; the IO thread sends the new value once the
+    // storage has been updated
+    vp->unset();
+
+    if (parameter_flags & AP_PARAM_FLAG_ENABLE) {
         AP_Param::invalidate_count();
     }
 
@@ -428,13 +475,13 @@ void GCS_MAVLINK::param_io_timer(void)
 /*
   A variant of send_param_error which sends based off the received mavlink message information
  */
-void GCS_MAVLINK::send_param_error(const mavlink_message_t &msg, const mavlink_param_set_t &param_set, MAV_PARAM_ERROR error)
+void GCS_MAVLINK::send_param_error(const mavlink_message_t &msg, const char *param_id_in, MAV_PARAM_ERROR error)
 {
     if (!HAVE_PAYLOAD_SPACE(chan, PARAM_ERROR)) {
         return;
     }
     char param_id[MAVLINK_MSG_PARAM_ERROR_FIELD_PARAM_ID_LEN] {};
-    strncpy_noterm(param_id, param_set.param_id, ARRAY_SIZE(param_id));
+    strncpy_noterm(param_id, param_id_in, ARRAY_SIZE(param_id));
     mavlink_msg_param_error_send(
         chan,
         msg.sysid,
@@ -530,6 +577,9 @@ void GCS_MAVLINK::handle_common_param_message(const mavlink_message_t &msg)
         break;
     case MAVLINK_MSG_ID_PARAM_SET:
         handle_param_set(msg);
+        break;
+    case MAVLINK_MSG_ID_PARAM_UNSET:
+        handle_param_unset(msg);
         break;
     case MAVLINK_MSG_ID_PARAM_REQUEST_READ:
         handle_param_request_read(msg);

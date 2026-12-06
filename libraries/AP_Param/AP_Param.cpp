@@ -347,6 +347,9 @@ void AP_Param::check_var_info(void)
         if (duplicate_key(i, key)) {
             FATAL("duplicate key");
         }
+        if (key == _unset_key) {
+            FATAL("key reserved for unset parameters");
+        }
         if (type != AP_PARAM_GROUP && (info.flags & AP_PARAM_FLAG_POINTER)) {
             FATAL("only groups can be pointers");
         }
@@ -807,6 +810,26 @@ bool AP_Param::scan(const AP_Param::Param_header *target, uint16_t *pofs)
     return false;
 }
 
+// scan the EEPROM for the record of an unset variable of the given
+// type, returning true and its offset if one is found
+bool AP_Param::scan_for_unset(enum ap_var_type type, uint16_t &pofs)
+{
+    struct Param_header phdr;
+    uint16_t ofs = sizeof(AP_Param::EEPROM_header);
+    while (ofs < _storage.size()) {
+        _storage.read_block(&phdr, ofs, sizeof(phdr));
+        if (is_sentinel(phdr)) {
+            return false;
+        }
+        if (phdr.type == type && get_key(phdr) == _unset_key) {
+            pofs = ofs;
+            return true;
+        }
+        ofs += type_size((enum ap_var_type)phdr.type) + sizeof(phdr);
+    }
+    return false;
+}
+
 /**
  * add a _X, _Y, _Z suffix to the name of a Vector3f element
  * @param buffer
@@ -1155,8 +1178,12 @@ void AP_Param::notify() const {
 /*
   Save the variable to HAL storage, synchronous version
 */
-void AP_Param::save_sync(bool force_save, bool send_to_gcs)
+void AP_Param::save_sync(bool force_save, bool send_to_gcs, bool unset)
 {
+    // callers outside the IO thread (eg. MAVFTP parameter upload)
+    // must not interleave with it, as records can be re-used
+    WITH_SEMAPHORE(save_sem);
+
     uint32_t group_element = 0;
     const struct GroupInfo *ginfo;
     struct GroupNesting group_nesting {};
@@ -1207,7 +1234,23 @@ void AP_Param::save_sync(bool force_save, bool send_to_gcs)
     uint16_t ofs;
     if (scan(&phdr, &ofs)) {
         // found an existing copy of the variable
-        eeprom_write_check(ap, ofs+sizeof(phdr), type_size((enum ap_var_type)phdr.type));
+        if (unset) {
+            // mark the record as unused; unset() has already reset
+            // the in-memory value
+            struct Param_header tmp = phdr;
+            set_key(tmp, _unset_key);
+            eeprom_write_check((uint8_t*)&tmp, ofs, sizeof(tmp));
+        } else {
+            // adjust the value
+            eeprom_write_check(ap, ofs+sizeof(phdr), type_size((enum ap_var_type)phdr.type));
+        }
+        if (send_to_gcs) {
+            send_parameter(name, (enum ap_var_type)phdr.type, idx);
+        }
+        return;
+    }
+    if (unset) {
+        // nothing in storage to unset
         if (send_to_gcs) {
             send_parameter(name, (enum ap_var_type)phdr.type, idx);
         }
@@ -1246,6 +1289,19 @@ void AP_Param::save_sync(bool force_save, bool send_to_gcs)
         }
     }
 
+    // reuse the record of an unset parameter of the same type if
+    // there is one.  The data is written before the header so the
+    // record stays unused until it is complete
+    uint16_t unset_ofs;
+    if (scan_for_unset((enum ap_var_type)phdr.type, unset_ofs)) {
+        eeprom_write_check(ap, unset_ofs+sizeof(phdr), type_size((enum ap_var_type)phdr.type));
+        eeprom_write_check(&phdr, unset_ofs, sizeof(phdr));
+        if (send_to_gcs) {
+            send_parameter(name, (enum ap_var_type)phdr.type, idx);
+        }
+        return;
+    }
+
     if (ofs+type_size((enum ap_var_type)phdr.type)+2*sizeof(phdr) >= _storage.size()) {
         // we are out of room for saving variables
         eeprom_full = true;
@@ -1268,16 +1324,28 @@ void AP_Param::save_sync(bool force_save, bool send_to_gcs)
 */
 void AP_Param::save(bool force_save)
 {
-    struct param_save p, p2;
-    p.param = this;
-    p.force_save = force_save;
-    if (save_queue.peek(p2) &&
-        p2.param == this &&
-        p2.force_save == force_save) {
-        // this one is already at the head of the list to be
-        // saved. This check is cheap and catches the case where we
-        // are flooding the save queue with one parameter (eg. mission
-        // creation, changing MIS_TOTAL)
+    const struct param_save p {
+        this,
+        force_save,
+        false  // don't unset
+    };
+
+    enqueue_param_save(p);
+}
+
+void AP_Param::enqueue_param_save(const struct param_save &p)
+{
+    struct param_save p2;
+    if (save_queue.available() == 1 &&
+        save_queue.peek(p2) &&
+        p2.param == p.param &&
+        p2.force_save == p.force_save &&
+        p2.unset == p.unset) {
+        // this one is the only entry in the list to be saved. This
+        // check is cheap and catches the case where we are flooding
+        // the save queue with one parameter (eg. mission creation,
+        // changing MIS_TOTAL).  It must be the only entry, or a
+        // save could be dropped behind a queued unset
         return;
     }
     while (!save_queue.push(p)) {
@@ -1298,6 +1366,50 @@ void AP_Param::save(bool force_save)
 }
 
 /*
+  return the variable to its default value and remove it from
+  storage.  The in-memory value is reset here, before the storage
+  change is queued, so a later set of the variable is not undone by
+  the queued unset.  A Vector3f is stored as a single record, so
+  unsetting any of its elements unsets all of them
+*/
+void AP_Param::unset()
+{
+    uint32_t group_element = 0;
+    const struct GroupInfo *ginfo;
+    struct GroupNesting group_nesting {};
+    uint8_t idx;
+    const struct AP_Param::Info *info = find_var_info(&group_element, ginfo, group_nesting, &idx);
+    if (info == nullptr) {
+        return;
+    }
+    const auto type = (enum ap_var_type)(ginfo != nullptr ? ginfo->type : info->type);
+    if (type != AP_PARAM_VECTOR3F && idx != 0) {
+        // only vector3f can have non-zero idx for now
+        return;
+    }
+
+    AP_Param *ap = (AP_Param *)((ptrdiff_t)this - idx*sizeof(float));
+    const uint8_t count = type == AP_PARAM_VECTOR3F ? 3 : 1;
+    for (uint8_t i=0; i<count; i++) {
+        AP_Param *element = (AP_Param *)((ptrdiff_t)ap + i*sizeof(float));
+        float value = ginfo != nullptr ? get_default_value(element, *ginfo) : get_default_value(element, *info);
+#if AP_PARAM_DEFAULTS_ENABLED
+        // defaults set at runtime with set_default()
+        check_default(element, &value);
+#endif
+        set_value(type == AP_PARAM_VECTOR3F ? AP_PARAM_FLOAT : type, element, value);
+    }
+
+    const struct param_save p {
+        ap,
+        true,  // force save
+        true   // unset
+    };
+
+    enqueue_param_save(p);
+}
+
+/*
   background function for saving parameters. This runs on the IO thread
  */
 void AP_Param::save_io_handler(void)
@@ -1309,7 +1421,7 @@ void AP_Param::save_io_handler(void)
         if (!save_queue.pop(p)) {
             break;
         }
-        p.param->save_sync(p.force_save, true);
+        p.param->save_sync(p.force_save, true, p.unset);
     }
     if (hal.scheduler->is_system_initialized()) {
         // pay the cost of parameter counting in the IO thread
@@ -3124,6 +3236,10 @@ bool AP_Param::add_table(uint8_t _key, const char *prefix, uint8_t num_params)
     // check if the key already exists. We only check base params to allow
     // for scripting reload without a conflict
     uint16_t key = uint16_t(_key) + AP_PARAM_DYNAMIC_KEY_BASE;
+    if (key >= _unset_key) {
+        // reserved, or does not fit in a Param_header
+        return false;
+    }
     for (uint16_t i=0; i<_num_vars_base; i++) {
         if (var_info(i).key == key) {
             return false;
