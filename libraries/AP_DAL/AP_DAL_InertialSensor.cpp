@@ -44,7 +44,7 @@ void AP_DAL_InertialSensor::start_frame()
         // gryo data
         RISI.use_gyro = ins.use_gyro(i);
         if (RISI.use_gyro) {
-            RISI.get_delta_angle_ret = ins.get_delta_angle(i, RISI.delta_angle, RISI.delta_angle_dt);
+            RISI.get_delta_angle_ret = ins.get_delta_angle(i, RISI.delta_angle, RISI.delta_angle_notched, RISI.delta_angle_dt);
         }
 
         update_filtered(i);
