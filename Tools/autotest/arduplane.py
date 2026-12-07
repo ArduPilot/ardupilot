@@ -8341,6 +8341,9 @@ return update()
         self.set_parameter('PTCH2SRV_ACCEL', 0)
         self.set_rc(2, 1000, timeout=None)
         self.wait_pitch(-10, accuracy=5)  # the pull has started
+        # set_parameter takes two MAVLink round trips, during which the pull goes on: the
+        # test runs at speedup 5, as at 20 the pitch sometimes came within 30 degrees of
+        # the demand before shaping resumed
         self.set_parameter('PTCH2SRV_ACCEL', 500)
         self.wait_pitch(45, accuracy=5)
         self.delay_sim_time(2, reason='log the 2 s after shaping resumed')
@@ -16630,7 +16633,7 @@ return update, 200
             self.MAV_CMD_GUIDED_CHANGE_ALTITUDE,
             self.MAV_CMD_PREFLIGHT_CALIBRATION,
             self.MAV_CMD_DO_INVERTED_FLIGHT,
-            Test(self.FBWAPitchShapingResume, speedup=20),
+            Test(self.FBWAPitchShapingResume, speedup=5),
             self.MAV_CMD_DO_GO_AROUND,
             self.MAV_CMD_DO_FLIGHTTERMINATION,
             self.MAV_CMD_DO_FLIGHTTERMINATION_unterminate,
