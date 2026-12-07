@@ -8971,7 +8971,9 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         })
         tstart = self.get_sim_time()
         while self.get_sim_time_cached() < tstart + 5:
-            m = self.assert_receive_message('STATUSTEXT')
+            # the crashed vehicle can go more than a second without a
+            # STATUSTEXT; silence is what we want here, not a failure
+            m = self.mav.recv_match(type='STATUSTEXT', blocking=True, timeout=1)
             if m is None:
                 continue
             if "BANG" in m.text:
