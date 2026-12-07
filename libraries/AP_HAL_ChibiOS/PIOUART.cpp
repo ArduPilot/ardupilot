@@ -335,7 +335,7 @@ void PIORXDriver::_start_tx_sm(uint32_t int_div, uint32_t frac_div)
     const uint8_t      sm    = c.sm_tx;
     const uint8_t      tx_pin = c.tx_pin;
 
-    pio->CTRL &= ~(1u << (PIO_CTRL_SM_ENABLE_LSB + sm));
+    rp2350_reg_clear_bits(&pio->CTRL, 1u << (PIO_CTRL_SM_ENABLE_LSB + sm));
 
     pio->SM[sm].CLKDIV = (int_div  << PIO_CLKDIV_INT_LSB)
                        | (frac_div << PIO_CLKDIV_FRAC_LSB);
@@ -378,8 +378,8 @@ void PIORXDriver::_start_tx_sm(uint32_t int_div, uint32_t frac_div)
     pio->SM[sm].PINCTRL = pinctrl_base
         | ((_hd_enabled ? 1u : 0u) << PIO_PINCTRL_SET_COUNT_LSB);
 
-    pio->CTRL |= (1u << (PIO_CTRL_CLKDIV_RESTART_LSB + sm))
-              |  (1u << (PIO_CTRL_SM_RESTART_LSB      + sm));
+    rp2350_reg_set_bits(&pio->CTRL, (1u << (PIO_CTRL_CLKDIV_RESTART_LSB + sm))
+                                  | (1u << (PIO_CTRL_SM_RESTART_LSB      + sm)));
 
     // Y holds the number of *extra* stop bits and nothing in the program
     // writes it, so it survives until the next time through here. SM_RESTART
@@ -387,7 +387,7 @@ void PIORXDriver::_start_tx_sm(uint32_t int_div, uint32_t frac_div)
     pio->SM[sm].INSTR = PIO_UART_INSTR_SET_Y((_stop_bits >= 2) ? 1u : 0u);
     pio->SM[sm].INSTR = PIO_UART_INSTR_JMP(PIO_UART_TX_PROG_OFFSET);
 
-    pio->CTRL |= (1u << (PIO_CTRL_SM_ENABLE_LSB + sm));
+    rp2350_reg_set_bits(&pio->CTRL, 1u << (PIO_CTRL_SM_ENABLE_LSB + sm));
 }
 
 /*
@@ -414,7 +414,7 @@ void PIORXDriver::_start_rx_sm(uint32_t int_div, uint32_t frac_div)
     const uint32_t rx_len = _sbus_rx_prog ? PIO_UART_RX_SBUS_PROG_LEN
                                          : PIO_UART_RX_PROG_LEN;
 
-    pio->CTRL &= ~(1u << (PIO_CTRL_SM_ENABLE_LSB + sm));
+    rp2350_reg_clear_bits(&pio->CTRL, 1u << (PIO_CTRL_SM_ENABLE_LSB + sm));
 
     pio->SM[sm].CLKDIV = (int_div  << PIO_CLKDIV_INT_LSB)
                        | (frac_div << PIO_CLKDIV_FRAC_LSB);
@@ -436,15 +436,15 @@ void PIORXDriver::_start_rx_sm(uint32_t int_div, uint32_t frac_div)
 
     pio->SM[sm].PINCTRL = ((uint32_t)rel_rx << PIO_PINCTRL_IN_BASE_LSB);
 
-    pio->CTRL |= (1u << (PIO_CTRL_CLKDIV_RESTART_LSB + sm))
-              |  (1u << (PIO_CTRL_SM_RESTART_LSB      + sm));
+    rp2350_reg_set_bits(&pio->CTRL, (1u << (PIO_CTRL_CLKDIV_RESTART_LSB + sm))
+                                  | (1u << (PIO_CTRL_SM_RESTART_LSB      + sm)));
 
 // Force the RX SM PC to the correct program entry point.
 // After restart, SM PC defaults to 0 which runs the TX program (pull block) and stalls.
     const uint32_t jmp_rx_prog = (rx_offset & 0x1FU);
     pio->SM[sm].INSTR = jmp_rx_prog;
 
-    pio->CTRL |= (1u << (PIO_CTRL_SM_ENABLE_LSB + sm));
+    rp2350_reg_set_bits(&pio->CTRL, 1u << (PIO_CTRL_SM_ENABLE_LSB + sm));
 }
 
 /*
@@ -854,8 +854,8 @@ void PIORXDriver::_end()
     const uint8_t      sm_tx = cfg().sm_tx;
     const uint8_t      sm_rx = cfg().sm_rx;
 
-    pio->CTRL &= ~((1u << (PIO_CTRL_SM_ENABLE_LSB + sm_tx))
-                 | (1u << (PIO_CTRL_SM_ENABLE_LSB + sm_rx)));
+    rp2350_reg_clear_bits(&pio->CTRL, (1u << (PIO_CTRL_SM_ENABLE_LSB + sm_tx))
+                                    | (1u << (PIO_CTRL_SM_ENABLE_LSB + sm_rx)));
 
     nvicDisableVector(cfg().irq_num);
     // the PIO's own enables reach both cores, unlike the vector; a stopped

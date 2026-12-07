@@ -267,18 +267,6 @@ bool RCOutput_pico::init(bool bidir, uint32_t bitrate)
     return true;
 }
 
-// write-to-set and write-to-clear aliases of an RP2350 peripheral register,
-// for bits another core may be changing in the same register
-static inline void rp2350_reg_set_bits(volatile uint32_t *reg, uint32_t mask)
-{
-    *(volatile uint32_t *)((uintptr_t)reg + 0x2000U) = mask;
-}
-
-static inline void rp2350_reg_clear_bits(volatile uint32_t *reg, uint32_t mask)
-{
-    *(volatile uint32_t *)((uintptr_t)reg + 0x3000U) = mask;
-}
-
 /*
   Configure one state machine for one motor pin.
 
