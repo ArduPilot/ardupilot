@@ -1031,11 +1031,17 @@ bool Compass::_i2c_sensor_is_registered(uint8_t bus, uint8_t address) const
  */
 void Compass::add_backend(Compass::DriverType driver_type, AP_Compass_Backend *backend)
 {
-    if (!_driver_enabled(driver_type)) {
+    if (!backend) {
         return;
     }
 
-    if (!backend) {
+    // the backend's settings are final now, whether or not it is
+    // added below.  A registered backend which is not added still
+    // publishes into its instance's state, as it always has; in SITL
+    // the unregistered placeholder backends at instance 0 drain it
+    backend->accept_samples();
+
+    if (!_driver_enabled(driver_type)) {
         return;
     }
 
@@ -1048,9 +1054,12 @@ void Compass::add_backend(Compass::DriverType driver_type, AP_Compass_Backend *b
 
 /*
   apply the rotation and external setting a probe was configured with
-  to a successfully-probed backend, then add it.  external only ever
-  forces the compass to be external; when it is false the existing
-  COMPASS_EXTERNAL/COMPASS_EXTERNn value is left alone
+  to a successfully-probed backend, then add it.  The backend drops
+  samples until it is passed to add_backend(), so none use the
+  settings from before.
+  external only ever forces the compass to be external; when it is
+  false the existing COMPASS_EXTERNAL/COMPASS_EXTERNn value is left
+  alone
  */
 void Compass::add_probed_backend(DriverType driver_type, AP_Compass_Backend *backend, bool external, Rotation rotation)
 {
