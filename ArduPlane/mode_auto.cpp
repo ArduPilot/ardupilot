@@ -1,6 +1,13 @@
 #include "mode.h"
 #include "Plane.h"
 
+// mission command state shared by AUTO and AUTO RTL
+ModeAuto::NavDelay ModeAuto::nav_delay;
+ModeAuto::Wiggle ModeAuto::wiggle;
+#if AP_PLANE_GLIDER_PULLUP_ENABLED
+GliderPullup ModeAuto::pullup;
+#endif
+
 bool ModeAuto::_enter()
 {
 #if HAL_QUADPLANE_ENABLED
@@ -50,6 +57,12 @@ bool ModeAuto::_enter()
 
 void ModeAuto::_exit()
 {
+    if (plane.control_mode->is_auto_mode()) {
+        // switching between AUTO and AUTO RTL, the mission carries on in the new mode
+        // Unless switching into AUTO and configured to restart on entry
+        return;
+    }
+
     if (plane.mission.state() == AP_Mission::MISSION_RUNNING) {
         plane.mission.stop();
 
