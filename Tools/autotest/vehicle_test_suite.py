@@ -18176,23 +18176,31 @@ return update, 1000
         self.mav.close()
         self.stop_SITL()
 
-        logs_before = set(self.log_list())
-        util.run_cmd(
-            ['build/sitl/tool/Replay', filepath],
-            directory=util.topdir(),
-            checkfail=True,
-            show=True,
-            output=True,
-        )
-        # with the SITL stopped Replay is the only writer, so its output
-        # is simply the log which appeared while it ran.  Work this out
-        # before restarting the SITL, which opens a log of its own:
-        new_logs = sorted(set(self.log_list()) - logs_before)
-
-        self.start_SITL(wipe=False)
-        self.mav.do_connect()
-        self.wait_heartbeat(drain_mav=True)
-        self.set_streamrate(self.sitl_streamrate())
+        try:
+            logs_before = set(self.log_list())
+            util.run_cmd(
+                ['build/sitl/tool/Replay', filepath],
+                directory=util.topdir(),
+                checkfail=True,
+                show=True,
+                output=True,
+            )
+            # with the SITL stopped Replay is the only writer, so its
+            # output is simply the log which appeared while it ran.  Work
+            # this out before restarting the SITL, which opens a log of
+            # its own:
+            new_logs = sorted(set(self.log_list()) - logs_before)
+        finally:
+            # whatever happened above, the vehicle has to come back.
+            # stop_SITL() leaves self.sitl as None, and the no-heartbeat
+            # path in run_one_test_attempt() calls dump_process_status(),
+            # which dereferences it - so leaving here without a SITL
+            # turns one failed test into an AttributeError that run_tests()
+            # does not catch, losing the rest of the vehicle's tests.
+            self.start_SITL(wipe=False)
+            self.mav.do_connect()
+            self.wait_heartbeat(drain_mav=True)
+            self.set_streamrate(self.sitl_streamrate())
 
         if len(new_logs) != 1:
             raise NotAchievedException(
