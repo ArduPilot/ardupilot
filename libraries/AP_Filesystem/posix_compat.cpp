@@ -184,6 +184,9 @@ int apfs_ferror(APFS_FILE *stream)
 int apfs_fclose(APFS_FILE *stream)
 {
     CHECK_STREAM(stream, EOF);
+    // a caller may report an earlier error once the file is closed, as
+    // luaL_loadfilex() does, but FATFS's close() clears errno on success
+    const int saved_errno = errno;
     int ret = AP::FS().close(stream->fd);
     stream->fd = -1;
     if (stream->tmpfile_name) {
@@ -192,6 +195,9 @@ int apfs_fclose(APFS_FILE *stream)
         stream->tmpfile_name = NULL;
     }
     delete stream;
+    if (ret == 0) {
+        errno = saved_errno;
+    }
     return ret;
 }
 
