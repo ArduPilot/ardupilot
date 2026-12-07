@@ -1505,8 +1505,23 @@ bool AP_Param::load(void)
         ap = (AP_Param *)((ptrdiff_t)ap) - (idx*sizeof(float));
     }
 
-    // found it
-    _storage.read_block(ap, ofs+sizeof(phdr), type_size((enum ap_var_type)phdr.type));
+    // found it.  The IO thread may unset this record and re-use it for
+    // another parameter between the scan and reading the value, and the
+    // main thread must not wait on save_sem, so only use the value if
+    // the record's header is unchanged after reading it.  The header only
+    // changes when the parameter is unset, which has already set the
+    // in-memory value.
+    AP_Param_value_storage value;
+    const uint8_t size = type_size((enum ap_var_type)phdr.type);
+    _storage.read_block(&value, ofs+sizeof(phdr), size);
+    struct Param_header check;
+    _storage.read_block(&check, ofs, sizeof(check));
+    if (check.type != phdr.type ||
+        get_key(check) != get_key(phdr) ||
+        check.group_element != phdr.group_element) {
+        return false;
+    }
+    memcpy((void *)ap, &value, size);
     return true;
 }
 
