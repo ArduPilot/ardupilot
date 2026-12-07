@@ -288,6 +288,7 @@ bool AP_InertialSensor_ADIS16607::check_dev_id()
     // Lock the SPI mode
     write_reg16(REG_SPI_HALFDUPLEX_KEY, 0xB4B4, false);
 
+    unsupported_model = false;
     if (read_reg16(REG_DEV_ID) != DEV_ID_16607) {
         return false;
     }
@@ -303,10 +304,10 @@ bool AP_InertialSensor_ADIS16607::check_dev_id()
         break;
     default:
         // an unknown gyro range would give wrongly scaled rates
+        unsupported_model = true;
         unsupported_model_id = model_id;
         return false;
     }
-    unsupported_model_id = 0;
 
     accel_scale = GRAVITY_MSS / 200000.0f;  // Accel: Dynamic Range ±40g. 24-bit data format 200000.0 LSB/g
     _clip_limit = 39.5f * GRAVITY_MSS;
@@ -330,7 +331,7 @@ bool AP_InertialSensor_ADIS16607::init()
     } while (!check_dev_id() && --tries);
 
     if (tries == 0) {
-        if (unsupported_model_id != 0) {
+        if (unsupported_model) {
             DEV_PRINTF("ADIS16607: unsupported MODEL_ID 0x%04x\n", unsigned(unsupported_model_id));
         }
         return false;
@@ -411,15 +412,26 @@ bool AP_InertialSensor_ADIS16607::init()
 /**
  * @brief Read a 16 bit register value
  */
-inline uint16_t AP_InertialSensor_ADIS16607::read_reg16(uint8_t regnum) const
+bool AP_InertialSensor_ADIS16607::read_reg16(uint8_t regnum, uint16_t &value) const
 {
-    uint16_t ret = 0;
     uint8_t seq[4] = {0};
 
     seq[0] = (regnum | 0x80);
-    dev->transfer(&seq[0], 1, &seq[1], 3);
-    ret = (seq[2]<<8U) | seq[3];
+    if (!dev->transfer(&seq[0], 1, &seq[1], 3)) {
+        return false;
+    }
+    value = (seq[2]<<8U) | seq[3];
 
+    return true;
+}
+
+/**
+ * @brief Read a 16 bit register value, 0 if the SPI transfer failed
+ */
+uint16_t AP_InertialSensor_ADIS16607::read_reg16(uint8_t regnum) const
+{
+    uint16_t ret = 0;
+    UNUSED_RESULT(read_reg16(regnum, ret));
     return ret;
 }
 
@@ -484,7 +496,12 @@ void AP_InertialSensor_ADIS16607::check_diag_stat(void)
     // DIAG_STAT is cleared on read, so a fault flag on two consecutive
     // reads means the fault is still present. A single flag is taken as
     // transient, like the double read at startup.
-    const uint16_t faults = read_reg16(REG_DIAG_STAT) & DIAG_STAT_FAULT_MASK;
+    uint16_t diag_stat;
+    if (!read_reg16(REG_DIAG_STAT, diag_stat)) {
+        // a failed read says nothing about the sensor: keep the current state
+        return;
+    }
+    const uint16_t faults = diag_stat & DIAG_STAT_FAULT_MASK;
     const bool fault = (faults != 0) && (last_diag_faults != 0);
     if (fault && !sensor_fault) {
         // count each fault period once
