@@ -25,7 +25,7 @@
    FOLLP_TURN_DEG - if the target is more than this many degrees left or right, assume it's turning
 --]]
 
-SCRIPT_VERSION = "4.7.0-075"
+SCRIPT_VERSION = "4.8.0-076"
 SCRIPT_NAME = "Plane Follow"
 SCRIPT_NAME_SHORT = "PFollow"
 
@@ -285,7 +285,6 @@ DISTANCE_LOOKAHEAD_SECONDS = FOLLP_LKAHD:get()
 local lost_target_countdown = LOST_TARGET_TIMEOUT
 
 local fail_mode = FOLLP_FAIL_MODE:get()
-local exit_mode = FOLLP_EXIT_MODE:get()
 
 local use_wide_turns = FOLLP_WIDE_TURNS:get()
 
@@ -542,6 +541,7 @@ end) ()
 -------------------------------------------------------------------------------
 local follow_mode = {
    enabled = false,
+   guided_reason = -1, -- the mode reason of the GUIDED that follow was switched on in
 }
 (function ()
    local reported_target = true
@@ -556,7 +556,9 @@ local follow_mode = {
          return false
       end
 
-      if mode ~= FLIGHT_MODE.GUIDED then
+      -- follow flies only in the GUIDED it was switched on in, not in one that,
+      -- for example, a fence breach set after the pilot changed mode
+      if mode ~= FLIGHT_MODE.GUIDED or vehicle:get_control_mode_reason() ~= follow_mode.guided_reason then
          reported_target = false
          return reported_target
       end
@@ -585,6 +587,8 @@ local follow_mode = {
       end
       -- Follow enabled - switch to guided mode but only if armed 
       vehicle:set_mode(FLIGHT_MODE.GUIDED)
+      -- SCRIPTING, or the reason it already had if the vehicle was in GUIDED
+      follow_mode.guided_reason = vehicle:get_control_mode_reason()
       follow_mode.enabled = true
       lost_target_countdown = LOST_TARGET_TIMEOUT
       pid_controller_distance.reset()
@@ -596,9 +600,11 @@ local follow_mode = {
       if not follow_mode.enabled then
          return
       end
-      -- Follow switched to disabled - return to EXIT mode - but not if disarmed
-      if not arming:is_armed() then
-         vehicle:set_mode(exit_mode)
+      -- Follow switched to disabled - return to EXIT mode - but not if disarmed,
+      -- and only if follow still has the aircraft: the GUIDED it was switched on in
+      if arming:is_armed() and vehicle:get_mode() == FLIGHT_MODE.GUIDED and
+         vehicle:get_control_mode_reason() == follow_mode.guided_reason then
+         vehicle:set_mode(FOLLP_EXIT_MODE:get())
       end
       follow_mode.enabled = false
       gcs:send_text(MAV_SEVERITY.INFO, SCRIPT_NAME_SHORT .. ": disabled")

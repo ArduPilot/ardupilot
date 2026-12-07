@@ -15444,8 +15444,89 @@ return update, 200
         self.wait_text("PFollow: enabled", check_context=True)
         self.set_rc(7, 1000)
         self.wait_text("PFollow: disabled", check_context=True)
+        # switched off while armed, follow hands the vehicle to FOLLP_EXIT_MODE
+        self.wait_mode("LOITER")
+
+        # a mode chosen while follow was on is kept when follow is switched off
+        self.context_clear_collection("STATUSTEXT")
+        self.set_rc(7, 2000)
+        self.wait_text("PFollow: enabled", check_context=True)
+        self.change_mode("FBWA")
+        self.set_rc(7, 1000)
+        self.wait_text("PFollow: disabled", check_context=True)
+        self.delay_sim_time(2, "any mode change")
+        self.assert_mode("FBWA")
         self.disarm_vehicle()
 
+        self.reboot_sitl()
+
+    def PlaneFollowAppletFollowOff(self):
+        '''Plane Follow: Follow Off in flight, FOLLP_EXIT_MODE changed after load, switched on in GUIDED, a fence's GUIDED'''
+        self.install_applet_script_context("plane_follow.lua")
+        self.install_script_module_context(self.script_modules_source_path("pid.lua"), "pid.lua")
+        self.install_script_module_context(self.script_modules_source_path("mavlink_attitude.lua"), "mavlink_attitude.lua")
+        self.install_mavlink_module_context()
+
+        self.set_parameters({
+            "SCR_ENABLE": 1,
+            "SIM_SPEEDUP": 20, # need to give some cycles to lua
+            "RC7_OPTION": 301,
+        })
+
+        self.context_collect("STATUSTEXT")
+
+        self.reboot_sitl()
+
+        self.wait_text("Plane Follow .* script loaded", timeout=30, regex=True, check_context=True)
+
+        self.takeoff(alt=50, mode="TAKEOFF")
+
+        # FOLLP_EXIT_MODE changed after the script has loaded is the one Follow Off uses
+        self.set_parameter("FOLLP_EXIT_MODE", 11)  # RTL
+        self.set_rc(7, 2000)
+        self.wait_text("PFollow: enabled", check_context=True)
+        self.wait_mode("GUIDED")
+        self.set_rc(7, 1000)
+        self.wait_text("PFollow: disabled", check_context=True)
+        self.wait_mode("RTL")
+
+        # switched on while already in GUIDED (set here by the ground station), follow
+        # flies that GUIDED, so Follow Off still hands the vehicle to FOLLP_EXIT_MODE
+        self.context_clear_collection("STATUSTEXT")
+        self.change_mode("GUIDED")
+        self.set_rc(7, 2000)
+        self.wait_text("PFollow: enabled", check_context=True)
+        self.set_rc(7, 1000)
+        self.wait_text("PFollow: disabled", check_context=True)
+        self.wait_mode("RTL")
+
+        # a GUIDED that a fence breach set after the pilot changed mode is not follow's:
+        # Follow Off leaves the fence recovery alone
+        self.context_clear_collection("STATUSTEXT")
+        self.set_rc(7, 2000)
+        self.wait_text("PFollow: enabled", check_context=True)
+        self.wait_mode("GUIDED")
+        self.set_rc_from_map({
+            2: 1500,
+            3: 1500,
+        })
+        self.change_mode("FBWA")
+        self.set_parameters({
+            "FENCE_TYPE": 1,  # maximum altitude
+            "FENCE_ALT_MAX": 15,
+            "FENCE_ACTION": 6,  # GUIDED
+            "FENCE_OPTIONS": 0,
+        })
+        self.do_fence_enable()
+        self.wait_mode("GUIDED")
+        self.set_rc(7, 1000)
+        self.wait_text("PFollow: disabled", check_context=True)
+        self.delay_sim_time(2, "any mode change")
+        self.assert_mode("GUIDED")
+
+        self.do_fence_disable()
+        self.zero_throttle()
+        self.disarm_vehicle(force=True)
         self.reboot_sitl()
 
     def PreflightRebootComponent(self):
@@ -17051,6 +17132,7 @@ return update, 200
             self.DO_CHANGE_ALTITUDE,
             self.SET_POSITION_TARGET_GLOBAL_INT_for_altitude,
             self.PlaneFollowAppletSanity,
+            self.PlaneFollowAppletFollowOff,
             self.PreflightRebootComponent,
             self.PreflightRebootROMBootloader,
             self.UTMGlobalPosition,
