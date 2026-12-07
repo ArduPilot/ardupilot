@@ -2011,6 +2011,55 @@ class AutoTestSub(vehicle_test_suite.TestSuite):
 
         self.disarm_vehicle()
 
+    def DisarmMidRollRearm(self):
+        '''check re-arming after a disarm mid-roll does not kick the attitude target'''
+        # Sub fills nav_roll from the attitude target
+        self.context_set_message_rate_hz('NAV_CONTROLLER_OUTPUT', 50)
+        self.change_mode('STABILIZE')
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+
+        # disarm while the target is still accelerating towards the stick,
+        # at several points so the acceleration target is not zero at all
+        # of them; don't wait for the RC echo or the command ack, which
+        # would let the target finish its move first
+        max_excess_deg = 1
+        failures = []
+        for trigger_deg in 1, 2, 3:
+            self.delay_sim_time(2, reason="vehicle to settle")
+            self.set_rc(Joystick.Roll, 2000, timeout=None)
+            tstart = self.get_sim_time()
+            while self.assert_receive_message('NAV_CONTROLLER_OUTPUT').nav_roll < trigger_deg:
+                if self.get_sim_time_cached() - tstart > 5:
+                    raise NotAchievedException("attitude target did not roll")
+            self.send_cmd(mavutil.mavlink.MAV_CMD_COMPONENT_ARM_DISARM, p1=0, p2=21196)  # force disarm
+            self.wait_disarmed()
+            self.set_rc(Joystick.Roll, 1500)
+            self.delay_sim_time(2, reason="disarmed with sticks centred")
+
+            # with the sticks centred the target should only move from where
+            # the vehicle is back towards level, never further from level.
+            # Sample from the arm command: waiting for the armed heartbeat
+            # would miss the kick
+            roll_at_arming = degrees(self.assert_receive_message('ATTITUDE').roll)
+            tstart = self.get_sim_time_cached()
+            self.send_cmd(mavutil.mavlink.MAV_CMD_COMPONENT_ARM_DISARM, p1=1)
+            max_target_roll = 0
+            while self.get_sim_time_cached() - tstart < 2:
+                m = self.assert_receive_message('NAV_CONTROLLER_OUTPUT')
+                max_target_roll = max(max_target_roll, abs(m.nav_roll))
+            self.wait_armed()
+            excess = max_target_roll - abs(roll_at_arming)
+            self.progress("disarm at %udeg target roll: roll at arming %.2fdeg, max target roll %.2fdeg" %
+                          (trigger_deg, roll_at_arming, max_target_roll))
+            if excess > max_excess_deg:
+                failures.append("disarm at %udeg target roll: target went %.1fdeg further from level (>%.1f)" %
+                                (trigger_deg, excess, max_excess_deg))
+
+        self.disarm_vehicle()
+        if len(failures):
+            raise NotAchievedException("; ".join(failures))
+
     def tests(self):
         '''return list of all tests'''
         ret = super(AutoTestSub, self).tests()
@@ -2066,6 +2115,7 @@ class AutoTestSub(vehicle_test_suite.TestSuite):
             self.IgnoreGPSDrift,
             self.GuidedPosVelAccel,
             self.GuidedAboveTerrain,
+            self.DisarmMidRollRearm,
         ])
 
         return ret
