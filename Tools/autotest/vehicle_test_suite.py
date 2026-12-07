@@ -4163,6 +4163,10 @@ class TestSuite(abc.ABC):
         self.sitl.kill(signal.SIGCONT)
 
     def stop_SITL(self):
+        if self.sitl is None:
+            # already stopped, and nothing restarted it - for example
+            # run_replay()'s start_SITL() raised
+            return
         self.progress("Stopping SITL")
         self.expect_list_remove(self.sitl)
         util.pexpect_close(self.sitl)
@@ -11306,6 +11310,12 @@ Also, ignores heartbeats not from our target system'''
     def dump_process_status(self, result):
         '''used to show where the SITL process is upto.  Often caused when
         we've lost contact'''
+
+        if self.sitl is None:
+            # stop_SITL() was called and nothing restarted it, for
+            # example because start_SITL() itself raised
+            self.progress("No SITL process to report on")
+            return
 
         if self.sitl.isalive():
             self.progress("pexpect says it is alive")
@@ -18569,23 +18579,28 @@ return update, 1000
         self.mav.close()
         self.stop_SITL()
 
-        logs_before = set(self.log_list())
-        util.run_cmd(
-            ['build/sitl/tool/Replay', filepath],
-            directory=util.topdir(),
-            checkfail=True,
-            show=True,
-            output=True,
-        )
-        # with the SITL stopped Replay is the only writer, so its output
-        # is simply the log which appeared while it ran.  Work this out
-        # before restarting the SITL, which opens a log of its own:
-        new_logs = sorted(set(self.log_list()) - logs_before)
-
-        self.start_SITL(wipe=False)
-        self.mav.do_connect()
-        self.wait_heartbeat(drain_mav=True)
-        self.set_streamrate(self.sitl_streamrate())
+        try:
+            logs_before = set(self.log_list())
+            util.run_cmd(
+                ['build/sitl/tool/Replay', filepath],
+                directory=util.topdir(),
+                checkfail=True,
+                show=True,
+                output=True,
+            )
+            # with the SITL stopped Replay is the only writer, so its
+            # output is simply the log which appeared while it ran.  Work
+            # this out before restarting the SITL, which opens a log of
+            # its own:
+            new_logs = sorted(set(self.log_list()) - logs_before)
+        finally:
+            # whatever happened above, the vehicle has to come back:
+            # stop_SITL() leaves self.sitl as None, and the tests after
+            # this one expect a running vehicle.
+            self.start_SITL(wipe=False)
+            self.mav.do_connect()
+            self.wait_heartbeat(drain_mav=True)
+            self.set_streamrate(self.sitl_streamrate())
 
         if len(new_logs) != 1:
             raise NotAchievedException(
