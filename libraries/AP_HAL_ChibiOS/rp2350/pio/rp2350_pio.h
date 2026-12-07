@@ -12,7 +12,8 @@
  * You should have received a copy of the GNU General Public License along
  * with this program.  If not, see <http://www.gnu.org/licenses/>.
  *
- * Access to the pioasm-generated RP2350 PIO programs in this directory.
+ * Access to the pioasm-generated RP2350 PIO programs in this directory, and
+ * the register helpers the PIO drivers share.
  * The .pio.h files are generated from the .pio sources by
  * Tools/scripts/rp2350_pioasm.py; edit the sources, not the headers.
  */
@@ -42,4 +43,20 @@ static inline void rp2350_pio_load(volatile uint32_t *instr_mem, uint8_t offset,
         }
         instr_mem[offset + i] = instr;
     }
+}
+
+/*
+  write-to-set and write-to-clear aliases of an RP2350 peripheral register,
+  for bits another core or thread may change in the same register, such as
+  the enables of state machines that belong to different ports in a PIO
+  block's CTRL. Always inlined, as PIO code runs from SRAM.
+ */
+__attribute__((always_inline)) static inline void rp2350_reg_set_bits(volatile uint32_t *reg, uint32_t mask)
+{
+    *(volatile uint32_t *)((uintptr_t)reg + 0x2000U) = mask;
+}
+
+__attribute__((always_inline)) static inline void rp2350_reg_clear_bits(volatile uint32_t *reg, uint32_t mask)
+{
+    *(volatile uint32_t *)((uintptr_t)reg + 0x3000U) = mask;
 }
