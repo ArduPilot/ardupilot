@@ -179,10 +179,9 @@ define HAL_STORAGE_SIZE 8192
 STORAGE_FLASH_PAGE 8
 define AP_FLASH_STORAGE_QUAD_PAGE 1
 
-# Only BOOTSEL or SWD changes the bootloader, crash dumps are off, and MCU
-# monitoring reads the temperature sensor. These stay here rather than in
-# PICO2.py, as the hwdef generator reads them itself.
-define AP_BOOTLOADER_FLASHING_ENABLED 0
+# Crash dumps are off, and MCU monitoring reads the temperature sensor.
+# These stay here rather than in PICO2.py, as the hwdef generator reads
+# them itself.
 define AP_CRASHDUMP_ENABLED 0
 define HAL_WITH_MCU_MONITORING 1
 

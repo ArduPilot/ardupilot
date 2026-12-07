@@ -113,3 +113,7 @@ then either copy
 
 Once the bootloader is installed, load the `*.apj` firmware with any
 ArduPilot ground station.
+
+Later bootloaders come with the firmware: a ground station's bootloader
+update (Mission Planner's "Bootloader Update" button) writes the one built
+into the running firmware.

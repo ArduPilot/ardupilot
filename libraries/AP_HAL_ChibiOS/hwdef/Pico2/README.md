@@ -91,6 +91,10 @@ copy `Tools/bootloaders/Pico2_bl.uf2` to the drive that appears, or, with
 After that, `./waf copter --upload` updates the firmware through the
 bootloader over USB.
 
+Later bootloaders come with the firmware: a ground station's bootloader
+update (Mission Planner's "Bootloader Update" button) writes the one built
+into the running firmware.
+
 Flashing over SWD, debugging and the rest of the developer notes for the
 RP2350 port are in `libraries/AP_HAL_ChibiOS/rp2350/DEVELOPMENT.md`.
 
