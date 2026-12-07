@@ -330,6 +330,7 @@ static lua_State *newstate (lua_Alloc f, void *ud, int useimage,
   g->imagebuild = NULL;
   g->imagebuildbase = NULL;
   g->imagebuildsize = 0;
+  g->finalizersmade = 0;
 #else
   (void)useimage;
   (void)image;

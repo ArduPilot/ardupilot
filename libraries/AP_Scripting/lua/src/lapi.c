@@ -1037,6 +1037,21 @@ LUA_API int lua_status (lua_State *L) {
 ** Garbage-collection function
 */
 
+#if LUA_IMAGE_ENABLED
+/* objects given a finalizer, so a host can tell a run that made one */
+LUA_API unsigned int lua_finalizersmade (lua_State *L) {
+  return G(L)->finalizersmade;
+}
+
+/* a full collection that runs no finalizers, as a failed allocation gets */
+LUA_API void lua_emergencygc (lua_State *L) {
+  lua_lock(L);
+  luaC_fullgc(L, 1);
+  lua_unlock(L);
+}
+#endif
+
+
 LUA_API int lua_gc (lua_State *L, int what, int data) {
   int res = 0;
   global_State *g;
