@@ -8,6 +8,7 @@ AP_FLAKE8_CLEAN
 '''
 
 import math
+import operator
 import os
 import re
 
@@ -23,6 +24,7 @@ from pysim import util
 from vehicle_test_suite import AltFrame
 from vehicle_test_suite import Location
 from vehicle_test_suite import NotAchievedException
+from vehicle_test_suite import WaitModeTimeout
 
 # get location of scripts
 testdir = os.path.dirname(os.path.realpath(__file__))
@@ -2060,6 +2062,105 @@ class AutoTestSub(vehicle_test_suite.TestSuite):
         if len(failures):
             raise NotAchievedException("; ".join(failures))
 
+    def AUVConfiguration(self):
+        """Test AUV single-thruster 4-fin configuration, servo outputs, and propulsion"""
+        self.context_push()
+        # Configure AUV cruciform (+) frame and parameters
+        self.set_parameter("FRAME_CONFIG", 8)
+        self.set_parameter("AUV_PITCH_MAX", 60)
+        self.set_parameter("SERVO1_FUNCTION", 33)  # k_motor1 (main thruster)
+        self.set_parameter("SERVO2_FUNCTION", 19)  # k_elevator (left)
+        self.set_parameter("SERVO3_FUNCTION", 19)  # k_elevator (right)
+        self.set_parameter("SERVO4_FUNCTION", 21)  # k_rudder (top)
+        self.set_parameter("SERVO5_FUNCTION", 21)  # k_rudder (bottom)
+        self.reboot_sitl()
+
+        # Verify motor detect mode is rejected for AUV
+        self.change_mode("MANUAL")
+        try:
+            self.change_mode(20, timeout=5)  # Mode 20 is MOTOR_DETECT
+            raise NotAchievedException("Allowed MOTOR_DETECT on AUV frame")
+        except WaitModeTimeout:
+            self.progress("MOTOR_DETECT properly rejected for AUV")
+
+        # Arm in MANUAL mode
+        self.change_mode("MANUAL")
+        self.arm_vehicle()
+
+        # 1. Test Forward and Reverse Propulsion on Motor 1
+        self.set_rc(Joystick.Forward, 1800)
+        self.wait_servo_channel_value(1, 1700, comparator=operator.gt, timeout=5)
+        self.progress("Main thruster forward command verified")
+
+        self.set_rc(Joystick.Forward, 1200)
+        self.wait_servo_channel_value(1, 1300, comparator=operator.lt, timeout=5)
+        self.progress("Main thruster reverse command verified")
+
+        self.set_rc(Joystick.Forward, 1500)
+        self.wait_servo_channel_value(1, 1500, timeout=5)
+
+        # 2. Test Elevator Pitch Response (Channels 2 and 3)
+        self.set_rc(Joystick.Pitch, 1800)
+        self.wait_servo_channel_value(2, 1600, comparator=operator.gt, timeout=5)
+        self.wait_servo_channel_value(3, 1600, comparator=operator.gt, timeout=5)
+        self.progress("Dual elevator deflection (pitch up/down) verified")
+
+        self.set_rc(Joystick.Pitch, 1200)
+        self.wait_servo_channel_value(2, 1400, comparator=operator.lt, timeout=5)
+        self.wait_servo_channel_value(3, 1400, comparator=operator.lt, timeout=5)
+        self.progress("Dual elevator reverse deflection verified")
+
+        self.set_rc(Joystick.Pitch, 1500)
+
+        # 3. Test Rudder Yaw Response (Channels 4 and 5)
+        self.set_rc(Joystick.Yaw, 1800)
+        self.wait_servo_channel_value(4, 1600, comparator=operator.gt, timeout=5)
+        self.wait_servo_channel_value(5, 1600, comparator=operator.gt, timeout=5)
+        self.progress("Dual rudder deflection (yaw right) verified")
+
+        self.set_rc(Joystick.Yaw, 1200)
+        self.wait_servo_channel_value(4, 1400, comparator=operator.lt, timeout=5)
+        self.wait_servo_channel_value(5, 1400, comparator=operator.lt, timeout=5)
+        self.progress("Dual rudder reverse deflection (yaw left) verified")
+
+        self.set_rc(Joystick.Yaw, 1500)
+
+        # 4. Disarm and verify neutral actuator state
+        self.disarm_vehicle()
+        self.wait_servo_channel_value(1, 1500, timeout=5)
+        self.wait_servo_channel_value(2, 1500, timeout=5)
+        self.wait_servo_channel_value(3, 1500, timeout=5)
+        self.wait_servo_channel_value(4, 1500, timeout=5)
+        self.wait_servo_channel_value(5, 1500, timeout=5)
+        self.progress("Disarmed neutral actuator states verified")
+
+        # 5. Test X-Tail AUV frame (FRAME_CONFIG = 9)
+        self.set_parameter("FRAME_CONFIG", 9)
+        self.set_parameter("SERVO2_FUNCTION", 77)  # k_elevon_left (top-left)
+        self.set_parameter("SERVO3_FUNCTION", 78)  # k_elevon_right (top-right)
+        self.set_parameter("SERVO4_FUNCTION", 79)  # k_vtail_left (bottom-left)
+        self.set_parameter("SERVO5_FUNCTION", 80)  # k_vtail_right (bottom-right)
+        self.reboot_sitl()
+
+        self.change_mode("MANUAL")
+        self.arm_vehicle()
+
+        self.set_rc(Joystick.Pitch, 1800)
+        self.wait_servo_channel_value(3, 1600, comparator=operator.gt, timeout=5)
+        self.wait_servo_channel_value(5, 1600, comparator=operator.gt, timeout=5)
+        self.wait_servo_channel_value(2, 1400, comparator=operator.lt, timeout=5)
+        self.wait_servo_channel_value(4, 1400, comparator=operator.lt, timeout=5)
+        self.progress("X-tail pitch deflection verified")
+        self.set_rc(Joystick.Pitch, 1500)
+
+        self.disarm_vehicle()
+        for ch in range(1, 6):
+            self.wait_servo_channel_value(ch, 1500, timeout=5)
+        self.progress("X-tail disarmed neutral states verified")
+
+        self.context_pop()
+        self.progress("AUVConfiguration test PASSED")
+
     def tests(self):
         '''return list of all tests'''
         ret = super(AutoTestSub, self).tests()
@@ -2116,6 +2217,7 @@ class AutoTestSub(vehicle_test_suite.TestSuite):
             self.GuidedPosVelAccel,
             self.GuidedAboveTerrain,
             self.DisarmMidRollRearm,
+            self.AUVConfiguration,
         ])
 
         return ret
