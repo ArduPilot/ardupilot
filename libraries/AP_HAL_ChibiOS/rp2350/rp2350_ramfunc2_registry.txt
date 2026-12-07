@@ -1259,3 +1259,30 @@ libraries/SRV_Channel/SRV_Channel.cpp|SRV_Channel::pwm_from_scaled_value  # 14 B
 libraries/AC_Fence/AC_Fence.cpp|AC_Fence::get_enabled_fences  # 14 B, 0.016% [ardurover]
 libraries/AP_Airspeed/AP_Airspeed.cpp|AP::airspeed  # 12 B, 0.015% [ardurover]
 libraries/AP_InertialSensor/BatchSampler.cpp|AP_InertialSensor::BatchSampler::periodic  # 10 B, 0.015% [ardurover]
+# The Lua interpreter, its collector's mark and sweep, and object allocation,
+# 10.2 KB. Scripting runs on core0 at the lowest priority, and from flash the
+# interpreter's fetches compete with the bytecode's for the XIP cache. On
+# RPI_UAVFC in Simulation-on-Hardware, flying a 20-move AutoAcro display, Lua's
+# share of core0 fell from 10.7% to 9.0% and script runs rose from 38.3 to 41.5
+# a second; bench_vm.lua ran 15-32% faster.
+libraries/AP_Scripting/lua/src/lvm.c|luaV_execute  # 4444 B (sram)
+libraries/AP_Scripting/lua/src/lvm.c|luaV_finishget  # 168 B (sram)
+libraries/AP_Scripting/lua/src/lvm.c|luaV_finishset  # 276 B (sram)
+libraries/AP_Scripting/lua/src/lvm.c|luaV_equalobj  # 342 B (sram)
+libraries/AP_Scripting/lua/src/ldo.c|luaD_precall  # 560 B (sram)
+libraries/AP_Scripting/lua/src/ldo.c|luaD_poscall  # 212 B (sram)
+libraries/AP_Scripting/lua/src/ldo.c|luaD_call  # 72 B (sram)
+libraries/AP_Scripting/lua/src/ldebug.c|luaG_traceexec  # 174 B (sram)
+libraries/AP_Scripting/lua/src/ltable.c|luaH_getshortstr  # 48 B (sram)
+libraries/AP_Scripting/lua/src/ltable.c|luaH_get  # 100 B (sram)
+libraries/AP_Scripting/lua/src/ltable.c|luaH_getint  # 76 B (sram)
+libraries/AP_Scripting/lua/src/ltable.c|luaH_newkey  # 536 B (sram)
+libraries/AP_Scripting/lua/src/ltm.c|luaT_callTM  # 122 B (sram)
+libraries/AP_Scripting/lua/src/lfunc.c|luaF_close  # 70 B (sram)
+libraries/AP_Scripting/lua/src/lgc.c|propagatemark  # 916 B (sram)
+libraries/AP_Scripting/lua/src/lgc.c|reallymarkobject  # 168 B (sram)
+libraries/AP_Scripting/lua/src/lgc.c|singlestep  # 584 B (sram)
+libraries/AP_Scripting/lua/src/lgc.c|sweeplist  # 226 B (sram)
+libraries/AP_Scripting/lua/src/lgc.c|luaC_runtilstate  # 30 B (sram)
+libraries/AP_Scripting/lua/src/lgc.c|luaC_newobj  # 38 B (sram)
+libraries/AP_Scripting/lua/src/lapi.c|lua_newuserdata  # 56 B (sram)
