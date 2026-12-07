@@ -651,7 +651,7 @@ void UARTDriver::_tcp_start_client(const char *address, uint16_t port)
 /*
   start a UDP client connection for the serial port.
  */
-void UARTDriver::_udp_start_client(const char *address, uint16_t port)
+void UARTDriver::_udp_start_client(const char *address, uint16_t port, uint32_t mcast_if_addr)
 {
     struct sockaddr_in sockaddr;
     int ret;
@@ -690,6 +690,18 @@ void UARTDriver::_udp_start_client(const char *address, uint16_t port)
     // try to setup for broadcast, this may fail if insufficient privileges
     int one = 1;
     setsockopt(_fd,SOL_SOCKET,SO_BROADCAST,(char *)&one,sizeof(one));
+
+    if (mcast_if_addr != 0) {
+        // send multicast on that interface; set before connect() so the
+        // route lookup uses it, and works with no route to the group
+        struct in_addr ifaddr {};
+        ifaddr.s_addr = mcast_if_addr;
+        if (setsockopt(_fd, IPPROTO_IP, IP_MULTICAST_IF, &ifaddr, sizeof(ifaddr)) == -1) {
+            fprintf(stderr, "multicast IP_MULTICAST_IF failed on port %u - %s\n",
+                    (unsigned)port, strerror(errno));
+            exit(1);
+        }
+    }
 
     ret = connect(_fd, (struct sockaddr *)&sockaddr, sizeof(sockaddr));
     if (ret == -1) {
@@ -782,20 +794,9 @@ void UARTDriver::_udp_start_multicast(const char *address, uint16_t port)
         exit(1);
     }
 
-    // now start the outgoing connection as an ordinary UDP connection
-    _udp_start_client(address, port);
-
-    if (mcast_if_addr != 0) {
-        // also send on that interface; without this the routing table
-        // chooses for the outgoing side too
-        struct in_addr ifaddr {};
-        ifaddr.s_addr = mcast_if_addr;
-        if (setsockopt(_fd, IPPROTO_IP, IP_MULTICAST_IF, &ifaddr, sizeof(ifaddr)) == -1) {
-            fprintf(stderr, "multicast IP_MULTICAST_IF failed on port %u - %s\n",
-                    (unsigned)port, strerror(errno));
-            exit(1);
-        }
-    }
+    // now start the outgoing connection as an ordinary UDP connection,
+    // sending on the same interface
+    _udp_start_client(address, port, mcast_if_addr);
 }
 
 
