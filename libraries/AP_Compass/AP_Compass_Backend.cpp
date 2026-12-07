@@ -139,6 +139,23 @@ void AP_Compass_Backend::correct_field(Vector3f &mag)
 void AP_Compass_Backend::accumulate_sample(Vector3f &field,
                                            uint32_t max_samples)
 {
+    /*
+      drop samples until the frontend has added this backend.  A
+      driver starts sampling from inside its probe, before the
+      frontend has applied the probe's rotation and external setting,
+      and those samples would be rotated with the wrong settings.
+
+      _accepting_samples is a plain bool, written by the main thread
+      after it sets the rotation and external state.  On a multi-core
+      board the compiler or CPU may let this thread see the flag set
+      before it sees the new settings, so one sample can still use the
+      old ones.  That can only happen at the instant the backend is
+      added, and is accepted
+     */
+    if (!_accepting_samples) {
+        return;
+    }
+
     /* rotate raw_field from sensor frame to body frame */
     rotate_field(field);
 
@@ -248,7 +265,6 @@ void AP_Compass_Backend::set_external(bool external)
     if (_compass._state[Compass::StateIndex(instance)].external != 2) {
         _compass._state[Compass::StateIndex(instance)].external.set_and_notify(external);
     }
-    discard_accumulated_samples();
 }
 
 bool AP_Compass_Backend::is_external()
@@ -260,23 +276,6 @@ bool AP_Compass_Backend::is_external()
 void AP_Compass_Backend::set_rotation(enum Rotation rotation)
 {
     _compass._state[Compass::StateIndex(instance)].rotation = rotation;
-    discard_accumulated_samples();
-}
-
-/*
-  rotation and external state are applied by the frontend after the
-  driver has been probed, and a driver may already have accumulated
-  samples by then; those were rotated using the old settings.  The
-  field-length filter mean was also built from those samples (offsets
-  are applied after rotation), so restart it too
- */
-void AP_Compass_Backend::discard_accumulated_samples()
-{
-    WITH_SEMAPHORE(_sem);
-    Compass::mag_state &state = _compass._state[Compass::StateIndex(instance)];
-    state.accum.zero();
-    state.accum_count = 0;
-    _mean_field_length = 0;
 }
 
 static constexpr float FILTER_KOEF = 0.1f;

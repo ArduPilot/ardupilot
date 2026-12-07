@@ -169,6 +169,13 @@ void AP_Compass_QMC5883L::timer()
 
     Vector3f field = Vector3f{x * range_scale , y * range_scale, z * range_scale };
 
+    // is_external() only reflects the probe's setting once the
+    // frontend has added this backend; accumulate_sample() drops
+    // samples until then
+    if (!accepting_samples()) {
+        return;
+    }
+
     // rotate to the desired orientation
     if (is_external()) {
         field.rotate(ROTATION_YAW_90);

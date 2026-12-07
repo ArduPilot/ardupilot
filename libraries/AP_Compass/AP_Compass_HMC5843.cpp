@@ -202,6 +202,13 @@ void AP_Compass_HMC5843::_timer()
     Vector3f raw_field = Vector3f(_mag_x, _mag_y, _mag_z);
     raw_field *= _gain_scale;
 
+    // is_external() only reflects the probe's setting once the
+    // frontend has added this backend; accumulate_sample() drops
+    // samples until then
+    if (!accepting_samples()) {
+        return;
+    }
+
     // rotate to the desired orientation
     if (is_external()) {
         raw_field.rotate(ROTATION_YAW_90);

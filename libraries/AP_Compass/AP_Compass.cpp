@@ -1044,13 +1044,16 @@ void Compass::add_backend(Compass::DriverType driver_type, AP_Compass_Backend *b
     }
 
     _backends[_backend_count++] = backend;
+    backend->accept_samples();
 }
 
 /*
   apply the rotation and external setting a probe was configured with
-  to a successfully-probed backend, then add it.  external only ever
-  forces the compass to be external; when it is false the existing
-  COMPASS_EXTERNAL/COMPASS_EXTERNn value is left alone
+  to a successfully-probed backend, then add it.  The backend drops
+  samples until it is added, so none use the settings from before.
+  external only ever forces the compass to be external; when it is
+  false the existing COMPASS_EXTERNAL/COMPASS_EXTERNn value is left
+  alone
  */
 void Compass::add_probed_backend(DriverType driver_type, AP_Compass_Backend *backend, bool external, Rotation rotation)
 {

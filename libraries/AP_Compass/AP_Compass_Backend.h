@@ -97,6 +97,11 @@ public:
     // set rotation of an instance
     void set_rotation(enum Rotation rotation);
 
+    // called by the frontend when it adds this backend, after any
+    // probe rotation and external setting have been applied.
+    // Samples are dropped until then
+    void accept_samples() { _accepting_samples = true; }
+
 protected:
 
     // this backend's instance number
@@ -148,14 +153,14 @@ protected:
     // semaphore for access to shared frontend data
     HAL_Semaphore _sem;
 
-    // throw away samples accumulated but not yet published, and
-    // restart the field-length filter
-    void discard_accumulated_samples();
-
     // Check that the compass field is valid by using a mean filter on the vector length
     bool field_ok(const Vector3f &field);
     
     uint32_t get_error_count() const { return _error_count; }
+
+    // true once the frontend has added this backend; see accept_samples()
+    bool accepting_samples() const { return _accepting_samples; }
+
 private:
     void apply_corrections(Vector3f &mag, uint8_t i);
     
@@ -163,4 +168,7 @@ private:
     float _mean_field_length;
     // number of dropped samples. Not used for now, but can be usable to choose more reliable sensor
     uint32_t _error_count;
+
+    // set by accept_samples().  A plain bool: see accumulate_sample()
+    bool _accepting_samples;
 };
