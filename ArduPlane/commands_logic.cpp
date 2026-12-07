@@ -1105,10 +1105,12 @@ bool Plane::verify_landing_vtol_approach(const AP_Mission::Mission_Command &cmd)
             }
         case VTOLApproach::Stage::ENSURE_RADIUS:
             {
+                // radius the vehicle will actually fly, this gets larger as altitude increases
+                const float corrected_radius = nav_controller->loiter_radius(abs_radius);
+
                 // validate that the vehicle is at least the expected distance away from the loiter point
                 // require an angle total of at least 2 centidegrees, due to special casing of 1 centidegree
-                if (((fabsF(cmd.content.location.get_distance(current_loc) - abs_radius) > 5.0f) &&
-                      (cmd.content.location.get_distance(current_loc) < abs_radius)) ||
+                if ((cmd.content.location.get_distance(current_loc) < (corrected_radius - 5.0f)) ||
                     (labs(loiter.sum_cd) < 2)) {
                     nav_controller->update_loiter(cmd.content.location, abs_radius, direction);
                     break;
