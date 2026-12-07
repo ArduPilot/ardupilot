@@ -7652,6 +7652,55 @@ return update()
         self.correct_wp_seq_numbers(fence)
         self.check_fence_upload_download(fence)
 
+    def SDPolyFenceManyAreas(self):
+        '''a fence with more than 255 areas of one kind is refused, not cut short'''
+        self.set_parameters({
+            'BRD_SD_FENCE': 32767,
+            'FENCE_ENABLE': 1,
+            # polygons and circles, plus FENCE_RADIUS so that a polygon
+            # fence which fails to load is reported as invalid, rather
+            # than as no fence selected
+            'FENCE_TYPE': 6,
+            'FENCE_RADIUS': 500,
+        })
+        self.reboot_sitl()
+        home = self.home_position_as_location()
+
+        def circles(count):
+            '''count exclusion circles: small ones well away from home,
+            then, last, one around home'''
+            items = []
+            for i in range(count - 1):
+                loc = self.offset_location_ne(home, 1000 + 20 * (i // 16), 20 * (i % 16))
+                items.append(self.create_MISSION_ITEM_INT(
+                    mavutil.mavlink.MAV_CMD_NAV_FENCE_CIRCLE_EXCLUSION,
+                    p1=5,
+                    x=int(loc.lat*1e7),
+                    y=int(loc.lng*1e7),
+                    mission_type=mavutil.mavlink.MAV_MISSION_TYPE_FENCE,
+                ))
+            items.append(self.create_MISSION_ITEM_INT(
+                mavutil.mavlink.MAV_CMD_NAV_FENCE_CIRCLE_EXCLUSION,
+                p1=20,
+                x=int(home.lat*1e7),
+                y=int(home.lng*1e7),
+                mission_type=mavutil.mavlink.MAV_MISSION_TYPE_FENCE,
+            ))
+            self.correct_wp_seq_numbers(items)
+            return items
+
+        # all of 255 circles are loaded, so the vehicle is in the last one
+        self.check_fence_upload_download(circles(255))
+        self.assert_prearm_failure("Vehicle breaching", other_prearm_failures_fatal=False)
+
+        # the 256th would be lost, so the fence is refused
+        self.context_push()
+        self.context_collect('STATUSTEXT')
+        self.check_fence_upload_download(circles(256))
+        self.wait_statustext("PolyFence: more than 255 areas of one kind", check_context=True, timeout=30)
+        self.assert_prearm_failure("Polygon fence(s) invalid", other_prearm_failures_fatal=False)
+        self.context_pop()
+
     def ManyMAVLinkConnections(self):
         '''test testing >8 MAVLink connections'''
         self.set_parameters({
@@ -8651,6 +8700,7 @@ return update()
             self.MotorBoatSkidGuided,
             self.PolyFence,
             self.SDPolyFence,
+            self.SDPolyFenceManyAreas,
             self.PolyFenceAvoidance,
             self.PolyFenceObjectAvoidanceAuto,
             self.PolyFenceObjectAvoidanceGuided,
