@@ -6519,6 +6519,10 @@ return update()
             # the board declared rolled 45 degrees: the AHRS sees the plane rolled past the
             # launch attitude check's 30 degrees, while the catapult still pushes along X
             "AHRS_ORIENTATION": 42,  # Roll45
+            # keep the ailerons still: after AutoLandMode has loaded a terrain tile, AUTO
+            # levelled the airframe under the check's 30 degrees during the push and the
+            # launch fired
+            "SERVO1_FUNCTION": 0,
         })
         self.reboot_sitl()
         self.wait_ready_to_arm()
