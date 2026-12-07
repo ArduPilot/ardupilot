@@ -297,6 +297,10 @@ typedef struct lua_ImageWriter {
 
 LUA_API lua_State *(lua_newimagestate) (lua_Alloc f, void *ud,
                                         const void *image);
+/* objects given a finalizer so far, which wraps on overflow */
+LUA_API unsigned int (lua_finalizersmade) (lua_State *L);
+/* a full collection that runs no finalizers, as a failed allocation gets */
+LUA_API void (lua_emergencygc) (lua_State *L);
 /* true if 'image' is a whole image built by 'buildid', fitting in
    'capacity' bytes */
 LUA_API int (lua_imagevalid) (const void *image, unsigned int buildid,

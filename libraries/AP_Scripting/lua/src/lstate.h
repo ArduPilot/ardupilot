@@ -176,6 +176,7 @@ typedef struct global_State {
      it is finished */
   const void *imagebuildbase;
   size_t imagebuildsize;
+  unsigned int finalizersmade;  /* objects given a finalizer, wrapping */
 #endif
 } global_State;
 

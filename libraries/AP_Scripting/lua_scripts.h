@@ -96,6 +96,13 @@ private:
     const AP_Int32 & _vm_steps;
 #if AP_SCRIPTING_LUA_IMAGE_ENABLED
     const AP_Int32 & _heap_size;
+    bool running_from_image;  // the state runs from an image, so most compiled code is outside the heap
+    bool ran_since_collection;  // a script has run since the last full collection
+    uint32_t removed_script_count;  // scripts taken off the run list, so a run that ended one is seen
+    uint32_t last_collection_ms;  // when the last full collection ran
+
+    // run a full collection and note when
+    void collect_garbage(lua_State *L);
 #endif
     AP_UInt8 & _debug_options;
 
