@@ -4117,10 +4117,15 @@ function mavlink:init(msg_queue_length, num_rx_msgid) end
 function mavlink:register_rx_msgid(msg_id) end
 
 -- receives mavlink message marked for receive using mavlink:register_rx_msgid
+-- By default only messages from 8-bit system IDs (0 to 255) are received, messages from larger system IDs
+-- or using the extended 32-bit source or target headers are discarded.
+-- Pass true to receive all messages in the larger 32-bit system ID layout, the version of the MAVLink parsing module
+-- mavlink_msgs.lua must match the format of messages received. It is recommended to move onto the 32-bit version, it is backwards compatible with non 32-bit IDs.
+---@param sysid32? boolean -- true to receive messages with 32-bit system ID support, defaults to false
 ---@return string -- bytes
 ---@return number -- mavlink channel
 ---@return uint32_t_ud -- receive_timestamp
-function mavlink:receive_chan() end
+function mavlink:receive_chan(sysid32) end
 
 -- sends mavlink message, to use this function the call should be like this:
 -- mavlink:send_chan(chan, mavlink_msgs.encode("MSG_NAME", {param1 = value1, param2 = value2, ...}))
