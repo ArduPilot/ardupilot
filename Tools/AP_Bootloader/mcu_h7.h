@@ -19,6 +19,7 @@ const mcu_rev_t silicon_revs[] = {
     {0x1003, 'Y'},
     {0x2001, 'X'},
     {0x2003, 'V'},
+    {0x2007, '6'}, // also marked T, 4 or 5, see ES0392 Rev 16 Table 2
 };
 
 #endif // STM32H7
