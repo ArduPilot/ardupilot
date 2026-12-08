@@ -472,7 +472,8 @@ void Sub::failsafe_terrain_on_event()
     LOGGER_WRITE_ERROR(LogErrorSubsystem::FAILSAFE_TERRAIN, LogErrorCode::FAILSAFE_OCCURRED);
 
     // If rangefinder is enabled, we can recover from this failsafe
-    if (!rangefinder_state.enabled || !sub.mode_auto.auto_terrain_recover_start()) {
+    // recovery is only run by AUTO, other modes (e.g. GUIDED) take the failsafe action
+    if (!rangefinder_state.enabled || control_mode != Mode::Number::AUTO || !sub.mode_auto.auto_terrain_recover_start()) {
         failsafe_terrain_act();
     }
 
