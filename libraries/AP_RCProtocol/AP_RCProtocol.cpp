@@ -412,8 +412,7 @@ void AP_RCProtocol::check_added_uart(void)
     // rest a byte at a time, as some time their replies from the bytes still
     // unread in the UART
     const bool read_blocks = !searching && _detected_protocol != AP_RCProtocol::NONE &&
-        protocol_enabled(_detected_protocol) && backend[_detected_protocol] != nullptr &&
-        backend[_detected_protocol]->takes_byte_blocks();
+        protocol_enabled(_detected_protocol) && backend[_detected_protocol]->takes_byte_blocks();
     // a block the size of the longest CRSF frame keeps the reads few and the RC thread's stack use small
     static constexpr uint8_t UART_READ_BLOCK_LEN = 64;
     uint8_t block[UART_READ_BLOCK_LEN];
