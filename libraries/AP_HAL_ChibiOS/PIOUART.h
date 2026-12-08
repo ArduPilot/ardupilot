@@ -152,6 +152,11 @@ public:
     uint32_t txspace() override;
     bool wait_timeout(uint16_t n, uint32_t timeout_ms) override;
     uint64_t receive_time_constraint_us(uint16_t nbytes) override;
+    // MAVLink paces parameters and FTP by this; the base class's figure is a
+    // 57600 baud link whatever the baud rate
+    uint32_t bw_in_bytes_per_second() const override {
+        return _active_baud != 0U ? _active_baud / 10U : AP_HAL::UARTDriver::bw_in_bytes_per_second();
+    }
 
 #if HAL_UART_STATS_ENABLED
     void uart_info(ExpandingString &str, StatsTracker &stats, const uint32_t dt_ms) override;
