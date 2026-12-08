@@ -703,9 +703,9 @@ void AC_Fence::update_safe_alt_min()
     if (_alt_min_type == Location::AltFrame::ABSOLUTE) {
         float home_alt;
         UNUSED_RESULT(AP::ahrs().get_home().get_alt_m(Location::AltFrame::ABSOLUTE, home_alt));
-        _safe_relhome_alt_min_m  = _alt_min_m - home_alt - _margin_m;
+        _safe_relhome_alt_min_m = _alt_min_m - home_alt + _margin_m;
     } else {
-        _safe_relhome_alt_min_m  = _alt_min_m - _margin_m;
+        _safe_relhome_alt_min_m = _alt_min_m + _margin_m;
     }
 }
 
