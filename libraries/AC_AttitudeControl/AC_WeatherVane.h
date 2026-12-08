@@ -1,4 +1,5 @@
 #include <AP_Param/AP_Param.h>
+#include <Filter/LowPassFilter.h>
 
 // weather vane class
 class AC_WeatherVane {
@@ -48,10 +49,11 @@ class AC_WeatherVane {
         AP_Int8 _takeoff_direction;
         AP_UInt16 _options;
 
-        float last_output;
+        // Filter applied to the angle before the deadzone
+        LowPassFilterFloat angle_filter;
         Direction active_msg_dir;
-        uint32_t first_activate_ms;
-        uint32_t last_check_ms;
+        float active_time_s;
+        uint64_t last_check_us;
 
         // Init to true here to avoid a race between init of RC_channel and weathervane
         bool allowed = true;
