@@ -359,25 +359,22 @@ class SizeHistory(BuildScriptBase):
         self.progress("Will build %d commits" % len(commits))
 
         results = []
-        for i, (commit_hash, subject) in enumerate(commits):
-            self.progress("Building commit %d/%d: %s %s" % (
-                i + 1, len(commits), commit_hash[:10], subject[:40]))
-            sizes = self.build_commit(commit_hash)
-            results.append({
-                'hash': commit_hash,
-                'subject': subject,
-                'sizes': sizes,
-            })
-
-        # restore original HEAD
         try:
-            if saved_branch is not None:
-                self.run_git(["checkout", saved_branch], show_output=False)
-            else:
-                self.run_git(["checkout", saved_head], show_output=False)
-        except subprocess.CalledProcessError:
-            self.progress("WARNING: failed to restore original HEAD (%s)" %
-                          (saved_branch or saved_head))
+            for i, (commit_hash, subject) in enumerate(commits):
+                self.progress("Building commit %d/%d: %s %s" % (
+                    i + 1, len(commits), commit_hash[:10], subject[:40]))
+                sizes = self.build_commit(commit_hash)
+                results.append({
+                    'hash': commit_hash,
+                    'subject': subject,
+                    'sizes': sizes,
+                })
+        finally:
+            restore_ref = saved_branch or saved_head
+            try:
+                self.run_git(["checkout", restore_ref], show_output=False)
+            except subprocess.CalledProcessError:
+                self.progress("WARNING: failed to restore original HEAD (%s)" % restore_ref)
 
         self.print_size_table(results)
         self.print_feature_report(results)
