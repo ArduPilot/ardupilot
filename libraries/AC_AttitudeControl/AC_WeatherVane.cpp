@@ -218,18 +218,14 @@ bool AC_WeatherVane::get_yaw_out(float &yaw_output, const int16_t pilot_yaw, con
             break;
 
         case Direction::ZERO_SIDESLIP: {
-            // Get the measured lateral acceleration corrected for roll and pitch
-            const Vector3f accel_body = AP::ahrs().get_accel() - AP::ahrs().get_accel_bias();
-            const Vector3f accel_NED = AP::ahrs().get_rotation_body_to_ned() * accel_body;
-            const float yaw = AP::ahrs().get_yaw_rad();
-            const float accel_y = -sinf(yaw) * accel_NED.x + cosf(yaw) * accel_NED.y;
+            // Thrust has no body Y component, so any measured body Y specific force
+            // must be due to drag which we want to minimize
+            const float accel_y = AP::ahrs().get_accel().y - AP::ahrs().get_accel_bias().y;
 
-            // Expected acceleration from vertical thrust vector
-            const float expected_accel_y = GRAVITY_MSS * sinf(AP::ahrs().get_roll_rad()) * cosf(AP::ahrs().get_pitch_rad());
-
-            // Any difference in acceleration must be due to drag which we want to minimize
-            // Convert to a equivalent roll angle for similar behaviour to exiting methods
-            const float accel_cdeg = rad_to_cd(atan2f(expected_accel_y - accel_y, GRAVITY_MSS));
+            // Convert to the roll angle that would be needed to hold against the side force
+            // This gives similar deadzone and gain behaviour to the existing methods
+            // Wind from the right gives negative Y force and needs positive yaw
+            const float accel_cdeg = rad_to_cd(safe_asin(-accel_y / GRAVITY_MSS));
 
             // Apply deadzone and restore sign
             output = MAX(fabsf(accel_cdeg) - deadzone_cdeg, 0.0f);
