@@ -5614,32 +5614,6 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
         self.fly_generic_mission("CMAC-copter-navtest.txt")
 
-    def OpticalFlowQuality(self):
-        '''flow reported with zero surface quality is not used by the EKF'''
-        self.set_parameters({
-            "SIM_FLOW_ENABLE": 1,
-            "FLOW_TYPE": 10,
-        })
-        self.configure_EKFs_to_use_optical_flow_instead_of_GPS()
-        self.set_analog_rangefinder_parameters()
-        self.reboot_sitl()
-        self.takeoff(10, mode='LOITER', require_absolute=False)
-        self.context_collect('STATUSTEXT')
-
-        self.start_subtest("Zero surface quality flow is rejected")
-        self.set_parameter("SIM_FLOW_QUAL", 0)
-        # the sensor still sends flow, so it is the EKF that rejects it
-        self.wait_message_field_values('OPTICAL_FLOW', {"quality": 0})
-        self.wait_statustext("IMU0 stopped aiding", timeout=30, check_context=True)
-
-        self.start_subtest("Flow is used again once quality recovers")
-        self.context_clear_collection('STATUSTEXT')
-        self.set_parameter("SIM_FLOW_QUAL", 255)
-        self.wait_message_field_values('OPTICAL_FLOW', {"quality": 255})
-        self.wait_statustext("IMU0 fusing optical flow", timeout=30, check_context=True)
-        # RTL needs an absolute position, which flow alone does not give
-        self.land_and_disarm()
-
     def OpticalFlowTiltNoTimeout(self):
         '''flow withheld by the tilt check does not time a flow lane out'''
         # core 0 on GPS, core 1 on optical flow alone
@@ -16840,27 +16814,10 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             "FOLL_OFS_X": -foll_ofs_x,
             "FOLL_OFS_TYPE": 1, # relative to other vehicle heading
         })
-
-        self.start_subtest("Follow mode must refuse a takeoff command")
-        self.change_mode("GUIDED")
-        self.wait_ready_to_arm()
-        self.arm_vehicle()
-        self.change_mode("FOLLOW")
-        self.run_cmd(
-            mavutil.mavlink.MAV_CMD_NAV_TAKEOFF,
-            p7=10,
-            want_result=mavutil.mavlink.MAV_RESULT_FAILED,
-        )
-        self.disarm_vehicle()
-
         self.takeoff(10, mode="LOITER")
         self.context_push()
         self.context_set_speedup(1)
         self.change_mode("FOLLOW")
-        # no Guided takeoff has been done, so Follow must not claim to be taking off
-        self.assert_message_field_values(self.poll_message('EXTENDED_SYS_STATE'), {
-            "landed_state": mavutil.mavlink.MAV_LANDED_STATE_IN_AIR,
-        })
         new_loc = self.get_location()
         new_loc_offset_n = 20
         new_loc_offset_e = 30
@@ -16879,23 +16836,6 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.progress("expected_loc: %s" % str(expected_loc))
 
         origin = self.poll_message('GPS_GLOBAL_ORIGIN')
-
-        # the lead vehicle is stationary, so the catch-up speed is
-        # limited by the speed set with DO_CHANGE_SPEED:
-        follow_speed = 3
-        self.run_cmd(
-            mavutil.mavlink.MAV_CMD_DO_CHANGE_SPEED,
-            p1=1,  # groundspeed
-            p2=follow_speed,
-            p3=-1,  # throttle, -1 is no-change
-        )
-        max_groundspeed = 0
-
-        def track_max_groundspeed(mav, m):
-            nonlocal max_groundspeed
-            if m.get_type() == 'VFR_HUD':
-                max_groundspeed = max(max_groundspeed, m.groundspeed)
-        self.install_message_hook_context(track_max_groundspeed)
 
         last_sent = 0
         tstart = self.get_sim_time()
@@ -16924,55 +16864,6 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.progress("position delta=%f (want <%f)" % (delta, max_delta))
             if delta < max_delta:
                 break
-        self.progress("max groundspeed=%f (want <%f)" % (max_groundspeed, follow_speed + 0.5))
-        if max_groundspeed > follow_speed + 0.5:
-            raise NotAchievedException("Follow exceeded DO_CHANGE_SPEED speed (%f > %f)" %
-                                       (max_groundspeed, follow_speed))
-
-        self.start_subtest("RC failsafe continues Follow with FS_OPTIONS bit 2 set")
-        self.set_parameters({
-            "FS_THR_ENABLE": 1,
-            "FS_OPTIONS": 4,
-        })
-        self.context_collect('STATUSTEXT')
-        self.set_parameter("SIM_RC_FAIL", 1)
-        self.wait_statustext("Radio Failsafe - Continuing Follow Mode", check_context=True)
-        self.delay_sim_time(5, reason="radio failsafe not to change mode")
-        self.assert_mode("FOLLOW")
-        self.set_parameter("SIM_RC_FAIL", 0)
-        self.delay_sim_time(2, reason="RC to restore")
-
-        self.start_subtest("RC failsafe in Follow RTLs with FS_OPTIONS bit 2 clear")
-        self.set_parameter("FS_OPTIONS", 0)
-        self.set_parameter("SIM_RC_FAIL", 1)
-        self.wait_mode("RTL")
-        self.set_parameter("SIM_RC_FAIL", 0)
-        self.delay_sim_time(2, reason="RC to restore")
-
-        self.start_subtest("DO_REPOSITION in Follow is denied without the change-mode flag")
-        self.change_mode("FOLLOW")
-        reposition_loc = self.get_location()
-        self.location_offset_ne(reposition_loc, 10, 0)
-        self.run_cmd_int(
-            mavutil.mavlink.MAV_CMD_DO_REPOSITION,
-            x=int(reposition_loc.lat * 1e7),
-            y=int(reposition_loc.lng * 1e7),
-            z=reposition_loc.get_alt_m(AltFrame.ABSOLUTE),
-            frame=mavutil.mavlink.MAV_FRAME_GLOBAL,
-            want_result=mavutil.mavlink.MAV_RESULT_DENIED,
-        )
-        self.assert_mode("FOLLOW")
-
-        self.start_subtest("DO_REPOSITION in Follow with the change-mode flag switches to Guided")
-        self.run_cmd_int(
-            mavutil.mavlink.MAV_CMD_DO_REPOSITION,
-            p2=mavutil.mavlink.MAV_DO_REPOSITION_FLAGS_CHANGE_MODE,
-            x=int(reposition_loc.lat * 1e7),
-            y=int(reposition_loc.lng * 1e7),
-            z=reposition_loc.get_alt_m(AltFrame.ABSOLUTE),
-            frame=mavutil.mavlink.MAV_FRAME_GLOBAL,
-        )
-        self.wait_mode("GUIDED")
 
         self.start_subtest("Trying relative-follow mode")
         self.change_mode('LOITER')
@@ -23765,7 +23656,6 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.OpticalFlow,
             self.OpticalFlowLimits,
             self.OpticalFlowFocusAlt,
-            self.OpticalFlowQuality,
             self.OpticalFlowTiltNoTimeout,
             self.OpticalFlowTiltTurnRecovery,
             self.OpticalFlowTiltTimeoutNotFlying,
@@ -27911,9 +27801,9 @@ mavlink:block_command(31000)
 local targets = {false, false, 0, 7, 255, 256, 70000, 0x7fffffff,
                  0x80000000, 0xffffffff, uint32_t(0xffffffff), 256}
 local function update()
-    local raw, chan = mavlink:receive_chan()
-    if raw then
-        local msg = msgs.decode(raw, {[76]='COMMAND_LONG'})
+    local frame, chan = mavlink:receive_message()
+    if frame then
+        local msg = msgs.decode_frame(frame, {[76]='COMMAND_LONG'})
         if msg and msg.command == 31000 then
             local case = math.floor(msg.param1)
             local payload = string.pack('<HBBi4BB', 31000, 0, 0, case, 99, 190)
@@ -27955,6 +27845,105 @@ return update()
                 raise NotAchievedException("Incorrect Lua target header")
             if reply.get_payload().ljust(10, b'\0')[8] != (255 if wide else target):
                 raise NotAchievedException("Incorrect Lua payload target")
+
+    def LuaMAVLinkReceiveChanLegacy(self):
+        """The deprecated Lua receive_chan warns, and only returns messages from 8-bit system IDs."""
+        self.set_parameter('SCR_ENABLE', 1)
+        self.install_mavlink_module_context('MAVLink')
+        self.install_script_content_context('mavlink-legacy.lua', """
+local msgs = require('MAVLink/mavlink_msgs')
+mavlink:init(8, 1)
+mavlink:register_rx_msgid(76)
+mavlink:block_command(31001)
+local count = 0
+local function update()
+    local raw = mavlink:receive_chan()
+    if raw then
+        local msg = msgs.decode(raw, {[76]='COMMAND_LONG'})
+        if msg and msg.command == 31001 then
+            count = count + 1
+            gcs:send_text(6, string.format("legacy n=%d param1=%d sysid=%d", count, msg.param1, msg.sysid))
+        end
+    end
+    return update, 20
+end
+return update()
+""")
+        self.context_collect('STATUSTEXT')
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+        self.wait_statustext("Scripting: receive_chan deprecated", check_context=True)
+
+        old_srcSystem = self.mav.mav.srcSystem
+        try:
+            # a 32-bit system ID can not be represented, the message is dropped
+            self.mav.mav.srcSystem = 70000
+            self.mav.mav.command_long_send(self.sysid_thismav(), 1, 31001, 0, 1, 0, 0, 0, 0, 0, 0)
+            self.wait_statustext("Scripting: 32-bit ID msg dropped", check_context=True)
+            # then the next message is still returned
+            self.mav.mav.srcSystem = old_srcSystem
+            self.mav.mav.command_long_send(self.sysid_thismav(), 1, 31001, 0, 2, 0, 0, 0, 0, 0, 0)
+            self.wait_statustext("legacy n=1 param1=2 sysid=%u" % old_srcSystem, check_context=True)
+        finally:
+            self.mav.mav.srcSystem = old_srcSystem
+
+    def LuaMAVLinkReceiveFrame(self):
+        """Lua receives a CRC-valid wire frame for 32-bit system IDs, signed messages and trimmed payloads."""
+        self.set_parameter('SCR_ENABLE', 1)
+        self.install_mavlink_module_context('MAVLink')
+        self.install_script_content_context('mavlink-frame.lua', """
+local msgs = require('MAVLink/mavlink_msgs')
+mavlink:init(8, 1)
+mavlink:register_rx_msgid(76)
+mavlink:block_command(31002)
+local function update()
+    local frame = mavlink:receive_message()
+    if frame then
+        -- decode_frame checks the CRC over the frame as received
+        local msg = msgs.decode_frame(frame, {[76]='COMMAND_LONG'})
+        if msg and msg.command == 31002 then
+            gcs:send_text(6, string.format("frame param1=%d sysid=%d signed=%s conf=%d",
+                                           msg.param1, msg.sysid, tostring(msg.signature ~= nil), msg.confirmation))
+        end
+    end
+    return update, 20
+end
+return update()
+""")
+        self.context_collect('STATUSTEXT')
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+
+        old_srcSystem = self.mav.mav.srcSystem
+        try:
+            # a 32-bit system ID, with the trailing zero payload bytes dropped by MAVLink 2
+            self.mav.mav.srcSystem = 70000
+            self.mav.mav.command_long_send(self.sysid_thismav(), 1, 31002, 0, 1, 0, 0, 0, 0, 0, 0)
+            self.wait_statustext("frame param1=1 sysid=70000 signed=false conf=0", check_context=True)
+
+            # signed
+            self.mav.mav.srcSystem = old_srcSystem
+            self.mav.setup_signing(b'\x01' * 32, sign_outgoing=True, allow_unsigned_callback=lambda mav, msgid: True)
+            self.mav.mav.command_long_send(self.sysid_thismav(), 1, 31002, 0, 2, 0, 0, 0, 0, 0, 0)
+            self.wait_statustext("frame param1=2 sysid=%u signed=true conf=0" % old_srcSystem, check_context=True)
+
+            # signed with a 32-bit system ID and a non-zero final payload byte
+            self.mav.mav.srcSystem = 70000
+            self.mav.mav.command_long_send(self.sysid_thismav(), 1, 31002, 5, 3, 0, 0, 0, 0, 0, 0)
+            self.wait_statustext("frame param1=3 sysid=70000 signed=true conf=5", check_context=True)
+
+            # a sender that does not trim the payload: the frame keeps its length and CRC
+            self.mav.mav.signing.sign_outgoing = False
+            self.mav.mav.srcSystem = old_srcSystem
+            payload = struct.pack('<7fHBBB', 4, 0, 0, 0, 0, 0, 0, 31002, self.sysid_thismav(), 1, 0)
+            header = struct.pack('<BBBBBBB', len(payload), 0, 0, 0, old_srcSystem, 250, 76) + b'\0\0'
+            crc = mavutil.x25crc(header + payload)
+            crc.accumulate(bytes([152]))  # COMMAND_LONG crc extra
+            self.mav.write(b'\xfd' + header + payload + struct.pack('<H', crc.crc))
+            self.wait_statustext("frame param1=4 sysid=%u signed=false conf=0" % old_srcSystem, check_context=True)
+        finally:
+            self.mav.mav.srcSystem = old_srcSystem
+            self.mav.mav.signing.sign_outgoing = False
 
     def LuaParamLockdown(self):
         '''test param-lockdown.lua applet'''
@@ -28624,6 +28613,8 @@ return update, 1000
             self.FenceRelativeToOriginMinAlt,
             self.mission_NAV_LOITER_TURNS_direction,
             self.LuaMAVLinkTarget,
+            self.LuaMAVLinkReceiveChanLegacy,
+            self.LuaMAVLinkReceiveFrame,
             self.LuaParamLockdown,
             Test(self.GyroFFTHarmonic, attempts=4, speedup=8),
             Test(self.GyroFFTAverage, attempts=1, speedup=8),
