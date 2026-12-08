@@ -217,13 +217,30 @@ void LR_MsgHandler_RISH::process_message(uint8_t *msgbytes)
     MSG_CREATE(RISH, msgbytes);
     AP::dal().handle_message(msg);
 }
+/*
+  older logs do not have the notch filtered delta angle, which is in
+  the middle of the current structure. Read them by field and use the
+  unfiltered delta angle in its place
+ */
 void LR_MsgHandler_RISI::process_message(uint8_t *msgbytes)
 {
-    MSG_CREATE(RISI, msgbytes);
-    if (f.length < 3 + offsetof(log_RISI, delta_angle_notched) + sizeof(msg.delta_angle_notched)) {
-        // older logs do not have the notch filtered delta angle
+    if (strncmp(f.format, "ffffffffBB", ARRAY_SIZE(f.format)) == 0) {
+        log_RISI msg {};
+        require_field(msgbytes, "DV", msg.delta_velocity);
+        require_field(msgbytes, "DA", msg.delta_angle);
         msg.delta_angle_notched = msg.delta_angle;
+        msg.delta_velocity_dt = require_field_float(msgbytes, "DVDT");
+        msg.delta_angle_dt = require_field_float(msgbytes, "DADT");
+        const uint8_t flags = require_field_uint8_t(msgbytes, "Flags");
+        msg.use_accel = (flags & (1U<<0)) != 0;
+        msg.use_gyro = (flags & (1U<<1)) != 0;
+        msg.get_delta_velocity_ret = (flags & (1U<<2)) != 0;
+        msg.get_delta_angle_ret = (flags & (1U<<3)) != 0;
+        msg.instance = require_field_uint8_t(msgbytes, "I");
+        AP::dal().handle_message(msg);
+        return;
     }
+    MSG_CREATE(RISI, msgbytes);
     AP::dal().handle_message(msg);
 }
 void LR_MsgHandler_RISJ::process_message(uint8_t *msgbytes)
