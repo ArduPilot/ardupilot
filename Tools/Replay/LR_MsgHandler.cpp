@@ -36,9 +36,23 @@ void LR_MsgHandler::copy_message(void *dest, size_t dest_len, const uint8_t *msg
     memcpy(dest, msgbytes+3, MIN(logged_len, dest_len));
 }
 
+/*
+  The end of a frame (RFRF) is only logged when the next frame starts,
+  so a parameter change logged inside a frame was made after that
+  frame's EKF update. Such changes are held until the frame has been
+  replayed.
+ */
+static bool frame_open;
+static struct {
+    char name[AP_MAX_NAME_SIZE+1];
+    float value;
+} deferred_parms[16];
+static uint8_t num_deferred_parms;
+
 void LR_MsgHandler_RFRH::process_message(uint8_t *msgbytes)
 {
     MSG_CREATE(RFRH, msgbytes);
+    frame_open = true;
     AP::dal().handle_message(msg);
 }
 
@@ -61,6 +75,8 @@ void LR_MsgHandler_RFRF::process_message(uint8_t *msgbytes)
     }
 #undef MAP_FLAG
     AP::dal().handle_message(msg, ekf2, ekf3);
+    frame_open = false;
+    LR_MsgHandler_PARM::apply_deferred();
 }
 
 void LR_MsgHandler_RFRN::process_message(uint8_t *msgbytes)
@@ -394,7 +410,26 @@ void LR_MsgHandler_PARM::process_message(uint8_t *msg)
     require_field(msg, "Name", parameter_name, parameter_name_len);
 
     float value = require_field_float(msg, "Value");
+    if (frame_open) {
+        if (num_deferred_parms >= ARRAY_SIZE(deferred_parms)) {
+            // no room, apply the held changes early so that the order is kept
+            apply_deferred();
+        }
+        auto &deferred = deferred_parms[num_deferred_parms++];
+        strncpy(deferred.name, parameter_name, sizeof(deferred.name));
+        deferred.value = value;
+        return;
+    }
     set_parameter(parameter_name, value);
+}
+
+// apply the parameter changes that were logged inside the frame that has just been replayed
+void LR_MsgHandler_PARM::apply_deferred()
+{
+    for (uint8_t i=0; i<num_deferred_parms; i++) {
+        set_parameter(deferred_parms[i].name, deferred_parms[i].value);
+    }
+    num_deferred_parms = 0;
 }
 
 void LR_MsgHandler_RTER::process_message(uint8_t *msgbytes)
