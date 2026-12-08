@@ -13,6 +13,10 @@ uint8_t get_uint8_t(lua_State *L, int arg_num);
 uint16_t get_uint16_t(lua_State *L, int arg_num);
 float get_number(lua_State *L, int arg_num, float min_val, float max_val);
 uint32_t get_uint32(lua_State *L, int arg_num, uint32_t min_val, uint32_t max_val);
+// push a new userdata.  It never returns null: if Lua is out of memory it
+// raises an error and does not return, so allocate the userdata before
+// creating or registering anything it will hold, or that object is left
+// with no script able to reach it
 void * new_ap_object(lua_State *L, size_t size, const char * name);
 void ** check_ap_object(lua_State *L, int arg_num, const char * name);
 void set_userdata_metatable(lua_State *L, const char * name);
