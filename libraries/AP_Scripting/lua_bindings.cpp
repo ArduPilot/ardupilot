@@ -102,10 +102,17 @@ int lua_mavlink_init(lua_State *L) {
     return 0;
 }
 
+// receive_chan is deprecated, it passes the 8 bit system ID layout of mavlink_message_t to scripts
 int lua_mavlink_receive_chan(lua_State *L) {
     fix_dot_access_never_add_another_call(L, "mavlink");
 
     binding_argcheck(L, 1);
+
+    static bool warned_deprecated;
+    if (!warned_deprecated) {
+        warned_deprecated = true;
+        GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "Scripting: receive_chan deprecated");
+    }
 
     struct AP_Scripting::mavlink_msg msg;
     ObjectBuffer<struct AP_Scripting::mavlink_msg> *rx_buffer = AP::scripting()->mavlink_data.rx_buffer;
@@ -114,15 +121,83 @@ int lua_mavlink_receive_chan(lua_State *L) {
         return luaL_error(L, "RX not initialized");
     }
 
-    if (rx_buffer->pop(msg)) {
-        lua_pushlstring(L, (char *)&msg.msg, sizeof(msg.msg));
+    while (rx_buffer->pop(msg)) {
+        // Messages using the extended sysid or target header cannot be
+        // represented in the original structure, discard and try the next
+        if ((msg.msg.sysid > UINT8_MAX) || ((msg.msg.incompat_flags & (MAVLINK_IFLAG_SYSID32 | MAVLINK_IFLAG_TARGET32)) != 0)) {
+            static bool warned_dropped;
+            if (!warned_dropped) {
+                warned_dropped = true;
+                GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "Scripting: 32-bit ID msg dropped");
+            }
+            continue;
+        }
+
+        AP_Scripting::mavlink_message_t_original original;
+        original.checksum = msg.msg.checksum;
+        original.magic = msg.msg.magic;
+        original.len = msg.msg.len;
+        original.incompat_flags = msg.msg.incompat_flags;
+        original.compat_flags = msg.msg.compat_flags;
+        original.seq = msg.msg.seq;
+        original.sysid = msg.msg.sysid;
+        original.compid = msg.msg.compid;
+        original.msgid = msg.msg.msgid;
+        static_assert(sizeof(original.payload64) == sizeof(msg.msg.payload64), "payload size must match");
+        memcpy(original.payload64, msg.msg.payload64, sizeof(original.payload64));
+        memcpy(original.ck, msg.msg.ck, sizeof(original.ck));
+        memcpy(original.signature, msg.msg.signature, sizeof(original.signature));
+        lua_pushlstring(L, (char *)&original, sizeof(original));
         lua_pushinteger(L, msg.chan);
         *new_uint32_t(L) = msg.timestamp_ms;
         return 3;
-    } else {
+    }
+
+    // no MAVLink to handle, just return no results
+    return 0;
+}
+
+// receive_message returns the message as a MAVLink wire frame, not the layout of a C structure
+int lua_mavlink_receive_message(lua_State *L) {
+    fix_dot_access_never_add_another_call(L, "mavlink");
+
+    binding_argcheck(L, 1);
+
+    struct AP_Scripting::mavlink_msg entry;
+    ObjectBuffer<struct AP_Scripting::mavlink_msg> *rx_buffer = AP::scripting()->mavlink_data.rx_buffer;
+
+    if (rx_buffer == nullptr) {
+        return luaL_error(L, "RX not initialized");
+    }
+
+    if (!rx_buffer->pop(entry)) {
         // no MAVLink to handle, just return no results
         return 0;
     }
+
+    // serialize as _mavlink_resend_uart does: the payload length, checksum and
+    // signature are those received, so the CRC and signature remain valid
+    const mavlink_message_t &msg = entry.msg;
+    uint8_t frame[MAVLINK_MAX_PACKET_LEN];
+    const uint8_t header_len = mavlink_header_to_send_buffer(frame, &msg);
+    if (header_len == 0) {
+        // 32 bit IDs cannot be represented in a MAVLink 1 frame
+        return 0;
+    }
+    uint16_t len = header_len;
+    memcpy(&frame[len], _MAV_PAYLOAD(&msg), msg.len);
+    len += msg.len;
+    frame[len++] = msg.checksum & 0xFF;
+    frame[len++] = msg.checksum >> 8;
+    if (msg.magic != MAVLINK_STX_MAVLINK1 && (msg.incompat_flags & MAVLINK_IFLAG_SIGNED) != 0) {
+        memcpy(&frame[len], msg.signature, MAVLINK_SIGNATURE_BLOCK_LEN);
+        len += MAVLINK_SIGNATURE_BLOCK_LEN;
+    }
+
+    lua_pushlstring(L, (const char *)frame, len);
+    lua_pushinteger(L, entry.chan);
+    *new_uint32_t(L) = entry.timestamp_ms;
+    return 3;
 }
 
 int lua_mavlink_register_rx_msgid(lua_State *L) {

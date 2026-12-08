@@ -122,12 +122,13 @@ end
 function mavport:_receive()
     local msg, chan
     while true do
-        msg, chan = mavlink.receive_chan()
-        if not msg then return end -- no new messages
+        local frame
+        frame, chan = mavlink.receive_message()
+        if not frame then return end -- no new messages
 
         -- decode message and handle if it's for us
-        msg = mavlink_msgs.decode(msg, msg_map)
-        if msg.device == 10 then -- for the dev shell?
+        msg = mavlink_msgs.decode_frame(frame, msg_map)
+        if msg and msg.device == 10 then -- for the dev shell?
             self._chan = chan -- reply on the same channel
             break
         end

@@ -9,10 +9,11 @@ local component = 190
 local function noop() end
 mavlink = {
     init = noop, register_rx_msgid = noop, block_command = noop,
-    receive_chan = function()
+    receive_message = function()
         local msg = pending
         pending = nil
-        return msg, 0
+        if msg == nil then return nil end
+        return msg.frame, 0
     end,
     send_chan = function(_, chan, msgid, payload, target_system)
         assert(chan == 0 and reply == nil)
@@ -37,12 +38,13 @@ for _, source in ipairs({42, 255, 256, 70000, 0x7fffffff, 0x80000000, 0xffffffff
         local command = script:find('BQ40Z', 1, true) and 246 or 31000
         local payload = is_param and string.pack('<fBBc16B', 78, 1, 1, 'DISARM_DELAY', 9)
             or string.pack('<fffffffHBBB', 2, 0, 0, 0, 0, 0, 0, command, 1, 1, 0)
-        pending = string.pack('<I2BBBBBI4BI3', 0, 253, #payload, 2, 0, 0, source, component,
-                              is_param and 23 or 76)
-            .. payload .. string.rep('\0', 279 - #payload) .. string.pack('<I4', 0)
-        local crc = mav.generateCRC(pending:sub(4, 15 + #payload) .. string.char(is_param and 168 or 152))
-        pending = string.pack('<I2', crc) .. pending:sub(3)
-        assert(#pending == 298)
+        local msgid = is_param and 23 or 76
+        local crc_extra = is_param and 168 or 152
+        local wire = string.pack('<BBBB', #payload, 2, 0, 0) .. string.pack('<I4', source)
+            .. string.pack('<BI3', component, msgid) .. payload
+        pending = {
+            frame = string.char(253) .. wire .. string.pack('<I2', mav.generateCRC(wire .. string.char(crc_extra))),
+        }
         reply = nil
         -- loadfile is not exposed in the AP sandbox. Load into this script's
         -- environment so the applet uses the mock vehicle APIs above.
@@ -68,7 +70,10 @@ for _, source in ipairs({42, 255, 256, 70000, 0x7fffffff, 0x80000000, 0xffffffff
         end
         -- The binding replaces the payload placeholder and supplies the header.
         assert(target == 0 and target_component == component, script)
-        assert((reply.target_system & 0xffffffff) == (source & 0xffffffff), script)
+        local reply_target = reply.target_system
+        ---@diagnostic disable-next-line: undefined-field
+        if type(reply_target) == 'userdata' then reply_target = reply_target:toint() end
+        assert((reply_target & 0xffffffff) == (source & 0xffffffff), script)
     end
 end
 print('MAVLink script reply tests passed')
