@@ -127,14 +127,15 @@ bool ModeGuided::handle_change_airspeed(const float airspeed, const float accele
         return false;
     }
 
-    // no need to process any new packet/s with the
-    // same airspeed any further, if we are already doing it.
-    float new_target_airspeed_cm = airspeed * 100;
-    if (is_equal(new_target_airspeed_cm,plane.guided_state.target_airspeed_cm)) { 
-        return true;
+    // only start a new slew from the current airspeed demand if no
+    // offboard airspeed target is active. Otherwise carry on from the
+    // slewed value, so a repeated or updated command does not restart
+    // the slew
+    if (!is_positive(plane.guided_state.target_airspeed_cm)) {
+        plane.guided_state.slewed_airspeed_cm = plane.target_airspeed_cm;
+        plane.guided_state.target_airspeed_time_ms = AP_HAL::millis();
     }
-    plane.guided_state.target_airspeed_cm = new_target_airspeed_cm;
-    plane.guided_state.target_airspeed_time_ms = AP_HAL::millis();
+    plane.guided_state.target_airspeed_cm = airspeed * 100;
 
     if (is_zero(acceleration)) {
         // the user wanted /maximum acceleration, pick a large value as close enough
@@ -144,7 +145,7 @@ bool ModeGuided::handle_change_airspeed(const float airspeed, const float accele
     }
 
     // assign an acceleration direction
-    if (plane.guided_state.target_airspeed_cm < plane.target_airspeed_cm) {
+    if (plane.guided_state.target_airspeed_cm < plane.guided_state.slewed_airspeed_cm) {
         plane.guided_state.target_airspeed_accel *= -1.0f;
     }
     return true; 
