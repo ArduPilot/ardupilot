@@ -1176,7 +1176,7 @@ void UARTDriver::handle_reading_from_device_to_readbuffer()
             if (_mc_myport == 0) {
                 // get our own address, so we can recognise packets from ourself
                 struct sockaddr_in myaddr;
-                socklen_t myaddrlen;
+                socklen_t myaddrlen = sizeof(myaddr);
                 if (getsockname(_fd, (struct sockaddr *)&myaddr, &myaddrlen) == 0) {
                     _mc_myport = ntohs(myaddr.sin_port);
                 }
