@@ -5150,6 +5150,35 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
         self.context_pop()
         self.reboot_sitl()
 
+    def ScriptingMAVLinkGeneratedModules(self):
+        """Check the MAVLink Lua modules committed to the tree match those generated from the MAVLink submodule."""
+        self.context_push()
+        self.install_mavlink_module_context("MAVLink")
+        committed_dir = self.script_modules_source_path("MAVLink")
+        generated_dir = self.installed_script_module_path("MAVLink")
+        filenames = sorted(f for f in os.listdir(committed_dir) if f.endswith(".lua"))
+        if "mavlink_msgs.lua" not in filenames:
+            raise NotAchievedException("mavlink_msgs.lua not found in %s" % committed_dir)
+        mismatched = []
+        for filename in filenames:
+            generated_path = os.path.join(generated_dir, filename)
+            if not os.path.exists(generated_path):
+                self.progress("%s is not generated" % filename)
+                mismatched.append(filename)
+                continue
+            with open(os.path.join(committed_dir, filename)) as f:
+                committed = f.read()
+            with open(generated_path) as f:
+                generated = f.read()
+            if committed != generated:
+                self.progress("%s does not match generated version" % filename)
+                mismatched.append(filename)
+        self.context_pop()
+        if len(mismatched) > 0:
+            raise NotAchievedException(
+                "MAVLink modules need regenerating, see libraries/AP_Scripting/modules/MAVLink/Readme.md: %s" %
+                ", ".join(mismatched))
+
     def test_scripting_hello_world(self):
         self.start_subtest("Scripting hello world")
 
@@ -8725,6 +8754,7 @@ return update()
             self.SlewRate,
             self.Scripting,
             self.ScriptingMAVLink,
+            self.ScriptingMAVLinkGeneratedModules,
             self.ScriptingSteeringAndThrottle,
             self.MissionFrames,
             self.SetpointGlobalPos,
