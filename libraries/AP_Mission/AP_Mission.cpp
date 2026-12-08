@@ -1058,12 +1058,15 @@ void AP_Mission::write_home_to_storage()
     }
 }
 
+
 MAV_MISSION_RESULT AP_Mission::sanity_check_params(const mavlink_mission_item_int_t& packet)
 {
-    
     uint8_t nan_mask;
     switch (packet.command) {
     case MAV_CMD_NAV_WAYPOINT:
+        nan_mask = ~(1 << 3); // param 4 can be nan
+        break;
+
     case MAV_CMD_NAV_LOITER_UNLIM:
     case MAV_CMD_NAV_LOITER_TURNS:
     case MAV_CMD_NAV_LOITER_TIME:
@@ -1088,6 +1091,7 @@ MAV_MISSION_RESULT AP_Mission::sanity_check_params(const mavlink_mission_item_in
         nan_mask = 0xff;
         break;
     }
+
 
 
     if (((nan_mask & (1 << 0)) && isnan(packet.param1)) ||
