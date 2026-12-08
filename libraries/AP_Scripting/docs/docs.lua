@@ -4106,7 +4106,7 @@ function remove(filename) end
 -- MAVLink message interface can send and receive binary messages
 mavlink = {}
 
--- Initializes scripting MAVLink bufffer, check for items in the buffer with `receive_chan`
+-- Initializes scripting MAVLink bufffer, check for items in the buffer with `receive_message`
 ---@param msg_queue_length uint32_t_ud|integer|number -- Larger que allows script to deal with bursts of incomming messages or check for received messages less often
 ---@param num_rx_msgid uint32_t_ud|integer|number -- Number of unique messages to be received, register ids with `register_rx_msgid`
 function mavlink:init(msg_queue_length, num_rx_msgid) end
@@ -4116,7 +4116,17 @@ function mavlink:init(msg_queue_length, num_rx_msgid) end
 ---@return boolean -- false if id has been registered already
 function mavlink:register_rx_msgid(msg_id) end
 
+-- receives a mavlink message marked for receive using mavlink:register_rx_msgid, as a MAVLink wire frame as it would be sent over a serial link, including the signature if signed.
+-- Decode the result using mavlink_msgs.decode_frame(frame, msg_map), this does not depend on the layout of a structure in the firmware and supports 32-bit system IDs.
+---@return string|nil -- MAVLink 1 or 2 frame
+---@return number -- mavlink channel
+---@return uint32_t_ud -- receive_timestamp
+function mavlink:receive_message() end
+
+-- DEPRECATED, use mavlink:receive_message
 -- receives mavlink message marked for receive using mavlink:register_rx_msgid
+-- The message is returned as the bytes of a C structure with an 8-bit system ID, to be decoded using mavlink_msgs.decode.
+-- Messages from system IDs above 255 or using the 32-bit source or target headers can not be represented and are discarded.
 ---@return string -- bytes
 ---@return number -- mavlink channel
 ---@return uint32_t_ud -- receive_timestamp

@@ -19,7 +19,7 @@
 
 local MAVLinkAttitude = {}
 
-MAVLinkAttitude.SCRIPT_VERSION = "4.8.0-010"
+MAVLinkAttitude.SCRIPT_VERSION = "4.8.0-012"
 MAVLinkAttitude.SCRIPT_NAME = "MAVLink Attitude"
 MAVLinkAttitude.SCRIPT_NAME_SHORT = "MAVATT"
 
@@ -90,53 +90,27 @@ function MAVLinkAttitude.JitterCorrection(max_lag_ms, convergence_loops)
 
 function MAVLinkAttitude.mavlink_attitude_receiver()
     local self = {}
-    local ATTITUDE_map = {}
+    local mavlink_msgs = require("MAVLink/mavlink_msgs")
+    local ATTITUDE_msgid = mavlink_msgs.get_msgid(ATTITUDE_MESSAGE)
+    local msg_map = { [ATTITUDE_msgid] = ATTITUDE_MESSAGE }
     local last_timestamp = millis():tofloat()
-    ATTITUDE_map.id = 30
-    ATTITUDE_map.fields = {
-             { "time_boot_ms", "<I4" },
-             { "roll", "<f" },
-             { "pitch", "<f" },
-             { "yaw", "<f" },
-             { "rollspeed", "<f" },
-             { "pitchspeed", "<f" },
-             { "yawspeed", "<f" },
-             }
-    ATTITUDE_map[ATTITUDE_map.id] = ATTITUDE_MESSAGE
-    local mavlink_msgs = require("mavlink/mavlink_msgs")
     local jitter_correction = MAVLinkAttitude.JitterCorrection(5000, 100)
 
     -- initialise mavlink rx with  buffer depth and number of messages
     mavlink:init(10, 1)
 
     -- register message id to receive
-    --mavlink.register_rx_msgid(ATTITUDE_msgid)
-    mavlink:register_rx_msgid(ATTITUDE_map.id)
+    mavlink:register_rx_msgid(ATTITUDE_msgid)
 
-    function self.decode(message, message_map)
-        local result, offset = mavlink_msgs.decode_header(message)
-        -- map all the fields out
-        for _,v in ipairs(message_map.fields) do
-          if v[3] then
-            result[v[1]] = {}
-            for j=1,v[3] do
-              result[v[1]][j], offset = string.unpack(v[2], message, offset)
-            end
-          else
-            result[v[1]], offset = string.unpack(v[2], message, offset)
-          end
-        end
-        return result;
-    end
     --[[
        get an ATTITUDE incoming message from the target vehicle, handling jitter correction
     --]]
     function self.get_attitude(target_sysid)
-       local msg,_,timestamp_ms = mavlink:receive_chan()
-       if msg then
-          local parsed_msg = self.decode(msg, ATTITUDE_map)
+       local frame, _, timestamp_ms = mavlink:receive_message()
+       if frame then
+          local parsed_msg = mavlink_msgs.decode_frame(frame, msg_map)
 
-          if (parsed_msg ~= nil) and (parsed_msg.msgid == ATTITUDE_map.id) then
+          if parsed_msg ~= nil then
                local sysid = parsed_msg.sysid
              local attitude = {}
              attitude.timestamp_ms = jitter_correction.correct_offboard_timestamp_msec(parsed_msg.time_boot_ms, timestamp_ms:toint())

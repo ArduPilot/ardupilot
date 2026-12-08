@@ -51,13 +51,20 @@ return update, 1000   -- request "update" to be the first time 1000 milliseconds
 
 See the [code examples folder](https://github.com/ArduPilot/ardupilot/tree/master/libraries/AP_Scripting/examples)
 
-## MAVLink module upgrade for ArduPilot 4.8
+## MAVLink messages and 32-bit system IDs
 
-When upgrading to ArduPilot 4.8, replace `APM/scripts/modules/MAVLink` on the SD card
-with the firmware's matching `libraries/AP_Scripting/modules/MAVLink` directory.
-The internal message layout changed to support 32-bit system IDs. Older installed
-copies of `mavlink_msgs.lua` cannot decode this layout, even with system IDs below 256.
-Updating the firmware does not update the SD-card module files.
+Scripts receive MAVLink messages using `mavlink:receive_message()`, which returns the message as a
+MAVLink wire frame, as it would be sent over a serial link, including any signature. The frame is decoded with
+`mavlink_msgs.decode_frame(frame, msg_map)` from the `MAVLink` module, which checks the CRC. This supports
+32-bit system IDs and does not depend on the layout of any structure in the firmware.
+
+`mavlink:receive_chan()` is deprecated, it will be removed in a future release. It returns the bytes
+of a C structure with an 8-bit system ID, decoded by `mavlink_msgs.decode`. Messages from system IDs
+above 255, or using the extended 32-bit source or target headers, can not be represented and are
+not returned. Existing scripts and installed copies of `mavlink_msgs.lua` continue to work with it.
+
+To use `mavlink:receive_message()` replace `APM/scripts/modules/MAVLink` on the SD card with the
+firmware's matching `libraries/AP_Scripting/modules/MAVLink` directory.
 
 ## Working with bindings
 
