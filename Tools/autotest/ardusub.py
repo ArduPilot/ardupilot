@@ -1905,6 +1905,43 @@ class AutoTestSub(vehicle_test_suite.TestSuite):
         self.wait_statustext("Terrain failsafe recovery timeout!")
         self.wait_statustext("Disarming motors")
 
+    def GuidedTerrainFailsafe(self):
+        """Test the terrain failsafe action is taken in GUIDED"""
+        self.set_parameters({
+            'RNGFND1_MAX': 50,
+            'FS_TERRAIN_ENAB': 2,  # surface
+        })
+
+        self.dive(-5, mode='ALT_HOLD')
+        self.change_mode('GUIDED')
+
+        # Move 50m north, holding 20m above the seafloor
+        pos_mode = (mavutil.mavlink.POSITION_TARGET_TYPEMASK_VX_IGNORE |
+                    mavutil.mavlink.POSITION_TARGET_TYPEMASK_VY_IGNORE |
+                    mavutil.mavlink.POSITION_TARGET_TYPEMASK_VZ_IGNORE |
+                    mavutil.mavlink.POSITION_TARGET_TYPEMASK_AX_IGNORE |
+                    mavutil.mavlink.POSITION_TARGET_TYPEMASK_AY_IGNORE |
+                    mavutil.mavlink.POSITION_TARGET_TYPEMASK_AZ_IGNORE |
+                    mavutil.mavlink.POSITION_TARGET_TYPEMASK_YAW_IGNORE |
+                    mavutil.mavlink.POSITION_TARGET_TYPEMASK_YAW_RATE_IGNORE)
+        target = self.offset_location_ne(self.get_location(), 50, 0)
+        self.mav.mav.set_position_target_global_int_send(
+            0, 1, 1, mavutil.mavlink.MAV_FRAME_GLOBAL_TERRAIN_ALT_INT, pos_mode,
+            int(target.lat * 1e7), int(target.lng * 1e7), 20,
+            0, 0, 0, 0, 0, 0, 0, 0)
+        self.delay_sim_time(10, reason="Wait for vehicle to start moving")
+
+        # Reduce rangefinder range so the seafloor is lost, recovery is
+        # only attempted in AUTO so we should surface straight away
+        self.context_collect('STATUSTEXT')
+        self.set_parameter("RNGFND1_MAX", 15)
+        self.wait_statustext("Failsafe terrain triggered", check_context=True)
+        self.wait_mode('SURFACE', timeout=5)
+        if self.statustext_in_collections("Attempting auto failsafe recovery"):
+            raise NotAchievedException("Terrain recovery attempted outside of AUTO")
+
+        self.disarm_vehicle()
+
     def GuidedPosVelAccel(self):
         """Test Guided_PosVelAccel mode via SET_POSITION_TARGET_LOCAL_NED"""
 
@@ -2116,6 +2153,7 @@ class AutoTestSub(vehicle_test_suite.TestSuite):
             self.GuidedPosVelAccel,
             self.GuidedAboveTerrain,
             self.DisarmMidRollRearm,
+            self.GuidedTerrainFailsafe,
         ])
 
         return ret
