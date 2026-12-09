@@ -531,6 +531,12 @@ public:
         return _commands_max;
     }
 
+    // true if the last failed add_cmd or replace_cmd failed because
+    // storage was full
+    bool last_write_out_of_space() const {
+        return _last_write_out_of_space;
+    }
+
     // Present - returns true if there is a mission currently loaded, ignoring home which is stored in index 0
     bool present() const { return _cmd_total > 1; }
 
@@ -1031,6 +1037,7 @@ private:
     // most commands that could fit in storage, if they were all the
     // smallest kind; the store reports when it is actually full
     uint16_t _commands_max;
+    bool _last_write_out_of_space;
 
 #if AP_SDCARD_STORAGE_ENABLED
     bool _failed_sdcard_storage;
