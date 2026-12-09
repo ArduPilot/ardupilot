@@ -194,7 +194,7 @@ const AP_Param::GroupInfo NavEKF3::var_info[] = {
 
     // @Param: VEL_I_GATE
     // @DisplayName: GPS velocity innovation gate size
-    // @Description: This sets the percentage number of standard deviations applied to the GPS velocity measurement innovation consistency check. Decreasing it makes it more likely that good measurements will be rejected. Increasing it makes it more likely that bad measurements will be accepted. If EK3_GLITCH_RAD is set to 0 or less, velocity measurements which fail this check are fused at full weight instead of being rejected, and the gate then only affects the innovation test ratio used by health checks and failsafes.
+    // @Description: This sets the percentage number of standard deviations applied to the GPS velocity measurement innovation consistency check. Decreasing it makes it more likely that good measurements will be rejected. Increasing it makes it more likely that bad measurements will be accepted. If EK3_GLITCH_RAD is set to 0 or less, velocity measurements which fail this check are fused with reduced weight instead of being rejected, the weight reducing as the innovation grows beyond the gate.
     // @Range: 100 1000
     // @Increment: 25
     // @User: Advanced
@@ -211,7 +211,7 @@ const AP_Param::GroupInfo NavEKF3::var_info[] = {
 
     // @Param: POS_I_GATE
     // @DisplayName: GPS position measurement gate size
-    // @Description: This sets the percentage number of standard deviations applied to the GPS position measurement innovation consistency check. Decreasing it makes it more likely that good measurements will be rejected. Increasing it makes it more likely that bad measurements will be accepted. If EK3_GLITCH_RAD is set to 0 or less, horizontal position measurements which fail this check are fused at full weight instead of being rejected, and the gate then only affects the innovation test ratio used by health checks and failsafes.
+    // @Description: This sets the percentage number of standard deviations applied to the GPS position measurement innovation consistency check. Decreasing it makes it more likely that good measurements will be rejected. Increasing it makes it more likely that bad measurements will be accepted. If EK3_GLITCH_RAD is set to 0 or less, horizontal position measurements which fail this check are fused with reduced weight instead of being rejected, the weight reducing as the innovation grows beyond the gate.
     // @Range: 100 1000
     // @Increment: 25
     // @User: Advanced
@@ -219,7 +219,7 @@ const AP_Param::GroupInfo NavEKF3::var_info[] = {
 
     // @Param: GLITCH_RAD
     // @DisplayName: GPS glitch radius gate size (m)
-    // @Description: This controls the maximum radial uncertainty in position between the value predicted by the filter and the value measured by the GPS before the filter position and velocity states are reset to the GPS. Making this value larger allows the filter to ignore larger GPS glitches but also means that non-GPS errors such as IMU and compass can create a larger error in position before the filter is forced back to the GPS position. If EK3_GLITCH_RAD is set to 0 or less, GPS measurements which fail the EK3_VEL_I_GATE and EK3_POS_I_GATE checks, and the EK3_HGT_I_GATE check when GPS is the height source, are fused at full weight instead of being rejected, and the position is not reset to the GPS. This can be useful if poor quality IMU data is causing GPS rejection and loss of navigation, but gives no protection against GPS glitches.
+    // @Description: This controls the maximum radial uncertainty in position between the value predicted by the filter and the value measured by the GPS before the filter position and velocity states are reset to the GPS. Making this value larger allows the filter to ignore larger GPS glitches but also means that non-GPS errors such as IMU and compass can create a larger error in position before the filter is forced back to the GPS position. If EK3_GLITCH_RAD is set to 0 or less, GPS measurements which fail the EK3_VEL_I_GATE and EK3_POS_I_GATE checks, and the EK3_HGT_I_GATE check when GPS is the height source, are fused with reduced weight instead of being rejected, and the position is not reset to the GPS. This can be useful if poor quality IMU data is causing GPS rejection and loss of navigation. A GPS glitch is then followed at a limited rate, and a large position error is also corrected at that limited rate.
     // @Range: 10 100
     // @Increment: 5
     // @User: Advanced
@@ -245,7 +245,7 @@ const AP_Param::GroupInfo NavEKF3::var_info[] = {
 
     // @Param: HGT_I_GATE
     // @DisplayName: Height measurement gate size
-    // @Description: This sets the percentage number of standard deviations applied to the height measurement innovation consistency check. Decreasing it makes it more likely that good measurements will be rejected. Increasing it makes it more likely that bad measurements will be accepted.  If EK3_GLITCH_RAD is set to 0 or less and GPS is the height source, height measurements which fail this check are fused at full weight instead of being rejected, and the gate then only affects the innovation test ratio used by health checks and failsafes.
+    // @Description: This sets the percentage number of standard deviations applied to the height measurement innovation consistency check. Decreasing it makes it more likely that good measurements will be rejected. Increasing it makes it more likely that bad measurements will be accepted.  If EK3_GLITCH_RAD is set to 0 or less and GPS is the height source, height measurements which fail this check are fused with reduced weight instead of being rejected, the weight reducing as the innovation grows beyond the gate.
     // @Range: 100 1000
     // @Increment: 25
     // @User: Advanced
