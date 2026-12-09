@@ -2601,6 +2601,16 @@ void AP_Mission::load_from_storage()
 
     _boot_metrics = metrics;
     _boot_metrics_valid = true;
+
+    // report storage use once, as found at boot
+    if (metrics.items > 0) {
+        GCS_SEND_TEXT(MAV_SEVERITY_INFO, "Mission: %u items %u/%uB %u moved %u%% frag",
+                      (unsigned)metrics.items,
+                      (unsigned)(metrics.used + metrics.waste),
+                      (unsigned)(metrics.used + metrics.waste + metrics.free),
+                      (unsigned)metrics.indirect,
+                      (unsigned)metrics.frag_pct);
+    }
 }
 
 // find the nearest landing sequence starting point (DO_LAND_START) and

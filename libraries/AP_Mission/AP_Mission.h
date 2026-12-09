@@ -531,6 +531,13 @@ public:
         return _commands_max;
     }
 
+    // storage use found when the mission was loaded at boot; false
+    // if the mission wasn't loaded
+    bool get_boot_storage_metrics(AP_Mission_SlotStore::Metrics &metrics) const {
+        metrics = _boot_metrics;
+        return _boot_metrics_valid;
+    }
+
     // true if the last failed add_cmd or replace_cmd failed because
     // storage was full
     bool last_write_out_of_space() const {
