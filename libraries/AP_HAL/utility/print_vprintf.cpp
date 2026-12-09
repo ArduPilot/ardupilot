@@ -81,20 +81,29 @@ void print_vprintf(AP_HAL::BetterStream *s, const char *fmt, va_list ap)
 
         for (;;) {
             /*
-             * Process non-format characters
+             * Process non-format characters, writing each run of
+             * literal text in a single call
              */
+            const char *run = fmt;
             for (;;) {
-                c = *fmt++;
+                c = *fmt;
+                if (c != 0 && c != '%') {
+                    fmt++;
+                    continue;
+                }
+                if (fmt != run) {
+                    s->write((const uint8_t *)run, fmt - run);
+                }
                 if (!c) {
                     return;
                 }
-                if (c == '%') {
-                    c = *fmt++;
-                    if (c != '%') {
-                        break;
-                    }
+                fmt++;  // skip the '%'
+                c = *fmt++;
+                if (c != '%') {
+                    break;
                 }
-                s->write(c);
+                // "%%": the second '%' starts the next run of literal text
+                run = fmt - 1;
             }
 
             flags = 0;
@@ -382,11 +391,12 @@ flt_oper:
                     }
                 }
 
-                while (size) {
-                    s->write(*pnt++);
-                    if (width) width -= 1;
-                    size -= 1;
+                // write the string in one call; anything which does
+                // not fit is dropped rather than retried
+                if (size > 0) {
+                    s->write((const uint8_t *)pnt, size);
                 }
+                width -= (size < width) ? size : width;
                 goto tail;
             }
 
@@ -525,9 +535,14 @@ ultoa:
                     prec--;
                 }
 
-                do {
-                    s->write(buf[--c]);
-                } while (c);
+                // the digits are in reverse order: put them in order
+                // and write them in one call
+                for (uint8_t i = 0, j = c - 1; i < j; i++, j--) {
+                    const unsigned char t = buf[i];
+                    buf[i] = buf[j];
+                    buf[j] = t;
+                }
+                s->write(buf, c);
             }
 
 tail:
