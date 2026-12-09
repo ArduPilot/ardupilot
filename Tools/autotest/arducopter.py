@@ -21531,6 +21531,82 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             raise NotAchievedException("touchdown_expected set %.1f m above the ground" % max_flagged_height)
         self.reboot_sitl()
 
+    def TouchdownGroundEffectNoHeight(self):
+        '''with no height from the EKF the touchdown gate does not assume the ground is near'''
+        # Without a range finder the gate uses the height since takeoff. With both baros
+        # gone the EKF times its height out and withholds it. That height is then unknown,
+        # not zero, and a slow descent while it is unknown is not a touchdown.
+        self.set_parameters({
+            "AHRS_EKF_TYPE": 3,  # the EKF3 height timeout is what is under test
+            "EK3_ENABLE": 1,
+            "LOG_FILE_DSRMROT": 1,
+            "GNDEFF_ALT": 1.0,
+            "RNGFND1_TYPE": 0,   # no rangefinder, so there is no true height above ground
+            "LAND_SPD_HIGH_MS": 0.5,
+        })
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+        self.takeoff(15, mode='LOITER')
+        self.set_parameters({"SIM_BARO_DISABLE": 1, "SIM_BAR2_DISABLE": 1})
+        tstart = self.get_sim_time()
+        while True:
+            if self.get_sim_time_cached() - tstart > 60:
+                raise NotAchievedException("EKF did not withhold its height")
+            m = self.assert_receive_message('EKF_STATUS_REPORT')
+            if not (m.flags & mavutil.mavlink.EKF_POS_VERT_ABS):
+                break
+        self.change_mode('LAND')
+        self.wait_disarmed(timeout=120)
+        self.set_parameters({"SIM_BARO_DISABLE": 0, "SIM_BAR2_DISABLE": 0})
+        self.delay_sim_time(2, reason="let the log reach the disarm")
+        # the primary core's status is what the AHRS gave AP_GroundEffect
+        dfreader = self.dfreader_for_current_onboard_log()
+        ground_alt = None
+        true_alt = None
+        descent_demanded = False
+        disarmed = False
+        last_us = None
+        descending_s = 0
+        flagged_without_height = 0
+        max_flagged_height = 0
+        while True:
+            m = dfreader.recv_match(type=['ARM', 'SIM', 'PSCD', 'XKF4'])
+            if m is None:
+                break
+            mtype = m.get_type()
+            if mtype == 'SIM':
+                true_alt = m.Alt
+            elif mtype == 'PSCD':
+                descent_demanded = m.DVD > 0.1   # desired velocity down, m/s
+            elif mtype == 'ARM':
+                if m.ArmState == 1 and ground_alt is None:
+                    if true_alt is None:
+                        raise NotAchievedException("no simulator altitude logged before arming")
+                    ground_alt = true_alt
+                elif m.ArmState == 0 and ground_alt is not None:
+                    disarmed = True
+            elif m.C == m.PI and ground_alt is not None and not disarmed:
+                height = true_alt - ground_alt
+                no_height = not (m.SS & (1 << 5))
+                if no_height and descent_demanded and height > 3 and last_us is not None:
+                    descending_s += (m.TimeUS - last_us) * 1e-6
+                if m.SS & (1 << 12):
+                    max_flagged_height = max(max_flagged_height, height)
+                    if no_height:
+                        flagged_without_height += 1
+                last_us = m.TimeUS
+        self.progress("descent demanded with no EKF height for %.1f s more than 3 m up; touchdown_expected up to "
+                      "%.2f m, %u samples with no height" % (descending_s, max_flagged_height, flagged_without_height))
+        if not disarmed:
+            raise NotAchievedException("the log does not reach the disarm")
+        if descending_s < 5:
+            raise NotAchievedException("no descent was demanded while the EKF withheld its height, so nothing was tested")
+        if flagged_without_height:
+            raise NotAchievedException("touchdown_expected set with no height from the EKF")
+        if max_flagged_height > 3:
+            raise NotAchievedException("touchdown_expected set %.1f m above the ground" % max_flagged_height)
+        self.reboot_sitl()
+
     def EK3_OptflowTerrainScaleHeight(self):
         '''optical flow scale height from the terrain database is right over slopes'''
         # Above the rangefinder range with EK3_OPTIONS bit 2 the optical flow scale
@@ -23717,6 +23793,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.TouchdownGroundEffectSlowApproach,
             self.TouchdownGroundEffectPositionReset,
             self.TouchdownGroundEffectHeightReset,
+            self.TouchdownGroundEffectNoHeight,
         ])
         return ret
 
