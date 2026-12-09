@@ -912,13 +912,9 @@ void NavEKF3_core::FuseVelPosNED()
                 lastGpsPosPassTime_ms = imuSampleTime_ms;
             } else if ((frontend->_gpsGlitchRadiusMax <= 0) && (PV_AidingMode != AID_NONE)) {
                 // Handle the special case where the glitch radius parameter has been set to a non-positive number.
-                // The innovation variance is increased to limit the state update to an amount corresponding
-                // to a test ratio of 1.
+                // The measurements are fused at full weight instead of being rejected.
                 lastGpsPosPassTime_ms = imuSampleTime_ms;
-                varInnovVelPos[3] *= posTestRatio;
-                varInnovVelPos[4] *= posTestRatio;
                 posCheckPassed = true;
-                lastGpsPosPassTime_ms = imuSampleTime_ms;
             }
 
             // Use position data if healthy or timed out or bad IMU data
@@ -986,12 +982,8 @@ void NavEKF3_core::FuseVelPosNED()
                 lastVelPassTime_ms = imuSampleTime_ms;
             } else if (frontend->_gpsGlitchRadiusMax <= 0) {
                 // Handle the special case where the glitch radius parameter has been set to a non-positive number.
-                // The innovation variance is increased to limit the state update to an amount corresponding
-                // to a test ratio of 1.
+                // The measurements are fused at full weight instead of being rejected.
                 lastGpsPosPassTime_ms = imuSampleTime_ms;
-                for (uint8_t i = 0; i<=imax; i++) {
-                    varInnovVelPos[i] *= velTestRatio;
-                }
                 velCheckPassed = true;
                 lastVelPassTime_ms = imuSampleTime_ms;
             }
@@ -1034,10 +1026,8 @@ void NavEKF3_core::FuseVelPosNED()
                 lastHgtPassTime_ms = imuSampleTime_ms;
             } else if ((frontend->_gpsGlitchRadiusMax <= 0) && !onGroundNotNavigating && (activeHgtSource == AP_NavEKF_Source::SourceZ::GPS)) {
                 // Handle the special case where the glitch radius parameter has been set to a non-positive number.
-                // The innovation variance is increased to limit the state update to an amount corresponding
-                // to a test ratio of 1.
+                // The measurements are fused at full weight instead of being rejected.
                 lastGpsPosPassTime_ms = imuSampleTime_ms;
-                varInnovVelPos[5] *= hgtTestRatio;
                 hgtCheckPassed = true;
                 lastHgtPassTime_ms = imuSampleTime_ms;
             }
