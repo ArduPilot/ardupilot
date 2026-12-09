@@ -37,3 +37,9 @@ void JSButton::set_default(button_function_t f, button_function_t sf)
     _function.set_default(f);
     _sfunction.set_default(sf);
 }
+
+void JSButton::convert_params()
+{
+    _function.convert_parameter_width(AP_PARAM_INT8);
+    _sfunction.convert_parameter_width(AP_PARAM_INT8);
+}
