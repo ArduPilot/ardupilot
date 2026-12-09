@@ -477,6 +477,12 @@ public:
     // returns true when the state estimates are significantly degraded by vibration
     bool isVibrationAffected() const { return badIMUdata; }
 
+    // bits of the bad IMU data bitmask logged in XKFS
+    enum class BadIMUDataBit : uint8_t {
+        VERTICAL   = 1U<<0, // height and vertical velocity innovations indicate bad IMU data
+        HORIZONTAL = 1U<<1, // GPS horizontal position and velocity innovations indicate bad IMU data
+    };
+
     // get a yaw estimator instance
     const EKFGSF_yaw *get_yawEstimator(void) const { return yawEstimator; }
 
