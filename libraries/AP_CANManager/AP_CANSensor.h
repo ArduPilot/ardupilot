@@ -28,7 +28,7 @@
 
 class CANSensor : public AP_CANDriver {
 public:
-    CANSensor(const char *driver_name, uint16_t stack_size=2048);
+    CANSensor(const char *driver_name);
 
     /* Do not allow copies */
     CLASS_NO_COPY(CANSensor);
@@ -72,7 +72,6 @@ private:
     void loop();
 
     const char *const _driver_name;
-    const uint16_t _stack_size;
     bool _initialized;
     uint8_t _driver_index;
 
