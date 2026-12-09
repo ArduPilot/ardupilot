@@ -19628,6 +19628,50 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             raise NotAchievedException(
                 "; ".join(failures) + "; it should have been fused with limited weight")
 
+    def EK3GlitchRadiusZeroVibration(self):
+        '''with EK3_GLITCH_RAD=0 and GPS height, clipping vibration does not take the height estimate away from GPS'''
+        # EK3_GLITCH_RAD=0 is meant to keep GPS in use when bad IMU
+        # data, such as vibration, makes the GPS innovations fail
+        # their gates.  Vibration beyond the range of a 16g
+        # accelerometer clips, and with gravity offsetting the z axis
+        # it rectifies into an offset of about 2.4m/s/s at hover.
+        self.set_parameters({
+            "EK3_GLITCH_RAD": 0,
+            "EK3_SRC1_POSZ": 3,  # GPS
+        })
+        self.reboot_sitl()
+        self.context_set_message_rate_hz('SIM_STATE', 10)
+        self.context_set_message_rate_hz('GLOBAL_POSITION_INT', 10)
+        self.takeoff(20, mode="LOITER")
+
+        state = {"sim_alt": None, "max_error": 0}
+
+        def check_height_error(mav, m):
+            if m.get_type() == 'SIM_STATE':
+                state["sim_alt"] = m.alt
+            elif m.get_type() == 'GLOBAL_POSITION_INT' and state["sim_alt"] is not None:
+                error = abs(m.alt * 0.001 - state["sim_alt"])
+                state["max_error"] = max(state["max_error"], error)
+        self.install_message_hook_context(check_height_error)
+
+        self.set_parameters({
+            "SIM_ACC_RANGE": 16 * 9.80665,
+            "SIM_VIB_FREQ_Z": 137,
+            "SIM_ACC1_RND": 170,
+            "SIM_ACC2_RND": 170,
+            "SIM_ACC3_RND": 170,
+        })
+        self.delay_sim_time(30, "fly with clipping vibration")
+        self.progress(f"Maximum EKF3 height error {state['max_error']:.1f}m")
+        # tracking GPS, the error stays within about 3m; with GPS
+        # de-weighted the estimate dead-reckons on the clipped
+        # accelerometers and the error grows to tens of metres
+        if state["max_error"] > 10:
+            raise NotAchievedException(
+                f"EKF3 height error reached {state['max_error']:.1f}m under vibration")
+
+        self.disarm_vehicle(force=True)
+
     def EK3SrcSwitchPosDownReset(self):
         '''in-filter EKF position-down resets must be handled by the position controller'''
         # EKF3 uses the baro for height by default; drift the baro,
@@ -24012,6 +24056,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.WPYawBehaviour1RTL,
             self.AHRSSwitchBackendPositionNEReset,
             self.EK3GlitchRadiusZeroLimitsGPS,
+            self.EK3GlitchRadiusZeroVibration,
             self.GPSForYawAttitudeCorrection,
             self.EK3_RNG_USE_HGT,
             self.NoRC,
