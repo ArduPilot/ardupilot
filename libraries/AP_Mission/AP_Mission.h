@@ -833,6 +833,7 @@ private:
 
     static StorageAccess _storage;
 
+    friend class AP_Mission_Codec;
     static bool stored_in_location(uint16_t id);
 
     // record of how many times a do-jump command has been run. The mission keeps one set of these
