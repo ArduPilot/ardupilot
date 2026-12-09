@@ -866,8 +866,11 @@ void NavEKF3_core::FuseVelPosNED()
         // if vertical GPS velocity data and an independent height source is being used, check to see if the GPS vertical velocity and altimeter
         // innovations have the same sign and are outside limits. If so, then it is likely aliasing is affecting
         // the accelerometers and we should disable the GPS and barometer innovation consistency checks.
+        // When EK3_GLITCH_RAD is not positive the check is also made with GPS as the height source, so that
+        // GPS measurements failing their checks because of bad IMU data are not fused with reduced weight.
         const bool fuse_gps_vz = frontend->sources.useVelZSource(AP_NavEKF_Source::SourceZ::GPS, core_index) && gpsDataDelayed.have_vz;
-        if (fuse_gps_vz && fuseVelVertData && (frontend->sources.getPosZSource(core_index) != AP_NavEKF_Source::SourceZ::GPS)) {
+        if (fuse_gps_vz && fuseVelVertData &&
+            ((frontend->sources.getPosZSource(core_index) != AP_NavEKF_Source::SourceZ::GPS) || (frontend->_gpsGlitchRadiusMax <= 0))) {
             // calculate innovations for height and vertical GPS vel measurements
             const ftype hgtErr  = stateStruct.position.z - velPosObs[5];
             const ftype velDErr = stateStruct.velocity.z - velPosObs[2];
@@ -1124,7 +1127,9 @@ void NavEKF3_core::FuseVelPosNED()
                 }
 
                 // calculate the Kalman gain and calculate innovation variances
-                varInnovVelPos[obsIndex] = (P[stateIndex][stateIndex] + R_OBS[obsIndex]) * varInnovScale[obsIndex];
+                // measurements failing their checks because of bad IMU data are fused at full weight
+                const ftype scale = badIMUdata ? 1 : varInnovScale[obsIndex];
+                varInnovVelPos[obsIndex] = (P[stateIndex][stateIndex] + R_OBS[obsIndex]) * scale;
                 SK = 1.0f/varInnovVelPos[obsIndex];
 
                 uint32_t kalman_mask = (1<<10)-1; // values to calculate in Kfusion (others are set to zero)
