@@ -26,11 +26,13 @@ public:
         return 1;
     }
     size_t write(const uint8_t *buffer, size_t size) override {
-        size_t n = 0;
-        while (size--) {
-            n += write(*buffer++);
+        // copy what fits, but count every byte so vsnprintf() can
+        // return the length the full output would have needed
+        if (_offs < _size) {
+            memcpy(&_str[_offs], buffer, MIN(size, _size - _offs));
         }
-        return n;
+        _offs += size;
+        return size;
     }
 
     size_t _offs;
