@@ -247,6 +247,40 @@ class AutoTestRover(vehicle_test_suite.TestSuite):
         self.wait_disarmed()
         self.progress("FS_CRASH_CHECK,2 (hold + disarm) OK")
 
+    def TipCheck(self):
+        '''test the tip-over warning'''
+        self.set_parameters({
+            "TIP_ENABLE": 1,
+            "TIP_CAUTION": 5,
+            "TIP_WARN": 8,
+        })
+        tip_condition = "STATUSTEXT.text.startswith('Tip-over')"
+
+        # AHRS_TRIM_Y tilts the reported pitch, +ve is nose down
+        self.progress("Short tilt is ignored")
+        self.set_parameter("AHRS_TRIM_Y", math.radians(9))
+        self.set_parameter("AHRS_TRIM_Y", 0)
+        self.assert_not_receive_message('STATUSTEXT', timeout=2, condition=tip_condition)
+
+        self.progress("Caution, then warning, nose down")
+        self.set_parameter("AHRS_TRIM_Y", math.radians(6))
+        self.wait_statustext("Tip-over caution: nose down", check_context=False)
+        self.set_parameter("AHRS_TRIM_Y", math.radians(9))
+        self.wait_statustext("Tip-over warning: nose down", check_context=False)
+
+        self.progress("Level resets silently, then warning nose up")
+        self.set_parameter("AHRS_TRIM_Y", 0)
+        self.assert_not_receive_message('STATUSTEXT', timeout=2, condition=tip_condition)
+        self.set_parameter("AHRS_TRIM_Y", math.radians(-9))
+        self.wait_statustext("Tip-over warning: nose up", check_context=False)
+
+        self.progress("No warning when disabled")
+        self.set_parameter("AHRS_TRIM_Y", 0)
+        self.delay_sim_time(2, "level")
+        self.set_parameter("TIP_ENABLE", 0)
+        self.set_parameter("AHRS_TRIM_Y", math.radians(9))
+        self.assert_not_receive_message('STATUSTEXT', timeout=2, condition=tip_condition)
+
     def PARAM_ERROR(self):
         '''test PARAM_ERROR mavlink message'''
         self.start_subtest("Non-existent parameter (get)")
@@ -8784,6 +8818,7 @@ return update()
             self.EnterModeOnSafetySwitch,
             self.ThrottleFailsafe,
             self.CrashCheck,
+            self.TipCheck,
             self.DriveEachFrame,
             self.AP_ROVER_AUTO_ARM_ONCE_ENABLED,
             self.GPSAntennaPositionOffset,
