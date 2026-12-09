@@ -36,6 +36,9 @@ private:
         VER,  // i.e. the "VER" message
         SYSTEM_ID,
         PARAM_SPACE_USED,
+#if AP_MISSION_ENABLED
+        MISSION_STORAGE,
+#endif // AP_MISSION_ENABLED
         RC_PROTOCOL,
         RC_OUTPUT,
 #if AP_RTC_LOGGING_ENABLED
