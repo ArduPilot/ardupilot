@@ -41,6 +41,24 @@ protected:
 private:
     AP_Mission &mission;
 
+    // true from a MISSION_COUNT until the first item of that upload,
+    // other than home, arrives; the old mission is kept until then
+    bool truncate_pending;
+
+    // the number of stored items a DO_JUMP being uploaded can target,
+    // besides the items of this upload
+    uint16_t jump_target_count() const;
+
+    // called with the sequence number of each uploaded item before
+    // writing it, to make way for a new mission
+    void truncate_for_item(uint16_t seq);
+
+    // a partial upload doesn't remove any items
+    MAV_MISSION_RESULT allocate_update_resources() override WARN_IF_UNUSED {
+        truncate_pending = false;
+        return MAV_MISSION_ACCEPTED;
+    }
+
     // append_item() is called by the base class to add the supplied
     // item to the end of the list of stored items.
     MAV_MISSION_RESULT append_item(const mavlink_mission_item_int_t &) override WARN_IF_UNUSED;

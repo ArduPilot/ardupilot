@@ -39,13 +39,21 @@ MAV_MISSION_RESULT MissionItemProtocol_Waypoints::append_item(const mavlink_miss
     }
 
     if (cmd.id == MAV_CMD_DO_JUMP) {
-        if ((cmd.content.jump.target >= item_count() && cmd.content.jump.target > request_last) || cmd.content.jump.target == 0) {
+        if ((cmd.content.jump.target >= jump_target_count() && cmd.content.jump.target > request_last) || cmd.content.jump.target == 0) {
             return MAV_MISSION_ERROR;
         }
     }
 
+    truncate_for_item(cmd.index);
+
+    if (cmd.index == 0) {
+        // home, which the mission doesn't store
+        mission.ensure_home_counted();
+        return MAV_MISSION_ACCEPTED;
+    }
+
     if (!mission.add_cmd(cmd)) {
-        return MAV_MISSION_ERROR;
+        return mission.last_write_out_of_space() ? MAV_MISSION_NO_SPACE : MAV_MISSION_ERROR;
     }
     return MAV_MISSION_ACCEPTED;
 }
@@ -110,12 +118,22 @@ MAV_MISSION_RESULT MissionItemProtocol_Waypoints::replace_item(const mavlink_mis
 
     // sanity check for DO_JUMP command
     if (cmd.id == MAV_CMD_DO_JUMP) {
-        if ((cmd.content.jump.target >= item_count() && cmd.content.jump.target > request_last) || cmd.content.jump.target == 0) {
+        if ((cmd.content.jump.target >= jump_target_count() && cmd.content.jump.target > request_last) || cmd.content.jump.target == 0) {
             return MAV_MISSION_ERROR;
         }
     }
-    if (!mission.replace_cmd(cmd.index, cmd)) {
-        return MAV_MISSION_ERROR;
+
+    truncate_for_item(cmd.index);
+
+    bool stored;
+    if (cmd.index > 0 && cmd.index == mission.num_commands()) {
+        // the item we were to replace has just been removed
+        stored = mission.add_cmd(cmd);
+    } else {
+        stored = mission.replace_cmd(cmd.index, cmd);
+    }
+    if (!stored) {
+        return mission.last_write_out_of_space() ? MAV_MISSION_NO_SPACE : MAV_MISSION_ERROR;
     }
     return MAV_MISSION_ACCEPTED;
 }
@@ -125,10 +143,46 @@ void MissionItemProtocol_Waypoints::timeout()
     link->send_text(MAV_SEVERITY_WARNING, "Mission upload timeout");
 }
 
+// a new mission is on its way. Keep the old one until an item of the new
+// one arrives, in case none does
 void MissionItemProtocol_Waypoints::truncate(const mavlink_mission_count_t &packet)
 {
-    // new mission arriving, truncate mission to be the same length
-    mission.truncate(packet.count);
+    truncate_pending = packet.count > 0;
+    if (packet.count == 0) {
+        mission.truncate(0);
+    }
+}
+
+// the number of stored items a DO_JUMP being uploaded can target,
+// besides the items of this upload. The old mission's items don't
+// count during a full upload: they are about to be removed
+uint16_t MissionItemProtocol_Waypoints::jump_target_count() const
+{
+    return truncate_pending ? 1 : item_count();
+}
+
+// remove old items when the first item of a new mission arrives
+void MissionItemProtocol_Waypoints::truncate_for_item(uint16_t seq)
+{
+    if (!truncate_pending) {
+        return;
+    }
+    if (seq == 0 && request_last > 0) {
+        // home always comes first, and isn't stored in the mission, so
+        // wait for the next item
+        return;
+    }
+    truncate_pending = false;
+
+    // A running mission is truncated to the new length, so the items
+    // the upload hasn't reached yet stay in place.  Otherwise keep only
+    // home: the new items are then written to storage end to end, with
+    // no moved items left over from the old mission
+    if (mission.state() == AP_Mission::MISSION_RUNNING) {
+        mission.truncate(request_last + 1);
+    } else {
+        mission.truncate(1);
+    }
 }
 
 #endif  // HAL_GCS_ENABLED && AP_MISSION_ENABLED
