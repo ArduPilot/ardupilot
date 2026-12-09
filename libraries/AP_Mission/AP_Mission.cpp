@@ -975,8 +975,14 @@ bool AP_Mission::write_cmd_to_storage(uint16_t index, const Mission_Command& cmd
 {
     WITH_SEMAPHORE(_rsem);
 
+    _last_write_out_of_space = false;
+
     // range check cmd's index; home has its own storage
-    if (index == 0 || index >= num_commands_max()) {
+    if (index == 0) {
+        return false;
+    }
+    if (index >= num_commands_max()) {
+        _last_write_out_of_space = true;
         return false;
     }
 
@@ -998,6 +1004,7 @@ bool AP_Mission::write_cmd_to_storage(uint16_t index, const Mission_Command& cmd
         return false;
     }
     if (result != AP_Mission_SlotStore::Result::OK) {
+        _last_write_out_of_space = (result == AP_Mission_SlotStore::Result::NO_SPACE);
         return false;
     }
 
