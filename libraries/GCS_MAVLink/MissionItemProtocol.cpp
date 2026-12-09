@@ -91,7 +91,12 @@ void MissionItemProtocol::handle_mission_count(
     if (packet.count > max_items()) {
         // FIXME: different items take up different storage space!
         send_mission_ack(_link, msg, MAV_MISSION_NO_SPACE);
-        GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "Only %u items are supported", (unsigned)max_items());
+        if (max_items() == 0) {
+            // e.g. the microSD mission file couldn't be opened
+            GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "Upload refused: storage not available");
+        } else {
+            GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "Only %u items are supported", (unsigned)max_items());
+        }
         return;
     }
 
