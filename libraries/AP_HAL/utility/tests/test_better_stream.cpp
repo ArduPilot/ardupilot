@@ -226,4 +226,131 @@ TEST(BetterStream, Read)
     EXPECT_EQ(stream.read(), -1);
 }
 
+/*
+  stream counting write calls, holding at most 'capacity' bytes and
+  dropping anything beyond that, as a full UART buffer does
+ */
+class CountingStream : public CaptureStream {
+public:
+    size_t write(uint8_t b) override {
+        writes++;
+        return put(b) ? 1 : 0;
+    }
+    size_t write(const uint8_t *buffer, size_t size) override {
+        writes++;
+        size_t n = 0;
+        while (n < size && put(buffer[n])) {
+            n++;
+        }
+        return n;
+    }
+    using AP_HAL::BetterStream::write;
+
+    unsigned writes;
+    size_t capacity = sizeof(output) - 1;
+
+private:
+    bool put(uint8_t b) {
+        if (output_len >= capacity) {
+            return false;
+        }
+        output[output_len++] = b;
+        output[output_len] = 0;
+        return true;
+    }
+};
+
+static CountingStream counting;
+
+// printf to a fresh counting stream, returning the captured output
+static const char *count_result(size_t capacity, const char *fmt, ...) FMT_PRINTF(2, 3);
+static const char *count_result(size_t capacity, const char *fmt, ...)
+{
+    counting.reset();
+    counting.writes = 0;
+    counting.capacity = capacity;
+    va_list ap;
+    va_start(ap, fmt);
+    counting.vprintf(fmt, ap);
+    va_end(ap);
+    return counting.output;
+}
+
+static constexpr size_t NO_LIMIT = sizeof(CountingStream::output) - 1;
+
+/*
+  each run of literal text, each %s/%c argument and each number's
+  digits reach the stream in a single write call, rather than one call
+  per character, so a UART takes its write lock once per piece
+ */
+TEST(BetterStream, PrintfWriteCalls)
+{
+    EXPECT_STREQ(count_result(NO_LIMIT, "hello, world"), "hello, world");
+    EXPECT_EQ(counting.writes, 1U);
+
+    EXPECT_STREQ(count_result(NO_LIMIT, "%s", "hello"), "hello");
+    EXPECT_EQ(counting.writes, 1U);
+
+    EXPECT_STREQ(count_result(NO_LIMIT, "%u", 4294967295U), "4294967295");
+    EXPECT_EQ(counting.writes, 1U);
+
+    EXPECT_STREQ(count_result(NO_LIMIT, "%llu", 9223372036854775807ULL), "9223372036854775807");
+    EXPECT_EQ(counting.writes, 1U);
+
+    // sign, then digits
+    EXPECT_STREQ(count_result(NO_LIMIT, "%d", -123), "-123");
+    EXPECT_EQ(counting.writes, 2U);
+
+    // "0x" prefix characters, then digits
+    EXPECT_STREQ(count_result(NO_LIMIT, "%#x", 0xbeefU), "0xBEEF");
+    EXPECT_EQ(counting.writes, 3U);
+
+    // literal runs either side of "%%"
+    EXPECT_STREQ(count_result(NO_LIMIT, "100%% done"), "100% done");
+    EXPECT_EQ(counting.writes, 2U);
+    EXPECT_STREQ(count_result(NO_LIMIT, "%%"), "%");
+    EXPECT_EQ(counting.writes, 1U);
+    EXPECT_STREQ(count_result(NO_LIMIT, "a%%%%b"), "a%%b");
+    EXPECT_EQ(counting.writes, 3U);
+
+    // a typical message: 4 literal runs, 2 numbers and a string
+    EXPECT_STREQ(count_result(NO_LIMIT, "GPS %u: detected %s at %u baud\n", 1U, "u-blox", 230400U),
+                 "GPS 1: detected u-blox at 230400 baud\n");
+    EXPECT_EQ(counting.writes, 7U);
+
+    // no zero-length write for an empty argument
+    EXPECT_STREQ(count_result(NO_LIMIT, "%s", ""), "");
+    EXPECT_EQ(counting.writes, 0U);
+}
+
+/*
+  digits written in one call must still come out in the right order
+  for every base and length
+ */
+TEST(BetterStream, PrintfDigitOrder)
+{
+    EXPECT_STREQ(count_result(NO_LIMIT, "%u", 0U), "0");
+    EXPECT_STREQ(count_result(NO_LIMIT, "%u", 7U), "7");
+    EXPECT_STREQ(count_result(NO_LIMIT, "%u", 12U), "12");
+    EXPECT_STREQ(count_result(NO_LIMIT, "%u", 123U), "123");
+    EXPECT_STREQ(count_result(NO_LIMIT, "%u", 1234U), "1234");
+    EXPECT_STREQ(count_result(NO_LIMIT, "%x", 0x1234abcdU), "1234ABCD");
+    EXPECT_STREQ(count_result(NO_LIMIT, "%o", 01234567U), "1234567");
+    EXPECT_STREQ(count_result(NO_LIMIT, "[%-6d|%6d|%06d|%.4u]", 12, -34, -56, 7U),
+                 "[12    |   -34|-00056|0007]");
+}
+
+/*
+  a stream that runs out of space drops the rest, exactly as it did
+  when every character was written on its own
+ */
+TEST(BetterStream, PrintfFullStream)
+{
+    EXPECT_STREQ(count_result(5, "abcdefgh"), "abcde");
+    EXPECT_STREQ(count_result(5, "abc%sdef", "0123"), "abc01");
+    EXPECT_STREQ(count_result(5, "ab%uxyz", 123456U), "ab123");
+    EXPECT_STREQ(count_result(5, "%-8s|", "ab"), "ab   ");
+    EXPECT_STREQ(count_result(0, "abc %u", 1U), "");
+}
+
 AP_GTEST_MAIN()
