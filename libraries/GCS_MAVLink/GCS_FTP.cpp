@@ -54,7 +54,7 @@ bool GCS_FTP::init(void)
     }
 
     initialised = hal.scheduler->thread_create(FUNCTOR_BIND_MEMBER(&GCS_FTP::worker, void),
-                                               "FTP", 2560, AP_HAL::Scheduler::PRIORITY_IO, 0);
+                                               "FTP", 3072, AP_HAL::Scheduler::PRIORITY_IO, 0);
     if (!initialised) {
         GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "failed to initialize MAVFTP");
     }
