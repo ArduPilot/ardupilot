@@ -5614,6 +5614,32 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
         self.fly_generic_mission("CMAC-copter-navtest.txt")
 
+    def OpticalFlowQuality(self):
+        '''flow reported with zero surface quality is not used by the EKF'''
+        self.set_parameters({
+            "SIM_FLOW_ENABLE": 1,
+            "FLOW_TYPE": 10,
+        })
+        self.configure_EKFs_to_use_optical_flow_instead_of_GPS()
+        self.set_analog_rangefinder_parameters()
+        self.reboot_sitl()
+        self.takeoff(10, mode='LOITER', require_absolute=False)
+        self.context_collect('STATUSTEXT')
+
+        self.start_subtest("Zero surface quality flow is rejected")
+        self.set_parameter("SIM_FLOW_QUAL", 0)
+        # the sensor still sends flow, so it is the EKF that rejects it
+        self.wait_message_field_values('OPTICAL_FLOW', {"quality": 0})
+        self.wait_statustext("IMU0 stopped aiding", timeout=30, check_context=True)
+
+        self.start_subtest("Flow is used again once quality recovers")
+        self.context_clear_collection('STATUSTEXT')
+        self.set_parameter("SIM_FLOW_QUAL", 255)
+        self.wait_message_field_values('OPTICAL_FLOW', {"quality": 255})
+        self.wait_statustext("IMU0 fusing optical flow", timeout=30, check_context=True)
+        # RTL needs an absolute position, which flow alone does not give
+        self.land_and_disarm()
+
     def OpticalFlowTiltNoTimeout(self):
         '''flow withheld by the tilt check does not time a flow lane out'''
         # core 0 on GPS, core 1 on optical flow alone
@@ -23739,6 +23765,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.OpticalFlow,
             self.OpticalFlowLimits,
             self.OpticalFlowFocusAlt,
+            self.OpticalFlowQuality,
             self.OpticalFlowTiltNoTimeout,
             self.OpticalFlowTiltTurnRecovery,
             self.OpticalFlowTiltTimeoutNotFlying,
