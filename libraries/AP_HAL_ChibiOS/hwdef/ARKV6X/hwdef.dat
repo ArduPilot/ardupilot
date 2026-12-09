@@ -317,9 +317,10 @@ IMU Invensensev3 SPI:icm42688 ROTATION_YAW_45
 IMU Invensensev3 SPI:icm42688_ext ROTATION_ROLL_180_YAW_270
 #IMU ADIS1647x    SPI:adis16507 ROTATION_NONE ADIS_DRDY_PIN
 
-# ARKV6X Pro 3 IMUs. INSTANCE: probes these only when no InvenSense IMU was
-# found above, so they never touch the other revisions' IMUs, and keeps every
-# revision within the seven probes INS_ENABLE_MASK enables by default.
+# ARKV6X Pro 3 IMUs. INSTANCE:<n> probes an entry only when exactly n IMUs have
+# been found, so the ADIS16607, whose probe writes before it checks the ID, runs
+# only when no InvenSense IMU answered, and every revision stays within the
+# seven probes INS_ENABLE_MASK enables by default.
 IMU ADIS16607    SPI:adis16607 ROTATION_ROLL_180_YAW_270 INSTANCE:0
 IMU LSM6DSV      SPI:lsm6dsv ROTATION_YAW_45 INSTANCE:1
 IMU LSM6DSV      SPI:lsm6dsv_ext ROTATION_ROLL_180_YAW_90 INSTANCE:2
