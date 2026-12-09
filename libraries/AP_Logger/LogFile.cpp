@@ -330,6 +330,29 @@ bool AP_Logger_Backend::Write_Mission_Cmd(const AP_Mission &mission,
 }
 
 #if AP_MISSION_ENABLED
+// write the mission storage use found at boot
+bool AP_Logger_Backend::Write_Mission_Storage()
+{
+    const AP_Mission *mission = AP_Mission::get_singleton();
+    AP_Mission_SlotStore::Metrics m;
+    if (mission == nullptr || !mission->get_boot_storage_metrics(m)) {
+        // nothing to write
+        return true;
+    }
+    const struct log_MSTG pkt{
+        LOG_PACKET_HEADER_INIT(LOG_MSTG_MSG),
+        time_us   : AP_HAL::micros64(),
+        items     : m.items,
+        indirect  : m.indirect,
+        used      : m.used,
+        waste     : m.waste,
+        free      : m.free,
+        frag_pct  : m.frag_pct,
+        orphans   : m.orphans,
+    };
+    return WriteBlock(&pkt, sizeof(pkt));
+}
+
 bool AP_Logger_Backend::Write_EntireMission()
 {
     // kick off asynchronous write:
