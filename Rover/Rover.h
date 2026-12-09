@@ -60,6 +60,7 @@
 // Local modules
 #include "AP_Arming_Rover.h"
 #include "sailboat.h"
+#include "tip_check.h"
 #if AP_ROVER_ADVANCED_FAILSAFE_ENABLED
 #include "afs_rover.h"
 #endif
