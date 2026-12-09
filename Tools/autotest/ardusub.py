@@ -1998,6 +1998,7 @@ class AutoTestSub(vehicle_test_suite.TestSuite):
             self.MAV_mgs,
             self.DiveMission,
             self.GripperMission,
+            self.Gripper,
             self.DoubleCircle,
             self.mission_NAV_LOITER_TURNS,
             self.mission_NAV_LOITER_TURNS_ccw,
