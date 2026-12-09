@@ -19672,6 +19672,58 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
         self.disarm_vehicle(force=True)
 
+    def EK3GlitchRadiusZeroGyroBias(self):
+        '''with EK3_GLITCH_RAD=0, a wandering gyro bias does not take the horizontal position away from GPS'''
+        # A gyro bias tilts the attitude estimate, which turns gravity
+        # into a false horizontal acceleration, so the GPS horizontal
+        # innovations fail their checks because of the IMU, not the
+        # GPS.  Only the faulty IMU's EKF3 lane is run, and the EKF
+        # failsafe is disabled so the vehicle keeps hovering while the
+        # estimate is measured.
+        self.set_parameters({
+            "EK3_GLITCH_RAD": 0,
+            "EK3_IMU_MASK": 1,
+            "FS_EKF_ACTION": 0,
+            "SIM_GYR1_BIAS_X": 0,
+        })
+        self.reboot_sitl()
+        self.context_set_message_rate_hz('SIM_STATE', 10)
+        self.context_set_message_rate_hz('GLOBAL_POSITION_INT', 10)
+        self.takeoff(20, mode="LOITER")
+        self.set_rc(3, 1500)
+
+        state = {"sim": None, "max_error": 0}
+
+        def check_position_error(mav, m):
+            if m.get_type() == 'SIM_STATE':
+                state["sim"] = m
+            elif m.get_type() == 'GLOBAL_POSITION_INT' and state["sim"] is not None:
+                sim = state["sim"]
+                error = self.get_distance(
+                    mavutil.location(sim.lat_int * 1e-7, sim.lon_int * 1e-7, 0),
+                    mavutil.location(m.lat * 1e-7, m.lon * 1e-7, 0))
+                state["max_error"] = max(state["max_error"], error)
+        self.install_message_hook_context(check_position_error)
+
+        # wander the roll gyro bias by 0.1rad/s with a 40s period
+        tstart = self.get_sim_time()
+        while True:
+            t = self.get_sim_time_cached() - tstart
+            if t > 40:
+                break
+            self.set_parameter("SIM_GYR1_BIAS_X", 0.1 * math.sin(2 * math.pi * t / 40), add_to_context=False)
+            self.wait_heartbeat()
+        self.set_parameter("SIM_GYR1_BIAS_X", 0, add_to_context=False)
+
+        self.progress(f"Maximum EKF3 horizontal position error {state['max_error']:.1f}m")
+        # with GPS fused at full weight the error stays near 7m; with
+        # GPS de-weighted it grows to almost 12m
+        if state["max_error"] > 9:
+            raise NotAchievedException(
+                f"EKF3 horizontal position error reached {state['max_error']:.1f}m with a wandering gyro bias")
+
+        self.disarm_vehicle(force=True)
+
     def EK3SrcSwitchPosDownReset(self):
         '''in-filter EKF position-down resets must be handled by the position controller'''
         # EKF3 uses the baro for height by default; drift the baro,
@@ -24057,6 +24109,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.AHRSSwitchBackendPositionNEReset,
             self.EK3GlitchRadiusZeroLimitsGPS,
             self.EK3GlitchRadiusZeroVibration,
+            self.EK3GlitchRadiusZeroGyroBias,
             self.GPSForYawAttitudeCorrection,
             self.EK3_RNG_USE_HGT,
             self.NoRC,
