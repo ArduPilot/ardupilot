@@ -176,6 +176,4 @@ Firmware for the AET-H743-Air can be found [here](https://firmware.ardupilot.org
 
 ## Loading Firmware
 
-The board ships with a bootloader. For the first install, hold the BOOT button while plugging in USB, then load the `with_bl.hex` file with a DFU tool.
-
-After that, update firmware from an ArduPilot ground station (for example Mission Planner) using the `*.apj` file. Mission Planner is not a DFU tool.
+The board comes pre-installed with an ArduPilot compatible bootloader, allowing the loading of *.apj firmware files with any ArduPilot compatible ground station.
