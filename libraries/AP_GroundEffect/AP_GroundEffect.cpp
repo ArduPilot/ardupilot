@@ -145,18 +145,22 @@ void AP_GroundEffect::update(bool armed, bool land_complete, bool throttle_up)
 
     // Pick the best available height
     // EKF's HAGL uses rangefinder or optflow AGL KF, measured from the on-ground reading
-    // fall back to height-since-takeoff and assume flat ground
-    float height_m;
+    // fall back to height-since-takeoff and assume flat ground; while the EKF withholds its
+    // height, the height is not known
+    float height_m = 0;
+    bool height_known = true;
     if (height_is_agl) {
         height_m = hagl_m - _state.takeoff_hagl_m;
-    } else {
+    } else if (have_pos_d) {
         height_m = -pos_d_m - _state.takeoff_alt_m;
+    } else {
+        height_known = false;
     }
 
     // GNDEFF_TMO is a minimum hold time before the altitude check is
     // allowed to release; the 5s hard timeout still applies unconditionally.
     const uint32_t min_hold_ms = uint32_t(constrain_float(_timeout_s * 1000.0f, 0.0f, float(AP_GROUNDEFFECT_TAKEOFF_MAX_MS)));
-    const bool above_alt = height_m > _alt_m;
+    const bool above_alt = height_known && height_m > _alt_m;
     const bool min_hold_elapsed = AP_HAL::timeout_expired(_state.takeoff_time_ms, tnow_ms, min_hold_ms);
     const bool max_timeout = AP_HAL::timeout_expired(_state.takeoff_time_ms, tnow_ms, AP_GROUNDEFFECT_TAKEOFF_MAX_MS);
 
@@ -192,9 +196,12 @@ void AP_GroundEffect::update(bool armed, bool land_complete, bool throttle_up)
     //     point; further out the height is not referred to the ground below
     //     us, and not knowing the height is not a reason to assert proximity
     //   - baro-only fallback (no horizontal position): assume flat ground
+    //   - no height known: as with drift, not a reason to assert proximity
     bool near_ground;
     if (!is_positive(_alt_m)) {
         near_ground = true;
+    } else if (!height_known) {
+        near_ground = false;
     } else if (height_is_agl || !have_pos_ne || !_state.takeoff_pos_ne_valid) {
         near_ground = height_m < _alt_m;
     } else {
