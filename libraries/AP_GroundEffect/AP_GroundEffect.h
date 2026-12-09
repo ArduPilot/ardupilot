@@ -157,6 +157,9 @@ private:
         Vector2f last_pos_ne_m;     // EKF-origin XY on the previous update, to measure a position reset
         bool     last_pos_ne_valid;
         uint16_t ne_reset_count;    // AHRS NE position reset count at the previous update
+        float    last_pos_d_m;      // EKF-origin down position on the previous update, given or withheld, to measure a height reset
+        bool     last_pos_d_valid;  // last_pos_d_m was read since arming
+        uint16_t d_reset_count;     // AHRS D position reset count at the previous update
     } _state;
 };
 

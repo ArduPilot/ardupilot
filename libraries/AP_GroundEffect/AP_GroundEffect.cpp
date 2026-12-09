@@ -80,6 +80,7 @@ void AP_GroundEffect::update(bool armed, bool land_complete, bool throttle_up)
         _state.touchdown_expected = false;
         _state.touchdown_time_ms = 0;
         _state.last_pos_ne_valid = false;
+        _state.last_pos_d_valid = false;
         ahrs.set_takeoff_expected(false);
         ahrs.set_touchdown_expected(false);
         return;
@@ -96,8 +97,9 @@ void AP_GroundEffect::update(bool armed, bool land_complete, bool throttle_up)
 
     // Anchor the takeoff timer, altitude, XY position and HAGL while still
     // on the ground without throttle up.
-    float pos_d_m = 0;
-    UNUSED_RESULT(ahrs.get_relative_position_D_origin_float(pos_d_m));
+    postype_t est_pos_d_m;
+    const bool have_pos_d = ahrs.get_relative_position_D_origin(est_pos_d_m);
+    const float pos_d_m = float(est_pos_d_m);
     Vector2f pos_ne_m;
     const bool have_pos_ne = ahrs.get_relative_position_NE_origin_float(pos_ne_m);
     float hagl_m = 0;
@@ -115,9 +117,26 @@ void AP_GroundEffect::update(bool armed, bool land_complete, bool throttle_up)
     _state.last_pos_ne_m = pos_ne_m;
     _state.last_pos_ne_valid = have_pos_ne;
 
+    // a height reset or lane switch moves the height without the vehicle moving, so move the
+    // takeoff altitude with it, or it could carry the height since takeoff across GNDEFF_ALT.
+    // The step is measured from the previous update's height, given or withheld, as
+    // AC_PosControl measures it: a step measured from before a height outage would also
+    // take out the climb or descent made during it
+    const uint16_t d_reset_count = ahrs.get_position_D_reset_count();
+    if (d_reset_count != _state.d_reset_count) {
+        if (_state.last_pos_d_valid) {
+            _state.takeoff_alt_m -= pos_d_m - _state.last_pos_d_m;
+        }
+        _state.d_reset_count = d_reset_count;
+    }
+    _state.last_pos_d_m = pos_d_m;
+    _state.last_pos_d_valid = true;
+
     if (!throttle_up && land_complete) {
         _state.takeoff_time_ms = tnow_ms;
-        _state.takeoff_alt_m = -pos_d_m;
+        if (have_pos_d) {
+            _state.takeoff_alt_m = -pos_d_m;
+        }
         _state.takeoff_pos_ne_m = pos_ne_m;
         _state.takeoff_pos_ne_valid = have_pos_ne;
         // HAGL is not zero on the ground, it reads the rangefinder ground clearance
