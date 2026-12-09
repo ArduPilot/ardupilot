@@ -56,10 +56,29 @@ uint32_t AP_RangeFinder_Backend_Serial::initial_baudrate(const uint8_t serial_in
 */
 void AP_RangeFinder_Backend_Serial::update(void)
 {
-    if (get_reading(state.distance_m)) {
+    // raw distance of the current frame, seeded with zero: a driver that
+    // violates the get_reading contract (returns true without writing
+    // distance_m) is classified OutOfRangeLow rather than re-offsetting
+    // the previous distance. Zero (not FLT_MAX) because some drivers read
+    // the argument before writing it - e.g. NoopLoop checks
+    // `reading_m < NOOPLOOP_DIST_MAX_MM` on the incoming value, so an
+    // out-of-range seed would reject every frame.
+    float dist_raw = 0.0f;
+    if (get_reading(dist_raw)) {
         state.signal_quality_pct = get_signal_quality_pct();
         // update range_valid state based on distance measured
         state.last_reading_ms = AP_HAL::millis();
+        // apply the user-supplied offset (in centimetres) only to raw
+        // readings inside the sensor's reporting window, exactly once
+        // per new distance sample. Invalid or out-of-range sensor
+        // readings (e.g. a zero "no target" reading) are never shifted
+        // into apparent validity, and classifying after the offset is
+        // applied also keeps a negative offset producing a negative
+        // distance reported as OutOfRangeLow rather than Good.
+        if (dist_raw >= min_distance() && dist_raw <= max_distance()) {
+            dist_raw += params.offset * 0.01f;
+        }
+        state.distance_m = dist_raw;
         update_status();
     } else if (AP_HAL::millis() - state.last_reading_ms > read_timeout_ms()) {
         set_status(RangeFinder::Status::NoData);
