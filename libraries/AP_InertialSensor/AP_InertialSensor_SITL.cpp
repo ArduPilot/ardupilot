@@ -187,6 +187,14 @@ void AP_InertialSensor_SITL::generate_accel()
         sitl->imu_tcal[gyro_instance].sitl_apply_accel(T, accel);
 #endif
 
+        // a real sensor saturates at its full-scale range
+        const float accel_range = sitl->accel_range;
+        if (is_positive(accel_range)) {
+            accel.x = constrain_float(accel.x, -accel_range, accel_range);
+            accel.y = constrain_float(accel.y, -accel_range, accel_range);
+            accel.z = constrain_float(accel.z, -accel_range, accel_range);
+        }
+
         _notify_new_accel_sensor_rate_sample(accel_instance, accel);
 
 #if AP_SIM_INS_FILE_ENABLED
