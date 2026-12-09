@@ -277,7 +277,9 @@ void GCS_MAVLINK::handle_param_set(const mavlink_message_t &msg)
     // find existing param so we can get the old value
     uint16_t parameter_flags = 0;
     vp = AP_Param::find(key, &var_type, &parameter_flags);
-    if (vp == nullptr) {
+    // parameters not used on this frame type are left out of the
+    // parameter list, so don't let them be set by name either
+    if (vp == nullptr || !AP_Param::check_frame_type(parameter_flags)) {
         send_param_error(msg, packet, MAV_PARAM_ERROR_DOES_NOT_EXIST);
         return;
     }
@@ -404,7 +406,11 @@ void GCS_MAVLINK::param_io_timer(void)
         }
     } else {
         strncpy(reply.param_name, req.param_name, AP_MAX_NAME_SIZE+1);
-        vp = AP_Param::find(req.param_name, &reply.p_type);
+        uint16_t flags = 0;
+        vp = AP_Param::find(req.param_name, &reply.p_type, &flags);
+        if (vp != nullptr && !AP_Param::check_frame_type(flags)) {
+            vp = nullptr;
+        }
     }
 
     reply.chan = req.chan;
