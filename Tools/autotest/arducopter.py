@@ -21460,6 +21460,77 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             raise NotAchievedException("touchdown_expected did not arm after a position reset (got %s)" % str(durations))
         self.reboot_sitl()
 
+    def TouchdownGroundEffectHeightReset(self):
+        '''an EKF height reset is not a change in height since takeoff'''
+        # Without a true height above ground the touchdown gate uses the height since takeoff.
+        # A baro glitch the EKF rejects and then resets onto moves its height 30 m up with the
+        # vehicle where it was, and that must not shut the gate on the landing. The glitch has
+        # to be well outside the height gate to be rejected, then reset onto once the height
+        # retry time (10 s with GPS vertical velocity) passes; a few metres is simply fused.
+        # LOITER moves its target with the reset, so the copter holds its real height.
+        self.set_parameters({
+            "LOG_FILE_DSRMROT": 1,
+            "GNDEFF_ALT": 1.0,
+            "RNGFND1_TYPE": 0,   # no rangefinder, so there is no true height above ground
+            "LAND_SPD_HIGH_MS": 0.5,  # LAND reads the glitched height, so keep it slow all the way down
+        })
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+        self.takeoff(15, mode='LOITER')
+        prev = self.assert_receive_message('LOCAL_POSITION_NED')
+        start_true_alt = self.get_altitude(altitude_source="SIM_STATE.alt")
+        self.set_parameter("SIM_BARO_GLITCH", 30)
+        tstart = self.get_sim_time()
+        while True:
+            if self.get_sim_time_cached() - tstart > 60:
+                raise NotAchievedException("EKF did not reset onto the glitched baro")
+            m = self.assert_receive_message('LOCAL_POSITION_NED')
+            if prev.z - m.z > 20:   # the EKF's height steps up onto the glitched baro at once
+                break
+            prev = m
+        true_alt_change = self.get_altitude(altitude_source="SIM_STATE.alt") - start_true_alt
+        if abs(true_alt_change) > 2:
+            raise NotAchievedException("copter moved %.1f m: the glitch was fused, not reset onto" % true_alt_change)
+        self.change_mode('LAND')
+        self.wait_disarmed(timeout=120)
+        self.set_parameter("SIM_BARO_GLITCH", 0)
+        durations = self.get_touchdownexpected_durations_from_current_onboard_log(ignore_multi=True)
+        self.progress("touchdown_expected episodes: %s" % str(durations))
+        # the gate has to come on in the air, on the way down, and only near the ground: a
+        # height since takeoff wrongly reset to zero would open it high up
+        dfreader = self.dfreader_for_current_onboard_log()
+        ground_alt = None
+        true_alt = None
+        last_us = None
+        airborne_s = 0
+        max_flagged_height = 0
+        while True:
+            m = dfreader.recv_match(type=['ARM', 'SIM', 'XKF4'])
+            if m is None:
+                break
+            mtype = m.get_type()
+            if mtype == 'SIM':
+                true_alt = m.Alt
+            elif mtype == 'ARM':
+                if m.ArmState == 1 and ground_alt is None:
+                    if true_alt is None:
+                        raise NotAchievedException("no simulator altitude logged before arming")
+                    ground_alt = true_alt
+            elif m.C == m.PI and ground_alt is not None:
+                height = true_alt - ground_alt
+                if m.SS & (1 << 12):
+                    max_flagged_height = max(max_flagged_height, height)
+                    if height > 0.2 and last_us is not None:
+                        airborne_s += (m.TimeUS - last_us) * 1e-6
+                last_us = m.TimeUS
+        self.progress("touchdown_expected for %.1f s airborne, up to %.2f m above the ground" %
+                      (airborne_s, max_flagged_height))
+        if airborne_s < 0.5:
+            raise NotAchievedException("touchdown_expected did not arm on the descent after a height reset")
+        if max_flagged_height > 3:
+            raise NotAchievedException("touchdown_expected set %.1f m above the ground" % max_flagged_height)
+        self.reboot_sitl()
+
     def EK3_OptflowTerrainScaleHeight(self):
         '''optical flow scale height from the terrain database is right over slopes'''
         # Above the rangefinder range with EK3_OPTIONS bit 2 the optical flow scale
@@ -23645,6 +23716,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.TouchdownGroundEffectCruise,
             self.TouchdownGroundEffectSlowApproach,
             self.TouchdownGroundEffectPositionReset,
+            self.TouchdownGroundEffectHeightReset,
         ])
         return ret
 
