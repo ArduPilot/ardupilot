@@ -3850,7 +3850,7 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
         # vehicle may be too close to home for a fixed-wing approach
         # and fly back in VTOL flight; allow longer than do_RTL does
         self.change_mode('QRTL')
-        self.wait_disarmed(timeout=240)
+        self.wait_disarmed(timeout=100)
         self.zero_throttle()
 
     def CircuitStatusScript(self):
