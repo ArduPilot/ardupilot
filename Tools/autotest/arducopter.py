@@ -7969,6 +7969,160 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.wait_disarmed()
             self.delay_sim_time(20, reason="SITL to reset before next run")
 
+    def MissionStorage(self):
+        '''Replace mission items with bigger and smaller ones in flight and across reboots; check storage capacity'''
+        MISSION = mavutil.mavlink.MAV_MISSION_TYPE_MISSION
+        REL = mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT
+        home = self.home_position_as_location()
+
+        def item(seq, command, **kwargs):
+            return self.create_MISSION_ITEM_INT(command, seq=seq, **kwargs)
+
+        def waypoint(seq, north, east):
+            loc = self.offset_location_ne(home, north, east)
+            return item(seq, mavutil.mavlink.MAV_CMD_NAV_WAYPOINT,
+                        x=int(loc.lat*1e7), y=int(loc.lng*1e7), z=20, frame=REL)
+
+        def servo(seq, pwm):
+            return item(seq, mavutil.mavlink.MAV_CMD_DO_SET_SERVO, p1=9, p2=pwm)
+
+        items = [
+            item(0, mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, x=int(home.lat*1e7), y=int(home.lng*1e7)),
+            item(1, mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, z=20, frame=REL),
+            waypoint(2, 20, 0),
+            servo(3, 1500),
+            waypoint(4, 20, 20),
+            servo(5, 1600),
+            waypoint(6, 0, 20),
+            item(7, mavutil.mavlink.MAV_CMD_NAV_RETURN_TO_LAUNCH),
+        ]
+
+        def check_mission():
+            self.check_mission_waypoint_items_same(items, self.download_using_mission_protocol(MISSION))
+
+        def reboot_expecting_moved(moved):
+            self.context_push()
+            self.context_collect('STATUSTEXT')
+            self.reboot_sitl()
+            self.wait_statustext(r"Mission: %u items \d+/\d+B %u moved" % (len(items)-1, moved),
+                                 regex=True, check_context=True)
+            self.context_pop()
+            check_mission()
+
+        self.check_mission_upload_download(items)
+        reboot_expecting_moved(0)
+
+        self.start_subtest("Replace a DO command with a waypoint in flight")
+        self.set_parameter("AUTO_OPTIONS", 3)
+        self.change_mode('AUTO')
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.wait_current_waypoint(2)
+        # a waypoint doesn't fit the DO_SET_SERVO's slot, so it moves
+        items[3] = waypoint(3, 40, -20)
+        self.upload_using_mission_protocol(MISSION, [items[3]], start_index=3)
+        check_mission()
+        moved_loc = self.offset_location_ne(home, 40, -20)
+        self.wait_location(moved_loc, accuracy=3, height_accuracy=None, timeout=60)
+        self.wait_disarmed(timeout=120)
+        reboot_expecting_moved(1)
+
+        self.start_subtest("Shrink it back into its own slot")
+        items[3] = servo(3, 1700)
+        self.upload_using_mission_protocol(MISSION, [items[3]], start_index=3)
+        check_mission()
+        # check_mission doesn't compare param2
+        pwm = self.download_using_mission_protocol(MISSION)[3].param2
+        if pwm != 1700:
+            raise NotAchievedException("Expected PWM 1700, got %f" % pwm)
+        reboot_expecting_moved(0)
+
+        self.start_subtest("An upload which stops before or after home leaves the old mission alone")
+        for send_home in False, True:
+            self.context_push()
+            self.context_collect('STATUSTEXT')
+            self.mav.mav.mission_count_send(1, 1, 3, MISSION)
+            if send_home:
+                self.assert_receive_message('MISSION_REQUEST', condition='MISSION_REQUEST.seq==0', timeout=5)
+                self.mav.mav.send(items[0])
+                self.assert_receive_message('MISSION_REQUEST', condition='MISSION_REQUEST.seq==1', timeout=5)
+            self.wait_statustext("Mission upload timeout", check_context=True, timeout=30)
+            self.context_pop()
+            check_mission()
+        # nor does a partial upload which follows it remove anything
+        self.upload_using_mission_protocol(MISSION, items[0:2], start_index=0)
+        check_mission()
+        reboot_expecting_moved(0)
+
+        self.start_subtest("A DO_JUMP past the end of a shorter new mission is refused")
+        jump_mission = [
+            items[0],
+            item(1, mavutil.mavlink.MAV_CMD_DO_JUMP, p1=5, p2=1),
+            waypoint(2, 20, 0),
+        ]
+        self.mav.mav.mission_count_send(1, 1, len(jump_mission), MISSION)
+        while True:
+            m = self.assert_receive_message(['MISSION_REQUEST', 'MISSION_ACK'], timeout=5)
+            if m.get_type() == 'MISSION_ACK':
+                if (m.target_system == 255 and m.target_component == 0 and
+                        m.type == 1 and m.mission_type == 0):
+                    # MAVProxy's own traffic
+                    continue
+                break
+            self.mav.mav.send(jump_mission[m.seq])
+        if m.type != mavutil.mavlink.MAV_MISSION_ERROR:
+            raise NotAchievedException("Expected MAV_MISSION_ERROR, got %s" % self.dump_message_verbose(m))
+        check_mission()
+
+        self.start_subtest("Uploading only home removes the other items")
+        self.upload_using_mission_protocol(MISSION, items[0:1])
+        self.assert_mission_count(1)
+
+        self.start_subtest("Home takes no room in an empty mission")
+        self.clear_mission(MISSION)
+        self.upload_using_mission_protocol(MISSION, [items[0], servo(1, 1500), servo(2, 1600)])
+        self.assert_mission_count(3)
+        self.context_push()
+        self.context_collect('STATUSTEXT')
+        self.reboot_sitl()
+        # two DO_SET_SERVOs of 5 bytes
+        self.wait_statustext(r"Mission: 2 items 10/\d+B 0 moved", regex=True, check_context=True)
+        self.context_pop()
+
+        # SITL's mission area is 9738 bytes after its header; in
+        # 15-byte records that was 649 items plus home
+        self.start_subtest("Small items: more than the fixed-size format held")
+        count = 1500
+        delays = [items[0]] + [
+            item(seq, mavutil.mavlink.MAV_CMD_CONDITION_DELAY, p1=seq % 100)
+            for seq in range(1, count)
+        ]
+        self.upload_using_mission_protocol(MISSION, delays, verbose=False)
+        self.assert_mission_count(count)
+        self.assert_fetch_mission_item_int(1, 1, count-1, MISSION)
+
+        self.start_subtest("A full store says so")
+        # a waypoint with a delay takes 16 bytes, so 700 don't fit
+        count = 700
+        target_loc = self.offset_location_ne(home, 10, 10)
+        self.mav.mav.mission_count_send(1, 1, count, MISSION)
+        while True:
+            m = self.assert_receive_message(['MISSION_REQUEST', 'MISSION_ACK'], timeout=5)
+            if m.get_type() == 'MISSION_ACK':
+                if (m.target_system == 255 and m.target_component == 0 and
+                        m.type == 1 and m.mission_type == 0):
+                    # MAVProxy's own traffic
+                    continue
+                break
+            wp = item(m.seq, mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, p1=5,
+                      x=int(target_loc.lat*1e7), y=int(target_loc.lng*1e7), z=20, frame=REL)
+            self.mav.mav.send(wp)
+        if m.type != mavutil.mavlink.MAV_MISSION_NO_SPACE:
+            raise NotAchievedException("Expected MAV_MISSION_NO_SPACE, got %s" % self.dump_message_verbose(m))
+        self.progress("Storage full after %u items" % self.get_mission_count())
+
+        self.clear_mission(MISSION)
+
     def MissionIndexValidity(self):
         '''Confirm that attempting to select an invalid mission item is rejected.'''
 
@@ -23756,6 +23910,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.CircleManualControlEntryRight,
             self.CirclePilotRadiusZero,
             self.MissionIndexValidity,
+            self.MissionStorage,
             self.MAV_CMD_DO_SET_MISSION_CURRENT_no_nav_command,
             self.MissionUnstartableNavCommandLoop,
             self.AutoRTLRecursion,
