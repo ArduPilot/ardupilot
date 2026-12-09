@@ -1905,6 +1905,36 @@ class AutoTestSub(vehicle_test_suite.TestSuite):
         self.wait_statustext("Terrain failsafe recovery timeout!")
         self.wait_statustext("Disarming motors")
 
+    def FrameHiddenParameters(self):
+        """Check parameters left out of Sub's parameter list can't be read or set by name"""
+        # ARMING_RUDDER isn't used on Sub so it is not in the parameter list
+        name = "ARMING_RUDDER"
+        if name in self.fetch_all_parameters():
+            raise NotAchievedException(f"{name} is in the parameter list")
+
+        self.context_push()
+        self.context_collect('PARAM_ERROR')
+        self.context_collect('PARAM_VALUE')
+
+        self.send_get_parameter_direct(name)
+        self.assert_received_message_field_values('PARAM_ERROR', {
+            "param_id": name,
+            "error": mavutil.mavlink.MAV_PARAM_ERROR_DOES_NOT_EXIST,
+        }, check_context=True)
+
+        self.context_clear_collection('PARAM_ERROR')
+        self.send_set_parameter_direct(name, 0)
+        self.assert_received_message_field_values('PARAM_ERROR', {
+            "param_id": name,
+            "error": mavutil.mavlink.MAV_PARAM_ERROR_DOES_NOT_EXIST,
+        }, check_context=True)
+
+        self.delay_sim_time(2, reason="any PARAM_VALUE reply to arrive")
+        for m in self.context_collection('PARAM_VALUE'):
+            if m.param_id == name:
+                raise NotAchievedException(f"Got PARAM_VALUE for {name}")
+        self.context_pop()
+
     def GuidedPosVelAccel(self):
         """Test Guided_PosVelAccel mode via SET_POSITION_TARGET_LOCAL_NED"""
 
@@ -2116,6 +2146,7 @@ class AutoTestSub(vehicle_test_suite.TestSuite):
             self.GuidedPosVelAccel,
             self.GuidedAboveTerrain,
             self.DisarmMidRollRearm,
+            self.FrameHiddenParameters,
         ])
 
         return ret
