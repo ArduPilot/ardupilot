@@ -2562,6 +2562,86 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.context_pop()
         self.reboot_sitl()
 
+    def SimAccelRange(self):
+        '''check SIM_ACC_RANGE clips vibration and gravity makes the clipping rectify'''
+        self.context_set_message_rate_hz('SCALED_IMU', 20)
+        self.context_set_message_rate_hz('SIM_STATE', 20)
+        self.context_set_message_rate_hz('VIBRATION', 5)
+        self.takeoff(10, mode="LOITER")
+        gravity = 9.80665
+
+        state = {"sim": None, "errors": []}
+
+        def collect_error(mav, m):
+            if m.get_type() == 'SIM_STATE':
+                state["sim"] = m
+            elif m.get_type() == 'SCALED_IMU' and state["sim"] is not None:
+                sim = state["sim"]
+                state["errors"].append(Vector3(
+                    m.xacc * gravity * 0.001 - sim.xacc,
+                    m.yacc * gravity * 0.001 - sim.yacc,
+                    m.zacc * gravity * 0.001 - sim.zacc,
+                ))
+        self.install_message_hook_context(collect_error)
+
+        def mean_accel_error(description):
+            '''mean of the IMU's error against the true specific force'''
+            state["errors"] = []
+            self.delay_sim_time(5, description)
+            n = len(state["errors"])
+            if n < 50:
+                raise NotAchievedException(f"only {n} samples")
+            total = Vector3()
+            for e in state["errors"]:
+                total += e
+            mean = total * (1.0 / n)
+            self.progress(f"{description}: mean accel error {mean}")
+            return mean
+
+        def clip_count():
+            return self.assert_receive_message('VIBRATION').clipping_0
+
+        # a 16g sensor; a vibration amplitude of 170m/s/s peaks
+        # outside the range, and with gravity offsetting the
+        # z-axis by -1g the negative peaks clip harder than the
+        # positive peaks, so the z mean rises by about 2.4m/s/s
+        accel_range = 16 * gravity
+        vibration = {
+            'SIM_ACC1_RND': 170,
+            'SIM_ACC2_RND': 170,
+            'SIM_ACC3_RND': 170,
+        }
+        self.set_parameters(vibration)
+
+        self.start_subtest("unclipped z vibration does not bias the accelerometer")
+        self.set_parameter("SIM_VIB_FREQ_Z", 137)
+        mean = mean_accel_error("unclipped z vibration")
+        if abs(mean.z) > 0.3:
+            raise NotAchievedException(f"unclipped vibration biased z by {mean.z:.2f}m/s/s")
+
+        self.start_subtest("clipped z vibration biases the accelerometer")
+        clips_before = clip_count()
+        self.set_parameter("SIM_ACC_RANGE", accel_range)
+        mean = mean_accel_error("clipped z vibration")
+        if clip_count() <= clips_before:
+            raise NotAchievedException("no clipping counted")
+        if mean.z < 1.5 or mean.z > 3.5:
+            raise NotAchievedException(f"clipped z vibration biased z by {mean.z:.2f}m/s/s, expected about 2.4")
+
+        self.start_subtest("clipped x vibration is symmetric and does not bias the accelerometer")
+        self.set_parameters({
+            "SIM_VIB_FREQ_Z": 0,
+            "SIM_VIB_FREQ_X": 137,
+        })
+        clips_before = clip_count()
+        mean = mean_accel_error("clipped x vibration")
+        if clip_count() <= clips_before:
+            raise NotAchievedException("no clipping counted")
+        if abs(mean.x) > 0.3:
+            raise NotAchievedException(f"clipped x vibration biased x by {mean.x:.2f}m/s/s")
+
+        self.disarm_vehicle(force=True)
+
     # Tests the motor failsafe
     def TakeoffCheck(self):
         '''Test takeoff check'''
@@ -23921,6 +24001,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.BatteryMissing,
             self.VibrationFailsafe,
             self.VibrationCompensationThrottle,
+            self.SimAccelRange,
             self.EK3_AccelBiasInhibitOnGroundMoving,
             self.EK3_ZeroVelFusionNotUsedWithGPS,
             self.OBSTACLE_DISTANCE_3D,
