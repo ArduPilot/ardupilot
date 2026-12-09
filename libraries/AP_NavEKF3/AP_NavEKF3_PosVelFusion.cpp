@@ -899,6 +899,35 @@ void NavEKF3_core::FuseVelPosNED()
             }
         }
 
+        // When EK3_GLITCH_RAD is not positive, check the GPS horizontal position and velocity innovations for
+        // bad IMU data in the same way. An accelerometer error drives the position and velocity estimates away
+        // from the GPS in the same direction, whereas while the estimate is following a GPS position glitch its
+        // velocity innovation opposes its position innovation.
+        if (fusePosData && fuseVelData && (frontend->_gpsGlitchRadiusMax <= 0) && (PV_AidingMode == AID_ABSOLUTE) &&
+            (frontend->sources.getPosXYSource(core_index) == AP_NavEKF_Source::SourceXY::GPS) &&
+            frontend->sources.useVelXYSource(AP_NavEKF_Source::SourceXY::GPS, core_index)) {
+            const Vector2F posErrNE{stateStruct.position.x - velPosObs[3], stateStruct.position.y - velPosObs[4]};
+            const Vector2F velErrNE{stateStruct.velocity.x - velPosObs[0], stateStruct.velocity.y - velPosObs[1]};
+            // as for the vertical check, step the test threshold up from 1 to 2 to 3 sigma after a previous event
+            const uint32_t timeSinceLastBadIMUHoriz_ms = imuSampleTime_ms - badIMUdataHoriz_ms;
+            ftype R_gain;
+            if (timeSinceLastBadIMUHoriz_ms > (BAD_IMU_DATA_HOLD_MS * 2)) {
+                R_gain = 9.0F;
+            } else if (timeSinceLastBadIMUHoriz_ms > ((BAD_IMU_DATA_HOLD_MS * 3) / 2)) {
+                R_gain = 4.0F;
+            } else {
+                R_gain = 1.0F;
+            }
+            if (((posErrNE * velErrNE) > 0.0F) &&
+                (posErrNE.length_squared() > R_gain * (R_OBS[3] + R_OBS[4])) &&
+                (velErrNE.length_squared() > R_gain * (R_OBS[0] + R_OBS[1]))) {
+                badIMUdataHoriz_ms = imuSampleTime_ms;
+            }
+            badIMUdataHoriz = (imuSampleTime_ms - badIMUdataHoriz_ms) < BAD_IMU_DATA_HOLD_MS;
+        } else {
+            badIMUdataHoriz = false;
+        }
+
         // Test horizontal position measurements
         if (fusePosData) {
             innovVelPos[3] = stateStruct.position.x - velPosObs[3];
@@ -1128,7 +1157,7 @@ void NavEKF3_core::FuseVelPosNED()
 
                 // calculate the Kalman gain and calculate innovation variances
                 // measurements failing their checks because of bad IMU data are fused at full weight
-                const ftype scale = badIMUdata ? 1 : varInnovScale[obsIndex];
+                const ftype scale = (badIMUdata || badIMUdataHoriz) ? 1 : varInnovScale[obsIndex];
                 varInnovVelPos[obsIndex] = (P[stateIndex][stateIndex] + R_OBS[obsIndex]) * scale;
                 SK = 1.0f/varInnovVelPos[obsIndex];
 

@@ -1109,6 +1109,8 @@ private:
     bool velAiding;                 // boolean true if the velocity drift is constrained by observations
     bool waitingForGpsChecks;       // boolean true if the EKF should write GPS data to the buffer until quality checks have passed
     uint32_t badIMUdata_ms;         // time stamp bad IMU data was last detected
+    bool badIMUdataHoriz;           // true if GPS horizontal innovations indicate bad IMU data
+    uint32_t badIMUdataHoriz_ms;    // time stamp bad IMU data was last indicated by the GPS horizontal innovations
     uint32_t goodIMUdata_ms;        // time stamp good IMU data was last detected
     uint32_t vertVelVarClipCounter; // counter used to control reset of vertical velocity variance following collapse against the lower limit
 
