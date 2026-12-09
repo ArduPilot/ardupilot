@@ -608,7 +608,7 @@ bool AP_Filesystem_Param::param_upload_parse(const rfile &r, bool apply, bool &n
         // assume that this write to the Param filesystem is coming
         // via mavftp:
         AP_Param *p = AP_Param::find(name, &ptype2, &flags2);
-        if (p == nullptr || !p->allow_set_via_mavlink(flags2)) {
+        if (p == nullptr || !AP_Param::check_frame_type(flags2) || !p->allow_set_via_mavlink(flags2)) {
             b += value_size;
             continue;
         }
