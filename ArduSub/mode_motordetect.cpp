@@ -9,6 +9,8 @@
  *  are connected to the correct ESCs.
  *
  *  For each motor:
+ *      If it doesn't rotate the vehicle (zero roll, pitch and yaw factors):
+ *          skip it, as its direction can't be detected from the gyro.
  *      wait until vehicle is stopped for > 500ms
  *      apply throttle up for 500ms
  *      If results are good:
@@ -26,7 +28,7 @@ namespace {
 
     // controller states
     enum test_state {
-        STANDBY,
+        SELECTING,
         SETTLING,
         THRUSTING,
         DETECTING,
@@ -48,7 +50,8 @@ namespace {
 bool ModeMotordetect::init(bool ignore_checks)
 {
     current_motor = 0;
-    md_state = STANDBY;
+    md_state = SELECTING;
+    settling_timer = AP_HAL::millis();
     current_direction = UP;
     return true;
 }
@@ -64,16 +67,26 @@ void ModeMotordetect::run()
                 motors.output_test_num(i, 1500);
             }
         }
-        md_state = STANDBY;
+        current_motor = 0;
+        md_state = SELECTING;
+        settling_timer = AP_HAL::millis();
         return;
     }
 
     switch(md_state) {
-    // Motor detection is not running, set it up to start.
-    case STANDBY:
+    // Select the next motor to test, skipping motors that don't rotate the vehicle.
+    // Finishes when there are no motors left to test.
+    case SELECTING:
+        while (motors.motor_is_enabled(current_motor) && motors.get_motor_angular_factors(current_motor).is_zero()) {
+            gcs().send_text(MAV_SEVERITY_INFO, "Thruster %d direction can't be detected, skipping", current_motor + 1);
+            current_motor++;
+        }
+        if (!motors.motor_is_enabled(current_motor)) {
+            md_state = DONE;
+            gcs().send_text(MAV_SEVERITY_WARNING, "Motor direction detection is complete.");
+            break;
+        }
         current_direction = UP;
-        current_motor = 0;
-        settling_timer = AP_HAL::millis();
         md_state = SETTLING;
         break;
 
@@ -158,14 +171,9 @@ void ModeMotordetect::run()
             break;
         }
         // If we got here, we have a decent motor reading
-        md_state = SETTLING;
-        // Test the next motor, if it exists
+        // Select the next motor to test, if it exists
         current_motor++;
-        current_direction = UP;
-        if (!motors.motor_is_enabled(current_motor)) {
-            md_state = DONE;
-            gcs().send_text(MAV_SEVERITY_WARNING, "Motor direction detection is complete.");
-        }
+        md_state = SELECTING;
         break;
     }
     case DONE:
