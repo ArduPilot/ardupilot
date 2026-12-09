@@ -67,7 +67,7 @@
 #define IBUS_SENSOR_TYPE_FLIGHT_MODE          0x16 // Flight mode
 #define IBUS_SENSOR_TYPE_ODO1                 0x7c // Odometer1
 #define IBUS_SENSOR_TYPE_ODO2                 0x7d // Odometer2
-#define IBUS_SENSOR_TYPE_SPEED                0x7e // Speed km/h
+#define IBUS_SENSOR_TYPE_SPEED                0x7e // Speed (0.1 km/h)
 #define IBUS_SENSOR_TYPE_ALT_FLYSKY           0xf9 // FlySky-specific altitude (metres)
 
 // 4-byte values
@@ -644,7 +644,7 @@ AP_IBus_Telem::SensorValue AP_IBus_Telem::get_sensor_value(const uint8_t sensor_
 
 #if AP_AIRSPEED_ENABLED
     case IBUS_SENSOR_TYPE_SPEED:
-        value.uint16 = AP::airspeed().get_airspeed();
+        value.uint16 = AP::airspeed().get_airspeed() * 36; // m/s -> 0.1 km/h
         break;
 #endif
 
