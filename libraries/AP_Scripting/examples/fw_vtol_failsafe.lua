@@ -45,6 +45,7 @@ local MODE_AUTO = 10
 local MODE_RTL = 11
 local MODE_QLAND = 20
 local MODE_QRTL = 21
+local MODE_AUTO_RTL = 28
 
 -- update engine running status
 function check_engine()
@@ -127,8 +128,10 @@ function update()
   -- check engine status
   check_engine()
 
-  -- if armed and in AUTO mode then consider triggering failsafe
-  if engine_stopped and vehicle:get_mode() == MODE_AUTO and arming:is_armed() and not triggered_failsafe then
+  -- if armed and in AUTO or Auto RTL mode then consider triggering failsafe
+  local mode = vehicle:get_mode()
+  local in_auto = mode == MODE_AUTO or mode == MODE_AUTO_RTL
+  if engine_stopped and in_auto and arming:is_armed() and not triggered_failsafe then
     triggered_failsafe = true
     trigger_failsafe()
     gcs:send_text(0, "Failsafe: TRIGGERED")
