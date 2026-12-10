@@ -3281,24 +3281,23 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         revive_rangefinder()
         assert_refused(flags, "relative position held on a short range finder that failed in range")
 
-        self.start_subtest("A range finder too short to tell a failure from a climb gets no fallback")
-        # a 2 m range finder has its height limit at the 1 m floor, so a climb out of range
-        # passes the last good reading check and only the floor refuses it
+        self.start_subtest("A short range finder that climbs out of range gets the fallback")
+        # a 2 m range finder's climb out of range passes through readings near its maximum, so the
+        # last good reading check takes it for a climb, as for any range finder
         self.set_parameter("RNGFND1_MAX", 2)
         self.reboot_sitl()
         self.takeoff(1.5, mode="ALT_HOLD", require_absolute=False, altitude_max=1.8)
-        # with no fallback above it there is nothing to drift
-        if self.statustext_in_collections("flow above may drift") is not None:
-            raise NotAchievedException("drift warning above a range finder too short for the fallback")
         assert_offset_measured()
         self.set_rc(3, 1800)
         self.wait_altitude(8, 200, relative=True, timeout=90)
         self.set_rc(3, 1500)
         wait_terrain_offset_stale()
+        self.wait_statustext("rangefinder max 2m, flow above may drift", check_context=True, timeout=30)
         flags = self.ekf_status_flags()
         self.disarm_vehicle(force=True)
         self.set_parameter("RNGFND1_MAX", 8)
-        assert_refused(flags, "relative position held above a range finder at the height limit floor")
+        if not flags & mavutil.mavlink.EKF_POS_HORIZ_REL:
+            raise NotAchievedException("relative position lost above a 2 m range finder")
 
         def warned_at_arming():
             self.context_clear_collection('STATUSTEXT')
@@ -8923,12 +8922,12 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.takeoff(10, mode='ALT_HOLD', require_absolute=False)
         self.change_mode('LOITER')
         self.wait_groundspeed(0, 0.5, minimum_duration=2)
-        # out of range high at 10 m. Under the 2.86 m below which there is no flat-ground fallback,
-        # as a range shrunk under a vehicle that last read 10 m looks to the EKF like a climb out
-        self.set_parameter("RNGFND1_MAX", 2)
+        # out of range high at 10 m, as a lidar that has lost its return reads. A last reading of
+        # 10 m is far short of a climb out of the 40 m range, so there is no flat-ground fallback
+        self.set_parameter("SIM_SONAR_GLITCH", 1)
         self.delay_sim_time(8, reason="let the ground offset lapse")
         # by now the EKF failsafe has it in LAND without position
-        self.set_parameter("RNGFND1_MAX", 40)
+        self.set_parameter("SIM_SONAR_GLITCH", 0)
         self.change_mode('LAND')
         self.wait_disarmed(timeout=120)
         self.delay_sim_time(2, reason="let the log catch up before reading it")
