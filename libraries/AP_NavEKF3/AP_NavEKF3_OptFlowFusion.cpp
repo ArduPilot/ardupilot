@@ -88,7 +88,7 @@ void NavEKF3_core::SelectFlowFusion()
         }
     }
     // an anchor that ends without the ground being measured leaves its ground as the terrain
-    // state, so the ground the limits, the flat-ground checks and XKF5 read, and flow where no
+    // state, so the ground the speed limit, the flat-ground checks and XKF5 read, and flow where no
     // other height scales it, falls back to the last anchored ground, not the one held before it
     const bool anchored = terrainAnchored();
     if (terrainAnchorInUse && !anchored && !gndMeasuredFresh) {
