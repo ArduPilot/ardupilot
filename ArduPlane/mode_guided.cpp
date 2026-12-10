@@ -36,16 +36,17 @@ void ModeGuided::update()
     }
 #endif
 
-    // Received an external msg that guides roll within g2.guided_timeout?
-    if (plane.guided_state.last_forced_rpy_ms.x > 0 &&
-            millis() - plane.guided_state.last_forced_rpy_ms.x < plane.g2.guided_timeout*1000.0f) {
+    switch (steering()) {
+    case Steering::ROLL:
+        // Received an external msg that guides roll within g2.guided_timeout
         plane.nav_roll_cd = constrain_int32(plane.guided_state.forced_rpy_cd.x, -plane.roll_limit_cd, plane.roll_limit_cd);
         plane.update_load_factor();
+        break;
 
 #if AP_PLANE_OFFBOARD_GUIDED_SLEW_ENABLED
-    // guided_state.target_heading is radians at this point between -pi and pi ( defaults to -4 )
-    // This function is used in Guided and AvoidADSB, check for guided
-    } else if ((plane.control_mode == &plane.mode_guided) && (plane.guided_state.target_heading_type != GUIDED_HEADING_NONE) ) {
+    case Steering::HEADING:
+    case Steering::COURSE: {
+        // guided_state.target_heading is radians at this point between -pi and pi ( defaults to -4 )
         uint32_t tnow = AP_HAL::millis();
         float delta = (tnow - plane.guided_state.target_heading_time_ms) * 1e-3f;
         plane.guided_state.target_heading_time_ms = tnow;
@@ -69,14 +70,18 @@ void ModeGuided::update()
 
         plane.nav_roll_cd = constrain_int32(desired, -bank_limit, bank_limit);
         plane.update_load_factor();
-
+        break;
+    }
+#else
+    case Steering::HEADING:
+    case Steering::COURSE:
 #endif // AP_PLANE_OFFBOARD_GUIDED_SLEW_ENABLED
-    } else {
+    case Steering::NAVIGATION:
         plane.calc_nav_roll();
+        break;
     }
 
-    if (plane.guided_state.last_forced_rpy_ms.y > 0 &&
-            millis() - plane.guided_state.last_forced_rpy_ms.y < plane.g2.guided_timeout*1000.0f) {
+    if (pitch_forced()) {
         plane.nav_pitch_cd = constrain_int32(plane.guided_state.forced_rpy_cd.y, plane.pitch_limit_min*100, plane.aparm.pitch_limit_max.get()*100);
     } else {
         plane.calc_nav_pitch();
@@ -87,9 +92,7 @@ void ModeGuided::update()
         // manual passthrough of throttle in fence breach
         SRV_Channels::set_output_scaled(SRV_Channel::k_throttle, plane.get_throttle_input(true));
 
-    }  else if (plane.aparm.throttle_cruise > 1 &&
-            plane.guided_state.last_forced_throttle_ms > 0 &&
-            millis() - plane.guided_state.last_forced_throttle_ms < plane.g2.guided_timeout*1000.0f) {
+    }  else if (throttle_forced()) {
         // Received an external msg that guides throttle within g2.guided_timeout?
         SRV_Channels::set_output_scaled(SRV_Channel::k_throttle, plane.guided_state.forced_throttle);
 
@@ -99,6 +102,44 @@ void ModeGuided::update()
 
     }
 
+}
+
+// what update() steers by
+ModeGuided::Steering ModeGuided::steering() const
+{
+    if (plane.guided_state.last_forced_rpy_ms.x > 0 &&
+            millis() - plane.guided_state.last_forced_rpy_ms.x < plane.g2.guided_timeout*1000.0f) {
+        return Steering::ROLL;
+    }
+#if AP_PLANE_OFFBOARD_GUIDED_SLEW_ENABLED
+    // AVOID_ADSB runs update() too, but does not track a heading
+    if (plane.control_mode == &plane.mode_guided) {
+        switch (plane.guided_state.target_heading_type) {
+        case GUIDED_HEADING_HEADING:
+            return Steering::HEADING;
+        case GUIDED_HEADING_COG:
+            return Steering::COURSE;
+        case GUIDED_HEADING_NONE:
+            break;
+        }
+    }
+#endif // AP_PLANE_OFFBOARD_GUIDED_SLEW_ENABLED
+    return Steering::NAVIGATION;
+}
+
+// true while update() flies a pitch angle commanded over MAVLink
+bool ModeGuided::pitch_forced() const
+{
+    return plane.guided_state.last_forced_rpy_ms.y > 0 &&
+        millis() - plane.guided_state.last_forced_rpy_ms.y < plane.g2.guided_timeout*1000.0f;
+}
+
+// true while update() flies a throttle commanded over MAVLink
+bool ModeGuided::throttle_forced() const
+{
+    return plane.aparm.throttle_cruise > 1 &&
+        plane.guided_state.last_forced_throttle_ms > 0 &&
+        millis() - plane.guided_state.last_forced_throttle_ms < plane.g2.guided_timeout*1000.0f;
 }
 
 void ModeGuided::navigate()
