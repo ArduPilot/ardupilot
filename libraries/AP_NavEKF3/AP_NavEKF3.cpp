@@ -938,8 +938,7 @@ bool NavEKF3::coreBetterScore(uint8_t new_core, uint8_t current_core) const
 // by 3.4 m (90th percentile) between points 50-100 m apart, 30% of 11 m; 30% is a judgement of
 // where the drift matters. Nothing can be done about it in flight, so warn once each time the
 // motors arm (motor tests included), when someone is looking, or once a range finder that
-// appears late is there. A range finder too short for the flat-ground fallback drops relative
-// position instead, unless bit 2 uses the database
+// appears late is there
 void NavEKF3::checkFlowRangeWarning(void)
 {
     if (!dal.get_armed()) {
@@ -956,9 +955,7 @@ void NavEKF3::checkFlowRangeWarning(void)
     flowRangeWarned = true;
     const float FLOW_DRIFT_WARN_RNG_MAX_M = 11.0f;
     const float rngMax = rng->max_distance_orient(ROTATION_PITCH_270);
-    if ((rngMax < FLOW_DRIFT_WARN_RNG_MAX_M) &&
-        (NavEKF3_core::rngMaxAllowsFlatGround(rngMax) ||
-         (EK3_FEATURE_OPTFLOW_SRTM && option_is_enabled(Option::OptflowMayUseTerrainAlt)))) {
+    if (rngMax < FLOW_DRIFT_WARN_RNG_MAX_M) {
         GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "EKF3: rangefinder max %.0fm, flow above may drift", rngMax);
     }
 }
