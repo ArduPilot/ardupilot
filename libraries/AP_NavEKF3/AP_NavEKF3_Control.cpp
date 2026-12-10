@@ -948,15 +948,14 @@ void NavEKF3_core::updateFlatGroundAssumed(void)
     }
     if (!flatGndEngaged) {
         // A climb out of range passes through readings near the maximum; a range finder that
-        // fails or loses its return low down does not, whichever ground height follows. Under
-        // a 2.9 m maximum the height limit is at its 1 m floor and the two cannot be told apart
+        // fails or loses its return low down does not, whichever ground height follows
 #if AP_RANGEFINDER_ENABLED
         const auto *_rng = dal.rangefinder();
         if (_rng == nullptr) {
             return;
         }
         const float rngMax = _rng->max_distance_orient(ROTATION_PITCH_270);
-        if (!rngMaxAllowsFlatGround(rngMax) || (lastGoodRngMeas < 0.7f * rngMax)) {
+        if (lastGoodRngMeas < 0.7f * rngMax) {
             return;
         }
 #else
