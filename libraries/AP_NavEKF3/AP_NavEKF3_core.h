@@ -730,11 +730,8 @@ private:
     // while the state carries no height at all
     bool flowScaleHgtUsable(void) const;
 
-    // optical flow height limit above ground in metres, false when there is no range finder
-    bool flowHgtLimit(float &height) const;
-
-    // true when a height above ground is over the optical flow height limit, where a range
-    // finder with no fresh data is expected to have run out of range rather than failed
+    // true when a height above ground is over the optical flow height limit, the height the
+    // flat-ground fallback engages above
     bool aboveFlowHgtLimit(ftype hagl) const;
 
     // true when optical flow navigation may continue above the range finder's range on the

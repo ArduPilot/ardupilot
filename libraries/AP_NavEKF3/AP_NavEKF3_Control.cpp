@@ -818,20 +818,6 @@ bool NavEKF3_core::flowScaleHgtUsable(void) const
 // 0.7 x the range finder's maximum less 1 m, at least 1 m, is the optical flow height limit: up to
 // it the range finder should still see the ground, allowing for tilt, and the flat-ground fallback
 // engages only above it
-bool NavEKF3_core::flowHgtLimit(float &height) const
-{
-#if AP_RANGEFINDER_ENABLED
-    const auto *_rng = dal.rangefinder();
-    if (_rng == nullptr) {
-        return false;
-    }
-    height = MAX(float(_rng->max_distance_orient(ROTATION_PITCH_270)) * 0.7f - 1.0f, 1.0f);
-    return true;
-#else
-    return false;
-#endif
-}
-
 bool NavEKF3_core::aboveFlowHgtLimit(ftype hagl) const
 {
 #if AP_RANGEFINDER_ENABLED
@@ -841,8 +827,8 @@ bool NavEKF3_core::aboveFlowHgtLimit(ftype hagl) const
     if (_rng == nullptr || !_rng->has_orientation(ROTATION_PITCH_270)) {
         return false;
     }
-    float limit;
-    return flowHgtLimit(limit) && (hagl > limit);
+    const float limit = MAX(float(_rng->max_distance_orient(ROTATION_PITCH_270)) * 0.7f - 1.0f, 1.0f);
+    return hagl > limit;
 #else
     return false;
 #endif
