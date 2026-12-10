@@ -129,6 +129,7 @@ void NavEKF3_core::setWindMagStateLearningMode()
     // if the compass is no longer being used clear the learned mag field
     if (!use_compass()) {
         learnedMagField.clear();
+        alignBodyMagField.clear();
     }
 
     // Inhibit the magnetic field calibration if not requested or denied
@@ -204,6 +205,15 @@ void NavEKF3_core::setWindMagStateLearningMode()
         dal.compass().healthy(magSelectIndex) &&
         (P[19][19] < maxMagVar) && (P[20][20] < maxMagVar) && (P[21][21] < maxMagVar)) {
         learnedMagField.set(magSelectIndex, stateStruct.body_magfield);
+    }
+
+    // keep converged X/Y for the next in-flight yaw alignment; Z rarely converges in level flight
+    if (finalInflightMagInit &&
+        !inhibitMagStates &&
+        use_compass() &&
+        dal.compass().healthy(magSelectIndex) &&
+        (P[19][19] < EK3_ALIGN_BODY_FIELD_VAR) && (P[20][20] < EK3_ALIGN_BODY_FIELD_VAR)) {
+        alignBodyMagField.set(magSelectIndex, stateStruct.body_magfield);
     }
 
     updateStateIndexLim();

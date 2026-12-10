@@ -536,6 +536,7 @@ bool NavEKF3_core::InitialiseFilterBootstrap(void)
 
     // clear the learned body magnetic field
     learnedMagField.clear();
+    alignBodyMagField.clear();
 
     // set the position, velocity and height
     ResetVelocity(resetDataSource::DEFAULT);
@@ -1075,6 +1076,16 @@ void NavEKF3_core::CovariancePrediction(Vector3F *rotVarVecPtr)
         Pmut[19][19] = sq(frontend->_magNoise);
         Pmut[20][20] = P[19][19];
         Pmut[21][21] = P[19][19];
+
+        // continue from the field used for the in-flight yaw alignment; twice the threshold variance
+        // so that only a flight that converges again updates it
+        const Vector3F alignField = alignmentBodyMagField();
+        if (!alignField.is_zero()) {
+            stateStruct.body_magfield.x = alignField.x;
+            stateStruct.body_magfield.y = alignField.y;
+            Pmut[19][19] = 2 * EK3_ALIGN_BODY_FIELD_VAR;
+            Pmut[20][20] = 2 * EK3_ALIGN_BODY_FIELD_VAR;
+        }
     }
 
     if (needEarthBodyVarReset) {
@@ -2094,6 +2105,23 @@ void NavEKF3_core::calcEarthRateNED(Vector3F &omega, int32_t latitude) const
     omega.z  = -earthRate*sinF(lat_rad);
 }
 
+// body field to remove for in-flight yaw alignment; zero on the ground, where yaw uses the raw compass
+Vector3F NavEKF3_core::alignmentBodyMagField() const
+{
+    Vector3F field;
+    if (onGround || !alignBodyMagField.get(magSelectIndex, field)) {
+        return Vector3F();
+    }
+    const ftype earthFieldNE = have_table_earth_field ? table_earth_field_ga.xy().length()
+                                                      : stateStruct.earth_magfield.xy().length();
+    // Z is poorly observable and only reaches the heading through tilt
+    field.z = 0;
+    if (field.length() > EK3_ALIGN_BODY_FIELD_RATIO * earthFieldNE) {
+        return Vector3F();
+    }
+    return field;
+}
+
 // set yaw from a single magnetometer sample
 void NavEKF3_core::setYawFromMag()
 {
@@ -2122,7 +2150,7 @@ void NavEKF3_core::setYawFromMag()
         return;
     }
 
-    Vector3F magMeasNED = Tbn_zeroYaw * magDataDelayed.mag;
+    Vector3F magMeasNED = Tbn_zeroYaw * (magDataDelayed.mag - alignmentBodyMagField());
     ftype yawAngMeasured = wrap_PI(-atan2F(magMeasNED.y, magMeasNED.x) + MagDeclination());
 
     // update quaternion states and covariances
@@ -2140,7 +2168,7 @@ void NavEKF3_core::resetMagFieldStates()
     if (have_table_earth_field && frontend->_mag_ef_limit > 0) {
         stateStruct.earth_magfield = table_earth_field_ga;
     } else {
-        stateStruct.earth_magfield = prevTnb.transposed() * magDataDelayed.mag;
+        stateStruct.earth_magfield = prevTnb.transposed() * (magDataDelayed.mag - alignmentBodyMagField());
     }
 
     // set the NE earth magnetic field states using the published declination
