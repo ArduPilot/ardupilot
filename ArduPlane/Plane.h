@@ -654,6 +654,9 @@ private:
     // this controls throttle suppression in auto modes
     bool throttle_suppressed;
 
+    // true if TECS controlled height and speed in the last update_alt()
+    bool tecs_controlling;
+
 #if AP_BATTERY_WATT_MAX_ENABLED
     // reduce throttle to eliminate battery over-current
     int8_t  throttle_watt_limit_max;

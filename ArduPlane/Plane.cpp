@@ -631,6 +631,8 @@ void Plane::update_alt()
 
     update_flight_stage();
 
+    tecs_controlling = false;
+
 #if AP_EXTERNAL_BINDING_ENABLED
     if (nav_scripting_active()) {
         // don't call TECS while we are in a trick
@@ -656,6 +658,7 @@ void Plane::update_alt()
 #endif
     
     if (should_run_tecs && !throttle_suppressed) {
+        tecs_controlling = true;
 
         float distance_beyond_land_wp = 0;
         if (flight_stage == AP_FixedWing::FlightStage::LAND &&
