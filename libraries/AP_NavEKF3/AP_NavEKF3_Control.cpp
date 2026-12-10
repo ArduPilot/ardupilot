@@ -815,9 +815,9 @@ bool NavEKF3_core::flowScaleHgtUsable(void) const
     return !hgtTimeout && (activeHgtSource != AP_NavEKF_Source::SourceZ::NONE);
 }
 
-// 0.7 x the range finder's maximum less 1 m, allowing for tilt and control errors, is the
-// optical flow height limit getHeightControlLimit() asks the control loops to stay below,
-// the same formula as EKF2's
+// 0.7 x the range finder's maximum less 1 m, at least 1 m, is the optical flow height limit: up to
+// it the range finder should still see the ground, allowing for tilt, and the flat-ground fallback
+// engages only above it
 bool NavEKF3_core::flowHgtLimit(float &height) const
 {
 #if AP_RANGEFINDER_ENABLED
@@ -998,9 +998,8 @@ bool NavEKF3_core::terrainAnchored(void) const
 }
 
 // The ground height, NED down (m): the anchored terrain database height where terrainAnchored(),
-// otherwise the terrain state. The flow speed and height limits, the flat-ground checks and XKF5
-// read it, and FuseOptFlow() scales flow by it unless EK3_OPTIONS bit 2 or the AGL KF gives a
-// height of its own
+// otherwise the terrain state. The flow speed limit, the flat-ground checks and XKF5 read it, and
+// FuseOptFlow() scales flow by it unless EK3_OPTIONS bit 2 or the AGL KF gives a height of its own
 ftype NavEKF3_core::flowTerrainState(void) const
 {
 #if EK3_FEATURE_OPTFLOW_SRTM

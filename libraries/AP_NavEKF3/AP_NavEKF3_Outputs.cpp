@@ -87,35 +87,6 @@ float NavEKF3_core::errorScore() const
     return score;
 }
 
-// provides the height limit to be observed by the control loops
-// returns false if no height limiting is required
-// this is needed to ensure the vehicle does not fly too high when using optical flow navigation
-bool NavEKF3_core::getHeightControlLimit(float &height) const
-{
-    // only ask for limiting if we are doing optical flow navigation
-    if (frontend->sources.useVelXYSource(AP_NavEKF_Source::SourceXY::OPTFLOW, core_index) && (PV_AidingMode == AID_RELATIVE) && flowDataValid) {
-
-        // If we are using optical flow nav with terrain alt from SRTM then there is no limit.
-        // Terrain data reaches the cores whatever EK3_OPTIONS says; only bit 2 uses it directly
-#if EK3_FEATURE_OPTFLOW_SRTM
-        if (terrain_srtm_alt_valid && frontend->option_is_enabled(NavEKF3::Option::OptflowMayUseTerrainAlt)) {
-            return false;
-        }
-#endif
-
-        // if using rangefinder, ensure the height above ground is within range finder limits after accounting for vehicle tilt and control errors
-        if (!flowHgtLimit(height)) {
-            return false;
-        }
-        // compensate for the difference between terrain and EKF origin, with the range finder as the
-        // height reference too, as a fall back to another source and back moves the terrain state
-        height -= flowTerrainState();
-        return true;
-    } else {
-        return false;
-    }
-}
-
 // return body axis gyro bias estimates in rad/sec
 void NavEKF3_core::getGyroBias(Vector3f &gyroBias) const
 {
