@@ -214,11 +214,6 @@ public:
     // return a terrain altitude variance
     bool getTerrainAltVariance(float &terrain_alt_variance) const;
 
-    // provides the height limit to be observed by the control loops
-    // returns false if no height limiting is required
-    // this is needed to ensure the vehicle does not fly too high when using optical flow navigation
-    bool getHeightControlLimit(float &height) const;
-
     // return a count of yaw reset events; incremented when the
     // primary core changes and when the primary core resets its yaw
     uint16_t getYawResetCount(void);
