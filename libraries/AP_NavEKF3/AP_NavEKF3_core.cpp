@@ -1036,6 +1036,17 @@ void NavEKF3_core::CovariancePrediction(Vector3F *rotVarVecPtr)
     ftype dvy_b;        // Y axis delta velocity measurement bias (rad)
     ftype dvz_b;        // Z axis delta velocity measurement bias (rad)
 
+#if CONFIG_HAL_BOARD == HAL_BOARD_SITL
+    // holding the position rows leaves the matrix invalid, and it stays invalid for a while after the
+    // hold ends. Skip the N/E velocity and position states until position variance is half the hold limit
+    const uint32_t pos_hold_skip_mask = (1U<<4) | (1U<<5) | (1U<<7) | (1U<<8);
+    if ((P[7][7] + P[8][8]) > 5e3f) {
+        setVerifyCovarianceSkipMask(pos_hold_skip_mask);
+    } else {
+        clearVerifyCovarianceSkipMask(pos_hold_skip_mask);
+    }
+#endif
+
     // Calculate the time step used by the covariance prediction as an average of the gyro and accel integration period
     // Constrain to prevent bad timing jitter causing numerical conditioning problems with the covariance prediction
     dt = constrain_ftype(0.5f*(imuDataDelayed.delAngDT+imuDataDelayed.delVelDT),0.5f * dtEkfAvg, 2.0f * dtEkfAvg);
@@ -1794,6 +1805,11 @@ void NavEKF3_core::CovariancePrediction(Vector3F *rotVarVecPtr)
         }
     }
 
+#if CONFIG_HAL_BOARD == HAL_BOARD_SITL
+    // check before the variances are constrained so a negative variance is seen
+    verifyCovarianceMatrix();
+#endif
+
     // constrain values to prevent ill-conditioning
     ConstrainVariances();
 
@@ -2011,6 +2027,11 @@ bool NavEKF3_core::FinishFusion(ftype innov, bool force /*= false*/)
             Pmut[c][r] = res;
         }
     }
+
+#if CONFIG_HAL_BOARD == HAL_BOARD_SITL
+    // check before the variances are constrained so a negative variance is seen
+    verifyCovarianceMatrix();
+#endif
 
     // limit the variances to prevent ill-conditioning
     ConstrainVariances(); // can change statesArray!!
@@ -2248,6 +2269,132 @@ void NavEKF3_core::verifyTiltErrorVariance()
         AP::logger().WriteBlock(&msg, sizeof(msg));
     }
 #endif  // HAL_LOGGING_ENABLED
+}
+
+// check that the covariance matrix P is still a valid covariance matrix
+// and raise an internal error if not
+void NavEKF3_core::verifyCovarianceMatrix()
+{
+    // The covariance matrix (Pmut, read through the P macro) is a 24x24 matrix with one row and
+    // column per EKF state.  The diagonal holds each state's variance (uncertainty) and the
+    // rest holds the covariance between each pair of states.  A valid covariance matrix
+    // is "positive semi-definite" which means:
+    //    a) every variance is zero or positive
+    //    b) no two states are correlated by more than 100%
+    //    c) the covariances between any group of three or more states are consistent with each other
+    //    d) a state with zero variance has no covariance with any other state
+    //    e) every value is a finite number (not NaN or infinity)
+    // This function raises an internal error if any of the above are not true.
+    //
+    // A variance or covariance typically becomes invalid when:
+    //   - rounding error building up over many updates
+    //   - zeroing or limiting a variance without also zeroing its covariances (e.g. software bug)
+    //   - a Kalman gain with some states deliberately set to zero is used with the fusion
+    //     update P = P - K*H*P.  The gain may be zeroed so the sensor cannot change those
+    //     states (for example the Z gyro bias in optical flow fusion).  The update assumes
+    //     the optimal gain so with a zeroed gain it applies only half of the correction to
+    //     the covariance between a zeroed state and the others (e.g. software bug)
+    //
+    // Once a variance or covariance is invalid, FinishFusion() can refuse to fuse sensor values
+    // because the update would make a variance negative.  No fault is raised when this happens.
+    //
+    // ConstrainVariances() only limits the variances.  It does not notice an invalid P
+    // whose variances are all still positive.
+    //
+    // The check makes a new matrix, correlationMatrix, by scaling the values in the covariance
+    // matrix so every variance is 1.  It leaves only the links between states to check, and
+    // puts all states on the same scale so one tolerance suits them all.
+    // It then goes through the states in order and works out how much of each state's variance
+    // is left after the earlier states have explained what they can.  This is its "pivot".
+    // A negative pivot means the earlier states explain more than 100% of the variance.
+
+    // make correlationMatrix by dividing each covariance by the standard deviations of its
+    // two states.  States with no variance are inhibited and are left out
+    ftype stdDev[24];
+    for (uint8_t i=0; i<=stateIndexLim; i++) {
+        // check e) every value is a finite number
+        for (uint8_t j=0; j<=i; j++) {
+            if (isnan(P[i][j]) || isinf(P[i][j])) {
+                INTERNAL_ERROR_IN_SITL(AP_InternalError::error_t::invalid_arg_or_result);
+                return;
+            }
+        }
+        // check a) every variance is zero or positive, except for states that are skipped
+        if (P[i][i] < 0.0) {
+            if (!(verify_cov_skip_mask & (1U<<i))) {
+                INTERNAL_ERROR_IN_SITL(AP_InternalError::error_t::invalid_arg_or_result);
+                return;
+            }
+            stdDev[i] = 0;
+        } else {
+            stdDev[i] = sqrtF(P[i][i]);
+        }
+    }
+
+#if !HAL_WITH_EKF_DOUBLE
+    // rounding error in single precision can make a valid matrix look invalid
+    return;
+#endif
+
+    // leave out the states that other code has left invalid on purpose
+    for (uint8_t i=0; i<=stateIndexLim; i++) {
+        if (verify_cov_skip_mask & (1U<<i)) {
+            stdDev[i] = 0;
+        }
+    }
+    // A pivot can be this far below zero from rounding error alone. This happens in the
+    // quaternion states because there are 4 of them but only 3 degrees of freedom.
+    // Pivots from the invalid matrices seen so far are 100 times larger or more.
+    const ftype pivotTolerance = 1e-5;
+    ftype correlationMatrix[24][24];
+    for (uint8_t i=0; i<=stateIndexLim; i++) {
+        for (uint8_t j=0; j<=i; j++) {
+            if (stdDev[i] > 0 && stdDev[j] > 0) {
+                correlationMatrix[i][j] = P[i][j] / (stdDev[i] * stdDev[j]);
+            } else if (!is_zero(P[i][j]) && !(verify_cov_skip_mask & ((1U<<i) | (1U<<j)))) {
+                // check d) a state with zero variance has no covariance with any other state
+                INTERNAL_ERROR_IN_SITL(AP_InternalError::error_t::invalid_arg_or_result);
+                return;
+            } else {
+                correlationMatrix[i][j] = 0;
+            }
+        }
+    }
+
+    // work through the states in order, in place, leaving each state's pivot on the diagonal
+    // of correlationMatrix
+    for (uint8_t k=0; k<=stateIndexLim; k++) {
+        if (stdDev[k] <= 0) {
+            continue;
+        }
+        const ftype pivot = correlationMatrix[k][k];
+        // checks b) and c) every pivot is zero or positive, meaning this state's links
+        // to the earlier states are no stronger than is possible
+        if (pivot < -pivotTolerance) {
+            INTERNAL_ERROR_IN_SITL(AP_InternalError::error_t::invalid_arg_or_result);
+            return;
+        }
+        for (uint8_t i=k+1; i<=stateIndexLim; i++) {
+            if (stdDev[i] <= 0) {
+                continue;
+            }
+            if (!is_positive(pivot)) {
+                // checks b) and c) if the earlier states already fully determine this
+                // one (100% correlated), almost no further covariance remains for this one
+                if (sq(correlationMatrix[i][k]) > pivotTolerance * fmaxF(correlationMatrix[i][i], pivotTolerance)) {
+                    INTERNAL_ERROR_IN_SITL(AP_InternalError::error_t::invalid_arg_or_result);
+                    return;
+                }
+                continue;
+            }
+            const ftype l = correlationMatrix[i][k] / pivot;
+            for (uint8_t j=k+1; j<=i; j++) {
+                if (stdDev[j] > 0) {
+                    correlationMatrix[i][j] -= l * correlationMatrix[j][k];
+                }
+            }
+        }
+    }
 }
 #endif
 
