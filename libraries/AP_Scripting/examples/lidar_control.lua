@@ -5,6 +5,7 @@ local RNGFND_LANDING = Parameter("RNGFND_LANDING")
 MODE_QLAND = 20
 MODE_QRTL = 21
 MODE_AUTO = 10
+MODE_AUTO_RTL = 28
 
 local NAV_LAND = 21
 local NAV_VTOL_LAND = 85
@@ -14,7 +15,7 @@ function in_landing()
    if mode == MODE_QRTL or mode == MODE_QLAND then
       return true
    end
-   if mode == MODE_AUTO then
+   if mode == MODE_AUTO or mode == MODE_AUTO_RTL then
       local id = mission:get_current_nav_id()
       if id == NAV_VTOL_LAND or id == NAV_LAND then
          return true
