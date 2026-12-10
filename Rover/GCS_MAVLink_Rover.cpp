@@ -95,6 +95,65 @@ void GCS_MAVLINK_Rover::send_nav_controller_output() const
     pkt.aspd_error = control_mode->speed_error();
     pkt.xtrack_error = control_mode->crosstrack_error_m();
 
+#if AP_MAVLINK_NAV_CONTROLLER_OUTPUT_SETPOINTS_ENABLED
+    // always set by a sender which fills in the setpoint fields, so a
+    // GCS can tell "nothing is controlled" from an old sender, or from
+    // a MAVLink 1 link which drops the fields
+    pkt.setpoint_flags = NAV_CONTROLLER_SETPOINT_FLAGS_1_THROUGH_4_SUPPORTED;
+
+    // nav_bearing above is unchanged for GCSs which predate the setpoint
+    // fields; it is often stale, as AR_WPNav only updates it in pivot
+    // turns.  Rover steers either to a heading (Loiter, Follow, Guided
+    // and Auto yaw commands, pivot turns, sailboats tacking upwind) or along
+    // the position controller's course, never both: while a sailboat
+    // tacks, the position controller still points at the waypoint but
+    // does not steer
+    float heading_rad;
+    if (!rover.arming.is_armed()) {
+        // nothing is steered
+    } else if (rover.g2.attitude_control.get_desired_heading_rad(heading_rad)) {
+        pkt.nav_heading = wrap_360_cd(roundf(degrees(heading_rad) * 100));
+        pkt.setpoint_flags |= NAV_CONTROLLER_SETPOINT_FLAGS_NAV_HEADING_VALID;
+    } else if (rover.g2.pos_control.is_active() &&
+               rover.g2.pos_control.steering_to_vel_target() &&
+               !rover.g2.wp_nav.pivoting()) {
+        // the direction of the velocity the controller steers to,
+        // which points backwards when reversing.  Not the path's
+        // desired velocity: AR_WPNav slows the path when the vehicle
+        // falls behind it, so for a slow boat that decays to nothing
+        // while the position correction does the steering.  Nothing
+        // while it stops at the end of a path or slows for a pivot
+        // turn, which hold the turn rate at zero
+        const Vector2f &vel_ne_ms = rover.g2.pos_control.get_vel_target();
+        // a velocity this small has no meaningful direction
+        const float course_min_speed_ms = 0.5;
+        if (vel_ne_ms.length() >= course_min_speed_ms) {
+            pkt.nav_course = wrap_360_cd(roundf(degrees(vel_ne_ms.angle()) * 100));
+            pkt.setpoint_flags |= NAV_CONTROLLER_SETPOINT_FLAGS_NAV_COURSE_VALID;
+        }
+    }
+
+    // negative when reversing, as NAV_CONTROLLER_OUTPUT.nav_speed allows.
+    // Not once stopping has stopped the vehicle: the speed controller is
+    // then not run, and the throttle is zero
+    if (rover.arming.is_armed() &&
+        rover.g2.attitude_control.speed_control_active() &&
+        !rover.g2.attitude_control.stopped_without_speed_control()) {
+        pkt.nav_speed = rover.g2.attitude_control.get_desired_speed();
+        pkt.speed_type = NAV_CONTROLLER_SPEED_TYPE_GROUNDSPEED;
+        pkt.setpoint_flags |= NAV_CONTROLLER_SETPOINT_FLAGS_NAV_SPEED_VALID;
+        // NAV_SPEED_VALID also covers speed_error, signed like nav_speed:
+        // the speed controller works on forward speed.  NaN when the
+        // forward speed is unknown, as NAV_CONTROLLER_OUTPUT specifies
+        float forward_speed_ms;
+        if (rover.g2.attitude_control.get_forward_speed(forward_speed_ms)) {
+            pkt.speed_error = pkt.nav_speed - forward_speed_ms;
+        } else {
+            pkt.speed_error = NAN;
+        }
+    }
+#endif  // AP_MAVLINK_NAV_CONTROLLER_OUTPUT_SETPOINTS_ENABLED
+
     mavlink_msg_nav_controller_output_send_struct(chan, &pkt);
 }
 
