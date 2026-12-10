@@ -5050,6 +5050,65 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
                 raise NotAchievedException(
                     "Landed %.1fm from home" % distance)
 
+    def NavControllerOutputSetpoints(self):
+        '''check NAV_CONTROLLER_OUTPUT's setpoint fields in VTOL and fixed-wing flight'''
+        COURSE = mavutil.mavlink.NAV_CONTROLLER_SETPOINT_FLAGS_COURSE_VALID
+        HEADING = mavutil.mavlink.NAV_CONTROLLER_SETPOINT_FLAGS_HEADING_VALID
+        ALTITUDE = mavutil.mavlink.NAV_CONTROLLER_SETPOINT_FLAGS_ALTITUDE_VALID
+        # SPEED_VALID also covers speed_error
+        SPEED = mavutil.mavlink.NAV_CONTROLLER_SETPOINT_FLAGS_SPEED_VALID
+
+        self.upload_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_VTOL_TAKEOFF, 0, 0, 30),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 2000, 0, 50),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 4000, 0, 50),
+        ])
+        self.change_mode('QLOITER')
+        self.wait_ready_to_arm()
+        self.progress("Disarmed: nothing is being controlled")
+        self.wait_nav_controller_output_setpoints(0, minimum_duration=2)
+
+        self.change_mode('AUTO')
+        self.arm_vehicle()
+        # the climb holds position, so no course; alt_error here comes
+        # from the fixed-wing controller, so nav_alt cannot be sent
+        self.progress("AUTO VTOL takeoff: the VTOL controllers fly it, not L1 or TECS")
+        self.wait_nav_controller_output_setpoints(
+            HEADING | SPEED,
+            speed_type=mavutil.mavlink.NAV_CONTROLLER_SPEED_TYPE_GROUNDSPEED,
+            minimum_duration=2,
+            timeout=20,
+        )
+
+        self.progress("AUTO fixed-wing: L1 course, TECS altitude and airspeed")
+        self.wait_current_waypoint(2, timeout=60)
+        self.wait_nav_controller_output_setpoints(
+            COURSE | ALTITUDE | SPEED,
+            speed_type=mavutil.mavlink.NAV_CONTROLLER_SPEED_TYPE_EQUIVALENT_AIRSPEED,
+            expected_course=0,
+            expected_speed=self.get_parameter("AIRSPEED_CRUISE"),
+            minimum_duration=5,
+            timeout=60,
+        )
+
+        self.progress("QLOITER flying forward: course, heading, altitude and groundspeed")
+        self.set_rc(3, 1500)
+        self.change_mode('QLOITER')
+        self.set_rc(2, 1200)
+        # the mission flew north, so QLOITER holds that heading
+        self.wait_nav_controller_output_setpoints(
+            COURSE | HEADING | ALTITUDE | SPEED,
+            speed_type=mavutil.mavlink.NAV_CONTROLLER_SPEED_TYPE_GROUNDSPEED,
+            expected_course=0,
+            expected_heading=0,
+            minimum_duration=5,
+            timeout=60,
+        )
+        self.set_rc(2, 1500)
+
+        self.change_mode('QLAND')
+        self.wait_disarmed(timeout=120)
+
     def tests(self):
         '''return list of all tests'''
         ret = []
@@ -5181,6 +5240,7 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             self.TiltrotorVectoringRoll,
             self.KalaupapaCanyonRun,
             self.VTOLMissionItemTypes,
+            self.NavControllerOutputSetpoints,
         ])
         return ret
 

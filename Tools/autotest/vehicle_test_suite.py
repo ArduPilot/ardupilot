@@ -959,6 +959,139 @@ class WaitAndMaintainAttitude(WaitAndMaintain):
         return " ".join(axis_progress)
 
 
+class WaitAndMaintainNavControllerOutputSetpoints(WaitAndMaintain):
+    '''Waits for NAV_CONTROLLER_OUTPUT.setpoint_flags to be exactly
+    flags, with each setpoint the flags mark valid matching what the
+    vehicle is doing.'''
+    def __init__(self,
+                 test_suite,
+                 flags,
+                 speed_type=None,
+                 heading_tolerance=10,
+                 speed_tolerance=2,
+                 expected_course=None,
+                 expected_heading=None,
+                 expected_speed=None,
+                 expected_height_above_terrain=None,
+                 **kwargs):
+        '''speed_tolerance=None skips comparing nav_speed with the
+        vehicle's speed (when it cannot achieve it).  expected_*
+        compare the setpoints with known values as well as with what
+        the vehicle is doing; expected_height_above_terrain compares
+        the AMSL nav_alt with the terrain under the vehicle (from
+        TERRAIN_REPORT) plus that height'''
+        super().__init__(test_suite, **kwargs)
+        self.flags = flags
+        self.speed_type = speed_type
+        self.heading_tolerance = heading_tolerance
+        self.speed_tolerance = speed_tolerance
+        self.expected_course = expected_course
+        self.expected_heading = expected_heading
+        self.expected_speed = expected_speed
+        self.expected_height_above_terrain = expected_height_above_terrain
+
+    def announce_start_text(self):
+        return f"Waiting for NAV_CONTROLLER_OUTPUT setpoint_flags={self.flags:#x} with matching setpoints"
+
+    def get_current_value(self):
+        '''returns the message and a list of what is wrong with it'''
+        ts = self.test_suite
+        m = ts.assert_receive_message('NAV_CONTROLLER_OUTPUT', timeout=10)
+        vfr_hud = ts.assert_receive_message('VFR_HUD', timeout=10)
+        gpi = ts.assert_receive_message('GLOBAL_POSITION_INT', timeout=10)
+        problems = []
+
+        if m.setpoint_flags != self.flags:
+            problems.append(f"setpoint_flags={m.setpoint_flags:#x} want {self.flags:#x}")
+
+        if self.flags & mavutil.mavlink.NAV_CONTROLLER_SETPOINT_FLAGS_COURSE_VALID:
+            course = math.degrees(math.atan2(gpi.vy, gpi.vx)) % 360
+            if not 0 <= m.nav_course < 360:
+                problems.append(f"nav_course={m.nav_course} out of range")
+            elif ts.heading_delta(m.nav_course, course) > self.heading_tolerance:
+                problems.append(f"nav_course={m.nav_course} course={course:.0f}")
+            if (self.expected_course is not None and
+                    ts.heading_delta(m.nav_course, self.expected_course) > self.heading_tolerance):
+                problems.append(f"nav_course={m.nav_course} want {self.expected_course}")
+        elif m.nav_course != 0:
+            problems.append(f"nav_course={m.nav_course} without COURSE_VALID")
+
+        if self.flags & mavutil.mavlink.NAV_CONTROLLER_SETPOINT_FLAGS_HEADING_VALID:
+            if not 0 <= m.nav_heading < 360:
+                problems.append(f"nav_heading={m.nav_heading} out of range")
+            elif ts.heading_delta(m.nav_heading, vfr_hud.heading) > self.heading_tolerance:
+                problems.append(f"nav_heading={m.nav_heading} heading={vfr_hud.heading}")
+            if (self.expected_heading is not None and
+                    ts.heading_delta(m.nav_heading, self.expected_heading) > self.heading_tolerance):
+                problems.append(f"nav_heading={m.nav_heading} want {self.expected_heading}")
+        elif m.nav_heading != 0:
+            problems.append(f"nav_heading={m.nav_heading} without HEADING_VALID")
+
+        if self.flags & mavutil.mavlink.NAV_CONTROLLER_SETPOINT_FLAGS_ALTITUDE_VALID:
+            # nav_alt is the AMSL altitude alt_error is measured against
+            want = gpi.alt * 0.001 + m.alt_error
+            if abs(m.nav_alt - want) > 1:
+                problems.append(f"nav_alt={m.nav_alt:.2f} AMSL+alt_error={want:.2f}")
+            if self.expected_height_above_terrain is not None:
+                # the terrain's AMSL height under the vehicle
+                terrain = gpi.alt * 0.001 - ts.assert_receive_message('TERRAIN_REPORT', timeout=10).current_height
+                if abs(m.nav_alt - terrain - self.expected_height_above_terrain) > 5:
+                    problems.append(f"nav_alt={m.nav_alt:.2f} is {m.nav_alt - terrain:.2f}m above terrain, "
+                                    f"want {self.expected_height_above_terrain}")
+        elif m.nav_alt != 0:
+            problems.append(f"nav_alt={m.nav_alt} without ALTITUDE_VALID")
+
+        if self.flags & mavutil.mavlink.NAV_CONTROLLER_SETPOINT_FLAGS_SPEED_VALID:
+            if m.speed_type != self.speed_type:
+                problems.append(f"speed_type={m.speed_type} want {self.speed_type}")
+            if self.speed_type == mavutil.mavlink.NAV_CONTROLLER_SPEED_TYPE_GROUNDSPEED:
+                actual = vfr_hud.groundspeed
+                if m.nav_speed < 0:
+                    # reversing: the speed along the heading, negative
+                    # when moving backwards
+                    heading = math.radians(vfr_hud.heading)
+                    actual = (gpi.vx * math.cos(heading) + gpi.vy * math.sin(heading)) * 0.01
+            else:
+                actual = vfr_hud.airspeed
+            # speed_tolerance=None: the vehicle cannot achieve its speed setpoint
+            if self.speed_tolerance is not None and abs(m.nav_speed - actual) > self.speed_tolerance:
+                problems.append(f"nav_speed={m.nav_speed:.2f} speed={actual:.2f}")
+            if self.expected_speed is not None and abs(m.nav_speed - self.expected_speed) > 1:
+                problems.append(f"nav_speed={m.nav_speed:.2f} want {self.expected_speed}")
+            # SPEED_VALID also covers speed_error: the setpoint minus
+            # the vehicle's own estimate of the speed, which VFR_HUD
+            # carries too; a negative (reversing) setpoint is compared
+            # with the signed speed along the heading.  NaN fails this.
+            want = m.nav_speed - actual
+            if not abs(m.speed_error - want) <= 1.5:
+                problems.append(f"speed_error={m.speed_error:.2f} nav_speed-speed={want:.2f}")
+        elif m.nav_speed != 0 or m.speed_type != 0 or m.speed_error != 0:
+            problems.append(f"nav_speed={m.nav_speed} speed_type={m.speed_type} "
+                            f"speed_error={m.speed_error} without SPEED_VALID")
+
+        return (m, problems)
+
+    def validate_value(self, value):
+        (m, problems) = value
+        return len(problems) == 0
+
+    def success_text(self):
+        return "NAV_CONTROLLER_OUTPUT setpoints as expected"
+
+    def timeoutexception(self):
+        return AutoTestTimeoutException("NAV_CONTROLLER_OUTPUT setpoints not as expected")
+
+    def progress_text(self, value):
+        (m, problems) = value
+        if problems:
+            return ' '.join(problems)
+        return f"setpoint_flags={m.setpoint_flags:#x} OK"
+
+    def print_failure_text(self, now, value):
+        (m, problems) = value
+        self.progress(f"Last NAV_CONTROLLER_OUTPUT: {m}")
+
+
 class MSP_Generic(Telem):
     def __init__(self, destination_address):
         super(MSP_Generic, self).__init__(destination_address)
@@ -8825,6 +8958,11 @@ class TestSuite(abc.ABC):
     def heading_delta(self, heading1, heading2):
         '''return angle between two 0-360 headings'''
         return math.fabs((heading1 - heading2 + 180) % 360 - 180)
+
+    def wait_nav_controller_output_setpoints(self, flags, **kwargs):
+        '''wait for NAV_CONTROLLER_OUTPUT to report exactly flags, each
+        valid setpoint matching what the vehicle is doing'''
+        WaitAndMaintainNavControllerOutputSetpoints(self, flags, **kwargs).run()
 
     def get_heading(self, timeout=1):
         '''return heading 0-359'''
