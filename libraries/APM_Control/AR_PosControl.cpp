@@ -121,6 +121,7 @@ void AR_PosControl::update(float dt)
         _desired_speed = _atc.get_desired_speed_accel_limited(0.0f, dt);
         _desired_lat_accel = 0.0f;
         _desired_turn_rate_rads = 0.0f;
+        _steering_to_vel_target = false;
         return;
     }
 
@@ -213,6 +214,7 @@ void AR_PosControl::update(float dt)
     // calculate turn rate from desired lateral acceleration
     _desired_lat_accel = stopping ? 0 : accel_target_FR.y;
     _desired_turn_rate_rads = _atc.get_turn_rate_from_lat_accel(_desired_lat_accel, _desired_speed);
+    _steering_to_vel_target = !stopping;
 }
 
 // true if update has been called recently
