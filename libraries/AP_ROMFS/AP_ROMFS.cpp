@@ -32,14 +32,31 @@
 const AP_ROMFS::embedded_file AP_ROMFS::files[] = {};
 #endif
 
+#if AP_PARAM_METADATA_ENABLED
+// replaced by the table the build generates for each vehicle binary
+WEAK const AP_ROMFS::embedded_file *AP_ROMFS::vehicle_files(uint16_t &count)
+{
+    count = 0;
+    return nullptr;
+}
+#endif
+
 /*
-  get a file by index
+  get a file by index, the board's files followed by the vehicle's
 */
 const AP_ROMFS::embedded_file *AP_ROMFS::file_at(uint16_t idx)
 {
     if (idx < ARRAY_SIZE(files)) {
         return &files[idx];
     }
+#if AP_PARAM_METADATA_ENABLED
+    uint16_t count;
+    const embedded_file *vfiles = vehicle_files(count);
+    idx -= ARRAY_SIZE(files);
+    if (idx < count) {
+        return &vfiles[idx];
+    }
+#endif
     return nullptr;
 }
 
