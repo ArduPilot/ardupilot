@@ -107,7 +107,7 @@ const AP_Param::GroupInfo AP_OpticalFlow::var_info[] = {
 
     // @Param: _ALT_MIN
     // @DisplayName: Optical flow minimum focus altitude
-    // @Description: Altitude above terrain below which this sensor cannot focus so its output is not motion. When the altitude above terrain estimate is below this the EKF3 does not fuse the flow measurements. Set this to the sensor's focus limit and no higher because a vehicle held below this altitude in flight will lose optical flow aiding. 0 disables the check. Ignored on the ground before takeoff, by EKF2 and by Rover when FLOW_HGT_OVR is set. Not used when flow is used for terrain estimation (EK3_FLOW_USE=2).
+    // @Description: Altitude above terrain below which this sensor cannot focus so its output is not motion. When the altitude above terrain estimate is below this the EKF3 does not fuse the flow measurements. Set this to the sensor's focus limit and no higher because a vehicle held below this altitude in flight will lose optical flow aiding. 0 disables the check. Copter defaults it to 0.05 m above the ground clearance (RNGFNDx_GNDCLR) of its first downward range finder, taken once per boot before arming, so a flow sensor beside the range finder is not fused in the last centimetres of a landing. Ignored before takeoff is detected and once the vehicle is detected as landed, by EKF2 and by Rover when FLOW_HGT_OVR is set. Not used when flow is used for terrain estimation (EK3_FLOW_USE=2).
     // @Range: 0 5
     // @Increment: 0.01
     // @Units: m
