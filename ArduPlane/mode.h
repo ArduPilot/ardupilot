@@ -388,6 +388,23 @@ public:
 
     void update_target_altitude() override;
 
+    // what update() steers by: the navigation controller, a roll
+    // angle commanded over MAVLink, or a heading or course commanded
+    // with MAV_CMD_GUIDED_CHANGE_HEADING.  Also true in AVOID_ADSB,
+    // which runs update(), though only GUIDED tracks a heading or course
+    enum class Steering {
+        NAVIGATION,
+        ROLL,
+        HEADING,
+        COURSE,
+    };
+    Steering steering() const;
+
+    // true while update() flies a pitch angle or throttle commanded
+    // over MAVLink instead of TECS's
+    bool pitch_forced() const;
+    bool throttle_forced() const;
+
 #if AP_PLANE_SYSTEMID_ENABLED
     // does this mode support fixed wing systemid?
     bool supports_fw_systemid() const override { return true; }
