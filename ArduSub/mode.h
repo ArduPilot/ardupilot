@@ -390,6 +390,10 @@ public:
     bool allows_arming(bool from_gcs) const override { return true; }
     bool is_autopilot() const override { return true; }
 
+    // true when surfacing without a barometer, on throttle alone with
+    // the attitude controller not run
+    bool in_nobaro_mode() const { return nobaro_mode; }
+
 protected:
     const char *name() const override { return "Surface"; }
     const char *name4() const override { return "SURF"; }
