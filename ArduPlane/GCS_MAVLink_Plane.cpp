@@ -217,31 +217,34 @@ void GCS_MAVLINK_Plane::send_nav_controller_output() const
         const Vector2f& target_pos_m = quadplane.pos_control->get_pos_target_NED_m().xy().tofloat();
         const Vector2f error_m = (target_pos_m - curr_pos_m);
 
-        mavlink_msg_nav_controller_output_send(
-            chan,
-            targets.x * 0.01,
-            targets.y * 0.01,
-            targets.z * 0.01,
-            degrees(error_m.angle()),
-            MIN(error_m.length(), UINT16_MAX),
-            (plane.control_mode != &plane.mode_qstabilize) ? -quadplane.pos_control->get_pos_error_D_m() : 0,
-            plane.airspeed_error * 100,  // incorrect units; see PR#7933
-            quadplane.wp_nav->crosstrack_error_m());
+        mavlink_nav_controller_output_t pkt {};
+        pkt.nav_roll = targets.x * 0.01;
+        pkt.nav_pitch = targets.y * 0.01;
+        pkt.nav_bearing = targets.z * 0.01;
+        pkt.target_bearing = degrees(error_m.angle());
+        pkt.wp_dist = MIN(error_m.length(), UINT16_MAX);
+        pkt.alt_error = (plane.control_mode != &plane.mode_qstabilize) ? -quadplane.pos_control->get_pos_error_D_m() : 0;
+        pkt.aspd_error = plane.airspeed_error * 100;  // incorrect units; see PR#7933
+        pkt.xtrack_error = quadplane.wp_nav->crosstrack_error_m();
+
+        mavlink_msg_nav_controller_output_send_struct(chan, &pkt);
         return;
     }
 #endif
     {
         const AP_Navigation *nav_controller = plane.nav_controller;
-        mavlink_msg_nav_controller_output_send(
-            chan,
-            plane.nav_roll_cd * 0.01,
-            plane.nav_pitch_cd * 0.01,
-            nav_controller->nav_bearing_cd() * 0.01,
-            nav_controller->target_bearing_cd() * 0.01,
-            MIN(plane.auto_state.wp_distance, UINT16_MAX),
-            plane.calc_altitude_error_cm() * 0.01,
-            plane.airspeed_error * 100,  // incorrect units; see PR#7933
-            nav_controller->crosstrack_error_m());
+
+        mavlink_nav_controller_output_t pkt {};
+        pkt.nav_roll = plane.nav_roll_cd * 0.01;
+        pkt.nav_pitch = plane.nav_pitch_cd * 0.01;
+        pkt.nav_bearing = nav_controller->nav_bearing_cd() * 0.01;
+        pkt.target_bearing = nav_controller->target_bearing_cd() * 0.01;
+        pkt.wp_dist = MIN(plane.auto_state.wp_distance, UINT16_MAX);
+        pkt.alt_error = plane.calc_altitude_error_cm() * 0.01;
+        pkt.aspd_error = plane.airspeed_error * 100;  // incorrect units; see PR#7933
+        pkt.xtrack_error = nav_controller->crosstrack_error_m();
+
+        mavlink_msg_nav_controller_output_send_struct(chan, &pkt);
     }
 }
 
