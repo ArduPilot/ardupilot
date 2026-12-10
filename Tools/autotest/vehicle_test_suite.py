@@ -349,7 +349,7 @@ class Context(object):
         self.original_heartbeat_interval_ms = None
         self.installed_scripts = []
         self.installed_modules = []
-        self.overridden_message_rates = {}
+        self.overridden_message_intervals = {}
         self.raising_debug_trap_on_exceptions = False
         # self.speedup value to restore on context_pop(); set by the
         # first context_set_speedup() call in this context (None means
@@ -389,6 +389,10 @@ class TeeBoth(object):
         self.file = None
 
     def write(self, data):
+        if self.file is None:
+            # see flush()
+            self.stdout.write(data)
+            return
         if isinstance(data, bytes):
             data = data.decode('ascii')
         self.file.write(data)
@@ -396,6 +400,14 @@ class TeeBoth(object):
             self.stdout.write(data)
 
     def flush(self):
+        # close() sets self.file to None, but anything still holding a
+        # reference to us keeps calling these.  logging.shutdown() does,
+        # at interpreter exit: without this guard a run which passed
+        # every test raises AttributeError on the way out, exits 1, and
+        # loses the "FAILED n tests" summary line it was about to be
+        # judged on.
+        if self.file is None:
+            return
         self.file.flush()
 
 
@@ -639,6 +651,8 @@ class WaitAndMaintain(object):
         self.fn = fn
         self.fn_interval = fn_interval
         self.last_fn_run_time = 0
+        # what the loop last polled, so a timeout can say where it got to
+        self.last_current_value = None
 
     def run(self):
         self.announce_test_start()
@@ -647,6 +661,7 @@ class WaitAndMaintain(object):
         while True:
             now = self.test_suite.get_sim_time_cached()
             current_value = self.get_current_value()
+            self.last_current_value = current_value
             if now - self.last_progress_print > self.progress_print_interval:
                 self.print_progress(now, current_value)
                 self.last_progress_print = now
@@ -728,6 +743,7 @@ class WaitAndMaintainLocation(WaitAndMaintain):
         self.height_accuracy = height_accuracy
         self.accuracy = accuracy
         self.location_source = location_source
+        self.closest_horizontal_error = None
 
     def target_alt_amsl_m(self):
         '''target altitude in metres AMSL'''
@@ -748,7 +764,12 @@ class WaitAndMaintainLocation(WaitAndMaintain):
         return self.test_suite.get_location(self.location_source)
 
     def horizontal_error(self, value):
-        return self.test_suite.get_distance(value, self.target)
+        error = self.test_suite.get_distance(value, self.target)
+        # the closest approach says whether the vehicle was nearly there or
+        # never going to make it, which the final distance alone does not
+        if self.closest_horizontal_error is None or error < self.closest_horizontal_error:
+            self.closest_horizontal_error = error
+        return error
 
     def vertical_error(self, value):
         return math.fabs(value.get_alt_m(AltFrame.ABSOLUTE) - self.target_alt_amsl_m())
@@ -769,7 +790,16 @@ class WaitAndMaintainLocation(WaitAndMaintain):
         return "Reached location"
 
     def timeoutexception(self):
-        return AutoTestTimeoutException("Failed to attain location")
+        where = ""
+        value = self.last_current_value
+        if value is not None:
+            where = (" (want %.7f,%.7f  got %.7f,%.7f  %.1fm away, closest %.1fm, "
+                     "accuracy %.1fm)" % (self.target.lat, self.target.lng,
+                                          value.lat, value.lng,
+                                          self.horizontal_error(value),
+                                          self.closest_horizontal_error,
+                                          self.accuracy))
+        return AutoTestTimeoutException("Failed to attain location" + where)
 
     def progress_text(self, current_value):
         if self.height_accuracy is not None:
@@ -1904,15 +1934,20 @@ class FRSkySPort(FRSky):
         # example, if you poll an unhealthy RPM sensor then we will
         # *never* get a response back.  So we must re-poll (which
         # moves onto the next sensor):
-        if now - self.poll_sent > 5:
+        # this timeout is in simulated seconds - get_time is
+        # get_sim_time_cached - while the gap between our own update()
+        # calls is wall-clock work, and five simulated seconds are 50ms
+        # of wall clock at speedup 100.  So it fires routinely when we
+        # already have our response and simply have not sent the next
+        # poll yet, which is not something to recover from: only a poll
+        # still waiting on an answer is.
+        if now - self.poll_sent > 5 and self.state == self.state_WANT_FRAME_TYPE:
             if self.last_poll_sensor is None:
                 self.progress("Re-polling (last poll sensor was None)")
             else:
                 msg = ("Re-polling (last_poll_sensor=0x%02x state=%s)" %
                        (self.last_poll_sensor, self.state))
                 self.progress(msg)
-            if self.state != self.state_WANT_FRAME_TYPE:
-                raise ValueError("Expected to be wanting a frame type when repolling (state=%s)" % str(self.state))
             self.state = self.state_SEND_POLL
 
         if self.state == self.state_SEND_POLL:
@@ -2214,7 +2249,7 @@ class TestSuite(abc.ABC):
         if build_opts is None:
             build_opts = {}
 
-        self.start_time = time.time()
+        self.start_time = time.monotonic()
 
         if binary is None:
             raise ValueError("Should always have a binary")
@@ -2323,7 +2358,9 @@ class TestSuite(abc.ABC):
 
     def __del__(self):
         if self.rc_thread is not None:
-            self.progress("Joining RC thread in __del__")
+            # no statustext; we are being torn down and the vehicle may
+            # be long gone
+            self.progress("Joining RC thread in __del__", send_statustext=False)
             self.rc_thread_should_quit = True
             self.rc_thread.join()
             self.rc_thread = None
@@ -2333,7 +2370,7 @@ class TestSuite(abc.ABC):
 
     def progress(self, text, send_statustext=True):
         """Display autotest progress text."""
-        delta_time = time.time() - self.start_time
+        delta_time = time.monotonic() - self.start_time
         formatted_text = "AT-%06.1f: %s" % (delta_time, text)
         print(formatted_text)
         if (send_statustext and
@@ -2477,6 +2514,24 @@ class TestSuite(abc.ABC):
     def vehicleinfo_key(self):
         return self.log_name()
 
+    def tests_for_each_frame(self, function):
+        '''return a Test for each of this vehicle's internal frames, each
+        one calling function(frame=<frame>).  Tests are named
+        "<function>_<frame>", so an individual frame can be run, skipped
+        via disabled_tests() or blacklisted from parallel running by
+        name.  Frames which are external simulations are omitted; they
+        need a simulator we do not have here.'''
+        frames = vehicleinfo.VehicleInfo().options[self.vehicleinfo_key()]["frames"]
+        ret = []
+        for frame in sorted(frames.keys()):
+            if frames[frame].get("external", False):
+                continue
+            test = Test(function, kwargs={"frame": frame})
+            test.name = "%s_%s" % (function.__name__, frame)
+            test.description = "%s (frame %s)" % (function.__doc__, frame)
+            ret.append(test)
+        return ret
+
     def repeatedly_apply_parameter_filepath(self, filepath):
         if False:
             return self.repeatedly_apply_parameter_filepath_mavproxy(filepath)
@@ -2537,7 +2592,14 @@ class TestSuite(abc.ABC):
         filepath = os.path.join(testdir, self.current_test_name_directory, filename)
         count = self.count_expected_fence_lines_in_filepath(filepath)
         mavproxy.send('fence load %s\n' % filepath)
-#        self.mavproxy.expect("Loaded %u (geo-)?fence" % count)
+        # getting the items up the link is MAVProxy's work, not the
+        # vehicle's, so wait for it in wall-clock time.  The budget in
+        # wait_parameter_value below is in simulated seconds, and at
+        # speedup those run out long before MAVProxy - sharing a
+        # machine with however many tests --parallel is running - has
+        # got around to sending them.  NB: MAVProxy counts the fence
+        # points, which is not the FENCE_TOTAL the vehicle ends up with.
+        mavproxy.expect(r"Sent all \d+ fence items")
         self.wait_parameter_value("FENCE_TOTAL", count, timeout=20)
 
     def load_fence(self, filename):
@@ -2608,9 +2670,9 @@ class TestSuite(abc.ABC):
         # we must make sure that stats have been reset - otherwise
         # when we reboot we'll reset statistics again and lose our
         # STAT_BOOTCNT increment:
-        tstart = time.time()
+        tstart = time.monotonic()
         while True:
-            if time.time() - tstart > 30:
+            if time.monotonic() - tstart > 30:
                 raise NotAchievedException("STAT_RESET did not go non-zero")
             if self.get_parameter('STAT_RESET', timeout_in_wallclock=True) != 0:
                 break
@@ -2758,7 +2820,7 @@ class TestSuite(abc.ABC):
         self.detect_and_handle_reboot(old_bootcount, required_bootcount=required_bootcount)
 
     def detect_and_handle_reboot(self, old_bootcount, required_bootcount=None, timeout=10):
-        tstart = time.time()
+        tstart = time.monotonic()
         if required_bootcount is None:
             required_bootcount = old_bootcount + 1
 
@@ -2768,7 +2830,7 @@ class TestSuite(abc.ABC):
         # vehicle boots, says everything it has to say and discards all
         # of it before it has heard from us.
         while True:
-            if time.time() - tstart > timeout:
+            if time.monotonic() - tstart > timeout:
                 raise AutoTestTimeoutException("Did not detect reboot")
             try:
                 # any request we send while the autopilot is restarting
@@ -2814,9 +2876,9 @@ class TestSuite(abc.ABC):
     def set_streamrate(self, streamrate, timeout=20, stream=mavutil.mavlink.MAV_DATA_STREAM_ALL):
         '''set MAV_DATA_STREAM_ALL; timeout is wallclock time'''
         self.do_timesync_roundtrip(timeout_in_wallclock=True)
-        tstart = time.time()
+        tstart = time.monotonic()
         while True:
-            if time.time() - tstart > timeout:
+            if time.monotonic() - tstart > timeout:
                 raise NotAchievedException("Failed to set streamrate")
             self.mav.mav.request_data_stream_send(
                 self.sysid_thismav(),
@@ -2831,9 +2893,9 @@ class TestSuite(abc.ABC):
                 break
 
     def set_streamrate_mavproxy(self, streamrate, timeout=10):
-        tstart = time.time()
+        tstart = time.monotonic()
         while True:
-            if time.time() - tstart > timeout:
+            if time.monotonic() - tstart > timeout:
                 raise AutoTestTimeoutException("stream rate change failed")
 
             self.mavproxy.send("set streamrate %u\n" % (streamrate))
@@ -2853,10 +2915,10 @@ class TestSuite(abc.ABC):
         self.progress("Waiting for SYSTEM_TIME for confirmation streams are working")
         self.drain_mav_unparsed()
         timeout = 60
-        tstart = time.time()
+        tstart = time.monotonic()
         while True:
             self.drain_all_pexpects()
-            if time.time() - tstart > timeout:
+            if time.monotonic() - tstart > timeout:
                 raise NotAchievedException("Did not get SYSTEM_TIME within %f seconds" % timeout)
             m = self.mav.recv_match(timeout=0.1)
             if m is None:
@@ -3495,9 +3557,9 @@ class TestSuite(abc.ABC):
                         customisations=customisations,
                         wipe=wipe)
         self.mav.do_connect()
-        tstart = time.time()
+        tstart = time.monotonic()
         while True:
-            if time.time() - tstart > 30:
+            if time.monotonic() - tstart > 30:
                 raise NotAchievedException("Failed to customise")
             try:
                 m = self.wait_heartbeat(drain_mav=True)
@@ -3511,6 +3573,15 @@ class TestSuite(abc.ABC):
             set_streamrate_callback()
         else:
             self.set_streamrate(self.sitl_streamrate())
+
+        if wipe:
+            # the wipe discarded the parameters the suite relies on;
+            # reset_SITL_commandline restores these but we did not.
+            # Notably LOG_DISARMED reverts to 0, which leaves no log
+            # open, so arming has to open one - and that blocks the
+            # main loop (see AP_Logger_File::PrepForArming_start_logging)
+            # for long enough to trip the main loop failsafe.
+            self.set_parameters(self.default_parameter_list())
 
         # mode switch needs to be debounced; waiting for more
         # RC_CHANNELS doesn't necessarily mean we have done that, but
@@ -3572,6 +3643,17 @@ class TestSuite(abc.ABC):
             **build_opts,
         )
 
+        # a frame may target a non-default board (e.g. SITL_Nexus), whose
+        # binary lands in build/<board>/ rather than overwriting self.binary.
+        # Restart SITL against that binary; self.binary is deliberately left
+        # pointing at the original board so context_pop() relaunches it.
+        board = frame_opts.get('board')
+        new_binary = None
+        if board is not None:
+            new_binary = os.path.join(
+                util.topdir(), 'build', board, 'bin',
+                os.path.basename(frame_opts['waf_target']))
+
         periph_port = None
         if frame_opts.get('periph_board') is not None:
             periph_port = self.spare_network_port()
@@ -3580,11 +3662,37 @@ class TestSuite(abc.ABC):
         # periph, otherwise the periph's first connection attempts race
         # against the customise_SITL_commandline restart and the link can
         # come up only to be torn down by the SITL stop/start.
-        if customisations is not None:
-            if periph_port is not None:
-                customisations = [c.replace('{port}', str(periph_port))
-                                  for c in customisations]
-            self.customise_SITL_commandline(customisations)
+        # when switching to a different board, boot it with the frame's own
+        # default parameters (its board-specific tuning/calibration) rather
+        # than the currently-running vehicle's defaults.
+        defaults_filepath = None
+        if new_binary is not None:
+            defaults_filepath = self.model_defaults_filepath(
+                frame, vehicleinfo_key)
+
+        # Restart on THIS frame.  Without passing it through, SITL comes
+        # back up on whatever model the previous test happened to leave
+        # behind - it is the suite's current frame, not an argument of
+        # the restart - and the frame's parameters are then missing.
+        # PPPPeriph duly booted a plane-elevrev left by an earlier test,
+        # brought networking up, and never started PPP:
+        #     PPPPeriph ... Failed to receive text: ppp[0]: started
+        # It passed whenever run on its own, where there was no previous
+        # test to inherit a frame from.
+        #
+        # Restart unconditionally too: the point of the call is to run on
+        # the frame's freshly-built binary, which does not happen at all
+        # if a caller passes no customisations.
+        if customisations is None:
+            customisations = []
+        if periph_port is not None:
+            customisations = [c.replace('{port}', str(periph_port))
+                              for c in customisations]
+        self.customise_SITL_commandline(
+            customisations,
+            model=frame_opts.get('model', frame),
+            binary=new_binary,
+            defaults_filepath=defaults_filepath)
 
         if periph_port is not None:
             topdir = util.topdir()
@@ -3666,9 +3774,22 @@ class TestSuite(abc.ABC):
         physics = json_physics.JSONPhysics(**kwargs)
         physics.set(**(fields or {}))
         physics.start()
+        self.progress("JSON physics: listening on 127.0.0.1:%u" % physics.port)
         try:
             self.customise_SITL_commandline([], model="JSON", wipe=True)
             yield physics
+        except Exception:
+            # a test which fails on values it never received reads exactly
+            # like one which failed on the values themselves - "Field never
+            # reached values" either way - so say whether SITL and the
+            # backend ever found each other before the failure propagates
+            if physics.packets == 0:
+                self.progress("JSON physics: SITL sent nothing to 127.0.0.1:%u; "
+                              "they never connected" % physics.port)
+            else:
+                self.progress("JSON physics: %u packet(s) arrived from SITL on "
+                              "127.0.0.1:%u" % (physics.packets, physics.port))
+            raise
         finally:
             # SITL blocks without its physics backend, so restore the
             # default model before stopping it
@@ -3767,7 +3888,7 @@ class TestSuite(abc.ABC):
         if self.heartbeat_interval_ms() is None and not force:
             return
         x = self.mav.messages.get("SYSTEM_TIME", None)
-        now_wc = time.time()
+        now_wc = time.monotonic()
         if (force or
             x is None or
             self.last_heartbeat_time_ms is None or
@@ -3887,10 +4008,10 @@ class TestSuite(abc.ABC):
                 return
 
             divergence = self.suite.get_distance_int(self.gpi, self.simstate)
-            if (time.time() - self.last_print > self.min_print_interval or
+            if (time.monotonic() - self.last_print > self.min_print_interval or
                     divergence > self.max_divergence):
                 self.progress(f"distance(SIMSTATE,{self.other_int_message_name})={divergence:.5f}m")
-                self.last_print = time.time()
+                self.last_print = time.monotonic()
             if divergence > self.max_divergence:
                 self.max_divergence = divergence
             if divergence > self.max_allowed_divergence:
@@ -3984,7 +4105,7 @@ class TestSuite(abc.ABC):
         if mav is None:
             mav = self.mav
         count = 0
-        tstart = time.time()
+        tstart = time.monotonic()
         self.pause_SITL()
         # sometimes we recv() when the process is likely to go away..
         old_autoreconnect = mav.autoreconnect
@@ -4003,7 +4124,7 @@ class TestSuite(abc.ABC):
         self.unpause_SITL()
         if quiet:
             return
-        tdelta = time.time() - tstart
+        tdelta = time.monotonic() - tstart
         if tdelta == 0:
             rate = "instantly"
         else:
@@ -4022,7 +4143,7 @@ class TestSuite(abc.ABC):
             mav = self.mav
         self.in_drain_mav = True
         count = 0
-        tstart = time.time()
+        tstart = time.monotonic()
         timeout = 120
         failed_to_drain = False
         self.pause_SITL()
@@ -4039,7 +4160,7 @@ class TestSuite(abc.ABC):
             if receive_result is None:
                 break
             count += 1
-            if time.time() - tstart > timeout:
+            if time.monotonic() - tstart > timeout:
                 # ArduPilot can produce messages faster than we can
                 # consume them.  Until a better solution is found,
                 # just die if that seems to be the case:
@@ -4050,7 +4171,7 @@ class TestSuite(abc.ABC):
         if quiet:
             self.in_drain_mav = False
             return
-        tdelta = time.time() - tstart
+        tdelta = time.monotonic() - tstart
         if tdelta == 0:
             rate = "instantly"
         else:
@@ -4068,14 +4189,14 @@ class TestSuite(abc.ABC):
         if not quiet:
             self.progress("Doing timesync roundtrip")
         if timeout_in_wallclock:
-            tstart = time.time()
+            tstart = time.monotonic()
         else:
             tstart = self.get_sim_time()
         timesync_cookie = (self.timesync_number << 32) | self.mav.source_system
         self.mav.mav.timesync_send(0, timesync_cookie)
         while True:
             if timeout_in_wallclock:
-                now = time.time()
+                now = time.monotonic()
             else:
                 now = self.get_sim_time_cached()
             if now - tstart > 5:
@@ -4221,10 +4342,16 @@ class TestSuite(abc.ABC):
         if run_cmd is None:
             run_cmd = self.run_cmd
 
-        overridden_message_rates = self.context_get().overridden_message_rates
+        overridden_message_intervals = self.context_get().overridden_message_intervals
 
-        if id not in overridden_message_rates:
-            overridden_message_rates[id] = self.measure_message_rate(id)
+        if id not in overridden_message_intervals:
+            # ask the vehicle for the configured interval rather than
+            # measuring the arrival rate: a measurement on a loaded
+            # host reads low, and restoring that on context-pop bakes
+            # the wrong rate in for everything which follows.  The
+            # queried interval also round-trips the "not set" (0) and
+            # "disabled" (-1) states exactly.
+            overridden_message_intervals[id] = self.get_message_interval(id, run_cmd=run_cmd)
 
         self.set_message_rate_hz(id, rate_hz, run_cmd=run_cmd)
 
@@ -4382,6 +4509,38 @@ class TestSuite(abc.ABC):
                     logfile.write(f"I AM LOG {ii}\n")
                     logfile.write('1' * ii)
 
+        def wait_logs_written(timeout=30):
+            """Wait for the logs on disk to stop growing.
+
+            The file backend hands the filesystem one _writebuf_chunk
+            (4096 bytes) per io_timer call, and that thread is paced by
+            wall clock, so a log the vehicle has finished with goes on
+            growing for some wall time afterwards - the ten simulated
+            seconds waited before some of these checks buy almost none of
+            it at speedup.  The vehicle stat()s each log as it builds the
+            list it sends us, so the list has to be asked for only once
+            the writing is done; otherwise the two stats straddle a write
+            and the sizes differ by a whole number of chunks.
+            """
+            tstart = time.monotonic()
+            sizes = None
+            while True:
+                previous = sizes
+                sizes = {p: p.stat().st_size for p in logspath.glob("*.BIN")}
+                if sizes == previous:
+                    return
+                if time.monotonic() - tstart > timeout:
+                    raise NotAchievedException(
+                        f"Logs still being written after {timeout}s")
+                time.sleep(0.5)
+                # that was wall time with nothing reading the link.  Clear
+                # the backlog it left: whatever the caller asks the vehicle
+                # for next takes its tstart from get_sim_time(), which would
+                # otherwise answer with the stale timestamp at the head of
+                # the backlog and spend that request's whole sim-time budget
+                # catching up.
+                self.drain_mav()
+
         def verify_logs(test_log_num):
             try:
                 wrap = False
@@ -4391,6 +4550,7 @@ class TestSuite(abc.ABC):
                     wrap = True
                     offset = test_log_num - max_logs_num
                     test_log_num = max_logs_num
+                wait_logs_written()
                 logs_dict = self.download_full_log_list(print_logs=False)
                 if len(logs_dict) != test_log_num:
                     raise NotAchievedException(
@@ -4400,12 +4560,9 @@ class TestSuite(abc.ABC):
                 for ii in range(start_log, test_log_num + 1 - offset):
                     log_i = logspath / Path(f"{str(ii + offset).zfill(8)}.BIN")
                     if logs_dict[ii].size != log_i.stat().st_size:
-                        logs_dict = self.download_full_log_list(print_logs=False)
-                        # sometimes we don't have finish writing the log, so get it again prevent failure
-                        if logs_dict[ii].size != log_i.stat().st_size:
-                            raise NotAchievedException(
-                                f"Log{ii} size mismatch : {logs_dict[ii].size} vs {log_i.stat().st_size}"
-                            )
+                        raise NotAchievedException(
+                            f"Log{ii} size mismatch : {logs_dict[ii].size} vs {log_i.stat().st_size}"
+                        )
                 if wrap:
                     self.progress("Checking wrapped logs size are matching")
                     for ii in range(1, offset):
@@ -4561,8 +4718,8 @@ class TestSuite(abc.ABC):
             data_downloaded.extend(m.data[0:m.count])
             bytes_read += m.count
             # self.progress("Read %u bytes at offset %u" % (m.count, m.ofs))
-            if time.time() - last_print > 10:
-                last_print = time.time()
+            if time.monotonic() - last_print > 10:
+                last_print = time.monotonic()
                 self.progress("Read %u/%u" % (bytes_read, bytes_to_read))
 
         self.progress("actual_bytes_len=%u data_downloaded_len=%u" %
@@ -4633,8 +4790,8 @@ class TestSuite(abc.ABC):
             backwards_data_downloaded = stuff
             bytes_read += m.count
             # self.progress("Read %u bytes at offset %u" % (m.count, m.ofs))
-            if time.time() - last_print > 10:
-                last_print = time.time()
+            if time.monotonic() - last_print > 10:
+                last_print = time.monotonic()
                 self.progress("xRead %u/%u" % (bytes_read, bytes_to_read))
 
         self.assert_bytes_equal(actual_bytes, backwards_data_downloaded, maxlen=bytes_to_read)
@@ -4667,8 +4824,8 @@ class TestSuite(abc.ABC):
             if m.count < 90:  # FIXME: constant
                 break
             # self.progress("Read %u bytes at offset %u" % (m.count, m.ofs))
-            if time.time() - last_print > 10:
-                last_print = time.time()
+            if time.monotonic() - last_print > 10:
+                last_print = time.monotonic()
                 self.progress(f"{bytes_read=}")
         return data_downloaded
 
@@ -4698,10 +4855,10 @@ class TestSuite(abc.ABC):
         """Get SITL time in seconds."""
         if drain_mav:
             self.drain_mav()
-        tstart = time.time()
+        tstart = time.monotonic()
         while True:
             self.drain_all_pexpects()
-            if time.time() - tstart > timeout:
+            if time.monotonic() - tstart > timeout:
                 raise AutoTestTimeoutException("Did not get SYSTEM_TIME message after %f seconds" % timeout)
 
             m = self.mav.recv_match(type='SYSTEM_TIME', blocking=True, timeout=0.1)
@@ -4720,12 +4877,12 @@ class TestSuite(abc.ABC):
         ret = x.time_boot_ms * 1.0e-3
         if ret != self.last_sim_time_cached:
             self.last_sim_time_cached = ret
-            self.last_sim_time_cached_wallclock = time.time()
+            self.last_sim_time_cached_wallclock = time.monotonic()
         else:
             timeout = 30
             if self.valgrind:
                 timeout *= 10
-            if time.time() - self.last_sim_time_cached_wallclock > timeout and not self.gdb:
+            if time.monotonic() - self.last_sim_time_cached_wallclock > timeout and not self.gdb:
                 raise AutoTestTimeoutException("sim_time_cached is not updating!")
         return ret
 
@@ -5037,15 +5194,24 @@ class TestSuite(abc.ABC):
 
         return got == value
 
+    def message_field_value(self, m, fieldname):
+        '''m's value for fieldname, which may be "arrayname[index]"'''
+        if "[" in fieldname: # fieldname == "arrayname[index]"
+            assert fieldname[-1] == "]", fieldname
+            arrayname, index = fieldname.split("[", 1)
+            return getattr(m, arrayname)[int(index[:-1])]
+        return getattr(m, fieldname)
+
+    def message_field_value_string(self, m, fieldname):
+        '''fieldname's value in m for a diagnostic, or that it is not there'''
+        try:
+            return "%s" % (self.message_field_value(m, fieldname),)
+        except (AttributeError, IndexError):
+            return "(absent)"
+
     def message_has_field_values(self, m, fieldvalues, verbose=True, epsilon=None):
         for (fieldname, value) in fieldvalues.items():
-            if "[" in fieldname: # fieldname == "arrayname[index]"
-                assert fieldname[-1] == "]", fieldname
-                arrayname, index = fieldname.split("[", 1)
-                index = int(index[:-1])
-                got = getattr(m, arrayname)[index]
-            else:
-                got = getattr(m, fieldname)
+            got = self.message_field_value(m, fieldname)
 
             value_string = value
             got_string = got
@@ -5138,16 +5304,33 @@ class TestSuite(abc.ABC):
         tstart = self.get_sim_time_cached()
         pass_start = None
         last_debug = 0
+        last_m = None
         while True:
             now = self.get_sim_time_cached()
             if now - tstart > timeout:
-                raise NotAchievedException("Field never reached values")
+                # say which fields were wanted and what the last message
+                # actually carried: without it a failure is just "Field
+                # never reached values", which does not distinguish a value
+                # which was close from one which never moved - or from a
+                # message which never arrived at all
+                if last_m is None:
+                    seen = "no %s was received" % message
+                else:
+                    seen = "last %s had %s" % (message, ", ".join(
+                        "%s=%s" % (f, self.message_field_value_string(last_m, f))
+                        for f in sorted(fieldvalues)))
+                raise NotAchievedException(
+                    "Field never reached values: wanted %s%s; %s" % (
+                        ", ".join("%s=%s" % (f, fieldvalues[f]) for f in sorted(fieldvalues)),
+                        "" if epsilon is None else " (epsilon %s)" % epsilon,
+                        seen))
             m = self.assert_receive_message(
                 message,
                 instance=instance,
                 verbose=verbose,
                 very_verbose=very_verbose,
             )
+            last_m = m
             if self.message_has_field_values(m, fieldvalues, epsilon=epsilon, verbose=verbose):
                 if minimum_duration is not None:
                     if pass_start is None:
@@ -5174,11 +5357,26 @@ class TestSuite(abc.ABC):
         original_list = self.log_list()
         self.progress("original list: %s" % str(original_list))
         self.set_parameter("LOG_DISARMED", 1)
-        self.delay_sim_time(1, reason="LOG_DISARMED to take effect") # LOG_DISARMED is polled by the logger code
-        new_list = self.log_list()
+        # the logger polls LOG_DISARMED and then opens the file on its own
+        # thread, which is paced by wall clock - so a wait in simulated time
+        # guarantees nothing.  At CI speedup delay_sim_time(1) here bought
+        # 0.2s of wall clock and the file did not exist yet, which the old
+        # "!= 1" test then reported as "Got more than one new log".
+        tstart = time.monotonic()
+        while True:
+            new_list = self.log_list()
+            delta = len(new_list) - len(original_list)
+            if delta == 1:
+                break
+            if delta > 1:
+                raise NotAchievedException(
+                    "Got %u new logs after setting LOG_DISARMED, wanted 1" % delta)
+            if time.monotonic() - tstart > 30:
+                raise NotAchievedException(
+                    "No new log after setting LOG_DISARMED (still %u logs)" % len(new_list))
+            time.sleep(0.5)
+            self.drain_mav()
         self.progress("new list: %s" % str(new_list))
-        if len(new_list) - len(original_list) != 1:
-            raise NotAchievedException("Got more than one new log")
         self.set_parameter("LOG_DISARMED", 0)
         self.delay_sim_time(1, reason="LOG_DISARMED to be disabled") # LOG_DISARMED is polled by the logger code
         new_list = self.log_list()
@@ -5285,8 +5483,27 @@ class TestSuite(abc.ABC):
         if len(post_toggleon_list) != len(post_toggleoff_list):
             raise NotAchievedException("Log rotated when it shouldn't")
         self.progress("Checking log is now growing again")
-        if os.path.getsize(current_log_filepath) == current_log_filepath_size:
-            raise NotAchievedException("Log is not growing")
+        # the write buffer is flushed to disk by the IO thread on the
+        # wall clock; the simulated-time delay above can be a fraction
+        # of a wall second at speedup, so poll for growth rather than
+        # sampling once:
+        #     Log is not growing
+        # every gate here is paced by simulated time - LOG_DISARMED is
+        # polled, and a write chunk accumulates at the (simulated)
+        # disarmed logging rate before anything reaches the disk - so
+        # budget in simulated time too; wall-clock budgets (10s, then
+        # 30s) each proved too small on a thrashed 16-core machine at
+        # --parallel=32 where simulated time crawls
+        # sized to the write-chunk arithmetic: this test runs with
+        # LOG_DARM_RATEMAX=1, so disarmed data accumulates at roughly
+        # 60-200 bytes per simulated second and a 4KiB IO chunk can
+        # legitimately take over a simulated minute to fill before
+        # anything reaches the disk
+        tstart = self.get_sim_time()
+        while os.path.getsize(current_log_filepath) == current_log_filepath_size:
+            if self.get_sim_time_cached() - tstart > 240:
+                raise NotAchievedException("Log is not growing")
+            self.delay_sim_time(5, reason="log data to accumulate")
 
         # self.progress("Checking LOG_FILE_DSRMROT behaviour when log_DISARMED set")
         # self.set_parameter("LOG_FILE_DSRMROT", 1)
@@ -5323,9 +5540,19 @@ class TestSuite(abc.ABC):
         self.wait_ready_to_arm()
         self.arm_vehicle(force=True)
         # we might be relying on a thread to actually create the log
-        # file when doing forced-arming; give the file time to appear:
-        self.delay_sim_time(10, reason="log file to appear after forced arm")
+        # file when doing forced-arming; give the file time to appear.
+        # That thread gets the file onto disk in wall-clock time, so
+        # wait in wall-clock time: ten *simulated* seconds is a small
+        # fraction of a second of real time at speedup, and on a machine
+        # busy running --parallel tests the thread may well not have been
+        # scheduled at all within it.
+        tstart = time.monotonic()
         post_arming_list = self.log_list()
+        while len(post_arming_list) <= len(pre_arming_list):
+            if time.monotonic() - tstart > 30:
+                break
+            self.delay_sim_time(1, reason="log file to appear after forced arm")
+            post_arming_list = self.log_list()
         self.disarm_vehicle()
         if len(post_arming_list) <= len(pre_arming_list):
             raise NotAchievedException("Did not get a log on forced arm")
@@ -5786,7 +6013,16 @@ class TestSuite(abc.ABC):
                                instance=None,
                                check_context=False):
         if timeout is None:
-            timeout = 1
+            # This is wall-clock, and it is waiting on a message which
+            # arrives at whatever rate the vehicle is streaming it - so
+            # one second is a bet that this process gets scheduled
+            # promptly, which on a machine running the suite --parallel
+            # it may not:
+            #     FenceAutoEnableDisableSwitch (...) (Did not get HOME_POSITION after 1.057077407836 seconds)
+            # Waiting longer costs nothing when the message does turn up,
+            # and nothing here relies on the wait expiring - absence is
+            # asserted with assert_not_receive_message().
+            timeout = 10
         if mav is None:
             mav = self.mav
 
@@ -5797,13 +6033,13 @@ class TestSuite(abc.ABC):
                 return collection[-1]
 
         m = None
-        tstart = time.time()  # timeout in wallclock
+        tstart = time.monotonic()  # timeout in wallclock
         while True:
             m = mav.recv_match(type=type, blocking=True, timeout=0.05, condition=condition)
             if m is not None:
                 if instance is None or getattr(m, m._instance_field) == instance:
                     break
-            elapsed_time = time.time() - tstart
+            elapsed_time = time.monotonic() - tstart
             if elapsed_time > timeout:
                 raise NotAchievedException("Did not get %s after %s seconds" %
                                            (type, elapsed_time))
@@ -5894,8 +6130,16 @@ class TestSuite(abc.ABC):
         path = os.path.join(testdir, self.current_test_name_directory, filename)
         mavproxy = self.start_mavproxy()
         mavproxy.send('rally load %s\n' % path)
+        # "Loaded" is MAVProxy reading the file; the points still have to
+        # go up the link, which is MAVProxy's work and so takes wall-clock
+        # time.  The delay_sim_time() which used to stand here budgeted
+        # that in simulated seconds, which shrink as the speedup rises -
+        # and then stop_mavproxy() took the transfer down with it, leaving
+        # the vehicle with RALLY_TOTAL=0.
         mavproxy.expect("Loaded")
-        self.delay_sim_time(10, reason="rally point transfer to complete")  # allow transfer to complete
+        mavproxy.expect(r"Sent all (\d+) rally items")
+        count = int(mavproxy.match.group(1))
+        self.wait_parameter_value("RALLY_TOTAL", count, timeout=20)
         self.stop_mavproxy(mavproxy)
 
     def load_sample_mission(self):
@@ -6031,21 +6275,46 @@ class TestSuite(abc.ABC):
         """Load a mission from a file to flight controller."""
         self.progress("Loading mission (%s)" % filename)
         path = os.path.join(testdir, filepath, filename)
-        tstart = self.get_sim_time()
+        # wall clock, not simulated: everything inside this loop is
+        # MAVProxy's work, and the de-dupe wait below is three seconds of
+        # wall clock - which at speedup is far more simulated time than a
+        # simulated-time budget of ten seconds ever allowed, so a single
+        # retry could never fit inside it:
+        #     Failed to load mission rover-gripper-mission.txt using MAVProxy
+        tstart = time.monotonic()
         while True:
-            t2 = self.get_sim_time()
-            if t2 - tstart > 10:
-                raise AutoTestTimeoutException("Failed to do waypoint thing")
+            if time.monotonic() - tstart > 60:
+                raise AutoTestTimeoutException(
+                    "Failed to load mission %s using MAVProxy" % filename)
             # the following hack is to get around MAVProxy statustext deduping:
-            while time.time() - self.last_wp_load < 3:
+            while time.monotonic() - self.last_wp_load < 3:
                 self.progress("Waiting for MAVProxy de-dupe timer to expire")
                 self.drain_mav()
                 time.sleep(0.1)
             mavproxy.send('wp load %s\n' % path)
             mavproxy.expect('Loaded ([0-9]+) waypoints from')
             load_count = mavproxy.match.group(1)
-            self.last_wp_load = time.time()
-            mavproxy.expect("Flight plan received")
+            self.last_wp_load = time.monotonic()
+            # "Flight plan received" comes from the vehicle only once the
+            # upload has completed.  If it does not complete the vehicle
+            # says so instead, and waiting out the timeout for a message
+            # which is never coming both costs a minute and reports the
+            # wait rather than the upload:
+            #     Timed out after 60s looking for Flight plan received
+            # while the log says
+            #     Got MISSION_ACK: TYPE_MISSION: OPERATION_CANCELLED
+            #     AP: Mission upload timeout
+            # Listen for those too and go round again; the loop above
+            # bounds how long we keep trying.
+            got = mavproxy.expect([
+                "Flight plan received",
+                "Mission upload timeout",
+                "Got MISSION_ACK: TYPE_MISSION: OPERATION_CANCELLED",
+            ])
+            if got != 0:
+                self.progress("Mission upload did not complete (%s); retrying" %
+                              str(mavproxy.after))
+                continue
             mavproxy.send('wp list\n')
             mavproxy.expect('Requesting ([0-9]+) waypoints')
             request_count = mavproxy.match.group(1)
@@ -6298,6 +6567,13 @@ class TestSuite(abc.ABC):
 
         if self.rc_thread is None:
             self.rc_thread = threading.Thread(target=self.rc_thread_main, name='RC')
+            # daemon: the quit flag is only set on the paths which join
+            # the thread, and a teardown which misses them (e.g. an
+            # exception during test cleanup) otherwise leaves the
+            # interpreter's shutdown waiting on this thread for ever -
+            # the whole worker process then hangs after its test has
+            # finished, and the parallel runner eventually abandons it
+            self.rc_thread.daemon = True
             if self.rc_thread is None:
                 raise NotAchievedException("Could not create thread")
             self.rc_thread.start()
@@ -6305,6 +6581,13 @@ class TestSuite(abc.ABC):
         if timeout is None:
             return
 
+        # the RC values go out over SITL's RC-in socket, so anything
+        # already queued on the mavlink link was sent before them and
+        # cannot show them.  Reading our way through that backlog burns
+        # the budget below - which is in simulated time - a message at a
+        # time, and every RC_CHANNELS in it says the old value:
+        #     RC values bad: (ch=3 want=1000 got=1500)   (x13, same instant)
+        self.drain_mav()
         tstart = self.get_sim_time()
         while True:
             if self.get_sim_time_cached() - tstart > timeout:
@@ -6716,9 +6999,9 @@ class TestSuite(abc.ABC):
 
     def cpufailsafe_wait_servo_channel_value(self, channel, value, timeout=30):
         '''we get restricted messages while doing cpufailsafe, this working then'''
-        start = time.time()
+        start = time.monotonic()
         while True:
-            if time.time() - start > timeout:
+            if time.monotonic() - start > timeout:
                 raise NotAchievedException("Did not achieve value")
             m = self.assert_receive_message('SERVO_OUTPUT_RAW')
             channel_field = "servo%u_raw" % channel
@@ -6766,12 +7049,12 @@ class TestSuite(abc.ABC):
         # when we're in CPU lockup we don't get SYSTEM_TIME messages,
         # so get_sim_time breaks:
         self.send_cmd_enter_cpu_lockup()
-        start_time = time.time() # not sim time!
+        start_time = time.monotonic() # not sim time!
         self.context_push()
         self.context_collect("STATUSTEXT")
         while True:
             want = "Initialising ArduPilot"
-            if time.time() - start_time > 30:
+            if time.monotonic() - start_time > 30:
                 raise NotAchievedException("Did not get %s" % want)
             # we still need to parse the incoming messages:
             try:
@@ -7168,13 +7451,13 @@ class TestSuite(abc.ABC):
             # them to work!
             self.drain_mav(quiet=True)
             if timeout_in_wallclock:
-                tstart = time.time()
+                tstart = time.monotonic()
             else:
                 tstart = self.get_sim_time()
             self.send_get_parameter_direct(name)
             while True:
                 if timeout_in_wallclock:
-                    now = time.time()
+                    now = time.monotonic()
                 else:
                     now = self.get_sim_time_cached()
                     if tstart > now:
@@ -7251,6 +7534,29 @@ class TestSuite(abc.ABC):
         already = [p[0] for p in self.context_get().preserved_attributes]
         if name not in already:
             self.context_get().preserved_attributes.append((name, getattr(self, name)))
+
+    def wait_ekf_compass_variance_converged(self, maximum=0.2, minimum_duration=10, timeout=300):
+        """Wait for the EKF to settle its magnetic field estimate.
+
+        EKF_STATUS_REPORT's compass_variance is the same quantity the
+        XKF4.SM log field carries - max(magVar) from getVariances() -
+        so it can be compared against flight logs directly.  Measured
+        over the last 45s before disarm in CompassLearnCopyFromEKF: a
+        converged filter sits at 0.05 falling to 0.00, one which never
+        converged sat at 1.25 throughout.
+        """
+        def get_compass_variance():
+            m = self.assert_receive_message('EKF_STATUS_REPORT', timeout=10)
+            return m.compass_variance
+
+        self.wait_and_maintain_range(
+            value_name="EKF compass variance",
+            minimum=0,
+            maximum=maximum,
+            current_value_getter=get_compass_variance,
+            minimum_duration=minimum_duration,
+            timeout=timeout,
+        )
 
     def context_push(self):
         """Save a copy of the parameters."""
@@ -7515,8 +7821,16 @@ class TestSuite(abc.ABC):
                 self.remove_message_hook(hook)
         for script in dead.installed_scripts:
             self.remove_installed_script(script)
-        for (message_id, rate_hz) in dead.overridden_message_rates.items():
-            self.set_message_rate_hz(message_id, rate_hz)
+        for (message_id, interval_us) in dead.overridden_message_intervals.items():
+            if interval_us == -1:
+                # the vehicle reports -1 for a message it is not
+                # streaming on an interval - which includes every
+                # message streamed by the SRx_ rates.  Sending -1 back
+                # would disable the message for the rest of the
+                # session; 0 means "back to the default", which is
+                # what we want in both cases.
+                interval_us = 0
+            self.set_message_interval(message_id, interval_us)
         for module in dead.installed_modules:
             print("Removing module (%s)" % module)
             self.remove_installed_modules(module)
@@ -8197,14 +8511,26 @@ class TestSuite(abc.ABC):
             if m.custom_mode == custom_mode:
                 return True
 
-    def reach_heading_manual(self, heading, turn_right=True):
-        """Manually direct the vehicle to the target heading."""
+    def reach_heading_manual(self, heading, turn_right=None):
+        """Manually direct the vehicle to the target heading.
+
+        turn_right selects the direction; None takes the short way.
+        """
+        if turn_right is None:
+            # We start from whatever heading the previous test left the
+            # vehicle on, so a fixed direction can mean a turn of up to
+            # 359 degrees, and wait_heading() only budgets 30s: a rover
+            # which started at 23 and was steered right needed 337
+            # degrees, managed 205 and timed out.  Choosing bounds the
+            # turn at 180.  Headings increase clockwise and >1500us is
+            # right on every vehicle below, so the two agree.
+            turn_right = (heading - self.get_heading()) % 360 <= 180
         if self.is_copter() or self.is_sub():
-            self.set_rc(4, 1580)
+            self.set_rc(4, 1580 if turn_right else 1420)
             self.wait_heading(heading)
             self.set_rc(4, 1500)
         if self.is_plane():
-            self.set_rc(1, 1800)
+            self.set_rc(1, 1800 if turn_right else 1200)
             self.wait_heading(heading)
             self.set_rc(1, 1500)
         if self.is_rover():
@@ -8216,15 +8542,58 @@ class TestSuite(abc.ABC):
             self.wait_heading(heading)
             self.set_rc_from_map({3: 1500, 1: 1500})
 
-    def assert_vehicle_location_is_at_startup_location(self, dist_max=1):
-        here = self.get_location()
-        start_loc = self.sitl_start_location()
-        dist = self.get_distance(here, start_loc)
-        data = "dist=%f max=%f (here: %s start-loc: %s)" % (dist, dist_max, here, start_loc)
+    def assert_vehicle_location_is_at_startup_location(self,
+                                                       dist_max=None,
+                                                       estimate_error_max=1):
+        '''check the vehicle is where the simulation put it, and that it
+        knows where it is.
 
+        These are two separate questions and want two separate
+        comparisons.  Whether a previous test left the vehicle somewhere
+        else is about where it *actually* is, so ask the simulator.
+        Whether the vehicle knows where it is is about the *estimate*, so
+        compare that against the simulator rather than against the startup
+        location - measuring the estimate against the startup location
+        adds the two errors together, and fails on a vehicle which has not
+        moved at all.  TestGripperMission did exactly that at
+        --parallel=24: it read 1.138945m from the startup location, over
+        its 1m limit, while the simulator had the vehicle at 0.000000m
+        from it.
+
+        Take the estimate from GLOBAL_POSITION_INT (get_location())
+        rather than mavutil's location().  That blocks for a fresh
+        VFR_HUD and GLOBAL_POSITION_INT but then returns lat/lng from
+        whatever GPS_RAW_INT happens to be in the message cache - the raw
+        fix rather than the estimate, and of no particular age.  That
+        cached fix is what read 1.14m out while the vehicle sat exactly
+        where it started.
+
+        A metre for the estimate is loose against what it actually does -
+        measured 0.000m on a fresh boot and 0.014m after Landing had flown
+        and put the vehicle down 1.27m from where it started - but it is
+        tight enough to catch the metre-scale disagreement above, which is
+        what this is for.
+        '''
+        if dist_max is None:
+            dist_max = self.max_distance_from_startup_location_at_end_of_test()
+            if dist_max is None:
+                dist_max = 1
+
+        start_loc = self.sitl_start_location()
+        simstate_loc = self.get_location('SIMSTATE')
+        here = self.get_location()
+
+        dist = self.get_distance(simstate_loc, start_loc)
+        data = "dist=%f max=%f (simstate: %s start-loc: %s)" % (dist, dist_max, simstate_loc, start_loc)
         if dist > dist_max:
             raise NotAchievedException("Far from startup location: %s" % data)
         self.progress("Close to startup location: %s" % data)
+
+        error = self.get_distance(here, simstate_loc)
+        data = "error=%f max=%f (here: %s simstate: %s)" % (error, estimate_error_max, here, simstate_loc)
+        if error > estimate_error_max:
+            raise NotAchievedException("Position estimate far from simulated position: %s" % data)
+        self.progress("Position estimate close to simulated position: %s" % data)
 
     def max_distance_from_startup_location_at_end_of_test(self):
         '''how far a test may leave the vehicle from where the simulation
@@ -8914,6 +9283,40 @@ class TestSuite(abc.ABC):
         att = self.assert_receive_message('ATTITUDE')
         return mavextra.gps_velocity_body(gri, att)
 
+    def get_speed_vector_yaw_frame(self, timeout=1):
+        """return the estimated speed vector rotated about yaw into the
+        vehicle's frame.  get_body_frame_velocity() reconstructs the
+        velocity from GPS_RAW_INT's ground speed and course-over-ground
+        and fakes the vertical component from pitch, neither of which
+        survives a vehicle moving at a fraction of a metre per second.
+        Only yaw is taken out: the vertical component is wanted as it is,
+        not projected onto a pitched airframe."""
+        vel = self.get_speed_vector(timeout=timeout)
+        att = self.assert_receive_message('ATTITUDE', timeout=timeout)
+        cos_yaw = math.cos(att.yaw)
+        sin_yaw = math.sin(att.yaw)
+        return Vector3(vel.x * cos_yaw + vel.y * sin_yaw,
+                       -vel.x * sin_yaw + vel.y * cos_yaw,
+                       vel.z)
+
+    def wait_speed_vector_yaw_frame(self, speed_vector, accuracy=0.3, timeout=30, **kwargs):
+        """Wait for a given speed vector in the vehicle's frame."""
+        def validator(value2, target2):
+            for (want, got) in (target2.x, value2.x), (target2.y, value2.y), (target2.z, value2.z):
+                if want != float("nan") and (math.fabs(got - want) > accuracy):
+                    return False
+            return True
+
+        self.wait_and_maintain(
+            value_name="SpeedVectorYawFrame",
+            target=speed_vector,
+            current_value_getter=lambda: self.get_speed_vector_yaw_frame(timeout=timeout),
+            validator=lambda value2, target2: validator(value2, target2),
+            accuracy=accuracy,
+            timeout=timeout,
+            **kwargs
+        )
+
     def wait_speed_vector_bf(self, speed_vector, accuracy=0.2, timeout=30, **kwargs):
         """Wait for a given speed vector."""
         def get_speed_vector(timeout2):
@@ -8955,6 +9358,7 @@ class TestSuite(abc.ABC):
                      location_source: str = None,
                      frame: AltFrame = AltFrame.ABSOLUTE,
                      timeout: float = 60,
+                     drain_mav: bool = True,
                      ) -> Location:
         '''return the current vehicle location as a (frame-aware)
         Location, with the altitude taken in the requested frame.  Use
@@ -8963,11 +9367,19 @@ class TestSuite(abc.ABC):
         from a single GLOBAL_POSITION_INT, unlike mavfile.location()
         which mixes GPS_RAW_INT and VFR_HUD.  location_source of
         SIMSTATE returns a lat/lng-only Location as SIMSTATE carries no
-        altitude'''
-        # drain the link so the message we then block for reflects the
-        # current position rather than being one which has sat in the
-        # receive queue:
-        self.drain_mav()
+        altitude.
+
+        drain_mav=False skips the drain below.  The drain is
+        wall-clock-bounded, so at high speedup it costs simulated time -
+        and thus vehicle movement - between successive calls; a caller
+        polling for the vehicle to reach a position wants the tightest
+        sampling it can get more than it wants each individual sample to
+        be the freshest possible.'''
+        if drain_mav:
+            # drain the link so the message we then block for reflects
+            # the current position rather than being one which has sat
+            # in the receive queue:
+            self.drain_mav()
         if location_source == 'SIMSTATE':
             self.send_poll_message('SIMSTATE')
             m = self.assert_receive_message('SIMSTATE')
@@ -8979,14 +9391,18 @@ class TestSuite(abc.ABC):
         if location_source is not None and location_source != 'GLOBAL_POSITION_INT':
             raise ValueError(f"Unknown location source {location_source}")
         # the vehicle reports zero lat/lng until it has a position estimate;
-        # block until a real one arrives.
+        # block until a real one arrives.  "not zero" is not enough to tell
+        # a position from the absence of one: with no EKF origin the origin
+        # is 0,0 and GLOBAL_POSITION_INT carries that plus the local
+        # position, so what arrives is a few metres from 0,0 rather than
+        # 0,0 itself and passes a != 0 test.
         tstart = self.get_sim_time_cached()
         self.send_poll_message('GLOBAL_POSITION_INT')
         while True:
             m = self.assert_receive_message('GLOBAL_POSITION_INT', timeout=10)
             lat = m.lat * 1e-7
             lng = m.lon * 1e-7
-            if lat != 0 or lng != 0:
+            if abs(lat) > 0.01 or abs(lng) > 0.01:  # ~1km from 0,0
                 break
             if self.get_sim_time_cached() - tstart > timeout:
                 raise NotAchievedException("Only zero lat/lng from GLOBAL_POSITION_INT")
@@ -9003,10 +9419,16 @@ class TestSuite(abc.ABC):
 
     def wait_distance(self, distance, accuracy=2, timeout=30, location_source=None, **kwargs):
         """Wait for flight of a given distance."""
-        start = self.get_location(location_source)
+        # no drain: the drain is wall-clock-bounded, so it decides how
+        # much simulated distance the vehicle covers between samples.
+        # Rover.DriveSquare asks for 50m +-2m at full throttle, and with
+        # the drain in the loop the vehicle went straight through the
+        # band - the next sample read 202.79m.
+        start = self.get_location(location_source, drain_mav=False)
 
         def get_distance():
-            return self.get_distance(start, self.get_location(location_source))
+            return self.get_distance(
+                start, self.get_location(location_source, drain_mav=False))
 
         def validator(value2, target2):
             return math.fabs(value2 - target2) <= accuracy
@@ -9611,13 +10033,25 @@ class TestSuite(abc.ABC):
     def wait_gps_sys_status_not_present_or_enabled_and_healthy(self, timeout=30):
         self.progress("Waiting for GPS health")
         tstart = self.get_sim_time()
+        # the loop below says nothing when no SYS_STATUS arrives, so a
+        # timeout spent waiting for the message looks exactly like one
+        # spent waiting for the bits.  Count them and say which it was:
+        seen = 0
+        last = "no SYS_STATUS received"
         while True:
             now = self.get_sim_time_cached()
             if now - tstart > timeout:
-                raise AutoTestTimeoutException("GPS status bits did not become good")
+                raise AutoTestTimeoutException(
+                    "GPS status bits did not become good (%u SYS_STATUS in %us, %s)" %
+                    (seen, timeout, last))
             m = self.mav.recv_match(type='SYS_STATUS', blocking=True, timeout=1)
             if m is None:
                 continue
+            seen += 1
+            last = "last present=%u enabled=%u healthy=%u" % (
+                bool(m.onboard_control_sensors_present & mavutil.mavlink.MAV_SYS_STATUS_SENSOR_GPS),
+                bool(m.onboard_control_sensors_enabled & mavutil.mavlink.MAV_SYS_STATUS_SENSOR_GPS),
+                bool(m.onboard_control_sensors_health & mavutil.mavlink.MAV_SYS_STATUS_SENSOR_GPS))
             if (not (m.onboard_control_sensors_present & mavutil.mavlink.MAV_SYS_STATUS_SENSOR_GPS)):
                 self.progress("GPS not present")
                 if now > 20:
@@ -9726,7 +10160,15 @@ class TestSuite(abc.ABC):
 
     def assert_prearm_failure(self,
                               expected_statustext,
-                              timeout=5,
+                              # the arming code's report_immediately path
+                              # (MAV_CMD_RUN_PREARM_CHECKS) only re-displays
+                              # failures 4 seconds after the previous
+                              # display (AP_Arming.cpp), and a display can
+                              # fire and be drained just before our loop
+                              # starts - a 5s budget left the re-display
+                              # racing the deadline:
+                              #     Did not see failure-to-arm messages (seen_statustext=False ...)
+                              timeout=12,
                               ignore_prearm_failures: list | None = None,
                               other_prearm_failures_fatal=True):
         if ignore_prearm_failures is None:
@@ -9836,9 +10278,9 @@ Also, ignores heartbeats not from our target system'''
             self.send_poll_message('HEARTBEAT', quiet=True)
         orig_timeout = x.get("timeout", 20)
         x["timeout"] = 1
-        tstart = time.time()
+        tstart = time.monotonic()
         while True:
-            if time.time() - tstart > orig_timeout and not self.gdb:
+            if time.monotonic() - tstart > orig_timeout and not self.gdb:
                 if not self.sitl_is_running():
                     self.progress("SITL is not running")
                 raise AutoTestTimeoutException("Did not receive heartbeat")
@@ -9925,7 +10367,15 @@ Also, ignores heartbeats not from our target system'''
             if regex:
                 if re.match(text, x.text):
                     return x
-            elif text.lower() in x.text.lower():
+                # fall through to the substring check: the live message
+                # handler in wait_statustext accepts anchored-regex OR
+                # substring, and whether a message is graded here or
+                # there is a matter of arrival timing.  With regex-only
+                # matching here, "clear: Motors EStopped" failed
+                # against a collected "ArmCk: clear: Motors EStopped"
+                # while the same message arriving live would have
+                # passed.
+            if text.lower() in x.text.lower():
                 return x
         return None
 
@@ -9983,13 +10433,13 @@ Also, ignores heartbeats not from our target system'''
 
         self.install_message_hook(mh)
         if wallclock_timeout:
-            tstart = time.time()
+            tstart = time.monotonic()
         else:
             tstart = self.get_sim_time()
         try:
             while not statustext_found:
                 if wallclock_timeout:
-                    now = time.time()
+                    now = time.monotonic()
                 else:
                     now = self.get_sim_time_cached()
                 if now - tstart > timeout:
@@ -10376,7 +10826,18 @@ Also, ignores heartbeats not from our target system'''
         # chunk_seq is a uint8, so nothing past the 256th chunk can be
         # sent; the full text has already gone to our own output
         while len(text) and seq <= 255:
-            self.mav.mav.statustext_send(mavutil.mavlink.MAV_SEVERITY_WARNING, text[:50], id=self.statustext_id, chunk_seq=seq)
+            try:
+                self.mav.mav.statustext_send(mavutil.mavlink.MAV_SEVERITY_WARNING, text[:50], id=self.statustext_id, chunk_seq=seq)  # noqa:E501
+            except OSError as e:
+                # the vehicle has gone away.  pymavlink answers a reset
+                # connection by trying to reconnect, and throws if it
+                # cannot; this text is a copy of something we have
+                # already printed, so it is not worth taking the run
+                # down for.  progress() checks self.mav.port, but that
+                # is still there after the peer has gone.
+                self.progress("Could not send statustext (%s)" % str(e),
+                              send_statustext=False)
+                return
             text = text[50:]
             seq += 1
         self.statustext_id += 1
@@ -10519,7 +10980,7 @@ Also, ignores heartbeats not from our target system'''
                 self.pristine_parameters is None):
             self.pristine_parameters = self.snapshot_parameters_for_leak_check()
 
-        start_time = time.time()
+        start_time = time.monotonic()
 
         hooks_removed = False
 
@@ -10554,7 +11015,7 @@ Also, ignores heartbeats not from our target system'''
         # the test is done with any log it opened; release the
         # filehandles rather than holding them for the life of the run:
         self.close_dfreaders()
-        self.test_timings[desc] = time.time() - start_time
+        self.test_timings[desc] = time.monotonic() - start_time
         reset_needed = any(ctx.sitl_commandline_customised for ctx in self.contexts[old_contexts_length:])
 
         passed = True
@@ -10580,6 +11041,10 @@ Also, ignores heartbeats not from our target system'''
             self.context_pop(process_interaction_allowed=ardupilot_alive, hooks_already_removed=hooks_removed)
         except Exception as e:  # noqa: BLE001
             self.print_exception_caught(e, send_statustext=False)
+            # keep the exception if the test body did not supply one,
+            # otherwise the failure is reported with no reason at all
+            if ex is None:
+                ex = e
             passed = False
 
         pre_reboot_bin_logs = self.bin_logs()
@@ -10665,6 +11130,8 @@ Also, ignores heartbeats not from our target system'''
                     self.context_pop(process_interaction_allowed=ardupilot_alive, hooks_already_removed=hooks_removed)
                 except Exception as e:  # noqa: BLE001
                     self.print_exception_caught(e, send_statustext=False)
+                    if ex is None:
+                        ex = e
             self.progress("Done popping extra contexts")
 
         # make sure we don't leave around stray listeners:
@@ -10746,6 +11213,29 @@ Also, ignores heartbeats not from our target system'''
                 self.mavproxy.interact()
 
         tee.close()
+
+        # the per-test output file is named for the test alone, so the
+        # next run of it overwrites the last - the next suite on this
+        # host, or the next point of a parallelism sweep.  A failure's
+        # own narration is then gone by morning: an overnight sweep left
+        # 63 failures whose reasons survived in the run summary but
+        # whose output, check_replay's complaint among it, did not.
+        # Keep a copy under the timestamp scheme the binary logs use.
+        if not passed:
+            stamp = time.strftime("%Y%m%d%H%M%S")
+            kept = self.buildlogs_path("%s-%s-%s.txt" % (self.log_name(), name, stamp))
+            uniq = 0
+            while os.path.exists(kept):
+                uniq += 1
+                kept = self.buildlogs_path("%s-%s-%s.%u.txt" % (self.log_name(), name, stamp, uniq))
+            try:
+                shutil.copy(test_output_filename, kept)
+                self.progress("Kept failing test's output as %s" % kept)
+                # send the reader to the copy: the summary outlives the
+                # file it was pointing at
+                result.debug_filename = kept
+            except OSError as e:  # noqa: BLE001
+                self.progress("Could not keep failing test's output: %s" % e)
 
         result.passed = passed
         return result
@@ -11069,6 +11559,18 @@ Also, ignores heartbeats not from our target system'''
         )
         if m is None:
             raise NotAchievedException("Did not receive MISSION_ITEM_INT")
+        # check we were given the item we asked for, and that it was
+        # addressed to us; a stale item left over from someone else's
+        # transaction is not an answer to our request:
+        if m.seq != seq:
+            raise NotAchievedException("Received waypoint is out of sequence (want=%u got=%u)" %
+                                       (seq, m.seq))
+        if m.target_system != self.mav.source_system:
+            raise NotAchievedException("Wrong target system (want=%u got=%u)" %
+                                       (self.mav.source_system, m.target_system))
+        if m.target_component != self.mav.source_component:
+            raise NotAchievedException("Wrong target component (want=%u got=%u)" %
+                                       (self.mav.source_component, m.target_component))
         return m
 
     def download_using_mission_protocol(self, mission_type, verbose=False, timeout=10):
@@ -11086,7 +11588,11 @@ Also, ignores heartbeats not from our target system'''
                 raise NotAchievedException("Did not get MISSION_COUNT packet")
             m = self.mav.recv_match(blocking=True, timeout=0.2)
             if m is None:
-                raise NotAchievedException("Did not get MISSION_COUNT response")
+                # a quiet 0.2s of wall clock is not a failure - the
+                # vehicle may legitimately be busy (e.g. writing a
+                # 700-item fence to storage); the simulated-time check
+                # above bounds the wait
+                continue
             if verbose:
                 self.progress(str(m))
             if m.get_type() == 'MISSION_ACK':
@@ -11123,16 +11629,7 @@ Also, ignores heartbeats not from our target system'''
             self.progress("Requesting item %u (remaining=%u)" %
                           (next_to_request, len(remaining_to_receive)))
             m = self.assert_fetch_mission_item_int(target_system, target_component, next_to_request, mission_type)
-            if m.target_system != self.mav.source_system:
-                raise NotAchievedException("Wrong target system (want=%u got=%u)" %
-                                           (self.mav.source_system, m.target_system))
-            if m.target_component != self.mav.source_component:
-                raise NotAchievedException("Wrong target component")
             self.progress("Got (%s)" % str(m))
-            if m.mission_type != mission_type:
-                raise NotAchievedException("Received waypoint of wrong type")
-            if m.seq != next_to_request:
-                raise NotAchievedException("Received waypoint is out of sequence")
             self.progress("Item %u OK" % m.seq)
             timeout += 10  # we received an item; be generous with our timeouts
             items.append(m)
@@ -11547,11 +12044,27 @@ Also, ignores heartbeats not from our target system'''
                 ]
             self.progress("Setting calibration mode")
             self.wait_heartbeat()
+            # MAVProxy holds its own TCP connection to SITL, separate from
+            # the one this suite uses.  Restarting SITL underneath it
+            # leaves it on a dead socket which it does not notice until
+            # it next tries to use it - and a command sent into that
+            # window is simply lost, leaving us waiting out a timeout for
+            # a reply to something the vehicle never received.  Loading
+            # modules does not prove otherwise; that is MAVProxy talking
+            # to itself.  So stand it back up after the restart.
+            self.stop_mavproxy(mavproxy)
             self.customise_SITL_commandline(["-M", "calibration"])
+            # the EKF says this within a few seconds of the boot above,
+            # while we are still standing MAVProxy up and loading its
+            # modules - so collect from the boot rather than starting to
+            # listen afterwards and waiting out a timeout for something
+            # which has already been said:
+            self.context_collect('STATUSTEXT')
+            mavproxy = self.start_mavproxy()
             self.mavproxy_load_module(mavproxy, "sitl_calibration")
             self.mavproxy_load_module(mavproxy, "calibration")
             self.mavproxy_load_module(mavproxy, "relay")
-            self.wait_statustext("is using GPS", timeout=60)
+            self.wait_statustext("is using GPS", timeout=60, check_context=True)
             mavproxy.send("accelcalsimple\n")
             mavproxy.expect("Calibrated")
             # disable it to not interfert with calibration acceptation
@@ -11586,6 +12099,10 @@ Also, ignores heartbeats not from our target system'''
 
             # Only care about compass prearm
             self.set_parameter("ARMING_SKIPCHK", ~(1 << 2))
+
+            # we restarted MAVProxy above, so the caller's handle is
+            # stale; hand the live one back
+            return mavproxy
 
         #################################################
         def do_test_mag_cal(mavproxy, params, compass_tnumber):
@@ -11648,6 +12165,15 @@ Also, ignores heartbeats not from our target system'''
             self.start_subtest("Try magcal and make it failed")
             self.progress("Compass mask is %s" % "{0:b}".format(target_mask))
             old_cal_fit = self.get_parameter("COMPASS_CAL_FIT")
+            # the magcal subtests below assert on the MAG_CAL_PROGRESS
+            # stream (a rate-limited, coalescing deferred message paced
+            # by the wall clock) while the calibration itself runs in
+            # simulated time; at high speedup on a loaded machine a
+            # whole calibration can finish without a single progress
+            # message getting out.  Bound the sim:wall ratio for the
+            # calibration sequence so the stream can keep up.
+            self.context_push()
+            self.context_set_speedup(10)
             self.set_parameter("COMPASS_CAL_FIT", 0.001, add_to_context=False)
             reset_pos_and_start_magcal(mavproxy, target_mask)
             tstart = self.get_sim_time()
@@ -11655,12 +12181,22 @@ Also, ignores heartbeats not from our target system'''
             report_get = [0] * compass_tnumber
             # COMPASS_CAL_FIT=0.001 forces fitness > tolerance, so we expect
             # MAG_CAL_FAILED_RESIDUALS_HIGH.
-            MAG_CAL_FAILED_RESIDUALS_HIGH = mavutil.mavlink.MAG_CAL_FAILED_RESIDUALS_HIGH
+            # pymavlink releases up to at least 2.4.49 predate this
+            # MAG_CAL_STATUS enum entry; fall back to its value so the
+            # test does not depend on the installed pymavlink version
+            MAG_CAL_FAILED_RESIDUALS_HIGH = getattr(
+                mavutil.mavlink, 'MAG_CAL_FAILED_RESIDUALS_HIGH', 10)
             while True:
                 if self.get_sim_time_cached() - tstart > timeout:
                     raise NotAchievedException("Cannot receive enough MAG_CAL_PROGRESS")
                 m = self.assert_receive_message(["MAG_CAL_PROGRESS", "MAG_CAL_REPORT"], timeout=10)
                 if m.get_type() == "MAG_CAL_REPORT":
+                    if reached_pct[m.compass_id] == 0:
+                        # see the other subtests: reports re-broadcast
+                        # from a previous calibration must not be graded
+                        # as this one's
+                        self.progress("Ignoring stale report for compass %u" % m.compass_id)
+                        continue
                     if report_get[m.compass_id] == 0:
                         self.progress("Report: %s" % str(m))
                         if m.cal_status == MAG_CAL_FAILED_RESIDUALS_HIGH:
@@ -11701,8 +12237,25 @@ Also, ignores heartbeats not from our target system'''
                 }, add_to_context=False)
 
                 try:
+                    # the calibrations above have left their own
+                    # MAG_CAL_REPORTs behind.  Without dropping them the
+                    # loop below fills every slot from those and stops
+                    # before this calibration has reported anything, so
+                    # the check which follows grades the previous
+                    # calibration rather than this one - and passes or
+                    # fails on how promptly the earlier messages happened
+                    # to be consumed.
+                    #
+                    # A timesync roundtrip rather than drain_mav(): the
+                    # link is ordered, so everything the vehicle sent
+                    # before it answered us has arrived and been discarded
+                    # by the time the response does.  drain_mav() only
+                    # takes what has turned up so far, and pauses the
+                    # simulation to do it.
+                    self.do_timesync_roundtrip()
                     reset_pos_and_start_magcal(mavproxy, target_mask)
                     report_status = [None] * compass_tnumber
+                    progress_seen = [False] * compass_tnumber
                     tstart = self.get_sim_time()
                     while True:
                         if self.get_sim_time_cached() - tstart > timeout:
@@ -11710,7 +12263,22 @@ Also, ignores heartbeats not from our target system'''
                         m = self.mav.recv_match(type=["MAG_CAL_PROGRESS", "MAG_CAL_REPORT"], blocking=True, timeout=1)
                         if m is None:
                             continue
+                        if m.get_type() == "MAG_CAL_PROGRESS":
+                            progress_seen[m.compass_id] = True
+                            continue
                         if m.get_type() != "MAG_CAL_REPORT":
+                            continue
+                        # the firmware re-broadcasts unacknowledged
+                        # MAG_CAL_REPORTs from the previous calibration,
+                        # so the timesync drop above cannot defend
+                        # against re-sends arriving after it.  A report
+                        # for this calibration must follow this
+                        # calibration's progress for that compass; a run
+                        # graded three stale FAILED_RESIDUALS_HIGH
+                        # re-sends and concluded no compass had failed
+                        # on offsets.
+                        if not progress_seen[m.compass_id]:
+                            self.progress("Ignoring stale report for compass %u" % m.compass_id)
                             continue
 
                         report_status[m.compass_id] = m.cal_status
@@ -11723,7 +12291,11 @@ Also, ignores heartbeats not from our target system'''
                     # compass is expected to report FAILED_OFFSETS. Do not
                     # assume compass_id ordering here; some SITL setups can
                     # differ in instance mapping.
-                    MAG_CAL_FAILED_OFFSETS = mavutil.mavlink.MAG_CAL_FAILED_OFFSETS
+                    # pymavlink releases up to at least 2.4.49 predate
+                    # this MAG_CAL_STATUS enum entry; fall back to its
+                    # value (matching CompassCalibrator.h / common.xml)
+                    MAG_CAL_FAILED_OFFSETS = getattr(
+                        mavutil.mavlink, 'MAG_CAL_FAILED_OFFSETS', 8)
                     failed_offsets_idxs = []
                     for i, status in enumerate(report_status):
                         if status == MAG_CAL_FAILED_OFFSETS:
@@ -11762,6 +12334,11 @@ Also, ignores heartbeats not from our target system'''
             #################################################
             self.start_subtest("Try magcal and wait success")
             self.progress("Compass mask is %s" % "{0:b}".format(target_mask))
+            # this subtest asserts >=95% completion was reported before
+            # the SUCCESS report; the speedup bound pushed at the start
+            # of the calibration sequence (above) keeps the progress
+            # stream flowing:
+            #     Mag calibration report SUCCESS without >=95% completion (got 0%)
             reset_pos_and_start_magcal(mavproxy, target_mask)
             progress_count = [0] * compass_tnumber
             reached_pct = [0] * compass_tnumber
@@ -11772,6 +12349,15 @@ Also, ignores heartbeats not from our target system'''
                     raise NotAchievedException("Cannot receive enough MAG_CAL_PROGRESS")
                 m = self.assert_receive_message(["MAG_CAL_PROGRESS", "MAG_CAL_REPORT"], timeout=5)
                 if m.get_type() == "MAG_CAL_REPORT":
+                    if progress_count[m.compass_id] == 0:
+                        # the firmware re-broadcasts unacknowledged
+                        # reports from the previous calibration; one
+                        # arrived 0.1s after this calibration's start
+                        # command and was graded as a zero-progress
+                        # SUCCESS.  A report for this calibration must
+                        # follow this calibration's progress.
+                        self.progress("Ignoring stale report for compass %u" % m.compass_id)
+                        continue
                     if report_get[m.compass_id] == 0:
                         self.progress("Report: %s" % self.dump_message_verbose(m))
                         param_names = ["SIM_MAG1_ORIENT"]
@@ -11800,6 +12386,7 @@ Also, ignores heartbeats not from our target system'''
                     if new_pct != reached_pct[cid]:
                         reached_pct[cid] = new_pct
                         self.progress("Calibration progress compass ID %d: %s%%" % (cid, str(reached_pct[cid])))
+            self.context_pop()
             mavproxy.send("sitl_stop\n")
             mavproxy.send("sitl_attitude 0 0 0\n")
             self.progress("Checking that value aren't changed without acceptation")
@@ -11864,7 +12451,7 @@ Also, ignores heartbeats not from our target system'''
                 else:
                     target_mask |= (1 << run)
                     ntest_compass = run + 1
-                do_prep_mag_cal_test(mavproxy, curr_params)
+                mavproxy = do_prep_mag_cal_test(mavproxy, curr_params)
                 do_test_mag_cal(mavproxy, curr_params, ntest_compass)
 
         except Exception as e:  # noqa: BLE001
@@ -12313,12 +12900,22 @@ Also, ignores heartbeats not from our target system'''
         """Test DataFlash SITL backend"""
         self.context_push()
         ex = None
-        mavproxy = self.start_mavproxy()
+        mavproxy = None
         try:
             self.set_parameter("LOG_BACKEND_TYPE", 4)
             self.set_parameter("LOG_FILE_DSRMROT", 1)
             self.set_parameter("LOG_BLK_RATEMAX", 1)
             self.reboot_sitl()
+            # MAVProxy holds its own connection to SITL.  Started before
+            # the reboot above it is left on a dead socket which it does
+            # not notice until it next tries to use it, and the erase
+            # below is simply lost - the test then waits out its timeout
+            # for a "Chip erase complete" which was never asked for:
+            #     Timed out after 60s looking for Chip erase complete
+            # (an erase which does happen completes in well under a
+            # second).  Stand MAVProxy up after the reboot, as
+            # DataFlashErase() already does.
+            mavproxy = self.start_mavproxy()
             # First log created here, but we are in chip erase so ignored
             mavproxy.send("module load log\n")
             mavproxy.send("log erase\n")
@@ -12353,6 +12950,15 @@ Also, ignores heartbeats not from our target system'''
                 raise NotAchievedException(f"Expected positive log size got={size}")
             self.progress("Log size: %d" % size)
             self.reboot_sitl()
+            # ... and MAVProxy does not survive this reboot either: SITL
+            # execs itself, so every socket it held goes with it, and the
+            # log list below would be sent on a dead one and simply lost.
+            # The symptom is the same 60s wait for an answer which was
+            # never asked for:
+            #     Timed out after 60s looking for Log 1  numLogs 3 lastLog 3 size
+            self.stop_mavproxy(mavproxy)
+            mavproxy = self.start_mavproxy()
+            mavproxy.send("module load log\n")
             # This starts a new log with a time of 0, wait for arm so that we can insert the correct time
             self.wait_ready_to_arm()
             # Third log created here
@@ -12372,8 +12978,11 @@ Also, ignores heartbeats not from our target system'''
         except Exception as e:  # noqa: BLE001
             self.print_exception_caught(e)
             ex = e
-        mavproxy.send("module unload log\n")
-        self.stop_mavproxy(mavproxy)
+        # mavproxy is None if we came to grief before standing it up;
+        # driving it then would raise over the top of the real error
+        if mavproxy is not None:
+            mavproxy.send("module unload log\n")
+            self.stop_mavproxy(mavproxy)
         self.context_pop()
         self.reboot_sitl()
         if ex is not None:
@@ -13233,7 +13842,7 @@ Also, ignores heartbeats not from our target system'''
                 self.clear_mission(mavutil.mavlink.MAV_MISSION_TYPE_MISSION)
             if not self.is_sub() and not self.is_tracker() and not self.is_blimp():
                 self.clear_mission(mavutil.mavlink.MAV_MISSION_TYPE_RALLY)
-            self.last_wp_load = time.time()
+            self.last_wp_load = time.monotonic()
             return
 
         self.mav.mav.mission_count_send(target_system,
@@ -13247,7 +13856,7 @@ Also, ignores heartbeats not from our target system'''
         })
 
         if mission_type == mavutil.mavlink.MAV_MISSION_TYPE_MISSION:
-            self.last_wp_load = time.time()
+            self.last_wp_load = time.monotonic()
 
     def clear_fence_using_mavproxy(self, mavproxy, timeout=10):
         mavproxy.send("fence clear\n")
@@ -14368,10 +14977,47 @@ switch value'''
         (and an mmap) on the log until it is closed, so stash it for
         close_dfreaders() to release at the end of the test rather than
         leaking it for the life of the process.'''
-        ret = DFReader.DFReader_binary(path,
-                                       zero_time_base=True)
+        try:
+            ret = DFReader.DFReader_binary(path,
+                                           zero_time_base=True)
+        except struct.error as e:
+            # A log the vehicle is still writing can end part-way through
+            # a record, and pymavlink's fast indexer does not allow for
+            # that: it slices its mmap per record, and a memoryview slice
+            # clamps at the end of the buffer rather than raising, so a
+            # record whose length runs past the end of the file hands
+            # struct.unpack() a short buffer:
+            #     struct.error: unpack requires a buffer of 86 bytes
+            # (86 being an 89-byte FMT record less its 3-byte header).
+            # The legacy indexer checks for exactly this - "if
+            # len(body)+3 < mlen: break" - so fall back to it.
+            self.progress("Reading %s failed (%s); retrying with the legacy indexer" % (path, e))
+            old = os.environ.get("PYMAVLINK_FAST_INDEX")
+            os.environ["PYMAVLINK_FAST_INDEX"] = "0"
+            try:
+                ret = DFReader.DFReader_binary(path,
+                                               zero_time_base=True)
+            finally:
+                if old is None:
+                    del os.environ["PYMAVLINK_FAST_INDEX"]
+                else:
+                    os.environ["PYMAVLINK_FAST_INDEX"] = old
         self.dfreaders.append(ret)
         return ret
+
+    def close_dfreader(self, dfreader):
+        '''release one reader handed out by dfreader_for_path() now, instead
+        of leaving it to close_dfreaders() at the end of the test.  A loop
+        which opens a reader per poll otherwise holds a filehandle and an
+        mmap for every poll it has made.  Only call this for a reader whose
+        messages have been finished with: a DFMessage can read from the
+        reader's mmap, so closing one the caller is still holding a message
+        from is not safe.'''
+        dfreader.close()
+        try:
+            self.dfreaders.remove(dfreader)
+        except ValueError:
+            pass
 
     def close_dfreaders(self):
         '''close all readers handed out by dfreader_for_path()'''
@@ -14541,6 +15187,41 @@ switch value'''
                     "Insufficient %s/truth samples compared (%u)" % (key, ncompared))
             self.progress("Compared %u %s samples against simulator truth" % (ncompared, key))
 
+    def wait_dataflash_message(self, mtype, match, timeout=60, poll_interval=5,
+                               description=None):
+        """Poll the current onboard log until `match` accepts a message.
+
+        Reading the log once and giving up is not sound.  The log is
+        still being written, and what we are waiting for may not have
+        been flushed yet; worse, whether it has been *emitted* at all
+        can depend on scheduling we do not control.  Re-reading both
+        waits for it and - because our mavlink round-trips slow the
+        simulation down - gives the vehicle room to produce it.
+        """
+        tstart = self.get_sim_time()
+        while True:
+            dfreader = self.dfreader_for_current_onboard_log()
+            found = None
+            while True:
+                m = dfreader.recv_match(type=mtype)
+                if m is None:
+                    break
+                if match(m):
+                    found = m
+                    break
+            if found is not None:
+                # left open: the caller gets a message which may still
+                # read from this reader's mmap
+                return found
+            self.close_dfreader(dfreader)
+            if self.get_sim_time_cached() - tstart > timeout:
+                raise NotAchievedException(
+                    "Did not see %s in onboard log" %
+                    (description if description is not None else str(mtype)))
+            self.delay_sim_time(poll_interval,
+                                reason="waiting for %s in the onboard log" %
+                                (description if description is not None else str(mtype)))
+
     def dfreader_for_current_onboard_log(self):
         return self.dfreader_for_path(self.current_onboard_log_filepath())
 
@@ -14558,6 +15239,24 @@ switch value'''
             raise NotAchievedException("Want %u EV.Id=%u, got %u" %
                                        (count, event_id, found))
         self.progress("Found %u EV.Id=%u as expected" % (found, event_id))
+
+    def wait_message_in_current_onboard_log(self, msg_type, timeout=30):
+        '''return the first msg_type in the vehicle's current log, waiting for
+        it to turn up.  Having seen something over MAVLink does not mean
+        it has reached the log: that is written through a buffer, and
+        looking just the once is a coin toss - one run found NVI and
+        missed NVF and NVS, sent by the same script.'''
+        tstart = self.get_sim_time()
+        while True:
+            dfreader = self.dfreader_for_current_onboard_log()
+            m = dfreader.recv_match(type=msg_type)
+            if m is not None:
+                # left open: m may still read from this reader's mmap
+                return m
+            self.close_dfreader(dfreader)
+            if self.get_sim_time_cached() - tstart > timeout:
+                raise NotAchievedException("Did not find %s message" % msg_type)
+            self.delay_sim_time(1, reason="log to reach the disk")
 
     def assert_log_has_no_dropped_blocks(self, path):
         '''check the DSF.Dp (dropped-block) counter in a dataflash log is
@@ -14598,8 +15297,8 @@ switch value'''
         current_onboard_log_contains_message().'''
         self.wait_current_onboard_log_contains_message(messagetype)
 
-    def wait_current_onboard_log_contains_message(self, messagetype, timeout=30):
-        '''wait for messagetype to appear in the current onboard log.
+    def wait_current_onboard_log(self, scan, what, timeout=30):
+        '''wait for scan(dfreader) to accept the current onboard log.
 
         Checking once is at the mercy of whatever the logger has put
         on disk by then.  The vehicle buffers its dataflash writes and
@@ -14619,7 +15318,7 @@ switch value'''
         while True:
             dfreader = self.dfreader_for_path(self.current_onboard_log_filepath())
             try:
-                found = dfreader.recv_match(type=messagetype) is not None
+                found = scan(dfreader)
             finally:
                 dfreader.close()
                 if dfreader in self.dfreaders:
@@ -14628,9 +15327,16 @@ switch value'''
                 return
             if time.monotonic() - tstart > timeout:
                 raise NotAchievedException(
-                    "Current onboard log does not contain message %s "
-                    "(waited %us)" % (messagetype, timeout))
-            self.delay_sim_time(0.5, reason="let the logger flush %s" % messagetype)
+                    "Current onboard log does not contain %s "
+                    "(waited %us)" % (what, timeout))
+            self.delay_sim_time(0.5, reason="let the logger flush %s" % what)
+
+    def wait_current_onboard_log_contains_message(self, messagetype, timeout=30):
+        '''wait for messagetype to appear in the current onboard log'''
+        self.wait_current_onboard_log(
+            lambda dfreader: dfreader.recv_match(type=messagetype) is not None,
+            "message %s" % messagetype,
+            timeout=timeout)
 
     def run_tests(self, tests) -> List[Result]:
         """Autotest vehicle in SITL."""
@@ -14741,7 +15447,11 @@ switch value'''
         debug = False
         while True:
             now = self.get_sim_time_cached()
-            if not start_done or now - last_parameter_received > 10:
+            # simulated-time gap after which the whole download is
+            # restarted.  Only four attempts are allowed, so leaving
+            # this at ten seconds spends them all on a host which
+            # merely stalls the stream rather than losing the request.
+            if not start_done or now - last_parameter_received > 30:
                 start_done = True
                 if attempt_count > 3:
                     raise AutoTestTimeoutException("Failed to download parameters  (have %s/%s) (seen_ids-count=%u)" %
@@ -14757,7 +15467,13 @@ switch value'''
                 expected_count = None
                 seen_ids = {}
                 id_seq = {}
-            m = self.mav.recv_match(type='PARAM_VALUE', blocking=True, timeout=10)
+            # wall-clock gap tolerance between consecutive parameters.
+            # While the download streams, the gap is 0.000s at the
+            # median and 0.175s at the 99th percentile; a loaded host
+            # stalls it for far longer - 23 to 29 seconds observed in
+            # one session at --parallel=17 on sixteen threads - so ten
+            # seconds fails a download that was going to finish.
+            m = self.mav.recv_match(type='PARAM_VALUE', blocking=True, timeout=60)
             if m is None:
                 raise AutoTestTimeoutException("tardy PARAM_VALUE (have %s/%s)" % (
                     str(count), str(expected_count)))
@@ -15067,10 +15783,17 @@ switch value'''
         })
         self.delay_sim_time(10, reason="baro disable to take effect")
         self.start_subtest("Ensuring breaking GPS does now terminate")
+        # collect before breaking the GPS: termination follows within a
+        # few loops, so with a bare wait_statustext() - which only sees
+        # what arrives after it is called - the message can be emitted
+        # while set_parameters() is still confirming and be missed
+        # entirely.  How much simulated time that round trip covers
+        # grows with the achieved speedup, so this bit under load.
+        self.context_collect('STATUSTEXT')
         self.set_parameters({
             "SIM_GPS1_ENABLE": 0,
         })
-        self.wait_statustext("Terminating due to fence breach")
+        self.wait_statustext("Terminating due to fence breach", check_context=True)
 
     def drain_mav_seconds(self, seconds):
         tstart = self.get_sim_time_cached()
@@ -15160,7 +15883,17 @@ switch value'''
                     initial_params[ins_prefix + "_" + axis] = getattr(pre_value, axis.lower())
                     initial_params[sim_prefix + "_" + axis] = getattr(post_value, axis.lower())
             self.set_parameters(initial_params)
+            # MAVProxy holds its own TCP connection to SITL, separate from
+            # the one this suite uses.  Restarting SITL underneath it
+            # leaves it on a dead socket which it does not notice until
+            # it next tries to use it - and a command sent into that
+            # window is simply lost, leaving us waiting out a timeout for
+            # a reply to something the vehicle never received.  Loading
+            # modules does not prove otherwise; that is MAVProxy talking
+            # to itself.  So stand it back up after the restart.
+            self.stop_mavproxy(mavproxy)
             self.customise_SITL_commandline(["-M", "calibration"])
+            mavproxy = self.start_mavproxy()
             self.mavproxy_load_module(mavproxy, "sitl_calibration")
             self.mavproxy_load_module(mavproxy, "calibration")
             self.mavproxy_load_module(mavproxy, "relay")
@@ -15276,115 +16009,141 @@ switch value'''
         self.wait_attitude(desroll=0, despitch=0, message_type='SIM_STATE', tolerance=1, timeout=120)
         self.wait_attitude_quaternion(desroll=0, despitch=0, tolerance=1, timeout=120, message_type='SIM_STATE')
 
-    def ahrstrim_attitude_correctness(self):
-        self.wait_ready_to_arm()
+    # the simulated ExternalAHRS backends whose trimmed attitude is
+    # checked, one AHRSTrimAttitude test each:
+    ahrstrim_external_ahrs_configs = [
+        {
+            "name": "VectorNav",
+            "device": "VectorNav",
+            "eahrs_type": 1,
+        },
+        {
+            "name": "MicroStrain5",
+            "device": "MicroStrain5",
+            "eahrs_type": 2,
+        },
+        {
+            "name": "InertialLabs",
+            "device": "ILabs",
+            "eahrs_type": 5,
+        },
+        {
+            "name": "MicroStrain7",
+            "device": "MicroStrain7",
+            "eahrs_type": 7,
+        },
+        {
+            "name": "Aeron",
+            "device": "Aeron-PLX3",
+            "eahrs_type": 10,
+        },
+    ]
+
+    # the non-ExternalAHRS AHRS_EKF_TYPE values checked, one
+    # AHRSTrimAttitude test each:
+    ahrstrim_ahrs_ekf_types = (0, 2, 3)
+
+    # (roll, pitch) trims in degrees applied to each backend in turn:
+    ahrstrim_trims = ((0, 0), (9, 0), (2, -6), (10, 10))
+
+    # each backend is checked at each of these home headings:
+    ahrstrim_headings = (0, 90)
+
+    def ahrstrim_customise_home_heading(self, heading):
+        '''restart SITL sitting on the given heading'''
         HOME = self.sitl_start_location()
-        for heading in 0, 90:
+        self.customise_SITL_commandline([
+            "--home", "%s,%s,%s,%s" % (HOME.lat,
+                                       HOME.lng,
+                                       HOME.get_alt_m(AltFrame.ABSOLUTE),
+                                       heading)
+        ])
+
+    def ahrstrim_check_trims(self, ahrs_type):
+        '''check attitude is reported level for each trim in turn'''
+        for (r, p) in self.ahrstrim_trims:
+            self.set_parameters({
+                'AHRS_TRIM_X': math.radians(r),
+                'AHRS_TRIM_Y': math.radians(p),
+                "SIM_BRD_TRIM_X": math.radians(r),
+                "SIM_BRD_TRIM_Y": math.radians(p),
+            })
+            self.reboot_sitl()
+            self.ahrstrim_attitude_correctness_test_attitude(ahrs_type)
+
+    def AHRSTrimAttitudeExternalAHRS(self, config):
+        '''AHRS trim attitude correctness for an ExternalAHRS backend'''
+        self.wait_ready_to_arm()
+        for heading in self.ahrstrim_headings:
+            self.start_subtest("Heading %u" % heading)
+            self.ahrstrim_customise_home_heading(heading)
+            self.context_push()
             self.customise_SITL_commandline([
-                "--home", "%s,%s,%s,%s" % (HOME.lat,
-                                           HOME.lng,
-                                           HOME.get_alt_m(AltFrame.ABSOLUTE),
-                                           heading)
+                "--serial4=sim:%s" % config["device"],
             ])
+            self.set_parameters({
+                "EAHRS_TYPE": config["eahrs_type"],
+                "SERIAL4_PROTOCOL": 36,  # ExternalAHRS protocol
+                "SERIAL4_BAUD": 230400,
+                "GPS1_TYPE": 21,  # External AHRS
+                "AHRS_EKF_TYPE": 11,  # ExternalAHRS
+                "INS_GYR_CAL": 1,
+                "EAHRS_SENSORS": 0xD,  # GPS|BARO|COMPASS (exclude IMU)
+            })
+            self.reboot_sitl()
+            self.delay_sim_time(5, reason="AHRS to initialise")
+            self.progress("Running accelcal")
+            self.run_cmd(
+                mavutil.mavlink.MAV_CMD_PREFLIGHT_CALIBRATION,
+                p5=4,
+                timeout=5,
+            )
+            self.wait_prearm_sys_status_healthy(timeout=120)
+            self.ahrstrim_check_trims(11)
+            self.context_pop()
 
-            # Test all simulated ExternalAHRS backends
-            external_ahrs_configs = [
-                {
-                    "name": "VectorNav",
-                    "device": "VectorNav",
-                    "eahrs_type": 1,
-                },
-                {
-                    "name": "MicroStrain5",
-                    "device": "MicroStrain5",
-                    "eahrs_type": 2,
-                },
-                {
-                    "name": "InertialLabs",
-                    "device": "ILabs",
-                    "eahrs_type": 5,
-                },
-                {
-                    "name": "MicroStrain7",
-                    "device": "MicroStrain7",
-                    "eahrs_type": 7,
-                },
-                {
-                    "name": "Aeron",
-                    "device": "Aeron-PLX3",
-                    "eahrs_type": 10,
-                },
-            ]
+    def AHRSTrimAttitude(self, ahrs_type):
+        '''AHRS trim attitude correctness for an AHRS_EKF_TYPE'''
+        self.wait_ready_to_arm()
+        for heading in self.ahrstrim_headings:
+            self.start_subtest("Heading %u" % heading)
+            self.ahrstrim_customise_home_heading(heading)
+            self.context_push()
+            self.set_parameter("AHRS_EKF_TYPE", ahrs_type)
+            self.reboot_sitl()
+            self.wait_prearm_sys_status_healthy(timeout=120)
+            self.ahrstrim_check_trims(ahrs_type)
+            self.context_pop()
 
-            self.start_subtest("ExternalAHRS backend attitude")
-            for config in external_ahrs_configs:
-                self.start_subsubtest("Testing ExternalAHRS backend: %s" % config["name"])
-                self.context_push()
-
-                self.customise_SITL_commandline([
-                    "--serial4=sim:%s" % config["device"],
-                ])
-                self.set_parameters({
-                    "EAHRS_TYPE": config["eahrs_type"],
-                    "SERIAL4_PROTOCOL": 36,  # ExternalAHRS protocol
-                    "SERIAL4_BAUD": 230400,
-                    "GPS1_TYPE": 21,  # External AHRS
-                    "AHRS_EKF_TYPE": 11,  # ExternalAHRS
-                    "INS_GYR_CAL": 1,
-                    "EAHRS_SENSORS": 0xD,  # GPS|BARO|COMPASS (exclude IMU)
-                })
-                self.reboot_sitl()
-                self.delay_sim_time(5, reason="AHRS to initialise")
-                self.progress("Running accelcal")
-                self.run_cmd(
-                    mavutil.mavlink.MAV_CMD_PREFLIGHT_CALIBRATION,
-                    p5=4,
-                    timeout=5,
-                )
-                self.wait_prearm_sys_status_healthy(timeout=120)
-
-                for (r, p) in [(0, 0), (9, 0), (2, -6), (10, 10)]:
-                    self.set_parameters({
-                        'AHRS_TRIM_X': math.radians(r),
-                        'AHRS_TRIM_Y': math.radians(p),
-                        "SIM_BRD_TRIM_X": math.radians(r),
-                        "SIM_BRD_TRIM_Y": math.radians(p),
-                    })
-                    self.reboot_sitl()
-                    self.ahrstrim_attitude_correctness_test_attitude(11)
-                self.context_pop()
-                # no reboot here: the restored parameters take effect at
-                # the next boot, which the following backend's
-                # customise_SITL_commandline (or the non-ExternalAHRS
-                # section's reboot) performs anyway
-
-            self.start_subtest("Testing non-ExternalAHRS backends")
-            for ahrs_type in [0, 2, 3]:
-                self.start_subsubtest("Testing AHRS_TYPE=%u" % ahrs_type)
-                self.context_push()
-                self.set_parameter("AHRS_EKF_TYPE", ahrs_type)
-                self.reboot_sitl()
-
-                self.wait_prearm_sys_status_healthy(timeout=120)
-                for (r, p) in [(0, 0), (9, 0), (2, -6), (10, 10)]:
-                    self.set_parameters({
-                        'AHRS_TRIM_X': math.radians(r),
-                        'AHRS_TRIM_Y': math.radians(p),
-                        "SIM_BRD_TRIM_X": math.radians(r),
-                        "SIM_BRD_TRIM_Y": math.radians(p),
-                    })
-                    self.reboot_sitl()
-                    self.ahrstrim_attitude_correctness_test_attitude(ahrs_type)
-
-                self.context_pop()
-
-    def AHRSTrim(self):
-        '''AHRS trim testing'''
-        self.start_subtest("Attitude Correctness")
-        self.ahrstrim_attitude_correctness()
-        self.delay_sim_time(5, reason="attitude trim test interval")
-        self.start_subtest("Preflight Calibration")
+    def AHRSTrimPreflightCal(self):
+        '''AHRS trim preflight calibration'''
+        # AP_InertialSensor::calibrate_trim() rejects a trim calibration
+        # made within 5s of the last one - and last_accel_cal_ms is zero
+        # until a calibration is done, so it also rejects one made in the
+        # first 5s of uptime.  That rejection is silent as far as the GCS
+        # is concerned (TEMPORARILY_REJECTED, no statustext), so without
+        # this wait we simply time out waiting for "Trim OK":
+        self.delay_sim_time(5, reason="trim calibration to be accepted")
         self.ahrstrim_preflight_cal()
+
+    def AHRSTrimTests(self):
+        '''a test per AHRS backend, plus the preflight-calibration test.
+        Each backend used to be a sub-subtest of one long AHRSTrim, which
+        serialised them all behind one test and let the first backend to
+        fail hide every backend after it.'''
+        ret = []
+        for config in self.ahrstrim_external_ahrs_configs:
+            test = Test(self.AHRSTrimAttitudeExternalAHRS, kwargs={"config": config})
+            test.name = "AHRSTrimAttitude_%s" % config["name"]
+            test.description = "%s (%s)" % (test.description, config["name"])
+            ret.append(test)
+        for ahrs_type in self.ahrstrim_ahrs_ekf_types:
+            test = Test(self.AHRSTrimAttitude, kwargs={"ahrs_type": ahrs_type})
+            test.name = "AHRSTrimAttitude_EKFType%u" % ahrs_type
+            test.description = "%s (AHRS_EKF_TYPE=%u)" % (test.description, ahrs_type)
+            ret.append(test)
+        ret.append(Test(self.AHRSTrimPreflightCal))
+        return ret
 
     def Button(self):
         '''Test Buttons'''
@@ -17316,16 +18075,138 @@ return update, 1000
         build_opts["configure"] = True
         util.build_SITL('tool/Replay', board='sitl', **build_opts)
 
+    def log_with_most_replay_data(self, logs):
+        '''return the one of logs holding the most to replay
+
+        a test which reboots more than once leaves several new logs behind
+        and only one of them has the flight in it.  Picking by position in
+        that list is guesswork, and it was wrong: ReplayOpticalFlow took the
+        first new log and so replayed the 0.4-second log the reboot before
+        the flight had opened - 22 IMU records, 1442 of its 3110 messages the
+        startup parameter dump, no OF at all.  Replay faithfully replayed
+        nothing, the EKF never had enough data to initialise, and the check
+        reported that as a divergence of the estimator:
+
+            Mismatch in field XKF4.errRP: 0.0 0.14142347872257233
+
+        errRP is sqrt(tiltErrorVariance), which is only ever written by
+        CovariancePrediction(), so it reads as exactly 0.0 on a core which
+        has never run - and the same records carry FS=128, which is
+        NavFilterFaultBit::NOT_INITIALISED saying so outright.
+
+        Replay consumes the DAL records, so count those: the log with the
+        most replay frames in it is the one worth replaying.
+
+        Only use this where the other logs are startup stubs.  Where they
+        are flights in their own right the choice is arbitrary - see
+        logs_with_replay_data().
+        '''
+        best = None
+        best_frames = 0
+        for log in logs:
+            frames = self.replay_frame_count(log)
+            self.progress("%s: %u replay frame(s)" % (log, frames))
+            if frames > best_frames:
+                best_frames = frames
+                best = log
+        if best is None:
+            raise NotAchievedException(
+                "No replay data in any of (%s)" % str(logs))
+        return best
+
+    def replay_frame_count(self, log):
+        '''return the number of replay frames in log'''
+        frames = 0
+        dfreader = self.dfreader_for_path(log)
+        while True:
+            m = dfreader.recv_match(type=['RFRH'])
+            if m is None:
+                break
+            frames += 1
+        # read to EOF and no message escapes, so do not leave the reader
+        # (and its mmap) open for the rest of the test
+        self.close_dfreader(dfreader)
+        return frames
+
+    # a log holding less than this share of the frames of the fullest log
+    # is a stub rather than a flight; see logs_with_replay_data()
+    REPLAY_LOG_MIN_SHARE = 0.25
+
+    def logs_with_replay_data(self, logs):
+        '''return those of logs which hold a flight worth replaying, in log order
+
+        Where more than one of the logs a test leaves behind is a flight,
+        picking the fullest is arbitrary: Copter's beacon test flies each
+        beacon backend in turn, and one run left two flights of 48873 and
+        48987 frames - a margin of 0.23%, so which backend got its replay
+        checked was decided by noise.  Replay all of them instead.
+
+        The same run also left a 358-frame stub.  Replaying one of those is
+        worse than useless: there is not enough in it for the EKF to
+        initialise, and check_replay then reports the all-zero estimator
+        state as a divergence (which is how ReplayOpticalFlow used to fail).
+        So take only the logs holding a comparable amount of data, and
+        leave the stubs out.
+        '''
+        frames_for_log = {}
+        for log in logs:
+            frames_for_log[log] = self.replay_frame_count(log)
+            self.progress("%s: %u replay frame(s)" % (log, frames_for_log[log]))
+        most = max(frames_for_log.values(), default=0)
+        if most == 0:
+            raise NotAchievedException(
+                "No replay data in any of (%s)" % str(logs))
+        ret = []
+        for log in logs:
+            if frames_for_log[log] >= most * self.REPLAY_LOG_MIN_SHARE:
+                ret.append(log)
+            else:
+                self.progress("%s: too little to replay (%u of %u frames)" %
+                              (log, frames_for_log[log], most))
+        return ret
+
     def run_replay(self, filepath):
         '''runs replay in filepath, returns filepath to Replay logfile'''
-        util.run_cmd(
-            ['build/sitl/tool/Replay', filepath],
-            directory=util.topdir(),
-            checkfail=True,
-            show=True,
-            output=True,
-        )
-        return self.current_onboard_log_filepath()
+        # stop the SITL for the duration of the replay.  Replay writes
+        # its output into the same logs/ directory the SITL logs into,
+        # and these tests run with LOG_DISARMED set, so with the SITL
+        # left running there are two writers in there and no way to tell
+        # afterwards which of the new logs is Replay's: "the latest log"
+        # can just as easily be the one the SITL is still appending to.
+        self.mav.close()
+        self.stop_SITL()
+
+        try:
+            logs_before = set(self.log_list())
+            util.run_cmd(
+                ['build/sitl/tool/Replay', filepath],
+                directory=util.topdir(),
+                checkfail=True,
+                show=True,
+                output=True,
+            )
+            # with the SITL stopped Replay is the only writer, so its
+            # output is simply the log which appeared while it ran.  Work
+            # this out before restarting the SITL, which opens a log of
+            # its own:
+            new_logs = sorted(set(self.log_list()) - logs_before)
+        finally:
+            # whatever happened above, the vehicle has to come back.
+            # stop_SITL() leaves self.sitl as None, and the no-heartbeat
+            # path in run_one_test_attempt() calls dump_process_status(),
+            # which dereferences it - so leaving here without a SITL
+            # turns one failed test into an AttributeError that run_tests()
+            # does not catch, losing the rest of the vehicle's tests.
+            self.start_SITL(wipe=False)
+            self.mav.do_connect()
+            self.wait_heartbeat(drain_mav=True)
+            self.set_streamrate(self.sitl_streamrate())
+
+        if len(new_logs) != 1:
+            raise NotAchievedException(
+                "Expected exactly one new log from Replay, got (%s)" % str(new_logs))
+
+        return new_logs[0]
 
     def AHRS_ORIENTATION(self):
         '''test AHRS_ORIENTATION parameter works'''
@@ -17601,11 +18482,13 @@ return update, 1000
         self.reboot_sitl()
         self.wait_statustext("GPS 1: detected u-blox", check_context=True)
         self.wait_statustext("GPS 2: detected u-blox", check_context=True)
-        m = self.assert_receive_message("GPS2_RAW")
+        # the link still holds GPS2_RAW messages streamed from before
+        # the second GPS came up, so assert on a current message rather
+        # than on whichever one happens to be at the head of the queue.
+        m = self.wait_message_field_values("GPS2_RAW", {
+            "fix_type": mavutil.mavlink.GPS_FIX_TYPE_RTK_FIXED,
+        })
         self.progress(self.dump_message_verbose(m))
-        # would be nice for it to take some time to get a fix....
-        if m.fix_type != mavutil.mavlink.GPS_FIX_TYPE_RTK_FIXED:
-            raise NotAchievedException("Incorrect fix type")
 
         GPS_NSATS_TIMEOUT_SEC = 3.0
         self.start_subtest("Check parameters are per-GPS")
@@ -18170,10 +19053,14 @@ return update, 1000
         '''wait for a path to appear or disappear.  the autopilot's filesystem
         root is our working directory under SITL, so an FTP command's effect
         can be seen directly'''
-        tstart = time.time()
-        while time.time() - tstart < timeout:
+        tstart = time.monotonic()
+        while time.monotonic() - tstart < timeout:
             if os.path.exists(path) == present:
                 return
+            # MAVProxy blocks in write() once the buffer behind its
+            # output fills, and then does not send the command we are
+            # waiting on.  Every other wait in here drains it.
+            self.drain_all_pexpects()
             time.sleep(0.1)
         raise NotAchievedException(
             "%s did not %s" % (path, "appear" if present else "go away"))
@@ -20544,11 +21431,14 @@ SERIAL5_BAUD 128
 
         return len(self.fail_list) == 0
 
-    def wait_circling_point_with_radius(self, loc, want_radius, epsilon=5.0, min_circle_time=5, timeout=120, track_angle=True):
-        on_radius_start_heading = None
+    def wait_circling_point_with_radius(self, loc, want_radius, epsilon=5.0, min_circle_time=5, timeout=120, track_angle=True, want_angle=180):  # noqa:E501
+        '''wait until the vehicle is circling loc at want_radius; it
+        must stay within epsilon of that radius while accumulating both
+        min_circle_time seconds and want_angle degrees of heading
+        change.  Leaving the radius band resets both accumulators.'''
+        last_heading = None
         average_radius = 0.0
-        done_time = False
-        done_angle = False
+        accumulated_angle = 0.0
         tstart = self.get_sim_time()
         circle_time_start = tstart
         while True:
@@ -20559,42 +21449,36 @@ SERIAL5_BAUD 128
             got_radius = self.get_distance(loc, here)
             average_radius = 0.95*average_radius + 0.05*got_radius
             on_radius = abs(got_radius - want_radius) < epsilon
-            m = self.assert_receive_message('VFR_HUD')
-            heading = m.heading
-            on_string = "off"
-            got_angle = ""
-            if on_radius_start_heading is not None:
-                got_angle = "%0.2f" % abs(on_radius_start_heading - heading) # FIXME
-                on_string = "on"
-
-            want_angle = 180 # we don't actually get this (angle-substraction issue.  But we get enough...
-            got_circle_time = self.get_sim_time() - circle_time_start
+            heading = self.get_heading()
+            got_circle_time = now - circle_time_start
             bits = [
                 f"wait-circling: got-r={got_radius:.2f} want-r={want_radius}",
-                f"avg-r={average_radius} {on_string}",
+                f"avg-r={average_radius:.2f} {'on' if last_heading is not None else 'off'}",
                 f"t={got_circle_time:0.2f}/{min_circle_time}",
             ]
             if track_angle:
-                bits.append(f"want-a={want_angle:0.1f} got-a={got_angle}")
+                bits.append(f"want-a={want_angle:0.1f} got-a={abs(accumulated_angle):0.1f}")
 
             self.progress(" ".join(bits))
-            if on_radius:
-                if on_radius_start_heading is None:
-                    on_radius_start_heading = heading
-                    average_radius = got_radius
-                    circle_time_start = now
-                    continue
-                if abs(on_radius_start_heading - heading) > want_angle: # FIXME
-                    done_angle = True
-                if got_circle_time > min_circle_time:
-                    done_time = True
-                if not track_angle:
-                    done_angle = True
-                if done_time and done_angle:
-                    return
+            if not on_radius:
+                last_heading = None
+                accumulated_angle = 0.0
+                circle_time_start = now
                 continue
-            on_radius_start_heading = None
-            circle_time_start = now
+            if last_heading is None:
+                # just entered the radius band; start accumulating
+                average_radius = got_radius
+                circle_time_start = now
+                last_heading = heading
+                continue
+            # signed heading delta wrapped to [-180,180] so the
+            # accumulation is immune to the 0/360 discontinuity
+            accumulated_angle += (heading - last_heading + 180) % 360 - 180
+            last_heading = heading
+            done_time = got_circle_time > min_circle_time
+            done_angle = (not track_angle) or abs(accumulated_angle) > want_angle
+            if done_time and done_angle:
+                return
 
     def wait_circle_direction(self,
                               centre_loc,

@@ -1597,7 +1597,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         """Enter RTL mode and wait for the vehicle to disarm at Home."""
         self.change_mode("RTL")
         self.zero_throttle()
-        self.wait_rtl_complete(check_alt=check_alt, alt_max=alt_max, distance_max=distance_max, timeout=timeout, quiet=True)
+        self.wait_rtl_complete(check_alt=check_alt, alt_max=alt_max, distance_max=distance_max, timeout=timeout, quiet=quiet)
 
     def wait_rtl_complete(self, check_alt=True, alt_max=1, distance_max=10, timeout=250, quiet=False):
         """Wait for RTL to reach home and disarm"""
@@ -1950,13 +1950,24 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.delay_sim_time(10, reason="RC failsafe passthrough to settle")
 
     # Tests all actions and logic behind the GCS failsafe
-    def GCSFailsafe(self, side=60, timeout=360):
-        '''Test GCS Failsafe'''
-        # Test double-SmartRTL; ensure we do SmarRTL twice rather than
+    def gcs_failsafe_init(self):
+        '''configure the common GCS failsafe parameters shared by the
+        individual GCSFailsafe* tests'''
+        self.set_parameters({
+            "MAV_GCS_SYSID": self.mav.source_system,
+            # ensure a known-clean FS_OPTIONS baseline; the individual
+            # tests that need option bits (or to continue) set them
+            # themselves.  Without this a non-zero default would make the
+            # failsafe "continue" rather than take its configured action.
+            "FS_OPTIONS": 0,
+        })
+
+    def GCSFailsafeSmartRTLTwice(self):
+        '''Test GCS failsafe performs SmartRTL twice rather than landing'''
+        # Test double-SmartRTL; ensure we do SmartRTL twice rather than
         # landing (tests fix for actual bug)
-        self.set_parameter("MAV_GCS_SYSID", self.mav.source_system)
+        self.gcs_failsafe_init()
         self.context_push()
-        self.start_subtest("GCS failsafe SmartRTL twice")
         self.setGCSfailsafe(3)
         self.set_parameter('FS_OPTIONS', 8)
         self.takeoffAndMoveAway()
@@ -1986,13 +1997,14 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
         self.wait_disarmed()
 
-        self.end_subtest("GCS failsafe SmartRTL twice")
         self.set_heartbeat_rate(self.speedup)
         self.wait_statustext("GCS Failsafe Cleared", timeout=60)
         self.context_pop()
 
+    def GCSFailsafeDisabled(self):
+        '''Test GCS failsafe disabled (FS_GCS_ENABLE=0) takes no action'''
         # Trigger telemetry loss with failsafe disabled. Verify no action taken.
-        self.start_subtest("GCS failsafe disabled test: FS_GCS_ENABLE=0 should take no failsafe action")
+        self.gcs_failsafe_init()
         self.setGCSfailsafe(0)
         self.takeoffAndMoveAway()
         self.set_heartbeat_rate(0)
@@ -2001,27 +2013,36 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.set_heartbeat_rate(self.speedup)
         self.delay_sim_time(5, reason="GCS link to restore")
         self.wait_mode("ALT_HOLD")
-        self.end_subtest("Completed GCS failsafe disabled test")
+        self.change_mode("RTL")
+        self.wait_rtl_complete()
 
+    def GCSFailsafeRecoveryRTL(self):
+        '''Test GCS failsafe RTL recovery: FS_GCS_ENABLE=1 & FS_OPTIONS=0'''
         # Trigger telemetry loss with failsafe enabled. Verify
         # failsafe triggers to RTL. Restore telemetry, verify failsafe
         # clears, and change modes.
-        self.start_subtest("GCS failsafe recovery test: FS_GCS_ENABLE=1 & FS_OPTIONS=0")
+        self.gcs_failsafe_init()
         self.setGCSfailsafe(1)
         self.set_parameter('FS_OPTIONS', 0)
+        self.takeoffAndMoveAway()
         self.set_heartbeat_rate(0)
         self.wait_mode("RTL")
         self.set_heartbeat_rate(self.speedup)
         self.wait_statustext("GCS Failsafe Cleared", timeout=60)
         self.change_mode("LOITER")
-        self.end_subtest("Completed GCS failsafe recovery test")
+        self.change_mode("RTL")
+        self.wait_rtl_complete()
 
-        # Trigger telemetry loss with failsafe enabled. Verify
-        # failsafe triggers to RTL. Restore telemetry, verify failsafe
-        # clears, and change modes.
-        self.start_subtest("GCS failsafe recovery test: FS_GCS_ENABLE=1 & FS_OPTIONS=0 & FS_GCS_TIMEOUT=10")
+    def GCSFailsafeRecoveryRTLWithTimeout(self):
+        '''Test GCS failsafe RTL recovery honours an increased FS_GCS_TIMEOUT'''
+        # Trigger telemetry loss with failsafe enabled and a doubled
+        # FS_GCS_TIMEOUT.  Verify failsafe triggers to RTL only after the
+        # longer timeout, then restore telemetry and verify it clears.
+        self.gcs_failsafe_init()
         self.setGCSfailsafe(1)
         self.set_parameter('FS_OPTIONS', 0)
+        self.takeoffAndMoveAway()
+        self.change_mode("LOITER")
         old_gcs_timeout = self.get_parameter("FS_GCS_TIMEOUT")
         new_gcs_timeout = old_gcs_timeout * 2
         self.set_parameter("FS_GCS_TIMEOUT", new_gcs_timeout)
@@ -2033,21 +2054,29 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.wait_statustext("GCS Failsafe Cleared", timeout=60)
         self.change_mode("LOITER")
         self.set_parameter('FS_GCS_TIMEOUT', old_gcs_timeout)
-        self.end_subtest("Completed GCS failsafe recovery test")
+        self.change_mode("RTL")
+        self.wait_rtl_complete()
 
+    def GCSFailsafeRTLComplete(self):
+        '''Test GCS failsafe triggers RTL which completes: FS_GCS_ENABLE=1 & FS_OPTIONS=0'''
         # Trigger telemetry loss with failsafe enabled. Verify failsafe triggers and RTL completes
-        self.start_subtest("GCS failsafe RTL with no options test: FS_GCS_ENABLE=1 & FS_OPTIONS=0")
+        self.gcs_failsafe_init()
         self.setGCSfailsafe(1)
         self.set_parameter('FS_OPTIONS', 0)
+        self.takeoffAndMoveAway()
         self.set_heartbeat_rate(0)
         self.wait_mode("RTL")
         self.wait_rtl_complete()
         self.set_heartbeat_rate(self.speedup)
         self.wait_statustext("GCS Failsafe Cleared", timeout=60)
-        self.end_subtest("Completed GCS failsafe RTL with no options test")
 
+        # we are not at the home location - reboot so the next test starts there
+        self.reboot_sitl()
+
+    def GCSFailsafeLand(self):
+        '''Test GCS failsafe LAND action: FS_GCS_ENABLE=5 & FS_OPTIONS=0'''
         # Trigger telemetry loss with failsafe enabled. Verify failsafe triggers and land completes
-        self.start_subtest("GCS failsafe LAND with no options test: FS_GCS_ENABLE=5 & FS_OPTIONS=0")
+        self.gcs_failsafe_init()
         self.setGCSfailsafe(5)
         self.takeoffAndMoveAway()
         self.set_heartbeat_rate(0)
@@ -2055,10 +2084,14 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.wait_landed_and_disarmed()
         self.set_heartbeat_rate(self.speedup)
         self.wait_statustext("GCS Failsafe Cleared", timeout=60)
-        self.end_subtest("Completed GCS failsafe land with no options test")
 
+        # we are not at the home location - reboot so the next test starts there
+        self.reboot_sitl()
+
+    def GCSFailsafeSmartRTL(self):
+        '''Test GCS failsafe SmartRTL->RTL action: FS_GCS_ENABLE=3 & FS_OPTIONS=0'''
         # Trigger telemetry loss with failsafe enabled. Verify failsafe triggers and SmartRTL completes
-        self.start_subtest("GCS failsafe SmartRTL->RTL with no options test: FS_GCS_ENABLE=3 & FS_OPTIONS=0")
+        self.gcs_failsafe_init()
         self.setGCSfailsafe(3)
         self.takeoffAndMoveAway()
         self.set_heartbeat_rate(0)
@@ -2066,10 +2099,11 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.wait_disarmed()
         self.set_heartbeat_rate(self.speedup)
         self.wait_statustext("GCS Failsafe Cleared", timeout=60)
-        self.end_subtest("Completed GCS failsafe SmartRTL->RTL with no options test")
 
+    def GCSFailsafeSmartRTLLand(self):
+        '''Test GCS failsafe SmartRTL->Land action: FS_GCS_ENABLE=4 & FS_OPTIONS=0'''
         # Trigger telemetry loss with failsafe enabled. Verify failsafe triggers and SmartRTL completes
-        self.start_subtest("GCS failsafe SmartRTL->Land with no options test: FS_GCS_ENABLE=4 & FS_OPTIONS=0")
+        self.gcs_failsafe_init()
         self.setGCSfailsafe(4)
         self.takeoffAndMoveAway()
         self.set_heartbeat_rate(0)
@@ -2077,10 +2111,14 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.wait_disarmed()
         self.set_heartbeat_rate(self.speedup)
         self.wait_statustext("GCS Failsafe Cleared", timeout=60)
-        self.end_subtest("Completed GCS failsafe SmartRTL->Land with no options test")
 
+        # we are not at the home location - reboot so the next test starts there
+        self.reboot_sitl()
+
+    def GCSFailsafeInvalidValue(self):
+        '''Test GCS failsafe with an invalid value defaults to RTL: FS_GCS_ENABLE=99 & FS_OPTIONS=0'''
         # Trigger telemetry loss with an invalid failsafe value. Verify failsafe triggers and RTL completes
-        self.start_subtest("GCS failsafe invalid value with no options test: FS_GCS_ENABLE=99 & FS_OPTIONS=0")
+        self.gcs_failsafe_init()
         self.setGCSfailsafe(99)
         self.takeoffAndMoveAway()
         self.set_heartbeat_rate(0)
@@ -2088,10 +2126,11 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.wait_rtl_complete()
         self.set_heartbeat_rate(self.speedup)
         self.wait_statustext("GCS Failsafe Cleared", timeout=60)
-        self.end_subtest("Completed GCS failsafe invalid value with no options test")
 
+    def GCSFailsafeOptions(self):
+        '''Test GCS failsafe FS_OPTIONS continue bits: FS_GCS_ENABLE=1 & FS_OPTIONS=64/2/16'''
         # Trigger telemetry loss with failsafe enabled to test FS_OPTIONS settings
-        self.start_subtest("GCS failsafe with option bit tests: FS_GCS_ENABLE=1 & FS_OPTIONS=64/2/16")
+        self.gcs_failsafe_init()
         num_wp = self.load_mission("copter_mission.txt", strict=False)
         if not num_wp:
             raise NotAchievedException("load copter_mission failed")
@@ -2128,11 +2167,9 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.wait_landed_and_disarmed()
         self.set_heartbeat_rate(self.speedup)
         self.wait_statustext("GCS Failsafe Cleared", timeout=60)
-        self.end_subtest("Completed GCS failsafe with option bits")
 
         self.setGCSfailsafe(0)
         self.set_parameter('FS_OPTIONS', 0)
-        self.progress("All GCS failsafe tests complete")
 
         # we are not at the home location - reboot so the next test starts there
         self.reboot_sitl()
@@ -2195,9 +2232,15 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.set_rc(6, 2000)
         self.wait_statustext("Custom controller is ON", check_context=True)
 
-        # wait 20 second to see if the custom controller destabilize the aircraft
-        if self.wait_altitude(7, 13, relative=True, minimum_duration=20) :
-            raise NotAchievedException("Custom controller is not stable.")
+        # wait 20 seconds to see if the custom controller destabilises the
+        # aircraft.  Measure from where the vehicle actually is: the
+        # takeoff above uses full throttle and does not leave it at the
+        # 10m it asked for, so a band fixed around 10m is a check on the
+        # takeoff's overshoot rather than on the controller - a vehicle
+        # holding a rock-steady 13.003m failed a hard 13m ceiling by
+        # three millimetres.
+        alt = self.get_altitude(relative=True)
+        self.wait_altitude(alt - 3, alt + 3, relative=True, minimum_duration=20)
 
         # switch custom controller off
         self.set_rc(6, 1000)
@@ -2621,48 +2664,67 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
                                                 level,
                                                 maintain=1,
                                                 tolerance=0.05,
-                                                timeout=30,
+                                                timeout=60,
                                                 condition=None,
                                                 dfreader_start_timestamp=None,
                                                 verbose=False):
-        '''wait for EKF's accel bias to reach a level and maintain it'''
+        '''wait for a dataflash message field to reach a level and maintain
+        it.  Re-reads the log until the data appears or timeout (sim
+        seconds) expires: a single read-to-EOF is not sound, as the
+        low-priority scheduler tasks which write these messages starve
+        while SITL sprints to catch the wall clock back up after
+        blocking in accept(), leaving multi-second holes in the log.
+        Polling both waits out such a hole and - because our mavlink
+        round-trips throttle the sprint - actively ends it.'''
 
-        if verbose:
-            self.progress("current onboard log filepath: %s" % self.current_onboard_log_filepath())
-        dfreader = self.dfreader_for_current_onboard_log()
-
-        achieve_start = None
-        current_value = None
+        tstart = self.get_sim_time()
         while True:
-            m = dfreader.recv_match(type=mtype, condition=condition)
-            if m is None:
+            if verbose:
+                self.progress("current onboard log filepath: %s" % self.current_onboard_log_filepath())
+            dfreader = self.dfreader_for_current_onboard_log()
+
+            achieve_start = None
+            current_value = None
+            while True:
+                m = dfreader.recv_match(type=mtype, condition=condition)
+                if m is None:
+                    break
+                if dfreader_start_timestamp is not None:
+                    if m.TimeUS < dfreader_start_timestamp:
+                        continue
+                if verbose:
+                    print("m=%s" % str(m))
+                current_value = getattr(m, field)
+
+                if abs(current_value - level) > tolerance:
+                    if achieve_start is not None:
+                        self.progress("Achieve stop at %u" % m.TimeUS)
+                        achieve_start = None
+                    continue
+
+                dfreader_now = m.TimeUS
+                if achieve_start is None:
+                    self.progress("Achieve start at %u (got=%f want=%f)" %
+                                  (dfreader_now, current_value, level))
+                    if maintain is None:
+                        return
+                    achieve_start = m.TimeUS
+                    continue
+
+                # we're achieving....
+                if dfreader_now - achieve_start > maintain*1e6:
+                    return dfreader_now
+
+            # hit the end of the log without seeing what we want;
+            # wait for more of it to reach the filesystem.  Release this
+            # poll's reader first: it has been read to EOF, and holding
+            # one filehandle and mmap per poll adds up over a 60-second
+            # wait.
+            self.close_dfreader(dfreader)
+            if self.get_sim_time_cached() - tstart > timeout:
                 raise NotAchievedException("%s.%s did not maintain %f" %
                                            (mtype, field, level))
-            if dfreader_start_timestamp is not None:
-                if m.TimeUS < dfreader_start_timestamp:
-                    continue
-            if verbose:
-                print("m=%s" % str(m))
-            current_value = getattr(m, field)
-
-            if abs(current_value - level) > tolerance:
-                if achieve_start is not None:
-                    self.progress("Achieve stop at %u" % m.TimeUS)
-                    achieve_start = None
-                continue
-
-            dfreader_now = m.TimeUS
-            if achieve_start is None:
-                self.progress("Achieve start at %u (got=%f want=%f)" %
-                              (dfreader_now, current_value, level))
-                if maintain is None:
-                    return
-                achieve_start = m.TimeUS
-                continue
-
-            # we're achieving....
-            if dfreader_now - achieve_start > maintain*1e6:
-                return dfreader_now
+            self.delay_sim_time(1, reason=f"{mtype}.{field} to reach the onboard log")
 
     # Tests any EK3 accel bias is subtracted from the correct IMU data
     def EK3AccelBias(self):
@@ -3662,6 +3724,13 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
     def min_alt_fence_frame(self, frame, alt, terrain=0):
         '''Test Min Alt Fence'''
 
+        # each frame gets its own fence configuration, and this takes off
+        # before setting it - so anything left behind here is what the
+        # next frame arms under.  The absolute case leaves FENCE_ALT_MIN
+        # holding an AMSL value some 600m above the relative one the next
+        # case expects.
+        self.context_push()
+
         if terrain == 1:
             self.set_parameters({
                 "TERRAIN_ENABLE": terrain,
@@ -3711,6 +3780,8 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.do_fence_disable()
 
         self.zero_throttle()
+
+        self.context_pop()
 
     def MinAltFence(self):
         '''Test Min Alt Fences'''
@@ -5425,6 +5496,20 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.set_rc(flip_rc_aux_channel, aux_low)
         rc_option_flip_mode = 2 # (source: RC1_OPTION definition)
         self.set_parameter(f'RC{flip_rc_aux_channel}_OPTION', rc_option_flip_mode)
+        # the aux-switch state machine only acts on a *change* of
+        # debounced position: read_aux_all runs at 10Hz and a position
+        # must hold for SWITCH_DEBOUNCE_TIME_MS (200ms) before it is
+        # latched.  read_aux() also returns early while the option is
+        # DO_NOTHING, without updating the remembered position, so that
+        # position is whatever some earlier test in this SITL session
+        # left behind - frequently high.  If we drive the switch high
+        # before the low position has been latched the low->high edge is
+        # not seen as a change at all and no flip ever happens.  The
+        # dwell the low position used to get was just the tail of the
+        # parameter round-trip above, which is wall-clock-bounded and so
+        # shrinks in simulated time as the achieved speedup drops under
+        # --parallel load.  Hold it low explicitly instead:
+        self.delay_sim_time(1, reason="aux switch low position to be latched")
         self.set_rc(flip_rc_aux_channel, aux_high, timeout=None)
         try:
             wait_for_roll_right_flip()
@@ -5518,17 +5603,24 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
         self.do_RTL()
 
-    def configure_EKFs_to_use_optical_flow_instead_of_GPS(self):
-        '''configure EKF to use optical flow instead of GPS'''
+    def parameters_for_EKFs_to_use_optical_flow_instead_of_GPS(self):
+        '''returns a dictionary of parameter name/values used to make EKF use optical flow instead of GPS'''
         ahrs_ekf_type = self.get_parameter("AHRS_EKF_TYPE")
         if ahrs_ekf_type == 2:
-            self.set_parameter("EK2_GPS_TYPE", 3)
+            return {
+                "EK2_GPS_TYPE": 3,
+            }
         if ahrs_ekf_type == 3:
-            self.set_parameters({
+            return {
                 "EK3_SRC1_POSXY": 0,
                 "EK3_SRC1_VELXY": 5,
                 "EK3_SRC1_VELZ": 0,
-            })
+            }
+        return {}
+
+    def configure_EKFs_to_use_optical_flow_instead_of_GPS(self):
+        '''configure EKF to use optical flow instead of GPS'''
+        self.set_parameters(self.parameters_for_EKFs_to_use_optical_flow_instead_of_GPS())
 
     def OpticalFlowLocation(self):
         '''test optical flow doesn't supply location'''
@@ -6377,8 +6469,17 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
                         self.set_rc(1, rc_roll)
                     flip_pitch = not flip_pitch
                     last_stick_flip = now
-                m = self.assert_receive_message('NAMED_VALUE_FLOAT')
-                if m.name != 'HEST':
+                # do not block waiting for the estimator to report: the
+                # excitation above is what makes it converge, and a
+                # blocking wait lets an unrelated slow message hold the
+                # sticks still for seconds of simulated time.  Take
+                # whatever has arrived and get back to stirring.
+                m = self.mav.recv_match(
+                    type='NAMED_VALUE_FLOAT',
+                    blocking=True,
+                    timeout=0.1,
+                )
+                if m is None or m.name != 'HEST':
                     continue
                 hest_m = m.value
                 agl_m = true_agl_m(ground_alt_m)
@@ -6663,7 +6764,13 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.reboot_sitl()
 
         self.wait_ready_to_arm()
-        self.takeoff(3)
+        # hover under altitude control.  A STABILIZE takeoff leaves the
+        # stick at mid, which gives MOT_THST_HOVER: a learned value an
+        # earlier test in the same SITL session may have moved, so the
+        # vehicle either climbs away or sinks back to the ground and
+        # takes the glitches sitting there.  20m leaves room for the
+        # baro glitch below to pull the primary core's height down 10m.
+        self.takeoff(20, mode='GUIDED')
         self.delay_sim_time(5, reason="EKF to stabilise after takeoff")
 
         self.progress("Injecting VICON glitch")
@@ -8485,6 +8592,13 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             rtl_speed_ms+tolerance,
             minimum_duration=5,
         )
+        # the turn-around is a sharp V rather than a pause: the vehicle
+        # crosses the band below in well under the 0.24s of simulated
+        # time between VFR_HUD messages, so exactly one sample lands
+        # inside it and reads 0.474-0.484 against the 0.5 limit - the
+        # test passes on the phase of the stream.  Ask for the message
+        # often enough to see the reversal rather than its shoulder.
+        self.context_set_message_rate_hz('VFR_HUD', 50)
         self.change_mode('AUTO')
         # we are returning on the same path, so should see a zero velocity:
         self.wait_groundspeed(
@@ -10385,8 +10499,10 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
     def get_mount_roll_pitch_yaw_deg(self):
         '''return mount (aka gimbal) roll, pitch and yaw angles in degrees - in body frame'''
-        # wait for gimbal attitude message
-        m = self.assert_receive_message('GIMBAL_DEVICE_ATTITUDE_STATUS', timeout=5)
+        # wait for gimbal attitude message.  This is wall-clock, waiting
+        # on a streamed message, so it has to survive this process
+        # sharing a machine with however many tests --parallel is running
+        m = self.assert_receive_message('GIMBAL_DEVICE_ATTITUDE_STATUS', timeout=30)
         return self.eulers_in_degrees_from_GIMBAL_DEVICE_ATTITUDE_STATUS(m)
 
     def eulers_in_degrees_from_GIMBAL_DEVICE_ATTITUDE_STATUS(self, m):
@@ -10512,8 +10628,10 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
                         rc_targetting_pitch_tolerance=0.1):
         '''Test Camera/Antenna Mount - assumes a camera is set up and ready to go'''
         if True:
-            # make sure we're getting gimbal device attitude status
-            self.assert_receive_message('GIMBAL_DEVICE_ATTITUDE_STATUS', timeout=5, very_verbose=True)
+            # make sure we're getting gimbal device attitude status.
+            # Five seconds of wall clock was not enough at --parallel=85:
+            #     Did not get GIMBAL_DEVICE_ATTITUDE_STATUS after 5.023743391036987 seconds
+            self.assert_receive_message('GIMBAL_DEVICE_ATTITUDE_STATUS', timeout=30, very_verbose=True)
 
             # change mount to neutral mode (point forward, not stabilising)
             self.set_mount_mode(mavutil.mavlink.MAV_MOUNT_MODE_NEUTRAL)
@@ -11078,22 +11196,46 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
                 raise NotAchievedException("; ".join(unmet))
             self.mav.recv_match(type='CAMERA_SETTINGS', blocking=True, timeout=0.1)
 
-    def camera_capture_statuses(self, count, timeout=10):
-        '''request capture status and return image_status ordered by native camera component'''
+    def camera_capture_statuses(self, count, timeout=10, settle=1):
+        '''request capture status and return image_status ordered by native camera component.
+
+        A MAVLink camera is a component of its own, and the status it
+        sends unprompted is routed through to us unchanged.  Only the
+        status the flight controller sends in reply to our request
+        carries the interval state, which ArduPilot implements by
+        sending the camera individual shots and the camera therefore
+        knows nothing about (AP_Camera_MAVLinkCamV2::send_camera_capture_status()).
+        Returning the first status to arrive from each component hands
+        back the camera's own view whenever a routed copy lands between
+        the request and the reply - which is what MountAVTCM62DualMission
+        did, 3ms before the reply it was waiting for.  Collect for
+        `settle` seconds instead and report each component's highest
+        image_status: the reply only ever adds bits to the camera's.
+        '''
         self.context_clear_collection('CAMERA_CAPTURE_STATUS')
         self.send_poll_message('CAMERA_CAPTURE_STATUS')
         tstart = self.get_sim_time()
         first_compid = mavutil.mavlink.MAV_COMP_ID_CAMERA
+        complete_time = None
         while True:
-            collection = {m.get_srcComponent(): m for m in self.context_collection('CAMERA_CAPTURE_STATUS')
-                          if m.get_srcSystem() == self.sysid_thismav() and
-                          first_compid <= m.get_srcComponent() < first_compid + count}
-            if len(collection) == count:
-                return [collection[compid].image_status for compid in sorted(collection)]
-            if self.get_sim_time_cached() - tstart > timeout:
+            statuses = {}
+            for m in self.context_collection('CAMERA_CAPTURE_STATUS'):
+                if m.get_srcSystem() != self.sysid_thismav():
+                    continue
+                compid = m.get_srcComponent()
+                if not first_compid <= compid < first_compid + count:
+                    continue
+                statuses[compid] = max(statuses.get(compid, 0), m.image_status)
+            now = self.get_sim_time_cached()
+            if len(statuses) == count:
+                if complete_time is None:
+                    complete_time = now
+                if now - complete_time >= settle:
+                    return [statuses[compid] for compid in sorted(statuses)]
+            if now - tstart > timeout:
                 raise NotAchievedException(
                     "Got %u CAMERA_CAPTURE_STATUS, wanted %u" %
-                    (len(collection), count))
+                    (len(statuses), count))
             self.mav.recv_match(type='CAMERA_CAPTURE_STATUS', blocking=True, timeout=0.1)
 
     def camera_feedback_img_idx(self, cam_idx):
@@ -11661,9 +11803,20 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             def collect(duration=1):
                 received = {name: [] for name in links}
                 tstart = self.get_sim_time_cached()
-                wall_start = time.time()
-                while self.get_sim_time_cached() - tstart < duration:
-                    if time.time() - wall_start > 10:
+                # as in the camera relay test below: the guard is for a
+                # simulation which has stopped, so time it from the last time
+                # the clock moved.  Bounding the whole wait in wall clock
+                # demands the simulation run at duration/10 times real time.
+                last_sim_time = tstart
+                last_progress = time.monotonic()
+                while True:
+                    now_sim_time = self.get_sim_time_cached()
+                    if now_sim_time - tstart >= duration:
+                        break
+                    if now_sim_time > last_sim_time:
+                        last_sim_time = now_sim_time
+                        last_progress = time.monotonic()
+                    elif time.monotonic() - last_progress > 10:
                         raise AutoTestTimeoutException("Simulation stopped during routing check")
                     for name, link in links.items():
                         while (msg := link.recv_match()) is not None:
@@ -11923,9 +12076,23 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             def collect(duration=1):
                 received = {name: [] for name in links}
                 start = self.get_sim_time_cached()
-                wall_start = time.time()
-                while self.get_sim_time_cached() - start < duration:
-                    if time.time() - wall_start > 10:
+                # the guard is for a simulation which has stopped, so time it
+                # from the last time the clock moved rather than from the top
+                # of the wait: bounding the whole wait in wall clock demands
+                # the simulation run at duration/10 times real time, which on
+                # a loaded machine it does not - this failed at --parallel=17
+                # asking for 12 simulated seconds inside 10 wall ones, right
+                # after a reboot with the EKF still starting up.
+                last_sim_time = start
+                last_progress = time.monotonic()
+                while True:
+                    now_sim_time = self.get_sim_time_cached()
+                    if now_sim_time - start >= duration:
+                        break
+                    if now_sim_time > last_sim_time:
+                        last_sim_time = now_sim_time
+                        last_progress = time.monotonic()
+                    elif time.monotonic() - last_progress > 10:
                         raise AutoTestTimeoutException("Simulation stopped during camera relay check")
                     for name, link in links.items():
                         while (msg := link.recv_match()) is not None:
@@ -12736,16 +12903,22 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         })
         # Bridge the private serial connection to the simulated gimbal so we
         # can inspect requests and withhold/alter the actual telemetry input.
+        # spare_network_port() rather than fixed ports: 5775/5776 sit in
+        # instance 1's 5760+10*instance block, so a worker running this
+        # test would bind another worker's vehicle ports.  The spare
+        # family is per-instance and is covered by instance_port_map().
+        serial_port = self.spare_network_port(0)
+        gimbal_port = self.spare_network_port(1)
         self.customise_SITL_commandline([
-            "--serial5=tcp:5775",
-            "--net-device=mt11:5776",
+            "--serial5=tcp:%u" % serial_port,
+            "--net-device=mt11:%u" % gimbal_port,
         ])
         saved_mavfile_global = mavutil.mavfile_global
-        vehicle = mavutil.mavlink_connection("tcp:127.0.0.1:5775")
+        vehicle = mavutil.mavlink_connection("tcp:127.0.0.1:%u" % serial_port)
         gimbal = None
         hook = None
         try:
-            gimbal = mavutil.mavlink_connection("tcp:127.0.0.1:5776")
+            gimbal = mavutil.mavlink_connection("tcp:127.0.0.1:%u" % gimbal_port)
             gimbal.target_system = self.sysid_thismav()
             mavutil.mavfile_global = saved_mavfile_global
             blocked = set()
@@ -14069,9 +14242,15 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
         psd = self.mavfft_fttd(1, instance, tstart * 1.0e6, tend * 1.0e6)
 
-        # batch sampler defaults give 1024 fft and sample rate of 1kz so roughly 1hz/bin
-        freq = psd["F"][numpy.argmax(psd["X"][minhz:maxhz]) + minhz] * (1000. / 1024.)
-        peakdb = numpy.amax(psd["X"][minhz:maxhz])
+        # select the band by real frequency: minhz/maxhz used to be
+        # treated as bin indices on an assumed 1kHz sample rate, but the
+        # sample rate comes from the batch header - SITL's second gyro
+        # logs at 760Hz, putting both the band edges and the reported
+        # frequency ~24% off for that instance
+        lohz = numpy.searchsorted(psd["F"], minhz)
+        hihz = numpy.searchsorted(psd["F"], maxhz)
+        freq = psd["F"][numpy.argmax(psd["X"][lohz:hihz]) + lohz]
+        peakdb = numpy.amax(psd["X"][lohz:hihz])
         if peakdb < dblevel or (peakhz is not None and abs(freq - peakhz) / peakhz > 0.05):
             if reverse is not None:
                 self.progress("Did not detect a motor peak, found %fHz at %fdB" % (freq, peakdb))
@@ -14588,10 +14767,11 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
         psd = self.mavfft_fttd(1, 0, tstart * 1.0e6, tend * 1.0e6)
 
-        # batch sampler defaults give 1024 fft and sample rate of 1kz so roughly 1hz/bin
-        scale = 1000. / 1024.
-        sminhz = int(minhz * scale)
-        smaxhz = int(maxhz * scale)
+        # select the band by real frequency rather than by bin index on
+        # an assumed 1kHz sample rate; see
+        # hover_and_check_matched_frequency_with_fft_and_psd
+        sminhz = numpy.searchsorted(psd["F"], minhz)
+        smaxhz = numpy.searchsorted(psd["F"], maxhz)
         freq = psd["F"][numpy.argmax(psd["X"][sminhz:smaxhz]) + sminhz]
         peakdb = numpy.amax(psd["X"][sminhz:smaxhz])
 
@@ -15384,7 +15564,14 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.takeoff(10, mode="LOITER")
 
         self.progress("Ensuring RC inputs have no effect in brake mode")
-        self.change_mode("STABILIZE")
+        # ALT_HOLD rather than STABILIZE just to build up some speed:
+        # with the throttle stick at hover, tilting costs cos(pitch) of
+        # the lift, and the vehicle sinks instead of accelerating.  A
+        # failing run reached 2.84m/s, fell out of its 9.23m hover and
+        # hit the ground at 4.85m/s, after which groundspeed sat at
+        # 0.02m/s until the wait timed out.  What is under test is
+        # whether BRAKE stops the vehicle, not manual altitude control.
+        self.change_mode("ALT_HOLD")
         self.set_rc_from_map({3: 1500, 2: 1200})
         self.wait_groundspeed(5, 1000)
 
@@ -15977,13 +16164,17 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.reach_heading_manual(270)
         self.set_rc(2, 1400)
         west_loc = Location(-35.363007, 149.164911, here_alt_amsl, AltFrame.ABSOLUTE)
-        self.wait_location(west_loc, accuracy=6)
+        # same budget as the other corner legs: the vehicle slides
+        # along the fence at ever-decreasing speed, and the default
+        # wait_location timeout expired at 9.7m to go on a loaded
+        # machine
+        self.wait_location(west_loc, accuracy=6, timeout=200)
         north_loc = Location(-35.362908, 149.165051, here_alt_amsl, AltFrame.ABSOLUTE)
         self.reach_heading_manual(0)
         self.wait_location(north_loc, accuracy=6, timeout=200)
         self.reach_heading_manual(90)
         east_loc = Location(-35.363013, 149.165194, here_alt_amsl, AltFrame.ABSOLUTE)
-        self.wait_location(east_loc, accuracy=6)
+        self.wait_location(east_loc, accuracy=6, timeout=200)
         self.reach_heading_manual(225)
         self.wait_location(west_loc, accuracy=6, timeout=200)
         self.set_rc(2, 1500)
@@ -17601,6 +17792,29 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.context_pop()
             self.reboot_sitl()
 
+    def wait_IE24_battery_drain(self, instance, from_remaining, drop, timeout=60):
+        '''wait for battery_remaining on instance to fall at least `drop`
+        below from_remaining.  The IE24 simulator's shared capacity
+        drains to empty and then RECHARGES (a sawtooth between 42V and
+        50.4V), and message delivery under load can skip percentages,
+        so an exact-value wait on a transient reading is a race: wait
+        for at-least-this-much-drop instead.'''
+        tstart = self.get_sim_time()
+        while True:
+            if self.get_sim_time_cached() - tstart > timeout:
+                raise NotAchievedException(
+                    "battery %u did not drop %u below %u" %
+                    (instance, drop, from_remaining))
+            m = self.assert_receive_message('BATTERY_STATUS', instance=instance)
+            if m.battery_remaining < 0:
+                # -1 is the firmware's "percentage unavailable" sentinel
+                # from GCS_MAVLINK::battery_remaining_pct(), not a reading;
+                # taking it as a drain would pass this test on a battery
+                # which never reported a percentage at all
+                continue
+            if m.battery_remaining <= from_remaining - drop:
+                return m
+
     def run_IE24(self, proto_ver):
         '''Test IntelligentEnergy 2.4kWh generator'''
         elec_battery_instance = 2
@@ -17617,6 +17831,14 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
         self.customise_SITL_commandline(["--serial5=sim:ie24"])
 
+        # the simulated pack drains 100->0 in about ten simulated
+        # minutes and then recharges, and the fuel percentage is
+        # derived from the same capacity.  At high speedup that whole
+        # cycle is seconds of wall clock, so a couple of framework
+        # round-trips can see the tank half-empty - or filling.  Bound
+        # the sim:wall ratio so the drain is slow against the checks.
+        self.context_set_speedup(8)
+
         self.start_subtest("Protocol %i: ensure that BATTERY_STATUS for electrical generator message looks right" % proto_ver)
         self.start_subsubtest("Protocol %i: Checking original voltage (electrical)" % proto_ver)
         # ArduPilot spits out essentially uninitialised battery
@@ -17627,24 +17849,38 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
         if original_elec_m.battery_remaining < 90:
             raise NotAchievedException("Bad original percentage")
-        self.start_subsubtest("Ensure percentage is counting down")
-        self.wait_message_field_values('BATTERY_STATUS', {
-            "battery_remaining": original_elec_m.battery_remaining - 1,
-        }, instance=elec_battery_instance)
+
+        # sample the fuel baseline right away, before any waiting
+        # spends simulated time draining the shared capacity - taken
+        # after the electrical countdown, a loaded run read 37%.  The
+        # first reports carry battery_remaining=0 until the fuel
+        # monitor has processed a tank-pressure line, so poll for the
+        # near-full baseline rather than asserting the first sample:
+        self.start_subsubtest("Protocol %i: Checking original voltage (fuel)" % proto_ver)
+        tstart = self.get_sim_time()
+        last_fuel_remaining = None
+        while True:
+            if self.get_sim_time_cached() - tstart > 30:
+                raise NotAchievedException(
+                    "Bad original percentage (want=>%f got %s" %
+                    (90, last_fuel_remaining))
+            original_fuel_m = self.wait_message_field_values('BATTERY_STATUS', {
+                "charge_state": mavutil.mavlink.MAV_BATTERY_CHARGE_STATE_OK
+            }, instance=fuel_battery_instance)
+            last_fuel_remaining = original_fuel_m.battery_remaining
+            if original_fuel_m.battery_remaining > 90:
+                break
+
+        self.start_subsubtest("Ensure percentage is counting down (electrical)")
+        self.wait_IE24_battery_drain(elec_battery_instance,
+                                     original_elec_m.battery_remaining, 1,
+                                     timeout=30)
 
         self.start_subtest("Protocol %i: ensure that BATTERY_STATUS for fuel generator message looks right" % proto_ver)
-        self.start_subsubtest("Protocol %i: Checking original voltage (fuel)" % proto_ver)
-        # ArduPilot spits out essentially uninitialised battery
-        # messages until we read things from the battery:
-        original_fuel_m = self.wait_message_field_values('BATTERY_STATUS', {
-            "charge_state": mavutil.mavlink.MAV_BATTERY_CHARGE_STATE_OK
-        }, instance=fuel_battery_instance)
-        if original_fuel_m.battery_remaining <= 90:
-            raise NotAchievedException("Bad original percentage (want=>%f got %f" % (90, original_fuel_m.battery_remaining))
         self.start_subsubtest("Protocol %i: Ensure percentage is counting down" % proto_ver)
-        self.wait_message_field_values('BATTERY_STATUS', {
-            "battery_remaining": original_fuel_m.battery_remaining - 2,
-        }, instance=fuel_battery_instance, timeout=30)
+        self.wait_IE24_battery_drain(fuel_battery_instance,
+                                     original_fuel_m.battery_remaining, 2,
+                                     timeout=30)
 
         self.wait_ready_to_arm()
         self.arm_vehicle()
@@ -17687,6 +17923,10 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         })
 
         self.customise_SITL_commandline(["--serial5=sim:ie24"])
+
+        # see run_IE24: bound the sim:wall ratio against the pack's
+        # fast simulated drain-and-recharge cycle
+        self.context_set_speedup(8)
 
         self.change_mode('GUIDED')
         self.wait_ready_to_arm()
@@ -18572,7 +18812,12 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
                 relative=True,
                 altitude_source=source,
                 minimum_duration=5,
-                timeout=6,
+                # the assertion is the 5s of continuous agreement; the
+                # vehicle is hovering steady, so the only thing a tight
+                # timeout adds is sensitivity to message latency - a
+                # --parallel=32 run failed with the reading in-band but
+                # only 1s of slack to enter it
+                timeout=30,
             )
 
         self.progress("Testing absolute altitudes")
@@ -18584,7 +18829,12 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
                 relative=True,
                 altitude_source=source,
                 minimum_duration=5,
-                timeout=6,
+                # the assertion is the 5s of continuous agreement; the
+                # vehicle is hovering steady, so the only thing a tight
+                # timeout adds is sensitivity to message latency - a
+                # --parallel=32 run failed with the reading in-band but
+                # only 1s of slack to enter it
+                timeout=30,
             )
 
         self.do_RTL()
@@ -18998,14 +19248,27 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.change_mode('GUIDED')
         self.wait_ready_to_arm()
 
-        # record starting position
-        startpos = self.assert_receive_message('LOCAL_POSITION_NED')
-        self.progress("startpos=%s" % str(startpos))
-
         # arm vehicle and takeoff to at least 5m
         self.arm_vehicle()
         expected_alt = 5
         self.user_takeoff(alt_min=expected_alt)
+
+        # Climbing past EKF*_MAG_FINAL_RESET_ALT (2.5m, a compile-time
+        # constant in both estimators) makes the EKF realign yaw from
+        # the magnetometer.  With the compass 180 degrees out that reset
+        # just re-applies the same error, so it cannot recover the
+        # vehicle - but it does reset the innovation baseline, and
+        # ekf_check only asks for a GSF reset once it has seen
+        # EKF_CHECK_ITERATIONS_MAX-2 iterations of *continuously* bad
+        # variance, so a realignment landing mid-count defers the
+        # request.  Wait for it before starting to measure: from here on
+        # the GSF is the only thing which can recover the yaw.
+        self.wait_statustext("EKF%u IMU. MAG. in-flight yaw alignment complete" % active_type,
+                             timeout=30, regex=True, check_context=True)
+
+        # record the position the runaway is measured from
+        startpos = self.assert_receive_message('LOCAL_POSITION_NED')
+        self.progress("startpos=%s" % str(startpos))
 
         # watch for emergency yaw reset
         self.wait_statustext("EKF%u IMU. emergency yaw reset" % active_type,
@@ -19823,9 +20086,15 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         alt = 10
         self.fly_guided_move_local(0, 0, alt)
         self.assert_sensor_state(rf_bit, present=True, enabled=True, healthy=True)
+        # the next DISTANCE_SENSOR has to be one measured since we moved,
+        # not one queued while we were still at the old altitude:
+        self.drain_mav()
+        # fly_guided_move_local returns as soon as it is within 1m of the
+        # target, so the vehicle can still be climbing here; wait for the
+        # rangefinder to agree rather than sampling it once, which left no
+        # margin at all against that 1m and failed with 8.91m for 10m:
+        self.wait_rangefinder_distance(alt-1, alt+1)
         m = self.assert_receive_message('DISTANCE_SENSOR', verbose=True)
-        if abs(m.current_distance * 0.01 - alt) > 1:
-            raise NotAchievedException(f"Expected {alt}m range")
         self.assert_parameter_value("RNGFND1_MAX", m.max_distance * 0.01, epsilon=0.00001)
         self.assert_parameter_value("RNGFND1_MIN", m.min_distance * 0.01, epsilon=0.00001)
         self.send_statustext(text_out_of_range_high)
@@ -19905,6 +20174,10 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         alt = 635
         self.fly_guided_move_local(0, 0, alt)
         self.assert_sensor_state(rf_bit, present=True, enabled=True, healthy=True)
+        # the next DISTANCE_SENSOR has to be one measured since we moved,
+        # not one queued while we were still climbing (the same fix as
+        # RangeFinderDriversLongRange):
+        self.drain_mav()
         m = self.assert_receive_message('DISTANCE_SENSOR', verbose=True)
         if abs(m.current_distance * 0.01 - alt) > 1:
             raise NotAchievedException(f"Expected {alt}m range")
@@ -20458,14 +20731,24 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
         self.wait_sensor_state(mavutil.mavlink.MAV_SYS_STATUS_LOGGING, True, True, True)
 
-        current_log_filepath = self.current_onboard_log_filepath()
-        self.progress("Current log path: %s" % str(current_log_filepath))
-
         self.change_mode("LOITER")
         self.wait_ready_to_arm(require_absolute=True)
         self.arm_vehicle()
         self.takeoffAndMoveAway()
         self.do_RTL()
+
+        # take the log after the flight, not before it: this returns the
+        # most-recently-modified log, and a log opened just before this
+        # point - by the reboot above - can still be behind the previous
+        # one by mtime while its first writes sit in the buffer.  The
+        # flight then goes to a log we did not take, and Replay is handed
+        # one with no flight in it, which it faithfully replays as
+        # nothing:
+        #     Processed 0/108 messages, 0 errors
+        #     check_replay (logs/00000018.BIN) failed
+        # (163840 bytes, where its siblings were ~17MB)
+        current_log_filepath = self.current_onboard_log_filepath()
+        self.progress("Current log path: %s" % str(current_log_filepath))
 
         self.reboot_sitl()
 
@@ -20510,14 +20793,24 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.wait_sensor_state(mavutil.mavlink.MAV_SYS_STATUS_LOGGING, True, True, True)
         self.wait_gps_fix_type_gte(6, message_type="GPS2_RAW", verbose=True)
 
-        current_log_filepath = self.current_onboard_log_filepath()
-        self.progress("Current log path: %s" % str(current_log_filepath))
-
         self.change_mode("LOITER")
         self.wait_ready_to_arm(require_absolute=True)
         self.arm_vehicle()
         self.takeoffAndMoveAway()
         self.do_RTL()
+
+        # take the log after the flight, not before it: this returns the
+        # most-recently-modified log, and a log opened just before this
+        # point - by the reboot above - can still be behind the previous
+        # one by mtime while its first writes sit in the buffer.  The
+        # flight then goes to a log we did not take, and Replay is handed
+        # one with no flight in it, which it faithfully replays as
+        # nothing:
+        #     Processed 0/108 messages, 0 errors
+        #     check_replay (logs/00000018.BIN) failed
+        # (163840 bytes, where its siblings were ~17MB)
+        current_log_filepath = self.current_onboard_log_filepath()
+        self.progress("Current log path: %s" % str(current_log_filepath))
 
         self.reboot_sitl()
 
@@ -20536,7 +20829,11 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.reboot_sitl()
 
         log_difference = [x for x in new_onboard_logs if x not in old_onboard_logs]
-        return log_difference[1] # index depends on the reboots and ordering thereof in BeaconPosition!
+        # BeaconPosition flies each beacon backend in turn, so each of these
+        # logs holds a flight of its own.  Replay them all: taking the one
+        # with the most frames left the backend which got covered to a
+        # couple of percent of frame count, and so to chance.
+        return self.logs_with_replay_data(log_difference)
 
     def test_replay_optical_flow_bit(self):
         self.set_parameters({
@@ -20549,8 +20846,10 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         new_onboard_logs = sorted(self.log_list())
 
         log_difference = [x for x in new_onboard_logs if x not in old_onboard_logs]
-        print("log difference: %s" % str(log_difference))
-        return log_difference[0]
+        # OpticalFlowLimits reboots before the flight and again after it, so
+        # the flight is not the first of these logs; pick the log by what is
+        # in it rather than by its position in this list
+        return self.log_with_most_replay_data(log_difference)
 
     def test_replay_wind_and_airspeed_bit(self):
         self.set_parameters({
@@ -20572,9 +20871,6 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
         self.wait_sensor_state(mavutil.mavlink.MAV_SYS_STATUS_LOGGING, True, True, True)
 
-        current_log_filepath = self.current_onboard_log_filepath()
-        self.progress("Current log path: %s" % str(current_log_filepath))
-
         self.change_mode("LOITER")
         self.wait_ready_to_arm(require_absolute=True)
         # make sure airspeed is being used
@@ -20588,6 +20884,19 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             raise NotAchievedException("never fused airspeed")
 
         self.do_RTL()
+
+        # take the log after the flight, not before it: this returns the
+        # most-recently-modified log, and a log opened just before this
+        # point - by the reboot above - can still be behind the previous
+        # one by mtime while its first writes sit in the buffer.  The
+        # flight then goes to a log we did not take, and Replay is handed
+        # one with no flight in it, which it faithfully replays as
+        # nothing:
+        #     Processed 0/108 messages, 0 errors
+        #     check_replay (logs/00000018.BIN) failed
+        # (163840 bytes, where its siblings were ~17MB)
+        current_log_filepath = self.current_onboard_log_filepath()
+        self.progress("Current log path: %s" % str(current_log_filepath))
 
         self.reboot_sitl()
 
@@ -20614,9 +20923,6 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
         self.wait_sensor_state(mavutil.mavlink.MAV_SYS_STATUS_LOGGING, True, True, True)
 
-        current_log_filepath = self.current_onboard_log_filepath()
-        self.progress("Current log path: %s" % str(current_log_filepath))
-
         self.change_mode("LOITER")
         self.wait_ready_to_arm(require_absolute=False)
         # require_absolute=False does not wait for the EKF origin (and thus home)
@@ -20626,6 +20932,19 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.arm_vehicle()
         self.takeoffAndMoveAway()
         self.do_RTL()
+
+        # take the log after the flight, not before it: this returns the
+        # most-recently-modified log, and a log opened just before this
+        # point - by the reboot above - can still be behind the previous
+        # one by mtime while its first writes sit in the buffer.  The
+        # flight then goes to a log we did not take, and Replay is handed
+        # one with no flight in it, which it faithfully replays as
+        # nothing:
+        #     Processed 0/108 messages, 0 errors
+        #     check_replay (logs/00000018.BIN) failed
+        # (163840 bytes, where its siblings were ~17MB)
+        current_log_filepath = self.current_onboard_log_filepath()
+        self.progress("Current log path: %s" % str(current_log_filepath))
 
         self.customise_SITL_commandline([]) # implicit reboot
 
@@ -20913,42 +21232,44 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.customise_SITL_commandline([], model=model, wipe=True)
             self.assert_parameter_values(expected)
 
-    def FlyEachFrame(self):
-        '''Fly each supported internal frame'''
+    # frames FlyFrame cannot fly, and why.  These are turned into
+    # disabled_tests() entries so the per-frame tests report as skipped:
+    fly_each_frame_known_broken = {
+        'heli-compound': "wrong binary, different takeoff regime",
+        'heli-dual': "wrong binary, different takeoff regime",
+        'heli': "wrong binary, different takeoff regime",
+        'heli-gas': "wrong binary, different takeoff regime",
+        'heli-blade360': "wrong binary, different takeoff regime",
+        'heli-ddvptail': "wrong binary, different takeoff regime",
+        'heli-ddfptail': "wrong binary, different takeoff regime",
+        'heli-quad': "wrong binary, different takeoff regime",
+        "quad-can" : "needs CAN periph",
+    }
+
+    def FlyEachFrameTests(self):
+        '''one test per flyable internal frame; the single FlyEachFrame
+        test used to fly them all in sequence, which made it the
+        longest test in any suite - the tent-pole a parallel pool's
+        finish time hung from'''
+        return self.tests_for_each_frame(self.FlyFrame)
+
+    def FlyFrame(self, frame):
+        '''Fly a supported internal frame'''
         vinfo = vehicleinfo.VehicleInfo()
         copter_vinfo_options = vinfo.options[self.vehicleinfo_key()]
-        known_broken_frames = {
-            'heli-compound': "wrong binary, different takeoff regime",
-            'heli-dual': "wrong binary, different takeoff regime",
-            'heli': "wrong binary, different takeoff regime",
-            'heli-gas': "wrong binary, different takeoff regime",
-            'heli-blade360': "wrong binary, different takeoff regime",
-            'heli-ddvptail': "wrong binary, different takeoff regime",
-            'heli-ddfptail': "wrong binary, different takeoff regime",
-            'heli-quad': "wrong binary, different takeoff regime",
-            "quad-can" : "needs CAN periph",
-        }
-        for frame in sorted(copter_vinfo_options["frames"].keys()):
-            self.start_subtest("Testing frame (%s)" % str(frame))
-            if frame in known_broken_frames:
-                self.progress("Actually, no I'm not - it is known-broken (%s)" %
-                              (known_broken_frames[frame]))
-                continue
-            frame_bits = copter_vinfo_options["frames"][frame]
-            print("frame_bits: %s" % str(frame_bits))
-            if frame_bits.get("external", False):
-                self.progress("Actually, no I'm not - it is an external simulation")
-                continue
-            model = frame_bits.get("model", frame)
-            self.context_push()
-            frame_script = frame_bits.get('frame_example_script', None)
-            if frame_script is not None:
-                self.install_example_script_context(frame_script)
-            self.customise_SITL_commandline(
-                [],
-                model=model,
-                wipe=True,
-            )
+        frame_bits = copter_vinfo_options["frames"][frame]
+        print("frame_bits: %s" % str(frame_bits))
+        model = frame_bits.get("model", frame)
+        self.context_push()
+        frame_script = frame_bits.get('frame_example_script', None)
+        if frame_script is not None:
+            self.install_example_script_context(frame_script)
+        self.customise_SITL_commandline(
+            [],
+            model=model,
+            wipe=True,
+        )
+        if True:
             if frame_script is not None:
                 self.set_parameters({
                     "SCR_ENABLE": 1,
@@ -21166,8 +21487,8 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         if len(in_frame):
             raise NotAchievedException("Origin logged before the end of the current frame: %s" % str(in_frame))
 
-    def Replay(self):
-        '''test replay correctness'''
+    def replay_setup(self):
+        '''build the Replay tool and set the logging every replay test needs'''
         self.progress("Building Replay")
         self.build_replay()
         self.set_parameters({
@@ -21176,51 +21497,86 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             "LOG_FILE_BUFSIZE": 32767,
         })
 
-        bits = [
-            ('GPS', self.test_replay_gps_bit),
-            ('Trim', self.test_replay_trim_bit),
-            ('GPSForYaw', self.test_replay_gps_yaw_bit),
-            ('WindAndAirspeed', self.test_replay_wind_and_airspeed_bit),
-            ('BodyOdom', self.test_replay_body_odom_bit),
-            ('Beacon', self.test_replay_beacon_bit),
-            ('OpticalFlow', self.test_replay_optical_flow_bit),
-        ]
-        for (name, func) in bits:
-            self.start_subtest("%s" % name)
-            self.test_replay_bit(func)
+    def ReplayGPS(self):
+        '''test replay correctness of a GPS flight'''
+        self.replay_setup()
+        self.test_replay_bit(self.test_replay_gps_bit)
+
+    def ReplayTrim(self):
+        '''test replay correctness with significant AHRS_TRIM'''
+        self.replay_setup()
+        self.test_replay_bit(self.test_replay_trim_bit)
+
+    def ReplayGPSForYaw(self):
+        '''test replay correctness with GPS yaw'''
+        self.replay_setup()
+        self.test_replay_bit(self.test_replay_gps_yaw_bit)
+
+    def ReplayWindAndAirspeed(self):
+        '''test replay correctness with wind and airspeed'''
+        self.replay_setup()
+        self.test_replay_bit(self.test_replay_wind_and_airspeed_bit)
+
+    def ReplayBodyOdom(self):
+        '''test replay correctness with body-frame odometry'''
+        self.replay_setup()
+        self.test_replay_bit(self.test_replay_body_odom_bit)
+
+    def ReplayBeacon(self):
+        '''test replay correctness with beacons'''
+        self.replay_setup()
+        self.test_replay_bit(self.test_replay_beacon_bit)
+
+    def ReplayOpticalFlow(self):
+        '''test replay correctness with optical flow'''
+        self.replay_setup()
+        self.test_replay_bit(self.test_replay_optical_flow_bit)
 
     def test_replay_bit(self, bit):
 
         self.context_push()
-        current_log_filepath = bit()
+        # a bit which leaves behind more than one flight worth replaying
+        # returns them all; most return the single log they produced
+        current_log_filepaths = bit()
+        if isinstance(current_log_filepaths, str):
+            current_log_filepaths = [current_log_filepaths]
 
-        self.progress("Running replay on (%s) (%u bytes)" % (
-            (current_log_filepath, os.path.getsize(current_log_filepath))
-        ))
+        replay_log_filepaths = []
+        for current_log_filepath in current_log_filepaths:
+            self.progress("Running replay on (%s) (%u bytes)" % (
+                (current_log_filepath, os.path.getsize(current_log_filepath))
+            ))
 
-        # a log with dropped blocks is incomplete and cannot be replayed
-        # faithfully, so check before wasting time on the replay itself:
-        self.assert_log_has_no_dropped_blocks(current_log_filepath)
+            # a log with dropped blocks is incomplete and cannot be replayed
+            # faithfully, so check before wasting time on the replay itself:
+            self.assert_log_has_no_dropped_blocks(current_log_filepath)
 
-        self.zero_throttle()
-        self.run_replay(current_log_filepath)
-
-        replay_log_filepath = self.current_onboard_log_filepath()
+            self.zero_throttle()
+            replay_log_filepaths.append(self.run_replay(current_log_filepath))
 
         self.context_pop()
 
-        self.progress("Replay log path: %s" % str(replay_log_filepath))
-
         check_replay = util.load_local_module("Tools/Replay/check_replay.py")
 
-        ok = check_replay.check_log(replay_log_filepath, self.progress, verbose=True)
-        if not ok:
-            raise NotAchievedException("check_replay (%s) failed" % current_log_filepath)
+        for replay_log_filepath in replay_log_filepaths:
+            self.progress("Replay log path: %s" % str(replay_log_filepath))
+
+            ok = check_replay.check_log(replay_log_filepath, self.progress, verbose=True)
+            if not ok:
+                # name the log which was checked, not the one Replay read:
+                # reporting the input sends whoever reads the failure to a
+                # flight log, which has no replayed messages in it at all
+                # and so "fails" the check however healthy the replay was.
+                raise NotAchievedException("check_replay (%s) failed" % replay_log_filepath)
 
     def DefaultIntervalsFromFiles(self):
         '''Test setting default mavlink message intervals from files'''
         ex = None
-        intervals_filepath = util.reltopdir("message-intervals-chan0.txt")
+        # the autopilot reads this file relative to its working directory;
+        # under parallel testing that is the per-instance directory (which is
+        # also this process's cwd), so use a cwd-relative path rather than an
+        # absolute repo-root one:
+        intervals_filepath = "message-intervals-chan0.txt"
         self.progress("Using filepath (%s)" % intervals_filepath)
         try:
             with open(intervals_filepath, "w") as f:
@@ -22001,9 +22357,14 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
                 raise NotAchievedException("Moved too fast (%f>%f)" %
                                            (math.degrees(m.yawspeed), 5*degsecond))
         self.install_message_hook_context(rate_watcher)
+        # we inherit whatever heading the previous test left the vehicle
+        # on, so these have to be wrapped: the handler takes param1 as
+        # an absolute angle and rejects anything outside [0,360], and a
+        # vehicle left pointing at 354 gave a target of 414 and a bare
+        # MAV_RESULT_FAILED.
         self.progress("Yaw CW 60 degrees")
-        target = initial_heading + 60
-        part_way_target = initial_heading + 10
+        target = (initial_heading + 60) % 360
+        part_way_target = (initial_heading + 10) % 360
         command(
             mavutil.mavlink.MAV_CMD_CONDITION_YAW,
             p1=target,     # target angle
@@ -22016,7 +22377,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
         self.progress("Yaw CCW 60 degrees")
         target = initial_heading
-        part_way_target = initial_heading + 30
+        part_way_target = (initial_heading + 30) % 360
         command(
             mavutil.mavlink.MAV_CMD_CONDITION_YAW,
             p1=target,  # target angle
@@ -23642,6 +24003,16 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.BrakeMode,
             self.ThrottleFailsafePassthrough,
             self.ThrottleFailsafeValue,
+            self.GCSFailsafeSmartRTLTwice,
+            self.GCSFailsafeDisabled,
+            self.GCSFailsafeRecoveryRTL,
+            self.GCSFailsafeRecoveryRTLWithTimeout,
+            self.GCSFailsafeRTLComplete,
+            self.GCSFailsafeLand,
+            self.GCSFailsafeSmartRTL,
+            self.GCSFailsafeSmartRTLLand,
+            self.GCSFailsafeInvalidValue,
+            self.GCSFailsafeOptions,
             self.BatteryMissing,
             self.VibrationFailsafe,
             self.VibrationCompensationThrottle,
@@ -23664,7 +24035,6 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.mission_NAV_LOITER_TURNS_zero_radius,
             self.SixCompassCalibrationAndReordering,
             self.AltEstimation,
-            self.FlyEachFrame,
             self.GPSBlendingLog,
             self.GPSBlendingAffinity,
             self.ProximitySensors,
@@ -23702,7 +24072,6 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         ret = ([
             self.AuxFunctionsInMission,
             self.ThrowModeRPMMin,
-            self.GCSFailsafe,
             self.StabilityPatch,
             self.AC_Avoidance_Proximity_AVOID_ALT_MIN,
             self.SetpointGlobalPos,
@@ -23785,7 +24154,15 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.FenceRelativeToOriginMaxAltHomeAbove,
             self.FenceRelativeToTerrainMaxAlt,
             self.FenceRelativeToTerrainMinAlt,
-            self.RefindGPS,
+            # speedup: the vehicle has to still be airborne when we
+            # refind the GPS and ask for RTL, and the LAND it is doing
+            # meanwhile is racing the framework round trips which restore
+            # GPS1_TYPE and change mode.  Those are bounded in wall clock,
+            # so the simulated time they consume scales with the achieved
+            # speedup - at the default it reached 55s, as long as the
+            # descent itself, and RTL was commanded one second after
+            # touchdown.
+            Test(self.RefindGPS, speedup=10),
             self.EK3SrcSwitchPosDownReset,
             self.AP_Avoidance,
             self.AP_AvoidanceVertical,
@@ -23881,6 +24258,11 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.CompassLearnCopyFromSIM,
             self.IgnorePilotYaw,
         ])
+        # the per-frame flights live here, in the shortest of the suites
+        # CI runs, so that CI flies them at all - and all in the one
+        # suite, as splitting them across suites would have several
+        # containers each paying a frame rebuild
+        ret.extend(self.FlyEachFrameTests())
         return ret
 
     def ScriptMountPOI(self):
@@ -24777,7 +25159,16 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         ]
         self.correct_wp_seq_numbers(items)
         self.check_fence_upload_download(items)
-        self.takeoff(5, mode='STABILIZE')
+        # ALT_HOLD rather than STABILIZE: we have to cover the 50m to the
+        # inner fence while pitched over, and in STABILIZE that costs
+        # cos(pitch) of the vertical thrust with the stick at hover.  The
+        # vehicle sank from the ~9m it coasted to and hit the ground at
+        # about 45m out, just short of the fence.  How high it coasts
+        # depends on where takeoff()'s altitude polling happens to land,
+        # so this was a race rather than a fixed shortfall.  Fence
+        # breach detection is what is under test here, not manual
+        # altitude control.
+        self.takeoff(5, mode='ALT_HOLD')
         self.set_rc(2, 1200)
         self.wait_statustext("Polygon fence breached")
         self.set_rc(2, 1500)
@@ -24832,7 +25223,8 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
         self.context_set_speedup(1)
 
-        # Push west; avoidance should hold vehicle near inner boundary of original fence.
+        # Push forward (west at the default spawn heading); avoidance
+        # should hold vehicle near inner boundary of original fence.
         self.set_rc(2, 1300)
         inner_radius = fence_radius - fence_margin
         self.wait_distance_to_home(
@@ -24842,20 +25234,24 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             minimum_duration=20,
         )
 
-        # Move home West. The fence boundary follows home, so avoidance must
-        # allow the vehicle to advance to the new boundary. A correct
-        # implementation queries AP::ahrs().get_home() for the circle centre;
-        # a broken one uses the stale EKF-origin offset and keeps the vehicle
-        # pinned to the old boundary (8m short of the new inner_radius).
-        new_home = self.offset_location_ne(
-            self.home_position_as_location(), 0, -10,
+        # Move home 10m further along the direction of travel. The fence
+        # boundary follows home, so avoidance must allow the vehicle to
+        # advance to the new boundary. A correct implementation queries
+        # AP::ahrs().get_home() for the circle centre; a broken one uses
+        # the stale EKF-origin offset and keeps the vehicle pinned to the
+        # old boundary (8m short of the new inner_radius).
+        home = self.home_position_as_location()
+        travel_bearing = self.get_bearing(home, self.get_location())
+        new_home = self.offset_location_heading_distance(
+            home, travel_bearing, 10,
         )
         self.set_home(new_home)
         self.poll_home_position()
 
         # distance_to_home now measures from the new home.  With correct
-        # avoidance the vehicle advances West until it reaches inner_radius
-        # from the new home and stabilises there.
+        # avoidance the vehicle continues along its direction of travel
+        # until it reaches inner_radius from the new home and stabilises
+        # there.
         self.wait_distance_to_home(
             inner_radius - 1,
             fence_radius + 1,
@@ -25753,11 +26149,15 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             "SIM_CLAMP_CH": clamp_ch,
         })
 
-        self.takeoff(1, mode='LOITER')
+        self.change_mode('LOITER')
+        self.wait_ready_to_arm()
 
         self.context_push()
         self.context_collect('STATUSTEXT')
         self.progress("Ensure can't take off with clamp in place")
+        # grab before flying anything: the simulated clamp only grabs
+        # within 0.5m of home, so grabbing after a takeoff is a race
+        # against the climb leaving that sphere
         self.run_cmd(mavutil.mavlink.MAV_CMD_DO_SET_SERVO, p1=11, p2=2000)
         self.wait_statustext("SITL: Clamp: grabbed vehicle", check_context=True)
         self.arm_vehicle()
@@ -26407,7 +26807,6 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
     def AHRSOriginRecorded(self):
         """Test AHRS option to record and reuse origin"""
-        self.context_push()
 
         # The firmware writes these itself once the origin is known, so
         # register them now, while they are still as the session started;
@@ -26437,10 +26836,13 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.assert_parameter_value('AHRS_ORIGIN_ALT', 584, epsilon=10)
 
         # enable optical flow and rangefinder
-        self.set_parameter("SIM_FLOW_ENABLE", 1)
-        self.set_parameter("FLOW_TYPE", 10)
-        self.set_analog_rangefinder_parameters()
-        self.configure_EKFs_to_use_optical_flow_instead_of_GPS()
+        p = {
+            "SIM_FLOW_ENABLE": 1,
+            "FLOW_TYPE": 10,
+        }
+        p.update(self.analog_rangefinder_parameters())
+        p.update(self.parameters_for_EKFs_to_use_optical_flow_instead_of_GPS())
+        self.set_parameters(p)
         self.reboot_sitl()
 
         # wait for origin to be set
@@ -26452,9 +26854,6 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.arm_vehicle()
         self.takeoff(10, mode="LOITER")
         self.do_RTL()
-
-        # restore params to original values
-        self.context_pop()
 
     def ReadOnlyDefaults(self):
         '''test that defaults marked "readonly" can't be set'''
@@ -26496,11 +26895,23 @@ RTL_ALT_M 111
         self.mavproxy_load_module(mavproxy, 'ftp')
         mavproxy.send(f"param ftpload {new_values_filepath.name}\n")
         mavproxy.expect("Loaded")
-        self.delay_sim_time(1, reason="parameter write to be processed")
+        # "Loaded" is MAVProxy reading the file; pushing the values by
+        # FTP is wall-clock work, and the delay_sim_time(1) which stood
+        # here is 62ms of wall clock at speedup 16 - not enough on a
+        # machine running the suite --parallel.  Wait for the writable
+        # parameter to take its new value, which is proof the load was
+        # processed; only then does asserting that the readonly one
+        # withstood it mean anything.
+        tstart = time.monotonic()
+        while True:
+            if abs(self.get_parameter("RTL_ALT_M") - 111) < 0.5:
+                break
+            if time.monotonic() - tstart > 30:
+                raise NotAchievedException("ftpload did not take effect")
+            time.sleep(0.5)
         self.stop_mavproxy(mavproxy)
 
         self.assert_parameter_value("DISARM_DELAY", 77)
-        self.assert_parameter_value("RTL_ALT_M", 111)
         self.assert_parameter_value('RTL_ALT_FINAL_M', 101)
 
     def DefaultsCommaList(self):
@@ -26656,7 +27067,16 @@ RTL_ALT_M 111
         self.install_example_script_context("Copter_Motors_6DoF.lua")
         self.reboot_sitl()
 
-        self.wait_statustext("6DoF Copter quad scripting", timeout=30, check_context=True)
+        # the script's own gcs:send_text() is a one-shot emitted while
+        # the vehicle is still booting - before our link is active
+        # again after the reboot - so ArduPilot drops it on the floor.
+        # Ask for the banner instead; it carries the frame string the
+        # script sets, so it proves the scripting motor matrix came up:
+        self.run_cmd(mavutil.mavlink.MAV_CMD_DO_SEND_BANNER)
+        # the banner formats "Frame: %s" into a 30-byte buffer
+        # (GCS_MAVLink_Copter.cpp), so the frame string arrives cut
+        # short - match only as far as it is intact:
+        self.wait_statustext("Frame: 6DoF Copter quad", timeout=30, check_context=True)
         self.wait_ready_to_arm()
 
         self.upload_simple_relhome_mission([
@@ -26965,6 +27385,17 @@ return update()
         self.set_parameter("COMPASS_LEARN", 2)  # 2 is Copy-from-EKF
 
         self.fly_compass_learning_manoeuvres()
+        # the offsets are copied out of the EKF as we disarm, and only
+        # if its magnetic field states have converged - see
+        # NavEKF3_core::getMagOffsets(), which requires the mag state
+        # variances below 5e-6.  Flying the manoeuvres above does not
+        # guarantee that has happened, and when it has not the copy is
+        # silently skipped: the failure then surfaces as a parameter
+        # which never changed, with nothing to say why.  Wait for the
+        # filter to agree it has converged, so that a failure here
+        # names the reason instead.
+        self.wait_ekf_compass_variance_converged()
+
         return new_compass_ofs_x
 
     def CompassLearnDisabledDoesNotSave(self):
@@ -27433,7 +27864,14 @@ return update()
         '''calibrate AHRS trim using RC input'''
         self.progress("Making earth frame same as body frame")  # because I'm lazy
         self.takeoff(5, mode='GUIDED')
-        self.guided_achieve_heading(0, direction=1, accuracy=1)
+        # let the vehicle take the short way round.  We inherit whatever
+        # heading the previous test left, and forcing clockwise makes the
+        # turn up to 359 degrees - at the 10deg/s this command requests
+        # that is 35.9s, past wait_heading()'s 30s budget.  Starting from
+        # 49 degrees it needed 311 and managed 301, timing out 10 short
+        # while turning at exactly the rate it was asked for.  Choosing
+        # the direction bounds the turn at 180 degrees, or 18s.
+        self.guided_achieve_heading(0, accuracy=1)
         self.do_land()
 
         self.set_parameters({
@@ -27441,6 +27879,8 @@ return update()
         })
 
         param_last_check_time = 0
+        roll_dz = self.get_parameter('RC1_DZ')
+        pitch_dz = self.get_parameter('RC2_DZ')
         for mode in ['STABILIZE', 'ALT_HOLD']:
             self.set_parameters({
                 'AHRS_TRIM_X': 0.1,
@@ -27456,19 +27896,39 @@ return update()
                 if now - tstart > 30:
                     raise ValueError(f"Failed to reduce trims in {mode}!")
                 lpn = self.assert_receive_message('LOCAL_POSITION_NED')
-                delta = 40
-                deadband = 0.1  # m/s; don't trim against residual drift
-                roll_input = 1500
-                if lpn.vx > deadband:
-                    roll_input -= delta
-                elif lpn.vx < -deadband:
-                    roll_input += delta
+                # AUTOTRIM integrates the attitude target into the trim
+                # at a constant rate, so it has no equilibrium while a
+                # stick is held off centre.  A fixed-step input against
+                # the vehicle's response lag therefore sweeps the trim
+                # monotonically past zero to the clamp, and the test
+                # only passed if its once-a-second sample happened to
+                # land in the window on the way through.  Hold the stick
+                # in proportion to the drift, as a pilot would, so that
+                # the trim rate falls to zero as the drift does.
+                gain = 40  # PWM per m/s of drift
+                limit = 100  # maximum deflection from centre
+                # a small deadband only; with proportional input a
+                # large one leaves a standing trim error, because the
+                # stick centres and the trim stops moving while drift
+                # remains
+                deadband = 0.02  # m/s
 
-                pitch_input = 1500
-                if lpn.vy > deadband:
-                    pitch_input += delta
-                elif lpn.vy < -deadband:
-                    pitch_input -= delta
+                def stick_offset(v, dz):
+                    if abs(v) < deadband:
+                        return 0
+                    # step past the channel dead zone: inside it the
+                    # stick produces no attitude target at all, so the
+                    # trim stops moving while drift remains
+                    return int(round(math.copysign(min(dz + gain * abs(v), limit), v)))
+
+                # the heading was set to north above so that the earth
+                # frame and the body frame agree: vx is therefore the
+                # forward axis, corrected with pitch, and vy the right
+                # axis, corrected with roll.  Correcting vx with roll
+                # and vy with pitch feeds each axis back through the
+                # other and cannot converge.
+                roll_input = 1500 - stick_offset(lpn.vy, roll_dz)
+                pitch_input = 1500 + stick_offset(lpn.vx, pitch_dz)
                 self.set_rc_from_map({
                     1: roll_input,
                     2: pitch_input,
@@ -27644,6 +28104,14 @@ return update()
 
     def RCOverridesNoRCReceiver(self):
         '''test RC override timeout with no RC receiver present'''
+        # the overrides are sent from this process per received
+        # ATTITUDE, so their delivery rate is wall-bound while the
+        # firmware's override timeout counts simulated time; on a
+        # loaded machine at unlimited speedup the stream cannot make
+        # every timeout window and the vehicle falls into RC failsafe
+        # mid-takeoff ("Failed to attain Altitude want 25.0, reached
+        # 0.011").  Bound the ratio.
+        self.context_set_speedup(10)
         self.set_parameters({
             "MAV_GCS_SYSID": 250,
             "SIM_RC_FAIL": 1,  # no-pulses
@@ -28554,7 +29022,13 @@ return update, 1000
             self.SMART_RTL_EnterLeave,
             self.SMART_RTL_Repeat,
             self.RTL_TO_RALLY,
-            self.Replay,
+            self.ReplayGPS,
+            self.ReplayTrim,
+            self.ReplayGPSForYaw,
+            self.ReplayWindAndAirspeed,
+            self.ReplayBodyOdom,
+            self.ReplayBeacon,
+            self.ReplayOpticalFlow,
             self.ReplayShortMessage,
             self.ReplayOriginFrame,
             self.GroundEffectCompensation_touchDownExpected,
@@ -29022,7 +29496,7 @@ return update()
         ret.extend(self.tests2d())
         return ret
 
-    def disabled_tests(self):
+    def copter_disabled_tests(self):
         return {
             "GroundEffectCompensation_takeOffExpected": "Flapping",
             "GroundEffectCompensation_touchDownExpected": "Flapping",
@@ -29032,6 +29506,12 @@ return update()
             "RTLStoppingDistanceSpeed": "Currently fails due to vehicle going off-course",
             "ScriptingOSD": "Requires SFML which is not available in CI",
         }
+
+    def disabled_tests(self):
+        ret = self.copter_disabled_tests()
+        for (frame, reason) in self.fly_each_frame_known_broken.items():
+            ret["FlyFrame_%s" % frame] = reason
+        return ret
 
 
 class AutoTestCopterTests1a(AutoTestCopter):

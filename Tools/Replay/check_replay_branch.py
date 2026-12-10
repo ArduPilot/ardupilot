@@ -114,6 +114,27 @@ class CheckReplayBranch(BuildScriptBase):
     def get_logs(self):
         return sorted(glob.glob("logs/*.BIN"))
 
+    def replay_test_names(self, vehicle):
+        '''the vehicle's Replay tests, as the checked-out tree names them'''
+        # Copter runs one test per replay scenario (ReplayGPS, ReplayTrim,
+        # ...) while the other vehicles have a single Replay test, so ask the
+        # tree rather than hard-coding either shape here - autotest.py exits
+        # non-zero if it is given a test name the vehicle does not have.
+        listing = subprocess.check_output(
+            ["Tools/autotest/autotest.py", "--list-subtests-for-vehicle", vehicle],
+            text=True,
+        )
+        names = [x for x in listing.split() if x.startswith("Replay")]
+        if "Replay" in names:
+            # the unsplit shape.  A tree can carry Replay alongside other
+            # Replay-prefixed tests (master has ReplayShortMessage and
+            # ReplayOriginFrame today), and this script has always run just
+            # Replay there, so keep doing that.
+            return ["Replay"]
+        if not names:
+            raise ValueError(f"{vehicle} has no Replay tests")
+        return names
+
     def run_autotest_replay_on_master(self, vehicle):
         # remember where we were; may be a sha1 if in detached-HEAD state:
         old_branch = self.find_current_git_branch_or_sha1()
@@ -133,7 +154,8 @@ class CheckReplayBranch(BuildScriptBase):
         if self.no_clean:
             args.append("--no-clean")
 
-        args.extend([f"build.{vehicle}", f"test.{vehicle}.Replay"])
+        tests = ",".join(self.replay_test_names(vehicle))
+        args.extend([f"build.{vehicle}", f"test.{vehicle}.{tests}"])
 
         subprocess.check_call(args) # actually run the test
 

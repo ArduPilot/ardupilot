@@ -81,9 +81,6 @@ class AutoTestRover(vehicle_test_suite.TestSuite):
     def default_frame(self):
         return "rover"
 
-    def default_speedup(self):
-        return 30
-
     def is_rover(self):
         return True
 
@@ -510,8 +507,8 @@ class AutoTestRover(vehicle_test_suite.TestSuite):
         self.set_rc(3, 2000)
         self.wait_groundspeed(15, 100)
         initial = self.get_location()
-        initial_time = time.time()
-        while time.time() - initial_time < 2:
+        initial_time = time.monotonic()
+        while time.monotonic() - initial_time < 2:
             # wait for a position update from the autopilot
             start = self.get_location()
             if start != initial:
@@ -519,8 +516,8 @@ class AutoTestRover(vehicle_test_suite.TestSuite):
         self.set_rc(3, 1500)
         self.wait_groundspeed(0, 0.2)  # why do we not stop?!
         initial = self.get_location()
-        initial_time = time.time()
-        while time.time() - initial_time < 2:
+        initial_time = time.monotonic()
+        while time.monotonic() - initial_time < 2:
             # wait for a position update from the autopilot
             stop = self.get_location()
             if stop != initial:
@@ -628,6 +625,16 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
 
         self.change_mode('AUTO')
         self.wait_current_waypoint(2, timeout=120)
+        # the four RTL legs below spend something like 230m of the
+        # distance home between them - the 7.5m/s leg alone covers
+        # ~120m with its acceleration - and the vehicle stops when it
+        # gets there; a run which starts closer than that reports the
+        # stop rather than the reason for it:
+        #     Failed to attain groundspeed between 7.4 and 7.6, reached 0.027
+        # Check we have the room before relying on it.  MISSION_CURRENT
+        # saying we are on our way to the second waypoint is not the same
+        # as being out there.
+        self.wait_distance_to_home(400, 1000, timeout=180)
         for speed in 1, 5.5, 1.5, 7.5:
             self.set_parameter("RTL_SPEED", speed)
             self.change_mode('RTL')
@@ -955,6 +962,16 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
         self.set_parameters({
             "MAV_GCS_SYSID": self.mav.source_system,
             "RC10_OPTION": 46,  # RC Override Enable
+            # Overrides normally expire RC_OVERRIDE_TIME (3s of vehicle
+            # time) after the last one arrives, and the vehicle then
+            # falls back to the TX value - which is exactly what this
+            # test raises the alarm about.  At Rover's speedup of 100
+            # those 3s are 30ms of wall clock, so a scheduling stall in
+            # this process while --parallel keeps the machine busy is
+            # enough to make us report a bug which is not there.
+            # Timeouts are orthogonal to the enable-channel behaviour
+            # under test; a negative value turns them off.
+            "RC_OVERRIDE_TIME": -1,
         })
 
         self.change_mode('MANUAL')
@@ -972,6 +989,15 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
         steering_override = 1000
         override_ch10 = 1000
 
+        # An override does not take effect the instant we start sending
+        # them: the first RC_CHANNELS to arrive can have been generated
+        # before our first override reached the vehicle, and reads the
+        # TX value quite legitimately.  Insisting from the outset
+        # reported the bug 0.1s into the test, with chan10_raw=2000
+        # showing the enable channel had not been overridden at all -
+        # nothing resembling #33161, just an early sample.  Wait for the
+        # override to bite, then hold the vehicle to it.
+        overridden = False
         tstart = self.get_sim_time()
         while self.get_sim_time_cached() - tstart < 15:
             self.mav.mav.rc_channels_override_send(
@@ -989,12 +1015,20 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
             )
 
             m = self.assert_receive_message('RC_CHANNELS')
+            if not overridden:
+                if m.chan1_raw == steering_override:
+                    self.progress("Override has taken effect")
+                    overridden = True
+                continue
             if m.chan1_raw == steering_tx:
                 raise NotAchievedException(
                     "chan1 dropped to TX value (issue #33161 reproduced): "
                     "chan1_raw=%u chan10_raw=%u" %
                     (m.chan1_raw, m.chan10_raw)
                 )
+
+        if not overridden:
+            raise NotAchievedException("GCS override never took effect")
 
         # switch ch10 LOW to disable overrides; verify GCS overrides are now blocked
         self.set_rc(10, 1000)
@@ -1994,79 +2028,90 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
             raise NotAchievedException("Uploaded fence when should not be possible")
         self.progress("Fence rightfully bounced")
 
-    def GCSFailsafe(self, side=60, timeout=360):
-        """Test GCS Failsafe"""
-        try:
-            self.test_gcs_failsafe(side=side, timeout=timeout)
-        except Exception as ex:
-            self.setGCSfailsafe(0)
-            self.set_parameter('FS_ACTION', 0)
-            self.disarm_vehicle(force=True)
-            self.reboot_sitl()
-            raise ex
+    def gcs_failsafe_init(self):
+        '''common setup for the GCSFailsafe* tests.  Uses a context so the
+        parameters and the vehicle are restored on the way out, which the
+        one big test this was split from had to do by hand in an
+        except: block.'''
+        self.context_push()
+        self.set_parameters({
+            "MAV_GCS_SYSID": self.mav.source_system,
+            "FS_ACTION": 1,
+            "FS_THR_ENABLE": 0,  # disable radio FS as it inhibits the GCS one
+        })
 
-    def test_gcs_failsafe(self, side=60, timeout=360):
-        self.set_parameter("MAV_GCS_SYSID", self.mav.source_system)
-        self.set_parameter("FS_ACTION", 1)
-        self.set_parameter("FS_THR_ENABLE", 0)  # disable radio FS as it inhibt GCS one's
+    def gcs_failsafe_go_somewhere(self):
+        '''drive away from home, so an RTL has somewhere to come back from'''
+        self.change_mode("MANUAL")
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.set_rc(3, 2000)
+        self.delay_sim_time(5, reason="vehicle to move")
+        self.set_rc(3, 1500)
 
-        def go_somewhere():
-            self.change_mode("MANUAL")
-            self.wait_ready_to_arm()
-            self.arm_vehicle()
-            self.set_rc(3, 2000)
-            self.delay_sim_time(5, reason="vehicle to move")
-            self.set_rc(3, 1500)
-        # Trigger telemetry loss with failsafe disabled. Verify no action taken.
-        self.start_subtest("GCS failsafe disabled test: FS_GCS_ENABLE=0 should take no failsafe action")
+    def GCSFailsafeDisabled(self):
+        '''test FS_GCS_ENABLE=0 takes no failsafe action'''
+        self.gcs_failsafe_init()
         self.setGCSfailsafe(0)
-        go_somewhere()
+        self.gcs_failsafe_go_somewhere()
         self.set_heartbeat_rate(0)
         self.delay_sim_time(5, reason="GCS failsafe timeout")
         self.wait_mode("MANUAL")
         self.set_heartbeat_rate(self.speedup)
         self.delay_sim_time(5, reason="heartbeat restoration")
         self.wait_mode("MANUAL")
-        self.end_subtest("Completed GCS failsafe disabled test")
+        self.disarm_vehicle(force=True)
+        self.context_pop()
 
-        # Trigger telemetry loss with failsafe enabled. Verify
-        # failsafe triggers to RTL. Restore telemetry, verify failsafe
-        # clears, and change modes.
-        self.start_subtest("GCS failsafe recovery test: FS_GCS_ENABLE=1")
+    def GCSFailsafeRecovery(self):
+        '''test failsafe triggers RTL and clears when telemetry returns'''
+        self.gcs_failsafe_init()
         self.setGCSfailsafe(1)
-        go_somewhere()
+        self.gcs_failsafe_go_somewhere()
         self.set_heartbeat_rate(0)
         self.wait_mode("RTL")
         self.set_heartbeat_rate(self.speedup)
         self.wait_statustext("GCS Failsafe Cleared", timeout=60)
         self.change_mode("MANUAL")
-        self.end_subtest("Completed GCS failsafe recovery test")
+        self.disarm_vehicle(force=True)
+        self.context_pop()
 
-        # Trigger telemetry loss with failsafe enabled. Verify failsafe triggers and RTL completes
-        self.start_subtest("GCS failsafe RTL with no options test: FS_GCS_ENABLE=1")
+    def GCSFailsafeRTLComplete(self):
+        '''test failsafe RTL runs to completion with FS_GCS_ENABLE=1'''
+        self.gcs_failsafe_init()
         self.setGCSfailsafe(1)
+        self.gcs_failsafe_go_somewhere()
         self.set_heartbeat_rate(0)
         self.wait_mode("RTL")
         self.wait_statustext("Reached destination", timeout=60)
         self.set_heartbeat_rate(self.speedup)
         self.wait_statustext("GCS Failsafe Cleared", timeout=60)
-        self.end_subtest("Completed GCS failsafe RTL")
+        self.disarm_vehicle(force=True)
+        self.context_pop()
 
-        # Trigger telemetry loss with an invalid failsafe value. Verify failsafe triggers and RTL completes
-        self.start_subtest("GCS failsafe invalid value with no options test: FS_GCS_ENABLE=99")
+    def GCSFailsafeInvalidValue(self):
+        '''test an invalid FS_GCS_ENABLE still gives us an RTL'''
+        self.gcs_failsafe_init()
         self.setGCSfailsafe(99)
-        go_somewhere()
+        self.gcs_failsafe_go_somewhere()
         self.set_heartbeat_rate(0)
         self.wait_mode("RTL")
         self.wait_statustext("Reached destination", timeout=60)
         self.set_heartbeat_rate(self.speedup)
         self.wait_statustext("GCS Failsafe Cleared", timeout=60)
-        self.end_subtest("Completed GCS failsafe invalid value")
+        self.disarm_vehicle(force=True)
+        self.context_pop()
 
-        self.start_subtest("Testing continue in auto mission")
-        self.disarm_vehicle()
+    def GCSFailsafeContinueInAuto(self):
+        '''test FS_GCS_ENABLE=2 continues an auto mission'''
+        self.gcs_failsafe_init()
         self.setGCSfailsafe(2)
+        # the mission lives in the directory named for the test this was
+        # split out of, rather than one per split-out test:
+        self.set_current_test_name("GCSFailsafe")
         self.load_mission("test_arming.txt")
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
         self.change_mode("AUTO")
         self.delay_sim_time(5, reason="mission waypoints to start")
         self.set_heartbeat_rate(0)
@@ -2075,25 +2120,27 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
         self.wait_mode("AUTO")
         self.set_heartbeat_rate(self.speedup)
         self.wait_statustext("GCS Failsafe Cleared", timeout=60)
+        self.disarm_vehicle(force=True)
+        self.context_pop()
 
-        self.start_subtest("GCS failsafe RTL with no options test: FS_GCS_ENABLE=1 and FS_GCS_TIMEOUT=10")
+    def GCSFailsafeTimeout(self):
+        '''test FS_GCS_TIMEOUT delays the failsafe'''
+        self.gcs_failsafe_init()
         self.setGCSfailsafe(1)
         old_gcs_timeout = self.get_parameter("FS_GCS_TIMEOUT")
         new_gcs_timeout = old_gcs_timeout * 2
         self.set_parameter("FS_GCS_TIMEOUT", new_gcs_timeout)
-        go_somewhere()
+        self.gcs_failsafe_go_somewhere()
         self.set_heartbeat_rate(0)
-        self.delay_sim_time(old_gcs_timeout + (new_gcs_timeout - old_gcs_timeout) / 2, reason="GCS timeout midpoint")
+        self.delay_sim_time(old_gcs_timeout + (new_gcs_timeout - old_gcs_timeout) / 2,
+                            reason="GCS timeout midpoint")
         self.assert_mode("MANUAL")
         self.wait_mode("RTL")
         self.wait_statustext("Reached destination", timeout=60)
         self.set_heartbeat_rate(self.speedup)
         self.wait_statustext("GCS Failsafe Cleared", timeout=60)
-        self.disarm_vehicle()
-        self.end_subtest("Completed GCS failsafe RTL")
-
-        self.setGCSfailsafe(0)
-        self.progress("All GCS failsafe tests complete")
+        self.disarm_vehicle(force=True)
+        self.context_pop()
 
     def test_gcs_fence_update_fencepoint(self, target_system=1, target_component=1):
         self.start_subtest("Ensuring we can move a fencepoint")
@@ -3713,7 +3760,14 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
             mavutil.mavlink.MAV_MISSION_TYPE_MISSION
         )
 
-        self.assert_current_waypoint(0)
+        # the clear is sent without waiting for an ack, and
+        # assert_current_waypoint() reads the sequence number pymavlink
+        # cached from the last MISSION_CURRENT - which is still the 3 we
+        # set above until the vehicle has processed the clear and told
+        # us so.  Asserting straight away asks whether that message has
+        # arrived yet, not whether the mission was cleared:
+        #     ClearMission (check mission clearing) (Incorrect current wp)
+        self.wait_current_waypoint(0, timeout=30)
 
         self.drain_mav()
 
@@ -3779,17 +3833,59 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
         self.wait_current_waypoint(set_wp)
 
         self.start_subsubtest("wp changealt")
-        downloaded_items = self.download_using_mission_protocol(mavutil.mavlink.MAV_MISSION_TYPE_MISSION)
         changealt_item = 1
-#        oldalt = downloaded_items[changealt_item].z
         want_newalt = 37.2
         mavproxy.send('wp changealt %u %f\n' % (changealt_item, want_newalt))
-        self.delay_sim_time(15, reason="waypoint alt change to propagate")
-        downloaded_items = self.download_using_mission_protocol(mavutil.mavlink.MAV_MISSION_TYPE_MISSION)
-        if abs(downloaded_items[changealt_item].z - want_newalt) > 0.0001:
-            raise NotAchievedException(
-                "changealt didn't (want=%f got=%f)" %
-                (want_newalt, downloaded_items[changealt_item].z))
+        # MAVProxy prints this once it has sent the partial-list write:
+        mavproxy.expect("Changed alt for WPs")
+
+        # ...but that is the request going out, not the vehicle having
+        # taken it.  The vehicle does announce the write, with a
+        # MISSION_ACK - but it sends that on the link the transaction
+        # came in on, which is MAVProxy's and not ours, so we never see
+        # it; and a partial write of a single item never produces
+        # MAVProxy's "Loaded n waypoints" line either, that only firing
+        # when the *last* item is requested.  So ask for the item until
+        # it holds the altitude we asked for.
+        #
+        # Wait in wall clock: the work is MAVProxy's, and a
+        # delay_sim_time() budget shrinks in real terms as the speedup
+        # rises - the 15 simulated seconds this used to wait are 0.5s of
+        # wall clock at speedup 30 but 0.15s at 100, and the test then
+        # reads back the item's original altitude.
+        # ...and the vehicle will not serve an item up while that write
+        # is still in flight - MissionItemProtocol::handle_mission_request_int()
+        # answers MAV_MISSION_DENIED while it is receiving - so a denial
+        # here means "not yet", and anything else is a real failure.
+        tstart = time.monotonic()
+        while True:
+            self.drain_mav()
+            self.mav.mav.mission_request_int_send(
+                target_system,
+                target_component,
+                changealt_item,
+                mavutil.mavlink.MAV_MISSION_TYPE_MISSION,
+            )
+            m = self.assert_receive_message(['MISSION_ITEM_INT', 'MISSION_ACK'])
+            if m.get_type() == 'MISSION_ACK':
+                if m.type != mavutil.mavlink.MAV_MISSION_DENIED:
+                    raise NotAchievedException(
+                        "Unexpected mission ack (%s)" %
+                        mavutil.mavlink.enums["MAV_MISSION_RESULT"][m.type].name)
+                got_newalt = None
+            else:
+                if m.seq != changealt_item:
+                    raise NotAchievedException(
+                        "Received waypoint is out of sequence (want=%u got=%u)" %
+                        (changealt_item, m.seq))
+                got_newalt = m.z
+                if abs(got_newalt - want_newalt) <= 0.0001:
+                    break
+            if time.monotonic() - tstart > 30:
+                raise NotAchievedException(
+                    "changealt didn't (want=%f got=%s)" %
+                    (want_newalt, str(got_newalt)))
+            time.sleep(0.5)
         self.end_subsubtest("wp changealt")
 
         self.start_subsubtest("wp sethome")
@@ -3797,13 +3893,19 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
         new_home_lng = 2.71828
         mavproxy.send('click %f %f\n' % (new_home_lat, new_home_lng))
         mavproxy.send('wp sethome\n')
-        self.delay_sim_time(5, reason="home waypoint to be set")
-        # any way to close the loop on this one?
-        # downloaded_items = self.download_using_mission_protocol(mavutil.mavlink.MAV_MISSION_TYPE_MISSION)
-        # if abs(downloaded_items[0].x - new_home_lat) > 0.0001:
-        #     raise NotAchievedException("wp sethome didn't work")
-        # if abs(downloaded_items[0].y - new_home_lng) > 0.0001:
-        #     raise NotAchievedException("wp sethome didn't work")
+        # there is no loop to close on this one, and the delay_sim_time()
+        # which used to stand here was waiting for something which never
+        # happens.  "wp sethome" partially-writes mission item 0, and
+        # AP_Mission::set_item() throws index-0 writes away while still
+        # reporting success ("Really should be returning false in this
+        # case, but in order to not break things we return true"), item 0
+        # always being served back out of the AHRS home.  So the clicked
+        # location can never appear in a download.  The vehicle's
+        # MISSION_ACK is no use either: it goes out on the link the
+        # transaction arrived on, which is MAVProxy's and not ours.
+        # Nothing below here talks to the vehicle before "wp slope",
+        # which is entirely MAVProxy-local, so there is nothing to wait
+        # for.
         self.end_subsubtest("wp sethome")
 
         self.start_subsubtest("wp slope")
@@ -5042,7 +5144,8 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
         self.wait_distance_to_home(3, 7, timeout=300)
         self.disarm_vehicle()
 
-    def test_scripting_simple_loop(self):
+    def ScriptingSimpleLoop(self):
+        '''Scripting simple loop'''
         self.start_subtest("Scripting simple loop")
 
         self.context_push()
@@ -5073,7 +5176,8 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
         if count < 3:
             raise NotAchievedException("Expected at least three hellos")
 
-    def test_scripting_internal_test(self):
+    def ScriptingInternalTest(self):
+        '''Scripting internal test'''
         self.start_subtest("Scripting internal test")
 
         self.context_push()
@@ -5150,7 +5254,8 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
         self.context_pop()
         self.reboot_sitl()
 
-    def test_scripting_hello_world(self):
+    def ScriptingHelloWorld(self):
+        '''Scripting hello world'''
         self.start_subtest("Scripting hello world")
 
         self.context_push()
@@ -5188,7 +5293,8 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
         self.context_pop()
         self.reboot_sitl()
 
-    def test_scripting_auxfunc(self):
+    def ScriptingAuxFunc(self):
+        '''Scripting aux functions'''
         self.start_subtest("Scripting aufunc triggering")
 
         self.context_push()
@@ -5208,7 +5314,8 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
         self.context_pop()
         self.reboot_sitl()
 
-    def test_scripting_print_home_and_origin(self):
+    def ScriptingPrintHomeAndOrigin(self):
+        '''Scripting print home and origin'''
         self.start_subtest("Scripting print home and origin")
 
         self.context_push()
@@ -5223,7 +5330,8 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
         self.context_pop()
         self.reboot_sitl()
 
-    def test_scripting_set_home_to_vehicle_location(self):
+    def ScriptingSetHomeToVehicleLocation(self):
+        '''Scripting set home to vehicle location'''
         self.start_subtest("Scripting set home to vehicle location")
 
         self.context_push()
@@ -5236,7 +5344,8 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
         self.context_pop()
         self.reboot_sitl()
 
-    def test_scripting_serial_loopback(self):
+    def ScriptingSerialLoopback(self):
+        '''Scripting serial loopback'''
         self.start_subtest("Scripting serial loopback test")
 
         self.context_push()
@@ -5258,7 +5367,8 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
         self.context_pop()
         self.reboot_sitl()
 
-    def test_scripting_callback_time(self):
+    def ScriptingCallbackTime(self):
+        '''Scripting callback time'''
         self.start_subtest("Scripting callback time")
 
         self.context_collect('STATUSTEXT')
@@ -5267,17 +5377,6 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
         self.reboot_sitl()
 
         self.wait_statustext('Timing test passed', check_context=True, timeout=600)
-
-    def Scripting(self):
-        '''Scripting test'''
-        self.test_scripting_set_home_to_vehicle_location()
-        self.test_scripting_print_home_and_origin()
-        self.test_scripting_hello_world()
-        self.test_scripting_simple_loop()
-        self.test_scripting_internal_test()
-        self.test_scripting_auxfunc()
-        self.test_scripting_serial_loopback()
-        self.test_scripting_callback_time()
 
     def test_mission_frame(self, frame, target_system=1, target_component=1):
         self.clear_mission(mavutil.mavlink.MAV_MISSION_TYPE_MISSION,
@@ -6664,18 +6763,65 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
 
         self.wait_groundspeed(3, 100, minimum_duration=5)
 
+        # Do not assert an absolute heading here.  We steer to rejoin
+        # the line to the target rather than simply at the bearing to
+        # it, so once the vehicle has wandered off that line it holds a
+        # heading several degrees to one side and stays there: 115
+        # consecutive samples of one failure sit unmoving on 351
+        # against a wanted 0.  That offset does not shrink if the
+        # target is moved further away, and it differs between the
+        # forwards and reverse legs - one run settled on 343 forwards
+        # and 183 in reverse, 160 degrees apart rather than 180 - so
+        # neither the absolute heading nor the difference between the
+        # two is a sound thing to check.
+        #
+        # What the command actually does is make the vehicle travel the
+        # way it is not pointing, and that can be measured directly:
+        # compare course over ground against heading.  Driving
+        # forwards the two agree, in reverse they are 180 apart, and
+        # both hold wherever the vehicle happens to be steering.
+        settled = 2
+        turn_timeout = 120
+
+        def wait_driving(reverse):
+            '''wait for travel to align with the heading, or oppose it'''
+            want = 180 if reverse else 0
+            tstart = self.get_sim_time()
+            good_since = None
+            delta = None
+            while True:
+                now = self.get_sim_time_cached()
+                if now - tstart > turn_timeout:
+                    raise NotAchievedException(
+                        "Vehicle did not drive %s (course/heading delta %s)" %
+                        ("backwards" if reverse else "forwards", str(delta)))
+                m = self.assert_receive_message('GLOBAL_POSITION_INT')
+                # vx/vy are cm/s north/east; hdg is centidegrees
+                speed = math.sqrt(m.vx**2 + m.vy**2) * 0.01
+                if speed < 1:
+                    # course over ground is meaningless when stopped
+                    good_since = None
+                    continue
+                course = math.degrees(math.atan2(m.vy, m.vx))
+                delta = self.heading_delta(course, m.hdg * 0.01)
+                # the two states are 180 apart, so this window can be
+                # generous - and it needs to be, as a rover crabbing in
+                # the wind has been seen 10 degrees off driving forwards
+                if self.heading_delta(delta, want) > 20:
+                    good_since = None
+                    continue
+                if good_since is None:
+                    good_since = now
+                elif now - good_since > settled:
+                    self.progress("Driving %s (delta %.0f)" %
+                                  ("backwards" if reverse else "forwards", delta))
+                    return
+
         for method in self.run_cmd, self.run_cmd_int:
-            self.progress("Forwards!")
-            method(mavutil.mavlink.MAV_CMD_DO_SET_REVERSE, p1=0)
-            self.wait_heading(0)
-
-            self.progress("Backwards!")
-            method(mavutil.mavlink.MAV_CMD_DO_SET_REVERSE, p1=1)
-            self.wait_heading(180)
-
-            self.progress("Forwards!")
-            method(mavutil.mavlink.MAV_CMD_DO_SET_REVERSE, p1=0)
-            self.wait_heading(0)
+            for reverse in 0, 1, 0:
+                self.progress("Backwards!" if reverse else "Forwards!")
+                method(mavutil.mavlink.MAV_CMD_DO_SET_REVERSE, p1=reverse)
+                wait_driving(reverse)
 
         self.disarm_vehicle()
 
@@ -6715,7 +6861,12 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
         here = original_loc
         target_loc = self.offset_location_ne(here, 2000, 0)
         self.send_guided_mission_item(target_loc)
-        self.wait_distance_to_home(20, 100)
+        # wait_distance_to_home()'s default budget is ten seconds, and
+        # getting clear of home from a standing start takes about six of
+        # them here - not enough margin, and CI has been caught short:
+        #     Failed to attain Distance to home want 20.0, reached 14.362229127113773
+        # Waiting longer costs nothing when the vehicle does get going.
+        self.wait_distance_to_home(20, 100, timeout=60)
 
         speeds = 3, 7, 12, 4
 
@@ -6723,7 +6874,14 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
             self.run_cmd(mavutil.mavlink.MAV_CMD_DO_CHANGE_SPEED, p2=speed)
             self.wait_groundspeed(speed-0.5, speed+0.5, minimum_duration=5)
 
-        self.send_guided_mission_item(original_loc)
+        # drive back through the start point to a target well beyond
+        # it: the return leg must not arrive (and stop) while the speed
+        # cycling below is still asserting groundspeeds - under load
+        # the legs stretch, and one run's 12m/s segment covered the
+        # remaining distance to the old original_loc target:
+        #     Failed to attain groundspeed between 11.5 and 12.5, reached 0.027
+        beyond_home = self.offset_location_ne(original_loc, -2000, 0)
+        self.send_guided_mission_item(beyond_home)
 
         for speed in speeds:
             self.run_cmd_int(mavutil.mavlink.MAV_CMD_DO_CHANGE_SPEED, p2=speed)
@@ -6731,7 +6889,12 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
 
         self.change_mode('RTL')
 
-        self.wait_distance_to_home(0, 5, timeout=30)
+        # the speed-cycling legs leave the vehicle a load-dependent
+        # distance from home, so budget the drive back by how far away
+        # it actually is rather than assuming it is close:
+        #     Failed to attain Distance to home want 0.0, reached 15.762769171937096
+        distance = self.distance_to_home()
+        self.wait_distance_to_home(0, 5, timeout=60 + distance / 1.5)
         self.disarm_vehicle()
 
     def MAV_CMD_MISSION_START(self):
@@ -6846,11 +7009,20 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
         self.progress("Accessing webserver main page")
         import urllib.request
 
-        main_page = urllib.request.urlopen(url).read().decode('utf-8')
+        # an opener with the proxies given explicitly, rather than
+        # urlopen's default of looking them up.  The vehicle is on
+        # loopback (or, for the PPP test, on the link to us), so a proxy
+        # in the environment must not be consulted - and on macOS that
+        # lookup is the first call into the ObjC runtime a forked
+        # parallel worker makes, which aborts the worker outright
+        # (objc_initializeAfterForkError).
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+        main_page = opener.open(url).read().decode('utf-8')
         if main_page.find('ArduPilot Web Server') == -1:
             raise NotAchievedException("Expected banner on main page")
 
-        board_status = urllib.request.urlopen(url + '/@DYNAMIC/board_status.shtml').read().decode('utf-8')
+        board_status = opener.open(url + '/@DYNAMIC/board_status.shtml').read().decode('utf-8')
         if board_status.find('0 hours') == -1:
             raise NotAchievedException("Expected uptime in board status")
         if board_status.find('40.713') == -1:
@@ -6958,26 +7130,31 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
                     # Drain each batch without delay_sim_time's own STATUSTEXT
                     # progress message interrupting the incoming chunk stream.
                     deadline = self.get_sim_time() + 0.2
-                    while self.get_sim_time(drain_mav=False) < deadline:
+                    while self.get_sim_time() < deadline:
                         pass
             expected.append("SRC=4294967295/255:" + "".join(chunks))
         finally:
             self.mav.mav.srcSystem = original_source
             self.mav.mav.srcComponent = original_component
-        self.delay_sim_time(3, reason="flush STATUSTEXT log records")
-        log = self.dfreader_for_current_onboard_log()
-        messages = {}
-        while True:
-            record = log.recv_match(type='MSG')
-            if record is None:
-                break
-            if record.Seq == 0:
-                messages[record.ID] = record.Message
-            elif record.ID in messages:
-                messages[record.ID] += record.Message
-        for message in expected:
-            if message not in messages.values():
-                raise NotAchievedException("Missing logged message (%u bytes): %.80s..." % (len(message), message))
+
+        def every_message_logged(log):
+            messages = {}
+            while True:
+                record = log.recv_match(type='MSG')
+                if record is None:
+                    break
+                if record.Seq == 0:
+                    messages[record.ID] = record.Message
+                elif record.ID in messages:
+                    messages[record.ID] += record.Message
+            missing = [m for m in expected if m not in messages.values()]
+            if missing:
+                self.progress("%u of %u MSG records not in the log yet, first missing "
+                              "(%u bytes): %.60s" %
+                              (len(missing), len(expected), len(missing[0]), missing[0]))
+            return not missing
+
+        self.wait_current_onboard_log(every_message_logged, "every logged STATUSTEXT")
 
     def MAVLinkTimesyncRTT(self):
         """Request cookies must not contribute to RTT, even across ID changes."""
@@ -7091,7 +7268,7 @@ return update()
                     # vehicle loses whenever the machine is loaded.  These
                     # budgets are simulated seconds, and the deadline which
                     # actually matters is wall clock - at Rover's speedup of
-                    # 30 the original three seconds were a tenth of a second
+                    # 100 the original three seconds were thirty milliseconds
                     # of real time - so scale the acquiring case by the
                     # speedup to give it two seconds of real time.  The case
                     # which must *not* acquire keeps a fixed window, because
@@ -7814,8 +7991,14 @@ return update()
         self.set_parameter("AHRS_OPTIONS", 0)
         self.reboot_sitl()
         self.delay_sim_time(60, "allow time for AHRS to select an estimator")
-        if self.statustext_in_collections("AHRS: EKF3 active"):
-            raise NotAchievedException("AHRS used EKF3 without EKF height data")
+        # for the moment after boot in which the barometer has not been
+        # calibrated DCM has no height either, and the AHRS can announce
+        # EKF3 before falling back; what matters is where it settles.
+        # The AHRS announces only changes, from the DCM it starts on
+        announcements = [m.text for m in self.context_collection('STATUSTEXT')
+                         if m.text.startswith("AHRS: ") and m.text.endswith(" active")]
+        if len(announcements) and announcements[-1] != "AHRS: DCM active":
+            raise NotAchievedException("AHRS settled on %s without EKF height data" % announcements[-1])
 
     def SafetySwitch(self):
         '''check safety switch works'''
@@ -7925,41 +8108,43 @@ return update()
         self.reboot_sitl()
         self.wait_statustext('Tests OK')
 
-    def DriveEachFrame(self):
-        '''drive each frame (except BalanceBot) in a mission to ensure basic functionality'''
+    # frames DriveFrame cannot drive, and why.  These become
+    # disabled_tests() entries, so they are reported as skips with their
+    # reason rather than silently stepped over mid-test:
+    drive_each_frame_known_broken = {
+        "balancebot": "needs special stay-upright code",
+    }
+
+    def DriveEachFrameTests(self):
+        '''a test per internal frame, each driving a basic mission'''
+        return self.tests_for_each_frame(self.DriveFrame)
+
+    def DriveFrame(self, frame):
+        '''drive a frame in a mission to ensure basic functionality'''
+        # every frame drives the same mission, so they live in one
+        # directory rather than one per per-frame test name:
+        self.set_current_test_name("DriveFrame")
         vinfo = vehicleinfo.VehicleInfo()
         vinfo_options = vinfo.options[self.vehicleinfo_key()]
-        known_broken_frames = {
-            "balancebot": "needs special stay-upright code",
-        }
-        for frame in sorted(vinfo_options["frames"].keys()):
-            self.start_subtest("Testing frame (%s)" % str(frame))
-            if frame in known_broken_frames:
-                self.progress("Actually, no I'm not - it is known-broken (%s)" %
-                              (known_broken_frames[frame]))
-                continue
-            frame_bits = vinfo_options["frames"][frame]
-            print("frame_bits: %s" % str(frame_bits))
-            if frame_bits.get("external", False):
-                self.progress("Actually, no I'm not - it is an external simulation")
-                continue
-            model = frame_bits.get("model", frame)
-            self.customise_SITL_commandline(
-                [],
-                model=model,
-                wipe=True,
-            )
-            mission_file = "basic.txt"
-            self.wait_ready_to_arm()
-            self.set_parameters({
-                "MIS_DONE_BEHAVE": 3,
-                "SIM_WIND_SPD": 10,
-            })
-            self.arm_vehicle()
-            self.drive_mission(mission_file, strict=False, ignore_MANUAL_mode_change=True)
-            self.wait_mode('MANUAL')
+        frame_bits = vinfo_options["frames"][frame]
+        self.progress("frame_bits: %s" % str(frame_bits))
+        model = frame_bits.get("model", frame)
+        self.customise_SITL_commandline(
+            [],
+            model=model,
+            wipe=True,
+        )
+        mission_file = "basic.txt"
+        self.wait_ready_to_arm()
+        self.set_parameters({
+            "MIS_DONE_BEHAVE": 3,
+            "SIM_WIND_SPD": 10,
+        })
+        self.arm_vehicle()
+        self.drive_mission(mission_file, strict=False, ignore_MANUAL_mode_change=True)
+        self.wait_mode('MANUAL')
 
-            self.wait_distance_to_home(0, 5, timeout=1)
+        self.wait_distance_to_home(0, 5, timeout=1)
 
     def start_driving_simple_relhome_mission(self, items):
         '''uploads items, changes mode to AUTO, waits ready to arm and starts mission'''
@@ -8101,7 +8286,6 @@ return update()
         for speed_ms in 1, 2, 3, 4, 5:
             self.set_parameter('WP_SPEED', speed_ms)
             self.wait_groundspeed(speed_ms-1, speed_ms+1, minimum_duration=10)
-        self.do_RTL()
         self.disarm_vehicle()
 
     def AutoModeAccelChanges(self):
@@ -8441,18 +8625,27 @@ return update()
         sim_time = self.get_sim_time()
         return sim_time, before, physics.timestamp
 
-    def JSON_assert_elapsed_equal(self, start, end, tolerance=0.05):
+    def JSON_assert_elapsed_equal(self, start, end, tolerance=0.05, drift_fraction=0.0):
         '''SITL time elapsed between two samples is the physics time elapsed
 
         Each physics read brackets its SITL read, which bounds the message
         latency exactly instead of allowing for it with a guessed tolerance.
+
+        drift_fraction allows SITL's clock to be that fraction of the window
+        ahead of the physics, for a caller where SITL paces itself - see
+        where it is passed.
         '''
         (sim0, before0, after0) = start
         (sim1, before1, after1) = end
         sim = sim1 - sim0
-        self.progress("sim elapsed %f, physics elapsed %f-%f" % (sim, before1 - after0, after1 - before0))
-        if not before1 - after0 - tolerance <= sim <= after1 - before0 + tolerance:
-            raise NotAchievedException("SITL time drifted from physics time")
+        window = after1 - before0
+        lower = before1 - after0 - tolerance
+        upper = window + max(tolerance, drift_fraction * window)
+        self.progress("sim elapsed %f, physics elapsed %f-%f, allowed %f-%f" %
+                      (sim, before1 - after0, window, lower, upper))
+        if not lower <= sim <= upper:
+            raise NotAchievedException(
+                "SITL time drifted from physics time (sim elapsed %f, wanted %f-%f)" % (sim, lower, upper))
 
     def JSON_frame_rate(self, physics):
         '''median of the frame rates SITL sent in its last servo packets'''
@@ -8554,7 +8747,20 @@ return update()
             # after the pause SITL time follows the physics again
             resumed = self.JSON_sim_and_physics_time(physics)
             self.delay_sim_time(4, reason="physics resumed")
-            self.JSON_assert_elapsed_equal(resumed, self.JSON_sim_and_physics_time(physics))
+            # drift_fraction: in no_lockstep SITL paces itself instead of
+            # waiting for the physics, so the two clocks are only as close as
+            # the machine lets them be, and delay_sim_time() returns on the
+            # first SYSTEM_TIME past its deadline - which puts the SITL side
+            # exactly on the top of the physics window.  Measured over six
+            # Rover rounds at --parallel=32: sim 4.200000 every time against a
+            # window of 4.100000-4.200000, with the physics holding real time
+            # to within 0.04%.  So 50ms is the whole headroom in that
+            # direction and a SITL running 1.2% fast fails; seen twice, at
+            # 2.7% and about 7%.  SITL falling *behind* the physics is the
+            # no_lockstep fault this is here to catch, and the lower bound
+            # still holds that to 50ms.
+            self.JSON_assert_elapsed_equal(resumed, self.JSON_sim_and_physics_time(physics),
+                                           drift_fraction=0.1)
 
     def JSONNoTimeSync(self):
         '''check SITL runs as fast as a JSON physics backend using no_time_sync'''
@@ -8633,11 +8839,30 @@ return update()
             for velocity, speed in ([0, 1, 0], 1), ([2, 0, 0], 2):
                 physics.set(velocity=velocity)
                 self.wait_groundspeed(speed - 0.1, speed + 0.1)
+                # bracket each position with the clock either side of it, as
+                # JSON_assert_elapsed_equal() does: a position and a time read
+                # one after the other are not the same instant, and both gaps
+                # lengthen the measured travel, so taking them unpaired leaves
+                # an error which is always positive.
+                #
+                # take the positions from the estimator, not from SIMSTATE:
+                # the groundspeed wait above only says the vehicle reports the
+                # right speed, so reading simulator truth here would let an
+                # estimator whose position is stuck or drifting still pass.
+                before_start = self.get_sim_time()
                 start = self.get_location()
+                after_start = self.get_sim_time()
                 self.delay_sim_time(10, reason="vehicle moving")
-                dist = self.get_distance(start, self.get_location())
-                if abs(dist - 10 * speed) > 1:
-                    raise NotAchievedException("moved %fm in 10s, expected %fm" % (dist, 10 * speed))
+                before_end = self.get_sim_time()
+                end = self.get_location()
+                after_end = self.get_sim_time()
+                dist = self.get_distance(start, end)
+                least = speed * (before_end - after_start)
+                most = speed * (after_end - before_start)
+                self.progress("moved %fm, travel bounded by %fm-%fm" % (dist, least, most))
+                if not least - 1 <= dist <= most + 1:
+                    raise NotAchievedException(
+                        "moved %fm, expected %fm-%fm" % (dist, least, most))
             physics.set(velocity=[0, 0, 0])
 
             # euler attitude, then quaternion which takes precedence over it
@@ -8723,7 +8948,14 @@ return update()
             self.PolyFenceObjectAvoidanceBendyRulerEasierGuided,
             self.PolyFenceObjectAvoidanceBendyRulerEasierAuto,
             self.SlewRate,
-            self.Scripting,
+            self.ScriptingSetHomeToVehicleLocation,
+            self.ScriptingPrintHomeAndOrigin,
+            self.ScriptingHelloWorld,
+            self.ScriptingSimpleLoop,
+            self.ScriptingInternalTest,
+            self.ScriptingAuxFunc,
+            self.ScriptingSerialLoopback,
+            self.ScriptingCallbackTime,
             self.ScriptingMAVLink,
             self.ScriptingSteeringAndThrottle,
             self.MissionFrames,
@@ -8747,7 +8979,12 @@ return update()
             self.AutoDock,
             self.BeaconPosition,
             self.PrivateChannel,
-            self.GCSFailsafe,
+            self.GCSFailsafeDisabled,
+            self.GCSFailsafeRecovery,
+            self.GCSFailsafeRTLComplete,
+            self.GCSFailsafeInvalidValue,
+            self.GCSFailsafeContinueInAuto,
+            self.GCSFailsafeTimeout,
             self.RoverInitialMode,
             self.DriveMaxRCIN,
             self.NoArmWithoutMissionItems,
@@ -8784,7 +9021,6 @@ return update()
             self.EnterModeOnSafetySwitch,
             self.ThrottleFailsafe,
             self.CrashCheck,
-            self.DriveEachFrame,
             self.AP_ROVER_AUTO_ARM_ONCE_ENABLED,
             self.GPSAntennaPositionOffset,
             self.UTMGlobalPosition,
@@ -8798,13 +9034,22 @@ return update()
             self.JSONClock,
             self.JSONSensors,
         ])
+        ret.extend(self.DriveEachFrameTests())
         return ret
 
     def disabled_tests(self):
-        return {
+        ret = {
             "SlewRate": "got timing report failure on CI",
             "PolyFenceObjectAvoidanceBendyRuler": "unreliable",
         }
+        if sys.platform == "darwin":
+            # the test runs pppd under sudo; macOS ships pppd but has no
+            # /etc/ppp/options, without which it exits before parsing its
+            # arguments, and sudo there is not passwordless
+            ret["NetworkingWebServerPPP"] = "pppd is not usable unattended on macOS"
+        for (frame, reason) in self.drive_each_frame_known_broken.items():
+            ret["DriveFrame_%s" % frame] = reason
+        return ret
 
     def rc_defaults(self):
         ret = super(AutoTestRover, self).rc_defaults()

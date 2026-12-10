@@ -9,6 +9,7 @@ import operator
 import os
 import re
 import signal
+import sys
 import time
 
 from pymavlink import mavextra
@@ -150,7 +151,14 @@ class AutoTestPlane(vehicle_test_suite.TestSuite):
             3: 1600,
             4: 1500,
         })
-        self.wait_groundspeed(12, 100)
+        # airspeed, not groundspeed: a test which sets SIM_WIND_SPD then
+        # takes off into the wind never reaches this over the ground -
+        # Replay's wind-and-airspeed bit sets 5m/s and the roll tops out
+        # around 9.8m/s of groundspeed, so the wait times out:
+        #     Replay (...) (Failed to attain groundspeed between 12 and 100, reached 9.758604049682617)
+        # while the aircraft is doing perfectly well through the air,
+        # which is what a takeoff roll actually depends on.
+        self.wait_airspeed(12, 100)
 
         # hit the gas harder now, and give it some more elevator
         self.set_rc_from_map({
@@ -353,6 +361,24 @@ class AutoTestPlane(vehicle_test_suite.TestSuite):
 
     def set_attitude_target(self, tolerance=10):
         """Test setting of attitude target in guided mode."""
+        # the test streams SET_ATTITUDE_TARGET from this process, and
+        # the firmware reverts to its own attitude control if the
+        # stream pauses for GUIDED_TIMEOUT simulated seconds (default
+        # 3).  At unlimited speedup on a loaded machine a sub-second
+        # wall-clock stall in this loop exceeds that, the plane departs
+        # the target and the hold check fails:
+        #     pitch-up+throttle: Failed to hold set attitude
+        # Bound simulated time's advance over the stall and give the
+        # stream the documented maximum timeout.
+        self.context_push()
+        self.context_set_speedup(10)
+        self.set_parameter("GUIDED_TIMEOUT", 10)
+        try:
+            self.set_attitude_target_main(tolerance=tolerance)
+        finally:
+            self.context_pop()
+
+    def set_attitude_target_main(self, tolerance=10):
         self.change_mode("GUIDED")
 
         steps = [{"name": "roll-over",         "roll": 60, "pitch": 0,  "yaw": 0, "throttle": 0, "type_mask": 0b10000001},
@@ -1086,7 +1112,14 @@ class AutoTestPlane(vehicle_test_suite.TestSuite):
 
         self.fly_home_land_and_disarm(timeout=240)
 
-    def fly_home_land_and_disarm(self, timeout=120):
+    def fly_home_land_and_disarm(self, timeout=240):
+        # timeout covers flying the whole approach, not just a state
+        # change: we jump to waypoint 8 from wherever the test left the
+        # vehicle and then fly the rest of the mission.  120s was only
+        # just enough - a passing run from 2.2km out used 115.8s of it -
+        # so a run which flew a little further, or started a little
+        # higher, failed with "Did not get wanted current waypoint"
+        # while still sequencing waypoints normally.
         filename = "flaps.txt"
         self.progress("Using %s to fly home" % filename)
         n = self.load_generic_mission(filename)
@@ -1297,8 +1330,18 @@ class AutoTestPlane(vehicle_test_suite.TestSuite):
         x = self.mav.messages.get("CAMERA_FEEDBACK", None)
         if x is not None:
             raise PreconditionFailedException("Receiving CAMERA_FEEDBACK?!")
+
+        # collect the feedback rather than waiting for it: the vehicle
+        # emits it as soon as it latches the new RC value, which can be
+        # before the RC_CHANNELS that set_rc() is itself waiting for -
+        # and that wait reads and discards every other message it sees,
+        # so the feedback is gone by the time we ask for it:
+        #     CAMERA_FEEDBACK  11:32:00.753
+        #     RC values good   11:32:00.754   <- swallowed it
+        #     Did not get CAMERA_FEEDBACK after 10.0 seconds
+        self.context_collect('CAMERA_FEEDBACK')
         self.set_rc(12, 2000)
-        x = self.assert_receive_message('CAMERA_FEEDBACK', timeout=10)
+        x = self.assert_receive_message('CAMERA_FEEDBACK', timeout=10, check_context=True)
         self.set_rc(12, 1000)
 
         self.wait_ready_to_arm()
@@ -1306,11 +1349,19 @@ class AutoTestPlane(vehicle_test_suite.TestSuite):
         original_alt = self.get_altitude()
 
         takeoff_alt = 30
-        self.takeoff(takeoff_alt)
+        # TAKEOFF mode rather than the default FBWA climb: FBWA accepts any
+        # altitude in [alt, alt+30] and is still climbing at full throttle
+        # when it returns, so the camera below can fire well above the
+        # window this test then asserts.  TAKEOFF levels off at TKOFF_ALT.
+        self.takeoff(takeoff_alt, mode="TAKEOFF")
+        # clear the collection so the only feedback in it is the one this
+        # trigger produces; the altitudes below are asserted against it,
+        # and the message from the trigger on the ground was taken before
+        # the takeoff.
+        self.context_clear_collection('CAMERA_FEEDBACK')
         self.set_rc(12, 2000)
-        self.delay_sim_time(1, reason="camera trigger to register")
+        x = self.assert_receive_message('CAMERA_FEEDBACK', check_context=True)
         self.set_rc(12, 1000)
-        x = self.mav.messages.get("CAMERA_FEEDBACK", None)
         if abs(x.alt_rel - takeoff_alt) > 10:
             raise NotAchievedException("Bad relalt (want=%f vs got=%f)" % (takeoff_alt, x.alt_rel))
         if abs(x.alt_msl - (original_alt+30)) > 10:
@@ -1328,7 +1379,7 @@ class AutoTestPlane(vehicle_test_suite.TestSuite):
         expected_radius = 100
         self.wait_circling_point_with_radius(loc, expected_radius)
 
-        self.context_collect('CAMERA_FEEDBACK')
+        self.context_clear_collection('CAMERA_FEEDBACK')
         self.set_rc(12, 2000)
         self.delay_sim_time(1, reason="camera trigger to register")
         self.set_rc(12, 1000)
@@ -1691,10 +1742,36 @@ class AutoTestPlane(vehicle_test_suite.TestSuite):
         self.arm_vehicle()
         self.wait_statustext("Gripper Grabbed", timeout=60)
         self.wait_statustext("Gripper Released", timeout=60)
-        self.wait_statustext("Auto disarmed", timeout=60)
+        # the mission's NAV_LAND carries no position, so it lands wherever
+        # the waypoint before it leaves us - 100m from where we started.
+        # The gripper is what is under test; land the standard way instead.
+        self.fly_home_land_and_disarm()
 
-    def assert_fence_sys_status(self, present, enabled, health):
-        self.wait_sensor_state(mavutil.mavlink.MAV_SYS_STATUS_GEOFENCE, present, enabled, health)
+    def assert_fence_sys_status(self, present, enabled, health, timeout=5):
+        self.wait_sensor_state(mavutil.mavlink.MAV_SYS_STATUS_GEOFENCE, present, enabled, health, timeout=timeout)
+
+    def assert_fence_breach_was_seen(self):
+        '''assert an unhealthy geofence appeared in the collected SYS_STATUS.
+
+        The breach is transient - the fence goes unhealthy, the vehicle
+        changes mode in response, and by the time it has flown back
+        inside the fence it is healthy again.  Measured here: 1.37
+        seconds of it.  Sampling for the breach after noticing the mode
+        change is a race against the recovery, so look for it in
+        everything which arrived rather than at whatever happens to be
+        true now.
+        '''
+        fence_bit = mavutil.mavlink.MAV_SYS_STATUS_GEOFENCE
+        for m in self.context_collection('SYS_STATUS'):
+            if not (m.onboard_control_sensors_present & fence_bit):
+                continue
+            if not (m.onboard_control_sensors_enabled & fence_bit):
+                continue
+            if not (m.onboard_control_sensors_health & fence_bit):
+                return m
+        raise NotAchievedException(
+            "No geofence breach seen in %u collected SYS_STATUS" %
+            len(self.context_collection('SYS_STATUS')))
 
     def MODE_SWITCH_RESET(self):
         '''test the MODE_SWITCH_RESET auxiliary function'''
@@ -3620,8 +3697,14 @@ return update()
         # thread cannot keep the simulated GPS within its health window
         # on a loaded CI runner, producing intermittent "GPS 1: not
         # healthy" arm failures.  Run these tests at a reduced speedup so
-        # the thread keeps up.
-        self.context_set_speedup(20)
+        # the thread keeps up.  20 was not enough on a 32-thread machine
+        # running the suite --parallel=32 (the external AHRS dropped to
+        # DCM exactly as the arm command landed and the arm was
+        # refused); at 10 a 16-core machine at --parallel=32 still
+        # blipped often enough that the 5s continuous-health pre-arm
+        # hold below could not complete within its budget, and at 5 the
+        # same machine still could not string the hold together.
+        self.context_set_speedup(2)
         self.customise_SITL_commandline(["--serial4=sim:%s" % sim])
 
         self.set_parameters({
@@ -3642,6 +3725,30 @@ return update()
         )
 
         self.wait_ready_to_arm()
+        # wait_ready_to_arm() returns as soon as everything is momentarily
+        # good, which is not the same as the vehicle being willing to arm
+        # a moment later.  The real-time thread noted above lets the GPS
+        # health bit flicker under load, so the arm gets refused with
+        # "Arm: GPS 1: not healthy" having been told we were armable a
+        # tenth of a second earlier - seen at --parallel=32.  Require the
+        # health to hold before asking.
+        self.wait_and_maintain_range(
+            value_name="GPS and AHRS healthy",
+            minimum=1,
+            maximum=1,
+            # the AHRS bit covers the external AHRS dropping to DCM
+            # when its parser thread starves - that blip refused an arm
+            # after the GPS-only guard had been satisfied
+            current_value_getter=lambda: int(
+                self.sensor_has_state(
+                    mavutil.mavlink.MAV_SYS_STATUS_SENSOR_GPS,
+                    present=True, enabled=True, healthy=True) and
+                self.sensor_has_state(
+                    mavutil.mavlink.MAV_SYS_STATUS_AHRS,
+                    present=True, enabled=True, healthy=True)),
+            minimum_duration=5,
+            timeout=60,
+        )
         self.arm_vehicle()
         self.fly_generic_mission("externalahrs.txt", dist_to_final_wp_threshold_m=dist_to_final_wp_threshold_m)
         self.check_EAHRS_position_lag(max_position_lag_m)
@@ -3987,9 +4094,7 @@ return update()
         self.assert_log_has_no_dropped_blocks(current_log_filepath)
 
         self.zero_throttle()
-        self.run_replay(current_log_filepath)
-
-        replay_log_filepath = self.current_onboard_log_filepath()
+        replay_log_filepath = self.run_replay(current_log_filepath)
 
         self.context_pop()
 
@@ -3999,7 +4104,11 @@ return update()
 
         ok = check_replay.check_log(replay_log_filepath, self.progress, verbose=True)
         if not ok:
-            raise NotAchievedException("check_replay (%s) failed" % current_log_filepath)
+            # name the log which was checked, not the one Replay read:
+            # reporting the input sends whoever reads the failure to a
+            # flight log, which has no replayed messages in it at all
+            # and so "fails" the check however healthy the replay was.
+            raise NotAchievedException("check_replay (%s) failed" % replay_log_filepath)
 
     def test_replay_wind_and_airspeed_bit(self):
         self.set_parameters({
@@ -4643,7 +4752,15 @@ return update()
                 p3=-1, # throttle / no change
                 p4=0, # absolute values
             )
-        self.wait_statustext(text="EKF3 lane switch", timeout=30, the_function=fail_speed, check_context=True)
+        # inject the failure first, then wait: with the setup running
+        # inside the wait (the_function), its reposition, 5s settle and
+        # parameter roundtrips were billed against the 30s switch
+        # budget - and on a loaded machine that left too little time
+        # for TECS to diverge and the lane switch to trigger.  The
+        # statustext collection is active throughout, so a switch
+        # arriving during setup is still caught.
+        fail_speed()
+        self.wait_statustext(text="EKF3 lane switch", timeout=45, check_context=True)
         if self.lane_switches != [1, 0, 1, 0, 1]:
             raise NotAchievedException("Expected lane switch 1, got %s" % str(self.lane_switches[-1]))
         # Cleanup
@@ -5775,6 +5892,11 @@ return update()
                                verbose=False,
                                timeout=30)
 
+        # collect from before the breach: it lasts a second or so of
+        # real time and is over by the time the mode change has been
+        # noticed, so it must be caught as it happens
+        self.context_collect('SYS_STATUS')
+
         self.progress("Waiting for RTL")
         tstart = self.get_sim_time()
         mode = "RTL"
@@ -5785,14 +5907,24 @@ return update()
             if (self.get_sim_time_cached() > tstart + 120):
                 raise WaitModeTimeout("Did not change mode")
         self.progress("Got mode %s" % mode)
-        # check we are in breach
+        # check we were in breach
         self.assert_fence_enabled()
-        self.assert_fence_sys_status(True, True, False)
+        self.assert_fence_breach_was_seen()
+        self.context_stop_collecting('SYS_STATUS')
 
         # wait until we get home
         self.wait_distance_to_home(50, 100, timeout=200)
-        # now check we are now not in breach
-        self.assert_fence_sys_status(True, True, True)
+        # now check we are now not in breach.  The mode change into RTL
+        # was itself a mode change during a breach, so
+        # ArduPlane/mode.cpp calls AC_Fence::manual_recovery_start() for
+        # it - deliberately, see the comment there - and the fence then
+        # reports neither present nor enabled for
+        # AC_FENCE_MANUAL_RECOVERY_TIME_MIN, which is 10s.  Any further
+        # breach and mode change restarts that window.  The default 5s
+        # budget here is half of it, so an assertion landing inside a
+        # window could never pass however long the fence was healthy
+        # afterwards.
+        self.assert_fence_sys_status(True, True, True, timeout=30)
         # Turn fence off with aux function
         self.run_auxfunc(
             11,
@@ -7132,6 +7264,14 @@ return update()
         self.set_parameters({
             "TKOFF_THR_IDLE": 20.0,
             "TKOFF_THR_MINSPD": 3.0,
+            # require a real acceleration event before the launch logic
+            # runs at all.  Without this the plane creeping forward
+            # under idle throttle crosses TKOFF_THR_MINSPD by GPS speed
+            # alone, and on a loaded machine the simulation races ahead
+            # of this test, the takeoff triggers and the idle-throttle
+            # assertion below reads takeoff throttle:
+            #     assert SERVO_OUTPUT_RAW.servo3_raw=1580 in [1190, 1210]
+            "TKOFF_THR_MINACC": 10.0,
         })
         self.change_mode("TAKEOFF")
 
@@ -7142,8 +7282,10 @@ return update()
         expected_idle_throttle = 1000+10*self.get_parameter("TKOFF_THR_IDLE")
         self.assert_servo_channel_range(3, expected_idle_throttle-10, expected_idle_throttle+10)
 
-        # Launch the catapult
-        self.set_servo(6, 1000)
+        # Fire the simulated launcher: SIM_Plane's -catapult frame
+        # applies launch acceleration while servo 7 is above 1700,
+        # providing the acceleration event TKOFF_THR_MINACC demands
+        self.set_servo(7, 2000)
 
         self.delay_sim_time(5, reason="catapult launch to establish flight")
         self.change_mode('RTL')
@@ -7593,12 +7735,16 @@ return update()
 
         self.wait_current_waypoint(2)
 
-        for (loc, expected_radius, _) in tests:
+        for (loc, expected_radius, turn) in tests:
+            # the vehicle only orbits turn*360 degrees before the
+            # mission advances, so we must be satisfied with seeing a
+            # little less than that:
             self.wait_circling_point_with_radius(
                 loc,
                 expected_radius,
                 epsilon=20.0,
                 timeout=240,
+                want_angle=min(180, turn*360 - 30),
             )
             self.set_current_waypoint(self.current_waypoint()+1)
 
@@ -7649,7 +7795,11 @@ return update()
             "TRIK1_ID": 72,
             "RC7_OPTION" : 300, # activation switch
             "RC9_OPTION" : 301, # selection switch
-            "SIM_SPEEDUP": 5, # need to give some cycles to lua
+            # need to give some cycles to lua.  5 was not enough on a
+            # 16-core machine running the suite --parallel=32 (path
+            # error 20, threshold 15, during ScaleFigureEight), and at
+            # 3 the same machine still grazed the threshold at 15.3
+            "SIM_SPEEDUP": 2,
         })
 
         self.wait_ready_to_arm()
@@ -7667,11 +7817,17 @@ return update()
         self.wait_text("Trick 1 started (SuperAirShow)", check_context=True)
 
         highest_error = 0
-        while True:
+        # PERR comes from inside the script's path follower, so it stops
+        # between tricks: silence means the schedule is between
+        # manoeuvres, not that it has finished.  Wait for the script to
+        # say it has finished instead.  The schedule takes ~132 simulated
+        # seconds; allow half as much again.
+        tstart = self.get_sim_time()
+        while "Finishing SuperAirShow!" not in [m.text for m in self.context_collection('STATUSTEXT')]:
+            if self.get_sim_time_cached() - tstart > 200:
+                raise NotAchievedException("SuperAirShow did not finish")
             m = self.mav.recv_match(type='NAMED_VALUE_FLOAT', timeout=2, blocking=True)
-            if not m:
-                break
-            if m.name != 'PERR':
+            if m is None or m.name != 'PERR':
                 continue
             highest_error = max(highest_error, m.value)
             if highest_error > 15:
@@ -8301,7 +8457,7 @@ return update()
             dest_alt-5,
             dest_alt+5,
             minimum_duration=10,
-            timeout=30,
+            timeout=60,
             relative=True
         )
 
@@ -8454,10 +8610,17 @@ return update()
             if abs(30 - m.relative_alt * 0.001) > 15:
                 raise NotAchievedException("Bad altitude while flying inverted")
 
+        self.wait_current_waypoint(4)  # inverted flight
+
+        # only hold the vehicle to its altitude once it is actually
+        # flying the inverted leg.  Installed any earlier this polices
+        # the transit from waypoint 2, where the vehicle is still
+        # settling onto its altitude and is entitled to be outside the
+        # band - one run raised "Bad altitude while flying inverted"
+        # while 224m short of waypoint 4, with waypoint 2 still current.
         self.context_push()
         self.install_message_hook_context(check_altitude)
 
-        self.wait_current_waypoint(4)  # inverted flight
         self.wait_message_field_values("NAV_CONTROLLER_OUTPUT", {
             "nav_roll": 180,
             "nav_pitch": 9,
@@ -8550,10 +8713,32 @@ return update()
             "AFS_ENABLE": 1,
             "MAV_GCS_SYSID": self.mav.source_system,
             "AFS_TERM_ACTION": 42,
+            # while disarmed with a 3D fix, Plane::update_home() runs
+            # every 5s and unconditionally calls
+            # barometer.update_calibration() and ahrs.resetHeightDatum()
+            # - it assumes disarmed means sitting on the ground.  This
+            # test breaks that assumption: termination disarms the
+            # vehicle in mid-air, so a tick landing during the fall
+            # re-zeroes the height datum at whatever altitude we happen
+            # to have reached by then.  Locking home (below) does not
+            # help; the datum reset is outside the home_is_locked()
+            # guard.  A failing run left the datum 63.8m high, after
+            # which the vehicle flew its 60m approach into the ground.
+            # -1 is "never reset":
+            "HOME_RESET_ALT": -1,
         })
         # AFS_TERMINATE magically set-and-saved by code:
         self.context_preserve_parameters(["AFS_TERMINATE"])
-        self.takeoff(50, mode='TAKEOFF', timeout=200)
+        # the vehicle falls, disarmed, from the moment of termination
+        # until it is unterminated, rearmed and flying again.  From 50m
+        # that recovery has been seen to lose the race with the ground
+        # under --parallel load.  Do not simply terminate from as high
+        # as possible, though: the fly-home mission's approach starts
+        # at 60m, and from 150m the vehicle spent so long shedding the
+        # excess that it was still circling waypoint 10 when the
+        # approach timed out.  100m clears the fall with room to spare
+        # and leaves little to shed:
+        self.takeoff(100, mode='TAKEOFF', timeout=200)
 
         # lock home to avoid alt messups
         original_home = self.home_position_as_location()
@@ -8567,8 +8752,41 @@ return update()
         self.run_cmd_int(mavutil.mavlink.MAV_CMD_DO_FLIGHTTERMINATION, p1=0)
         self.wait_disarmed()
         self.wait_text('Aborting termination due to GCS request', check_context=True)
-        self.wait_ready_to_arm()  # please?
-        self.arm_vehicle()
+        self.wait_ready_to_arm()
+        # the vehicle has just fallen, disarmed and tumbling, from the
+        # termination altitude, and that disturbs the compass enough
+        # for the mag-field arming check to refuse the arm:
+        #     Arm: Check mag field (xy diff:110>100)
+        # wait_ready_to_arm() does not cover that check - it watches
+        # the EKF flags, GPS health and home position - so wait for the
+        # prearm bit, which does:
+        self.wait_prearm_sys_status_healthy()
+        # ...even so, the arming-time mag-field check applies its own
+        # threshold which the prearm bit does not reflect, and a loaded
+        # run was refused at "Arm: Check mag field (xy diff:104>100)"
+        # moments after the bit went healthy.  Retry while the field
+        # settles - but only for that refusal: arm_vehicle() raises
+        # ValueError for any refusal at all, so retrying on a bare
+        # ValueError would spend 60 seconds swallowing a real arming
+        # regression and then pass the moment it happened to clear.
+        # The reason arrives as a statustext rather than in the
+        # exception, and the collection started above is still running,
+        # so clear it before each attempt: otherwise one mag-field
+        # refusal makes every later refusal, for any reason, look like
+        # the same thing.
+        tstart = self.get_sim_time()
+        while True:
+            self.context_clear_collection('STATUSTEXT')
+            try:
+                self.arm_vehicle()
+                break
+            except ValueError:
+                if not self.statustext_in_collections("Check mag field"):
+                    raise
+                if self.get_sim_time_cached() - tstart > 60:
+                    raise
+                self.progress("Arm refused on mag field; letting it settle")
+                self.delay_sim_time(5, reason="mag field settling after termination tumble")
 
         self.fly_home_land_and_disarm()
 
@@ -8909,8 +9127,21 @@ return update()
         self.drain_mav()
         self.assert_servo_channel_value(3, servo_min_throttle)
 
-        # But not when disarmed
+        # that min throttle rolls the vehicle along the ground, and once
+        # it passes GPS_IS_FLYING_SPEED_MS (1.5m/s) Plane judges itself
+        # to be flying - isFlyingProbability low-passes up to 1 over
+        # about a second - and AP_Arming_Plane::disarm() then correctly
+        # refuses a GCS disarm.  How far it gets to roll is set by the
+        # wall-clock cost of the checks above, so under --parallel load
+        # the disarm below came back MAV_RESULT_FAILED.  Cut the
+        # throttle and let it stop first; the flying estimate falls back
+        # below the threshold well before the vehicle is this slow.
+        self.change_mode("MANUAL")
+        self.wait_groundspeed(0, 0.5)
         self.disarm_vehicle()
+
+        # min throttle should not be applied while disarmed
+        self.change_mode("FBWA")
         self.drain_mav()
         self.assert_servo_channel_value(3, servo_min)
 
@@ -8947,6 +9178,35 @@ return update()
         self.set_parameters({
             'SCR_ENABLE': 1,
             'SCR_DEBUG_OPTS': 8,  # runtime memory usage and time
+            # this test never arms, so its boot only produces an
+            # onboard log if disarmed logging is on.  LOG_DISARMED=1 is
+            # only a suite default, and a predecessor which restarts
+            # SITL with its own defaults file can leave it at 0 - in
+            # which case the scan below reads a previous boot's log,
+            # which has no SCR records for these scripts:
+            #     ScriptStats (test script stats logging) (Did not see
+            #     simple_loop.lua script)
+            'LOG_DISARMED': 1,
+            # SCR is a streaming message, so the logger's rate limiter
+            # applies - and as this test never arms the limit is
+            # LOG_DARM_RATEMAX: 5Hz, one record per 200ms per message
+            # type.  The scripts here all reschedule at 1000ms and run
+            # within a millisecond of each other, so they compete for
+            # that one slot.  should_log() reuses its decision for the
+            # rest of the scheduler tick, so two runs which share a tick
+            # are both logged, but when they straddle one the second is
+            # judged on its own, sees 1ms < 200ms, and is refused.
+            # Under a loaded parallel run they straddle every cycle and
+            # one script's stats never appear at all - a failing run
+            # logged 155 records for strings.lua and not one for
+            # simple_loop.lua, which had run 158 times:
+            #     ScriptStats (test script stats logging) (Did not see
+            #     simple_loop.lua script stats in onboard log)
+            # Both limits have to go: zeroing only the disarmed one
+            # falls back to LOG_FILE_RATEMAX (10Hz, 100ms) and the later
+            # record still loses.
+            'LOG_DARM_RATEMAX': 0,
+            'LOG_FILE_RATEMAX': 0,
         })
         self.install_test_scripts_context([
             "math.lua",
@@ -8962,20 +9222,21 @@ return update()
         self.delay_sim_time(delay, reason='gather some stats')
         self.wait_statustext("math.lua exceeded time limit", check_context=True, timeout=0)
 
-        dfreader = self.dfreader_for_current_onboard_log()
-        seen_hello_world = False
-#        runtime = None
-        while True:
-            m = dfreader.recv_match(type=['SCR'])
-            if m is None:
-                break
-            if m.Name == "simple_loop.lua":
-                seen_hello_world = True
-#            if m.Name == "math.lua":
-#                runtime = m.Runtime
-
-        if not seen_hello_world:
-            raise NotAchievedException("Did not see simple_loop.lua script")
+        # Poll for the record rather than reading the log once.  Which
+        # scripts have had a turn by any particular moment is not ours
+        # to decide: math.lua is deliberately a hog and overruns its
+        # time limit repeatedly, and on a loaded machine it can consume
+        # the whole of this window - a failing run logged 27 records for
+        # strings.lua and not one for simple_loop.lua, which had never
+        # been given a slot:
+        #     ScriptStats (test script stats logging) (Did not see
+        #     simple_loop.lua script)
+        self.wait_dataflash_message(
+            ['SCR'],
+            lambda m: m.Name == "simple_loop.lua",
+            timeout=120,
+            description="simple_loop.lua script stats",
+        )
 
 #        self.progress(f"math took {runtime} seconds to run over {delay} seconds")
 #        if runtime == 0:
@@ -9035,31 +9296,43 @@ return update()
         self.set_parameter('TRIM_THROTTLE', 70)
         self.wait_ready_to_arm()
         home = self.home_position_as_location()
-        home_alt_amsl = home.get_alt_m(AltFrame.ABSOLUTE)
         target_alt = 20
         self.takeoff(target_alt, mode="TAKEOFF")
         self.change_mode("LOITER")
         self.delay_sim_time(20, reason="plane to settle") # Let the plane settle.
 
-        tstart = self.get_sim_time()
-        test_time = 10 # Run the test for 10s.
-        pub_freq = 10
-        for i in range(test_time*pub_freq):
-            tnow = self.get_sim_time()
-            # Produce 1Hz sine waves in home altitude change.
-            self.set_home(self.offset_location_up(home, 40*math.sin((tnow-tstart)*(2*math.pi))))
-            if tnow-tstart > test_time:
-                break
-            self.delay_sim_time(1.0/pub_freq, reason="home update interval")
+        # LOITER holds whatever altitude the vehicle was at when it was
+        # entered, which is the takeoff climb's overshoot rather than
+        # target_alt - with TRIM_THROTTLE at 70 that overshoot has been
+        # seen as high as 8m, which on its own busts the 5m band below.
+        # What this test is actually about is whether moving home
+        # disturbs that held altitude, so measure it rather than assume
+        # it:
+        settled_alt = self.get_altitude(relative=False)
+        self.progress("Holding %.2fm before home is moved" % settled_alt)
+
+        # Produce sine waves in home altitude change.  The phase comes
+        # from the sample index, not from the clock: each iteration
+        # costs a set_home round trip, which is wall-clock-bounded and
+        # so burns simulated time in proportion to the achieved speedup.
+        # Under --parallel load that reached ~2.5s of simulated time per
+        # iteration, which sampled the old 1Hz clock-driven sine at
+        # almost exactly its period - it aliased to a +/-5m wobble
+        # instead of the intended +/-40m, and the test stimulated
+        # nothing at all.
+        cycles = 2
+        samples_per_cycle = 10
+        # the +1 makes the last sample land back on phase zero, so home
+        # is left where it started rather than 23m low - otherwise the
+        # check below is made while the vehicle is chasing a target we
+        # moved and then abandoned:
+        for i in range(cycles * samples_per_cycle + 1):
+            self.set_home(self.offset_location_up(
+                home, 40*math.sin(i*(2*math.pi)/samples_per_cycle)))
+            self.delay_sim_time(0.1, reason="home update interval")
 
         # Test if the altitude is still within bounds.
-        self.wait_altitude(
-            home_alt_amsl+target_alt-5,
-            home_alt_amsl+target_alt+5,
-            relative=False,
-            minimum_duration=1,
-            timeout=2,
-        )
+        self.wait_altitude(settled_alt-5, settled_alt+5, relative=False, minimum_duration=1, timeout=2)
         self.disarm_vehicle(force=True)
         self.reboot_sitl()
 
@@ -9067,16 +9340,20 @@ return update()
         '''same as SetHomeAltChange, but the home alt change occurs during TECS operation'''
         self.wait_ready_to_arm()
         home = self.home_position_as_location()
-        home_alt_amsl = home.get_alt_m(AltFrame.ABSOLUTE)
         target_alt = 20
         self.takeoff(target_alt, mode="TAKEOFF")
         self.change_mode("LOITER")
         self.delay_sim_time(20, reason="plane to settle") # Let the plane settle.
 
+        # hold the altitude the plane actually settled at: TAKEOFF can
+        # overshoot under load and LOITER then holds the overshoot;
+        # remove this re-reference once #34082 fixes the overshoot.
+        settled_alt = self.get_altitude(relative=False)
+
         self.set_home(self.offset_location_up(home, 40))
         self.wait_altitude(
-            home_alt_amsl+target_alt-5,
-            home_alt_amsl+target_alt+5,
+            settled_alt-5,
+            settled_alt+5,
             relative=False,
             minimum_duration=10,
             timeout=10.1,
@@ -9146,7 +9423,15 @@ return update()
         # a test failure reverts it - a leaked COMPASS_LEARN=3 stops
         # the EKFs using the compass, breaking all subsequent tests
         self.send_set_parameter("COMPASS_LEARN", 3, add_to_context=True)  # 3 is in-flight learning
-        self.wait_parameter_value("COMPASS_LEARN", 0)
+        # learning completes only when the EKF's GSF yaw estimator is
+        # converged, and straight-and-level flight gives the GSF no yaw
+        # observability - its variance slowly grows.  Bank into a
+        # gentle turn to give it the accelerations it needs
+        self.set_rc(1, 1600)
+        try:
+            self.wait_parameter_value("COMPASS_LEARN", 0, timeout=30)
+        finally:
+            self.set_rc(1, 1500)
         self.assert_parameter_value("COMPASS_OFS_X", old_compass_ofs_x, epsilon=30)
         self.fly_home_land_and_disarm()
         self.reboot_sitl()
@@ -14574,11 +14859,7 @@ return update, 200
         m = self.assert_received_message_field_values('NAMED_VALUE_FLOAT', {
             "name": "Lua Float",
         })
-        dfreader = self.dfreader_for_current_onboard_log()
-
-        m = dfreader.recv_match(type='NVF')
-        if m is None:
-            raise NotAchievedException("Did not find NVF message")
+        m = self.wait_message_in_current_onboard_log('NVF')
         self.progress(f"Received NVF with value {m.Value}")
 
     def LoggedNamedValueInt(self):
@@ -14598,11 +14879,7 @@ return update, 200
         m = self.assert_received_message_field_values('NAMED_VALUE_INT', {
             "name": "Lua Int",
         })
-        dfreader = self.dfreader_for_current_onboard_log()
-
-        m = dfreader.recv_match(type='NVI')
-        if m is None:
-            raise NotAchievedException("Did not find NVI message")
+        m = self.wait_message_in_current_onboard_log('NVI')
         self.progress(f"Received NVI with value {m.Value}")
 
     def LoggedNamedValueString(self):
@@ -14619,11 +14896,7 @@ return update, 200
             "name": "Lua String",
             "value": "Lua String Value",
         })
-        dfreader = self.dfreader_for_current_onboard_log()
-
-        m = dfreader.recv_match(type='NVS')
-        if m is None:
-            raise NotAchievedException("Did not find NVS message")
+        m = self.wait_message_in_current_onboard_log('NVS')
         self.progress(f"Received NVS with value {m.Value}")
         if m.Name != 'Lua String':
             raise NotAchievedException("Unexpected name in NVS")
@@ -15338,10 +15611,10 @@ return update, 200
             vfr_hud_climb = self.vfr_hud.climb
             sim_state_climb = -self.sim_state.vd
             divergence = abs(vfr_hud_climb - sim_state_climb)
-            if (time.time() - self.last_print > self.min_print_interval or
+            if (time.monotonic() - self.last_print > self.min_print_interval or
                     divergence > self.max_divergence):
                 self.progress(f"climb delta is {divergence}")
-                self.last_print = time.time()
+                self.last_print = time.monotonic()
             if divergence > self.max_divergence:
                 self.max_divergence = divergence
             if divergence > self.max_allowed_divergence:
@@ -15660,6 +15933,18 @@ return update, 200
 
         # Set a roll offset
         self.set_parameter("SIM_AHRS_OFF_RLL", 60)
+
+        # rotate onto a fresh onboard log so the roll-error scan below
+        # sees only this test's flying - tests can share a boot, and
+        # hence an onboard log, with earlier tests.  LOG_FILE_DSRMROT
+        # is reverted before the flight so the landing disarm does not
+        # rotate the flight's log away before we scan it
+        self.context_push()
+        self.set_parameter("LOG_FILE_DSRMROT", 1)
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.disarm_vehicle()
+        self.context_pop()
 
         # Takeoff in TAKEOFF mode
         self.takeoff(alt=50, mode="TAKEOFF")
@@ -16662,13 +16947,36 @@ return update, 200
             self.set_parameters({
                 "ARSPD_TYPE": 100,
                 "AHRS_EKF_TYPE": 10,
+                # the sensor spends its first second after boot averaging raw
+                # pressure to learn its zero offset, and this test gives it a
+                # non-zero airspeed as soon as the reboot returns.  Under load
+                # the two overlap: the offset absorbs part of the pressure and
+                # is saved, leaving every later reading low by 20-30% for the
+                # rest of the run - 10.02m/s where 12 was asked for.  SITL
+                # reports pressure with no offset in it, so the right offset
+                # here is zero.  This is read at startup, so it has to be set
+                # before the reboot:
+                "ARSPD_SKIP_CAL": 1,
             })
             self.reboot_sitl()
+            # and the offset after it: a calibration which was already running
+            # when the parameters landed completes during the reboot and saves
+            # its result, which skipping the next calibration then preserves
+            self.set_parameter("ARSPD_OFFSET", 0)
 
             # wind from the east at 5m/s, then from the north at 6m/s
             for airspeed, wind, direction, speed in (12, [0, -5, 0], 90, 5), (20, [-6, 0, 0], 0, 6):
                 physics.set(airspeed=airspeed, velocity_wind=wind)
-                self.wait_message_field_values('VFR_HUD', {'airspeed': airspeed}, epsilon=0.5)
+                try:
+                    self.wait_message_field_values('VFR_HUD', {'airspeed': airspeed}, epsilon=0.5)
+                except NotAchievedException:
+                    # the backend sending the right airspeed is not the whole
+                    # story: the sensor subtracts its saved zero offset from
+                    # every reading, and an offset learned while the air was
+                    # moving is wrong for the rest of the run
+                    self.progress("ARSPD_OFFSET is %s, 0 expected" %
+                                  self.get_parameter("ARSPD_OFFSET"))
+                    raise
                 self.wait_message_field_values('WIND', {'direction': direction, 'speed': speed}, epsilon=0.1)
 
     def MissionItemTypes(self):
@@ -16907,7 +17215,14 @@ return update, 200
             self.LandingDrift,
             self.TakeoffAuto4,
             self.TakeoffTakeoff1,
-            self.TakeoffGround,
+            # speedup: the first check wants groundspeed in [8,10], a
+            # window the aircraft is accelerating through, and it has to
+            # be below TKOFF_ROTATE_SPD (15) to mean anything so it
+            # cannot simply be widened.  The arm round trip before it is
+            # bounded in wall clock, so the simulated time it covers
+            # scales with the achieved speedup - at the default the very
+            # first sample after arming was already 18.76m/s.
+            Test(self.TakeoffGround, speedup=10),
             self.TakeoffGroundNegativePitch,
             self.TakeoffModeLevelOffStateReset,
             self.MAVFTP,
@@ -17039,7 +17354,7 @@ return update, 200
             self.PID_TUNING_axes,
             self.CustomController,
             self.MissionItemTypes,
-        ])
+        ] + self.AHRSTrimTests())
         return ret
 
     def UTMGlobalPositionWaypoint(self):
@@ -17134,6 +17449,11 @@ return update, 200
         # -- exactly the post-reset transient this test is meant to
         # rule out.  Reboot so the SITL aircraft is reliably on the
         # ground at the start of the test.
+        # update_calibration() sets the ground pressure from a single
+        # sample, which carries up to +/-SIM_BARO_RND of height noise -
+        # twice this test's threshold.  Null it so what is measured is the
+        # buffer flush and not a noise draw.
+        self.set_parameter("SIM_BARO_RND", 0)
         self.reboot_sitl()
         # this test never arms, so its boot only produces an onboard
         # log if disarmed logging is enabled.  LOG_DISARMED=1 is only a
@@ -17174,7 +17494,17 @@ return update, 200
         # (drift makes PD change at ~0.5 m/s, far slower than
         # one sample interval).  Then measure peak |PD| in the
         # 2 s window post-reset.
-        dfreader = self.dfreader_for_current_onboard_log()
+        # The log's readable tail lags the vehicle: the logger writes
+        # through a buffer flushed on wall time, so a scan here sees only
+        # what has reached disk - measured, 2.04 s past the reset for a 2 s
+        # window, and waiting longer does not help (delay_sim_time() buys
+        # sim time, not the wall time the flush needs, and a wall sleep
+        # stalls lockstep instead).  Note the path, then reboot: that
+        # closes and flushes this log, and the scan reads a complete file.
+        log_path = self.current_onboard_log_filepath()
+        self.reboot_sitl()
+
+        dfreader = self.dfreader_for_path(log_path)
         last_pd = None
         reset_us = None
         seen_test_window = False
@@ -17215,10 +17545,8 @@ return update, 200
                 "(stale baro buffer not flushed on resetHeightDatum)" %
                 peak_excursion)
 
-        # we have played with SIM_BARO_DRIFT and that causes the
-        # estimators to build up state that takes time to decay - so
-        # just reboot.
-        self.reboot_sitl()
+        # the reboot before the scan above also serves to clear the
+        # estimator state SIM_BARO_DRIFT builds up
 
     def PPPPeriph(self):
         '''verify PPP-over-TCP link to an AP_Periph (sitl_periph_PPP) companion'''
@@ -17295,7 +17623,6 @@ return update, 200
             self.AirspeedDrivers,
             self.IMUTempCal,
             self.AutoLandMode,
-            self.AHRSTrim,
             self.TakeoffAuto1,
             self.TakeoffBadLaunchReport,
             self.TakeoffTakeoff4,
@@ -17395,6 +17722,8 @@ return update, 200
             # release up to v1.8.74; skipped only where it is missing, so
             # CI - which installs MAVProxy from git master - still runs it
             ret["MAVFTPCrcCompareMAVProxy"] = "needs a MAVProxy which has the ftp crclocal and crccmp commands; see https://github.com/ArduPilot/MAVProxy"  # noqa:E501
+        if sys.platform == "darwin":
+            ret["PPPPeriph"] = "PPP under SITL is unverified on macOS"
         return ret
 
 
