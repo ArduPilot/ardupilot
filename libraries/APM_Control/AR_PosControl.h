@@ -68,6 +68,12 @@ public:
     // returns desired velocity vector (i.e. feed forward) in m/s in NE frame
     Vector2f get_desired_velocity() const;
 
+    // get the velocity target in m/s in NE frame: the desired velocity
+    // plus the position correction, after speed limits and avoidance.
+    // This is what the velocity controller steers to.  For reporting
+    // purposes only, and only meaningful while is_active()
+    const Vector2f &get_vel_target() const { return _vel_target; }
+
     // return desired acceleration vector in m/s in NE frame
     Vector2f get_desired_accel() const;
 

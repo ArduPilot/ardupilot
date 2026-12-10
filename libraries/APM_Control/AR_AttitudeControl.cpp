@@ -582,6 +582,10 @@ float AR_AttitudeControl::get_steering_out_lat_accel(float desired_accel, bool m
 // return value is normally in range -1.0 to +1.0 but can be higher or lower
 float AR_AttitudeControl::get_steering_out_heading(float heading_rad, float rate_max_rads, bool motor_limit_left, bool motor_limit_right, float dt)
 {
+    // record the heading for reporting
+    _desired_heading_rad = heading_rad;
+    _steer_heading_last_ms = AP_HAL::millis();
+
     // calculate the desired turn rate (in radians) from the angle error (also in radians)
     float desired_rate = get_turn_rate_from_heading(heading_rad, rate_max_rads);
 
@@ -993,6 +997,18 @@ bool AR_AttitudeControl::speed_control_active() const
     if ((_speed_last_ms == 0) || ((AP_HAL::millis() - _speed_last_ms) > AR_ATTCONTROL_TIMEOUT_MS)) {
         return false;
     }
+    return true;
+}
+
+// get the heading (in radians) from the latest call to
+// get_steering_out_heading.  Returns false if the heading controller
+// has not been used recently
+bool AR_AttitudeControl::get_desired_heading_rad(float &heading_rad) const
+{
+    if ((_steer_heading_last_ms == 0) || ((AP_HAL::millis() - _steer_heading_last_ms) > AR_ATTCONTROL_TIMEOUT_MS)) {
+        return false;
+    }
+    heading_rad = _desired_heading_rad;
     return true;
 }
 
