@@ -38,5 +38,8 @@ private:
     // find an embedded file
     static const AP_ROMFS::embedded_file *find_file(const char *name);
 
+    // get a file by index
+    static const AP_ROMFS::embedded_file *file_at(uint16_t idx);
+
     static const struct embedded_file files[];
 };

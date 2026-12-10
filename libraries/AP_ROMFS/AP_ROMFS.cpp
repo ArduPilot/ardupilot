@@ -33,13 +33,25 @@ const AP_ROMFS::embedded_file AP_ROMFS::files[] = {};
 #endif
 
 /*
+  get a file by index
+*/
+const AP_ROMFS::embedded_file *AP_ROMFS::file_at(uint16_t idx)
+{
+    if (idx < ARRAY_SIZE(files)) {
+        return &files[idx];
+    }
+    return nullptr;
+}
+
+/*
   find an embedded file
 */
 const AP_ROMFS::embedded_file *AP_ROMFS::find_file(const char *name)
 {
-    for (uint16_t i=0; i<ARRAY_SIZE(files); i++) {
-        if (strcmp(name, files[i].filename) == 0) {
-            return &files[i];
+    const embedded_file *f;
+    for (uint16_t i=0; (f = file_at(i)) != nullptr; i++) {
+        if (strcmp(name, f->filename) == 0) {
+            return f;
         }
     }
     return nullptr;
@@ -120,9 +132,10 @@ void AP_ROMFS::free(const uint8_t *data)
 const char *AP_ROMFS::dir_list(const char *dirname, uint16_t &ofs)
 {
     const size_t dlen = strlen(dirname);
-    for ( ; ofs < ARRAY_SIZE(files); ofs++) {
-        if (strncmp(dirname, files[ofs].filename, dlen) == 0) {
-            if (dlen != 0 && files[ofs].filename[dlen] != '/') {
+    const embedded_file *f;
+    for ( ; (f = file_at(ofs)) != nullptr; ofs++) {
+        if (strncmp(dirname, f->filename, dlen) == 0) {
+            if (dlen != 0 && f->filename[dlen] != '/') {
                 // only a partial match, or the name of a file rather than
                 // of a directory holding it, skip
                 continue;
@@ -132,17 +145,18 @@ const char *AP_ROMFS::dir_list(const char *dirname, uint16_t &ofs)
               separator, as a file such as "sub.txt" sorts just before
               "sub/" and must not be taken for it
              */
-            const char *start_name = files[ofs].filename + (dlen > 0 ? dlen + 1 : 0);
+            const char *start_name = f->filename + (dlen > 0 ? dlen + 1 : 0);
             const char *slash = strchr(start_name, '/');
             if (ofs > 0 && slash != nullptr) {
-                const size_t prefix_len = (slash - files[ofs].filename) + 1;
+                const size_t prefix_len = (slash - f->filename) + 1;
                 // strncmp, not memcmp: the previous name may be shorter
-                if (strncmp(files[ofs].filename, files[ofs-1].filename, prefix_len) == 0) {
+                if (strncmp(f->filename, file_at(ofs-1)->filename, prefix_len) == 0) {
                     continue;
                 }
             }
             // found one
-            return files[ofs++].filename;
+            ofs++;
+            return f->filename;
         }
     }
     return nullptr;
