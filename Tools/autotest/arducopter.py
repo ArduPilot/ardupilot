@@ -4224,6 +4224,76 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.wait_disarmed()
         self.assert_at_home()
 
+    def BackupFenceDuringManualRecovery(self):
+        '''ensure backup fences breached during manual recovery are acted on when recovery ends'''
+        fence_radius = 20
+        self.set_parameters({
+            "FENCE_RADIUS": fence_radius,
+            "FENCE_TYPE": 2,  # circle only
+            "FENCE_ENABLE": 1,
+            "AVOID_ENABLE": 0,
+            "LOIT_SPEED_MS": 6,  # cross a backup fence every few seconds
+        })
+        self.wait_sensor_state(mavutil.mavlink.MAV_SYS_STATUS_GEOFENCE,
+                               present=True,
+                               enabled=True,
+                               healthy=True,
+                               timeout=30)
+        self.assert_fence_not_breached()
+        self.takeoff(10, mode='LOITER')
+        self.set_rc(2, 1100)
+        self.wait_mode('RTL', timeout=30)
+        self.assert_fence_breached()
+        # the fence places a backup fence 20m beyond each breach point;
+        # estimate where, for progress messages
+        backup_distance = self.distance_to_home(use_cached_home=True) + 20
+
+        # changing mode while breached starts a 10 second manual recovery
+        self.context_collect('STATUSTEXT')
+        self.change_mode('LOITER')
+        recovery_start = self.get_sim_time_cached()
+        self.wait_statustext("Manual recovery started", check_context=True)
+
+        # keep flying outwards for 20 seconds, tracking roughly where the
+        # fence will have placed each backup fence
+        crossing_times = []
+        rtl_time = None
+        while True:
+            t = self.get_sim_time_cached() - recovery_start
+            if t > 20:
+                break
+            distance = self.distance_to_home(use_cached_home=True)
+            if rtl_time is None and self.mode_is('RTL', cached=True):
+                rtl_time = t
+                rtl_distance = distance
+                self.progress("RTL %.1fs after manual recovery started, %.1fm from home" %
+                              (rtl_time, rtl_distance))
+            if distance >= backup_distance:
+                self.progress("Crossed backup fence (~%.1fm) %.1fs into recovery" % (backup_distance, t))
+                crossing_times.append(t)
+                backup_distance = distance + 20
+        self.set_rc(2, 1500)
+
+        if len(crossing_times) == 0 or crossing_times[0] > 9:
+            raise NotAchievedException("Did not cross a backup fence in the recovery window")
+        if rtl_time is None:
+            raise NotAchievedException("No RTL")
+        # the backup fence breach should be acted on as soon as recovery ends
+        if rtl_time < 9.5 or rtl_time > 10.5:
+            raise NotAchievedException("RTL not at the end of the manual recovery period")
+        # each backup fence is at least 20m beyond the last, so after
+        # k crossings a fresh breach is no closer than radius+20*(k+1).
+        # Don't count a crossing seen just before the RTL; it may be the
+        # breach which caused it
+        crossings = len([t for t in crossing_times if t < rtl_time - 0.5])
+        fresh_breach_min_distance = fence_radius + 20 * (crossings + 1)
+        if rtl_distance >= fresh_breach_min_distance:
+            raise NotAchievedException(
+                "RTL %.1fm from home could be a fresh backup fence breach (%u crossed, next >= %.1fm)" %
+                (rtl_distance, crossings, fresh_breach_min_distance))
+        self.wait_disarmed()
+        self.assert_at_home()
+
     def GPSGlitchLoiter(self, timeout=30, max_distance=20):
         """fly_gps_glitch_loiter_test. Fly south east in loiter and test
         reaction to gps glitch."""
@@ -5543,6 +5613,32 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.install_message_hook_context(check_optical_flow)
 
         self.fly_generic_mission("CMAC-copter-navtest.txt")
+
+    def OpticalFlowQuality(self):
+        '''flow reported with zero surface quality is not used by the EKF'''
+        self.set_parameters({
+            "SIM_FLOW_ENABLE": 1,
+            "FLOW_TYPE": 10,
+        })
+        self.configure_EKFs_to_use_optical_flow_instead_of_GPS()
+        self.set_analog_rangefinder_parameters()
+        self.reboot_sitl()
+        self.takeoff(10, mode='LOITER', require_absolute=False)
+        self.context_collect('STATUSTEXT')
+
+        self.start_subtest("Zero surface quality flow is rejected")
+        self.set_parameter("SIM_FLOW_QUAL", 0)
+        # the sensor still sends flow, so it is the EKF that rejects it
+        self.wait_message_field_values('OPTICAL_FLOW', {"quality": 0})
+        self.wait_statustext("IMU0 stopped aiding", timeout=30, check_context=True)
+
+        self.start_subtest("Flow is used again once quality recovers")
+        self.context_clear_collection('STATUSTEXT')
+        self.set_parameter("SIM_FLOW_QUAL", 255)
+        self.wait_message_field_values('OPTICAL_FLOW', {"quality": 255})
+        self.wait_statustext("IMU0 fusing optical flow", timeout=30, check_context=True)
+        # RTL needs an absolute position, which flow alone does not give
+        self.land_and_disarm()
 
     def OpticalFlowTiltNoTimeout(self):
         '''flow withheld by the tilt check does not time a flow lane out'''
@@ -15615,6 +15711,212 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
         self.do_RTL()
 
+    def AcroToStabilizeAttitudeTargetRunaway(self):
+        '''check Stabilize attitude target does not run away after a trip through Acro, and takeoff is level'''
+        '''
+        Reproduces https://github.com/ArduPilot/ardupilot/issues/35406 : with
+        small, steady roll and yaw stick inputs, slow roll/pitch input
+        shaping and no yaw acceleration limit, switching STABILIZE -> ACRO ->
+        STABILIZE while disarmed leaves the attitude target running away
+        although the vehicle never moves.  Staying in STABILIZE is fine.
+        (The roll input can be swapped for the vehicle sitting slightly
+        rolled; one of the two is needed.)
+
+        Only the runaway is in scope: the target must stay within a loose
+        bound throughout and settle back to the target it had before ACRO.
+        The size of the transient on re-entering STABILIZE is reported but
+        not checked.
+
+        The test then centres the sticks (arming requires it), arms and
+        takes off in STABILIZE; the vehicle must stay within the same loose
+        bound, reach 10m and hover for 5s.  With the runaway target it flips
+        on takeoff.
+        '''
+        test_params = {
+            "ATC_INPUT_TC": 1,
+            "ATC_ACC_Y_MAX": 0,
+        }
+        default_params = {n: self.get_parameter(n) for n in test_params}
+        self.set_parameters(test_params)
+
+        # roll and yaw sticks held just outside the default 20us deadzone:
+        self.set_rc(1, 1525)
+        self.set_rc(4, 1464)
+        self.set_rc(3, 1000)
+
+        self.set_message_rate_hz('ATTITUDE_TARGET', 50)
+
+        def thrust_axis(q):
+            '''return the body z axis in the earth frame for quaternion [w, x, y, z]'''
+            (w, x, y, z) = q
+            return (2 * (x * z + w * y), 2 * (y * z - w * x), 1 - 2 * (x * x + y * y))
+
+        def angle_between_deg(a, b):
+            '''return the angle (deg) between two unit vectors'''
+            dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+            return math.degrees(math.acos(max(-1.0, min(1.0, dot))))
+
+        vertical = (0, 0, 1)
+
+        def sample_targets(duration, phase):
+            '''return (time, roll, pitch, thrust axis) attitude-target samples (s, deg) over duration'''
+            tstart = self.get_sim_time()
+            samples = []
+            while self.get_sim_time_cached() - tstart < duration:
+                m = self.assert_receive_message('ATTITUDE_TARGET')
+                q = quaternion.Quaternion([m.q[0], m.q[1], m.q[2], m.q[3]])
+                (roll, pitch, yaw) = [math.degrees(x) for x in q.euler]
+                samples.append((self.get_sim_time_cached() - tstart, roll, pitch, thrust_axis(m.q)))
+            self.progress("%s: max target |roll|=%.2fdeg |pitch|=%.2fdeg tilt=%.2fdeg" %
+                          (phase,
+                           max([abs(s[1]) for s in samples]),
+                           max([abs(s[2]) for s in samples]),
+                           max_deviation(samples, vertical)))
+            return samples
+
+        def max_deviation(samples, axis):
+            '''return worst angle (deg) between the samples' thrust axes and axis'''
+            return max([angle_between_deg(s[3], axis) for s in samples])
+
+        # the vehicle sits level on the ground; a runaway target tilts far
+        # past this bound
+        runaway_bound_deg = 10
+        # after re-entering STABILIZE the target must be back within this
+        # of its pre-ACRO value for the final settled_window seconds:
+        settled_tolerance_deg = 1
+        settled_window = 10
+        post_acro_duration = 30
+
+        self.change_mode('STABILIZE')
+        self.wait_ready_to_arm()
+        samples = sample_targets(10, "STABILIZE (before ACRO)")
+        (_, want_roll, want_pitch, want_axis) = samples[-1]
+        self.progress("Pre-ACRO target roll=%.2fdeg pitch=%.2fdeg" % (want_roll, want_pitch))
+        if max_deviation(samples, vertical) > 3:
+            raise NotAchievedException("Target tilted before ACRO; test setup is wrong")
+
+        self.change_mode('ACRO')
+        sample_targets(15, "ACRO")
+
+        self.change_mode('STABILIZE')
+        samples = sample_targets(post_acro_duration, "STABILIZE (after ACRO)")
+
+        self.assert_mode('STABILIZE')
+        if self.armed():
+            raise NotAchievedException("Expected to be disarmed")
+
+        failures = []
+
+        settle_start = post_acro_duration - settled_window
+        transient = [s for s in samples if s[0] < settle_start]
+        settled = [s for s in samples if s[0] >= settle_start]
+        self.progress("Re-entry transient: up to %.2fdeg from the pre-ACRO target (not checked)" %
+                      max_deviation(transient, want_axis))
+
+        worst = max_deviation(samples, vertical)
+        if worst > runaway_bound_deg:
+            failures.append(
+                "Disarmed STABILIZE attitude target tilted to %.1fdeg (>%.1f) "
+                "after a trip through ACRO" %
+                (worst, runaway_bound_deg))
+
+        worst_settled = max_deviation(settled, want_axis)
+        if worst_settled > settled_tolerance_deg:
+            failures.append(
+                "Disarmed STABILIZE attitude target still %.1fdeg (>%.1f) from its pre-ACRO "
+                "value %us after a trip through ACRO" %
+                (worst_settled, settled_tolerance_deg, settle_start))
+
+        # now arm and take off in STABILIZE to see what the target does to
+        # the vehicle.  Arming requires the roll and yaw sticks inside
+        # their deadzones, so centre them first, as a pilot would have to:
+        self.set_rc_from_map({1: 1500, 4: 1500})
+        sample_targets(2, "STABILIZE (sticks centred, before arming)")
+        self.set_message_rate_hz('ATTITUDE', 50)
+        self.set_message_rate_hz('GLOBAL_POSITION_INT', 10)
+        self.arm_vehicle()
+        self.set_rc(3, 1700)
+        # climb to takeoff_alt within takeoff_timeout, then hover for
+        # hover_duration, staying within runaway_bound_deg of level throughout
+        takeoff_timeout = 10
+        takeoff_alt = 10
+        hover_duration = 5
+        min_hover_alt = takeoff_alt / 2
+        tstart = self.get_sim_time()
+        max_tilt = 0
+        max_target_tilt = 0
+        alt = 0
+        reached_alt_time = None
+        lowest_hover_alt = None
+        next_report_tilt = 10
+        while True:
+            now = self.get_sim_time_cached() - tstart
+            if reached_alt_time is None:
+                if now > takeoff_timeout:
+                    break
+            elif now - reached_alt_time > hover_duration:
+                break
+            m = self.mav.recv_match(type=['ATTITUDE', 'ATTITUDE_TARGET', 'GLOBAL_POSITION_INT'],
+                                    blocking=True, timeout=1)
+            if m is None:
+                raise NotAchievedException("No telemetry during takeoff")
+            mtype = m.get_type()
+            if mtype == 'ATTITUDE':
+                tilt = math.degrees(math.acos(math.cos(m.roll) * math.cos(m.pitch)))
+                if tilt >= next_report_tilt:
+                    self.progress("t=%.2fs vehicle tilt=%.1fdeg roll=%.1fdeg pitch=%.1fdeg alt=%.1fm" %
+                                  (now, tilt, math.degrees(m.roll), math.degrees(m.pitch), alt))
+                    next_report_tilt = tilt + 30
+                max_tilt = max(max_tilt, tilt)
+            elif mtype == 'ATTITUDE_TARGET':
+                max_target_tilt = max(max_target_tilt, angle_between_deg(thrust_axis(m.q), vertical))
+            else:
+                alt = m.relative_alt * 0.001
+                if reached_alt_time is None:
+                    if alt >= takeoff_alt:
+                        reached_alt_time = now
+                        self.progress("Reached %.1fm at t=%.2fs; hovering" % (alt, now))
+                        # don't wait for the RC echo; keep sampling
+                        self.set_rc(3, 1500, timeout=None)
+                elif lowest_hover_alt is None or alt < lowest_hover_alt:
+                    lowest_hover_alt = alt
+        self.progress("Takeoff: max vehicle tilt=%.1fdeg max target tilt=%.1fdeg altitude=%.1fm "
+                      "lowest hover altitude=%s" %
+                      (max_tilt, max_target_tilt, alt,
+                       "n/a" if lowest_hover_alt is None else "%.1fm" % lowest_hover_alt))
+
+        takeoff_failures = []
+        if max_tilt > runaway_bound_deg:
+            takeoff_failures.append(
+                "STABILIZE takeoff after a trip through ACRO tilted the vehicle to %.1fdeg (>%.1f)" %
+                (max_tilt, runaway_bound_deg))
+        if reached_alt_time is None:
+            takeoff_failures.append(
+                "STABILIZE takeoff after a trip through ACRO reached only %.1fm (want %.1f) in %us" %
+                (alt, takeoff_alt, takeoff_timeout))
+        elif lowest_hover_alt is not None and lowest_hover_alt < min_hover_alt:
+            takeoff_failures.append(
+                "STABILIZE hover after a trip through ACRO dropped to %.1fm (want >%.1f)" %
+                (lowest_hover_alt, min_hover_alt))
+        failures.extend(takeoff_failures)
+
+        if len(takeoff_failures):
+            # the vehicle may be upside down or on the ground; don't try to land it
+            self.disarm_vehicle(force=True)
+        else:
+            # LAND's position controller oscillates through the slow input
+            # shaping and is left requesting a large lean angle on the
+            # ground, which stops the land detector; land with defaults.
+            self.set_parameters(default_params)
+            # LAND before lowering the throttle: zero throttle in STABILIZE
+            # idles the motors in flight
+            self.change_mode('LAND')
+            self.set_rc(3, 1000)
+            self.wait_disarmed()
+
+        if len(failures):
+            raise NotAchievedException("issue #35406: " + "; ".join(failures))
+
     def initial_mode(self):
         return "STABILIZE"
 
@@ -16538,10 +16840,27 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             "FOLL_OFS_X": -foll_ofs_x,
             "FOLL_OFS_TYPE": 1, # relative to other vehicle heading
         })
+
+        self.start_subtest("Follow mode must refuse a takeoff command")
+        self.change_mode("GUIDED")
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.change_mode("FOLLOW")
+        self.run_cmd(
+            mavutil.mavlink.MAV_CMD_NAV_TAKEOFF,
+            p7=10,
+            want_result=mavutil.mavlink.MAV_RESULT_FAILED,
+        )
+        self.disarm_vehicle()
+
         self.takeoff(10, mode="LOITER")
         self.context_push()
         self.context_set_speedup(1)
         self.change_mode("FOLLOW")
+        # no Guided takeoff has been done, so Follow must not claim to be taking off
+        self.assert_message_field_values(self.poll_message('EXTENDED_SYS_STATE'), {
+            "landed_state": mavutil.mavlink.MAV_LANDED_STATE_IN_AIR,
+        })
         new_loc = self.get_location()
         new_loc_offset_n = 20
         new_loc_offset_e = 30
@@ -16560,6 +16879,23 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.progress("expected_loc: %s" % str(expected_loc))
 
         origin = self.poll_message('GPS_GLOBAL_ORIGIN')
+
+        # the lead vehicle is stationary, so the catch-up speed is
+        # limited by the speed set with DO_CHANGE_SPEED:
+        follow_speed = 3
+        self.run_cmd(
+            mavutil.mavlink.MAV_CMD_DO_CHANGE_SPEED,
+            p1=1,  # groundspeed
+            p2=follow_speed,
+            p3=-1,  # throttle, -1 is no-change
+        )
+        max_groundspeed = 0
+
+        def track_max_groundspeed(mav, m):
+            nonlocal max_groundspeed
+            if m.get_type() == 'VFR_HUD':
+                max_groundspeed = max(max_groundspeed, m.groundspeed)
+        self.install_message_hook_context(track_max_groundspeed)
 
         last_sent = 0
         tstart = self.get_sim_time()
@@ -16588,6 +16924,55 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.progress("position delta=%f (want <%f)" % (delta, max_delta))
             if delta < max_delta:
                 break
+        self.progress("max groundspeed=%f (want <%f)" % (max_groundspeed, follow_speed + 0.5))
+        if max_groundspeed > follow_speed + 0.5:
+            raise NotAchievedException("Follow exceeded DO_CHANGE_SPEED speed (%f > %f)" %
+                                       (max_groundspeed, follow_speed))
+
+        self.start_subtest("RC failsafe continues Follow with FS_OPTIONS bit 2 set")
+        self.set_parameters({
+            "FS_THR_ENABLE": 1,
+            "FS_OPTIONS": 4,
+        })
+        self.context_collect('STATUSTEXT')
+        self.set_parameter("SIM_RC_FAIL", 1)
+        self.wait_statustext("Radio Failsafe - Continuing Follow Mode", check_context=True)
+        self.delay_sim_time(5, reason="radio failsafe not to change mode")
+        self.assert_mode("FOLLOW")
+        self.set_parameter("SIM_RC_FAIL", 0)
+        self.delay_sim_time(2, reason="RC to restore")
+
+        self.start_subtest("RC failsafe in Follow RTLs with FS_OPTIONS bit 2 clear")
+        self.set_parameter("FS_OPTIONS", 0)
+        self.set_parameter("SIM_RC_FAIL", 1)
+        self.wait_mode("RTL")
+        self.set_parameter("SIM_RC_FAIL", 0)
+        self.delay_sim_time(2, reason="RC to restore")
+
+        self.start_subtest("DO_REPOSITION in Follow is denied without the change-mode flag")
+        self.change_mode("FOLLOW")
+        reposition_loc = self.get_location()
+        self.location_offset_ne(reposition_loc, 10, 0)
+        self.run_cmd_int(
+            mavutil.mavlink.MAV_CMD_DO_REPOSITION,
+            x=int(reposition_loc.lat * 1e7),
+            y=int(reposition_loc.lng * 1e7),
+            z=reposition_loc.get_alt_m(AltFrame.ABSOLUTE),
+            frame=mavutil.mavlink.MAV_FRAME_GLOBAL,
+            want_result=mavutil.mavlink.MAV_RESULT_DENIED,
+        )
+        self.assert_mode("FOLLOW")
+
+        self.start_subtest("DO_REPOSITION in Follow with the change-mode flag switches to Guided")
+        self.run_cmd_int(
+            mavutil.mavlink.MAV_CMD_DO_REPOSITION,
+            p2=mavutil.mavlink.MAV_DO_REPOSITION_FLAGS_CHANGE_MODE,
+            x=int(reposition_loc.lat * 1e7),
+            y=int(reposition_loc.lng * 1e7),
+            z=reposition_loc.get_alt_m(AltFrame.ABSOLUTE),
+            frame=mavutil.mavlink.MAV_FRAME_GLOBAL,
+        )
+        self.wait_mode("GUIDED")
 
         self.start_subtest("Trying relative-follow mode")
         self.change_mode('LOITER')
@@ -21159,6 +21544,108 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             raise NotAchievedException(
                 "flow innovation ratio reached %u, so the scale height is wrong" % worst)
 
+    def EK3_PerCoreLogging(self):
+        '''XKF5 and XKFA are logged for every core, not just the primary'''
+        # Under EK3_SRC_OPTIONS bit 3 each core runs its own source set, so the lane
+        # being investigated is usually not the primary one. XKF5 used to return early
+        # for anything but the primary and XKFA is written inside it, so that lane's
+        # innovations, terrain state and AGL KF were absent from the log entirely.
+        #
+        # The configuration mirrors EKF3SRCPerCore: GPS on core 0, VICON on core 1.
+        self.set_parameters({
+            "EK3_ENABLE": 1,
+            "AHRS_EKF_TYPE": 3,
+            "VISO_TYPE": 2,
+            "SERIAL5_PROTOCOL": 2,
+            "EK3_SRC2_POSXY": 6,
+            "EK3_SRC2_VELXY": 6,
+            "EK3_SRC2_POSZ": 6,
+            "EK3_SRC2_VELZ": 6,
+            "EK3_SRC2_YAW": 6,
+            "EK3_SRC_OPTIONS": 8,     # SRC_PER_CORE
+            "EK3_OPTIONS": 1 << 3,    # AglKfForOptflow, so XKFA is written at all
+        })
+        self.set_analog_rangefinder_parameters()
+        self.customise_SITL_commandline(["--serial5=sim:vicon"])
+
+        self.wait_ready_to_arm()
+        self.takeoff(10, mode='GUIDED')
+        self.do_RTL()
+
+        dfreader = self.dfreader_for_current_onboard_log()
+        cores = {"XKF5": set(), "XKFA": set()}
+        source_sets = {}
+        while True:
+            m = dfreader.recv_match(type=["XKF5", "XKFA", "XKFS"])
+            if m is None:
+                break
+            if m.get_type() == "XKFS":
+                source_sets.setdefault(m.C, set()).add(m.SS)
+            else:
+                cores[m.get_type()].add(m.C)
+
+        for mtype in ("XKF5", "XKFA"):
+            self.progress("%s cores seen: %s" % (mtype, sorted(cores[mtype])))
+            if not {0, 1}.issubset(cores[mtype]):
+                raise NotAchievedException(
+                    "%s was not logged for both cores (saw %s)"
+                    % (mtype, sorted(cores[mtype])))
+
+        # the core index is what the message carries, so a message logged twice for one
+        # core cannot masquerade as two. What does need proving is that the two cores
+        # were really running different source sets, or the configuration under test
+        # was not in force and the pass above means nothing.
+        self.progress("source sets per core: %s"
+                      % {c: sorted(v) for c, v in sorted(source_sets.items())})
+        if source_sets.get(0) != {0} or source_sets.get(1) != {1}:
+            raise NotAchievedException(
+                "cores were not on separate source sets (got %s)"
+                % {c: sorted(v) for c, v in sorted(source_sets.items())})
+
+    def EK3_PerCoreLoggingGated(self):
+        '''XKF5 is logged for the primary core only unless EK3_AFFINITY or SRC_PER_CORE is set'''
+        # stock SITL runs two EKF3 cores. With a shared source set and no EK3_AFFINITY
+        # the second core fuses the same data as the primary, so logging its XKF5 would
+        # only make the log larger. Setting EK3_AFFINITY lets the cores fuse different
+        # sensors so the second core's XKF5 is then required.
+        # (the SRC_PER_CORE half of the gate is covered by EK3_PerCoreLogging)
+        def fly_and_get_cores():
+            self.wait_ready_to_arm()
+            self.takeoff(10, mode='GUIDED')
+            self.do_RTL()
+
+            dfreader = self.dfreader_for_current_onboard_log()
+            cores = {"XKF1": set(), "XKF5": set()}
+            while True:
+                m = dfreader.recv_match(type=["XKF1", "XKF5"])
+                if m is None:
+                    break
+                cores[m.get_type()].add(m.C)
+            self.progress("cores seen: %s" % {k: sorted(v) for k, v in cores.items()})
+            if not {0, 1}.issubset(cores["XKF1"]):
+                raise NotAchievedException(
+                    "expected two EKF3 cores to be running (XKF1 saw %s)" % sorted(cores["XKF1"]))
+            return cores["XKF5"]
+
+        self.set_parameters({
+            "EK3_ENABLE": 1,
+            "AHRS_EKF_TYPE": 3,
+        })
+        self.reboot_sitl()
+
+        xkf5_cores = fly_and_get_cores()
+        if len(xkf5_cores) != 1:
+            raise NotAchievedException(
+                "XKF5 should be logged for the primary core only (saw %s)" % sorted(xkf5_cores))
+
+        self.set_parameter("EK3_AFFINITY", 2)  # baro affinity
+        self.reboot_sitl()
+
+        xkf5_cores = fly_and_get_cores()
+        if not {0, 1}.issubset(xkf5_cores):
+            raise NotAchievedException(
+                "XKF5 should be logged for both cores with EK3_AFFINITY set (saw %s)" % sorted(xkf5_cores))
+
     def ThrowDoubleDrop(self):
         '''Test a more complicated drop-mode scenario'''
         self.progress("Getting a lift to altitude")
@@ -22034,6 +22521,62 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.arm_vehicle()
         self.disarm_vehicle()
         self.context_pop()
+
+    def AP_AvoidanceVertical(self):
+        '''ADSB avoidance descends away from threats above and climbs away from threats below'''
+        self.set_parameters({
+            "AVD_ENABLE": 1,
+            "ADSB_TYPE": 1,  # mavlink
+            "AVD_F_ACTION": mavutil.mavlink.MAV_COLLISION_ACTION_ASCEND_OR_DESCEND,
+            "RTL_ALT_M": 15,  # AVOID_ADSB will not descend below this
+        })
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+        self.takeoff(40, mode='GUIDED')
+
+        def avoid_threat(threat_offset_up_m, expect_climb):
+            here = self.get_location()
+            # test_adsb_send_threatening_adsb_message places the threat 10m
+            # above the passed location; offset to get the requested height
+            threat_loc = copy.copy(here)
+            threat_loc.offset_up_m(threat_offset_up_m - 10)
+            start_alt = self.get_altitude(relative=True)
+            self.test_adsb_send_threatening_adsb_message(threat_loc)
+            self.wait_mode('AVOID_ADSB')
+            min_alt = start_alt
+            max_alt = start_alt
+            tstart = self.get_sim_time()
+            while self.get_sim_time_cached() - tstart < 6:
+                # keep the stationary threat alive
+                self.test_adsb_send_threatening_adsb_message(threat_loc)
+                alt = self.get_altitude(relative=True)
+                min_alt = min(min_alt, alt)
+                max_alt = max(max_alt, alt)
+                self.delay_sim_time(0.5, reason="poll interval")
+            self.progress("start=%.1fm min=%.1fm max=%.1fm" % (start_alt, min_alt, max_alt))
+            if expect_climb:
+                if start_alt - min_alt > 2:
+                    raise NotAchievedException("Descended towards threat below")
+                if max_alt - start_alt < 5:
+                    raise NotAchievedException("Did not climb away from threat below")
+            else:
+                if max_alt - start_alt > 2:
+                    raise NotAchievedException("Climbed towards threat above")
+                if start_alt - min_alt < 5:
+                    raise NotAchievedException("Did not descend away from threat above")
+            # let the threat expire (AP_Avoidance drops obstacles after 5s)
+            self.delay_sim_time(10, reason="threat to expire")
+
+        self.start_subtest("Threat above: descend")
+        avoid_threat(10, expect_climb=False)
+
+        self.start_subtest("Threat below: climb")
+        self.change_mode('GUIDED')
+        self.fly_guided_move_local(0, 0, 40)
+        avoid_threat(-10, expect_climb=True)
+
+        self.change_mode('GUIDED')
+        self.do_RTL()
 
     def PAUSE_CONTINUE(self):
         '''Test MAV_CMD_DO_PAUSE_CONTINUE in AUTO mode'''
@@ -23149,6 +23692,8 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.HomeCircleInclusionFence_MultipleHomeCircle,
             self.HomeCircleInclusionFence_Avoidance,
             self.HomeAltResetTest,
+            self.EK3_PerCoreLogging,
+            self.EK3_PerCoreLoggingGated,
         ])
         return ret
 
@@ -23220,6 +23765,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.OpticalFlow,
             self.OpticalFlowLimits,
             self.OpticalFlowFocusAlt,
+            self.OpticalFlowQuality,
             self.OpticalFlowTiltNoTimeout,
             self.OpticalFlowTiltTurnRecovery,
             self.OpticalFlowTiltTimeoutNotFlying,
@@ -23242,6 +23788,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.RefindGPS,
             self.EK3SrcSwitchPosDownReset,
             self.AP_Avoidance,
+            self.AP_AvoidanceVertical,
             self.GPSBlending,
             self.GPSWeightedBlending,
             self.DataFlashErase,
@@ -27985,6 +28532,7 @@ return update, 1000
             self.Parachute,
             self.MANUAL_CONTROL,
             self.PosHoldDesiredAttitudeMonotonic,
+            self.AcroToStabilizeAttitudeTargetRunaway,
             self.RangeFinderDriversMaxAlt_LightwareSerial,
             self.RangeFinderPowerDown,
             self.PAUSE_CONTINUE,
@@ -28119,6 +28667,7 @@ return update, 1000
             self.PayloadPlaceMissionOpenGripper,
             self.PrecisionLoiterCompanion,
             self.BackupFence,
+            self.BackupFenceDuringManualRecovery,
             self.CorrectedDeltaVelocity,
             self.TakeoffGroundEffectAlt,
             self.BaroGroundEffectRangefinderSwitch,
@@ -28339,10 +28888,73 @@ return update, 1000
             # post-test reboot_sitl() location check passes
             self.customise_SITL_commandline([])
 
+    def DroneCANLuaRequest(self):
+        '''check Lua DroneCAN requests get every reply across the transfer ID wrap'''
+        self.install_script_content_context("dronecan_request.lua", """
+local GETSET_ID = 11
+local GETSET_SIG = uint64_t(0xA7B622F9, 0x39D1A4D5)
+local NODESTATUS_ID = 341
+local NODESTATUS_SIG = uint64_t(0x0F0868D0, 0xC1A7C6F1)
+local NUM_REQUESTS = 40 -- more than the 32 transfer IDs
+
+local nodestatus = DroneCAN_Handle(0, NODESTATUS_SIG, NODESTATUS_ID)
+nodestatus:subscribe()
+local getset = DroneCAN_Handle(0, GETSET_SIG, GETSET_ID)
+
+local node = nil
+local sent = 0
+local replies = 0
+local sent_ms = nil
+
+function update()
+  if node == nil then
+    local payload, nodeid = nodestatus:check_message()
+    if payload then
+      node = nodeid
+    end
+    return update, 100
+  end
+  if sent_ms then
+    if getset:check_message() then
+      replies = replies + 1
+      sent_ms = nil
+    elseif millis() - sent_ms > uint32_t(500) then
+      gcs:send_text(6, string.format("DCREQ: no reply to request %u", sent))
+      sent_ms = nil
+    else
+      return update, 10
+    end
+  end
+  if sent == NUM_REQUESTS then
+    gcs:send_text(6, string.format("DCREQ: %u/%u replies", replies, NUM_REQUESTS))
+    return
+  end
+  -- GetSet request for parameter index 0
+  if getset:request(node, string.pack("<BB", 0, 0)) then
+    sent = sent + 1
+    sent_ms = millis()
+  end
+  return update, 10
+end
+
+return update()
+""")
+        self.set_parameters({
+            "CAN_P1_DRIVER": 1,
+            "SCR_ENABLE": 1,
+        })
+        self.context_collect('STATUSTEXT')
+        self.reboot_sitl()
+        text = self.wait_text(r"DCREQ: \d+/\d+ replies", regex=True, timeout=60, check_context=True)
+        replies, requests = text.split()[1].split("/")
+        if replies != requests:
+            raise NotAchievedException(f"Missing DroneCAN replies: {text}")
+
     def testcan(self):
         ret = ([
             self.CANGPSCopterMission,
             self.TestLogDownloadMAVProxyCAN,
+            self.DroneCANLuaRequest,
         ])
         return ret
 

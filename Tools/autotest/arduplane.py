@@ -5296,6 +5296,57 @@ return update()
 
         self.fly_home_land_and_disarm(timeout=150)
 
+    def FenceFBWBMinAltMargin(self):
+        '''Tests FBWB min altitude clamping respects FENCE_ALT_MIN + FENCE_MARGIN'''
+        alt_min = 50
+        margin = 15
+        safe_min = alt_min + margin
+        self.set_parameters({
+            "FENCE_TYPE": 9,     # ALT_MAX | ALT_MIN
+            "FENCE_ACTION": 0,   # Report only
+            "FENCE_ALT_MAX": 200,
+            "FENCE_ALT_MIN": alt_min,
+            "FENCE_MARGIN": margin,
+            "FENCE_ALT_MIN_TP": 1,
+        })
+
+        self.wait_ready_to_arm()
+        home_alt = self.get_location().get_alt_m(AltFrame.ABSOLUTE)
+
+        self.takeoff(85)
+        self.do_fence_enable()
+
+        for frame_name, alt_tp, alt_param in [
+            ("ABOVE_HOME", 1, alt_min),
+            ("ABSOLUTE", 0, home_alt + alt_min),
+        ]:
+            self.progress("Testing FBWB min alt floor (%s)" % frame_name)
+            self.set_parameters({
+                "FENCE_ALT_MIN_TP": alt_tp,
+                "FENCE_ALT_MIN": alt_param,
+            })
+            self.change_altitude(home_alt + 85)
+            self.delay_sim_time(2, reason="update safe alt min")
+
+            self.change_mode('FBWB')
+            self.set_rc_from_map({3: 1700, 2: 2000})
+            self.delay_sim_time(25, reason="descend to FBWB min alt floor")
+
+            rel_alt = self.get_location().get_alt_m(AltFrame.ABSOLUTE) - home_alt
+            self.set_rc(2, 1500)
+            self.progress("%s: FBWB clamped at %.1fm (expected ~%.1fm)" % (frame_name, rel_alt, safe_min))
+
+            if rel_alt < safe_min - 5:
+                raise NotAchievedException("%s: FBWB descended to %.1fm, below safe floor %.1fm" %
+                                           (frame_name, rel_alt, safe_min))
+            if rel_alt > safe_min + 10:
+                raise NotAchievedException("%s: FBWB stayed at %.1fm, above expected floor %.1fm" %
+                                           (frame_name, rel_alt, safe_min))
+            self.assert_fence_sys_status(True, False, True)
+
+        self.do_fence_disable()
+        self.fly_home_land_and_disarm(timeout=150)
+
     def FenceMinAltAutoEnable(self):
         '''Tests autoenablement of the alt min fence and fences on arming'''
         self.set_parameters({
@@ -6508,6 +6559,51 @@ return update()
 
         self.wait_disarmed(timeout=180)
 
+    def TakeoffBadLaunchReport(self):
+        '''a launch refused for its attitude is reported, but not on every loop'''
+        self.customise_SITL_commandline(
+            [],
+            model='plane-catapult',
+        )
+        self.set_parameters({
+            "TKOFF_THR_MINACC": 3.0,
+            # the board declared rolled 45 degrees: the AHRS sees the plane rolled past the
+            # launch attitude check's 30 degrees, while the catapult still pushes along X
+            "AHRS_ORIENTATION": 42,  # Roll45
+            # keep the ailerons still: after AutoLandMode has loaded a terrain tile, AUTO
+            # levelled the airframe under the check's 30 degrees during the push and the
+            # launch fired
+            "SERVO1_FUNCTION": 0,
+        })
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+        self.upload_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 50),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 500, 0, 50),
+        ])
+        self.change_mode('AUTO')
+        self.arm_vehicle()
+
+        self.context_collect('STATUSTEXT')
+        self.set_servo(7, 2000)  # throw the catapult
+        self.wait_statustext("Bad launch AUTO", check_context=True, timeout=30)
+        self.delay_sim_time(5, reason="let the catapult's push end")
+        texts = [m.text for m in self.context_collection('STATUSTEXT')]
+        self.disarm_vehicle(force=True)
+
+        if any(t.startswith("Triggered AUTO") for t in texts):
+            raise NotAchievedException("the launch was not refused")
+        # the catapult pushes for 2 s, so a report every 2 s allows two
+        reports_max = 2
+        reports = [t for t in texts if t.startswith("Bad launch AUTO")]
+        self.progress("%u Bad launch AUTO reports" % len(reports))
+        if len(reports) > reports_max:
+            raise NotAchievedException("%u Bad launch AUTO reports (max %u)" % (len(reports), reports_max))
+        # the report says which attitude failed: the roll the board's rotation gives
+        match = re.match(r"Bad launch AUTO, pitch -?\d+ roll (-?\d+)$", reports[0])
+        if match is None or abs(abs(int(match.group(1))) - 45) > 5:
+            raise NotAchievedException("report does not give the 45 degree roll: %s" % reports[0])
+
     def TakeoffAuto1(self):
         '''Test the behaviour of an AUTO takeoff, pt1.'''
         '''
@@ -7121,6 +7217,59 @@ return update()
 
         self.change_mode('AUTOLAND')
         self.wait_disarmed(timeout=180)
+
+    def TakeoffModeLevelOffStateReset(self):
+        '''Ensure TAKEOFF mode level-off state belongs to one execution.'''
+        first_takeoff_alt = 40.0
+        second_takeoff_alt = 100.0
+        takeoff_pitch = 15.0
+        self.context_collect('STATUSTEXT')
+        self.set_parameters({
+            "ARSPD_USE": 0.0,  # Makes nav_pitch the enforced takeoff pitch minimum.
+            "TKOFF_ALT": first_takeoff_alt,
+            "TKOFF_DIST": 500,  # Keep distance from completing TAKEOFF early.
+            "TKOFF_LVL_PITCH": takeoff_pitch,
+            "TKOFF_PLIM_SEC": 10,  # Establish a clear first level-off reference.
+            "TKOFF_ROTATE_SPD": 0,  # Exercise level-off pitch without rotation gating.
+        })
+
+        # First independent Mode 13 execution: prove that firmware stored the
+        # level-off reference, then complete a normal landing and disarm.
+        self.change_mode("TAKEOFF")
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        first_level_off = self.wait_statustext(
+            "Takeoff level-off starting",
+            check_context=True,
+            timeout=60,
+        )
+        self.wait_altitude(
+            first_takeoff_alt - 2,
+            first_takeoff_alt + 2,
+            relative=True,
+            timeout=60,
+        )
+        self.change_mode("AUTOLAND")
+        self.wait_disarmed(timeout=180)
+
+        # A fresh no-airspeed TAKEOFF execution requests at most
+        # TKOFF_LVL_PITCH: roll-error protection can only reduce that value.
+        # A retained level-off reference instead scales it using this second,
+        # materially larger remaining-altitude geometry.
+        self.set_parameter("TKOFF_ALT", second_takeoff_alt)
+        self.change_mode("TAKEOFF")
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.drain_mav()
+        m = self.assert_receive_message('NAV_CONTROLLER_OUTPUT', timeout=5)
+        if m.nav_pitch > takeoff_pitch + 0.1:
+            raise NotAchievedException(
+                "Second independent TAKEOFF reused prior level-off reference "
+                f"({first_level_off.text}): navigation pitch {m.nav_pitch:.2f} deg "
+                f"exceeded fresh-execution TKOFF_LVL_PITCH {takeoff_pitch:.2f} deg"
+            )
+
+        self.disarm_vehicle(force=True)
 
     def DCMFallback(self):
         '''Really annoy the EKF and force fallback'''
@@ -8599,6 +8748,35 @@ return update()
                     (seq, along, along_min, along_max))
             if abs(cross) > 25:
                 raise NotAchievedException("waypoint #%u completed %.1fm off the inbound leg" % (seq, cross))
+
+        self.fly_home_land_and_disarm()
+
+    def MAV_CMD_NAV_CONTINUE_AND_CHANGE_ALT(self):
+        '''test MAV_CMD_NAV_CONTINUE_AND_CHANGE_ALT mission item climb, descend and neutral'''
+        self.start_flying_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 30),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 400, 0, 50),
+            (mavutil.mavlink.MAV_CMD_NAV_CONTINUE_AND_CHANGE_ALT, 0, 0, 120, {'p1': 1}),  # climb
+            (mavutil.mavlink.MAV_CMD_NAV_CONTINUE_AND_CHANGE_ALT, 0, 0, 60, {'p1': 2}),  # descend
+            (mavutil.mavlink.MAV_CMD_NAV_CONTINUE_AND_CHANGE_ALT, 0, 0, 90, {'p1': 0}),  # neutral
+            (mavutil.mavlink.MAV_CMD_NAV_LOITER_UNLIM, 0, 0, 90),
+        ])
+
+        # each item completes on altitude alone, so the altitude when
+        # the mission moves on shows which target the vehicle used.
+        # All three directions also complete within 5m of the target
+        for (seq, alt_min, alt_max) in [
+                (3, 114, 130),  # climb to 120m
+                (4, 50, 66),    # descend to 60m
+                (5, 84, 96),    # neutral at 90m
+        ]:
+            self.wait_current_waypoint(seq, timeout=120)
+            self.wait_current_waypoint(seq+1, timeout=120)
+            alt = self.get_altitude(relative=True)
+            self.progress("Item %u complete at %.1fm" % (seq, alt))
+            if alt < alt_min or alt > alt_max:
+                raise NotAchievedException(
+                    "Item %u completed at %.1fm, want %.0f to %.0f" % (seq, alt, alt_min, alt_max))
 
         self.fly_home_land_and_disarm()
 
@@ -16532,6 +16710,109 @@ return update, 200
                 self.wait_message_field_values('VFR_HUD', {'airspeed': airspeed}, epsilon=0.5)
                 self.wait_message_field_values('WIND', {'direction': direction, 'speed': speed}, epsilon=0.1)
 
+    def MissionItemTypes(self):
+        '''fly every kind of mission item a plane flies, and each way a
+        mission can end'''
+        # each flight is a log of its own, which MAVProxy's tests of the
+        # path it draws for a mission are recorded from: logged from when
+        # the last one landed, so each has the mission, rally points and
+        # parameters it was flown with, and its start
+        self.set_parameters({
+            "LOG_DISARMED": 1,
+            "LOG_FILE_DSRMROT": 1,
+            "RTL_RADIUS": 150,
+            # the missions carry a DO_LAND_START, which ArduPlane will not
+            # arm with unless RTL_AUTOLAND says what it is for; this leaves
+            # a return to launch as it is
+            "RTL_AUTOLAND": 3,
+        })
+
+        def fly(filename):
+            self.load_mission(filename, strict=False)
+            self.set_current_waypoint(1, check_afterwards=False)
+            self.change_mode('AUTO')
+            self.wait_ready_to_arm()
+            self.arm_vehicle()
+
+        def land(first_landing_item):
+            # the landing the mission itself never reaches
+            self.set_current_waypoint(first_landing_item)
+            self.change_mode('AUTO')
+            self.wait_disarmed(timeout=600)
+
+        self.start_subtest("Every kind of item on the way, then a landing")
+        # every item which becomes the one being flown, in the order they
+        # are flown.  Waiting for each item to become current in turn is
+        # not a check of the order: what it waits for is also a
+        # subsequence of a mission flown with an extra lap of a loop
+        flown = []
+
+        def record_current(mav, m):
+            if m.get_type() != 'MISSION_CURRENT':
+                return
+            if m.seq < 1 or m.seq > 27:
+                # before the mission is started, or after it is over
+                return
+            if m.seq == 6:
+                # ArduPlane finishes the arc waypoint as it starts it, so
+                # whether the item is ever the current one when this
+                # message is sent is a matter of timing
+                return
+            if len(flown) and flown[-1] == m.seq:
+                return
+            flown.append(m.seq)
+
+        self.install_message_hook_context(record_current)
+        fly("items.txt")
+        # a speed change, and then the waypoints, the arc waypoint ArduPlane
+        # skips, the loiters, and the loops, in the order they are flown
+        self.wait_current_waypoint(3, timeout=120)
+        self.wait_airspeed(18, 22, minimum_duration=5, timeout=60)
+        for seq in (4, 5, 7, 8, 9, 10, 11, 12, 13,
+                    15, 16, 17, 15, 16, 17, 20, 21, 22, 20, 21, 22,
+                    25, 26, 27):
+            self.wait_current_waypoint(seq, timeout=600)
+        self.wait_disarmed(timeout=300)
+        self.progress("Flew %s" % str(flown))
+        # the whole flight, and only this: each loop flown twice, and the
+        # jump with no repeats not taken at all
+        expected = [1, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13,
+                    15, 16, 17, 15, 16, 17, 20, 21, 22, 20, 21, 22,
+                    25, 26, 27]
+        if flown != expected:
+            raise NotAchievedException("Flew %s, expected %s" %
+                                       (str(flown), str(expected)))
+
+        self.start_subtest("A return to launch, to a rally point")
+        # from the start again: a landed plane is still in the landing
+        # sequence, which it will not arm in
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+        rally = self.offset_location_ne(self.home_position_as_location(),
+                                        -600, 600)
+        rally.set_alt_m(80, AltFrame.ABOVE_HOME)
+        self.upload_rally_points_from_locations([rally])
+        fly("rtl.txt")
+        self.wait_mode('RTL', timeout=600)
+        self.wait_circling_point_with_radius(rally, 150, epsilon=30,
+                                             timeout=300)
+        land(6)
+
+        self.start_subtest("A loiter for ever")
+        self.reboot_sitl()
+        # a position logged before the takeoff starts, for its course
+        self.wait_ready_to_arm()
+        # cleared in this flight's log, rather than the last one's
+        self.clear_mission(mavutil.mavlink.MAV_MISSION_TYPE_RALLY)
+        fly("loiter-unlimited.txt")
+        self.wait_current_waypoint(3, timeout=300)
+        loiter = self.offset_location_ne(self.home_position_as_location(),
+                                         800, 1200)
+        self.wait_circling_point_with_radius(loiter, 120, epsilon=30,
+                                             timeout=300)
+        self.change_mode('LOITER')
+        land(5)
+
     def tests(self):
         '''return list of all tests'''
         ret = []
@@ -16630,6 +16911,7 @@ return update, 200
             self.FenceRTL,
             self.FenceRetRally,
             self.FenceAltCeilFloor,
+            self.FenceFBWBMinAltMargin,
             self.FenceMinAltAutoEnable,
             self.FenceMinAltAutoEnableAbort,
             self.GuidedRejectOutsideFence,
@@ -16666,6 +16948,7 @@ return update, 200
             self.TakeoffTakeoff1,
             self.TakeoffGround,
             self.TakeoffGroundNegativePitch,
+            self.TakeoffModeLevelOffStateReset,
             self.MAVFTP,
             self.MAVFTPListDirectoryFullPacket,
             self.MAVFTPMavLogDirectory,
@@ -16699,6 +16982,7 @@ return update, 200
             self.MAV_CMD_DO_AUTOTUNE_ENABLE,
             self.MAV_CMD_NAV_ALTITUDE_WAIT,
             self.WaypointPassBy,
+            self.MAV_CMD_NAV_CONTINUE_AND_CHANGE_ALT,
             self.InteractTest,
             self.MAV_CMD_MISSION_START,
             self.TerrainRally,
@@ -16793,6 +17077,7 @@ return update, 200
             self.EXTENDED_SYS_STATE,
             self.PID_TUNING_axes,
             self.CustomController,
+            self.MissionItemTypes,
         ])
         return ret
 
@@ -17051,6 +17336,7 @@ return update, 200
             self.AutoLandMode,
             self.AHRSTrim,
             self.TakeoffAuto1,
+            self.TakeoffBadLaunchReport,
             self.TakeoffTakeoff4,
             self.TakeoffTakeoff5,
             self.TakeoffLevelOffWind,
@@ -17139,6 +17425,7 @@ return update, 200
         ret = {
             "LandingDrift": "Flapping test. See https://github.com/ArduPilot/ardupilot/issues/20054",
             "InteractTest": "requires user interaction",
+            "MissionItemTypes": "flies missions for MAVProxy's drawing tests; run explicitly",
             "ClimbThrottleSaturation": "requires https://github.com/ArduPilot/ardupilot/pull/27106 to pass",
             "SoaringClimbRate": "very bad sink rate",
         }

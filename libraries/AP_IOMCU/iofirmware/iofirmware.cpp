@@ -444,6 +444,16 @@ void AP_IOMCU_FW::init()
     // we generally do no allocations after setup completes
     reg_status.freemem = hal.util->available_memory();
 
+    static_assert(P_STATUS_RESET_REASON_POWER_ON == STM32_RESET_REASON_POWER_ON &&
+                  P_STATUS_RESET_REASON_PIN == STM32_RESET_REASON_PIN &&
+                  P_STATUS_RESET_REASON_SOFTWARE == STM32_RESET_REASON_SOFTWARE &&
+                  P_STATUS_RESET_REASON_IWDG == STM32_RESET_REASON_IWDG &&
+                  P_STATUS_RESET_REASON_WWDG == STM32_RESET_REASON_WWDG &&
+                  P_STATUS_RESET_REASON_LOW_POWER == STM32_RESET_REASON_LOW_POWER &&
+                  P_STATUS_RESET_REASON_BROWNOUT == STM32_RESET_REASON_BROWNOUT,
+                  "reset reason flags must match");
+    reg_status.reset_reason = stm32_reset_reason() | P_STATUS_RESET_REASON_VALID;
+
     if (hal.util->was_watchdog_safety_off()) {
         hal.rcout->force_safety_off();
         reg_status.flag_safety_off = true;

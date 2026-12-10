@@ -458,6 +458,7 @@ private:
         uint32_t last_check_ms;
         uint32_t rudder_takeoff_warn_ms;
         uint32_t last_report_ms;
+        uint32_t bad_launch_report_ms;  // when "Bad launch AUTO" was last sent
         bool launchTimerStarted;
         uint8_t accel_event_counter;
         uint32_t accel_event_ms;

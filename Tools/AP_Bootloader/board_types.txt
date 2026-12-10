@@ -381,6 +381,9 @@ AP_HW_LEVIA_H7                       1268
 
 AP_HW_GPILOT_P1						 1275
 
+# IDs 1280-1289 reserved for Aesir Electronics
+AP_HW_AESIR_SLP_MK2                  1280
+
 AP_HW_MicoAir743v3                   1299
 AP_HW_SKYDROID-S3                    1300
 
@@ -439,6 +442,8 @@ AP_HW_GEPRCF745BTHD                  1501
 AP_HW_GEPRC_TAKER_H743               1502
 AP_HW_StellarH7V2                    1503
 AP_HW_StellarF4V2                    1504
+
+AP_HW_GEPRC_TAKER_H743MINI           1508
 
 AP_HW_BCUBEF745V2                    1511
 
@@ -712,6 +717,10 @@ AP_HW_CoreWingF405WMiniV2            7131
 
 # IDs 7140-7149 reserved for Lectron
 AP_HW_LECTRON_Pi5_H7            7140
+AP_HW_LECTRON_H7_CORE           7141
+AP_HW_LECTRON_H7_MATRIX         7142
+AP_HW_LECTRON_H7_FPV            7144
+AP_HW_LECTRON_H7_FPV_PRO        7145
 
 # IDs 7150-7159 reserved for SED
 AP_HW_SED_FC_H753                    7150
