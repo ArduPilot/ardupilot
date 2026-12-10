@@ -489,6 +489,10 @@ private:
         bool locked_course;
         float locked_course_err;
         uint32_t last_steer_ms;
+        // scheduler ticks when takeoff_calc_roll() last levelled the
+        // wings for want of a course to hold (not in takeoff_state,
+        // which auto_takeoff_check() clears every loop while disarmed)
+        uint32_t wings_levelled_ticks;
     } steer_state;
 
     // flight mode specific
@@ -653,6 +657,9 @@ private:
 
     // this controls throttle suppression in auto modes
     bool throttle_suppressed;
+
+    // true if TECS controlled height and speed in the last update_alt()
+    bool tecs_controlling;
 
 #if AP_BATTERY_WATT_MAX_ENABLED
     // reduce throttle to eliminate battery over-current
@@ -1177,6 +1184,7 @@ private:
     // takeoff.cpp
     bool auto_takeoff_check(void);
     void takeoff_calc_roll(void);
+    bool takeoff_levelling_wings(void) const;
     void takeoff_calc_pitch(void);
     void takeoff_calc_throttle();
     int8_t takeoff_tail_hold(void);
@@ -1202,6 +1210,7 @@ private:
     void dspoiler_update(void);
     void airbrake_update(void);
     void landing_neutral_control_surface_servos(void);
+    bool landing_servos_neutral(void) const;
     void servos_output(void);
     void servos_auto_trim(void);
     void servos_twin_engine_mix();
