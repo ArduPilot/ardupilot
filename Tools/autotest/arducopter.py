@@ -2923,7 +2923,6 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             "SIM_FLOW_ENABLE": 1,
             "FLOW_TYPE": 10,
             "EK3_IMU_MASK": 1,   # single core, so the reported status is unambiguous
-            "AVOID_ENABLE": 0,   # the optical flow height limit would otherwise stop the climbs
             # without terrain data the fallback is the flat-ground one; the terrain
             # database path has its own test
             "TERRAIN_ENABLE": 0,
@@ -3384,41 +3383,6 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
                 & mavutil.mavlink.EKF_POS_HORIZ_REL):
             raise NotAchievedException("bit 2 no longer holds relative position on terrain data")
 
-        def max_alt_climbing_on_terrain(options_value):
-            self.set_parameters({
-                "EK3_OPTIONS": options_value,
-                "EK3_SRC1_POSZ": 1,
-                "TERRAIN_ENABLE": 1,
-                "AVOID_ENABLE": 3,
-            })
-            self.reboot_sitl()
-            self.takeoff(3, mode="ALT_HOLD", require_absolute=False, altitude_max=4)
-            self.wait_terrain_tiles_loaded()
-            self.set_rc(3, 1900)
-            tstart = self.get_sim_time()
-            max_alt = 0
-            while self.get_sim_time_cached() - tstart < 20:
-                max_alt = max(max_alt, self.get_altitude(relative=True))
-            self.set_rc(3, 1500)
-            self.disarm_vehicle(force=True)
-            self.set_parameters({
-                "AVOID_ENABLE": 0,
-                "TERRAIN_ENABLE": 0,
-            })
-            return max_alt
-
-        self.start_subtest("Terrain data does not lift the height limit without bit 2")
-        # terrain data reaches the EKF whatever EK3_OPTIONS says, and only bit 2 may lift
-        # the optical flow height limit on it, so with avoidance at its default the climb
-        # has to stop near the 4.6 m limit; bit 2 is the control that it could go higher
-        max_alt = max_alt_climbing_on_terrain(0)
-        if not 4 < max_alt <= 7:
-            raise NotAchievedException("climbed to %.1f m, not to near the 4.6 m height limit" % max_alt)
-        max_alt = max_alt_climbing_on_terrain(1 << 2)
-        if max_alt <= 7:
-            raise NotAchievedException("bit 2 did not lift the height limit (%.1f m), so the leg proves nothing" %
-                                       max_alt)
-
         self.start_subtest("The fallback does not carry over to another flight")
         self.set_parameters({
             "EK3_OPTIONS": 0,
@@ -3560,7 +3524,6 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             "SIM_FLOW_ENABLE": 1,
             "FLOW_TYPE": 10,
             "EK3_IMU_MASK": 1,
-            "AVOID_ENABLE": 0,   # the optical flow height limit would otherwise stop the climbs
             "TERRAIN_ENABLE": 0,
         })
         self.set_analog_rangefinder_parameters()
@@ -3837,7 +3800,6 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             "SIM_TERRAIN": 1,
             "TERRAIN_ENABLE": 1,
             "EK3_IMU_MASK": 1,
-            "AVOID_ENABLE": 0,
             "EK3_OPTIONS": 0,
             "EK3_SRC2_POSXY": 0,
             "EK3_SRC2_VELXY": 5,
@@ -3968,7 +3930,6 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             "SIM_TERRAIN": 1,
             "TERRAIN_ENABLE": 1,
             "EK3_IMU_MASK": 1,
-            "AVOID_ENABLE": 0,
             "EK3_OPTIONS": 0,
         })
         self.set_analog_rangefinder_parameters()
@@ -3987,8 +3948,8 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         # between the 4.6 m limit and 5.6 m the anchored height clears the limit with no
         # database error, so only the last good reading tells the failure from a climb out
         start_flight()
-        # a slow last climb into the band, which a takeoff overshoots; GUIDED would stop at
-        # the 4.6 m height limit. Stopping the climb settles about 0.6 m higher
+        # a slow last climb into the band, which a takeoff overshoots. Stopping the climb settles
+        # about 0.6 m higher
         self.takeoff(3, mode="ALT_HOLD", require_absolute=False, altitude_max=4.5)
         self.set_rc(3, 1650)
         self.wait_altitude(4.4, 4.8, relative=True, timeout=60)
@@ -4378,7 +4339,6 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             "SIM_FLOW_ENABLE": 1,
             "FLOW_TYPE": 10,
             "EK3_IMU_MASK": 1,
-            "AVOID_ENABLE": 0,
             "TERRAIN_ENABLE": 0,
         })
         self.set_analog_rangefinder_parameters()
@@ -4503,76 +4463,6 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
                     "the datum moved %.2fm at %.1fs and took the height above ground "
                     "%.2fm with it; the terrain state did not follow"
                     % (moved, t, hagl_moved))
-
-        self.reboot_sitl()
-
-    def EK3_FlowHeightLimitAfterRangeFallback(self):
-        """The optical flow height limit stays at the range finder's reach after a fall back to baro"""
-        # With the range finder as the height source, a fall back to a displaced baro and
-        # back leaves the vertical position in the baro's datum and the terrain state moved
-        # with it, so the limit has to be taken from the terrain state, as for any other
-        # height source, or the ceiling moves by the displacement.
-        self.set_parameters({
-            "SIM_FLOW_ENABLE": 1,
-            "FLOW_TYPE": 10,
-            "SIM_GPS1_ENABLE": 0,
-            "SIM_TERRAIN": 0,
-            "SIM_BARO_GLITCH": 0,
-        })
-        self.configure_EKFs_to_use_optical_flow_instead_of_GPS()
-        self.set_analog_rangefinder_parameters()
-        self.set_parameters({
-            "EK3_IMU_MASK": 1,
-            "EK3_SRC1_POSZ": 2,     # range finder is the height source outright
-            "RNGFND1_MAX": 20,      # flow height limit 0.7 * 20 - 1 = 13 m
-        })
-        self.reboot_sitl()
-        ceiling = 13.0
-
-        ground_alt = self.get_altitude(altitude_source="SIM_STATE.alt")
-        self.takeoff(altitude_min=3, mode='ALT_HOLD', require_absolute=False, takeoff_throttle=1800)
-        # point the range finder away with the baro displaced, so the height source falls
-        # back to baro across a datum step, then give the range finder back
-        mark = self.get_sim_time()
-        self.set_parameters({
-            "SIM_BARO_GLITCH": 8,
-            "RNGFND1_ORIENT": 0,
-        })
-        self.delay_sim_time(3, reason="let the height source fall back to baro")
-        self.set_parameter("RNGFND1_ORIENT", 25)  # ROTATION_PITCH_270
-        mark_end = self.get_sim_time()
-        self.delay_sim_time(5, reason="let the range finder take the height back")
-
-        self.set_rc(3, 1900)
-        tstart = self.get_sim_time()
-        highest = 0
-        while self.get_sim_time_cached() - tstart < 40:
-            height = self.get_altitude(altitude_source="SIM_STATE.alt") - ground_alt
-            highest = max(highest, height)
-        self.set_rc(3, 1500)
-        self.progress("climbed to %.1fm against a %.0fm flow height limit" % (highest, ceiling))
-        self.disarm_vehicle(force=True)
-        # without a step in the terrain state at the fall back the limit was never moved, and
-        # the climb would stop at the limit with or without the fix
-        dfreader = self.dfreader_for_current_onboard_log()
-        prev_tofs = None
-        tofs_step = 0
-        while True:
-            m = dfreader.recv_match(type="XKF5")
-            if m is None:
-                break
-            if m.C != 0:
-                continue
-            if mark < m.TimeUS * 1.0e-6 < mark_end and prev_tofs is not None:
-                tofs_step = max(tofs_step, abs(m.TOfs - prev_tofs))
-            prev_tofs = m.TOfs
-        self.progress("terrain state stepped %.2fm at the fall back" % tofs_step)
-        if tofs_step < 3:
-            raise NotAchievedException("no vertical datum reset happened, so the limit was never moved")
-        if abs(highest - ceiling) > 1.5:
-            raise NotAchievedException(
-                "full stick climb stopped at %.1fm, not at the %.0fm flow height limit"
-                % (highest, ceiling))
 
         self.reboot_sitl()
 
@@ -7679,12 +7569,20 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.takeoff(altitude_min=5, mode='ALT_HOLD', require_absolute=False, takeoff_throttle=1800)
         self.change_mode('LOITER')
 
+        # EKF3 carries on navigating above the 40 m range finder's range, on the ground height
+        # measured on the way up, so nothing caps the climb and relative position has to hold
+        # there. EKF2 has no navigation above the range, so it only has to climb past the 35 m the
+        # limit used to hold it under
+        ekf2 = self.get_parameter("AHRS_EKF_TYPE") == 2
+
         # speed should be limited to <10m/s
         self.set_rc(2, 1000)
 
         tstart = self.get_sim_time()
-        timeout = 60
+        timeout = 60 if ekf2 else 90
         started_climb = False
+        above_since = None
+        highest = 0
         while self.get_sim_time_cached() - tstart < timeout:
             m = self.assert_receive_message('GLOBAL_POSITION_INT')
             spd = math.sqrt(m.vx**2 + m.vy**2) * 0.01
@@ -7707,10 +7605,67 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
                 self.set_rc(3, 1900)
                 self.progress("Moving higher")
 
-            # check altitude is not climbing above 35m
-            if alt > 35:
-                raise NotAchievedException("Alt should be limited by EKF optical flow limits")
+            highest = max(highest, alt)
+            if started_climb and not ekf2:
+                # held from the start of the climb, through the range finder running out
+                esr = self.assert_receive_message('EKF_STATUS_REPORT')
+                if not (esr.flags & mavutil.mavlink.EKF_POS_HORIZ_REL):
+                    raise NotAchievedException("Relative position lost at %.1fm" % alt)
+                # past the 40 m range finder's maximum by more than the fallback's own margins
+                if alt <= 51:
+                    above_since = None
+                elif above_since is None:
+                    above_since = self.get_sim_time_cached()
+        if ekf2:
+            if highest <= 35:
+                raise NotAchievedException("Climb held at %.1fm; nothing should limit it" % highest)
+        else:
+            if above_since is None:
+                raise NotAchievedException("Climb never passed 51m; nothing should limit it")
+            if self.get_sim_time_cached() - above_since < 10:
+                raise NotAchievedException("Only %.0fs above 51m" % (self.get_sim_time_cached() - above_since))
         self.reboot_sitl(force=True)
+
+    def EK3_OptflowShortRangeFinderAboveRange(self):
+        '''Flow navigation carries on above a 2 m range finder's range'''
+        # a climb out of a short range finder's range passes through readings near its maximum, as
+        # a long one's does, so the flat-ground fallback carries flow navigation on above it
+        self.set_parameters({
+            "SIM_FLOW_ENABLE": 1,
+            "FLOW_TYPE": 10,
+            "SIM_GPS1_ENABLE": 0,
+            "SIM_TERRAIN": 0,
+        })
+        self.configure_EKFs_to_use_optical_flow_instead_of_GPS()
+        self.set_analog_rangefinder_parameters()
+        self.set_parameter("RNGFND1_MAX", 2)
+        self.reboot_sitl()
+        self.wait_ready_to_arm(require_absolute=False, timeout=120)
+        ground_alt = self.get_altitude(altitude_source='SIM_STATE.alt')
+        self.takeoff(1.6, mode='ALT_HOLD', require_absolute=False, takeoff_throttle=1700, altitude_max=2.5)
+        self.change_mode('LOITER')
+        self.delay_sim_time(5, "settle in LOITER")
+        # 15 s of full stick, then 10 s with it centred, held well above the range
+        self.set_rc(3, 2000)
+        highest = 0
+        lowest_held = None
+        tstart = self.get_sim_time()
+        tcentred = None
+        while tcentred is None or self.get_sim_time_cached() - tcentred < 10:
+            alt = self.get_altitude(altitude_source='SIM_STATE.alt') - ground_alt
+            highest = max(highest, alt)
+            if tcentred is None and self.get_sim_time_cached() - tstart > 15:
+                self.set_rc(3, 1500)
+                tcentred = self.get_sim_time_cached()
+            elif tcentred is not None:
+                lowest_held = alt if lowest_held is None else min(lowest_held, alt)
+            if not self.ekf_status_flags() & mavutil.mavlink.EKF_POS_HORIZ_REL:
+                raise NotAchievedException("relative position lost at %.1f m" % alt)
+        if lowest_held is None or lowest_held < 10:
+            raise NotAchievedException("only held above %s m, so the hold was not far above the range" % lowest_held)
+        self.progress("full-stick climb to %.1f m on a 2 m range finder, held above %.1f m" % (highest, lowest_held))
+        self.disarm_vehicle(force=True)
+        self.reboot_sitl()
 
     def LoiterNoCompassYaw(self):
         '''Loiter indoors with optical flow and no GPS, compass not an EK3 yaw source'''
@@ -25400,7 +25355,6 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.EK3_TerrainStateFollowsDatumReset,
             self.EK3_TerrainStateHeldOnDriftReset,
             self.EK3_TerrainStateFollowsSourceChangeAboveRange,
-            self.EK3_FlowHeightLimitAfterRangeFallback,
             self.EK3_ZeroVelFusionNotUsedWithGPS,
             self.OBSTACLE_DISTANCE_3D,
             self.AC_Avoidance_Beacon,
@@ -25520,6 +25474,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.ModeAltHold,
             self.OpticalFlow,
             self.OpticalFlowLimits,
+            self.EK3_OptflowShortRangeFinderAboveRange,
             self.OpticalFlowFocusAlt,
             self.OpticalFlowTiltNoTimeout,
             self.OpticalFlowTiltTurnRecovery,
