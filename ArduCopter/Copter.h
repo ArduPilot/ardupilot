@@ -305,6 +305,8 @@ private:
     // Optical flow sensor
 #if AP_OPTICALFLOW_ENABLED
     AP_OpticalFlow optflow;
+    // true once FLOW_ALT_MIN's default has been set from the downward range finder
+    bool flow_alt_min_default_set;
 #endif
 
     // external control library
