@@ -207,6 +207,74 @@ void GCS_MAVLINK_Copter::send_nav_controller_output() const
     pkt.aspd_error = 0;
     pkt.xtrack_error = flightmode->crosstrack_error_m();
 
+#if AP_MAVLINK_NAV_CONTROLLER_OUTPUT_SETPOINTS_ENABLED
+    // always set by a sender which fills in the setpoint fields, so a
+    // GCS can tell "nothing is controlled" from an old sender, or from
+    // a MAVLink 1 link which drops the fields
+    pkt.setpoint_flags = NAV_CONTROLLER_SETPOINT_FLAGS_1_THROUGH_4_SUPPORTED;
+
+    // nav_bearing above stays the desired heading for GCSs which
+    // predate the setpoint fields; nav_heading and nav_course carry
+    // the heading and course setpoints.  On the ground (armed or not)
+    // the modes keep updating relaxed controllers, which steer nothing
+    bool controlling = copter.motors->armed() && !copter.ap.land_complete;
+#if MODE_THROW_ENABLED
+    // nor does THROW before it starts uprighting the vehicle
+    if (flightmode == &copter.mode_throw && !copter.mode_throw.attitude_controlled()) {
+        controlling = false;
+    }
+#endif  // MODE_THROW_ENABLED
+
+    // the yaw target is a heading setpoint even where the pilot
+    // commands a yaw rate: the attitude controller integrates the rate
+    // into it and corrects towards it.  Except in ACRO with
+    // RATE_LOOP_ONLY, which overwrites the attitude target with the
+    // current attitude every loop
+    bool heading_controlled = controlling;
+#if MODE_ACRO_ENABLED
+    if (flightmode->mode_number() == Mode::Number::ACRO &&
+        (copter.g2.acro_options.get() & uint8_t(ModeAcro::AcroOptions::RATE_LOOP_ONLY))) {
+        heading_controlled = false;
+    }
+#endif  // MODE_ACRO_ENABLED
+    if (heading_controlled) {
+        pkt.nav_heading = wrap_360_cd(roundf(degrees(targets_rad.z) * 100));
+        pkt.setpoint_flags |= NAV_CONTROLLER_SETPOINT_FLAGS_NAV_HEADING_VALID;
+    }
+
+    // nav_alt is AMSL, so it needs the vehicle's own AMSL altitude
+    Location loc;
+    float alt_amsl_m;
+    if (controlling &&
+        copter.pos_control->D_is_active() &&
+        AP::ahrs().get_location(loc) &&
+        loc.get_alt_m(Location::AltFrame::ABSOLUTE, alt_amsl_m)) {
+        pkt.nav_alt = alt_amsl_m + pkt.alt_error;
+        pkt.setpoint_flags |= NAV_CONTROLLER_SETPOINT_FLAGS_NAV_ALT_VALID;
+    }
+
+    // a velocity target reset to the current velocity every loop (in
+    // a takeoff below WP_NAVALT_MIN, a POSHOLD takeoff, or GUIDED
+    // without velocity stabilisation) is not flown to
+    if (controlling &&
+        copter.pos_control->NE_is_active() &&
+        !copter.pos_control->NE_vel_target_is_estimate()) {
+        const Vector2f vel_ne_ms = copter.pos_control->get_vel_target_NED_ms().xy();
+        pkt.nav_speed = vel_ne_ms.length();
+        pkt.speed_type = NAV_CONTROLLER_SPEED_TYPE_GROUNDSPEED;
+        pkt.setpoint_flags |= NAV_CONTROLLER_SETPOINT_FLAGS_NAV_SPEED_VALID;
+        // NAV_SPEED_VALID also covers speed_error
+        pkt.speed_error = pkt.nav_speed - copter.pos_control->get_vel_estimate_NED_ms().xy().length();
+
+        // a velocity this small has no meaningful direction
+        const float course_min_speed_ms = 0.5;
+        if (pkt.nav_speed >= course_min_speed_ms) {
+            pkt.nav_course = wrap_360_cd(roundf(degrees(vel_ne_ms.angle()) * 100));
+            pkt.setpoint_flags |= NAV_CONTROLLER_SETPOINT_FLAGS_NAV_COURSE_VALID;
+        }
+    }
+#endif  // AP_MAVLINK_NAV_CONTROLLER_OUTPUT_SETPOINTS_ENABLED
+
     mavlink_msg_nav_controller_output_send_struct(chan, &pkt);
 }
 
