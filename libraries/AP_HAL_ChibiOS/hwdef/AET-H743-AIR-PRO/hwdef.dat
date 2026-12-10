@@ -93,6 +93,8 @@ define HAL_BATT_CURR_SCALE 40.0
 define HAL_BATT2_VOLT_SCALE 11.0
 
 define BOARD_RSSI_ANA_PIN 8
+# Board LED + NeoPixel (bit0 + bit8)
+define DEFAULT_NTF_LED_TYPES 257
 
 # LED - from schematic: LED_R=PE2, LED_G=PE3, LED_B=PE4
 PE2 LED_R OUTPUT LOW GPIO(90) # red
