@@ -1995,6 +1995,37 @@ void NavEKF3_core::ConstrainVariances()
     }
 }
 
+// copy KHP's column to its row for each state from start_state_index up that is
+// not in kalman_mask. KHP is the amount a fusion subtracts from P. Call before
+// FinishFusion().
+void NavEKF3_core::CopyMaskedKHPColumnsToRows(uint32_t kalman_mask, uint8_t start_state_index)
+{
+    // KHP is the gain (K) times the observation matrix (H) times the covariance
+    // matrix (P).
+    //   K is the gain, a multiplier for each state applied to the measurement error.
+    //   H says how sensitive the measurement is to each state.
+    //   P is the covariance matrix.
+    // A fusion subtracts KHP from P.
+    //
+    // A state left out of kalman_mask has its gain forced to zero, so the
+    // measurement does not change it. Its covariances with the other states still
+    // need correcting, but the fusion only fills in that state's column of KHP, not
+    // its row. FinishFusion() averages KHP with its transpose, so without a copy
+    // only half of the correction is applied and P can become invalid.
+    //
+    // For each state from start_state_index up that is not in kalman_mask, copy its
+    // column to its row. Only the rows of those states are written, and each of
+    // those rows is all zero before the copy. States below start_state_index always
+    // have a gain, so they need no copy.
+    for (uint8_t i = start_state_index; i<=stateIndexLim; i++) {
+        if (!(kalman_mask & (1U<<i))) {
+            for (uint8_t j = 0; j<=stateIndexLim; j++) {
+                KHP[i][j] = KHP[j][i];
+            }
+        }
+    }
+}
+
 // actually do fusion to update statesArray from Kfusion and P from KHP.
 // returns true and skips fusion if variances would be driven negative.
 // force skips this negative check; passing true is probably a bug!

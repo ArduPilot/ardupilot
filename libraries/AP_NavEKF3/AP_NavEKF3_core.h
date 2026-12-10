@@ -740,6 +740,11 @@ private:
     // constrain variances (diagonal terms) in the state covariance matrix
     void ConstrainVariances();
 
+    // copy KHP's column to its row for each state from start_state_index up that is
+    // not in kalman_mask. KHP is the amount a fusion subtracts from P. Call before
+    // FinishFusion().
+    void CopyMaskedKHPColumnsToRows(uint32_t kalman_mask, uint8_t start_state_index);
+
     // actually do fusion to update statesArray from Kfusion and P from KHP.
     // returns true and skips fusion if variances would be driven negative.
     // force skips this negative check; passing true is probably a bug!

@@ -742,15 +742,9 @@ void NavEKF3_core::FuseOptFlow(const of_elements &ofDataDelayed, bool really_fus
                     KHP[i][j] = res;
                 }
             }
-            // a masked state's covariance with the others is still corrected, in KHP's
-            // column only: copy it to the row, or symmetrising applies half of it
-            for (uint16_t i = 7; i<=stateIndexLim; i++) {
-                if (!(kalman_mask & (1U<<i))) {
-                    for (uint16_t j = 0; j<=stateIndexLim; j++) {
-                        KHP[i][j] = KHP[j][i];
-                    }
-                }
-            }
+            // copy the KHP columns of states left out of kalman_mask to their rows.
+            // Z gyro bias (state 12) has no gain when there is no yaw reference
+            CopyMaskedKHPColumnsToRows(kalman_mask, 7);
 
             // finish fusion from KHP and Kfusion
             if (FinishFusion(flowInnov[obsIndex])) {
