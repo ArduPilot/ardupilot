@@ -53,34 +53,6 @@ ftype NavEKF2_core::errorScore() const
     return score;
 }
 
-// provides the height limit to be observed by the control loops
-// returns false if no height limiting is required
-// this is needed to ensure the vehicle does not fly too high when using optical flow navigation
-bool NavEKF2_core::getHeightControlLimit(float &height) const
-{
-    // only ask for limiting if we are doing optical flow only navigation
-    if (frontend->_fusionModeGPS == 3 && (PV_AidingMode == AID_RELATIVE) && flowDataValid) {
-        // If are doing optical flow nav, ensure the height above ground is within range finder limits after accounting for vehicle tilt and control errors
-#if AP_RANGEFINDER_ENABLED
-        const auto *_rng = dal.rangefinder();
-        if (_rng == nullptr) {
-            // we really, really shouldn't be here.
-            return false;
-        }
-        height = MAX(float(_rng->max_distance_orient(ROTATION_PITCH_270)) * 0.7f - 1.0f, 1.0f);
-#else
-        return false;
-#endif
-        // If we are are not using the range finder as the height reference, then compensate for the difference between terrain and EKF origin
-        if (frontend->_altSource != 1) {
-            height -= terrainState;
-        }
-        return true;
-    } else {
-        return false;
-    }
-}
-
 // return body axis gyro bias estimates in rad/sec
 void NavEKF2_core::getGyroBias(Vector3f &gyroBias) const
 {

@@ -1288,17 +1288,6 @@ bool NavEKF2::getTerrainAltVariance(float &terrainAltVar) const
     return false;
 }
 
-// provides the height limit to be observed by the control loops
-// returns false if no height limiting is required
-// this is needed to ensure the vehicle does not fly too high when using optical flow navigation
-bool NavEKF2::getHeightControlLimit(float &height) const
-{
-    if (!core) {
-        return false;
-    }
-    return core[primary].getHeightControlLimit(height);
-}
-
 // Returns a count of NE position reset events; incremented when the primary
 // core changes and when the primary core resets its NE position
 uint16_t NavEKF2::getPosNorthEastResetCount(void)
