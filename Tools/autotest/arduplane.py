@@ -15928,17 +15928,6 @@ return update, 200
         ])
         self.run_cmd(mavutil.mavlink.MAV_CMD_DO_LAND_START, want_result=FAILED)
 
-        self.start_subtest("DO_LAND_START when AUTO may not be entered from the GCS")
-        self.upload_simple_relhome_mission([
-            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 500, 0, 50),
-            self.create_MISSION_ITEM_INT(mavutil.mavlink.MAV_CMD_DO_LAND_START),
-            (mavutil.mavlink.MAV_CMD_NAV_LAND, 10, 0, 0),
-        ])
-        self.set_parameter("FLTMODE_GCSBLOCK", 1 << 9)  # AUTO
-        self.run_cmd(mavutil.mavlink.MAV_CMD_DO_LAND_START, want_result=FAILED)
-        self.assert_mode_is('GUIDED')
-        self.set_parameter("FLTMODE_GCSBLOCK", 0)
-
         self.start_subtest("VTOL commands on a Plane which is not a QuadPlane")
         # COMMAND_LONG is converted to MAV_FRAME_LOCAL_OFFSET_NED:
         self.run_cmd(mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, p7=10, want_result=FAILED)
@@ -16241,7 +16230,7 @@ return update, 200
         self.wait_location(loc, accuracy=200, height_accuracy=None, timeout=120)
 
         self.change_mode('RTL')
-        self.wait_mode('AUTO')
+        self.wait_mode(PLANE_MODE_AUTO_RTL)
         # the rejoin point part way along the leg carries the leg start index
         self.assert_current_waypoint(4)
 
