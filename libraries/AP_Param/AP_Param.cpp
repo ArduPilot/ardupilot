@@ -3110,6 +3110,25 @@ void AP_Param::show_all(AP_HAL::BetterStream *port, bool showKeyValues)
 
 
 #if AP_PARAM_DYNAMIC_ENABLED
+// validate a dynamic parameter prefix or suffix is non-null, fits within AP_MAX_NAME_SIZE,
+// and contains only printable 7-bit ASCII characters
+static bool is_valid_dynamic_name(const char *name)
+{
+    if (name == nullptr) {
+        return false;
+    }
+    for (size_t i = 0; name[i] != '\0'; i++) {
+        if (i >= AP_MAX_NAME_SIZE) {
+            return false;
+        }
+        const uint8_t c = uint8_t(name[i]);
+        if (c < 0x20 || c >= 0x7f) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /*
   allow for dynamically added parameter tables from scripts
 
@@ -3121,6 +3140,9 @@ void AP_Param::show_all(AP_HAL::BetterStream *port, bool showKeyValues)
 */
 bool AP_Param::add_table(uint8_t _key, const char *prefix, uint8_t num_params)
 {
+    if (!is_valid_dynamic_name(prefix)) {
+        return false;
+    }
     // check if the key already exists. We only check base params to allow
     // for scripting reload without a conflict
     uint16_t key = uint16_t(_key) + AP_PARAM_DYNAMIC_KEY_BASE;
@@ -3297,7 +3319,7 @@ bool AP_Param::add_param(uint8_t _key, uint8_t param_num, const char *pname, flo
     }
 
     // check for valid values
-    if (param_num == 0 || param_num > 63 || strlen(pname) > AP_MAX_NAME_SIZE) {
+    if (param_num == 0 || param_num > 63 || !is_valid_dynamic_name(pname)) {
         return false;
     }
 
@@ -3337,8 +3359,8 @@ bool AP_Param::add_param(uint8_t _key, uint8_t param_num, const char *pname, flo
     // Check length
     char fullName[AP_MAX_NAME_SIZE+1] = {};
     const int fullNameLength = hal.util->snprintf(fullName, sizeof(fullName), "%s%s", info.name, pname);
-    if ((fullNameLength < 0) || (fullNameLength > AP_MAX_NAME_SIZE)) {
-        // Param is too long with table prefix (or snprintf failed)
+    if ((fullNameLength <= 0) || (fullNameLength > AP_MAX_NAME_SIZE)) {
+        // Param name is empty or too long with table prefix (or snprintf failed)
         return false;
     }
 
