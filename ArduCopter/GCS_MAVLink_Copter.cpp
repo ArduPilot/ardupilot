@@ -196,16 +196,18 @@ void GCS_MAVLINK_Copter::send_nav_controller_output() const
     }
     const Vector3f &targets_rad = copter.attitude_control->get_att_target_euler_rad();
     const Mode *flightmode = copter.flightmode;
-    mavlink_msg_nav_controller_output_send(
-        chan,
-        degrees(targets_rad.x),
-        degrees(targets_rad.y),
-        degrees(targets_rad.z),
-        flightmode->wp_bearing_deg(),
-        MIN(flightmode->wp_distance_m(), UINT16_MAX),
-        -copter.pos_control->get_pos_error_D_m(),
-        0,
-        flightmode->crosstrack_error_m());
+
+    mavlink_nav_controller_output_t pkt {};
+    pkt.nav_roll = degrees(targets_rad.x);
+    pkt.nav_pitch = degrees(targets_rad.y);
+    pkt.nav_bearing = degrees(targets_rad.z);
+    pkt.target_bearing = flightmode->wp_bearing_deg();
+    pkt.wp_dist = MIN(flightmode->wp_distance_m(), UINT16_MAX);
+    pkt.alt_error = -copter.pos_control->get_pos_error_D_m();
+    pkt.aspd_error = 0;
+    pkt.xtrack_error = flightmode->crosstrack_error_m();
+
+    mavlink_msg_nav_controller_output_send_struct(chan, &pkt);
 }
 
 // returns the VFR_HUD airspeed from an airspeed sensor, the EKF wind estimate or ground speed, in that order
