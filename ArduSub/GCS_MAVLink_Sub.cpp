@@ -92,6 +92,19 @@ void GCS_MAVLINK_Sub::send_nav_controller_output() const
     pkt.aspd_error = 0;
     pkt.xtrack_error = 0;
 
+    // nav_bearing above stays the desired heading for GCSs which
+    // predate the setpoint fields.  nav_alt is not sent: a sub's
+    // altitude is usually a depth below the surface, not AMSL.
+    // MANUAL and MOTOR_DETECT drive the motors directly, leaving the
+    // attitude controller relaxed, so there is no heading setpoint
+    const bool attitude_controlled = sub.motors.armed() &&
+        sub.control_mode != Mode::Number::MANUAL &&
+        sub.control_mode != Mode::Number::MOTOR_DETECT;
+    if (attitude_controlled) {
+        pkt.nav_heading = wrap_360(roundf(targets.z * 1.0e-2f));
+        pkt.setpoint_flags |= NAV_CONTROLLER_SETPOINT_FLAGS_HEADING_VALID;
+    }
+
     mavlink_msg_nav_controller_output_send_struct(chan, &pkt);
 }
 
