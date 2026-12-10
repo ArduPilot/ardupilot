@@ -67,7 +67,9 @@ static AP_SerialManager serial_manager;
 
 const AP_HAL::HAL& hal = AP_HAL::get_HAL();
 
+#if AP_VIDEOTX_ENABLED
 static AP_VideoTX vtx; // for set_vtx functions
+#endif  // AP_VIDEOTX_ENABLED
 
 static AP_RCProtocol *rcprot;
 

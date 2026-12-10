@@ -881,7 +881,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.arm_vehicle()
         self.disarm_vehicle()
 
-        # this will move but won't arc (it should...):
+        # the arc follows a takeoff so is not preloaded; WPArcSplineDefinedStart checks it is flown as an arc
         self.start_subtest("Should move if no start waypoint")
         self.context_push()
         self.start_flying_simple_relhome_mission([
@@ -1061,6 +1061,391 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.wait_distance_to_home(10, 20)
         self.wait_disarmed(timeout=600)
         self.context_pop()
+
+    def WPArcDelay(self):
+        '''test arc waypoints after delays'''
+        self.set_parameters({
+            "AUTO_OPTIONS": 3,
+        })
+
+        pos, radius = self.circle_from_arc((0, 0), (90, 0), 90)
+        loc = self.offset_location_ne(self.home_position_as_location(), pos[0], pos[1])
+
+        def fly_and_check_arc(items):
+            self.change_mode('STABILIZE')  # needed to ensure Copter mission state machine works
+            self.start_flying_simple_relhome_mission(items)
+            self.wait_altitude(19, 21, relative=True)
+            self.wait_groundspeed(1, 10)
+            self.wait_circling_point_with_radius(
+                loc, radius,
+                epsilon=1,
+                min_circle_time=7,
+                timeout=30,
+                track_angle=False,
+            )
+            self.wait_distance_to_home(80, 100)
+            self.wait_disarmed()
+
+        self.start_subtest("WP -> ARC")
+        fly_and_check_arc([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 0, 0, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_ARC_WAYPOINT, 90, 0, 20, {"p1": 90}),
+            (mavutil.mavlink.MAV_CMD_NAV_RETURN_TO_LAUNCH, 0, 0, 0),
+        ])
+
+        self.start_subtest("WP(delay 5s) -> ARC")
+        fly_and_check_arc([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 0, 0, 20, {"p1": 5}),
+            (mavutil.mavlink.MAV_CMD_NAV_ARC_WAYPOINT, 90, 0, 20, {"p1": 90}),
+            (mavutil.mavlink.MAV_CMD_NAV_RETURN_TO_LAUNCH, 0, 0, 0),
+        ])
+
+        self.start_subtest("WP -> NAV_DELAY(5s) -> ARC")
+        fly_and_check_arc([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 0, 0, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_DELAY, 0, 0, 0, {"p1": 5, "frame": mavutil.mavlink.MAV_FRAME_GLOBAL}),
+            (mavutil.mavlink.MAV_CMD_NAV_ARC_WAYPOINT, 90, 0, 20, {"p1": 90}),
+            (mavutil.mavlink.MAV_CMD_NAV_RETURN_TO_LAUNCH, 0, 0, 0),
+        ])
+
+        self.start_subtest("WP -> CONDITION_DELAY(5s) -> ARC")
+        fly_and_check_arc([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 0, 0, 20),
+            (mavutil.mavlink.MAV_CMD_CONDITION_DELAY, 0, 0, 0, {"p1": 5, "frame": mavutil.mavlink.MAV_FRAME_GLOBAL}),
+            (mavutil.mavlink.MAV_CMD_NAV_ARC_WAYPOINT, 90, 0, 20, {"p1": 90}),
+            (mavutil.mavlink.MAV_CMD_NAV_RETURN_TO_LAUNCH, 0, 0, 0),
+        ])
+
+    def WPArcSplineDefinedStart(self):
+        '''arc and spline waypoints are curved only from a start the mission defines'''
+        self.set_parameters({
+            "AUTO_OPTIONS": 3,
+        })
+
+        def offset_from_chord(pos, start, end):
+            '''distance from the chord, positive on the side a clockwise arc bulges to'''
+            chord = (end[0] - start[0], end[1] - start[1])
+            rel = (pos[0] - start[0], pos[1] - start[1])
+            return (chord[1] * rel[0] - chord[0] * rel[1]) / math.hypot(chord[0], chord[1])
+
+        def fly_checking_legs(items, legs, during_flight=None, start=None):
+            '''fly items and check the shape of each leg in legs.  legs maps seq to a list of
+            (name, kind, start NE, end NE), one per visit.  A start of None is the vehicle's
+            position when the item becomes current.  kind is "arc" for a clockwise 180 degree
+            arc, which must bulge to the clockwise side by close to half the chord length,
+            "spline" for a spline, which must leave the chord, or "straight" for a leg that
+            must stay on the chord.
+            during_flight, if given, is called once the vehicle is flying the mission.
+            start, if given, replaces starting the mission from the ground with the items'''
+            visits = {seq: [] for seq in legs}
+            current_seq = [None]
+            position = [None]
+
+            def record_offset(mav, m):
+                m_type = m.get_type()
+                if m_type == 'LOCAL_POSITION_NED':
+                    position[0] = (m.x, m.y)
+                    if current_seq[0] not in legs:
+                        return
+                    visit = visits[current_seq[0]][-1]
+                    if visit is None:
+                        return
+                    (start, end, max_offset, min_offset) = visit
+                    if start is None:
+                        start = position[0]
+                    offset = offset_from_chord(position[0], start, end)
+                    visits[current_seq[0]][-1] = (start, end, max(max_offset, offset), min(min_offset, offset))
+                    return
+                if m_type != 'MISSION_CURRENT' or m.seq == current_seq[0]:
+                    return
+                current_seq[0] = m.seq
+                if m.seq not in legs:
+                    return
+                visit = len(visits[m.seq])
+                if visit >= len(legs[m.seq]):
+                    visits[m.seq].append(None)
+                    return
+                (_, _, start, end) = legs[m.seq][visit]
+                visits[m.seq].append((start, end, 0.0, 0.0))
+
+            self.change_mode('STABILIZE')  # needed to ensure Copter mission state machine works
+            self.context_push()
+            self.install_message_hook_context(record_offset)
+            if start is not None:
+                start(items)
+            else:
+                self.start_flying_simple_relhome_mission(items)
+            if during_flight is not None:
+                during_flight()
+            self.wait_disarmed(timeout=600)
+            self.context_pop()
+
+            failures = []
+            for (seq, expected) in legs.items():
+                for (visit, (name, kind, _, _)) in enumerate(expected):
+                    if visit >= len(visits[seq]) or visits[seq][visit] is None:
+                        failures.append(f"{name} was not flown")
+                        continue
+                    (start, end, max_offset, min_offset) = visits[seq][visit]
+                    chord = math.hypot(end[0] - start[0], end[1] - start[1])
+                    sagitta = 0.5 * chord
+                    peak = max(max_offset, -min_offset)
+                    self.progress(f"{name}: offset from chord {min_offset:.1f}m to {max_offset:.1f}m, chord {chord:.1f}m")
+                    if kind == "arc":
+                        if max_offset < 0.7 * sagitta:
+                            failures.append(f"{name} was flown straight or the wrong way")
+                        elif max_offset > 1.3 * sagitta:
+                            failures.append(f"{name} was flown too large")
+                    elif kind == "spline":
+                        if peak < 0.1 * chord:
+                            failures.append(f"{name} was flown straight")
+                    elif peak > 0.1 * sagitta:
+                        failures.append(f"{name} was not flown straight")
+            return failures
+
+        def loiter_turns(n, e, radius):
+            loc = self.offset_location_ne(self.home_position_as_location(), n, e)
+            return self.create_MISSION_ITEM_INT(
+                mavutil.mavlink.MAV_CMD_NAV_LOITER_TURNS,
+                p1=1,
+                p3=radius,
+                x=int(loc.lat * 1e7),
+                y=int(loc.lng * 1e7),
+                z=20,
+                frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT_INT,
+            )
+
+        failures = []
+
+        self.start_subtest("Arcs after each kind of navigation command")
+        failures.extend(fly_checking_legs([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_ARC_WAYPOINT, 0, 40, 20, {"p1": 180}),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 0, 60, 20, {"p1": 1}),
+            (mavutil.mavlink.MAV_CMD_NAV_ARC_WAYPOINT, 40, 60, 20, {"p1": 180}),
+            (mavutil.mavlink.MAV_CMD_NAV_SPLINE_WAYPOINT, 60, 60, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_ARC_WAYPOINT, 60, 20, 20, {"p1": 180}),
+            (mavutil.mavlink.MAV_CMD_NAV_LOITER_TIME, 60, 0, 20,
+             {"p1": 1, "frame": mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT_INT}),
+            (mavutil.mavlink.MAV_CMD_NAV_ARC_WAYPOINT, 100, 0, 20, {"p1": 180}),
+            (mavutil.mavlink.MAV_CMD_NAV_LOITER_TO_ALT, 120, 0, 30),
+            (mavutil.mavlink.MAV_CMD_NAV_ARC_WAYPOINT, 120, 40, 30, {"p1": 180}),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 120, 60, 20),
+            self.create_MISSION_ITEM_INT(mavutil.mavlink.MAV_CMD_NAV_DELAY, p1=1),
+            (mavutil.mavlink.MAV_CMD_NAV_ARC_WAYPOINT, 80, 60, 20, {"p1": 180}),
+            loiter_turns(80, 80, 10),
+            (mavutil.mavlink.MAV_CMD_NAV_ARC_WAYPOINT, 80, 110, 20, {"p1": 180}),
+            (mavutil.mavlink.MAV_CMD_NAV_RETURN_TO_LAUNCH, 0, 0, 0),
+        ], {
+            2: [("arc after takeoff", "arc", (0, 0), (0, 40))],
+            4: [("arc after waypoint with a hold time", "arc", (0, 60), (40, 60))],
+            6: [("arc after spline", "arc", (60, 60), (60, 20))],
+            8: [("arc after loiter time", "arc", (60, 0), (100, 0))],
+            10: [("arc after loiter to alt", "arc", (120, 0), (120, 40))],
+            13: [("arc after waypoint then delay", "arc", (120, 60), (80, 60))],
+            15: [("arc after loiter turns", "arc", None, (80, 110))],
+        }))
+
+        # the hold before the jump stops the arc being preloaded, so the
+        # jump starts it from that waypoint, where the vehicle is
+        self.start_subtest("Jump to an arc")
+        failures.extend(fly_checking_legs([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 10, 0, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_ARC_WAYPOINT, 10, 40, 20, {"p1": 180}),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 50, 40, 20, {"p1": 1}),
+            self.create_MISSION_ITEM_INT(mavutil.mavlink.MAV_CMD_DO_JUMP, p1=3, p2=1),
+            (mavutil.mavlink.MAV_CMD_NAV_RETURN_TO_LAUNCH, 0, 0, 0),
+        ], {
+            3: [("arc after its waypoint", "arc", (10, 0), (10, 40)),
+                ("arc reached by a jump", "arc", (50, 40), (10, 40))],
+        }))
+
+        # Copter cannot fly NAV_ALTITUDE_WAIT so skips it, and the guided limit
+        # ends NAV_GUIDED_ENABLE where the vehicle holds; neither preloads the arc
+        self.start_subtest("Arcs after a skipped command and after guided")
+        failures.extend(fly_checking_legs([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 0, 10, 20),
+            self.create_MISSION_ITEM_INT(mavutil.mavlink.MAV_CMD_NAV_ALTITUDE_WAIT, p1=20, p2=1),
+            (mavutil.mavlink.MAV_CMD_NAV_ARC_WAYPOINT, 40, 10, 20, {"p1": 180}),
+            self.create_MISSION_ITEM_INT(mavutil.mavlink.MAV_CMD_DO_GUIDED_LIMITS, p1=2),
+            self.create_MISSION_ITEM_INT(mavutil.mavlink.MAV_CMD_NAV_GUIDED_ENABLE, p1=1),
+            (mavutil.mavlink.MAV_CMD_NAV_ARC_WAYPOINT, 40, 50, 20, {"p1": 180}),
+            (mavutil.mavlink.MAV_CMD_NAV_RETURN_TO_LAUNCH, 0, 0, 0),
+        ], {
+            4: [("arc after skipped command", "arc", (0, 10), (40, 10))],
+            7: [("arc after guided", "arc", None, (40, 50))],
+        }))
+
+        # a skipped command at the start of the mission is not a defined start for the arc after it
+        self.start_subtest("Arc after a skipped first command")
+
+        def start_in_air(items):
+            self.takeoff(20, mode='GUIDED')
+            self.upload_simple_relhome_mission(items)
+            # entering AUTO with MIS_RESTART set starts the mission from its first command
+            self.set_parameter("MIS_RESTART", 1)
+            self.change_mode('AUTO')
+            self.set_parameter("MIS_RESTART", 0)
+
+        failures.extend(fly_checking_legs([
+            self.create_MISSION_ITEM_INT(mavutil.mavlink.MAV_CMD_NAV_ALTITUDE_WAIT, p1=20, p2=1),
+            (mavutil.mavlink.MAV_CMD_NAV_ARC_WAYPOINT, 0, 40, 20, {"p1": 180}),
+            (mavutil.mavlink.MAV_CMD_NAV_RETURN_TO_LAUNCH, 0, 0, 0),
+        ], {
+            2: [("arc after skipped first command", "straight", None, (0, 40))],
+        }, start=start_in_air))
+
+        # setting the current command to an arc starts it from where the vehicle is holding
+        self.start_subtest("Set current to an arc")
+
+        def set_current_to_arc():
+            self.wait_current_waypoint(3, timeout=120)
+            self.delay_sim_time(5, reason="hold on the LOITER_TIME")
+            self.set_current_waypoint(5)
+
+        failures.extend(fly_checking_legs([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 0, 10, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_LOITER_TIME, 20, 0, 20,
+             {"p1": 60, "frame": mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT_INT}),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 20, 40, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_ARC_WAYPOINT, 60, 40, 20, {"p1": 180}),
+            (mavutil.mavlink.MAV_CMD_NAV_RETURN_TO_LAUNCH, 0, 0, 0),
+        ], {
+            5: [("arc after set current", "straight", None, (60, 40))],
+        }, during_flight=set_current_to_arc))
+
+        # the mission resumes on the arc from where the vehicle stopped in LOITER
+        self.start_subtest("Resume on an arc")
+
+        def resume_on_arc():
+            self.wait_current_waypoint(3, timeout=120)
+            self.change_mode('LOITER')
+            self.wait_groundspeed(0, 0.5, minimum_duration=3)
+            self.set_current_waypoint(4)
+            self.change_mode('AUTO')
+
+        failures.extend(fly_checking_legs([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 0, 10, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 40, 10, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_ARC_WAYPOINT, 40, 50, 20, {"p1": 180}),
+            (mavutil.mavlink.MAV_CMD_NAV_RETURN_TO_LAUNCH, 0, 0, 0),
+        ], {
+            4: [("arc after resume", "straight", None, (40, 50))],
+        }, during_flight=resume_on_arc))
+
+        # restarting a completed mission on an arc starts it from where the vehicle loiters
+        self.start_subtest("Restart on an arc after the mission completed")
+
+        def wait_mission_complete():
+            self.wait_message_field_values('MISSION_CURRENT', {
+                'mission_state': mavutil.mavlink.MISSION_STATE_COMPLETE,
+            }, timeout=120)
+
+        def restart_on_arc():
+            wait_mission_complete()
+            self.wait_groundspeed(0, 0.5, minimum_duration=3)
+            self.set_current_waypoint_using_mav_cmd_do_set_mission_current(seq=3, reset=1)
+            self.wait_current_waypoint(3, timeout=10)
+            self.wait_current_waypoint(4, timeout=120)
+            wait_mission_complete()
+            self.change_mode('RTL')
+
+        failures.extend(fly_checking_legs([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 0, 10, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_ARC_WAYPOINT, 40, 10, 20, {"p1": 180}),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 40, 50, 20),
+        ], {
+            3: [("arc after its waypoint", "arc", (0, 10), (40, 10)),
+                ("arc after restart of a completed mission", "straight", None, (40, 10))],
+        }, during_flight=restart_on_arc))
+
+        # each spline is followed by a waypoint that a spline leg curves towards
+        self.start_subtest("Splines")
+
+        def set_current_to_spline():
+            self.wait_current_waypoint(8, timeout=240)
+            self.delay_sim_time(5, reason="hold on the LOITER_TIME")
+            self.set_current_waypoint(10)
+
+        failures.extend(fly_checking_legs([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 0, 40, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_SPLINE_WAYPOINT, 40, 40, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 40, 0, 20),
+            loiter_turns(40, -20, 10),
+            (mavutil.mavlink.MAV_CMD_NAV_SPLINE_WAYPOINT, 80, -10, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 80, 30, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_LOITER_TIME, 100, 30, 20,
+             {"p1": 60, "frame": mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT_INT}),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 100, 60, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_SPLINE_WAYPOINT, 140, 60, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 140, 20, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_RETURN_TO_LAUNCH, 0, 0, 0),
+        ], {
+            3: [("spline after waypoint", "spline", (0, 40), (40, 40))],
+            6: [("spline after loiter turns", "spline", None, (80, -10))],
+            10: [("spline after set current", "straight", None, (140, 60))],
+        }, during_flight=set_current_to_spline))
+
+        # Dijkstra's detours the leg to (90, 0) around the exclusion polygon.  With fast
+        # waypoints it preloads the arc again when the detour ends, so the arc keeps its
+        # shape because it still starts from its own waypoint, and the vehicle keeps its
+        # speed through the corner instead of stopping there to start the arc
+        self.start_subtest("Arc after a Dijkstra's detour")
+        self.context_set_speedup(4)
+        self.set_parameters({
+            "FENCE_ENABLE": 1,
+            "OA_TYPE": 2,        # Dijkstra's
+            "OA_OPTIONS": 4,     # allow fast waypoints
+        })
+        self.reboot_sitl()
+        self.upload_fences_from_locations([
+            (mavutil.mavlink.MAV_CMD_NAV_FENCE_POLYGON_VERTEX_EXCLUSION, [
+                self.offset_location_ne(self.home_position_as_location(), 30, -40),
+                self.offset_location_ne(self.home_position_as_location(), 60, -40),
+                self.offset_location_ne(self.home_position_as_location(), 60, 10),
+                self.offset_location_ne(self.home_position_as_location(), 30, 10),
+            ]),
+        ])
+        corner_speed = [None]
+
+        def record_corner_speed(mav, m):
+            if m.get_type() != 'LOCAL_POSITION_NED' or math.hypot(m.x - 90, m.y) > 10:
+                return
+            speed = math.hypot(m.vx, m.vy)
+            if corner_speed[0] is None or speed < corner_speed[0]:
+                corner_speed[0] = speed
+
+        self.context_push()
+        self.install_message_hook_context(record_corner_speed)
+        failures.extend(fly_checking_legs([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 90, 0, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_ARC_WAYPOINT, 90, 40, 20, {"p1": 180}),
+            (mavutil.mavlink.MAV_CMD_NAV_RETURN_TO_LAUNCH, 0, 0, 0),
+        ], {
+            3: [("arc after a Dijkstra's detour", "arc", (90, 0), (90, 40))],
+        }))
+        self.context_pop()
+        if corner_speed[0] is None:
+            failures.append("arc after a Dijkstra's detour did not pass its corner")
+        else:
+            self.progress(f"arc after a Dijkstra's detour: lowest speed at the corner {corner_speed[0]:.1f}m/s")
+            if corner_speed[0] < 3:
+                failures.append(f"arc after a Dijkstra's detour slowed to {corner_speed[0]:.1f}m/s at its corner")
+        self.clear_fence()
+
+        if len(failures) > 0:
+            raise NotAchievedException(f"{failures}")
 
     # test circle speed - should be constant degrees/second:
     def CircleSpeed(self):
@@ -1944,6 +2329,46 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.set_parameter('SIM_BATT_VOLTAGE', 12.5)
         self.clear_battery_failsafe()
 
+    def BatteryFailsafeTwoStageBrakeLandRTL(self):
+        '''Two stage battery failsafe: low Brake/Land then critical RTL'''
+        self.batt_failsafe_init()
+        self.takeoffAndMoveAway()
+        self.set_parameters({
+            'BATT_FS_LOW_ACT': 7,
+            'BATT_FS_CRT_ACT': 2,
+            'SIM_BATT_VOLTAGE': 11.4,
+        })
+        self.wait_statustext("Battery 1 is low", timeout=60)
+        self.wait_mode("BRAKE")
+        self.set_parameter('SIM_BATT_VOLTAGE', 10.0)
+        self.wait_statustext("Battery 1 is critical", timeout=60)
+        self.wait_mode("RTL")
+        self.wait_landed_and_disarmed()
+
+    def BatteryFailsafeTwoStageSmartRTLDoLandStart(self):
+        '''Two stage battery failsafe: low SmartRTL then critical Auto DO_LAND_START'''
+        self.batt_failsafe_init()
+        self.takeoffAndMoveAway()
+        self.upload_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 0, 100, 50),                   # 1
+            self.create_MISSION_ITEM_INT(mavutil.mavlink.MAV_CMD_DO_LAND_START),  # 2
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 0, 20, 30),                    # 3
+            (mavutil.mavlink.MAV_CMD_NAV_LAND, 0, 10, 0),                         # 4
+        ])
+        self.set_parameters({
+            'BATT_FS_LOW_ACT': 3,
+            'BATT_FS_CRT_ACT': 6,
+            'SIM_BATT_VOLTAGE': 11.4,
+        })
+        self.wait_statustext("Battery 1 is low", timeout=60)
+        self.wait_mode("SMART_RTL")
+        self.set_parameter('SIM_BATT_VOLTAGE', 10.0)
+        self.wait_statustext("Battery 1 is critical", timeout=60)
+        self.wait_mode("AUTO_RTL")
+        self.wait_current_waypoint(3)
+        self.wait_landed_and_disarmed()
+        self.reboot_sitl()  # landed away from home
+
     def BatteryFailsafeOptionsContinueLanding(self):
         '''Battery failsafe with FS_OPTIONS set to continue landing'''
         # Trigger low battery condition in land mode with FS_OPTIONS
@@ -2605,8 +3030,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.arm_vehicle()
         self.set_rc(3, 1700)
         self.wait_altitude(10, 100, relative=True)
-        self.set_rc(3, 1500)
-        self.set_rc(2, 1400)
+        self.set_rc_from_map({3: 1500, 2: 1400})
         self.wait_distance_to_home(12, 20, timeout=30)
         tstart = self.get_sim_time()
         push_time = 70 # push against barrier for 60 seconds
@@ -2746,6 +3170,63 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         raise AutoTestTimeoutException(
             "Fence test failed to reach home (%fm distance) - "
             "timed out after %u seconds" % (home_distance, timeout,))
+
+    def FenceActionAutoRTL(self):
+        '''Test FENCE_ACTION 9: Auto RTL, else RTL, else Land'''
+        self.set_parameters({
+            "FENCE_ENABLE": 1,
+            "FENCE_TYPE": 2,        # circle
+            "FENCE_RADIUS": 100,
+            "FENCE_ACTION": 9,
+            "AVOID_ENABLE": 0,
+            "AUTO_OPTIONS": 3,
+        })
+
+        alt = 10
+        mission = [
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, alt),        # 1
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 300, 0, alt),     # 2
+            (mavutil.mavlink.MAV_CMD_DO_LAND_START, 0, 0, alt),      # 3
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 20, 0, alt),      # 4
+            (mavutil.mavlink.MAV_CMD_NAV_RETURN_TO_LAUNCH, 0, 0, 0),  # 5
+        ]
+
+        def fly_loiter_into_fence(want_mode):
+            self.takeoff(alt, mode="LOITER")
+            self.progress("Flying north until the fence is breached")
+            self.set_rc(2, 1100)
+            self.wait_mode(want_mode, timeout=60)
+            self.set_rc(2, 1500)
+
+        self.change_mode("LOITER")
+        self.wait_ready_to_arm()
+        self.poll_home_position(quiet=False)
+
+        self.start_subtest("No landing sequence: falls back to RTL")
+        self.clear_mission(mavutil.mavlink.MAV_MISSION_TYPE_MISSION)
+        fly_loiter_into_fence("RTL")
+        self.wait_disarmed(timeout=120)
+        self.zero_throttle()
+        self.end_subtest("No landing sequence: falls back to RTL")
+
+        self.start_subtest("Breach in LOITER enters AUTO_RTL")
+        self.upload_simple_relhome_mission(mission)
+        self.change_mode("LOITER")
+        self.wait_ready_to_arm()
+        fly_loiter_into_fence("AUTO_RTL")
+        self.assert_current_waypoint(4)
+        self.wait_disarmed(timeout=120)
+        self.zero_throttle()
+        self.end_subtest("Breach in LOITER enters AUTO_RTL")
+
+        self.start_subtest("Breach in AUTO enters AUTO_RTL")
+        self.start_flying_simple_relhome_mission(mission)
+        self.wait_current_waypoint(2)
+        self.wait_mode("AUTO_RTL", timeout=60)
+        self.assert_current_waypoint(4)
+        self.wait_disarmed(timeout=120)
+        self.zero_throttle()
+        self.end_subtest("Breach in AUTO enters AUTO_RTL")
 
     # MaxAltFence - fly up until you hit the fence ceiling
     def max_alt_fence_frame(self, frame, alt, expected_breach_alt, terrain=0):
@@ -3080,6 +3561,34 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         # the circle subtest left the vehicle 60m out, and a test has to end
         # where it started, so come home rather than landing where we are
         self.do_RTL()
+
+    def FenceBreachEKFFailsafeLand(self):
+        '''EKF failsafe must change to LAND while in fence RTL with FENCE_OPTIONS bit 0 set'''
+        self.set_parameters({
+            "FENCE_ENABLE": 1,
+            "AVOID_ENABLE": 0,
+            "FENCE_TYPE": 1,        # alt max
+            "FENCE_ALT_MAX": 50,
+            "FENCE_ACTION": 1,      # RTL or Land
+            "FENCE_OPTIONS": 1,     # Plane only, must not block Copter mode changes
+        })
+        self.takeoff(40, mode="LOITER")
+        self.progress("Lowering the altitude fence well below the vehicle")
+        self.set_parameter("FENCE_ALT_MAX", 10)
+        self.wait_mode("RTL", timeout=30)
+        self.context_collect('STATUSTEXT')
+        self.progress("Failing the GPS to trigger the EKF failsafe")
+        self.set_parameter('SIM_GPS1_ENABLE', 0)
+        try:
+            self.wait_mode("LAND", timeout=30)
+        except AutoTestTimeoutException:
+            if self.statustext_in_collections("Mode change to Land failed: in fence recovery"):
+                raise NotAchievedException("EKF failsafe LAND refused by the fence mode-change lock")
+            raise
+        self.assert_fence_breached()  # else the old lock was not tested
+        self.wait_disarmed(timeout=120)
+        self.set_parameter('SIM_GPS1_ENABLE', 1)
+        self.reboot_sitl()  # reset the EKF after flying without GPS
 
     # MaxAltFence - fly up until you hit the fence ceiling
     def MaxAltFence(self):
@@ -3715,6 +4224,76 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.wait_disarmed()
         self.assert_at_home()
 
+    def BackupFenceDuringManualRecovery(self):
+        '''ensure backup fences breached during manual recovery are acted on when recovery ends'''
+        fence_radius = 20
+        self.set_parameters({
+            "FENCE_RADIUS": fence_radius,
+            "FENCE_TYPE": 2,  # circle only
+            "FENCE_ENABLE": 1,
+            "AVOID_ENABLE": 0,
+            "LOIT_SPEED_MS": 6,  # cross a backup fence every few seconds
+        })
+        self.wait_sensor_state(mavutil.mavlink.MAV_SYS_STATUS_GEOFENCE,
+                               present=True,
+                               enabled=True,
+                               healthy=True,
+                               timeout=30)
+        self.assert_fence_not_breached()
+        self.takeoff(10, mode='LOITER')
+        self.set_rc(2, 1100)
+        self.wait_mode('RTL', timeout=30)
+        self.assert_fence_breached()
+        # the fence places a backup fence 20m beyond each breach point;
+        # estimate where, for progress messages
+        backup_distance = self.distance_to_home(use_cached_home=True) + 20
+
+        # changing mode while breached starts a 10 second manual recovery
+        self.context_collect('STATUSTEXT')
+        self.change_mode('LOITER')
+        recovery_start = self.get_sim_time_cached()
+        self.wait_statustext("Manual recovery started", check_context=True)
+
+        # keep flying outwards for 20 seconds, tracking roughly where the
+        # fence will have placed each backup fence
+        crossing_times = []
+        rtl_time = None
+        while True:
+            t = self.get_sim_time_cached() - recovery_start
+            if t > 20:
+                break
+            distance = self.distance_to_home(use_cached_home=True)
+            if rtl_time is None and self.mode_is('RTL', cached=True):
+                rtl_time = t
+                rtl_distance = distance
+                self.progress("RTL %.1fs after manual recovery started, %.1fm from home" %
+                              (rtl_time, rtl_distance))
+            if distance >= backup_distance:
+                self.progress("Crossed backup fence (~%.1fm) %.1fs into recovery" % (backup_distance, t))
+                crossing_times.append(t)
+                backup_distance = distance + 20
+        self.set_rc(2, 1500)
+
+        if len(crossing_times) == 0 or crossing_times[0] > 9:
+            raise NotAchievedException("Did not cross a backup fence in the recovery window")
+        if rtl_time is None:
+            raise NotAchievedException("No RTL")
+        # the backup fence breach should be acted on as soon as recovery ends
+        if rtl_time < 9.5 or rtl_time > 10.5:
+            raise NotAchievedException("RTL not at the end of the manual recovery period")
+        # each backup fence is at least 20m beyond the last, so after
+        # k crossings a fresh breach is no closer than radius+20*(k+1).
+        # Don't count a crossing seen just before the RTL; it may be the
+        # breach which caused it
+        crossings = len([t for t in crossing_times if t < rtl_time - 0.5])
+        fresh_breach_min_distance = fence_radius + 20 * (crossings + 1)
+        if rtl_distance >= fresh_breach_min_distance:
+            raise NotAchievedException(
+                "RTL %.1fm from home could be a fresh backup fence breach (%u crossed, next >= %.1fm)" %
+                (rtl_distance, crossings, fresh_breach_min_distance))
+        self.wait_disarmed()
+        self.assert_at_home()
+
     def GPSGlitchLoiter(self, timeout=30, max_distance=20):
         """fly_gps_glitch_loiter_test. Fly south east in loiter and test
         reaction to gps glitch."""
@@ -4049,6 +4628,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
     UBX_MODEL_M8N_SPG301 = 4
     UBX_MODEL_M9N_SPG404 = 5
     UBX_MODEL_M10_SPG510 = 6
+    UBX_MODEL_X20P_HPG211 = 7
 
     def ublox_sim_config_filepath(self):
         '''the file the simulated u-blox keeps its saved configuration in'''
@@ -4219,6 +4799,132 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         finally:
             self.ublox_sim_reset_saved_config()
 
+    # offsets in the simulated X20's saved configuration file of its
+    # key values (U4 each, in the order of the simulator's x20_keys
+    # table) and of the bitmask of keys set in the saved layers; they
+    # follow the M10's CFG-VALSET keys
+    UBX_SIM_X20_VALUES_OFFSET = 5 + 14 + 6 + 36 + 8 + 1 + 60 + 10
+    UBX_SIM_X20_SET_OFFSET = UBX_SIM_X20_VALUES_OFFSET + 46*4
+    UBX_SIM_X20_KEY_INDEX = {
+        "CFG-SIGNAL-GPS_ENA": 0,
+        "CFG-SIGNAL-SBAS_ENA": 4,
+        "CFG-SIGNAL-QZSS_ENA": 17,
+    }
+
+    def ublox_sim_x20_saved_value(self, name):
+        '''return a key's value in the simulated X20's saved
+        configuration, or None if it isn't set there'''
+        with open(self.ublox_sim_config_filepath(), "rb") as f:
+            data = f.read()
+        index = self.UBX_SIM_X20_KEY_INDEX[name]
+        (set_mask, ) = struct.unpack("<Q", data[self.UBX_SIM_X20_SET_OFFSET:self.UBX_SIM_X20_SET_OFFSET+8])
+        if not set_mask & (1 << index):
+            return None
+        ofs = self.UBX_SIM_X20_VALUES_OFFSET + 4*index
+        (value, ) = struct.unpack("<I", data[ofs:ofs+4])
+        return value
+
+    def ublox_statustexts(self):
+        '''return the text of the STATUSTEXTs collected, joining texts
+        sent in several chunks'''
+        texts = []
+        first_chunk = {}
+        for m in self.context_collection('STATUSTEXT'):
+            if m.id == 0:
+                texts.append(m.text)
+            elif m.chunk_seq == 0:
+                first_chunk[m.id] = len(texts)
+                texts.append(m.text)
+            elif m.id in first_chunk:
+                texts[first_chunk[m.id]] += m.text
+        return texts
+
+    def ublox_check_gnss_report(self, texts, want):
+        '''check the constellations in the last GNSS report from the
+        u-blox driver in texts are as in want'''
+        reports = [t for t in texts if t.startswith("GPS 1: GNSS: ")]
+        if len(reports) == 0:
+            raise NotAchievedException("No u-blox GNSS report")
+        got = {}
+        for m in re.finditer(r"(\w+)\[(\d)\]", reports[-1]):
+            got[m.group(1)] = int(m.group(2))
+        self.progress("u-blox GNSS: %s" % str(got))
+        for (name, value) in want.items():
+            if got.get(name) != value:
+                raise NotAchievedException("Expected %s[%u] in u-blox GNSS report, got %s" % (name, value, str(got)))
+
+    def ublox_check_configured(self, texts):
+        if "GPS 1: u-blox configured" not in texts:
+            raise NotAchievedException("u-blox not configured")
+
+    def UBloxX20GNSSMode(self):
+        '''check GPS1_GNSS_MODE selects the constellations a u-blox X20 uses'''
+        self.context_push()
+        self.context_collect('STATUSTEXT')
+        GNSS_GPS = 1 << 0
+        GNSS_GAL = 1 << 2
+        GNSS_BDS = 1 << 3
+        GNSS_QZSS = 1 << 5
+        GNSS_GLO = 1 << 6
+        self.set_parameters({
+            "GPS_AUTO_CONFIG": 1,
+            "SIM_GPS1_UBXMDL": self.UBX_MODEL_X20P_HPG211,
+            "GPS1_GNSS_MODE": 0,
+        })
+        factory = {"GPS": 1, "SBAS": 1, "GAL": 1, "BDS": 1, "QZSS": 0, "GLO": 1, "NAVIC": 0}
+
+        self.start_subtest("The factory constellations are reported, GLONASS included")
+        self.ublox_sim_reset_saved_config()
+        self.ublox_sim_boot()
+        texts = self.ublox_statustexts()
+        self.ublox_check_configured(texts)
+        self.ublox_check_gnss_report(texts, factory)
+
+        self.start_subtest("Enable QZSS and disable SBAS")
+        self.set_parameter("GPS1_GNSS_MODE", GNSS_GPS | GNSS_GAL | GNSS_BDS | GNSS_QZSS | GNSS_GLO)
+        self.ublox_sim_boot()
+        texts = self.ublox_statustexts()
+        self.ublox_check_configured(texts)
+        self.ublox_check_gnss_report(texts, {"GPS": 1, "SBAS": 0, "GAL": 1, "BDS": 1, "QZSS": 1, "GLO": 1})
+        if (self.ublox_sim_x20_saved_value("CFG-SIGNAL-QZSS_ENA") != 1 or
+                self.ublox_sim_x20_saved_value("CFG-SIGNAL-SBAS_ENA") != 0):
+            raise NotAchievedException("GNSS configuration not saved")
+
+        self.start_subtest("Constellations the receiver rejects don't stop its configuration")
+        self.ublox_sim_reset_saved_config()
+        # the X20 can't use QZSS without GPS
+        self.set_parameter("GPS1_GNSS_MODE", GNSS_GAL | GNSS_QZSS)
+        self.ublox_sim_boot()
+        texts = self.ublox_statustexts()
+        self.ublox_check_configured(texts)
+        if "GPS 1: u-blox rejected GNSS mode %u" % (GNSS_GAL | GNSS_QZSS) not in texts:
+            raise NotAchievedException("No warning that the GNSS mode was rejected")
+        self.ublox_check_gnss_report(texts, factory)
+        for name in "CFG-SIGNAL-GPS_ENA", "CFG-SIGNAL-QZSS_ENA":
+            if self.ublox_sim_x20_saved_value(name) is not None:
+                raise NotAchievedException("Rejected GNSS configuration saved (%s)" % name)
+        # a mode given up on is tried again once another mode has been set
+        self.context_clear_collection('STATUSTEXT')
+        self.set_parameter("GPS1_GNSS_MODE", 0)
+        self.wait_statustext("GPS 1: u-blox configured", check_context=True, timeout=30)
+        self.set_parameter("GPS1_GNSS_MODE", GNSS_GAL | GNSS_QZSS)
+        self.wait_statustext("GPS 1: updating GNSS mode", check_context=True, timeout=30)
+        self.wait_statustext("GPS 1: u-blox rejected GNSS mode %u" % (GNSS_GAL | GNSS_QZSS), check_context=True, timeout=30)
+
+        self.start_subtest("A change of GPS1_GNSS_MODE is applied without a reboot")
+        self.ublox_sim_reset_saved_config()
+        self.set_parameter("GPS1_GNSS_MODE", 0)
+        self.ublox_sim_boot()
+        self.ublox_check_configured(self.ublox_statustexts())
+        self.context_clear_collection('STATUSTEXT')
+        self.set_parameter("GPS1_GNSS_MODE", GNSS_GPS | GNSS_GAL | GNSS_BDS | GNSS_GLO)
+        self.wait_statustext("GPS 1: u-blox configured", check_context=True, timeout=30)
+        self.ublox_check_gnss_report(self.ublox_statustexts(), {"GPS": 1, "SBAS": 0, "GAL": 1, "BDS": 1, "QZSS": 0, "GLO": 1})
+
+        self.context_pop()
+        self.ublox_sim_reset_saved_config()
+        self.reboot_sitl()
+
     #   SimpleMode - test simple mode flies North regardless of vehicle heading
     def SimpleMode(self):
         '''Fly in SIMPLE mode'''
@@ -4272,6 +4978,46 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.wait_groundspeed(0, 0.1)
 
         self.do_RTL(timeout=500)
+
+    def ToyModeDescentLimit(self):
+        '''toy mode slows a full-stick descent close to the ground'''
+        # TMODE_ENABLE 1 reads the V2450's buttons from channels 5 to
+        # 7; these have none of them pressed
+        self.set_rc_from_map({
+            5: 1500,
+            6: 1000,
+            7: 1000,
+        })
+        self.set_parameter("TMODE_ENABLE", 1)
+        self.reboot_sitl()
+        self.set_parameters({
+            "TMODE_MODE1": 2,   # start in ALT_HOLD, and stay there
+            "TMODE_MODE2": 2,
+            "TMODE_FLAGS": 0,   # no arming or disarming on throttle
+            "FLTMODE_CH": 0,    # toy mode chooses the mode
+            "PILOT_SPD_DN": 3,
+        })
+        self.reboot_sitl()
+        self.wait_mode('ALT_HOLD')
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.set_rc(3, 2000)
+        self.wait_altitude(20, 50, relative=True)
+        self.set_rc(3, 1000)
+
+        # well above the slow-down height (5m, ramping to 8m), the full
+        # descent rate
+        self.wait_climbrate(-3.2, -2.8, minimum_duration=1)
+        self.progress("descending at full rate at %.1fm" % self.get_altitude(relative=True))
+        if self.get_altitude(relative=True) < 9:
+            raise NotAchievedException("didn't reach the full descent rate above 8m")
+
+        # below 5m, throttle is held at 300 or more: a quarter of
+        # PILOT_SPD_DN with the default THR_DZ
+        self.wait_altitude(0, 4.5, relative=True)
+        self.wait_climbrate(-0.9, -0.6, minimum_duration=2, timeout=5)
+
+        self.wait_landed_and_disarmed()
 
     def LandRepositionSpeed(self):
         '''check LAND reposition speed is independent of heading, with and without SIMPLE'''
@@ -4357,8 +5103,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.assert_receive_message('VFR_HUD')
 
         # stop rolling and yawing
-        self.set_rc(1, 1500)
-        self.set_rc(4, 1500)
+        self.set_rc_from_map({1: 1500, 4: 1500})
 
         # restore simple mode parameters to default
         self.set_parameter("SUPER_SIMPLE", 0)
@@ -4869,6 +5614,332 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
         self.fly_generic_mission("CMAC-copter-navtest.txt")
 
+    def OpticalFlowQuality(self):
+        '''flow reported with zero surface quality is not used by the EKF'''
+        self.set_parameters({
+            "SIM_FLOW_ENABLE": 1,
+            "FLOW_TYPE": 10,
+        })
+        self.configure_EKFs_to_use_optical_flow_instead_of_GPS()
+        self.set_analog_rangefinder_parameters()
+        self.reboot_sitl()
+        self.takeoff(10, mode='LOITER', require_absolute=False)
+        self.context_collect('STATUSTEXT')
+
+        self.start_subtest("Zero surface quality flow is rejected")
+        self.set_parameter("SIM_FLOW_QUAL", 0)
+        # the sensor still sends flow, so it is the EKF that rejects it
+        self.wait_message_field_values('OPTICAL_FLOW', {"quality": 0})
+        self.wait_statustext("IMU0 stopped aiding", timeout=30, check_context=True)
+
+        self.start_subtest("Flow is used again once quality recovers")
+        self.context_clear_collection('STATUSTEXT')
+        self.set_parameter("SIM_FLOW_QUAL", 255)
+        self.wait_message_field_values('OPTICAL_FLOW', {"quality": 255})
+        self.wait_statustext("IMU0 fusing optical flow", timeout=30, check_context=True)
+        # RTL needs an absolute position, which flow alone does not give
+        self.land_and_disarm()
+
+    def OpticalFlowTiltNoTimeout(self):
+        '''flow withheld by the tilt check does not time a flow lane out'''
+        # core 0 on GPS, core 1 on optical flow alone
+        self.set_parameters({
+            "SIM_FLOW_ENABLE": 1,
+            "FLOW_TYPE": 10,
+            "EK3_SRC_OPTIONS": 8,
+            "EK3_SRC2_POSXY": 0,
+            "EK3_SRC2_VELXY": 5,
+            "EK3_SRC2_POSZ": 1,
+            "EK3_SRC2_VELZ": 0,
+            "EK3_SRC2_YAW": 1,
+            "ACRO_TRAINER": 0,
+        })
+        self.set_analog_rangefinder_parameters()
+        self.reboot_sitl()
+        self.takeoff(10, mode='LOITER')
+        self.context_collect('STATUSTEXT')
+
+        self.start_subtest("Flow that stops still times out")
+        self.set_parameter("SIM_FLOW_ENABLE", 0)
+        self.wait_statustext("IMU1 stopped aiding", timeout=30, check_context=True)
+        self.set_parameter("SIM_FLOW_ENABLE", 1)
+        self.wait_statustext("IMU1 fusing optical flow", timeout=30, check_context=True)
+
+        self.start_subtest("A bank past 45 degrees held longer than the flow timeout")
+        self.set_rc(3, 1800)
+        self.wait_altitude(55, 65, relative=True, timeout=120)
+        self.set_rc(3, 1500)
+        hold = {"active": False, "forbid_timeout": True, "min_roll_deg": 180.0}
+
+        def check_bank(mav, m):
+            if hold["forbid_timeout"] and m.get_type() == 'STATUSTEXT' and "IMU1 stopped aiding" in m.text:
+                raise NotAchievedException("flow lane timed out while banked: %s" % m.text)
+            if hold["active"] and m.get_type() == 'ATTITUDE':
+                hold["min_roll_deg"] = min(hold["min_roll_deg"], math.degrees(m.roll))
+
+        self.install_message_hook_context(check_bank)
+        self.change_mode('ACRO')
+        self.set_rc(3, 1700)
+        self.set_rc(1, 1550)
+        self.wait_roll(55, 5)
+        self.set_rc(1, 1500)
+        hold["active"] = True
+        # the bank is the stimulus: flow is withheld for as long as it lasts, and
+        # it has to outlast the 5 s flow timeout
+        self.delay_sim_time(7, "hold the bank past the flow timeout")
+
+        self.start_subtest("Flow that stops while banked still times out")
+        hold["forbid_timeout"] = False
+        self.context_clear_collection('STATUSTEXT')
+        tstart = self.get_sim_time_cached()
+        self.set_parameter("SIM_FLOW_ENABLE", 0)
+        self.wait_statustext("IMU1 stopped aiding", timeout=10, check_context=True)
+        stopped_after_s = self.get_sim_time_cached() - tstart
+        hold["active"] = False
+        self.progress("flow lane timed out %.1f s after its flow stopped, roll at least %.1f deg" %
+                      (stopped_after_s, hold["min_roll_deg"]))
+        if hold["min_roll_deg"] < 47:
+            raise NotAchievedException("bank not held past the flow tilt limit: roll fell to %.1f deg" %
+                                       hold["min_roll_deg"])
+        if stopped_after_s < 4:
+            raise NotAchievedException("flow lane timed out %.1f s after its flow stopped, not about 5 s" %
+                                       stopped_after_s)
+        self.disarm_vehicle(force=True)
+        self.reboot_sitl()  # reset to starting position
+
+    def OpticalFlowTiltTurnRecovery(self):
+        '''a flow lane keeps its velocity through a banked turn longer than the flow timeout'''
+        # core 0 on GPS flies the vehicle; core 1 on optical flow alone
+        # dead-reckons through each turn, as the tilt check withholds its flow
+        self.set_parameters({
+            "SIM_FLOW_ENABLE": 1,
+            "FLOW_TYPE": 10,
+            "SIM_TERRAIN": 0,
+            "EK3_SRC_OPTIONS": 8,
+            "EK3_SRC2_POSXY": 0,
+            "EK3_SRC2_VELXY": 5,
+            "EK3_SRC2_POSZ": 1,
+            "EK3_SRC2_VELZ": 0,
+            "EK3_SRC2_YAW": 1,
+            "ATC_ANGLE_MAX": 70,
+            # a 1% yaw gyro scale error on the flow core's IMU, which only a yaw source corrects
+            "SIM_GYR2_SCALE_Z": 1,
+        })
+        self.set_analog_rangefinder_parameters()
+        self.reboot_sitl()
+
+        bank_deg = 55
+        turn_rate_degs = 70
+        target = {"att": None}
+        timeouts = []
+
+        def hook(mav, m):
+            if m.get_type() == 'STATUSTEXT' and "IMU1 stopped aiding" in m.text:
+                timeouts.append(self.get_sim_time_cached())
+            if target["att"] is None or m.get_type() != 'ATTITUDE':
+                return
+            # GUIDED drops an attitude target after 3 s, so it is resent with each ATTITUDE
+            roll_deg, pitch_deg, yaw0, rate_degs, t0 = target["att"]
+            rate = math.radians(rate_degs)
+            yaw = yaw0 + rate * (m.time_boot_ms * 1e-3 - t0)
+            self.mav.mav.set_attitude_target_send(
+                0, 1, 1, 0,
+                mavextra.euler_to_quat([math.radians(roll_deg), math.radians(pitch_deg), yaw]),
+                0,
+                rate * math.sin(math.radians(roll_deg)),
+                rate * math.cos(math.radians(roll_deg)),
+                0.5)
+
+        def turn(name, turn_s):
+            '''from an 11 m/s run-up, turn banked past the flow tilt limit for turn_s, then level'''
+            self.change_mode('LOITER')
+            self.wait_groundspeed(0, 1, timeout=60)
+            self.change_mode('GUIDED')
+            yaw0 = self.assert_receive_message('ATTITUDE').yaw
+            target["att"] = (0, -40, yaw0, 0, self.get_sim_time_cached())
+            self.wait_groundspeed(11, 100, timeout=20)
+            t_turn = self.get_sim_time_cached()
+            target["att"] = (bank_deg, 0, yaw0, turn_rate_degs, t_turn)
+            # the turn is the stimulus: it has to outlast the 5 s flow timeout
+            self.delay_sim_time(turn_s, "%s: banked turn" % name)
+            t_level = self.get_sim_time_cached()
+            target["att"] = (0, 0, self.assert_receive_message('ATTITUDE').yaw, 0, t_level)
+            # long enough for flow rejected after levelling to time the lane out
+            self.delay_sim_time(6, "%s: level" % name)
+            target["att"] = None
+            self.change_mode('LOITER')
+            return {"name": name, "t_turn": t_turn, "t_level": t_level, "t_end": self.get_sim_time_cached()}
+
+        legs = []
+        self.install_message_hook_context(hook)
+        self.takeoff(12, mode='LOITER')
+        legs.append(turn("compass yaw, 8 s turn", 8))
+        self.set_parameter("EK3_SRC2_YAW", 0)
+        # core 1's velocity is not on MAVLink, so there is no event for a lane
+        # left wrong by the first turn having recovered at rest
+        self.delay_sim_time(8, "flow lane settles")
+        legs.append(turn("no yaw source, 15 s turn", 15))
+        self.disarm_vehicle(force=True)
+        log_path = self.current_onboard_log_filepath()
+        # close the log before reading it
+        self.reboot_sitl()
+
+        # core 1 against SITL truth, each in its own yaw frame so that a heading
+        # error with no yaw source does not count against the lane
+        flow_core = []
+        truth = []
+        truth_yaw = []
+        dfreader = self.dfreader_for_path(log_path)
+        while True:
+            m = dfreader.recv_match(type=['XKF1', 'SIM', 'SIM2'])
+            if m is None:
+                break
+            t = m.TimeUS * 1e-6
+            if m.get_type() == 'XKF1' and m.C == 1:
+                flow_core.append((t, math.cos(math.radians(m.Roll)) * math.cos(math.radians(m.Pitch)),
+                                  math.radians(m.Yaw), m.VN, m.VE))
+            elif m.get_type() == 'SIM':
+                truth_yaw.append((t, math.radians(m.Yaw)))
+            elif m.get_type() == 'SIM2':
+                truth.append((t, m.VN, m.VE))
+
+        def at(series, t):
+            return [x for x in series if x[0] <= t][-1]
+
+        def body(vn, ve, yaw):
+            return (vn * math.cos(yaw) + ve * math.sin(yaw), -vn * math.sin(yaw) + ve * math.cos(yaw))
+
+        failures = []
+        for leg in legs:
+            # the flow tilt check is cos(roll)cos(pitch) past 0.71, on core 1's own attitude
+            tilted = [x[0] for x in flow_core if leg["t_turn"] - 1 <= x[0] <= leg["t_level"] + 3 and x[1] <= 0.71]
+            if len(tilted) == 0 or tilted[-1] - tilted[0] < 5.5:
+                raise NotAchievedException("%s: flow not withheld for longer than the flow timeout" % leg["name"])
+            t_check = tilted[-1] + 2
+            core = at(flow_core, t_check)
+            sim = at(truth, t_check)
+            core_body = body(core[3], core[4], core[2])
+            sim_body = body(sim[1], sim[2], at(truth_yaw, t_check)[1])
+            verr = math.hypot(core_body[0] - sim_body[0], core_body[1] - sim_body[1])
+            stopped = [t for t in timeouts if leg["t_turn"] <= t <= leg["t_end"]]
+            self.progress("%s: flow withheld %.1f s, flow core velocity %.2f m/s off 2 s after levelling, %u timeouts" %
+                          (leg["name"], tilted[-1] - tilted[0], verr, len(stopped)))
+            if len(stopped):
+                failures.append("%s: flow lane timed out" % leg["name"])
+            if verr > 2:
+                failures.append("%s: flow core velocity %.2f m/s off 2 s after levelling" % (leg["name"], verr))
+        if len(failures):
+            raise NotAchievedException("; ".join(failures))
+
+    def OpticalFlowTiltTimeoutNotFlying(self):
+        '''flow withheld by the tilt check still times a flow lane out while the vehicle is not flying'''
+        # core 0 on GPS, core 1 on optical flow alone.  The IMUs are rolled 90 deg from boot, so the
+        # vehicle sits on the ground with the tilt check withholding every flow sample, as one held on
+        # its side by hand would.  It is not flying, so the lane times out 5 s after it starts relative
+        # aiding, as if the flow were rejected, where in flight the tilt would hold it in relative aiding.
+        # The lane starts at boot: with the IMUs rolled 90 deg its gyro bias takes over 30 s to settle for a
+        # later start, so the armed run arms just after it.  An arm before the timeout is what matters: a
+        # gate on the armed state would count every withheld second from the arm on and never time out
+        self.set_parameters({
+            "SIM_FLOW_ENABLE": 1,
+            "FLOW_TYPE": 10,
+            "EK3_SRC_OPTIONS": 8,
+            "EK3_SRC2_POSXY": 0,
+            "EK3_SRC2_VELXY": 5,
+            "EK3_SRC2_POSZ": 1,
+            "EK3_SRC2_VELZ": 0,
+            "EK3_SRC2_YAW": 1,
+            "SIM_IMU_ORIENT": 16,  # ROTATION_ROLL_90
+            "DISARM_DELAY": 0,
+        })
+        self.set_analog_rangefinder_parameters()
+        self.context_collect('STATUSTEXT')
+
+        def check_timeout(armed):
+            if armed:
+                # the arm has to land within the 5 s the lane runs after it starts, so it is
+                # not left to how many MAVLink round trips a loaded host fits into them
+                self.context_set_speedup(2)
+            # cleared before the reboot: the boot's messages are kept, the last boot's are not
+            self.context_clear_collection('STATUSTEXT')
+            self.reboot_sitl()
+            if armed:
+                # armed is not flying: at zero throttle the land detector holds the vehicle
+                # landed, as THROW does until it detects the throw
+                self.change_mode('STABILIZE')
+                self.set_rc(3, 1000)
+            self.wait_statustext("IMU1 started relative aiding", timeout=60, check_context=True)
+            if armed:
+                self.arm_vehicle(force=True)
+            self.wait_statustext("IMU1 stopped aiding", timeout=15, check_context=True)
+            if armed:
+                self.assert_armed()
+                self.disarm_vehicle(force=True)
+
+            # the timings come from the log, in the vehicle's own time
+            self.delay_sim_time(2, reason="flush the log")
+            dfreader = self.dfreader_for_current_onboard_log()
+            t_start = t_stop = t_arm = t_takeoff = None
+            rolls_deg = []
+            flow_times = []
+            dropped = 0
+            while True:
+                m = dfreader.recv_match(type=['MSG', 'ARM', 'EV', 'XKF1', 'OF', 'DSF'])
+                if m is None:
+                    break
+                mtype = m.get_type()
+                if mtype == 'DSF':
+                    dropped = max(dropped, m.Dp)
+                    continue
+                t = m.TimeUS * 1e-6
+                if mtype == 'MSG':
+                    # the harness echoes its own text into the log, so match the EKF message whole
+                    if t_start is None and m.Message == "EKF3 IMU1 started relative aiding":
+                        t_start = t
+                    elif t_start is not None and t_stop is None and m.Message == "EKF3 IMU1 stopped aiding":
+                        t_stop = t
+                elif mtype == 'ARM' and m.ArmState == 1 and t_arm is None:
+                    t_arm = t
+                elif t_start is None or t_stop is not None:
+                    continue
+                elif mtype == 'EV' and m.Id == 28:  # NOT_LANDED
+                    t_takeoff = t
+                elif mtype == 'XKF1' and m.C == 1:
+                    rolls_deg.append(abs(m.Roll))
+                elif mtype == 'OF':
+                    flow_times.append(t)
+            if t_start is None or t_stop is None:
+                raise NotAchievedException("relative aiding start and timeout not both in the log")
+            if dropped != 0:
+                raise NotAchievedException("the log dropped %u blocks, so it cannot show the wait" % dropped)
+            if len(rolls_deg) < 10:
+                raise NotAchievedException("only %u core 1 attitude records in the wait" % len(rolls_deg))
+            # core 1 was tilted past the flow limit and its flow kept arriving throughout, so the tilt
+            # check withheld it: no flow went missing and none was rejected
+            flow_gaps = [b - a for a, b in zip([t_start] + flow_times, flow_times + [t_stop])]
+            self.progress("flow lane timed out %.2f s after it started relative aiding%s; core 1 roll at least "
+                          "%.1f deg over %u records, longest flow gap %.2f s" %
+                          (t_stop - t_start,
+                           ", %.2f s after arming" % (t_stop - t_arm) if t_arm is not None else "",
+                           min(rolls_deg), len(rolls_deg), max(flow_gaps)))
+            if not 4.5 <= t_stop - t_start <= 6:
+                raise NotAchievedException("flow lane timed out %.2f s after it started, not about 5 s" %
+                                           (t_stop - t_start))
+            if min(rolls_deg) < 60:
+                raise NotAchievedException("core 1 roll fell to %.1f deg, inside the flow tilt limit" %
+                                           min(rolls_deg))
+            if max(flow_gaps) > 0.5:
+                raise NotAchievedException("flow stopped arriving for %.2f s" % max(flow_gaps))
+            if t_takeoff is not None:
+                raise NotAchievedException("the vehicle took off at %.2f s" % t_takeoff)
+            if armed and (t_arm is None or t_stop - t_arm < 1):
+                raise NotAchievedException("not armed at least 1 s before the timeout")
+
+        self.start_subtest("Disarmed")
+        check_timeout(armed=False)
+        self.start_subtest("Armed on the ground at zero throttle")
+        check_timeout(armed=True)
+
     def OpticalFlowLimits(self):
         '''test EKF navigation limiting'''
         self.set_parameters({
@@ -5172,6 +6243,43 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
         self.disarm_vehicle(force=True)
 
+    def LoiterCoordinatedTurn(self):
+        '''Loiter coordinated turns do not surge after releasing pitch and yaw'''
+        self.set_parameters({
+            "LOIT_OPTIONS": 1,
+        })
+        self.takeoff(20, mode='LOITER')
+
+        self.set_rc_from_map({
+            2: 1000,
+            4: 2000,
+        })
+        self.delay_sim_time(10, reason="turn at full pitch and full yaw")
+        release_loc = self.get_location()
+        release_speed = self.assert_receive_message('VFR_HUD').groundspeed
+        self.set_rc_from_map({
+            2: 1500,
+            4: 1500,
+        })
+        max_speed = release_speed
+        tstart = self.get_sim_time()
+        while True:
+            if self.get_sim_time_cached() - tstart > 30:
+                raise NotAchievedException("did not stop")
+            speed = self.assert_receive_message('VFR_HUD').groundspeed
+            max_speed = max(max_speed, speed)
+            if speed < 0.2:
+                break
+        stop_dist = self.get_distance(release_loc, self.get_location())
+        self.progress("release speed %.2f m/s, peak after release %.2f m/s, stopped %.1f m from release" %
+                      (release_speed, max_speed, stop_dist))
+        if max_speed > release_speed + 0.5:
+            raise NotAchievedException("speed rose to %.2f m/s after release at %.2f m/s" % (max_speed, release_speed))
+        if stop_dist > 4:
+            raise NotAchievedException("stopped %.1f m from release, want under 4" % stop_dist)
+
+        self.do_RTL()
+
     def ModeFlowHold(self):
         '''test FlowHold mode - position hold and flow-based height estimation'''
         self.set_parameters({
@@ -5283,8 +6391,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
                         (now - tstart, hest_m, agl_m))
                     break
         finally:
-            self.set_rc(1, 1500)
-            self.set_rc(2, 1500)
+            self.set_rc_from_map({1: 1500, 2: 1500})
 
         self.do_RTL()
 
@@ -5402,24 +6509,19 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
                         veh_dir = 0
                 if veh_dir == 0:
                     # move right
-                    self.set_rc(1, 1800)
-                    self.set_rc(2, 1500)
+                    self.set_rc_from_map({1: 1800, 2: 1500})
                 if veh_dir == 1:
                     # move left
-                    self.set_rc(1, 1200)
-                    self.set_rc(2, 1500)
+                    self.set_rc_from_map({1: 1200, 2: 1500})
                 if veh_dir == 2:
                     # move forward
-                    self.set_rc(1, 1500)
-                    self.set_rc(2, 1200)
+                    self.set_rc_from_map({1: 1500, 2: 1200})
                 if veh_dir == 3:
                     # move back
-                    self.set_rc(1, 1500)
-                    self.set_rc(2, 1800)
+                    self.set_rc_from_map({1: 1500, 2: 1800})
 
             # return sticks to center
-            self.set_rc(1, 1500)
-            self.set_rc(2, 1500)
+            self.set_rc_from_map({1: 1500, 2: 1500})
 
             # stop calibration (not actually necessary)
             self.set_rc(9, 1000)
@@ -5612,6 +6714,80 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             raise NotAchievedException("Unexpected high SH in core 1 (VICON) during BARO glitch")
         if max_SH_core0 < 0.9:
             raise NotAchievedException("BARO glitch did not raise SH in core 0")
+
+    def EKF3SRCPerCoreSelection(self):
+        '''a source set selection is refused while each EKF core runs its own set'''
+        # core 1 runs the second set, so give it the first set's sources for the cores to agree before arming
+        self.set_parameters({
+            "EK3_SRC_OPTIONS": 8,  # UsePerCoreEKFSources
+            "EK3_SRC2_POSXY": 3,  # GPS
+            "EK3_SRC2_VELXY": 3,  # GPS
+            "EK3_SRC2_POSZ": 1,  # baro
+            "EK3_SRC2_VELZ": 3,  # GPS
+            "EK3_SRC2_YAW": 1,  # compass
+            "RC9_OPTION": 90,  # EKF Source Set
+            "LOG_REPLAY": 1,
+            "LOG_DISARMED": 1,
+        })
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+
+        def wait_logged_source_set(source_set, since_s):
+            '''wait for XKFS to log the selected set on core 0 after since_s, and only that set'''
+            tstart = self.get_sim_time()
+            while True:
+                dfreader = self.dfreader_for_current_onboard_log()
+                logged = []
+                while True:
+                    m = dfreader.recv_match(type='XKFS', condition='XKFS.C==0')
+                    if m is None:
+                        break
+                    if m.TimeUS * 1.0e-6 >= since_s:
+                        logged.append(m.SS)
+                if len(logged) >= 5:
+                    break
+                if self.get_sim_time_cached() - tstart > 10:
+                    raise NotAchievedException("XKFS not logged after %.1f s" % since_s)
+                self.delay_sim_time(1, "XKFS to reach the log")
+            if any(ss != source_set for ss in logged[2:]):
+                raise NotAchievedException("source set %s logged after %.1f s, want %u" % (str(logged), since_s, source_set))
+
+        self.context_collect('STATUSTEXT')
+        self.run_cmd(mavutil.mavlink.MAV_CMD_SET_EKF_SOURCE_SET, 2, want_result=mavutil.mavlink.MAV_RESULT_FAILED)
+        # low selects the first set, which no switch move below waits on, so its message cannot answer one
+        self.run_auxfunc(90, 0, want_result=mavutil.mavlink.MAV_RESULT_FAILED)
+        # each switch position has to be held through the debounce, so wait for its own message
+        for pwm, source_set in (2000, 3), (1500, 2):
+            self.context_clear_collection('STATUSTEXT')
+            self.set_rc(9, pwm)
+            self.wait_statustext("EKF Source Set %u refused" % source_set, check_context=True)
+
+        self.start_subtest("Without a set per core the same selections are made")
+        # with the bit clear core 0 runs the selected set, which the refusals must have left on the first
+        self.set_parameter("EK3_SRC_OPTIONS", 0)
+        wait_logged_source_set(0, self.get_sim_time())
+        self.run_cmd(mavutil.mavlink.MAV_CMD_SET_EKF_SOURCE_SET, 2)
+        wait_logged_source_set(1, self.get_sim_time())
+        self.run_auxfunc(90, 0)  # low selects the first set
+        wait_logged_source_set(0, self.get_sim_time())
+
+        # the source set library logs each selection it makes, and the EKF each one for Replay, so
+        # the log holds only these two. Their absence means something only in a complete log
+        self.assert_log_has_no_dropped_blocks(self.current_onboard_log_filepath())
+        dfreader = self.dfreader_for_current_onboard_log()
+        events = []
+        replay_events = []
+        while True:
+            m = dfreader.recv_match(type=['EV', 'REV3'])
+            if m is None:
+                break
+            if m.get_type() == 'EV' and m.Id in (85, 86, 87):  # LogEvent::EK3_SOURCES_SET_TO_PRIMARY to TERTIARY
+                events.append(m.Id)
+            elif m.get_type() == 'REV3' and m.Event in (13, 14, 15):  # AP_DAL::Event::setSourceSet0 to 2
+                replay_events.append(m.Event)
+        if events != [86, 85] or replay_events != [14, 13]:
+            raise NotAchievedException("expected the second and first sets selected, logged EV %s, REV3 %s" %
+                                       (str(events), str(replay_events)))
 
     def AutoTuneSwitch(self):
         """Test autotune on a switch with gains being saved"""
@@ -6855,6 +8031,19 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
                      timeout=1,
                      want_result=mavutil.mavlink.MAV_RESULT_DENIED)
 
+        # MISSION_SET_CURRENT is a message rather than a command, so a
+        # rejection cannot be carried in a COMMAND_ACK.  The mission protocol
+        # asks for a broadcast STATUSTEXT instead.
+        self.context_collect('STATUSTEXT')
+        for seq in failed_indices:
+            # failed_indices comes from MIS_TOTAL, so these are floats; the
+            # sequence number is packed as a uint16 and must be an int.
+            seq = int(seq)
+            self.context_clear_collection('STATUSTEXT')
+            self.set_current_waypoint_using_mission_set_current(seq, check_afterwards=False)
+            self.wait_statustext("Mission: unable to set current to %u" % seq, check_context=True)
+        self.context_stop_collecting('STATUSTEXT')
+
     def MAV_CMD_DO_SET_MISSION_CURRENT_no_nav_command(self):
         '''Test setting the current command in a mission whose loop holds no nav command'''
 
@@ -6887,6 +8076,162 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         # and must still be talking to us afterwards
         self.wait_heartbeat()
         self.wait_heartbeat()
+
+    def auto_rtl_recursion_mission_items(self):
+        '''return a mission whose AUTO_RTL join starts a command that requests AUTO_RTL'''
+        home = self.home_position_as_location()
+
+        # AUTO_RTL joins the return path and starts the DO_AUX_FUNCTION.  That
+        # command requests AUTO_RTL again, which attempts to start the same
+        # mission command before its first invocation has returned.  This
+        # previously recursed until the main thread stack overflowed.
+        # Co-located navigation items ensure closest-leg selection starts at
+        # the unsupported command instead of bypassing the malformed chain.
+        return [
+            self.create_MISSION_ITEM_INT(188),  # MAV_CMD_DO_RETURN_PATH_START
+            # This Plane-only navigation command is skipped by Copter.
+            self.create_MISSION_ITEM_INT(
+                mavutil.mavlink.MAV_CMD_NAV_CONTINUE_AND_CHANGE_ALT,
+                x=int(home.lat * 1e7),
+                y=int(home.lng * 1e7),
+                z=0,
+                frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT_INT,
+            ),
+            self.create_MISSION_ITEM_INT(
+                mavutil.mavlink.MAV_CMD_DO_AUX_FUNCTION,
+                p1=99,  # AUX_FUNC::AUTO_RTL
+                p2=2,   # AuxSwitchPos::HIGH
+            ),
+            self.create_MISSION_ITEM_INT(
+                mavutil.mavlink.MAV_CMD_NAV_WAYPOINT,
+                x=int(home.lat * 1e7),
+                y=int(home.lng * 1e7),
+                frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT_INT,
+            ),
+            self.create_MISSION_ITEM_INT(mavutil.mavlink.MAV_CMD_DO_LAND_START),
+            self.create_MISSION_ITEM_INT(
+                mavutil.mavlink.MAV_CMD_NAV_LAND,
+                x=int(home.lat * 1e7),
+                y=int(home.lng * 1e7),
+                frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT_INT,
+            ),
+        ]
+
+    def AutoRTLRecursion(self):
+        '''Test an AUTO_RTL request made by a mission command is rejected'''
+
+        self.wait_ready_to_arm()
+        self.upload_simple_relhome_mission(self.auto_rtl_recursion_mission_items())
+
+        self.context_collect('STATUSTEXT')
+        self.change_mode('AUTO_RTL')
+        self.wait_statustext("Auto RTL failed: nested request", check_context=True)
+
+        # the first request must still join the return path and the main loop must keep running
+        self.wait_statustext("Return path started", check_context=True)
+        self.wait_heartbeat()
+        self.wait_heartbeat()
+        if self.armed():
+            raise NotAchievedException("Vehicle armed during recursion test")
+
+    def AutoRTLRecursionNoPosition(self):
+        '''Test a rejected AUTO_RTL request leaves the active mode unchanged without a position estimate'''
+
+        # Exercise the same recursion while airborne without a horizontal
+        # position estimate.  The nested AUTO entry completes the mission
+        # before AUTO is active; its completion callback must not switch the
+        # active ALT_HOLD mode to LAND.
+        self.wait_ready_to_arm()
+        home = self.home_position_as_location()
+        mission_items = self.auto_rtl_recursion_mission_items()
+        mission_items[3] = self.create_MISSION_ITEM_INT(
+            mavutil.mavlink.MAV_CMD_NAV_CONTINUE_AND_CHANGE_ALT,
+            x=int(home.lat * 1e7),
+            y=int(home.lng * 1e7),
+            z=0,
+            frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT_INT,
+        )
+        self.upload_simple_relhome_mission(mission_items[:4])
+        self.set_parameters({
+            "GPS1_TYPE": 2,
+            "SIM_GPS1_ENABLE": 0,
+            "EK3_SRC1_POSXY": 0,
+            "EK3_SRC1_VELZ": 0,
+            "EK3_SRC1_VELXY": 0,
+        })
+        self.reboot_sitl()
+        self.delay_sim_time(30, reason="accels/gyros to settle")
+
+        expected_ekf_flags = (mavutil.mavlink.ESTIMATOR_ATTITUDE |
+                              mavutil.mavlink.ESTIMATOR_VELOCITY_VERT |
+                              mavutil.mavlink.ESTIMATOR_POS_VERT_ABS |
+                              mavutil.mavlink.ESTIMATOR_CONST_POS_MODE)
+        if self.get_parameter("AHRS_EKF_TYPE") == 2:
+            expected_ekf_flags |= mavutil.mavlink.ESTIMATOR_PRED_POS_HORIZ_REL
+        self.wait_ekf_flags(expected_ekf_flags, 0, timeout=120)
+
+        self.change_mode('STABILIZE')
+        self.arm_vehicle()
+        self.takeoff(10, require_absolute=False, mode='ALT_HOLD')
+        self.context_collect('STATUSTEXT')
+        self.run_cmd_do_set_mode(
+            "AUTO_RTL",
+            want_result=mavutil.mavlink.MAV_RESULT_FAILED,
+        )
+        self.wait_statustext("Auto RTL failed: nested request", check_context=True)
+        self.assert_mode_is('ALT_HOLD')
+
+        self.disarm_vehicle(force=True)
+
+    def AutoRTLRecursionInAuto(self):
+        '''Test a rejected AUTO_RTL request made while in AUTO lands when there is no position estimate'''
+
+        # When AUTO is already active, nested command dispatch can complete
+        # its mission while handling an AUTO_RTL request.  The completion
+        # callback must fall back to LAND only after the recursion unwinds.
+        self.wait_ready_to_arm()
+        home = self.home_position_as_location()
+        mission_items = self.auto_rtl_recursion_mission_items()
+        mission_items[3] = self.create_MISSION_ITEM_INT(
+            mavutil.mavlink.MAV_CMD_NAV_CONTINUE_AND_CHANGE_ALT,
+            x=int(home.lat * 1e7),
+            y=int(home.lng * 1e7),
+            z=0,
+            frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT_INT,
+        )
+        self.set_parameter("FS_EKF_ACTION", 0)
+        self.upload_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 0, 0, 10),
+            (mavutil.mavlink.MAV_CMD_NAV_LOITER_UNLIM, 0, 0, 10),
+        ])
+        self.takeoff(10, mode='LOITER')
+        self.change_mode('AUTO')
+        self.upload_simple_relhome_mission(mission_items[:4])
+        self.set_parameters({
+            "SIM_GPS1_ENABLE": 0,
+            "EK3_SRC1_POSXY": 0,
+            "EK3_SRC1_VELZ": 0,
+            "EK3_SRC1_VELXY": 0,
+        })
+        expected_ekf_flags = (mavutil.mavlink.ESTIMATOR_ATTITUDE |
+                              mavutil.mavlink.ESTIMATOR_VELOCITY_VERT |
+                              mavutil.mavlink.ESTIMATOR_POS_VERT_ABS |
+                              mavutil.mavlink.ESTIMATOR_CONST_POS_MODE)
+        if self.get_parameter("AHRS_EKF_TYPE") == 2:
+            expected_ekf_flags |= mavutil.mavlink.ESTIMATOR_PRED_POS_HORIZ_REL
+        self.wait_ekf_flags(expected_ekf_flags, 0, timeout=120)
+        self.context_collect('STATUSTEXT')
+        self.run_cmd_do_set_mode(
+            "AUTO_RTL",
+            want_result=mavutil.mavlink.MAV_RESULT_FAILED,
+        )
+        self.wait_statustext("Auto RTL failed: nested request", check_context=True)
+        self.wait_mode('LAND')
+
+        self.disarm_vehicle(force=True)
+        # without a position estimate the vehicle drifts and cannot fly back
+        # to the startup location, so restart the simulation
+        self.reboot_sitl()
 
     def MissionUnstartableNavCommandLoop(self):
         '''Test a mission ends when its jump loop holds only a nav command the vehicle cannot start'''
@@ -7567,8 +8912,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.change_mode("LOITER")
         self.wait_ready_to_arm()
         self.arm_vehicle()
-        self.set_rc(3, 1800)
-        self.set_rc(2, 1200)
+        self.set_rc_from_map({3: 1800, 2: 1200})
         # wait till we get to 50m
         self.wait_altitude(50, 52, True, 60)
 
@@ -8045,8 +9389,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.start_subtest("Conduct ZigZag test for all 4 directions")
         while j < 4:
             self.progress("## Align heading with the run-way (j=%d)##" % j)
-            self.set_rc(8, 1500)
-            self.set_rc(4, 1420)
+            self.set_rc_from_map({8: 1500, 4: 1420})
             self.wait_heading(352-j*90)
             self.set_rc(4, 1500)
             self.change_mode(ZIGZAG)
@@ -8153,8 +9496,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         fltmode_ch = int(self.get_parameter("FLTMODE_CH"))
         self.set_rc(fltmode_ch, 1000)
         self.wait_mode("CIRCLE")
-        self.set_rc(9, 1000)
-        self.set_rc(10, 1000)
+        self.set_rc_from_map({9: 1000, 10: 1000})
         self.set_parameters({
             "RC9_OPTION": 18, # land
             "RC10_OPTION": 55, # guided
@@ -8552,6 +9894,46 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.wait_text("Abort: Gripper Open", timeout=90)
 
         self.wait_disarmed()
+
+    def PayloadPlaceManualReleaseDelay(self):
+        '''check PLDP_DELAY is honoured after a manual release early in the descent'''
+        self.set_analog_rangefinder_parameters()
+        self.set_servo_gripper_parameters()
+        self.set_parameters({
+            "PLDP_DELAY": 5,
+            # slow the descent ramp so the release happens before the descent speed is reached
+            "PLDP_SPEED_DN": 1.5,
+            "WP_ACC_Z": 0.5,
+        })
+        self.reboot_sitl()
+
+        self.context_collect('STATUSTEXT')
+        self.run_auxfunc(19, 2)
+        self.wait_statustext("Gripper load grabbed", check_context=True)
+
+        num_wp = self.load_and_start_mission("copter_payload_place.txt")
+        self.wait_current_waypoint(3, timeout=120)
+        self.wait_climbrate(-5, -0.2, minimum_duration=0.2, timeout=60)
+
+        self.progress("Releasing the gripper early in the descent")
+        self.run_auxfunc(19, 0)
+        self.wait_statustext("PayloadPlace: Manual release", check_context=True)
+        # the defect only shows before the descent reaches 95% of PLDP_SPEED_DN (1.5 m/s)
+        climb = self.assert_receive_message('VFR_HUD').climb
+        if climb < -1.2:
+            raise NotAchievedException("Released too late in the descent (climb=%f)" % climb)
+        release_alt = self.get_altitude(relative=True)
+        tstart = self.get_sim_time()
+        while self.get_sim_time_cached() - tstart < 4:
+            alt = self.get_altitude(relative=True)
+            if alt > release_alt + 0.5:
+                raise NotAchievedException("Climbed before PLDP_DELAY expired (alt=%f release_alt=%f)" %
+                                           (alt, release_alt))
+
+        self.progress("Waiting for the ascent once PLDP_DELAY expires")
+        self.wait_altitude(release_alt + 0.5, 22, relative=True, timeout=60)
+        self.wait_waypoint(num_wp-1, num_wp-1)
+        self.do_RTL()
 
     def Weathervane(self):
         '''Test copter weathervaning'''
@@ -9770,6 +11152,70 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         settings = self.poll_message('CAMERA_SETTINGS')
         if settings.camera_device_id != 2:
             raise NotAchievedException("Mount-backed settings use the mount ID: %s" % settings)
+
+        # The gimbal must move directly to a lower pitch angle and to a yaw angle to
+        # the left, while the vehicle holds a roll, a pitch and a yaw angle.
+        self.takeoff(10, mode="ALT_HOLD")
+        self.set_rc(4, 1600)
+        self.wait_heading(45, accuracy=10)
+        self.set_rc(4, 1500)
+        self.set_rc(1, 1800)    # roll to the right
+        self.set_rc(2, 1200)    # pitch forward
+        self.wait_attitude(desroll=18, despitch=-18, tolerance=5, timeout=10)
+        for (axis, pitch, yaw) in ("pitch", -30, 0), ("yaw", 0, -30):
+            self.progress("Checking that the gimbal moves directly to %s -30" % axis)
+            self.run_cmd(
+                mavutil.mavlink.MAV_CMD_DO_GIMBAL_MANAGER_PITCHYAW,
+                p1=0,               # pitch angle in degrees
+                p2=0,               # yaw angle in degrees
+                p3=float('nan'),    # pitch rate in degrees/s (NaN for no limit)
+                p4=float('nan'),    # yaw rate in degrees/s (NaN for no limit)
+            )
+            self.wait_mount_roll_pitch_yaw_deg(r=0, p=0, y=0, tolerance=2, minimum_duration=1)
+            self.run_cmd(
+                mavutil.mavlink.MAV_CMD_DO_GIMBAL_MANAGER_PITCHYAW,
+                p1=pitch,
+                p2=yaw,
+                p3=float('nan'),
+                p4=float('nan'),
+            )
+            tstart = self.get_sim_time()
+            while True:
+                if self.get_sim_time_cached() - tstart > 10:
+                    raise NotAchievedException("Mount did not get to %s -30" % axis)
+                mount_roll, mount_pitch, mount_yaw, _ = self.get_mount_roll_pitch_yaw_deg()
+                angle = mount_pitch if axis == "pitch" else mount_yaw
+                if angle > 5:
+                    raise NotAchievedException("Mount %s moved away from the target (%f)" % (axis, angle))
+                # the gimbal stabilizes the roll relative to the earth
+                if abs(mount_roll) > 5:
+                    raise NotAchievedException("Mount roll is not level (%f)" % mount_roll)
+                if abs(angle - -30) < 1:
+                    break
+        # A movement in pitch and yaw together must not add roll. The roll error
+        # of one movement is small, so repeat the movement to let the error add up.
+        self.progress("Checking that movements in pitch and yaw together do not add roll")
+        for i in range(10):
+            # A roll error changes the pitch and yaw that the test reads at a
+            # large pitch angle, so use a large tolerance there.
+            for (pitch, yaw, tolerance) in (-60, -60, 10), (0, 0, 2):
+                self.run_cmd(
+                    mavutil.mavlink.MAV_CMD_DO_GIMBAL_MANAGER_PITCHYAW,
+                    p1=pitch,
+                    p2=yaw,
+                    p3=float('nan'),
+                    p4=float('nan'),
+                )
+                self.wait_mount_roll_pitch_yaw_deg(p=pitch, y=yaw, tolerance=tolerance, minimum_duration=1)
+            mount_roll, _, _, _ = self.get_mount_roll_pitch_yaw_deg()
+            self.progress("Mount roll after %u movements: %f" % (2 * (i + 1), mount_roll))
+            if abs(mount_roll) > 2:
+                raise NotAchievedException("Mount roll is not level after %u movements (%f)" % (2 * (i + 1), mount_roll))
+        # the vehicle must still hold its roll and pitch angles
+        self.wait_attitude(desroll=18, despitch=-18, tolerance=5)
+        self.set_rc(1, 1500)
+        self.set_rc(2, 1500)
+        self.land_and_disarm()
 
     def MountTopotek(self):
         '''test Topotek gimbal using SIM_Topotek simulator'''
@@ -13067,6 +14513,71 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         if repeats > steps * 0.1:
             raise NotAchievedException("Post-filter gyro log repeats %u of %u samples" % (repeats, steps))
 
+    def ESCTelemLogRate(self):
+        '''check ESC_TLM_LOG_RATE sets the rate ESC telemetry is logged at, and 0 stops it'''
+        # the harness rate-limits streaming log messages such as ESC; with
+        # no limit the default log buffer can drop the blocks being counted
+        self.set_parameters({
+            "LOG_DARM_RATEMAX": 0,
+            "LOG_FILE_RATEMAX": 0,
+            "LOG_FILE_BUFSIZE": 32767,
+            "SIM_ESC_TELEM": 1,
+        })
+        self.reboot_sitl()
+        # SITL's ESC telemetry starts 6 seconds after boot
+        self.assert_receive_message('ESC_TELEMETRY_1_TO_4', timeout=10)
+        rates_hz = [10, 50, 0]
+        for rate_hz in rates_hz:
+            self.set_parameter("ESC_TLM_LOG_RATE", rate_hz)
+            self.delay_sim_time(10, "log ESC telemetry at %uHz" % rate_hz)
+        # a final change ends the last window
+        self.set_parameter("ESC_TLM_LOG_RATE", 100)
+        log_filepath = self.current_onboard_log_filepath()
+
+        def rate_windows():
+            '''count ESC records per instance between changes of ESC_TLM_LOG_RATE, in log time'''
+            dfreader = self.dfreader_for_path(log_filepath)
+            windows = []
+            while True:
+                m = dfreader.recv_match(type=['PARM', 'ESC'])
+                if m is None:
+                    break
+                if m.get_type() == 'ESC':
+                    if len(windows):
+                        count = windows[-1]["count"]
+                        count[m.Instance] = count.get(m.Instance, 0) + 1
+                    continue
+                if m.Name != 'ESC_TLM_LOG_RATE':
+                    continue
+                if len(windows):
+                    if windows[-1]["rate_hz"] == m.Value:
+                        continue
+                    windows[-1]["end_us"] = m.TimeUS
+                windows.append({"rate_hz": m.Value, "start_us": m.TimeUS, "count": {}})
+            return windows[-len(rates_hz)-1:-1]
+
+        # the log is written in order, so once it holds the final change it
+        # holds every ESC row before it; the larger buffer takes a few seconds
+        tstart = self.get_sim_time()
+        while True:
+            self.delay_sim_time(2, "the file logger writes out the buffer")
+            windows = rate_windows()
+            if [w["rate_hz"] for w in windows] == rates_hz:
+                break
+            if self.get_sim_time_cached() - tstart > 30:
+                raise NotAchievedException("Did not find ESC_TLM_LOG_RATE changes %s in log" % str(rates_hz))
+        self.assert_log_has_no_dropped_blocks(log_filepath)
+        for w in windows:
+            duration_s = (w["end_us"] - w["start_us"]) * 1.0e-6
+            # the default frame is a quad
+            for instance in range(4):
+                achieved_hz = w["count"].get(instance, 0) / duration_s
+                self.progress("ESC_TLM_LOG_RATE=%u: ESC[%u] logged at %.1fHz over %.1fs" %
+                              (w["rate_hz"], instance, achieved_hz, duration_s))
+                if abs(achieved_hz - w["rate_hz"]) > 0.1 * w["rate_hz"]:
+                    raise NotAchievedException("ESC[%u] logged at %.1fHz, want %uHz" %
+                                               (instance, achieved_hz, w["rate_hz"]))
+
     def hover_and_check_matched_frequency(self, *, dblevel=-15, minhz=200, maxhz=300, fftLength=32, peakhz=None):
         '''do a simple up-and-down test flight with current vehicle state.
         Check that the onboard filter comes up with the same peak-frequency that
@@ -13207,11 +14718,9 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.assert_receive_message('ATTITUDE')
 
         # fly fast forrest!
-        self.set_rc(3, 1900)
-        self.set_rc(2, 1200)
+        self.set_rc_from_map({3: 1900, 2: 1200})
         self.wait_groundspeed(5, 1000)
-        self.set_rc(3, 1500)
-        self.set_rc(2, 1500)
+        self.set_rc_from_map({3: 1500, 2: 1500})
 
         self.do_RTL()
 
@@ -13516,11 +15025,9 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.wait_altitude(8, 12, relative=True, minimum_duration=10)
         tstart, tend, hover_throttle = self.hover_for_interval(15)
         # fly fast forrest!
-        self.set_rc(3, 1900)
-        self.set_rc(2, 1200)
+        self.set_rc_from_map({3: 1900, 2: 1200})
         self.wait_groundspeed(5, 1000)
-        self.set_rc(3, 1500)
-        self.set_rc(2, 1500)
+        self.set_rc_from_map({3: 1500, 2: 1500})
         self.do_RTL()
 
         psd = self.mavfft_fttd(1, 0, tstart * 1.0e6, tend * 1.0e6)
@@ -13770,11 +15277,9 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.takeoff(10, mode="ALT_HOLD")
         tstart, tend, hover_throttle = self.hover_for_interval(60)
         # fly fast forrest!
-        self.set_rc(3, 1900)
-        self.set_rc(2, 1200)
+        self.set_rc_from_map({3: 1900, 2: 1200})
         self.wait_groundspeed(5, 1000)
-        self.set_rc(3, 1500)
-        self.set_rc(2, 1500)
+        self.set_rc_from_map({3: 1500, 2: 1500})
         self.do_RTL()
 
         psd = self.mavfft_fttd(1, 2, tstart * 1.0e6, tend * 1.0e6)
@@ -13880,8 +15385,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
         self.progress("Ensuring RC inputs have no effect in brake mode")
         self.change_mode("STABILIZE")
-        self.set_rc(3, 1500)
-        self.set_rc(2, 1200)
+        self.set_rc_from_map({3: 1500, 2: 1200})
         self.wait_groundspeed(5, 1000)
 
         self.change_mode("BRAKE")
@@ -14207,6 +15711,212 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
         self.do_RTL()
 
+    def AcroToStabilizeAttitudeTargetRunaway(self):
+        '''check Stabilize attitude target does not run away after a trip through Acro, and takeoff is level'''
+        '''
+        Reproduces https://github.com/ArduPilot/ardupilot/issues/35406 : with
+        small, steady roll and yaw stick inputs, slow roll/pitch input
+        shaping and no yaw acceleration limit, switching STABILIZE -> ACRO ->
+        STABILIZE while disarmed leaves the attitude target running away
+        although the vehicle never moves.  Staying in STABILIZE is fine.
+        (The roll input can be swapped for the vehicle sitting slightly
+        rolled; one of the two is needed.)
+
+        Only the runaway is in scope: the target must stay within a loose
+        bound throughout and settle back to the target it had before ACRO.
+        The size of the transient on re-entering STABILIZE is reported but
+        not checked.
+
+        The test then centres the sticks (arming requires it), arms and
+        takes off in STABILIZE; the vehicle must stay within the same loose
+        bound, reach 10m and hover for 5s.  With the runaway target it flips
+        on takeoff.
+        '''
+        test_params = {
+            "ATC_INPUT_TC": 1,
+            "ATC_ACC_Y_MAX": 0,
+        }
+        default_params = {n: self.get_parameter(n) for n in test_params}
+        self.set_parameters(test_params)
+
+        # roll and yaw sticks held just outside the default 20us deadzone:
+        self.set_rc(1, 1525)
+        self.set_rc(4, 1464)
+        self.set_rc(3, 1000)
+
+        self.set_message_rate_hz('ATTITUDE_TARGET', 50)
+
+        def thrust_axis(q):
+            '''return the body z axis in the earth frame for quaternion [w, x, y, z]'''
+            (w, x, y, z) = q
+            return (2 * (x * z + w * y), 2 * (y * z - w * x), 1 - 2 * (x * x + y * y))
+
+        def angle_between_deg(a, b):
+            '''return the angle (deg) between two unit vectors'''
+            dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+            return math.degrees(math.acos(max(-1.0, min(1.0, dot))))
+
+        vertical = (0, 0, 1)
+
+        def sample_targets(duration, phase):
+            '''return (time, roll, pitch, thrust axis) attitude-target samples (s, deg) over duration'''
+            tstart = self.get_sim_time()
+            samples = []
+            while self.get_sim_time_cached() - tstart < duration:
+                m = self.assert_receive_message('ATTITUDE_TARGET')
+                q = quaternion.Quaternion([m.q[0], m.q[1], m.q[2], m.q[3]])
+                (roll, pitch, yaw) = [math.degrees(x) for x in q.euler]
+                samples.append((self.get_sim_time_cached() - tstart, roll, pitch, thrust_axis(m.q)))
+            self.progress("%s: max target |roll|=%.2fdeg |pitch|=%.2fdeg tilt=%.2fdeg" %
+                          (phase,
+                           max([abs(s[1]) for s in samples]),
+                           max([abs(s[2]) for s in samples]),
+                           max_deviation(samples, vertical)))
+            return samples
+
+        def max_deviation(samples, axis):
+            '''return worst angle (deg) between the samples' thrust axes and axis'''
+            return max([angle_between_deg(s[3], axis) for s in samples])
+
+        # the vehicle sits level on the ground; a runaway target tilts far
+        # past this bound
+        runaway_bound_deg = 10
+        # after re-entering STABILIZE the target must be back within this
+        # of its pre-ACRO value for the final settled_window seconds:
+        settled_tolerance_deg = 1
+        settled_window = 10
+        post_acro_duration = 30
+
+        self.change_mode('STABILIZE')
+        self.wait_ready_to_arm()
+        samples = sample_targets(10, "STABILIZE (before ACRO)")
+        (_, want_roll, want_pitch, want_axis) = samples[-1]
+        self.progress("Pre-ACRO target roll=%.2fdeg pitch=%.2fdeg" % (want_roll, want_pitch))
+        if max_deviation(samples, vertical) > 3:
+            raise NotAchievedException("Target tilted before ACRO; test setup is wrong")
+
+        self.change_mode('ACRO')
+        sample_targets(15, "ACRO")
+
+        self.change_mode('STABILIZE')
+        samples = sample_targets(post_acro_duration, "STABILIZE (after ACRO)")
+
+        self.assert_mode('STABILIZE')
+        if self.armed():
+            raise NotAchievedException("Expected to be disarmed")
+
+        failures = []
+
+        settle_start = post_acro_duration - settled_window
+        transient = [s for s in samples if s[0] < settle_start]
+        settled = [s for s in samples if s[0] >= settle_start]
+        self.progress("Re-entry transient: up to %.2fdeg from the pre-ACRO target (not checked)" %
+                      max_deviation(transient, want_axis))
+
+        worst = max_deviation(samples, vertical)
+        if worst > runaway_bound_deg:
+            failures.append(
+                "Disarmed STABILIZE attitude target tilted to %.1fdeg (>%.1f) "
+                "after a trip through ACRO" %
+                (worst, runaway_bound_deg))
+
+        worst_settled = max_deviation(settled, want_axis)
+        if worst_settled > settled_tolerance_deg:
+            failures.append(
+                "Disarmed STABILIZE attitude target still %.1fdeg (>%.1f) from its pre-ACRO "
+                "value %us after a trip through ACRO" %
+                (worst_settled, settled_tolerance_deg, settle_start))
+
+        # now arm and take off in STABILIZE to see what the target does to
+        # the vehicle.  Arming requires the roll and yaw sticks inside
+        # their deadzones, so centre them first, as a pilot would have to:
+        self.set_rc_from_map({1: 1500, 4: 1500})
+        sample_targets(2, "STABILIZE (sticks centred, before arming)")
+        self.set_message_rate_hz('ATTITUDE', 50)
+        self.set_message_rate_hz('GLOBAL_POSITION_INT', 10)
+        self.arm_vehicle()
+        self.set_rc(3, 1700)
+        # climb to takeoff_alt within takeoff_timeout, then hover for
+        # hover_duration, staying within runaway_bound_deg of level throughout
+        takeoff_timeout = 10
+        takeoff_alt = 10
+        hover_duration = 5
+        min_hover_alt = takeoff_alt / 2
+        tstart = self.get_sim_time()
+        max_tilt = 0
+        max_target_tilt = 0
+        alt = 0
+        reached_alt_time = None
+        lowest_hover_alt = None
+        next_report_tilt = 10
+        while True:
+            now = self.get_sim_time_cached() - tstart
+            if reached_alt_time is None:
+                if now > takeoff_timeout:
+                    break
+            elif now - reached_alt_time > hover_duration:
+                break
+            m = self.mav.recv_match(type=['ATTITUDE', 'ATTITUDE_TARGET', 'GLOBAL_POSITION_INT'],
+                                    blocking=True, timeout=1)
+            if m is None:
+                raise NotAchievedException("No telemetry during takeoff")
+            mtype = m.get_type()
+            if mtype == 'ATTITUDE':
+                tilt = math.degrees(math.acos(math.cos(m.roll) * math.cos(m.pitch)))
+                if tilt >= next_report_tilt:
+                    self.progress("t=%.2fs vehicle tilt=%.1fdeg roll=%.1fdeg pitch=%.1fdeg alt=%.1fm" %
+                                  (now, tilt, math.degrees(m.roll), math.degrees(m.pitch), alt))
+                    next_report_tilt = tilt + 30
+                max_tilt = max(max_tilt, tilt)
+            elif mtype == 'ATTITUDE_TARGET':
+                max_target_tilt = max(max_target_tilt, angle_between_deg(thrust_axis(m.q), vertical))
+            else:
+                alt = m.relative_alt * 0.001
+                if reached_alt_time is None:
+                    if alt >= takeoff_alt:
+                        reached_alt_time = now
+                        self.progress("Reached %.1fm at t=%.2fs; hovering" % (alt, now))
+                        # don't wait for the RC echo; keep sampling
+                        self.set_rc(3, 1500, timeout=None)
+                elif lowest_hover_alt is None or alt < lowest_hover_alt:
+                    lowest_hover_alt = alt
+        self.progress("Takeoff: max vehicle tilt=%.1fdeg max target tilt=%.1fdeg altitude=%.1fm "
+                      "lowest hover altitude=%s" %
+                      (max_tilt, max_target_tilt, alt,
+                       "n/a" if lowest_hover_alt is None else "%.1fm" % lowest_hover_alt))
+
+        takeoff_failures = []
+        if max_tilt > runaway_bound_deg:
+            takeoff_failures.append(
+                "STABILIZE takeoff after a trip through ACRO tilted the vehicle to %.1fdeg (>%.1f)" %
+                (max_tilt, runaway_bound_deg))
+        if reached_alt_time is None:
+            takeoff_failures.append(
+                "STABILIZE takeoff after a trip through ACRO reached only %.1fm (want %.1f) in %us" %
+                (alt, takeoff_alt, takeoff_timeout))
+        elif lowest_hover_alt is not None and lowest_hover_alt < min_hover_alt:
+            takeoff_failures.append(
+                "STABILIZE hover after a trip through ACRO dropped to %.1fm (want >%.1f)" %
+                (lowest_hover_alt, min_hover_alt))
+        failures.extend(takeoff_failures)
+
+        if len(takeoff_failures):
+            # the vehicle may be upside down or on the ground; don't try to land it
+            self.disarm_vehicle(force=True)
+        else:
+            # LAND's position controller oscillates through the slow input
+            # shaping and is left requesting a large lean angle on the
+            # ground, which stops the land detector; land with defaults.
+            self.set_parameters(default_params)
+            # LAND before lowering the throttle: zero throttle in STABILIZE
+            # idles the motors in flight
+            self.change_mode('LAND')
+            self.set_rc(3, 1000)
+            self.wait_disarmed()
+
+        if len(failures):
+            raise NotAchievedException("issue #35406: " + "; ".join(failures))
+
     def initial_mode(self):
         return "STABILIZE"
 
@@ -14389,7 +16099,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
                 mavutil.mavlink.MAV_SENSOR_ROTATION_NONE: 275,
                 mavutil.mavlink.MAV_SENSOR_ROTATION_YAW_45: 256,
                 mavutil.mavlink.MAV_SENSOR_ROTATION_YAW_90: 1130,
-                mavutil.mavlink.MAV_SENSOR_ROTATION_YAW_135: 1200,
+                mavutil.mavlink.MAV_SENSOR_ROTATION_YAW_135: 680,
                 mavutil.mavlink.MAV_SENSOR_ROTATION_YAW_180: 625,
                 mavutil.mavlink.MAV_SENSOR_ROTATION_YAW_225: 967,
                 mavutil.mavlink.MAV_SENSOR_ROTATION_YAW_270: 760,
@@ -14448,31 +16158,36 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
                 "--home", home_string,
             ])
             self.wait_ready_to_arm()
-            expected_distances_copy = copy.copy(expected_distances)
-            tstart = self.get_sim_time()
-            failed = False
-            wants = []
-            gots = []
+            # some sectors flip between two readings, indefinitely.  The
+            # ld06's YAW_135 reads the nearest post on most samples and
+            # no valid distance on the rest, reported as the ld06's
+            # 1200cm maximum; the sf45b's NONE and YAW_180 sectors flip
+            # too.  Wait for every sector to read its expected distance
+            # at the same moment rather than taking each sector's first
+            # sample, which otherwise latches whichever state that
+            # sector happened to be in - and so moves with anything
+            # which shifts the timing of the boot.
             epsilon = 20
+            latest = {}
+            tstart = self.get_sim_time()
             while True:
-                if self.get_sim_time_cached() - tstart > 30:
-                    raise AutoTestTimeoutException("Failed to get distances")
-                if len(expected_distances_copy.keys()) == 0:
-                    break
                 m = self.assert_receive_message("DISTANCE_SENSOR")
-                if m.orientation not in expected_distances_copy:
-                    continue
-                got = m.current_distance
-                want = expected_distances_copy[m.orientation]
-                wants.append(want)
-                gots.append(got)
-                if abs(want - got) > epsilon:
-                    failed = True
-                del expected_distances_copy[m.orientation]
-            if failed:
-                raise NotAchievedException(
-                    "Distance too great (%s) (want=%s != got=%s)" %
-                    (name, wants, gots))
+                if m.orientation in expected_distances:
+                    latest[m.orientation] = m.current_distance
+                settled = (
+                    len(latest) == len(expected_distances) and
+                    all(abs(expected_distances[o] - latest[o]) <= epsilon
+                        for o in expected_distances)
+                )
+                if settled:
+                    break
+                if self.get_sim_time_cached() - tstart > 30:
+                    orientations = sorted(expected_distances.keys())
+                    raise NotAchievedException(
+                        "Distance too great (%s) (want=%s != got=%s)" %
+                        (name,
+                         [expected_distances[o] for o in orientations],
+                         [latest.get(o) for o in orientations]))
 
     def AC_Avoidance_Proximity_AVOID_ALT_MIN(self):
         '''Test proximity avoidance with AVOID_ALT_MIN'''
@@ -14549,6 +16264,523 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.set_parameter("FENCE_ENABLE", 1)
         self.check_avoidance_corners()
 
+    def AC_Avoidance_Dijkstra_OutsideFence(self):
+        '''Test Dijkstra's object avoidance can plan a path home
+        from outside a T-shaped polygon fence.  Check vehicle passes
+        close to one of the fence vertices rather than flying straight home'''
+
+        self.context_set_speedup(8)
+        self.set_parameters({
+            "FENCE_ENABLE": 1,
+            "OA_TYPE": 2,        # Dijkstra's
+            "RC11_OPTION": 11,   # RC aux switch to enable/disable the fence
+        })
+        self.reboot_sitl()
+
+        # T-shaped inclusion fence.  Home sits inside the "stalk"; the "bar"
+        # is to the north.  Vertices are offsets (north, east) from home
+        home_loc = self.home_position_as_location()
+        home_loc_plus_15m = self.offset_location_up(home_loc, 15)
+        stalk_bottom_left = self.offset_location_ne(home_loc_plus_15m, -10, -20)
+        stalk_bottom_right = self.offset_location_ne(home_loc_plus_15m, -10, 20)
+        stalk_top_right = self.offset_location_ne(home_loc_plus_15m, 50, 20)
+        bar_bottom_right = self.offset_location_ne(home_loc_plus_15m, 50, 60)
+        bar_top_right = self.offset_location_ne(home_loc_plus_15m, 80, 60)
+        bar_top_left = self.offset_location_ne(home_loc_plus_15m, 80, -60)
+        bar_bottom_left = self.offset_location_ne(home_loc_plus_15m, 50, -60)
+        stalk_top_left = self.offset_location_ne(home_loc_plus_15m, 50, -20)
+
+        self.upload_fences_from_locations([
+            (mavutil.mavlink.MAV_CMD_NAV_FENCE_POLYGON_VERTEX_INCLUSION, [
+                stalk_bottom_left,
+                stalk_bottom_right,
+                stalk_top_right,
+                bar_bottom_right,
+                bar_top_right,
+                bar_top_left,
+                bar_bottom_left,
+                stalk_top_left,
+            ]),
+        ])
+
+        # enable fence
+        self.set_rc(11, 2000)
+
+        # takeoff in Loiter and face North
+        self.takeoff(15, mode="LOITER")
+        self.reach_heading_manual(0)
+
+        # roll left and pitch forward, sliding along the fence
+        # until reaching the North-West corner
+        self.set_rc(1, 1400)
+        self.set_rc(2, 1400)
+        self.wait_location(bar_top_left, timeout=100)
+
+        # stop pitching forward; keep rolling left
+        self.set_rc(2, 1500)
+
+        # disable the fence and let the vehicle fly out past the corner to the west
+        self.set_rc(11, 1000)
+        self.wait_distance_to_home(150, 300, timeout=60)
+
+        # centre the roll stick and re-enable the fence; this should trigger
+        # RTL, and Dijkstra must route the vehicle home passing close to
+        # the stalk-top-left point rather than flying straight home
+        self.set_rc(1, 1500)
+        self.set_rc(11, 2000)
+        self.wait_mode("RTL")
+        self.wait_location(stalk_top_left, accuracy=5, timeout=100)
+        self.wait_rtl_complete()
+
+    def upload_T_shaped_fence(self):
+        '''upload a T-shaped inclusion fence around home and return its vertices
+        as Locations 15m above home.  Home sits inside the "stalk", which spans
+        N -10 to 50 by E -20 to 20; the "bar" is to the north and spans
+        N 50 to 80 by E -60 to 60'''
+        home_loc_plus_15m = self.offset_location_up(self.home_position_as_location(), 15)
+        vertices = {
+            "stalk_bottom_left": self.offset_location_ne(home_loc_plus_15m, -10, -20),
+            "stalk_bottom_right": self.offset_location_ne(home_loc_plus_15m, -10, 20),
+            "stalk_top_right": self.offset_location_ne(home_loc_plus_15m, 50, 20),
+            "bar_bottom_right": self.offset_location_ne(home_loc_plus_15m, 50, 60),
+            "bar_top_right": self.offset_location_ne(home_loc_plus_15m, 80, 60),
+            "bar_top_left": self.offset_location_ne(home_loc_plus_15m, 80, -60),
+            "bar_bottom_left": self.offset_location_ne(home_loc_plus_15m, 50, -60),
+            "stalk_top_left": self.offset_location_ne(home_loc_plus_15m, 50, -20),
+        }
+        self.upload_fences_from_locations([
+            (mavutil.mavlink.MAV_CMD_NAV_FENCE_POLYGON_VERTEX_INCLUSION, list(vertices.values())),
+        ])
+        return vertices
+
+    def AC_Avoidance_Dijkstra_InsideFence(self):
+        '''Test Dijkstra's object avoidance can plan a path home from inside a
+        T-shaped polygon fence whose border blocks line-of-sight to home'''
+
+        self.context_set_speedup(4)
+        self.set_parameters({
+            "FENCE_ENABLE": 1,
+            "OA_TYPE": 2,        # Dijkstra's
+            "RC11_OPTION": 11,   # RC aux switch to enable/disable the fence
+        })
+        self.reboot_sitl()
+
+        vertices = self.upload_T_shaped_fence()
+
+        self.takeoff(15, mode="GUIDED")
+
+        # fly into the western arm of the bar.  Guided only routes position
+        # targets through wpnav (and so through OA) when GUID_OPTIONS bit 6 is
+        # set, so turn the fence off for the trip out and back on once in place.
+        # from there the straight line to home leaves the fence at N=50 where E
+        # is -38.5, well outside the stalk, so the fence blocks line-of-sight home
+        self.set_rc(11, 1000)
+        self.fly_guided_move_local(65, -50, 15)
+        self.set_rc(11, 2000)
+
+        # RTL must round the inside corner at stalk-top-left rather than fly
+        # the blocked straight line, which would pass 14.7m from that vertex
+        self.change_mode("RTL")
+        self.wait_location(vertices["stalk_top_left"], accuracy=8, timeout=100)
+        self.wait_rtl_complete()
+
+    def AC_Avoidance_Dijkstra_FenceEntryPoint(self):
+        '''Test Dijkstra's object avoidance returns the fence entry point to a
+        vehicle outside the fence, even when that entry point can see home
+        directly and the resulting path holds only two points'''
+
+        self.context_set_speedup(4)
+        self.set_parameters({
+            "FENCE_ENABLE": 1,
+            "OA_TYPE": 2,        # Dijkstra's
+            "RC11_OPTION": 11,   # RC aux switch to enable/disable the fence
+        })
+        self.reboot_sitl()
+
+        # rectangular inclusion fence spanning N -20 to 120 by E -70 to 70.
+        # home sits well inside it, so that from a point beyond the western edge
+        # the entry point back into the fence has a clear line to home and the
+        # planned path holds only those two points.  home is deliberately placed
+        # off the bearing from that start point to its entry point, so flying
+        # straight home is clearly distinguishable from being routed via it
+        home_loc_plus_15m = self.offset_location_up(self.home_position_as_location(), 15)
+        self.upload_fences_from_locations([
+            (mavutil.mavlink.MAV_CMD_NAV_FENCE_POLYGON_VERTEX_INCLUSION, [
+                self.offset_location_ne(home_loc_plus_15m, -20, -70),
+                self.offset_location_ne(home_loc_plus_15m, -20, 70),
+                self.offset_location_ne(home_loc_plus_15m, 120, 70),
+                self.offset_location_ne(home_loc_plus_15m, 120, -70),
+            ]),
+        ])
+
+        # enable fence
+        self.set_rc(11, 2000)
+
+        self.takeoff(15, mode="GUIDED")
+
+        # disable the fence and fly out 40m beyond its western edge
+        self.set_rc(11, 1000)
+        self.fly_guided_move_local(70, -110, 15)
+
+        # the closest fence feature to (70,-110) is the western edge at (70,-70),
+        # so the entry point is the OA margin of 5m inside it
+        entry_point = self.offset_location_ne(home_loc_plus_15m, 70, -65)
+
+        # re-enable the fence; the breach triggers RTL and the vehicle must be
+        # routed via the entry point.  flying straight home instead would pass
+        # 24m from it
+        self.set_rc(11, 2000)
+        self.wait_mode("RTL")
+        self.wait_location(entry_point, accuracy=8, timeout=100)
+        self.wait_rtl_complete()
+
+    def AC_Avoidance_Dijkstra_ExclusionPolygon(self):
+        '''Test Dijkstra's object avoidance routes around an exclusion polygon'''
+
+        self.context_set_speedup(4)
+        self.set_parameters({
+            "FENCE_ENABLE": 1,
+            "OA_TYPE": 2,        # Dijkstra's
+            "RC11_OPTION": 11,   # RC aux switch to enable/disable the fence
+        })
+        self.reboot_sitl()
+
+        home_loc_plus_15m = self.offset_location_up(self.home_position_as_location(), 15)
+
+        # exclusion rectangle lying across the direct line between home and a
+        # point 90m north.  it reaches 10m east of that line and 40m west, so
+        # the shortest way around it is to the east
+        self.upload_fences_from_locations([
+            (mavutil.mavlink.MAV_CMD_NAV_FENCE_POLYGON_VERTEX_EXCLUSION, [
+                self.offset_location_ne(home_loc_plus_15m, 30, -40),
+                self.offset_location_ne(home_loc_plus_15m, 60, -40),
+                self.offset_location_ne(home_loc_plus_15m, 60, 10),
+                self.offset_location_ne(home_loc_plus_15m, 30, 10),
+            ]),
+        ])
+
+        self.takeoff(15, mode="GUIDED")
+
+        # fly to the far side of the exclusion polygon.  Guided only routes
+        # position targets through wpnav (and so through OA) when GUID_OPTIONS
+        # bit 6 is set, so turn the fence off for the trip out and back on once
+        # in place
+        self.set_rc(11, 1000)
+        self.fly_guided_move_local(90, 0, 15)
+        self.set_rc(11, 2000)
+
+        # RTL must route around the exclusion polygon.  the eastern leg runs
+        # down E=13.5, the polygon expanded by the 5m OA margin, and flying
+        # straight down the middle would pass 13.5m from its midpoint
+        self.change_mode("RTL")
+        detour_midpoint = self.offset_location_ne(home_loc_plus_15m, 45, 13.5)
+        self.wait_location(detour_midpoint, accuracy=8, timeout=120)
+        self.wait_rtl_complete()
+
+    def AC_Avoidance_Dijkstra_ExclusionBesideEdge(self):
+        '''Test Dijkstra's object avoidance finds the fence entry point for a
+        vehicle outside the fence when an exclusion polygon sits just inside
+        the fence edge nearest the vehicle'''
+
+        self.context_set_speedup(4)
+        self.set_parameters({
+            "FENCE_ENABLE": 1,
+            "OA_TYPE": 2,        # Dijkstra's
+            "RC11_OPTION": 11,   # RC aux switch to enable/disable the fence
+        })
+        self.reboot_sitl()
+
+        # rectangular inclusion fence spanning N -20 to 120 by E -70 to 70, with
+        # an exclusion rectangle spanning N 60 to 90 by E -68 to -50, 2m inside
+        # its western edge
+        home_loc_plus_15m = self.offset_location_up(self.home_position_as_location(), 15)
+        self.upload_fences_from_locations([
+            (mavutil.mavlink.MAV_CMD_NAV_FENCE_POLYGON_VERTEX_INCLUSION, [
+                self.offset_location_ne(home_loc_plus_15m, -20, -70),
+                self.offset_location_ne(home_loc_plus_15m, -20, 70),
+                self.offset_location_ne(home_loc_plus_15m, 120, 70),
+                self.offset_location_ne(home_loc_plus_15m, 120, -70),
+            ]),
+            (mavutil.mavlink.MAV_CMD_NAV_FENCE_POLYGON_VERTEX_EXCLUSION, [
+                self.offset_location_ne(home_loc_plus_15m, 60, -68),
+                self.offset_location_ne(home_loc_plus_15m, 90, -68),
+                self.offset_location_ne(home_loc_plus_15m, 90, -50),
+                self.offset_location_ne(home_loc_plus_15m, 60, -50),
+            ]),
+        ])
+
+        # enable fence
+        self.set_rc(11, 2000)
+
+        self.takeoff(15, mode="GUIDED")
+
+        # disable the fence and fly out 40m beyond its western edge, level with
+        # the exclusion polygon
+        self.set_rc(11, 1000)
+        self.fly_guided_move_local(70, -110, 15)
+
+        # the point 5m inside the western edge at (70,-65) is inside the
+        # exclusion polygon, so the entry point is where the western edge and
+        # the exclusion polygon's southern edge, each moved 5m into the fence,
+        # cross.  flying straight home instead would pass 14m from it
+        entry_point = self.offset_location_ne(home_loc_plus_15m, 55, -65)
+
+        # re-enable the fence; the breach triggers RTL and the vehicle must be
+        # routed via the entry point
+        self.set_rc(11, 2000)
+        self.wait_mode("RTL")
+        self.wait_location(entry_point, accuracy=8, timeout=100)
+        self.wait_rtl_complete()
+
+    def assert_dijkstra_holds_outside(self, inside, duration=20):
+        '''check for duration seconds that the vehicle's (north, east) offset
+        from home never satisfies inside(north, east)'''
+        tstart = self.get_sim_time()
+        while self.get_sim_time_cached() - tstart < duration:
+            pos = self.assert_receive_message('LOCAL_POSITION_NED')
+            if inside(pos.x, pos.y):
+                raise NotAchievedException("Vehicle entered the exclusion zone at N=%.1f E=%.1f" % (pos.x, pos.y))
+
+    def AC_Avoidance_Dijkstra_EntryLegExclusion(self):
+        '''Test Dijkstra's object avoidance refuses to plan a path for a vehicle
+        outside the fence when the leg to the fence entry point crosses an
+        exclusion polygon'''
+
+        self.context_set_speedup(4)
+        self.set_parameters({
+            "FENCE_ENABLE": 1,
+            "OA_TYPE": 2,        # Dijkstra's
+            "RC11_OPTION": 11,   # RC aux switch to enable/disable the fence
+        })
+        self.reboot_sitl()
+
+        # rectangular inclusion fence spanning N -20 to 120 by E -70 to 70, with
+        # an exclusion rectangle outside its western edge spanning N 65 to 80 by
+        # E -100 to -85.  the straight line home from (70,-110) passes south of it
+        home_loc_plus_15m = self.offset_location_up(self.home_position_as_location(), 15)
+        self.upload_fences_from_locations([
+            (mavutil.mavlink.MAV_CMD_NAV_FENCE_POLYGON_VERTEX_INCLUSION, [
+                self.offset_location_ne(home_loc_plus_15m, -20, -70),
+                self.offset_location_ne(home_loc_plus_15m, -20, 70),
+                self.offset_location_ne(home_loc_plus_15m, 120, 70),
+                self.offset_location_ne(home_loc_plus_15m, 120, -70),
+            ]),
+            (mavutil.mavlink.MAV_CMD_NAV_FENCE_POLYGON_VERTEX_EXCLUSION, [
+                self.offset_location_ne(home_loc_plus_15m, 65, -100),
+                self.offset_location_ne(home_loc_plus_15m, 80, -100),
+                self.offset_location_ne(home_loc_plus_15m, 80, -85),
+                self.offset_location_ne(home_loc_plus_15m, 65, -85),
+            ]),
+        ])
+
+        # enable fence
+        self.set_rc(11, 2000)
+
+        self.takeoff(15, mode="GUIDED")
+
+        # disable the fence and fly out 40m beyond its western edge
+        self.set_rc(11, 1000)
+        self.fly_guided_move_local(70, -110, 15)
+
+        # re-enable the fence; the breach triggers RTL.  the leg to the entry
+        # point at (70,-65) crosses the exclusion polygon, so no path is planned
+        # and the vehicle holds outside it
+        self.set_rc(11, 2000)
+        self.wait_mode("RTL")
+        self.wait_statustext("Dijkstra: could not find path", check_context=False, timeout=30)
+        self.assert_dijkstra_holds_outside(lambda n, e: 65 <= n <= 80 and -100 <= e <= -85)
+
+        # disable the fence so the vehicle can fly straight home
+        self.set_rc(11, 1000)
+        self.wait_rtl_complete()
+
+    def AC_Avoidance_Dijkstra_EntryLegFromExclusion(self):
+        '''Test Dijkstra's object avoidance for a vehicle inside a U-shaped
+        exclusion polygon outside the fence: no path is planned when the leg to
+        the fence entry point leaves one arm and crosses the other, and a path is
+        planned when the leg only leaves the polygon'''
+
+        self.context_set_speedup(4)
+        self.set_parameters({
+            "FENCE_ENABLE": 1,
+            "OA_TYPE": 2,        # Dijkstra's
+            "RC11_OPTION": 11,   # RC aux switch to enable/disable the fence
+        })
+        self.reboot_sitl()
+
+        # rectangular inclusion fence spanning N -20 to 120 by E -70 to 70, with
+        # a U-shaped exclusion polygon outside its western edge, open to the
+        # north: west arm E -115 to -105, east arm E -95 to -85, base N 50 to 60
+        home_loc_plus_15m = self.offset_location_up(self.home_position_as_location(), 15)
+        self.upload_fences_from_locations([
+            (mavutil.mavlink.MAV_CMD_NAV_FENCE_POLYGON_VERTEX_INCLUSION, [
+                self.offset_location_ne(home_loc_plus_15m, -20, -70),
+                self.offset_location_ne(home_loc_plus_15m, -20, 70),
+                self.offset_location_ne(home_loc_plus_15m, 120, 70),
+                self.offset_location_ne(home_loc_plus_15m, 120, -70),
+            ]),
+            (mavutil.mavlink.MAV_CMD_NAV_FENCE_POLYGON_VERTEX_EXCLUSION, [
+                self.offset_location_ne(home_loc_plus_15m, n, e) for (n, e) in [
+                    (50, -115), (85, -115), (85, -105), (60, -105),
+                    (60, -95), (85, -95), (85, -85), (50, -85),
+                ]]),
+        ])
+
+        # enable fence
+        self.set_rc(11, 2000)
+
+        self.takeoff(15, mode="GUIDED")
+
+        # disable the fence and fly into the west arm of the exclusion polygon
+        self.set_rc(11, 1000)
+        self.fly_guided_move_local(70, -110, 15)
+
+        # re-enable the fence; the breach triggers RTL.  the leg to the entry
+        # point at (70,-65) leaves the west arm and crosses the east arm, so no
+        # path is planned and the vehicle holds outside the east arm
+        self.set_rc(11, 2000)
+        self.wait_mode("RTL")
+        self.wait_statustext("Dijkstra: could not find path", check_context=False, timeout=30)
+        self.assert_dijkstra_holds_outside(lambda n, e: 60 <= n <= 85 and -95 <= e <= -85)
+
+        # disable the fence before leaving RTL, then fly into the east arm
+        self.set_rc(11, 1000)
+        self.change_mode("GUIDED")
+        self.fly_guided_move_local(70, -90, 15)
+
+        # re-enable the fence; the breach triggers RTL.  the leg to the entry
+        # point at (70,-65) only leaves the east arm, so the path is planned
+        self.set_rc(11, 2000)
+        self.wait_mode("RTL")
+        self.wait_dijkstra_route([(70, -65)])
+
+    def AC_Avoidance_Dijkstra_DestinationInExclusion(self):
+        '''Test Dijkstra's object avoidance refuses to plan a path to a
+        destination inside an exclusion polygon'''
+
+        self.context_set_speedup(4)
+        self.set_parameters({
+            "FENCE_ENABLE": 1,
+            "OA_TYPE": 2,        # Dijkstra's
+            "RC11_OPTION": 11,   # RC aux switch to enable/disable the fence
+        })
+        self.reboot_sitl()
+
+        # rectangular inclusion fence spanning N -20 to 120 by E -70 to 70, with
+        # an exclusion square around home spanning N -10 to 10 by E -10 to 10
+        home_loc_plus_15m = self.offset_location_up(self.home_position_as_location(), 15)
+        self.upload_fences_from_locations([
+            (mavutil.mavlink.MAV_CMD_NAV_FENCE_POLYGON_VERTEX_INCLUSION, [
+                self.offset_location_ne(home_loc_plus_15m, -20, -70),
+                self.offset_location_ne(home_loc_plus_15m, -20, 70),
+                self.offset_location_ne(home_loc_plus_15m, 120, 70),
+                self.offset_location_ne(home_loc_plus_15m, 120, -70),
+            ]),
+            (mavutil.mavlink.MAV_CMD_NAV_FENCE_POLYGON_VERTEX_EXCLUSION, [
+                self.offset_location_ne(home_loc_plus_15m, -10, -10),
+                self.offset_location_ne(home_loc_plus_15m, 10, -10),
+                self.offset_location_ne(home_loc_plus_15m, 10, 10),
+                self.offset_location_ne(home_loc_plus_15m, -10, 10),
+            ]),
+        ])
+
+        # home is inside the exclusion polygon, so the fence must be disabled to
+        # arm and to fly out of it
+        self.set_rc(11, 2000)
+        self.set_rc(11, 1000)
+        self.takeoff(15, mode="GUIDED")
+        self.fly_guided_move_local(60, 0, 15)
+        self.set_rc(11, 2000)
+
+        # RTL to home inside the exclusion polygon is refused, so the vehicle
+        # holds outside it
+        self.change_mode("RTL")
+        self.wait_statustext("Dijkstra: could not find path", check_context=False, timeout=30)
+        self.assert_dijkstra_holds_outside(lambda n, e: -10 <= n <= 10 and -10 <= e <= 10)
+
+        # disable the fence so the vehicle can fly home
+        self.set_rc(11, 1000)
+        self.wait_rtl_complete()
+
+    def upload_T_shaped_fence_home_outside(self):
+        '''upload a T-shaped inclusion fence placed north of home so that home
+        lies outside it.  The "stalk" spans N 40 to 85 by E -30 to 10; the "bar"
+        is to the north and spans N 85 to 115 by E -75 to 45'''
+        home_loc_plus_15m = self.offset_location_up(self.home_position_as_location(), 15)
+        self.upload_fences_from_locations([
+            (mavutil.mavlink.MAV_CMD_NAV_FENCE_POLYGON_VERTEX_INCLUSION, [
+                self.offset_location_ne(home_loc_plus_15m, n, e) for (n, e) in [
+                    (85, -75), (115, -75), (115, 45), (85, 45),
+                    (85, 10), (40, 10), (40, -30), (85, -30),
+                ]]),
+        ])
+
+    def dijkstra_rtl_home_outside_fence(self, start_n, start_e):
+        '''fly to (start_n, start_e) with the fence disabled, then enable it so
+        the breach triggers RTL to a home that is also outside the fence'''
+        self.context_set_speedup(4)
+        self.set_parameters({
+            "FENCE_ENABLE": 1,
+            "OA_TYPE": 2,        # Dijkstra's
+            "RC11_OPTION": 11,   # RC aux switch to enable/disable the fence
+        })
+        self.reboot_sitl()
+        self.upload_T_shaped_fence_home_outside()
+
+        # home is outside the fence, so it must be disabled to arm
+        self.set_rc(11, 2000)
+        self.set_rc(11, 1000)
+        self.takeoff(15, mode="GUIDED")
+        self.fly_guided_move_local(start_n, start_e, 15)
+
+        # re-enable the fence; the breach triggers RTL
+        self.set_rc(11, 2000)
+        self.wait_mode("RTL")
+
+    def wait_dijkstra_route(self, route):
+        '''wait for the vehicle to pass within 8m of each (north, east) offset
+        from home in route, in order, then for RTL to complete'''
+        home_loc_plus_15m = self.offset_location_up(self.home_position_as_location(), 15)
+        for (n, e) in route:
+            self.wait_location(self.offset_location_ne(home_loc_plus_15m, n, e), accuracy=8, timeout=100)
+        self.wait_rtl_complete()
+
+    def AC_Avoidance_Dijkstra_HomeOutside_EntryNearest(self):
+        '''Test Dijkstra's object avoidance RTL with home and the vehicle both
+        outside the fence, where the fence entry point is closer to the vehicle
+        than any Dijkstra point'''
+        # the straight line home from (70,-40) crosses the stalk.  the entry
+        # point 5m inside the stalk's west edge is 15m away while the nearest
+        # Dijkstra point, inside the stalk-top-left corner, is 23m away.  the
+        # vehicle leaves the fence at the exit point 5m inside the stalk's
+        # southern edge, on the way to home
+        self.dijkstra_rtl_home_outside_fence(70, -40)
+        self.wait_dijkstra_route([(70, -25), (45, 0)])
+
+    def AC_Avoidance_Dijkstra_HomeOutside_ViaInnerCorner(self):
+        '''Test Dijkstra's object avoidance RTL with home and the vehicle both
+        outside the fence, where the path runs via the stalk-top-left inner corner'''
+        # the vehicle enters at the bar's inset north-west corner.  the line
+        # from there to the exit point leaves the fence across the bottom of the
+        # bar's western arm, so the path turns at the Dijkstra point inside the
+        # stalk-top-left corner
+        self.dijkstra_rtl_home_outside_fence(110, -85)
+        self.wait_dijkstra_route([(110, -70), (88.5, -26.5), (45, 0)])
+
+    def AC_Avoidance_Dijkstra_HomeOutside_NorthWestCorner(self):
+        '''Test Dijkstra's object avoidance RTL with home and the vehicle both
+        outside the fence, where the vehicle starts just north of the bar's
+        north-west corner'''
+        self.dijkstra_rtl_home_outside_fence(120, -75)
+        self.wait_dijkstra_route([(110, -70), (88.5, -26.5), (45, 0)])
+
+    def AC_Avoidance_Dijkstra_HomeOutside_ThroughFence(self):
+        '''Test Dijkstra's object avoidance RTL with home and the vehicle both
+        outside the fence, where the vehicle starts directly north of the T so
+        the straight line home passes through the bar and down the stalk'''
+        self.dijkstra_rtl_home_outside_fence(125, 0)
+        self.wait_dijkstra_route([(110, 0), (45, 0)])
+
     def AvoidanceAltFence(self):
         '''Test fence avoidance at minimum and maximum altitude'''
         self.context_push()
@@ -14608,10 +16840,27 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             "FOLL_OFS_X": -foll_ofs_x,
             "FOLL_OFS_TYPE": 1, # relative to other vehicle heading
         })
+
+        self.start_subtest("Follow mode must refuse a takeoff command")
+        self.change_mode("GUIDED")
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.change_mode("FOLLOW")
+        self.run_cmd(
+            mavutil.mavlink.MAV_CMD_NAV_TAKEOFF,
+            p7=10,
+            want_result=mavutil.mavlink.MAV_RESULT_FAILED,
+        )
+        self.disarm_vehicle()
+
         self.takeoff(10, mode="LOITER")
         self.context_push()
         self.context_set_speedup(1)
         self.change_mode("FOLLOW")
+        # no Guided takeoff has been done, so Follow must not claim to be taking off
+        self.assert_message_field_values(self.poll_message('EXTENDED_SYS_STATE'), {
+            "landed_state": mavutil.mavlink.MAV_LANDED_STATE_IN_AIR,
+        })
         new_loc = self.get_location()
         new_loc_offset_n = 20
         new_loc_offset_e = 30
@@ -14630,6 +16879,23 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.progress("expected_loc: %s" % str(expected_loc))
 
         origin = self.poll_message('GPS_GLOBAL_ORIGIN')
+
+        # the lead vehicle is stationary, so the catch-up speed is
+        # limited by the speed set with DO_CHANGE_SPEED:
+        follow_speed = 3
+        self.run_cmd(
+            mavutil.mavlink.MAV_CMD_DO_CHANGE_SPEED,
+            p1=1,  # groundspeed
+            p2=follow_speed,
+            p3=-1,  # throttle, -1 is no-change
+        )
+        max_groundspeed = 0
+
+        def track_max_groundspeed(mav, m):
+            nonlocal max_groundspeed
+            if m.get_type() == 'VFR_HUD':
+                max_groundspeed = max(max_groundspeed, m.groundspeed)
+        self.install_message_hook_context(track_max_groundspeed)
 
         last_sent = 0
         tstart = self.get_sim_time()
@@ -14658,6 +16924,55 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.progress("position delta=%f (want <%f)" % (delta, max_delta))
             if delta < max_delta:
                 break
+        self.progress("max groundspeed=%f (want <%f)" % (max_groundspeed, follow_speed + 0.5))
+        if max_groundspeed > follow_speed + 0.5:
+            raise NotAchievedException("Follow exceeded DO_CHANGE_SPEED speed (%f > %f)" %
+                                       (max_groundspeed, follow_speed))
+
+        self.start_subtest("RC failsafe continues Follow with FS_OPTIONS bit 2 set")
+        self.set_parameters({
+            "FS_THR_ENABLE": 1,
+            "FS_OPTIONS": 4,
+        })
+        self.context_collect('STATUSTEXT')
+        self.set_parameter("SIM_RC_FAIL", 1)
+        self.wait_statustext("Radio Failsafe - Continuing Follow Mode", check_context=True)
+        self.delay_sim_time(5, reason="radio failsafe not to change mode")
+        self.assert_mode("FOLLOW")
+        self.set_parameter("SIM_RC_FAIL", 0)
+        self.delay_sim_time(2, reason="RC to restore")
+
+        self.start_subtest("RC failsafe in Follow RTLs with FS_OPTIONS bit 2 clear")
+        self.set_parameter("FS_OPTIONS", 0)
+        self.set_parameter("SIM_RC_FAIL", 1)
+        self.wait_mode("RTL")
+        self.set_parameter("SIM_RC_FAIL", 0)
+        self.delay_sim_time(2, reason="RC to restore")
+
+        self.start_subtest("DO_REPOSITION in Follow is denied without the change-mode flag")
+        self.change_mode("FOLLOW")
+        reposition_loc = self.get_location()
+        self.location_offset_ne(reposition_loc, 10, 0)
+        self.run_cmd_int(
+            mavutil.mavlink.MAV_CMD_DO_REPOSITION,
+            x=int(reposition_loc.lat * 1e7),
+            y=int(reposition_loc.lng * 1e7),
+            z=reposition_loc.get_alt_m(AltFrame.ABSOLUTE),
+            frame=mavutil.mavlink.MAV_FRAME_GLOBAL,
+            want_result=mavutil.mavlink.MAV_RESULT_DENIED,
+        )
+        self.assert_mode("FOLLOW")
+
+        self.start_subtest("DO_REPOSITION in Follow with the change-mode flag switches to Guided")
+        self.run_cmd_int(
+            mavutil.mavlink.MAV_CMD_DO_REPOSITION,
+            p2=mavutil.mavlink.MAV_DO_REPOSITION_FLAGS_CHANGE_MODE,
+            x=int(reposition_loc.lat * 1e7),
+            y=int(reposition_loc.lng * 1e7),
+            z=reposition_loc.get_alt_m(AltFrame.ABSOLUTE),
+            frame=mavutil.mavlink.MAV_FRAME_GLOBAL,
+        )
+        self.wait_mode("GUIDED")
 
         self.start_subtest("Trying relative-follow mode")
         self.change_mode('LOITER')
@@ -14759,6 +17074,109 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
         self.context_pop()
         self.do_RTL()
+
+    def send_jittered_follow_samples(self, msg_type):
+        '''send a target moving north at 20 m/s at 2 Hz, each sample keeping
+        its sample timestamp but delivered 20 to 425 ms late, followed by a
+        30 m jump east.  Returns the sim time window the samples were sent in
+        and the number of steady samples'''
+        vel_n = 20  # m/s
+        sample_interval = 0.5
+        delays = [0.020, 0.425, 0.220, 0.060, 0.380, 0.140, 0.300, 0.020]
+        num_steady = 24
+        jump_e = 30
+
+        start_loc = self.get_location()
+        self.location_offset_ne(start_loc, 50, 0)
+        alt_abs_m = start_loc.get_alt_m(AltFrame.ABSOLUTE)
+        origin = self.poll_message('GPS_GLOBAL_ORIGIN')
+
+        self.assert_receive_message('SYSTEM_TIME')
+        t0 = self.get_sim_time_cached() + 1
+        samples = []
+        for k in range(num_steady + 2):
+            sample_time = t0 + k * sample_interval
+            loc = copy.copy(start_loc)
+            self.location_offset_ne(loc, vel_n * (sample_time - t0), jump_e if k >= num_steady else 0)
+            samples.append((sample_time + delays[k % len(delays)], sample_time, loc))
+
+        for (send_time, sample_time, loc) in samples:
+            while self.get_sim_time_cached() < send_time:
+                self.assert_receive_message('SYSTEM_TIME')
+            if msg_type == 'GLOBAL_POSITION_INT':
+                self.mav.mav.global_position_int_send(
+                    int(sample_time * 1000),  # time_boot_ms
+                    int(loc.lat * 1e7),
+                    int(loc.lng * 1e7),
+                    int(alt_abs_m * 1000),  # alt in mm
+                    int(alt_abs_m * 1000 - origin.altitude),  # relative alt in mm
+                    int(vel_n * 100),  # vx in cm/s
+                    0,
+                    0,
+                    0  # hdg
+                )
+            else:
+                self.mav.mav.follow_target_send(
+                    int(sample_time * 1000),  # timestamp in ms
+                    1 << 0 | 1 << 1,  # pos, vel
+                    int(loc.lat * 1e7),
+                    int(loc.lng * 1e7),
+                    alt_abs_m,  # alt in m
+                    [vel_n, 0, 0],  # velocity m/s
+                    [0, 0, 0],  # acceleration m/s/s
+                    [1, 0, 0, 0],  # attitude quaternion
+                    [0, 0, 0],  # rates
+                    [0, 0, 0],  # covariances
+                    0  # custom state
+                )
+        return (samples[0][0] - 0.25, samples[-1][0] + 0.25, num_steady)
+
+    def ModeFollow_TimestampJitter(self):
+        '''check target timestamp jitter does not reset the follow estimate'''
+        self.set_parameters({
+            "FOLL_ENABLE": 1,
+            "FOLL_SYSID": self.mav.source_system,
+            "FOLL_TIMEOUT": 2,
+            "FOLL_ACCEL_NE": 5,
+            "FOLL_DIST_MAX": 0,  # the target travels well beyond the default 100 m
+        })
+        self.takeoff(10, mode="LOITER")
+        self.context_push()
+        self.context_set_speedup(1)
+        self.set_message_rate_hz('SYSTEM_TIME', 50)
+
+        windows = {}
+        for msg_type in 'GLOBAL_POSITION_INT', 'FOLLOW_TARGET':
+            self.start_subtest("Jittered %s" % msg_type)
+            windows[msg_type] = self.send_jittered_follow_samples(msg_type)
+
+        self.context_pop()
+        self.do_RTL()
+
+        # FOLL is written on each target update straight after the reset check,
+        # and its estimated location is zero when the estimate has just been reset
+        dfreader = self.dfreader_for_current_onboard_log()
+        rows = []
+        while True:
+            m = dfreader.recv_match(type='FOLL')
+            if m is None:
+                break
+            rows.append(m)
+
+        for (msg_type, (tstart, tend, num_steady)) in windows.items():
+            valid = [m.LatE != 0 for m in rows if tstart * 1e6 <= m.TimeUS <= tend * 1e6]
+            self.progress("%s FOLL estimate valid: %s" % (msg_type, str(valid)))
+            if len(valid) != num_steady + 2:
+                raise NotAchievedException("%s: expected %u FOLL rows, got %u" % (msg_type, num_steady + 2, len(valid)))
+            # the first sample builds the estimate, so its row is skipped
+            resets = valid[1:num_steady].count(False)
+            if resets != 0:
+                raise NotAchievedException("%s: estimate reset on %u of %u steady samples" %
+                                           (msg_type, resets, num_steady - 1))
+            if valid[num_steady]:
+                raise NotAchievedException("%s: estimate not reset by the 30 m jump" % msg_type)
+            if not valid[num_steady + 1]:
+                raise NotAchievedException("%s: estimate not valid on the update after the jump" % msg_type)
 
     def ModeFollow_with_FOLLOW_TARGET(self):
         '''test ModeFollow passing in FOLLOW_TARGET messages'''
@@ -15001,12 +17419,10 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.reach_heading_manual(0)
             north_loc = Location(-35.362881, 149.165103, here_alt_amsl, AltFrame.ABSOLUTE)
             self.wait_location(north_loc, accuracy=1)
-            self.set_rc(2, 1500)
-            self.set_rc(1, 1600)
+            self.set_rc_from_map({2: 1500, 1: 1600})
             east_loc = Location(-35.362986, 149.165227, here_alt_amsl, AltFrame.ABSOLUTE)
             self.wait_location(east_loc, accuracy=1)
-            self.set_rc(1, 1500)
-            self.set_rc(2, 1600)
+            self.set_rc_from_map({1: 1500, 2: 1600})
             south_loc = Location(-35.363025, 149.165182, here_alt_amsl, AltFrame.ABSOLUTE)
             self.wait_location(south_loc, accuracy=1)
             self.set_rc(2, 1500)
@@ -17037,6 +19453,24 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
         self.context_pop()
 
+    def EK3YawAlignEachTakeoff(self):
+        '''EKF3 redoes the in-flight yaw alignment on each takeoff, including after landing while armed'''
+        alignment_text = "EKF3 IMU0 MAG0 in-flight yaw alignment complete"
+        self.context_collect('STATUSTEXT')
+        self.takeoff(altitude_min=10, mode='ALT_HOLD')
+        self.wait_statustext(alignment_text, check_context=True, timeout=10)
+        # a low but not minimum throttle lands the vehicle without disarming it
+        self.set_rc(3, 1300)
+        self.wait_altitude(-1, 0.3, relative=True, timeout=120)
+        self.delay_sim_time(5, reason="let the land detector trigger")
+        # take off again without disarming and expect the alignment again
+        self.context_clear_collection('STATUSTEXT')
+        self.set_rc(3, 1700)
+        self.wait_statustext(alignment_text, check_context=True, timeout=30)
+        self.set_rc(3, 1500)
+        # return home so the vehicle ends the test where it started
+        self.do_RTL()
+
     def EKFYawResetLogged(self):
         '''in-filter EKF yaw resets must propagate through AHRS and be logged'''
         # the emergency yaw reset request is routed by AHRS to the
@@ -17840,6 +20274,87 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.assert_prearm_failure("EK3 sources require Compass")
         self.context_pop()
 
+    def HeightKeptOnAidingLossWithAltOffset(self):
+        '''losing aiding must not step the height by the baro offset'''
+        # the EKF only learns an offset between baro and its height estimate
+        # while baro is not the height source.  Learn one from GPS height
+        # (source set 1) then switch to baro height (source set 2).
+        self.set_parameters({
+            "EK3_SRC1_POSXY": 3,  # GPS
+            "EK3_SRC1_VELXY": 3,  # GPS
+            "EK3_SRC1_POSZ": 3,   # GPS
+            "EK3_SRC1_VELZ": 3,   # GPS
+            "EK3_SRC2_POSXY": 3,  # GPS
+            "EK3_SRC2_VELXY": 3,  # GPS
+            "EK3_SRC2_POSZ": 1,   # Baro
+            "EK3_SRC2_VELZ": 0,   # None
+        })
+        self.takeoff(12, mode='ALT_HOLD')
+
+        self.progress("Make baro disagree with GPS height so an offset is learned")
+        self.set_parameter("SIM_BARO_GLITCH", 5)
+        self.delay_sim_time(15, "let the baro offset be learned")
+
+        self.progress("Switch to baro height and stop GPS")
+        self.run_cmd(mavutil.mavlink.MAV_CMD_SET_EKF_SOURCE_SET, 2)
+        self.delay_sim_time(10, "settle on baro height")
+        self.context_collect('STATUSTEXT')
+        self.set_parameter("SIM_GPS1_ENABLE", 0)
+        # the EKF reports height relative to its origin, which includes the
+        # baro offset; compare against that rather than truth
+        alt_before = self.assert_receive_message('GLOBAL_POSITION_INT').relative_alt * 0.001
+        self.wait_statustext("EKF3 IMU0 stopped aiding", check_context=True, timeout=60)
+
+        max_step = 0
+        tstart = self.get_sim_time()
+        while self.get_sim_time() - tstart < 6:
+            alt = self.assert_receive_message('GLOBAL_POSITION_INT').relative_alt * 0.001
+            max_step = max(max_step, abs(alt - alt_before))
+        self.progress("Height changed by up to %.2f m after aiding stopped" % max_step)
+        if max_step > 1:
+            raise NotAchievedException("height stepped %.2f m when aiding stopped" % max_step)
+
+        self.set_parameter("SIM_GPS1_ENABLE", 1)
+        self.do_RTL()
+
+    def HeightKeptOnAidingLossWithOgnHgtMask(self):
+        '''losing aiding must not step the height by the EKF origin height correction'''
+        # with EK3_OGN_HGT_MASK bits 0 and 2 set, the EKF learns the baro drift
+        # relative to GPS and applies it to the baro height measurement.  The
+        # AID_NONE entry has to include that correction as well.
+        self.set_parameters({
+            "EK3_SRC1_POSXY": 3,  # GPS
+            "EK3_SRC1_VELXY": 3,  # GPS
+            "EK3_SRC1_POSZ": 1,   # Baro
+            "EK3_OGN_HGT_MASK": 5,  # correct when using baro, apply to local position
+        })
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+        self.takeoff(12, mode='ALT_HOLD')
+
+        self.progress("Drift the baro so a correction is learned against GPS height")
+        self.set_parameter("SIM_BARO_DRIFT", 0.2)
+        self.delay_sim_time(40, "drift the baro")
+        self.set_parameter("SIM_BARO_DRIFT", 0)
+        self.delay_sim_time(30, "let the origin height correction settle")
+
+        self.context_collect('STATUSTEXT')
+        alt_before = self.assert_receive_message('GLOBAL_POSITION_INT').relative_alt * 0.001
+        self.set_parameter("SIM_GPS1_ENABLE", 0)
+        self.wait_statustext("EKF3 IMU0 stopped aiding", check_context=True, timeout=60)
+
+        max_step = 0
+        tstart = self.get_sim_time()
+        while self.get_sim_time() - tstart < 6:
+            alt = self.assert_receive_message('GLOBAL_POSITION_INT').relative_alt * 0.001
+            max_step = max(max_step, abs(alt - alt_before))
+        self.progress("Height changed by up to %.2f m after aiding stopped" % max_step)
+        if max_step > 1:
+            raise NotAchievedException("height stepped %.2f m when aiding stopped" % max_step)
+
+        self.set_parameter("SIM_GPS1_ENABLE", 1)
+        self.do_RTL()
+
     def EK3_EXT_NAV_vel_without_vert(self):
         '''Test that EK3 External Navigation velocity works without vertical velocity.'''
 
@@ -17938,6 +20453,34 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             "RNGFND1_POS_Z": -0.005,
             "SIM_SONAR_SCALE": 30,
             "SIM_GPS2_ENABLE": 1,
+        })
+        self.reboot_sitl()
+
+        self.wait_sensor_state(mavutil.mavlink.MAV_SYS_STATUS_LOGGING, True, True, True)
+
+        current_log_filepath = self.current_onboard_log_filepath()
+        self.progress("Current log path: %s" % str(current_log_filepath))
+
+        self.change_mode("LOITER")
+        self.wait_ready_to_arm(require_absolute=True)
+        self.arm_vehicle()
+        self.takeoffAndMoveAway()
+        self.do_RTL()
+
+        self.reboot_sitl()
+
+        return current_log_filepath
+
+    def test_replay_trim_bit(self):
+        '''with significant AHRS_TRIM set, replayed estimators must
+        reproduce the trim-dependent outputs of the original flight'''
+        self.set_parameters({
+            "LOG_REPLAY": 1,
+            "LOG_DISARMED": 1,
+            "EK3_ENABLE": 1,
+            "EK2_ENABLE": 1,
+            "AHRS_TRIM_X": math.radians(3),
+            "AHRS_TRIM_Y": math.radians(-2),
         })
         self.reboot_sitl()
 
@@ -18635,6 +21178,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
         bits = [
             ('GPS', self.test_replay_gps_bit),
+            ('Trim', self.test_replay_trim_bit),
             ('GPSForYaw', self.test_replay_gps_yaw_bit),
             ('WindAndAirspeed', self.test_replay_wind_and_airspeed_bit),
             ('BodyOdom', self.test_replay_body_odom_bit),
@@ -18999,6 +21543,108 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         if worst > 50:
             raise NotAchievedException(
                 "flow innovation ratio reached %u, so the scale height is wrong" % worst)
+
+    def EK3_PerCoreLogging(self):
+        '''XKF5 and XKFA are logged for every core, not just the primary'''
+        # Under EK3_SRC_OPTIONS bit 3 each core runs its own source set, so the lane
+        # being investigated is usually not the primary one. XKF5 used to return early
+        # for anything but the primary and XKFA is written inside it, so that lane's
+        # innovations, terrain state and AGL KF were absent from the log entirely.
+        #
+        # The configuration mirrors EKF3SRCPerCore: GPS on core 0, VICON on core 1.
+        self.set_parameters({
+            "EK3_ENABLE": 1,
+            "AHRS_EKF_TYPE": 3,
+            "VISO_TYPE": 2,
+            "SERIAL5_PROTOCOL": 2,
+            "EK3_SRC2_POSXY": 6,
+            "EK3_SRC2_VELXY": 6,
+            "EK3_SRC2_POSZ": 6,
+            "EK3_SRC2_VELZ": 6,
+            "EK3_SRC2_YAW": 6,
+            "EK3_SRC_OPTIONS": 8,     # SRC_PER_CORE
+            "EK3_OPTIONS": 1 << 3,    # AglKfForOptflow, so XKFA is written at all
+        })
+        self.set_analog_rangefinder_parameters()
+        self.customise_SITL_commandline(["--serial5=sim:vicon"])
+
+        self.wait_ready_to_arm()
+        self.takeoff(10, mode='GUIDED')
+        self.do_RTL()
+
+        dfreader = self.dfreader_for_current_onboard_log()
+        cores = {"XKF5": set(), "XKFA": set()}
+        source_sets = {}
+        while True:
+            m = dfreader.recv_match(type=["XKF5", "XKFA", "XKFS"])
+            if m is None:
+                break
+            if m.get_type() == "XKFS":
+                source_sets.setdefault(m.C, set()).add(m.SS)
+            else:
+                cores[m.get_type()].add(m.C)
+
+        for mtype in ("XKF5", "XKFA"):
+            self.progress("%s cores seen: %s" % (mtype, sorted(cores[mtype])))
+            if not {0, 1}.issubset(cores[mtype]):
+                raise NotAchievedException(
+                    "%s was not logged for both cores (saw %s)"
+                    % (mtype, sorted(cores[mtype])))
+
+        # the core index is what the message carries, so a message logged twice for one
+        # core cannot masquerade as two. What does need proving is that the two cores
+        # were really running different source sets, or the configuration under test
+        # was not in force and the pass above means nothing.
+        self.progress("source sets per core: %s"
+                      % {c: sorted(v) for c, v in sorted(source_sets.items())})
+        if source_sets.get(0) != {0} or source_sets.get(1) != {1}:
+            raise NotAchievedException(
+                "cores were not on separate source sets (got %s)"
+                % {c: sorted(v) for c, v in sorted(source_sets.items())})
+
+    def EK3_PerCoreLoggingGated(self):
+        '''XKF5 is logged for the primary core only unless EK3_AFFINITY or SRC_PER_CORE is set'''
+        # stock SITL runs two EKF3 cores. With a shared source set and no EK3_AFFINITY
+        # the second core fuses the same data as the primary, so logging its XKF5 would
+        # only make the log larger. Setting EK3_AFFINITY lets the cores fuse different
+        # sensors so the second core's XKF5 is then required.
+        # (the SRC_PER_CORE half of the gate is covered by EK3_PerCoreLogging)
+        def fly_and_get_cores():
+            self.wait_ready_to_arm()
+            self.takeoff(10, mode='GUIDED')
+            self.do_RTL()
+
+            dfreader = self.dfreader_for_current_onboard_log()
+            cores = {"XKF1": set(), "XKF5": set()}
+            while True:
+                m = dfreader.recv_match(type=["XKF1", "XKF5"])
+                if m is None:
+                    break
+                cores[m.get_type()].add(m.C)
+            self.progress("cores seen: %s" % {k: sorted(v) for k, v in cores.items()})
+            if not {0, 1}.issubset(cores["XKF1"]):
+                raise NotAchievedException(
+                    "expected two EKF3 cores to be running (XKF1 saw %s)" % sorted(cores["XKF1"]))
+            return cores["XKF5"]
+
+        self.set_parameters({
+            "EK3_ENABLE": 1,
+            "AHRS_EKF_TYPE": 3,
+        })
+        self.reboot_sitl()
+
+        xkf5_cores = fly_and_get_cores()
+        if len(xkf5_cores) != 1:
+            raise NotAchievedException(
+                "XKF5 should be logged for the primary core only (saw %s)" % sorted(xkf5_cores))
+
+        self.set_parameter("EK3_AFFINITY", 2)  # baro affinity
+        self.reboot_sitl()
+
+        xkf5_cores = fly_and_get_cores()
+        if not {0, 1}.issubset(xkf5_cores):
+            raise NotAchievedException(
+                "XKF5 should be logged for both cores with EK3_AFFINITY set (saw %s)" % sorted(xkf5_cores))
 
     def ThrowDoubleDrop(self):
         '''Test a more complicated drop-mode scenario'''
@@ -19875,6 +22521,62 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.arm_vehicle()
         self.disarm_vehicle()
         self.context_pop()
+
+    def AP_AvoidanceVertical(self):
+        '''ADSB avoidance descends away from threats above and climbs away from threats below'''
+        self.set_parameters({
+            "AVD_ENABLE": 1,
+            "ADSB_TYPE": 1,  # mavlink
+            "AVD_F_ACTION": mavutil.mavlink.MAV_COLLISION_ACTION_ASCEND_OR_DESCEND,
+            "RTL_ALT_M": 15,  # AVOID_ADSB will not descend below this
+        })
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+        self.takeoff(40, mode='GUIDED')
+
+        def avoid_threat(threat_offset_up_m, expect_climb):
+            here = self.get_location()
+            # test_adsb_send_threatening_adsb_message places the threat 10m
+            # above the passed location; offset to get the requested height
+            threat_loc = copy.copy(here)
+            threat_loc.offset_up_m(threat_offset_up_m - 10)
+            start_alt = self.get_altitude(relative=True)
+            self.test_adsb_send_threatening_adsb_message(threat_loc)
+            self.wait_mode('AVOID_ADSB')
+            min_alt = start_alt
+            max_alt = start_alt
+            tstart = self.get_sim_time()
+            while self.get_sim_time_cached() - tstart < 6:
+                # keep the stationary threat alive
+                self.test_adsb_send_threatening_adsb_message(threat_loc)
+                alt = self.get_altitude(relative=True)
+                min_alt = min(min_alt, alt)
+                max_alt = max(max_alt, alt)
+                self.delay_sim_time(0.5, reason="poll interval")
+            self.progress("start=%.1fm min=%.1fm max=%.1fm" % (start_alt, min_alt, max_alt))
+            if expect_climb:
+                if start_alt - min_alt > 2:
+                    raise NotAchievedException("Descended towards threat below")
+                if max_alt - start_alt < 5:
+                    raise NotAchievedException("Did not climb away from threat below")
+            else:
+                if max_alt - start_alt > 2:
+                    raise NotAchievedException("Climbed towards threat above")
+                if start_alt - min_alt < 5:
+                    raise NotAchievedException("Did not descend away from threat above")
+            # let the threat expire (AP_Avoidance drops obstacles after 5s)
+            self.delay_sim_time(10, reason="threat to expire")
+
+        self.start_subtest("Threat above: descend")
+        avoid_threat(10, expect_climb=False)
+
+        self.start_subtest("Threat below: climb")
+        self.change_mode('GUIDED')
+        self.fly_guided_move_local(0, 0, 40)
+        avoid_threat(-10, expect_climb=True)
+
+        self.change_mode('GUIDED')
+        self.do_RTL()
 
     def PAUSE_CONTINUE(self):
         '''Test MAV_CMD_DO_PAUSE_CONTINUE in AUTO mode'''
@@ -20855,9 +23557,23 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         ret.extend([
             self.SetModesViaModeSwitch,
             self.WPArcs2,
+            self.WPArcDelay,
+            self.WPArcSplineDefinedStart,
             self.BatteryFailsafeBrakeLandNoGPS,
             self.AC_Avoidance_Proximity,
             self.AC_Avoidance_Fence,
+            self.AC_Avoidance_Dijkstra_OutsideFence,
+            self.AC_Avoidance_Dijkstra_InsideFence,
+            self.AC_Avoidance_Dijkstra_FenceEntryPoint,
+            self.AC_Avoidance_Dijkstra_ExclusionPolygon,
+            self.AC_Avoidance_Dijkstra_HomeOutside_EntryNearest,
+            self.AC_Avoidance_Dijkstra_HomeOutside_ViaInnerCorner,
+            self.AC_Avoidance_Dijkstra_HomeOutside_NorthWestCorner,
+            self.AC_Avoidance_Dijkstra_HomeOutside_ThroughFence,
+            self.AC_Avoidance_Dijkstra_ExclusionBesideEdge,
+            self.AC_Avoidance_Dijkstra_EntryLegExclusion,
+            self.AC_Avoidance_Dijkstra_EntryLegFromExclusion,
+            self.AC_Avoidance_Dijkstra_DestinationInExclusion,
             self.SetpointGlobalVel,
             self.SetpointBadVel,
             self.ModeLoiter,
@@ -20879,6 +23595,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.FenceRelativeToHomeCliff,
             self.DynamicRpmNotches, # Do not add attempts to this - failure is sign of a bug
             self.DynamicRpmNotchesRateThread,
+            self.ESCTelemLogRate,
             self.RateThreadPostFilterGyroLog,
             self.DynamicRpmNotchesESCMask,
             self.WPYawBehaviour1RTL,
@@ -20975,6 +23692,8 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.HomeCircleInclusionFence_MultipleHomeCircle,
             self.HomeCircleInclusionFence_Avoidance,
             self.HomeAltResetTest,
+            self.EK3_PerCoreLogging,
+            self.EK3_PerCoreLoggingGated,
         ])
         return ret
 
@@ -20998,6 +23717,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.AutoYawDO_MOUNT_CONTROL,
             self.ParameterChecks,
             self.ModeFollow_with_FOLLOW_TARGET,
+            self.ModeFollow_TimestampJitter,
             self.MAVLinkRangeFinderIDs,
             self.MAV_CMD_NAV_LOITER_UNLIM,
             self.FenceRelativePreArms,
@@ -21038,11 +23758,17 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.ThrowDoubleDrop,
             self.HorizontalFence,
             self.FenceTypeChangeTakesEffect,
+            self.FenceActionAutoRTL,
+            self.FenceBreachEKFFailsafeLand,
             self.MaxAltFence,
             self.ModeAltHold,
             self.OpticalFlow,
             self.OpticalFlowLimits,
             self.OpticalFlowFocusAlt,
+            self.OpticalFlowQuality,
+            self.OpticalFlowTiltNoTimeout,
+            self.OpticalFlowTiltTurnRecovery,
+            self.OpticalFlowTiltTimeoutNotFlying,
             self.BodyFrameOdom,
             self.BodyFrameOdomDelay,
             self.RTLSpeed,
@@ -21062,6 +23788,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.RefindGPS,
             self.EK3SrcSwitchPosDownReset,
             self.AP_Avoidance,
+            self.AP_AvoidanceVertical,
             self.GPSBlending,
             self.GPSWeightedBlending,
             self.DataFlashErase,
@@ -21120,7 +23847,10 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.FenceRelativeToAMSLMaxAlt,
             self.MotorTest,
             self.EKFSource,
+            self.HeightKeptOnAidingLossWithAltOffset,
+            self.HeightKeptOnAidingLossWithOgnHgtMask,
             self.AHRSSwitchBackendPositionReset,
+            self.EK3YawAlignEachTakeoff,
             self.EKFYawResetLogged,
             self.RTLYaw,
             self.DataFlash,
@@ -21138,10 +23868,14 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.MissionIndexValidity,
             self.MAV_CMD_DO_SET_MISSION_CURRENT_no_nav_command,
             self.MissionUnstartableNavCommandLoop,
+            self.AutoRTLRecursion,
+            self.AutoRTLRecursionNoPosition,
+            self.AutoRTLRecursionInAuto,
             self.RPLidarA2,
             self.MAV_CMD_NAV_TAKEOFF_no_location,
             self.DualTuningChannels,
             self.AutoRTL,
+            self.AutoRTLReturnPathTrack,
             self.GripperReleaseOnThrustLoss,
             self.ScriptingAHRSSource,
             self.CompassLearnCopyFromSIM,
@@ -22439,16 +25173,13 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
         self.hover()
         self.change_mode('LOITER')
-        self.set_rc(1, 1000)
-        self.set_rc(2, 1000)
+        self.set_rc_from_map({1: 1000, 2: 1000})
         self.delay_sim_time(5, reason="vehicle to slow down in loiter")
         self.set_rc(12, 2000)
         gpis.append(self.assert_receive_message('GLOBAL_POSITION_INT'))
         gps_raws.append(self.assert_receive_message('GPS_RAW_INT'))
         attitudes.append(self.assert_receive_message('ATTITUDE'))
-        self.set_rc(12, 1000)
-        self.set_rc(1, 1500)
-        self.set_rc(2, 1500)
+        self.set_rc_from_map({12: 1000, 1: 1500, 2: 1500})
 
         self.do_RTL()
 
@@ -22610,10 +25341,10 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.change_mode('GUIDED')
         self.fly_guided_move_to(return_path_test, timeout=100)
 
-        # check the mission is joined further along
+        # check the mission is joined further along, part way along the
+        # leg from waypoint 4 so waypoint 4 may be current briefly
         self.run_cmd(cmd_return_path_start, want_result=mavutil.mavlink.MAV_RESULT_ACCEPTED)
-        self.drain_mav()
-        self.assert_current_waypoint(5)
+        self.wait_current_waypoint(5, timeout=30)
 
         # fly over home
         home = self.home_position_as_location()
@@ -22628,6 +25359,256 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
         # Done
         self.land_and_disarm()
+
+    def AutoRTLReturnPathTrack(self):
+        '''Test Auto RTL rejoins a return path at the closest point and then follows the track'''
+        alt = 50
+        self.context_set_message_rate_hz('LOCAL_POSITION_NED', 10)
+
+        # pymavlink does not understand the new return path command yet, at some point it will
+        cmd_return_path_start = 188 # mavutil.mavlink.MAV_CMD_DO_RETURN_PATH_START
+
+        def fly_return_path_from(north, east, track_north_max=None, no_backtrack=False, min_alt=None, edit_mission=None,
+                                 track_alt=None):
+            # the return path runs down the north axis towards home, so any
+            # east offset south of track_north_max is a cross track error
+            start_loc = self.offset_location_ne(self.home_position_as_location(), north, east)
+            start_loc.set_alt_m(alt, AltFrame.ABOVE_HOME)
+            self.change_mode('GUIDED')
+            self.fly_guided_move_to(start_loc, timeout=240)
+
+            self.change_mode('AUTO_RTL')
+            max_cross_track = 0
+            max_alt_error = 0
+            max_north = north
+            tstart = self.get_sim_time()
+            while True:
+                if self.get_sim_time_cached() - tstart > 300:
+                    raise NotAchievedException("Did not fly the return path")
+                if edit_mission is not None and self.get_sim_time_cached() - tstart > 2:
+                    edit_mission()
+                    edit_mission = None
+                m = self.assert_receive_message('LOCAL_POSITION_NED')
+                if m.x < 100:
+                    break
+                max_north = max(max_north, m.x)
+                if min_alt is not None and -m.z < min_alt:
+                    raise NotAchievedException(f"Descended to {-m.z:.1f}m before the end of the leg")
+                if track_north_max is not None and m.x < track_north_max:
+                    max_cross_track = max(max_cross_track, abs(m.y))
+                    if track_alt is not None:
+                        max_alt_error = max(max_alt_error, abs(-m.z - track_alt(m.x)))
+            if no_backtrack and max_north > north + 20:
+                raise NotAchievedException(f"Flew back up the return path to {max_north:.0f}m north")
+            if track_north_max is not None:
+                self.progress(f"maximum cross track error {max_cross_track:.1f}m")
+                if max_cross_track > 10:
+                    raise NotAchievedException(f"Did not follow the return path track (cross track {max_cross_track:.1f}m)")
+            if track_alt is not None:
+                self.progress(f"maximum altitude error {max_alt_error:.1f}m")
+                if max_alt_error > 5:
+                    raise NotAchievedException(f"Did not follow the return path altitude (error {max_alt_error:.1f}m)")
+
+        self.takeoff(alt, mode='GUIDED')
+
+        # the closest point on the mission is part way along the leg
+        # from waypoint 3 to waypoint 4, not either waypoint.  Nothing
+        # is placed exactly at home as a zero offset uploads as a zero
+        # latitude and longitude, which means the current location
+        self.upload_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 1000, 0, alt), # 1
+            self.create_MISSION_ITEM_INT(cmd_return_path_start),  # 2
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 800, 0, alt),  # 3
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 50, 0, alt),   # 4
+            self.create_MISSION_ITEM_INT(mavutil.mavlink.MAV_CMD_DO_LAND_START), # 5
+            (mavutil.mavlink.MAV_CMD_NAV_LAND, 50, 0, 0),         # 6
+        ])
+        fly_return_path_from(600, 200, 450)
+        self.wait_current_waypoint(4)
+
+        # a located command that is not navigated to, such as an ROI,
+        # is not part of the track.  Leave AUTO so the upload does not
+        # restart the running mission
+        self.change_mode('GUIDED')
+        self.upload_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 1000, 0, alt), # 1
+            self.create_MISSION_ITEM_INT(cmd_return_path_start),  # 2
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 800, 0, alt),  # 3
+            (mavutil.mavlink.MAV_CMD_DO_SET_ROI_LOCATION, 400, 400, alt), # 4
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 50, 0, alt),   # 5
+            self.create_MISSION_ITEM_INT(mavutil.mavlink.MAV_CMD_DO_LAND_START), # 6
+            (mavutil.mavlink.MAV_CMD_NAV_LAND, 50, 0, 0),         # 7
+        ])
+        fly_return_path_from(400, 300, 350)
+        self.wait_current_waypoint(5)
+
+        # a repeated waypoint starts the next leg, so the vehicle does not
+        # fly back up the path to it after the rejoin point
+        self.change_mode('GUIDED')
+        self.upload_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 1000, 0, alt), # 1
+            self.create_MISSION_ITEM_INT(cmd_return_path_start),  # 2
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 800, 0, alt),  # 3
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 800, 0, alt),  # 4
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 50, 0, alt),   # 5
+            self.create_MISSION_ITEM_INT(mavutil.mavlink.MAV_CMD_DO_LAND_START), # 6
+            (mavutil.mavlink.MAV_CMD_NAV_LAND, 50, 0, 0),         # 7
+        ])
+        fly_return_path_from(400, 200, 350, no_backtrack=True)
+        self.wait_current_waypoint(5)
+
+        # moving the leg start during the rejoin continues to the leg end
+        # rather than flying back up the path to the moved leg start
+        def return_path_mission(leg_start_north):
+            return [
+                (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 1000, 0, alt), # 1
+                self.create_MISSION_ITEM_INT(cmd_return_path_start),  # 2
+                (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, leg_start_north, 0, alt),  # 3
+                (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 50, 0, alt),   # 4
+                self.create_MISSION_ITEM_INT(mavutil.mavlink.MAV_CMD_DO_LAND_START), # 5
+                (mavutil.mavlink.MAV_CMD_NAV_LAND, 50, 0, 0),         # 6
+            ]
+        self.change_mode('GUIDED')
+        self.upload_simple_relhome_mission(return_path_mission(800))
+        fly_return_path_from(600, 200, no_backtrack=True,
+                             edit_mission=lambda: self.upload_simple_relhome_mission(return_path_mission(850)))
+        self.wait_current_waypoint(4)
+
+        # leaving AUTO during the rejoin and flying past the rejoin point
+        # continues to the leg end rather than back to the rejoin point
+        start_loc = self.offset_location_ne(self.home_position_as_location(), 300, 150)
+        start_loc.set_alt_m(alt, AltFrame.ABOVE_HOME)
+        past_loc = self.offset_location_ne(self.home_position_as_location(), 200, 0)
+        past_loc.set_alt_m(alt, AltFrame.ABOVE_HOME)
+        self.change_mode('GUIDED')
+        self.upload_simple_relhome_mission(return_path_mission(800))
+        self.fly_guided_move_to(start_loc, timeout=120)
+        self.change_mode('AUTO_RTL')
+        self.wait_current_waypoint(3)
+        self.change_mode('GUIDED')
+        self.fly_guided_move_to(past_loc, timeout=120)
+        self.change_mode('AUTO')
+        self.wait_current_waypoint(4, timeout=5)
+        tstart = self.get_sim_time()
+        while self.get_sim_time_cached() - tstart < 3:
+            m = self.assert_receive_message('LOCAL_POSITION_NED')
+            if m.x > 210:
+                raise NotAchievedException(f"Flew back to the rejoin point, {m.x:.0f}m north")
+
+        # a rejected MISSION_SET_CURRENT during the rejoin keeps the rejoin, so
+        # leaving and re-entering AUTO continues to the leg end, not the leg start
+        start_loc = self.offset_location_ne(self.home_position_as_location(), 600, 200)
+        start_loc.set_alt_m(alt, AltFrame.ABOVE_HOME)
+        self.change_mode('GUIDED')
+        self.upload_simple_relhome_mission(return_path_mission(800))
+        self.fly_guided_move_to(start_loc, timeout=120)
+        self.change_mode('AUTO_RTL')
+        self.wait_current_waypoint(3)
+        self.mav.mav.mission_set_current_send(1, 1, 99)
+        self.delay_sim_time(2, reason="let the rejected request be handled")
+        self.change_mode('GUIDED')
+        self.change_mode('AUTO')
+        self.wait_current_waypoint(4, timeout=5)
+
+        # removing the leg end in AUTO during the rejoin leaves Auto RTL, as any
+        # mission edit does, and leaving and re-entering AUTO then restarts the new mission
+        start_loc = self.offset_location_ne(self.home_position_as_location(), 150, 150)
+        start_loc.set_alt_m(alt, AltFrame.ABOVE_HOME)
+        self.change_mode('GUIDED')
+        self.upload_simple_relhome_mission(return_path_mission(800))
+        self.fly_guided_move_to(start_loc, timeout=120)
+        self.change_mode('AUTO_RTL')
+        self.wait_current_waypoint(3)
+        self.upload_simple_relhome_mission(return_path_mission(800)[:3])
+        tstart = self.get_sim_time()
+        while self.get_sim_time_cached() - tstart < 5:
+            m = self.assert_receive_message('LOCAL_POSITION_NED')
+            if m.x > 170:
+                raise NotAchievedException(f"Flew back up the return path to {m.x:.0f}m north")
+        self.assert_mode_is('AUTO')
+        self.change_mode('GUIDED')
+        self.change_mode('AUTO')
+        self.wait_current_waypoint(1, timeout=10)
+
+        # a return path whose only located command is a DO_LAND_START has no
+        # track, so DO_RETURN_PATH_START is refused, and Auto RTL falls back
+        # to the landing sequence
+        self.change_mode('GUIDED')
+        self.upload_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 1000, 0, alt), # 1
+            self.create_MISSION_ITEM_INT(cmd_return_path_start),  # 2
+            (mavutil.mavlink.MAV_CMD_DO_LAND_START, 50, 0, 0),    # 3
+            (mavutil.mavlink.MAV_CMD_NAV_LAND, 50, 0, 0),         # 4
+        ])
+        self.run_cmd(cmd_return_path_start, want_result=mavutil.mavlink.MAV_RESULT_FAILED)
+        self.assert_mode_is('GUIDED')
+        self.change_mode('AUTO_RTL')
+        self.wait_current_waypoint(4, timeout=10)
+
+        # a leg end with a zero latitude and longitude is flown at the current
+        # position, so the rejoin point is not interpolated towards 0,0
+        self.change_mode('GUIDED')
+        self.upload_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 1000, 0, alt), # 1
+            self.create_MISSION_ITEM_INT(cmd_return_path_start),  # 2
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 800, 0, alt),  # 3
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 0, 0, alt),    # 4
+            self.create_MISSION_ITEM_INT(mavutil.mavlink.MAV_CMD_DO_LAND_START), # 5
+            (mavutil.mavlink.MAV_CMD_NAV_LAND, 50, 0, 0),         # 6
+        ])
+        fly_return_path_from(600, -200, no_backtrack=True)
+
+        # a waypoint after one with a zero latitude and longitude has no leg to
+        # rejoin part way along, so it is joined directly rather than through a
+        # rejoin point on an earlier leg
+        self.change_mode('GUIDED')
+        self.upload_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 1000, 0, alt), # 1
+            self.create_MISSION_ITEM_INT(cmd_return_path_start),  # 2
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 800, 0, alt),  # 3
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 400, 0, alt),  # 4
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 0, 0, alt),    # 5
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 50, 0, alt),   # 6
+            self.create_MISSION_ITEM_INT(mavutil.mavlink.MAV_CMD_DO_LAND_START), # 7
+            (mavutil.mavlink.MAV_CMD_NAV_LAND, 50, 0, 0),         # 8
+        ])
+        start_loc = self.offset_location_ne(self.home_position_as_location(), 600, 200)
+        start_loc.set_alt_m(alt, AltFrame.ABOVE_HOME)
+        self.fly_guided_move_to(start_loc, timeout=120)
+        self.change_mode('AUTO_RTL')
+        self.wait_current_waypoint(6, timeout=5)
+
+        # a leg into a landing is flown at the current altitude, so the
+        # rejoin altitude is not interpolated down towards the landing
+        self.change_mode('GUIDED')
+        self.upload_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 1000, 0, alt), # 1
+            self.create_MISSION_ITEM_INT(cmd_return_path_start),  # 2
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 800, 0, alt),  # 3
+            (mavutil.mavlink.MAV_CMD_NAV_LAND, 50, 0, 0),         # 4
+        ])
+        fly_return_path_from(400, 200, min_alt=alt - 5)
+
+        # a leg between waypoints in different altitude frames is rejoined
+        # part way along at the altitude interpolated in the leg end's frame
+        end_alt = 30
+        home_amsl = self.home_position_as_location().get_alt_m(AltFrame.ABSOLUTE)
+        self.change_mode('GUIDED')
+        self.upload_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 1000, 0, alt), # 1
+            self.create_MISSION_ITEM_INT(cmd_return_path_start),  # 2
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 800, 0, alt),  # 3
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 50, 0, home_amsl + end_alt,
+             {'frame': mavutil.mavlink.MAV_FRAME_GLOBAL}),        # 4
+            self.create_MISSION_ITEM_INT(mavutil.mavlink.MAV_CMD_DO_LAND_START), # 5
+            (mavutil.mavlink.MAV_CMD_NAV_LAND, 50, 0, 0),         # 6
+        ])
+        fly_return_path_from(600, 200, 450,
+                             track_alt=lambda n: end_alt + (alt - end_alt) * (n - 50) / (800 - 50))
+        self.wait_current_waypoint(4)
+
+        # the test must finish at home
+        self.do_RTL()
 
     def EK3_OGN_HGT_MASK(self):
         '''test baraometer-alt-compensation based on long-term GPS readings'''
@@ -23170,6 +26151,34 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
                 ek2_origin.longitude != ek3_origin.longitude or
                 ek2_origin.altitude != ek3_origin.altitude):
             raise NotAchievedException("Did not get matching EK2 and EK3 origins")
+
+    def EKF2YawAt90Degrees(self):
+        """EKF2 must still fuse yaw, and so take up GPS, facing exactly west"""
+        if self.sitl_start_heading() not in (90, 270):
+            raise ValueError("start heading must be 90 or 270 for this test")
+        self.set_parameters({
+            'EK2_ENABLE': 1,
+            'AHRS_EKF_TYPE': 2,
+        })
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+        # with the declination already known when EKF2 aligns its
+        # yaw, the yaw is exactly the start heading (SITL's compass
+        # has no noise).  Before the fix, EKF2 fused no yaw within
+        # 0.06 degrees of +-90 degrees, so never learned its yaw gyro
+        # bias, and never started using GPS
+        declination = self.get_parameter('COMPASS_DEC')
+        # the automatic declination is set but not saved, so it must
+        # be changed for setting it to be sent and saved
+        self.set_parameters({
+            'COMPASS_AUTODEC': 0,
+            'COMPASS_DEC': 0,
+        })
+        self.set_parameter('COMPASS_DEC', declination)
+        self.context_collect('STATUSTEXT')
+        self.reboot_sitl()
+        self.wait_statustext("EKF2 IMU0 is using GPS", timeout=60, check_context=True)
+        self.wait_statustext("EKF2 IMU1 is using GPS", timeout=60, check_context=True)
 
     def CommonOriginExternalAHRS(self):
         '''ensure an ExternalAHRS origin is shared into EKF2 and EKF3'''
@@ -23955,26 +26964,7 @@ return update()
         })
         self.set_parameter("COMPASS_LEARN", 2)  # 2 is Copy-from-EKF
 
-        # commence silly flying to try to give the EKF as much
-        # information as possible for it to converge its estimation;
-        # there's a 5e-6 check before we consider the offsets good!
-        self.set_rc(4, 1450)
-        self.set_rc(1, 1450)
-        for i in range(0, 5):  # we descend through all of this:
-            self.change_mode('LOITER')
-            self.delay_sim_time(10, reason="compass learn data to accumulate")
-            self.change_mode('ALT_HOLD')
-            self.change_mode('FLIP')
-
-        self.set_parameter('ATC_ANGLE_MAX', 70)
-        self.change_mode('ALT_HOLD')
-        for j in 1000, 2000:
-            for i in 1, 2, 4:
-                self.set_rc(i, j)
-                self.delay_sim_time(10, reason="compass learn data to accumulate")
-        self.set_rc(1, 1500)
-        self.set_rc(2, 1500)
-        self.set_rc(4, 1500)
+        self.fly_compass_learning_manoeuvres()
         return new_compass_ofs_x
 
     def CompassLearnDisabledDoesNotSave(self):
@@ -24025,11 +27015,81 @@ return update()
         })
         self.set_parameter("COMPASS_LEARN", 2)  # 2 is Copy-from-EKF
 
-        # commence silly flying to try to give the EKF as much
-        # information as possible for it to converge its estimation;
-        # there's a 5e-6 check before we consider the offsets good!
-        self.set_rc(4, 1450)
-        self.set_rc(1, 1450)
+        self.fly_compass_learning_manoeuvres()
+
+        self.do_RTL()
+        # both compasses should have been learned and saved on that disarm:
+        expected_offsets = {
+            "COMPASS_OFS_X": new_compass_ofs_x,
+            "COMPASS_OFS2_X": new_compass2_ofs_x,
+        }
+        self.assert_parameter_values(expected_offsets, epsilon=30)
+        self.assert_EV_count(EKF_MAG_OFFSETS_SAVED, 1)
+        self.reboot_sitl()
+        self.assert_parameter_values(expected_offsets, epsilon=30)
+
+    def CompassLearnAffinityFailRecover(self):
+        '''check EKF-learned offsets are saved to the right compass after a compass fails and recovers'''
+        # with EK3 compass affinity the core pinned to compass 1 moves to
+        # compass 2 when compass 1 fails and returns to compass 1 when it
+        # recovers.  The offsets saved at disarm must still belong to the
+        # compass they were learned for.
+        self.set_parameters({
+            "EK3_AFFINITY": 4,  # 4 is EnableCompassAffinity
+            "EK3_IMU_MASK": 3,  # two IMUs, so two cores, so two compasses
+        })
+        self.reboot_sitl()
+
+        self.wait_ready_to_arm()
+        self.takeoff(30, mode='ALT_HOLD')
+        self.set_parameter('COMPASS_USE3', 0)
+        # the firmware is about to learn and save these, so set them to
+        # the values they already have; that way the suite knows what to
+        # restore them to at context pop time.  set_and_save_offsets()
+        # writes all three axes, not just the one we assert on:
+        self.set_parameters(self.get_parameters([
+            "COMPASS_OFS_X", "COMPASS_OFS_Y", "COMPASS_OFS_Z",
+            "COMPASS_OFS2_X", "COMPASS_OFS2_Y", "COMPASS_OFS2_Z",
+            "COMPASS_OFS3_X", "COMPASS_OFS3_Y", "COMPASS_OFS3_Z",
+        ]))
+        original_compass_ofs_x = self.get_parameter("COMPASS_OFS_X")
+        new_compass_ofs_x = 200
+        new_compass2_ofs_x = -150
+        self.set_parameters({
+            "SIM_MAG1_OFS_X": new_compass_ofs_x,
+            "SIM_MAG2_OFS_X": new_compass2_ofs_x,
+        })
+        self.set_parameter("COMPASS_LEARN", 2)  # 2 is Copy-from-EKF
+
+        self.fly_compass_learning_manoeuvres()
+
+        # fail compass 1; the core using it switches to compass 2 and
+        # has to learn compass 2's field from scratch
+        self.set_parameter("SIM_MAG1_FAIL", 1)
+        self.wait_statustext("EKF3 IMU0 switching to compass 1", timeout=60)
+        self.fly_compass_learning_manoeuvres()
+
+        # compass 1 recovers and affinity returns the core to it
+        self.context_collect('STATUSTEXT')
+        self.set_parameter("SIM_MAG1_FAIL", 0)
+        self.wait_statustext("EKF3 IMU0 switching to compass 0", check_context=True, timeout=60)
+        self.delay_sim_time(15, reason="compass 1 to be used again")
+
+        self.do_RTL()
+        # compass 2's offsets were learned and must be saved to compass 2
+        self.assert_parameter_value("COMPASS_OFS2_X", new_compass2_ofs_x, epsilon=30)
+        # compass 1 has had little time to relearn since it recovered, so
+        # its offsets are either unchanged or correct, but must never be
+        # compass 2's offsets
+        ofs_x = self.get_parameter("COMPASS_OFS_X")
+        if abs(ofs_x - original_compass_ofs_x) > 30 and abs(ofs_x - new_compass_ofs_x) > 30:
+            raise NotAchievedException(
+                "COMPASS_OFS_X=%f is neither the original (%f) nor the learned (%f) offset" %
+                (ofs_x, original_compass_ofs_x, new_compass_ofs_x))
+
+    def fly_compass_learning_manoeuvres(self):
+        '''commence silly flying to give the EKF as much information as possible to converge its compass offset estimates'''
+        self.set_rc_from_map({4: 1450, 1: 1450})
         for i in range(0, 5):  # we descend through all of this:
             self.change_mode('LOITER')
             self.delay_sim_time(10, reason="compass learn data to accumulate")
@@ -24042,20 +27102,7 @@ return update()
             for i in 1, 2, 4:
                 self.set_rc(i, j)
                 self.delay_sim_time(10, reason="compass learn data to accumulate")
-        self.set_rc(1, 1500)
-        self.set_rc(2, 1500)
-        self.set_rc(4, 1500)
-
-        self.do_RTL()
-        # both compasses should have been learned and saved on that disarm:
-        expected_offsets = {
-            "COMPASS_OFS_X": new_compass_ofs_x,
-            "COMPASS_OFS2_X": new_compass2_ofs_x,
-        }
-        self.assert_parameter_values(expected_offsets, epsilon=30)
-        self.assert_EV_count(EKF_MAG_OFFSETS_SAVED, 1)
-        self.reboot_sitl()
-        self.assert_parameter_values(expected_offsets, epsilon=30)
+        self.set_rc_from_map({1: 1500, 2: 1500, 4: 1500})
 
     def CompassLearnCopyFromSIM(self):
         '''test COMPASS_LEARN=2 saves the ideal offsets from the SIM AHRS backend'''
@@ -24117,8 +27164,7 @@ return update()
 
         self.set_rc(4, 2000)
         self.wait_armed()
-        self.set_rc(4, 1500)
-        self.set_rc(3, 2000)
+        self.set_rc_from_map({4: 1500, 3: 2000})
         self.wait_altitude(300, 20000, relative=True, timeout=10000)
         self.hover()
         self.set_rc(4, 1000)
@@ -24128,8 +27174,7 @@ return update()
 
         self.set_rc(3, 2000)
         self.wait_altitude(300, 20000, relative=True)
-        self.set_rc(3, 1000)
-        self.set_rc(4, 1000)
+        self.set_rc_from_map({3: 1000, 4: 1000})
         self.progress("Checking we disarm")
         self.wait_disarmed(timeout=20)
         self.set_rc(4, 1500)
@@ -24839,20 +27884,17 @@ return update()
         WaitAndMaintainAttitude(self, 0, -30, epsilon=1, minimum_duration=10, timeout=60).run()
 
         self.start_subtest("Full left stick")
-        self.set_rc(2, 1500)
-        self.set_rc(1, 1000)
+        self.set_rc_from_map({2: 1500, 1: 1000})
         WaitAndMaintainAttitude(self, -30, 0, epsilon=1).run()
 
         self.start_subtest("Circular angle")
-        self.set_rc(2, 1000)
-        self.set_rc(1, 1000)
+        self.set_rc_from_map({2: 1000, 1: 1000})
         # this is some sort of circular-angle shenanigans / frame
         # translation weirdness:
         WaitAndMaintainAttitude(self, -20, -23, epsilon=1, timeout=120).run()
 
         self.start_subtest("Center the sticks")
-        self.set_rc(2, 1500)
-        self.set_rc(1, 1500)
+        self.set_rc_from_map({2: 1500, 1: 1500})
         WaitAndMaintainAttitude(self, 0, 0, epsilon=1).run()
 
         self.do_RTL()
@@ -25472,6 +28514,8 @@ return update, 1000
             self.WPArcs,
             self.BatteryFailsafeTwoStage,
             self.BatteryFailsafeBrakeLand,
+            self.BatteryFailsafeTwoStageBrakeLandRTL,
+            self.BatteryFailsafeTwoStageSmartRTLDoLandStart,
             self.MinAltFenceAvoid,
             self.FenceFloorEnabledLanding,
             self.FenceUpload_MissionItem,
@@ -25480,6 +28524,7 @@ return update, 1000
             self.SimpleMode,
             self.LandRepositionSpeed,
             self.LoiterFlowBrakeOvershoot,
+            self.LoiterCoordinatedTurn,
             self.Gripper,
             self.BaseLoggingRates,
             self.GPSViconSwitching,
@@ -25487,6 +28532,7 @@ return update, 1000
             self.Parachute,
             self.MANUAL_CONTROL,
             self.PosHoldDesiredAttitudeMonotonic,
+            self.AcroToStabilizeAttitudeTargetRunaway,
             self.RangeFinderDriversMaxAlt_LightwareSerial,
             self.RangeFinderPowerDown,
             self.PAUSE_CONTINUE,
@@ -25543,6 +28589,8 @@ return update, 1000
             self.OSDFirstBackendFails,
             self.TestEKF3CompassFailover,
             self.EKF3SRCPerCore,
+            self.EKF3SRCPerCoreSelection,
+            self.ToyModeDescentLimit,
         ])
         return ret
 
@@ -25551,6 +28599,7 @@ return update, 1000
         ret = ([
             self.GuidedSubModeChange,
             self.PayloadPlaceMission,
+            self.PayloadPlaceManualReleaseDelay,
             self.TerrainFailsafe,
             self.BatteryFailsafeTerminate,
             self.GainBackoffTakeoff,
@@ -25579,7 +28628,14 @@ return update, 1000
             Test(self.GyroFFTHarmonic, attempts=4, speedup=8),
             Test(self.GyroFFTAverage, attempts=1, speedup=8),
             self.CRSF,
+            self.CRSFLinkRate,
             self.SerialPassthroughRCIN,
+            self.CRSFParameterMenu,
+            self.CRSFParameterMenuScripted,
+            self.CRSFParameterMenuUnusedSlot,
+            self.CRSFParameterMenuChunks,
+            self.CRSFParameterMenuLongCommandReply,
+            self.CRSFParameterMenuFolderLimits,
             self.GSF,
             self.SIMCompare,
             self.WatchAlts,
@@ -25611,6 +28667,7 @@ return update, 1000
             self.PayloadPlaceMissionOpenGripper,
             self.PrecisionLoiterCompanion,
             self.BackupFence,
+            self.BackupFenceDuringManualRecovery,
             self.CorrectedDeltaVelocity,
             self.TakeoffGroundEffectAlt,
             self.BaroGroundEffectRangefinderSwitch,
@@ -25623,6 +28680,7 @@ return update, 1000
             self.UBloxNoSaveEveryBoot,
             self.UBloxNavSolInSavedConfig,
             self.UBloxConfigWhileArmed,
+            self.UBloxX20GNSSMode,
             self.AirModeLanding,
             self.TestLocalHomePosition,
             self.TestGripperMission,
@@ -25653,9 +28711,11 @@ return update, 1000
             self.GuidedWeatherVane,
             self.LoggingFormat,
             self.CommonOrigin,
+            self.EKF2YawAt90Degrees,
             self.RC_OPTIONS_1_FS_THR_ENABLE_0,
             self.CompassLearnCopyFromEKFAffinity,
             self.CompassLearnDisabledDoesNotSave,
+            self.CompassLearnAffinityFailRecover,
             self.AHRSAutoTrim,
             self.AHRSTrim,
             self.PeriphMultiUARTTunnel,
@@ -25828,10 +28888,73 @@ return update, 1000
             # post-test reboot_sitl() location check passes
             self.customise_SITL_commandline([])
 
+    def DroneCANLuaRequest(self):
+        '''check Lua DroneCAN requests get every reply across the transfer ID wrap'''
+        self.install_script_content_context("dronecan_request.lua", """
+local GETSET_ID = 11
+local GETSET_SIG = uint64_t(0xA7B622F9, 0x39D1A4D5)
+local NODESTATUS_ID = 341
+local NODESTATUS_SIG = uint64_t(0x0F0868D0, 0xC1A7C6F1)
+local NUM_REQUESTS = 40 -- more than the 32 transfer IDs
+
+local nodestatus = DroneCAN_Handle(0, NODESTATUS_SIG, NODESTATUS_ID)
+nodestatus:subscribe()
+local getset = DroneCAN_Handle(0, GETSET_SIG, GETSET_ID)
+
+local node = nil
+local sent = 0
+local replies = 0
+local sent_ms = nil
+
+function update()
+  if node == nil then
+    local payload, nodeid = nodestatus:check_message()
+    if payload then
+      node = nodeid
+    end
+    return update, 100
+  end
+  if sent_ms then
+    if getset:check_message() then
+      replies = replies + 1
+      sent_ms = nil
+    elseif millis() - sent_ms > uint32_t(500) then
+      gcs:send_text(6, string.format("DCREQ: no reply to request %u", sent))
+      sent_ms = nil
+    else
+      return update, 10
+    end
+  end
+  if sent == NUM_REQUESTS then
+    gcs:send_text(6, string.format("DCREQ: %u/%u replies", replies, NUM_REQUESTS))
+    return
+  end
+  -- GetSet request for parameter index 0
+  if getset:request(node, string.pack("<BB", 0, 0)) then
+    sent = sent + 1
+    sent_ms = millis()
+  end
+  return update, 10
+end
+
+return update()
+""")
+        self.set_parameters({
+            "CAN_P1_DRIVER": 1,
+            "SCR_ENABLE": 1,
+        })
+        self.context_collect('STATUSTEXT')
+        self.reboot_sitl()
+        text = self.wait_text(r"DCREQ: \d+/\d+ replies", regex=True, timeout=60, check_context=True)
+        replies, requests = text.split()[1].split("/")
+        if replies != requests:
+            raise NotAchievedException(f"Missing DroneCAN replies: {text}")
+
     def testcan(self):
         ret = ([
             self.CANGPSCopterMission,
             self.TestLogDownloadMAVProxyCAN,
+            self.DroneCANLuaRequest,
         ])
         return ret
 

@@ -672,11 +672,17 @@ void Plane::update_alt()
             tecs_target_alt_cm = MAX(tecs_target_alt_cm, prev_WP_loc.alt - home.alt) + (g2.rtl_climb_min+10)*100;
         }
 
+        if ((flight_stage == AP_FixedWing::FlightStage::TAKEOFF ||
+             flight_stage == AP_FixedWing::FlightStage::ABORT_LANDING) &&
+            !TECS_controller.pitch_min_is_set()) {
+            // No code gave TECS a pitch minimum for this run. Give the takeoff value.
+            TECS_controller.set_pitch_min(0.01f * get_takeoff_pitch_min_cd());
+        }
+
         TECS_controller.update_pitch_throttle(tecs_target_alt_cm,
                                                  target_airspeed_cm,
                                                  flight_stage,
                                                  distance_beyond_land_wp,
-                                                 get_takeoff_pitch_min_cd(),
                                                  throttle_nudge,
                                                  tecs_hgt_afe(),
                                                  aerodynamic_load_factor,
@@ -1003,9 +1009,26 @@ bool Plane::set_land_descent_rate(float descent_rate_ms)
 // Allow for scripting to have control over the crosstracking when exiting and resuming missions or guided flight
 // It's up to the Lua script to ensure the provided location makes sense
 bool Plane::set_crosstrack_start(const Location &new_start_location)
-{        
+{
     prev_WP_loc = new_start_location;
     auto_state.crosstrack = true;
+    return true;
+}
+
+// Allow scripting to temporarily fly a direct current-position-to-target line
+// (crosstrack disabled) instead of following the prev_WP_loc -> next_WP_loc leg,
+// without touching prev_WP_loc itself - unlike set_crosstrack_start() above, this
+// leaves the vertical glide-slope calculation (which also reads prev_WP_loc)
+// undisturbed. The script is responsible for saving/restoring the prior state.
+bool Plane::set_crosstrack_enabled(bool enabled)
+{
+    auto_state.crosstrack = enabled;
+    return true;
+}
+
+bool Plane::get_crosstrack_enabled(bool &enabled) const
+{
+    enabled = auto_state.crosstrack;
     return true;
 }
 

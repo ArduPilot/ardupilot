@@ -322,7 +322,12 @@ void NavEKF3_core::setAidingMode()
         }
         case AID_RELATIVE: {
             // Check if the fusion has timed out (flow measurements have been rejected for too long)
-            bool flowFusionTimeout = ((imuSampleTime_ms - prevFlowFuseTime_ms) > 5000);
+            // time the tilt check withheld flow for was not spent rejecting it, so it does not count while
+            // the vehicle flies. One that is not flying, such as a copter held tilted by hand before a
+            // throw, keeps the timeout: its restart at zero is nearer the truth than what the IMU carries
+            const uint32_t flowUnfused_ms = imuSampleTime_ms - prevFlowFuseTime_ms;
+            const uint32_t flowWithheldCounted_ms = (dal.get_time_flying_ms() > 0) ? MIN(flowWithheld_ms, flowUnfused_ms) : 0;
+            bool flowFusionTimeout = (flowUnfused_ms - flowWithheldCounted_ms) > 5000;
             // Check if the fusion has timed out (body odometry measurements have been rejected for too long)
             bool bodyOdmFusionTimeout = ((imuSampleTime_ms - bodyOdm.prevFuseTime_ms) > 5000);
             // Enable switch to absolute position mode if GPS or range beacon data is available
@@ -444,7 +449,12 @@ void NavEKF3_core::setAidingMode()
             lastKnownPositionNE.y = stateStruct.position.y;
             // initialise filtered altitude used to provide a takeoff reference to current baro on disarm
             // this reduces the time required for the baro noise filter to settle before the filtered baro data can be used
-            meaHgtAtTakeOff = baroDataDelayed.hgt;
+            meaHgtAtTakeOff = baroDataDelayed.hgt - baroHgtOffset;
+            if (activeHgtSource == AP_NavEKF_Source::SourceZ::BARO &&
+                (frontend->_originHgtMode & (1 << 0)) && (frontend->_originHgtMode & (1 << 2))) {
+                // baro height is fused with the EKF origin height correction applied to the measurement
+                meaHgtAtTakeOff += (ftype)(ekfGpsRefHgt - 0.01 * (double)EKF_origin.alt);
+            }
             // reset the vertical position state to faster recover from baro errors experienced during touchdown
             stateStruct.position.z = -meaHgtAtTakeOff;
             // store the current height to be used to keep reporting
@@ -463,6 +473,7 @@ void NavEKF3_core::setAidingMode()
                 // Reset time stamps
                 flowValidMeaTime_ms = imuSampleTime_ms;
                 prevFlowFuseTime_ms = imuSampleTime_ms;
+                flowWithheld_ms = 0;
             } else
 #endif
                 if (readyToUseBodyOdm()) {
@@ -553,13 +564,6 @@ bool NavEKF3_core::useAirspeed(void) const
 {
     const auto *airspeed = dal.airspeed();
     return airspeed != nullptr && airspeed->healthy(selected_airspeed) && airspeed->use(selected_airspeed);
-}
-
-// return true if we should use the range finder sensor
-bool NavEKF3_core::useRngFinder(void) const
-{
-    // TO-DO add code to set this based in setting of optical flow use parameter and presence of sensor
-    return true;
 }
 
 #if EK3_FEATURE_OPTFLOW_FUSION

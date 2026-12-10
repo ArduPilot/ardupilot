@@ -161,12 +161,6 @@ public:
     // return false if ground height is not being estimated.
     bool getHAGL(float &HAGL) const;
 
-    // return the Euler roll, pitch and yaw angle in radians
-    void getEulerAngles(Vector3f &eulers) const;
-
-    // return the transformation matrix from XYZ (body) to NED axes
-    void getRotationBodyToNED(Matrix3f &mat) const;
-
     // return the quaternions defining the rotation from XYZ (body) to NED axes
     void getQuaternionBodyToNED(int8_t instance, Quaternion &quat) const;
 
@@ -343,8 +337,8 @@ public:
      */
     void requestYawReset(void);
 
-    // set position, velocity and yaw sources to either 0=primary, 1=secondary, 2=tertiary
-    void setPosVelYawSourceSet(uint8_t source_set_idx);
+    // set position, velocity and yaw sources to either 0=primary, 1=secondary, 2=tertiary, returning false if not selected
+    bool setPosVelYawSourceSet(uint8_t source_set_idx);
 
     // write EKF information to on-board logs
     void Log_Write();

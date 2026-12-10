@@ -299,6 +299,8 @@ BUILD_OPTIONS = [
     Feature('Plane', 'PLANE_BLACKBOX', 'AP_PLANE_BLACKBOX_LOGGING', 'Enable Blackbox logging', 0, None),
     Feature('Plane', 'AP_TX_TUNING', 'AP_TUNING_ENABLED', 'Enable TX-based tuning parameter adjustments', 0, None),
     Feature('Plane', 'PLANE_GUIDED_SLEW', 'AP_PLANE_OFFBOARD_GUIDED_SLEW_ENABLED', 'Enable Offboard-guided slew commands', 0, None),  # NOQA: E501
+    Feature('Plane', 'AP_OASCRIPTING', 'AP_OA_SCRIPTING_ENABLED', 'Enable Scripted Detect and Avoid (DAA)', 0, 'SCRIPTING,AC_AVOID,AP_AVOIDANCE'),  # NOQA: E501
+    Feature('Plane', 'AP_OASCRIPTING_OADB', 'AP_OA_SCRIPTING_OADB_ENABLED', 'Enable proximity and AIS obstacles in Scripted DAA', 0, 'AP_OASCRIPTING'),  # NOQA: E501
     Feature('Plane', 'PLANE_GLIDER_PULLUP', 'AP_PLANE_GLIDER_PULLUP_ENABLED', 'Enable Glider pullup support', 0, None),
     Feature('Plane', 'QUICKTUNE', 'AP_QUICKTUNE_ENABLED', 'Enable VTOL quicktune', 0, None),
     Feature('Plane', 'AUTOLAND_MODE', 'MODE_AUTOLAND_ENABLED', 'Enable Fixed Wing Autolanding mode', 0, None),
@@ -472,6 +474,10 @@ BUILD_OPTIONS = [
     Feature('MAVLink', 'MAV_SERVO_RELAY', 'AP_MAVLINK_SERVO_RELAY_ENABLED', 'Enable ServoRelay MAVLink messages', 0, 'SERVORELAY_EVENTS'),  # noqa
     Feature('MAVLink', 'MAV_MSG_SERIAL_CONTROL', 'AP_MAVLINK_MSG_SERIAL_CONTROL_ENABLED', 'Enable Serial Control MAVLink messages', 0, None),  # noqa
     Feature('MAVLink', 'MAVLINK_MSG_MISSION_REQUEST', 'AP_MAVLINK_MSG_MISSION_REQUEST_ENABLED', 'Enable MISSION_REQUEST MAVLink messages', 0, None),  # noqa
+    Feature('MAVLink', 'MAVLINK_MSG_MISSION_ITEM', 'AP_MAVLINK_MSG_MISSION_ITEM_ENABLED', 'Enable deprecated MISSION_ITEM MAVLink message', 0, None),  # noqa
+    Feature('MAVLink', 'MAVLINK_MISSION_SET_CURRENT', 'AP_MAVLINK_MISSION_SET_CURRENT_ENABLED', 'Enable superseded MISSION_SET_CURRENT MAVLink message', 0, None),  # noqa
+    Feature('MAVLink', 'MAVLINK_MSG_SET_MODE', 'AP_MAVLINK_MSG_SET_MODE_ENABLED', 'Enable superseded SET_MODE MAVLink message', 0, None),  # noqa
+    Feature('MAVLink', 'MAVLINK_SET_GPS_GLOBAL_ORIGIN', 'AP_MAVLINK_SET_GPS_GLOBAL_ORIGIN_MESSAGE_ENABLED', 'Enable superseded SET_GPS_GLOBAL_ORIGIN MAVLink message', 0, None),  # noqa
     Feature('MAVLink', 'MAVLINK_MSG_RC_CHANNELS_RAW', 'AP_MAVLINK_MSG_RC_CHANNELS_RAW_ENABLED', 'Enable RC_CHANNELS_RAW MAVLink messages', 0, None),  # noqa
     Feature('MAVLink', 'AP_MAVLINK_FTP_ENABLED', 'AP_MAVLINK_FTP_ENABLED', 'Enable MAVLink FTP protocol', 0, None),  # noqa
     Feature('MAVLink', 'MAV_CMD_SET_HAGL', 'AP_MAVLINK_MAV_CMD_SET_HAGL_ENABLED', 'Enable MAVLink HAGL command', 0, None),  # noqa

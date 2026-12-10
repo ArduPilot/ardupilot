@@ -616,8 +616,7 @@ void AR_WPNav::update_limits()
     }
 
     // update limits
-    // Note this won't be applied to s-curve legs until the next waypoint, or (in 
-    // the case of fast waypoints, the waypoint-after-next)
+    // Note: accel/jerk changes cannot be applied to the current leg's s-curve mid-track without resetting progress
     const float accel_max = get_accel_max();
     const float jerk_max = get_jerk_max();
     const float speed_max = MAX(_base_speed_max, _nudge_speed_max);
@@ -640,9 +639,22 @@ void AR_WPNav::update_limits()
     // update position controller.
     _pos_control.set_limits(speed_max, accel_max, lat_accel_max, jerk_max);
 
-    // change track speed
+    // change track speed for the current leg (accel/jerk cannot change mid-track without resetting progress)
     _scurve_this_leg.set_speed_max(_pos_control.get_speed_max(), _pos_control.get_speed_max(), _pos_control.get_speed_max());
-    _scurve_next_leg.set_speed_max(_pos_control.get_speed_max(), _pos_control.get_speed_max(), _pos_control.get_speed_max());
+
+    // update next leg limits. Accel and jerk can only be changed before blending with the _scurve_next_leg
+    if (_fast_waypoint && _orig_and_dest_valid) {
+        if (!_scurve_next_leg.set_limits(_pos_control.get_speed_max(),
+                                         _pos_control.get_speed_max(),
+                                         _pos_control.get_speed_max(),
+                                         _pos_control.get_accel_max(),
+                                         _pos_control.get_accel_max(),
+                                         _pos_control.get_accel_max(),
+                                         AR_WPNAV_SNAP_MAX,
+                                         _pos_control.get_jerk_max())) {
+            _scurve_next_leg.set_speed_max(_pos_control.get_speed_max(), _pos_control.get_speed_max(), _pos_control.get_speed_max());
+        }
+    }
 }
 
 float AR_WPNav::get_accel_max() const

@@ -392,6 +392,52 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
         '''Check extended sys state works'''
         self.EXTENDED_SYS_STATE_SLT()
 
+    def QRTLDistanceHandoff(self):
+        """Keep flying in RTL while outbound inside the QRTL stopping radius."""
+        self.set_parameters({
+            "FENCE_ENABLE": 0,
+            "FENCE_AUTOENABLE": 0,
+            "Q_RTL_MODE": 1,
+            "Q_RTL_ALT": 20,
+            "RTL_ALTITUDE": 80,
+            "RTL_RADIUS": 80,
+            "Q_TRANS_DECEL": 0.8,
+        })
+        self.start_flying_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 80),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 1200, 0, 80),
+        ])
+        self.wait_distance_to_home(195, 220, timeout=100)
+        self.change_mode('RTL')
+
+        # The distance trigger is eligible after one second, while the
+        # aircraft is still turning back toward home.
+        self.delay_sim_time(2, reason="Give the outbound QRTL distance check time to run")
+        self.assert_mode_is('RTL')
+
+        self.wait_mode('QRTL', timeout=60)
+        self.wait_disarmed(timeout=180)
+
+    def QRTLRadiusHandoffFromHover(self):
+        """Switch to QRTL from a hover inside RTL_RADIUS above Q_RTL_ALT."""
+        self.set_parameters({
+            "Q_RTL_MODE": 1,
+            "Q_RTL_ALT": 15,
+            "RTL_ALTITUDE": 60,
+            "RTL_RADIUS": 75,
+        })
+        self.takeoff(35, 'QLOITER')
+        self.set_rc(2, 1300)
+        self.wait_distance_to_home(25, 40, timeout=30)
+        self.set_rc(2, 1500)
+        self.wait_groundspeed(0, 1)
+        self.wait_distance_to_home(25, 60)
+        self.wait_altitude(30, 45, relative=True)
+
+        self.change_mode('RTL')
+        self.wait_mode('QRTL', timeout=4)
+        self.wait_disarmed(timeout=90)
+
     def QRTLGradualAltDescent(self):
         '''check gradual descent to RTL_ALTITUDE in QRTL'''
         qrtl_alt = 20
@@ -590,19 +636,39 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
                 super(MonitorQRTLTerrainEntryError, self).__init__(suite)
                 self.max_entry_error = max_entry_error  # metres
                 self.seen_sample = False
+                # consecutive samples over the limit; see need_consecutive
+                self.over = 0
+                # one sample is not enough to fail on: the ramp is set up
+                # on the first controller iteration after the mode
+                # change, so a NAV_CONTROLLER_OUTPUT emitted in the entry
+                # tick itself still carries the pre-ramp target - the
+                # whole Q_RTL_ALT gap - and arrives here if it was still
+                # queued when the hook went in.  A ramp which really
+                # mixed frames biases every sample in the window, not
+                # one, so requiring two in a row costs no sensitivity.
+                self.need_consecutive = 2
 
             def process(self, mav, m):
                 if m.get_type() != 'NAV_CONTROLLER_OUTPUT':
                     return
                 self.seen_sample = True
                 self.progress("QRTL terrain entry: alt_error=%.1f" % m.alt_error)
-                if abs(m.alt_error) > self.max_entry_error:
-                    raise NotAchievedException(
-                        "QRTL target altitude jumped by %.1fm on entry over "
-                        "sloping terrain (max %.1fm); the approach ramp is "
-                        "mixing altitude frames" % (m.alt_error, self.max_entry_error))
+                if abs(m.alt_error) <= self.max_entry_error:
+                    self.over = 0
+                    return
+                self.over += 1
+                if self.over < self.need_consecutive:
+                    return
+                raise NotAchievedException(
+                    "QRTL target altitude jumped by %.1fm on entry over "
+                    "sloping terrain (max %.1fm, %u samples in a row); the "
+                    "approach ramp is mixing altitude frames" %
+                    (m.alt_error, self.max_entry_error, self.over))
 
         self.context_push()
+        # drop whatever is already buffered, so the monitor starts from
+        # messages the vehicle sent after it entered the mode
+        self.drain_mav()
         monitor = MonitorQRTLTerrainEntryError(self)
         self.install_message_hook_context(monitor)
         self.delay_sim_time(5, reason="sample QRTL entry altitude error")
@@ -708,6 +774,83 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
         self.wait_disarmed()
         self.reboot_sitl()  # far from home
 
+    def QAUTOTUNEYawRepoint(self):
+        '''check QAutoTune survives a slow position-hold yaw re-point'''
+        # beyond 5m of drift position hold commands a yaw re-point; the
+        # low yaw acceleration here makes its traverse outlast the
+        # failed-to-level timeout while staying under the rate-based
+        # deferral threshold
+        self.set_parameters({
+            "Q_A_ACC_Y_MAX": 5,
+            "Q_AUTOTUNE_AXES": 3,  # roll and pitch only
+            # adjust tune so QAUTOTUNE can cope:
+            "Q_AUTOTUNE_AGGR": 0.1,
+            "Q_AUTOTUNE_MIN_D": 0.0004,
+            "Q_A_RAT_RLL_P": 0.15,
+            "Q_A_RAT_RLL_I": 0.25,
+            "Q_A_RAT_RLL_D": 0.002,
+            "Q_A_RAT_PIT_P": 0.15,
+            "Q_A_RAT_PIT_I": 0.25,
+            "Q_A_RAT_PIT_D": 0.002,
+            "Q_A_RAT_YAW_P": 0.18,
+            "Q_A_RAT_YAW_I": 0.018,
+            "Q_A_ANG_RLL_P": 4.5,
+            "Q_A_ANG_PIT_P": 4.5,
+        })
+
+        self.takeoff(15, mode='GUIDED')
+        self.hover()
+        self.change_mode("QLOITER")
+
+        # record how far the vehicle drifts and yaws away from where
+        # autotune starts, so the test fails if the re-point it exists
+        # for stops happening, rather than passing without exercising it
+        start_pos = self.assert_receive_message('GLOBAL_POSITION_INT')
+        start_yaw = math.degrees(self.assert_receive_message('ATTITUDE').yaw)
+        extremes = {"drift": 0.0, "yaw_change": 0.0}
+
+        def record_extremes(mav, m):
+            t = m.get_type()
+            if t == 'GLOBAL_POSITION_INT':
+                extremes["drift"] = max(extremes["drift"], self.get_distance_int(start_pos, m))
+            elif t == 'ATTITUDE':
+                change = abs((math.degrees(m.yaw) - start_yaw + 180) % 360 - 180)
+                extremes["yaw_change"] = max(extremes["yaw_change"], change)
+
+        self.context_push()
+        self.install_message_hook_context(record_extremes)
+        tstart = self.get_sim_time()
+        self.context_collect('STATUSTEXT')
+        self.change_mode("QAUTOTUNE")
+        self.wait_text(
+            "AutoTune: (Success|Failed to level).*",
+            timeout=5000,
+            check_context=True,
+            regex=True,
+        )
+        self.context_pop()
+        self.progress("drifted up to %.1fm and yawed up to %.0fdeg from the start" %
+                      (extremes["drift"], extremes["yaw_change"]))
+        if self.re_match.group(1) != "Success":
+            raise NotAchievedException("autotune did not succeed")
+        # position hold only re-points beyond 5m of drift, and then by
+        # at least 90deg while tuning pitch (seen: 11.2m, 140deg)
+        if extremes["drift"] < 5:
+            raise NotAchievedException("only drifted %.1fm; no yaw re-point was exercised" %
+                                       extremes["drift"])
+        if extremes["yaw_change"] < 90:
+            raise NotAchievedException("only yawed %.0fdeg; no large yaw re-point was exercised" %
+                                       extremes["yaw_change"])
+        self.progress("AUTOTUNE OK (%u seconds)" % (self.get_sim_time() - tstart))
+
+        # leave QAUTOTUNE before disarming so the tuned gains are not saved
+        self.change_mode("QLOITER")
+        self.disarm_vehicle(force=True)
+        self.reboot_sitl()  # may have drifted far from home
+
+    def hover(self, hover_throttle=1500):
+        self.set_rc(3, hover_throttle)
+
     def takeoff(self, height, mode, timeout=30):
         """climb to specified height and set throttle to 1500"""
         self.set_current_waypoint(0, check_afterwards=False)
@@ -754,9 +897,7 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
         """Wait for level flight."""
         tstart = self.get_sim_time()
         self.progress("Waiting for level flight")
-        self.set_rc(1, 1500)
-        self.set_rc(2, 1500)
-        self.set_rc(4, 1500)
+        self.set_rc_from_map({1: 1500, 2: 1500, 4: 1500})
         while self.get_sim_time_cached() < tstart + timeout:
             m = self.assert_receive_message('ATTITUDE')
             roll = math.degrees(m.roll)
@@ -1057,6 +1198,8 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
         return {
             "FRSkyPassThrough": "Currently failing",
             "ConfigErrorLoop": "failing because RC values not settable",
+            "KalaupapaCanyonRun": "long-running scenic mission; run explicitly",
+            "VTOLMissionItemTypes": "flies missions for MAVProxy's drawing tests; run explicitly",
         }
 
     def BootInAUTO(self):
@@ -1373,7 +1516,7 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
         self.wait_location(loc, timeout=120, accuracy=100, height_accuracy=None)
         self.progress("Triggering failsafe")
         self.set_parameter('BATT_LOW_VOLT', 50)
-        self.wait_mode(25)  # LoiterAltQLand
+        self.wait_mode("LOITERALTQLAND")
         self.drain_mav()
         m = self.assert_receive_message('POSITION_TARGET_GLOBAL_INT', very_verbose=True)
         q_rtl_alt = self.get_parameter('Q_RTL_ALT')
@@ -1435,7 +1578,7 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
 
         self.progress("Triggering failsafe")
         self.set_parameter('BATT_LOW_VOLT', 50)
-        self.wait_mode(25)  # LoiterAltQLand
+        self.wait_mode("LOITERALTQLAND")
         terrain_alt = self.get_terrain_height(verbose=True)
         self.drain_mav()
         m = self.assert_receive_message('POSITION_TARGET_GLOBAL_INT', very_verbose=True)
@@ -1493,6 +1636,78 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             if value_before != value_after:
                 raise NotAchievedException("Changed throttle output on mode change to QHOVER")
         self.disarm_vehicle()
+
+    def TailsitterTransition(self):
+        '''simple transition for tailsitter'''
+        self.customise_SITL_commandline(
+            [],
+            defaults_filepath=self.model_defaults_filepath('plane-tailsitter'),
+            model="plane-tailsitter",
+            wipe=True,
+        )
+        self.reboot_sitl()
+
+        self.fly_simple_transition('Transition FW done')
+
+        self.assert_transition_state_logging((10, 11, 12), [10, 12, 11, 10])
+
+    def assert_transition_state_logging(self, allowed_states, expected_states):
+        '''check that QTUN.Trn in the current onboard log only took values
+        from allowed_states and passed through expected_states in order'''
+        dfreader = self.dfreader_for_current_onboard_log()
+        states = []
+        while True:
+            m = dfreader.recv_match(type='QTUN')
+            if m is None:
+                break
+            if len(states) == 0 or states[-1] != m.Trn:
+                states.append(m.Trn)
+        self.progress(f"QTUN.Trn sequence: {states}")
+        if any(s not in allowed_states for s in states):
+            raise NotAchievedException(f"QTUN.Trn {states} not all in {allowed_states}")
+        remaining = iter(states)
+        if not all(s in remaining for s in expected_states):
+            raise NotAchievedException(f"QTUN.Trn {states} does not pass through {expected_states}")
+
+    def fly_simple_transition(self, transition_done_text):
+        '''take off in VTOL, transition to fixed-wing, fly for a while
+        and return in QRTL, failing on any ground strike before the
+        final landing descent and on a hard one at any time'''
+        self.context_push()
+        self.install_message_hook_context(vehicle_test_suite.TestSuite.FailFastHardGroundStrike(self, 5))
+        self.takeoff(30, mode='GUIDED')
+        self.context_push()
+        self.install_message_hook_context(vehicle_test_suite.TestSuite.FailFastStatusText(self, "SIM Hit ground"))
+        self.context_collect('STATUSTEXT')
+        self.set_rc(3, 2000)
+        self.change_mode('FBWA')
+        self.wait_statustext(transition_done_text, check_context=True, timeout=120)
+        self.delay_sim_time(10, reason="fly fixed-wing")
+        self.change_mode('QRTL')
+        self.wait_statustext('Land final started', check_context=True, timeout=300)
+        self.context_pop()
+        self.wait_disarmed(timeout=300)
+        self.context_pop()
+
+    def SLTTransition(self):
+        '''simple transition for separate lift thrust quadplane'''
+        self.fly_simple_transition('Transition done')
+
+        self.assert_transition_state_logging((0, 1, 2), [0, 1, 2])
+
+    def CopterTailsitterTransition(self):
+        '''simple transition for copter tailsitter'''
+        self.customise_SITL_commandline(
+            [],
+            defaults_filepath=self.model_defaults_filepath('quadplane-copter_tailsitter'),
+            model="quadplane-copter_tailsitter",
+            wipe=True,
+        )
+        self.reboot_sitl()
+
+        self.fly_simple_transition('Transition FW done')
+
+        self.assert_transition_state_logging((10, 11, 12), [10, 12, 11, 10])
 
     def CopterTailsitter(self):
         '''copter tailsitter test'''
@@ -2327,6 +2542,51 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
         self.wait_servo_channel_value(3, min_pwm+10, comparator=operator.le, timeout=1)
 
         self.wait_disarmed(timeout=60)
+
+    def VTOLApproachRadiusHighAltitude(self):
+        '''check VTOL approach breakout waits for the altitude scaled loiter radius'''
+        # start high enough that the loiter radius is scaled up significantly,
+        # the radius actually flown is about 1.2 times that requested at 2000m
+        self.customise_SITL_commandline(["--home", "-35.362938,149.165085,2000,0"])
+
+        approach_radius = 450
+        wind_dir = 120
+        alt = 60
+        self.set_parameters({
+            "Q_RTL_MODE": 2,
+            "Q_FW_LND_APR_RAD": approach_radius,
+            "Q_RTL_ALT": alt,
+            "RTL_ALTITUDE": alt,
+            "WP_LOITER_RAD": 80,
+            "SIM_WIND_DIR": wind_dir,
+            "SIM_WIND_SPD": 4,
+        })
+
+        # loiter over home, well inside the approach radius
+        self.takeoff(alt, mode='GUIDED', timeout=100)
+        self.change_mode('LOITER')
+        self.delay_sim_time(90, reason="learn wind for approach direction")
+
+        # The approach is flown into wind, the vehicle breaks out of the loiter
+        # when its heading is 90 degrees before that. Start the RTL such that
+        # the vehicle flies out from inside the approach loiter on about the
+        # breakout heading, it settles about 20 degrees on from the heading at
+        # the mode change. If the unscaled radius were used for the "ensure
+        # radius" check the vehicle would breakout as soon as it passed that
+        # radius.
+        breakout_heading = (wind_dir + 270) % 360
+        self.wait_heading((breakout_heading - 25) % 360, timeout=120)
+
+        self.context_collect('STATUSTEXT')
+        self.change_mode('RTL')
+        self.wait_statustext("Starting VTOL land approach path", check_context=True, timeout=600)
+        dist = self.distance_to_home(use_cached_home=True)
+        min_dist = approach_radius * 1.15
+        self.progress("Breakout at %.1fm from home, want at least %.1fm" % (dist, min_dist))
+        if dist < min_dist:
+            raise NotAchievedException("Breakout inside altitude scaled loiter radius (%.1fm < %.1fm)" % (dist, min_dist))
+
+        self.wait_disarmed(timeout=300)
 
     def MAV_CMD_NAV_TAKEOFF(self):
         '''test issuing takeoff command via mavlink'''
@@ -3277,8 +3537,7 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
         self.wait_ready_to_arm()
 
         self.start_subtest("Should not be able to arm with mid-stick throttle")
-        self.set_rc(3, 1500)
-        self.set_rc(4, 2000)
+        self.set_rc_from_map({3: 1500, 4: 2000})
         w = vehicle_test_suite.WaitAndMaintainDisarmed(self, minimum_duration=10)
         w.run()
         self.set_rc(4, 1500)
@@ -3286,8 +3545,7 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
 
         self.clear_parameter_bit("RC_OPTIONS", 5)
         self.start_subtest("Should be able to arm with mid-stick throttle")
-        self.set_rc(3, 1500)
-        self.set_rc(4, 2000)
+        self.set_rc_from_map({3: 1500, 4: 2000})
         self.wait_armed()
         self.set_rc(4, 1500)
         self.disarm_vehicle()
@@ -3489,10 +3747,20 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
         self.wait_statustext('Land complete', timeout=600)
         self.wait_disarmed(timeout=120) # give quadplane a long time to land
 
+        # A CMTC climb can be ended by quading taking over instead of
+        # running to its STOP/Done pair - the waits above accept either
+        # ending - so each climb quading took over is one fewer STOP/Done
+        # to expect.  Which ending each climb gets is the emergent
+        # behaviour this test says above that it does not police.  Count
+        # the climbs started as before, and discount the endings by the
+        # ones which were overridden.
+        overridden = self.statustext_count_in_collections("TerrAvoid: Quading overrides CMTC")
+        self.progress("CMTC climbs taken over by quading: %u" % overridden)
+
         for (text, count) in [
                 ("TerrAvoid: CMTC loiter", 4),
-                ("TerrAvoid: CMTC STOP", 4),
-                ("TerrAvoid: CMTC Done", 4),
+                ("TerrAvoid: CMTC STOP", max(0, 4 - overridden)),
+                ("TerrAvoid: CMTC Done", max(0, 4 - overridden)),
                 ("TerrAvoid: Quading started", 1),
                 ("TerrAvoid: Quading DONE", 1),
                 ("TerrAvoid: terrain Ok", 1),
@@ -3546,8 +3814,11 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             'Q_TKOFF_RPM_MIN': 900,
             'Q_TKOFF_RPM_MAX': 1100,
         })
+        # take off far enough that the climb outlasts the check's 2s
+        # warning timer: a 1m takeoff finishes while the timer is still
+        # running, so it only sometimes caught the spurious warning
         self.upload_simple_relhome_mission([
-            (mavutil.mavlink.MAV_CMD_NAV_VTOL_TAKEOFF, 0, 0, 1),
+            (mavutil.mavlink.MAV_CMD_NAV_VTOL_TAKEOFF, 0, 0, 5),
             (mavutil.mavlink.MAV_CMD_NAV_VTOL_LAND, 0, 0, 0),
         ])
         self.change_mode('AUTO')
@@ -3586,6 +3857,7 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
 
     def PlaneWindFailsafe(self):
         '''test the plane-wind-failsafe.lua example script'''
+        self.install_lua_coverage_context()
         self.install_example_script_context("plane-wind-failsafe.lua")
         self.set_parameters({
             "SCR_ENABLE": 1,
@@ -3664,6 +3936,8 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
         self.wait_altitude(-5, 1, relative=True, timeout=60)
         self.wait_disarmed(timeout=60)
         self.zero_throttle()
+
+        self.lua_coverage_report(self.script_example_source_path("plane-wind-failsafe.lua"))
 
     def HighServoFunctionDefault(self):
         '''check that stale constructor set_default() is purged when param_overrides are loaded'''
@@ -3846,7 +4120,12 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
         self.delay_sim_time(5, reason="Check throttle output")
         self.context_pop()
 
-        self.do_RTL()
+        # the tilted rotors see axial inflow in forward flight, so the
+        # vehicle may be too close to home for a fixed-wing approach
+        # and fly back in VTOL flight; allow longer than do_RTL does
+        self.change_mode('QRTL')
+        self.wait_disarmed(timeout=100)
+        self.zero_throttle()
 
     def CircuitStatusScript(self):
         '''test CircuitStatus lua driver against a CAN periph'''
@@ -4061,6 +4340,7 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             24: "Thermal",
             25: "Loiter to QLand",
             26: "Autoland",
+            27: "Glide",
         }
         initialising = self.get_mode_from_mode_mapping("INITIALISING")
         self.assert_available_modes(expected_modes, not_user_selectable=[initialising])
@@ -4241,10 +4521,31 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
         self.set_parameters({name: value * 0.1 for name, value in yaw_gains.items()})
         self.set_rc(4, 2000)
         tstart = self.get_sim_time()
+        skipped_for_skew = 0
         while True:
             if self.get_sim_time_cached() - tstart > 60:
-                raise NotAchievedException("Did not get a yaw target well ahead of the vehicle's yaw")
+                raise NotAchievedException(
+                    "Did not get a yaw target well ahead of the vehicle's yaw "
+                    "(%u frame(s) skipped as not simultaneous)" % skipped_for_skew)
             frame = self.get_messages_frame(['HIGH_LATENCY2', 'ATTITUDE_TARGET', 'ATTITUDE'], timeout=10)
+            # the yaw target is slewing hard here by design, so the two
+            # samples have to be simultaneous for the comparison below to
+            # mean anything.  get_messages_frame polls in the order given,
+            # so HIGH_LATENCY2 is sampled first and reads low by the gap
+            # times the slew rate - which on a loaded machine is degrees,
+            # on top of the 0-2 degrees this field loses to its deg/2
+            # truncation.  Both fields are AP_HAL::millis().  The budget
+            # comes out of the 5 degree tolerance below: truncation can
+            # take 2 of it, leaving 3 for the skew, and the target has been
+            # measured slewing at up to 76 deg/s - so 20ms, which costs 2
+            # degrees even at 100 deg/s.  Simultaneous frames are the
+            # normal case; on an idle machine the gap measures 0ms.
+            skew_ms = abs(frame['HIGH_LATENCY2'].timestamp -
+                          frame['ATTITUDE_TARGET'].time_boot_ms)
+            if skew_ms > 20:
+                self.progress("frame samples %ums apart; not comparable" % skew_ms)
+                skipped_for_skew += 1
+                continue
             target_yaw = math.degrees(quaternion.Quaternion(frame['ATTITUDE_TARGET'].q).euler[2]) % 360
             yaw = math.degrees(frame['ATTITUDE'].yaw) % 360
             # yaw targets beyond 180 degrees are negative in the
@@ -4570,6 +4871,185 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
         # believes it is flying:
         self.disarm_vehicle(force=True)
 
+    def KalaupapaCanyonRun(self):
+        '''fly a scenic mission through the canyons around KalaupapaCliffs'''
+        # The mission takes off from the clifftop and:
+        #  - loiters up over the sea for a view of the cliffs (wp 2)
+        #  - loiters down off the mouth of the valley south-east of home (wp 3)
+        #  - runs south up the narrow, winding gorge at ~200-300m AMSL
+        #    between walls rising to 500-1000m (wp 5-12)
+        #  - carries on inland to the head of the canyon (wp 13-15)
+        #  - spirals up out of it to clear the ridge east (wp 16)
+        #  - crosses that ~950m ridge and carries on east over ground
+        #    falling away below it (wp 18-20)
+        #  - turns north where the eastern valley opens out that way
+        #    (wp 21-24)
+        #  - runs north down that valley out to the sea (wp 25-28)
+        #  - flies back along the coast and VTOL-lands at home (wp 29-31)
+        self.install_terrain_handlers_context()
+        self.customise_SITL_commandline(["--home", "KalaupapaCliffs"])
+
+        num_wp = self.load_mission("mission.txt")
+
+        # monitor clearance above the SRTM terrain for the fixed-wing
+        # part of the mission, from the end of the first loiter-up to
+        # the final approach.  SITL's ground is placed relative to
+        # home's altitude, which is ~19m below the SRTM height at home,
+        # so this measure understates the true clearance
+        current_seq = [0]
+        min_clearance = {}  # seq -> (clearance, lat, lng, terrain_alt)
+
+        def record_clearance(mav, m):
+            t = m.get_type()
+            if t == 'MISSION_CURRENT':
+                current_seq[0] = m.seq
+                return
+            if t != 'GLOBAL_POSITION_INT':
+                return
+            seq = current_seq[0]
+            if seq < 3 or seq > 29:
+                return
+            lat = m.lat * 1.0e-7
+            lng = m.lon * 1.0e-7
+            terrain_alt = self.elevationmodel.GetElevation(lat, lng)
+            if terrain_alt is None:
+                return
+            clearance = m.alt * 0.001 - terrain_alt
+            if seq not in min_clearance or clearance < min_clearance[seq][0]:
+                min_clearance[seq] = (clearance, lat, lng, terrain_alt)
+
+        self.install_message_hook_context(record_clearance)
+
+        self.change_mode('AUTO')
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+
+        self.start_subtest("Loiter up over the sea")
+        self.wait_current_waypoint(2, timeout=120)
+        self.wait_altitude(590, 610, relative=False, timeout=300)
+
+        self.start_subtest("Loiter down off the valley mouth")
+        self.wait_current_waypoint(3, timeout=120)
+        self.wait_altitude(170, 190, relative=False, timeout=300)
+
+        self.start_subtest("Canyon run")
+        self.wait_waypoint(5, 12, max_dist_to_final_wp_m=150, timeout=600)
+
+        self.start_subtest("Inland run to the head of the canyon")
+        self.wait_waypoint(13, 15, max_dist_to_final_wp_m=150, timeout=600)
+
+        self.start_subtest("Spiral up out of the head of the canyon")
+        self.wait_current_waypoint(16, timeout=300)
+        self.wait_altitude(1110, 1130, relative=False, timeout=600)
+
+        self.start_subtest("Ridge crossing")
+        self.wait_current_waypoint(18, timeout=300)
+
+        self.start_subtest("East until the valley turns north")
+        self.wait_waypoint(19, 21, max_dist_to_final_wp_m=150, timeout=600)
+        # the ground falls away east, and the mission comes down with it
+        # rather than circling down as it used to
+        self.wait_altitude(400, 650, relative=False, timeout=300)
+
+        self.start_subtest("Valley run out to sea and home")
+        self.wait_waypoint(22, num_wp-1, max_dist_to_final_wp_m=150, timeout=900)
+        self.wait_disarmed(timeout=300)
+
+        for seq in sorted(min_clearance.keys()):
+            self.progress("wp %u: minimum terrain clearance %.1fm at (%f %f) terrain=%.0fm" %
+                          ((seq,) + min_clearance[seq]))
+        if len(min_clearance) == 0:
+            raise NotAchievedException("Did not monitor terrain clearance")
+        (worst_seq, worst) = min(min_clearance.items(), key=lambda x: x[1][0])
+        if worst[0] < 40:
+            raise NotAchievedException(
+                "Came within %.1fm of terrain on the way to wp %u" %
+                (worst[0], worst_seq))
+
+    def VTOLMissionItemTypes(self):
+        '''fly each way a QuadPlane lands a mission, and each way it returns
+        to launch'''
+        # each flight is a log of its own, which MAVProxy's tests of the
+        # path it draws for a mission are recorded from.  A log starts as
+        # the vehicle arms, with the mission and parameters it is flown
+        # with, and a new one only once logging has stopped after landing.
+        # Set before the restart below, so no log is open before the first
+        self.set_parameters({
+            "LOG_DISARMED": 0,
+            "LOG_FILE_DSRMROT": 1,
+        })
+        # the missions are at CMAC, where the Plane tests fly
+        self.customise_SITL_commandline(
+            ["--home", "-35.362938,149.165085,585,354"])
+        q_options = int(self.get_parameter("Q_OPTIONS"))
+        fw_approach = 1 << 4  # QuadPlane::Option::MISSION_LAND_FW_APPROACH
+        # every flight lands back at home, where the next takes off
+        home = self.home_position_as_location()
+        rtl_altitude = self.get_parameter("RTL_ALTITUDE")
+        flights = [
+            ("VTOL_LAND on an approach, asked for by param1",
+             "vtol-land-approach.txt",
+             {"Q_FW_LND_APR_RAD": 150, "Q_OPTIONS": q_options},
+             True),
+            ("VTOL_LAND straight in",
+             "vtol-land.txt",
+             {"Q_FW_LND_APR_RAD": 0, "Q_OPTIONS": q_options},
+             False),
+            ("VTOL_LAND on an approach, asked for by Q_OPTIONS",
+             "vtol-land.txt",
+             {"Q_FW_LND_APR_RAD": -120, "Q_OPTIONS": q_options | fw_approach},
+             True),
+        ]
+        # QRTL comes down from the mission's 100m to RTL_ALTITUDE, and from
+        # that to Q_RTL_ALT near home: far enough apart for both to show
+        for (mode, name, rtl_alt) in ((1, "switching to QRTL", rtl_altitude),
+                                      (2, "landing on an approach", rtl_altitude),
+                                      (3, "as QRTL", 60)):
+            flights.append((
+                "RETURN_TO_LAUNCH %s: Q_RTL_MODE %u" % (name, mode),
+                "rtl.txt",
+                {"Q_FW_LND_APR_RAD": 0, "Q_OPTIONS": q_options,
+                 "Q_RTL_MODE": mode, "RTL_ALTITUDE": rtl_alt},
+                mode == 2))
+
+        for (name, filename, params, approach) in flights:
+            self.start_subtest(name)
+            self.change_mode('QLOITER')
+            self.set_parameters(params)
+            self.load_mission(filename, strict=False)
+            self.set_current_waypoint(1, check_afterwards=False)
+            self.wait_ready_to_arm()
+            self.context_push()
+            self.context_collect('STATUSTEXT')
+            # armed first, so the mission starts in the flight's log.
+            # Opening that log is given a second of simulated time, which a
+            # sped-up simulation can run out of; try again if so
+            for attempt in range(3):
+                try:
+                    self.arm_vehicle()
+                    break
+                except ValueError:
+                    if (attempt == 2 or self.statustext_in_collections(
+                            "Logging not started") is None):
+                        raise
+                    self.context_clear_collection('STATUSTEXT')
+            self.change_mode('AUTO')
+            self.wait_disarmed(timeout=900)
+            # the log goes on for a while after landing: until it stops,
+            # anything set up for the next flight would land in it
+            self.delay_sim_time(20, reason="for the log to stop")
+            selected = self.statustext_in_collections(
+                "Selected an approach path")
+            self.context_pop()
+            if approach and selected is None:
+                raise NotAchievedException("Landed with no approach")
+            if not approach and selected is not None:
+                raise NotAchievedException("Landed on an approach")
+            distance = self.get_distance(home, self.get_location())
+            if distance > 15:
+                raise NotAchievedException(
+                    "Landed %.1fm from home" % distance)
+
     def tests(self):
         '''return list of all tests'''
         ret = []
@@ -4587,8 +5067,12 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             self.TestMotorMask,
             self.ParameterChecks,
             self.TestLogDownload,
+            self.QRTLDistanceHandoff,
+            self.QRTLRadiusHandoffFromHover,
             self.QRTLGradualAltDescent,
             self.QAssist,
+            self.SLTTransition,
+            self.CopterTailsitterTransition,
             self.CopterTailsitter,
             self.ICEngine,
             self.ICEngineMission,
@@ -4647,6 +5131,7 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             # first, on a fresh SITL: straight after PilotYaw it failed to level 5 times in 10
             # (PR #33628 fixes the underlying AutoTune level-timeout race)
             self.QAUTOTUNE,
+            self.QAUTOTUNEYawRepoint,
             self.AHRSSwitchBackendResets,
             self.PilotYaw,
             self.TestLogDownloadWrap,
@@ -4656,6 +5141,7 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             self.Weathervane,
             self.GyroFFT,
             self.Tailsitter,
+            self.TailsitterTransition,
             self.ICEngineRPMGovernor,
             self.MidAirDisarmDisallowed,
             self.GUIDEDToAUTO,
@@ -4666,6 +5152,7 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             self.PrecisionLanding,
             self.TransitionMinThrottle,
             self.BackTransitionMinThrottle,
+            self.VTOLApproachRadiusHighAltitude,
             self.RTL_AUTOLAND_1,  # as in fly-home then go to landing sequence
             self.RTL_AUTOLAND_1_FROM_GUIDED,  # as in fly-home then go to landing sequence
             self.VTOLLandGoAround,
@@ -4692,6 +5179,8 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             self.LANDING_TARGET,
             self.BatteryFailsafeLandAUTORefused,
             self.TiltrotorVectoringRoll,
+            self.KalaupapaCanyonRun,
+            self.VTOLMissionItemTypes,
         ])
         return ret
 

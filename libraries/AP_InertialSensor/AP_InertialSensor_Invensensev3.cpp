@@ -1002,6 +1002,9 @@ void AP_InertialSensor_Invensensev3::set_filter_and_scaling(void)
             // setup pin9 function to CLKIN
             const uint8_t intf_config5 = register_read_bank(1, INV3REG_42XXX_INTF_CONFIG5);
             register_write_bank(1, INV3REG_42XXX_INTF_CONFIG5, (intf_config5 & ~0x06) | 0x04);
+            // in RTC mode the ODR is derived from the 32.768kHz CLKIN rather
+            // than the internal 32kHz clock, so 2000Hz becomes 2048Hz
+            sampling_rate_hz = sampling_rate_hz * 32768U / 32000U;
         }
 
         register_write(INV3REG_42XXX_INTF_CONFIG1, intf_config1, true);
@@ -1077,6 +1080,11 @@ void AP_InertialSensor_Invensensev3::set_filter_and_scaling_icm456xy(void)
     // AN-000364 erratum 2.5: 6.4kHz ODR with CLKIN can corrupt sensor data,
     // so run from the internal clock when 6.4kHz is selected
     const bool use_clkin = sampling_rate_hz <= 3200;
+    if (use_clkin) {
+        // in RTC mode the ODR is derived from the 32.768kHz CLKIN rather
+        // than the internal 32kHz clock, so 3200Hz becomes 3276.8Hz
+        sampling_rate_hz = 3277;
+    }
 #endif
 
     // Disable FIFO first. ICM-56686 FIFO_DEPTH 000111 is 2K; 000000 is reserved.

@@ -381,6 +381,9 @@ AP_HW_LEVIA_H7                       1268
 
 AP_HW_GPILOT_P1						 1275
 
+# IDs 1280-1289 reserved for Aesir Electronics
+AP_HW_AESIR_SLP_MK2                  1280
+
 AP_HW_MicoAir743v3                   1299
 AP_HW_SKYDROID-S3                    1300
 
@@ -440,6 +443,8 @@ AP_HW_GEPRC_TAKER_H743               1502
 AP_HW_StellarH7V2                    1503
 AP_HW_StellarF4V2                    1504
 
+AP_HW_GEPRC_TAKER_H743MINI           1508
+
 AP_HW_BCUBEF745V2                    1511
 
 AP_HW_HGLRCF405V4                    1524
@@ -494,7 +499,7 @@ AP_HW_AET-H743-Basic                 2024
 # IDs 2500-2507 reserved for Botlab Dynamics
 AP_HW_BOTWINGF405                    2501
 
-AP_HW_AET-H743-AIR-Por               2508
+AP_HW_AET-H743-AIR-PRO               2508
 AP_HW_AET-H743-AIR                   2509
 AP_HW_AET-U7                         2510
 AP_HW_AET-AT405A                     2511
@@ -559,6 +564,7 @@ AP_HW_UAV-DEV-AUAV-G4                5234
 AP_HW_UAV-DEV-ETHERNET-H7            5235
 AP_HW_UAV-DEV-FC-PIZERO-H7           5236
 AP_HW_UAV-DEV-M10S-G4                5237
+AP_HW_UAV-DEV-LED-L4                 5238
 
 # IDs 5240-5249 reserved for TM IT-Systemhaus
 AP_HW_TM-SYS-BeastFC                 5240
@@ -603,6 +609,8 @@ AP_HW_Holybro-UM960-H7               5403
 AP_HW_Holybro-PERIPH-H7              5404
 AP_HW_Holybro-DroneCAN-Airspeed      5405
 AP_HW_Holybro-KakuteF4-Wing          5406
+AP_HW_Holybro-FMUv6X                 5407
+AP_HW_Holybro-FMUv6C                 5408
 
 #IDs 5501-5599 reserved for MATEKSYS
 AP_HW_MATEKH743SE                    5501
@@ -672,6 +680,11 @@ AP_HW_PILOTIX                          6120
 # IDs 6130-6139 reserved for Saolah
 AP_HW_Saolah743                      6130
 
+# IDs 6500-6509 reserved for AD SYSTEM (AD-TALON flight controllers)
+AP_HW_AD_TALON_V6                    6500
+AP_HW_AD_TALON_V6_PRO                6501
+AP_HW_AD_TALON_A6                    6502
+
 # IDs 6600-6699 reserved for Eagle Eye Drones
 
 # IDs 6700-6709 reserved for Avian Automata
@@ -705,6 +718,8 @@ AP_HW_CoreWingF405WMiniV2            7131
 
 # IDs 7140-7149 reserved for Lectron
 AP_HW_LECTRON_Pi5_H7            7140
+AP_HW_LECTRON_H7_CORE           7141
+AP_HW_LECTRON_H7_FPV            7144
 
 # IDs 7150-7159 reserved for SED
 AP_HW_SED_FC_H753                    7150

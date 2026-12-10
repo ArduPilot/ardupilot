@@ -84,6 +84,44 @@ void operator delete[](void * ptr)
     if (ptr) free(ptr);
 }
 
+#ifdef __cpp_aligned_new
+/*
+  C++17 new of a type aligned beyond __STDCPP_DEFAULT_NEW_ALIGNMENT__.
+  Over-allocate with calloc so the memory is zeroed, and keep the
+  calloc pointer just below the aligned block for delete
+ */
+static void *aligned_calloc(size_t size, std::align_val_t al)
+{
+    const size_t align = size_t(al);
+    if (size > SIZE_MAX - align - sizeof(void *)) {
+        return nullptr;
+    }
+    void *p = calloc(size + align + sizeof(void *), 1);
+    if (p == nullptr) {
+        return nullptr;
+    }
+    void **ret = (void **)((uintptr_t(p) + sizeof(void *) + align - 1) & ~uintptr_t(align - 1));
+    ret[-1] = p;
+    return ret;
+}
+
+static void aligned_free(void *ptr)
+{
+    if (ptr) free(((void **)ptr)[-1]);
+}
+
+void *operator new(size_t size, std::align_val_t al) { return aligned_calloc(size, al); }
+void *operator new[](size_t size, std::align_val_t al) { return aligned_calloc(size, al); }
+void *operator new(size_t size, std::align_val_t al, std::nothrow_t const &) noexcept { return aligned_calloc(size, al); }
+void *operator new[](size_t size, std::align_val_t al, std::nothrow_t const &) noexcept { return aligned_calloc(size, al); }
+void operator delete(void *ptr, std::align_val_t) noexcept { aligned_free(ptr); }
+void operator delete[](void *ptr, std::align_val_t) noexcept { aligned_free(ptr); }
+void operator delete(void *ptr, size_t, std::align_val_t) noexcept { aligned_free(ptr); }
+void operator delete[](void *ptr, size_t, std::align_val_t) noexcept { aligned_free(ptr); }
+void operator delete(void *ptr, std::align_val_t, std::nothrow_t const &) noexcept { aligned_free(ptr); }
+void operator delete[](void *ptr, std::align_val_t, std::nothrow_t const &) noexcept { aligned_free(ptr); }
+#endif  // __cpp_aligned_new
+
 #if defined(CYGWIN_BUILD) && CONFIG_HAL_BOARD == HAL_BOARD_SITL
 
 // intercept malloc to ensure memory so allocated is zeroed. this is rather

@@ -3,6 +3,7 @@
 
 import importlib
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -104,6 +105,22 @@ def test_sitl_parser_requires_picolibc_pair(checker, monkeypatch, public, implem
     task.run()
 
 
+@pytest.mark.parametrize("implementation", [
+    "ap_picolibc_atof",
+    "ap_picolibc_strtod",
+    "ap_picolibc_strtof",
+])
+def test_sitl_parser_implementation_without_public_use(checker, monkeypatch, implementation):
+    '''an implementation pulled in on its own does not demand a public alias'''
+    waf, task = checker
+    task.env.PICOLIBC = True
+    task.env.PICOLIBC_MODE = "sitl"
+    task.env.CHECK_MALLOC_WRAPPING = False
+    monkeypatch.setattr(waf.subprocess, "check_output", lambda *a, **kw:
+                        "00001000 T %s\n" % implementation)
+    task.run()
+
+
 def test_emscripten_skips_elf_symbol_check(checker, monkeypatch):
     _, task = checker
     task.env.PICOLIBC = True
@@ -129,7 +146,12 @@ def test_emscripten_skips_elf_symbol_check(checker, monkeypatch):
     ("/other-toolchain/lib/libm.a(sin.o)\n", "Unexpected libm archive"),
     ("/toolchain/lib/libstdc++.a(string.o)\n", "Forbidden toolchain archive"),
 ])
-def test_chibios_picolibc_archive_check(checker, monkeypatch, tmp_path, map_contents, error):
+@pytest.mark.parametrize("stdcxx", ["stdc++_nano", "stdc++"])
+def test_chibios_picolibc_archive_check(checker, monkeypatch, tmp_path, map_contents, error, stdcxx):
+    if stdcxx == "stdc++" and "libstdc++.a(" in map_contents:
+        # toolchains without the nano C++ runtime link the full one
+        map_contents = "/build/modules/picolibc/libc.a(strtod.o)\n" + map_contents
+        error = None
     waf, task = checker
     elf = tmp_path / "build" / "bin" / "firmware"
     elf.parent.mkdir(parents=True)
@@ -139,8 +161,50 @@ def test_chibios_picolibc_archive_check(checker, monkeypatch, tmp_path, map_cont
     task.env.PICOLIBC = True
     task.env.PICOLIBC_MODE = "chibios"
     task.env.PICOLIBC_LIB = "/build/modules/picolibc/libc.a"
+    task.env.PICOLIBC_STDCXX = stdcxx
     task.env.CHECK_MALLOC_WRAPPING = False
     task.env.SYMBOLS_BLACKLIST = []
+    monkeypatch.setattr(waf.subprocess, "check_output", lambda *a, **kw: "00001000 T main\n")
+    if error:
+        with pytest.raises(waf.Errors.WafError, match=error):
+            task.run()
+    else:
+        task.run()
+
+
+def _fake_cygwin_path(path, mode):
+    # cygpath -u for the Windows paths a native toolchain writes in its map
+    assert mode == "-u"
+    m = re.match(r"([A-Za-z]):[\\/](.*)", path)
+    if m is None:
+        return path
+    return "/cygdrive/%s/%s" % (m.group(1).lower(), m.group(2).replace("\\", "/"))
+
+
+@pytest.mark.parametrize("map_contents, error", [
+    ("C:/Users/me/My Build/modules/picolibc/libc.a(strtod.o)\n"
+     "c:\\program files (x86)\\arm\\lib\\libm.a(sin.o)\n", None),
+    ("strtod                                            "
+     "C:/Users/me/My Build/modules/picolibc/libc.a(strtod.o)\n", None),
+    ("c:/program files (x86)/arm/lib/libc.a(strtod.o)\n", "Unexpected libc archive"),
+    ("C:/Users/me/My Build/modules/picolibc/libc.a(strtod.o)\n"
+     "d:/other toolchain/lib/libm.a(sin.o)\n", "Unexpected libm archive"),
+])
+def test_chibios_picolibc_archive_check_windows_paths(checker, monkeypatch, tmp_path, map_contents, error):
+    waf, task = checker
+    elf = tmp_path / "build" / "bin" / "firmware"
+    elf.parent.mkdir(parents=True)
+    map_path = tmp_path / "firmware.map"
+    map_path.write_text(map_contents)
+    task.inputs = [SimpleNamespace(abspath=lambda: str(elf))]
+    task.env.PICOLIBC = True
+    task.env.PICOLIBC_MODE = "chibios"
+    task.env.PICOLIBC_LIB = "/cygdrive/c/Users/me/My Build/modules/picolibc/libc.a"
+    task.env.PICOLIBC_MAP_PATH = str(map_path)
+    task.env.NEWLIB_LIBM = "/cygdrive/c/program files (x86)/arm/lib/libm.a"
+    task.env.CHECK_MALLOC_WRAPPING = False
+    task.env.SYMBOLS_BLACKLIST = []
+    monkeypatch.setattr(waf, "_cygwin_path", _fake_cygwin_path)
     monkeypatch.setattr(waf.subprocess, "check_output", lambda *a, **kw: "00001000 T main\n")
     if error:
         with pytest.raises(waf.Errors.WafError, match=error):
@@ -327,6 +391,25 @@ def test_existing_cxx_blacklist(checker, monkeypatch):
         task.run()
     task.env.SIM_ENABLED = True
     task.run()
+
+
+@pytest.mark.parametrize("symbol, error", [
+    ("operator new(unsigned int, std::align_val_t)", True),
+    ("operator new[](unsigned long, std::align_val_t)", True),
+    ("operator new(unsigned int, std::align_val_t, std::nothrow_t const&)", False),
+    ("operator new[](unsigned long, std::align_val_t, std::nothrow_t const&)", False),
+    ("operator delete(void*, std::align_val_t)", False),
+])
+def test_cxx_blacklist_aligned_new(checker, monkeypatch, symbol, error):
+    waf, task = checker
+    task.env.CHECK_MALLOC_WRAPPING = False
+    task.env.CHECK_SYMBOLS = True
+    monkeypatch.setattr(waf.subprocess, "check_output", lambda *a, **kw: "00001000 T %s\n" % symbol)
+    if error:
+        with pytest.raises(waf.Errors.WafError, match="Disallowed symbol.*align_val_t"):
+            task.run()
+    else:
+        task.run()
 
 
 def compile_fixture(tmp_path, source, flags):

@@ -238,6 +238,8 @@ AP_AHRS::AP_AHRS(uint8_t flags) :
     _last_trim = _trim.get();
     _rotation_autopilot_body_to_vehicle_body.from_euler(_last_trim.x, _last_trim.y, _last_trim.z);
     _rotation_vehicle_body_to_autopilot_body = _rotation_autopilot_body_to_vehicle_body.transposed();
+    _quat_vehicle_body_to_autopilot_body.from_euler(_last_trim);
+    _quat_vehicle_body_to_autopilot_body = _quat_vehicle_body_to_autopilot_body.inverse();
 }
 
 // return a pointer to the backend for supplied type
@@ -373,12 +375,14 @@ void AP_AHRS::update_trim_rotation_matrices()
     _last_trim = _trim.get();
     _rotation_autopilot_body_to_vehicle_body.from_euler(_last_trim.x, _last_trim.y, _last_trim.z);
     _rotation_vehicle_body_to_autopilot_body = _rotation_autopilot_body_to_vehicle_body.transposed();
+    _quat_vehicle_body_to_autopilot_body.from_euler(_last_trim);
+    _quat_vehicle_body_to_autopilot_body = _quat_vehicle_body_to_autopilot_body.inverse();
 }
 
 // return a Quaternion representing our current attitude in NED frame
 void AP_AHRS::get_quat_body_to_ned(Quaternion &quat) const
 {
-    quat.from_rotation_matrix(get_rotation_body_to_ned());
+    quat = state.quat;
 }
 
 // convert a vector from body to earth frame
@@ -1925,10 +1929,12 @@ bool AP_AHRS::reset_configured_backend(void)
 #endif  // AP_AHRS_EKF_RESET_ENABLED
 
 // set position, velocity and yaw sources to either 0=primary, 1=secondary, 2=tertiary
-void AP_AHRS::set_posvelyaw_source_set(AP_NavEKF_Source::SourceSetSelection source_set_idx)
+bool AP_AHRS::set_posvelyaw_source_set(AP_NavEKF_Source::SourceSetSelection source_set_idx)
 {
 #if HAL_NAVEKF3_AVAILABLE
-    ekf3.EKF3.setPosVelYawSourceSet((uint8_t)source_set_idx);
+    return ekf3.EKF3.setPosVelYawSourceSet((uint8_t)source_set_idx);
+#else
+    return false;
 #endif
 }
 

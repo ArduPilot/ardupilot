@@ -14,6 +14,9 @@
 #include <AP_SerialManager/AP_SerialManager.h>
 #include <AP_HAL/utility/packetise.h>
 #include <errno.h>
+#if CONFIG_HAL_BOARD == HAL_BOARD_SITL && !AP_NETWORKING_NEED_LWIP
+#include <AP_HAL_SITL/SITL_Multicast.h>
+#endif
 
 extern const AP_HAL::HAL& hal;
 
@@ -28,6 +31,9 @@ extern const AP_HAL::HAL& hal;
 #ifndef AP_NETWORKING_PORT_STACK_SIZE
 #define AP_NETWORKING_PORT_STACK_SIZE 1300
 #endif
+
+// how long to wait for TCP send space before trying again
+#define AP_NETWORKING_TCP_SEND_WAIT_MS 5
 
 const AP_Param::GroupInfo AP_Networking::Port::var_info[] = {
     // @Param: TYPE
@@ -195,6 +201,12 @@ void AP_Networking::Port::udp_client_loop(void)
         // (IP_ADD_MEMBERSHIP) when the destination is one, which we must
         // not skip - and neither of these targets are point-to-point, so
         // they don't have the mismatched-reply-port problem above
+#if CONFIG_HAL_BOARD == HAL_BOARD_SITL && !AP_NETWORKING_NEED_LWIP
+        // keep multicast on the interface SITL_MULTICAST_IF_ADDR names,
+        // as SITL's own multicast links do; with it unset the routing
+        // table chooses, as before
+        sock->set_multicast_interface_address(sitl_multicast_interface_address());
+#endif
         if (!sock->connect(dest, port.get())) {
             GCS_SEND_TEXT(MAV_SEVERITY_ERROR, "UDP[%u]: Failed to connect to %s", (unsigned)state.idx, dest);
             delete sock;
@@ -278,6 +290,10 @@ void AP_Networking::Port::tcp_server_loop(void)
                     GCS_SEND_TEXT(MAV_SEVERITY_INFO, "TCP[%u]: connection from %s:%u", (unsigned)state.idx, last_addr, unsigned(last_port));
                 }
                 connected = true;
+                {
+                    WITH_SEMAPHORE(sem);
+                    tcp_writes_enabled = true;
+                }
                 sock->reuseaddress();
             }
         }
@@ -315,6 +331,8 @@ void AP_Networking::Port::tcp_client_loop(void)
             if (connected) {
                 GCS_SEND_TEXT(MAV_SEVERITY_INFO, "TCP[%u]: connected to %s:%u", unsigned(state.idx), dest, unsigned(port.get()));
                 sock->set_blocking(false);
+                WITH_SEMAPHORE(sem);
+                tcp_writes_enabled = true;
             } else {
                 delete sock;
                 sock = nullptr;
@@ -348,9 +366,7 @@ bool AP_Networking::Port::send_receive(void)
         uint8_t buf[n];
         const auto ret = sock->recv(buf, n, 0);
         if (close_on_recv_error && ret == 0) {
-            GCS_SEND_TEXT(MAV_SEVERITY_INFO, "TCP[%u]: closed connection", unsigned(state.idx));
-            delete sock;
-            sock = nullptr;
+            tcp_disconnect("closed connection");
             return false;
         }
         if (ret > 0) {
@@ -454,18 +470,34 @@ bool AP_Networking::Port::send_receive(void)
             writebuffer->advance(ret);
             tx_stats_bytes += ret;
             active = true;
-        } else if (errno == ENOTCONN &&
-            (type == NetworkPortType::TCP_CLIENT || type == NetworkPortType::TCP_SERVER)) {
-            // close socket and mark as disconnected, so we can reconnect with another client or when server comes back
-            GCS_SEND_TEXT(MAV_SEVERITY_INFO, "TCP[%u]: disconnected", unsigned(state.idx));
-            sock->close();
-            delete sock;
-            sock = nullptr;
-            connected = false;
+        } else if (type == NetworkPortType::TCP_CLIENT || type == NetworkPortType::TCP_SERVER) {
+            if (errno == ENOTCONN) {
+                // close socket and mark as disconnected, so we can reconnect with another client or when server comes back
+                tcp_disconnect("disconnected");
+            } else {
+                // wait for send space rather than polling at full rate
+                sock->pollout(AP_NETWORKING_TCP_SEND_WAIT_MS);
+            }
         }
     }
 
     return active;
+}
+
+/*
+  drop a TCP connection, discarding any data queued for it
+ */
+void AP_Networking::Port::tcp_disconnect(const char *reason)
+{
+    GCS_SEND_TEXT(MAV_SEVERITY_INFO, "TCP[%u]: %s", unsigned(state.idx), reason);
+    {
+        WITH_SEMAPHORE(sem);
+        tcp_writes_enabled = false;
+        writebuffer->clear();
+    }
+    delete sock;
+    sock = nullptr;
+    connected = false;
 }
 
 /*
@@ -474,6 +506,9 @@ bool AP_Networking::Port::send_receive(void)
 uint32_t AP_Networking::Port::txspace(void)
 {
     WITH_SEMAPHORE(sem);
+    if ((type == NetworkPortType::TCP_CLIENT || type == NetworkPortType::TCP_SERVER) && !tcp_writes_enabled) {
+        return 0;
+    }
     return writebuffer->space();
 }
 
@@ -487,6 +522,9 @@ void AP_Networking::Port::_begin(uint32_t b, uint16_t rxS, uint16_t txS)
 size_t AP_Networking::Port::_write(const uint8_t *buffer, size_t size)
 {
     WITH_SEMAPHORE(sem);
+    if ((type == NetworkPortType::TCP_CLIENT || type == NetworkPortType::TCP_SERVER) && !tcp_writes_enabled) {
+        return 0;
+    }
     return writebuffer->write(buffer, size);
 }
 

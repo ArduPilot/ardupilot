@@ -375,7 +375,11 @@ private:
         bool using_interlock;                // 18 aux switch motor interlock function is in use
         bool land_repo_active;               // 19 true if the pilot is overriding the landing position
         bool motor_interlock_switch;         // 20 true if pilot is requesting motor interlock enable
+#if ARMING_DELAY_MS > 0
         bool in_arming_delay;                // 21 true while we are armed but waiting to spin motors
+#else
+        bool unused_in_arming_delay;         // 21
+#endif
         bool initialised_params;             // 22 true when the all parameters have been initialised. we cannot send parameters to the GCS until this is done
         bool unused_compass_init_location;   // 23
         bool unused2_aux_switch_rc_override_allowed; // 24
@@ -608,7 +612,7 @@ private:
     enum class FailsafeOption {
         RC_CONTINUE_IF_AUTO             = (1<<0),   // 1
         GCS_CONTINUE_IF_AUTO            = (1<<1),   // 2
-        RC_CONTINUE_IF_GUIDED           = (1<<2),   // 4
+        RC_CONTINUE_IF_GUIDED_OR_FOLLOW = (1<<2),   // 4
         CONTINUE_IF_LANDING             = (1<<3),   // 8
         GCS_CONTINUE_IF_PILOT_CONTROL   = (1<<4),   // 16
         RELEASE_GRIPPER                 = (1<<5),   // 32
@@ -640,8 +644,10 @@ private:
                                                       (int8_t)FailsafeAction::TERMINATE,
                                                       (int8_t)FailsafeAction::LAND,
                                                       (int8_t)FailsafeAction::RTL,
+                                                      (int8_t)FailsafeAction::AUTO_DO_LAND_START,
                                                       (int8_t)FailsafeAction::SMARTRTL_LAND,
                                                       (int8_t)FailsafeAction::SMARTRTL,
+                                                      (int8_t)FailsafeAction::BRAKE_LAND,
                                                       (int8_t)FailsafeAction::NONE,
                                                       -1 // the priority list must end with a sentinel of -1
                                                      };

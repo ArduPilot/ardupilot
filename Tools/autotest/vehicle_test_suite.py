@@ -13,6 +13,7 @@ import enum
 import errno
 import fnmatch
 import glob
+import html
 import importlib.util
 import io
 import math
@@ -1289,6 +1290,31 @@ class LTM(Telem):
 
 
 class CRSF(Telem):
+    # frame types, custom telemetry sub-types, addresses and the field types
+    # of the parameter menu protocol
+    FRAMETYPE_LINK_STATISTICS = 0x14
+    FRAMETYPE_RC_CHANNELS_PACKED = 0x16
+    FRAMETYPE_LINK_STATISTICS_TX = 0x1D
+    FRAMETYPE_DEVICE_PING = 0x28
+    FRAMETYPE_DEVICE_INFO = 0x29
+    FRAMETYPE_PARAMETER_ENTRY = 0x2B
+    FRAMETYPE_PARAMETER_READ = 0x2C
+    FRAMETYPE_PARAMETER_WRITE = 0x2D
+    FRAMETYPE_AP_CUSTOM_TELEM = 0x80
+    CUSTOM_TELEM_SINGLE_PACKET_PASSTHROUGH = 0xF0
+    CUSTOM_TELEM_MULTI_PACKET_PASSTHROUGH = 0xF2
+    # frames sent to the flight controller start with its address
+    ADDRESS_FLIGHT_CONTROLLER = 0xC8
+    ADDRESS_RADIO = 0xEA
+    ADDRESS_RECEIVER = 0xEC
+    FIELD_FOLDER = 11
+    FIELD_INFO = 12
+    FIELD_COMMAND = 13
+    FIELD_HIDDEN = 0x80
+    # a frame is at most 64 bytes, and its length byte counts all but the
+    # sync and length bytes
+    MAX_FRAME_LENGTH = 62
+
     def __init__(self, destination_address):
         super(CRSF, self).__init__(destination_address)
 
@@ -1304,6 +1330,51 @@ class CRSF(Telem):
 
     def write_data_id(self, dataid):
         self.do_write(self.data_id_map[dataid])
+
+    @staticmethod
+    def crc8_dvb_s2(data):
+        crc = 0
+        for b in data:
+            crc ^= b
+            for _ in range(8):
+                crc = ((crc << 1) ^ 0xD5) & 0xFF if crc & 0x80 else (crc << 1) & 0xFF
+        return crc
+
+    def write_frame(self, frame_type, payload):
+        '''send a frame to the flight controller'''
+        body = bytearray([frame_type]) + bytearray(payload)
+        self.do_write(bytearray([self.ADDRESS_FLIGHT_CONTROLLER, len(body) + 1]) + body +
+                      bytearray([self.crc8_dvb_s2(body)]))
+
+    def write_extended_frame(self, frame_type, destination, origin, payload):
+        '''send a frame carrying a destination and origin address'''
+        self.write_frame(frame_type, bytearray([destination, origin]) + bytearray(payload))
+
+    def write_rc_frame(self, value=992):
+        '''send 16 channels of packed 11-bit RC values'''
+        bits = 0
+        for i in range(16):
+            bits |= value << (11 * i)
+        self.write_frame(self.FRAMETYPE_RC_CHANNELS_PACKED, bits.to_bytes(22, 'little'))
+
+    def read_frames(self):
+        '''return a list of (type, payload) for the complete frames received'''
+        self.buffer += self.do_read()
+        frames = []
+        while len(self.buffer) >= 2:
+            length = self.buffer[1]
+            if length < 2 or length > self.MAX_FRAME_LENGTH:
+                self.buffer = self.buffer[1:]
+                continue
+            if len(self.buffer) < length + 2:
+                break
+            frame = self.buffer[2:length+2]
+            if self.crc8_dvb_s2(frame[:-1]) != frame[-1]:
+                self.buffer = self.buffer[1:]
+                continue
+            frames.append((frame[0], frame[1:-1]))
+            self.buffer = self.buffer[length+2:]
+        return frames
 
     def progress_tag(self):
         return "CRSF"
@@ -3590,6 +3661,8 @@ class TestSuite(abc.ABC):
     def JSON_physics(self, fields=None, **kwargs):
         '''run SITL with --model JSON against pysim's JSON physics backend,
         sending fields from the first frame'''
+        # SITL sends to 9002, moved by 10 for each instance like its other ports
+        kwargs.setdefault('port', self.adjust_ardupilot_port(9002))
         physics = json_physics.JSONPhysics(**kwargs)
         physics.set(**(fields or {}))
         physics.start()
@@ -3763,6 +3836,29 @@ class TestSuite(abc.ABC):
                     found = text.lower() in m.text.lower()
                 if found:
                     raise NotAchievedException(f"Fail-fast text found: {m.text}")
+
+    class FailFastHardGroundStrike(MessageHook):
+        '''watches for the simulator's "SIM Hit ground" STATUSTEXT and
+        throws a NotAchievedException if the vehicle struck the ground
+        with a vertical speed above max_speed (m/s).  The message
+        reports only the vertical speed; horizontal speed is not
+        checked.  Normal touchdowns also produce the message, at low
+        speed.'''
+        def __init__(self, suite, max_speed: float):
+            super(TestSuite.FailFastHardGroundStrike, self).__init__(suite)
+            self.max_speed = max_speed
+
+        def progress_prefix(self) -> str:
+            return "FFHGS: "
+
+        def process(self, mav, m) -> None:
+            if m.get_type() != 'STATUSTEXT':
+                return
+            match = re.match(r"SIM Hit ground at ([-0-9.]+) m/s", m.text)
+            if match is None:
+                return
+            if abs(float(match.group(1))) > self.max_speed:
+                raise NotAchievedException(f"Hard ground strike (vertical >{self.max_speed}m/s): {m.text}")
 
     class ValidateIntPositionAgainstSimState(MessageHook):
         '''monitors a message containing a position containing lat/lng in 1e7,
@@ -8118,8 +8214,7 @@ class TestSuite(abc.ABC):
             self.set_rc(1, steering_pwm)
             self.set_rc(3, 1550)
             self.wait_heading(heading)
-            self.set_rc(3, 1500)
-            self.set_rc(1, 1500)
+            self.set_rc_from_map({3: 1500, 1: 1500})
 
     def assert_vehicle_location_is_at_startup_location(self, dist_max=1):
         here = self.get_location()
@@ -10008,8 +10103,144 @@ Also, ignores heartbeats not from our target system'''
                 os.unlink(dest)
         except IOError:
             pass
+
+    LUA_COVERAGE_STATS_FILE = os.path.join("scripts", "luacov.stats.out")
+
+    def install_lua_coverage_context(self):
+        '''install the luacov script, which saves Lua line coverage, for
+        the current context.  Coverage is only recorded by SITL builds
+        configured with --lua-coverage; call lua_coverage_report() once
+        the script under test has been exercised'''
+        try:
+            os.unlink(self.LUA_COVERAGE_STATS_FILE)
         except OSError:
             pass
+        self.install_script(os.path.join(self.rootdir(), "Tools", "autotest", "lua", "luacov.lua"), "luacov.lua")
+        self.context_get().installed_scripts.append("luacov.lua")
+
+        self.lua_coverage_status = None
+
+        def hook(mav, m):
+            if m.get_type() == 'STATUSTEXT' and m.text.startswith("luacov: "):
+                self.lua_coverage_status = m.text
+        self.install_message_hook_context(hook)
+
+    def lua_coverage_stats(self, started_after_ms):
+        '''parse the luacov stats file; returns a dict mapping Lua source
+        name to a dict mapping line number to hit count for every line
+        holding code.  Returns None if the file is missing, incomplete or
+        from a save started before started_after_ms (autopilot time)'''
+        try:
+            with open(self.LUA_COVERAGE_STATS_FILE) as f:
+                lines = f.read().splitlines()
+        except OSError:
+            return None
+        if len(lines) == 0 or not lines[0].startswith("# start "):
+            return None
+        if int(lines[0][len("# start "):]) < started_after_ms:
+            return None
+        result = {}
+        counts = None
+        for line in lines[1:]:
+            if line == "# end":
+                return result
+            if line.startswith("# "):
+                counts = result.setdefault(line[2:], {})
+                continue
+            try:
+                (line_number, count) = line.split()
+                counts[int(line_number)] = int(count)
+            except ValueError:
+                return None
+        return None
+
+    def lua_coverage_report(self, source_path, min_pct=100):
+        '''write an HTML coverage report for the Lua script at source_path
+        into buildlogs and check that at least min_pct percent of its
+        executable lines were run.  Does nothing if the firmware was not
+        built with --lua-coverage'''
+        if self.lua_coverage_status is None:
+            raise NotAchievedException("luacov.lua did not report its status")
+        if self.lua_coverage_status != "luacov: active":
+            self.progress("Not checking Lua coverage: %s" % self.lua_coverage_status)
+            return
+
+        # the stats are saved every second; make sure we read a complete
+        # save started after the code under test ran
+        tstart = self.get_sim_time()
+        while True:
+            coverage = self.lua_coverage_stats(started_after_ms=tstart * 1000)
+            if coverage is not None:
+                break
+            if self.get_sim_time_cached() - tstart > 30:
+                raise NotAchievedException("luacov stats were not saved")
+            self.delay_sim_time(1, reason="luacov to save stats")
+
+        script_name = os.path.basename(source_path)
+        hits = None
+        for src, counts in coverage.items():
+            if os.path.basename(src) == script_name:
+                hits = counts
+                break
+        if hits is None:
+            raise NotAchievedException("No coverage data found for %s" % script_name)
+
+        with open(source_path) as f:
+            source_lines = f.read().splitlines()
+
+        rows = []
+        missed = []
+        for i, text in enumerate(source_lines, start=1):
+            count = hits.get(i)
+            if count is None:
+                row_class = 'neutral'
+                count_str = ''
+            elif count > 0:
+                row_class = 'hit'
+                count_str = str(count)
+            else:
+                row_class = 'miss'
+                count_str = '0'
+                missed.append(i)
+            rows.append('<tr class="%s"><td class="lineno">%u</td><td class="count">%s</td><td>%s</td></tr>' %
+                        (row_class, i, count_str, html.escape(text)))
+
+        total = len(hits)
+        hit_count = total - len(missed)
+        pct = (100 * hit_count // total) if total else 100
+        summary = "%s: %u/%u executable lines hit (%u%%)" % (script_name, hit_count, total, pct)
+
+        html_out = self.buildlogs_path("%s-coverage.html" % os.path.splitext(script_name)[0])
+        with open(html_out, 'w') as f:
+            f.write('''<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Lua coverage: %s</title>
+<style>
+  body { font-family: monospace; background: #1e1e1e; color: #d4d4d4; margin: 20px; }
+  table { border-collapse: collapse; width: 100%%; }
+  td { padding: 1px 8px; white-space: pre; }
+  .lineno, .count { color: #858585; text-align: right; width: 4em; border-right: 1px solid #333; }
+  .hit { background: #1a2e1a; }
+  .hit .count { color: #4ec94e; }
+  .miss { background: #2e1a1a; }
+  .miss .count { color: #f44747; }
+</style>
+</head>
+<body>
+<h1>%s</h1>
+<table>
+%s
+</table>
+</body>
+</html>
+''' % (html.escape(script_name), html.escape(summary), "\n".join(rows)))
+        self.progress("%s; report in %s" % (summary, html_out))
+
+        if pct < min_pct:
+            raise NotAchievedException("%s coverage %u%% < required %u%%; missed lines: %s" %
+                                       (script_name, pct, min_pct, missed))
 
     def mavlink_connection_supports_reconnect_delay(self):
         '''returns True if pymavlink lets us choose how long it waits
@@ -12626,10 +12857,10 @@ Also, ignores heartbeats not from our target system'''
         mav.mav.command_long_send(
             1,
             1,
-            mavutil.mavlink.MAV_CMD_GET_MESSAGE_INTERVAL,
+            mavutil.mavlink.MAV_CMD_REQUEST_MESSAGE,
             1,  # confirmation
+            mavutil.mavlink.MAVLINK_MSG_ID_MESSAGE_INTERVAL,
             float(victim_message),
-            0,
             0,
             0,
             0,
@@ -12707,8 +12938,8 @@ Also, ignores heartbeats not from our target system'''
             raise NotAchievedException("Did not read same interval back from autopilot: want=%d got=%d)" %
                                        (want, m.interval_us))
         m = self.assert_receive_message('COMMAND_ACK', mav=mav)
-        if m.command != mavutil.mavlink.MAV_CMD_GET_MESSAGE_INTERVAL:
-            raise NotAchievedException("ACK not for GET_MESSAGE_INTERVAL (got=%u)" % m.command)
+        if m.command != mavutil.mavlink.MAV_CMD_REQUEST_MESSAGE:
+            raise NotAchievedException("ACK not for REQUEST_MESSAGE (got=%u)" % m.command)
         if m.result != mavutil.mavlink.MAV_RESULT_ACCEPTED:
             raise NotAchievedException("Expected ACCEPTED for reading message interval")
 
@@ -12825,8 +13056,8 @@ Also, ignores heartbeats not from our target system'''
             if m.interval_us != 0:
                 raise NotAchievedException("Supposed to get 0 back for unsupported stream")
             m = self.assert_receive_message('COMMAND_ACK')
-            if m.command != mavutil.mavlink.MAV_CMD_GET_MESSAGE_INTERVAL:
-                raise NotAchievedException("ACK not for GET_MESSAGE_INTERVAL (got=%u)" % m.command)
+            if m.command != mavutil.mavlink.MAV_CMD_REQUEST_MESSAGE:
+                raise NotAchievedException("ACK not for REQUEST_MESSAGE (got=%u)" % m.command)
             if m.result != mavutil.mavlink.MAV_RESULT_FAILED:
                 raise NotAchievedException("Getting rate of unsupported message is a failure")
 
@@ -14356,8 +14587,50 @@ switch value'''
         return m is not None
 
     def assert_current_onboard_log_contains_message(self, messagetype):
-        if not self.current_onboard_log_contains_message(messagetype):
-            raise NotAchievedException("Current onboard log does not contain message %s" % messagetype)
+        '''check the current onboard log contains messagetype.
+
+        This waits rather than looking once: the caller is asserting the
+        message *should* be there, and how much of the vehicle's
+        dataflash buffer has reached disk by now is not something the
+        caller controls (see wait_current_onboard_log_contains_message).
+        A test which wants a one-shot answer - checking a message is
+        absent, say - should call
+        current_onboard_log_contains_message().'''
+        self.wait_current_onboard_log_contains_message(messagetype)
+
+    def wait_current_onboard_log_contains_message(self, messagetype, timeout=30):
+        '''wait for messagetype to appear in the current onboard log.
+
+        Checking once is at the mercy of whatever the logger has put
+        on disk by then.  The vehicle buffers its dataflash writes and
+        drains them from its log_io thread, which gets to run as the
+        simulated clock advances, so how much of a burst has reached
+        the file when a test arrives at its check is not something the
+        test controls, and "not written yet" reads as "the vehicle
+        never wrote it".  Poll instead, letting simulated time run
+        between attempts so the logger keeps draining.  The deadline is
+        real time so that a vehicle which has stopped advancing its
+        clock cannot hang the test.
+
+        Each attempt closes its own reader: dfreader_for_path() stashes
+        them for close_dfreaders() at the end of the test, and polling
+        would otherwise leave an mmap per attempt open.'''
+        tstart = time.monotonic()
+        while True:
+            dfreader = self.dfreader_for_path(self.current_onboard_log_filepath())
+            try:
+                found = dfreader.recv_match(type=messagetype) is not None
+            finally:
+                dfreader.close()
+                if dfreader in self.dfreaders:
+                    self.dfreaders.remove(dfreader)
+            if found:
+                return
+            if time.monotonic() - tstart > timeout:
+                raise NotAchievedException(
+                    "Current onboard log does not contain message %s "
+                    "(waited %us)" % (messagetype, timeout))
+            self.delay_sim_time(0.5, reason="let the logger flush %s" % messagetype)
 
     def run_tests(self, tests) -> List[Result]:
         """Autotest vehicle in SITL."""
@@ -16597,6 +16870,406 @@ switch value'''
         if ex is not None:
             raise ex
 
+    def crsf_parameter_menu_check(self, script=None):
+        '''read every CRSF parameter menu field and check each is in a folder
+        that lists it.  Returns the fields, a function to send a request
+        and wait for the reply, and the CRSF connection'''
+        if script is not None:
+            self.install_example_script_context(script)
+            self.set_parameter("SCR_ENABLE", 1)
+        self.set_parameters({
+            "SERIAL5_PROTOCOL": 23, # serial5 is RCIN input
+            "RC_PROTOCOLS": 512,    # CRSF only, so SITL's own RC input doesn't take over
+        })
+        port = self.spare_network_port()
+        self.customise_SITL_commandline([
+            "--serial5=tcp:%u" % port # serial5 reads from to localhost port
+        ])
+        crsf = CRSF(("127.0.0.1", port))
+        crsf.connect()
+
+        # an RC frame each time sim time moves on, which is at each SYSTEM_TIME.
+        # At 50Hz the port never goes the 150ms without a frame after which the
+        # CRSF receiver counts as lost and the port is set up again, dropping
+        # what was sent to it.  Sent as fast as the loop runs they fill the
+        # socket before SITL has accepted the connection, and the write fails
+        self.context_set_message_rate_hz('SYSTEM_TIME', 50)
+        last_rc_frame_time = None
+
+        def send_rc_frame():
+            nonlocal last_rc_frame_time
+            now = self.get_sim_time_cached()
+            if now != last_rc_frame_time:
+                crsf.write_rc_frame()
+                last_rc_frame_time = now
+
+        self.progress("Sending CRSF RC frames until RC input is decoded as CRSF")
+        self.context_collect('STATUSTEXT')
+        tstart = self.get_sim_time_cached()
+        while not any("decoding CRSF" in m.text for m in self.context_collection('STATUSTEXT')):
+            if self.get_sim_time_cached() - tstart > 10:
+                raise NotAchievedException("RC input not decoded as CRSF")
+            send_rc_frame()
+            crsf.read_frames()
+            self.drain_mav()
+
+        def request(frame_type, payload, want_type, check, what, want_reply=True):
+            # the request is resent every 0.5s until answered, as a transmitter
+            # does.  With want_reply False it is sent once and fails if answered
+            crsf.read_frames()  # replies to earlier requests are not for this one
+            tstart = self.get_sim_time_cached()
+            tsent = None
+            while self.get_sim_time_cached() - tstart < 10:
+                now = self.get_sim_time_cached()
+                if tsent is None or (want_reply and now - tsent >= 0.5):
+                    crsf.write_extended_frame(frame_type, CRSF.ADDRESS_FLIGHT_CONTROLLER, CRSF.ADDRESS_RADIO, payload)
+                    tsent = now
+                # a reply can go out after each frame SITL receives
+                send_rc_frame()
+                self.drain_mav()
+                for (t, p) in crsf.read_frames():
+                    if t == want_type and len(p) >= 4 and p[0] == CRSF.ADDRESS_RADIO and check(p):
+                        if not want_reply:
+                            raise NotAchievedException("Unexpected reply to %s" % what)
+                        return p
+            if want_reply:
+                raise NotAchievedException("No reply to %s" % what)
+            return None
+
+        info = request(CRSF.FRAMETYPE_DEVICE_PING, [], CRSF.FRAMETYPE_DEVICE_INFO, lambda p: True, "ping")
+        name_end = info.index(0, 2)
+        field_count = info[name_end + 13]
+        self.progress("Device %s has %u fields" % (info[2:name_end].decode(), field_count))
+
+        fields = {}
+        for field_id in range(field_count + 1):
+            p = request(CRSF.FRAMETYPE_PARAMETER_READ, [field_id, 0], CRSF.FRAMETYPE_PARAMETER_ENTRY,
+                        lambda p: p[2] == field_id, "field %u" % field_id)
+            parent = p[4]
+            field_type = p[5] & 0x7F
+            name_end = p.index(0, 6)
+            name = p[6:name_end].decode()
+            children = []
+            if field_type == CRSF.FIELD_FOLDER:
+                children = list(p[name_end+1:p.index(0xFF, name_end+1)])
+            self.progress("field %u: %s parent=%u children=%s" % (field_id, name, parent, children))
+            fields[field_id] = (name, parent, children)
+
+        for field_id in range(1, field_count + 1):
+            parent = fields[field_id][1]
+            if parent not in fields or field_id not in fields[parent][2]:
+                raise NotAchievedException("field %u has parent %u which does not list it" % (field_id, parent))
+        for field_id, (name, parent, children) in fields.items():
+            for child in children:
+                if child not in fields:
+                    raise NotAchievedException("field %u lists %u, beyond the %u fields" % (field_id, child, field_count))
+        return (fields, request, crsf)
+
+    def crsf_field_named(self, fields, name, parent=None):
+        '''return the number of the CRSF menu field called name, in the folder
+        called parent if given'''
+        for (field, (field_name, field_parent, children)) in fields.items():
+            if field_name == name and (parent is None or fields[field_parent][0] == parent):
+                return field
+        raise NotAchievedException("No CRSF menu field called %s" % name)
+
+    def crsf_field_hidden(self, request, field_id):
+        '''return True if the CRSF menu field is hidden from the menu'''
+        p = request(CRSF.FRAMETYPE_PARAMETER_READ, [field_id, 0], CRSF.FRAMETYPE_PARAMETER_ENTRY,
+                    lambda p: p[2] == field_id, "field %u" % field_id)
+        return bool(p[5] & CRSF.FIELD_HIDDEN)
+
+    def CRSFParameterMenu(self):
+        '''Test every CRSF parameter menu entry can be read and is in a folder that lists it'''
+        (fields, request, crsf) = self.crsf_parameter_menu_check()
+        # the root, the Parameters folder and the 18 OSD parameter slots
+        if len(fields) != 20:
+            raise NotAchievedException("Expected 20 fields, got %u" % len(fields))
+        # with no scripted menu the menu opens straight onto the OSD parameters,
+        # and the Parameters folder is answered but hidden
+        params = self.crsf_field_named(fields, "Parameters")
+        if not self.crsf_field_hidden(request, params):
+            raise NotAchievedException("Parameters folder shown with no scripted menu")
+        for field_id in range(params + 1, len(fields)):
+            if fields[field_id][1] != 0:
+                raise NotAchievedException("OSD parameter field %u is not in the root" % field_id)
+
+    def CRSFParameterMenuScripted(self):
+        '''Test the CRSF parameter menu with the scripted example menu'''
+        (fields, request, crsf) = self.crsf_parameter_menu_check(script="crsf-menu.lua")
+        names = [name for (name, parent, children) in fields.values()]
+        for want in "Example Menu", "Another Menu", "Beethoven":
+            if want not in names:
+                raise NotAchievedException("%s not in the menu" % want)
+        # beside a scripted menu the OSD parameters are in a Parameters folder at the root
+        params = self.crsf_field_named(fields, "Parameters", parent="root")
+        if self.crsf_field_hidden(request, params):
+            raise NotAchievedException("Parameters folder hidden beside a scripted menu")
+        osd_params = [f for f in fields if f != params and fields[f][1] == params]
+        if len(osd_params) != 18:
+            raise NotAchievedException("Expected 18 OSD parameter fields in the Parameters folder, got %u" % len(osd_params))
+
+        # writes come back through the script, which echoes the value
+        options = self.crsf_field_named(fields, "Options", parent="Example Menu")
+        self.context_collect('STATUSTEXT')
+        request(CRSF.FRAMETYPE_PARAMETER_WRITE, [options, 2], CRSF.FRAMETYPE_PARAMETER_WRITE,
+                lambda p: p[2] == options, "write to field %u" % options)
+        self.wait_statustext("Selected option 2", check_context=True)
+
+    def CRSFParameterMenuUnusedSlot(self):
+        '''Test a CRSF parameter menu slot with no parameter is answered but hidden'''
+        INFO_HIDDEN = CRSF.FIELD_INFO | CRSF.FIELD_HIDDEN
+
+        # a key that matches no parameter, as after loading another vehicle's parameters
+        self.set_parameter("OSD5_PARAM1_KEY", -1)
+        (fields, request, crsf) = self.crsf_parameter_menu_check()
+        # the root, the Parameters folder and the 18 OSD parameter slots
+        if len(fields) != 20:
+            raise NotAchievedException("Expected 20 fields, got %u" % len(fields))
+
+        p = request(CRSF.FRAMETYPE_PARAMETER_READ, [2, 0], CRSF.FRAMETYPE_PARAMETER_ENTRY, lambda p: p[2] == 2, "field 2")
+        if p[5] != INFO_HIDDEN:
+            raise NotAchievedException("field 2 has type 0x%02x, want hidden INFO" % p[5])
+
+        # a write to it has nothing to set, and the next slot, which has a
+        # parameter, still reads back and is not hidden
+        crsf.write_extended_frame(CRSF.FRAMETYPE_PARAMETER_WRITE, CRSF.ADDRESS_FLIGHT_CONTROLLER, CRSF.ADDRESS_RADIO, [2, 1])
+        p = request(CRSF.FRAMETYPE_PARAMETER_READ, [3, 0], CRSF.FRAMETYPE_PARAMETER_ENTRY, lambda p: p[2] == 3,
+                    "field 3 after a write to field 2")
+        if p[5] & CRSF.FIELD_HIDDEN:
+            raise NotAchievedException("field 3 has type 0x%02x, want a visible field" % p[5])
+
+    def CRSFParameterMenuChunks(self):
+        '''Test scripted CRSF menu fields come back whole however many chunks they need'''
+        # lengths around one and two chunks of 55 bytes
+        lengths = [10, 54, 55, 56, 109, 110, 111]
+        self.install_script_content_context("crsf-chunks.lua", """
+local INFO = %u
+local menu = crsf:add_menu("Chunks")
+for _, len in ipairs({%s}) do
+    local name = "L" .. len
+    menu:add_parameter(string.pack(">Bzz", INFO, name, string.rep("x", len - 3 - #name)))
+end
+
+local function update()
+    -- reads the script does not ask for are answered directly
+    crsf:get_menu_event(2)
+    return update, 100
+end
+
+return update, 1000
+""" % (CRSF.FIELD_INFO, ", ".join([str(length) for length in lengths])))
+        self.set_parameter("SCR_ENABLE", 1)
+        (fields, request, crsf) = self.crsf_parameter_menu_check()
+
+        for length in lengths:
+            name = "L%u" % length
+            field = self.crsf_field_named(fields, name)
+            want = bytes([CRSF.FIELD_INFO]) + name.encode() + b"\0" + b"x" * (length - 3 - len(name)) + b"\0"
+            p = request(CRSF.FRAMETYPE_PARAMETER_READ, [field, 0], CRSF.FRAMETYPE_PARAMETER_ENTRY,
+                        lambda p: p[2] == field, "%s chunk 0" % name)
+            chunks = p[3] + 1
+            # each chunk carries up to 55 bytes, the first after the parent folder
+            want_chunks = max(1, (length + 54) // 55)
+            if chunks != want_chunks:
+                raise NotAchievedException("%s is sent in %u chunks, want %u" % (name, chunks, want_chunks))
+            got = p[5:]  # after the parent folder, which only the first chunk carries
+            for chunk in range(1, chunks):
+                p = request(CRSF.FRAMETYPE_PARAMETER_READ, [field, chunk], CRSF.FRAMETYPE_PARAMETER_ENTRY,
+                            lambda p: p[2] == field and p[3] == chunks - 1 - chunk, "%s chunk %u" % (name, chunk))
+                got += p[4:]
+            self.progress("%s: %u bytes in %u chunks" % (name, len(got), chunks))
+            if bytes(got) != want:
+                raise NotAchievedException("%s came back as %s" % (name, bytes(got)))
+
+        # a chunk past the end is not answered.  Ask about the field read first,
+        # so that no late reply to an earlier read of it can still arrive
+        field = self.crsf_field_named(fields, "L10")
+        request(CRSF.FRAMETYPE_PARAMETER_READ, [field, 1], CRSF.FRAMETYPE_PARAMETER_ENTRY, lambda p: p[2] == field,
+                "L10 chunk 1", want_reply=False)
+
+    def CRSFParameterMenuLongCommandReply(self):
+        '''Test a scripted CRSF command reply too long for its frame is refused'''
+        START = 1
+        PROGRESS = 2
+
+        # a command entry packs to 8 bytes plus its info string, and 55 bytes
+        # fit after the parent folder in a settings entry
+        self.install_script_content_context("crsf-command.lua", """
+local COMMAND = %u
+local PROGRESS = %u
+local PARAMETER_WRITE = 2
+
+local function command_entry(status, info)
+    return string.pack(">BzBBz", COMMAND, "Cmd", status, 10, info)
+end
+
+local menu = crsf:add_menu("Long")
+local cmd = menu:add_parameter(command_entry(0, "Ready"))
+local writes = 0
+
+local function update()
+    local param, _, events = crsf:get_menu_event(PARAMETER_WRITE)
+    if (events & PARAMETER_WRITE) ~= 0 and param == cmd:id() then
+        -- the first reply is one byte too long, the next just fits
+        writes = writes + 1
+        local info_len = writes == 1 and 48 or 47
+        if not crsf:send_write_response(command_entry(PROGRESS, string.rep("x", info_len))) then
+            gcs:send_text(6, string.format("reply of %%d bytes refused", 8 + info_len))
+        end
+    end
+    return update, 100
+end
+
+return update, 1000
+""" % (CRSF.FIELD_COMMAND, PROGRESS))
+        self.set_parameter("SCR_ENABLE", 1)
+        (fields, request, crsf) = self.crsf_parameter_menu_check()
+
+        field = self.crsf_field_named(fields, "Cmd")
+        reply = bytes([CRSF.FIELD_COMMAND]) + b"Cmd\0" + bytes([PROGRESS, 10]) + b"x" * 47 + b"\0"
+        # the write is resent until answered, so the refused reply is followed by one that fits
+        p = request(CRSF.FRAMETYPE_PARAMETER_WRITE, [field, START], CRSF.FRAMETYPE_PARAMETER_ENTRY,
+                    lambda p: p[2] == field and len(p) > 10 and p[10] == PROGRESS, "the command")
+        if p[4] != fields[field][1] or bytes(p[5:]) != reply:
+            raise NotAchievedException("reply came back as %s" % bytes(p[4:]))
+        self.wait_statustext("reply of 56 bytes refused", check_context=True)
+
+    def CRSFParameterMenuFolderLimits(self):
+        '''Test scripted CRSF menus are limited to what their folders hold'''
+        self.install_script_content_context("crsf-folders.lua", """
+local INFO = %u
+local menu = crsf:add_menu("Sixteen chars ab")
+local entries = 0
+for i = 1, 40 do
+    if menu:add_parameter(string.pack(">Bzz", INFO, "P" .. i, "")) then
+        entries = entries + 1
+    end
+end
+local menus = 1
+for i = 1, 60 do
+    if crsf:add_menu("M" .. i) then
+        menus = menus + 1
+    end
+end
+gcs:send_text(6, string.format("added %%d entries and %%d menus", entries, menus))
+
+local function update()
+    -- reads the script does not ask for are answered directly
+    crsf:get_menu_event(2)
+    return update, 100
+end
+
+return update, 1000
+""" % CRSF.FIELD_INFO)
+        self.set_parameter("SCR_ENABLE", 1)
+        self.context_collect('STATUSTEXT')
+        self.crsf_parameter_menu_check()
+        # a menu with a 16 character name has room for 36 children, and the
+        # root folder for the Parameters folder and 47 menus
+        self.wait_statustext("added 36 entries and 47 menus", check_context=True)
+
+    def CRSFLinkRate(self):
+        '''Test the link rate of a CRSF receiver that reports its RF frame rate'''
+        self.set_parameters({
+            "SERIAL5_PROTOCOL": 23, # serial5 is RCIN input
+            "RC_PROTOCOLS": 512,    # CRSF only, so SITL's own RC input doesn't take over
+            "RC_OPTIONS": 256,      # CRSF custom telemetry, packed according to the link rate
+        })
+        port = self.spare_network_port()
+        self.customise_SITL_commandline([
+            "--serial5=tcp:%u" % port # serial5 is a localhost port the receiver connects to
+        ])
+        self.context_collect('STATUSTEXT')
+
+        # a receiver that leaves rf_mode at 1 (50Hz) in its link statistics
+        # and reports its RF frame rate, in tens of Hz, in its TX link statistics
+        frame_rate_hz = 670
+        rf_mode_50hz = 1
+        link_statistics = [50, 50, 100, 10, 0, rf_mode_50hz, 3, 50, 100, 10]
+        link_statistics_tx = [30, 100, 100, 10, 13, frame_rate_hz // 10]
+
+        def device_info(name, firmware_major, firmware_minor):
+            # name, serial number, hardware id, software id ending in the
+            # firmware version, field count and parameter version
+            return list(name.encode()) + [0] * 11 + [firmware_major, firmware_minor, 0, 0]
+
+        def link_rate_messages():
+            return [m.text for m in self.context_collection('STATUSTEXT') if "Link rate" in m.text]
+
+        def connect_receiver():
+            # sim time moves on at each SYSTEM_TIME, and an RC frame goes with
+            # each step; set after every boot, as a reboot drops the rate
+            self.context_set_message_rate_hz('SYSTEM_TIME', 50)
+            crsf = CRSF(("127.0.0.1", port))
+            tstart = self.get_sim_time_cached()
+            while not crsf.connect():
+                if self.get_sim_time_cached() - tstart > 10:
+                    raise NotAchievedException("Could not connect to the CRSF port")
+                self.drain_mav()
+            return crsf
+
+        def act_as_receiver(crsf, info, done, what, timeout=30):
+            '''send RC frames and both link statistics and answer the version
+            ping until done(sub_types) returns true, where sub_types are the
+            custom telemetry sub-types received.  This is not wait_statustext
+            because the receiver would be taken as lost without RC frames'''
+            sub_types = []
+            last_rc_frame_time = None
+            last_statistics_time = None
+            tstart = self.get_sim_time_cached()
+            while not done(sub_types):
+                now = self.get_sim_time_cached()
+                if now - tstart > timeout:
+                    raise NotAchievedException("No %s, got %s" % (what, link_rate_messages()))
+                if now != last_rc_frame_time:
+                    crsf.write_rc_frame()
+                    last_rc_frame_time = now
+                if last_statistics_time is None or now - last_statistics_time >= 0.1:
+                    crsf.write_frame(CRSF.FRAMETYPE_LINK_STATISTICS, link_statistics)
+                    crsf.write_frame(CRSF.FRAMETYPE_LINK_STATISTICS_TX, link_statistics_tx)
+                    last_statistics_time = now
+                for (frame_type, payload) in crsf.read_frames():
+                    if frame_type == CRSF.FRAMETYPE_DEVICE_PING and payload[0] == CRSF.ADDRESS_RECEIVER:
+                        crsf.write_extended_frame(CRSF.FRAMETYPE_DEVICE_INFO, CRSF.ADDRESS_FLIGHT_CONTROLLER,
+                                                  CRSF.ADDRESS_RECEIVER, info)
+                    elif frame_type == CRSF.FRAMETYPE_AP_CUSTOM_TELEM:
+                        sub_types.append(payload[0])
+                self.drain_mav()
+            return sub_types
+
+        self.progress("A receiver not known by name keeps the rate of its rf_mode")
+        crsf = connect_receiver()
+        # custom telemetry frames only start once the version ping is answered,
+        # and a second link rate report comes after the rate settles
+        act_as_receiver(crsf, device_info("CRSF RX", 6, 66),
+                        lambda sub_types: (CRSF.CUSTOM_TELEM_MULTI_PACKET_PASSTHROUGH in sub_types and
+                                           len(link_rate_messages()) >= 2),
+                        "multi packet passthrough and a second link rate report")
+        if any("Link rate %uHz" % frame_rate_hz in text for text in link_rate_messages()):
+            raise NotAchievedException("Reported frame rate used for a receiver not known by name")
+        crsf.port.close()
+
+        self.progress("A Tracer on firmware 6.66 reports its frame rate")
+        self.reboot_sitl()
+        crsf = connect_receiver()
+        info = device_info("TBS Tracer nanoRX", 6, 66)
+        want = "Link rate %uHz" % frame_rate_hz
+        act_as_receiver(crsf, info, lambda sub_types: any(want in text for text in link_rate_messages()),
+                        "'%s'" % want)
+        # passthrough is packed several to a frame on a low rate link and one to
+        # a frame on a high rate one; frames sent before the report may still be
+        # arriving for a moment after it
+        tstart = self.get_sim_time_cached()
+        act_as_receiver(crsf, info, lambda sub_types: self.get_sim_time_cached() - tstart > 1, "1s")
+        tstart = self.get_sim_time_cached()
+        sub_types = act_as_receiver(crsf, info, lambda sub_types: self.get_sim_time_cached() - tstart > 5,
+                                    "5s of custom telemetry")
+        if CRSF.CUSTOM_TELEM_SINGLE_PACKET_PASSTHROUGH not in sub_types:
+            raise NotAchievedException("No single packet passthrough: sub-types %s" % set(sub_types))
+        if CRSF.CUSTOM_TELEM_MULTI_PACKET_PASSTHROUGH in sub_types:
+            raise NotAchievedException("Multi packet passthrough from a Tracer")
+
     def CompassPrearms(self):
         '''test compass prearm checks'''
         self.wait_ready_to_arm()
@@ -16711,6 +17384,54 @@ switch value'''
             distance = self.get_distance_int(orig, n)
             if distance > 1:
                 raise NotAchievedException(f"gps type {name} misbehaving")
+
+            # velocity is zero on the ground whether or not the
+            # backend parses it, so fly a constant-velocity leg.  It
+            # heads south-east so a swapped or sign-flipped axis
+            # changes the course:
+            self.takeoff(10, mode='GUIDED')
+            here = self.get_location(frame=AltFrame.ABOVE_HOME)
+            self.send_do_reposition(self.offset_location_ne(here, -300, 450))
+            # wait on the simulator's speed; VFR_HUD comes from the
+            # EKF, which a broken GPS velocity corrupts:
+            self.wait_and_maintain_range(
+                value_name="SIM_STATE groundspeed",
+                minimum=8,
+                maximum=100,
+                current_value_getter=self.get_sim_state_groundspeed,
+                minimum_duration=2,
+            )
+            self.check_gps_velocity_matches_truth(name)
+            self.land_and_disarm()
+
+    def get_sim_state_groundspeed(self):
+        m = self.poll_message('SIM_STATE', quiet=True)
+        return math.sqrt(m.vn**2 + m.ve**2)
+
+    def check_gps_velocity_matches_truth(self, name, samples=10, speed_tolerance=0.5, course_tolerance=5):
+        '''compare GPS_RAW_INT ground speed and course with the
+        simulator's velocity; the vehicle must be moving at a constant
+        velocity so GPS lag does not matter'''
+        for i in range(samples):
+            msgs = self.get_messages_frame(['GPS_RAW_INT', 'SIM_STATE'], timeout=10)
+            gps = msgs['GPS_RAW_INT']
+            sim = msgs['SIM_STATE']
+            sim_speed = math.sqrt(sim.vn**2 + sim.ve**2)
+            sim_course = math.degrees(math.atan2(sim.ve, sim.vn)) % 360
+            gps_speed = gps.vel * 0.01
+            if gps.cog == 65535:
+                raise NotAchievedException(f"{name}: GPS course unknown at {sim_speed:.2f}m/s")
+            gps_course = gps.cog * 0.01
+            self.progress(f"{name}: speed gps={gps_speed:.2f} sim={sim_speed:.2f} "
+                          f"course gps={gps_course:.1f} sim={sim_course:.1f}")
+            if abs(gps_speed - sim_speed) > speed_tolerance:
+                raise NotAchievedException(
+                    f"{name}: GPS speed {gps_speed:.2f}m/s, simulator {sim_speed:.2f}m/s")
+            course_error = self.heading_delta(gps_course, sim_course)
+            if course_error > course_tolerance:
+                raise NotAchievedException(
+                    f"{name}: GPS course {gps_course:.1f}deg, simulator {sim_course:.1f}deg")
+            self.delay_sim_time(0.5, "between GPS velocity samples")
 
     def wait_gps_satellite_count(self, messagename, count, timeout):
         """Wait for a GPS message to report a specific satellite count."""

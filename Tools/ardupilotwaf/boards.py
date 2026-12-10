@@ -374,6 +374,7 @@ class Board:
             '-Werror=format-extra-args',
             '-Werror=ignored-qualifiers',
             '-Werror=undef',
+            '-Werror=deprecated-declarations',
             '-DARDUPILOT_BUILD',
         ]
 
@@ -416,18 +417,23 @@ class Board:
                 '-Wcast-align=strict',
             ]
 
+        # handle passing through DEBUG status into waf env:
         if cfg.env.DEBUG:
-            env.CFLAGS += [
-                '-g',
-                '-O0',
-            ]
             env.DEFINES.update(
                 HAL_DEBUG_BUILD = 1,
             )
-        elif cfg.options.debug_symbols:
+
+        # handle setting of include-debug-symbols in CFLAGS:
+        if cfg.env.DEBUG or cfg.options.debug_symbols:
             env.CFLAGS += [
                 '-g',
             ]
+        # adjust compiler optimisation when debugging:
+        if cfg.env.DEBUG:
+            env.CFLAGS += [
+                '-O0',
+            ]
+
         if cfg.options.bootloader:
             # don't let bootloaders try and pull scripting in
             cfg.options.disable_scripting = True
@@ -476,6 +482,7 @@ class Board:
             '-Werror=unused-value',
             '-Werror=unused-variable',
             '-Werror=delete-non-virtual-dtor',
+            '-Werror=deprecated-declarations',
             '-Wfatal-errors',
             '-Wno-trigraphs',
             '-Werror=parentheses',
@@ -589,9 +596,14 @@ class Board:
             env.CFLAGS += errors
             env.CXXFLAGS += errors
 
-        if cfg.env.DEBUG:
+        # handle setting of include-debug-symbols in CXXFLAGS:
+        if cfg.env.DEBUG or cfg.options.debug_symbols:
             env.CXXFLAGS += [
                 '-g',
+            ]
+        # adjust compiler optimisation when debugging:
+        if cfg.env.DEBUG:
+            env.CXXFLAGS += [
                 '-O0',
             ]
 
@@ -1049,6 +1061,9 @@ class SITLBoard(Board):
         if cfg.options.sitl_rgbled:
             env.CXXFLAGS += ['-DWITH_SITL_RGBLED']
 
+        if cfg.options.lua_coverage:
+            env.DEFINES.update(AP_SCRIPTING_LUA_COVERAGE_ENABLED=1)
+
         if cfg.options.enable_sfml_audio:
             if not cfg.check_SFML_Audio(env):
                 cfg.fatal("Failed to find SFML Audio libraries")
@@ -1294,7 +1309,6 @@ class chibios(Board):
             '-mno-thumb-interwork',
             '-mthumb',
             '-D__USE_CMSIS',
-            '-Werror=deprecated-declarations',
             '-DNDEBUG=1'
         ] + libc_specs
         if not cfg.options.Werror:

@@ -224,7 +224,7 @@ const AP_Param::GroupInfo RC_Channel::var_info[] = {
     // @Values{Rover}: 155:Set steering trim to current servo and RC
     // @Values{Plane}: 155:Set roll pitch and yaw trim to current servo and RC
     // @Values{Rover}: 156:Torqeedo Clear Err
-    // @Values{Plane}: 157:Force FS Action to FBWA
+    // @Values{Plane}: 157:Force-enable Glide failsafe action
     // @Values{Copter, Plane}: 158:Optflow Calibration
     // @Values{Copter}: 159:Force IS_Flying
     // @Values{Plane}: 160:Weathervane Enable
@@ -1716,7 +1716,10 @@ bool RC_Channel::do_aux_function(const AuxFuncTrigger &trigger)
             source_set = AP_NavEKF_Source::SourceSetSelection::TERTIARY;
             break;
         }
-        AP::ahrs().set_posvelyaw_source_set(source_set);
+        if (!AP::ahrs().set_posvelyaw_source_set(source_set)) {
+            GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "EKF Source Set %u refused: check EK3_SRC_OPTIONS", uint8_t(source_set)+1);
+            return false;
+        }
         GCS_SEND_TEXT(MAV_SEVERITY_INFO, "Using EKF Source Set %u", uint8_t(source_set)+1);
         break;
     }

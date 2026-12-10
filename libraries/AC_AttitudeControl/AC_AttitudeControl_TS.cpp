@@ -42,6 +42,7 @@ void AC_AttitudeControl_TS::relax_attitude_controllers(bool exclude_pitch)
 
         // Initialize the roll and yaw angular rate variables to the current rate
         _ang_vel_target_rads = _ahrs.get_gyro();
+        _ang_accel_target_rads.zero();
         publish_ang_vel_body_rads(Vector3f{_ang_vel_target_rads.x, _ang_vel_body_rads.y, _ang_vel_target_rads.z});
         body_to_euler_derivative(_attitude_target, _ang_vel_target_rads, _euler_rate_target_rads);
 

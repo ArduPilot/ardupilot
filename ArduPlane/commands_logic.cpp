@@ -167,7 +167,9 @@ bool Plane::start_command(const AP_Mission::Mission_Command& cmd)
     // ROI_NONE can be handled by the regular ROI handler because lat, lon, alt are always zero
     case MAV_CMD_DO_SET_ROI_LOCATION:
     case MAV_CMD_DO_SET_ROI_NONE:
+#if AP_MISSION_MAV_CMD_DO_SET_ROI_ENABLED
     case MAV_CMD_DO_SET_ROI:
+#endif  // AP_MISSION_MAV_CMD_DO_SET_ROI_ENABLED
         if (!cmd.content.location.initialised()) {
             // switch off the camera tracking if enabled
             camera_mount.clear_roi_target();
@@ -177,11 +179,13 @@ bool Plane::start_command(const AP_Mission::Mission_Command& cmd)
         }
         break;
 
+#if AP_MISSION_MAV_CMD_DO_MOUNT_CONTROL_ENABLED
     case MAV_CMD_DO_MOUNT_CONTROL:          // 205
         // point the camera to a specified angle
         camera_mount.set_angle_target(cmd.content.mount_control.roll, cmd.content.mount_control.pitch, cmd.content.mount_control.yaw, false);
         break;
-#endif
+#endif  // AP_MISSION_MAV_CMD_DO_MOUNT_CONTROL_ENABLED
+#endif  // HAL_MOUNT_ENABLED
 
 #if HAL_QUADPLANE_ENABLED
     case MAV_CMD_DO_VTOL_TRANSITION:
@@ -323,8 +327,12 @@ bool Plane::verify_command(const AP_Mission::Mission_Command& cmd)        // Ret
     case MAV_CMD_DO_SET_CAM_TRIGG_DIST:
     case MAV_CMD_DO_SET_ROI_LOCATION:
     case MAV_CMD_DO_SET_ROI_NONE:
+#if AP_MISSION_MAV_CMD_DO_SET_ROI_ENABLED
     case MAV_CMD_DO_SET_ROI:
+#endif  // AP_MISSION_MAV_CMD_DO_SET_ROI_ENABLED
+#if AP_MISSION_MAV_CMD_DO_MOUNT_CONTROL_ENABLED
     case MAV_CMD_DO_MOUNT_CONTROL:
+#endif  // AP_MISSION_MAV_CMD_DO_MOUNT_CONTROL_ENABLED
     case MAV_CMD_DO_VTOL_TRANSITION:
     case MAV_CMD_DO_ENGINE_CONTROL:
         return true;
@@ -517,11 +525,10 @@ void Plane::do_continue_and_change_alt(const AP_Mission::Mission_Command& cmd)
     if (cmd.content.location.get_alt_frame() == Location::AltFrame::ABOVE_TERRAIN) {
         next_WP_loc.copy_alt_from(cmd.content.location);
     } else {
-        int32_t alt_abs_cm;
+        Location alt_loc = cmd.content.location;
         // if this fails we don't change alt
-        if (cmd.content.location.get_alt_cm(Location::AltFrame::ABSOLUTE, alt_abs_cm)) {
-            next_WP_loc.set_alt_cm(alt_abs_cm,
-                                   Location::AltFrame::ABSOLUTE);
+        if (alt_loc.change_alt_frame(Location::AltFrame::ABSOLUTE)) {
+            next_WP_loc.copy_alt_from(alt_loc);
         }
     }
     condition_value = cmd.p1;
@@ -1097,10 +1104,12 @@ bool Plane::verify_landing_vtol_approach(const AP_Mission::Mission_Command &cmd)
             }
         case VTOLApproach::Stage::ENSURE_RADIUS:
             {
+                // radius the vehicle will actually fly, this gets larger as altitude increases
+                const float corrected_radius = nav_controller->loiter_radius(abs_radius);
+
                 // validate that the vehicle is at least the expected distance away from the loiter point
                 // require an angle total of at least 2 centidegrees, due to special casing of 1 centidegree
-                if (((fabsF(cmd.content.location.get_distance(current_loc) - abs_radius) > 5.0f) &&
-                      (cmd.content.location.get_distance(current_loc) < abs_radius)) ||
+                if ((cmd.content.location.get_distance(current_loc) < (corrected_radius - 5.0f)) ||
                     (labs(loiter.sum_cd) < 2)) {
                     nav_controller->update_loiter(cmd.content.location, abs_radius, direction);
                     break;

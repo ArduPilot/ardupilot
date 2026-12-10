@@ -119,6 +119,7 @@ INS_HNTC2_ATT   50
 INS_HNTC2_BW    80
 INS_HNTC2_FREQ  80
 
+ATC_ANGLE_MAX          35
 ATC_ACC_P_MAX          1080
 ATC_ACC_R_MAX          1080
 ATC_ACC_Y_MAX          540
@@ -224,3 +225,7 @@ PSC_D_ACC_FLTE 5.0000
 PSC_D_ACC_P 0.1000
 PSC_D_POS_P 0.5000
 PSC_D_VEL_P 1.0000
+
+# the Sonix board's camera: record while armed
+CAM1_TYPE 6
+CAM1_OPTIONS 1

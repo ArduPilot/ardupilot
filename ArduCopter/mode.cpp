@@ -410,20 +410,6 @@ bool Copter::set_mode(Mode::Number mode, ModeReason reason)
         return false;
     }
 
-#if AP_FENCE_ENABLED
-    // may not be allowed to change mode if recovering from fence breach
-    if (!ignore_checks &&
-        fence.enabled() &&
-        fence.option_enabled(AC_Fence::OPTIONS::DISABLE_MODE_CHANGE) &&
-        fence.get_breaches() &&
-        motors->armed() &&
-        get_control_mode_reason() == ModeReason::FENCE_BREACHED &&
-        !ap.land_complete) {
-        mode_change_failed(new_flightmode, "in fence recovery");
-        return false;
-    }
-#endif
-
     if (rc().in_rc_failsafe() && !new_flightmode->allows_entry_in_rc_failsafe()) {
         mode_change_failed(new_flightmode, "in RC failsafe");
         return false;
@@ -510,6 +496,11 @@ void Copter::update_flight_mode()
     pos_control->set_reset_handling_method(flightmode->move_vehicle_on_ekf_reset() ? AC_PosControl::EKFResetMethod::MoveVehicle : AC_PosControl::EKFResetMethod::MoveTarget);
 
     flightmode->run();
+
+    // hand this loop's gain scales and sysid inputs to the rate thread as soon as they are complete
+    if (using_rate_thread) {
+        attitude_control->record_rate_modifiers();
+    }
 }
 
 // exit_mode - high level call to organise cleanup as a flight mode is exited

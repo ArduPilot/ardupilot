@@ -3,6 +3,7 @@
 #if AP_FENCE_ENABLED
 
 #include <AP_Vehicle/AP_Vehicle_Type.h>
+#include <AP_Avoidance/AP_Avoidance_config.h>
 
 #ifndef AC_FENCE_DUMMY_METHODS_ENABLED
 #define AC_FENCE_DUMMY_METHODS_ENABLED  (!(APM_BUILD_TYPE(APM_BUILD_Rover) | APM_BUILD_COPTER_OR_HELI | APM_BUILD_TYPE(APM_BUILD_ArduPlane) | APM_BUILD_TYPE(APM_BUILD_ArduSub) | (AP_FENCE_ENABLED == 1)))
@@ -67,7 +68,7 @@ const AP_Param::GroupInfo AC_Fence::var_info[] = {
     // @Param: ACTION
     // @DisplayName: Fence Action
     // @Description: What action should be taken when fence is breached
-    // @Values{Copter}: 0:Report Only,1:RTL or Land,2:Always Land,3:SmartRTL or RTL or Land,4:Brake or Land,5:SmartRTL or Land
+    // @Values{Copter}: 0:Report Only,1:RTL or Land,2:Always Land,3:SmartRTL or RTL or Land,4:Brake or Land,5:SmartRTL or Land,9:Auto DO_RETURN_PATH_START/DO_LAND_START or RTL or Land
     // @Values{Rover}: 0:Report Only,1:RTL or Hold,2:Hold,3:SmartRTL or RTL or Hold,4:SmartRTL or Hold,5:Terminate,6:Loiter or Hold
     // @Values{Plane}: 0:Report Only,1:RTL,6:Guided,7:GuidedThrottlePass,8:AUTOLAND if possible else RTL
     // @Values: 0:Report Only,1:RTL or Land
@@ -144,8 +145,9 @@ const AP_Param::GroupInfo AC_Fence::var_info[] = {
 
     // @Param: OPTIONS
     // @DisplayName: Fence options
-    // @Description: When bit 0 is set disable mode change following fence action until fence breach is cleared. When bit 1 is set the allowable flight areas is the union of all polygon and circle fence areas instead of the intersection, which means a fence breach occurs only if you are outside all of the fence areas.
-    // @Bitmask: 0:Disable mode change following fence action until fence breach is cleared, 1:Allow union of inclusion areas, 2:Notify on margin breaches
+    // @Description: When bit 0 is set disable mode change following fence action until fence breach is cleared (Plane only). When bit 1 is set the allowable flight areas is the union of all polygon and circle fence areas instead of the intersection, which means a fence breach occurs only if you are outside all of the fence areas.
+    // @Bitmask: 1:Allow union of inclusion areas, 2:Notify on margin breaches
+    // @Bitmask{Plane}: 0:Disable mode change following fence action until fence breach is cleared, 1:Allow union of inclusion areas, 2:Notify on margin breaches
     // @User: Standard
     AP_GROUPINFO("OPTIONS", 11, AC_Fence, _options, static_cast<uint16_t>(AC_FENCE_OPTIONS_DEFAULT)),
 
@@ -385,6 +387,7 @@ uint8_t AC_Fence::enable(bool value, uint8_t fence_types, bool update_auto_enabl
             // explicit user disable resets the manual-recovery suppression
             // window so that a fresh fence enable will check immediately
             _manual_recovery_start_ms = 0;
+            _manual_recovery_breaches = 0;
         }
     }
 
@@ -700,9 +703,9 @@ void AC_Fence::update_safe_alt_min()
     if (_alt_min_type == Location::AltFrame::ABSOLUTE) {
         float home_alt;
         UNUSED_RESULT(AP::ahrs().get_home().get_alt_m(Location::AltFrame::ABSOLUTE, home_alt));
-        _safe_relhome_alt_min_m  = _alt_min_m - home_alt - _margin_m;
+        _safe_relhome_alt_min_m = _alt_min_m - home_alt + _margin_m;
     } else {
-        _safe_relhome_alt_min_m  = _alt_min_m - _margin_m;
+        _safe_relhome_alt_min_m = _alt_min_m + _margin_m;
     }
 }
 
@@ -974,7 +977,7 @@ uint8_t AC_Fence::check(bool disable_auto_fences)
         print_fence_message("auto-disabled", fences_to_disable);
     }
 
-#if 0
+#if 0   // dev-only diagnostic; flip locally when debugging fences
     /*
       this debug log message is very useful both when developing tests
       and doing manual SITL fence testing
@@ -1050,12 +1053,16 @@ uint8_t AC_Fence::check(bool disable_auto_fences)
     if (_manual_recovery_start_ms != 0) {
         // we ignore any fence breaches during the manual recovery period which is about 10 seconds
         if ((AP_HAL::millis() - _manual_recovery_start_ms) < AC_FENCE_MANUAL_RECOVERY_TIME_MIN) {
+            // hold new breaches (e.g. of a backup fence) until the period ends
+            _manual_recovery_breaches |= ret;
             _poly_loader.get_loaded_fence_semaphore().give();
             return 0;
         }
         // recovery period has passed so reset manual recovery time
-        // and continue with fence breach checks
+        // and report any held breaches which are still current
         _manual_recovery_start_ms = 0;
+        ret |= _manual_recovery_breaches & _breached_fences;
+        _manual_recovery_breaches = 0;
     }
 
     _poly_loader.get_loaded_fence_semaphore().give();
@@ -1292,6 +1299,67 @@ const AC_PolyFence_loader &AC_Fence::polyfence() const
     return _poly_loader;
 }
 
+#if AP_OA_SCRIPTING_ENABLED
+// returns the closest distance in meters from (start_NE_cm, end_NE_cm) and any "tincan" circle/home based inclusion fence.
+// the distance will be positive if inside the inclusion "tincan", or -ve if outside
+float AC_Fence::distance_line_to_home_inclusion(const Vector2f& start_NE_cm, const Vector2f &end_NE_cm) const
+{
+    float distance_new_m = FLT_MAX;
+    if (!(get_enabled_fences() & AC_FENCE_TYPE_CIRCLE)) {
+        return distance_new_m;
+    }
+    Vector2f home_NE_cm;
+    if (AP::ahrs().get_home().get_vector_xy_from_origin_NE_cm(home_NE_cm) ) {
+        // the segment is closest to exiting the circle at whichever endpoint
+        // lies farthest from home
+        const float far_cm = MAX((start_NE_cm - home_NE_cm).length(), (end_NE_cm - home_NE_cm).length());
+        float distance_m = _circle_radius_m - far_cm * 0.01f;
+        distance_new_m = (distance_m < distance_new_m) ? distance_m : distance_new_m;
+    }
+    return distance_new_m - get_margin_ne_m();
+}
+
+// returns the closest distance in meters from (start_NE_cm, end_NE_cm) to any inclusion fence,
+// circle or polygon.  Positive while inside the inclusion, -ve once breached.  Both kinds are
+// queried together because FENCE_OPTIONS INCLUSION_UNION applies across both at once; fence_type
+// reports which kind the distance belongs to.  The margin is a constant offset applied to every
+// area, so subtracting it here cannot change which area won.
+float AC_Fence::distance_line_to_inclusion(const Vector2f& start_NE_cm, const Vector2f &end_NE_cm,
+                                            AC_PolyFenceType &fence_type) const
+{
+    if (!(get_enabled_fences() & AC_FENCE_TYPE_POLYGON)) {    // Yes POLYGON - a circle (in AC_Fence) is a type of polygon
+        return FLT_MAX;
+    }
+    return _poly_loader.distance_line_to_inclusion(start_NE_cm, end_NE_cm, fence_type) - get_margin_ne_m();
+}
+
+// returns the closest distance in meters from (start_NE_cm, end_NE_cm) and any circle exclusion fence.
+// the distanced will be positive if we are outside the exclusion circle, or -ve if inside the circle
+float AC_Fence::distance_line_to_circle_exclusion(const Vector2f& start_NE_cm, const Vector2f &end_NE_cm) const
+{
+    if (!(get_enabled_fences() & AC_FENCE_TYPE_POLYGON)) { // Yes POLYGON - a circle (in AC_Fence) is a type of polygon
+        return FLT_MAX;
+    }
+
+    return _poly_loader.distance_line_to_circle_exclusion(start_NE_cm, end_NE_cm) - get_margin_ne_m();
+}
+
+// returns the closest distance in meters from (start_NE_cm, end_NE_cm) and any polygon exclusion fence.
+// the distance will be positive if the vehicle is outside the exclusion, or -ve if inside it
+float AC_Fence::distance_line_to_polygon_exclusion(const Vector2f& start_NE_cm, const Vector2f &end_NE_cm) const
+{
+    if (!(get_enabled_fences() & AC_FENCE_TYPE_POLYGON)) {
+        return FLT_MAX;
+    }
+
+    return _poly_loader.distance_line_to_polygon_exclusion(start_NE_cm, end_NE_cm) - get_margin_ne_m();
+}
+#else
+float AC_Fence::distance_line_to_home_inclusion(const Vector2f& start_NE_cm, const Vector2f &end_NE_cm) const { return FLT_MAX; }
+float AC_Fence::distance_line_to_inclusion(const Vector2f &start_NE_cm, const Vector2f &end_NE_cm, AC_PolyFenceType &fence_type) const { return FLT_MAX; }
+float AC_Fence::distance_line_to_circle_exclusion(const Vector2f &start_NE_cm, const Vector2f &end_NE_cm) const { return FLT_MAX; }
+float AC_Fence::distance_line_to_polygon_exclusion(const Vector2f &start_NE_cm, const Vector2f &end_NE_cm) const { return FLT_MAX; }
+#endif  // AP_OA_SCRIPTING_ENABLED
 
 #else  // build type is not appropriate; provide a dummy implementation:
 const AP_Param::GroupInfo AC_Fence::var_info[] = { AP_GROUPEND };
@@ -1326,6 +1394,17 @@ void AC_Fence::manual_recovery_start() {}
 bool AC_Fence::sys_status_present() const { return false; }
 bool AC_Fence::sys_status_enabled() const { return false; }
 bool AC_Fence::sys_status_failed() const { return false; }
+
+float AC_Fence::get_margin_ne_m() const { return 0.0f; }
+
+// methods used by scripted avoidance to detect distances from various fences.
+// Each returns the distance in metres to the nearest fence of that kind, or FLT_MAX when
+// there is none.  FLT_MAX, not 0: callers keep the smallest value they see, so returning
+// zero here would read as "a fence right on top of us" on a fence-less build.
+float AC_Fence::distance_line_to_home_inclusion(const Vector2f& start_NE_cm, const Vector2f &end_NE_cm) const { return FLT_MAX; }
+float AC_Fence::distance_line_to_inclusion(const Vector2f &start_NE_cm, const Vector2f &end_NE_cm, AC_PolyFenceType &fence_type) const { return FLT_MAX; }
+float AC_Fence::distance_line_to_circle_exclusion(const Vector2f &start_NE_cm, const Vector2f &end_NE_cm) const { return FLT_MAX; }
+float AC_Fence::distance_line_to_polygon_exclusion(const Vector2f &start_NE_cm, const Vector2f &end_NE_cm) const { return FLT_MAX; }
 
 AC_PolyFence_loader &AC_Fence::polyfence()
 {

@@ -242,6 +242,14 @@ public:
     // It's up to the Lua script to ensure the provided location makes sense
     virtual bool set_crosstrack_start(const Location &new_start_location) { return false; }
 
+    // Allow scripting to temporarily disable horizontal crosstrack path-following
+    // (e.g. to fly a direct current-position-to-target line) without touching
+    // prev_WP_loc, which vertical glide-slope calculations also depend on.
+    // get_crosstrack_enabled() returns false (not supported) on vehicles that don't
+    // override it; enabled is only valid when this returns true.
+    virtual bool set_crosstrack_enabled(bool enabled) { return false; }
+    virtual bool get_crosstrack_enabled(bool &enabled) const { return false; }
+
     // control outputs enumeration
     enum class ControlOutput {
         Roll = 1,
@@ -276,6 +284,11 @@ public:
     // reboot the vehicle in an orderly manner, doing various cleanups
     // and flashing LEDs as appropriate
     void reboot(bool hold_in_bootloader);
+
+#if HAL_ENABLE_DFU_BOOT
+    // as reboot(), but into the MCU's ROM (DFU) bootloader
+    void reboot_to_rom_bootloader();
+#endif  // HAL_ENABLE_DFU_BOOT
 
 #if AP_POWEROFF_ENABLED
     void poweroff_start();
@@ -594,6 +607,9 @@ private:
     // if there's been a watchdog reset, notify the world via a
     // statustext:
     void send_watchdog_reset_statustext();
+
+    // the cleanups done before any reboot
+    void prepare_for_reboot();
 
 #if AP_INERTIALSENSOR_HARMONICNOTCH_ENABLED
     // update the harmonic notch for throttle based notch

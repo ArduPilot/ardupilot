@@ -775,6 +775,12 @@ void GCS_MAVLINK::handle_mission_set_current(AP_Mission &mission, const mavlink_
             // schedule it for later:
             send_message(MSG_CURRENT_WAYPOINT);
         }
+    } else {
+        // the mission protocol asks for a broadcast STATUSTEXT when the
+        // requested item cannot be made current.  MISSION_SET_CURRENT is a
+        // message rather than a command, so there is no COMMAND_ACK to carry
+        // the failure and silence would leave the GCS with nothing to show.
+        GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "Mission: unable to set current to %u", (unsigned)packet.seq);
     }
 }
 #endif  // AP_MAVLINK_MISSION_SET_CURRENT_ENABLED
@@ -905,8 +911,8 @@ bool GCS_MAVLINK::last_txbuf_is_greater(uint8_t txbuf_limit)
 
 void GCS_MAVLINK::handle_radio_status(const mavlink_message_t &msg)
 {
-    mavlink_radio_t packet;
-    mavlink_msg_radio_decode(&msg, &packet);
+    mavlink_radio_status_t packet;
+    mavlink_msg_radio_status_decode(&msg, &packet);
 
     const uint32_t now = AP_HAL::millis();
 
@@ -956,33 +962,44 @@ void GCS_MAVLINK::handle_radio_status(const mavlink_message_t &msg)
 #endif
 }
 
+#if AP_MAVLINK_MSG_MISSION_ITEM_ENABLED
 void GCS_MAVLINK::handle_mission_item(const mavlink_message_t &msg)
 {
     mavlink_mission_item_int_t mission_item_int;
-    bool send_mission_item_warning = false;
-    if (msg.msgid == MAVLINK_MSG_ID_MISSION_ITEM) {
-        mavlink_mission_item_t mission_item;
-        mavlink_msg_mission_item_decode(&msg, &mission_item);
+
+    mavlink_mission_item_t mission_item;
+    mavlink_msg_mission_item_decode(&msg, &mission_item);
 #if AP_MISSION_ENABLED
-        MAV_MISSION_RESULT ret = AP_Mission::convert_MISSION_ITEM_to_MISSION_ITEM_INT(mission_item, mission_item_int);
-        if (ret != MAV_MISSION_ACCEPTED) {
-            const MAV_MISSION_TYPE type = (MAV_MISSION_TYPE)mission_item_int.mission_type;
-            send_mission_ack(msg, type, ret);
-            return;
-        }
-#else
-        // No mission library, so we can't convert from MISSION_ITEM
-        // to MISSION_ITEM_INT.  Since we shouldn't be receiving fence
-        // or rally items via MISSION_ITEM, we don't need to work hard
-        // here, just fail:
-        const MAV_MISSION_TYPE type = (MAV_MISSION_TYPE)mission_item.mission_type;
-        send_mission_ack(msg, type, MAV_MISSION_UNSUPPORTED);
+    MAV_MISSION_RESULT ret = AP_Mission::convert_MISSION_ITEM_to_MISSION_ITEM_INT(mission_item, mission_item_int);
+    if (ret != MAV_MISSION_ACCEPTED) {
+        const MAV_MISSION_TYPE type = (MAV_MISSION_TYPE)mission_item_int.mission_type;
+        send_mission_ack(msg, type, ret);
         return;
-#endif
-        send_mission_item_warning = true;
-    } else {
-        mavlink_msg_mission_item_int_decode(&msg, &mission_item_int);
     }
+#else
+    // No mission library, so we can't convert from MISSION_ITEM
+    // to MISSION_ITEM_INT.  Since we shouldn't be receiving fence
+    // or rally items via MISSION_ITEM, we don't need to work hard
+    // here, just fail:
+    const MAV_MISSION_TYPE type = (MAV_MISSION_TYPE)mission_item.mission_type;
+    send_mission_ack(msg, type, MAV_MISSION_UNSUPPORTED);
+    return;
+#endif
+
+    handle_mission_item_int(msg, mission_item_int, true);
+}
+#endif  // AP_MAVLINK_MSG_MISSION_ITEM_ENABLED
+
+void GCS_MAVLINK::handle_mission_item_int(const mavlink_message_t &msg)
+{
+    mavlink_mission_item_int_t mission_item_int;
+    mavlink_msg_mission_item_int_decode(&msg, &mission_item_int);
+
+    handle_mission_item_int(msg, mission_item_int, false);
+}
+
+void GCS_MAVLINK::handle_mission_item_int(const mavlink_message_t &msg, const mavlink_mission_item_int_t &mission_item_int, bool send_mission_item_warning)
+{
     const MAV_MISSION_TYPE type = (MAV_MISSION_TYPE)mission_item_int.mission_type;
 
 #if AP_MISSION_ENABLED
@@ -1022,9 +1039,13 @@ void GCS_MAVLINK::handle_mission_item(const mavlink_message_t &msg)
         return;
     }
 
+#if AP_MISSION_ENABLED && AP_MAVLINK_MSG_MISSION_ITEM_ENABLED
+    // only MISSION_ITEM, which needs AP_Mission to convert it, asks
+    // for this warning
     if (send_mission_item_warning) {
         prot->send_mission_item_warning();
     }
+#endif
 
     if (!prot->receiving) {
         send_mission_ack(msg, type, MAV_MISSION_ERROR);
@@ -2890,6 +2911,7 @@ void GCS::setup_uarts()
     INTERNAL_ERROR(AP_InternalError::error_t::flow_of_control);
 }
 
+#if AP_MAVLINK_MSG_SET_MODE_ENABLED
 /*
   handle a SET_MODE MAVLink message
  */
@@ -2903,6 +2925,7 @@ void GCS_MAVLINK::handle_set_mode(const mavlink_message_t &msg)
 
     _set_mode_common(_base_mode, _custom_mode);
 }
+#endif  // AP_MAVLINK_MSG_SET_MODE_ENABLED
 
 /*
   code common to both SET_MODE mavlink message and command long set_mode msg
@@ -3548,17 +3571,21 @@ MAV_RESULT GCS_MAVLINK::handle_preflight_reboot(const mavlink_command_int_t &pac
 
 #if HAL_ENABLE_DFU_BOOT
         if (is_equal(packet.param4, 99.0f)) {
-#if AP_SIGNED_FIRMWARE
-            send_text(MAV_SEVERITY_ERROR, "Refusing DFU for secure firmware");
-            return MAV_RESULT_FAILED;
-#else
-            send_text(MAV_SEVERITY_WARNING, "Entering DFU mode");
-            hal.util->boot_to_dfu();
-            return MAV_RESULT_ACCEPTED;
-#endif
+            // legacy form of REBOOT_SHUTDOWN_ACTION_REBOOT_TO_ROM_BOOTLOADER
+            return handle_reboot_to_rom_bootloader(packet, msg);
         }
 #endif
     }
+
+#if AP_MAVLINK_REBOOT_TO_ROM_BOOTLOADER_ENABLED
+    if (is_equal(packet.param1, static_cast<float>(REBOOT_SHUTDOWN_ACTION_REBOOT_TO_ROM_BOOTLOADER))) {
+#if HAL_ENABLE_DFU_BOOT
+        return handle_reboot_to_rom_bootloader(packet, msg);
+#else
+        return MAV_RESULT_UNSUPPORTED;
+#endif  // HAL_ENABLE_DFU_BOOT
+    }
+#endif  // AP_MAVLINK_REBOOT_TO_ROM_BOOTLOADER_ENABLED
 
     const bool reboot = is_equal(packet.param1, static_cast<float>(REBOOT_SHUTDOWN_ACTION_REBOOT));
     const bool reboot_to_bootloader = is_equal(packet.param1,
@@ -3637,6 +3664,43 @@ MAV_RESULT GCS_MAVLINK::handle_preflight_reboot(const mavlink_command_int_t &pac
 
     return MAV_RESULT_FAILED;
 }
+
+#if HAL_ENABLE_DFU_BOOT
+/*
+  reboot into the MCU's ROM (DFU) bootloader.  The vehicle leaves
+  MAVLink until it is power cycled.  As with a normal reboot this is
+  refused while armed unless forced.
+ */
+MAV_RESULT GCS_MAVLINK::handle_reboot_to_rom_bootloader(const mavlink_command_int_t &packet, const mavlink_message_t &msg)
+{
+#if AP_SIGNED_FIRMWARE
+    // the ROM bootloader will write any image
+    send_text(MAV_SEVERITY_ERROR, "Refusing DFU for secure firmware");
+    return MAV_RESULT_FAILED;
+#else
+    if (hal.util->get_soft_armed() &&
+        packet.y != REBOOT_SHUTDOWN_CONDITIONS_FORCE) {
+        return MAV_RESULT_FAILED;
+    }
+
+    send_text(MAV_SEVERITY_WARNING, "Entering DFU mode");
+
+    // send ack before we reboot
+    mavlink_msg_command_ack_send(chan, packet.command, MAV_RESULT_ACCEPTED,
+                                 0, 0,
+                                 msg.sysid,
+                                 msg.compid);
+
+#if AP_VEHICLE_ENABLED
+    AP::vehicle()->reboot_to_rom_bootloader();  // not expected to return
+#else
+    hal.util->boot_to_dfu();  // not expected to return
+#endif  // AP_VEHICLE_ENABLED
+
+    return MAV_RESULT_FAILED;
+#endif  // AP_SIGNED_FIRMWARE
+}
+#endif  // HAL_ENABLE_DFU_BOOT
 
 /*
   handle a flight termination request
@@ -4390,9 +4454,11 @@ void GCS_MAVLINK::handle_message(const mavlink_message_t &msg)
         break;
 #endif
 
+#if AP_MAVLINK_MSG_SET_MODE_ENABLED
     case MAVLINK_MSG_ID_SET_MODE:
         handle_set_mode(msg);
         break;
+#endif  // AP_MAVLINK_MSG_SET_MODE_ENABLED
 
 #if AP_MAVLINK_AUTOPILOT_VERSION_REQUEST_ENABLED
     case MAVLINK_MSG_ID_AUTOPILOT_VERSION_REQUEST:
@@ -4404,7 +4470,9 @@ void GCS_MAVLINK::handle_message(const mavlink_message_t &msg)
     case MAVLINK_MSG_ID_MISSION_REQUEST_LIST:
     case MAVLINK_MSG_ID_MISSION_COUNT:
     case MAVLINK_MSG_ID_MISSION_CLEAR_ALL:
+#if AP_MAVLINK_MSG_MISSION_ITEM_ENABLED
     case MAVLINK_MSG_ID_MISSION_ITEM:
+#endif  // AP_MAVLINK_MSG_MISSION_ITEM_ENABLED
     case MAVLINK_MSG_ID_MISSION_ITEM_INT:
     case MAVLINK_MSG_ID_MISSION_REQUEST_INT:
     case MAVLINK_MSG_ID_MISSION_REQUEST:
@@ -4671,10 +4739,15 @@ void GCS_MAVLINK::handle_common_mission_message(const mavlink_message_t &msg)
         break;
     }
 
+#if AP_MAVLINK_MSG_MISSION_ITEM_ENABLED
     // GCS has sent us a mission item, store to EEPROM
     case MAVLINK_MSG_ID_MISSION_ITEM:           // MAV ID: 39
-    case MAVLINK_MSG_ID_MISSION_ITEM_INT:
         handle_mission_item(msg);
+        break;
+#endif  // AP_MAVLINK_MSG_MISSION_ITEM_ENABLED
+
+    case MAVLINK_MSG_ID_MISSION_ITEM_INT:
+        handle_mission_item_int(msg);
         break;
 
     // read an individual command from EEPROM and send it to the GCS
@@ -4682,11 +4755,19 @@ void GCS_MAVLINK::handle_common_mission_message(const mavlink_message_t &msg)
         handle_mission_request_int(msg);
         break;
 
-#if AP_MAVLINK_MSG_MISSION_REQUEST_ENABLED
     case MAVLINK_MSG_ID_MISSION_REQUEST:
+#if AP_MAVLINK_MSG_MISSION_REQUEST_ENABLED
         handle_mission_request(msg);
-        break;
+#else
+        // this is temporary code which is slated to be removed in
+        // ArduPilot-4.10:
+        static bool mission_request_warning_sent;
+        if (!mission_request_warning_sent) {
+            mission_request_warning_sent = true;
+            GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "got MISSION_REQUEST; use MISSION_REQUEST_INT!");
+        }
 #endif
+        break;
 
 #if AP_MAVLINK_MISSION_SET_CURRENT_ENABLED
     case MAVLINK_MSG_ID_MISSION_SET_CURRENT:    // MAV ID: 41
@@ -5094,7 +5175,9 @@ MAV_RESULT GCS_MAVLINK::handle_command_set_ekf_source_set(const mavlink_command_
     uint32_t source_set = uint32_t(packet.param1);
     if ((source_set >= 1) && (source_set <= 3)) {
         // mavlink command uses range 1 to 3 while ahrs interface accepts 0 to 2
-        AP::ahrs().set_posvelyaw_source_set((AP_NavEKF_Source::SourceSetSelection)(source_set-1));
+        if (!AP::ahrs().set_posvelyaw_source_set((AP_NavEKF_Source::SourceSetSelection)(source_set-1))) {
+            return MAV_RESULT_FAILED;
+        }
         return MAV_RESULT_ACCEPTED;
     }
     return MAV_RESULT_DENIED;
@@ -5259,7 +5342,9 @@ bool GCS_MAVLINK::command_long_stores_location(const MAV_CMD command)
 {
     switch(command) {
     case MAV_CMD_DO_SET_HOME:
+#if AP_MAVLINK_MAV_CMD_DO_SET_ROI_ENABLED
     case MAV_CMD_DO_SET_ROI:
+#endif  // AP_MAVLINK_MAV_CMD_DO_SET_ROI_ENABLED
     case MAV_CMD_DO_SET_ROI_LOCATION:
     // case MAV_CMD_NAV_TAKEOFF:  // technically yes, but we don't do lat/lng
     // case MAV_CMD_NAV_VTOL_TAKEOFF:
@@ -5298,7 +5383,9 @@ bool GCS_MAVLINK::mav_frame_for_command_long(MAV_FRAME &frame, MAV_CMD packet_co
         MAV_FRAME frame;
     } frame_map[] {
         { MAV_CMD_FIXED_MAG_CAL_YAW, MAV_FRAME_GLOBAL_RELATIVE_ALT },
+#if AP_MAVLINK_MAV_CMD_DO_SET_ROI_ENABLED
         { MAV_CMD_DO_SET_ROI, MAV_FRAME_GLOBAL_RELATIVE_ALT },
+#endif  // AP_MAVLINK_MAV_CMD_DO_SET_ROI_ENABLED
         { MAV_CMD_DO_SET_ROI_LOCATION, MAV_FRAME_GLOBAL_RELATIVE_ALT },
         { MAV_CMD_DO_SET_HOME, MAV_FRAME_GLOBAL },
     };
@@ -5523,7 +5610,9 @@ MAV_RESULT GCS_MAVLINK::handle_command_int_external_position_estimate(const mavl
 {
     switch (packet.frame) {
     case MAV_FRAME_GLOBAL:
+#if AP_MAVLINK_GLOBAL_INT_FRAMES_ENABLED
     case MAV_FRAME_GLOBAL_INT:
+#endif  // AP_MAVLINK_GLOBAL_INT_FRAMES_ENABLED
         break;
     default:
         // we only support the global frame
@@ -5768,13 +5857,19 @@ MAV_RESULT GCS_MAVLINK::handle_command_int_packet(const mavlink_command_int_t &p
     case MAV_CMD_DO_SET_ROI_LOCATION:
         return handle_command_do_set_roi_location(packet);
 
+#if AP_MAVLINK_MAV_CMD_DO_SET_ROI_ENABLED
     case MAV_CMD_DO_SET_ROI:
         return handle_command_do_set_roi(packet);
+#endif  // AP_MAVLINK_MAV_CMD_DO_SET_ROI_ENABLED
 
 #if HAL_MOUNT_ENABLED
     case MAV_CMD_DO_SET_ROI_SYSID:
+#if AP_MAVLINK_MAV_CMD_DO_MOUNT_CONFIGURE_ENABLED
     case MAV_CMD_DO_MOUNT_CONFIGURE:
+#endif  // AP_MAVLINK_MAV_CMD_DO_MOUNT_CONFIGURE_ENABLED
+#if AP_MAVLINK_MAV_CMD_DO_MOUNT_CONTROL_ENABLED
     case MAV_CMD_DO_MOUNT_CONTROL:
+#endif  // AP_MAVLINK_MAV_CMD_DO_MOUNT_CONTROL_ENABLED
     case MAV_CMD_DO_GIMBAL_MANAGER_PITCHYAW:
     case MAV_CMD_DO_GIMBAL_MANAGER_CONFIGURE:
         return handle_command_mount(packet, msg);
@@ -5889,8 +5984,10 @@ MAV_RESULT GCS_MAVLINK::handle_command_int_packet(const mavlink_command_int_t &p
     case MAV_CMD_SET_MESSAGE_INTERVAL:
         return handle_command_set_message_interval(packet);
 
+#if AP_MAVLINK_MAV_CMD_GET_MESSAGE_INTERVAL_ENABLED
     case MAV_CMD_GET_MESSAGE_INTERVAL:
         return handle_command_get_message_interval(packet);
+#endif  // AP_MAVLINK_MAV_CMD_GET_MESSAGE_INTERVAL_ENABLED
 
     case MAV_CMD_REQUEST_MESSAGE:
         return handle_command_request_message(packet);
@@ -7662,15 +7759,21 @@ bool GCS_MAVLINK::mavlink_coordinate_frame_to_location_alt_frame(const MAV_FRAME
 {
     switch (coordinate_frame) {
     case MAV_FRAME_GLOBAL_RELATIVE_ALT: // solo shot manager incorrectly sends RELATIVE_ALT instead of RELATIVE_ALT_INT
+#if AP_MAVLINK_GLOBAL_INT_FRAMES_ENABLED
     case MAV_FRAME_GLOBAL_RELATIVE_ALT_INT:
+#endif  // AP_MAVLINK_GLOBAL_INT_FRAMES_ENABLED
         frame = Location::AltFrame::ABOVE_HOME;
         return true;
     case MAV_FRAME_GLOBAL_TERRAIN_ALT:
+#if AP_MAVLINK_GLOBAL_INT_FRAMES_ENABLED
     case MAV_FRAME_GLOBAL_TERRAIN_ALT_INT:
+#endif  // AP_MAVLINK_GLOBAL_INT_FRAMES_ENABLED
         frame = Location::AltFrame::ABOVE_TERRAIN;
         return true;
     case MAV_FRAME_GLOBAL:
+#if AP_MAVLINK_GLOBAL_INT_FRAMES_ENABLED
     case MAV_FRAME_GLOBAL_INT:
+#endif  // AP_MAVLINK_GLOBAL_INT_FRAMES_ENABLED
         frame = Location::AltFrame::ABSOLUTE;
         return true;
     default:
@@ -7683,7 +7786,14 @@ bool GCS_MAVLINK::mavlink_coordinate_frame_to_location_alt_frame(const MAV_FRAME
 
 uint64_t GCS_MAVLINK::capabilities() const
 {
-    uint64_t ret = MAV_PROTOCOL_CAPABILITY_PARAM_FLOAT |
+    uint64_t ret =
+#if AP_MAVLINK_PROTOCOL_CAPABILITY_PARAM_FLOAT_ENABLED
+        MAV_PROTOCOL_CAPABILITY_PARAM_FLOAT |
+#else
+        // PARAM_FLOAT is deprecated in favour of this, which describes
+        // how ArduPilot sends parameter values
+        MAV_PROTOCOL_CAPABILITY_PARAM_ENCODE_C_CAST |
+#endif  // AP_MAVLINK_PROTOCOL_CAPABILITY_PARAM_FLOAT_ENABLED
         MAV_PROTOCOL_CAPABILITY_COMPASS_CALIBRATION;
 
     const auto mavlink_protocol = uartstate->get_protocol();

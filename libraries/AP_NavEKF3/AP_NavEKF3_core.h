@@ -247,12 +247,6 @@ public:
     // return false if ground height is not being estimated.
     bool getHAGL(float &HAGL) const;
 
-    // return the Euler roll, pitch and yaw angle in radians
-    void getEulerAngles(Vector3f &eulers) const;
-
-    // return the transformation matrix from XYZ (body) to NED axes
-    void getRotationBodyToNED(Matrix3f &mat) const;
-
     // return the quaternions defining the rotation from NED to XYZ (body) axes
     void getQuaternion(Quaternion &quat) const;
 
@@ -934,9 +928,6 @@ private:
     // return true if the filter to be ready to use external nav data
     bool readyToUseExtNav(void) const;
 
-    // return true if we should use the range finder sensor
-    bool useRngFinder(void) const;
-
 #if EK3_FEATURE_OPTFLOW_FUSION
     // determine when to perform fusion of optical flow measurements
     void SelectFlowFusion();
@@ -946,7 +937,7 @@ private:
     void SelectBodyOdomFusion();
 
     // Estimate terrain offset using a single state EKF
-    void EstimateTerrainOffset(const of_elements &ofDataDelayed);
+    void EstimateTerrainOffset(const of_elements &ofDataDelayed, bool flowDataToFuse);
 
 #if EK3_FEATURE_OPTFLOW_AGL_KF
     // Update the 2-state IMU-aided AGL Kalman filter (height + vertical velocity above ground)
@@ -1407,6 +1398,8 @@ private:
     ftype hgtMea;                   // height measurement derived from either baro, gps or range finder data (m)
     bool inhibitGndState;           // true when the terrain position state is to remain constant
     uint32_t prevFlowFuseTime_ms;   // time both flow measurement components passed their innovation consistency checks
+    uint32_t flowWithheld_ms;       // time since the last flow fusion that the tilt check withheld samples for
+    uint32_t flowSampleTime_ms;     // time of the last flow sample, used or not
     Vector2 flowTestRatio;          // square of optical flow innovations divided by fail threshold used by main filter where >1.0 is a fail
     Vector2F auxFlowTestRatio;      // sum of squares of optical flow innovation divided by fail threshold used by 1-state terrain offset estimator
     ftype R_LOS;                    // variance of optical flow rate measurements (rad/sec)^2
@@ -1763,16 +1756,40 @@ private:
     bool yaw_source_reset;                          // true when the yaw source has changed but the yaw has not yet been reset
 
     // logging functions shared by cores:
+    // log XKF1: attitude, velocity, position, gyro bias and origin height
     void Log_Write_XKF1(uint64_t time_us) const;
+
+    // log XKF2: accel bias, wind velocity, earth and body frame magnetic field
     void Log_Write_XKF2(uint64_t time_us) const;
+
+    // log XKF3: velocity, position, magnetometer, airspeed and yaw innovations
     void Log_Write_XKF3(uint64_t time_us) const;
+
+    // log XKF4: square roots of the innovation test ratios, filter status, timeouts and faults
     void Log_Write_XKF4(uint64_t time_us) const;
+
+    // log XKF5: optical flow and range finder innovations, height above ground, output predictor errors.
+    // Also logs XKFA (AGL Kalman filter state) when that filter is enabled
     void Log_Write_XKF5(uint64_t time_us) const;
+
+    // log XKFS: selected sensor indices, active source set, GPS alignment and mag fusion status
     void Log_Write_XKFS(uint64_t time_us) const;
+
+    // log XKQ: attitude quaternion
     void Log_Write_Quaternion(uint64_t time_us) const;
+
+    // log XKF0: range beacon fusion diagnostics (primary core only)
     void Log_Write_Beacon(uint64_t time_us);
+
+    // log XKFD: body frame odometry innovations (primary core only)
     void Log_Write_BodyOdom(uint64_t time_us);
+
+    // log XKV1, XKV2: covariance matrix diagonal, i.e. state variances (primary core only, about 2Hz)
     void Log_Write_State_Variances(uint64_t time_us);
+
+    // log XKT: min and max IMU and EKF timing statistics (every 5 seconds)
     void Log_Write_Timing(uint64_t time_us);
+
+    // log XKY0, XKY1: Gaussian sum filter yaw estimates and weights (XKY0) and velocity innovations (XKY1)
     void Log_Write_GSF(uint64_t time_us);
 };

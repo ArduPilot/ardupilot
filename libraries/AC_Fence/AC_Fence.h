@@ -38,6 +38,7 @@ public:
         GUIDED               = 6, // guided mode, with target waypoint as fence return point
         GUIDED_THROTTLE_PASS = 7, // guided mode, but pilot retains manual throttle control
         AUTOLAND_OR_RTL      = 8, // fixed wing autoland,if enabled, or RTL
+        AUTO_RTL_OR_RTL      = 9, // Auto DO_RETURN_PATH_START/DO_LAND_START, if that fails, RTL, and if that still fails, land
     };
 
     enum class AutoEnable : uint8_t
@@ -211,6 +212,17 @@ public:
     bool sys_status_enabled() const;
     bool sys_status_failed() const;
 
+    // distance in metres from the line segment (start_NE_cm, end_NE_cm) to the nearest
+    // fence of each kind, or FLT_MAX if none is loaded. Positive while inside an
+    // inclusion area or outside an exclusion one, negative once breached. Always
+    // declared (never behind a build guard - AC_Fence.h is included far too broadly
+    // for that to be safe, see AC_Fence.cpp); the definition is gated instead.
+    float distance_line_to_home_inclusion(const Vector2f& start_NE_cm, const Vector2f &end_NE_cm) const;
+    float distance_line_to_inclusion(const Vector2f &start_NE_cm, const Vector2f &end_NE_cm,
+                                     AC_PolyFenceType &fence_type) const;
+    float distance_line_to_circle_exclusion(const Vector2f &start_NE_cm, const Vector2f &end_NE_cm) const;
+    float distance_line_to_polygon_exclusion(const Vector2f &start_NE_cm, const Vector2f &end_NE_cm) const;
+
     AC_PolyFence_loader &polyfence();
     const AC_PolyFence_loader &polyfence() const;
 
@@ -354,6 +366,7 @@ private:
     uint32_t _last_margin_breach_notify_sent_ms;  // last time we sent a message about newly-breaching the fences
 
     uint32_t        _manual_recovery_start_ms;  // system time in milliseconds that pilot re-took manual control
+    uint8_t         _manual_recovery_breaches;  // bitmask of new breaches held back during manual recovery
 
     enum class MinAltState
     {

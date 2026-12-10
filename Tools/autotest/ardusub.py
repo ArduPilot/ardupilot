@@ -291,6 +291,69 @@ class AutoTestSub(vehicle_test_suite.TestSuite):
         self.progress("GSC Failsafe OK")
         self.disarm_vehicle()
 
+    def MANUAL_CONTROL(self):
+        '''test MANUAL_CONTROL, including axes marked invalid with INT16_MAX'''
+        self.set_parameter("MAV_GCS_SYSID", self.mav.source_system)
+        self.change_mode('MANUAL')
+        self.set_message_rate_hz('RC_CHANNELS', 10)
+
+        # Sub's default RC mapping: 3=throttle, 4=yaw, 5=forward, 6=lateral
+        def wait_rc(x, y, z, r, want, timeout=5):
+            tstart = self.get_sim_time()
+            while True:
+                if self.get_sim_time_cached() - tstart > timeout:
+                    raise NotAchievedException(f"RC channels did not reach {want}")
+                self.mav.mav.manual_control_send(
+                    1,  # target system
+                    x,  # forward
+                    y,  # lateral
+                    z,  # throttle
+                    r,  # yaw
+                    0,  # buttons
+                )
+                m = self.assert_receive_message('RC_CHANNELS', timeout=2)
+                got = {ch: getattr(m, f"chan{ch}_raw") for ch in want}
+                self.progress(f"x={x} y={y} z={z} r={r}: {got}")
+                if all(lo <= got[ch] <= hi for ch, (lo, hi) in want.items()):
+                    return
+
+        def near(pwm):
+            return (pwm - 10, pwm + 10)
+
+        # receiver values a released channel falls back to; none of
+        # them neutral, so released and neutral can be told apart
+        receiver = {3: 1400, 4: 1350, 5: 1300, 6: 1250}
+        self.set_rc_from_map(receiver)
+
+        neutral = near(1500)
+
+        self.start_subtest("valid axes")
+        wait_rc(0, 0, 500, 1000, {
+            3: neutral,
+            4: (1600, 1900),
+            5: neutral,
+            6: neutral,
+        })
+
+        self.start_subtest("INT16_MAX marks an axis invalid: channel released to the receiver")
+        invalid = 32767  # INT16_MAX
+        wait_rc(invalid, invalid, invalid, invalid, {
+            3: near(receiver[3]),
+            4: near(receiver[4]),
+            5: near(receiver[5]),
+            6: near(receiver[6]),
+        })
+
+        self.start_subtest("one invalid axis does not affect the others")
+        wait_rc(1000, invalid, 500, invalid, {
+            3: neutral,
+            4: near(receiver[4]),
+            5: (1600, 1900),
+            6: near(receiver[6]),
+        })
+
+        self.set_rc_default()
+
     # Tests actions and logic behind the radio failsafe
     def ThrottleFailsafe(self):
         '''Test RC and RC Failsafe'''
@@ -616,6 +679,51 @@ class AutoTestSub(vehicle_test_suite.TestSuite):
         for value in [0.25, 0.75]:
             self.set_parameter("MOT_THST_HOVER", value)
             self.AltitudeHold()
+
+    def MotorDetect(self):
+        '''Test MOTOR_DETECT mode detects and saves thruster directions'''
+        self.context_push()
+        self.context_collect('STATUSTEXT')
+
+        def run_motor_detect(expected_directions, expected_texts):
+            self.context_clear_collection('STATUSTEXT')
+            self.change_mode(20)  # MOTOR_DETECT
+            self.wait_ready_to_arm()
+            self.arm_vehicle()
+            self.wait_statustext('Motor direction detection is complete', check_context=True, timeout=60)
+            self.wait_disarmed()
+            for text in expected_texts:
+                self.wait_statustext(text, check_context=True)
+            for i, direction in enumerate(expected_directions, 1):
+                self.assert_parameter_value('MOT_%u_DIRECTION' % i, direction)
+
+        # Default frame has 6 motors
+        all_ok = ['Thruster %u is ok!' % i for i in range(1, 7)]
+
+        self.start_subtest('Default frame: every thruster is wired correctly')
+        run_motor_detect([1] * 6, all_ok)
+
+        self.start_subtest('A stale reversed direction is cleared')
+        self.set_parameter('MOT_3_DIRECTION', -1)
+        run_motor_detect([1] * 6, all_ok)
+
+        self.start_subtest('Thrusters move with MOT_PWM_TYPE PWMRange')
+        self.set_parameter('MOT_PWM_TYPE', 8)
+        self.reboot_sitl()
+        run_motor_detect([1] * 6, all_ok)
+
+        self.start_subtest('A physically reversed thruster is detected')
+        # with PWMAngle the thruster output goes through SRV_Channel,
+        # so SERVO3_REVERSED swaps the direction thruster 3 spins
+        self.set_parameters({
+            'MOT_PWM_TYPE': 9,
+            'SERVO3_REVERSED': 1,
+        })
+        self.reboot_sitl()
+        run_motor_detect([1, 1, -1, 1, 1, 1], ['Thruster 3 is reversed! Saving it!'])
+
+        self.context_pop()
+        self.reboot_sitl()
 
     def SIMCompare(self):
         '''compare logged EKF2 and EKF3 estimates against simulator truth'''
@@ -1016,8 +1124,7 @@ class AutoTestSub(vehicle_test_suite.TestSuite):
         self.mav.mav.set_gps_global_origin_send(1, int(47.607584 * 1e7), int(-122.343911 * 1e7), 0)
         self.delay_sim_time(2, reason="EKF origin to be set")
 
-        if not self.current_onboard_log_contains_message('ORGN'):
-            raise NotAchievedException("Did not find expected ORGN message")
+        self.wait_current_onboard_log_contains_message('ORGN')
 
         num_mavlink_origin_msgs = len(self.collected_msgs('GPS_GLOBAL_ORIGIN'))
         if num_mavlink_origin_msgs != 1:
@@ -1046,8 +1153,7 @@ class AutoTestSub(vehicle_test_suite.TestSuite):
         self.wait_statustext('AHRS: using recorded origin', check_context=True)
 
         # check that origin has been logged
-        if not self.current_onboard_log_contains_message('ORGN'):
-            raise NotAchievedException("Did not find expected ORGN message")
+        self.wait_current_onboard_log_contains_message('ORGN')
 
     def assert_mag_fusion_selection(self, expect_sel):
         """Get the most recent XKFS message and check the MAG_FUSION value"""
@@ -1470,6 +1576,39 @@ class AutoTestSub(vehicle_test_suite.TestSuite):
 
         self.disarm_vehicle()
 
+    def AltHoldLeanAuthority(self):
+        """Test ALT_HOLD roll authority is independent of vertical stick input."""
+        # ATC_ANGLE_MAX is constrained to 80 degrees by the attitude controller
+        angle_max = 80
+        self.context_push()
+        self.set_parameter("ATC_ANGLE_MAX", angle_max)
+        rc_trim = self.get_parameter(f"RC{Joystick.Roll}_TRIM")
+        rc_max = self.get_parameter(f"RC{Joystick.Roll}_MAX")
+        rc_deadzone = self.get_parameter(f"RC{Joystick.Roll}_DZ")
+        rc_offset = rc_trim + rc_deadzone
+        rc_range = rc_max - rc_offset
+        self.dive(-30, mode='ALT_HOLD')
+
+        for target_deg in [20, 40, 60, 80]:
+            # stick maps linearly to ATC_ANGLE_MAX outside the dead zone
+            roll_pwm = round(rc_offset + (target_deg / angle_max) * rc_range)
+            expected_deg = angle_max * (roll_pwm - rc_offset) / rc_range
+            self.set_rc(Joystick.Roll, roll_pwm)
+            # lean authority must not depend on vertical thrust demand. Sub used to
+            # inherit Copter's throttle-derived lean limit, which capped roll at about
+            # 51 deg at neutral and 10 deg on full ascent, so check the extremes as
+            # well as neutral. Ascent and descent are paired so the net depth change
+            # per target is small.
+            for name, throttle_pwm in [("neutral", 1500), ("full ascent", 1900), ("full descent", 1100)]:
+                self.start_subtest(f"Roll {target_deg} deg with {name} vertical input")
+                self.set_rc(Joystick.Throttle, throttle_pwm)
+                self.wait_roll(expected_deg, accuracy=5, absolute_value=True, minimum_duration=3, timeout=20)
+
+        self.set_rc_default()
+        self.wait_roll(0, accuracy=5, absolute_value=True, timeout=20)
+        self.disarm_vehicle()
+        self.context_pop()
+
     def GuidedWP(self):
         """Test Guided_WP mode"""
 
@@ -1872,6 +2011,55 @@ class AutoTestSub(vehicle_test_suite.TestSuite):
 
         self.disarm_vehicle()
 
+    def DisarmMidRollRearm(self):
+        '''check re-arming after a disarm mid-roll does not kick the attitude target'''
+        # Sub fills nav_roll from the attitude target
+        self.context_set_message_rate_hz('NAV_CONTROLLER_OUTPUT', 50)
+        self.change_mode('STABILIZE')
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+
+        # disarm while the target is still accelerating towards the stick,
+        # at several points so the acceleration target is not zero at all
+        # of them; don't wait for the RC echo or the command ack, which
+        # would let the target finish its move first
+        max_excess_deg = 1
+        failures = []
+        for trigger_deg in 1, 2, 3:
+            self.delay_sim_time(2, reason="vehicle to settle")
+            self.set_rc(Joystick.Roll, 2000, timeout=None)
+            tstart = self.get_sim_time()
+            while self.assert_receive_message('NAV_CONTROLLER_OUTPUT').nav_roll < trigger_deg:
+                if self.get_sim_time_cached() - tstart > 5:
+                    raise NotAchievedException("attitude target did not roll")
+            self.send_cmd(mavutil.mavlink.MAV_CMD_COMPONENT_ARM_DISARM, p1=0, p2=21196)  # force disarm
+            self.wait_disarmed()
+            self.set_rc(Joystick.Roll, 1500)
+            self.delay_sim_time(2, reason="disarmed with sticks centred")
+
+            # with the sticks centred the target should only move from where
+            # the vehicle is back towards level, never further from level.
+            # Sample from the arm command: waiting for the armed heartbeat
+            # would miss the kick
+            roll_at_arming = degrees(self.assert_receive_message('ATTITUDE').roll)
+            tstart = self.get_sim_time_cached()
+            self.send_cmd(mavutil.mavlink.MAV_CMD_COMPONENT_ARM_DISARM, p1=1)
+            max_target_roll = 0
+            while self.get_sim_time_cached() - tstart < 2:
+                m = self.assert_receive_message('NAV_CONTROLLER_OUTPUT')
+                max_target_roll = max(max_target_roll, abs(m.nav_roll))
+            self.wait_armed()
+            excess = max_target_roll - abs(roll_at_arming)
+            self.progress("disarm at %udeg target roll: roll at arming %.2fdeg, max target roll %.2fdeg" %
+                          (trigger_deg, roll_at_arming, max_target_roll))
+            if excess > max_excess_deg:
+                failures.append("disarm at %udeg target roll: target went %.1fdeg further from level (>%.1f)" %
+                                (trigger_deg, excess, max_excess_deg))
+
+        self.disarm_vehicle()
+        if len(failures):
+            raise NotAchievedException("; ".join(failures))
+
     def tests(self):
         '''return list of all tests'''
         ret = super(AutoTestSub, self).tests()
@@ -1880,6 +2068,7 @@ class AutoTestSub(vehicle_test_suite.TestSuite):
             self.DiveManual,
             self.SIMCompare,
             self.GCSFailsafe,
+            self.MANUAL_CONTROL,
             self.ThrottleFailsafe,
             self.AltitudeHold,
             self.Surftrak,
@@ -1895,6 +2084,7 @@ class AutoTestSub(vehicle_test_suite.TestSuite):
             self.mission_NAV_LOITER_TURNS,
             self.mission_NAV_LOITER_TURNS_ccw,
             self.MotorThrustHoverParameterIgnore,
+            self.MotorDetect,
             self.SET_POSITION_TARGET_GLOBAL_INT,
             self.TestLogDownloadMAVProxy,
             self.TestLogDownloadMAVProxyNetwork,
@@ -1919,11 +2109,13 @@ class AutoTestSub(vehicle_test_suite.TestSuite):
             self.UTMGlobalPosition,
             self.UTMGlobalPositionWaypoint,
             self.UpsideDown,
+            self.AltHoldLeanAuthority,
             self.GuidedWP,
             self.AutoTerrainRecover,
             self.IgnoreGPSDrift,
             self.GuidedPosVelAccel,
             self.GuidedAboveTerrain,
+            self.DisarmMidRollRearm,
         ])
 
         return ret

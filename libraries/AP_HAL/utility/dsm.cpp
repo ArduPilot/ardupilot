@@ -287,6 +287,11 @@ dsm_decode(uint64_t frame_time, const uint8_t dsm_frame[16], uint16_t *values, u
 			break;
 		}
 
+		/* the remap above can move a channel past max_values */
+		if (channel >= max_values) {
+			continue;
+		}
+
 		values[channel] = value;
 	}
 
