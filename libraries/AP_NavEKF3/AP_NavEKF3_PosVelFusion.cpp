@@ -1194,6 +1194,12 @@ void NavEKF3_core::FuseVelPosNED()
                     }
                 }
 
+                // copy the KHP columns of states left out of kalman_mask to their rows.
+                // Gyro bias (states 10 to 12) has no gain when the yaw is poorly observed.
+                // Accel bias (states 13 to 15) has no gain when horizontal fusion is inhibited
+                // or the IMU data is bad
+                CopyMaskedKHPColumnsToRows(kalman_mask, 10);
+
                 // finish fusion from KHP and Kfusion
                 const bool fault = FinishFusion(innovVelPos[obsIndex]);
                 // record health status
