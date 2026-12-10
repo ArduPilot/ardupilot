@@ -78,9 +78,20 @@ int GetOptLong::getoption(void)
         place = argv[optind];
 
         if (place[0] != '-')
-        {
+        { /* not an option */
             place = "";
             return -1;
+        }
+
+        if (place[1] == '\0')
+        { /* a lone "-": no ArduPilot program reads stdin, so reject it */
+            optopt = '-';
+            place = "";
+            ++optind;
+            if (opterr && *optstring != ':') {
+                GETOPT_ERROR("%s: illegal option -- -\n", argv[0]);
+            }
+            return BADCH;
         }
         
         place++;
@@ -99,6 +110,8 @@ int GetOptLong::getoption(void)
             int    i;
             
             place++;
+            /* optopt only names short options; don't leave a stale one */
+            optopt = 0;
             
             namelen = strcspn(place, "=");
             for (i = 0; longopts[i].name != nullptr; i++)
@@ -165,7 +178,8 @@ int GetOptLong::getoption(void)
     /* short option */
     optopt = (int) *place++;
 
-    oli = strchr(optstring, optopt);
+    /* ':' only marks options taking an argument, it is never an option itself */
+    oli = (optopt == ':') ? nullptr : strchr(optstring, optopt);
     if (!oli)
     {
         if (!*place)

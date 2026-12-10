@@ -472,6 +472,8 @@ void SITL_State::_parse_command_line(int argc, char * const argv[])
 
     GetOptLong gopt(argc, argv, "hwus:r:CI:P:SO:M:F:c:v:",
                     options);
+    // report which argument was wrong before printing usage
+    gopt.opterr = 1;
     while (!is_example && (opt = gopt.getoption()) != -1) {
         switch (opt) {
         case 'w':
