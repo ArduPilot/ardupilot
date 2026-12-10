@@ -3562,6 +3562,45 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         # where it started, so come home rather than landing where we are
         self.do_RTL()
 
+    def EKFFailsafeNoOrigin(self):
+        '''the EKF failsafe acts on a copter navigating on optical flow with no EKF origin'''
+        self.set_parameters({
+            "SIM_FLOW_ENABLE": 1,
+            "FLOW_TYPE": 10,
+            "SIM_GPS1_ENABLE": 0,
+        })
+        self.configure_EKFs_to_use_optical_flow_instead_of_GPS()
+        self.set_analog_rangefinder_parameters()
+        # from boot, as the ground before arming is where a failsafe without a position would show
+        self.context_collect('STATUSTEXT')
+        self.reboot_sitl()
+        self.wait_ready_to_arm(require_absolute=False, timeout=120)
+
+        # with no GPS nothing gives the EKF an origin, so it sends none when asked
+        self.run_cmd(mavutil.mavlink.MAV_CMD_REQUEST_MESSAGE, p1=mavutil.mavlink.MAVLINK_MSG_ID_GPS_GLOBAL_ORIGIN)
+        self.assert_not_receive_message('GPS_GLOBAL_ORIGIN', timeout=3)
+
+        def fly_in_loiter():
+            self.takeoff(5, mode='LOITER', require_absolute=False)
+            self.delay_sim_time(10, "hold in LOITER")
+
+        self.start_subtest("A flight and landing in LOITER raise no failsafe")
+        fly_in_loiter()
+        self.set_rc(3, 1000)
+        self.wait_disarmed(timeout=120)
+        if self.statustext_in_collections("EKF variance") or self.statustext_in_collections("EKF Failsafe"):
+            raise NotAchievedException("EKF failsafe in a flight that kept its position")
+
+        self.start_subtest("Losing the flow lands the copter")
+        fly_in_loiter()
+        self.context_clear_collection('STATUSTEXT')
+        self.set_parameter("SIM_FLOW_ENABLE", 0)
+        self.wait_statustext("EKF variance: position lost", check_context=True, timeout=30)
+        self.wait_mode('LAND', timeout=10)
+        self.wait_disarmed(timeout=120)
+        self.run_cmd(mavutil.mavlink.MAV_CMD_REQUEST_MESSAGE, p1=mavutil.mavlink.MAVLINK_MSG_ID_GPS_GLOBAL_ORIGIN)
+        self.assert_not_receive_message('GPS_GLOBAL_ORIGIN', timeout=3)
+
     def FenceBreachEKFFailsafeLand(self):
         '''EKF failsafe must change to LAND while in fence RTL with FENCE_OPTIONS bit 0 set'''
         self.set_parameters({
@@ -23760,6 +23799,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.FenceTypeChangeTakesEffect,
             self.FenceActionAutoRTL,
             self.FenceBreachEKFFailsafeLand,
+            self.EKFFailsafeNoOrigin,
             self.MaxAltFence,
             self.ModeAltHold,
             self.OpticalFlow,
