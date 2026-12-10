@@ -85,16 +85,17 @@ void GCS_MAVLINK_Rover::send_nav_controller_output() const
 
     const Mode *control_mode = rover.control_mode;
 
-    mavlink_msg_nav_controller_output_send(
-        chan,
-        0,  // roll
-        degrees(rover.g2.attitude_control.get_desired_pitch()),
-        control_mode->nav_bearing(),
-        control_mode->wp_bearing(),
-        MIN(control_mode->get_distance_to_destination(), UINT16_MAX),
-        0,
-        control_mode->speed_error(),
-        control_mode->crosstrack_error_m());
+    mavlink_nav_controller_output_t pkt {};
+    pkt.nav_roll = 0;
+    pkt.nav_pitch = degrees(rover.g2.attitude_control.get_desired_pitch());
+    pkt.nav_bearing = control_mode->nav_bearing();
+    pkt.target_bearing = control_mode->wp_bearing();
+    pkt.wp_dist = MIN(control_mode->get_distance_to_destination(), UINT16_MAX);
+    pkt.alt_error = 0;
+    pkt.aspd_error = control_mode->speed_error();
+    pkt.xtrack_error = control_mode->crosstrack_error_m();
+
+    mavlink_msg_nav_controller_output_send_struct(chan, &pkt);
 }
 
 int16_t GCS_MAVLINK_Rover::vfr_hud_throttle() const
