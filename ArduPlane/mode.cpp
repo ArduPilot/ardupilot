@@ -139,11 +139,11 @@ bool Mode::enter()
         plane.fence.manual_recovery_start();
 #endif
         //reset mission if in landing sequence, disarmed, not flying, and have changed to a non-autothrottle mode to clear prearm
-        if (plane.mission.get_in_landing_sequence_flag() &&
+        if (plane.mode_auto.mission.get_in_landing_sequence_flag() &&
             !plane.is_flying() && !plane.arming.is_armed_and_safety_off() &&
             !plane.control_mode->does_auto_navigation()) {
            GCS_SEND_TEXT(MAV_SEVERITY_INFO, "In landing sequence: mission reset");
-           plane.mission.reset();
+           plane.mode_auto.mission.reset();
         }
 
         // Make sure the flight stage is correct for the new mode

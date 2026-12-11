@@ -7,7 +7,7 @@ bool Plane::start_command(const AP_Mission::Mission_Command& cmd)
 {
     if (control_mode == &mode_auto &&
         AP_Mission::is_nav_cmd(cmd) &&
-        mission.get_prev_nav_cmd_index() != cmd.index) {
+        mode_auto.mission.get_prev_nav_cmd_index() != cmd.index) {
         reset_alt_offset();
     }
 
@@ -35,8 +35,8 @@ bool Plane::start_command(const AP_Mission::Mission_Command& cmd)
         // Mission lookahead is only valid in auto
         if (control_mode == &mode_auto) {
             AP_Mission::Mission_Command next_nav_cmd;
-            const uint16_t next_index = mission.get_current_nav_index() + 1;
-            const bool have_next_cmd = mission.get_next_nav_cmd(next_index, next_nav_cmd);
+            const uint16_t next_index = mode_auto.mission.get_current_nav_index() + 1;
+            const bool have_next_cmd = mode_auto.mission.get_next_nav_cmd(next_index, next_nav_cmd);
             auto_state.wp_is_land_approach = have_next_cmd && (next_nav_cmd.id == MAV_CMD_NAV_LAND);
 #if HAL_QUADPLANE_ENABLED
             if (have_next_cmd && quadplane.is_vtol_land(next_nav_cmd.id)) {
@@ -613,7 +613,7 @@ bool Plane::verify_takeoff()
 
     // check for optional takeoff timeout
     if (plane.check_takeoff_timeout()) {
-        mission.reset();
+        mode_auto.mission.reset();
     }
 
     // see if we have reached takeoff altitude
@@ -694,7 +694,7 @@ bool Plane::verify_nav_wp(const AP_Mission::Mission_Command& cmd)
     const float wp_dist = current_loc.get_distance(flex_next_WP_loc);
     if (wp_dist <= acceptance_distance_m) {
         gcs().send_text(MAV_SEVERITY_INFO, "Reached waypoint #%i dist %um",
-                          (unsigned)mission.get_current_nav_cmd().index,
+                          (unsigned)mode_auto.mission.get_current_nav_cmd().index,
                           (unsigned)current_loc.get_distance(flex_next_WP_loc));
         return true;
 	}
@@ -702,7 +702,7 @@ bool Plane::verify_nav_wp(const AP_Mission::Mission_Command& cmd)
     // have we flown past the waypoint?
     if (current_loc.past_interval_finish_line(prev_WP_loc, flex_next_WP_loc)) {
         gcs().send_text(MAV_SEVERITY_INFO, "Passed waypoint #%i dist %um",
-                          (unsigned)mission.get_current_nav_cmd().index,
+                          (unsigned)mode_auto.mission.get_current_nav_cmd().index,
                           (unsigned)current_loc.get_distance(flex_next_WP_loc));
         return true;
     }
@@ -1031,20 +1031,20 @@ void Plane::do_set_home(const AP_Mission::Mission_Command& cmd)
 
 // start_command_callback - callback function called from ap-mission when it begins a new mission command
 //      we double check that the flight mode is AUTO to avoid the possibility of ap-mission triggering actions while we're not in AUTO mode
-bool Plane::start_command_callback(const AP_Mission::Mission_Command &cmd)
+bool ModeAuto::start_command_callback(const AP_Mission::Mission_Command &cmd)
 {
-    if (control_mode == &mode_auto) {
-        return start_command(cmd);
+    if (plane.control_mode == this) {
+        return plane.start_command(cmd);
     }
     return true;
 }
 
 // verify_command_callback - callback function called from ap-mission at 10hz or higher when a command is being run
 //      we double check that the flight mode is AUTO to avoid the possibility of ap-mission triggering actions while we're not in AUTO mode
-bool Plane::verify_command_callback(const AP_Mission::Mission_Command& cmd)
+bool ModeAuto::verify_command_callback(const AP_Mission::Mission_Command& cmd)
 {
-    if (control_mode == &mode_auto) {
-        bool cmd_complete = verify_command(cmd);
+    if (plane.control_mode == this) {
+        bool cmd_complete = plane.verify_command(cmd);
 
         // send message to GCS
         if (cmd_complete) {
@@ -1058,9 +1058,9 @@ bool Plane::verify_command_callback(const AP_Mission::Mission_Command& cmd)
 
 // exit_mission_callback - callback function called from ap-mission when the mission has completed
 //      we double check that the flight mode is AUTO to avoid the possibility of ap-mission triggering actions while we're not in AUTO mode
-void Plane::exit_mission_callback()
+void ModeAuto::exit_mission_callback()
 {
-    if (control_mode == &mode_auto && set_mode(mode_rtl, ModeReason::MISSION_END)) {
+    if (plane.control_mode == this && plane.set_mode(plane.mode_rtl, ModeReason::MISSION_END)) {
         gcs().send_text(MAV_SEVERITY_INFO, "Mission complete, changing mode to RTL");
     }
 }
@@ -1198,8 +1198,8 @@ bool Plane::verify_loiter_heading(bool init)
 
     //Get the lat/lon of next Nav waypoint after this one:
     AP_Mission::Mission_Command next_nav_cmd;
-    if (! mission.get_next_nav_cmd(mission.get_current_nav_index() + 1,
-                                   next_nav_cmd)) {
+    if (! mode_auto.mission.get_next_nav_cmd(mode_auto.mission.get_current_nav_index() + 1,
+                                             next_nav_cmd)) {
         //no next waypoint to shoot for -- go ahead and break out of loiter
         return true;
     }
@@ -1268,7 +1268,7 @@ bool Plane::nav_scripting_active(void)
         gcs().send_text(MAV_SEVERITY_INFO, "NavScript time out");
     }
     if (control_mode == &mode_auto &&
-        mission.get_current_nav_cmd().id != MAV_CMD_NAV_SCRIPT_TIME) {
+        mode_auto.mission.get_current_nav_cmd().id != MAV_CMD_NAV_SCRIPT_TIME) {
         nav_scripting.enabled = false;
     }
     return nav_scripting.enabled;
@@ -1281,7 +1281,7 @@ bool Plane::nav_script_time(uint16_t &id, uint8_t &cmd, float &arg1, float &arg2
         // not in NAV_SCRIPT_TIME
         return false;
     }
-    const auto &c = mission.get_current_nav_cmd().content.nav_script_time;
+    const auto &c = mode_auto.mission.get_current_nav_cmd().content.nav_script_time;
     id = nav_scripting.id;
     cmd = c.command;
     arg1 = c.arg1.get();
@@ -1360,6 +1360,6 @@ bool Plane::is_land_command(uint16_t command) const
  */
 bool Plane::in_auto_mission_id(uint16_t command) const
 {
-    return control_mode == &mode_auto && mission.get_current_nav_id() == command;
+    return control_mode == &mode_auto && mode_auto.mission.get_current_nav_id() == command;
 }
 

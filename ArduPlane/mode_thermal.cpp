@@ -56,10 +56,10 @@ void ModeThermal::update_soaring()
     Vector2f prev_wp, next_wp;
 
     if (plane.previous_mode == &plane.mode_auto) {
-        AP_Mission::Mission_Command current_nav_cmd = plane.mission.get_current_nav_cmd();
+        AP_Mission::Mission_Command current_nav_cmd = plane.mode_auto.mission.get_current_nav_cmd();
         AP_Mission::Mission_Command prev_nav_cmd;
 
-        if (!(plane.mission.get_next_nav_cmd(plane.mission.get_prev_nav_cmd_with_wp_index(), prev_nav_cmd) &&
+        if (!(plane.mode_auto.mission.get_next_nav_cmd(plane.mode_auto.mission.get_prev_nav_cmd_with_wp_index(), prev_nav_cmd) &&
             prev_nav_cmd.content.location.get_vector_xy_from_origin_NE_cm(prev_wp) &&
             current_nav_cmd.content.location.get_vector_xy_from_origin_NE_cm(next_wp))) {
             prev_wp.zero();
@@ -127,7 +127,7 @@ bool ModeThermal::exit_heading_aligned() const
     switch (plane.previous_mode->mode_number()) {
     case Mode::Number::AUTO: {
         //Get the lat/lon of next Nav waypoint after this one:
-        AP_Mission::Mission_Command current_nav_cmd = plane.mission.get_current_nav_cmd();
+        AP_Mission::Mission_Command current_nav_cmd = plane.mode_auto.mission.get_current_nav_cmd();
         return plane.mode_loiter.isHeadingLinedUp(plane.next_WP_loc, current_nav_cmd.content.location);
     }
     case Mode::Number::FLY_BY_WIRE_B:
