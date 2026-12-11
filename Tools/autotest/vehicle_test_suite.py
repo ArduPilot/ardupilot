@@ -13331,24 +13331,27 @@ Also, ignores heartbeats not from our target system'''
 
     def Gripper(self):
         '''Test gripper'''
-        self.GripperType(1)  # servo
+        self.GripperType(1)  # Servo
         self.GripperType(2)  # EPM
+        self.GripperType(3)  # ServoRate
 
     def GripperType(self, gripper_type):
         '''test specific gripper type'''
+        gripper_channel = 9
+        gripper_action_hold = getattr(mavutil.mavlink, "GRIPPER_ACTION_HOLD", 2)
         self.context_push()
         self.set_parameters({
             "GRIP_ENABLE": 1,
             "GRIP_GRAB": 2000,
             "GRIP_RELEASE": 1000,
+            "GRIP_NEUTRAL": 1500,
             "GRIP_TYPE": gripper_type,
             "SIM_GRPS_ENABLE": 1,
             "SIM_GRPS_PIN": 8,
-            "SERVO8_FUNCTION": 28,
-            "SERVO8_MIN": 1000,
-            "SERVO8_MAX": 2000,
-            "SERVO9_MIN": 1000,
-            "SERVO9_MAX": 2000,
+            f"SERVO{gripper_channel}_FUNCTION": 28,  # Gripper
+            f"SERVO{gripper_channel}_MIN": 1000,
+            f"SERVO{gripper_channel}_MAX": 2000,
+            f"SERVO{gripper_channel}_TRIM": 1500,
             "RC9_OPTION": 19,
         })
         self.set_rc(9, 1500)
@@ -13373,38 +13376,51 @@ Also, ignores heartbeats not from our target system'''
         self.wait_text("Gripper load grabb", check_context=True)
         self.progress("Test gripper with Mavlink cmd")
 
-        self.context_collect('STATUSTEXT')
-        self.progress("Releasing load")
-        self.run_cmd(
-            mavutil.mavlink.MAV_CMD_DO_GRIPPER,
-            p1=1,
-            p2=mavutil.mavlink.GRIPPER_ACTION_RELEASE
-        )
-        self.wait_text("Gripper load releas(ed|ing)", check_context=True, regex=True)
-        self.progress("Grabbing load")
-        self.run_cmd(
-            mavutil.mavlink.MAV_CMD_DO_GRIPPER,
-            p1=1,
-            p2=mavutil.mavlink.GRIPPER_ACTION_GRAB
-        )
-        self.wait_text("Gripper load grabb", check_context=True)
+        for run_cmd in self.run_cmd, self.run_cmd_int:
+            self.context_collect('STATUSTEXT')
+            self.context_clear_collection('STATUSTEXT')
+            self.progress("Releasing load")
+            run_cmd(
+                mavutil.mavlink.MAV_CMD_DO_GRIPPER,
+                p1=1,
+                p2=mavutil.mavlink.GRIPPER_ACTION_RELEASE,
+            )
+            self.wait_text("Gripper load releas(ed|ing)", check_context=True, regex=True)
+            if gripper_type == 3:
+                self.wait_servo_channel_value(gripper_channel, 1000)
+                self.progress("Holding after release")
+                run_cmd(
+                    mavutil.mavlink.MAV_CMD_DO_GRIPPER,
+                    p1=1,
+                    p2=gripper_action_hold,
+                )
+                self.wait_text("Gripper load holding", check_context=True)
+                self.wait_servo_channel_value(gripper_channel, 1500)
+            else:
+                run_cmd(
+                    mavutil.mavlink.MAV_CMD_DO_GRIPPER,
+                    p1=1,
+                    p2=gripper_action_hold,
+                    want_result=mavutil.mavlink.MAV_RESULT_FAILED,
+                )
 
-        self.context_clear_collection('STATUSTEXT')
-        self.progress("Releasing load")
-        self.run_cmd_int(
-            mavutil.mavlink.MAV_CMD_DO_GRIPPER,
-            p1=1,
-            p2=mavutil.mavlink.GRIPPER_ACTION_RELEASE
-        )
-        self.wait_text("Gripper load releas(ed|ing)", regex=True, check_context=True)
-
-        self.progress("Grabbing load")
-        self.run_cmd_int(
-            mavutil.mavlink.MAV_CMD_DO_GRIPPER,
-            p1=1,
-            p2=mavutil.mavlink.GRIPPER_ACTION_GRAB
-        )
-        self.wait_text("Gripper load grabb", check_context=True)
+            self.progress("Grabbing load")
+            run_cmd(
+                mavutil.mavlink.MAV_CMD_DO_GRIPPER,
+                p1=1,
+                p2=mavutil.mavlink.GRIPPER_ACTION_GRAB,
+            )
+            self.wait_text("Gripper load grabb", check_context=True)
+            if gripper_type == 3:
+                self.wait_servo_channel_value(gripper_channel, 2000)
+                self.progress("Holding after grab")
+                run_cmd(
+                    mavutil.mavlink.MAV_CMD_DO_GRIPPER,
+                    p1=1,
+                    p2=gripper_action_hold,
+                )
+                self.wait_text("Gripper load holding", check_context=True)
+                self.wait_servo_channel_value(gripper_channel, 1500)
 
         self.context_pop()
         self.reboot_sitl()

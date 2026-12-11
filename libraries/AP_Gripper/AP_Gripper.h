@@ -45,6 +45,10 @@ public:
     // release - move the servo output to the release position
     void release();
 
+    // hold - hold the current grip state; returns false if not
+    // supported by the gripper type
+    bool hold();
+
     // released - returns true if currently in released position
     bool released() const;
 
