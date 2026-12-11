@@ -991,9 +991,6 @@ private:
     void initialise_message_intervals_for_stream(GCS_MAVLINK::streams id);
     // call initialise_message_intervals_for_stream on every stream:
     void initialise_message_intervals_from_streamrates();
-    // boolean that indicated that message intervals have been set
-    // from streamrates:
-    bool deferred_messages_initialised;
 #if HAL_MAVLINK_INTERVALS_FROM_FILES_ENABLED
     // read configuration files from (e.g.) SD and ROMFS, set
     // intervals from same

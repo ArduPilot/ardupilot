@@ -8,6 +8,7 @@
 #include <GCS_MAVLink/GCS_Dummy.h>
 #include <AP_Common/AP_FWVersion.h>
 #include <AP_SerialManager/AP_SerialManager.h>
+#include <AP_Scheduler/AP_Scheduler.h>
 
 void setup();
 void loop();
@@ -15,6 +16,8 @@ void loop();
 const AP_HAL::HAL& hal = AP_HAL::get_HAL();
 
 AP_SerialManager _serialmanager;
+// message intervals are capped to the scheduler loop rate
+AP_Scheduler scheduler;
 GCS_Dummy _gcs;
 
 extern mavlink_system_t mavlink_system;
@@ -25,6 +28,7 @@ static mavlink_status_t status;
 void setup(void)
 {
     hal.console->printf("routing test startup...");
+    scheduler.init(nullptr, 0, 0);
     gcs().init();
     gcs().setup_console();
 }

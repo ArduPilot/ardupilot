@@ -1594,14 +1594,6 @@ void GCS_MAVLINK::update_send()
         AP::logger().handle_log_send();
     }
 #endif
-    if (!deferred_messages_initialised) {
-        initialise_message_intervals_from_streamrates();
-#if HAL_MAVLINK_INTERVALS_FROM_FILES_ENABLED
-        initialise_message_intervals_from_config_files();
-#endif
-        deferred_messages_initialised = true;
-    }
-
 #if GCS_DEBUG_SEND_MESSAGE_TIMINGS
     uint32_t retry_deferred_body_start = AP_HAL::micros();
 #endif
@@ -2871,6 +2863,14 @@ bool GCS::create_gcs_mavlink_backend(AP_HAL::UARTDriver &uart)
         _chan[_num_gcs] = nullptr;
         return false;
     }
+
+    // set the intervals before anything is sent or received on the
+    // channel. Reading the files can block on the filesystem, so this
+    // is not left to update_send(), which can run from a delay callback
+    _chan[_num_gcs]->initialise_message_intervals_from_streamrates();
+#if HAL_MAVLINK_INTERVALS_FROM_FILES_ENABLED
+    _chan[_num_gcs]->initialise_message_intervals_from_config_files();
+#endif
 
     _num_gcs++;
     return true;
