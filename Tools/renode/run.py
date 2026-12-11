@@ -895,6 +895,9 @@ def main():
                         help='IOMCU bootloader (default: Tools/bootloaders/iomcu_bl.bin)')
     parser.add_argument('--iomcu-force-update', action='store_true',
                         help='erase the IOMCU application so the FMU uploads it at startup')
+    parser.add_argument('--sdcard-read-fault', action='store_true',
+                        help='emulate a microSD card that identifies but never '
+                             'returns data (STM32H7 SDMMC only)')
     parser.add_argument('--port', type=int,
                         help='telnet monitor on this port instead of the interactive console')
     parser.add_argument('--rc-channels', metavar='PWM,...',
@@ -1105,6 +1108,10 @@ def main():
             'f405', 'f407', 'f427', 'h743', 'h757'):
         sys.exit('%s does not have a supported Renode USB controller' %
                  args.board)
+    if args.sdcard_read_fault and (
+            generated['family'] not in ('h743', 'h757') or
+            generated['sd_peripheral'] is None):
+        sys.exit('--sdcard-read-fault requires an STM32H7 board with SDMMC')
     if args.real_iomcu:
         if generated['family'] not in ('h743', 'h757'):
             sys.exit('--real-iomcu currently requires an STM32H7 flight controller')
@@ -1330,6 +1337,8 @@ def main():
             'rcInput SetChannels "%s"' % args.rc_channels,
             'rcInput Enabled true',
         ]
+    if args.sdcard_read_fault:
+        commands.append('sysbus.%s ReadFault true' % generated['sd_peripheral'])
     if args.unthrottled:
         commands.append('emulation SetGlobalAdvanceImmediately true')
     post_start_commands = []
