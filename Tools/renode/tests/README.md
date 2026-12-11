@@ -44,6 +44,18 @@ recovery with ChibiOS UART ownership checks. Build MatekH743 Copter first:
 Tools/renode/tests/test_serial_passthru.py --renode build/renode/renode
 ```
 
+`test_sdcard_fault.py` boots CubeOrangePlus Copter with `--sdcard-read-fault`,
+a microSD card that identifies but never returns a data block. The `boot`
+scenario checks that the vehicle keeps running; `iomcu-update` also runs the
+real IOMCU with its application erased and checks that the upload completes
+and the IOMCU leaves its bootloader. Build CubeOrangePlus Copter first:
+
+```sh
+./waf configure --board CubeOrangePlus
+./waf copter
+Tools/renode/tests/test_sdcard_fault.py --renode build/renode/renode
+```
+
 `test_bdshot.py` checks bidirectional DShot telemetry with the built-in
 AM32-style ESCs: all four answering, only one answering, one that is silent
 and then starts answering, and extended telemetry (EDT). Build

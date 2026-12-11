@@ -994,10 +994,13 @@ private:
     // boolean that indicated that message intervals have been set
     // from streamrates:
     bool deferred_messages_initialised;
+    void initialise_message_intervals(bool read_files);
 #if HAL_MAVLINK_INTERVALS_FROM_FILES_ENABLED
     // read configuration files from (e.g.) SD and ROMFS, set
     // intervals from same
     void initialise_message_intervals_from_config_files();
+    // true once intervals have been set from configuration files
+    bool message_intervals_from_files_initialised;
     // read file, set message intervals from it:
     void get_intervals_from_filepath(const char *path, DefaultIntervalsFromFiles &);
 #endif
@@ -1289,6 +1292,9 @@ public:
     void convert_parameters();
     void setup_console();
     void setup_uarts();
+    // set message intervals on all channels, including from the
+    // configuration files, which can block on the filesystem
+    void initialise_message_intervals();
 
     enum class Option {
       GCS_SYSID_ENFORCE = (1U << 0),

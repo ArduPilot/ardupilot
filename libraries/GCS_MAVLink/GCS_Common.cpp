@@ -1594,13 +1594,9 @@ void GCS_MAVLINK::update_send()
         AP::logger().handle_log_send();
     }
 #endif
-    if (!deferred_messages_initialised) {
-        initialise_message_intervals_from_streamrates();
-#if HAL_MAVLINK_INTERVALS_FROM_FILES_ENABLED
-        initialise_message_intervals_from_config_files();
-#endif
-        deferred_messages_initialised = true;
-    }
+    // reading the interval files can block on the filesystem, so
+    // don't do it from a delay callback
+    initialise_message_intervals(!hal.scheduler->in_delay_callback());
 
 #if GCS_DEBUG_SEND_MESSAGE_TIMINGS
     uint32_t retry_deferred_body_start = AP_HAL::micros();
@@ -2874,6 +2870,15 @@ bool GCS::create_gcs_mavlink_backend(AP_HAL::UARTDriver &uart)
 
     _num_gcs++;
     return true;
+}
+
+// set message intervals on all channels, including from the
+// configuration files
+void GCS::initialise_message_intervals()
+{
+    for (uint8_t i=0; i<num_gcs(); i++) {
+        chan(i)->initialise_message_intervals(true);
+    }
 }
 
 void GCS::setup_uarts()
@@ -7407,6 +7412,24 @@ void GCS_MAVLINK::initialise_message_intervals_from_config_files()
     }
 }
 #endif
+
+/*
+  set message intervals from the stream rates, then from the
+  configuration files if read_files is true
+ */
+void GCS_MAVLINK::initialise_message_intervals(bool read_files)
+{
+    if (!deferred_messages_initialised) {
+        initialise_message_intervals_from_streamrates();
+        deferred_messages_initialised = true;
+    }
+#if HAL_MAVLINK_INTERVALS_FROM_FILES_ENABLED
+    if (read_files && !message_intervals_from_files_initialised) {
+        initialise_message_intervals_from_config_files();
+        message_intervals_from_files_initialised = true;
+    }
+#endif
+}
 
 void GCS_MAVLINK::initialise_message_intervals_from_streamrates()
 {

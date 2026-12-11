@@ -19,12 +19,19 @@
 // command for block I/O, but writes it before the command for short
 // card-register reads, so either write can complete the setup.
 //
+// ReadFault emulates a card that identifies but cannot serve data reads:
+// it accepts CMD17/CMD18, never sends a block, and stays in the DATA state.
+// The DPSM raises DTIMEOUT after DATATIME card clocks, CMD13 reports DATA
+// from then on, and a later initialisation never completes ACMD41. Set it
+// from the monitor (or run.py --sdcard-fault) before the firmware starts.
+//
 using System;
 using Antmicro.Renode.Core;
 using Antmicro.Renode.Core.Structure.Registers;
 using Antmicro.Renode.Logging;
 using Antmicro.Renode.Peripherals.Bus;
 using Antmicro.Renode.Peripherals.SD;
+using Antmicro.Renode.Time;
 
 namespace Antmicro.Renode.Peripherals.SD
 {
@@ -44,16 +51,65 @@ namespace Antmicro.Renode.Peripherals.SD
                     dataTransferEnabled = (value & DataTransferEnable) != 0;
                     QueueIdmaPump();
                 });
+            this.AddBeforeWriteHook<uint, DoubleWordRegisterCollection>(Cmd,
+                (offset, value) =>
+                {
+                    previousCommand = currentCommand;
+                    return value;
+                });
             this.AddAfterWriteHook<uint, DoubleWordRegisterCollection>(Cmd,
                 (offset, value) =>
                 {
                     currentCommand = value & CommandIndexMask;
                     QueueIdmaPump();
                 });
+
+            this.AddAfterReadHook<uint, DoubleWordRegisterCollection>(Status,
+                (offset, value) => dataTimeout ? value | DataTimeoutFlag : value);
+            this.AddAfterWriteHook<uint, DoubleWordRegisterCollection>(InterruptClear,
+                (offset, value) =>
+                {
+                    if((value & DataTimeoutFlag) != 0)
+                    {
+                        dataTimeout = false;
+                    }
+                    UpdateDataTimeoutInterrupt();
+                });
+            this.AddAfterWriteHook<uint, DoubleWordRegisterCollection>(InterruptMask,
+                (offset, value) => UpdateDataTimeoutInterrupt());
+            this.AddAfterReadHook<uint, DoubleWordRegisterCollection>(Response1,
+                (offset, value) => FaultyResponse(value));
+        }
+
+        // Fail data reads the way the faulty card on the bench did.
+        public bool ReadFault { get; set; }
+
+        // True once a read has failed under ReadFault.
+        public bool ReadFaultTriggered => cardStuckInData;
+
+        // SDMMC kernel clock, used to turn DATATIME card clocks into time.
+        // ArduPilot's H7 configuration runs it from PLL1_Q at 80 MHz.
+        public long KernelClockHz { get; set; } = 80000000;
+
+        public override void Reset()
+        {
+            base.Reset();
+            dataTimeout = false;
+            transfer++;
         }
 
         protected override void ReadCard(SDCard sdCard, uint size)
         {
+            if(ReadFault && (currentCommand == ReadSingleBlockCommand ||
+                             currentCommand == ReadMultipleBlockCommand))
+            {
+                cardStuckInData = true;
+            }
+            if(cardStuckInData)
+            {
+                ScheduleDataTimeout();
+                return;
+            }
             base.ReadCard(sdCard, size);
 
             // Renode's image-backed SDCard keeps CMD17 in the DATA state
@@ -64,6 +120,51 @@ namespace Antmicro.Renode.Peripherals.SD
             if(currentCommand == ReadSingleBlockCommand)
             {
                 sdCard.HandleCommand(StopTransmissionCommand, 0);
+            }
+        }
+
+        private uint FaultyResponse(uint value)
+        {
+            if(!cardStuckInData)
+            {
+                return value;
+            }
+            if(currentCommand == SendStatusCommand && previousCommand != AppCommand)
+            {
+                // CURRENT_STATE = DATA, READY_FOR_DATA set
+                return (value & ~CardStateMask) | CardStateData | ReadyForData;
+            }
+            if(currentCommand == SendOpCondCommand && previousCommand == AppCommand)
+            {
+                // OCR power-up status stays busy
+                return value & ~OcrPowerUpDone;
+            }
+            return value;
+        }
+
+        private void ScheduleDataTimeout()
+        {
+            var id = ++transfer;
+            var divider = RegistersCollection.Read(ClockControl) & ClockDividerMask;
+            var cardClockHz = divider == 0 ? KernelClockHz : KernelClockHz / (2 * divider);
+            var dataTime = RegistersCollection.Read(DataTimer);
+            var delayUs = Math.Max(1UL, (ulong)dataTime * 1000000UL / (ulong)cardClockHz);
+            machine.ScheduleAction(TimeInterval.FromMicroseconds(delayUs), _ =>
+            {
+                if(id != transfer)
+                {
+                    return;
+                }
+                dataTimeout = true;
+                UpdateDataTimeoutInterrupt();
+            });
+        }
+
+        private void UpdateDataTimeoutInterrupt()
+        {
+            if(dataTimeout && (RegistersCollection.Read(InterruptMask) & DataTimeoutFlag) != 0)
+            {
+                IRQ.Set(true);
             }
         }
 
@@ -100,9 +201,29 @@ namespace Antmicro.Renode.Peripherals.SD
         private bool dataTransferEnabled;
         private uint idmaBase;
         private uint currentCommand;
+        private uint previousCommand;
+        private bool cardStuckInData;
+        private bool dataTimeout;
+        private ulong transfer;
 
+        private const long ClockControl = 0x04;
         private const long Cmd = 0x0C;
+        private const long Response1 = 0x14;
+        private const long DataTimer = 0x24;
         private const long DataCtrl = 0x2C;
+        private const long Status = 0x34;
+        private const long InterruptClear = 0x38;
+        private const long InterruptMask = 0x3C;
+        private const uint ClockDividerMask = 0x3FFu;
+        private const uint DataTimeoutFlag = 1u << 3;
+        private const uint CardStateMask = 0xFu << 9;
+        private const uint CardStateData = 5u << 9;
+        private const uint ReadyForData = 1u << 8;
+        private const uint OcrPowerUpDone = 1u << 31;
+        private const uint SendStatusCommand = 13;
+        private const uint ReadMultipleBlockCommand = 18;
+        private const uint AppCommand = 55;
+        private const uint SendOpCondCommand = 41;
         private const long IDMACtrl = 0x50;
         private const long IDMABase0 = 0x58;
         private const uint CommandIndexMask = 0x3Fu;
