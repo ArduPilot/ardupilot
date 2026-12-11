@@ -380,6 +380,10 @@ void NavEKF3_core::FuseSideslip()
             }
         }
 
+        // copy the KHP columns of states left out of kalman_mask to their rows.
+        // Only the wind states (22, 23) have a gain when airDataFusionWindOnly is set
+        CopyMaskedKHPColumnsToRows(kalman_mask, 0);
+
         // finish fusion from KHP and Kfusion
         FinishFusion(innovBeta, true); // forcing fusion is probably a bug
     }
