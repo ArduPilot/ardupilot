@@ -1186,6 +1186,24 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
         self.context_pop()
         self.wait_ready_to_arm()
 
+        # Glide is not allowed as a failsafe action on quadplanes
+        for (name, value, text) in [
+                ("FS_SHORT_ACTN", 2, "FS_SHORT_ACTN=2 (Glide) not supported"),
+                ("FS_LONG_ACTN", 2, "FS_LONG_ACTN=2 (Glide) not supported"),
+                ("RC9_OPTION", 157, "RC9_OPTION=157 (Glide) not supported"),
+        ]:
+            self.context_push()
+            self.set_parameter(name, value)
+            self.assert_prearm_failure(text)
+            self.context_pop()
+            self.wait_ready_to_arm()
+
+        # emergency landing enabled over MAVLink, with no RC option set
+        self.run_auxfunc(157, 2)
+        self.assert_prearm_failure("Emergency landing (Glide) enabled")
+        self.run_auxfunc(157, 0)
+        self.wait_ready_to_arm()
+
     def rc_defaults(self):
         ret = super(AutoTestQuadPlane, self).rc_defaults()
         ret[3] = 1000

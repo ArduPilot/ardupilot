@@ -226,6 +226,25 @@ bool AP_Arming_Plane::quadplane_checks(bool display_failure)
         ret = false;
     }
 
+    // GLIDE cannot land a quadplane, so don't allow it as a failsafe action
+    if (plane.g.fs_action_short == FS_ACTION_SHORT_GLIDE) {
+        check_failed(Check::PARAMETERS, display_failure, "FS_SHORT_ACTN=2 (Glide) not supported");
+        ret = false;
+    }
+    if (plane.g.fs_action_long == FS_ACTION_LONG_GLIDE) {
+        check_failed(Check::PARAMETERS, display_failure, "FS_LONG_ACTN=2 (Glide) not supported");
+        ret = false;
+    }
+    const RC_Channel *emergency_landing_ch = rc().find_channel_for_option(RC_Channel::AUX_FUNC::EMERGENCY_LANDING_EN);
+    if (emergency_landing_ch != nullptr) {
+        check_failed(Check::PARAMETERS, display_failure, "RC%u_OPTION=157 (Glide) not supported", unsigned(emergency_landing_ch->ch()));
+        ret = false;
+    } else if (plane.emergency_landing) {
+        // can also be set by MAVLink DO_AUX_FUNCTION, and stays set
+        check_failed(Check::PARAMETERS, display_failure, "Emergency landing (Glide) enabled");
+        ret = false;
+    }
+
     return ret;
 }
 #endif // HAL_QUADPLANE_ENABLED
