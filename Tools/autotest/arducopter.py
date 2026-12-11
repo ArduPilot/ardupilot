@@ -21311,6 +21311,50 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.context_pop()
         self.reboot_sitl()
 
+    def OpenDroneIDLocationTimestamp(self):
+        '''check OPEN_DRONE_ID_LOCATION.timestamp is UTC seconds after the hour'''
+        self.context_push()
+        self.set_parameters({
+            "DID_ENABLE": 1,
+            "DID_MAVPORT": 0,
+        })
+        self.reboot_sitl()
+
+        seconds_per_hour = 3600
+        tolerance = 0.5  # seconds
+        invalid_timestamp = 0xFFFF
+        samples_wanted = 10
+
+        def seconds_into_hour(system_time):
+            return (system_time.time_unix_usec * 1.0e-6) % seconds_per_hour
+
+        def wrapped_offset(a, b):
+            # a - b, wrapped into [-half an hour, half an hour)
+            half_hour = seconds_per_hour / 2
+            return (a - b + half_hour) % seconds_per_hour - half_hour
+
+        # each location message is bracketed by the SYSTEM_TIME messages received either side of it
+        samples = 0
+        tstart = self.get_sim_time()
+        while samples < samples_wanted:
+            if self.get_sim_time_cached() - tstart > 120:
+                raise NotAchievedException("Got only %u valid OPEN_DRONE_ID_LOCATION timestamps" % samples)
+            before = self.assert_receive_message('SYSTEM_TIME')
+            location = self.assert_receive_message('OPEN_DRONE_ID_LOCATION', timeout=5)
+            after = self.assert_receive_message('SYSTEM_TIME')
+            if location.timestamp == invalid_timestamp or before.time_unix_usec == 0:
+                continue
+            early = wrapped_offset(location.timestamp, seconds_into_hour(before))
+            late = wrapped_offset(location.timestamp, seconds_into_hour(after))
+            if early < -tolerance or late > tolerance:
+                raise NotAchievedException(
+                    "OPEN_DRONE_ID_LOCATION.timestamp %.3f s is not UTC: SYSTEM_TIME %.3f..%.3f s into the hour" %
+                    (location.timestamp, seconds_into_hour(before), seconds_into_hour(after)))
+            samples += 1
+
+        self.context_pop()
+        self.reboot_sitl()
+
     def PositionWhenGPSIsZero(self):
         '''Ensure position doesn't zero when GPS lost'''
         # https://github.com/ArduPilot/ardupilot/issues/14236
@@ -28691,6 +28735,7 @@ return update, 1000
             self.LoweheiserAuto,
             self.clear_roi,
             self.FenceRelativeToAMSLCliff,
+            self.OpenDroneIDLocationTimestamp,
             self.PositionWhenGPSIsZero,
             self.mission_NAV_LOITER_TURNS,
             self.mission_NAV_LOITER_TURNS_ccw,
