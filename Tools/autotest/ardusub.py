@@ -1905,6 +1905,33 @@ class AutoTestSub(vehicle_test_suite.TestSuite):
         self.wait_statustext("Terrain failsafe recovery timeout!")
         self.wait_statustext("Disarming motors")
 
+    def JoystickButtonHighFunction(self):
+        '''check joystick button functions above 127 can be assigned and used'''
+        # these didn't fit in BTNn_FUNCTION when it was an int8
+        self.set_parameters({
+            "MAV_GCS_SYSID": self.mav.source_system,
+            "SERVO9_FUNCTION": 189,  # actuator 6
+            "BTN1_FUNCTION": 131,    # actuator_6_max
+            "BTN2_FUNCTION": 130,    # actuator_6_min
+        })
+        self.change_mode('MANUAL')
+        self.set_message_rate_hz('SERVO_OUTPUT_RAW', 10)
+
+        def press_and_wait_pwm(button, pwm, timeout=5):
+            tstart = self.get_sim_time()
+            while True:
+                if self.get_sim_time_cached() - tstart > timeout:
+                    raise NotAchievedException(f"SERVO9 did not reach {pwm} on button {button}")
+                self.mav.mav.manual_control_send(1, 0, 0, 500, 0, 1 << button)
+                m = self.assert_receive_message('SERVO_OUTPUT_RAW', timeout=2)
+                if abs(m.servo9_raw - pwm) <= 10:
+                    break
+            # release so the next press is seen as a new one
+            self.mav.mav.manual_control_send(1, 0, 0, 500, 0, 0)
+
+        press_and_wait_pwm(1, 1900)
+        press_and_wait_pwm(2, 1100)
+
     def GuidedPosVelAccel(self):
         """Test Guided_PosVelAccel mode via SET_POSITION_TARGET_LOCAL_NED"""
 
@@ -2116,6 +2143,7 @@ class AutoTestSub(vehicle_test_suite.TestSuite):
             self.GuidedPosVelAccel,
             self.GuidedAboveTerrain,
             self.DisarmMidRollRearm,
+            self.JoystickButtonHighFunction,
         ])
 
         return ret
