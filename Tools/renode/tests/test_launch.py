@@ -619,19 +619,17 @@ def test_named_imus_select_cubeorangeplus_sensor_set(tmp_path):
     repl = generated['repl'].read_text()
     assert generated['num_imus'] == 3
     assert 'imu0: Sensors.AP_ICM42688 @ spi4Mux' in repl
-    assert 'imu2: Sensors.AP_InvensenseV2 @ spi4Mux' in repl
-    assert 'imu3: Sensors.AP_InvensenseV2 @ spi1Mux' in repl
+    assert 'imu4: Sensors.AP_InvensenseV2 @ spi4Mux' in repl
+    assert 'imu5: Sensors.AP_InvensenseV2 @ spi1Mux' in repl
     # AK09916 behind ICM20948 instance 0 with the hwdef COMPASS rotation
-    imu2 = repl[repl.index('imu2: Sensors.AP_InvensenseV2'):]
+    imu2 = repl[repl.index('imu4: Sensors.AP_InvensenseV2'):]
     imu2 = imu2[:imu2.index('\n\n')]
     assert 'whoAmI: 0xEA' in imu2
     assert 'AuxiliaryCompassRotation: %u' % gen_board.ROTATIONS[
         'ROTATION_ROLL_180_YAW_90'] in imu2
     assert repl.count('AuxiliaryCompassRotation') == 1
-    assert 'imu1:' not in repl
-    assert 'imu4:' not in repl
-    assert 'imu5:' not in repl
-    assert 'imu6:' not in repl
+    for absent in ('imu1:', 'imu2:', 'imu3:', 'imu6:', 'imu7:'):
+        assert absent not in repl
 
 
 def test_cubeorangeplus_defaults_to_real_imu_set(tmp_path):
@@ -642,12 +640,12 @@ def test_cubeorangeplus_defaults_to_real_imu_set(tmp_path):
     repl = generated['repl'].read_text()
     assert generated['num_imus'] == 3
     assert 'imu0: Sensors.AP_ICM42688 @ spi4Mux' in repl
-    assert 'imu2: Sensors.AP_InvensenseV2 @ spi4Mux' in repl
-    assert 'imu3: Sensors.AP_InvensenseV2 @ spi1Mux' in repl
+    assert 'imu4: Sensors.AP_InvensenseV2 @ spi4Mux' in repl
+    assert 'imu5: Sensors.AP_InvensenseV2 @ spi1Mux' in repl
     assert repl.count('AuxiliaryCompassRotation') == 1
-    imu2 = repl[repl.index('imu2: Sensors.AP_InvensenseV2'):]
+    imu2 = repl[repl.index('imu4: Sensors.AP_InvensenseV2'):]
     assert 'AuxiliaryCompassRotation' in imu2[:imu2.index('\n\n')]
-    for absent in ('imu1:', 'imu4:', 'imu5:', 'imu6:'):
+    for absent in ('imu1:', 'imu2:', 'imu3:', 'imu6:', 'imu7:'):
         assert absent not in repl
 
 
@@ -661,9 +659,9 @@ def test_default_imus_follow_instance_probe_order(monkeypatch, tmp_path):
     repl = generated['repl'].read_text()
     assert generated['num_imus'] == 3
     assert 'imu0: Sensors.AP_ICM42688 @ spi4Mux' in repl
-    assert 'imu1: Sensors.AP_ICM42688 @ spi4Mux' in repl
-    assert 'imu3: Sensors.AP_InvensenseV2 @ spi1Mux' in repl
-    for absent in ('imu2:', 'imu4:', 'imu5:', 'imu6:'):
+    assert 'imu2: Sensors.AP_ICM42688 @ spi4Mux' in repl
+    assert 'imu5: Sensors.AP_InvensenseV2 @ spi1Mux' in repl
+    for absent in ('imu1:', 'imu3:', 'imu4:', 'imu6:', 'imu7:'):
         assert absent not in repl
 
 
@@ -694,7 +692,7 @@ def test_heater_drives_board_temperature_and_compass_interference(tmp_path):
         launch.ROOT, 'CubeOrangePlus', tmp_path / 'cube', state_dir=tmp_path,
         real_iomcu=True)
     repl = generated['repl'].read_text()
-    imu2 = repl[repl.index('imu2: Sensors.AP_InvensenseV2'):]
+    imu2 = repl[repl.index('imu4: Sensors.AP_InvensenseV2'):]
     imu2 = imu2[:imu2.index('\n\n')]
     assert 'AuxiliaryCompassHeaterInterference: "10,30,-235"' in imu2
     iomcu = generated['iomcu_peripherals'].read_text()
