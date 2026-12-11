@@ -356,7 +356,10 @@ void AP_Scripting::thread(void) {
 #endif
 
 #if AP_CRSF_SCRIPTING_ENABLED
-        AP::crsf_telem()->clear_menus();
+        auto *crsf_telem = AP::crsf_telem();
+        if (crsf_telem != nullptr) {
+            crsf_telem->clear_menus();
+        }
 #endif // AP_CRSF_SCRIPTING_ENABLED
         
         // Clear blocked commands
