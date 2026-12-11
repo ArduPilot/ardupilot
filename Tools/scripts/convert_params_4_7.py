@@ -451,20 +451,42 @@ def convert_file(path: str, vehicle: str, patch: int, sig_digits: int, dry_run: 
     logging.info("%s: %u parameters converted", path, len(changes))
 
 
+def _common_root(paths: List[str]) -> Optional[str]:
+    '''Return the deepest directory common to all input paths, or None.'''
+    roots = [
+        os.path.abspath(p) if os.path.isdir(p) else os.path.dirname(os.path.abspath(p))
+        for p in paths
+    ]
+    try:
+        return os.path.commonpath(roots)
+    except ValueError:
+        return None
+
+
 def collect_files(paths: List[str]) -> List[Tuple[str, str]]:
-    '''Return (file, root) pairs for all parameter files under the given paths.'''
-    files = []
+    '''Return deduplicated (file, root) pairs for all parameter files under the given paths.'''
+    collected: List[Tuple[str, str]] = []
+    seen = set()
     for path in paths:
         if os.path.isdir(path):
             found = list(cps.iter_param_files(path))
             if not found:
                 logging.warning("%s: no parameter files found", path)
-            files += [(f, path) for f in found]
+            candidates = [(f, os.path.abspath(path)) for f in found]
         elif os.path.isfile(path):
-            files.append((path, os.path.dirname(path)))
+            candidates = [(path, os.path.dirname(os.path.abspath(path)))]
         else:
             raise ConversionError(f"{path}: no such file or directory")
-    return files
+        for file_path, fallback_root in candidates:
+            real = os.path.normcase(os.path.realpath(file_path))
+            if real in seen:
+                continue
+            seen.add(real)
+            collected.append((file_path, fallback_root))
+    common_root = _common_root(paths)
+    if common_root is None:
+        return collected
+    return [(file_path, common_root) for file_path, _ in collected]
 
 
 def parse_arguments(argv: Optional[List[str]] = None) -> argparse.Namespace:
@@ -490,11 +512,21 @@ def main(argv: Optional[List[str]] = None) -> int:
     except ConversionError as e:
         logging.error("%s", e)
         return 1
-    failed = 0
+    destinations: Dict[str, str] = {}
+    conversions: List[Tuple[str, Optional[str]]] = []
     for path, root in files:
         out_path = None
-        if args.output_dir is not None:
-            out_path = os.path.join(args.output_dir, os.path.relpath(path, root))
+        if args.output_dir is not None and not args.dry_run:
+            out_path = os.path.join(args.output_dir, os.path.relpath(os.path.abspath(path), root))
+            destination = os.path.normcase(os.path.realpath(out_path))
+            if destination in destinations:
+                logging.error("%s and %s both map to %s", destinations[destination], path, out_path)
+                return 1
+            destinations[destination] = path
+        conversions.append((path, out_path))
+
+    failed = 0
+    for path, out_path in conversions:
         try:
             convert_file(path, args.vehicle, args.patch, args.sig_digits, args.dry_run, out_path)
         except (ConversionError, OSError, ValueError, OverflowError) as e:
