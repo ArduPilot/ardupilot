@@ -44,6 +44,31 @@ recovery with ChibiOS UART ownership checks. Build MatekH743 Copter first:
 Tools/renode/tests/test_serial_passthru.py --renode build/renode/renode
 ```
 
+`test_sdcard_fault.py` runs CubeOrangePlus QuadPlane with a failing microSD
+card. The card either never returns data (`read`), never takes data
+(`write`) or answers no command (`unresponsive`).
+
+- `boot-read`, `boot-write`, `boot-unresponsive`: the card fails from
+  power-up. The vehicle must finish booting at most 10 s later than with a
+  working card, and keep running without a reboot or a main loop stall over
+  10 s. Its warnings and sensor health are compared
+  with a boot with a working card, run first; anything new fails the
+  scenario, apart from what needs the card (logging, scripts, terrain).
+- `flight-read`, `flight-write`, `flight-unresponsive`: the card fails at
+  10 m during a 40 m VTOL hop. The vehicle must land without its main loop
+  stalling for more than 1 s, and must not reboot or report a deadlock or
+  internal error. Once disarmed it must keep running after a log list
+  request; the main loop may then remount the card itself, which can take a
+  few seconds, so up to 10 s is allowed.
+
+The test builds the physics sidecar and the same QuadPlane firmware as
+`test_physics_flight.py quadplane`; pass `--skip-build` to reuse them:
+
+```sh
+Tools/renode/tests/test_sdcard_fault.py --renode build/renode/renode
+Tools/renode/tests/test_sdcard_fault.py flight-write --skip-build
+```
+
 `test_bdshot.py` checks bidirectional DShot telemetry with the built-in
 AM32-style ESCs: all four answering, only one answering, one that is silent
 and then starts answering, and extended telemetry (EDT). Build
