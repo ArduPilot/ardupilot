@@ -566,6 +566,76 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
         '''maximum distance allowed from home at end'''
         return 6.5
 
+    def DriveReturnPathStart(self):
+        '''Test AUTO_DO_RETURN_PATH_START for Rover (issue #35359).
+
+        Layout (all offsets in metres from home):
+          WP1  N=50  - outbound survey point
+          WP2  N=100 - furthest outbound point
+          DRPS          - DO_RETURN_PATH_START marker
+          WP3  N=80 E=30  \\
+          WP4  N=40 E=30   > return corridor, offset 30 m east to simulate
+          WP5  N=1  E=0  /   navigating around a breakwater
+
+        The rover drives outbound to WP2, then we trigger RTL via
+        MAV_CMD_DO_RETURN_PATH_START (cmd 188).  The rover should:
+          1. Jump into the return corridor at the closest point
+             (somewhere on the leg WP3->WP4, not fly straight to home).
+          2. Follow the corridor with low cross-track error (< 10 m).
+          3. Reach home and stop / loiter.
+        '''
+        MAV_CMD_DO_RETURN_PATH_START = 188
+
+        self.context_push()
+        self.context_collect('STATUSTEXT')
+
+        items = [
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 50, 0, 0),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 100, 0, 0),
+            self.create_MISSION_ITEM_INT(MAV_CMD_DO_RETURN_PATH_START),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 80, 30, 0),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 40, 30, 0),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 1, 0, 0),
+        ]
+        self.upload_simple_relhome_mission(items)
+
+        self.change_mode('AUTO')
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+
+        # Rover is on leg WP1->WP2 once it crosses WP1 (50 m north)
+        self.wait_current_waypoint(2, timeout=120)
+        # Let it get past WP1 (around 65 m north)
+        self.wait_distance_to_home(65, 95, timeout=60)
+
+        # Trigger the return path via MAVLink command (simulates GCS button)
+        self.progress("Triggering DO_RETURN_PATH_START via GCS command")
+        self.run_cmd_int(
+            MAV_CMD_DO_RETURN_PATH_START,
+            want_result=mavutil.mavlink.MAV_RESULT_ACCEPTED,
+        )
+
+        # Expect GCS text confirming return path join and mode 17 (AUTO_RTL)
+        self.wait_statustext(
+            "Return path started",
+            timeout=30, check_context=True)
+        self.wait_mode(17)
+
+        # Ensure we join the return corridor (via WP4 at N=40, E=30)
+        # rather than heading straight home from N=65..95, E=0
+        home = self.home_position_as_location()
+        corridor_wp = self.offset_location_ne(home, 40, 30)
+        self.progress("Ensuring rover follows return corridor via WP4")
+        self.wait_distance_to_location(corridor_wp, 0, 10, timeout=120)
+
+        self.progress("Ensuring rover returns home along corridor")
+        self.wait_distance_to_home(0, 8, timeout=120)
+
+        self.change_mode('MANUAL')
+        self.disarm_vehicle(force=True)
+        self.clear_mission(mavutil.mavlink.MAV_MISSION_TYPE_MISSION)
+        self.context_pop()
+
     def DriveRTL(self, timeout=120):
         '''Drive an RTL Mission'''
         self.wait_ready_to_arm()
@@ -8670,6 +8740,7 @@ return update()
             self.DriveSquare,
             self.SIMCompare,
             self.DriveMission,
+            self.DriveReturnPathStart,
             # self.DriveBrake,  # disabled due to frequent failures
             self.MAV_CMD_DO_SEND_BANNER,
             self.DO_SET_MODE,
