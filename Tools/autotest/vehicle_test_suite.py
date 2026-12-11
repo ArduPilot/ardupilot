@@ -4484,7 +4484,34 @@ class TestSuite(abc.ABC):
         self.progress("Directory contents: %s" % str(new_log_list),
                       send_statustext=False)
 
-        self.download_full_log_list()
+        num_logs = len(self.download_full_log_list())
+        for (start, end) in [
+                (0, 0),
+                (num_logs, 1),
+                (num_logs + 1, 0xffff),
+        ]:
+            self.start_subtest(f"Request empty range {start=} {end=}")
+            self.drain_mav()
+            self.mav.mav.log_request_list_send(self.sysid_thismav(),
+                                               1, # target component
+                                               start,
+                                               end)
+            try:
+                m = self.assert_receive_message('LOG_ENTRY', timeout=5)
+                self.assert_not_receive_message('LOG_ENTRY', timeout=2)
+                if (m.id != 0 or m.num_logs != num_logs or m.last_log_num != 0 or
+                        m.size != 0 or m.time_utc != 0):
+                    raise NotAchievedException(f"Bad LOG_ENTRY {m} ({num_logs=})")
+            except Exception:
+                self.mav.mav.log_request_end_send(self.sysid_thismav(), 1)
+                self.drain_mav()
+                raise
+
+        self.start_subtest("Normal request still lists every log")
+        logs = self.download_full_log_list(print_logs=False)
+        if len(logs) != num_logs:
+            raise NotAchievedException(f"Expected {num_logs} logs, got {len(logs)}")
+
         log_id = 5
         ofs = 6
         count = 2

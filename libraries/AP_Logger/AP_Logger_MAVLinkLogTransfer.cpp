@@ -79,19 +79,20 @@ void AP_Logger::handle_log_request_list(GCS_MAVLINK &link, const mavlink_message
 
     _log_num_logs = get_num_logs();
 
-    if (_log_num_logs == 0) {
-        _log_next_list_entry = 0;
-        _log_last_list_entry = 0;        
-    } else {
-        _log_next_list_entry = packet.start;
-        _log_last_list_entry = packet.end;
+    _log_next_list_entry = packet.start;
+    _log_last_list_entry = packet.end;
 
-        if (_log_last_list_entry > _log_num_logs) {
-            _log_last_list_entry = _log_num_logs;
-        }
-        if (_log_next_list_entry < 1) {
-            _log_next_list_entry = 1;
-        }
+    if (_log_last_list_entry > _log_num_logs) {
+        _log_last_list_entry = _log_num_logs;
+    }
+    if (_log_next_list_entry < 1) {
+        _log_next_list_entry = 1;
+    }
+    if (_log_next_list_entry > _log_last_list_entry) {
+        // no logs, or empty requested range: send one LOG_ENTRY (id 0)
+        // carrying the actual num_logs
+        _log_next_list_entry = 0;
+        _log_last_list_entry = 0;
     }
 
     transfer_activity = TransferActivity::LISTING;
