@@ -6403,19 +6403,30 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
     def OpticalFlowFocusAlt(self):
         '''Below FLOW_ALT_MIN the EKF does not fuse optical flow so bad flow cannot drive a phantom velocity'''
         # The check is driven by the altitude above terrain (HAGL) the EKF uses for flow fusion.  FLOW_ALT_MIN
-        # is set far above any real sensor so the vehicle can hover below it long enough to measure.
+        # is set far above any real sensor so the vehicle can hover below it long enough to measure; for its
+        # default the range finder's ground clearance is set either side of the hover instead.
         self.set_parameters({
             "SIM_FLOW_ENABLE": 1,
             "FLOW_TYPE": 10,
             "SIM_GPS1_ENABLE": 0,
+            # flat ground, so the range finder reads the height above home the hovers are flown to
+            "SIM_TERRAIN": 0,
         })
         self.configure_EKFs_to_use_optical_flow_instead_of_GPS()
+        # no range finder has been found.  Setting the value it already has writes nothing, so the default
+        # still applies, and the test restores 0 rather than a default it saw
+        self.assert_parameter_value("FLOW_ALT_MIN", 0)
+        self.set_parameter("FLOW_ALT_MIN", 0)
         self.set_analog_rangefinder_parameters()
+        gndclr_m = self.get_parameter("RNGFND1_GNDCLR")
 
         hover_alt_m = 2.0
 
-        def fly_with_bad_flow(flow_alt_min):
-            self.set_parameters({"FLOW_ALT_MIN": flow_alt_min, "SIM_FLOW_OFS_X": 0})
+        def fly_with_bad_flow(flow_alt_min=None, hover_m=hover_alt_m, hover_tolerance_m=0.3):
+            # without a value FLOW_ALT_MIN keeps the default Copter sets at boot
+            if flow_alt_min is not None:
+                self.set_parameter("FLOW_ALT_MIN", flow_alt_min)
+            self.set_parameter("SIM_FLOW_OFS_X", 0)
             self.reboot_sitl()
             self.wait_ready_to_arm(require_absolute=False, timeout=120)
             # flow is not healthy while stationary on the ground, so climb in ALT_HOLD
@@ -6427,10 +6438,10 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
                 takeoff_throttle=1700,
             )
             self.change_mode('GUIDED')
-            self.send_position_target_local_ned(0, 0, hover_alt_m)
+            self.send_position_target_local_ned(0, 0, hover_m)
             self.wait_altitude(
-                hover_alt_m - 0.3,
-                hover_alt_m + 0.3,
+                hover_m - hover_tolerance_m,
+                hover_m + hover_tolerance_m,
                 relative=True,
                 minimum_duration=3,
                 timeout=90,
@@ -6446,18 +6457,43 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             # sensor does near the ground
             self.set_parameter("SIM_FLOW_OFS_X", 1.0)
 
-        self.start_subtest("Below FLOW_ALT_MIN the flow is not fused")
-        fly_with_bad_flow(3.0)
-        self.wait_groundspeed(0, 0.5, minimum_duration=15, timeout=25)
-        # the EKF loses flow aiding after 5s without flow to fuse but must not start it again
-        if self.statustext_in_collections("started relative aiding"):
-            raise NotAchievedException("Relative aiding restarted below FLOW_ALT_MIN")
+        # the default legs come first: a FLOW_ALT_MIN that has been set stays stored, and the default no longer applies
+        self.start_subtest("The default FLOW_ALT_MIN is under a hover above the range finder's ground clearance")
+        # SITL's range finder reads the true height
+        self.set_parameter("RNGFND1_GNDCLR", 0.8)
+        fly_with_bad_flow(hover_m=1.0, hover_tolerance_m=0.1)
+        self.assert_parameter_value("FLOW_ALT_MIN", 0.85, epsilon=0.001)
+        self.wait_groundspeed(0.8, 1000, timeout=30)
         self.set_parameter("SIM_FLOW_OFS_X", 0)
         self.disarm_vehicle(force=True)
 
-        self.start_subtest("FLOW_ALT_MIN disabled: bad flow drives a phantom velocity")
-        fly_with_bad_flow(0)
+        self.start_subtest("The default FLOW_ALT_MIN follows the range finder's ground clearance")
+        # a hover below RNGFND1_GNDCLR holds the EKF's range at the clearance, as on the ground, under the
+        # 1.55 m default
+        self.set_parameter("RNGFND1_GNDCLR", 1.5)
+        fly_with_bad_flow(hover_m=1.0, hover_tolerance_m=0.1)
+        self.assert_parameter_value("FLOW_ALT_MIN", 1.55, epsilon=0.001)
+        self.wait_groundspeed(0, 0.5, minimum_duration=15, timeout=25)
+        # the EKF loses flow aiding after 5s without flow to fuse but must not start it again
+        if self.statustext_in_collections("started relative aiding"):
+            raise NotAchievedException("Relative aiding restarted below the default FLOW_ALT_MIN")
+        self.set_parameter("SIM_FLOW_OFS_X", 0)
+        self.disarm_vehicle(force=True)
+
+        self.start_subtest("FLOW_ALT_MIN set to 0 over the default: bad flow drives a phantom velocity")
+        # the same hover; 0 is kept across the reboot though the default is now 1.55 m
+        fly_with_bad_flow(0, hover_m=1.0, hover_tolerance_m=0.1)
+        self.assert_parameter_value("FLOW_ALT_MIN", 0)
         self.wait_groundspeed(0.8, 1000, timeout=30)
+        self.set_parameter("SIM_FLOW_OFS_X", 0)
+        self.disarm_vehicle(force=True)
+        self.set_parameter("RNGFND1_GNDCLR", gndclr_m)
+
+        self.start_subtest("Below FLOW_ALT_MIN the flow is not fused")
+        fly_with_bad_flow(3.0)
+        self.wait_groundspeed(0, 0.5, minimum_duration=15, timeout=25)
+        if self.statustext_in_collections("started relative aiding"):
+            raise NotAchievedException("Relative aiding restarted below FLOW_ALT_MIN")
         self.set_parameter("SIM_FLOW_OFS_X", 0)
         self.disarm_vehicle(force=True)
 
