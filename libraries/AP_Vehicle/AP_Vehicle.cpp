@@ -292,7 +292,13 @@ const AP_Param::GroupInfo AP_Vehicle::var_info[] = {
     // @Group: RPM
     // @Path: ../AP_RPM/AP_RPM.cpp
     AP_SUBGROUPINFO(rpm_sensor, "RPM", 32, AP_Vehicle, AP_RPM),
-#endif
+#endif  // AP_RPM_ENABLED
+
+#if HAL_CANMANAGER_ENABLED
+    // @Group: CAN_
+    // @Path: ../AP_CANManager/AP_CANManager.cpp
+    AP_SUBGROUPINFO(can_mgr, "CAN_", 32, AP_Vehicle, AP_CANManager),
+#endif  // HAL_CANMANAGER_ENABLED
 
 #if AP_BEACON_ENABLED
     // @Group: BCN
