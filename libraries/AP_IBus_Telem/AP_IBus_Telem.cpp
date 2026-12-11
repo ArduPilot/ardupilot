@@ -256,6 +256,7 @@ static const AP_IBus_Telem::ModeMap mode_map[] {
     QACRO         = 23
     THERMAL       = 24
     LOITER_ALT_QLAND = 25
+    AUTO_RTL      = 28
 */
 static const AP_IBus_Telem::ModeMap mode_map[] {
     {.ap_mode = 1, .ibus_mode = IBUS_VEHICLE_MODE_CIRCLE},
@@ -276,6 +277,7 @@ static const AP_IBus_Telem::ModeMap mode_map[] {
     {.ap_mode = 21, .ibus_mode = IBUS_VEHICLE_MODE_RTL},
     {.ap_mode = 23, .ibus_mode = IBUS_VEHICLE_MODE_ACRO},
     {.ap_mode = 25, .ibus_mode = IBUS_VEHICLE_MODE_LOITER},
+    {.ap_mode = 28, .ibus_mode = IBUS_VEHICLE_MODE_RTL},
 };
 
 #elif APM_BUILD_TYPE(APM_BUILD_ArduSub)
