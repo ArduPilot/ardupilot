@@ -1538,6 +1538,9 @@ void NavEKF3_core::FuseBodyVel()
         }
 
         // calculate observation jacobians and Kalman gains
+        // values to calculate in Kfusion (set by each axis below)
+        uint32_t kalman_mask = 0;
+
         if (obsIndex == 0) {
             // calculate X axis observation Jacobian
             H_VEL[0] = q2*vd*-2.0f+q3*ve*2.0f+q0*vn*2.0f;
@@ -1671,7 +1674,7 @@ void NavEKF3_core::FuseBodyVel()
             Kfusion[6] = t77*(-t81+P[6][5]*t4+P[6][4]*t9+P[6][0]*t14+P[6][1]*t18-P[6][2]*t21+P[6][3]*t24);
 
             // values to calculate in Kfusion (others are set to zero, indices 0-6 ignored)
-            uint32_t kalman_mask = (1<<7) | (1<<8) | (1<<9);
+            kalman_mask = (1<<7) | (1<<8) | (1<<9);
 
             if (!inhibitDelAngBiasStates) {
                 kalman_mask |= (1<<10) | (1<<11) | (1<<12);
@@ -1834,7 +1837,7 @@ void NavEKF3_core::FuseBodyVel()
             Kfusion[6] = t77*(t38-P[6][4]*t3+P[6][5]*t8+P[6][0]*t15+P[6][1]*t18+P[6][2]*t22-P[6][3]*t25);
 
             // values to calculate in Kfusion (others are set to zero, indices 0-6 ignored)
-            uint32_t kalman_mask = (1<<7) | (1<<8) | (1<<9);
+            kalman_mask = (1<<7) | (1<<8) | (1<<9);
 
             if (!inhibitDelAngBiasStates) {
                 kalman_mask |= (1<<10) | (1<<11) | (1<<12);
@@ -1997,7 +2000,7 @@ void NavEKF3_core::FuseBodyVel()
             Kfusion[6] = t77*(t69+P[6][4]*t4+P[6][0]*t14-P[6][5]*t11-P[6][1]*t17+P[6][2]*t20+P[6][3]*t24);
 
             // values to calculate in Kfusion (others are set to zero, indices 0-6 ignored)
-            uint32_t kalman_mask = (1<<7) | (1<<8) | (1<<9);
+            kalman_mask = (1<<7) | (1<<8) | (1<<9);
 
             if (!inhibitDelAngBiasStates) {
                 kalman_mask |= (1<<10) | (1<<11) | (1<<12);
@@ -2063,6 +2066,10 @@ void NavEKF3_core::FuseBodyVel()
                     KHP[i][j] = res;
                 }
             }
+
+            // copy the KHP columns of states left out of kalman_mask to their rows.
+            // Bias, magnetic field and wind states (10 to 23) can have no gain
+            CopyMaskedKHPColumnsToRows(kalman_mask, 7);
 
             // finish fusion from KHP and Kfusion
             if (FinishFusion(bodyOdm.innov[obsIndex])) {
