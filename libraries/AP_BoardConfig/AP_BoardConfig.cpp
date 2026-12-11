@@ -513,18 +513,22 @@ void AP_BoardConfig::init()
     }
     
 #if CONFIG_HAL_BOARD == HAL_BOARD_CHIBIOS && HAL_OS_POSIX_IO
-    uint8_t slowdown = constrain_int16(_sdcard_slowdown.get(), 0, 32);
+    const int8_t configured_slowdown = _sdcard_slowdown.get();
+    uint8_t slowdown = constrain_int16(configured_slowdown, 0, 32);
     const uint8_t max_slowdown = 8;
+    bool mounted;
     do {
-        if (AP::FS().retry_mount()) {
+        // sdcard_init() takes its clock slowdown from this parameter
+        _sdcard_slowdown.set(slowdown);
+        mounted = AP::FS().retry_mount();
+        if (mounted) {
             break;
         }
         slowdown++;
         hal.scheduler->delay(5);
     } while (slowdown < max_slowdown);
-    if (slowdown < max_slowdown) {
-        _sdcard_slowdown.set(slowdown);
-    } else {
+    if (!mounted) {
+        _sdcard_slowdown.set(configured_slowdown);
         printf("SDCard failed to start\n");
     }
 #endif
