@@ -116,8 +116,10 @@ private:
     // counts COMMAND_ACKs so compassmot can stop when the GCS acknowledges, then handles them normally
     void handle_command_ack(const mavlink_message_t &msg) override;
 
+#if HAL_GCS_GUIDED_MISSION_REQUESTS_ENABLED
     // sets the Guided destination or yaw from a guided request sent as a mission item
     bool handle_guided_request(AP_Mission::Mission_Command &cmd) override;
+#endif  // HAL_GCS_GUIDED_MISSION_REQUESTS_ENABLED
 
     // try to send a message, return false if it wasn't sent
     bool try_send_message(enum ap_message id) override;
