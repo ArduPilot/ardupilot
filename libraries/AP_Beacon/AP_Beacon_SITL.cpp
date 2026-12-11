@@ -47,13 +47,6 @@ AP_Beacon_SITL::AP_Beacon_SITL(AP_Beacon &frontend) :
 {
 }
 
-// return true if sensor is basically healthy (we are receiving data)
-bool AP_Beacon_SITL::healthy()
-{
-    // healthy if we have parsed a message within the past 300ms
-    return ((AP_HAL::millis() - last_update_ms) < AP_BEACON_TIMEOUT_MS);
-}
-
 // update the state of the sensor
 void AP_Beacon_SITL::update(void)
 {
