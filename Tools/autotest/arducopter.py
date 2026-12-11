@@ -42,6 +42,7 @@ from vehicle_test_suite import AltFrame
 from vehicle_test_suite import AutoTestTimeoutException
 from vehicle_test_suite import Location
 from vehicle_test_suite import NotAchievedException
+from vehicle_test_suite import OldpymavlinkException
 from vehicle_test_suite import PreconditionFailedException
 from vehicle_test_suite import Test
 from vehicle_test_suite import WaitAndMaintainArmed
@@ -17298,6 +17299,368 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.context_pop()
         self.do_RTL()
 
+    def ModeFollow_with_TARGET_ABSOLUTE(self):
+        '''test ModeFollow passing in TARGET_ABSOLUTE messages'''
+        if not hasattr(mavutil.mavlink, 'MAVLink_target_absolute_message'):
+            raise OldpymavlinkException("pymavlink too old; upgrade pymavlink to get TARGET_ABSOLUTE")
+        foll_ofs_x = 30 # metres
+        self.set_parameters({
+            "FOLL_ENABLE": 1,
+            "FOLL_SYSID": self.mav.source_system,
+            "FOLL_OFS_X": -foll_ofs_x,
+            "FOLL_OFS_TYPE": 1, # relative to other vehicle heading
+        })
+        self.takeoff(10, mode="LOITER")
+        self.context_push()
+        self.context_set_speedup(1)
+        self.change_mode("FOLLOW")
+
+        target_loc = self.get_location()
+        self.location_offset_ne(target_loc, 40, 60)
+        # a second target reported by the same system; it must be ignored
+        decoy_loc = copy.copy(target_loc)
+        self.location_offset_ne(decoy_loc, 200, 0)
+
+        nan3 = [float('nan')] * 3
+
+        # fields that are not measured carry their invalid value (NaN)
+        def send_target_absolute(target_id, loc, heading_deg, vel=nan3,
+                                 frame=mavutil.mavlink.MAV_FRAME_GLOBAL, alt=None):
+            if alt is None:
+                alt = loc.get_alt_m(AltFrame.ABSOLUTE)
+            q = quaternion.Quaternion([0, 0, math.radians(heading_deg)])
+            self.mav.mav.target_absolute_send(
+                int(self.get_sim_time_cached() * 1e6), # time_usec
+                target_id,
+                frame,
+                int(loc.lat * 1e7),
+                int(loc.lng * 1e7),
+                alt,        # alt in m, in frame
+                vel,        # velocity m/s, NED
+                nan3,       # acceleration m/s/s, NED
+                [float(x) for x in q.q], # body FRD to NED
+                nan3,       # rates
+                [float('nan')] * 2, # position_std
+                nan3,  # vel_std
+                nan3,  # acc_std
+            )
+
+        for heading_deg, ofs_n, ofs_e in (0, -foll_ofs_x, 0), (90, 0, -foll_ofs_x):
+            self.start_subtest("Following target with heading %u" % heading_deg)
+            expected_loc = copy.copy(target_loc)
+            self.location_offset_ne(expected_loc, ofs_n, ofs_e)
+            self.progress("expected_loc: %s" % str(expected_loc))
+
+            def send_targets():
+                send_target_absolute(1, target_loc, heading_deg)
+                send_target_absolute(2, decoy_loc, heading_deg)
+
+            self.wait_location(
+                expected_loc,
+                fn=send_targets,
+                fn_interval=0.5,
+                accuracy=3,
+                timeout=60,
+                minimum_duration=5,
+            )
+
+        self.start_subtest("Following target velocity")
+        vel_n = 3  # m/s
+        vel_e = 2
+        heading_deg = math.degrees(math.atan2(vel_e, vel_n))
+        last_loop_s = self.get_sim_time_cached()
+
+        def send_target_vel():
+            nonlocal last_loop_s
+            now = self.get_sim_time_cached()
+            dt = now - last_loop_s
+            last_loop_s = now
+            self.location_offset_ne(target_loc, vel_n * dt, vel_e * dt)
+            send_target_absolute(1, target_loc, heading_deg, vel=[vel_n, vel_e, 0])
+
+        self.wait_speed_vector(
+            Vector3(vel_n, vel_e, 0),
+            timeout=100,
+            called_function=lambda plop, empty: send_target_vel(),
+            minimum_duration=2,
+        )
+
+        self.start_subtest("Following target altitude relative to home")
+        # AMSL, 20m above home would be ~580m below the vehicle
+        target_alt_rel = 20  # metres above home
+
+        def send_target_rel_alt():
+            send_target_absolute(1, target_loc, heading_deg, vel=[0, 0, 0],
+                                 frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT,
+                                 alt=target_alt_rel)
+
+        self.wait_altitude(
+            target_alt_rel - 1,
+            target_alt_rel + 1,
+            relative=True,
+            timeout=60,
+            minimum_duration=5,
+            called_function=lambda plop, empty: send_target_rel_alt(),
+        )
+
+        self.context_pop()
+        self.do_RTL()
+
+    def TargetExtNav(self):
+        '''locate the vehicle from TARGET_ABSOLUTE and TARGET_RELATIVE using target-extnav.lua'''
+        if not hasattr(mavutil.mavlink, 'MAVLink_target_relative_message'):
+            raise OldpymavlinkException("pymavlink too old; upgrade pymavlink to get TARGET_RELATIVE")
+        self.wait_ready_to_arm()
+        old_pos = self.assert_receive_message('GLOBAL_POSITION_INT')
+
+        # target ids are only unique within a sender.  The harness is the
+        # sender whose ids match TARGET_RELATIVE's; a decoy system reports
+        # targets with the same ids in the wrong places
+        harness_sysid = self.mav.mav.srcSystem
+        decoy_sysid = 77
+        self.set_parameters({
+            "SCR_ENABLE": 1,
+            "VISO_TYPE": 1,
+            "EK3_SRC1_POSXY": 6,  # ExternalNav
+            "EK3_SRC1_VELXY": 0,
+            "EK3_SRC1_VELZ": 0,
+            "GPS1_TYPE": 0,
+        })
+        self.install_mavlink_module_context("MAVLink")
+        self.install_applet_script_context("target-extnav.lua")
+        self.reboot_sitl()
+        self.set_parameter("TGTN_ABS_SYSID", harness_sysid)
+        self.set_message_rate_hz('SIMSTATE', 10)
+        self.set_message_rate_hz('EKF_STATUS_REPORT', 10)
+        # without a GPS, AP doesn't send SYSTEM_TIME unless prompted
+        self.mav.mav.system_time_send(int(time.time() * 1000000), 0)
+
+        # two pads on the ground, 25m apart.  Each TARGET_RELATIVE only gives
+        # the true position when paired with the TARGET_ABSOLUTE of the same id.
+        # BODY_FRD observations are rotated with the EKF's attitude, so its yaw
+        # error times the range to the pad is a position error; keep it short
+        pads = {}
+        for pad_id, ofs_n, ofs_e in (1, 10, 10), (2, -10, -5):
+            pad = mavutil.location(old_pos.lat * 1e-7, old_pos.lon * 1e-7, old_pos.alt * 0.001, 0)
+            self.location_offset_ne(pad, ofs_n, ofs_e)
+            pads[pad_id] = pad
+        # the decoy system's targets swap the pads' positions
+        decoy_pads = {1: pads[2], 2: pads[1]}
+
+        # the harness is both the pads (TARGET_ABSOLUTE) and the vehicle's
+        # sensor (TARGET_RELATIVE, built from the simulator's true position)
+        state = {
+            "observation": "LOCAL_NED",
+            "visible": {1, 2},  # pads the vehicle's sensor can see
+            "alt_amsl": old_pos.alt * 0.001,
+            # largest EKF horizontal position innovation test ratio (sqrt) seen
+            "max_pos_ratio": 0,
+        }
+        nan = float('nan')
+        LOCATION_SCALING_FACTOR = 0.011131884502145034  # metres per 1e-7 degree, as AP_Common's Location
+
+        # fields that are not measured carry their invalid values
+        def send_target_absolute(time_usec, pad_id, pad):
+            self.mav.mav.target_absolute_send(
+                time_usec,
+                pad_id,
+                mavutil.mavlink.MAV_FRAME_GLOBAL,
+                int(pad.lat * 1e7),
+                int(pad.lng * 1e7),
+                pad.alt,
+                [0, 0, 0],  # vel; the pads are stationary
+                [nan] * 3,  # acc
+                [0, 0, 0, 0],  # q_target
+                [nan] * 3,  # rates
+                [0.05, 0.05],  # position_std
+                [nan] * 3,  # vel_std
+                [nan] * 3,  # acc_std
+            )
+
+        def send_target_relative(time_usec, pad_id, pad, simstate):
+            # pad position relative to the vehicle
+            rel_n = (pad.lat * 1e7 - simstate.lat) * LOCATION_SCALING_FACTOR
+            rel_e = (pad.lng * 1e7 - simstate.lng) * LOCATION_SCALING_FACTOR * math.cos(math.radians(simstate.lat * 1e-7))
+            rel_ned = Vector3(rel_n, rel_e, state["alt_amsl"] - pad.alt)
+            attitude = Matrix3()
+            attitude.from_euler(simstate.roll, simstate.pitch, simstate.yaw)
+            rel_body = attitude.transposed() * rel_ned
+            q_sensor = [0, 0, 0, 0]
+            if state["observation"] == "LOCAL_NED":
+                frame = mavutil.mavlink.MAV_FRAME_LOCAL_NED
+                rel = rel_ned
+            elif state["observation"] == "BODY_FRD":
+                frame = mavutil.mavlink.MAV_FRAME_BODY_FRD
+                rel = rel_body
+            else:
+                # sensor aligned with the body; q_sensor rotates it to NED
+                frame = mavutil.mavlink.MAV_FRAME_BODY_FRD
+                rel = rel_body
+                q_sensor = [float(x) for x in quaternion.Quaternion([simstate.roll, simstate.pitch, simstate.yaw]).q]
+            self.mav.mav.target_relative_send(
+                time_usec,
+                pad_id,
+                frame,
+                rel.x,
+                rel.y,
+                rel.z,
+                [0.05, 0.05, 0.05],  # position_std
+                nan,  # yaw_std
+                [0, 0, 0, 0],  # q_target
+                q_sensor,
+                mavutil.mavlink.LANDING_TARGET_TYPE_VISION_FIDUCIAL,
+            )
+
+        def send_targets(mav, m):
+            if m.get_type() == 'EKF_STATUS_REPORT':
+                state["max_pos_ratio"] = max(state["max_pos_ratio"], m.pos_horiz_variance)
+                return
+            if m.get_type() == 'GLOBAL_POSITION_INT':
+                # alt is zero until the EKF has a position
+                if m.lat != 0 or m.lon != 0:
+                    state["alt_amsl"] = m.alt * 0.001
+                return
+            if m.get_type() != 'SIMSTATE':
+                return
+            time_usec = int(self.get_sim_time_cached() * 1e6)
+            for pad_id, pad in pads.items():
+                send_target_absolute(time_usec, pad_id, pad)
+            self.mav.mav.srcSystem = decoy_sysid
+            try:
+                for pad_id, pad in decoy_pads.items():
+                    send_target_absolute(time_usec, pad_id, pad)
+            finally:
+                self.mav.mav.srcSystem = harness_sysid
+            for pad_id, pad in pads.items():
+                if pad_id in state["visible"]:
+                    send_target_relative(time_usec, pad_id, pad, m)
+
+        self.install_message_hook_context(send_targets)
+        self.set_origin(old_pos)
+        self.wait_ready_to_arm()
+
+        self.takeoff(10, mode='LOITER')
+        self.set_rc(2, 1300)  # fly forward
+        self.set_rc(4, 1600)  # and turn, flying a small circle in which the body and NED frames differ
+        # while only one pad is visible, pairing its TARGET_RELATIVE with the
+        # other pad's TARGET_ABSOLUTE would put every sample 25m out
+        for observation, visible in ("LOCAL_NED", {1}), ("BODY_FRD", {2}), ("q_sensor", {1, 2}):
+            self.start_subtest("EKF follows the true position with %s observations of pads %s" %
+                               (observation, sorted(visible)))
+            state["observation"] = observation
+            state["visible"] = visible
+            tstart = self.get_sim_time()
+            max_error = 0
+            path_length = 0
+            state["max_pos_ratio"] = 0
+            last_simstate = self.assert_receive_message('SIMSTATE')
+            while self.get_sim_time_cached() - tstart < 20:
+                gpi = self.assert_receive_message('GLOBAL_POSITION_INT')
+                simstate = self.assert_receive_message('SIMSTATE')
+                error = self.get_distance_int(gpi, simstate)
+                max_error = max(max_error, error)
+                if error > 2:
+                    raise NotAchievedException("EKF position %fm from true position" % error)
+                # a test ratio of 1 is the EKF's innovation gate: above it the
+                # EKF rejects observations, which hides wrong ones from the
+                # position check above
+                if state["max_pos_ratio"] > 1:
+                    raise NotAchievedException("EKF rejected ExternalNav positions (test ratio %.2f)" %
+                                               state["max_pos_ratio"])
+                path_length += self.get_distance_int(last_simstate, simstate)
+                last_simstate = simstate
+            self.progress("%s: max error %.2fm over %.1fm flown, max position test ratio %.2f" %
+                          (observation, max_error, path_length, state["max_pos_ratio"]))
+            if path_length < 30:
+                raise NotAchievedException("Vehicle only flew %fm" % path_length)
+
+        self.set_rc(2, 1500)
+        self.set_rc(4, 1500)
+        self.change_mode('LAND')
+        self.wait_disarmed(timeout=120)
+
+        self.start_subtest("ids from several senders are not used")
+        # on the ground, as losing ExternalNav in flight is not what is tested here
+        self.context_collect('STATUSTEXT')
+        self.set_parameter("TGTN_ABS_SYSID", 0)
+        self.wait_statustext("target-extnav: id 1 from several senders", check_context=True)
+
+    def TargetAbsoluteSendApplet(self):
+        '''test target-absolute-send.lua sends TARGET_ABSOLUTE'''
+        if not hasattr(mavutil.mavlink, 'MAVLink_target_absolute_message'):
+            raise OldpymavlinkException("pymavlink too old; upgrade pymavlink to get TARGET_ABSOLUTE")
+        self.set_parameter('SCR_ENABLE', 1)
+        self.install_mavlink_module_context("MAVLink")
+        self.install_applet_script_context("target-absolute-send.lua")
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+
+        self.assert_receive_message('TARGET_ABSOLUTE', timeout=5)
+        self.assert_not_receive_message('FOLLOW_TARGET', timeout=2)
+
+        self.start_subtest("TGTA_ENABLE=0 stops sending")
+        self.set_parameter('TGTA_ENABLE', 0)
+        self.drain_mav()
+        self.assert_not_receive_message('TARGET_ABSOLUTE', timeout=2)
+        self.set_parameter('TGTA_ENABLE', 1)
+        self.assert_receive_message('TARGET_ABSOLUTE', timeout=5)
+
+        self.takeoff(10, mode='LOITER')
+
+        self.start_subtest("Attitude and rates while yawing")
+        self.set_rc(4, 1600)
+        self.delay_sim_time(2, reason='let the yaw rate settle')
+        self.drain_mav()
+        ta = self.assert_receive_message('TARGET_ABSOLUTE', verbose=True)
+        gpi = self.assert_receive_message('GLOBAL_POSITION_INT')
+        att = self.assert_receive_message('ATTITUDE')
+        self.assert_message_field_values(ta, {
+            'id': 0,
+            'frame': mavutil.mavlink.MAV_FRAME_GLOBAL,
+        })
+        # fields that are not measured carry their invalid value (NaN)
+        for field in 'acc', 'position_std', 'vel_std', 'acc_std':
+            if not all(math.isnan(x) for x in getattr(ta, field)):
+                raise NotAchievedException("Expected %s to be NaN, got %s" % (field, getattr(ta, field)))
+        for field in 'vel', 'rates':
+            if not all(math.isfinite(x) for x in getattr(ta, field)):
+                raise NotAchievedException("Expected %s to be known, got %s" % (field, getattr(ta, field)))
+        if all(x == 0 for x in ta.q_target):
+            raise NotAchievedException("Expected q_target to be known, got %s" % str(ta.q_target))
+        if self.get_distance_int(ta, gpi) > 2:
+            raise NotAchievedException("TARGET_ABSOLUTE position too far from GLOBAL_POSITION_INT")
+        if abs(ta.alt - gpi.alt * 0.001) > 1:
+            raise NotAchievedException("TARGET_ABSOLUTE alt %f != GLOBAL_POSITION_INT alt %f" % (ta.alt, gpi.alt * 0.001))
+        # the vehicle is yawing, so bring the TARGET_ABSOLUTE yaw forward to the ATTITUDE sample time
+        dt = att.time_boot_ms * 0.001 - ta.time_usec * 1e-6
+        ta_yaw = quaternion.Quaternion(ta.q_target).euler[2] + ta.rates[2] * dt
+        yaw_error = abs(mavextra.wrap_180(math.degrees(ta_yaw - att.yaw)))
+        if yaw_error > 5:
+            raise NotAchievedException("TARGET_ABSOLUTE yaw differs from ATTITUDE by %f degrees" % yaw_error)
+        # TARGET_ABSOLUTE rates are body-frame; level and yawing, the yaw rate is about the same as ATTITUDE's
+        if abs(att.yawspeed) < math.radians(10):
+            raise NotAchievedException("Vehicle not yawing (%f deg/s)" % math.degrees(att.yawspeed))
+        if abs(ta.rates[2] - att.yawspeed) > math.radians(5):
+            raise NotAchievedException("TARGET_ABSOLUTE yaw rate %f != ATTITUDE yawspeed %f" %
+                                       (ta.rates[2], att.yawspeed))
+        self.set_rc(4, 1500)
+
+        self.start_subtest("Velocity while flying forward")
+        self.set_rc(2, 1300)
+        self.wait_groundspeed(3, 100, timeout=60)
+        self.delay_sim_time(5, reason='let the speed settle')
+        self.drain_mav()
+        ta = self.assert_receive_message('TARGET_ABSOLUTE', verbose=True)
+        gpi = self.assert_receive_message('GLOBAL_POSITION_INT')
+        gpi_vel = Vector3(gpi.vx * 0.01, gpi.vy * 0.01, gpi.vz * 0.01)
+        vel_error = (Vector3(*ta.vel) - gpi_vel).length()
+        if vel_error > 0.5:
+            raise NotAchievedException("TARGET_ABSOLUTE vel %s differs from GLOBAL_POSITION_INT %s by %f m/s" %
+                                       (str(ta.vel), str(gpi_vel), vel_error))
+        self.set_rc(2, 1500)
+
+        self.do_RTL()
+
     def get_global_position_int(self, timeout=30):
         tstart = self.get_sim_time()
         while True:
@@ -23718,6 +24081,9 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.ParameterChecks,
             self.ModeFollow_with_FOLLOW_TARGET,
             self.ModeFollow_TimestampJitter,
+            self.ModeFollow_with_TARGET_ABSOLUTE,
+            self.TargetExtNav,
+            self.TargetAbsoluteSendApplet,
             self.MAVLinkRangeFinderIDs,
             self.MAV_CMD_NAV_LOITER_UNLIM,
             self.FenceRelativePreArms,
