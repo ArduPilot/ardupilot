@@ -438,6 +438,50 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
         self.wait_mode('QRTL', timeout=4)
         self.wait_disarmed(timeout=90)
 
+    def QRTLInsideRadiusStaysVTOL(self):
+        '''QRTL from a hover inside the VTOL return radius returns in POSITION1, without a fixed-wing approach'''
+        # With these parameters the VTOL return radius is 1.5 *
+        # RTL_RADIUS = 225m, while poscontrol_init_approach()'s own
+        # near-destination threshold is 1.5 * AIRSPEED_CRUISE^2 /
+        # (2 * Q_TRANS_DECEL) = 117m.  Hovering between the two must
+        # still go straight to POSITION1, not be overridden into an
+        # APPROACH (and the AIRBRAKE that follows it).
+        self.set_parameters({
+            "RTL_RADIUS": 150,
+            "Q_TRANS_DECEL": 4,
+            "Q_RTL_ALT": 40,
+        })
+
+        def return_from_hover(alt, expect_climb):
+            self.takeoff(alt, 'QLOITER', timeout=60)
+            self.set_rc(2, 1100)
+            self.wait_distance_to_home(150, 190, timeout=120)
+            self.set_rc(2, 1500)
+            self.wait_groundspeed(0, 1, timeout=60)
+            self.wait_distance_to_home(130, 210)
+
+            self.context_push()
+            self.context_collect('STATUSTEXT')
+            self.change_mode('QRTL')
+            if expect_climb:
+                # the radius check in ModeQRTL::run() fires when the climb is done
+                self.wait_altitude(27, 50, relative=True, timeout=60)
+            self.wait_statustext('VTOL position1 d=', check_context=True, timeout=60)
+            self.wait_statustext('VTOL position2 started', check_context=True, timeout=120)
+            for m in self.context_collection('STATUSTEXT'):
+                if 'VTOL airbrake' in m.text:
+                    raise NotAchievedException(
+                        "QRTL inside the return radius did a fixed-wing approach (%s)" % m.text)
+            self.context_pop()
+            self.wait_disarmed(timeout=120)
+            self.zero_throttle()
+
+        self.start_subtest("QRTL entered above the home cone (ModeQRTL::_enter)")
+        return_from_hover(45, expect_climb=False)
+
+        self.start_subtest("QRTL entered below the home cone, after the climb (ModeQRTL::run)")
+        return_from_hover(10, expect_climb=True)
+
     def QRTLGradualAltDescent(self):
         '''check gradual descent to RTL_ALTITUDE in QRTL'''
         qrtl_alt = 20
@@ -5069,6 +5113,7 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             self.TestLogDownload,
             self.QRTLDistanceHandoff,
             self.QRTLRadiusHandoffFromHover,
+            self.QRTLInsideRadiusStaysVTOL,
             self.QRTLGradualAltDescent,
             self.QAssist,
             self.SLTTransition,
