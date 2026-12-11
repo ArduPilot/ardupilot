@@ -685,13 +685,38 @@ class AutoTestSub(vehicle_test_suite.TestSuite):
         self.context_push()
         self.context_collect('STATUSTEXT')
 
-        def run_motor_detect(expected_directions, expected_texts):
+        def run_motor_detect(expected_directions, expected_texts, servo_moves=None):
+            '''servo_moves maps servo output numbers to whether that output is
+            expected to leave neutral while detection runs'''
+            if servo_moves is None:
+                servo_moves = {}
             self.context_clear_collection('STATUSTEXT')
             self.change_mode(20)  # MOTOR_DETECT
             self.wait_ready_to_arm()
+            if servo_moves:
+                self.set_message_rate_hz('SERVO_OUTPUT_RAW', 50)
+            seen = {servo: set() for servo in servo_moves}
+
+            def hook(mav, m):
+                if m.get_type() != 'SERVO_OUTPUT_RAW':
+                    return
+                for servo in seen:
+                    seen[servo].add(getattr(m, 'servo%u_raw' % servo))
+
             self.arm_vehicle()
-            self.wait_statustext('Motor direction detection is complete', check_context=True, timeout=60)
-            self.wait_disarmed()
+            self.install_message_hook(hook)
+            try:
+                self.wait_statustext('Motor direction detection is complete', check_context=True, timeout=60)
+                self.wait_disarmed()
+            finally:
+                self.remove_message_hook(hook)
+            for servo, moves in servo_moves.items():
+                self.progress("SERVO%u outputs during detection: %s" % (servo, sorted(seen[servo])))
+                if not seen[servo]:
+                    raise NotAchievedException("No SERVO_OUTPUT_RAW received")
+                if (seen[servo] != {1500}) != moves:
+                    raise NotAchievedException("SERVO%u %s neutral during detection" %
+                                               (servo, "never left" if moves else "left"))
             for text in expected_texts:
                 self.wait_statustext(text, check_context=True)
             for i, direction in enumerate(expected_directions, 1):
@@ -711,6 +736,30 @@ class AutoTestSub(vehicle_test_suite.TestSuite):
         self.set_parameter('MOT_PWM_TYPE', 8)
         self.reboot_sitl()
         run_motor_detect([1] * 6, all_ok)
+
+        self.start_subtest('A thruster with zero angular factors is skipped')
+        # SimpleROV-3: thruster 3 is vertical-only, so its direction can't be
+        # detected and must be left untouched, and never pulsed. The simulated
+        # vectored frame yaws the opposite way to SimpleROV-3 on thrusters 1
+        # and 2.
+        self.set_parameters({
+            'FRAME_CONFIG': 4,
+            'MOT_1_DIRECTION': 1,
+            'MOT_2_DIRECTION': 1,
+            'MOT_3_DIRECTION': -1,
+        })
+        self.reboot_sitl()
+        run_motor_detect([-1, -1, -1], [
+            'Thruster 1 is reversed! Saving it!',
+            'Thruster 2 is reversed! Saving it!',
+            "Thruster 3 direction can't be detected, skipping",
+        ], servo_moves={1: True, 2: True, 3: False})
+        self.set_parameters({
+            'FRAME_CONFIG': 1,
+            'MOT_1_DIRECTION': 1,
+            'MOT_2_DIRECTION': 1,
+            'MOT_3_DIRECTION': 1,
+        })
 
         self.start_subtest('A physically reversed thruster is detected')
         # with PWMAngle the thruster output goes through SRV_Channel,
