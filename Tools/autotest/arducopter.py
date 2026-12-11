@@ -14352,6 +14352,82 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
                 "Notch-per-motor peak was higher than single-notch peak %fdB > %fdB" %
                 (esc_peakdb2, esc_peakdb1))
 
+    def attitude_noise_rms(self, tstart, tend, min_hz=30):
+        '''return the rms (deg) of the logged roll and pitch above min_hz
+        between the two times (in seconds since boot)'''
+        mlog = self.dfreader_for_current_onboard_log()
+        times = []
+        roll = []
+        pitch = []
+        while True:
+            # ANG is the attitude logged at the loop rate
+            m = mlog.recv_match(type="ANG")
+            if m is None:
+                break
+            t = m.TimeUS * 1.0e-6
+            if t < tstart or t > tend:
+                continue
+            times.append(t)
+            roll.append(m.Roll)
+            pitch.append(m.Pitch)
+        if len(times) < 1000:
+            raise NotAchievedException("Only got %u ANG messages" % len(times))
+        sample_rate = 1.0 / numpy.median(numpy.diff(times))
+        if sample_rate < 4 * min_hz:
+            raise NotAchievedException("ANG logging rate too low (%.0fHz)" % sample_rate)
+        freq = numpy.fft.rfftfreq(len(times), 1.0 / sample_rate)
+        ret = []
+        for data in roll, pitch:
+            data = numpy.array(data)
+            spectrum = numpy.fft.rfft(data - numpy.mean(data)) / len(data)
+            # single sided spectrum, so twice the power in each bin
+            ret.append(math.sqrt(2 * numpy.sum(numpy.abs(spectrum[freq >= min_hz])**2)))
+        return ret
+
+    def EKF3NotchedOutputPredictor(self):
+        '''check EK3_OPTIONS notch filtered output predictor removes motor noise from the attitude'''
+        self.set_parameters({
+            "AHRS_EKF_TYPE": 3, # Must be running EK3
+            "EK3_ENABLE": 1,
+            "LOG_BITMASK": int(self.get_parameter("LOG_BITMASK")) | 1,  # fast attitude logging
+            "LOG_FILE_RATEMAX": 0,  # the autotest default limits ANG to 10Hz, the motor noise needs the full rate
+            "SIM_VIB_MOT_MAX": 120,  # motor noise at about 70Hz in the hover
+            "SIM_GYR1_RND": 20,
+            "SIM_ESC_TELEM": 1,
+            "INS_HNTCH_ENABLE": 1,
+            "INS_HNTCH_FREQ": 30,
+            "INS_HNTCH_REF": 1.0,
+            "INS_HNTCH_ATT": 50,
+            "INS_HNTCH_BW": 15,
+            "INS_HNTCH_MODE": 3,  # ESC telemetry
+            "EK3_OPTIONS": 0,
+        })
+        self.reboot_sitl()
+
+        self.takeoff(10, mode="ALT_HOLD")
+
+        # the gyro noise should be seen in the attitude
+        (tstart_raw, tend_raw, _) = self.hover_for_interval(15)
+
+        # use the notch filtered delta angles in the output predictor
+        self.set_parameter("EK3_OPTIONS", 16)
+        self.delay_sim_time(2, reason='option to take effect')
+        (tstart_notched, tend_notched, _) = self.hover_for_interval(15)
+
+        self.do_RTL()
+
+        noise_raw = self.attitude_noise_rms(tstart_raw, tend_raw)
+        noise_notched = self.attitude_noise_rms(tstart_notched, tend_notched)
+        self.progress("Attitude noise roll/pitch: unfiltered %.4f/%.4f deg, notch filtered %.4f/%.4f deg" %
+                      (noise_raw[0], noise_raw[1], noise_notched[0], noise_notched[1]))
+
+        for (axis, raw, notched) in zip(("roll", "pitch"), noise_raw, noise_notched):
+            if raw < 0.005:
+                raise NotAchievedException("Did not see motor noise in %s (%.4f deg)" % (axis, raw))
+            if notched > raw * 0.2:
+                raise NotAchievedException(
+                    "Motor noise not removed from %s (%.4f deg > 20%% of %.4f deg)" % (axis, notched, raw))
+
     def DynamicRpmNotchesESCMask(self):
         """Check INS_HNTCH_ESCMSK excludes motors from the ESC telemetry notch."""
         self.progress("Checking ESC mask for ESC telemetry driven dynamic notches")
@@ -21217,6 +21293,140 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         if not ok:
             raise NotAchievedException("check_replay (%s) failed" % current_log_filepath)
 
+    def replay_ekf3_mismatches(self, replay_log_filepath, option_changes):
+        '''compare the EKF3 messages Replay generated with those logged in
+        flight.  option_changes is a time ordered list of (TimeUS, enabled)
+        for the option under test.  Returns a dictionary keyed by
+        "message.field" of mismatch counts, each a dictionary keyed by
+        "before" (the option has never been enabled), "on" and "off"'''
+        mlist = ['XKF1', 'XKF2', 'XKF3', 'XKF4', 'XKF5', 'XKFS', 'XKQ', 'XKV1', 'XKV2', 'XKY0', 'XKY1']
+        base = {}
+        mismatches = {}
+        counts = {"before": 0, "on": 0, "off": 0}
+        change_index = 0
+        state = "before"
+        mlog = self.dfreader_for_path(replay_log_filepath)
+        while True:
+            m = mlog.recv_match(type=mlist)
+            if m is None:
+                break
+            mtype = m.get_type()
+            if m.C < 100:
+                base[(mtype, m.C)] = m
+                continue
+            mb = base.get((mtype, m.C - 100), None)
+            if mb is None or mb.TimeUS != m.TimeUS:
+                raise NotAchievedException("No flight %s for replayed core %u at %u" % (mtype, m.C, m.TimeUS))
+            while change_index < len(option_changes) and option_changes[change_index][0] <= m.TimeUS:
+                state = "on" if option_changes[change_index][1] else "off"
+                change_index += 1
+            counts[state] += 1
+            for f in m._fieldnames:
+                if f == 'C' or getattr(m, f) == getattr(mb, f):
+                    continue
+                key = "%s.%s" % (mtype, f)
+                if key not in mismatches:
+                    mismatches[key] = {"before": 0, "on": 0, "off": 0}
+                mismatches[key][state] += 1
+        self.progress("Replayed message counts: %s" % str(counts))
+        for state in counts.keys():
+            if counts[state] < 1000:
+                raise NotAchievedException("Only %u replayed messages with option %s" % (counts[state], state))
+        for key in sorted(mismatches.keys()):
+            self.progress("Mismatches in %s: %s" % (key, str(mismatches[key])))
+        return mismatches
+
+    def ReplayEKF3NotchedOutputPredictor(self):
+        '''check toggling the EK3_OPTIONS notch filtered output predictor replays and does not change the fusion'''
+        notched_output_predictor = 16
+        self.set_parameters({
+            "AHRS_EKF_TYPE": 3,
+            "EK3_ENABLE": 1,
+            "EK3_OPTIONS": 0,
+            "LOG_REPLAY": 1,
+            "LOG_DISARMED": 1,
+            # Replay needs every message
+            "LOG_DARM_RATEMAX": 0,
+            "LOG_FILE_RATEMAX": 0,
+            "LOG_FILE_BUFSIZE": 32767,
+            # motor noise for the notch to remove, so the notch filtered
+            # delta angles are different to the unfiltered ones
+            "SIM_VIB_MOT_MAX": 120,
+            "SIM_GYR1_RND": 20,
+            "SIM_ESC_TELEM": 1,
+            "INS_HNTCH_ENABLE": 1,
+            "INS_HNTCH_FREQ": 30,
+            "INS_HNTCH_REF": 1.0,
+            "INS_HNTCH_ATT": 50,
+            "INS_HNTCH_BW": 15,
+            "INS_HNTCH_MODE": 3,  # ESC telemetry
+        })
+        self.reboot_sitl()
+        self.wait_sensor_state(mavutil.mavlink.MAV_SYS_STATUS_LOGGING, True, True, True)
+        log_filepath = self.current_onboard_log_filepath()
+        self.progress("Flight log path: %s" % str(log_filepath))
+
+        self.takeoff(10, mode="ALT_HOLD")
+        self.hover_for_interval(10)
+        for i in range(3):
+            self.set_parameter("EK3_OPTIONS", notched_output_predictor)
+            self.hover_for_interval(10)
+            self.set_parameter("EK3_OPTIONS", 0)
+            self.hover_for_interval(10)
+        self.do_RTL()
+
+        # close the log
+        self.reboot_sitl()
+        self.assert_log_has_no_dropped_blocks(log_filepath)
+
+        # find when the option was changed
+        option_changes = []
+        mlog = self.dfreader_for_path(log_filepath)
+        while True:
+            m = mlog.recv_match(type='PARM')
+            if m is None:
+                break
+            if m.Name != "EK3_OPTIONS":
+                continue
+            enabled = (int(m.Value) & notched_output_predictor) != 0
+            if len(option_changes) == 0 and not enabled:
+                continue
+            option_changes.append((m.TimeUS, enabled))
+        self.progress("Option changes: %s" % str(option_changes))
+
+        self.build_replay()
+
+        self.start_subtest("Replay with the logged option changes")
+        # Replay has the notch filtered delta angles and makes the same
+        # option changes, so everything must match
+        replay_log_filepath = self.run_replay(log_filepath)
+        mismatches = self.replay_ekf3_mismatches(replay_log_filepath, option_changes)
+        if len(mismatches):
+            raise NotAchievedException("Replay does not match: %s" % str(sorted(mismatches.keys())))
+
+        self.start_subtest("Replay with the option forced off")
+        # the option only changes the output predictor, so the fusion
+        # must match a replay that never enables it
+        replay_log_filepath = self.run_replay(log_filepath, extra_args=["--parm", "EK3_OPTIONS=0"])
+        mismatches = self.replay_ekf3_mismatches(replay_log_filepath, option_changes)
+        output_predictor_fields = [
+            "XKF1.Roll", "XKF1.Pitch", "XKF1.Yaw",
+            "XKF1.VN", "XKF1.VE", "XKF1.VD", "XKF1.dPD",
+            "XKF1.PN", "XKF1.PE", "XKF1.PD",
+            "XKF5.eAng", "XKF5.eVel", "XKF5.ePos",
+            "XKQ.Q1", "XKQ.Q2", "XKQ.Q3", "XKQ.Q4",
+        ]
+        fusion_mismatches = [key for key in sorted(mismatches.keys()) if key not in output_predictor_fields]
+        if len(fusion_mismatches):
+            raise NotAchievedException("Option changed the fusion: %s" % str(fusion_mismatches))
+        before_mismatches = [key for key in sorted(mismatches.keys()) if mismatches[key]["before"] > 0]
+        if len(before_mismatches):
+            raise NotAchievedException("Mismatch before the option was enabled: %s" % str(before_mismatches))
+        # the test proves nothing unless the option changed the attitude
+        for key in "XKQ.Q1", "XKQ.Q2", "XKQ.Q3", "XKQ.Q4":
+            if key not in mismatches or mismatches[key]["on"] < 100:
+                raise NotAchievedException("Option did not change %s" % key)
+
     def DefaultIntervalsFromFiles(self):
         '''Test setting default mavlink message intervals from files'''
         ex = None
@@ -23594,6 +23804,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.FenceRelativeToHomeMaxAltOriginAbove,
             self.FenceRelativeToHomeCliff,
             self.DynamicRpmNotches, # Do not add attempts to this - failure is sign of a bug
+            self.EKF3NotchedOutputPredictor,
             self.DynamicRpmNotchesRateThread,
             self.ESCTelemLogRate,
             self.RateThreadPostFilterGyroLog,
@@ -28556,6 +28767,7 @@ return update, 1000
             self.RTL_TO_RALLY,
             self.Replay,
             self.ReplayShortMessage,
+            self.ReplayEKF3NotchedOutputPredictor,
             self.ReplayOriginFrame,
             self.GroundEffectCompensation_touchDownExpected,
             self.GroundEffectCompensation_takeOffExpected,

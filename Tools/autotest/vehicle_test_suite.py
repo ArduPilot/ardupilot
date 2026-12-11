@@ -17316,10 +17316,10 @@ return update, 1000
         build_opts["configure"] = True
         util.build_SITL('tool/Replay', board='sitl', **build_opts)
 
-    def run_replay(self, filepath):
+    def run_replay(self, filepath, extra_args=[]):
         '''runs replay in filepath, returns filepath to Replay logfile'''
         util.run_cmd(
-            ['build/sitl/tool/Replay', filepath],
+            ['build/sitl/tool/Replay'] + extra_args + [filepath],
             directory=util.topdir(),
             checkfail=True,
             show=True,
