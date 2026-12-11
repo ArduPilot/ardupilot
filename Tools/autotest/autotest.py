@@ -21,6 +21,13 @@ import sys
 import time
 import traceback
 
+# use the pymavlink in modules/mavlink rather than a pip-installed one: the Lua MAVLink
+# module autotest generates has to match the message layout the firmware is built with
+if "pymavlink" in sys.modules:
+    raise RuntimeError("pymavlink was imported before modules/mavlink was put first on the path")
+else:
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "modules", "mavlink"))
+
 from pymavlink.generator import mavtemplate
 
 import antennatracker
