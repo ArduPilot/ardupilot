@@ -32,6 +32,9 @@ extern const AP_HAL::HAL &hal;
  */
 void AP_Periph_FW::adsb_init(void)
 {
+    if (g.adsb_port < 0) {
+        return;
+    }
     if (g.adsb_baudrate > 0) {
         auto *uart = hal.serial(g.adsb_port);
         if (uart == nullptr) {
@@ -46,7 +49,7 @@ void AP_Periph_FW::adsb_init(void)
  */
 void AP_Periph_FW::adsb_update(void)
 {
-    if (g.adsb_baudrate <= 0) {
+    if (g.adsb_baudrate <= 0 || g.adsb_port < 0) {
         return;
     }
 
