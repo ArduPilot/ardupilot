@@ -23798,6 +23798,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.MountSiyiZT30,
             self.CircleSpeed,
             self.ArmSwitchAfterReboot,
+            self.ArmLevelCheck,
             self.MAV_CMD_DO_FLIGHTTERMINATION,
             self.MAV_CMD_SET_EKF_SOURCE_SET,
             self.MAV_CMD_NAV_TAKEOFF,
@@ -24325,6 +24326,28 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.assert_prearm_failure("Safety Switch")
         self.run_cmd_int(mavutil.mavlink.MAV_CMD_DO_SET_SAFETY_SWITCH_STATE, mavutil.mavlink.SAFETY_SWITCH_STATE_DANGEROUS)
         self.wait_ready_to_arm()
+
+    def ArmLevelCheck(self):
+        '''the lean-angle arm check has its own ARMING_SKIPCHK bit'''
+        # AHRS trim makes the copter read about 12 degrees off level against a 10 degree
+        # ATC_ANGLE_MAX. Skipping INS used to skip the lean check too; now only Level does
+        self.set_parameters({
+            "ATC_ANGLE_MAX": 10,
+            "AHRS_TRIM_X": 0.15,
+            "AHRS_TRIM_Y": 0.15,
+        })
+        self.change_mode('STABILIZE')
+        self.wait_ready_to_arm()
+        self.start_subtest("No checks skipped: the lean check refuses arming")
+        self.set_parameter("ARMING_SKIPCHK", 0)
+        self.try_arm(result=False, expect_msg="Leaning")
+        self.start_subtest("INS skipped: the lean check still refuses arming")
+        self.set_parameter("ARMING_SKIPCHK", 1 << 4)
+        self.try_arm(result=False, expect_msg="Leaning")
+        self.start_subtest("Level skipped: arming at the angle succeeds")
+        self.set_parameter("ARMING_SKIPCHK", 1 << 21)
+        self.arm_vehicle()
+        self.disarm_vehicle()
 
     def ArmSwitchAfterReboot(self):
         '''test that the arming switch does not trigger after a reboot'''
