@@ -143,7 +143,7 @@ struct log_RISH {
 // @Field: DAZ: z-axis delta-angle
 // @Field: DVDT: delta-velocity-delta-time
 // @Field: DADT: delta-angle-delta-time
-// @Field: Flags: use-accel, use-gyro, delta-vel-valid, delta-accel-valid
+// @Field: Flags: use-accel, use-gyro, delta-vel-valid, delta-angle-valid, unused, accel clip count rose since the last frame
 // @Field: I: IMU instance
 struct log_RISI {
     Vector3f delta_velocity;
@@ -154,6 +154,8 @@ struct log_RISI {
     uint8_t use_gyro:1;
     uint8_t get_delta_velocity_ret:1;
     uint8_t get_delta_angle_ret:1;
+    uint8_t unused:1;  // low_drift between two commits merged together
+    uint8_t accel_clipped:1;
     uint8_t instance;
     uint8_t _end;
 };
