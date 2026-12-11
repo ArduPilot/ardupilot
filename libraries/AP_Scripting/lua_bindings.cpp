@@ -547,13 +547,17 @@ int lua_get_i2c_device(lua_State *L) {
         return luaL_argerror(L, 1, "no i2c devices available");
     }
 
+    // allocate the userdata first, so a Lua memory error can not leave
+    // an I2C device allocated that no script can reach
+    AP_HAL::I2CDevice **ud = new_AP_HAL__I2CDevice(L);
+
     scripting->_i2c_dev[scripting->num_i2c_devices] = hal.i2c_mgr->get_device_ptr(bus, address, bus_clock, use_smbus);
 
     if (scripting->_i2c_dev[scripting->num_i2c_devices] == nullptr) {
         return luaL_argerror(L, 1, "i2c device nullptr");
     }
 
-    *new_AP_HAL__I2CDevice(L) = scripting->_i2c_dev[scripting->num_i2c_devices];
+    *ud = scripting->_i2c_dev[scripting->num_i2c_devices];
 
     scripting->num_i2c_devices++;
 
@@ -875,12 +879,16 @@ int lua_get_PWMSource(lua_State *L) {
         return luaL_argerror(L, 1, "no PWMSources available");
     }
 
+    // allocate the userdata first, so a Lua memory error can not leave
+    // a PWMSource allocated that no script can reach
+    AP_HAL::PWMSource **ud = new_AP_HAL__PWMSource(L);
+
     scripting->_pwm_source[scripting->num_pwm_source] = NEW_NOTHROW AP_HAL::PWMSource;
     if (scripting->_pwm_source[scripting->num_pwm_source] == nullptr) {
         return luaL_argerror(L, 1, "PWMSources device nullptr");
     }
 
-    *new_AP_HAL__PWMSource(L) = scripting->_pwm_source[scripting->num_pwm_source];
+    *ud = scripting->_pwm_source[scripting->num_pwm_source];
 
     scripting->num_pwm_source++;
 
@@ -896,14 +904,17 @@ int lua_get_SocketAPM(lua_State *L) {
     const uint8_t datagram = get_uint8_t(L, 1);
     auto *scripting = AP::scripting();
 
-    auto *sock = NEW_NOTHROW SocketAPM(datagram);
-    if (sock == nullptr) {
-        return luaL_argerror(L, 1, "SocketAPM device nullptr");
-    }
     for (uint8_t i=0; i<SCRIPTING_MAX_NUM_NET_SOCKET; i++) {
         if (scripting->_net_sockets[i] == nullptr) {
+            // allocate the userdata first, so a Lua memory error can not
+            // leave a socket in the slot that no script can reach
+            SocketAPM **ud = new_SocketAPM(L);
+            auto *sock = NEW_NOTHROW SocketAPM(datagram);
+            if (sock == nullptr) {
+                return luaL_argerror(L, 1, "SocketAPM device nullptr");
+            }
             scripting->_net_sockets[i] = sock;
-            *new_SocketAPM(L) = scripting->_net_sockets[i];
+            *ud = sock;
             return 1;
         }
     }
@@ -1010,11 +1021,18 @@ int SocketAPM_accept(lua_State *L) {
     // find an empty slot
     for (uint8_t i=0; i<SCRIPTING_MAX_NUM_NET_SOCKET; i++) {
         if (scripting->_net_sockets[i] == nullptr) {
+            if (!ud->pollin(0)) {
+                // no connection waiting
+                return 0;
+            }
+            // allocate the userdata first, so a Lua memory error can not
+            // leave an accepted socket in the slot that no script can reach
+            SocketAPM **new_ud = new_SocketAPM(L);
             scripting->_net_sockets[i] = ud->accept(0);
             if (scripting->_net_sockets[i] == nullptr) {
                 return 0;
             }
-            *new_SocketAPM(L) = scripting->_net_sockets[i];
+            *new_ud = scripting->_net_sockets[i];
             return 1;
         }
     }
