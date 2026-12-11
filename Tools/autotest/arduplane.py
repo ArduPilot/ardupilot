@@ -34,6 +34,9 @@ from vehicle_test_suite import WaitModeTimeout
 testdir = os.path.dirname(os.path.realpath(__file__))
 SITL_START_LOCATION = Location(-35.362938, 149.165085, 585, AltFrame.ABSOLUTE)
 SITL_START_HEADING = 354
+
+# pymavlink's Plane mode mapping does not know about Auto RTL yet
+PLANE_MODE_AUTO_RTL = 28
 WIND = "0,180,0.2"  # speed,direction,variance
 
 
@@ -9206,22 +9209,6 @@ return update()
         fence_centre = self.get_location()
         fence_centre = self.offset_location_ne(fence_centre, fence_centre_ne[0], fence_centre_ne[1])
 
-        self.set_parameters({
-            "RTL_AUTOLAND": 2,
-        })
-
-        alt = 50
-        self.upload_simple_relhome_mission([
-            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 200, 0, alt),
-            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, fence_centre_ne[0], fence_centre_ne[1], alt),
-            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 0, -750, alt),
-            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 0, -1000, alt),
-            self.create_MISSION_ITEM_INT(
-                mavutil.mavlink.MAV_CMD_DO_LAND_START,
-            ),
-            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 800, 800, alt),
-        ])
-
         self.upload_fences_from_locations([
             (mavutil.mavlink.MAV_CMD_NAV_FENCE_POLYGON_VERTEX_EXCLUSION, [
                 self.offset_location_ne(fence_centre, -200, -200), # bl
@@ -9231,24 +9218,58 @@ return update()
             ]),
         ])
 
-        self.do_fence_enable()
+        alt = 50
 
-        self.takeoff(mode='FBWA')
-        self.set_rc(3, 1500)
+        # each breach must jump to the landing sequence, also the second one
+        # made while already in Auto RTL after the waypoint was moved back:
+        for (name, params) in (
+                ("RTL handing over to Auto RTL", {
+                    "FENCE_ACTION": 1,  # RTL
+                    "RTL_AUTOLAND": 2,
+                }),
+                ("Auto RTL fence action", {
+                    "FENCE_ACTION": 9,  # Auto RTL if possible else RTL
+                    "RTL_AUTOLAND": 3,  # only to arm with a DO_LAND_START in the mission
+                }),
+        ):
+            self.start_subtest(name)
+            self.set_parameters(params)
 
-        self.change_mode('AUTO')
+            # flying home replaces the mission and leaves the vehicle in AUTO
+            self.change_mode('MANUAL')
+            self.set_rc(3, 1000)
+            self.upload_simple_relhome_mission([
+                (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 200, 0, alt),
+                (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, fence_centre_ne[0], fence_centre_ne[1], alt),
+                (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 0, -750, alt),
+                (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 0, -1000, alt),
+                self.create_MISSION_ITEM_INT(
+                    mavutil.mavlink.MAV_CMD_DO_LAND_START,
+                ),
+                (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 800, 800, alt),
+            ])
 
-        self.context_collect('STATUSTEXT')
+            self.do_fence_enable()
 
-        self.wait_statustext('Polygon fence breached', timeout=300)
-        self.wait_current_waypoint(6)
-        self.wait_distance_to_location(fence_centre, 350, 20000)
+            self.takeoff(mode='FBWA')
+            self.set_rc(3, 1500)
 
-        self.set_current_waypoint(2)
+            self.change_mode('AUTO')
 
-        self.wait_statustext('Polygon fence breached', timeout=300)
-        self.wait_current_waypoint(6, timeout=5)
-        self.fly_home_land_and_disarm()
+            self.context_collect('STATUSTEXT')
+
+            self.wait_statustext('Polygon fence breached', timeout=300)
+            self.wait_mode(PLANE_MODE_AUTO_RTL)
+            self.wait_current_waypoint(6)
+            self.wait_distance_to_location(fence_centre, 350, 20000)
+
+            self.set_current_waypoint(2)
+
+            self.wait_statustext('Polygon fence breached', timeout=300)
+            self.wait_current_waypoint(6, timeout=5)
+            self.assert_mode_is(PLANE_MODE_AUTO_RTL)
+            self.do_fence_disable()
+            self.fly_home_land_and_disarm()
 
     def PlaneDAABindingGuards(self):
         """Lua vehicle APIs must work with and without the optional DAA bindings."""
@@ -15726,6 +15747,7 @@ return update, 200
             24: "Thermal",
             26: "Autoland",
             27: "Glide",
+            28: "Auto RTL",
         }
         initialising = self.get_mode_from_mode_mapping("INITIALISING")
         modes = self.assert_available_modes(expected_modes, not_user_selectable=[initialising])
@@ -15905,17 +15927,6 @@ return update, 200
             (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 500, 0, 50),
         ])
         self.run_cmd(mavutil.mavlink.MAV_CMD_DO_LAND_START, want_result=FAILED)
-
-        self.start_subtest("DO_LAND_START when AUTO may not be entered from the GCS")
-        self.upload_simple_relhome_mission([
-            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 500, 0, 50),
-            self.create_MISSION_ITEM_INT(mavutil.mavlink.MAV_CMD_DO_LAND_START),
-            (mavutil.mavlink.MAV_CMD_NAV_LAND, 10, 0, 0),
-        ])
-        self.set_parameter("FLTMODE_GCSBLOCK", 1 << 9)  # AUTO
-        self.run_cmd(mavutil.mavlink.MAV_CMD_DO_LAND_START, want_result=FAILED)
-        self.assert_mode_is('GUIDED')
-        self.set_parameter("FLTMODE_GCSBLOCK", 0)
 
         self.start_subtest("VTOL commands on a Plane which is not a QuadPlane")
         # COMMAND_LONG is converted to MAV_FRAME_LOCAL_OFFSET_NED:
@@ -16180,25 +16191,19 @@ return update, 200
             if m.seq == 6:
                 raise NotAchievedException("Switched away from the return path being flown")
 
-        self.start_subtest("refused if AUTO may not be entered from the GCS")
+        self.start_subtest("joins the closest leg of the return path")
         self.change_mode('GUIDED')
         # beside the leg from item 4 to item 5:
         loc = self.offset_location_ne(self.home_position_as_location(), 400, 900)
         loc.set_alt_m(50, AltFrame.ABOVE_HOME)
         self.send_do_reposition(loc)
         self.wait_location(loc, accuracy=200, height_accuracy=None, timeout=120)
+        # like RTL, Auto RTL is always available from the GCS, even when AUTO is blocked:
         self.set_parameter("FLTMODE_GCSBLOCK", 1 << 9)  # AUTO
-        self.run_cmd(mavutil.mavlink.MAV_CMD_DO_RETURN_PATH_START, want_result=mavutil.mavlink.MAV_RESULT_FAILED)
-        self.assert_mode_is('GUIDED')
-        self.set_parameter("FLTMODE_GCSBLOCK", 0)
-
-        self.start_subtest("joins the closest leg of the return path")
-        # the refused request has already moved the current item to the
-        # joining point; move it away so this request has to do it:
-        self.set_current_waypoint(2)
         self.run_cmd(mavutil.mavlink.MAV_CMD_DO_RETURN_PATH_START)
-        self.wait_mode('AUTO')
+        self.wait_mode(PLANE_MODE_AUTO_RTL)
         self.wait_current_waypoint(5, timeout=10)
+        self.set_parameter("FLTMODE_GCSBLOCK", 0)
 
         self.fly_home_land_and_disarm()
 
@@ -16225,7 +16230,7 @@ return update, 200
         self.wait_location(loc, accuracy=200, height_accuracy=None, timeout=120)
 
         self.change_mode('RTL')
-        self.wait_mode('AUTO')
+        self.wait_mode(PLANE_MODE_AUTO_RTL)
         # the rejoin point part way along the leg carries the leg start index
         self.assert_current_waypoint(4)
 
@@ -16245,6 +16250,229 @@ return update, 200
         if max_cross_track > 20:
             raise NotAchievedException(f"Did not follow the return path track (cross track {max_cross_track:.1f}m)")
         self.assert_current_waypoint(5)
+
+        self.fly_home_land_and_disarm()
+
+    def AutoRTL(self):
+        '''Test Auto RTL mode via mode change, DO_LAND_START, DO_RETURN_PATH_START, RC option and RTL'''
+        alt = 50
+        home = self.home_position_as_location()
+        guided_loc = self.offset_location_ne(home, 1000, 0)
+        guided_loc.set_alt_m(alt, AltFrame.ABOVE_HOME)
+
+        def fly_guided_to(loc):
+            self.change_mode('GUIDED')
+            self.send_do_reposition(loc)
+            self.wait_location(loc, accuracy=200, height_accuracy=None, timeout=240)
+
+        # required to arm with a DO_LAND_START in the mission
+        self.set_parameter("RTL_AUTOLAND", 2)
+
+        # takeoff on a mission with neither a landing sequence nor a return path
+        self.start_flying_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, alt),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 1000, 0, alt),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 1000, 1000, alt),
+        ])
+        self.wait_current_waypoint(2, timeout=120)
+        fly_guided_to(guided_loc)
+
+        self.start_subtest("refused with no landing sequence or return path in the mission")
+        try:
+            self.change_mode(PLANE_MODE_AUTO_RTL, timeout=10)
+            raise NotAchievedException("Should not change mode with no landing sequence")
+        except WaitModeTimeout:
+            pass
+        self.run_cmd(mavutil.mavlink.MAV_CMD_DO_LAND_START, want_result=mavutil.mavlink.MAV_RESULT_FAILED)
+        self.run_cmd(mavutil.mavlink.MAV_CMD_DO_RETURN_PATH_START, want_result=mavutil.mavlink.MAV_RESULT_FAILED)
+        self.assert_mode_is('GUIDED')
+
+        self.start_subtest("DO_LAND_START enters Auto RTL at the landing sequence")
+        self.upload_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, alt),                     # 1
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 1000, 0, alt),                # 2
+            self.create_MISSION_ITEM_INT(mavutil.mavlink.MAV_CMD_DO_LAND_START),  # 3
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 500, 0, alt),                 # 4
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 250, 0, alt),                 # 5
+            (mavutil.mavlink.MAV_CMD_NAV_LAND, 0, 0, 0),                         # 6
+        ])
+        self.run_cmd(mavutil.mavlink.MAV_CMD_DO_RETURN_PATH_START, want_result=mavutil.mavlink.MAV_RESULT_FAILED)
+        self.run_cmd(mavutil.mavlink.MAV_CMD_DO_LAND_START)
+        self.wait_mode(PLANE_MODE_AUTO_RTL)
+        self.wait_current_waypoint(4, timeout=10)
+
+        self.start_subtest("mission carries on when switching to AUTO")
+        self.change_mode('AUTO')
+        self.wait_current_waypoint(4, timeout=10)
+
+        self.start_subtest("mode change to Auto RTL jumps to the landing sequence")
+        fly_guided_to(guided_loc)
+        self.change_mode(PLANE_MODE_AUTO_RTL)
+        self.wait_current_waypoint(4, timeout=10)
+
+        self.start_subtest("available from the GCS even when AUTO is blocked, like RTL")
+        self.change_mode('GUIDED')
+        self.set_parameter("FLTMODE_GCSBLOCK", 1 << 9)  # AUTO
+        self.run_cmd_do_set_mode(PLANE_MODE_AUTO_RTL)
+        self.wait_current_waypoint(4, timeout=10)
+        self.set_parameter("FLTMODE_GCSBLOCK", 0)
+
+        self.start_subtest("RC option enters Auto RTL")
+        self.set_parameter("RC9_OPTION", 99)  # AUTO RTL
+        self.set_rc(9, 2000)
+        self.wait_mode(PLANE_MODE_AUTO_RTL)
+        self.wait_current_waypoint(4, timeout=10)
+        self.change_mode('GUIDED')
+        self.set_rc(9, 1000)
+
+        self.start_subtest("DO_RETURN_PATH_START enters Auto RTL at the closest return path leg")
+        self.upload_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, alt),                            # 1
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 2000, 0, alt),                       # 2
+            self.create_MISSION_ITEM_INT(mavutil.mavlink.MAV_CMD_DO_RETURN_PATH_START),  # 3
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 1500, 0, alt),                       # 4
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 1000, 0, alt),                       # 5
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 300, 0, alt),                        # 6
+            self.create_MISSION_ITEM_INT(mavutil.mavlink.MAV_CMD_DO_LAND_START),         # 7
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 150, 0, alt),                        # 8
+            (mavutil.mavlink.MAV_CMD_NAV_LAND, 0, 0, 0),                                # 9
+        ])
+        # beside the leg from item 5 to item 6; anywhere within the 200m
+        # wait_location accuracy of this point is still closest to that leg:
+        return_path_loc = self.offset_location_ne(home, 600, 100)
+        return_path_loc.set_alt_m(alt, AltFrame.ABOVE_HOME)
+        fly_guided_to(return_path_loc)
+        self.run_cmd(mavutil.mavlink.MAV_CMD_DO_RETURN_PATH_START)
+        self.wait_mode(PLANE_MODE_AUTO_RTL)
+        self.wait_current_waypoint(6, timeout=10)
+
+        self.start_subtest("still in the return path when joined at a waypoint, not part way along a leg")
+        # beyond item 4, the first waypoint of the return path, which is then the closest point:
+        return_path_start_loc = self.offset_location_ne(home, 1900, 0)
+        return_path_start_loc.set_alt_m(alt, AltFrame.ABOVE_HOME)
+        fly_guided_to(return_path_start_loc)
+        self.run_cmd(mavutil.mavlink.MAV_CMD_DO_RETURN_PATH_START)
+        self.wait_mode(PLANE_MODE_AUTO_RTL)
+        self.wait_current_waypoint(4, timeout=10)
+        # a return path being flown is not joined again:
+        self.context_collect('STATUSTEXT')
+        self.run_cmd(mavutil.mavlink.MAV_CMD_DO_RETURN_PATH_START)
+        self.wait_statustext("Return path active", check_context=True)
+
+        self.start_subtest("mode change to Auto RTL prefers the return path to the landing sequence")
+        fly_guided_to(return_path_loc)
+        self.change_mode(PLANE_MODE_AUTO_RTL)
+        self.wait_current_waypoint(6, timeout=10)
+
+        self.start_subtest("DO_LAND_START jumps to the landing sequence while in Auto RTL")
+        self.run_cmd(mavutil.mavlink.MAV_CMD_DO_LAND_START)
+        self.wait_current_waypoint(8, timeout=10)
+        self.assert_mode_is(PLANE_MODE_AUTO_RTL)
+
+        self.start_subtest("RTL_AUTOLAND switches RTL to Auto RTL")
+        fly_guided_to(guided_loc)
+        self.change_mode('RTL')
+        self.wait_mode(PLANE_MODE_AUTO_RTL)
+        self.wait_current_waypoint(8, timeout=10)
+
+        self.fly_home_land_and_disarm()
+
+    def AutoRTLFailsafes(self):
+        '''Test the Auto RTL actions of the RC, GCS, battery and fence failsafes'''
+        alt = 50
+        home = self.home_position_as_location()
+        # beside the leg from item 5 to item 6 of the mission below; anywhere
+        # within the 200m wait_location accuracy of this point is still
+        # closest to that leg:
+        return_path_loc = self.offset_location_ne(home, 600, 100)
+        return_path_loc.set_alt_m(alt, AltFrame.ABOVE_HOME)
+
+        def fly_guided_to(loc):
+            self.change_mode('GUIDED')
+            self.send_do_reposition(loc)
+            self.wait_location(loc, accuracy=200, height_accuracy=None, timeout=240)
+
+        def wait_joined_return_path():
+            self.wait_mode(PLANE_MODE_AUTO_RTL, timeout=30)
+            # the plane may be up to 300m from the leg and has to fly to it first
+            self.wait_current_waypoint(6, timeout=60)
+
+        self.set_parameters({
+            "RTL_AUTOLAND": 2,  # required to arm with a DO_LAND_START in the mission
+            "FS_LONG_ACTN": 6,  # Auto RTL
+            "FS_GCS_ENABL": 1,
+            "MAV_GCS_SYSID": self.mav.source_system,
+            "BATT_LOW_VOLT": 11,
+            "BATT_LOW_TIMER": 1,
+            "BATT_FS_LOW_ACT": 8,  # Auto RTL or RTL
+            "FENCE_TYPE": 2,  # circle centred on home
+            "FENCE_RADIUS": 300,
+            "FENCE_ACTION": 9,  # Auto RTL if possible else RTL
+        })
+        self.start_flying_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, alt),                            # 1
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 2000, 0, alt),                       # 2
+            self.create_MISSION_ITEM_INT(mavutil.mavlink.MAV_CMD_DO_RETURN_PATH_START),  # 3
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 1500, 0, alt),                       # 4
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 1000, 0, alt),                       # 5
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 300, 0, alt),                        # 6
+            self.create_MISSION_ITEM_INT(mavutil.mavlink.MAV_CMD_DO_LAND_START),         # 7
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 150, 0, alt),                        # 8
+            (mavutil.mavlink.MAV_CMD_NAV_LAND, 0, 0, 0),                                # 9
+        ])
+        self.wait_current_waypoint(2, timeout=120)
+
+        self.start_subtest("RC long failsafe enters Auto RTL")
+        fly_guided_to(return_path_loc)
+        self.set_parameter("SIM_RC_FAIL", 1)  # no pulses
+        wait_joined_return_path()
+        self.context_collect('STATUSTEXT')
+        self.set_parameter("SIM_RC_FAIL", 0)
+        self.wait_statustext("RC Long Failsafe Cleared", timeout=30, check_context=True)
+
+        self.start_subtest("RC short failsafe recovery joins the mission again")
+        # beside the leg from item 4 to item 5, leaving time before the landing sequence:
+        loc = self.offset_location_ne(home, 1400, 100)
+        loc.set_alt_m(alt, AltFrame.ABOVE_HOME)
+        fly_guided_to(loc)
+        self.change_mode(PLANE_MODE_AUTO_RTL)
+        self.wait_current_waypoint(5, timeout=60)
+        self.context_push()
+        self.set_parameters({
+            "FS_SHORT_ACTN": 1,  # circle
+            "FS_LONG_TIMEOUT": 120,
+        })
+        self.context_collect('STATUSTEXT')
+        self.set_parameter("SIM_RC_FAIL", 1)  # no pulses
+        self.wait_mode('CIRCLE', timeout=30)
+        self.set_parameter("SIM_RC_FAIL", 0)
+        self.wait_mode(PLANE_MODE_AUTO_RTL, timeout=30)
+        self.wait_statustext("Flight mode Auto RTL restored", timeout=30, check_context=True)
+        # an interrupted Auto RTL starts again from the closest point, it does not resume:
+        self.wait_statustext("Return path started", timeout=30, check_context=True)
+        self.assert_current_waypoint(5)
+        self.context_pop()
+
+        self.start_subtest("GCS failsafe enters Auto RTL")
+        fly_guided_to(return_path_loc)
+        self.set_heartbeat_rate(0)
+        wait_joined_return_path()
+        self.context_collect('STATUSTEXT')
+        self.set_heartbeat_rate(self.speedup)
+        self.wait_statustext("GCS Failsafe Cleared", timeout=30, check_context=True)
+
+        self.start_subtest("battery failsafe enters Auto RTL")
+        fly_guided_to(return_path_loc)
+        self.set_parameter("SIM_BATT_VOLTAGE", 9.5)
+        wait_joined_return_path()
+
+        self.start_subtest("fence breach enters Auto RTL")
+        fly_guided_to(return_path_loc)
+        # the plane is already outside the circle; a guided target outside
+        # the fence would be refused, so enable the fence around it instead
+        self.set_parameter("FENCE_ENABLE", 1)
+        wait_joined_return_path()
+        self.set_parameter("FENCE_ENABLE", 0)
 
         self.fly_home_land_and_disarm()
 
@@ -17029,6 +17257,8 @@ return update, 200
             self.GuidedOnlyOffboardControl,
             self.MAV_CMD_DO_RETURN_PATH_START,
             self.ReturnPathTrack,
+            self.AutoRTL,
+            self.AutoRTLFailsafes,
             self.MAV_CMD_SET_HAGL,
             self.MAV_CMD_DO_PARACHUTE_actions,
             self.MAV_CMD_DO_SET_MISSION_CURRENT,
