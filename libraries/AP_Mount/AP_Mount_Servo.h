@@ -45,6 +45,9 @@ protected:
     // get attitude as a quaternion.  returns true on success
     bool get_attitude_quaternion(Quaternion& att_quat) override;
 
+    // get the pan servo angle in radians.  returns true on success
+    bool get_yaw_bf_rad(float& yaw_bf_rad) override;
+
     // servo only natively supports angles:
     uint8_t natively_supported_mount_target_types() const override {
         return NATIVE_ANGLES_ONLY;
