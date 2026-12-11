@@ -449,6 +449,11 @@ float AC_AttitudeControl_Heli::rate_target_to_motor_yaw(float rate_yaw_actual_ra
 
 void AC_AttitudeControl_Heli::set_throttle_out(float throttle_in, bool apply_angle_boost, float filter_cutoff)
 {
+    const float coll_land_min = ((AP_MotorsHeli&)_motors).get_coll_land_min();
+    if (((AP_MotorsHeli&)_motors).get_collective_for_landing() && throttle_in < coll_land_min) {
+        // if collective is being limited for landing, use collective land min.
+        throttle_in = coll_land_min;
+    }
     _throttle_in = throttle_in;
     update_althold_lean_angle_max(throttle_in);
 
