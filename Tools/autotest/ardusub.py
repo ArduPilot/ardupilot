@@ -2060,6 +2060,99 @@ class AutoTestSub(vehicle_test_suite.TestSuite):
         if len(failures):
             raise NotAchievedException("; ".join(failures))
 
+    def AutoGuidedTargets(self):
+        '''check AUTO only accepts guided targets while running NAV_GUIDED_ENABLE'''
+        self.set_parameter("WP_SPD", 0.5)
+        self.dive(-5, mode='ALT_HOLD')
+
+        self.upload_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 0, 0, -5),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 30, 0, -5),
+            # Sub needs a valid alt frame on every mission item, even this one
+            (mavutil.mavlink.MAV_CMD_NAV_GUIDED_ENABLE, 0, 0, -5, {"p1": 1}),
+        ])
+        self.change_mode('AUTO')
+        self.wait_current_waypoint(2, timeout=120)
+        target = self.poll_message('POSITION_TARGET_GLOBAL_INT')
+
+        pos = self.assert_receive_message('LOCAL_POSITION_NED')
+        # Position targets should be ignored during normal auto legs
+        self.mav.mav.set_position_target_local_ned_send(
+            0,  # timestamp
+            1, 1,  # target system/component IDs
+            mavutil.mavlink.MAV_FRAME_LOCAL_NED,
+            (mavutil.mavlink.POSITION_TARGET_TYPEMASK_VX_IGNORE |
+             mavutil.mavlink.POSITION_TARGET_TYPEMASK_VY_IGNORE |
+             mavutil.mavlink.POSITION_TARGET_TYPEMASK_VZ_IGNORE |
+             mavutil.mavlink.POSITION_TARGET_TYPEMASK_AX_IGNORE |
+             mavutil.mavlink.POSITION_TARGET_TYPEMASK_AY_IGNORE |
+             mavutil.mavlink.POSITION_TARGET_TYPEMASK_AZ_IGNORE |
+             mavutil.mavlink.POSITION_TARGET_TYPEMASK_YAW_IGNORE |
+             mavutil.mavlink.POSITION_TARGET_TYPEMASK_YAW_RATE_IGNORE),
+            pos.x, pos.y + 20, pos.z,  # position target
+            0, 0, 0,  # velocity target
+            0, 0, 0,  # acceleration target
+            0, 0  # yaw, yawrate
+        )
+
+        reposition = self.offset_location_ne(self.get_location(), 0, 20)
+        reposition.set_alt_m(-5, AltFrame.ABOVE_HOME)
+        # no MAV_DO_REPOSITION_FLAGS_CHANGE_MODE, so AUTO must not switch to GUIDED
+        self.send_do_reposition(reposition, want_result=mavutil.mavlink.MAV_RESULT_DENIED)
+
+        self.delay_sim_time(2, reason="target to change, if it is going to")
+        new_target = self.poll_message('POSITION_TARGET_GLOBAL_INT')
+        if (new_target.lat_int, new_target.lon_int) != (target.lat_int, target.lon_int):
+            raise NotAchievedException(
+                f"AUTO target moved from ({target.lat_int}, {target.lon_int}) "
+                f"to ({new_target.lat_int}, {new_target.lon_int})")
+
+        def wait_target_moved(old, loc=None):
+            '''wait for POSITION_TARGET_GLOBAL_INT to move away from old (and to within 1m of loc)'''
+            tstart = self.get_sim_time()
+            while True:
+                new = self.poll_message('POSITION_TARGET_GLOBAL_INT')
+                new_loc = Location.latlon_only(new.lat_int * 1e-7, new.lon_int * 1e-7)
+                moved = (new.lat_int, new.lon_int) != (old.lat_int, old.lon_int)
+                if moved and (loc is None or self.get_distance(new_loc, loc) < 1):
+                    return new
+                if self.get_sim_time_cached() - tstart > 5:
+                    raise NotAchievedException(
+                        f"NAV_GUIDED_ENABLE target stuck at ({new.lat_int}, {new.lon_int}); "
+                        f"was ({old.lat_int}, {old.lon_int}), wanted {loc}")
+
+        # Guided targets should be accepted while running NAV_GUIDED_ENABLE
+        self.set_current_waypoint(3)
+        self.wait_current_waypoint(3)
+        target = self.poll_message('POSITION_TARGET_GLOBAL_INT')
+
+        pos = self.assert_receive_message('LOCAL_POSITION_NED')
+        self.mav.mav.set_position_target_local_ned_send(
+            0,  # timestamp
+            1, 1,  # target system/component IDs
+            mavutil.mavlink.MAV_FRAME_LOCAL_NED,
+            (mavutil.mavlink.POSITION_TARGET_TYPEMASK_VX_IGNORE |
+             mavutil.mavlink.POSITION_TARGET_TYPEMASK_VY_IGNORE |
+             mavutil.mavlink.POSITION_TARGET_TYPEMASK_VZ_IGNORE |
+             mavutil.mavlink.POSITION_TARGET_TYPEMASK_AX_IGNORE |
+             mavutil.mavlink.POSITION_TARGET_TYPEMASK_AY_IGNORE |
+             mavutil.mavlink.POSITION_TARGET_TYPEMASK_AZ_IGNORE |
+             mavutil.mavlink.POSITION_TARGET_TYPEMASK_YAW_IGNORE |
+             mavutil.mavlink.POSITION_TARGET_TYPEMASK_YAW_RATE_IGNORE),
+            pos.x + 5, pos.y, pos.z,  # position target
+            0, 0, 0,  # velocity target
+            0, 0, 0,  # acceleration target
+            0, 0  # yaw, yawrate
+        )
+        target = wait_target_moved(target)
+
+        reposition = self.offset_location_ne(self.get_location(), 0, 5)
+        reposition.set_alt_m(-5, AltFrame.ABOVE_HOME)
+        self.send_do_reposition(reposition)
+        wait_target_moved(target, reposition)
+
+        self.disarm_vehicle()
+
     def tests(self):
         '''return list of all tests'''
         ret = super(AutoTestSub, self).tests()
@@ -2116,6 +2209,7 @@ class AutoTestSub(vehicle_test_suite.TestSuite):
             self.GuidedPosVelAccel,
             self.GuidedAboveTerrain,
             self.DisarmMidRollRearm,
+            self.AutoGuidedTargets,
         ])
 
         return ret
