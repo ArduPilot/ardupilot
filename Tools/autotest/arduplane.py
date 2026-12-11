@@ -8997,6 +8997,32 @@ return update()
             other_prearm_failures_fatal=False,
         )
 
+    def NAV_CONTROLLER_OUTPUT(self):
+        '''tests for NAV_CONTROLLER_OUTPUT message'''
+        self.upload_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 100, 100, 0),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 100, -100, 0),
+        ])
+        self.change_mode('AUTO')
+        self.wait_ready_to_arm()
+        self.set_current_waypoint(1)
+        self.assert_received_message_field_values(
+            "NAV_CONTROLLER_OUTPUT", {
+                "nav_bearing": 45,
+                "target_bearing": 45,
+            },
+            epsilon=1,
+            poll=True,
+        )
+        self.set_current_waypoint(2)
+        self.assert_received_message_field_values(
+            "NAV_CONTROLLER_OUTPUT", {
+                "nav_bearing": -45,
+            },
+            epsilon=1,
+            poll=True,
+        )
+
     def SetHomeAltChange(self):
         '''check modes retain altitude when home alt changed'''
         for mode in 'FBWB', 'CRUISE', 'LOITER':
@@ -16884,6 +16910,7 @@ return update, 200
             self.Button,
             self.FRSkySPort,
             self.FRSkyPassThroughStatustext,
+            self.NAV_CONTROLLER_OUTPUT,
             self.LOITER,
             self.MAV_CMD_NAV_LOITER_TO_ALT,
             self.TerrainMission,

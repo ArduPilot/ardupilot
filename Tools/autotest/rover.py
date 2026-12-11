@@ -7402,6 +7402,31 @@ return update()
             want_type=mavutil.mavlink.MAV_MISSION_OPERATION_CANCELLED,
         )
 
+    def NAV_CONTROLLER_OUTPUT(self):
+        '''tests for NAV_CONTROLLER_OUTPUT message'''
+        self.upload_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 100, 100, 0),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 100, -100, 0),
+        ])
+        self.change_mode('AUTO')
+        self.wait_ready_to_arm()
+        self.set_current_waypoint(1)
+        self.assert_received_message_field_values(
+            "NAV_CONTROLLER_OUTPUT", {
+                "target_bearing": 45,
+            },
+            epsilon=1,
+            poll=True,
+        )
+        self.set_current_waypoint(2)
+        self.assert_received_message_field_values(
+            "NAV_CONTROLLER_OUTPUT", {
+                "target_bearing": 315,
+            },
+            epsilon=1,
+            poll=True,
+        )
+
     def MissionPolyEnabledPreArm(self):
         '''check Polygon porearm checks'''
         self.set_parameters({
@@ -8797,6 +8822,7 @@ return update()
             self.JSONNoTimeSync,
             self.JSONClock,
             self.JSONSensors,
+            self.NAV_CONTROLLER_OUTPUT,
         ])
         return ret
 
