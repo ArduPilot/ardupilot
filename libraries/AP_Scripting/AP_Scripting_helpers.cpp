@@ -261,7 +261,7 @@ int DroneCAN_Handle::request(lua_State *L)
 #if CANARD_ENABLE_CANFD
     transfer.canfd = h->canfd;
 #endif
-    transfer.timeout_ms = 10;
+    transfer.timeout_ms = 100;
 
     WITH_SEMAPHORE(iface.get_sem_rx());
 
@@ -319,8 +319,8 @@ bool DroneCAN_Handle::Subscriber::handle_message(const CanardRxTransfer& transfe
 {
     if (transfer.transfer_type == CanardTransferTypeResponse &&
         (node_id != transfer.source_node_id ||
-         ((transfer.transfer_id+1)&0xFF) != handle->transfer_id)) {
-        // not from right node, or not right transfer ID
+         ((transfer.transfer_id+1)&0x1F) != handle->transfer_id)) {
+        // not from right node, or not right transfer ID (5 bits, wraps at 32)
         return false;
     }
 

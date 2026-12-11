@@ -23,7 +23,7 @@ define HAL_RUNCAM_ENABLED 0
 define AP_SMARTAUDIO_ENABLED 0
 
 # no VTX support
-define AP_VIDEO_TX 0
+define AP_VIDEOTX_ENABLED 0
 
 # no Ghost telemetry:
 define AP_GHST_TELEM_ENABLED 0 

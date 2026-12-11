@@ -146,7 +146,12 @@ def test_emscripten_skips_elf_symbol_check(checker, monkeypatch):
     ("/other-toolchain/lib/libm.a(sin.o)\n", "Unexpected libm archive"),
     ("/toolchain/lib/libstdc++.a(string.o)\n", "Forbidden toolchain archive"),
 ])
-def test_chibios_picolibc_archive_check(checker, monkeypatch, tmp_path, map_contents, error):
+@pytest.mark.parametrize("stdcxx", ["stdc++_nano", "stdc++"])
+def test_chibios_picolibc_archive_check(checker, monkeypatch, tmp_path, map_contents, error, stdcxx):
+    if stdcxx == "stdc++" and "libstdc++.a(" in map_contents:
+        # toolchains without the nano C++ runtime link the full one
+        map_contents = "/build/modules/picolibc/libc.a(strtod.o)\n" + map_contents
+        error = None
     waf, task = checker
     elf = tmp_path / "build" / "bin" / "firmware"
     elf.parent.mkdir(parents=True)
@@ -156,6 +161,7 @@ def test_chibios_picolibc_archive_check(checker, monkeypatch, tmp_path, map_cont
     task.env.PICOLIBC = True
     task.env.PICOLIBC_MODE = "chibios"
     task.env.PICOLIBC_LIB = "/build/modules/picolibc/libc.a"
+    task.env.PICOLIBC_STDCXX = stdcxx
     task.env.CHECK_MALLOC_WRAPPING = False
     task.env.SYMBOLS_BLACKLIST = []
     monkeypatch.setattr(waf.subprocess, "check_output", lambda *a, **kw: "00001000 T main\n")
@@ -385,6 +391,25 @@ def test_existing_cxx_blacklist(checker, monkeypatch):
         task.run()
     task.env.SIM_ENABLED = True
     task.run()
+
+
+@pytest.mark.parametrize("symbol, error", [
+    ("operator new(unsigned int, std::align_val_t)", True),
+    ("operator new[](unsigned long, std::align_val_t)", True),
+    ("operator new(unsigned int, std::align_val_t, std::nothrow_t const&)", False),
+    ("operator new[](unsigned long, std::align_val_t, std::nothrow_t const&)", False),
+    ("operator delete(void*, std::align_val_t)", False),
+])
+def test_cxx_blacklist_aligned_new(checker, monkeypatch, symbol, error):
+    waf, task = checker
+    task.env.CHECK_MALLOC_WRAPPING = False
+    task.env.CHECK_SYMBOLS = True
+    monkeypatch.setattr(waf.subprocess, "check_output", lambda *a, **kw: "00001000 T %s\n" % symbol)
+    if error:
+        with pytest.raises(waf.Errors.WafError, match="Disallowed symbol.*align_val_t"):
+            task.run()
+    else:
+        task.run()
 
 
 def compile_fixture(tmp_path, source, flags):

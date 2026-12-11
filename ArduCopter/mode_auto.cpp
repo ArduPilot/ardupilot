@@ -281,7 +281,16 @@ bool ModeAuto::jump_to_landing_sequence_auto_RTL(ModeReason reason)
 // Join mission after DO_RETURN_PATH_START waypoint, if succeeds pretend to be Auto RTL mode
 bool ModeAuto::return_path_start_auto_RTL(ModeReason reason)
 {
-    if (!mission.jump_to_closest_mission_leg(get_stopping_point())) {
+    // reject nested requests to Auto_RTL
+    if (auto_RTL_request_active) {
+        GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "Mode change to Auto RTL failed: nested request");
+        return false;
+    }
+
+    auto_RTL_request_active = true;
+    const bool success = mission.jump_to_closest_mission_leg(get_stopping_point());
+    auto_RTL_request_active = false;
+    if (!success) {
         LOGGER_WRITE_ERROR(LogErrorSubsystem::FLIGHT_MODE, LogErrorCode(Number::AUTO_RTL));
         // make sad noise
         if (copter.ap.initialised) {
@@ -297,8 +306,17 @@ bool ModeAuto::return_path_start_auto_RTL(ModeReason reason)
 // Try join return path else do land start
 bool ModeAuto::return_path_or_jump_to_landing_sequence_auto_RTL(ModeReason reason)
 {
+    // reject nested requests to Auto_RTL
+    if (auto_RTL_request_active) {
+        GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "Mode change to Auto RTL failed: nested request");
+        return false;
+    }
+
     const Location stopping_point = get_stopping_point();
-    if (!mission.jump_to_closest_mission_leg(stopping_point) && !mission.jump_to_landing_sequence(stopping_point)) {
+    auto_RTL_request_active = true;
+    const bool success = mission.jump_to_closest_mission_leg(stopping_point) || mission.jump_to_landing_sequence(stopping_point);
+    auto_RTL_request_active = false;
+    if (!success) {
         LOGGER_WRITE_ERROR(LogErrorSubsystem::FLIGHT_MODE, LogErrorCode(Number::AUTO_RTL));
         // make sad noise
         if (copter.ap.initialised) {
@@ -319,6 +337,7 @@ bool ModeAuto::enter_auto_rtl(ModeReason reason)
     // if not already in auto switch to auto
     if ((copter.flightmode == this) || set_mode(Mode::Number::AUTO, reason)) {
         auto_RTL = true;
+        copter.control_mode_reason = reason;
 #if HAL_LOGGING_ENABLED
         // log entry into AUTO RTL
         copter.logger.Write_Mode((uint8_t)copter.flightmode->mode_number(), reason);
@@ -905,6 +924,12 @@ bool ModeAuto::start_command(const AP_Mission::Mission_Command& cmd)
 // exit_mission - function that is called once the mission completes
 void ModeAuto::exit_mission()
 {
+    // A recursive AUTO_RTL attempt can complete this mission before AUTO is
+    // entered.  Do not let its completion callback affect the active mode.
+    if (copter.flightmode != this) {
+        return;
+    }
+
     // play a tone
     AP_Notify::events.mission_complete = 1;
     // if we are not on the ground switch to loiter or land
@@ -1597,7 +1622,8 @@ void ModeAuto::do_nav_wp(const AP_Mission::Mission_Command& cmd)
 
     // get waypoint's location from command and send to wp_nav
     Location target_loc;
-    const float arc_rad = (cmd.id == MAV_CMD_NAV_ARC_WAYPOINT) ? cmd.get_arc_angle_rad() : 0.0f;
+    // an arc is only flown from a start the mission defines, otherwise the leg is straight
+    const float arc_rad = (cmd.id == MAV_CMD_NAV_ARC_WAYPOINT && mission.nav_cmd_follows_prev()) ? cmd.get_arc_angle_rad() : 0.0f;
     if (!get_loc_from_cmd(cmd, default_loc, target_loc) || !wp_start(target_loc, arc_rad)) {
         // failure to get the location or set next destination can only be because of missing terrain data or unhealthy rangefinder
         copter.failsafe_terrain_on_event();
@@ -1698,7 +1724,7 @@ void ModeAuto::do_land(const AP_Mission::Mission_Command& cmd)
 {
     // To-Do: check if we have already landed
 
-    // if location provided we fly to that location at current altitude
+    // if location provided we fly to that location at the default location's altitude
     if (cmd.content.location.lat != 0 || cmd.content.location.lng != 0) {
         // set state to fly to location
         land_state = LandState::FlyToLocation;
@@ -1707,7 +1733,15 @@ void ModeAuto::do_land(const AP_Mission::Mission_Command& cmd)
         Location default_loc = copter.current_loc;
         subtract_pos_offsets(default_loc);
 
-        // ensure landing alt is zero so it is populated from the current altitude
+        // use previous waypoint destination as default if available
+        if (wp_nav->is_active() && wp_nav->reached_wp_destination()) {
+            if (!wp_nav->get_wp_destination_loc(default_loc)) {
+                // this should never happen
+                INTERNAL_ERROR(AP_InternalError::error_t::flow_of_control);
+            }
+        }
+
+        // ensure landing alt is zero so it is populated from the default location's altitude
         AP_Mission::Mission_Command cmd_alt_zero = cmd;
         cmd_alt_zero.content.location.alt = 0;
 
@@ -1863,7 +1897,11 @@ void ModeAuto::do_spline_wp(const AP_Mission::Mission_Command& cmd)
         copter.failsafe_terrain_on_event();
         return;
     }
-    if (!wp_nav->set_spline_destination_loc(dest_loc, next_dest_loc, next_dest_loc_is_spline)) {
+    // a spline is only flown from a start the mission defines, otherwise the leg is straight
+    const bool dest_set = mission.nav_cmd_follows_prev() ?
+        wp_nav->set_spline_destination_loc(dest_loc, next_dest_loc, next_dest_loc_is_spline) :
+        wp_nav->set_wp_destination_loc(dest_loc);
+    if (!dest_set) {
         // failure to set destination can only be because of missing terrain data
         copter.failsafe_terrain_on_event();
         return;
@@ -2113,6 +2151,14 @@ void ModeAuto::do_payload_place(const AP_Mission::Mission_Command& cmd)
         // calculate default location used when lat, lon or alt is zero
         Location default_loc = copter.current_loc;
         subtract_pos_offsets(default_loc);
+
+        // use previous waypoint destination as default if available
+        if (wp_nav->is_active() && wp_nav->reached_wp_destination()) {
+            if (!wp_nav->get_wp_destination_loc(default_loc)) {
+                // this should never happen
+                INTERNAL_ERROR(AP_InternalError::error_t::flow_of_control);
+            }
+        }
 
         // get location from command and send to wp_nav
         Location target_loc;

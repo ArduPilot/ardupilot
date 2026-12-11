@@ -5624,6 +5624,35 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
 
         self.disarm_vehicle(force=True)
 
+    def MotorBoatCoastDown(self):
+        '''ensure a motorboat coasting with zero throttle comes to rest'''
+        # With purely quadratic hull drag speed decays like 1/t and a
+        # coasting hull takes over a minute to drop below 0.05m/s; the
+        # linear drag term brings it to rest in roughly 12 seconds.
+        model = "motorboat"
+        self.customise_SITL_commandline([],
+                                        model=model,
+                                        defaults_filepath=self.model_defaults_filepath(model))
+        self.set_parameters({
+            "SIM_TIDE_SPEED": 0,
+            "SIM_WIND_SPD": 0,
+            "SIM_WAVE_ENABLE": 0,
+        })
+
+        self.change_mode('MANUAL')
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+
+        self.set_rc(3, 2000)
+        self.wait_groundspeed(4, 100, timeout=60)
+        self.zero_throttle()
+
+        tstart = self.get_sim_time()
+        self.wait_groundspeed(0, 0.05, timeout=30)
+        self.progress("Coasted to rest in %.1fs" % (self.get_sim_time() - tstart))
+
+        self.disarm_vehicle()
+
     def SlewRate(self):
         """Test Motor Slew Rate feature."""
         self.context_push()
@@ -8076,22 +8105,29 @@ return update()
         self.disarm_vehicle()
 
     def AutoModeAccelChanges(self):
-        '''verify WP_ACCEL mid-mission change bakes at the next WP crossing and takes effect n+2 legs later'''
-        # Change WP_ACCEL during WP1->WP2; bakes at WP2 crossing;
-        # WP2->WP3 may still propagate old value; WP3->WP4 is the reliable measurement leg.
+        '''verify WP_ACCEL mid-mission change takes effect on the immediately following leg;
+        also verify WP_ACCEL changes during a blended turn do not cause set_limits() to rebuild
+        the path with a stale time variable (tests SCurve::set_limits() !is_zero(time) guard)'''
+        # WP_ACCEL: changed during WP1->WP2; update_limits() recalculates _scurve_next_leg
+        # (WP2->WP3) immediately, so WP2->WP3 is the first reliable measurement leg.
+        # WP_ACCEL reduced drastically mid-blend at WP3: set_limits() guard must prevent
+        # rebuilding _scurve_next_leg while blending. If guard fails, the path geometry is
+        # recalculated but time variable is not reset, causing segment indexing corruption.
         self.upload_simple_relhome_mission([
             (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT,  300,    0, 0),  # WP1
-            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT,  300,  300, 0),  # WP2
-            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT,  600,  300, 0),  # WP3
-            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT,  600,  600, 0),  # WP4
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT,  300,  300, 0),  # WP2 (WP_ACCEL trigger)
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT,  600,  300, 0),  # WP3 (accel measurement + blend corner)
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT,  600,  500, 0),  # WP4 (exit leg for blend test)
         ])
         wp_accel    = 0.5   # m/s^2: slow enough for a clear ~2.0 s measurement
         accel_start = 4.0   # m/s
         accel_stop  = 5.0   # m/s
         high_speed  = 6.0   # m/s
+        wp_radius   = 15    # m: tight corner to trigger blend during parameter change
         self.set_parameters({
             "WP_SPEED":      high_speed,
             "WP_ACCEL":      3.0,    # initial fast rate; changed mid-mission below
+            "WP_RADIUS":     wp_radius,
             "ATC_ACCEL_MAX": 20.0,
         })
         self.wait_ready_to_arm()
@@ -8099,11 +8135,11 @@ return update()
         self.change_mode('AUTO')
 
         self.wait_current_waypoint(2, timeout=120)     # rover is now on WP1->WP2
-        self.set_parameter("WP_ACCEL", wp_accel)       # bakes at WP2 crossing
+        self.set_parameter("WP_ACCEL", wp_accel)       # immediately recalculates next leg (WP2->WP3)
 
         expected_time = (accel_stop - accel_start) / wp_accel  # 2.0 s
-        self.wait_current_waypoint(4, timeout=120)     # WP3->WP4: first reliable leg
-        self.wait_groundspeed(0, accel_start - 0.5, timeout=30)  # wait for WP3 corner dip
+        self.wait_current_waypoint(3, timeout=120)     # WP2->WP3: first reliable leg
+        self.wait_groundspeed(0, accel_start - 0.5, timeout=30)  # wait for WP2 corner dip
         self.wait_groundspeed(accel_start, 100, timeout=30)
         tstart = self.get_sim_time()
         self.wait_groundspeed(accel_stop, 100, timeout=expected_time * 3)
@@ -8118,6 +8154,33 @@ return update()
                 (wp_accel, expected_time, actual_time))
         self.progress("WP_ACCEL=%.1f ramp time %.1fs (expected ~%.1fs)" %
                       (wp_accel, actual_time, expected_time))
+
+        # Still on WP2->WP3, approaching WP3. Trigger at blend zone entry (wp_dist <= WP_RADIUS)
+        # to maximize accel change impact during blend progression through next-leg segments.
+        # With the guard: set_limits() fails, fallback to set_speed_max() → blend continues.
+        # Without the guard: set_limits() succeeds, rebuilds path with wrong time index
+        # → segment acceleration mismatches → rover decelerates through corner.
+        self.wait_distance_to_nav_target(0, wp_radius, timeout=120)
+        self.set_parameter("WP_ACCEL", 0.1)   # drastic accel reduction triggers set_limits()
+        if self.mav.waypoint_current() != 3:
+            raise NotAchievedException(
+                "WP_ACCEL change landed after WP3 waypoint switch; blend guard was not tested")
+        min_corner_speed = high_speed
+        tstart = self.get_sim_time()
+        while True:
+            if self.get_sim_time() - tstart > 30:
+                raise NotAchievedException("timeout tracking corner speed through WP3")
+            m = self.assert_receive_message('VFR_HUD', timeout=2)
+            min_corner_speed = min(min_corner_speed, m.groundspeed)
+            if self.mav.waypoint_current() >= 4:
+                break
+        # guard working: blend preserves ~5-6 m/s; guard absent: path rebuild causes deceleration
+        speed_floor = 3.5
+        if min_corner_speed < speed_floor:
+            raise NotAchievedException(
+                "WP_ACCEL change during blend caused segment corruption: "
+                "min=%.2f m/s (floor=%.2f m/s)" % (min_corner_speed, speed_floor))
+        self.progress("Blend preserved after mid-blend WP_ACCEL reduction: min corner speed=%.2f m/s" % min_corner_speed)
         self.disarm_vehicle(force=True)
 
     def AutoModeAccelLimiting(self):
@@ -8649,6 +8712,7 @@ return update()
             self.DataFlash,
             self.SkidSteer,
             self.MotorBoatSkidGuided,
+            self.MotorBoatCoastDown,
             self.PolyFence,
             self.SDPolyFence,
             self.PolyFenceAvoidance,

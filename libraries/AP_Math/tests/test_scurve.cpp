@@ -538,5 +538,142 @@ TEST(SCurveCircle, prev_leg_handoff)
     EXPECT_NEAR((float)target_pos.z, (float)D.z, 0.05f);
 }
 
+// set_limits() must reject zero-length paths (paths without full segment count)
+TEST(SCurveSetLimits, rejects_zero_length)
+{
+    SCurve path, fresh;
+    const Vector3p origin{0, 0, -50};
+    const Vector3p dest{50, 0, -50};
+    const float speed_xy = 5.0f, speed_up = 3.0f, speed_down = 2.0f;
+    const float accel_xy = 2.0f, accel_z = 2.0f, accel_c = 2.0f;
+    const float snap_max = 60.0f, jerk_max = 10.0f;
+
+    // path with zero length (never calculated)
+    path.init();
+    EXPECT_FALSE(path.set_limits(speed_xy, speed_up, speed_down,
+                                 accel_xy, accel_z, accel_c,
+                                 snap_max, jerk_max))
+        << "set_limits should reject zero-length path";
+
+    // fresh path for comparison
+    fresh.calculate_track(origin, dest, 0.0f, speed_xy, speed_up, speed_down,
+                          accel_xy, accel_z, accel_c, snap_max, jerk_max);
+    EXPECT_TRUE(fresh.finished() == false)
+        << "fresh path should not be finished";
+}
+
+// set_limits() must reject paths that have already started (time > 0)
+TEST(SCurveSetLimits, rejects_started_path)
+{
+    SCurve path, fresh;
+    const Vector3p origin{0, 0, -50};
+    const Vector3p dest{50, 0, -50};
+    const float speed_xy = 5.0f, speed_up = 3.0f, speed_down = 2.0f;
+    const float accel_xy = 2.0f, accel_z = 2.0f, accel_c = 2.0f;
+    const float snap_max = 60.0f, jerk_max = 10.0f;
+
+    // calculate initial path
+    path.calculate_track(origin, dest, 0.0f, speed_xy, speed_up, speed_down,
+                         accel_xy, accel_z, accel_c, snap_max, jerk_max);
+    EXPECT_TRUE(path.finished() == false);
+
+    // advance the path's internal time by one tick
+    SCurve prev, next;
+    prev.init();
+    next.init();
+    Vector3p pos = origin;
+    Vector3f vel, accel;
+    bool tick_finished = path.advance_target_along_track(prev, next, 2.0f, 2.0f, false, 0.0025f, pos, vel, accel);
+    EXPECT_FALSE(tick_finished)
+        << "single tick should not finish path";
+
+    // set_limits should now reject because time > 0
+    EXPECT_FALSE(path.set_limits(speed_xy, speed_up, speed_down,
+                                 accel_xy, accel_z, accel_c,
+                                 snap_max, jerk_max))
+        << "set_limits should reject path after it has started";
+}
+
+// set_limits() with identical parameters should produce a path equivalent to calculate_track()
+// when called on a fresh path (guard not triggered)
+TEST(SCurveSetLimits, matches_calculate_track)
+{
+    const Vector3p origin{0, 0, -50};
+    const Vector3p dest{50, 0, -50};
+    const float speed_xy = 5.0f, speed_up = 3.0f, speed_down = 2.0f;
+    const float accel_xy = 2.0f, accel_z = 2.0f, accel_c = 2.0f;
+    const float snap_max = 60.0f, jerk_max = 10.0f;
+
+    // path using calculate_track()
+    SCurve fresh;
+    fresh.calculate_track(origin, dest, 0.0f, speed_xy, speed_up, speed_down,
+                          accel_xy, accel_z, accel_c, snap_max, jerk_max);
+
+    // path using set_limits() after calculate_track()
+    SCurve modified;
+    modified.calculate_track(origin, dest, 0.0f, speed_xy, speed_up, speed_down,
+                             accel_xy, accel_z, accel_c, snap_max, jerk_max);
+    EXPECT_TRUE(modified.set_limits(speed_xy, speed_up, speed_down,
+                                    accel_xy, accel_z, accel_c,
+                                    snap_max, jerk_max))
+        << "set_limits should succeed on fresh path";
+
+    // drive both paths to completion and verify they produce the same peak speeds and position
+    const LegPeak fresh_peak = drive_leg(fresh, origin);
+    const LegPeak modified_peak = drive_leg(modified, origin);
+
+    EXPECT_TRUE(fresh_peak.finished);
+    EXPECT_TRUE(modified_peak.finished);
+    EXPECT_NEAR(fresh_peak.speed_xy, modified_peak.speed_xy, 0.01f)
+        << "peak horizontal speed mismatch";
+    EXPECT_NEAR(fresh_peak.speed_z, modified_peak.speed_z, 0.01f)
+        << "peak vertical speed mismatch";
+    EXPECT_NEAR((float)fresh_peak.final_pos.x, (float)modified_peak.final_pos.x, 0.01f)
+        << "final x position mismatch";
+    EXPECT_NEAR((float)fresh_peak.final_pos.y, (float)modified_peak.final_pos.y, 0.01f)
+        << "final y position mismatch";
+    EXPECT_NEAR((float)fresh_peak.final_pos.z, (float)modified_peak.final_pos.z, 0.01f)
+        << "final z position mismatch";
+}
+
+// set_limits() must allow changes to speed/accel/jerk when path hasn't started, and the
+// resulting behavior should match a fresh calculate_track() with the new parameters
+TEST(SCurveSetLimits, speed_increase_matches_calculate_track)
+{
+    const Vector3p origin{0, 0, -50};
+    const Vector3p dest{50, 0, -50};
+    const float speed_xy_initial = 2.0f, speed_up = 3.0f, speed_down = 2.0f;
+    const float speed_xy_new = 5.0f;
+    const float accel_xy = 2.0f, accel_z = 2.0f, accel_c = 2.0f;
+    const float snap_max = 60.0f, jerk_max = 10.0f;
+
+    // path with initial low speed, then set_limits() with higher speed
+    SCurve modified;
+    modified.calculate_track(origin, dest, 0.0f, speed_xy_initial, speed_up, speed_down,
+                             accel_xy, accel_z, accel_c, snap_max, jerk_max);
+    EXPECT_TRUE(modified.set_limits(speed_xy_new, speed_up, speed_down,
+                                    accel_xy, accel_z, accel_c,
+                                    snap_max, jerk_max))
+        << "set_limits should succeed with new higher speed";
+
+    // path with fresh calculate_track() using the new speed
+    SCurve fresh;
+    fresh.calculate_track(origin, dest, 0.0f, speed_xy_new, speed_up, speed_down,
+                          accel_xy, accel_z, accel_c, snap_max, jerk_max);
+
+    // drive both and verify they reach the new higher speed
+    const LegPeak modified_peak = drive_leg(modified, origin);
+    const LegPeak fresh_peak = drive_leg(fresh, origin);
+
+    EXPECT_TRUE(modified_peak.finished);
+    EXPECT_TRUE(fresh_peak.finished);
+    EXPECT_NEAR(modified_peak.speed_xy, speed_xy_new, 0.1f)
+        << "modified path should reach new speed";
+    EXPECT_NEAR(fresh_peak.speed_xy, speed_xy_new, 0.1f)
+        << "fresh path should reach new speed";
+    EXPECT_NEAR(modified_peak.speed_xy, fresh_peak.speed_xy, 0.05f)
+        << "modified and fresh peaks should match";
+}
+
 AP_GTEST_MAIN()
 int hal = 0; //weirdly the build will fail without this

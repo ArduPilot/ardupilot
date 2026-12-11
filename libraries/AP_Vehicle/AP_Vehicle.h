@@ -285,6 +285,11 @@ public:
     // and flashing LEDs as appropriate
     void reboot(bool hold_in_bootloader);
 
+#if HAL_ENABLE_DFU_BOOT
+    // as reboot(), but into the MCU's ROM (DFU) bootloader
+    void reboot_to_rom_bootloader();
+#endif  // HAL_ENABLE_DFU_BOOT
+
 #if AP_POWEROFF_ENABLED
     void poweroff_start();
     void poweroff();
@@ -602,6 +607,9 @@ private:
     // if there's been a watchdog reset, notify the world via a
     // statustext:
     void send_watchdog_reset_statustext();
+
+    // the cleanups done before any reboot
+    void prepare_for_reboot();
 
 #if AP_INERTIALSENSOR_HARMONICNOTCH_ENABLED
     // update the harmonic notch for throttle based notch

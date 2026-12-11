@@ -410,20 +410,6 @@ bool Copter::set_mode(Mode::Number mode, ModeReason reason)
         return false;
     }
 
-#if AP_FENCE_ENABLED
-    // may not be allowed to change mode if recovering from fence breach
-    if (!ignore_checks &&
-        fence.enabled() &&
-        fence.option_enabled(AC_Fence::OPTIONS::DISABLE_MODE_CHANGE) &&
-        fence.get_breaches() &&
-        motors->armed() &&
-        get_control_mode_reason() == ModeReason::FENCE_BREACHED &&
-        !ap.land_complete) {
-        mode_change_failed(new_flightmode, "in fence recovery");
-        return false;
-    }
-#endif
-
     if (rc().in_rc_failsafe() && !new_flightmode->allows_entry_in_rc_failsafe()) {
         mode_change_failed(new_flightmode, "in RC failsafe");
         return false;

@@ -190,6 +190,27 @@ TEST(DSMTest, ChannelsBeyondMaxValuesIgnored)
     }
 }
 
+TEST(DSMTest, RemappedChannelBeyondMaxValuesIgnored)
+{
+    advance_time();
+
+    uint8_t frame[16];
+    build_11bit_frame(frame, 1024);
+
+    // with 2 slots, DSM channel 0 (throttle) remaps to slot 2, which
+    // is out of range and must be dropped. values[2] is a guard slot
+    // that dsm_decode must not touch
+    uint16_t values[3] { 0, 0, 0xbeef };
+    uint16_t num_values = 0;
+
+    EXPECT_TRUE(train_and_decode(frame, values, &num_values, 2));
+    EXPECT_EQ(num_values, 2);
+    // DSM channel 1 lands in slot 0; DSM channel 2 is out of range
+    EXPECT_EQ(values[0], 1500);
+    EXPECT_EQ(values[1], 0);
+    EXPECT_EQ(values[2], 0xbeef);
+}
+
 TEST(DSMTest, AllOnesChannelsSkipped)
 {
     advance_time();

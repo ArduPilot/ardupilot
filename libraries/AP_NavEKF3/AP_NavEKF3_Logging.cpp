@@ -14,6 +14,7 @@
 
 #define P (const_cast<const Matrix24 &>(Pmut))
 
+// log XKF1: attitude, velocity, position, gyro bias and origin height
 void NavEKF3_core::Log_Write_XKF1(uint64_t time_us) const
 {
     // Write first EKF packet
@@ -59,6 +60,7 @@ void NavEKF3_core::Log_Write_XKF1(uint64_t time_us) const
     AP::logger().WriteBlock(&pkt, sizeof(pkt));
 }
 
+// log XKF2: accel bias, wind velocity, earth and body frame magnetic field
 void NavEKF3_core::Log_Write_XKF2(uint64_t time_us) const
 {
     // Write second EKF packet
@@ -95,6 +97,7 @@ void NavEKF3_core::Log_Write_XKF2(uint64_t time_us) const
     AP::logger().WriteBlock(&pkt2, sizeof(pkt2));
 }
 
+// log XKFS: selected sensor indices, active source set, GPS alignment and mag fusion status
 void NavEKF3_core::Log_Write_XKFS(uint64_t time_us) const
 {
     // Write sensor selection EKF packet
@@ -114,6 +117,7 @@ void NavEKF3_core::Log_Write_XKFS(uint64_t time_us) const
     AP::logger().WriteBlock(&pkt, sizeof(pkt));
 }
 
+// log XKF3: velocity, position, magnetometer, airspeed and yaw innovations
 void NavEKF3_core::Log_Write_XKF3(uint64_t time_us) const
 {
     // Write third EKF packet
@@ -144,6 +148,7 @@ void NavEKF3_core::Log_Write_XKF3(uint64_t time_us) const
     AP::logger().WriteBlock(&pkt3, sizeof(pkt3));
 }
 
+// log XKF4: square roots of the innovation test ratios, filter status, timeouts and faults
 void NavEKF3_core::Log_Write_XKF4(uint64_t time_us) const
 {
     // Write fourth EKF packet
@@ -189,10 +194,12 @@ void NavEKF3_core::Log_Write_XKF4(uint64_t time_us) const
 }
 
 
+// log XKF5: optical flow and range finder innovations, height above ground, output predictor errors
+// also logs XKFA (AGL Kalman filter state) when that filter is enabled
 void NavEKF3_core::Log_Write_XKF5(uint64_t time_us) const
 {
-    if (core_index != frontend->primary) {
-        // log only primary instance for now
+    // non-primary cores only log XKF5 and XKFA if fusing different data than the primary
+    if (core_index != frontend->primary && !frontend->sources.source_per_core_enabled() && frontend->_affinity == 0) {
         return;
     }
 
@@ -238,6 +245,7 @@ void NavEKF3_core::Log_Write_XKF5(uint64_t time_us) const
 #endif
 }
 
+// log XKQ: attitude quaternion
 void NavEKF3_core::Log_Write_Quaternion(uint64_t time_us) const
 {
     // log quaternion
@@ -256,7 +264,7 @@ void NavEKF3_core::Log_Write_Quaternion(uint64_t time_us) const
 }
 
 #if EK3_FEATURE_BEACON_FUSION
-// logs beacon information, one beacon per call
+// log XKF0: range beacon fusion diagnostics, one beacon per call (primary core only)
 void NavEKF3_core::Log_Write_Beacon(uint64_t time_us)
 {
     if (core_index != frontend->primary) {
@@ -306,6 +314,7 @@ void NavEKF3_core::Log_Write_Beacon(uint64_t time_us)
 #endif  // EK3_FEATURE_BEACON_FUSION
 
 #if EK3_FEATURE_BODY_ODOM
+// log XKFD: body frame odometry innovations (primary core only)
 void NavEKF3_core::Log_Write_BodyOdom(uint64_t time_us)
 {
     if (core_index != frontend->primary) {
@@ -332,6 +341,7 @@ void NavEKF3_core::Log_Write_BodyOdom(uint64_t time_us)
 }
 #endif
 
+// log XKV1, XKV2: covariance matrix diagonal, i.e. state variances (primary core only, about 2Hz)
 void NavEKF3_core::Log_Write_State_Variances(uint64_t time_us)
 {
     if (core_index != frontend->primary) {
@@ -415,8 +425,6 @@ void NavEKF3_core::Log_Write(uint64_t time_us)
     if (level == NavEKF3::LogLevel::XKF4_GSF) {  // only log XKF4 scaled innovations and GSF, otherwise log everything
         return;
     }
-    // note that several of these functions exit-early if they're not
-    // attempting to log the primary core.
     Log_Write_XKF1(time_us);
     Log_Write_XKF2(time_us);
     Log_Write_XKF3(time_us);
@@ -426,6 +434,7 @@ void NavEKF3_core::Log_Write(uint64_t time_us)
     Log_Write_Quaternion(time_us);
 
 
+    // the beacon, body odometry and state variance writers below log the primary core only
 #if EK3_FEATURE_BEACON_FUSION
     // write range beacon fusion debug packet if the range value is non-zero
     Log_Write_Beacon(time_us);
@@ -442,6 +451,7 @@ void NavEKF3_core::Log_Write(uint64_t time_us)
     Log_Write_Timing(time_us);
 }
 
+// log XKT: min and max IMU and EKF timing statistics (every 5 seconds)
 void NavEKF3_core::Log_Write_Timing(uint64_t time_us)
 {
     // log EKF timing statistics every 5s
@@ -469,6 +479,7 @@ void NavEKF3_core::Log_Write_Timing(uint64_t time_us)
     AP::logger().WriteBlock(&xkt, sizeof(xkt));
 }
 
+// log XKY0, XKY1: Gaussian sum filter yaw estimates and weights (XKY0) and velocity innovations (XKY1)
 void NavEKF3_core::Log_Write_GSF(uint64_t time_us)
 {
     if (yawEstimator == nullptr) {

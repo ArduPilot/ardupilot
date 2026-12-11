@@ -15,22 +15,22 @@ void Sub::motors_output()
     // and the spool would stay in GROUND_IDLE.
     motors.set_spoolup_block(false);
     
-    // Motor detection mode controls the thrusters directly
-    if (control_mode == Mode::Number::MOTOR_DETECT){
-        return;
-    }
     // check if we are performing the motor test
     if (ap.motor_test) {
         verify_motor_test();
-    } else {
-        motors.set_interlock(true);
-        auto &srv = AP::srv();
-        srv.cork();
-        SRV_Channels::calc_pwm();
-        SRV_Channels::output_ch_all();
-        motors.output();
-        srv.push();
     }
+    motors.set_interlock(true);
+    auto &srv = AP::srv();
+    srv.cork();
+    // with MOT_PWM_TYPE PWMRange or PWMAngle the thruster outputs
+    // are scaled values that only become PWM in calc_pwm()
+    SRV_Channels::calc_pwm();
+    SRV_Channels::output_ch_all();
+    // Only do motor matrix calculations when not controlling thrusters directly
+    if ((control_mode != Mode::Number::MOTOR_DETECT) && !ap.motor_test) {
+        motors.output();
+    }
+    srv.push();
 }
 
 // Initialize new style motor test

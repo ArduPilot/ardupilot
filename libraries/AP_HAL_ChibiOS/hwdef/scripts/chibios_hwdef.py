@@ -901,8 +901,8 @@ class ChibiOSHWDef(hwdef.HWDef):
         storage_flash_page = self.get_config('STORAGE_FLASH_PAGE', default=None, type=int, required=False)
         if storage_flash_page is not None:
             return storage_flash_page
-        if self.is_bootloader_fw() and self.hwdef[0].find("-bl") != -1:
-            hwdefdat = self.hwdef[0].replace("-bl", "")
+        if self.is_bootloader_fw() and os.path.basename(self.hwdef[0]).find("-bl") != -1:
+            hwdefdat = os.path.join(os.path.dirname(self.hwdef[0]), os.path.basename(self.hwdef[0]).replace("-bl", ""))
             if os.path.exists(hwdefdat):
                 ret = None
                 lines = self.load_file_with_include(hwdefdat)
