@@ -376,6 +376,33 @@ is bob we will attempt to checkout bob-AVR'''
         with open(filepath, "w") as x:
             x.write(string)
 
+    def write_sbom(self, board, bare_path, files_to_copy, published_dir, destdir):
+        '''write an SPDX SBOM of what was linked into the firmware into
+        destdir, naming the files as they are published in published_dir
+        (relative to the binaries directory).  Failure is not fatal.'''
+        sbom_path = os.path.join(topdir(), "Tools", "scripts", "generate_sbom.py")
+        if not os.path.exists(sbom_path):
+            # older branches do not have the generator
+            return
+        program = os.path.basename(bare_path)
+        builddir = os.path.join(self.buildroot, board)
+        if not any(os.path.exists(os.path.join(builddir, d, program + ".map")) for d in ("unpatched", "bin")):
+            # only ChibiOS links write the map the generator reads
+            return
+        cmd = [sbom_path,
+               "--board", board,
+               "--program", program,
+               "--build-dir", builddir,
+               "--download-url-base", "https://firmware.ardupilot.org/" + published_dir.replace(os.sep, "/"),
+               "--output", os.path.join(destdir, program + ".spdx3.json")]
+        for (path, target_filename) in files_to_copy:
+            cmd.extend(["--release-file", "%s=%s" % (path, target_filename)])
+        try:
+            self.run_program("SBOM", cmd, show_output=False)
+        except Exception as e:  # noqa: BLE001
+            self.print_exception_caught(e)
+            self.progress("Failed to generate SBOM for %s" % destdir)
+
     def version_h_path(self, src):
         '''return path to version.h'''
         if src == 'AP_Periph':
@@ -645,6 +672,16 @@ is bob we will attempt to checkout bob-AVR'''
                     except Exception as e:  # noqa: BLE001
                         self.print_exception_caught(e)
                         self.progress("Failed to copy %s to %s: %s" % (path, tdir, str(e)))
+                # an SBOM of what was linked into the firmware, naming
+                # the files as they are published in each directory:
+                bname = os.path.basename(ddir)
+                if tag == "latest":
+                    self.write_sbom(board, bare_path, files_to_copy,
+                                    os.path.relpath(ddir, self.binaries), ddir)
+                self.write_sbom(board, bare_path, files_to_copy,
+                                os.path.join(vehicle_binaries_subdir, tag, bname),
+                                os.path.join(tag_dir, bname))
+
                 # why is touching this important? -pb20170816
                 self.touch_filepath(tag_dir)
 
