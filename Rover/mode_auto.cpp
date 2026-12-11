@@ -42,6 +42,16 @@ void ModeAuto::_exit()
     }
 }
 
+// jump to the nearest DO_LAND_START in the mission and switch to AUTO
+bool ModeAuto::jump_to_landing_sequence(ModeReason reason)
+{
+    if (!mission.jump_to_landing_sequence(rover.current_loc)) {
+        GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "No DO_LAND_START in mission");
+        return false;
+    }
+    return rover.set_mode(*this, reason);
+}
+
 void ModeAuto::update()
 {
     // check if mission exists (due to being cleared while disarmed in AUTO,
