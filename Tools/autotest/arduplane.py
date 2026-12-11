@@ -970,6 +970,77 @@ class AutoTestPlane(vehicle_test_suite.TestSuite):
 
         self.reboot_sitl(force=True)
 
+    def GuidedChangeSpeedSlew(self):
+        '''check MAV_CMD_GUIDED_CHANGE_SPEED slews at the requested rate'''
+        # regression test for issue #35434
+        self.set_parameters({
+            "AIRSPEED_CRUISE": 22,
+            "AIRSPEED_MAX": 32,
+            "ARSPD_USE": 1,
+        })
+        self.takeoff(alt=100, mode="TAKEOFF", timeout=120)
+        self.set_rc(3, 1500)
+        self.change_mode("GUIDED")
+        self.send_do_reposition(self.get_location(frame=AltFrame.ABOVE_HOME))
+        self.delay_sim_time(10, reason="vehicle to establish GUIDED position")
+        self.wait_airspeed(20, 24, minimum_duration=5, timeout=60)
+
+        def target_airspeed():
+            # TECS's airspeed demand; aspd_error is sent in cm/s
+            nco = self.assert_receive_message('NAV_CONTROLLER_OUTPUT')
+            vfr = self.assert_receive_message('VFR_HUD')
+            return vfr.airspeed + 0.01 * nco.aspd_error
+
+        def change_speed(speed, accel):
+            self.run_cmd_int(
+                mavutil.mavlink.MAV_CMD_GUIDED_CHANGE_SPEED,
+                p1=mavutil.mavlink.SPEED_TYPE_AIRSPEED,
+                p2=speed,
+                p3=accel,
+                quiet=True,
+            )
+
+        def assert_target_near(want, tolerance=0.5):
+            got = target_airspeed()
+            self.progress("target airspeed=%.2f want=%.2f" % (got, want))
+            if abs(got - want) > tolerance:
+                raise NotAchievedException("target airspeed %.2f, want %.2f" % (got, want))
+
+        self.start_subtest("one slow command rises at the requested rate")
+        # a slew of 0.05m/s/s is 0.5cm/s per 10Hz step, which was lost to truncation
+        change_speed(26, 0.05)
+        self.delay_sim_time(40, reason="slew at 0.05m/s/s")
+        assert_target_near(24)
+
+        self.start_subtest("repeated commands do not restart the slew")
+        # alternate between two targets so every command is a change
+        tstart = self.get_sim_time()
+        count = 0
+        while self.get_sim_time_cached() - tstart < 20:
+            change_speed(26 if count % 2 else 25.99, 0.05)
+            count += 1
+        assert_target_near(25)
+
+        self.start_subtest("one slow command falls at the requested rate")
+        change_speed(26, 0)
+        self.wait_airspeed(25, 27, minimum_duration=5, timeout=60)
+        change_speed(20, 0.05)
+        self.delay_sim_time(40, reason="slew at 0.05m/s/s")
+        assert_target_near(24)
+
+        self.start_subtest("a stream of rising commands is followed")
+        change_speed(22, 0)
+        self.wait_airspeed(21, 23, minimum_duration=5, timeout=60)
+        tstart = self.get_sim_time()
+        while True:
+            t = self.get_sim_time_cached() - tstart
+            if t > 15:
+                break
+            change_speed(min(26, 22 + 0.2 * t), 0.3)
+        assert_target_near(25)
+
+        self.reboot_sitl(force=True)
+
     def DO_CHANGE_SPEED_mavlink_int(self):
         self.DO_CHANGE_SPEED_mavlink(self.run_cmd_int)
 
@@ -17275,6 +17346,7 @@ return update, 200
             self.NoShortFailsafe,
             self.TestFlaps,
             self.GuidedThrottleNudge,
+            self.GuidedChangeSpeedSlew,
             self.DO_PARACHUTE,
             self.PitotBlockage,
             self.TemperatureSensorRangefinder,

@@ -604,6 +604,7 @@ private:
         float target_airspeed_cm = -1;  // don't default to zero here, as zero is a valid speed.
         float target_airspeed_accel;
         uint32_t target_airspeed_time_ms;
+        float slewed_airspeed_cm;  // airspeed demand being slewed towards target_airspeed_cm
 
         // altitude adjustments
         Location target_location;
