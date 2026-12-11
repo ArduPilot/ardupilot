@@ -5,6 +5,8 @@
 
 #include <stdint.h>
 
+#include "AP_ROMFS_config.h"
+
 class AP_ROMFS {
 public:
     //  Find the named file and return its decompressed data and size. Caller
@@ -38,5 +40,15 @@ private:
     // find an embedded file
     static const AP_ROMFS::embedded_file *find_file(const char *name);
 
+    // get a file by index, the board's files followed by the vehicle's
+    static const AP_ROMFS::embedded_file *file_at(uint16_t idx);
+
     static const struct embedded_file files[];
+
+#if AP_PARAM_METADATA_ENABLED
+    // files linked into each vehicle binary rather than shared by the
+    // board, such as the parameter metadata.  The build generates this,
+    // a weak default has no files
+    static const embedded_file *vehicle_files(uint16_t &count);
+#endif
 };

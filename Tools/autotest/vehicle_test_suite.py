@@ -16,6 +16,8 @@ import glob
 import html
 import importlib.util
 import io
+import json
+import lzma
 import math
 import operator
 import os
@@ -18231,6 +18233,10 @@ return update, 1000
                 for (name, size) in re.findall(r'^\{ "([^"]+)", [^,]+, (\d+),', f.read(), re.MULTILINE)
                 if not name.startswith(long_names + "/")
             }
+        # the parameter metadata is linked into each vehicle, not the board's ROMFS
+        metadata = util.reltopdir(os.path.join(
+            "build", "sitl", "param_metadata", os.path.basename(self.binary), "apm.pdef.json.xz"))
+        expected["param/apm.pdef.json.xz"] = os.path.getsize(metadata)
         if len(expected) == 0:
             raise NotAchievedException(f"No ROMFS files found in {header}")
 
@@ -18319,6 +18325,18 @@ return update, 1000
         seq = self.ftp_reset_sessions()
         reply = self.ftp_op(seq, mavftp_op.OP_ListDirectory, self.ftp_path_bytes("@ROMFS/locations.txt"))
         self.assert_ftp_nack(reply, FtpError.FileNotFound, "listing a ROMFS file")
+
+    def ParamMetadata(self):
+        '''test the parameter metadata in ROMFS documents the vehicle's parameters'''
+        (data, _) = self.ftp_burst_read("@ROMFS/param/apm.pdef.json.xz")
+        pdef = json.loads(lzma.decompress(data))
+        documented = set(name for (group, params) in pdef.items() if group != "json" for name in params)
+        for name in "MAV_SYSID", "ARMING_SKIPCHK", "BATT_MONITOR":
+            if name not in documented:
+                raise NotAchievedException(f"Parameter metadata lacks {name}")
+            # raises if the vehicle lacks it
+            self.get_parameter(name)
+        self.progress(f"Parameter metadata documents {len(documented)} parameters")
 
     def MAVFTPListDirectoryRoot(self):
         '''test listing the root, whose path already ends in a separator'''
