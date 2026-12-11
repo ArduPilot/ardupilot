@@ -51,13 +51,16 @@ return update, 1000   -- request "update" to be the first time 1000 milliseconds
 
 See the [code examples folder](https://github.com/ArduPilot/ardupilot/tree/master/libraries/AP_Scripting/examples)
 
-## MAVLink module upgrade for ArduPilot 4.8
+## MAVLink messages and 32-bit system IDs
 
-When upgrading to ArduPilot 4.8, replace `APM/scripts/modules/MAVLink` on the SD card
-with the firmware's matching `libraries/AP_Scripting/modules/MAVLink` directory.
-The internal message layout changed to support 32-bit system IDs. Older installed
-copies of `mavlink_msgs.lua` cannot decode this layout, even with system IDs below 256.
-Updating the firmware does not update the SD-card module files.
+By default scripts only receive MAVLink messages from systems with 8-bit system IDs (0 to 255).
+Messages sent from a system ID above 255, or sent using the extended 32-bit source or target
+headers, are not returned by `mavlink:receive_chan()`. This keeps the message layout given to
+scripts unchanged, so existing scripts and installed copies of `mavlink_msgs.lua` continue to work.
+
+To receive messages from all system IDs call `mavlink:receive_chan(true)`. Messages are then
+returned in a larger layout with a 32-bit system ID, which needs the `MAVLink` module from
+ArduPilot 4.8 or later to decode.
 
 ## Working with bindings
 
