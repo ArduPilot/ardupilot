@@ -13,9 +13,6 @@ void Tracker::init_ardupilot()
     // initialise battery
     battery.init();
 
-    barometer.set_log_baro_bit(MASK_LOG_IMU);
-    barometer.init();
-
     // update_send so that if the first packet we receive happens to
     // be an arm message we don't trigger an internal error when we
     // try to initialise stream rates in the main loop.
@@ -27,15 +24,12 @@ void Tracker::init_ardupilot()
 
     // GPS Initialization
     gps.set_log_gps_bit(MASK_LOG_GPS);
-    gps.init();
 
     ahrs.init();
     ahrs.set_fly_forward(false);
 
     ins.init(scheduler.get_loop_rate_hz());
     ahrs.reset();
-
-    barometer.calibrate();
 
 #if HAL_LOGGING_ENABLED
     // initialise AP_Logger library
