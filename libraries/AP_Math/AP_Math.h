@@ -109,6 +109,9 @@ float safe_asin(const T v);
 template <typename T>
 float safe_sqrt(const T v);
 
+// sine and cosine of an angle in radians, with sincosf()'s arguments; fast from -pi to pi
+void sincosf_fast(float angle_rad, float *sin_out, float *cos_out);
+
 // matrix multiplication of two NxN matrices
 template <typename T>
 void mat_mul(const T *A, const T *B, T *C, uint16_t n);
