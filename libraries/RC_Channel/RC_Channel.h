@@ -375,6 +375,9 @@ public:
 #if AP_AHRS_EKF_RESET_ENABLED
         EKF_RESET =          187, // trigger full EKF bootstrap reset
 #endif  // AP_AHRS_EKF_RESET_ENABLED
+#if AP_AHRS_NAVEKF3_ENABLED
+        EKF_PRIMARY_IMU =    188, // prefer the EKF core on IMU 0, 1 or 2 as primary: low, middle, high
+#endif
         // inputs from 200 will eventually used to replace RCMAP
         ROLL =               201, // roll input
         PITCH =              202, // pitch input

@@ -6789,6 +6789,130 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             raise NotAchievedException("expected the second and first sets selected, logged EV %s, REV3 %s" %
                                        (str(events), str(replay_events)))
 
+    def EKF3PrimaryIMUSwitch(self):
+        '''an RC switch selects the IMU of the EKF3 primary core, and Replay follows it'''
+        self.set_parameters({
+            "RC9_OPTION": 188,  # EKF Primary IMU
+            # with the first IMU left out, core 0 runs on IMU1 and core 1 on IMU2
+            "SIM_IMU_COUNT": 3,
+            "EK3_IMU_MASK": 6,
+            "INS_ACC3OFFS_X": 0.001,
+            "INS_ACC3OFFS_Y": 0.001,
+            "INS_ACC3OFFS_Z": 0.001,
+            "DISARM_DELAY": 0,  # stay armed on the ground
+            "LOG_REPLAY": 1,
+            "LOG_DISARMED": 1,
+            # Replay needs every message
+            "LOG_DARM_RATEMAX": 0,
+            "LOG_FILE_RATEMAX": 0,
+            "LOG_FILE_BUFSIZE": 32767,
+        })
+        # force-calibrate the third accel
+        self.run_cmd(mavutil.mavlink.MAV_CMD_PREFLIGHT_CALIBRATION, p5=76)
+        self.reboot_sitl()
+        self.wait_sensor_state(mavutil.mavlink.MAV_SYS_STATUS_LOGGING, True, True, True)
+        log_filepath = self.current_onboard_log_filepath()
+        self.wait_ready_to_arm()
+
+        def wait_primary_core(core_index):
+            '''wait for XKF4 to log core_index as the primary core'''
+            tstart = self.get_sim_time()
+            while True:
+                primary = None
+                dfreader = self.dfreader_for_current_onboard_log()
+                while True:
+                    m = dfreader.recv_match(type='XKF4', condition='XKF4.C==0')
+                    if m is None:
+                        break
+                    primary = m.PI
+                if primary == core_index:
+                    return
+                if self.get_sim_time_cached() - tstart > 10:
+                    raise NotAchievedException("primary core %s, want %u" % (primary, core_index))
+                self.delay_sim_time(1, "the primary core to reach the log")
+
+        def set_switch(pwm, text):
+            '''move the switch and wait for its own message, as each position has to outlast the debounce'''
+            self.context_clear_collection('STATUSTEXT')
+            self.set_rc(9, pwm)
+            self.wait_statustext(text, check_context=True)
+
+        self.context_collect('STATUSTEXT')
+        self.start_subtest("Disarmed, the switch selects the core on an IMU")
+        for pwm, imu_index, core_index in (2000, 2, 1), (1500, 1, 0):
+            set_switch(pwm, "EKF primary IMU%u" % imu_index)
+            self.assert_parameter_value("EK3_PRIMARY", core_index)
+            wait_primary_core(core_index)
+
+        self.start_subtest("An IMU with no core is refused")
+        set_switch(1000, "EKF3 has no core on IMU0")
+        self.run_auxfunc(188, 0, want_result=mavutil.mavlink.MAV_RESULT_FAILED)
+        self.assert_parameter_value("EK3_PRIMARY", 0)
+
+        self.start_subtest("Armed, a core change needs EK3_OPTIONS bit 1")
+        set_switch(1500, "EKF primary IMU1")
+        self.change_mode('STABILIZE')
+        self.arm_vehicle()
+        set_switch(2000, "EKF3 core change armed needs EK3_OPTIONS bit 1")
+        self.assert_parameter_value("EK3_PRIMARY", 0)
+        self.set_parameter("EK3_OPTIONS", 2)  # ManualLaneSwitch
+        set_switch(1500, "EKF primary IMU1")
+        set_switch(2000, "EKF primary IMU2")
+        self.assert_parameter_value("EK3_PRIMARY", 1)
+        wait_primary_core(1)
+        self.disarm_vehicle()
+
+        self.start_subtest("With another estimator configured the switch is refused")
+        self.set_parameter("AHRS_EKF_TYPE", 10)  # SITL
+        set_switch(1500, "EKF primary IMU needs EKF3")
+        self.assert_parameter_value("EK3_PRIMARY", 1)
+
+        # close the log, leaving LOG_REPLAY set so every EKF sample logged has its Replay data, and
+        # stop a new one opening, so Replay's output is the only new log
+        self.set_parameter("LOG_DISARMED", 0)
+        self.reboot_sitl()
+
+        self.start_subtest("Each change is logged after the EKF update that ran without it")
+        # Replay runs a frame's EKF update when it reaches the frame's RFRF, so a change logged
+        # before that RFRF would reach Replay's update one frame before the vehicle's
+        self.assert_log_has_no_dropped_blocks(log_filepath)
+        dfreader = self.dfreader_for_path(log_filepath)
+        frames_started = False
+        frame_open = False
+        changes = []
+        in_frame = []
+        while True:
+            m = dfreader.recv_match(type=['RFRH', 'RFRF', 'PARM'])
+            if m is None:
+                break
+            mtype = m.get_type()
+            if mtype == 'RFRH':
+                frames_started = True
+                frame_open = True
+            elif mtype == 'RFRF':
+                frame_open = False
+            elif m.Name == 'EK3_PRIMARY' and frames_started:
+                changes.append(int(m.Value))
+                if frame_open:
+                    in_frame.append(int(m.Value))
+        self.progress("EK3_PRIMARY logged %s, inside a frame: %s" % (str(changes), str(in_frame)))
+        # a parameter is logged only when it changes, and a switch read at boot may add one before these
+        if changes[-3:] != [1, 0, 1]:
+            raise NotAchievedException("expected cores 1, 0 and 1 selected, logged %s" % str(changes))
+        if len(in_frame):
+            raise NotAchievedException("primary core change logged before the end of the frame: %s" % str(in_frame))
+
+        self.start_subtest("Replay follows the switch")
+        self.build_replay()
+        old_logs = set(self.log_list())
+        util.run_cmd(['build/sitl/tool/Replay', log_filepath], directory=util.topdir(), checkfail=True)
+        new_logs = [x for x in self.log_list() if x not in old_logs]
+        if len(new_logs) != 1:
+            raise NotAchievedException("Expected one new log from Replay, got %s" % str(new_logs))
+        check_replay = util.load_local_module("Tools/Replay/check_replay.py")
+        if not check_replay.check_log(new_logs[0], self.progress, verbose=True):
+            raise NotAchievedException("check_replay (%s) failed" % new_logs[0])
+
     def AutoTuneSwitch(self):
         """Test autotune on a switch with gains being saved"""
 
@@ -28590,6 +28714,7 @@ return update, 1000
             self.TestEKF3CompassFailover,
             self.EKF3SRCPerCore,
             self.EKF3SRCPerCoreSelection,
+            self.EKF3PrimaryIMUSwitch,
             self.ToyModeDescentLimit,
         ])
         return ret
