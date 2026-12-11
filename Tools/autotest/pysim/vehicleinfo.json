@@ -236,6 +236,14 @@
                     "default_params/copter-heli-dual.parm"
                 ]
             },
+            "heli-coaxial": {
+                "waf_target": "bin/arducopter-heli",
+                "default_params_filename": [
+                    "default_params/copter-heli.parm",
+                    "default_params/copter-heli-dual.parm",
+                    "default_params/copter-heli-coaxial.parm"
+                ]
+            },
             "heli-blade360": {
                 "waf_target": "bin/arducopter-heli",
                 "default_params_filename": [
@@ -358,6 +366,14 @@
                 "default_params_filename": [
                     "default_params/copter-heli.parm",
                     "default_params/copter-heli-dual.parm"
+                ]
+            },
+            "heli-coaxial": {
+                "waf_target": "bin/arducopter-heli",
+                "default_params_filename": [
+                    "default_params/copter-heli.parm",
+                    "default_params/copter-heli-dual.parm",
+                    "default_params/copter-heli-coaxial.parm"
                 ]
             },
             "heli-blade360": {

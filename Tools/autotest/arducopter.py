@@ -20920,6 +20920,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         known_broken_frames = {
             'heli-compound': "wrong binary, different takeoff regime",
             'heli-dual': "wrong binary, different takeoff regime",
+            'heli-coaxial': "wrong binary, different takeoff regime",
             'heli': "wrong binary, different takeoff regime",
             'heli-gas': "wrong binary, different takeoff regime",
             'heli-blade360': "wrong binary, different takeoff regime",
