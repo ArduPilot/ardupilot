@@ -1174,6 +1174,22 @@ const AP_Param::GroupInfo AP_OSD_Screen::var_info2[] = {
     AP_GROUPINFO("ESC_IDX", 10, AP_OSD_Screen, esc_index, 0),
 #endif
 
+    // @Param: VACCEL_EN
+    // @DisplayName: VACCEL_EN
+    // @Description: Displays vehicle-body vertical acceleration (load factor / G-force)
+    // @Values: 0:Disabled,1:Enabled
+
+    // @Param: VACCEL_X
+    // @DisplayName: VACCEL_X
+    // @Description: Horizontal position on screen
+    // @Range: 0 59
+
+    // @Param: VACCEL_Y
+    // @DisplayName: VACCEL_Y
+    // @Description: Vertical position on screen
+    // @Range: 0 21
+    AP_SUBGROUPINFO(vaccel, "VACCEL", 11, AP_OSD_Screen, AP_OSD_Setting),
+
     AP_GROUPEND
 };
 
@@ -2261,6 +2277,27 @@ void AP_OSD_Screen::draw_pitch_angle(uint8_t x, uint8_t y)
     backend->write(x, y, false, "%c%3d%c", p, int(fabsf(pitch_deg)), SYMBOL(SYM_DEGR));
 }
 
+void AP_OSD_Screen::draw_vaccel(uint8_t x, uint8_t y)
+{
+    AP_AHRS &ahrs = AP::ahrs();
+    Vector3f accel;
+    {
+        WITH_SEMAPHORE(ahrs.get_semaphore());
+        accel = ahrs.get_rotation_autopilot_body_to_vehicle_body() * (ahrs.get_accel() - ahrs.get_accel_bias());
+    }
+    // Vehicle body Z points down; negate so upright 1G flight reads +1.0
+    const float g_force = -accel.z / GRAVITY_MSS;
+    const float abs_g = fabsf(g_force);
+    if (abs_g < 9.95f) {
+        const char sign = (g_force <= -0.05f) ? '-' : '+';
+        backend->write(x, y, false, "%c%.1f", sign, abs_g);
+    } else {
+        const char sign = (g_force < 0.0f) ? '-' : '+';
+        const int g_int = MIN((int)roundf(abs_g), 99);
+        backend->write(x, y, false, "%c%2d", sign, g_int);
+    }
+}
+
 void AP_OSD_Screen::draw_temp(uint8_t x, uint8_t y)
 {
     AP_Baro &barometer = AP::baro();
@@ -2627,6 +2664,7 @@ void AP_OSD_Screen::draw(void)
 #endif
     DRAW_SETTING(roll_angle);
     DRAW_SETTING(pitch_angle);
+    DRAW_SETTING(vaccel);
     DRAW_SETTING(temp);
 #if BARO_MAX_INSTANCES > 1
     DRAW_SETTING(btemp);
