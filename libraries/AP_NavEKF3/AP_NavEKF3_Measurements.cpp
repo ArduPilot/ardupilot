@@ -436,6 +436,19 @@ void NavEKF3_core::readIMUData(bool startPredictEnabled)
         accel_index_active = accel_active;
     }
 
+#if EK3_FEATURE_GPS_HIGH_G_DEWEIGHT
+    // the accel this lane uses and the one it would switch to, as the flag
+    // can come a frame before the switch; 0 means no clip
+    if (ins.accel_clipped(imu_index) || ins.accel_clipped(ins.get_first_usable_accel())) {
+        gpsHighG.lastAccelClip_ms = MAX(imuSampleTime_ms, 1U);
+    } else if ((gpsHighG.lastAccelClip_ms != 0) && AP_HAL::timeout_expired(gpsHighG.lastAccelClip_ms, imuSampleTime_ms, uint32_t(2 * GPS_HIGH_G_CLIP_HOLD_MS))) {
+        // the hold has ended at the fusion time horizon, which lags this by
+        // less than the hold; forgetting it here, every frame, stops the
+        // age wrapping
+        gpsHighG.lastAccelClip_ms = 0;
+    }
+#endif
+
     // update the inactive bias states
     learnInactiveBiases();
 
