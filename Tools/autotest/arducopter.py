@@ -21457,6 +21457,387 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
     def get_touchdownexpected_durations_from_current_onboard_log(self, ignore_multi=False):
         return self.get_ground_effect_duration_from_current_onboard_log(12, ignore_multi=ignore_multi)
 
+    def TouchdownGroundEffectCruise(self):
+        '''touchdown_expected must not latch in cruise but must still arm on a landing'''
+        # In a hover the desired vertical velocity holds a small negative residual, and
+        # beyond AP_GROUNDEFFECT_TAKEOFF_DRIFT_NE_MAX_M the relative-to-takeoff height
+        # stops referring to the ground below the vehicle. Together those held the gate
+        # open for a whole 17.9m cruise hover. Both legs fly out to the same distance;
+        # only the height source differs, so a fix that just never arms the gate fails
+        # the second leg.
+        self.set_parameter("LOG_FILE_DSRMROT", 1)
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.disarm_vehicle()
+
+        self.start_subtest("Cruise hover far from takeoff does not expect touchdown")
+        self.set_parameters({
+            "GNDEFF_ALT": 1.0,
+            "RNGFND1_TYPE": 0,   # no rangefinder, so there is no true height above ground
+        })
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+        self.takeoff(20, mode='GUIDED', alt_minimum_duration=2)
+        self.fly_guided_move_local(30, 0, 20)
+        self.delay_sim_time(20, "hold a stationary hover well above the gate")
+        self.disarm_vehicle(force=True)
+        cruise = self.get_touchdownexpected_durations_from_current_onboard_log(ignore_multi=True)
+        total_cruise = sum(cruise)
+        self.progress("touchdown_expected in cruise: %fs %s" % (total_cruise, str(cruise)))
+        if total_cruise > 1.0:
+            raise NotAchievedException(
+                "touchdown_expected must not fire in a cruise hover (got %fs)" % total_cruise)
+
+        self.start_subtest("A real landing far from takeoff still expects touchdown")
+        self.set_analog_rangefinder_parameters()
+        self.set_parameter("GNDEFF_ALT", 1.0)
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+        self.takeoff(5, mode='GUIDED', alt_minimum_duration=2)
+        self.fly_guided_move_local(30, 0, 5)
+        self.change_mode('LAND')
+        self.wait_disarmed(timeout=180)
+        landing = self.get_touchdownexpected_durations_from_current_onboard_log(ignore_multi=True)
+        total_landing = sum(landing)
+        self.progress("touchdown_expected on a real landing: %fs %s" % (total_landing, str(landing)))
+        if total_landing < 0.5:
+            raise NotAchievedException(
+                "touchdown_expected must still arm for a real landing (got %fs)" % total_landing)
+
+        # not at the home location, and the second leg fitted a range finder that
+        # context_pop restores in name only - AP_RangeFinder detects backends at
+        # init - so clear it before the reboot rather than hand it to the next test
+        self.set_parameter("RNGFND1_TYPE", 0)
+        self.reboot_sitl()
+
+    def TouchdownGroundEffectSlowApproach(self):
+        '''a slow approach longer than the touchdown cap keeps expecting touchdown'''
+        # The touchdown window is capped so that a latch which never clears ends. Coming down
+        # through GNDEFF_ALT 10 m at 0.1 m/s takes about 100 s, longer than the cap, so the cap
+        # has to restart as the vehicle descends rather than end compensation near the ground.
+        self.set_parameters({
+            "LOG_FILE_DSRMROT": 1,
+            "GNDEFF_ALT": 10,
+            "WP_SPD_DN": 0.1,
+        })
+        self.set_analog_rangefinder_parameters()
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+        self.takeoff(12, mode='GUIDED', alt_minimum_duration=2)
+        self.fly_guided_move_local(0, 0, 1, timeout=200)
+        self.change_mode('LAND')
+        self.wait_disarmed(timeout=120)
+        durations = self.get_touchdownexpected_durations_from_current_onboard_log(ignore_multi=True)
+        longest = max(durations) if len(durations) else 0
+        self.progress("touchdown_expected episodes: %s" % str(durations))
+        if longest < 70:
+            raise NotAchievedException("touchdown_expected ended before touchdown (longest %fs)" % longest)
+
+        # the range finder is detected at init, so clear it before the reboot rather than hand
+        # it to the next test
+        self.set_parameter("RNGFND1_TYPE", 0)
+        self.reboot_sitl()
+
+    def TouchdownGroundEffectPositionReset(self):
+        '''an EKF position reset is not drift away from takeoff'''
+        # Without a true height above ground the touchdown gate only fires within 20 m of the
+        # takeoff point. A GPS glitch the EKF resets onto moves its position 33 m with the
+        # vehicle still over the takeoff point, and that must not shut the gate on the landing.
+        self.set_parameters({
+            "LOG_FILE_DSRMROT": 1,
+            "GNDEFF_ALT": 1.0,
+            "RNGFND1_TYPE": 0,   # no rangefinder, so there is no true height above ground
+        })
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+        self.takeoff(5, mode='GUIDED', alt_minimum_duration=2)
+        start = self.assert_receive_message('LOCAL_POSITION_NED')
+        self.set_parameter("SIM_GPS1_GLTCH_X", 0.0003)
+        tstart = self.get_sim_time()
+        while True:
+            if self.get_sim_time_cached() - tstart > 60:
+                raise NotAchievedException("EKF did not reset onto the glitched GPS")
+            m = self.assert_receive_message('LOCAL_POSITION_NED')
+            if abs(m.x - start.x) > 25:
+                break
+        self.change_mode('LAND')
+        self.wait_disarmed(timeout=120)
+        self.set_parameter("SIM_GPS1_GLTCH_X", 0)
+        durations = self.get_touchdownexpected_durations_from_current_onboard_log(ignore_multi=True)
+        self.progress("touchdown_expected episodes: %s" % str(durations))
+        if sum(durations) < 0.5:
+            raise NotAchievedException("touchdown_expected did not arm after a position reset (got %s)" % str(durations))
+        self.reboot_sitl()
+
+    def TouchdownGroundEffectHeightReset(self):
+        '''an EKF height reset is not a change in height since takeoff'''
+        # Without a true height above ground the touchdown gate uses the height since takeoff.
+        # A baro glitch the EKF rejects and then resets onto moves its height 30 m up with the
+        # vehicle where it was, and that must not shut the gate on the landing. The glitch has
+        # to be well outside the height gate to be rejected, then reset onto once the height
+        # retry time (10 s with GPS vertical velocity) passes; a few metres is simply fused.
+        # LOITER moves its target with the reset, so the copter holds its real height.
+        self.set_parameters({
+            "LOG_FILE_DSRMROT": 1,
+            "GNDEFF_ALT": 1.0,
+            "RNGFND1_TYPE": 0,   # no rangefinder, so there is no true height above ground
+            "LAND_SPD_HIGH_MS": 0.5,  # LAND reads the glitched height, so keep it slow all the way down
+        })
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+        self.takeoff(15, mode='LOITER')
+        prev = self.assert_receive_message('LOCAL_POSITION_NED')
+        start_true_alt = self.get_altitude(altitude_source="SIM_STATE.alt")
+        self.set_parameter("SIM_BARO_GLITCH", 30)
+        tstart = self.get_sim_time()
+        while True:
+            if self.get_sim_time_cached() - tstart > 60:
+                raise NotAchievedException("EKF did not reset onto the glitched baro")
+            m = self.assert_receive_message('LOCAL_POSITION_NED')
+            if prev.z - m.z > 20:   # the EKF's height steps up onto the glitched baro at once
+                break
+            prev = m
+        true_alt_change = self.get_altitude(altitude_source="SIM_STATE.alt") - start_true_alt
+        if abs(true_alt_change) > 2:
+            raise NotAchievedException("copter moved %.1f m: the glitch was fused, not reset onto" % true_alt_change)
+        self.change_mode('LAND')
+        self.wait_disarmed(timeout=120)
+        self.set_parameter("SIM_BARO_GLITCH", 0)
+        durations = self.get_touchdownexpected_durations_from_current_onboard_log(ignore_multi=True)
+        self.progress("touchdown_expected episodes: %s" % str(durations))
+        # the gate has to come on in the air, on the way down, and only near the ground: a
+        # height since takeoff wrongly reset to zero would open it high up
+        dfreader = self.dfreader_for_current_onboard_log()
+        ground_alt = None
+        true_alt = None
+        last_us = None
+        airborne_s = 0
+        max_flagged_height = 0
+        while True:
+            m = dfreader.recv_match(type=['ARM', 'SIM', 'XKF4'])
+            if m is None:
+                break
+            mtype = m.get_type()
+            if mtype == 'SIM':
+                true_alt = m.Alt
+            elif mtype == 'ARM':
+                if m.ArmState == 1 and ground_alt is None:
+                    if true_alt is None:
+                        raise NotAchievedException("no simulator altitude logged before arming")
+                    ground_alt = true_alt
+            elif m.C == m.PI and ground_alt is not None:
+                height = true_alt - ground_alt
+                if m.SS & (1 << 12):
+                    max_flagged_height = max(max_flagged_height, height)
+                    if height > 0.2 and last_us is not None:
+                        airborne_s += (m.TimeUS - last_us) * 1e-6
+                last_us = m.TimeUS
+        self.progress("touchdown_expected for %.1f s airborne, up to %.2f m above the ground" %
+                      (airborne_s, max_flagged_height))
+        if airborne_s < 0.5:
+            raise NotAchievedException("touchdown_expected did not arm on the descent after a height reset")
+        if max_flagged_height > 3:
+            raise NotAchievedException("touchdown_expected set %.1f m above the ground" % max_flagged_height)
+        self.reboot_sitl()
+
+    def TouchdownGroundEffectHeightOutage(self):
+        '''a height reset that ends an EKF height outage keeps the descent made during it'''
+        # Without a range finder the touchdown gate uses the height since takeoff. With both
+        # baros gone the EKF times its height out and goes on predicting it; when the baros
+        # come back it resets its height onto them. The copter descends in between, and the
+        # reset must move the takeoff altitude by its own step only: a step measured from
+        # before the outage takes the descent with it, and the gate never sees the ground.
+        # The baros come back 5 m high, so the reset step itself is large enough that
+        # ignoring it would also keep the gate shut.
+        self.set_parameters({
+            "AHRS_EKF_TYPE": 3,  # the EKF3 height timeout is what is under test
+            "EK3_ENABLE": 1,
+            "LOG_FILE_DSRMROT": 1,
+            "GNDEFF_ALT": 1.0,
+            "RNGFND1_TYPE": 0,   # no rangefinder, so there is no true height above ground
+            "LAND_SPD_HIGH_MS": 0.5,  # LAND reads the offset height, so keep it slow all the way down
+        })
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+        ground_alt = self.get_altitude(altitude_source="SIM_STATE.alt")
+        self.takeoff(15, mode='LOITER')
+        self.set_parameters({"SIM_BARO_DISABLE": 1, "SIM_BAR2_DISABLE": 1})
+        tstart = self.get_sim_time()
+        while True:
+            if self.get_sim_time_cached() - tstart > 60:
+                raise NotAchievedException("EKF did not withhold its height")
+            m = self.assert_receive_message('EKF_STATUS_REPORT')
+            if not (m.flags & mavutil.mavlink.EKF_POS_VERT_ABS):
+                break
+        self.change_mode('LAND')
+        tstart = self.get_sim_time()
+        while True:
+            if self.get_sim_time_cached() - tstart > 120:
+                raise NotAchievedException("copter did not descend while the EKF withheld its height")
+            height = self.get_altitude(altitude_source="SIM_STATE.alt") - ground_alt
+            if height < 6:
+                break
+        self.set_parameters({
+            "SIM_BARO_GLITCH": 5,
+            "SIM_BAR2_GLITCH": 5,
+            "SIM_BARO_DISABLE": 0,
+            "SIM_BAR2_DISABLE": 0,
+        })
+        self.progress("baros back at %.1f m, reading 5 m high" % height)
+        self.wait_disarmed(timeout=120)
+        self.delay_sim_time(2, reason="let the log reach the disarm")
+        # the primary core's status is what the AHRS gave AP_GroundEffect
+        dfreader = self.dfreader_for_current_onboard_log()
+        log_ground_alt = None
+        true_alt = None
+        armed = False
+        disarmed = False
+        outage_height = None    # true height when the EKF timed its height out
+        back_height = None      # true height when it gave one again
+        pos_d = {}              # each core's down position, from XKF1
+        timed_out_pos_d = None  # primary's down position at its last timed out sample
+        back_us = None
+        reset_step = None       # how far the primary's height rose in the 0.5 s after it came back
+        prev_us = None
+        prev_counted = False
+        airborne_s = 0
+        max_flagged_height = 0
+        while True:
+            m = dfreader.recv_match(type=['ARM', 'SIM', 'XKF1', 'XKF4'])
+            if m is None:
+                break
+            mtype = m.get_type()
+            if mtype == 'SIM':
+                true_alt = m.Alt
+            elif mtype == 'XKF1':
+                pos_d[m.C] = m.PD
+            elif mtype == 'ARM':
+                armed = m.ArmState == 1
+                if armed and log_ground_alt is None:
+                    if true_alt is None:
+                        raise NotAchievedException("no simulator altitude logged before arming")
+                    log_ground_alt = true_alt
+                elif not armed and log_ground_alt is not None:
+                    disarmed = True
+            elif m.C == m.PI and armed:
+                height = true_alt - log_ground_alt
+                have_height = bool(m.SS & (1 << 5))
+                height_timed_out = bool(m.TS & (1 << 2))
+                if outage_height is None:
+                    if height_timed_out and not have_height and height > 8:
+                        outage_height = height
+                elif back_height is None:
+                    if height_timed_out:
+                        timed_out_pos_d = pos_d.get(m.C)
+                    elif have_height:
+                        back_height = height
+                        back_us = m.TimeUS
+                elif reset_step is None and m.TimeUS - back_us >= 500000:
+                    # the reset can reach XKF1 a sample after the timeout clears in XKF4
+                    if timed_out_pos_d is not None and m.C in pos_d:
+                        reset_step = timed_out_pos_d - pos_d[m.C]
+                flagged = bool(m.SS & (1 << 12))
+                if flagged:
+                    max_flagged_height = max(max_flagged_height, height)
+                # once the height is back, between two flagged samples with a height and no gap
+                counted = back_height is not None and flagged and have_height and height > 0.2
+                if counted and prev_counted and m.TimeUS - prev_us < 300000:
+                    airborne_s += (m.TimeUS - prev_us) * 1e-6
+                prev_counted = counted
+                prev_us = m.TimeUS
+        if not disarmed:
+            raise NotAchievedException("the log does not reach the disarm")
+        if outage_height is None or back_height is None or reset_step is None:
+            raise NotAchievedException("the EKF did not time its height out and then give it again")
+        self.progress("EKF height timed out from %.1f m to %.1f m, then stepped %.1f m up; touchdown_expected for "
+                      "%.1f s airborne after, up to %.2f m above the ground" %
+                      (outage_height, back_height, reset_step, airborne_s, max_flagged_height))
+        if reset_step < 3:
+            raise NotAchievedException("the EKF height stepped only %.1f m onto the offset baros" % reset_step)
+        if outage_height - back_height < 5:
+            raise NotAchievedException("only %.1f m descended while the EKF withheld its height" %
+                                       (outage_height - back_height))
+        if airborne_s < 0.5:
+            raise NotAchievedException("touchdown_expected did not arm on the descent after the height outage")
+        if max_flagged_height > 3:
+            raise NotAchievedException("touchdown_expected set %.1f m above the ground" % max_flagged_height)
+
+    def TouchdownGroundEffectNoHeight(self):
+        '''with no height from the EKF the touchdown gate does not assume the ground is near'''
+        # Without a range finder the gate uses the height since takeoff. With both baros
+        # gone the EKF times its height out and withholds it. That height is then unknown,
+        # not zero, and a slow descent while it is unknown is not a touchdown.
+        self.set_parameters({
+            "AHRS_EKF_TYPE": 3,  # the EKF3 height timeout is what is under test
+            "EK3_ENABLE": 1,
+            "LOG_FILE_DSRMROT": 1,
+            "GNDEFF_ALT": 1.0,
+            "RNGFND1_TYPE": 0,   # no rangefinder, so there is no true height above ground
+            "LAND_SPD_HIGH_MS": 0.5,
+        })
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+        self.takeoff(15, mode='LOITER')
+        self.set_parameters({"SIM_BARO_DISABLE": 1, "SIM_BAR2_DISABLE": 1})
+        tstart = self.get_sim_time()
+        while True:
+            if self.get_sim_time_cached() - tstart > 60:
+                raise NotAchievedException("EKF did not withhold its height")
+            m = self.assert_receive_message('EKF_STATUS_REPORT')
+            if not (m.flags & mavutil.mavlink.EKF_POS_VERT_ABS):
+                break
+        self.change_mode('LAND')
+        self.wait_disarmed(timeout=120)
+        self.set_parameters({"SIM_BARO_DISABLE": 0, "SIM_BAR2_DISABLE": 0})
+        self.delay_sim_time(2, reason="let the log reach the disarm")
+        # the primary core's status is what the AHRS gave AP_GroundEffect
+        dfreader = self.dfreader_for_current_onboard_log()
+        ground_alt = None
+        true_alt = None
+        descent_demanded = False
+        disarmed = False
+        last_us = None
+        descending_s = 0
+        flagged_without_height = 0
+        max_flagged_height = 0
+        while True:
+            m = dfreader.recv_match(type=['ARM', 'SIM', 'PSCD', 'XKF4'])
+            if m is None:
+                break
+            mtype = m.get_type()
+            if mtype == 'SIM':
+                true_alt = m.Alt
+            elif mtype == 'PSCD':
+                descent_demanded = m.DVD > 0.1   # desired velocity down, m/s
+            elif mtype == 'ARM':
+                if m.ArmState == 1 and ground_alt is None:
+                    if true_alt is None:
+                        raise NotAchievedException("no simulator altitude logged before arming")
+                    ground_alt = true_alt
+                elif m.ArmState == 0 and ground_alt is not None:
+                    disarmed = True
+            elif m.C == m.PI and ground_alt is not None and not disarmed:
+                height = true_alt - ground_alt
+                no_height = not (m.SS & (1 << 5))
+                if no_height and descent_demanded and height > 3 and last_us is not None:
+                    descending_s += (m.TimeUS - last_us) * 1e-6
+                if m.SS & (1 << 12):
+                    max_flagged_height = max(max_flagged_height, height)
+                    if no_height:
+                        flagged_without_height += 1
+                last_us = m.TimeUS
+        self.progress("descent demanded with no EKF height for %.1f s more than 3 m up; touchdown_expected up to "
+                      "%.2f m, %u samples with no height" % (descending_s, max_flagged_height, flagged_without_height))
+        if not disarmed:
+            raise NotAchievedException("the log does not reach the disarm")
+        if descending_s < 5:
+            raise NotAchievedException("no descent was demanded while the EKF withheld its height, so nothing was tested")
+        if flagged_without_height:
+            raise NotAchievedException("touchdown_expected set with no height from the EKF")
+        if max_flagged_height > 3:
+            raise NotAchievedException("touchdown_expected set %.1f m above the ground" % max_flagged_height)
+        self.reboot_sitl()
+
     def EK3_OptflowTerrainScaleHeight(self):
         '''optical flow scale height from the terrain database is right over slopes'''
         # Above the rangefinder range with EK3_OPTIONS bit 2 the optical flow scale
@@ -21891,10 +22272,11 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
                 "Larger threshold should have longer touchdown (large=%fs <= small=%fs)"
                 % (total_large, total_small))
 
-        # Subtest C: more than 20m from the takeoff point the baro fallback
-        # cannot assume flat ground, so the altitude gate is dropped and the
-        # whole slow descent counts, as it did before the gate existed.
-        self.start_subtest("Far from takeoff the touchdown gate is dropped")
+        # Subtest C: more than 20m from the takeoff point the relative-to-takeoff
+        # height no longer refers to the ground below the vehicle, so without a
+        # true AGL the gate must not fire at all. It used to count any gentle
+        # descent out here, which is what latched it through a cruise hover.
+        self.start_subtest("Far from takeoff the touchdown gate does not fire")
         self.set_parameter("GNDEFF_ALT", 1.0)
         self.takeoff(3, mode='GUIDED', alt_minimum_duration=2)
         self.fly_guided_move_local(30, 0, 3)
@@ -21903,10 +22285,10 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         durations_far = self.get_touchdownexpected_durations_from_current_onboard_log(ignore_multi=True)
         total_far = sum(durations_far)
         self.progress("touchdown_expected total with GNDEFF_ALT=1.0 30m from takeoff: %fs" % total_far)
-        if total_far <= total_small:
+        if total_far > 0.5:
             raise NotAchievedException(
-                "Dropping the gate far from takeoff should lengthen touchdown (far=%fs <= near=%fs)"
-                % (total_far, total_small))
+                "touchdown_expected should not fire 30m from takeoff without a true AGL (got %fs)"
+                % total_far)
 
         # we are not at the home location - reboot so the next test starts there
         self.reboot_sitl()
@@ -23694,6 +24076,12 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.HomeAltResetTest,
             self.EK3_PerCoreLogging,
             self.EK3_PerCoreLoggingGated,
+            self.TouchdownGroundEffectCruise,
+            self.TouchdownGroundEffectSlowApproach,
+            self.TouchdownGroundEffectPositionReset,
+            self.TouchdownGroundEffectHeightReset,
+            self.TouchdownGroundEffectNoHeight,
+            self.TouchdownGroundEffectHeightOutage,
         ])
         return ret
 
