@@ -38,6 +38,7 @@ public:
     friend class AP_ExternalAHRS_VectorNav;
     friend class AP_ExternalAHRS_SensAItion;
     friend class AP_ExternalAHRS_Aeron_plx;
+    friend class AP_ExternalAHRS_AdvancedNavigation;
 
     AP_ExternalAHRS();
 
@@ -53,7 +54,9 @@ public:
 #if AP_EXTERNAL_AHRS_MICROSTRAIN5_ENABLED
         MicroStrain5 = 2,
 #endif
-        // 3 reserved for AdNav
+#if AP_EXTERNAL_AHRS_ADVANCEDNAVIGATION_ENABLED
+        AdNav = 3,
+#endif
         // 4 reserved for CINS
 #if AP_EXTERNAL_AHRS_INERTIALLABS_ENABLED
         InertialLabs = 5,

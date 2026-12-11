@@ -4268,6 +4268,10 @@ return update()
         '''Test AeronPlx3 EAHRS support'''
         self.fly_external_AHRS("Aeron-PLX3", 10)
 
+    def AdvancedNavigationEAHRS(self):
+        '''Test Advanced Navigation EAHRS support'''
+        self.fly_external_AHRS("AdNav", 3)
+
     def GpsSensorPreArmEAHRS(self):
         '''Test pre-arm checks related to EAHRS_SENSORS using the MicroStrain7 driver'''
         self.customise_SITL_commandline(["--serial4=sim:MicroStrain7"])
@@ -16890,6 +16894,7 @@ return update, 200
             self.TerrainMissionInterrupt,
             self.AcroLocking,
             self.InertialLabsEAHRS,
+            self.AdvancedNavigationEAHRS,
             self.KebniSensAItionExternalIMU,
             self.GpsSensorPreArmEAHRS,
             self.Deadreckoning,

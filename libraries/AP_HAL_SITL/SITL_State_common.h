@@ -19,6 +19,7 @@
 #include <SITL/SIM_InertialLabs.h>
 #include <SITL/SIM_SensAItion.h>
 #include <SITL/SIM_Aeron.h>
+#include <SITL/SIM_AdNav.h>
 #include <SITL/SIM_AIS.h>
 #include <SITL/SIM_GPS.h>
 
@@ -209,6 +210,9 @@ public:
     // simulated Aeron INS PLX3
     SITL::Aeron *aeron;
 #endif  // AP_SIM_AERON_ENABLED
+
+    // simulated Advanced Navigation INS
+    SITL::AdNav *adnav;
 
 #if AP_SIM_JSON_MASTER_ENABLED
     // Ride along instances via JSON SITL backend
