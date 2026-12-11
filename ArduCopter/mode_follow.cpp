@@ -19,10 +19,22 @@ bool ModeFollow::enabled() const
     return g2.follow.enabled();
 }
 
+// _pre_arm_checks - Follow can't be flown with the follow library disabled
+bool ModeFollow::_pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const
+{
+    if (!enabled()) {
+        hal.util->snprintf(failure_msg, failure_msg_len, "Set FOLL_ENABLE = 1");
+        return false;
+    }
+    return ModeGuided::_pre_arm_checks(failure_msg, failure_msg_len);
+}
+
 // initialise follow mode
 bool ModeFollow::init(const bool ignore_checks)
 {
-    if (!enabled()) {
+    // may be entered while disarmed with FOLL_ENABLE=0; the pre-arm
+    // checks stop arming
+    if (!ignore_checks && !enabled()) {
         gcs().send_text(MAV_SEVERITY_WARNING, "Set FOLL_ENABLE = 1");
         return false;
     }
