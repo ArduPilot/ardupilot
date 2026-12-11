@@ -81,6 +81,13 @@ void NavEKF3_core::controlMagYawReset()
         // check that we have reached a height where ground magnetic interference effects are insignificant
         // and can perform a final reset of the yaw and field states
         finalResetRequest = (stateStruct.position.z  - posDownAtTakeoff) < -EKF3_MAG_FINAL_RESET_ALT;
+        if (effectiveMagCal == MagCal::AFTER_FIRST_CLIMB_OR_DESCENT) {
+            // also allow a descent below the takeoff height, e.g. a vehicle dropped from a structure
+            // in Throw mode. This is opt-in because ground effect can make the height read low while
+            // still on the takeoff surface. inFlight is needed because the reset is only latched as
+            // final when in flight, and a descent does not set it straight away
+            finalResetRequest = inFlight && fabsF(stateStruct.position.z - posDownAtTakeoff) > EKF3_MAG_FINAL_RESET_ALT;
+        }
 #endif
 
         // check for increasing height
