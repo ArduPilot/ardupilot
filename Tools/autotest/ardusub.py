@@ -139,6 +139,54 @@ class AutoTestSub(vehicle_test_suite.TestSuite):
 
         self.disarm_vehicle()
 
+    def WaterDepthSensorIDs(self):
+        """Check that WATER_DEPTH pairs each downward sensor instance with its own distance."""
+        # Input IDs select backends by address; output IDs are zero-based instances.
+        distances_cm = {0: 125, 1: 375}
+        addresses = {0: 11, 1: 22}
+        for instance in distances_cm:
+            prefix = "RNGFND%u_" % (instance + 1)
+            self.set_parameters({
+                prefix + "TYPE": 10,  # MAVLink
+                prefix + "ADDR": addresses[instance],
+                prefix + "ORIENT": 25,  # down
+            })
+        self.reboot_sitl()
+        self.context_set_message_rate_hz("DISTANCE_SENSOR", 10)
+        self.context_set_message_rate_hz("WATER_DEPTH", 10)
+        self.context_set_speedup(1)
+
+        def feed_sensors(seconds):
+            start = self.get_sim_time()
+            while self.get_sim_time_cached() - start < seconds:
+                for instance, distance_cm in distances_cm.items():
+                    self.mav.mav.distance_sensor_send(
+                        0, 10, 500, distance_cm,
+                        mavutil.mavlink.MAV_DISTANCE_SENSOR_LASER,
+                        addresses[instance], mavutil.mavlink.MAV_SENSOR_ROTATION_PITCH_270, 255)
+                self.delay_sim_time(0.1, reason="refresh rangefinder inputs")
+
+        feed_sensors(1)  # Exclude backend startup and pre-existing telemetry.
+        self.context_collect("DISTANCE_SENSOR")
+        self.context_collect("WATER_DEPTH")
+        feed_sensors(3)  # 10 Hz aggregate leaves ample time for repeated reports from both.
+        for name in ("DISTANCE_SENSOR", "WATER_DEPTH"):
+            timestamps = {instance: set() for instance in distances_cm}
+            for m in self.context_stop_collecting(name):
+                if m.id not in distances_cm:
+                    raise NotAchievedException(f"{name}: unexpected instance {m.id}, expected {list(distances_cm)}")
+                expected = distances_cm[m.id] * 0.01
+                observed = m.current_distance * 0.01 if name == "DISTANCE_SENSOR" else m.distance
+                if not abs(observed - expected) <= 0.011:  # Allow one centimetre of quantization.
+                    raise NotAchievedException(f"{name} id={m.id}: expected {expected:.2f} m, got {observed:.3f} m")
+                if not timestamps[m.id]:
+                    self.progress(f"{name} id={m.id}: expected {expected:.2f} m, got {observed:.3f} m")
+                timestamps[m.id].add(m.time_boot_ms)
+            for instance, seen in timestamps.items():
+                if len(seen) < 2:
+                    raise NotAchievedException(
+                        f"{name} id={instance}: expected repeated reports at {distances_cm[instance]} cm, got {len(seen)}")
+
     def is_sub(self):
         return True
 
@@ -2105,6 +2153,7 @@ class AutoTestSub(vehicle_test_suite.TestSuite):
             self.SurfaceSensorless,
             self.GPSForYaw,
             self.WaterDepth,
+            self.WaterDepthSensorIDs,
             self.VisoForYaw,
             self.UTMGlobalPosition,
             self.UTMGlobalPositionWaypoint,
