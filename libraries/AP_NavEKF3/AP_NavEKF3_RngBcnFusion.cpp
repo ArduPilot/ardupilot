@@ -194,8 +194,8 @@ void NavEKF3_core::FuseRngBcn()
         Kfusion[7] = -t26*(t22+P[7][8]*t3*t9+P[7][9]*t2*t9);
         Kfusion[8] = -t26*(t16+P[8][7]*t4*t9+P[8][9]*t2*t9);
 
-        // values to calculate in Kfusion (others are set to zero, indices 0-9 ignored)
-        uint32_t kalman_mask = 0;
+        // values to calculate in Kfusion (others are set to zero, indices 0-9 are calculated above)
+        uint32_t kalman_mask = (1<<0) | (1<<1) | (1<<2) | (1<<3) | (1<<4) | (1<<5) | (1<<7) | (1<<8);
 
         if (!inhibitDelAngBiasStates) {
             kalman_mask |= (1<<10) | (1<<11) | (1<<12);
@@ -214,6 +214,7 @@ void NavEKF3_core::FuseRngBcn()
         if (activeHgtSource == AP_NavEKF_Source::SourceZ::BEACON) {
             Kfusion[6] = -t26*(P[6][7]*t4*t9+P[6][8]*t3*t9+P[6][9]*t2*t9);
             Kfusion[9] = -t26*(t10+P[9][7]*t4*t9+P[9][8]*t3*t9);
+            kalman_mask |= (1<<6) | (1<<9);
         } else {
             Kfusion[6] = 0.0f;
             Kfusion[9] = 0.0f;
@@ -263,6 +264,10 @@ void NavEKF3_core::FuseRngBcn()
                     KHP[i][j] = res;
                 }
             }
+
+            // copy the KHP columns of states left out of kalman_mask to their rows.
+            // Down velocity and position (states 6, 9) have no gain unless the beacon is the height source
+            CopyMaskedKHPColumnsToRows(kalman_mask, 0);
 
             // finish fusion from KHP and Kfusion then record health status
             faultStatus.bad_rngbcn = FinishFusion(rngBcn.innov);

@@ -379,6 +379,7 @@ void NavEKF3_core::FuseOptFlow(const of_elements &ofDataDelayed, bool really_fus
 
         // calculate observation jacobians and Kalman gains
         memset(&H_LOS[0], 0, sizeof(H_LOS));
+        uint32_t kalman_mask = 0;
         if (obsIndex == 0) {
             // calculate X axis observation Jacobian
             ftype t2 = 1.0f / range;
@@ -510,7 +511,7 @@ void NavEKF3_core::FuseOptFlow(const of_elements &ofDataDelayed, bool really_fus
             Kfusion[6] = t78*(t70+P[6][0]*t2*t5-P[6][4]*t2*t7+P[6][1]*t2*t15+P[6][2]*t2*t19-P[6][3]*t2*t22+P[6][5]*t2*t27);
 
             // values to calculate in Kfusion (others are set to zero, indices 0-6 ignored)
-            uint32_t kalman_mask = (1<<7) | (1<<8) | (1<<9);
+            kalman_mask = (1<<7) | (1<<8) | (1<<9);
 
             if (!inhibitDelAngBiasStates) {
                 kalman_mask |= (1<<10) | (1<<11);
@@ -675,7 +676,7 @@ void NavEKF3_core::FuseOptFlow(const of_elements &ofDataDelayed, bool really_fus
             Kfusion[6] = -t78*(-t92+P[6][0]*t2*t5+P[6][5]*t2*t8+P[6][1]*t2*t16-P[6][2]*t2*t19+P[6][3]*t2*t22+P[6][4]*t2*t27);
 
             // values to calculate in Kfusion (others are set to zero, indices 0-6 ignored)
-            uint32_t kalman_mask = (1<<7) | (1<<8) | (1<<9);
+            kalman_mask = (1<<7) | (1<<8) | (1<<9);
 
             if (!inhibitDelAngBiasStates) {
                 kalman_mask |= (1<<10) | (1<<11);
@@ -741,6 +742,9 @@ void NavEKF3_core::FuseOptFlow(const of_elements &ofDataDelayed, bool really_fus
                     KHP[i][j] = res;
                 }
             }
+            // copy the KHP columns of states left out of kalman_mask to their rows.
+            // Z gyro bias (state 12) has no gain when there is no yaw reference
+            CopyMaskedKHPColumnsToRows(kalman_mask, 7);
 
             // finish fusion from KHP and Kfusion
             if (FinishFusion(flowInnov[obsIndex])) {

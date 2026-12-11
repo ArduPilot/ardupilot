@@ -144,6 +144,10 @@ void NavEKF3_core::FuseAirspeed()
                 }
             }
 
+            // copy the KHP columns of states left out of kalman_mask to their rows.
+            // Only the wind states (22, 23) have a gain when airDataFusionWindOnly is set
+            CopyMaskedKHPColumnsToRows(kalman_mask, 0);
+
             // finish fusion from KHP and Kfusion
             FinishFusion(tas.innov, true); // forcing fusion is probably a bug
         }
@@ -375,6 +379,10 @@ void NavEKF3_core::FuseSideslip()
                 KHP[i][j] = res;
             }
         }
+
+        // copy the KHP columns of states left out of kalman_mask to their rows.
+        // Only the wind states (22, 23) have a gain when airDataFusionWindOnly is set
+        CopyMaskedKHPColumnsToRows(kalman_mask, 0);
 
         // finish fusion from KHP and Kfusion
         FinishFusion(innovBeta, true); // forcing fusion is probably a bug
@@ -628,6 +636,10 @@ void NavEKF3_core::FuseDragForces()
                 KHP[i][j] = res;
             }
         }
+
+        // copy the KHP columns of states left out of kalman_mask to their rows.
+        // Only the wind states (22, 23) have a gain
+        CopyMaskedKHPColumnsToRows((1U<<22) | (1U<<23), 0);
 
         // finish fusion from KHP and Kfusion
         FinishFusion(drag.innov[axis_index], true); // forcing fusion is probably a bug
