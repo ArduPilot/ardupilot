@@ -14781,6 +14781,53 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         if abs(max_angle_p - expected_angle_p) > 0.001:
             raise NotAchievedException("max angle P scale %f, expected %f" % (max_angle_p, expected_angle_p))
 
+    def ThrottleGainBoostSaturation(self):
+        """Check the throttle slew rate decays while the throttle is saturated"""
+        self.set_parameters({
+            "AHRS_EKF_TYPE": 10,
+            "EK2_ENABLE": 0,
+            "EK3_ENABLE": 0,
+            "LOG_BITMASK": 959,
+            "LOG_DISARMED": 0,
+            "ATC_THR_G_BOOST": 0.5,
+        })
+        self.reboot_sitl()
+
+        self.takeoff(10, mode="ALT_HOLD")
+        self.change_mode('STABILIZE')
+        # a throttle punch which holds the throttle output at its maximum
+        self.set_rc(3, 2000)
+        self.delay_sim_time(3, reason='hold the throttle at its maximum')
+        self.set_rc(3, 1500)
+        self.do_RTL()
+
+        # time for the slew rate to decay once the throttle is constant
+        settle_time = 0.5
+        saturated_start = None
+        saturated_time = 0
+        max_slew = 0
+        dfreader = self.dfreader_for_current_onboard_log()
+        while True:
+            m = dfreader.recv_match(type='RATE')
+            if m is None:
+                break
+            if m.AOut < 0.999:
+                saturated_start = None
+                continue
+            t = m.TimeUS * 1e-6
+            if saturated_start is None:
+                saturated_start = t
+            if t - saturated_start < settle_time:
+                continue
+            saturated_time = max(saturated_time, t - saturated_start)
+            max_slew = max(max_slew, m.AOutSlew)
+        self.progress("throttle saturated for %.2fs, max settled slew rate %f" % (saturated_time, max_slew))
+
+        if saturated_time < 2:
+            raise NotAchievedException("throttle saturated for %.2fs, expected at least 2s" % saturated_time)
+        if max_slew > 0.1:
+            raise NotAchievedException("throttle slew rate %f while the throttle is constant" % max_slew)
+
     def test_gyro_fft_harmonic(self, averaging):
         """Use dynamic harmonic notch to control motor noise with harmonic matching of the first harmonic."""
         # basic gyro sample rate test
@@ -23605,6 +23652,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.NoRC,
             self.ThrottleGainBoost,
             self.ThrottleGainBoostRateThread,
+            self.ThrottleGainBoostSaturation,
             self.ScriptMountPOI,
             self.GuidedYawRate,
             self.MISSION_OPTION_CLEAR_MISSION_AT_BOOT,
