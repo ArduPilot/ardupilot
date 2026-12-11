@@ -4846,7 +4846,340 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
                           (dist_home, m.distance[0], delta))
             if delta > 5:
                 raise NotAchievedException("wheel distance incorrect")
+        self.set_rc(3, 1500)
         self.disarm_vehicle()
+
+        self.start_subtest("Four simulated wheels follow their positions in a right turn")
+        # front and rear wheels on each side, 0.3m apart side to side
+        for i, (x, y) in enumerate([(0.2, -0.15), (0.2, 0.15), (-0.2, -0.15), (-0.2, 0.15)]):
+            prefix = "WENC" if i == 0 else "WENC%u" % (i+1)
+            self.set_parameters({prefix + "_TYPE": 10, prefix + "_POS_X": x, prefix + "_POS_Y": y})
+        self.reboot_sitl()
+        self.change_mode("LOITER")
+        self.wait_ready_to_arm()
+        self.change_mode("MANUAL")
+        self.arm_vehicle()
+        self.set_rc(3, 1600)
+        self.set_rc(1, 1800)
+        self.delay_sim_time(10, reason="drive in circles")
+        m = self.assert_receive_message('WHEEL_DISTANCE', timeout=5)
+        self.set_rc(1, 1500)
+        self.set_rc(3, 1500)
+        self.disarm_vehicle()
+        d = m.distance
+        self.progress("Wheels travelled %s" % str(["%.2f" % x for x in d[:4]]))
+        # front and rear on the same side travel equally, outer (left) further
+        if abs(d[0] - d[2]) > 0.05 or abs(d[1] - d[3]) > 0.05 or d[0] < d[1] + 1:
+            raise NotAchievedException("Wheel distances wrong for a right turn: %s" % str(d[:4]))
+
+    def MAVLinkWheelEncoders(self):
+        '''test wheel encoders fed by WHEEL_DISTANCE messages'''
+        radius = 0.05
+        # one encoder on each of four wheels, told apart by position
+        wheel_positions = [(0.1, -0.1), (0.1, 0.1), (-0.1, -0.1), (-0.1, 0.1)]
+        params = {
+            "LOG_DISARMED": 1,
+            "LOG_REPLAY": 1,  # RWOH records each sample sent to EKF3
+        }
+        for i, (x, y) in enumerate(wheel_positions):
+            prefix = "WENC" if i == 0 else "WENC%u" % (i+1)
+            params[prefix + "_TYPE"] = 2
+            params[prefix + "_RADIUS"] = radius
+            params[prefix + "_POS_X"] = x
+            params[prefix + "_POS_Y"] = y
+        self.set_parameters(params)
+        self.reboot_sitl()
+
+        # the encoder board is a component on this vehicle
+        board = mavutil.mavlink_connection(
+            self.sitl_serial_endpoint(2),
+            source_system=self.sysid_thismav(),
+            source_component=mavutil.mavlink.MAV_COMP_ID_PERIPHERAL,
+        )
+
+        def send_wheel_distance(conn, distances):
+            conn.mav.wheel_distance_send(
+                int(self.get_sim_time_cached() * 1e6),
+                len(distances),
+                distances + [0] * (16 - len(distances)),
+            )
+
+        # the board sends at 10Hz, slower than the vehicle's 50Hz wheel
+        # encoder loop, with all wheels optionally moving at speed
+        board_distances = [1.5, -2.25, 3.0, -0.75]
+        speed = 0.5
+        motion = {"start": None, "stop": None, "paused": False}
+        last_sent = [0]
+
+        def send_from_board(mav, m):
+            now = self.get_sim_time_cached()
+            if motion["paused"] or now - last_sent[0] < 0.1:
+                return
+            last_sent[0] = now
+            travelled = 0
+            if motion["start"] is not None:
+                travelled = speed * (now - motion["start"])
+            send_wheel_distance(board, [d + travelled for d in board_distances])
+
+        def wait_reported_distances(distances, timeout=10):
+            tstart = self.get_sim_time()
+            while self.get_sim_time_cached() - tstart < timeout:
+                m = self.assert_receive_message('WHEEL_DISTANCE', timeout=5)
+                if m.get_srcComponent() != mavutil.mavlink.MAV_COMP_ID_AUTOPILOT1:
+                    # the board's own messages are routed to us too
+                    continue
+                if (m.count == len(distances) and
+                        all(abs(m.distance[i] - d) < 0.001 for i, d in enumerate(distances))):
+                    return
+            raise NotAchievedException("Vehicle did not report wheel distances %s" % str(distances))
+
+        self.context_push()
+        try:
+            self.install_message_hook_context(send_from_board)
+
+            self.start_subtest("Distances from the vehicle's own encoder board are used")
+            wait_reported_distances(board_distances)
+
+            self.start_subtest("Distances from another vehicle are ignored")
+            tstart = self.get_sim_time()
+            while self.get_sim_time_cached() - tstart < 5:
+                # our GCS connection has a different system ID
+                send_wheel_distance(self.mav, [99.0] * 4)
+                m = self.assert_receive_message('WHEEL_DISTANCE', timeout=5)
+                if (m.get_srcComponent() == mavutil.mavlink.MAV_COMP_ID_AUTOPILOT1 and
+                        abs(m.distance[0] - 99.0) < 1):
+                    raise NotAchievedException("Accepted wheel distance from another system")
+
+            self.start_subtest("Stream wheels moving at %.1fm/s, with a gap in the stream" % speed)
+            motion["start"] = self.get_sim_time()
+            self.delay_sim_time(5, reason="let the wheels turn")
+            motion["paused"] = True
+            pause_start = self.get_sim_time()
+            self.delay_sim_time(3, reason="gap in the stream")
+            motion["paused"] = False
+            pause_stop = self.get_sim_time()
+            self.delay_sim_time(5, reason="let the wheels turn")
+            motion["stop"] = self.get_sim_time()
+        finally:
+            self.context_pop()
+            board.close()
+
+        self.start_subtest("All four wheels are logged and EKF3 is sent the true wheel speed")
+        # ignore samples straddling the start or end of motion
+        window_start = motion["start"] + 1
+        window_stop = motion["stop"] - 1
+        dfreader = self.dfreader_for_current_onboard_log()
+        logged_stationary_distances = False
+        samples = {}  # wheel position -> samples sent to EKF3
+        ekf_times = []  # time EKF3 gives each sample (middle of its interval), in the order sent
+        while True:
+            m = dfreader.recv_match(type=['WENC', 'RWOH'])
+            if m is None:
+                break
+            if m.get_type() == 'WENC':
+                if all(abs(getattr(m, "Dist%u" % i) - d) < 0.001 for i, d in enumerate(board_distances)):
+                    logged_stationary_distances = True
+            elif window_start < m.TS * 0.001 < window_stop:
+                samples.setdefault((round(m.PX, 1), round(m.PY, 1)), []).append(m)
+                ekf_times.append(m.TS - 500 * m.DT)
+        if not logged_stationary_distances:
+            raise NotAchievedException("WENC never logged distances %s" % str(board_distances))
+        if sorted(samples.keys()) != sorted(wheel_positions):
+            raise NotAchievedException("Expected samples from all four wheels, got %s" % str(samples.keys()))
+
+        # EKF3 keeps only the newest of samples with the same or an earlier time
+        for t0, t1 in zip(ekf_times, ekf_times[1:]):
+            if t1 <= t0:
+                raise NotAchievedException("EKF3 sent sample at %.0fms after one at %.0fms" % (t1, t0))
+
+        expected_coverage = (window_stop - window_start) - (pause_stop - pause_start)
+        total_covered = 0
+        total_travelled = 0
+        for wheel, wheel_samples in samples.items():
+            # message arrival is bursty in SITL, so a single sample's speed
+            # can be well off; a stale reading or one spanning the gap is
+            # caught here
+            for m in wheel_samples:
+                if m.DA <= 0 or m.DT >= pause_stop - pause_start:
+                    raise NotAchievedException(
+                        "Wheel at %s sent EKF3 DA=%f DT=%f while moving" % (str(wheel), m.DA, m.DT))
+            # readings must resume after the gap
+            if not any(m.TS * 0.001 > pause_stop + 1 for m in wheel_samples):
+                raise NotAchievedException("Wheel at %s not sent to EKF3 after the gap" % str(wheel))
+            covered = sum(m.DT for m in wheel_samples)
+            travelled = sum(m.DA * m.R for m in wheel_samples)
+            total_covered += covered
+            total_travelled += travelled
+            self.progress("Wheel at %s: %u samples, mean speed %.3fm/s over %.1fs" %
+                          (str(wheel), len(wheel_samples), travelled / covered, covered))
+        # the wheels take turns, so together their samples cover the run, and
+        # apart from the gap no messages may be lost
+        if total_covered < 0.75 * expected_coverage:
+            raise NotAchievedException("Samples cover only %.1fs of %.1fs" % (total_covered, expected_coverage))
+        if abs(total_travelled / total_covered - speed) > 0.05 * speed:
+            raise NotAchievedException("Mean speed %.3fm/s, want %.1fm/s" % (total_travelled / total_covered, speed))
+        # each sample spans one 0.1s message interval rather than one per
+        # wheel, as EKF3 only fuses samples dated within 100ms of its time
+        mean_dt = total_covered / sum(len(v) for v in samples.values())
+        self.progress("Mean sample interval %.3fs" % mean_dt)
+        if mean_dt > 0.3:
+            raise NotAchievedException("Mean sample interval %.3fs, want one message interval" % mean_dt)
+
+    def MAVLinkWheelEncodersMixed(self):
+        '''MAVLink wheel encoders do not delay wheel encoders read by the autopilot'''
+        self.set_parameters({
+            "LOG_DISARMED": 1,
+            "LOG_REPLAY": 1,  # RWOH records each sample sent to EKF3
+            "WENC_TYPE": 2,
+            "WENC_POS_Y": -0.1,
+            "WENC2_TYPE": 2,
+            "WENC2_POS_Y": 0.1,
+            "WENC3_TYPE": 10,
+            "WENC3_POS_X": -0.2,
+            "WENC4_TYPE": 10,
+            "WENC4_POS_X": -0.3,
+        })
+        self.reboot_sitl()
+        board_link = mavutil.mavlink_connection(
+            self.sitl_serial_endpoint(2),
+            source_system=self.sysid_thismav(),
+            source_component=mavutil.mavlink.MAV_COMP_ID_PERIPHERAL,
+        )
+        last_sent = [0]
+
+        def send_from_board(mav, m):
+            # a slow 5Hz stream
+            now = self.get_sim_time_cached()
+            if now - last_sent[0] < 0.2:
+                return
+            last_sent[0] = now
+            board_link.mav.wheel_distance_send(int(now * 1e6), 2, [0.5 * now] * 2 + [0] * 14)
+
+        self.context_push()
+        try:
+            self.install_message_hook_context(send_from_board)
+            self.delay_sim_time(10, reason="stream two wheels")
+        finally:
+            self.context_pop()
+            board_link.close()
+
+        # the autopilot's own encoders are sent every fourth 50Hz loop,
+        # whatever the stream does.  EKF3 dates each sample at the middle of
+        # its interval and, of samples due in the same 12ms step, keeps only
+        # the last one sent, so the dates must rise by at least that much
+        dfreader = self.dfreader_for_current_onboard_log()
+        times = {}  # X position of a local wheel -> sample times
+        last_date = None
+        closest = None
+        while True:
+            m = dfreader.recv_match(type='RWOH')
+            if m is None:
+                break
+            if m.PX < -0.1:
+                times.setdefault(round(m.PX, 1), []).append(m.TS)
+            date = m.TS - int(500 * m.DT)
+            if last_date is not None:
+                if closest is None or date - last_date < closest:
+                    closest = date - last_date
+            last_date = date
+        self.progress("Closest dates of consecutive samples: %dms apart" % closest)
+        if closest < 12:
+            raise NotAchievedException("Consecutive samples dated %dms apart, so EKF3 drops one" % closest)
+        if sorted(times.keys()) != [-0.3, -0.2]:
+            raise NotAchievedException("Expected samples from both local wheels, got %s" % str(times.keys()))
+        for x, t in times.items():
+            longest = max(t1 - t0 for t0, t1 in zip(t[10:], t[11:]))
+            self.progress("Local wheel at x=%.1f: %u samples, longest interval %ums" % (x, len(t), longest))
+            if longest > 150:
+                raise NotAchievedException("Local wheel at x=%.1f waited %ums for EKF3" % (x, longest))
+
+    def MAVLinkWheelEncoderRateControl(self):
+        '''wheel rate control falls back to plain throttle when its MAVLink wheel encoder readings stop or are corrupt'''
+        radius = 0.05
+        self.set_parameters({
+            "WENC_TYPE": 2,
+            "WENC_RADIUS": radius,
+            "WENC_POS_Y": -0.1,
+            "WENC2_TYPE": 2,
+            "WENC2_RADIUS": radius,
+            "WENC2_POS_Y": 0.1,
+            "WRC_ENABLE": 1,
+            "SERVO1_FUNCTION": 73,  # throttle left
+            "SERVO3_FUNCTION": 74,  # throttle right
+        })
+        self.reboot_sitl()
+        trim = self.get_parameter("SERVO1_TRIM")
+        top = self.get_parameter("SERVO1_MAX")
+
+        board_link = mavutil.mavlink_connection(
+            self.sitl_serial_endpoint(2),
+            source_system=self.sysid_thismav(),
+            source_component=mavutil.mavlink.MAV_COMP_ID_PERIPHERAL,
+        )
+        # both wheels turn at 30rad/s, much faster than the half throttle
+        # demand of 6rad/s, so rate control holds the throttle near neutral
+        wheel_speed = 30 * radius
+        board = {"streaming": True, "corrupt": False, "last_sent": 0}
+
+        def send_from_board(mav, m):
+            now = self.get_sim_time_cached()
+            if not board["streaming"] or now - board["last_sent"] < 0.1:
+                return
+            board["last_sent"] = now
+            distance = float('nan') if board["corrupt"] else wheel_speed * now
+            board_link.mav.wheel_distance_send(int(now * 1e6), 2, [distance] * 2 + [0] * 14)
+
+        self.context_push()
+        try:
+            self.install_message_hook_context(send_from_board)
+            self.change_mode("MANUAL")
+            self.wait_ready_to_arm()
+            self.arm_vehicle()
+            self.set_rc(3, 1700)  # half throttle
+
+            def median_output(reason):
+                # the rate is taken from the last two readings, so bursty
+                # message arrival in SITL makes the output spike; use the
+                # median over two seconds
+                self.delay_sim_time(1, reason=reason)
+                values = []
+                tstart = self.get_sim_time()
+                while self.get_sim_time_cached() - tstart < 2:
+                    values.append(self.assert_receive_message('SERVO_OUTPUT_RAW', timeout=5).servo1_raw)
+                value = sorted(values)[len(values) // 2]
+                self.progress("Median throttle output %u" % value)
+                return value
+
+            held_back = trim + 0.15 * (top - trim)
+            plain = trim + 0.25 * (top - trim)
+
+            self.start_subtest("Rate control holds back the throttle of fast wheels")
+            self.delay_sim_time(2, reason="let rate control settle")
+            if median_output("rate control") > held_back:
+                raise NotAchievedException("Rate control did not hold back the throttle")
+
+            self.start_subtest("When the readings stop it falls back to plain throttle")
+            board["streaming"] = False
+            plain_output = median_output("readings stopped")
+            if plain_output < plain:
+                raise NotAchievedException("Throttle did not fall back when the readings stopped")
+
+            self.start_subtest("When the readings are corrupt it falls back to plain throttle")
+            board["streaming"] = True
+            self.delay_sim_time(2, reason="let rate control settle")
+            if median_output("rate control") > held_back:
+                raise NotAchievedException("Rate control did not hold back the throttle")
+            board["corrupt"] = True
+            # rate control still running on a stale rate would move the
+            # output away from plain throttle
+            if abs(median_output("readings corrupt") - plain_output) > 10:
+                raise NotAchievedException("Throttle did not fall back when the readings were corrupt")
+
+            self.set_rc(3, 1500)
+            self.disarm_vehicle()
+        finally:
+            self.context_pop()
+            board_link.close()
 
     def test_poly_fence_object_avoidance_guided_two_squares(self, target_system=1, target_component=1):
         self.start_subtest("Ensure we can steer around obstacles in guided mode")
@@ -8708,6 +9041,9 @@ return update()
             # self.GCSRally,  # enable me in 2026, needs MAVProxy fixes
             self.MotorTest,
             self.WheelEncoders,
+            self.MAVLinkWheelEncoders,
+            self.MAVLinkWheelEncodersMixed,
+            self.MAVLinkWheelEncoderRateControl,
             self.DataFlashOverMAVLink,
             self.DataFlash,
             self.SkidSteer,

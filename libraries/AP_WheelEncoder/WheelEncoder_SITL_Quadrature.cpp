@@ -52,20 +52,10 @@ void AP_WheelEncoder_SITL_Quadrature::update(void)
         speed *= -1;
     }
 
-    // distance from center of wheel axis to each wheel
-    const double half_wheelbase = ( fabsf(_frontend.get_pos_offset(0).y) + fabsf(_frontend.get_pos_offset(1).y) )/2.0f;
-    if (is_zero(half_wheelbase)) {
-        GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "WheelEncoder: wheel offset not set!");
-    }
-
-    if (_state.instance == 0) { 
-        speed = speed - turn_rate * half_wheelbase; // for left wheel
-    } else if (_state.instance == 1) {
-        speed = speed + turn_rate * half_wheelbase; // for right wheel
-    } else {
-        AP_HAL::panic("Invalid wheel encoder instance");
-        return; // invalid instance
-    }
+    // add the effect of turning at this wheel's position, so any number
+    // of wheels can be simulated.  Positive Y is to the right, so a wheel
+    // on the right slows in a right (positive yaw rate) turn
+    speed -= turn_rate * _frontend.get_pos_offset(_state.instance).y;
 
     const double radius = _frontend.get_wheel_radius(_state.instance);
     if (is_zero(radius)) { // avoid divide by zero
