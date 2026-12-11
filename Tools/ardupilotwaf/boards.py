@@ -1570,6 +1570,8 @@ class LinuxBoard(Board):
         if self.with_can:
             env.DEFINES.update(CANARD_MULTI_IFACE=1,
                                CANARD_IFACE_ALL = 0x3)
+            if cfg.env.CANARD_ENABLE_CANFD:
+                env.DEFINES.update(CANARD_ENABLE_CANFD=1)
 
         if cfg.options.apstatedir:
             cfg.define('AP_STATEDIR', cfg.options.apstatedir)

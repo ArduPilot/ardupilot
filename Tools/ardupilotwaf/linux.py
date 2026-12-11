@@ -54,6 +54,11 @@ def configure(cfg):
         cfg.fatal("Failed to process hwdef.dat")
     hal_common.process_hwdef_results(cfg, hwdef_obj)
 
+    # libcanard is C code built without hwdef.h; it must see the same
+    # CANARD_ENABLE_CANFD as the C++ code or CanardCANFrame differs in
+    # layout between the two and every transmitted frame is corrupt
+    env.CANARD_ENABLE_CANFD = int(hwdef_obj.intdefines.get('CANARD_ENABLE_CANFD', 0))
+
 
 def generate_hwdef_h(env):
     '''run linux_hwdef.py'''
