@@ -209,12 +209,23 @@ void AP_Mission::resume()
     // re-entering AUTO mode and the nav_cmd callback needs to be run
     // to setup the current target waypoint
 
+    // Stash landing and return path flags to restore as set_current_cmd clears them
+    const bool in_landing_sequence = _flags.in_landing_sequence;
+    const bool in_return_path = _flags.in_return_path;
+
+    bool set_ok = false;
     if (_flags.do_cmd_loaded && _do_cmd.index != AP_MISSION_CMD_INDEX_NONE) {
         // restart the active do command, which will also load the nav command for us
-        set_current_cmd(_do_cmd.index);
+        set_ok = set_current_cmd(_do_cmd.index);
     } else if (_flags.nav_cmd_loaded) {
         // restart the active nav command
-        set_current_cmd(_nav_cmd.index);
+        set_ok = set_current_cmd(_nav_cmd.index);
+    }
+
+    // If set worked and the mission was force resumed then we can restore flags
+    if (set_ok && _force_resume) {
+        _flags.in_landing_sequence |= in_landing_sequence;
+        _flags.in_return_path |= in_return_path;
     }
 
     // Note: if there is no active command then the mission must have been stopped just after the previous nav command completed
