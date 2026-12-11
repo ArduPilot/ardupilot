@@ -347,8 +347,6 @@ void AP_MotorsMulticopter::output_min()
 // update the throttle input filter
 void AP_MotorsMulticopter::update_throttle_filter()
 {
-    const float last_thr = _throttle_filter.get();
-
     if (armed()) {
         _throttle_filter.apply(_throttle_in, _dt_s);
         // constrain filtered throttle
@@ -363,11 +361,8 @@ void AP_MotorsMulticopter::update_throttle_filter()
         _throttle_filter.reset(0.0f);
     }
 
-    float new_thr = _throttle_filter.get();
-
-    if (!is_equal(last_thr, new_thr)) {
-        _throttle_slew.update(new_thr, AP_HAL::micros());
-    }
+    // Always update, so that the slope decays to zero when the throttle is constant.
+    _throttle_slew.update(_throttle_filter.get(), AP_HAL::micros());
 
     // calculate slope normalized from per-micro
     const float rate = fabsf(_throttle_slew.slope() * 1e6);
