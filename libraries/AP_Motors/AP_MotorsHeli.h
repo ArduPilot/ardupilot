@@ -130,6 +130,12 @@ public:
     //return zero lift collective position
     float get_coll_mid() const { return _collective_zero_thrust_pct; }
 
+    //return zero lift collective position
+    float get_coll_land_min() const { return _collective_land_min_pct; }
+
+    // set_collective_for_landing - limits collective from going too low if we know we are landed
+    bool get_collective_for_landing(void) { return _heliflags.landing_collective; }
+
     // enum for heli optional features
     enum class HeliOption {
         USE_LEAKY_I                     = (1<<0),   // 1
