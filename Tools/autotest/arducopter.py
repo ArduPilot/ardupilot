@@ -20255,6 +20255,159 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
                 "(delta %.6f deg)" %
                 (baseline_lat, m.lat, lat_change_deg))
 
+    def EK3_NoHorizontalSourceStopsAiding(self):
+        '''A switch to a source set with no horizontal source stops aiding at once'''
+        # set 2 measures the velocity with optical flow, set 3 has nothing horizontal
+        self.set_parameters({
+            "SIM_FLOW_ENABLE": 1,
+            "FLOW_TYPE": 10,
+            "EK3_SRC2_POSXY": 0,
+            "EK3_SRC2_VELXY": 5,
+            "EK3_SRC2_POSZ": 1,
+            "EK3_SRC2_VELZ": 0,
+            "EK3_SRC2_YAW": 1,
+            "EK3_SRC3_POSXY": 0,
+            "EK3_SRC3_VELXY": 0,
+            "EK3_SRC3_POSZ": 1,
+            "EK3_SRC3_VELZ": 0,
+            "EK3_SRC3_YAW": 1,
+        })
+        self.set_analog_rangefinder_parameters()
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+        self.context_collect('STATUSTEXT')
+        self.takeoff(4, mode='LOITER')
+        self.change_mode('ALT_HOLD')
+
+        self.start_subtest("from absolute aiding")
+        self.context_clear_collection('STATUSTEXT')
+        self.run_cmd(mavutil.mavlink.MAV_CMD_SET_EKF_SOURCE_SET, p1=3)
+        self.wait_statustext("EKF3 IMU0 stopped aiding", check_context=True, timeout=30)
+
+        self.start_subtest("from relative aiding")
+        self.context_clear_collection('STATUSTEXT')
+        self.run_cmd(mavutil.mavlink.MAV_CMD_SET_EKF_SOURCE_SET, p1=2)
+        self.wait_statustext("EKF3 IMU0 started relative aiding", check_context=True, timeout=10)
+        self.context_clear_collection('STATUSTEXT')
+        self.run_cmd(mavutil.mavlink.MAV_CMD_SET_EKF_SOURCE_SET, p1=3)
+        self.wait_statustext("EKF3 IMU0 stopped aiding", check_context=True, timeout=30)
+
+        self.run_cmd(mavutil.mavlink.MAV_CMD_SET_EKF_SOURCE_SET, p1=1)
+        self.wait_statustext("EKF3 IMU0 is using GPS", check_context=True, timeout=10)
+        self.change_mode('LOITER')
+        self.do_RTL()
+
+        # time each switch to set 3 to the stop from the log, both logged on the autopilot's clock
+        dfreader = self.dfreader_for_current_onboard_log()
+        switch_us = None
+        delays = []
+        while True:
+            m = dfreader.recv_match(type=['EV', 'MSG'])
+            if m is None:
+                break
+            if m.get_type() == 'EV' and m.Id == 87:    # EK3_SOURCES_SET_TO_TERTIARY
+                switch_us = m.TimeUS
+            elif switch_us is not None and m.get_type() == 'MSG' and m.Message == "EKF3 IMU0 stopped aiding":
+                delays.append((m.TimeUS - switch_us) * 1e-6)
+                switch_us = None
+        self.progress("stopped aiding %s s after each switch" % ", ".join("%.2f" % d for d in delays))
+        if len(delays) != 2 or max(delays) > 0.5:
+            raise NotAchievedException("expected aiding to stop at both switches, got %s" % delays)
+        self.reboot_sitl()
+
+    def EK3_NoHorizontalSourceReportsNoPosition(self):
+        '''After a switch to a set with no horizontal source the EKF reports no position'''
+        # Nothing on the set measures the horizontal position or velocity, so dead reckoning
+        # on it can only grow its error. The copter holds in LOITER on GPS and switches to a
+        # set with only compass and baro, with an accel bias the EKF has not learned of
+        # 0.3 m/s/s, the size of the error a real copter on such a set showed (over 1 m/s
+        # of velocity error within 7 s). LOITER, the fence and the GCS trust any horizontal
+        # position the EKF still reports or AHRS still gives, so both must stop at the switch.
+        # Reports in the first second after the command is acknowledged may predate the
+        # switch reaching the EKF.
+        grace_s = 1
+        self.set_parameters({
+            "EK3_SRC2_POSXY": 0,
+            "EK3_SRC2_VELXY": 0,
+            "EK3_SRC2_POSZ": 1,   # baro
+            "EK3_SRC2_VELZ": 0,
+            "EK3_SRC2_YAW": 1,    # compass
+        })
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+        self.takeoff(10, mode='LOITER')
+        self.delay_sim_time(10, reason="hold on GPS")
+        horiz_pos = mavutil.mavlink.EKF_POS_HORIZ_ABS | mavutil.mavlink.EKF_POS_HORIZ_REL
+        state = {
+            "observing": False,
+            "t_switch": None,       # when the source set command was acknowledged
+            "last_report_t": None,
+            "max_gap_s": 0,
+            "sim": None,
+            "claimed": False,
+            "claimed_s": 0,         # how long after the switch a status report claimed a position
+            "published_s": 0,       # how long after the switch AHRS still gave a position
+            "max_error_m": 0,
+        }
+
+        def check_position(mav, m):
+            # every message, including those the waits below consume
+            if not state["observing"]:
+                return
+            mtype = m.get_type()
+            if mtype == 'COMMAND_ACK' and m.command == mavutil.mavlink.MAV_CMD_SET_EKF_SOURCE_SET:
+                state["t_switch"] = self.get_sim_time_cached()
+                state["last_report_t"] = state["t_switch"]
+            elif mtype == 'SIMSTATE':
+                state["sim"] = m
+            elif state["t_switch"] is None:
+                return
+            elif mtype == 'EKF_STATUS_REPORT':
+                now = self.get_sim_time_cached()
+                state["max_gap_s"] = max(state["max_gap_s"], now - state["last_report_t"])
+                state["last_report_t"] = now
+                state["claimed"] = bool(m.flags & horiz_pos)
+                if state["claimed"]:
+                    state["claimed_s"] = now - state["t_switch"]
+            elif mtype == 'LOCAL_POSITION_NED':
+                state["published_s"] = self.get_sim_time_cached() - state["t_switch"]
+                if not state["claimed"]:
+                    return
+                # where the copter really is, relative to where it switched, north and east
+                sim = state["sim"]
+                true_n = (sim.lat - switch_sim.lat) * 1.0e-7 * 111319.5
+                true_e = ((sim.lng - switch_sim.lng) * 1.0e-7 * 111319.5 *
+                          math.cos(math.radians(switch_sim.lat * 1.0e-7)))
+                error = math.hypot((m.x - switch_ekf.x) - true_n, (m.y - switch_ekf.y) - true_e)
+                state["max_error_m"] = max(state["max_error_m"], error)
+
+        self.install_message_hook_context(check_position)
+        self.set_parameters({
+            "SIM_ACC1_BIAS_X": 0.3,
+            "SIM_ACC2_BIAS_X": 0.3,
+            "SIM_ACC3_BIAS_X": 0.3,
+        })
+        self.assert_mode('LOITER')
+        if not self.assert_receive_message('EKF_STATUS_REPORT').flags & mavutil.mavlink.EKF_POS_HORIZ_ABS:
+            raise NotAchievedException("no GPS position before the switch")
+        switch_sim = self.assert_receive_message('SIMSTATE')
+        switch_ekf = self.assert_receive_message('LOCAL_POSITION_NED')
+        state["sim"] = switch_sim
+        state["observing"] = True
+        self.run_cmd(mavutil.mavlink.MAV_CMD_SET_EKF_SOURCE_SET, p1=2)
+        self.wait_mode('LAND', timeout=60)
+        self.wait_disarmed(timeout=120)
+        state["observing"] = False
+        # a gap in the status reports could hide a position claimed through it
+        state["max_gap_s"] = max(state["max_gap_s"], self.get_sim_time_cached() - state["last_report_t"])
+        result = ("position reported valid for %.1f s after the switch, its error growing by up to %.1f m, "
+                  "and given for %.1f s" % (state["claimed_s"], state["max_error_m"], state["published_s"]))
+        self.progress("%s (longest gap between status reports %.2f s)" % (result, state["max_gap_s"]))
+        if state["max_gap_s"] > grace_s:
+            raise NotAchievedException("no EKF status report for %.1f s after the switch" % state["max_gap_s"])
+        if state["claimed_s"] > grace_s or state["published_s"] > grace_s:
+            raise NotAchievedException(result)
+
     def EKFSource(self):
         '''Check EKF Source Prearms work'''
         self.wait_ready_to_arm()
@@ -23849,6 +24002,8 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.EKFSource,
             self.HeightKeptOnAidingLossWithAltOffset,
             self.HeightKeptOnAidingLossWithOgnHgtMask,
+            self.EK3_NoHorizontalSourceStopsAiding,
+            self.EK3_NoHorizontalSourceReportsNoPosition,
             self.AHRSSwitchBackendPositionReset,
             self.EK3YawAlignEachTakeoff,
             self.EKFYawResetLogged,
