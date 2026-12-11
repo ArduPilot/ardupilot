@@ -101,7 +101,7 @@ static const eventmask_t EVT_TRANSMIT_UNBUFFERED = EVENT_MASK(3);
 #endif
 
 #ifndef HAL_UART_STACK_SIZE
-#define HAL_UART_STACK_SIZE 320
+#define HAL_UART_STACK_SIZE 384
 #endif
 
 #ifndef HAL_UART_RX_STACK_SIZE
@@ -1331,6 +1331,8 @@ void UARTDriver::_tx_timer_tick(void)
 /*
   change flow control mode for port
  */
+// @StackCallLimit: 2
+// RTS_DE can fall back to DISABLE, whose case makes no recursive call.
 void UARTDriver::_set_flow_control(enum flow_control flowcontrol)
 {
     if (sdef.is_usb) {

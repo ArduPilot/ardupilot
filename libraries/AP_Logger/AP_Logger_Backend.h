@@ -256,6 +256,9 @@ protected:
     AP_Logger_RateLimiter *rate_limiter;
 
 private:
+    bool Write_buffer(uint8_t *buffer, uint8_t msg_type, const char *fmt, uint8_t msg_len,
+                      va_list arg_list, bool is_critical, bool is_streaming);
+
     // statistics support
     struct df_stats {
         uint16_t blocks;

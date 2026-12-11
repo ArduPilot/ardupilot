@@ -29,6 +29,7 @@
 #include <GCS_MAVLink/GCS.h>
 #include <GCS_MAVLink/GCS_MAVLink.h>
 #include <AP_InertialSensor/AP_InertialSensor_rate_config.h>
+#include <AP_Notify/AP_Notify.h>
 
 #include <stdio.h>
 
@@ -546,17 +547,43 @@ void AP_BoardConfig::init_safety()
   notify user of a fatal startup error related to available sensors. 
 */
 bool AP_BoardConfig::_in_error_loop;
+bool AP_BoardConfig::_error_loop_in_main;
 
 void AP_BoardConfig::throw_error(const char *err_type, const char *fmt, va_list arg)
 {
-    _in_error_loop = true;
+    const bool in_main = hal.scheduler->in_main_thread();
+    if (in_main) {
+        if (_error_loop_in_main) {
+            AP_HAL::panic("Recursive config error");
+        }
+        _error_loop_in_main = true;
+    }
+    if (__atomic_exchange_n(&_in_error_loop, true, __ATOMIC_SEQ_CST) && !in_main) {
+        // Another thread is already reporting a config error.
+        while (true) {
+            hal.scheduler->delay(1000);
+        }
+    }
+    throw_error_loop(err_type, fmt, arg);
+}
+
+// @StackCallLimit: 1
+// throw_error() stops a nested fatal error before it can enter this loop.
+void AP_BoardConfig::throw_error_loop(const char *err_type, const char *fmt, va_list arg)
+{
     /*
       to give the user the opportunity to connect to USB we keep
-      repeating the error.  The mavlink delay callback is initialised
-      before this, so the user can change parameters (and in
-      particular BRD_TYPE if needed)
+      repeating the error.  A restricted MAVLink receiver allows the user to
+      change parameters (and in particular BRD_TYPE if needed) without
+      running vehicle commands on a partially initialised system.
     */
+    // the delay callback and notify belong to the main thread
+    const bool in_main = hal.scheduler->in_main_thread();
+    if (in_main) {
+        hal.scheduler->register_delay_callback(nullptr, 5);
+    }
     uint32_t last_print_ms = 0;
+    uint32_t last_notify_ms = 0;
     while (true) {
         uint32_t now = AP_HAL::millis();
         if (now - last_print_ms >= 5000) {
@@ -577,11 +604,22 @@ void AP_BoardConfig::throw_error(const char *err_type, const char *fmt, va_list 
                 gcs().send_textv(MAV_SEVERITY_CRITICAL, printfmt, arg_copy);
                 va_end(arg_copy);
             }
+            GCS_SEND_TEXT(MAV_SEVERITY_CRITICAL, "Config Error: fix problem then reboot");
 #endif
         }
+        // Keep the delay callback's notification work without normal commands.
+        if (in_main && now - last_notify_ms >= 20) {
+            last_notify_ms = now;
+            AP_Notify *notify = AP_Notify::get_singleton();
+            if (notify != nullptr) {
+                notify->update();
+            }
+        }
 #if HAL_GCS_ENABLED
-        gcs().update_receive();
-        gcs().update_send();
+        if (in_main) {
+            gcs().update_receive_config_error();
+            gcs().update_send();
+        }
 #endif
         EXPECT_DELAY_MS(10);
         hal.scheduler->delay(5);

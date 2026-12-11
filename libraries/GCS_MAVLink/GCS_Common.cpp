@@ -1947,6 +1947,48 @@ void GCS_MAVLINK::raw_packetReceived(uint8_t framing_status,
     handle_message(msg);
 }
 
+/*
+  Receive only the MAVLink messages needed to recover from a fatal board
+  configuration error.  This deliberately avoids the normal vehicle message
+  dispatcher, which can run mission and mode handling on a partially
+  initialised vehicle.
+ */
+void GCS_MAVLINK::update_receive_config_error(uint32_t max_time_us)
+{
+    if (locked()) {
+        return;
+    }
+
+    if (!_port->is_owned_by_current_thread()) {
+        _port->begin(0);
+    }
+
+    mavlink_message_t msg;
+    mavlink_status_t status;
+    const uint32_t tstart_us = AP_HAL::micros();
+
+    status.packet_rx_drop_count = 0;
+
+    const uint16_t nbytes = _port->available();
+    for (uint16_t i = 0; i < nbytes; i++) {
+        const uint8_t c = (uint8_t)_port->read();
+        const uint8_t framing = mavlink_frame_char_buffer(channel_buffer(), channel_status(), c, &msg, &status);
+        if (framing == MAVLINK_FRAMING_OK) {
+            hal.util->persistent_data.last_mavlink_msgid = msg.msgid;
+            gcs_alternative_active[chan] = false;
+            GCS_MAVLINK::packetReceived(status, msg);
+            handle_config_error_message(status, msg);
+            hal.util->persistent_data.last_mavlink_msgid = 0;
+        }
+
+        if (framing == MAVLINK_FRAMING_OK || i % 100 == 0) {
+            if (AP_HAL::micros() - tstart_us > max_time_us) {
+                break;
+            }
+        }
+    }
+}
+
 void
 GCS_MAVLINK::update_receive(uint32_t max_time_us)
 {
@@ -2828,6 +2870,13 @@ void GCS::update_receive(void)
     update_passthru();
 }
 
+void GCS::update_receive_config_error(void)
+{
+    for (uint8_t i = 0; i < num_gcs(); i++) {
+        chan(i)->update_receive_config_error();
+    }
+}
+
 void GCS::send_mission_item_reached_message(uint16_t mission_index)
 {
     for (uint8_t i=0; i<num_gcs(); i++) {
@@ -2917,6 +2966,9 @@ void GCS::setup_uarts()
  */
 void GCS_MAVLINK::handle_set_mode(const mavlink_message_t &msg)
 {
+    if (hal.scheduler->in_delay_callback()) {
+        return;
+    }
     mavlink_set_mode_t packet;
     mavlink_msg_set_mode_decode(&msg, &packet);
 
@@ -3554,6 +3606,11 @@ void GCS_MAVLINK::send_vfr_hud()
  */
 MAV_RESULT GCS_MAVLINK::handle_preflight_reboot(const mavlink_command_int_t &packet, const mavlink_message_t &msg)
 {
+    const MAV_RESULT check_result = check_preflight_reboot();
+    if (check_result != MAV_RESULT_ACCEPTED) {
+        return check_result;
+    }
+
     if ((packet.target_component != MAV_COMP_ID_ALL) && (packet.target_component != mavlink_system.compid)) {
         // Make sure reboot/shutdown commands sent to a component don't cause the autopilot to reboot.
         return MAV_RESULT_DENIED;
@@ -3650,6 +3707,12 @@ MAV_RESULT GCS_MAVLINK::handle_preflight_reboot(const mavlink_command_int_t &pac
     }
 #endif // AP_POWEROFF_ENABLED && AP_VEHICLE_ENABLED
 
+    return reboot_vehicle(packet, msg, reboot_to_bootloader);
+}
+
+MAV_RESULT GCS_MAVLINK::reboot_vehicle(const mavlink_command_int_t &packet, const mavlink_message_t &msg,
+                                       bool reboot_to_bootloader)
+{
     // send ack before we reboot
     mavlink_msg_command_ack_send(chan, packet.command, MAV_RESULT_ACCEPTED,
                                  0, 0,
@@ -5431,7 +5494,7 @@ MAV_RESULT GCS_MAVLINK::try_command_long_as_command_int(const mavlink_command_lo
     mavlink_command_int_t command_int;
     convert_COMMAND_LONG_to_COMMAND_INT(packet, command_int, frame);
 
-    return handle_command_int_packet(command_int, msg);
+    return dispatch_command_int_packet(command_int, msg);
 }
 
 // returns a value suitable for COMMAND_INT.x or y based on a value
@@ -5525,6 +5588,103 @@ void GCS_MAVLINK::handle_command_long(const mavlink_message_t &msg)
 
 }
 #endif  // AP_MAVLINK_COMMAND_LONG_ENABLED
+
+void GCS_MAVLINK::handle_config_error_message(const mavlink_status_t &status, const mavlink_message_t &msg)
+{
+    mavlink_command_int_t command_int{};
+
+    switch (msg.msgid) {
+    case MAVLINK_MSG_ID_HEARTBEAT:
+    case MAVLINK_MSG_ID_PARAM_REQUEST_LIST:
+    case MAVLINK_MSG_ID_PARAM_SET:
+    case MAVLINK_MSG_ID_PARAM_REQUEST_READ:
+    case MAVLINK_MSG_ID_TIMESYNC:
+    case MAVLINK_MSG_ID_REQUEST_DATA_STREAM:
+#if AP_MAVLINK_FTP_ENABLED
+    case MAVLINK_MSG_ID_FILE_TRANSFER_PROTOCOL:
+#endif
+        break;
+
+    case MAVLINK_MSG_ID_COMMAND_LONG: {
+        mavlink_command_long_t command_long;
+        mavlink_msg_command_long_decode(&msg, &command_long);
+#if AP_MAVLINK_COMMAND_LONG_ENABLED
+        GCS_MAVLINK::convert_COMMAND_LONG_to_COMMAND_INT(command_long, command_int);
+#else
+        command_int.command = command_long.command;
+#endif
+        break;
+    }
+
+    case MAVLINK_MSG_ID_COMMAND_INT:
+        mavlink_msg_command_int_decode(&msg, &command_int);
+        break;
+
+    default:
+        return;
+    }
+
+    // Preserve normal target matching and source-system enforcement, but only
+    // after excluding messages which are unsafe during partial initialisation.
+    if (!routing.check_and_forward(MAVLINK_FRAMING_OK, *this, msg) ||
+        !accept_packet(status, msg)) {
+        return;
+    }
+
+    switch (msg.msgid) {
+    case MAVLINK_MSG_ID_HEARTBEAT:
+        handle_heartbeat(msg);
+        return;
+
+    case MAVLINK_MSG_ID_PARAM_REQUEST_LIST:
+    case MAVLINK_MSG_ID_PARAM_SET:
+    case MAVLINK_MSG_ID_PARAM_REQUEST_READ:
+        handle_common_param_message(msg);
+        return;
+
+    case MAVLINK_MSG_ID_TIMESYNC:
+        handle_timesync(msg);
+        return;
+
+    case MAVLINK_MSG_ID_REQUEST_DATA_STREAM:
+        if (!option_enabled(Option::NOSTREAMOVERRIDE)) {
+            handle_request_data_stream(msg);
+        }
+        return;
+
+#if AP_MAVLINK_FTP_ENABLED
+    case MAVLINK_MSG_ID_FILE_TRANSFER_PROTOCOL:
+        GCS_FTP::handle_file_transfer_protocol(msg, chan);
+        return;
+#endif
+
+    case MAVLINK_MSG_ID_COMMAND_LONG:
+#if !AP_MAVLINK_COMMAND_LONG_ENABLED
+        mavlink_msg_command_ack_send(chan, command_int.command, MAV_RESULT_COMMAND_INT_ONLY,
+                                     0, 0, msg.sysid, msg.compid);
+        return;
+#endif
+        FALLTHROUGH;
+
+    case MAVLINK_MSG_ID_COMMAND_INT:
+        break;
+
+    default:
+        return;
+    }
+
+    MAV_RESULT result = MAV_RESULT_DENIED;
+    if ((command_int.target_component == MAV_COMP_ID_ALL) ||
+        (command_int.target_component == mavlink_system.compid)) {
+        hal.util->persistent_data.last_mavlink_cmd = command_int.command;
+        result = handle_restricted_command(command_int, msg, MAV_RESULT_DENIED);
+        hal.util->persistent_data.last_mavlink_cmd = 0;
+    }
+    mavlink_msg_command_ack_send(chan, command_int.command, result,
+                                 0, 0,
+                                 msg.sysid,
+                                 msg.compid);
+}
 
 MAV_RESULT GCS_MAVLINK::handle_command_do_set_roi(const Location &roi_loc)
 {
@@ -5757,6 +5917,17 @@ MAV_RESULT GCS_MAVLINK::handle_command_do_follow(const mavlink_command_int_t &pa
 }
 #endif  // AP_MAVLINK_FOLLOW_HANDLING_ENABLED
 
+MAV_RESULT GCS_MAVLINK::handle_command_preflight_storage(const mavlink_command_int_t &packet)
+{
+    if (uint8_t(packet.param1) == PARAM_RESET_FACTORY_DEFAULT ||
+        uint8_t(packet.param1) == PARAM_RESET_ALL_DEFAULT) {
+        AP_Param::erase_all();
+        send_text(MAV_SEVERITY_WARNING, "All parameters reset, reboot board");
+        return MAV_RESULT_ACCEPTED;
+    }
+    return MAV_RESULT_DENIED;
+}
+
 MAV_RESULT GCS_MAVLINK::handle_command_int_packet(const mavlink_command_int_t &packet, const mavlink_message_t &msg)
 {
     switch (packet.command) {
@@ -5921,13 +6092,7 @@ MAV_RESULT GCS_MAVLINK::handle_command_int_packet(const mavlink_command_int_t &p
         return handle_command_preflight_calibration(packet, msg);
 
     case MAV_CMD_PREFLIGHT_STORAGE:
-        if (uint8_t(packet.param1) == PARAM_RESET_FACTORY_DEFAULT ||
-            uint8_t(packet.param1) == PARAM_RESET_ALL_DEFAULT) {
-            AP_Param::erase_all();
-            send_text(MAV_SEVERITY_WARNING, "All parameters reset, reboot board");
-            return MAV_RESULT_ACCEPTED;
-        }
-        return MAV_RESULT_DENIED;
+        return handle_command_preflight_storage(packet);
 
     case MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN:
         return handle_preflight_reboot(packet, msg);
@@ -6001,6 +6166,51 @@ MAV_RESULT GCS_MAVLINK::handle_command_int_packet(const mavlink_command_int_t &p
     return MAV_RESULT_UNSUPPORTED;
 }
 
+// a delay callback can run inside any task, including a command handler, so
+// only run commands there that cannot start long or recursive work. Other
+// messages are still handled
+MAV_RESULT GCS_MAVLINK::dispatch_command_int_packet(const mavlink_command_int_t &packet, const mavlink_message_t &msg)
+{
+    if (!hal.scheduler->in_delay_callback()) {
+        return handle_command_int_packet(packet, msg);
+    }
+    return handle_restricted_command(packet, msg, MAV_RESULT_TEMPORARILY_REJECTED);
+}
+
+MAV_RESULT GCS_MAVLINK::handle_restricted_command(const mavlink_command_int_t &packet, const mavlink_message_t &msg,
+                                                  MAV_RESULT rejected)
+{
+    switch (packet.command) {
+#if AP_ARMING_ENABLED
+    case MAV_CMD_COMPONENT_ARM_DISARM:
+        // allow disarming, but never arming
+        if (is_zero(packet.param1)) {
+            return handle_command_component_arm_disarm(packet);
+        }
+        break;
+#endif
+    case MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN:
+        return handle_preflight_reboot(packet, msg);
+    case MAV_CMD_PREFLIGHT_STORAGE:
+        return handle_command_preflight_storage(packet);
+    case MAV_CMD_DO_FLIGHTTERMINATION:
+        return handle_flight_termination(packet);
+    case MAV_CMD_REQUEST_MESSAGE:
+        return handle_command_request_message(packet);
+    case MAV_CMD_SET_MESSAGE_INTERVAL:
+        return handle_command_set_message_interval(packet);
+#if AP_MAVLINK_MAV_CMD_GET_MESSAGE_INTERVAL_ENABLED
+    case MAV_CMD_GET_MESSAGE_INTERVAL:
+        return handle_command_get_message_interval(packet);
+#endif
+#if AP_MAVLINK_MAV_CMD_REQUEST_AUTOPILOT_CAPABILITIES_ENABLED
+    case MAV_CMD_REQUEST_AUTOPILOT_CAPABILITIES:
+        return handle_command_request_autopilot_capabilities(packet);
+#endif
+    }
+    return rejected;
+}
+
 void GCS_MAVLINK::handle_command_int(const mavlink_message_t &msg)
 {
     // decode packet
@@ -6017,7 +6227,7 @@ void GCS_MAVLINK::handle_command_int(const mavlink_message_t &msg)
 
     hal.util->persistent_data.last_mavlink_cmd = packet.command;
 
-    const MAV_RESULT result = handle_command_int_packet(packet, msg);
+    const MAV_RESULT result = dispatch_command_int_packet(packet, msg);
 
     // send ACK or NAK
     mavlink_msg_command_ack_send(chan, packet.command, result,
