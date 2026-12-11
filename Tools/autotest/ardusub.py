@@ -2060,6 +2060,37 @@ class AutoTestSub(vehicle_test_suite.TestSuite):
         if len(failures):
             raise NotAchievedException("; ".join(failures))
 
+    def GuidedAttitudeForwardLatch(self):
+        '''check forward stick in ALT_HOLD does not keep driving guided attitude control'''
+        self.dive(-5, mode='ALT_HOLD')
+        self.set_rc(Joystick.Forward, 1800)
+        self.wait_groundspeed(0.5, 5, minimum_duration=1, timeout=30)
+
+        q = mavextra.euler_to_quat([0, 0, self.assert_receive_message('ATTITUDE').yaw])
+
+        def send_attitude_target(*args):
+            self.mav.mav.set_attitude_target_send(
+                0,  # timestamp
+                self.sysid_thismav(), 1,  # target IDs
+                (mavutil.mavlink.ATTITUDE_TARGET_TYPEMASK_BODY_ROLL_RATE_IGNORE |
+                 mavutil.mavlink.ATTITUDE_TARGET_TYPEMASK_BODY_PITCH_RATE_IGNORE |
+                 mavutil.mavlink.ATTITUDE_TARGET_TYPEMASK_BODY_YAW_RATE_IGNORE),
+                q,
+                0, 0, 0,  # (ignored) attitude rate targets
+                0.5  # Sub reads thrust as climb rate; 0.5 is zero climb, so hold depth
+            )
+
+        # send the first target with the mode change, so guided attitude
+        # control starts from the outputs ALT_HOLD left behind
+        self.send_cmd_do_set_mode('GUIDED')
+        send_attitude_target()
+        self.wait_mode('GUIDED')
+
+        # the forward stick is still held, but guided attitude control ignores it;
+        # nothing is driving the vehicle forward, so drag stops it
+        self.wait_groundspeed(0, 0.1, minimum_duration=5, timeout=60, called_function=send_attitude_target)
+        self.disarm_vehicle()
+
     def tests(self):
         '''return list of all tests'''
         ret = super(AutoTestSub, self).tests()
@@ -2116,6 +2147,7 @@ class AutoTestSub(vehicle_test_suite.TestSuite):
             self.GuidedPosVelAccel,
             self.GuidedAboveTerrain,
             self.DisarmMidRollRearm,
+            self.GuidedAttitudeForwardLatch,
         ])
 
         return ret
