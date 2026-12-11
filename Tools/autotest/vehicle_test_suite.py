@@ -16074,6 +16074,169 @@ switch value'''
         )
         self.end_subtest("Enable fence via MAVlite")
 
+    def CRSFMAVlite(self):
+        '''Test MAVlite over CRSF: a fake receiver on SERIAL5 sends MAVlite
+        requests in 0x80 frames (sub type 0xF4) and reads the replies'''
+        port = self.spare_network_port()
+        self.set_parameters({
+            "SERIAL5_PROTOCOL": 23,  # RC input, where the receiver is
+            "RC_PROTOCOLS": 512,     # CRSF only, not SITL's own RC input
+        })
+        self.customise_SITL_commandline([
+            "--serial5=tcp:%u" % port,
+        ])
+
+        def crc8(data):
+            crc = 0
+            for b in data:
+                crc ^= b
+                for _ in range(8):
+                    crc = ((crc << 1) ^ 0xD5) & 0xFF if crc & 0x80 else (crc << 1) & 0xFF
+            return crc
+
+        def frame(frame_type, payload):
+            body = bytes([frame_type]) + bytes(payload)
+            return bytes([0xC8, len(body) + 1]) + body + bytes([crc8(body)])
+
+        # 16 channels at mid stick: the receiver's RC frames are what let the
+        # flight controller send telemetry back
+        bits = 0
+        for i in range(16):
+            bits |= 992 << (11 * i)
+        rc_frame = frame(0x16, bits.to_bytes(22, "little"))
+
+        def mavlite_frame(msgid, body):
+            # destination flight controller, origin radio, sub type MAVlite
+            return frame(0x80, bytes([0xC8, 0xEA, 0xF4, len(body), msgid]) + bytes(body))
+
+        tstart = self.get_sim_time()
+        while True:
+            try:
+                sock = socket.create_connection(("127.0.0.1", port), timeout=1)
+                sock.setblocking(False)
+                break
+            except OSError:
+                if self.get_sim_time_cached() - tstart > 30:
+                    raise NotAchievedException("Could not connect to port %u" % port)
+                self.delay_sim_time(0.5, reason="SITL to open the port")
+
+        rxbuf = bytearray()
+
+        def pump(request=None, timeout=10):
+            '''send RC frames (and optionally one request), return the first
+            MAVlite reply (msgid, body) or None on timeout'''
+            nonlocal rxbuf
+            if request is not None:
+                sock.send(request)
+            tstart = self.get_sim_time()
+            while self.get_sim_time_cached() - tstart < timeout:
+                try:
+                    sock.send(rc_frame)
+                except BlockingIOError:
+                    pass
+                try:
+                    rxbuf += sock.recv(4096)
+                except BlockingIOError:
+                    pass
+                # frames: address, length, type, payload, crc
+                while len(rxbuf) >= 4:
+                    flen = rxbuf[1]
+                    if flen < 2 or flen > 62:
+                        rxbuf = rxbuf[1:]
+                        continue
+                    if len(rxbuf) < flen + 2:
+                        break
+                    body = bytes(rxbuf[2:flen+1])
+                    if crc8(body) != rxbuf[flen+1]:
+                        rxbuf = rxbuf[1:]
+                        continue
+                    rxbuf = rxbuf[flen+2:]
+                    if body[0] in (0x7F, 0x80) and len(body) >= 4 and body[1] == 0xF4:
+                        return (body[3], body[4:4+body[2]])
+                self.drain_mav(quiet=True)
+                self.delay_sim_time(0.02, reason="receiver frame interval")
+            return None
+
+        def request(msgid, body, want_msgid):
+            reply = pump(mavlite_frame(msgid, body))
+            if reply is None:
+                raise NotAchievedException("No MAVlite reply to msgid %u" % msgid)
+            if reply[0] != want_msgid:
+                raise NotAchievedException("Want msgid %u got %u" % (want_msgid, reply[0]))
+            return reply[1]
+
+        def param_value(body, name):
+            (value,) = struct.unpack("<f", body[0:4])
+            got_name = body[4:].decode('ascii')
+            if got_name != name:
+                raise NotAchievedException("Want %s got %s" % (name, got_name))
+            return value
+
+        def command_long(command, params, param_count=None):
+            if param_count is None:
+                param_count = len(params)
+            out = struct.pack("<HB", command, param_count)
+            for p in params:
+                out += struct.pack("<f", p)
+            return out
+
+        def run_cmd(command, params):
+            body = request(mavutil.mavlink.MAVLINK_MSG_ID_COMMAND_LONG,
+                           command_long(command, params),
+                           mavutil.mavlink.MAVLINK_MSG_ID_COMMAND_ACK)
+            (got_command, result) = struct.unpack("<HB", body)
+            if got_command != command or result != mavutil.mavlink.MAV_RESULT_ACCEPTED:
+                raise NotAchievedException("Bad COMMAND_ACK %u/%u" % (got_command, result))
+
+        self.progress("Waiting for CRSF telemetry")
+        if pump(timeout=5) is not None:
+            raise NotAchievedException("MAVlite reply without a request")
+
+        self.start_subtest("Get parameter via MAVlite over CRSF")
+        name = "STAB_PITCH_DOWN"
+        self.set_parameter(name, 97.21)
+        got = param_value(request(mavutil.mavlink.MAVLINK_MSG_ID_PARAM_REQUEST_READ,
+                                  name.encode(),
+                                  mavutil.mavlink.MAVLINK_MSG_ID_PARAM_VALUE), name)
+        if abs(got - 97.21) > 0.00001:
+            raise NotAchievedException("Got %f via MAVlite" % got)
+
+        self.start_subtest("Set parameter via MAVlite over CRSF")
+        got = param_value(request(mavutil.mavlink.MAVLINK_MSG_ID_PARAM_SET,
+                                  struct.pack("<f", 91.67) + name.encode(),
+                                  mavutil.mavlink.MAVLINK_MSG_ID_PARAM_VALUE), name)
+        if abs(got - 91.67) > 0.00001:
+            raise NotAchievedException("Echoed %f" % got)
+        self.assert_parameter_value(name, 91.67, epsilon=0.00001)
+
+        self.start_subtest("Change mode via MAVlite over CRSF")
+        run_cmd(mavutil.mavlink.MAV_CMD_DO_SET_MODE, [mavutil.mavlink.PLANE_MODE_MANUAL])
+        self.wait_mode("MANUAL")
+        run_cmd(mavutil.mavlink.MAV_CMD_DO_SET_MODE, [mavutil.mavlink.PLANE_MODE_FLY_BY_WIRE_A])
+        self.wait_mode("FBWA")
+
+        self.start_subtest("Short COMMAND_LONG is ignored")
+        # says 7 params, carries one: must not run with whatever follows in the buffer
+        short = command_long(mavutil.mavlink.MAV_CMD_DO_SET_MODE,
+                             [mavutil.mavlink.PLANE_MODE_MANUAL],
+                             param_count=7)
+        reply = pump(mavlite_frame(mavutil.mavlink.MAVLINK_MSG_ID_COMMAND_LONG, short), timeout=5)
+        if reply is not None:
+            raise NotAchievedException("Short COMMAND_LONG answered (msgid %u)" % reply[0])
+        # keep the receiver's RC frames coming, or RC failsafe changes the mode
+        pump(timeout=2)
+        self.assert_mode("FBWA")
+
+        self.start_subtest("Still answering after the short message")
+        got = param_value(request(mavutil.mavlink.MAVLINK_MSG_ID_PARAM_REQUEST_READ,
+                                  name.encode(),
+                                  mavutil.mavlink.MAVLINK_MSG_ID_PARAM_VALUE), name)
+        if abs(got - 91.67) > 0.00001:
+            raise NotAchievedException("Got %f via MAVlite" % got)
+
+        sock.close()
+        self.reboot_sitl()
+
     def tfs_validate_gps_alt(self, value):
         self.progress("validating gps altitude (0x%02x)" % value)
         alt_m = value * 0.01 # cm -> m
