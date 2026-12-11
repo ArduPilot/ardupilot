@@ -30,6 +30,7 @@
 #include <AP_HAL/AP_HAL.h>
 #include <AP_HAL/utility/OwnPtr.h>
 
+#include "DevicePaths.h"
 #include "GPIO.h"
 #include "PollerThread.h"
 #include "Scheduler.h"
@@ -81,7 +82,7 @@ public:
     void start_cb() override;
     void end_cb() override;
 
-    void open(uint16_t subdev);
+    bool open(uint16_t subdev);
 
     PollerThread thread;
     Semaphore sem;
@@ -115,20 +116,32 @@ void SPIBus::end_cb()
 }
 
 
-void SPIBus::open(uint16_t subdev)
+bool SPIBus::open(uint16_t subdev)
 {
     /* Already open by another device */
     if (fd[subdev] >= 0) {
-        return;
+        return true;
     }
 
-    char path[32];
-    snprintf(path, sizeof(path), "/dev/spidev%u.%u", bus, subdev);
+    char path[256];
+    switch (DevicePaths::spi(bus, subdev, path, sizeof(path))) {
+    case DevicePaths::Result::NOT_MAPPED:
+        snprintf(path, sizeof(path), "/dev/spidev%u.%u", bus, subdev);
+        break;
+    case DevicePaths::Result::FOUND:
+        break;
+    case DevicePaths::Result::MISSING:
+        // the device's driver sees a failed probe instead of a panic, so a
+        // desktop board starts without the adapter plugged in
+        fprintf(stderr, "SPI: bus %u.%u: %s not present\n", bus, subdev, path);
+        return false;
+    }
     fd[subdev] = ::open(path, O_RDWR | O_CLOEXEC);
     if (fd[subdev] < 0) {
         AP_HAL::panic("SPI: unable to open SPI bus %s: %s",
                       path, strerror(errno));
     }
+    return true;
 }
 
 
@@ -401,7 +414,9 @@ AP_HAL::SPIDevice *
 SPIDeviceManager::_create_device(SPIBus &b, SPIDesc &desc) const
 {
     // Ensure bus is open
-    b.open(desc.subdev);
+    if (!b.open(desc.subdev)) {
+        return nullptr;
+    }
 
     auto *dev = NEW_NOTHROW SPIDevice(b, desc);
     if (!dev) {

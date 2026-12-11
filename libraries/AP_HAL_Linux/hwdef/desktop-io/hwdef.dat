@@ -1,0 +1,65 @@
+# Desktop x86 Linux with real peripherals behind a USB I/O bridge
+#
+# Not a flight board. It runs ArduPilot on a PC to bring up and debug
+# sensors and other peripherals through the standard Linux interfaces of a
+# USB bridge (DLN2: spidev, i2c-dev, IIO ADC, CDC-ACM serial), e.g.
+# https://github.com/ipmgroup/usb-bridge or a Pico USB I/O board.
+#
+# Bus numbers of a USB adapter change with every plug-in, so the logical
+# buses below are mapped to the stable udev links /dev/dln2/<kind>-<serial>
+# (HAL_LINUX_DEVICE_PATHS). The first bridge found is used; pin one with
+#   --bus-path spi0.0=/dev/dln2/spidev-<serial>,i2c0=/dev/dln2/i2c-<serial>
+# A mapped bus never falls back to the host's own adapters, and only the
+# bridge bus is probed, so ArduPilot never touches the PC's SMBus/DDC.
+#
+# Serial ports are given on the command line, e.g.
+#   --serial0 udp:127.0.0.1:14550 --serial3 /dev/dln2/uart0-<serial>
+#
+# Runs as a normal user (plugdev/dialout); without CAP_SYS_NICE it runs
+# without realtime scheduling.
+#
+# Test setup: ADA Pilot carrier sensors (ICM-42670-P on SPI, DPS310 and
+# BMM150 on I2C, SAM-M8Q on uart0). Sensor rotations are not verified yet.
+
+include ../linux/hwdef.dat
+
+define AP_HAL_LINUX_REALTIME_OPTIONAL 1
+
+# logical bus -> device path
+define HAL_LINUX_DEVICE_PATHS "spi0.0=/dev/dln2/spidev-*,i2c0=/dev/dln2/i2c-*,can0=can0"
+# buses not listed above are never opened (no host SMBus/DDC/spidev)
+define HAL_LINUX_DEVICE_PATHS_STRICT 1
+
+# I2C: only logical bus 0 (the bridge); it counts as internal
+define HAL_LINUX_I2C_BUS_MASK 0x1
+define HAL_LINUX_I2C_INTERNAL_BUS_MASK 0x1
+define HAL_LINUX_I2C_EXTERNAL_BUS_MASK 0x0
+
+# SPI devices
+#              NAME         BUS SUBDEV MODE        BPW CS_PIN        LOWSPD HIGHSPD
+LINUX_SPIDEV   "icm42670"   0   0      SPI_MODE_0  8   SPI_CS_KERNEL 1*MHZ  8*MHZ
+
+# IMU: ICM-42670-P
+IMU Invensensev3 SPI:icm42670 ROTATION_NONE
+
+# Baro: DPS310 (SDO high)
+BARO DPS310 I2C:0:0x77
+
+# Compass: BMM150 at 0x10, on the board
+COMPASS BMM150 I2C:0:0x10 false ROTATION_NONE
+define AP_COMPASS_PROBING_ENABLED 1
+
+# CAN: SocketCAN interface (PCAN-USB FD, gs_usb, ...), mapped as can0 above.
+# The base linux hwdef uses vcanN; real hardware here. Bring the interface
+# up first (needs root once): ip link set can0 up type can bitrate 1000000
+undef HAL_LINUX_USE_VIRTUAL_CAN
+define HAL_LINUX_USE_VIRTUAL_CAN 0
+undef HAL_NUM_CAN_IFACES
+define HAL_NUM_CAN_IFACES 1
+
+# ADC: bridge IIO device found by name, raw counts times its "scale"
+# attribute. dln2-adc reports scale in volts per LSB (3.3 V / 1024), not
+# the millivolts of the IIO ABI. Pin N = in_voltageN_raw (BATT_VOLT_PIN etc.)
+define HAL_LINUX_ANALOGIN_IIO_ENABLED 1
+define AP_HAL_LINUX_ANALOGIN_IIO_NAME "dln2-adc"
+define AP_HAL_LINUX_ANALOGIN_IIO_SCALE_UNIT 1.0f
