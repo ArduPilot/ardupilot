@@ -7892,6 +7892,21 @@ return update()
                 if m.interval_us != interval_us:
                     raise NotAchievedException(f"Unexpected interval_us (want={interval_us}, got={m.interval_us})")
 
+    def ScriptingGPSBindings(self):
+        """Check GPS instance bounds with no detected receivers."""
+        self.set_parameters({"SCR_ENABLE": 1, "GPS1_TYPE": 0, "GPS2_TYPE": 0})
+        self.install_script_content_context("test-gps-bindings.lua", """
+assert(gps:num_sensors() == 0)
+assert(gps:status(1) == gps.NO_GPS)
+-- Standard SITL has two receivers and one blended slot.
+local ok, err = pcall(function() return gps:status(3) end)
+assert(not ok and err:match("bad argument.*out of range"))
+gcs:send_text(6, "GPS binding checks passed")
+""")
+        self.context_collect("STATUSTEXT")
+        self.reboot_sitl()
+        self.wait_statustext("GPS binding checks passed", check_context=True)
+
     def ScriptingLocationBindings(self):
         '''test scripting bindings'''
         self.install_script_content_context("test-scripting-bindings.lua", """
@@ -8767,6 +8782,7 @@ return update()
             self.MAVLinkTimesyncRTT,
             self.NetworkingWebServerPPP,
             self.RTL_SPEED,
+            self.ScriptingGPSBindings,
             self.ScriptingLocationBindings,
             self.MissionRetransfer,
             self.FenceFullAndPartialTransfer,
