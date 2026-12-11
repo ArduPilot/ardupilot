@@ -148,16 +148,17 @@ void GCS_MAVLINK_Tracker::send_nav_controller_output() const
 {
 	float alt_diff = (tracker.g.alt_source == ALT_SOURCE_BARO) ? tracker.nav_status.alt_difference_baro : tracker.nav_status.alt_difference_gps;
 
-    mavlink_msg_nav_controller_output_send(
-        chan,
-        0,
-        tracker.nav_status.pitch,
-        tracker.nav_status.bearing,
-        tracker.nav_status.bearing,
-        MIN(tracker.nav_status.distance, UINT16_MAX),
-        alt_diff,
-        0,
-        0);
+    mavlink_nav_controller_output_t pkt {};
+    pkt.nav_roll = 0;
+    pkt.nav_pitch = tracker.nav_status.pitch;
+    pkt.nav_bearing = tracker.nav_status.bearing;
+    pkt.target_bearing = tracker.nav_status.bearing;
+    pkt.wp_dist = MIN(tracker.nav_status.distance, UINT16_MAX);
+    pkt.alt_error = alt_diff;
+    pkt.aspd_error = 0;
+    pkt.xtrack_error = 0;
+
+    mavlink_msg_nav_controller_output_send_struct(chan, &pkt);
 }
 
 void GCS_MAVLINK_Tracker::handle_set_attitude_target(const mavlink_message_t &msg)

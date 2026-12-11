@@ -208,42 +208,185 @@ void GCS_MAVLINK_Plane::send_nav_controller_output() const
     if (plane.control_mode == &plane.mode_manual) {
         return;
     }
+
+    mavlink_nav_controller_output_t pkt {};
+
+    // the original fields come from the VTOL position controller only
+    // in QLOITER and QLAND, otherwise from the fixed-wing controllers
 #if HAL_QUADPLANE_ENABLED
     const QuadPlane &quadplane = plane.quadplane;
-    if (quadplane.show_vtol_view() && quadplane.using_wp_nav()) {
+    const bool vtol_wp_nav = quadplane.show_vtol_view() && quadplane.using_wp_nav();
+    if (vtol_wp_nav) {
         const Vector3f &targets = quadplane.attitude_control->get_att_target_euler_cd();
 
         const Vector2f& curr_pos_m = quadplane.inertial_nav.get_position_xy_cm() * 0.01;
         const Vector2f& target_pos_m = quadplane.pos_control->get_pos_target_NED_m().xy().tofloat();
         const Vector2f error_m = (target_pos_m - curr_pos_m);
 
-        mavlink_msg_nav_controller_output_send(
-            chan,
-            targets.x * 0.01,
-            targets.y * 0.01,
-            targets.z * 0.01,
-            degrees(error_m.angle()),
-            MIN(error_m.length(), UINT16_MAX),
-            (plane.control_mode != &plane.mode_qstabilize) ? -quadplane.pos_control->get_pos_error_D_m() : 0,
-            plane.airspeed_error * 100,  // incorrect units; see PR#7933
-            quadplane.wp_nav->crosstrack_error_m());
-        return;
-    }
-#endif
+        pkt.nav_roll = targets.x * 0.01;
+        pkt.nav_pitch = targets.y * 0.01;
+        pkt.nav_bearing = targets.z * 0.01;
+        pkt.target_bearing = degrees(error_m.angle());
+        pkt.wp_dist = MIN(error_m.length(), UINT16_MAX);
+        pkt.alt_error = (plane.control_mode != &plane.mode_qstabilize) ? -quadplane.pos_control->get_pos_error_D_m() : 0;
+        pkt.aspd_error = plane.airspeed_error * 100;  // incorrect units; see PR#7933
+        pkt.xtrack_error = quadplane.wp_nav->crosstrack_error_m();
+    } else
+#endif  // HAL_QUADPLANE_ENABLED
     {
         const AP_Navigation *nav_controller = plane.nav_controller;
-        mavlink_msg_nav_controller_output_send(
-            chan,
-            plane.nav_roll_cd * 0.01,
-            plane.nav_pitch_cd * 0.01,
-            nav_controller->nav_bearing_cd() * 0.01,
-            nav_controller->target_bearing_cd() * 0.01,
-            MIN(plane.auto_state.wp_distance, UINT16_MAX),
-            plane.calc_altitude_error_cm() * 0.01,
-            plane.airspeed_error * 100,  // incorrect units; see PR#7933
-            nav_controller->crosstrack_error_m());
+        pkt.nav_roll = plane.nav_roll_cd * 0.01;
+        pkt.nav_pitch = plane.nav_pitch_cd * 0.01;
+        pkt.nav_bearing = nav_controller->nav_bearing_cd() * 0.01;
+        pkt.target_bearing = nav_controller->target_bearing_cd() * 0.01;
+        pkt.wp_dist = MIN(plane.auto_state.wp_distance, UINT16_MAX);
+        pkt.alt_error = plane.calc_altitude_error_cm() * 0.01;
+        pkt.aspd_error = plane.airspeed_error * 100;  // incorrect units; see PR#7933
+        pkt.xtrack_error = nav_controller->crosstrack_error_m();
+    }
+
+    // the setpoint fields come from whichever controllers are flying
+    // the vehicle.  nav_bearing above is unchanged for GCSs which
+    // predate them; nav_heading and nav_course carry the heading and
+    // course setpoints
+#if HAL_QUADPLANE_ENABLED
+    if (quadplane.in_vtol_mode()) {
+        add_nav_controller_output_vtol_setpoints(pkt, vtol_wp_nav);
+    } else
+#endif  // HAL_QUADPLANE_ENABLED
+    {
+        add_nav_controller_output_fixed_wing_setpoints(pkt);
+    }
+
+    mavlink_msg_nav_controller_output_send_struct(chan, &pkt);
+}
+
+// fills NAV_CONTROLLER_OUTPUT's setpoint fields from the fixed-wing
+// controllers.  Arming is irrelevant here: a disarmed plane (a glider,
+// or one disarmed in flight) still navigates, and TECS still controls
+// height and speed with the control surfaces
+void GCS_MAVLINK_Plane::add_nav_controller_output_fixed_wing_setpoints(mavlink_nav_controller_output_t &pkt) const
+{
+    // the navigation controller steers a course, not a heading.  But
+    // GUIDED (and AVOID_ADSB, which runs GUIDED's update) may be
+    // steering by something else, while the navigation controller
+    // keeps running unused
+    const bool runs_guided_update =
+        plane.control_mode->mode_number() == Mode::Number::GUIDED ||
+        plane.control_mode->mode_number() == Mode::Number::AVOID_ADSB;
+    if (plane.control_mode->does_auto_navigation()) {
+        ModeGuided::Steering steering = ModeGuided::Steering::NAVIGATION;
+        if (runs_guided_update) {
+            steering = plane.mode_guided.steering();
+        }
+        switch (steering) {
+        case ModeGuided::Steering::NAVIGATION:
+            pkt.nav_course = wrap_360(roundf(plane.nav_controller->nav_bearing_cd() * 0.01));
+            pkt.setpoint_flags |= NAV_CONTROLLER_SETPOINT_FLAGS_COURSE_VALID;
+            break;
+        case ModeGuided::Steering::ROLL:
+            // a commanded roll angle steers neither
+            break;
+#if AP_PLANE_OFFBOARD_GUIDED_SLEW_ENABLED
+        case ModeGuided::Steering::HEADING:
+            pkt.nav_heading = wrap_360(roundf(degrees(plane.guided_state.target_heading)));
+            pkt.setpoint_flags |= NAV_CONTROLLER_SETPOINT_FLAGS_HEADING_VALID;
+            break;
+        case ModeGuided::Steering::COURSE:
+            pkt.nav_course = wrap_360(roundf(degrees(plane.guided_state.target_heading)));
+            pkt.setpoint_flags |= NAV_CONTROLLER_SETPOINT_FLAGS_COURSE_VALID;
+            break;
+#else
+        case ModeGuided::Steering::HEADING:
+        case ModeGuided::Steering::COURSE:
+            // never reported without AP_PLANE_OFFBOARD_GUIDED_SLEW_ENABLED
+            break;
+#endif  // AP_PLANE_OFFBOARD_GUIDED_SLEW_ENABLED
+        }
+    }
+
+    if (!plane.tecs_controlling) {
+        return;
+    }
+
+    // TECS keeps running while GUIDED flies a commanded pitch or
+    // throttle, or the pilot's throttle after a fence breach, but it
+    // cannot then hold its altitude or airspeed
+    if (runs_guided_update &&
+        (plane.mode_guided.pitch_forced() ||
+         plane.mode_guided.throttle_forced() ||
+         plane.guided_throttle_passthru)) {
+        return;
+    }
+
+    // nav_alt is AMSL, so it needs the vehicle's own AMSL altitude.
+    // This holds when following terrain too: alt_error is then the
+    // difference in terrain heights
+    float alt_amsl_m;
+    if (plane.current_loc.get_alt_m(Location::AltFrame::ABSOLUTE, alt_amsl_m)) {
+        pkt.nav_alt = alt_amsl_m + pkt.alt_error;
+        pkt.setpoint_flags |= NAV_CONTROLLER_SETPOINT_FLAGS_ALTITUDE_VALID;
+    }
+
+    // without a (sensor or synthetic) airspeed TECS does not control
+    // airspeed.  TECS's own target, not target_airspeed_cm: it
+    // includes the landing speed and rate limiting, and is what
+    // aspd_error is measured against
+    if (plane.TECS_controller.use_airspeed()) {
+        pkt.nav_speed = plane.TECS_controller.get_target_airspeed();
+        pkt.speed_type = NAV_CONTROLLER_SPEED_TYPE_EQUIVALENT_AIRSPEED;
+        pkt.setpoint_flags |= NAV_CONTROLLER_SETPOINT_FLAGS_SPEED_VALID;
+        // that target minus the EAS estimate TECS uses (SPEED_VALID also
+        // covers speed_error); aspd_error above is the same in cm/s
+        pkt.speed_error = plane.airspeed_error;
     }
 }
+
+#if HAL_QUADPLANE_ENABLED
+// fills NAV_CONTROLLER_OUTPUT's setpoint fields from the VTOL
+// attitude and position controllers.  alt_error_from_pos_control is
+// true when pkt.alt_error is the position controller's altitude
+// error, which nav_alt must be consistent with
+void GCS_MAVLINK_Plane::add_nav_controller_output_vtol_setpoints(mavlink_nav_controller_output_t &pkt, bool alt_error_from_pos_control) const
+{
+    const QuadPlane &quadplane = plane.quadplane;
+
+    // with the motors stopped or on the ground (armed or not) the
+    // controllers steer nothing
+    if (!quadplane.is_flying_vtol()) {
+        return;
+    }
+
+    pkt.nav_heading = wrap_360(roundf(quadplane.attitude_control->get_att_target_euler_cd().z * 0.01));
+    pkt.setpoint_flags |= NAV_CONTROLLER_SETPOINT_FLAGS_HEADING_VALID;
+
+    // nav_alt is AMSL, so it needs the vehicle's own AMSL altitude
+    float alt_amsl_m;
+    if (alt_error_from_pos_control &&
+        plane.control_mode != &plane.mode_qstabilize &&
+        quadplane.pos_control->D_is_active() &&
+        plane.current_loc.get_alt_m(Location::AltFrame::ABSOLUTE, alt_amsl_m)) {
+        pkt.nav_alt = alt_amsl_m + pkt.alt_error;
+        pkt.setpoint_flags |= NAV_CONTROLLER_SETPOINT_FLAGS_ALTITUDE_VALID;
+    }
+
+    if (quadplane.pos_control->NE_is_active()) {
+        const Vector2f vel_ne_ms = quadplane.pos_control->get_vel_target_NED_ms().xy();
+        pkt.nav_speed = vel_ne_ms.length();
+        pkt.speed_type = NAV_CONTROLLER_SPEED_TYPE_GROUNDSPEED;
+        pkt.setpoint_flags |= NAV_CONTROLLER_SETPOINT_FLAGS_SPEED_VALID;
+        // SPEED_VALID also covers speed_error
+        pkt.speed_error = pkt.nav_speed - quadplane.pos_control->get_vel_estimate_NED_ms().xy().length();
+
+        // a velocity this small has no meaningful direction
+        const float course_min_speed_ms = 0.5;
+        if (pkt.nav_speed >= course_min_speed_ms) {
+            pkt.nav_course = wrap_360(roundf(degrees(vel_ne_ms.angle())));
+            pkt.setpoint_flags |= NAV_CONTROLLER_SETPOINT_FLAGS_COURSE_VALID;
+        }
+    }
+}
+#endif  // HAL_QUADPLANE_ENABLED
 
 bool GCS_MAVLINK_Plane::get_target_location(Location &loc) const
 {

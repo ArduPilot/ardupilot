@@ -16774,6 +16774,195 @@ return update, 200
         self.change_mode('LOITER')
         land(5)
 
+    def NavControllerOutputSetpoints(self):
+        '''check NAV_CONTROLLER_OUTPUT's setpoint fields'''
+        self.install_terrain_handlers_context()
+        # NAV_CONTROLLER_OUTPUT is not sent in MANUAL
+        self.change_mode('FBWA')
+        self.wait_ready_to_arm()
+        self.progress("Disarmed: nothing is being controlled")
+        self.wait_nav_controller_output_setpoints(0, minimum_duration=2)
+
+        self.takeoff(100)
+        self.progress("FBWA: the pilot controls course, altitude and speed")
+        self.wait_nav_controller_output_setpoints(0, minimum_duration=2)
+
+        cruise_speed = self.get_parameter("AIRSPEED_CRUISE")
+        # takeoff leaves the throttle high, which would nudge the
+        # airspeed target towards AIRSPEED_MAX
+        self.set_rc(3, 1500)
+        self.change_mode('GUIDED')
+
+        TECS = (mavutil.mavlink.NAV_CONTROLLER_SETPOINT_FLAGS_ALTITUDE_VALID |
+                mavutil.mavlink.NAV_CONTROLLER_SETPOINT_FLAGS_SPEED_VALID)
+        # centripetal acceleration limit, giving about 45 degrees of bank
+        accel = 10
+        # a crosswind makes the course differ from the heading
+        self.set_parameters({
+            "SIM_WIND_SPD": 8,
+            "SIM_WIND_DIR": 0,
+        })
+
+        self.progress("GUIDED heading hold: a heading, not a course, is controlled")
+        self.run_cmd_int(
+            mavutil.mavlink.MAV_CMD_GUIDED_CHANGE_HEADING,
+            p1=mavutil.mavlink.HEADING_TYPE_HEADING,
+            p2=90,
+            p3=accel,
+        )
+        self.wait_nav_controller_output_setpoints(
+            mavutil.mavlink.NAV_CONTROLLER_SETPOINT_FLAGS_HEADING_VALID | TECS,
+            speed_type=mavutil.mavlink.NAV_CONTROLLER_SPEED_TYPE_EQUIVALENT_AIRSPEED,
+            expected_heading=90,
+            minimum_duration=5,
+            timeout=60,
+        )
+
+        self.progress("GUIDED course hold: the commanded course, not the navigation controller's")
+        self.run_cmd_int(
+            mavutil.mavlink.MAV_CMD_GUIDED_CHANGE_HEADING,
+            p1=mavutil.mavlink.HEADING_TYPE_COURSE_OVER_GROUND,
+            p2=180,
+            p3=accel,
+        )
+        self.wait_nav_controller_output_setpoints(
+            mavutil.mavlink.NAV_CONTROLLER_SETPOINT_FLAGS_COURSE_VALID | TECS,
+            speed_type=mavutil.mavlink.NAV_CONTROLLER_SPEED_TYPE_EQUIVALENT_AIRSPEED,
+            expected_course=180,
+            minimum_duration=5,
+            timeout=60,
+        )
+
+        self.progress("GUIDED attitude and throttle commanded: nothing is held")
+
+        def send_attitude_and_throttle():
+            self.mav.mav.set_attitude_target_send(
+                0,  # time_boot_ms
+                self.sysid_thismav(),
+                1,  # target component
+                (mavutil.mavlink.ATTITUDE_TARGET_TYPEMASK_BODY_ROLL_RATE_IGNORE |
+                 mavutil.mavlink.ATTITUDE_TARGET_TYPEMASK_BODY_PITCH_RATE_IGNORE |
+                 mavutil.mavlink.ATTITUDE_TARGET_TYPEMASK_BODY_YAW_RATE_IGNORE),
+                [1, 0, 0, 0],  # level
+                0,  # roll rate
+                0,  # pitch rate
+                0,  # yaw rate
+                0.5)  # thrust
+
+        send_attitude_and_throttle()
+        self.wait_nav_controller_output_setpoints(
+            0,
+            minimum_duration=3,
+            timeout=10,
+            fn=send_attitude_and_throttle,
+            fn_interval=0.5,
+        )
+        self.set_parameter("SIM_WIND_SPD", 0)
+
+        self.progress("GUIDED to a location: course, altitude and airspeed are controlled")
+        # far enough to stay on the leg for the rest of the test
+        loc = self.offset_location_ne(self.get_location(), 5000, 0)
+        self.run_cmd_int(
+            mavutil.mavlink.MAV_CMD_DO_REPOSITION,
+            p5=int(loc.lat * 1e7),
+            p6=int(loc.lng * 1e7),
+            p7=100,
+            frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT,
+        )
+        self.wait_nav_controller_output_setpoints(
+            mavutil.mavlink.NAV_CONTROLLER_SETPOINT_FLAGS_COURSE_VALID |
+            mavutil.mavlink.NAV_CONTROLLER_SETPOINT_FLAGS_ALTITUDE_VALID |
+            mavutil.mavlink.NAV_CONTROLLER_SETPOINT_FLAGS_SPEED_VALID,
+            speed_type=mavutil.mavlink.NAV_CONTROLLER_SPEED_TYPE_EQUIVALENT_AIRSPEED,
+            expected_course=0,
+            expected_speed=cruise_speed,
+            minimum_duration=5,
+            timeout=60,
+        )
+
+        # TECS flies altitude and airspeed with both pitch and
+        # throttle, so commanding either one leaves it holding neither
+        def send_pitch():
+            # Plane takes a pitch from the quaternion when the pitch
+            # rate is not ignored, even with the attitude ignored
+            self.mav.mav.set_attitude_target_send(
+                0,  # time_boot_ms
+                self.sysid_thismav(),
+                1,  # target component
+                (mavutil.mavlink.ATTITUDE_TARGET_TYPEMASK_BODY_ROLL_RATE_IGNORE |
+                 mavutil.mavlink.ATTITUDE_TARGET_TYPEMASK_BODY_YAW_RATE_IGNORE |
+                 mavutil.mavlink.ATTITUDE_TARGET_TYPEMASK_THROTTLE_IGNORE |
+                 mavutil.mavlink.ATTITUDE_TARGET_TYPEMASK_ATTITUDE_IGNORE),
+                [1, 0, 0, 0],  # level
+                0,  # roll rate
+                0,  # pitch rate
+                0,  # yaw rate
+                0)  # thrust
+
+        def send_throttle():
+            self.mav.mav.set_attitude_target_send(
+                0,  # time_boot_ms
+                self.sysid_thismav(),
+                1,  # target component
+                (mavutil.mavlink.ATTITUDE_TARGET_TYPEMASK_BODY_ROLL_RATE_IGNORE |
+                 mavutil.mavlink.ATTITUDE_TARGET_TYPEMASK_BODY_PITCH_RATE_IGNORE |
+                 mavutil.mavlink.ATTITUDE_TARGET_TYPEMASK_BODY_YAW_RATE_IGNORE |
+                 mavutil.mavlink.ATTITUDE_TARGET_TYPEMASK_ATTITUDE_IGNORE),
+                [1, 0, 0, 0],
+                0,  # roll rate
+                0,  # pitch rate
+                0,  # yaw rate
+                0.5)  # thrust
+
+        for (what, fn) in ("pitch", send_pitch), ("throttle", send_throttle):
+            self.progress(f"GUIDED {what} commanded: still navigating, but no altitude or airspeed is held")
+            fn()
+            self.wait_nav_controller_output_setpoints(
+                mavutil.mavlink.NAV_CONTROLLER_SETPOINT_FLAGS_COURSE_VALID,
+                expected_course=0,
+                minimum_duration=3,
+                timeout=10,
+                fn=fn,
+                fn_interval=0.5,
+            )
+
+        self.progress("GUIDED, terrain-relative altitude: nav_alt is the AMSL altitude of the terrain plus the target height")
+        # the terrain lookahead adds a climb for the terrain ahead
+        self.set_parameter("TERRAIN_LOOKAHD", 0)
+        self.run_cmd_int(
+            mavutil.mavlink.MAV_CMD_GUIDED_CHANGE_ALTITUDE,
+            p7=150,
+            frame=mavutil.mavlink.MAV_FRAME_GLOBAL_TERRAIN_ALT,
+        )
+        self.wait_nav_controller_output_setpoints(
+            mavutil.mavlink.NAV_CONTROLLER_SETPOINT_FLAGS_COURSE_VALID | TECS,
+            speed_type=mavutil.mavlink.NAV_CONTROLLER_SPEED_TYPE_EQUIVALENT_AIRSPEED,
+            expected_course=0,
+            expected_speed=cruise_speed,
+            expected_height_above_terrain=150,
+            minimum_duration=10,
+            timeout=60,
+        )
+
+        self.progress("Disarmed in flight: still navigating, TECS still flying the surfaces")
+        self.disarm_vehicle(force=True)
+        self.wait_nav_controller_output_setpoints(
+            mavutil.mavlink.NAV_CONTROLLER_SETPOINT_FLAGS_COURSE_VALID |
+            mavutil.mavlink.NAV_CONTROLLER_SETPOINT_FLAGS_ALTITUDE_VALID |
+            mavutil.mavlink.NAV_CONTROLLER_SETPOINT_FLAGS_SPEED_VALID,
+            speed_type=mavutil.mavlink.NAV_CONTROLLER_SPEED_TYPE_EQUIVALENT_AIRSPEED,
+            # without thrust TECS cannot hold airspeed, and its
+            # engine-failure (underspeed) handling lowers its target
+            # towards AIRSPEED_MIN, so neither is compared
+            speed_tolerance=None,
+            expected_course=0,
+            minimum_duration=3,
+            timeout=10,
+        )
+
+        # gliding without thrust ends in the ground
+        self.reboot_sitl()
+
     def tests(self):
         '''return list of all tests'''
         ret = []
@@ -17345,6 +17534,7 @@ return update, 200
             self.steplessAHRSSwitch,
             self.DO_REPOSITION_mode_change_refused,
             self.JSONAirData,
+            self.NavControllerOutputSetpoints,
         ])
         return ret
 

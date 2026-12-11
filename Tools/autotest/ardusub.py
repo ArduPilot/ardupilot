@@ -2060,6 +2060,27 @@ class AutoTestSub(vehicle_test_suite.TestSuite):
         if len(failures):
             raise NotAchievedException("; ".join(failures))
 
+    def NavControllerOutputSetpoints(self):
+        '''check NAV_CONTROLLER_OUTPUT's setpoint fields'''
+        self.change_mode('MANUAL')
+        self.wait_ready_to_arm()
+        self.progress("Disarmed: nothing is being controlled")
+        self.wait_nav_controller_output_setpoints(0, minimum_duration=2)
+
+        self.arm_vehicle()
+        self.progress("MANUAL: the motors follow the sticks, no heading is held")
+        self.wait_nav_controller_output_setpoints(0, minimum_duration=2)
+
+        self.progress("STABILIZE: the attitude controller holds the heading")
+        heading = self.get_heading()
+        self.change_mode('STABILIZE')
+        self.wait_nav_controller_output_setpoints(
+            mavutil.mavlink.NAV_CONTROLLER_SETPOINT_FLAGS_HEADING_VALID,
+            expected_heading=heading,
+            minimum_duration=2,
+        )
+        self.disarm_vehicle()
+
     def tests(self):
         '''return list of all tests'''
         ret = super(AutoTestSub, self).tests()
@@ -2116,6 +2137,7 @@ class AutoTestSub(vehicle_test_suite.TestSuite):
             self.GuidedPosVelAccel,
             self.GuidedAboveTerrain,
             self.DisarmMidRollRearm,
+            self.NavControllerOutputSetpoints,
         ])
 
         return ret

@@ -23551,6 +23551,82 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.set_parameter("SIM_ENGINE_MUL", 1)
         self.do_RTL()
 
+    def NavControllerOutputSetpoints(self):
+        '''check NAV_CONTROLLER_OUTPUT's setpoint fields'''
+        self.install_terrain_handlers_context()
+        self.change_mode('GUIDED')
+        self.wait_ready_to_arm()
+        self.progress("Disarmed: nothing is being controlled")
+        self.wait_nav_controller_output_setpoints(0, minimum_duration=2)
+
+        self.progress("Armed on the ground: the controllers are relaxed, not controlling")
+        self.set_parameter("DISARM_DELAY", 0)  # else it disarms, which also clears the flags
+        self.arm_vehicle()
+        self.wait_nav_controller_output_setpoints(0, minimum_duration=2)
+        self.assert_armed()
+
+        self.takeoff(20, mode='GUIDED')
+        self.progress("Flying north: course, heading, altitude and groundspeed are controlled")
+        self.send_position_target_local_ned(200, 0, 20)
+        self.wait_nav_controller_output_setpoints(
+            mavutil.mavlink.NAV_CONTROLLER_SETPOINT_FLAGS_COURSE_VALID |
+            mavutil.mavlink.NAV_CONTROLLER_SETPOINT_FLAGS_HEADING_VALID |
+            mavutil.mavlink.NAV_CONTROLLER_SETPOINT_FLAGS_ALTITUDE_VALID |
+            mavutil.mavlink.NAV_CONTROLLER_SETPOINT_FLAGS_SPEED_VALID,
+            speed_type=mavutil.mavlink.NAV_CONTROLLER_SPEED_TYPE_GROUNDSPEED,
+            expected_course=0,
+            expected_heading=0,
+            expected_speed=self.get_parameter("WP_SPD"),
+            minimum_duration=5,
+            timeout=30,
+        )
+
+        self.progress("Terrain-relative target: nav_alt is the AMSL altitude of the terrain plus the target height")
+        loc = self.offset_location_ne(self.get_location(), 0, 300)
+        self.mav.mav.set_position_target_global_int_send(
+            0,  # timestamp
+            1,  # target system_id
+            1,  # target component id
+            mavutil.mavlink.MAV_FRAME_GLOBAL_TERRAIN_ALT,
+            MAV_POS_TARGET_TYPE_MASK.POS_ONLY,
+            int(loc.lat * 1e7),
+            int(loc.lng * 1e7),
+            30,  # alt above terrain
+            0, 0, 0,  # velocity
+            0, 0, 0,  # acceleration
+            0,  # yaw
+            0,  # yaw rate
+        )
+        self.wait_nav_controller_output_setpoints(
+            mavutil.mavlink.NAV_CONTROLLER_SETPOINT_FLAGS_COURSE_VALID |
+            mavutil.mavlink.NAV_CONTROLLER_SETPOINT_FLAGS_HEADING_VALID |
+            mavutil.mavlink.NAV_CONTROLLER_SETPOINT_FLAGS_ALTITUDE_VALID |
+            mavutil.mavlink.NAV_CONTROLLER_SETPOINT_FLAGS_SPEED_VALID,
+            speed_type=mavutil.mavlink.NAV_CONTROLLER_SPEED_TYPE_GROUNDSPEED,
+            expected_course=90,
+            expected_heading=90,
+            expected_height_above_terrain=30,
+            minimum_duration=5,
+            timeout=60,
+        )
+
+        self.progress("ACRO: the pilot commands a yaw rate, which the yaw target integrates")
+        self.set_rc(3, 1500)
+        heading = self.get_heading()
+        self.change_mode('ACRO')
+        self.wait_nav_controller_output_setpoints(
+            mavutil.mavlink.NAV_CONTROLLER_SETPOINT_FLAGS_HEADING_VALID,
+            expected_heading=heading,
+            minimum_duration=2,
+        )
+
+        self.progress("ACRO rate loop only: the attitude target just follows the vehicle")
+        self.set_parameter("ACRO_OPTIONS", 2)  # RATE_LOOP_ONLY
+        self.wait_nav_controller_output_setpoints(0, minimum_duration=2)
+        self.set_parameter("ACRO_OPTIONS", 0)
+
+        self.do_RTL()
+
     def tests1a(self):
         '''return list of all tests'''
         ret = super(AutoTestCopter, self).tests()  # about 5 mins and ~20 initial tests from autotest/vehicle_test_suite.py
@@ -28720,6 +28796,7 @@ return update, 1000
             self.AHRSTrim,
             self.PeriphMultiUARTTunnel,
             self.NavControllerOutputAltError,
+            self.NavControllerOutputSetpoints,
         ])
         return ret
 

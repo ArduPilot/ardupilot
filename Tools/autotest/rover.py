@@ -8655,6 +8655,109 @@ return update()
                     'yaw': yaw,
                 }, epsilon=0.01)
 
+    def NavControllerOutputSetpoints(self):
+        '''check NAV_CONTROLLER_OUTPUT's setpoint fields'''
+        self.change_mode('GUIDED')
+        self.wait_ready_to_arm()
+        self.progress("Disarmed: nothing is being controlled")
+        self.wait_nav_controller_output_setpoints(0, minimum_duration=2)
+
+        self.arm_vehicle()
+        wp_speed = self.get_parameter("WP_SPEED")
+        # east rather than north, so that a stale zero cannot pass
+        self.progress("Driving east to a waypoint: the position controller steers a course")
+        self.send_guided_mission_item(self.offset_location_ne(self.get_location(), 0, 200))
+        self.wait_nav_controller_output_setpoints(
+            mavutil.mavlink.NAV_CONTROLLER_SETPOINT_FLAGS_COURSE_VALID |
+            mavutil.mavlink.NAV_CONTROLLER_SETPOINT_FLAGS_SPEED_VALID,
+            speed_type=mavutil.mavlink.NAV_CONTROLLER_SPEED_TYPE_GROUNDSPEED,
+            speed_tolerance=0.5,
+            expected_course=90,
+            expected_speed=wp_speed,
+            minimum_duration=5,
+            timeout=30,
+        )
+
+        self.progress("Heading and speed: the heading controller steers")
+
+        def send_heading_and_speed():
+            self.mav.mav.set_attitude_target_send(
+                0,  # time_boot_ms
+                1,  # target system
+                1,  # target component
+                mavutil.mavlink.ATTITUDE_TARGET_TYPEMASK_BODY_ROLL_RATE_IGNORE |
+                mavutil.mavlink.ATTITUDE_TARGET_TYPEMASK_BODY_PITCH_RATE_IGNORE |
+                mavutil.mavlink.ATTITUDE_TARGET_TYPEMASK_BODY_YAW_RATE_IGNORE,
+                mavextra.euler_to_quat([0, 0, math.radians(180)]),
+                0,  # roll rate
+                0,  # pitch rate
+                0,  # yaw rate
+                0.5)  # thrust: half of WP_SPEED
+
+        send_heading_and_speed()
+        self.wait_nav_controller_output_setpoints(
+            mavutil.mavlink.NAV_CONTROLLER_SETPOINT_FLAGS_HEADING_VALID |
+            mavutil.mavlink.NAV_CONTROLLER_SETPOINT_FLAGS_SPEED_VALID,
+            speed_type=mavutil.mavlink.NAV_CONTROLLER_SPEED_TYPE_GROUNDSPEED,
+            speed_tolerance=0.5,
+            expected_heading=180,
+            expected_speed=wp_speed * 0.5,
+            minimum_duration=5,
+            timeout=30,
+            fn=send_heading_and_speed,
+            fn_interval=1,
+        )
+
+        self.progress("Reversing to a heading: nav_speed and speed_error are negative")
+
+        def send_heading_and_reverse_speed():
+            self.mav.mav.set_attitude_target_send(
+                0,  # time_boot_ms
+                1,  # target system
+                1,  # target component
+                mavutil.mavlink.ATTITUDE_TARGET_TYPEMASK_BODY_ROLL_RATE_IGNORE |
+                mavutil.mavlink.ATTITUDE_TARGET_TYPEMASK_BODY_PITCH_RATE_IGNORE |
+                mavutil.mavlink.ATTITUDE_TARGET_TYPEMASK_BODY_YAW_RATE_IGNORE,
+                mavextra.euler_to_quat([0, 0, math.radians(180)]),
+                0,  # roll rate
+                0,  # pitch rate
+                0,  # yaw rate
+                -0.5)  # thrust: half of WP_SPEED, backwards
+
+        send_heading_and_reverse_speed()
+        self.wait_nav_controller_output_setpoints(
+            mavutil.mavlink.NAV_CONTROLLER_SETPOINT_FLAGS_HEADING_VALID |
+            mavutil.mavlink.NAV_CONTROLLER_SETPOINT_FLAGS_SPEED_VALID,
+            speed_type=mavutil.mavlink.NAV_CONTROLLER_SPEED_TYPE_GROUNDSPEED,
+            speed_tolerance=0.5,
+            expected_heading=180,
+            expected_speed=-wp_speed * 0.5,
+            minimum_duration=5,
+            timeout=30,
+            fn=send_heading_and_reverse_speed,
+            fn_interval=1,
+        )
+
+        # the course is the direction of travel, opposite the heading
+        self.progress("Reversing to a waypoint: the course is the direction of travel")
+        self.send_guided_mission_item(self.offset_location_ne(self.get_location(), 0, 200))
+        self.run_cmd(mavutil.mavlink.MAV_CMD_DO_SET_REVERSE, p1=1)
+        self.wait_nav_controller_output_setpoints(
+            mavutil.mavlink.NAV_CONTROLLER_SETPOINT_FLAGS_COURSE_VALID |
+            mavutil.mavlink.NAV_CONTROLLER_SETPOINT_FLAGS_SPEED_VALID,
+            speed_type=mavutil.mavlink.NAV_CONTROLLER_SPEED_TYPE_GROUNDSPEED,
+            speed_tolerance=0.5,
+            expected_course=90,
+            expected_speed=-wp_speed,
+            minimum_duration=5,
+            timeout=60,
+        )
+        self.wait_heading(270, accuracy=10)
+        self.run_cmd(mavutil.mavlink.MAV_CMD_DO_SET_REVERSE, p1=0)
+
+        self.change_mode('HOLD')
+        self.disarm_vehicle()
+
     def tests(self):
         '''return list of all tests'''
         ret = super(AutoTestRover, self).tests()
@@ -8797,6 +8900,7 @@ return update()
             self.JSONNoTimeSync,
             self.JSONClock,
             self.JSONSensors,
+            self.NavControllerOutputSetpoints,
         ])
         return ret
 
