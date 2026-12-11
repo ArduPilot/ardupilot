@@ -9981,6 +9981,35 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.wait_heading(100, accuracy=5, minimum_duration=10, timeout=100)
         self.do_RTL()
 
+    def WeathervaneTailToWind(self):
+        '''Test copter weathervanes away from a tail to wind heading'''
+        self.set_parameters({
+            "SIM_WIND_SPD": 10,
+            "GUID_OPTIONS": 129, # allow weathervaning and arming from tx in guided
+            "WVANE_ENABLE": 1,
+            "WVANE_OPTIONS": 1, # use pitch to get away from tail to wind
+            "WVANE_VELZ_MAX": 1,
+            "WVANE_SPD_MAX": 2,
+        })
+
+        self.change_mode("GUIDED")
+        self.wait_ready_to_arm()
+
+        # Wind from directly behind, the unstable equilibrium for nose in
+        wind_dir = (self.get_heading() + 180) % 360
+        self.set_parameter("SIM_WIND_DIR", wind_dir)
+
+        self.context_collect('STATUSTEXT')
+        self.arm_vehicle()
+        self.user_takeoff(alt_min=15)
+        self.wait_statustext("Weathervane Active", timeout=60, check_context=True)
+
+        # Roll deadzone leaves the heading settled about 10 degrees short of the wind
+        tstart = self.get_sim_time()
+        self.wait_heading(wind_dir, accuracy=20, minimum_duration=10, timeout=120)
+        self.progress("Nose into wind after %.1fs" % (self.get_sim_time() - tstart - 10))
+        self.do_RTL()
+
     def _DO_WINCH(self, command):
         self.context_push()
         self.load_default_params_file("copter-winch.parm")
@@ -28618,6 +28647,7 @@ return update, 1000
             self.PositionTargetGlobalInt,
             self.LoweheiserManual,
             self.Weathervane,
+            self.WeathervaneTailToWind,
             self.ReadOnlyDefaults,
             self.SerialPassthru,
             self.FenceRelativeToOriginMaxAlt,
