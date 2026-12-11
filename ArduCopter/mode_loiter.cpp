@@ -7,7 +7,7 @@
  */
 
 // loiter_init - initialise loiter controller
-bool ModeLoiter::init(bool ignore_checks)
+void ModeLoiter::enter()
 {
     float target_roll_rad, target_pitch_rad;
     // convert pilot input to lean angles
@@ -30,8 +30,6 @@ bool ModeLoiter::init(bool ignore_checks)
 #if AC_PRECLAND_ENABLED
     _precision_loiter_active = false;
 #endif
-
-    return true;
 }
 
 #if AC_PRECLAND_ENABLED

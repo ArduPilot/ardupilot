@@ -182,6 +182,97 @@ void Copter::mode_change_failed(const Mode *mode, const char *reason)
     }
 }
 
+// enter_checks - returns true if this mode may be entered now.  If it
+// may not, a reason is written into failure_msg.  See mode.h
+bool Mode::enter_checks(char *failure_msg, uint8_t failure_msg_len) const
+{
+    if (failure_msg_len > 0) {
+        failure_msg[0] = '\0';
+    }
+
+#if FRAME_CONFIG == HELI_FRAME
+    // do not allow helis to enter a non-manual throttle mode if the
+    // rotor runup is not complete
+    if (!has_manual_throttle() && motors->get_spool_state() != AP_Motors::SpoolState::THROTTLE_UNLIMITED) {
+        hal.util->snprintf(failure_msg, failure_msg_len, "runup not complete");
+        return false;
+    }
+#endif
+
+#if FRAME_CONFIG != HELI_FRAME
+    // ensure vehicle doesn't leap off the ground if a user switches
+    // into a manual throttle mode from a non-manual-throttle mode
+    // (e.g. user arms in guided, raises throttle to 1300 (not enough to
+    // trigger auto takeoff), then switches into manual):
+    bool user_throttle = has_manual_throttle();
+#if MODE_DRIFT_ENABLED
+    if (this == &copter.mode_drift) {
+        user_throttle = true;
+    }
+#endif
+    if (copter.ap.land_complete &&
+        user_throttle &&
+        !copter.flightmode->has_manual_throttle() &&
+        get_pilot_desired_throttle() > copter.get_non_takeoff_throttle()) {
+        hal.util->snprintf(failure_msg, failure_msg_len, "throttle too high");
+        return false;
+    }
+#endif
+
+    if (requires_position() && !copter.position_ok()) {
+        hal.util->snprintf(failure_msg, failure_msg_len, "requires position");
+        return false;
+    }
+
+    // check for valid altitude if old mode did not require it but new one does
+    // we only want to stop changing modes if it could make things worse
+    if (!copter.ekf_alt_ok() &&
+        copter.flightmode->has_manual_throttle() &&
+        !has_manual_throttle()) {
+        hal.util->snprintf(failure_msg, failure_msg_len, "need alt estimate");
+        return false;
+    }
+
+    if (rc().in_rc_failsafe() && !allows_entry_in_rc_failsafe()) {
+        hal.util->snprintf(failure_msg, failure_msg_len, "in RC failsafe");
+        return false;
+    }
+
+    if (!_enter_checks(failure_msg, failure_msg_len)) {
+        if (failure_msg_len > 0 && failure_msg[0] == '\0') {
+            // if no message is provided add a generic one
+            hal.util->snprintf(failure_msg, failure_msg_len, "mode entry checks failed");
+        }
+        return false;
+    }
+    return true;
+}
+
+// pre_arm_checks - returns true if the vehicle may be armed in this
+// mode now.  If it may not, a reason is written into failure_msg.  See
+// mode.h
+bool Mode::pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const
+{
+    if (failure_msg_len > 0) {
+        failure_msg[0] = '\0';
+    }
+
+    // a mode which needs pilot input can't be flown in RC failsafe
+    if (rc().in_rc_failsafe() && !allows_entry_in_rc_failsafe()) {
+        hal.util->snprintf(failure_msg, failure_msg_len, "in RC failsafe");
+        return false;
+    }
+
+    if (!_pre_arm_checks(failure_msg, failure_msg_len)) {
+        if (failure_msg_len > 0 && failure_msg[0] == '\0') {
+            // if no message is provided add a generic one
+            hal.util->snprintf(failure_msg, failure_msg_len, "not ready to arm");
+        }
+        return false;
+    }
+    return true;
+}
+
 // Check if this mode can be entered from the GCS
 bool Copter::gcs_mode_enabled(const Mode::Number mode_num)
 {
@@ -361,64 +452,17 @@ bool Copter::set_mode(Mode::Number mode, ModeReason reason)
         return false;
     }
 
-    bool ignore_checks = !motors->armed();   // allow switching to any mode if disarmed.  We rely on the arming check to perform
-
-#if FRAME_CONFIG == HELI_FRAME
-    // do not allow helis to enter a non-manual throttle mode if the
-    // rotor runup is not complete
-    if (!ignore_checks && !new_flightmode->has_manual_throttle() && motors->get_spool_state() != AP_Motors::SpoolState::THROTTLE_UNLIMITED) {
-        mode_change_failed(new_flightmode, "runup not complete");
-        return false;
-    }
-#endif
-
-#if FRAME_CONFIG != HELI_FRAME
-    // ensure vehicle doesn't leap off the ground if a user switches
-    // into a manual throttle mode from a non-manual-throttle mode
-    // (e.g. user arms in guided, raises throttle to 1300 (not enough to
-    // trigger auto takeoff), then switches into manual):
-    bool user_throttle = new_flightmode->has_manual_throttle();
-#if MODE_DRIFT_ENABLED
-    if (new_flightmode == &mode_drift) {
-        user_throttle = true;
-    }
-#endif
-    if (!ignore_checks &&
-        ap.land_complete &&
-        user_throttle &&
-        !copter.flightmode->has_manual_throttle() &&
-        new_flightmode->get_pilot_desired_throttle() > copter.get_non_takeoff_throttle()) {
-        mode_change_failed(new_flightmode, "throttle too high");
-        return false;
-    }
-#endif
-
-    if (!ignore_checks &&
-        new_flightmode->requires_position() &&
-        !copter.position_ok()) {
-        mode_change_failed(new_flightmode, "requires position");
-        return false;
+    // any mode may be entered while disarmed; the pre-arm checks stop
+    // arming in a mode which can't be flown
+    if (motors->armed()) {
+        char failure_msg[50] {};
+        if (!new_flightmode->enter_checks(failure_msg, ARRAY_SIZE(failure_msg))) {
+            mode_change_failed(new_flightmode, failure_msg);
+            return false;
+        }
     }
 
-    // check for valid altitude if old mode did not require it but new one does
-    // we only want to stop changing modes if it could make things worse
-    if (!ignore_checks &&
-        !copter.ekf_alt_ok() &&
-        flightmode->has_manual_throttle() &&
-        !new_flightmode->has_manual_throttle()) {
-        mode_change_failed(new_flightmode, "need alt estimate");
-        return false;
-    }
-
-    if (rc().in_rc_failsafe() && !new_flightmode->allows_entry_in_rc_failsafe()) {
-        mode_change_failed(new_flightmode, "in RC failsafe");
-        return false;
-    }
-
-    if (!new_flightmode->init(ignore_checks)) {
-        mode_change_failed(new_flightmode, "init failed");
-        return false;
-    }
+    new_flightmode->enter();
 
     // perform any cleanup required by previous flight mode
     exit_mode(flightmode, new_flightmode);

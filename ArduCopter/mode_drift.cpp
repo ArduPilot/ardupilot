@@ -45,12 +45,6 @@
  # define DRIFT_THR_MAX         0.787f
 #endif
 
-// drift_init - initialise drift controller
-bool ModeDrift::init(bool ignore_checks)
-{
-    return true;
-}
-
 // drift_run - runs the drift controller
 // should be called at 100hz or more
 void ModeDrift::run()
