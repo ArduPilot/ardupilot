@@ -8475,6 +8475,79 @@ return update()
 
         self.fly_home_land_and_disarm()
 
+    def FBWAPitchShapingResume(self):
+        '''the shaped pitch target does not run past the demand when shaping resumes'''
+        self.takeoff(alt=150)
+        self.set_parameter('PTCH_LIM_MAX_DEG', 45)
+
+        # dive at FBWA's pitch floor
+        self.set_rc(2, 2000)
+        self.wait_pitch(self.get_parameter('PTCH_LIM_MIN_DEG'), accuracy=3)
+
+        # Turn input shaping off, pull the stick fully back, and turn shaping on again
+        # while the pitch is still far from the new demand.  PTCH2SRV_ACCEL 0 goes through
+        # the same reset as the pitch controller's inverted branch
+        self.set_parameter('PTCH2SRV_ACCEL', 0)
+        self.set_rc(2, 1000, timeout=None)
+        self.wait_pitch(-10, accuracy=5)  # the pull has started
+        # set_parameter takes two MAVLink round trips, during which the pull goes on: the
+        # test runs at speedup 5, as at 20 the pitch sometimes came within 30 degrees of
+        # the demand before shaping resumed
+        self.set_parameter('PTCH2SRV_ACCEL', 500)
+        self.wait_pitch(45, accuracy=5)
+        self.delay_sim_time(2, reason='log the 2 s after shaping resumed')
+        self.disarm_vehicle(force=True)
+
+        # With the bug the reset left the target at the demand moving at the rate limit, and
+        # it ran about 17 degrees past the demand; with the fix it stays at the demand
+        overshoot_max_deg = 5
+        # The old seed's rate saturates at PTCH2SRV_RMAX_UP (90 deg/s with TCONST 0.25 in
+        # SITL) for errors above 22.5 degrees; below that it overshoots less
+        error_min_deg = 30
+        samples_min = 10  # ATIS is written with ATT at 10 Hz under SITL's LOG_BITMASK
+        dfreader = self.dfreader_for_current_onboard_log()
+        accel = None
+        resumed_at = None
+        error_at_resume = None
+        demand = None
+        pitch = None
+        towards = None  # +1 if the demand was above the pitch at the resume, -1 if below
+        worst = 0
+        samples = 0
+        last_sample_at = None
+        while True:
+            m = dfreader.recv_match(type=['PARM', 'ATT', 'ATIS'])
+            if m is None:
+                break
+            mtype = m.get_type()
+            t = m.TimeUS * 1e-6
+            if mtype == 'PARM':
+                if m.Name != 'PTCH2SRV_ACCEL':
+                    continue
+                if accel == 0 and m.Value > 0:
+                    resumed_at = t
+                    error_at_resume = abs(demand - pitch)
+                    towards = 1 if demand > pitch else -1
+                    self.progress("shaping resumed at %.2f s: pitch %.1f, demand %.1f" % (t, pitch, demand))
+                accel = m.Value
+            elif mtype == 'ATT':
+                pitch = m.Pitch
+                demand = m.DesPitch
+            elif mtype == 'ATIS' and resumed_at is not None and t - resumed_at < 2:
+                worst = max(worst, (m.pAng - demand) * towards)
+                samples += 1
+                last_sample_at = t
+        if resumed_at is None:
+            raise NotAchievedException("PTCH2SRV_ACCEL never went from 0 back to 500")
+        if error_at_resume < error_min_deg:
+            raise NotAchievedException("pitch only %.1f deg from the demand as shaping resumed" % error_at_resume)
+        if samples < samples_min or last_sample_at - resumed_at < 1.5:
+            raise NotAchievedException("only %u ATIS samples after shaping resumed" % samples)
+        self.progress("shaped pitch target ran %.1f deg past the demand" % worst)
+        if worst > overshoot_max_deg:
+            raise NotAchievedException("shaped pitch target ran %.1f deg past the demand (max %.1f)" %
+                                       (worst, overshoot_max_deg))
+
     def MAV_CMD_DO_AUTOTUNE_ENABLE(self):
         '''test enabling autotune via mavlink'''
         self.context_collect('STATUSTEXT')
@@ -16841,6 +16914,7 @@ return update, 200
             self.MAV_CMD_GUIDED_CHANGE_ALTITUDE,
             self.MAV_CMD_PREFLIGHT_CALIBRATION,
             self.MAV_CMD_DO_INVERTED_FLIGHT,
+            Test(self.FBWAPitchShapingResume, speedup=5),
             self.MAV_CMD_DO_GO_AROUND,
             self.MAV_CMD_DO_FLIGHTTERMINATION,
             self.MAV_CMD_DO_FLIGHTTERMINATION_unterminate,
