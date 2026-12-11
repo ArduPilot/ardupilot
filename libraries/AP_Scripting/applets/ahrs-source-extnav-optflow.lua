@@ -110,6 +110,21 @@ local extnav_vs_opticalflow_vote = 0  -- vote counter for external nav vs optica
 assert(visual_odom, 'could not access optical flow')
 assert(optical_flow, 'could not access optical flow')
 
+-- switch the EKF source set, returning true on success
+-- warns the pilot (at most once per second) if the EKF refuses the change
+local last_source_fail_warn_ms = uint32_t(0)
+local function set_source_set(source)
+  if ahrs:set_posvelyaw_source_set(source) then
+    return true
+  end
+  local now_ms = millis()
+  if now_ms - last_source_fail_warn_ms >= 1000 then
+    last_source_fail_warn_ms = now_ms
+    gcs:send_text(MAV_SEVERITY.WARNING, "Failed to switch to Source " .. string.format("%d", source+1))
+  end
+  return false
+end
+
 -- play tune on buzzer to alert user to change in active source set
 function play_source_tune(source)
   if (source) then
@@ -228,9 +243,10 @@ function update()
     if rc_autosrc_pos == 0 then                  -- pilot has pulled switch low
       auto_switch = false                        -- disable auto switching of source
       if rc_ekfsrc_pos ~= source_prev then       -- check if source will change
-        source_prev = rc_ekfsrc_pos              -- record pilot's selected source
-        ahrs:set_posvelyaw_source_set(source_prev)   -- switch to pilot's selected source
-        gcs:send_text(MAV_SEVERITY.INFO, "Auto source disabled, switched to Source " .. string.format("%d", source_prev+1))
+        if set_source_set(rc_ekfsrc_pos) then  -- switch to pilot's selected source
+          source_prev = rc_ekfsrc_pos              -- record pilot's selected source
+          gcs:send_text(MAV_SEVERITY.INFO, "Auto source disabled, switched to Source " .. string.format("%d", source_prev+1))
+        end
       else
         gcs:send_text(MAV_SEVERITY.INFO, "Auto source disabled, already Source " .. string.format("%d", source_prev+1))
       end
@@ -239,9 +255,10 @@ function update()
       if auto_source < 0 then
         gcs:send_text(MAV_SEVERITY.INFO, "Auto source enabled, undecided, Source " .. string.format("%d", source_prev+1))
       elseif auto_source ~= source_prev then     -- check if source will change
-        source_prev = auto_source                -- record pilot's selected source
-        ahrs:set_posvelyaw_source_set(source_prev)   -- switch to pilot's selected source
-        gcs:send_text(MAV_SEVERITY.INFO, "Auto source enabled, switched to Source " .. string.format("%d", source_prev+1))
+        if set_source_set(auto_source) then  -- switch to pilot's selected source
+          source_prev = auto_source                -- record pilot's selected source
+          gcs:send_text(MAV_SEVERITY.INFO, "Auto source enabled, switched to Source " .. string.format("%d", source_prev+1))
+        end
       else
         gcs:send_text(MAV_SEVERITY.INFO, "Auto source enabled, already Source " .. string.format("%d", source_prev+1))
       end
@@ -251,10 +268,11 @@ function update()
 
   -- auto switching
   if auto_switch and (auto_source >= 0) and (auto_source ~= source_prev) then
-    source_prev = auto_source                  -- record selected source
-    ahrs:set_posvelyaw_source_set(source_prev) -- switch to pilot's selected source
-    gcs:send_text(MAV_SEVERITY.INFO, "Auto switched to Source " .. string.format("%d", source_prev+1))
-    play_source_tune(source_prev)
+    if set_source_set(auto_source) then  -- switch to pilot's selected source
+      source_prev = auto_source                  -- record selected source
+      gcs:send_text(MAV_SEVERITY.INFO, "Auto switched to Source " .. string.format("%d", source_prev+1))
+      play_source_tune(source_prev)
+    end
   end
 
   return update, 100
