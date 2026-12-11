@@ -1044,6 +1044,24 @@ void Compass::add_backend(Compass::DriverType driver_type, AP_Compass_Backend *b
     }
 
     _backends[_backend_count++] = backend;
+    backend->accept_samples();
+}
+
+/*
+  apply the rotation and external setting a probe was configured with
+  to a successfully-probed backend, then add it.  The backend drops
+  samples until it is added, so none use the settings from before.
+  external only ever forces the compass to be external; when it is
+  false the existing COMPASS_EXTERNAL/COMPASS_EXTERNn value is left
+  alone
+ */
+void Compass::add_probed_backend(DriverType driver_type, AP_Compass_Backend *backend, bool external, Rotation rotation)
+{
+    backend->set_rotation(rotation);
+    if (external) {
+        backend->set_external(true);
+    }
+    add_backend(driver_type, backend);
 }
 
 #define GET_I2C_DEVICE_PTR(bus, address) _i2c_sensor_is_registered(bus, address)?nullptr:hal.i2c_mgr->get_device_ptr(bus, address)
@@ -1446,14 +1464,14 @@ void Compass::probe_i2c_spi_compasses(void)
         RETURN_IF_NO_SPACE;
 #endif
 #if AP_COMPASS_LSM303D_ENABLED
-        probe_spi_dev(DRIVER_LSM303D, AP_Compass_LSM303D::probe, HAL_INS_LSM9DS0_A_NAME, ROTATION_NONE);
+        probe_spi_dev(DRIVER_LSM303D, AP_Compass_LSM303D::probe, HAL_INS_LSM9DS0_A_NAME, false, ROTATION_NONE);
         RETURN_IF_NO_SPACE;
 #endif
         break;
 
     case AP_BoardConfig::PX4_BOARD_PIXHAWK2:
 #if AP_COMPASS_LSM303D_ENABLED
-        probe_spi_dev(DRIVER_LSM303D, AP_Compass_LSM303D::probe, HAL_INS_LSM9DS0_EXT_A_NAME, ROTATION_YAW_270);
+        probe_spi_dev(DRIVER_LSM303D, AP_Compass_LSM303D::probe, HAL_INS_LSM9DS0_EXT_A_NAME, false, ROTATION_YAW_270);
         RETURN_IF_NO_SPACE;
 #endif
 #if AP_COMPASS_AK8963_ENABLED
@@ -1501,8 +1519,11 @@ void Compass::probe_ak8963_via_mpu9250(uint8_t imu_instance, Rotation rotation)
     if (!_driver_enabled(DRIVER_AK8963)) {
         return;
     }
-    auto *backend = AP_Compass_AK8963::probe_mpu9250(imu_instance, rotation);
-    add_backend(DRIVER_AK8963, backend);  // add_backend does nullptr check
+    auto *backend = AP_Compass_AK8963::probe_mpu9250(imu_instance);
+    if (backend == nullptr) {
+        return;
+    }
+    add_probed_backend(DRIVER_AK8963, backend, false, rotation);
 }
 void Compass::probe_ak8963_via_mpu9250(uint8_t i2c_bus, uint8_t ak8963_addr, Rotation rotation)
 {
@@ -1513,15 +1534,12 @@ void Compass::probe_ak8963_via_mpu9250(uint8_t i2c_bus, uint8_t ak8963_addr, Rot
     if (dev == nullptr) {
         return;
     }
-    auto *backend = AP_Compass_AK8963::probe_mpu9250(
-        *dev,
-        rotation
-    );
+    auto *backend = AP_Compass_AK8963::probe_mpu9250(*dev);
     if (backend == nullptr) {
         delete dev;
         return;
     }
-    add_backend(DRIVER_AK8963, backend);
+    add_probed_backend(DRIVER_AK8963, backend, false, rotation);
 }
 #endif  // AP_COMPASS_AK8963_ENABLED
 
@@ -1538,12 +1556,7 @@ void Compass::probe_ak09916_via_icm20948(uint8_t i2c_bus, uint8_t ak09916_addr, 
         delete icm20948_dev;
         return;
     }
-    auto *backend = AP_Compass_AK09916::probe_ICM20948(
-        *ak09916_dev,
-        *icm20948_dev,
-        external,
-        rotation
-        );
+    auto *backend = AP_Compass_AK09916::probe_ICM20948(*ak09916_dev, *icm20948_dev);
     // the ICM20948 device is only used while probing (to put the
     // ICM20948 into bypass mode); the backend keeps only the AK09916 one
     delete icm20948_dev;
@@ -1552,7 +1565,7 @@ void Compass::probe_ak09916_via_icm20948(uint8_t i2c_bus, uint8_t ak09916_addr, 
         return;
     }
 
-    add_backend(DRIVER_ICM20948, backend);
+    add_probed_backend(DRIVER_ICM20948, backend, external, rotation);
 }
 
 void Compass::probe_ak09916_via_icm20948(uint8_t ins_instance, Rotation rotation)
@@ -1561,9 +1574,11 @@ void Compass::probe_ak09916_via_icm20948(uint8_t ins_instance, Rotation rotation
         return;
     }
 
-    auto *backend = AP_Compass_AK09916::probe_ICM20948(ins_instance, rotation);
-
-    add_backend(DRIVER_AK09916, backend);
+    auto *backend = AP_Compass_AK09916::probe_ICM20948(ins_instance);
+    if (backend == nullptr) {
+        return;
+    }
+    add_probed_backend(DRIVER_AK09916, backend, false, rotation);
 }
 
 void Compass::probe_ak09916_via_icm20948_i2c(uint8_t ins_instance, Rotation rotation)
@@ -1572,14 +1587,16 @@ void Compass::probe_ak09916_via_icm20948_i2c(uint8_t ins_instance, Rotation rota
         return;
     }
 
-    auto *backend = AP_Compass_AK09916::probe_ICM20948_I2C(ins_instance, rotation);
-
-    add_backend(DRIVER_AK09916, backend);
+    auto *backend = AP_Compass_AK09916::probe_ICM20948_I2C(ins_instance);
+    if (backend == nullptr) {
+        return;
+    }
+    add_probed_backend(DRIVER_AK09916, backend, false, rotation);
 }
 
 #endif  // #if AP_COMPASS_AK09916_ENABLED && AP_COMPASS_ICM20948_ENABLED
 
-void Compass::probe_i2c_dev(DriverType driver_type, probe_i2c_dev_probefn_t probefn, uint8_t i2c_bus, uint8_t i2c_addr, bool external, Rotation rotation)
+void Compass::probe_i2c_dev(DriverType driver_type, probe_dev_probefn_t probefn, uint8_t i2c_bus, uint8_t i2c_addr, bool external, Rotation rotation)
 {
     if (!_driver_enabled(driver_type)) {
         return;
@@ -1588,40 +1605,16 @@ void Compass::probe_i2c_dev(DriverType driver_type, probe_i2c_dev_probefn_t prob
     if (dev == nullptr) {
         return;
     }
-    auto *backend = probefn(
-        *dev,
-        external,
-        rotation
-        );
+    auto *backend = probefn(*dev);
     if (backend == nullptr) {
         delete dev;
         return;
     }
 
-    add_backend(driver_type, backend);
+    add_probed_backend(driver_type, backend, external, rotation);
 }
 
-// short-lived method which expects a probe function that doesn't
-// offer the ability to specify the compass as external:
-void Compass::probe_i2c_dev(DriverType driver_type, probe_i2c_dev_noexternal_probefn_t probefn, uint8_t i2c_bus, uint8_t i2c_addr, Rotation rotation)
-{
-    if (!_driver_enabled(driver_type)) {
-        return;
-    }
-    auto *dev = GET_I2C_DEVICE_PTR(i2c_bus, i2c_addr);
-    if (dev == nullptr) {
-        return;
-    }
-    auto *backend = probefn(*dev, rotation);
-    if (backend == nullptr) {
-        delete dev;
-        return;
-    }
-
-    add_backend(driver_type, backend);
-}
-
-void Compass::probe_spi_dev(DriverType driver_type, probe_spi_dev_probefn_t probefn, const char *name, bool external, Rotation rotation)
+void Compass::probe_spi_dev(DriverType driver_type, probe_dev_probefn_t probefn, const char *name, bool external, Rotation rotation)
 {
     if (!_driver_enabled(driver_type)) {
         return;
@@ -1630,33 +1623,13 @@ void Compass::probe_spi_dev(DriverType driver_type, probe_spi_dev_probefn_t prob
     if (dev == nullptr) {
         return;
     }
-    auto *backend = probefn(*dev, external, rotation);
+    auto *backend = probefn(*dev);
     if (backend == nullptr) {
         delete dev;
         return;
     }
 
-    add_backend(driver_type, backend);
-}
-
-// short-lived method which expects a probe function that doesn't
-// offer the ability to specify an external rotation:
-void Compass::probe_spi_dev(DriverType driver_type, probe_spi_dev_noexternal_probefn_t probefn, const char *name, Rotation rotation)
-{
-    if (!_driver_enabled(driver_type)) {
-        return;
-    }
-    auto *dev = hal.spi->get_device_ptr(name);
-    if (dev == nullptr) {
-        return;
-    }
-    auto *backend = probefn(*dev, rotation);
-    if (backend == nullptr) {
-        delete dev;
-        return;
-    }
-
-    add_backend(driver_type, backend);
+    add_probed_backend(driver_type, backend, external, rotation);
 }
 
 #if AP_COMPASS_DRONECAN_ENABLED

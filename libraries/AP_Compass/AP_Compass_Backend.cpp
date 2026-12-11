@@ -11,6 +11,8 @@
 #include <AP_Vehicle/AP_Vehicle_Type.h>
 #include <AP_BoardConfig/AP_BoardConfig.h>
 
+extern const AP_HAL::HAL& hal;
+
 AP_Compass_Backend::AP_Compass_Backend()
     : _compass(AP::compass())
 {
@@ -137,6 +139,23 @@ void AP_Compass_Backend::correct_field(Vector3f &mag)
 void AP_Compass_Backend::accumulate_sample(Vector3f &field,
                                            uint32_t max_samples)
 {
+    /*
+      drop samples until the frontend has added this backend.  A
+      driver starts sampling from inside its probe, before the
+      frontend has applied the probe's rotation and external setting,
+      and those samples would be rotated with the wrong settings.
+
+      _accepting_samples is a plain bool, written by the main thread
+      after it sets the rotation and external state.  On a multi-core
+      board the compiler or CPU may let this thread see the flag set
+      before it sees the new settings, so one sample can still use the
+      old ones.  That can only happen at the instant the backend is
+      added, and is accepted
+     */
+    if (!_accepting_samples) {
+        return;
+    }
+
     /* rotate raw_field from sensor frame to body frame */
     rotate_field(field);
 
@@ -205,12 +224,19 @@ void AP_Compass_Backend::set_last_update_usec(uint32_t last_update)
   register a new backend with frontend, returning instance which
   should be used in publish_field()
  */
-bool AP_Compass_Backend::register_compass(uint32_t dev_id)
+bool AP_Compass_Backend::register_compass(uint32_t dev_id, const char *name)
 {
     if (!_compass.register_compass(dev_id, instance)) {
         return false;
     }
     set_dev_id(dev_id);
+    if (name != nullptr) {
+        DEV_PRINTF("%s found on bus %u id %u address 0x%02x\n",
+                   name,
+                   AP_HAL::Device::devid_get_bus(dev_id),
+                   unsigned(dev_id),
+                   AP_HAL::Device::devid_get_address(dev_id));
+    }
     return true;
 }
 

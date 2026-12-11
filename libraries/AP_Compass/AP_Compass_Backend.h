@@ -90,7 +90,18 @@ public:
 #if AP_COMPASS_EXTERNALAHRS_ENABLED
     virtual void handle_external(const AP_ExternalAHRS::mag_data_message_t &pkt) {}
 #endif
-    
+
+    // set external state for an instance
+    void set_external(bool external);
+
+    // set rotation of an instance
+    void set_rotation(enum Rotation rotation);
+
+    // called by the frontend when it adds this backend, after any
+    // probe rotation and external setting have been applied.
+    // Samples are dropped until then
+    void accept_samples() { _accepting_samples = true; }
+
 protected:
 
     // this backend's instance number
@@ -119,8 +130,10 @@ protected:
                            uint32_t max_samples = 10);
     void drain_accumulated_samples(const Vector3f *scale = NULL);
 
-    // register compass instance with the frontend
-    bool register_compass(uint32_t dev_id) WARN_IF_UNUSED;
+    // register compass instance with the frontend.  On success prints
+    // a "<name> found on bus N id N address 0xN" discovery message
+    // unless name is nullptr
+    bool register_compass(uint32_t dev_id, const char *name) WARN_IF_UNUSED;
 
     // set dev_id for an instance
     void set_dev_id(uint32_t dev_id);
@@ -128,14 +141,8 @@ protected:
     // save dev_id, used by SITL
     void save_dev_id();
 
-    // set external state for an instance
-    void set_external(bool external);
-
     // tell if instance is an external compass
     bool is_external();
-
-    // set rotation of an instance
-    void set_rotation(enum Rotation rotation);
 
     // get board orientation (for SITL)
     enum Rotation get_board_orientation(void) const;
@@ -150,6 +157,10 @@ protected:
     bool field_ok(const Vector3f &field);
     
     uint32_t get_error_count() const { return _error_count; }
+
+    // true once the frontend has added this backend; see accept_samples()
+    bool accepting_samples() const { return _accepting_samples; }
+
 private:
     void apply_corrections(Vector3f &mag, uint8_t i);
     
@@ -157,4 +168,7 @@ private:
     float _mean_field_length;
     // number of dropped samples. Not used for now, but can be usable to choose more reliable sensor
     uint32_t _error_count;
+
+    // set by accept_samples().  A plain bool: see accumulate_sample()
+    bool _accepting_samples;
 };
