@@ -204,14 +204,12 @@ void AP_Frsky_MAVliteMsgHandler::handle_param_set(const AP_Frsky_MAVlite_Message
         return;
     }
     // find existing param so we can get the old value
-    enum ap_var_type var_type;
-    // set parameter
-    AP_Param *vp;
-    uint16_t parameter_flags = 0;
-    vp = AP_Param::find(param_name, &var_type, &parameter_flags);
-    if (vp == nullptr || isnan(param_value) || isinf(param_value)) {
+    AP_Param::FoundParamInfo found;
+    if (!AP_Param::find(param_name, found) || isnan(param_value) || isinf(param_value)) {
         return;
     }
+    AP_Param *vp = found.param;
+    uint16_t parameter_flags = found.flags;
     if (parameter_flags & AP_PARAM_FLAG_INTERNAL_USE_ONLY) {
         // the user can set BRD_OPTIONS to enable set of internal
         // parameters, for developer testing or unusual use cases

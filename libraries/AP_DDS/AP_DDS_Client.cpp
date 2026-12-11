@@ -1139,8 +1139,6 @@ void AP_DDS_Client::on_request(uxrSession* uxr_session, uxrObjectId object_id, u
         for (size_t i = 0; i < set_parameter_request.parameters_size; i++) {
             param = set_parameter_request.parameters[i];
 
-            enum ap_var_type var_type;
-
             // set parameter
             AP_Param *vp;
             char param_key[AP_MAX_NAME_SIZE + 1];
@@ -1172,13 +1170,14 @@ void AP_DDS_Client::on_request(uxrSession* uxr_session, uxrObjectId object_id, u
             }
 
             // find existing param to get the old value
-            uint16_t parameter_flags = 0;
-            vp = AP_Param::find(param_key, &var_type, &parameter_flags);
-            if (vp == nullptr || param_isnan || param_isinf) {
+            AP_Param::FoundParamInfo found;
+            if (!AP_Param::find(param_key, found) || param_isnan || param_isinf) {
                 set_parameter_response.results[i].successful = false;
                 strncpy(set_parameter_response.results[i].reason, "Parameter not found", sizeof(set_parameter_response.results[i].reason));
                 continue;
             }
+            vp = found.param;
+            uint16_t parameter_flags = found.flags;
 
             // Add existing parameter checks used in GCS_Param.cpp
             if (parameter_flags & AP_PARAM_FLAG_INTERNAL_USE_ONLY) {
@@ -1252,12 +1251,14 @@ void AP_DDS_Client::on_request(uxrSession* uxr_session, uxrObjectId object_id, u
             strncpy(param_key, (char *)get_parameters_request.names[i], AP_MAX_NAME_SIZE);
             param_key[AP_MAX_NAME_SIZE] = 0;
 
-            vp = AP_Param::find(param_key, &var_type);
-            if (vp == nullptr) {
+            AP_Param::FoundParamInfo found;
+            if (!AP_Param::find(param_key, found)) {
                 get_parameters_response.values[i].type = ParameterType::PARAMETER_NOT_SET;
                 successful_read &= false;
                 continue;
             }
+            vp = found.param;
+            var_type = found.var_type;
 
             switch (var_type) {
             case AP_PARAM_INT8: {
