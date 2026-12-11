@@ -2,6 +2,11 @@
 
 #include <AP_HAL/AP_HAL.h>
 
+#include <glob.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
 extern const AP_HAL::HAL &hal;
 
 const char* AnalogSource_IIO::analog_sources[] = {
@@ -27,14 +32,77 @@ AnalogSource_IIO::AnalogSource_IIO(int16_t pin, float initial_value, float volta
     select_pin();
 }
 
+/*
+  find the IIO device whose name attribute is AP_HAL_LINUX_ANALOGIN_IIO_NAME.
+  On success dir ends with '/' and scale is volts per LSB.
+ */
+bool AnalogSource_IIO::find_device(char *dir, size_t len, float &scale)
+{
+#ifndef AP_HAL_LINUX_ANALOGIN_IIO_NAME
+    return false;
+#else
+    const char *want = AP_HAL_LINUX_ANALOGIN_IIO_NAME;
+    glob_t g {};
+    bool found = false;
+    if (glob("/sys/bus/iio/devices/iio:device*", 0, nullptr, &g) == 0) {
+        for (size_t i = 0; i < g.gl_pathc && !found; i++) {
+            char path[128], name[64] {};
+            snprintf(path, sizeof(path), "%s/name", g.gl_pathv[i]);
+            FILE *f = fopen(path, "r");
+            if (f == nullptr) {
+                continue;
+            }
+            if (fgets(name, sizeof(name), f) != nullptr) {
+                name[strcspn(name, "\n")] = '\0';
+                if (strcmp(name, want) == 0) {
+                    snprintf(dir, len, "%s/", g.gl_pathv[i]);
+                    found = true;
+                }
+            }
+            fclose(f);
+        }
+    }
+    globfree(&g);
+    if (!found) {
+        return false;
+    }
+
+    char path[160];
+    snprintf(path, sizeof(path), "%sscale", dir);
+    FILE *f = fopen(path, "r");
+    if (f != nullptr) {
+        float s;
+        if (fscanf(f, "%f", &s) == 1 && s > 0) {
+            scale = s * AP_HAL_LINUX_ANALOGIN_IIO_SCALE_UNIT;
+        }
+        fclose(f);
+    }
+    return true;
+#endif  // AP_HAL_LINUX_ANALOGIN_IIO_NAME
+}
+
 void AnalogSource_IIO::init_pins(void)
 {
     static_assert(ARRAY_SIZE(AnalogSource_IIO::analog_sources) == ARRAY_SIZE(fd_analog_sources), "AnalogIn_IIO channels count mismatch");
 
-    char buf[100];
+    char dir[128];
+    if (!find_device(dir, sizeof(dir), _voltage_scaling)) {
+#ifdef AP_HAL_LINUX_ANALOGIN_IIO_NAME
+        // named device not present: leave every channel closed
+        for (unsigned int i = 0; i < ARRAY_SIZE(fd_analog_sources); i++) {
+            fd_analog_sources[i] = -1;
+        }
+        return;
+#endif
+        strncpy(dir, IIO_ANALOG_IN_DIR, sizeof(dir) - 1);
+        dir[sizeof(dir) - 1] = '\0';
+    }
+
+    char buf[200];
     for (unsigned int i = 0; i < ARRAY_SIZE(AnalogSource_IIO::analog_sources); i++) {
         // Construct the path by appending strings
-        strncpy(buf, IIO_ANALOG_IN_DIR, sizeof(buf));
+        strncpy(buf, dir, sizeof(buf) - 1);
+        buf[sizeof(buf) - 1] = '\0';
         strncat(buf, AnalogSource_IIO::analog_sources[i], sizeof(buf) - strlen(buf) - 1);
 
         fd_analog_sources[i] = open(buf, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
