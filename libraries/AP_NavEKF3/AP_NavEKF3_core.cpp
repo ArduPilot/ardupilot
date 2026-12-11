@@ -1979,15 +1979,15 @@ void NavEKF3_core::ConstrainVariances()
     }
 }
 
-// actually do fusion to update statesArray from Kfusion and P from KHP.
+// actually do fusion to update statesArray from Kfusion and P from HP = H * P.
 // returns true and skips fusion if variances would be driven negative.
 // force skips this negative check; passing true is probably a bug!
-bool NavEKF3_core::FinishFusion(ftype innov, bool force /*= false*/)
+bool NavEKF3_core::FinishFusion(ftype innov, const Vector24 &HP, bool force /*= false*/)
 {
     if (!force) {
         // Check that we are not going to drive any variances negative and skip the update if so
         for (auto s=0; s<=stateIndexLim; s++) {
-            if (KHP[s][s] > P[s][s]) {
+            if (Kfusion[s] * HP[s] > P[s][s]) {
                 return true;
             }
         }
@@ -1999,13 +1999,13 @@ bool NavEKF3_core::FinishFusion(ftype innov, bool force /*= false*/)
     }
     stateStruct.quat.normalize();
 
-    // update the covariance matrix as P = P - KHP (KHP was filled by caller)
+    // update the covariance matrix as P = P - K*(H*P) (HP was filled by caller)
     for (auto r=0; r<=stateIndexLim; r++) {
         for (auto c=0; c<=r; c++) {
             // P is symmetric, so average the (assumedly small) differences,
             // subtract from upper (which equals lower), then store the result
             // in both positions to preserve the symmetric structure.
-            const ftype diff = 0.5f*(KHP[r][c] + KHP[c][r]);
+            const ftype diff = 0.5f*(Kfusion[r]*HP[c] + Kfusion[c]*HP[r]);
             const ftype res = P[r][c] - diff;
             Pmut[r][c] = res;
             Pmut[c][r] = res;

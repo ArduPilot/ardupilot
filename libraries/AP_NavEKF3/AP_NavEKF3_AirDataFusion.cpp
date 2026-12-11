@@ -128,24 +128,18 @@ void NavEKF3_core::FuseAirspeed()
             // restart the counter
             tas.lastPassTime_ms = imuSampleTime_ms;
 
-            // correct the covariance P = (I - K*H)*P = P - K*H*P. take advantage of
-            // the zero elements of H to reduce the number of operations.
-            for (unsigned i = 0; i<=stateIndexLim; i++) {
-                // j as the inner loop allows the compiler to hoist the KH product
-                // to save computation, and do the inner indexing more efficiently.
-                for (unsigned j = 0; j<=stateIndexLim; j++) {
-                    ftype res = 0;
-                    res += (Kfusion[i] * H_TAS[4]) * P[4][j];
-                    res += (Kfusion[i] * H_TAS[5]) * P[5][j];
-                    res += (Kfusion[i] * H_TAS[6]) * P[6][j];
-                    res += (Kfusion[i] * H_TAS[22]) * P[22][j];
-                    res += (Kfusion[i] * H_TAS[23]) * P[23][j];
-                    KHP[i][j] = res;
-                }
+            // compute H*P taking advantage of the zero elements of H
+            Vector24 &HP = KHP[0];
+            for (unsigned j = 0; j<=stateIndexLim; j++) {
+                HP[j] = H_TAS[4] * P[4][j]
+                      + H_TAS[5] * P[5][j]
+                      + H_TAS[6] * P[6][j]
+                      + H_TAS[22] * P[22][j]
+                      + H_TAS[23] * P[23][j];
             }
 
-            // finish fusion from KHP and Kfusion
-            FinishFusion(tas.innov, true); // forcing fusion is probably a bug
+            // finish fusion from HP and Kfusion
+            FinishFusion(tas.innov, HP, true); // forcing fusion is probably a bug
         }
     }
 }
@@ -356,28 +350,22 @@ void NavEKF3_core::FuseSideslip()
         // calculate predicted sideslip angle and innovation using small angle approximation
         innovBeta = constrain_ftype(vel_rel_wind.y / vel_rel_wind.x, -0.5f, 0.5f);
 
-        // correct the covariance P = (I - K*H)*P = P - K*H*P. take advantage of
-        // the zero elements of H to reduce the number of operations.
-        for (unsigned i = 0; i<=stateIndexLim; i++) {
-            // j as the inner loop allows the compiler to hoist the KH product
-            // to save computation, and do the inner indexing more efficiently.
-            for (unsigned j = 0; j<=stateIndexLim; j++) {
-                ftype res = 0;
-                res += (Kfusion[i] * H_BETA[0]) * P[0][j];
-                res += (Kfusion[i] * H_BETA[1]) * P[1][j];
-                res += (Kfusion[i] * H_BETA[2]) * P[2][j];
-                res += (Kfusion[i] * H_BETA[3]) * P[3][j];
-                res += (Kfusion[i] * H_BETA[4]) * P[4][j];
-                res += (Kfusion[i] * H_BETA[5]) * P[5][j];
-                res += (Kfusion[i] * H_BETA[6]) * P[6][j];
-                res += (Kfusion[i] * H_BETA[22]) * P[22][j];
-                res += (Kfusion[i] * H_BETA[23]) * P[23][j];
-                KHP[i][j] = res;
-            }
+        // compute H*P taking advantage of the zero elements of H
+        Vector24 &HP = KHP[0];
+        for (unsigned j = 0; j<=stateIndexLim; j++) {
+            HP[j] = H_BETA[0] * P[0][j]
+                  + H_BETA[1] * P[1][j]
+                  + H_BETA[2] * P[2][j]
+                  + H_BETA[3] * P[3][j]
+                  + H_BETA[4] * P[4][j]
+                  + H_BETA[5] * P[5][j]
+                  + H_BETA[6] * P[6][j]
+                  + H_BETA[22] * P[22][j]
+                  + H_BETA[23] * P[23][j];
         }
 
-        // finish fusion from KHP and Kfusion
-        FinishFusion(innovBeta, true); // forcing fusion is probably a bug
+        // finish fusion from HP and Kfusion
+        FinishFusion(innovBeta, HP, true); // forcing fusion is probably a bug
     }
 }
 
@@ -609,28 +597,22 @@ void NavEKF3_core::FuseDragForces()
             return;
         }
 
-        // correct the covariance P = (I - K*H)*P = P - K*H*P. take advantage of
-        // the zero elements of H to reduce the number of operations.
-        for (unsigned i = 0; i<=stateIndexLim; i++) {
-            // j as the inner loop allows the compiler to hoist the KH product
-            // to save computation, and do the inner indexing more efficiently.
-            for (unsigned j = 0; j<=stateIndexLim; j++) {
-                ftype res = 0;
-                res += (Kfusion[i] * Hfusion[0]) * P[0][j];
-                res += (Kfusion[i] * Hfusion[1]) * P[1][j];
-                res += (Kfusion[i] * Hfusion[2]) * P[2][j];
-                res += (Kfusion[i] * Hfusion[3]) * P[3][j];
-                res += (Kfusion[i] * Hfusion[4]) * P[4][j];
-                res += (Kfusion[i] * Hfusion[5]) * P[5][j];
-                res += (Kfusion[i] * Hfusion[6]) * P[6][j];
-                res += (Kfusion[i] * Hfusion[22]) * P[22][j];
-                res += (Kfusion[i] * Hfusion[23]) * P[23][j];
-                KHP[i][j] = res;
-            }
+        // compute H*P taking advantage of the zero elements of H
+        Vector24 &HP = KHP[0];
+        for (unsigned j = 0; j<=stateIndexLim; j++) {
+            HP[j] = Hfusion[0] * P[0][j]
+                  + Hfusion[1] * P[1][j]
+                  + Hfusion[2] * P[2][j]
+                  + Hfusion[3] * P[3][j]
+                  + Hfusion[4] * P[4][j]
+                  + Hfusion[5] * P[5][j]
+                  + Hfusion[6] * P[6][j]
+                  + Hfusion[22] * P[22][j]
+                  + Hfusion[23] * P[23][j];
         }
 
-        // finish fusion from KHP and Kfusion
-        FinishFusion(drag.innov[axis_index], true); // forcing fusion is probably a bug
+        // finish fusion from HP and Kfusion
+        FinishFusion(drag.innov[axis_index], HP, true); // forcing fusion is probably a bug
     }
 
     // record time of successful fusion
