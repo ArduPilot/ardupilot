@@ -24484,6 +24484,495 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.change_mode('RTL')
             self.wait_disarmed()
 
+    def wait_orbit_complete_measure_swept(self, loc, want_radius, epsilon=3, timeout=120):
+        '''watch vehicle orbit loc until it comes to a sustained stop,
+        accumulating the angle swept around loc while the vehicle is
+        on-circle.  Returns (swept_deg, max_groundspeed); swept_deg is
+        signed, positive for clockwise'''
+        swept = 0.0
+        max_groundspeed = 0.0
+        prev_bearing = None
+        stopped_since = None
+        tstart = self.get_sim_time()
+        while True:
+            now = self.get_sim_time_cached()
+            if now - tstart > timeout:
+                raise NotAchievedException("Orbit did not complete")
+            m = self.assert_receive_message('GLOBAL_POSITION_INT')
+            here = vehicle_test_suite.Location.latlon_only(m.lat*1e-7, m.lon*1e-7)
+            groundspeed = math.hypot(m.vx, m.vy) * 0.01
+            max_groundspeed = max(max_groundspeed, groundspeed)
+            if abs(self.get_distance(loc, here) - want_radius) > epsilon:
+                continue
+            bearing = self.get_bearing(loc, here)
+            if prev_bearing is not None:
+                swept += (bearing - prev_bearing + 180) % 360 - 180
+            prev_bearing = bearing
+            if groundspeed < 0.5 and abs(swept) > 10:
+                if stopped_since is None:
+                    stopped_since = now
+                elif now - stopped_since > 5:
+                    return (swept, max_groundspeed)
+            else:
+                stopped_since = None
+
+    def DO_ORBIT(self):
+        '''test MAV_CMD_DO_ORBIT in Guided mode'''
+        self.takeoff(20, mode='GUIDED')
+
+        # offset home location 50m North and use as orbit center
+        home = self.home_position_as_location()
+        orbit_center = self.offset_location_ne(home, 50, 0)
+
+        self.start_subtest("Orbit clockwise around offset point")
+        self.run_cmd_int(
+            34,  # MAV_CMD_DO_ORBIT
+            p1=10,    # radius 10m, positive = CW
+            p2=0,     # speed - use default
+            p3=0,     # yaw behaviour - face center
+            p4=0,     # orbits - forever
+            p5=int(orbit_center.lat * 1e7),
+            p6=int(orbit_center.lng * 1e7),
+            p7=20,    # altitude 20m
+            frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT,
+        )
+        # during the approach the local position target is the nearest
+        # point on the circle, 40m north of home (the EKF origin)
+        self.set_message_rate_hz(mavutil.mavlink.MAVLINK_MSG_ID_POSITION_TARGET_LOCAL_NED, 10)
+        m = self.assert_receive_message('POSITION_TARGET_LOCAL_NED', timeout=2, verbose=True)
+        if abs(m.x - 40) > 2 or abs(m.y) > 2:
+            raise NotAchievedException("Approach target (%.1f, %.1f) is not the circle edge" % (m.x, m.y))
+        self.wait_circling_point_with_radius(
+            orbit_center,
+            want_radius=10,
+            epsilon=5,
+            min_circle_time=10,
+            timeout=60,
+            track_angle=False,
+        )
+        self.wait_circle_direction(orbit_center, 10, ccw=False, epsilon_m=5)
+        self.progress("Clockwise orbit verified")
+        self.wait_groundspeed(1.0, 15, minimum_duration=5, timeout=30)
+        self.progress("Clockwise orbit speed verified")
+
+        self.start_subtest("Orbit counter-clockwise around offset point")
+        self.run_cmd_int(
+            34,  # MAV_CMD_DO_ORBIT
+            p1=-10,   # radius -10m, negative = CCW
+            p2=0,
+            p3=0,
+            p4=0,
+            p5=int(orbit_center.lat * 1e7),
+            p6=int(orbit_center.lng * 1e7),
+            p7=20,
+            frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT,
+        )
+        self.wait_circling_point_with_radius(
+            orbit_center,
+            want_radius=10,
+            epsilon=5,
+            min_circle_time=10,
+            timeout=60,
+            track_angle=False,
+        )
+        self.wait_circle_direction(orbit_center, 10, ccw=True, epsilon_m=5)
+        self.progress("Counter-clockwise orbit verified")
+        self.wait_groundspeed(1.0, 15, minimum_duration=5, timeout=30)
+        self.progress("Counter-clockwise orbit speed verified")
+        self.start_subtest("NaN turns: second orbit command updates speed but preserves turn count")
+        # Start a 1.5-turn orbit at 2 m/s; param4 is an angle in radians
+        self.run_cmd_int(
+            34,  # MAV_CMD_DO_ORBIT
+            p1=10,    # radius 10m CW
+            p2=2.0,   # speed 2 m/s
+            p3=0,
+            p4=3*math.pi,  # 1.5 turns, expressed in radians
+            p5=int(orbit_center.lat * 1e7),
+            p6=int(orbit_center.lng * 1e7),
+            p7=20,
+            frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT,
+        )
+        self.wait_circling_point_with_radius(
+            orbit_center,
+            want_radius=10,
+            epsilon=5,
+            min_circle_time=2,
+            timeout=60,
+            track_angle=False,
+        )
+        self.progress("1.5-turn orbit started at 2 m/s")
+        # Send second command with NaN turns and different speed - turn
+        # count must not change (although progress towards it restarts)
+        self.run_cmd_int(
+            34,  # MAV_CMD_DO_ORBIT
+            p1=10,
+            p2=3.0,   # new speed 3 m/s
+            p3=0,
+            p4=float('nan'),  # NaN: do not change turn count
+            p5=int(orbit_center.lat * 1e7),
+            p6=int(orbit_center.lng * 1e7),
+            p7=20,
+            frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT,
+        )
+        self.progress("Second command with NaN turns sent - speed updated to 3 m/s")
+        # orbit must stop after a further 1.5 turns (540 degrees swept, clockwise)
+        (swept, max_groundspeed) = self.wait_orbit_complete_measure_swept(
+            orbit_center,
+            want_radius=10,
+            timeout=90,
+        )
+        self.progress("Orbit stopped after sweeping %.1f degrees (max speed %.1f m/s)" % (swept, max_groundspeed))
+        if not 450 <= swept <= 630:
+            raise NotAchievedException("Wanted ~540 degrees of orbit, got %.1f" % swept)
+        if max_groundspeed < 2.5:
+            raise NotAchievedException("Speed update to 3 m/s not honoured (max %.1f m/s)" % max_groundspeed)
+        self.progress("NaN turns test passed - turn count preserved, speed updated")
+        self.do_RTL()
+
+    def DO_ORBIT_InterruptedApproach(self):
+        '''check an orbit started at its edge after an interrupted approach stays on its own circle'''
+        self.takeoff(20, mode='GUIDED')
+        home = self.home_position_as_location()
+
+        self.progress("Start an orbit far away, then interrupt the approach to it")
+        far_center = self.offset_location_ne(home, 200, 0)
+        self.run_cmd_int(
+            mavutil.mavlink.MAV_CMD_DO_ORBIT,
+            p1=10,
+            p5=int(far_center.lat * 1e7),
+            p6=int(far_center.lng * 1e7),
+            p7=20,
+            frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT,
+        )
+        self.wait_distance_to_home(30, 1000)
+        self.set_rc(3, 1500)
+        self.change_mode('LOITER')
+        self.wait_groundspeed(0, 0.2, minimum_duration=5)
+        self.change_mode('GUIDED')
+        self.delay_sim_time(5, reason="vehicle to settle in Guided")
+
+        self.progress("Orbit a new centre with the vehicle already on its edge")
+        # AC_Circle counts the vehicle as on the edge only within 0.1m in
+        # three dimensions, so the centre is placed at the current altitude
+        m = self.assert_receive_message('GLOBAL_POSITION_INT')
+        here = vehicle_test_suite.Location.latlon_only(m.lat * 1e-7, m.lon * 1e-7)
+        near_center = self.offset_location_ne(here, 0, 10)
+        self.run_cmd_int(
+            mavutil.mavlink.MAV_CMD_DO_ORBIT,
+            p1=10,
+            p5=int(near_center.lat * 1e7),
+            p6=int(near_center.lng * 1e7),
+            p7=m.relative_alt * 0.001,
+            frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT,
+        )
+        tstart = self.get_sim_time()
+        while self.get_sim_time_cached() - tstart < 30:
+            distance = self.get_distance(near_center, self.get_location())
+            self.progress("distance from new centre: %.1fm" % distance)
+            if distance > 20:
+                raise NotAchievedException("Left the new orbit (%.1fm from its centre)" % distance)
+        self.wait_circling_point_with_radius(near_center, want_radius=10, epsilon=5, track_angle=False)
+        self.do_RTL()
+
+    def DO_ORBIT_Rejected(self):
+        '''check MAV_CMD_DO_ORBIT is refused, and Guided kept, when the orbit cannot be flown'''
+        self.set_parameters({
+            "FENCE_ENABLE": 1,
+            "FENCE_TYPE": 2,  # circle
+            "FENCE_RADIUS": 100,
+            "TERRAIN_ENABLE": 0,
+        })
+        self.takeoff(20, mode='GUIDED')
+        home = self.home_position_as_location()
+
+        self.start_subtest("Orbit centred outside the fence")
+        outside_fence = self.offset_location_ne(home, 300, 0)
+        self.run_cmd_int(
+            mavutil.mavlink.MAV_CMD_DO_ORBIT,
+            p1=10,
+            p5=int(outside_fence.lat * 1e7),
+            p6=int(outside_fence.lng * 1e7),
+            p7=20,
+            frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT,
+            want_result=mavutil.mavlink.MAV_RESULT_FAILED,
+        )
+        self.delay_sim_time(5, reason="vehicle to act on the refused orbit")
+        self.assert_mode('GUIDED')
+
+        self.start_subtest("Terrain-relative orbit without terrain data")
+        terrain_center = self.offset_location_ne(home, 50, 0)
+        self.run_cmd_int(
+            mavutil.mavlink.MAV_CMD_DO_ORBIT,
+            p1=10,
+            p5=int(terrain_center.lat * 1e7),
+            p6=int(terrain_center.lng * 1e7),
+            p7=20,
+            frame=mavutil.mavlink.MAV_FRAME_GLOBAL_TERRAIN_ALT,
+            want_result=mavutil.mavlink.MAV_RESULT_FAILED,
+        )
+        self.delay_sim_time(5, reason="vehicle to act on the refused orbit")
+        self.assert_mode('GUIDED')
+
+        self.start_subtest("Terrain-relative orbit without terrain data, starting on its edge")
+        # AC_Circle counts the vehicle as on the edge only within 0.1m in
+        # three dimensions.  Without terrain data the terrain altitude is
+        # compared with the altitude above the EKF origin
+        m = self.assert_receive_message('GLOBAL_POSITION_INT')
+        here = vehicle_test_suite.Location.latlon_only(m.lat * 1e-7, m.lon * 1e-7)
+        alt_above_origin = -self.assert_receive_message('LOCAL_POSITION_NED').z
+        edge_center = self.offset_location_ne(here, 0, 10)
+        self.run_cmd_int(
+            mavutil.mavlink.MAV_CMD_DO_ORBIT,
+            p1=10,
+            p5=int(edge_center.lat * 1e7),
+            p6=int(edge_center.lng * 1e7),
+            p7=alt_above_origin,
+            frame=mavutil.mavlink.MAV_FRAME_GLOBAL_TERRAIN_ALT,
+            want_result=mavutil.mavlink.MAV_RESULT_FAILED,
+        )
+        self.delay_sim_time(5, reason="vehicle to act on the refused orbit")
+        self.assert_mode('GUIDED')
+
+        self.start_subtest("Orbit in GuidedNoGPS, which cannot fly it")
+        self.change_mode('GUIDED_NOGPS')
+        orbit_center = self.offset_location_ne(home, 30, 0)
+        self.run_cmd_int(
+            mavutil.mavlink.MAV_CMD_DO_ORBIT,
+            p1=10,
+            p5=int(orbit_center.lat * 1e7),
+            p6=int(orbit_center.lng * 1e7),
+            p7=20,
+            frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT,
+            want_result=mavutil.mavlink.MAV_RESULT_FAILED,
+        )
+        self.assert_mode('GUIDED_NOGPS')
+        self.change_mode('GUIDED')
+
+        self.do_RTL()
+
+    def DO_ORBIT_NaNTurnsNewOrbit(self):
+        '''check a NaN turn count on a new orbit means orbit forever'''
+        self.takeoff(20, mode='GUIDED')
+        home = self.home_position_as_location()
+        orbit_center = self.offset_location_ne(home, 30, 0)
+
+        self.start_subtest("One-turn orbit")
+        self.run_cmd_int(
+            mavutil.mavlink.MAV_CMD_DO_ORBIT,
+            p1=10,
+            p2=3,
+            p4=2*math.pi,
+            p5=int(orbit_center.lat * 1e7),
+            p6=int(orbit_center.lng * 1e7),
+            p7=20,
+            frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT,
+        )
+        (swept, _) = self.wait_orbit_complete_measure_swept(orbit_center, want_radius=10)
+        self.progress("One-turn orbit stopped after %.1f degrees" % swept)
+
+        self.start_subtest("New orbit with a NaN turn count")
+        self.run_cmd_int(
+            mavutil.mavlink.MAV_CMD_DO_ORBIT,
+            p1=10,
+            p2=3,
+            p4=float('nan'),
+            p5=int(orbit_center.lat * 1e7),
+            p6=int(orbit_center.lng * 1e7),
+            p7=20,
+            frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT,
+        )
+        # well past the one turn the previous orbit asked for
+        self.wait_circle_direction(orbit_center, 10, ccw=False, sweep_deg=540, epsilon_m=5, timeout=120)
+        self.do_RTL()
+
+    def DO_ORBIT_InitialHeading(self):
+        '''check ORBIT_YAW_BEHAVIOUR_HOLD_INITIAL_HEADING holds the heading the command arrived at'''
+        self.takeoff(20, mode='GUIDED')
+        self.guided_achieve_heading(90, timeout=60)
+
+        # the approach flies north, facing its direction of travel
+        home = self.home_position_as_location()
+        orbit_center = self.offset_location_ne(home, 60, 0)
+        self.run_cmd_int(
+            mavutil.mavlink.MAV_CMD_DO_ORBIT,
+            p1=10,
+            p3=mavutil.mavlink.ORBIT_YAW_BEHAVIOUR_HOLD_INITIAL_HEADING,
+            p5=int(orbit_center.lat * 1e7),
+            p6=int(orbit_center.lng * 1e7),
+            p7=20,
+            frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT,
+        )
+        self.wait_circling_point_with_radius(orbit_center, want_radius=10, epsilon=5, min_circle_time=5, track_angle=False)
+        self.wait_heading(90, accuracy=10, minimum_duration=5, timeout=30)
+        self.do_RTL()
+
+    def DO_ORBIT_Defaults(self):
+        '''check MAV_CMD_DO_ORBIT's NaN and INT32_MAX defaults'''
+        self.takeoff(20, mode='GUIDED')
+        m = self.assert_receive_message('GLOBAL_POSITION_INT')
+        start = vehicle_test_suite.Location.latlon_only(m.lat * 1e-7, m.lon * 1e-7)
+
+        self.start_subtest("New orbit with every default")
+        # vehicle default radius (CIRCLE_RADIUS_M, 10m) and direction
+        # (CIRCLE_RATE, clockwise) around the current position
+        nan = float('nan')
+        self.run_cmd_int(
+            mavutil.mavlink.MAV_CMD_DO_ORBIT,
+            p1=nan,
+            p2=nan,
+            p3=mavutil.mavlink.ORBIT_YAW_BEHAVIOUR_UNCHANGED,
+            p4=nan,
+            p5=2**31-1,
+            p6=2**31-1,
+            p7=nan,
+            frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT,
+        )
+        self.wait_circling_point_with_radius(start, want_radius=10, epsilon=3, track_angle=False)
+        self.wait_circle_direction(start, 10, ccw=False, epsilon_m=3)
+
+        self.start_subtest("Change only the speed of the running orbit")
+        self.run_cmd_int(
+            mavutil.mavlink.MAV_CMD_DO_ORBIT,
+            p1=nan,
+            p2=3,
+            p3=mavutil.mavlink.ORBIT_YAW_BEHAVIOUR_UNCHANGED,
+            p4=nan,
+            p5=2**31-1,
+            p6=2**31-1,
+            p7=nan,
+            frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT,
+        )
+        self.wait_groundspeed(2.5, 3.5, minimum_duration=5, timeout=60)
+        self.wait_circling_point_with_radius(start, want_radius=10, epsilon=3, track_angle=False)
+        self.wait_circle_direction(start, 10, ccw=False, epsilon_m=3)
+
+        # each of latitude and longitude has its own INT32_MAX default
+        east = self.offset_location_ne(start, 0, 20)
+        north_east = self.offset_location_ne(east, 20, 0)
+        for (name, p5, p6, want_center) in [
+                ("longitude", 2**31-1, int(east.lng * 1e7), east),
+                ("latitude", int(north_east.lat * 1e7), 2**31-1, north_east),
+        ]:
+            self.start_subtest("Move the running orbit's centre in %s only" % name)
+            self.run_cmd_int(
+                mavutil.mavlink.MAV_CMD_DO_ORBIT,
+                p1=nan,
+                p2=nan,
+                p3=mavutil.mavlink.ORBIT_YAW_BEHAVIOUR_UNCHANGED,
+                p4=nan,
+                p5=p5,
+                p6=p6,
+                p7=nan,
+                frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT,
+            )
+            self.wait_circling_point_with_radius(want_center, want_radius=10, epsilon=3, track_angle=False)
+        self.do_RTL()
+
+    def DO_ORBIT_FaceCentreWithCircleOptions(self):
+        '''check a centre-facing orbit faces the centre whatever CIRCLE_OPTIONS says'''
+        self.set_parameter("CIRCLE_OPTIONS", 2)  # face direction of travel, for Circle mode
+        self.takeoff(20, mode='GUIDED')
+        home = self.home_position_as_location()
+        orbit_center = self.offset_location_ne(home, 30, 0)
+        self.run_cmd_int(
+            mavutil.mavlink.MAV_CMD_DO_ORBIT,
+            p1=10,
+            p3=mavutil.mavlink.ORBIT_YAW_BEHAVIOUR_HOLD_FRONT_TO_CIRCLE_CENTER,
+            p5=int(orbit_center.lat * 1e7),
+            p6=int(orbit_center.lng * 1e7),
+            p7=20,
+            frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT,
+        )
+        self.wait_circling_point_with_radius(orbit_center, want_radius=10, epsilon=5, min_circle_time=5, track_angle=False)
+        self.assert_facing_point_for(orbit_center, 10)
+
+        self.start_subtest("Still facing the centre after a finite orbit completes")
+        self.run_cmd_int(
+            mavutil.mavlink.MAV_CMD_DO_ORBIT,
+            p1=10,
+            p2=3,
+            p3=mavutil.mavlink.ORBIT_YAW_BEHAVIOUR_HOLD_FRONT_TO_CIRCLE_CENTER,
+            p4=2*math.pi,
+            p5=int(orbit_center.lat * 1e7),
+            p6=int(orbit_center.lng * 1e7),
+            p7=20,
+            frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT,
+        )
+        self.wait_orbit_complete_measure_swept(orbit_center, want_radius=10)
+        self.assert_facing_point_for(orbit_center, 10)
+        self.do_RTL()
+
+    def assert_facing_point_for(self, loc, duration):
+        '''raise if the vehicle's heading strays more than 20 degrees
+        from the bearing to loc during the next duration seconds'''
+        tstart = self.get_sim_time()
+        while self.get_sim_time_cached() - tstart < duration:
+            m = self.assert_receive_message('GLOBAL_POSITION_INT')
+            here = vehicle_test_suite.Location.latlon_only(m.lat * 1e-7, m.lon * 1e-7)
+            want = self.get_bearing(here, loc)
+            got = m.hdg * 0.01
+            self.progress("heading=%.0f bearing-to-centre=%.0f" % (got, want))
+            if self.heading_delta(got, want) > 20:
+                raise NotAchievedException("Not facing the centre (heading %.0f, centre at %.0f)" % (got, want))
+
+    def DO_ORBIT_TerrainRelative(self):
+        '''check a terrain-relative orbit reports its centre at its terrain altitude'''
+        self.install_terrain_handlers_context()
+        self.takeoff(20, mode='GUIDED')
+        home = self.home_position_as_location()
+        # the ground rises about 8m from home to here
+        orbit_center = self.offset_location_ne(home, 0, -400)
+        terrain_amsl = self.get_terrain_height_at(orbit_center)
+        home_amsl = home.get_alt_m(AltFrame.ABSOLUTE)
+        # the EKF origin is at home, so a target reported relative to the
+        # origin rather than the terrain is wrong by the difference
+        self.progress("terrain at centre %.1fm, home %.1fm" % (terrain_amsl, home_amsl))
+        if abs(terrain_amsl - home_amsl) < 3:
+            raise NotAchievedException("Terrain at the centre is too close to home's altitude to test with")
+        self.run_cmd_int(
+            mavutil.mavlink.MAV_CMD_DO_ORBIT,
+            p1=10,
+            p5=int(orbit_center.lat * 1e7),
+            p6=int(orbit_center.lng * 1e7),
+            p7=30,
+            frame=mavutil.mavlink.MAV_FRAME_GLOBAL_TERRAIN_ALT,
+        )
+        self.wait_circling_point_with_radius(orbit_center, want_radius=10, epsilon=5, min_circle_time=5, track_angle=False)
+        self.set_message_rate_hz(mavutil.mavlink.MAVLINK_MSG_ID_POSITION_TARGET_GLOBAL_INT, 10)
+        m = self.assert_receive_message('POSITION_TARGET_GLOBAL_INT', timeout=2, verbose=True)
+        want_alt = terrain_amsl + 30
+        if abs(m.alt - want_alt) > 1:
+            raise NotAchievedException("Target altitude %.1fm AMSL, want %.1fm" % (m.alt, want_alt))
+        self.do_RTL()
+
+    def DO_ORBIT_AutoNavGuided(self):
+        '''check DO_ORBIT flies in Auto's NAV_GUIDED, which runs Guided'''
+        self.upload_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_GUIDED_ENABLE, 0, 0, 0, {'p1': 1}),
+            (mavutil.mavlink.MAV_CMD_NAV_RETURN_TO_LAUNCH, 0, 0, 0),
+        ])
+        self.change_mode('LOITER')
+        self.set_current_waypoint(1)
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.change_mode('AUTO')
+        self.run_cmd(mavutil.mavlink.MAV_CMD_MISSION_START)
+        self.wait_current_waypoint(2)
+        home = self.home_position_as_location()
+        orbit_center = self.offset_location_ne(home, 30, 0)
+        self.run_cmd_int(
+            mavutil.mavlink.MAV_CMD_DO_ORBIT,
+            p1=10,
+            p5=int(orbit_center.lat * 1e7),
+            p6=int(orbit_center.lng * 1e7),
+            p7=20,
+            frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT,
+        )
+        self.wait_circling_point_with_radius(orbit_center, want_radius=10, epsilon=5, min_circle_time=5, track_angle=False)
+        self.assert_mode('AUTO')
+        self.do_RTL()
+
     def DO_CHANGE_SPEED_in_guided(self):
         '''test Copter DO_CHANGE_SPEED handling in guided mode'''
         self.takeoff(20, mode='GUIDED')
@@ -28645,6 +29134,15 @@ return update, 1000
             self.InvalidJumpTags,
             self.RudderDisarmMidair,
             self.NoArmWithoutMissionItems,
+            self.DO_ORBIT,
+            self.DO_ORBIT_InterruptedApproach,
+            self.DO_ORBIT_Rejected,
+            self.DO_ORBIT_NaNTurnsNewOrbit,
+            self.DO_ORBIT_InitialHeading,
+            self.DO_ORBIT_Defaults,
+            self.DO_ORBIT_FaceCentreWithCircleOptions,
+            self.DO_ORBIT_TerrainRelative,
+            self.DO_ORBIT_AutoNavGuided,
             self.DO_CHANGE_SPEED_in_guided,
             self.RPLidarA1,
             self.RCProtocolFailsafe,

@@ -167,6 +167,19 @@ void GCS_MAVLINK_Copter::send_position_target_local_ned()
                     POSITION_TARGET_TYPEMASK_YAW_IGNORE| POSITION_TARGET_TYPEMASK_YAW_RATE_IGNORE; // ignore everything except velocity & acceleration
         target_accel_ned_mss = copter.mode_guided.get_target_accel_NED_mss();
         break;
+#if AC_COPTER_MODEGUIDED_ORBIT_ENABLED
+    case ModeGuided::SubMode::Orbit:
+        if (copter.mode_guided.circle_moving_to_edge()) {
+            // moving to edge - report WP position target
+            type_mask = POSITION_TARGET_TYPEMASK_VX_IGNORE | POSITION_TARGET_TYPEMASK_VY_IGNORE | POSITION_TARGET_TYPEMASK_VZ_IGNORE |
+                        POSITION_TARGET_TYPEMASK_AX_IGNORE | POSITION_TARGET_TYPEMASK_AY_IGNORE | POSITION_TARGET_TYPEMASK_AZ_IGNORE |
+                        POSITION_TARGET_TYPEMASK_YAW_IGNORE| POSITION_TARGET_TYPEMASK_YAW_RATE_IGNORE;
+            target_pos_ned_m = copter.wp_nav->get_wp_destination_NED_m().tofloat();
+            break;
+        }
+        // orbiting - no local position target to report
+        return;
+#endif  // AC_COPTER_MODEGUIDED_ORBIT_ENABLED
     }
 
     mavlink_msg_position_target_local_ned_send(
@@ -579,6 +592,11 @@ MAV_RESULT GCS_MAVLINK_Copter::handle_command_int_packet(const mavlink_command_i
         return MAV_RESULT_FAILED;
 #endif
 
+#if AC_COPTER_MODEGUIDED_ORBIT_ENABLED
+    case MAV_CMD_DO_ORBIT:
+        return handle_MAV_CMD_DO_ORBIT(packet);
+#endif  // AC_COPTER_MODEGUIDED_ORBIT_ENABLED
+
     default:
         return GCS_MAVLINK::handle_command_int_packet(packet, msg);
     }
@@ -876,6 +894,65 @@ MAV_RESULT GCS_MAVLINK_Copter::handle_command_pause_continue(const mavlink_comma
     }
     return MAV_RESULT_DENIED;
 }
+
+#if AC_COPTER_MODEGUIDED_ORBIT_ENABLED
+MAV_RESULT GCS_MAVLINK_Copter::handle_MAV_CMD_DO_ORBIT(const mavlink_command_int_t &packet)
+{
+    // the orbit is flown by ModeGuided's controller, which Guided and
+    // Auto's NAV_GUIDED and NAV_SCRIPT_TIME run.  GuidedNoGPS and scripted
+    // custom Guided modes do not, so would accept and ignore it
+    bool runs_mode_guided = (copter.flightmode == &copter.mode_guided);
+#if MODE_AUTO_ENABLED
+    runs_mode_guided |= (copter.flightmode == &copter.mode_auto && copter.mode_auto.in_guided_mode());
+#endif  // MODE_AUTO_ENABLED
+    if (!runs_mode_guided) {
+        return MAV_RESULT_FAILED;
+    }
+
+    // NaN and INT32_MAX select MAV_CMD_DO_ORBIT's defaults, which depend on
+    // the running orbit and are resolved by ModeGuided::orbit_start()
+
+    // param1: radius (m) - positive = CW, negative = CCW (MAVLink spec)
+    if (!isnan(packet.param1) && fabsf(packet.param1) < 0.1f) {
+        return MAV_RESULT_DENIED;
+    }
+
+    // param2: tangential velocity (m/s), 0 = vehicle default
+    const float speed_ms = isnan(packet.param2) ? packet.param2 : fabsf(packet.param2);
+
+    // param3: yaw behaviour (ORBIT_YAW_BEHAVIOUR enum), NaN = face center
+    const ORBIT_YAW_BEHAVIOUR yaw_behaviour = (isnan(packet.param3) || packet.param3 < 0) ? ORBIT_YAW_BEHAVIOUR_HOLD_FRONT_TO_CIRCLE_CENTER : (ORBIT_YAW_BEHAVIOUR)(int)packet.param3;
+
+    // param4: orbit for this many radians, 0 = orbit forever;
+    // converted to full turns, as counted by AC_Circle
+    const float turns = isnan(packet.param4) ? packet.param4 : fabsf(packet.param4) / M_2PI;
+
+    // x/y/z: centre; defaulted fields are filled in by orbit_start()
+    const bool default_lat = (packet.x == INT32_MAX);
+    const bool default_lng = (packet.y == INT32_MAX);
+    const bool default_alt = isnan(packet.z);
+    mavlink_command_int_t center_packet = packet;
+    if (default_lat) {
+        center_packet.x = 0;
+    }
+    if (default_lng) {
+        center_packet.y = 0;
+    }
+    if (default_alt) {
+        center_packet.z = 0;
+    }
+    Location circle_center;
+    if (!location_from_command_t(center_packet, circle_center)) {
+        return MAV_RESULT_DENIED;
+    }
+
+    if (!copter.mode_guided.orbit_start(circle_center, default_lat, default_lng, default_alt, packet.param1, speed_ms, turns, yaw_behaviour)) {
+        return MAV_RESULT_FAILED;
+    }
+
+    return MAV_RESULT_ACCEPTED;
+}
+#endif  // AC_COPTER_MODEGUIDED_ORBIT_ENABLED
 
 // this is called on receipt of a MANUAL_CONTROL packet and is
 // expected to call manual_override to override RC input on desired
