@@ -783,6 +783,7 @@ protected:
 
     void handle_manual_control(const mavlink_message_t &msg);
     void handle_radio_rc_channels(const mavlink_message_t &msg);
+    void handle_manual_control_buttons(const mavlink_manual_control_t &packet, const uint32_t tnow);
 
     // default empty handling of LANDING_TARGET
     virtual void handle_landing_target(const mavlink_landing_target_t &packet, uint32_t timestamp_ms) { }
@@ -1100,6 +1101,15 @@ private:
     static void save_signing_timestamp(bool force_save_now);
 #endif  // AP_MAVLINK_SIGNING_ENABLED
 
+    // state for the buttons in MANUAL_CONTROL message:
+    struct {
+        bool initialised;
+        uint16_t buttons;  // current acted-upon button state
+        uint16_t debounce_buttons;  // potential new values for buttons
+        uint16_t debounce_time_ms;  // time debounce_buttons changed
+        uint16_t button_level;  // stores level of aux function (HIGH/LOW)
+    } manual_control_buttons;
+
 #if HAL_MAVLINK_INTERVALS_FROM_FILES_ENABLED
     // structure containing default intervals read from files for this
     // link:
@@ -1167,6 +1177,13 @@ private:
     bool send_available_mode_monitor();
     void available_modes_changed();
 
+};
+
+
+// class to act as repository for joystick parameters
+class AP_JoystickParameters {
+public:
+    static const struct AP_Param::GroupInfo var_info[];
 };
 
 /// @class GCS
