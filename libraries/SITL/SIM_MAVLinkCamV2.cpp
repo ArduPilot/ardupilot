@@ -31,11 +31,23 @@ void MAVLinkCamV2::update(const class Aircraft &aircraft)
 
 void MAVLinkCamV2::handle_message(const mavlink_message_t &msg)
 {
-    if (msg.msgid != MAVLINK_MSG_ID_COMMAND_LONG) {
+    mavlink_command_long_t cmd {};
+    if (msg.msgid == MAVLINK_MSG_ID_COMMAND_INT) {
+        // only the float params are used below
+        mavlink_command_int_t cmd_int;
+        mavlink_msg_command_int_decode(&msg, &cmd_int);
+        cmd.param1 = cmd_int.param1;
+        cmd.param2 = cmd_int.param2;
+        cmd.param3 = cmd_int.param3;
+        cmd.param4 = cmd_int.param4;
+        cmd.command = cmd_int.command;
+        cmd.target_system = cmd_int.target_system;
+        cmd.target_component = cmd_int.target_component;
+    } else if (msg.msgid == MAVLINK_MSG_ID_COMMAND_LONG) {
+        mavlink_msg_command_long_decode(&msg, &cmd);
+    } else {
         return;
     }
-    mavlink_command_long_t cmd;
-    mavlink_msg_command_long_decode(&msg, &cmd);
     uint32_t target_system;
     mavlink_msg_get_target_system(&msg, &cmd.target_system, &target_system);
     if (target_system != camera_vehicle_sysid() ||
