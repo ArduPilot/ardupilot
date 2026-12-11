@@ -100,6 +100,12 @@ case ${RELEASE_DISTRIBUTOR} in
             _LISTENDD)
                 RELEASE_CODENAME='bionic'
                 ;;
+            gigi)
+                RELEASE_CODENAME='trixie'
+                ;;
+            faye)
+                RELEASE_CODENAME='bookworm'
+                ;;
             elsie)
                 RELEASE_CODENAME='bullseye'
                 ;;
