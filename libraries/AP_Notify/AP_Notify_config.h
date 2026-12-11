@@ -83,9 +83,19 @@
 #define AP_NOTIFY_IS31FL3195_ENABLED 1
 #endif
 
+// handling of the PLAY_TUNE message is slated to be removed; it was
+// superseded by PLAY_TUNE_V2 upstream in October 2019, and ArduPilot
+// handles PLAY_TUNE_V2 from 4.8.
+// ArduPilot 4.8 warns when PLAY_TUNE is received
+// ArduPilot 4.9 stops compiling in by default
+// ArduPilot 5.0 removes the code entirely
 #ifndef AP_NOTIFY_MAVLINK_PLAY_TUNE_SUPPORT_ENABLED
 #define AP_NOTIFY_MAVLINK_PLAY_TUNE_SUPPORT_ENABLED HAL_GCS_ENABLED
 #endif
+
+#ifndef AP_NOTIFY_MAVLINK_PLAY_TUNE_V2_SUPPORT_ENABLED
+#define AP_NOTIFY_MAVLINK_PLAY_TUNE_V2_SUPPORT_ENABLED HAL_GCS_ENABLED
+#endif  // AP_NOTIFY_MAVLINK_PLAY_TUNE_V2_SUPPORT_ENABLED
 
 #ifndef AP_NOTIFY_MAVLINK_LED_CONTROL_SUPPORT_ENABLED
 #define AP_NOTIFY_MAVLINK_LED_CONTROL_SUPPORT_ENABLED HAL_GCS_ENABLED
@@ -135,6 +145,13 @@
 #ifndef AP_NOTIFY_TONEALARM_ENABLED
 #define AP_NOTIFY_TONEALARM_ENABLED 0
 #endif
+
+// allows tunes played on the buzzer to also be sent to the GCS in
+// PLAY_TUNE_V2 messages (NTF_OPTIONS).  Only on boards with more than
+// 2MB of flash by default
+#ifndef AP_NOTIFY_SEND_TUNES_TO_GCS_ENABLED
+#define AP_NOTIFY_SEND_TUNES_TO_GCS_ENABLED (HAL_GCS_ENABLED && AP_NOTIFY_TONEALARM_ENABLED && HAL_PROGRAM_SIZE_LIMIT_KB > 2048)
+#endif  // AP_NOTIFY_SEND_TUNES_TO_GCS_ENABLED
 
 #ifndef AP_NOTIFY_BUZZER_ENABLED
 #define AP_NOTIFY_BUZZER_ENABLED 0
