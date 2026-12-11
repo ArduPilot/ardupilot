@@ -17220,6 +17220,49 @@ return update, 200
         # just reboot.
         self.reboot_sitl()
 
+    def PPPPeriphNoSoftFlow(self):
+        '''verify the original PPP path with software flow control disabled'''
+        self.context_collect('STATUSTEXT')
+
+        self.set_parameters({
+            "NET_ENABLE": 1,
+            "SERIAL5_PROTOCOL": 48,
+            "SERIAL5_BAUD": 921,
+            "CAN_P1_DRIVER": 1,
+            "SIM_BAUDLIMIT_EN": 1,
+        })
+        self.restart_SITL_frame(
+            'quadplane-PPP-no-flow',
+            model='quadplane',
+            extra_defaults='ArduPlane_Tests/PPPPeriph/plane.parm',
+            periph_extra_defaults='ArduPlane_Tests/PPPPeriph/periph.parm',
+            # lockstep: the periph's PPP endpoint must not fall behind
+            # simulation time when the runner is loaded
+            customisations=['--serial5=tcp:{port}', '--sim-periph-lockstep'],
+        )
+        self.wait_statustext("PPP[0]: started", check_context=True, timeout=30,
+                             wallclock_timeout=True)
+        m = self.wait_statustext(r"NET: IP\s+10\.\d+\.\d+\.\d+",
+                                 check_context=True, regex=True, timeout=30,
+                                 wallclock_timeout=True)
+        self.progress("PPP link established without software flow: %s" %
+                      m.text.strip())
+        self.wait_statustext(
+            r"Discard server (?!0\.000)\d+\.\d+ kbyte/sec",
+            check_context=True,
+            regex=True,
+            timeout=30,
+        )
+
+        self.assert_parameter_value("NET_OPTIONS", 0)
+
+        # A peer without the software-flow option sends ordinary PPP bytes;
+        # this path must not emit a negotiation warning or use the parser.
+        if self.statustext_in_collections(
+                "peer software flow unavailable") is not None:
+            raise NotAchievedException(
+                "Software flow-control callback used while option was disabled")
+
     def PPPPeriph(self):
         '''verify PPP-over-TCP link to an AP_Periph (sitl_periph_PPP) companion'''
         self.context_collect('STATUSTEXT')
@@ -17235,10 +17278,16 @@ return update, 200
         self.set_parameters({
             "NET_ENABLE": 1,
             "SERIAL5_PROTOCOL": 48,
+            "SERIAL5_BAUD": 921,
             "CAN_P1_DRIVER": 1,
+            "CAN_LOGLEVEL": 3,
+            "SIM_BAUDLIMIT_EN": 1,
         })
         self.restart_SITL_frame(
             'quadplane-PPP',
+            model='quadplane',
+            extra_defaults='ArduPlane_Tests/PPPPeriph/plane.parm',
+            periph_extra_defaults='ArduPlane_Tests/PPPPeriph/periph.parm',
             # lockstep: the periph's PPP endpoint must not fall behind
             # simulation time when the runner is loaded
             customisations=['--serial5=tcp:{port}', '--sim-periph-lockstep'],
@@ -17266,6 +17315,84 @@ return update, 200
                                  check_context=True, regex=True, timeout=30,
                                  wallclock_timeout=True)
         self.progress("PPP link established: %s" % m.text.strip())
+
+        # AP_Periph's TCP discard client now sends continuously to the
+        # discard server on Plane. Verify traffic is crossing PPP before
+        # stalling Plane's PPP consumer.
+        self.wait_statustext(
+            r"Discard server (?!0\.000)\d+\.\d+ kbyte/sec",
+            check_context=True,
+            regex=True,
+            timeout=30,
+        )
+        self.context_clear_collection('STATUSTEXT')
+
+        # Stall Plane's network stack for longer than the LCP echo limit
+        # (LCP_MAXECHOFAILS echoes at one second intervals). Plane must
+        # stop the peer, and the paused link must stay up.
+        self.set_parameter("SIM_PPP_STALL_P", 5)
+        self.delay_sim_time(2, reason="deliver data already received")
+        paused_tx = r"^CAN\[\d+\] PPP\[0\]: paused TX \d+$"
+        first = self.wait_statustext(paused_tx, regex=True, timeout=5)
+        self.delay_sim_time(6, reason="hold the peer stopped")
+        last = self.wait_statustext(paused_tx, regex=True, timeout=5)
+        if first.text != last.text:
+            raise NotAchievedException(f"Peer transmitted data during STOP ({first.text} -> {last.text})")
+        if self.statustext_in_collections("PPP[0]: reconnecting") is not None:
+            raise NotAchievedException(
+                "PPP restarted while software flow control was active")
+
+        # Plane counts the bytes that arrive while it holds the peer
+        # stopped, and warns if the peer carried on sending
+        if self.statustext_in_collections(
+                "peer ignoring flow control") is not None:
+            raise NotAchievedException("AP_Periph did not honour STOP")
+
+        # Once the stall ends, START should release the peer and TCP
+        # throughput should continue without a fresh PPP negotiation.
+        self.context_clear_collection('STATUSTEXT')
+        self.set_parameter("SIM_PPP_STALL_P", -1)
+        start = self.wait_statustext(r"^CAN\[\d+\] PPP\[0\]: received START at \d+$",
+                                     regex=True, check_context=True, timeout=10)
+        # The bounded peer client now closes, leaving no TCP state to mask the
+        # independent PPP lifecycle test below.
+        closed = self.wait_statustext(r"^Discard server: disconnected after \d+ bytes$",
+                                      regex=True, check_context=True, timeout=30)
+        # The peer's UART byte count at START bounds all TCP payload already sent.
+        if int(closed.text.split()[-2]) <= int(start.text.split()[-1]):
+            raise NotAchievedException(f"No fresh TCP payload after START ({start.text}, {closed.text})")
+        if self.statustext_in_collections("PPP[0]: reconnecting") is not None:
+            raise NotAchievedException(
+                "PPP restarted after releasing the software flow-control stall")
+
+        # Drop an interior byte from every write on the PPP UART only. This
+        # models a burst of receive overruns at AP_Periph on a link without
+        # hardware flow control, while leaving SERIAL0 intact to observe it.
+        self.set_parameters({
+            "SIM_UART_LOSS": 0,
+            "SIM_UART_LOSS_P": 5,
+        })
+        self.context_clear_collection('STATUSTEXT')
+        loss_start = self.get_sim_time()
+        self.set_parameter("SIM_UART_LOSS", 100)
+        self.wait_statustext(r"^PPP\[0\]: reconnecting$", regex=True,
+                             check_context=True, timeout=30)
+        restart_time = self.get_sim_time()
+        self.progress("PPP restart after %.2f seconds of byte loss" %
+                      (restart_time - loss_start))
+
+        # Restore the serial stream and verify that IPCP establishes the link
+        # again.  The repeated NET address announcement comes from the PPP
+        # status callback, so it proves that this is a fresh negotiation.
+        self.drain_mav()
+        self.context_clear_collection('STATUSTEXT')
+        self.send_set_parameter_direct("SIM_UART_LOSS", 0)
+        self.set_parameter("SIM_UART_LOSS", 0)
+        m = self.wait_statustext(r"NET: IP\s+10\.\d+\.\d+\.\d+",
+                                 regex=True, check_context=True, timeout=75)
+        recovery_time = self.get_sim_time()
+        self.progress("PPP link recovered after %.2f seconds: %s" %
+                      (recovery_time - loss_start, m.text.strip()))
 
     def tests1c(self):
         '''return list of all tests'''
@@ -17341,7 +17468,8 @@ return update, 200
             self.PreflightRebootROMBootloader,
             self.UTMGlobalPosition,
             self.UTMGlobalPositionWaypoint,
-            self.PPPPeriph,
+            Test(self.PPPPeriphNoSoftFlow, speedup=1),
+            Test(self.PPPPeriph, speedup=1),
             self.steplessAHRSSwitch,
             self.DO_REPOSITION_mode_change_refused,
             self.JSONAirData,
