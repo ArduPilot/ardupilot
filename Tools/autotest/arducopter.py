@@ -4925,6 +4925,81 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.ublox_sim_reset_saved_config()
         self.reboot_sitl()
 
+    def GPSTypeSITLFaults(self):
+        '''Test SIM_GPS1_ fault parameters reach the vehicle through GPS1_TYPE 100'''
+        self.set_parameters({
+            "GPS1_TYPE": 100,  # AP_GPS_SITL backend, as used by sitl-on-hardware
+        })
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+
+        def wait_gps_raw(predicate, description, timeout=15):
+            tstart = self.get_sim_time()
+            while True:
+                if self.get_sim_time_cached() - tstart > timeout:
+                    raise NotAchievedException("Timeout waiting for %s" % description)
+                m = self.assert_receive_message('GPS_RAW_INT', timeout=2)
+                if predicate(m):
+                    self.progress("Got %s" % description)
+                    return m
+
+        # SIM_GPS1_TYPE is at its default (a serial u-blox), so the
+        # SIM_GPS1_ parameters do not reach GPS1_TYPE 100
+        self.start_subtest("without SIM_GPS1_TYPE 100 the fix is the simulation state")
+        lat0 = self.assert_receive_message('GPS_RAW_INT').lat
+        self.set_parameter("SIM_GPS1_GLTCH_X", 0.001)  # degrees, about 111m
+        self.delay_sim_time(2, reason="a glitch would show by now")
+        m = self.assert_receive_message('GPS_RAW_INT')
+        self.assert_message_field_values(m, {"fix_type": 3, "satellites_visible": 15})
+        if abs(m.lat - lat0) > 1000:
+            raise NotAchievedException("SIM_GPS1_GLTCH moved GPS1_TYPE 100 without SIM_GPS1_TYPE 100")
+        self.set_parameter("SIM_GPS1_GLTCH_X", 0)
+
+        self.start_subtest("SIM_GPS1_TYPE 100 applies the SIM_GPS1_ parameters")
+        self.set_parameters({
+            "SIM_GPS1_ENABLE": 1,
+            "SIM_GPS1_TYPE": 100,
+        })
+        # SIM_GPS1_NUMSATS defaults to 10
+        self.wait_message_field_values('GPS_RAW_INT', {"satellites_visible": 10}, timeout=10)
+
+        self.start_subtest("SIM_GPS1_ENABLE removes the fix")
+        self.set_parameter("SIM_GPS1_ENABLE", 0)
+        # without a lock the backend reports 3 satellites, as the serial
+        # simulated GPS devices do
+        self.wait_message_field_values('GPS_RAW_INT', {"fix_type": 1, "satellites_visible": 3}, timeout=10)
+        self.set_parameter("SIM_GPS1_ENABLE", 1)
+        self.wait_gps_fix_type_gte(3, timeout=10)
+
+        self.start_subtest("SIM_GPS1_GLTCH moves the reported position")
+        lat0 = self.assert_receive_message('GPS_RAW_INT').lat
+        self.set_parameter("SIM_GPS1_GLTCH_X", 0.001)  # degrees, about 111m
+        wait_gps_raw(lambda m: abs(m.lat - lat0) > 9000, "glitched latitude")
+        self.set_parameter("SIM_GPS1_GLTCH_X", 0)
+        wait_gps_raw(lambda m: abs(m.lat - lat0) < 1000, "latitude back")
+
+        self.start_subtest("SIM_GPS1_VERR adds velocity error")
+        self.set_parameter("SIM_GPS1_VERR_X", 5)  # m/s
+        wait_gps_raw(lambda m: m.vel > 100, "velocity error over 1m/s")
+        self.set_parameter("SIM_GPS1_VERR_X", 0)
+        wait_gps_raw(lambda m: m.vel < 20, "velocity error removed")
+
+        self.start_subtest("SIM_GPS1_JAM loses the fix")
+        self.set_parameter("SIM_GPS1_JAM", 1)
+        wait_gps_raw(lambda m: m.fix_type < 3, "fix lost while jammed")
+        self.set_parameter("SIM_GPS1_JAM", 0)
+        self.wait_gps_fix_type_gte(3, timeout=10)
+
+        self.start_subtest("SIM_GPS1_LCKTIME delays the first fix")
+        self.set_parameter("SIM_GPS1_LCKTIME", 20)  # seconds
+        self.reboot_sitl(check_position=False)
+        wait_gps_raw(lambda m: m.fix_type == 1, "no fix after boot", timeout=10)
+        tstart = self.get_sim_time()
+        self.wait_gps_fix_type_gte(3, timeout=30)
+        if self.get_sim_time() < 15:
+            raise NotAchievedException("Fix arrived %fs after boot, wanted about 20s" % self.get_sim_time())
+        self.progress("Fix arrived %.1fs after boot (wait started %.1fs)" % (self.get_sim_time(), tstart))
+
     #   SimpleMode - test simple mode flies North regardless of vehicle heading
     def SimpleMode(self):
         '''Fly in SIMPLE mode'''
@@ -28681,6 +28756,7 @@ return update, 1000
             self.UBloxNavSolInSavedConfig,
             self.UBloxConfigWhileArmed,
             self.UBloxX20GNSSMode,
+            self.GPSTypeSITLFaults,
             self.AirModeLanding,
             self.TestLocalHomePosition,
             self.TestGripperMission,
