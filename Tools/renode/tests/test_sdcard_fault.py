@@ -1,0 +1,464 @@
+#!/usr/bin/env python3
+
+# AP_FLAKE8_CLEAN
+
+"""Run CubeOrangePlus QuadPlane with a failing microSD card.
+
+The card fails in one of three ways, emulated by AP_STM32H7_SDMMC: reads
+never return data (read), writes are never taken (write), or no command is
+answered (unresponsive). The firmware must give up on the card and keep
+running instead of waiting for it forever.
+
+boot-read            the card fails from power-up; the vehicle must finish
+boot-write           booting at most 10 s later than with a working card,
+boot-unresponsive    keep running, and report nothing a boot with a working
+                     card doesn't, apart from what needs the card (logging,
+                     scripts, terrain)
+flight-read          the card fails during a VTOL flight; the vehicle lands,
+flight-write         keeps its main loop running throughout, and still
+flight-unresponsive  answers a log list request after landing
+"""
+
+import argparse
+import os
+import re
+import subprocess
+import sys
+import time
+
+from pathlib import Path
+
+from pymavlink import mavutil
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import test_mission as common  # noqa: E402
+import test_physics_flight as flight  # noqa: E402
+
+from launch import MONITOR_COMMAND_ERROR_RE  # noqa: E402
+from launch import MonitorClient  # noqa: E402
+
+# boot scenario: run.py --sdcard-fault value
+BOOT_SCENARIOS = {
+    'boot-read': 'read',
+    'boot-write': 'write',
+    'boot-unresponsive': 'unresponsive',
+}
+# flight scenario: AP_STM32H7_SDMMC property switched on in flight
+FLIGHT_SCENARIOS = {
+    'flight-read': 'ReadFault',
+    'flight-write': 'WriteFault',
+    'flight-unresponsive': 'Unresponsive',
+}
+SCENARIOS = list(BOOT_SCENARIOS) + list(FLIGHT_SCENARIOS)
+# extra boot time allowed over a boot with a working card
+MAX_EXTRA_BOOT_MS = 10000
+# vehicle time to keep watching after boot completes; prearm failures are
+# reported every 30 s
+RUN_AFTER_READY_MS = 65000
+# boot texts of this severity or worse are compared with a working card boot
+COMPARED_SEVERITY = mavutil.mavlink.MAV_SEVERITY_WARNING
+# texts and health bits a boot without a working card may add
+CARD_TEXT_RE = re.compile(r'/APM|[Ll]og|Scripting|Lua|[Tt]errain')
+CARD_HEALTH_BITS = (mavutil.mavlink.MAV_SYS_STATUS_LOGGING |
+                    mavutil.mavlink.MAV_SYS_STATUS_TERRAIN |
+                    mavutil.mavlink.MAV_SYS_STATUS_PREARM_CHECK)
+FAILURE_TEXTS = (
+    # the main loop blocked on a lock held by the thread retrying the card
+    'CRITICAL Deadlock',
+    'Internal Errors',
+)
+TAKEOFF_ALTITUDE = 40
+FAULT_ALTITUDE = 10
+# longest gap between ATTITUDE messages, which the main loop sends; a main
+# loop blocked on the card shows up as a gap
+MAX_FLIGHT_GAP_MS = 1000
+# once disarmed, the main loop may remount the card itself, which
+# AP_Filesystem_FATFS allows to take seconds (EXPECT_DELAY_MS)
+MAX_GROUND_GAP_MS = 10000
+ATTITUDE_RATE_HZ = 10
+# vehicle time to keep watching after landing and requesting the log list
+AFTER_LANDING_MS = 20000
+
+
+def monitor(client, command):
+    response = client.command(command, timeout=15)
+    if MONITOR_COMMAND_ERROR_RE.search(response):
+        raise RuntimeError('%s: %s' % (command, response.strip()))
+    return response
+
+
+def connect_monitor(client, renode, log_path, deadline):
+    while True:
+        try:
+            client.connect()
+            return
+        except (OSError, TimeoutError):
+            client.close()
+            common.check_process(renode, log_path)
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.5)
+
+
+def check_fault_triggered(client, name):
+    if 'True' not in monitor(client, 'sysbus.sdmmc FaultTriggered'):
+        raise RuntimeError('%s: the firmware never ran into the card fault' % name)
+
+
+def check_texts(name, texts):
+    failures = [text for text in texts
+                if any(failure in text for failure in FAILURE_TEXTS)]
+    if failures:
+        raise RuntimeError('%s: %s' % (name, failures[0]))
+
+
+def run_boot(args, root, name, output_dir, fault):
+    '''Boot with the given card fault (None: working card) and return what
+    the vehicle reported: compared texts, the final sensor health and when
+    boot completed.'''
+    state_dir = output_dir / name
+    state_dir.mkdir(parents=True)
+    log_path = output_dir / ('%s-renode.log' % name)
+    uart_port = common.unused_tcp_port()
+    monitor_port = common.unused_tcp_port()
+    while monitor_port == uart_port:
+        monitor_port = common.unused_tcp_port()
+    command = [
+        sys.executable, str(root / 'Tools' / 'renode' / 'run.py'),
+        'CubeOrangePlus',
+        '--vehicle', 'arduplane',
+        '--firmware', str(args.firmware),
+        '--state-dir', str(state_dir),
+        '--uart-port', str(uart_port),
+        '--port', str(monitor_port),
+        '--unthrottled',
+    ]
+    if fault is not None:
+        command += ['--sdcard-fault', fault]
+    if args.renode:
+        command += ['--renode', args.renode]
+    deadline = time.monotonic() + args.timeout
+    with log_path.open('w') as log:
+        renode = subprocess.Popen(
+            command, cwd=root, stdout=log, stderr=subprocess.STDOUT,
+            start_new_session=True)
+    connection = None
+    client = MonitorClient('127.0.0.1', monitor_port)
+    try:
+        connection = common.connect_mavlink(uart_port, renode, log_path, deadline)
+        connection.setup_logfile(str(output_dir / ('%s.tlog' % name)))
+        connection.mav.request_data_stream_send(
+            connection.target_system, connection.target_component,
+            mavutil.mavlink.MAV_DATA_STREAM_ALL, 4, 1)
+        connection.mav.request_data_stream_send(
+            connection.target_system, connection.target_component,
+            mavutil.mavlink.MAV_DATA_STREAM_EXTRA1, ATTITUDE_RATE_HZ, 1)
+        watch = FlightWatch(name)
+        watch.max_gap_ms = MAX_GROUND_GAP_MS
+        texts = set()
+        ready_ms = None
+        sys_status = None
+        while ready_ms is None or watch.last_boot_ms < ready_ms + RUN_AFTER_READY_MS:
+            message = common.recv_match(
+                connection, renode, log_path,
+                ['STATUSTEXT', 'SYS_STATUS', 'ATTITUDE', 'SYSTEM_TIME'], deadline)
+            if message.get_type() == 'STATUSTEXT':
+                if message.severity <= COMPARED_SEVERITY:
+                    texts.add(re.sub(r'[0-9][0-9.]*', '#', message.text))
+                if ready_ms is None and 'ArduPilot Ready' in message.text:
+                    ready_ms = watch.last_boot_ms
+                    # setup may delay telemetry; watch the main loop from here
+                    watch.last_attitude_ms = None
+                    print('%s: boot completed at %u ms' % (name, ready_ms), flush=True)
+            elif message.get_type() == 'SYS_STATUS':
+                sys_status = message
+            watch.update(message)
+        if sys_status is None:
+            raise RuntimeError('%s: no SYS_STATUS received' % name)
+        if fault is not None:
+            connect_monitor(client, renode, log_path, deadline)
+            check_fault_triggered(client, name)
+        unhealthy = (sys_status.onboard_control_sensors_enabled &
+                     ~sys_status.onboard_control_sensors_health)
+        return texts, unhealthy, ready_ms, watch.max_attitude_gap_ms
+    finally:
+        client.close()
+        if connection is not None:
+            connection.close()
+        common.stop_process_group(renode)
+
+
+def run_boot_scenario(args, root, name, output_dir, reference):
+    texts, unhealthy, ready_ms, max_gap_ms = run_boot(
+        args, root, name, output_dir, BOOT_SCENARIOS[name])
+    reference_texts, reference_unhealthy, reference_ready_ms = reference
+    if ready_ms > reference_ready_ms + MAX_EXTRA_BOOT_MS:
+        raise RuntimeError('%s: boot took %u ms, %u ms with a working card' %
+                           (name, ready_ms, reference_ready_ms))
+    new_texts = sorted(text for text in texts - reference_texts
+                       if not CARD_TEXT_RE.search(text))
+    if new_texts:
+        raise RuntimeError('%s: reported %s' % (name, new_texts))
+    new_unhealthy = unhealthy & ~reference_unhealthy & ~CARD_HEALTH_BITS
+    if new_unhealthy:
+        raise RuntimeError('%s: sensors unhealthy that are healthy with a '
+                           'working card: 0x%x' % (name, new_unhealthy))
+    print('%s: passed, boot %u ms (%u ms with a working card), longest main '
+          'loop gap %u ms' % (name, ready_ms, reference_ready_ms, max_gap_ms),
+          flush=True)
+
+
+def vtol_hop_items(home_lat, home_lon):
+    frame = mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT_INT
+    return [
+        (frame, mavutil.mavlink.MAV_CMD_NAV_WAYPOINT,
+         0, 1, 0, 0, 0, 0, home_lat, home_lon, 0),
+        (frame, mavutil.mavlink.MAV_CMD_NAV_VTOL_TAKEOFF,
+         0, 1, 0, 0, 0, float('nan'), home_lat, home_lon, TAKEOFF_ALTITUDE),
+        (frame, mavutil.mavlink.MAV_CMD_NAV_VTOL_LAND,
+         0, 1, 0, 0, 0, 1, home_lat, home_lon, 0),
+    ]
+
+
+class FlightWatch:
+    '''Checks that the main loop keeps running and the vehicle never reboots.'''
+
+    def __init__(self, name):
+        self.name = name
+        self.last_attitude_ms = None
+        self.max_attitude_gap_ms = 0
+        self.max_gap_ms = MAX_FLIGHT_GAP_MS
+        self.last_boot_ms = 0
+
+    def update(self, message):
+        message_type = message.get_type()
+        if message_type == 'STATUSTEXT':
+            print('vehicle: %s' % message.text, flush=True)
+            check_texts(self.name, [message.text])
+            return
+        boot_ms = getattr(message, 'time_boot_ms', None)
+        if boot_ms is None:
+            return
+        if boot_ms + 5000 < self.last_boot_ms:
+            raise RuntimeError('%s: vehicle rebooted, time_boot_ms went %u -> %u' %
+                               (self.name, self.last_boot_ms, boot_ms))
+        self.last_boot_ms = max(self.last_boot_ms, boot_ms)
+        if message_type != 'ATTITUDE':
+            return
+        if self.last_attitude_ms is not None:
+            gap = boot_ms - self.last_attitude_ms
+            self.max_attitude_gap_ms = max(self.max_attitude_gap_ms, gap)
+            if gap > self.max_gap_ms:
+                raise RuntimeError('%s: main loop stalled for %u ms at %u ms' %
+                                   (self.name, gap, boot_ms))
+        self.last_attitude_ms = boot_ms
+
+
+def run_flight_scenario(args, root, name, output_dir):
+    run_dir = output_dir / name
+    state_dir = run_dir / 'state'
+    state_dir.mkdir(parents=True)
+    physics_log = run_dir / 'physics.log'
+    renode_log = run_dir / 'renode.log'
+    physics_port = common.unused_tcp_port()
+    uart_port = common.unused_tcp_port()
+    monitor_port = common.unused_tcp_port()
+    while len({physics_port, uart_port, monitor_port}) != 3:
+        monitor_port = common.unused_tcp_port()
+    with physics_log.open('w') as log:
+        physics = subprocess.Popen(
+            [str(args.physics), '--physics-port', str(physics_port),
+             '--model', 'quadplane'],
+            cwd=root, stdout=log, stderr=subprocess.STDOUT,
+            start_new_session=True)
+    renode = None
+    connection = None
+    client = MonitorClient('127.0.0.1', monitor_port)
+    try:
+        flight.wait_for_sidecar(physics, physics_log, physics_port)
+        command = [
+            sys.executable, str(root / 'Tools' / 'renode' / 'run.py'),
+            'CubeOrangePlus',
+            '--vehicle', 'arduplane',
+            '--firmware', str(args.firmware),
+            '--state-dir', str(state_dir),
+            '--uart-port', str(uart_port),
+            '--port', str(monitor_port),
+            '--can',
+            '--device', '{"device":"ublox-gps","port":"SERIAL2"}',
+            '--device', '{"device":"ms4525-airspeed","port":"I2C1"}',
+            '--exec', 'sysbus.physics Connect %u "quadplane" %.7f %.7f %.1f %.1f %u' % (
+                physics_port, *flight.CANBERRA, flight.PHYSICS_RATE_HZ),
+            '--unthrottled',
+        ]
+        if args.renode:
+            command += ['--renode', args.renode]
+        env = os.environ.copy()
+        env['XDG_CONFIG_HOME'] = str(state_dir)
+        env['TMPDIR'] = str(state_dir)
+        with renode_log.open('w') as log:
+            renode = subprocess.Popen(
+                command, cwd=root, env=env, stdout=log,
+                stderr=subprocess.STDOUT, start_new_session=True)
+        deadline = time.monotonic() + args.timeout
+        connection = common.connect_mavlink(uart_port, renode, renode_log, deadline)
+        connection.setup_logfile(str(run_dir / 'flight.tlog'))
+        connection.mav.heartbeat_send(
+            mavutil.mavlink.MAV_TYPE_GCS, mavutil.mavlink.MAV_AUTOPILOT_INVALID,
+            0, 0, 0)
+        connection.mav.request_data_stream_send(
+            connection.target_system, connection.target_component,
+            mavutil.mavlink.MAV_DATA_STREAM_ALL, 2, 1)
+        home = flight.wait_ready(
+            connection, renode, renode_log, physics, physics_log, deadline)
+        home_lat = home.lat * 1.0e-7
+        home_lon = home.lon * 1.0e-7
+        connection.mav.request_data_stream_send(
+            connection.target_system, connection.target_component,
+            mavutil.mavlink.MAV_DATA_STREAM_EXTRA1, ATTITUDE_RATE_HZ, 1)
+        common.upload_mission(
+            connection, renode, renode_log, vtol_hop_items(home_lat, home_lon))
+        connection.mav.mission_set_current_send(
+            connection.target_system, connection.target_component, 1)
+        common.set_mode(connection, renode, renode_log, 'AUTO')
+        common.send_command(
+            connection, renode, renode_log,
+            mavutil.mavlink.MAV_CMD_COMPONENT_ARM_DISARM,
+            (1, common.FORCE_ARM_MAGIC))
+        print('%s: VTOL takeoff' % name, flush=True)
+        connect_monitor(client, renode, renode_log, deadline)
+
+        watch = FlightWatch(name)
+        was_armed = False
+        fault_injected = False
+        max_altitude = 0.0
+        final_position = None
+        while True:
+            message = flight.recv_any(
+                connection, renode, renode_log, physics, physics_log, deadline)
+            watch.update(message)
+            message_type = message.get_type()
+            if message_type == 'GLOBAL_POSITION_INT':
+                final_position = message
+                altitude = message.relative_alt * 0.001
+                max_altitude = max(max_altitude, altitude)
+                if not fault_injected and was_armed and altitude >= FAULT_ALTITUDE:
+                    monitor(client, 'sysbus.sdmmc %s true' % FLIGHT_SCENARIOS[name])
+                    fault_injected = True
+                    print('%s: card failed at %.1f m' % (name, altitude), flush=True)
+            elif message_type == 'HEARTBEAT':
+                armed = flight.is_armed(message)
+                was_armed |= armed
+                if was_armed and not armed:
+                    break
+        if not fault_injected:
+            raise RuntimeError('%s: landed before reaching %u m' % (name, FAULT_ALTITUDE))
+        if final_position is None:
+            raise RuntimeError('%s: landed without position telemetry' % name)
+        distance = common.distance_metres(
+            home_lat, home_lon,
+            final_position.lat * 1.0e-7, final_position.lon * 1.0e-7)
+        if (max_altitude < TAKEOFF_ALTITUDE - 5 or distance > 10 or
+                abs(final_position.relative_alt * 0.001) > 1):
+            raise RuntimeError(
+                '%s: flight not completed: max altitude %.1f m, landed %.1f m '
+                'from home at %.1f m' % (
+                    name, max_altitude, distance,
+                    final_position.relative_alt * 0.001))
+        print('%s: landed %.1f m from home' % (name, distance), flush=True)
+
+        flight_gap_ms = watch.max_attitude_gap_ms
+        # once disarmed the main loop may use the filesystem again
+        watch.max_gap_ms = MAX_GROUND_GAP_MS
+        connection.mav.log_request_list_send(
+            connection.target_system, connection.target_component, 0, 0xFFFF)
+        landed_ms = watch.last_boot_ms
+        while watch.last_boot_ms < landed_ms + AFTER_LANDING_MS:
+            watch.update(flight.recv_any(
+                connection, renode, renode_log, physics, physics_log, deadline))
+        check_fault_triggered(client, name)
+        print('%s: passed, longest main loop gap %u ms in flight, %u ms '
+              'after landing' % (name, flight_gap_ms, watch.max_attitude_gap_ms),
+              flush=True)
+    finally:
+        client.close()
+        if connection is not None:
+            connection.close()
+        if renode is not None:
+            common.stop_process_group(renode)
+        common.stop_process_group(physics)
+
+
+def main():
+    root = Path(__file__).resolve().parents[3]
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('scenario', nargs='*',
+                        help='scenarios to run: %s (default: all)' %
+                        ', '.join(SCENARIOS))
+    parser.add_argument('--renode', help='Renode executable')
+    parser.add_argument(
+        '--firmware', type=Path,
+        default=root / 'build' / 'CubeOrangePlus' / 'bin' / 'arduplane',
+        help='CubeOrangePlus ArduPlane ELF built with '
+             'CubeOrangePlus-quadplane.parm defaults')
+    parser.add_argument(
+        '--physics', type=Path,
+        default=root / 'build' / 'sitl' / 'tool' / 'renode-physics',
+        help='physics sidecar for the flight scenarios')
+    parser.add_argument('--skip-build', action='store_true',
+                        help='use the existing firmware and physics sidecar')
+    parser.add_argument('--output-dir', type=Path)
+    parser.add_argument('--timeout', type=common.positive_float, default=600,
+                        help='per-scenario timeout in seconds')
+    args = parser.parse_args()
+    unknown = sorted(set(args.scenario) - set(SCENARIOS))
+    if unknown:
+        parser.error('unknown scenario: %s' % ', '.join(unknown))
+    scenarios = args.scenario or SCENARIOS
+    if not args.skip_build:
+        flight.build_physics(root)
+        flight.build_quadplane(root)
+    needed = [args.firmware]
+    if any(name in FLIGHT_SCENARIOS for name in scenarios):
+        needed.append(args.physics)
+    for path in needed:
+        if not path.is_file():
+            parser.error('does not exist: %s' % path)
+    default_renode = root / 'build' / 'renode' / 'renode'
+    if args.renode is None and default_renode.is_file():
+        args.renode = str(default_renode)
+    output_dir = (args.output_dir or root / 'build' / 'renode-test' /
+                  ('sdcard-fault-' + time.strftime('%Y%m%d-%H%M%S'))).resolve()
+    if output_dir.exists():
+        parser.error('--output-dir already exists: %s' % output_dir)
+    output_dir.mkdir(parents=True)
+    failed = []
+    reference = None
+    for name in scenarios:
+        try:
+            if name in FLIGHT_SCENARIOS:
+                run_flight_scenario(args, root, name, output_dir)
+                continue
+            if reference is None:
+                texts, unhealthy, ready_ms, _ = run_boot(
+                    args, root, 'boot-working-card', output_dir, None)
+                reference = (texts, unhealthy, ready_ms)
+                print('boot-working-card: reported %s, unhealthy 0x%x' % (
+                    sorted(texts), unhealthy), flush=True)
+            run_boot_scenario(args, root, name, output_dir, reference)
+        except (OSError, RuntimeError) as error:
+            print('FAILED %s: %s' % (name, error), file=sys.stderr, flush=True)
+            failed.append(name)
+    print('artifacts in %s' % output_dir, flush=True)
+    if failed:
+        print('SD card fault failed: %s' % ', '.join(failed), file=sys.stderr)
+        return 1
+    print('SD card fault passed', flush=True)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
