@@ -4313,6 +4313,7 @@ I2C_SOURCE_CLASSIFICATIONS = {
     'AP_Notify/ToshibaLED_I2C.cpp': 'device',
     'AP_OpticalFlow/AP_OpticalFlow_PX4Flow.cpp': 'device',
     'AP_RangeFinder/AP_RangeFinder.cpp': 'frontend',
+    'AP_RangeFinder/AP_RangeFinder_9xVL53LXX.cpp': 'service',
     'AP_RangeFinder/AP_RangeFinder_Benewake_TFS20L.cpp': 'device',
     'AP_RangeFinder/AP_RangeFinder_LightWare_GRF_I2C.cpp': 'device',
     'AP_RangeFinder/AP_RangeFinder_PulsedLightLRF.cpp': 'device',
