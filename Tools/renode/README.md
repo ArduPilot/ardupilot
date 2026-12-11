@@ -661,7 +661,13 @@ default it is stored in `renode/<board>/`; use `--state-dir DIR` to select an
 exact alternative directory. Depending on the hwdef, this contains:
 
 - `sdcard.img`: a newly created sparse 512 MiB FAT32 microSD image with 4 KiB
-  clusters, attached to Renode in persistent mode.
+  clusters, attached to Renode in persistent mode. On STM32H7 boards,
+  `--sdcard-fault read|write|unresponsive` makes the card fail from power-up:
+  `read` never returns a data block after the card has identified, `write`
+  never takes one, and `unresponsive` answers no command, like a card that
+  died or was removed. The same faults can be switched on while the firmware
+  runs with the monitor command `sysbus.sdmmc ReadFault true` (or
+  `WriteFault`, `Unresponsive`).
 - `flash.img`: the complete internal MCU flash, sized from `BOARD_FLASH_SIZE`
   (2 MiB on Pixhawk6X). The current firmware's file-backed flash contents are
   overlaid into the image on every launch, while parameters, missions, crash
