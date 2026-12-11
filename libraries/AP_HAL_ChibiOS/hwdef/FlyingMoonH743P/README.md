@@ -348,8 +348,8 @@ default to `RELAY1` - `RELAY5`:
 |------|---------|
 | GPIO 1 - 5 | `RELAY1` - `RELAY5` |
 
-All five are driven low at boot, so a camera trigger or a payload release wired
-active-high does not get a pulse when the board is powered up.
+All five are driven low at boot, so a camera trigger, a payload release or an
+engine start wired active-high does not get a pulse when the board is powered up.
 
 GPIO 1 - 3 are PC15, PC14 and PC13, which are supplied from the backup domain.
 RM0433 section 6.4.4 says those pins "must not be used as current sources", so
