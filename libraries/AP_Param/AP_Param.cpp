@@ -2755,8 +2755,7 @@ uint16_t AP_Param::count_parameters(void)
 {
     // if we haven't cached the parameter count yet...
     WITH_SEMAPHORE(_count_sem);
-    if (_parameter_count != 0 &&
-        _count_marker == _count_marker_done) {
+    if (count_is_current()) {
         return _parameter_count;
     }
     /*
@@ -2764,9 +2763,7 @@ uint16_t AP_Param::count_parameters(void)
       counting
      */
     uint8_t limit = 4;
-    while ((_parameter_count == 0 ||
-            _count_marker != _count_marker_done) &&
-           limit--) {
+    while (!count_is_current() && limit--) {
         AP_Param  *vp;
         AP_Param::ParamToken token {};
         uint16_t count = 0;
@@ -3388,11 +3385,16 @@ bool AP_Param::add_param(uint8_t _key, uint8_t param_num, const char *pname, flo
     p.set_default(default_value);
     p.load();
 
-    // clear the hidden flag if set and invalidate the count
-    // so we recount the parameters
+    // clear the hidden flag, adding one to the count if the parameter
+    // was hidden, rather than invalidating it: a recount walks every
+    // parameter, so a script adding its parameters one at a time would
+    // pay for one each
+    WITH_SEMAPHORE(_count_sem);
+    if ((ginfo.flags & AP_PARAM_FLAG_HIDDEN) != 0 && count_is_current()) {
+        _parameter_count++;
+    }
     ginfo.flags = 0;
-    invalidate_count();
-    
+
     return true;
 }
 #endif
