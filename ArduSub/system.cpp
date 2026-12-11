@@ -158,7 +158,9 @@ void Sub::init_ardupilot()
         g2.param_conversion_increment.set_and_save(1);
     }
 
+#if AP_ACTUATORS_ENABLED
     g2.actuators.initialize_actuators();
+#endif
 
 #if LEAKDETECTOR_MAX_INSTANCES > 0
     update_leak_pins();
