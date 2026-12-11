@@ -191,6 +191,7 @@ void AP_AHRS_DCM::get_results(AP_AHRS_Backend::Estimates &results)
     results.derive_attitude_from_quaternion();
 
     results.attitude_valid = true;
+    results.yaw_initialised = have_initial_yaw;
 
     results.gyro_estimate = _omega;
     results.gyro_drift = _omega_I;

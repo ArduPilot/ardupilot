@@ -42,6 +42,7 @@ void AP_AHRS_External::get_results(AP_AHRS_Backend::Estimates &results)
 #endif  // AP_AIRSPEED_ENABLED
 
     results.attitude_valid = extahrs.get_quaternion(results.quaternion);
+    results.yaw_initialised = results.attitude_valid;
     results.derive_attitude_from_quaternion();
 
     results.gyro_drift.zero();
