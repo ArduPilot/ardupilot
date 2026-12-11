@@ -4,7 +4,7 @@ local AUX_FUNCTION_NUM = 300
 local EKF_TYPE = Parameter('AHRS_EKF_TYPE')
 
 function update()
-   local sw_pos = rc:get_aux_cached(AUX_FUNCTION_NUM)
+   local sw_pos = auxfunc:get_cached(AUX_FUNCTION_NUM)
    if not sw_pos then
       return update, 100
    end

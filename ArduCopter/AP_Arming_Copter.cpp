@@ -29,9 +29,9 @@ bool AP_Arming_Copter::run_pre_arm_checks(bool display_failure)
     // check if motor interlock and either Emergency Stop aux switches are used
     // at the same time.  This cannot be allowed.
     bool passed = true;
-    if (rc().find_channel_for_option(RC_Channel::AUX_FUNC::MOTOR_INTERLOCK) &&
-        (rc().find_channel_for_option(RC_Channel::AUX_FUNC::MOTOR_ESTOP) || 
-        rc().find_channel_for_option(RC_Channel::AUX_FUNC::ARM_EMERGENCY_STOP))){
+    if (rc().find_channel_for_option(AP_AuxFunc::Function::MOTOR_INTERLOCK) &&
+        (rc().find_channel_for_option(AP_AuxFunc::Function::MOTOR_ESTOP) || 
+        rc().find_channel_for_option(AP_AuxFunc::Function::ARM_EMERGENCY_STOP))){
         check_failed(display_failure, "Interlock/E-Stop Conflict");
         passed = false;
     }
@@ -243,7 +243,7 @@ bool AP_Arming_Copter::parameter_checks(bool display_failure)
         }
 
         // Ensure an Aux Channel is configured for motor interlock
-        if (rc().find_channel_for_option(RC_Channel::AUX_FUNC::MOTOR_INTERLOCK) == nullptr) {
+        if (rc().find_channel_for_option(AP_AuxFunc::Function::MOTOR_INTERLOCK) == nullptr) {
             check_failed(Check::PARAMETERS, display_failure, "Motor Interlock not configured");
             return false;
         }

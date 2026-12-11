@@ -859,7 +859,7 @@ bool AP_Arming::rc_arm_checks(AP_Arming::Method method)
                     check_failed(Check::RC, true, "%s (RC%d) is not neutral", "Throttle", c->ch());
                     check_passed = false;
                 }
-            c = rc().find_channel_for_option(RC_Channel::AUX_FUNC::FWD_THR);
+            c = rc().find_channel_for_option(AP_AuxFunc::Function::FWD_THR);
             if (c != nullptr) {
                 uint8_t fwd_thr = c->percent_input();
                 // require channel input within 2% of minimum
@@ -1702,10 +1702,10 @@ bool AP_Arming::estop_checks(bool display_failure)
     }
 #if AP_RC_CHANNEL_ENABLED
     // vehicle is emergency-stopped; if this *appears* to have been done via switch then we do not fail prearms:
-    const RC_Channel *chan = rc().find_channel_for_option(RC_Channel::AUX_FUNC::ARM_EMERGENCY_STOP);
+    const RC_Channel *chan = rc().find_channel_for_option(AP_AuxFunc::Function::ARM_EMERGENCY_STOP);
     if (chan != nullptr) {
         // an RC channel is configured for arm_emergency_stop option, so estop maybe activated via this switch
-        if (chan->get_aux_switch_pos() == RC_Channel::AuxSwitchPos::LOW) {
+        if (chan->get_aux_switch_pos() == AP_AuxFunc::SwitchPos::LOW) {
             // switch is configured and is in estop position, so likely the reason we are estopped, so no prearm failure
             return true;  // no prearm failure
         }
@@ -2136,9 +2136,9 @@ bool AP_Arming::visodom_checks(bool display_failure) const
 // check disarm switch is asserted
 bool AP_Arming::disarm_switch_checks(bool display_failure) const
 {
-    const RC_Channel *chan = rc().find_channel_for_option(RC_Channel::AUX_FUNC::DISARM);
+    const RC_Channel *chan = rc().find_channel_for_option(AP_AuxFunc::Function::DISARM);
     if (chan != nullptr &&
-        chan->get_aux_switch_pos() == RC_Channel::AuxSwitchPos::HIGH) {
+        chan->get_aux_switch_pos() == AP_AuxFunc::SwitchPos::HIGH) {
         check_failed(display_failure, "Disarm Switch on");
         return false;
     }

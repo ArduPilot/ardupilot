@@ -65,6 +65,7 @@
 #include <AP_Filesystem/AP_Filesystem.h>
 #include <AP_Frsky_Telem/AP_Frsky_Telem.h>
 #include <RC_Channel/RC_Channel.h>
+#include <AP_AuxFunc/AP_AuxFunc.h>
 #include <AP_VisualOdom/AP_VisualOdom.h>
 #include <AP_LandingGear/AP_LandingGear.h>
 #include <AP_Landing/AP_Landing_config.h>
@@ -3214,22 +3215,26 @@ void GCS_MAVLINK::send_heartbeat() const
         system_status());
 }
 
-#if AP_RC_CHANNEL_ENABLED
+#if AP_AUXFUNC_ENABLED
 MAV_RESULT GCS_MAVLINK::handle_command_do_aux_function(const mavlink_command_int_t &packet)
 {
     if (packet.param2 > 2) {
         return MAV_RESULT_DENIED;
     }
-    const RC_Channel::AUX_FUNC aux_func = (RC_Channel::AUX_FUNC)packet.param1;
-    const RC_Channel::AuxSwitchPos position = (RC_Channel::AuxSwitchPos)packet.param2;
-    if (!rc().run_aux_function(aux_func, position, RC_Channel::AuxFuncTrigger::Source::MAVLINK, chan)) {
+    AP_AuxFunc *auxfunc = AP_AuxFunc::get_singleton();
+    if (auxfunc == nullptr) {
+        return MAV_RESULT_UNSUPPORTED;
+    }
+    const AP_AuxFunc::Function aux_func = (AP_AuxFunc::Function)packet.param1;
+    const AP_AuxFunc::SwitchPos position = (AP_AuxFunc::SwitchPos)packet.param2;
+    if (!auxfunc->run_function(aux_func, position, AP_AuxFunc::Trigger::Source::MAVLINK, chan)) {
         // note that this is not quite right; we could be more nuanced
         // about our return code here.
         return MAV_RESULT_FAILED;
     }
     return MAV_RESULT_ACCEPTED;
 }
-#endif  // AP_RC_CHANNEL_ENABLED
+#endif  // AP_AUXFUNC_ENABLED
 
 MAV_RESULT GCS_MAVLINK::handle_command_set_message_interval(const mavlink_command_int_t &packet)
 {
@@ -5802,7 +5807,7 @@ MAV_RESULT GCS_MAVLINK::handle_command_int_packet(const mavlink_command_int_t &p
         return handle_command_do_set_global_origin(packet);
 #endif  // AP_AHRS_ENABLED
 
-#if AP_RC_CHANNEL_ENABLED
+#if AP_AUXFUNC_ENABLED
     case MAV_CMD_DO_AUX_FUNCTION:
         return handle_command_do_aux_function(packet);
 #endif

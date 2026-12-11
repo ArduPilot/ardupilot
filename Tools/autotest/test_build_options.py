@@ -438,7 +438,7 @@ class TestBuildOptions(object):
         if target.lower() in ["antennatracker", "sub"]:
             # missing the init call to the relay library:
             feature_define_whitelist.add(r'AP_RELAY_ENABLED')
-            feature_define_whitelist.add(r'AP_RC_CHANNEL_AUX_FUNCTION_STRINGS_ENABLED')
+            feature_define_whitelist.add(r'AP_AUXFUNC_STRINGS_ENABLED')
 
         if target.lower() in {"antennatracker", "blimp", "rover"}:
             # these don't instantiate terrain

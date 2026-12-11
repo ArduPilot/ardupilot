@@ -535,7 +535,7 @@ function update()
     last_pilot_input = get_time()
   end
 
-  local sw_pos = rc:get_aux_cached(RTUN_RC_FUNC:get())
+  local sw_pos = auxfunc:get_cached(RTUN_RC_FUNC:get())
   if not sw_pos then
     return
   end
