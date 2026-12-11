@@ -570,6 +570,13 @@ void AP_Vehicle::setup()
     // initialisation
     AP_Param::invalidate_count();
 
+#if HAL_GCS_ENABLED
+    // read the message interval files outside a delay callback while
+    // long delays are still expected; a failing microSD card can hold
+    // the filesystem for seconds
+    gcs().initialise_message_intervals();
+#endif
+
     GCS_SEND_TEXT(MAV_SEVERITY_INFO, "ArduPilot Ready");
 
 #if AP_DDS_ENABLED
