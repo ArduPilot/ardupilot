@@ -401,11 +401,6 @@ public:
     // return a terrain altitude variance
     bool getTerrainAltVariance(float &terrain_alt_variance) const;
 
-    // provides the height limit to be observed by the control loops
-    // returns false if no height limiting is required
-    // this is needed to ensure the vehicle does not fly too high when using optical flow navigation
-    bool getHeightControlLimit(float &height) const;
-
     // return the number of yaw resets performed by this core
     uint16_t getYawResetCount(void) const { return yawResetCount; }
 
@@ -728,6 +723,37 @@ private:
 
     // update the navigation filter status
     void updateFilterStatus(void);
+
+    // true when the vertical position state carries height information, so a terrain
+    // height differenced against it gives a usable height above ground for flow scaling.
+    // SourceZ::NONE is excluded because the constant zero it fuses holds hgtTimeout clear
+    // while the state carries no height at all
+    bool flowScaleHgtUsable(void) const;
+
+    // true when a height above ground is over the optical flow height limit, the height the
+    // flat-ground fallback engages above
+    bool aboveFlowHgtLimit(ftype hagl) const;
+
+    // true when optical flow navigation may continue above the range finder's range on the
+    // assumption that the ground stays flat at its last measured or anchored height
+    bool flatGroundAssumed(void) const { return flatGndEngaged; }
+
+    // decide whether the flat-ground assumption holds this step
+    void updateFlatGroundAssumed(void);
+
+#if EK3_FEATURE_OPTFLOW_SRTM
+    // true when bit 2 has the terrain database height used directly to scale optical flow
+    bool terrainAltUsable(void) const;
+
+    // ground height, NED down (m), from the terrain database's shape and the anchor
+    ftype anchoredTerrainState(void) const;
+#endif
+
+    // true when above the range the ground follows the terrain database from the anchor
+    bool terrainAnchored(void) const;
+
+    // ground height, NED down (m): the anchored ground where terrainAnchored(), else the terrain state
+    ftype flowTerrainState(void) const;
 
     // update the quaternion, velocity and position states using IMU measurements
     void UpdateStrapdownEquationsNED();
@@ -1179,6 +1205,7 @@ private:
     uint32_t lastVelPassTime_ms;    // time stamp when GPS velocity measurement last passed innovation consistency check (msec)
     uint32_t lastGpsPosPassTime_ms;    // time stamp when GPS position measurement last passed innovation consistency check (msec)
     uint32_t lastHgtPassTime_ms;    // time stamp when height measurement last passed innovation consistency check (msec)
+    uint32_t lastRngHgtPassTime_ms; // time stamp when range finder height last passed innovation consistency check (msec)
     uint32_t lastTimeGpsReceived_ms;// last time we received GPS data
     uint32_t timeAtLastAuxEKF_ms;   // last time the auxiliary filter was run to fuse range or optical flow measurements
     uint32_t lastHealthyMagTime_ms; // time the magnetometer was last declared healthy
@@ -1417,6 +1444,32 @@ private:
     AidingMode PV_AidingMode;       // Defines the preferred mode for aiding of velocity and position estimates from the INS
     AidingMode PV_AidingModePrev;   // Value of PV_AidingMode from the previous frame - used to detect transitions
     bool gndOffsetValid;            // true when the ground offset state can still be considered valid
+    bool gndOffsetMeasured;         // true when the ground offset state has been measured during this flight
+    ftype terrainAnchorOffset;      // measured ground minus terrain database ground, both NED down (m)
+    bool terrainAnchorValid;        // true when terrainAnchorOffset was measured during this flight
+    bool terrainAnchorInUse;        // true when terrainAnchored() at the last update
+    Vector2F gndKnownNE;            // NE position where the ground height was last measured or anchored (m)
+    ftype lastGoodRngMeas;          // last range measurement fused into the terrain estimator (m)
+    uint32_t terrainRngFuseTime_ms; // time a range measurement was last fused into the terrain estimator (msec)
+    bool flatGndEngaged;            // true while flow navigation continues on the flat-ground assumption
+    uint32_t flatGndRngResumeTime_ms; // start of the current unbroken run of range measurements of the ground, or 0
+    // the terrain estimate the flat-ground fallback was using when range data returned, put
+    // back if the return ends before it ends the fallback
+    struct {
+        ftype terrainState;
+#if EK3_FEATURE_OPTFLOW_FUSION
+        ftype Popt;
+#endif
+        ftype prevPosN;
+        ftype prevPosE;
+        uint32_t timeAtLastAuxEKF_ms;
+        uint32_t gndHgtValidTime_ms;
+        Vector2F gndKnownNE;
+        ftype terrainAnchorOffset;
+        bool terrainAnchorValid;
+        ftype lastGoodRngMeas;
+        bool valid;
+    } flatGndSaved;
     Vector3F delAngBodyOF;          // bias corrected delta angle of the vehicle IMU measured summed across the time since the last OF measurement
     ftype delTimeOF;                // time that delAngBodyOF is summed across
     bool flowFusionActive;          // true when optical flow fusion is active
