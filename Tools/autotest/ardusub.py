@@ -2060,6 +2060,35 @@ class AutoTestSub(vehicle_test_suite.TestSuite):
         if len(failures):
             raise NotAchievedException("; ".join(failures))
 
+    def DepthSensorFailsafe(self):
+        '''Check that ALT_HOLD and SURFTRAK exit to MANUAL when the depth sensor fails'''
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+
+        for mode, name in (("ALT_HOLD", "ALT_HOLD"), (21, "SURFTRAK")):
+            self.start_subtest(f"{name} exits to MANUAL on depth sensor failure")
+            self.set_parameter("SIM_BARO_DISABLE", 0)
+            # Wait for depth sensor health recovery before entering depth-dependent mode
+            tstart = self.get_sim_time()
+            while True:
+                try:
+                    self.change_mode(mode, timeout=5)
+                    break
+                except NotAchievedException:
+                    if self.get_sim_time_cached() - tstart > 15:
+                        raise
+                    self.delay_sim_time(0.5, reason="waiting for depth sensor recovery")
+
+            self.context_collect("STATUSTEXT")
+            self.set_parameter("SIM_BARO_DISABLE", 1)
+            self.wait_statustext("Depth sensor error!", check_context=True, timeout=15)
+            self.context_clear_collection("STATUSTEXT")
+            self.wait_mode("MANUAL", timeout=15)
+
+        self.set_parameter("SIM_BARO_DISABLE", 0)
+        self.disarm_vehicle()
+
     def tests(self):
         '''return list of all tests'''
         ret = super(AutoTestSub, self).tests()
@@ -2116,6 +2145,7 @@ class AutoTestSub(vehicle_test_suite.TestSuite):
             self.GuidedPosVelAccel,
             self.GuidedAboveTerrain,
             self.DisarmMidRollRearm,
+            self.DepthSensorFailsafe,
         ])
 
         return ret
