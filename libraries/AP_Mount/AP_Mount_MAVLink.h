@@ -30,6 +30,8 @@ public:
 
     // update mount position
     void update() override;
+    MAV_RESULT handle_command_do_gimbal_manager_configure(const mavlink_command_int_t &packet,
+                                                          const mavlink_message_t &msg) override;
 
     // return true if healthy
     bool healthy() const override;
@@ -102,6 +104,19 @@ private:
     void send_target_location(const Location &roi_loc) override;
 
     void send_target_message(uint32_t msgid, const char *pkt, uint8_t len);
+
+    // true if the gimbal itself holds the gimbal manager's primary control
+    bool gimbal_has_control() const;
+
+    // resume the mode and target from before the gimbal's lease
+    void end_survey();
+
+    struct {
+        uint32_t last_renewal_ms;    // time the gimbal last renewed its control lease
+        Mode previous_mode;
+        MountTargetType previous_target;
+        bool active;                // the gimbal was given control, until something else takes it
+    } _survey_lease;
 
     // internal variables
     bool _got_device_info;          // true once gimbal has provided device info
