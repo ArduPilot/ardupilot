@@ -467,6 +467,10 @@ public:
 protected:
 
     bool _enter() override;
+
+private:
+
+    bool loiter_alt_control_enabled() const;
 };
 
 #if HAL_QUADPLANE_ENABLED

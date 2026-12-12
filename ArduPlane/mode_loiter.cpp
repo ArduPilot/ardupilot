@@ -9,7 +9,7 @@ bool ModeLoiter::_enter()
     // make sure the local target altitude is the same as the nav target used for loiter nav
     // this allows us to do FBWB style stick control
     /*IGNORE_RETURN(plane.next_WP_loc.get_alt_cm(Location::AltFrame::ABSOLUTE, plane.target_altitude.amsl_cm));*/
-    if (plane.stick_mixing_enabled() && (plane.flight_option_enabled(FlightOptions::ENABLE_LOITER_ALT_CONTROL))) {
+    if (plane.stick_mixing_enabled() && loiter_alt_control_enabled()) {
         plane.set_target_altitude_current();
     }
 
@@ -21,7 +21,7 @@ bool ModeLoiter::_enter()
 void ModeLoiter::update()
 {
     plane.calc_nav_roll();
-    if (plane.stick_mixing_enabled() && plane.flight_option_enabled(FlightOptions::ENABLE_LOITER_ALT_CONTROL)) {
+    if (plane.stick_mixing_enabled() && loiter_alt_control_enabled()) {
         plane.update_fbwb_speed_height();
     } else {
         plane.calc_nav_pitch();
@@ -136,7 +136,7 @@ bool ModeLoiter::isHeadingLinedUp_cd(const int32_t bearing_cd, const int32_t hea
 
 void ModeLoiter::navigate()
 {
-    if (plane.flight_option_enabled(FlightOptions::ENABLE_LOITER_ALT_CONTROL)) {
+    if (loiter_alt_control_enabled()) {
         // update the WP alt from the global target adjusted by update_fbwb_speed_height
         plane.next_WP_loc.set_alt_cm(plane.target_altitude.amsl_cm, Location::AltFrame::ABSOLUTE);
     }
@@ -154,8 +154,14 @@ void ModeLoiter::navigate()
 
 void ModeLoiter::update_target_altitude()
 {
-    if (plane.stick_mixing_enabled() && (plane.flight_option_enabled(FlightOptions::ENABLE_LOITER_ALT_CONTROL))) {
+    if (plane.stick_mixing_enabled() && loiter_alt_control_enabled()) {
         return;
     }
     Mode::update_target_altitude();
+}
+
+// the option is for LOITER only, LOITER2QLAND must still descend to Q_RTL_ALT
+bool ModeLoiter::loiter_alt_control_enabled() const
+{
+    return (this == &plane.mode_loiter) && plane.flight_option_enabled(FlightOptions::ENABLE_LOITER_ALT_CONTROL);
 }
