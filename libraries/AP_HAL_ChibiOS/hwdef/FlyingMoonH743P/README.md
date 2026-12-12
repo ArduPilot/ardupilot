@@ -348,8 +348,18 @@ default to `RELAY1` - `RELAY5`:
 |------|---------|
 | GPIO 1 - 5 | `RELAY1` - `RELAY5` |
 
-All five are driven low at boot, so a camera trigger, a payload release or an
-engine start wired active-high does not get a pulse when the board is powered up.
+All five are outputs driven low, in the bootloader and in the main firmware, so a
+camera trigger, a payload release or an engine start wired active-high does not
+get a pulse when the board is powered up. `hwdef-bl.dat` sets the same five pins
+low, so the bootloader window is covered as well.
+
+They are still floating from reset until the bootloader reaches its GPIO setup, so
+a load that must stay inactive even in that instant needs an external pull-down.
+On an engine starter that is worth fitting.
+
+`RELAYn_INVERTED` works the other way: with `RELAYn_INVERTED=1` (an active-low
+load) the pin is low from startup until `relay.init()`, which is the active state
+for that load, so such a load wants an external pull-up instead.
 
 GPIO 1 - 3 are PC15, PC14 and PC13, which are supplied from the backup domain.
 RM0433 section 6.4.4 says those pins "must not be used as current sources", so
