@@ -594,17 +594,17 @@ void SCurve::set_destination_speed_max(float speed)
 // dt is the time increment the vehicle will move along the path
 // target_pos should be set to this segment's origin and it will be updated to the current position target
 // target_vel and target_accel are updated with new targets
-// returns true if vehicle has passed the apex of the corner
+// returns true once this leg has finished, or on a fast waypoint once the turn onto next_leg can start
+// next_leg is not moved here: the caller promotes the legs before the next call
 bool SCurve::advance_target_along_track(SCurve &prev_leg, SCurve &next_leg, float wp_radius, float accel_corner, bool fast_waypoint, float dt, Vector3p &target_pos, Vector3f &target_vel, Vector3f &target_accel)
 {
     prev_leg.move_to_pos_vel_accel(dt, target_pos, target_vel, target_accel);
     move_from_pos_vel_accel(dt, target_pos, target_vel, target_accel);
     bool s_finished = finished();
 
-    // check for change of leg on fast waypoint
+    // finish on a fast waypoint as soon as the turn can start, so next_leg is still at its start when it becomes this leg
     const float time_to_destination = get_time_remaining();
-    if (fast_waypoint 
-        && is_zero(next_leg.get_time_elapsed()) // The next leg has not started
+    if (fast_waypoint
         && (get_time_elapsed() >= time_decel_start()) // The current leg has started the deceleration phase
         && (get_time_remaining() <= next_leg.time_accel_end()) // The current leg will finish before completion of the acceleration phase of the next leg
         ) {
@@ -621,12 +621,6 @@ bool SCurve::advance_target_along_track(SCurve &prev_leg, SCurve &next_leg, floa
             && (Vector2f{turn_accel.x, turn_accel.y}.length() < accel_corner) // The acceleration at the turn mid point is less than the corner acceleration
             && (fabsf(turn_accel.z) < accel_z_lim) // The vertical acceleration at the turn mid point is less than the maximum vertical acceleration
             ) {
-            next_leg.move_from_pos_vel_accel(dt, target_pos, target_vel, target_accel);
-        }
-    } else if (!is_zero(next_leg.get_time_elapsed())) {
-        next_leg.move_from_pos_vel_accel(dt, target_pos, target_vel, target_accel);
-        if (next_leg.get_time_elapsed() >= get_time_remaining()) {
-            // consider the current leg finished when we have passed half way through the turn between legs
             s_finished = true;
         }
     }

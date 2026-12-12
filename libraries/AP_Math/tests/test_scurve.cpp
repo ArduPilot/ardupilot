@@ -304,6 +304,62 @@ TEST(SCurveTrack, straight_leg)
     EXPECT_NEAR((float)p.final_pos.z, -50.0f, 0.05f);
 }
 
+// A fast waypoint at the Copter defaults onto a 20 m leg at 90 degrees. The leg must finish before the next leg moves,
+// the target must not jump, and the next leg must end at its destination.
+TEST(SCurveTrack, fast_waypoint_switches_before_next_leg_moves)
+{
+    const float speed_xy = 10.0f, speed_up = 2.5f, speed_down = 1.5f;
+    const float accel_xy = 2.5f, accel_z = 1.0f, accel_c = 5.0f;
+    const float jerk_max = 1.0f, snap_max = jerk_max * M_PI / (2.0f * 0.2f);
+    const float wp_radius = 2.0f;
+    const Vector3p wp0{0, 0, -20}, wp1{100, 0, -20}, wp2{100, 20, -20};
+    const float dt = 0.0025f;
+
+    SCurve prev, leg, next;
+    prev.init();
+    leg.calculate_track(wp0, wp1, 0.0f, speed_xy, speed_up, speed_down, accel_xy, accel_z, accel_c, snap_max, jerk_max);
+    next.calculate_track(wp1, wp2, 0.0f, speed_xy, speed_up, speed_down, accel_xy, accel_z, accel_c, snap_max, jerk_max);
+
+    Vector3p origin = wp0, pos, pos_last = wp0;
+    Vector3f vel, accel, vel_last;
+    float pos_err_max = 0.0f, vel_step_max = 0.0f;
+    bool fast_waypoint = true, switched = false, done = false;
+    for (uint32_t i = 0; i < MAX_DRIVE_ITERS && !done; i++) {
+        pos = origin;
+        vel.zero();
+        accel.zero();
+        done = leg.advance_target_along_track(prev, next, wp_radius, accel_c, fast_waypoint, dt, pos, vel, accel);
+
+        // the target moves at its velocity without jumps
+        pos_err_max = MAX(pos_err_max, (float)(pos - pos_last - ((vel + vel_last) * (0.5f * dt)).topostype()).length());
+        vel_step_max = MAX(vel_step_max, (vel - vel_last).length());
+        pos_last = pos;
+        vel_last = vel;
+
+        if (done && !switched) {
+            // the turn starts before this leg ends, and the next leg has not moved (set_limits refuses a started leg)
+            EXPECT_FALSE(leg.finished());
+            SCurve next_copy = next;
+            EXPECT_TRUE(next_copy.set_limits(speed_xy, speed_up, speed_down, accel_xy, accel_z, accel_c, snap_max, jerk_max));
+
+            // promote the legs
+            prev = leg;
+            leg = next;
+            next.init();
+            origin = wp1;
+            fast_waypoint = false;
+            switched = true;
+            done = false;
+        }
+    }
+    EXPECT_TRUE(switched);
+    EXPECT_TRUE(done);
+    EXPECT_LT(pos_err_max, 1e-4f);
+    EXPECT_LE(vel_step_max, accel_c * dt);
+    EXPECT_NEAR((float)(pos - wp2).length(), 0.0f, 0.001f);
+    EXPECT_NEAR(vel.length(), 0.0f, 0.01f);
+}
+
 // A climbing arc must take its speed limit from the path it actually flies (the arc
 // length), not the shorter chord. This 180-degree arc of radius 20 m spans ~62.8 m
 // horizontally but only 40 m of chord; combined with a 10 m altitude change and a

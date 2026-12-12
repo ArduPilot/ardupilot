@@ -17,8 +17,8 @@
  *  4. call this_leg.advance_target_along_track() with a small "dt" value and retrieve the resulting target position, velocity and acceleration
  *     Note: the target_pos should be set to the segments's earth frame origin before this function is called
  *  5. pass the target position, velocity and acceleration into the position controller
- *  6. repeat steps 4 and 5 until finished() returns true
- *  7. promote the legs:
+ *  6. repeat steps 4 and 5 until advance_target_along_track() returns true
+ *  7. promote the legs before the next call to advance_target_along_track():
  *        a) set prev_leg = this_leg
  *        b) set this_leg = next_leg
  *        c) jump back to step 3
@@ -93,7 +93,8 @@ public:
     // dt - the time increment the vehicle will move along the path
     // target_pos - set to this segment's origin and it will be updated to the current position target
     // target_vel and target_accel - updated with new targets
-    // advance_target_along_track returns true if vehicle has passed the apex of the corner
+    // returns true once this leg has finished, or on a fast waypoint once the turn onto next_leg can start
+    // next_leg is not moved here: the caller promotes the legs before the next call
     bool advance_target_along_track(SCurve &prev_leg, SCurve &next_leg, float wp_radius, float accel_corner, bool fast_waypoint, float dt, Vector3p &target_pos, Vector3f &target_vel, Vector3f &target_accel) WARN_IF_UNUSED;
 
     // time has reached the end of the sequence
