@@ -651,6 +651,8 @@ void SCurve::add_decel_segments(float vel_end, float Jm, float tj, float t2, flo
 
         // remove numerical errors
         segment[SEG_DECEL_END].end_accel = 0.0f;
+        // the speed before the last segment, about 0.15 * Jm * tj^2, can round below zero at short jerk times
+        segment[SEG_DECEL_END-1].end_vel = MAX(0.0f, segment[SEG_DECEL_END-1].end_vel);
         // store the end speed it was built for, not the rounded speed it reaches, which a rebuild would read back
         segment[SEG_DECEL_END].end_vel = MIN(vel_end, segment[SEG_CONST].end_vel);
     }
