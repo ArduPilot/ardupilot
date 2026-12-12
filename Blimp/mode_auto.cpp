@@ -196,7 +196,7 @@ bool ModeAuto::verify_nav_wp(const AP_Mission::Mission_Command& cmd)
     const Vector3p dist_to_dest = (Vector3p{blimp.pos_ned.x,blimp.pos_ned.y,blimp.pos_ned.z} - destination);
 
     if (s_finished && (fast_wp || dist_to_dest.length_squared() <= sq(g.wp_radius))) {
-        // "fast" waypoints are complete once the intermediate point reaches the destination
+        // "fast" waypoints are complete once the turn onto the next leg starts
         // regular waypoints also require the copter to be within the waypoint radius
         return true;
     }
