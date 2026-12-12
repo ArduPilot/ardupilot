@@ -354,6 +354,40 @@ class AutoTestSub(vehicle_test_suite.TestSuite):
 
         self.set_rc_default()
 
+    def RC_CHANNELS_OVERRIDE(self):
+        '''Test MAVLink RC_CHANNELS_OVERRIDE'''
+        self.set_parameter("MAV_GCS_SYSID", self.mav.source_system)
+        self.change_mode('MANUAL')
+        self.set_message_rate_hz('RC_CHANNELS', 10)
+
+        self.set_rc_from_map({3: 1400, 5: 1300})
+
+        self.start_subtest("Override channels")
+        channels = [65535] * 18
+        channels[2] = 1650
+        channels[4] = 1700
+        self.mav.mav.rc_channels_override_send(1, 1, *channels)
+        self.wait_rc_channel_value(3, 1650)
+        self.wait_rc_channel_value(5, 1700)
+
+        self.start_subtest("Release channel with zero while keeping others")
+        channels = [65535] * 18
+        channels[2] = 0
+        self.mav.mav.rc_channels_override_send(1, 1, *channels)
+        self.wait_rc_channel_value(3, 1400)
+        self.wait_rc_channel_value(5, 1700)
+
+        self.start_subtest("Override expires after RC_OVERRIDE_TIME")
+        self.set_parameter("RC_OVERRIDE_TIME", 1)
+        channels = [65535] * 18
+        channels[2] = 1650
+        self.mav.mav.rc_channels_override_send(1, 1, *channels)
+        self.wait_rc_channel_value(3, 1650)
+        self.delay_sim_time(1.5, reason="wait for RC override timeout")
+        self.wait_rc_channel_value(3, 1400)
+
+        self.set_rc_default()
+
     # Tests actions and logic behind the radio failsafe
     def ThrottleFailsafe(self):
         '''Test RC and RC Failsafe'''
@@ -2069,6 +2103,7 @@ class AutoTestSub(vehicle_test_suite.TestSuite):
             self.SIMCompare,
             self.GCSFailsafe,
             self.MANUAL_CONTROL,
+            self.RC_CHANNELS_OVERRIDE,
             self.ThrottleFailsafe,
             self.AltitudeHold,
             self.Surftrak,
