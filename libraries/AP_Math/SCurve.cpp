@@ -571,8 +571,13 @@ void SCurve::set_destination_speed_max(float speed)
 
     speed = MIN(speed, segment[SEG_CONST].end_vel);
 
-    // length for the deceleration: from the end of the speed change, or the second half of the leg once cruising
-    float L_decel = (time <= segment[SEG_SPEED_CHANGE_END].end_time) ? seg_length - segment[SEG_SPEED_CHANGE_END].end_pos : seg_length * 0.5f;
+    // length for the deceleration, which starts after the speed change and, once cruising, after the current position
+    float L_decel = seg_length - segment[SEG_SPEED_CHANGE_END].end_pos;
+    if (time > segment[SEG_SPEED_CHANGE_END].end_time) {
+        float Jt, At, Vt, Pt;
+        get_jerk_accel_vel_pos_at_time(time, Jt, At, Vt, Pt);
+        L_decel = seg_length - Pt;
+    }
 
     float Jm, tj, t2, t4, t6;
     bool decel_fits = calc_decel(speed, L_decel, Jm, tj, t2, t4, t6);

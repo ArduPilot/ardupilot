@@ -517,7 +517,8 @@ TEST(SCurveTrack, set_speed_max_at_deceleration_start)
 }
 
 // set_destination_speed_max during a 100 m leg at the Copter defaults, as AC_WPNav::force_stop_at_next_wp can call it at
-// any point. The target must not move, and a deceleration that has started keeps the end speed it was built with.
+// any point. The target must not move: in the cruise the deceleration starts no earlier than the target, so a leg without
+// room for the new end speed keeps its own, and a deceleration that has started keeps the end speed it was built with.
 TEST(SCurveTrack, destination_speed_in_flight)
 {
     const float speed_xy = 10.0f, speed_up = 2.5f, speed_down = 1.5f;
@@ -533,6 +534,7 @@ TEST(SCurveTrack, destination_speed_in_flight)
         float dest_speed;       // speed requested at the destination
         float end_speed;        // expected speed at the destination
     } cases[] = {
+        { 10.0f, 80.0f, 0.0f, 10.0f },  // cruising before a spline with 20 m left, where a stop needs 33.5 m
         {  0.0f, 75.0f, 5.0f,  0.0f },  // the deceleration to rest started at 66.5 m
     };
 
