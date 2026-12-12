@@ -287,7 +287,8 @@ void SCurve::set_speed_max(float speed_xy, float speed_up, float speed_down)
     // re-calculate the s-curve path based on update speeds
 
     const float Pend = segment[SEG_DECEL_END].end_pos;
-    float Vend = MIN(vel_max, segment[SEG_DECEL_END].end_vel);
+    const float Vend_old = segment[SEG_DECEL_END].end_vel;
+    const float Vend = MIN(vel_max, Vend_old);
 
     if (is_zero(time)) {
         // path has not started so we can recompute the path
@@ -388,24 +389,25 @@ void SCurve::set_speed_max(float speed_xy, float speed_up, float speed_down)
     // start with empty speed adjust segments
     fill_empty_segments(SEG_ACCEL_END+1, SEG_SPEED_CHANGE_END, SEG_ACCEL_END);
     if (!is_equal(vel_max, segment[SEG_ACCEL_END].end_vel)) {
-        // add velocity adjustment
-        // check there is enough time to make velocity change
-        // we use the approximation that the time will be distance/max_vel and 12 jerk times
+        // add velocity adjustment within the cruise left. A slower cruise shortens the deceleration, which then fits in
+        // the old one's room, so a decrease can use the whole cruise. An increase lengthens the deceleration, so it uses
+        // half the cruise and leaves the other half for the deceleration, as a new leg does
         const float L = segment[SEG_CONST].end_pos - segment[SEG_ACCEL_END].end_pos;
         float Jm = 0;
         float tj = 0;
         float t2 = 0;
         float t4 = 0;
         float t6 = 0;
-        float jerk_time = MIN(powf((fabsf(vel_max - segment[SEG_ACCEL_END].end_vel) * M_PI) / (4.0f * snap_max), 1.0f / 3.0f), jerk_max * M_PI / (2.0f * snap_max));
-        if ((vel_max < segment[SEG_ACCEL_END].end_vel) && (jerk_time * 12.0f < L / segment[SEG_ACCEL_END].end_vel)) {
-            // we have a problem here with small segments.
-            calculate_path(snap_max, jerk_max, vel_max, accel_max, segment[SEG_ACCEL_END].end_vel, L * 0.5f, Jm, tj, t6, t4, t2);
+        if ((vel_max < segment[SEG_ACCEL_END].end_vel) && is_positive(L)) {
+            calculate_path(snap_max, jerk_max, vel_max, accel_max, segment[SEG_ACCEL_END].end_vel, L, Jm, tj, t6, t4, t2);
+            // a decrease that falls short of the new limit uses up the room the deceleration needs, so it is not built
+            if (segment[SEG_ACCEL_END].end_vel - speed_change_end_vel(vel_max, Jm, tj, t6, t4) > SPEED_CHANGE_VEL_TOL * segment[SEG_ACCEL_END].end_vel) {
+                Jm = 0.0f;
+            }
             Jm = -Jm;
 
-        } else if ((vel_max > segment[SEG_ACCEL_END].end_vel) && (L / (jerk_time * 12.0f) > segment[SEG_ACCEL_END].end_vel)) {
-            float Vm = MIN(vel_max, L / (jerk_time * 12.0f));
-            calculate_path(snap_max, jerk_max, segment[SEG_ACCEL_END].end_vel, accel_max, Vm, L * 0.5f, Jm, tj, t2, t4, t6);
+        } else if ((vel_max > segment[SEG_ACCEL_END].end_vel) && is_positive(L * 0.5f)) {
+            calculate_path(snap_max, jerk_max, segment[SEG_ACCEL_END].end_vel, accel_max, vel_max, L * 0.5f, Jm, tj, t2, t4, t6);
         }
 
         uint8_t seg = SEG_ACCEL_END + 1;
@@ -419,31 +421,20 @@ void SCurve::set_speed_max(float speed_xy, float speed_up, float speed_down)
         }
     }
 
-    // add deceleration segments
-    // earlier check should ensure that we should always have sufficient time to stop
-    uint8_t seg = SEG_CONST;
-    Vend = MIN(Vend, segment[SEG_SPEED_CHANGE_END].end_vel);
-    add_segment_const_jerk(seg, 0.0f, 0.0f);
-    if (Vend < segment[SEG_SPEED_CHANGE_END].end_vel) {
-        float Jm, tj, t2, t4, t6;
-        calculate_path(snap_max, jerk_max, Vend, accel_max, segment[SEG_CONST].end_vel, Pend - segment[SEG_CONST].end_pos, Jm, tj, t2, t4, t6);
-        add_segments_jerk(seg, tj, -Jm, t6);
-        add_segment_const_jerk(seg, t4, 0.0f);
-        add_segments_jerk(seg, tj, Jm, t2);
-    } else {
-        // No deceleration is required
-        fill_empty_segments(SEG_CONST+1, SEG_DECEL_END, SEG_CONST);
+    // add the deceleration to Vend in the distance left after the speed change. If it does not fit, remove the
+    // speed change and keep the old end speed, which fits as it did before
+    float Jm, tj, t2, t4, t6;
+    bool decel_fits = calc_decel(Vend, Pend - segment[SEG_SPEED_CHANGE_END].end_pos, Jm, tj, t2, t4, t6);
+    if (!decel_fits) {
+        fill_empty_segments(SEG_ACCEL_END+1, SEG_SPEED_CHANGE_END, SEG_ACCEL_END);
+        decel_fits = calc_decel(Vend_old, Pend - segment[SEG_SPEED_CHANGE_END].end_pos, Jm, tj, t2, t4, t6);
+    }
+    if (decel_fits) {
+        add_decel_segments(Jm, tj, t2, t4, t6, Pend);
     }
 
-    // remove numerical errors
-    segment[SEG_DECEL_END].end_accel = 0.0f;
-    segment[SEG_DECEL_END].end_vel = MAX(0.0f, segment[SEG_DECEL_END].end_vel);
-
-    // add to constant velocity segment to end at the correct position
-    extend_const_vel_to(Pend);
-
-    // catch calculation errors
-    if (!valid()) {
+    // catch calculation errors, including an old end speed that no longer fits
+    if (!decel_fits || !valid()) {
 #if CONFIG_HAL_BOARD == HAL_BOARD_SITL
         ::printf("SCurve::set_speed_max invalid path\n");
         debug();
