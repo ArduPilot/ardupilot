@@ -1237,6 +1237,36 @@ bool QuadPlane::is_flying_vtol(void) const
 }
 
 /*
+  estimate the time to descend height_m in a VTOL landing, following
+  the descent rates of landing_descent_rate_ms()
+ */
+float QuadPlane::landing_descent_time_s(float height_m) const
+{
+    const float final_speed_ms = land_final_speed_ms;
+    const float descent_speed_ms = wp_nav->get_default_speed_down_ms();
+    if (!is_positive(final_speed_ms) || !is_positive(descent_speed_ms) || !is_positive(height_m)) {
+        return 0;
+    }
+    // final descent
+    const float final_m = MIN(height_m, land_final_alt_m.get());
+    float time_s = final_m / final_speed_ms;
+    // the descent rate changes linearly over the 6m above the final
+    // descent altitude
+    const float blend_m = constrain_float(height_m - land_final_alt_m, 0, 6);
+    if (is_positive(blend_m)) {
+        const float blend_end_speed_ms = final_speed_ms + (descent_speed_ms - final_speed_ms) * blend_m / 6;
+        if (is_equal(blend_end_speed_ms, final_speed_ms)) {
+            time_s += blend_m / final_speed_ms;
+        } else {
+            time_s += blend_m * logf(blend_end_speed_ms / final_speed_ms) / (blend_end_speed_ms - final_speed_ms);
+        }
+    }
+    // full rate descent
+    time_s += MAX(height_m - land_final_alt_m - 6, 0) / descent_speed_ms;
+    return time_s;
+}
+
+/*
   smooth out descent rate for landing to prevent a jerk as we get to
   land_final_alt_m. 
  */
@@ -2207,14 +2237,19 @@ void QuadPlane::run_xy_controller(float accel_limit_mss)
     pos_control->NE_update_controller();
 }
 
+bool QuadPlane::approach_disabled(float dist_m) const
+{
+    return option_is_set(QuadPlane::Option::DISABLE_APPROACH) ||
+           (is_positive(approach_distance_m) && dist_m < approach_distance_m);
+}
+
 /*
   initialise QPOS_APPROACH
  */
 void QuadPlane::poscontrol_init_approach(void)
 {
     const float dist = plane.current_loc.get_distance(plane.next_WP_loc);
-    if (option_is_set(QuadPlane::Option::DISABLE_APPROACH) ||
-        (is_positive(approach_distance_m) && dist < approach_distance_m)) {
+    if (approach_disabled(dist)) {
         // go straight to QPOS_POSITION1
         poscontrol.set_state(QPOS_POSITION1);
         gcs().send_text(MAV_SEVERITY_INFO,"VTOL Position1 d=%.1f", dist);
