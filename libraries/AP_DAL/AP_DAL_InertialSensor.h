@@ -27,6 +27,9 @@ public:
         delta_velocity_dt = _RISI[i].delta_velocity_dt;
         return _RISI[i].get_delta_velocity_ret;
     }
+    // true if the accel's clip count rose since the last frame, which can be a
+    // frame before the delta velocity holding the clipped sample
+    bool accel_clipped(uint8_t instance) const { return _RISI[instance].accel_clipped; }
 
     // gyro stuff
     uint8_t get_gyro_count(void) const { return _RISH.gyro_count; }
@@ -74,6 +77,9 @@ private:
 
     Vector3f gyro_filtered[INS_MAX_INSTANCES];
     Vector3f accel_filtered[INS_MAX_INSTANCES];
+
+    // each accel's clip count at the last frame, to tell when it clips
+    uint32_t last_accel_clip_count[INS_MAX_INSTANCES];
 
     uint8_t _primary_gyro;
 

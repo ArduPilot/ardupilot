@@ -58,6 +58,7 @@ BUILD_OPTIONS = [
     Feature('AHRS', 'VISUALODOM', 'HAL_VISUALODOM_ENABLED', 'Enable Visual Odometry', 0, None),
     Feature('AHRS', 'EKF3_EXTNAV', 'EK3_FEATURE_EXTERNAL_NAV', 'Enable External navigation for EKF3', 0, 'EKF3'),
     Feature('AHRS', 'EKF3_WINDEST', 'EK3_FEATURE_DRAG_FUSION', 'Enable Wind estimation for EKF3', 0, 'EKF3'),
+    Feature('AHRS', 'EKF3_GPS_HIGH_G', 'EK3_FEATURE_GPS_HIGH_G_DEWEIGHT', 'Enable GPS velocity deweighting at high g for EKF3', 0, 'EKF3'),  # noqa: E501
     Feature('AHRS', 'EKF3_OPTFLOW', 'EK3_FEATURE_OPTFLOW_FUSION', 'Enable OpticalFlow fusion for EKF3', 0, 'EKF3,OPTICALFLOW'),
     Feature('AHRS', 'EKF3_OPTFLOW_SRTM', 'EK3_FEATURE_OPTFLOW_SRTM', 'Enable OpticalFlow using SRTM for EKF3', 0, 'EKF3_OPTFLOW'),  # noqa: E501
     Feature('AHRS', 'EKF3_OPTFLOW_AGL_KF', 'EK3_FEATURE_OPTFLOW_AGL_KF', 'Enable OpticalFlow AGL Kalman filter for EKF3', 0, 'EKF3_OPTFLOW'),  # noqa: E501
