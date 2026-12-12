@@ -362,7 +362,7 @@ protected:
     // flags structure
     struct wpnav_flags {
         uint8_t reached_destination     : 1;    // true if we have reached the destination
-        uint8_t fast_waypoint           : 1;    // true if we should ignore the waypoint radius and consider the waypoint complete once the intermediate target has reached the waypoint
+        uint8_t fast_waypoint           : 1;    // true if we should ignore the waypoint radius and consider the waypoint complete once the turn onto the next leg starts
         uint8_t wp_yaw_set              : 1;    // true if yaw target has been set
     } _flags;
 
