@@ -20471,6 +20471,77 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
         return current_log_filepath
 
+    def test_replay_gps_high_g_bit(self):
+        '''EK3_OPTIONS GpsHighGDeweight on, through hard accelerations and
+        a clip on the second IMU, whose RISI flag Replay must restore'''
+        self.set_parameters({
+            "LOG_REPLAY": 1,
+            "LOG_DISARMED": 1,
+            "EK3_ENABLE": 1,
+            "EK3_OPTIONS": 16,
+        })
+        self.reboot_sitl()
+
+        self.wait_sensor_state(mavutil.mavlink.MAV_SYS_STATUS_LOGGING, True, True, True)
+
+        current_log_filepath = self.current_onboard_log_filepath()
+        self.progress("Current log path: %s" % str(current_log_filepath))
+
+        self.takeoffAndMoveAway()
+
+        self.progress("Pitch hard, clipping the second IMU's accel briefly")
+        self.set_rc(2, 1800)
+        self.delay_sim_time(2, reason="copter to accelerate east")
+        self.set_parameter("SIM_ACC2_BIAS_X", 160)
+        self.delay_sim_time(0.5, reason="second IMU's accel to clip")
+        self.set_parameter("SIM_ACC2_BIAS_X", 0)
+        self.delay_sim_time(2, reason="copter to keep accelerating with the clip in the lag")
+        self.set_rc(2, 1500)
+        self.hover()
+        self.do_RTL()
+
+        self.reboot_sitl()
+
+        # Replay matching proves nothing about the clip unless it was logged:
+        # the second IMU's flag must be seen clear before the bias, set under
+        # it, and only clear once the bias has been gone for a second
+        dfreader = self.dfreader_for_path(current_log_filepath)
+        clip_tail_us = 1000000  # sampling latency allowed after the bias is removed
+        bias = None  # None before the bias, True under it, False after it
+        bias_removed_us = None
+        frame_us = None
+        seen = set()
+        while True:
+            m = dfreader.recv_match(type=['PARM', 'RFRH', 'RISI'])
+            if m is None:
+                break
+            mtype = m.get_type()
+            if mtype == 'RFRH':
+                frame_us = m.TimeUS
+                continue
+            if mtype == 'PARM':
+                if m.Name == 'SIM_ACC2_BIAS_X' and (bias is not None or m.Value != 0):
+                    bias = m.Value != 0
+                    if not bias and bias_removed_us is None:
+                        bias_removed_us = m.TimeUS
+                continue
+            if m.I != 1 or frame_us is None:
+                continue
+            if bias is None:
+                phase = 'before'
+            elif bias:
+                phase = 'under'
+            elif frame_us - bias_removed_us > clip_tail_us:
+                phase = 'after'
+            else:
+                continue
+            seen.add((phase, bool(m.Flags & (1 << 5))))
+        expected = {('before', False), ('under', True), ('after', False)}
+        if not expected.issubset(seen) or ('before', True) in seen or ('after', True) in seen:
+            raise NotAchievedException("Second IMU clip flag not clear, set, clear around the bias: %s" % str(sorted(seen)))
+
+        return current_log_filepath
+
     def test_replay_trim_bit(self):
         '''with significant AHRS_TRIM set, replayed estimators must
         reproduce the trim-dependent outputs of the original flight'''
@@ -21184,6 +21255,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             ('BodyOdom', self.test_replay_body_odom_bit),
             ('Beacon', self.test_replay_beacon_bit),
             ('OpticalFlow', self.test_replay_optical_flow_bit),
+            ('GPSHighGDeweight', self.test_replay_gps_high_g_bit),
         ]
         for (name, func) in bits:
             self.start_subtest("%s" % name)
