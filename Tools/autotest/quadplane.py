@@ -1534,6 +1534,12 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
 
         self.wait_disarmed(timeout=300)
 
+    def LoiterAltQLandLoiterAltControl(self):
+        '''check LoiterAltQLand still descends to Q_RTL_ALT before QLAND
+        when FLIGHT_OPTIONS has the loiter altitude control bit set'''
+        self.set_parameter('FLIGHT_OPTIONS', 1 << 12)  # ENABLE_LOITER_ALT_CONTROL
+        self.LoiterAltQLand_Relative()
+
     def LoiterAltQLand_Terrain(self,
                                home=None,
                                ofs_n=None,
@@ -5080,6 +5086,7 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             self.BootInAUTO,
             self.MAV_CMD_NAV_LOITER_TO_ALT,
             self.LoiterAltQLand,
+            self.LoiterAltQLandLoiterAltControl,
             self.VTOLLandSpiral,
             self.ShipLanding,
             Test(self.MotorTest, kwargs={  # tests motors 4 and 2
