@@ -15,7 +15,7 @@
  *        a) call next_leg.init()
  *        b) set the "fast_waypoint" boolean to false
  *  4. call this_leg.advance_target_along_track() with a small "dt" value and retrieve the resulting target position, velocity and acceleration
- *     Note: the target_pos should be set to the segments's earth frame origin before this function is called
+ *     Note: the target_pos should be set to the segment's earth frame origin before this function is called
  *  5. pass the target position, velocity and acceleration into the position controller
  *  6. repeat steps 4 and 5 until advance_target_along_track() returns true
  *  7. promote the legs before the next call to advance_target_along_track():
@@ -25,7 +25,7 @@
  *
  * Other features:
  *  1. set_speed_max() allows changing the max speeds mid path.  The path will be recalculated
- *  2. set_origin_speed_max() and set_destination_speed_max() allows setting the speed along the path at the beginning and end of the leg
+ *  2. set_origin_speed_max() and set_destination_speed_max() allow setting the speed along the path at the beginning and end of the leg
  *     this is used to smoothly integrate with spline segments
  *
  * This library works with any units (meters, cm, etc) as long as they are used consistently.
@@ -52,8 +52,8 @@ public:
     // initialise and clear the path
     void init();
 
-    // generate a trigonometric track in 3D space that moves over a straight line
-    // between two points defined by the origin and destination
+    // generate a trigonometric track in 3D space from origin to destination
+    // along a straight line, or a circular arc when arc_rad is not zero
     void calculate_track(const Vector3p &origin, const Vector3p &destination, float arc_rad,
                          float speed_xy, float speed_up, float speed_down,
                          float accel_xy, float accel_z, float accel_c,
@@ -115,19 +115,20 @@ public:
     // Am - maximum constant acceleration
     // Vm - maximum constant velocity
     // L - Length of the path
+    // Jm_out is the peak jerk used, lower than Jm when the change is too small for a full jerk pulse
     // tj_out, t2_out, t4_out, t6_out are the segment durations needed to achieve the kinematic path specified by the input variables
     // this is an internal function, static for test suite
     static void calculate_path(float Sm, float Jm, float V0, float Am, float Vm, float L, float &Jm_out, float &tj_out, float &t2_out, float &t4_out, float &t6_out);
 
 private:
 
-    // increment time and return the position, velocity and acceleration vectors relative to the origin
+    // increment time and add the position, velocity and acceleration relative to the origin to pos, vel and accel
     void move_from_pos_vel_accel(float dt, Vector3p &pos, Vector3f &vel, Vector3f &accel);
 
-    // increment time and return the position, velocity and acceleration vectors relative to the destination
+    // increment time and add the position, velocity and acceleration relative to the destination to pos, vel and accel
     void move_to_pos_vel_accel(float dt, Vector3p &pos, Vector3f &vel, Vector3f &accel);
 
-    // return the position, velocity and acceleration vectors relative to the origin at a specified time along the path
+    // add the position, velocity and acceleration relative to the origin at time t to pos, vel and accel
     void move_from_time_pos_vel_accel(float t, Vector3p &pos, Vector3f &vel, Vector3f &accel);
 
     // project the straight-line S-curve motion profile onto the active track segment
@@ -141,7 +142,7 @@ private:
     // get desired maximum acceleration along track
     float get_accel_along_track() const WARN_IF_UNUSED { return accel_max; }
 
-    // get desired maximum acceleration along track
+    // get maximum vertical acceleration
     float get_accel_z_max() const WARN_IF_UNUSED { return accel_z_max; }
 
     // return the current time elapsed
@@ -180,26 +181,36 @@ private:
     // Calculate the jerk, acceleration, velocity and position at time t when running the decreasing jerk magnitude time segment based on a raised cosine profile
     void calc_javp_for_segment_decr_jerk(float time_now, float tj, float Jm, float A0, float V0, float P0, float &Jt, float &At, float &Vt, float &Pt) const;
 
-    // generate time segments for straight segment
+    // generate the segments of a path of length L that starts and ends at rest
     void add_segments(float L);
 
     // generate three time segments forming the jerk profile
-    void add_segments_jerk(uint8_t &seg_pnt, float Jm, float tj, float Tcj);
+    void add_segments_jerk(uint8_t &seg_pnt, float tj, float Jm, float Tcj);
 
     // generate constant jerk time segment
-    void add_segment_const_jerk(uint8_t &seg_pnt, float J0, float tin);
+    void add_segment_const_jerk(uint8_t &seg_pnt, float tj, float J0);
 
     // generate increasing jerk magnitude time segment based on a raised cosine profile
-    void add_segment_incr_jerk(uint8_t &seg_pnt, float Jm, float tj);
+    void add_segment_incr_jerk(uint8_t &seg_pnt, float tj, float Jm);
 
     // generate decreasing jerk magnitude time segment based on a raised cosine profile
-    void add_segment_decr_jerk(uint8_t &seg_pnt, float Jm, float tj);
+    void add_segment_decr_jerk(uint8_t &seg_pnt, float tj, float Jm);
 
     // extend the constant velocity segment so the deceleration finishes at target_pos
     void extend_const_vel_to(float target_pos);
 
     // fill segment[first..last] with zero-delta constant-jerk segments anchored to segment[src]
     void fill_empty_segments(uint8_t first, uint8_t last, uint8_t src);
+
+    // on a leg that has not started, lower the cruise speed to vel_target, between the start and cruise speeds
+    void lower_const_vel(float vel_target);
+
+    // calculate the deceleration from the cruise speed to vel_end within length L
+    // returns false if it can not reach vel_end within L
+    bool calc_decel(float vel_end, float L, float &Jm_out, float &tj_out, float &t2_out, float &t4_out, float &t6_out) const;
+
+    // replace segments 15 to 22 with the cruise and the deceleration from calc_decel, ending at pos_end
+    void add_decel_segments(float Jm, float tj, float t2, float t4, float t6, float pos_end);
 
     // populate the canonical straight-segment geometry from seg_delta
     void set_straight_geometry();
@@ -236,7 +247,7 @@ private:
     float jerk_max;     // maximum jerk magnitude
     float accel_max;    // maximum acceleration magnitude
     float accel_c_max;  // maximum cornering acceleration magnitude
-    float accel_z_max;  // maximum acceleration magnitude
+    float accel_z_max;  // maximum vertical acceleration magnitude
     float vel_max;      // maximum velocity magnitude
     float time;         // time that defines position on the path
 
@@ -244,12 +255,12 @@ private:
     // segments 1 to 7 are the acceleration segments
     // segments 8 to 14 are the speed change segments
     // segment 15 is the constant velocity segment
-    // segment 16 to 22 is the deceleration segment
+    // segments 16 to 22 are the deceleration segments
     const static uint8_t segments_max = 23; // maximum number of time segments
 
     uint8_t num_segs;       // number of time segments being used
     struct {
-        float jerk_ref;     // jerk reference value for time segment (the jerk at the beginning, middle or end depending upon the segment type)
+        float jerk_ref;     // jerk of a constant jerk segment, or the peak jerk of an increasing or decreasing jerk segment
         SegmentType seg_type;   // segment type (jerk is constant, increasing or decreasing)
         float end_time;     // final time value for segment
         float end_accel;    // final acceleration value for segment
@@ -259,10 +270,10 @@ private:
 
     bool is_arc_segment;    // true if this segment is a circular arc, false if straight line
     Vector3f seg_delta;     // total displacement vector from start to end point (NED frame)
-    float seg_length;       // 3D scalar length of the path (arc length + vertical component)
+    float seg_length;       // 3D length of the path, sqrt(horizontal arc length^2 + vertical change^2)
 
     struct {
-        float angle_rad;    // signed central angle of the arc [rad] (+CCW, -CW), 0 = straight
+        float angle_rad;    // signed central angle of the arc [rad] (+CW, -CCW viewed from above), 0 = straight
         float length_ne;    // horizontal arc length along the circle (R * |theta|)
         float radius_ne;    // arc radius
         Vector2f center_ne; // center of the circle in local NE plane, relative to start point
