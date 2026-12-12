@@ -75,6 +75,9 @@ static const PathTest path_tests[] = {
     {"I2_deep",   62.8319, 10, 0,    5,  10,  100,    10.0f, 0.24999982f, 0.25000018f, 1.25000024f, 0.25000018f},
     {"I3_v0p",    62.8319, 10, 2,    5,  10,  100,    10.0f, 0.24999982f, 0.25000018f, 0.85000020f, 0.25000018f},
     {"I4_lowAm",  62.8319, 10, 0,    3,  5,   100,    10.0f, 0.24999982f, 0.05000019f, 1.11666679f, 0.05000019f},
+
+    // ---- t2 rounding: Vm = V0 + 2*Jm*tj^2 gives Am = Jm*tj, where Am/Jm - tj can round below zero ----
+    {"H5_t2_round", 1,     1,  0,    100, 4.93480253, 1000, 1.0f, 1.57079637f, 0, 0, 0},
 };
 
 // Segment state used to integrate through the profile
