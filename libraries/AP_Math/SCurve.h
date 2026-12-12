@@ -206,11 +206,12 @@ private:
     void lower_const_vel(float vel_target);
 
     // calculate the deceleration from the cruise speed to vel_end within length L
+    // vel_end_out is the speed it ends at, vel_end limited to the cruise speed
     // returns false if it can not reach vel_end within L
-    bool calc_decel(float vel_end, float L, float &Jm_out, float &tj_out, float &t2_out, float &t4_out, float &t6_out) const;
+    bool calc_decel(float vel_end, float L, float &vel_end_out, float &Jm_out, float &tj_out, float &t2_out, float &t4_out, float &t6_out) const;
 
-    // replace segments 15 to 22 with the cruise and the deceleration from calc_decel, ending at pos_end
-    void add_decel_segments(float Jm, float tj, float t2, float t4, float t6, float pos_end);
+    // replace segments 15 to 22 with the cruise and the deceleration to vel_end, ending at pos_end
+    void add_decel_segments(float vel_end, float Jm, float tj, float t2, float t4, float t6, float pos_end);
 
     // populate the canonical straight-segment geometry from seg_delta
     void set_straight_geometry();

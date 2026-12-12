@@ -371,18 +371,7 @@ void SCurve::set_speed_max(float speed_xy, float speed_up, float speed_down)
         fill_empty_segments(SEG_ACCEL_END+1, SEG_CONST, SEG_ACCEL_END);
 
         calculate_path(snap_max, jerk_max, 0.0f, accel_max, MAX(Vmin, vel_max), Pend * 0.5f, Jm, tj, t2, t4, t6);
-
-        seg = SEG_CONST + 1;
-        add_segments_jerk(seg, tj, -Jm, t6);
-        add_segment_const_jerk(seg, t4, 0.0f);
-        add_segments_jerk(seg, tj, Jm, t2);
-
-        // remove numerical errors
-        segment[SEG_DECEL_END].end_accel = 0.0f;
-        segment[SEG_DECEL_END].end_vel = MAX(0.0f, segment[SEG_DECEL_END].end_vel);
-
-        // add to constant velocity segment to end at the correct position
-        extend_const_vel_to(Pend);
+        add_decel_segments(0.0f, Jm, tj, t2, t4, t6, Pend);
     }
 
     // adjust the speed change segments (8 to 14) for new speed
@@ -423,14 +412,14 @@ void SCurve::set_speed_max(float speed_xy, float speed_up, float speed_down)
 
     // add the deceleration to Vend in the distance left after the speed change. If it does not fit, remove the
     // speed change and keep the old end speed, which fits as it did before
-    float Jm, tj, t2, t4, t6;
-    bool decel_fits = calc_decel(Vend, Pend - segment[SEG_SPEED_CHANGE_END].end_pos, Jm, tj, t2, t4, t6);
+    float Ve, Jm, tj, t2, t4, t6;
+    bool decel_fits = calc_decel(Vend, Pend - segment[SEG_SPEED_CHANGE_END].end_pos, Ve, Jm, tj, t2, t4, t6);
     if (!decel_fits) {
         fill_empty_segments(SEG_ACCEL_END+1, SEG_SPEED_CHANGE_END, SEG_ACCEL_END);
-        decel_fits = calc_decel(Vend_old, Pend - segment[SEG_SPEED_CHANGE_END].end_pos, Jm, tj, t2, t4, t6);
+        decel_fits = calc_decel(Vend_old, Pend - segment[SEG_SPEED_CHANGE_END].end_pos, Ve, Jm, tj, t2, t4, t6);
     }
     if (decel_fits) {
-        add_decel_segments(Jm, tj, t2, t4, t6, Pend);
+        add_decel_segments(Ve, Jm, tj, t2, t4, t6, Pend);
     }
 
     // catch calculation errors, including an old end speed that no longer fits
@@ -512,24 +501,12 @@ float SCurve::set_origin_speed_max(float speed)
         segment[i].end_pos += dPstart;
     }
 
-    // add empty speed change segments and constant speed segment
+    // add empty speed change segments
     fill_empty_segments(SEG_ACCEL_END+1, SEG_SPEED_CHANGE_END, SEG_ACCEL_END);
 
-    seg = SEG_CONST;
-    add_segment_const_jerk(seg, 0.0f, 0.0f);
-
-    calculate_path(snap_max, jerk_max, 0.0f, accel_max, segment[SEG_CONST].end_vel, seg_length * 0.5f, Jm, tj, t2, t4, t6);
-
-    add_segments_jerk(seg, tj, -Jm, t6);
-    add_segment_const_jerk(seg, t4, 0.0f);
-    add_segments_jerk(seg, tj, Jm, t2);
-
-    // remove numerical errors
-    segment[SEG_DECEL_END].end_accel = 0.0f;
-    segment[SEG_DECEL_END].end_vel = MAX(0.0f, segment[SEG_DECEL_END].end_vel);
-
-    // add to constant velocity segment to end at the correct position
-    extend_const_vel_to(seg_length);
+    // add the cruise and the deceleration to rest
+    calculate_path(snap_max, jerk_max, 0.0f, accel_max, segment[SEG_SPEED_CHANGE_END].end_vel, seg_length * 0.5f, Jm, tj, t2, t4, t6);
+    add_decel_segments(0.0f, Jm, tj, t2, t4, t6, seg_length);
 
     // catch calculation errors
     if (!valid()) {
@@ -579,8 +556,8 @@ void SCurve::set_destination_speed_max(float speed)
         L_decel = seg_length - Pt;
     }
 
-    float Jm, tj, t2, t4, t6;
-    bool decel_fits = calc_decel(speed, L_decel, Jm, tj, t2, t4, t6);
+    float Ve, Jm, tj, t2, t4, t6;
+    bool decel_fits = calc_decel(speed, L_decel, Ve, Jm, tj, t2, t4, t6);
     if (!decel_fits) {
         // the partial deceleration reached the highest cruise it can start from. Only a leg that has not started
         // can lower its cruise, and only to above the start speed, otherwise the path is kept
@@ -590,10 +567,10 @@ void SCurve::set_destination_speed_max(float speed)
         }
         // the shorter acceleration leaves the deceleration at least the room in which it reached vel_peak
         lower_const_vel(vel_peak);
-        decel_fits = calc_decel(speed, seg_length - segment[SEG_SPEED_CHANGE_END].end_pos, Jm, tj, t2, t4, t6);
+        decel_fits = calc_decel(speed, seg_length - segment[SEG_SPEED_CHANGE_END].end_pos, Ve, Jm, tj, t2, t4, t6);
     }
     if (decel_fits) {
-        add_decel_segments(Jm, tj, t2, t4, t6, seg_length);
+        add_decel_segments(Ve, Jm, tj, t2, t4, t6, seg_length);
     }
 
     // catch calculation errors, including a deceleration that does not fit after the cruise was lowered
@@ -628,8 +605,9 @@ void SCurve::lower_const_vel(float vel_target)
 
 // calculate the deceleration from the cruise speed, the speed at the end of segment 14, to vel_end within length L
 // built as the speed change from vel_end up to the cruise speed, flown in reverse
+// vel_end_out is the speed it ends at, vel_end limited to the cruise speed
 // returns false if it can not reach vel_end within L, leaving the partial change in the outputs
-bool SCurve::calc_decel(float vel_end, float L, float &Jm_out, float &tj_out, float &t2_out, float &t4_out, float &t6_out) const
+bool SCurve::calc_decel(float vel_end, float L, float &vel_end_out, float &Jm_out, float &tj_out, float &t2_out, float &t4_out, float &t6_out) const
 {
     Jm_out = 0.0f;
     tj_out = 0.0f;
@@ -639,6 +617,7 @@ bool SCurve::calc_decel(float vel_end, float L, float &Jm_out, float &tj_out, fl
 
     const float Vm = segment[SEG_SPEED_CHANGE_END].end_vel;
     vel_end = MIN(vel_end, Vm);
+    vel_end_out = vel_end;
     if (vel_end >= Vm) {
         // no deceleration is required
         return true;
@@ -656,8 +635,9 @@ bool SCurve::calc_decel(float vel_end, float L, float &Jm_out, float &tj_out, fl
     return (Vm - speed_change_end_vel(vel_end, Jm_out, tj_out, t2_out, t4_out) <= SPEED_CHANGE_VEL_TOL * Vm);
 }
 
-// replace segments 15 to 22 with the cruise and the deceleration from calc_decel, ending at pos_end
-void SCurve::add_decel_segments(float Jm, float tj, float t2, float t4, float t6, float pos_end)
+// replace segments 15 to 22 with the cruise and the deceleration to vel_end, ending at pos_end
+// Jm, tj, t2, t4 and t6 are the speed change from vel_end up to the cruise speed, from calculate_path or calc_decel
+void SCurve::add_decel_segments(float vel_end, float Jm, float tj, float t2, float t4, float t6, float pos_end)
 {
     uint8_t seg = SEG_CONST;
     add_segment_const_jerk(seg, 0.0f, 0.0f);
@@ -668,11 +648,12 @@ void SCurve::add_decel_segments(float Jm, float tj, float t2, float t4, float t6
         add_segments_jerk(seg, tj, -Jm, t6);
         add_segment_const_jerk(seg, t4, 0.0f);
         add_segments_jerk(seg, tj, Jm, t2);
-    }
 
-    // remove numerical errors
-    segment[SEG_DECEL_END].end_accel = 0.0f;
-    segment[SEG_DECEL_END].end_vel = MAX(0.0f, segment[SEG_DECEL_END].end_vel);
+        // remove numerical errors
+        segment[SEG_DECEL_END].end_accel = 0.0f;
+        // store the end speed it was built for, not the rounded speed it reaches, which a rebuild would read back
+        segment[SEG_DECEL_END].end_vel = MIN(vel_end, segment[SEG_CONST].end_vel);
+    }
 
     // extend the cruise so the deceleration ends at pos_end
     extend_const_vel_to(pos_end);
@@ -1031,16 +1012,9 @@ void SCurve::add_segments(float L)
         add_segment_const_jerk(num_segs, 0.0f, 0.0f);
     }
 
-    const float t15 = MAX(0.0f, (L - 2.0f * segment[SEG_SPEED_CHANGE_END].end_pos) / segment[SEG_SPEED_CHANGE_END].end_vel);
-    add_segment_const_jerk(num_segs, t15, 0.0f);
-
-    add_segments_jerk(num_segs, tj, -Jm, t6);
-    add_segment_const_jerk(num_segs, t4, 0.0f);
-    add_segments_jerk(num_segs, tj, Jm, t2);
-
-    // remove numerical errors
-    segment[SEG_DECEL_END].end_accel = 0.0f;
-    segment[SEG_DECEL_END].end_vel = 0.0f;
+    // add the cruise and the deceleration to rest
+    add_decel_segments(0.0f, Jm, tj, t2, t4, t6, L);
+    num_segs = segments_max;
 }
 
 // calculate the segment times for the trigonometric S-Curve path defined by:
