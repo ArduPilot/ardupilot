@@ -833,6 +833,12 @@ private:
     static HAL_Semaphore        _count_sem;
     static const struct Info *  _var_info;
 
+    // true if _parameter_count is the count of the parameters as they
+    // are now; the caller holds _count_sem
+    static bool count_is_current(void) {
+        return _parameter_count != 0 && _count_marker == _count_marker_done;
+    }
+
 #if AP_PARAM_DYNAMIC_ENABLED
     // allow for a dynamically allocated var table
     static uint16_t             _num_vars_base;

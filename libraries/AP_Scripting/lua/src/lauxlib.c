@@ -466,6 +466,12 @@ static void *resizebox (lua_State *L, int idx, size_t newsize) {
   lua_Alloc allocf = lua_getallocf(L, &ud);
   UBox *box = (UBox *)lua_touserdata(L, idx);
   void *temp = allocf(ud, box->box, box->bsize, newsize);
+#if LUA_IMAGE_ENABLED
+  if (temp == NULL && newsize > 0) {  /* collect and try again, as luaM does */
+    lua_emergencygc(L);
+    temp = allocf(ud, box->box, box->bsize, newsize);
+  }
+#endif
   if (temp == NULL && newsize > 0) {  /* allocation error? */
     resizebox(L, idx, 0);  /* free buffer */
     luaL_error(L, "not enough memory for buffer allocation");
@@ -709,6 +715,12 @@ LUALIB_API int luaL_loadfilex (lua_State *L, const char *filename,
   int status, readstatus;
   int c;
   int fnameindex = lua_gettop(L) + 1;  /* index of filename on the stack */
+#if LUA_IMAGE_ENABLED
+  /* a file the state's image holds, unchanged, is already compiled */
+  if (filename != NULL && (mode == NULL || strchr(mode, 't') != NULL) &&
+      lua_imageload(L, filename, lua_image_file_key))
+    return LUA_OK;
+#endif
   if (filename == NULL) {
     lua_pushliteral(L, "=stdin");
     lf.f = stdin;
