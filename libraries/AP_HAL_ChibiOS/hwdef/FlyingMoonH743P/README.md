@@ -353,13 +353,20 @@ camera trigger, a payload release or an engine start wired active-high does not
 get a pulse when the board is powered up. `hwdef-bl.dat` sets the same five pins
 low, so the bootloader window is covered as well.
 
+A board already in service only gets the bootloader half after its bootloader is
+updated: the flight firmware embeds the bootloader binary, and a bootloader update
+writes over what is on the board. The firmware half applies as soon as the flight
+firmware is updated.
+
 They are still floating from reset until the bootloader reaches its GPIO setup, so
 a load that must stay inactive even in that instant needs an external pull-down.
 On an engine starter that is worth fitting.
 
 `RELAYn_INVERTED` works the other way: with `RELAYn_INVERTED=1` (an active-low
-load) the pin is low from startup until `relay.init()`, which is the active state
-for that load, so such a load wants an external pull-up instead.
+load) the pin is driven low from GPIO setup until `relay.init()`, which is the
+active state for that load. An external pull-up cannot help there - it would be
+fighting an active output - so an active-low load needs an inverting or
+active-high interface to stay off during boot.
 
 GPIO 1 - 3 are PC15, PC14 and PC13, which are supplied from the backup domain.
 RM0433 section 6.4.4 says those pins "must not be used as current sources", so
