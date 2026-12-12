@@ -295,6 +295,7 @@ void NavEKF3_core::tryChangeCompass(uint8_t mag_index)
         needMagBodyVarReset = true;
         // clear the learned magnetic field
         learnedMagField.clear();
+        alignBodyMagField.clear();
         return;
     }
 }
@@ -351,6 +352,7 @@ void NavEKF3_core::readMagData()
             storedMag.reset();
             // clear the learned magnetic field
             learnedMagField.clear();
+            alignBodyMagField.clear();
 
             // reset body mag variances on next
             // CovariancePrediction. This copes with possible errors
