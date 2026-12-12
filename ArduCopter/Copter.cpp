@@ -652,6 +652,10 @@ void Copter::loop_rate_logging()
         AP::ins().Write_IMU();
     }
 
+    if (should_log(MASK_LOG_CTUN)) {
+        Log_Write_Control_Tuning();
+    }
+    
     motors->Log_Write_SPOL();
 }
 
@@ -894,7 +898,7 @@ void Copter::update_altitude()
 
 #if HAL_LOGGING_ENABLED
     if (should_log(MASK_LOG_CTUN)) {
-        Log_Write_Control_Tuning();
+//        Log_Write_Control_Tuning();
         if (!should_log(MASK_LOG_FTN_FAST)) {
 #if AP_INERTIALSENSOR_HARMONICNOTCH_ENABLED
             AP::ins().write_notch_log_messages();
