@@ -516,6 +516,65 @@ TEST(SCurveTrack, set_speed_max_at_deceleration_start)
     }
 }
 
+// set_destination_speed_max during a 100 m leg at the Copter defaults, as AC_WPNav::force_stop_at_next_wp can call it at
+// any point. The target must not move, and a deceleration that has started keeps the end speed it was built with.
+TEST(SCurveTrack, destination_speed_in_flight)
+{
+    const float speed_xy = 10.0f, speed_up = 2.5f, speed_down = 1.5f;
+    const float accel_xy = 2.5f, accel_z = 1.0f, accel_c = 5.0f;
+    const float jerk_max = 1.0f, snap_max = jerk_max * M_PI / (2.0f * 0.2f);
+    const float length = 100.0f;
+    const Vector3p origin{0, 0, -20};
+    const float dt = 0.0025f;
+
+    const struct {
+        float built_end_speed;  // end speed the leg is built with
+        float dist_flown;       // distance flown when the destination speed is set
+        float dest_speed;       // speed requested at the destination
+        float end_speed;        // expected speed at the destination
+    } cases[] = {
+        {  0.0f, 75.0f, 5.0f,  0.0f },  // the deceleration to rest started at 66.5 m
+    };
+
+    for (const auto &c : cases) {
+        SCurve leg;
+        leg.calculate_track(origin, origin + Vector3p{length, 0, 0}, 0.0f,
+                            speed_xy, speed_up, speed_down,
+                            accel_xy, accel_z, accel_c,
+                            snap_max, jerk_max);
+        if (is_positive(c.built_end_speed)) {
+            leg.set_destination_speed_max(c.built_end_speed);
+        }
+
+        // fly the leg to the given distance
+        SCurve prev, next;
+        prev.init();
+        next.init();
+        for (uint32_t i = 0; i < MAX_DRIVE_ITERS; i++) {
+            Vector3p pos = origin;
+            Vector3f vel, accel;
+            IGNORE_RETURN(leg.advance_target_along_track(prev, next, 2.0f, 2.0f, false, dt, pos, vel, accel));
+            if ((float)(pos.x - origin.x) >= c.dist_flown) {
+                break;
+            }
+        }
+
+        // the target must not move
+        Vector3p pos_before, pos_after;
+        Vector3f vel_before, vel_after;
+        leg_target_now(leg, origin, pos_before, vel_before);
+        leg.set_destination_speed_max(c.dest_speed);
+        leg_target_now(leg, origin, pos_after, vel_after);
+        EXPECT_NEAR((float)(pos_after - pos_before).length(), 0.0f, 0.001f) << "flown " << c.dist_flown;
+        EXPECT_NEAR((vel_after - vel_before).length(), 0.0f, 0.001f) << "flown " << c.dist_flown;
+
+        const LegPeak p = drive_leg(leg, origin);
+        EXPECT_TRUE(p.finished) << "flown " << c.dist_flown;
+        EXPECT_NEAR((float)(p.final_pos.x - origin.x), length, 0.02f) << "flown " << c.dist_flown;
+        EXPECT_NEAR(p.final_vel.length(), c.end_speed, 0.01f) << "flown " << c.dist_flown;
+    }
+}
+
 // A deceleration that needs slightly more than the distance left must not be taken to fit. A tolerance of 1e-4 of the
 // speed would accept this leg and end it 14 mm past its destination.
 TEST(SCurveTrack, destination_speed_near_miss_ends_at_destination)
