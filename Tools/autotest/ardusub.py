@@ -291,6 +291,47 @@ class AutoTestSub(vehicle_test_suite.TestSuite):
         self.progress("GSC Failsafe OK")
         self.disarm_vehicle()
 
+    def LeakFailsafe(self):
+        '''Test leak failsafe'''
+        self.set_parameter("LEAK1_PIN", 5)
+        self.reboot_sitl()
+
+        self.delay_sim_time(21, reason="wait past initial leak warning cooldown")
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+
+        self.start_subtest("Leak failsafe disabled")
+        self.context_collect('STATUSTEXT')
+        self.set_parameter("FS_LEAK_ENABLE", 0)
+        self.set_parameter("LEAK1_LOGIC", 1)
+        self.delay_sim_time(2, reason="confirm no leak action when disabled")
+        if self.mav.flightmode != "MANUAL":
+            raise NotAchievedException("Mode changed with leak failsafe disabled")
+        for m in self.context_get().collections['STATUSTEXT']:
+            if "Leak Detected" in m.text:
+                raise NotAchievedException("Leak warning sent when disabled")
+        self.context_clear_collection('STATUSTEXT')
+        self.set_parameter("LEAK1_LOGIC", 0)
+        self.delay_sim_time(3.5, reason="wait for leak detector cooldown")
+
+        self.start_subtest("Leak failsafe warn only")
+        self.set_parameter("FS_LEAK_ENABLE", 1)
+        self.set_parameter("LEAK1_LOGIC", 1)
+        self.wait_statustext("Leak Detected", timeout=10, check_context=True)
+        if self.mav.flightmode != "MANUAL":
+            raise NotAchievedException("Mode changed on warn-only leak failsafe")
+        self.set_parameter("LEAK1_LOGIC", 0)
+        self.delay_sim_time(3.5, reason="wait for leak detector cooldown")
+
+        self.start_subtest("Leak failsafe surface")
+        self.dive(-5, timeout=60)
+        self.set_parameter("FS_LEAK_ENABLE", 2)
+        self.set_parameter("LEAK1_LOGIC", 1)
+        self.wait_mode("SURFACE")
+        self.set_parameter("LEAK1_LOGIC", 0)
+        self.delay_sim_time(3.5, reason="wait for leak detector cooldown")
+        self.disarm_vehicle()
+
     def MANUAL_CONTROL(self):
         '''test MANUAL_CONTROL, including axes marked invalid with INT16_MAX'''
         self.set_parameter("MAV_GCS_SYSID", self.mav.source_system)
@@ -2068,6 +2109,7 @@ class AutoTestSub(vehicle_test_suite.TestSuite):
             self.DiveManual,
             self.SIMCompare,
             self.GCSFailsafe,
+            self.LeakFailsafe,
             self.MANUAL_CONTROL,
             self.ThrottleFailsafe,
             self.AltitudeHold,
