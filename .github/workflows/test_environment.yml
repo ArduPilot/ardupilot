@@ -46,6 +46,8 @@ jobs:
             name: trixie
           - os: debian
             name: bookworm
+          - os: gentoo/stage3
+            name: latest
     steps:
       - name: Install Git
         timeout-minutes: 30
@@ -73,6 +75,13 @@ jobs:
           *"archlinux"*)
           pacman -Syu --noconfirm --needed git sudo
           ;;
+          *"gentoo"*)
+          # make.conf, as sudo in the install script resets the environment
+          echo 'EMERGE_DEFAULT_OPTS="${EMERGE_DEFAULT_OPTS} --getbinpkg"' >> /etc/portage/make.conf
+          echo 'FEATURES="${FEATURES} -ipc-sandbox -network-sandbox -pid-sandbox"' >> /etc/portage/make.conf
+          emerge-webrsync
+          emerge --noreplace dev-vcs/git app-admin/sudo
+          ;;
           esac
 
       # git checkout the PR
@@ -93,6 +102,8 @@ jobs:
           sed -i 's/\$EUID/\$ID/' Tools/environment_install/install-prereqs-ubuntu.sh
           sed -i 's/sudo usermod/\#sudo usermod/' Tools/environment_install/install-prereqs-ubuntu.sh
           sed -i 's/sudo usermod/\#sudo usermod/' Tools/environment_install/install-prereqs-arch.sh
+          sed -i 's/\$EUID/\$ID/' Tools/environment_install/install-prereqs-gentoo.sh
+          sed -i 's/sudo usermod/\#sudo usermod/' Tools/environment_install/install-prereqs-gentoo.sh
           case ${{matrix.os}} in
             *"ubuntu"*)
             echo 'debconf debconf/frontend select Noninteractive' | debconf-set-selections
@@ -107,6 +118,11 @@ jobs:
             git config --global --add safe.directory ${GITHUB_WORKSPACE}
             Tools/environment_install/install-prereqs-arch.sh -qy
             ;;
+            *"gentoo"*)
+            git config --global --add safe.directory ${GITHUB_WORKSPACE}
+            # skip wxPython: its wxGTK USE flags do not match the binhost, so it builds from source
+            SKIP_AP_GRAPHIC_ENV=1 Tools/environment_install/install-prereqs-gentoo.sh -qy
+            ;;
           esac
 
       - name: test build SITL ${{matrix.os}}.${{matrix.name}}
@@ -119,6 +135,7 @@ jobs:
           git config --global --add safe.directory ${GITHUB_WORKSPACE}
           source ~/.bashrc
           source $HOME/venv-ardupilot/bin/activate || true
+          source ~/.ardupilot_env || true
           git config --global --add safe.directory /__w/ardupilot/ardupilot
           ./waf configure
           ./waf rover
@@ -134,6 +151,7 @@ jobs:
           git config --global --add safe.directory ${GITHUB_WORKSPACE}
           source ~/.bashrc
           source $HOME/venv-ardupilot/bin/activate || true
+          source ~/.ardupilot_env || true
           case ${{matrix.os}} in
             *"archlinux"*)
               export PATH=/opt/gcc-arm-none-eabi-10-2020-q4-major/bin:$PATH
