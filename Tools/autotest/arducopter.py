@@ -5286,6 +5286,97 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.arm_vehicle()
         self.disarm_vehicle()
 
+    def turn_after_inflight_yaw_alignment(self):
+        '''take off in ACRO, sticks centred, and return how far the vehicle turned and how far the EKF's yaw error
+        moved, in degrees, over the 10 s after the in-flight yaw alignment'''
+        # a fresh EKF aligns its yaw in flight again at the next take-off
+        self.reboot_sitl()
+        self.set_message_rate_hz('SIMSTATE', 20)
+        self.set_message_rate_hz('ATTITUDE', 20)
+        # only the primary lane's yaw reset reaches the attitude controller; the lanes align at different times
+        imu_mask = int(self.get_parameter('EK3_IMU_MASK'))
+        primary_imu = [i for i in range(8) if imu_mask & (1 << i)][int(self.get_parameter('EK3_PRIMARY'))]
+        alignment_text = 'EKF3 IMU%u ' % primary_imu
+        samples = []
+        state = {}
+
+        # times are ATTITUDE's time_boot_ms; the alignment is timed by the last ATTITUDE before its STATUSTEXT
+        def record(mav, m):
+            if m.get_type() == 'SIMSTATE':
+                state['true_yaw'] = math.degrees(m.yaw)
+            elif m.get_type() == 'ATTITUDE':
+                state['time_ms'] = m.time_boot_ms
+                if 'true_yaw' in state:
+                    samples.append((m.time_boot_ms, state['true_yaw'], math.degrees(m.yaw) - state['true_yaw']))
+            elif (m.get_type() == 'STATUSTEXT' and m.text.startswith(alignment_text) and
+                  'in-flight yaw alignment complete' in m.text):
+                state.setdefault('aligned_ms', state['time_ms'])
+
+        self.install_message_hook(record)
+        try:
+            # the in-flight alignment, 2.5 m up, is taken at climb current
+            self.takeoff(5, takeoff_throttle=1900, mode='ACRO')
+            if 'aligned_ms' not in state:
+                raise NotAchievedException("No in-flight yaw alignment during the climb")
+            # start just after the alignment, so its yaw reset, which the attitude controller already absorbs, is
+            # not counted
+            start_ms = state['aligned_ms'] + 100
+            while samples[-1][0] < start_ms + 10000:
+                self.assert_receive_message('ATTITUDE')
+        finally:
+            self.remove_message_hook(record)
+        self.disarm_vehicle(force=True)
+        window = [x for x in samples if start_ms <= x[0] <= start_ms + 10000]
+        true_yaw0, error0 = window[0][1], window[0][2]
+        turned = max(self.heading_delta(true_yaw, true_yaw0) for t, true_yaw, error in window)
+        error_moved = max(self.heading_delta(error, error0) for t, true_yaw, error in window)
+        return turned, error_moved
+
+    def AbsorbFastYawCorrections(self):
+        '''fast EKF yaw corrections do not turn the vehicle with FLIGHT_OPTIONS bit 4, slow ones still do'''
+        # motor current disturbs the compass, so the in-flight yaw alignment, taken at climb current, sets the yaw
+        # wrong, and the EKF corrects it once the current falls
+        self.set_parameters({
+            'AHRS_EKF_TYPE': 3,  # only EKF3 reports its yaw corrections
+            'SIM_MAG_MOT_X': 5,
+        })
+        # bit 3 was an option in 4.6.0 betas and may still be stored, so it must not absorb anything
+        self.set_parameter_bit('FLIGHT_OPTIONS', 3)
+        turned, corrected = self.turn_after_inflight_yaw_alignment()
+        self.progress("Flying a %.1f deg correction turned the vehicle %.1f deg" % (corrected, turned))
+        if turned < 20:
+            raise PreconditionFailedException("Correction turned the vehicle only %.1f deg" % turned)
+
+        self.set_parameter_bit('FLIGHT_OPTIONS', 4)
+        turned_absorbing, corrected = self.turn_after_inflight_yaw_alignment()
+        self.progress("Absorbing a %.1f deg correction turned the vehicle %.1f deg" % (corrected, turned_absorbing))
+        if corrected < 15:
+            raise NotAchievedException("The EKF corrected its yaw by only %.1f deg" % corrected)
+        # corrections up to 1 deg/s are still flown, which over the 10 s window turns the vehicle up to 10 deg
+        if turned_absorbing > 12:
+            raise NotAchievedException("A %.1f deg correction turned the vehicle %.1f deg" % (corrected, turned_absorbing))
+
+        # a gyro bias is learned through corrections slower than those absorbed, so heading hold still corrects
+        # the drift it causes
+        self.set_parameter('SIM_MAG_MOT_X', 0)
+        self.reboot_sitl()
+        self.takeoff(10, mode='LOITER')
+        self.set_message_rate_hz('SIMSTATE', 20)
+        true_yaw0 = math.degrees(self.assert_receive_message('SIMSTATE').yaw)
+        self.set_parameters({
+            'SIM_GYR1_BIAS_Z': math.radians(0.3),
+            'SIM_GYR2_BIAS_Z': math.radians(0.3),
+        })
+        drift = 0
+        t_end = self.get_sim_time_cached() + 100
+        while self.get_sim_time_cached() < t_end:
+            drift = max(drift, self.heading_delta(math.degrees(self.assert_receive_message('SIMSTATE').yaw), true_yaw0))
+        self.progress("Heading drifted %.1f deg while a 0.3 deg/s gyro bias was learned" % drift)
+        if drift > 6:
+            raise NotAchievedException("Heading drifted %.1f deg with a gyro bias" % drift)
+        self.disarm_vehicle(force=True)
+        self.reboot_sitl()
+
     def MagFail(self):
         '''test failover of compass in EKF'''
         # we want both EK2 and EK3
@@ -23711,6 +23802,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.GPSGlitchLoiter2,
             self.SuperSimpleCircle,
             self.MagFail,
+            self.AbsorbFastYawCorrections,
             self.LoiterNoCompassYaw,
             self.CopterMission,
             self.TakeoffAlt,
