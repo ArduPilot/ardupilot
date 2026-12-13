@@ -7811,6 +7811,23 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         else:
             raise NotAchievedException("Detected peak %.1f Hz %.2f dB" % (freq, peakdB))
 
+    def VisOdomQualityPreArm(self):
+        '''check arming fails if visual odometry quality is below VISO_QUAL_MIN'''
+        self.set_parameters({
+            "VISO_TYPE": 1,
+            "SERIAL5_PROTOCOL": 1,
+            "SIM_VICON_TMASK": 16,  # send ODOMETRY
+            "SIM_VICON_QUAL": 50,
+        })
+        self.customise_SITL_commandline(["--serial5=sim:vicon:"])
+        self.wait_ready_to_arm()
+
+        self.set_parameter("SIM_VICON_QUAL", -1)
+        self.assert_prearm_failure("VisOdom: quality -1 < VISO_QUAL_MIN 0")
+
+        self.set_parameter("SIM_VICON_QUAL", 50)
+        self.wait_ready_to_arm()
+
     def VisionPosition(self):
         """Disable GPS navigation, enable Vicon input."""
         # scribble down a location we can set origin to:
@@ -23840,6 +23857,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.FlowGyroZBiasNoYawReference,
             self.FlowAidingRestartsWithoutYawFusion,
             self.VisionPosition,
+            self.VisOdomQualityPreArm,
             self.Mount,
             self.MountPOIFromAuxFunction,
             self.MaxBotixI2CXL,
