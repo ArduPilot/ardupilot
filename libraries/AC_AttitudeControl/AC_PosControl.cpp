@@ -697,6 +697,13 @@ bool AC_PosControl::NE_is_active() const
 // Requires all desired targets to be pre-set using the input_* or set_* methods.
 void AC_PosControl::NE_update_controller()
 {
+    const float ahrs_control_scale_xy = NE_update_pos_controller();
+    NE_update_vel_controller(ahrs_control_scale_xy);
+}
+
+// Update through the position controller, leaving the combined velocity ready for limiting.
+float AC_PosControl::NE_update_pos_controller()
+{
     // check for ekf xy position reset
     NE_handle_ekf_reset();
 
@@ -741,8 +748,11 @@ void AC_PosControl::NE_update_controller()
     _vel_target_ned_ms.xy() = vel_target_ne_ms;
     _vel_target_ned_ms.xy() += _vel_desired_ned_ms.xy() + _vel_offset_ned_ms.xy();
 
-    // Velocity Controller
+    return ahrsControlScaleXY;
+}
 
+void AC_PosControl::NE_update_vel_controller(float ahrsControlScaleXY)
+{
     // determine the combined velocity of the actual velocity and the disturbance from system ID mode
     Vector2f comb_vel_ne_ms = _vel_estimate_ned_ms.xy();
     comb_vel_ne_ms += _disturb_vel_ne_ms;
@@ -1084,6 +1094,13 @@ bool AC_PosControl::D_is_active() const
 // Desired position, velocity, and acceleration must be set before calling.
 void AC_PosControl::D_update_controller()
 {
+    D_update_pos_controller();
+    D_update_vel_controller();
+}
+
+// Update through the position controller, leaving the combined velocity ready for limiting.
+void AC_PosControl::D_update_pos_controller()
+{
     // check for ekf z-axis position reset
     D_handle_ekf_reset();
 
@@ -1114,9 +1131,10 @@ void AC_PosControl::D_update_controller()
 
     // add feed forward component
     _vel_target_ned_ms.z += _vel_desired_ned_ms.z + _vel_offset_ned_ms.z + _vel_terrain_d_ms;
+}
 
-    // Velocity Controller
-
+void AC_PosControl::D_update_vel_controller()
+{
     // PID controller: convert velocity error to acceleration
     _accel_target_ned_mss.z = _pid_vel_d_m.update_all(_vel_target_ned_ms.z, _vel_estimate_ned_ms.z, _dt_s, _motors.limit.throttle_lower, _motors.limit.throttle_upper);
     _accel_target_ned_mss.z *= AP::ahrs().get_control_gain_scaler_Z();
@@ -1164,6 +1182,63 @@ void AC_PosControl::D_update_controller()
         _limit_vector_ned.z = 1.0f;
     } else {
         _limit_vector_ned.z = 0.0f;
+    }
+}
+
+
+// Run both position loops before applying a caller-supplied constraint to their
+// combined motion demand. The constraint has no effect on other controller users.
+void AC_PosControl::update_NED_controller(const velocity_constraint_fn_t &constraint)
+{
+    const float ahrs_control_scale_xy = NE_update_pos_controller();
+    D_update_pos_controller();
+
+    Vector3f vel_ned_ms = _vel_target_ned_ms;
+    constraint(vel_ned_ms);
+    apply_velocity_constraint(vel_ned_ms, ahrs_control_scale_xy * _ne_control_scale_factor,
+                              AP::ahrs().get_control_gain_scaler_Z());
+
+    NE_update_vel_controller(ahrs_control_scale_xy);
+    D_update_vel_controller();
+}
+
+// Keep the next shaping step consistent with the motion actually commanded.
+void AC_PosControl::apply_velocity_constraint(const Vector3f &vel_ned_ms, float ne_gain, float d_gain)
+{
+    // Ignore sub-0.01 cm/s changes (including NEU conversion/avoidance roundoff).
+    // Such changes must not repeatedly disturb the jerk-limited shaper.
+    constexpr float min_change_ms = 1.0e-4f;
+    const Vector2f removed_ne_ms = _vel_target_ned_ms.xy() - vel_ned_ms.xy();
+    const float removed_ne_length_ms = removed_ne_ms.length();
+    if (removed_ne_length_ms > min_change_ms) {
+        const Vector2f direction = removed_ne_ms / removed_ne_length_ms;
+        // A partial speed cap removes the same fraction of outward position
+        // error. A stop/backup removes all of it, preserving tangential error.
+        const float fraction = constrain_float(removed_ne_length_ms / MAX(_vel_target_ned_ms.xy() * direction, min_change_ms), 0.0f, 1.0f);
+        const Vector2p pos_ne_m = _pos_estimate_ned_m.xy() + _disturb_pos_ne_m.topostype();
+        const Vector2f error = (_pos_target_ned_m.xy() - pos_ne_m).tofloat();
+        _pos_target_ned_m.xy() -= (direction * (MAX(error * direction, 0.0f) * fraction)).topostype();
+        const Vector2f correction_ms = _p_pos_ne_m.update_all(_pos_target_ned_m.xy(), pos_ne_m) * ne_gain;
+        _pos_desired_ned_m.xy() = _pos_target_ned_m.xy() - _pos_offset_ned_m.xy();
+        _vel_desired_ned_ms.xy() = vel_ned_ms.xy() - correction_ms - _vel_offset_ned_ms.xy();
+        // Retain braking acceleration: clearing it every capped loop prevents
+        // the shaper from building the deceleration needed for an inside goal.
+        const Vector2f accel_mss = _accel_desired_ned_mss.xy() + _accel_offset_ned_mss.xy();
+        _accel_desired_ned_mss.xy() -= direction * MAX(accel_mss * direction, 0.0f);
+        _vel_target_ned_ms.xy() = vel_ned_ms.xy();
+    }
+    const float removed_d_ms = _vel_target_ned_ms.z - vel_ned_ms.z;
+    if (fabsf(removed_d_ms) > min_change_ms) {
+        const float direction = is_positive(removed_d_ms) ? 1.0f : -1.0f;
+        const float fraction = constrain_float(fabsf(removed_d_ms) / MAX(_vel_target_ned_ms.z * direction, min_change_ms), 0.0f, 1.0f);
+        const float error = _pos_target_ned_m.z - _pos_estimate_ned_m.z;
+        _pos_target_ned_m.z -= direction * MAX(error * direction, 0.0f) * fraction;
+        const float correction_ms = _p_pos_d_m.update_all(_pos_target_ned_m.z, _pos_estimate_ned_m.z) * d_gain;
+        _pos_desired_ned_m.z = _pos_target_ned_m.z - (_pos_offset_ned_m.z + _pos_terrain_d_m);
+        _vel_desired_ned_ms.z = vel_ned_ms.z - correction_ms - (_vel_offset_ned_ms.z + _vel_terrain_d_ms);
+        const float accel_mss = _accel_desired_ned_mss.z + _accel_offset_ned_mss.z + _accel_terrain_d_mss;
+        _accel_desired_ned_mss.z -= direction * MAX(accel_mss * direction, 0.0f);
+        _vel_target_ned_ms.z = vel_ned_ms.z;
     }
 }
 
