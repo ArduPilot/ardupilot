@@ -3590,6 +3590,32 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.set_parameter('SIM_GPS1_ENABLE', 1)
         self.reboot_sitl()  # reset the EKF after flying without GPS
 
+    def FenceBreachBatteryFailsafeLand(self):
+        '''a fence breach during a battery failsafe LAND must not switch to RTL'''
+        self.batt_failsafe_init()
+        self.set_parameters({
+            "FENCE_ENABLE": 1,
+            "AVOID_ENABLE": 0,
+            "FENCE_TYPE": 1,        # alt max
+            "FENCE_ALT_MAX": 50,
+            "FENCE_ACTION": 1,      # RTL or Land
+            "BATT_FS_CRT_ACT": 1,   # Land
+        })
+        self.takeoff(40, mode="LOITER")
+        self.set_parameter("SIM_BATT_VOLTAGE", 10.0)
+        self.wait_statustext("Battery 1 is critical", timeout=60)
+        self.wait_mode("LAND")
+        self.progress("Lowering the altitude fence well below the vehicle")
+        self.context_collect('STATUSTEXT')
+        self.set_parameter("FENCE_ALT_MAX", 10)
+        self.wait_statustext("Max Alt fence breached", check_context=True)
+        self.delay_sim_time(5, reason="give the fence check time to change mode")
+        self.assert_mode("LAND")
+        self.wait_statustext("Fence breach: battery failsafe, continuing landing", check_context=True)
+        self.wait_landed_and_disarmed(timeout=120)
+        self.clear_battery_failsafe()
+        self.reboot_sitl()
+
     # MaxAltFence - fly up until you hit the fence ceiling
     def MaxAltFence(self):
         '''Test Max Alt Fences'''
@@ -23760,6 +23786,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.FenceTypeChangeTakesEffect,
             self.FenceActionAutoRTL,
             self.FenceBreachEKFFailsafeLand,
+            self.FenceBreachBatteryFailsafeLand,
             self.MaxAltFence,
             self.ModeAltHold,
             self.OpticalFlow,
