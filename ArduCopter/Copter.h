@@ -317,6 +317,8 @@ private:
     uint16_t ahrs_yaw_reset_count;
     // old value of counter which increments when our attitude estimate is reset
     uint16_t attitude_reset_count;
+    // old value of the AHRS's yaw correction sum
+    float ahrs_yaw_correction_sum_rad;
 
     // vibration check
     struct {
@@ -623,6 +625,8 @@ private:
         DISABLE_THRUST_LOSS_CHECK     = (1<<0),   // 1
         DISABLE_YAW_IMBALANCE_WARNING = (1<<1),   // 2
         RELEASE_GRIPPER_ON_THRUST_LOSS = (1<<2),  // 4
+        // (1<<3) was REQUIRE_POSITION_FOR_ARMING in 4.6.0-beta1 to beta3, and is left unused
+        ABSORB_FAST_YAW_CORRECTIONS   = (1<<4),   // 16
     };
 
     // type of fast rate attitude controller in operation
