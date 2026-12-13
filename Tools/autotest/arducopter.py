@@ -23669,6 +23669,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.GPSBlendingAffinity,
             self.ProximitySensors,
             self.MISSION_START,
+            self.AutoStartBeforeOrigin,
             self.AUTO_LAND_TO_BRAKE,
             self.GPS_INPUT,
             self.ScriptMountAllModes,
@@ -24466,6 +24467,27 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.change_mode('BRAKE')
         self.wait_for_local_velocity(vx=0, vy=0, vz_up=0, timeout=10)
         self.land_and_disarm()
+
+    def AutoStartBeforeOrigin(self):
+        '''check the first waypoint is not skipped if Auto is entered before the EKF origin is set'''
+        self.upload_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 100, 0, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 100, 100, 20),
+        ])
+        # reboot without GPS so there is no EKF origin or home
+        self.set_parameter("SIM_GPS1_ENABLE", 0)
+        self.reboot_sitl()
+        self.change_mode('AUTO')
+        self.context_collect('STATUSTEXT')
+        self.set_parameter("SIM_GPS1_ENABLE", 1)
+        self.wait_statustext("Mission: 1 WP", timeout=60, check_context=True)
+        self.delay_sim_time(5, reason="mission must not advance")
+        # WP1's altitude is relative to home. Before the fix the mission started
+        # when the origin was set but before home, so do_nav_wp() failed and
+        # Copter reported it as "Terrain data missing"
+        if self.statustext_in_collections("Terrain data missing"):
+            raise NotAchievedException("WP1 failed to start before home was set")
+        self.assert_current_waypoint(1)
 
     def MISSION_START(self):
         '''test mavlink command MAV_CMD_MISSION_START'''
