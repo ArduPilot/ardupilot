@@ -523,7 +523,6 @@ float Helicopter::update_rpm(float curr_rpm, float throttle, float &engine_torqu
 
     //use this to make rpm model more realistic
     accel_scale = 100.0f;
-    input_torque = 0.0f;
 
     // calculate aerodynamic rotor drag torque
     rotor_torque = (sq(curr_rpm * 0.104667f) * (torque_mpog + torque_scale * powf(fabsf(collective),1.5f))) / izz;
@@ -616,7 +615,6 @@ float Helicopter::update_rpm(float curr_rpm, float throttle, float &engine_torqu
         input_torque = clutch_torque_to_rotor_Nm / izz;
         engine_torque = input_torque; // Export for telemetry / logging
 
-        rpm_dot = 0.0f;
         // Spool down to zero if throttle cut and low RPM
         if (throttle <= 0.15f && curr_rpm < 300.0f) {
             rpm_dot = -40.0f;
