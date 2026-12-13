@@ -379,6 +379,14 @@ public:
         return attitude_reset_tracker.count();
     }
 
+    // sum (rad), wrapped to +-pi, of the rotations about the earth vertical the estimator has applied to its
+    // attitude other than through the gyros or a reset. A controller holding a heading can follow its changes
+    // instead of turning the vehicle to match them. Only EKF3 reports corrections; with other estimators it
+    // stays constant
+    float get_yaw_correction_sum_rad() const {
+        return yaw_correction_sum_rad;
+    }
+
     // Resets the baro so that it reads zero at the current height
     // Resets the EKF height to zero
     // Adjusts the EKf origin height so that the EKF height + origin height is the same as before
@@ -1129,12 +1137,21 @@ private:
     // These can get bumped if we change backends or the count in the
     // current backend changes.
     void update_reset_counters();
+
+    // add the active estimator's change in yaw correction to yaw_correction_sum_rad
+    void update_yaw_correction_sum();
+
     // reset counters.  These are updated if the backend changes or if
     // the backend results change (e.g. switching core)
     AP_AHRS_ResetCounter<uint16_t> attitude_reset_tracker;
     AP_AHRS_ResetCounter<uint16_t> yaw_reset_tracker;
     AP_AHRS_ResetCounter<uint16_t> position_NE_reset_tracker;
     AP_AHRS_ResetCounter<uint16_t> position_D_reset_tracker;
+
+    // the active estimator's yaw correction sum, followed across estimator changes and resets
+    float yaw_correction_sum_rad;
+    float last_estimator_yaw_correction_sum_rad;  // the active estimator's value at the last update
+    uint16_t last_estimator_attitude_reset_count;  // its attitude reset count at the last update
 
     // secondary estimates - used for reporting purposes.  If the
     // primary backend fails this is the backend/result pair likely to

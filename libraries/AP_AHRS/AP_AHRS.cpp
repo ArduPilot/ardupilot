@@ -553,6 +553,23 @@ void AP_AHRS::update_reset_counters()
     position_D_reset_tracker.update(active_estimates->position_D_reset_count);
 }
 
+// Adds the active estimator's change in yaw correction sum since the last update to yaw_correction_sum_rad. A
+// change of estimator, or an attitude reset such as a change of EKF lane, starts a new series rather than a jump:
+// the attitude controller already follows those through the reset counters. A change that is not finite is
+// dropped, so the sum stays usable. Must run before last_active_ekf_type is updated
+void AP_AHRS::update_yaw_correction_sum()
+{
+    if (state.active_EKF_type == last_active_ekf_type &&
+        active_estimates->attitude_reset_count == last_estimator_attitude_reset_count) {
+        const float change_rad = active_estimates->yaw_correction_sum_rad - last_estimator_yaw_correction_sum_rad;
+        if (isfinite(change_rad)) {
+            yaw_correction_sum_rad = wrap_PI_exact(yaw_correction_sum_rad + wrap_PI_exact(change_rad));
+        }
+    }
+    last_estimator_yaw_correction_sum_rad = active_estimates->yaw_correction_sum_rad;
+    last_estimator_attitude_reset_count = active_estimates->attitude_reset_count;
+}
+
 // update run at loop rate
 void AP_AHRS::update(bool skip_ins_update)
 {
@@ -634,6 +651,7 @@ void AP_AHRS::update(bool skip_ins_update)
     // last_active_ekf_type as it uses the difference between these
     // two values to determine what sort of reset to do
     update_reset_counters();
+    update_yaw_correction_sum();
 
     if (state.active_EKF_type != last_active_ekf_type) {
         last_active_ekf_type = state.active_EKF_type;
