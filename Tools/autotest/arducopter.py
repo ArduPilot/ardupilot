@@ -16831,6 +16831,387 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.mav.messages['GPS_RAW_INT'].lon*1.0e-7,
         )
 
+    def follow_avoidance_setup(self):
+        """Common deterministic setup for the Follow avoidance tests."""
+        self.set_parameters({
+            "FOLL_ENABLE": 1,
+            "FOLL_SYSID": self.mav.source_system,
+            "FOLL_OFS_TYPE": 0,  # earth frame
+            "FOLL_OFS_X": 0,
+            "FOLL_OFS_Y": 1,  # nonzero: do not initialise offsets on mode entry
+            "FOLL_OFS_Z": 0,
+            "FOLL_ALT_TYPE": 1,  # above home
+            "FOLL_YAW_BEHAVE": 0,
+            "FOLL_DIST_MAX": 200,
+            "FOLL_TIMEOUT": 3,
+            "AVD_ENABLE": 0,
+            "FS_GCS_ENABLE": 0,
+            "SIM_WIND_SPD": 0,
+            "SIM_WIND_TURB": 0,
+            "FENCE_AUTOENABLE": 0,
+            "FENCE_OPTIONS": 0,
+            "FENCE_MARGIN_XY": 0,  # use FENCE_MARGIN
+            "FENCE_ACTION": 0,  # report only; mode changes cannot mask a failure
+            "FENCE_ENABLE": 0,
+            "AVOID_BACKUP_SPD": 0.75,
+            "AVOID_BACKZ_SPD": 0.75,
+            "RC10_OPTION": 40,
+        })
+        self.set_rc(10, 2000)
+
+    def follow_avoidance_start(self):
+        """Stream a synthetic leader at 10 Hz of sim time, including during commands.
+
+        path(now) returns north/east/altitude above home in metres and NED
+        velocity in m/s.  The one metre east Follow offset is accounted for
+        by putting the leader one metre west of the desired follower track.
+        """
+        for message, rate in (('SYSTEM_TIME', 20), ('GLOBAL_POSITION_INT', 20),
+                              ('FENCE_STATUS', 10), ('SYS_STATUS', 10), ('HEARTBEAT', 5)):
+            # Query intervals directly; measuring each stream would add 50s.
+            interval = self.get_message_interval(message)
+            original_rate = 0 if interval == 0 else (-1 if interval < 0 else 1.0e6 / interval)
+            self.context_get().overridden_message_rates[message] = original_rate
+            self.set_message_rate_hz(message, rate)
+        home = self.home_position_as_location()
+        target = {'path': lambda now: (5, -1, 10, 0, 0, 0),
+                  'send': True, 'last_sent': -1}
+
+        def send_leader(mav, m):
+            now = self.get_sim_time_cached()
+            if not target['send'] or now - target['last_sent'] < 0.1:
+                return
+            target['last_sent'] = now
+            n, e, alt, vn, ve, vd = target['path'](now)
+            loc = self.offset_location_ne(home, n, e)
+            self.mav.mav.global_position_int_send(
+                int(now * 1000),
+                int(loc.lat * 1e7), int(loc.lng * 1e7),
+                int((home.get_alt_m(AltFrame.ABSOLUTE) + alt) * 1000),
+                int(alt * 1000),
+                int(vn * 100), int(ve * 100), int(vd * 100), 0)
+
+        self.install_message_hook_context(send_leader)
+        self.delay_sim_time(1, reason='Populate the Follow leader estimate before mode entry')
+        self.change_mode('FOLLOW')
+        return target
+
+    def follow_avoidance_wait(self, duration, check=None):
+        """Observe at 20 Hz while the message hook keeps the leader valid."""
+        start = self.get_sim_time()
+        while self.get_sim_time_cached() - start < duration:
+            m = self.assert_receive_message('GLOBAL_POSITION_INT')
+            if not self.mode_is('FOLLOW', cached=True):
+                raise NotAchievedException('Left FOLLOW during avoidance')
+            if not self.armed(cached=True):
+                raise NotAchievedException('Disarmed during Follow avoidance')
+            if check is not None:
+                check(m)
+
+    def ModeFollow_FenceAvoidance(self):
+        """Follow must stop at the circle margin, even for a stationary leader."""
+        self.context_push()
+        max_radius = None
+        try:
+            self.follow_avoidance_setup()
+            self.set_parameters({
+                "FENCE_TYPE": 2, "FENCE_RADIUS": 40, "FENCE_MARGIN": 5,
+                "AVOID_ENABLE": 1,
+            })
+            self.takeoff(10, mode='LOITER')
+            self.set_parameter('FENCE_ENABLE', 1)
+            home = self.home_position_as_location()
+            target = self.follow_avoidance_start()
+            initial_count = self.assert_receive_message('FENCE_STATUS').breach_count
+            monitor = {'enabled': True}
+
+            def check_fence(mav, m):
+                nonlocal max_radius
+                if not monitor['enabled']:
+                    return
+                if m.get_type() == 'GLOBAL_POSITION_INT':
+                    loc = Location.latlon_only(m.lat * 1e-7, m.lon * 1e-7)
+                    radius = self.get_distance(home, loc)
+                    max_radius = radius if max_radius is None else max(max_radius, radius)
+                    if radius >= 40:
+                        raise NotAchievedException('Follow crossed the 40m circle')
+                elif m.get_type() == 'FENCE_STATUS':
+                    if m.breach_count != initial_count or m.breach_status != 0:
+                        raise NotAchievedException('Follow breached the fence')
+                elif m.get_type() == 'SYS_STATUS':
+                    if not m.onboard_control_sensors_health & mavutil.mavlink.MAV_SYS_STATUS_GEOFENCE:
+                        raise NotAchievedException('Fence health lost')
+
+            self.install_message_hook_context(check_fence)
+            for behaviour in (0, 1):
+                self.start_subtest('Circle avoidance behaviour=%u' % behaviour)
+                self.set_parameter('AVOID_BEHAVE', behaviour)
+                start = self.get_sim_time()
+
+                def outward(now):
+                    t = now - start
+                    return (min(65, 5 + 3 * t), -1, 10, 3 if t < 20 else 0, 0, 0)
+
+                target['path'] = outward
+                settled_since = None
+                settled = False
+
+                def check_settled(m):
+                    nonlocal settled_since, settled
+                    now = self.get_sim_time_cached()
+                    radius = self.get_distance(home, Location.latlon_only(m.lat * 1e-7, m.lon * 1e-7))
+                    speed = math.hypot(m.vx, m.vy) * 0.01
+                    if now - start >= 20 and abs(radius - 35) <= 1 and speed <= 0.5:
+                        if settled_since is None:
+                            settled_since = now
+                        settled = now - settled_since >= 10
+                    else:
+                        settled_since = None
+                        settled = False
+
+                # Last 20s have a stationary leader at 65m with valid updates.
+                self.follow_avoidance_wait(40, check_settled)
+                if not settled:
+                    raise NotAchievedException('Did not hold 35m +/-1m at <=0.5m/s for 10s')
+                if behaviour == 0:
+                    self.start_subtest('Slide tangentially along the circle')
+                    start = self.get_sim_time()
+
+                    def tangential(now):
+                        angle = (now - start) * 0.06
+                        return (65 * math.cos(angle), 65 * math.sin(angle) - 1, 10,
+                                -3.9 * math.sin(angle), 3.9 * math.cos(angle), 0)
+
+                    target['path'] = tangential
+                    before = self.get_location()
+                    self.follow_avoidance_wait(10)
+                    after = self.get_location()
+                    east_distance = self.get_distance(before, Location.latlon_only(before.lat, after.lng))
+                    if after.lng <= before.lng or east_distance < 3:
+                        raise NotAchievedException('Follow did not slide along the margin')
+                self.start_subtest('Resume following an inside target')
+                target['path'] = lambda now: (5, -1, 10, 0, 0, 0)
+                self.follow_avoidance_wait(12)
+                if self.distance_to_home(use_cached_home=True) > 8:
+                    raise NotAchievedException('Follow did not resume after avoidance')
+
+            self.start_subtest('Disabled avoidance control must breach')
+            monitor['enabled'] = False
+            self.set_parameter('AVOID_ENABLE', 0)
+            target['path'] = lambda now: (65, -1, 10, 0, 0, 0)
+            self.follow_avoidance_wait(20)
+            status = self.assert_receive_message('FENCE_STATUS')
+            if status.breach_count <= initial_count or self.distance_to_home(use_cached_home=True) < 40:
+                raise NotAchievedException('Control did not reach/breach the circle')
+            target['send'] = False
+        finally:
+            # Disable monitoring before cleanup, including when an assertion failed.
+            if 'monitor' in locals():
+                monitor['enabled'] = False
+            self.progress('Follow fence maximum radius with avoidance: %s m' %
+                          ('unavailable' if max_radius is None else '%.3f' % max_radius))
+            if 'target' in locals():
+                target['send'] = False
+            self.set_parameter('FENCE_ENABLE', 0)
+            if self.armed():
+                self.do_RTL()
+            self.context_pop()
+
+    def ModeFollow_AvoidanceAltFence(self):
+        """Follow must limit climb/descent, including stationary outside targets."""
+        self.context_push()
+        min_alt = None
+        max_alt = None
+        try:
+            self.follow_avoidance_setup()
+            self.set_parameters({
+                "FENCE_TYPE": 11, "FENCE_RADIUS": 40,
+                "FENCE_ALT_MAX": 20, "FENCE_ALT_MIN": 5,
+                "FENCE_ALT_MAX_TP": 1, "FENCE_ALT_MIN_TP": 1,
+                "FENCE_MARGIN": 3, "AVOID_ENABLE": 1,
+            })
+            self.takeoff(10, mode='LOITER')
+            self.set_parameter('FENCE_ENABLE', 1)
+            target = self.follow_avoidance_start()
+            initial_count = self.assert_receive_message('FENCE_STATUS').breach_count
+
+            def check_limits(m):
+                nonlocal min_alt, max_alt
+                alt = m.relative_alt * 0.001
+                min_alt = alt if min_alt is None else min(min_alt, alt)
+                max_alt = alt if max_alt is None else max(max_alt, alt)
+                if alt >= 20 or alt <= 5:
+                    raise NotAchievedException('Follow crossed the altitude fence')
+                status = self.mav.messages.get('FENCE_STATUS')
+                if status is not None and (status.breach_count != initial_count or status.breach_status):
+                    raise NotAchievedException('Follow breached the altitude fence')
+
+            for ceiling in (True, False):
+                self.start_subtest('Altitude fence ceiling=%s' % ceiling)
+                start = self.get_sim_time()
+                if ceiling:
+                    target['path'] = lambda now: (5, -1, min(30, 10 + now - start),
+                                                  0, 0, -1 if now - start < 20 else 0)
+                else:
+                    target['path'] = lambda now: (5, -1, max(0, 10 - (now - start)),
+                                                  0, 0, 1 if now - start < 10 else 0)
+                settled_since = None
+                settled = False
+
+                def check_alt(m):
+                    nonlocal settled_since, settled
+                    now = self.get_sim_time_cached()
+                    alt = m.relative_alt * 0.001
+                    check_limits(m)
+                    expected_alt = 17 if ceiling else 8
+                    stationary_time = 20 if ceiling else 10
+                    if now - start >= stationary_time and abs(alt - expected_alt) <= 1 and abs(m.vz) <= 50:
+                        if settled_since is None:
+                            settled_since = now
+                        settled = now - settled_since >= 10
+                    else:
+                        settled_since = None
+                        settled = False
+
+                self.follow_avoidance_wait(40 if ceiling else 30, check_alt)
+                if not settled:
+                    raise NotAchievedException('Follow did not settle inside the altitude margin')
+                self.start_subtest('Resume 9-11m altitude within 15s of release')
+                target['path'] = lambda now: (5, -1, 10, 0, 0, 0)
+                reached = False
+
+                def check_release(m):
+                    nonlocal reached
+                    check_limits(m)
+                    alt = m.relative_alt * 0.001
+                    # Monitor the 17m ceiling margin throughout the return,
+                    # allowing 0.1m of altitude measurement/tracking tolerance.
+                    if alt > 17.1:
+                        raise NotAchievedException('Follow overshot the ceiling margin on release')
+                    reached = 9 <= alt <= 11 and abs(m.vz) <= 50
+
+                self.follow_avoidance_wait(15, check_release)
+                if not reached:
+                    raise NotAchievedException('Follow did not reach 9-11m at <=0.5m/s within 15s')
+        finally:
+            self.progress('Follow altitude extrema (including releases): min=%s max=%s m' %
+                          ('unavailable' if min_alt is None else '%.3f' % min_alt,
+                           'unavailable' if max_alt is None else '%.3f' % max_alt))
+            if 'target' in locals():
+                target['send'] = False
+            self.set_parameter('FENCE_ENABLE', 0)
+            if self.armed():
+                self.do_RTL()
+            self.context_pop()
+
+    def ModeFollow_ProximityAvoidance(self):
+        """Follow proximity stop, backup with/without a target, and release."""
+        self.context_push()
+        max_north = None
+        try:
+            self.follow_avoidance_setup()
+            self.set_parameters({
+                "PRX1_TYPE": 10,  # same simulated sensor as AC_Avoidance_Proximity
+                "AVOID_ENABLE": 2, "AVOID_MARGIN": 3, "AVOID_BEHAVE": 0,
+                "AVOID_ALT_MIN": 0,
+                # Use a gentle approach like check_avoidance_corners' RC2=1400,
+                # rather than full-speed pursuit of the distant leader. Keep
+                # HorizontalAvoidFence's 1m tracking tolerance at the margin;
+                # stock Follow still drives through it towards the 60m target.
+                "WP_SPD": 2,
+            })
+            self.reboot_sitl()
+            self.set_rc(10, 2000)
+            self.wait_ekf_happy()
+            home = self.home_position_as_location()
+
+            def wall(north):
+                # The SITL proximity backend raycasts against this polygon.
+                # FENCE_ENABLE stays zero: this is obstacle geometry only.
+                locs = [self.offset_location_ne(home, n, e) for n, e in
+                        ((-100, -100), (north, -100), (north, 100), (-100, 100))]
+                self.upload_fences_from_locations([
+                    (mavutil.mavlink.MAV_CMD_NAV_FENCE_POLYGON_VERTEX_INCLUSION, locs)])
+
+            wall(25)
+            self.takeoff(10, mode='LOITER')
+            target = self.follow_avoidance_start()
+            target['path'] = lambda now: (60, -1, 10, 0, 0, 0)
+            settled_since = None
+            settled = False
+
+            def north_of(m):
+                return self.get_distance(home, Location.latlon_only(m.lat * 1e-7, home.lng))
+
+            def check_stop(m):
+                nonlocal settled_since, settled, max_north
+                north = north_of(m)
+                max_north = north if max_north is None else max(max_north, north)
+                # As in HorizontalAvoidFence, allow 1m of position tracking
+                # error at the 22m stop line; remain at least 2m from the wall.
+                if north > 23:
+                    raise NotAchievedException('Follow penetrated the obstacle margin')
+                now = self.get_sim_time_cached()
+                if 21 <= north <= 23 and math.hypot(m.vx, m.vy) <= 50:
+                    if settled_since is None:
+                        settled_since = now
+                    settled = now - settled_since >= 10
+                else:
+                    settled_since = None
+                    settled = False
+
+            self.follow_avoidance_wait(35, check_stop)
+            if not settled:
+                raise NotAchievedException('Follow did not stop at the proximity margin')
+            for valid_target in (True, False):
+                self.start_subtest('Proximity backup, valid target=%s' % valid_target)
+                target['send'] = valid_target
+                if not valid_target:
+                    self.follow_avoidance_wait(5)  # FOLL_TIMEOUT=3; hold branch
+                before = self.get_location()
+                before_north = self.get_distance(home, Location.latlon_only(before.lat, home.lng))
+                wall(before_north + 1)  # obstacle now two metres inside AVOID_MARGIN
+                backed_up = False
+
+                def check_backup(m):
+                    nonlocal backed_up
+                    if m.vx < -20 and north_of(m) < before_north - 0.5:
+                        backed_up = True
+                    if math.hypot(m.vx, m.vy) > 125:
+                        raise NotAchievedException('Excessive proximity backup speed')
+
+                self.follow_avoidance_wait(10, check_backup)
+                if not backed_up:
+                    raise NotAchievedException('Follow did not back away from moved obstacle')
+
+            self.start_subtest('Proximity release resumes tracking')
+            wall(80)
+            target['send'] = True
+            self.follow_avoidance_wait(20)
+            if self.distance_to_home(use_cached_home=True) < 40:
+                raise NotAchievedException('Follow did not resume when obstacle cleared')
+
+            self.start_subtest('Disabled proximity control crosses obstacle')
+            before = self.get_location()
+            before_north = self.get_distance(home, Location.latlon_only(before.lat, home.lng))
+            wall(before_north + 5)
+            self.set_parameter('AVOID_ENABLE', 0)
+            target['path'] = lambda now: (before_north + 20, -1, 10, 0, 0, 0)
+            self.follow_avoidance_wait(15)
+            if self.distance_to_home(use_cached_home=True) < before_north + 10:
+                raise NotAchievedException('Control did not cross the obstacle')
+        finally:
+            self.progress('Follow proximity maximum north on approach/hold: %s m (wall=25m)' %
+                          ('unavailable' if max_north is None else '%.3f' % max_north))
+            if 'target' in locals():
+                target['send'] = False
+            self.set_parameter('FENCE_ENABLE', 0)
+            if self.armed():
+                self.do_RTL()
+            self.clear_fence()
+            self.context_pop()
+            self.reboot_sitl()
+
     def ModeFollow(self):
         '''Fly follow mode'''
         foll_ofs_x = 30 # metres
@@ -23778,6 +24159,9 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.ManualThrottleModeChange,
             self.ModeZigZag,
             self.ModeFollow,
+            self.ModeFollow_FenceAvoidance,
+            self.ModeFollow_ProximityAvoidance,
+            self.ModeFollow_AvoidanceAltFence,
             self.RangeFinderDrivers,
             self.RichenPower,
             self.MAV_CMD_NAV_VTOL_LAND,
