@@ -66,6 +66,10 @@ void Copter::fence_check()
             if (ap.land_complete || (flightmode->has_manual_throttle() && ap.throttle_zero && !failsafe.radio && ((fence.get_breaches() & AC_FENCE_TYPE_ALT_MAX)== 0))){
                 arming.disarm(AP_Arming::Method::FENCEBREACH);
 
+            } else if (flightmode->is_landing() && battery.has_failsafed() && battery.get_highest_failsafe_priority() <= FAILSAFE_LAND_PRIORITY) {
+                // Allow landing to continue when battery failsafe requires it, as the radio and GCS failsafes do
+                GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "Fence breach: battery failsafe, continuing landing");
+
             } else {
 
                 // if more than 100m outside the fence just force a land
