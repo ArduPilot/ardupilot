@@ -303,6 +303,9 @@ public:
     // primary core changes and when the primary core resets its yaw
     uint16_t getYawResetCount(void);
 
+    // sum of the primary core's output tracking corrections about the earth vertical (rad), wrapped to +-pi
+    float getOutputYawCorrectionSum(void) const;
+
     // return a count of NE position reset events; incremented when the
     // primary core changes and when the primary core resets its NE position
     uint16_t getPosNorthEastResetCount(void);

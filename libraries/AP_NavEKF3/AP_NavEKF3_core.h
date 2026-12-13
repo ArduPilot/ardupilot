@@ -409,6 +409,9 @@ public:
     // return the number of yaw resets performed by this core
     uint16_t getYawResetCount(void) const { return yawResetCount; }
 
+    // sum of the output tracking corrections about the earth vertical (rad), wrapped to +-pi
+    float getOutputYawCorrectionSum(void) const { return (float)outputYawCorrectionSum; }
+
     // return the number of NE position resets performed by this core
     uint16_t getPosNorthEastResetCount(void) const { return posNEResetCount; }
 
@@ -1237,6 +1240,7 @@ private:
     output_elements outputDataNew;  // output state data at the current time step
     output_elements outputDataDelayed; // output state data at the current time step
     Vector3F delAngCorrection;      // correction applied to delta angles used by output observer to track the EKF
+    ftype outputYawCorrectionSum;   // sum of delAngCorrection about the earth vertical (rad), wrapped to +-pi; never reset, as consumers take differences of it
     Vector3F velErrintegral;        // integral of output predictor NED velocity tracking error (m)
     Vector3F posErrintegral;        // integral of output predictor NED position tracking error (m.sec)
     ftype badImuVelErrIntegral;     // integral of output predictor D velocity tracking error when bad IMU data is detected (m)

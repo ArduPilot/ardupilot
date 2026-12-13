@@ -846,6 +846,13 @@ void NavEKF3_core::calcOutputStates()
     Matrix3F Tbn_temp;
     outputDataNew.quat.rotation_matrix(Tbn_temp);
 
+    // the part of the tracking correction that turned the output about the earth vertical: a change in the yaw
+    // estimate that the gyros did not measure
+    const ftype yawCorrection = Tbn_temp.c * delAngCorrection;
+    if (isfinite(yawCorrection)) {
+        outputYawCorrectionSum = wrap_PI_exact(outputYawCorrectionSum + yawCorrection);
+    }
+
     // transform body delta velocities to delta velocities in the nav frame
     Vector3F delVelNav  = Tbn_temp*delVelNewCorrected;
     delVelNav.z += GRAVITY_MSS*imuDataNew.delVelDT;
