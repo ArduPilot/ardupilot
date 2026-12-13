@@ -10,7 +10,7 @@
  * TODO: "channel 7 option" to lock onto "pointed at" target
  * TODO: do better in terms of loitering around the moving point; may need a PID?  Maybe use loiter controller somehow?
  * TODO: extrapolate target vehicle position using its velocity and acceleration
- * TODO: ensure AP_AVOIDANCE_ENABLED is true because we rely on it velocity limiting functions
+ * Fence and proximity velocity limiting uses AC_Avoid (AP_AVOIDANCE_ENABLED).
  */
 
 // Return true if this mode is enabled, used by MAVLink available modes
@@ -139,13 +139,37 @@ void ModeFollow::run()
         yaw_rate_rads = 0.0f;
     }
 
-    // update the position controller
+    // Limit the combined shaped velocity and position correction, including
+    // proximity backup when target data is invalid.
+#if AP_AVOIDANCE_ENABLED
+    pos_control->update_NED_controller(FUNCTOR_BIND_MEMBER(&ModeFollow::avoid_velocity, void, Vector3f &));
+#else
     pos_control->NE_update_controller();
     pos_control->D_update_controller();
+#endif
 
     // call attitude controller
     attitude_control->input_thrust_vector_heading_rad(pos_control->get_thrust_vector(), yaw_rad, yaw_rate_rads);
 }
+
+#if AP_AVOIDANCE_ENABLED
+void ModeFollow::avoid_velocity(Vector3f &vel_ned_ms)
+{
+    // Compare in AC_Avoid's native units so an inactive constraint does not
+    // rebase the reference just because of an NED/NEU conversion round trip.
+    const Vector3f original_neu_cms{vel_ned_ms.x * 100.0f, vel_ned_ms.y * 100.0f, -vel_ned_ms.z * 100.0f};
+    Vector3f vel_neu_cms = original_neu_cms;
+    copter.avoid.adjust_velocity(vel_neu_cms,
+                                pos_control->NE_get_pos_p().kP(), pos_control->NE_get_max_accel_mss() * 100.0f,
+                                pos_control->D_get_pos_p().kP(), pos_control->D_get_max_accel_mss() * 100.0f, G_Dt);
+    if (vel_neu_cms.xy() != original_neu_cms.xy()) {
+        vel_ned_ms.xy() = vel_neu_cms.xy() * 0.01f;
+    }
+    if (!is_equal(vel_neu_cms.z, original_neu_cms.z)) {
+        vel_ned_ms.z = -vel_neu_cms.z * 0.01f;
+    }
+}
+#endif
 
 bool ModeFollow::set_speed_NE_ms(float speed_ne_ms)
 {
