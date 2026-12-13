@@ -293,6 +293,48 @@ TEST(Vector2Test, circle_segment_intersectionx)
                   intersection         // return value for intersection point
                   ), false);
 
+    // Impale cases: segment starts outside circle and exits the far side;
+    // must return the intersection closest to seg_start.
+    EXPECT_TRUE(Vector2f::circle_segment_intersection(
+                    Vector2f{-2.0f, 0.0f}, // seg start
+                    Vector2f{2.0f, 0.0f},  // seg end
+                    Vector2f{0.0f, 0.0f},  // circle center
+                    1.0f,                  // circle radius
+                    intersection
+                    ));
+    EXPECT_EQ(intersection, Vector2f(-1.0f, 0.0f));
+
+    // Reversed Impale direction
+    EXPECT_TRUE(Vector2f::circle_segment_intersection(
+                    Vector2f{2.0f, 0.0f},  // seg start
+                    Vector2f{-2.0f, 0.0f}, // seg end
+                    Vector2f{0.0f, 0.0f},  // circle center
+                    1.0f,                  // circle radius
+                    intersection
+                    ));
+    EXPECT_EQ(intersection, Vector2f(1.0f, 0.0f));
+
+    // Off-center Impale
+    EXPECT_TRUE(Vector2f::circle_segment_intersection(
+                    Vector2f{1.0f, 3.0f},  // seg start
+                    Vector2f{7.0f, 3.0f},  // seg end
+                    Vector2f{4.0f, 3.0f},  // circle center
+                    1.5f,                  // circle radius
+                    intersection
+                    ));
+    EXPECT_EQ(intersection, Vector2f(2.5f, 3.0f));
+
+    // Double-precision Impale
+    Vector2d intersection_d;
+    EXPECT_TRUE(Vector2d::circle_segment_intersection(
+                    Vector2d{-2.0, 0.0}, // seg start
+                    Vector2d{2.0, 0.0},  // seg end
+                    Vector2d{0.0, 0.0},  // circle center
+                    1.0,                 // circle radius
+                    intersection_d
+                    ));
+    EXPECT_EQ(intersection_d, Vector2d(-1.0, 0.0));
+
 }
 
 TEST(Vector2Test, point_on_segmentx)
