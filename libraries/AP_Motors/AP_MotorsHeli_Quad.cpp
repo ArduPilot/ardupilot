@@ -183,6 +183,8 @@ void AP_MotorsHeli_Quad::move_actuators(float roll_out, float pitch_out, float c
     // updates takeoff collective flag based on 50% hover collective
     update_takeoff_collective_flag(collective_out);
 
+    _collective_out = collective_out;
+
     float collective_range = (_collective_max - _collective_min) * 0.001f;
 
     // feed power estimate into main rotor controller

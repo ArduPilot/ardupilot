@@ -78,7 +78,7 @@ public:
     float get_rsc_setpoint() const { return _main_rotor._rsc_setpoint.get() * 0.01f; }
 
     // get collective output passed to the main rotor controller (after limits and land-min-coll clamping)
-    float get_collective_out() const { return _main_rotor.get_collective(); }
+    float get_collective_out() const { return _collective_out; }
 
     // set_desired_rotor_speed - sets target rotor speed as a number from 0 ~ 1
     virtual void set_desired_rotor_speed(float desired_speed);
@@ -265,6 +265,7 @@ protected:
     float           _collective_zero_thrust_pct;      // collective zero thrutst parameter value converted to 0 ~ 1 range
     float           _collective_land_min_pct;      // collective land min parameter value converted to 0 ~ 1 range
     uint8_t         _servo_test_cycle_counter = 0;   // number of test cycles left to run after bootup
+    float           _collective_out;                 // collective output after limits and land-min-coll clamping
 
     motor_frame_type _frame_type;
     motor_frame_class _frame_class;

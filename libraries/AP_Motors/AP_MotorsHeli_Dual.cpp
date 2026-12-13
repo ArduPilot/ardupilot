@@ -421,6 +421,8 @@ void AP_MotorsHeli_Dual::move_actuators(float roll_out, float pitch_out, float c
     // updates takeoff collective flag based on 50% hover collective
     update_takeoff_collective_flag(collective_out);
 
+    _collective_out = collective_out;
+
     // Set rear collective to midpoint if required
     float collective2_out = collective_out;
     if (_servo_mode == SERVO_CONTROL_MODE_MANUAL_CENTER) {
