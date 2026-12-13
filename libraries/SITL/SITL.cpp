@@ -1891,7 +1891,7 @@ float SIM::measure_distance_at_angle_bf(const Location &location, float angle) c
                 goto OUT;
             }
             Vector2f intersection_point_cm;
-            if (Vector2f::circle_segment_intersection(ray_endpos_cm, vehicle_pos_cm, post_position_cm, radius_cm, intersection_point_cm)) {
+            if (Vector2f::circle_segment_intersection(vehicle_pos_cm, ray_endpos_cm, post_position_cm, radius_cm, intersection_point_cm)) {
                 float dist_cm = (intersection_point_cm-vehicle_pos_cm).length();
 #if CONFIG_HAL_BOARD == HAL_BOARD_SITL
                 if (intersectionsfile != nullptr) {
