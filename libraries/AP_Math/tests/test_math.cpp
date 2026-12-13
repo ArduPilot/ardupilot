@@ -536,6 +536,24 @@ TEST(MathWrapTest, AnglePI)
     EXPECT_NEAR(1.f,     wrap_PI(1.0),     accuracy);
 }
 
+TEST(MathWrapTest, AnglePIExact)
+{
+    const float accuracy = 1.0e-5;
+
+    // an angle already within +-pi comes back exactly, however small, where wrap_PI() rounds a negative one
+    EXPECT_EQ(-1.0e-7f,  wrap_PI_exact(-1.0e-7f));
+    EXPECT_EQ(-3.0e-7f,  wrap_PI_exact(-3.0e-7f));
+    EXPECT_EQ(-0.5f - 1.0e-7f, wrap_PI_exact(-0.5f - 1.0e-7f));
+    EXPECT_EQ(1.0e-7f,   wrap_PI_exact(1.0e-7f));
+
+    // other angles are wrapped as wrap_PI() wraps them
+    EXPECT_NEAR(M_PI,    wrap_PI_exact(M_PI),      accuracy);
+    EXPECT_NEAR(M_PI,    wrap_PI_exact(-M_PI),     accuracy);
+    EXPECT_NEAR(0.f,     wrap_PI_exact(M_2PI),     accuracy);
+    EXPECT_NEAR(-2.1415925025939941f, wrap_PI_exact(M_PI + 1), accuracy);
+    EXPECT_NEAR(2.1415925025939941f,  wrap_PI_exact(-M_PI - 1), accuracy);
+}
+
 TEST(MathWrapTest, Angle2PI)
 {
     const float accuracy = 1.0e-5;
