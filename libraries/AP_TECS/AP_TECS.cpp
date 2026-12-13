@@ -1235,7 +1235,6 @@ void AP_TECS::_initialise_states(float hgt_afe)
         _hgt_dem              = hgt_afe;
         _hgt_dem_in_prev      = hgt_afe;
         _hgt_dem_in_raw       = hgt_afe;
-        _flags.underspeed     = false;
         _flags.badDescent     = false;
         _TAS_dem_adj = _TAS_dem;
         _max_climb_scaler = 1.0f;
@@ -1246,6 +1245,7 @@ void AP_TECS::_initialise_states(float hgt_afe)
 
         if (!_flag_have_reset_after_takeoff) {
             _flags.reset          = true;
+            _flags.underspeed     = false;
             _flag_have_reset_after_takeoff  = true;
         }
     }
