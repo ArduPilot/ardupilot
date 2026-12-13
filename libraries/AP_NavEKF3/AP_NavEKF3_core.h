@@ -579,8 +579,8 @@ private:
         Vector3F    position;       // position of IMU in local NED earth frame (m)     7..9
         Vector3F    gyro_bias;      // body frame delta angle IMU bias vector (rad)     10..12
         Vector3F    accel_bias;     // body frame delta velocity IMU bias vector (m/sec) 13..15
-        Vector3F    earth_magfield; // earth frame magnetic field vector (Gauss)         16..18
-        Vector3F    body_magfield;  // body frame magnetic field vector (Gauss)          19..21
+        Vector3F    earth_magfield; // earth's magnetic field in the NED earth frame (Gauss) 16..18
+        Vector3F    body_magfield;  // mag bias (vehicle magnetic interference and compass offset error) in the body frame (Gauss) 19..21
         Vector2F    wind_vel;       // horizontal North East wind velocity vector in local NED earth frame (m/sec) 22..23
     };
 
