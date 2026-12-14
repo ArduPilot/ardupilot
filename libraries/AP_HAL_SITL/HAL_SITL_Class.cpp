@@ -137,15 +137,19 @@ static char *new_argv[100];
  */
 static bool watchdog_save(const uint32_t *data, uint32_t nwords)
 {
-    int fd = ::open("persistent.dat", O_WRONLY|O_CREAT|O_TRUNC, 0644);
-    bool ret = false;
-    if (fd != -1) {
-        if (::write(fd, data, nwords*4) == (ssize_t)(nwords*4)) {
-            ret = true;
-        }
-        ::close(fd);
+    // SIGALRM can restart SITL at any point. Keep the last complete
+    // snapshot readable until its replacement is ready.
+    const char *tmp = "persistent.dat.tmp";
+    int fd = ::open(tmp, O_WRONLY|O_CREAT|O_TRUNC, 0644);
+    if (fd == -1) {
+        return false;
     }
-    return ret;
+    const bool written = ::write(fd, data, nwords*4) == (ssize_t)(nwords*4);
+    if (::close(fd) != 0 || !written || ::rename(tmp, "persistent.dat") != 0) {
+        ::unlink(tmp);
+        return false;
+    }
+    return true;
 }
 
 /*

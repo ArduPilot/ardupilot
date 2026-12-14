@@ -4565,6 +4565,8 @@ class AutoTestPlane(vehicle_test_suite.TestSuite):
                 p6=new_home.longitude,
                 p7=new_home.altitude/1000.0, # mm => m
             )
+            # SITL snapshots persistent data every 100 ms, independently of the command ACK.
+            self.delay_sim_time(0.2, reason="persist the new home before watchdog reset")
             old_bootcount = self.get_parameter('STAT_BOOTCNT')
             self.progress("Forcing watchdog reset")
             os.kill(self.sitl.pid, signal.SIGALRM)
