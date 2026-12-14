@@ -15,7 +15,10 @@
 // @Field: ClockMS: Time since the start of the show in wall clock time
 // @Field: Stage: Current stage of the show
 // @Field: Scene: Scene index in the current show
-// @Field; ShowClockMS: Time on the show clock in the current scene
+// @Field: SceneMS: Time on the show clock in the current scene
+// @Field: X: Target X coordinate in the show frame
+// @Field: Y: Target Y coordinate in the show frame
+// @Field: Z: Target Z coordinate in the show frame
 // @Field: R: Red component of current color in show
 // @Field: G: Green component of current color in show
 // @Field: B: Blue component of current color in show
@@ -67,7 +70,7 @@ struct PACKED log_FenceStatus {
 // @Field: TimeUS: Time since system startup
 // @Field: ClockMS: Time since the start of the show in wall clock time
 // @Field: Scene: Scene index in the current show
-// @Field; ShowClockMS: Time on the show clock in the current scene
+// @Field: SceneMS: Time on the show clock in the current scene
 // @Field: Type: Type of the event from the show file
 // @Field: Subtype: Subtype of the event from the show file
 // @Field: Payload: Payload of the event from the show file as uint32_t

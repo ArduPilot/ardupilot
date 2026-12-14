@@ -28,7 +28,7 @@ class DroneShowPyroDeviceFactory;
 class DroneShowPyroDevice;
 
 #if CONFIG_HAL_BOARD == HAL_BOARD_SITL
-#  include <AP_HAL/utility/Socket.h>
+#  include <AP_HAL/utility/Socket_native.h>
 #endif
 
 /// @class  AC_DroneShowManager
@@ -811,7 +811,7 @@ private:
 #if CONFIG_HAL_BOARD == HAL_BOARD_SITL
     // Socket that we use to transmit the current status of the RGB led to an
     // external process for visualization purposes
-    SocketAPM _sock_rgb;
+    SocketAPM_native _sock_rgb;
 
     // Stores whether the RGB LED socket is open
     bool _sock_rgb_open;

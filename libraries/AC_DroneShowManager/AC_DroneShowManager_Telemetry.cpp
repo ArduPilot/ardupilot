@@ -198,12 +198,14 @@ uint8_t* AC_DroneShowManager::_fill_drone_show_status_packet_buffer(uint8_t* buf
     if (_vibration.warning) {
         flags3 |= (1 << 5);
     }
+#if HAL_WITH_ESC_TELEM
     if (
         _params.max_esc_error_rate_pcnt >= 0 &&
         AP::esc_telem().has_high_error_rate(_params.max_esc_error_rate_pcnt)
     ) {
         flags3 |= (1 << 6);
     }
+#endif
     if (!_is_at_expected_position()) {
         flags3 |= (1 << 7);
     }

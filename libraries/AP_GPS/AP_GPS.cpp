@@ -1536,6 +1536,16 @@ bool AP_GPS::all_consistent(float &distance) const
     return (distance < 50);
 }
 
+static void notify_rtcm_message(mavlink_channel_t chan)
+{
+#if HAL_GCS_ENABLED
+    GCS_MAVLINK *link = gcs().chan(chan);
+    if (link != nullptr) {
+        link->rtcm_message_counter().notify();
+    }
+#endif
+}
+
 /*
    re-assemble fragmented RTCM data
  */
@@ -1543,10 +1553,7 @@ void AP_GPS::handle_gps_rtcm_fragment(mavlink_channel_t chan, uint8_t flags, con
 {
     if ((flags & 1) == 0) {
         // it is not fragmented, pass direct
-        GCS_MAVLINK* gcs_chan = gcs().chan(chan);
-        if (gcs_chan != nullptr) {
-            gcs_chan->rtcm_message_counter().notify();
-        }
+        notify_rtcm_message(chan);
         inject_data(data, len);
         return;
     }
@@ -1617,10 +1624,7 @@ void AP_GPS::handle_gps_rtcm_fragment(mavlink_channel_t chan, uint8_t flags, con
         rtcm_buffer->fragment_count = 0;
         rtcm_buffer->fragments_received = 0;
 
-        GCS_MAVLINK* gcs_chan = gcs().chan(chan);
-        if (gcs_chan != nullptr) {
-            gcs_chan->rtcm_message_counter().notify();
-        }
+        notify_rtcm_message(chan);
     }
 }
 
@@ -1685,10 +1689,7 @@ bool AP_GPS::parse_rtcm_injection(mavlink_channel_t chan, const mavlink_gps_rtcm
 
             if (buf != nullptr && len > 0) {
                 // log that we have a full message from this channel
-                GCS_MAVLINK* gcs_chan = gcs().chan(chan);
-                if (gcs_chan != nullptr) {
-                    gcs_chan->rtcm_message_counter().notify();
-                }
+                notify_rtcm_message(chan);
             }
 
             // see if we have already sent it. This prevents

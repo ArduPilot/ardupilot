@@ -7,19 +7,16 @@
 #include "DroneShowPyroDeviceFactory.h"
 
 const AP_Param::GroupInfo AC_DroneShowManager::var_info[] = {
+    // GPS seconds of week fit in a MAVLink PARAM_SET float without rounding.
+    // Keep the metadata block directly adjacent to the parameter declaration.
     // @Param: START_TIME
     // @DisplayName: Start time
     // @Description: Start time of drone show as a GPS time of week timestamp (sec), negative if unset. See also SHOW_START_MSEC.
     // @Range: -1 604799
     // @Increment: 1
-    // @Units: sec
+    // @Units: s
     // @Volatile: True
     // @User: Standard
-    //
-    // Note that we cannot use UNIX timestamps here because ArduPilot treats incoming
-    // parameter values from MAVLink PARAM_SET messages as floats (irrespectively of the
-    // internal storage format), so setting the start time via MAVLink would round it
-    // off to the nearest integer that _is_ representable accurately as a float.
     AP_GROUPINFO("START_TIME", 1, AC_DroneShowManager, _params.start_time_gps_sec, -1),
 
     // @Param: START_MSEC
@@ -27,26 +24,24 @@ const AP_Param::GroupInfo AC_DroneShowManager::var_info[] = {
     // @Description: Number of milliseconds to add to the start time of the show in the SHOW_START_TIME parameter.
     // @Range: 0 999
     // @Increment: 1
-    // @Units: msec
+    // @Units: ms
     // @Volatile: True
     // @User: Standard
     AP_GROUPINFO("START_MSEC", 40, AC_DroneShowManager, _params.start_time_gps_msec_offset, 0),
 
     // @Param: ORIGIN_LAT
     // @DisplayName: Show origin (latitude)
-    // @Description: Latitude of the origin of the drone show coordinate system, zero if unset
+    // @Description: Latitude of the origin of the drone show coordinate system in degrees multiplied by 10^7, zero if unset
     // @Range: -900000000 900000000
     // @Increment: 1
-    // @Units: 1e-7 degrees
     // @User: Standard
     AP_GROUPINFO("ORIGIN_LAT", 2, AC_DroneShowManager, _params.origin_lat, 0),
 
     // @Param: ORIGIN_LNG
     // @DisplayName: Show origin (longitude)
-    // @Description: Longitude of the origin of the drone show coordinate system, zero if unset
+    // @Description: Longitude of the origin of the drone show coordinate system in degrees multiplied by 10^7, zero if unset
     // @Range: -1800000000 1800000000
     // @Increment: 1
-    // @Units: 1e-7 degrees
     // @User: Standard
     AP_GROUPINFO("ORIGIN_LNG", 3, AC_DroneShowManager, _params.origin_lng, 0),
 
@@ -64,7 +59,7 @@ const AP_Param::GroupInfo AC_DroneShowManager::var_info[] = {
     // @Description: Orientation of the X axis of the show coordinate system in CW direction relative to North, -1 if unset
     // @Range: -1 360
     // @Increment: 1
-    // @Units: degrees
+    // @Units: deg
     // @User: Standard
     AP_GROUPINFO("ORIENTATION", 4, AC_DroneShowManager, _params.orientation_deg, -1),
 
@@ -122,7 +117,6 @@ const AP_Param::GroupInfo AC_DroneShowManager::var_info[] = {
     // @Param: MODE_BOOT
     // @DisplayName: Conditions for entering show mode
     // @Description: Bitfield that specifies when the drone should switch to show mode automatically
-    // @Values: 3:At boot and when authorized,2:When authorized,1:At boot,0:Never
     // @Bitmask: 0:At boot,1:When authorized
     // @User: Standard
     AP_GROUPINFO("MODE_BOOT", 9, AC_DroneShowManager, _params.show_mode_settings, 2),
@@ -138,7 +132,6 @@ const AP_Param::GroupInfo AC_DroneShowManager::var_info[] = {
     // @Param: CTRL_MODE
     // @DisplayName: Flags to configure the show position control algorithm
     // @Description: Controls various aspects of the position control algorithm built into the firmware
-    // @Values: 1:Position and velocity control,0:Position control only
     // @Bitmask: 0:Enable velocity control,1:Unused (was acceleration control)
     // @User: Advanced
     AP_GROUPINFO("CTRL_MODE", 11, AC_DroneShowManager, _params.control_mode_flags, DroneShowControl_VelocityControlEnabled),
@@ -213,7 +206,7 @@ const AP_Param::GroupInfo AC_DroneShowManager::var_info[] = {
     // @Param: HFENCE_TO
     // @DisplayName: Hard fence timeout
     // @Description: Minimum time that the vehicle needs to spend outside the hard geofence to trigger a motor shutdown
-    // @Units: sec
+    // @Units: s
     // @Range: 0 120
     // @User: Standard
     AP_GROUPINFO("HFENCE_TO", 22, AC_DroneShowManager, hard_fence._params.timeout, 5),
@@ -269,7 +262,7 @@ const AP_Param::GroupInfo AC_DroneShowManager::var_info[] = {
     // @Param: BFENCE_TO
     // @DisplayName: Bubble fence timeout
     // @Description: Minimum time that the bubble fence needs to be breached to trigger the associated action
-    // @Units: sec
+    // @Units: s
     // @Range: 0 120
     // @User: Standard
     AP_GROUPINFO("BFENCE_TO", 30, AC_DroneShowManager, bubble_fence._params.timeout, 5),
