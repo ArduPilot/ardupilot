@@ -23,9 +23,11 @@
   Datasheet: ST DS10938 Rev 3
  */
 
-#include <AP_HAL/AP_HAL.h>
-
 #include "AP_InertialSensor_I3G4250D.h"
+
+#if AP_INERTIALSENSOR_I3G4250D_ENABLED
+
+#include <AP_HAL/AP_HAL.h>
 
 #include <utility>
 
@@ -46,11 +48,15 @@ extern const AP_HAL::HAL &hal;
 #define CTRL_REG4                           0x23
 #   define CTRL_REG4_FS_2000DPS             (0x2 << 4)
 #define CTRL_REG5                           0x24
-#define STATUS_REG                          0x27
-#   define STATUS_REG_ZYXDA                 (0x1 << 3)
+#   define CTRL_REG5_FIFO_EN                (0x1 << 6)
 #define OUT_X_L                             0x28
 #define FIFO_CTRL_REG                       0x2E
 #   define FIFO_CTRL_REG_FM_BYPASS          (0x0 << 5)
+#   define FIFO_CTRL_REG_FM_STREAM          (0x2 << 5)
+#define FIFO_SRC_REG                        0x2F
+#   define FIFO_SRC_REG_OVRN                (0x1 << 6)
+#   define FIFO_SRC_REG_EMPTY               (0x1 << 5)
+#   define FIFO_SRC_REG_FSS_MASK            0x1F
 
 // not in the register map; named only by the note in DS10938 Rev 3
 // section 5.2.3, which sets this bit to keep the part in SPI mode
@@ -59,10 +65,17 @@ extern const AP_HAL::HAL &hal;
 
 /*
   bit 7 of the address selects a read and bit 6 auto-increments the address
-  across a burst, so the sample read below issues 0xE7 (DS10938 Rev 3 section
+  across a burst, so the sample read below issues 0xE8 (DS10938 Rev 3 section
   5.2). The address itself is six bits, which is enough for the whole map
  */
 #define I3G4250D_SPI_READ_FLAG              0xC0
+
+// the fastest output data rate the part has (DS10938 Rev 3 table 21)
+#define I3G4250D_ODR_HZ                     800
+
+// the most samples taken from the FIFO in one pass. One or two are waiting
+// at the poll rate below, so this only matters when catching up
+#define I3G4250D_MAX_SAMPLES                8
 
 // the full scale is fixed at +/- 2000 dps, where a digit is 70 mdps
 static constexpr float I3G4250D_GYRO_SCALE = 70.0f * 0.001f * DEG_TO_RAD;
@@ -147,30 +160,28 @@ bool AP_InertialSensor_I3G4250D::init()
     _dev->write_register(CTRL_REG3, CTRL_REG3_I2_DRDY, true);
 
     // +/- 2000 dps. Bit 7 is block data update on the L3GD20 but a fixed 0
-    // here, so nothing freezes the output registers while they are read.
-    // read_sensor() reads all six bytes in one burst, which keeps the window
-    // for a torn sample short but does not close it
+    // here
     _dev->write_register(CTRL_REG4, CTRL_REG4_FS_2000DPS, true);
 
-    // FIFO off, and the output taken ahead of the high-pass filter and the
-    // second low-pass filter (HPen = 0, Out_Sel = 00)
-    _dev->write_register(CTRL_REG5, 0, true);
+    // FIFO on, filled ahead of the high-pass filter and the second low-pass
+    // filter (HPen = 0, Out_Sel = 00)
+    _dev->write_register(CTRL_REG5, CTRL_REG5_FIFO_EN, true);
 
-    // bypass the FIFO so a read always returns the newest sample
-    _dev->write_register(FIFO_CTRL_REG, FIFO_CTRL_REG_FM_BYPASS, true);
+    fifo_reset();
 
     /*
       the part boots into power-down and SPI does not acknowledge a write, so
-      wait for a sample rather than assume the registers above took. Registering
-      a gyro that never produces one would present itself as a mid-flight IMU
-      failure instead of a sensor that was never there
+      wait for a sample to reach the FIFO rather than assume the registers
+      above took. Registering a gyro that never produces one would present
+      itself as a mid-flight IMU failure instead of a sensor that was never
+      there
      */
     for (uint8_t tries = 0; tries < 5; tries++) {
         hal.scheduler->delay(10);
 
-        uint8_t status = 0;
-        if (_dev->read_registers(STATUS_REG, &status, 1) &&
-            (status & STATUS_REG_ZYXDA)) {
+        uint8_t fifo_src = 0;
+        if (_dev->read_registers(FIFO_SRC_REG, &fifo_src, 1) &&
+            !(fifo_src & FIFO_SRC_REG_EMPTY)) {
             return true;
         }
     }
@@ -178,39 +189,64 @@ bool AP_InertialSensor_I3G4250D::init()
     return false;
 }
 
+/*
+  passing through bypass mode empties the FIFO. In stream mode it then keeps
+  the newest 32 samples
+ */
+void AP_InertialSensor_I3G4250D::fifo_reset()
+{
+    _dev->write_register(FIFO_CTRL_REG, FIFO_CTRL_REG_FM_BYPASS);
+    _dev->write_register(FIFO_CTRL_REG, FIFO_CTRL_REG_FM_STREAM, true);
+
+    notify_gyro_fifo_reset(gyro_instance);
+}
+
 void AP_InertialSensor_I3G4250D::start()
 {
-    if (!_imu.register_gyro(gyro_instance, 800,
+    if (!_imu.register_gyro(gyro_instance, I3G4250D_ODR_HZ,
                             _dev->get_bus_id_devtype(DEVTYPE_GYR_I3G4250D))) {
         return;
     }
 
     set_gyro_orientation(gyro_instance, _rotation);
 
-    // poll faster than the output rate and let the data ready bit drop the
-    // repeats, which is what the LSM9DS0 backend does for the same family
-    _dev->register_periodic_callback(1000,
-                                     FUNCTOR_BIND_MEMBER(&AP_InertialSensor_I3G4250D::read_sensor, void));
+    _dev->register_periodic_callback(1000000UL / I3G4250D_ODR_HZ,
+                                     FUNCTOR_BIND_MEMBER(&AP_InertialSensor_I3G4250D::read_fifo, void));
 }
 
-void AP_InertialSensor_I3G4250D::read_sensor()
+void AP_InertialSensor_I3G4250D::read_fifo()
 {
     struct PACKED {
-        uint8_t status;
         int16_t x;
         int16_t y;
         int16_t z;
-    } data;
+    } data[I3G4250D_MAX_SAMPLES];
 
-    // STATUS_REG sits directly below the output registers, so the status and
-    // all six data bytes come back in one auto-incrementing burst
-    static_assert(STATUS_REG + 1 == OUT_X_L, "sample read must be contiguous");
+    uint8_t fifo_src = 0;
+    uint8_t num_samples = 0;
 
-    if (!_dev->read_registers(STATUS_REG, (uint8_t *)&data, sizeof(data))) {
+    if (!_dev->read_registers(FIFO_SRC_REG, &fifo_src, 1)) {
+        _inc_gyro_error_count(gyro_instance);
         return;
     }
 
-    if (data.status & STATUS_REG_ZYXDA) {
+    if (fifo_src & FIFO_SRC_REG_OVRN) {
+        // samples have been lost. Expected on the first pass, as the FIFO
+        // fills in the 40 ms after init()
+        fifo_reset();
+    } else if (!(fifo_src & FIFO_SRC_REG_EMPTY)) {
+        num_samples = MIN(fifo_src & FIFO_SRC_REG_FSS_MASK, I3G4250D_MAX_SAMPLES);
+    }
+
+    // the address wraps from OUT_Z_H back to OUT_X_L, so one burst takes
+    // several samples, oldest first (DS10938 Rev 3 section 3.2.4)
+    if (num_samples > 0 &&
+        !_dev->read_registers(OUT_X_L, (uint8_t *)data, num_samples * sizeof(data[0]))) {
+        _inc_gyro_error_count(gyro_instance);
+        num_samples = 0;
+    }
+
+    for (uint8_t i = 0; i < num_samples; i++) {
         /*
           the axes are published as the part reports them, so the whole
           transform to the body frame is the rotation the board asks for. Note
@@ -218,14 +254,11 @@ void AP_InertialSensor_I3G4250D::read_sensor()
           z for the register compatible L3GD20 before rotating: a board moving
           between the two backends cannot carry its rotation across unchanged
          */
-        Vector3f gyro(data.x, data.y, data.z);
+        Vector3f gyro(data[i].x, data[i].y, data[i].z);
         gyro *= I3G4250D_GYRO_SCALE;
 
         _rotate_and_correct_gyro(gyro_instance, gyro);
-        // the FIFO is bypassed and the poll above is not a multiple of the
-        // output rate, so the interval between samples varies and the
-        // timestamp has to come from the clock rather than the nominal rate
-        _notify_new_gyro_raw_sample(gyro_instance, gyro, AP_HAL::micros64());
+        _notify_new_gyro_raw_sample(gyro_instance, gyro);
     }
 
     AP_HAL::Device::checkreg reg;
@@ -262,3 +295,5 @@ bool AP_InertialSensor_I3G4250D::update()
 
     return true;
 }
+
+#endif  // AP_INERTIALSENSOR_I3G4250D_ENABLED

@@ -14,6 +14,10 @@
  */
 #pragma once
 
+#include "AP_InertialSensor_config.h"
+
+#if AP_INERTIALSENSOR_I3G4250D_ENABLED
+
 #include <AP_HAL/AP_HAL.h>
 #include <AP_HAL/Device.h>
 
@@ -38,8 +42,11 @@ private:
                                enum Rotation rotation);
 
     bool init();
-    void read_sensor();
+    void fifo_reset();
+    void read_fifo();
 
     AP_HAL::OwnPtr<AP_HAL::Device> _dev;
     const enum Rotation _rotation;
 };
+
+#endif  // AP_INERTIALSENSOR_I3G4250D_ENABLED
