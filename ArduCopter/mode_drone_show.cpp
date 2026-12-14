@@ -15,15 +15,15 @@ static constexpr float takeoff_height_m = 2.5f;
 const AP_Param::GroupInfo ModeDroneShow::var_info[] = {
     // @Param: ORIGIN_LAT
     // @DisplayName: Show origin latitude
-    // @Description: Latitude of the common choreography origin.
-    // @Units: degE7
+    // @Description: Latitude of the common choreography origin in degrees multiplied by 10^7.
+    // @Range: -900000000 900000000
     // @User: Standard
     AP_GROUPINFO("ORIGIN_LAT", 2, ModeDroneShow, origin_lat, 0),
 
     // @Param: ORIGIN_LNG
     // @DisplayName: Show origin longitude
-    // @Description: Longitude of the common choreography origin.
-    // @Units: degE7
+    // @Description: Longitude of the common choreography origin in degrees multiplied by 10^7.
+    // @Range: -1800000000 1800000000
     // @User: Standard
     AP_GROUPINFO("ORIGIN_LNG", 3, ModeDroneShow, origin_lng, 0),
 
