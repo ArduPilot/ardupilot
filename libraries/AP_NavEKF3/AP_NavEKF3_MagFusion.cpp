@@ -630,9 +630,9 @@ void NavEKF3_core::FuseMagnetometer()
     const ftype magN     = stateStruct.earth_magfield[0];
     const ftype magE     = stateStruct.earth_magfield[1];
     const ftype magD     = stateStruct.earth_magfield[2];
-    const ftype magXbias = stateStruct.body_magfield[0];
-    const ftype magYbias = stateStruct.body_magfield[1];
-    const ftype magZbias = stateStruct.body_magfield[2];
+    const ftype magXbias = stateStruct.mag_bias[0];
+    const ftype magYbias = stateStruct.mag_bias[1];
+    const ftype magZbias = stateStruct.mag_bias[2];
 
     // rotate predicted earth components into body axes and calculate
     // predicted measurements
@@ -1457,10 +1457,10 @@ bool NavEKF3_core::learnMagBiasFromGPS(void)
     Vector3F expected_body_field = dcm.transposed() * table_earth_field_ga;
 
     // calculate error in field
-    Vector3F err = (expected_body_field - mag_data.mag) + stateStruct.body_magfield;
+    Vector3F err = (expected_body_field - mag_data.mag) + stateStruct.mag_bias;
 
     // learn body frame mag biases
-    stateStruct.body_magfield -= err * EK3_GPS_MAG_LEARN_RATE;
+    stateStruct.mag_bias -= err * EK3_GPS_MAG_LEARN_RATE;
 
     // check if error is below threshold. If it is then we can
     // fallback to magnetometer on failure of external yaw

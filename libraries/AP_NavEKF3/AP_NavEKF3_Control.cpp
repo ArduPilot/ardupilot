@@ -196,14 +196,14 @@ void NavEKF3_core::setWindMagStateLearningMode()
         magFieldLearned = false;
     }
 
-    // if the body magnetic field is valid, update the learnedMagField
+    // if the mag bias is valid, update the learnedMagField
     const ftype maxMagVar = 5E-6f;
     if (finalInflightMagInit &&
         !inhibitMagStates &&
         use_compass() &&
         dal.compass().healthy(magSelectIndex) &&
         (P[19][19] < maxMagVar) && (P[20][20] < maxMagVar) && (P[21][21] < maxMagVar)) {
-        learnedMagField.set(magSelectIndex, stateStruct.body_magfield);
+        learnedMagField.set(magSelectIndex, stateStruct.mag_bias);
     }
 
     updateStateIndexLim();

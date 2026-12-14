@@ -209,7 +209,7 @@ public:
     // return earth magnetic field estimates in measurement units / 1000
     void getMagNED(Vector3f &magNED) const;
 
-    // return body magnetic field estimates in measurement units / 1000
+    // return body frame mag bias estimates in measurement units / 1000
     void getMagXYZ(Vector3f &magXYZ) const;
 
     // return the index for the active sensors
@@ -580,7 +580,7 @@ private:
         Vector3F    gyro_bias;      // body frame delta angle IMU bias vector (rad)     10..12
         Vector3F    accel_bias;     // body frame delta velocity IMU bias vector (m/sec) 13..15
         Vector3F    earth_magfield; // earth's magnetic field in the NED earth frame (Gauss) 16..18
-        Vector3F    body_magfield;  // mag bias (vehicle magnetic interference and compass offset error) in the body frame (Gauss) 19..21
+        Vector3F    mag_bias;       // vehicle magnetic interference and compass offset error in the body frame (Gauss) 19..21
         Vector2F    wind_vel;       // horizontal North East wind velocity vector in local NED earth frame (m/sec) 22..23
     };
 
@@ -1274,31 +1274,31 @@ private:
     Vector3F earthMagFieldVar;      // NED earth mag field variances for last learned field (mGauss^2)
     Vector3F bodyMagFieldVar;       // XYZ body mag field variances for last learned field (mGauss^2)
 
-    // LearnedMagField maintains the learned body magnetic field so it can be saved after landing
+    // LearnedMagField maintains the learned mag bias so it can be saved after landing
     class LearnedMagField {
     public:
-        // store the learned body magnetic field of the given compass and mark it as valid
+        // store the learned mag bias of the given compass and mark it as valid
         void set(uint8_t idx, const Vector3F &field) {
             mag_idx = idx;
-            body_magfield = field;
+            mag_bias = field;
             valid = true;
         }
 
-        // retrieve the learned body magnetic field of the given compass
+        // retrieve the learned mag bias of the given compass
         // returns true if the learned field is valid and for this compass, false otherwise
         bool get(uint8_t idx, Vector3F &field) const {
             if (!valid || idx != mag_idx) { return false; }
-            field = body_magfield;
+            field = mag_bias;
             return true;
         }
 
-        // clear the learned body magnetic field and mark it as invalid
+        // clear the learned mag bias and mark it as invalid
         void clear() { valid = false; }
 
     private:
         uint8_t mag_idx;            // index of the compass the learned field is for
-        Vector3F body_magfield;     // learned body magnetic field (Gauss)
-        bool valid;                 // true if the learned body magnetic field is valid, false otherwise
+        Vector3F mag_bias;          // learned mag bias in the body frame (Gauss)
+        bool valid;                 // true if the learned mag bias is valid, false otherwise
     } learnedMagField;
 
     bool delAngBiasLearned;         // true when the gyro bias has been learned

@@ -532,9 +532,9 @@ bool NavEKF3_core::InitialiseFilterBootstrap(void)
     stateStruct.accel_bias.zero();
     stateStruct.wind_vel.zero();
     stateStruct.earth_magfield.zero();
-    stateStruct.body_magfield.zero();
+    stateStruct.mag_bias.zero();
 
-    // clear the learned body magnetic field
+    // clear the learned mag bias
     learnedMagField.clear();
 
     // set the position, velocity and height
