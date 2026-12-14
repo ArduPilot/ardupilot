@@ -172,7 +172,9 @@ void MissionTest::init_mission()
     AP_Mission::Mission_Command cmd;
 
     // clear mission
-    mission.clear();
+    if (!mission.clear()) {
+        hal.console->printf("failed to clear mission\n");
+    }
 
     // Command #0 : home
     cmd.id = MAV_CMD_NAV_WAYPOINT;
@@ -254,7 +256,9 @@ void MissionTest::init_mission_no_nav_commands()
     AP_Mission::Mission_Command cmd;
 
     // clear mission
-    mission.clear();
+    if (!mission.clear()) {
+        hal.console->printf("failed to clear mission\n");
+    }
 
     // Command #0 : home
     cmd.id = MAV_CMD_NAV_WAYPOINT;
@@ -317,7 +321,9 @@ void MissionTest::init_mission_endless_loop()
     AP_Mission::Mission_Command cmd;
 
     // clear mission
-    mission.clear();
+    if (!mission.clear()) {
+        hal.console->printf("failed to clear mission\n");
+    }
 
     // Command #0 : home
     cmd.id = MAV_CMD_NAV_WAYPOINT;
@@ -375,7 +381,9 @@ void MissionTest::init_mission_jump_to_nonnav()
     AP_Mission::Mission_Command cmd;
 
     // clear mission
-    mission.clear();
+    if (!mission.clear()) {
+        hal.console->printf("failed to clear mission\n");
+    }
 
     // Command #0 : home
     cmd.id = MAV_CMD_NAV_WAYPOINT;
@@ -447,7 +455,9 @@ void MissionTest::init_mission_starts_with_do_commands()
     AP_Mission::Mission_Command cmd;
 
     // clear mission
-    mission.clear();
+    if (!mission.clear()) {
+        hal.console->printf("failed to clear mission\n");
+    }
 
     // Command #0 : home
     cmd.id = MAV_CMD_NAV_WAYPOINT;
@@ -536,7 +546,9 @@ void MissionTest::init_mission_ends_with_do_commands()
     AP_Mission::Mission_Command cmd;
 
     // clear mission
-    mission.clear();
+    if (!mission.clear()) {
+        hal.console->printf("failed to clear mission\n");
+    }
 
     // Command #0 : home
     cmd.id = MAV_CMD_NAV_WAYPOINT;
@@ -621,7 +633,9 @@ void MissionTest::init_mission_ends_with_jump_command()
     AP_Mission::Mission_Command cmd;
 
     // clear mission
-    mission.clear();
+    if (!mission.clear()) {
+        hal.console->printf("failed to clear mission\n");
+    }
 
     // Command #0 : home
     cmd.id = MAV_CMD_NAV_WAYPOINT;
