@@ -101,6 +101,12 @@ define AP_FILESYSTEM_ROMFS_ENABLED 1
 # to uncompress the network enabled bootloader at runtime
 env ROMFS_UNCOMPRESSED True
 
+# embed gzipped parameter metadata as @ROMFS/param/apm.pdef.json.gz for the web interface,
+# only for the parameters this build has, plus those the web server script adds
+env PARAM_METADATA gz
+env PARAM_METADATA_FILTER 1
+env PARAM_METADATA_KEEP WEB_
+
 include ../include/network_PPPGW.inc
 
 define HAL_MONITOR_THREAD_ENABLED 1
