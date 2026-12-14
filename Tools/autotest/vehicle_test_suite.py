@@ -964,11 +964,15 @@ class MSP_Generic(Telem):
         super(MSP_Generic, self).__init__(destination_address)
 
         self.callback = None
+        # MSP version (1 or 2) of the frame being passed to the callback
+        self.version = None
+        self.frame_version = 1
 
         self.STATE_IDLE = "IDLE"
         self.STATE_WANT_HEADER_DOLLARS = "WANT_DOLLARS"
         self.STATE_WANT_HEADER_M = "WANT_M"
         self.STATE_WANT_HEADER_GT = "WANT_GT"
+        self.STATE_WANT_V2_HEADER = "WANT_V2_HEADER"
         self.STATE_WANT_DATA_SIZE = "WANT_DATA_SIZE"
         self.STATE_WANT_COMMAND = "WANT_COMMAND"
         self.STATE_WANT_DATA = "WANT_DATA"
@@ -988,7 +992,18 @@ class MSP_Generic(Telem):
         self.add_to_checksum(b)
 
     def add_to_checksum(self, b):
-        self.checksum ^= (b & 0xFF)
+        if self.frame_version == 2:
+            self.checksum = self.crc8_dvb_s2(self.checksum, b)
+        else:
+            self.checksum ^= (b & 0xFF)
+
+    @staticmethod
+    def crc8_dvb_s2(crc, b):
+        crc ^= b
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0xD5) if crc & 0x80 else (crc << 1)
+            crc &= 0xFF
+        return crc
 
     def process_command(self, cmd, data):
         if self.callback is not None:
@@ -1009,6 +1024,17 @@ class MSP_Generic(Telem):
         frame.append(checksum & 0xFF)
         self.do_write(bytes(frame))
 
+    def send_command_v2(self, cmd, data=bytes()):
+        '''send an MSPv2 request frame ($X<) to the autopilot'''
+        frame = bytearray(b'$X<')
+        frame.extend(struct.pack("<BHH", 0, cmd, len(data)))
+        frame.extend(data)
+        crc = 0
+        for b in frame[3:]:  # crc covers flag, command, size and payload
+            crc = self.crc8_dvb_s2(crc, b)
+        frame.append(crc)
+        self.do_write(bytes(frame))
+
     def update_read(self):
         for byte in self.do_read():
             c = chr(byte)
@@ -1022,20 +1048,42 @@ class MSP_Generic(Telem):
                     self.set_state(self.STATE_WANT_HEADER_M)
                 continue
             if self.state == self.STATE_WANT_HEADER_M:
-                if c != 'M':
+                if c == 'M':
+                    self.frame_version = 1
+                elif c == 'X':
+                    self.frame_version = 2
+                else:
                     raise Exception("Malformed packet")
                 self.set_state(self.STATE_WANT_HEADER_GT)
                 continue
             if self.state == self.STATE_WANT_HEADER_GT:
-                if c != '>':
+                # an error reply ('!') is read like any other, then dropped
+                if c not in '>!':
                     raise Exception("Malformed packet")
-                self.set_state(self.STATE_WANT_DATA_SIZE)
+                self.frame_is_error = c == '!'
+                self.checksum = 0
+                self.header = bytearray()
+                if self.frame_version == 2:
+                    self.set_state(self.STATE_WANT_V2_HEADER)
+                else:
+                    self.set_state(self.STATE_WANT_DATA_SIZE)
+                continue
+            if self.state == self.STATE_WANT_V2_HEADER:
+                # flag, u16 command, u16 size
+                self.add_to_checksum(byte)
+                self.header.append(byte)
+                if len(self.header) == 5:
+                    (_, self.command, self.data_size) = struct.unpack("<BHH", bytes(self.header))
+                    self.data = bytearray()
+                    if self.data_size != 0:
+                        self.set_state(self.STATE_WANT_DATA)
+                    else:
+                        self.set_state(self.STATE_WANT_CHECKSUM)
                 continue
             if self.state == self.STATE_WANT_DATA_SIZE:
                 self.data_size = byte
                 self.set_state(self.STATE_WANT_COMMAND)
                 self.data = bytearray()
-                self.checksum = 0
                 self.add_to_checksum(byte)
                 continue
             if self.state == self.STATE_WANT_COMMAND:
@@ -1056,7 +1104,9 @@ class MSP_Generic(Telem):
                 if self.checksum != byte:
                     raise Exception("Checksum fail (want=0x%02x calced=0x%02x" %
                                     (byte, self.checksum))
-                self.process_command(self.command, self.data)
+                if not self.frame_is_error:
+                    self.version = self.frame_version
+                    self.process_command(self.command, self.data)
                 self.set_state(self.STATE_IDLE)
 
 
@@ -1126,6 +1176,173 @@ class MSP_DJI(MSP_Generic):
 
     def get_frame(self, frametype):
         return self.frames[frametype]
+
+
+class MSP_VTX_ExpressLRS(object):
+    '''the VTX side of ExpressLRS's MSP VTX code (devMSPVTX.cpp, a port of
+    OpenVTx's), here over a serial port as OpenVTx connects; ExpressLRS
+    itself reaches a flight controller by MSP over CRSF. It uploads its band
+    and power tables when the flight controller's table sizes differ from
+    its own, reads every entry back until each matches, asks for race mode
+    if the first answer's power index is its race mode one, saves the table
+    with MSP_EEPROM_WRITE, and then follows the MSP_VTX_CONFIG pushed to it.
+    It takes only MSPv2 frames, as ExpressLRS does'''
+    MSP_VTX_CONFIG = 88
+    MSP_SET_VTX_CONFIG = 89
+    MSP_VTXTABLE_BAND = 137
+    MSP_VTXTABLE_POWERLEVEL = 138
+    MSP_SET_VTXTABLE_BAND = 227
+    MSP_SET_VTXTABLE_POWERLEVEL = 228
+    MSP_EEPROM_WRITE = 250
+
+    # ExpressLRS freqTable.h
+    BAND_NAMES = [b"BAND_A  ", b"BAND_B  ", b"BAND_E  ", b"FATSHARK", b"RACE    ", b"RACE_LOW"]
+    BAND_LETTERS = b"ABEFRL"
+    FREQS = [
+        [5865, 5845, 5825, 5805, 5785, 5765, 5745, 5725],
+        [5733, 5752, 5771, 5790, 5809, 5828, 5847, 5866],
+        [5705, 5685, 5665, 5645, 5885, 5905, 5925, 5945],
+        [5740, 5760, 5780, 5800, 5820, 5840, 5860, 5880],
+        [5658, 5695, 5732, 5769, 5806, 5843, 5880, 5917],
+        [5362, 5399, 5436, 5473, 5510, 5547, 5584, 5621],
+    ]
+    # 0mW and race mode are not dBm
+    RACE_MODE = 2
+    POWER_VALUES = [1, RACE_MODE, 14, 20, 26]
+    POWER_LABELS = [b"0  ", b"RCE", b"25 ", b"100", b"400"]
+
+    def __init__(self, msp):
+        self.msp = msp
+        self.state = "GET_VTX_TABLE_SIZE"
+        self.checking = 0
+        self.eeprom_write_required = False
+        self.set_rce_pit_mode = False
+        # taken from the flight controller's answer once the sizes match
+        self.power = 0
+        self.channel = 0
+        # what the VTX transmits on, once it has its table
+        self.frequency = None
+        self.power_index = None
+        self.pitmode = 0
+        # the answer whose sizes matched: band, channel and power index
+        self.handshake_reply = None
+        # what it transmitted on when its handshake ended
+        self.handshake = None
+        # it asked for race mode
+        self.race_mode_requested = False
+        # a table entry the flight controller answered with another's index,
+        # which ExpressLRS does not check. An answer to an earlier request can
+        # arrive after it has moved on, with that request's index and entry
+        self.wrong_index = None
+
+    def send(self, cmd, payload=bytes()):
+        self.msp.send_command_v2(cmd, payload)
+
+    def clear_table(self):
+        '''F4 at its 25mW level, then its band, channel and power counts'''
+        self.send(self.MSP_SET_VTX_CONFIG, bytes([0, 0, 3, 0, 0, 0, 0, 4, 4, 0, 0, 6, 8, 5, 1]))
+        self.eeprom_write_required = True
+
+    def tick(self):
+        '''what the VTX sends to the flight controller every 50ms'''
+        if self.state == "GET_VTX_TABLE_SIZE":
+            self.send(self.MSP_VTX_CONFIG)
+        elif self.state == "CHECK_POWER_LEVELS":
+            self.send(self.MSP_VTXTABLE_POWERLEVEL, bytes([self.checking + 1]))
+        elif self.state == "CHECK_BANDS":
+            self.send(self.MSP_VTXTABLE_BAND, bytes([self.checking + 1]))
+        elif self.state == "SET_RCE_PIT_MODE":
+            self.send(self.MSP_SET_VTX_CONFIG, bytes([self.channel, 0, self.RACE_MODE, 1]))
+            self.eeprom_write_required = True
+        elif self.state == "SEND_EEPROM_WRITE" and self.eeprom_write_required:
+            # sent once, as ExpressLRS does
+            self.send(self.MSP_EEPROM_WRITE)
+            self.eeprom_write_required = False
+
+    def monitor(self, band, channel, power, pitmode):
+        '''follow an MSP_VTX_CONFIG from the flight controller'''
+        self.pitmode = pitmode
+        self.power_index = power
+        index = ((band - 1) * 8 + (channel - 1)) & 0xFF
+        if index < 48:
+            self.frequency = self.FREQS[index // 8][index % 8]
+
+    def handle(self, cmd, data):
+        '''what the VTX does with a frame from the flight controller'''
+        if self.msp.version != 2:
+            return
+        if cmd == self.MSP_VTX_CONFIG:
+            (band, channel, power, pitmode, freq, ready, low_power_disarm) = struct.unpack("<BBBBHBB", bytes(data[1:9]))
+            (bands, channels, power_levels) = struct.unpack("<BBB", bytes(data[12:15]))
+            if self.state == "GET_VTX_TABLE_SIZE":
+                self.pitmode = pitmode
+                self.power = power
+                if power == self.RACE_MODE and pitmode != 1:
+                    self.pitmode = 1
+                    self.set_rce_pit_mode = True
+                    self.race_mode_requested = True
+                if low_power_disarm:
+                    self.power = 1
+                if self.power > len(self.POWER_VALUES):
+                    self.power = 3
+                index = ((band - 1) * 8 + (channel - 1)) & 0xFF
+                self.channel = index if index < 48 else 27
+                if (bands, channels, power_levels) == (6, 8, len(self.POWER_VALUES)):
+                    self.state = "CHECK_POWER_LEVELS"
+                    self.handshake_reply = (band, channel, power)
+                else:
+                    self.clear_table()
+            elif self.state == "SET_RCE_PIT_MODE":
+                # it sends its race mode request every 50ms until it reads this
+                # frame, so one is still on its way to the flight controller
+                self.send(self.MSP_SET_VTX_CONFIG, bytes([self.channel, 0, self.RACE_MODE, 1]))
+                # ExpressLRS goes on to save its table, and takes this frame
+                self.set_rce_pit_mode = False
+                self.state = "SEND_EEPROM_WRITE"
+                self.monitor(band, channel, power, pitmode)
+            elif self.state == "MONITORING":
+                self.monitor(band, channel, power, pitmode)
+        elif cmd == self.MSP_VTXTABLE_POWERLEVEL and self.state == "CHECK_POWER_LEVELS":
+            (value, label_len) = struct.unpack("<HB", bytes(data[1:4]))
+            i = self.checking
+            if value == self.POWER_VALUES[i] and label_len == 3 and bytes(data[4:7]) == self.POWER_LABELS[i]:
+                if data[0] != i + 1:
+                    self.wrong_index = ("power level", i + 1, data[0])
+                self.checking += 1
+                if self.checking == len(self.POWER_VALUES):
+                    self.checking = 0
+                    self.state = "CHECK_BANDS"
+                return
+            label = self.POWER_LABELS[i]
+            self.send(self.MSP_SET_VTXTABLE_POWERLEVEL, struct.pack("<BHB", i + 1, self.POWER_VALUES[i], len(label)) + label)
+            self.eeprom_write_required = True
+        elif cmd == self.MSP_VTXTABLE_BAND and self.state == "CHECK_BANDS":
+            i = self.checking
+            (name_len, name, letter, factory, channels) = struct.unpack("<B8sBBB", bytes(data[1:13]))
+            freqs = list(struct.unpack("<8H", bytes(data[13:29]))) if len(data) >= 29 else []
+            if (name_len == 8 and name == self.BAND_NAMES[i] and letter == self.BAND_LETTERS[i] and
+                    factory == 1 and channels == 8 and freqs == self.FREQS[i]):
+                if data[0] != i + 1:
+                    self.wrong_index = ("band", i + 1, data[0])
+                self.checking += 1
+                if self.checking == len(self.FREQS):
+                    if self.set_rce_pit_mode:
+                        self.state = "SET_RCE_PIT_MODE"
+                    elif self.eeprom_write_required:
+                        self.state = "SEND_EEPROM_WRITE"
+                    else:
+                        self.state = "MONITORING"
+                    self.power_index = self.power
+                    self.frequency = self.FREQS[self.channel // 8][self.channel % 8]
+                    self.handshake = (self.frequency, self.power_index)
+                return
+            name = self.BAND_NAMES[i]
+            self.send(self.MSP_SET_VTXTABLE_BAND,
+                      struct.pack("<BB", i + 1, len(name)) + name +
+                      struct.pack("<BBB", self.BAND_LETTERS[i], 1, 8) + struct.pack("<8H", *self.FREQS[i]))
+            self.eeprom_write_required = True
+        elif cmd == self.MSP_EEPROM_WRITE:
+            self.state = "MONITORING"
 
 
 class LTM(Telem):
@@ -16581,34 +16798,143 @@ switch value'''
                 if self.get_sim_time_cached() - tstart > timeout:
                     raise
 
+    def msp_vtx_config_fields(self, data):
+        '''decode an MSP_VTX_CONFIG the FC sends: type, band/channel one
+        based, power index, pitmode, freq, deviceIsReady (gated on the boot
+        handshake) and, from API 1.42, whether it has a VTX table and its
+        band, channel and power level counts'''
+        (t, band, channel, power, pitmode, freq, ready) = struct.unpack("<BBBBBHB", bytes(data[:8]))
+        ret = {
+            "type": t, "band": band, "channel": channel, "power": power,
+            "pitmode": pitmode, "freq": freq, "deviceIsReady": ready,
+        }
+        if len(data) >= 15:
+            (table, bands, channels, power_levels) = struct.unpack("<BBBB", bytes(data[11:15]))
+            ret.update({"table": table, "bands": bands, "channels": channels, "power_levels": power_levels})
+        return ret
+
     def wait_msp_vtx_config(self, msp, want, timeout=10):
         '''poll MSP_VTX_CONFIG until the fields in want match the FC's reply,
-        draining stale buffered frames; the reply is the config the FC hands a
-        VTX/goggle: type, band/channel one based, power index, pitmode, freq and
-        deviceIsReady (gated on the boot handshake)'''
+        draining stale buffered frames; see msp_vtx_config_fields()'''
         MSP_VTX_CONFIG = 88
         last = {}
 
         def collect(cmd, data):
             if cmd == MSP_VTX_CONFIG and len(data) >= 8:
-                (t, band, channel, power, pitmode, freq, ready) = struct.unpack("<BBBBBHB", bytes(data[:8]))
-                last['cfg'] = {
-                    "type": t, "band": band, "channel": channel, "power": power,
-                    "pitmode": pitmode, "freq": freq, "deviceIsReady": ready,
-                }
+                last['cfg'] = self.msp_vtx_config_fields(data)
         msp.callback = collect
         tstart = self.get_sim_time()
+        last_poll = None
         try:
             while True:
-                if self.get_sim_time_cached() - tstart > timeout:
+                self.drain_mav()
+                now = self.get_sim_time_cached()
+                if now - tstart > timeout:
                     raise NotAchievedException("MSP_VTX_CONFIG never matched %s (last %s)" % (want, last.get('cfg')))
-                msp.send_command(MSP_VTX_CONFIG)
+                # poll as a VTX does, rather than filling the link
+                if last_poll is None or now - last_poll >= 0.1:
+                    msp.send_command(MSP_VTX_CONFIG)
+                    last_poll = now
                 msp.update()
                 cfg = last.get('cfg')
-                if cfg is not None and all(cfg[k] == v for k, v in want.items()):
+                if cfg is not None and all(cfg.get(k) == v for k, v in want.items()):
                     return cfg
         finally:
             msp.callback = None
+
+    def wait_msp_vtx_push(self, msp, want, timeout=10):
+        '''wait for the FC to push MSP_VTX_CONFIG with the fields in want. It
+        pushes as MSPv2, so a reply to an MSPv1 poll is not taken for a push'''
+        MSP_VTX_CONFIG = 88
+        last = {}
+
+        def collect(cmd, data):
+            if cmd == MSP_VTX_CONFIG and msp.version == 2 and len(data) >= 8:
+                last['cfg'] = self.msp_vtx_config_fields(data)
+        msp.callback = collect
+        tstart = self.get_sim_time()
+        while True:
+            self.drain_mav()
+            if self.get_sim_time_cached() - tstart > timeout:
+                raise NotAchievedException("MSP_VTX_CONFIG push never matched %s (last %s)" % (want, last.get('cfg')))
+            msp.update()
+            cfg = last.get('cfg')
+            if cfg is not None and all(cfg.get(k) == v for k, v in want.items()):
+                msp.callback = None
+                return cfg
+
+    def msp_displayport_vtx_connect(self, parameters):
+        '''set the parameters, with VTX control on an MSP DisplayPort port,
+        and connect a client to that port'''
+        self.set_parameters({
+            "SERIAL5_PROTOCOL": 42,  # MSP DisplayPort
+            "OSD_TYPE": 5,           # MSP DisplayPort
+            "VTX_ENABLE": 1,
+        })
+        self.set_parameters(parameters)
+        port = self.spare_network_port()
+        self.customise_SITL_commandline([
+            "--serial5=tcp:%u" % port  # serial5 listens on localhost port
+        ])
+        self.wait_ready_to_arm()
+        return self.msp_connect(port)
+
+    def run_msp_vtx_until(self, vtx, condition, description, timeout=30):
+        '''run an emulated MSP VTX, sending what it sends every 50ms, until
+        condition() holds'''
+        msp = vtx.msp
+        msp.callback = vtx.handle
+        tstart = self.get_sim_time()
+        last_tick = None
+        state = None
+        while not condition():
+            if vtx.state != state:
+                state = vtx.state
+                self.progress("VTX: %s" % state)
+            self.drain_mav()
+            now = self.get_sim_time_cached()
+            if now - tstart > timeout:
+                raise NotAchievedException("VTX did not reach %s (state %s, %s MHz, power %s)" %
+                                           (description, vtx.state, vtx.frequency, vtx.power_index))
+            if last_tick is None or now - last_tick >= 0.05:
+                vtx.tick()
+                last_tick = now
+            msp.update()
+        msp.callback = None
+
+    def poll_msp_vtx_config(self, msp, duration):
+        '''poll MSP_VTX_CONFIG as a VTX does for duration seconds, so the
+        autopilot has answered polls sent from now on'''
+        MSP_VTX_CONFIG = 88
+        tstart = self.get_sim_time()
+        last_poll = None
+        while True:
+            self.drain_mav()
+            now = self.get_sim_time_cached()
+            if now - tstart > duration:
+                return
+            if last_poll is None or now - last_poll >= 0.1:
+                msp.send_command(MSP_VTX_CONFIG)
+                last_poll = now
+            msp.update()
+
+    def msp_request(self, msp, cmd, payload, timeout=5):
+        '''send an MSPv1 request and return the payload of its reply'''
+        reply = {}
+
+        def collect(reply_cmd, data):
+            if reply_cmd == cmd:
+                reply['data'] = bytes(data)
+        msp.callback = collect
+        tstart = self.get_sim_time()
+        msp.send_command(cmd, payload)
+        while 'data' not in reply:
+            self.drain_mav()
+            if self.get_sim_time_cached() - tstart > timeout:
+                raise NotAchievedException("No reply to MSP command %u" % cmd)
+            msp.update()
+        msp.callback = None
+        return reply['data']
 
     def check_msp_set_vtx_config(self, msp):
         '''drive MSP_SET_VTX_CONFIG over the supplied client and check the
@@ -16651,14 +16977,31 @@ switch value'''
             "VTX_POWER": 25,
         })
 
+        # power levels sent before a VTX declares the size of its tables are
+        # refused, as betaflight refuses them, so index 3 is still 400mW
+        self.progress("Power levels sent before a table size are refused")
+        frames = [(MSP_SET_VTXTABLE_POWERLEVEL, struct.pack("<BHB", level, dbm, 0))
+                  for level, dbm in [(1, 14), (2, 23), (3, 27)]]
+        frames.append((MSP_SET_VTX_CONFIG, struct.pack("<HBB", 4*8 + 3, 3, 0)))
+        self.msp_send_until_parameters(msp, frames, {
+            "VTX_FREQ": 5769,
+            "VTX_POWER": 400,
+        })
+
         # a VTX declares its own power table (here HDZero-like 25/200/500mW) one
         # level at a time. The power value is dBm, as betaflight power tables are
         # (14dBm=25mW, 23dBm=200mW, 27dBm=500mW). Once learned the power index
         # maps to those values instead of the default plan, so index 3 selects
-        # 500mW not 800mW.
+        # 500mW not 400mW.
         self.progress("Learning a VTX power table then selecting from it")
-        frames = [(MSP_SET_VTXTABLE_POWERLEVEL, struct.pack("<BHB", level, dbm, 0))
-                  for level, dbm in [(1, 14), (2, 23), (3, 27)]]  # [u8 level][u16 dBm][u8 label len]
+        # first the size of its tables, as HDZero gives it: with its band and
+        # channel (Raceband 4) and power index, and the clear flag unset
+        declaration = struct.pack("<HBBBH", 0, 3, 0, 0, 0)  # legacy field, power, pitmode, lowPowerDisarm, pitModeFreq
+        declaration += struct.pack("<BBH", 5, 4, 0)  # band, channel (one based), freq
+        declaration += struct.pack("<BBBB", 6, 8, 3, 0)  # bands, channels, power levels, clear
+        frames = [(MSP_SET_VTX_CONFIG, declaration)]
+        frames.extend([(MSP_SET_VTXTABLE_POWERLEVEL, struct.pack("<BHB", level, dbm, 0))
+                       for level, dbm in [(1, 14), (2, 23), (3, 27)]])  # [u8 level][u16 dBm][u8 label len]
         frames.append((MSP_SET_VTX_CONFIG, struct.pack("<HBB", 4*8 + 3, 3, 0)))
         self.msp_send_until_parameters(msp, frames, {
             "VTX_FREQ": 5769,
@@ -16683,6 +17026,7 @@ switch value'''
         self.wait_msp_vtx_config(msp, {
             "type": 5, "band": 5, "channel": 4, "power": 3,
             "pitmode": 0, "freq": 5769, "deviceIsReady": 1,
+            "table": 1, "bands": 6, "channels": 8, "power_levels": 3,
         })
 
     def MSPVTXConfig(self):
@@ -16704,18 +17048,200 @@ switch value'''
         '''test changing VTX band/channel/frequency via MSP_SET_VTX_CONFIG on
         the MSP DisplayPort link, which is serviced by the OSD task rather than
         the MSP thread'''
-        self.set_parameters({
-            "SERIAL5_PROTOCOL": 42,  # MSP DisplayPort
-            "OSD_TYPE": 5,           # MSP DisplayPort
-            "VTX_ENABLE": 1,
-        })
-        port = self.spare_network_port()
-        self.customise_SITL_commandline([
-            "--serial5=tcp:%u" % port  # serial5 listens on localhost port
-        ])
-        self.wait_ready_to_arm()
-        msp = self.msp_connect(port)
+        msp = self.msp_displayport_vtx_connect({})
         self.check_msp_set_vtx_config(msp)
+        self.reboot_sitl()
+
+    def MSPVTXTableUpload(self):
+        '''a VTX that clears its table and uploads its own at every boot, as
+        OpenPixelOSD does, leaves VTX_* alone and is pushed them in its own
+        power levels, which the power switch steps through'''
+        configured = {
+            # Raceband 2 at 100mW
+            "VTX_BAND": 4,
+            "VTX_CHANNEL": 1,
+            "VTX_FREQ": 5695,
+            "VTX_POWER": 100,
+        }
+        msp = self.msp_displayport_vtx_connect(configured)
+
+        # what OpenPixelOSD polls for, and is told, before it has uploaded
+        self.wait_msp_vtx_config(msp, {"band": 5, "channel": 2, "freq": 5695})
+
+        # until an MSP VTX has made contact the parameters may belong to a
+        # SmartAudio or Tramp VTX, so a poll must leave a VTX_FREQ set on its
+        # own for that to act on
+        self.progress("A poll before contact changes no parameters")
+        self.set_parameter("VTX_FREQ", 5880)
+        self.poll_msp_vtx_config(msp, 1)
+        self.assert_parameter_values({"VTX_BAND": 4, "VTX_CHANNEL": 1, "VTX_FREQ": 5880})
+        self.set_parameter("VTX_FREQ", 5695)
+
+        # without a table of its own the switch steps through the built-in
+        # levels up to VTX_MAX_POWER (800mW): 0, 25, 100, 200, 400, 500, 600
+        # and 800mW
+        self.progress("Before a table the power switch uses the built-in levels")
+        self.set_parameter("RC9_OPTION", 94)  # VTX power
+        self.set_rc(9, 1550)  # position 3
+        self.wait_parameter_values({"VTX_POWER": 400})
+        self.set_rc(9, 2000)  # position 5
+        self.wait_parameter_values({"VTX_POWER": 800})
+
+        # OpenPixelOSD's upload, the same bytes as captured from one: a
+        # clearing MSP_SET_VTX_CONFIG with power level 1 and its band and
+        # channel counts where its band and channel go (Raceband 8), its power
+        # levels in mW, its bands, and MSP_EEPROM_WRITE
+        MSP_SET_VTX_CONFIG = 89
+        MSP_VTXTABLE_BAND = 137
+        MSP_SET_VTXTABLE_BAND = 227
+        MSP_SET_VTXTABLE_POWERLEVEL = 228
+        MSP_EEPROM_WRITE = 250
+        bands = [
+            (b"BOSCAM A", b"A", [5865, 5845, 5825, 5805, 5785, 5765, 5745, 5725]),
+            (b"BOSCAM B", b"B", [5733, 5752, 5771, 5790, 5809, 5828, 5847, 5866]),
+            (b"BAND E  ", b"E", [5705, 5685, 5665, 5645, 5885, 5905, 5925, 5945]),
+            (b"FATSHARK", b"F", [5740, 5760, 5780, 5800, 5820, 5840, 5860, 5880]),
+            (b"RACEBAND", b"R", [5658, 5695, 5732, 5769, 5806, 5843, 5880, 5917]),
+        ]
+        power_levels_mw = [1, 25, 50, 100, 150, 200, 250]
+
+        def upload(msp, power_levels_mw):
+            msp.send_command(MSP_SET_VTX_CONFIG, bytes([0, 0, 1, 0, 0, 0, 0, 5, 8, 0, 0, 5, 8, len(power_levels_mw), 1]))
+            for (level, mw) in enumerate(power_levels_mw, start=1):
+                label = str(mw).encode()
+                msp.send_command(MSP_SET_VTXTABLE_POWERLEVEL, struct.pack("<BHB", level, mw, len(label)) + label)
+            for (band, (name, letter, freqs)) in enumerate(bands, start=1):
+                msp.send_command_v2(MSP_SET_VTXTABLE_BAND,
+                                    struct.pack("<BB", band, len(name)) + name + letter +
+                                    struct.pack("<BB", 1, len(freqs)) + struct.pack("<8H", *freqs))
+            msp.send_command(MSP_EEPROM_WRITE)
+
+        upload(msp, power_levels_mw)
+
+        # once it has saved its table the switch is applied again, its most
+        # powerful level, 250mW, and that is pushed with Raceband 2 and the
+        # table it uploaded
+        self.progress("Pushed the configured settings once it saved its table")
+        self.wait_msp_vtx_push(msp, {
+            "band": 5, "channel": 2, "freq": 5695, "power": 7, "deviceIsReady": 1,
+            "table": 1, "bands": 5, "channels": 8, "power_levels": 7,
+        })
+        self.wait_parameter_values({"VTX_POWER": 250})
+        self.assert_parameter_values({"VTX_BAND": 4, "VTX_CHANNEL": 1, "VTX_FREQ": 5695})
+        reply = self.msp_request(msp, MSP_VTXTABLE_BAND, bytes([5]))
+        want = struct.pack("<BB", 5, 8) + b"RACEBAND" + b"R" + struct.pack("<BB", 1, 8) + struct.pack("<8H", *bands[4][2])
+        if reply != want:
+            raise NotAchievedException("Band 5 read back as %s" % reply.hex())
+
+        self.progress("A power between two of its levels selects the lower")
+        self.set_parameter("VTX_POWER", 140)
+        self.wait_msp_vtx_push(msp, {"power": 4})
+
+        self.progress("A frequency set on its own moves the band and channel")
+        self.set_parameter("VTX_FREQ", 5880)
+        self.wait_msp_vtx_push(msp, {"band": 4, "channel": 8, "freq": 5880})
+        self.wait_parameter_values({"VTX_BAND": 3, "VTX_CHANNEL": 7})
+
+        # pitmode, then its levels up to VTX_MAX_POWER: 1, 25, 50 and 100mW,
+        # spread over the switch's six positions
+        self.progress("The power switch steps through its own levels")
+        self.set_parameter("VTX_MAX_POWER", 100)
+        self.set_rc(9, 1700)  # position 4
+        self.wait_parameter_values({"VTX_POWER": 50})
+        self.wait_msp_vtx_push(msp, {"power": 3})
+        self.set_rc(9, 2000)  # position 5: its most powerful allowed level
+        self.wait_parameter_values({"VTX_POWER": 100})
+        self.wait_msp_vtx_push(msp, {"power": 4})
+        self.set_rc(9, 1000)  # position 0: pitmode
+        self.wait_parameter_values({"VTX_OPTIONS": 1})
+        self.wait_msp_vtx_push(msp, {"pitmode": 1})
+
+        self.progress("No change is taken from a VTX when VTX_TYPES leaves out MSP")
+        self.set_parameter("VTX_TYPES", 7)  # CRSF, SmartAudio and Tramp
+        msp.send_command(MSP_SET_VTX_CONFIG, bytes([(4 * 8) + 3, 0, 1, 0]))  # Raceband 4
+        self.poll_msp_vtx_config(msp, 1)
+        self.assert_parameter_values({"VTX_BAND": 3, "VTX_CHANNEL": 7})
+        self.set_parameter("VTX_TYPES", 15)
+
+        # eight levels and pitmode do not divide evenly over six positions
+        self.progress("Position 0 is pitmode with eight levels allowed")
+        self.set_parameter("VTX_MAX_POWER", 800)
+        upload(msp, [25, 50, 100, 200, 300, 400, 500, 600])
+        self.set_rc(9, 2000)
+        self.wait_parameter_values({"VTX_POWER": 600, "VTX_OPTIONS": 0})
+        self.set_rc(9, 1000)
+        self.wait_parameter_values({"VTX_OPTIONS": 1})
+
+        # ExpressLRS's three: only position 0 is pitmode
+        self.progress("Positions 1 to 5 are spread over three levels")
+        upload(msp, [25, 100, 400])
+        self.set_rc(9, 1300)  # position 1: its least powerful
+        self.wait_parameter_values({"VTX_POWER": 25, "VTX_OPTIONS": 0})
+        self.set_rc(9, 1550)  # position 3
+        self.wait_parameter_values({"VTX_POWER": 100})
+        self.set_rc(9, 2000)  # position 5
+        self.wait_parameter_values({"VTX_POWER": 400})
+
+        # 100mW is level 1 of the new table, so the push is from it
+        self.progress("A switch no longer assigned is not applied to a new table")
+        self.set_parameters({"RC9_OPTION": 0, "VTX_POWER": 100})
+        upload(msp, [100, 400])
+        self.wait_msp_vtx_push(msp, {"power": 1, "power_levels": 2})
+        self.delay_sim_time(2, reason="the VTX's levels to be acted on")
+        self.assert_parameter_values({"VTX_POWER": 100})
+
+        # the built-in levels have no 250mW, so each boot runs at 200mW until
+        # the VTX's levels are known; a second boot shows 200mW was not saved
+        self.progress("VTX_POWER keeps one of the VTX's own levels across reboots")
+        self.set_parameters({"VTX_POWER": 250, "VTX_OPTIONS": 0})
+        for _ in range(2):
+            self.reboot_sitl()
+            msp = self.msp_connect(msp.destination_address[1])
+            self.assert_parameter_values({"VTX_POWER": 200})
+            upload(msp, power_levels_mw)
+            self.wait_msp_vtx_push(msp, {"power": 7})
+            self.wait_parameter_values({"VTX_POWER": 250})
+        self.reboot_sitl()
+
+    def MSPVTXTableReadBack(self):
+        '''a VTX that uploads its table and reads every entry back before it
+        takes any settings, as ExpressLRS's MSP VTX code does, gets through
+        that and then follows VTX_*, which its defaults do not change'''
+        # Raceband 2 at 100mW, with VTX_FREQ left to follow them. 100mW is
+        # index 2 of the default levels the first answer is given in, which
+        # ExpressLRS takes for its race mode and asks for as it uploads
+        msp = self.msp_displayport_vtx_connect({
+            "VTX_BAND": 4,
+            "VTX_CHANNEL": 1,
+            "VTX_POWER": 100,
+        })
+        self.context_set_message_rate_hz('SYSTEM_TIME', 50)
+        vtx = MSP_VTX_ExpressLRS(msp)
+
+        self.run_msp_vtx_until(vtx, lambda: vtx.state == "MONITORING", "the end of its table handshake")
+        if not vtx.race_mode_requested:
+            raise NotAchievedException("VTX did not ask for race mode")
+        if vtx.wrong_index is not None:
+            raise NotAchievedException("%s %u read back with index %u" % vtx.wrong_index)
+        # it keeps the answer whose sizes matched, which comes before its power
+        # levels: the configured Raceband 2 with its own power level
+        if vtx.handshake_reply != (5, 2, 3):
+            raise NotAchievedException("VTX ended its handshake on band, channel, power %s" % str(vtx.handshake_reply))
+        if vtx.handshake != (5695, 3):
+            raise NotAchievedException("VTX ended its handshake on %s MHz at power %s" % vtx.handshake)
+        # neither its F4 default nor its race mode request is saved, including
+        # the request that arrives after it was sent the configured settings
+        self.wait_parameter_values({"VTX_FREQ": 5695})
+        self.assert_parameter_values({"VTX_BAND": 4, "VTX_CHANNEL": 1, "VTX_POWER": 100, "VTX_OPTIONS": 0})
+
+        self.progress("Pushed the configured settings once it saved its table")
+        self.run_msp_vtx_until(vtx, lambda: vtx.frequency == 5695 and vtx.power_index == 4 and vtx.pitmode == 0,
+                               "Raceband 2 at 100mW")
+
+        self.set_parameter("VTX_POWER", 400)
+        self.run_msp_vtx_until(vtx, lambda: vtx.power_index == 5, "400mW")
+        self.set_parameter("VTX_FREQ", 5880)
+        self.run_msp_vtx_until(vtx, lambda: vtx.frequency == 5880, "5880MHz")
         self.reboot_sitl()
 
     def SerialPassthroughRCIN(self):
