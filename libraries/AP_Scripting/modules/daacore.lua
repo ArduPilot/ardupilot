@@ -21,7 +21,7 @@
 
 local DAAcore = {}
 
-DAAcore.SCRIPT_VERSION = "4.8.0-035"
+DAAcore.SCRIPT_VERSION = "4.8.0-036"
 DAAcore.SCRIPT_NAME = "DAA core"
 DAAcore.SCRIPT_NAME_SHORT = "DAAcore"
 
@@ -552,7 +552,7 @@ function DAAcore.new(deps)
     Static obstacles (fences, ~zero velocity) return (true, 0, closing-based ttc) so
     their behaviour is unchanged.
     --]]
-    local function assess_obstacle_motion(obstacle, resume_bearing_deg, resume_distance_m)
+    local function assess_obstacle_motion(obstacle, bearing_deg, distance_m)
         if obstacle == nil or current_loc == nil or obstacle.location == nil then
             -- no geometry to assess: treat as a conflict (the safe default is to avoid)
             return { is_conflict = true, closing_speed = 0.0, cpa_miss = 0.0, ttc = FLT_MAX, pass_behind = 0 }
@@ -565,20 +565,20 @@ function DAAcore.new(deps)
         local own = ahrs:get_velocity_NED()
         local ovn = (ov ~= nil) and ov:x() or 0.0
         local ove = (ov ~= nil) and ov:y() or 0.0
-        local own_n = (own ~= nil) and own:x() or 0.0
-        local own_e = (own ~= nil) and own:y() or 0.0
+        local rvn = (own ~= nil) and own:x() or 0.0   -- own velocity, made relative below
+        local rve = (own ~= nil) and own:y() or 0.0
         local horizon_s = FLT_MAX
-        if resume_bearing_deg ~= nil and resume_distance_m ~= nil then
-            local speed_ms = effective_groundspeed(airspeed_ms, resume_bearing_deg, wind_dir_rad, wind_speed)
-            if speed_ms > 0 then
-                local bearing = math.rad(resume_bearing_deg)
-                own_n = speed_ms * math.cos(bearing)
-                own_e = speed_ms * math.sin(bearing)
-                horizon_s = resume_distance_m / speed_ms
+        if bearing_deg ~= nil and distance_m ~= nil then
+            local ground_speed_ms = effective_groundspeed(airspeed_ms, bearing_deg, wind_dir_rad, wind_speed)
+            if ground_speed_ms > 0 then
+                local bearing = math.rad(bearing_deg)
+                rvn = ground_speed_ms * math.cos(bearing)
+                rve = ground_speed_ms * math.sin(bearing)
+                horizon_s = distance_m / ground_speed_ms
             end
         end
-        local rvn = ovn - own_n
-        local rve = ove - own_e
+        rvn = ovn - rvn
+        rve = ove - rve
 
         local rel_dot_rv = rn * rvn + re * rve                -- < 0 => range decreasing (closing)
         local rv2 = rvn * rvn + rve * rve
@@ -763,10 +763,10 @@ function DAAcore.new(deps)
         -- already be non-nil the FIRST time a moving obstacle ever triggers this
         -- function in a flight (a fence was avoided earlier), so also require a
         -- previous moving-obstacle command.
-        if slew_dps <= 0 or last_avoid_bearing_deg == nil or moving_command.time_ms == nil then
+        if slew_dps <= 0 or last_avoid_bearing_deg == nil or moving_command.timestamp_ms == nil then
             return bearing
         end
-        local dt = (now_ms - moving_command.time_ms):tofloat() / 1000.0
+        local dt = (now_ms - moving_command.timestamp_ms):tofloat() / 1000.0
         local max_step = slew_dps * dt
         if max_step <= 0 then
             return bearing
@@ -841,7 +841,7 @@ function DAAcore.new(deps)
             end
             resisted_distance_m = distance
         end
-        moving_command.time_ms = now_ms
+        moving_command.timestamp_ms = now_ms
         moving_command.obstacle = obstacle
 
         log_smoothing(direct_bearing_deg, raw_bearing_deg, resisted, bearing,
@@ -1489,7 +1489,7 @@ function DAAcore.new(deps)
     -- clears it, and only once it has confirmed the fence is genuinely clear.
     local function reset_horizontal_avoidance()
         last_avoid_bearing_deg = nil
-        moving_command.time_ms = nil
+        moving_command.timestamp_ms = nil
         moving_command.obstacle = nil
         reversal_target_sign   = nil
         committed_side_sign    = 0
@@ -1507,7 +1507,7 @@ function DAAcore.new(deps)
         best_bearing_deg, best_distance_m = resist_fence_bearing_change(
             last_avoid_bearing_deg, best_bearing_deg, best_distance_m, target_loc)
         last_avoid_bearing_deg  = best_bearing_deg
-        moving_command.time_ms  = nil
+        moving_command.timestamp_ms  = nil
         moving_command.obstacle = nil
         -- Independent of last_avoid_bearing_deg - see fence_hold_bearing_deg's own
         -- declaration and reset_horizontal_avoidance()'s comment for why.
@@ -1533,10 +1533,10 @@ function DAAcore.new(deps)
     -- independently-conflicting contact can have been masked behind it the whole time.
     -- validate_horizontal_release() uses this identity to re-probe excluding just the
     -- dismissed contact, rather than accepting the release on its say-so alone.
-    function moving_command.rejoin_conflicts(obstacle, bearing_deg, target_loc)
+    function moving_command.is_conflict(obstacle, bearing_deg, target_loc)
         local distance_m = math.min(detect_m, current_loc:get_distance(target_loc))
-        local resume = assess_obstacle_motion(obstacle, bearing_deg, distance_m)
-        return resume.cpa_miss <= get_standoff(obstacle.type, true)
+        local motion = assess_obstacle_motion(obstacle, bearing_deg, distance_m)
+        return motion.cpa_miss <= get_standoff(obstacle.type, true)
     end
 
     local function resolve_moving_bearing(obstacle, bearing_deg, target_loc, best_bearing_deg, best_distance_m)
@@ -1545,14 +1545,14 @@ function DAAcore.new(deps)
         -- stale into a later, unrelated fence episode.
         reversal_target_sign = nil
         local motion = assess_obstacle_motion(obstacle)
-        local resume_conflict = false
-        local previous = moving_command.obstacle
-        if not motion.is_conflict and previous ~= nil and previous.sysid == obstacle.sysid then
+        local is_conflict = false
+        local held_obstacle = moving_command.obstacle
+        if not motion.is_conflict and held_obstacle ~= nil and held_obstacle.sysid == obstacle.sysid then
             -- The current velocity already reflects our detour. Returning to the waypoint
             -- can close on the same contact again, so test that course before giving it back.
-            resume_conflict = moving_command.rejoin_conflicts(obstacle, bearing_deg, target_loc)
+            is_conflict = moving_command.is_conflict(obstacle, bearing_deg, target_loc)
         end
-        if not motion.is_conflict and not resume_conflict then
+        if not motion.is_conflict and not is_conflict then
             obstacle_avoiding       = nil
             reset_horizontal_avoidance()
             return best_bearing_deg, best_distance_m, true, obstacle
@@ -1907,19 +1907,19 @@ function DAAcore.new(deps)
         elseif raw_ok and last_avoid_bearing_deg ~= nil then
             -- A sweep can miss the contact during the detour. Recheck the actual
             -- rejoin before handing off. Reusing a fix must never extend its life.
-            local previous = moving_command.obstacle
-            local command_ms = moving_command.time_ms
-            if previous ~= nil and command_ms ~= nil and previous.timestamp_ms ~= nil
-                    and (previous.type == OBSTACLE_TYPE.UNCREWED_AIRCRAFT
-                         or previous.type == OBSTACLE_TYPE.CREWED_AIRCRAFT)
-                    and (now_ms - command_ms):tofloat() <= MISSED_SWEEP_HOLD_MS
-                    and (now_ms - uint32_t(previous.timestamp_ms)):tofloat() <= MISSED_SWEEP_HOLD_MS
-                    and moving_command.rejoin_conflicts(previous, bearing_deg, target_loc) then
+            local held_obstacle = moving_command.obstacle
+            local ts_ms = moving_command.timestamp_ms
+            if held_obstacle ~= nil and ts_ms ~= nil and held_obstacle.timestamp_ms ~= nil
+                    and (held_obstacle.type == OBSTACLE_TYPE.UNCREWED_AIRCRAFT
+                         or held_obstacle.type == OBSTACLE_TYPE.CREWED_AIRCRAFT)
+                    and (now_ms - ts_ms):tofloat() <= MISSED_SWEEP_HOLD_MS
+                    and (now_ms - uint32_t(held_obstacle.timestamp_ms)):tofloat() <= MISSED_SWEEP_HOLD_MS
+                    and moving_command.is_conflict(held_obstacle, bearing_deg, target_loc) then
                 local held_distance_m, _, blocker =
                     probe_bearing(last_avoid_bearing_deg, bearing_deg, distance_to_target_m, target_loc, false)
                 -- A blocked detour must go through the normal release checks with the sweep result.
                 if blocker == nil then
-                    obstacle_avoiding = previous
+                    obstacle_avoiding = held_obstacle
                     best_bearing_deg = last_avoid_bearing_deg
                     best_distance_m = held_distance_m
                 end
@@ -1969,7 +1969,7 @@ function DAAcore.new(deps)
                     -- previous traffic timestamp leaves the first traffic command
                     -- after a fence hold unslewed.
                     last_avoid_bearing_deg = best_bearing_deg
-                    moving_command.time_ms = nil
+                    moving_command.timestamp_ms = nil
                     moving_command.obstacle = nil
                     committed_side_sign    = 0
                     side_flip_pending      = false
