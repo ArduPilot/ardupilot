@@ -30338,6 +30338,8 @@ gcs:send_text(6, 'VTX set')
             self.CRSFVTXReports,
             self.CRSFVTXAbsent,
             self.MSPVTXPower,
+            self.MSPVTXTableUpload,
+            self.MSPVTXTableReadBack,
             self.OSDParamConfig,
             self.EKFBootstrapReset,
             self.RTL_ALT_FINAL_M,
