@@ -9,7 +9,7 @@ import shutil
 
 from pymavlink import mavutil
 
-from vehicle_test_suite import TestSuite
+from vehicle_test_suite import Test, TestSuite
 
 # get location of scripts
 testdir = os.path.dirname(os.path.realpath(__file__))
@@ -250,7 +250,9 @@ class AutoTestBlimp(TestSuite):
         # ret = super(AutoTestBlimp, self).tests()
         ret = []
         ret.extend([
-            self.FlyManual,
+            # At 100x, host scheduling jitter can delay the RC neutral command
+            # long enough to miss the 0.5 m target during the coasting leg.
+            Test(self.FlyManual, speedup=5),
             self.FlyLoiter,
             self.PREFLIGHT_Pressure,
         ])
