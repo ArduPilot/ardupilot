@@ -1333,11 +1333,19 @@ namespace Antmicro.Renode.Peripherals.Sensors
             case Chip.Lsm6dsv:
             case Chip.Asm330:
                 fifo.Enqueue(Lsm6dsvGyroTag);
-                PushVector(gyro, LsmGyroScale);
+                PushVector(gyro, chip == Chip.Lsm6dsv ? Lsm6dsvGyroScale() : LsmGyroScale);
                 fifo.Enqueue(Lsm6dsvAccelTag);
                 PushVector(accel, Accel16GScale);
                 break;
             }
+        }
+
+        // CTRL6 FS_G selects 4000 dps with 0x0C on the LSM6DSV16X/32X and with
+        // 0x0D (FS_G 101 plus the must-be-1 bit 3) on the LSM6DSK320X
+        private double Lsm6dsvGyroScale()
+        {
+            var fsG = registers[Lsm6dsvControl6] & 0x0F;
+            return (fsG == 0x0C || fsG == 0x0D) ? LsmGyroScale * 2.0 : LsmGyroScale;
         }
 
         // the LSM9DS0 backend reads its axes as (x, -y, -z)
@@ -1477,6 +1485,7 @@ namespace Antmicro.Renode.Peripherals.Sensors
         private const byte Lsm6dsvFifoCtrl3 = 0x09;
         private const byte Lsm6dsvFifoCtrl4 = 0x0A;
         private const byte Lsm6dsvControl3 = 0x12;
+        private const byte Lsm6dsvControl6 = 0x15;
         private const byte Lsm6dsvControl8 = 0x17;
         private const byte Lsm6dsv32xControl8Reset = 0x04;
         private const byte Lsm6dsvFifoStatus1 = 0x1B;
