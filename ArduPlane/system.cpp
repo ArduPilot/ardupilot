@@ -300,6 +300,14 @@ bool Plane::set_mode(Mode &new_mode, const ModeReason reason)
         return false;
     }
 
+    // Auto RTL needs somewhere to join the mission, check before the mode entry resets state
+    if ((&new_mode == &mode_auto_rtl) && !mode_auto_rtl.join_before_enter()) {
+        if (reason != ModeReason::INITIALISED) {
+            AP_Notify::events.user_mode_change_failed = 1;
+        }
+        return false;
+    }
+
     // backup current control_mode and previous_mode
     Mode &old_previous_mode = *previous_mode;
     Mode &old_mode = *control_mode;

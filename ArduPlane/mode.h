@@ -362,6 +362,10 @@ public:
     // Unlike a plain mode request this also re-joins the mission when already in Auto RTL
     bool enter_return_path_or_landing_sequence(ModeReason reason);
 
+    // join the mission ahead of a plain mode request, false if there is nowhere to join it.
+    // Called by set_mode before the mode is entered, as a failed entry does not put back the state it reset
+    bool join_before_enter();
+
 protected:
 
     bool _enter() override;
@@ -375,7 +379,7 @@ private:
     // enter once an entry helper has moved the mission
     bool enter_joined(ModeReason reason);
 
-    // true while an entry helper has already moved the mission, so _enter() must not
+    // true while an entry helper has already moved the mission, so join_before_enter() must not
     bool mission_joined;
 };
 

@@ -3,20 +3,24 @@
 
 bool ModeAutoRTL::_enter()
 {
-    // this is also the case when handed back to by a mode which interrupted Auto RTL, such as
-    // a short failsafe or avoidance, the return or landing is started again from the closest point
-    if (!mission_joined && !join_mission()) {
-        gcs().send_text(MAV_SEVERITY_WARNING, "Auto RTL: no return path or landing sequence found");
-        return false;
-    }
-
-    // carry on from where the jump put the mission rather than restarting it
+    // the mission has been moved to where it is joined, carry on from there rather than restarting it
     plane.mission.set_force_resume(true);
     if (!ModeAuto::_enter()) {
         plane.mission.set_force_resume(false);
         return false;
     }
     return true;
+}
+
+bool ModeAutoRTL::join_before_enter()
+{
+    // this is also the case when handed back to by a mode which interrupted Auto RTL, such as
+    // a short failsafe or avoidance, the return or landing is started again from the closest point
+    if (mission_joined || join_mission()) {
+        return true;
+    }
+    gcs().send_text(MAV_SEVERITY_WARNING, "Auto RTL: no return path or landing sequence found");
+    return false;
 }
 
 bool ModeAutoRTL::enter_landing_sequence(ModeReason reason)
