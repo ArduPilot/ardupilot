@@ -147,308 +147,307 @@ void Helicopter::update(const struct sitl_input &input)
     Vector3f rot_accel;
 
     switch (frame_type) {
-    case HELI_FRAME_CONVENTIONAL: {
-        // simulate a traditional helicopter
+        case HELI_FRAME_CONVENTIONAL: {
+            // simulate a traditional helicopter
 
-        float Ma1s = 617.5f;
-        float Lb1s = 3588.6f;
-        float Mu = 0.003f;
-        float Lv = -0.006;
-        float Xu = -0.125;
-        float Yv = -0.375;
-        float Zw = -2.25;
+            float Ma1s = 617.5f;
+            float Lb1s = 3588.6f;
+            float Mu = 0.003f;
+            float Lv = -0.006;
+            float Xu = -0.125;
+            float Yv = -0.375;
+            float Zw = -2.25;
 
-        float tail_rotor = (_servos_delayed[3]-1000) / 1000.0f;
+            float tail_rotor = (_servos_delayed[3]-1000) / 1000.0f;
 
-        // thrust calculated based on 5 deg hover collective for 10lb aircraft at 1500RPM
-        float coll = 50.0f * (swash1+swash2+swash3) / 3.0f - 25.0f;
-        thrust = (rpm[0] / nominal_rpm) * thrust_scale * sq(nominal_rpm * 0.104667f) * coll;
+            // thrust calculated based on 5 deg hover collective for 10lb aircraft at 1500RPM
+            float coll = 50.0f * (swash1+swash2+swash3) / 3.0f - 25.0f;
+            thrust = (rpm[0] / nominal_rpm) * thrust_scale * sq(nominal_rpm * 0.104667f) * coll;
 
-        // determine RPM
-        rpm[0] = update_rpm(rpm[0], rsc, eng_torque, _engine_rpm, coll, dt);
-        if (gas_heli) {
-            rpm[1] = _engine_rpm; // engine speed in RPM
+            // determine RPM
+            rpm[0] = update_rpm(rpm[0], rsc, eng_torque, _engine_rpm, coll, dt);
+            if (gas_heli) {
+                rpm[1] = _engine_rpm; // engine speed in RPM
+            }
+
+            // Calculate rotor tip path plane angle
+            float roll_cyclic = 1.283 * (swash1 - swash2) / cyclic_scalar;
+            float pitch_cyclic = 1.48 * ((swash1+swash2) / 2.0f - swash3) / cyclic_scalar;
+            Vector2f ctrl_pos = Vector2f(roll_cyclic, pitch_cyclic);
+            update_rotor_dynamics(gyro, ctrl_pos, _tpp_angle, dt);
+
+            float yaw_cmd = 2.0f * tail_rotor - 1.0f; // convert range to -1 to 1
+            float tail_rotor_torque = (21.6f * 2.96f * yaw_cmd - 2.96f * gyro.z) * sq(rpm[0]/nominal_rpm);
+            float tail_rotor_thrust =  -1.0f * tail_rotor_torque * izz / tr_dist;  //right pedal produces left body accel
+
+            // rotational acceleration, in rad/s/s, in body frame
+            rot_accel.x = _tpp_angle.x * Lb1s + Lv * velocity_air_bf.y;
+            rot_accel.y = _tpp_angle.y * Ma1s + Mu * velocity_air_bf.x;
+            rot_accel.z = tail_rotor_torque - eng_torque;
+
+            lateral_y_thrust = tail_rotor_thrust / mass + GRAVITY_MSS * _tpp_angle.x + Yv * velocity_air_bf.y;
+            lateral_x_thrust = -1.0f * GRAVITY_MSS * _tpp_angle.y + Xu * velocity_air_bf.x;
+            accel_body = Vector3f(lateral_x_thrust, lateral_y_thrust, -thrust / mass + velocity_air_bf.z * Zw);
+
+            break;
         }
 
-        // Calculate rotor tip path plane angle
-        float roll_cyclic = 1.283 * (swash1 - swash2) / cyclic_scalar;
-        float pitch_cyclic = 1.48 * ((swash1+swash2) / 2.0f - swash3) / cyclic_scalar;
-        Vector2f ctrl_pos = Vector2f(roll_cyclic, pitch_cyclic);
-        update_rotor_dynamics(gyro, ctrl_pos, _tpp_angle, dt);
+        case HELI_FRAME_CONVENTIONAL_DDVPTAIL: {
+            // simulate a traditional helicopter with DDVP tail.  Simulates the tail rotor RSC by just applying a tailrsc multiplier to the tail rotor torque and thrust.
+            // If the code is not configured correctly, the tail rotor will not produce any torque or thrust.  The spool up is assumed to be the same as the main rotor.
+            // the H_TAIL_SPEED parameter must be set to 100 for the tail rotor to operate correctly. The tail RSC is hard coded to SERVO channel 7.
 
-        float yaw_cmd = 2.0f * tail_rotor - 1.0f; // convert range to -1 to 1
-        float tail_rotor_torque = (21.6f * 2.96f * yaw_cmd - 2.96f * gyro.z) * sq(rpm[0]/nominal_rpm);
-        float tail_rotor_thrust =  -1.0f * tail_rotor_torque * izz / tr_dist;  //right pedal produces left body accel
+            float Ma1s = 617.5f;
+            float Lb1s = 3588.6f;
+            float Mu = 0.003f;
+            float Lv = -0.006;
+            float Xu = -0.125;
+            float Yv = -0.375;
+            float Zw = -2.25;
 
-        // rotational acceleration, in rad/s/s, in body frame
-        rot_accel.x = _tpp_angle.x * Lb1s + Lv * velocity_air_bf.y;
-        rot_accel.y = _tpp_angle.y * Ma1s + Mu * velocity_air_bf.x;
-        rot_accel.z = tail_rotor_torque - eng_torque;
+            float tailrsc = constrain_float((input.servos[6]-1000) / 1000.0f, 0, 1);
 
-        lateral_y_thrust = tail_rotor_thrust / mass + GRAVITY_MSS * _tpp_angle.x + Yv * velocity_air_bf.y;
-        lateral_x_thrust = -1.0f * GRAVITY_MSS * _tpp_angle.y + Xu * velocity_air_bf.x;
-        accel_body = Vector3f(lateral_x_thrust, lateral_y_thrust, -thrust / mass + velocity_air_bf.z * Zw);
+            float tail_rotor = (_servos_delayed[3]-1000) / 1000.0f;
 
-        break;
-    }
+            // thrust calculated based on 5 deg hover collective for 10lb aircraft at 1500RPM
+            float coll = 50.0f * (swash1+swash2+swash3) / 3.0f - 25.0f;
+            thrust = (rpm[0] / nominal_rpm) * thrust_scale * sq(nominal_rpm * 0.104667f) * coll;
 
-    case HELI_FRAME_CONVENTIONAL_DDVPTAIL: {
-        // simulate a traditional helicopter with DDVP tail.  Simulates the tail rotor RSC by just applying a tailrsc multiplier to the tail rotor torque and thrust.
-        // If the code is not configured correctly, the tail rotor will not produce any torque or thrust.  The spool up is assumed to be the same as the main rotor.
-        // the H_TAIL_SPEED parameter must be set to 100 for the tail rotor to operate correctly. The tail RSC is hard coded to SERVO channel 7.
+            // determine RPM
+            rpm[0] = update_rpm(rpm[0], rsc, eng_torque, _engine_rpm, coll, dt);
+            if (gas_heli) {
+                rpm[1] = _engine_rpm; // engine speed in RPM
+            }
 
-        float Ma1s = 617.5f;
-        float Lb1s = 3588.6f;
-        float Mu = 0.003f;
-        float Lv = -0.006;
-        float Xu = -0.125;
-        float Yv = -0.375;
-        float Zw = -2.25;
+            // Calculate rotor tip path plane angle
+            float roll_cyclic = 1.283 * (swash1 - swash2) / cyclic_scalar;
+            float pitch_cyclic = 1.48 * ((swash1+swash2) / 2.0f - swash3) / cyclic_scalar;
+            Vector2f ctrl_pos = Vector2f(roll_cyclic, pitch_cyclic);
+            update_rotor_dynamics(gyro, ctrl_pos, _tpp_angle, dt);
 
-        float tailrsc = constrain_float((input.servos[6]-1000) / 1000.0f, 0, 1);
+            float yaw_cmd = 2.0f * tail_rotor - 1.0f; // convert range to -1 to 1
+            float tail_rotor_torque = (21.6f * 2.96f * yaw_cmd - 2.96f * gyro.z) * tailrsc * sq(rpm[0]/nominal_rpm);
+            float tail_rotor_thrust =  -1.0f * tail_rotor_torque * izz / tr_dist;  //right pedal produces left body accel
 
-        float tail_rotor = (_servos_delayed[3]-1000) / 1000.0f;
+            // rotational acceleration, in rad/s/s, in body frame
+            rot_accel.x = _tpp_angle.x * Lb1s + Lv * velocity_air_bf.y;
+            rot_accel.y = _tpp_angle.y * Ma1s + Mu * velocity_air_bf.x;
+            rot_accel.z = tail_rotor_torque - eng_torque;
 
-        // thrust calculated based on 5 deg hover collective for 10lb aircraft at 1500RPM
-        float coll = 50.0f * (swash1+swash2+swash3) / 3.0f - 25.0f;
-        thrust = (rpm[0] / nominal_rpm) * thrust_scale * sq(nominal_rpm * 0.104667f) * coll;
+            lateral_y_thrust = tail_rotor_thrust / mass + GRAVITY_MSS * _tpp_angle.x + Yv * velocity_air_bf.y;
+            lateral_x_thrust = -1.0f * GRAVITY_MSS * _tpp_angle.y + Xu * velocity_air_bf.x;
+            accel_body = Vector3f(lateral_x_thrust, lateral_y_thrust, -thrust / mass + velocity_air_bf.z * Zw);
 
-        // determine RPM
-        rpm[0] = update_rpm(rpm[0], rsc, eng_torque, _engine_rpm, coll, dt);
-        if (gas_heli) {
-            rpm[1] = _engine_rpm; // engine speed in RPM
+            break;
         }
 
-        // Calculate rotor tip path plane angle
-        float roll_cyclic = 1.283 * (swash1 - swash2) / cyclic_scalar;
-        float pitch_cyclic = 1.48 * ((swash1+swash2) / 2.0f - swash3) / cyclic_scalar;
-        Vector2f ctrl_pos = Vector2f(roll_cyclic, pitch_cyclic);
-        update_rotor_dynamics(gyro, ctrl_pos, _tpp_angle, dt);
+        case HELI_FRAME_CONVENTIONAL_DDFPTAIL: {
+            // simulate a traditional helicopter with DDFP tail.  Simulates the tail rotor by just applying a multiplier to the tail rotor command.
+            // If the code is not configured correctly, the tail rotor will not produce any torque or thrust.
 
-        float yaw_cmd = 2.0f * tail_rotor - 1.0f; // convert range to -1 to 1
-        float tail_rotor_torque = (21.6f * 2.96f * yaw_cmd - 2.96f * gyro.z) * tailrsc * sq(rpm[0]/nominal_rpm);
-        float tail_rotor_thrust =  -1.0f * tail_rotor_torque * izz / tr_dist;  //right pedal produces left body accel
+            float Ma1s = 617.5f;
+            float Lb1s = 3588.6f;
+            float Mu = 0.003f;
+            float Lv = -0.006;
+            float Xu = -0.125;
+            float Yv = -0.375;
+            float Zw = -2.25;
 
-        // rotational acceleration, in rad/s/s, in body frame
-        rot_accel.x = _tpp_angle.x * Lb1s + Lv * velocity_air_bf.y;
-        rot_accel.y = _tpp_angle.y * Ma1s + Mu * velocity_air_bf.x;
-        rot_accel.z = tail_rotor_torque - eng_torque;
+            // float tailrsc = constrain_float((input.servos[6]-1000) / 1000.0f, 0, 1);
+            float tail_rotor = (input.servos[6]-1000) / 1000.0f;
 
-        lateral_y_thrust = tail_rotor_thrust / mass + GRAVITY_MSS * _tpp_angle.x + Yv * velocity_air_bf.y;
-        lateral_x_thrust = -1.0f * GRAVITY_MSS * _tpp_angle.y + Xu * velocity_air_bf.x;
-        accel_body = Vector3f(lateral_x_thrust, lateral_y_thrust, -thrust / mass + velocity_air_bf.z * Zw);
+            // thrust calculated based on 5 deg hover collective for 10lb aircraft at 1500RPM
+            float coll = 50.0f * (swash1+swash2+swash3) / 3.0f - 25.0f;
+            thrust = (rpm[0] / nominal_rpm) * thrust_scale * sq(nominal_rpm * 0.104667f) * coll;
 
-        break;
-    }
+            // determine RPM
+            rpm[0] = update_rpm(rpm[0], rsc, eng_torque, _engine_rpm, coll, dt);
+            if (gas_heli) {
+                rpm[1] = _engine_rpm; // engine speed in RPM
+            }
 
-    case HELI_FRAME_CONVENTIONAL_DDFPTAIL: {
-        // simulate a traditional helicopter with DDFP tail.  Simulates the tail rotor by just applying a multiplier to the tail rotor command.
-        // If the code is not configured correctly, the tail rotor will not produce any torque or thrust.  
+            // Calculate rotor tip path plane angle
+            float roll_cyclic = 1.283 * (swash1 - swash2) / cyclic_scalar;
+            float pitch_cyclic = 1.48 * ((swash1+swash2) / 2.0f - swash3) / cyclic_scalar;
+            Vector2f ctrl_pos = Vector2f(roll_cyclic, pitch_cyclic);
+            update_rotor_dynamics(gyro, ctrl_pos, _tpp_angle, dt);
 
-        float Ma1s = 617.5f;
-        float Lb1s = 3588.6f;
-        float Mu = 0.003f;
-        float Lv = -0.006;
-        float Xu = -0.125;
-        float Yv = -0.375;
-        float Zw = -2.25;
+            // tail rotor output is modified by the ratio of current battery voltage to max battery voltage
+            float tail_rotor_torque = (21.6f * 2.96f - 2.96f * gyro.z) * sq(tail_rotor * battery_voltage / sitl->batt_voltage);
+            float tail_rotor_thrust =  -1.0f * tail_rotor_torque * izz / tr_dist;  //right pedal produces left body accel
 
-        // float tailrsc = constrain_float((input.servos[6]-1000) / 1000.0f, 0, 1);
-        float tail_rotor = (input.servos[6]-1000) / 1000.0f;
+            // rotational acceleration, in rad/s/s, in body frame
+            rot_accel.x = _tpp_angle.x * Lb1s + Lv * velocity_air_bf.y;
+            rot_accel.y = _tpp_angle.y * Ma1s + Mu * velocity_air_bf.x;
+            rot_accel.z = tail_rotor_torque - eng_torque;
 
-        // thrust calculated based on 5 deg hover collective for 10lb aircraft at 1500RPM
-        float coll = 50.0f * (swash1+swash2+swash3) / 3.0f - 25.0f;
-        thrust = (rpm[0] / nominal_rpm) * thrust_scale * sq(nominal_rpm * 0.104667f) * coll;
+            lateral_y_thrust = tail_rotor_thrust / mass + GRAVITY_MSS * _tpp_angle.x + Yv * velocity_air_bf.y;
+            lateral_x_thrust = -1.0f * GRAVITY_MSS * _tpp_angle.y + Xu * velocity_air_bf.x;
+            accel_body = Vector3f(lateral_x_thrust, lateral_y_thrust, -thrust / mass + velocity_air_bf.z * Zw);
 
-        // determine RPM
-        rpm[0] = update_rpm(rpm[0], rsc, eng_torque, _engine_rpm, coll, dt);
-        if (gas_heli) {
-            rpm[1] = _engine_rpm; // engine speed in RPM
+            break;
         }
 
-        // Calculate rotor tip path plane angle
-        float roll_cyclic = 1.283 * (swash1 - swash2) / cyclic_scalar;
-        float pitch_cyclic = 1.48 * ((swash1+swash2) / 2.0f - swash3) / cyclic_scalar;
-        Vector2f ctrl_pos = Vector2f(roll_cyclic, pitch_cyclic);
-        update_rotor_dynamics(gyro, ctrl_pos, _tpp_angle, dt);
+        case HELI_FRAME_BLADE360: {
+            // simulate a Blade 360 helicopter.  This model was taken from the following reference.
+            // Walker, J, Tishler, M, "Identification and Control Design of a Sub-Scale Flybarless Helicopter",
+            // Vertical Flight Society’s 77th Annual Forum & Technology Display, Virtual, May 10-14, 2021.
 
-        // tail rotor output is modified by the ratio of current battery voltage to max battery voltage
-        float tail_rotor_torque = (21.6f * 2.96f - 2.96f * gyro.z) * sq(tail_rotor * battery_voltage / sitl->batt_voltage);
-        float tail_rotor_thrust =  -1.0f * tail_rotor_torque * izz / tr_dist;  //right pedal produces left body accel
+            float Ma1s = 796.7f;
+            float Lb1s = 5115.2f;
+            float Mu = 2.7501f;
+            float Mv = -2.3039f;
+            float Lu = -28.7796f;
+            float Lv = -5.5376f;
+            float Xu = -0.2270f;
+            float Yv = -0.1852f;
+            float Yp = 0.2303f;
+            float Zw = -0.5910f;
+            float Nr = -2.0131f;
+            float Nw = 5.7574f;
+            float Nv = 1.7258f;
+            float Ncol = -32.4616f;
+            float Nped = 63.0040f;
+            float Zcol = -22.3239f;
 
-        // rotational acceleration, in rad/s/s, in body frame
-        rot_accel.x = _tpp_angle.x * Lb1s + Lv * velocity_air_bf.y;
-        rot_accel.y = _tpp_angle.y * Ma1s + Mu * velocity_air_bf.x;
-        rot_accel.z = tail_rotor_torque - eng_torque;
+            float tail_rotor = (_servos_delayed[3]-1000) / 1000.0f;
 
-        lateral_y_thrust = tail_rotor_thrust / mass + GRAVITY_MSS * _tpp_angle.x + Yv * velocity_air_bf.y;
-        lateral_x_thrust = -1.0f * GRAVITY_MSS * _tpp_angle.y + Xu * velocity_air_bf.x;
-        accel_body = Vector3f(lateral_x_thrust, lateral_y_thrust, -thrust / mass + velocity_air_bf.z * Zw);
+            // collective adjusted for coll_min(1460) to coll_max(1740) as 0 to 1 with 1500 being zero thrust
+            float coll = 3.51 * ((swash1+swash2+swash3) / 3.0f - 0.5f);
 
-        break;
-    }
+            // determine RPM
+            rpm[0] = update_rpm(rpm[0], rsc, eng_torque, _engine_rpm, coll, dt);
+            if (gas_heli) {
+                rpm[1] = _engine_rpm; // engine speed in RPM
+            }
 
-    case HELI_FRAME_BLADE360: {
-        // simulate a Blade 360 helicopter.  This model was taken from the following reference.
-        // Walker, J, Tishler, M, "Identification and Control Design of a Sub-Scale Flybarless Helicopter",
-        // Vertical Flight Society’s 77th Annual Forum & Technology Display, Virtual, May 10-14, 2021.
+            // Calculate rotor tip path plane angle
+            float roll_cyclic = 1.283f * (swash1 - swash2);
+            float pitch_cyclic = 1.48f * ((swash1+swash2) / 2.0f - swash3);
+            Vector2f ctrl_pos = Vector2f(roll_cyclic, pitch_cyclic);
+            update_rotor_dynamics(gyro, ctrl_pos, _tpp_angle, dt);
 
-        float Ma1s = 796.7f;
-        float Lb1s = 5115.2f;
-        float Mu = 2.7501f;
-        float Mv = -2.3039f;
-        float Lu = -28.7796f;
-        float Lv = -5.5376f;
-        float Xu = -0.2270f;
-        float Yv = -0.1852f;
-        float Yp = 0.2303f;
-        float Zw = -0.5910f;
-        float Nr = -2.0131f;
-        float Nw = 5.7574f;
-        float Nv = 1.7258f;
-        float Ncol = -32.4616f;
-        float Nped = 63.0040f;
-        float Zcol = -22.3239f;
+            float yaw_cmd = 1.45f * (2.0f * tail_rotor - 1.0f); // convert range to -1 to 1
 
-        float tail_rotor = (_servos_delayed[3]-1000) / 1000.0f;
+            // rotational acceleration, in rad/s/s, in body frame
+            rot_accel.x = _tpp_angle.x * Lb1s + Lu * velocity_air_bf.x + Lv * velocity_air_bf.y;
+            rot_accel.y = _tpp_angle.y * Ma1s + Mu * velocity_air_bf.x + Mv * velocity_air_bf.y;
+            rot_accel.z = Nv * velocity_air_bf.y + Nr * gyro.z + sq(rpm[0]/nominal_rpm) * Nped * yaw_cmd + Nw * velocity_air_bf.z + sq(rpm[0]/nominal_rpm) * Ncol * (coll - 0.5f);
 
-        // collective adjusted for coll_min(1460) to coll_max(1740) as 0 to 1 with 1500 being zero thrust
-        float coll = 3.51 * ((swash1+swash2+swash3) / 3.0f - 0.5f);
+            lateral_y_thrust = GRAVITY_MSS * _tpp_angle.x + Yv * velocity_air_bf.y + Yp * gyro.x - 3.2 * 0.01745 * GRAVITY_MSS;
+            lateral_x_thrust = -1.0f * GRAVITY_MSS * _tpp_angle.y + Xu * velocity_air_bf.x;
+            float vertical_thrust = Zcol * coll * sq(rpm[0]/nominal_rpm) + velocity_air_bf.z * Zw;
+            accel_body = Vector3f(lateral_x_thrust, lateral_y_thrust, vertical_thrust);
 
-        // determine RPM
-        rpm[0] = update_rpm(rpm[0], rsc, eng_torque, _engine_rpm, coll, dt);
-        if (gas_heli) {
-            rpm[1] = _engine_rpm; // engine speed in RPM
+            break;
         }
 
-        // Calculate rotor tip path plane angle
-        float roll_cyclic = 1.283f * (swash1 - swash2);
-        float pitch_cyclic = 1.48f * ((swash1+swash2) / 2.0f - swash3);
-        Vector2f ctrl_pos = Vector2f(roll_cyclic, pitch_cyclic);
-        update_rotor_dynamics(gyro, ctrl_pos, _tpp_angle, dt);
+        case HELI_FRAME_DUAL: {
 
-        float yaw_cmd = 1.45f * (2.0f * tail_rotor - 1.0f); // convert range to -1 to 1
+            float Ma1s = 617.5f/5.0f;
+            float Lb1s = 3588.6f;
+            float Mu = 0.003f;
+            float Lv = -0.006f;
+            float Xu = -0.125f;
+            float Yv = -0.375f;
+            float Zw = -2.25f;
+            float hub_dist = 1.8f; //meters
 
-        // rotational acceleration, in rad/s/s, in body frame
-        rot_accel.x = _tpp_angle.x * Lb1s + Lu * velocity_air_bf.x + Lv * velocity_air_bf.y;
-        rot_accel.y = _tpp_angle.y * Ma1s + Mu * velocity_air_bf.x + Mv * velocity_air_bf.y;
-        rot_accel.z = Nv * velocity_air_bf.y + Nr * gyro.z + sq(rpm[0]/nominal_rpm) * Nped * yaw_cmd + Nw * velocity_air_bf.z + sq(rpm[0]/nominal_rpm) * Ncol * (coll - 0.5f);
+            float swash4 = (_servos_delayed[3]-1000) / 1000.0f;
+            float swash5 = (_servos_delayed[4]-1000) / 1000.0f;
+            float swash6 = (_servos_delayed[5]-1000) / 1000.0f;
 
-        lateral_y_thrust = GRAVITY_MSS * _tpp_angle.x + Yv * velocity_air_bf.y + Yp * gyro.x - 3.2 * 0.01745 * GRAVITY_MSS;
-        lateral_x_thrust = -1.0f * GRAVITY_MSS * _tpp_angle.y + Xu * velocity_air_bf.x;
-        float vertical_thrust = Zcol * coll * sq(rpm[0]/nominal_rpm) + velocity_air_bf.z * Zw;
-        accel_body = Vector3f(lateral_x_thrust, lateral_y_thrust, vertical_thrust);
+            // Forward rotor is number 1
+            // thrust calculated based on 5 deg hover collective for 10lb aircraft at 1500RPM
+            float coll_1 = 50.0f * (swash1+swash2+swash3) / 3.0f - 25.0f;
 
-        break;
-    }
+            // Calculate rotor tip path plane angle
+            float roll_cyclic_1 = 1.283 * (swash1 - swash2) / cyclic_scalar;
+            float pitch_cyclic_1 = 1.48 * ((swash1+swash2) / 2.0f - swash3) / cyclic_scalar;
+            Vector2f ctrl_pos_1 = Vector2f(roll_cyclic_1, pitch_cyclic_1);
+            update_rotor_dynamics(gyro, ctrl_pos_1, _tpp_angle_1, dt);
 
-    case HELI_FRAME_DUAL: {
+            // Aft rotor is number 2
+            // thrust calculated based on 5 deg hover collective for 10lb aircraft at 1500RPM
+            float coll_2 = 50.0f * (swash4+swash5+swash6) / 3.0f - 25.0f;
 
-        float Ma1s = 617.5f/5.0f;
-        float Lb1s = 3588.6f;
-        float Mu = 0.003f;
-        float Lv = -0.006f;
-        float Xu = -0.125f;
-        float Yv = -0.375f;
-        float Zw = -2.25f;
-        float hub_dist = 1.8f; //meters
+            // Calculate rotor tip path plane angle
+            float roll_cyclic_2 = 1.283 * (swash4 - swash5) / cyclic_scalar;
+            float pitch_cyclic_2 = 1.48 * ((swash4+swash5) / 2.0f - swash6) / cyclic_scalar;
+            Vector2f ctrl_pos_2 = Vector2f(roll_cyclic_2, pitch_cyclic_2);
+            update_rotor_dynamics(gyro, ctrl_pos_2, _tpp_angle_2, dt);
 
-        float swash4 = (_servos_delayed[3]-1000) / 1000.0f;
-        float swash5 = (_servos_delayed[4]-1000) / 1000.0f;
-        float swash6 = (_servos_delayed[5]-1000) / 1000.0f;
+            // determine RPM
+            rpm[0] = update_rpm(rpm[0], rsc, eng_torque, _engine_rpm, (coll_1 + coll_2) * 0.5f, dt);
+            if (gas_heli) {
+                rpm[1] = _engine_rpm; // engine speed in RPM
+            }
 
-        // Forward rotor is number 1
-        // thrust calculated based on 5 deg hover collective for 10lb aircraft at 1500RPM
-        float coll_1 = 50.0f * (swash1+swash2+swash3) / 3.0f - 25.0f;
+            thrust_1 = 0.5f * thrust_scale * sq(rpm[0] * 0.104667f) * coll_1;
+            thrust_2 = 0.5f * thrust_scale * sq(rpm[0] * 0.104667f) * coll_2;
 
-        // Calculate rotor tip path plane angle
-        float roll_cyclic_1 = 1.283 * (swash1 - swash2) / cyclic_scalar;
-        float pitch_cyclic_1 = 1.48 * ((swash1+swash2) / 2.0f - swash3) / cyclic_scalar;
-        Vector2f ctrl_pos_1 = Vector2f(roll_cyclic_1, pitch_cyclic_1);
-        update_rotor_dynamics(gyro, ctrl_pos_1, _tpp_angle_1, dt);
+            // rotational acceleration, in rad/s/s, in body frame
+            rot_accel.x = (_tpp_angle_1.x + _tpp_angle_2.x) * Lb1s + Lv * velocity_air_bf.y;
+            rot_accel.y = (_tpp_angle_1.y + _tpp_angle_2.y) * Ma1s + (thrust_1 - thrust_2) * hub_dist / iyy + Mu * velocity_air_bf.x;
+            rot_accel.z = (_tpp_angle_1.x * thrust_1 - _tpp_angle_2.x * thrust_2) * hub_dist / (iyy * 2.0f) - 0.5f * gyro.z;
 
-        // Aft rotor is number 2
-        // thrust calculated based on 5 deg hover collective for 10lb aircraft at 1500RPM
-        float coll_2 = 50.0f * (swash4+swash5+swash6) / 3.0f - 25.0f;
+            lateral_y_thrust = GRAVITY_MSS * (_tpp_angle_1.x + _tpp_angle_2.x) + Yv * velocity_air_bf.y;
+            lateral_x_thrust = -1.0f * GRAVITY_MSS * (_tpp_angle_1.y + _tpp_angle_2.y) + Xu * velocity_air_bf.x;
+            accel_body = Vector3f(lateral_x_thrust, lateral_y_thrust, -(thrust_1 + thrust_2) / mass + velocity_air_bf.z * Zw);
 
-        // Calculate rotor tip path plane angle
-        float roll_cyclic_2 = 1.283 * (swash4 - swash5) / cyclic_scalar;
-        float pitch_cyclic_2 = 1.48 * ((swash4+swash5) / 2.0f - swash6) / cyclic_scalar;
-        Vector2f ctrl_pos_2 = Vector2f(roll_cyclic_2, pitch_cyclic_2);
-        update_rotor_dynamics(gyro, ctrl_pos_2, _tpp_angle_2, dt);
-
-        // determine RPM
-        rpm[0] = update_rpm(rpm[0], rsc, eng_torque, _engine_rpm, (coll_1 + coll_2) * 0.5f, dt);
-        if (gas_heli) {
-            rpm[1] = _engine_rpm; // engine speed in RPM
+            break;
         }
 
-        thrust_1 = 0.5f * thrust_scale * sq(rpm[0] * 0.104667f) * coll_1;
-        thrust_2 = 0.5f * thrust_scale * sq(rpm[0] * 0.104667f) * coll_2;
+        case HELI_FRAME_COMPOUND: {
+            // simulate a compound helicopter
 
-        // rotational acceleration, in rad/s/s, in body frame
-        rot_accel.x = (_tpp_angle_1.x + _tpp_angle_2.x) * Lb1s + Lv * velocity_air_bf.y;
-        rot_accel.y = (_tpp_angle_1.y + _tpp_angle_2.y) * Ma1s + (thrust_1 - thrust_2) * hub_dist / iyy + Mu * velocity_air_bf.x;
-        rot_accel.z = (_tpp_angle_1.x * thrust_1 - _tpp_angle_2.x * thrust_2) * hub_dist / (iyy * 2.0f) - 0.5f * gyro.z;
+            float Ma1s = 617.5f;
+            float Lb1s = 3588.6f;
+            float Mu = 0.003f;
+            float Lv = -0.006;
+            float Xu = -0.125;
+            float Yv = -0.375;
+            float Zw = -2.25;
 
-        lateral_y_thrust = GRAVITY_MSS * (_tpp_angle_1.x + _tpp_angle_2.x) + Yv * velocity_air_bf.y;
-        lateral_x_thrust = -1.0f * GRAVITY_MSS * (_tpp_angle_1.y + _tpp_angle_2.y) + Xu * velocity_air_bf.x;
-        accel_body = Vector3f(lateral_x_thrust, lateral_y_thrust, -(thrust_1 + thrust_2) / mass + velocity_air_bf.z * Zw);
+            // thrust calculated based on 5 deg hover collective for 10lb aircraft at 1500RPM
+            float coll = 50.0f * (swash1+swash2+swash3) / 3.0f - 25.0f;
+            thrust = thrust_scale * sq(rpm[0] * 0.104667f) * coll;
 
+            // determine RPM
+            rpm[0] = update_rpm(rpm[0], rsc, eng_torque, _engine_rpm, coll, dt);
+            if (gas_heli) {
+                rpm[1] = _engine_rpm; // engine speed in RPM
+            }
 
-        break;
-    }
+            // Calculate rotor tip path plane angle
+            float roll_cyclic = 1.283 * (swash1 - swash2) / cyclic_scalar;
+            float pitch_cyclic = 1.48 * ((swash1+swash2) / 2.0f - swash3) / cyclic_scalar;
+            Vector2f ctrl_pos = Vector2f(roll_cyclic, pitch_cyclic);
+            update_rotor_dynamics(gyro, ctrl_pos, _tpp_angle, dt);
 
-    case HELI_FRAME_COMPOUND: {
-        // simulate a compound helicopter
+            // Calculate thruster yaw and forward thrust effects
+            // Thruster command range -1 to 1.  Positive is forward thrust for both
+            float right_thruster_cmd = 2.0f * (_servos_delayed[3]-1000) / 1000.0f - 1.0f;
+            float left_thruster_cmd = 2.0f * (_servos_delayed[4]-1000) / 1000.0f - 1.0f;
 
-        float Ma1s = 617.5f;
-        float Lb1s = 3588.6f;
-        float Mu = 0.003f;
-        float Lv = -0.006;
-        float Xu = -0.125;
-        float Yv = -0.375;
-        float Zw = -2.25;
+            // assume torque from each thruster only half of normal tailrotor since thrusters 1/2 distance from cg
+            float right_thruster_torque = (-0.5f * 21.6f * 2.96f * right_thruster_cmd - 2.96f * gyro.z) * sq(rpm[0] / nominal_rpm);
+            float left_thruster_torque = (0.5f * 21.6f * 2.96f * left_thruster_cmd - 2.96f * gyro.z) * sq(rpm[0] / nominal_rpm);
 
-        // thrust calculated based on 5 deg hover collective for 10lb aircraft at 1500RPM
-        float coll = 50.0f * (swash1+swash2+swash3) / 3.0f - 25.0f;
-        thrust = thrust_scale * sq(rpm[0] * 0.104667f) * coll;
+            float right_thruster_force = -1.0f * right_thruster_torque * izz / (0.5f * tr_dist);
+            float left_thruster_force = left_thruster_torque * izz / (0.5f * tr_dist);
 
-        // determine RPM
-        rpm[0] = update_rpm(rpm[0], rsc, eng_torque, _engine_rpm, coll, dt);
-        if (gas_heli) {
-            rpm[1] = _engine_rpm; // engine speed in RPM
+            // rotational acceleration, in rad/s/s, in body frame
+            rot_accel.x = _tpp_angle.x * Lb1s + Lv * velocity_air_bf.y;
+            rot_accel.y = _tpp_angle.y * Ma1s + Mu * velocity_air_bf.x;
+            rot_accel.z = right_thruster_torque + left_thruster_torque - eng_torque;
+
+            lateral_y_thrust = GRAVITY_MSS * _tpp_angle.x + Yv * velocity_air_bf.y;
+            lateral_x_thrust = (right_thruster_force + left_thruster_force) / mass - GRAVITY_MSS * _tpp_angle.y + Xu * velocity_air_bf.x;
+            accel_body = Vector3f(lateral_x_thrust, lateral_y_thrust, -thrust / mass + velocity_air_bf.z * Zw);
+
+            break;
         }
-
-         // Calculate rotor tip path plane angle
-        float roll_cyclic = 1.283 * (swash1 - swash2) / cyclic_scalar;
-        float pitch_cyclic = 1.48 * ((swash1+swash2) / 2.0f - swash3) / cyclic_scalar;
-        Vector2f ctrl_pos = Vector2f(roll_cyclic, pitch_cyclic);
-        update_rotor_dynamics(gyro, ctrl_pos, _tpp_angle, dt);
-
-        // Calculate thruster yaw and forward thrust effects
-        // Thruster command range -1 to 1.  Positive is forward thrust for both
-        float right_thruster_cmd = 2.0f * (_servos_delayed[3]-1000) / 1000.0f - 1.0f;
-        float left_thruster_cmd = 2.0f * (_servos_delayed[4]-1000) / 1000.0f - 1.0f;
-
-        // assume torque from each thruster only half of normal tailrotor since thrusters 1/2 distance from cg
-        float right_thruster_torque = (-0.5f * 21.6f * 2.96f * right_thruster_cmd - 2.96f * gyro.z) * sq(rpm[0] / nominal_rpm);
-        float left_thruster_torque = (0.5f * 21.6f * 2.96f * left_thruster_cmd - 2.96f * gyro.z) * sq(rpm[0] / nominal_rpm);
-
-        float right_thruster_force = -1.0f * right_thruster_torque * izz / (0.5f * tr_dist);
-        float left_thruster_force = left_thruster_torque * izz / (0.5f * tr_dist);
-
-        // rotational acceleration, in rad/s/s, in body frame
-        rot_accel.x = _tpp_angle.x * Lb1s + Lv * velocity_air_bf.y;
-        rot_accel.y = _tpp_angle.y * Ma1s + Mu * velocity_air_bf.x;
-        rot_accel.z = right_thruster_torque + left_thruster_torque - eng_torque;
-
-        lateral_y_thrust = GRAVITY_MSS * _tpp_angle.x + Yv * velocity_air_bf.y;
-        lateral_x_thrust = (right_thruster_force + left_thruster_force) / mass - GRAVITY_MSS * _tpp_angle.y + Xu * velocity_air_bf.x;
-        accel_body = Vector3f(lateral_x_thrust, lateral_y_thrust, -thrust / mass + velocity_air_bf.z * Zw);
-
-        break;
-    }
     }
 
 
@@ -544,13 +543,14 @@ float Helicopter::update_rpm(float curr_rpm, float throttle, float &engine_torqu
         constexpr float clutch_start_rpm = 3200.0f; // Engine RPM where shoes begin to touch drum
         constexpr float clutch_lock_rpm  = 5200.0f; // Engine RPM where clutch fully locks up
         constexpr float clutch_max_slip_torque = 0.85f; // Max friction torque while slipping [N*m]
+        constexpr float clutch_lock_tolerance = 5.0f; //RPM
 
         // Rotor speed reflected at the engine clutch bell
         float rotor_as_engine_rpm = curr_rpm * engine_rotor_ratio;
 
         float engine_load_torque = 0.0f; // Torque load seen by the engine [N*m]
         float clutch_torque_to_rotor_Nm = 0.0f; // Torque delivered to main gear [N*m]
-
+        const bool locked = (engine_rpm >= clutch_lock_rpm) && (engine_rpm > rotor_as_engine_rpm) && (fabsf(engine_rpm - rotor_as_engine_rpm) < clutch_lock_tolerance);
         // -------------------------------------------------------------
         // 1. DETERMINE CLUTCH / SPRAG STATE
         // -------------------------------------------------------------
@@ -567,7 +567,7 @@ float Helicopter::update_rpm(float curr_rpm, float throttle, float &engine_torqu
             engine_load_torque = 0.0f;
             clutch_torque_to_rotor_Nm = 0.0f;
 
-        } else if (engine_rpm < clutch_lock_rpm && engine_rpm > rotor_as_engine_rpm) {
+        } else if (!locked) {
             // --- STATE C: SLIPPING CLUTCH (Runup / Spooling Phase) ---
             // Centrifugal force presses shoes against the drum with progressive force.
             float slip_fraction = (engine_rpm - clutch_start_rpm) / (clutch_lock_rpm - clutch_start_rpm);
@@ -587,8 +587,7 @@ float Helicopter::update_rpm(float curr_rpm, float throttle, float &engine_torqu
 
             // Load on engine is the actual aerodynamic drag of the rotor reflected through the gears
             // (aero rotor torque in N*m = rotor_torque * izz)
-            float aero_torque_Nm = (sq(curr_rpm * 0.104667f) * 
-                                   (torque_mpog + torque_scale * powf(fabsf(collective), 1.5f)));
+            float aero_torque_Nm = (sq(curr_rpm * 0.104667f) * (torque_mpog + torque_scale * powf(fabsf(collective), 1.5f)));
             engine_load_torque = aero_torque_Nm / engine_rotor_ratio;
         }
 
@@ -597,8 +596,9 @@ float Helicopter::update_rpm(float curr_rpm, float throttle, float &engine_torqu
         // -------------------------------------------------------------
         float engine_rps = engine_rpm * (2.0f * M_PI / 60.0f);
         EngineOutput engine_output = two_stroke_step(throttle, engine_rps, engine_load_torque, dt);
+        const bool motor_driving_nominal = locked && (engine_output.torque_brake > 0.0f);
 
-        if (engine_rpm >= clutch_lock_rpm && engine_rpm <= (rotor_as_engine_rpm + 50.0f)) {
+        if (motor_driving_nominal) {
             // In locked state, engine brake torque directly drives the rotor system
             clutch_torque_to_rotor_Nm = engine_output.torque_brake * engine_rotor_ratio;
             // Engine RPM stays locked to the heavy rotor
@@ -682,7 +682,7 @@ float Helicopter::update_rpm(float curr_rpm, float throttle, float &engine_torqu
             input_torque = engine_torque + descent_torque;
         }
 
-        // Help spool down quickly got to zero 
+        // Help spool down quickly got to zero
         if (rotor_runup_output <= 0.0f && curr_rpm < 300) {
             rpm_dot = - 40.0f;
             if (curr_rpm <= 0.0f) {
@@ -703,12 +703,12 @@ float Helicopter::update_rpm(float curr_rpm, float throttle, float &engine_torqu
 
 /**
  * Simulates one discrete time step of a ~26cc, 650W 2-stroke engine.
- * 
+ *
  *  u        Throttle position [0.0 to 1.0]
  *  omega    Current engine speed [rad/s]
  *  T_load   External load torque applied to the engine [N*m]
  *  dt       Time step in seconds (keep dt <= 0.001s for stability)
- *        
+ *
  *  returns-  EngineOutput containing the updated state
  */
 
@@ -723,7 +723,6 @@ Helicopter::EngineOutput Helicopter::two_stroke_step(float u, float omega, float
     constexpr float c2         = 1.5e-7;   // High-speed air/scavenging losses
     constexpr float J          = 0.0004;   // Flywheel & crank inertia [kg*m^2]
     constexpr float omega_idle = 300.0;    // Idle speed (~2860 RPM) [rad/s]
-//    static float omega_rps = 0.0f;
 
     // Clamp throttle input between 0.0 and 1.0
     u = constrain_float(u, 0.0, 1.0);
@@ -738,8 +737,8 @@ Helicopter::EngineOutput Helicopter::two_stroke_step(float u, float omega, float
     float T_friction  = c0 + (c1 * omega) + (c2 * omega * omega);
     float T_brake     = T_indicated - T_friction;
 
-    // 3. Power Output [Watts]
-    // float power = T_brake * omega;  // Not used yet.
+    // 3. Power Output [Watts]: power = T_brake * omega
+    // future improvement
 
     // 4. Rotational dynamics: d(omega)/dt = (T_brake - T_load) / J
     float d_omega_dt = (T_brake - T_load) / J;
@@ -751,7 +750,6 @@ Helicopter::EngineOutput Helicopter::two_stroke_step(float u, float omega, float
     } else if (omega_next < omega_idle) {
         omega_next = omega_idle;
     }
-//    omega_rps = omega_next;
 
     return {omega_next, T_brake};
 }
