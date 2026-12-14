@@ -104,7 +104,9 @@ public:
 
         // Mode number 30 reserved for "offboard" for external/lua control.
 
-        DRONE_SHOW = 127,   // Skybrush choreographed flight
+        // Mode number 127 reserved for the "drone show mode" in the Skybrush
+        // fork at https://github.com/skybrush-io/ardupilot
+        DRONE_SHOW =   127, // Pre-programmed drone light show
     };
 
     // constructor
@@ -1146,7 +1148,7 @@ public:
     bool limit_check();
 
     bool is_taking_off() const override;
-    
+
     bool set_speed_NE_ms(float speed_ne_ms) override;
     bool set_speed_up_ms(float speed_up_ms) override;
     bool set_speed_down_ms(float speed_down_ms) override;
@@ -1235,11 +1237,13 @@ private:
 
     // guided mode is paused or not
     bool _paused;
-};
 
 #if MODE_DRONE_SHOW_ENABLED
-#include "mode_drone_show.h"
+    // Allows the drone show mode to access our internals for reporting purposes
+    friend class ModeDroneShow;
 #endif
+
+};
 
 #if AP_SCRIPTING_ENABLED
 // Mode which behaves as guided with custom mode number and name
@@ -1396,6 +1400,11 @@ private:
 #if AC_PRECLAND_ENABLED
     bool _precision_loiter_enabled;
     bool _precision_loiter_active; // true if user has switched on prec loiter
+#endif
+
+#if MODE_DRONE_SHOW_ENABLED
+    // Allows the drone show mode to access our internals for reporting purposes
+    friend class ModeDroneShow;
 #endif
 
 };
@@ -1628,6 +1637,11 @@ private:
         IgnorePilotYaw    = (1U << 2),
     };
     bool option_is_enabled(Option option) const;
+
+#if MODE_DRONE_SHOW_ENABLED
+    // Allows the drone show mode to access our internals for reporting purposes
+    friend class ModeDroneShow;
+#endif
 
 };
 
@@ -2014,7 +2028,7 @@ protected:
 };
 #endif
 
-class ModeZigZag : public Mode {        
+class ModeZigZag : public Mode {
 
 public:
     ModeZigZag(void);
@@ -2154,4 +2168,8 @@ private:
     } current_phase;
 
 };
+#endif
+
+#if MODE_DRONE_SHOW_ENABLED
+ # include "mode_drone_show.h"
 #endif

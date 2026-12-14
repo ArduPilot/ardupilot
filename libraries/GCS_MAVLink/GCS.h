@@ -32,6 +32,8 @@
 
 #include "ap_message.h"
 
+#include "MessageCounter.h"
+
 #define GCS_DEBUG_SEND_MESSAGE_TIMINGS 0
 
 #ifndef HAL_GCS_ALLOW_PARAM_SET_DEFAULT
@@ -188,6 +190,8 @@ public:
     // accessors used to retrieve objects used for parsing incoming messages:
     mavlink_message_t *channel_buffer() { return &_channel_buffer; }
     mavlink_status_t *channel_status() { return &_channel_status; }
+
+    MessageCounter& rtcm_message_counter() { return _msg_counter; }
 
     void        update_receive(uint32_t max_time_us=1000);
     void        update_send();
@@ -424,7 +428,7 @@ public:
     }
 
     // return a bitmap of active channels. Used by libraries to loop
-    // over active channels to send to all active channels    
+    // over active channels to send to all active channels
     static mavlink_channel_mask_t active_channel_mask(void) { return mavlink_active; }
 
     // return a bitmap of streaming channels
@@ -441,7 +445,7 @@ public:
     static bool is_private(mavlink_channel_t _chan) {
         return (mavlink_private & (1U<<(unsigned)_chan)) != 0;
     }
-    
+
     // return true if channel is private
     bool is_private(void) const { return is_private(chan); }
 
@@ -460,7 +464,7 @@ public:
       allow forwarding of packets / heartbeats to be blocked as required by some components to reduce traffic
     */
     static void disable_channel_routing(mavlink_channel_t chan) { routing.no_route_mask |= (1U<<(chan-MAVLINK_COMM_0)); }
-    
+
     /*
       search for a component in the routing table with given mav_type and retrieve it's sysid, compid and channel
       returns if a matching component is found
@@ -774,7 +778,7 @@ protected:
     MAV_RESULT handle_control_high_latency(const mavlink_command_int_t &packet);
 
 #endif // HAL_HIGH_LATENCY2_ENABLED
-    
+
     static constexpr const float magic_force_arm_value = 2989.0f;
     static constexpr const float magic_force_arm_disarm_value = 21196.0f;
 
@@ -801,6 +805,11 @@ protected:
 
     // methods to extract a Location object from a command_int
     bool location_from_command_t(const mavlink_command_int_t &in, Location &out);
+
+    // set the interval at which an ap_message should be emitted (in ms)
+    // Moved here from the private section in upstream code because we need to
+    // call it from GCS_MAVLink_Copter
+    bool set_ap_message_interval(enum ap_message id, uint16_t interval_ms);
 
 private:
 
@@ -930,13 +939,13 @@ private:
     // try_send_message, will cause a mavlink message with that id to
     // be emitted.  Returns MSG_LAST if no such mapping exists.
     ap_message mavlink_id_to_ap_message_id(const uint32_t mavlink_id) const;
-    // set the interval at which an ap_message should be emitted (in ms)
-    bool set_ap_message_interval(enum ap_message id, uint16_t interval_ms);
     // call set_ap_message_interval for each entry in a stream,
     // the interval being based on the stream's rate
     void initialise_message_intervals_for_stream(GCS_MAVLINK::streams id);
     // call initialise_message_intervals_for_stream on every stream:
     void initialise_message_intervals_from_streamrates();
+    // hook function to allow customization of message intervals in derived classes
+    virtual void initialise_custom_message_intervals() {};
     // boolean that indicated that message intervals have been set
     // from streamrates:
     bool deferred_messages_initialised;
@@ -956,7 +965,7 @@ private:
 
     // time when we missed sending a parameter for GCS
     static uint32_t reserve_param_space_start_ms;
-    
+
     // bitmask of what mavlink channels are active
     static mavlink_channel_mask_t mavlink_active;
 
@@ -978,7 +987,7 @@ private:
     };
 
     struct pending_param_reply {
-        mavlink_channel_t chan;        
+        mavlink_channel_t chan;
         float value;
         enum ap_var_type p_type;
         int16_t param_index;
@@ -1046,6 +1055,8 @@ private:
     static void save_signing_timestamp(bool force_save_now);
 #endif  // AP_MAVLINK_SIGNING_ENABLED
 
+    MessageCounter _msg_counter;
+
 #if HAL_MAVLINK_INTERVALS_FROM_FILES_ENABLED
     // structure containing default intervals read from files for this
     // link:
@@ -1061,7 +1072,7 @@ private:
     } alternative;
 
     JitterCorrection lag_correction;
-    
+
     // we cache the current location and send it even if the AHRS has
     // no idea where we are:
     Location global_position_current_loc;
@@ -1298,6 +1309,9 @@ public:
     // lua access to command_int
     MAV_RESULT lua_command_int_packet(const mavlink_command_int_t &packet);
 #endif
+
+    // drone show module access to command_int
+    MAV_RESULT inject_command_int_packet(const mavlink_command_int_t &packet);
 
     // Sequence number should be incremented when available modes changes
     // Sent in AVAILABLE_MODES_MONITOR msg

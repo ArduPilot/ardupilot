@@ -29,7 +29,6 @@ PayloadPlace Mode::payload_place;
 #endif
 
 // return the static controller object corresponding to supplied mode
-//枚举映射到单例模式实例，因此模式切换只是替换对象指针，而不是一堆分支的“面条代码”
 Mode *Copter::mode_from_mode_num(const Mode::Number mode)
 {
 
@@ -63,10 +62,6 @@ Mode *Copter::mode_from_mode_num(const Mode::Number mode)
 #if MODE_GUIDED_ENABLED
         case Mode::Number::GUIDED:
             return &mode_guided;
-#if MODE_DRONE_SHOW_ENABLED
-        case Mode::Number::DRONE_SHOW:
-            return &mode_drone_show;
-#endif
 #endif
 
         case Mode::Number::LAND:
@@ -157,6 +152,11 @@ Mode *Copter::mode_from_mode_num(const Mode::Number mode)
             return &mode_turtle;
 #endif
 
+#if MODE_DRONE_SHOW_ENABLED
+        case Mode::Number::DRONE_SHOW:
+            return (Mode *)g2.mode_drone_show_ptr;
+#endif
+
         default:
             break;
     }
@@ -239,9 +239,6 @@ uint32_t Copter::get_available_mode_enabled_mask() const
 #endif
 #if MODE_GUIDED_ENABLED
         &copter.mode_guided,
-#if MODE_DRONE_SHOW_ENABLED
-        &copter.mode_drone_show,
-#endif
 #endif
         &copter.mode_land,
 #if MODE_RTL_ENABLED
@@ -661,13 +658,13 @@ void Mode::zero_throttle_and_hold_attitude()
 // handle situations where the vehicle is on the ground waiting for takeoff
 // force_throttle_unlimited should be true in cases where we want to keep the motors spooled up
 // (instead of spooling down to ground idle).  This is required for tradheli's in Guided and Auto
-// where we always want the motor spooled up in Guided or Auto mode.  Tradheli's main rotor stops 
+// where we always want the motor spooled up in Guided or Auto mode.  Tradheli's main rotor stops
 // when spooled down to ground idle.
 // ultimately it forces the motor interlock to be obeyed in auto and guided modes when on the ground.
 void Mode::make_safe_ground_handling(bool force_throttle_unlimited)
 {
     if (force_throttle_unlimited) {
-        // keep rotors turning 
+        // keep rotors turning
         motors->set_desired_spool_state(AP_Motors::DesiredSpoolState::THROTTLE_UNLIMITED);
     } else {
         // spool down to ground idle
@@ -676,7 +673,7 @@ void Mode::make_safe_ground_handling(bool force_throttle_unlimited)
 
     // aircraft is landed, integrator terms must be reset regardless of spool state
     attitude_control->reset_rate_controller_I_terms_smoothly();
- 
+
     switch (motors->get_spool_state()) {
     case AP_Motors::SpoolState::SHUT_DOWN:
     case AP_Motors::SpoolState::GROUND_IDLE:

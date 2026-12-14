@@ -187,7 +187,7 @@ void GCS_MAVLINK_Copter::send_position_target_local_ned()
     mavlink_msg_position_target_local_ned_send(
         chan,
         AP_HAL::millis(), // time boot ms
-        MAV_FRAME_LOCAL_NED, 
+        MAV_FRAME_LOCAL_NED,
         type_mask,
         target_pos_ned_m.x,     // x in metres
         target_pos_ned_m.y,     // y in metres
@@ -233,7 +233,7 @@ float GCS_MAVLINK_Copter::vfr_hud_airspeed() const
         return copter.airspeed.get_airspeed();
     }
 #endif
-    
+
     Vector3f airspeed_vec_bf;
     if (AP::ahrs().airspeed_vector_TAS(airspeed_vec_bf)) {
         // we are running the EKF3 wind estimation code which can give
@@ -341,6 +341,22 @@ bool GCS_MAVLINK_Copter::try_send_message(enum ap_message id)
                 oadb->send_adsb_vehicle(chan, interval_ms);
             }
         }
+#endif
+        break;
+    }
+
+    case MSG_DRONE_SHOW_STATUS: {
+#if MODE_DRONE_SHOW_ENABLED
+        CHECK_PAYLOAD_SIZE(DATA16);
+        copter.g2.drone_show_manager.send_drone_show_status(chan);
+#endif
+        break;
+    }
+
+    case MSG_EXTENDED_DRONE_SHOW_STATUS: {
+#if MODE_DRONE_SHOW_ENABLED
+        CHECK_PAYLOAD_SIZE(DATA96);
+        copter.g2.drone_show_manager.send_extended_drone_show_status(chan);
 #endif
         break;
     }
@@ -580,6 +596,12 @@ MAV_RESULT GCS_MAVLINK_Copter::handle_command_int_packet(const mavlink_command_i
             return MAV_RESULT_ACCEPTED;
         }
         return MAV_RESULT_FAILED;
+#endif
+
+#if MODE_DRONE_SHOW_ENABLED
+    case MAV_CMD_USER_1:
+    case MAV_CMD_USER_2:
+        return copter.g2.drone_show_manager.handle_command_int_packet(packet);
 #endif
 
     default:
@@ -1227,6 +1249,21 @@ void GCS_MAVLINK_Copter::handle_message(const mavlink_message_t &msg)
         copter.g2.toy_mode.handle_message(msg);
         break;
 #endif
+
+#if MODE_DRONE_SHOW_ENABLED
+    case MAVLINK_MSG_ID_DATA16:
+    case MAVLINK_MSG_ID_DATA32:
+    case MAVLINK_MSG_ID_DATA64:
+    case MAVLINK_MSG_ID_DATA96:
+    case MAVLINK_MSG_ID_LED_CONTROL:
+    case MAVLINK_MSG_ID_TUNNEL:
+        if (!copter.g2.drone_show_manager.handle_message(chan, msg)) {
+            // also make sure to keep the original behaviour
+            GCS_MAVLINK::handle_message(msg);
+        }
+        break;
+#endif
+
     default:
         GCS_MAVLINK::handle_message(msg);
         break;
@@ -1268,6 +1305,9 @@ uint64_t GCS_MAVLINK_Copter::capabilities() const
             MAV_PROTOCOL_CAPABILITY_SET_ATTITUDE_TARGET |
 #if AP_TERRAIN_AVAILABLE
             (copter.terrain.enabled() ? MAV_PROTOCOL_CAPABILITY_TERRAIN : 0) |
+#endif
+#if MODE_DRONE_SHOW_ENABLED
+            0x4000000 | /* custom extension */
 #endif
             GCS_MAVLINK::capabilities());
 }
@@ -1314,7 +1354,7 @@ int16_t GCS_MAVLINK_Copter::high_latency_target_altitude() const
         return global_position_current.alt * 0.01 - copter.pos_control->get_pos_error_D_m();
     }
     return 0;
-    
+
 }
 
 uint8_t GCS_MAVLINK_Copter::high_latency_tgt_heading() const
@@ -1325,9 +1365,9 @@ uint8_t GCS_MAVLINK_Copter::high_latency_tgt_heading() const
         // need to convert -180->180 to 0->360/2
         return wrap_360(flightmode->wp_bearing_deg()) * 0.5;
     }
-    return 0;     
+    return 0;
 }
-    
+
 uint16_t GCS_MAVLINK_Copter::high_latency_tgt_dist_dam() const
 {
     if (copter.ap.initialised) {
@@ -1343,7 +1383,7 @@ uint8_t GCS_MAVLINK_Copter::high_latency_tgt_airspeed() const
         // return units are m/s*5
         return MIN(copter.pos_control->get_vel_target_NED_ms().length() * 5.0, UINT8_MAX);
     }
-    return 0;  
+    return 0;
 }
 
 uint8_t GCS_MAVLINK_Copter::high_latency_wind_speed() const
@@ -1355,7 +1395,7 @@ uint8_t GCS_MAVLINK_Copter::high_latency_wind_speed() const
         wind = AP::ahrs().wind_estimate();
         return wind.xy().length() * 5;
     }
-    return 0; 
+    return 0;
 }
 
 uint8_t GCS_MAVLINK_Copter::high_latency_wind_direction() const
@@ -1394,9 +1434,6 @@ uint8_t GCS_MAVLINK_Copter::send_available_mode(uint8_t index) const
 #endif
 #if MODE_GUIDED_ENABLED
         &copter.mode_guided,
-#if MODE_DRONE_SHOW_ENABLED
-        &copter.mode_drone_show,
-#endif
 #endif
         &copter.mode_land,
 #if MODE_RTL_ENABLED
@@ -1449,6 +1486,9 @@ uint8_t GCS_MAVLINK_Copter::send_available_mode(uint8_t index) const
 #endif
 #if MODE_TURTLE_ENABLED
         &copter.mode_turtle,
+#endif
+#if MODE_DRONE_SHOW_ENABLED
+        (Mode *)copter.g2.mode_drone_show_ptr,
 #endif
     };
 
@@ -1525,4 +1565,18 @@ uint8_t GCS_MAVLINK_Copter::send_available_mode(uint8_t index) const
     );
 
     return mode_count;
+}
+
+void GCS_MAVLINK_Copter::initialise_custom_message_intervals()
+{
+#if MODE_DRONE_SHOW_ENABLED
+    // In drone show mode, we start some additional telemetry automatically at
+    // startup so the GCS does not have to spend time on setting it up.
+    const AC_DroneShowManager::TelemetryRequest* request =
+        copter.g2.drone_show_manager.get_preferred_telemetry_messages();
+    while (request && request->ap_msg_id < MSG_LAST) {
+        set_ap_message_interval(request->ap_msg_id, request->interval_msec);
+        request++;
+    }
+#endif
 }

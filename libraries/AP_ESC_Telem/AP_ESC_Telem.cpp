@@ -41,7 +41,7 @@ const AP_Param::GroupInfo AP_ESC_Telem::var_info[] = {
     // @Range: 0 31
     // @User: Standard
     AP_GROUPINFO("_MAV_OFS", 1, AP_ESC_Telem, mavlink_offset, 0),
-    
+
     AP_GROUPEND
 };
 
@@ -395,6 +395,32 @@ bool AP_ESC_Telem::get_power_percentage(uint8_t esc_index, uint8_t& power_percen
 }
 #endif // AP_EXTENDED_ESC_TELEM_ENABLED
 
+// returns whether at least one ESC is reporting a high error rate. The threshold
+// is in percentages, from 0 to 100, similarly to _rpm_data[i].error_rate
+bool AP_ESC_Telem::has_high_error_rate(float threshold) const
+{
+    if (threshold < 0.0f) {
+        // negative threshold is invalid
+        return false;
+    }
+
+    for (uint8_t i = 0; i < ESC_TELEM_MAX_ESCS; i++) {
+        if (_telem_data[i].last_update_ms == 0 && !was_rpm_data_ever_reported(_rpm_data[i])) {
+            // have never seen telem from this ESC
+            continue;
+        }
+
+        // we consider stale data as well -- if the ESC is not reporting
+        // telemetry or RPM data any more, that is probably a cause for
+        // concern too
+        if (_rpm_data[i].error_rate > threshold) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 // send ESC telemetry messages over MAVLink
 void AP_ESC_Telem::send_esc_telemetry_mavlink(uint8_t mav_chan)
 {
@@ -601,7 +627,7 @@ void AP_ESC_Telem::update_rpm(const uint8_t esc_index, const float new_rpm, cons
 
     rpmdata.prev_rpm = rpmdata.rpm;
     rpmdata.rpm = new_rpm;
-    rpmdata.update_rate_hz = 1.0e6f / constrain_uint32((now - last_update_us), 100, 1000000U*10U); // limit the update rate 0.1Hz to 10KHz 
+    rpmdata.update_rate_hz = 1.0e6f / constrain_uint32((now - last_update_us), 100, 1000000U*10U); // limit the update rate 0.1Hz to 10KHz
     rpmdata.last_update_us = now;
     rpmdata.error_rate = error_rate;
     rpmdata.data_valid = true;
@@ -722,7 +748,7 @@ void AP_ESC_Telem::update()
                 //   input duty: duty cycle input to the ESC in percent
                 //   output duty: duty cycle output to the motor in percent
                 //   status flags: manufacurer-specific status flags
-                const bool has_ext_data = telemdata.types & 
+                const bool has_ext_data = telemdata.types &
                         (AP_ESC_Telem_Backend::TelemetryType::INPUT_DUTY |
                          AP_ESC_Telem_Backend::TelemetryType::OUTPUT_DUTY |
                          AP_ESC_Telem_Backend::TelemetryType::FLAGS |
@@ -816,7 +842,7 @@ void AP_ESC_Telem::update()
     }
 }
 
-// NOTE: This function should only be used to check timeouts other than 
+// NOTE: This function should only be used to check timeouts other than
 // ESC_RPM_DATA_TIMEOUT_US. Timeouts equal to ESC_RPM_DATA_TIMEOUT_US should
 // use RpmData::data_valid, which is cheaper and achieves the same result.
 bool AP_ESC_Telem::rpm_data_within_timeout(const volatile AP_ESC_Telem_Backend::RpmData &instance, const uint32_t timeout_us)

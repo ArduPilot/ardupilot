@@ -81,6 +81,7 @@ void RC_Channel_Copter::init_aux_function(const AUX_FUNC ch_option, const AuxSwi
     case AUX_FUNC::BRAKE:
     case AUX_FUNC::CIRCLE:
     case AUX_FUNC::DRIFT:
+    case AUX_FUNC::DRONE_SHOW_START:
     case AUX_FUNC::FLIP:
     case AUX_FUNC::FLOWHOLD:
     case AUX_FUNC::FOLLOW:
@@ -376,7 +377,7 @@ bool RC_Channel_Copter::do_aux_function(const AuxFuncTrigger &trigger)
 
         case AUX_FUNC::MOTOR_INTERLOCK:
 #if FRAME_CONFIG == HELI_FRAME
-            // The interlock logic for ROTOR_CONTROL_MODE_PASSTHROUGH is handled 
+            // The interlock logic for ROTOR_CONTROL_MODE_PASSTHROUGH is handled
             // in heli_update_rotor_speed_targets.  Otherwise turn on when above low.
             if (copter.motors->get_rsc_mode() != ROTOR_CONTROL_MODE_PASSTHROUGH) {
                 copter.ap.motor_interlock_switch = (ch_flag == AuxSwitchPos::HIGH || ch_flag == AuxSwitchPos::MIDDLE);
@@ -684,6 +685,20 @@ bool RC_Channel_Copter::do_aux_function(const AuxFuncTrigger &trigger)
         // do nothing, used in tuning.cpp for transmitter based tuning
         break;
 #endif  // AP_RC_TRANSMITTER_TUNING_ENABLED
+
+#if MODE_DRONE_SHOW_ENABLED
+        case AUX_FUNC::DRONE_SHOW_START:
+            // Switch is ignored when we are not in the droneshow mode, or when
+            // we have booted less than 5 seconds ago. This is because the
+            // aux switch function is triggered by ArduCopter right after boot
+            // if the RC is already turned on and the switch is in the high
+            // position.
+            if (copter.flightmode == &copter.mode_drone_show && AP_HAL::millis() > 5000) {
+               AP::logger().Write_Event(LogEvent::DRONE_SHOW_START);
+               copter.g2.drone_show_manager.handle_rc_start_switch();
+            }
+            break;
+#endif
 
     default:
         return RC_Channel::do_aux_function(trigger);

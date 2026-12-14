@@ -552,7 +552,7 @@ bool AP_Relay::get_pin_by_instance(uint8_t instance, uint8_t &pin) const
     return true;
 }
 // see if the relay is enabled
-bool AP_Relay::enabled(uint8_t instance) const 
+bool AP_Relay::enabled(uint8_t instance) const
 {
     // Must be a valid instance with function relay and pin set
     return (instance < ARRAY_SIZE(_params)) && (_params[instance].pin != -1) && (_params[instance].function == AP_Relay_Params::FUNCTION::RELAY);
@@ -689,6 +689,17 @@ bool AP_Relay::send_relay_status(const GCS_MAVLINK &link) const
     return true;
 }
 #endif  // AP_MAVLINK_MSG_RELAY_STATUS_ENABLED
+
+uint32_t AP_Relay::get_index_mask(AP_Relay_Params::FUNCTION function) const
+{
+    uint32_t mask = 0;
+    for (uint8_t i = 0; i < ARRAY_SIZE(_params); i++) {
+        if (_params[i].function == function) {
+            mask |= (1U << i);
+        }
+    }
+    return mask;
+}
 
 namespace AP {
 

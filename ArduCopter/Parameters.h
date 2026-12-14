@@ -193,7 +193,7 @@ public:
 
         // 97: RSSI
         k_param_rssi = 97,
-                
+
         //
         // 100: Inertial Nav
         //
@@ -386,7 +386,6 @@ public:
         k_param__gcs,
         k_param_throw_altitude_descend,
         k_param_throw_altitude_ascend,
-        k_param_mode_drone_show,
 
         // the k_param_* space is 9-bits in size
         // 511: reserved
@@ -542,7 +541,7 @@ public:
 
     // RC input channels
     RC_Channels_Copter rc_channels;
-    
+
     // control over servo output ranges
     SRV_Channels servo_channels;
 
@@ -674,6 +673,12 @@ public:
 
 #if WEATHERVANE_ENABLED
     AC_WeatherVane weathervane;
+#endif
+
+#if MODE_DRONE_SHOW_ENABLED
+    // we need a pointer to the mode for the G2 table
+    void *mode_drone_show_ptr;
+    AC_DroneShowManager_Copter drone_show_manager;
 #endif
 
 #if AC_PAYLOAD_PLACE_ENABLED

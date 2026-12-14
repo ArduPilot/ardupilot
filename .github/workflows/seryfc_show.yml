@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - SeryFC-4.7-show
+      - seryfc/skybrush-47
 
   workflow_dispatch:
 

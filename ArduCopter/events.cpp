@@ -66,10 +66,16 @@ void Copter::failsafe_radio_on_event()
         desired_action = FailsafeAction::NONE;
 
     } else if ((flightmode->in_guided_mode()) && failsafe_option(FailsafeOption::RC_CONTINUE_IF_GUIDED)) {
-        // Allow guided mode to continue when FS_OPTIONS is set to continue in guided mode
         announce_failsafe("Radio", "Continuing Guided Mode");
         desired_action = FailsafeAction::NONE;
 
+#if MODE_DRONE_SHOW_ENABLED
+    } else if (flightmode->mode_number() == Mode::Number::DRONE_SHOW && failsafe_option(FailsafeOption::RC_CONTINUE_IF_GUIDED)) {
+        // Allow drone show mode to continue when FS_OPTIONS is set to continue in guided mode
+        announce_failsafe("Radio", "Continuing Show");
+        desired_action = FailsafeAction::NONE;
+
+#endif
     } else {
         announce_failsafe("Radio");
     }
@@ -474,6 +480,9 @@ bool Copter::should_disarm_on_failsafe() {
         case Mode::Number::AUTO_RTL:
             // if mission has not started AND vehicle is landed, disarm motors
             return !ap.auto_armed && ap.land_complete;
+        case Mode::Number::DRONE_SHOW:
+            // if show has not started AND vehicle is landed, disarm motors
+            return !ap.auto_armed && ap.land_complete;
         default:
             // used for AltHold, Guided, Loiter, RTL, Circle, Drift, Sport, Flip, Autotune, PosHold
             // if landed disarm
@@ -522,4 +531,3 @@ void Copter::do_failsafe_action(FailsafeAction action, ModeReason reason){
     }
 #endif
 }
-

@@ -108,6 +108,9 @@ public:
         return _telem_data[esc_index].last_update_ms;
     }
 
+    // returns whether at least one ESC is reporting a high error rate
+    bool has_high_error_rate(float threshold = 0.2f) const;
+
     // send telemetry data to mavlink
     void send_esc_telemetry_mavlink(uint8_t mav_chan);
 
@@ -157,7 +160,7 @@ private:
     float rpm_scale_factor[ESC_TELEM_MAX_ESCS];
     uint32_t rpm_scale_mask;
 #endif
-    
+
     bool _have_data;
 
     AP_Int8 mavlink_offset;

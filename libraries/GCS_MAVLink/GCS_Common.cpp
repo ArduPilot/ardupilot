@@ -214,7 +214,7 @@ bool GCS_MAVLINK::init(uint8_t instance)
     }
     // since tcdrain() and TCSADRAIN may not be implemented...
     hal.scheduler->delay(1);
-    
+
     _port->set_flow_control(old_flow_control);
 
     // now change back to desired baudrate
@@ -386,7 +386,7 @@ void GCS_MAVLINK::send_battery_status(const uint8_t instance) const
 
     float current, consumed_mah, consumed_wh;
     const int8_t percentage = battery_remaining_pct(instance);
-    
+
     if (battery.current_amps(current, instance)) {
          current = constrain_float(current * 100,-INT16_MAX,INT16_MAX);
     } else {
@@ -1573,6 +1573,10 @@ void GCS_MAVLINK::update_send()
 #if HAL_MAVLINK_INTERVALS_FROM_FILES_ENABLED
         initialise_message_intervals_from_config_files();
 #endif
+
+        // allow further customization of message intervals in derived classes
+        initialise_custom_message_intervals();
+
         deferred_messages_initialised = true;
     }
 
@@ -1946,7 +1950,7 @@ GCS_MAVLINK::update_receive(uint32_t max_time_us)
     {
         const uint8_t c = (uint8_t)_port->read();
         const uint32_t protocol_timeout = 4000;
-        
+
         if (alternative.handler &&
             now_ms - alternative.last_mavlink_ms > protocol_timeout) {
             /*
@@ -1958,7 +1962,7 @@ GCS_MAVLINK::update_receive(uint32_t max_time_us)
                 alternative.last_alternate_ms = now_ms;
                 gcs_alternative_active[chan] = true;
             }
-            
+
             /*
               we may also try parsing as MAVLink if we haven't had a
               successful parse on the alternative protocol for 4s
@@ -2303,15 +2307,15 @@ void GCS_MAVLINK::send_highres_imu()
         .xgyro = gyro.x,
         .ygyro = gyro.y,
         .zgyro = gyro.z,
-        .xmag = 0.0, 
-        .ymag = 0.0, 
-        .zmag = 0.0, 
-        .abs_pressure = 0.0, 
+        .xmag = 0.0,
+        .ymag = 0.0,
+        .zmag = 0.0,
+        .abs_pressure = 0.0,
         .diff_pressure = 0.0,
-        .pressure_alt = 0.0, 
-        .temperature = 0.0,  
+        .pressure_alt = 0.0,
+        .temperature = 0.0,
         .fields_updated = (HIGHRES_IMU_UPDATED_XACC | HIGHRES_IMU_UPDATED_YACC | HIGHRES_IMU_UPDATED_ZACC |
-            HIGHRES_IMU_UPDATED_XGYRO | HIGHRES_IMU_UPDATED_YGYRO | HIGHRES_IMU_UPDATED_ZGYRO), 
+            HIGHRES_IMU_UPDATED_XGYRO | HIGHRES_IMU_UPDATED_YGYRO | HIGHRES_IMU_UPDATED_ZGYRO),
         .id = ins.get_first_usable_accel(),
     };
 
@@ -3221,8 +3225,8 @@ MAV_RESULT GCS_MAVLINK::set_message_interval(uint32_t msg_id, int32_t interval_u
     } else if (interval_us == -1) {
         // minus-one is "stop sending"
         interval_ms = 0;
-    } else if (interval_us < 0) {  
-        return MAV_RESULT_DENIED; 
+    } else if (interval_us < 0) {
+        return MAV_RESULT_DENIED;
     } else if (interval_us < 1000) {
         // don't squash sub-ms times to zero
         interval_ms = 1;
@@ -3471,7 +3475,7 @@ float GCS_MAVLINK::vfr_hud_climbrate() const
 {
 #if AP_AHRS_ENABLED
     Vector3f velned;
-    if (AP::ahrs().get_velocity_NED(velned) || 
+    if (AP::ahrs().get_velocity_NED(velned) ||
         AP::ahrs().get_vert_pos_rate_D(velned.z)) {
         return -velned.z;
     }
@@ -3504,7 +3508,7 @@ void GCS_MAVLINK::send_vfr_hud()
 #endif  // AP_AHRS_ENABLED
 
 /*
-  handle a MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN command 
+  handle a MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN command
 
   Optionally disable PX4IO overrides. This is done for quadplanes to
   prevent the mixer running while rebooting which can start the VTOL
@@ -4126,7 +4130,7 @@ void GCS_MAVLINK::handle_att_pos_mocap(const mavlink_message_t &msg)
 
     // correct offboard timestamp to be in local ms since boot
     uint32_t timestamp_ms = correct_offboard_timestamp_usec_to_ms(m.time_usec, PAYLOAD_SIZE(chan, ATT_POS_MOCAP));
-   
+
     AP_VisualOdom *visual_odom = AP::visualodom();
     if (visual_odom == nullptr) {
         return;
@@ -4549,7 +4553,7 @@ void GCS_MAVLINK::handle_message(const mavlink_message_t &msg)
 
     case MAVLINK_MSG_ID_DATA96:
         handle_data_packet(msg);
-        break;        
+        break;
 
 #if HAL_VISUALODOM_ENABLED
     case MAVLINK_MSG_ID_VISION_POSITION_DELTA:
@@ -6319,7 +6323,7 @@ void GCS_MAVLINK::send_flight_information()
                 }
                 break;
 
-            case MAV_LANDED_STATE_ON_GROUND: 
+            case MAV_LANDED_STATE_ON_GROUND:
                 flight_info.takeoff_time_us = 0;
                 break;
 
@@ -7613,7 +7617,7 @@ void GCS_MAVLINK::send_high_latency2() const
         }
     }
 
-    mavlink_msg_high_latency2_send(chan, 
+    mavlink_msg_high_latency2_send(chan,
         AP_HAL::millis(), //[ms] Timestamp (milliseconds since boot or Unix epoch)
         gcs().frame_type(), // Type of the MAV (quadrotor, helicopter, etc.)
         MAV_AUTOPILOT_ARDUPILOTMEGA, // Autopilot type / class. Use MAV_AUTOPILOT_INVALID for components that are not flight controllers.
@@ -7663,7 +7667,7 @@ int8_t GCS_MAVLINK::high_latency_air_temperature() const
 }
 
 /*
-  handle a MAV_CMD_CONTROL_HIGH_LATENCY command 
+  handle a MAV_CMD_CONTROL_HIGH_LATENCY command
 
   Enable or disable any marked (via SERIALn_PROTOCOL) high latency connections
  */

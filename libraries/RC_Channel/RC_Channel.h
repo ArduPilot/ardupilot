@@ -257,7 +257,7 @@ public:
         LANDING_FLARE =       89, // force flare, throttle forced idle, pitch to LAND_PITCH_DEG, tilts up
         EKF_SOURCE_SET =      90, // change EKF data source set between primary, secondary and tertiary
 #if AP_AIRSPEED_AUTOCAL_ENABLE
-        ARSPD_CALIBRATE=      91, // calibrate airspeed ratio 
+        ARSPD_CALIBRATE=      91, // calibrate airspeed ratio
 #endif  // AP_AIRSPEED_AUTOCAL_ENABLE
         FBWA =                92, // Fly-By-Wire-A
 #if AP_MISSION_ENABLED
@@ -400,6 +400,7 @@ public:
 
         // inputs 248-249 are reserved for the Skybrush fork at
         // https://github.com/skybrush-io/ardupilot
+        DRONE_SHOW_START =   248, // drone show control -- start switch
 
 #if AP_SCRIPTING_ENABLED
         // inputs for the use of onboard lua scripting

@@ -29,7 +29,7 @@
 
 // Common dependencies
 #include <AP_Common/AP_Common.h>            // Common definitions and utility routines for the ArduPilot libraries
-#include <AP_Common/Location.h>             // Library having the implementation of location class         
+#include <AP_Common/Location.h>             // Library having the implementation of location class
 #include <AP_Param/AP_Param.h>              // A system for managing and storing variables that are of general interest to the system.
 #include <StorageManager/StorageManager.h>  // library for Management for hal.storage to allow for backwards compatible mapping of storage offsets to available storage
 
@@ -178,6 +178,14 @@
 #endif
 #include "mode.h"
 
+#if MODE_DRONE_SHOW_ENABLED
+ #include "mode_drone_show.h"
+ #if AP_FENCE_ENABLED
+ #include <AC_BubbleFence/AC_BubbleFence.h>
+ #include <AC_HardFence/AC_HardFence.h>
+ #endif
+#endif
+
 class Copter : public AP_Vehicle {
 public:
     friend class GCS_MAVLINK_Copter;
@@ -186,6 +194,10 @@ public:
     friend class Parameters;
     friend class ParametersG2;
     friend class AP_Avoidance_Copter;
+
+#if MODE_DRONE_SHOW_ENABLED
+    friend class AC_DroneShowManager_Copter;
+#endif
 
 #if AP_COPTER_ADVANCED_FAILSAFE_ENABLED
     friend class AP_AdvancedFailsafe_Copter;
@@ -214,7 +226,6 @@ public:
     friend class ModeFlowHold;
     friend class ModeFollow;
     friend class ModeGuided;
-    friend class ModeDroneShow;
     friend class ModeLand;
     friend class ModeLoiter;
     friend class ModePosHold;
@@ -228,6 +239,9 @@ public:
     friend class ModeZigZag;
     friend class ModeAutorotate;
     friend class ModeTurtle;
+#if MODE_DRONE_SHOW_ENABLED
+    friend class ModeDroneShow;
+#endif
 
     friend class _AutoTakeoff;
 
@@ -332,7 +346,7 @@ private:
     } vibration_check;
 
     // EKF variances are unfiltered and are designed to recover very quickly when possible
-    // thus failsafes should be triggered on filtered values in order to avoid transient errors 
+    // thus failsafes should be triggered on filtered values in order to avoid transient errors
     LowPassFilterFloat pos_variance_filt;
     LowPassFilterFloat vel_variance_filt;
     bool variances_valid;
@@ -834,6 +848,17 @@ private:
 #if AP_FENCE_ENABLED
     void fence_check();
     void fence_checks_async() override;
+    void fence_and_show_specific_safety_features_check();
+#endif
+
+    // hard_fence.cpp
+#if MODE_DRONE_SHOW_ENABLED && AP_FENCE_ENABLED
+    void hard_fence_check();
+#endif
+
+    // bubble_fence.cpp
+#if MODE_DRONE_SHOW_ENABLED && AP_FENCE_ENABLED
+    void bubble_fence_check();
 #endif
 
     // heli.cpp
@@ -1053,9 +1078,6 @@ private:
 #endif
 #if MODE_GUIDED_ENABLED
     ModeGuided mode_guided;
-#if MODE_DRONE_SHOW_ENABLED
-    ModeDroneShow mode_drone_show;
-#endif
 #if AP_SCRIPTING_ENABLED
     // Custom modes registered at runtime
     ModeGuidedCustom *mode_guided_custom[5];
@@ -1106,10 +1128,16 @@ private:
 #if MODE_TURTLE_ENABLED
     ModeTurtle mode_turtle;
 #endif
+#if MODE_DRONE_SHOW_ENABLED
+    ModeDroneShow mode_drone_show;
+#endif
 
     // mode.cpp
     Mode *mode_from_mode_num(const Mode::Number mode);
     void exit_mode(Mode *&old_flightmode, Mode *&new_flightmode);
+
+    // force_disarm.cpp
+    void force_disarm_without_questions(const AP_Arming::Method method);
 
     bool started_rate_thread;
     bool using_rate_thread;

@@ -26,7 +26,7 @@ void AP_Periph_FW::handle_RTCMStream(CanardInstance* canard_instance, CanardRxTr
     if (uavcan_equipment_gnss_RTCMStream_decode(transfer, &req)) {
         return;
     }
-    gps.handle_gps_rtcm_fragment(0, req.data.data, req.data.len);
+    gps.handle_gps_rtcm_fragment(MAVLINK_COMM_0, 0, req.data.data, req.data.len);
 }
 
 /*
@@ -151,7 +151,7 @@ void AP_Periph_FW::can_gps_update(void)
         if (gps.horizontal_accuracy(hacc)) {
             pkt.covariance.data[0] = pkt.covariance.data[1] = sq(hacc);
         }
-    
+
         float vacc;
         if (gps.vertical_accuracy(vacc)) {
             pkt.covariance.data[2] = sq(vacc);
@@ -174,7 +174,7 @@ void AP_Periph_FW::can_gps_update(void)
                          &buffer[0],
                          total_size);
     }
-    
+
     /*
       send aux packet
      */
@@ -226,7 +226,7 @@ void AP_Periph_FW::can_gps_update(void)
         uint32_t yaw_time_ms;
         if (gps.gps_yaw_deg(yaw_deg, yaw_acc_deg, yaw_time_ms) && yaw_time_ms != last_gps_yaw_ms) {
             last_gps_yaw_ms = yaw_time_ms;
-            
+
             ardupilot_gnss_Heading heading {};
             heading.heading_valid = true;
             heading.heading_accuracy_valid = is_positive(yaw_acc_deg);

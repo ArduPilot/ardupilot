@@ -35,13 +35,15 @@ def build_skybrush(bld):
 def build(bld):
     vehicle = bld.path.name
     libs = [vehicle + '_libs']
+    show_libraries = []
     if show_enabled(bld):
+        show_libraries = ['AC_BubbleFence', 'AC_DroneShowManager', 'AC_HardFence']
         build_skybrush(bld)
         libs.append('libskybrush')
     bld.ap_stlib(
         name=vehicle + '_libs',
         ap_vehicle=vehicle,
-        ap_libraries=bld.ap_common_vehicle_libraries() + [
+        ap_libraries=bld.ap_common_vehicle_libraries() + show_libraries + [
             'AC_AttitudeControl',
             'AC_InputManager',
             'AC_PrecLand',

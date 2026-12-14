@@ -149,7 +149,7 @@ const AP_Param::Info Copter::var_info[] = {
     // @Param: FLTMODE1
     // @DisplayName: Flight Mode 1
     // @Description: Flight mode when pwm of Flightmode channel(FLTMODE_CH) is <= 1230
-    // @Values: 0:Stabilize,1:Acro,2:AltHold,3:Auto,4:Guided,5:Loiter,6:RTL,7:Circle,9:Land,11:Drift,13:Sport,14:Flip,15:AutoTune,16:PosHold,17:Brake,18:Throw,19:Avoid_ADSB,20:Guided_NoGPS,21:Smart_RTL,22:FlowHold,23:Follow,24:ZigZag,25:SystemID,26:Heli_Autorotate,27:Auto RTL,28:Turtle,127:Show
+    // @Values: 0:Stabilize,1:Acro,2:AltHold,3:Auto,4:Guided,5:Loiter,6:RTL,7:Circle,9:Land,11:Drift,13:Sport,14:Flip,15:AutoTune,16:PosHold,17:Brake,18:Throw,19:Avoid_ADSB,20:Guided_NoGPS,21:Smart_RTL,22:FlowHold,23:Follow,24:ZigZag,25:SystemID,26:Heli_Autorotate,27:Auto RTL,28:Turtle,127:DroneShow
     // @User: Standard
     GSCALAR(flight_mode1, "FLTMODE1",               (uint8_t)FLIGHT_MODE_1),
 
@@ -574,12 +574,6 @@ const AP_Param::Info Copter::var_info[] = {
     // @Group: CC
     // @Path: ../libraries/AC_CustomControl/AC_CustomControl.cpp
     GOBJECT(custom_control, "CC", AC_CustomControl),
-#endif
-
-#if MODE_DRONE_SHOW_ENABLED
-    // @Group: SHOW_
-    // @Path: mode_drone_show.cpp
-    GOBJECT(mode_drone_show, "SHOW_", ModeDroneShow),
 #endif
 
     // @Group:
@@ -1011,8 +1005,17 @@ const AP_Param::GroupInfo ParametersG2::var_info[] = {
     // extend to a new group
     AP_SUBGROUPEXTENSION("", 61, ParametersG2, var_info2),
 
-    // ID 62 is reserved for the SHOW_... parameters from the Skybrush fork at
-    // https://github.com/skybrush-io/ardupilot
+#if MODE_DRONE_SHOW_ENABLED
+    // @Group: SHOW_
+    // @Path: ../libraries/AC_DroneShowManager/AC_DroneShowManager.cpp
+    //
+    // This is group 62; it is intentional as we don't want to assign ourselves
+    // a new group ID when new groups are added by the ArduCopter developers.
+    // Group 63 is used as a sentinel element in AP_Param.cpp so that won't
+    // work. Don't try it; the value of the variable at index 3 in this group
+    // will be lost every time the drone is rebooted.
+    AP_SUBGROUPINFO(drone_show_manager, "SHOW_", 62, ParametersG2, AC_DroneShowManager),
+#endif
 
     AP_GROUPEND
 };
@@ -1236,6 +1239,10 @@ ParametersG2::ParametersG2(void) :
 
 #if WEATHERVANE_ENABLED
     ,weathervane()
+#endif
+#if MODE_DRONE_SHOW_ENABLED
+    ,mode_drone_show_ptr(&copter.mode_drone_show)
+    ,drone_show_manager()
 #endif
 #if MODE_RTL_ENABLED
     ,mode_rtl_ptr(&copter.mode_rtl)
