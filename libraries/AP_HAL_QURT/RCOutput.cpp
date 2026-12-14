@@ -262,24 +262,24 @@ void RCOutput::send_receive(void)
     }
 }
 
-std::string RCOutput::board_id_to_name(uint16_t board_id)
+const char *RCOutput::board_id_to_name(uint16_t board_id)
 {
     switch (board_id) {
-    case 31: return std::string("ModalAi 4-in-1 ESC V2 RevB (M0049)");
-    case 32: return std::string("Blheli32 4-in-1 ESC Type A (Tmotor F55A PRO F051)");
-    case 33: return std::string("Blheli32 4-in-1 ESC Type B (Tmotor F55A PRO G071)");
-    case 34: return std::string("ModalAi 4-in-1 ESC (M0117-1)");
-    case 35: return std::string("ModalAi I/O Expander (M0065)");
-    case 36: return std::string("ModalAi 4-in-1 ESC (M0117-3)");
-    case 37: return std::string("ModalAi 4-in-1 ESC (M0134-1)");
-    case 38: return std::string("ModalAi 4-in-1 ESC (M0134-3)");
-    case 39: return std::string("ModalAi 4-in-1 ESC (M0129-1)");
-    case 40: return std::string("ModalAi 4-in-1 ESC (M0129-3)");
-    case 41: return std::string("ModalAi 4-in-1 ESC (M0134-6)");
-    case 42: return std::string("ModalAi 4-in-1 ESC (M0138-1)");
-    case 44: return std::string("ModalAi 4-in-1 ESC (M0129-6)");
+    case 31: return "ModalAi 4-in-1 ESC V2 RevB (M0049)";
+    case 32: return "Blheli32 4-in-1 ESC Type A (Tmotor F55A PRO F051)";
+    case 33: return "Blheli32 4-in-1 ESC Type B (Tmotor F55A PRO G071)";
+    case 34: return "ModalAi 4-in-1 ESC (M0117-1)";
+    case 35: return "ModalAi I/O Expander (M0065)";
+    case 36: return "ModalAi 4-in-1 ESC (M0117-3)";
+    case 37: return "ModalAi 4-in-1 ESC (M0134-1)";
+    case 38: return "ModalAi 4-in-1 ESC (M0134-3)";
+    case 39: return "ModalAi 4-in-1 ESC (M0129-1)";
+    case 40: return "ModalAi 4-in-1 ESC (M0129-3)";
+    case 41: return "ModalAi 4-in-1 ESC (M0134-6)";
+    case 42: return "ModalAi 4-in-1 ESC (M0138-1)";
+    case 44: return "ModalAi 4-in-1 ESC (M0129-6)";
 
-    default: return std::string("Unknown Board");
+    default: return "Unknown Board";
     }
 }
 
@@ -301,7 +301,7 @@ void RCOutput::handle_version_feedback(const struct extended_version_info &pkt)
 
     // Dump all the version information
     DEV_PRINTF("VOXL_ESC: Board ID: %i\n", pkt.id);
-    DEV_PRINTF("VOXL_ESC: Board Type : %i: %s\n", hw_ver, board_id_to_name(hw_ver).c_str());
+    DEV_PRINTF("VOXL_ESC: Board Type : %i: %s\n", hw_ver, board_id_to_name(hw_ver));
 
     DEV_PRINTF("VOXL_ESC: Unique ID  : 0x%02X%02X%02X%02X%02X%02X%02X%02X%02X%02X%02X%02X\n",
                pkt.unique_id[11], pkt.unique_id[10], pkt.unique_id[9], pkt.unique_id[8],

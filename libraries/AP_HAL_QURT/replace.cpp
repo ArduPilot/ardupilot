@@ -1,6 +1,8 @@
 #include <stdio.h>
 #include <stdint.h>
+#include <stdarg.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 #include <sys/types.h>
 #include <sys/stat.h>
@@ -28,9 +30,8 @@ extern "C" {
         //usleep(20000);
     }
 
-    /**
-       QURT doesn't have strnlen()
-    **/
+#ifndef AP_QURT_OPEN_TOOLCHAIN
+    // Only the SDK build needs these replacements. Public builds use Picolibc.
     size_t strnlen(const char *s, size_t max)
     {
         size_t len;
@@ -116,24 +117,18 @@ extern "C" {
         return ret;
     }
 
-    int pthread_cond_init(pthread_cond_t *cond, pthread_condattr_t *attr)
+    // The SDK's strdup allocates from a different heap than __wrap_free.
+    char *__wrap_strdup(const char *s)
     {
-        return 0;
+        return strndup(s, strlen(s));
     }
+#endif
 
     // INVESTIGATE: What is this needed on QURT?
     int apfs_rename(const char *oldpath, const char *newpath)
     {
         return 0;
     }
-
-    // INVESTIGATE: Seems important :-)
-    int ArduPilot_main(int argc, const char *argv[])
-    {
-        return 0;
-    }
-
-    char *__wrap_strdup(const char *s);
 }
 
 extern "C" int qurt_ardupilot_main(int argc, char* const argv[]);
@@ -242,14 +237,6 @@ int __wrap_printf(const char *fmt, ...)
     qurt_printf_to_host(buf);
 
     return 0;
-}
-
-/*
-  free() on strdup return on QURT causes a memory fault
- */
-char *__wrap_strdup(const char *s)
-{
-    return strndup(s, strlen(s));
 }
 
 /*

@@ -7,28 +7,26 @@
 #include <unistd.h>
 #include <dirent.h>
 
-#include <types.h>
-#include <dirent.h>
 #include "ap_host/src/protocol.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-/*
-  work around broken headers
- */
+#ifndef AP_QURT_OPEN_TOOLCHAIN
+// Missing declarations in the SDK headers.
 size_t strnlen(const char *s, size_t maxlen);
 char *strndup(const char *s, size_t n);
 int asprintf(char **, const char *, ...);
 off_t lseek(int, off_t, int);
 DIR *opendir (const char *);
 int unlink(const char *pathname);
+pid_t getpid (void);
+#endif
+
+// Picolibc declares memmem only with GNU extensions enabled.
 void *memmem(const void *haystack, size_t haystacklen,
              const void *needle, size_t needlelen);
-
-//typedef int32_t pid_t;
-pid_t getpid (void);
 
 void HAP_printf(const char *file, int line, const char *fmt, ...);
 
