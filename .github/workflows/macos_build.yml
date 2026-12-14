@@ -137,7 +137,8 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-latest
+    # The hosted arm64 pool repeatedly timed out before assigning either job.
+    runs-on: macos-15-intel
     strategy:
       fail-fast: false  # don't cancel if a job from the matrix fails
       matrix:
@@ -169,8 +170,8 @@ jobs:
         uses: actions/cache@v5
         with:
           path: ~/.ccache
-          key: ${{github.workflow}}-ccache-${{matrix.config}}-${{steps.ccache_cache_timestamp.outputs.timestamp}}
-          restore-keys: ${{github.workflow}}-ccache-${{matrix.config}} # restore ccache from either previous build on this branch or on master
+          key: ${{github.workflow}}-ccache-${{runner.arch}}-${{matrix.config}}-${{steps.ccache_cache_timestamp.outputs.timestamp}}
+          restore-keys: ${{github.workflow}}-ccache-${{runner.arch}}-${{matrix.config}}-
       - name: setup ccache
         run: |
           . .github/workflows/ccache.env
