@@ -32,6 +32,10 @@ static FATFS SDC_FS; // FATFS object
 static HAL_Semaphore sem;
 #endif
 static bool sdcard_running;
+// a card that fails to start takes seconds to fail again while callers hold
+// the filesystem lock, so a failed start is retried at most this often
+#define SDCARD_RETRY_INTERVAL_MS 5000
+static uint32_t last_failed_start_ms;
 #endif
 
 #if HAL_USE_SDC
@@ -228,11 +232,17 @@ bool sdcard_retry(void)
     const bool sdcard_was_running = sdcard_running;
 #endif
     if (!sdcard_running) {
+        if (last_failed_start_ms != 0 &&
+            AP_HAL::millis() - last_failed_start_ms < SDCARD_RETRY_INTERVAL_MS) {
+            return false;
+        }
         if (sdcard_init()) {
 #if AP_FILESYSTEM_FILE_WRITING_ENABLED
             // create APM directory
             AP::FS().mkdir("/APM");
 #endif
+        } else {
+            last_failed_start_ms = AP_HAL::millis();
         }
     }
 #if AP_CRASHDUMP_FATFS_ENABLED && (HAL_USE_SDC || \
