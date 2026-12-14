@@ -14,6 +14,10 @@
  */
 #pragma once
 
+#include "AP_InertialSensor_config.h"
+
+#if AP_INERTIALSENSOR_LSM303AGR_ENABLED
+
 #include <AP_HAL/AP_HAL.h>
 #include <AP_HAL/Device.h>
 #include <Filter/LowPassFilter2p.h>
@@ -39,7 +43,8 @@ private:
                                 enum Rotation rotation);
 
     bool init();
-    void read_sensor();
+    void fifo_reset();
+    void read_fifo();
     void read_temperature();
 
     AP_HAL::OwnPtr<AP_HAL::Device> _dev;
@@ -49,3 +54,5 @@ private:
     uint16_t _temp_counter;
     LowPassFilter2pFloat _temp_filter;
 };
+
+#endif  // AP_INERTIALSENSOR_LSM303AGR_ENABLED

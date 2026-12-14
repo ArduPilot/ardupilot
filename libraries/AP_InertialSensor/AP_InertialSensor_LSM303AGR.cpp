@@ -24,9 +24,11 @@
   Datasheet: ST DocID027765 Rev 11
  */
 
-#include <AP_HAL/AP_HAL.h>
-
 #include "AP_InertialSensor_LSM303AGR.h"
+
+#if AP_INERTIALSENSOR_LSM303AGR_ENABLED
+
+#include <AP_HAL/AP_HAL.h>
 
 #include <utility>
 
@@ -39,9 +41,16 @@ extern const AP_HAL::HAL &hal;
 #define TEMP_CFG_REG_A                      0x1F
 #define CTRL_REG1_A                         0x20
 #define CTRL_REG4_A                         0x23
-#define STATUS_REG_A                        0x27
-#   define STATUS_REG_A_ZYXDA               (0x1 << 3)
+#define CTRL_REG5_A                         0x24
+#   define CTRL_REG5_A_FIFO_EN              (0x1 << 6)
 #define OUT_X_L_A                           0x28
+#define FIFO_CTRL_REG_A                     0x2E
+#   define FIFO_CTRL_REG_A_FM_BYPASS        (0x0 << 6)
+#   define FIFO_CTRL_REG_A_FM_STREAM        (0x2 << 6)
+#define FIFO_SRC_REG_A                      0x2F
+#   define FIFO_SRC_REG_A_OVRN              (0x1 << 6)
+#   define FIFO_SRC_REG_A_EMPTY             (0x1 << 5)
+#   define FIFO_SRC_REG_A_FSS_MASK          0x1F
 
 /*
   1.344 kHz, all three axes, and LPen clear so the output is high resolution -
@@ -62,13 +71,16 @@ extern const AP_HAL::HAL &hal;
 #define LSM303AGR_ACCEL_ODR_HZ              1344
 
 /*
-  the poll rate, which is also the rate samples are published at. With the
-  output data rate above it every poll finds a new sample, and a 400 Hz main
-  loop gets about two
+  how often the FIFO is emptied. With the output data rate above it every pass
+  finds one or two samples
  */
 #define LSM303AGR_POLL_HZ                   800
 static_assert(LSM303AGR_ACCEL_ODR_HZ > LSM303AGR_POLL_HZ,
               "every poll has to find a new sample");
+
+// the most samples taken from the FIFO in one pass, which only matters when
+// catching up
+#define LSM303AGR_MAX_SAMPLES               8
 
 // 3.90 mg per count at +/- 8 g in high resolution mode
 static constexpr float LSM303AGR_ACCEL_SCALE = 3.90f * 0.001f * GRAVITY_MSS;
@@ -153,7 +165,7 @@ bool AP_InertialSensor_LSM303AGR::init()
         return false;
     }
 
-    _dev->setup_checked_registers(3, 20);
+    _dev->setup_checked_registers(5, 20);
 
     // written again so it joins the checked set, and so the full scale and
     // resolution are settled before the output data rate starts a conversion
@@ -168,16 +180,19 @@ bool AP_InertialSensor_LSM303AGR::init()
     // this starts the measurements
     _dev->write_register(CTRL_REG1_A, CTRL_REG1_A_VALUE, true);
 
+    _dev->write_register(CTRL_REG5_A, CTRL_REG5_A_FIFO_EN, true);
+    fifo_reset();
+
     /*
-      a write is not acknowledged on SPI, so wait for a sample rather than
-      assume the two registers above took
+      a write is not acknowledged on SPI, so wait for a sample to reach the
+      FIFO rather than assume the registers above took
      */
     for (uint8_t tries = 0; tries < 5; tries++) {
         hal.scheduler->delay(10);
 
-        uint8_t status = 0;
-        if (_dev->read_registers(STATUS_REG_A, &status, 1) &&
-            (status & STATUS_REG_A_ZYXDA)) {
+        uint8_t fifo_src = 0;
+        if (_dev->read_registers(FIFO_SRC_REG_A, &fifo_src, 1) &&
+            !(fifo_src & FIFO_SRC_REG_A_EMPTY)) {
             /*
               seed the temperature here instead of leaving it to the periodic
               callback. update() publishes whatever this holds from the first
@@ -187,7 +202,7 @@ bool AP_InertialSensor_LSM303AGR::init()
 
               The reading is available by now for the same reason the sample
               above is: the temperature refreshes at the output data rate, and
-              the data ready bit says at least one of those cycles has passed
+              a sample in the FIFO says at least one of those cycles has passed
              */
             read_temperature();
             return true;
@@ -195,6 +210,18 @@ bool AP_InertialSensor_LSM303AGR::init()
     }
 
     return false;
+}
+
+/*
+  passing through bypass mode empties the FIFO. In stream mode it then keeps
+  the newest 32 samples
+ */
+void AP_InertialSensor_LSM303AGR::fifo_reset()
+{
+    _dev->write_register(FIFO_CTRL_REG_A, FIFO_CTRL_REG_A_FM_BYPASS);
+    _dev->write_register(FIFO_CTRL_REG_A, FIFO_CTRL_REG_A_FM_STREAM, true);
+
+    notify_accel_fifo_reset(accel_instance);
 }
 
 /*
@@ -214,37 +241,50 @@ void AP_InertialSensor_LSM303AGR::read_temperature()
 
 void AP_InertialSensor_LSM303AGR::start()
 {
-    if (!_imu.register_accel(accel_instance, LSM303AGR_POLL_HZ,
+    if (!_imu.register_accel(accel_instance, LSM303AGR_ACCEL_ODR_HZ,
                              _dev->get_bus_id_devtype(DEVTYPE_ACC_LSM303AGR))) {
         return;
     }
 
     set_accel_orientation(accel_instance, _rotation);
 
-    // slower than the output data rate, so every pass reads the newest sample
-    // and the ones the part produced in between are dropped - the FIFO is unused
     _dev->register_periodic_callback(1000000UL / LSM303AGR_POLL_HZ,
-                                     FUNCTOR_BIND_MEMBER(&AP_InertialSensor_LSM303AGR::read_sensor, void));
+                                     FUNCTOR_BIND_MEMBER(&AP_InertialSensor_LSM303AGR::read_fifo, void));
 }
 
-void AP_InertialSensor_LSM303AGR::read_sensor()
+void AP_InertialSensor_LSM303AGR::read_fifo()
 {
     struct PACKED {
-        uint8_t status;
         int16_t x;
         int16_t y;
         int16_t z;
-    } data;
+    } data[LSM303AGR_MAX_SAMPLES];
 
-    // STATUS_REG_A sits directly below the output registers, so the status and
-    // all six data bytes come back in one auto-incrementing burst
-    static_assert(STATUS_REG_A + 1 == OUT_X_L_A, "sample read must be contiguous");
+    uint8_t fifo_src = 0;
+    uint8_t num_samples = 0;
 
-    if (!_dev->read_registers(STATUS_REG_A, (uint8_t *)&data, sizeof(data))) {
+    if (!_dev->read_registers(FIFO_SRC_REG_A, &fifo_src, 1)) {
+        _inc_accel_error_count(accel_instance);
         return;
     }
 
-    if (data.status & STATUS_REG_A_ZYXDA) {
+    if (fifo_src & FIFO_SRC_REG_A_OVRN) {
+        // samples have been lost. Expected on the first pass, as the FIFO
+        // fills in the 24 ms after init()
+        fifo_reset();
+    } else if (!(fifo_src & FIFO_SRC_REG_A_EMPTY)) {
+        num_samples = MIN(fifo_src & FIFO_SRC_REG_A_FSS_MASK, LSM303AGR_MAX_SAMPLES);
+    }
+
+    // the address wraps from OUT_Z_H_A back to OUT_X_L_A, so one burst takes
+    // several samples, oldest first (DocID027765 Rev 11 section 4.4.6)
+    if (num_samples > 0 &&
+        !_dev->read_registers(OUT_X_L_A, (uint8_t *)data, num_samples * sizeof(data[0]))) {
+        _inc_accel_error_count(accel_instance);
+        num_samples = 0;
+    }
+
+    for (uint8_t i = 0; i < num_samples; i++) {
         /*
           in high resolution mode the output is 12 bits left justified in the
           16, so it needs an arithmetic shift down rather than a scale.
@@ -253,13 +293,11 @@ void AP_InertialSensor_LSM303AGR::read_sensor()
           datasheet (figure 2) is left handed, so the board's rotation cannot
           be reasoned about from the datasheet axes alone
          */
-        Vector3f accel(data.x >> 4, data.y >> 4, -(data.z >> 4));
+        Vector3f accel(data[i].x >> 4, data[i].y >> 4, -(data[i].z >> 4));
         accel *= LSM303AGR_ACCEL_SCALE;
 
         _rotate_and_correct_accel(accel_instance, accel);
-        // the FIFO is unused and the poll above is not locked to the output
-        // rate, so the interval between samples varies
-        _notify_new_accel_raw_sample(accel_instance, accel, AP_HAL::micros64());
+        _notify_new_accel_raw_sample(accel_instance, accel);
     }
 
     if (++_temp_counter >= LSM303AGR_TEMP_DECIMATION) {
@@ -289,3 +327,5 @@ bool AP_InertialSensor_LSM303AGR::update()
 
     return true;
 }
+
+#endif  // AP_INERTIALSENSOR_LSM303AGR_ENABLED
