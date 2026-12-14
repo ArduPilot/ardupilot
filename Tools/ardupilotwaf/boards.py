@@ -106,6 +106,11 @@ class Board:
         if param_metadata and param_metadata not in ('xz', 'gz'):
             cfg.fatal(f"PARAM_METADATA must be xz or gz, not {param_metadata!r}")
         env.PARAM_METADATA = param_metadata or False
+        # "env PARAM_METADATA_FILTER 1" documents only the parameters the build
+        # has, found by walking a first link's var_info tables;
+        # PARAM_METADATA_KEEP lists prefixes of parameters scripts add
+        if cfg.env.PARAM_METADATA_FILTER and not param_metadata:
+            cfg.fatal("PARAM_METADATA_FILTER needs PARAM_METADATA")
         if env.PARAM_METADATA:
             env.DEFINES.update(AP_PARAM_METADATA_ENABLED=1)
 
