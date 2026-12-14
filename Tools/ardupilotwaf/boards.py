@@ -106,7 +106,7 @@ class Board:
             zero_init_flag = '-flifetime-dse=1'
         env.CXXFLAGS += [zero_init_flag]
         # Board configure_env methods may replace LINKFLAGS, so add this here
-        # to preserve the same behaviour during LTO. QURT invokes hexagon-link
+        # to preserve the same behaviour during LTO. QuRT invokes ld.lld
         # directly, which does not accept compiler flags.
         if env.BOARD_CLASS != 'QURT':
             env.LINKFLAGS += [zero_init_flag]
@@ -566,9 +566,7 @@ class Board:
                 ]
 
         if cfg.env.TOOLCHAIN == "custom":
-            # the QURT board stuff should be extracting the compiler
-            # version properly.  In the meantime, here's a really
-            # awesome thing:
+            # Custom toolchains manage their own compiler flags.
             use_prefix_map = False
 
         if use_prefix_map:
@@ -1623,18 +1621,57 @@ class QURTBoard(Board):
         self.with_can = False
 
     def configure(self, cfg):
-        # load hwdef, extract toolchain from cfg.env:
         cfg.load('qurt')
         super().configure(cfg)
 
+    def check_clang_version(self, ctx):
+        # Older Hexagon backends can drop the shift mask in Bitmask::clear().
+        minimum = (23, 1, 8)
+        required = '.'.join(map(str, minimum))
+
+        def check_version(compiler):
+            version = 'missing'
+            if os.path.isfile(compiler):
+                cmd = [compiler, '--target=hexagon-unknown-elf', '-dumpversion']
+                version = ctx.cmd_and_log(cmd, quiet=Context.BOTH).strip()
+            if not re.fullmatch(r'\d+\.\d+\.\d+', version) or tuple(map(int, version.split('.'))) < minimum:
+                ctx.fatal(f"QuRT builds require Clang {required} or newer ({compiler} is {version}). "
+                          "See libraries/AP_HAL_QURT/README.md")
+            return tuple(version.split('.'))
+
+        check_version(ctx.env.COMPILER_CXX)
+        return check_version(ctx.env.COMPILER_CC)
+
+    def check_qurt_support(self, ctx):
+        root = ctx.env.QURT_ROOT
+        hint = "See libraries/AP_HAL_QURT/README.md"
+        if not root or not os.path.isfile(os.path.join(root, 'ABI')):
+            ctx.fatal(f"Missing QuRT support. Set QURT_ROOT and reconfigure. {hint}")
+        with open(os.path.join(root, 'ABI'), encoding='ascii') as marker:
+            if marker.read().strip() != 'voxl-qurt-v66-1':
+                ctx.fatal(f"Incompatible QuRT support in {root}. {hint}")
+        for path in ('include/qurt.h', 'include/pthread.h', 'libcxx/__config_site',
+                     'picolibc/picolibc.h', 'picolibc/include/stdio.h', 'lib/libpicolibc.a',
+                     'lib/imports/libc.so', 'lib/imports/libgcc.so'):
+            if not os.path.isfile(os.path.join(root, path)):
+                ctx.fatal(f"Missing {root}/{path}. {hint}")
+
     def configure_toolchain(self, cfg):
-        cfg.env.CXX_NAME = 'gcc'
-        cfg.env.HEXAGON_SDK_DIR = "/opt/hexagon-sdk/4.1.0.4-lite"
-        cfg.env.CC_VERSION = ('4','1','0')
-        cfg.env.TOOLCHAIN_DIR = cfg.env.HEXAGON_SDK_DIR + "/tools/HEXAGON_Tools/8.4.05/Tools"
-        cfg.env.COMPILER_CC = cfg.env.TOOLCHAIN_DIR + "/bin/hexagon-clang"
-        cfg.env.COMPILER_CXX = cfg.env.TOOLCHAIN_DIR + "/bin/hexagon-clang++"
-        cfg.env.LINK_CXX = cfg.env.HEXAGON_SDK_DIR + "/tools/HEXAGON_Tools/8.4.05/Tools/bin/hexagon-link"
+        cfg.env.CXX_NAME = 'clang'
+        cfg.env.CC_NAME = 'clang'
+        cfg.env.QURT_ROOT = os.path.abspath(os.path.expanduser(os.environ.get('QURT_ROOT', '~/.local/opt/qurt')))
+        self.check_qurt_support(cfg)
+        cfg.msg("QuRT support", cfg.env.QURT_ROOT)
+
+        llvm = os.environ.get('LLVM_ROOT', '~/.local/opt/qurt-llvm-23/lib/llvm-23')
+        cfg.env.TOOLCHAIN_DIR = os.path.abspath(os.path.expanduser(llvm))
+        bindir = os.path.join(cfg.env.TOOLCHAIN_DIR, 'bin')
+        cfg.env.COMPILER_CC = os.path.join(bindir, 'clang')
+        cfg.env.COMPILER_CXX = os.path.join(bindir, 'clang++')
+        cfg.env.CC_VERSION = self.check_clang_version(cfg)
+        cfg.find_program('llvm-nm', path_list=[bindir], var='NM')
+        cfg.env.LINK_CXX = os.path.join(bindir, 'ld.lld')
+        cfg.env.AR = os.path.join(bindir, 'llvm-ar')
         cfg.env.CXX = ["ccache", cfg.env.COMPILER_CXX]
         cfg.env.CC = ["ccache", cfg.env.COMPILER_CC]
         cfg.env.CXX_TGT_F = ['-c', '-o']
@@ -1645,7 +1682,6 @@ class QURTBoard(Board):
         cfg.env.CCLNK_TGT_F = ['-o']
         cfg.env.CPPPATH_ST = '-I%s'
         cfg.env.DEFINES_ST = '-D%s'
-        cfg.env.AR = cfg.env.HEXAGON_SDK_DIR + "/tools/HEXAGON_Tools/8.4.05/Tools/bin/hexagon-ar"
         cfg.env.ARFLAGS = 'rcs'
         cfg.env.cxxstlib_PATTERN = 'lib%s.a'
         cfg.env.cstlib_PATTERN = 'lib%s.a'
@@ -1655,20 +1691,24 @@ class QURTBoard(Board):
         cfg.env.STLIBPATH_ST = '-L%s'
         cfg.env.STLIB_MARKER = ''
         cfg.env.STLIB_ST = '-l%s'
-        cfg.env.LDFLAGS = [
-            '-lgcc',
-            cfg.env.TOOLCHAIN_DIR + '/target/hexagon/lib/v66/G0/pic/finiS.o'
-        ]
+        cfg.env.LDFLAGS = []
 
     def configure_env(self, cfg, env):
         super().configure_env(cfg, env)
 
         env.BOARD_CLASS = "QURT"
-        env.HEXAGON_APP = "libardupilot.so"
-        env.INCLUDES += [cfg.env.HEXAGON_SDK_DIR + "/rtos/qurt/computev66/include/qurt"]
-        env.INCLUDES += [cfg.env.HEXAGON_SDK_DIR + "/rtos/qurt/computev66/include/posix"]
-
-        CFLAGS = "-MD -mv66 -fPIC -mcpu=hexagonv66 -G0 -fdata-sections -ffunction-sections -fomit-frame-pointer -fmerge-all-constants -fno-signed-zeros -fno-trapping-math -freciprocal-math -fno-math-errno -fno-strict-aliasing -fvisibility=hidden -fno-rtti -fmath-errno"
+        support = cfg.env.QURT_ROOT
+        env.INCLUDES += [support + "/include", support + "/libcxx"]
+        c_headers = ['-isystem' + support + '/picolibc', '-isystem' + support + '/picolibc/include']
+        env.CFLAGS += c_headers
+        env.CXXFLAGS += ['-nostdinc++', '-isystem' + cfg.env.TOOLCHAIN_DIR + '/include/c++/v1',
+                         '-include', 'utility'] + c_headers
+        CFLAGS = (
+            "-MD -mv66 -fPIC -mcpu=hexagonv66 -G0 -fdata-sections -ffunction-sections -fomit-frame-pointer "
+            "-fmerge-all-constants -fno-signed-zeros -fno-trapping-math -freciprocal-math -fno-strict-aliasing "
+            "-fvisibility=hidden -fno-rtti -fmath-errno --target=hexagon-unknown-elf -D_FORTIFY_SOURCE=0 "
+            "-Wno-ignored-pragmas -Wno-gnu-folding-constant"
+        )
         if not cfg.options.disable_Werror:
             CFLAGS += " -Werror"
         env.CXXFLAGS += CFLAGS.split()
@@ -1681,26 +1721,22 @@ class QURTBoard(Board):
         )
 
         env.LINKFLAGS = [
-            "-march=hexagon",
-            "-mcpu=hexagonv66",
-            "-shared",
-            "-call_shared",
-            "-G0",
-            cfg.env.TOOLCHAIN_DIR + "/target/hexagon/lib/v66/G0/pic/initS.o",
-            f"-L{cfg.env.TOOLCHAIN_DIR}/target/hexagon/lib/v66/G0/pic",
-            "-Bsymbolic",
-            cfg.env.TOOLCHAIN_DIR + "/target/hexagon/lib/v66/G0/pic/libgcc.a",
+            "-m", "hexagonelf", "-shared", "-G0",
+            "-z", "max-page-size=4096", "-z", "common-page-size=4096",
+            "-z", "separate-loadable-segments", "-Bsymbolic",
+            "-init=_init", "-fini=_fini", "--undefined=_init", "--undefined=_fini",
             "--wrap=malloc",
             "--wrap=calloc",
             "--wrap=free",
             "--wrap=printf",
-            "--wrap=strdup",
+            "--wrap=realloc",
             "--wrap=__stack_chk_fail",
-            "-lc"
         ]
 
         if cfg.env.CONSISTENT_BUILDS:
-            env.LINKFLAGS += ["-no-threads"]
+            # Pass build-id directly to LLD, without the compiler driver's -Wl, prefix.
+            env.LDFLAGS = [f for f in env.LDFLAGS if f != '-Wl,--build-id=none']
+            env.LINKFLAGS += ["--threads=1", "--build-id=none"]
 
         if not cfg.env.DEBUG:
             add_optimisation(env, '-O3')
@@ -1710,6 +1746,21 @@ class QURTBoard(Board):
         ]
 
     def build(self, bld):
+        # A cached configuration may still point at an older compiler.
+        self.check_clang_version(bld)
+        self.check_qurt_support(bld)
+        lib = os.path.join(bld.env.QURT_ROOT, 'lib')
+        imports = [os.path.join(lib, 'imports', name) for name in ('libc.so', 'libgcc.so')]
+        archive = os.path.join(lib, 'libpicolibc.a')
+        bld.env.QURT_LINK_INPUTS = imports + [archive]
+        # Only firmware links have a .ctors section. Keep Picolibc after
+        # the objects and its symbols private to the DSP shared object.
+        bld.env.LINKFLAGS += [
+            "--defsym=__qurt_ctors_start=ADDR(.ctors)",
+            "--defsym=__qurt_ctors_end=ADDR(.ctors)+SIZEOF(.ctors)",
+            "--no-as-needed", *imports, "--as-needed", "--exclude-libs=libpicolibc.a",
+        ]
+        bld.env.LDFLAGS += [archive]
         super().build(bld)
         bld.load('qurt')
 
