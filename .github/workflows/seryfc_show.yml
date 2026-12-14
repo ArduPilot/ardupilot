@@ -1,0 +1,119 @@
+name: SeryFC SHOW Firmware
+
+on:
+  push:
+    branches:
+      - SeryFC-4.7-show
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: seryfc-show-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+
+  # SHOW 仿真测试
+  sitl-test:
+    name: SHOW SITL Test
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+
+    container:
+      image: ardupilot/ardupilot-dev-base:v0.1.3
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v6
+        with:
+          submodules: recursive
+
+      - name: Build SITL
+        shell: bash
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          export PATH="/github/home/.local/bin:$PATH"
+
+          ./waf configure --board sitl
+          ./waf copter -j4
+
+      - name: Run Skybrush SHOW test
+        shell: bash
+        run: |
+          export PATH="/github/home/.local/bin:$PATH"
+          export BUILDLOGS="$GITHUB_WORKSPACE/buildlogs"
+
+          mkdir -p "$BUILDLOGS"
+
+          Tools/autotest/autotest.py \
+            --speedup=5 \
+            test.Copter.SkybrushShow
+
+      - name: Upload test logs
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: SHOW-Test-Logs
+          path: buildlogs/
+          if-no-files-found: warn
+          retention-days: 14
+
+  # SeryFC 硬件固件编译
+  build-firmware:
+    name: Build SeryFC_1008A
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+
+    container:
+      image: ardupilot/ardupilot-dev-chibios:v0.1.3
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v6
+        with:
+          submodules: recursive
+
+      - name: Build firmware
+        shell: bash
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+          export PATH="/usr/lib/ccache:/opt/gcc-arm-none-eabi-10/bin:$PATH"
+          export PATH="/github/home/.local/bin:$PATH"
+
+          ./waf configure --board SeryFC_1008A
+          ./waf copter -j4
+
+      - name: Verify SHOW mode
+        shell: bash
+        run: |
+          export PATH="/opt/gcc-arm-none-eabi-10/bin:$PATH"
+
+          arm-none-eabi-nm -C \
+            build/SeryFC_1008A/bin/arducopter \
+            > build/firmware-symbols.txt
+
+          grep -F 'ModeDroneShow::run()' \
+            build/firmware-symbols.txt
+
+      - name: Prepare firmware
+        shell: bash
+        run: |
+          mkdir -p firmware
+
+          cp build/SeryFC_1008A/bin/arducopter.apj \
+            firmware/SeryFC_1008A-SHOW.apj
+
+          cd firmware
+          sha256sum SeryFC_1008A-SHOW.apj > SHA256SUMS.txt
+
+      - name: Upload firmware
+        uses: actions/upload-artifact@v6
+        with:
+          name: SeryFC_1008A-SHOW-${{ github.sha }}
+          path: firmware/
+          if-no-files-found: error
+          retention-days: 30

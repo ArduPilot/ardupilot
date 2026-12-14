@@ -1,0 +1,7 @@
+# SeryFC_1008A defaults. Verify battery reading against a multimeter.
+# Voltage only. PC0 ADC1_INP10, R36 10k / R34 1.5k.
+BATT_MONITOR 3
+BATT_VOLT_PIN 10
+BATT_VOLT_MULT 7.666667
+# The UART8 module protocol has not been established.
+SERIAL5_PROTOCOL -1

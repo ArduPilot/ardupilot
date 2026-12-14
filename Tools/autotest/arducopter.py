@@ -13815,6 +13815,64 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
         self.progress("Sprayer OK")
 
+    def SkybrushShow(self):
+        """Reject corrupt shows and fly the single-aircraft hover fixture."""
+        fixture_dir = pathlib.Path(self.rootdir()) / "modules/libskybrush/test/fixtures"
+        show = pathlib.Path("collmot/show.skyb")
+        created_dir = not show.parent.exists()
+        show.parent.mkdir(exist_ok=True)
+        # Exclusive creation protects any existing rehearsal file in this directory.
+        with show.open("xb"):
+            pass
+        try:
+            self.change_mode("STABILIZE")
+            self.zero_throttle()
+            self.wait_ready_to_arm()
+            shutil.copyfile(fixture_dir / "forward_left_back_v2_invalid_chksum.skyb", show)
+            self.run_cmd_do_set_mode(127, want_result=mavutil.mavlink.MAV_RESULT_FAILED)
+            shutil.copyfile(fixture_dir / "hover_3m.skyb", show)
+            self.run_cmd_do_set_mode(127)
+            position = self.assert_receive_message("GLOBAL_POSITION_INT")
+            self.set_parameters({
+                "SHOW_ORIGIN_LAT": position.lat,
+                "SHOW_ORIGIN_LNG": position.lon,
+                "SHOW_ORIENTATION": 0,
+                "SHOW_START_TIME": -1,
+            })
+            self.arm_vehicle()
+            self.run_cmd(mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, p7=2.5)
+            self.wait_altitude(2.5, 3.6, relative=True, minimum_duration=3, timeout=15)
+            self.wait_mode("LAND", timeout=25)
+            self.wait_disarmed()
+
+            self.start_subtest("Scheduled flight in a rotated show frame")
+            shutil.copyfile(fixture_dir / "forward_left_back.skyb", show)
+            self.run_cmd_do_set_mode(127)
+            pad = self.mav.location()
+            self.set_parameters({
+                "SHOW_ORIGIN_LAT": round(pad.lat * 1e7),
+                "SHOW_ORIGIN_LNG": round(pad.lng * 1e7),
+                "SHOW_ORIENTATION": 90,
+            })
+            self.wait_ready_to_arm()
+            now = self.assert_receive_message("SYSTEM_TIME").time_unix_usec // 1000000
+            # Simulated GPS uses the GPS epoch and an 18-second UTC offset.
+            start_of_show = (now - 315964800 + 18 + 7) % 604800
+            self.set_parameter("SHOW_START_TIME", start_of_show)
+            self.arm_vehicle()
+            self.set_parameter("SHOW_START_AUTH", 1)
+            self.wait_altitude(8, 11, relative=True, timeout=25)
+            # At t=25s the file specifies x=10 m, y=5 m. Rotating the
+            # positive X axis east puts the vehicle 5 m north and 10 m east.
+            midpoint = self.offset_location_ne(pad, 5, 10)
+            self.wait_distance_to_location(midpoint, 0, 2, timeout=30)
+            self.wait_mode("LAND", timeout=40)
+            self.wait_disarmed()
+        finally:
+            show.unlink()
+            if created_dir:
+                show.parent.rmdir()
+
     def tests1a(self):
         '''return list of all tests'''
         ret = super(AutoTestCopter, self).tests()  # about 5 mins and ~20 initial tests from autotest/vehicle_test_suite.py
@@ -13823,6 +13881,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
              self.NavDelayAbsTime,
              self.NavDelay,
              self.GuidedSubModeChange,
+             self.SkybrushShow,
              self.MAV_CMD_CONDITION_YAW,
              self.LoiterToAlt,
              self.PayloadPlaceMission,

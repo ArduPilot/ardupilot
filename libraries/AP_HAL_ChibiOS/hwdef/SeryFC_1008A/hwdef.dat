@@ -1,0 +1,217 @@
+# 未被本文件显式配置的引脚，统一初始化成“输出低电平 + 下拉”。
+# 目的是避免上电瞬间引脚悬空，导致电调/舵机误动作。
+DEFAULTGPIO OUTPUT LOW PULLDOWN
+
+# 芯片系列 + 具体型号，决定用哪套启动文件、Flash/RAM 布局和引脚复用表
+MCU STM32H7xx STM32H743xx
+
+# 板卡 ID（bootloader 与固件靠它互相识别）。
+# 正式发布前要在 Tools/AP_Bootloader/board_types.txt 申请正式 ID，
+# 且必须与 hwdef-bl.dat 保持一致。
+APJ_BOARD_ID AP_HW_SERYFC_1008A
+
+# 外部晶振 16 MHz，PLL 分频与串口波特率都由它推导
+OSCILLATOR_HZ 16000000
+
+# Flash 总量 2 MB
+FLASH_SIZE_KB 2048
+
+# 前 128 KB 留给 bootloader，飞控固件从 128 KB 处开始
+FLASH_RESERVE_START_KB 128
+
+# ChibiOS 系统节拍（1 kHz systick）使用的定时器。
+STM32_ST_USE_TIMER 5
+
+# 使用备用 RAM 映射（与 PX4 风格 bootloader 配合时的内存布局）
+env USE_ALT_RAM_MAP 1
+# 编译优化等级，交给 waf
+env OPTIMIZE -O2
+
+# ------------------------------ USB ------------------------------
+PA11 OTG_FS_DM OTG1          # USB FS 的 D-
+PA12 OTG_FS_DP OTG1          # USB FS 的 D+
+PA9  VBUS INPUT OPENDRAIN    # USB VBUS 检测，开漏输入
+
+# ------------------------------ 调试口 ------------------------------
+PA13 JTMS-SWDIO SWD          # SWD 数据
+PA14 JTCK-SWCLK SWD          # SWD 时钟
+
+# ------------------------------ 串口 ------------------------------
+# SERIAL_ORDER 的顺序就是 SERIALn 参数的编号，改顺序等于改所有参数的物理含义。
+# 实际映射：SERIAL0=USB  SERIAL1=UART7(TELEM1)  SERIAL2=USART3(TELEM2)
+#          SERIAL3=USART1(GPS1) SERIAL4=UART8(板载模块) SERIAL5=USART6(TELEM3)
+#          SERIAL6=USART2(LoRa)
+SERIAL_ORDER OTG1 UART7 USART3 USART1 UART8 USART6 USART2
+
+PD8 USART3_TX USART3         # TELEM2 发送
+PD9 USART3_RX USART3         # TELEM2 接收
+PC6 USART6_TX USART6         # TELEM3 发送
+PC7 USART6_RX USART6         # TELEM3 接收
+PB6 USART1_TX USART1 NODMA   # GPS1 发送，NODMA=该串口不用 DMA
+PA10 USART1_RX USART1 NODMA  # GPS1 接收
+PE8 UART7_TX UART7 NODMA     # TELEM1 发送
+PE7 UART7_RX UART7 NODMA     # TELEM1 接收
+PE1 UART8_TX UART8           # 板载 UART8 模块发送
+PE0 UART8_RX UART8           # 板载 UART8 模块接收
+
+# 把 SERIAL4（=UART8）的默认协议设为 MAVLink2，省得手动改参数
+define DEFAULT_SERIAL4_PROTOCOL SerialProtocol_MAVLink2
+
+# ------------------------------ 模拟输入 / 电池 ------------------------------
+# 引脚 + 标签 + ADC 实例 + SCALE(n)：
+#   SCALE(1) 表示 hwdef 不做换算，比例交给 BATT_VOLT_MULT 参数
+#   SCALE(2) 表示硬件 2 倍分压，读数需乘 2
+PC0 BATT_VOLTAGE_SENS ADC1 SCALE(1)   # 电池电压，PC0 = ADC1 通道 10
+PA4 VSYS_SENSE        ADC1 SCALE(2)   # 系统 5V 监测
+PC5 VDD_3V3_SENSE     ADC1 SCALE(2)   # 3.3V 监测
+
+define HAL_BATT_MONITOR_DEFAULT 3     # 3 = 仅模拟电压监测（无电流）
+define HAL_BATT_VOLT_PIN 10           # 电压采样用 ADC 通道 10（即 PC0）
+define HAL_BATT_CURR_PIN -1           # -1 = 没有电流采样
+define HAL_BATT_VOLT_SCALE 7.6666667  # 分压比 (10k+1.5k)/1.5k ≈ 7.667
+define HAL_BATT_CURR_SCALE 17.0       # 电流比例，CURR_PIN=-1 时不生效
+
+# ------------------------------ 电源使能 / 加热 ------------------------------
+PA15 SENSOR_PWR_EN OUTPUT HIGH    # TPS7A8001 传感器电源轨，高电平使能
+PB2  VDD_3V3_IMU_EN OUTPUT HIGH   # IMU 3.3V 电源使能
+
+PA2  HEATER_EN OUTPUT LOW GPIO(80)  # 加热丝控制脚，默认关；GPIO(80) 是软件可寻址的虚拟编号
+define HAL_HEATER_GPIO_PIN 80       # 加热驱动绑定到虚拟 GPIO 80（须与上面括号一致）
+define HAL_HEATER_GPIO_ON 1         # 高电平 = 开加热
+
+define HAL_HAVE_IMU_HEATER 1        # 告诉固件“板上有 IMU 加热”，才会启用温控
+define HAL_IMU_TEMP_DEFAULT 45      # 目标温度 45 ℃
+define HAL_IMUHEAT_P_DEFAULT 50     # 温控 PID 的 P
+define HAL_IMUHEAT_I_DEFAULT 0.07   # 温控 PID 的 I
+define AP_HEATER_IMU_INSTANCE 1     # 温控对象：第 2 个 IMU（0 基）
+
+# ------------------------------ PWM 输出 ------------------------------
+# 格式：引脚 定时器通道 定时器 PWM(输出序号) GPIO(虚拟编号) [BIDIR]
+# PWM(n) 的 n 就是 SERVOn 的编号；GPIO(n) 用于 Relay/GPIO 类参数。
+# BIDIR 表示该通道支持双向 DShot；每对通道（CH1/CH2、CH3/CH4）只需标一个，
+# 因为输入捕获资源每对只有一份，所以这里只标了 CH1 和 CH3。
+PE9  TIM1_CH1 TIM1 PWM(1) GPIO(50) BIDIR   # CH1
+PE11 TIM1_CH2 TIM1 PWM(2) GPIO(51)         # CH2
+PE13 TIM1_CH3 TIM1 PWM(3) GPIO(52) BIDIR   # CH3
+PE14 TIM1_CH4 TIM1 PWM(4) GPIO(53)         # CH4
+PD14 TIM4_CH3 TIM4 PWM(5) GPIO(54)         # CH5
+PD15 TIM4_CH4 TIM4 PWM(6) GPIO(55)         # CH6
+PA0  TIM2_CH1 TIM2 PWM(7) GPIO(56)         # CH7
+PA1  TIM2_CH2 TIM2 PWM(8) GPIO(57)         # CH8
+#define BOARD_PWM_COUNT_DEFAULT 8
+
+# ------------------------------ 传感器就绪（DRDY）脚 ------------------------------
+# 只声明成输入即可；当前驱动主要轮询读取，留着方便以后接中断。
+PC13 BMI088_EXT_ACC_DRDY  INPUT
+PB5  BMI088_EXT_GYRO_DRDY INPUT
+PD11 ICM42688_DRDY        INPUT
+PC15 BMI088_ACC_DRDY      INPUT
+PC14 BMI088_GYRO_DRDY     INPUT
+define HAL_DEFAULT_INS_FAST_SAMPLE 7 #位掩码 0b111：三个 IMU 全部开启快速采样（需要 DMA）
+# ------------------------------ SPI1（外置 IMU 子板） ------------------------------
+PA5 SPI1_SCK SPI1    # SPI1 时钟
+PA6 SPI1_MISO SPI1   # SPI1 主入从出
+PA7 SPI1_MOSI SPI1   # SPI1 主出从入
+PE3  BMI088_EXT_ACC_CS  CS    # 外置 IMU 加速度片选
+PE4  BMI088_EXT_GYRO_CS CS    # 外置 IMU 陀螺片选
+PD10 ICM42688_CS CS           # ICM42688 片选
+SPIDEV bmi088_ext_a SPI1 DEVID1  BMI088_EXT_ACC_CS  MODE3 1*MHZ  4*MHZ
+SPIDEV bmi088_ext_g SPI1 DEVID2  BMI088_EXT_GYRO_CS MODE3 1*MHZ  4*MHZ
+SPIDEV icm42688     SPI4 DEVID3  ICM42688_CS        MODE3 2*MHZ  8*MHZ
+IMU BMI088       SPI:bmi088_ext_a SPI:bmi088_ext_g ROTATION_ROLL_180
+IMU Invensensev3 SPI:icm42688                      ROTATION_ROLL_180
+# ------------------------------ SPI2（板载 FRAM） ------------------------------
+# PC2/PC3 在封装上是 PC2_C/PC3_C 双焊盘脚，复位时模拟开关默认闭合，可当数字口用。
+PD3 SPI2_SCK SPI2    # SPI2 时钟
+PC2 SPI2_MISO SPI2   # SPI2 主入从出
+PC3 SPI2_MOSI SPI2   # SPI2 主出从入
+PD4 FRAM_CS CS       # FRAM 片选
+# 格式：SPIDEV 名字 总线 DEVID序号 片选标签 模式 低速时钟 高速时钟
+SPIDEV ramtron      SPI2 DEVID10 FRAM_CS            MODE3 5*MHZ  5*MHZ
+define HAL_WITH_RAMTRON 1     # 启用 FRAM 作为参数存储
+define HAL_STORAGE_SIZE 16384 # 参数区大小（33 个 1 KB 的 Flash 扇区会占满 32 KB FRAM）
+
+# ------------------------------ SPI3（板载 MS5611 气压计） ------------------------------
+PC10 SPI3_SCK SPI3    # SPI3 时钟
+PC11 SPI3_MISO SPI3   # SPI3 主入从出
+PC12 SPI3_MOSI SPI3   # SPI3 主出从入
+PD2 MS5611_CS CS      # 气压计片选（PS 引脚接地 → SPI 模式）
+SPIDEV ms5611       SPI3 DEVID1  MS5611_CS          MODE3 20*MHZ 20*MHZ
+BARO MS5611 SPI:ms5611  # 驱动 MS5611，设备名引用上面的 SPIDEV
+
+# ------------------------------ SPI4（板载 BMI088） ------------------------------
+PE2 SPI4_SCK SPI4    # SPI4 时钟
+PE5 SPI4_MISO SPI4   # SPI4 主入从出
+PE6 SPI4_MOSI SPI4   # SPI4 主出从入
+PE12 BMI088_ACC_CS CS   # 加速度计片选
+PE10 BMI088_GYRO_CS CS  # 陀螺仪片选
+SPIDEV bmi088_a     SPI4 DEVID1  BMI088_ACC_CS      MODE3 1*MHZ  4*MHZ
+SPIDEV bmi088_g     SPI4 DEVID2  BMI088_GYRO_CS     MODE3 1*MHZ  4*MHZ
+# 一条 IMU 需要“加速度 + 陀螺”两个设备一起给；ROTATION_NONE 待贴片方向确认后再改
+IMU BMI088       SPI:bmi088_a     SPI:bmi088_g     ROTATION_ROLL_180
+
+# ------------------------------ I2C ------------------------------
+# bit0=I2C1、bit2=I2C3 标记为“板载内部总线”，影响内部器件探测范围
+define HAL_I2C_INTERNAL_MASK 5
+
+PB8 I2C1_SCL I2C1     # I2C1 时钟（同时引到 GPS1 连接器）
+PB7 I2C1_SDA I2C1     # I2C1 数据
+PB10 I2C2_SCL I2C2    # I2C2 时钟
+PB11 I2C2_SDA I2C2    # I2C2 数据
+PA8 I2C3_SCL I2C3     # I2C3 时钟（板载 SPL06 用）
+PC9 I2C3_SDA I2C3     # I2C3 数据
+PD12 I2C4_SCL I2C4    # I2C4 时钟
+PD13 I2C4_SDA I2C4    # I2C4 数据
+# 逻辑总线编号 0..3，对应 I2C1..I2C4；所以 "I2C:2:0x77" 指的是 I2C3
+I2C_ORDER I2C1 I2C2 I2C3 I2C4
+define STM32_I2C_USE_DMA FALSE   # I2C 不走 DMA，把 DMA 流留给 SPI/SD
+
+# ------------------------------ 罗盘 ------------------------------
+# 待确认 CAD0/CAD1 上下拉与贴片方向。
+# 待确认：若 IST8310 装在 GPS 模块上（外置），这里应改为 I2C:ALL_EXTERNAL:0x0E true。
+COMPASS IST8310 I2C:0:0x0E false ROTATION_NONE
+#ArduPilot：停止扫描探测、禁用板载 IST8310 内置罗盘（朝向：Pitch180）
+define AP_COMPASS_IST8310_INTERNAL_BUS_PROBING_ENABLED 0
+# 待确认 SPL06 的 CSB 为高且 SDO 决定地址后再放开下面这行（0x76/0x77 二选一）
+BARO SPL06 I2C:2:0x77
+
+# ------------------------------ RC 输入 / 蜂鸣器 ------------------------------
+PB1 TIM3_CH4 TIM3 RCININT PULLDOWN LOW   # RC 输入：定时器输入捕获 + 中断，下拉，默认低
+PB9 TIM17_CH1 TIM17 GPIO(77) ALARM       # 蜂鸣器，虚拟 GPIO 77
+# safety switch
+PB0 SAFETY_IN INPUT PULLDOWN
+define HAL_HAVE_SAFETY_SWITCH 1
+# USART2 LoRa RX
+PA3 USART2_RX USART2
+# GPS PPS input
+PC8 GPS_PPS_RESERVED INPUT
+
+# ------------------------------ microSD（四线 SDMMC2） ------------------------------
+PB14 SDMMC2_D0 SDMMC2    # 数据线 0
+PB15 SDMMC2_D1 SDMMC2    # 数据线 1
+PB3  SDMMC2_D2 SDMMC2    # 数据线 2
+PB4  SDMMC2_D3 SDMMC2    # 数据线 3
+PD6  SDMMC2_CK SDMMC2    # 时钟
+PD7  SDMMC2_CMD SDMMC2   # 命令线
+define FATFS_HAL_DEVICE SDCD2   # 源码默认用 SDCD1，这里指定第二个 SD 控制器
+define HAL_OS_FATFS_IO 1        # 打开文件系统（日志 / 脚本 / 地形数据）
+
+
+PB12 CAN2_RX CAN2
+PB13 CAN2_TX CAN2
+CAN_ORDER 2      # 只用 CAN2 时写 2（逻辑接口 0 映射到 FDCAN2）
+
+# ------------------------------ DMA 优先级 ------------------------------
+# 靠前的先拿 DMA 流，排最后的可能分不到；SPI4/SPI1 是 IMU，优先级最高
+DMA_PRIORITY SPI4* SPI1* TIM1* SPI2* SDMMC* USART6* ADC* UART* USART*
+
+# ------------------------------ 构建产物开关 ------------------------------
+env BUILD_ABIN True      # 额外生成 .abin（Web 刷机 / 部分地面站用）
+env HAVE_INTEL_HEX True  # 额外生成 .hex（Mission Planner 用）
+
+# ------------------------------ 板载目录 ------------------------------
+define HAL_BOARD_LOG_DIRECTORY "/APM/LOGS"          # SD 卡日志目录
+define HAL_BOARD_TERRAIN_DIRECTORY "/APM/TERRAIN"   # 地形数据目录
+
+# Skybrush choreography playback
+define HAL_ENABLE_DRONE_SHOW 1

@@ -29,6 +29,7 @@ PayloadPlace Mode::payload_place;
 #endif
 
 // return the static controller object corresponding to supplied mode
+//枚举映射到单例模式实例，因此模式切换只是替换对象指针，而不是一堆分支的“面条代码”
 Mode *Copter::mode_from_mode_num(const Mode::Number mode)
 {
 
@@ -62,6 +63,10 @@ Mode *Copter::mode_from_mode_num(const Mode::Number mode)
 #if MODE_GUIDED_ENABLED
         case Mode::Number::GUIDED:
             return &mode_guided;
+#if MODE_DRONE_SHOW_ENABLED
+        case Mode::Number::DRONE_SHOW:
+            return &mode_drone_show;
+#endif
 #endif
 
         case Mode::Number::LAND:
@@ -234,6 +239,9 @@ uint32_t Copter::get_available_mode_enabled_mask() const
 #endif
 #if MODE_GUIDED_ENABLED
         &copter.mode_guided,
+#if MODE_DRONE_SHOW_ENABLED
+        &copter.mode_drone_show,
+#endif
 #endif
         &copter.mode_land,
 #if MODE_RTL_ENABLED

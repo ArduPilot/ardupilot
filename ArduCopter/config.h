@@ -174,6 +174,13 @@
 
 //////////////////////////////////////////////////////////////////////////////
 // Guided mode - control vehicle's position or angles from GCS
+#ifndef HAL_ENABLE_DRONE_SHOW
+# define HAL_ENABLE_DRONE_SHOW 0
+#endif
+#ifndef MODE_DRONE_SHOW_ENABLED
+# define MODE_DRONE_SHOW_ENABLED (MODE_GUIDED_ENABLED && (CONFIG_HAL_BOARD == HAL_BOARD_SITL || HAL_ENABLE_DRONE_SHOW))
+#endif
+
 #ifndef MODE_GUIDED_ENABLED
 # define MODE_GUIDED_ENABLED 1
 #endif
@@ -568,6 +575,10 @@
 
 #if MODE_FOLLOW_ENABLED && !AP_AVOIDANCE_ENABLED
   #error Follow Mode relies on AP_AVOIDANCE_ENABLED which is disabled
+#endif
+
+#if MODE_DRONE_SHOW_ENABLED && !MODE_GUIDED_ENABLED
+# error SHOW mode requires Guided mode
 #endif
 
 #if MODE_AUTO_ENABLED && !MODE_GUIDED_ENABLED

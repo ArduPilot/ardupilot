@@ -104,8 +104,7 @@ public:
 
         // Mode number 30 reserved for "offboard" for external/lua control.
 
-        // Mode number 127 reserved for the "drone show mode" in the Skybrush
-        // fork at https://github.com/skybrush-io/ardupilot
+        DRONE_SHOW = 127,   // Skybrush choreographed flight
     };
 
     // constructor
@@ -1237,6 +1236,10 @@ private:
     // guided mode is paused or not
     bool _paused;
 };
+
+#if MODE_DRONE_SHOW_ENABLED
+#include "mode_drone_show.h"
+#endif
 
 #if AP_SCRIPTING_ENABLED
 // Mode which behaves as guided with custom mode number and name

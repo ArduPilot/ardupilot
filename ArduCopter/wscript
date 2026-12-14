@@ -2,6 +2,15 @@
 
 def build(bld):
     vehicle = bld.path.name
+    skybrush = bld.srcnode.find_dir('modules/libskybrush')
+    bld.stlib(
+        name='libskybrush',
+        target='skybrush',
+        source=skybrush.ant_glob(['src/**/*.c', 'src/**/*.cpp'], excl='src/tools/**'),
+        includes=[skybrush.find_dir('include')],
+        export_includes=[skybrush.find_dir('include')],
+        defines=['NDEBUG'],
+    )
     bld.ap_stlib(
         name=vehicle + '_libs',
         ap_vehicle=vehicle,
@@ -31,13 +40,13 @@ def build(bld):
     bld.ap_program(
         program_name='arducopter',
         program_groups=['bin', 'copter'],
-        use=vehicle + '_libs',
+        use=[vehicle + '_libs', 'libskybrush'],
         defines=['FRAME_CONFIG=MULTICOPTER_FRAME'],
         )
 
     bld.ap_program(
         program_name='arducopter-heli',
         program_groups=['bin', 'heli'],
-        use=vehicle + '_libs',
+        use=[vehicle + '_libs', 'libskybrush'],
         defines=['FRAME_CONFIG=HELI_FRAME'],
         )

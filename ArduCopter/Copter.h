@@ -214,6 +214,7 @@ public:
     friend class ModeFlowHold;
     friend class ModeFollow;
     friend class ModeGuided;
+    friend class ModeDroneShow;
     friend class ModeLand;
     friend class ModeLoiter;
     friend class ModePosHold;
@@ -1052,6 +1053,9 @@ private:
 #endif
 #if MODE_GUIDED_ENABLED
     ModeGuided mode_guided;
+#if MODE_DRONE_SHOW_ENABLED
+    ModeDroneShow mode_drone_show;
+#endif
 #if AP_SCRIPTING_ENABLED
     // Custom modes registered at runtime
     ModeGuidedCustom *mode_guided_custom[5];

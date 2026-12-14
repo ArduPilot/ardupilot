@@ -1394,6 +1394,9 @@ uint8_t GCS_MAVLINK_Copter::send_available_mode(uint8_t index) const
 #endif
 #if MODE_GUIDED_ENABLED
         &copter.mode_guided,
+#if MODE_DRONE_SHOW_ENABLED
+        &copter.mode_drone_show,
+#endif
 #endif
         &copter.mode_land,
 #if MODE_RTL_ENABLED
