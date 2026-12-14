@@ -95,7 +95,10 @@ public:
 
     static const uint16_t VIDEO_CHANNELS[MAX_BANDS][VTX_MAX_CHANNELS];
 
-    static uint16_t get_frequency_mhz(uint8_t band, uint8_t channel) { return VIDEO_CHANNELS[band][channel]; }
+    // the frequency of a band and channel, 0 for one there is not
+    static uint16_t get_frequency_mhz(uint8_t band, uint8_t channel) {
+        return (band < MAX_BANDS && channel < VTX_MAX_CHANNELS) ? VIDEO_CHANNELS[band][channel] : 0;
+    }
     static bool get_band_and_channel(uint16_t freq, VideoBand& band, uint8_t& channel);
 
     void set_frequency_mhz(uint16_t freq) { _current_frequency = freq; }
