@@ -23691,6 +23691,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.WaitAndMaintainAttitude_RCFlight,
             self.HomeCircleInclusionFence_MultipleHomeCircle,
             self.HomeCircleInclusionFence_Avoidance,
+            self.ExclusionCircleFence_Avoidance_Stop,
             self.HomeAltResetTest,
             self.EK3_PerCoreLogging,
             self.EK3_PerCoreLoggingGated,
@@ -24810,6 +24811,99 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             minimum_duration=20,
         )
         self.wait_groundspeed(0, 0.5, timeout=15)
+        self.set_rc(2, 1500)
+        self.do_RTL()
+
+    def ExclusionCircleFence_Avoidance_Stop(self):
+        '''Avoidance BEHAVIOR_STOP halts vehicle outside exclusion circle without breaching'''
+        circle_radius = 5
+        fence_margin = 2
+        self.set_parameters({
+            "FENCE_ENABLE": 0,
+            "FENCE_TYPE": 4,
+            "FENCE_ACTION": 1,   # RTL on breach
+            "FENCE_MARGIN": fence_margin,
+            "AVOID_ENABLE": 1,   # AC_AVOID_STOP_AT_FENCE
+            "AVOID_BEHAVE": 1,   # stop
+            "LOIT_ACC_MAX_M": 2.0,
+        })
+        self.takeoff(10, mode='LOITER')
+        self.reach_heading_manual(0)
+
+        # Measure actual start pose after takeoff/yaw and place the exclusion
+        # circle at (fwd=75m, right=9m) relative to that pose.
+        start_loc = self.get_location()
+        start_yaw_rad = math.radians(self.get_heading())
+        fwd_m = 75.0
+        right_m = 9.0
+        north_m = fwd_m * math.cos(start_yaw_rad) - right_m * math.sin(start_yaw_rad)
+        east_m = fwd_m * math.sin(start_yaw_rad) + right_m * math.cos(start_yaw_rad)
+        circle_center = self.offset_location_ne(start_loc, north_m, east_m)
+        self.upload_fences_from_locations([
+            (mavutil.mavlink.MAV_CMD_NAV_FENCE_CIRCLE_EXCLUSION, {
+                "radius": circle_radius,
+                "loc": circle_center,
+            }),
+        ])
+        self.set_parameter("FENCE_ENABLE", 1)
+
+        # Accelerate forward to build a stopping vector longer than the circle
+        # diameter, then bank right toward the circle so the stopping segment
+        # impales through (radius + margin).
+        self.set_rc(2, 1000)
+        t_accel_start = self.get_sim_time()
+        while self.get_sim_time() - t_accel_start < 20:
+            if not self.mode_is("LOITER", poll=False):
+                raise NotAchievedException("Unexpected mode change during acceleration")
+            if self.get_distance(self.get_location(), start_loc) >= 35.0:
+                break
+            self.delay_sim_time(0.1, reason="wait for 35m run-in")
+        else:
+            raise NotAchievedException("Vehicle did not travel 35m from start_loc within timeout")
+
+        self.set_rc(1, 1800)
+        self.set_rc(2, 1100)
+
+        tstart = self.get_sim_time()
+        min_dist = float("inf")
+        low_speed_since = None
+        while self.get_sim_time() - tstart < 30:
+            if not self.mode_is("LOITER", poll=False):
+                raise NotAchievedException("Vehicle breached exclusion fence (mode changed from LOITER)")
+            loc = self.get_location()
+            dist = self.get_distance(loc, circle_center)
+            min_dist = min(min_dist, dist)
+            if dist < circle_radius:
+                raise NotAchievedException(
+                    f"Vehicle entered exclusion circle: dist={dist:.2f}m < radius={circle_radius}m"
+                )
+            msg = self.mav.recv_match(type='VFR_HUD', blocking=True, timeout=1)
+            if msg is not None and msg.groundspeed < 0.5 and dist < 20.0:
+                if low_speed_since is None:
+                    low_speed_since = self.get_sim_time()
+                elif self.get_sim_time() - low_speed_since >= 1.5:
+                    break
+            else:
+                low_speed_since = None
+        else:
+            raise NotAchievedException("Vehicle did not maintain low speed near exclusion circle within timeout")
+
+        stop_boundary = circle_radius + fence_margin
+        final_dist = self.get_distance(self.get_location(), circle_center)
+        min_dist = min(min_dist, final_dist)
+        if min_dist < circle_radius:
+            raise NotAchievedException(
+                f"Vehicle entered exclusion circle: min_dist={min_dist:.2f}m < radius={circle_radius}m"
+            )
+        self.progress(
+            f"Stopped outside exclusion circle: final_dist={final_dist:.2f}m, "
+            f"min_dist={min_dist:.2f}m, target={stop_boundary:.2f}m"
+        )
+        if final_dist < stop_boundary - 1.5 or final_dist > stop_boundary + 3.0:
+            raise NotAchievedException(
+                f"Expected stop near {stop_boundary:.2f}m, got {final_dist:.2f}m"
+            )
+        self.set_rc(1, 1500)
         self.set_rc(2, 1500)
         self.do_RTL()
 
