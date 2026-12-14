@@ -777,7 +777,7 @@ private:
     // fuse synthetic sideslip measurement of zero
     void FuseSideslip();
 
-    // zero specified state variances and covariances in state covariance matrix
+    // zero specified state variances and covariances (row and column) in state covariance matrix
     void zeroStatesVarCov(uint8_t first, uint8_t last);
 
     // Reset the stored output history to current data
