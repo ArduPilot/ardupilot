@@ -55,6 +55,9 @@ enum class Register {
 #define IS31FL3193_LED_CONTROL_OUT_ALL     0x07       // D2:D0 = OUT3:OUT1, all on
 #define IS31FL3193_DATA_UPDATE_KEY         0x00       // the datasheet asks for 0x00
 
+// how often the configuration and colour are re-sent while the colour is steady
+#define IS31FL3193_RESEND_INTERVAL_MS      1000
+
 IS31FL3193::IS31FL3193(uint8_t bus, uint8_t addr)
     : RGBLed(IS31FL3193_LED_OFF, IS31FL3193_LED_BRIGHT, IS31FL3193_LED_MEDIUM, IS31FL3193_LED_DIM)
     , _bus(bus)
@@ -116,9 +119,9 @@ bool IS31FL3193::write_leds(void)
     /*
       The configuration is re-sent with every colour, not just once at startup.
       Software shutdown is the state this part powers up in, so any reset of it
-      puts it back there, and from then on the LED stays dark with nothing in
-      the driver to notice or undo it. Re-sending costs four register writes
-      per colour change, which is a few per second.
+      puts it back there and the LED goes dark. The part can not be read, so
+      the driver has no way to notice. _timer() calls this at least once a
+      second, which brings the LED back.
      */
     if (!_dev->write_register(uint8_t(Register::SHUTDOWN), IS31FL3193_SHUTDOWN_EN_ALL_NORMAL) ||
         !_dev->write_register(uint8_t(Register::LED_MODE), IS31FL3193_LED_MODE_PWM_CONTROL) ||
@@ -149,9 +152,11 @@ bool IS31FL3193::write_leds(void)
 
 void IS31FL3193::_timer(void)
 {
-    if (!_need_update) {
+    const uint32_t now_ms = AP_HAL::millis();
+    if (!_need_update && now_ms - _last_write_ms < IS31FL3193_RESEND_INTERVAL_MS) {
         return;
     }
+    _last_write_ms = now_ms;
 
     // clear the request before writing, so a colour set while the write is in
     // flight raises it again and goes out on the next tick. Raise it again on

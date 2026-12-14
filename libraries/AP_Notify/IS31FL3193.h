@@ -50,6 +50,7 @@ private:
     // starts at off because NEW_NOTHROW returns zeroed memory.
     bool _need_update;
     uint8_t rgb[3];
+    uint32_t _last_write_ms;
 };
 
 #endif  // AP_NOTIFY_IS31FL3193_ENABLED
