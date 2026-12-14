@@ -399,6 +399,9 @@ AP_HW_SkyroninL431                   1320
 # IDs 1330-1339 reserved for Nyxtronics
 AP_HW_NYXTRONICS_NYX405V1            1330
 
+# IDs 1340-1349 reserved for SIYI
+AP_HW_SIYI-UniFC-6-PICO2             1340
+
 AP_HW_FlysparkF4                     1361
 
 # IDs 1362-1369 reserved for SparkNavi
@@ -770,6 +773,7 @@ AP_HW_SKYDROID-S3_ODID              11300
 AP_HW_CUBEORANGEPLUS_ODID           11063
 AP_HW_SIYI_N7_ODID                  11123
 AP_HW_SIYI-UniFC-6-PICO_ODID        11215
+AP_HW_SIYI-UniFC-6-PICO2_ODID       11340
 
 AP_HW_AET-H743-AIR_ODID             12509
 AP_HW_AET-U7_ODID                   12510
