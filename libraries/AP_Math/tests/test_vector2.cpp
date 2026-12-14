@@ -335,6 +335,83 @@ TEST(Vector2Test, circle_segment_intersectionx)
                     ));
     EXPECT_EQ(intersection_d, Vector2d(-1.0, 0.0));
 
+    // Non-central diagonal chord Impale: crosses circle at (-4, 3) and (3, 4)
+    EXPECT_TRUE(Vector2f::circle_segment_intersection(
+                    Vector2f{-11.0f, 2.0f}, // seg start
+                    Vector2f{10.0f, 5.0f},  // seg end
+                    Vector2f{0.0f, 0.0f},   // circle center
+                    5.0f,                   // circle radius
+                    intersection
+                    ));
+    EXPECT_NEAR(intersection.x, -4.0f, 1e-5f);
+    EXPECT_NEAR(intersection.y, 3.0f, 1e-5f);
+
+    // Poke: starts outside circle and ends inside
+    EXPECT_TRUE(Vector2f::circle_segment_intersection(
+                    Vector2f{-2.0f, 0.0f}, // seg start
+                    Vector2f{0.0f, 0.0f},  // seg end
+                    Vector2f{0.0f, 0.0f},  // circle center
+                    1.0f,                  // circle radius
+                    intersection
+                    ));
+    EXPECT_EQ(intersection, Vector2f(-1.0f, 0.0f));
+
+    // Off-center ExitWound: starts inside circle and exits
+    EXPECT_TRUE(Vector2f::circle_segment_intersection(
+                    Vector2f{3.5f, 3.0f},  // seg start
+                    Vector2f{7.0f, 3.0f},  // seg end
+                    Vector2f{4.0f, 3.0f},  // circle center
+                    1.5f,                  // circle radius
+                    intersection
+                    ));
+    EXPECT_EQ(intersection, Vector2f(5.5f, 3.0f));
+
+    // Tangent intersection (delta == 0)
+    EXPECT_TRUE(Vector2f::circle_segment_intersection(
+                    Vector2f{-2.0f, 0.0f}, // seg start
+                    Vector2f{2.0f, 0.0f},  // seg end
+                    Vector2f{0.0f, 1.0f},  // circle center
+                    1.0f,                  // circle radius
+                    intersection
+                    ));
+    EXPECT_EQ(intersection, Vector2f(0.0f, 0.0f));
+
+    // Zero-length segment (a == 0) returns false
+    EXPECT_FALSE(Vector2f::circle_segment_intersection(
+                     Vector2f{1.0f, 0.0f}, // seg start
+                     Vector2f{1.0f, 0.0f}, // seg end
+                     Vector2f{0.0f, 0.0f}, // circle center
+                     1.0f,                 // circle radius
+                     intersection
+                     ));
+
+    // FallShort: segment aimed at circle but ends before reaching it
+    EXPECT_FALSE(Vector2f::circle_segment_intersection(
+                     Vector2f{-5.0f, 0.0f}, // seg start
+                     Vector2f{-2.0f, 0.0f}, // seg end
+                     Vector2f{0.0f, 0.0f},  // circle center
+                     1.0f,                  // circle radius
+                     intersection
+                     ));
+
+    // Past: segment starts and ends past the circle
+    EXPECT_FALSE(Vector2f::circle_segment_intersection(
+                     Vector2f{2.0f, 0.0f}, // seg start
+                     Vector2f{5.0f, 0.0f}, // seg end
+                     Vector2f{0.0f, 0.0f}, // circle center
+                     1.0f,                 // circle radius
+                     intersection
+                     ));
+
+    // CompletelyInside: segment lies entirely inside the circle
+    EXPECT_FALSE(Vector2f::circle_segment_intersection(
+                     Vector2f{-0.5f, 0.0f}, // seg start
+                     Vector2f{0.5f, 0.0f},  // seg end
+                     Vector2f{0.0f, 0.0f},  // circle center
+                     1.0f,                  // circle radius
+                     intersection
+                     ));
+
 }
 
 TEST(Vector2Test, point_on_segmentx)
