@@ -115,6 +115,17 @@ TEST(Bitmask, SetAll63) { bitmask_setall<63>(); }
 TEST(Bitmask, SetAll64) { bitmask_setall<64>(); }
 TEST(Bitmask, SetAll65) { bitmask_setall<65>(); }
 
+TEST(Bitmask, ClearAcrossWords)
+{
+    Bitmask<101> bits;
+    for (uint16_t i = 0; i < bits.size(); i++) {
+        bits.setall();
+        bits.clear(i);
+        EXPECT_FALSE(bits.get(i)) << i;
+        EXPECT_EQ(bits.size() - 1, bits.count()) << i;
+    }
+}
+
 template<int N>
 void bitmask_assignment(void)
 {
