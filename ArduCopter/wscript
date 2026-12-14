@@ -1,7 +1,24 @@
 #!/usr/bin/env python3
 
-def build(bld):
-    vehicle = bld.path.name
+def show_enabled(bld):
+    # Match config.h defaults and explicit build-option overrides.
+    defines = dict(item.split('=', 1) for item in bld.env.DEFINES if '=' in item)
+    hwdef = bld.bldnode.find_node('hwdef.h')
+    if hwdef:
+        for line in hwdef.read().splitlines():
+            fields = line.split()
+            if len(fields) == 3 and fields[0] == '#define':
+                defines[fields[1]] = fields[2]
+            elif len(fields) == 2 and fields[0] == '#undef':
+                defines.pop(fields[1], None)
+    if 'MODE_DRONE_SHOW_ENABLED' in defines:
+        return defines['MODE_DRONE_SHOW_ENABLED'] == '1'
+    return (defines.get('MODE_GUIDED_ENABLED') != '0' and
+            (defines.get('CONFIG_HAL_BOARD') == 'HAL_BOARD_SITL' or
+             defines.get('HAL_ENABLE_DRONE_SHOW') == '1'))
+
+
+def build_skybrush(bld):
     skybrush = bld.srcnode.find_dir('modules/libskybrush')
     bld.stlib(
         name='libskybrush',
@@ -10,7 +27,17 @@ def build(bld):
         includes=[skybrush.find_dir('include')],
         export_includes=[skybrush.find_dir('include')],
         defines=['NDEBUG'],
+        # libskybrush uses exact endpoint comparisons in its Bezier code.
+        cflags=['-Wno-error=float-equal'],
     )
+
+
+def build(bld):
+    vehicle = bld.path.name
+    libs = [vehicle + '_libs']
+    if show_enabled(bld):
+        build_skybrush(bld)
+        libs.append('libskybrush')
     bld.ap_stlib(
         name=vehicle + '_libs',
         ap_vehicle=vehicle,
@@ -40,13 +67,13 @@ def build(bld):
     bld.ap_program(
         program_name='arducopter',
         program_groups=['bin', 'copter'],
-        use=[vehicle + '_libs', 'libskybrush'],
+        use=libs[:],
         defines=['FRAME_CONFIG=MULTICOPTER_FRAME'],
         )
 
     bld.ap_program(
         program_name='arducopter-heli',
         program_groups=['bin', 'heli'],
-        use=[vehicle + '_libs', 'libskybrush'],
+        use=libs[:],
         defines=['FRAME_CONFIG=HELI_FRAME'],
         )
