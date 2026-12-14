@@ -22,6 +22,10 @@ void Sub::motors_output()
     motors.set_interlock(true);
     auto &srv = AP::srv();
     srv.cork();
+    if ((control_mode != Mode::Number::MOTOR_DETECT) && !ap.motor_test) {
+        // Dispatch AUV control-surface allocation before PWM calculation
+        g2.auv.output_control_surfaces();
+    }
     // with MOT_PWM_TYPE PWMRange or PWMAngle the thruster outputs
     // are scaled values that only become PWM in calc_pwm()
     SRV_Channels::calc_pwm();
