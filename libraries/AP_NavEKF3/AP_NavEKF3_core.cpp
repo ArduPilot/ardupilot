@@ -2003,8 +2003,7 @@ void NavEKF3_core::ConstrainVariances()
 
 // actually do fusion to update statesArray from Kfusion and P from KHP.
 // returns true and skips fusion if variances would be driven negative.
-// force skips this negative check; passing true is probably a bug!
-bool NavEKF3_core::FinishFusion(ftype innov, bool force /*= false*/)
+bool NavEKF3_core::FinishFusion(ftype innov)
 {
     // copy the KHP column to the row for each state with no gain so the full
     // correction is applied symmetrically to keep P valid. Some fusion steps
@@ -2018,12 +2017,10 @@ bool NavEKF3_core::FinishFusion(ftype innov, bool force /*= false*/)
         }
     }
 
-    if (!force) {
-        // Check that we are not going to drive any variances negative and skip the update if so
-        for (auto s=0; s<=stateIndexLim; s++) {
-            if (KHP[s][s] > P[s][s]) {
-                return true;
-            }
+    // Check that we are not going to drive any variances negative and skip the update if so
+    for (auto s=0; s<=stateIndexLim; s++) {
+        if (KHP[s][s] > P[s][s]) {
+            return true;
         }
     }
 

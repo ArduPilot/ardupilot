@@ -125,9 +125,6 @@ void NavEKF3_core::FuseAirspeed()
 
         // test the ratio before fusing data, forcing fusion if airspeed and position are timed out as we have no choice but to try and use airspeed to constrain error growth
         if (tas.dataDelayed.allowFusion && (isConsistent || (tasTimeout && posTimeout))) {
-            // restart the counter
-            tas.lastPassTime_ms = imuSampleTime_ms;
-
             // correct the covariance P = (I - K*H)*P = P - K*H*P. take advantage of
             // the zero elements of H to reduce the number of operations.
             for (unsigned i = 0; i<=stateIndexLim; i++) {
@@ -144,9 +141,16 @@ void NavEKF3_core::FuseAirspeed()
                 }
             }
 
-            // finish fusion from KHP and Kfusion
-            FinishFusion(tas.innov, true); // forcing fusion is probably a bug
+            // finish fusion from KHP and Kfusion, restarting the counter if it was not refused
+            if (FinishFusion(tas.innov)) {
+                faultStatus.bad_airspeed = true;
+            } else {
+                tas.lastPassTime_ms = imuSampleTime_ms;
+            }
         }
+    } else {
+        // not fusing, so a refused fusion's fault no longer applies
+        faultStatus.bad_airspeed = false;
     }
 }
 
@@ -172,6 +176,11 @@ void NavEKF3_core::SelectTasFusion()
         FuseAirspeed();
         tas.dataToFuse = false;
         tas.prevStepTime_ms = imuSampleTime_ms;
+    }
+
+    // clear a fault left by a refused fusion once airspeed has not been fused for a while
+    if (faultStatus.bad_airspeed && (imuSampleTime_ms - tas.prevStepTime_ms) > 1000) {
+        faultStatus.bad_airspeed = false;
     }
 }
 
@@ -216,6 +225,11 @@ void NavEKF3_core::SelectBetaDragFusion()
         }
         FuseSideslip();
         prevBetaDragStep_ms = imuSampleTime_ms;
+    }
+
+    // clear a fault left by a refused fusion once sideslip has not been fused for a while
+    if (faultStatus.bad_sideslip && (imuSampleTime_ms - prevBetaDragStep_ms) > 1000) {
+        faultStatus.bad_sideslip = false;
     }
 
 #if EK3_FEATURE_DRAG_FUSION
@@ -377,7 +391,12 @@ void NavEKF3_core::FuseSideslip()
         }
 
         // finish fusion from KHP and Kfusion
-        FinishFusion(innovBeta, true); // forcing fusion is probably a bug
+        if (FinishFusion(innovBeta)) {
+            faultStatus.bad_sideslip = true;
+        }
+    } else {
+        // not fusing, so a refused fusion's fault no longer applies
+        faultStatus.bad_sideslip = false;
     }
 }
 
@@ -629,8 +648,10 @@ void NavEKF3_core::FuseDragForces()
             }
         }
 
-        // finish fusion from KHP and Kfusion
-        FinishFusion(drag.innov[axis_index], true); // forcing fusion is probably a bug
+        // finish fusion from KHP and Kfusion, don't record a pass if it was refused
+        if (FinishFusion(drag.innov[axis_index])) {
+            return;
+        }
     }
 
     // record time of successful fusion

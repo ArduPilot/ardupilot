@@ -71,6 +71,9 @@ void NavEKF3_core::setWindMagStateLearningMode()
                                  PV_AidingMode != AID_NONE;
     if (!inhibitWindStates && !canEstimateWind) {
         inhibitWindStates = true;
+        // the wind fusions that set these faults no longer run, so don't leave them set
+        faultStatus.bad_airspeed = false;
+        faultStatus.bad_sideslip = false;
         lastAspdEstIsValid = false;
         updateStateIndexLim();
     } else if (inhibitWindStates && canEstimateWind &&
