@@ -295,6 +295,7 @@ void *Scheduler::_uart_thread(void *arg)
     while (!sched->_hal_initialized) {
         sched->delay_microseconds(1000);
     }
+    uint32_t last_heartbeat_ms = AP_HAL::millis();
     while (true) {
         sched->delay_microseconds(200);
 
@@ -315,6 +316,15 @@ void *Scheduler::_uart_thread(void *arg)
             for (auto *p = sm.registered_ports; p != nullptr; p = p->next) {
                 p->_timer_tick();
             }
+        }
+
+        // Keep the host link watchdog alive even with MAVLink streams disabled.
+        const uint32_t now_ms = AP_HAL::millis();
+        if (now_ms - last_heartbeat_ms >= 1000U) {
+            last_heartbeat_ms = now_ms;
+            struct qurt_rpc_msg msg {};
+            msg.msg_id = QURT_MSG_ID_HEARTBEAT;
+            qurt_rpc_send(msg);
         }
     }
     return nullptr;

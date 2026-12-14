@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <stdint.h>
 #include <unistd.h>
 #include <pthread.h>
@@ -13,7 +14,7 @@
 */
 class RemoteUARTDriver {
 public:
-    explicit RemoteUARTDriver(uint8_t port_id) : _port_id(port_id) {}
+    RemoteUARTDriver(uint8_t port_id) : _port_id(port_id) {}
     ~RemoteUARTDriver();
 
     bool configure(uint32_t baudrate, uint32_t device_id);
@@ -24,7 +25,6 @@ private:
     bool _open();
     void _close();
     bool _set_speed(uint32_t baudrate);
-    void _start_recv_thread();
     void _recv_loop();
     static void *_recv_thread_fn(void *arg);
 
@@ -35,6 +35,6 @@ private:
 
     // recv thread
     pthread_t _recv_thread_id {};
-    bool _thread_running = false;
+    std::atomic<bool> _thread_running{false};
     uint32_t _rx_seq = 0;
 };

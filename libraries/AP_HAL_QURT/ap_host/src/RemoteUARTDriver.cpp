@@ -10,6 +10,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/ioctl.h>
@@ -22,11 +23,11 @@
 
 RemoteUARTDriver::~RemoteUARTDriver()
 {
-    _close();
     if (_thread_running) {
-        pthread_join(_recv_thread_id, nullptr);
         _thread_running = false;
+        pthread_join(_recv_thread_id, nullptr);
     }
+    _close();
 }
 
 bool RemoteUARTDriver::_open()
@@ -35,7 +36,7 @@ bool RemoteUARTDriver::_open()
         return true;
     }
 
-    _fd = ::open(_device_path, O_RDWR | O_NOCTTY);
+    _fd = ::open(_device_path, O_RDWR | O_NOCTTY | O_NONBLOCK);
     if (_fd < 0) {
         _fd = -1;
         fprintf(stderr, "Remote UART: failed to open %s: %s\n",
@@ -61,9 +62,9 @@ bool RemoteUARTDriver::_open()
     t.c_cflag &= ~(CSIZE | PARENB | CSTOPB | CRTSCTS);
     t.c_cflag |= CS8 | CLOCAL | CREAD;
 
-    // non-blocking reads with small timeout
-    t.c_cc[VMIN] = 0;
-    t.c_cc[VTIME] = 1;
+    // Wake poll() as soon as a byte arrives.
+    t.c_cc[VMIN] = 1;
+    t.c_cc[VTIME] = 0;
 
     if (ioctl(_fd, TCSETS2, &t) != 0) {
         fprintf(stderr, "Remote UART: TCSETS2 failed for %s: %s\n",
@@ -140,18 +141,16 @@ bool RemoteUARTDriver::configure(uint32_t baudrate, uint32_t device_id)
         return false;
     }
 
-    printf("Remote UART: opened %s at baud=%u\n", _device_path, baudrate);
-    _start_recv_thread();
-    return true;
-}
-
-void RemoteUARTDriver::_start_recv_thread()
-{
-    if (_thread_running) {
-        return;
-    }
-    pthread_create(&_recv_thread_id, nullptr, _recv_thread_fn, this);
     _thread_running = true;
+    const int err = pthread_create(&_recv_thread_id, nullptr, _recv_thread_fn, this);
+    if (err != 0) {
+        _thread_running = false;
+        fprintf(stderr, "Remote UART: failed to start receiver: %s\n", strerror(err));
+        _close();
+        return false;
+    }
+    printf("Remote UART: opened %s at baud=%u\n", _device_path, baudrate);
+    return true;
 }
 
 void *RemoteUARTDriver::_recv_thread_fn(void *arg)
@@ -162,16 +161,27 @@ void *RemoteUARTDriver::_recv_thread_fn(void *arg)
 
 void RemoteUARTDriver::_recv_loop()
 {
-    // printf("Remote UART: read thread started\n");
+    // O_NONBLOCK applies to reads too. Wait here, with a bounded shutdown delay.
+    struct pollfd pfd {_fd, POLLIN, 0};
+    while (_thread_running) {
+        const int ret = poll(&pfd, 1, 100);
+        if (ret == 0 || (ret < 0 && errno == EINTR)) {
+            continue;
+        }
+        if (ret < 0 || !(pfd.revents & POLLIN)) {
+            fprintf(stderr, "Remote UART: poll failed for %s\n", _device_path);
+            break;
+        }
 
-    while (is_open()) {
         struct qurt_rpc_msg msg {};
         ssize_t nread = ::read(_fd, msg.data, sizeof(msg.data));
         if (nread <= 0) {
-            if (nread < 0 && errno != EINTR) {
-                fprintf(stderr, "Remote UART: read failed: %s\n", strerror(errno));
+            if (nread < 0 && (errno == EINTR || errno == EAGAIN)) {
+                continue;
             }
-            continue;
+            fprintf(stderr, "Remote UART: read failed for %s: %s\n", _device_path,
+                    nread == 0 ? "end of file" : strerror(errno));
+            break;
         }
 
         msg.msg_id = QURT_MSG_ID_UART_DATA;
@@ -182,8 +192,6 @@ void RemoteUARTDriver::_recv_loop()
             fprintf(stderr, "Remote UART: slpi_link_send failed\n");
         }
     }
-
-    // printf("Remote UART: read thread exiting\n");
 }
 
 bool RemoteUARTDriver::write(const uint8_t *buf, uint16_t len)

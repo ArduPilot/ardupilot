@@ -80,6 +80,12 @@ The old `pthread_cond_init` stub returned success without initializing
 the condition variable. The SDK and public headers specify the same
 nonzero initializer.
 
+Install the Linux host and DSP binaries together. The DSP sends a link
+heartbeat once a second even when MAVLink is quiet. After SLPI link
+initialization succeeds, the host allows 60 seconds for the first DSP
+message and 10 seconds between subsequent messages. On timeout the host
+exits so systemd can open a new FastRPC session.
+
 This is an experimental build path. A successful link does not guarantee
 that the DSP can resolve every import. Check the two binaries with
 `readelf -dW` and `readelf --version-info`, and verify MAVLink heartbeats

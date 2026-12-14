@@ -163,6 +163,7 @@ typedef void (*mavlink_data_callback_t)(const struct qurt_rpc_msg *msg, void* p)
 
 static mavlink_data_callback_t mav_cb[MAX_MAVLINK_INSTANCES];
 static void *mav_cb_ptr[MAX_MAVLINK_INSTANCES];
+static pthread_mutex_t rpc_send_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 void register_mavlink_data_callback(uint8_t instance, mavlink_data_callback_t func, void *p)
 {
@@ -241,11 +242,17 @@ int __wrap_printf(const char *fmt, ...)
 
 /*
   send a RPC message to the host
+
+  sl_client_send_data can double-free its internal buffer when called
+  concurrently, so serialize all callers here.
  */
 bool qurt_rpc_send(struct qurt_rpc_msg &msg)
 {
     if (msg.data_length > sizeof(msg.data)) {
         return false;
     }
-    return sl_client_send_data((const uint8_t*)&msg, msg.data_length + QURT_RPC_MSG_HEADER_LEN) >= 0;
+    pthread_mutex_lock(&rpc_send_mutex);
+    const int ret = sl_client_send_data((const uint8_t*)&msg, msg.data_length + QURT_RPC_MSG_HEADER_LEN);
+    pthread_mutex_unlock(&rpc_send_mutex);
+    return ret >= 0;
 }
