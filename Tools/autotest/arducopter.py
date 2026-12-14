@@ -14756,18 +14756,61 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             raise NotAchievedException("max angle P scale %f, expected %f" % (max_angle_p, expected_angle_p))
 
     def ThrottleGainBoostSaturation(self):
-        """Check the throttle slew rate decays while the throttle is saturated"""
+        """Check the throttle slew rate at a saturated throttle and on a stepped throttle ramp"""
         self.set_parameters({
             "AHRS_EKF_TYPE": 10,
             "EK2_ENABLE": 0,
             "EK3_ENABLE": 0,
             "LOG_BITMASK": 959,
             "LOG_DISARMED": 0,
+            "LOG_FILE_RATEMAX": 0,
             "ATC_THR_G_BOOST": 0.5,
+            # a linear throttle stick curve in ACRO
+            "ACRO_THR_MID": 0.5,
+            "SCR_ENABLE": 1,
         })
+        # In ACRO, move the throttle as a 50Hz RC receiver does: one step per
+        # 20ms frame. The ramp rate stays below the 1.0/s boost threshold.
+        self.install_script_content_context("throttle_ramp.lua", """
+local MODE_ACRO = 1
+local FRAME_MS = 20
+local PWM_MIN = 1200
+local PWM_MAX = 1700
+local PWM_STEP = 17
+local RAMP_FRAMES = 300
+
+local throttle = rc:get_channel(3)
+local pwm = 1500
+local step = PWM_STEP
+local frames = 0
+
+function update()
+    if vehicle:get_mode() ~= MODE_ACRO or frames > RAMP_FRAMES then
+        return update, FRAME_MS
+    end
+    if frames == RAMP_FRAMES then
+        gcs:send_text(6, "throttle ramp done")
+    else
+        pwm = pwm + step
+        if pwm >= PWM_MAX or pwm <= PWM_MIN then
+            step = -step
+        end
+        throttle:set_override(pwm)
+    end
+    frames = frames + 1
+    return update, FRAME_MS
+end
+
+return update()
+""")
         self.reboot_sitl()
 
         self.takeoff(10, mode="ALT_HOLD")
+        # the script starts the stepped throttle ramp on the mode change
+        self.change_mode('ACRO')
+        self.wait_statustext("throttle ramp done", timeout=30)
+        self.change_mode('ALT_HOLD')
+        self.delay_sim_time(4, reason='let the throttle override of the script expire')
         self.change_mode('STABILIZE')
         # a throttle punch which holds the throttle output at its maximum
         self.set_rc(3, 2000)
@@ -14775,17 +14818,28 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.set_rc(3, 1500)
         self.do_RTL()
 
+        mode_stabilize = 0
+        mode_acro = 1
         # time for the slew rate to decay once the throttle is constant
         settle_time = 0.5
+        boost_threshold = 1.0
+        mode = None
         saturated_start = None
         saturated_time = 0
         max_slew = 0
+        ramp = []
         dfreader = self.dfreader_for_current_onboard_log()
         while True:
-            m = dfreader.recv_match(type='RATE')
+            m = dfreader.recv_match(type=['MODE', 'RATE'])
             if m is None:
                 break
-            if m.AOut < 0.999:
+            if m.get_type() == 'MODE':
+                mode = m.ModeNum
+                continue
+            if mode == mode_acro:
+                ramp.append(m)
+                continue
+            if mode != mode_stabilize or m.AOut < 0.999:
                 saturated_start = None
                 continue
             t = m.TimeUS * 1e-6
@@ -14795,8 +14849,22 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
                 continue
             saturated_time = max(saturated_time, t - saturated_start)
             max_slew = max(max_slew, m.AOutSlew)
+        if len(ramp) < 1000:
+            raise NotAchievedException("only %u RATE samples in ACRO" % len(ramp))
+        ramp_time = (ramp[-1].TimeUS - ramp[0].TimeUS) * 1e-6
+        travel = sum(abs(b.AOut - a.AOut) for a, b in zip(ramp, ramp[1:]))
+        ramp_rate = travel / ramp_time
+        boosted = [m.AOutSlew > boost_threshold for m in ramp]
+        boost_fraction = sum(boosted) / len(boosted)
+        toggles = sum(1 for a, b in zip(boosted, boosted[1:]) if a != b)
+        self.progress("ACRO ramp: mean throttle rate %.2f/s, boost on for %.1f%% of the time, %.1f toggles/s" %
+                      (ramp_rate, 100 * boost_fraction, toggles / ramp_time))
         self.progress("throttle saturated for %.2fs, max settled slew rate %f" % (saturated_time, max_slew))
 
+        if ramp_rate < 0.7 or ramp_rate > boost_threshold:
+            raise NotAchievedException("mean throttle rate %.2f/s, expected 0.7 to %.1f" % (ramp_rate, boost_threshold))
+        if boost_fraction > 0.1:
+            raise NotAchievedException("boost on for %.1f%% of a throttle ramp below the threshold" % (100 * boost_fraction))
         if saturated_time < 2:
             raise NotAchievedException("throttle saturated for %.2fs, expected at least 2s" % saturated_time)
         if max_slew > 0.1:
