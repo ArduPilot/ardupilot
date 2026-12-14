@@ -96,9 +96,16 @@ class Board:
             cfg.fatal('--enable-USB-debug requires an STM32H7 ChibiOS board')
 
         # the vehicle's parameter metadata in its ROMFS, see ap_param_metadata().
+        # PARAM_METADATA names the compression, xz or gz; a board may opt in
+        # from its hwdef with "env PARAM_METADATA gz".
         # cygwin has no weak symbols, which AP_ROMFS::vehicle_files() needs
-        env.PARAM_METADATA = (env.BOARD_CLASS in ('SITL', 'LINUX') and not cfg.env.AP_PERIPH and
-                              cfg.env.DEST_OS != 'cygwin' and cfg.env.TOOLCHAIN != 'emscripten')
+        param_metadata = cfg.env.PARAM_METADATA
+        if not param_metadata and (env.BOARD_CLASS in ('SITL', 'LINUX') and not cfg.env.AP_PERIPH and
+                                   cfg.env.DEST_OS != 'cygwin' and cfg.env.TOOLCHAIN != 'emscripten'):
+            param_metadata = 'xz'
+        if param_metadata and param_metadata not in ('xz', 'gz'):
+            cfg.fatal(f"PARAM_METADATA must be xz or gz, not {param_metadata!r}")
+        env.PARAM_METADATA = param_metadata or False
         if env.PARAM_METADATA:
             env.DEFINES.update(AP_PARAM_METADATA_ENABLED=1)
 
