@@ -397,10 +397,10 @@ void NavEKF3_core::getMagNED(Vector3f &magNED) const
     magNED = (stateStruct.earth_magfield * 1000.0f).tofloat();
 }
 
-// return body magnetic field estimates in measurement units / 1000
+// return body frame mag bias estimates in measurement units / 1000
 void NavEKF3_core::getMagXYZ(Vector3f &magXYZ) const
 {
-    magXYZ = (stateStruct.body_magfield*1000.0f).tofloat();
+    magXYZ = (stateStruct.mag_bias*1000.0f).tofloat();
 }
 
 // return magnetometer offsets

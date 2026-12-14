@@ -125,7 +125,7 @@ public:
     // return earth magnetic field estimates in measurement units / 1000
     void getMagNED(Vector3f &magNED) const;
 
-    // return body magnetic field estimates in measurement units / 1000
+    // return body frame mag bias estimates in measurement units / 1000
     void getMagXYZ(Vector3f &magXYZ) const;
 
     // return the airspeed sensor in use

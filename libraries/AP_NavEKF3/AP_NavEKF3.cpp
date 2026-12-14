@@ -1395,7 +1395,7 @@ void NavEKF3::getMagNED(Vector3f &magNED) const
     }
 }
 
-// return body magnetic field estimates in measurement units / 1000
+// return body frame mag bias estimates in measurement units / 1000
 void NavEKF3::getMagXYZ(Vector3f &magXYZ) const
 {
     if (core) {
