@@ -158,10 +158,13 @@ public:
     // Sets the default function and shift function parameter values for this button
     void set_default(button_function_t f, button_function_t sf);
 
+    // Upgrade the function parameters from int8, where they were stored before being widened
+    void convert_params();
+
     static const struct AP_Param::GroupInfo var_info[];
 
 private:
     // Button mappings
-    AP_Int8 _function;
-    AP_Int8 _sfunction;
+    AP_Int16 _function;
+    AP_Int16 _sfunction;
 };

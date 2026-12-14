@@ -862,6 +862,12 @@ void Sub::load_parameters()
         { 2, 21, AP_PARAM_FLOAT, "AHRS_ORIGIN_ALT" },   // ORIGIN_ALT moved to AHRS_ORIGIN_ALT
     };
     AP_Param::convert_old_parameters(&origin_conversion_info[0], ARRAY_SIZE(origin_conversion_info));
+
+    // PARAMETER_CONVERSION - Added: Dec-2026
+    // BTNn_FUNCTION and BTNn_SFUNCTION were int8, too small for functions above 127
+    for (uint8_t i = 0; i < 32; i++) {
+        get_button(i)->convert_params();
+    }
 }
 
 #if LEAKDETECTOR_MAX_INSTANCES > 0

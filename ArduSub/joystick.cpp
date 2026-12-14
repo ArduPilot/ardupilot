@@ -573,6 +573,10 @@ void Sub::handle_jsbutton_press(uint8_t _button, bool shift, bool held)
     case JSButton::button_function_t::k_servo_5_max_momentary:
         sub.g2.actuators.max_actuator(4);
         break;
+    case JSButton::button_function_t::k_servo_6_max:
+    case JSButton::button_function_t::k_servo_6_max_momentary:
+        sub.g2.actuators.max_actuator(5);
+        break;
 
     case JSButton::button_function_t::k_servo_1_max_toggle:
         if (!held) {
