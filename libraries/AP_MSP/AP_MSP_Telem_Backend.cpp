@@ -129,8 +129,8 @@ bool AP_MSP_Telem_Backend::is_packet_ready(uint8_t idx, bool queue_empty)
     case RTC_DATETIME:      // RTC
         return true;
 #if AP_MSP_VIDEOTX_ENABLED
-    case VTX_PARAMETERS:    // VTX control
-        return AP::vtx().have_params_changed();
+    case VTX_PARAMETERS:    // VTX control, once an MSP VTX has made contact
+        return AP::vtx().get_enabled() && _vtx_config_received;
 #endif
     default:
         return false;
@@ -537,8 +537,11 @@ MSPCommandResult AP_MSP_Telem_Backend::msp_process_out_command(uint16_t cmd_msp,
         return msp_process_out_vtx_config(src, dst);
     case MSP_SET_VTX_CONFIG:
         return msp_process_in_vtx_config(src, dst);
+    case MSP_VTXTABLE_BAND:
+    case MSP_SET_VTXTABLE_BAND:
+    case MSP_VTXTABLE_POWERLEVEL:
     case MSP_SET_VTXTABLE_POWERLEVEL:
-        return msp_process_in_vtxtable_powerlevel(src, dst);
+        return msp_process_vtxtable(cmd_msp, src, dst);
 #endif  // AP_MSP_VIDEOTX_ENABLED
     default:
         // MSP always requires an ACK even for unsupported messages
@@ -1183,71 +1186,101 @@ MSPCommandResult AP_MSP_Telem_Backend::msp_process_out_rc(sbuf_t *dst)
 #endif  // AP_RC_CHANNEL_ENABLED
 
 #if AP_MSP_VIDEOTX_ENABLED
+// VTX control is enabled, and VTX_TYPES lets MSP take it
+bool AP_MSP_Telem_Backend::msp_vtx_allowed() const
+{
+    const AP_VideoTX& vtx = AP::vtx();
+    return vtx.get_enabled() && vtx.is_type_enabled(AP_VideoTX::VTXType::MSP);
+}
+
 // set the configured pitmode option without disturbing the other option bits
 void AP_MSP_Telem_Backend::msp_vtx_set_pitmode(bool pitmode)
 {
     AP::vtx().set_option_enabled(AP_VideoTX::VideoOptions::VTX_PITMODE, pitmode);
 }
 
-// fallback power plan used until the connected VTX declares its own table via
-// MSP_SET_VTXTABLE_POWERLEVEL; the index is one based (0 means "unset"), so
-// index 1 == 25mW. 14dBm (25mW), 20dBm (100mW), 26dBm (400mW), 29dBm (800mW)
-static const uint16_t msp_vtx_default_power_mw[] { 25, 100, 400, 800 };
-
+/*
+  mW for a one based power index, 0 if not known: the VTX's own level once
+  the power of any of its levels is known, otherwise the default levels.
+  HDZero declares the size of its table in every frame that carries its
+  power, before it gives any levels
+ */
 uint16_t AP_MSP_Telem_Backend::msp_vtx_power_mw_for_index(uint8_t index) const
 {
-    const AP_VideoTX& vtx = AP::vtx();
-    // prefer the table the VTX declared for itself, fall back to the default
-    uint16_t mw = vtx.get_power_mw_for_index(index);
-    if (mw == 0 && index >= 1 && index <= ARRAY_SIZE(msp_vtx_default_power_mw)) {
-        mw = msp_vtx_default_power_mw[index - 1];
+    const AP_VideoTX_DeviceTable *table = AP::vtx().get_device_table();
+    if (table != nullptr && table->has_known_power()) {
+        return uint16_t(MAX(table->get_power_mw(index), int32_t(0)));
     }
-    return mw;
+    return AP_VideoTX::get_default_power_mw(index);
 }
 
-// convert the configured power back to the one-based index, 0 if 0mW/unmatched
+// convert the configured power to a one-based index, 0 if 0mW in the default levels
 uint8_t AP_MSP_Telem_Backend::msp_vtx_get_power_index() const
 {
     const AP_VideoTX& vtx = AP::vtx();
     const uint16_t mw = vtx.get_configured_power_mw();
-    if (mw == 0) {
-        return 0;
+    // the VTX's own level, which may be its 0mW one
+    const AP_VideoTX_DeviceTable *table = vtx.get_device_table();
+    const uint8_t level = table != nullptr ? table->get_power_level_for_mw(mw) : 0;
+    if (level != 0) {
+        return level;
     }
-    const uint8_t index = vtx.get_power_index_for_mw(mw);
-    if (index > 0) {
-        return index;
+    // clamped to the lowest level rather than 0, which HDZero takes as 0mW.
+    // An index past the levels a VTX has declared is not clamped to its last
+    // one, which on HDZero is 0mW; HDZero takes such an index as its lowest.
+    // Nor is a power asked for sent as a level the VTX has said is 0mW
+    uint8_t index = AP_VideoTX::get_default_power_index(mw);
+    while (table != nullptr && mw > 0 && index < AP_VideoTX_DeviceTable::MAX_POWER_LEVELS
+           && table->get_power_mw(index) == 0) {
+        index++;
     }
-    // clamp to the highest supported level not exceeding mw rather than
-    // returning 0, which HDZero interprets as 0mW RF shutoff
-    const uint8_t nlevels = vtx.get_num_power_levels();
-    if (nlevels > 0) {
-        uint8_t best = 1;
-        uint16_t best_mw = 0;
-        uint8_t lowest_idx = 1;
-        uint16_t lowest_mw = UINT16_MAX;
-        for (uint8_t i = 1; i <= nlevels; i++) {
-            const uint16_t level_mw = vtx.get_power_mw_for_index(i);
-            if (level_mw == 0) {
-                continue;
-            }
-            if (level_mw < lowest_mw) {
-                lowest_mw = level_mw;
-                lowest_idx = i;
-            }
-            if (level_mw <= mw && level_mw >= best_mw) {
-                best_mw = level_mw;
-                best = i;
-            }
-        }
-        return best_mw > 0 ? best : lowest_idx;
-    }
-    uint8_t best = 1;
-    for (uint8_t i = 0; i < ARRAY_SIZE(msp_vtx_default_power_mw); i++) {
-        if (mw >= msp_vtx_default_power_mw[i]) {
-            best = i + 1;
-        }
-    }
-    return best;
+    return index;
+}
+
+// record what the VTX is on, for the OSD and for the VTX_* parameters the
+// user has not set, which follow it
+void AP_MSP_Telem_Backend::msp_vtx_set_current(uint8_t band, uint8_t channel, uint16_t freq_mhz, uint16_t power_mw, bool pitmode)
+{
+    AP_VideoTX& vtx = AP::vtx();
+    vtx.set_band(band);
+    vtx.set_channel(channel);
+    vtx.set_frequency_mhz(freq_mhz);
+    vtx.set_power_mw(power_mw);
+    msp_vtx_set_current_pitmode(pitmode);
+}
+
+// record whether the VTX is in pitmode without disturbing the other option bits
+void AP_MSP_Telem_Backend::msp_vtx_set_current_pitmode(bool pitmode)
+{
+    AP_VideoTX& vtx = AP::vtx();
+    const uint16_t pit = uint16_t(AP_VideoTX::VideoOptions::VTX_PITMODE);
+    vtx.set_options(pitmode ? (vtx.get_options() | pit) : (vtx.get_options() & ~pit));
+}
+
+/*
+  SmartAudio, Tramp and CRSF read back what the VTX is on and record it,
+  and send a change only while the VTX_* parameters differ from it. MSP
+  cannot read it back, so it records what it sends only when none of them
+  is in use, or a change they have yet to send would look sent
+ */
+bool AP_MSP_Telem_Backend::msp_vtx_records_sent() const
+{
+    const AP_VideoTX& vtx = AP::vtx();
+    return !vtx.is_provider_enabled(AP_VideoTX::VTXType::SmartAudio)
+           && !vtx.is_provider_enabled(AP_VideoTX::VTXType::Tramp)
+           && !vtx.is_provider_enabled(AP_VideoTX::VTXType::CRSF);
+}
+
+// the VTX does not report what it takes, so once it is sent the configured
+// settings, or reports them, it is taken to be on them
+void AP_MSP_Telem_Backend::msp_vtx_set_current_configured()
+{
+    const AP_VideoTX& vtx = AP::vtx();
+    const uint8_t band = vtx.get_configured_band();
+    const uint8_t channel = vtx.get_configured_channel();
+    msp_vtx_set_current(band, channel, AP_VideoTX::get_frequency_mhz(band, channel),
+                        msp_vtx_power_mw_for_index(msp_vtx_get_power_index()),
+                        vtx.get_configured_pitmode());
 }
 
 // store a frequency along with the matching band/channel; all setters are
@@ -1278,7 +1311,7 @@ MSPCommandResult AP_MSP_Telem_Backend::msp_process_in_vtx_config(sbuf_t *src, sb
     AP_VideoTX& vtx = AP::vtx();
     // the user may have a VTX connected but not want AP to control it
     // (for instance because they are using myVTX on the transmitter)
-    if (!vtx.get_enabled()) {
+    if (!msp_vtx_allowed()) {
         return MSP_RESULT_ERROR;
     }
 
@@ -1317,7 +1350,6 @@ MSPCommandResult AP_MSP_Telem_Backend::msp_process_in_vtx_config(sbuf_t *src, sb
 
     if (sbuf_bytes_remaining(src) >= 2) {
         in_power_idx = sbuf_read_u8(src);
-        in_power_mw = msp_vtx_power_mw_for_index(in_power_idx);
         in_pitmode = (sbuf_read_u8(src) != 0);
         has_power_pit = true;
     }
@@ -1334,15 +1366,16 @@ MSPCommandResult AP_MSP_Telem_Backend::msp_process_in_vtx_config(sbuf_t *src, sb
 
     // API 1.42 - standalone (non-encoded) band/channel/frequency; betaflight
     // sends band/channel one based with band == 0 meaning "use raw frequency".
-    // When present this supersedes the legacy encoding decoded above.
+    // When present this supersedes the legacy encoding decoded above. A band
+    // or channel outside the band table is ignored for the frequency, if given
     if (sbuf_bytes_remaining(src) >= 4) {
         const uint8_t band = sbuf_read_u8(src);
         const uint8_t channel = sbuf_read_u8(src);
         const uint16_t freq = sbuf_read_u16(src);
-        if (band > 0) {
+        if (band > 0 && band <= AP_VideoTX::MAX_BANDS && channel > 0 && channel <= VTX_MAX_CHANNELS) {
             has_band_chan = true;
             in_band = band - 1;
-            in_channel = channel > 0 ? channel - 1 : 0;
+            in_channel = channel - 1;
             in_freq_mhz = 0;
         } else {
             has_band_chan = false;
@@ -1350,6 +1383,24 @@ MSPCommandResult AP_MSP_Telem_Backend::msp_process_in_vtx_config(sbuf_t *src, sb
             in_channel = 0;
             in_freq_mhz = freq;
         }
+    }
+
+    // API 1.42 - the size of the VTX's own band and power tables, and whether
+    // it is clearing them to upload new ones with MSP_SET_VTXTABLE_*
+    if (sbuf_bytes_remaining(src) >= 4) {
+        const uint8_t num_bands = sbuf_read_u8(src);
+        const uint8_t num_channels = sbuf_read_u8(src);
+        const uint8_t num_power_levels = sbuf_read_u8(src);
+        const bool clear = sbuf_read_u8(src) != 0;
+        AP_VideoTX_DeviceTable *table = vtx.declare_device_table();
+        if (table == nullptr || !table->set_size(num_bands, num_channels, num_power_levels, clear)) {
+            return MSP_RESULT_ERROR;
+        }
+    }
+
+    // after the table size, which decides whose power levels these are
+    if (has_power_pit) {
+        in_power_mw = msp_vtx_power_mw_for_index(in_power_idx);
     }
 
     // ignore duplicate unchanged MSP_SET_VTX_CONFIG frames from the air unit so
@@ -1379,7 +1430,7 @@ MSPCommandResult AP_MSP_Telem_Backend::msp_process_in_vtx_config(sbuf_t *src, sb
 
     if (has_band_chan) {
         msp_vtx_set_band_and_channel(in_band, in_channel);
-    } else {
+    } else if (in_freq_mhz > 0) {
         msp_vtx_set_frequency(in_freq_mhz);
     }
     if (has_power_pit) {
@@ -1394,6 +1445,20 @@ MSPCommandResult AP_MSP_Telem_Backend::msp_process_in_vtx_config(sbuf_t *src, sb
                          || (vtx.get_configured_frequency_mhz() != prev_freq_mhz)
                          || (vtx.get_configured_power_mw() != prev_power_mw)
                          || (vtx.get_configured_pitmode() != prev_pitmode);
+    // what the VTX reports is recorded whatever else is in use, but only the
+    // fields it reported: SmartAudio, Tramp and CRSF send any other field
+    // that differs from its parameter
+    if (has_band_chan || in_freq_mhz > 0) {
+        vtx.set_band(vtx.get_configured_band());
+        vtx.set_channel(vtx.get_configured_channel());
+        vtx.set_frequency_mhz(vtx.get_configured_frequency_mhz());
+    }
+    if (has_power_pit) {
+        if (in_power_mw > 0) {
+            vtx.set_power_mw(in_power_mw);
+        }
+        msp_vtx_set_current_pitmode(in_pitmode);
+    }
 
     vtx.set_provider_enabled(AP_VideoTX::VTXType::MSP);
     // the VTX has pushed its own config, so the boot handshake is complete and
@@ -1429,7 +1494,7 @@ MSPCommandResult AP_MSP_Telem_Backend::msp_process_in_vtx_config(sbuf_t *src, sb
 bool AP_MSP_Telem_Backend::vtx_should_push_config()
 {
     AP_VideoTX& vtx = AP::vtx();
-    if (!vtx.get_enabled() || !_vtx_config_received) {
+    if (!msp_vtx_allowed() || !_vtx_config_received) {
         return false;
     }
 
@@ -1449,6 +1514,9 @@ bool AP_MSP_Telem_Backend::vtx_should_push_config()
         _vtx_pushed = { band, channel, freq_mhz, power_mw, pitmode, true };
         _vtx_config_push_remaining = MSP_VTX_CONFIG_PUSH_COUNT;
         vtx.set_configuration_finished(false);
+        if (msp_vtx_records_sent()) {
+            msp_vtx_set_current_configured();
+        }
     }
 
     if (_vtx_config_push_remaining == 0) {
@@ -1465,7 +1533,7 @@ MSPCommandResult AP_MSP_Telem_Backend::msp_process_out_vtx_config(sbuf_t *src, s
 {
     AP_VideoTX& vtx = AP::vtx();
 
-    if (!vtx.get_enabled()) {
+    if (!msp_vtx_allowed()) {
         return MSP_RESULT_ERROR;
     }
 
@@ -1503,38 +1571,132 @@ MSPCommandResult AP_MSP_Telem_Backend::msp_process_out_vtx_config(sbuf_t *src, s
         // betaflight FC (FC_VARIANT) that is not yet configured. Once it has
         // pushed its config to us we report ready so it honours our config pushes
         .deviceIsReady = _vtx_config_received ? uint8_t(1) : uint8_t(0),
-        .table = 0,
-        .table_bands = 0,
-        .table_channels = 0,
-        .table_powerLevels = 0
+        // a table is always available, as from betaflight: a VTX uploads its
+        // own when the sizes that follow differ from its own, and some take no
+        // settings from a flight controller without one. The sizes are 0
+        // until it declares them
+        .table = 1,
     };
+    const AP_VideoTX_DeviceTable *table = vtx.get_device_table();
+    if (table != nullptr) {
+        table->get_size(vtx_config.table_bands, vtx_config.table_channels, vtx_config.table_powerLevels);
+    }
 
     sbuf_write_data(dst, &vtx_config, sizeof(vtx_config));
     return MSP_RESULT_ACK;
 }
 
-MSPCommandResult AP_MSP_Telem_Backend::msp_process_in_vtxtable_powerlevel(sbuf_t *src, sbuf_t *dst)
+/*
+  read len characters of a band name or power label from the wire into dst
+  as betaflight stores them: upper case, ending at a NUL and padded with
+  spaces to dst_len, so they read back as betaflight would give them. The
+  caller has checked that len bytes remain
+ */
+static void read_vtxtable_string(sbuf_t *src, uint8_t len, char *dst, uint8_t dst_len)
 {
-    AP_VideoTX& vtx = AP::vtx();
-    if (!vtx.get_enabled()) {
+    bool ended = false;
+    for (uint8_t i = 0; i < len; i++) {
+        const char c = char(sbuf_read_u8(src));
+        if (i >= dst_len) {
+            continue;
+        }
+        ended = ended || c == 0;
+        dst[i] = ended ? ' ' : char(toupper(uint8_t(c)));
+    }
+    for (uint8_t i = len; i < dst_len; i++) {
+        dst[i] = ' ';
+    }
+}
+
+/*
+  the VTX table messages: an MSP VTX declares the size of its band and power
+  tables in MSP_SET_VTX_CONFIG, uploads them with the SET messages, and
+  OpenVTx reads them back before it takes any settings.
+  Each is laid out as in betaflight's msp.c:
+  band: [u8 band][u8 name length][name][u8 letter][u8 factory][u8 channel
+  count][u16 frequency MHz, one per channel]; a read sends [u8 band]
+  power level: [u8 level][u16 value][u8 label length][label]; a read sends
+  [u8 level]
+ */
+MSPCommandResult AP_MSP_Telem_Backend::msp_process_vtxtable(uint16_t cmd_msp, sbuf_t *src, sbuf_t *dst)
+{
+    AP_VideoTX_DeviceTable *table = AP::vtx().get_device_table();
+    if (!msp_vtx_allowed() || table == nullptr) {
         return MSP_RESULT_ERROR;
     }
-
-    // [u8 powerLevel (one based)][u16 power dBm][u8 label length][label...]; the
-    // index is implied by the dBm ordering and the label is display only, so
-    // both are ignored and only the supported power level is recorded. The value
-    // is dBm (betaflight stores power tables in dBm), not mW; a zero entry is an
-    // unused slot.
-    if (sbuf_bytes_remaining(src) < 3) {
-        return MSP_RESULT_ERROR;
+    switch (cmd_msp) {
+    case MSP_SET_VTXTABLE_BAND: {
+        if (sbuf_bytes_remaining(src) < 2) {
+            return MSP_RESULT_ERROR;
+        }
+        const uint8_t band = sbuf_read_u8(src);
+        const uint8_t name_len = sbuf_read_u8(src);
+        // the channel count follows the name, letter and factory flag
+        if (sbuf_bytes_remaining(src) < name_len + 3) {
+            return MSP_RESULT_ERROR;
+        }
+        const uint8_t num_freqs = sbuf_ptr(src)[name_len + 2];
+        if (sbuf_bytes_remaining(src) < name_len + 3 + num_freqs * sizeof(uint16_t)) {
+            return MSP_RESULT_ERROR;
+        }
+        AP_VideoTX_DeviceTable::Band b {};
+        read_vtxtable_string(src, name_len, b.name, sizeof(b.name));
+        b.letter = char(toupper(sbuf_read_u8(src)));
+        b.factory = sbuf_read_u8(src) != 0;
+        sbuf_read_u8(src);  // channel count, read above
+        for (uint8_t i = 0; i < num_freqs; i++) {
+            const uint16_t freq = sbuf_read_u16(src);
+            if (i < ARRAY_SIZE(b.freq_mhz)) {
+                b.freq_mhz[i] = freq;
+            }
+        }
+        return table->set_band(band, b) ? MSP_RESULT_ACK : MSP_RESULT_ERROR;
     }
-    sbuf_read_u8(src);   // power level index, implied by ordering, ignored
-    const uint16_t power_dbm = sbuf_read_u16(src);
-    if (power_dbm > 0) {
-        vtx.update_power_dbm(uint8_t(power_dbm));
+    case MSP_VTXTABLE_BAND: {
+        const uint8_t band = sbuf_bytes_remaining(src) > 0 ? sbuf_read_u8(src) : 0;
+        AP_VideoTX_DeviceTable::Band b;
+        uint8_t num_channels;
+        if (!table->get_band(band, b, num_channels)) {
+            return MSP_RESULT_ERROR;
+        }
+        const uint8_t head[] { band, sizeof(b.name) };
+        sbuf_write_data(dst, head, sizeof(head));
+        sbuf_write_data(dst, b.name, sizeof(b.name));
+        const uint8_t tail[] { uint8_t(b.letter), uint8_t(b.factory), num_channels };
+        sbuf_write_data(dst, tail, sizeof(tail));
+        sbuf_write_data(dst, b.freq_mhz, num_channels * sizeof(b.freq_mhz[0]));
+        return MSP_RESULT_ACK;
     }
-
-    return MSP_RESULT_ACK;
+    case MSP_SET_VTXTABLE_POWERLEVEL: {
+        if (sbuf_bytes_remaining(src) < 4) {
+            return MSP_RESULT_ERROR;
+        }
+        const uint8_t level = sbuf_read_u8(src);
+        AP_VideoTX_DeviceTable::PowerLevel p {};
+        p.value = sbuf_read_u16(src);
+        const uint8_t label_len = sbuf_read_u8(src);
+        if (sbuf_bytes_remaining(src) < label_len) {
+            return MSP_RESULT_ERROR;
+        }
+        read_vtxtable_string(src, label_len, p.label, sizeof(p.label));
+        p.label_length = label_len;
+        return table->set_power_level(level, p) ? MSP_RESULT_ACK : MSP_RESULT_ERROR;
+    }
+    case MSP_VTXTABLE_POWERLEVEL: {
+        const uint8_t level = sbuf_bytes_remaining(src) > 0 ? sbuf_read_u8(src) : 0;
+        AP_VideoTX_DeviceTable::PowerLevel p;
+        if (!table->get_power_level(level, p)) {
+            return MSP_RESULT_ERROR;
+        }
+        const uint8_t label_len = sizeof(p.label);
+        sbuf_write_data(dst, &level, sizeof(level));
+        sbuf_write_data(dst, &p.value, sizeof(p.value));
+        sbuf_write_data(dst, &label_len, sizeof(label_len));
+        sbuf_write_data(dst, p.label, sizeof(p.label));
+        return MSP_RESULT_ACK;
+    }
+    }
+    return MSP_RESULT_ERROR;
 }
 
 #endif // AP_MSP_VIDEOTX_ENABLED

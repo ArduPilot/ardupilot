@@ -265,7 +265,8 @@ protected:
 #if AP_MSP_VIDEOTX_ENABLED
     virtual MSP::MSPCommandResult msp_process_out_vtx_config(MSP::sbuf_t *src, MSP::sbuf_t *dst);
     virtual MSP::MSPCommandResult msp_process_in_vtx_config(MSP::sbuf_t *src, MSP::sbuf_t *dst);
-    virtual MSP::MSPCommandResult msp_process_in_vtxtable_powerlevel(MSP::sbuf_t *src, MSP::sbuf_t *dst);
+    // MSP_VTXTABLE_BAND, MSP_VTXTABLE_POWERLEVEL and their SET messages
+    MSP::MSPCommandResult msp_process_vtxtable(uint16_t cmd_msp, MSP::sbuf_t *src, MSP::sbuf_t *dst);
     // true when a VTX config push is due this scheduler tick (push on change,
     // then repeat MSP_VTX_CONFIG_PUSH_COUNT times)
     bool vtx_should_push_config();
@@ -273,13 +274,23 @@ protected:
 
 private:
 #if AP_MSP_VIDEOTX_ENABLED
+    // VTX control is enabled and VTX_TYPES lets MSP take it
+    bool msp_vtx_allowed() const;
     // helpers operating on the AP::vtx() singleton, applying a betaflight-style
-    // MSP_SET_VTX_CONFIG / MSP_SET_VTXTABLE_POWERLEVEL onto the configured VTX
+    // MSP_SET_VTX_CONFIG onto the configured VTX
     void msp_vtx_set_band_and_channel(uint8_t band, uint8_t channel);
     void msp_vtx_set_frequency(uint16_t freq_mhz);
     uint16_t msp_vtx_power_mw_for_index(uint8_t index) const;
     uint8_t msp_vtx_get_power_index() const;
     void msp_vtx_set_pitmode(bool pitmode);
+    // record what the VTX is on
+    void msp_vtx_set_current(uint8_t band, uint8_t channel, uint16_t freq_mhz, uint16_t power_mw, bool pitmode);
+    // record the configured settings as what the VTX is on
+    void msp_vtx_set_current_configured();
+    // record whether the VTX is in pitmode
+    void msp_vtx_set_current_pitmode(bool pitmode);
+    // what is sent to the VTX is recorded as what it is on: no other transport reads that back
+    bool msp_vtx_records_sent() const;
 #endif  // AP_MSP_VIDEOTX_ENABLED
 };
 
