@@ -4815,6 +4815,24 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
         self.change_mode('QLAND')
         self.wait_disarmed(timeout=120)
 
+    def AutoRTLRefused(self):
+        '''a refused Auto RTL does not clear the wait for a takeoff in GUIDED'''
+        # no return path or landing sequence for Auto RTL to join, and
+        # no takeoff item so AUTO is refused while waiting for a takeoff:
+        self.upload_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 500, 0, 50),
+        ])
+        self.change_mode('GUIDED')
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.context_collect('STATUSTEXT')
+        self.run_cmd_do_set_mode(PLANE_MODE_AUTO_RTL, want_result=mavutil.mavlink.MAV_RESULT_FAILED)
+        self.wait_statustext("Auto RTL: no return path or landing sequence found", check_context=True)
+        self.run_cmd_do_set_mode('AUTO', want_result=mavutil.mavlink.MAV_RESULT_FAILED)
+        self.wait_statustext("Takeoff waypoint required", check_context=True)
+        self.assert_mode_is('GUIDED')
+        self.disarm_vehicle()
+
     def TiltrotorVectoringRoll(self):
         '''check tilt-vectoring drives the tilt servos the correct way for roll'''
 
@@ -5252,6 +5270,7 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             self.LANDING_TARGET,
             self.BatteryFailsafeLandAUTORefused,
             self.QHoverPilotDescentSpeed,
+            self.AutoRTLRefused,
             self.TiltrotorVectoringRoll,
             self.KalaupapaCanyonRun,
             self.VTOLMissionItemTypes,
