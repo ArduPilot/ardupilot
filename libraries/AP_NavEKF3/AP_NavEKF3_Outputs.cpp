@@ -391,13 +391,13 @@ bool NavEKF3_core::getOriginLLH(Location &loc) const
     return validOrigin;
 }
 
-// return earth magnetic field estimates in measurement units / 1000
+// return the earth magnetic field estimate in the NED frame (milligauss)
 void NavEKF3_core::getMagNED(Vector3f &magNED) const
 {
     magNED = (stateStruct.earth_magfield * 1000.0f).tofloat();
 }
 
-// return body frame mag bias estimates in measurement units / 1000
+// return the mag bias estimate in the body frame (milligauss)
 void NavEKF3_core::getMagXYZ(Vector3f &magXYZ) const
 {
     magXYZ = (stateStruct.mag_bias*1000.0f).tofloat();
