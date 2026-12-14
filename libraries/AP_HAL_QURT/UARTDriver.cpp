@@ -1,6 +1,8 @@
 
 #include "interface.h"
 #include "UARTDriver.h"
+#include <stdarg.h>
+#include <stdio.h>
 #include <AP_Common/ExpandingString.h>
 
 #if HAL_GCS_ENABLED
