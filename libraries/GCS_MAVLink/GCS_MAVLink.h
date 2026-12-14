@@ -85,6 +85,11 @@ uint16_t comm_get_txspace(mavlink_channel_t chan);
 #include "include/mavlink/v2.0/all/mavlink.h"
 #pragma GCC diagnostic pop
 
+// helpers for string fields, which are only NUL-terminated when shorter
+// than the field; the copy is compiled once, in GCS_MAVLink.cpp
+#define MAVLINK_STRING_SEPARATE
+#include "include/mavlink/v2.0/mavlink_string.h"
+
 // lock and unlock a channel, for multi-threaded mavlink send
 void comm_send_lock(mavlink_channel_t chan, uint16_t size);
 void comm_send_unlock(mavlink_channel_t chan);
