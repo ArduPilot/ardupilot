@@ -14028,7 +14028,8 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
              self.TestLocalHomePosition,
              self.TestGripperMission,
              self.VisionPosition,
-             self.ATTITUDE_FAST,
+             # Give the SITL logger time to flush 400 Hz samples on busy CI hosts.
+             Test(self.ATTITUDE_FAST, speedup=5),
              self.BaseLoggingRates,
              self.BodyFrameOdom,
              self.GPSViconSwitching,

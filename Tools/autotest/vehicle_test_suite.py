@@ -15824,10 +15824,11 @@ SERIAL5_BAUD 128
         # 26 m above home = 6 m above origin; wrong origin-frame would
         # see vehicle (10 m above origin) as below the 26 m fence → breach
         fence_alt_min = 26
+        # Confirm the floor before enabling it, or the default -10 m can auto-enable on the ground.
+        self.set_parameter("FENCE_ALT_MIN", fence_alt_min)
         params = self.FenceRelativeToHome_params()
         params.update({
             "FENCE_TYPE": 8,   # ALT_MIN only
-            "FENCE_ALT_MIN": fence_alt_min,
             "FENCE_ALT_MAX": 50,  # generous ceiling
         })
         self.set_parameters(params)
@@ -15953,10 +15954,11 @@ SERIAL5_BAUD 128
         # A home-frame interpretation would place the fence at 15 m above
         # home = 200 m AMSL, above the vehicle at 195 m → immediate breach.
         fence_alt_min = 15
+        # Confirm the floor before enabling it, or the default -10 m can auto-enable on the ground.
+        self.set_parameter("FENCE_ALT_MIN", fence_alt_min)
         params = self.FenceRelativeToOrigin_params()
         params.update({
             "FENCE_TYPE": 8,   # ALT_MIN only
-            "FENCE_ALT_MIN": fence_alt_min,
             "FENCE_ALT_MAX": 80,  # generous ceiling
         })
         self.set_parameters(params)
