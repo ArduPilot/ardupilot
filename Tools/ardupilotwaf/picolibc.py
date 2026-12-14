@@ -17,35 +17,8 @@ from waflib.TaskGen import after_method
 from waflib.TaskGen import before_method
 from waflib.TaskGen import feature
 
-# Sources available to all ChibiOS firmware. This intentionally excludes
-# process termination, environment access, libc locking and direct stdio output
-# so accidental use in flight firmware fails at link time. Use the AP_HAL
-# interfaces instead.
-PICOLIBC_CHIBIOS_BASE_SOURCES = (
-    # libc/ctype
-    'libc/ctype/ctype_.c',
-    'libc/ctype/isalnum.c',
-    'libc/ctype/isalpha.c',
-    'libc/ctype/isprint.c',
-    'libc/ctype/isspace.c',
-    'libc/ctype/tolower.c',
-    'libc/ctype/toupper.c',
-    # libc/locale
-    'libc/locale/localeconv.c',
-    # libc/machine/arm
-    'libc/machine/arm/memchr.S',
-    'libc/machine/arm/memchr.c',
-    'libc/machine/arm/memcmp.c',
-    'libc/machine/arm/memcpy.c',
-    'libc/machine/arm/memmove.c',
-    'libc/machine/arm/memset.c',
-    'libc/machine/arm/setjmp.S',
-    'libc/machine/arm/strcmp.S',
-    'libc/machine/arm/strcpy.S',
-    'libc/machine/arm/strlen.S',
-    # libc/misc
-    'libc/misc/dso_handle.c',
-    # libc/stdio
+# SITL uses only the floating-point parsers.
+PICOLIBC_CONVERSION_SOURCES = (
     'libc/stdio/atod_ryu.c',
     'libc/stdio/atof_ryu.c',
     'libc/stdio/ryu_divpow2.c',
@@ -55,24 +28,26 @@ PICOLIBC_CHIBIOS_BASE_SOURCES = (
     'libc/stdio/ryu_umul128.c',
     'libc/stdio/strtod.c',
     'libc/stdio/strtof.c',
+    'libc/stdlib/atof.c',
+)
+
+PICOLIBC_COMMON_SOURCES = PICOLIBC_CONVERSION_SOURCES + (
+    'libc/ctype/ctype_.c',
+    'libc/ctype/isalnum.c',
+    'libc/ctype/isalpha.c',
+    'libc/ctype/isprint.c',
+    'libc/ctype/isspace.c',
+    'libc/ctype/tolower.c',
+    'libc/ctype/toupper.c',
     'libc/stdio/strtol.c',
     'libc/stdio/strtoul.c',
-    # libc/stdlib
-    'libc/stdlib/atof.c',
     'libc/stdlib/atoi.c',
     'libc/stdlib/atol.c',
-    'libc/stdlib/rand.c',
-    'libc/stdlib/random.c',
-    'libc/stdlib/srand.c',
-    'libc/stdlib/srandom.c',
-    # libc/string
     'libc/string/memmem.c',
     'libc/string/strcasecmp.c',
     'libc/string/strchr.c',
-    'libc/string/strcoll.c',
     'libc/string/strcspn.c',
     'libc/string/strdup.c',
-    'libc/string/strerror.c',
     'libc/string/strncasecmp.c',
     'libc/string/strncat.c',
     'libc/string/strncmp.c',
@@ -83,16 +58,62 @@ PICOLIBC_CHIBIOS_BASE_SOURCES = (
     'libc/string/strrchr.c',
     'libc/string/strspn.c',
     'libc/string/strstr.c',
-    'libc/string/strtok.c',
     'libc/string/strtok_r.c',
     'libc/string/swab.c',
-    # libc/time
+)
+
+# Sources available to all ChibiOS firmware. This intentionally excludes
+# process termination, environment access, libc locking and direct stdio output
+# so accidental use in flight firmware fails at link time. Use the AP_HAL
+# interfaces instead.
+PICOLIBC_CHIBIOS_BASE_SOURCES = PICOLIBC_COMMON_SOURCES + (
+    'libc/locale/localeconv.c',
+    'libc/machine/arm/memchr.S',
+    'libc/machine/arm/memchr.c',
+    'libc/machine/arm/memcmp.c',
+    'libc/machine/arm/memcpy.c',
+    'libc/machine/arm/memmove.c',
+    'libc/machine/arm/memset.c',
+    'libc/machine/arm/setjmp.S',
+    'libc/machine/arm/strcmp.S',
+    'libc/machine/arm/strcpy.S',
+    'libc/machine/arm/strlen.S',
+    'libc/misc/dso_handle.c',
+    'libc/stdlib/rand.c',
+    'libc/stdlib/random.c',
+    'libc/stdlib/srand.c',
+    'libc/stdlib/srandom.c',
+    'libc/string/strcoll.c',
+    'libc/string/strerror.c',
+    'libc/string/strtok.c',
     'libc/time/gmtime_r.c',
+)
+
+PICOLIBC_ASPRINTF_SOURCES = (
+    'libc/stdio/asprintf.c',
+    'libc/stdio/dtoa_ryu.c',
+    'libc/stdio/dtox_engine.c',
+    'libc/stdio/filestrputalloc.c',
+    'libc/stdio/ryu_log10.c',
+    'libc/stdio/vasprintf.c',
+    'libc/stdio/vfprintf.c',
+)
+
+# Keep QuRT's memory routines, locale, clocks, random state and OS interfaces.
+PICOLIBC_QURT_SOURCES = PICOLIBC_COMMON_SOURCES + PICOLIBC_ASPRINTF_SOURCES + (
+    'libc/ctype/isdigit.c',
+    'libc/misc/ffs.c',
+    'libc/stdlib/abs.c',
+    'libc/stdlib/labs.c',
+    'libm/common/s_fpclassify.c',
+    'libm/common/s_isnan.c',
+    'libm/common/sf_fpclassify.c',
+    'libm/common/sf_isnan.c',
 )
 
 # Additional sources used by simulation-on-hardware, Replay, tools, examples
 # and tests. This includes the complete Picolibc dependency closure for those paths.
-PICOLIBC_CHIBIOS_NONFLIGHT_SOURCES = (
+PICOLIBC_CHIBIOS_NONFLIGHT_SOURCES = PICOLIBC_ASPRINTF_SOURCES + (
     # libc/locale
     'libc/locale/locale_names.c',
     'libc/locale/localedata.c',
@@ -101,23 +122,16 @@ PICOLIBC_CHIBIOS_NONFLIGHT_SOURCES = (
     # libc/misc
     'libc/misc/fini.c',
     # libc/stdio
-    'libc/stdio/asprintf.c',
-    'libc/stdio/dtoa_ryu.c',
-    'libc/stdio/dtox_engine.c',
     'libc/stdio/fgetc.c',
     'libc/stdio/filestrget.c',
     'libc/stdio/filestrput.c',
-    'libc/stdio/filestrputalloc.c',
     'libc/stdio/printf.c',
-    'libc/stdio/ryu_log10.c',
     'libc/stdio/snprintf.c',
     'libc/stdio/snprintfd.c',
     'libc/stdio/sprintf.c',
     'libc/stdio/sscanf.c',
     'libc/stdio/strtoull.c',
     'libc/stdio/ungetc.c',
-    'libc/stdio/vasprintf.c',
-    'libc/stdio/vfprintf.c',
     'libc/stdio/vfscanf.c',
     'libc/stdio/vprintf.c',
     'libc/stdio/vsnprintf.c',
@@ -166,19 +180,6 @@ PICOLIBC_CHIBIOS_NONFLIGHT_GROUPS = frozenset((
     'tool',
 ))
 
-PICOLIBC_SITL_SOURCES = (
-    'libc/stdio/atod_ryu.c',
-    'libc/stdio/atof_ryu.c',
-    'libc/stdio/ryu_divpow2.c',
-    'libc/stdio/ryu_log2pow5.c',
-    'libc/stdio/ryu_pow5bits.c',
-    'libc/stdio/ryu_table.c',
-    'libc/stdio/ryu_umul128.c',
-    'libc/stdio/strtod.c',
-    'libc/stdio/strtof.c',
-    'libc/stdlib/atof.c',
-)
-
 # Namespace every global defined by the SITL source closure, along with the
 # four classification helpers supplied by AP_Common. This works with ELF,
 # Mach-O and PE/COFF and avoids requiring a host objcopy.
@@ -211,7 +212,7 @@ PICOLIBC_CONFIG = """/* Generated by the ArduPilot Waf build. */
 #define _NEWLIB_VERSION "4.3.0"
 #undef __ARM_SEMIHOST
 #undef __ARM_SEMIHOST_USE_HLT
-#undef __ASSERT_VERBOSE
+@ASSERT_VERBOSE@
 @ATOMIC_UNGETC@
 #undef __FAST_BUFIO
 #define __FAST_STRCMP
@@ -261,7 +262,7 @@ PICOLIBC_CONFIG = """/* Generated by the ArduPilot Waf build. */
 #undef __SEMIHOST
 #undef __SINGLE_THREAD
 #undef __STDIO_EXIT_FLUSH
-#define __STDIO_LOCKING
+@STDIO_LOCKING@
 #undef __STRCMP_PAIR
 @THREAD_LOCAL_STORAGE@
 #undef __THREAD_LOCAL_STORAGE_API
@@ -393,6 +394,8 @@ def _config_header(mode, dest_os, toolchain):
     }
     if mode == 'chibios':
         errno_function = 'ap_picolibc_errno'
+    elif mode == 'qurt':
+        errno_function = '_Geterrno'
     elif toolchain == 'emscripten':
         errno_function = '__errno_location'
     else:
@@ -402,10 +405,13 @@ def _config_header(mode, dest_os, toolchain):
             raise Errors.WafError('Unsupported SITL errno ABI: %s' % dest_os) from error
     values = {
         '@ERRNO_FUNCTION@': errno_function,
+        '@ASSERT_VERBOSE@': '#define __ASSERT_VERBOSE' if mode == 'qurt' else '#undef __ASSERT_VERBOSE',
+        # QuRT uses only private, per-call string streams for (v)asprintf.
+        '@STDIO_LOCKING@': '#undef __STDIO_LOCKING' if mode == 'qurt' else '#define __STDIO_LOCKING',
         '@IEEE_ENDIAN@': '#define __IEEE_LITTLE_ENDIAN' if toolchain == 'emscripten' else '',
         '@INIT_FINI_ARRAY@': '#define __INIT_FINI_ARRAY' if mode == 'chibios' else '#undef __INIT_FINI_ARRAY',
-        '@THREAD_LOCAL_STORAGE@': '#undef __THREAD_LOCAL_STORAGE' if mode == 'chibios' else '#define __THREAD_LOCAL_STORAGE',
-        '@USE_SYSTEM_LIBC@': '' if mode == 'chibios' else '#define __USE_SYSTEM_LIBC',
+        '@THREAD_LOCAL_STORAGE@': '#define __THREAD_LOCAL_STORAGE' if mode == 'sitl' else '#undef __THREAD_LOCAL_STORAGE',
+        '@USE_SYSTEM_LIBC@': '#define __USE_SYSTEM_LIBC' if mode == 'sitl' else '',
         # SITL builds string converters, which do not use FILE-based ungetc.
         '@ATOMIC_UNGETC@': '#define __ATOMIC_UNGETC' if mode == 'chibios' else '#undef __ATOMIC_UNGETC',
     }
@@ -448,8 +454,8 @@ def _write_config_headers(config_dir, mode, dest_os, toolchain, private_stddef):
 
 def configure(cfg):
     board_class = cfg.env.BOARD_CLASS
-    if board_class not in ('ChibiOS', 'SITL'):
-        cfg.fatal('Picolibc supports ChibiOS and SITL boards only')
+    if board_class not in ('ChibiOS', 'SITL', 'QURT'):
+        cfg.fatal('Unsupported Picolibc board class: %s' % board_class)
     if (board_class == 'SITL' and
             cfg.env.DEST_OS not in ('cygwin', 'darwin', 'linux', 'openbsd', 'freebsd') and
             cfg.env.TOOLCHAIN != 'emscripten'):
@@ -543,6 +549,14 @@ def configure(cfg):
             ' PICOLIBC_CXX_INCLUDE_FLAGS="%s"' %
             ' '.join(shlex.quote(flag) for flag in cxx_system_flags)
         )
+    elif mode == 'qurt':
+        cfg.env.PICOLIBC_LIB = board_build.make_node('modules/picolibc-qurt/libpicolibc.a').abspath()
+        cfg.find_program('nm', var='NM')
+        includes = ['-isystem' + config_dir, '-isystem' + os.path.join(source, 'libc', 'include')]
+        cfg.env.append_value('CFLAGS', includes)
+        cfg.env.append_value('CXXFLAGS', includes)
+        # Keep the DSP's private libc symbols out of the QuRT loader's global namespace.
+        cfg.env.append_value('LINKFLAGS', ['--exclude-libs=libpicolibc.a'])
     else:
         cfg.env.PICOLIBC_LIB = board_build.make_node('modules/picolibc-sitl/libpicolibc.a').abspath()
         cfg.env.append_value('CFLAGS', '-DAP_PICOLIBC_SITL_ENABLED=1')
@@ -578,8 +592,10 @@ def _source_nodes(bld, source):
         if _chibios_nonflight_build(bld):
             source_paths += PICOLIBC_CHIBIOS_NONFLIGHT_SOURCES
         source_paths = sorted(source_paths)
+    elif mode == 'qurt':
+        source_paths = PICOLIBC_QURT_SOURCES
     else:
-        source_paths = PICOLIBC_SITL_SOURCES
+        source_paths = PICOLIBC_CONVERSION_SOURCES
     nodes = [source.find_node(path) for path in source_paths]
     missing = [path for path, node in zip(source_paths, nodes) if node is None]
     if missing:
@@ -589,6 +605,11 @@ def _source_nodes(bld, source):
 
 
 def _compile_flags(env):
+    if env.PICOLIBC_MODE == 'qurt':
+        # Avoid the extra out-of-line Hexagon save/restore imports emitted at -Os.
+        return ['--target=hexagon-unknown-elf', '-mcpu=hexagonv66', '-G0', '-fPIC',
+                '-std=c18', '-O2', '-ffunction-sections', '-fdata-sections', '-fno-builtin',
+                '-fvisibility=hidden', '-fno-stack-protector', '-MMD', '-D_LIBC', '-U_FORTIFY_SOURCE']
     flags = [
         '-std=c18',
         '-Os',
@@ -653,6 +674,8 @@ def build(bld):
     ]
     if bld.env.PICOLIBC_MODE == 'chibios':
         include_dirs.append(source.make_node('libc/machine/arm'))
+    elif bld.env.PICOLIBC_MODE == 'qurt':
+        include_dirs.insert(-1, source.make_node('libc/machine/hexagon'))
     compile_env = bld.env.derive()
     compile_env.CFLAGS = _compile_flags(bld.env)
     compile_env.ASFLAGS = [flag for flag in compile_env.CFLAGS if flag != '-std=c18']
@@ -660,7 +683,7 @@ def build(bld):
     compile_env.INCLUDES = []
     compile_env.append_value('ASFLAGS', ['-x', 'assembler-with-cpp'])
     target = ('modules/picolibc/c' if bld.env.PICOLIBC_MODE == 'chibios'
-              else 'modules/picolibc-sitl/picolibc')
+              else 'modules/picolibc-%s/picolibc' % bld.env.PICOLIBC_MODE)
     task_gen = bld.stlib(
         name='picolibc_build',
         features='c cstlib asm picolibc_archive',
@@ -669,7 +692,7 @@ def build(bld):
         env=compile_env,
         group='dynamic_sources',
     )
-    if bld.env.PICOLIBC_MODE == 'sitl':
+    if bld.env.PICOLIBC_MODE in ('sitl', 'qurt'):
         bld.env.LIBPATH += [os.path.dirname(bld.env.PICOLIBC_LIB)]
         bld.env.LIB += ['picolibc']
     else:

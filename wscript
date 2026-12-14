@@ -553,7 +553,7 @@ def configure(cfg):
     cfg.msg('Setting board to', cfg.options.board)
     cfg.get_board().configure(cfg)
 
-    if cfg.env.BOARD_CLASS in ('ChibiOS', 'SITL'):
+    if cfg.env.BOARD_CLASS in ('ChibiOS', 'SITL') or cfg.env.QURT_OPEN:
         cfg.load('picolibc')
 
     cfg.load('waf_unit_test')

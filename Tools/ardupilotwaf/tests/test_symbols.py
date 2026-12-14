@@ -121,6 +121,25 @@ def test_sitl_parser_implementation_without_public_use(checker, monkeypatch, imp
     task.run()
 
 
+@pytest.mark.parametrize("bad", [
+    "", " U strtof", " U realloc", " U free", "00001234 T strdup", " U vasprintf",
+    " U __wrap_malloc", " U __wrap_calloc", " U __wrap_realloc", " U __wrap_free",
+    " w __wrap_realloc",
+])
+def test_qurt_private_picolibc(checker, monkeypatch, bad):
+    waf, task = checker
+    task.env.PICOLIBC = True
+    task.env.PICOLIBC_MODE = "qurt"
+    task.env.CHECK_MALLOC_WRAPPING = False
+    symbols = "00001000 t atof\n U _Geterrno\n U memcpy\n" + (bad or "00001010 t __wrap_realloc\n00001020 T __wrap_free\n")
+    monkeypatch.setattr(subprocess, "check_output", lambda *a, **kw: symbols)
+    if bad:
+        with pytest.raises(waf.Errors.WafError, match="Unexpected QuRT libc symbols"):
+            task.run()
+    else:
+        task.run()
+
+
 def test_emscripten_skips_elf_symbol_check(checker, monkeypatch):
     _, task = checker
     task.env.PICOLIBC = True

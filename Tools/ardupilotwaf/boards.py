@@ -1611,19 +1611,52 @@ class QURTBoard(Board):
 
         self.with_can = False
 
+    sdk = "/opt/hexagon-sdk/4.1.0.4-lite"
+
     def configure(self, cfg):
+        cfg.env.QURT_OPEN = 'QURT_TOOLCHAIN_ROOT' in os.environ or not os.path.isdir(self.sdk)
         # load hwdef, extract toolchain from cfg.env:
         cfg.load('qurt')
         super().configure(cfg)
 
+    def check_open_clang(self, ctx):
+        # Older Hexagon backends can drop the shift mask in Bitmask::clear().
+        minimum = (23, 1, 8)
+        required = '.'.join(map(str, minimum))
+
+        def check_version(compiler):
+            version = 'missing'
+            if os.path.isfile(compiler):
+                cmd = [compiler, '--target=hexagon-unknown-elf', '-dumpversion']
+                version = ctx.cmd_and_log(cmd, quiet=Context.BOTH).strip()
+            if not re.fullmatch(r'\d+\.\d+\.\d+', version) or tuple(map(int, version.split('.'))) < minimum:
+                ctx.fatal(f"Public QuRT builds require Clang {required} or newer ({compiler} is {version}). "
+                          "See libraries/AP_HAL_QURT/open_toolchain/README.md")
+            return tuple(version.split('.'))
+
+        check_version(ctx.env.COMPILER_CXX)
+        return check_version(ctx.env.COMPILER_CC)
+
     def configure_toolchain(self, cfg):
         cfg.env.CXX_NAME = 'gcc'
-        cfg.env.HEXAGON_SDK_DIR = "/opt/hexagon-sdk/4.1.0.4-lite"
-        cfg.env.CC_VERSION = ('4','1','0')
-        cfg.env.TOOLCHAIN_DIR = cfg.env.HEXAGON_SDK_DIR + "/tools/HEXAGON_Tools/8.4.05/Tools"
-        cfg.env.COMPILER_CC = cfg.env.TOOLCHAIN_DIR + "/bin/hexagon-clang"
-        cfg.env.COMPILER_CXX = cfg.env.TOOLCHAIN_DIR + "/bin/hexagon-clang++"
-        cfg.env.LINK_CXX = cfg.env.HEXAGON_SDK_DIR + "/tools/HEXAGON_Tools/8.4.05/Tools/bin/hexagon-link"
+        sdk = self.sdk
+        if cfg.env.QURT_OPEN:
+            local = os.path.expanduser('~/.local/opt/qurt-llvm-23')
+            cfg.env.QURT_TOOLCHAIN_ROOT = os.environ.get('QURT_TOOLCHAIN_ROOT', local if os.path.isdir(local) else '/usr')
+            cfg.env.TOOLCHAIN_DIR = cfg.env.QURT_TOOLCHAIN_ROOT + "/lib/llvm-23"
+            cfg.env.COMPILER_CC = cfg.env.TOOLCHAIN_DIR + "/bin/clang"
+            cfg.env.COMPILER_CXX = cfg.env.TOOLCHAIN_DIR + "/bin/clang++"
+            cfg.env.LINK_CXX = cfg.env.TOOLCHAIN_DIR + "/bin/ld.lld"
+            cfg.env.AR = cfg.env.TOOLCHAIN_DIR + "/bin/llvm-ar"
+            cfg.env.CC_VERSION = self.check_open_clang(cfg)
+        else:
+            cfg.env.HEXAGON_SDK_DIR = sdk
+            cfg.env.CC_VERSION = ('4', '1', '0')
+            cfg.env.TOOLCHAIN_DIR = sdk + "/tools/HEXAGON_Tools/8.4.05/Tools"
+            cfg.env.COMPILER_CC = cfg.env.TOOLCHAIN_DIR + "/bin/hexagon-clang"
+            cfg.env.COMPILER_CXX = cfg.env.TOOLCHAIN_DIR + "/bin/hexagon-clang++"
+            cfg.env.LINK_CXX = cfg.env.TOOLCHAIN_DIR + "/bin/hexagon-link"
+            cfg.env.AR = cfg.env.TOOLCHAIN_DIR + "/bin/hexagon-ar"
         cfg.env.CXX = ["ccache", cfg.env.COMPILER_CXX]
         cfg.env.CC = ["ccache", cfg.env.COMPILER_CC]
         cfg.env.CXX_TGT_F = ['-c', '-o']
@@ -1634,7 +1667,6 @@ class QURTBoard(Board):
         cfg.env.CCLNK_TGT_F = ['-o']
         cfg.env.CPPPATH_ST = '-I%s'
         cfg.env.DEFINES_ST = '-D%s'
-        cfg.env.AR = cfg.env.HEXAGON_SDK_DIR + "/tools/HEXAGON_Tools/8.4.05/Tools/bin/hexagon-ar"
         cfg.env.ARFLAGS = 'rcs'
         cfg.env.cxxstlib_PATTERN = 'lib%s.a'
         cfg.env.cstlib_PATTERN = 'lib%s.a'
@@ -1644,20 +1676,33 @@ class QURTBoard(Board):
         cfg.env.STLIBPATH_ST = '-L%s'
         cfg.env.STLIB_MARKER = ''
         cfg.env.STLIB_ST = '-l%s'
-        cfg.env.LDFLAGS = [
-            '-lgcc',
-            cfg.env.TOOLCHAIN_DIR + '/target/hexagon/lib/v66/G0/pic/finiS.o'
-        ]
+        cfg.env.LDFLAGS = []
+        if not cfg.env.QURT_OPEN:
+            cfg.env.LDFLAGS = ['-lgcc', cfg.env.TOOLCHAIN_DIR + '/target/hexagon/lib/v66/G0/pic/finiS.o']
 
     def configure_env(self, cfg, env):
         super().configure_env(cfg, env)
 
         env.BOARD_CLASS = "QURT"
         env.HEXAGON_APP = "libardupilot.so"
-        env.INCLUDES += [cfg.env.HEXAGON_SDK_DIR + "/rtos/qurt/computev66/include/qurt"]
-        env.INCLUDES += [cfg.env.HEXAGON_SDK_DIR + "/rtos/qurt/computev66/include/posix"]
-
-        CFLAGS = "-MD -mv66 -fPIC -mcpu=hexagonv66 -G0 -fdata-sections -ffunction-sections -fomit-frame-pointer -fmerge-all-constants -fno-signed-zeros -fno-trapping-math -freciprocal-math -fno-math-errno -fno-strict-aliasing -fvisibility=hidden -fno-rtti -fmath-errno"
+        CFLAGS = (
+            "-MD -mv66 -fPIC -mcpu=hexagonv66 -G0 -fdata-sections -ffunction-sections -fomit-frame-pointer "
+            "-fmerge-all-constants -fno-signed-zeros -fno-trapping-math -freciprocal-math -fno-strict-aliasing "
+            "-fvisibility=hidden -fno-rtti -fmath-errno"
+        )
+        if cfg.env.QURT_OPEN:
+            support = cfg.srcnode.make_node("libraries/AP_HAL_QURT/open_toolchain").abspath()
+            env.INCLUDES += [support + "/include"]
+            env.DEFINES['AP_QURT_OPEN_TOOLCHAIN'] = 1
+            CFLAGS += (
+                f" --target=hexagon-unknown-elf -I{support}/libcxx -isystem{cfg.env.TOOLCHAIN_DIR}/include/c++/v1 "
+                "-D_FORTIFY_SOURCE=0 "
+                "-Wno-ignored-pragmas -Wno-gnu-folding-constant"
+            )
+            env.CXXFLAGS += ["-include", "utility"]
+        else:
+            includes = cfg.env.HEXAGON_SDK_DIR + "/rtos/qurt/computev66/include"
+            env.INCLUDES += [includes + "/qurt", includes + "/posix"]
         if not cfg.options.disable_Werror:
             CFLAGS += " -Werror"
         env.CXXFLAGS += CFLAGS.split()
@@ -1669,27 +1714,37 @@ class QURTBoard(Board):
             AP_SIM_ENABLED = 0,
         )
 
-        env.LINKFLAGS = [
-            "-march=hexagon",
-            "-mcpu=hexagonv66",
-            "-shared",
-            "-call_shared",
-            "-G0",
-            cfg.env.TOOLCHAIN_DIR + "/target/hexagon/lib/v66/G0/pic/initS.o",
-            f"-L{cfg.env.TOOLCHAIN_DIR}/target/hexagon/lib/v66/G0/pic",
-            "-Bsymbolic",
-            cfg.env.TOOLCHAIN_DIR + "/target/hexagon/lib/v66/G0/pic/libgcc.a",
+        if cfg.env.QURT_OPEN:
+            env.LINKFLAGS = [
+                "-m", "hexagonelf", "-shared", "-G0",
+                "-z", "max-page-size=4096", "-z", "common-page-size=4096",
+                "-z", "separate-loadable-segments", "-Bsymbolic",
+                "-init=_init", "-fini=_fini", "--undefined=_init", "--undefined=_fini",
+            ]
+        else:
+            pic = cfg.env.TOOLCHAIN_DIR + "/target/hexagon/lib/v66/G0/pic"
+            env.LINKFLAGS = [
+                "-march=hexagon", "-mcpu=hexagonv66", "-shared", "-call_shared", "-G0",
+                pic + "/initS.o", "-L" + pic, "-Bsymbolic", pic + "/libgcc.a",
+            ]
+        env.LINKFLAGS += [
             "--wrap=malloc",
             "--wrap=calloc",
             "--wrap=free",
             "--wrap=printf",
-            "--wrap=strdup",
+            "--wrap=realloc" if cfg.env.QURT_OPEN else "--wrap=strdup",
             "--wrap=__stack_chk_fail",
-            "-lc"
         ]
 
+        if not cfg.env.QURT_OPEN:
+            env.LINKFLAGS += ["-lc"]
         if cfg.env.CONSISTENT_BUILDS:
-            env.LINKFLAGS += ["-no-threads"]
+            if cfg.env.QURT_OPEN:
+                # ld.lld is invoked directly, so pass it the build-id option itself
+                env.LDFLAGS = [f for f in env.LDFLAGS if f != '-Wl,--build-id=none']
+                env.LINKFLAGS += ["--threads=1", "--build-id=none"]
+            else:
+                env.LINKFLAGS += ["-no-threads"]
 
         if not cfg.env.DEBUG:
             add_optimisation(env, '-O3')
@@ -1699,6 +1754,18 @@ class QURTBoard(Board):
         ]
 
     def build(self, bld):
+        if bld.env.QURT_OPEN:
+            # A cached configuration may still point at an older compiler.
+            self.check_open_clang(bld)
+            # only for the firmware link: configure checks have no .ctors
+            # section, and the import libraries are made by the build
+            out = bld.bldnode
+            bld.env.LINKFLAGS += [
+                "--defsym=__qurt_ctors_start=ADDR(.ctors)",
+                "--defsym=__qurt_ctors_end=ADDR(.ctors)+SIZEOF(.ctors)",
+                "--no-as-needed", out.make_node("libc.so").abspath(), out.make_node("libgcc.so").abspath(),
+                "--as-needed",
+            ]
         super().build(bld)
         bld.load('qurt')
 
