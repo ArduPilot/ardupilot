@@ -124,7 +124,7 @@ public:
     static uint8_t get_default_power_index(uint16_t power_mw);
 #if AP_VIDEOTX_DEVICE_TABLE_ENABLED
     // the bands and power levels the VTX declared for itself, nullptr until it does
-    AP_VideoTX_DeviceTable *get_device_table() const { return _device_table; }
+    AP_VideoTX_DeviceTable *get_device_table() const;
     // the VTX's table, allocated when it first declares one; nullptr if there is no memory for it
     AP_VideoTX_DeviceTable *declare_device_table();
 #endif
@@ -148,17 +148,6 @@ public:
     uint8_t get_configured_power_dac() const {
         return _power_levels[find_current_power()].dac;
     }
-
-    // mark the power level matching the given mW as supported, learning it
-    // into the custom slot if it is not a standard value
-    void update_power_mw(uint16_t power_mw, PowerActive active = PowerActive::Active);
-    // a provider's power index is one based and refers to the supported (active)
-    // levels in ascending order, so index 1 is the lowest supported level
-    uint8_t get_num_power_levels() const;
-    // mW for a one based power index, 0 if not known
-    uint16_t get_power_mw_for_index(uint8_t index) const;
-    // one based power index for a mW value, 0 if not matched
-    uint8_t get_power_index_for_mw(uint16_t power_mw) const;
 
     bool update_power() const;
     // change the video power based on switch input
@@ -219,6 +208,12 @@ public:
     static AP_VideoTX *singleton;
 
 private:
+    // the power the RC power switch selects at a position, 0 for pitmode
+    uint16_t get_switch_power_mw(int8_t position) const;
+#if AP_VIDEOTX_DEVICE_TABLE_ENABLED
+    // act on a VTX's own power levels once they have stopped changing
+    void update_for_device_table();
+#endif
     uint8_t find_current_power() const;
     // channel frequency
     AP_Int16 _frequency_mhz;
@@ -257,7 +252,17 @@ private:
     // see get_device_table()
     AP_VideoTX_DeviceTable *_device_table;
     // the MSP and OSD threads may both declare the table
-    HAL_Semaphore _device_table_sem;
+    mutable HAL_Semaphore _device_table_sem;
+    // the power switch's last position, -1 before it has one
+    int8_t _switch_position = -1;
+    // the table's power level changes last acted on
+    uint8_t _device_table_changes;
+    // the table's power levels have changed and are yet to be acted on
+    bool _device_table_changed;
+    // the saved VTX_POWER init() rounded to a built-in level for the boot, 0 if it did not
+    uint16_t _boot_power_mw;
+    // the built-in level init() rounded it to
+    uint16_t _boot_power_rounded_mw;
 #endif
 
     // types of VTX providers
