@@ -313,6 +313,70 @@ uint8_t AP_VideoTX::update_power_dbm(uint8_t power, PowerActive active)
     return VTX_MAX_POWER_LEVELS-1;
 }
 
+/*
+  mW for a power in dBm. Where a built-in level has that dBm its mW is used,
+  so 26dBm is the 400mW a user sets rather than the 398mW it converts to.
+  Powers above what a uint16_t holds (48dBm) give UINT16_MAX
+ */
+uint16_t AP_VideoTX::get_power_mw_for_dbm(uint8_t dbm)
+{
+    // the last level is the slot for a custom power
+    for (uint8_t i = 0; i < VTX_MAX_POWER_LEVELS - 1; i++) {
+        if (dbm == DEFAULT_POWER_LEVELS[i].dbm) {
+            return DEFAULT_POWER_LEVELS[i].mw;
+        }
+    }
+    return uint16_t(MIN(roundf(powf(10, dbm * 0.1f)), float(UINT16_MAX)));
+}
+
+/*
+  the power levels a VTX that gives its power as an index is taken to have
+  until it declares its own: CRSF VTXs, and MSP VTXs without a table. The
+  index is one based, so index 1 is 25mW.
+  14dBm (25mW), 20dBm (100mW), 26dBm (400mW), 29dBm (800mW)
+ */
+static const uint16_t default_power_mw[] { 25, 100, 400, 800 };
+
+// mW of a one based index into the default levels, 0 past them
+uint16_t AP_VideoTX::get_default_power_mw(uint8_t index)
+{
+    if (index < 1 || index > ARRAY_SIZE(default_power_mw)) {
+        return 0;
+    }
+    return default_power_mw[index - 1];
+}
+
+/*
+  the one based index into the default levels for a power in mW: the most
+  powerful level not above it, or the least powerful if every level is.
+  0 for 0mW
+ */
+uint8_t AP_VideoTX::get_default_power_index(uint16_t power_mw)
+{
+    if (power_mw == 0) {
+        return 0;
+    }
+    uint8_t index = 1;
+    for (uint8_t i = 0; i < ARRAY_SIZE(default_power_mw); i++) {
+        if (power_mw >= default_power_mw[i]) {
+            index = i + 1;
+        }
+    }
+    return index;
+}
+
+#if AP_VIDEOTX_DEVICE_TABLE_ENABLED
+// allocated on the VTX's first declaration, so only a VTX that has a table pays for it
+AP_VideoTX_DeviceTable *AP_VideoTX::declare_device_table()
+{
+    WITH_SEMAPHORE(_device_table_sem);
+    if (_device_table == nullptr) {
+        _device_table = NEW_NOTHROW AP_VideoTX_DeviceTable;
+    }
+    return _device_table;
+}
+#endif
+
 // add all active power setting in dbm
 void AP_VideoTX::update_all_power_dbm(uint8_t nlevels, const uint8_t power[])
 {

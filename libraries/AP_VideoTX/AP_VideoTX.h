@@ -19,6 +19,7 @@
 #if AP_VIDEOTX_ENABLED
 
 #include <AP_Param/AP_Param.h>
+#include "AP_VideoTX_DeviceTable.h"
 
 #define VTX_MAX_CHANNELS 8
 #define VTX_MAX_POWER_LEVELS 10
@@ -211,6 +212,18 @@ public:
     // add a new dbm setting to those supported
     uint8_t update_power_dbm(uint8_t power, PowerActive active=PowerActive::Active);
     void update_all_power_dbm(uint8_t nlevels, const uint8_t levels[]);
+    // mW for a power in dBm, the built-in level's mW where there is one
+    static uint16_t get_power_mw_for_dbm(uint8_t dbm);
+    // mW of a one based index into the levels of a VTX that has not declared its own, 0 past them
+    static uint16_t get_default_power_mw(uint8_t index);
+    // one based index into those levels for a power in mW, 0 for 0mW
+    static uint8_t get_default_power_index(uint16_t power_mw);
+#if AP_VIDEOTX_DEVICE_TABLE_ENABLED
+    // the bands and power levels the VTX declared for itself, nullptr until it does
+    AP_VideoTX_DeviceTable *get_device_table() const { return _device_table; }
+    // the VTX's table, allocated when it first declares one; nullptr if there is no memory for it
+    AP_VideoTX_DeviceTable *declare_device_table();
+#endif
     void set_configured_power_mw(uint16_t power);
     // rounded down to one that the VTX has, or the current one if it has refused it
     uint16_t get_configured_power_mw() const;
@@ -364,6 +377,12 @@ private:
 
     // true when configuration have been applied successfully to the VTX
     bool _configuration_finished;
+#if AP_VIDEOTX_DEVICE_TABLE_ENABLED
+    // see get_device_table()
+    AP_VideoTX_DeviceTable *_device_table;
+    // the MSP and OSD threads may both declare the table
+    HAL_Semaphore _device_table_sem;
+#endif
 
     // types of VTX providers
     uint8_t _types;
