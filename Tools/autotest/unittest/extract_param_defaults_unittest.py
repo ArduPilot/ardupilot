@@ -25,6 +25,12 @@ from extract_param_defaults import sort_params
 
 
 class TestArgParseParameters(unittest.TestCase):
+    def test_rejects_unknown_option(self):
+        with patch('sys.stderr'), self.assertRaises(SystemExit) as error:
+            parse_arguments(['dummy.bin', '--formta=qgcs'])
+
+        self.assertEqual(error.exception.code, 2)
+
     def test_command_line_arguments_combinations(self):
         # Check the 'format' and 'sort' default parameters
         args = parse_arguments(['dummy.bin'])
