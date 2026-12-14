@@ -177,9 +177,14 @@ void AP_MSP_Telem_Backend::process_packet(uint8_t idx)
         version = MSP_V2_NATIVE;
     }
 #endif
-    if (len > 0) {
-        // don't send zero length packets
-        msp_serial_encode(&_msp_port, &reply, version);
+    // don't send zero length packets
+    if (len > 0 && msp_serial_encode(&_msp_port, &reply, version) > 0) {
+#if AP_MSP_VIDEOTX_ENABLED
+        // a push the port had no room for has not reached the VTX
+        if (msp_packet_type_map[idx] == MSP_VTX_CONFIG && _vtx_table_pushes_to_settle > 0) {
+            _vtx_table_pushes_to_settle--;
+        }
+#endif
     }
 
     _msp_port.c_state = MSP_IDLE;
@@ -540,8 +545,16 @@ MSPCommandResult AP_MSP_Telem_Backend::msp_process_out_command(uint16_t cmd_msp,
     case MSP_VTXTABLE_BAND:
     case MSP_SET_VTXTABLE_BAND:
     case MSP_VTXTABLE_POWERLEVEL:
-    case MSP_SET_VTXTABLE_POWERLEVEL:
-        return msp_process_vtxtable(cmd_msp, src, dst);
+    case MSP_SET_VTXTABLE_POWERLEVEL: {
+        // an upload goes on while its table messages are taken
+        const MSPCommandResult result = msp_process_vtxtable(cmd_msp, src, dst);
+        if (result == MSP_RESULT_ACK) {
+            _vtx_table_frame_ms = AP_HAL::millis();
+        }
+        return result;
+    }
+    case MSP_EEPROM_WRITE:
+        return msp_process_in_eeprom_write();
 #endif  // AP_MSP_VIDEOTX_ENABLED
     default:
         // MSP always requires an ACK even for unsupported messages
@@ -1283,6 +1296,47 @@ void AP_MSP_Telem_Backend::msp_vtx_set_current_configured()
                         vtx.get_configured_pitmode());
 }
 
+/*
+  keep VTX_FREQ in step with VTX_BAND and VTX_CHANNEL, as SmartAudio and
+  CRSF do: a band or channel that differs from what the VTX is on sets the
+  frequency, and otherwise a frequency changed on its own selects the band
+  and channel that have it. What is sent is worked out from the band and
+  channel
+ */
+void AP_MSP_Telem_Backend::msp_vtx_update_configured_frequency()
+{
+    AP_VideoTX& vtx = AP::vtx();
+    if (vtx.get_configured_frequency_mhz() == AP_VideoTX::get_frequency_mhz(vtx.get_configured_band(), vtx.get_configured_channel())) {
+        return;
+    }
+    if (vtx.update_band() || vtx.update_channel()) {
+        vtx.update_configured_frequency();
+    } else {
+        vtx.update_configured_channel_and_band();
+    }
+}
+
+/*
+  the band and channel to send: VTX_BAND and VTX_CHANNEL, or the band and
+  channel of VTX_FREQ where it differs from them before they are brought
+  into step, before an MSP VTX has made contact or as it uploads its table.
+  set_defaults() then brings them into step the same way
+ */
+void AP_MSP_Telem_Backend::msp_vtx_get_band_and_channel(uint8_t &band, uint8_t &channel) const
+{
+    const AP_VideoTX& vtx = AP::vtx();
+    band = vtx.get_configured_band();
+    channel = vtx.get_configured_channel();
+    const uint16_t freq_mhz = vtx.get_configured_frequency_mhz();
+    AP_VideoTX::VideoBand freq_band;
+    uint8_t freq_channel;
+    if (freq_mhz > 0 && freq_mhz != AP_VideoTX::get_frequency_mhz(band, channel)
+        && AP_VideoTX::get_band_and_channel(freq_mhz, freq_band, freq_channel)) {
+        band = uint8_t(freq_band);
+        channel = freq_channel;
+    }
+}
+
 // store a frequency along with the matching band/channel; all setters are
 // set-and-save-if-changed so repeated identical messages cause no flash writes
 void AP_MSP_Telem_Backend::msp_vtx_set_frequency(uint16_t freq_mhz)
@@ -1314,6 +1368,7 @@ MSPCommandResult AP_MSP_Telem_Backend::msp_process_in_vtx_config(sbuf_t *src, sb
     if (!msp_vtx_allowed()) {
         return MSP_RESULT_ERROR;
     }
+    msp_vtx_check_table_upload();
 
     // MSP_SET_VTX_CONFIG is variable length: clients send anything from the
     // legacy 4-byte payload up to the full 1.42 message, so every field beyond
@@ -1387,14 +1442,34 @@ MSPCommandResult AP_MSP_Telem_Backend::msp_process_in_vtx_config(sbuf_t *src, sb
 
     // API 1.42 - the size of the VTX's own band and power tables, and whether
     // it is clearing them to upload new ones with MSP_SET_VTXTABLE_*
+    bool has_table_size = false;
+    bool clear = false;
+    uint8_t num_bands = 0;
+    uint8_t num_channels = 0;
+    uint8_t num_power_levels = 0;
     if (sbuf_bytes_remaining(src) >= 4) {
-        const uint8_t num_bands = sbuf_read_u8(src);
-        const uint8_t num_channels = sbuf_read_u8(src);
-        const uint8_t num_power_levels = sbuf_read_u8(src);
-        const bool clear = sbuf_read_u8(src) != 0;
+        has_table_size = true;
+        num_bands = sbuf_read_u8(src);
+        num_channels = sbuf_read_u8(src);
+        num_power_levels = sbuf_read_u8(src);
+        clear = sbuf_read_u8(src) != 0;
+    }
+
+    // a VTX setting itself up as it uploads its table is not a change made on
+    // it, nor a new table size: ExpressLRS's MSP VTX code asks for race mode
+    // with such a frame, and repeats it until it is sent the configured
+    // settings, so one can still arrive once the upload is over
+    if (!clear && (_vtx_table_uploading || _vtx_table_pushes_to_settle > 0)) {
+        return MSP_RESULT_ACK;
+    }
+    if (has_table_size) {
         AP_VideoTX_DeviceTable *table = vtx.declare_device_table();
         if (table == nullptr || !table->set_size(num_bands, num_channels, num_power_levels, clear)) {
             return MSP_RESULT_ERROR;
+        }
+        if (clear) {
+            _vtx_table_uploading = true;
+            _vtx_table_frame_ms = AP_HAL::millis();
         }
     }
 
@@ -1420,6 +1495,17 @@ MSPCommandResult AP_MSP_Telem_Backend::msp_process_in_vtx_config(sbuf_t *src, sb
         in_band, in_channel, in_freq_mhz, in_power_mw,
         in_power_idx, in_pitmode, has_band_chan, has_power_pit, true
     };
+
+    // a VTX sends this with clear set at every boot it finds our table differs
+    // from its own, carrying its own settings or fixed defaults (OpenVTx sends
+    // F4, OpenPixelOSD its band and channel counts), not a change made on the
+    // VTX. So the parameters are left alone, and are pushed to the VTX
+    // once it has uploaded its table (msp_vtx_end_table_upload())
+    if (clear) {
+        vtx.set_provider_enabled(AP_VideoTX::VTXType::MSP);
+        _vtx_config_received = true;
+        return MSP_RESULT_ACK;
+    }
 
     const bool was_received = _vtx_config_received;
     const uint8_t prev_band = vtx.get_configured_band();
@@ -1497,6 +1583,11 @@ bool AP_MSP_Telem_Backend::vtx_should_push_config()
     if (!msp_vtx_allowed() || !_vtx_config_received) {
         return false;
     }
+    msp_vtx_check_table_upload();
+    if (_vtx_table_uploading) {
+        return false;
+    }
+    msp_vtx_update_configured_frequency();
 
     const uint8_t band = vtx.get_configured_band();
     const uint8_t channel = vtx.get_configured_channel();
@@ -1520,7 +1611,8 @@ bool AP_MSP_Telem_Backend::vtx_should_push_config()
     }
 
     if (_vtx_config_push_remaining == 0) {
-        return false;
+        // the pushes after an upload go on until they have been sent
+        return _vtx_table_pushes_to_settle > 0;
     }
     if (--_vtx_config_push_remaining == 0) {
         // optimistically consider the VTX configured once the burst completes
@@ -1536,6 +1628,19 @@ MSPCommandResult AP_MSP_Telem_Backend::msp_process_out_vtx_config(sbuf_t *src, s
     if (!msp_vtx_allowed()) {
         return MSP_RESULT_ERROR;
     }
+    msp_vtx_check_table_upload();
+    // anything may poll this, so the parameters are only touched once an MSP
+    // VTX has made contact, and not while it uploads its table, when unset
+    // ones are yet to follow it
+    if (_vtx_config_received && !_vtx_table_uploading) {
+        msp_vtx_update_configured_frequency();
+        // the reply sends the VTX the configured settings, as a push does
+        if (msp_vtx_records_sent()) {
+            msp_vtx_set_current_configured();
+        }
+    }
+    uint8_t band, channel;
+    msp_vtx_get_band_and_channel(band, channel);
 
     // band/channel are one based on the wire (band == 0 means raw frequency),
     // zero based internally
@@ -1561,11 +1666,11 @@ MSPCommandResult AP_MSP_Telem_Backend::msp_process_out_vtx_config(sbuf_t *src, s
         // the user may change VTX_CHANNEL without VTX_FREQ, and a stale frequency
         // would contradict the band/channel a betaflight-style VTX keys off
         .type = VTXDEV_MSP,
-        .band = uint8_t(vtx.get_configured_band() + 1),
-        .channel = uint8_t(vtx.get_configured_channel() + 1),
+        .band = uint8_t(band + 1),
+        .channel = uint8_t(channel + 1),
         .power = msp_vtx_get_power_index(),
         .pitmode = vtx.get_configured_pitmode(),
-        .freq = AP_VideoTX::get_frequency_mhz(vtx.get_configured_band(), vtx.get_configured_channel()),
+        .freq = AP_VideoTX::get_frequency_mhz(band, channel),
         // report not-ready until the VTX has uploaded its own config: the HDZero
         // air unit is the MSP master and only runs that handshake against a
         // betaflight FC (FC_VARIANT) that is not yet configured. Once it has
@@ -1582,8 +1687,88 @@ MSPCommandResult AP_MSP_Telem_Backend::msp_process_out_vtx_config(sbuf_t *src, s
         table->get_size(vtx_config.table_bands, vtx_config.table_channels, vtx_config.table_powerLevels);
     }
 
+    // OpenVTx takes what it is answered once it has read its table back, and
+    // then takes nothing more until it reboots and uploads its table again
+    if (_vtx_table_uploading) {
+        vtx_config.power = msp_vtx_table_upload_power_index();
+    }
+
     sbuf_write_data(dst, &vtx_config, sizeof(vtx_config));
     return MSP_RESULT_ACK;
+}
+
+/*
+  the power level a VTX is answered with as it uploads its table: VTX_POWER's
+  once the VTX's own levels are known, otherwise the level it reported. A
+  VTX_POWER of 0, its default, leaves the VTX on the level it reported
+ */
+uint8_t AP_MSP_Telem_Backend::msp_vtx_table_upload_power_index() const
+{
+    const AP_VideoTX& vtx = AP::vtx();
+    const AP_VideoTX_DeviceTable *table = vtx.get_device_table();
+    const bool levels_known = table != nullptr && table->has_known_power();
+    if (!_vtx_reported.has_power_pit || (levels_known && vtx.get_configured_power_mw() > 0)) {
+        return msp_vtx_get_power_index();
+    }
+    return _vtx_reported.power_idx;
+}
+
+// a VTX saves the table it has uploaded with MSP_EEPROM_WRITE
+MSPCommandResult AP_MSP_Telem_Backend::msp_process_in_eeprom_write()
+{
+    if (_vtx_table_uploading) {
+        msp_vtx_end_table_upload();
+    }
+    return MSP_RESULT_ACK;
+}
+
+/*
+  end a table upload the VTX has stopped sending without saving it, so that
+  the configured settings still go out if its MSP_EEPROM_WRITE is lost or
+  never sent
+ */
+void AP_MSP_Telem_Backend::msp_vtx_check_table_upload()
+{
+    if (_vtx_table_uploading && AP_HAL::timeout_expired(_vtx_table_frame_ms, AP_HAL::millis(), MSP_VTX_TABLE_UPLOAD_TIMEOUT_MS)) {
+        msp_vtx_end_table_upload();
+    }
+}
+
+/*
+  once a VTX has uploaded its table it is taken to be on what it was
+  answered as it uploaded, the configured band and channel and the power
+  level msp_vtx_table_upload_power_index() gave, once its own levels are
+  known. The VTX_* parameters the user has not set follow it, and the
+  configured settings are pushed to it, on a port that pushes
+ */
+void AP_MSP_Telem_Backend::msp_vtx_end_table_upload()
+{
+    _vtx_table_uploading = false;
+    _vtx_table_pushes_to_settle = is_scheduler_enabled() ? MSP_VTX_TABLE_SETTLE_PUSHES : 0;
+    const uint8_t power_idx = msp_vtx_table_upload_power_index();
+    // a later frame with the same settings as its clearing one is a change
+    // made on the VTX
+    _vtx_reported.valid = false;
+    _vtx_pushed.valid = false;
+
+    AP_VideoTX& vtx = AP::vtx();
+    if (!msp_vtx_allowed()) {
+        return;
+    }
+    if (msp_vtx_records_sent()) {
+        uint16_t power_mw = vtx.get_power_mw();
+        const AP_VideoTX_DeviceTable *table = vtx.get_device_table();
+        if (table != nullptr && table->has_known_power()) {
+            const uint16_t answered_mw = msp_vtx_power_mw_for_index(power_idx);
+            power_mw = answered_mw > 0 ? answered_mw : power_mw;
+        }
+        uint8_t band, channel;
+        msp_vtx_get_band_and_channel(band, channel);
+        msp_vtx_set_current(band, channel, AP_VideoTX::get_frequency_mhz(band, channel), power_mw, vtx.get_configured_pitmode());
+    }
+    if (!vtx.set_defaults()) {
+        vtx.announce_vtx_settings();
+    }
 }
 
 /*

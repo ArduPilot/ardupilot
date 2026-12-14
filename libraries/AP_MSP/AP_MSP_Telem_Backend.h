@@ -193,6 +193,24 @@ protected:
         bool has_power_pit;
         bool valid;
     } _vtx_reported;
+    // the VTX has cleared its table and is uploading a new one, until it
+    // saves it with MSP_EEPROM_WRITE or stops sending it
+    bool _vtx_table_uploading;
+    // pushes still to go out after an upload before a frame without the clear
+    // flag is a change made on the VTX: the first sends it the configured
+    // settings, and frames it sent before it read them arrive before the
+    // next, a second later
+    uint8_t _vtx_table_pushes_to_settle;
+    static const uint8_t MSP_VTX_TABLE_SETTLE_PUSHES = 2;
+    // when the VTX last sent its clearing frame or a table message that was taken
+    uint32_t _vtx_table_frame_ms;
+    // an upload is over when no table message has come for this long. OpenVTx
+    // sends its next as soon as it is answered, or after 200ms, and a
+    // DisplayPort port is answered within the 100ms between its reads, while
+    // OpenPixelOSD sends its whole table at once. It is checked at the 1Hz
+    // VTX slot and on every VTX config message, so an upload ends 1 to 2s
+    // after its last message, or at the VTX's next on a port that never pushes
+    static constexpr uint32_t MSP_VTX_TABLE_UPLOAD_TIMEOUT_MS = 1000;
 #endif  // AP_MSP_VIDEOTX_ENABLED
 
     // passthrough WFQ scheduler
@@ -267,6 +285,8 @@ protected:
     virtual MSP::MSPCommandResult msp_process_in_vtx_config(MSP::sbuf_t *src, MSP::sbuf_t *dst);
     // MSP_VTXTABLE_BAND, MSP_VTXTABLE_POWERLEVEL and their SET messages
     MSP::MSPCommandResult msp_process_vtxtable(uint16_t cmd_msp, MSP::sbuf_t *src, MSP::sbuf_t *dst);
+    // MSP_EEPROM_WRITE, which ends a VTX table upload
+    MSP::MSPCommandResult msp_process_in_eeprom_write();
     // true when a VTX config push is due this scheduler tick (push on change,
     // then repeat MSP_VTX_CONFIG_PUSH_COUNT times)
     bool vtx_should_push_config();
@@ -291,6 +311,16 @@ private:
     void msp_vtx_set_current_pitmode(bool pitmode);
     // what is sent to the VTX is recorded as what it is on: no other transport reads that back
     bool msp_vtx_records_sent() const;
+    // the power level a VTX uploading its table is answered with
+    uint8_t msp_vtx_table_upload_power_index() const;
+    // bring VTX_FREQ and VTX_BAND/VTX_CHANNEL into step after a change to one
+    void msp_vtx_update_configured_frequency();
+    // the band and channel to send, as VTX_FREQ selects them until they are in step
+    void msp_vtx_get_band_and_channel(uint8_t &band, uint8_t &channel) const;
+    // end a table upload the VTX has stopped sending
+    void msp_vtx_check_table_upload();
+    // the VTX's table upload has ended
+    void msp_vtx_end_table_upload();
 #endif  // AP_MSP_VIDEOTX_ENABLED
 };
 
