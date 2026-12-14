@@ -1808,15 +1808,20 @@ void NavEKF3_core::CovariancePrediction(Vector3F *rotVarVecPtr)
 #endif
 }
 
-// zero specified state variances and covariances in state covariance matrix
+// zero specified state variances and covariances in state covariance matrix.
+// first and last are inclusive state indices. Both the row and the column of
+// each state are cleared, so it is uncorrelated with all other states and the
+// matrix stays symmetric
 void NavEKF3_core::zeroStatesVarCov(uint8_t first, uint8_t last)
 {
     uint8_t row;
+    // clear the rows of the specified states
     for (row=first; row<=last; row++)
     {
         zero_range(&Pmut[row][0], 0, 23);
     }
 
+    // clear the columns of the specified states
     for (row=0; row<=23; row++)
     {
         zero_range(&Pmut[row][0], first, last);
