@@ -40,17 +40,23 @@ jobs:
           ./waf configure --board sitl
           ./waf copter -j4
 
+      - name: Install SITL test dependencies
+        shell: bash
+        run: |
+          set -eo pipefail
+          mkdir -p buildlogs
+          {
+            python3 -m pip install --user --progress-bar off MAVProxy ./modules/mavlink/pymavlink
+            python3 -c "from MAVProxy.modules.lib import mp_util, mp_elevation; from pymavlink import mavutil"
+          } 2>&1 | tee buildlogs/dependencies.log
+
       - name: Run Skybrush SHOW test
         shell: bash
         run: |
+          set -eo pipefail
           export PATH="/github/home/.local/bin:$PATH"
           export BUILDLOGS="$GITHUB_WORKSPACE/buildlogs"
-
-          mkdir -p "$BUILDLOGS"
-
-          Tools/autotest/autotest.py \
-            --speedup=5 \
-            test.Copter.SkybrushShow
+          python3 -u Tools/autotest/autotest.py --speedup=5 test.Copter.SkybrushShow 2>&1 | tee "$BUILDLOGS/show.log"
 
       - name: Upload test logs
         if: always()
