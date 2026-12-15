@@ -1958,7 +1958,8 @@ bool AP_Arming::arm(AP_Arming::Method method, const bool do_arming_checks)
 #if HAL_GYROFFT_ENABLED
     // make sure the FFT subsystem is enabled if arming checks have been disabled
     AP_GyroFFT *fft = AP::fft();
-    if (fft != nullptr) {
+    // only once armed: a refused attempt must not skip the FFT self-test
+    if (armed && fft != nullptr) {
         fft->prepare_for_arming();
     }
 #endif
