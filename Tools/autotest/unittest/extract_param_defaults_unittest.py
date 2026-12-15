@@ -8,6 +8,8 @@ AP_FLAKE8_CLEAN
 Amilcar do Carmo Lucas, IAV GmbH
 '''
 
+import os
+import tempfile
 import unittest
 
 from unittest.mock import MagicMock
@@ -75,6 +77,13 @@ class TestArgParseParameters(unittest.TestCase):
         self.assertEqual(args.sort, 'qgcs')
         self.assertEqual(args.sysid, 7)
         self.assertEqual(args.compid, 3)
+        self.assertIsNone(args.output)
+
+        args = parse_arguments(['-o', 'out.param', 'dummy.bin'])
+        self.assertEqual(args.output, 'out.param')
+
+        args = parse_arguments(['--output', 'out.parm', 'dummy.bin'])
+        self.assertEqual(args.output, 'out.parm')
 
 
 class TestExtractParameterDefaultValues(unittest.TestCase):
@@ -321,6 +330,22 @@ class TestOutputParams(unittest.TestCase):
         # Check if the print function was called with the correct parameters
         expected_calls = [unittest.mock.call('PARAM1,1.01'), unittest.mock.call('PARAM2,2')]
         mock_print.assert_has_calls(expected_calls, any_order=False)
+
+    def test_output_params_to_file_utf8_lf(self):
+        defaults = sort_params({'PARAM2': 2.0, 'PARAM1': 1.5}, 'missionplanner')
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out_path = os.path.join(tmpdir, 'defaults.param')
+            output_params(defaults, 'missionplanner', output_file=out_path)
+            with open(out_path, 'rb') as fh:
+                raw = fh.read()
+            self.assertEqual(raw, b'PARAM1,1.5\nPARAM2,2\n')
+
+    def test_output_params_to_unwritable_file_exits(self):
+        defaults = {'PARAM1': 1.0}
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with self.assertRaises(SystemExit) as cm:
+                output_params(defaults, 'missionplanner', output_file=tmpdir)
+            self.assertIn('Error writing output file', str(cm.exception))
 
 
 if __name__ == '__main__':
