@@ -78,9 +78,10 @@ void AP_Mission::init()
     }
 #endif
 
-    // work out maximum index for our storage size
-    if (_storage.size() >= AP_MISSION_EEPROM_COMMAND_SIZE+4) {
-        _commands_max = (_storage.size()-4U) / AP_MISSION_EEPROM_COMMAND_SIZE;
+    // work out maximum index for our storage size. Home is command 0,
+    // but is not in our storage
+    if (_storage.size() >= 4) {
+        _commands_max = 1 + (_storage.size()-4U) / AP_MISSION_EEPROM_COMMAND_SIZE;
     }
     if (_cmd_total.get() > _commands_max) {
         // wipe mission if storage not available, but don't save. This allows sdcard error to be fixed and reboot
@@ -551,7 +552,7 @@ bool AP_Mission::add_cmd(Mission_Command& cmd)
 {
     // Add home if its not already present
     if (_cmd_total < 1) {
-        write_home_to_storage();
+        ensure_home_counted();
     }
 
     // attempt to write the command to storage
@@ -832,7 +833,7 @@ bool AP_Mission::set_item(uint16_t index, mavlink_mission_item_int_t& src_packet
     if (index == 0) {
         // If home is not already loaded add it so cmd_total is incremented to 1 as would be expected when the returning true
         if (_cmd_total < 1) {
-            write_home_to_storage();
+            ensure_home_counted();
         }
         // Really should be returning false in this case, but in order to not break things we return true
         return true;
@@ -938,7 +939,7 @@ bool AP_Mission::read_cmd_from_storage(uint16_t index, Mission_Command& cmd) con
     // Find out proper location in memory by using the start_byte position + the index
     // we can load a command, we don't process it yet
     // read WP position
-    const uint16_t pos_in_storage = 4 + (index * AP_MISSION_EEPROM_COMMAND_SIZE);
+    const uint16_t pos_in_storage = storage_offset_for_index(index);
 
     PackedContent packed_content {};
 
@@ -1038,8 +1039,8 @@ bool AP_Mission::write_cmd_to_storage(uint16_t index, const Mission_Command& cmd
 {
     WITH_SEMAPHORE(_rsem);
 
-    // range check cmd's index
-    if (index >= num_commands_max()) {
+    // range check cmd's index. Home is stored by AP_AHRS
+    if (index == 0 || index >= num_commands_max()) {
         return false;
     }
 
@@ -1064,7 +1065,7 @@ bool AP_Mission::write_cmd_to_storage(uint16_t index, const Mission_Command& cmd
     }
 
     // calculate where in storage the command should be placed
-    uint16_t pos_in_storage = 4 + (index * AP_MISSION_EEPROM_COMMAND_SIZE);
+    uint16_t pos_in_storage = storage_offset_for_index(index);
 
     if (cmd.id < 256) {
         // for commands below 256 we store up to 12 bytes
@@ -1088,25 +1089,15 @@ bool AP_Mission::write_cmd_to_storage(uint16_t index, const Mission_Command& cmd
     }
 
     // remember when the mission last changed
-    if (index != 0) {
-        // Update of home location is not a true change
-        _last_change_time_ms = AP_HAL::millis();
-    }
+    _last_change_time_ms = AP_HAL::millis();
 
     // return success
     return true;
 }
 
-/// write_home_to_storage - writes the special purpose cmd 0 (home) to storage
-///     home is taken directly from ahrs
-void AP_Mission::write_home_to_storage()
+/// ensure_home_counted - makes sure the command total includes cmd 0 (home)
+void AP_Mission::ensure_home_counted()
 {
-    Mission_Command home_cmd = {};
-    home_cmd.id = MAV_CMD_NAV_WAYPOINT;
-    home_cmd.content.location = AP::ahrs().get_home();
-    write_cmd_to_storage(0,home_cmd);
-
-    // Make sure command total reflects that home has been added
     if (_cmd_total < 1) {
         _cmd_total.set_and_save(1);
     }
@@ -3252,7 +3243,11 @@ const char *AP_Mission::Mission_Command::type() const
  */
 uint16_t AP_Mission::get_command_id(uint16_t index) const
 {
-    const uint16_t pos_in_storage = 4 + (index * AP_MISSION_EEPROM_COMMAND_SIZE);
+    if (index == 0) {
+        // home, which is not in our storage
+        return MAV_CMD_NAV_WAYPOINT;
+    }
+    const uint16_t pos_in_storage = storage_offset_for_index(index);
     uint8_t b[3] {};
     if (!_storage.read_block(b, pos_in_storage, sizeof(b))) {
         return 0U;

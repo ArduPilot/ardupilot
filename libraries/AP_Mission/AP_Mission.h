@@ -23,7 +23,7 @@
 #include <AP_Common/float16.h>
 
 // definitions
-#define AP_MISSION_EEPROM_VERSION           0x65AE  // version number stored in first four bytes of eeprom.  increment this by one when eeprom format is changed
+#define AP_MISSION_EEPROM_VERSION           0x65AF  // version number stored in first four bytes of eeprom.  increment this by one when eeprom format is changed
 #define AP_MISSION_EEPROM_COMMAND_SIZE      15      // size in bytes of all mission commands
 
 #ifndef AP_MISSION_MAX_NUM_DO_JUMP_COMMANDS
@@ -681,9 +681,8 @@ public:
     ///     true is return if successful
     bool read_cmd_from_storage(uint16_t index, Mission_Command& cmd) const;
 
-    /// write_home_to_storage - writes the special purpose cmd 0 (home) to storage
-    ///     home is taken directly from ahrs
-    void write_home_to_storage();
+    /// ensure_home_counted - makes sure the command total includes cmd 0 (home)
+    void ensure_home_counted();
 
     static MAV_MISSION_RESULT convert_MISSION_ITEM_to_MISSION_ITEM_INT(const mavlink_mission_item_t &mission_item,
             mavlink_mission_item_int_t &mission_item_int) WARN_IF_UNUSED;
@@ -1002,6 +1001,12 @@ private:
 
     // maximum number of commands that will fit in storage
     uint16_t _commands_max;
+
+    // offset in _storage of a command. The first command stored is
+    // number 1, after the 4 byte version; command 0 is home
+    static uint16_t storage_offset_for_index(uint16_t index) {
+        return 4 + (index-1) * AP_MISSION_EEPROM_COMMAND_SIZE;
+    }
 
 #if AP_SDCARD_STORAGE_ENABLED
     bool _failed_sdcard_storage;
