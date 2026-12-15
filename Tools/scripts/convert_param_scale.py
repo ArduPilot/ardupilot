@@ -235,10 +235,14 @@ def format_int(value: int, like: str) -> str:
     return str(value)
 
 
-def iter_param_files(directory: str) -> Iterator[str]:
-    '''Yield all parameter files below a directory, in a stable order.'''
+def iter_param_files(directory: str, *, exclude_dir: Optional[str] = None) -> Iterator[str]:
+    '''Yield parameter files in stable order, skipping the optional output subtree.'''
+    excluded = os.path.normcase(os.path.realpath(exclude_dir)) if exclude_dir is not None else None
     for root, dirs, files in os.walk(directory):
-        dirs.sort()
+        dirs[:] = sorted(
+            name for name in dirs
+            if excluded is None or os.path.normcase(os.path.realpath(os.path.join(root, name))) != excluded
+        )
         for file in sorted(files):
             if file.lower().endswith(PARAM_FILE_EXTENSIONS):
                 yield os.path.join(root, file)
