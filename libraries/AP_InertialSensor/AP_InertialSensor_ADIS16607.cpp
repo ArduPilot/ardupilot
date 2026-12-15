@@ -100,6 +100,8 @@
 // bits [7:0] of the *_LOW data words are always zero
 #define ADIS16607_LOW_WORD_ZERO_MASK 0x00FFU
 #define ADIS16607_DIAG_CHECK_MS     50
+// longer than one main loop period at the lowest loop rate (50 Hz)
+#define ADIS16607_LOOP_STALL_MS     40
 
 extern const AP_HAL::HAL& hal;
 
@@ -230,12 +232,13 @@ void AP_InertialSensor_ADIS16607::start()
             return;
         }
 
-        // Read DIAG_STAT twice to ensure clearing possible false errors.
-        if (!read_reg16(REG_DIAG_STAT, value) || value != 0x0000) {
-            if (!read_reg16(REG_DIAG_STAT, value) || value != 0x0000) {
-                DEV_PRINTF("ADIS16607: Diag status error\n");
-                return;
-            }
+        // Read DIAG_STAT twice to ensure clearing possible false errors. A
+        // failed read is not a fault: the IMU is already registered, and
+        // check_diag_stat() keeps checking once it is sampling.
+        if (read_reg16(REG_DIAG_STAT, value) && value != 0x0000 &&
+            read_reg16(REG_DIAG_STAT, value) && value != 0x0000) {
+            DEV_PRINTF("ADIS16607: Diag status error\n");
+            return;
         }
     }
 
@@ -505,6 +508,27 @@ void AP_InertialSensor_ADIS16607::check_diag_stat(void)
 }
 
 /**
+ * @brief Check if another IMU can be used while this one reports a fault
+ */
+bool AP_InertialSensor_ADIS16607::other_imu_usable(void) const
+{
+    // The main loop updates the health of the other IMUs, but it waits in
+    // wait_for_sample() until some IMU publishes. If it has stopped, the
+    // others have stopped too and their health is out of date.
+    if (AP_HAL::millis() - last_update_ms > ADIS16607_LOOP_STALL_MS) {
+        return false;
+    }
+
+    bool gyro_usable = false;
+    bool accel_usable = false;
+    for (uint8_t i = 0; i < INS_MAX_INSTANCES; i++) {
+        gyro_usable |= (i != gyro_instance) && _imu.use_gyro(i);
+        accel_usable |= (i != accel_instance) && _imu.use_accel(i);
+    }
+    return gyro_usable && accel_usable;
+}
+
+/**
  * @brief Check and publish FIFO samples
  * @return false if a sample is corrupt; it and the rest of the block are dropped
  */
@@ -532,9 +556,10 @@ bool AP_InertialSensor_ADIS16607::accumulate_samples(const adis_fifo_data *fifo,
         done_first_read = true;
         last_counter = data_counter;
 
-        if (sensor_fault) {
+        if (sensor_fault && other_imu_usable()) {
             // DIAG_STAT reports a fault: keep draining the FIFO but do not
-            // publish, so the frontend sees this sensor as unhealthy
+            // publish, so the frontend sees this sensor as unhealthy. The
+            // last usable IMU has to publish or the main loop would stop.
             continue;
         }
 
@@ -666,6 +691,7 @@ void AP_InertialSensor_ADIS16607::read_sensor_fifo(void)
 
 bool AP_InertialSensor_ADIS16607::update()
 {
+    last_update_ms = AP_HAL::millis();
     update_accel(accel_instance);
     update_gyro(gyro_instance);
     return true;
