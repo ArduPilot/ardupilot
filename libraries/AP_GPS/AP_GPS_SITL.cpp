@@ -88,8 +88,15 @@ bool AP_GPS_SITL::read(void)
 
     SITL::GPS_Data d;
     if (sim_params != nullptr) {
+        if (!model_in_use) {
+            // SIM_GPSn_TYPE has just become 100: do not carry the
+            // delay history or velocity glitch over from an earlier use
+            model.restart();
+            model_in_use = true;
+        }
         d = model.sample(state.instance);
     } else {
+        model_in_use = false;
         d = SITL::GPS_Model::truth(false);
         d.have_lock = true;
         d.num_sats = 15;

@@ -40,6 +40,8 @@ private:
     // samples with the SIM_GPSn_ errors and faults applied, used
     // when SIM_GPSn_TYPE is 100
     SITL::GPS_Model model;
+    // true while the samples come from model
+    bool model_in_use;
 };
 
 #endif  // AP_SIM_GPS_ENABLED
