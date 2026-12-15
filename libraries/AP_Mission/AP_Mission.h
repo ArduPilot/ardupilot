@@ -21,10 +21,12 @@
 #include <AP_Param/AP_Param.h>
 #include <StorageManager/StorageManager.h>
 #include <AP_Common/float16.h>
+#include "AP_Mission_SlotStore.h"
 
 // definitions
-#define AP_MISSION_EEPROM_VERSION           0x65AF  // version number stored in first four bytes of eeprom.  increment this by one when eeprom format is changed
-#define AP_MISSION_EEPROM_COMMAND_SIZE      15      // size in bytes of all mission commands
+// the first four bytes of the storage area: magic:u16, format version:u8, reserved:u8
+#define AP_MISSION_STORAGE_MAGIC            0x4D53
+#define AP_MISSION_STORAGE_FORMAT_VERSION   1
 
 #ifndef AP_MISSION_MAX_NUM_DO_JUMP_COMMANDS
 #if HAL_MEM_CLASS >= HAL_MEM_CLASS_500
@@ -54,8 +56,6 @@
 #else
 #define AP_MISSION_SDCARD_FILENAME "mission.stg"
 #endif
-
-union PackedContent;
 
 /// @class    AP_Mission
 /// @brief    Object managing Mission
@@ -227,15 +227,7 @@ public:
     };
 
 #if AP_EXTERNAL_BINDING_ENABLED
-    // Scripting NAV command old version of storage format
-    struct PACKED nav_script_time_Command_tag0 {
-        uint8_t command;
-        uint8_t timeout_s;
-        float arg1;
-        float arg2;
-    };
-
-    // Scripting NAV command, new version of storage format
+    // Scripting NAV command
     struct PACKED nav_script_time_Command {
         uint8_t command;
         uint8_t timeout_s;
@@ -474,6 +466,7 @@ public:
 
     // constructor
     AP_Mission(mission_cmd_fn_t cmd_start_fn, mission_cmd_fn_t cmd_verify_fn, mission_complete_fn_t mission_complete_fn) :
+        _slots(_slot_storage, slot_payload_size),
         _cmd_start_fn(cmd_start_fn),
         _cmd_verify_fn(cmd_verify_fn),
         _mission_complete_fn(mission_complete_fn),
@@ -532,7 +525,8 @@ public:
         return _cmd_total;
     }
 
-    /// num_commands_max - returns maximum number of commands that can be stored
+    /// num_commands_max - returns an upper bound on the number of commands
+    ///     that can be stored; storage may fill before this is reached
     uint16_t num_commands_max() const {
         return _commands_max;
     }
@@ -833,7 +827,37 @@ private:
 
     static StorageAccess _storage;
 
+    // layout of the mission storage area:
+    //   offset 0:  magic, format version and a reserved byte (4 bytes)
+    //   offset 4:  mission items 1 onwards, in an AP_Mission_SlotStore
+    // item 0 is home, which AP_AHRS stores in StorageHome
+    static constexpr uint16_t STORAGE_ITEMS_OFFSET = 4;
+
+    // command id of a stored item whose code we don't know. No vehicle
+    // handles it, and it isn't a navigation command
+    static constexpr uint16_t CMD_ID_UNKNOWN = UINT16_MAX;
+
+    // gives the slot store access to _storage
+    class SlotStorage : public AP_Mission_SlotStore::Storage {
+    public:
+        // read n bytes from offset src in mission storage
+        bool read_block(void *dst, uint16_t src, size_t n) const override {
+            return _storage.read_block(dst, src, n);
+        }
+        // write n bytes to offset dst in mission storage
+        bool write_block(uint16_t dst, const void *src, size_t n) override {
+            return _storage.write_block(dst, src, n);
+        }
+    };
+    SlotStorage _slot_storage;
+    AP_Mission_SlotStore _slots;
+
+    // fragmentation figures from the scan at boot
+    AP_Mission_SlotStore::Metrics _boot_metrics;
+    bool _boot_metrics_valid;
+
     friend class AP_Mission_Codec;
+    static int16_t slot_payload_size(uint8_t code);
     static bool stored_in_location(uint16_t id);
 
     // record of how many times a do-jump command has been run. The mission keeps one set of these
@@ -870,7 +894,8 @@ private:
     ///
 
     /// write_cmd_to_storage - write a command to storage
-    ///     cmd.index is used to calculate the storage location
+    ///     index is the command's position in the mission; it may not be 0 (home).
+    ///     An index one past the last command appends.
     ///     true is returned if successful
     bool write_cmd_to_storage(uint16_t index, const Mission_Command& cmd);
 
@@ -930,6 +955,9 @@ private:
     /// check_eeprom_version - checks version of missions stored in eeprom matches this library
     /// command list will be cleared if they do not match
     void check_eeprom_version();
+
+    // scan the slot store and set the mission length from it
+    void load_from_storage();
 
     // check if command is a landing type command.  Asside the obvious, MAV_CMD_DO_PARACHUTE is considered a type of landing
     bool is_landing_type_cmd(uint16_t id) const;
@@ -1000,14 +1028,9 @@ private:
     uint32_t _last_change_time_ms;
     uint32_t _last_change_time_prev_ms;
 
-    // maximum number of commands that will fit in storage
+    // most commands that could fit in storage, if they were all the
+    // smallest kind; the store reports when it is actually full
     uint16_t _commands_max;
-
-    // offset in _storage of a command. The first command stored is
-    // number 1, after the 4 byte version; command 0 is home
-    static uint16_t storage_offset_for_index(uint16_t index) {
-        return 4 + (index-1) * AP_MISSION_EEPROM_COMMAND_SIZE;
-    }
 
 #if AP_SDCARD_STORAGE_ENABLED
     bool _failed_sdcard_storage;
@@ -1038,12 +1061,6 @@ private:
 #if AP_MISSION_MAV_CMD_DO_SET_ROI_WPNEXT_OFFSET_ENABLED
     bool start_command_do_set_roi_wpnext_offset(const AP_Mission::Mission_Command& cmd);
 #endif  // AP_MISSION_MAV_CMD_DO_SET_ROI_WPNEXT_OFFSET_ENABLED
-
-    /*
-      handle format conversion of storage format to allow us to update
-      format to take advantage of new packing
-     */
-    void format_conversion(uint8_t tag_byte, const Mission_Command &cmd, PackedContent &packed_content) const;
 
 #if HAL_LOGGING_ENABLED
     // if not -1, this bit in LOG_BITMASK specifies whether to log a message each time we start a command:
