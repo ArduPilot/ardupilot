@@ -4925,6 +4925,30 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.ublox_sim_reset_saved_config()
         self.reboot_sitl()
 
+    def UBloxVersionBanner(self):
+        '''check the u-blox version banner is sent once per boot'''
+        self.context_push()
+        self.context_collect('STATUSTEXT')
+        for (model, name) in [
+                (self.UBX_MODEL_UBLOX6, "u-blox 6 FW 7.03"),
+                (self.UBX_MODEL_M8N_FW201, "NEO-M8N FW 2.01"),
+                (self.UBX_MODEL_M8_ROM301, "M8 ROM CORE 3.01"),
+                (self.UBX_MODEL_M8N_SPG301, "NEO-M8N SPG 3.01"),
+                (self.UBX_MODEL_M9N_SPG404, "NEO-M9N SPG 4.04"),
+                (self.UBX_MODEL_M10_SPG510, "M10 ROM SPG 5.10"),
+        ]:
+            self.start_subtest(name)
+            self.set_parameter("SIM_GPS1_UBXMDL", model)
+            self.ublox_sim_reset_saved_config()
+            texts = self.ublox_sim_boot(settle_time=20)
+            banners = len([t for t in texts if re.match(r"u-blox .*HW: ", t)])
+            self.progress("%u version banners" % banners)
+            if banners != 1:
+                raise NotAchievedException("Expected one u-blox version banner, got %u" % banners)
+        self.context_pop()
+        self.ublox_sim_reset_saved_config()
+        self.reboot_sitl()
+
     #   SimpleMode - test simple mode flies North regardless of vehicle heading
     def SimpleMode(self):
         '''Fly in SIMPLE mode'''
@@ -9065,15 +9089,11 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.set_parameters({
             "SIM_ENGINE_FAIL": 1 << 1, # motor 2
         })
-        tstart = self.get_sim_time()
-        while self.get_sim_time_cached() < tstart + 5:
-            m = self.assert_receive_message('STATUSTEXT')
-            if m is None:
-                continue
-            if "BANG" in m.text:
-                self.set_rc(9, 1000)
-                self.reboot_sitl()
-                raise NotAchievedException("Parachute deployed when disabled")
+        self.assert_not_receive_message(
+            'STATUSTEXT',
+            timeout=5,
+            condition="'BANG' in STATUSTEXT.text",
+        )
         self.set_rc(9, 1000)
         self.disarm_vehicle(force=True)
         self.reboot_sitl()
@@ -19629,6 +19649,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             ("gyus42v2", 31),
             ("teraranger_serial", 35),
             ("nooploop_tofsense", 37),
+            ("jre", 41),
             ("ainsteinlrd1", 42),
             ("rds02uf", 43),
             ("lightware_grf", 45),
@@ -23669,6 +23690,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.GPSBlendingAffinity,
             self.ProximitySensors,
             self.MISSION_START,
+            self.AutoStartBeforeOrigin,
             self.AUTO_LAND_TO_BRAKE,
             self.GPS_INPUT,
             self.ScriptMountAllModes,
@@ -23728,6 +23750,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.AHRSSwitchBackendYawReset,
             self.SMART_RTL,
             self.ScriptParamRegistration,
+            self.ScriptParamCount,
             self.PerfInfo,
             self.FETtecESC,
             self.DO_CHANGE_SPEED,
@@ -24467,6 +24490,27 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.change_mode('BRAKE')
         self.wait_for_local_velocity(vx=0, vy=0, vz_up=0, timeout=10)
         self.land_and_disarm()
+
+    def AutoStartBeforeOrigin(self):
+        '''check the first waypoint is not skipped if Auto is entered before the EKF origin is set'''
+        self.upload_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 100, 0, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 100, 100, 20),
+        ])
+        # reboot without GPS so there is no EKF origin or home
+        self.set_parameter("SIM_GPS1_ENABLE", 0)
+        self.reboot_sitl()
+        self.change_mode('AUTO')
+        self.context_collect('STATUSTEXT')
+        self.set_parameter("SIM_GPS1_ENABLE", 1)
+        self.wait_statustext("Mission: 1 WP", timeout=60, check_context=True)
+        self.delay_sim_time(5, reason="mission must not advance")
+        # WP1's altitude is relative to home. Before the fix the mission started
+        # when the origin was set but before home, so do_nav_wp() failed and
+        # Copter reported it as "Terrain data missing"
+        if self.statustext_in_collections("Terrain data missing"):
+            raise NotAchievedException("WP1 failed to start before home was set")
+        self.assert_current_waypoint(1)
 
     def MISSION_START(self):
         '''test mavlink command MAV_CMD_MISSION_START'''
@@ -28547,6 +28591,11 @@ end
 local PARAM_A = bind_add_param("A", 5, 22)
 local PARAM_B = bind_add_param("B", 1, 33)
 
+-- a failed init() must leave the object unbound, not bound to its old parameter
+local rebound = Parameter(PARAM_TABLE_PREFIX .. "A")
+assert(not rebound:init(PARAM_TABLE_PREFIX .. "NO_SUCH"), 'init of a missing parameter succeeded')
+assert(rebound:get() == nil, 'failed init kept the previous binding')
+
 function update()
   gcs:send_text(3, string.format("test script running"))
   return update, 1000
@@ -28559,6 +28608,19 @@ return update, 1000
         self.wait_statustext('test script running')
         self.assert_parameter_value('TST_A', 22)
         self.assert_parameter_value('TST_B', 33)
+
+        # the table's unused slots have an empty name; an empty name
+        # must still not be found
+        self.start_subtest("Empty parameter name with a script parameter table")
+        self.context_push()
+        self.context_collect('PARAM_ERROR')
+        self.send_set_parameter_direct("", 1)
+        self.assert_received_message_field_values('PARAM_ERROR', {
+            "param_id": '',
+            "error": mavutil.mavlink.MAV_PARAM_ERROR_DOES_NOT_EXIST,
+        }, check_context=True, very_verbose=True)
+        self.context_pop()
+        self.assert_parameter_value('TST_A', 22)
 
         all_params = self.fetch_all_parameters()
         for pname in "TST_A", "TST_B":
@@ -28599,6 +28661,57 @@ return update, 1000
         for pname in ["TST_A"]:
             if pname in all_params:
                 raise ValueError(f"{pname} in fetched-all-parameters when it should have gone away")
+
+    def ScriptParamCount(self):
+        '''check the parameter count as a script adds its parameters one at a time'''
+        self.set_parameters({
+            'SCR_ENABLE': 1,
+        })
+        self.reboot_sitl()
+        target_system = self.sysid_thismav()
+        (base, _) = self.download_parameters(target_system, 1)
+
+        # the parameters are added from update(), well after add_table(),
+        # so each add finds the count current; the gaps it leaves stay
+        # hidden, and a parameter added twice is counted once
+        script_content = """
+local KEY = 11
+assert(param:add_table(KEY, "TCNT_", 8), 'could not add param table')
+local ORDER = {%s}
+local added = 0
+function update()
+  if added < #ORDER then
+    added = added + 1
+    assert(param:add_param(KEY, ORDER[added], "P" .. ORDER[added], ORDER[added]))
+    return update, 500
+  end
+  gcs:send_text(6, "TCNT added " .. added)
+  return update, 5000
+end
+return update, 2000
+"""
+
+        def add_and_check(order, present, absent):
+            self.install_script_content_context("tcnt.lua", script_content % ", ".join(str(n) for n in order))
+            self.scripting_restart()
+            self.wait_statustext('restart')
+            self.wait_statustext(f"TCNT added {len(order)}", timeout=30)
+            (params, _) = self.download_parameters(target_system, 1)
+            for n in present:
+                if f"TCNT_P{n}" not in params:
+                    raise NotAchievedException(f"TCNT_P{n} not downloaded")
+            for n in absent:
+                if f"TCNT_P{n}" in params:
+                    raise NotAchievedException(f"TCNT_P{n} downloaded after it went away")
+            if len(params) != len(base) + len(present):
+                raise NotAchievedException(f"{len(params)} parameters, want {len(base) + len(present)}")
+
+        self.start_subtest("add with gaps and a repeat")
+        add_and_check([5, 2, 7, 5], [2, 5, 7], [])
+        self.start_subtest("restart: hidden by add_table, then added again")
+        add_and_check([5, 2, 7, 5], [2, 5, 7], [])
+        self.start_subtest("restart with fewer parameters")
+        add_and_check([2], [2], [5, 7])
 
     def tests2b(self):
         '''return list of all tests'''
@@ -28775,6 +28888,7 @@ return update, 1000
             self.UBloxNavSolInSavedConfig,
             self.UBloxConfigWhileArmed,
             self.UBloxX20GNSSMode,
+            self.UBloxVersionBanner,
             self.AirModeLanding,
             self.TestLocalHomePosition,
             self.TestGripperMission,
@@ -29103,6 +29217,28 @@ return update()
         ])
         return ret
 
+    def LastLetterCopterMission(self):
+        '''Fly CopterMission with the last_letter external simulator'''
+        self.customise_SITL_commandline(
+            [],
+            model="last_letter",
+            defaults_filepath=self.model_defaults_filepath("last_letter"),
+            wipe=True,
+        )
+        self.CopterMission()
+
+    def testsLastLetter(self):
+        '''tests flown against the last_letter external simulator
+
+        Deliberately not part of tests(): these need last_letter_ardupilot
+        installed, which only .github/workflows/test_sitl_last_letter.yml does,
+        so they are reached through AutoTestLastLetterCopter below and run as
+        test.LastLetterCopter rather than as part of test.Copter.
+        '''
+        return [
+            self.LastLetterCopterMission,
+        ]
+
     def tests(self):
         ret = []
         ret.extend(self.tests1a())
@@ -29183,3 +29319,8 @@ class AutoTestBattCAN(AutoTestCopter):
 
     def tests(self):
         return self.testcanbatt()
+
+
+class AutoTestLastLetterCopter(AutoTestCopter):
+    def tests(self):
+        return self.testsLastLetter()

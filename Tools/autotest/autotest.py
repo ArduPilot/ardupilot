@@ -305,6 +305,7 @@ __bin_names = {
     "CopterTests2b": "arducopter",
     "CopterTests2c": "arducopter",
     "CopterTests2d": "arducopter",
+    "LastLetterCopter": "arducopter",
 
     "Plane": "arduplane",
     "PlaneTests1a": "arduplane",
@@ -390,6 +391,7 @@ tester_class_map = {
     "test.CopterTests2b": arducopter.AutoTestCopterTests2b, # ~14m on CI
     "test.CopterTests2c": arducopter.AutoTestCopterTests2c, # ~14m on CI
     "test.CopterTests2d": arducopter.AutoTestCopterTests2d, # ~14m on CI
+    "test.LastLetterCopter": arducopter.AutoTestLastLetterCopter,
     "test.Plane": arduplane.AutoTestPlane,
     "test.PlaneTests1a": arduplane.AutoTestPlaneTests1a, # ~12m on CI
     "test.PlaneTests1b": arduplane.AutoTestPlaneTests1b, # ~12m on CI
@@ -1222,9 +1224,10 @@ if __name__ == "__main__":
         'test.QuadPlaneTests1b',
         'test.QuadPlaneTests1c',
 
-        # needs the external last_letter simulator installed, so it is kept
-        # out of the steps list above and named explicitly by CI
+        # these need the external last_letter simulator installed, so they
+        # are kept out of the steps list above and named explicitly by CI
         'test.LastLetterPlane',
+        'test.LastLetterCopter',
 
         'clang-scan-build',
     ]

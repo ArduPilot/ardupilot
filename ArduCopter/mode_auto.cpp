@@ -92,9 +92,10 @@ void ModeAuto::run()
 {
     // start or update mission
     if (waiting_to_start) {
-        // don't start the mission until we have an origin
+        // don't start the mission until we have an origin and home, as
+        // mission altitudes may be relative to home
         Location loc;
-        if (copter.ahrs.get_origin(loc)) {
+        if (copter.ahrs.get_origin(loc) && copter.ahrs.home_is_set()) {
             // start/resume the mission (based on MIS_RESTART parameter)
             mission.start_or_resume();
             waiting_to_start = false;

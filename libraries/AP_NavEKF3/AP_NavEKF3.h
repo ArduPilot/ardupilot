@@ -122,10 +122,10 @@ public:
     // estimation is active
     bool getWind(Vector3f &wind) const;
 
-    // return earth magnetic field estimates in measurement units / 1000
+    // return the earth magnetic field estimate in the NED frame (milligauss)
     void getMagNED(Vector3f &magNED) const;
 
-    // return body magnetic field estimates in measurement units / 1000
+    // return the mag bias estimate in the body frame (milligauss)
     void getMagXYZ(Vector3f &magXYZ) const;
 
     // return the airspeed sensor in use
