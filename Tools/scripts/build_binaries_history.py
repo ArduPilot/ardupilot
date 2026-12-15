@@ -81,3 +81,13 @@ class BuildBinariesHistory():
                   "values (?, ?, ?, ?)",
                   (hash, tag, start_time, duration))
         c.commit()
+
+    def failed_builds(self, tag, since):
+        '''return (vehicle, board, frame, duration) for each build of tag
+        started at or after since which did not produce a binary'''
+        c = self.conn()
+        cursor = c.execute("select vehicle, board, frame, duration from build "
+                           "where tag=? and start_time>=? and text is null "
+                           "order by vehicle, board, frame",
+                           (tag, since))
+        return cursor.fetchall()
