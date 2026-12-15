@@ -18592,7 +18592,10 @@ return update, 1000
         self.stop_SITL()
 
         try:
-            logs_before = set(self.log_list())
+            # an empty log does not count as being there already: the
+            # logger reuses the number of the last log if that is empty,
+            # so Replay's output can go into a file the SITL left behind
+            logs_before = set(x for x in self.log_list() if os.path.getsize(x) > 0)
             cmd = ['build/sitl/tool/Replay', filepath]
             self.progress("Running: %s" % util.cmd_as_shell(cmd))
             replay = subprocess.run(
@@ -18609,7 +18612,7 @@ return update, 1000
             # output is simply the log which appeared while it ran.  Work
             # this out before restarting the SITL, which opens a log of
             # its own:
-            new_logs = sorted(set(self.log_list()) - logs_before)
+            new_logs = [x for x in self.log_list() if x not in logs_before and os.path.getsize(x) > 0]
         finally:
             # whatever happened above, the vehicle has to come back:
             # stop_SITL() leaves self.sitl as None, and the tests after
