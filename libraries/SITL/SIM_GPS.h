@@ -98,9 +98,15 @@ public:
     // a sample for the SIM_GPSn_ parameters of instance
     GPS_Data sample(uint8_t instance);
 
+    // start the delay history and the velocity glitch again from the
+    // next sample, for a user that stopped taking samples for a while
+    void restart();
+
 private:
     // last 20 samples, allowing for up to 20 samples of delay
     GPS_Data history[20];
+    // false until the history holds a real sample
+    bool history_seeded;
 
     GPS_Jamming jamming;
 

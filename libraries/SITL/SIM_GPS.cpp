@@ -563,6 +563,14 @@ GPS_Data GPS_Model::sample(uint8_t instance)
 
     // get delayed data
     d.timestamp_ms = now_ms;
+    if (!history_seeded) {
+        // fill the history with this sample, so the first samples are
+        // not interpolated towards empty or stale records
+        for (auto &h : history) {
+            h = d;
+        }
+        history_seeded = true;
+    }
     d = interpolate_data(d, params.delay_ms);
 
     // Applying GPS glitch
@@ -602,6 +610,17 @@ GPS_Data GPS_Model::sample(uint8_t instance)
     }
 
     return d;
+}
+
+/*
+  start the delay history and the velocity glitch again from the next
+  sample
+ */
+void GPS_Model::restart()
+{
+    history_seeded = false;
+    vel_glitch_pos_ofs.zero();
+    last_vel_glitch_ms = 0;
 }
 
 /*
