@@ -487,7 +487,70 @@ def format_device_info(decode_info: DeviceInfo, device_type_name: str = "") -> s
     )
 
 
-def main() -> None:
+def _build_json_entry(
+    raw_id: str,
+    device_id: int,
+    decoded: DeviceInfo,
+    device_type_name: str,
+) -> Dict[str, Any]:
+    """Build a JSON-serializable dictionary for a decoded device ID."""
+    entry: Dict[str, Any] = {
+        "input": raw_id,
+        "device_id": device_id,
+        **decoded,
+    }
+    if decoded["is_dronecan"]:
+        devtype = decoded["devtype"]
+        entry["dronecan_sensor_id"] = devtype - 1 if devtype > 0 else None
+    elif device_type_name:
+        entry["device_type_name"] = device_type_name
+    return entry
+
+
+def _resolve_device_type_name(decoded: DeviceInfo, opts: argparse.Namespace) -> str:
+    """Resolve the category device type name and warn on flagged devtypes."""
+    if decoded["is_dronecan"]:
+        return ""
+    for category in DEVICE_CATEGORIES:
+        if getattr(opts, category):
+            device_type_name = get_device_type_name(decoded["devtype"], category)
+            # enum comments flag IDs needing care, e.g. retired or mistaken IDs
+            description = get_device_type_description(decoded["devtype"], category)
+            if description is not None:
+                print(
+                    f"Warning: devtype 0x{decoded['devtype']:x} ({device_type_name}): {description}",
+                    file=sys.stderr,
+                )
+            return device_type_name
+    return ""
+
+
+def _decode_one(
+    raw_id: str,
+    opts: argparse.Namespace,
+) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+    """Parse and decode a single raw device ID string."""
+    device_id, err_msg = parse_device_id(raw_id)
+    if err_msg is not None:
+        print(err_msg, file=sys.stderr)
+    if device_id is None:
+        return None, None
+
+    decoded, err_msg = decode_device_id(device_id)
+    if err_msg is not None:
+        print(err_msg, file=sys.stderr)
+        return None, None
+    if decoded is None:
+        return None, None
+
+    device_type_name = _resolve_device_type_name(decoded, opts)
+    return _build_json_entry(raw_id, device_id, decoded, device_type_name), format_device_info(
+        decoded,
+        device_type_name,
+    )
+
+
+def main(argv: Optional[List[str]] = None) -> None:
     """Command-line interface."""
     parser = argparse.ArgumentParser(description="DEVICE_ID must be decimal or hexadecimal with a 0x prefix")
     category_group = parser.add_mutually_exclusive_group()
@@ -499,12 +562,18 @@ def main() -> None:
     parser.add_argument("--json", metavar="FILE", help="read tables from a file written by --dump-json")
     parser.add_argument("--dump-json", metavar="FILE", help="write the device ID tables as JSON")
     parser.add_argument("--dump-json5", metavar="FILE", help="write the device ID tables as JSON5")
-    parser.add_argument("device_id", nargs="?", help="decimal or hexadecimal device ID")
+    parser.add_argument(
+        "--output-format",
+        choices=("text", "json"),
+        default="text",
+        help="output format (default: text)",
+    )
+    parser.add_argument("device_id", nargs="*", help="decimal or hexadecimal device ID(s)")
 
-    opts = parser.parse_args()
+    opts = parser.parse_args(argv)
 
     dumping = opts.dump_json is not None or opts.dump_json5 is not None
-    if opts.device_id is None and not dumping:
+    if not opts.device_id and not dumping:
         parser.error("a device ID is required unless --dump-json or --dump-json5 is given")
 
     use_devid_json(opts.json)
@@ -522,37 +591,27 @@ def main() -> None:
     except OSError as ex:
         print(f"Error: {ex}", file=sys.stderr)
         sys.exit(1)
-    if opts.device_id is None:
+    if not opts.device_id:
         return
 
-    device_id, err_msg = parse_device_id(opts.device_id)
-    if err_msg is not None:
-        print(err_msg, file=sys.stderr)
-    if device_id is None:
+    json_entries: List[Dict[str, Any]] = []
+    multiple = len(opts.device_id) > 1
+    had_error = False
+    for raw_id in opts.device_id:
+        entry, formatted = _decode_one(raw_id, opts)
+        if entry is None or formatted is None:
+            had_error = True
+            continue
+        json_entries.append(entry)
+        if opts.output_format == "text":
+            print(f"{raw_id}: {formatted}" if multiple else formatted)
+
+    if opts.output_format == "json" and json_entries:
+        payload: Any = json_entries if multiple else json_entries[0]
+        print(json.dumps(payload, indent=2))
+
+    if had_error:
         sys.exit(1)
-
-    decoded, err_msg = decode_device_id(device_id)
-    if err_msg is not None:
-        print(err_msg, file=sys.stderr)
-        sys.exit(1)
-
-    if decoded is None:
-        sys.exit(1)
-
-    device_type_name = ""
-    if not decoded["is_dronecan"]:
-        for category in DEVICE_CATEGORIES:
-            if getattr(opts, category):
-                device_type_name = get_device_type_name(decoded["devtype"], category)
-                # enum comments flag IDs needing care, e.g. retired or mistaken IDs
-                description = get_device_type_description(decoded["devtype"], category)
-                if description is not None:
-                    print(
-                        f"Warning: devtype 0x{decoded['devtype']:x} ({device_type_name}): {description}",
-                        file=sys.stderr,
-                    )
-
-    print(format_device_info(decoded, device_type_name))
 
 
 if __name__ == "__main__":
