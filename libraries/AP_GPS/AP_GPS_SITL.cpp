@@ -91,6 +91,9 @@ bool AP_GPS_SITL::read(void)
         d.have_lock = true;
         d.num_sats = 15;
     }
+    // GPS_Data holds the altitude as a float; report the simulation
+    // altitude itself when no GPS simulation applies
+    const double altitude = sim_params != nullptr ? double(d.altitude) : sitl->state.altitude;
 
     uint16_t time_week;
     uint32_t time_week_ms;
@@ -106,7 +109,7 @@ bool AP_GPS_SITL::read(void)
     state.location = Location{
         int32_t(d.latitude*1e7),
         int32_t(d.longitude*1e7),
-        int32_t(d.altitude*100),
+        int32_t(altitude*100),
         Location::AltFrame::ABSOLUTE
     };
 
