@@ -88,10 +88,33 @@ def build_binaries():
         copy = util.reltopdir('./%s' % os.path.basename(thing))
         shutil.copy2(orig, copy)
 
-    if util.run_cmd("./build_binaries.py", directory=util.reltopdir('.')) != 0:
+    t0 = time.time()
+    ret = util.run_cmd("./build_binaries.py", directory=util.reltopdir('.'))
+    report_build_binaries_failures(t0)
+    if ret != 0:
         print("Failed build_binaries.py")
         return False
     return True
+
+
+def report_build_binaries_failures(since):
+    """Add a result for each board which failed to build on master.
+
+    Only the "latest" tag is reported; failures on the stable and beta
+    tags are left to the build logs."""
+    history_filepath = buildlogs_path("build_binaries_history.sqlite")
+    if not os.path.exists(history_filepath):
+        return
+    sys.path.insert(1, util.reltopdir('Tools/scripts'))
+    import build_binaries_history
+    history = build_binaries_history.BuildBinariesHistory(history_filepath)
+    for (vehicle, board, frame, duration) in history.failed_builds("latest", since):
+        name = "build.Binaries %s %s" % (vehicle, board)
+        if frame is not None:
+            name += "-%s" % frame
+        results.add(name,
+                    '<span class="failed-text">FAILED</span>',
+                    duration)
 
 
 def build_examples(**kwargs):
