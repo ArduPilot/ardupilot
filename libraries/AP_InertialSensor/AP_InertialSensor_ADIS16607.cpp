@@ -224,14 +224,15 @@ void AP_InertialSensor_ADIS16607::start()
             return;
         }
 
-        if (read_reg16(REG_WRITE_LOCK) != 1U) {
+        uint16_t value;
+        if (!read_reg16(REG_WRITE_LOCK, value) || value != 1U) {
             DEV_PRINTF("ADIS16607: Register lock failed\n");
             return;
         }
 
         // Read DIAG_STAT twice to ensure clearing possible false errors.
-        if (read_reg16(REG_DIAG_STAT) != 0x0000) {
-            if (read_reg16(REG_DIAG_STAT) != 0x0000) {
+        if (!read_reg16(REG_DIAG_STAT, value) || value != 0x0000) {
+            if (!read_reg16(REG_DIAG_STAT, value) || value != 0x0000) {
                 DEV_PRINTF("ADIS16607: Diag status error\n");
                 return;
             }
@@ -288,24 +289,8 @@ bool AP_InertialSensor_ADIS16607::check_dev_id()
     // Lock the SPI mode
     write_reg16(REG_SPI_HALFDUPLEX_KEY, 0xB4B4, false);
 
-    unsupported_model = false;
-    if (read_reg16(REG_DEV_ID) != DEV_ID_16607) {
-        return false;
-    }
-
-    // DEV_ID is the same for all models, MODEL_ID gives the gyro range
-    const uint16_t model_id = read_reg16(REG_MODEL_ID);
-    switch (model_id) {
-    case MODEL_ID_16607_2:
-        gyro_scale = radians(1.0 / 16000.0);    // Gyro: ADIS16607-2, ±480°/sec, 24-bit data format 16000.0 LSB/°/sec
-        break;
-    case MODEL_ID_16607_3:
-        gyro_scale = radians(1.0 / 4000.0);     // Gyro: ADIS16607-3, ±2000°/sec, 24-bit data format 4000.0 LSB/°/sec
-        break;
-    default:
-        // an unknown gyro range would give wrongly scaled rates
-        unsupported_model = true;
-        unsupported_model_id = model_id;
+    uint16_t dev_id;
+    if (!read_reg16(REG_DEV_ID, dev_id) || dev_id != DEV_ID_16607) {
         return false;
     }
 
@@ -331,9 +316,6 @@ bool AP_InertialSensor_ADIS16607::init()
     } while (!check_dev_id() && --tries);
 
     if (tries == 0) {
-        if (unsupported_model) {
-            DEV_PRINTF("ADIS16607: unsupported MODEL_ID 0x%04x\n", unsigned(unsupported_model_id));
-        }
         return false;
     }
 
@@ -341,8 +323,9 @@ bool AP_InertialSensor_ADIS16607::init()
      * Ensure that the "BOOTLOAD_BUSY" bit (Bit 0) is low
      * Otherwise, REG_DIAG_STAT may not be able to be cleared in some case.
      */
+    uint16_t value;
     tries = 10;
-    while ((read_reg16(REG_DIGITAL_STATUS) & 0x01) && --tries) {
+    while ((!read_reg16(REG_DIGITAL_STATUS, value) || (value & 0x01)) && --tries) {
         hal.scheduler->delay(10);
     }
 
@@ -350,9 +333,27 @@ bool AP_InertialSensor_ADIS16607::init()
         return false;
     }
 
+    // DEV_ID is the same for all models, MODEL_ID gives the gyro range
+    uint16_t model_id;
+    if (!read_reg16(REG_MODEL_ID, model_id)) {
+        return false;
+    }
+    switch (model_id) {
+    case MODEL_ID_16607_2:
+        gyro_scale = radians(1.0 / 16000.0);    // Gyro: ADIS16607-2, ±480°/sec, 24-bit data format 16000.0 LSB/°/sec
+        break;
+    case MODEL_ID_16607_3:
+        gyro_scale = radians(1.0 / 4000.0);     // Gyro: ADIS16607-3, ±2000°/sec, 24-bit data format 4000.0 LSB/°/sec
+        break;
+    default:
+        // an unknown gyro range would give wrongly scaled rates
+        DEV_PRINTF("ADIS16607: unsupported MODEL_ID 0x%04x\n", unsigned(model_id));
+        return false;
+    }
+
     // Ensure DIAG_STAT is 0x0000 for clear possible false errors
     tries = 10;
-    while ((read_reg16(REG_DIAG_STAT) != 0x0000) && --tries) {
+    while ((!read_reg16(REG_DIAG_STAT, value) || value != 0x0000) && --tries) {
         hal.scheduler->delay(10);
     }
 
@@ -362,7 +363,7 @@ bool AP_InertialSensor_ADIS16607::init()
 
     // Ensure again that the "BOOTLOAD_BUSY" bit (Bit 0) is low
     tries = 10;
-    while ((read_reg16(REG_DIGITAL_STATUS) & 0x01) && --tries) {
+    while ((!read_reg16(REG_DIGITAL_STATUS, value) || (value & 0x01)) && --tries) {
         hal.scheduler->delay(10);
     }
 
@@ -393,13 +394,13 @@ bool AP_InertialSensor_ADIS16607::init()
     write_reg16(REG_WRITE_LOCK, 0x5555, false);
     write_reg16(REG_WRITE_LOCK, 0xAAAA, false);
 
-    if (read_reg16(REG_WRITE_LOCK) != 1U) {
+    if (!read_reg16(REG_WRITE_LOCK, value) || value != 1U) {
         return false;
     }
 
     // If DIAG_STAT is not 0x0000, read twice.
-    if (read_reg16(REG_DIAG_STAT) != 0x0000) {
-        if (read_reg16(REG_DIAG_STAT) != 0x0000) {
+    if (!read_reg16(REG_DIAG_STAT, value) || value != 0x0000) {
+        if (!read_reg16(REG_DIAG_STAT, value) || value != 0x0000) {
             return false;
         }
     }
@@ -410,7 +411,7 @@ bool AP_InertialSensor_ADIS16607::init()
 }
 
 /**
- * @brief Read a 16 bit register value
+ * @brief Read a 16 bit register value, false if the SPI transfer failed
  */
 bool AP_InertialSensor_ADIS16607::read_reg16(uint8_t regnum, uint16_t &value) const
 {
@@ -423,16 +424,6 @@ bool AP_InertialSensor_ADIS16607::read_reg16(uint8_t regnum, uint16_t &value) co
     value = (seq[2]<<8U) | seq[3];
 
     return true;
-}
-
-/**
- * @brief Read a 16 bit register value, 0 if the SPI transfer failed
- */
-uint16_t AP_InertialSensor_ADIS16607::read_reg16(uint8_t regnum) const
-{
-    uint16_t ret = 0;
-    UNUSED_RESULT(read_reg16(regnum, ret));
-    return ret;
 }
 
 /**
@@ -449,7 +440,8 @@ bool AP_InertialSensor_ADIS16607::write_reg16(uint8_t regnum, uint16_t value, bo
         seq[2] = value & 0xFF;
         dev->transfer(seq, sizeof(seq), nullptr, 0);
 
-        if (!confirm || read_reg16(regnum) == value) {
+        uint16_t readback;
+        if (!confirm || (read_reg16(regnum, readback) && readback == value)) {
             return true;
         }
     }
@@ -584,7 +576,10 @@ void AP_InertialSensor_ADIS16607::read_sensor_fifo(void)
         check_diag_stat();
     }
 
-    uint16_t fifo_word_num = read_reg16(REG_FIFO_WORD_CNT);
+    uint16_t fifo_word_num;
+    if (!read_reg16(REG_FIFO_WORD_CNT, fifo_word_num)) {
+        return;
+    }
 
     if (fifo_word_num > ADIS16607_FIFO_MAX_WORDS) {
         // Bits [15:11] are reserved and the FIFO holds 1024 words, so the
@@ -611,8 +606,11 @@ void AP_InertialSensor_ADIS16607::read_sensor_fifo(void)
         // samples are lost while resyncing, DATA_CNTR starts again
         done_first_read = false;
 
-        uint16_t val = read_reg16(REG_FIFO_DATA);
-        uint16_t ch = read_reg16(REG_FIFO_CH_INDEX);
+        uint16_t val;
+        uint16_t ch;
+        if (!read_reg16(REG_FIFO_DATA, val) || !read_reg16(REG_FIFO_CH_INDEX, ch)) {
+            return;
+        }
         fifo_word_num--;
 
         if (ch == 0) {
@@ -635,8 +633,9 @@ void AP_InertialSensor_ADIS16607::read_sensor_fifo(void)
         } else {
             // Read to end of FIFO block (data discarded; the read advances the FIFO)
             while (fifo_word_num != 0) {
-                UNUSED_RESULT(read_reg16(REG_FIFO_DATA));
-                ch = read_reg16(REG_FIFO_CH_INDEX);
+                if (!read_reg16(REG_FIFO_DATA, val) || !read_reg16(REG_FIFO_CH_INDEX, ch)) {
+                    return;
+                }
                 fifo_word_num--;
                 if (ch == ADIS16607_FIFO_CHANNEL_MAX_INDEX) {
                     need_sync = false;

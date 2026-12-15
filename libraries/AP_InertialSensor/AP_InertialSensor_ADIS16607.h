@@ -69,8 +69,6 @@ private:
     void calc_sample_and_dec_rate();
 #endif
 
-    // read a 16 bit register
-    uint16_t read_reg16(uint8_t regnum) const;
     // read a 16 bit register, false if the SPI transfer failed
     bool read_reg16(uint8_t regnum, uint16_t &value) const;
     // write a 16 bit register
@@ -85,10 +83,6 @@ private:
     // DATA_CNTR of the last accepted FIFO sample
     uint16_t last_counter;
     bool done_first_read;
-
-    // a part with the ADIS16607 DEV_ID but an unknown gyro range, and its MODEL_ID
-    bool unsupported_model;
-    uint16_t unsupported_model_id;
 
     // periodic DIAG_STAT check
     uint32_t last_diag_check_ms;
