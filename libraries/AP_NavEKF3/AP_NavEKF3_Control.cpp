@@ -145,9 +145,9 @@ void NavEKF3_core::setWindMagStateLearningMode()
             Pmut[16][16] = earthMagFieldVar.x;
             Pmut[17][17] = earthMagFieldVar.y;
             Pmut[18][18] = earthMagFieldVar.z;
-            Pmut[19][19] = bodyMagFieldVar.x;
-            Pmut[20][20] = bodyMagFieldVar.y;
-            Pmut[21][21] = bodyMagFieldVar.z;
+            Pmut[19][19] = magBiasVar.x;
+            Pmut[20][20] = magBiasVar.y;
+            Pmut[21][21] = magBiasVar.z;
         } else {
             // set the variances equal to the observation variances
             for (uint8_t index=16; index<=21; index++) {

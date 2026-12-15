@@ -398,9 +398,9 @@ void NavEKF3_core::getMagNED(Vector3f &magNED) const
 }
 
 // return the mag bias estimate in the body frame (milligauss)
-void NavEKF3_core::getMagXYZ(Vector3f &magXYZ) const
+void NavEKF3_core::getMagBias(Vector3f &magBias) const
 {
-    magXYZ = (stateStruct.mag_bias*1000.0f).tofloat();
+    magBias = (stateStruct.mag_bias*1000.0f).tofloat();
 }
 
 // return magnetometer offsets
