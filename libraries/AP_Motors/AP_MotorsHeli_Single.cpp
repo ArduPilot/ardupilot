@@ -376,7 +376,7 @@ void AP_MotorsHeli_Single::move_actuators(float roll_out, float pitch_out, float
     }
 
     // updates below land min collective flag
-    _heliflags.below_land_min_coll = !is_positive(collective_out - _collective_land_min_pct);
+    _heliflags.below_land_min_coll = !is_positive(collective_out - _collective_land_min_pct-0.001f);
 
     // updates takeoff collective flag based on 50% hover collective
     update_takeoff_collective_flag(collective_out);
