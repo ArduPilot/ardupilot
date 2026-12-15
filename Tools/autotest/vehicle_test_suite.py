@@ -9494,7 +9494,10 @@ class TestSuite(abc.ABC):
         assert distance_min <= distance_max, "Distance min should be less than distance max."
 
         def get_distance():
-            return self.get_distance(location, self.get_location())
+            # look at every position the vehicle reports: if we have been
+            # slow to read the link then discarding what is queued can
+            # take us straight past the distance we are waiting for
+            return self.get_distance(location, self.get_location(drain_mav=False))
 
         def validator(value2, target2=None):
             return distance_min <= value2 <= distance_max
