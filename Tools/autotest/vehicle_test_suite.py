@@ -9354,7 +9354,7 @@ class TestSuite(abc.ABC):
                 target,
                 current_value_getter,
                 validator,
-                timeout=30,
+                timeout=timeout,
                 **kwargs
             )
         return self.wait_and_maintain_range(
