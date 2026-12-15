@@ -188,6 +188,9 @@ class CppGenerator:
         elif result.kind in ('enum', 'userdata'):
             if result.kind == 'userdata' and method.name == 'copy':
                 prefix = f'    const {result.name} data = (*{obj.receiver}'
+            elif obj.semaphore is not None:
+                # a copy: the result is pushed after the semaphore it may reference is given
+                prefix = f'    const {result.name} data = {call}'
             else:
                 prefix = f'    const {result.name} &data = {call}'
         elif result.kind == 'ap_object':
