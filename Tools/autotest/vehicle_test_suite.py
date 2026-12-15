@@ -3625,7 +3625,9 @@ class TestSuite(abc.ABC):
         if self.force_ahrs_type is not None:
             if self.force_ahrs_type == 2:
                 ret["EK2_ENABLE"] = 1
+                ret["EK3_ENABLE"] = 0
             if self.force_ahrs_type == 3:
+                ret["EK2_ENABLE"] = 0
                 ret["EK3_ENABLE"] = 1
             ret["AHRS_EKF_TYPE"] = self.force_ahrs_type
         if self.num_aux_imus > 0:
