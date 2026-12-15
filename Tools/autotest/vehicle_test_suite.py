@@ -27,6 +27,7 @@ import shutil
 import signal
 import socket
 import struct
+import subprocess
 import sys
 import tempfile
 import threading
@@ -18592,13 +18593,18 @@ return update, 1000
 
         try:
             logs_before = set(self.log_list())
-            util.run_cmd(
-                ['build/sitl/tool/Replay', filepath],
-                directory=util.topdir(),
-                checkfail=True,
-                show=True,
-                output=True,
+            cmd = ['build/sitl/tool/Replay', filepath]
+            self.progress("Running: %s" % util.cmd_as_shell(cmd))
+            replay = subprocess.run(
+                cmd,
+                cwd=util.topdir(),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
             )
+            output = replay.stdout.decode('utf-8', errors='replace')
+            print(output)
+            if replay.returncode != 0:
+                raise NotAchievedException("Replay failed (%d): %s" % (replay.returncode, output[-1000:]))
             # with the SITL stopped Replay is the only writer, so its
             # output is simply the log which appeared while it ran.  Work
             # this out before restarting the SITL, which opens a log of
