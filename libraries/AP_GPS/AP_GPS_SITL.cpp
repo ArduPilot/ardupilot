@@ -54,8 +54,9 @@ static void gps_time(uint16_t *time_week, uint32_t *time_week_ms)
     uint32_t epoch_seconds = tv.tv_sec - epoch;
     *time_week = epoch_seconds / AP_SEC_PER_WEEK;
     uint32_t t_ms = tv.tv_usec / 1000;
-    // round time to nearest 200ms
-    *time_week_ms = (epoch_seconds % AP_SEC_PER_WEEK) * AP_MSEC_PER_SEC + ((t_ms/200) * 200);
+    // report the time the sample was taken, without rounding, so that
+    // time_epoch_usec() does not step backwards at any SIM_GPSn_HZ
+    *time_week_ms = (epoch_seconds % AP_SEC_PER_WEEK) * AP_MSEC_PER_SEC + t_ms;
 }
 
 bool AP_GPS_SITL::read(void)
