@@ -15372,8 +15372,10 @@ switch value'''
 
     def current_onboard_log_filepath(self):
         '''return filepath to currently open dataflash log.  We assume that's
-        the latest log...'''
+        the latest log...  None if the vehicle has not opened one yet'''
         logs = self.log_list()
+        if len(logs) == 0:
+            return None
         latest = logs[-1]
         return latest
 
@@ -15605,20 +15607,21 @@ switch value'''
         """
         tstart = self.get_sim_time()
         while True:
-            dfreader = self.dfreader_for_current_onboard_log()
-            found = None
-            while True:
-                m = dfreader.recv_match(type=mtype)
-                if m is None:
-                    break
-                if match(m):
-                    found = m
-                    break
-            if found is not None:
-                # left open: the caller gets a message which may still
-                # read from this reader's mmap
-                return found
-            self.close_dfreader(dfreader)
+            dfreader = self.dfreader_for_current_onboard_log_if_written()
+            if dfreader is not None:
+                found = None
+                while True:
+                    m = dfreader.recv_match(type=mtype)
+                    if m is None:
+                        break
+                    if match(m):
+                        found = m
+                        break
+                if found is not None:
+                    # left open: the caller gets a message which may still
+                    # read from this reader's mmap
+                    return found
+                self.close_dfreader(dfreader)
             if self.get_sim_time_cached() - tstart > timeout:
                 raise NotAchievedException(
                     "Did not see %s in onboard log" %
@@ -15629,6 +15632,17 @@ switch value'''
 
     def dfreader_for_current_onboard_log(self):
         return self.dfreader_for_path(self.current_onboard_log_filepath())
+
+    def dfreader_for_current_onboard_log_if_written(self):
+        '''return a DFReader for the current onboard log, or None if the
+        vehicle has no log yet or has not yet written to it.  DFReader can't
+        mmap an empty file, so anything polling the log must treat None as
+        "not there yet".  The log is picked once, so the one checked is the
+        one opened even if the vehicle starts another in between'''
+        path = self.current_onboard_log_filepath()
+        if path is None or os.path.getsize(path) == 0:
+            return None
+        return self.dfreader_for_path(path)
 
     def assert_EV_count(self, event_id, count):
         '''assert the current onboard log holds count instances of EV.Id=event_id'''
@@ -15653,12 +15667,13 @@ switch value'''
         missed NVF and NVS, sent by the same script.'''
         tstart = self.get_sim_time()
         while True:
-            dfreader = self.dfreader_for_current_onboard_log()
-            m = dfreader.recv_match(type=msg_type)
-            if m is not None:
-                # left open: m may still read from this reader's mmap
-                return m
-            self.close_dfreader(dfreader)
+            dfreader = self.dfreader_for_current_onboard_log_if_written()
+            if dfreader is not None:
+                m = dfreader.recv_match(type=msg_type)
+                if m is not None:
+                    # left open: m may still read from this reader's mmap
+                    return m
+                self.close_dfreader(dfreader)
             if self.get_sim_time_cached() - tstart > timeout:
                 raise NotAchievedException("Did not find %s message" % msg_type)
             self.delay_sim_time(1, reason="log to reach the disk")
@@ -15721,15 +15736,14 @@ switch value'''
         would otherwise leave an mmap per attempt open.'''
         tstart = time.monotonic()
         while True:
-            dfreader = self.dfreader_for_path(self.current_onboard_log_filepath())
-            try:
-                found = scan(dfreader)
-            finally:
-                dfreader.close()
-                if dfreader in self.dfreaders:
-                    self.dfreaders.remove(dfreader)
-            if found:
-                return
+            dfreader = self.dfreader_for_current_onboard_log_if_written()
+            if dfreader is not None:
+                try:
+                    found = scan(dfreader)
+                finally:
+                    self.close_dfreader(dfreader)
+                if found:
+                    return
             if time.monotonic() - tstart > timeout:
                 raise NotAchievedException(
                     "Current onboard log does not contain %s "
