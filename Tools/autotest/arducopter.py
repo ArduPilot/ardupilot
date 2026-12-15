@@ -2685,7 +2685,14 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         while True:
             if verbose:
                 self.progress("current onboard log filepath: %s" % self.current_onboard_log_filepath())
-            dfreader = self.dfreader_for_current_onboard_log()
+            dfreader = self.dfreader_for_current_onboard_log_if_written()
+            if dfreader is None:
+                # the vehicle has no log yet, or has not yet written to it
+                if self.get_sim_time_cached() - tstart > timeout:
+                    raise NotAchievedException("%s.%s did not maintain %f" %
+                                               (mtype, field, level))
+                self.delay_sim_time(1, reason="onboard log to be written")
+                continue
 
             achieve_start = None
             current_value = None
