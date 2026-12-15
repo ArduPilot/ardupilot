@@ -10,6 +10,7 @@
 #include <AP_Camera/AP_Camera.h>
 #include <AP_Gripper/AP_Gripper_config.h>
 #include "AP_Mission.h"
+#include "AP_Mission_Codec.h"
 #include <AP_Scripting/AP_Scripting.h>
 #include <AP_ServoRelayEvents/AP_ServoRelayEvents_config.h>
 #include <AP_Terrain/AP_Terrain.h>
@@ -78,20 +79,23 @@ void AP_Mission::init()
     }
 #endif
 
-    // work out maximum index for our storage size. Home is command 0,
-    // but is not in our storage
-    if (_storage.size() >= 4) {
-        _commands_max = 1 + (_storage.size()-4U) / AP_MISSION_EEPROM_COMMAND_SIZE;
-    }
-    if (_cmd_total.get() > _commands_max) {
-        // wipe mission if storage not available, but don't save. This allows sdcard error to be fixed and reboot
+    _commands_max = 0;
+#if AP_SDCARD_STORAGE_ENABLED
+    if (_failed_sdcard_storage) {
+        // don't load (or format) the internal storage instead
+    } else
+#endif // AP_SDCARD_STORAGE_ENABLED
+    if (_storage.size() > STORAGE_ITEMS_OFFSET) {
+        _slots.set_area(STORAGE_ITEMS_OFFSET, _storage.size());
+
+        // check_eeprom_version - checks the format of the mission in storage matches this library
+        // command list will be cleared if it does not match
+        check_eeprom_version();
+
+        load_from_storage();
+    } else {
         _cmd_total.set(0);
     }
-
-
-    // check_eeprom_version - checks version of missions stored in eeprom matches this library
-    // command list will be cleared if they do not match
-    check_eeprom_version();
 
     // initialize the jump tracking array
     init_jump_tracking();
@@ -340,7 +344,10 @@ bool AP_Mission::clear()
 /// trucate - truncate any mission items beyond index
 void AP_Mission::truncate(uint16_t index)
 {
+    WITH_SEMAPHORE(_rsem);
     if ((unsigned)_cmd_total > index) {
+        // the store doesn't hold home, so its item n is mission index n+1
+        _slots.truncate(index > 0 ? index - 1 : 0);
         _cmd_total.set_and_save(index);
         _last_change_time_ms = AP_HAL::millis();
     }
@@ -879,47 +886,10 @@ bool AP_Mission::get_item(uint16_t index, mavlink_mission_item_int_t& ret_packet
 }
 
 
-struct PACKED Packed_Location_Option_Flags {
-    uint8_t relative_alt : 1;           // 1 if altitude is relative to home
-    uint8_t unused1      : 1;           // unused flag (defined so that loiter_ccw uses the correct bit)
-    uint8_t loiter_ccw   : 1;           // 0 if clockwise, 1 if counter clockwise
-    uint8_t terrain_alt  : 1;           // this altitude is above terrain
-    uint8_t origin_alt   : 1;           // this altitude is above ekf origin
-    uint8_t loiter_xtrack : 1;          // 0 to crosstrack from center of waypoint, 1 to crosstrack from tangent exit location
-    uint8_t type_specific_bit_0 : 1;    // each mission item type can use this for storing 1 bit of extra data
-    uint8_t type_specific_bit_1 : 1;    // each mission item type can use this for storing 1 bit of extra data
-};
-
-struct PACKED PackedLocation {
-    union {
-        Packed_Location_Option_Flags flags;                    ///< options bitmask (1<<0 = relative altitude)
-        uint8_t options;                                /// allows writing all flags to eeprom as one byte
-    };
-    // by making alt 24 bit we can make p1 in a command 16 bit,
-    // allowing an accurate angle in centi-degrees. This keeps the
-    // storage cost per mission item at 15 bytes, and allows mission
-    // altitudes of up to +/- 83km
-    int32_t alt:24;                                     ///< param 2 - Altitude in centimeters (meters * 100) see LOCATION_ALT_MAX_M
-    int32_t lat;                                        ///< param 3 - Latitude * 10**7
-    int32_t lng;                                        ///< param 4 - Longitude * 10**7
-};
-
-union PackedContent {
-    // location
-    PackedLocation location;      // Waypoint location
-
-    // raw bytes, for reading/writing to eeprom. Note that only 10
-    // bytes are available if a 16 bit command ID is used
-    uint8_t bytes[12];
-
-};
-
 /// load_cmd_from_storage - load command from storage
 ///     true is return if successful
 bool AP_Mission::read_cmd_from_storage(uint16_t index, Mission_Command& cmd) const
 {
-    ASSERT_STORAGE_SIZE(PackedContent, 12);
-
     WITH_SEMAPHORE(_rsem);
 
     // special handling for command #0 which is home
@@ -929,70 +899,36 @@ bool AP_Mission::read_cmd_from_storage(uint16_t index, Mission_Command& cmd) con
         cmd.content.location = AP::ahrs().get_home();
         return true;
     }
-    if (index >= (unsigned)_cmd_total || index >= _commands_max) {
+    if (index >= (unsigned)_cmd_total) {
         return false;
     }
 
-    // ensure all bytes of cmd are zeroed
-    cmd = {};
-
-    // Find out proper location in memory by using the start_byte position + the index
-    // we can load a command, we don't process it yet
-    // read WP position
-    const uint16_t pos_in_storage = storage_offset_for_index(index);
-
-    PackedContent packed_content {};
-
-    const uint8_t b1 = _storage.read_byte(pos_in_storage);
-    if (b1 == 0 || b1 == 1) {
-        cmd.id = _storage.read_uint16(pos_in_storage+1);
-        cmd.p1 = _storage.read_uint16(pos_in_storage+3);
-        _storage.read_block(packed_content.bytes, pos_in_storage+5, 10);
-        format_conversion(b1, cmd, packed_content);
-    } else {
-        cmd.id = b1;
-        cmd.p1 = _storage.read_uint16(pos_in_storage+1);
-        _storage.read_block(packed_content.bytes, pos_in_storage+3, 12);
+    uint8_t code;
+    uint8_t payload[AP_Mission_Codec::MAX_PAYLOAD];
+    uint8_t capacity;
+    if (!_slots.read(index - 1, code, payload, sizeof(payload), capacity)) {
+        return false;
+    }
+    if (!AP_Mission_Codec::decode(code, payload, capacity, cmd)) {
+        // an item code we don't know, probably stored by newer firmware.
+        // We can't tell which command it was. Failing the read would end
+        // the mission here, so return a command which will be skipped
+        cmd = {};
+        cmd.id = CMD_ID_UNKNOWN;
     }
 
-    if (stored_in_location(cmd.id)) {
-#if CONFIG_HAL_BOARD == HAL_BOARD_SITL
-        // NOTE!  no 16-bit command may be stored_in_location as only
-        // 10 bytes are available for storage and lat/lon/alt required
-        // 4*sizeof(float) == 12 bytes of storage.
-        if (b1 == 0) {
-            AP_HAL::panic("May not store location for 16-bit commands");
-        }
-#endif
-        // Location is not PACKED; field-wise copy it:
-        cmd.content.location.relative_alt = packed_content.location.flags.relative_alt;
-        cmd.content.location.loiter_ccw = packed_content.location.flags.loiter_ccw;
-        cmd.content.location.terrain_alt = packed_content.location.flags.terrain_alt;
-        cmd.content.location.origin_alt = packed_content.location.flags.origin_alt;
-        cmd.content.location.loiter_xtrack = packed_content.location.flags.loiter_xtrack;
-        cmd.content.location.alt = packed_content.location.alt;
-        cmd.content.location.lat = packed_content.location.lat;
-        cmd.content.location.lng = packed_content.location.lng;
-
-        if (packed_content.location.flags.type_specific_bit_0) {
-            cmd.type_specific_bits |= 1U << 0;
-        }
-        if (packed_content.location.flags.type_specific_bit_1) {
-            cmd.type_specific_bits |= 1U << 1;
-        }
-    } else {
-        // all other options in Content are assumed to be packed:
-        static_assert(sizeof(cmd.content) >= 12,
-                      "content is big enough to take bytes");
-        // (void *) cast to specify gcc that we know that we are copy byte into a non trivial type and leaving 4 bytes untouched
-        memcpy((void *)&cmd.content, packed_content.bytes, 12);
-    }
-
-    // set command's index to it's position in eeprom
+    // set command's index to it's position in the mission
     cmd.index = index;
 
     // return success
     return true;
+}
+
+// return the payload size of an item code, or -1 if it is unknown; the
+// slot store uses this for its storage metrics
+int16_t AP_Mission::slot_payload_size(uint8_t code)
+{
+    return AP_Mission_Codec::payload_size(code);
 }
 
 bool AP_Mission::stored_in_location(uint16_t id)
@@ -1039,53 +975,30 @@ bool AP_Mission::write_cmd_to_storage(uint16_t index, const Mission_Command& cmd
 {
     WITH_SEMAPHORE(_rsem);
 
-    // range check cmd's index. Home is stored by AP_AHRS
+    // range check cmd's index; home has its own storage
     if (index == 0 || index >= num_commands_max()) {
         return false;
     }
 
-    PackedContent packed {};
-    if (stored_in_location(cmd.id)) {
-        // Location is not PACKED; field-wise copy it:
-        packed.location.flags.relative_alt = cmd.content.location.relative_alt;
-        packed.location.flags.loiter_ccw = cmd.content.location.loiter_ccw;
-        packed.location.flags.terrain_alt = cmd.content.location.terrain_alt;
-        packed.location.flags.origin_alt = cmd.content.location.origin_alt;
-        packed.location.flags.loiter_xtrack = cmd.content.location.loiter_xtrack;
-        packed.location.flags.type_specific_bit_0 = (cmd.type_specific_bits & (1U<<0)) >> 0;
-        packed.location.flags.type_specific_bit_1 = (cmd.type_specific_bits & (1U<<1)) >> 1;
-        packed.location.alt = cmd.content.location.alt;
-        packed.location.lat = cmd.content.location.lat;
-        packed.location.lng = cmd.content.location.lng;
-    } else {
-        // all other options in Content are assumed to be packed:
-        static_assert(sizeof(packed.bytes) >= 12,
-                      "packed.bytes is big enough to take content");
-        memcpy(packed.bytes, &cmd.content, 12);
+    uint8_t code;
+    uint8_t payload[AP_Mission_Codec::MAX_PAYLOAD];
+    uint8_t len;
+    if (!AP_Mission_Codec::encode(cmd, code, payload, len)) {
+        return false;
     }
 
-    // calculate where in storage the command should be placed
-    uint16_t pos_in_storage = storage_offset_for_index(index);
-
-    if (cmd.id < 256) {
-        // for commands below 256 we store up to 12 bytes
-        _storage.write_byte(pos_in_storage, cmd.id);
-        _storage.write_uint16(pos_in_storage+1, cmd.p1);
-        _storage.write_block(pos_in_storage+3, packed.bytes, 12);
+    // the store doesn't hold home, so its item n is mission index n+1
+    const uint16_t n = index - 1;
+    AP_Mission_SlotStore::Result result;
+    if (n < _slots.count()) {
+        result = _slots.replace(n, code, payload, len);
+    } else if (n == _slots.count()) {
+        result = _slots.append(code, payload, len);
     } else {
-        // if the command ID is above 256 we store a tag byte followed
-        // by the 16 bit command ID. The tag byte is 1 for commands
-        // where we have changed the storage format (see
-        // format_conversion), 0 otherwise
-        uint8_t tag_byte = 0;
-        if (cmd.id == MAV_CMD_NAV_SCRIPT_TIME ||
-            cmd.id == MAV_CMD_VIDEO_START_CAPTURE || cmd.id == MAV_CMD_VIDEO_STOP_CAPTURE) {
-            tag_byte = 1;
-        }
-        _storage.write_byte(pos_in_storage, tag_byte);
-        _storage.write_uint16(pos_in_storage+1, cmd.id);
-        _storage.write_uint16(pos_in_storage+3, cmd.p1);
-        _storage.write_block(pos_in_storage+5, packed.bytes, 10);
+        return false;
+    }
+    if (result != AP_Mission_SlotStore::Result::OK) {
+        return false;
     }
 
     // remember when the mission last changed
@@ -2622,14 +2535,65 @@ void AP_Mission::increment_jump_times_run(Mission_Command& cmd, jump_tracking_ar
 // command list will be cleared if they do not match
 void AP_Mission::check_eeprom_version()
 {
-    uint32_t eeprom_version = _storage.read_uint32(0);
+    const uint8_t expected[4] {
+        uint8_t(AP_MISSION_STORAGE_MAGIC & 0xFF),
+        uint8_t(AP_MISSION_STORAGE_MAGIC >> 8),
+        AP_MISSION_STORAGE_FORMAT_VERSION,
+        0,
+    };
+    uint8_t header[4] {};
+    _storage.read_block(header, 0, sizeof(header));
 
-    // if eeprom version does not match, clear the command list and update the eeprom version
-    if (eeprom_version != AP_MISSION_EEPROM_VERSION) {
+    // if the format does not match, clear the command list and write
+    // an empty store; old missions are not converted
+    if (memcmp(header, expected, sizeof(header)) != 0) {
         if (clear()) {
-            _storage.write_uint32(0, AP_MISSION_EEPROM_VERSION);
+            _slots.format();
+            _storage.write_block(0, expected, sizeof(expected));
         }
     }
+}
+
+/*
+  scan the slot store, set the mission's length from it, and latch the
+  fragmentation figures for reporting
+ */
+void AP_Mission::load_from_storage()
+{
+    AP_Mission_SlotStore::Metrics metrics;
+    switch (_slots.scan(metrics)) {
+    case AP_Mission_SlotStore::ScanResult::OK:
+        break;
+    case AP_Mission_SlotStore::ScanResult::CORRUPT:
+        GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "Mission storage corrupt; cleared");
+        _slots.format();
+        _cmd_total.set_and_save(0);
+        _slots.get_metrics(metrics);
+        break;
+    case AP_Mission_SlotStore::ScanResult::NO_MEMORY:
+        // leave storage alone, but don't save, as for an SD card failure
+        GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "Mission: no memory to load");
+        _cmd_total.set(0);
+        return;
+    }
+
+    // the slot store is authoritative; MIS_TOTAL mirrors it
+    uint16_t total = 0;
+    if (_slots.count() > 0) {
+        total = _slots.count() + 1;
+    } else if (_cmd_total > 0) {
+        // home only
+        total = 1;
+    }
+    if (_cmd_total != total) {
+        _cmd_total.set_and_save(total);
+    }
+
+    // home, which isn't stored, and the most items the store can hold
+    _commands_max = MIN(uint32_t(_slots.max_items()) + 1, uint32_t(UINT16_MAX));
+
+    _boot_metrics = metrics;
+    _boot_metrics_valid = true;
 }
 
 // find the nearest landing sequence starting point (DO_LAND_START) and
@@ -3230,6 +3194,8 @@ const char *AP_Mission::Mission_Command::type() const
     case MAV_CMD_DO_SET_ROI_WPNEXT_OFFSET:
         return "ROIWPNextOffset";
 #endif  // AP_MISSION_MAV_CMD_DO_SET_ROI_WPNEXT_OFFSET_ENABLED
+    case CMD_ID_UNKNOWN:
+        return "Unknown";
     default:
 #if CONFIG_HAL_BOARD == HAL_BOARD_SITL
         AP_HAL::panic("Mission command with ID %u has no string", id);
@@ -3243,22 +3209,11 @@ const char *AP_Mission::Mission_Command::type() const
  */
 uint16_t AP_Mission::get_command_id(uint16_t index) const
 {
-    if (index == 0) {
-        // home, which is not in our storage
-        return MAV_CMD_NAV_WAYPOINT;
-    }
-    const uint16_t pos_in_storage = storage_offset_for_index(index);
-    uint8_t b[3] {};
-    if (!_storage.read_block(b, pos_in_storage, sizeof(b))) {
+    Mission_Command cmd;
+    if (!read_cmd_from_storage(index, cmd)) {
         return 0U;
     }
-    uint16_t id = 0;
-    if (b[0] == 0 || b[0] == 1) {
-        memcpy((void*)&id, (void*)&b[1], 2);
-    } else {
-        id = b[0];
-    }
-    return id;
+    return cmd.id;
 }
 
 /*
@@ -3428,34 +3383,6 @@ bool AP_Mission::calc_rewind_pos(Mission_Command& rewind_cmd)
 
     // if we got this far then mission rewind position was successfully calculated
     return true;
-}
-
-/*
-  handle format conversion of storage format to allow us to update
-  format to take advantage of new packing. This is particularly useful
-  for conversion to Float16 to get extra parameter space
-*/
-void AP_Mission::format_conversion(uint8_t tag_byte, const Mission_Command &cmd, PackedContent &packed_content) const
-{
-    if (tag_byte == 0 && (cmd.id == MAV_CMD_VIDEO_START_CAPTURE || cmd.id == MAV_CMD_VIDEO_STOP_CAPTURE)) {
-        // Old video items stored only the first byte (legacy camera slot).
-        memset(&packed_content.bytes[1], 0, sizeof(packed_content.bytes) - 1);
-    }
-#if AP_EXTERNAL_BINDING_ENABLED
-    if (tag_byte == 0 && cmd.id == MAV_CMD_NAV_SCRIPT_TIME) {
-        // PARAMETER_CONVERSION - Added: Oct-2022 for ArduPilot-4.4
-        struct nav_script_time_Command_tag0 old_fmt;
-        struct nav_script_time_Command new_fmt;
-        memcpy((void*)&old_fmt, packed_content.bytes, sizeof(old_fmt));
-        new_fmt.command = old_fmt.command;
-        new_fmt.timeout_s = old_fmt.timeout_s;
-        new_fmt.arg1.set(old_fmt.arg1);
-        new_fmt.arg2.set(old_fmt.arg2);
-        new_fmt.arg3 = 0;
-        new_fmt.arg4 = 0;
-        memcpy(packed_content.bytes, (void*)&new_fmt, sizeof(new_fmt));
-    }
-#endif
 }
 
 // Helpers to fill in location for scripting
