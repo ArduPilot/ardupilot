@@ -64,8 +64,11 @@ bool AP_GPS_SITL::read(void)
     auto *sitl = AP::sitl();
 
     // with SIM_GPSn_TYPE 100 the samples come from the GPS simulation,
-    // with every SIM_GPSn_ error and fault applied; otherwise the fix
-    // is the simulation state
+    // with the SIM_GPSn_ position, velocity, accuracy, delay, lock,
+    // glitch and jamming errors applied.  SIM_GPSn_FIXTYPE, BYTELOS and
+    // the heading parameters have no effect here, as this backend
+    // reports a 3D fix or none, reads no serial data and reports no
+    // yaw.  Otherwise the fix is the simulation state
     const SITL::SIM::GPSParms *sim_params = nullptr;
     if (state.instance < ARRAY_SIZE(sitl->gps) &&
         sitl->gps[state.instance].type == SITL::GPS::Type::DIRECT) {
