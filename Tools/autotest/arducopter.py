@@ -6813,6 +6813,109 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             raise NotAchievedException("expected the second and first sets selected, logged EV %s, REV3 %s" %
                                        (str(events), str(replay_events)))
 
+    def EKF3RangeFinderOnGround(self):
+        '''EKF3 fuses the rangefinder ground clearance on the ground when the rangefinder reads out-of-range-low'''
+        self.set_analog_rangefinder_parameters()
+        self.set_parameters({
+            "EK3_SRC1_POSZ": 2,     # rangefinder
+            "RNGFND1_MIN": 1.0,     # the analog rangefinder reads below this while on the ground
+            "RNGFND1_GNDCLR": 0.3,  # expected range on the ground
+            "DISARM_DELAY": 0,      # stay armed on the ground
+        })
+        self.reboot_sitl()
+
+        self.change_mode("LOITER")
+        self.wait_ready_to_arm()
+        self.context_set_message_rate_hz('DISTANCE_SENSOR', self.sitl_streamrate())
+
+        self.start_subtest("Rangefinder reads out-of-range-low on the ground")
+        if self.get_rangefinder_distance() >= 1.0:
+            raise NotAchievedException("Rangefinder is not below its minimum on the ground")
+
+        self.start_subtest("Height estimate stays put on the ground as the barometer drifts")
+        self.arm_vehicle()
+        alt_start = self.get_altitude(relative=True)
+        self.set_parameter("SIM_BARO_DRIFT", 0.2)   # metres per second
+        self.delay_sim_time(30, "let the barometer drift")
+        alt_end = self.get_altitude(relative=True)
+        self.set_parameter("SIM_BARO_DRIFT", 0)
+        if abs(alt_end - alt_start) > 1:
+            raise NotAchievedException(
+                f"EKF height followed the barometer on the ground (start={alt_start} end={alt_end})")
+
+        self.start_subtest("Height estimate agrees with the rangefinder after takeoff")
+        self.takeoff(5, mode="LOITER")
+        self.assert_altitude(self.get_rangefinder_distance(), accuracy=1, relative=True)
+
+        self.do_RTL()
+
+    def EKF3_on_ground_ranges(self):
+        '''arm for 10 seconds on the ground and return the ranges fused by EKF3 (XKF5.rng, metres)'''
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.delay_sim_time(10, "fuse the on-ground ranges")
+        self.disarm_vehicle()
+        dfreader = self.dfreader_for_current_onboard_log()
+        ranges = []
+        while True:
+            m = dfreader.recv_match(type="XKF5")
+            if m is None:
+                break
+            ranges.append(m.rng)
+        # the 10 seconds spent armed are at the end of the log.  Negative ranges wrap around as the field is unsigned
+        ranges = ranges[-100:]
+        self.progress("Fused ranges (m): min=%f max=%f" % (min(ranges), max(ranges)))
+        return ranges
+
+    def EKF3RangeFinderOnGroundTwoSensors(self):
+        '''EKF3 uses each downward rangefinder's own ground clearance on the ground'''
+        self.set_analog_rangefinder_parameters()
+        self.set_parameters({
+            "EK3_SRC1_POSZ": 2,     # rangefinder
+            "RNGFND1_MIN": 1.0,     # both rangefinders read below this while on the ground
+            "RNGFND1_GNDCLR": 0.3,
+            "RNGFND2_TYPE": 1,      # second downward analog rangefinder on the same pin
+            "RNGFND2_MIN": 1.0,
+            "RNGFND2_MAX": 40.0,
+            "RNGFND2_SCALING": 12.12,
+            "RNGFND2_PIN": 0,
+            "RNGFND2_POS_Z": -0.5,  # mounted 0.5m above the first rangefinder
+            "RNGFND2_GNDCLR": 0.8,  # so it reads 0.5m more on the ground
+            "DISARM_DELAY": 0,      # stay armed on the ground
+        })
+        self.reboot_sitl()
+        self.change_mode("LOITER")
+
+        ranges = self.EKF3_on_ground_ranges()
+        if min(ranges) < 0.25 or max(ranges) > 0.35:
+            raise NotAchievedException(
+                "Ranges are not each rangefinder's own clearance offset to the IMU "
+                f"(min={min(ranges)} max={max(ranges)})")
+
+    def EKF3RangeFinderOnGroundGoodSensor(self):
+        '''EKF3 does not replace a valid rangefinder reading with another rangefinder's ground clearance'''
+        self.set_analog_rangefinder_parameters()
+        self.set_parameters({
+            "EK3_SRC1_POSZ": 2,     # rangefinder
+            "RNGFND1_MIN": 0,       # reads a valid distance on the ground
+            "RNGFND1_GNDCLR": 0.3,
+            "RNGFND2_TYPE": 1,      # second downward analog rangefinder on the same pin
+            "RNGFND2_MIN": 1.0,     # reads below this while on the ground
+            "RNGFND2_MAX": 40.0,
+            "RNGFND2_SCALING": 12.12,
+            "RNGFND2_PIN": 0,
+            "RNGFND2_GNDCLR": 1.2,  # well above what the first rangefinder reads on the ground
+            "DISARM_DELAY": 0,      # stay armed on the ground
+        })
+        self.reboot_sitl()
+        self.change_mode("LOITER")
+
+        # the first rangefinder reads about 0.55m on the ground
+        ranges = self.EKF3_on_ground_ranges()
+        if min(ranges) < 0.4 or max(ranges) > 0.7:
+            raise NotAchievedException(
+                f"The second rangefinder's clearance replaced the valid reading (min={min(ranges)} max={max(ranges)})")
+
     def AutoTuneSwitch(self):
         """Test autotune on a switch with gains being saved"""
 
@@ -28759,6 +28862,9 @@ return update, 2000
             self.TestEKF3CompassFailover,
             self.EKF3SRCPerCore,
             self.EKF3SRCPerCoreSelection,
+            self.EKF3RangeFinderOnGround,
+            self.EKF3RangeFinderOnGroundTwoSensors,
+            self.EKF3RangeFinderOnGroundGoodSensor,
             self.ToyModeDescentLimit,
         ])
         return ret
