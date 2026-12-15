@@ -16448,14 +16448,17 @@ switch value'''
     # each backend is checked at each of these home headings:
     ahrstrim_headings = (0, 90)
 
-    def ahrstrim_customise_home_heading(self, heading):
-        '''restart SITL sitting on the given heading'''
+    def ahrstrim_customise_home_heading(self, heading, customisations=()):
+        '''restart SITL sitting on the given heading.  Each restart replaces
+        the previous one's customisations, so any others which are
+        needed must be passed in here'''
         HOME = self.sitl_start_location()
         self.customise_SITL_commandline([
             "--home", "%s,%s,%s,%s" % (HOME.lat,
                                        HOME.lng,
                                        HOME.get_alt_m(AltFrame.ABSOLUTE),
-                                       heading)
+                                       heading),
+            *customisations,
         ])
 
     def ahrstrim_check_trims(self, ahrs_type):
@@ -16475,9 +16478,8 @@ switch value'''
         self.wait_ready_to_arm()
         for heading in self.ahrstrim_headings:
             self.start_subtest("Heading %u" % heading)
-            self.ahrstrim_customise_home_heading(heading)
             self.context_push()
-            self.customise_SITL_commandline([
+            self.ahrstrim_customise_home_heading(heading, [
                 "--serial4=sim:%s" % config["device"],
             ])
             self.set_parameters({
