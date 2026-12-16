@@ -62,7 +62,7 @@ AP_GPS_GSOF::AP_GPS_GSOF(AP_GPS &_gps,
         return;
     }
 
-    const uint16_t gsofmsgreq[5] = {
+    static const uint16_t gsofmsgreq[5] {
         AP_GSOF::POS_TIME,
         AP_GSOF::POS,
         AP_GSOF::VEL,
