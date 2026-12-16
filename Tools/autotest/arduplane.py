@@ -5060,6 +5060,327 @@ return update()
                 "Too few DCM-active samples with EKF3 rejecting airspeed (%u)" %
                 len(vetoed_types))
 
+    def _beacon_mavlink_params(self):
+        '''parameters common to the tests using the simulated MAVLink beacons'''
+        return {
+            "EK3_ENABLE": 1,
+            "EK2_ENABLE": 0,
+            "AHRS_EKF_TYPE": 3,
+            "EK3_IMU_MASK": 1,
+            "BCN_TYPE": 4,
+            "SERIAL5_PROTOCOL": 2,
+            "EK3_BCN_M_NSE": 10,
+            "EK3_BCN_I_GTE": 300,
+            "GPS1_TYPE": 1,
+        }
+
+    def _start_beacon_mavlink_sim(self, params):
+        '''set params and restart SITL with the simulated MAVLink beacons attached'''
+        self.set_parameters(params)
+        self.customise_SITL_commandline(["--serial5=sim:beacon_mavlink"])
+
+    def _beacon_mavlink_sim_positions(self, origin):
+        '''return NED positions of the simulated MAVLink beacons relative to origin (a mavutil.location)'''
+        home = SITL_START_LOCATION
+        home_alt = home.get_alt_m(AltFrame.ABSOLUTE)
+        spread = self.get_parameter("SIM_BCN_SPREAD")
+        earth_radius = 6378100.0
+        ret = []
+        for (north, east) in [(spread, -spread), (spread, spread), (-spread, -spread), (-spread, spread)]:
+            bcn = self.offset_location_ne(home, north, east)
+            ret.append((
+                math.radians(bcn.lat - origin.lat) * earth_radius,
+                math.radians(bcn.lng - origin.lng) * earth_radius * math.cos(math.radians(origin.lat)),
+                origin.alt - home_alt,
+            ))
+        return ret
+
+    def _beacon_rbci_positions(self, last_msg_count=20):
+        '''return per-beacon mean (N, E, D) beacon position reported by AP_Beacon, from RBCI'''
+        dfreader = self.dfreader_for_current_onboard_log()
+        positions = {}
+        while True:
+            m = dfreader.recv_match(type='RBCI')
+            if m is None:
+                break
+            if m.H == 0:
+                continue
+            positions.setdefault(m.I, []).append((m.PX, m.PY, m.PZ))
+        ret = {}
+        for (bcn_id, pos) in positions.items():
+            tail = pos[-last_msg_count:]
+            ret[bcn_id] = tuple(sum(p[i] for p in tail) / len(tail) for i in range(3))
+        return ret
+
+    def _assert_beacon_positions(self, origin, tolerance):
+        '''assert the beacon positions reported by AP_Beacon are relative to origin (a mavutil.location)'''
+        logged = self._beacon_rbci_positions()
+        expected = self._beacon_mavlink_sim_positions(origin)
+        for (bcn_id, exp) in enumerate(expected):
+            if bcn_id not in logged:
+                raise NotAchievedException("No RBCI messages for beacon %u" % bcn_id)
+            got = logged[bcn_id]
+            self.progress("Beacon %u: logged NED=(%.1f, %.1f, %.1f) expected NED=(%.1f, %.1f, %.1f)" %
+                          (bcn_id, got[0], got[1], got[2], exp[0], exp[1], exp[2]))
+            for axis in range(3):
+                if abs(got[axis] - exp[axis]) > tolerance:
+                    raise NotAchievedException("Beacon %u position axis %u: logged %.1f expected %.1f" %
+                                               (bcn_id, axis, got[axis], exp[axis]))
+
+    def _assert_beacon_fusion_is_healthy(self, last_msg_count=30):
+        dfreader = self.dfreader_for_current_onboard_log()
+        xkf0_msgs = []
+        while True:
+            m = dfreader.recv_match(type='XKF0')
+            if m is None:
+                break
+            xkf0_msgs.append(m)
+
+        tail = xkf0_msgs[-last_msg_count:]
+        if not tail:
+            raise NotAchievedException("No XKF0 messages found in log")
+        unhealthy = [m for m in tail if m.TR > 1]
+        if unhealthy:
+            raise NotAchievedException(
+                "%d of last %d XKF0 messages have TR>1 (range fusion unhealthy)"
+                % (len(unhealthy), len(tail))
+            )
+
+    def EKFMovingOriginLockOnSourceSwitch(self):
+        '''moveEKFOrigin locks immediately when switching from GPS to beacon XY source'''
+        SRC_GPS = 1
+        SRC_BCN = 3
+
+        self.context_push()
+        try:
+            params = self._beacon_mavlink_params()
+            params.update({
+                # SRC1: GPS
+                "EK3_SRC1_POSXY": 3,
+                "EK3_SRC1_POSZ": 1,
+                "EK3_SRC1_VELXY": 3,
+                "EK3_SRC1_VELZ": 3,
+                "EK3_SRC1_YAW": 1,
+                # SRC3: Beacon XY, baro Z
+                "EK3_SRC3_POSXY": 4,
+                "EK3_SRC3_POSZ": 1,
+                "EK3_SRC3_VELXY": 0,
+                "EK3_SRC3_VELZ": 0,
+                "EK3_SRC3_YAW": 1,
+            })
+            self._start_beacon_mavlink_sim(params)
+
+            self.wait_ready_to_arm()
+            self.delay_sim_time(15, reason="warmup")
+
+            self.progress("Switching to BCN")
+            self.run_cmd(mavutil.mavlink.MAV_CMD_SET_EKF_SOURCE_SET, p1=SRC_BCN)
+
+            self.start_flying_simple_relhome_mission([
+                (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 100),
+                (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 10000, 0, 100)
+            ])
+
+            validator = self.ValidateGlobalPositionIntAgainstSimState(
+                self, max_allowed_divergence=50
+            )
+            self.install_message_hook_context(validator)
+
+            self.delay_sim_time(60, reason="Departing on BCN")
+
+            self.progress("Switching to GPS")
+            self.run_cmd(mavutil.mavlink.MAV_CMD_SET_EKF_SOURCE_SET, p1=SRC_GPS)
+
+            self.delay_sim_time(60, reason="Flying on GPS with moving origin")
+
+            self.progress("Switching to BCN")
+            self.run_cmd(mavutil.mavlink.MAV_CMD_SET_EKF_SOURCE_SET, p1=SRC_BCN)
+
+            self.delay_sim_time(60, reason="observe EKF position after switching")
+
+            self._assert_beacon_fusion_is_healthy()
+        finally:
+            self.disarm_vehicle(force=True)
+            self.context_pop()
+            self.reboot_sitl()
+
+    def EKFBeaconPositionOffsetFusion(self):
+        '''posOffsetNED applied with correct sign and affects only RANGE fusion mode'''
+        SRC_BCN = 3
+
+        self.context_push()
+        try:
+            params = self._beacon_mavlink_params()
+            params.update({
+                # SRC1: GPS
+                "EK3_SRC1_POSXY": 3,
+                "EK3_SRC1_POSZ": 1,
+                "EK3_SRC1_VELXY": 3,
+                "EK3_SRC1_VELZ": 3,
+                "EK3_SRC1_YAW": 1,
+                # SRC3: Beacon XY, baro Z
+                "EK3_SRC3_POSXY": 4,
+                "EK3_SRC3_POSZ": 1,
+                "EK3_SRC3_VELXY": 0,
+                "EK3_SRC3_VELZ": 0,
+                "EK3_SRC3_YAW": 1,
+            })
+            self._start_beacon_mavlink_sim(params)
+
+            self.wait_ready_to_arm()
+            self.delay_sim_time(15, reason="warmup")
+
+            self.start_flying_simple_relhome_mission([
+                (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 100),
+                (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 10000, 0, 100)
+            ])
+
+            validator = self.ValidateGlobalPositionIntAgainstSimState(
+                self, max_allowed_divergence=50
+            )
+            self.install_message_hook_context(validator)
+
+            self.delay_sim_time(30, reason="Departing on GPS with moving origin")
+
+            self.progress("Switching to BCN")
+            self.run_cmd(mavutil.mavlink.MAV_CMD_SET_EKF_SOURCE_SET, p1=SRC_BCN)
+
+            # After switching from GPS, posOffsetNED is the difference between the
+            # beacon origin and the EK3 moving origin. If applied correctly, range
+            # fusion compensates beacon positions and the system stays healthy.
+            self.delay_sim_time(30, reason="Flying on BCN")
+
+            self._assert_beacon_fusion_is_healthy()
+        finally:
+            self.disarm_vehicle(force=True)
+            self.context_pop()
+            self.reboot_sitl()
+
+    def BeaconWindEstimation(self):
+        '''Tests if wind estimation works on Beacon source'''
+        self.context_push()
+        try:
+            params = self._beacon_mavlink_params()
+            params.update({
+                # SRC1: BCN
+                "EK3_SRC1_POSXY": 4,
+                "EK3_SRC1_POSZ": 1,
+                "EK3_SRC1_VELXY": 0,
+                "EK3_SRC1_VELZ": 0,
+                "EK3_SRC1_YAW": 1,
+                "SIM_WIND_DIR": 45,
+                "SIM_WIND_SPD": 7,
+            })
+            self._start_beacon_mavlink_sim(params)
+
+            self.wait_ready_to_arm()
+            self.delay_sim_time(15, reason="warmup")
+
+            self.start_flying_simple_relhome_mission([
+                (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 100),
+                (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 1000, 0, 100),
+                (mavutil.mavlink.MAV_CMD_NAV_LOITER_UNLIM, 0, 0, 100),
+            ])
+
+            self.wait_and_maintain_wind_estimate(7, 45, timeout=240, speed_tolerance=1.0, dir_tolerance=5)
+
+            self.fly_home_land_and_disarm()
+        finally:
+            self.disarm_vehicle(force=True)
+            self.context_pop()
+            self.reboot_sitl()
+
+    def BeaconOriginFromParams(self):
+        '''MAVLink beacon positions are relative to BCN_LATITUDE/LONGITUDE/ALT, or to the AHRS origin when unset'''
+        home = SITL_START_LOCATION
+        home_alt = home.get_alt_m(AltFrame.ABSOLUTE)
+
+        self.context_push()
+        try:
+            params = self._beacon_mavlink_params()
+            params.update({
+                "LOG_DISARMED": 1,
+                "LOG_REPLAY": 1,
+                "EK3_SRC1_POSXY": 3,
+                "EK3_SRC1_POSZ": 1,
+                "EK3_SRC1_VELXY": 3,
+                "EK3_SRC1_VELZ": 3,
+                "EK3_SRC1_YAW": 1,
+            })
+            self._start_beacon_mavlink_sim(params)
+
+            self.start_subtest("Beacon origin unset: the AHRS origin is used")
+            self.wait_ready_to_arm()
+            self.delay_sim_time(20, reason="collect beacon data")
+            origin = self.poll_message("GPS_GLOBAL_ORIGIN")
+            ahrs_origin = mavutil.location(origin.latitude * 1e-7, origin.longitude * 1e-7, origin.altitude * 1e-3, 0)
+            self.assert_parameter_value("BCN_LATITUDE", ahrs_origin.lat, epsilon=1e-5)
+            self.assert_parameter_value("BCN_LONGITUDE", ahrs_origin.lng, epsilon=1e-5)
+            self._assert_beacon_positions(ahrs_origin, tolerance=2)
+
+            self.start_subtest("Beacon origin set by parameters")
+            bcn_origin = self.offset_location_ne(home, 1000, 1000)
+            bcn_origin_alt = home_alt - 20
+            self.set_parameters({
+                "BCN_LATITUDE": bcn_origin.lat,
+                "BCN_LONGITUDE": bcn_origin.lng,
+                "BCN_ALT": bcn_origin_alt,
+            })
+            self.reboot_sitl()
+            self.wait_ready_to_arm()
+            self.delay_sim_time(20, reason="collect beacon data")
+            self._assert_beacon_positions(
+                mavutil.location(bcn_origin.lat, bcn_origin.lng, bcn_origin_alt, 0),
+                tolerance=2,
+            )
+        finally:
+            self.context_pop()
+            self.reboot_sitl()
+
+    def BeaconAltitudeFrame(self):
+        '''MAVLink beacon WGS84 and AMSL altitudes are converted to the canonical altitude frame'''
+        WGS84 = 0
+        MSL = 1
+        GPS_HEIGHT_ELLIPSOID = 16
+        undulation = 50
+
+        self.context_push()
+        try:
+            params = self._beacon_mavlink_params()
+            params.update({
+                "LOG_DISARMED": 1,
+                "LOG_REPLAY": 1,
+                "EK3_SRC1_POSXY": 3,
+                "EK3_SRC1_POSZ": 1,
+                "EK3_SRC1_VELXY": 3,
+                "EK3_SRC1_VELZ": 3,
+                "EK3_SRC1_YAW": 1,
+                "SIM_GPS1_UNDUL": undulation,
+            })
+            self._start_beacon_mavlink_sim(params)
+
+            for (alt_type, gps_options) in [(WGS84, 0), (MSL, 0), (WGS84, GPS_HEIGHT_ELLIPSOID), (MSL, GPS_HEIGHT_ELLIPSOID)]:
+                self.start_subtest("SIM_BCN_ALT_TYPE=%u GPS_DRV_OPTIONS=%u" % (alt_type, gps_options))
+                self.set_parameters({
+                    "SIM_BCN_ALT_TYPE": alt_type,
+                    "GPS_DRV_OPTIONS": gps_options,
+                })
+                self.reboot_sitl()
+                self.wait_ready_to_arm()
+                self.delay_sim_time(20, reason="collect beacon data")
+                # the beacons are at home altitude, so a beacon altitude in the wrong
+                # frame would be the 50m undulation away from the EKF origin altitude
+                logged = self._beacon_rbci_positions()
+                if len(logged) == 0:
+                    raise NotAchievedException("No RBCI messages")
+                for (bcn_id, pos) in logged.items():
+                    self.progress("Beacon %u: logged down position %.1f" % (bcn_id, pos[2]))
+                    if abs(pos[2]) > 2:
+                        raise NotAchievedException("Beacon %u down position %.1f, expected near 0" % (bcn_id, pos[2]))
+        finally:
+            self.context_pop()
+            self.reboot_sitl()
+
     def FenceAltCeilFloor(self):
         '''Tests the fence ceiling and floor'''
         self.set_parameters({
@@ -10897,6 +11218,11 @@ return update()
             self.AHRSActiveAirspeedIndex,
             self.SyntheticAirspeedNoSensor,
             self.DCMFallbackAirspeedSensor,
+            self.EKFMovingOriginLockOnSourceSwitch,
+            self.EKFBeaconPositionOffsetFusion,
+            self.BeaconWindEstimation,
+            self.BeaconOriginFromParams,
+            self.BeaconAltitudeFrame,
             self.RTL_CLIMB_MIN,
             self.SmartBattery,
             self.FlyEachFrame,
