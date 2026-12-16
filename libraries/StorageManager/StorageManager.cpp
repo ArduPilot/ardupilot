@@ -369,8 +369,9 @@ bool StorageAccess::attach_file(const char *filename, uint16_t size_kbyte)
     }
     if (nread == 0) {
         // new file, copy storage from existing to allow users to
-        // start with existing mission
-        read_block(newfile->buffer, 0, total_size);
+        // start with existing mission.  The file may be smaller than
+        // the existing storage
+        read_block(newfile->buffer, 0, MIN(size, total_size));
     }
     if (nread < int32_t(size)) {
         if (AP::FS().write(newfile->fd, &newfile->buffer[nread], size-nread) != int32_t(size-nread)) {
