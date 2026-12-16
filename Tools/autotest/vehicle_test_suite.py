@@ -14838,7 +14838,7 @@ switch value'''
             return
         # Disable the simulated GPS and reboot so the EKF never establishes
         # home during this test.  When home is set, AP_AHRS::set_home() calls
-        # AP_Mission::write_home_to_storage(), which bumps MIS_TOTAL from 0 to
+        # AP_Mission::ensure_home_counted(), which bumps MIS_TOTAL from 0 to
         # 1.  If that landed between the reads below the test would
         # intermittently fail with "Total has changed".
         self.set_parameters({"SIM_GPS1_ENABLE": 0})
