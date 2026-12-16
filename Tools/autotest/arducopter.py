@@ -29173,10 +29173,38 @@ return update()
         })
         self.delay_sim_time(2, reason="battery monitor replacement to take effect")
 
+    def BattCANConsumed(self):
+        '''test a CAN battery reporting cells and state of charge still counts consumed charge'''
+        # the simulated peripheral's SMBus battery reports cell voltages,
+        # so AP_Periph sends BatteryInfoAux, with no nominal voltage, and
+        # a state of charge.  The consumed charge must still be counted
+        self.set_parameters({
+            "CAN_P1_DRIVER": 1,
+            "BATT_MONITOR": 8,  # 8 is UAVCAN_BatteryInfo
+        })
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+        self.takeoff(10, mode='LOITER')
+        self.delay_sim_time(20, reason="draw current in a hover")
+        m = self.assert_receive_message('BATTERY_STATUS', condition='BATTERY_STATUS.id==0', timeout=5)
+        self.progress("current_battery=%.1fA current_consumed=%dmAh energy_consumed=%dhJ" %
+                      (m.current_battery * 0.01, m.current_consumed, m.energy_consumed))
+        if m.current_battery <= 0:
+            raise NotAchievedException("No current reported")
+        # without cell voltages no BatteryInfoAux is sent and the bug
+        # is not exercised
+        if not (0 < m.voltages[1] < 65535):
+            raise NotAchievedException("No cell voltages reported")
+        if m.current_consumed < 50 or m.energy_consumed < 10:
+            raise NotAchievedException("Consumed charge %dmAh, energy %dhJ after hovering" %
+                                       (m.current_consumed, m.energy_consumed))
+        self.do_RTL()
+
     def testcanbatt(self):
         ret = ([
             self.BattCANReplaceRuntime,
             self.BattCANSplitAuxInfo,
+            self.BattCANConsumed,
         ])
         return ret
 
