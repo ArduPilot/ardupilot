@@ -8019,6 +8019,34 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.wait_disarmed()
             self.delay_sim_time(20, reason="SITL to reset before next run")
 
+    def SDCardStorageSmallerThanInternal(self):
+        '''Check a new microSD mission file which is smaller than internal mission storage'''
+        path = pathlib.Path("mission.stg")
+        path.unlink(missing_ok=True)
+
+        self.upload_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 20, 0, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_RETURN_TO_LAUNCH, 0, 0, 0),
+        ])
+        mission = self.download_using_mission_protocol(mavutil.mavlink.MAV_MISSION_TYPE_MISSION)
+
+        # on the first boot the file is created, and filled from
+        # internal storage
+        self.context_push()
+        self.set_parameter("BRD_SD_MISSION", 1)
+        self.reboot_sitl()
+        size = path.stat().st_size
+        if size != 1024:
+            raise NotAchievedException("Expected %s to be 1024 bytes, got %u" % (path, size))
+        self.check_mission_waypoint_items_same(
+            mission,
+            self.download_using_mission_protocol(mavutil.mavlink.MAV_MISSION_TYPE_MISSION))
+
+        self.clear_mission(mavutil.mavlink.MAV_MISSION_TYPE_MISSION)
+        self.context_pop()
+        path.unlink()
+
     def MissionIndexValidity(self):
         '''Confirm that attempting to select an invalid mission item is rejected.'''
 
@@ -23889,6 +23917,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.CircleManualControlEntryRight,
             self.CirclePilotRadiusZero,
             self.MissionIndexValidity,
+            self.SDCardStorageSmallerThanInternal,
             self.MAV_CMD_DO_SET_MISSION_CURRENT_no_nav_command,
             self.MissionUnstartableNavCommandLoop,
             self.AutoRTLRecursion,
