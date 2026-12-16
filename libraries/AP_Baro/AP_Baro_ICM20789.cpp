@@ -228,7 +228,7 @@ bool AP_Baro_ICM20789::send_cmd16(uint16_t cmd)
 bool AP_Baro_ICM20789::read_calibration_data(void)
 {
     // setup for OTP read
-    const uint8_t cmd[5] = { 0xC5, 0x95, 0x00, 0x66, 0x9C };
+    static const uint8_t cmd[5] { 0xC5, 0x95, 0x00, 0x66, 0x9C };
     if (!dev->transfer(cmd, sizeof(cmd), nullptr, 0)) {
         debug("ICM20789: read cal1 failed\n");
         return false;
