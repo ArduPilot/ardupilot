@@ -198,20 +198,17 @@ void DSP::update_average_from_sliding_window(FFTWindowState* fft)
     float* avg_freq_bins = fft->avg_freq_bins();
     uint8_t& current_slice = fft->_current_slice[fft->_axis];
 
-    // copy and scale the new slice
+    // replace the oldest slice with the new one, scaled, taking the oldest out of the average
     const uint16_t slice_index = current_slice * fft->_num_stored_freqs;
     ASSERT_MAX(slice_index);
     float* slice = &window[slice_index];
 
-    const uint16_t old_slice_index = ((current_slice + 1) % fft->_sliding_window_size) * fft->_num_stored_freqs;
-    ASSERT_MAX(old_slice_index);
-    float* old_slice = &window[old_slice_index];
-
     const float inv_ssize = 1.0f / fft->_sliding_window_size;
 
     for (uint16_t i = 0; i < fft->_bin_count; i++) {
-        slice[i] = fft->_freq_bins[i] * fft->_window_scale * inv_ssize;
-        avg_freq_bins[i] = avg_freq_bins[i] + slice[i] - old_slice[i];
+        const float scaled = fft->_freq_bins[i] * fft->_window_scale * inv_ssize;
+        avg_freq_bins[i] += scaled - slice[i];
+        slice[i] = scaled;
     }
 
     // advance the current slice
