@@ -2093,7 +2093,7 @@ bool AP_Arming::rc_checks_copter_sub(const bool display_failure, const RC_Channe
 
     bool ret = true;
 
-    const char *channel_names[] = { "Roll", "Pitch", "Throttle", "Yaw" };
+    static const char * const channel_names[] { "Roll", "Pitch", "Throttle", "Yaw" };
 
     for (uint8_t i=0; i<ARRAY_SIZE(channel_names);i++) {
         const RC_Channel *channel = channels[i];
