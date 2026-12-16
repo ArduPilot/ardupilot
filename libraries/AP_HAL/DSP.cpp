@@ -36,8 +36,7 @@ DSP::FFTWindowState::FFTWindowState(uint16_t window_size, uint16_t sample_rate, 
     _bin_count(window_size / 2),
     _num_stored_freqs(window_size / 2 + 1),
     _window_size(window_size),
-    _sliding_window_size(sliding_window_size),
-    _current_slice(0)
+    _sliding_window_size(sliding_window_size)
 {
     // includes DC ad Nyquist components and needs to be large enough for intermediate steps
     _freq_bins = (float*)hal.util->malloc_type(sizeof(float) * _window_size, DSP_MEM_REGION);
@@ -45,14 +44,16 @@ DSP::FFTWindowState::FFTWindowState(uint16_t window_size, uint16_t sample_rate, 
     _hanning_window = (float*)hal.util->malloc_type(sizeof(float) * _window_size, DSP_MEM_REGION);
     // allocate workspace, including Nyquist component
     _rfft_data = (float*)hal.util->malloc_type(sizeof(float) * (_window_size + 2), DSP_MEM_REGION);
-    // sliding window of frequency bin frames
+    // sliding window of frequency bin frames, and their average, for each axis
     if (_sliding_window_size > 0) {
-        _sliding_window = (float*)hal.util->malloc_type(sizeof(float) * _num_stored_freqs * _sliding_window_size, DSP_MEM_REGION);
-        _avg_freq_bins = (float*)hal.util->malloc_type(sizeof(float) * _num_stored_freqs, DSP_MEM_REGION);
+        _sliding_window = (float*)hal.util->malloc_type(sizeof(float) * _num_stored_freqs * _sliding_window_size * NUM_AXES, DSP_MEM_REGION);
+        _avg_freq_bins = (float*)hal.util->malloc_type(sizeof(float) * _num_stored_freqs * NUM_AXES, DSP_MEM_REGION);
         // we can still fallback to non-averaging if there is not enough memory
-        if (_avg_freq_bins == nullptr) {
-            hal.util->free_type(_sliding_window, sizeof(float) * _num_stored_freqs * _sliding_window_size, DSP_MEM_REGION);
+        if (_sliding_window == nullptr || _avg_freq_bins == nullptr) {
+            hal.util->free_type(_sliding_window, sizeof(float) * _num_stored_freqs * _sliding_window_size * NUM_AXES, DSP_MEM_REGION);
             _sliding_window = nullptr;
+            hal.util->free_type(_avg_freq_bins, sizeof(float) * _num_stored_freqs * NUM_AXES, DSP_MEM_REGION);
+            _avg_freq_bins = nullptr;
         }
     }
 
@@ -86,9 +87,9 @@ void DSP::FFTWindowState::free_data_structures()
     _hanning_window = nullptr;
     hal.util->free_type(_rfft_data, sizeof(float) * (_window_size + 2), DSP_MEM_REGION);
     _rfft_data = nullptr;
-    hal.util->free_type(_avg_freq_bins, sizeof(float) * _num_stored_freqs, DSP_MEM_REGION);
+    hal.util->free_type(_avg_freq_bins, sizeof(float) * _num_stored_freqs * NUM_AXES, DSP_MEM_REGION);
     _avg_freq_bins = nullptr;
-    hal.util->free_type(_sliding_window, sizeof(float) * _num_stored_freqs * _sliding_window_size, DSP_MEM_REGION);
+    hal.util->free_type(_sliding_window, sizeof(float) * _num_stored_freqs * _sliding_window_size * NUM_AXES, DSP_MEM_REGION);
     _sliding_window = nullptr;
 }
 
@@ -103,7 +104,7 @@ void DSP::step_cmplx_mag(FFTWindowState* fft, uint16_t start_bin, uint16_t end_b
 
     if (fft->_sliding_window != nullptr) {
         update_average_from_sliding_window(fft);
-        freq_data = fft->_avg_freq_bins;
+        freq_data = fft->avg_freq_bins();
     } else {
         // scale the power to account for the input window
         vector_scale_float(fft->_freq_bins, fft->_window_scale, fft->_freq_bins, fft->_bin_count);
@@ -192,24 +193,29 @@ void DSP::update_average_from_sliding_window(FFTWindowState* fft)
 #define ASSERT_MAX(v)
 #endif
 
-    // copy and scale the new slice
-    const uint16_t slice_index = fft->_current_slice * fft->_num_stored_freqs;
-    ASSERT_MAX(slice_index);
-    float* slice = &fft->_sliding_window[slice_index];
+    // the selected axis's own window and average
+    float* window = &fft->_sliding_window[fft->_axis * fft->_sliding_window_size * fft->_num_stored_freqs];
+    float* avg_freq_bins = fft->avg_freq_bins();
+    uint8_t& current_slice = fft->_current_slice[fft->_axis];
 
-    const uint16_t old_slice_index = ((fft->_current_slice + 1) % fft->_sliding_window_size) * fft->_num_stored_freqs;
+    // copy and scale the new slice
+    const uint16_t slice_index = current_slice * fft->_num_stored_freqs;
+    ASSERT_MAX(slice_index);
+    float* slice = &window[slice_index];
+
+    const uint16_t old_slice_index = ((current_slice + 1) % fft->_sliding_window_size) * fft->_num_stored_freqs;
     ASSERT_MAX(old_slice_index);
-    float* old_slice = &fft->_sliding_window[old_slice_index];
+    float* old_slice = &window[old_slice_index];
 
     const float inv_ssize = 1.0f / fft->_sliding_window_size;
 
     for (uint16_t i = 0; i < fft->_bin_count; i++) {
         slice[i] = fft->_freq_bins[i] * fft->_window_scale * inv_ssize;
-        fft->_avg_freq_bins[i] = fft->_avg_freq_bins[i] + slice[i] - old_slice[i];
+        avg_freq_bins[i] = avg_freq_bins[i] + slice[i] - old_slice[i];
     }
 
     // advance the current slice
-    fft->_current_slice = (fft->_current_slice + 1) % fft->_sliding_window_size;
+    current_slice = (current_slice + 1) % fft->_sliding_window_size;
 }
 
 // calculate a single frequency
@@ -225,7 +231,7 @@ uint16_t DSP::calc_frequency(FFTWindowState* fft, uint16_t start_bin, uint16_t p
     // if you have access to the complex values and Quinn is a little better still. Quinn is computationally
     // more expensive, but compared to the overall FFT cost seems worth it.
     if (fft->_sliding_window != nullptr) {
-        return (peak_bin + calculate_jains_estimator(fft, fft->_avg_freq_bins, peak_bin)) * fft->_bin_resolution;
+        return (peak_bin + calculate_jains_estimator(fft, fft->avg_freq_bins(), peak_bin)) * fft->_bin_resolution;
     } else {
         return (peak_bin + calculate_quinns_second_estimator(fft, fft->_rfft_data, peak_bin)) * fft->_bin_resolution;
     }
