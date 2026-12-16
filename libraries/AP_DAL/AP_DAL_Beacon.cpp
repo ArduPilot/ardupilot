@@ -43,6 +43,7 @@ void AP_DAL_Beacon::start_frame()
         RBCI.last_update_ms = bcon->beacon_last_update_ms(i);
         RBCI.position = bcon->beacon_position(i);
         RBCI.distance = bcon->beacon_distance(i);
+        RBCI.distance_accuracy = bcon->beacon_distance_accuracy(i);
         RBCI.healthy = bcon->beacon_healthy(i);
 
         WRITE_REPLAY_BLOCK_IFCHANGED(RBCI, RBCI, old_RBCI);

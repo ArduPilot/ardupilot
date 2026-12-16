@@ -474,12 +474,14 @@ struct log_RBCH {
 // @Field: PY:  beacon distance from origin, Y-axis
 // @Field: PZ:  beacon distance from origin, Z-axis
 // @Field: Dist: distance to beacon
+// @Field: DAcc: 1-sigma accuracy of distance to beacon, zero if unknown
 // @Field: H: beacon data health
 // @Field: I: beacon instance number
 struct log_RBCI {
     uint32_t last_update_ms;
     Vector3f position;
     float distance;
+    float distance_accuracy;
     uint8_t healthy;
     uint8_t instance;
     uint8_t _end;
@@ -693,7 +695,7 @@ struct log_RTER {
     { LOG_RBCH_MSG, RLOG_SIZE(RBCH),                                   \
       "RBCH", "ffffiiiBB", "PX,PY,PZ,AE,OLat,OLng,OAlt,Flags,NumInst", "---------", "---------" },  \
     { LOG_RBCI_MSG, RLOG_SIZE(RBCI),                                   \
-      "RBCI", "IffffBB", "LU,PX,PY,PZ,Dist,H,I", "smmmm-#", "?0000--" }, \
+      "RBCI", "IfffffBB", "LU,PX,PY,PZ,Dist,DAcc,H,I", "smmmmm-#", "?00000--" }, \
     { LOG_RVOH_MSG, RLOG_SIZE(RVOH),                                   \
       "RVOH", "fffIBB", "OX,OY,OZ,Del,H,Ena", "------", "------" }, \
     { LOG_ROFH_MSG, RLOG_SIZE(ROFH),                                   \
