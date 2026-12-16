@@ -217,7 +217,7 @@ Tools/scripts/uploader.py --port /dev/ttyUSB0 --baud-bootloader 115200 \
 
 The application carries a copy of the bootloader in ROMFS. With the
 application running, `flashbootloader` in MAVProxy (which sends
-`MAV_CMD_FLASH_BOOTLOADER`) rewrites sectors 0-1. Reboot and repeat steps 3
+`MAV_CMD_FLASH_BOOTLOADER`) rewrites sector 0 (the 15.7 KB bootloader fits in the first 16 KB sector). Reboot and repeat steps 3
 and 5. If this goes wrong the board is recovered by repeating step 1 over SWD.
 
 ### 9. Debugging with GDB
