@@ -8915,6 +8915,60 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
         self.do_RTL()
 
+    def SurfaceTrackingPosDownReset(self):
+        '''EKF position-down resets must not move a vehicle that is surface tracking'''
+        # surface tracking holds the height above the ground measured by the rangefinder; an EKF height
+        # reset moves the estimate but not the vehicle or the ground, so the vehicle must stay put
+        self.set_analog_rangefinder_parameters()
+        self.set_parameters({
+            "EK3_SRC2_POSXY": 3,  # GPS
+            "EK3_SRC2_VELXY": 3,  # GPS
+            "EK3_SRC2_POSZ": 3,  # GPS
+            "EK3_SRC2_VELZ": 3,  # GPS
+            "EK3_SRC2_YAW": 1,  # compass
+            "RC9_OPTION": 90,  # EKF Source Set
+        })
+        self.set_rc(9, 1000)
+        self.reboot_sitl()
+
+        def assert_vehicle_stays_put(truth_alt, reason, seconds):
+            moved = 0
+            tstart = self.get_sim_time()
+            while self.get_sim_time() - tstart < seconds:
+                moved = self.get_altitude(altitude_source='SIM_STATE.alt') - truth_alt
+                if abs(moved) > 1:
+                    raise NotAchievedException(f"Vehicle moved {moved:.1f}m after {reason}")
+            self.progress(f"{reason}: moved {moved:.1f}m")
+
+        self.takeoff(20, mode='LOITER')
+
+        self.start_subtest("Height source switched from a drifted baro to GPS")
+        self.set_parameter("SIM_BARO_DRIFT", 0.3)
+        self.delay_sim_time(15, reason="allow baro to drift away from GPS")
+        self.set_parameter("SIM_BARO_DRIFT", 0)
+        self.wait_climbrate(-0.1, 0.1, minimum_duration=5, timeout=60)
+        truth_alt = self.get_altitude(altitude_source='SIM_STATE.alt')
+        self.context_collect('STATUSTEXT')
+        self.set_rc(9, 1500)
+        self.wait_statustext("Using EKF Source Set 2", check_context=True)
+        assert_vehicle_stays_put(truth_alt, "height source switch", 20)
+
+        self.start_subtest("Baro glitch which the EKF later resets to")
+        self.set_rc(9, 1000)
+        self.wait_statustext("Using EKF Source Set 1", check_context=True)
+        self.delay_sim_time(5, reason="EKF back on baro")
+        truth_alt = self.get_altitude(altitude_source='SIM_STATE.alt')
+        self.set_parameter("SIM_BARO_DRIFT", 30)
+        self.delay_sim_time(0.5, reason="baro to step up")
+        self.set_parameter("SIM_BARO_DRIFT", 0)
+        assert_vehicle_stays_put(truth_alt, "baro glitch", 30)
+
+        # the baro keeps its glitch offset, so the altitude above home stays high: land on the
+        # land detector rather than an altitude check, and reboot to clear the simulated baro drift
+        self.change_mode('LAND')
+        self.wait_disarmed(timeout=120)
+        self.reboot_sitl()
+
     def test_rangefinder_switchover(self):
         """test that the EKF correctly handles the switchover between baro and rangefinder"""
         self.set_analog_rangefinder_parameters()
@@ -23798,6 +23852,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.MountYawVehicleForMountROI,
             self.MAV_CMD_DO_MOUNT_CONTROL,
             self.SurfaceTrackingCornerCases,
+            self.SurfaceTrackingPosDownReset,
             self.ManualThrottleModeChange,
             self.ModeZigZag,
             self.ModeFollow,
