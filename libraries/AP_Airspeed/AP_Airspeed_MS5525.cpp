@@ -64,7 +64,7 @@ AP_Airspeed_MS5525::AP_Airspeed_MS5525(AP_Airspeed &_frontend, uint8_t _instance
 // probe and initialise the sensor
 bool AP_Airspeed_MS5525::init()
 {
-    const uint8_t addresses[] = { MS5525D0_I2C_ADDR_1, MS5525D0_I2C_ADDR_2 };
+    static const uint8_t addresses[] { MS5525D0_I2C_ADDR_1, MS5525D0_I2C_ADDR_2 };
     bool found = false;
     for (uint8_t i=0; i<ARRAY_SIZE(addresses); i++) {
         if (_address != MS5525_ADDR_AUTO && i != (uint8_t)_address) {
