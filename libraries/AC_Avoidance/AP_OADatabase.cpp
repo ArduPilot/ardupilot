@@ -408,7 +408,7 @@ void AP_OADatabase::send_adsb_vehicle(mavlink_channel_t chan, uint16_t interval_
     }
 
     const uint8_t chan_as_bitmask = 1 << chan;
-    const char callsign[9] = "OA_DB";
+    static const char callsign[9] = "OA_DB";
 
     // calculate how many messages we should send
     const uint32_t now_ms = AP_HAL::millis();
