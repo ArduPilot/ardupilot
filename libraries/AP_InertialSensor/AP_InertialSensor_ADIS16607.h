@@ -63,7 +63,6 @@ private:
     bool accumulate_samples(const struct adis_fifo_data *fifo, const uint8_t num);
     void read_sensor_fifo(void);
     void check_diag_stat(void);
-    bool other_imu_usable(void) const;
     void reset_fifo(void);
     void handle_corrupt_data(bool backlog);
 #if defined (ADIS16607_SYNC_INPUT_CLOCK_HZ) && defined (ADIS16607_SYNC_INPUT_BITMASK)
@@ -88,11 +87,6 @@ private:
     // periodic DIAG_STAT check
     uint32_t last_diag_check_ms;
     uint16_t last_diag_faults;
-    // a fault was reported by two consecutive DIAG_STAT reads: samples are
-    // dropped while another IMU is usable
-    bool sensor_fault;
-    // last update() call from the main loop
-    uint32_t last_update_ms;
 
     float temp_sum;
     uint8_t temp_count;
