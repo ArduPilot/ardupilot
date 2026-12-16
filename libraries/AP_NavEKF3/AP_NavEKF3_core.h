@@ -64,6 +64,9 @@
 #define EKF3_MAG_FINAL_RESET_ALT 2.5f
 #define EKF3_MAG_FINAL_RESET_ALT_SUB 0.5f
 
+// minimum expected range finder reading when on the ground (m).  Lower values can cause problems with optical flow processing
+#define EK3_RNG_ON_GND_MIN 0.05f
+
 // learning rate for mag biases when using GPS yaw
 #define EK3_GPS_MAG_LEARN_RATE 0.005f
 
