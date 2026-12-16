@@ -281,12 +281,16 @@ struct log_RRNH {
 // @Field: Orient: orientation
 // @Field: Status: status
 // @Field: I: rangefinder instance number
+// @Field: U1: unused1
+// @Field: GCl: ground clearance of this rangefinder
 struct log_RRNI {
     Vector3f pos_offset;
     float distance;
     uint8_t orientation;
     uint8_t status;
     uint8_t instance;
+    uint8_t unused1;    // padding so ground_clearance is aligned
+    float ground_clearance;
     uint8_t _end;
 };
 
@@ -689,7 +693,7 @@ struct log_RTER {
     { LOG_RRNH_MSG, RLOG_SIZE(RRNH),                                   \
       "RRNH", "ffB", "GCl,MaxD,NumSensors", "mm-", "00-" },  \
     { LOG_RRNI_MSG, RLOG_SIZE(RRNI),                                   \
-      "RRNI", "ffffBBB", "PX,PY,PZ,Dist,Orient,Status,I", "---m--#", "---0---" }, \
+      "RRNI", "ffffBBBBf", "PX,PY,PZ,Dist,Orient,Status,I,U1,GCl", "---m--#-m", "---0----0" }, \
     { LOG_RGPH_MSG, RLOG_SIZE(RGPH),                                   \
       "RGPH", "BB", "NumInst,Primary", "--", "--" },  \
     { LOG_RGPI_MSG, RLOG_SIZE(RGPI),                                   \

@@ -83,6 +83,8 @@ void AP_DAL_RangeFinder::start_frame()
     for (uint8_t i=0; i<_RRNH.num_sensors; i++) {
         auto *backend = rangefinder->get_backend(i);
         if (backend == nullptr) {
+            // a sensor disabled at runtime must not keep reporting its last status
+            _backend[i]->mark_disconnected();
             continue;
         }
         _backend[i]->start_frame(backend);
@@ -103,6 +105,13 @@ void AP_DAL_RangeFinder_Backend::start_frame(AP_RangeFinder_Backend *backend) {
     _RRNI.status = (uint8_t)backend->status();
     _RRNI.pos_offset = backend->get_pos_offset();
     _RRNI.distance = backend->distance();
+    _RRNI.ground_clearance = backend->ground_clearance();
+    WRITE_REPLAY_BLOCK_IFCHANGED(RRNI, _RRNI, old);
+}
+
+void AP_DAL_RangeFinder_Backend::mark_disconnected() {
+    const log_RRNI old = _RRNI;
+    _RRNI.status = (uint8_t)AP_DAL_RangeFinder::Status::NotConnected;
     WRITE_REPLAY_BLOCK_IFCHANGED(RRNI, _RRNI, old);
 }
 
