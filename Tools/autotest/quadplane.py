@@ -2839,6 +2839,7 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
                     print(f"want={qhover_num} got={m.ModeNum}")
                     if m.ModeNum == qhover_num:
                         stage = stage_verify_qhover_ff
+                        stale_rfrn_allowed = True
                         continue
                     continue
                 continue
@@ -2846,6 +2847,11 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             if stage == stage_verify_qhover_ff:
                 if m_type == 'RFRN':
                     if m.Flags & FF_BIT_MASK:
+                        # the loop after a mode change writes RFRN in
+                        # ahrs_update before update_control_mode clears FF
+                        if stale_rfrn_allowed:
+                            stale_rfrn_allowed = False
+                            continue
                         raise ValueError("Expected FF to be unset in QHOVER")
                     stage = stage_wait_cruise
                     continue
