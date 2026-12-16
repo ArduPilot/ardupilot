@@ -10922,6 +10922,221 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             minimum_duration=5,
         ).run()
 
+    def mount_pitchyaw(self, pitch, yaw, pitch_rate=float('nan'), yaw_rate=float('nan'), flags=0):
+        '''command the mount to an angle (degrees), or to a rate (degrees/s) if the angles are NaN'''
+        self.run_cmd(
+            mavutil.mavlink.MAV_CMD_DO_GIMBAL_MANAGER_PITCHYAW,
+            p1=pitch,
+            p2=yaw,
+            p3=pitch_rate,
+            p4=yaw_rate,
+            p5=flags,
+        )
+
+    def assert_mount_slew_rate(self, rate, start, end, timeout=20):
+        '''check that the mount moves at rate (degrees/s) from start to end, which are (pitch, yaw) in degrees'''
+        tstart = self.get_sim_time()
+        samples = []
+        while True:
+            if self.get_sim_time_cached() - tstart > timeout:
+                raise NotAchievedException("Mount did not move from %s to %s" % (start, end))
+            m = self.assert_receive_message('GIMBAL_DEVICE_ATTITUDE_STATUS', timeout=5)
+            _, pitch, yaw, _ = self.eulers_in_degrees_from_GIMBAL_DEVICE_ATTITUDE_STATUS(m)
+            # only use the middle of the movement
+            fractions = [(got - s) / (e - s) for (got, s, e) in zip((pitch, yaw), start, end)]
+            if max(fractions) > 0.9:
+                break
+            if min(fractions) > 0.1:
+                samples.append((m.time_boot_ms * 0.001, pitch, yaw))
+        if len(samples) < 2:
+            raise NotAchievedException("Mount moved from %s to %s too fast to measure" % (start, end))
+        for (name, i) in ("pitch", 1), ("yaw", 2):
+            got = abs(samples[-1][i] - samples[0][i]) / (samples[-1][0] - samples[0][0])
+            self.progress("Mount %s slew rate: got=%f want=%f" % (name, got, rate))
+            if abs(got - rate) > 0.1 * rate:
+                raise NotAchievedException("Mount %s slew rate incorrect: got=%f want=%f" % (name, got, rate))
+
+    def MountServoSlewRate(self):
+        '''test the slew rate limit of the servo mount'''
+        nan = float('nan')
+        self.setup_servo_mount()
+        self.set_parameters({
+            "MNT1_RC_RATE": 0,
+            "MNT1_SLEWRATE": 0,
+            "MNT1_RETRACT_Y": 20,
+        })
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+
+        self.start_subtest("A limit of zero must not limit the movement")
+        self.mount_pitchyaw(-30, 0)
+        self.wait_mount_roll_pitch_yaw_deg(p=-30, y=0, tolerance=1, timeout=1)
+        self.mount_pitchyaw(30, 60)
+        self.wait_mount_roll_pitch_yaw_deg(p=30, y=60, tolerance=1, timeout=1)
+
+        self.start_subtest("The mount must move to an angle target at the limit")
+        self.set_parameter("MNT1_SLEWRATE", 20)
+        self.mount_pitchyaw(-30, 0)
+        self.assert_mount_slew_rate(20, (30, 60), (-30, 0))
+        self.wait_mount_roll_pitch_yaw_deg(p=-30, y=0, tolerance=1, timeout=3)
+
+        self.start_subtest("A zero rate target must stop the mount before it gets to the angle target")
+        self.mount_pitchyaw(30, 60)
+        self.delay_sim_time(1, reason="mount to move")
+        self.mount_pitchyaw(nan, nan, pitch_rate=0, yaw_rate=0)
+        self.delay_sim_time(0.5, reason="mount to stop")
+        _, stop_pitch, stop_yaw, _ = self.get_mount_roll_pitch_yaw_deg()
+        if not -25 < stop_pitch < 15 or not 5 < stop_yaw < 45:
+            raise NotAchievedException("Mount did not stop (pitch=%f yaw=%f)" % (stop_pitch, stop_yaw))
+        self.delay_sim_time(2, reason="mount to stay stopped")
+        self.wait_mount_roll_pitch_yaw_deg(p=stop_pitch, y=stop_yaw, tolerance=1, timeout=1)
+
+        self.start_subtest("The limit must also apply to a rate target")
+        self.mount_pitchyaw(nan, nan, pitch_rate=60, yaw_rate=60)
+        self.assert_mount_slew_rate(20, (stop_pitch, stop_yaw), (stop_pitch + 25, stop_yaw + 25))
+
+        self.start_subtest("A zero rate target must stop the mount immediately after a rate target faster than MNT1_SLEWRATE")
+        self.mount_pitchyaw(-30, -60)
+        self.wait_mount_roll_pitch_yaw_deg(p=-30, y=-60, tolerance=1)
+        self.mount_pitchyaw(nan, nan, pitch_rate=60, yaw_rate=60)
+        self.delay_sim_time(1, reason="Wait for mount to move.")
+        self.mount_pitchyaw(nan, nan, pitch_rate=0, yaw_rate=0)
+        _, stop_pitch, stop_yaw, _ = self.get_mount_roll_pitch_yaw_deg()
+        self.delay_sim_time(2, reason="Wait in case mount keeps moving.")
+        self.wait_mount_roll_pitch_yaw_deg(p=stop_pitch, y=stop_yaw, tolerance=3, timeout=1)
+
+        self.start_subtest("The limit must not apply to neutral and retract")
+        for (mode, pitch) in (
+                (mavutil.mavlink.MAV_MOUNT_MODE_RETRACT, 20),
+                (mavutil.mavlink.MAV_MOUNT_MODE_NEUTRAL, 0),
+        ):
+            self.mount_pitchyaw(-40, 60)
+            self.wait_mount_roll_pitch_yaw_deg(p=-40, y=60, tolerance=1)
+            self.set_mount_mode(mode)
+            self.wait_mount_roll_pitch_yaw_deg(p=pitch, y=0, tolerance=1, timeout=1)
+
+        self.start_subtest("The limit must apply when the mount leaves neutral")
+        self.mount_pitchyaw(-30, -30)
+        self.assert_mount_slew_rate(20, (0, 0), (-30, -30))
+
+        # The vehicle moves much faster than this limit.
+        self.start_subtest("The limit must not apply to the roll and pitch stabilization")
+        self.set_parameter("MNT1_SLEWRATE", 2)
+        self.set_mount_mode(mavutil.mavlink.MAV_MOUNT_MODE_NEUTRAL)
+        self.takeoff(10, mode="ALT_HOLD")
+        self.mount_pitchyaw(0, 0)
+        self.wait_mount_roll_pitch_yaw_deg(r=0, p=0, y=0, tolerance=1)
+        for (rc1, rc2, roll, pitch) in (1500, 1200, 0, -18), (1500, 1800, 0, 18), (1800, 1500, 18, 0):
+            self.set_rc(1, rc1)
+            self.set_rc(2, rc2)
+            self.wait_attitude(desroll=roll, despitch=pitch, tolerance=2, timeout=5)
+            # the servo angles are the opposite of the vehicle angles
+            self.wait_mount_roll_pitch_yaw_deg(r=-roll, p=-pitch, y=0, tolerance=3, timeout=1)
+        self.set_rc(1, 1500)
+        self.set_rc(2, 1500)
+        self.wait_attitude(desroll=0, despitch=0, tolerance=2, timeout=5)
+
+        self.start_subtest("The limit must not apply to the yaw lock")
+        heading = self.get_heading()
+        self.mount_pitchyaw(0, heading, flags=mavutil.mavlink.GIMBAL_MANAGER_FLAGS_YAW_LOCK)
+        self.set_rc(4, 1700)
+        self.wait_heading((heading + 90) % 360, accuracy=10)
+        self.set_rc(4, 1500)
+        _, _, mount_yaw, _ = self.get_mount_roll_pitch_yaw_deg()
+        if mount_yaw > -70:
+            raise NotAchievedException("Mount did not hold its heading (yaw=%f)" % mount_yaw)
+
+        self.land_and_disarm()
+
+    def MountServoSlewRateYawLock(self):
+        '''test that the servo mount keeps its locked heading after a turn past its yaw travel limit'''
+        nan = float('nan')
+        self.setup_servo_mount()
+        self.set_parameters({
+            "MNT1_RC_RATE": 0,
+            "MNT1_YAW_MIN": -45,
+            "MNT1_YAW_MAX": 45,
+        })
+        self.reboot_sitl()
+        self.takeoff(10, mode="ALT_HOLD")
+
+        for limit in 0, 20:
+            self.start_subtest("Yaw lock with a slew rate limit of %u deg/s" % limit)
+            self.set_parameter("MNT1_SLEWRATE", limit)
+            self.mount_pitchyaw(0, 0)
+            self.wait_mount_roll_pitch_yaw_deg(y=0, tolerance=1)
+            heading = self.get_heading()
+            self.mount_pitchyaw(nan, nan, pitch_rate=0, yaw_rate=0, flags=mavutil.mavlink.GIMBAL_MANAGER_FLAGS_YAW_LOCK)
+
+            # turn until the mount is at its travel limit, and then turn back
+            self.set_rc(4, 1700)
+            self.wait_heading((heading + 90) % 360, accuracy=10)
+            self.set_rc(4, 1500)
+            self.wait_mount_roll_pitch_yaw_deg(y=-45, tolerance=1, timeout=5)
+            self.set_rc(4, 1300)
+            self.wait_heading(heading, accuracy=10)
+            self.set_rc(4, 1500)
+
+            self.delay_sim_time(5, reason="vehicle to stop and mount to return to its heading")
+            _, _, mount_yaw, _ = self.get_mount_roll_pitch_yaw_deg()
+            error = mavextra.wrap_180(self.get_heading() + mount_yaw - heading)
+            self.progress("Mount heading error: %f deg" % error)
+            if abs(error) > 5:
+                raise NotAchievedException("Mount lost its locked heading (error=%f deg)" % error)
+
+        self.land_and_disarm()
+
+    def MountServoSlewRateTravelLimit(self):
+        '''test that the servo mount leaves its roll and pitch travel limits without a delay'''
+        self.setup_servo_mount()
+        self.set_parameters({
+            "MNT1_RC_RATE": 0,
+            "MNT1_ROLL_MIN": -30,
+            "MNT1_ROLL_MAX": 30,
+            "MNT1_RETRACT_X": 60,
+            "MNT1_RETRACT_Y": -90,
+            "MNT1_SLEWRATE": 10,
+        })
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+
+        self.start_subtest("The mount must move immediately after a target past the travel limits")
+        self.set_mount_mode(mavutil.mavlink.MAV_MOUNT_MODE_RETRACT)
+        self.wait_mount_roll_pitch_yaw_deg(r=30, p=-45, y=0, tolerance=1)
+        tstart = self.get_sim_time()
+        self.mount_pitchyaw(-15, 0)
+        durations = {}
+        while len(durations) < 2:
+            elapsed = self.get_sim_time_cached() - tstart
+            if elapsed > 20:
+                raise NotAchievedException("Mount did not get to the target")
+            roll, pitch, _, _ = self.get_mount_roll_pitch_yaw_deg()
+            for (axis, got, want) in ("roll", roll, 0), ("pitch", pitch, -15):
+                if axis not in durations and abs(got - want) < 1:
+                    durations[axis] = elapsed
+        # both axes move 30 degrees from the travel limit at 10 degrees/s
+        self.progress("Time to the target: %s" % durations)
+        for (axis, duration) in durations.items():
+            if abs(duration - 3) > 1:
+                raise NotAchievedException("Mount %s took %f s to get to the target, want 3 s" % (axis, duration))
+
+        # The vehicle moves the mount to its travel limit, but the target does not change.
+        self.start_subtest("The limit must not slow the stabilization when the mount leaves its travel limit")
+        self.set_parameter("MNT1_SLEWRATE", 2)
+        self.set_mount_mode(mavutil.mavlink.MAV_MOUNT_MODE_NEUTRAL)
+        self.takeoff(10, mode="ALT_HOLD")
+        self.mount_pitchyaw(-40, 0)
+        self.wait_mount_roll_pitch_yaw_deg(p=-40, tolerance=1, timeout=30)
+        self.set_rc(2, 1800)
+        self.wait_attitude(desroll=0, despitch=18, tolerance=2, timeout=5)
+        self.wait_mount_roll_pitch_yaw_deg(p=-45, tolerance=1, timeout=5)
+        self.delay_sim_time(3, reason="mount to stay at its travel limit")
+        self.set_rc(2, 1500)
+        self.wait_attitude(desroll=0, despitch=0, tolerance=2, timeout=5)
+        self.wait_mount_roll_pitch_yaw_deg(p=-40, tolerance=3, timeout=1)
+
+        self.land_and_disarm()
+
     def MountPOIFromAuxFunction(self):
         '''test we can lock onto a lat/lng/alt with the flick of a switch'''
         self.install_terrain_handlers_context()
@@ -23865,6 +24080,9 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.VisionPosition,
             self.Mount,
             self.MountPOIFromAuxFunction,
+            self.MountServoSlewRate,
+            self.MountServoSlewRateYawLock,
+            self.MountServoSlewRateTravelLimit,
             self.MaxBotixI2CXL,
             self.FenceRelativeToOriginMinAltHomeAbove,
             self.FenceRelativeToAMSLMaxAlt,
