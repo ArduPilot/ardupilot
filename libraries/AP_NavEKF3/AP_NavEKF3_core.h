@@ -1503,6 +1503,7 @@ private:
         uint8_t fuseDataReportIndex;// index of range beacon fusion data last reported
         struct FusionReport {
             ftype rng;          // measured range to beacon (m)
+            ftype rngErr;       // range measurement noise (m)
             ftype innov;        // range innovation (m)
             ftype innovVar;     // innovation variance (m^2)
             ftype testRatio;    // innovation consistency test ratio

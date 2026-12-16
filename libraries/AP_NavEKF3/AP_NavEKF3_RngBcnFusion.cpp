@@ -282,6 +282,7 @@ void NavEKF3_core::FuseRngBcn()
             report.innov = rngBcn.innov;
             report.innovVar = rngBcn.varInnov;
             report.rng = rngBcn.dataDelayed.rng;
+            report.rngErr = rngBcn.dataDelayed.rngErr;
             report.testRatio = rngBcn.testRatio;
         }
     }
@@ -519,6 +520,7 @@ void NavEKF3_core::FuseRngBcnStatic()
             report.innov = rngBcn.innov;
             report.innovVar = rngBcn.varInnov;
             report.rng = rngBcn.dataDelayed.rng;
+            report.rngErr = rngBcn.dataDelayed.rngErr;
             report.testRatio = rngBcn.testRatio;
         }
     }

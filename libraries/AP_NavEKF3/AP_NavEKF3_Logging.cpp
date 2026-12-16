@@ -283,18 +283,19 @@ void NavEKF3_core::Log_Write_Beacon(uint64_t time_us)
         time_us : time_us,
         core    : DAL_CORE(core_index),
         ID : rngBcn.fuseDataReportIndex,
-        rng : (int16_t)(100*report.rng),
-        innov : (int16_t)(100*report.innov),
-        sqrtInnovVar : (uint16_t)(100*sqrtF(report.innovVar)),
-        testRatio : (uint16_t)(100*constrain_ftype(report.testRatio,0.0f,650.0f)),
-        beaconPosN : (int16_t)(100*report.beaconPosNED.x),
-        beaconPosE : (int16_t)(100*report.beaconPosNED.y),
-        beaconPosD : (int16_t)(100*report.beaconPosNED.z),
-        offsetHigh : (int16_t)(100*rngBcn.posDownOffsetMax),
-        offsetLow : (int16_t)(100*rngBcn.posDownOffsetMin),
-        posN : (int16_t)(100*rngBcn.receiverPos.x),
-        posE : (int16_t)(100*rngBcn.receiverPos.y),
-        posD : (int16_t)(100*rngBcn.receiverPos.z)
+        rng : float(report.rng),
+        innov : float(report.innov),
+        sqrtInnovVar : float(sqrtF(report.innovVar)),
+        testRatio : float(report.testRatio),
+        beaconPosN : float(report.beaconPosNED.x),
+        beaconPosE : float(report.beaconPosNED.y),
+        beaconPosD : float(report.beaconPosNED.z),
+        offsetHigh : float(rngBcn.posDownOffsetMax),
+        offsetLow : float(rngBcn.posDownOffsetMin),
+        posN : float(rngBcn.receiverPos.x),
+        posE : float(rngBcn.receiverPos.y),
+        posD : float(rngBcn.receiverPos.z),
+        rngErr : float(report.rngErr)
     };
     AP::logger().WriteBlock(&pkt10, sizeof(pkt10));
     rngBcn.fuseDataReportIndex++;

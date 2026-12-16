@@ -39,23 +39,25 @@
 // @Field: OFN: North position of receiver rel to EKF origin
 // @Field: OFE: East position of receiver rel to EKF origin
 // @Field: OFD: Down position of receiver rel to EKF origin
+// @Field: RE: Beacon range measurement noise
 struct PACKED log_XKF0 {
     LOG_PACKET_HEADER;
     uint64_t time_us;
     uint8_t core;
     uint8_t ID;             // beacon identifier
-    int16_t rng;            // beacon range (cm)
-    int16_t innov;          // beacon range innovation (cm)
-    uint16_t sqrtInnovVar;  // sqrt of beacon range innovation variance (cm)
-    uint16_t testRatio;     // beacon range innovation consistency test ratio *100
-    int16_t beaconPosN;     // beacon north position (cm)
-    int16_t beaconPosE;     // beacon east position (cm)
-    int16_t beaconPosD;     // beacon down position (cm)
-    int16_t offsetHigh;     // high estimate of vertical position offset of beacons rel to EKF origin (cm)
-    int16_t offsetLow;      // low estimate of vertical position offset of beacons rel to EKF origin (cm)
-    int16_t posN;           // North position of receiver rel to EKF origin (cm)
-    int16_t posE;           // East position of receiver rel to EKF origin (cm)
-    int16_t posD;           // Down position of receiver rel to EKF origin (cm)
+    float rng;              // beacon range (m)
+    float innov;            // beacon range innovation (m)
+    float sqrtInnovVar;     // sqrt of beacon range innovation variance (m)
+    float testRatio;        // beacon range innovation consistency test ratio
+    float beaconPosN;       // beacon north position (m)
+    float beaconPosE;       // beacon east position (m)
+    float beaconPosD;       // beacon down position (m)
+    float offsetHigh;       // high estimate of vertical position offset of beacons rel to EKF origin (m)
+    float offsetLow;        // low estimate of vertical position offset of beacons rel to EKF origin (m)
+    float posN;             // North position of receiver rel to EKF origin (m)
+    float posE;             // East position of receiver rel to EKF origin (m)
+    float posD;             // Down position of receiver rel to EKF origin (m)
+    float rngErr;           // beacon range measurement noise (m)
 };
 
 
@@ -455,7 +457,7 @@ struct PACKED log_XKV {
 #if HAL_NAVEKF3_AVAILABLE
 #define LOG_STRUCTURE_FROM_NAVEKF3        \
     { LOG_XKF0_MSG, sizeof(log_XKF0), \
-      "XKF0","QBBccCCcccccccc","TimeUS,C,ID,rng,innov,SIV,TR,BPN,BPE,BPD,OFH,OFL,OFN,OFE,OFD", "s#-m---mmmmmmmm", "F--B---BBBBBBBB" , true }, \
+      "XKF0","QBBfffffffffffff","TimeUS,C,ID,rng,innov,SIV,TR,BPN,BPE,BPD,OFH,OFL,OFN,OFE,OFD,RE", "s#-mmm-mmmmmmmmm", "F--000-000000000" , true }, \
     { LOG_XKF1_MSG, sizeof(log_XKF1), \
       "XKF1","QBccCfffffffccce","TimeUS,C,Roll,Pitch,Yaw,VN,VE,VD,dPD,PN,PE,PD,GX,GY,GZ,OH", "s#ddhnnnnmmmkkkm", "F-BBB0000000BBBB" , true }, \
     { LOG_XKF2_MSG, sizeof(log_XKF2), \
