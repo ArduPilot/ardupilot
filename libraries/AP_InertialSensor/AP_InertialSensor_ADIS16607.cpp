@@ -334,9 +334,10 @@ bool AP_InertialSensor_ADIS16607::init()
         return false;
     }
 
-    // DEV_ID is the same for all models, MODEL_ID gives the gyro range
+    // DEV_ID is the same for all models, MODEL_ID gives the gyro range. The
+    // -2 and -3 differ in one bit and SPI has no CRC here, so read it twice.
     uint16_t model_id;
-    if (!read_reg16(REG_MODEL_ID, model_id)) {
+    if (!read_reg16(REG_MODEL_ID, model_id) || !read_reg16(REG_MODEL_ID, value) || model_id != value) {
         return false;
     }
     switch (model_id) {
@@ -598,8 +599,11 @@ void AP_InertialSensor_ADIS16607::read_sensor_fifo(void)
     uint8_t *buffer = (uint8_t *)fifo_buffer;
 
     if (need_sync) {
-        // samples are lost while resyncing, DATA_CNTR starts again
+        // samples are lost while resyncing: DATA_CNTR starts again, and the
+        // gap must not change the observed sample rate
         done_first_read = false;
+        notify_accel_fifo_reset(accel_instance);
+        notify_gyro_fifo_reset(gyro_instance);
 
         uint16_t val;
         uint16_t ch;
