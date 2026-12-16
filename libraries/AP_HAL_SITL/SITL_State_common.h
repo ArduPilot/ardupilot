@@ -25,6 +25,7 @@
 #include <SITL/SIM_SerialRangeFinder.h>
 
 #include <SITL/SIM_Beacon_NoopLoop.h>
+#include <SITL/SIM_Beacon_MAVLink.h>
 
 #include <SITL/SIM_Siyi_ZT30.h>
 #include <SITL/SIM_Topotek.h>
@@ -143,6 +144,11 @@ public:
     // simulated NoopLoop beacon system:
     SITL::Beacon_NoopLoop *nooploop;
 #endif  // AP_SIM_NOOPLOOP_ENABLED
+
+#if AP_SIM_BEACON_MAVLINK_ENABLED
+    // simulated MAVLink ranging beacon system:
+    SITL::Beacon_MAVLink *beacon_mavlink;
+#endif  // AP_SIM_BEACON_MAVLINK_ENABLED
 
     // simulated Frsky devices
     SITL::Frsky_D *frsky_d;

@@ -132,6 +132,14 @@ SITL::SerialDevice *SITL_State_Common::create_serial_sim(const char *name, const
         nooploop = NEW_NOTHROW SITL::Beacon_NoopLoop();
         return nooploop;
 #endif  // AP_SIM_NOOPLOOP_ENABLED
+#if AP_SIM_BEACON_MAVLINK_ENABLED
+    } else if (streq(name, "beacon_mavlink")) {
+        if (beacon_mavlink != nullptr) {
+            AP_HAL::panic("Only one beacon_mavlink at a time");
+        }
+        beacon_mavlink = NEW_NOTHROW SITL::Beacon_MAVLink();
+        return beacon_mavlink;
+#endif  // AP_SIM_BEACON_MAVLINK_ENABLED
     // } else if (streq(name, "frsky-SPort")) {
     //     if (frsky_sport != nullptr) {
     //         AP_HAL::panic("Only one frsky_sport at a time");
@@ -444,6 +452,11 @@ void SITL_State_Common::sim_update(void)
         nooploop->update();
     }
 #endif  // AP_SIM_NOOPLOOP_ENABLED
+#if AP_SIM_BEACON_MAVLINK_ENABLED
+    if (beacon_mavlink != nullptr) {
+        beacon_mavlink->update();
+    }
+#endif  // AP_SIM_BEACON_MAVLINK_ENABLED
     if (efi_ms != nullptr) {
         efi_ms->update(*sitl_model);
     }
