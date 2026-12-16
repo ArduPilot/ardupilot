@@ -42,7 +42,7 @@ Inspired by the Copter/Rover AC_Avoidance implementation by Randy Mackay and Ris
 
 SCRIPT_NAME         = "Plane DAA"
 SCRIPT_NAME_SHORT   = "pDAA"
-SCRIPT_VERSION      = "4.8.0-133"
+SCRIPT_VERSION      = "4.8.0-134"
 
 STARTUP_DELAY       = 25  -- wait this many seconds for the FC to come up before starting the main loop
 
@@ -325,7 +325,7 @@ PARAM.CPA_MIN = bind_add_param('CPA_MIN', 27, 2)
 --[[
     // @Param: DAA_TRAP_ACT
     // @DisplayName: Trapped-failsafe action
-    // @Description: What to do when the vehicle has been compromised continuously for DAA_TRAP_S - a fence breach, or a crewed aircraft inside the AVD_NMAC_XY/Z near-miss volume. A hung avoidance - running but making no progress toward the navigation target for DAA_HUNG_ALRT_S - is also a compromise, and unlike the fence branch it is never stood down. (Detecting that the bendy ruler is boxed in - no clear heading at all - is a different condition and is not implemented yet.) 0 disables the trapped-failsafe entirely (avoidance just keeps trying). For a VTOL, QLOITER stops forward flight and hovers (zero turn radius) - the safest way out of a tight space. If the aircraft has no VTOL (Q_ENABLE=0) the VTOL options fall back to RTL. Trapped by a fixed obstacle (fence) is sticky (held until the pilot changes mode); trapped by a moving obstacle (a crewed aircraft) recovers to the previous mode after DAA_TRAP_CLR_S. NOTE: the fence branch of the trap stands down when the core fence library will refuse a scripted mode change - i.e. FENCE_ACTION is non-zero AND FENCE_OPTIONS bit0 (DISABLE_MODE_CHANGE) is set - because in that case the core already handles the breach and the trap's mode change would only be denied. The aircraft near-miss branch (AVD_NMAC_XY/Z) is unaffected.
+    // @Description: What to do when the vehicle has been compromised continuously for DAA_TRAP_S - a fence breach, or a crewed aircraft inside the AVD_NMAC_XY/Z near-miss volume. A hung avoidance - running but making no progress toward the navigation target for DAA_HUNG_ALRT_S - is also a compromise, and unlike the fence branch it is never stood down. (Detecting that the bendy ruler is boxed in - no clear heading at all - is a different condition and is not implemented yet.) 0 disables the trapped-failsafe entirely (avoidance just keeps trying). For a VTOL, QLOITER stops forward flight and hovers (zero turn radius) - the safest way out of a tight space. If the aircraft has no VTOL (Q_ENABLE=0) the VTOL options fall back to RTL. Trapped by a fixed obstacle (fence) is sticky (held until the pilot changes mode); trapped by a moving obstacle (a crewed aircraft) recovers to the previous mode after DAA_TRAP_CLR_S. NOTE: the fence branch of the trap stands down when the core fence library will refuse a scripted mode change - i.e. FENCE_ACTION is non-zero AND FENCE_OPTIONS bit0 (DISABLE_MODE_CHANGE) is set - because in that case the core already handles the breach and the trap's mode change would only be denied. Leave FENCE_OPTIONS bit0 clear so the fence branch stays armed. The aircraft near-miss branch (AVD_NMAC_XY/Z) is unaffected.
     // @Values: 0:Disabled,1:RTL,2:QRTL,3:QLOITER,4:QLAND
     // @User: Standard
 --]]
