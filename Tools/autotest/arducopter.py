@@ -8123,6 +8123,70 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
         self.clear_mission(MISSION)
 
+    def MissionUnknownStoredItem(self):
+        '''Check a stored item whose code is unknown stops arming, and is skipped if flown anyway'''
+        MISSION = mavutil.mavlink.MAV_MISSION_TYPE_MISSION
+        self.context_push()
+        self.set_parameters({
+            "BRD_SD_MISSION": 64,
+            "AUTO_OPTIONS": 3,
+        })
+        self.reboot_sitl()
+        self.upload_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 20, 0, 20),
+            self.create_MISSION_ITEM_INT(mavutil.mavlink.MAV_CMD_DO_SET_SERVO, p1=9, p2=1500),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 20, 20, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_RETURN_TO_LAUNCH, 0, 0, 0),
+        ])
+        self.wait_ready_to_arm()
+        self.delay_sim_time(5, reason="mission to be written to mission.stg")
+        time.sleep(2)
+
+        # after a 4-byte header the file holds slots, each a code, a
+        # length and that many bytes.  Give item 3 an unassigned code
+        DO_SET_SERVO_CODE = 0x3B
+        UNASSIGNED_CODE = 0x5E
+        path = pathlib.Path("mission.stg")
+        stored = bytearray(path.read_bytes())
+        ofs = 4
+        for _ in range(2):
+            ofs += 2 + stored[ofs+1]
+        if stored[ofs] != DO_SET_SERVO_CODE:
+            raise NotAchievedException("Expected DO_SET_SERVO's code, got 0x%02x" % stored[ofs])
+        stored[ofs] = UNASSIGNED_CODE
+        path.write_bytes(stored)
+        self.reboot_sitl()
+
+        self.start_subtest("The mission keeps its length, and stops the vehicle arming")
+        self.assert_mission_count(6)
+        self.assert_prearm_failure("Mission item 3 not supported", other_prearm_failures_fatal=False, timeout=60)
+
+        self.start_subtest("The item is skipped if it is flown anyway")
+        self.context_push()
+        self.context_collect('STATUSTEXT')
+        self.set_parameter("ARMING_SKIPCHK", 1 << 14)  # mission
+        self.change_mode('AUTO')
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.wait_statustext("Skipping invalid cmd", check_context=True, timeout=60)
+        self.wait_current_waypoint(4, timeout=60)
+        self.wait_current_waypoint(5, timeout=60)
+        self.wait_disarmed(timeout=120)
+        self.context_pop()
+
+        self.start_subtest("Replacing the item lets the vehicle arm")
+        self.upload_using_mission_protocol(MISSION, [
+            self.create_MISSION_ITEM_INT(mavutil.mavlink.MAV_CMD_DO_SET_SERVO, seq=3, p1=9, p2=1500),
+        ], start_index=3)
+        self.change_mode('LOITER')
+        self.wait_ready_to_arm()
+
+        self.clear_mission(MISSION)
+        self.context_pop()
+        self.reboot_sitl()
+        path.unlink()
+
     def MissionIndexValidity(self):
         '''Confirm that attempting to select an invalid mission item is rejected.'''
 
@@ -23911,6 +23975,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.CirclePilotRadiusZero,
             self.MissionIndexValidity,
             self.MissionStorage,
+            self.MissionUnknownStoredItem,
             self.MAV_CMD_DO_SET_MISSION_CURRENT_no_nav_command,
             self.MissionUnstartableNavCommandLoop,
             self.AutoRTLRecursion,
