@@ -372,7 +372,7 @@ static void calculate_firmware_identity()
 
     sd_firmware_crc = 0;
     sd_firmware_size = 0;
-    const uintptr_t ranges[][2] = {
+    static const uintptr_t ranges[][2] {
         {start, end},
         {ext_start, ext_end},
     };
