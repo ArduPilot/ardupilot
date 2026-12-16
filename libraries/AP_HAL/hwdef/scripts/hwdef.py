@@ -537,6 +537,7 @@ class HWDef:
         devlist = []
         wrapper = ''
         seen = set()
+        max_instance = -1
         for dev in self.imu_list:
             if self.seen_str(dev) in seen:
                 self.error("Duplicate IMU: %s" % self.seen_str(dev))
@@ -547,6 +548,7 @@ class HWDef:
             aux_devid = -1
             if dev[-1].startswith("INSTANCE:"):
                 instance = int(dev[-1][9:])
+                max_instance = max(max_instance, instance)
                 dev = dev[:-1]
             if dev[-1].startswith("AUX:"):
                 aux_devid = int(dev[-1][4:])
@@ -572,6 +574,9 @@ class HWDef:
                 f.write(
                     '#define HAL_INS_PROBE%u %s ADD_BACKEND(AP_InertialSensor_%s::probe(*this,%s))\n'
                     % (n, wrapper, driver, ','.join(dev[1:])))
+        if max_instance >= 0:
+            # INS_ENABLE_MASK bits 0..max_instance belong to the INSTANCE probes
+            f.write('#define HAL_INS_INSTANCE_MASK_BITS %u\n' % (max_instance + 1))
         if len(devlist) > 0:
             if len(devlist) < 3:
                 self.write_defaulting_define(f, 'INS_MAX_INSTANCES', len(devlist))
