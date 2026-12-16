@@ -30,7 +30,7 @@ extern const AP_HAL::HAL &hal;
 
 void AP_TemperatureSensor_SHT3x::init()
 {
-    constexpr char name[] = "SHT3x";
+    static constexpr char name[] = "SHT3x";
     (void)name;  // sometimes this is unused (e.g. HAL_GCS_ENABLED false)
 
     _dev = hal.i2c_mgr->get_device_ptr(_params.bus, _params.bus_address);
