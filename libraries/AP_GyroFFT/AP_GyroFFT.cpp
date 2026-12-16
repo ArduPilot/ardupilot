@@ -222,13 +222,6 @@ __INITFUNC__ void AP_GyroFFT::init(uint16_t loop_rate_hz)
 #else
     _window_size.set(constrain_int16(_window_size, 32, 256));
 #endif
-    // number of samples needed before a new frame can be processed
-    _window_overlap.set(constrain_float(_window_overlap, 0.0f, 0.9f));
-    _samples_per_frame = (1.0f - _window_overlap) * _window_size;
-    // if we allow too small a number of samples per frame the output rate gets very high
-    // this is particularly a problem on IMUs with higher sample rates (e.g. BMI088)
-    // 16 gives a maximum output rate of 2Khz / 16 = 125Hz per axis or 375Hz in aggregate
-    _samples_per_frame = MAX(FFT_MIN_SAMPLES_PER_FRAME, 1 << lrintf(log2f(_samples_per_frame)));
     if (_num_frames > 0) {
         _num_frames.set(constrain_int16(_num_frames, 2, AP_HAL::DSP::MAX_SLIDING_WINDOW_SIZE));
     }
@@ -245,6 +238,15 @@ __INITFUNC__ void AP_GyroFFT::init(uint16_t loop_rate_hz)
     }
     // save any changes that were made
     _window_size.save();
+
+    // number of samples needed before a new frame can be processed, from the window the memory
+    // check above leaves
+    _window_overlap.set(constrain_float(_window_overlap, 0.0f, 0.9f));
+    _samples_per_frame = (1.0f - _window_overlap) * _window_size;
+    // if we allow too small a number of samples per frame the output rate gets very high
+    // this is particularly a problem on IMUs with higher sample rates (e.g. BMI088)
+    // 16 gives a maximum output rate of 2Khz / 16 = 125Hz per axis or 375Hz in aggregate
+    _samples_per_frame = MAX(FFT_MIN_SAMPLES_PER_FRAME, 1 << lrintf(log2f(_samples_per_frame)));
 
     // determine the FFT sample rate based on the gyro rate, loop rate and configuration
     if (_sample_mode == 0) {
