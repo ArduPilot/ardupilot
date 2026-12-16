@@ -1,7 +1,7 @@
 # hw definition file for processing by chibios_hwdef.py
 # for the ST STM32F407G-DISC1 (STM32F4DISCOVERY) development board.
 # The board has no IMU or barometer that ArduPilot supports, so this
-# hwdef expects external sensors (see SENSORS_WIRING.md in the repo root):
+# hwdef expects external sensors (see README.md in this directory):
 #  - ICM-20948 IMU (+ AK09916 compass) on SPI2, CS PB12
 #  - BMP280 barometer on SPI1 (shared with the on-board LIS3DSH), CS PC4
 #  - u-blox NEO-6M GPS on USART3 (SERIAL2), PD8 TX / PD9 RX
@@ -74,7 +74,7 @@ COMPASS AK09916:probe_ICM20948 0 ROTATION_NONE
 # BMP280 barometer
 BARO BMP280 SPI:bmp280
 
-# PWM outputs on the P2 header
+# PWM outputs on the P1 header
 PE9  TIM1_CH1 TIM1 PWM(1) GPIO(50)
 PE11 TIM1_CH2 TIM1 PWM(2) GPIO(51)
 PE13 TIM1_CH3 TIM1 PWM(3) GPIO(52)
