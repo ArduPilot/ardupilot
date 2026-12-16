@@ -546,7 +546,7 @@ bool AP_OADijkstra::create_exclusion_circle_with_margin(float margin_cm, AP_OADi
     _exclusion_circle_numpoints = 0;
 
     // unit length offsets for polygon points around circles
-    const Vector2f unit_offsets[] = {
+    static const Vector2f unit_offsets[] {
             {cosf(radians(30)), cosf(radians(30-90))},  // north-east
             {cosf(radians(90)), cosf(radians(90-90))},  // east
             {cosf(radians(150)), cosf(radians(150-90))},// south-east
