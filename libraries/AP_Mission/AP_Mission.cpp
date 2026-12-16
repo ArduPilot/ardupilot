@@ -3294,6 +3294,34 @@ bool AP_Mission::calculate_contains_terrain_alt_items(void) const
     return false;
 }
 
+// return the index of the first item this firmware can't handle, or 0 if
+// there are none. The mission is only scanned again after it has changed
+uint16_t AP_Mission::first_unsupported_item()
+{
+    const uint32_t change_time_ms = _last_change_time_ms;
+    if (_unsupported_item_calculated_ms != change_time_ms) {
+        _unsupported_item = find_unsupported_item();
+        _unsupported_item_calculated_ms = change_time_ms;
+    }
+    return _unsupported_item;
+}
+
+// scan the mission for an item which this firmware wouldn't accept in an
+// upload, such as one stored by a build with more features. Returns 0 if
+// there are none
+uint16_t AP_Mission::find_unsupported_item() const
+{
+    const auto count = num_commands();
+    for (uint16_t i = 1; i < count; i++) {
+        Mission_Command cmd;
+        mavlink_mission_item_int_t packet;
+        if (!read_cmd_from_storage(i, cmd) || !mission_cmd_to_mavlink_int(cmd, packet)) {
+            return i;
+        }
+    }
+    return 0;
+}
+
 // reset the mission history to prevent recalling previous mission histories after a mission restart.
 void AP_Mission::reset_wp_history(void)
 {

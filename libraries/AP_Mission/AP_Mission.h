@@ -773,6 +773,10 @@ public:
 
     // returns true if the mission has a terrain relative mission item
     bool contains_terrain_alt_items(void);
+
+    // returns the index of the first mission item this firmware can't
+    // handle, or 0 if there are none
+    uint16_t first_unsupported_item();
     
     // returns true if the mission cmd has a location
     static bool cmd_has_location(const uint16_t command);
@@ -1054,6 +1058,11 @@ private:
     bool _contains_terrain_alt_items;  // true if the mission has terrain-relative items
     uint32_t _last_contains_relative_calculated_ms;  // will be equal to _last_change_time_ms if _contains_terrain_alt_items is up-to-date
     bool calculate_contains_terrain_alt_items(void) const;
+
+    // memoisation of first_unsupported_item:
+    uint16_t _unsupported_item;
+    uint32_t _unsupported_item_calculated_ms;  // equal to _last_change_time_ms if _unsupported_item is up-to-date
+    uint16_t find_unsupported_item() const;
 
     // multi-thread support. This is static so it can be used from
     // const functions
