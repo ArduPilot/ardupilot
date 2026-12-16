@@ -162,7 +162,7 @@ const AP_Param::GroupInfo AP_GyroFFT::var_info[] = {
 
     // @Param: NUM_FRAMES
     // @DisplayName: FFT output frames to retain and average
-    // @Description: Number of output frequency frames to retain and average in order to calculate final frequencies. Averaging output frames can drastically reduce noise and jitter at the cost of latency as long as the input is stable. The default is to perform no averaging. For rapidly changing frequencies (e.g. smaller aircraft) fewer frames should be averaged.
+    // @Description: Number of output frequency frames to retain and average in order to calculate final frequencies. Each gyro axis averages its own frames, and the axes are analysed in turn, so the average spans three times this many FFT cycles. Averaging output frames can drastically reduce noise and jitter at the cost of latency as long as the input is stable. The default is to perform no averaging. For rapidly changing frequencies (e.g. smaller aircraft) fewer frames should be averaged.
     // @Range: 0 8
     // @User: Advanced
     // @RebootRequired: True
@@ -227,8 +227,10 @@ __INITFUNC__ void AP_GyroFFT::init(uint16_t loop_rate_hz)
     }
 
     // check that we have enough memory for the window size requested
-    // INS: XYZ_AXIS_COUNT * INS_MAX_INSTANCES * _window_size, DSP: 3 * _window_size, FFT: XYZ_AXIS_COUNT + 3 * _window_size
-    const uint32_t allocation_count = (XYZ_AXIS_COUNT * INS_MAX_INSTANCES + 3 + XYZ_AXIS_COUNT + 3 + _num_frames) * sizeof(float);
+    // INS: XYZ_AXIS_COUNT * INS_MAX_INSTANCES * _window_size, DSP: 3 * _window_size, FFT: XYZ_AXIS_COUNT + 3 * _window_size,
+    // averaging: for each axis _num_frames frames and their average, each half a window
+    const uint32_t averaging_count = _num_frames > 0 ? XYZ_AXIS_COUNT * (_num_frames + 1) * sizeof(float) / 2 : 0;
+    const uint32_t allocation_count = (XYZ_AXIS_COUNT * INS_MAX_INSTANCES + 3 + XYZ_AXIS_COUNT + 3) * sizeof(float) + averaging_count;
     if (allocation_count * FFT_DEFAULT_WINDOW_SIZE > hal.util->available_memory() / 2) {
         GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "AP_GyroFFT: disabled, required %u bytes", (unsigned int)allocation_count * FFT_DEFAULT_WINDOW_SIZE);
         return;
@@ -320,6 +322,11 @@ __INITFUNC__ void AP_GyroFFT::init(uint16_t loop_rate_hz)
         GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "Failed to initialize DSP engine");
         return;
     }
+    // the axes are analysed in turn, each with its own FFT_NUM_FRAMES average
+    static_assert(XYZ_AXIS_COUNT == AP_HAL::DSP::NUM_AXES, "the FFT state must keep a sliding window for each gyro axis");
+    if (_num_frames > 0 && _state->_sliding_window == nullptr) {
+        GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "FFT: no memory to average, lower FFT_NUM_FRAMES");
+    }
 
     // per-axis frame time
     _frame_time_ms = _samples_per_frame * 1000 / _fft_sampling_rate_hz;
@@ -355,8 +362,9 @@ __INITFUNC__ void AP_GyroFFT::init(uint16_t loop_rate_hz)
         _snr_threshold_db.set_default(FFT_SNR_PFILT_DEFAULT);
     }
 
-    // the number of cycles required to have a proper noise reference
-    _noise_cycles = (_window_size / _samples_per_frame) * XYZ_AXIS_COUNT;
+    // the number of cycles required to have a proper noise reference: a full window of samples
+    // and a full sliding window of each axis's own frames
+    _noise_cycles = MAX(_window_size / _samples_per_frame, _num_frames) * XYZ_AXIS_COUNT;
 
     // finally we are done
     _initialized = true;
@@ -470,6 +478,7 @@ uint16_t AP_GyroFFT::run_cycle()
         gyro_buffer.advance(gyro_buffer.available() - _state->_window_size);
     }
     // let's go!
+    _state->select_axis(_update_axis);
     hal.dsp->fft_start(_state, gyro_buffer, _samples_per_frame);
 
     // calculate FFT and update filters outside the semaphore
@@ -1444,6 +1453,7 @@ float AP_GyroFFT::self_test(float frequency, FloatBuffer& test_window)
     }
 
     _update_axis = 0;
+    _state->select_axis(_update_axis);
 
     // if using averaging we need to process _num_frames in order to not bias the result
     for (uint8_t i = 1; i < _num_frames; i++) {
