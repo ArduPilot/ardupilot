@@ -100,6 +100,14 @@ void Sub::failsafe_sensors_check()
 void Sub::failsafe_ekf_check()
 {
     static uint32_t last_ekf_good_ms = 0;
+    static bool was_armed = false;
+
+    const bool armed = motors.armed();
+    if (armed && !was_armed) {
+        // Re-arming should re-evaluate the EKF failsafe even if variances never recovered.
+        failsafe.ekf = false;
+    }
+    was_armed = armed;
 
     if (g.fs_ekf_action == FS_EKF_ACTION_DISABLED) {
         last_ekf_good_ms = AP_HAL::millis();
@@ -146,6 +154,7 @@ void Sub::failsafe_ekf_check()
 
     if (g.fs_ekf_action == FS_EKF_ACTION_DISARM) {
         arming.disarm(AP_Arming::Method::EKFFAILSAFE);
+        was_armed = motors.armed();
     }
 }
 
