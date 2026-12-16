@@ -1700,14 +1700,14 @@ void AP_MSP_Telem_Backend::msp_displayport_release()
 
 void AP_MSP_Telem_Backend::msp_displayport_clear_screen()
 {
-    const uint8_t subcmd[] = { msp_displayport_subcmd_e::MSP_DISPLAYPORT_CLEAR_SCREEN };
+    static const uint8_t subcmd[] { msp_displayport_subcmd_e::MSP_DISPLAYPORT_CLEAR_SCREEN };
 
     msp_send_packet(MSP_DISPLAYPORT, MSP::MSP_V1, subcmd, sizeof(subcmd), false);
 }
 
 void AP_MSP_Telem_Backend::msp_displayport_draw_screen()
 {
-    const uint8_t subcmd[] = { msp_displayport_subcmd_e::MSP_DISPLAYPORT_DRAW_SCREEN };
+    static const uint8_t subcmd[] { msp_displayport_subcmd_e::MSP_DISPLAYPORT_DRAW_SCREEN };
     msp_send_packet(MSP_DISPLAYPORT, MSP::MSP_V1, subcmd, sizeof(subcmd), false);
 }
 
