@@ -672,6 +672,12 @@ const AP_Param::GroupInfo SIM::var_info3[] = {
     AP_SUBGROUPINFO(vicon, "VICON_", 56, SIM, ViconParms),
 #endif  // AP_SIM_VICON_ENABLED
 
+#if AP_SIM_BEACON_MAVLINK_ENABLED
+    // @Group: BCN_
+    // @Path: ./SIM_Beacon_MAVLink.cpp
+    AP_SUBGROUPINFO(bcn_mavlink, "BCN_", 58, SIM, BeaconMAVLinkParms),
+#endif  // AP_SIM_BEACON_MAVLINK_ENABLED
+
 #ifdef SFML_JOYSTICK
     AP_SUBGROUPEXTENSION("",      63, SIM,  var_sfml_joystick),
 #endif // SFML_JOYSTICK

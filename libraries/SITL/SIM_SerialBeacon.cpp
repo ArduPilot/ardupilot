@@ -18,7 +18,7 @@
 
 #include "SIM_SerialBeacon.h"
 
-#if AP_SIM_NOOPLOOP_ENABLED
+#if AP_SIM_SERIALBEACON_ENABLED
 
 #include <AP_HAL/AP_HAL.h>
 #include <SITL/SITL.h>
@@ -58,4 +58,4 @@ void SerialBeacon::update()
     send_data(pos_ned);
 }
 
-#endif  // AP_SIM_NOOPLOOP_ENABLED
+#endif  // AP_SIM_SERIALBEACON_ENABLED
