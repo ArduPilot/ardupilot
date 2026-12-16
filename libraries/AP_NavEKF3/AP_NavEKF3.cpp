@@ -523,7 +523,7 @@ const AP_Param::GroupInfo NavEKF3::var_info[] = {
 
     // @Param: BCN_M_NSE
     // @DisplayName: Range beacon measurement noise (m)
-    // @Description: This is the RMS value of noise in the range beacon measurement. Increasing it reduces the weighting on this measurement.
+    // @Description: This is the RMS value of noise in the range beacon measurement. Increasing it reduces the weighting on this measurement. If the beacon system reports a larger accuracy for a measurement, that is used instead.
     // @Range: 0.1 10.0
     // @Increment: 0.1
     // @User: Advanced

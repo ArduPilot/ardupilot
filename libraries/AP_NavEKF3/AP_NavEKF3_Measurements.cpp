@@ -968,9 +968,8 @@ void NavEKF3_core::readRngBcnData()
             rngBcn.lastTime_ms[index] = beacon->beacon_last_update_ms(index);
             rngBcnDataNew.time_ms = rngBcn.lastTime_ms[index] - frontend->_rngBcnDelay_ms - localFilterTimeStep_ms/2;
 
-            // set the range noise
-            // TODO the range library should provide the noise/accuracy estimate for each beacon
-            rngBcnDataNew.rngErr = frontend->_rngBcnNoise.get();
+            // set the range noise from the accuracy reported for the measurement, but not less than the configured noise
+            rngBcnDataNew.rngErr = MAX(beacon->beacon_distance_accuracy(index), frontend->_rngBcnNoise.get());
 
             // set the range measurement
             rngBcnDataNew.rng = beacon->beacon_distance(index);
