@@ -352,6 +352,11 @@ public:
         return get_undulation(primary_instance, undulation);
     }
 
+    // return true if the canonical altitude is ellipsoid height rather than AMSL
+    bool height_is_ellipsoid() const {
+        return option_set(HeightEllipsoid);
+    }
+
     // report speed accuracy
     bool speed_accuracy(uint8_t instance, float &sacc) const;
     bool speed_accuracy(float &sacc) const {
