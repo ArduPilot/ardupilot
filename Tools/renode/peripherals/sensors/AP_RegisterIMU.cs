@@ -1345,7 +1345,7 @@ namespace Antmicro.Renode.Peripherals.Sensors
         private double Lsm6dsvGyroScale()
         {
             var fsG = registers[Lsm6dsvControl6] & 0x0F;
-            return (fsG == 0x0C || fsG == 0x0D) ? LsmGyroScale * 2.0 : LsmGyroScale;
+            return fsG == (whoAmI == 0x75 ? 0x0D : 0x0C) ? LsmGyroScale * 2.0 : LsmGyroScale;
         }
 
         // the LSM9DS0 backend reads its axes as (x, -y, -z)
