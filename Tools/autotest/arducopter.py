@@ -15243,6 +15243,80 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         # prevent update parameters from messing with the settings when we pop the context
         self.set_parameter("FFT_ENABLE", 0)
 
+    def set_gyro_fft_tones(self, fft_length, tones_hz):
+        '''set up the gyro FFT, pre-filter at 1kHz over 50-450Hz with a fft_length window, and SITL
+        to put a tone on each gyro axis, at the (x, y, z) frequencies in tones_hz'''
+        # the flight learns these and saves them on disarm
+        self.context_preserve_parameters(["FFT_FREQ_HOVER", "FFT_BW_HOVER", "FFT_THR_REF"])
+        self.set_parameters({
+            "AHRS_EKF_TYPE": 10,
+            "EK2_ENABLE": 0,
+            "EK3_ENABLE": 0,
+            "INS_GYRO_FILTER": 100,
+            "INS_FAST_SAMPLE": 0,
+            "SIM_DRIFT_SPEED": 0,
+            "SIM_DRIFT_TIME": 0,
+            "SIM_GYR1_RND": 20,  # the amplitude of the injected tones
+            "FFT_ENABLE": 1,
+            "FFT_MINHZ": 50,
+            "FFT_MAXHZ": 450,
+            "FFT_SNR_REF": 10,
+            "FFT_WINDOW_SIZE": fft_length,
+            "FFT_WINDOW_OLAP": 0.75,
+            "FFT_SAMPLE_MODE": 0,
+            "SIM_VIB_FREQ_X": tones_hz[0],
+            "SIM_VIB_FREQ_Y": tones_hz[1],
+            "SIM_VIB_FREQ_Z": tones_hz[2],
+        })
+
+    def GyroFFTAverageAxes(self):
+        """FFT_NUM_FRAMES averages each gyro axis on its own"""
+        # a tone on each axis at the centre of its own bin: at the 1kHz SITL gyro rate a 128 sample
+        # window gives bins of 7.8125Hz, so 250, 187.5 and 312.5Hz are bins 32, 24 and 40. The axes
+        # are analysed in turn, so an average of the last 3 frames that the axes share holds each
+        # axis's tone once, and no axis's own tone stands out (master's average of the last 2
+        # holds the axis's and the one before); at 4 frames the axis's own tone is in it twice and
+        # wins. The averaging itself is covered by AP_HAL's test_dsp_average
+        fft_length = 128
+        bin_hz = 1000.0 / fft_length
+        tones_hz = {"PkX": 32 * bin_hz, "PkY": 24 * bin_hz, "PkZ": 40 * bin_hz}
+
+        self.set_gyro_fft_tones(fft_length, (tones_hz["PkX"], tones_hz["PkY"], tones_hz["PkZ"]))
+        self.set_parameter("FFT_NUM_FRAMES", 3)
+        self.reboot_sitl()
+
+        self.takeoff(10, mode="ALT_HOLD")
+        tstart = self.get_sim_time()
+        self.wait_altitude(8, 12, relative=True, minimum_duration=10)
+        tend = self.get_sim_time()
+        self.disarm_vehicle(force=True)
+
+        # the engine's centre peak on each axis over the hover
+        mlog = self.dfreader_for_current_onboard_log()
+        peaks = {field: [] for field in tones_hz}
+        while True:
+            m = mlog.recv_match(
+                type="FTN2",
+                blocking=False,
+                condition="FTN2.Id==0 and FTN2.TimeUS>%u and FTN2.TimeUS<%u" % (tstart * 1.0e6, tend * 1.0e6))
+            if m is None:
+                break
+            for field in peaks:
+                peaks[field].append(getattr(m, field))
+        # FTN2 is logged at 10Hz, about 100 records over the hover
+        min_records = 50
+        if len(peaks["PkX"]) < min_records:
+            raise NotAchievedException("%u FTN2 records in the hover, wanted at least %u" %
+                                       (len(peaks["PkX"]), min_records))
+        for field, tone_hz in tones_hz.items():
+            median_hz = numpy.median(numpy.asarray(peaks[field]))
+            self.progress("%s: centre peak %.1fHz over %u messages, tone %.1fHz" %
+                          (field, median_hz, len(peaks[field]), tone_hz))
+            # written so that a NaN peak fails too
+            if not abs(median_hz - tone_hz) <= bin_hz:
+                raise NotAchievedException("%s centred on %.1fHz, not its tone at %.1fHz" % (field, median_hz, tone_hz))
+        self.reboot_sitl()
+
     def GyroFFTPostFilter(self):
         """Use FFT-driven dynamic harmonic notch to control post-RPM filter motor noise."""
         # basic gyro sample rate test
@@ -28866,6 +28940,7 @@ return update, 2000
             self.mission_NAV_LOITER_TURNS_ccw,
             self.mission_NAV_LOITER_TURNS_speed,
             Test(self.GyroFFT, attempts=1, speedup=8),
+            Test(self.GyroFFTAverageAxes, speedup=8),
             self.CompassReordering,
             self.GSF_reset,
             self.MAV_CMD_DO_SET_HOME_bad_location,
