@@ -393,6 +393,9 @@ AP_HW_CBU_H753-SOM                   1302
 AP_HW_KHA_ETH                        1315
 AP_HW_SAAMPIXV1_1                    1316
 
+AP_HW_KyteCANGPS                     1317
+AP_HW_KyteController                 1318
+
 # IDs 1320-1329 reserved for Skyronin
 AP_HW_SkyroninL431                   1320
 
