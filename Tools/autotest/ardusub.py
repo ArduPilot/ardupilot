@@ -402,6 +402,14 @@ return update, 100
         self.progress("Stopped sending MANUAL_CONTROL")
         self.wait_statustext("Lost manual control", timeout=10, check_context=True)
 
+        self.start_subtest("arming after pilot input lost while disarmed")
+        self.context_clear_collection('STATUSTEXT')
+        self.run_cmd(mavutil.mavlink.MAV_CMD_COMPONENT_ARM_DISARM, p1=1)
+        self.wait_statustext("Arming motors", timeout=10, check_context=True)
+        self.wait_statustext("Lost manual control", timeout=10, check_context=True)
+        self.wait_statustext("Disarming motors", timeout=10, check_context=True)
+        self.wait_disarmed(timeout=10)
+
         self.start_subtest("scripted RC overrides")
         # start again with no pilot input received and no failsafe;
         # the reboot also empties the STATUSTEXT collection
