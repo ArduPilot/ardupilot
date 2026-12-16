@@ -170,6 +170,15 @@ void Sub::handle_battery_failsafe(const char* type_str, const int8_t action)
 // Make sure that we are receiving pilot input at an appropriate interval
 void Sub::failsafe_pilot_input_check()
 {
+    static bool was_armed = false;
+
+    const bool armed = motors.armed();
+    if (armed && !was_armed) {
+        // Re-evaluate lost pilot input when arming so arming without input still failsafes.
+        failsafe.pilot_input = false;
+    }
+    was_armed = armed;
+
     if (g.failsafe_pilot_input == FS_PILOT_INPUT_DISABLED) {
         failsafe.pilot_input = false;
         return;
@@ -199,6 +208,7 @@ void Sub::failsafe_pilot_input_check()
 
     if(g.failsafe_pilot_input == FS_PILOT_INPUT_DISARM) {
         arming.disarm(AP_Arming::Method::PILOT_INPUT_FAILSAFE);
+        was_armed = motors.armed();
     }
 }
 
