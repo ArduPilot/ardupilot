@@ -17,6 +17,13 @@ void Copter::SurfaceTracking::update_surface_offset()
         // Get the appropriate surface distance state, the terrain offset is calculated in the surface distance lib. 
         AP_SurfaceDistance &rf_state = (surface == Surface::GROUND) ? copter.rangefinder_state : copter.rangefinder_up_state;
 
+        // move the position controller's terrain offset with any EKF height reset to keep the height above the surface
+        const float ekf_reset_shift_u_m = rf_state.ekf_reset_shift_u_m - last_ekf_reset_shift_u_m;
+        if (!is_zero(ekf_reset_shift_u_m)) {
+            copter.pos_control->init_pos_terrain_D_m(copter.pos_control->get_pos_terrain_D_m() - ekf_reset_shift_u_m);
+        }
+        last_ekf_reset_shift_u_m = rf_state.ekf_reset_shift_u_m;
+
         // update position controller target offset to the surface's alt above the EKF origin
         copter.pos_control->set_pos_terrain_target_D_m(-rf_state.terrain_u_m);
         last_update_ms = now_ms;

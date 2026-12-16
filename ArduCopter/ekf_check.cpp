@@ -260,6 +260,12 @@ void Copter::check_ekf_reset()
         attitude_control->inertial_frame_reset();
         attitude_reset_count = new_reset_count;
     }
+
+#if AP_RANGEFINDER_ENABLED
+    // move rangefinder terrain offsets with EKF height resets
+    rangefinder_state.handle_ekf_reset();
+    rangefinder_up_state.handle_ekf_reset();
+#endif
 }
 
 // check for high vibrations affecting altitude control
