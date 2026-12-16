@@ -804,6 +804,17 @@ def test_single_die_st_and_bosch_imus_get_fixed_whoami(driver, whoami):
         '    whoAmI: 0x%02X' % whoami])]
 
 
+@pytest.mark.parametrize('device_name, whoami', [
+    ('lsm6dsv', 0x70), ('lsm6dsk320x', 0x75), ('lsm6dsk320x_ext2', 0x75)])
+def test_lsm6dsv_whoami_from_device_name(device_name, whoami):
+    # CubeOrangePlus names its LSM6DSK320X SPIDEVs lsm6dsk320x*
+    children = gen_board._imu_children(
+        ['LSM6DSV', 'SPI:%s' % device_name, 'ROTATION_NONE'],
+        [(device_name, 'SPI4', None)], {}, 'imu0')
+    assert children == [('imu0', 'Sensors.AP_RegisterIMU', 'SPI4', None, [
+        '    rotation: 0', '    whoAmI: 0x%02X' % whoami])]
+
+
 @pytest.mark.parametrize('device_name, product', [
     ('adis16470', None), ('adis16477', 0x405D), ('adis16507', 0x407B)])
 def test_adis1647x_product_from_device_name(device_name, product):
