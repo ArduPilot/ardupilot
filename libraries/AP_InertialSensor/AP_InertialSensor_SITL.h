@@ -46,6 +46,9 @@ private:
     const uint16_t gyro_sample_hz;
     const uint16_t accel_sample_hz;
 
+    // the rate a simulated sensor really samples at: the rate it registered, off by SIM_IMU_RATE_ERR
+    float actual_rate_hz(uint16_t registered_hz) const;
+
     uint64_t next_gyro_sample;
     uint64_t next_accel_sample;
     uint64_t flightaxis_imu_frame_num;

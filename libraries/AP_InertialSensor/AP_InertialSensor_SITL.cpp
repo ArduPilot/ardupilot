@@ -15,6 +15,14 @@ AP_InertialSensor_SITL::AP_InertialSensor_SITL(AP_InertialSensor &imu, const uin
 {
 }
 
+// the rate a simulated sensor really samples at: the rate it registered, off by SIM_IMU_RATE_ERR,
+// so the INS measures a rate that differs from the registered one as it does on real sensors
+float AP_InertialSensor_SITL::actual_rate_hz(uint16_t registered_hz) const
+{
+    // held to the documented range: -100% or less would stop the sample clock
+    return registered_hz * (1.0f + constrain_float(sitl->imu_rate_err_pct, -5.0f, 5.0f) * 0.01f);
+}
+
 /*
   detect the sensor
  */
@@ -135,7 +143,7 @@ void AP_InertialSensor_SITL::generate_accel()
             accel.x += sinf(accel_time * 2 * M_PI * vibe_freq.x) * calculate_noise(accel_noise, noise_variation);
             accel.y += sinf(accel_time * 2 * M_PI * vibe_freq.y) * calculate_noise(accel_noise, noise_variation);
             accel.z += sinf(accel_time * 2 * M_PI * vibe_freq.z) * calculate_noise(accel_noise, noise_variation);
-            accel_time += 1.0f / (accel_sample_hz * nsamples);
+            accel_time += 1.0f / (actual_rate_hz(accel_sample_hz) * nsamples);
         }
 
         // VIB_MOT_MAX is a rpm-scaled vibration applied to each axis
@@ -155,7 +163,7 @@ void AP_InertialSensor_SITL::generate_accel()
                     accel.y += sinf(phase) * calculate_noise(accel_noise * sitl->vibe_motor_scale, noise_variation);
                     accel.z += sinf(phase) * calculate_noise(accel_noise * sitl->vibe_motor_scale, noise_variation);
                 }
-                const float phase_incr = base_freq * 2 * M_PI / (accel_sample_hz * nsamples);
+                const float phase_incr = base_freq * 2 * M_PI / (actual_rate_hz(accel_sample_hz) * nsamples);
                 accel_motor_phase[motor] = wrap_PI(accel_motor_phase[motor] + phase_incr);
             }
         }
@@ -253,7 +261,7 @@ void AP_InertialSensor_SITL::generate_gyro()
             p += sinf(gyro_time * 2 * M_PI * vibe_freq.x) * calculate_noise(gyro_noise, noise_variation);
             q += sinf(gyro_time * 2 * M_PI * vibe_freq.y) * calculate_noise(gyro_noise, noise_variation);
             r += sinf(gyro_time * 2 * M_PI * vibe_freq.z) * calculate_noise(gyro_noise, noise_variation);
-            gyro_time += 1.0f / (gyro_sample_hz * nsamples);
+            gyro_time += 1.0f / (actual_rate_hz(gyro_sample_hz) * nsamples);
         }
 
         // VIB_MOT_MAX is a rpm-scaled vibration applied to each axis
@@ -273,7 +281,7 @@ void AP_InertialSensor_SITL::generate_gyro()
                     q += sinf(phase) * calculate_noise(gyro_noise * sitl->vibe_motor_scale, noise_variation);
                     r += sinf(phase) * calculate_noise(gyro_noise * sitl->vibe_motor_scale, noise_variation);
                 }
-                const float phase_incr = base_freq * 2 * M_PI / (gyro_sample_hz * nsamples);
+                const float phase_incr = base_freq * 2 * M_PI / (actual_rate_hz(gyro_sample_hz) * nsamples);
                 gyro_motor_phase[motor] = wrap_PI(gyro_motor_phase[motor] + phase_incr);
             }
         }
@@ -349,10 +357,10 @@ void AP_InertialSensor_SITL::timer_update(void)
 #endif
             generate_accel();
             if (next_accel_sample == 0) {
-                next_accel_sample = now + 1000000UL / accel_sample_hz;
+                next_accel_sample = now + uint32_t(1.0e6f / actual_rate_hz(accel_sample_hz));
             } else {
                 while (now >= next_accel_sample) {
-                    next_accel_sample += 1000000UL / accel_sample_hz;
+                    next_accel_sample += uint32_t(1.0e6f / actual_rate_hz(accel_sample_hz));
                 }
             }
         }
@@ -368,10 +376,10 @@ void AP_InertialSensor_SITL::timer_update(void)
             generate_gyro();
 
             if (next_gyro_sample == 0) {
-                next_gyro_sample = now + 1000000UL / gyro_sample_hz;
+                next_gyro_sample = now + uint32_t(1.0e6f / actual_rate_hz(gyro_sample_hz));
             } else {
                 while (now >= next_gyro_sample) {
-                    next_gyro_sample += 1000000UL / gyro_sample_hz;
+                    next_gyro_sample += uint32_t(1.0e6f / actual_rate_hz(gyro_sample_hz));
                 }
             }
         }
