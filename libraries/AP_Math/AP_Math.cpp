@@ -593,3 +593,130 @@ int32_t get_twos_complement(uint32_t raw, uint8_t length)
     }
     return raw;
 }
+
+// built at O2: at the -Os most boards use, its code runs about 0.9 points of an H743 slower in a notch
+#pragma GCC push_options
+#pragma GCC optimize("O2")
+
+// outside the fast range; out of line, so that the fast path does not save the registers a libm call needs
+static NOINLINE void sincosf_libm(float angle_rad, float *sin_out, float *cos_out)
+{
+    *sin_out = sinf(angle_rad);
+    *cos_out = cosf(angle_rad);
+}
+
+/*
+   calculate the sine and cosine of an angle in radians, with the arguments
+   of sincosf() (a GNU extension in glibc and newlib), so that a platform
+   with a faster sincosf() of its own can be put in its place.
+
+   It is fast from -pi to pi. Any other angle, an infinity or a NaN goes to
+   sinf() and cosf(), and gets exactly their results.
+
+   sinf() and cosf() each square the angle, and each reduce it when it is
+   above pi/4. Here both results share that work, in three steps:
+
+   1. Work on the angle's magnitude, as sin(-a) = -sin(a) and cos(-a) =
+      cos(a), and reduce it to x in [-pi/4, pi/4], where the polynomials in
+      step 3 are accurate, using the angle sum identities:
+
+        angle           x             sin(angle)   cos(angle)
+        0 to pi/4       angle         sin(x)       cos(x)
+        pi/4 to 3pi/4   angle - pi/2  cos(x)       -sin(x)
+        3pi/4 to pi     pi - angle    sin(x)       -cos(x)
+
+   2. pi/2 and pi cannot be held exactly in a float, and subtracting a rounded
+      value would lose most of the accuracy just where x is close to zero. So
+      each is held as its nearest float (HIGH) and the small remainder (LOW)
+      and subtracted in two steps, the method of Cody and Waite [1]. In each
+      branch the angle is within a factor of two of HIGH, so the first
+      subtraction is exact by Sterbenz's lemma [2].
+
+   3. Evaluate the single precision polynomials from the Cephes library
+      [3][4], with their published coefficients:
+
+        sin(x) = x + x^3 * (SIN_X3 + SIN_X5 * x^2 + SIN_X7 * x^4)
+        cos(x) = 1 - x^2 / 2 + x^4 * (COS_X4 + COS_X6 * x^2 + COS_X8 * x^4)
+
+   Inaccuracy, measured on every float angle from 1e-4 to pi against double
+   precision, with and without fused multiply-add:
+
+        sin: error up to 7.0e-8, and up to 1.4 units in the last place (ulp)
+        cos: error up to 7.8e-8, and up to 1.5 ulp
+        glibc's sinf() and cosf(), for comparison: 3.3e-8, and 0.6 ulp
+
+   [1] W. J. Cody and W. Waite, Software Manual for the Elementary Functions,
+       Prentice-Hall, 1980.
+   [2] P. H. Sterbenz, Floating-Point Computation, Prentice-Hall, 1974,
+       Theorem 4.3.1.
+   [3] S. L. Moshier, Methods and Programs for Mathematical Functions,
+       Prentice-Hall, 1989.
+   [4] Cephes Mathematical Library, single precision sinf.c,
+       https://netlib.org/cephes/single.tgz
+ */
+void sincosf_fast(float angle_rad, float *sin_out, float *cos_out)
+{
+    static constexpr float QUARTER_PI_RAD = 0.785398163f;
+    static constexpr float THREE_QUARTER_PI_RAD = 2.35619449f;
+    // pi/2 and pi as their nearest float and the remainder to the exact value
+    static constexpr float HALF_PI_HIGH_RAD = 1.57079637f;
+    static constexpr float HALF_PI_LOW_RAD = -4.37113900e-08f;
+    static constexpr float PI_HIGH_RAD = 3.14159274f;
+    static constexpr uint32_t PI_HIGH_BITS = 0x40490fdb;  // PI_HIGH_RAD's bit pattern
+    static constexpr uint32_t SIGN_BIT = 0x80000000U;
+    static constexpr float PI_LOW_RAD = -8.74227801e-08f;
+    // Cephes sinf.c, sincof[] and coscof[]
+    static constexpr float SIN_X3 = -1.6666654611e-1f;
+    static constexpr float SIN_X5 = 8.3321608736e-3f;
+    static constexpr float SIN_X7 = -1.9515295891e-4f;
+    static constexpr float COS_X4 = 4.166664568298827e-2f;
+    static constexpr float COS_X6 = -1.388731625493765e-3f;
+    static constexpr float COS_X8 = 2.443315711809948e-5f;
+
+    // one unsigned comparison of the magnitude's bit pattern: an infinity and a
+    // NaN lie above pi's too, and no floating point exception is raised
+    uint32_t angle_bits;
+    memcpy(&angle_bits, &angle_rad, sizeof(angle_bits));
+    const uint32_t sign_bit = angle_bits & SIGN_BIT;
+    const uint32_t magnitude_bits = angle_bits & ~SIGN_BIT;
+    if (magnitude_bits > PI_HIGH_BITS) {
+        sincosf_libm(angle_rad, sin_out, cos_out);
+        return;
+    }
+    float magnitude_rad;
+    memcpy(&magnitude_rad, &magnitude_bits, sizeof(magnitude_rad));
+
+    const bool upper_quarter = magnitude_rad >= THREE_QUARTER_PI_RAD;
+    const bool middle_half = !upper_quarter && magnitude_rad > QUARTER_PI_RAD;
+
+    float x_rad = magnitude_rad;
+    if (middle_half) {
+        x_rad = (magnitude_rad - HALF_PI_HIGH_RAD) - HALF_PI_LOW_RAD;
+    } else if (upper_quarter) {
+        x_rad = (PI_HIGH_RAD - magnitude_rad) + PI_LOW_RAD;
+    }
+
+    const float x_sq = x_rad * x_rad;
+    const float sin_x = ((SIN_X7 * x_sq + SIN_X5) * x_sq + SIN_X3) * x_sq * x_rad + x_rad;
+    const float cos_x = ((COS_X8 * x_sq + COS_X6) * x_sq + COS_X4) * x_sq * x_sq - 0.5f * x_sq + 1.0f;
+
+    float sin_magnitude;
+    if (middle_half) {
+        sin_magnitude = cos_x;
+        *cos_out = -sin_x;
+    } else if (upper_quarter) {
+        sin_magnitude = sin_x;
+        *cos_out = -cos_x;
+    } else {
+        sin_magnitude = sin_x;
+        *cos_out = cos_x;
+    }
+
+    // the sine takes the angle's sign
+    uint32_t sin_bits;
+    memcpy(&sin_bits, &sin_magnitude, sizeof(sin_bits));
+    sin_bits ^= sign_bit;
+    memcpy(sin_out, &sin_bits, sizeof(sin_bits));
+}
+
+#pragma GCC pop_options
