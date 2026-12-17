@@ -10,6 +10,7 @@ import math
 import operator
 import os
 import pathlib
+import re
 import shutil
 import statistics
 import struct
@@ -6110,6 +6111,78 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
 
         self.disarm_vehicle(force=True)
 
+    def DoJumpFollowingDoCommands(self):
+        '''check do commands placed after a finite DO_JUMP run once, after the last loop'''
+        # home(0), WP1(1), WP2(2), <do>(3), DO_JUMP(4, to=1, x2), DO_SET_SERVO(5), WP(6)
+        # item 5 must not start until the third pass of items 1..3 is
+        # done, and must start exactly once.  Item 3 is tried as a do
+        # command that completes at once and as one that takes a while,
+        # as the do command after the jump is found differently in
+        # each case
+        do_commands = {
+            "DO_SET_SERVO": self.create_MISSION_ITEM_INT(
+                mavutil.mavlink.MAV_CMD_DO_SET_SERVO,
+                p1=9,
+                p2=1100,
+            ),
+            "CONDITION_DELAY": self.create_MISSION_ITEM_INT(
+                mavutil.mavlink.MAV_CMD_CONDITION_DELAY,
+                p1=1,  # seconds
+            ),
+        }
+        loop = [1, 2, 3] * 3
+
+        for name, do_command in do_commands.items():
+            items = [
+                (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 20, 0, 0),
+                (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 20, 20, 0),
+                do_command,
+                self.create_MISSION_ITEM_INT(
+                    mavutil.mavlink.MAV_CMD_DO_JUMP,
+                    p1=1,  # jump to item 1 (WP1)
+                    p2=2,  # repeat twice
+                ),
+                self.create_MISSION_ITEM_INT(
+                    mavutil.mavlink.MAV_CMD_DO_SET_SERVO,
+                    p1=9,
+                    p2=1900,
+                ),
+                (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 0, 0, 0),
+            ]
+
+            # with DontZeroCounter set the jump counter is not reset
+            # when the loop completes, which used to make item 5 run
+            # twice rather than not at all
+            for mis_options in 0, 1 << 3:
+                self.context_push()
+                self.set_parameter('MIS_OPTIONS', mis_options)
+
+                started = []
+
+                def hook(mav, m):
+                    if m.get_type() != 'STATUSTEXT':
+                        return
+                    match = re.match(r'Mission: (\d+) (\w+)', m.text)
+                    if match is None or match.group(2) == 'Jump':
+                        return
+                    started.append(int(match.group(1)))
+
+                self.install_message_hook_context(hook)
+                self.start_driving_simple_relhome_mission(items)
+                self.wait_statustext('Mission Complete', timeout=300)
+                self.disarm_vehicle(force=True)
+                self.change_mode('MANUAL')
+                self.context_pop()
+
+                case = f"{name} MIS_OPTIONS={mis_options}"
+                self.progress(f"{case}: started items {started}")
+                # item 5 starts while the vehicle heads for item 6, so
+                # the order of those two start messages is not checked
+                if started[:len(loop)] != loop or sorted(started[len(loop):]) != [5, 6]:
+                    raise NotAchievedException(
+                        f"{case}: items started in order {started}, "
+                        f"want three passes of 1, 2, 3 and then 5 and 6 once each")
+
     def MAV_CMD_DO_SET_MISSION_CURRENT(self, target_sysid=None, target_compid=1):
         '''Test handling of CMD_DO_SET_MISSION_CURRENT'''
         if target_sysid is None:
@@ -8695,6 +8768,7 @@ return update()
             self.SET_POSITION_TARGET_LOCAL_NED,
             self.MAV_CMD_DO_SET_MISSION_CURRENT,
             self.MAV_CMD_DO_SET_MISSION_CURRENT_looped_mission,
+            self.DoJumpFollowingDoCommands,
             self.MAV_CMD_DO_CHANGE_SPEED,
             self.MAV_CMD_MISSION_START,
             self.Button,
