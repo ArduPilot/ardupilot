@@ -23766,6 +23766,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.MissionRTLYawBehaviour,
             self.MAV_CMD_MISSION_START_p1_p2,
             self.ScriptingFlipMode,
+            self.ScriptingGuidedCustomModePosition,
             self.UTMGlobalPosition,
         ])
         return ret
@@ -26665,6 +26666,36 @@ RTL_ALT_M 111
 
         # Test done
         self.land_and_disarm()
+
+    def ScriptingGuidedCustomModePosition(self):
+        '''check a Guided-based scripting custom mode flies to position targets'''
+        self.set_parameters({
+            "SCR_ENABLE": 1,
+        })
+        self.install_test_script_context('copter_guided_custom_mode.lua')
+        self.reboot_sitl()
+
+        self.takeoff(10, mode="GUIDED")
+        self.change_mode(100)
+        home = self.home_position_as_location()
+
+        # set_target_pos_NED is relative to the EKF origin, which is home in SITL
+        self.set_parameter("SCR_USER1", 1)
+        north = self.offset_location_ne(home, 20, 0)
+        north.set_alt_m(10, AltFrame.ABOVE_HOME)
+        self.wait_location(north, accuracy=2, height_accuracy=1.5, timeout=60, minimum_duration=2)
+
+        # fly the set_target_location leg with WPNav (the WP submode),
+        # which tells the GCS when the destination is reached
+        self.set_parameter("GUID_OPTIONS", 64)  # WPNavUsedForPosControl
+        self.context_collect('MISSION_ITEM_REACHED')
+        self.set_parameter("SCR_USER1", 2)
+        east = self.offset_location_ne(home, 0, 20)
+        east.set_alt_m(10, AltFrame.ABOVE_HOME)
+        self.wait_location(east, accuracy=2, height_accuracy=1.5, timeout=60, minimum_duration=2)
+        self.assert_receive_message('MISSION_ITEM_REACHED', check_context=True, timeout=10)
+
+        self.do_RTL()
 
     def ScriptingFlyVelocity(self):
         '''test flying a velocity vector using scripting'''
