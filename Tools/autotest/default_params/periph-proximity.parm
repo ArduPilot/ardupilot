@@ -1,0 +1,8 @@
+# extra parameters for a SITL peripheral carrying a proximity sensor
+
+# The peripheral's proximity sensor is its forward-facing rangefinder
+# (the vehicle's SIM_SONAR_ROT decides what the simulated rangefinder
+# looks at).
+RNGFND1_ORIENT 0
+RNGFND1_MAX 20
+PRX1_TYPE 4
