@@ -14475,6 +14475,112 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.context_pop()
         self.reboot_sitl()
 
+    def RateThreadPrimaryGyroDt(self):
+        """Check the rate thread dt follows the gyro feeding it as the EKF primary changes."""
+        # SITL's IMU0 samples at 1 kHz and IMU1 at 760 Hz
+        self.start_subtest("Fixed rate, one loop per gyro sample")
+        self.rate_thread_primary_gyro_dt({
+            "FSTRATE_ENABLE": 3,
+            "FSTRATE_DIV": 1,
+        }, 1, True)
+
+        # the divisor carried over a change of gyro is not left below
+        # FSTRATE_DIV: 3 at 1 kHz is 2 at 760 Hz, which the dynamic rate could
+        # not then move off, as 253 Hz is below the main loop rate
+        self.start_subtest("Dynamic rate, one loop per three gyro samples")
+        self.rate_thread_primary_gyro_dt({
+            "FSTRATE_ENABLE": 1,
+            "FSTRATE_DIV": 3,
+            "SCHED_LOOP_RATE": 300,
+        }, 3, False)
+
+    def rate_thread_primary_gyro_dt(self, parameters, divisor, fixed_rate):
+        """fly with the EKF primary on IMU1, IMU0 and IMU1 again and check
+        the rate thread dt is divisor gyro samples on each. Unless the rate
+        is fixed it can be more than that, as a loaded machine has the
+        dynamic rate step down"""
+        self.set_parameters(parameters)
+        self.set_parameters({
+            "EK3_PRIMARY": 1,
+            "EK3_OPTIONS": 2,       # manual lane switching, so EK3_PRIMARY switches lanes in flight
+            "INS_RAW_LOG_OPT": 5,   # every post-filter sample of the primary gyro
+            "LOG_FILE_RATEMAX": 0,  # GYR is rate limited otherwise
+        })
+        self.reboot_sitl()
+
+        self.takeoff(5, mode="ALT_HOLD")
+        self.delay_sim_time(15, "hover on IMU1")
+        self.context_collect("STATUSTEXT")
+        self.set_parameter("EK3_PRIMARY", 0)
+        self.wait_statustext("EKF3 primary changed:0", check_context=True)
+        self.delay_sim_time(15, "hover on IMU0")
+        self.context_clear_collection("STATUSTEXT")
+        self.set_parameter("EK3_PRIMARY", 1)
+        self.wait_statustext("EKF3 primary changed:1", check_context=True)
+        self.delay_sim_time(15, "hover on IMU1")
+        self.land_and_disarm()
+
+        # split the armed log by EKF primary, skipping the first second after each change
+        dfreader = self.dfreader_for_path(self.current_onboard_log_filepath())
+        segments = []
+        armed = False
+        primary = None
+        primary_since_us = 0
+        prev_gyr = None
+        while True:
+            m = dfreader.recv_match(type=['ARM', 'GYR', 'RTDT', 'XKF4'])
+            if m is None:
+                break
+            mtype = m.get_type()
+            if mtype == 'ARM':
+                armed = m.ArmState == 1
+                primary = None
+                continue
+            if mtype == 'XKF4':
+                if armed and m.C == 0 and m.PI != primary:
+                    primary = m.PI
+                    primary_since_us = m.TimeUS
+                    segments.append({"primary": primary, "dt": [], "dtAvg": [], "gyr": []})
+                continue
+            if primary is None or m.TimeUS - primary_since_us < 1e6:
+                prev_gyr = None
+                continue
+            seg = segments[-1]
+            if mtype == 'GYR':
+                if prev_gyr is not None and prev_gyr.I == m.I == primary:
+                    seg["gyr"].append((m.SampleUS - prev_gyr.SampleUS) * 1.0e-6)
+                prev_gyr = m
+                continue
+            seg["dt"].append(m.dt)
+            seg["dtAvg"].append(m.dtAvg)
+
+        segments = [x for x in segments if len(x["dt"]) >= 50 and len(x["gyr"]) >= 1000]
+        if [x["primary"] for x in segments] != [1, 0, 1]:
+            raise NotAchievedException("Unexpected EKF primary sequence %s" % [x["primary"] for x in segments])
+        failures = []
+        for seg in segments:
+            measured = sum(seg["dt"]) / len(seg["dt"])
+            assumed = sum(seg["dtAvg"]) / len(seg["dtAvg"])
+            if not fixed_rate:
+                # the median, as the dynamic rate can change within a segment
+                # and the mean is then not a whole number of gyro samples
+                assumed = sorted(seg["dtAvg"])[len(seg["dtAvg"]) // 2]
+            gyro = sum(seg["gyr"]) / len(seg["gyr"])
+            self.progress("primary %u: %u RTDT, measured dt %.3f ms, assumed dt %.3f ms, gyro dt %.3f ms" %
+                          (seg["primary"], len(seg["dt"]), measured * 1000, assumed * 1000, gyro * 1000))
+            # the measured dt is shown but not checked: it is one loop's dt
+            # logged at 10Hz, which is up to 15% out on a loaded machine
+            samples = round(assumed / gyro)
+            if abs(gyro * samples - assumed) > 0.02 * assumed or samples < divisor or (fixed_rate and samples != divisor):
+                failures.append(seg["primary"])
+        if failures:
+            raise NotAchievedException("Rate thread dt wrong with primary %s" % failures)
+
+        # the rates were set up again for the 760 Hz gyro after the in-flight switch
+        # the gyro's rate is measured, so it can be a Hz either side
+        if fixed_rate and self.statustext_in_collections(".*rate set to 7(59|60|61)Hz", regex=True) is None:
+            raise NotAchievedException("Rate thread rates not updated after the primary change")
+
     def RateThreadPostFilterGyroLog(self):
         """Check post-filter gyro logging records every sample while the rate thread decimates."""
         self.set_parameters({
@@ -23618,6 +23724,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.DynamicRpmNotchesRateThread,
             self.ESCTelemLogRate,
             self.RateThreadPostFilterGyroLog,
+            self.RateThreadPrimaryGyroDt,
             self.DynamicRpmNotchesESCMask,
             self.WPYawBehaviour1RTL,
             self.AHRSSwitchBackendPositionNEReset,
