@@ -3616,11 +3616,11 @@ function BattMonitorScript_State() end
 ---@param value number degrees Celsius
 function BattMonitorScript_State_ud:temperature(value) end
 
--- set consumed watt hours, if not provided the comsumed watt hours will be calculated from the consumed mah and voltage
+-- set consumed watt hours; if neither consumed_wh nor consumed_mah is provided, consumed watt hours will be integrated from current draw and voltage
 ---@param value number watt hours
 function BattMonitorScript_State_ud:consumed_wh(value) end
 
--- set consumed milliampere hours, if not provided the comsumed mah will be calculated from the current draw
+-- set consumed milliampere hours; if not provided, consumed mAh will be integrated from current draw
 ---@param value number milliampere hours
 function BattMonitorScript_State_ud:consumed_mah(value) end
 
@@ -3656,6 +3656,22 @@ function BattMonitorScript_State_ud:healthy(value) end
 -- set state of health, 255 if not available (this is the default)
 ---@param value integer
 function BattMonitorScript_State_ud:state_of_health_pct(value) end
+
+-- set remaining battery time in seconds (0..INT32_MAX; values above INT32_MAX, including default UINT32_MAX, are treated as unavailable)
+---@param value uint32_t_ud|integer|number
+function BattMonitorScript_State_ud:time_remaining(value) end
+
+-- set battery fault bitmask (MAV_BATTERY_FAULT)
+---@param value uint32_t_ud|integer|number
+function BattMonitorScript_State_ud:fault_bitmask(value) end
+
+-- set charging state
+---@param value integer
+---| '0' # Unknown
+---| '1' # Idle
+---| '2' # Charging
+---| '3' # Discharging
+function BattMonitorScript_State_ud:charging_state(value) end
 
 -- The temperature library provides access to information about the currently connected temperature sensors on the vehicle.
 temperature_sensor = {}
