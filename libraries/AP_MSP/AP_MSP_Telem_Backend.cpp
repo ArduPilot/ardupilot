@@ -1277,8 +1277,9 @@ MSPCommandResult AP_MSP_Telem_Backend::msp_process_in_vtx_config(sbuf_t *src, sb
 {
     AP_VideoTX& vtx = AP::vtx();
     // the user may have a VTX connected but not want AP to control it
-    // (for instance because they are using myVTX on the transmitter)
-    if (!vtx.get_enabled()) {
+    // (for instance because they are using myVTX on the transmitter), or may
+    // have handed VTX control to another transport via VTX_TYPES
+    if (!vtx.is_type_enabled(AP_VideoTX::VTXType::MSP)) {
         return MSP_RESULT_ERROR;
     }
 
@@ -1516,7 +1517,7 @@ MSPCommandResult AP_MSP_Telem_Backend::msp_process_out_vtx_config(sbuf_t *src, s
 MSPCommandResult AP_MSP_Telem_Backend::msp_process_in_vtxtable_powerlevel(sbuf_t *src, sbuf_t *dst)
 {
     AP_VideoTX& vtx = AP::vtx();
-    if (!vtx.get_enabled()) {
+    if (!vtx.is_type_enabled(AP_VideoTX::VTXType::MSP)) {
         return MSP_RESULT_ERROR;
     }
 
