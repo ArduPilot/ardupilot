@@ -143,11 +143,7 @@ void AP_RCProtocol_Backend::configure_vtx(uint8_t band, uint8_t channel, uint8_t
     }
     // VTX Channel (0-7)
     vtx.set_configured_channel(channel);
-    if (pitmode) {
-        vtx.set_configured_options(vtx.get_options() | uint8_t(AP_VideoTX::VideoOptions::VTX_PITMODE));
-    } else {
-        vtx.set_configured_options(vtx.get_options() & ~uint8_t(AP_VideoTX::VideoOptions::VTX_PITMODE));
-    }
+    vtx.set_option_enabled(AP_VideoTX::VideoOptions::VTX_PITMODE, pitmode);
 
     switch (power) {
     case VTX_POWER_1MW_14MW:
