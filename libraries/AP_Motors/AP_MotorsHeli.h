@@ -129,6 +129,9 @@ public:
 
     //return zero lift collective position
     float get_coll_mid() const { return _collective_zero_thrust_pct; }
+	
+    // return land_col_min, range 0..1
+    float get_throttle_landed() const override { return _collective_land_min_pct; }
 
     // enum for heli optional features
     enum class HeliOption {
