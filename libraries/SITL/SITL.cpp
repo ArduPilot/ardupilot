@@ -1345,6 +1345,14 @@ const AP_Param::GroupInfo SIM::var_ins[] = {
     // @Units: deg
     AP_GROUPINFO("AHRS_OFF_YAW", 52, SIM, sim_ahrs_offset.yaw, 0),
 
+    // @Param: IMU_RATE_ERR
+    // @DisplayName: Simulated IMU sample clock error
+    // @Description: How far the simulated IMUs' sample clock runs fast (positive) or slow (negative) against the rate they register, as a real sensor's clock can. The INS measures the true rate; code that takes the registered one sees frequencies scaled by 1/(1+IMU_RATE_ERR/100). Changes the sample timing only where the simulation steps faster than the IMU samples; for simulators that supply IMU data frame by frame it shifts only the simulated vibration.
+    // @Units: %
+    // @Range: -5 5
+    // @User: Advanced
+    AP_GROUPINFO("IMU_RATE_ERR", 54, SIM, imu_rate_err_pct, 0),
+
     // the IMUT parameters must be last due to the enable parameters
 #if HAL_INS_TEMPERATURE_CAL_ENABLE
 

@@ -641,6 +641,9 @@ public:
     float get_apparent_wind_dir() const{return state.wind_vane_apparent.direction;}
     float get_apparent_wind_spd() const{return state.wind_vane_apparent.speed;}
 
+    // percent by which the simulated IMUs' sample clock runs fast against the rate they register
+    AP_Float imu_rate_err_pct;
+
 #if HAL_INS_TEMPERATURE_CAL_ENABLE
     // IMU temperature calibration params
     AP_Float imu_temp_start;
