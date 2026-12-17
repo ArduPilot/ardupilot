@@ -154,7 +154,9 @@ bool SPIDevice::transfer_fullduplex(const uint8_t *send, uint8_t *recv, uint32_t
 #ifdef SPIDEBUG
     printf("%s:%d \n", __PRETTY_FUNCTION__, __LINE__);
 #endif
-    acquire_bus(true);
+    if (!cs_forced) {
+        acquire_bus(true);
+    }
     spi_transaction_t t;
     memset(&t, 0, sizeof(t));
     t.length = len*8;
@@ -162,7 +164,9 @@ bool SPIDevice::transfer_fullduplex(const uint8_t *send, uint8_t *recv, uint32_t
     t.rxlength = len*8;
     t.rx_buffer = recv;
     spi_device_transmit(current_handle(), &t);
-    acquire_bus(false);
+    if (!cs_forced) {
+        acquire_bus(false);
+    }
     return true;
 }
 
@@ -199,6 +203,12 @@ AP_HAL::Device::PeriodicHandle SPIDevice::register_periodic_callback(uint32_t pe
 bool SPIDevice::adjust_periodic_callback(AP_HAL::Device::PeriodicHandle h, uint32_t period_usec)
 {
     return bus.adjust_timer(h, period_usec);
+}
+
+bool SPIDevice::set_chip_select(bool set) {
+    cs_forced = set;
+    acquire_bus(set);
+    return true;
 }
 
 #ifdef HAL_ESP32_SPI_DEVICES
