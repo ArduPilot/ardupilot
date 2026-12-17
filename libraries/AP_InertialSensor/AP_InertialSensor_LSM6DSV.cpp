@@ -92,8 +92,8 @@ namespace {
 #define LSM6DSV_CTRL6_FS_G_2000DPS          0x04
 #define LSM6DSV_CTRL6_FS_G_4000DPS          0x0C
 #define LSM6DSK320X_CTRL6_VARIANT_BIT        0x08  // bit3: must-be-1 on DSK320X
-// DSK320X FS_G: bit3 must-be-1, FS_G[2:0]=100 → 2000 dps
-#define LSM6DSK320X_CTRL6_FS_G_2000DPS      (0x04 | LSM6DSK320X_CTRL6_VARIANT_BIT)
+// DSK320X FS_G: bit3 must-be-1, FS_G[2:0]=101 → 4000 dps
+#define LSM6DSK320X_CTRL6_FS_G_4000DPS      (0x05 | LSM6DSK320X_CTRL6_VARIANT_BIT)
 
 // ---- Control register 8 — accel full-scale & LPF2 BW (R/W) ----
 // [7:5] HP_LPF2_XL_BW   [3] XL_DualC_EN   [1:0] FS_XL
@@ -462,8 +462,8 @@ bool AP_InertialSensor_LSM6DSV::configure_gyro()
         _gyro_scale = LSM6DSV_GYRO_SCALE_2000DPS;
         break;
     case LSM6DSV_Type::LSM6DSK320X:
-        fs_g = LSM6DSK320X_CTRL6_FS_G_2000DPS;
-        _gyro_scale = LSM6DSV_GYRO_SCALE_2000DPS;
+        fs_g = LSM6DSK320X_CTRL6_FS_G_4000DPS;
+        _gyro_scale = LSM6DSV_GYRO_SCALE_4000DPS;
         break;
     }
     return write_register(LSM6DSV_REG_CTRL6, fs_g, true);
