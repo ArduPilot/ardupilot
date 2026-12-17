@@ -19,9 +19,12 @@
 #if AP_VIDEOTX_ENABLED
 
 #include <AP_Param/AP_Param.h>
+#include <AP_HAL/Semaphores.h>
 
 #define VTX_MAX_CHANNELS 8
 #define VTX_MAX_POWER_LEVELS 10
+// attempts at a frequency the VTX does not take before giving up on it
+#define VTX_MAX_FREQUENCY_ATTEMPTS 10
 
 class AP_VideoTX {
 public:
@@ -97,13 +100,37 @@ public:
 
     static uint16_t get_frequency_mhz(uint8_t band, uint8_t channel) { return VIDEO_CHANNELS[band][channel]; }
     static bool get_band_and_channel(uint16_t freq, VideoBand& band, uint8_t& channel);
+    // the VTX has reported this frequency: record it, and the band and
+    // channel that have it. Returns false if no channel has it, leaving the
+    // band and channel alone
+    bool set_frequency_and_matching_channel(uint16_t frequency_mhz);
 
     void set_frequency_mhz(uint16_t freq) { _current_frequency = freq; }
-    void set_configured_frequency_mhz(uint16_t freq) { _frequency_mhz.set_and_save_ifchanged(freq); }
+    void set_configured_frequency_mhz(uint16_t freq) { save_selection(_frequency_mhz, freq, _frequency_selected); }
     uint16_t get_frequency_mhz() const { return _current_frequency; }
     uint16_t get_configured_frequency_mhz() const { return _frequency_mhz; }
-    bool update_frequency() const { return _defaults_set && _frequency_mhz != _current_frequency; }
+    bool update_frequency() const { return _defaults_set && _frequency_mhz != _current_frequency && !configured_rejected(); }
     void update_configured_frequency();
+    // the VTX has not taken the configured frequency after repeated
+    // attempts: warn once and stop asking for it until the configuration
+    // changes, so that other changes can go out. The parameters are left
+    // alone, so a reboot tries again
+    void frequency_rejected(uint8_t band, uint8_t channel, uint16_t freq, bool warn=true);
+    // the configured band, channel and frequency are the ones the VTX refused
+    bool configured_rejected() const;
+    // the VTX is not on the configured band, channel or frequency
+    bool update_tuning() const;
+    // true if VTX_FREQ still holds the frequency the VTX did not take but the
+    // band or channel has been changed since, so they are what is wanted now
+    bool rejected_frequency_superseded() const;
+    // the backend has taken the band and channel that superseded the refused
+    // frequency as a new request: forget the refusal, so that going back to
+    // what was refused is tried and warned about again
+    void clear_rejected();
+    // once the configuration has moved off what the VTX refused, forget the
+    // refusal, so that selecting it again is tried and warned about again.
+    // A VTX unlocked since it refused may take what it would not when locked
+    void update_rejected();
     // get / set power level
     void set_power_mw(uint16_t power);
     void set_power_level(uint8_t level, PowerActive active=PowerActive::Active);
@@ -113,7 +140,9 @@ public:
     uint8_t update_power_dbm(uint8_t power, PowerActive active=PowerActive::Active);
     void update_all_power_dbm(uint8_t nlevels, const uint8_t levels[]);
     void set_configured_power_mw(uint16_t power);
-    uint16_t get_configured_power_mw() const { return _power_mw; }
+    // VTX_POWER, or the power the VTX is kept at while VTX_POWER is one it
+    // does not have
+    uint16_t get_configured_power_mw() const;
     uint16_t get_power_mw() const { return _power_levels[_current_power].mw; }
     // VTX-reported actual power; -1 if the provider doesn't report it, 0 is pit mode
     void set_actual_power_mw(uint16_t power) { _actual_power_mw = int32_t(power); }
@@ -149,16 +178,16 @@ public:
     void change_power(int8_t position);
     // get / set the frequency band
     void set_band(uint8_t band) { _current_band = band; }
-    void set_configured_band(uint8_t band) { _band.set_and_save_ifchanged(band); }
+    void set_configured_band(uint8_t band) { save_selection(_band, band, _band_selected); }
     uint8_t get_configured_band() const { return _band; }
     uint8_t get_band() const { return _current_band; }
-    bool update_band() const { return _defaults_set && _band != _current_band; }
+    bool update_band() const { return _defaults_set && _band != _current_band && !configured_rejected(); }
     // get / set the frequency channel
     void set_channel(uint8_t channel) { _current_channel = channel; }
-    void set_configured_channel(uint8_t channel) { _channel.set_and_save_ifchanged(channel); }
+    void set_configured_channel(uint8_t channel) { save_selection(_channel, channel, _channel_selected); }
     uint8_t get_configured_channel() const { return _channel; }
     uint8_t get_channel() const { return _current_channel; }
-    bool update_channel() const { return _defaults_set && _channel != _current_channel; }
+    bool update_channel() const { return _defaults_set && _channel != _current_channel && !configured_rejected(); }
     void update_configured_channel_and_band();
     // get / set vtx option
     void set_options(uint16_t options) { _current_options = options; }
@@ -204,6 +233,23 @@ public:
 
 private:
     uint8_t find_current_power() const;
+    uint8_t find_power(uint16_t power_mw) const;
+    // a band, channel or frequency that is selected is stored even when it
+    // is the one being followed from the VTX, which is not. This is only
+    // looked at for the first selection, as they can come with every RC
+    // frame
+    template <typename T, typename V>
+    static void save_selection(T &param, V value, bool &selected) {
+        if (!selected && !param.configured()) {
+            param.set_and_save(value);
+        } else {
+            param.set_and_save_ifchanged(value);
+        }
+        selected = true;
+    }
+    bool _band_selected;
+    bool _channel_selected;
+    bool _frequency_selected;
     // channel frequency
     AP_Int16 _frequency_mhz;
     uint16_t _current_frequency;
@@ -213,6 +259,11 @@ private:
     uint16_t _current_power;
     int32_t _actual_power_mw {-1};
     AP_Int16 _max_power_mw;
+    // VTX_POWER is _power_unsupported_mw, which the VTX does not have, and
+    // it is kept at _power_fallback_mw. VTX_POWER itself is left alone
+    bool _power_fallback;
+    int16_t _power_unsupported_mw;
+    uint16_t _power_fallback_mw;
 
     // frequency band
     AP_Int8 _band;
@@ -235,6 +286,21 @@ private:
     bool _initialized;
     // when defaults have been configured
     bool _defaults_set;
+    // the configuration the VTX did not take, see frequency_rejected()
+    bool _rejected;
+    uint8_t _rejected_band;
+    uint8_t _rejected_channel;
+    uint16_t _rejected_frequency;
+    // the VTX was unlocked when it refused
+    bool _rejected_unlocked;
+    // the refusal record is written by the SmartAudio thread and by
+    // update(), and the power fallback is read by the SmartAudio thread
+    mutable HAL_Semaphore _sem;
+    // the band and channel being followed from the VTX, as none of the
+    // band, channel and frequency were set when it was found
+    bool _tuning_followed;
+    uint8_t _followed_band;
+    uint8_t _followed_channel;
     // true when configuration have been applied successfully to the VTX
     bool _configuration_finished;
 
