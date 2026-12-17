@@ -109,6 +109,8 @@ char AP_Tramp::handle_response(void)
         const uint16_t freq = response_buffer[2]|(response_buffer[3] << 8);
         // Check we're not reading the request (indicated by freq zero)
         if (freq != 0) {
+            _status_rcvd++;
+            _freq_unconfirmed = false;
             // Got response, update device status
             const uint16_t power = response_buffer[4]|(response_buffer[5] << 8);
             cur_control_mode = response_buffer[6]; // Currently only used for race lock
@@ -118,14 +120,7 @@ char AP_Tramp::handle_response(void)
             // update the vtx
             AP_VideoTX& vtx = AP::vtx();
             bool update_pending = vtx.have_params_changed();
-            vtx.set_frequency_mhz(freq);
-
-            AP_VideoTX::VideoBand band;
-            uint8_t channel;
-            if (vtx.get_band_and_channel(freq, band, channel)) {
-                vtx.set_band(band);
-                vtx.set_channel(channel);
-            }
+            vtx.set_frequency_and_matching_channel(freq);
 
             vtx.set_power_mw(power);
             vtx.set_actual_power_mw(cur_act_power);
@@ -356,30 +351,42 @@ void AP_Tramp::process_requests()
         // request is made, this request is handled above and should prevent
         // subsequent config updates if the config is now correct
         AP_VideoTX& vtx = AP::vtx();
-        const bool pitmode_disagreed = is_pitmode_disagreed();
+        // with the VTX disabled nothing is commanded, pit mode included
+        const bool pitmode_disagreed = vtx.get_enabled() && is_pitmode_disagreed();
         const uint32_t now_ms = AP_HAL::millis();
 
         // A pit mode change is prioritised over every other pending change
         // and retried on its own schedule so a refused or missed value can
         // neither strand the VTX in pit mode nor burn the retry budget armed
-        // for frequency/power changes
-        if (pitmode_disagreed) {
-            if ((now_ms - _last_pitmode_send_ms) >= VTX_TRAMP_PITMODE_RETRY_MS) {
-                debug("Changing pitmode");
-                // intentionally ignores race lock: a race-locked VTX would
-                // ignore the request anyway
-                send_command('I', vtx.has_option(AP_VideoTX::VideoOptions::VTX_PITMODE) ? 0 : 1);
-                _last_pitmode_send_ms = now_ms;
+        // for frequency/power changes. Between its retries the other changes
+        // still go out, so a VTX that will not change pit mode can still be
+        // moved to another channel
+        bool pitmode_sent = false;
+        if (pitmode_disagreed && (now_ms - _last_pitmode_send_ms) >= VTX_TRAMP_PITMODE_RETRY_MS) {
+            debug("Changing pitmode");
+            // intentionally ignores race lock: a race-locked VTX would
+            // ignore the request anyway
+            send_command('I', vtx.has_option(AP_VideoTX::VideoOptions::VTX_PITMODE) ? 0 : 1);
+            _last_pitmode_send_ms = now_ms;
+            _pitmode_sent_rcvd = _status_rcvd;
+            pitmode_sent = true;
 
-                // Update last time
-                last_time_us = now;
+            // Update last time
+            last_time_us = now;
 
-                // Advance state
-                set_status(TrampStatus::TRAMP_STATUS_ONLINE_CONFIG);
-            }
-        } else if (retry_count > 0 && ((now - last_time_us) >= TRAMP_MIN_REQUEST_PERIOD_US)) {
+            // Advance state
+            set_status(TrampStatus::TRAMP_STATUS_ONLINE_CONFIG);
+        } else if (vtx.get_enabled() && retry_count > 0 && ((now - last_time_us) >= TRAMP_MIN_REQUEST_PERIOD_US)) {
             if (!is_race_lock_enabled() && vtx.update_frequency()) {
                 debug("Updating frequency to %uMhz", vtx.get_configured_frequency_mhz());
+                if (_freq_sent && _status_rcvd != _freq_sent_rcvd && _freq_answered < UINT8_MAX) {
+                    // the VTX has answered since the frequency was last
+                    // sent and is still not on it
+                    _freq_answered++;
+                }
+                _freq_sent = true;
+                _freq_unconfirmed = true;
+                _freq_sent_rcvd = _status_rcvd;
                 // Freq can be and needs to be updated, issue request
                 send_command('F', vtx.get_configured_frequency_mhz());
 
@@ -392,7 +399,7 @@ void AP_Tramp::process_requests()
 
                 // Set flag
                 configUpdateRequired = true;
-            } else if (vtx.update_options()) {
+            } else if (!pitmode_disagreed && vtx.update_options()) {
                 // Pit mode needs to be updated, issue request
                 send_command('I', vtx.has_option(AP_VideoTX::VideoOptions::VTX_PITMODE) ? 0 : 1);
 
@@ -416,7 +423,7 @@ void AP_Tramp::process_requests()
         }
 
         /* Was a config update made? */
-        if (!configUpdateRequired && !pitmode_disagreed) {
+        if (!configUpdateRequired && !pitmode_sent) {
             /* No, look to continue monitoring */
             if ((now - last_time_us) >= TRAMP_STATUS_REQUEST_PERIOD_US) {
                 // Request period exceeded, issue freq/power/pit query
@@ -499,8 +506,10 @@ void AP_Tramp::set_frequency(uint16_t freq)
         retry_count = VTX_TRAMP_MAX_RETRIES;
     } else {
         debug("requested frequency %u is invalid", freq);
-        // not valid reset to default
-        AP::vtx().set_configured_frequency_mhz(AP::vtx().get_frequency_mhz());
+        // out of the VTX's range: don't ask for it again until the
+        // configuration changes, leaving the user's setting alone
+        AP_VideoTX& vtx = AP::vtx();
+        vtx.frequency_rejected(vtx.get_configured_band(), vtx.get_configured_channel(), freq);
     }
 }
 
@@ -512,7 +521,9 @@ void AP_Tramp::update()
 
     AP_VideoTX& vtx = AP::vtx();
 
-    const bool pitmode_disagreed = is_pitmode_disagreed();
+    // with the VTX disabled nothing is commanded, pit mode included. One
+    // that has not answered yet has not reported its pit mode
+    const bool pitmode_disagreed = vtx.get_enabled() && is_device_ready() && is_pitmode_disagreed();
     const uint32_t now_ms = AP_HAL::millis();
 
     if (pitmode_disagreed) {
@@ -522,7 +533,9 @@ void AP_Tramp::update()
         }
         // a VTX that is still starting up takes the request well inside this,
         // so only complain once one has been refusing for a while
-        if (!_pitmode_warned
+        // and only on its word: one that has not reported since it was
+        // last asked may have taken the change
+        if (!_pitmode_warned && _status_rcvd != _pitmode_sent_rcvd
             && now_ms - _pitmode_disagree_ms >= VTX_TRAMP_OPTIONS_WARN_MS) {
             GCS_SEND_TEXT(MAV_SEVERITY_WARNING,
                           "VTX: pitmode change not accepted");
@@ -536,19 +549,110 @@ void AP_Tramp::update()
         _pitmode_warned = false;
     }
 
-    if (vtx.have_params_changed() && retry_count == 0 && !pitmode_disagreed) {
+    if (!_freq_unconfirmed && vtx.get_frequency_mhz() != 0 && vtx.get_frequency_mhz() == vtx.get_configured_frequency_mhz()) {
+        // the VTX is on the configured frequency, so nothing is being asked
+        // for any more. If it leaves it, moved with its buttons say, that is
+        // a new request and not a refusal of the old one
+        _last_conf_freq = 0;
+        _freq_sent = false;
+        _freq_answered = 0;
+    }
+    if (vtx.get_power_mw() == vtx.get_configured_power_mw()) {
+        // likewise for the power: the VTX took it, so if it is moved off it
+        // later it has not refused it
+        _power_warn_pending = false;
+    }
+
+    // a band, channel or frequency other than the one last asked for is a new
+    // request: take it now rather than when the retries in flight run out, as
+    // a power the VTX refuses keeps re-arming them and would hold it back
+    const bool new_tuning = vtx.update_tuning() &&
+                            (vtx.get_configured_frequency_mhz() != _last_conf_freq ||
+                             vtx.get_configured_band() != _last_conf_band ||
+                             vtx.get_configured_channel() != _last_conf_channel);
+
+    // a band and channel with the frequency the VTX last reported, selected
+    // while a frequency that was sent is unconfirmed, wait for its report
+    const bool awaiting_report = _freq_unconfirmed &&
+                                 vtx.get_configured_frequency_mhz() == vtx.get_frequency_mhz() &&
+                                 vtx.get_configured_frequency_mhz() == _last_conf_freq &&
+                                 vtx.get_configured_band() == _last_conf_band &&
+                                 vtx.get_configured_channel() == _last_conf_channel;
+
+    if (!awaiting_report && vtx.have_params_changed() && (retry_count == 0 || new_tuning)) {
         // check changes in the order they will be processed; re-arm retries
         // only on real changes so a VTX rejecting a value can't loop forever
-        if (vtx.update_frequency() || vtx.update_band() || vtx.update_channel()) {
-            if (vtx.update_frequency()) {
-                vtx.update_configured_channel_and_band();
-            } else {
+        if (vtx.update_tuning()) {
+            if (vtx.get_configured_frequency_mhz() == _last_conf_freq &&
+                (vtx.get_configured_band() != _last_conf_band || vtx.get_configured_channel() != _last_conf_channel)) {
+                // the band or channel has been changed since this frequency
+                // was asked for and VTX_FREQ has not: follow them. Otherwise
+                // the old frequency, which the VTX may be refusing or may
+                // already have refused, is taken as the request again
                 vtx.update_configured_frequency();
+                vtx.clear_rejected();
+                if (vtx.get_configured_frequency_mhz() == _last_conf_freq) {
+                    // the new band and channel have the same frequency,
+                    // 5880MHz is both F8 and R7: it is a new request, not
+                    // more of the one made for the old band and channel
+                    _last_conf_freq = 0;
+                }
             }
-            const uint16_t conf_freq = vtx.get_configured_frequency_mhz();
-            if (conf_freq != _last_conf_freq) {
-                _last_conf_freq = conf_freq;
-                set_frequency(conf_freq);
+            if (vtx.update_frequency() && vtx.get_configured_frequency_mhz() == _last_conf_freq &&
+                vtx.get_frequency_mhz() != 0 && _freq_answered < VTX_MAX_FREQUENCY_ATTEMPTS) {
+                // the VTX has not answered enough sends of this frequency
+                // to have refused it (it is unpowered, came back part way
+                // through, or the replies are being lost): keep asking
+                retry_count = VTX_TRAMP_MAX_RETRIES;
+            } else if (vtx.update_frequency() && vtx.get_configured_frequency_mhz() == _last_conf_freq &&
+                vtx.get_frequency_mhz() != 0 && _status_rcvd == _freq_sent_rcvd) {
+                // the VTX has not reported since the last send, which it
+                // may have taken: wait for its status before deciding
+            } else if (vtx.update_frequency() && vtx.get_configured_frequency_mhz() == _last_conf_freq &&
+                vtx.get_frequency_mhz() != 0) {
+                // the retries ran out without the VTX taking the frequency
+                // last requested (many VTXs only accept their own channel
+                // frequencies): stop asking for it until the configuration
+                // changes, so other changes can go out. VTX_BAND, VTX_CHANNEL
+                // and VTX_FREQ are left as the user set them, so a reboot
+                // tries again
+                vtx.frequency_rejected(_last_conf_band, _last_conf_channel, _last_conf_freq);
+            } else {
+                if (vtx.update_frequency()) {
+                    vtx.update_configured_channel_and_band();
+                } else {
+                    vtx.update_configured_frequency();
+                }
+                const uint16_t conf_freq = vtx.get_configured_frequency_mhz();
+                if (conf_freq == vtx.get_frequency_mhz()) {
+                    // the VTX is on this frequency already, so there is
+                    // nothing to ask it for: the band and channel have been
+                    // changed to others with the same frequency, as 5880MHz
+                    // is both F8 and R7, and it is on those now. If another
+                    // frequency has been sent since it last reported, a
+                    // change that was taken back, its report is waited for
+                    if (!_freq_unconfirmed) {
+                        vtx.set_band(vtx.get_configured_band());
+                        vtx.set_channel(vtx.get_configured_channel());
+                        vtx.announce_vtx_settings();
+                    } else {
+                        // this selection has been dealt with until then
+                        _last_conf_freq = conf_freq;
+                        _last_conf_band = vtx.get_configured_band();
+                        _last_conf_channel = vtx.get_configured_channel();
+                    }
+                    vtx.clear_rejected();
+                } else if (conf_freq != _last_conf_freq) {
+                    _last_conf_freq = conf_freq;
+                    _last_conf_band = vtx.get_configured_band();
+                    _last_conf_channel = vtx.get_configured_channel();
+                    _freq_sent = false;
+                    _freq_answered = 0;
+                    // a different request, so what was refused before is
+                    // tried again if it is gone back to
+                    vtx.clear_rejected();
+                    set_frequency(conf_freq);
+                }
             }
         }
         else if (vtx.update_power()) {
@@ -615,7 +719,7 @@ void AP_Tramp::update_baud_rate()
 
 bool AP_Tramp::init(void)
 {
-    if (AP::vtx().get_enabled() == 0) {
+    if (AP::vtx().get_enabled() == 0 || !AP::vtx().is_type_enabled(AP_VideoTX::VTXType::Tramp)) {
         debug("protocol is not active");
         return false;
     }

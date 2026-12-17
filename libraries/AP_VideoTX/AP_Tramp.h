@@ -153,19 +153,34 @@ private:
 
     // retry counter only re-arms when one of these changes
     uint16_t _last_conf_freq;
+    // the band and channel VTX_FREQ went with when it was last asked for
+    uint8_t _last_conf_band;
+    uint8_t _last_conf_channel;
+    // status replies from the VTX. A link that echoes also returns our own
+    // requests, which are not counted
+    uint16_t _status_rcvd;
+    // status replies received when the frequency was last sent, and how
+    // many times the VTX has answered a send of it without taking it
+    uint16_t _freq_sent_rcvd;
+    uint8_t _freq_answered;
+    bool _freq_sent;
+    // a frequency has been sent and the VTX has not reported since
+    bool _freq_unconfirmed;
     uint16_t _last_conf_power;
     uint16_t _last_conf_options;
     bool _power_warn_pending;
     // pit mode changes are retried periodically while the VTX disagrees, so
     // that a refused or missed request cannot strand the VTX with no way back
-    uint32_t _last_pitmode_send_ms {0};
+    uint32_t _last_pitmode_send_ms;
+    // _status_rcvd when pit mode was last asked for
+    uint16_t _pitmode_sent_rcvd;
     // whether the current pit mode disagreement is being timed
-    bool _pitmode_disagreement_started {false};
+    bool _pitmode_disagreement_started;
     // when the current pit mode disagreement began
-    uint32_t _pitmode_disagree_ms {0};
-    bool _pitmode_warned {false};
+    uint32_t _pitmode_disagree_ms;
+    bool _pitmode_warned;
     // last time the retry budget was re-armed for a pending power change
-    uint32_t _last_power_rearm_ms {0};
+    uint32_t _last_power_rearm_ms;
 
     // Receive state machine
     enum class ReceiveState {
