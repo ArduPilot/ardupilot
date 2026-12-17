@@ -23468,6 +23468,10 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
                 raise NotAchievedException("target %fm from expected, alt=%f want %f" % (dist, m.alt, alt_amsl_m))
 
         def assert_not_sent():
+            # let the vehicle act on the setpoint just sent before
+            # listening: until it does, it is still in the previous
+            # submode and may report that submode's target
+            self.delay_sim_time(1, reason="vehicle to act on the setpoint")
             self.drain_mav()
             self.assert_not_receiving_message('POSITION_TARGET_GLOBAL_INT', timeout=1)
 
