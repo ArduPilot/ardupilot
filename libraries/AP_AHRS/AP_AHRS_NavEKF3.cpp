@@ -211,7 +211,7 @@ void AP_AHRS_NavEKF3::get_results(AP_AHRS_Backend::Estimates &results)
     // estimators can provide their predicted magnetic fields:
     EKF3.getMagNED(results.mag_field_NED);
     results.mag_field_NED_valid = true;
-    EKF3.getMagXYZ(results.mag_field_corrections);
+    EKF3.getMagBias(results.mag_field_corrections);
     results.mag_field_corrections_valid = true;
 #endif  // AP_AHRS_GET_MAG_DATA_ENABLED
 

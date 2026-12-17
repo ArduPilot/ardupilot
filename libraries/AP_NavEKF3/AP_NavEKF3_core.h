@@ -210,7 +210,7 @@ public:
     void getMagNED(Vector3f &magNED) const;
 
     // return the mag bias estimate in the body frame (milligauss)
-    void getMagXYZ(Vector3f &magXYZ) const;
+    void getMagBias(Vector3f &magBias) const;
 
     // return the index for the active sensors
     uint8_t getActiveAirspeed() const;
@@ -1271,8 +1271,8 @@ private:
     Vector3F delVelCorrected;       // corrected IMU delta velocity vector at the EKF time horizon (m/s)
     bool magFieldLearned;           // true when the magnetic field has been learned
     uint32_t wasLearningCompass_ms; // time when we were last waiting for compass learn to complete
-    Vector3F earthMagFieldVar;      // NED earth mag field variances for last learned field (mGauss^2)
-    Vector3F bodyMagFieldVar;       // XYZ body mag field variances for last learned field (mGauss^2)
+    Vector3F earthMagFieldVar;      // NED earth mag field variances for last learned field (Gauss^2)
+    Vector3F magBiasVar;            // XYZ mag bias variances for last learned field (Gauss^2)
 
     // LearnedMagField maintains the learned mag bias so it can be saved after landing
     class LearnedMagField {

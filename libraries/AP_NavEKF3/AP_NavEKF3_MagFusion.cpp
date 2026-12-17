@@ -601,9 +601,9 @@ void NavEKF3_core::SelectMagFusion()
         earthMagFieldVar.x = P[16][16];
         earthMagFieldVar.y = P[17][17];
         earthMagFieldVar.z = P[18][18];
-        bodyMagFieldVar.x = P[19][19];
-        bodyMagFieldVar.y = P[20][20];
-        bodyMagFieldVar.z = P[21][21];
+        magBiasVar.x = P[19][19];
+        magBiasVar.y = P[20][20];
+        magBiasVar.z = P[21][21];
     }
 }
 

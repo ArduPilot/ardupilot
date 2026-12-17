@@ -67,11 +67,11 @@ void NavEKF3_core::Log_Write_XKF2(uint64_t time_us) const
     Vector3f accelBias;
     Vector3f wind;
     Vector3f magNED;
-    Vector3f magXYZ;
+    Vector3f magBias;
     getAccelBias(accelBias);
     getWind(wind);
     getMagNED(magNED);
-    getMagXYZ(magXYZ);
+    getMagBias(magBias);
     Vector2f dragInnov;
     float betaInnov = 0;
     getSynthAirDataInnovations(dragInnov, betaInnov);
@@ -87,9 +87,9 @@ void NavEKF3_core::Log_Write_XKF2(uint64_t time_us) const
         magN    : (int16_t)(magNED.x),
         magE    : (int16_t)(magNED.y),
         magD    : (int16_t)(magNED.z),
-        magX    : (int16_t)(magXYZ.x),
-        magY    : (int16_t)(magXYZ.y),
-        magZ    : (int16_t)(magXYZ.z),
+        magX    : (int16_t)(magBias.x),
+        magY    : (int16_t)(magBias.y),
+        magZ    : (int16_t)(magBias.z),
         innovDragX    : dragInnov.x,
         innovDragY    : dragInnov.y,
         innovSideslip : betaInnov

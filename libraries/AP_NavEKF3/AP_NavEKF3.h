@@ -126,7 +126,7 @@ public:
     void getMagNED(Vector3f &magNED) const;
 
     // return the mag bias estimate in the body frame (milligauss)
-    void getMagXYZ(Vector3f &magXYZ) const;
+    void getMagBias(Vector3f &magBias) const;
 
     // return the airspeed sensor in use
     uint8_t getActiveAirspeed() const;

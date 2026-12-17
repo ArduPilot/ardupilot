@@ -1396,10 +1396,10 @@ void NavEKF3::getMagNED(Vector3f &magNED) const
 }
 
 // return the mag bias estimate in the body frame (milligauss)
-void NavEKF3::getMagXYZ(Vector3f &magXYZ) const
+void NavEKF3::getMagBias(Vector3f &magBias) const
 {
     if (core) {
-        core[primary].getMagXYZ(magXYZ);
+        core[primary].getMagBias(magBias);
     }
 }
 
