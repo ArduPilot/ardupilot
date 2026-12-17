@@ -1140,8 +1140,9 @@ TEST(AP_BattMonitor_Scripting, FrontendMavlinkStatusIntegration)
     EXPECT_EQ(time_rem, 1234U);
     EXPECT_EQ(batt_monitor.get_charging_state(0), AP_BattMonitor::ChargingState::CHARGING);
     EXPECT_EQ(batt_monitor.get_mavlink_fault_bitmask(0), 0U);
+    EXPECT_EQ(batt_monitor.get_mavlink_charge_state(0), MAV_BATTERY_CHARGE_STATE_CHARGING);
 
-    // Faults report MAV_BATTERY_CHARGE_STATE_UNHEALTHY.
+    // Faults take precedence over CHARGING and report MAV_BATTERY_CHARGE_STATE_UNHEALTHY.
     advance_us(100000);
     s.fault_bitmask = MAV_BATTERY_FAULT_CELL_FAIL;
     EXPECT_TRUE(batt_monitor.handle_scripting(0, s));
