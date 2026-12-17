@@ -319,8 +319,9 @@ __INITFUNC__ void AP_GyroFFT::init(uint16_t loop_rate_hz)
         return;
     }
 
-    // per-axis frame time
-    _frame_time_ms = _samples_per_frame * 1000 / _fft_sampling_rate_hz;
+    // per-axis frame time, rounded: truncated, a rate just above nominal turns a 2ms frame into 1ms
+    // and fails the health check
+    _frame_time_ms = (_samples_per_frame * 1000U + _fft_sampling_rate_hz / 2) / _fft_sampling_rate_hz;
     // The update rate for the output, defaults are 1Khz / (1 - 0.5) * 32 == 62hz
     const float output_rate = static_cast<float>(_fft_sampling_rate_hz) / static_cast<float>(_samples_per_frame);
     // establish suitable defaults for the detected values
@@ -566,6 +567,16 @@ void AP_GyroFFT::update_parameters(bool force)
 #endif
 
     WITH_SEMAPHORE(_sem);
+
+    // follow the measured rate of the gyro analysed, which init() takes before the INS has measured it,
+    // but not mid-frame: the FFT thread reads the bin width outside the semaphore while analysing
+    const uint16_t gyro_rate_hz = lrintf(_ins->get_raw_gyro_window_rate_hz());
+    if (_current_sample_mode == 0 && !_thread_state._analysis_started
+        && gyro_rate_hz > 0 && gyro_rate_hz != _fft_sampling_rate_hz) {
+        _fft_sampling_rate_hz = gyro_rate_hz;
+        _state->_bin_resolution = float(gyro_rate_hz) / _state->_window_size;
+        _frame_time_ms = (_samples_per_frame * 1000U + gyro_rate_hz / 2) / gyro_rate_hz;
+    }
 
     // read the parameters once: they can be changed from another thread
     const int16_t min_hz = _fft_min_hz;
