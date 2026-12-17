@@ -23633,6 +23633,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.HomeCircleInclusionFence_SetHome,
             self.HomeCircleInclusionFence_Avoidance_SetHome,
             self.BatteryInternalUseOnly,
+            self.ScriptingBatteryMonitor,
             self.CommonOriginExternalAHRS,
             self.CommonOriginExternalAHRSReceives,
             self.AHRSExternalNoAttitudeAirspeedIndex,
@@ -26058,6 +26059,185 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.assert_received_message_field_values('BATTERY_STATUS', {
                 "id": 1
             })
+
+    def ScriptingBatteryMonitor(self):
+        '''verify scripted battery integration, timeout, and MAVLink status fields'''
+        fault_mask = (
+            mavutil.mavlink.MAV_BATTERY_FAULT_OVER_TEMPERATURE |
+            mavutil.mavlink.MAV_BATTERY_FAULT_OVER_CURRENT
+        )
+        script = f"""
+local phase_param = Parameter("SCR_USER1")
+local pulse_step = 0
+local pulse_done = false
+local prev_before_us = nil
+local prev_after_us = nil
+local exp_mah_min = 0.0
+local exp_mah_max = 0.0
+local exp_wh_min = 0.0
+local exp_wh_max = 0.0
+
+local function send_state(current_amps, time_rem, faults, chg_state)
+    local s = BattMonitorScript_State()
+    s:healthy(true)
+    s:voltage(20.0)
+    s:current_amps(current_amps)
+    s:capacity_remaining_pct(75)
+    if time_rem ~= nil then
+        s:time_remaining(time_rem)
+    end
+    if faults ~= nil then
+        s:fault_bitmask(faults)
+    end
+    if chg_state ~= nil then
+        s:charging_state(chg_state)
+    end
+    battery:handle_scripting(1, s)
+end
+
+local function update()
+    local phase = math.floor(phase_param:get() + 0.5)
+    if phase == 0 then
+        send_state(0.0, nil, nil, nil)
+        return update, 50
+    elseif phase == 1 then
+        if not pulse_done then
+            if pulse_step == 0 then
+                prev_before_us = micros()
+                send_state(0.0, nil, nil, nil)
+                prev_after_us = micros()
+                pulse_step = 1
+                return update, 20
+            elseif pulse_step <= 15 then
+                local t0 = micros()
+                send_state(360.0, nil, nil, nil)
+                local t1 = micros()
+                send_state(0.0, nil, nil, nil)
+                local t2 = micros()
+                local dt_min = (t0 - prev_after_us):tofloat()
+                local dt_max = (t1 - prev_before_us):tofloat()
+                if dt_max < 2000000 then
+                    local mah_min = 360.0 * dt_min * 0.0000002778
+                    local mah_max = 360.0 * dt_max * 0.0000002778
+                    exp_mah_min = exp_mah_min + mah_min
+                    exp_mah_max = exp_mah_max + mah_max
+                    exp_wh_min = exp_wh_min + 0.001 * mah_min * 20.0
+                    exp_wh_max = exp_wh_max + 0.001 * mah_max * 20.0
+                elseif dt_min < 2000000 then
+                    local mah_max = 360.0 * 2000000.0 * 0.0000002778
+                    exp_mah_max = exp_mah_max + mah_max
+                    exp_wh_max = exp_wh_max + 0.001 * mah_max * 20.0
+                end
+                prev_before_us = t1
+                prev_after_us = t2
+                pulse_step = pulse_step + 1
+                return update, 20
+            else
+                pulse_done = true
+                gcs:send_named_float("EXP_MIN", exp_mah_min)
+                gcs:send_named_float("EXP_MAX", exp_mah_max)
+                gcs:send_named_float("WH_MIN", exp_wh_min)
+                gcs:send_named_float("WH_MAX", exp_wh_max)
+                gcs:send_text(6, "BATT_SCRIPT: pulse done")
+            end
+        end
+        send_state(0.0, nil, nil, nil)
+        return update, 50
+    elseif phase == 2 then
+        send_state(0.0, 1234, 0, 2)
+        return update, 50
+    elseif phase == 3 then
+        send_state(0.0, 1234, {fault_mask}, 2)
+        return update, 50
+    end
+    return update, 500
+end
+
+return update, 50
+"""
+        self.install_script_content_context("test_battmon_scripting.lua", script)
+        self.set_parameters({
+            "BATT2_MONITOR": 29,
+            "BATT2_CAPACITY": 1000,
+            "SCR_ENABLE": 1,
+            "SCR_USER1": 0,
+        })
+        self.reboot_sitl()
+        self.context_collect('STATUSTEXT')
+        self.set_message_rate_hz(mavutil.mavlink.MAVLINK_MSG_ID_BATTERY_STATUS, 20)
+
+        self.start_subtest("Baseline healthy scripted battery state")
+        self.wait_message_field_values('BATTERY_STATUS', {
+            "id": 1,
+            "battery_remaining": 75,
+            "current_consumed": 0,
+            "time_remaining": 0,
+            "fault_bitmask": 0,
+            "charge_state": mavutil.mavlink.MAV_BATTERY_CHARGE_STATE_OK,
+        }, timeout=15)
+
+        self.start_subtest("High-rate stepped current pulses integrate between 10Hz reads")
+        self.context_collect('NAMED_VALUE_FLOAT')
+        self.set_parameter("SCR_USER1", 1)
+        self.wait_statustext("BATT_SCRIPT: pulse done", check_context=True, timeout=15)
+        self.delay_sim_time(0.25, reason="allow 10Hz battery read to drain pending consumption")
+        self.drain_mav()
+        named = {
+            msg.name: msg.value
+            for msg in self.context_get().collections['NAMED_VALUE_FLOAT']
+        }
+        for key in ("EXP_MIN", "EXP_MAX", "WH_MIN", "WH_MAX"):
+            if key not in named:
+                raise NotAchievedException(f"Missing {key} named float, got {named}")
+        exp_mah_min = named["EXP_MIN"]
+        exp_mah_max = named["EXP_MAX"]
+        exp_wh_min = named["WH_MIN"]
+        exp_wh_max = named["WH_MAX"]
+        if exp_mah_min < 25:
+            raise NotAchievedException(f"Expected pulse total >= 25 mAh, got {exp_mah_min:.2f}")
+        m = self.wait_message_field_values('BATTERY_STATUS', {"id": 1}, timeout=10)
+        if not (exp_mah_min - 1 <= m.current_consumed <= exp_mah_max + 1):
+            raise NotAchievedException(
+                f"Expected current_consumed in [{exp_mah_min - 1:.2f}, {exp_mah_max + 1:.2f}] mAh, "
+                f"got {m.current_consumed}"
+            )
+        if not (exp_wh_min * 36.0 - 2 <= m.energy_consumed <= exp_wh_max * 36.0 + 2):
+            raise NotAchievedException(
+                f"Expected energy_consumed in [{exp_wh_min * 36.0 - 2:.2f}, {exp_wh_max * 36.0 + 2:.2f}] hJ, "
+                f"got {m.energy_consumed}"
+            )
+
+        self.start_subtest("Propagate time_remaining and charging_state to BATTERY_STATUS")
+        self.set_parameter("SCR_USER1", 2)
+        self.wait_message_field_values('BATTERY_STATUS', {
+            "id": 1,
+            "battery_remaining": 75,
+            "time_remaining": 1234,
+            "fault_bitmask": 0,
+            "charge_state": mavutil.mavlink.MAV_BATTERY_CHARGE_STATE_CHARGING,
+        }, timeout=10)
+
+        self.start_subtest("Fault bitmask overrides charging state with UNHEALTHY")
+        self.set_parameter("SCR_USER1", 3)
+        m = self.wait_message_field_values('BATTERY_STATUS', {
+            "id": 1,
+            "time_remaining": 1234,
+            "charge_state": mavutil.mavlink.MAV_BATTERY_CHARGE_STATE_UNHEALTHY,
+        }, timeout=10)
+        if m.fault_bitmask != fault_mask:
+            raise NotAchievedException(
+                f"Expected fault_bitmask={fault_mask:#x}, got {m.fault_bitmask:#x}"
+            )
+
+        self.start_subtest("Script timeout invalidates battery_remaining, time_remaining, and faults")
+        self.set_parameter("SCR_USER1", 4)
+        self.wait_message_field_values('BATTERY_STATUS', {
+            "id": 1,
+            "battery_remaining": -1,
+            "time_remaining": 0,
+            "fault_bitmask": 0,
+            "charge_state": mavutil.mavlink.MAV_BATTERY_CHARGE_STATE_UNHEALTHY,
+        }, timeout=15)
 
     def MAV_CMD_MISSION_START_p1_p2(self):
         '''make sure we deny MAV_CMD_MISSION_START if either p1 or p2 non-zero'''
