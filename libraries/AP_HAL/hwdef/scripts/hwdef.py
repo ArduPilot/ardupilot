@@ -538,6 +538,12 @@ class HWDef:
         wrapper = ''
         seen = set()
         max_instance = -1
+        # INSTANCE numbers the IMU slots, so a board uses it on all of its
+        # IMU lines or on none. AUX lines are probed after the slots.
+        untagged = [dev for dev in self.imu_list if not dev[-1].startswith(("INSTANCE:", "AUX:"))]
+        if untagged and any(dev[-1].startswith("INSTANCE:") for dev in self.imu_list):
+            self.error("IMU lines must all have INSTANCE or none, but these have none: %s" %
+                       ", ".join(" ".join(dev) for dev in untagged))
         for dev in self.imu_list:
             if self.seen_str(dev) in seen:
                 self.error("Duplicate IMU: %s" % self.seen_str(dev))
