@@ -175,11 +175,9 @@ public:
     static bool get_band_and_channel(uint16_t freq, VideoBand& band, uint8_t& channel);
 
     void set_configured_frequency_mhz(uint16_t freq) { _frequency_mhz.set_and_save_ifchanged(freq); }
-    void set_frequency_mhz(uint16_t freq) { _current_frequency = freq; }
     uint16_t get_frequency_mhz() const { return _current_frequency; }
     uint16_t get_configured_frequency_mhz() const { return _frequency_mhz; }
     bool update_frequency() const { return _defaults_set && _frequency_mhz != _current_frequency; }
-    void update_configured_frequency();
     // the VTX is not on the configured band, channel and frequency, and has not refused them
     bool update_tuning() const;
     // record the band and channel, or the frequency, that the VTX is on
@@ -242,19 +240,12 @@ public:
     bool update_power() const;
     // change the video power based on switch input
     void change_power(int8_t position);
-    // get the power "dac"
-    uint8_t get_configured_power_dac() const {
-        return _power_levels[find_current_power()].dac;
-    }
     // get / set the frequency band
-    void set_band(uint8_t band) { _current_band = band; }
     void set_configured_band(uint8_t band) { set_configured_tuning(_band, band); }
     uint8_t get_configured_band() const { return _band; }
     uint8_t get_band() const { return _current_band; }
     bool update_band() const { return _defaults_set && _band != _current_band; }
     // get / set the frequency channel
-    void set_channel(uint8_t channel) { _current_channel = channel; }
-    void update_configured_channel_and_band();
     void set_configured_channel(uint8_t channel) { set_configured_tuning(_channel, channel); }
     uint8_t get_configured_channel() const { return _channel; }
     uint8_t get_channel() const { return _current_channel; }
