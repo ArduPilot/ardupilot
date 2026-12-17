@@ -150,12 +150,13 @@
 
 #define DIV_ROUND_INT(x, d) ((x + d/2) / d)
 
-uint8_t Copter::calc_gyro_decimation(uint8_t gyro_decimation, uint16_t rate_hz)
+uint16_t Copter::calc_gyro_decimation(uint16_t gyro_rate_hz, uint8_t gyro_decimation, uint16_t rate_hz)
 {
-    return MAX(uint8_t(DIV_ROUND_INT(ins.get_raw_gyro_rate_hz() / gyro_decimation, rate_hz)), 1U);
+    return MAX(uint16_t(DIV_ROUND_INT(gyro_rate_hz / gyro_decimation, rate_hz)), 1U);
 }
 
-static inline bool run_decimated_callback(uint8_t decimation_rate, uint8_t& decimation_count)
+// the rate and count are 16 bit as the 10Hz logging is one loop in 400 at 4kHz
+static inline bool run_decimated_callback(uint16_t decimation_rate, uint16_t& decimation_count)
 {
     return decimation_rate > 0 && ++decimation_count >= decimation_rate;
 }
@@ -166,12 +167,14 @@ static inline bool run_decimated_callback(uint8_t decimation_rate, uint8_t& deci
 */
 void Copter::rate_controller_thread()
 {
-    uint8_t target_rate_decimation = constrain_int16(g2.att_decimation.get(), 1,
-                                                     DIV_ROUND_INT(ins.get_raw_gyro_rate_hz(), AP::scheduler().get_loop_rate_hz()));
-    uint8_t rate_decimation = target_rate_decimation;
-
     // set up the decimation rates
     RateControllerRates rates;
+    rates.gyro_instance = ins.get_rate_loop_gyro_instance();
+
+    uint8_t target_rate_decimation = constrain_int16(g2.att_decimation.get(), 1,
+                                                     MAX(DIV_ROUND_INT(ins.get_raw_gyro_rate_hz(rates.gyro_instance), AP::scheduler().get_loop_rate_hz()), 1));
+    uint8_t rate_decimation = target_rate_decimation;
+
     rate_controller_set_rates(rate_decimation, rates, false);
 
     uint32_t rate_loop_count = 0;
@@ -203,18 +206,18 @@ void Copter::rate_controller_thread()
 
     // run the filters at half the gyro rate
 #if HAL_LOGGING_ENABLED
-    uint8_t log_loop_count = 0;
+    uint16_t log_loop_count = 0;
 #endif
-    uint8_t main_loop_count = 0;
-    uint8_t filter_loop_count = 0;
+    uint16_t main_loop_count = 0;
+    uint16_t filter_loop_count = 0;
 
     // rate target ramp state, see the interpolation below
     Vector3f ang_vel_target_rads;
     Vector3f ang_vel_interp_start_rads;
     Vector3f ang_vel_interp_end_rads;
     uint32_t ang_vel_target_seq = 0;
-    uint8_t ang_vel_interp_count = 0;
-    uint8_t ang_vel_interp_steps = 0;
+    uint16_t ang_vel_interp_count = 0;
+    uint16_t ang_vel_interp_steps = 0;
 
     while (true) {
 
@@ -232,6 +235,27 @@ void Copter::rate_controller_thread()
             last_run_us = AP_HAL::micros();
             ang_vel_interp_steps = 0;
             continue;
+        }
+
+        // the gyro feeding the rate loop follows the AHRS primary, which can move in flight
+        // to an IMU with a different sample rate. keep the rate loop rate as close as possible
+        // to what it was, but no faster than the target, and redo everything that depends on
+        // the gyro rate. the instance is read once so that a change while waiting for a sample
+        // or checking the load below is picked up here on the next loop
+        const uint8_t gyro_instance = ins.get_rate_loop_gyro_instance();
+        const uint16_t gyro_rate_hz = ins.get_raw_gyro_rate_hz(gyro_instance);
+        if (gyro_instance != rates.gyro_instance) {
+            const uint16_t prev_gyro_rate_hz = MAX(ins.get_raw_gyro_rate_hz(rates.gyro_instance), 1U);
+            const uint8_t max_rate_decimation = MAX(DIV_ROUND_INT(gyro_rate_hz, AP::scheduler().get_loop_rate_hz()), 1);
+            target_rate_decimation = constrain_int16(g2.att_decimation.get(), 1, max_rate_decimation);
+            rate_decimation = constrain_int16(DIV_ROUND_INT(uint32_t(rate_decimation) * gyro_rate_hz, prev_gyro_rate_hz),
+                                              target_rate_decimation, max_rate_decimation);
+            rates.gyro_instance = gyro_instance;
+            rate_controller_set_rates(rate_decimation, rates, false);
+            // the load is measured again at the new rate
+            prev_loop_count = 0;
+            rate_loop_count = 0;
+            running_slow = 0;
         }
 
         // set up rate thread requirements
@@ -252,7 +276,7 @@ void Copter::rate_controller_thread()
 #endif
 
         // we must use multiples of the actual sensor rate
-        const float sensor_dt = 1.0f * rate_decimation / ins.get_raw_gyro_rate_hz();
+        const float sensor_dt = 1.0f * rate_decimation / gyro_rate_hz;
         const uint32_t now_us = AP_HAL::micros();
         const uint32_t dt_us = now_us - last_run_us;
         const float dt = dt_us * 1.0e-6;
@@ -277,7 +301,7 @@ void Copter::rate_controller_thread()
         // one main loop period instead, triggered by the target being republished rather than
         // by main_loop_count since the main loop runs asynchronously to this thread.
         if (rates.main_loop_rate > 1 && !ang_vel_body_rads.is_nan() && !ang_vel_body_rads.is_inf()) {
-            const uint8_t steps = rates.main_loop_rate;
+            const uint16_t steps = rates.main_loop_rate;
             if (steps != ang_vel_interp_steps) {
                 // start from the live target after the ramp was idle or the step count changed
                 ang_vel_interp_start_rads = ang_vel_interp_end_rads = ang_vel_body_rads;
@@ -362,7 +386,7 @@ void Copter::rate_controller_thread()
 
         // make sure we have the latest target rate
         target_rate_decimation = constrain_int16(g2.att_decimation.get(), 1,
-                                                 DIV_ROUND_INT(ins.get_raw_gyro_rate_hz(), AP::scheduler().get_loop_rate_hz()));
+                                                 MAX(DIV_ROUND_INT(gyro_rate_hz, AP::scheduler().get_loop_rate_hz()), 1));
         if (now_ms - last_notch_sample_ms >= 1000 || !was_using_rate_thread) {
             // update the PID notch sample rate at 1Hz if we are
             // enabled at runtime
@@ -395,15 +419,16 @@ void Copter::rate_controller_thread()
                 || (get_fast_rate_type() == FastRateType::FAST_RATE_FIXED_ARMED && !motors->armed())
                 || target_rate_decimation > rate_decimation)) {
             last_rate_check_ms = now_ms;
-            const uint32_t att_rate = ins.get_raw_gyro_rate_hz()/rate_decimation;
+            const uint32_t att_rate = gyro_rate_hz/rate_decimation;
             if (running_slow > 5 || AP::scheduler().get_extra_loop_us() > 0
 #if HAL_LOGGING_ENABLED
                 || AP::logger().in_log_download()
 #endif
                 || target_rate_decimation > rate_decimation) {
-                const uint8_t new_rate_decimation = MAX(rate_decimation + 1, target_rate_decimation);
-                const uint32_t new_attitude_rate = ins.get_raw_gyro_rate_hz() / new_rate_decimation;
-                if (new_attitude_rate > AP::scheduler().get_filtered_loop_rate_hz()) {
+                // 16 bit, as the divisor itself cannot go past 255
+                const uint16_t new_rate_decimation = MAX(rate_decimation + 1, target_rate_decimation);
+                const uint32_t new_attitude_rate = gyro_rate_hz / new_rate_decimation;
+                if (new_rate_decimation <= UINT8_MAX && new_attitude_rate > AP::scheduler().get_filtered_loop_rate_hz()) {
                     rate_decimation = new_rate_decimation;
                     rate_controller_set_rates(rate_decimation, rates, true);
                     prev_loop_count = rate_loop_count;
@@ -459,9 +484,11 @@ void Copter::rate_controller_filter_update()
 /*
   update rate controller rates and return the logging rate
 */
-void Copter::rate_controller_set_rates(uint8_t rate_decimation, RateControllerRates& rates, bool warn_cpu_high)
+void Copter::rate_controller_set_rates(uint8_t rate_decimation, RateControllerRates& rates, bool warn_cpu_high, uint16_t attitude_rate_hz)
 {
-    const uint32_t attitude_rate = ins.get_raw_gyro_rate_hz() / rate_decimation;
+    // rates.gyro_instance is the gyro the caller has decided on
+    const uint16_t gyro_rate_hz = ins.get_raw_gyro_rate_hz(rates.gyro_instance);
+    const uint32_t attitude_rate = (attitude_rate_hz > 0) ? attitude_rate_hz : gyro_rate_hz / rate_decimation;
     attitude_control->set_notch_sample_rate(attitude_rate);
     hal.rcout->set_dshot_rate(SRV_Channels::get_dshot_rate(), attitude_rate);
     motors->set_dt_s(1.0f / attitude_rate);
@@ -470,14 +497,14 @@ void Copter::rate_controller_set_rates(uint8_t rate_decimation, RateControllerRa
                     warn_cpu_high ? "high" : "normal", (unsigned) attitude_rate);
 #if HAL_LOGGING_ENABLED
     if (attitude_rate > 1000) {
-        rates.fast_logging_rate = calc_gyro_decimation(rate_decimation, 1000);   // 1Khz
+        rates.fast_logging_rate = calc_gyro_decimation(gyro_rate_hz, rate_decimation, 1000);   // 1Khz
     } else {
-         rates.fast_logging_rate = calc_gyro_decimation(rate_decimation, AP::scheduler().get_filtered_loop_rate_hz());
+         rates.fast_logging_rate = calc_gyro_decimation(gyro_rate_hz, rate_decimation, AP::scheduler().get_filtered_loop_rate_hz());
     }
-    rates.medium_logging_rate = calc_gyro_decimation(rate_decimation, 10);   // 10Hz
+    rates.medium_logging_rate = calc_gyro_decimation(gyro_rate_hz, rate_decimation, 10);   // 10Hz
 #endif
-    rates.main_loop_rate = calc_gyro_decimation(rate_decimation, AP::scheduler().get_filtered_loop_rate_hz());
-    rates.filter_rate = calc_gyro_decimation(rate_decimation, ins.get_raw_gyro_rate_hz() / 2);
+    rates.main_loop_rate = calc_gyro_decimation(gyro_rate_hz, rate_decimation, AP::scheduler().get_filtered_loop_rate_hz());
+    rates.filter_rate = calc_gyro_decimation(gyro_rate_hz, rate_decimation, gyro_rate_hz / 2);
 }
 
 // enable the fast rate thread using the provided decimation rate and record the new output rates
@@ -493,8 +520,10 @@ void Copter::enable_fast_rate_loop(uint8_t rate_decimation, RateControllerRates&
 void Copter::disable_fast_rate_loop(RateControllerRates& rates)
 {
     using_rate_thread = false;
-    uint8_t rate_decimation = calc_gyro_decimation(1, AP::scheduler().get_filtered_loop_rate_hz());
-    rate_controller_set_rates(rate_decimation, rates, false);
+    const uint8_t rate_decimation = MIN(calc_gyro_decimation(ins.get_raw_gyro_rate_hz(rates.gyro_instance), 1, AP::scheduler().get_filtered_loop_rate_hz()), UINT8_MAX);
+    // the rate controller runs at the main loop rate from here, which the
+    // gyro rate over a whole divisor need not be: 1kHz gives 333Hz for 400Hz
+    rate_controller_set_rates(rate_decimation, rates, false, AP::scheduler().get_loop_rate_hz());
     hal.rcout->force_trigger_groups(false);
     ins.disable_fast_rate_buffer();
 }
