@@ -341,7 +341,10 @@ void NavEKF3_core::setAidingMode()
         }
         case AID_ABSOLUTE: {
             // Find the minimum time without data required to trigger any check
-            uint16_t minTestTime_ms = MIN(frontend->tiltDriftTimeMax_ms, MIN(frontend->posRetryTimeNoVel_ms,frontend->posRetryTimeUseVel_ms));
+            uint16_t minTestTime_ms = frontend->gpsJamWaitTime_ms;
+            if (!(frontend->_options & (1U << 0))) {             
+                minTestTime_ms = MIN(frontend->tiltDriftTimeMax_ms, MIN(frontend->posRetryTimeNoVel_ms,frontend->posRetryTimeUseVel_ms));         
+            }   
 
             // Check if optical flow data is being used
             bool optFlowUsed = (imuSampleTime_ms - prevFlowFuseTime_ms <= minTestTime_ms);
@@ -400,10 +403,14 @@ void NavEKF3_core::setAidingMode()
             bool posAidLossCritical = false;
             if (!posAiding) {
                 uint16_t maxLossTime_ms;
-                if (!velAiding) {
-                    maxLossTime_ms = frontend->posRetryTimeNoVel_ms;
+                if (frontend->_options & (1U << 0)) {
+                    maxLossTime_ms = frontend->gpsJamWaitTime_ms;
                 } else {
-                    maxLossTime_ms = frontend->posRetryTimeUseVel_ms;
+                    if (!velAiding) {
+                        maxLossTime_ms = frontend->posRetryTimeNoVel_ms;
+                    } else {
+                        maxLossTime_ms = frontend->posRetryTimeUseVel_ms;
+                    }
                 }
                 posAidLossCritical =
 #if EK3_FEATURE_BEACON_FUSION
