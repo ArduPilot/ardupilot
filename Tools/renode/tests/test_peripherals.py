@@ -2,6 +2,7 @@
 
 """Exercise reset and flash behavior in Renode without vehicle firmware."""
 
+import json
 import os
 import re
 import subprocess
@@ -111,6 +112,116 @@ sysbus ReadDoubleWord 0x%X
        address, address, address + page_size - 4, address + page_size))
     assert output.count('0xFFFFFFFF') == 2, output
     assert '0x12345678' in output, output
+
+
+# runs in the Renode monitor: read the FIFO like the LSM6DSV driver
+LSM6DSV_FIFO_SCRIPT = '''
+import json
+from System.Reflection import BindingFlags
+from Antmicro.Renode.Core import EmulationManager
+
+imu = list(EmulationManager.Instance.CurrentEmulation.Machines)[0]["sysbus.spi1.imu"]
+private = BindingFlags.NonPublic | BindingFlags.Instance
+truth = imu.GetType().GetField("physics", private).GetValue(imu).Current
+
+
+def transfer(register, data):
+    values = [imu.Transmit(register)] + [imu.Transmit(value) for value in data]
+    imu.FinishTransmission()
+    return [int(value) for value in values[1:]]
+
+
+def poll():
+    status = transfer(0x80 | 0x1B, [0, 0])
+    raw = transfer(0x80 | 0x78, [0] * 7 * (status[0] | (status[1] & 1) << 8))
+    words = []
+    for start in range(0, len(raw), 7):
+        axes = [raw[start + 1 + 2 * axis] | raw[start + 2 + 2 * axis] << 8 for axis in range(3)]
+        words.append([raw[start] >> 3] + [axis - 65536 if axis > 32767 else axis for axis in axes])
+    return words
+
+
+result = {}
+transfer(0x09, [0x99])  # FIFO_CTRL3: batch gyro and low-g accel
+transfer(0x0A, [0x06])  # FIFO_CTRL4: continuous mode
+result["low_g_only"] = poll()
+transfer(0x4E, [0xA4])  # CTRL1_XL_HG: output on, 960 Hz code (1 kHz in HAODR), 320 g, as the driver sets it
+result["not_batched"] = poll()
+transfer(0x0B, [0x08])  # COUNTER_BDR_REG1: batch the high-g accel
+result["rest"] = [poll() for _ in range(50)]
+truth.SpecificForceMS2[0] = 100 * 9.80665
+result["impact"] = [poll() for _ in range(2)]
+transfer(0x0B, [0x00])
+result["stopped"] = poll()
+truth.GyroRadS[0] = 10.0
+for ctrl6 in 0x0C, 0x0D:
+    transfer(0x15, [ctrl6])
+    result["gyro_%02x" % ctrl6] = poll()[0][1]
+print("RESULT " + json.dumps(result))
+'''
+
+
+def lsm6dsv_fifo(tmp_path, renode, whoami):
+    platform = tmp_path / 'imu.repl'
+    platform.write_text('''
+spi1: SPI.STM32SPI @ sysbus 0x40013000
+imu: Sensors.AP_RegisterIMU @ spi1
+    whoAmI: 0x%02X
+''' % whoami)
+    script = tmp_path / 'fifo.py'
+    script.write_text(LSM6DSV_FIFO_SCRIPT)
+    peripherals = HERE / 'peripherals'
+    output = renode('''
+include @%s
+include @%s
+include @%s
+mach create
+machine LoadPlatformDescription @%s
+include @%s
+''' % (peripherals / 'common/AP_Physics.cs', peripherals / 'common/AP_BoardThermal.cs',
+       peripherals / 'sensors/AP_RegisterIMU.cs', platform, script))
+    match = re.search(r'^RESULT (.*)$', output, re.M)
+    assert match, output
+    return json.loads(match.group(1))
+
+
+GYRO_TAG, ACCEL_TAG, HIGH_G_TAG = 0x01, 0x02, 0x1D
+
+
+def fifo_tags(words):
+    return [word[0] for word in words]
+
+
+def test_lsm6dsk320x_high_g_fifo(tmp_path, renode):
+    result = lsm6dsv_fifo(tmp_path, renode, 0x75)
+    for phase in 'low_g_only', 'not_batched', 'stopped':
+        assert fifo_tags(result[phase]) == [GYRO_TAG, ACCEL_TAG], phase
+
+    # in HAODR mode the high-g accel runs at the low-g rate
+    rest = [word for words in result['rest'] for word in words]
+    assert fifo_tags(rest).count(ACCEL_TAG) == 50
+    assert fifo_tags(rest).count(HIGH_G_TAG) == 50
+
+    # 100 g saturates the low-g reading and not the high-g one
+    impact = {word[0]: word[1:] for words in result['impact'] for word in words}
+    assert impact[ACCEL_TAG][0] == 32767
+    assert impact[HIGH_G_TAG][0] * 0.010417 == pytest.approx(100, abs=0.5)
+    # at rest the two differ by an offset for the driver to learn
+    high_g = next(word for word in rest if word[0] == HIGH_G_TAG)
+    low_g = next(word for word in rest if word[0] == ACCEL_TAG)
+    offset_g = [high * 0.010417 - low * 16 / 32768 for high, low in zip(high_g[1:], low_g[1:])]
+    assert all(0.05 < abs(axis) < 0.5 for axis in offset_g)
+
+    # 2000 dps and 4000 dps
+    assert result['gyro_0c'] == pytest.approx(2 * result['gyro_0d'], abs=1)
+
+
+def test_lsm6dsv16x_has_no_high_g_fifo(tmp_path, renode):
+    result = lsm6dsv_fifo(tmp_path, renode, 0x70)
+    words = [word for words in result['rest'] + result['impact'] for word in words]
+    assert HIGH_G_TAG not in fifo_tags(words)
+    # 0x0C is 4000 dps on this part
+    assert result['gyro_0d'] == pytest.approx(2 * result['gyro_0c'], abs=1)
 
 
 @pytest.mark.parametrize('blocked_write', [False, True])
