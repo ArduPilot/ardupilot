@@ -14934,6 +14934,83 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
            with harmonic matching of the first harmonic."""
         self.test_gyro_fft_harmonic(True)
 
+    def gyro_fft_sample_rate_check(self, imu, nominal_rate_hz):
+        '''hover with SIM_IMU_RATE_ERR 3 and check the FFT finds the 250Hz tone on the given IMU'''
+        self.reboot_sitl()
+        # the FFT stops following the measured rate once armed, and the INS takes
+        # HAL_INS_CONVERGANCE_MS (30s) to converge on it
+        self.assert_receive_message('SYSTEM_TIME', condition='SYSTEM_TIME.time_boot_ms>30000', timeout=120)
+        self.takeoff(10, mode="ALT_HOLD")
+        tstart, tend, hover_throttle = self.hover_for_interval(15)
+        self.do_RTL()
+
+        mlog = self.dfreader_for_current_onboard_log()
+        rates = []
+        while True:
+            m = mlog.recv_match(
+                type='IMU',
+                blocking=False,
+                condition="IMU.I==%u and IMU.TimeUS>%u and IMU.TimeUS<%u" % (imu, tstart * 1.0e6, tend * 1.0e6))
+            if m is None:
+                break
+            rates.append(m.GHz)
+        # the simulated clock error has to have taken effect for the test to mean anything
+        measured_rate_hz = numpy.median(numpy.asarray(rates))
+        if not abs(measured_rate_hz - nominal_rate_hz * 1.03) <= nominal_rate_hz * 0.005:
+            raise NotAchievedException("IMU%u measured at %.1fHz" % (imu, measured_rate_hz))
+
+        pkAvg, nmessages = self.extract_median_FTN1_PkAvg_from_current_onboard_log(tstart, tend)
+        self.progress("IMU%u at %.0fHz: onboard FFT found the 250Hz tone at %.1fHz (%d FTN1 messages)" %
+                      (imu, measured_rate_hz, pkAvg, nmessages))
+        if nmessages < 100:
+            raise NotAchievedException("Only %d FTN1 messages in the hover" % nmessages)
+        # 1%, against the 3% the registered rate would put it out by
+        if not abs(pkAvg - 250) <= 2.5:
+            raise NotAchievedException("FFT found the 250Hz tone at %.1fHz" % pkAvg)
+
+    def GyroFFTSampleRate(self):
+        """The gyro FFT reports frequencies at the measured sample rate of the gyro it analyses, not its nominal one."""
+        # a gyro whose clock runs 3% fast samples at 1030Hz against the 1kHz it registers;
+        # the FFT, taking the registered rate at boot, would read a 250Hz tone at 242.7Hz
+        self.set_parameters({
+            "AHRS_EKF_TYPE": 10,
+            "EK2_ENABLE": 0,
+            "EK3_ENABLE": 0,
+            "INS_FAST_SAMPLE": 0,
+            "LOG_BITMASK": 958,
+            "LOG_DISARMED": 0,
+            "SIM_DRIFT_SPEED": 0,
+            "SIM_DRIFT_TIME": 0,
+            "SIM_GYR1_RND": 20,
+            "SIM_GYR2_RND": 20,
+            "SIM_VIB_FREQ_X": 250,
+            "SIM_VIB_FREQ_Y": 250,
+            "SIM_VIB_FREQ_Z": 250,
+            "SIM_IMU_RATE_ERR": 3,
+            "FFT_ENABLE": 1,
+            "FFT_MINHZ": 100,
+            "FFT_MAXHZ": 350,
+            "FFT_SNR_REF": 10,
+            "FFT_WINDOW_SIZE": 256,
+            "FFT_WINDOW_OLAP": 0.75,
+            "FFT_SAMPLE_MODE": 0,
+        })
+        self.start_subtest("First IMU")
+        self.gyro_fft_sample_rate_check(0, 1000)
+
+        # the FFT analyses the primary gyro; with EKF3 core 1 primary that is the second
+        # IMU, which SITL samples at 760Hz, so the first IMU's rate would read 250Hz at 329Hz.
+        # Only the second IMU carries the tone, so finding it shows which gyro was analysed
+        self.start_subtest("Second IMU primary")
+        self.set_parameters({
+            "AHRS_EKF_TYPE": 3,
+            "EK3_ENABLE": 1,
+            "EK3_IMU_MASK": 3,
+            "EK3_PRIMARY": 1,
+            "SIM_GYR1_RND": 0,
+        })
+        self.gyro_fft_sample_rate_check(1, 760)
+
     def GyroFFT(self):
         """Use dynamic harmonic notch to control motor noise."""
         # basic gyro sample rate test
@@ -28866,6 +28943,7 @@ return update, 2000
             self.mission_NAV_LOITER_TURNS_ccw,
             self.mission_NAV_LOITER_TURNS_speed,
             Test(self.GyroFFT, attempts=1, speedup=8),
+            Test(self.GyroFFTSampleRate, speedup=8),
             self.CompassReordering,
             self.GSF_reset,
             self.MAV_CMD_DO_SET_HOME_bad_location,
