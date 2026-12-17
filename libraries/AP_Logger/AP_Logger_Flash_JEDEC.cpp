@@ -63,6 +63,7 @@ extern const AP_HAL::HAL& hal;
 #define JEDEC_ID_FMSH_FM25Q128A        0xA14018
 #define JEDEC_ID_FMSH_FM25Q256         0xA14019
 #define JEDEC_ID_XTX_XT25F128F         0x0B4018
+#define JEDEC_ID_XTX_XT25F256B         0x0B4019
 #define JEDEC_ID_GIANTEC_GT25Q64EZ     0x1C7117
 #define JEDEC_ID_GIANTEC_GT25Q128EZ    0x1C7118
 #define JEDEC_ID_GIANTEC_GT25Q256EZ    0xC44019
@@ -169,6 +170,7 @@ bool AP_Logger_Flash_JEDEC::getSectorCount(void)
     case JEDEC_ID_FMSH_FM25Q256:
     case JEDEC_ID_MACRONIX_MX25L25635E:
     case JEDEC_ID_GIANTEC_GT25Q256EZ:
+    case JEDEC_ID_XTX_XT25F256B:
         blocks = 512;
         df_PagePerBlock = 256;
         df_PagePerSector = 16;
