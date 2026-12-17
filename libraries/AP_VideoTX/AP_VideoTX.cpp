@@ -555,25 +555,6 @@ void AP_VideoTX::set_configured_tuning(AP_Int8 &param, uint8_t value)
     }
 }
 
-// update the configured frequency to match the channel and band
-void AP_VideoTX::update_configured_frequency()
-{
-    _frequency_mhz.set_and_save(get_frequency_mhz(_band, _channel));
-}
-
-// update the configured channel and band to match the frequency
-void AP_VideoTX::update_configured_channel_and_band()
-{
-    VideoBand band;
-    uint8_t channel;
-    if (get_band_and_channel(_frequency_mhz, band, channel)) {
-        _band.set_and_save(band);
-        _channel.set_and_save(channel);
-    } else {
-        update_configured_frequency();
-    }
-}
-
 bool AP_VideoTX::is_tuning_taken_up() const
 {
     return _tuning_index == uint8_t(_band * VTX_MAX_CHANNELS + _channel) && _num_selected == _num_taken_up;
