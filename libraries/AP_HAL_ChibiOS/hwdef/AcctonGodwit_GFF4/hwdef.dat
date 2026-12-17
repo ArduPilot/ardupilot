@@ -178,13 +178,9 @@ define HAL_LOGGING_DATAFLASH_DRIVER AP_Logger_W25NXX
 BARO DPS310 I2C:0:0x77
 
 # Compass (IST8310 on I2C1, addr 0x0C, and probe external compasses)
-# I2C1 is also the external I2C connector (HAL_I2C_INTERNAL_MASK 0), so the
-# generic external IST8310 probe would claim the onboard chip at 0x0C as an
-# external compass with the default rotation before the COMPASS line below is
-# reached. Disable the generic IST8310 external probe and list the onboard chip
-# and the usual external GPS/compass address (0x0E) explicitly.
+# I2C1 also serves the external connector; use the native IST8310 auto-probe defaults.
 define AP_COMPASS_PROBING_ENABLED 1
-define AP_COMPASS_IST8310_EXTERNAL_BUS_PROBING_ENABLED 0
+define AP_COMPASS_IST8310_EXTERNAL_BUS_PROBING_ENABLED 1
 COMPASS IST8310 I2C:0:0x0C false ROTATION_YAW_270
 COMPASS IST8310 I2C:ALL_EXTERNAL:0x0E true ROTATION_PITCH_180
 
@@ -208,3 +204,6 @@ DMA_PRIORITY ADC1 TIM8* SPI1* TIM3* SPI2* SPI3*
 
 # Flash size optimization for 1MB STM32F405
 include ../include/minimize_fpv_osd.inc
+
+undef AP_BARO_PROBE_EXTERNAL_I2C_BUSES
+define AP_BARO_PROBE_EXTERNAL_I2C_BUSES 1
