@@ -782,6 +782,9 @@ bool AP_InertialSensor_LSM6DSV::consume_fifo_word(FifoFrame &frame, SampleFrame 
     frame.tag_count = decode_fifo_tag_count(raw.tag);
 
     if (!fifo_tag_supported_for_primary(frame.tag)) {
+        // skipped, but it may be a damaged low-g word, so a waiting high-g
+        // word can no longer be paired
+        _high_g_fresh = false;
         return true;
     }
 
