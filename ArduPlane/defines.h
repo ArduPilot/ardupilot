@@ -168,6 +168,7 @@ enum FlightOptions {
     FLAP_ACTUAL_SPEED = (1<<15),
     ENABLE_FULL_AERO_LF_ROLL_LIMITS = (1<<16),
     RESET_ALT_OFFSET = (1<<17),
+    GCS_REPORT_AUTO_RTL_AS_AUTO = (1<<18),
 };
 
 enum CrowFlapOptions {

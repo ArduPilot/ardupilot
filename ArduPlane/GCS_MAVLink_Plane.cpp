@@ -109,6 +109,13 @@ uint8_t GCS_MAVLINK_Plane::base_mode() const
 
 uint32_t GCS_Plane::custom_mode() const
 {
+    // for ground stations which do not know of Auto RTL, it flies the mission as AUTO does.
+    // Only what is reported is changed here. The mode's mode_number() must stay as Auto RTL as it
+    // is also used to tell the two modes apart in the failsafes, mode switching, logging and scripting
+    if ((plane.control_mode == &plane.mode_auto_rtl) &&
+        plane.flight_option_enabled(FlightOptions::GCS_REPORT_AUTO_RTL_AS_AUTO)) {
+        return Mode::Number::AUTO;
+    }
     return plane.control_mode->mode_number();
 }
 

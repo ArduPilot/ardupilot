@@ -1108,6 +1108,7 @@ const AP_Param::GroupInfo ParametersG2::var_info[] = {
     // @Bitmask: 15: Enable autoflap in manual modes and use minimum of target and actual speed for flap setting
     // @Bitmask: 16: Enable full aerodynamic load factor-based roll limits when an airspeed sensor is enabled and AIRSPEED_STALL is set
     // @Bitmask: 17: Reset ALT_OFFSET on flight mode or AUTO waypoint changes
+    // @Bitmask: 18: Report Auto RTL mode to the GCS as AUTO mode - this is for compatibility where the GCS reports the new mode as unknown
     // @User: Advanced
     AP_GROUPINFO("FLIGHT_OPTIONS", 13, ParametersG2, flight_options, 0),
 
