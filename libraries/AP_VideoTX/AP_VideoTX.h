@@ -201,7 +201,6 @@ public:
     void reply_received(bool certain);
     // requests sent since the VTX last answered
     uint8_t get_num_unanswered() const { return _unanswered; }
-    void clear_unanswered() { _unanswered = 0; }
 
     // get / set power level
     void set_power_mw(uint16_t power);
