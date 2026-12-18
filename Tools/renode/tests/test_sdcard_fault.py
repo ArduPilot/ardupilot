@@ -4,16 +4,19 @@
 
 """Run CubeOrangePlus QuadPlane with a failing microSD card.
 
-The card fails in one of three ways, emulated by AP_STM32H7_SDMMC: reads
-never return data (read), writes are never taken (write), or no command is
-answered (unresponsive). The firmware must give up on the card and keep
-running instead of waiting for it forever.
+The card fails in one of four ways, emulated by AP_STM32H7_SDMMC: reads
+never return data (read), writes are never taken (write), no command is
+answered (unresponsive), or none is at full clock speed (slowdown). The
+firmware must give up on the card and keep running instead of waiting for it
+forever.
 
 boot-read            the card fails from power-up; the vehicle must finish
 boot-write           booting at most 10 s later than with a working card,
 boot-unresponsive    keep running, and report nothing a boot with a working
                      card doesn't, apart from what needs the card (logging,
                      scripts, terrain)
+boot-slowdown        the card works only with BRD_SD_SLOWDOWN set; as above,
+                     and the message interval files on it must be used
 flight-read          the card fails during a VTOL flight; the vehicle lands,
 flight-write         keeps its main loop running throughout, and still
 flight-unresponsive  answers a log list request after landing
@@ -28,6 +31,7 @@ import time
 
 from pathlib import Path
 
+from pyfatfs.PyFatFS import PyFatFS
 from pymavlink import mavutil
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -44,6 +48,7 @@ BOOT_SCENARIOS = {
     'boot-read': 'read',
     'boot-write': 'write',
     'boot-unresponsive': 'unresponsive',
+    'boot-slowdown': 'fast-clock',
 }
 # flight scenario: AP_STM32H7_SDMMC property switched on in flight
 FLIGHT_SCENARIOS = {
@@ -69,6 +74,12 @@ FAILURE_TEXTS = (
     'CRITICAL Deadlock',
     'Internal Errors',
 )
+# slows the card clock below the limit of the fast-clock fault
+SD_SLOWDOWN = 8
+# a message that is in no stream, so only an interval file makes it periodic
+INTERVAL_FILE_MESSAGE_ID = mavutil.mavlink.MAVLINK_MSG_ID_AUTOPILOT_VERSION
+INTERVAL_FILE_LINE = '%u 1000\n' % INTERVAL_FILE_MESSAGE_ID
+MIN_INTERVAL_FILE_MESSAGES = 10
 TAKEOFF_ALTITUDE = 40
 FAULT_ALTITUDE = 10
 # longest gap between ATTITUDE messages, which the main loop sends; a main
@@ -114,12 +125,24 @@ def check_texts(name, texts):
         raise RuntimeError('%s: %s' % (name, failures[0]))
 
 
-def run_boot(args, root, name, output_dir, fault):
+def prepare_slowdown_card(state_dir):
+    '''Put message interval files on the card. The channel number depends on
+    the board's serial ports, so cover all of them.'''
+    with PyFatFS(str(state_dir / 'sdcard.img')) as filesystem:
+        for channel in range(8):
+            filesystem.writetext('/message-intervals-chan%u.txt' % channel,
+                                 INTERVAL_FILE_LINE)
+
+
+def run_boot(args, root, name, output_dir, fault, state_dir=None):
     '''Boot with the given card fault (None: working card) and return what
-    the vehicle reported: compared texts, the final sensor health and when
-    boot completed.'''
-    state_dir = output_dir / name
-    state_dir.mkdir(parents=True)
+    the vehicle reported: compared texts, the final sensor health, when boot
+    completed, the longest main loop gap and how many of the message in the
+    interval files arrived. A boot with a working card leaves
+    BRD_SD_SLOWDOWN set in its state directory.'''
+    if state_dir is None:
+        state_dir = output_dir / name
+        state_dir.mkdir(parents=True)
     log_path = output_dir / ('%s-renode.log' % name)
     uart_port = common.unused_tcp_port()
     monitor_port = common.unused_tcp_port()
@@ -160,10 +183,12 @@ def run_boot(args, root, name, output_dir, fault):
         texts = set()
         ready_ms = None
         sys_status = None
+        interval_file_messages = 0
         while ready_ms is None or watch.last_boot_ms < ready_ms + RUN_AFTER_READY_MS:
             message = common.recv_match(
                 connection, renode, log_path,
-                ['STATUSTEXT', 'SYS_STATUS', 'ATTITUDE', 'SYSTEM_TIME'], deadline)
+                ['STATUSTEXT', 'SYS_STATUS', 'ATTITUDE', 'SYSTEM_TIME',
+                 'AUTOPILOT_VERSION'], deadline)
             if message.get_type() == 'STATUSTEXT':
                 if message.severity <= COMPARED_SEVERITY:
                     texts.add(re.sub(r'[0-9][0-9.]*', '#', message.text))
@@ -174,15 +199,26 @@ def run_boot(args, root, name, output_dir, fault):
                     print('%s: boot completed at %u ms' % (name, ready_ms), flush=True)
             elif message.get_type() == 'SYS_STATUS':
                 sys_status = message
+            elif message.get_type() == 'AUTOPILOT_VERSION':
+                interval_file_messages += 1
             watch.update(message)
         if sys_status is None:
             raise RuntimeError('%s: no SYS_STATUS received' % name)
         if fault is not None:
             connect_monitor(client, renode, log_path, deadline)
             check_fault_triggered(client, name)
+        else:
+            common.set_parameter(connection, renode, log_path,
+                                 'BRD_SD_SLOWDOWN', SD_SLOWDOWN, timeout=60)
+            # parameters are saved to FRAM in the background
+            saved_ms = watch.last_boot_ms + 5000
+            while watch.last_boot_ms < saved_ms:
+                watch.update(common.recv_match(
+                    connection, renode, log_path, ['ATTITUDE', 'STATUSTEXT'], deadline))
         unhealthy = (sys_status.onboard_control_sensors_enabled &
                      ~sys_status.onboard_control_sensors_health)
-        return texts, unhealthy, ready_ms, watch.max_attitude_gap_ms
+        return (texts, unhealthy, ready_ms, watch.max_attitude_gap_ms,
+                interval_file_messages)
     finally:
         client.close()
         if connection is not None:
@@ -191,8 +227,13 @@ def run_boot(args, root, name, output_dir, fault):
 
 
 def run_boot_scenario(args, root, name, output_dir, reference):
-    texts, unhealthy, ready_ms, max_gap_ms = run_boot(
-        args, root, name, output_dir, BOOT_SCENARIOS[name])
+    state_dir = None
+    if name == 'boot-slowdown':
+        # boot again with the parameters and card of the working card boot
+        state_dir = output_dir / 'boot-working-card'
+        prepare_slowdown_card(state_dir)
+    texts, unhealthy, ready_ms, max_gap_ms, interval_file_messages = run_boot(
+        args, root, name, output_dir, BOOT_SCENARIOS[name], state_dir)
     reference_texts, reference_unhealthy, reference_ready_ms = reference
     if ready_ms > reference_ready_ms + MAX_EXTRA_BOOT_MS:
         raise RuntimeError('%s: boot took %u ms, %u ms with a working card' %
@@ -205,6 +246,10 @@ def run_boot_scenario(args, root, name, output_dir, reference):
     if new_unhealthy:
         raise RuntimeError('%s: sensors unhealthy that are healthy with a '
                            'working card: 0x%x' % (name, new_unhealthy))
+    if (name == 'boot-slowdown' and
+            interval_file_messages < MIN_INTERVAL_FILE_MESSAGES):
+        raise RuntimeError('%s: the message interval files were not used, the '
+                           'card was mounted too late' % name)
     print('%s: passed, boot %u ms (%u ms with a working card), longest main '
           'loop gap %u ms' % (name, ready_ms, reference_ready_ms, max_gap_ms),
           flush=True)
@@ -443,7 +488,7 @@ def main():
                 run_flight_scenario(args, root, name, output_dir)
                 continue
             if reference is None:
-                texts, unhealthy, ready_ms, _ = run_boot(
+                texts, unhealthy, ready_ms, _, _ = run_boot(
                     args, root, 'boot-working-card', output_dir, None)
                 reference = (texts, unhealthy, ready_ms)
                 print('boot-working-card: reported %s, unhealthy 0x%x' % (

@@ -19,7 +19,7 @@
 // command for block I/O, but writes it before the command for short
 // card-register reads, so either write can complete the setup.
 //
-// Three faults emulate a failing card. Set them from the monitor, before
+// Four faults emulate a failing card. Set them from the monitor, before
 // the firmware starts (run.py --sdcard-fault) or while it runs; a card that
 // has failed stays failed.
 //
@@ -32,6 +32,9 @@
 // completes ACMD41.
 // Unresponsive: the card stops answering, as if it died or was pulled out.
 // Every command ends in CTIMEOUT and a data transfer in DTIMEOUT.
+// FastClockFault: the card is unresponsive while its clock is faster than
+// FastClockLimitHz, and works below it, like a card that needs
+// BRD_SD_SLOWDOWN.
 //
 using System;
 using Antmicro.Renode.Core;
@@ -111,6 +114,11 @@ namespace Antmicro.Renode.Peripherals.SD
             }
         }
 
+        // Answer only while the card clock is at most FastClockLimitHz.
+        public bool FastClockFault { get; set; }
+
+        public long FastClockLimitHz { get; set; } = 10000000;
+
         // True once the firmware has run into one of the faults.
         public bool FaultTriggered => stuckCardState != 0 || unresponsiveSeen;
 
@@ -132,7 +140,7 @@ namespace Antmicro.Renode.Peripherals.SD
             {
                 stuckCardState = CardStateData;
             }
-            if(stuckCardState != 0 || unresponsive)
+            if(stuckCardState != 0 || Silent)
             {
                 ScheduleDataTimeout();
                 return;
@@ -152,7 +160,7 @@ namespace Antmicro.Renode.Peripherals.SD
 
         private void CheckCommandFaults()
         {
-            if(unresponsive)
+            if(Silent)
             {
                 unresponsiveSeen = true;
             }
@@ -162,7 +170,7 @@ namespace Antmicro.Renode.Peripherals.SD
             {
                 stuckCardState = CardStateReceive;
             }
-            if(isWrite && (stuckCardState != 0 || unresponsive))
+            if(isWrite && (stuckCardState != 0 || Silent))
             {
                 // the data is never taken, PumpIdma leaves it in memory
                 ScheduleDataTimeout();
@@ -175,7 +183,7 @@ namespace Antmicro.Renode.Peripherals.SD
             {
                 value |= DataTimeoutFlag;
             }
-            if(unresponsive)
+            if(Silent)
             {
                 value &= ~(CommandCrcFailFlag | CommandResponseFlag | CommandSentFlag |
                            DataEndFlag | DataBlockEndFlag);
@@ -206,8 +214,7 @@ namespace Antmicro.Renode.Peripherals.SD
         private void ScheduleDataTimeout()
         {
             var id = ++transfer;
-            var divider = RegistersCollection.Read(ClockControl) & ClockDividerMask;
-            var cardClockHz = divider == 0 ? KernelClockHz : KernelClockHz / (2 * divider);
+            var cardClockHz = CardClockHz;
             var dataTime = RegistersCollection.Read(DataTimer);
             var delayUs = Math.Max(1UL, (ulong)dataTime * 1000000UL / (ulong)cardClockHz);
             machine.ScheduleAction(TimeInterval.FromMicroseconds(delayUs), _ =>
@@ -250,12 +257,24 @@ namespace Antmicro.Renode.Peripherals.SD
                 machine.GetSystemBus(this).WriteDoubleWord(address, ReadBuffer());
                 address += 4;
             }
-            while(stuckCardState == 0 && !unresponsive && WriteDataLeft >= 4)
+            while(stuckCardState == 0 && !Silent && WriteDataLeft >= 4)
             {
                 WriteBuffer(machine.GetSystemBus(this).ReadDoubleWord(address));
                 address += 4;
             }
         }
+
+        private long CardClockHz
+        {
+            get
+            {
+                var divider = RegistersCollection.Read(ClockControl) & ClockDividerMask;
+                return divider == 0 ? KernelClockHz : KernelClockHz / (2 * divider);
+            }
+        }
+
+        private bool Silent => unresponsive ||
+                               (FastClockFault && CardClockHz > FastClockLimitHz);
 
         private readonly IMachine machine;
         private bool idmaEnabled;
