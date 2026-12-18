@@ -27,12 +27,10 @@
 #include <AP_HAL/utility/RingBuffer.h>
 #include "AP_VideoTX.h"
 
+#define VTX_TRAMP_POWER_COUNT 5
+
 #define VTX_TRAMP_MIN_FREQUENCY_MHZ 1000             //min freq in MHz
 #define VTX_TRAMP_MAX_FREQUENCY_MHZ 5999             //max freq in MHz
-// Maximum number of requests sent to try a config change
-// Some VTX fail to respond to every request (like Matek FCHUB-VTX) so
-// we sometimes need multiple retries to get the VTX to respond.
-#define VTX_TRAMP_MAX_RETRIES (20)
 // Race lock - settings can't be changed
 #define TRAMP_CONTROL_RACE_LOCK (0x01)
 
@@ -74,7 +72,10 @@ private:
     void send_query(uint8_t cmd);
     void process_requests();
     bool is_device_ready();
-    void set_frequency(uint16_t freq);
+    // whether the VTX covers a frequency
+    bool is_valid_frequency(uint16_t freq) const;
+    // send the next change the VTX needs, false if there is none
+    bool send_change();
     // change baud automatically when request-response fails many times
     void update_baud_rate();
 
@@ -120,25 +121,12 @@ private:
     uint8_t cur_control_mode;
     bool _act_power_warned;
 
-    // statistics
-    uint16_t _packets_sent;
-    uint16_t _packets_rcvd;
-
     // value for current baud adjust
     int32_t _smartbaud = VTX_TRAMP_UART_BAUD;
     enum class AutobaudDirection {
         UP = 1,
         DOWN = -1
     } _smartbaud_direction = AutobaudDirection::DOWN;
-
-    // Retry count
-    uint8_t retry_count = VTX_TRAMP_MAX_RETRIES;
-
-    // retry counter only re-arms when one of these changes
-    uint16_t _last_conf_freq;
-    uint16_t _last_conf_power;
-    uint16_t _last_conf_options;
-    bool _power_warn_pending;
 
     // Receive state machine
     enum class ReceiveState {
