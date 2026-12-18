@@ -994,8 +994,14 @@ void AP_InertialSensor_Invensensev3::set_filter_and_scaling(void)
           producing constant output which causes a DC gyro bias
         */
         const uint8_t v = register_read(INV3REG_42XXX_INTF_CONFIG1);
+        /*
+          also clear RTC_MODE (bit 2) unless we set it below. The sensor
+          keeps it through an MCU reset, so after firmware that clocked
+          it from CLKIN it would wait for a clock that isn't there and
+          never produce a sample
+        */
 #if defined(INVENSENSEV3_CLKIN_BITMASK)
-        uint8_t intf_config1 = (v & 0x3F) | 0x40;
+        uint8_t intf_config1 = (v & 0x3B) | 0x40;
         // we only support setting RTC mode on IIM42652 now
         if ((INVENSENSEV3_CLKIN_BITMASK & (1U << gyro_instance)) && (inv3_type == Invensensev3_Type::IIM42652)) {
             intf_config1 |= 0x04;   // enable RTC mode
@@ -1009,7 +1015,7 @@ void AP_InertialSensor_Invensensev3::set_filter_and_scaling(void)
 
         register_write(INV3REG_42XXX_INTF_CONFIG1, intf_config1, true);
 #else
-        register_write(INV3REG_42XXX_INTF_CONFIG1, (v & 0x3F) | 0x40, true);
+        register_write(INV3REG_42XXX_INTF_CONFIG1, (v & 0x3B) | 0x40, true);
 #endif
         break;
     }
