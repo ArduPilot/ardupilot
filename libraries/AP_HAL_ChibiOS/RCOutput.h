@@ -290,6 +290,8 @@ public:
       trigger send of serial LED data
      */
     bool serial_led_send(const uint16_t chan) override;
+#else
+    using AP_HAL::RCOutput::serial_led_send;
 #endif
     /*
       rcout thread
