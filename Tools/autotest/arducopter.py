@@ -28675,6 +28675,1370 @@ return update, 2000
         self.start_subtest("restart with fewer parameters")
         add_and_check([2], [2], [5, 7])
 
+    def start_simulated_vtx(self, vtx_class, serial_protocol, sitl_args=[], speedup=4, **vtx_kwargs):
+        """restart SITL with a simulated VTX on serial5, on R3 at 25mW"""
+        self.set_parameters({
+            "SERIAL5_PROTOCOL": serial_protocol,
+            "VTX_ENABLE": 1,
+        })
+        self.set_parameters({
+            "VTX_BAND": 4,
+            "VTX_CHANNEL": 2,
+            "VTX_FREQ": 5732,
+            "VTX_POWER": 25,
+        })
+        port = self.spare_network_port()
+        self.customise_SITL_commandline([
+            "--serial5=tcp:%u" % port  # serial5 listens on localhost port
+        ] + sitl_args)
+        # the VTX answers in real time, within about 10ms
+        self.context_set_speedup(speedup)
+        vtx = vtx_class(("127.0.0.1", port), **vtx_kwargs)
+        try:
+            self.context_collect("STATUSTEXT")
+            self.delay_sim_time(10, reason="VTX to be found")
+        except Exception:
+            # the VTX has a thread of its own, which the caller is not yet
+            # in a position to stop
+            vtx.close()
+            raise
+        return vtx
+
+    def vtx_statustext_count(self, text):
+        return len([m for m in self.context_collection("STATUSTEXT") if text in m.text])
+
+    def wait_statustext_count_vtx(self, text, count, timeout=60):
+        tstart = self.get_sim_time()
+        while self.vtx_statustext_count(text) < count:
+            if self.get_sim_time_cached() - tstart > timeout:
+                raise NotAchievedException("%u of %u '%s'" % (self.vtx_statustext_count(text), count, text))
+            self.delay_sim_time(0.5, reason="VTX message")
+
+    def wait_vtx_frequency(self, vtx, frequency, timeout=20):
+        tstart = self.get_sim_time()
+        while vtx.frequency != frequency:
+            if self.get_sim_time_cached() - tstart > timeout:
+                raise NotAchievedException("VTX on %uMHz, want %uMHz" % (vtx.frequency, frequency))
+            self.delay_sim_time(0.5, reason="VTX to change frequency")
+
+    def SmartAudioVTX(self):
+        """test SmartAudio against a simulated VTX that takes, refuses and misses changes"""
+        vtx = self.start_simulated_vtx(vehicle_test_suite.SmartAudioVTX, 37)
+        try:
+            self.start_subtest("A VTX that stops answering is asked until it answers, without being reported as refusing")
+            vtx.set_behaviour("silent")
+            tstart = time.time()
+            self.set_parameter("VTX_CHANNEL", 4)
+            self.delay_sim_time(15, reason="frequency to be asked for")
+            if vtx.count("SET_FREQUENCY", tstart) <= 12:
+                raise NotAchievedException("Gave up on a silent VTX after %u attempts" % vtx.count("SET_FREQUENCY", tstart))
+            vtx.set_behaviour("corrupt", "refuse_freq", "refuse_channel")
+            tstart = time.time()
+            self.delay_sim_time(10, reason="corrupt replies to be ignored")
+            if vtx.count("SET_FREQUENCY", tstart) <= 8:
+                raise NotAchievedException("Gave up on corrupt replies after %u attempts" % vtx.count("SET_FREQUENCY", tstart))
+            vtx.set_behaviour()
+            self.wait_vtx_frequency(vtx, 5806)
+            if self.vtx_statustext_count("rejected") != 0:
+                raise NotAchievedException("A VTX that was not answering was reported as refusing")
+
+            self.start_subtest("A channel change taken back before the VTX has refused it stays taken back")
+            self.delay_sim_time(5, reason="VTX to settle")
+            vtx.set_behaviour("refuse_freq", "refuse_channel")
+            self.set_parameter("VTX_CHANNEL", 5)
+            self.delay_sim_time(2, reason="the channel to be asked for")
+            self.set_parameter("VTX_CHANNEL", 4)
+            self.delay_sim_time(10, reason="channel to settle")
+            self.assert_parameter_value("VTX_CHANNEL", 4)
+            self.assert_parameter_value("VTX_FREQ", 5806)
+            if self.vtx_statustext_count("rejected") != 0:
+                raise NotAchievedException("A channel that was taken back was reported as refused")
+            vtx.set_behaviour()
+
+            self.start_subtest("A channel change taken back while a pit mode change goes first stays taken back")
+            tstart = time.time()
+            for (gap, options) in (0.1, 1), (0.2, 0), (0.3, 1), (0.4, 0):
+                for (name, value, delay) in ("VTX_OPTIONS", options, 0), ("VTX_CHANNEL", 5, gap), ("VTX_CHANNEL", 4, 8):
+                    self.send_vtx_parameter(name, value)
+                    if delay > 0:
+                        self.delay_sim_time(delay, reason="VTX to settle")
+                if vtx.frequency != 5806:
+                    raise NotAchievedException("VTX left on %uMHz, taken back after %.2fs" % (vtx.frequency, gap))
+                self.assert_parameter_value("VTX_CHANNEL", 4)
+            if vtx.count("SET_MODE", tstart) < 4:
+                raise NotAchievedException("Pit mode not changed each time")
+        finally:
+            vtx.close()
+        self.reboot_sitl()
+
+    def SmartAudioVTXTakenBack(self):
+        """test SmartAudio channel changes taken back as the VTX takes them"""
+        vtx = self.start_simulated_vtx(vehicle_test_suite.SmartAudioVTX, 37)
+        try:
+            self.set_parameter("VTX_CHANNEL", 4)
+            self.wait_vtx_frequency(vtx, 5806)
+
+            self.start_subtest("A channel change taken back as the VTX takes it stays taken back")
+            # the gaps cover the time between the command and the settings
+            # reply that follows it, in which the VTX has moved
+            tstart = time.time()
+            for gap in (0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.5):
+                for (channel, delay) in (5, gap), (4, 8):
+                    self.send_vtx_parameter("VTX_CHANNEL", channel)
+                    self.delay_sim_time(delay, reason="channel to be sent")
+                if vtx.frequency != 5806:
+                    raise NotAchievedException("VTX left on %uMHz, taken back after %.2fs" % (vtx.frequency, gap))
+                self.assert_parameter_value("VTX_CHANNEL", 4)
+                self.assert_parameter_value("VTX_FREQ", 5806)
+            # sent as a frequency or as a channel index, by turns
+            moves = vtx.count("SET_FREQUENCY", tstart, 5843) + vtx.count("SET_CHANNEL", tstart, 4 * 8 + 5)
+            if moves < 2:
+                raise NotAchievedException("VTX only moved %u times, so nothing was taken back" % moves)
+        finally:
+            vtx.close()
+        self.reboot_sitl()
+
+    def SmartAudioVTXRefusal(self):
+        """test SmartAudio against a simulated VTX that refuses changes"""
+        vtx = self.start_simulated_vtx(vehicle_test_suite.SmartAudioVTX, 37)
+        try:
+            self.set_parameter("VTX_CHANNEL", 4)
+            self.wait_vtx_frequency(vtx, 5806)
+
+            self.start_subtest("A channel there is not is refused without being sent")
+            self.delay_sim_time(3, reason="VTX to settle")
+            tstart = time.time()
+            # one past the last, which would be L1
+            self.set_parameter("VTX_CHANNEL", 8)
+            self.wait_statustext("VTX: rejected frequency 0MHz", check_context=True)
+            if vtx.count("SET_FREQUENCY", tstart) + vtx.count("SET_CHANNEL", tstart) != 0:
+                raise NotAchievedException("A channel there is not was sent")
+            self.context_clear_collection("STATUSTEXT")
+            self.set_parameter("VTX_CHANNEL", 4)
+
+            self.start_subtest("A refused channel gives one warning and is not asked for again")
+            self.delay_sim_time(5, reason="VTX to settle")
+            vtx.set_behaviour("refuse_freq", "refuse_channel")
+            self.set_parameter("VTX_CHANNEL", 5)
+            self.wait_statustext("VTX: rejected frequency 5843MHz", check_context=True, timeout=40)
+            tstart = time.time()
+            self.delay_sim_time(8, reason="no more attempts")
+            attempts = vtx.count("SET_FREQUENCY", tstart) + vtx.count("SET_CHANNEL", tstart)
+            if attempts != 0:
+                raise NotAchievedException("Asked %u more times after the refusal" % attempts)
+            if self.vtx_statustext_count("rejected frequency") != 1:
+                raise NotAchievedException("Expected one refusal warning")
+            self.assert_parameter_value("VTX_CHANNEL", 5)
+
+            self.start_subtest("Changes still go out while pit mode is refused")
+            vtx.set_behaviour("refuse_mode")
+            self.set_parameter("VTX_OPTIONS", 1)
+            self.delay_sim_time(3, reason="pit mode to be refused")
+            self.set_parameter("VTX_CHANNEL", 1)
+            self.wait_vtx_frequency(vtx, 5695, timeout=5)
+            self.set_parameter("VTX_OPTIONS", 0)
+            self.set_parameter("VTX_CHANNEL", 4)
+            self.wait_vtx_frequency(vtx, 5806)
+            vtx.set_behaviour("refuse_freq", "refuse_channel")
+            self.set_parameter("VTX_CHANNEL", 5)
+            self.wait_statustext_count_vtx("rejected frequency 5843MHz", 2)
+
+            self.start_subtest("A power change still goes out after a refusal")
+            tstart = time.time()
+            self.set_parameter("VTX_POWER", 200)
+            self.delay_sim_time(5, reason="power to be sent")
+            if vtx.count("SET_POWER", tstart) == 0 or vtx.power != 1:
+                raise NotAchievedException("No power change sent after the refusal")
+
+            self.start_subtest("Setting the channel back to the VTX's own does not put the refused one back")
+            tstart = time.time()
+            self.set_parameter("VTX_CHANNEL", 4)
+            self.delay_sim_time(10, reason="channel to settle")
+            self.assert_parameter_value("VTX_CHANNEL", 4)
+            self.assert_parameter_value("VTX_FREQ", 5806)
+            if vtx.count("SET_FREQUENCY", tstart, 5843) + vtx.count("SET_CHANNEL", tstart, 4 * 8 + 5) != 0:
+                raise NotAchievedException("The refused channel was sent again")
+        finally:
+            vtx.close()
+        self.reboot_sitl()
+
+    def SmartAudioVTXSharedFrequency(self):
+        """test SmartAudio on a frequency that two bands have, and on a locked VTX"""
+        vtx = self.start_simulated_vtx(vehicle_test_suite.SmartAudioVTX, 37)
+        try:
+            self.start_subtest("A channel on a frequency another band also has is not reported as refused")
+            # 5880MHz is both R7 and F8. With the settings replies lost the
+            # acknowledgment of the frequency is all there is to go on. The
+            # VTX is sent a frequency when it was last sent a channel index
+            vtx.set_behaviour()
+            tstart = time.time()
+            self.set_parameter("VTX_CHANNEL", 3)
+            self.wait_vtx_frequency(vtx, 5769)
+            if vtx.count("SET_CHANNEL", tstart) == 0:
+                self.set_parameter("VTX_CHANNEL", 4)
+                self.wait_vtx_frequency(vtx, 5806)
+            self.delay_sim_time(3, reason="VTX to settle")
+            vtx.set_behaviour("no_settings")
+            refusals = self.vtx_statustext_count("rejected frequency")
+            self.set_parameter("VTX_CHANNEL", 6)
+            self.wait_vtx_frequency(vtx, 5880)
+            if vtx.count("SET_FREQUENCY", tstart, 5880) == 0:
+                raise NotAchievedException("5880MHz not sent as a frequency")
+            self.delay_sim_time(25, reason="acknowledgments to be counted")
+            if self.vtx_statustext_count("rejected frequency") != refusals:
+                raise NotAchievedException("A frequency the VTX took was reported as refused")
+            self.assert_parameter_value("VTX_BAND", 4)
+            self.assert_parameter_value("VTX_CHANNEL", 6)
+
+            self.start_subtest("A channel a locked VTX refused is sent again once the VTX is unlocked")
+            vtx.set_behaviour("locked")
+            self.set_parameter("VTX_CHANNEL", 1)
+            self.wait_statustext("VTX: rejected frequency 5695MHz", check_context=True, timeout=40)
+            self.delay_sim_time(8, reason="the last attempt's replies to be over")
+            # unlocked at the VTX, whose settings are read now and then
+            # while it is refusing
+            with vtx.lock:
+                vtx.unlocked = True
+            self.wait_vtx_frequency(vtx, 5695, timeout=30)
+
+            self.start_subtest("A VTX that ignores the channel it had before it was set with a frequency is put back on it")
+            vtx.set_behaviour()
+            self.set_parameters({"VTX_BAND": 4, "VTX_CHANNEL": 2})
+            self.wait_vtx_frequency(vtx, 5732)
+            self.delay_sim_time(3, reason="settings to be read")
+            vtx.set_behaviour("same_channel")
+            for (channel, frequency) in (4, 5806), (2, 5732), (4, 5806), (2, 5732):
+                self.set_parameter("VTX_CHANNEL", channel)
+                self.wait_vtx_frequency(vtx, frequency)
+                self.delay_sim_time(3, reason="settings to be read")
+            # nor do the answers to a power that is sent in between get in the way.
+            # It is set with a channel and a frequency by turns
+            channels = [(3, 5769), (4, 5806)]
+            if not vtx.mode & 0x01:
+                channels.insert(0, (0, 5658))
+            for (channel, frequency) in channels:
+                self.set_parameter("VTX_CHANNEL", channel)
+                self.wait_vtx_frequency(vtx, frequency)
+                self.delay_sim_time(3, reason="settings to be read")
+            if vtx.channel != 4 * 8 + 3 or not vtx.mode & 0x01:
+                raise NotAchievedException("VTX not set with the frequency of R5 after the channel of R4")
+            # 0mW is sent as often as the channel, as it is not a power that the VTX has
+            for (name, value) in ("VTX_CHANNEL", 3), ("VTX_POWER", 0):
+                self.send_vtx_parameter(name, value)
+            self.wait_vtx_frequency(vtx, 5769, timeout=40)
+        finally:
+            vtx.close()
+        self.reboot_sitl()
+
+    def SmartAudio1VTX(self):
+        """test SmartAudio 1.0, which is set with the value for its DAC"""
+        self.set_parameter("RC9_OPTION", 94)  # VTX power
+        vtx = self.start_simulated_vtx(vehicle_test_suite.SmartAudio1VTX, 37)
+        try:
+            self.start_subtest("A power that it does not have is rounded down and not up")
+            for (power, dac) in (200, 16), (100, 7), (600, 25), (400, 16):
+                self.set_parameter("VTX_POWER", power)
+                self.delay_sim_time(4, reason="power to be sent")
+                if vtx.power != dac:
+                    raise NotAchievedException("VTX at %u, want %u for %umW" % (vtx.power, dac, power))
+                self.assert_parameter_value("VTX_POWER", power)
+
+            self.start_subtest("Changes are made")
+            for (power, dac) in (200, 16), (800, 40), (500, 25), (25, 7):
+                self.set_parameter("VTX_POWER", power)
+                self.delay_sim_time(4, reason="power to be sent")
+                if vtx.power != dac:
+                    raise NotAchievedException("VTX at %u, want %u" % (vtx.power, dac))
+            self.set_parameter("VTX_CHANNEL", 4)
+            self.wait_vtx_frequency(vtx, 5806)
+
+            self.start_subtest("The power switch only selects powers that it has")
+            # from the top to the bottom, but not to the one it is on already
+            for (pwm, dac) in (1900, 40), (1300, 7), (1900, 40), (1100, 7):
+                self.set_rc(9, pwm)
+                self.delay_sim_time(4, reason="power to be sent")
+                if vtx.power != dac:
+                    raise NotAchievedException("VTX at %u, want %u with the switch at %u" % (vtx.power, dac, pwm))
+            # 1000mW is not one, so it is rounded down to 800mW
+            self.set_parameter("VTX_MAX_POWER", 1000)
+            self.set_rc(9, 1900)
+            self.delay_sim_time(4, reason="power to be sent")
+            if vtx.power != 40:
+                raise NotAchievedException("VTX at %u, want 40" % vtx.power)
+            self.set_rc(9, 1100)
+            self.delay_sim_time(4, reason="power to be sent")
+
+            self.start_subtest("The power that it is on is known")
+            vtx.power = 40
+            self.set_parameter("VTX_CHANNEL", 3)
+            self.wait_vtx_frequency(vtx, 5769)
+            self.delay_sim_time(4, reason="power to be put back")
+            if vtx.power != 7:
+                raise NotAchievedException("VTX left at %u" % vtx.power)
+        finally:
+            vtx.close()
+
+        self.start_subtest("The power switch lowers the power if it is set before the VTX is found")
+        self.set_parameters({"VTX_MAX_POWER": 800, "VTX_POWER": 800})
+        self.set_rc(9, 1300)
+        self.reboot_sitl()
+        vtx = vehicle_test_suite.SmartAudio1VTX(("127.0.0.1", self.spare_network_port()), behaviour=["silent"])
+        try:
+            with vtx.lock:
+                vtx.power = 40
+            self.set_rc(9, 1900)
+            self.delay_sim_time(2, reason="switch to be read")
+            self.set_rc(9, 1300)
+            self.delay_sim_time(2, reason="switch to be read")
+            vtx.set_behaviour()
+            self.delay_sim_time(8, reason="VTX to be found")
+            if vtx.power != 7:
+                raise NotAchievedException("VTX left at %u" % vtx.power)
+        finally:
+            vtx.close()
+        self.reboot_sitl()
+
+    def SmartAudio21VTX(self):
+        """test SmartAudio 2.1, which sets power in dBm from the levels the VTX lists"""
+        vtx = self.start_simulated_vtx(vehicle_test_suite.SmartAudio21VTX, 37)
+        try:
+            self.start_subtest("Power is set in dBm")
+            for (power_mw, power_dbm) in (100, 20), (400, 26), (25, 14):
+                self.set_parameter("VTX_POWER", power_mw)
+                self.delay_sim_time(5, reason="power to be sent")
+                if vtx.power_dbm != power_dbm:
+                    raise NotAchievedException("VTX at %udBm, want %udBm for %umW" % (vtx.power_dbm, power_dbm, power_mw))
+
+            self.start_subtest("A channel change is sent")
+            self.set_parameter("VTX_CHANNEL", 4)
+            self.wait_vtx_frequency(vtx, 5806)
+
+            self.start_subtest("A power the VTX does not list is rounded down to one that it does")
+            self.set_parameter("VTX_POWER", 200)
+            self.delay_sim_time(4, reason="power to be sent")
+            if vtx.power_dbm != 20:
+                raise NotAchievedException("VTX at %udBm, want 20dBm" % vtx.power_dbm)
+            # the setting is the user's and is left alone
+            self.assert_parameter_value("VTX_POWER", 200)
+            self.wait_statustext("PWR: 100mW", check_context=True, timeout=5)
+            if self.vtx_statustext_count("rejected") != 0:
+                raise NotAchievedException("A power that was not sent was reported as refused")
+        finally:
+            vtx.close()
+        self.reboot_sitl()
+
+    def TrampVTX(self):
+        """test Tramp against a simulated VTX that takes, refuses and misses changes"""
+        vtx = self.start_simulated_vtx(vehicle_test_suite.TrampVTX, 44)
+        try:
+            self.start_subtest("Channel, power and pit mode changes are sent")
+            self.set_parameter("VTX_CHANNEL", 4)
+            self.wait_vtx_frequency(vtx, 5806)
+            self.set_parameter("VTX_POWER", 200)
+            self.delay_sim_time(4, reason="power to be sent")
+            if vtx.power != 200:
+                raise NotAchievedException("VTX at %umW" % vtx.power)
+            self.set_parameter("VTX_OPTIONS", 1)
+            self.delay_sim_time(4, reason="pit mode to be sent")
+            if not vtx.pitmode:
+                raise NotAchievedException("VTX not in pit mode")
+            self.set_parameter("VTX_OPTIONS", 0)
+            self.delay_sim_time(4, reason="pit mode to be sent")
+            if vtx.pitmode:
+                raise NotAchievedException("VTX still in pit mode")
+
+            self.start_subtest("A VTX moved off a channel it had taken is put back")
+            with vtx.lock:
+                vtx.frequency = 5732
+            self.wait_vtx_frequency(vtx, 5806)
+
+            self.start_subtest("A VTX moved off a power it had taken is put back, without being reported as refusing")
+            with vtx.lock:
+                vtx.power = 25
+            self.delay_sim_time(5, reason="power to be put back")
+            if vtx.power != 200:
+                raise NotAchievedException("VTX at %umW, want 200mW" % vtx.power)
+            if self.vtx_statustext_count("rejected") != 0:
+                raise NotAchievedException("A VTX moved off its power was reported as refusing")
+
+            self.start_subtest("A VTX that stops answering is moved when it answers again")
+            vtx.set_behaviour("silent")
+            self.set_parameter("VTX_CHANNEL", 5)
+            self.delay_sim_time(15, reason="frequency to be asked for")
+            vtx.set_behaviour()
+            self.wait_vtx_frequency(vtx, 5843)
+            if self.vtx_statustext_count("rejected") != 0:
+                raise NotAchievedException("A VTX that had not refused anything was reported as refusing")
+
+            self.start_subtest("A silent VTX on a link that echoes has not refused either")
+            vtx.set_behaviour("silent", "echo")
+            self.set_parameter("VTX_CHANNEL", 3)
+            self.delay_sim_time(15, reason="frequency to be asked for")
+            vtx.set_behaviour()
+            self.wait_vtx_frequency(vtx, 5769)
+            if self.vtx_statustext_count("rejected") != 0:
+                raise NotAchievedException("An echo was taken for the VTX refusing")
+            self.set_parameter("VTX_CHANNEL", 5)
+            self.wait_vtx_frequency(vtx, 5843)
+        finally:
+            vtx.close()
+        self.reboot_sitl()
+
+    def TrampVTXPitmode(self):
+        """test Tramp against a simulated VTX that refuses pit mode"""
+        vtx = self.start_simulated_vtx(vehicle_test_suite.TrampVTX, 44)
+        try:
+            self.start_subtest("A channel change still goes out while pit mode is refused")
+            vtx.set_behaviour("refuse_pit")
+            self.set_parameter("VTX_OPTIONS", 1)
+            self.delay_sim_time(5, reason="pit mode to be refused")
+            self.set_parameter("VTX_CHANNEL", 4)
+            self.wait_vtx_frequency(vtx, 5806)
+            self.start_subtest("A refused pit mode gives one warning, and another if it is refused again")
+            self.wait_statustext_count_vtx("pitmode change not accepted", 1)
+            self.delay_sim_time(10, reason="any more warnings")
+            if self.vtx_statustext_count("pitmode change not accepted") != 1:
+                raise NotAchievedException("More than one pit mode warning")
+            vtx.set_behaviour()
+            self.delay_sim_time(4, reason="pit mode to be taken")
+            if not vtx.pitmode:
+                raise NotAchievedException("Pit mode not taken once the VTX accepted it")
+            vtx.set_behaviour("refuse_pit")
+            self.set_parameter("VTX_OPTIONS", 0)
+            self.wait_statustext_count_vtx("pitmode change not accepted", 2)
+            vtx.set_behaviour()
+            self.delay_sim_time(4, reason="pit mode to be left")
+            if vtx.pitmode:
+                raise NotAchievedException("Pit mode not left once the VTX accepted it")
+        finally:
+            vtx.close()
+        self.reboot_sitl()
+
+    def TrampVTXRaceLock(self):
+        """test that a race locked Tramp VTX is not said to have changed channel"""
+        vtx = self.start_simulated_vtx(vehicle_test_suite.TrampVTX, 44)
+        try:
+            vtx.race_lock = True
+            self.delay_sim_time(3, reason="race lock to be reported")
+            self.set_parameter("VTX_CHANNEL", 4)
+            self.set_parameter("VTX_OPTIONS", 1)
+            self.delay_sim_time(4, reason="pit mode to be sent")
+            if not vtx.pitmode:
+                raise NotAchievedException("VTX not in pit mode")
+            self.set_parameter("VTX_OPTIONS", 0)
+            self.delay_sim_time(15, reason="an announcement or refusal")
+            if vtx.pitmode:
+                raise NotAchievedException("Pit mode not changed")
+            if vtx.count('F') != 0:
+                raise NotAchievedException("Channel sent to a race locked VTX")
+            for text in "VTX: R5", "rejected":
+                if self.vtx_statustext_count(text) != 0:
+                    raise NotAchievedException("Unexpected '%s'" % text)
+            vtx.race_lock = False
+            self.wait_vtx_frequency(vtx, 5806)
+            self.wait_statustext("VTX: R5 5806MHz", check_context=True, timeout=10)
+        finally:
+            vtx.close()
+        self.reboot_sitl()
+
+    def TrampVTXRefusal(self):
+        """test Tramp against a simulated VTX that refuses a frequency"""
+        vtx = self.start_simulated_vtx(vehicle_test_suite.TrampVTX, 44)
+        try:
+            self.start_subtest("A refused frequency gives one warning, and a later channel change is followed")
+            vtx.set_behaviour("refuse_freq")
+            self.set_parameter("VTX_CHANNEL", 1)
+            self.wait_statustext("VTX: rejected frequency 5695MHz", check_context=True, timeout=40)
+            self.assert_parameter_value("VTX_CHANNEL", 1)
+            vtx.set_behaviour()
+            self.set_parameter("VTX_CHANNEL", 5)
+            self.wait_vtx_frequency(vtx, 5843)
+
+            self.start_subtest("A channel change made during the retries is followed")
+            vtx.set_behaviour("refuse_freq")
+            self.set_parameter("VTX_CHANNEL", 1)
+            self.delay_sim_time(3, reason="retries to start")
+            vtx.set_behaviour()
+            self.set_parameter("VTX_CHANNEL", 2)
+            self.wait_vtx_frequency(vtx, 5732, timeout=30)
+            if self.vtx_statustext_count("rejected frequency") != 1:
+                raise NotAchievedException("Expected one refusal warning in total")
+
+            self.start_subtest("A VTX that answers at first and then goes quiet has not refused")
+            vtx.set_behaviour("refuse_freq")
+            self.set_parameter("VTX_CHANNEL", 5)
+            self.delay_sim_time(2, reason="a few sends to be answered")
+            vtx.set_behaviour("silent")
+            self.delay_sim_time(14, reason="retries to run out")
+            vtx.set_behaviour()
+            self.wait_vtx_frequency(vtx, 5843, timeout=30)
+            if self.vtx_statustext_count("rejected frequency") != 1:
+                raise NotAchievedException("A VTX that went quiet was reported as refusing")
+            self.set_parameter("VTX_CHANNEL", 2)
+            self.wait_vtx_frequency(vtx, 5732)
+        finally:
+            vtx.close()
+        self.reboot_sitl()
+
+    def TrampVTXPower(self):
+        """test Tramp against a simulated VTX that refuses or misreports its power"""
+        vtx = self.start_simulated_vtx(vehicle_test_suite.TrampVTX, 44)
+        try:
+            self.set_parameter("VTX_POWER", 200)
+            self.delay_sim_time(4, reason="power to be sent")
+
+            self.start_subtest("A channel change is not held back by a refused power")
+            vtx.set_behaviour("refuse_power")
+            tstart = time.time()
+            self.set_parameter("VTX_POWER", 400)
+            self.wait_vtx_command(vtx, 'P', 2, tstart)
+            self.set_parameter("VTX_CHANNEL", 3)
+            self.wait_vtx_frequency(vtx, 5769, timeout=3)
+            self.wait_statustext("VTX: rejected power 400mW", check_context=True, timeout=30)
+
+            self.start_subtest("A refused power is not sent again until the VTX has been off")
+            tstart = time.time()
+            self.delay_sim_time(8, reason="no more attempts")
+            if vtx.count('P', tstart) != 0:
+                raise NotAchievedException("Power sent %u more times" % vtx.count('P', tstart))
+            # it takes it now, but nothing has happened to say so
+            vtx.set_behaviour()
+            self.delay_sim_time(5, reason="no more attempts")
+            if vtx.power != 200:
+                raise NotAchievedException("VTX at %umW, want 200mW" % vtx.power)
+            vtx.set_behaviour("silent")
+            self.delay_sim_time(8, reason="the VTX to be missed")
+            vtx.set_behaviour()
+            self.delay_sim_time(5, reason="power to be sent")
+            if vtx.power != 400:
+                raise NotAchievedException("VTX at %umW after a restart, want 400mW" % vtx.power)
+
+            self.start_subtest("No more changes are sent once the VTX is disabled")
+            vtx.set_behaviour("refuse_power")
+            tstart = time.time()
+            self.set_parameter("VTX_POWER", 25)
+            tstart_sim = self.get_sim_time()
+            while vtx.count('P', tstart) == 0:
+                if self.get_sim_time_cached() - tstart_sim > 10:
+                    raise NotAchievedException("Power not sent")
+                self.delay_sim_time(0.1, reason="power retries to start")
+            self.set_parameter("VTX_ENABLE", 0)
+            tstart = time.time()
+            self.delay_sim_time(8, reason="nothing to be sent")
+            sent = sum(vtx.count(code, tstart) for code in "FPI")
+            if sent != 0:
+                raise NotAchievedException("%u commands sent to a disabled VTX" % sent)
+            vtx.set_behaviour()
+            self.set_parameter("VTX_ENABLE", 1)
+            self.delay_sim_time(5, reason="power to be sent")
+            if vtx.power != 25:
+                raise NotAchievedException("VTX at %umW, want 25mW" % vtx.power)
+
+            self.start_subtest("A VTX that misreports its power is left on the power asked for")
+            vtx.set_behaviour("misreport_power")
+            self.set_parameter("VTX_POWER", 800)
+            self.delay_sim_time(20, reason="power to be sent")
+            self.progress("VTX at %umW, reporting %s, VTX_POWER %s, %u power warnings" %
+                          (vtx.power, vtx.reported_power, self.get_parameter("VTX_POWER"),
+                           self.vtx_statustext_count("rejected power 800mW")))
+            if vtx.power != 800:
+                raise NotAchievedException("VTX at %umW" % vtx.power)
+            self.assert_parameter_value("VTX_POWER", 800)
+            if self.vtx_statustext_count("rejected power 800mW") > 1:
+                raise NotAchievedException("More than one power warning")
+            self.set_parameter("VTX_CHANNEL", 4)
+            self.wait_vtx_frequency(vtx, 5806)
+        finally:
+            vtx.close()
+        self.reboot_sitl()
+
+    def TrampVTXSharedFrequency(self):
+        """test Tramp on a frequency that two bands have"""
+        vtx = self.start_simulated_vtx(vehicle_test_suite.TrampVTX, 44)
+        try:
+            self.start_subtest("A channel on a frequency another band also has is taken as the configured one")
+            # 5880MHz is both R7 and F8
+            vtx.set_behaviour()
+            self.set_parameter("VTX_CHANNEL", 6)
+            self.wait_vtx_frequency(vtx, 5880)
+            self.wait_statustext("VTX: R7 5880MHz", check_context=True, timeout=20)
+            self.assert_parameter_value("VTX_BAND", 4)
+            self.assert_parameter_value("VTX_CHANNEL", 6)
+
+            self.start_subtest("A change to another band's channel on the same frequency needs nothing from the VTX")
+            vtx.set_behaviour("silent")
+            tstart = time.time()
+            for (name, value) in ("VTX_BAND", 3), ("VTX_CHANNEL", 7):
+                self.send_vtx_parameter(name, value)
+            self.wait_statustext("VTX: F8 5880MHz", check_context=True, timeout=5)
+            if vtx.count('F', tstart, 5880) != 0:
+                raise NotAchievedException("VTX sent the frequency it was on")
+            vtx.set_behaviour()
+            self.set_parameter("VTX_BAND", 4)
+
+            self.start_subtest("A channel change taken back before the VTX has reported is not announced as taken")
+            vtx.set_behaviour("silent")
+            self.set_parameter("VTX_CHANNEL", 4)
+            self.delay_sim_time(3, reason="frequency to be sent")
+            announced = self.vtx_statustext_count("VTX: R7 5880MHz")
+            self.set_parameter("VTX_CHANNEL", 6)
+            self.delay_sim_time(3, reason="an announcement")
+            if self.vtx_statustext_count("VTX: R7 5880MHz") != announced:
+                raise NotAchievedException("Announced on R7 without the VTX reporting it")
+            vtx.set_behaviour()
+            self.wait_vtx_frequency(vtx, 5880)
+
+            self.start_subtest("A refused frequency asked for again on another band's channel is a new request")
+            self.set_parameter("VTX_CHANNEL", 4)
+            self.wait_vtx_frequency(vtx, 5806)
+            vtx.set_behaviour("refuse_freq")
+            refusals = self.vtx_statustext_count("rejected frequency 5880MHz")
+            self.set_parameter("VTX_CHANNEL", 6)
+            self.wait_statustext_count_vtx("rejected frequency 5880MHz", refusals + 1)
+            # F8 is 5880MHz too. Band and channel are sent together, as MSP
+            # and a Spektrum VTX channel set them
+            for (name, value) in ("VTX_BAND", 3), ("VTX_CHANNEL", 7):
+                self.send_vtx_parameter(name, value)
+            self.wait_statustext_count_vtx("rejected frequency 5880MHz", refusals + 2)
+            # and so is going back to the first one
+            for (name, value) in ("VTX_BAND", 4), ("VTX_CHANNEL", 6):
+                self.send_vtx_parameter(name, value)
+            self.wait_statustext_count_vtx("rejected frequency 5880MHz", refusals + 3)
+            self.set_parameter("VTX_POWER", 200)
+            self.delay_sim_time(6, reason="power to be sent")
+            if vtx.power != 200:
+                raise NotAchievedException("VTX at %umW, want 200mW" % vtx.power)
+        finally:
+            vtx.close()
+
+        self.start_subtest("A frequency outside the VTX's range is not sent on another band's channel either")
+        vtx = self.start_simulated_vtx(vehicle_test_suite.TrampVTX, 44, freq_max=5850)
+        try:
+            refusals = self.vtx_statustext_count("rejected frequency 5880MHz")
+            self.set_parameter("VTX_CHANNEL", 6)
+            self.wait_statustext_count_vtx("rejected frequency 5880MHz", refusals + 1)
+            for (name, value) in ("VTX_BAND", 3), ("VTX_CHANNEL", 7):
+                self.send_vtx_parameter(name, value)
+            self.wait_statustext_count_vtx("rejected frequency 5880MHz", refusals + 2)
+            if vtx.count('F') != 0:
+                raise NotAchievedException("A frequency outside the VTX's range was sent")
+        finally:
+            vtx.close()
+        self.reboot_sitl()
+
+    def TrampVTXReboot(self):
+        """test that a Tramp channel survives a reboot"""
+        self.start_subtest("A channel set with no band stored is on the same band after a reboot")
+        # 5880MHz is both R7 and F8, and the VTX starts on band R
+        port = self.spare_network_port()
+        self.customise_SITL_commandline(["--serial5=tcp:%u" % port], wipe=True)
+        self.set_parameters({
+            "SERIAL5_PROTOCOL": 44,
+            "VTX_ENABLE": 1,
+        })
+        # the VTX answers in real time
+        self.context_set_speedup(4)
+        self.reboot_sitl()
+        vtx = vehicle_test_suite.TrampVTX(("127.0.0.1", port))
+        try:
+            self.delay_sim_time(10, reason="VTX to be found")
+            self.set_parameter("VTX_CHANNEL", 6)
+            self.wait_vtx_frequency(vtx, 5880)
+            # Tramp takes any power, not only the standard ones
+            self.set_parameter("VTX_POWER", 300)
+            # the VTX is closed over the reboot, as its end of file message
+            # can stop the reconnection to the vehicle
+            vtx.close()
+            self.reboot_sitl()
+            # on another band, which is not to be taken up
+            vtx = vehicle_test_suite.TrampVTX(("127.0.0.1", port), frequency=5865)
+            self.wait_vtx_frequency(vtx, 5880, timeout=30)
+            self.assert_parameter_value("VTX_BAND", 4)
+            self.assert_parameter_value("VTX_CHANNEL", 6)
+            self.delay_sim_time(3, reason="power to be sent")
+            if vtx.power != 300:
+                raise NotAchievedException("VTX at %umW, want 300mW" % vtx.power)
+        finally:
+            vtx.close()
+        self.reboot_sitl()
+
+    def send_vtx_parameter(self, name, value):
+        """set a parameter without waiting for it to be confirmed"""
+        self.mav.mav.param_set_send(self.sysid_thismav(), 1, name.encode(), value,
+                                    mavutil.mavlink.MAV_PARAM_TYPE_REAL32)
+
+    def wait_vtx_command(self, vtx, name, count, since, timeout=30):
+        """wait for a VTX to have been sent a command a number of times. Sim
+        time moves on too slowly to act on a command before its reply"""
+        while vtx.count(name, since) < count:
+            if time.time() - since > timeout:
+                raise NotAchievedException("%s sent %u times, want %u" % (name, vtx.count(name, since), count))
+            self.drain_mav()
+
+    def SmartAudioVTXLateReplies(self):
+        """test SmartAudio changes made while a reply is outstanding"""
+        # replies are delayed by as long as a VTX takes
+        vtx = self.start_simulated_vtx(vehicle_test_suite.SmartAudioVTX, 37, speedup=1)
+        try:
+            self.start_subtest("A power change goes out to a VTX that does not give its settings")
+            vtx.set_behaviour("no_settings")
+            tstart = time.time()
+            self.set_parameter("VTX_CHANNEL", 5)
+            self.wait_vtx_frequency(vtx, 5843)
+            self.set_parameter("VTX_POWER", 200)
+            self.delay_sim_time(8, reason="power to be sent")
+            if vtx.power != 1:
+                raise NotAchievedException("Power not sent to a VTX that does not give its settings")
+            tstart = time.time()
+            self.delay_sim_time(5, reason="power to be sent no more")
+            if vtx.count("SET_POWER", tstart) != 0:
+                raise NotAchievedException("Power still being sent to a VTX that has taken it")
+            vtx.set_behaviour()
+            self.set_parameter("VTX_POWER", 25)
+            self.set_parameter("VTX_CHANNEL", 4)
+            self.wait_vtx_frequency(vtx, 5806)
+            self.delay_sim_time(5, reason="VTX to settle")
+
+            self.start_subtest("A channel change goes out after a pit mode change to a VTX that does not give its settings")
+            vtx.set_behaviour("no_settings")
+            self.set_parameter("VTX_OPTIONS", 1)
+            self.delay_sim_time(3, reason="pit mode to be sent")
+            self.set_parameter("VTX_CHANNEL", 3)
+            self.wait_vtx_frequency(vtx, 5769)
+            self.set_parameter("VTX_OPTIONS", 0)
+            self.delay_sim_time(3, reason="pit mode to be left")
+
+            self.start_subtest("A VTX that has been moved is put back though its settings are missed after a change")
+            with vtx.lock:
+                # on R1 by channel
+                vtx.channel = 4 * 8
+                vtx.frequency = 5658
+                vtx.mode = 0
+            vtx.set_behaviour("no_settings")
+            self.set_parameter("VTX_POWER", 500)
+            self.delay_sim_time(4, reason="power to be sent")
+            if vtx.power != 2 or self.vtx_statustext_count("PWR: 500mW") != 0:
+                raise NotAchievedException("Power not sent, or announced on a channel that is not known")
+            vtx.set_behaviour()
+            self.wait_vtx_frequency(vtx, 5769)
+            self.wait_statustext("VTX: R4 5769MHz, PWR: 500mW", check_context=True, timeout=10)
+            self.set_parameter("VTX_POWER", 25)
+            self.delay_sim_time(3, reason="power to be sent")
+            vtx.set_behaviour("no_settings")
+
+            self.start_subtest("Pit mode changed again before the reply for the last change is still sent")
+            vtx.reply_delay = 0.12
+            tstart = time.time()
+            self.send_vtx_parameter("VTX_OPTIONS", 1)
+            self.wait_vtx_command(vtx, "SET_MODE", 1, tstart)
+            self.send_vtx_parameter("VTX_OPTIONS", 0)
+            self.delay_sim_time(5, reason="pit mode to be sent")
+            if vtx.mode & 0x02:
+                raise NotAchievedException("VTX left in pit mode")
+            vtx.reply_delay = 0
+
+            self.start_subtest("A change that is taken back while the VTX is not heard is taken back")
+            vtx.set_behaviour("mute")
+            for (name, value, undo) in ("VTX_POWER", 800, 25), ("VTX_OPTIONS", 1, 0):
+                self.set_parameter(name, value)
+                self.delay_sim_time(4, reason="the change to be made")
+                if vtx.power != 3 and not vtx.mode & 0x02:
+                    raise NotAchievedException("%s not sent" % name)
+                self.set_parameter(name, undo)
+                self.delay_sim_time(4, reason="the change to be taken back")
+                if vtx.power != 0 or vtx.mode & 0x02:
+                    raise NotAchievedException("%s not taken back: level %u mode %u" % (name, vtx.power, vtx.mode))
+            # and with another change made in between
+            for (name, value) in ("VTX_OPTIONS", 1), ("VTX_CHANNEL", 5), ("VTX_OPTIONS", 0):
+                self.set_parameter(name, value)
+                self.delay_sim_time(4, reason="the change to be made")
+                if name == "VTX_CHANNEL" and not vtx.mode & 0x02:
+                    raise NotAchievedException("VTX not in pit mode")
+            if vtx.mode & 0x02 or vtx.frequency != 5843:
+                raise NotAchievedException("VTX left on %uMHz mode %u" % (vtx.frequency, vtx.mode))
+            vtx.set_behaviour()
+            self.delay_sim_time(3, reason="VTX to settle")
+
+            self.start_subtest("A power selected before the reply for the last one is still sent")
+            # as a VTX does, and with only the acknowledgments to go on
+            vtx.reply_delay = 0.12
+            vtx.set_behaviour("no_settings")
+            for (first, second, level) in (200, 500, 2), (800, 200, 1), (500, 25, 0):
+                tstart = time.time()
+                self.send_vtx_parameter("VTX_POWER", first)
+                self.wait_vtx_command(vtx, "SET_POWER", 1, tstart)
+                self.send_vtx_parameter("VTX_POWER", second)
+                self.delay_sim_time(5, reason="power to be sent")
+                if vtx.power != level:
+                    raise NotAchievedException("VTX on power level %u, want %u" % (vtx.power, level))
+                self.assert_parameter_value("VTX_POWER", second)
+        finally:
+            vtx.close()
+        self.reboot_sitl()
+
+    def SmartAudioVTXRetries(self):
+        """test what SmartAudio does while a change is being retried"""
+        vtx = self.start_simulated_vtx(vehicle_test_suite.SmartAudioVTX, 37)
+        try:
+            self.start_subtest("A refused power gives one warning and is not sent again until it is selected again")
+            vtx.set_behaviour("refuse_power")
+            for warnings in 1, 2:
+                self.set_parameter("VTX_POWER", 800)
+                self.wait_statustext_count_vtx("rejected power 800mW", warnings)
+                tstart = time.time()
+                self.delay_sim_time(6, reason="no more attempts")
+                if vtx.count("SET_POWER", tstart) != 0:
+                    raise NotAchievedException("Power sent %u more times" % vtx.count("SET_POWER", tstart))
+                self.assert_parameter_value("VTX_POWER", 800)
+                self.set_parameter("VTX_POWER", 25)
+                self.delay_sim_time(2, reason="nothing to be sent")
+            vtx.set_behaviour()
+            self.set_parameter("VTX_POWER", 500)
+            self.delay_sim_time(4, reason="power to be sent")
+            if vtx.power != 2:
+                raise NotAchievedException("VTX on power level %u, want 2" % vtx.power)
+
+            self.start_subtest("Parameters are not stored again on every retry")
+            vtx.set_behaviour("silent")
+            self.set_parameter("VTX_CHANNEL", 4)
+            self.delay_sim_time(2, reason="parameters to be stored")
+            self.context_collect("PARAM_VALUE")
+            tstart = time.time()
+            self.delay_sim_time(10, reason="retries")
+            stored = [m.param_id for m in self.context_collection("PARAM_VALUE") if m.param_id.startswith("VTX_")]
+            self.context_stop_collecting("PARAM_VALUE")
+            if vtx.count("SET_FREQUENCY", tstart) < 5:
+                raise NotAchievedException("Channel not retried")
+            if len(stored) != 0:
+                raise NotAchievedException("Stored during the retries: %s" % stored)
+
+            self.start_subtest("No more changes are sent once the VTX is disabled")
+            self.set_parameter("VTX_ENABLE", 0)
+            self.delay_sim_time(1, reason="a command already queued")
+            tstart = time.time()
+            self.delay_sim_time(8, reason="nothing to be sent")
+            sent = sum(vtx.count(name, tstart) for name in ("SET_FREQUENCY", "SET_CHANNEL", "SET_POWER", "SET_MODE"))
+            if sent != 0:
+                raise NotAchievedException("%u commands sent to a disabled VTX" % sent)
+            vtx.set_behaviour()
+            self.set_parameter("VTX_ENABLE", 1)
+            self.wait_vtx_frequency(vtx, 5806)
+        finally:
+            vtx.close()
+        self.reboot_sitl()
+
+    def SmartAudioVTXPower(self):
+        """test powers that SmartAudio 2.0 does not have a level for"""
+        vtx = self.start_simulated_vtx(vehicle_test_suite.SmartAudioVTX, 37)
+        try:
+            self.set_parameter("VTX_POWER", 500)
+            self.delay_sim_time(4, reason="power to be sent")
+            if vtx.power != 2:
+                raise NotAchievedException("VTX on level %u, want 2" % vtx.power)
+            self.set_parameter("VTX_POWER", 0)
+            self.wait_statustext("VTX: rejected power 0mW", check_context=True, timeout=40)
+            levels = set(value for (_, name, value) in vtx.commands if name == "SET_POWER")
+            if vtx.power != 0 or max(levels) > 3:
+                raise NotAchievedException("VTX on level %u, sent %s" % (vtx.power, levels))
+        finally:
+            vtx.close()
+        self.reboot_sitl()
+
+    def report_crsf_vtx(self, receiver):
+        """report a VTX on R1 in pit mode, which is not to be sent anything"""
+        for i in range(3):
+            receiver.frequency = 5658
+            receiver.pitmode = True
+            receiver.write_vtx_telem()
+            self.run_crsf_vtx(receiver, 3)
+        if len(receiver.commands) != 0:
+            raise NotAchievedException("Receiver sent %s" % receiver.commands)
+
+    def start_smartaudio_vtx_with_crsf(self):
+        """a simulated SmartAudio VTX, and the port to connect an RC receiver to"""
+        port = self.spare_network_port(offset=1)
+        self.set_parameters({
+            "SERIAL6_PROTOCOL": 23,  # RC input
+            "RC_PROTOCOLS": 512,     # CRSF only, not SITL's own RC input
+        })
+        vtx = self.start_simulated_vtx(vehicle_test_suite.SmartAudioVTX, 37, speedup=1,
+                                       sitl_args=["--serial6=tcp:%u" % port])
+        return (vtx, port)
+
+    def SmartAudioVTXWithCRSF(self):
+        """test a SmartAudio VTX with an RC receiver that reports a VTX of its own"""
+        (vtx, port) = self.start_smartaudio_vtx_with_crsf()
+        try:
+            receiver = vehicle_test_suite.CRSFVTX(("127.0.0.1", port))
+            receiver.connect()
+            self.run_crsf_vtx(receiver, 5)
+            tstart = time.time()
+            # a Crossfire receiver was seen to send this every 30s with another VTX in use
+            self.report_crsf_vtx(receiver)
+            for name in "SET_CHANNEL", "SET_FREQUENCY", "SET_POWER", "SET_MODE":
+                if vtx.count(name, tstart) != 0:
+                    raise NotAchievedException("%s sent for what the receiver reported" % name)
+        finally:
+            vtx.close()
+        self.reboot_sitl()
+
+    def SmartAudioVTXOrCRSF(self):
+        """test that a VTX behind the RC receiver is used until one answers SmartAudio"""
+        (vtx, port) = self.start_smartaudio_vtx_with_crsf()
+        try:
+            vtx.set_behaviour("silent")
+            self.reboot_sitl()
+            receiver = vehicle_test_suite.CRSFVTX(("127.0.0.1", port))
+            receiver.connect()
+            self.run_crsf_vtx(receiver, 15)
+            receiver.write_vtx_telem()
+            if not self.run_crsf_vtx(receiver, 10, lambda: receiver.frequency == 5732):
+                raise NotAchievedException("VTX behind the receiver left on %uMHz" % receiver.frequency)
+            vtx.set_behaviour()
+            self.run_crsf_vtx(receiver, 10)
+            receiver.commands.clear()
+            self.report_crsf_vtx(receiver)
+            # what the receiver reported does not change what SmartAudio is sent.
+            # It was at 20dBm, which has a level of SmartAudio's 200mW over CRSF
+            for (power, level) in (200, 1), (25, 0):
+                self.send_vtx_parameter("VTX_POWER", power)
+                if not self.run_crsf_vtx(receiver, 6, lambda: vtx.power == level):
+                    raise NotAchievedException("SmartAudio VTX on level %u, want %u" % (vtx.power, level))
+            # nor when the SmartAudio VTX does not answer
+            vtx.set_behaviour("silent")
+            self.send_vtx_parameter("VTX_CHANNEL", 4)
+            self.run_crsf_vtx(receiver, 6)
+            if len(receiver.commands) != 0:
+                raise NotAchievedException("Receiver sent %s" % receiver.commands)
+            vtx.set_behaviour()
+            if not self.run_crsf_vtx(receiver, 10, lambda: vtx.frequency == 5806):
+                raise NotAchievedException("SmartAudio VTX left on %uMHz" % vtx.frequency)
+        finally:
+            vtx.close()
+        self.reboot_sitl()
+
+    def SmartAudioVTXPitmode(self):
+        """test that the power is not raised if SmartAudio pit mode is refused"""
+        vtx = self.start_simulated_vtx(vehicle_test_suite.SmartAudioVTX, 37)
+        try:
+            vtx.set_behaviour("refuse_mode")
+            for (name, value) in ("VTX_OPTIONS", 1), ("VTX_POWER", 800):
+                self.send_vtx_parameter(name, value)
+            self.wait_statustext("VTX: pitmode change not accepted", check_context=True, timeout=60)
+            self.delay_sim_time(5, reason="power not to be sent")
+            if vtx.count("SET_POWER") != 0:
+                raise NotAchievedException("Power raised with pit mode selected")
+            # lower is safer than nothing
+            self.set_parameter("VTX_OPTIONS", 0)
+            self.delay_sim_time(5, reason="power to be sent")
+            if vtx.power != 3:
+                raise NotAchievedException("Power not sent")
+            for (name, value) in ("VTX_OPTIONS", 1), ("VTX_POWER", 25):
+                self.send_vtx_parameter(name, value)
+            self.wait_statustext_count_vtx("pitmode change not accepted", 2)
+            self.delay_sim_time(5, reason="power to be lowered")
+            if vtx.power != 0:
+                raise NotAchievedException("Power not lowered")
+        finally:
+            vtx.close()
+        self.reboot_sitl()
+
+    def TrampVTXBaudRate(self):
+        """test that a Tramp VTX is looked for again only when its answers are garbled"""
+        vtx = self.start_simulated_vtx(vehicle_test_suite.TrampVTX, 44)
+
+        def queries_in_5s():
+            tstart = time.time()
+            self.delay_sim_time(5, reason="queries to be sent")
+            return vtx.count('v', tstart)
+        try:
+            # it is asked for its settings about every second once it has been
+            # found, and five times a second when it is being looked for. The
+            # simulated VTX cannot see the baud rate itself
+            self.start_subtest("A VTX that does not answer is taken to be off and not looked for")
+            vtx.set_behaviour("silent")
+            self.delay_sim_time(10, reason="answers to be missed")
+            if queries_in_5s() > 10:
+                raise NotAchievedException("A VTX that was off was looked for")
+
+            self.start_subtest("What it was sent being returned is not a garbled answer")
+            vtx.set_behaviour("mute", "echo")
+            self.set_parameter("VTX_POWER", 100)
+            self.delay_sim_time(10, reason="commands to be returned")
+            tstart = time.time()
+            if queries_in_5s() > 15 or vtx.count('P', tstart) < 5:
+                raise NotAchievedException("Looked for because of its own commands")
+            vtx.set_behaviour()
+            self.wait_statustext("VTX: R3 5732MHz, PWR: 100mW", check_context=True, timeout=10)
+
+            self.start_subtest("A few garbled answers are not enough to look for it")
+            tstart = time.time()
+            vtx.set_behaviour("garble")
+            self.delay_sim_time(3, reason="a few answers to be garbled")
+            if vtx.count('v', tstart) > 5:
+                raise NotAchievedException("Looked for after a few garbled answers")
+            vtx.set_behaviour()
+            self.delay_sim_time(3, reason="good answers")
+
+            self.start_subtest("A VTX whose answers are garbled is looked for, and then sent what was changed")
+            vtx.set_behaviour("garble")
+            self.delay_sim_time(10, reason="answers to be garbled")
+            self.set_parameter("VTX_CHANNEL", 4)
+            if queries_in_5s() < 15:
+                raise NotAchievedException("Not looked for")
+            if vtx.frequency != 5732:
+                raise NotAchievedException("Sent a change at a baud rate that does not work")
+            vtx.set_behaviour()
+            self.wait_vtx_frequency(vtx, 5806)
+            self.wait_statustext("VTX: R5 5806MHz, PWR: 100mW", check_context=True, timeout=10)
+            if queries_in_5s() > 10:
+                raise NotAchievedException("Still looked for once it had been found")
+        finally:
+            vtx.close()
+        self.reboot_sitl()
+
+    def TrampVTXLostReplies(self):
+        """test Tramp changes whose replies are lost"""
+        vtx = self.start_simulated_vtx(vehicle_test_suite.TrampVTX, 44)
+        try:
+            self.start_subtest("A VTX that is not answering has not refused a power")
+            vtx.set_behaviour("silent")
+            self.set_parameter("VTX_POWER", 400)
+            self.delay_sim_time(15, reason="power to be asked for")
+            if self.vtx_statustext_count("rejected power") != 0:
+                raise NotAchievedException("A VTX that was not answering was reported as refusing")
+            vtx.set_behaviour()
+            self.delay_sim_time(5, reason="power to be sent")
+            if vtx.power != 400:
+                raise NotAchievedException("VTX at %umW, want 400mW" % vtx.power)
+
+            self.start_subtest("A channel taken on the last attempt and then taken back is put back")
+            vtx.set_behaviour("refuse_freq")
+            tstart = time.time()
+            self.set_parameter("VTX_CHANNEL", 4)
+            self.wait_statustext("VTX: rejected frequency 5806MHz", check_context=True, timeout=40)
+            attempts = vtx.count('F', tstart)
+            vtx.set_behaviour()
+            self.set_parameter("VTX_CHANNEL", 2)
+            self.delay_sim_time(3, reason="the refusal to be over")
+            vtx.refusals_left = attempts - 1
+            vtx.set_behaviour("refuse_freq")
+            tstart = time.time()
+            self.set_parameter("VTX_CHANNEL", 4)
+            self.wait_vtx_command(vtx, 'F', attempts, tstart)
+            if vtx.frequency != 5806:
+                raise NotAchievedException("VTX did not take the last attempt")
+            self.send_vtx_parameter("VTX_CHANNEL", 2)
+            self.delay_sim_time(2, reason="the change to be seen")
+            vtx.set_behaviour()
+            self.wait_vtx_frequency(vtx, 5732)
+            if self.vtx_statustext_count("rejected frequency 5732MHz") != 0:
+                raise NotAchievedException("A channel that was not sent was reported as refused")
+        finally:
+            vtx.close()
+        self.reboot_sitl()
+
+    def VTXSelectionMSP(self):
+        """test VTX selections made from MSP"""
+        self.set_parameter("SERIAL6_PROTOCOL", 32)  # MSP
+        msp_port = self.spare_network_port(1)
+        vtx = self.start_simulated_vtx(vehicle_test_suite.TrampVTX, 44, ["--serial6=tcp:%u" % msp_port])
+        try:
+            # a refused channel that is selected again is tried again
+            msp = self.msp_connect(msp_port)
+            vtx.set_behaviour("refuse_freq")
+            self.set_parameter("VTX_CHANNEL", 6)
+            self.wait_statustext_count_vtx("rejected frequency 5880MHz", 1)
+            # by way of the channel the VTX is on, with no time to act on it
+            tstart = time.time()
+            for channel in 2, 6:
+                msp.send_command(89, struct.pack("<H", 4*8 + channel))
+            self.wait_statustext_count_vtx("rejected frequency 5880MHz", 2)
+            if vtx.count('F', tstart, 5880) < 2:
+                raise NotAchievedException("Reported as refused again without being asked")
+        finally:
+            vtx.close()
+        self.reboot_sitl()
+
+    def VTXSelectionBeforeFound(self):
+        """test that a VTX selection made before the VTX is found is kept"""
+        port = self.spare_network_port()
+        self.customise_SITL_commandline(["--serial5=tcp:%u" % port], wipe=True)
+        self.set_parameters({
+            "SERIAL5_PROTOCOL": 44,
+            "VTX_ENABLE": 1,
+            "SCR_ENABLE": 1,
+            "VTX_BAND": 4,
+        })
+        # the VTX answers in real time
+        self.context_set_speedup(4)
+        self.start_subtest("A band set on its own is used with the default channel")
+        # which is not stored, and is not to be taken as not having been set
+        self.reboot_sitl()
+        vtx = vehicle_test_suite.TrampVTX(("127.0.0.1", port))
+        try:
+            self.wait_vtx_frequency(vtx, 5658)
+            self.assert_parameter_value("VTX_CHANNEL", 0)
+        finally:
+            vtx.close()
+
+        self.start_subtest("A channel set while the VTX is not powered is used once it is")
+        self.reboot_sitl()
+        self.delay_sim_time(3, reason="a boot with no VTX")
+        self.set_parameter("VTX_CHANNEL", 4)
+        self.reboot_sitl()
+        vtx = vehicle_test_suite.TrampVTX(("127.0.0.1", port), frequency=5658)
+        try:
+            self.wait_vtx_frequency(vtx, 5806)
+            self.assert_parameter_value("VTX_CHANNEL", 4)
+        finally:
+            vtx.close()
+
+        self.start_subtest("A channel and power that have not reached storage are used")
+        self.customise_SITL_commandline(["--serial5=tcp:%u" % port], wipe=True)
+        self.set_parameters({
+            "SERIAL5_PROTOCOL": 44,
+            "VTX_ENABLE": 1,
+            "SCR_ENABLE": 1,
+        })
+        self.context_set_speedup(4)
+        # a script changes them without storing them, which is how a change
+        # from a ground station is until the storage thread has run
+        self.install_script_content_context("vtx.lua", """
+param:set('VTX_CHANNEL', 6)
+param:set('VTX_POWER', 200)
+gcs:send_text(6, 'VTX set')
+""")
+        self.context_collect("STATUSTEXT")
+        self.reboot_sitl()
+        vtx = vehicle_test_suite.TrampVTX(("127.0.0.1", port), behaviour=["silent"])
+        try:
+            self.wait_statustext("VTX set", check_context=True)
+            vtx.set_behaviour()
+            # no band is set, so it is the default of A
+            self.wait_vtx_frequency(vtx, 5745)
+            self.delay_sim_time(3, reason="power to be sent")
+            if vtx.power != 200:
+                raise NotAchievedException("VTX at %umW, want 200mW" % vtx.power)
+            for (name, value) in ("VTX_BAND", 0), ("VTX_CHANNEL", 6), ("VTX_FREQ", 5745), ("VTX_POWER", 200):
+                self.assert_parameter_value(name, value)
+        finally:
+            vtx.close()
+        self.reboot_sitl()
+
+    def SmartAudioVTXFirstFound(self):
+        """test that a VTX that nothing is set for is left on its channel"""
+        port = self.spare_network_port()
+        self.customise_SITL_commandline(["--serial5=tcp:%u" % port], wipe=True)
+        self.set_parameters({
+            "SERIAL5_PROTOCOL": 37,
+            "VTX_ENABLE": 1,
+        })
+        # stored, which is not the same as having been set
+        self.set_parameter("VTX_FREQ", 1)
+        self.set_parameter("VTX_FREQ", 0)
+        # the VTX answers in real time
+        self.context_set_speedup(4)
+        self.reboot_sitl()
+        vtx = vehicle_test_suite.SmartAudioVTX(("127.0.0.1", port), behaviour=["silent"])
+        # R7 by frequency, which is F8 too
+        with vtx.lock:
+            vtx.frequency = 5880
+            vtx.channel = 4 * 8 + 6
+            vtx.mode = 1
+        try:
+            self.context_collect("STATUSTEXT")
+            vtx.set_behaviour()
+            self.wait_statustext("VTX: R7 5880MHz", check_context=True)
+            self.delay_sim_time(3, reason="anything to be sent")
+            if vtx.count("SET_FREQUENCY") + vtx.count("SET_CHANNEL") != 0:
+                raise NotAchievedException("VTX moved off the channel it was found on")
+            for (name, value) in ("VTX_BAND", 4), ("VTX_CHANNEL", 6), ("VTX_FREQ", 5880), ("VTX_POWER", 25):
+                self.assert_parameter_value(name, value)
+        finally:
+            vtx.close()
+        self.reboot_sitl()
+
+    def MSPVTXPower(self):
+        """test that a power an MSP VTX has not listed is not given to it as off"""
+        self.set_parameters({
+            "SERIAL5_PROTOCOL": 32,  # MSP
+            "VTX_ENABLE": 1,
+        })
+        port = self.spare_network_port()
+        self.customise_SITL_commandline(["--serial5=tcp:%u" % port])
+        msp = self.msp_connect(port)
+        self.set_parameter("VTX_POWER", 300)
+        # a first report with a channel and no power
+        self.msp_send_until_parameters(msp, [(89, struct.pack("<H", 4*8 + 3))], {"VTX_CHANNEL": 3})
+        # the levels are 25, 100, 400 and 800mW until it lists its own
+        self.wait_msp_vtx_config(msp, {"power": 2, "deviceIsReady": 1})
+        # 0 is off for some of them, so one below the lowest is the lowest
+        for (power, index) in (800, 4), (10, 1), (100, 2):
+            self.set_parameter("VTX_POWER", power)
+            self.wait_msp_vtx_config(msp, {"power": index})
+        self.reboot_sitl()
+
+    def start_crsf_vtx(self, **parameters):
+        """restart SITL with a simulated CRSF VTX on R1 at 100mW, which is not
+        heard from until it is given time with run_crsf_vtx()"""
+        self.set_parameters({
+            "SERIAL5_PROTOCOL": 23,  # RC input
+            "RC_PROTOCOLS": 512,     # CRSF only, not SITL's own RC input
+            "VTX_ENABLE": 1,
+        })
+        self.set_parameters({
+            "VTX_BAND": 4,
+            "VTX_CHANNEL": 0,
+            "VTX_FREQ": 5658,
+            "VTX_POWER": 100,
+        })
+        self.set_parameters(parameters)
+        port = self.spare_network_port()
+        self.customise_SITL_commandline(["--serial5=tcp:%u" % port])
+        self.context_set_speedup(1)
+        self.context_collect("STATUSTEXT")
+        vtx = vehicle_test_suite.CRSFVTX(("127.0.0.1", port))
+        vtx.connect()
+        return vtx
+
+    def run_crsf_vtx(self, vtx, seconds, until=lambda: False):
+        """keep the link up, returning whether the condition was met"""
+        tstart = self.get_sim_time()
+        while self.get_sim_time_cached() - tstart < seconds:
+            vtx.write_rc_frame()
+            vtx.update_vtx()
+            if until():
+                return True
+            self.delay_sim_time(0.05, reason="RC frames to be due")
+        return False
+
+    def change_crsf_vtx(self, vtx, name, value, until):
+        """set a parameter and wait for the VTX to have made the change"""
+        vtx.commands.clear()
+        self.send_vtx_parameter(name, value)
+        if not self.run_crsf_vtx(vtx, 10, until):
+            raise NotAchievedException("%s=%s not made, sent %s" % (name, value, vtx.commands))
+
+    def CRSFVTX(self):
+        """test changes on a VTX that is controlled over CRSF"""
+        vtx = self.start_crsf_vtx()
+        self.run_crsf_vtx(vtx, 5)
+        vtx.write_vtx_telem()
+        self.run_crsf_vtx(vtx, 3)
+        self.wait_statustext("VTX: R1 5658MHz, PWR: 100mW", check_context=True, timeout=5)
+
+        self.start_subtest("Changes are made, and nothing more is sent")
+        self.change_crsf_vtx(vtx, "VTX_CHANNEL", 4, lambda: vtx.frequency == 5806)
+        self.change_crsf_vtx(vtx, "VTX_POWER", 500, lambda: vtx.power_dbm == 27)
+        self.change_crsf_vtx(vtx, "VTX_OPTIONS", 1, lambda: vtx.pitmode)
+        self.change_crsf_vtx(vtx, "VTX_OPTIONS", 0, lambda: not vtx.pitmode)
+        # 5880MHz is both R7 and F8, and it is the frequency that is reported
+        self.change_crsf_vtx(vtx, "VTX_CHANNEL", 6, lambda: vtx.frequency == 5880)
+        self.run_crsf_vtx(vtx, 3)
+        vtx.commands.clear()
+        self.run_crsf_vtx(vtx, 5)
+        if len(vtx.commands) != 0:
+            raise NotAchievedException("Sent %s to a VTX that needs nothing" % vtx.commands)
+        self.wait_statustext("VTX: R7 5880MHz, PWR: 500mW", check_context=True, timeout=5)
+        self.reboot_sitl()
+
+    def CRSFVTXPower(self):
+        """test powers that a CRSF VTX does not have"""
+        vtx = self.start_crsf_vtx()
+        self.run_crsf_vtx(vtx, 5)
+        vtx.write_vtx_telem()
+        self.run_crsf_vtx(vtx, 3)
+        self.wait_statustext("VTX: R1 5658MHz, PWR: 100mW", check_context=True, timeout=5)
+
+        self.start_subtest("A power that shares a level with the one reported is rounded down to it")
+        announced = self.vtx_statustext_count("PWR: 100mW")
+        vtx.commands.clear()
+        self.set_parameter("VTX_POWER", 200)
+        self.run_crsf_vtx(vtx, 4)
+        self.wait_statustext_count_vtx("PWR: 100mW", announced + 1, timeout=5)
+        if len(vtx.commands) != 0:
+            raise NotAchievedException("Sent %s" % vtx.commands)
+        self.change_crsf_vtx(vtx, "VTX_POWER", 25, lambda: vtx.power_dbm == 14)
+
+        self.start_subtest("No power is the lowest, and not the highest")
+        vtx.takes_dbm = False
+        self.change_crsf_vtx(vtx, "VTX_POWER", 500, lambda: vtx.power_dbm == 27)
+        self.change_crsf_vtx(vtx, "VTX_POWER", 0, lambda: vtx.power_dbm != 27)
+        if vtx.power_dbm != 14:
+            raise NotAchievedException("VTX at %udBm, want 14dBm" % vtx.power_dbm)
+        self.run_crsf_vtx(vtx, 3)
+
+        self.start_subtest("A power is sent as the level that CRSF has for it, whatever the VTX has reported")
+        # 20dBm and then 23dBm leave 200mW without a level of its own
+        for power_dbm in 20, 23, 14:
+            vtx.power_dbm = power_dbm
+            vtx.write_vtx_telem()
+            self.run_crsf_vtx(vtx, 2)
+        vtx.takes_dbm = False
+        self.change_crsf_vtx(vtx, "VTX_POWER", 300, lambda: vtx.power_dbm != 14)
+        if vtx.power_dbm != 23:
+            raise NotAchievedException("VTX at %udBm for 300mW, sent %s" % (vtx.power_dbm, vtx.commands))
+        vtx.takes_dbm = True
+        self.change_crsf_vtx(vtx, "VTX_POWER", 25, lambda: vtx.power_dbm == 14)
+
+        self.start_subtest("A power between the levels is sent as one of them, and no more is sent")
+        self.change_crsf_vtx(vtx, "VTX_POWER", 600, lambda: vtx.power_dbm == 27)
+        self.run_crsf_vtx(vtx, 3)
+        vtx.commands.clear()
+        self.run_crsf_vtx(vtx, 6)
+        if len(vtx.commands) != 0:
+            raise NotAchievedException("Still sending %s" % vtx.commands)
+        self.reboot_sitl()
+
+    def CRSFVTXReports(self):
+        """test what is made of what a CRSF VTX reports"""
+        self.start_subtest("A saved power that the VTX does not have is rounded down")
+        vtx = self.start_crsf_vtx(VTX_CHANNEL=6, VTX_FREQ=5880, VTX_POWER=300)
+        self.run_crsf_vtx(vtx, 5)
+        vtx.power_dbm = 14
+        vtx.frequency = 5880
+        vtx.write_vtx_telem()
+        if not self.run_crsf_vtx(vtx, 6, lambda: vtx.power_dbm == 23):
+            raise NotAchievedException("VTX at %udBm, want 23dBm" % vtx.power_dbm)
+        self.run_crsf_vtx(vtx, 3)
+        if self.vtx_statustext_count("PWR: 300mW") != 0:
+            raise NotAchievedException("Said to be at a power that it does not have")
+
+        self.start_subtest("A VTX that says it is on F8 is on R7 too")
+        vtx.commands.clear()
+        # there is a VTX, in channel mode on the last channel of band F, at 25mW
+        for i in range(3):
+            vtx.write_frame(0x0F, struct.pack(">BBBHB", vtx.ADDRESS_VTX, 0x30, 3 << 3 | 7, 5880, 0))
+            self.run_crsf_vtx(vtx, 3)
+        if any(name in ("CHANNEL", "FREQ") for (name, value) in vtx.commands):
+            raise NotAchievedException("Sent %s to a VTX that is on the frequency" % vtx.commands)
+        self.reboot_sitl()
+
+    def CRSFVTXAbsent(self):
+        """test a CRSF VTX that is not powered while its receiver answers"""
+        vtx = self.start_crsf_vtx()
+        self.run_crsf_vtx(vtx, 5)
+        vtx.write_vtx_telem()
+        self.run_crsf_vtx(vtx, 3)
+        self.wait_statustext("VTX: R1 5658MHz, PWR: 100mW", check_context=True, timeout=5)
+
+        self.start_subtest("A VTX that does not make a change is sent it until it does")
+        # the receiver may be answering for one that is off, and it cannot be
+        # asked. One is sent about every 2s, and the others are refused after 20
+        vtx.refuse = True
+        vtx.commands.clear()
+        self.set_parameter("VTX_CHANNEL", 1)
+        self.run_crsf_vtx(vtx, 65)
+        if len(vtx.commands) < 22:
+            raise NotAchievedException("Only %u commands sent" % len(vtx.commands))
+        vtx.refuse = False
+        if not self.run_crsf_vtx(vtx, 6, lambda: vtx.frequency == 5695):
+            raise NotAchievedException("VTX on %uMHz after it was powered up" % vtx.frequency)
+        if self.vtx_statustext_count("rejected frequency") != 0:
+            raise NotAchievedException("A VTX that may have been off was reported as refusing")
+        self.reboot_sitl()
+
     def tests2b(self):
         '''return list of all tests'''
         ret = ([
@@ -28716,6 +30080,35 @@ return update, 2000
             self.GyroFFTMotorNoiseCheck,
             self.MSPVTXConfig,
             self.MSPDisplayPortVTXConfig,
+            self.SmartAudioVTX,
+            self.SmartAudioVTXTakenBack,
+            self.SmartAudioVTXRefusal,
+            self.SmartAudioVTXSharedFrequency,
+            self.SmartAudio1VTX,
+            self.SmartAudio21VTX,
+            self.TrampVTX,
+            self.TrampVTXPitmode,
+            self.TrampVTXRaceLock,
+            self.TrampVTXRefusal,
+            self.TrampVTXPower,
+            self.TrampVTXSharedFrequency,
+            self.TrampVTXReboot,
+            self.SmartAudioVTXLateReplies,
+            self.SmartAudioVTXRetries,
+            self.SmartAudioVTXFirstFound,
+            self.SmartAudioVTXPower,
+            self.SmartAudioVTXWithCRSF,
+            self.SmartAudioVTXOrCRSF,
+            self.SmartAudioVTXPitmode,
+            self.TrampVTXBaudRate,
+            self.TrampVTXLostReplies,
+            self.VTXSelectionMSP,
+            self.VTXSelectionBeforeFound,
+            self.CRSFVTX,
+            self.CRSFVTXPower,
+            self.CRSFVTXReports,
+            self.CRSFVTXAbsent,
+            self.MSPVTXPower,
             self.OSDParamConfig,
             self.EKFBootstrapReset,
             self.RTL_ALT_FINAL_M,
