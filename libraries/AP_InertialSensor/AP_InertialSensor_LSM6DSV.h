@@ -82,6 +82,7 @@ private:
     bool init();
     bool hardware_init();
     bool check_whoami();
+    bool disable_i2c_i3c();
     bool reset_device();
     bool configure_gyro();
     bool configure_accel();
