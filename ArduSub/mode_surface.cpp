@@ -31,6 +31,16 @@ void ModeSurface::run()
         return;
     }
 
+    // convert pilot input to lean angles
+    // To-Do: convert sub.get_pilot_desired_lean_angles to return angles as floats
+    sub.get_pilot_desired_lean_angles(channel_roll->get_control_in(), channel_pitch->get_control_in(), target_roll, target_pitch, attitude_control->lean_angle_max_cd());
+
+    // get pilot's desired yaw rate
+    float target_yaw_rate = sub.get_pilot_desired_yaw_rate(channel_yaw->get_control_in());
+
+    // call attitude controller
+    attitude_control->input_euler_angle_roll_pitch_euler_rate_yaw_cd(target_roll, target_pitch, target_yaw_rate);
+
     // If no barometer is available, use the surface_nobaro_thrust parameter to set the throttle output
     if (nobaro_mode) {
         float thrust_output = 0.5f + g2.surface_nobaro_thrust * 0.005f; // map -100, 100 to 0, 1
@@ -40,16 +50,6 @@ void ModeSurface::run()
         if (sub.ap.at_surface) {
             set_mode(Mode::Number::ALT_HOLD, ModeReason::SURFACE_COMPLETE);
         }
-
-        // convert pilot input to lean angles
-        // To-Do: convert sub.get_pilot_desired_lean_angles to return angles as floats
-        sub.get_pilot_desired_lean_angles(channel_roll->get_control_in(), channel_pitch->get_control_in(), target_roll, target_pitch, attitude_control->lean_angle_max_cd());
-
-        // get pilot's desired yaw rate
-        float target_yaw_rate = sub.get_pilot_desired_yaw_rate(channel_yaw->get_control_in());
-
-        // call attitude controller
-        attitude_control->input_euler_angle_roll_pitch_euler_rate_yaw_cd(target_roll, target_pitch, target_yaw_rate);
 
         // set target climb rate
         float cmb_rate_cms = constrain_float(fabsf(sub.wp_nav.get_default_speed_up_cms()), 1, position_control->get_max_speed_up_cms());
