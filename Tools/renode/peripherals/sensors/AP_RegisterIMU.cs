@@ -1232,7 +1232,13 @@ namespace Antmicro.Renode.Peripherals.Sensors
         {
             if(IsReset(register, value))
             {
+                // the LSM6DSV software reset leaves IF_CFG alone (DS15060 p57)
+                var interfaceConfig = registers[Lsm6dsvInterfaceConfig];
                 Reset();
+                if(chip == Chip.Lsm6dsv)
+                {
+                    registers[Lsm6dsvInterfaceConfig] = interfaceConfig;
+                }
                 return;
             }
             if(IsStreamRegister(register))
@@ -1577,6 +1583,7 @@ namespace Antmicro.Renode.Peripherals.Sensors
         private const byte Lsm6dsvFifoCtrl3 = 0x09;
         private const byte Lsm6dsvFifoCtrl4 = 0x0A;
         private const byte Lsm6dsvControl2 = 0x11;
+        private const byte Lsm6dsvInterfaceConfig = 0x03;
         private const byte Lsm6dsvControl3 = 0x12;
         private const byte Lsm6dsvControl6 = 0x15;
         // BDU and IF_INC are set at reset
