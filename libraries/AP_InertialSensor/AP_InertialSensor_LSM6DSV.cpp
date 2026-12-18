@@ -288,8 +288,7 @@ void AP_InertialSensor_LSM6DSV::start()
 
         // re-configure ODR registers for the target sampling rate
         const uint8_t odr = odr_code_for_rate(_backend_rate_hz);
-        write_register(LSM6DSV_REG_CTRL1, LSM6DSV_CTRL_MODE_HAODR | odr, true);
-        write_register(LSM6DSV_REG_CTRL2, LSM6DSV_CTRL_MODE_HAODR | odr, true);
+        set_odr(odr);
         configure_primary_fifo();
     }
 
@@ -378,11 +377,7 @@ bool AP_InertialSensor_LSM6DSV::hardware_init()
             continue;
         }
 
-        if (!write_register(LSM6DSV_REG_CTRL1, LSM6DSV_CTRL_MODE_HAODR | LSM6DSV_MODE1_ODR_1000HZ, true)) {
-            continue;
-        }
-
-        if (!write_register(LSM6DSV_REG_CTRL2, LSM6DSV_CTRL_MODE_HAODR | LSM6DSV_MODE1_ODR_1000HZ, true)) {
+        if (!set_odr(LSM6DSV_MODE1_ODR_1000HZ)) {
             continue;
         }
 
@@ -434,6 +429,19 @@ bool AP_InertialSensor_LSM6DSV::check_whoami()
     }
 
     return false;
+}
+
+// AN5763 3.1: in HAODR mode wait at least 500 us with both sensors in
+// power-down, then turn the gyro on before the accel
+bool AP_InertialSensor_LSM6DSV::set_odr(uint8_t odr)
+{
+    if (!write_register(LSM6DSV_REG_CTRL1, LSM6DSV_CTRL_MODE_HAODR) ||
+        !write_register(LSM6DSV_REG_CTRL2, LSM6DSV_CTRL_MODE_HAODR)) {
+        return false;
+    }
+    hal.scheduler->delay_microseconds(500);
+    return write_register(LSM6DSV_REG_CTRL2, LSM6DSV_CTRL_MODE_HAODR | odr, true) &&
+           write_register(LSM6DSV_REG_CTRL1, LSM6DSV_CTRL_MODE_HAODR | odr, true);
 }
 
 bool AP_InertialSensor_LSM6DSV::reset_device()

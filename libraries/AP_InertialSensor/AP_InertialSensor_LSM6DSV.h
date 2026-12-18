@@ -87,6 +87,7 @@ private:
     bool configure_accel();
     bool configure_primary_fifo();
     void reset_fifo();
+    bool set_odr(uint8_t odr);
     bool wait_for_data_ready();
 
     bool read_registers(uint8_t reg, uint8_t *data, uint8_t len);
