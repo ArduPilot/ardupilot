@@ -11,6 +11,7 @@ import json
 import os
 import sys
 import unittest
+
 from unittest import mock
 
 TOOLS_SCRIPTS_DIR = os.path.abspath(
