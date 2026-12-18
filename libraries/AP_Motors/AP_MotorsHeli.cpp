@@ -638,3 +638,18 @@ void AP_MotorsHeli::set_coll_from_ang(float col_ang_deg)
     const float col_norm = (col_ang_deg - _collective_min_deg.get()) / MAX((_collective_max_deg.get() - _collective_min_deg.get()), 1.0);
     set_throttle(constrain_float(col_norm, 0.0, 1.0));
 }
+
+//return the limited collective position for landing based on throttle input
+float AP_MotorsHeli::get_landing_limited_coll(float throttle_in)
+{
+    float coll_out = throttle_in;
+    if (_heliflags.landing_collective && throttle_in < _collective_land_min_pct && !_main_rotor.in_autorotation()) {
+        // if collective is being limited for landing, use collective land min.
+        coll_out = _collective_land_min_pct;
+        limit.throttle_lower = true;
+    }
+
+    _heliflags.below_land_min_coll = !is_positive(coll_out - _collective_land_min_pct);
+
+    return coll_out;
+}

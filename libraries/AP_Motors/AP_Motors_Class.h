@@ -276,8 +276,6 @@ public:
     void set_external_limits(bool roll, bool pitch, bool yaw, bool throttle_lower, bool throttle_upper);
 #endif
 
-    void                set_limit_throttle_lower(bool flag) { limit.throttle_lower = flag; };
-
     //
     // virtual functions that should be implemented by child classes
     //
