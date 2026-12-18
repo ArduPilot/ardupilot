@@ -300,35 +300,33 @@ void AP_InertialSensor_LSM6DSV::start()
         devtype = DEVTYPE_INS_LSM6DSV32X;
         break;
     }
+    // set the sensor up before registering it, as Invensensev3 does. All these
+    // registers are monitored, so a write that still fails after the retries is
+    // restored by the register monitor and the IMU is registered regardless
+    bool configured = false;
+    {
+        WITH_SEMAPHORE(_dev->get_semaphore());
+        for (uint8_t attempt = 0; attempt < LSM6DSV_INIT_MAX_TRIES && !configured; attempt++) {
+            configured = configure_streaming();
+        }
+        // the high-g accel can only be enabled once the low-g accel runs in
+        // high-performance or HAODR mode
+        if (_lsm6dsv_type == LSM6DSV_Type::LSM6DSK320X) {
+            _high_g_enabled = true;
+            bool high_g_configured = false;
+            for (uint8_t attempt = 0; attempt < LSM6DSV_INIT_MAX_TRIES && !high_g_configured; attempt++) {
+                high_g_configured = configure_high_g_accel();
+            }
+        }
+    }
     if (!_imu.register_accel(accel_instance, _backend_rate_hz, _dev->get_bus_id_devtype(devtype)) ||
         !_imu.register_gyro(gyro_instance, _backend_rate_hz, _dev->get_bus_id_devtype(devtype))) {
         return;
     }
-
-    {
-        WITH_SEMAPHORE(_dev->get_semaphore());
-        if (!write_register(LSM6DSV_REG_FIFO_CTRL1, 0x00, true) ||
-            !write_register(LSM6DSV_REG_FIFO_CTRL2, 0x00, true) ||
-            !write_register(LSM6DSV_REG_FIFO_CTRL3, LSM6DSV_FIFO_CTRL3_BDR_DISABLED, true) ||
-            !write_register(LSM6DSV_REG_FIFO_CTRL4, LSM6DSV_FIFO_CTRL4_MODE_BYPASS, true)) {
-            return;
-        }
-        if (!configure_primary_fifo()) {
-            return;
-        }
-
-        // re-configure ODR registers for the target sampling rate
-        const uint8_t odr = odr_code_for_rate(_backend_rate_hz);
-        set_odr(odr);
-        configure_primary_fifo();
-
-        // the high-g accel can only be enabled once the low-g accel runs in
-        // high-performance or HAODR mode
-        if (_lsm6dsv_type == LSM6DSV_Type::LSM6DSK320X && configure_high_g_accel()) {
-            _high_g_enabled = true;
-            _low_g_clip_limit = _clip_limit;
-            _set_raw_sample_accel_multiplier(accel_instance, INT16_MAX / LSM6DSK320X_ACCEL_HIGH_G_MAX_MSS);
-        }
+    if (_high_g_enabled) {
+        // after register_accel(), which sets the 16 g default
+        _low_g_clip_limit = _clip_limit;
+        _set_raw_sample_accel_multiplier(accel_instance, INT16_MAX / LSM6DSK320X_ACCEL_HIGH_G_MAX_MSS);
     }
 
     set_gyro_orientation(gyro_instance, _rotation);
@@ -475,16 +473,17 @@ bool AP_InertialSensor_LSM6DSV::check_whoami()
 }
 
 // AN5763 3.1: in HAODR mode wait at least 500 us with both sensors in
-// power-down, then turn the gyro on before the accel
+// power-down, then turn the gyro on before the accel. Only the final writes are
+// monitored, and every write is attempted, so the register monitor restores a
+// failed one to the final rate
 bool AP_InertialSensor_LSM6DSV::set_odr(uint8_t odr)
 {
-    if (!write_register(LSM6DSV_REG_CTRL1, LSM6DSV_CTRL_MODE_HAODR) ||
-        !write_register(LSM6DSV_REG_CTRL2, LSM6DSV_CTRL_MODE_HAODR)) {
-        return false;
-    }
+    bool ok = write_register(LSM6DSV_REG_CTRL1, LSM6DSV_CTRL_MODE_HAODR);
+    ok = write_register(LSM6DSV_REG_CTRL2, LSM6DSV_CTRL_MODE_HAODR) && ok;
     hal.scheduler->delay_microseconds(500);
-    return write_register(LSM6DSV_REG_CTRL2, LSM6DSV_CTRL_MODE_HAODR | odr, true) &&
-           write_register(LSM6DSV_REG_CTRL1, LSM6DSV_CTRL_MODE_HAODR | odr, true);
+    ok = write_register(LSM6DSV_REG_CTRL2, LSM6DSV_CTRL_MODE_HAODR | odr, true) && ok;
+    ok = write_register(LSM6DSV_REG_CTRL1, LSM6DSV_CTRL_MODE_HAODR | odr, true) && ok;
+    return ok;
 }
 
 // The I2C and I3C blocks share the SPI pins, so on a shared SPI bus they see
@@ -579,12 +578,28 @@ bool AP_InertialSensor_LSM6DSV::configure_primary_fifo()
     const uint8_t odr = odr_code_for_rate(_backend_rate_hz);
     const uint8_t fifo_ctrl3 = uint8_t((odr << 4) | odr);
 
-    return write_register(LSM6DSV_REG_FIFO_CTRL1,
-                          uint8_t(LSM6DSV_PRIMARY_FIFO_WATERMARK_WORDS & 0xFFU),
-                          true) &&
-           write_register(LSM6DSV_REG_FIFO_CTRL2, 0x00, true) &&
-           write_register(LSM6DSV_REG_FIFO_CTRL3, fifo_ctrl3, true) &&
-           write_register(LSM6DSV_REG_FIFO_CTRL4, LSM6DSV_FIFO_CTRL4_MODE_CONTINUOUS, true);
+    bool ok = write_register(LSM6DSV_REG_FIFO_CTRL1,
+                             uint8_t(LSM6DSV_PRIMARY_FIFO_WATERMARK_WORDS & 0xFFU),
+                             true);
+    ok = write_register(LSM6DSV_REG_FIFO_CTRL2, 0x00, true) && ok;
+    ok = write_register(LSM6DSV_REG_FIFO_CTRL3, fifo_ctrl3, true) && ok;
+    ok = write_register(LSM6DSV_REG_FIFO_CTRL4, LSM6DSV_FIFO_CTRL4_MODE_CONTINUOUS, true) && ok;
+    return ok;
+}
+
+// FIFO, output rate and batching for streaming, in the order the sensor needs
+// them. Every write is attempted and monitored, so the register monitor restores
+// any that fails
+bool AP_InertialSensor_LSM6DSV::configure_streaming()
+{
+    bool ok = write_register(LSM6DSV_REG_FIFO_CTRL1, 0x00, true);
+    ok = write_register(LSM6DSV_REG_FIFO_CTRL2, 0x00, true) && ok;
+    ok = write_register(LSM6DSV_REG_FIFO_CTRL3, LSM6DSV_FIFO_CTRL3_BDR_DISABLED, true) && ok;
+    ok = write_register(LSM6DSV_REG_FIFO_CTRL4, LSM6DSV_FIFO_CTRL4_MODE_BYPASS, true) && ok;
+    ok = configure_primary_fifo() && ok;
+    ok = set_odr(odr_code_for_rate(_backend_rate_hz)) && ok;
+    ok = configure_primary_fifo() && ok;
+    return ok;
 }
 
 bool AP_InertialSensor_LSM6DSV::configure_high_g_accel()
@@ -592,8 +607,9 @@ bool AP_InertialSensor_LSM6DSV::configure_high_g_accel()
     const uint8_t ctrl1_xl_hg = LSM6DSK320X_XL_HG_REGOUT_EN |
                                 uint8_t(high_g_odr_code_for_rate(_backend_rate_hz) << 3) |
                                 LSM6DSK320X_XL_HG_FS_320G;
-    return write_register(LSM6DSK320X_REG_CTRL1_XL_HG, ctrl1_xl_hg, true) &&
-           write_register(LSM6DSK320X_REG_COUNTER_BDR_REG1, LSM6DSK320X_XL_HG_BATCH_EN, true);
+    bool ok = write_register(LSM6DSK320X_REG_CTRL1_XL_HG, ctrl1_xl_hg, true);
+    ok = write_register(LSM6DSK320X_REG_COUNTER_BDR_REG1, LSM6DSK320X_XL_HG_BATCH_EN, true) && ok;
+    return ok;
 }
 
 // pick the high-g ODR code for the backend rate; in HAODR mode 1 codes 4 to 7 run at 1, 2, 4 and 8 kHz

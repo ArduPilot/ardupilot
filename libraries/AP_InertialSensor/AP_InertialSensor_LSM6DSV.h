@@ -87,6 +87,7 @@ private:
     bool configure_gyro();
     bool configure_accel();
     bool configure_primary_fifo();
+    bool configure_streaming();
     bool configure_high_g_accel();
     uint8_t high_g_odr_code_for_rate(uint16_t rate_hz) const;
     void reset_fifo();
