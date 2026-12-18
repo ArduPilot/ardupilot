@@ -790,6 +790,28 @@ return update, 100
         self.context_pop()
         self.reboot_sitl()
 
+    def AngleMaxInCircleGuided(self):
+        '''Test CIRCLE and GUIDED apply ATC_ANGLE_MAX to pilot roll/pitch'''
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+
+        for mode_name in ('CIRCLE', 'GUIDED'):
+            self.start_subtest(f'{mode_name} respects ATC_ANGLE_MAX')
+            self.change_mode(mode_name)
+            self.set_rc(2, 1900)  # full right roll
+            self.wait_and_maintain(
+                value_name=f"{mode_name} roll (deg)",
+                target=30,
+                current_value_getter=lambda: math.degrees(self.assert_receive_message('ATTITUDE', timeout=5).roll),
+                accuracy=3,
+                minimum_duration=2,
+                timeout=10,
+            )
+            self.set_rc(2, 1500)
+            self.delay_sim_time(1, reason="level out before next mode")
+
+        self.disarm_vehicle()
+
     def SIMCompare(self):
         '''compare logged EKF2 and EKF3 estimates against simulator truth'''
         self.set_parameters({
@@ -2192,6 +2214,7 @@ return update, 100
             self.mission_NAV_LOITER_TURNS_ccw,
             self.MotorThrustHoverParameterIgnore,
             self.MotorDetect,
+            self.AngleMaxInCircleGuided,
             self.SET_POSITION_TARGET_GLOBAL_INT,
             self.TestLogDownloadMAVProxy,
             self.TestLogDownloadMAVProxyNetwork,
