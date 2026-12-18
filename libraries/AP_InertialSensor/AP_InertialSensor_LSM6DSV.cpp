@@ -160,7 +160,9 @@ namespace {
 #define LSM6DSV_INIT_MAX_TRIES              5
 #define LSM6DSV_RESET_TIMEOUT_MS            100
 #define LSM6DSV_DATA_READY_TIMEOUT_MS       20
-#define LSM6DSV_POWERUP_DELAY_MS            5
+// AN5763 5.7: after power-up the boot takes up to 10 ms, with the registers
+// not accessible
+#define LSM6DSV_POWERUP_DELAY_MS            10
 
 // ---- FIFO sizing ----
 #define LSM6DSV_PRIMARY_FIFO_WATERMARK_WORDS 2
