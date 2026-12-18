@@ -72,6 +72,7 @@ private:
         FifoTag tag;
         uint16_t unread_words;
         uint8_t tag_count;
+        bool overrun;
     };
 
     AP_InertialSensor_LSM6DSV(AP_InertialSensor &imu,
@@ -87,6 +88,7 @@ private:
     bool configure_primary_fifo();
     bool configure_high_g_accel();
     uint8_t high_g_odr_code_for_rate(uint16_t rate_hz) const;
+    void reset_fifo();
     bool wait_for_data_ready();
 
     bool read_registers(uint8_t reg, uint8_t *data, uint8_t len);

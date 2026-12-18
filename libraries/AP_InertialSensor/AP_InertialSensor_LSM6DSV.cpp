@@ -145,6 +145,8 @@ namespace {
 #define LSM6DSV_REG_FIFO_STATUS1            0x1B  // DIFF_FIFO [7:0]
 #define LSM6DSV_REG_FIFO_STATUS2            0x1C  // flags + DIFF_FIFO [8]
 #define LSM6DSV_FIFO_STATUS2_DIFF_FIFO_8    (1U << 0)
+// set when continuous mode overwrote unread words, cleared by reading FIFO_STATUS2
+#define LSM6DSV_FIFO_STATUS2_FIFO_OVR_LATCHED (1U << 3)
 
 // ---- Status register (R) ----
 #define LSM6DSV_REG_STATUS                  0x1E
@@ -679,6 +681,7 @@ bool AP_InertialSensor_LSM6DSV::read_fifo_status(FifoFrame &frame, uint32_t now_
 
     frame.unread_words = fifo_status[0] |
                          (((fifo_status[1] & LSM6DSV_FIFO_STATUS2_DIFF_FIFO_8) != 0U) ? 0x100U : 0U);
+    frame.overrun = (fifo_status[1] & LSM6DSV_FIFO_STATUS2_FIFO_OVR_LATCHED) != 0U;
 
     return true;
 }
@@ -766,11 +769,30 @@ bool AP_InertialSensor_LSM6DSV::consume_fifo_word(FifoFrame &frame, SampleFrame 
     return true;
 }
 
+// bypass mode empties the FIFO (datasheet 6.5.1); only continuous mode is a
+// checked register value
+void AP_InertialSensor_LSM6DSV::reset_fifo()
+{
+    write_register(LSM6DSV_REG_FIFO_CTRL4, LSM6DSV_FIFO_CTRL4_MODE_BYPASS);
+    write_register(LSM6DSV_REG_FIFO_CTRL4, LSM6DSV_FIFO_CTRL4_MODE_CONTINUOUS);
+    // a high-g word left waiting has lost its low-g partner
+    _high_g_fresh = false;
+}
+
 uint16_t AP_InertialSensor_LSM6DSV::drain_fifo(uint32_t now_us)
 {
     FifoFrame frame{};
 
     if (!read_fifo_status(frame, now_us)) {
+        return 0;
+    }
+
+    if (frame.overrun) {
+        // the oldest words were overwritten and the rest are stale: empty the
+        // FIFO and carry on with new samples
+        _inc_accel_error_count(accel_instance);
+        _inc_gyro_error_count(gyro_instance);
+        reset_fifo();
         return 0;
     }
 
