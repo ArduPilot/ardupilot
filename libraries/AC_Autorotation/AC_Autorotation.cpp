@@ -250,7 +250,7 @@ void AC_Autorotation::update_headspeed_controller(void)
     const float collective_out = constrain_value((_p_term_hs + _ff_term_hs), 0.0f, 1.0f);
 
     // Send collective to setting to motors output library
-    _motors_heli->set_throttle(collective_out);
+    _motors_heli->set_throttle(_motors_heli->get_landing_limited_coll(collective_out));
 
 #if HAL_LOGGING_ENABLED
     // @LoggerMessage: ARHS
