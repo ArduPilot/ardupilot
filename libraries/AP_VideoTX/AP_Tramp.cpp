@@ -31,6 +31,8 @@
 // Define periods between requests
 #define TRAMP_MIN_REQUEST_PERIOD_US (200 * 1000) // 200ms
 #define TRAMP_STATUS_REQUEST_PERIOD_US (1000 * 1000) // 1s
+// queries without a good reply that mean the baud rate is wrong, see update_baud_rate()
+#define TRAMP_MAX_BAD_REPLIES 5
 
 //#define TRAMP_DEBUG
 #ifdef TRAMP_DEBUG
@@ -162,6 +164,15 @@ char AP_Tramp::handle_response(void)
     return 0;
 }
 
+// a reply could not be read. Until the VTX is found every query without a good
+// reply is counted as it is sent, and a command does not have a reply
+void AP_Tramp::reply_garbled()
+{
+    if (is_device_ready() && status != TrampStatus::TRAMP_STATUS_ONLINE_CONFIG) {
+        _num_bad_replies++;
+    }
+}
+
 // Reset receiver state machine
 void AP_Tramp::reset_receiver(void)
 {
@@ -205,6 +216,7 @@ char AP_Tramp::receive_response()
                 receive_state = ReceiveState::S_WAIT_CODE;
             } else {
                 // Unexpected header, reset state machine
+                reply_garbled();
                 reset_receiver();
             }
             break;
@@ -214,7 +226,11 @@ char AP_Tramp::receive_response()
                 // Code is for response is one we're interested in, advance to data
                 receive_state = ReceiveState::S_DATA;
             } else {
-                // Unexpected code, reset state machine
+                // Unexpected code, reset state machine. A link without half
+                // duplex returns the commands that were sent
+                if (c != 'F' && c != 'P' && c != 'I') {
+                    reply_garbled();
+                }
                 reset_receiver();
             }
             break;
@@ -233,8 +249,11 @@ char AP_Tramp::receive_response()
 
                     // Check response valid else keep on reading
                     if (r != 0) {
+                        _num_bad_replies = 0;
                         return r;
                     }
+                } else {
+                    reply_garbled();
                 }
             }
             break;
@@ -256,6 +275,10 @@ void AP_Tramp::send_query(uint8_t cmd)
     send_command(cmd, 0);
     if (cmd == 'v') {
         AP::vtx().request_sent();
+    }
+    if (!is_device_ready()) {
+        // at the wrong baud rate there may be no reply at all
+        _num_bad_replies++;
     }
 }
 
@@ -293,6 +316,12 @@ void AP_Tramp::process_requests()
     const char replyCode = receive_response();
     const uint32_t now = AP_HAL::micros();
 
+    if (_num_bad_replies >= TRAMP_MAX_BAD_REPLIES && is_device_ready()) {
+        // the VTX is there but the baud rate is not close enough to its own, so
+        // look for it again. One that is not powered does not give bad replies
+        set_status(TrampStatus::TRAMP_STATUS_INIT);
+    }
+
 #ifdef TRAMP_DEBUG
     if (replyCode != 0) {
         debug("receive response '%c'", replyCode);
@@ -307,6 +336,8 @@ void AP_Tramp::process_requests()
             // Device replied to reset? request, enter init
             set_status(TrampStatus::TRAMP_STATUS_INIT);
         } else if ((now - last_time_us) >= TRAMP_MIN_REQUEST_PERIOD_US) {
+            update_baud_rate();
+
             // Min request period exceeded, issue another reset?
             send_query('r');
 
@@ -447,9 +478,10 @@ void AP_Tramp::update_baud_rate()
     // on my Unify Pro32 the VTX will respond immediately on power up to a settings request, so 5 packets is easily more than enough
     // we want to bias autobaud to only frequency hop when the current frequency is clearly exhausted, but after that hop quickly
     // on a Foxeer Reaper Infinity the actual response baudrate is more like 9400, so auto-bauding down in the first instance.
-    if (AP::vtx().get_num_unanswered() < 5) {
+    if (_num_bad_replies < TRAMP_MAX_BAD_REPLIES) {
         return;
     }
+    _num_bad_replies = 0;
 
     if (_smartbaud_direction == AutobaudDirection::UP
         && _smartbaud == VTX_TRAMP_SMARTBAUD_MAX) {
@@ -465,8 +497,6 @@ void AP_Tramp::update_baud_rate()
 
     port->discard_input();
     port->begin(_smartbaud);
-
-    AP::vtx().clear_unanswered();
 }
 
 

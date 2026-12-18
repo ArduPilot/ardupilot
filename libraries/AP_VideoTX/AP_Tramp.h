@@ -121,6 +121,11 @@ private:
     uint8_t cur_control_mode;
     bool _act_power_warned;
 
+    // counts towards changing the baud rate: garbled replies, or all queries when
+    // looking for the VTX. A good reply starts it again, as does the change
+    uint8_t _num_bad_replies;
+    void reply_garbled();
+
     // value for current baud adjust
     int32_t _smartbaud = VTX_TRAMP_UART_BAUD;
     enum class AutobaudDirection {
