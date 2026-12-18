@@ -17,7 +17,6 @@
 
 #if AP_VIDEOTX_ENABLED
 
-#include <AP_RCTelemetry/AP_CRSF_Telem.h>
 #include <GCS_MAVLink/GCS.h>
 
 #include <AP_HAL/AP_HAL.h>
@@ -506,26 +505,22 @@ bool AP_VideoTX::update_options() const
     if (!_defaults_set) {
         return false;
     }
-    // check pitmode
-    if ((_options & uint8_t(VideoOptions::VTX_PITMODE))
-        != (_current_options & uint8_t(VideoOptions::VTX_PITMODE))) {
-        return true;
-    }
+    // ignore everything else
+    return get_pitmode() != get_configured_pitmode() || is_unlock_needed();
+}
 
-#if HAL_CRSF_TELEM_ENABLED
-    // using CRSF so unlock is not an option
-    if (AP::crsf_telem() != nullptr) {
+// unlock is a SmartAudio command, and is only asked for and not undone
+bool AP_VideoTX::is_unlock_needed() const
+{
+    if (!is_provider_enabled(VTXType::SmartAudio)) {
+        // CRSF and Tramp have no command for it
         return false;
     }
-#endif
-    // check unlock only
-    if ((_options & uint8_t(VideoOptions::VTX_UNLOCKED)) != 0
-        && (_current_options & uint8_t(VideoOptions::VTX_UNLOCKED)) == 0) {
-        return true;
+    if (_unlock_attempts == REFUSED) {
+        // not asked for again until the option is cleared and set
+        return false;
     }
-
-    // ignore everything else
-    return false;
+    return has_option(VideoOptions::VTX_UNLOCKED) && !has_current_option(VideoOptions::VTX_UNLOCKED);
 }
 
 bool AP_VideoTX::update_power() const {
@@ -597,6 +592,17 @@ void AP_VideoTX::update_configured_settings()
         // it may not be a backend that uses next_change()
         return;
     }
+    const bool pitmode = get_configured_pitmode();
+    if (pitmode != _last_pitmode) {
+        // the count is of the pit mode that was asked for before
+        _last_pitmode = pitmode;
+        _attempts[uint8_t(Change::OPTIONS)] = 0;
+    }
+    if (!has_option(VideoOptions::VTX_UNLOCKED)) {
+        // an unlock that was refused is asked for again once the option
+        // has been cleared
+        _unlock_attempts = 0;
+    }
     if (_power_mw != _last_power_mw) {
         _last_power_mw = _power_mw;
         _attempts[uint8_t(Change::POWER)] = 0;
@@ -626,7 +632,7 @@ AP_VideoTX::Change AP_VideoTX::next_change(bool locked)
 
     for (uint8_t i = 0; i < NUM_CHANGES; i++) {
         const Change change = Change(_next_change);
-        uint8_t &attempts = _attempts[_next_change];
+        uint8_t *attempts = &_attempts[_next_change];
         // the VTX may have made a change that it has not answered, so it is
         // sent again even if the settings have since been changed back
         const uint8_t mask = 1U << _next_change;
@@ -636,13 +642,23 @@ AP_VideoTX::Change AP_VideoTX::next_change(bool locked)
         uint8_t max_attempts = VTX_MAX_ATTEMPTS;
         bool needed = false;
         bool persist = false;
+        bool answered = _answered;
         switch (change) {
-        case Change::OPTIONS:
-            needed = unconfirmed || update_options();
+        case Change::OPTIONS: {
             max_attempts = VTX_MAX_OPTIONS_ATTEMPTS;
             // there may be no video without it, so it is never given up on
             persist = get_pitmode() != get_configured_pitmode();
+            const bool unlock = !persist && is_unlock_needed();
+            needed = unconfirmed || persist || unlock;
+            if (unlock) {
+                // this is counted apart from pit mode, so that neither is
+                // taken for the other
+                attempts = &_unlock_attempts;
+                // only the settings say whether it is unlocked
+                answered = answered && !_status_due;
+            }
             break;
+        }
         case Change::TUNING:
             needed = !locked && (unconfirmed || update_tuning());
             break;
@@ -660,10 +676,14 @@ AP_VideoTX::Change AP_VideoTX::next_change(bool locked)
         if (!needed) {
             continue;
         }
-        if (_answered && attempts != REFUSED && ++attempts > max_attempts) {
-            change_refused(change);
+        if (answered && *attempts != REFUSED && ++*attempts > max_attempts) {
+            if (attempts == &_unlock_attempts) {
+                unlock_refused();
+            } else {
+                change_refused(change);
+            }
         }
-        if (attempts == REFUSED && !persist) {
+        if (*attempts == REFUSED && !persist) {
             continue;
         }
         _unconfirmed |= mask;
@@ -703,8 +723,7 @@ void AP_VideoTX::change_refused(Change change)
     _configuration_finished = false;
     switch (change) {
     case Change::OPTIONS:
-        GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "VTX: %s change not accepted",
-                      get_pitmode() != get_configured_pitmode() ? "pitmode" : "unlock");
+        GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "VTX: pitmode change not accepted");
         break;
     case Change::TUNING:
         GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "VTX: rejected frequency %uMHz", unsigned(_frequency_mhz));
@@ -715,6 +734,14 @@ void AP_VideoTX::change_refused(Change change)
     case Change::NONE:
         break;
     }
+}
+
+// the same for the unlock, which a change of pit mode does not ask for again
+void AP_VideoTX::unlock_refused()
+{
+    _unlock_attempts = REFUSED;
+    _configuration_finished = false;
+    GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "VTX: unlock change not accepted");
 }
 
 // what was refused is the settings last taken up, not ones selected since
@@ -737,12 +764,13 @@ bool AP_VideoTX::is_refused(Change change) const
 
 bool AP_VideoTX::is_change_refused() const
 {
-    return is_refused(Change::OPTIONS) || is_refused(Change::TUNING) || is_refused(Change::POWER);
+    return _unlock_attempts == REFUSED || is_refused(Change::OPTIONS) || is_refused(Change::TUNING) || is_refused(Change::POWER);
 }
 
 void AP_VideoTX::forget_refusals()
 {
     memset(_attempts, 0, sizeof(_attempts));
+    _unlock_attempts = 0;
 }
 
 void AP_VideoTX::request_sent()
@@ -771,8 +799,11 @@ void AP_VideoTX::reply_received(bool certain)
 void AP_VideoTX::set_options(uint16_t options)
 {
     if (options & ~_current_options & uint8_t(VideoOptions::VTX_UNLOCKED)) {
-        // a locked VTX refuses channels and powers that it takes once unlocked
-        forget_refusals();
+        // a locked VTX refuses channels and powers that it takes once
+        // unlocked. Pit mode is asked for even if it has been refused
+        _attempts[uint8_t(Change::TUNING)] = 0;
+        _attempts[uint8_t(Change::POWER)] = 0;
+        _unlock_attempts = 0;
     }
     _current_options = options;
 }
@@ -822,7 +853,7 @@ bool AP_VideoTX::set_defaults()
     // this is called each time that all of what the VTX is set to is known
     _status_due = false;
     // start again on anything that the VTX is now as configured for
-    if (!update_options()) {
+    if (get_pitmode() == get_configured_pitmode()) {
         _attempts[uint8_t(Change::OPTIONS)] = 0;
     }
     if (!update_band() && !update_channel() && !update_frequency()) {

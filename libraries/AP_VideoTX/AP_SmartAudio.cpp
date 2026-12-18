@@ -160,7 +160,11 @@ bool AP_SmartAudio::send_change()
 
     switch (vtx.next_change(false)) {
     case AP_VideoTX::Change::OPTIONS: {
-        uint8_t mode = (vtx.get_configured_options() & uint8_t(AP_VideoTX::VideoOptions::VTX_UNLOCKED)) << 2;
+        uint8_t mode = 0;
+        if (vtx.has_option(AP_VideoTX::VideoOptions::VTX_UNLOCKED)) {
+            // unlock it
+            mode |= 0x08;
+        }
         if (vtx.get_configured_pitmode()) {
             // turn it on (in range pitmode flag)
             mode |= 0x01;
