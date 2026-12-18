@@ -100,9 +100,6 @@ public:
     // accessor to get the land min collective flag signifying that current collective is lower than collective required for landing
     bool get_below_land_min_coll() const { return _heliflags.below_land_min_coll; }
 
-    // accessor to get the land min collective flag signifying that current collective is lower than collective required for landing
-    void set_below_land_min_coll(bool below_land_min_coll) { _heliflags.below_land_min_coll = below_land_min_coll; }
-
     // support passing init_targets_on_arming flag to greater code
     bool init_targets_on_arming() const override { return _heliflags.init_targets_on_arming; }
 
@@ -133,11 +130,8 @@ public:
     //return zero lift collective position
     float get_coll_mid() const { return _collective_zero_thrust_pct; }
 
-    //return zero lift collective position
-    float get_coll_land_min() const { return _collective_land_min_pct; }
-
-    // set_collective_for_landing - limits collective from going too low if we know we are landed
-    bool get_collective_for_landing(void) { return _heliflags.landing_collective; }
+    //return the limited collective position for landing based on throttle input
+    float get_landing_limited_coll(float throttle_in);
 
     // enum for heli optional features
     enum class HeliOption {
