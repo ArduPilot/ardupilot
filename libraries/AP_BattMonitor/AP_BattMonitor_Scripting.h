@@ -12,12 +12,14 @@ public:
     // Inherit constructor
     using AP_BattMonitor_Backend::AP_BattMonitor_Backend;
 
+    bool has_time_remaining() const override { return _state.has_time_remaining; }
     bool has_current() const override { return _has_current; }
     bool has_consumed_energy() const override { return has_current(); }
     bool has_cell_voltages() const override { return _has_cell_voltages; }
     bool has_temperature() const override { return _has_temperature; }
     bool capacity_remaining_pct(uint8_t &percentage) const override;
     bool get_cycle_count(uint16_t &cycles) const override;
+    uint32_t get_mavlink_fault_bitmask() const override { return _fault_bitmask; }
 
     void read() override;
 
@@ -45,6 +47,7 @@ protected:
     bool _has_temperature;
     uint8_t _capacity_remaining_pct = UINT8_MAX;
     uint16_t _cycle_count = UINT16_MAX;
+    uint32_t _fault_bitmask;
 
     HAL_Semaphore sem;
 };

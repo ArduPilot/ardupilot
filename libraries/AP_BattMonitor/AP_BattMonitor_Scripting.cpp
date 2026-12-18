@@ -63,6 +63,9 @@ void AP_BattMonitor_Scripting::read()
     // Check for timeout, to prevent a faulty script from appearing healthy
     if (!_has_update || AP_HAL::micros() - last_update_us > AP_BATT_MONITOR_SCRIPTING_TIMEOUT_US) {
         _state.healthy = false;
+        _state.has_time_remaining = false;
+        _state.charging_state = AP_BattMonitor::ChargingState::UNKNOWN;
+        _fault_bitmask = 0;
         _has_update = false;
         _has_new_data = false;
         pending_consumed_mah = 0.0f;
@@ -137,6 +140,15 @@ void AP_BattMonitor_Scripting::read()
     }
 
     _state.healthy = internal_state.healthy;
+
+    const bool has_time_remaining = _state.healthy && internal_state.time_remaining <= static_cast<uint32_t>(INT32_MAX);
+    if (has_time_remaining) {
+        _state.time_remaining = internal_state.time_remaining;
+    }
+    _state.has_time_remaining = has_time_remaining;
+
+    _fault_bitmask = internal_state.fault_bitmask;
+    _state.charging_state = _state.healthy ? internal_state.charging_state : AP_BattMonitor::ChargingState::UNKNOWN;
 
     // Update the timestamp
     _state.last_time_micros = last_update_us;

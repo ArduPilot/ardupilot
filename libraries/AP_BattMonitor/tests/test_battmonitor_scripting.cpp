@@ -1022,6 +1022,158 @@ TEST(AP_BattMonitor_Scripting, CellCountShrinkAndTemperatureTime)
     }
 }
 
+TEST(AP_BattMonitor_Scripting, TimeRemainingFaultBitmaskAndChargingState)
+{
+    ScriptingBackendFixture f;
+
+    // Defaults before any script update.
+    EXPECT_FALSE(f.backend->has_time_remaining());
+    EXPECT_FALSE(f.state.has_time_remaining);
+    EXPECT_EQ(f.backend->get_mavlink_fault_bitmask(), 0U);
+    EXPECT_EQ(f.state.charging_state, AP_BattMonitor::ChargingState::UNKNOWN);
+
+    // Default-constructed BattMonitorScript_State leaves time_remaining invalid,
+    // fault_bitmask zero, and charging_state UNKNOWN.
+    advance_us(100000);
+    BattMonitorScript_State s {};
+    s.healthy = true;
+    s.voltage = 22.2f;
+    EXPECT_EQ(s.time_remaining, UINT32_MAX);
+    EXPECT_EQ(s.fault_bitmask, 0U);
+    EXPECT_EQ(s.charging_state, AP_BattMonitor::ChargingState::UNKNOWN);
+
+    EXPECT_TRUE(f.backend->handle_scripting(s));
+    f.backend->read();
+    EXPECT_FALSE(f.backend->has_time_remaining());
+    EXPECT_EQ(f.backend->get_mavlink_fault_bitmask(), 0U);
+    EXPECT_EQ(f.state.charging_state, AP_BattMonitor::ChargingState::UNKNOWN);
+
+    // Populate all three fields.
+    const uint32_t faults = MAV_BATTERY_FAULT_OVER_TEMPERATURE | MAV_BATTERY_FAULT_OVER_CURRENT;
+    advance_us(100000);
+    s.time_remaining = 900;
+    s.fault_bitmask = faults;
+    s.charging_state = AP_BattMonitor::ChargingState::DISCHARGING;
+    EXPECT_TRUE(f.backend->handle_scripting(s));
+    f.backend->read();
+    EXPECT_TRUE(f.backend->has_time_remaining());
+    EXPECT_EQ(f.state.time_remaining, 900U);
+    EXPECT_EQ(f.backend->get_mavlink_fault_bitmask(), faults);
+    EXPECT_EQ(f.state.charging_state, AP_BattMonitor::ChargingState::DISCHARGING);
+
+    // Actively reporting healthy=false with faults preserves fault_bitmask
+    // while clearing time_remaining and charging_state.
+    advance_us(100000);
+    s.healthy = false;
+    EXPECT_TRUE(f.backend->handle_scripting(s));
+    f.backend->read();
+    EXPECT_FALSE(f.state.healthy);
+    EXPECT_FALSE(f.backend->has_time_remaining());
+    EXPECT_EQ(f.state.charging_state, AP_BattMonitor::ChargingState::UNKNOWN);
+    EXPECT_EQ(f.backend->get_mavlink_fault_bitmask(), faults);
+
+    // Switching back to healthy + CHARGING and clearing faults/time_remaining.
+    advance_us(100000);
+    s.healthy = true;
+    s.time_remaining = UINT32_MAX;
+    s.fault_bitmask = 0;
+    s.charging_state = AP_BattMonitor::ChargingState::CHARGING;
+    EXPECT_TRUE(f.backend->handle_scripting(s));
+    f.backend->read();
+    EXPECT_FALSE(f.backend->has_time_remaining());
+    EXPECT_EQ(f.backend->get_mavlink_fault_bitmask(), 0U);
+    EXPECT_EQ(f.state.charging_state, AP_BattMonitor::ChargingState::CHARGING);
+
+    // Values up to INT32_MAX are valid; values above INT32_MAX would serialize
+    // as negative seconds in MAVLink's signed BATTERY_STATUS.time_remaining.
+    advance_us(100000);
+    s.time_remaining = static_cast<uint32_t>(INT32_MAX);
+    EXPECT_TRUE(f.backend->handle_scripting(s));
+    f.backend->read();
+    EXPECT_TRUE(f.backend->has_time_remaining());
+    EXPECT_EQ(f.state.time_remaining, static_cast<uint32_t>(INT32_MAX));
+
+    advance_us(100000);
+    s.time_remaining = static_cast<uint32_t>(INT32_MAX) + 1U;
+    EXPECT_TRUE(f.backend->handle_scripting(s));
+    f.backend->read();
+    EXPECT_FALSE(f.backend->has_time_remaining());
+
+    // Explicit 0s remaining is a valid value (distinct from > INT32_MAX invalid),
+    // and non-zero faults set before timeout must be cleared on timeout.
+    advance_us(100000);
+    s.time_remaining = 0;
+    s.fault_bitmask = faults;
+    s.charging_state = AP_BattMonitor::ChargingState::IDLE;
+    EXPECT_TRUE(f.backend->handle_scripting(s));
+    f.backend->read();
+    EXPECT_TRUE(f.backend->has_time_remaining());
+    EXPECT_EQ(f.state.time_remaining, 0U);
+    EXPECT_EQ(f.backend->get_mavlink_fault_bitmask(), faults);
+    EXPECT_EQ(f.state.charging_state, AP_BattMonitor::ChargingState::IDLE);
+
+    // Timeout invalidates time_remaining, resets charging_state to UNKNOWN,
+    // and clears stale fault_bitmask.
+    advance_us(5100000);
+    f.backend->read();
+    EXPECT_FALSE(f.state.healthy);
+    EXPECT_FALSE(f.backend->has_time_remaining());
+    EXPECT_EQ(f.state.charging_state, AP_BattMonitor::ChargingState::UNKNOWN);
+    EXPECT_EQ(f.backend->get_mavlink_fault_bitmask(), 0U);
+}
+
+TEST(AP_BattMonitor_Scripting, FrontendMavlinkStatusIntegration)
+{
+    init_frontend();
+
+    advance_us(100000);
+    BattMonitorScript_State s {};
+    s.healthy = true;
+    s.voltage = 24.0f;
+    s.time_remaining = 1234;
+    s.charging_state = AP_BattMonitor::ChargingState::CHARGING;
+    EXPECT_TRUE(batt_monitor.handle_scripting(0, s));
+    batt_monitor.read();
+
+    uint32_t time_rem = 0;
+    EXPECT_TRUE(batt_monitor.time_remaining(time_rem, 0));
+    EXPECT_EQ(time_rem, 1234U);
+    EXPECT_EQ(batt_monitor.get_charging_state(0), AP_BattMonitor::ChargingState::CHARGING);
+    EXPECT_EQ(batt_monitor.get_mavlink_fault_bitmask(0), 0U);
+
+    // Faults report MAV_BATTERY_CHARGE_STATE_UNHEALTHY.
+    advance_us(100000);
+    s.fault_bitmask = MAV_BATTERY_FAULT_CELL_FAIL;
+    EXPECT_TRUE(batt_monitor.handle_scripting(0, s));
+    batt_monitor.read();
+    EXPECT_EQ(batt_monitor.get_mavlink_fault_bitmask(0), uint32_t(MAV_BATTERY_FAULT_CELL_FAIL));
+    EXPECT_EQ(batt_monitor.get_mavlink_charge_state(0), MAV_BATTERY_CHARGE_STATE_UNHEALTHY);
+
+    // Clearing fault and switching to DISCHARGING reports MAV_BATTERY_CHARGE_STATE_OK.
+    advance_us(100000);
+    s.fault_bitmask = 0;
+    s.charging_state = AP_BattMonitor::ChargingState::DISCHARGING;
+    EXPECT_TRUE(batt_monitor.handle_scripting(0, s));
+    batt_monitor.read();
+    EXPECT_EQ(batt_monitor.get_charging_state(0), AP_BattMonitor::ChargingState::DISCHARGING);
+    EXPECT_EQ(batt_monitor.get_mavlink_charge_state(0), MAV_BATTERY_CHARGE_STATE_OK);
+
+    // Set fault before timeout so timeout clearing of stale fault_bitmask is verified end-to-end.
+    advance_us(100000);
+    s.fault_bitmask = MAV_BATTERY_FAULT_CELL_FAIL;
+    EXPECT_TRUE(batt_monitor.handle_scripting(0, s));
+    batt_monitor.read();
+    EXPECT_EQ(batt_monitor.get_mavlink_fault_bitmask(0), uint32_t(MAV_BATTERY_FAULT_CELL_FAIL));
+
+    // Timeout clears time_remaining and fault_bitmask, and reports MAV_BATTERY_CHARGE_STATE_UNHEALTHY.
+    advance_us(5100000);
+    batt_monitor.read();
+    EXPECT_FALSE(batt_monitor.time_remaining(time_rem, 0));
+    EXPECT_EQ(batt_monitor.get_charging_state(0), AP_BattMonitor::ChargingState::UNKNOWN);
+    EXPECT_EQ(batt_monitor.get_mavlink_fault_bitmask(0), 0U);
+    EXPECT_EQ(batt_monitor.get_mavlink_charge_state(0), MAV_BATTERY_CHARGE_STATE_UNHEALTHY);
+}
+
 #endif // AP_BATTERY_SCRIPTING_ENABLED
 
 AP_GTEST_MAIN()
