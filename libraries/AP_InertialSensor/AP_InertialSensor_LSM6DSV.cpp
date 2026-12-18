@@ -67,6 +67,11 @@ namespace {
 
 // ---- Accelerometer control register 1 (R/W) ----
 // [6:4] OP_MODE_XL: operating mode   [3:0] ODR_XL: output data rate
+// ---- Interface configuration (R/W), not reset by SW_RESET ----
+// [0] I2C_I3C_disable: turn off the I2C and MIPI I3C blocks
+#define LSM6DSV_REG_IF_CFG                  0x03
+#define LSM6DSV_IF_CFG_I2C_I3C_DISABLE      (1U << 0)
+
 #define LSM6DSV_REG_CTRL1                   0x10
 
 // ---- Gyroscope control register 2 (R/W) ----
@@ -390,6 +395,9 @@ bool AP_InertialSensor_LSM6DSV::hardware_init()
             continue;
         }
 
+        if (!disable_i2c_i3c()) {
+            continue;
+        }
         if (!reset_device()) {
             continue;
         }
@@ -477,6 +485,19 @@ bool AP_InertialSensor_LSM6DSV::set_odr(uint8_t odr)
     hal.scheduler->delay_microseconds(500);
     return write_register(LSM6DSV_REG_CTRL2, LSM6DSV_CTRL_MODE_HAODR | odr, true) &&
            write_register(LSM6DSV_REG_CTRL1, LSM6DSV_CTRL_MODE_HAODR | odr, true);
+}
+
+// The I2C and I3C blocks share the SPI pins, so on a shared SPI bus they see
+// the traffic for other devices. The datasheet's way to turn them off is
+// I2C_I3C_disable in IF_CFG, which a software reset leaves as it is
+bool AP_InertialSensor_LSM6DSV::disable_i2c_i3c()
+{
+    if (_dev->bus_type() != AP_HAL::Device::BUS_TYPE_SPI) {
+        return true;
+    }
+    uint8_t if_cfg = 0;
+    return read_registers(LSM6DSV_REG_IF_CFG, &if_cfg, 1) &&
+           write_register(LSM6DSV_REG_IF_CFG, if_cfg | LSM6DSV_IF_CFG_I2C_I3C_DISABLE, true);
 }
 
 bool AP_InertialSensor_LSM6DSV::reset_device()
