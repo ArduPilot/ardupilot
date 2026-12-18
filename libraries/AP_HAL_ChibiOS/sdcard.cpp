@@ -36,6 +36,16 @@ static bool sdcard_running;
 // the filesystem lock, so a failed start is retried at most this often
 #define SDCARD_RETRY_INTERVAL_MS 5000
 static uint32_t last_failed_start_ms;
+static uint8_t last_failed_slowdown;
+
+static uint8_t get_slowdown()
+{
+#ifndef HAL_BOOTLOADER_BUILD
+    return AP_BoardConfig::get_sdcard_slowdown();
+#else
+    return 0;
+#endif
+}
 #endif
 
 #if HAL_USE_SDC
@@ -170,10 +180,8 @@ bool sdcard_init()
 #if HAL_USE_FATFS
 #ifndef HAL_BOOTLOADER_BUILD
     WITH_SEMAPHORE(sem);
-    const uint8_t sd_slowdown = AP_BoardConfig::get_sdcard_slowdown();
-#else
-    const uint8_t sd_slowdown = 0;
 #endif
+    const uint8_t sd_slowdown = get_slowdown();
 
     for (uint8_t i = 0; i < 3; i++) {
         if (!sdcard_init_raw(sd_slowdown, 1)) {
@@ -232,7 +240,11 @@ bool sdcard_retry(void)
     const bool sdcard_was_running = sdcard_running;
 #endif
     if (!sdcard_running) {
+        // the first start can come before parameters are loaded, so don't
+        // hold back one at a different BRD_SD_SLOWDOWN
+        const uint8_t slowdown = get_slowdown();
         if (last_failed_start_ms != 0 &&
+            slowdown == last_failed_slowdown &&
             AP_HAL::millis() - last_failed_start_ms < SDCARD_RETRY_INTERVAL_MS) {
             return false;
         }
@@ -243,6 +255,7 @@ bool sdcard_retry(void)
 #endif
         } else {
             last_failed_start_ms = AP_HAL::millis();
+            last_failed_slowdown = slowdown;
         }
     }
 #if AP_CRASHDUMP_FATFS_ENABLED && (HAL_USE_SDC || \
