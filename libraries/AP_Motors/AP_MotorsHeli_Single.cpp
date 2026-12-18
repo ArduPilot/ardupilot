@@ -369,15 +369,6 @@ void AP_MotorsHeli_Single::move_actuators(float roll_out, float pitch_out, float
         limit.throttle_upper = true;
     }
 
-    // ensure not below landed/landing collective
-    if (_heliflags.landing_collective && collective_out < _collective_land_min_pct && !_main_rotor.in_autorotation()) {
-        collective_out = _collective_land_min_pct;
-        limit.throttle_lower = true;
-    }
-
-    // updates below land min collective flag
-    _heliflags.below_land_min_coll = !is_positive(collective_out - _collective_land_min_pct-0.001f);
-
     // updates takeoff collective flag based on 50% hover collective
     update_takeoff_collective_flag(collective_out);
 

@@ -100,6 +100,9 @@ public:
     // accessor to get the land min collective flag signifying that current collective is lower than collective required for landing
     bool get_below_land_min_coll() const { return _heliflags.below_land_min_coll; }
 
+    // accessor to get the land min collective flag signifying that current collective is lower than collective required for landing
+    void set_below_land_min_coll(bool below_land_min_coll) { _heliflags.below_land_min_coll = below_land_min_coll; }
+
     // support passing init_targets_on_arming flag to greater code
     bool init_targets_on_arming() const override { return _heliflags.init_targets_on_arming; }
 
