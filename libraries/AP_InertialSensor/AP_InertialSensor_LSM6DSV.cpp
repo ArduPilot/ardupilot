@@ -743,6 +743,8 @@ void AP_InertialSensor_LSM6DSV::reset_fifo()
 {
     write_register(LSM6DSV_REG_FIFO_CTRL4, LSM6DSV_FIFO_CTRL4_MODE_BYPASS);
     write_register(LSM6DSV_REG_FIFO_CTRL4, LSM6DSV_FIFO_CTRL4_MODE_CONTINUOUS);
+    notify_accel_fifo_reset(accel_instance);
+    notify_gyro_fifo_reset(gyro_instance);
 }
 
 uint16_t AP_InertialSensor_LSM6DSV::drain_fifo(uint32_t now_us)
