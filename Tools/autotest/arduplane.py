@@ -16375,6 +16375,12 @@ return update, 200
         self.wait_mode(PLANE_MODE_AUTO_RTL)
         self.wait_current_waypoint(4, timeout=10)
 
+        self.start_subtest("FLIGHT_OPTIONS can report Auto RTL to the GCS as AUTO")
+        self.set_parameter("FLIGHT_OPTIONS", 1 << 18)
+        self.wait_mode('AUTO')
+        self.set_parameter("FLIGHT_OPTIONS", 0)
+        self.wait_mode(PLANE_MODE_AUTO_RTL)
+
         self.start_subtest("mission carries on when switching to AUTO")
         self.change_mode('AUTO')
         self.wait_current_waypoint(4, timeout=10)
