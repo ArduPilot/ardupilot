@@ -89,6 +89,7 @@ private:
     bool configure_high_g_accel();
     uint8_t high_g_odr_code_for_rate(uint16_t rate_hz) const;
     void reset_fifo();
+    bool set_odr(uint8_t odr);
     bool wait_for_data_ready();
 
     bool read_registers(uint8_t reg, uint8_t *data, uint8_t len);
