@@ -18614,11 +18614,14 @@ return update, 1000
             # logger reuses the number of the last log if that is empty,
             # so Replay's output can go into a file the SITL left behind
             logs_before = set(x for x in self.log_list() if os.path.getsize(x) > 0)
-            cmd = ['build/sitl/tool/Replay', filepath]
+            # run Replay where autotest runs, not in the checkout: its
+            # input path and the logs/ it writes into are relative, and
+            # must be the logs/ log_list() reads, which need not be in
+            # the checkout (build_autotest.sh runs autotest from above it)
+            cmd = [util.reltopdir('build/sitl/tool/Replay'), filepath]
             self.progress("Running: %s" % util.cmd_as_shell(cmd))
             replay = subprocess.run(
                 cmd,
-                cwd=util.topdir(),
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
             )

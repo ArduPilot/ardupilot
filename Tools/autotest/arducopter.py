@@ -21673,8 +21673,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.build_replay()
         old_logs = set(self.log_list())
         replay = subprocess.run(
-            ['build/sitl/tool/Replay', short_log_filepath],
-            cwd=util.topdir(),
+            [util.reltopdir('build/sitl/tool/Replay'), short_log_filepath],
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
         )
