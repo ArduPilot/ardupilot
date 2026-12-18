@@ -29868,6 +29868,129 @@ return update, 2000
             self.delay_sim_time(5, reason="power to be lowered")
             if vtx.power != 0:
                 raise NotAchievedException("Power not lowered")
+
+            self.start_subtest("A change of the unlock option does not start a refused pit mode again")
+            for (name, value) in ("VTX_OPTIONS", 0), ("VTX_POWER", 800):
+                self.send_vtx_parameter(name, value)
+            self.delay_sim_time(5, reason="power to be raised")
+            if vtx.power != 3:
+                raise NotAchievedException("Power not raised")
+            self.set_parameter("VTX_OPTIONS", 9)
+            self.wait_statustext_count_vtx("pitmode change not accepted", 3)
+            for (name, value) in ("VTX_OPTIONS", 1), ("VTX_POWER", 25):
+                self.send_vtx_parameter(name, value)
+            self.delay_sim_time(5, reason="power to be lowered")
+            if vtx.power != 0:
+                raise NotAchievedException("Power not lowered")
+            self.delay_sim_time(30, reason="no second warning")
+            if self.vtx_statustext_count("pitmode change not accepted") != 3:
+                raise NotAchievedException("Pit mode started again")
+
+            self.start_subtest("A VTX that unlocks does not start a refused pit mode again")
+            for (name, value) in ("VTX_OPTIONS", 0), ("VTX_POWER", 800):
+                self.send_vtx_parameter(name, value)
+            self.delay_sim_time(5, reason="power to be raised")
+            if vtx.power != 3:
+                raise NotAchievedException("Power not raised")
+            vtx.set_behaviour("refuse_pitmode")
+            self.set_parameter("VTX_OPTIONS", 1)
+            self.wait_statustext_count_vtx("pitmode change not accepted", 4)
+            for (name, value) in ("VTX_OPTIONS", 9), ("VTX_POWER", 25):
+                self.send_vtx_parameter(name, value)
+            self.delay_sim_time(5, reason="power to be lowered")
+            if not vtx.unlocked:
+                raise NotAchievedException("VTX not unlocked")
+            if vtx.power != 0:
+                raise NotAchievedException("Power not lowered")
+            self.delay_sim_time(30, reason="no second warning")
+            if self.vtx_statustext_count("pitmode change not accepted") != 4:
+                raise NotAchievedException("Pit mode started again")
+        finally:
+            vtx.close()
+        self.reboot_sitl()
+
+    def SmartAudioVTXUnlock(self):
+        """test that the unlock option unlocks a SmartAudio VTX"""
+        vtx = self.start_simulated_vtx(vehicle_test_suite.SmartAudioVTX, 37)
+        try:
+            self.start_subtest("The unlock option unlocks the VTX, and a channel it refused is then sent")
+            vtx.set_behaviour("locked")
+            self.set_parameter("VTX_CHANNEL", 1)
+            self.wait_statustext("VTX: rejected frequency 5695MHz", check_context=True, timeout=40)
+            self.set_parameter("VTX_OPTIONS", 8)
+            self.wait_vtx_frequency(vtx, 5695, timeout=30)
+            with vtx.lock:
+                modes = [c[2] for c in vtx.commands if c[1] == "SET_MODE"]
+            if not vtx.unlocked or not modes or modes[-1] != 0x08:
+                raise NotAchievedException("VTX not unlocked by mode 0x08 (sent %s)" % modes[-5:])
+
+            self.start_subtest("A VTX that does not unlock gives one warning and other changes still go out")
+            self.set_parameter("VTX_OPTIONS", 0)
+            vtx.set_behaviour("refuse_unlock")
+            with vtx.lock:
+                vtx.unlocked = False
+            # the VTX is seen to be locked when its settings are next read,
+            # which is after a change
+            self.set_parameter("VTX_CHANNEL", 2)
+            self.wait_vtx_frequency(vtx, 5732)
+            self.delay_sim_time(5, reason="settings to be read")
+            self.set_parameter("VTX_OPTIONS", 8)
+            self.wait_statustext("VTX: unlock change not accepted", check_context=True, timeout=120)
+            self.set_parameter("VTX_CHANNEL", 4)
+            self.wait_vtx_frequency(vtx, 5806)
+            tstart = time.time()
+            self.delay_sim_time(8, reason="no more attempts")
+            if vtx.count("SET_MODE", tstart) != 0:
+                raise NotAchievedException("Asked to unlock %u more times" % vtx.count("SET_MODE", tstart))
+            if self.vtx_statustext_count("unlock change not accepted") != 1:
+                raise NotAchievedException("Expected one unlock warning")
+
+            self.start_subtest("A change of pit mode does not ask for the refused unlock again")
+            tstart = time.time()
+            self.set_parameter("VTX_OPTIONS", 9)
+            self.delay_sim_time(10, reason="VTX to enter pit mode")
+            self.set_parameter("VTX_OPTIONS", 8)
+            self.delay_sim_time(10, reason="VTX to leave pit mode")
+            # the unlock is still sent with pit mode, as one command sets both
+            with vtx.lock:
+                modes = [c[2] for c in vtx.commands if c[1] == "SET_MODE" and c[0] >= tstart]
+                pitmode = vtx.mode & 0x02
+            if pitmode or sorted(set(modes)) != [0x09, 0x0c] or modes != sorted(modes):
+                raise NotAchievedException("Pit mode not entered and left with modes 0x09 and 0x0c (sent %s)" % modes)
+            tstart = time.time()
+            self.delay_sim_time(60, reason="no more attempts")
+            if vtx.count("SET_MODE", tstart) != 0:
+                raise NotAchievedException("Asked to unlock %u more times" % vtx.count("SET_MODE", tstart))
+            if self.vtx_statustext_count("unlock change not accepted") != 1:
+                raise NotAchievedException("Expected one unlock warning")
+
+            self.start_subtest("Pit mode that is refused after the unlock was gives its own warning")
+            vtx.set_behaviour("refuse_unlock", "refuse_mode")
+            self.set_parameter("VTX_OPTIONS", 9)
+            self.wait_statustext("VTX: pitmode change not accepted", check_context=True, timeout=120)
+            vtx.set_behaviour("refuse_unlock")
+            self.set_parameter("VTX_OPTIONS", 0)
+            self.delay_sim_time(10, reason="VTX to leave pit mode")
+
+            self.start_subtest("The unlock is asked for again once the option has been cleared and set")
+            self.set_parameter("VTX_OPTIONS", 8)
+            self.wait_statustext_count_vtx("unlock change not accepted", 2, timeout=120)
+
+            self.start_subtest("An unlock is not refused while the settings are not known")
+            self.set_parameter("VTX_OPTIONS", 0)
+            vtx.set_behaviour("no_settings")
+            self.set_parameter("VTX_OPTIONS", 8)
+            self.delay_sim_time(90, reason="unlock to be sent")
+            if not vtx.unlocked:
+                raise NotAchievedException("VTX not unlocked")
+            vtx.set_behaviour()
+            self.delay_sim_time(5, reason="settings to be read")
+            tstart = time.time()
+            self.delay_sim_time(10, reason="no more attempts")
+            if vtx.count("SET_MODE", tstart) != 0:
+                raise NotAchievedException("Still asked to unlock")
+            if self.vtx_statustext_count("unlock change not accepted") != 2:
+                raise NotAchievedException("Unlock said to be refused by a VTX that made it")
         finally:
             vtx.close()
         self.reboot_sitl()
@@ -30329,6 +30452,7 @@ gcs:send_text(6, 'VTX set')
             self.SmartAudioVTXWithCRSF,
             self.SmartAudioVTXOrCRSF,
             self.SmartAudioVTXPitmode,
+            self.SmartAudioVTXUnlock,
             self.TrampVTXBaudRate,
             self.TrampVTXLostReplies,
             self.VTXSelectionMSP,
