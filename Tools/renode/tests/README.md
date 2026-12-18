@@ -46,7 +46,8 @@ Tools/renode/tests/test_serial_passthru.py --renode build/renode/renode
 
 `test_sdcard_fault.py` runs CubeOrangePlus QuadPlane with a failing microSD
 card. The card either never returns data (`read`), never takes data
-(`write`) or answers no command (`unresponsive`).
+(`write`), answers no command (`unresponsive`) or works only at a slower
+clock (`slowdown`).
 
 - `boot-read`, `boot-write`, `boot-unresponsive`: the card fails from
   power-up. The vehicle must finish booting at most 10 s later than with a
@@ -54,6 +55,9 @@ card. The card either never returns data (`read`), never takes data
   10 s. Its warnings and sensor health are compared
   with a boot with a working card, run first; anything new fails the
   scenario, apart from what needs the card (logging, scripts, terrain).
+- `boot-slowdown`: the card works only at the clock set by `BRD_SD_SLOWDOWN`.
+  As for the other boot scenarios, and the card must be mounted early enough
+  in boot for its message interval files to be used.
 - `flight-read`, `flight-write`, `flight-unresponsive`: the card fails at
   10 m during a 40 m VTOL hop. The vehicle must land without its main loop
   stalling for more than 1 s, and must not reboot or report a deadlock or
