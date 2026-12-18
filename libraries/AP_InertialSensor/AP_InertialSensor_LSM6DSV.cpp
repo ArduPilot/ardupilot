@@ -81,6 +81,7 @@ namespace {
 
 // [4] OP_MODE: 0=high-performance, 1=high-accuracy ODR
 #define LSM6DSV_CTRL_MODE_HAODR             0x10
+#define LSM6DSV_CTRL_ODR_MASK               0x0F
 
 // ---- Control register 6 — gyro full-scale selection (R/W) ----
 // [3:0] FS_G: gyroscope full-scale
@@ -470,7 +471,15 @@ bool AP_InertialSensor_LSM6DSV::check_whoami()
 
 bool AP_InertialSensor_LSM6DSV::reset_device()
 {
-    if (!write_register(LSM6DSV_REG_CTRL3, LSM6DSV_CTRL3_SW_RESET)) {
+    // AN5763 5.7: put both sensors in power-down before the software reset.
+    // Keep the operating modes, as HAODR may only change in power-down. Clear
+    // BDU too: SW_RESET sets it again, which shows the reset write arrived
+    uint8_t ctrl[2] {};
+    if (!read_registers(LSM6DSV_REG_CTRL1, ctrl, sizeof(ctrl)) ||
+        !write_register(LSM6DSV_REG_CTRL1, ctrl[0] & ~LSM6DSV_CTRL_ODR_MASK) ||
+        !write_register(LSM6DSV_REG_CTRL2, ctrl[1] & ~LSM6DSV_CTRL_ODR_MASK) ||
+        !write_register(LSM6DSV_REG_CTRL3, LSM6DSV_CTRL3_IF_INC) ||
+        !write_register(LSM6DSV_REG_CTRL3, LSM6DSV_CTRL3_SW_RESET)) {
         return false;
     }
 
@@ -481,7 +490,7 @@ bool AP_InertialSensor_LSM6DSV::reset_device()
         if (!read_registers(LSM6DSV_REG_CTRL3, &ctrl3, 1)) {
             continue;
         }
-        if ((ctrl3 & LSM6DSV_CTRL3_SW_RESET) == 0) {
+        if ((ctrl3 & (LSM6DSV_CTRL3_SW_RESET | LSM6DSV_CTRL3_BDU)) == LSM6DSV_CTRL3_BDU) {
             return true;
         }
     }
