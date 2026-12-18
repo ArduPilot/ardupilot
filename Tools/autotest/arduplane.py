@@ -15557,6 +15557,71 @@ return update, 200
         self.wait_text("clear: Motors EStopped", timeout=30, check_context=True, regex=True)
         self.wait_ready_to_arm()
 
+    def FFTPrearms(self):
+        '''check FFT prearms work'''
+        self.set_parameters({
+            "FFT_ENABLE": 1,
+            "FFT_MAXHZ": 1,
+            "FFT_MINHZ": 200,
+        })
+        self.reboot_sitl()
+        self.assert_prearm_failure(
+            "FFT config MINHZ >= MAXHZ",
+            other_prearm_failures_fatal=False,
+            timeout=120,
+        )
+
+        self.context_collect('STATUSTEXT')
+        self.progress("A refused arm while broken must not skip the self-test")
+        self.run_cmd(
+            mavutil.mavlink.MAV_CMD_COMPONENT_ARM_DISARM,
+            p1=1,
+            want_result=mavutil.mavlink.MAV_RESULT_FAILED,
+        )
+
+        self.progress("Fixing parameters should allow arming without a reboot")
+        self.set_parameters({
+            "FFT_MAXHZ": 300,
+            "FFT_MINHZ": 50,
+        })
+        self.wait_statustext("FFT: calibrated", check_context=True, timeout=60)
+        self.wait_ready_to_arm()
+
+        self.progress("Breaking parameters after a good config should block arming")
+        # arm straight after the edit, before the FFT's 1Hz update sees it
+        self.send_set_parameter("FFT_MINHZ", 400)
+        self.run_cmd(
+            mavutil.mavlink.MAV_CMD_COMPONENT_ARM_DISARM,
+            p1=1,
+            want_result=mavutil.mavlink.MAV_RESULT_FAILED,
+        )
+        self.assert_prearm_failure("FFT config MINHZ >= MAXHZ")
+
+        self.progress("Repeated arming attempts must not bypass the check")
+        for i in range(3):
+            self.assert_arm_failure("Arm: FFT config MINHZ >= MAXHZ")
+
+        self.progress("MINHZ above the Nyquist limit (SITL gyros run at ~1kHz)")
+        self.set_parameters({
+            "FFT_MAXHZ": 495,
+            "FFT_MINHZ": 490,
+        })
+        self.assert_prearm_failure("FFT config MINHZ must be <")
+        self.assert_arm_failure("Arm: FFT config MINHZ must be <")
+
+        self.progress("MINHZ just below the reported limit should stay valid")
+        m = self.wait_statustext("FFT config MINHZ must be <", check_context=True)
+        limit = int(re.search(r"< (\d+)Hz", m.text).group(1))
+        self.set_parameter("FFT_MINHZ", limit - 1)
+        self.delay_sim_time(5, reason="let the FFT's 1Hz update run several times")
+        self.wait_ready_to_arm(timeout=30)
+
+        self.set_parameters({
+            "FFT_MAXHZ": 300,
+            "FFT_MINHZ": 50,
+        })
+        self.wait_ready_to_arm()
+
     def ScriptedArmingChecksAppletRally(self):
         """ Applet for Arming Checks will prevent a vehicle from arming based on scripted checks
             """
@@ -16890,6 +16955,7 @@ return update, 200
             self.TerrainMission,
             self.TerrainMissionInterrupt,
             self.AcroLocking,
+            self.FFTPrearms,
             self.InertialLabsEAHRS,
             self.KebniSensAItionExternalIMU,
             self.GpsSensorPreArmEAHRS,
