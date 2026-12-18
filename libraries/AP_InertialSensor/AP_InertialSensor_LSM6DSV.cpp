@@ -31,6 +31,7 @@
 #include <AP_BoardConfig/AP_BoardConfig.h>
 #include <AP_HAL/utility/sparse-endian.h>
 #include <AP_Math/AP_Math.h>
+#include <AP_Logger/AP_Logger.h>
 
 extern const AP_HAL::HAL& hal;
 
@@ -803,6 +804,23 @@ bool AP_InertialSensor_LSM6DSV::consume_fifo_word(FifoFrame &frame, SampleFrame 
         if (_high_g_fresh) {
             // in HAODR mode each low-g word has its own high-g word, used only once
             _high_g_fresh = false;
+#if HAL_LOGGING_ENABLED
+            if (should_log_imu_raw()) {
+                // both readings as measured, sensor frame, before the offset and the switch
+                const struct log_ACCH pkt {
+                    LOG_PACKET_HEADER_INIT(LOG_ACCH_MSG),
+                    time_us  : AP_HAL::micros64(),
+                    instance : accel_instance,
+                    LX       : sample.accel.x,
+                    LY       : sample.accel.y,
+                    LZ       : sample.accel.z,
+                    HX       : _accel_high_g.x,
+                    HY       : _accel_high_g.y,
+                    HZ       : _accel_high_g.z,
+                };
+                AP::logger().WriteBlock(&pkt, sizeof(pkt));
+            }
+#endif
             const float learn_rate = 1.0f / (LSM6DSK320X_OFFSET_LEARN_TIME_S * _backend_rate_hz);
             for (uint8_t i = 0; i < 3; i++) {
                 if (fabsf(sample.accel[i]) < LSM6DSK320X_OFFSET_LEARN_MSS &&

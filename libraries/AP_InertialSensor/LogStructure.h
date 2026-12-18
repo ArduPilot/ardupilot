@@ -8,7 +8,8 @@
     LOG_IMU_MSG, \
     LOG_ISBH_MSG, \
     LOG_ISBD_MSG, \
-    LOG_VIBE_MSG
+    LOG_VIBE_MSG, \
+    LOG_ACCH_MSG
 
 // @LoggerMessage: ACC
 // @Description: IMU accelerometer data
@@ -24,6 +25,24 @@ struct PACKED log_ACC {
     uint8_t instance;
     uint64_t sample_us;
     float AccX, AccY, AccZ;
+};
+
+// @LoggerMessage: ACCH
+// @Description: LSM6DSK320X low-g and high-g accelerometer readings for each sample pair, logged with raw IMU logging
+// @Field: TimeUS: Time since system startup
+// @Field: I: accelerometer sensor instance number
+// @Field: LX: low-g acceleration along the sensor's X axis
+// @Field: LY: low-g acceleration along the sensor's Y axis
+// @Field: LZ: low-g acceleration along the sensor's Z axis
+// @Field: HX: high-g acceleration along the sensor's X axis
+// @Field: HY: high-g acceleration along the sensor's Y axis
+// @Field: HZ: high-g acceleration along the sensor's Z axis
+struct PACKED log_ACCH {
+    LOG_PACKET_HEADER;
+    uint64_t time_us;
+    uint8_t instance;
+    float LX, LY, LZ;
+    float HX, HY, HZ;
 };
 
 // @LoggerMessage: GYR
@@ -132,6 +151,8 @@ struct PACKED log_Vibe {
 #define LOG_STRUCTURE_FROM_INERTIALSENSOR        \
     { LOG_ACC_MSG, sizeof(log_ACC), \
       "ACC", "QBQfff",        "TimeUS,I,SampleUS,AccX,AccY,AccZ", "s#sooo", "F-F000" , true }, \
+    { LOG_ACCH_MSG, sizeof(log_ACCH), \
+      "ACCH", "QBffffff",     "TimeUS,I,LX,LY,LZ,HX,HY,HZ", "s#oooooo", "F-000000" , true }, \
     { LOG_GYR_MSG, sizeof(log_GYR), \
       "GYR", "QBQfff",        "TimeUS,I,SampleUS,GyrX,GyrY,GyrZ", "s#sEEE", "F-F000" , true }, \
     { LOG_IMU_MSG, sizeof(log_IMU), \
