@@ -323,6 +323,11 @@ void AP_InertialSensor_LSM6DSV::start()
         !_imu.register_gyro(gyro_instance, _backend_rate_hz, _dev->get_bus_id_devtype(devtype))) {
         return;
     }
+    if (_lsm6dsv_type == LSM6DSV_Type::LSM6DSK320X) {
+        // after register_gyro(), which sets the 2000 dps default. One batch
+        // count per sensor count covers the full range of about 4587 dps
+        _set_raw_sample_gyro_multiplier(gyro_instance, 1.0f / _gyro_scale);
+    }
     if (_high_g_enabled) {
         // after register_accel(), which sets the 16 g default
         _low_g_clip_limit = _clip_limit;
