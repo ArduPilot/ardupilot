@@ -3,6 +3,7 @@
 #include <Filter/Filter.h>
 #include <Filter/NotchFilter.h>
 #include <Filter/HarmonicNotchFilter.h>
+#include <Filter/AP_Filter.h>
 
 const AP_HAL::HAL& hal = AP_HAL::get_HAL();
 
@@ -403,5 +404,45 @@ TEST(NotchFilterTest, HarmonicNotchMaxFilters)
     // the array is used as well as written
     filter.apply(1.0);
 }
+
+#if AP_FILTER_ENABLED
+/*
+  amplitude of a sine at the given frequency after the filter
+ */
+static float notch_output_amplitude(NotchFilterFloat &filter, float freq_hz, float rate_hz)
+{
+    float amplitude = 0;
+    for (uint32_t i=0; i<2000; i++) {
+        const float v = filter.apply(sinf(2 * M_PI * freq_hz * i / rate_hz));
+        if (i >= 1000) {
+            amplitude = MAX(amplitude, fabsf(v));
+        }
+    }
+    return amplitude;
+}
+
+/*
+  test that a PID notch whose centre has been above half the sample rate is
+  running again when the sample rate goes back to what it was
+ */
+TEST(NotchFilterTest, ParamsSampleRateRoundTrip)
+{
+    AP_NotchFilter_params params;
+    params._center_freq_hz.set(300);
+    params._quality.set(2);
+    params._attenuation_dB.set(40);
+
+    NotchFilterFloat filter {};
+    EXPECT_TRUE(params.setup_notch_filter(filter, 1000));
+    EXPECT_LT(notch_output_amplitude(filter, 300, 1000), 0.05);
+
+    // 300Hz cannot be filtered at 500Hz, so the filter passes its input
+    EXPECT_TRUE(params.setup_notch_filter(filter, 500));
+    EXPECT_FLOAT_EQ(filter.apply(0.25), 0.25);
+
+    EXPECT_TRUE(params.setup_notch_filter(filter, 1000));
+    EXPECT_LT(notch_output_amplitude(filter, 300, 1000), 0.05);
+}
+#endif // AP_FILTER_ENABLED
 
 AP_GTEST_MAIN()

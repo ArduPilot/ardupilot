@@ -2210,10 +2210,14 @@ void QuadPlane::run_xy_controller(float accel_limit_mss)
 /*
   initialise QPOS_APPROACH
  */
-void QuadPlane::poscontrol_init_approach(void)
+void QuadPlane::poscontrol_init_approach(bool force_pos1)
 {
     const float dist = plane.current_loc.get_distance(plane.next_WP_loc);
-    if (option_is_set(QuadPlane::Option::DISABLE_APPROACH) ||
+    if (force_pos1) {
+        // caller has already decided, and reported, that we should go straight to QPOS_POSITION1
+        poscontrol.set_state(QPOS_POSITION1);
+
+    } else if (option_is_set(QuadPlane::Option::DISABLE_APPROACH) ||
         (is_positive(approach_distance_m) && dist < approach_distance_m)) {
         // go straight to QPOS_POSITION1
         poscontrol.set_state(QPOS_POSITION1);
@@ -4411,14 +4415,14 @@ bool SLT_Transition::show_vtol_view() const
 
 /*
   return the PILOT_SPD_DN value if non zero, otherwise returns the PILOT_SPD_UP value.
-  return is in cm/s
+  return is in m/s
 */
-uint16_t QuadPlane::get_pilot_velocity_z_max_dn_m() const
+float QuadPlane::get_pilot_velocity_z_max_dn_m() const
 {
     if (is_zero(pilot_speed_z_max_dn_ms)) {
-        return abs(pilot_speed_z_max_up_ms);
+        return fabsf(pilot_speed_z_max_up_ms);
     }
-    return abs(pilot_speed_z_max_dn_ms);
+    return fabsf(pilot_speed_z_max_dn_ms);
 }
 
 /*

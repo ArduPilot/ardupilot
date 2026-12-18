@@ -1387,7 +1387,7 @@ bool NavEKF3::getWind(Vector3f &wind) const
     return core[primary].getWind(wind);
 }
 
-// return earth magnetic field estimates in measurement units / 1000
+// return the earth magnetic field estimate in the NED frame (milligauss)
 void NavEKF3::getMagNED(Vector3f &magNED) const
 {
     if (core) {
@@ -1395,11 +1395,11 @@ void NavEKF3::getMagNED(Vector3f &magNED) const
     }
 }
 
-// return body magnetic field estimates in measurement units / 1000
-void NavEKF3::getMagXYZ(Vector3f &magXYZ) const
+// return the mag bias estimate in the body frame (milligauss)
+void NavEKF3::getMagBias(Vector3f &magBias) const
 {
     if (core) {
-        core[primary].getMagXYZ(magXYZ);
+        core[primary].getMagBias(magBias);
     }
 }
 

@@ -438,6 +438,50 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
         self.wait_mode('QRTL', timeout=4)
         self.wait_disarmed(timeout=90)
 
+    def QRTLInsideRadiusStaysVTOL(self):
+        '''QRTL from a hover inside the VTOL return radius returns in POSITION1, without a fixed-wing approach'''
+        # With these parameters the VTOL return radius is 1.5 *
+        # RTL_RADIUS = 225m, while poscontrol_init_approach()'s own
+        # near-destination threshold is 1.5 * AIRSPEED_CRUISE^2 /
+        # (2 * Q_TRANS_DECEL) = 117m.  Hovering between the two must
+        # still go straight to POSITION1, not be overridden into an
+        # APPROACH (and the AIRBRAKE that follows it).
+        self.set_parameters({
+            "RTL_RADIUS": 150,
+            "Q_TRANS_DECEL": 4,
+            "Q_RTL_ALT": 40,
+        })
+
+        def return_from_hover(alt, expect_climb):
+            self.takeoff(alt, 'QLOITER', timeout=60)
+            self.set_rc(2, 1100)
+            self.wait_distance_to_home(150, 190, timeout=120)
+            self.set_rc(2, 1500)
+            self.wait_groundspeed(0, 1, timeout=60)
+            self.wait_distance_to_home(130, 210)
+
+            self.context_push()
+            self.context_collect('STATUSTEXT')
+            self.change_mode('QRTL')
+            if expect_climb:
+                # the radius check in ModeQRTL::run() fires when the climb is done
+                self.wait_altitude(27, 50, relative=True, timeout=60)
+            self.wait_statustext('VTOL position1 d=', check_context=True, timeout=60)
+            self.wait_statustext('VTOL position2 started', check_context=True, timeout=120)
+            for m in self.context_collection('STATUSTEXT'):
+                if 'VTOL airbrake' in m.text:
+                    raise NotAchievedException(
+                        "QRTL inside the return radius did a fixed-wing approach (%s)" % m.text)
+            self.context_pop()
+            self.wait_disarmed(timeout=120)
+            self.zero_throttle()
+
+        self.start_subtest("QRTL entered above the home cone (ModeQRTL::_enter)")
+        return_from_hover(45, expect_climb=False)
+
+        self.start_subtest("QRTL entered below the home cone, after the climb (ModeQRTL::run)")
+        return_from_hover(10, expect_climb=True)
+
     def QRTLGradualAltDescent(self):
         '''check gradual descent to RTL_ALTITUDE in QRTL'''
         qrtl_alt = 20
@@ -4589,8 +4633,8 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
 
     def VTOLCommandRejections(self):
         '''check QuadPlane refuses VTOL commands it cannot act on'''
-        DENIED = mavutil.mavlink.MAV_RESULT_DENIED
         FAILED = mavutil.mavlink.MAV_RESULT_FAILED
+        UNSUPPORTED_FRAME = mavutil.mavlink.MAV_RESULT_COMMAND_UNSUPPORTED_MAV_FRAME
 
         self.change_mode('GUIDED')
         self.wait_ready_to_arm()
@@ -4600,7 +4644,7 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             mavutil.mavlink.MAV_CMD_NAV_TAKEOFF,
             p7=10,
             frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT,
-            want_result=DENIED,
+            want_result=UNSUPPORTED_FRAME,
         )
 
         self.start_subtest("NAV_TAKEOFF while disarmed")
@@ -4742,6 +4786,30 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             self.wait_disarmed()
             # the battery failsafe latches until reboot
             self.reboot_sitl()
+
+    def QHoverPilotDescentSpeed(self):
+        '''check QHOVER full-down stick descends at the fractional Q_PILOT_SPD_DN/UP rate'''
+        self.takeoff(40, mode="QHOVER", timeout=60)
+
+        # (Q_PILOT_SPD_DN, Q_PILOT_SPD_UP, expected descent rate in m/s).
+        # Q_PILOT_SPD_DN=0 falls back to Q_PILOT_SPD_UP.  The rates are
+        # kept below 1 m/s: they used to be truncated to 0, so the
+        # vehicle did not descend at all.  Faster rates are not used as
+        # the SITL quadplane only descends at about 1.4 m/s at full-down
+        # stick.
+        for spd_dn, spd_up, want in (0.8, 2.5, 0.8), (0, 0.8, 0.8):
+            self.start_subtest(f"Q_PILOT_SPD_DN={spd_dn} Q_PILOT_SPD_UP={spd_up}")
+            self.set_parameters({
+                "Q_PILOT_SPD_DN": spd_dn,
+                "Q_PILOT_SPD_UP": spd_up,
+            })
+            self.set_rc(3, 1000)
+            self.wait_climbrate(-want - 0.2, -want + 0.2, minimum_duration=3, timeout=30)
+            self.set_rc(3, 1500)
+            self.wait_climbrate(-0.3, 0.3, minimum_duration=1, timeout=30)
+
+        self.change_mode('QLAND')
+        self.wait_disarmed(timeout=120)
 
     def TiltrotorVectoringRoll(self):
         '''check tilt-vectoring drives the tilt servos the correct way for roll'''
@@ -5069,6 +5137,7 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             self.TestLogDownload,
             self.QRTLDistanceHandoff,
             self.QRTLRadiusHandoffFromHover,
+            self.QRTLInsideRadiusStaysVTOL,
             self.QRTLGradualAltDescent,
             self.QAssist,
             self.SLTTransition,
@@ -5178,6 +5247,7 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             self.VTOLCommandRejections,
             self.LANDING_TARGET,
             self.BatteryFailsafeLandAUTORefused,
+            self.QHoverPilotDescentSpeed,
             self.TiltrotorVectoringRoll,
             self.KalaupapaCanyonRun,
             self.VTOLMissionItemTypes,

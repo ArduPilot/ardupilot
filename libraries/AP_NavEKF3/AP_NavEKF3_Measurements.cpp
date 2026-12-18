@@ -282,7 +282,7 @@ void NavEKF3_core::tryChangeCompass(uint8_t mag_index)
         magTimeout = false;
         lastHealthyMagTime_ms = imuSampleTime_ms;
         // zero the learned magnetometer bias states
-        stateStruct.body_magfield.zero();
+        stateStruct.mag_bias.zero();
         // clear the measurement buffer
         storedMag.reset();
         // clear the data waiting flag so that we do not use any data pending from the previous sensor
@@ -346,7 +346,7 @@ void NavEKF3_core::readMagData()
         bool changeDetected = lastMagOffsetsValid && (nowMagOffsets != lastMagOffsets);
         if (changeDetected) {
             // zero the learned magnetometer bias states
-            stateStruct.body_magfield.zero();
+            stateStruct.mag_bias.zero();
             // clear the measurement buffer
             storedMag.reset();
             // clear the learned magnetic field

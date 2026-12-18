@@ -354,6 +354,71 @@ class AutoTestSub(vehicle_test_suite.TestSuite):
 
         self.set_rc_default()
 
+    def LostManualControl(self):
+        '''check pilot input failsafe only fires once pilot input has been received'''
+        self.context_push()
+        self.context_collect('STATUSTEXT')
+        # the autotest framework's own RC input counts as pilot input,
+        # so ignore the RC receiver to have none at all
+        self.set_parameters({
+            "RC_OPTIONS": 1,  # ignore RC receiver
+            "MAV_GCS_SYSID": self.mav.source_system,
+            "SCR_ENABLE": 1,
+        })
+        # overrides the throttle channel while SCR_USER1 is 1
+        self.install_script_content_context("lost_manual_control_override.lua", """
+local function update()
+    if param:get("SCR_USER1") == 1 then
+        rc:get_channel(3):set_override(1500)
+    end
+    return update, 100
+end
+
+return update, 100
+""")
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+
+        timeout = self.get_parameter("FS_PILOT_TIMEOUT")
+        self.delay_sim_time(timeout + 3, reason="pilot input timeout to pass")
+        if self.statustext_in_collections("Lost manual control") is not None:
+            raise NotAchievedException("Lost manual control before any pilot input received")
+
+        self.progress("Sending MANUAL_CONTROL")
+        tstart = self.get_sim_time()
+        tnow = tstart
+        while tnow - tstart < 2:
+            self.mav.mav.manual_control_send(
+                1,  # target system
+                0,  # forward
+                0,  # lateral
+                500,  # throttle
+                0,  # yaw
+                0,  # buttons
+            )
+            self.delay_sim_time(0.1, reason="MANUAL_CONTROL rate")
+            tnow = self.get_sim_time()
+
+        self.progress("Stopped sending MANUAL_CONTROL")
+        self.wait_statustext("Lost manual control", timeout=10, check_context=True)
+
+        self.start_subtest("scripted RC overrides")
+        # start again with no pilot input received and no failsafe;
+        # the reboot also empties the STATUSTEXT collection
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+
+        self.set_parameter("SCR_USER1", 1)
+        self.delay_sim_time(timeout + 3, reason="script overriding RC")
+        if self.statustext_in_collections("Lost manual control") is not None:
+            raise NotAchievedException("Lost manual control while script overriding RC")
+
+        self.set_parameter("SCR_USER1", 0)
+        self.progress("Script stopped overriding RC")
+        self.wait_statustext("Lost manual control", timeout=10, check_context=True)
+        self.context_pop()
+        self.reboot_sitl()
+
     # Tests actions and logic behind the radio failsafe
     def ThrottleFailsafe(self):
         '''Test RC and RC Failsafe'''
@@ -1352,6 +1417,43 @@ class AutoTestSub(vehicle_test_suite.TestSuite):
             raise NotAchievedException(
                 f"Did not get good TEMP message (want {temp_min} < Temp < {temp_max})")
 
+    def TemperatureSensorDevID(self):
+        '''test TEMPn_DEV_ID is populated on detection and cleared when the sensor is missing'''
+        self.set_parameters({
+            'TEMP1_TYPE': 8,      # SHT3X
+            'TEMP1_BUS': 1,       # SITL provides the SHT3X on I2C bus 1
+            'TEMP1_ADDR': 0x44,   # SHT3X I2C address
+            'TEMP2_TYPE': 5,      # ANALOG
+        })
+        self.reboot_sitl()
+
+        # bus type (1 for I2C), bus, address and sensor type packed as per
+        # AP_HAL::Device::make_bus_id
+        self.assert_parameter_value('TEMP1_DEV_ID', 1 | (1 << 3) | (0x44 << 8) | (8 << 16))
+
+        # TEMP2_PIN defaults to -1, disabled
+        self.assert_parameter_value('TEMP2_DEV_ID', 0)
+
+        # the analog backend has no bus, so it reports the pin as the address.
+        # The reading follows TEMP2_PIN without a reboot, so the ID must too
+        self.progress("Changing analog pin without a reboot")
+        self.set_parameter('TEMP2_PIN', 1)
+        self.wait_parameter_value('TEMP2_DEV_ID', (1 << 8) | (5 << 16))
+        self.set_parameter('TEMP2_PIN', 2)
+        self.wait_parameter_value('TEMP2_DEV_ID', (2 << 8) | (5 << 16))
+
+        # SITL's set_pin() already rejects -1, so use another negative pin to
+        # check that any negative pin is treated as disabled
+        self.set_parameter('TEMP2_PIN', -2)
+        self.wait_parameter_value('TEMP2_DEV_ID', 0)
+
+        self.progress("Moving sensor to an address nothing responds on")
+        self.set_parameter('TEMP1_ADDR', 0x45)
+        self.reboot_sitl()
+
+        self.assert_parameter_value('TEMP1_DEV_ID', 0)
+        self.assert_parameter_value('TEMP2_DEV_ID', 0)
+
     def MAV_mgs(self):
         '''test individual GCS backends timestamps'''
         self.reboot_sitl()
@@ -1514,6 +1616,10 @@ class AutoTestSub(vehicle_test_suite.TestSuite):
         if not (m.flags & mavutil.mavlink.UTM_DATA_AVAIL_FLAGS_NEXT_WAYPOINT_AVAILABLE):
             raise NotAchievedException(f"AUTO: NEXT_WAYPOINT_AVAILABLE not set (flags=0x{m.flags:x})")
         self.disarm_vehicle(force=True)
+
+    def DoRepositionUnsupportedFrame(self):
+        '''check DO_REPOSITION in a frame Sub can't use is refused with MAV_RESULT_COMMAND_UNSUPPORTED_MAV_FRAME'''
+        self.check_do_reposition_unsupported_frames()
 
     def UTMGlobalPosition(self):
         '''test UTM_GLOBAL_POSITION message sending'''
@@ -2069,6 +2175,7 @@ class AutoTestSub(vehicle_test_suite.TestSuite):
             self.SIMCompare,
             self.GCSFailsafe,
             self.MANUAL_CONTROL,
+            self.LostManualControl,
             self.ThrottleFailsafe,
             self.AltitudeHold,
             self.Surftrak,
@@ -2102,6 +2209,7 @@ class AutoTestSub(vehicle_test_suite.TestSuite):
             self.INA3221,
             self.PosHoldBounceBack,
             self.SHT3X,
+            self.TemperatureSensorDevID,
             self.SurfaceSensorless,
             self.GPSForYaw,
             self.WaterDepth,
@@ -2116,6 +2224,7 @@ class AutoTestSub(vehicle_test_suite.TestSuite):
             self.GuidedPosVelAccel,
             self.GuidedAboveTerrain,
             self.DisarmMidRollRearm,
+            self.DoRepositionUnsupportedFrame,
         ])
 
         return ret

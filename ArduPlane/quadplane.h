@@ -148,7 +148,7 @@ public:
     // is throttle controlled landing descent active?
     bool thr_ctrl_land;
 
-    uint16_t get_pilot_velocity_z_max_dn_m() const;
+    float get_pilot_velocity_z_max_dn_m() const;
     
     struct PACKED log_QControl_Tuning {
         LOG_PACKET_HEADER;
@@ -689,9 +689,10 @@ private:
     float get_land_airspeed_ms(void);
 
     /*
-      setup for landing approach
+      setup for landing approach, if force_pos1 is true go straight
+      to QPOS_POSITION1 without checking the distance to the destination
      */
-    void poscontrol_init_approach(void);
+    void poscontrol_init_approach(bool force_pos1 = false);
 
     /*
       calculate our closing velocity vector on the landing
