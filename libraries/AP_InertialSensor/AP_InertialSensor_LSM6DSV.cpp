@@ -686,7 +686,15 @@ bool AP_InertialSensor_LSM6DSV::read_registers(uint8_t reg, uint8_t *data, uint8
 
 bool AP_InertialSensor_LSM6DSV::write_register(uint8_t reg, uint8_t value, bool checked)
 {
-    return _dev->write_register(reg, value, checked);
+    if (!_dev->write_register(reg, value, checked)) {
+        return false;
+    }
+    if (!checked) {
+        return true;
+    }
+    // read back configuration writes, so a write lost on the bus fails the setup
+    uint8_t readback = 0;
+    return read_registers(reg, &readback, 1) && readback == value;
 }
 
 bool AP_InertialSensor_LSM6DSV::read_fifo_status(FifoFrame &frame, uint32_t now_us)
