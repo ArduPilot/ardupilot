@@ -504,7 +504,7 @@ bool AP_CRSF_Telem::is_packet_ready(uint8_t idx, bool queue_empty)
         return false;
     case VTX_PARAMETERS:
 #if AP_VIDEOTX_ENABLED
-        return AP::vtx().have_params_changed() ||_vtx_power_change_pending || _vtx_freq_change_pending || _vtx_options_change_pending;
+        return AP::vtx().is_provider_enabled(AP_VideoTX::VTXType::CRSF) && AP::vtx().is_update_needed();
 #else
         return false;
 #endif
@@ -666,18 +666,15 @@ void AP_CRSF_Telem::process_vtx_frame(VTXFrame* vtx) {
     // the user may have a VTX connected but not want AP to control it
     // (for instance because they are using myVTX on the transmitter), or may
     // have handed VTX control to another transport via VTX_TYPES
-    if (!apvtx.get_enabled() || !apvtx.is_type_enabled(AP_VideoTX::VTXType::CRSF)) {
+    if (!apvtx.is_type_enabled(AP_VideoTX::VTXType::CRSF)) {
         return;
     }
 
     apvtx.set_provider_enabled(AP_VideoTX::VTXType::CRSF);
 
-    apvtx.set_band(vtx->band);
-    apvtx.set_channel(vtx->channel);
+    apvtx.set_band_and_channel(vtx->band, vtx->channel);
     if (vtx->is_in_user_frequency_mode) {
-        apvtx.set_frequency_mhz(vtx->user_frequency);
-    } else {
-        apvtx.set_frequency_mhz(AP_VideoTX::get_frequency_mhz(vtx->band, vtx->channel));
+        apvtx.set_frequency_and_channel(vtx->user_frequency);
     }
     // 14dBm (25mW), 20dBm (100mW), 26dBm (400mW), 29dBm (800mW)
     switch (vtx->power) {
@@ -694,17 +691,11 @@ void AP_CRSF_Telem::process_vtx_frame(VTXFrame* vtx) {
             apvtx.set_power_mw(800);
             break;
     }
-    if (vtx->is_in_pitmode) {
-        apvtx.set_options(apvtx.get_options() | uint8_t(AP_VideoTX::VideoOptions::VTX_PITMODE));
-    } else {
-        apvtx.set_options(apvtx.get_options() & ~uint8_t(AP_VideoTX::VideoOptions::VTX_PITMODE));
-    }
+    apvtx.set_pitmode(vtx->is_in_pitmode);
+    // this may only be the receiver, and the VTX cannot be asked for it
+    apvtx.reply_received(false);
     // make sure the configured values now reflect reality
-    if (!apvtx.set_defaults() && (_vtx_power_change_pending || _vtx_freq_change_pending || _vtx_options_change_pending)) {
-        AP::vtx().announce_vtx_settings();
-    }
-
-    _vtx_power_change_pending = _vtx_freq_change_pending = _vtx_options_change_pending = false;
+    apvtx.set_defaults();
 }
 
 void AP_CRSF_Telem::process_vtx_telem_frame(VTXTelemetryFrame* vtx)
@@ -714,34 +705,21 @@ void AP_CRSF_Telem::process_vtx_telem_frame(VTXTelemetryFrame* vtx)
 
     AP_VideoTX& apvtx = AP::vtx();
 
-    if (!apvtx.get_enabled() || !apvtx.is_type_enabled(AP_VideoTX::VTXType::CRSF)) {
+    if (!apvtx.is_type_enabled(AP_VideoTX::VTXType::CRSF)) {
         return;
     }
 
     apvtx.set_provider_enabled(AP_VideoTX::VTXType::CRSF);
 
-    apvtx.set_frequency_mhz(vtx->frequency);
-
-    AP_VideoTX::VideoBand band;
-    uint8_t channel;
-    if (AP_VideoTX::get_band_and_channel(vtx->frequency, band, channel)) {
-        apvtx.set_band(uint8_t(band));
-        apvtx.set_channel(channel);
-    }
+    apvtx.set_frequency_and_channel(vtx->frequency);
 
     apvtx.set_power_dbm(vtx->power);
 
-    if (vtx->pitmode) {
-        apvtx.set_options(apvtx.get_options() | uint8_t(AP_VideoTX::VideoOptions::VTX_PITMODE));
-    } else {
-        apvtx.set_options(apvtx.get_options() & ~uint8_t(AP_VideoTX::VideoOptions::VTX_PITMODE));
-    }
+    apvtx.set_pitmode(vtx->pitmode);
+    // this may only be the receiver, and the VTX cannot be asked for it
+    apvtx.reply_received(false);
     // make sure the configured values now reflect reality
-    if (!apvtx.set_defaults() && (_vtx_power_change_pending || _vtx_freq_change_pending || _vtx_options_change_pending)) {
-        AP::vtx().announce_vtx_settings();
-    }
-
-    _vtx_power_change_pending = _vtx_freq_change_pending = _vtx_options_change_pending = false;
+    apvtx.set_defaults();
 }
 #endif  // AP_VIDEOTX_ENABLED
 
@@ -905,83 +883,60 @@ void AP_CRSF_Telem::update_vtx_params()
 {
     AP_VideoTX& vtx = AP::vtx();
 
-    // This function does ugly things with the vtx parameters which will upset other providers
-    if (!vtx.get_enabled() || !vtx.is_provider_enabled(AP_VideoTX::VTXType::CRSF)) {
+    // the VTX is another provider's
+    if (!vtx.is_provider_enabled(AP_VideoTX::VTXType::CRSF)) {
         return;
     }
 
-    _vtx_freq_change_pending = vtx.update_band() || vtx.update_channel() || vtx.update_frequency() || _vtx_freq_change_pending;
-    // don't update the power if we are supposed to be in pitmode as this will take us out of pitmode
-    const bool pitmode = vtx.get_configured_options() & uint8_t(AP_VideoTX::VideoOptions::VTX_PITMODE);
-    _vtx_power_change_pending = !pitmode && (vtx.update_power() || _vtx_power_change_pending);
-    _vtx_options_change_pending = vtx.update_options() || _vtx_options_change_pending;
-
-    if (_vtx_freq_change_pending || _vtx_power_change_pending || _vtx_options_change_pending) {
-        // make the desired frequency match the desired band and channel
-        if (_vtx_freq_change_pending) {
-            if (vtx.update_band() || vtx.update_channel()) {
-                vtx.update_configured_frequency();
-            } else {
-                vtx.update_configured_channel_and_band();
-            }
-        }
-
-        debug("update_params(): freq %d->%d, chan: %d->%d, band: %d->%d, pwr: %d->%d, opts: %d->%d",
-            vtx.get_frequency_mhz(),  vtx.get_configured_frequency_mhz(),
-            vtx.get_channel(), vtx.get_configured_channel(),
-            vtx.get_band(), vtx.get_configured_band(),
-            vtx.get_power_mw(), vtx.get_configured_power_mw(),
-            vtx.get_options(), vtx.get_configured_options());
-
+    const AP_VideoTX::Change change = vtx.next_change(false);
+    if (change != AP_VideoTX::Change::NONE) {
         _telem_type = AP_CRSF_Protocol::CRSF_FRAMETYPE_COMMAND;
         _telem.ext.command.destination = AP_CRSF_Protocol::CRSF_ADDRESS_VTX;
         _telem.ext.command.origin = AP_CRSF_Protocol::CRSF_ADDRESS_FLIGHT_CONTROLLER;
         _telem.ext.command.command_id = AP_CRSF_Protocol::CRSF_COMMAND_VTX;
 
         uint8_t len = 5;
-        // prioritize option changes so that the pilot can get in and out of pitmode
-        if (_vtx_options_change_pending) {
+        switch (change) {
+        case AP_VideoTX::Change::OPTIONS:
             _telem.ext.command.payload[0] = AP_CRSF_Protocol::CRSF_COMMAND_VTX_PITMODE;
-            if (vtx.get_configured_options() & uint8_t(AP_VideoTX::VideoOptions::VTX_PITMODE)) {
-                _telem.ext.command.payload[1] = 1;
+            _telem.ext.command.payload[1] = vtx.get_configured_pitmode();
+            break;
+        case AP_VideoTX::Change::TUNING:
+            // not every VTX takes both, so use them by turns
+            if (_vtx_freq_update) {
+                _telem.ext.command.payload[0] = AP_CRSF_Protocol::CRSF_COMMAND_VTX_FREQ;
+                put_be16_ptr(&_telem.ext.command.payload[1], vtx.get_configured_frequency_mhz());
+                len++;
             } else {
-                _telem.ext.command.payload[1] = 0;
+                _telem.ext.command.payload[0] = AP_CRSF_Protocol::CRSF_COMMAND_VTX_CHANNEL;
+                _telem.ext.command.payload[1] = vtx.get_configured_band() * VTX_MAX_CHANNELS + vtx.get_configured_channel();
             }
-        } else if (_vtx_freq_change_pending && _vtx_freq_update) {
-            _telem.ext.command.payload[0] = AP_CRSF_Protocol::CRSF_COMMAND_VTX_FREQ;
-            _telem.ext.command.payload[1] = (vtx.get_frequency_mhz() & 0xFF00) >> 8;
-            _telem.ext.command.payload[2] = (vtx.get_frequency_mhz() & 0xFF);
-            _vtx_freq_update = false;
-            len++;
-        } else if (_vtx_freq_change_pending) {
-            _telem.ext.command.payload[0] = AP_CRSF_Protocol::CRSF_COMMAND_VTX_CHANNEL;
-            _telem.ext.command.payload[1] = vtx.get_configured_band() * VTX_MAX_CHANNELS + vtx.get_configured_channel();
-            _vtx_freq_update = true;
-        } else if (_vtx_power_change_pending && _vtx_dbm_update) {
-            _telem.ext.command.payload[0] = AP_CRSF_Protocol::CRSF_COMMAND_VTX_POWER_DBM;
-            _telem.ext.command.payload[1] = vtx.get_configured_power_dbm();
-            _vtx_dbm_update = false;
-        } else if (_vtx_power_change_pending) {
-            _telem.ext.command.payload[0] = AP_CRSF_Protocol::CRSF_COMMAND_VTX_POWER;
-            if (vtx.get_configured_power_mw() < 26) {
-                vtx.set_configured_power_mw(25);
-            } else if (vtx.get_configured_power_mw() < 201) {
-                if (vtx.get_configured_power_mw() < 101) {
-                    vtx.set_configured_power_mw(100);
-                } else {
-                    vtx.set_configured_power_mw(200);
-                }
-            } else if (vtx.get_configured_power_mw() < 501) {
-                if (vtx.get_configured_power_mw() < 401) {
-                    vtx.set_configured_power_mw(400);
-                } else {
-                    vtx.set_configured_power_mw(500);
-                }
+            _vtx_freq_update = !_vtx_freq_update;
+            break;
+        case AP_VideoTX::Change::POWER:
+            if (_vtx_dbm_update) {
+                _telem.ext.command.payload[0] = AP_CRSF_Protocol::CRSF_COMMAND_VTX_POWER_DBM;
+                _telem.ext.command.payload[1] = vtx.get_configured_power_dbm();
             } else {
-                vtx.set_configured_power_mw(800);
+                _telem.ext.command.payload[0] = AP_CRSF_Protocol::CRSF_COMMAND_VTX_POWER;
+                // rounded down to a power that has a level, or up to the lowest.
+                // These are fixed, as what the VTX reports changes the table's
+                static const struct {
+                    uint16_t mw;
+                    uint8_t level;
+                } levels[] { {800, 3}, {500, 2}, {400, 2}, {200, 1}, {100, 1}, {25, 0} };
+                for (const auto &level : levels) {
+                    if (vtx.get_configured_power_mw() >= level.mw || level.level == 0) {
+                        vtx.set_configured_power_mw(level.mw);
+                        _telem.ext.command.payload[1] = level.level;
+                        break;
+                    }
+                }
             }
-            _telem.ext.command.payload[1] = vtx.get_configured_power_level();
-            _vtx_dbm_update = true;
+            _vtx_dbm_update = !_vtx_dbm_update;
+            break;
+        case AP_VideoTX::Change::NONE:
+            break;
         }
         _telem_pending = true;
         // calculate command crc
