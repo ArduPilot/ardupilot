@@ -5,8 +5,10 @@ STM32F4DISCOVERY). It is intended for working on the ArduPilot bootloader
 and ChibiOS HAL on cheap, easily recoverable hardware. The board has no IMU or
 barometer supported by ArduPilot, so the firmware expects external breakouts:
 an ICM-20948 IMU (with its AK09916 compass) on SPI2, a BMP280 barometer on
-SPI1 and a u-blox GPS on SERIAL2. Without the IMU the firmware boots to an
-`INS: unable to initialise driver` config error, but USB and MAVLink still work.
+SPI1 and a u-blox GPS on SERIAL2. Without the sensors the firmware boots to a
+config error (`Baro: unable to initialise driver` on a bare board, because
+Copter initialises the barometer before the IMU; `INS: unable to initialise
+driver` if only the BMP280 is connected), but USB and MAVLink still work.
 
 ## Hardware summary
 
@@ -164,8 +166,9 @@ Expected: erase, program and verify complete, then the bootloader jumps to the
 application. The USB port re-enumerates as `STM32F407Discovery` (no `-BL`)
 and MAVLink heartbeats are visible, for example with
 `mavproxy.py --master /dev/serial/by-id/usb-ArduPilot_STM32F407Discovery_*`.
-The `INS: unable to initialise driver` message is expected if the external
-IMU is not connected.
+A `Baro: unable to initialise driver` message is expected on a bare board (the
+barometer is initialised first), and `INS: unable to initialise driver` if
+the BMP280 is connected but the IMU is not.
 
 Mission Planner's "Load custom firmware" with the `.apj` file exercises the
 same path.
@@ -217,8 +220,13 @@ Tools/scripts/uploader.py --port /dev/ttyUSB0 --baud-bootloader 115200 \
 
 The application carries a copy of the bootloader in ROMFS. With the
 application running, `flashbootloader` in MAVProxy (which sends
-`MAV_CMD_FLASH_BOOTLOADER`) rewrites sector 0 (the 15.7 KB bootloader fits in the first 16 KB sector). Reboot and repeat steps 3
-and 5. If this goes wrong the board is recovered by repeating step 1 over SWD.
+`MAV_CMD_FLASH_BOOTLOADER`) rewrites sector 0 (the 15.7 KB bootloader fits in
+the first 16 KB sector). If the ROMFS copy is identical to the installed
+bootloader, as it is when the application comes from the same build as step 1,
+it only reports "Bootloader up-to-date" and erases nothing. A real rewrite test
+needs an application built with a different bootloader. Reboot and repeat
+steps 3 and 5. If this goes wrong the board is recovered by repeating step 1
+over SWD.
 
 ### 9. Debugging with GDB
 
