@@ -790,6 +790,32 @@ return update, 100
         self.context_pop()
         self.reboot_sitl()
 
+    def SurftrakSurfaceMaxThr(self):
+        '''Test SURFTRAK limits upward thrust at the surface via SURFACE_MAX_THR'''
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.change_mode(21)  # SURFTRAK
+
+        # Command upward throttle at the surface
+        self.set_rc(3, 1548)
+
+        # Vertical thrusters (ch5, ch6; <1500 is upward) must respect SURFACE_MAX_THR (0.1 -> ~1460), not 1100
+        def within_surface_limit():
+            m = self.assert_receive_message('SERVO_OUTPUT_RAW', timeout=5)
+            return m.servo5_raw >= 1440 and m.servo6_raw >= 1440
+
+        self.wait_and_maintain(
+            value_name="SURFTRAK surface thrust limit",
+            target=True,
+            current_value_getter=within_surface_limit,
+            accuracy=0.5,
+            minimum_duration=3,
+            timeout=10,
+        )
+
+        self.set_rc(3, 1500)
+        self.disarm_vehicle()
+
     def SIMCompare(self):
         '''compare logged EKF2 and EKF3 estimates against simulator truth'''
         self.set_parameters({
@@ -2192,6 +2218,7 @@ return update, 100
             self.mission_NAV_LOITER_TURNS_ccw,
             self.MotorThrustHoverParameterIgnore,
             self.MotorDetect,
+            self.SurftrakSurfaceMaxThr,
             self.SET_POSITION_TARGET_GLOBAL_INT,
             self.TestLogDownloadMAVProxy,
             self.TestLogDownloadMAVProxyNetwork,
