@@ -906,10 +906,17 @@ namespace Antmicro.Renode.Peripherals.Sensors
             Array.Clear(registers, 0, registers.Length);
             fifo.Clear();
             registers[IsLsm ? LsmWhoAmI : WhoAmI] = whoAmI;
-            if(chip == Chip.Lsm6dsv && lsm6dsv32x)
+            if(chip == Chip.Lsm6dsv)
             {
-                registers[Lsm6dsvControl8] = Lsm6dsv32xControl8Reset;
+                registers[Lsm6dsvControl3] = Lsm6dsvControl3Reset;
+                if(lsm6dsv32x)
+                {
+                    registers[Lsm6dsvControl8] = Lsm6dsv32xControl8Reset;
+                }
             }
+            lsm6dsvLastReadS = -1;
+            lsm6dsvOverrun = false;
+            lsm6dsvOverrunLatched = false;
             transferByte = 0;
             bmi270ConfigBytes = 0;
             lastRefillS = -1;
@@ -1171,11 +1178,23 @@ namespace Antmicro.Renode.Peripherals.Sensors
                 switch(register)
                 {
                 case Lsm6dsvFifoStatus1:
-                    Refill((registers[Lsm6dsvFifoCtrl4] & 0x07) == Lsm6dsvContinuous &&
-                           registers[Lsm6dsvFifoCtrl3] != 0, 1);
+                    RefillLsm6dsv();
                     return (byte)(fifo.Count / Lsm6dsvWordSize);
                 case Lsm6dsvFifoStatus2:
-                    return (byte)((fifo.Count / Lsm6dsvWordSize) >> 8);
+                {
+                    var status = (byte)((fifo.Count / Lsm6dsvWordSize) >> 8);
+                    if(lsm6dsvOverrun)
+                    {
+                        status |= Lsm6dsvFifoOverrun;
+                    }
+                    if(lsm6dsvOverrunLatched)
+                    {
+                        status |= Lsm6dsvFifoOverrunLatched;
+                    }
+                    // the latched flag clears when FIFO_STATUS2 is read
+                    lsm6dsvOverrunLatched = false;
+                    return status;
+                }
                 case Lsm6dsvStatus:
                     return Lsm6dsvDataReady;
                 case Lsm6dsvTemperature:
@@ -1183,6 +1202,8 @@ namespace Antmicro.Renode.Peripherals.Sensors
                                                                 Int16.MinValue, Int16.MaxValue));
                     break;
                 case Lsm6dsvFifoTag:
+                    // FIFO_OVR_IA clears once a word is read
+                    lsm6dsvOverrun = false;
                     return Dequeue();
                 }
                 break;
@@ -1236,6 +1257,14 @@ namespace Antmicro.Renode.Peripherals.Sensors
                 }
                 return;
             }
+            if(chip == Chip.Lsm6dsv && register == Lsm6dsvFifoCtrl4 && (value & 0x07) == 0)
+            {
+                // bypass mode empties the FIFO
+                fifo.Clear();
+                lsm6dsvOverrun = false;
+                lsm6dsvOverrunLatched = false;
+                lsm6dsvLastReadS = -1;
+            }
             registers[register] = value;
         }
 
@@ -1281,6 +1310,40 @@ namespace Antmicro.Renode.Peripherals.Sensors
                 PushSample();
             }
             return (byte)(fifo.Count / frameBytes);
+        }
+
+        // One sample period is latched per FIFO_STATUS1 read. If the reads stop for
+        // longer than the 1.5 KB FIFO holds, it fills, the oldest words are lost and
+        // the overrun flags are set, as in continuous mode on the part.
+        private void RefillLsm6dsv()
+        {
+            var enabled = (registers[Lsm6dsvFifoCtrl4] & 0x07) == Lsm6dsvContinuous && registers[Lsm6dsvFifoCtrl3] != 0;
+            Refill(enabled, 1);
+            if(!enabled)
+            {
+                lsm6dsvLastReadS = -1;
+                return;
+            }
+            var now = machine.ElapsedVirtualTime.TimeElapsed.TotalSeconds;
+            var wordsPerPeriod = fifo.Count / Lsm6dsvWordSize;
+            if(lsm6dsvLastReadS >= 0 && wordsPerPeriod > 0 &&
+               (now - lsm6dsvLastReadS) * Lsm6dsvOdrHz() * wordsPerPeriod > Lsm6dsvFifoWords)
+            {
+                while(fifo.Count / Lsm6dsvWordSize + wordsPerPeriod <= Lsm6dsvFifoWords)
+                {
+                    PushSample();
+                }
+                lsm6dsvOverrun = true;
+                lsm6dsvOverrunLatched = true;
+            }
+            lsm6dsvLastReadS = now;
+        }
+
+        // gyro ODR from CTRL2, in the HAODR mode 1 set the driver selects
+        private double Lsm6dsvOdrHz()
+        {
+            var code = registers[Lsm6dsvControl2] & 0x0F;
+            return code >= 0x09 && code <= 0x0C ? 1000.0 * (1 << (code - 0x09)) : 1000.0;
         }
 
         // samples produced at odrHz since the previous refill
@@ -1457,6 +1520,9 @@ namespace Antmicro.Renode.Peripherals.Sensors
         private bool lsm6dsv32x;
         private int bmi270ConfigBytes;
         private double lastRefillS;
+        private double lsm6dsvLastReadS;
+        private bool lsm6dsvOverrun;
+        private bool lsm6dsvOverrunLatched;
         private double sampleCredit;
         private readonly float[] highG = new float[3];
 
@@ -1510,8 +1576,16 @@ namespace Antmicro.Renode.Peripherals.Sensors
         private const byte LsmDataReady = 0x0F;
         private const byte Lsm6dsvFifoCtrl3 = 0x09;
         private const byte Lsm6dsvFifoCtrl4 = 0x0A;
+        private const byte Lsm6dsvControl2 = 0x11;
         private const byte Lsm6dsvControl3 = 0x12;
         private const byte Lsm6dsvControl6 = 0x15;
+        // BDU and IF_INC are set at reset
+        private const byte Lsm6dsvControl3Reset = 0x44;
+        private const byte Lsm6dsvFifoOverrun = 0x40;
+        private const byte Lsm6dsvFifoOverrunLatched = 0x08;
+        // 1.5 KB of 6-byte samples without compression; an LSM6DSK320X reports
+        // 256 unread words when it overruns
+        private const int Lsm6dsvFifoWords = 256;
         private const byte Lsm6dsvControl8 = 0x17;
         private const byte Lsm6dsv32xControl8Reset = 0x04;
         private const byte Lsm6dsvFifoStatus1 = 0x1B;
