@@ -138,6 +138,11 @@ void ModeSurftrak::control_range() {
         pilot_in_control = true;
     }
 
+    // Limit upward thrust near the surface, matching ModeAlthold::control_depth()
+    float distance_to_surface_m = (g.surface_depth_cm - position_control->get_pos_estimate_U_m() * 100.0f) * 0.01f;
+    distance_to_surface_m = constrain_float(distance_to_surface_m, 0.0f, 1.0f);
+    motors.set_surface_max_throttle(g.surface_max_throttle + (1.0f - g.surface_max_throttle) * distance_to_surface_m);
+
     // Set the target altitude from the climb rate and the terrain offset
     position_control->D_set_pos_target_from_climb_rate_cms(target_climb_rate_cms);
 
