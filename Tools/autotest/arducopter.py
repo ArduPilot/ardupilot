@@ -6813,6 +6813,39 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             raise NotAchievedException("expected the second and first sets selected, logged EV %s, REV3 %s" %
                                        (str(events), str(replay_events)))
 
+    def PrimaryAccelOnAccelFailure(self):
+        '''Ensure AHRS switches primary accel when EKF core falls back on accel failure'''
+        for ekf_type, mask_param in ((3, "EK3_IMU_MASK"), (2, "EK2_IMU_MASK")):
+            self.start_subtest("EKF%u accel failure fallback" % ekf_type)
+            params = {
+                "AHRS_EKF_TYPE": ekf_type,
+                mask_param: 1,
+                "SIM_ACCEL1_FAIL": 0,
+                "SIM_ACC_FAIL_MSK": 0,
+            }
+            if ekf_type == 2:
+                params["EK2_ENABLE"] = 1
+            self.set_parameters(params)
+            self.reboot_sitl()
+            if self.get_parameter("AHRS_EKF_TYPE") != ekf_type:
+                raise NotAchievedException("Expected AHRS_EKF_TYPE=%u after reboot" % ekf_type)
+            self.takeoff(5, mode='GUIDED')
+            self.change_mode('LOITER')
+            self.set_rc(3, 1500)
+            # inject a non-zero reading on accel 0 then stop its samples so it is marked unhealthy
+            self.set_parameter("SIM_ACCEL1_FAIL", 20)
+            self.delay_sim_time(0.5, reason="allow failed accel sample to be read")
+            self.set_parameter("SIM_ACC_FAIL_MSK", 1)
+            self.delay_sim_time(2, reason="wait for accel 0 to be marked unhealthy")
+            # drop throttle to land (EKF failsafe may switch to LAND); landing detector relies on ahrs.get_accel_ef()
+            self.set_rc(3, 1000)
+            self.wait_disarmed(timeout=60)
+            self.set_parameters({
+                "SIM_ACC_FAIL_MSK": 0,
+                "SIM_ACCEL1_FAIL": 0,
+            })
+            self.reboot_sitl()
+
     def AutoTuneSwitch(self):
         """Test autotune on a switch with gains being saved"""
 
@@ -28759,6 +28792,7 @@ return update, 2000
             self.TestEKF3CompassFailover,
             self.EKF3SRCPerCore,
             self.EKF3SRCPerCoreSelection,
+            self.PrimaryAccelOnAccelFailure,
             self.ToyModeDescentLimit,
         ])
         return ret
