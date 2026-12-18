@@ -43,7 +43,7 @@ bool AP_SmartAudio::init()
 {
     debug("SmartAudio init");
 
-    if (AP::vtx().get_enabled()==0) {
+    if (!AP::vtx().is_type_enabled(AP_VideoTX::VTXType::SmartAudio)) {
         debug("SmartAudio protocol it's not active");
         return false;
     }
@@ -143,108 +143,78 @@ void AP_SmartAudio::loop()
             _is_waiting_response = false;
             debug("response timeout");
         } else if (_initialised) {
-            if (AP::vtx().have_params_changed() ||_vtx_power_change_pending
-                || _vtx_freq_change_pending || _vtx_options_change_pending) {
-                update_vtx_params();
-                set_configuration_pending(true);
-                vtx.set_configuration_finished(false);
+            if (send_change()) {
                 // we've tried to update something, re-request the settings so that they
                 // are reflected correctly
                 request_settings();
-            } else if (is_configuration_pending()) {
-                AP::vtx().announce_vtx_settings();
-                set_configuration_pending(false);
-                vtx.set_configuration_finished(true);
+            } else if (vtx.get_enabled() && (vtx.is_status_due() || vtx.is_change_refused()) && now - _last_request_sent_ms > SMARTAUDIO_REFUSED_POLL_MS) {
+                request_settings();
             }
         }
     }
 }
 
-// send requests to the VTX to match the configured VTX parameters
-void AP_SmartAudio::update_vtx_params()
+// send the next change needed to match the configured VTX parameters, false
+// if there is none
+bool AP_SmartAudio::send_change()
 {
     AP_VideoTX& vtx = AP::vtx();
 
-    _vtx_freq_change_pending = vtx.update_band() || vtx.update_channel() || vtx.update_frequency() || _vtx_freq_change_pending;
-    _vtx_power_change_pending = vtx.update_power() || _vtx_power_change_pending;
-    _vtx_options_change_pending = vtx.update_options() || _vtx_options_change_pending;
-
-    if (_vtx_freq_change_pending || _vtx_power_change_pending || _vtx_options_change_pending) {
-        // make the desired frequency match the desired band and channel
-        if (_vtx_freq_change_pending) {
-            if (vtx.update_band() || vtx.update_channel()) {
-                vtx.update_configured_frequency();
-            } else {
-                vtx.update_configured_channel_and_band();
-            }
+    switch (vtx.next_change(false)) {
+    case AP_VideoTX::Change::OPTIONS: {
+        uint8_t mode = (vtx.get_configured_options() & uint8_t(AP_VideoTX::VideoOptions::VTX_UNLOCKED)) << 2;
+        if (vtx.get_configured_pitmode()) {
+            // turn it on (in range pitmode flag)
+            mode |= 0x01;
+        } else if ((vtx.get_pitmode() || vtx.get_num_unanswered() > 0) && _protocol_version >= SMARTAUDIO_SPEC_PROTOCOL_v2) {
+            // turn it off, but only on SA 2.0+. It may be in pit mode if it
+            // has not answered since it was asked to be
+            mode |= 0x04;
         }
-
-        debug("update_params(): freq %d->%d, chan: %d->%d, band: %d->%d, pwr: %d->%d, opts: %d->%d",
-            vtx.get_frequency_mhz(),  vtx.get_configured_frequency_mhz(),
-            vtx.get_channel(), vtx.get_configured_channel(),
-            vtx.get_band(), vtx.get_configured_band(),
-            vtx.get_power_mw(), vtx.get_configured_power_mw(),
-            vtx.get_options() & 0xF, vtx.get_configured_options() & 0xF);
-
-        uint8_t opts = vtx.get_configured_options();
-        uint8_t pitMode = vtx.get_configured_pitmode();
-        uint8_t mode;
-        // check if we are turning pitmode on or off, but only on SA 2.0+
-        if (pitMode != vtx.get_pitmode() && _protocol_version >= SMARTAUDIO_SPEC_PROTOCOL_v2) {
-            if (vtx.get_pitmode()) {
-                debug("Turning OFF pitmode");
-                // turn it off
-                mode = 0x04 | ((opts & uint8_t(AP_VideoTX::VideoOptions::VTX_UNLOCKED)) << 2);
-            } else {
-                debug("Turning ON pitmode");
-                // turn it on (in range pitmode flag)
-                mode = 0x01 | ((opts & uint8_t(AP_VideoTX::VideoOptions::VTX_UNLOCKED)) << 2);
-            }
-        } else {
-            mode = ((opts & uint8_t(AP_VideoTX::VideoOptions::VTX_UNLOCKED)) << 2);
-            if (pitMode) {
-                mode |= 0x01;
-            }
-        }
-
-        if (pitMode) {// prevent power changes in pitmode as this takes the VTX out of pitmode
-            _vtx_power_change_pending = false;
-        }
-
-        // prioritize pitmode changes
-        if (_vtx_options_change_pending) {
-            debug("update mode '%c%c%c%c'", (mode & 0x8) ? 'U' : 'L',
-                (mode & 0x4) ? 'N' : ' ', (mode & 0x2) ? 'O' : ' ', (mode & 0x1) ? 'I' : ' ');
-            set_operation_mode(mode);
-        } else if (_vtx_freq_change_pending) {
-            debug("update frequency");
-            if (_vtx_use_set_freq) {
-                set_frequency(vtx.get_configured_frequency_mhz(), false);
-            } else {
-                set_channel(vtx.get_configured_band() * VTX_MAX_CHANNELS + vtx.get_configured_channel());
-            }
-        } else if (_vtx_power_change_pending) {
-            debug("update power (ver %u)", _protocol_version);
-            switch (_protocol_version) {
-            case SMARTAUDIO_SPEC_PROTOCOL_v21:
-                set_power(vtx.get_configured_power_dbm() | 0x80);
-                break;
-            case SMARTAUDIO_SPEC_PROTOCOL_v2:
-                set_power(vtx.get_configured_power_level());
-                break;
-            default:    // v1
-                switch(vtx.get_configured_power_level()) {
-                    case 1: set_power(16); break; // 200mw
-                    case 2: set_power(25); break; // 500mw
-                    case 3: set_power(40); break; // 800mw
-                    default: set_power(7); break; // 25mw
-                }
-                break;
-            }
-        }
-    } else {
-        vtx.set_configuration_finished(true);
+        debug("update mode '%c%c%c%c'", (mode & 0x8) ? 'U' : 'L',
+            (mode & 0x4) ? 'N' : ' ', (mode & 0x2) ? 'O' : ' ', (mode & 0x1) ? 'I' : ' ');
+        set_operation_mode(mode);
+        break;
     }
+    case AP_VideoTX::Change::TUNING: {
+        debug("update frequency");
+        const uint8_t channel = vtx.get_configured_band() * VTX_MAX_CHANNELS + vtx.get_configured_channel();
+        bool use_set_freq = _vtx_use_set_freq;
+        if (!use_set_freq && channel == _vtx_channel) {
+            // it is on a frequency, and this is the channel that it had before
+            // that. An AKK TX3000AC ignores being set to it, so use both by turns
+            _vtx_same_channel_set_freq = !_vtx_same_channel_set_freq;
+            use_set_freq = _vtx_same_channel_set_freq;
+        }
+        if (use_set_freq) {
+            set_frequency(vtx.get_configured_frequency_mhz(), false);
+        } else {
+            set_channel(channel);
+        }
+        break;
+    }
+    case AP_VideoTX::Change::POWER: {
+        debug("update power (ver %u)", _protocol_version);
+        const AP_VideoTX::PowerLevel &power = vtx.get_configured_power();
+        switch (_protocol_version) {
+        case SMARTAUDIO_SPEC_PROTOCOL_v21:
+            set_power(power.dbm | 0x80);
+            break;
+        case SMARTAUDIO_SPEC_PROTOCOL_v2:
+            // 0mW does not have a level, so it is the lowest. Some VTXs take
+            // a level that is too high to be their highest
+            set_power(power.level == 0xFF ? 0 : power.level & 0xF);
+            break;
+        default:    // v1
+            set_power(power.dac);
+            break;
+        }
+        break;
+    }
+    case AP_VideoTX::Change::NONE:
+        return false;
+    }
+    return true;
 }
 /**
  * Sends an SmartAudio Command to the vtx, waits response on the update event
@@ -268,7 +238,7 @@ void AP_SmartAudio::send_request(const Frame& requestFrame, uint8_t size)
     _port->write(request, size);
     _port->flush();
 
-    _packets_sent++;
+    vtx.request_sent();
 #ifdef SA_DEBUG
     print_bytes_to_hex_string("send_request():", request, size);
 #endif
@@ -357,9 +327,9 @@ bool AP_SmartAudio::read_response(uint8_t *response_buffer)
     response_buffer = nullptr;
     _inline_buffer_length=0;
     _packet_size = 0;
-    _packets_rcvd++;
-    // reset the lost packets to 0
-    _packets_sent =_packets_rcvd;
+    if (correct_parse) {
+        AP::vtx().reply_received(true);
+    }
     return correct_parse;
 }
 
@@ -517,9 +487,12 @@ void AP_SmartAudio::update_vtx_settings(const Settings& settings)
     AP_VideoTX& vtx = AP::vtx();
 
     vtx.set_enabled(true);
-    vtx.set_frequency_mhz(settings.frequency);
-    vtx.set_band(settings.band);
-    vtx.set_channel(settings.channel);
+    vtx.set_band_and_channel(settings.band, settings.channel);
+    // the frequency is the one the VTX is on only in frequency mode, in
+    // channel mode it is the one it was last on in frequency mode
+    if (settings.mode & 1) {
+        vtx.set_frequency_and_channel(settings.frequency);
+    }
     // SA21 sends us a complete packet with the supported power levels
     if (settings.version == SMARTAUDIO_SPEC_PROTOCOL_v21) {
         vtx.set_power_dbm(settings.power_in_dbm);
@@ -531,10 +504,16 @@ void AP_SmartAudio::update_vtx_settings(const Settings& settings)
         uint8_t power[] { 0, 14, 23, 27, 29 };
         vtx.update_all_power_dbm(5, power);
     } else {
-        vtx.set_power_level(settings.power, AP_VideoTX::PowerActive::Active);
+        // v1 gives the value that it is set with
+        vtx.set_power_dac(settings.power, AP_VideoTX::PowerActive::Active);
+        // and only has the levels in the spec
+        const uint8_t power[] { 14, 23, 27, 29 };
+        vtx.update_all_power_dbm(ARRAY_SIZE(power), power);
     }
-    // it seems like the spec is wrong, on a unify pro32 this setting is inverted
+    // the method used is the other one to that the VTX was last set with, which is
+    // what a unify pro32 was found to need
     _vtx_use_set_freq = !(settings.mode & 1);
+    _vtx_channel = settings.band * VTX_MAX_CHANNELS + settings.channel;
 
     // PITMODE | UNLOCKED
     // SmartAudio 2.1 dropped support for outband pitmode so we won't support it
@@ -545,8 +524,6 @@ void AP_SmartAudio::update_vtx_settings(const Settings& settings)
     vtx.set_defaults();
 
     _initialised = true;
-
-    _vtx_power_change_pending = _vtx_freq_change_pending = _vtx_options_change_pending = false;
 }
 
 bool  AP_SmartAudio::parse_response_buffer(const uint8_t *buffer, uint8_t buffer_length)
@@ -620,10 +597,8 @@ bool  AP_SmartAudio::parse_response_buffer(const uint8_t *buffer, uint8_t buffer
             return false;
         }
         const U16ResponseFrame *resp = (const U16ResponseFrame *)buffer;
-        unpack_frequency(&settings, resp->payload);
-        vtx.set_frequency_mhz(settings.frequency);
-        vtx.set_configured_frequency_mhz(vtx.get_frequency_mhz());
-        vtx.update_configured_channel_and_band();
+        unpack_frequency(&settings, be16toh(resp->payload));
+        vtx.set_frequency_and_channel(settings.frequency);
         debug("Frequency was set to %d", settings.frequency);
     }
         break;
@@ -633,11 +608,7 @@ bool  AP_SmartAudio::parse_response_buffer(const uint8_t *buffer, uint8_t buffer
             return false;
         }
         const U8ResponseFrame *resp = (const U8ResponseFrame *)buffer;
-        vtx.set_band(resp->payload / VTX_MAX_CHANNELS);
-        vtx.set_channel(resp->payload % VTX_MAX_CHANNELS);
-        vtx.set_configured_channel(vtx.get_channel());
-        vtx.set_configured_band(vtx.get_band());
-        vtx.update_configured_frequency();
+        vtx.set_band_and_channel(resp->payload / VTX_MAX_CHANNELS, resp->payload % VTX_MAX_CHANNELS);
         debug("Channel was set to %d", resp->payload);
     }
         break;
@@ -650,25 +621,13 @@ bool  AP_SmartAudio::parse_response_buffer(const uint8_t *buffer, uint8_t buffer
         const uint8_t power = resp->payload & 0xFF;
         switch (_protocol_version) {
         case SMARTAUDIO_SPEC_PROTOCOL_v21:
-            if (vtx.get_configured_power_dbm() != power) {
-                vtx.update_power_dbm(vtx.get_configured_power_dbm(), AP_VideoTX::PowerActive::Inactive);
-            }
             vtx.set_power_dbm(power);
-            vtx.set_configured_power_mw(vtx.get_power_mw());
             break;
         case SMARTAUDIO_SPEC_PROTOCOL_v2:
-            if (vtx.get_configured_power_level() != power) {
-                vtx.update_power_dbm(vtx.get_configured_power_dbm(), AP_VideoTX::PowerActive::Inactive);
-            }
             vtx.set_power_level(power);
-            vtx.set_configured_power_mw(vtx.get_power_mw());
             break;
         default:
-            if (vtx.get_configured_power_dac() != power) {
-                vtx.update_power_dbm(vtx.get_configured_power_dbm(), AP_VideoTX::PowerActive::Inactive);
-            }
             vtx.set_power_dac(power);
-            vtx.set_configured_power_mw(vtx.get_power_mw());
             break;
         }
         debug("Power was set to %d", power);
@@ -679,7 +638,9 @@ bool  AP_SmartAudio::parse_response_buffer(const uint8_t *buffer, uint8_t buffer
         if (buffer_length < sizeof(FrameHeader) + 1) {
             return false;
         }
-        vtx.set_options(vtx.get_configured_options()); // easiest to just make them match
+        // this is the mode that was sent. Whether it is unlocked is only known
+        // from its settings
+        vtx.set_pitmode(buffer[4] & 0x1);
         debug("Mode was set to 0x%x", buffer[4]);
     }
         break;
@@ -695,7 +656,7 @@ void AP_SmartAudio::update_baud_rate()
 {
     // on my Unify Pro32 the VTX will respond immediately on power up to a settings request, so 10 packets is easily more than enough
     // we want to bias autobaud to only frequency hop when the current frequency is clearly exhausted, but after that hop quickly
-    if (_packets_sent - _packets_rcvd < 10) {
+    if (AP::vtx().get_num_unanswered() < 10) {
         return;
     }
 
