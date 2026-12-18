@@ -250,8 +250,11 @@ void ModeAuto::auto_circle_run()
     // run the vertical position controller and set output throttle
     position_control->D_update_controller();
 
+    float target_roll, target_pitch;
+    sub.get_pilot_desired_lean_angles(channel_roll->get_control_in(), channel_pitch->get_control_in(), target_roll, target_pitch, attitude_control->lean_angle_max_cd());
+
     // roll & pitch from waypoint controller, yaw rate from pilot
-    attitude_control->input_euler_angle_roll_pitch_yaw_cd(channel_roll->get_control_in(), channel_pitch->get_control_in(), sub.circle_nav.get_yaw_cd(), true);
+    attitude_control->input_euler_angle_roll_pitch_yaw_cd(target_roll, target_pitch, sub.circle_nav.get_yaw_cd(), true);
 }
 
 #if NAV_GUIDED

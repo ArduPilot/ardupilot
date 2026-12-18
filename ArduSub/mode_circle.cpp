@@ -78,11 +78,14 @@ void ModeCircle::run()
     motors.set_lateral(lateral_out);
     motors.set_forward(forward_out);
 
+    float target_roll, target_pitch;
+    sub.get_pilot_desired_lean_angles(channel_roll->get_control_in(), channel_pitch->get_control_in(), target_roll, target_pitch, attitude_control->lean_angle_max_cd());
+
     // call attitude controller
     if (sub.circle_pilot_yaw_override) {
-        attitude_control->input_euler_angle_roll_pitch_euler_rate_yaw_cd(channel_roll->get_control_in(), channel_pitch->get_control_in(), target_yaw_rate);
+        attitude_control->input_euler_angle_roll_pitch_euler_rate_yaw_cd(target_roll, target_pitch, target_yaw_rate);
     } else {
-        attitude_control->input_euler_angle_roll_pitch_yaw_cd(channel_roll->get_control_in(), channel_pitch->get_control_in(), sub.circle_nav.get_yaw_cd(), true);
+        attitude_control->input_euler_angle_roll_pitch_yaw_cd(target_roll, target_pitch, sub.circle_nav.get_yaw_cd(), true);
     }
 
     // update altitude target and call position controller
