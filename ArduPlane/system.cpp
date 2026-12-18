@@ -398,12 +398,27 @@ void Plane::check_long_failsafe()
         }
     } else {
         float timeout_seconds = g.fs_timeout_long;
-        if (failsafe.state == FAILSAFE_GCS && 
+        if (failsafe.state == FAILSAFE_GCS &&
+            flight_stage != AP_FixedWing::FlightStage::LAND &&
+            failsafe.rc_failsafe &&
+            (tnow - rc_last_seen_ms) > timeout_seconds*1000) {
+            // RC is lost as well during a GCS failsafe. The pilot may
+            // have changed mode since the GCS failsafe, so take the RC
+            // long failsafe action now
+            failsafe_long_on_event(FAILSAFE_LONG, ModeReason::RADIO_FAILSAFE);
+        } else if (failsafe.state == FAILSAFE_GCS &&
             (tnow - gcs_last_seen_ms) < timeout_seconds*1000) {
             failsafe_long_off_event(ModeReason::GCS_FAILSAFE);
         } else if (failsafe.state == FAILSAFE_LONG && 
                    !failsafe.rc_failsafe) {
             failsafe_long_off_event(ModeReason::RADIO_FAILSAFE);
+        } else if (failsafe.state == FAILSAFE_LONG &&
+                   AP_Notify::flags.failsafe_gcs &&
+                   (tnow - gcs_last_seen_ms) < timeout_seconds*1000) {
+            // the GCS is back while an RC long failsafe that took
+            // over from a GCS failsafe is still active
+            AP_Notify::flags.failsafe_gcs = false;
+            gcs().send_text(MAV_SEVERITY_WARNING, "GCS Failsafe Cleared");
         }
     }
 }
