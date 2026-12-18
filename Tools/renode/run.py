@@ -66,6 +66,7 @@ SDCARD_FAULTS = {
     'read': 'ReadFault',
     'write': 'WriteFault',
     'unresponsive': 'Unresponsive',
+    'fast-clock': 'FastClockFault',
 }
 
 GDB_LAUNCH = r'''#!/bin/bash
@@ -904,8 +905,9 @@ def main():
                         help='erase the IOMCU application so the FMU uploads it at startup')
     parser.add_argument('--sdcard-fault', choices=sorted(SDCARD_FAULTS),
                         help='emulate a failing microSD card from power-up: read '
-                             '(never returns data), write (never takes data) or '
-                             'unresponsive (answers no command); STM32H7 SDMMC only')
+                             '(never returns data), write (never takes data), '
+                             'unresponsive (answers no command) or fast-clock '
+                             '(answers only below 10 MHz); STM32H7 SDMMC only')
     parser.add_argument('--port', type=int,
                         help='telnet monitor on this port instead of the interactive console')
     parser.add_argument('--rc-channels', metavar='PWM,...',
