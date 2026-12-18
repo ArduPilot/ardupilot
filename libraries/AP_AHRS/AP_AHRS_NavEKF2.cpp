@@ -83,10 +83,7 @@ void AP_AHRS_NavEKF2::get_results(AP_AHRS_Backend::Estimates &results)
      * rotational rate estimates:
      */
 
-    // The backend should tell us what gyro it is using right now.
-    // There's no API for that at the moment, so we assume the
-    // gyro corresponds to the IMU index.
-    const int8_t ek2_primary_gyro = EKF2.getPrimaryCoreIMUIndex();
+    const int8_t ek2_primary_gyro = EKF2.getPrimaryCoreGyroIndex();
     if (ek2_primary_gyro == -1) {
         results.primary_gyro = _ins.get_first_usable_gyro();
     } else {
@@ -120,10 +117,7 @@ void AP_AHRS_NavEKF2::get_results(AP_AHRS_Backend::Estimates &results)
      * acceleration estimates
      */
 
-    // The backend should tell us what accelerometer it is using
-    // right now.  There's no API for that at the moment, so we assume
-    // the accelerometer corresponds to the IMU index.
-    const int8_t ek2_primary_accel = EKF2.getPrimaryCoreIMUIndex();
+    const int8_t ek2_primary_accel = EKF2.getPrimaryCoreAccelIndex();
     if (ek2_primary_accel == -1) {
         results.primary_accel = _ins.get_first_usable_accel();
     } else {
