@@ -1225,14 +1225,24 @@ int8_t NavEKF3::getPrimaryCoreIndex(void) const
     return primary;
 }
 
-// returns the index of the IMU of the primary core
+// returns the index of the active gyro of the primary core
 // return -1 if no primary core selected
-int8_t NavEKF3::getPrimaryCoreIMUIndex(void) const
+int8_t NavEKF3::getPrimaryCoreGyroIndex(void) const
 {
     if (!core) {
         return -1;
     }
-    return core[primary].getIMUIndex();
+    return core[primary].getGyroIndex();
+}
+
+// returns the index of the active accelerometer of the primary core
+// return -1 if no primary core selected
+int8_t NavEKF3::getPrimaryCoreAccelIndex(void) const
+{
+    if (!core) {
+        return -1;
+    }
+    return core[primary].getAccelIndex();
 }
 
 // Write the last calculated NE position relative to the reference point (m).
