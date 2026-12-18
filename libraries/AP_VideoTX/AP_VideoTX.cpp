@@ -24,6 +24,16 @@
 
 extern const AP_HAL::HAL& hal;
 
+// times a change is sent that the VTX answers without making it before it is
+// taken to have refused it. Some VTXs ignore changes while they start up,
+// which this outlasts: Tramp and SmartAudio take about 9s over it
+static constexpr uint8_t VTX_MAX_ATTEMPTS = 20;
+// options are given about 30s, as it matters more to leave pit mode
+static constexpr uint8_t VTX_MAX_OPTIONS_ATTEMPTS = 60;
+// requests in a row without an answer after which the VTX may have been
+// powered off. Some do not answer every request
+static constexpr uint8_t VTX_MAX_LOST_REQUESTS = 3;
+
 AP_VideoTX *AP_VideoTX::singleton;
 
 const AP_Param::GroupInfo AP_VideoTX::var_info[] = {
@@ -79,6 +89,7 @@ const AP_Param::GroupInfo AP_VideoTX::var_info[] = {
     // @DisplayName: Allowed VTX control transports
     // @Description: Bitmask of the control transports permitted to manage the VTX. AP_VideoTX represents a single VTX, so when more than one transport is present (for example a CRSF VTX on the receiver and an MSP VTX on the goggles) this selects which one owns it. Clear a transport's bit to stop it taking control of the VTX.
     // @Bitmask: 0:CRSF,1:SmartAudio,2:Tramp,3:MSP
+    // @RebootRequired: True
     // @User: Advanced
     AP_GROUPINFO("TYPES", 8, AP_VideoTX, _types_allowed, uint8_t(CRSF | SmartAudio | Tramp | MSP)),
 
@@ -154,10 +165,10 @@ bool AP_VideoTX::init(void)
     for (uint8_t i = 0; i < VTX_MAX_POWER_LEVELS; i++) {
         if (_power_mw <= _power_levels[i].mw) {
             if (_power_mw != _power_levels[i].mw) {
+                // VTX_POWER is left alone, as the VTX may have this power
                 if (i > 0) {
                     _current_power = i - 1;
                 }
-                _power_mw.set_and_save(get_power_mw());
             } else {
                 _current_power = i;
             }
@@ -172,6 +183,11 @@ bool AP_VideoTX::init(void)
     _initialized = true;
 
     return true;
+}
+
+uint16_t AP_VideoTX::get_frequency_mhz(uint8_t band, uint8_t channel)
+{
+    return (band < MAX_BANDS && channel < VTX_MAX_CHANNELS) ? VIDEO_CHANNELS[band][channel] : 0;
 }
 
 bool AP_VideoTX::get_band_and_channel(uint16_t freq, VideoBand& band, uint8_t& channel)
@@ -194,10 +210,44 @@ void AP_VideoTX::set_configured_power_mw(uint16_t power)
     _power_mw.set_and_save_ifchanged(power);
 }
 
-uint8_t AP_VideoTX::find_current_power() const
+// the configured power, rounded down to one that the VTX has, or its lowest if
+// they are all higher. VTX_POWER is left as it was set. Tramp takes any power,
+// and has no table of them
+uint16_t AP_VideoTX::get_supported_power_mw() const
+{
+    if (_power_mw > 0 && is_provider_enabled(VTXType::Tramp)) {
+        return _power_mw;
+    }
+    uint16_t power_mw = 0;
+    uint16_t lowest_mw = UINT16_MAX;
+    for (uint8_t i = 0; i < VTX_MAX_POWER_LEVELS; i++) {
+        const uint16_t mw = _power_levels[i].mw;
+        if (_power_levels[i].active == PowerActive::Inactive) {
+            continue;
+        }
+        if (mw == _power_mw) {
+            return mw;
+        }
+        // 0mW is off, so it is only for when it is asked for
+        if (mw > 0) {
+            lowest_mw = MIN(lowest_mw, mw);
+            if (mw < _power_mw) {
+                power_mw = MAX(power_mw, mw);
+            }
+        }
+    }
+    return power_mw > 0 ? power_mw : lowest_mw;
+}
+
+uint16_t AP_VideoTX::get_configured_power_mw() const
+{
+    return is_refused(Change::POWER) ? get_power_mw() : get_supported_power_mw();
+}
+
+uint8_t AP_VideoTX::find_power(uint16_t power_mw) const
 {
     for (uint8_t i = 0; i < VTX_MAX_POWER_LEVELS; i++) {
-        if (_power_mw == _power_levels[i].mw) {
+        if (power_mw == _power_levels[i].mw) {
             return i;
         }
     }
@@ -431,15 +481,6 @@ void AP_VideoTX::update(void)
             _options.set(_options | uint8_t(VideoOptions::VTX_PITMODE));
         }
     }
-    // check that the requested power is actually allowed
-    // reset if not
-    if (_power_mw != get_power_mw()) {
-        if (_power_levels[find_current_power()].active == PowerActive::Inactive) {
-            // reset to something we know works
-            debug("power reset to %dmw from %dmw", get_power_mw(), _power_mw.get());
-            _power_mw.set_and_save(get_power_mw());
-        }
-    }
 }
 
 bool AP_VideoTX::update_options() const
@@ -470,32 +511,30 @@ bool AP_VideoTX::update_options() const
 }
 
 bool AP_VideoTX::update_power() const {
-    if (!_defaults_set || _power_mw == get_power_mw() || get_pitmode()) {
-        return false;
-    }
-    // check that the requested power is actually allowed
-    for (uint8_t i = 0; i < VTX_MAX_POWER_LEVELS; i++) {
-        if (_power_mw == _power_levels[i].mw
-            && _power_levels[i].active != PowerActive::Inactive) {
-            return true;
-        }
-    }
-    // Tramp accepts arbitrary mW; the table check above is SmartAudio-only
-    if (_power_mw > 0 && is_provider_enabled(VTXType::Tramp)) {
-        return true;
-    }
-    // asked for something unsupported - only SA2.1 allows this and will have already provided a list
-    return false;
+    return _defaults_set && !get_pitmode() && get_configured_power_mw() != get_power_mw();
+}
+
+bool AP_VideoTX::update_tuning() const
+{
+    return !is_refused(Change::TUNING) && (update_band() || update_channel() || update_frequency());
 }
 
 bool AP_VideoTX::have_params_changed() const
 {
     return _enabled
         && (update_power()
-        || update_band()
-        || update_channel()
-        || update_frequency()
+        || update_tuning()
         || update_options());
+}
+
+// one that is selected again is tried again, even if too quickly for the
+// backend to have seen it change
+void AP_VideoTX::set_configured_tuning(AP_Int8 &param, uint8_t value)
+{
+    if (param != value) {
+        param.set_and_save(value);
+        _num_selected++;
+    }
 }
 
 // update the configured frequency to match the channel and band
@@ -517,10 +556,283 @@ void AP_VideoTX::update_configured_channel_and_band()
     }
 }
 
+bool AP_VideoTX::is_tuning_taken_up() const
+{
+    return _tuning_index == uint8_t(_band * VTX_MAX_CHANNELS + _channel) && _num_selected == _num_taken_up;
+}
+
+// take up what the user has changed, making the band, channel and frequency
+// agree. Band and channel win if they have changed too. Only for use once
+// set_defaults() has been called, as until then they may not have been set
+void AP_VideoTX::update_configured_settings()
+{
+    // these can be set from another thread, so what is recorded below is what
+    // is read here and a change made meanwhile is taken up next time. MSP sets
+    // the frequency last, so it is read first
+    const uint16_t frequency_mhz = _frequency_mhz;
+    const uint8_t num_selected = _num_selected;
+    uint8_t band = _band;
+    uint8_t channel = _channel;
+    const bool channel_changed = _tuning_index != uint8_t(band * VTX_MAX_CHANNELS + channel) || _num_taken_up != num_selected;
+    _num_taken_up = num_selected;
+    if (channel_changed || frequency_mhz != get_frequency_mhz(band, channel)) {
+        VideoBand frequency_band;
+        if (!channel_changed && get_band_and_channel(frequency_mhz, frequency_band, channel)) {
+            band = frequency_band;
+            _band.set_and_save(band);
+            _channel.set_and_save(channel);
+        }
+        _tuning_index = band * VTX_MAX_CHANNELS + channel;
+        _frequency_mhz.set_and_save_ifchanged(get_frequency_mhz(band, channel));
+        _attempts[uint8_t(Change::TUNING)] = 0;
+
+        if (_defaults_set && _frequency_mhz == _current_frequency) {
+            // the VTX is on it already, 5880MHz is both F8 and R7
+            _current_band = band;
+            _current_channel = channel;
+            _configuration_finished = false;
+        }
+    }
+
+    if (!_defaults_set) {
+        // it may not be a backend that uses next_change()
+        return;
+    }
+    if (_power_mw != _last_power_mw) {
+        _last_power_mw = _power_mw;
+        _attempts[uint8_t(Change::POWER)] = 0;
+        // say what it has been rounded to
+        _configuration_finished = false;
+    }
+    // there is no such channel
+    if (_frequency_mhz == 0 && !is_refused(Change::TUNING)) {
+        change_refused(Change::TUNING);
+    }
+}
+
+// the next change needed to bring the VTX to the configured settings, which
+// the backend then sends. It is worked out afresh each time from what the VTX
+// last reported, so one that is missed, or undone with the VTX's own buttons,
+// is sent again. They are taken in turn, so that one that the VTX does not
+// make does not hold back the others.
+// A VTX that keeps answering without making a change has refused it, and it is
+// not sent again. One that does not answer has not refused anything
+AP_VideoTX::Change AP_VideoTX::next_change(bool locked)
+{
+    if (!_enabled || !_defaults_set) {
+        _configuration_finished = true;
+        return Change::NONE;
+    }
+    update_configured_settings();
+
+    for (uint8_t i = 0; i < NUM_CHANGES; i++) {
+        const Change change = Change(_next_change);
+        uint8_t &attempts = _attempts[_next_change];
+        // the VTX may have made a change that it has not answered, so it is
+        // sent again even if the settings have since been changed back
+        const uint8_t mask = 1U << _next_change;
+        const bool unconfirmed = (_unconfirmed & mask) != 0;
+        _next_change = (_next_change + 1) % NUM_CHANGES;
+
+        uint8_t max_attempts = VTX_MAX_ATTEMPTS;
+        bool needed = false;
+        bool persist = false;
+        switch (change) {
+        case Change::OPTIONS:
+            needed = unconfirmed || update_options();
+            max_attempts = VTX_MAX_OPTIONS_ATTEMPTS;
+            // there may be no video without it, so it is never given up on
+            persist = get_pitmode() != get_configured_pitmode();
+            break;
+        case Change::TUNING:
+            needed = !locked && (unconfirmed || update_tuning());
+            break;
+        case Change::POWER:
+            needed = !locked && (unconfirmed || update_power());
+            if (get_configured_pitmode()) {
+                // setting the power takes some VTXs out of pit mode. It is
+                // only lowered, if that is all that can be done
+                needed = needed && is_refused(Change::OPTIONS) && get_configured_power_mw() < get_power_mw();
+            }
+            break;
+        case Change::NONE:
+            break;
+        }
+        if (!needed) {
+            continue;
+        }
+        if (_answered && attempts != REFUSED && ++attempts > max_attempts) {
+            change_refused(change);
+        }
+        if (attempts == REFUSED && !persist) {
+            continue;
+        }
+        _unconfirmed |= mask;
+        _answered = false;
+        _status_due = true;
+        _configuration_finished = false;
+        return change;
+    }
+    _next_change = 0;
+
+    if (locked && (update_tuning() || update_power())) {
+        // these are still to be sent
+        _configuration_finished = false;
+    } else if (!_status_due && !_configuration_finished) {
+        announce_vtx_settings();
+        _configuration_finished = true;
+    }
+    return Change::NONE;
+}
+
+bool AP_VideoTX::is_update_needed() const
+{
+    if (!_defaults_set) {
+        return false;
+    }
+    return !_configuration_finished ||
+           (_enabled && (_unconfirmed != 0 || _power_mw != _last_power_mw || !is_tuning_taken_up() || have_params_changed()));
+}
+
+// the VTX cannot make, or has refused, a change. It is not sent again until
+// it is changed or the VTX is restarted or unlocked. The parameters are left
+// alone, so a reboot tries again
+void AP_VideoTX::change_refused(Change change)
+{
+    _attempts[uint8_t(change)] = REFUSED;
+    // say what the VTX is on
+    _configuration_finished = false;
+    switch (change) {
+    case Change::OPTIONS:
+        GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "VTX: %s change not accepted",
+                      get_pitmode() != get_configured_pitmode() ? "pitmode" : "unlock");
+        break;
+    case Change::TUNING:
+        GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "VTX: rejected frequency %uMHz", unsigned(_frequency_mhz));
+        break;
+    case Change::POWER:
+        GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "VTX: rejected power %dmW", int(_last_power_mw));
+        break;
+    case Change::NONE:
+        break;
+    }
+}
+
+// what was refused is the settings last taken up, not ones selected since
+bool AP_VideoTX::is_refused(Change change) const
+{
+    if (_attempts[uint8_t(change)] != REFUSED) {
+        return false;
+    }
+    switch (change) {
+    case Change::TUNING:
+        return is_tuning_taken_up();
+    case Change::POWER:
+        return _last_power_mw == _power_mw;
+    case Change::OPTIONS:
+    case Change::NONE:
+        break;
+    }
+    return true;
+}
+
+bool AP_VideoTX::is_change_refused() const
+{
+    return is_refused(Change::OPTIONS) || is_refused(Change::TUNING) || is_refused(Change::POWER);
+}
+
+void AP_VideoTX::forget_refusals()
+{
+    memset(_attempts, 0, sizeof(_attempts));
+}
+
+void AP_VideoTX::request_sent()
+{
+    if (_unanswered < UINT8_MAX) {
+        _unanswered++;
+    }
+}
+
+void AP_VideoTX::reply_received(bool certain)
+{
+    _unconfirmed = 0;
+    if (!certain) {
+        return;
+    }
+    if (_unanswered > VTX_MAX_LOST_REQUESTS) {
+        // it may have been powered up since, and what it refused before that
+        // is no guide to what it takes now
+        forget_refusals();
+    }
+    _unanswered = 0;
+    _answered = true;
+}
+
+// record the options that the VTX has reported
+void AP_VideoTX::set_options(uint16_t options)
+{
+    if (options & ~_current_options & uint8_t(VideoOptions::VTX_UNLOCKED)) {
+        // a locked VTX refuses channels and powers that it takes once unlocked
+        forget_refusals();
+    }
+    _current_options = options;
+}
+
+void AP_VideoTX::set_pitmode(bool pitmode)
+{
+    if (pitmode) {
+        _current_options |= uint8_t(VideoOptions::VTX_PITMODE);
+    } else {
+        _current_options &= ~uint8_t(VideoOptions::VTX_PITMODE);
+    }
+}
+
+// record the band and channel that the VTX is on
+void AP_VideoTX::set_band_and_channel(uint8_t band, uint8_t channel)
+{
+    const uint16_t frequency_mhz = get_frequency_mhz(band, channel);
+    if (frequency_mhz != 0) {
+        _current_band = band;
+        _current_channel = channel;
+    }
+    set_frequency_and_channel(frequency_mhz);
+}
+
+// record the frequency that the VTX is on and a band and channel that have
+// it. 5880MHz is both F8 and R7, so the configured ones are preferred, and
+// then the ones it was last on
+void AP_VideoTX::set_frequency_and_channel(uint16_t frequency_mhz)
+{
+    _current_frequency = frequency_mhz;
+    VideoBand band;
+    uint8_t channel;
+    if (get_frequency_mhz(_band, _channel) == frequency_mhz) {
+        _current_band = _band;
+        _current_channel = _channel;
+    } else if (get_frequency_mhz(_current_band, _current_channel) != frequency_mhz &&
+               get_band_and_channel(frequency_mhz, band, channel)) {
+        _current_band = band;
+        _current_channel = channel;
+    }
+}
+
 // set the current configured values if not currently set in storage
 // this is necessary so that the current settings can be seen
 bool AP_VideoTX::set_defaults()
 {
+    // this is called each time that all of what the VTX is set to is known
+    _status_due = false;
+    // start again on anything that the VTX is now as configured for
+    if (!update_options()) {
+        _attempts[uint8_t(Change::OPTIONS)] = 0;
+    }
+    if (!update_band() && !update_channel() && !update_frequency()) {
+        _attempts[uint8_t(Change::TUNING)] = 0;
+    }
+    if (get_supported_power_mw() == get_power_mw()) {
+        _attempts[uint8_t(Change::POWER)] = 0;
+    }
+
     if (_defaults_set) {
         return false;
     }
@@ -543,32 +855,29 @@ bool AP_VideoTX::set_defaults()
         }
     }
 
-    if (!_options.configured()) {
+    // use the VTX's for any that have not been set. One that is not zero has
+    // been, even if it has not reached storage yet
+    if (_options == 0 && !_options.configured()) {
         _options.set_and_save(_current_options);
     }
-    if (!_channel.configured()) {
-        _channel.set_and_save(_current_channel);
-    }
-    if (!_band.configured()) {
-        _band.set_and_save(_current_band);
-    }
-    if (!_power_mw.configured()) {
+    if (_power_mw == 0 && !_power_mw.configured()) {
         _power_mw.set_and_save(get_power_mw());
     }
-    if (!_frequency_mhz.configured()) {
-        _frequency_mhz.set_and_save(_current_frequency);
+    _last_power_mw = _power_mw;
+    // band, channel and frequency are one setting: R1 has the default
+    // channel, so it is not stored and must not be taken as not having been set
+    if (_band != 0 || _channel != 0 || _band.configured() || _channel.configured()) {
+        // they win over the frequency, which is the old one if they were
+        // changed while the VTX was not powered
+        _tuning_index = UINT8_MAX;
+    } else if (_frequency_mhz == 0) {
+        _band.set_and_save(_current_band);
+        _channel.set_and_save(_current_channel);
     }
-
-    // Now check that the user didn't screw up by selecting incompatible options
-    if (_frequency_mhz != get_frequency_mhz(_band, _channel)) {
-        if (_frequency_mhz > 0) {
-            update_configured_channel_and_band();
-        } else {
-            update_configured_frequency();
-        }
-    }
+    update_configured_settings();
 
     _defaults_set = true;
+    _configuration_finished = true;
 
     announce_vtx_settings();
 
@@ -577,10 +886,16 @@ bool AP_VideoTX::set_defaults()
 
 void AP_VideoTX::announce_vtx_settings() const
 {
-    // Output a friendly message so the user knows the VTX has been detected
+    // Output a friendly message so the user knows the VTX has been detected,
+    // with the channel it is on if it has refused the configured one
+#if HAL_GCS_ENABLED
+    const bool refused = is_refused(Change::TUNING);
+    const uint8_t band = refused ? _current_band : _band.get();
+    const uint8_t channel = refused ? _current_channel : _channel.get();
     GCS_SEND_TEXT(MAV_SEVERITY_INFO, "VTX: %s%d %dMHz, PWR: %dmW",
-        band_names[_band.get()], _channel.get() + 1, _frequency_mhz.get(),
-        has_option(VideoOptions::VTX_PITMODE) ? 0 : _power_mw.get());
+        band < MAX_BANDS ? band_names[band] : "?", channel + 1, refused ? _current_frequency : _frequency_mhz.get(),
+        has_option(VideoOptions::VTX_PITMODE) ? 0 : get_configured_power_mw());
+#endif
 }
 
 // change the video power based on switch input
