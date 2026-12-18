@@ -177,8 +177,10 @@ imu: Sensors.AP_RegisterIMU @ spi1
 ''')
     before = tmp_path / 'before.py'
     before.write_text(LSM6DSV_PRELUDE + '''
+transfer(0x03, [0x01])  # IF_CFG: disable I2C and I3C
 transfer(0x12, [0x01])  # CTRL3: software reset
-result = {"ctrl3_after_reset": transfer(0x80 | 0x12, [0])[0]}
+result = {"ctrl3_after_reset": transfer(0x80 | 0x12, [0])[0],
+          "if_cfg_after_reset": transfer(0x80 | 0x03, [0])[0]}
 transfer(0x11, [0x1A])  # CTRL2: HAODR, 2 kHz gyro
 transfer(0x09, [0x99])  # FIFO_CTRL3: batch gyro and accel
 transfer(0x0A, [0x06])  # FIFO_CTRL4: continuous mode
@@ -211,6 +213,8 @@ include @%s
 
     # CTRL3 comes back with BDU and IF_INC set
     assert before_stall['ctrl3_after_reset'] == 0x44
+    # IF_CFG is not reset by SW_RESET (DS15060 p57)
+    assert before_stall['if_cfg_after_reset'] == 0x01
     assert before_stall['first'] == {'words': 2, 'overrun': False, 'latched': False}
 
     # 100 ms at 2 kHz is more than the FIFO holds: 256 words, as read on the part
