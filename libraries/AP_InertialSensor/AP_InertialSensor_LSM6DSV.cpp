@@ -878,12 +878,16 @@ uint16_t AP_InertialSensor_LSM6DSV::drain_fifo(uint32_t now_us)
         const uint16_t block_words = MIN(remaining, LSM6DSV_FIFO_BURST_WORDS);
 
         if (!read_fifo_words_block(block_words, now_us)) {
+            // the words in the failed read are lost, so a waiting high-g
+            // word has no low-g partner
+            _high_g_fresh = false;
             break;
         }
 
         const uint8_t *raw_word = _fifo_buffer + 1;
         for (uint16_t i = 0; i < block_words; i++, raw_word += sizeof(RawFifoWord)) {
             if (!consume_fifo_word(frame, frame.sample, raw_word)) {
+                _high_g_fresh = false;
                 return samples_published;
             }
             drained++;
