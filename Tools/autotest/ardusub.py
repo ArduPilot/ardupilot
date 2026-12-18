@@ -790,6 +790,41 @@ return update, 100
         self.context_pop()
         self.reboot_sitl()
 
+    def MotorDetectDisarm(self):
+        '''Test disarming during MOTOR_DETECT stops all thruster outputs'''
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.change_mode(20)  # MOTOR_DETECT
+
+        # Wait for MOTOR_DETECT to start pulsing a thruster
+        def pulse_started():
+            m = self.assert_receive_message('SERVO_OUTPUT_RAW', timeout=5)
+            return any(getattr(m, f'servo{i}_raw') != 1500 for i in range(1, 7))
+
+        self.wait_and_maintain(
+            value_name="MOTOR_DETECT pulse",
+            target=True,
+            current_value_getter=pulse_started,
+            accuracy=0.5,
+            timeout=10,
+        )
+
+        self.disarm_vehicle()
+
+        # All thruster outputs should return to neutral (1500) after disarm
+        def all_neutral():
+            m = self.assert_receive_message('SERVO_OUTPUT_RAW', timeout=5)
+            return all(getattr(m, f'servo{i}_raw') == 1500 for i in range(1, 7))
+
+        self.wait_and_maintain(
+            value_name="Neutral thruster outputs",
+            target=True,
+            current_value_getter=all_neutral,
+            accuracy=0.5,
+            minimum_duration=1,
+            timeout=5,
+        )
+
     def SIMCompare(self):
         '''compare logged EKF2 and EKF3 estimates against simulator truth'''
         self.set_parameters({
@@ -2192,6 +2227,7 @@ return update, 100
             self.mission_NAV_LOITER_TURNS_ccw,
             self.MotorThrustHoverParameterIgnore,
             self.MotorDetect,
+            self.MotorDetectDisarm,
             self.SET_POSITION_TARGET_GLOBAL_INT,
             self.TestLogDownloadMAVProxy,
             self.TestLogDownloadMAVProxyNetwork,
