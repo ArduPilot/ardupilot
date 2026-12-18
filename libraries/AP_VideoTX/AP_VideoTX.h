@@ -46,7 +46,8 @@
   AP_CRSF_Telem from the thread that reads the RC input. An MSP VTX gives its
   settings when it starts but does not confirm a change, so AP_MSP does not use
   next_change() and sends all of the settings when one is changed. VTX_TYPES
-  selects which of these are allowed.
+  selects which of these are allowed, and CRSF is not used once a VTX has
+  answered SmartAudio or Tramp.
 
   Nothing is sent until the first call to set_defaults(), which also gives any
   setting that has never been set the VTX's value. After that the options, the
@@ -83,7 +84,8 @@
       refuses to enter it.
     - What the user has changed is told from the settings last taken up
       (_tuning_index and _last_power_mw) and not from what the VTX reports, so
-      a VTX that is moved with its own button is put back.
+      a VTX that is moved with its own button is put back once it reports it.
+      SmartAudio is only asked around a change, so that is at the next one.
     - VTX_POWER is left as the user set it and is rounded to a power that the
       VTX has when it is used. Only CRSF changes it, to one that has a level.
 */
@@ -164,6 +166,7 @@ public:
     };
 
     static PowerLevel _power_levels[VTX_MAX_POWER_LEVELS];
+    static const PowerLevel DEFAULT_POWER_LEVELS[VTX_MAX_POWER_LEVELS];
 
     static const uint16_t VIDEO_CHANNELS[MAX_BANDS][VTX_MAX_CHANNELS];
 
@@ -223,10 +226,6 @@ public:
     // get the power in dbm, rounding appropriately
     uint8_t get_configured_power_dbm() const {
         return _power_levels[find_current_power()].dbm;
-    }
-    // get the power "level"
-    uint8_t get_configured_power_level() const {
-        return _power_levels[find_current_power()].level & 0xF;
     }
 
     // mark the power level matching the given mW as supported, learning it
@@ -297,9 +296,14 @@ public:
     // manage VTX backends
     bool is_provider_enabled(VTXType type) const { return (_types & type) != 0; }
     // a provider may only register if the user allows its type (VTX_TYPES)
-    void set_provider_enabled(VTXType type) { if (is_type_enabled(type)) { _types |= type; } }
-    // is the VTX enabled and this control transport allowed to manage it
-    bool is_type_enabled(VTXType type) const { return _enabled && (_types_allowed & uint8_t(type)) != 0; }
+    void set_provider_enabled(VTXType type);
+    // is the VTX enabled and this control transport allowed to manage it. A
+    // Crossfire receiver can report a VTX that is not the one in use, so CRSF is
+    // not used once one has answered SmartAudio or Tramp
+    bool is_type_enabled(VTXType type) const {
+        return _enabled && (_types_allowed & uint8_t(type)) != 0 &&
+               (type != CRSF || (_types & (SmartAudio | Tramp)) == 0);
+    }
 
     static AP_VideoTX *singleton;
 

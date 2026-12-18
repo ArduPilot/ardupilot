@@ -62,8 +62,6 @@ bool AP_SmartAudio::init()
             return false;
         }
 
-        AP::vtx().set_provider_enabled(AP_VideoTX::VTXType::SmartAudio);
-
         return true;
     }
     return false;
@@ -487,6 +485,7 @@ void AP_SmartAudio::update_vtx_settings(const Settings& settings)
     AP_VideoTX& vtx = AP::vtx();
 
     vtx.set_enabled(true);
+    vtx.set_provider_enabled(AP_VideoTX::VTXType::SmartAudio);
     vtx.set_band_and_channel(settings.band, settings.channel);
     // the frequency is the one the VTX is on only in frequency mode, in
     // channel mode it is the one it was last on in frequency mode

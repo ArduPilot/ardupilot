@@ -87,7 +87,7 @@ const AP_Param::GroupInfo AP_VideoTX::var_info[] = {
 
     // @Param: TYPES
     // @DisplayName: Allowed VTX control transports
-    // @Description: Bitmask of the control transports permitted to manage the VTX. AP_VideoTX represents a single VTX, so when more than one transport is present (for example a CRSF VTX on the receiver and an MSP VTX on the goggles) this selects which one owns it. Clear a transport's bit to stop it taking control of the VTX.
+    // @Description: Bitmask of the control transports permitted to manage the VTX. AP_VideoTX represents a single VTX, so when more than one transport is present (for example a CRSF VTX on the receiver and an MSP VTX on the goggles) this selects which one owns it. Clear a transport's bit to stop it taking control of the VTX. CRSF is not used once a VTX has answered on a SmartAudio or Tramp port.
     // @Bitmask: 0:CRSF,1:SmartAudio,2:Tramp,3:MSP
     // @RebootRequired: True
     // @User: Advanced
@@ -125,7 +125,7 @@ const uint16_t AP_VideoTX::VIDEO_CHANNELS[AP_VideoTX::MAX_BANDS][VTX_MAX_CHANNEL
 // mapping of power level to milliwatt to dbm
 // valid power levels from SmartAudio spec, the adjacent levels might be the actual values
 // so these are marked as level + 0x10 and will be switched if a dbm message proves it
-AP_VideoTX::PowerLevel AP_VideoTX::_power_levels[VTX_MAX_POWER_LEVELS] = {
+const AP_VideoTX::PowerLevel AP_VideoTX::DEFAULT_POWER_LEVELS[VTX_MAX_POWER_LEVELS] = {
     // level, mw, dbm, dac
     { 0xFF,  0,    0, 0    }, // only in SA 2.1
     { 0,    25,   14, 7    },
@@ -138,6 +138,7 @@ AP_VideoTX::PowerLevel AP_VideoTX::_power_levels[VTX_MAX_POWER_LEVELS] = {
     { 0x13, 1000, 30, 0xFF }, // only in SA 2.1
     { 0xFF, 0,    0,  0XFF, PowerActive::Inactive }  // slot reserved for a custom power level
 };
+AP_VideoTX::PowerLevel AP_VideoTX::_power_levels[VTX_MAX_POWER_LEVELS];
 
 AP_VideoTX::AP_VideoTX()
 {
@@ -146,6 +147,8 @@ AP_VideoTX::AP_VideoTX()
         return;
     }
     singleton = this;
+
+    memcpy(_power_levels, DEFAULT_POWER_LEVELS, sizeof(_power_levels));
 
     AP_Param::setup_object_defaults(this, var_info);
 }
@@ -463,6 +466,21 @@ void AP_VideoTX::set_freq_is_current()
     _current_frequency = _frequency_mhz;
     _current_band = _band;
     _current_channel = _channel;
+}
+
+void AP_VideoTX::set_provider_enabled(VTXType type)
+{
+    if (!is_type_enabled(type)) {
+        return;
+    }
+    if ((type == VTXType::SmartAudio || type == VTXType::Tramp) && (_types & VTXType::CRSF) != 0) {
+        // this takes over from CRSF, which changes the powers and their levels
+        // to fit what the receiver reports
+        memcpy(_power_levels, DEFAULT_POWER_LEVELS, sizeof(_power_levels));
+        _types = (_types & ~VTXType::CRSF) | type;
+        return;
+    }
+    _types |= type;
 }
 
 // periodic update

@@ -98,6 +98,7 @@ char AP_Tramp::handle_response(void)
             device_limits.rf_power_max = response_buffer[6]|(response_buffer[7] << 8);
             debug("device limits: min freq: %u, max freq: %u, max power %u",
                 unsigned(device_limits.rf_freq_min), unsigned(device_limits.rf_freq_max), unsigned(device_limits.rf_power_max));
+            AP::vtx().set_provider_enabled(AP_VideoTX::VTXType::Tramp);
             return 'r';
         }
         break;
@@ -114,6 +115,8 @@ char AP_Tramp::handle_response(void)
 
             // update the vtx
             AP_VideoTX& vtx = AP::vtx();
+            // again, as VTX_ENABLE may have been off until now
+            vtx.set_provider_enabled(AP_VideoTX::VTXType::Tramp);
             vtx.reply_received(true);
             vtx.set_frequency_and_channel(freq);
 
@@ -517,8 +520,6 @@ bool AP_Tramp::init(void)
 
         port->begin(AP_TRAMP_UART_BAUD, AP_TRAMP_UART_BUFSIZE_RX, AP_TRAMP_UART_BUFSIZE_TX);
         debug("port opened");
-
-        AP::vtx().set_provider_enabled(AP_VideoTX::VTXType::Tramp);
 
         return true;
     }
