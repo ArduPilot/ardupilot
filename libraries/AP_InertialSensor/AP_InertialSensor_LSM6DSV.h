@@ -87,6 +87,7 @@ private:
     bool configure_gyro();
     bool configure_accel();
     bool configure_primary_fifo();
+    bool configure_streaming();
     void reset_fifo();
     bool set_odr(uint8_t odr);
     bool wait_for_data_ready();
