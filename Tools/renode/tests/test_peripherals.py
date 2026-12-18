@@ -254,3 +254,81 @@ pause
     else:
         assert image.read_bytes() == b'\x78\x56\x34\x12' + bytes(4092)
         assert not temporary.exists()
+
+
+LSM6DSV_PRELUDE = '''
+import json
+from Antmicro.Renode.Core import EmulationManager
+machine = list(EmulationManager.Instance.CurrentEmulation.Machines)[0]
+imu = [entry.Peripheral for entry in machine.GetRegisteredPeripherals()
+       if entry.Peripheral.GetType().Name == "AP_RegisterIMU"][0]
+
+
+def transfer(register, data):
+    values = [imu.Transmit(register)] + [imu.Transmit(value) for value in data]
+    imu.FinishTransmission()
+    return [int(value) for value in values[1:]]
+
+
+def status():
+    # FIFO_STATUS1 and FIFO_STATUS2 in one read, as the driver does
+    status1, status2 = transfer(0x80 | 0x1B, [0, 0])
+    return {"words": status1 | (status2 & 1) << 8, "overrun": bool(status2 & 0x40),
+            "latched": bool(status2 & 0x08)}
+'''
+
+
+def test_lsm6dsv_fifo_overrun_and_bypass(tmp_path, renode):
+    platform = tmp_path / 'imu.repl'
+    platform.write_text('''
+spi1: SPI.STM32SPI @ sysbus 0x40013000
+imu: Sensors.AP_RegisterIMU @ spi1
+    whoAmI: 0x70
+''')
+    before = tmp_path / 'before.py'
+    before.write_text(LSM6DSV_PRELUDE + '''
+transfer(0x12, [0x01])  # CTRL3: software reset
+result = {"ctrl3_after_reset": transfer(0x80 | 0x12, [0])[0]}
+transfer(0x11, [0x1A])  # CTRL2: HAODR, 2 kHz gyro
+transfer(0x09, [0x99])  # FIFO_CTRL3: batch gyro and accel
+transfer(0x0A, [0x06])  # FIFO_CTRL4: continuous mode
+result["first"] = status()
+print("RESULT " + json.dumps(result))
+''')
+    after = tmp_path / 'after.py'
+    after.write_text(LSM6DSV_PRELUDE + '''
+result = {"stalled": status(), "read_again": status()}
+transfer(0x0A, [0x00])  # FIFO_CTRL4: bypass empties the FIFO
+transfer(0x0A, [0x06])  # FIFO_CTRL4: continuous mode again
+result["after_bypass"] = status()
+print("RESULT " + json.dumps(result))
+''')
+    peripherals = HERE / 'peripherals'
+    output = renode('''
+include @%s
+include @%s
+include @%s
+mach create
+machine LoadPlatformDescription @%s
+include @%s
+emulation RunFor "0.1"
+include @%s
+''' % (peripherals / 'common/AP_Physics.cs', peripherals / 'common/AP_BoardThermal.cs',
+       peripherals / 'sensors/AP_RegisterIMU.cs', platform, before, after))
+    results = [json.loads(match) for match in re.findall(r'^RESULT (.*)$', output, re.M)]
+    assert len(results) == 2, output
+    before_stall, after_stall = results
+
+    # CTRL3 comes back with BDU and IF_INC set
+    assert before_stall['ctrl3_after_reset'] == 0x44
+    assert before_stall['first'] == {'words': 2, 'overrun': False, 'latched': False}
+
+    # 100 ms at 2 kHz is more than the FIFO holds: 256 words, as read on the part
+    stalled = after_stall['stalled']
+    assert stalled['words'] == 256
+    assert stalled['overrun'] and stalled['latched']
+    # FIFO_OVR_LATCHED clears when FIFO_STATUS2 is read
+    assert not after_stall['read_again']['latched']
+
+    # bypass mode empties the FIFO, and continuous mode starts afresh
+    assert after_stall['after_bypass'] == {'words': 2, 'overrun': False, 'latched': False}
