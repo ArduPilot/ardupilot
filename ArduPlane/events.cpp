@@ -211,7 +211,10 @@ void Plane::failsafe_long_on_event(enum failsafe_state fstype, ModeReason reason
             IGNORE_RETURN(set_mode(mode_glide, reason));
 
         } else if (g.fs_action_long == FS_ACTION_LONG_AUTO) {
-            IGNORE_RETURN(set_mode(mode_auto, reason));
+            // Auto RTL is already flying the mission, changing to AUTO could restart it
+            if (control_mode != &mode_auto_rtl) {
+                IGNORE_RETURN(set_mode(mode_auto, reason));
+            }
 #if MODE_AUTOLAND_ENABLED
         } else if (g.fs_action_long == FS_ACTION_LONG_AUTOLAND) {
             if (!set_mode(mode_autoland, reason)) {
