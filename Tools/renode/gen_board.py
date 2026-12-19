@@ -981,6 +981,9 @@ def _imu_children(imu, resolved_devices, defines, name):
         'BMI270': 0x24,
         'LSM6DSV': 0x70,
     }.get(driver)
+    if driver == 'LSM6DSV' and 'lsm6dsk320x' in device_name.lower():
+        # the LSM6DSV driver also runs the LSM6DSK320X, which answers 0x75
+        fixed_whoami = 0x75
     whoami = fixed_whoami if fixed_whoami is not None else _imu_whoami(
         device_name, defines)
     if whoami is None and driver == 'Invensensev3':

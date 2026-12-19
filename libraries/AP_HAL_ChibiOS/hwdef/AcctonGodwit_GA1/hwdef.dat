@@ -293,12 +293,13 @@ SPIDEV lsm6dsv-2  SPI1 DEVID2  SP1_CS1  MODE3  2*MHZ  8*MHZ
 
 SPIDEV ramtron    SPI5 DEVID1  FRAM_CS  MODE3  8*MHZ  8*MHZ
 
-# GODWIT-GA1 3 IMUs. INSTANCE:0 on the SPI2 pair keeps the heated IMU as
-# instance 0 for the default AP_HEATER_IMU_INSTANCE heater loop. The other
-# IMUs are probed unconditionally so a failed or disabled IMU doesn't
-# prevent the rest from being detected.
-IMU Invensensev3 SPI:icm42688               ROTATION_ROLL_180_YAW_270 INSTANCE:0
-IMU LSM6DSV      SPI:lsm6dsv                ROTATION_ROLL_180_YAW_270 INSTANCE:0
+# GODWIT-GA1 3 IMUs. The SPI2 lines come first, so the heated IMU is
+# instance 0 for the default AP_HEATER_IMU_INSTANCE heater loop. Each ICM and
+# LSM6DSV pair shares a CS: only the fitted part matches its WHOAMI, and the
+# other probe only reads WHOAMI before failing. Every line takes one
+# INS_ENABLE_MASK bit, whether or not its part is fitted.
+IMU Invensensev3 SPI:icm42688               ROTATION_ROLL_180_YAW_270
+IMU LSM6DSV      SPI:lsm6dsv                ROTATION_ROLL_180_YAW_270
 IMU BMI088       SPI:bmi088_a SPI:bmi088_g  ROTATION_PITCH_180
 IMU Invensensev3 SPI:icm42688-2             ROTATION_YAW_270
 IMU LSM6DSV      SPI:lsm6dsv-2              ROTATION_YAW_270

@@ -30,6 +30,11 @@
 #define AP_INERTIALSENSOR_ENABLED 1
 #endif
 
+// number of INS_ENABLE_MASK bits reserved for INSTANCE probes, set by hwdef
+#ifndef HAL_INS_INSTANCE_MASK_BITS
+#define HAL_INS_INSTANCE_MASK_BITS 0
+#endif
+
 #ifndef HAL_INS_TEMPERATURE_CAL_ENABLE
 #define HAL_INS_TEMPERATURE_CAL_ENABLE HAL_PROGRAM_SIZE_LIMIT_KB > 1024
 #endif
