@@ -1427,8 +1427,10 @@ class chibios(Board):
         # whitelist of compilers which we should build with -Werror
         gcc_whitelist = frozenset([
             ('10','2','1'),
+            ('10','3','1'),
             ('11','3','0'),
             ('11','4','0'),
+            ('16','1','0'),
         ])
 
         # whitelist of compilers which we should build C files with -Werror
