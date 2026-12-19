@@ -270,7 +270,8 @@ bool AP_Mission::is_takeoff_next(uint16_t cmd_index)
 /// check mission starts with a takeoff command
 bool AP_Mission::starts_with_takeoff_cmd()
 {
-    uint16_t cmd_index = _restart ? AP_MISSION_CMD_INDEX_NONE : _nav_cmd.index;
+    // as start_or_resume(), a forced resume carries on from the current command even when set to restart
+    uint16_t cmd_index = is_resume() ? _nav_cmd.index : AP_MISSION_CMD_INDEX_NONE;
     if (cmd_index == AP_MISSION_CMD_INDEX_NONE) {
         cmd_index = AP_MISSION_FIRST_REAL_COMMAND;
     }
