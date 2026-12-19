@@ -4839,11 +4839,30 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
         self.arm_vehicle()
         self.context_collect('STATUSTEXT')
         self.run_cmd_do_set_mode(PLANE_MODE_AUTO_RTL, want_result=mavutil.mavlink.MAV_RESULT_FAILED)
-        self.wait_statustext("Auto RTL: no return path or landing sequence found", check_context=True)
+        self.wait_statustext("Takeoff waypoint required", check_context=True)
+        self.context_clear_collection('STATUSTEXT')
         self.run_cmd_do_set_mode('AUTO', want_result=mavutil.mavlink.MAV_RESULT_FAILED)
         self.wait_statustext("Takeoff waypoint required", check_context=True)
         self.assert_mode_is('GUIDED')
         self.disarm_vehicle()
+
+        # nor does it move the mission to the landing sequence, AUTO can
+        # still start the mission with its takeoff:
+        self.upload_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_VTOL_TAKEOFF, 0, 0, 20),
+            self.create_MISSION_ITEM_INT(mavutil.mavlink.MAV_CMD_DO_LAND_START),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 300, 0, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_VTOL_LAND, 0, 0, 0),
+        ])
+        self.set_parameter("RTL_AUTOLAND", 3)  # only to arm with a DO_LAND_START in the mission
+        self.arm_vehicle()
+        self.run_cmd_do_set_mode(PLANE_MODE_AUTO_RTL, want_result=mavutil.mavlink.MAV_RESULT_FAILED)
+        self.run_cmd(mavutil.mavlink.MAV_CMD_DO_LAND_START, want_result=mavutil.mavlink.MAV_RESULT_FAILED)
+        self.change_mode('AUTO')
+        self.wait_current_waypoint(1, timeout=10)
+        self.wait_altitude(5, 30, relative=True, timeout=60)
+        self.change_mode('QLAND')
+        self.wait_disarmed(timeout=120)
 
     def TiltrotorVectoringRoll(self):
         '''check tilt-vectoring drives the tilt servos the correct way for roll'''
