@@ -63,6 +63,41 @@ class GeneratorTests(unittest.TestCase):
         self.assertEqual(process.returncode, 0, process.stderr)
         self.assertIn('---@return renamed_ud\nfunction Source:value()', files['.lua'])
 
+    RESULTS = ('singleton Source method value Later\n'
+               "singleton Source method state Mode'enum\n"
+               'userdata Later field x float read\n')
+
+    def test_result_copied_inside_semaphore(self):
+        # a getter can return a reference to state its semaphore guards
+        process, files = self.run_generator('singleton Source semaphore\n' + self.RESULTS)
+        self.assertEqual(process.returncode, 0, process.stderr)
+        self.assertIn('    ud->get_semaphore().take_blocking();\n'
+                      '    const Later data = ud->value();\n\n'
+                      '    ud->get_semaphore().give();\n'
+                      '    *new_Later(L) = data;\n', files['.cpp'])
+        self.assertIn('    ud->get_semaphore().take_blocking();\n'
+                      '    const Mode data = ud->state();\n\n'
+                      '    ud->get_semaphore().give();\n'
+                      '    lua_pushinteger(L, data);\n', files['.cpp'])
+
+    def test_result_copied_inside_other_semaphores(self):
+        # every kind of semaphore is given before the push
+        for declaration in ('ap_object Source semaphore-pointer\nap_object Source method value Later\n',
+                            'singleton Source scheduler-semaphore\nsingleton Source method value Later\n'):
+            with self.subTest(declaration=declaration):
+                process, files = self.run_generator(declaration + 'userdata Later field x float read\n')
+                self.assertEqual(process.returncode, 0, process.stderr)
+                self.assertIn('    const Later data = ud->value();\n', files['.cpp'])
+
+    def test_result_referenced_without_semaphore(self):
+        # with no semaphore given before the push there is nothing to copy for
+        process, files = self.run_generator(self.RESULTS)
+        self.assertEqual(process.returncode, 0, process.stderr)
+        self.assertIn('    const Later &data = ud->value();\n\n'
+                      '    *new_Later(L) = data;\n', files['.cpp'])
+        self.assertIn('    const Mode &data = ud->state();\n\n'
+                      '    lua_pushinteger(L, data);\n', files['.cpp'])
+
     def test_invalid_description_does_not_write_outputs(self):
         cases = [
             ('unknown Value', 'Expected a keyword', 3),
