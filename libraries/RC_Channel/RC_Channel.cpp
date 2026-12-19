@@ -1463,50 +1463,6 @@ void RC_Channel::do_aux_function_retract_mount(const AuxSwitchPos ch_flag, const
         break;
     }
 }
-
-void RC_Channel::do_aux_function_mount_rp_lock(const AuxSwitchPos ch_flag, const uint8_t instance)
-{
-    AP_Mount *mount = AP::mount();
-    if (mount == nullptr) {
-        return;
-    }
-    // low is FPV:no ef locks, high is HORIZON lock:roll/pitch ef lock, middle is only pitch ef lock
-    switch (ch_flag) {
-    case AuxSwitchPos::HIGH:
-        mount->set_roll_lock(instance, true);
-        mount->set_pitch_lock(instance, true);
-        break;
-    case AuxSwitchPos::MIDDLE:
-        mount->set_roll_lock(instance, false);
-        mount->set_pitch_lock(instance, true);
-        break;
-    case AuxSwitchPos::LOW:
-        mount->set_roll_lock(instance, false);
-        mount->set_pitch_lock(instance, false);
-        break;
-    }
-}
-
-#if AP_MOUNT_POI_LOCK_ENABLED
-void RC_Channel::do_aux_function_mount_poi_lock(const AuxSwitchPos ch_flag, const uint8_t instance)
-{
-    AP_Mount *mount = AP::mount();
-    if (mount == nullptr) {
-        return;
-    }
-    switch (ch_flag) {
-    case AuxSwitchPos::HIGH:
-        mount->set_poi_lock(instance);
-        break;
-    case AuxSwitchPos::MIDDLE:
-        mount->suspend_poi_lock(instance);
-        break;
-    case AuxSwitchPos::LOW:
-        mount->clear_poi_lock(instance);
-        break;
-    }
-}
-#endif  // AP_MOUNT_POI_LOCK_ENABLED
 #endif  // HAL_MOUNT_ENABLED
 
 bool RC_Channel::run_aux_function(AUX_FUNC ch_option, AuxSwitchPos pos, AuxFuncTrigger::Source source, uint16_t source_index)
@@ -1881,21 +1837,50 @@ bool RC_Channel::do_aux_function(const AuxFuncTrigger &trigger)
     }
 
     case AUX_FUNC::MOUNT_RP_LOCK:
-        do_aux_function_mount_rp_lock(ch_flag, 0);
+    case AUX_FUNC::MOUNT2_RP_LOCK: {
+        AP_Mount *mount = AP::mount();
+        if (mount == nullptr) {
+            break;
+        }
+        // low is FPV:no ef locks, high is HORIZON lock:roll/pitch ef lock, middle is only pitch ef lock
+        const uint8_t instance = ch_option == AUX_FUNC::MOUNT2_RP_LOCK ? 1 : mount->get_primary_instance();
+        switch (ch_flag) {
+        case AuxSwitchPos::HIGH:
+            mount->set_roll_lock(instance, true);
+            mount->set_pitch_lock(instance, true);
+            break;
+        case AuxSwitchPos::MIDDLE:
+            mount->set_roll_lock(instance, false);
+            mount->set_pitch_lock(instance, true);
+            break;
+        case AuxSwitchPos::LOW:
+            mount->set_roll_lock(instance, false);
+            mount->set_pitch_lock(instance, false);
+            break;
+        }
         break;
-
-    case AUX_FUNC::MOUNT2_RP_LOCK:
-        do_aux_function_mount_rp_lock(ch_flag, 1);
-        break;
-
+    }
 #if AP_MOUNT_POI_LOCK_ENABLED
     case AUX_FUNC::MOUNT_POI_LOCK:
-        do_aux_function_mount_poi_lock(ch_flag, 0);
+    case AUX_FUNC::MOUNT2_POI_LOCK: {
+        AP_Mount *mount = AP::mount();
+        if (mount == nullptr) {
+            break;
+        }
+        const uint8_t instance = ch_option == AUX_FUNC::MOUNT2_POI_LOCK ? 1 : mount->get_primary_instance();
+        switch (ch_flag) {
+        case AuxSwitchPos::HIGH:
+            mount->set_poi_lock(instance);
+            break;
+        case AuxSwitchPos::MIDDLE:
+            mount->suspend_poi_lock(instance);
+            break;
+        case AuxSwitchPos::LOW:
+            mount->clear_poi_lock(instance);
+            break;
+        }
         break;
-
-    case AUX_FUNC::MOUNT2_POI_LOCK:
-        do_aux_function_mount_poi_lock(ch_flag, 1);
-        break;
+    }
 #endif // AP_MOUNT_POI_LOCK_ENABLED
 
     case AUX_FUNC::MOUNT_LRF_ENABLE: {
