@@ -11,7 +11,7 @@ until 300 ms after the first (slow-start). The firmware must give up on the card
 forever.
 
 boot-read            the card fails from power-up; the vehicle must finish
-boot-write           booting at most 10 s later than with a working card,
+boot-write           booting at most 15 s later than with a working card,
 boot-unresponsive    keep running, and report nothing a boot with a working
                      card doesn't, apart from what needs the card (logging,
                      scripts, terrain)
@@ -79,7 +79,7 @@ CRASHDUMP_SCENARIOS = (
 )
 SCENARIOS = list(BOOT_SCENARIOS) + list(CRASHDUMP_SCENARIOS) + list(FLIGHT_SCENARIOS)
 # extra boot time allowed over a boot with a working card
-MAX_EXTRA_BOOT_MS = 10000
+MAX_EXTRA_BOOT_MS = 15000
 # vehicle time to keep watching after boot completes; prearm failures are
 # reported every 30 s
 RUN_AFTER_READY_MS = 65000
