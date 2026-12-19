@@ -115,6 +115,7 @@ TEMPERATURE_DEVICES = {
     'tsys03-temperature',
 }
 LED_DEVICES = {
+    'is31fl3193-led',
     'is31fl3195-led',
     'lp5562-led',
     'ncp5623-led',
