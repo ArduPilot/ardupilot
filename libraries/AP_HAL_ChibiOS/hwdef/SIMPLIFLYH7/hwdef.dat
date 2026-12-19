@@ -187,7 +187,7 @@ SPIDEV dataflash  SPI3 DEVID1 FLASH1_CS MODE3  2*MHZ  32*MHZ
 # -------------------------------------------------
 # IMU - ICM42688P on SPI1
 # -------------------------------------------------
-IMU Invensensev3 SPI:imu1 ROTATION_ROLL_180_YAW_270
+IMU Invensensev3 SPI:imu1 ROTATION_YAW_90
 
 define HAL_DEFAULT_INS_FAST_SAMPLE 1
 

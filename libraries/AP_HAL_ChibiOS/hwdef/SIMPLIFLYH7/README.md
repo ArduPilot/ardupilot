@@ -2,7 +2,7 @@
 
 The SimpliFly H7 is a flight controller manufactured by [MACFOS](https://www.robu.in).
 
-**Purchase link:** [SimpliFly H7 on robu.in](https://www.robu.in)
+**Purchase link:** [SimpliFly H7 on robu.in](https://robu.in/product/simplifly-h743-flight-controller/)
 
 ## Features
 
