@@ -420,7 +420,6 @@ void AC_Avoid::adjust_velocity_z(float kP, float accel_cmss, float& climb_rate_c
         return;
     }
 
-    const AP_AHRS &_ahrs = AP::ahrs();
     // limit acceleration
     const float accel_limited_cmss = MIN(accel_cmss, AC_AVOID_ACCEL_CMSS_MAX);
 
@@ -451,20 +450,6 @@ void AC_Avoid::adjust_velocity_z(float kP, float accel_cmss, float& climb_rate_c
         }
     }
 #endif
-
-    // calculate distance to (e.g.) optical flow altitude limit
-    // AHRS values are always in metres
-    float alt_limit_m;
-    float curr_alt_m;
-    if (_ahrs.get_hgt_ctrl_limit(alt_limit_m) &&
-        _ahrs.get_relative_position_D_origin_float(curr_alt_m)) {
-        // alt_limit_m is UP, curr_alt_m is DOWN:
-        const float ctrl_alt_diff_m = alt_limit_m + curr_alt_m;
-        if (!limit_max_alt || ctrl_alt_diff_m < max_alt_diff_m) {
-            max_alt_diff_m = ctrl_alt_diff_m;
-            limit_max_alt = true;
-        }
-    }
 
 #if HAL_PROXIMITY_ENABLED
     // get distance from proximity sensor

@@ -31,10 +31,6 @@ void AP_AHRS_External::get_results(AP_AHRS_Backend::Estimates &results)
     results.control_gain_scaler_XY = 1;
     results.control_gain_scaler_Z = 1;
 
-    // control height is never limited:
-    // results.control_height_limit_valid = false;
-    // results.control_height_limit_m = 0;
-
 #if AP_AIRSPEED_ENABLED
     // External may or may not be using this sensor; we don't
     // currently have this information:
