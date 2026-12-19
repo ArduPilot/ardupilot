@@ -23,8 +23,8 @@ for more information.
 
 ### **Sensors**
 
-- TDK InvenSense ICM-42688-P
-- STMicroelectronics LSM6DSK320X
+- TDK InvenSense ICM-42688-P or STMicroelectronics LSM6DSK320X (GYRO_1, either part is fitted)
+- STMicroelectronics LSM6DSK320X (GYRO_2)
 - DPS368 Barometric Pressure Sensor
 - IST8310 Geomagnetic Sensor
 
