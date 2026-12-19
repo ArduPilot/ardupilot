@@ -175,6 +175,11 @@ jobs:
         run: |
           Tools/autotest/unittest/annotate_params_unittest.py
 
+      - name: Unittest convert_params_4_7
+        if: matrix.config == 'unit-tests'
+        run: |
+          python3 Tools/autotest/unittest/convert_params_4_7_unittest.py
+
       - name: Unittest test_new_boards
         env:
           PYTHONPATH: "${{ github.workspace }}/Tools/scripts"

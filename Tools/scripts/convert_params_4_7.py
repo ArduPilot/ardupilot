@@ -463,13 +463,13 @@ def _common_root(paths: List[str]) -> Optional[str]:
         return None
 
 
-def collect_files(paths: List[str]) -> List[Tuple[str, str]]:
+def collect_files(paths: List[str], *, output_dir: Optional[str] = None) -> List[Tuple[str, str]]:
     '''Return deduplicated (file, root) pairs for all parameter files under the given paths.'''
     collected: List[Tuple[str, str]] = []
     seen = set()
     for path in paths:
         if os.path.isdir(path):
-            found = list(cps.iter_param_files(path))
+            found = list(cps.iter_param_files(path, exclude_dir=output_dir))
             if not found:
                 logging.warning("%s: no parameter files found", path)
             candidates = [(f, os.path.abspath(path)) for f in found]
@@ -508,7 +508,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = parse_arguments(argv)
     logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING, format='%(levelname)s: %(message)s')
     try:
-        files = collect_files(args.paths)
+        files = collect_files(args.paths, output_dir=args.output_dir)
     except ConversionError as e:
         logging.error("%s", e)
         return 1
