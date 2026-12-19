@@ -173,6 +173,26 @@ bool AP_OAPathPlanner::start_thread()
     return true;
 }
 
+#if AP_FENCE_ENABLED
+bool AP_OAPathPlanner::request_dijkstra_replan(const Location &destination)
+{
+    if (!_thread_created || _oadijkstra == nullptr ||
+        (_type != OA_PATHPLAN_DIJKSTRA && _type != OA_PATHPLAN_DJIKSTRA_BENDYRULER) ||
+        (_type == OA_PATHPLAN_DJIKSTRA_BENDYRULER && _oabendyruler == nullptr) ||
+        !_oadijkstra->some_fences_enabled() || !AP::fence()->check_location_within_fence(destination)) {
+        return false;
+    }
+
+    // The destination hasn't changed. Wait for a fresh position and don't
+    // let an in-flight calculation return the pre-breach route.
+    WITH_SEMAPHORE(_rsem);
+    avoidance_request.request_time_ms = 0;
+    avoidance_result.ret_state = OA_PROCESSING;
+    _recalculate_path = true;
+    return true;
+}
+#endif
+
 // helper function to map OABendyType to OAPathPlannerUsed
 AP_OAPathPlanner::OAPathPlannerUsed AP_OAPathPlanner::map_bendytype_to_pathplannerused(AP_OABendyRuler::OABendyType bendy_type)
 {
@@ -300,6 +320,13 @@ void AP_OAPathPlanner::avoidance_thread()
             // copy request to avoid conflict with main thread
             avoidance_request2 = avoidance_request;
 
+#if AP_FENCE_ENABLED
+            if (_recalculate_path) {
+                _oadijkstra->recalculate_path();
+                _recalculate_path = false;
+            }
+#endif
+
             // store passed in origin, destination and next_destination so we can return it if object avoidance is not required
             origin_new = avoidance_request.origin;
             destination_new = avoidance_request.destination;
@@ -407,6 +434,9 @@ void AP_OAPathPlanner::avoidance_thread()
         {
             // give the main thread the avoidance result
             WITH_SEMAPHORE(_rsem);
+            if (_recalculate_path) {
+                continue;
+            }
 
             // place the destination and next destination used into the result (used by the caller to verify the result matches their request)
             avoidance_result.destination = avoidance_request2.destination;
