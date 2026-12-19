@@ -132,7 +132,7 @@ namespace Antmicro.Renode.Peripherals.SD
         // Answer only from SlowStartMs after the first command.
         public bool SlowStart { get; set; }
 
-        public ulong SlowStartMs { get; set; } = 300;
+        public ulong SlowStartMs { get; set; } = 1400;
 
         // True once the firmware has run into one of the faults.
         public bool FaultTriggered => stuckCardState != 0 || unresponsiveSeen;

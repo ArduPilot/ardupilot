@@ -667,7 +667,7 @@ exact alternative directory. Depending on the hwdef, this contains:
   never takes one, `unresponsive` answers no command, like a card that
   died or was removed, `fast-clock` answers only while its clock is at
   most 10 MHz, like a card that needs `BRD_SD_SLOWDOWN`, and `slow-start`
-  answers only 300 ms after the first command, like a card still powering up. The same faults can be switched on while the firmware
+  answers only 1400 ms after the first command, like a card still powering up. The same faults can be switched on while the firmware
   runs with the monitor command `sysbus.sdmmc ReadFault true` (or
   `WriteFault`, `Unresponsive`, `FastClockFault`, `SlowStart`).
 - `flash.img`: the complete internal MCU flash, sized from `BOARD_FLASH_SIZE`
