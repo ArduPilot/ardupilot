@@ -9,6 +9,9 @@ public:
     void play(const char* string);
     void stop();
 
+    // true if a tune is playing and it repeats ("MB")
+    bool repeating() const { return _playing && _repeat; }
+
 private:
 
     // initialise ready to play string
