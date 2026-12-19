@@ -811,12 +811,12 @@ bool AP_InertialSensor_LSM6DSV::consume_fifo_word(FifoFrame &frame, SampleFrame 
                     LOG_PACKET_HEADER_INIT(LOG_ACCH_MSG),
                     time_us  : AP_HAL::micros64(),
                     instance : accel_instance,
-                    LX       : sample.accel.x,
-                    LY       : sample.accel.y,
-                    LZ       : sample.accel.z,
-                    HX       : _accel_high_g.x,
-                    HY       : _accel_high_g.y,
-                    HZ       : _accel_high_g.z,
+                    low_x    : sample.accel.x,
+                    low_y    : sample.accel.y,
+                    low_z    : sample.accel.z,
+                    high_x   : _accel_high_g.x,
+                    high_y   : _accel_high_g.y,
+                    high_z   : _accel_high_g.z,
                 };
                 AP::logger().WriteBlock(&pkt, sizeof(pkt));
             }

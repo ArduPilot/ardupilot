@@ -41,8 +41,8 @@ struct PACKED log_ACCH {
     LOG_PACKET_HEADER;
     uint64_t time_us;
     uint8_t instance;
-    float LX, LY, LZ;
-    float HX, HY, HZ;
+    float low_x, low_y, low_z;
+    float high_x, high_y, high_z;
 };
 
 // @LoggerMessage: GYR
