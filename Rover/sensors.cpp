@@ -42,28 +42,100 @@ void Rover::update_wheel_encoder()
         wheel_encoder_last_index_sent = 0;
     }
 
+    // skip instances without a working sensor, such as an unconfigured
+    // instance below the highest configured one, or a streamed sensor
+    // whose data has stopped arriving
+    if (!g2.wheel_encoder.healthy(wheel_encoder_last_index_sent)) {
+        return;
+    }
+
+    uint8_t instance = wheel_encoder_last_index_sent;
+#if AP_WHEELENCODER_MAV_ENABLED
+    if (g2.wheel_encoder.streamed(instance)) {
+        // one message updates every streamed wheel at once, and EKF3 keeps
+        // only the newest of samples with the same time.  So send each new
+        // message for one streamed wheel, taking turns whatever the message
+        // rate, as that wheel's change since the previous message used.  Each
+        // wheel stamps the message itself, so its wheels' times may differ by
+        // the 1ms the clock can tick while they are updated.  EKF3 ignores a
+        // sample spanning less than its step, up to 20ms at the default 50Hz
+        // loop rate, so wait for a message at least 25ms after the previous
+        // one used
+        const uint32_t message_ms = g2.wheel_encoder.get_last_reading_ms(instance);
+        if (int32_t(message_ms - wheel_encoder_last_stream_ms) < 25) {
+            return;
+        }
+        wheel_encoder_last_stream_ms = message_ms;
+        do {
+            wheel_encoder_last_stream_index++;
+            if (wheel_encoder_last_stream_index >= g2.wheel_encoder.num_sensors()) {
+                wheel_encoder_last_stream_index = 0;
+            }
+        } while (wheel_encoder_last_stream_index != instance &&
+                 (!g2.wheel_encoder.streamed(wheel_encoder_last_stream_index) ||
+                  !g2.wheel_encoder.healthy(wheel_encoder_last_stream_index)));
+        instance = wheel_encoder_last_stream_index;
+        // re-baseline the other streamed wheels to this message, and this
+        // wheel too rather than send a reading not from this message, such
+        // as a rejected one, or one spanning a gap in this wheel's readings
+        const uint32_t reading_ms = g2.wheel_encoder.get_last_reading_ms(instance);
+        const bool skip = abs(int32_t(reading_ms - message_ms)) > 1 ||
+                          reading_ms - wheel_encoder_last_reading_ms[instance] >= WHEELENCODER_STREAM_TIMEOUT_MS;
+        for (uint8_t i = 0; i < g2.wheel_encoder.num_sensors(); i++) {
+            if (g2.wheel_encoder.streamed(i) && (i != instance || skip)) {
+                wheel_encoder_last_angle_rad[i] = g2.wheel_encoder.get_delta_angle(i);
+                wheel_encoder_last_reading_ms[i] = g2.wheel_encoder.get_last_reading_ms(i);
+            }
+        }
+        if (skip) {
+            return;
+        }
+    }
+#endif
+
     // get current time, total delta angle (since startup) and update time from sensor
-    const float curr_angle_rad = g2.wheel_encoder.get_delta_angle(wheel_encoder_last_index_sent);
-    const uint32_t sensor_reading_ms = g2.wheel_encoder.get_last_reading_ms(wheel_encoder_last_index_sent);
+    const float curr_angle_rad = g2.wheel_encoder.get_delta_angle(instance);
+    const uint32_t sensor_reading_ms = g2.wheel_encoder.get_last_reading_ms(instance);
     const uint32_t now_ms = AP_HAL::millis();
 
     // calculate angular change (in radians)
 #if HAL_NAVEKF3_AVAILABLE
-    const float delta_angle = curr_angle_rad - wheel_encoder_last_angle_rad[wheel_encoder_last_index_sent];
+    const float delta_angle = curr_angle_rad - wheel_encoder_last_angle_rad[instance];
 #endif
-    wheel_encoder_last_angle_rad[wheel_encoder_last_index_sent] = curr_angle_rad;
+    wheel_encoder_last_angle_rad[instance] = curr_angle_rad;
 
     // calculate delta time using time between sensor readings or time since last send to ekf (whichever is shorter)
-    uint32_t sensor_diff_ms = sensor_reading_ms - wheel_encoder_last_reading_ms[wheel_encoder_last_index_sent];
-    if (sensor_diff_ms == 0 || sensor_diff_ms > 100) {
+    uint32_t sensor_diff_ms = sensor_reading_ms - wheel_encoder_last_reading_ms[instance];
+    if (g2.wheel_encoder.streamed(instance)) {
+        // use the time between the readings sent, as an unchanged reading
+        // means no new data rather than no movement
+        wheel_encoder_last_reading_ms[instance] = sensor_reading_ms;
+    } else if (sensor_diff_ms == 0 || sensor_diff_ms > 100) {
         // if no sensor update or time difference between sensor readings is too long use time since last send to ekf
-        sensor_diff_ms = now_ms - wheel_encoder_last_reading_ms[wheel_encoder_last_index_sent];
-        wheel_encoder_last_reading_ms[wheel_encoder_last_index_sent] = now_ms;
+        sensor_diff_ms = now_ms - wheel_encoder_last_reading_ms[instance];
+        wheel_encoder_last_reading_ms[instance] = now_ms;
     } else {
-        wheel_encoder_last_reading_ms[wheel_encoder_last_index_sent] = sensor_reading_ms;
+        wheel_encoder_last_reading_ms[instance] = sensor_reading_ms;
     }
 #if HAL_NAVEKF3_AVAILABLE
     const float delta_time = sensor_diff_ms * 0.001f;
+
+    // EKF3 dates a sample at the middle of its interval and, of samples
+    // due in one EKF step, keeps only the last one sent.  A streamed sample
+    // spans its whole message interval, so it can date before or near the
+    // sample sent just before it.  So date each sample after the previous
+    // one by the time since that was sent, up to 20ms (the EKF step at the
+    // default 50Hz loop rate; it is never longer than this function's
+    // period), moving it later only if needed
+    const uint32_t half_ms = uint32_t(500.0f * delta_time);
+    uint32_t sample_ms = wheel_encoder_last_reading_ms[instance] - half_ms;
+    const uint32_t since_sent_ms = now_ms - wheel_encoder_last_ekf_sent_ms;
+    const int32_t early_ms = int32_t(wheel_encoder_last_ekf_ms + MIN(since_sent_ms, 20U) - sample_ms);
+    if (since_sent_ms < 1000 && early_ms > 0) {
+        sample_ms += early_ms;
+    }
+    wheel_encoder_last_ekf_ms = sample_ms;
+    wheel_encoder_last_ekf_sent_ms = now_ms;
 
     /* delAng is the measured change in angular position from the previous measurement where a positive rotation is produced by forward motion of the vehicle (rad)
      * delTime is the time interval for the measurement of delAng (sec)
@@ -72,9 +144,9 @@ void Rover::update_wheel_encoder()
      */
     ahrs.ekf3.EKF3.writeWheelOdom(delta_angle,
                         delta_time,
-                        wheel_encoder_last_reading_ms[wheel_encoder_last_index_sent],
-                        g2.wheel_encoder.get_pos_offset(wheel_encoder_last_index_sent),
-                        g2.wheel_encoder.get_wheel_radius(wheel_encoder_last_index_sent));
+                        sample_ms + half_ms,
+                        g2.wheel_encoder.get_pos_offset(instance),
+                        g2.wheel_encoder.get_wheel_radius(instance));
 #endif
 }
 
