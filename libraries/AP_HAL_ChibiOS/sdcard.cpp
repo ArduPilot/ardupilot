@@ -35,8 +35,12 @@ static bool sdcard_running;
 #endif
 
 #if HAL_USE_SDC
+#ifndef HAL_SDC_BUS_MODE
+#define HAL_SDC_BUS_MODE SDC_MODE_4BIT
+#endif 
+
 static SDCConfig sdcconfig = {
-  SDC_MODE_4BIT,
+  HAL_SDC_BUS_MODE,
   0
 };
 #elif HAL_USE_MMC_SPI
