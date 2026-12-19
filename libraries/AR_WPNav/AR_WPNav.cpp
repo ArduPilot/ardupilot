@@ -128,6 +128,7 @@ void AR_WPNav::init(float speed_max)
 
     // initialise origin and destination to stopping point
     _orig_and_dest_valid = false;
+    _next_destination.zero();
     set_origin_and_destination_to_stopping_point();
 
     // initialise nudge speed to zero
@@ -210,6 +211,8 @@ bool AR_WPNav::set_desired_location(const Location& destination, Location next_d
         _scurve_prev_leg.init();
         _scurve_this_leg.init();
         _scurve_next_leg.init();
+        _fast_waypoint = false;
+        _pivot_at_next_wp = false;
     }
 
     // shift this leg to previous leg
@@ -227,7 +230,7 @@ bool AR_WPNav::set_desired_location(const Location& destination, Location next_d
     // or journey to previous waypoint was interrupted or navigation has just started
     if (!_fast_waypoint) {
         _pivot.deactivate();
-        _pivot.check_activation((_reversed ? wrap_360_cd(oa_wp_bearing_cd() + 18000) : oa_wp_bearing_cd()) * 0.01, _pivot_at_next_wp);
+        _pivot.check_activation((_reversed ? wrap_360_cd(wp_bearing_cd() + 18000) : wp_bearing_cd()) * 0.01, _pivot_at_next_wp);
     }
 
     // convert origin and destination to offset from EKF origin
@@ -260,6 +263,7 @@ bool AR_WPNav::set_desired_location(const Location& destination, Location next_d
     }
 
     // handle next destination
+    _next_destination = next_destination;
     _scurve_next_leg.init();
     _fast_waypoint = false;
     _pivot_at_next_wp = false;
@@ -341,7 +345,6 @@ bool AR_WPNav::set_desired_location_NED(const Vector3f &destination, const Vecto
 
 // set desired location but expect the destination to be updated again in the near future
 // position controller input shaping will be used for navigation instead of scurves
-// Note: object avoidance is not supported if this method is used
 bool AR_WPNav::set_desired_location_expect_fast_update(const Location &destination)
 {
     // initialise if not active
@@ -354,13 +357,16 @@ bool AR_WPNav::set_desired_location_expect_fast_update(const Location &destinati
     // initialise some variables
     _origin = _destination;
     _destination = destination;
+    _next_destination.zero();
+    _fast_waypoint = false;
+    _pivot_at_next_wp = false;
     _orig_and_dest_valid = true;
     _reached_destination = false;
 
     update_distance_and_bearing_to_destination();
 
     // check if vehicle should pivot
-    _pivot.check_activation((_reversed ? wrap_360_cd(oa_wp_bearing_cd() + 18000) : oa_wp_bearing_cd()) * 0.01);
+    _pivot.check_activation((_reversed ? wrap_360_cd(wp_bearing_cd() + 18000) : wp_bearing_cd()) * 0.01);
 
     // position controller input shaping used for navigation to destination
     _nav_control_type = NavControllerType::NAV_PSC_INPUT_SHAPING;

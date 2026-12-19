@@ -14,7 +14,7 @@ public:
     AR_WPNav(AR_AttitudeControl& atc, AR_PosControl &pos_control);
 
     // initialise waypoint controller.  speed_max should be set to the maximum speed in m/s (or left at zero to use the default speed)
-    void init(float speed_max = 0);
+    virtual void init(float speed_max = 0);
 
     // update navigation
     virtual void update(float dt);
@@ -52,8 +52,7 @@ public:
 
     // set desired location but expect the destination to be updated again in the near future
     // position controller input shaping will be used for navigation instead of scurves
-    // Note: object avoidance is not supported if this method is used
-    bool set_desired_location_expect_fast_update(const Location &destination) WARN_IF_UNUSED;
+    virtual bool set_desired_location_expect_fast_update(const Location &destination) WARN_IF_UNUSED;
 
     // true if vehicle has reached desired location. defaults to true because this is normally used by missions and we do not want the mission to become stuck
     virtual bool reached_destination() const { return _reached_destination; }
