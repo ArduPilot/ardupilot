@@ -343,6 +343,15 @@ public:
     // prefer as primary the core on IMU imu_index without saving it, given whether the vehicle is armed now; false if refused
     bool setPrimaryIMU(uint8_t imu_index, bool armed);
 
+    // true if the core on IMU imu_index runs on it and is healthy
+    bool hasHealthyCoreOnIMU(uint8_t imu_index) const;
+
+    // true if the primary can move to the core on IMU imu_index for its IMU alone, and be saved
+    bool canChoosePrimaryByIMU(uint8_t imu_index) const;
+
+    // save EK3_PRIMARY as it is now
+    void savePrimaryCore() { _primary_core.save(); }
+
     // write EKF information to on-board logs
     void Log_Write();
 
@@ -582,6 +591,9 @@ private:
     // return true if a new core has a better score than an existing core, including
     // checks for alignment
     bool coreBetterScore(uint8_t new_core, uint8_t current_core) const;
+
+    // the core on IMU imu_index, MAX_EKF_CORES for none
+    uint8_t coreIndexForIMU(uint8_t imu_index) const;
 
     // position, velocity and yaw source control
     AP_NavEKF_Source sources;

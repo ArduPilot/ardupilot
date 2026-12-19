@@ -1173,15 +1173,8 @@ bool NavEKF3::setPosVelYawSourceSet(uint8_t source_set_idx)
 // as it does for any EK3_PRIMARY with no core. Replay applies the change from its PARM message
 bool NavEKF3::setPrimaryIMU(uint8_t imu_index, bool armed)
 {
-    // MAX_EKF_CORES is left for an IMU with no core
-    uint8_t core_index = MAX_EKF_CORES;
-    if (_enable != 0 && imu_index < INS_MAX_INSTANCES && (_imuMask & (1U<<imu_index)) != 0) {
-        core_index = __builtin_popcount(_imuMask & ((1U<<imu_index) - 1U));
-    }
-    // an EK3_IMU_MASK changed since the cores started can name a core that never started, or one
-    // started on another IMU
-    if (core_index >= MAX_EKF_CORES ||
-        (core != nullptr && (core_index >= num_cores || coreImuIndex[core_index] != imu_index))) {
+    const uint8_t core_index = coreIndexForIMU(imu_index);
+    if (core_index >= MAX_EKF_CORES) {
         GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "EKF3 has no core on IMU%u", (unsigned)imu_index);
         return false;
     }
@@ -1200,6 +1193,70 @@ bool NavEKF3::setPrimaryIMU(uint8_t imu_index, bool armed)
     dal.end_frame();
     _primary_core.set_and_notify(core_index);
     return true;
+}
+
+// the core on IMU imu_index, MAX_EKF_CORES for none. Once the cores have started it is the one
+// started on it, so an EK3_IMU_MASK changed without a reboot does not move it; before then it is
+// the one the mask will start on it, core i on the i-th IMU set, as an RC switch can be read first
+uint8_t NavEKF3::coreIndexForIMU(uint8_t imu_index) const
+{
+    if (_enable == 0 || imu_index >= INS_MAX_INSTANCES) {
+        return MAX_EKF_CORES;
+    }
+    if (core != nullptr) {
+        for (uint8_t i = 0; i < num_cores; i++) {
+            if (coreImuIndex[i] == imu_index) {
+                return i;
+            }
+        }
+        return MAX_EKF_CORES;
+    }
+    if ((_imuMask & (1U<<imu_index)) == 0) {
+        return MAX_EKF_CORES;
+    }
+    return __builtin_popcount(_imuMask & ((1U<<imu_index) - 1U));
+}
+
+// true if the core on IMU imu_index runs on it now, rather than on another IMU it fell back to,
+// and is healthy
+bool NavEKF3::hasHealthyCoreOnIMU(uint8_t imu_index) const
+{
+    const uint8_t core_index = coreIndexForIMU(imu_index);
+    return core != nullptr && core_index < num_cores &&
+           core[core_index].getIMUIndex() == imu_index && core[core_index].healthy();
+}
+
+// true if the primary can move to the core on IMU imu_index for its IMU alone, and be saved. With
+// EK3_AFFINITY set, or a source set per core (EK3_SRC_OPTIONS bit 3), the cores differ in other
+// sensors or sources too, and EK3_MAG_MASK, EK3_GSF_USE_MASK and the GSF yaw estimators the cores
+// started with can give two cores different compass fusion or yaw recovery, so a change of core
+// changes those; with EK3_OPTIONS bit 1 the core chosen is held whatever its health. EK3_PRIMARY is
+// saved as a core number, which an EK3_IMU_MASK changed since the cores started would put on
+// another IMU at the next boot
+bool NavEKF3::canChoosePrimaryByIMU(uint8_t imu_index) const
+{
+    if (_affinity != 0 || sources.source_per_core_enabled() || option_is_enabled(Option::ManualLaneSwitch)) {
+        return false;
+    }
+    const uint8_t core_index = coreIndexForIMU(imu_index);
+    if (core == nullptr || core_index >= num_cores) {
+        return false;
+    }
+    uint8_t started_mask = 0;
+    for (uint8_t i = 0; i < num_cores; i++) {
+        started_mask |= 1U << coreImuIndex[i];
+    }
+    if (started_mask != uint8_t(_imuMask.get())) {
+        return false;
+    }
+    const auto same_as_primary = [&](uint8_t per_core_mask) {
+        return ((per_core_mask >> core_index) & 1U) == ((per_core_mask >> primary) & 1U);
+    };
+    // a core makes its GSF yaw estimator as it starts, so the cores' estimators decide now, and
+    // EK3_GSF_RUN_MASK, which a pending edit may have changed, at the next boot
+    const bool has_gsf = core[core_index].get_yawEstimator() != nullptr;
+    return same_as_primary(_magMask) && same_as_primary(_gsfUseMask) && same_as_primary(_gsfRunMask) &&
+           has_gsf == (core[primary].get_yawEstimator() != nullptr);
 }
 
 // Check basic filter health metrics and return a consolidated health status
