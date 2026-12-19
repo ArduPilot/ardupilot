@@ -31,6 +31,9 @@ from vehicle_test_suite import Test
 testdir = os.path.dirname(os.path.realpath(__file__))
 WIND = "0,180,0.2"  # speed,direction,variance
 SITL_START_LOCATION = Location(-27.274439, 151.290064, 343, AltFrame.ABSOLUTE)
+
+# pymavlink's Plane mode mapping does not know about Auto RTL yet
+PLANE_MODE_AUTO_RTL = 28
 SITL_START_HEADING = 8.7
 
 
@@ -925,7 +928,7 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
         self.progress("Using %s to fly home" % filename)
         self.load_generic_mission(filename)
         self.send_cmd_do_set_mode("RTL")
-        self.wait_mode('AUTO')
+        self.wait_mode(PLANE_MODE_AUTO_RTL)
         self.wait_current_waypoint(4)
         self.wait_statustext('Land descend started')
         self.wait_statustext('Land final started', timeout=60)
@@ -4391,6 +4394,7 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             25: "Loiter to QLand",
             26: "Autoland",
             27: "Glide",
+            28: "Auto RTL",
         }
         initialising = self.get_mode_from_mode_mapping("INITIALISING")
         self.assert_available_modes(expected_modes, not_user_selectable=[initialising])
@@ -4771,14 +4775,26 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
         self.reboot_sitl()
         # AUTO is refused while waiting for a takeoff in GUIDED if the
         # mission has no takeoff item:
-        self.upload_simple_relhome_mission([
+        no_takeoff_mission = [
             (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 500, 0, 50),
             self.create_MISSION_ITEM_INT(mavutil.mavlink.MAV_CMD_DO_LAND_START),
             (mavutil.mavlink.MAV_CMD_NAV_LAND, 10, 0, 0),
-        ])
-        for rtl_autoland in 1, 2:
-            self.start_subtest(f"RTL_AUTOLAND={rtl_autoland}")
-            self.set_parameter("RTL_AUTOLAND", rtl_autoland)
+        ]
+        # with a takeoff item it is still refused, the landing sequence
+        # which is jumped to does not start with it, restart or not:
+        takeoff_mission = [(mavutil.mavlink.MAV_CMD_NAV_VTOL_TAKEOFF, 0, 0, 30)] + no_takeoff_mission
+        for (rtl_autoland, mis_restart, mission) in (
+                (1, 0, no_takeoff_mission),
+                (2, 0, no_takeoff_mission),
+                (2, 0, takeoff_mission),
+                (2, 1, takeoff_mission),
+        ):
+            self.start_subtest(f"RTL_AUTOLAND={rtl_autoland} MIS_RESTART={mis_restart} {len(mission)} items")
+            self.upload_simple_relhome_mission(mission)
+            self.set_parameters({
+                "RTL_AUTOLAND": rtl_autoland,
+                "MIS_RESTART": mis_restart,
+            })
             self.change_mode('GUIDED')
             self.wait_ready_to_arm()
             self.arm_vehicle()
@@ -4814,6 +4830,43 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             self.set_rc(3, 1500)
             self.wait_climbrate(-0.3, 0.3, minimum_duration=1, timeout=30)
 
+        self.change_mode('QLAND')
+        self.wait_disarmed(timeout=120)
+
+    def AutoRTLRefused(self):
+        '''a refused Auto RTL does not clear the wait for a takeoff in GUIDED'''
+        # no return path or landing sequence for Auto RTL to join, and
+        # no takeoff item so AUTO is refused while waiting for a takeoff:
+        self.upload_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 500, 0, 50),
+        ])
+        self.change_mode('GUIDED')
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.context_collect('STATUSTEXT')
+        self.run_cmd_do_set_mode(PLANE_MODE_AUTO_RTL, want_result=mavutil.mavlink.MAV_RESULT_FAILED)
+        self.wait_statustext("Takeoff waypoint required", check_context=True)
+        self.context_clear_collection('STATUSTEXT')
+        self.run_cmd_do_set_mode('AUTO', want_result=mavutil.mavlink.MAV_RESULT_FAILED)
+        self.wait_statustext("Takeoff waypoint required", check_context=True)
+        self.assert_mode_is('GUIDED')
+        self.disarm_vehicle()
+
+        # nor does it move the mission to the landing sequence, AUTO can
+        # still start the mission with its takeoff:
+        self.upload_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_VTOL_TAKEOFF, 0, 0, 20),
+            self.create_MISSION_ITEM_INT(mavutil.mavlink.MAV_CMD_DO_LAND_START),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 300, 0, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_VTOL_LAND, 0, 0, 0),
+        ])
+        self.set_parameter("RTL_AUTOLAND", 3)  # only to arm with a DO_LAND_START in the mission
+        self.arm_vehicle()
+        self.run_cmd_do_set_mode(PLANE_MODE_AUTO_RTL, want_result=mavutil.mavlink.MAV_RESULT_FAILED)
+        self.run_cmd(mavutil.mavlink.MAV_CMD_DO_LAND_START, want_result=mavutil.mavlink.MAV_RESULT_FAILED)
+        self.change_mode('AUTO')
+        self.wait_current_waypoint(1, timeout=10)
+        self.wait_altitude(5, 30, relative=True, timeout=60)
         self.change_mode('QLAND')
         self.wait_disarmed(timeout=120)
 
@@ -5255,6 +5308,7 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             self.LANDING_TARGET,
             self.BatteryFailsafeLandAUTORefused,
             self.QHoverPilotDescentSpeed,
+            self.AutoRTLRefused,
             self.TiltrotorVectoringRoll,
             self.KalaupapaCanyonRun,
             self.VTOLMissionItemTypes,
