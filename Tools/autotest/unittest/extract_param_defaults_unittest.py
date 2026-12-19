@@ -331,6 +331,15 @@ class TestOutputParams(unittest.TestCase):
         expected_calls = [unittest.mock.call('PARAM1,1.01'), unittest.mock.call('PARAM2,2')]
         mock_print.assert_has_calls(expected_calls, any_order=False)
 
+    def test_output_rejects_input_log(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            log = os.path.join(tmpdir, 'flight.bin')
+            with open(log, 'wb') as fh:
+                fh.write(b'log')
+            with self.assertRaises(SystemExit) as error:
+                parse_arguments([log, '--output', os.path.join(tmpdir, '.', 'flight.bin')])
+            self.assertEqual(error.exception.code, 2)
+
     def test_output_params_to_file_utf8_lf(self):
         defaults = sort_params({'PARAM2': 2.0, 'PARAM1': 1.5}, 'missionplanner')
         with tempfile.TemporaryDirectory() as tmpdir:

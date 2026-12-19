@@ -13,6 +13,7 @@ Amilcar do Carmo Lucas, IAV GmbH
 '''
 
 import argparse
+import os
 import re
 
 from typing import Dict
@@ -61,6 +62,13 @@ def parse_arguments(args=None):
                         )
     parser.add_argument('bin_file', help='The ArduPilot .bin log file to read')
     args = parser.parse_args(args)
+
+    if args.output is not None and args.output != '-':
+        try:
+            if os.path.samefile(args.bin_file, args.output):
+                parser.error("output file must differ from the input log")
+        except FileNotFoundError:
+            pass  # A new output file is expected.
 
     if args.sort == '':
         args.sort = args.format
