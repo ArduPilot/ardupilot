@@ -1949,6 +1949,22 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.wait_servo_channel_value(channel, trim_value)
         self.delay_sim_time(10, reason="RC failsafe passthrough to settle")
 
+    def SmartRTLEmptyPath(self):
+        '''Ensure re-entering SmartRTL with an empty path does not trigger an internal error'''
+        self.wait_ready_to_arm()
+        self.change_mode('ALT_HOLD')
+        self.change_mode('SMART_RTL')
+        self.delay_sim_time(0.5, reason="allow SmartRTL to pop initial point")
+        self.change_mode('ALT_HOLD')
+        self.run_cmd(
+            mavutil.mavlink.MAV_CMD_DO_SET_MODE,
+            mavutil.mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED,
+            21,  # SMART_RTL
+            want_result=mavutil.mavlink.MAV_RESULT_FAILED,
+        )
+        self.assert_mode('ALT_HOLD')
+        self.wait_ready_to_arm()
+
     # Tests all actions and logic behind the GCS failsafe
     def GCSFailsafe(self, side=60, timeout=360):
         '''Test GCS Failsafe'''
@@ -23724,6 +23740,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         ret = ([
             self.AuxFunctionsInMission,
             self.ThrowModeRPMMin,
+            self.SmartRTLEmptyPath,
             self.GCSFailsafe,
             self.StabilityPatch,
             self.AC_Avoidance_Proximity_AVOID_ALT_MIN,
