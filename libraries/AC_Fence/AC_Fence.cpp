@@ -68,6 +68,7 @@ const AP_Param::GroupInfo AC_Fence::var_info[] = {
     // @Param: ACTION
     // @DisplayName: Fence Action
     // @Description: What action should be taken when fence is breached
+    // @Description{Rover}: Action on a fence breach. For Hold (2) or Loiter or Hold (6), Dijkstra can first retry an active waypoint inside the fence. If the vehicle returns inside the polygon fence within 10 seconds, navigation continues. Otherwise the selected action applies.
     // @Values{Copter}: 0:Report Only,1:RTL or Land,2:Always Land,3:SmartRTL or RTL or Land,4:Brake or Land,5:SmartRTL or Land,9:Auto DO_RETURN_PATH_START/DO_LAND_START or RTL or Land
     // @Values{Rover}: 0:Report Only,1:RTL or Hold,2:Hold,3:SmartRTL or RTL or Hold,4:SmartRTL or Hold,5:Terminate,6:Loiter or Hold
     // @Values{Plane}: 0:Report Only,1:RTL,6:Guided,7:GuidedThrottlePass,8:AUTOLAND if possible else RTL
@@ -873,9 +874,15 @@ bool AC_Fence::check_fence_polygon()
         return false;
     }
 
+    // A missing position cannot confirm re-entry. Keep any existing breach
+    // latched until we get a valid position or the fence is disabled.
+    if (!_last_fence_check_loc_valid) {
+        return false;
+    }
+
     const bool was_breached = _breached_fences & AC_FENCE_TYPE_POLYGON;
 
-    if (_last_fence_check_loc_valid && _poly_loader.breached(_last_fence_check_loc, _polygon_breach_distance_m, _polygon_nearest_point)) {
+    if (_poly_loader.breached(_last_fence_check_loc, _polygon_breach_distance_m, _polygon_nearest_point)) {
         if (!was_breached) {
             record_breach(AC_FENCE_TYPE_POLYGON);
             return true;
