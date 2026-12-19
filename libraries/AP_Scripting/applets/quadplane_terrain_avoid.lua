@@ -145,9 +145,9 @@ TA_GSP_MAX = bind_add_param("GSP_MAX", 10, -1)
 
 --[[
     // @Param: TA_GSP_AIRBRAKE
-    // @DisplayName: Groudspeed Airbrake limt
-    // @Description: This is the limit for triggering airbrake to slow groundspeed as a difference between the airspeed and groundspeed. -1 for disabled.
-    // @Range: -1 -10
+    // @DisplayName: Groundspeed Airbrake limit
+    // @Description: When groundspeed exceeds TA_GSP_MAX, airbraking (switching to QLOITER) is triggered once the groundspeed error (TA_GSP_MAX minus groundspeed) is below this negative value. For example -3 triggers airbraking 3 m/s above TA_GSP_MAX. 0 for disabled.
+    // @Range: -10 0
     // @Units: m/s
 --]]
 TA_GSP_AIRBRAKE = bind_add_param("GSP_AIRBRAKE", 11, 0)
