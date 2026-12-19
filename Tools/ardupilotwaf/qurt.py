@@ -56,10 +56,30 @@ def configure(cfg):
         cfg.fatal("Failed to process hwdef.dat")
     hal_common.process_hwdef_results(cfg, hwdef_obj)
 
+    # VOXL2 runs glibc 2.27. A current distro compiler linked against a
+    # newer glibc produces a host executable that won't start on the board.
+    linaro = "/opt/aarch64-sdk/gcc-linaro-7.5.0-2019.12-x86_64_aarch64-linux-gnu/bin/aarch64-linux-gnu-"
+    bootlin = os.path.expanduser("~/.local/opt/qurt-aarch64/bin/aarch64-linux-")
+    default = bootlin if env.QURT_OPEN and os.path.isfile(bootlin + 'g++') else linaro
+    env.QURT_AARCH64_PREFIX = os.environ.get('QURT_AARCH64_PREFIX', default)
+    if not os.path.isfile(env.QURT_AARCH64_PREFIX + "g++"):
+        cfg.fatal("Install the VOXL2 cross compiler as described in libraries/AP_HAL_QURT/open_toolchain/README.md")
+
+
 def build(bld):
-    AARCH64_SDK_DIR = "/opt/aarch64-sdk/gcc-linaro-7.5.0-2019.12-x86_64_aarch64-linux-gnu"
-    AARCH64_CC = AARCH64_SDK_DIR + "/bin/aarch64-linux-gnu-gcc"
-    AARCH64_CXX = AARCH64_SDK_DIR + "/bin/aarch64-linux-gnu-g++"
+    AARCH64_CC = bld.env.QURT_AARCH64_PREFIX + "gcc"
+    AARCH64_CXX = bld.env.QURT_AARCH64_PREFIX + "g++"
+    if bld.env.QURT_OPEN:
+        source = bld.srcnode.make_node('libraries/AP_HAL_QURT/open_toolchain/runtime_import.c')
+        for soname in ('libc.so', 'libgcc.so'):
+            target = bld.bldnode.find_or_declare(soname)
+            bld(
+                source=[source],
+                rule="%s --target=hexagon-unknown-elf --ld-path=%s -shared -nostdlib -Wl,-soname,%s -o %s %s" %
+                     (bld.env.COMPILER_CC, bld.env.LINK_CXX, soname, target.abspath(), source.abspath()),
+                target=[target],
+                group='dynamic_sources'
+            )
 
     STUB_C = bld.srcnode.make_node('libraries/AP_HAL_QURT/ap_host/libslpi-link-api/src/slpi_link_stub.c')
     STUB_INC = bld.srcnode.make_node('libraries/AP_HAL_QURT/ap_host/libslpi-link-api/inc')
@@ -79,7 +99,8 @@ def build(bld):
 
     bld(
         # build ap_host
-        source=[STUB_SO, MAIN_CPP, UART_CPP],
+        source=[STUB_SO, MAIN_CPP, IFADDR_CPP, UART_CPP] +
+               bld.srcnode.ant_glob('libraries/AP_HAL_QURT/ap_host/src/*.h') + STUB_INC.ant_glob('*.h'),
         rule="%s -I%s %s %s %s %s -lpthread -o %s" % (AARCH64_CXX, STUB_INC.abspath(),
                                           MAIN_CPP.abspath(), IFADDR_CPP.abspath(), UART_CPP.abspath(), STUB_SO.abspath(), AP_HOST.abspath()),
         target=[AP_HOST],

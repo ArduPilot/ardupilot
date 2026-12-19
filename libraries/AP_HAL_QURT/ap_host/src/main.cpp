@@ -14,6 +14,8 @@
 #include <sys/types.h>
 #include <unistd.h>
 #include <stdlib.h>
+#include <time.h>
+#include <atomic>
 
 #include "slpi_link.h"
 #include "protocol.h"
@@ -24,6 +26,7 @@
 volatile bool _running = false;
 static bool enable_debug = false;
 static bool enable_remote_debug = false;
+static std::atomic<bool> slpi_received{false};
 
 
 static int gcs_socket_fd;
@@ -76,11 +79,11 @@ static void slpi_init(void);
 static uint32_t num_params = 0;
 static uint32_t expected_seq[MAX_MAVLINK_INSTANCES] = {0, 0};
 static RemoteUARTDriver remote_uarts[] = {
-    RemoteUARTDriver(0),
-    RemoteUARTDriver(1),
-    RemoteUARTDriver(2),
-    RemoteUARTDriver(3),
-    RemoteUARTDriver(4),
+    { 0 },
+    { 1 },
+    { 2 },
+    { 3 },
+    { 4 },
 };
 static_assert(sizeof(remote_uarts) / sizeof(remote_uarts[0]) == MAX_REMOTE_UART_INSTANCES,
               "remote_uarts size must match MAX_REMOTE_UART_INSTANCES");
@@ -99,7 +102,10 @@ static void receive_callback(const uint8_t *data, uint32_t length_in_bytes)
         printf("Invalid lengths %d %d\n", msg->data_length, length_in_bytes);
         return;
     }
+    slpi_received.store(true, std::memory_order_relaxed);
     switch (msg->msg_id) {
+    case QURT_MSG_ID_HEARTBEAT:
+        break;
     case QURT_MSG_ID_MAVLINK_MSG: {
         if (msg->inst < MAX_MAVLINK_INSTANCES) {
             if (msg->seq != expected_seq[msg->inst]) {
@@ -158,6 +164,39 @@ static void receive_callback(const uint8_t *data, uint32_t length_in_bytes)
         fprintf(stderr, "Got unknown message id %d\n", msg->msg_id);
         break;
     }
+}
+
+/*
+  the FastRPC session does not reconnect after an SLPI subsystem restart,
+  so exit and let systemd create a fresh session if callbacks stop
+ */
+static uint64_t monotonic_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return uint64_t(ts.tv_sec) * 1000U + uint64_t(ts.tv_nsec) / 1000000U;
+}
+
+static void *slpi_watchdog_thread(void *)
+{
+    // Allow a slow boot, but also recover if SLPI resets before the first callback.
+    uint32_t timeout_ms = 60000U;
+    uint64_t last_change_ms = monotonic_ms();
+
+    while (_running) {
+        sleep(1);
+        const uint64_t now_ms = monotonic_ms();
+        if (slpi_received.exchange(false, std::memory_order_relaxed)) {
+            timeout_ms = 10000U;
+            last_change_ms = now_ms;
+        } else if (_running && now_ms - last_change_ms >= timeout_ms) {
+            fprintf(stderr, "No messages received from SLPI for %u seconds, restarting\n", timeout_ms / 1000U);
+            // skip static destructors, which join UART threads that may be stuck in slpi_link_send
+            _exit(EXIT_FAILURE);
+        }
+    }
+
+    return nullptr;
 }
 
 static void slpi_init(void)
@@ -325,6 +364,13 @@ int main()
     pthread_attr_t obd_recv_thread_attr;
     pthread_attr_init(&obd_recv_thread_attr);
     pthread_create(&obd_recv_thread_id, &obd_recv_thread_attr, obd_recv_thread, NULL);
+
+    pthread_t slpi_watchdog_thread_id;
+    const int err = pthread_create(&slpi_watchdog_thread_id, nullptr, slpi_watchdog_thread, nullptr);
+    if (err != 0) {
+        fprintf(stderr, "Failed to start SLPI watchdog: %s\n", strerror(err));
+        _exit(EXIT_FAILURE);
+    }
 
     uint32_t next_seq = 0;
 

@@ -250,12 +250,12 @@ private:
 #endif
 
     // cruise throttle and speed learning
-    typedef struct {
+    struct cruise_learn_t {
         LowPassFilterFloat speed_filt{2.0f};
         LowPassFilterFloat throttle_filt{2.0f};
         uint32_t learn_start_ms;
         uint32_t log_count;
-    } cruise_learn_t;
+    };
     cruise_learn_t cruise_learn;
 
     // Rover.cpp
