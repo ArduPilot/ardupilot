@@ -87,6 +87,7 @@ bool AP_RangeFinder_RDS02UF::get_reading(float &distance_m)
     }
 
     const uint16_t fc_code = (u.packet.fc_high << 8 | u.packet.fc_low);
+    bool have_distance = false;
     if (fc_code == RDS02UF_UAV_PRODUCTS_ID && u.packet.error_code == RDS02UF_NO_ERR) {
         // get target information
         const uint16_t read_info_fc = (u.packet.data[1] << 8 | u.packet.data[0]);
@@ -94,13 +95,18 @@ bool AP_RangeFinder_RDS02UF::get_reading(float &distance_m)
             // read_info_fc = 0x70C + ID * 0x10, ID: 0~0xF
             distance_m = (u.packet.data[6] * 256 + u.packet.data[5]) * 0.01f;
             state.last_reading_ms = AP_HAL::millis();
+            have_distance = true;
         }
     }
 
     // consume this message:
     move_header_in_buffer(ARRAY_SIZE(u.parse_buffer));
 
-    return true;
+    // CRC-valid frames that do not carry a distance reading (other fc
+    // codes, sensor error codes, non-target-info messages) are not new
+    // range samples: return false so the base class does not re-process
+    // the stale distance and stack the user offset onto it once per frame.
+    return have_distance;
 }
 
 // find a RDS02UF message in the buffer, starting at
