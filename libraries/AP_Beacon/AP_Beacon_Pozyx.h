@@ -18,9 +18,6 @@ public:
     // constructor
     using AP_Beacon_Backend::AP_Beacon_Backend;
 
-    // return true if sensor is basically healthy (we are receiving data)
-    bool healthy() override;
-
     // update
     void update() override;
 
@@ -41,7 +38,6 @@ private:
 
     uint8_t linebuf[AP_BEACON_POZYX_MSG_LEN_MAX];
     uint8_t linebuf_len = 0;
-    uint32_t last_update_ms = 0;
 };
 
 #endif  // AP_BEACON_POZYX_ENABLED

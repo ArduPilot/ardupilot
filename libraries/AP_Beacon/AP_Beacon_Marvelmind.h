@@ -33,9 +33,6 @@ public:
     // constructor
     using AP_Beacon_Backend::AP_Beacon_Backend;
 
-    // return true if sensor is basically healthy (we are receiving data)
-    bool healthy() override;
-
     // update
     void update() override;
 
@@ -92,8 +89,6 @@ private:
     int8_t find_beacon_instance(uint8_t address) const;
 
     // Variables for Ardupilot
-    uint32_t last_update_ms;
-
     // cache the vehicle position in NED coordinates [m]
     Vector3f vehicle_position_NED__m;
     bool vehicle_position_initialized;
