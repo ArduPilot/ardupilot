@@ -703,6 +703,10 @@ public:
     AP_Int16 takeoff_rpm_min;
     AP_Int16 takeoff_rpm_max;
 #endif
+#if FRAME_CONFIG != HELI_FRAME && AP_CPU_IDLE_STATS_ENABLED
+    AP_Float takeoff_cpu_avg_max;
+    AP_Float takeoff_cpu_peak_max;
+#endif
 
     // EKF variance filter cutoff
     AP_Float fs_ekf_filt_hz;
