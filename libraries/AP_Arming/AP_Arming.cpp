@@ -994,6 +994,16 @@ bool AP_Arming::mission_checks(bool report)
         }
     }
 
+    // items this firmware can't handle would be skipped in flight. They
+    // can't be uploaded, but may have been stored by different firmware
+    if (check_enabled(Check::MISSION)) {
+        const uint16_t item = mission.first_unsupported_item();
+        if (item != 0) {
+            check_failed(Check::MISSION, report, "Mission item %u not supported", (unsigned)item);
+            return false;
+        }
+    }
+
     // Check there are no zero altitude takeoffs
     // Although technically valid in some very rare cases it's most likely that the user simply forgot to enter an altitude.
     if (check_enabled(Check::MISSION)) {

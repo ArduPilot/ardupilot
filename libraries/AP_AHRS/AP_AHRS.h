@@ -613,6 +613,12 @@ public:
     // current barometer and GPS altitudes correspond to this altitude
     bool set_home(const Location &loc, bool lock=false) WARN_IF_UNUSED;
 
+    // home in persistent storage. set_home() writes it; reading it
+    // does not set home, and returns false, leaving loc alone, if no
+    // valid home is stored. loc.alt must be an absolute altitude.
+    static void write_home_to_storage(const Location &loc);
+    static bool read_home_from_storage(Location &loc) WARN_IF_UNUSED;
+
     /*
      * Attitude-related public methods and attributes:
      */
@@ -772,6 +778,9 @@ public:
     const EKFGSF_yaw *get_yaw_estimator(void) const;
 
 private:
+
+    // clear home storage if it holds something other than a home
+    static void clear_unknown_home_storage();
 
     // roll/pitch/yaw euler angles, all in radians
     float roll;

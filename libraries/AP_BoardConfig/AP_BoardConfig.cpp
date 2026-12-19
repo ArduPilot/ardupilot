@@ -447,7 +447,7 @@ const AP_Param::GroupInfo AP_BoardConfig::var_info[] = {
 #if AP_SDCARD_STORAGE_ENABLED
     // @Param: SD_MISSION
     // @DisplayName:  SDCard Mission size
-    // @Description: This sets the amount of storage in kilobytes reserved on the microsd card in mission.stg for waypoint storage. Each waypoint uses 15 bytes.
+    // @Description: This sets the amount of storage in kilobytes reserved on the microsd card in mission.stg for mission storage. Each mission item uses between 4 and 18 bytes; most waypoints use 14, or 16 with a delay. Reducing this clears a mission which no longer fits.
     // @Range: 0 64
     // @RebootRequired: True
     // @User: Advanced

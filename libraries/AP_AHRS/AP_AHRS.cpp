@@ -37,6 +37,7 @@
 #include <AP_Vehicle/AP_Vehicle_Type.h>
 #include <GCS_MAVLink/GCS.h>
 #include <AP_InertialSensor/AP_InertialSensor.h>
+#include <StorageManager/StorageManager.h>
 
 #include <AP_Mission/AP_Mission_config.h>
 #if AP_MISSION_ENABLED
@@ -314,6 +315,8 @@ void AP_AHRS::update_secondary_backend_pointers()
 void AP_AHRS::init()
 {
     update_orientation();
+
+    clear_unknown_home_storage();
 
     // EKF1 is no longer supported - handle case where it is selected
     if (_ekf_type.get() == 1) {
@@ -1789,11 +1792,65 @@ bool AP_AHRS::set_home(const Location &loc, bool lock)
     pd.home_lon = loc.lng;
     pd.home_alt_cm = loc.alt;
 
+    write_home_to_storage(_home);
+
 #if AP_MISSION_ENABLED
-    // Save home to mission
-    AP::mission().write_home_to_storage();
+    // home is item 0 of the mission
+    AP::mission().ensure_home_counted();
 #endif
 
+    return true;
+}
+
+// what is stored in StorageHome. The magic number must not be zero, so
+// blank storage isn't taken as a home, nor 0x65AE, which older firmware
+// stored here as its mission version
+struct PACKED StoredHome {
+    uint16_t magic;
+    int32_t alt;    // centimetres, absolute
+    int32_t lat;    // degrees * 1e7
+    int32_t lng;    // degrees * 1e7
+};
+static constexpr uint16_t STORED_HOME_MAGIC = 0x4D48;
+
+// clear StorageHome if it doesn't hold a home we stored. Older firmware
+// kept its mission header here. If that were left until home is next
+// set, going back to older firmware in the meantime would make it accept
+// a mission stored since then, which it can't read
+void AP_AHRS::clear_unknown_home_storage()
+{
+    StoredHome home;
+    const StorageAccess storage{StorageManager::StorageHome};
+    if (!storage.read_block(&home, 0, sizeof(home)) || home.magic == STORED_HOME_MAGIC) {
+        return;
+    }
+    home = {};
+    storage.write_block(0, &home, sizeof(home));
+}
+
+// store loc as home, to be read back after a reboot. Its altitude must
+// be absolute
+void AP_AHRS::write_home_to_storage(const Location &loc)
+{
+    const StoredHome home { STORED_HOME_MAGIC, loc.alt, loc.lat, loc.lng };
+    const StorageAccess storage{StorageManager::StorageHome};
+    storage.write_block(0, &home, sizeof(home));
+}
+
+// fetch the stored home into loc. Returns false, leaving loc alone, if
+// there is no valid home in storage
+bool AP_AHRS::read_home_from_storage(Location &loc)
+{
+    StoredHome home;
+    const StorageAccess storage{StorageManager::StorageHome};
+    if (!storage.read_block(&home, 0, sizeof(home)) || home.magic != STORED_HOME_MAGIC) {
+        return false;
+    }
+    const Location stored { home.lat, home.lng, home.alt, Location::AltFrame::ABSOLUTE };
+    if (!stored.initialised() || !stored.check_latlng()) {
+        return false;
+    }
+    loc = stored;
     return true;
 }
 
