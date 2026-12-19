@@ -15325,6 +15325,101 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             "FFT_ENABLE": 0,
         })
 
+    def AccelClippingWarning(self):
+        """Warn of an accelerometer that keeps clipping, not of a knock or of light clipping."""
+        text = "IMU1 accel clipping, check vibration"
+
+        def clips():
+            return self.assert_receive_message('VIBRATION', timeout=5).clipping_1
+
+        def assert_clips_without_warning(param, value, seconds, min_clips, reason):
+            self.context_clear_collection('STATUSTEXT')
+            clips_before = clips()
+            self.set_parameter(param, value)
+            # nothing to wait for: this is how long the clipping lasts
+            self.delay_sim_time(seconds, "clip: %s" % reason)
+            self.set_parameter(param, 0)
+            # long enough for a warning already due
+            self.delay_sim_time(3, "let the 1Hz check run")
+            count = clips() - clips_before
+            self.progress("%u clips from %s" % (count, reason))
+            if count < min_clips:
+                raise NotAchievedException("Only %u clips from %s" % (count, reason))
+            if self.statustext_in_collections(text):
+                raise NotAchievedException("Warned of %s" % reason)
+
+        self.context_collect('STATUSTEXT')
+        self.set_message_rate_hz('VIBRATION', 10)
+        # shakes the IMUs given an accelerometer noise, with the motors on
+        self.set_parameter("SIM_VIB_FREQ_X", 170)
+        self.takeoff(20, mode='GUIDED')
+
+        # the accelerometers clip at 152m/s/s, and SITL varies the amplitude by 5%
+
+        # setting the parameters adds up to 0.7s, and under 2s of clipping never warns
+        assert_clips_without_warning("SIM_ACC2_RND", 200, 0.5, 100, "a knock")
+        # clips on 0.6% of samples
+        assert_clips_without_warning("SIM_ACC2_RND", 146, 10, 20, "light clipping")
+
+        self.set_parameter("INS_USE2", 0)
+        assert_clips_without_warning("SIM_ACC2_RND", 200, 6, 1000, "an accelerometer not in use")
+        self.set_parameter("INS_USE2", 1)
+
+        self.start_subtest("Sustained clipping")
+        self.context_clear_collection('STATUSTEXT')
+        tstart = self.get_sim_time()
+        # clips on 4% of samples
+        self.set_parameter("SIM_ACC2_RND", 150)
+        self.wait_statustext(text, timeout=15, check_context=True)
+        first_warning = self.get_sim_time()
+        if first_warning - tstart < 3:
+            raise NotAchievedException("Warned after only %.1f s" % (first_warning - tstart))
+        self.context_clear_collection('STATUSTEXT')
+        self.wait_statustext(text, timeout=40, check_context=True)
+        interval = self.get_sim_time() - first_warning
+        if interval < 28:
+            raise NotAchievedException("Warned again after only %.1f s" % interval)
+        self.set_parameter("SIM_ACC2_RND", 0)
+
+        self.disarm_vehicle(force=True)
+        # longer than the interval between warnings, which would otherwise hide one
+        assert_clips_without_warning("SIM_ACC2_BIAS_X", 200, 40, 10000, "clipping while disarmed")
+
+        self.start_subtest("Clipping from before arming")
+        # the EKF must not use the clipping accelerometer, or arming is refused
+        self.set_parameter("EK3_IMU_MASK", 1)
+        self.reboot_sitl()
+        self.change_mode('STABILIZE')
+        self.wait_ready_to_arm()
+        self.context_clear_collection('STATUSTEXT')
+        self.set_parameter("SIM_ACC2_BIAS_X", 200)
+        self.delay_sim_time(1, "clip before arming")
+        self.arm_vehicle(force=True)
+        self.wait_statustext(text, timeout=15, check_context=True)
+        self.disarm_vehicle(force=True)
+        # the warning may not be in the log until the log is closed
+        log_filepath = self.current_onboard_log_filepath()
+        self.reboot_sitl()
+        # four checks 1s apart, none of them counting clips from before arming
+        armed_us = None
+        warned_us = None
+        dfreader = self.dfreader_for_path(log_filepath)
+        while True:
+            m = dfreader.recv_match(type=['ARM', 'MSG'])
+            if m is None:
+                break
+            if m.get_type() == 'ARM' and m.ArmState == 1:
+                armed_us = m.TimeUS
+                warned_us = None
+            elif m.get_type() == 'MSG' and m.Message == text and warned_us is None:
+                warned_us = m.TimeUS
+        if armed_us is None or warned_us is None:
+            raise NotAchievedException("Arming or the warning is not in the log")
+        warned_after_s = (warned_us - armed_us) * 1e-6
+        self.progress("Warned %.2f s after arming" % warned_after_s)
+        if warned_after_s < 3.95:
+            raise NotAchievedException("Counted clips from before arming")
+
     def GyroFFTMotorNoiseCheck(self):
         """Use FFT to detect post-filter motor noise."""
         # basic gyro sample rate test
@@ -28769,6 +28864,7 @@ return update, 2000
             Test(self.DynamicNotches, attempts=4),
             self.StaticNotches,
             Test(self.GyroFFTContinuousAveraging, attempts=4, speedup=8),
+            Test(self.AccelClippingWarning, speedup=5),
             self.GyroFFTMotorNoiseCheck,
             self.MSPVTXConfig,
             self.MSPDisplayPortVTXConfig,
