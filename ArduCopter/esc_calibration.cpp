@@ -31,11 +31,13 @@ void Copter::esc_calibration_startup_check()
         return;
     }
 
-    // check ESC parameter
+    // DShot does not need throttle range calibration. Keep the radio wait above for ESC startup.
+    const bool throttle_triggered = !motors->is_digital_pwm_type() &&
+                                    channel_throttle->get_control_in() >= ESC_CALIBRATION_HIGH_THROTTLE;
+
     switch (g.esc_calibrate) {
         case ESCCalibrationModes::ESCCAL_NONE:
-            // check if throttle is high
-            if (channel_throttle->get_control_in() >= ESC_CALIBRATION_HIGH_THROTTLE) {
+            if (throttle_triggered) {
                 // we will enter esc_calibrate mode on next reboot
                 g.esc_calibrate.set_and_save(ESCCalibrationModes::ESCCAL_PASSTHROUGH_IF_THROTTLE_HIGH);
                 // send message to gcs
@@ -47,8 +49,7 @@ void Copter::esc_calibration_startup_check()
             }
             break;
         case ESCCalibrationModes::ESCCAL_PASSTHROUGH_IF_THROTTLE_HIGH:
-            // check if throttle is high
-            if (channel_throttle->get_control_in() >= ESC_CALIBRATION_HIGH_THROTTLE) {
+            if (throttle_triggered) {
                 // pass through pilot throttle to escs
                 esc_calibration_passthrough();
             }
