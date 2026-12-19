@@ -16533,6 +16533,25 @@ return update, 200
         self.assert_current_waypoint(5)
         self.context_pop()
 
+        self.start_subtest("RC long failsafe with the AUTO action carries on in Auto RTL")
+        fly_guided_to(loc)
+        self.change_mode(PLANE_MODE_AUTO_RTL)
+        self.wait_current_waypoint(5, timeout=60)
+        self.context_push()
+        self.set_parameters({
+            "FS_LONG_ACTN": 4,  # AUTO
+            "MIS_RESTART": 1,  # entering AUTO would start the mission again
+        })
+        self.context_collect('STATUSTEXT')
+        self.set_parameter("SIM_RC_FAIL", 1)  # no pulses
+        self.wait_statustext("RC Long Failsafe On", timeout=60, check_context=True)
+        self.delay_sim_time(2, reason="any mode change to be seen")
+        self.assert_mode_is(PLANE_MODE_AUTO_RTL)
+        self.assert_current_waypoint(5)
+        self.set_parameter("SIM_RC_FAIL", 0)
+        self.wait_statustext("RC Long Failsafe Cleared", timeout=30, check_context=True)
+        self.context_pop()
+
         self.start_subtest("GCS failsafe enters Auto RTL")
         fly_guided_to(return_path_loc)
         self.set_heartbeat_rate(0)
