@@ -121,12 +121,12 @@ end
 -- Check for message interval commands
 local function check_message_interval_commands()
   while true do
-    local msg, chan = mavlink:receive_chan()
-    if not msg then
+    local frame, chan = mavlink:receive_message()
+    if not frame then
       break
     end
     if not camera_tracking_channel or camera_tracking_channel == chan then
-      local parsed_msg = mavlink_msgs.decode(msg, msg_map)
+      local parsed_msg = mavlink_msgs.decode_frame(frame, msg_map)
       if parsed_msg then
         handle_command_long(chan, parsed_msg)
       end
