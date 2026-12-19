@@ -67,8 +67,8 @@ clock (`slowdown`).
 - `flight-read`, `flight-write`, `flight-unresponsive`: the card fails at
   10 m during a 40 m VTOL hop. The vehicle must land without its main loop
   stalling for more than 1 s, and must not reboot or report a deadlock or
-  internal error. Once disarmed it must keep running after a log list
-  request; the main loop may then remount the card itself, which can take a
+  internal error. Once disarmed it must answer a log list request and keep
+  running; the main loop may then remount the card itself, which can take a
   few seconds, so up to 10 s is allowed.
 
 The test builds the physics sidecar and the same QuadPlane firmware as
