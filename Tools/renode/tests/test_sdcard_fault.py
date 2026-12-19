@@ -17,6 +17,16 @@ boot-unresponsive    keep running, and report nothing a boot with a working
                      scripts, terrain)
 boot-slowdown        the card works only with BRD_SD_SLOWDOWN set; as above,
                      and the message interval files on it must be used
+crashdump-working-card
+                     the firmware crashes; after the reboot arming must be
+                     refused until the crash dump on the card is acknowledged
+crashdump-failing-card
+                     as above, then the card stops answering; the dump must
+                     still refuse arming, and an acknowledgement must be kept
+                     while the card is gone and when it comes back
+crashdump-dead-card  the card stops answering just before the firmware
+                     crashes; the vehicle must still reboot, report the crash
+                     and refuse arming, though there is no dump
 flight-read          the card fails during a VTOL flight; the vehicle lands,
 flight-write         keeps its main loop running throughout, and still
 flight-unresponsive  answers a log list request after landing
@@ -37,6 +47,7 @@ from pymavlink import mavutil
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import test_crashdump  # noqa: E402
 import test_mission as common  # noqa: E402
 import test_physics_flight as flight  # noqa: E402
 
@@ -56,7 +67,12 @@ FLIGHT_SCENARIOS = {
     'flight-write': 'WriteFault',
     'flight-unresponsive': 'Unresponsive',
 }
-SCENARIOS = list(BOOT_SCENARIOS) + list(FLIGHT_SCENARIOS)
+CRASHDUMP_SCENARIOS = (
+    'crashdump-working-card',
+    'crashdump-failing-card',
+    'crashdump-dead-card',
+)
+SCENARIOS = list(BOOT_SCENARIOS) + list(CRASHDUMP_SCENARIOS) + list(FLIGHT_SCENARIOS)
 # extra boot time allowed over a boot with a working card
 MAX_EXTRA_BOOT_MS = 10000
 # vehicle time to keep watching after boot completes; prearm failures are
@@ -80,6 +96,10 @@ SD_SLOWDOWN = 8
 INTERVAL_FILE_MESSAGE_ID = mavutil.mavlink.MAVLINK_MSG_ID_AUTOPILOT_VERSION
 INTERVAL_FILE_LINE = '%u 1000\n' % INTERVAL_FILE_MESSAGE_ID
 MIN_INTERVAL_FILE_MESSAGES = 10
+# vehicle time by which a boot has completed, with or without a card
+BOOTED_MS = 25000
+# vehicle time for the firmware to notice that the card failed or came back
+CARD_CHANGE_MS = 15000
 TAKEOFF_ALTITUDE = 40
 FAULT_ALTITUDE = 10
 # longest gap between ATTITUDE messages, which the main loop sends; a main
@@ -134,16 +154,9 @@ def prepare_slowdown_card(state_dir):
                                  INTERVAL_FILE_LINE)
 
 
-def run_boot(args, root, name, output_dir, fault, state_dir=None):
-    '''Boot with the given card fault (None: working card) and return what
-    the vehicle reported: compared texts, the final sensor health, when boot
-    completed, the longest main loop gap and how many of the message in the
-    interval files arrived. A boot with a working card leaves
-    BRD_SD_SLOWDOWN set in its state directory.'''
-    if state_dir is None:
-        state_dir = output_dir / name
-        state_dir.mkdir(parents=True)
-    log_path = output_dir / ('%s-renode.log' % name)
+def start_boot(args, root, state_dir, log_path, fault=None, options=()):
+    '''Start the firmware and return the Renode process, its MAVLink port
+    and its monitor port.'''
     uart_port = common.unused_tcp_port()
     monitor_port = common.unused_tcp_port()
     while monitor_port == uart_port:
@@ -157,16 +170,32 @@ def run_boot(args, root, name, output_dir, fault, state_dir=None):
         '--uart-port', str(uart_port),
         '--port', str(monitor_port),
         '--unthrottled',
+        *options,
     ]
     if fault is not None:
         command += ['--sdcard-fault', fault]
     if args.renode:
         command += ['--renode', args.renode]
-    deadline = time.monotonic() + args.timeout
     with log_path.open('w') as log:
         renode = subprocess.Popen(
             command, cwd=root, stdout=log, stderr=subprocess.STDOUT,
             start_new_session=True)
+    return renode, uart_port, monitor_port
+
+
+def run_boot(args, root, name, output_dir, fault, state_dir=None):
+    '''Boot with the given card fault (None: working card) and return what
+    the vehicle reported: compared texts, the final sensor health, when boot
+    completed, the longest main loop gap and how many of the message in the
+    interval files arrived. A boot with a working card leaves
+    BRD_SD_SLOWDOWN set in its state directory.'''
+    if state_dir is None:
+        state_dir = output_dir / name
+        state_dir.mkdir(parents=True)
+    log_path = output_dir / ('%s-renode.log' % name)
+    deadline = time.monotonic() + args.timeout
+    renode, uart_port, monitor_port = start_boot(
+        args, root, state_dir, log_path, fault)
     connection = None
     client = MonitorClient('127.0.0.1', monitor_port)
     try:
@@ -253,6 +282,160 @@ def run_boot_scenario(args, root, name, output_dir, reference):
     print('%s: passed, boot %u ms (%u ms with a working card), longest main '
           'loop gap %u ms' % (name, ready_ms, reference_ready_ms, max_gap_ms),
           flush=True)
+
+
+class CrashdumpVehicle:
+    '''A vehicle that can be crashed, with its MAVLink and monitor
+    connections.'''
+
+    def __init__(self, args, root, name, output_dir):
+        state_dir = output_dir / name
+        state_dir.mkdir(parents=True)
+        self.name = name
+        self.log_path = output_dir / ('%s-renode.log' % name)
+        self.deadline = time.monotonic() + args.timeout
+        self.boot_ms = 0
+        self.connection = None
+        # after a crash the firmware waits for the watchdog to reset it
+        self.renode, self.uart_port, monitor_port = start_boot(
+            args, root, state_dir, self.log_path,
+            options=['--watchdog'])
+        self.client = MonitorClient('127.0.0.1', monitor_port)
+
+    def close(self):
+        self.client.close()
+        if self.connection is not None:
+            self.connection.close()
+        common.stop_process_group(self.renode)
+
+    def connect(self):
+        self.connection = common.connect_mavlink(
+            self.uart_port, self.renode, self.log_path, self.deadline)
+        self.connection.mav.request_data_stream_send(
+            self.connection.target_system, self.connection.target_component,
+            mavutil.mavlink.MAV_DATA_STREAM_ALL, 2, 1)
+
+    def recv(self, types, deadline=None):
+        message = common.recv_match(
+            self.connection, self.renode, self.log_path,
+            types + ['SYSTEM_TIME'], deadline or self.deadline)
+        if message.get_type() == 'SYSTEM_TIME':
+            self.boot_ms = message.time_boot_ms
+        elif message.get_type() == 'STATUSTEXT':
+            print('vehicle: %s' % message.text, flush=True)
+        return message
+
+    def run_until(self, boot_ms):
+        while self.boot_ms < boot_ms:
+            self.recv(['STATUSTEXT'])
+
+    def crash(self):
+        '''Crash the firmware and reconnect once it has rebooted.'''
+        crashed_ms = self.boot_ms
+        test_crashdump.send_crashdump(self.connection, 'hardfault')
+        while time.monotonic() < self.deadline:
+            # the connection doesn't recover reliably from a reboot
+            time.sleep(1)
+            self.connection.close()
+            self.connect()
+            try:
+                while self.recv([], time.monotonic() + 20).get_type() != 'SYSTEM_TIME':
+                    pass
+            except RuntimeError:
+                common.check_process(self.renode, self.log_path)
+                continue
+            if self.boot_ms < crashed_ms:
+                print('%s: rebooted after the crash' % self.name, flush=True)
+                return
+        raise RuntimeError('%s: no reboot after the crash' % self.name)
+
+    def set_card_unresponsive(self, unresponsive):
+        monitor(self.client, 'sysbus.sdmmc Unresponsive %s' % str(unresponsive).lower())
+
+    def acknowledge_dump(self):
+        common.set_parameter(self.connection, self.renode, self.log_path,
+                             'ARMING_CRSDP_IGN', 1, timeout=60)
+
+    def dump_acknowledged(self):
+        self.connection.mav.param_request_read_send(
+            self.connection.target_system, self.connection.target_component,
+            b'ARMING_CRSDP_IGN', -1)
+        while True:
+            message = self.recv(['PARAM_VALUE'])
+            if (message.get_type() == 'PARAM_VALUE' and
+                    message.param_id == 'ARMING_CRSDP_IGN'):
+                return message.param_value == 1
+
+    def arming_texts(self):
+        '''Try to arm and return the texts sent in response.'''
+        self.connection.mav.command_long_send(
+            self.connection.target_system, self.connection.target_component,
+            mavutil.mavlink.MAV_CMD_COMPONENT_ARM_DISARM, 0, 1, 0, 0, 0, 0, 0, 0)
+        texts = []
+        end_ms = self.boot_ms + 5000
+        while self.boot_ms < end_ms:
+            message = self.recv(['STATUSTEXT'])
+            if message.get_type() == 'STATUSTEXT':
+                texts.append(message.text)
+        return texts
+
+    def arming_reports_dump(self):
+        return any(test_crashdump.CRASHDUMP_TEXT in text for text in self.arming_texts())
+
+
+def check_dump(vehicle, name, check):
+    check(not vehicle.arming_reports_dump(), 'dump reported before the crash')
+    vehicle.crash()
+    vehicle.run_until(BOOTED_MS)
+    check(vehicle.arming_reports_dump(), 'dump not reported after the crash')
+    if name == 'crashdump-failing-card':
+        vehicle.set_card_unresponsive(True)
+        vehicle.run_until(vehicle.boot_ms + CARD_CHANGE_MS)
+        check_fault_triggered(vehicle.client, name)
+        check(vehicle.arming_reports_dump(),
+              'dump not reported once the card failed')
+    vehicle.acknowledge_dump()
+    vehicle.run_until(vehicle.boot_ms + CARD_CHANGE_MS)
+    check(vehicle.dump_acknowledged(), 'acknowledgement lost')
+    if name == 'crashdump-failing-card':
+        vehicle.set_card_unresponsive(False)
+        vehicle.run_until(vehicle.boot_ms + CARD_CHANGE_MS)
+        check(vehicle.dump_acknowledged(),
+              'acknowledgement lost when the card came back')
+        check(vehicle.arming_reports_dump(),
+              'dump not reported when the card came back')
+
+
+def run_crashdump_scenario(args, root, name, output_dir):
+    failures = []
+
+    def check(passed, failure):
+        if not passed:
+            print('%s: %s' % (name, failure), flush=True)
+            failures.append(failure)
+
+    vehicle = CrashdumpVehicle(args, root, name, output_dir)
+    try:
+        vehicle.connect()
+        vehicle.run_until(BOOTED_MS)
+        connect_monitor(vehicle.client, vehicle.renode, vehicle.log_path, vehicle.deadline)
+        if name == 'crashdump-dead-card':
+            vehicle.set_card_unresponsive(True)
+            vehicle.crash()
+            vehicle.run_until(BOOTED_MS)
+            check_fault_triggered(vehicle.client, name)
+            # the crash is reported every 10 s
+            texts = vehicle.arming_texts() + vehicle.arming_texts() + vehicle.arming_texts()
+            check(any(text.startswith('WDG:') for text in texts), 'crash not reported')
+            check(any(text.startswith('Arm: Internal errors') for text in texts),
+                  'arming not refused after the crash')
+        else:
+            check_dump(vehicle, name, check)
+    finally:
+        vehicle.close()
+    if failures:
+        raise RuntimeError('%s: %s' % (name, ', '.join(failures)))
+    print('%s: passed' % name, flush=True)
 
 
 def vtol_hop_items(home_lat, home_lon):
@@ -486,6 +669,9 @@ def main():
         try:
             if name in FLIGHT_SCENARIOS:
                 run_flight_scenario(args, root, name, output_dir)
+                continue
+            if name in CRASHDUMP_SCENARIOS:
+                run_crashdump_scenario(args, root, name, output_dir)
                 continue
             if reference is None:
                 texts, unhealthy, ready_ms, _, _ = run_boot(
