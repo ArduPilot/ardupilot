@@ -32,6 +32,24 @@ void AP_Mount_Servo::update()
 
     update_mnt_target();
 
+    // A rate target moves the angle target.
+    if (_setpoint_initialised && is_positive(_params.slew_rate_degs) && mnt_target.target_type == MountTargetType::RATE) {
+        if (_setpoint_type != MountTargetType::RATE) {
+            // Start from the angle that the mount has now, and not from a target that the mount did not
+            // reach yet. Do this only at the start, because the travel limits of the mount apply to the
+            // setpoint, and a locked yaw target must not change when the mount is at a travel limit.
+            mnt_target.angle_rad.roll = _setpoint_rad.roll;
+            mnt_target.angle_rad.pitch = _setpoint_rad.pitch;
+            mnt_target.angle_rad.yaw = _setpoint_rad.yaw;
+            mnt_target.angle_rad.yaw_is_ef = _setpoint_rad.yaw_is_ef;
+        }
+        // Limit the rate too, so that the angle target does not move ahead of the mount.
+        const float rate_max_rads = radians(_params.slew_rate_degs);
+        mnt_target.rate_rads.roll = constrain_float(mnt_target.rate_rads.roll, -rate_max_rads, rate_max_rads);
+        mnt_target.rate_rads.pitch = constrain_float(mnt_target.rate_rads.pitch, -rate_max_rads, rate_max_rads);
+        mnt_target.rate_rads.yaw = constrain_float(mnt_target.rate_rads.yaw, -rate_max_rads, rate_max_rads);
+    }
+
     // have our base class call send_target_angles to command the gimbal:
     send_target_to_gimbal();
 }
@@ -90,36 +108,25 @@ bool AP_Mount_Servo::get_attitude_quaternion(Quaternion& att_quat)
 
 // private methods
 
-// update body-frame angle outputs from earth-frame angle targets
-void AP_Mount_Servo::update_angle_outputs(const MountAngleTarget& angle_rad)
+// return the roll and pitch angles to subtract from the setpoint to stabilize the mount
+Vector2f AP_Mount_Servo::get_stabilization_rad(const MountAngleTarget& angle_rad, float yaw_bf_rad) const
 {
-    const AP_AHRS &ahrs = AP::ahrs();
-
-    // get target yaw in body-frame with limits applied
-    const float yaw_bf_rad = constrain_float(angle_rad.get_bf_yaw(), radians(_params.yaw_angle_min), radians(_params.yaw_angle_max));
-
-    // default output to target earth-frame roll and pitch angles, body-frame yaw
-    _angle_bf_output_rad.x = angle_rad.roll;
-    _angle_bf_output_rad.y = angle_rad.pitch;
-    _angle_bf_output_rad.z = yaw_bf_rad;
-
     // do no stabilization in retract or neutral:
     switch (mnt_target.target_type) {
     case MountTargetType::NEUTRAL:
     case MountTargetType::RETRACTED:
-        return;
+        return Vector2f{};
     case MountTargetType::ANGLE:
     case MountTargetType::RATE:
     case MountTargetType::LOCATION:
         break;
     }
 
-    // only have to adjust roll/pitch for body frame in self-stabilising brushless gimbals
     if (!requires_stabilization) {
-        //since this is a shared backend, must call this directly
-        AP_Mount_Backend::adjust_mnt_target_if_RP_locked();
-        return;
+        return Vector2f{};
     }
+
+    const AP_AHRS &ahrs = AP::ahrs();
 
     // retrieve lean angles from ahrs
     Vector2f ahrs_angle_rad = {ahrs.get_roll_rad(), ahrs.get_pitch_rad()};
@@ -130,13 +137,13 @@ void AP_Mount_Servo::update_angle_outputs(const MountAngleTarget& angle_rad)
     }
 
     // add roll and pitch lean angle correction for earth frame
-    if (angle_rad.roll_is_ef){
-        _angle_bf_output_rad.x -= ahrs_angle_rad.x;
+    Vector2f stabilization_rad;
+    if (angle_rad.roll_is_ef) {
+        stabilization_rad.x += ahrs_angle_rad.x;
     }
-    
-    if (angle_rad.pitch_is_ef){
-        _angle_bf_output_rad.y -= ahrs_angle_rad.y;
-    } 
+    if (angle_rad.pitch_is_ef) {
+        stabilization_rad.y += ahrs_angle_rad.y;
+    }
 
     // lead filter
     const Vector3f &gyro = ahrs.get_gyro();
@@ -144,13 +151,127 @@ void AP_Mount_Servo::update_angle_outputs(const MountAngleTarget& angle_rad)
     if (!is_zero(_params.roll_stb_lead) && fabsf(ahrs.get_pitch_rad()) < M_PI/3.0f) {
         // Compute rate of change of euler roll angle
         float roll_rate = gyro.x + (ahrs.sin_pitch() / ahrs.cos_pitch()) * (gyro.y * ahrs.sin_roll() + gyro.z * ahrs.cos_roll());
-        _angle_bf_output_rad.x -= roll_rate * _params.roll_stb_lead;
+        stabilization_rad.x += roll_rate * _params.roll_stb_lead;
     }
 
     if (!is_zero(_params.pitch_stb_lead)) {
         // Compute rate of change of euler pitch angle
         float pitch_rate = ahrs.cos_pitch() * gyro.y - ahrs.sin_roll() * gyro.z;
-        _angle_bf_output_rad.y -= pitch_rate * _params.pitch_stb_lead;
+        stabilization_rad.y += pitch_rate * _params.pitch_stb_lead;
+    }
+    return stabilization_rad;
+}
+
+// move the yaw setpoint towards the target.  Returns the new setpoint in body-frame, within the travel limits
+float AP_Mount_Servo::update_setpoint_yaw(const MountAngleTarget& target_rad, float max_step_rad)
+{
+    const float yaw_min_rad = radians(_params.yaw_angle_min);
+    const float yaw_max_rad = radians(_params.yaw_angle_max);
+
+    // Use the body-frame error, because a servo cannot turn through +-180 degrees.
+    const float target_bf_rad = constrain_float(target_rad.get_bf_yaw(), yaw_min_rad, yaw_max_rad);
+    float yaw_bf_rad = _setpoint_rad.get_bf_yaw();
+    if (fabsf(yaw_bf_rad - _angle_bf_output_rad.z) > M_PI) {
+        // the vehicle turned the setpoint through +-180 degrees
+        yaw_bf_rad = _angle_bf_output_rad.z;
+    }
+    // the rotation of the vehicle must not move the setpoint past the travel limits
+    yaw_bf_rad = constrain_float(yaw_bf_rad, yaw_min_rad, yaw_max_rad);
+    yaw_bf_rad += constrain_float(target_bf_rad - yaw_bf_rad, -max_step_rad, max_step_rad);
+
+    // Keep the setpoint in the frame of the target, so that the limit does
+    // not act on the rotation of the vehicle.
+    _setpoint_rad.yaw = yaw_bf_rad;
+    _setpoint_rad.yaw_is_ef = false;
+    if (target_rad.yaw_is_ef) {
+        _setpoint_rad.yaw = _setpoint_rad.get_ef_yaw();
+        _setpoint_rad.yaw_is_ef = true;
+    }
+    return yaw_bf_rad;
+}
+
+// return the new setpoint of a roll or pitch axis. min_rad and max_rad are the setpoints at the travel limits
+float AP_Mount_Servo::get_next_setpoint_rad(float setpoint_rad, float target_rad, float min_rad, float max_rad, float max_step_rad) const
+{
+    // If the setpoint is past a travel limit and must move back, start from the travel limit, where
+    // the servo is. Do not change a setpoint that is at the target, because the stabilization can
+    // move the servo to a travel limit and back.
+    if (target_rad > setpoint_rad) {
+        setpoint_rad = MAX(setpoint_rad, MIN(target_rad, min_rad));
+    } else {
+        setpoint_rad = MIN(setpoint_rad, MAX(target_rad, max_rad));
+    }
+    return setpoint_rad + constrain_float(target_rad - setpoint_rad, -max_step_rad, max_step_rad);
+}
+
+// move the roll and pitch setpoints towards the target
+void AP_Mount_Servo::update_setpoint_roll_pitch(const MountAngleTarget& target_rad, const Vector2f& stabilization_rad, float max_step_rad)
+{
+    if (_setpoint_type != mnt_target.target_type ||
+        _setpoint_rad.roll_is_ef != target_rad.roll_is_ef ||
+        _setpoint_rad.pitch_is_ef != target_rad.pitch_is_ef) {
+        // The stabilization can start or stop here. Start from the output angle to prevent a step.
+        // The yaw has no stabilization term, so it does not need this.
+        _setpoint_rad.roll = _angle_bf_output_rad.x + stabilization_rad.x;
+        _setpoint_rad.pitch = _angle_bf_output_rad.y + stabilization_rad.y;
+    }
+    // the travel limits apply to the output, which is the setpoint minus the stabilization
+    _setpoint_rad.roll = get_next_setpoint_rad(_setpoint_rad.roll, target_rad.roll,
+                                               radians(_params.roll_angle_min) + stabilization_rad.x,
+                                               radians(_params.roll_angle_max) + stabilization_rad.x,
+                                               max_step_rad);
+    _setpoint_rad.pitch = get_next_setpoint_rad(_setpoint_rad.pitch, target_rad.pitch,
+                                                radians(_params.pitch_angle_min) + stabilization_rad.y,
+                                                radians(_params.pitch_angle_max) + stabilization_rad.y,
+                                                max_step_rad);
+    _setpoint_rad.roll_is_ef = target_rad.roll_is_ef;
+    _setpoint_rad.pitch_is_ef = target_rad.pitch_is_ef;
+    _setpoint_type = mnt_target.target_type;
+}
+
+// update body-frame angle outputs from earth-frame angle targets
+void AP_Mount_Servo::update_angle_outputs(const MountAngleTarget& angle_rad)
+{
+    const uint32_t now_us = AP_HAL::micros();
+    const float dt = MIN((now_us - _setpoint_update_us) * 1.0e-6f, 0.1f);
+    _setpoint_update_us = now_us;
+
+    // Without a limit, the setpoint is the target. Do not limit neutral and
+    // retract, so that the mount gets there as fast as possible.
+    // On an RC failsafe, the mount can go to neutral with an angle target.
+    const bool neutral_on_rc_failsafe = get_mode() == Mode::RC_TARGETING &&
+        option_set(Options::NEUTRAL_ON_RC_FS) && rc().in_rc_failsafe();
+    const bool limit = _setpoint_initialised && is_positive(_params.slew_rate_degs) &&
+        mnt_target.target_type != MountTargetType::NEUTRAL &&
+        mnt_target.target_type != MountTargetType::RETRACTED &&
+        !neutral_on_rc_failsafe;
+    const float max_step_rad = radians(_params.slew_rate_degs) * dt;
+    _setpoint_initialised = true;
+
+    // The roll and pitch stabilization depends on the yaw of the mount, so update the yaw first.
+    float yaw_bf_rad;
+    if (limit) {
+        yaw_bf_rad = update_setpoint_yaw(angle_rad, max_step_rad);
+    } else {
+        _setpoint_rad = angle_rad;
+        _setpoint_type = mnt_target.target_type;
+        yaw_bf_rad = constrain_float(angle_rad.get_bf_yaw(), radians(_params.yaw_angle_min), radians(_params.yaw_angle_max));
+    }
+    const Vector2f stabilization_rad = get_stabilization_rad(angle_rad, yaw_bf_rad);
+    if (limit) {
+        update_setpoint_roll_pitch(angle_rad, stabilization_rad, max_step_rad);
+    }
+
+    _angle_bf_output_rad.x = _setpoint_rad.roll - stabilization_rad.x;
+    _angle_bf_output_rad.y = _setpoint_rad.pitch - stabilization_rad.y;
+    _angle_bf_output_rad.z = yaw_bf_rad;
+
+    // only have to adjust roll/pitch for body frame in self-stabilising brushless gimbals
+    if (!requires_stabilization &&
+        mnt_target.target_type != MountTargetType::NEUTRAL &&
+        mnt_target.target_type != MountTargetType::RETRACTED) {
+        //since this is a shared backend, must call this directly
+        AP_Mount_Backend::adjust_mnt_target_if_RP_locked();
     }
 }
 
