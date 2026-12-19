@@ -112,6 +112,9 @@ public:
     // get_alt_min() - returns the altitude above terrain below which the sensor cannot focus
     float get_alt_min() const { return constrain_float(_alt_min, 0, 5); }
 
+    // set the default FLOW_ALT_MIN, which applies unless the user has set it, and send the value to the GCS
+    void set_alt_min_default(float alt_min_m) { _alt_min.set_default(alt_min_m); _alt_min.notify(); }
+
     struct OpticalFlow_state {
         uint8_t  surface_quality;   // image quality (below TBD you can't trust the dx,dy values returned)
         Vector2f flowRate;          // optical flow angular rate in rad/sec measured about the X and Y body axis. A RH rotation about a sensor axis produces a positive rate.

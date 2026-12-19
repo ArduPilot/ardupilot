@@ -26,6 +26,19 @@ void Copter::read_rangefinder(void)
 {
     rangefinder.update();
 
+#if AP_OPTICALFLOW_ENABLED
+    // set once, before arming so the limit does not change in flight, and not at initialisation, as a DroneCAN
+    // range finder has no backend, and so no ground clearance, until it first reports
+    if (!flow_alt_min_default_set && !motors->armed() && optflow.enabled() &&
+        (rangefinder.find_instance(ROTATION_PITCH_270) != nullptr)) {
+        // just above the range held on the ground: enough for a copter resting tilted by up to 48 degrees at the
+        // default 0.1 m clearance (25 at 0.5 m), while one flying more than 5 cm above its clearance keeps its flow
+        static constexpr float FLOW_ALT_MIN_ABOVE_GNDCLR_M = 0.05f;
+        optflow.set_alt_min_default(rangefinder.ground_clearance_orient(ROTATION_PITCH_270) + FLOW_ALT_MIN_ABOVE_GNDCLR_M);
+        flow_alt_min_default_set = true;
+    }
+#endif
+
     rangefinder_state.update();
     rangefinder_up_state.update();
 
