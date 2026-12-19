@@ -7558,7 +7558,7 @@ return update()
         requirements = set([
             Requirement('v_acc', 50000),
             Requirement('h_acc', 50000),
-            Requirement('vel_acc', 1000),
+            Requirement('vel_acc', 10000),
             Requirement('vel', 10000),
         ])
         low_sats_seen = False
@@ -7582,6 +7582,14 @@ return update()
 
             if len(requirements) == 0 and low_sats_seen and seen_bad_loc:
                 break
+
+    def GPSSpeedAccuracy(self):
+        '''the simulated u-blox reports the speed accuracy it is set to'''
+        self.wait_ready_to_arm()
+        self.set_parameter("SIM_GPS1_VERR_X", 0.5)
+        # GPS_RAW_INT carries it in mm/s
+        self.wait_message_field_values('GPS_RAW_INT', {'vel_acc': 500}, epsilon=1, timeout=10)
+        self.set_parameter("SIM_GPS1_VERR_X", 0)
 
     def BatteryInvalid(self):
         '''check Battery prearms report useful data to user'''
@@ -8780,6 +8788,7 @@ return update()
             self.RCModeChannelOptionConflict,
             self.ClearMission,
             self.JammingSimulation,
+            self.GPSSpeedAccuracy,
             self.BatteryInvalid,
             self.REQUIRE_LOCATION_FOR_ARMING,
             self.AHRSOptionsDCMFallback,
