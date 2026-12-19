@@ -16398,6 +16398,7 @@ return update, 200
         self.set_parameter("FLTMODE_GCSBLOCK", 0)
 
         self.start_subtest("RC option enters Auto RTL")
+        self.change_mode('GUIDED')
         self.set_parameter("RC9_OPTION", 99)  # AUTO RTL
         self.set_rc(9, 2000)
         self.wait_mode(PLANE_MODE_AUTO_RTL)
