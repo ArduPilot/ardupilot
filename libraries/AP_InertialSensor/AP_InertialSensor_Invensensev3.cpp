@@ -288,6 +288,37 @@ void AP_InertialSensor_Invensensev3::fifo_reset()
     notify_gyro_fifo_reset(gyro_instance);
 }
 
+#if AP_INERTIALSENSOR_GYRO_NOISE_CHECK_ENABLED
+// see header for the per-variant densities and datasheet references
+float AP_InertialSensor_Invensensev3::expected_gyro_noise_dps() const
+{
+    const float bw_root = sqrtf(gyro_noise_bw_hz);
+    switch (inv3_type) {
+    case Invensensev3_Type::ICM42688:
+        return 0.0028f * bw_root;
+    case Invensensev3_Type::ICM42605:
+    case Invensensev3_Type::IIM42652:
+    case Invensensev3_Type::ICM45686:
+        return 0.0038f * bw_root;
+    case Invensensev3_Type::ICM40609:
+        return 0.0045f * bw_root;
+    case Invensensev3_Type::IIM42653:
+        return 0.005f * bw_root;
+    case Invensensev3_Type::ICM56686:
+#if HAL_INS_HIGHRES_SAMPLE
+        if (highres_sampling) {
+            return 0.0025f * bw_root;
+        }
+#endif
+        return 0.0045f * bw_root;
+    case Invensensev3_Type::ICM40605:
+    case Invensensev3_Type::ICM42670:
+        break;
+    }
+    return 0;
+}
+#endif
+
 // see header for the per-variant rationale and datasheet references
 float AP_InertialSensor_Invensensev3::gyro_bias_limit_rads() const
 {
@@ -873,6 +904,7 @@ void AP_InertialSensor_Invensensev3::set_filter_and_scaling(void)
 
     // AAF at ~1/4 of 1Khz by default for gyros- 258Hz
     // AAF at 213Hz for accels
+    uint16_t aaf_hz = 258;
     uint8_t aaf_delt = 6, accel_aaf_delt = 5;
     uint16_t aaf_deltsqr = 36, accel_aaf_deltsqr = 25;
     uint8_t aaf_bitshift = 10, accel_aaf_bitshift = 10;
@@ -880,6 +912,7 @@ void AP_InertialSensor_Invensensev3::set_filter_and_scaling(void)
     // limited filtering on ICM-42605
     if (inv3_type == Invensensev3_Type::ICM42605) {
         // 249Hz AAF gyros
+        aaf_hz = 249;
         aaf_delt = 21;
         aaf_deltsqr = 440;
         aaf_bitshift = 6;
@@ -906,12 +939,14 @@ void AP_InertialSensor_Invensensev3::set_filter_and_scaling(void)
                     case 2000: // 2KHz
                         odr_config = 0x05;
                         // 507Hz AAF
+                        aaf_hz = 507;
                         aaf_delt = 47;
                         aaf_deltsqr = 2208;
                         aaf_bitshift = 4;
                         break;
                     case 4000: // 4KHz
                         // 995Hz AAF
+                        aaf_hz = 995;
                         aaf_delt = 63;
                         aaf_deltsqr = 3968;
                         aaf_bitshift = 3;
@@ -919,6 +954,7 @@ void AP_InertialSensor_Invensensev3::set_filter_and_scaling(void)
                         break;
                     case 8000: // 8Khz
                         // 995Hz AAF
+                        aaf_hz = 995;
                         aaf_delt = 63;
                         aaf_deltsqr = 3968;
                         aaf_bitshift = 3;
@@ -933,6 +969,7 @@ void AP_InertialSensor_Invensensev3::set_filter_and_scaling(void)
                     case 2000: // 2KHz
                         odr_config = 0x05;
                         // 536Hz AAF
+                        aaf_hz = 536;
                         aaf_delt = 12;
                         aaf_deltsqr = 144;
                         aaf_bitshift = 8;
@@ -940,6 +977,7 @@ void AP_InertialSensor_Invensensev3::set_filter_and_scaling(void)
                     case 4000: // 4KHz
                         odr_config = 0x04;
                         // 997Hz AAF
+                        aaf_hz = 997;
                         aaf_delt = 21;
                         aaf_deltsqr = 440;
                         aaf_bitshift = 6;
@@ -947,6 +985,7 @@ void AP_InertialSensor_Invensensev3::set_filter_and_scaling(void)
                     case 8000: // 8Khz
                         odr_config = 0x03;
                         // 997Hz AAF
+                        aaf_hz = 997;
                         aaf_delt = 21;
                         aaf_deltsqr = 440;
                         aaf_bitshift = 6;
@@ -958,6 +997,12 @@ void AP_InertialSensor_Invensensev3::set_filter_and_scaling(void)
         }
     }
     sampling_rate_hz = backend_rate_hz; // sampling rate and backend rate are the same
+#if AP_INERTIALSENSOR_GYRO_NOISE_CHECK_ENABLED
+    // the UI filter at ODR/4 follows the AAF; the narrower bounds the noise bandwidth
+    gyro_noise_bw_hz = MIN(aaf_hz, backend_rate_hz / 4);
+#else
+    (void)aaf_hz;
+#endif
 
     // disable gyro and accel as per 12.9 in the ICM-42688 docs
     register_write(INV3REG_PWR_MGMT0, 0x00);
@@ -1085,6 +1130,12 @@ void AP_InertialSensor_Invensensev3::set_filter_and_scaling_icm456xy(void)
         // than the internal 32kHz clock, so 3200Hz becomes 3276.8Hz
         sampling_rate_hz = 3277;
     }
+#endif
+
+#if AP_INERTIALSENSOR_GYRO_NOISE_CHECK_ENABLED
+    // the UI filter is bypassed at reset and the AAF's bandwidth is not stated, so the
+    // Nyquist frequency bounds the noise bandwidth
+    gyro_noise_bw_hz = sampling_rate_hz / 2;
 #endif
 
     // Disable FIFO first. ICM-56686 FIFO_DEPTH 000111 is 2K; 000000 is reserved.

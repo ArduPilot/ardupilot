@@ -521,6 +521,36 @@ uint8_t AP_InertialSensor_LSM6DSV::odr_code_for_rate(uint16_t rate_hz) const
     }
 }
 
+#if AP_INERTIALSENSOR_GYRO_NOISE_CHECK_ENABLED
+// see header for the per-variant densities and datasheet references
+float AP_InertialSensor_LSM6DSV::expected_gyro_noise_dps() const
+{
+    const float bw_root = sqrtf(gyro_noise_bandwidth_hz());
+    switch (_lsm6dsv_type) {
+    case LSM6DSV_Type::LSM6DSV16X:
+    case LSM6DSV_Type::LSM6DSV32X:
+        return 0.0028f * bw_root;
+    case LSM6DSV_Type::LSM6DSK320X:
+        return 0.0038f * bw_root;
+    }
+    return 0;
+}
+
+// the gyro's cutoff at the ODR odr_code_for_rate() sets, estimated from the datasheets'
+// gyroscope LPF2 table: it lists the 7.68kHz family of rates, and the HAODR mode 1 rates
+// the driver uses are 4% above them, so each takes the cutoff of the nearest listed rate
+float AP_InertialSensor_LSM6DSV::gyro_noise_bandwidth_hz() const
+{
+    switch (_backend_rate_hz) {
+    case 8000: return 537.0f;
+    case 4000: return 528.0f;
+    case 2000: return 491.0f;
+    case 1000:
+    default:   return 342.0f;
+    }
+}
+#endif
+
 // calculate the backend sample rate accounting for fast sampling
 // multiplier and loop rate constraints
 uint16_t AP_InertialSensor_LSM6DSV::calculate_backend_rate(uint16_t base_rate_hz) const

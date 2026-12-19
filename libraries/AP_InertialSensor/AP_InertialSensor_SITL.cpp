@@ -207,13 +207,45 @@ void AP_InertialSensor_SITL::generate_accel()
     _publish_temperature(accel_instance, get_temperature());
 }
 
+// the largest noise generate_gyro() always adds to each sample, uniform within this
+static constexpr float GYRO_MIN_NOISE_DPS = 0.04f;
+
+/*
+  gyro samples generate_gyro() averages into each one it delivers: eight with fast sampling
+ */
+uint8_t AP_InertialSensor_SITL::gyro_samples_per_raw() const
+{
+    return enable_fast_sampling(gyro_instance) ? 8 : 1;
+}
+
+#if AP_INERTIALSENSOR_GYRO_NOISE_CHECK_ENABLED
+/*
+  the RMS of the noise generate_gyro() always adds at rest, as delivered: uniform noise up to
+  GYRO_MIN_NOISE_DPS has an RMS a sqrt(3) smaller, it is added twice with no vibration
+  simulated, and averaging cuts it by the root of the number of samples averaged
+ */
+float AP_InertialSensor_SITL::expected_gyro_noise_dps() const
+{
+    const float adds = (sitl->vibe_freq.get().is_zero() && is_zero(sitl->vibe_motor)) ? 2.0f : 1.0f;
+    return GYRO_MIN_NOISE_DPS * sqrtf(adds / (3.0f * gyro_samples_per_raw()));
+}
+
+/*
+  the noise generate_gyro() adds is white up to the Nyquist frequency of the samples it delivers
+ */
+float AP_InertialSensor_SITL::gyro_noise_bandwidth_hz() const
+{
+    return 0.5f * gyro_sample_hz;
+}
+#endif
+
 /*
   generate a gyro sample
  */
 void AP_InertialSensor_SITL::generate_gyro()
 {
     Vector3f gyro_accum;
-    uint8_t nsamples = enable_fast_sampling(gyro_instance) ? 8 : 1;
+    uint8_t nsamples = gyro_samples_per_raw();
 
     const float _gyro_drift = gyro_drift();
     for (uint8_t j = 0; j < nsamples; j++) {
@@ -222,7 +254,7 @@ void AP_InertialSensor_SITL::generate_gyro()
         float r = radians(sitl->state.yawRate) + _gyro_drift;
 
         // minimum gyro noise is less than 1 bit
-        float gyro_noise = radians(0.04f);
+        float gyro_noise = radians(GYRO_MIN_NOISE_DPS);
         constexpr float noise_variation = 0.05f;
         // this smears the individual motor peaks somewhat emulating physical motors
         constexpr float freq_variation = 0.12f;

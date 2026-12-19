@@ -16,6 +16,18 @@ public:
     void start(void) override;
     bool update() override;
 
+#if AP_INERTIALSENSOR_GYRO_NOISE_CHECK_ENABLED
+    // the ASM330LHH's typical rate noise density in DocID031239, 0.005 deg/s/sqrt(Hz), times
+    // the root of the gyro's 1137Hz cutoff at the 3333Hz ODR in its LPF2 table, LPF1 off
+    float expected_gyro_noise_dps() const override {
+        return 0.005f * sqrtf(gyro_noise_bandwidth_hz());
+    }
+    // the gyro's 1137Hz cutoff at the 3333Hz ODR it is set to
+    float gyro_noise_bandwidth_hz() const override {
+        return 1137.0f;
+    }
+#endif
+
     static AP_InertialSensor_Backend *probe(AP_InertialSensor &imu,
                                             AP_HAL::OwnPtr<AP_HAL::Device> dev,
                                             enum Rotation rotation);

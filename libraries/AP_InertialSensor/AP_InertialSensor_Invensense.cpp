@@ -443,6 +443,52 @@ void AP_InertialSensor_Invensense::start()
     periodic_handle = _dev->register_periodic_callback(1000000UL / _gyro_backend_rate_hz, FUNCTOR_BIND_MEMBER(&AP_InertialSensor_Invensense::_poll_data, void));
 }
 
+#if AP_INERTIALSENSOR_GYRO_NOISE_CHECK_ENABLED
+// see header for the per-part densities and datasheet references
+float AP_InertialSensor_Invensense::expected_gyro_noise_dps() const
+{
+    const float bw_root = sqrtf(gyro_noise_bandwidth_hz());
+    switch (_mpu_type) {
+    case Invensense_MPU6000:
+        return 0.005f * bw_root;
+    case Invensense_MPU9250:
+        return 0.01f * bw_root;
+    case Invensense_ICM20608:
+        return 0.008f * bw_root;
+    case Invensense_ICM20602:
+        return 0.004f * bw_root;
+    case Invensense_ICM20601:
+        return 0.013f * bw_root;
+    case Invensense_ICM20789:
+    case Invensense_ICM20689:
+        return 0.006f * bw_root;
+    case Invensense_MPU6500:
+        break;
+    }
+    return 0;
+}
+
+// see header for the per-part bandwidths
+float AP_InertialSensor_Invensense::gyro_noise_bandwidth_hz() const
+{
+    switch (_mpu_type) {
+    case Invensense_MPU6000:
+        return _fast_sampling ? 256.0f : 188.0f;
+    case Invensense_MPU9250:
+        return _fast_sampling ? 250.0f : 184.0f;
+    case Invensense_ICM20608:
+    case Invensense_ICM20602:
+    case Invensense_ICM20601:
+    case Invensense_ICM20789:
+    case Invensense_ICM20689:
+        return _fast_sampling ? 306.6f : 177.0f;
+    case Invensense_MPU6500:
+        break;
+    }
+    return 0;
+}
+#endif
+
 // get a startup banner to output to the GCS
 bool AP_InertialSensor_Invensense::get_output_banner(char* banner, uint8_t banner_len) {
     if (_fast_sampling) {
