@@ -322,6 +322,19 @@ void AP_InertialSensor_BMI088::read_fifo_accel(void)
     // this means that we rarely run read_fifo_accel() without updating the sensor data
     dev_accel->adjust_periodic_callback(accel_periodic_handle, ACCEL_BACKEND_PERIOD_US);
 
+    if (!discarded_first_accel_read) {
+        // the first read holds everything that accumulated since
+        // the FIFO was set up, which can be tens of milliseconds if
+        // the bus thread was asleep; delivering it would make the
+        // samples appear to arrive in a burst and skew the sample
+        // rate estimate, so discard it.  Writing 0xB0
+        // (fifo_flush) to ACC_SOFTRESET resets the FIFO
+        discarded_first_accel_read = true;
+        dev_accel->write_register(REGA_SOFTRESET, 0xB0);
+        notify_accel_fifo_reset(accel_instance);
+        return;
+    }
+
     uint8_t data[fifo_length];
     if (!read_accel_registers(REGA_FIFO_DATA, data, fifo_length)) {
         _inc_accel_error_count(accel_instance);
@@ -420,6 +433,19 @@ void AP_InertialSensor_BMI088::read_fifo_gyro(void)
     // adjust the periodic callback to be synchronous with the incoming data
     // this means that we rarely run read_fifo_gyro() without updating the sensor data
     dev_gyro->adjust_periodic_callback(gyro_periodic_handle, GYRO_BACKEND_PERIOD_US);
+
+    if (!discarded_first_gyro_read) {
+        // the first read holds everything that accumulated since
+        // the FIFO was set up, which can be tens of milliseconds if
+        // the bus thread was asleep; delivering it would make the
+        // samples appear to arrive in a burst and skew the sample
+        // rate estimate, so discard it.  Writing
+        // FIFO_CONFIG_1 clears the FIFO and its overrun flag
+        discarded_first_gyro_read = true;
+        dev_gyro->write_register(REGG_FIFO_CONFIG_1, 0x40, true);
+        notify_gyro_fifo_reset(gyro_instance);
+        goto check_next;
+    }
 
     if (!dev_gyro->read_registers(REGG_FIFO_DATA, (uint8_t *)data, num_frames*6)) {
         _inc_gyro_error_count(gyro_instance);
