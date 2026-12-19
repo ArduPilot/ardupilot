@@ -398,8 +398,10 @@ struct PACKED log_Radio {
 struct PACKED log_PID {
     LOG_PACKET_HEADER;
     uint64_t time_us;
+    float   target_raw;
     float   target;
     float   actual;
+    float   error_raw;
     float   error;
     float   P;
     float   I;
@@ -664,10 +666,10 @@ struct PACKED log_VER {
 // UNIT messages define units which can be referenced by FMTU messages
 // FMTU messages associate types (e.g. centimeters/second/second) to FMT message fields
 
-#define PID_LABELS "TimeUS,Tar,Act,Err,P,I,D,FF,DFF,Dmod,SRate,Flags"
-#define PID_FMT    "QffffffffffB"
-#define PID_UNITS  "s-----------"
-#define PID_MULTS  "F-----------"
+#define PID_LABELS "TimeUS,TarRaw,Tar,Act,ErrRaw,Err,P,I,D,FF,DFF,Dmod,SRate,Flags"
+#define PID_FMT    "QffffffffffffB"
+#define PID_UNITS  "s-------------"
+#define PID_MULTS  "F-------------"
 
 // @LoggerMessage: ADSB
 // @Description: Automatic Dependent Serveillance - Broadcast detected vehicle information
@@ -856,8 +858,10 @@ struct PACKED log_VER {
 // @LoggerMessage: PIDW
 // @Description: Proportional/Integral/Derivative gain values for wheel rate
 // @Field: TimeUS: Time since system startup
+// @Field: TarRaw: desired value before target filtering, NaN if not available
 // @Field: Tar: desired value
 // @Field: Act: achieved value
+// @Field: ErrRaw: error between target and achieved before error filtering, NaN if not available
 // @Field: Err: error between target and achieved
 // @Field: P: proportional part of PID
 // @Field: I: integral part of PID
