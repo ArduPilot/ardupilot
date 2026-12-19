@@ -357,6 +357,14 @@ private:
 #endif // OSD_ENABLED
 
 #if OSD_PARAM_ENABLED
+// the OSD parameter value name tables are packed to save flash, except
+// on Apple, whose arm64 linker refuses the unaligned pointers in them
+#if defined(__APPLE__)
+#define AP_OSD_TABLE_PACKED
+#else
+#define AP_OSD_TABLE_PACKED PACKED
+#endif  // defined(__APPLE__)
+
 /*
   class to hold one setting
  */
@@ -401,8 +409,30 @@ public:
         float min_value;
         float max_value;
         float increment;
-        uint8_t values_max;
-        const char** values;
+        // longest name, including the terminating null
+        static constexpr uint8_t NAME_BUF_LEN = 17;
+        // name for value, or nullptr if it has none.  A name may be
+        // formatted into buf, which is returned
+        virtual const char *name_for_value(uint8_t value, char *buf, uint8_t buflen) const = 0;
+        // a value and its name
+        struct AP_OSD_TABLE_PACKED NamedValue {
+            uint8_t value;
+            const char *name;
+        };
+        // a run of values named by formatting a number into fmt
+        struct AP_OSD_TABLE_PACKED NumberedName {
+            uint8_t first;
+            uint8_t last;
+            uint8_t number;     // the number given to first
+            const char *fmt;
+        };
+        // look value up in names, then in the numbered runs, formatting into buf
+        static const char *name_from_tables(const NamedValue *names, uint8_t num_names,
+                                            const NumberedName *numbered, uint8_t num_numbered,
+                                            uint8_t value, char *buf, uint8_t buflen);
+    protected:
+        constexpr ParamMetadata(float min, float max, float incr)
+            : min_value(min), max_value(max), increment(incr) {}
     };
 
     // compact structure used to hold default values for static initialization
@@ -412,7 +442,16 @@ public:
         Type type;
     };
 
-    static const ParamMetadata _param_metadata[];
+    // tables for the types whose names belong to the vehicle, defined
+    // at compile time by Copter and Plane
+    struct VehicleMetadata {
+        const ParamMetadata &servo_function;
+        const ParamMetadata &flight_mode;
+        const ParamMetadata &failsafe_action;
+        const ParamMetadata &failsafe_action_1;
+        const ParamMetadata &failsafe_action_2;
+    };
+    static const VehicleMetadata vehicle_metadata;
 
     AP_OSD_ParamSetting() {};
     AP_OSD_ParamSetting(uint8_t param_number);
@@ -435,9 +474,7 @@ public:
     void guess_ranges(bool force = false);
     void save_as_new();
 
-    const ParamMetadata* get_custom_metadata() const {
-        return (_type > 0 ? &_param_metadata[_type - 1] : nullptr);
-    }
+    const ParamMetadata* get_custom_metadata() const;
 
     // User settable parameters
     static const struct AP_Param::GroupInfo var_info[];
