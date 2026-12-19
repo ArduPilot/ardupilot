@@ -393,6 +393,9 @@ public:
     // Sailboat functions
     Sailboat sailboat;
 
+    // tip-over warning
+    TipCheck tip_check;
+
 #if AP_OAPATHPLANNER_ENABLED
     // object avoidance path planning
     AP_OAPathPlanner oa;
