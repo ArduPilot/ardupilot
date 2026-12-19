@@ -230,8 +230,8 @@ bool Vector2<T>::circle_segment_intersection(const Vector2<T>& seg_start, const 
     }
 
     const T delta_sqrt = sqrtF(delta);
-    const T t1 = (-b + delta_sqrt) / (2.0f * a);
-    const T t2 = (-b - delta_sqrt) / (2.0f * a);
+    const T t1 = (-b - delta_sqrt) / (2.0f * a);
+    const T t2 = (-b + delta_sqrt) / (2.0f * a);
 
     // Three hit cases:
     //          -o->             --|-->  |            |  --|->
