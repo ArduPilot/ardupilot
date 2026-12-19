@@ -1410,6 +1410,61 @@ uint32_t AP_InertialSensor::get_accel_clip_count(uint8_t instance) const
     return _accel_clip_count[instance];
 }
 
+#if AP_INERTIALSENSOR_CLIP_WARNING_ENABLED
+// share of its samples an accelerometer clips on in a check before it counts as clipping. Of 1412
+// logged armed periods (35 hours) this warned in 17 to 20, depending on when the checks fell. 0.5%
+// warned in 19 to 26, up to 6 of them scripted aerobatics, and 2% in 12 to 15
+static constexpr float CLIP_WARNING_FRACTION = 0.01f;
+
+// checks in a row. At 1Hz 4 never warn of 2 seconds of clipping or less and always warn of 5, wherever
+// the checks fall. 3 could warn of little over 1 second, and did of up to 6 scripted aerobatics
+static constexpr uint8_t CLIP_WARNING_CHECKS = 4;
+
+// interval between warnings, as for Copter's EKF variance warning
+static constexpr uint32_t CLIP_WARNING_INTERVAL_MS = 30000;
+
+/*
+  Warn the user if an accelerometer in use clips for seconds on end while
+  armed. An EKF lane using it integrates a wrong acceleration meanwhile, and
+  nothing downstream can recover what the sensor did not measure.
+
+  The limit is a share of the samples, not a number of clips, as a sensor
+  sampled at 4kHz counts four times the clips of one sampled at 1kHz. The
+  older Invensense drivers count a clip for each FIFO read with one in it, so
+  with fast sampling they reach the limit with up to four times fewer clipped
+  samples. One warning covers all the accelerometers, since the user does the
+  same about any of them.
+ */
+void AP_InertialSensor::update_clip_warning()
+{
+    const bool armed = hal.util->get_soft_armed();
+    // the first check after arming also has clips from before it
+    const bool armed_since_last_check = armed && _clip_warning.was_armed;
+    _clip_warning.was_armed = armed;
+    for (uint8_t i = 0; i < get_accel_count(); i++) {
+        const uint32_t clips = _accel_clip_count[i] - _clip_warning.last_count[i];
+        _clip_warning.last_count[i] += clips;
+        if (!armed_since_last_check || !use_accel(i) || clips <= CLIP_WARNING_FRACTION * _accel_raw_sample_rates[i]) {
+            _clip_warning.checks[i] = 0;
+            continue;
+        }
+        if (_clip_warning.checks[i] < CLIP_WARNING_CHECKS) {
+            _clip_warning.checks[i]++;
+        }
+        if (_clip_warning.checks[i] < CLIP_WARNING_CHECKS) {
+            continue;
+        }
+        const uint32_t now_ms = AP_HAL::millis();
+        if (_clip_warning.last_warn_ms != 0 &&
+            !AP_HAL::timeout_expired(_clip_warning.last_warn_ms, now_ms, CLIP_WARNING_INTERVAL_MS)) {
+            continue;
+        }
+        _clip_warning.last_warn_ms = now_ms;
+        GCS_SEND_TEXT(MAV_SEVERITY_CRITICAL, "IMU%u accel clipping, check vibration", unsigned(i));
+    }
+}
+#endif // AP_INERTIALSENSOR_CLIP_WARNING_ENABLED
+
 // get_gyro_health_all - return true if all gyros are healthy
 bool AP_InertialSensor::get_gyro_health_all(void) const
 {
