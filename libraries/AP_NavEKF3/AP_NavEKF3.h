@@ -343,6 +343,15 @@ public:
     // prefer as primary the core running on IMU imu_index until reboot, returning false if refused
     bool setPrimaryIMU(uint8_t imu_index);
 
+    // true if the core setPrimaryIMU() would choose for IMU imu_index is its own and healthy
+    bool hasHealthyCoreOnIMU(uint8_t imu_index) const;
+
+    // true if the primary can move to the core on IMU imu_index for its IMU alone, and be saved
+    bool canChoosePrimaryByIMU(uint8_t imu_index) const;
+
+    // save the core setPrimaryIMU() chose as EK3_PRIMARY, so it is kept across reboots
+    void savePrimaryCore() { _primary_core.set_and_save(getUserPrimary()); }
+
     // write EKF information to on-board logs
     void Log_Write();
 

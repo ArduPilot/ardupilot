@@ -1190,6 +1190,51 @@ uint8_t NavEKF3::getUserPrimary() const
     return user_primary < num_cores ? user_primary : 0;
 }
 
+// true if the core setPrimaryIMU() would choose for IMU imu_index was started on it, rather than
+// fallen back to it from another IMU, and is healthy
+bool NavEKF3::hasHealthyCoreOnIMU(uint8_t imu_index) const
+{
+    for (uint8_t i = 0; i < num_cores; i++) {
+        if (core[i].usingIMU(imu_index)) {
+            return coreImuIndex[i] == imu_index && core[i].healthy();
+        }
+    }
+    return false;
+}
+
+// true if the primary can move to the core on IMU imu_index for its IMU alone, and be saved. With
+// EK3_AFFINITY set, or a source set per core (EK3_SRC_OPTIONS bit 3), the cores differ in other
+// sensors or sources too, and EK3_MAG_MASK, EK3_GSF_USE_MASK and the GSF yaw estimators the cores
+// started with can give two cores different compass fusion or yaw recovery, so a change of core
+// changes those; with EK3_OPTIONS bit 1 the core chosen is held whatever its health. EK3_PRIMARY is
+// saved as a core number, which an EK3_IMU_MASK changed since the cores started would put on
+// another IMU at the next boot
+bool NavEKF3::canChoosePrimaryByIMU(uint8_t imu_index) const
+{
+    if (_affinity != 0 || sources.source_per_core_enabled() || option_is_enabled(Option::ManualLaneSwitch)) {
+        return false;
+    }
+    uint8_t core_index = num_cores;
+    uint8_t started_mask = 0;
+    for (uint8_t i = 0; i < num_cores; i++) {
+        started_mask |= 1U << coreImuIndex[i];
+        if (coreImuIndex[i] == imu_index) {
+            core_index = i;
+        }
+    }
+    if (core_index >= num_cores || started_mask != uint8_t(_imuMask.get())) {
+        return false;
+    }
+    const auto same_as_primary = [&](uint8_t per_core_mask) {
+        return ((per_core_mask >> core_index) & 1U) == ((per_core_mask >> primary) & 1U);
+    };
+    // a core makes its GSF yaw estimator as it starts, so the cores' estimators decide now, and
+    // EK3_GSF_RUN_MASK, which a pending edit may have changed, at the next boot
+    const bool has_gsf = core[core_index].get_yawEstimator() != nullptr;
+    return same_as_primary(_magMask) && same_as_primary(_gsfUseMask) && same_as_primary(_gsfRunMask) &&
+           has_gsf == (core[primary].get_yawEstimator() != nullptr);
+}
+
 // Check basic filter health metrics and return a consolidated health status
 bool NavEKF3::healthy(void) const
 {
