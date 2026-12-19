@@ -167,6 +167,14 @@ template <typename T>
 T wrap_PI(const T radian);
 
 /*
+  wrap an angle in radians to -PI ~ PI, returning an angle already in that range unchanged. wrap_PI() rounds a
+  negative angle to the float resolution at 2*PI, so a sum of small angles kept in range with it loses its
+  negative steps
+ */
+template <typename T>
+T wrap_PI_exact(const T radian);
+
+/*
  * Constrain a value to be within the range: low and high
  */
 template <typename T>

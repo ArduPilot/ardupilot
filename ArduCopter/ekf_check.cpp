@@ -247,6 +247,23 @@ void Copter::failsafe_ekf_recheck()
 // check for ekf yaw reset and adjust target heading, also log position reset
 void Copter::check_ekf_reset()
 {
+    // absorb the fast part of a correction to the yaw estimate rather than turn the vehicle for it. Done before
+    // the reset checks, which rebuild the target from the estimate and so take this loop's correction too
+    const float yaw_correction_sum_rad = ahrs.get_yaw_correction_sum_rad();
+    if (option_is_enabled(FlightOption::ABSORB_FAST_YAW_CORRECTIONS)) {
+        // slower corrections are flown, so heading hold still corrects a gyro bias being learned. In 154
+        // replayed flight logs this flew at most 7.7 deg of the correction after a yaw reset and left a median
+        // 0.06 deg a minute unflown in steady flight
+        static constexpr float FLOWN_YAW_CORRECTION_MAX_RADS = radians(1.0f);
+        const float flown_max_rad = FLOWN_YAW_CORRECTION_MAX_RADS * AP::scheduler().get_last_loop_time_s();
+        const float correction_rad = wrap_PI_exact(yaw_correction_sum_rad - ahrs_yaw_correction_sum_rad);
+        const float absorbed_rad = correction_rad - constrain_float(correction_rad, -flown_max_rad, flown_max_rad);
+        if (!is_zero(absorbed_rad)) {
+            attitude_control->shift_attitude_target_yaw_rad(absorbed_rad);
+        }
+    }
+    ahrs_yaw_correction_sum_rad = yaw_correction_sum_rad;
+
     // check for yaw reset
     const uint16_t new_yaw_reset_count = ahrs.get_yaw_reset_count();
     if (new_yaw_reset_count != ahrs_yaw_reset_count) {

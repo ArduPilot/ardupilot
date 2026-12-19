@@ -280,6 +280,18 @@ template float wrap_PI<float>(const float radian);
 template double wrap_PI<double>(const double radian);
 
 template <typename T>
+T wrap_PI_exact(const T radian)
+{
+    if (radian > T(-M_PI) && radian <= T(M_PI)) {
+        return radian;
+    }
+    return wrap_PI(radian);
+}
+
+template float wrap_PI_exact<float>(const float radian);
+template double wrap_PI_exact<double>(const double radian);
+
+template <typename T>
 T constrain_value_line(const T amt, const T low, const T high, uint32_t line)
 {
     // the check for NaN as a float prevents propagation of floating point
