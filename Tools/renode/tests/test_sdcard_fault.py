@@ -210,6 +210,7 @@ def run_boot(args, root, name, output_dir, fault, state_dir=None):
         watch = FlightWatch(name)
         watch.max_gap_ms = MAX_GROUND_GAP_MS
         texts = set()
+        ready = False
         ready_ms = None
         sys_status = None
         interval_file_messages = 0
@@ -221,16 +222,21 @@ def run_boot(args, root, name, output_dir, fault, state_dir=None):
             if message.get_type() == 'STATUSTEXT':
                 if message.severity <= COMPARED_SEVERITY:
                     texts.add(re.sub(r'[0-9][0-9.]*', '#', message.text))
-                if ready_ms is None and 'ArduPilot Ready' in message.text:
-                    ready_ms = watch.last_boot_ms
+                if 'ArduPilot Ready' in message.text:
+                    if ready:
+                        raise RuntimeError('%s: vehicle rebooted after boot completed' % name)
+                    ready = True
                     # setup may delay telemetry; watch the main loop from here
                     watch.last_attitude_ms = None
-                    print('%s: boot completed at %u ms' % (name, ready_ms), flush=True)
             elif message.get_type() == 'SYS_STATUS':
                 sys_status = message
             elif message.get_type() == 'AUTOPILOT_VERSION':
                 interval_file_messages += 1
             watch.update(message)
+            if ready and ready_ms is None and hasattr(message, 'time_boot_ms'):
+                # the text has no timestamp, and may be the first message sent
+                ready_ms = message.time_boot_ms
+                print('%s: boot completed at %u ms' % (name, ready_ms), flush=True)
         if sys_status is None:
             raise RuntimeError('%s: no SYS_STATUS received' % name)
         if fault is not None:
@@ -473,15 +479,17 @@ class FlightWatch:
             raise RuntimeError('%s: vehicle rebooted, time_boot_ms went %u -> %u' %
                                (self.name, self.last_boot_ms, boot_ms))
         self.last_boot_ms = max(self.last_boot_ms, boot_ms)
-        if message_type != 'ATTITUDE':
-            return
-        if self.last_attitude_ms is not None:
-            gap = boot_ms - self.last_attitude_ms
+        if self.last_attitude_ms is None:
+            self.last_attitude_ms = boot_ms
+        # checked on every timestamped message, so that ATTITUDE never
+        # arriving or stopping for good is also a stall
+        gap = boot_ms - self.last_attitude_ms
+        if gap > self.max_gap_ms:
+            raise RuntimeError('%s: main loop stalled for %u ms at %u ms' %
+                               (self.name, gap, boot_ms))
+        if message_type == 'ATTITUDE':
             self.max_attitude_gap_ms = max(self.max_attitude_gap_ms, gap)
-            if gap > self.max_gap_ms:
-                raise RuntimeError('%s: main loop stalled for %u ms at %u ms' %
-                                   (self.name, gap, boot_ms))
-        self.last_attitude_ms = boot_ms
+            self.last_attitude_ms = boot_ms
 
 
 def run_flight_scenario(args, root, name, output_dir):
@@ -603,10 +611,15 @@ def run_flight_scenario(args, root, name, output_dir):
         connection.mav.log_request_list_send(
             connection.target_system, connection.target_component, 0, 0xFFFF)
         landed_ms = watch.last_boot_ms
+        log_list_answered = False
         while watch.last_boot_ms < landed_ms + AFTER_LANDING_MS:
-            watch.update(flight.recv_any(
-                connection, renode, renode_log, physics, physics_log, deadline))
+            message = flight.recv_any(
+                connection, renode, renode_log, physics, physics_log, deadline)
+            watch.update(message)
+            log_list_answered |= message.get_type() == 'LOG_ENTRY'
         check_fault_triggered(client, name)
+        if not log_list_answered:
+            raise RuntimeError('%s: log list request not answered' % name)
         print('%s: passed, longest main loop gap %u ms in flight, %u ms '
               'after landing' % (name, flight_gap_ms, watch.max_attitude_gap_ms),
               flush=True)
