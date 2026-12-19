@@ -75,6 +75,9 @@ static const PathTest path_tests[] = {
     {"I2_deep",   62.8319, 10, 0,    5,  10,  100,    10.0f, 0.24999982f, 0.25000018f, 1.25000024f, 0.25000018f},
     {"I3_v0p",    62.8319, 10, 2,    5,  10,  100,    10.0f, 0.24999982f, 0.25000018f, 0.85000020f, 0.25000018f},
     {"I4_lowAm",  62.8319, 10, 0,    3,  5,   100,    10.0f, 0.24999982f, 0.05000019f, 1.11666679f, 0.05000019f},
+
+    // ---- t2 rounding: Vm = V0 + 2*Jm*tj^2 gives Am = Jm*tj, where Am/Jm - tj can round below zero ----
+    {"H5_t2_round", 1,     1,  0,    100, 4.93480253, 1000, 1.0f, 1.57079637f, 0, 0, 0},
 };
 
 // Segment state used to integrate through the profile
@@ -255,8 +258,8 @@ TEST(SCurveCalcPath, constraints)
 static const uint32_t MAX_DRIVE_ITERS = 50000;
 
 // drive a prepared leg to completion, returning the peak horizontal and vertical
-// target speed and the final target position
-struct LegPeak { float speed_xy; float speed_z; Vector3p final_pos; bool finished; };
+// target speed and the final target position and velocity
+struct LegPeak { float speed_xy; float speed_z; Vector3p final_pos; Vector3f final_vel; bool finished; };
 static LegPeak drive_leg(SCurve &leg, const Vector3p &origin)
 {
     SCurve prev, next;
@@ -276,8 +279,421 @@ static LegPeak drive_leg(SCurve &leg, const Vector3p &origin)
         r.speed_z = MAX(r.speed_z, fabsf(vel.z));
     }
     r.final_pos = pos;
+    r.final_vel = vel;
     r.finished = done;
     return r;
+}
+
+// return the target position and velocity of a leg at its current time without advancing it
+static void leg_target_now(SCurve &leg, const Vector3p &origin, Vector3p &pos, Vector3f &vel)
+{
+    SCurve prev, next;
+    prev.init();
+    next.init();
+    Vector3f accel;
+    pos = origin;
+    vel.zero();
+    accel.zero();
+    IGNORE_RETURN(leg.advance_target_along_track(prev, next, 2.0f, 2.0f, false, 0.0f, pos, vel, accel));
+}
+
+// A straight leg before a spline must end at the destination at or below the spline's origin speed
+// (AC_WPNav::set_spline_destination_next_NED_m), or the target steps back at the handoff. These legs are
+// too short to slow from their cruise, so the cruise is lowered before the leg starts, and a started leg keeps its path.
+TEST(SCurveTrack, destination_speed_before_spline)
+{
+    // Copter defaults
+    const float speed_xy = 10.0f, speed_up = 2.5f, speed_down = 1.5f;
+    const float accel_xy = 2.5f, accel_z = 1.0f, accel_c = 5.0f;
+    const float jerk_max = 1.0f, snap_max = jerk_max * M_PI / (2.0f * 0.2f);
+    const Vector3p origin{0, 0, -20};
+    const float dt = 0.0025f;
+
+    const struct {
+        float length;       // leg length
+        float origin_speed; // speed at the origin
+        float dest_speed;   // speed requested at the destination
+        float time_flown;   // time flown along the leg before the destination speed is set
+        bool stops;         // started, so the leg keeps its path, which stops
+    } cases[] = {
+        {  10.0f, 0.0f, 0.5f, 0.0f, false },
+        {  20.0f, 0.0f, 0.5f, 0.0f, false },
+        {  20.0f, 0.0f, 2.0f, 0.0f, false },
+        {  50.0f, 0.0f, 0.5f, 0.0f, false },
+        {  50.0f, 0.0f, 2.0f, 0.0f, false },
+        { 100.0f, 0.0f, 2.0f, 0.0f, false },    // long enough to slow from the full speed
+        {  20.0f, 3.0f, 2.0f, 0.0f, false },
+        {  50.0f, 0.0f, 2.0f, 1.0f, true },     // acceleration rising
+        {  20.0f, 0.0f, 2.0f, 3.0f, true },     // acceleration falling
+    };
+
+    for (const auto &c : cases) {
+        SCurve leg;
+        leg.calculate_track(origin, origin + Vector3p{c.length, 0, 0}, 0.0f,
+                            speed_xy, speed_up, speed_down,
+                            accel_xy, accel_z, accel_c,
+                            snap_max, jerk_max);
+        if (is_positive(c.origin_speed)) {
+            leg.set_origin_speed_max(c.origin_speed);
+        }
+
+        // fly part of the leg
+        SCurve prev, next;
+        prev.init();
+        next.init();
+        const uint32_t steps = lrintf(c.time_flown / dt);
+        for (uint32_t i = 0; i < steps; i++) {
+            Vector3p pos = origin;
+            Vector3f vel, accel;
+            IGNORE_RETURN(leg.advance_target_along_track(prev, next, 2.0f, 2.0f, false, dt, pos, vel, accel));
+        }
+
+        // the part of the leg already flown must not change
+        Vector3p pos_before, pos_after;
+        Vector3f vel_before, vel_after;
+        leg_target_now(leg, origin, pos_before, vel_before);
+        leg.set_destination_speed_max(c.dest_speed);
+        leg_target_now(leg, origin, pos_after, vel_after);
+        EXPECT_NEAR((float)(pos_after - pos_before).length(), 0.0f, 0.001f) << "length " << c.length << " time " << c.time_flown;
+        EXPECT_NEAR((vel_after - vel_before).length(), 0.0f, 0.001f) << "length " << c.length << " time " << c.time_flown;
+
+        const LegPeak p = drive_leg(leg, origin);
+        EXPECT_TRUE(p.finished);
+        EXPECT_NEAR((float)p.final_pos.x, c.length, 0.02f) << "length " << c.length << " dest speed " << c.dest_speed << " time " << c.time_flown;
+        EXPECT_NEAR(p.final_vel.length(), c.stops ? 0.0f : c.dest_speed, 0.01f) << "length " << c.length << " dest speed " << c.dest_speed << " time " << c.time_flown;
+    }
+}
+
+// set_speed_max on a started 100 m leg at the Copter defaults ending at its 10 m/s cruise, as before a spline. It must end
+// at the destination: at the new speed if that fits, else at its old end speed.
+TEST(SCurveTrack, set_speed_max_ends_at_destination)
+{
+    const float speed_xy = 10.0f, speed_up = 2.5f, speed_down = 1.5f;
+    const float accel_xy = 2.5f, accel_z = 1.0f;
+    const float jerk_max = 1.0f, snap_max = jerk_max * M_PI / (2.0f * 0.2f);
+    const float length = 100.0f;
+    const Vector3p origin{0, 0, -20};
+    const float dt = 0.0025f;
+
+    const struct {
+        float new_speed;    // speed limit set during the leg
+        float dist_left;    // distance left when the new speed limit is set
+        float end_speed;    // expected speed at the destination
+    } cases[] = {
+        { 5.0f, 50.0f,  5.0f },
+        { 5.0f, 40.0f,  5.0f },
+        { 5.0f, 35.0f, 10.0f },     // slowing to 5 m/s needs 35.1 m, so the old end speed is kept
+        { 5.0f, 30.0f, 10.0f },
+        { 1.0f, 35.0f,  1.0f },
+        { 1.0f, 30.0f, 10.0f },
+    };
+
+    for (const auto &c : cases) {
+        SCurve leg, prev, next;
+        prev.init();
+        next.init();
+        leg.calculate_track(origin, origin + Vector3p{length, 0, 0}, 0.0f,
+                            speed_xy, speed_up, speed_down,
+                            accel_xy, accel_z, 0.0f,
+                            snap_max, jerk_max);
+        leg.set_destination_speed_max(speed_xy);
+
+        bool changed = false, done = false;
+        Vector3p pos;
+        Vector3f vel, accel;
+        for (uint32_t i = 0; i < MAX_DRIVE_ITERS && !done; i++) {
+            pos = origin;
+            vel.zero();
+            accel.zero();
+            done = leg.advance_target_along_track(prev, next, 2.0f, 5.0f, true, dt, pos, vel, accel);
+            if (!changed && (float)(pos.x - origin.x) >= length - c.dist_left) {
+                leg.set_speed_max(c.new_speed, speed_up, speed_down);
+                changed = true;
+            }
+        }
+        EXPECT_TRUE(done) << "new speed " << c.new_speed << " left " << c.dist_left;
+        EXPECT_NEAR((float)(pos.x - origin.x), length, 0.01f) << "new speed " << c.new_speed << " left " << c.dist_left;
+        EXPECT_NEAR(vel.length(), c.end_speed, 0.01f) << "new speed " << c.new_speed << " left " << c.dist_left;
+    }
+}
+
+// set_speed_max cutting a 100 m leg at the Copter defaults to 9.9 m/s with 15 m of its 10 m/s cruise left. The cut needs
+// about 8 m, so the leg must cruise at 9.9 m/s before its deceleration and still end at its destination at rest.
+TEST(SCurveTrack, set_speed_max_small_cut_short_cruise)
+{
+    const float speed_xy = 10.0f, speed_up = 2.5f, speed_down = 1.5f;
+    const float accel_xy = 2.5f, accel_z = 1.0f;
+    const float jerk_max = 1.0f, snap_max = jerk_max * M_PI / (2.0f * 0.2f);
+    const float length = 100.0f, new_speed = 9.9f;
+    const float pos_cut = 51.5f;    // the deceleration to rest needs 33.5 m, so 15 m of cruise are left here
+    const float pos_check = 64.0f;  // after the cut and before the deceleration
+    const Vector3p origin{0, 0, -20};
+    const float dt = 0.0025f;
+
+    SCurve leg, prev, next;
+    prev.init();
+    next.init();
+    leg.calculate_track(origin, origin + Vector3p{length, 0, 0}, 0.0f,
+                        speed_xy, speed_up, speed_down,
+                        accel_xy, accel_z, 0.0f,
+                        snap_max, jerk_max);
+
+    bool cut = false, checked = false, done = false;
+    Vector3p pos;
+    Vector3f vel, accel;
+    for (uint32_t i = 0; i < MAX_DRIVE_ITERS && !done; i++) {
+        pos = origin;
+        vel.zero();
+        accel.zero();
+        done = leg.advance_target_along_track(prev, next, 2.0f, 5.0f, false, dt, pos, vel, accel);
+        const float flown = (float)(pos.x - origin.x);
+        if (!cut && (flown >= pos_cut)) {
+            leg.set_speed_max(new_speed, speed_up, speed_down);
+            cut = true;
+        }
+        if (!checked && (flown >= pos_check)) {
+            EXPECT_NEAR(vel.length(), new_speed, 0.01f);
+            checked = true;
+        }
+    }
+    EXPECT_TRUE(checked);
+    EXPECT_TRUE(done);
+    EXPECT_NEAR((float)(pos.x - origin.x), length, 0.001f);
+    EXPECT_NEAR(vel.length(), 0.0f, 0.01f);
+}
+
+// set_speed_max raising the limit at the last moment before the deceleration starts, at Rover limits (AR_WPNav passes a
+// fixed snap of 15 m/s^4). The room left for the deceleration is the difference of two positions far along the leg. On
+// these legs rounding makes it a little shorter than the deceleration the leg already holds, which must still fit, so the
+// leg ends at its destination at rest.
+TEST(SCurveTrack, set_speed_max_at_deceleration_start)
+{
+    const float snap = 15.0f;
+    const Vector3p origin{0, 0, 0};
+
+    const struct {
+        float speed;    // cruise speed
+        float accel;    // acceleration and jerk limit
+        float length;   // leg length
+    } cases[] = {
+        { 0.24f, 0.25f,  90.0f },
+        { 0.31f, 0.82f, 289.5f },
+        { 0.38f, 0.42f, 348.3f },
+        { 0.59f, 0.56f, 260.7f },
+        { 0.64f, 0.38f, 313.1f },
+        { 0.65f, 0.91f, 326.6f },
+    };
+
+    for (const auto &c : cases) {
+        // the deceleration starts once the acceleration and the cruise are flown, and the acceleration from rest covers
+        // half its time at the cruise speed. This time and the leg's own differ by a few float steps of rounding, so the
+        // call is made at each of the 16 float times around it
+        float Jm, tj, t2, t4, t6;
+        SCurve::calculate_path(snap, c.accel, 0.0f, c.accel, c.speed, c.length * 0.5f, Jm, tj, t2, t4, t6);
+        const float t_accel = 4.0f * tj + t2 + t4 + t6;
+        float t_call = t_accel + (c.length - c.speed * t_accel) / c.speed;
+        for (uint8_t i = 0; i < 8; i++) {
+            t_call = nextafterf(t_call, 0.0f);
+        }
+
+        for (uint8_t i = 0; i < 16; i++) {
+            SCurve leg, prev, next;
+            prev.init();
+            next.init();
+            leg.calculate_track(origin, origin + Vector3p{c.length, 0, 0}, 0.0f,
+                                c.speed, 2.5f, 1.5f, c.accel, 1.0f, c.accel,
+                                snap, c.accel);
+
+            Vector3p pos = origin;
+            Vector3f vel, acc;
+            IGNORE_RETURN(leg.advance_target_along_track(prev, next, 2.0f, 5.0f, false, t_call, pos, vel, acc));
+            leg.set_speed_max(c.speed * 1.5f, 2.5f, 1.5f);
+
+            const LegPeak r = drive_leg(leg, origin);
+            EXPECT_TRUE(r.finished) << "length " << c.length << " time " << t_call;
+            EXPECT_NEAR((float)(r.final_pos.x - origin.x), c.length, 0.001f) << "length " << c.length << " time " << t_call;
+            EXPECT_NEAR(r.final_vel.length(), 0.0f, 0.01f) << "length " << c.length << " time " << t_call;
+
+            t_call = nextafterf(t_call, INFINITY);
+        }
+    }
+}
+
+// set_destination_speed_max during a 100 m leg at the Copter defaults, as AC_WPNav::force_stop_at_next_wp can call it at
+// any point. The target must not move: in the cruise the deceleration starts no earlier than the target, so a leg without
+// room for the new end speed keeps its own, and a deceleration that has started keeps the end speed it was built with.
+TEST(SCurveTrack, destination_speed_in_flight)
+{
+    const float speed_xy = 10.0f, speed_up = 2.5f, speed_down = 1.5f;
+    const float accel_xy = 2.5f, accel_z = 1.0f, accel_c = 5.0f;
+    const float jerk_max = 1.0f, snap_max = jerk_max * M_PI / (2.0f * 0.2f);
+    const float length = 100.0f;
+    const Vector3p origin{0, 0, -20};
+    const float dt = 0.0025f;
+
+    const struct {
+        float built_end_speed;  // end speed the leg is built with
+        float dist_flown;       // distance flown when the destination speed is set
+        float dest_speed;       // speed requested at the destination
+        float end_speed;        // expected speed at the destination
+    } cases[] = {
+        { 10.0f, 80.0f, 0.0f, 10.0f },  // cruising before a spline with 20 m left, where a stop needs 33.5 m
+        {  0.0f, 75.0f, 5.0f,  0.0f },  // the deceleration to rest started at 66.5 m
+    };
+
+    for (const auto &c : cases) {
+        SCurve leg;
+        leg.calculate_track(origin, origin + Vector3p{length, 0, 0}, 0.0f,
+                            speed_xy, speed_up, speed_down,
+                            accel_xy, accel_z, accel_c,
+                            snap_max, jerk_max);
+        if (is_positive(c.built_end_speed)) {
+            leg.set_destination_speed_max(c.built_end_speed);
+        }
+
+        // fly the leg to the given distance
+        SCurve prev, next;
+        prev.init();
+        next.init();
+        for (uint32_t i = 0; i < MAX_DRIVE_ITERS; i++) {
+            Vector3p pos = origin;
+            Vector3f vel, accel;
+            IGNORE_RETURN(leg.advance_target_along_track(prev, next, 2.0f, 2.0f, false, dt, pos, vel, accel));
+            if ((float)(pos.x - origin.x) >= c.dist_flown) {
+                break;
+            }
+        }
+
+        // the target must not move
+        Vector3p pos_before, pos_after;
+        Vector3f vel_before, vel_after;
+        leg_target_now(leg, origin, pos_before, vel_before);
+        leg.set_destination_speed_max(c.dest_speed);
+        leg_target_now(leg, origin, pos_after, vel_after);
+        EXPECT_NEAR((float)(pos_after - pos_before).length(), 0.0f, 0.001f) << "flown " << c.dist_flown;
+        EXPECT_NEAR((vel_after - vel_before).length(), 0.0f, 0.001f) << "flown " << c.dist_flown;
+
+        const LegPeak p = drive_leg(leg, origin);
+        EXPECT_TRUE(p.finished) << "flown " << c.dist_flown;
+        EXPECT_NEAR((float)(p.final_pos.x - origin.x), length, 0.02f) << "flown " << c.dist_flown;
+        EXPECT_NEAR(p.final_vel.length(), c.end_speed, 0.01f) << "flown " << c.dist_flown;
+    }
+}
+
+// A deceleration must end at exactly the speed it was built for, not that speed plus rounding. A leftover speed at or above
+// FLT_EPSILON is read back by the next rebuild as the end speed, and set_limits then built a slower deceleration from it.
+// Built with -fsingle-precision-constant, so the positions are parsed from text to keep their precision.
+TEST(SCurveTrack, end_speed_is_exact)
+{
+    // exact comparison, written without operator== because of -Werror=float-equal
+    const auto same = [](float a, float b) { return !(a < b) && !(a > b); };
+    const auto D = [](const char *s) { return strtod(s, nullptr); };
+
+    // Copter-like limits, two speed changes in flight
+    {
+        SCurve leg;
+        const Vector3p o{D("43.919134178744315"), D("79.678509886099491"), D("9.3472712559428022")};
+        const Vector3p d{D("57.572972257399798"), D("79.19995664888387"), D("5.7281734056564")};
+        leg.calculate_track(o, d, 0.0f, 2.54898977f, 3.77411056f, 0.266805112f, 0.26658535f, 0.263412654f, 0.26658535f, 37.8979568f, 5.52082872f);
+        (void)leg.set_origin_speed_max(1.76666296f);
+        {
+            // fly the leg for 0.538603723 s in one step
+            SCurve prev, next;
+            prev.init();
+            next.init();
+            Vector3p pos = o;
+            Vector3f vel, accel;
+            IGNORE_RETURN(leg.advance_target_along_track(prev, next, 2.0f, 2.0f, false, 0.538603723f, pos, vel, accel));
+        }
+        leg.set_speed_max(0.951031685f, 1.408126f, 0.0995453671f);
+        leg.set_speed_max(0.365971208f, 0.541867912f, 0.0383065417f);
+        const LegPeak r = drive_leg(leg, o);
+        EXPECT_TRUE(r.finished);
+        EXPECT_TRUE(same(r.final_vel.length(), 0.0f)) << r.final_vel.length();
+    }
+
+    // Rover-like limits rebuilt by set_limits
+    {
+        SCurve leg;
+        const Vector3p o{D("23.364666539583332"), D("11.805637979502926"), D("1.3774012258180846")};
+        const Vector3p d{D("52.039745422494576"), D("162.40600123338879"), D("1.3774012258180846")};
+        leg.calculate_track(o, d, -1.32064068f, 11.8814688f, 1.0f, 1.0f, 2.25298285f, 1.0f, 2.25298285f, 15.0f, 0.189074069f);
+        (void)leg.set_origin_speed_max(6.77859306f);
+        EXPECT_TRUE(leg.set_limits(23.4002304f, 1.0f, 1.0f, 3.84185433f, 1.0f, 2.25298285f, 37.7397079f, 0.0713034794f));
+        const LegPeak r = drive_leg(leg, o);
+        EXPECT_TRUE(r.finished);
+        EXPECT_TRUE(same(r.final_vel.length(), 0.0f)) << r.final_vel.length();
+    }
+
+    // set_origin_speed_max rebuilds the deceleration to rest, and set_limits must then match a leg built afresh
+    {
+        const Vector3p o{D("67.522837144070536"), D("2.3853601168310923"), D("1.9226049282256297")};
+        const Vector3p d{D("299.45881435829295"), D("169.53398665828192"), D("1.9226049282256297")};
+        SCurve leg;
+        leg.calculate_track(o, d, 0.660789609f, 4.37520075f, 0.491488934f, 0.837170303f, 8.81429005f, 3.98010612f, 8.81429005f, 16.6979694f, 7.23654795f);
+        const float origin_speed = leg.set_origin_speed_max(2.79468346f);
+        SCurve copy = leg;
+        const LegPeak r = drive_leg(copy, o);
+        EXPECT_TRUE(r.finished);
+        EXPECT_TRUE(same(r.final_vel.length(), 0.0f)) << r.final_vel.length();
+
+        EXPECT_TRUE(leg.set_limits(7.97012711f, 0.491488934f, 0.837170303f, 22.3665962f, 3.98010612f, 8.81429005f, 7.32093239f, 12.8396845f));
+        SCurve fresh;
+        fresh.calculate_track(o, d, 0.660789609f, 7.97012711f, 0.491488934f, 0.837170303f, 22.3665962f, 3.98010612f, 8.81429005f, 7.32093239f, 12.8396845f);
+        (void)fresh.set_origin_speed_max(origin_speed);
+        uint32_t steps_leg = 0, steps_fresh = 0;
+        for (SCurve *s : {&leg, &fresh}) {
+            SCurve prev, next;
+            prev.init();
+            next.init();
+            Vector3p pos;
+            Vector3f vel, accel;
+            uint32_t &steps = (s == &leg) ? steps_leg : steps_fresh;
+            bool done = false;
+            while (!done && steps < MAX_DRIVE_ITERS) {
+                pos = o;
+                done = s->advance_target_along_track(prev, next, 2.0f, 2.0f, false, 0.0025f, pos, vel, accel);
+                steps++;
+            }
+        }
+        EXPECT_EQ(steps_leg, steps_fresh);
+    }
+
+    // end speeds along the x axis at the Copter defaults, each below the speed the leg reaches (5.73 m/s on the 30 m leg)
+    const Vector3p origin{0, 0, -20};
+    for (const float length : {30.0f, 100.0f, 250.0f}) {
+        for (const float end_speed : {0.37f, 1.3f, 2.9f, 4.1f, 6.7f, 9.3f}) {
+            if (length < 50.0f && end_speed > 5.0f) {
+                continue;
+            }
+            SCurve leg;
+            leg.calculate_track(origin, origin + Vector3p{length, 0, 0}, 0.0f,
+                                10.0f, 2.5f, 1.5f, 2.5f, 1.0f, 0.0f,
+                                1.0f * M_PI / (2.0f * 0.2f), 1.0f);
+            (void)leg.set_origin_speed_max(3.3f);
+            leg.set_destination_speed_max(end_speed);
+            const LegPeak r = drive_leg(leg, origin);
+            EXPECT_TRUE(r.finished);
+            EXPECT_TRUE(same(r.final_vel.x, end_speed)) << "length " << length << " end speed " << end_speed << " ended at " << r.final_vel.x;
+        }
+    }
+}
+
+// A deceleration that needs slightly more than the distance left must not be taken to fit. A tolerance of 1e-4 of the
+// speed would accept this leg and end it 14 mm past its destination.
+TEST(SCurveTrack, destination_speed_near_miss_ends_at_destination)
+{
+    const Vector3p origin{0, 0, -20};
+    const float length = 204.169846f;
+    SCurve leg;
+    leg.calculate_track(origin, origin + Vector3p{length, 0, 0}, 0.0f,
+                        22.3570576f, 2.5f, 1.5f, 1.3930496f, 1.0f, 0.0f,
+                        12.8515406f, 8.12657356f);
+    (void)leg.set_origin_speed_max(7.67189884f);
+    leg.set_destination_speed_max(5.50360298f);
+    const LegPeak r = drive_leg(leg, origin);
+    EXPECT_TRUE(r.finished);
+    EXPECT_NEAR((float)(r.final_pos.x - origin.x), length, 0.001f);
 }
 
 // A level straight leg reaches the full horizontal speed, has no vertical motion, and
@@ -302,6 +718,65 @@ TEST(SCurveTrack, straight_leg)
     EXPECT_NEAR((float)p.final_pos.x, 50.0f, 0.05f);
     EXPECT_NEAR((float)p.final_pos.y, 0.0f, 0.05f);
     EXPECT_NEAR((float)p.final_pos.z, -50.0f, 0.05f);
+}
+
+// A fast waypoint at the Copter defaults onto a 20 m leg at 90 degrees that ends at 2 m/s, as before a spline. The leg must
+// finish before the next leg moves, the target must not jump, and the next leg must end at its destination at that speed.
+TEST(SCurveTrack, fast_waypoint_switches_before_next_leg_moves)
+{
+    const float speed_xy = 10.0f, speed_up = 2.5f, speed_down = 1.5f;
+    const float accel_xy = 2.5f, accel_z = 1.0f, accel_c = 5.0f;
+    const float jerk_max = 1.0f, snap_max = jerk_max * M_PI / (2.0f * 0.2f);
+    const float wp_radius = 2.0f, dest_speed = 2.0f;
+    const Vector3p wp0{0, 0, -20}, wp1{100, 0, -20}, wp2{100, 20, -20};
+    const float dt = 0.0025f;
+
+    SCurve prev, leg, next;
+    prev.init();
+    leg.calculate_track(wp0, wp1, 0.0f, speed_xy, speed_up, speed_down, accel_xy, accel_z, accel_c, snap_max, jerk_max);
+    next.calculate_track(wp1, wp2, 0.0f, speed_xy, speed_up, speed_down, accel_xy, accel_z, accel_c, snap_max, jerk_max);
+
+    Vector3p origin = wp0, pos, pos_last = wp0;
+    Vector3f vel, accel, vel_last;
+    float pos_err_max = 0.0f, vel_step_max = 0.0f;
+    bool fast_waypoint = true, switched = false, done = false;
+    for (uint32_t i = 0; i < MAX_DRIVE_ITERS && !done; i++) {
+        pos = origin;
+        vel.zero();
+        accel.zero();
+        done = leg.advance_target_along_track(prev, next, wp_radius, accel_c, fast_waypoint, dt, pos, vel, accel);
+
+        // the target moves at its velocity without jumps, apart from the last step, which stops at the destination
+        if (!(done && switched)) {
+            pos_err_max = MAX(pos_err_max, (float)(pos - pos_last - ((vel + vel_last) * (0.5f * dt)).topostype()).length());
+        }
+        vel_step_max = MAX(vel_step_max, (vel - vel_last).length());
+        pos_last = pos;
+        vel_last = vel;
+
+        if (done && !switched) {
+            // the turn starts before this leg ends, and the next leg has not moved (set_limits refuses a started leg)
+            EXPECT_FALSE(leg.finished());
+            SCurve next_copy = next;
+            EXPECT_TRUE(next_copy.set_limits(speed_xy, speed_up, speed_down, accel_xy, accel_z, accel_c, snap_max, jerk_max));
+
+            // promote the legs, then set the end speed as AC_WPNav does for a following spline
+            prev = leg;
+            leg = next;
+            next.init();
+            origin = wp1;
+            fast_waypoint = false;
+            leg.set_destination_speed_max(dest_speed);
+            switched = true;
+            done = false;
+        }
+    }
+    EXPECT_TRUE(switched);
+    EXPECT_TRUE(done);
+    EXPECT_LT(pos_err_max, 1e-4f);
+    EXPECT_LE(vel_step_max, accel_c * dt);
+    EXPECT_NEAR((float)(pos - wp2).length(), 0.0f, 0.001f);
+    EXPECT_NEAR(vel.length(), dest_speed, 0.01f);
 }
 
 // A climbing arc must take its speed limit from the path it actually flies (the arc
