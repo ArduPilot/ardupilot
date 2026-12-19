@@ -28772,6 +28772,8 @@ return update, 2000
             self.GyroFFTMotorNoiseCheck,
             self.MSPVTXConfig,
             self.MSPDisplayPortVTXConfig,
+            self.MSPVTXTableUpload,
+            self.MSPVTXTableReadBack,
             self.OSDParamConfig,
             self.EKFBootstrapReset,
             self.RTL_ALT_FINAL_M,
