@@ -25,6 +25,7 @@ static const uint8_t RAMTRON_WRITE = 0x02;
 const AP_RAMTRON::ramtron_id AP_RAMTRON::ramtron_ids[] = {
     { 0x21, 0x00,  16, 2, RDID_type::Cypress }, // FM25V01
     { 0x21, 0x08,  16, 2, RDID_type::Cypress }, // FM25V01A
+    { 0x21, 0x88,  16, 2, RDID_type::Cypress }, // CY15B128Q-SXA
     { 0x22, 0x00,  32, 2, RDID_type::Cypress }, // FM25V02
     { 0x22, 0x08,  32, 2, RDID_type::Cypress }, // FM25V02A
     { 0x22, 0x48,  32, 2, RDID_type::Cypress }, // FM25V02A - Extended Temperature Version
