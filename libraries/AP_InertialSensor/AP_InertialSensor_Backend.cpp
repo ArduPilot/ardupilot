@@ -5,6 +5,7 @@
 #include "AP_InertialSensor_rate_config.h"
 #include "AP_InertialSensor.h"
 #include "AP_InertialSensor_Backend.h"
+#include "AP_InertialSensor_GyroNoiseCheck.h"
 #include <AP_Logger/AP_Logger.h>
 #include <AP_BoardConfig/AP_BoardConfig.h>
 #include <stdio.h>
@@ -374,6 +375,12 @@ void AP_InertialSensor_Backend::_notify_new_gyro_raw_sample(uint8_t instance,
         _imu._last_delta_angle[instance] = delta_angle;
         _imu._last_raw_gyro[instance] = gyro;
 
+#if AP_INERTIALSENSOR_GYRO_NOISE_CHECK_ENABLED
+        if (_imu.gyro_noise_check != nullptr) {
+            _imu.gyro_noise_check->accumulate(instance, gyro);
+        }
+#endif
+
         // apply gyro filters and sample for FFT
         gyro_filtered = apply_gyro_filters(instance, gyro);
 
@@ -458,6 +465,12 @@ void AP_InertialSensor_Backend::_notify_new_delta_angle(uint8_t instance, const 
         // save previous delta angle for coning correction
         _imu._last_delta_angle[instance] = delta_angle;
         _imu._last_raw_gyro[instance] = gyro;
+
+#if AP_INERTIALSENSOR_GYRO_NOISE_CHECK_ENABLED
+        if (_imu.gyro_noise_check != nullptr) {
+            _imu.gyro_noise_check->accumulate(instance, gyro);
+        }
+#endif
 
         // apply gyro filters and sample for FFT
         gyro_filtered = apply_gyro_filters(instance, gyro);
@@ -820,6 +833,12 @@ void AP_InertialSensor_Backend::update_gyro(uint8_t instance) /* front end */
         // a healthy sensor never sees it transiently cleared
         _imu._gyro_healthy[instance] = false;
     }
+
+#if AP_INERTIALSENSOR_GYRO_NOISE_CHECK_ENABLED
+    if (_imu.gyro_noise_check != nullptr) {
+        _imu.gyro_noise_check->update_chunk(instance, _imu._gyro_raw_sample_rates[instance]);
+    }
+#endif
 
     update_gyro_filters(instance);
 }

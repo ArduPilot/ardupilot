@@ -43,6 +43,7 @@
 #include "AP_InertialSensor_ADIS16607.h"
 #include <AP_Scheduler/AP_Scheduler.h>
 #include "AP_InertialSensor_ZeroOne_FPGA_SCH16T.h"
+#include "AP_InertialSensor_GyroNoiseCheck.h"
 
 /* Define INS_TIMING_DEBUG to track down scheduling issues with the main loop.
  * Output is on the debug console. */
@@ -393,8 +394,9 @@ const AP_Param::GroupInfo AP_InertialSensor::var_info[] = {
 
     // @Param: _GYR_CAL
     // @DisplayName: Gyro Calibration scheme
-    // @Description: Conrols when automatic gyro calibration is performed
-    // @Values: 0:Never, 1:Start-up only
+    // @Description: Controls when automatic gyro calibration is performed. 2 and 3, on boards with the gyro noise check built in, also measure every gyro's raw noise once, over ten seconds disarmed with the vehicle held still and level. If a battery monitor other than a fuel or current-only monitor is configured it waits for a battery, which must be connected before USB, as a board started on USB can read quieter until it is started again with the battery connected. They warn of a gyro far noisier than its part should be, and set this back to 1. If another gyro sampled at the primary's rate, and not itself warned of, is clearly quieter, 2 says so and 3 makes it the EKF's primary (EK3_PRIMARY).
+    // @Values: 0:Never, 1:Start-up only, 2:Start-up and check gyro noise once, 3:Start-up and check gyro noise once and fly on a quieter gyro
+    // @RebootRequired: True
     // @User: Advanced
     AP_GROUPINFO("_GYR_CAL", 24, AP_InertialSensor, _gyro_cal_timing, 1),
 
@@ -963,6 +965,17 @@ AP_InertialSensor::init(uint16_t loop_rate)
     }
 #endif
 
+#if AP_INERTIALSENSOR_GYRO_NOISE_CHECK_ENABLED
+    // allocated before the backends start, as their threads read the pointer
+    if ((gyro_calibration_timing() == GYRO_CAL_STARTUP_AND_NOISE_CHECK ||
+         gyro_calibration_timing() == GYRO_CAL_STARTUP_AND_QUIETER_GYRO) && gyro_noise_check == nullptr) {
+        gyro_noise_check = NEW_NOTHROW GyroNoiseCheck(*this);
+        if (gyro_noise_check == nullptr) {
+            GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "Gyro noise check: no memory");
+        }
+    }
+#endif
+
     if (_gyro_count == 0 && _accel_count == 0) {
         _start_backends();
     }
@@ -1316,7 +1329,29 @@ void AP_InertialSensor::periodic()
 #if AP_INERTIALSENSOR_BATCHSAMPLER_ENABLED
     batchsampler.periodic();
 #endif
+#if AP_INERTIALSENSOR_GYRO_NOISE_CHECK_ENABLED
+    if (gyro_noise_check != nullptr) {
+        const bool choose_gyro = _gyro_cal_timing == GYRO_CAL_STARTUP_AND_QUIETER_GYRO;
+        if (!choose_gyro && _gyro_cal_timing != GYRO_CAL_STARTUP_AND_NOISE_CHECK) {
+            // INS_GYR_CAL changed while the check waited, or the check set it back itself
+            gyro_noise_check->abandon();
+        } else if (gyro_noise_check->update(choose_gyro)) {
+            _gyro_cal_timing.set_and_save(GYRO_CAL_STARTUP_ONLY);
+        }
+    }
+#endif
 }
+
+#if AP_INERTIALSENSOR_GYRO_NOISE_CHECK_ENABLED
+// once, after the gyro noise check has finished, give each gyro's raw noise density at rest in
+// deg/s/sqrt(Hz), 0 for one not measured or of unknown bandwidth, the mask of those measured,
+// healthy, in use and not noisy, and whether INS_GYR_CAL 3 asked to fly on a quieter one. False before
+// then, after the first true, and with no check this boot
+bool AP_InertialSensor::take_gyro_noise(float noise_density[INS_MAX_INSTANCES], uint8_t &flyable_mask, bool &choose_gyro)
+{
+    return gyro_noise_check != nullptr && gyro_noise_check->take_result(noise_density, flyable_mask, choose_gyro);
+}
+#endif
 
 
 /*
