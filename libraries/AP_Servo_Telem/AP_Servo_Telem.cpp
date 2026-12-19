@@ -41,10 +41,8 @@ bool AP_Servo_Telem::TelemetryData::present(const uint16_t type_mask) const vola
 // callback to update the data in the frontend, should be called by the driver when new data is available
 void AP_Servo_Telem::update_telem_data(const uint8_t servo_index, const TelemetryData& new_data)
 {
-    // telemetry data are not protected by a semaphore even though updated from different threads
-    // each element is a primitive type and the timestamp is only updated at the end, thus a caller
-    // can only get slightly more up-to-date information that perhaps they were expecting or might
-    // read data that has just gone stale - both of these are safe and avoid the overhead of locking
+    // Readers can see an update in progress because the fields are copied without a lock.
+    // Write the position before its timestamp and last_update_ms after all fields.
 
     if (servo_index >= ARRAY_SIZE(_telem_data) || (new_data.present_types == 0)) {
         return;
@@ -53,11 +51,13 @@ void AP_Servo_Telem::update_telem_data(const uint8_t servo_index, const Telemetr
 
     volatile TelemetryData &telemdata = _telem_data[servo_index];
 
+    const uint32_t now_ms = AP_HAL::millis();
     if (new_data.present(TelemetryData::Types::COMMANDED_POSITION)) {
         telemdata.command_position = new_data.command_position;
     }
     if (new_data.present(TelemetryData::Types::MEASURED_POSITION)) {
         telemdata.measured_position = new_data.measured_position;
+        telemdata.last_position_ms = now_ms;
     }
     if (new_data.present(TelemetryData::Types::FORCE)) {
         telemdata.force = new_data.force;
@@ -85,7 +85,7 @@ void AP_Servo_Telem::update_telem_data(const uint8_t servo_index, const Telemetr
     }
 
     telemdata.present_types |= new_data.present_types;
-    telemdata.last_update_ms = AP_HAL::millis();
+    telemdata.last_update_ms = now_ms;
 }
 
 void AP_Servo_Telem::update()
