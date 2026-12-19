@@ -1939,6 +1939,7 @@ private:
     bool nextmode_attempted;
     uint32_t free_fall_start_ms;    // system time free fall was detected
     float free_fall_start_vel_u_ms;     // vertical velocity when free fall was detected
+    float target_pos_u_m;            // target altitude for height stabilization
 };
 
 #if MODE_TURTLE_ENABLED

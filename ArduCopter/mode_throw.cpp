@@ -72,9 +72,9 @@ void ModeThrow::run()
         // initialise the demanded height below/above the throw height from user parameters
         // this allows for rapidly clearing surrounding obstacles
         if (g2.throw_type == ThrowType::Drop) {
-            pos_control->set_pos_desired_U_m(pos_control->get_pos_estimate_U_m() - g.throw_altitude_descend);
+            target_pos_u_m = pos_control->get_pos_estimate_U_m() - g.throw_altitude_descend;
         } else {
-            pos_control->set_pos_desired_U_m(pos_control->get_pos_estimate_U_m() + g.throw_altitude_ascend);
+            target_pos_u_m = pos_control->get_pos_estimate_U_m() + g.throw_altitude_ascend;
         }
 
         // Set the auto_arm status to true to avoid a possible automatic disarm caused by selection of an auto mode with throttle at minimum
@@ -174,6 +174,16 @@ void ModeThrow::run()
 
         // call attitude controller
         attitude_control->input_euler_angle_roll_pitch_euler_rate_yaw_rad(0.0f, 0.0f, 0.0f);
+
+        // vehicles falling past their target hold wherever they come to a stop
+        if (g2.throw_type == ThrowType::Drop) {
+            target_pos_u_m = MIN(target_pos_u_m, pos_control->get_pos_estimate_U_m());
+        } else {
+            target_pos_u_m = MAX(target_pos_u_m, pos_control->get_pos_estimate_U_m());
+        }
+
+        // set target on every loop
+        pos_control->set_pos_desired_U_m(target_pos_u_m);
 
         // call height controller
         pos_control->D_set_pos_target_from_climb_rate_ms(0.0f);
@@ -319,8 +329,9 @@ bool ModeThrow::throw_attitude_good() const
 
 bool ModeThrow::throw_height_good() const
 {
-    // Check that we are within 0.5m of the demanded height
-    return (fabsf(pos_control->get_pos_error_D_m()) < 0.5);
+    // Check that we are within 0.5m of the demanded height and have stopped climbing or descending
+    return (fabsf(pos_control->get_pos_error_D_m()) < 0.5
+            && fabsf(pos_control->get_vel_estimate_U_ms()) < THROW_VERTICAL_SPEED_MS);
 }
 
 bool ModeThrow::throw_position_good() const
