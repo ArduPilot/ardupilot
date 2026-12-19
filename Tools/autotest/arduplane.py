@@ -7691,7 +7691,7 @@ return update()
                   "Split-S", "RollingCircle", "HumptyBump", "HalfCubanEight",
                   "BarrelRoll", "CrossBoxTopHat", "TriangularLoop",
                   "Finishing SuperAirShow!"]
-        texts = [m.text for m in messages]
+        texts = [my_m.text for my_m in messages]
         for t in tricks:
             if t in texts:
                 self.progress("Completed trick %s" % t)
