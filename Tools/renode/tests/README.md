@@ -67,6 +67,9 @@ clock (`slowdown`) or only 300 ms after it is first used (`slow-start`).
   survive the card failing and coming back, and the dump must then be readable.
 - `crashdump-dead-card`: the card stops answering just before the crash. The
   vehicle must still reboot, report the crash (`WDG:`) and refuse arming.
+- `ground-write`: the card stops taking data while the vehicle logs on the
+  ground (`LOG_DISARMED`). Log list requests must not stall the main loop for
+  more than 10 s, report a deadlock or an internal error, or cause a reboot.
 - `flight-read`, `flight-write`, `flight-unresponsive`: the card fails at
   10 m during a 40 m VTOL hop. The vehicle must land without its main loop
   stalling for more than 1 s, and must not reboot or report a deadlock or
