@@ -376,6 +376,9 @@ private:
     // join the mission at the closest return path leg, else at the closest landing sequence
     bool join_mission();
 
+    // true if the mission may be joined, checked before it is moved by a join
+    bool can_join() const;
+
     // enter once an entry helper has moved the mission
     bool enter_joined(ModeReason reason);
 

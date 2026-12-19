@@ -16,7 +16,13 @@ bool ModeAutoRTL::join_before_enter()
 {
     // this is also the case when handed back to by a mode which interrupted Auto RTL, such as
     // a short failsafe or avoidance, the return or landing is started again from the closest point
-    if (mission_joined || join_mission()) {
+    if (mission_joined) {
+        return true;
+    }
+    if (!can_join()) {
+        return false;
+    }
+    if (join_mission()) {
         return true;
     }
     gcs().send_text(MAV_SEVERITY_WARNING, "Auto RTL: no return path or landing sequence found");
@@ -25,7 +31,7 @@ bool ModeAutoRTL::join_before_enter()
 
 bool ModeAutoRTL::enter_landing_sequence(ModeReason reason)
 {
-    if (!plane.have_position || !plane.mission.jump_to_landing_sequence(plane.current_loc)) {
+    if (!can_join() || !plane.mission.jump_to_landing_sequence(plane.current_loc)) {
         return false;
     }
     return enter_joined(reason);
@@ -33,7 +39,7 @@ bool ModeAutoRTL::enter_landing_sequence(ModeReason reason)
 
 bool ModeAutoRTL::enter_return_path(ModeReason reason)
 {
-    if (!plane.have_position || !plane.mission.jump_to_closest_mission_leg(plane.current_loc)) {
+    if (!can_join() || !plane.mission.jump_to_closest_mission_leg(plane.current_loc)) {
         return false;
     }
     return enter_joined(reason);
@@ -41,7 +47,7 @@ bool ModeAutoRTL::enter_return_path(ModeReason reason)
 
 bool ModeAutoRTL::enter_return_path_or_landing_sequence(ModeReason reason)
 {
-    if (!join_mission()) {
+    if (!can_join() || !join_mission()) {
         return false;
     }
     return enter_joined(reason);
@@ -50,9 +56,24 @@ bool ModeAutoRTL::enter_return_path_or_landing_sequence(ModeReason reason)
 bool ModeAutoRTL::join_mission()
 {
     // the return path is preferred, it leads to the landing sequence anyway
-    return plane.have_position &&
-           (plane.mission.jump_to_closest_mission_leg(plane.current_loc) ||
-            plane.mission.jump_to_landing_sequence(plane.current_loc));
+    return plane.mission.jump_to_closest_mission_leg(plane.current_loc) ||
+           plane.mission.jump_to_landing_sequence(plane.current_loc);
+}
+
+bool ModeAutoRTL::can_join() const
+{
+    if (!plane.have_position) {
+        return false;
+    }
+#if HAL_QUADPLANE_ENABLED
+    // a return or landing does not start with the takeoff GUIDED is waiting for on the ground.
+    // Checked before the mission is moved, the entry would only be refused afterwards
+    if ((plane.control_mode == &plane.mode_guided) && quadplane.guided_wait_takeoff) {
+        gcs().send_text(MAV_SEVERITY_ERROR, "Takeoff waypoint required");
+        return false;
+    }
+#endif
+    return true;
 }
 
 bool ModeAutoRTL::enter_joined(ModeReason reason)

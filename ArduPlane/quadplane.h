@@ -47,6 +47,7 @@ public:
     friend class Mode;
     friend class ModeManual;
     friend class ModeAuto;
+    friend class ModeAutoRTL;
     friend class ModeRTL;
     friend class ModeAvoidADSB;
     friend class ModeGuided;
