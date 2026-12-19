@@ -932,6 +932,11 @@ private:
     // poke AP_Notify based on values from status
     void update_notify_from_filter_status(const nav_filter_status &status);
 
+#if AP_INERTIALSENSOR_GYRO_NOISE_CHECK_ENABLED
+    // after the gyro noise check, recommend a clearly quieter gyro, or make it EKF3's primary
+    void act_on_gyro_noise();
+#endif
+
     // write out secondary estimates:
     void Write_AHRS2(void) const;
     // write POS (canonical vehicle position) message out:
