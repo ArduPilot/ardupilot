@@ -63,8 +63,9 @@ void SITL::SIM_BattMonitor_SMBus_Generic::update(const class Aircraft &aircraft)
 {
     SIM_BattMonitor_SMBus::update(aircraft);
 
-    // pretend to have three cells connected
-    const float millivolts = aircraft.get_battery_voltage() * 1000.0f;
+    // pretend to have three cells connected.  Use the same voltage as
+    // the voltage register, which is also set on a SITL peripheral
+    const float millivolts = AP::sitl()->state.battery_voltage * 1000.0f;
     uint16_t value_even = -1;
     uint16_t value_odd = -1;
     const uint8_t _connected_cells = connected_cells();
