@@ -6604,6 +6604,33 @@ return update()
         if match is None or abs(abs(int(match.group(1))) - 45) > 5:
             raise NotAchievedException("report does not give the 45 degree roll: %s" % reports[0])
 
+    def GyroNoiseCheckBeforeGPS(self):
+        '''INS_GYR_CAL 3's choice of a quieter gyro waits for EKF3 to start'''
+        # SITL's IMU0 and IMU2 sample at 1000Hz and IMU1 at 760Hz
+        self.set_parameters({
+            "SIM_IMU_COUNT": 3,
+            "EK3_IMU_MASK": 5,
+            "INS_ACC3OFFS_X": 0.001,
+            "INS_ACC3OFFS_Y": 0.001,
+            "INS_ACC3OFFS_Z": 0.001,
+            "EK3_PRIMARY": 0,
+            "SIM_GYR_FLR": 0.5,
+            "SIM_GYR_FLR_MSK": 1,
+            "INS_GYR_CAL": 3,
+            "SIM_GPS1_ENABLE": 0,  # Plane's EKF3 cores start only with a fix
+        })
+        # force-calibrate the third accel
+        self.run_cmd(mavutil.mavlink.MAV_CMD_PREFLIGHT_CALIBRATION, p5=76)
+        self.context_collect('STATUSTEXT')
+        self.reboot_sitl(check_position=False)
+        self.wait_statustext("IMU0 gyro noisy", check_context=True, timeout=60)
+        self.delay_sim_time(5, reason="a choice made without waiting would follow the report")
+        if self.statustext_in_collections("EK3_PRIMARY"):
+            raise NotAchievedException("Chose a gyro before EKF3 started")
+        self.set_parameter("SIM_GPS1_ENABLE", 1)
+        self.wait_statustext("EK3_PRIMARY set to the core on quieter IMU2", check_context=True, timeout=60)
+        self.assert_parameter_value("EK3_PRIMARY", 1)
+
     def TakeoffAuto1(self):
         '''Test the behaviour of an AUTO takeoff, pt1.'''
         '''
@@ -17363,6 +17390,7 @@ return update, 200
             self.IMUTempCal,
             self.AutoLandMode,
             self.AHRSTrim,
+            self.GyroNoiseCheckBeforeGPS,
             self.TakeoffAuto1,
             self.TakeoffBadLaunchReport,
             self.TakeoffTakeoff4,

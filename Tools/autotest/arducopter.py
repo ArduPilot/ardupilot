@@ -23606,6 +23606,222 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         if self.get_sim_time() - tstart < 8:
             raise NotAchievedException("Should take 10 seconds to become armableafter IMU upset")
 
+    def GyroNoiseCheck(self):
+        '''INS_GYR_CAL 2 and 3 measure each gyro's noise once and warn of a noisy one, and 3 flies on a quieter one'''
+        # SITL's IMU0 and IMU2 sample at 1000Hz and IMU1 at 760Hz. With the first IMU's cores on
+        # IMU0 and IMU2, core 1 runs on IMU2
+        self.set_parameters({
+            "SIM_IMU_COUNT": 3,
+            "EK3_IMU_MASK": 5,
+            "INS_ACC3OFFS_X": 0.001,
+            "INS_ACC3OFFS_Y": 0.001,
+            "INS_ACC3OFFS_Z": 0.001,
+            "EK3_PRIMARY": 0,
+            "EK3_AFFINITY": 0,
+            # IMU0 as noisy as a board with a bad supply. The battery reads what a monitor does
+            # on USB power alone, so the check must wait for one
+            "SIM_GYR_FLR": 0.5,
+            "SIM_GYR_FLR_MSK": 1,
+            "SIM_BATT_VOLTAGE": 0.8,
+            "SIM_USB_CONN": 1,
+            "INS_GYR_CAL": 2,
+        })
+        # force-calibrate the third accel
+        self.run_cmd(mavutil.mavlink.MAV_CMD_PREFLIGHT_CALIBRATION, p5=76)
+        self.context_collect('STATUSTEXT')
+        self.reboot_sitl()
+
+        self.start_subtest("Nothing is measured on USB power")
+        self.wait_statustext("Gyro noise check enabled, waiting for battery", check_context=True)
+        self.delay_sim_time(20, reason="the check takes ten seconds of samples once it may start")
+        if self.statustext_in_collections(r"IMU\d gyro nois", regex=True):
+            raise NotAchievedException("Gyro noise measured without a battery")
+        self.assert_parameter_value("INS_GYR_CAL", 2)
+
+        self.start_subtest("Nor with a battery connected after USB, as the noise may not show until a restart")
+        self.set_parameter("SIM_BATT_VOLTAGE", 12.6)
+        self.wait_statustext("Gyro noise check: power up on battery, then USB", check_context=True)
+        self.delay_sim_time(20, reason="the check takes ten seconds of samples once it may start")
+        if self.statustext_in_collections(r"IMU\d gyro nois", regex=True):
+            raise NotAchievedException("Gyro noise measured with the battery connected after USB")
+        self.assert_parameter_value("INS_GYR_CAL", 2)
+
+        self.start_subtest("However soon after USB the battery follows, as the monitor read USB alone")
+        # the battery is connected as soon as the monitor reads USB power alone, well inside the
+        # wait for a monitor that reads nothing
+        self.install_script_content_context("gyro_noise_battery.lua", """
+local function update()
+    if battery:healthy(0) and battery:voltage(0) < 2 then
+        gcs:send_text(6, string.format("battery connected at %u ms", millis():toint()))
+        param:set_and_save('SIM_BATT_VOLTAGE', 12.6)
+        return
+    end
+    return update, 10
+end
+return update()
+""")
+        self.set_parameters({
+            "SCR_ENABLE": 1,
+            "SIM_BATT_VOLTAGE": 0.8,
+        })
+        self.context_clear_collection('STATUSTEXT')
+        self.reboot_sitl()
+        m = self.wait_statustext(r"battery connected at (\d+) ms", regex=True, check_context=True)
+        connected_ms = int(re.match(r"battery connected at (\d+) ms", m.text).group(1))
+        # the wait for a monitor that reads nothing starts after boot, so this is inside it
+        if connected_ms >= 3000:
+            raise NotAchievedException("battery connected at %u ms, too late to test the reading" % connected_ms)
+        self.wait_statustext("Gyro noise check: power up on battery, then USB", check_context=True)
+        self.delay_sim_time(20, reason="the check takes ten seconds of samples once it may start")
+        if self.statustext_in_collections(r"IMU\d gyro nois", regex=True):
+            raise NotAchievedException("Gyro noise measured with the battery connected soon after USB")
+        self.assert_parameter_value("INS_GYR_CAL", 2)
+        self.set_parameter("SCR_ENABLE", 0)
+
+        self.start_subtest("Powered up on a battery the noisy gyro is warned of and a quieter one recommended")
+        self.context_clear_collection('STATUSTEXT')
+        self.reboot_sitl()
+        self.wait_statustext("Gyro noise check: hold vehicle still and level", check_context=True)
+        self.wait_statustext(r"IMU0 gyro noisy: \d\.\d+ dps, \d+x expected", regex=True, check_context=True, timeout=60)
+        # IMU1 is measured but has no core and samples at another rate
+        self.wait_statustext(r"IMU1 gyro noise \d\.\d+ dps, \d\.\dx expected", regex=True, check_context=True)
+        self.wait_statustext(r"IMU2 gyro noise \d\.\d+ dps, \d\.\dx expected", regex=True, check_context=True)
+        self.wait_statustext("IMU2 quieter, INS_GYR_CAL 3 to fly on it", check_context=True)
+        self.delay_sim_time(5, reason="a change of primary would follow the report")
+        if self.statustext_in_collections("EK3_PRIMARY set"):
+            raise NotAchievedException("EK3_PRIMARY changed with INS_GYR_CAL 2")
+        self.assert_parameter_value("INS_GYR_CAL", 1)
+        self.assert_parameter_value("EK3_PRIMARY", 0)
+
+        self.start_subtest("With INS_GYR_CAL 3 the EKF flies on the quieter gyro")
+        self.set_parameter("INS_GYR_CAL", 3)
+        self.context_clear_collection('STATUSTEXT')
+        self.reboot_sitl()
+        self.wait_statustext("IMU0 gyro noisy", check_context=True, timeout=60)
+        self.wait_statustext("EK3_PRIMARY set to the core on quieter IMU2", check_context=True)
+        self.wait_statustext("EKF3 primary changed:1", check_context=True)
+        self.assert_parameter_value("INS_GYR_CAL", 1)
+        self.assert_parameter_value("EK3_PRIMARY", 1)
+
+        self.start_subtest("The choice is kept and the check does not run again")
+        self.context_clear_collection('STATUSTEXT')
+        self.reboot_sitl()
+        self.assert_parameter_value("EK3_PRIMARY", 1)
+        self.delay_sim_time(20, reason="the check would have finished by now")
+        if self.statustext_in_collections(r"IMU\d gyro nois", regex=True):
+            raise NotAchievedException("Gyro noise check ran again")
+
+        self.start_subtest("A gyro noisier than the primary leaves EK3_PRIMARY alone")
+        self.set_parameters({
+            "SIM_GYR_FLR_MSK": 4,
+            "EK3_PRIMARY": 0,
+            "INS_GYR_CAL": 3,
+            # without USB a battery seen late, as by a slow monitor, is still what powers the board
+            "SIM_USB_CONN": 0,
+            "SIM_BATT_VOLTAGE": 0.8,
+        })
+        self.context_clear_collection('STATUSTEXT')
+        self.reboot_sitl()
+        self.wait_statustext("Gyro noise check enabled, waiting for battery", check_context=True)
+        self.set_parameter("SIM_BATT_VOLTAGE", 12.6)
+        self.wait_statustext("Gyro noise check: hold vehicle still and level", check_context=True)
+        self.delay_sim_time(6, reason="part of the check")
+        self.set_parameter("SIM_BATT_VOLTAGE", 0.8)
+        self.delay_sim_time(1, reason="the battery to go")
+        self.context_clear_collection('STATUSTEXT')
+        self.set_parameter("SIM_BATT_VOLTAGE", 12.6)
+        self.wait_statustext("Gyro noise check: hold vehicle still and level", check_context=True)
+        tstart = self.get_sim_time()
+        self.wait_statustext("IMU2 gyro noisy", check_context=True, timeout=60)
+        if self.get_sim_time() - tstart < 9:
+            raise NotAchievedException("Check did not start again after an interruption")
+        self.delay_sim_time(5, reason="a change of primary would follow the report")
+        if self.statustext_in_collections("EK3_PRIMARY set"):
+            raise NotAchievedException("EK3_PRIMARY changed for a gyro noisier than the primary")
+        self.assert_parameter_value("EK3_PRIMARY", 0)
+
+        self.start_subtest("A gyro less than 10% quieter than the primary leaves EK3_PRIMARY alone")
+        # at rest SITL's fast-sampled IMU0 reads 0.0115 deg/s and IMU2 0.0327; this puts IMU0 at
+        # 0.0343, 5% above IMU2
+        self.set_parameters({
+            "SIM_GYR_FLR": 0.0323,
+            "SIM_GYR_FLR_MSK": 1,
+            "INS_GYR_CAL": 3,
+        })
+        self.context_clear_collection('STATUSTEXT')
+        self.reboot_sitl()
+        self.wait_statustext(r"IMU2 gyro noise \d", regex=True, check_context=True, timeout=60)
+        self.delay_sim_time(5, reason="a change of primary would follow the report")
+        if self.statustext_in_collections("EK3_PRIMARY set"):
+            raise NotAchievedException("EK3_PRIMARY changed for a gyro less than 10% quieter")
+        self.assert_parameter_value("EK3_PRIMARY", 0)
+
+        self.start_subtest("With EK3_AFFINITY set the quieter gyro is reported and EK3_PRIMARY kept")
+        self.set_parameter("SIM_GYR_FLR", 0.5)
+        self.set_parameters({
+            "SIM_GYR_FLR_MSK": 1,
+            "EK3_AFFINITY": 1,
+            "INS_GYR_CAL": 3,
+        })
+        self.context_clear_collection('STATUSTEXT')
+        self.reboot_sitl()
+        self.wait_statustext("IMU2 quieter, EK3_PRIMARY kept for lane options", check_context=True, timeout=60)
+        self.assert_parameter_value("EK3_PRIMARY", 0)
+
+        self.start_subtest("With IMU2's core alone without a GSF yaw estimator EK3_PRIMARY is kept")
+        self.set_parameters({
+            "EK3_AFFINITY": 0,
+            "EK3_GSF_RUN_MASK": 1,
+            "INS_GYR_CAL": 3,
+        })
+        self.context_clear_collection('STATUSTEXT')
+        self.reboot_sitl()
+        # an edit giving it one at the next boot does not give it one now
+        self.wait_statustext("EKF3 IMU2 initialised", check_context=True)
+        self.set_parameter("EK3_GSF_RUN_MASK", 3)
+        self.wait_statustext("IMU2 quieter, EK3_PRIMARY kept for lane options", check_context=True, timeout=60)
+        self.assert_parameter_value("EK3_PRIMARY", 0)
+
+        self.start_subtest("An EK3_GSF_RUN_MASK edit waiting for a reboot keeps EK3_PRIMARY too")
+        self.set_parameters({
+            "EK3_GSF_RUN_MASK": 3,
+            "INS_GYR_CAL": 3,
+        })
+        self.context_clear_collection('STATUSTEXT')
+        self.reboot_sitl()
+        self.wait_statustext("Gyro noise check: hold vehicle still and level", check_context=True)
+        # IMU2's core has made its GSF yaw estimator, and the edit would start it without one
+        self.wait_statustext("EKF3 IMU2 initialised", check_context=True)
+        self.set_parameter("EK3_GSF_RUN_MASK", 1)
+        self.wait_statustext("IMU2 quieter, EK3_PRIMARY kept for lane options", check_context=True, timeout=60)
+        self.assert_parameter_value("EK3_PRIMARY", 0)
+
+        self.start_subtest("A quieter gyro sampled at another rate leaves EK3_PRIMARY alone")
+        # cores on the noisy IMU0 at 1000Hz and the quiet IMU1 at 760Hz
+        self.set_parameters({
+            "EK3_GSF_RUN_MASK": 3,
+            "EK3_IMU_MASK": 3,
+            "INS_GYR_CAL": 3,
+        })
+        self.context_clear_collection('STATUSTEXT')
+        self.reboot_sitl()
+        self.wait_statustext(r"IMU1 gyro noise \d", regex=True, check_context=True, timeout=60)
+        self.delay_sim_time(5, reason="a change of primary would follow the report")
+        if self.statustext_in_collections("EK3_PRIMARY set") or self.statustext_in_collections("kept for lane options"):
+            raise NotAchievedException("A gyro at another rate was a candidate")
+        self.assert_parameter_value("EK3_PRIMARY", 0)
+
+        self.start_subtest("A current-only battery monitor, which reads no voltage, is not waited for")
+        self.set_parameters({
+            "BATT_MONITOR": 31,
+            "INS_GYR_CAL": 3,
+        })
+        self.context_clear_collection('STATUSTEXT')
+        self.reboot_sitl()
+        self.wait_statustext("Gyro noise check: hold vehicle still and level", check_context=True, timeout=60)
+        if self.statustext_in_collections("Gyro noise check enabled, waiting for battery"):
+            raise NotAchievedException("The check waited for a current-only monitor")
+
     def Sprayer(self):
         """Test sprayer functionality."""
         self.context_push()
@@ -23908,6 +24124,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.MountMT11,
             self.MountMT11Telemetry,
             self.IMUConsistency,
+            self.GyroNoiseCheck,
             self.WaitAndMaintainAttitude_RCFlight,
             self.HomeCircleInclusionFence_MultipleHomeCircle,
             self.HomeCircleInclusionFence_Avoidance,
