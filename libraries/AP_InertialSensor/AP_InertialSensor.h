@@ -669,7 +669,13 @@ private:
     uint32_t _sample_accel_start_us[INS_MAX_INSTANCES];
     uint16_t _sample_gyro_count[INS_MAX_INSTANCES];
     uint32_t _sample_gyro_start_us[INS_MAX_INSTANCES];
-    
+    // time of the previous sample, to find the start of each FIFO read
+    uint32_t _sample_accel_prev_us[INS_MAX_INSTANCES];
+    uint32_t _sample_gyro_prev_us[INS_MAX_INSTANCES];
+    // progress of the first sample rate measurement
+    uint8_t _accel_rate_state[INS_MAX_INSTANCES];
+    uint8_t _gyro_rate_state[INS_MAX_INSTANCES];
+
     // temperatures for an instance if available
     float _temperature[INS_MAX_INSTANCES];
 
