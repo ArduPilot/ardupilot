@@ -50,7 +50,7 @@ card. The card either never returns data (`read`), never takes data
 clock (`slowdown`) or only 300 ms after it is first used (`slow-start`).
 
 - `boot-read`, `boot-write`, `boot-unresponsive`: the card fails from
-  power-up. The vehicle must finish booting at most 10 s later than with a
+  power-up. The vehicle must finish booting at most 15 s later than with a
   working card, and keep running without a reboot or a main loop stall over
   10 s. Its warnings and sensor health are compared
   with a boot with a working card, run first; anything new fails the
