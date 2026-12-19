@@ -330,6 +330,7 @@ class ExtractFeatures(BuildScriptBase):
             ('AP_FILTER_ENABLED', r'AP_Filters::update'),
             ('AP_CAN_LOGGING_ENABLED', r'AP_CANManager::can_logging_callback'),
             ('AP_PLANE_SYSTEMID_ENABLED', r'AP_SystemID::start'),
+            ('AP_RETURN_ENERGY_MONITOR_ENABLED', r'AP_ReturnEnergyMonitor::update'),
             ('AP_PLANE_CUSTOMCONTROL_ENABLED', r'Plane::run_custom_controller'),
             ('AP_DDS_ENABLED', r'AP_DDS_Client::start'),
             ('AP_RC_TRANSMITTER_TUNING_ENABLED',  r'Copter::tuning'),
