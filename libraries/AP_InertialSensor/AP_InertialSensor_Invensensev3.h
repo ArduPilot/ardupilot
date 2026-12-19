@@ -109,6 +109,32 @@ private:
     float gyro_bias_limit_rads() const override;
     float gyro_bias_init_dps() const override;
 
+#if AP_INERTIALSENSOR_GYRO_NOISE_CHECK_ENABLED
+    // The raw gyro noise expected at rest is the datasheet's rate noise density times the
+    // root of the noise bandwidth: the narrower of the gyro AAF and the UI filter at ODR/4, or
+    // on the ICM-456xy, whose UI filter is bypassed at reset and whose AAF's bandwidth is not
+    // stated, the Nyquist frequency. Densities in deg/s/sqrt(Hz), at the 4000 dps range the
+    // driver sets on the ICM-56686, where 16 and 20 bit samples differ:
+    //
+    //   ICM-42688-P  0.0028           DS-000347
+    //   ICM-42605    0.0038           DS-000292
+    //   IIM-42652    0.0038           DS-000440
+    //   ICM-45686    0.0038           DS-000577
+    //   ICM-40609-D  0.0045           DS-000330
+    //   IIM-42653    0.005            DS-000529
+    //   ICM-56686    0.0045, 0.0025   DS-000563
+    //
+    // None is given for the ICM-40605, which has no datasheet to hand, or the ICM-42670-P,
+    // whose fixed AAF's bandwidth DS-000451 does not state.
+    float expected_gyro_noise_dps() const override;
+    float gyro_noise_bandwidth_hz() const override {
+        return gyro_noise_bw_hz;
+    }
+
+    // the gyro's noise bandwidth as configured, Hz
+    uint16_t gyro_noise_bw_hz;
+#endif
+
     // reset FIFO configure1 register
     uint8_t fifo_config1;
 

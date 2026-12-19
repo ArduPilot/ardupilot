@@ -2,6 +2,7 @@
 
 #include <AP_HAL/AP_HAL_Boards.h>
 #include <AP_Logger/AP_Logger_config.h>
+#include <AP_AHRS/AP_AHRS_config.h>
 
 /**
    maximum number of INS instances available on this platform. If more
@@ -63,3 +64,8 @@
 #ifndef AP_INERTIALSENSOR_RST_ENABLED
 #define AP_INERTIALSENSOR_RST_ENABLED 0
 #endif // AP_INERTIALSENSOR_RST_ENABLED
+
+// INS_GYR_CAL 2 and 3's one-time check of each gyro's raw noise
+#ifndef AP_INERTIALSENSOR_GYRO_NOISE_CHECK_ENABLED
+#define AP_INERTIALSENSOR_GYRO_NOISE_CHECK_ENABLED (AP_INERTIALSENSOR_ENABLED && AP_AHRS_NAVEKF3_ENABLED && CONFIG_HAL_BOARD == HAL_BOARD_SITL)
+#endif

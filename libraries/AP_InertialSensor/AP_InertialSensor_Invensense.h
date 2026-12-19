@@ -58,6 +58,26 @@ public:
     // get a startup banner to output to the GCS
     bool get_output_banner(char* banner, uint8_t banner_len) override;
 
+#if AP_INERTIALSENSOR_GYRO_NOISE_CHECK_ENABLED
+    // The raw gyro noise expected at rest is the datasheet's rate noise density times the
+    // root of the noise bandwidth of the DLPF setting the driver selects, 0 with fast sampling
+    // and 1 without: 306.6Hz and 177Hz for the ICM-20xxx parts, from their filter tables, and
+    // for the MPU-6000 and MPU-9250, whose register maps give only the 3dB figures, 256Hz and
+    // 188Hz, and 250Hz and 184Hz. Densities in deg/s/sqrt(Hz):
+    //
+    //   MPU-6000     0.005    PS-MPU-6000A-00
+    //   MPU-9250     0.01     PS-MPU-9250A-01
+    //   ICM-20602    0.004    DS-000176
+    //   ICM-20601    0.013    DS-000191
+    //   ICM-20608-G  0.008    DS-000081
+    //   ICM-20689    0.006    DS-000143
+    //   ICM-20789    0.006    DS-000169
+    //
+    // Neither is given for the MPU-6500, whose datasheet is not to hand.
+    float expected_gyro_noise_dps() const override;
+    float gyro_noise_bandwidth_hz() const override;
+#endif
+
     // get the gyro backend rate in Hz at which the FIFO is being read
     uint16_t get_gyro_backend_rate_hz() const override {
         return _gyro_backend_rate_hz;

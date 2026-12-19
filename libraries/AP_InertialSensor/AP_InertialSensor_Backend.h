@@ -121,6 +121,20 @@ public:
         return 2.5f;
     }
 
+#if AP_INERTIALSENSOR_GYRO_NOISE_CHECK_ENABLED
+    // return the raw gyro noise this sensor should show at rest: RMS deg/s at the rate and
+    // bandwidth the driver runs it, from the part's datasheet noise density, or 0 if not known
+    virtual float expected_gyro_noise_dps() const {
+        return 0;
+    }
+
+    // return the noise bandwidth of the raw gyro samples as the driver configures the part, Hz,
+    // or 0 if not known
+    virtual float gyro_noise_bandwidth_hz() const {
+        return 0;
+    }
+#endif
+
     uint8_t get_gyro_instance() const {
         return gyro_instance;
     }

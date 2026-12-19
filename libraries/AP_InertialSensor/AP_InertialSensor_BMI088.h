@@ -36,6 +36,18 @@ public:
     void start() override;
     bool update() override;
 
+#if AP_INERTIALSENSOR_GYRO_NOISE_CHECK_ENABLED
+    // the rate noise density of BST-BMI088-DS000-19, 0.014 deg/s/sqrt(Hz), times the root of
+    // the 532Hz bandwidth the gyro is set to
+    float expected_gyro_noise_dps() const override {
+        return 0.014f * sqrtf(gyro_noise_bandwidth_hz());
+    }
+    // the 532Hz bandwidth the gyro is set to
+    float gyro_noise_bandwidth_hz() const override {
+        return 532.0f;
+    }
+#endif
+
 private:
     AP_InertialSensor_BMI088(AP_InertialSensor &imu,
                              AP_HAL::OwnPtr<AP_HAL::Device> dev_accel,
