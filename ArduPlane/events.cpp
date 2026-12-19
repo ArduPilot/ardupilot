@@ -40,6 +40,9 @@ void Plane::rc_failsafe_short_on_event()
 
         } else if (g.fs_action_short == FS_ACTION_SHORT_FBWB) {
             IGNORE_RETURN(set_mode(mode_fbwb, ModeReason::RADIO_FAILSAFE));
+        } else if (g.fs_action_short == FS_ACTION_SHORT_RTL) {
+            failsafe.saved_waypoint = mission.get_current_nav_index();
+            IGNORE_RETURN(set_mode(mode_rtl, ModeReason::RADIO_FAILSAFE));
         } else {
             IGNORE_RETURN(set_mode(mode_circle, ModeReason::RADIO_FAILSAFE)); // circle if action = 0 or 1
         }
@@ -84,6 +87,9 @@ void Plane::rc_failsafe_short_on_event()
                 IGNORE_RETURN(set_mode(mode_glide, ModeReason::RADIO_FAILSAFE));
             } else if (g.fs_action_short == FS_ACTION_SHORT_FBWB) {
                 IGNORE_RETURN(set_mode(mode_fbwb, ModeReason::RADIO_FAILSAFE));
+            } else if (g.fs_action_short == FS_ACTION_SHORT_RTL) {
+                failsafe.saved_waypoint = mission.get_current_nav_index();
+                IGNORE_RETURN(set_mode(mode_rtl, ModeReason::RADIO_FAILSAFE));
             } else {
                 IGNORE_RETURN(set_mode(mode_circle, ModeReason::RADIO_FAILSAFE));
             }
@@ -98,6 +104,7 @@ void Plane::rc_failsafe_short_on_event()
     case Mode::Number::LOITER_ALT_QLAND:
 #endif
     case Mode::Number::INITIALISING:
+        // do nothing
         break;
     }
     if (failsafe.saved_mode_number != control_mode->mode_number()) {
@@ -105,6 +112,36 @@ void Plane::rc_failsafe_short_on_event()
     } else {
         gcs().send_text(MAV_SEVERITY_WARNING, "RC Short Failsafe On");
     }
+}
+
+void Plane::failsafe_long_on_event_most_modes(enum failsafe_state fstype, ModeReason reason)
+{
+        if (plane.flight_stage == AP_FixedWing::FlightStage::TAKEOFF && !(g.fs_action_long == FS_ACTION_LONG_GLIDE || g.fs_action_long == FS_ACTION_LONG_PARACHUTE)) {
+            // don't failsafe if in initial climb of TAKEOFF mode and FS action is not parachute or glide
+            // long failsafe will be re-called if still in fs after initial climb
+            long_failsafe_pending = true;
+            return;
+        }
+
+        // emergency landing switch overrides normal action to allow out of range landing
+        if (plane.emergency_landing || (g.fs_action_long == FS_ACTION_LONG_GLIDE)) {
+            IGNORE_RETURN(set_mode(mode_glide, reason));
+
+        } else if (g.fs_action_long == FS_ACTION_LONG_PARACHUTE) {
+#if HAL_PARACHUTE_ENABLED
+            parachute_release();
+#endif
+        } else if (g.fs_action_long == FS_ACTION_LONG_AUTO) {
+            IGNORE_RETURN(set_mode(mode_auto, reason));
+#if MODE_AUTOLAND_ENABLED
+        } else if (g.fs_action_long == FS_ACTION_LONG_AUTOLAND) {
+            if (!set_mode(mode_autoland, reason)) {
+               IGNORE_RETURN(set_mode(mode_rtl, reason));
+            }
+#endif
+        } else {
+            IGNORE_RETURN(set_mode(mode_rtl, reason));
+        }
 }
 
 void Plane::failsafe_long_on_event(enum failsafe_state fstype, ModeReason reason)
@@ -133,32 +170,7 @@ void Plane::failsafe_long_on_event(enum failsafe_state fstype, ModeReason reason
     case Mode::Number::THERMAL:
     case Mode::Number::TAKEOFF:
     case Mode::Number::GLIDE:
-        if (plane.flight_stage == AP_FixedWing::FlightStage::TAKEOFF && !(g.fs_action_long == FS_ACTION_LONG_GLIDE || g.fs_action_long == FS_ACTION_LONG_PARACHUTE)) {
-            // don't failsafe if in initial climb of TAKEOFF mode and FS action is not parachute or glide
-            // long failsafe will be re-called if still in fs after initial climb
-            long_failsafe_pending = true;
-            break;
-        }
-
-        // emergency landing switch overrides normal action to allow out of range landing
-        if (plane.emergency_landing || (g.fs_action_long == FS_ACTION_LONG_GLIDE)) {
-            IGNORE_RETURN(set_mode(mode_glide, reason));
-
-        } else if (g.fs_action_long == FS_ACTION_LONG_PARACHUTE) {
-#if HAL_PARACHUTE_ENABLED
-            parachute_release();
-#endif
-        } else if (g.fs_action_long == FS_ACTION_LONG_AUTO) {
-            IGNORE_RETURN(set_mode(mode_auto, reason));
-#if MODE_AUTOLAND_ENABLED
-        } else if (g.fs_action_long == FS_ACTION_LONG_AUTOLAND) {
-            if (!set_mode(mode_autoland, reason)) {
-               IGNORE_RETURN(set_mode(mode_rtl, reason));
-            }
-#endif
-        } else {
-            IGNORE_RETURN(set_mode(mode_rtl, reason));
-        }
+        failsafe_long_on_event_most_modes(fstype, reason);
         break;
 
 #if HAL_QUADPLANE_ENABLED
@@ -180,8 +192,13 @@ void Plane::failsafe_long_on_event(enum failsafe_state fstype, ModeReason reason
 #endif  // HAL_QUADPLANE_ENABLED
 
     case Mode::Number::AUTO:
+        if (g.fs_action_short == FS_ACTION_SHORT_RTL) {
+            failsafe_long_on_event_most_modes(fstype, reason);
+            break;
+        }
+
         if (failsafe_in_landing_sequence()) {
-            // don't failsafe in a landing sequence
+            // do nothing if in a landing sequence
             break;
         }
 
@@ -223,6 +240,8 @@ void Plane::failsafe_long_on_event(enum failsafe_state fstype, ModeReason reason
         } else if (g.fs_action_long == FS_ACTION_LONG_AUTOLAND) {
             IGNORE_RETURN(set_mode(mode_autoland, reason));
 #endif
+        } else if (g.fs_action_long == FS_ACTION_LONG_GLIDE) {
+            IGNORE_RETURN(set_mode(mode_glide, reason));
         }
         break;
 #if HAL_QUADPLANE_ENABLED
@@ -249,6 +268,10 @@ void Plane::rc_failsafe_short_off_event()
        if (set_mode_by_number(failsafe.saved_mode_number, ModeReason::RADIO_FAILSAFE_RECOVERY)) {
            gcs().send_text(MAV_SEVERITY_INFO,"Flight mode %s restored",control_mode->name());
        }
+    }
+    if (failsafe.saved_mode_number == Mode::Number::AUTO) {
+        gcs().send_text(MAV_SEVERITY_INFO,"Waypoint %u restored", failsafe.saved_waypoint);
+        mission.set_current_cmd(failsafe.saved_waypoint);
     }
 }
 
