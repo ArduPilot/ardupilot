@@ -34,7 +34,7 @@ static const uint8_t TSYS01_CMD_READ_ADC    = 0x00;
 
 void AP_TemperatureSensor_TSYS01::init()
 {
-    constexpr char name[] = "TSYS01";
+    static constexpr char name[] = "TSYS01";
 
 #if AP_TEMPERATURE_SENSOR_TSYS01_ENFORCE_KNOWN_VALID_I2C_ADDRESS
     // I2C Address: Default to using TSYS01_ADDR_CSB0 & Check I2C Address is Correct

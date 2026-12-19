@@ -62,7 +62,7 @@ static const uint8_t MCP9601_WHOAMI                 = 0x41;
 
 void AP_TemperatureSensor_MCP9600::init()
 {
-    constexpr char name[] = "MCP9600";
+    static constexpr char name[] = "MCP9600";
 
     _dev = hal.i2c_mgr->get_device_ptr(_params.bus, _params.bus_address);
     if (!_dev) {

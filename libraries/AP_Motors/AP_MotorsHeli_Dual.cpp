@@ -585,7 +585,7 @@ void AP_MotorsHeli_Dual::heli_motors_param_conversions(void)
         // Previous versions had phase angle for only the generic H3 swashplate.  Phase angle is now available for all swashplate 
         // types but needs to be converted for users of the generic H3 type.  Convert old H3 phase angle parameter to new parameter
         // applicable to all swashplate types.
-        const AP_Param::ConversionInfo sw1_phase_conversion_info[] = {
+        static const AP_Param::ConversionInfo sw1_phase_conversion_info[] {
             { 90, 532, AP_PARAM_INT16,  "H_SW_PHANG" },
         };
         uint8_t table_size = ARRAY_SIZE(sw1_phase_conversion_info);
@@ -598,7 +598,7 @@ void AP_MotorsHeli_Dual::heli_motors_param_conversions(void)
         // Previous versions had phase angle for only the generic H3 swashplate.  Phase angle is now available for all swashplate 
         // types but needs to be converted for users of the generic H3 type.  Convert old H3 phase angle parameter to new parameter
         // applicable to all swashplate types.
-        const AP_Param::ConversionInfo sw2_phase_conversion_info[] = {
+        static const AP_Param::ConversionInfo sw2_phase_conversion_info[] {
             { 90, 533, AP_PARAM_INT16,  "H_SW2_PHANG" },
         };
         uint8_t table_size = ARRAY_SIZE(sw2_phase_conversion_info);

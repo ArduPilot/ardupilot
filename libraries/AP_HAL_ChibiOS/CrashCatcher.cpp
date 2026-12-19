@@ -138,7 +138,7 @@ static void dump_memory_regions(const CrashCatcherMemoryRegion *region)
 
 static void dump_fault_status_registers()
 {
-    const CrashCatcherMemoryRegion regions[] = {
+    static const CrashCatcherMemoryRegion regions[] {
         {
             static_cast<uint32_t>(FAULT_STATUS_REGISTERS),
             static_cast<uint32_t>(FAULT_STATUS_REGISTERS + 5U * sizeof(uint32_t)),
