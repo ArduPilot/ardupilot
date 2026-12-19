@@ -313,6 +313,12 @@ SITL::SerialDevice *SITL_State_Common::create_serial_sim(const char *name, const
         }
         inertiallabs = NEW_NOTHROW SITL::InertialLabs();
         return inertiallabs;
+    } else if (streq(name, "AdNav")) {
+        if (adnav != nullptr) {
+            AP_HAL::panic("Only one AdNav at a time");
+        }
+        adnav = NEW_NOTHROW SITL::AdNav();
+        return adnav;
 
     } else if (streq(name, "SensAItion")) {
         if (sensaition != nullptr) {
@@ -526,6 +532,9 @@ void SITL_State_Common::sim_update(void)
     }
     if (inertiallabs != nullptr) {
         inertiallabs->update();
+    }
+    if (adnav != nullptr) {
+        adnav->update();
     }
 
 #if AP_SIM_AERON_ENABLED
