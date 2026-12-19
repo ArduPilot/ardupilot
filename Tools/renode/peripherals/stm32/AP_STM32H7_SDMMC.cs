@@ -194,11 +194,19 @@ namespace Antmicro.Renode.Peripherals.SD
 
         private uint FaultyResponse(uint value)
         {
+            var isCardStatus = currentCommand == SendStatusCommand && previousCommand != AppCommand;
             if(stuckCardState == 0)
             {
+                if(isCardStatus && (value & CardStateMask) == CardStateProgramming)
+                {
+                    // Renode's SDCard enters the PRG state when a write is
+                    // stopped and never leaves it. The data is already
+                    // stored, so report that programming has finished.
+                    return (value & ~CardStateMask) | CardStateTransfer;
+                }
                 return value;
             }
-            if(currentCommand == SendStatusCommand && previousCommand != AppCommand)
+            if(isCardStatus)
             {
                 // CURRENT_STATE = DATA or RCV, READY_FOR_DATA set
                 return (value & ~CardStateMask) | stuckCardState | ReadyForData;
@@ -306,8 +314,10 @@ namespace Antmicro.Renode.Peripherals.SD
         private const uint DataEndFlag = 1u << 8;
         private const uint DataBlockEndFlag = 1u << 10;
         private const uint CardStateMask = 0xFu << 9;
+        private const uint CardStateTransfer = 4u << 9;
         private const uint CardStateData = 5u << 9;
         private const uint CardStateReceive = 6u << 9;
+        private const uint CardStateProgramming = 7u << 9;
         private const uint ReadyForData = 1u << 8;
         private const uint OcrPowerUpDone = 1u << 31;
         private const uint SendStatusCommand = 13;
