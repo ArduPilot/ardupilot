@@ -8,6 +8,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
+using Antmicro.Renode.Core;
 using Antmicro.Renode.Logging;
 using Antmicro.Renode.Peripherals;
 using Antmicro.Renode.Peripherals.Bus;
@@ -15,7 +16,7 @@ using Antmicro.Renode.Peripherals.Bus;
 namespace Antmicro.Renode.Peripherals.Miscellaneous
 {
     [AllowedTranslations(AllowedTranslation.ByteToDoubleWord | AllowedTranslation.WordToDoubleWord)]
-    public class AP_STM32H7_RCC : IDoubleWordPeripheral, IKnownSize
+    public class AP_STM32H7_RCC : IDoubleWordPeripheral, IKnownSize, IGPIOReceiver
     {
         public AP_STM32H7_RCC(
             IPeripheral nvic = null, IPeripheral dwt = null,
@@ -111,9 +112,19 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         {
             registers.Clear();
             registers[CR] = HSION;
-            registers[RSR] = PORRSTF | PINRSTF | BORRSTF;
+            registers[RSR] = watchdogReset ? IWDG1RSTF | PINRSTF : PORRSTF | PINRSTF | BORRSTF;
+            watchdogReset = false;
             appliedFrequencies.Clear();
             UpdateClocks();
+        }
+
+        // The independent watchdog timed out and is about to reset the machine
+        public void OnGPIO(int number, bool value)
+        {
+            if(value)
+            {
+                watchdogReset = true;
+            }
         }
 
         public uint ReadDoubleWord(long offset)
@@ -692,6 +703,9 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         private const uint CR_READ_ONLY_MASK = HSIRDY | HSIDIVF | CSIRDY |
             HSI48RDY | D1CKRDY | D2CKRDY | HSERDY | PLL1RDY |
             PLL2RDY | PLL3RDY;
+        private bool watchdogReset;
+
+        private const uint IWDG1RSTF = 1u << 26;
         private const uint PORRSTF = 1u << 23;
         private const uint PINRSTF = 1u << 22;
         private const uint BORRSTF = 1u << 21;

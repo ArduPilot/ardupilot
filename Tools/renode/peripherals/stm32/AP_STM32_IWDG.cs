@@ -25,12 +25,16 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             watchdogTimer.LimitReached += () =>
             {
                 this.Log(LogLevel.Info, "Watchdog timed out; resetting the machine");
+                // lets the RCC record the reset cause
+                TimedOut.Blink();
                 machine.RequestReset();
             };
             Reset();
         }
 
         public long Size => 0x400;
+
+        public GPIO TimedOut { get; } = new GPIO();
 
         public void Reset()
         {
