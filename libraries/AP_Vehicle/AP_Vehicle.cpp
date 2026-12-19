@@ -348,8 +348,9 @@ void AP_Vehicle::setup()
         // user wants the SDcard slower, we need to remount. Go via
         // AP_Filesystem so we hold its semaphore against the io thread
         AP::FS().unmount();
-        AP::FS().retry_mount();
     }
+    // the card isn't mounted yet after a watchdog reset while armed
+    AP::FS().retry_mount();
 #endif
 
 #if AP_SCHEDULER_ENABLED
