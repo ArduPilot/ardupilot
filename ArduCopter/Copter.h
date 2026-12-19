@@ -944,6 +944,8 @@ private:
 
     // mode.cpp
     bool set_mode(Mode::Number mode, ModeReason reason);
+    NOINLINE bool set_mode_internal(Mode::Number mode, ModeReason reason);
+    uint8_t mode_change_depth;
     bool set_mode(const uint8_t new_mode, const ModeReason reason) override;
     ModeReason _last_reason;
     // called when an attempt to change into a mode is unsuccessful:

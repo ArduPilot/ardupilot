@@ -781,6 +781,8 @@ bool AP_Logger::WriteBlock_first_succeed(const void *pBuffer, uint16_t size)
 
 // write a replay block. This differs from other as it returns false if a backend doesn't
 // have space for the msg
+// @StackDynamicMax: 264
+// AP_DAL passes a uint8_t size
 bool AP_Logger::WriteReplayBlock(uint8_t msg_id, const void *pBuffer, uint16_t size) {
     bool ret = true;
     if (log_replay()) {
