@@ -35,6 +35,9 @@ public:
 
     uint32_t packet_for_alt(float alt_m, uint8_t *buffer, uint8_t buflen) override;
 
+    // beyond 30m packet_for_alt() sets the out-of-range status bit
+    float out_of_range_m() const override { return 40; }
+
 
 };
 

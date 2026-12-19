@@ -231,6 +231,12 @@ public:
     AP_Float sonar_scale; // meters per volt
     AP_Int8 sonar_rot;  // from rotations enumeration
     AP_Float sonar_offset; // offset measurement, in meters. Can be used for error injection.
+    AP_Int16 sonar_fail_mask; // serial ports whose simulated rangefinder fails
+    enum class SonarFailType : uint8_t {
+        NO_DATA = 0,
+        OUT_OF_RANGE = 1,
+    };
+    AP_Enum<SonarFailType> sonar_fail_type;
 
     AP_Float drift_speed; // degrees/second/minute
     AP_Float drift_time;  // period in minutes
