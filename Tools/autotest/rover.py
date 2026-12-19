@@ -6844,6 +6844,7 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
     def TestWebServer(self, url):
         '''test active web server'''
         self.progress("Accessing webserver main page")
+        import urllib.error
         import urllib.request
 
         main_page = urllib.request.urlopen(url).read().decode('utf-8')
@@ -6855,6 +6856,16 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
             raise NotAchievedException("Expected uptime in board status")
         if board_status.find('40.713') == -1:
             raise NotAchievedException("Expected latitude in board status")
+
+        # a ROMFS subdirectory lists, with its own subdirectories marked as such
+        for (path, want) in (('/@ROMFS/autotest_fixtures/', 'nested/'),
+                             ('/@ROMFS/autotest_fixtures/nested/', 'sub/')):
+            try:
+                listing = urllib.request.urlopen(url + path).read().decode('utf-8')
+            except urllib.error.HTTPError as e:
+                raise NotAchievedException(f"Listing {path} failed: {e}")
+            if listing.find(f'href="{want}"') == -1:
+                raise NotAchievedException(f"Expected {want} in the listing of {path}")
 
         self.progress("WebServer tests OK")
 

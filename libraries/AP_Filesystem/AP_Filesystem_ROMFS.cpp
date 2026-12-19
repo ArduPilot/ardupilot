@@ -119,13 +119,22 @@ int32_t AP_Filesystem_ROMFS::lseek(int fd, int32_t offset, int seek_from)
 int AP_Filesystem_ROMFS::stat(const char *name, struct stat *stbuf)
 {
     uint32_t size;
-    if (!AP_ROMFS::find_size(name, size)) {
-        errno = ENOENT;
-        return -1;
+    if (AP_ROMFS::find_size(name, size)) {
+        memset(stbuf, 0, sizeof(*stbuf));
+        stbuf->st_size = size;
+        stbuf->st_mode = S_IFREG | 0444;
+        return 0;
     }
-    memset(stbuf, 0, sizeof(*stbuf));
-    stbuf->st_size = size;
-    return 0;
+    // ROMFS holds a directory only as the leading part of its files'
+    // names, so a name is a directory if anything is listed under it
+    uint16_t ofs = 0;
+    if (AP_ROMFS::dir_list(name, ofs) != nullptr) {
+        memset(stbuf, 0, sizeof(*stbuf));
+        stbuf->st_mode = S_IFDIR | 0555;
+        return 0;
+    }
+    errno = ENOENT;
+    return -1;
 }
 
 int AP_Filesystem_ROMFS::unlink(const char *pathname)
