@@ -61,6 +61,10 @@
 
 #define SMARTAUDIO_BANDCHAN_TO_INDEX(band, channel) (band * VTX_MAX_CHANNELS + (channel))
 
+// how often a VTX is asked for its settings if it has not given them since a
+// change, or has refused one, as it may have been unlocked or restarted
+#define SMARTAUDIO_REFUSED_POLL_MS 1000
+
 //#define SA_DEBUG
 
 class AP_SmartAudio
@@ -174,15 +178,10 @@ private:
     uint8_t _packet_size;
 
     ProtocolVersion _protocol_version;
-    // statistics
-    uint16_t _packets_sent;
-    uint16_t _packets_rcvd;
 
-    bool _vtx_freq_change_pending; // a vtx command has been issued but not confirmed by a vtx broadcast frame
-    bool _vtx_power_change_pending;
-    bool _vtx_options_change_pending;
-    bool _vtx_changes_pending;
     bool _vtx_use_set_freq; // should frequency set by band/channel or frequency
+    bool _vtx_same_channel_set_freq; // which of them was last used for the channel that the VTX already had
+    uint8_t _vtx_channel;   // the channel that the VTX gives, as band * 8 + channel, even if it is on a frequency
 
     // value for current baud adjust
     int32_t _smartbaud = AP_SMARTAUDIO_UART_BAUD;
@@ -211,7 +210,7 @@ private:
 #endif
     void print_settings(const Settings* settings);
 
-    void update_vtx_params();
+    bool send_change();
     void update_vtx_settings(const Settings& settings);
 
     bool ignore_crc() const { return AP::vtx().has_option(AP_VideoTX::VideoOptions::VTX_SA_IGNORE_CRC); }
@@ -257,8 +256,5 @@ private:
 
     // change baud automatically when request-response fails many times
     void update_baud_rate();
-
-    void set_configuration_pending(bool pending) { _vtx_changes_pending = pending; }
-    bool is_configuration_pending(){ return _vtx_changes_pending;}
 };
 #endif
