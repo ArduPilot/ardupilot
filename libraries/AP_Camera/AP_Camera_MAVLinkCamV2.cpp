@@ -196,9 +196,9 @@ void AP_Camera_MAVLinkCamV2::handle_message(mavlink_channel_t chan, const mavlin
         const uint8_t fw_ver_build = (_cam_info.firmware_version & 0xFF000000) >> 24;
 
         // display camera info to user
-        GCS_SEND_TEXT(MAV_SEVERITY_INFO, "Camera: %.32s %.32s fw:%u.%u.%u.%u",
-                      _cam_info.vendor_name,
-                      _cam_info.model_name,
+        GCS_SEND_TEXT(MAV_SEVERITY_INFO, "Camera: %s %s fw:%u.%u.%u.%u",
+                      mavlink_string(_cam_info.vendor_name).c_str(),
+                      mavlink_string(_cam_info.model_name).c_str(),
                       (unsigned)fw_ver_major,
                       (unsigned)fw_ver_minor,
                       (unsigned)fw_ver_revision,

@@ -3876,8 +3876,7 @@ void GCS_MAVLINK::handle_statustext(const mavlink_message_t &msg)
         offset = 0;
     }
 
-    memcpy(&text[offset], packet.text, MAVLINK_MSG_STATUSTEXT_FIELD_TEXT_LEN);
-    text[offset + MAVLINK_MSG_STATUSTEXT_FIELD_TEXT_LEN] = '\0';
+    mavlink_string_copy(&text[offset], packet.text);
     logger->Write_MessageChunk(statustext_chunking.msg_id, text, log_chunk_seq);
 #endif
 }
@@ -3895,12 +3894,11 @@ void GCS_MAVLINK::handle_named_value(const mavlink_message_t &msg) const
     }
     mavlink_named_value_float_t p;
     mavlink_msg_named_value_float_decode(&msg, &p);
-    char s[11] {};
-    strncpy(s, p.name, sizeof(s)-1);
+    const auto s = mavlink_string(p.name);
     logger->Write("NVAL", "TimeUS,TimeBootMS,Name,Value,SSys,SCom", "ss#---", "FC----", "QINfIB",
                   AP_HAL::micros64(),
                   p.time_boot_ms,
-                  s,
+                  s.c_str(),
                   p.value,
                   msg.sysid,
                   msg.compid);
