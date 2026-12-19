@@ -35,6 +35,7 @@ flight-unresponsive  answers a log list request after landing
 import argparse
 import os
 import re
+import struct
 import subprocess
 import sys
 import time
@@ -385,31 +386,58 @@ class CrashdumpVehicle:
                 texts.append(message.text)
         return texts
 
-    def arming_reports_dump(self):
-        return any(test_crashdump.CRASHDUMP_TEXT in text for text in self.arming_texts())
+    def dump_refuses_arming(self):
+        return 'Arm: ' + test_crashdump.CRASHDUMP_TEXT in self.arming_texts()
+
+    def dump_only_warns(self):
+        '''An acknowledged dump is still reported, but not as a failed check.'''
+        texts = self.arming_texts()
+        return (test_crashdump.CRASHDUMP_TEXT in texts and
+                'Arm: ' + test_crashdump.CRASHDUMP_TEXT not in texts)
+
+    def dump_readable(self):
+        '''Open the dump on the card with MAVLink FTP.'''
+        open_file_ro = 4
+        path = b'/APM/CrashDump.DAT'
+        # sequence, session, opcode, size, requested opcode, burst, pad, offset
+        request = struct.pack('<HBBBBBBI', 1, 0, open_file_ro, len(path), 0, 0, 0, 0) + path
+        self.connection.mav.file_transfer_protocol_send(
+            0, self.connection.target_system, self.connection.target_component,
+            request.ljust(251, b'\0'))
+        ack = 128
+        end_ms = self.boot_ms + CARD_CHANGE_MS
+        while self.boot_ms < end_ms:
+            message = self.recv(['FILE_TRANSFER_PROTOCOL'])
+            if message.get_type() == 'FILE_TRANSFER_PROTOCOL':
+                return message.payload[3] == ack and message.payload[5] == open_file_ro
+        return False
 
 
 def check_dump(vehicle, name, check):
-    check(not vehicle.arming_reports_dump(), 'dump reported before the crash')
+    check(not any(test_crashdump.CRASHDUMP_TEXT in text for text in vehicle.arming_texts()),
+          'dump reported before the crash')
     vehicle.crash()
     vehicle.run_until(BOOTED_MS)
-    check(vehicle.arming_reports_dump(), 'dump not reported after the crash')
+    check(vehicle.dump_refuses_arming(), 'dump does not refuse arming after the crash')
     if name == 'crashdump-failing-card':
         vehicle.set_card_unresponsive(True)
         vehicle.run_until(vehicle.boot_ms + CARD_CHANGE_MS)
         check_fault_triggered(vehicle.client, name)
-        check(vehicle.arming_reports_dump(),
-              'dump not reported once the card failed')
+        check(vehicle.dump_refuses_arming(),
+              'dump does not refuse arming once the card failed')
     vehicle.acknowledge_dump()
     vehicle.run_until(vehicle.boot_ms + CARD_CHANGE_MS)
     check(vehicle.dump_acknowledged(), 'acknowledgement lost')
+    check(vehicle.dump_only_warns(), 'acknowledged dump not reported as a warning')
     if name == 'crashdump-failing-card':
         vehicle.set_card_unresponsive(False)
         vehicle.run_until(vehicle.boot_ms + CARD_CHANGE_MS)
+        # the dump size is kept in memory, so check the card itself
+        check(vehicle.dump_readable(), 'dump not readable when the card came back')
         check(vehicle.dump_acknowledged(),
               'acknowledgement lost when the card came back')
-        check(vehicle.arming_reports_dump(),
-              'dump not reported when the card came back')
+        check(vehicle.dump_only_warns(),
+              'dump not reported as a warning when the card came back')
 
 
 def run_crashdump_scenario(args, root, name, output_dir):
