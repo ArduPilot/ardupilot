@@ -15,7 +15,7 @@ bool NavEKF3_core::healthy(void) const
     if (faultInt > 0) {
         return false;
     }
-    if (velTestRatio > 1 && posTestRatio > 1 && hgtTestRatio > 1) {
+    if (unwidenedVelTestRatio() > 1 && posTestRatio > 1 && hgtTestRatio > 1) {
         // all three metrics being above 1 means the filter is
         // extremely unhealthy.
         return false;
@@ -66,7 +66,8 @@ float NavEKF3_core::errorScore() const
     float score = 0.0f;
     if (tiltAlignComplete && yawAlignComplete) {
         // Check GPS fusion performance
-        score = MAX(score, 0.5f * (velTestRatio + posTestRatio));
+        // without the GPS high-g widening, which each lane takes from its own IMU
+        score = MAX(score, 0.5f * (unwidenedVelTestRatio() + posTestRatio));
         // Check altimeter fusion performance
         score = MAX(score, hgtTestRatio);
         // Check airspeed fusion performance - only when we are using at least 2 airspeed sensors so we can switch lanes with 
