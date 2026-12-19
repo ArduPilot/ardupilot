@@ -4769,14 +4769,26 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
         self.reboot_sitl()
         # AUTO is refused while waiting for a takeoff in GUIDED if the
         # mission has no takeoff item:
-        self.upload_simple_relhome_mission([
+        no_takeoff_mission = [
             (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 500, 0, 50),
             self.create_MISSION_ITEM_INT(mavutil.mavlink.MAV_CMD_DO_LAND_START),
             (mavutil.mavlink.MAV_CMD_NAV_LAND, 10, 0, 0),
-        ])
-        for rtl_autoland in 1, 2:
-            self.start_subtest(f"RTL_AUTOLAND={rtl_autoland}")
-            self.set_parameter("RTL_AUTOLAND", rtl_autoland)
+        ]
+        # with a takeoff item it is still refused, the landing sequence
+        # which is jumped to does not start with it, restart or not:
+        takeoff_mission = [(mavutil.mavlink.MAV_CMD_NAV_VTOL_TAKEOFF, 0, 0, 30)] + no_takeoff_mission
+        for (rtl_autoland, mis_restart, mission) in (
+                (1, 0, no_takeoff_mission),
+                (2, 0, no_takeoff_mission),
+                (2, 0, takeoff_mission),
+                (2, 1, takeoff_mission),
+        ):
+            self.start_subtest(f"RTL_AUTOLAND={rtl_autoland} MIS_RESTART={mis_restart} {len(mission)} items")
+            self.upload_simple_relhome_mission(mission)
+            self.set_parameters({
+                "RTL_AUTOLAND": rtl_autoland,
+                "MIS_RESTART": mis_restart,
+            })
             self.change_mode('GUIDED')
             self.wait_ready_to_arm()
             self.arm_vehicle()
