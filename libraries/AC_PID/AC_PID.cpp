@@ -3,6 +3,7 @@
 
 #include <AP_Math/AP_Math.h>
 #include "AC_PID.h"
+#include <AP_Logger/AP_Logger.h>
 
 #define AC_PID_DEFAULT_NOTCH_ATTENUATION 40
 
@@ -200,6 +201,9 @@ float AC_PID::update_all(float target, float measurement, float dt, bool limit, 
         return 0.0f;
     }
 
+    // Record pre-filter target for logging
+    _pid_info.target_raw = target;
+
     // Flag used for logging to indicate a filter reset occurred
     _pid_info.reset = _flags._reset_filter;
     // Reset filters to match the current input (first sample or after reset)
@@ -218,6 +222,7 @@ float AC_PID::update_all(float target, float measurement, float dt, bool limit, 
 
         // Calculate error and reset error filter
         _error = _target - measurement;
+        _pid_info.error_raw = _error;
 #if AP_FILTER_ENABLED
         if (_error_notch != nullptr) {
             _error_notch->reset();
@@ -244,6 +249,7 @@ float AC_PID::update_all(float target, float measurement, float dt, bool limit, 
         // Calculate error and apply error filter
         const float error_last = _error;
         float error = _target - measurement;
+        _pid_info.error_raw = error;
 #if AP_FILTER_ENABLED
         if (_error_notch != nullptr) {
             // Allocate and set up error notch filter
@@ -330,6 +336,11 @@ float AC_PID::update_error(float error, float dt, bool limit)
     // Make sure logged target and actual are still 0 to maintain behaviour
     _pid_info.target = 0.0;
     _pid_info.actual = 0.0;
+
+#if HAL_LOGGING_ENABLED
+    // pre-filter target is not available when only the error is provided
+    _pid_info.target_raw = AP_Logger::quiet_nanf();
+#endif
 
     return output;
 }

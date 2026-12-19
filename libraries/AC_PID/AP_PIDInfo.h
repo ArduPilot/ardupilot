@@ -7,8 +7,10 @@
 // It is also used to pass PID information into controllers...
 
 struct AP_PIDInfo {
+    float target_raw;
     float target;
     float actual;
+    float error_raw;
     float error;
     float P;
     float I;
