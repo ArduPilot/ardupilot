@@ -158,11 +158,11 @@ void Sub::transform_manual_control_to_rc_override(int16_t x, int16_t y, int16_t 
     }
 
 #if HAL_MOUNT_ENABLED
-    RC_Channel *cam_pan_chan = rc().find_channel_for_option(RC_Channel::AUX_FUNC::MOUNT1_YAW);
+    RC_Channel *cam_pan_chan = rc().find_channel_for_option(AP_AuxFunc::Function::MOUNT1_YAW);
     if (cam_pan_chan != nullptr) {
         cam_pan_chan->set_override(cam_pan, tnow);
     }
-    RC_Channel *cam_tilt_chan = rc().find_channel_for_option(RC_Channel::AUX_FUNC::MOUNT1_PITCH);
+    RC_Channel *cam_tilt_chan = rc().find_channel_for_option(AP_AuxFunc::Function::MOUNT1_PITCH);
     if (cam_tilt_chan != nullptr) {
         cam_tilt_chan->set_override(cam_tilt, tnow);
     }

@@ -275,16 +275,16 @@ void AP_ICEngine::param_conversion()
     if (AP_Param::find_old_parameter(&info, &start_chan) && (start_chan > 0)) {
         RC_Channel *chan = rc().channel(start_chan-1);
         if (chan != nullptr) {
-            chan->option.set_and_save((int16_t)RC_Channel::AUX_FUNC::ICE_START_STOP);
+            chan->option.set_and_save((int16_t)AP_AuxFunc::Function::ICE_START_STOP);
         }
     }
 }
 
 // Handle incoming aux function
-void AP_ICEngine::do_aux_function(const RC_Channel::AuxFuncTrigger &trigger)
+void AP_ICEngine::do_aux_function(const AP_AuxFunc::Trigger &trigger)
 {
     // If triggered from RC apply start chan min
-    if (trigger.source == RC_Channel::AuxFuncTrigger::Source::RC) {
+    if (trigger.source == AP_AuxFunc::Trigger::Source::RC) {
         RC_Channel *chan = rc().channel(trigger.source_index);
         if ((chan != nullptr) && (chan->get_radio_in() < start_chan_min_pwm)) {
             return;
@@ -307,16 +307,16 @@ void AP_ICEngine::update(void)
     uint32_t now = AP_HAL::millis();
 
 
-    if ((state == ICE_START_HEIGHT_DELAY) && (aux_pos == RC_Channel::AuxSwitchPos::HIGH)) {
+    if ((state == ICE_START_HEIGHT_DELAY) && (aux_pos == AP_AuxFunc::SwitchPos::HIGH)) {
         // user is overriding the height start delay and asking for
         // immediate start. Put into ICE_OFF so that the logic below
         // can start the engine now
         state = ICE_OFF;
     }
 
-    if ((state == ICE_OFF) && (aux_pos == RC_Channel::AuxSwitchPos::HIGH)) {
+    if ((state == ICE_OFF) && (aux_pos == AP_AuxFunc::SwitchPos::HIGH)) {
         should_run = true;
-    } else if (aux_pos == RC_Channel::AuxSwitchPos::LOW) {
+    } else if (aux_pos == AP_AuxFunc::SwitchPos::LOW) {
         should_run = false;
 
         // clear the single start flag now that we will be stopping the engine
@@ -610,7 +610,7 @@ bool AP_ICEngine::engine_control(float start_control, float cold_start, float he
     }
 
     // get starter control channel
-    if (aux_pos == RC_Channel::AuxSwitchPos::LOW) {
+    if (aux_pos == AP_AuxFunc::SwitchPos::LOW) {
         GCS_SEND_TEXT(MAV_SEVERITY_INFO, "Engine: start control disabled by aux function");
         return false;
     }

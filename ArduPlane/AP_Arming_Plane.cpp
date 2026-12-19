@@ -346,7 +346,7 @@ bool AP_Arming_Plane::disarm(const AP_Arming::Method method, bool do_disarm_chec
 
     // if no airmode switch assigned, ensure airmode is off:
 #if HAL_QUADPLANE_ENABLED
-    if ((plane.quadplane.air_mode == AirMode::ON) && (rc().find_channel_for_option(RC_Channel::AUX_FUNC::AIRMODE) == nullptr)) {
+    if ((plane.quadplane.air_mode == AirMode::ON) && (rc().find_channel_for_option(AP_AuxFunc::Function::AIRMODE) == nullptr)) {
         plane.quadplane.air_mode = AirMode::OFF;
     }
 #endif

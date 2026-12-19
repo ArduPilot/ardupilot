@@ -335,7 +335,7 @@ void AP_Quicktune::abort_tune()
     sw_pos = SwitchPos::LOW;
 }
 
-void AP_Quicktune::update_switch_pos(const  RC_Channel::AuxSwitchPos ch_flag) 
+void AP_Quicktune::update_switch_pos(const  AP_AuxFunc::SwitchPos ch_flag) 
 {
     sw_pos = SwitchPos(ch_flag);
 }

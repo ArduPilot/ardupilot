@@ -367,7 +367,7 @@ local function update_ignition()
    if not aux_fn then
       return
    end
-   local sw_pos = rc:get_aux_cached(aux_fn)
+   local sw_pos = auxfunc:get_cached(aux_fn)
    if not sw_pos then
       return
    end

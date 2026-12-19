@@ -67,7 +67,7 @@ local function update()
       location_tracker.save_previous_target_location()
    end
 
-   local sw_current = rc:get_aux_cached(AUX_FN)
+   local sw_current = auxfunc:get_cached(AUX_FN)
    if not sw_current then
       sw_current = 0
    end

@@ -84,7 +84,7 @@ TRIK_SEL_FN = bind_add_param2("_SEL_FN", 2, 301)
 TRIK_ACT_FN = bind_add_param2("_ACT_FN", 3, 300)
 TRIK_COUNT  = bind_add_param2("_COUNT",  4, 3)
 TRICKS = {}
-local last_trick_action_state = rc:get_aux_cached(TRIK_ACT_FN:get())
+local last_trick_action_state = auxfunc:get_cached(TRIK_ACT_FN:get())
 
 
 function tricks_exist()
@@ -793,7 +793,7 @@ end
 
 function check_trick()
    local selection = get_trick_selection()
-   local action = rc:get_aux_cached(TRIK_ACT_FN:get())
+   local action = auxfunc:get_cached(TRIK_ACT_FN:get())
    local id =TRICKS[selection].id:get()
    
    if action == 0 and running then

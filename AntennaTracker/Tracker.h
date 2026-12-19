@@ -47,6 +47,7 @@
 #include "defines.h"
 
 #include "RC_Channel_Tracker.h"
+#include <AP_AuxFunc/AP_AuxFunc.h>
 #include "Parameters.h"
 #include "GCS_MAVLink_Tracker.h"
 #include "GCS_Tracker.h"
@@ -220,6 +221,8 @@ private:
 
     // Arming/Disarming management class
     AP_Arming_Tracker arming;
+
+    AP_AuxFunc auxfunc;
 
     // Mission library
     AP_Mission mission{

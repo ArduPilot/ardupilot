@@ -290,7 +290,7 @@ void AP_CustomControl_PID::update()
     const RC_Channel* channel_roll = &rc().get_roll_channel(); // Guaranteed to be nonnull.
     const float roll_input = channel_roll->norm_input();
     // Example of direct RC channel access.
-    const RC_Channel *channel_custom = rc().find_channel_for_option(RC_Channel::AUX_FUNC::LANDING_GEAR);
+    const RC_Channel *channel_custom = rc().find_channel_for_option(AP_AuxFunc::Function::LANDING_GEAR);
     float custom_input{0};
     if (channel_custom != nullptr) {
         custom_input = channel_custom->norm_input_dz();

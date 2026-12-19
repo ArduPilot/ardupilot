@@ -87,6 +87,7 @@
 #endif
 
 #include "RC_Channel_Copter.h"         // RC Channel Library
+#include "AP_AuxFunc_Copter.h"
 
 #include "GCS_MAVLink_Copter.h"
 #include "GCS_Copter.h"
@@ -195,6 +196,7 @@ public:
     friend class ToyMode;
     friend class RC_Channel_Copter;
     friend class RC_Channels_Copter;
+    friend class AP_AuxFunc_Copter;
 
     friend class AutoTune;
 
@@ -301,6 +303,8 @@ private:
 
     // Arming/Disarming management class
     AP_Arming_Copter arming;
+
+    AP_AuxFunc_Copter auxfunc;
 
     // Optical flow sensor
 #if AP_OPTICALFLOW_ENABLED
@@ -1039,9 +1043,9 @@ private:
     void userhook_MediumLoop();
     void userhook_SlowLoop();
     void userhook_SuperSlowLoop();
-    void userhook_auxSwitch1(const RC_Channel::AuxSwitchPos ch_flag);
-    void userhook_auxSwitch2(const RC_Channel::AuxSwitchPos ch_flag);
-    void userhook_auxSwitch3(const RC_Channel::AuxSwitchPos ch_flag);
+    void userhook_auxSwitch1(const AP_AuxFunc::SwitchPos ch_flag);
+    void userhook_auxSwitch2(const AP_AuxFunc::SwitchPos ch_flag);
+    void userhook_auxSwitch3(const AP_AuxFunc::SwitchPos ch_flag);
 
 #if MODE_ACRO_ENABLED
 #if FRAME_CONFIG == HELI_FRAME
