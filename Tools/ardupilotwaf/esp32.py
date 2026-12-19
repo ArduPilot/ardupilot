@@ -39,6 +39,7 @@ def configure(cfg):
 
     #define env and location for the cmake esp32 file
     env = cfg.env
+    env.AP_HAL_ESP32_BOARD = cfg.variant
     env.AP_HAL_ESP32 = srcpath('libraries/AP_HAL_ESP32/targets/'+target+'/esp-idf')
     env.AP_PROGRAM_FEATURES += ['esp32_ap_program']
 
@@ -104,6 +105,24 @@ class clean_sdkconfig(Task.Task):
 
             # waf needs the output to exist after the task, so touch it
             open(out.abspath(), "w").close()
+
+@feature('ap_library_object')
+@before_method('process_source')
+def esp32_board_sources(self):
+    if self.name != 'objs/AP_HAL_ESP32':
+        return
+
+    board_dir = self.bld.srcnode.find_dir(
+        os.path.join(
+            'libraries',
+            'AP_HAL_ESP32',
+            'hwdef',
+            self.env.AP_HAL_ESP32_BOARD,
+        )
+    )
+
+    if board_dir:
+        self.source += board_dir.ant_glob('*.cpp')
 
 def pre_build(self):
     """Configure esp-idf as lib target"""
