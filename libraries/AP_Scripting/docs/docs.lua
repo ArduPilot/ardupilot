@@ -3657,6 +3657,22 @@ function BattMonitorScript_State_ud:healthy(value) end
 ---@param value integer
 function BattMonitorScript_State_ud:state_of_health_pct(value) end
 
+-- set remaining battery time in seconds, UINT32_MAX if not available (this is the default)
+---@param value uint32_t_ud|integer|number
+function BattMonitorScript_State_ud:time_remaining(value) end
+
+-- set battery fault bitmask (MAV_BATTERY_FAULT)
+---@param value uint32_t_ud|integer|number
+function BattMonitorScript_State_ud:fault_bitmask(value) end
+
+-- set charging state
+---@param value integer
+---| '0' # Unknown
+---| '1' # Idle
+---| '2' # Charging
+---| '3' # Discharging
+function BattMonitorScript_State_ud:charging_state(value) end
+
 -- The temperature library provides access to information about the currently connected temperature sensors on the vehicle.
 temperature_sensor = {}
 

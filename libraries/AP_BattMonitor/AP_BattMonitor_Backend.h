@@ -140,6 +140,9 @@ struct BattMonitorScript_State {
     uint8_t state_of_health_pct=UINT8_MAX; // Remaining battery health in percent, 255 for invalid
     uint16_t cell_voltages[32]; // allow script to have up to 32 cells, will be limited internally
     uint16_t cycle_count=UINT16_MAX; // Battery cycle count, 65535 for unavailable
+    AP_BattMonitor::ChargingState charging_state; // Charging state (unknown, idle, charging, discharging)
+    uint32_t time_remaining=UINT32_MAX; // Remaining battery time in seconds, UINT32_MAX for invalid
+    uint32_t fault_bitmask; // Battery fault bitmask (see MAV_BATTERY_FAULT enum)
     /*
       all of the following float variables should be set to NaN by the
       script if they are not known.
