@@ -50,6 +50,13 @@ namespace {
 #define LSM6DSV_ACCEL_LPF2_BW 0x20  // ODR/10 → 200 Hz @ 2 kHz ODR
 #endif
 
+// Run an LSM6DSV32X accelerometer at its full +-32g range instead of
+// +-16g.  A board sets this to 1 in its hwdef; 16X and DSK320X parts
+// are unaffected.  32g has not yet been flight-validated on this part.
+#ifndef LSM6DSV32X_ACCEL_32G_ENABLED
+#define LSM6DSV32X_ACCEL_32G_ENABLED 0
+#endif
+
 // ---- FIFO control registers (R/W) ----
 #define LSM6DSV_REG_FIFO_CTRL1              0x07  // FIFO watermark threshold [7:0]
 #define LSM6DSV_REG_FIFO_CTRL2              0x08  // FIFO watermark threshold [8], compression
@@ -176,6 +183,7 @@ namespace {
 #define LSM6DSV_ACCEL_SCALE_4G              (GRAVITY_MSS *  4.0f / 32768.0f)
 #define LSM6DSV_ACCEL_SCALE_8G              (GRAVITY_MSS *  8.0f / 32768.0f)
 #define LSM6DSV_ACCEL_SCALE_16G             (GRAVITY_MSS * 16.0f / 32768.0f)
+#define LSM6DSV_ACCEL_SCALE_32G             (GRAVITY_MSS * 32.0f / 32768.0f)
 
 // ---- Gyroscope sensitivity per ST datasheet (mdps/LSB → rad/s) ----
 #define LSM6DSV_GYRO_SCALE_125DPS           radians(4.375f  / 1000.0f)
@@ -268,6 +276,11 @@ void AP_InertialSensor_LSM6DSV::start()
         !_imu.register_gyro(gyro_instance, _backend_rate_hz, _dev->get_bus_id_devtype(devtype))) {
         return;
     }
+#if LSM6DSV32X_ACCEL_32G_ENABLED
+    // register_accel() sizes the batch sampler's int16 samples for 16g
+    const uint16_t multiplier_accel = INT16_MAX / (_accel_scale * 32768.0f);
+    _set_raw_sample_accel_multiplier(accel_instance, multiplier_accel);
+#endif
 
     {
         WITH_SEMAPHORE(_dev->get_semaphore());
@@ -482,10 +495,16 @@ bool AP_InertialSensor_LSM6DSV::configure_accel()
         _accel_scale = LSM6DSV_ACCEL_SCALE_16G;
         break;
     case LSM6DSV_Type::LSM6DSV32X:
-        // Keep the validated 16g configuration. Using 32g with high-resolution
-        // output requires separate flight validation.
+#if LSM6DSV32X_ACCEL_32G_ENABLED
+        fs_xl = LSM6DSV32X_CTRL8_FS_XL_32G;
+        _accel_scale = LSM6DSV_ACCEL_SCALE_32G;
+        // the limit the Invensense drivers use for their 32g parts
+        _clip_limit = 29.5f * GRAVITY_MSS;
+#else
+        // 16g unless the board opts in to 32g with LSM6DSV32X_ACCEL_32G_ENABLED
         fs_xl = LSM6DSV32X_CTRL8_FS_XL_16G;
         _accel_scale = LSM6DSV_ACCEL_SCALE_16G;
+#endif
         break;
     }
 #if LSM6DSV_ACCEL_LPF2_ENABLED
