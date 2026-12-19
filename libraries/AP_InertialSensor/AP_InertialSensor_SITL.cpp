@@ -248,6 +248,10 @@ void AP_InertialSensor_SITL::generate_gyro()
     uint8_t nsamples = gyro_samples_per_raw();
 
     const float _gyro_drift = gyro_drift();
+    // uniform noise between -a and a has an RMS of a/sqrt(3), and averaging nsamples of it
+    // cuts that by sqrt(nsamples), so this gives the samples delivered an RMS of SIM_GYR_FLR
+    const float floor_noise = (sitl->gyro_floor_mask & (1U<<gyro_instance)) != 0 ?
+        radians(sitl->gyro_floor_dps) * sqrtf(3.0f * nsamples) : 0;
     for (uint8_t j = 0; j < nsamples; j++) {
         float p = radians(sitl->state.rollRate) + _gyro_drift;
         float q = radians(sitl->state.pitchRate) + _gyro_drift;
@@ -262,6 +266,13 @@ void AP_InertialSensor_SITL::generate_gyro()
         p += gyro_noise * rand_float();
         q += gyro_noise * rand_float();
         r += gyro_noise * rand_float();
+
+        // drawn only where asked for, so SITL's random sequence is otherwise as it was
+        if (is_positive(floor_noise)) {
+            p += floor_noise * rand_float();
+            q += floor_noise * rand_float();
+            r += floor_noise * rand_float();
+        }
 
         bool motors_on = sitl->throttle > sitl->ins_noise_throttle_min;
         // on a real 180mm copter gyro noise varies between 0.2-0.4 rad/s for throttle 0.2-0.8
