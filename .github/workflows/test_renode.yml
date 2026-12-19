@@ -65,6 +65,12 @@ jobs:
         run: >-
           Tools/renode/tests/test_physics_flight.py quadplane
           --renode build/renode/renode --timeout 900
+      - name: Run CubeOrangePlus with a failing microSD card
+        env:
+          PYTHONPATH: ${{ github.workspace }}/modules/mavlink
+        run: >-
+          Tools/renode/tests/test_sdcard_fault.py --skip-build
+          --renode build/renode/renode --timeout 900
       - name: ccache statistics
         run: ccache -s
       - uses: ./.github/actions/save-ccache
