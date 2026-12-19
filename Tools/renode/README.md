@@ -662,13 +662,14 @@ exact alternative directory. Depending on the hwdef, this contains:
 
 - `sdcard.img`: a newly created sparse 512 MiB FAT32 microSD image with 4 KiB
   clusters, attached to Renode in persistent mode. On STM32H7 boards,
-  `--sdcard-fault read|write|unresponsive|fast-clock` makes the card fail from power-up:
+  `--sdcard-fault read|write|unresponsive|fast-clock|slow-start` makes the card fail from power-up:
   `read` never returns a data block after the card has identified, `write`
   never takes one, `unresponsive` answers no command, like a card that
-  died or was removed, and `fast-clock` answers only while its clock is at
-  most 10 MHz, like a card that needs `BRD_SD_SLOWDOWN`. The same faults can be switched on while the firmware
+  died or was removed, `fast-clock` answers only while its clock is at
+  most 10 MHz, like a card that needs `BRD_SD_SLOWDOWN`, and `slow-start`
+  answers only 300 ms after the first command, like a card still powering up. The same faults can be switched on while the firmware
   runs with the monitor command `sysbus.sdmmc ReadFault true` (or
-  `WriteFault`, `Unresponsive`, `FastClockFault`).
+  `WriteFault`, `Unresponsive`, `FastClockFault`, `SlowStart`).
 - `flash.img`: the complete internal MCU flash, sized from `BOARD_FLASH_SIZE`
   (2 MiB on Pixhawk6X). The current firmware's file-backed flash contents are
   overlaid into the image on every launch, while parameters, missions, crash
