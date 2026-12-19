@@ -32,9 +32,9 @@ static FATFS SDC_FS; // FATFS object
 static HAL_Semaphore sem;
 #endif
 static bool sdcard_running;
-// a card that fails to start takes seconds to fail again while callers hold
-// the filesystem lock, so a failed start is retried at most this often
-#define SDCARD_RETRY_INTERVAL_MS 5000
+// callers hold the filesystem lock while a card starts, which can take seconds
+// to fail, so leave them some time between retries
+#define SDCARD_RETRY_INTERVAL_MS 500
 static uint32_t last_failed_start_ms;
 static uint8_t last_failed_slowdown;
 
