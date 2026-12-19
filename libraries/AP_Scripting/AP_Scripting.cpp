@@ -300,6 +300,7 @@ void AP_Scripting::thread(void) {
         _stop = false;
         _restart = false;
         _init_failed = false;
+        _engine_failed = false;
 
         lua_scripts *lua = NEW_NOTHROW lua_scripts(_script_vm_exec_count, _script_heap_size, _debug_options);
         if (lua == nullptr || !lua->heap_allocated()) {
@@ -316,7 +317,9 @@ void AP_Scripting::thread(void) {
             AP_Arming::get_singleton()->reset_all_aux_auths();
 #endif
             // run won't return while scripting is still active
-            lua->run();
+            if (!lua->run() && !_stop) {
+                _engine_failed = true;
+            }
 
             // only reachable if the lua backend has died for any reason
             GCS_SEND_TEXT(MAV_SEVERITY_CRITICAL, "Scripting: %s", "stopped");
@@ -433,6 +436,11 @@ bool AP_Scripting::arming_checks(size_t buflen, char *buffer) const
 
     if (_init_failed) {
         hal.util->snprintf(buffer, buflen, "Scripting: %s", "out of memory");
+        return false;
+    }
+
+    if (_engine_failed) {
+        hal.util->snprintf(buffer, buflen, "Scripting: %s", "engine error");
         return false;
     }
 

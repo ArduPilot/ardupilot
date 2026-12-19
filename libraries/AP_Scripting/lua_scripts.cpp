@@ -550,16 +550,16 @@ void *lua_scripts::alloc(void *ud, void *ptr, size_t osize, size_t nsize) {
     return _heap.change_size(ptr, osize, nsize);
 }
 
-void lua_scripts::run(void) {
+bool lua_scripts::run(void) {
     if (!_heap.available()) {
         GCS_SEND_TEXT(MAV_SEVERITY_CRITICAL, "Lua: Unable to allocate a heap");
-        return;
+        return false;
     }
 
     lua_State *L = lua_newstate(alloc, NULL);
     if (L == nullptr) {
         GCS_SEND_TEXT(MAV_SEVERITY_CRITICAL, "Lua: Couldn't allocate a lua state");
-        return;
+        return false;
     }
     // initialize the state with a pointer to us for ls_* callback trampolines
     // (see ls_object_from_state)
@@ -569,9 +569,16 @@ void lua_scripts::run(void) {
     // this catches any errors raised by the code between here and Lua scripts.
     // our current function must not use any Lua API which can raise an error!
     lua_pushcfunction(L, &ls_run_engine);
+    bool success = true;
     if (lua_pcall(L, 0, 0, 0) != LUA_OK) { // no args, returns, or msg handler
-        set_and_print_new_error_message(MAV_SEVERITY_CRITICAL,
-            "Engine Error: %s", get_error_object_message(L));
+        // Print directly instead of using error_msg_buf, which allocates from
+        // _heap (often exhausted here) and is freed immediately below.
+        // Avoid lua_tostring on non-strings here since it allocates and can raise.
+        const char *err = lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : "<error>";
+        (void)err;
+        DEV_PRINTF("Lua: Engine Error: %s\n", err);
+        GCS_SEND_TEXT(MAV_SEVERITY_CRITICAL, "Lua: Engine Error: %s", err);
+        success = false;
     }
     // we are now finished with Lua, tear everything down
 
@@ -591,6 +598,7 @@ void lua_scripts::run(void) {
     error_msg_buf_sem.give();
 
     // heap is now empty
+    return success;
 }
 
 int lua_scripts::run_engine(lua_State *L) {
