@@ -2374,7 +2374,10 @@ class AutoTestPlane(vehicle_test_suite.TestSuite):
             # to prevent bad GPS being used when coming back after loss of lock due to interence.
             # The EKF_STATUS_REPORT does not tell us when the good to align check passes, so the minimum time
             # value of 3.0 seconds is an arbitrary value set on inspection of dataflash logs from this test
-            self.wait_ekf_flags(mavutil.mavlink.ESTIMATOR_POS_HORIZ_ABS, 0, timeout=20)
+            # The jammer reports a speed accuracy of up to 50 m/s. The EKF holds the largest it has seen,
+            # decaying with a 5 s time constant, and its GPS checks pass once that is under 1.5 m/s
+            # (EK3_CHECK_SCALE 150 on Plane) and then stay passed for 10 s: at most 27.5 s
+            self.wait_ekf_flags(mavutil.mavlink.ESTIMATOR_POS_HORIZ_ABS, 0, timeout=40)
             time_since_jamming_stopped = self.get_sim_time() - t_enabled
             if time_since_jamming_stopped < 3:
                 raise NotAchievedException("GPS use re-started %f sec after jamming stopped" % time_since_jamming_stopped)
