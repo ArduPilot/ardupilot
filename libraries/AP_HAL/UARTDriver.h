@@ -118,6 +118,11 @@ public:
     void set_flow_control(enum flow_control flow_control_setting);
     virtual enum flow_control get_flow_control(void) { return FLOW_CONTROL_DISABLE; }
 
+    // Pause the HAL write buffer. Bytes already handed to the device driver may still transmit.
+    bool stop_transmit(bool stop, uint32_t write_key = 0) {
+        return (!is_write_locked() || write_key == lock_write_key) && _stop_transmit(stop);
+    }
+
     // Return true if flow control is currently enabled
     bool flow_control_enabled() { return flow_control_enabled(get_flow_control()); }
 
@@ -290,6 +295,8 @@ protected:
 
     // discard incoming data on the port
     virtual bool _discard_input(void) = 0;
+
+    virtual bool _stop_transmit(bool stop) { return false; }
 
     // backend line setting methods
     virtual bool _set_options(uint16_t options) { _last_options = options; return options==0; }
