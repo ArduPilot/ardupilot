@@ -647,7 +647,6 @@ bool AP_RangeFinder_VL53L0X::init()
 
     // -- VL53L0X_perform_vhv_calibration() begin
 
-    write_register(SYSTEM_SEQUENCE_CONFIG, 0x01);
     if (!performSingleRefCalibration(0x40)) {
         printf("VL53L0X: Failed SingleRefCalibration1\n");
         return false;
@@ -657,7 +656,6 @@ bool AP_RangeFinder_VL53L0X::init()
 
     // -- VL53L0X_perform_phase_calibration() begin
 
-    write_register(SYSTEM_SEQUENCE_CONFIG, 0x02);
     if (!performSingleRefCalibration(0x00)) {
         printf("VL53L0X: Failed SingleRefCalibration2\n");
         return false;
@@ -678,23 +676,36 @@ bool AP_RangeFinder_VL53L0X::init()
 
 
 // based on VL53L0X_perform_single_ref_calibration()
+// The calibration intermittently times out when many sensors share the
+// bus, so it is retried. The sequence config is written on every attempt.
 bool AP_RangeFinder_VL53L0X::performSingleRefCalibration(uint8_t vhv_init_byte)
 {
-    write_register(SYSRANGE_START, 0x01 | vhv_init_byte); // VL53L0X_REG_SYSRANGE_MODE_START_STOP
+    const uint8_t sequence_config = (vhv_init_byte == 0x40) ? 0x01 : 0x02;
+    const uint8_t max_attempts = 5;
 
-    uint8_t tries = 200;
-    while ((read_register(RESULT_INTERRUPT_STATUS) & 0x07) == 0) {
-        if (tries-- == 0) {
-            return false;
+    for (uint8_t attempt = 1; attempt <= max_attempts; attempt++) {
+        if (attempt > 1) {
+            printf("VL53L0X: retrying SingleRefCalibration (attempt %u/%u)\n",
+                   unsigned(attempt), unsigned(max_attempts));
         }
-        hal.scheduler->delay(1);
+
+        write_register(SYSTEM_SEQUENCE_CONFIG, sequence_config);
+        write_register(SYSRANGE_START, 0x01 | vhv_init_byte); // VL53L0X_REG_SYSRANGE_MODE_START_STOP
+
+        for (uint8_t tries = 0; tries < 200; tries++) {
+            if ((read_register(RESULT_INTERRUPT_STATUS) & 0x07) != 0) {
+                write_register(SYSTEM_INTERRUPT_CLEAR, 0x01);
+                write_register(SYSRANGE_START, 0x00);
+                return true;
+            }
+            hal.scheduler->delay(1);
+        }
+
+        // stop the timed out measurement before the next attempt
+        write_register(SYSRANGE_START, 0x00);
     }
 
-    write_register(SYSTEM_INTERRUPT_CLEAR, 0x01);
-
-    write_register(SYSRANGE_START, 0x00);
-
-    return true;
+    return false;
 }
 
 
