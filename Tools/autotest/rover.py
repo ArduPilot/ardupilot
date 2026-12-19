@@ -4757,6 +4757,100 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
             target_system=target_system,
             target_component=target_component)
 
+    def start_dijkstra_fence_breach(self, auto=False, restore_steering=True):
+        """Drive straight through a planned turn around an exclusion circle."""
+        self.set_parameters({
+            "OA_TYPE": 2,
+            "AVOID_ENABLE": 0,
+            "FENCE_TYPE": 4,
+            "FENCE_ACTION": 6,  # Loiter or Hold
+            "WP_SPEED": 3,
+        })
+        self.reboot_sitl()
+        self.change_mode('GUIDED')
+        self.wait_ready_to_arm()
+        here = self.get_location()
+        heading = self.sitl_start_heading()
+        target = self.offset_location_heading_distance(here, heading, 90)
+        self.upload_fences_from_locations([
+            (mavutil.mavlink.MAV_CMD_NAV_FENCE_CIRCLE_EXCLUSION, {
+                "loc": self.offset_location_heading_distance(here, heading, 45),
+                "radius": 12,
+            }),
+        ])
+        if auto:
+            next_target = self.offset_location_heading_distance(here, heading, 130)
+            self.upload_simple_relloc_mission(here, [
+                self.mission_item_waypoint(target.lat, target.lng, 0),
+                self.mission_item_waypoint(next_target.lat, next_target.lng, 0),
+            ])
+        self.do_fence_enable()
+        self.arm_vehicle()
+
+        steering = self.get_parameters(["SERVO1_MIN", "SERVO1_MAX"])
+        self.set_parameters({"SERVO1_MIN": 1500, "SERVO1_MAX": 1500})
+        if auto:
+            self.change_mode('AUTO')
+        else:
+            self.send_guided_mission_item(target)
+        self.wait_message_field_values('FENCE_STATUS', {'breach_status': 1}, timeout=30)
+        if restore_steering:
+            self.set_parameters(steering)
+        return here, target
+
+    def DijkstraFenceBreach(self):
+        """Replan a GUIDED leg after a fence breach and fall back if re-entry fails"""
+        self.start_subtest("Resume GUIDED")
+        _, target = self.start_dijkstra_fence_breach()
+        self.wait_fence_not_breached(timeout=12)
+        self.assert_mode('GUIDED')
+        self.wait_location(target, height_accuracy=None, timeout=90)
+        self.disarm_vehicle()
+        # Point zero is only returned when Dijkstra has planned a fence entry leg.
+        log = self.dfreader_for_current_onboard_log()
+        if log.recv_match(type='OADJ', condition='OADJ.State == 2 and OADJ.CurrPoint == 0') is None:
+            raise NotAchievedException("Dijkstra did not plan a fence entry leg")
+
+        self.start_subtest("Fall back to LOITER")
+        self.start_dijkstra_fence_breach(restore_steering=False)
+        # Keep steering locked and stop inside the exclusion circle.
+        self.set_parameters({"SERVO3_MIN": 1500, "SERVO3_MAX": 1500})
+        self.wait_message_field_values('FENCE_STATUS', {'breach_status': 1}, minimum_duration=8)
+        self.assert_mode('GUIDED')
+        self.wait_mode('LOITER', timeout=5)
+        self.disarm_vehicle()
+
+    def DijkstraFenceBreachRetarget(self):
+        """A new GUIDED target replaces the original target during fence re-entry"""
+        start, _ = self.start_dijkstra_fence_breach()
+        self.wait_message_field_values('FENCE_STATUS', {'breach_status': 1}, minimum_duration=2)
+        self.assert_mode('GUIDED')
+        self.run_cmd_int(
+            mavutil.mavlink.MAV_CMD_DO_REPOSITION,
+            x=int(start.lat * 1e7),
+            y=int(start.lng * 1e7),
+            z=0,
+            frame=mavutil.mavlink.MAV_FRAME_GLOBAL,
+        )
+        self.wait_fence_not_breached(timeout=10)
+        self.wait_location(start, height_accuracy=None, minimum_duration=3, timeout=45)
+        self.assert_mode('GUIDED')
+        self.disarm_vehicle()
+
+    def DijkstraFenceBreachAuto(self):
+        """Preserve a clear onward leg across a fence breach in AUTO"""
+        self.start_dijkstra_fence_breach(auto=True)
+        self.wait_fence_not_breached(timeout=12)
+        self.assert_mode('AUTO')
+        reached = self.assert_receive_message('MISSION_ITEM_REACHED', timeout=90)
+        if reached.seq != 1:
+            raise NotAchievedException(f"Expected waypoint 1, reached {reached.seq}")
+        speed = self.assert_receive_message('VFR_HUD').groundspeed
+        if speed < 1.5:
+            raise NotAchievedException(f"Slowed to {speed:.2f}m/s at a waypoint with a clear onward leg")
+        self.wait_current_waypoint(2)
+        self.disarm_vehicle(force=True)
+
     def PolyFenceObjectAvoidanceAuto(self, target_system=1, target_component=1):
         '''PolyFence object avoidance tests - auto mode'''
         mavproxy = self.start_mavproxy()
@@ -8722,6 +8816,9 @@ return update()
             self.PolyFenceAvoidance,
             self.PolyFenceObjectAvoidanceAuto,
             self.PolyFenceObjectAvoidanceGuided,
+            self.DijkstraFenceBreach,
+            self.DijkstraFenceBreachRetarget,
+            self.DijkstraFenceBreachAuto,
             self.PolyFenceObjectAvoidanceBendyRuler,
             self.SendToComponents,
             self.PolyFenceObjectAvoidanceBendyRulerEasierGuided,
