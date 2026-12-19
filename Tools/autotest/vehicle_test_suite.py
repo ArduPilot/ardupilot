@@ -5109,7 +5109,11 @@ class TestSuite(abc.ABC):
                                              poll=False,
                                              timeout=None,
                                              check_context=False,
+                                             drain_mav=False,
                                              ):
+        if drain_mav:
+            self.drain_mav()
+
         if poll:
             m = self.poll_message(message)
         else:
