@@ -16,6 +16,7 @@ import argparse
 import re
 
 from typing import Dict
+from typing import Optional
 from typing import Tuple
 
 from pymavlink import mavutil
@@ -54,6 +55,9 @@ def parse_arguments(args=None):
                         )
     parser.add_argument('-c', '--compid', type=int, default=-1,
                         help='Component ID for qgcs output format. Defaults to 1.',
+                        )
+    parser.add_argument('-o', '--output', default=None,
+                        help='Write output to the specified file instead of stdout (use "-" for stdout).',
                         )
     parser.add_argument('bin_file', help='The ArduPilot .bin log file to read')
     args = parser.parse_args(args)
@@ -150,13 +154,16 @@ def sort_params(defaults: Dict[str, float], sort_type: str = 'none') -> Dict[str
 
 
 def output_params(defaults: Dict[str, float], format_type: str = 'missionplanner',
-                  sysid: int = -1, compid: int = -1) -> None:
+                  sysid: int = -1, compid: int = -1, output_file: Optional[str] = None) -> None:
     """
-    Outputs parameters names and their default values to the console
+    Outputs parameter names and their default values to stdout or a file
 
     Args:
         defaults: A dictionary with parameter names as keys and their default values as float.
         format_type: The output file format. Can be 'missionplanner', 'mavproxy' or 'qgcs'.
+        sysid: System ID for qgcs output format.
+        compid: Component ID for qgcs output format.
+        output_file: Optional file path to write output to instead of stdout.
 
     Returns:
         None
@@ -177,8 +184,11 @@ def output_params(defaults: Dict[str, float], format_type: str = 'missionplanner
             raise SystemExit("Invalid component ID parameter %i must not be negative" % compid)
         if compid > MAVLINK_COMPID_MAX-1:
             raise SystemExit("Invalid component ID parameter %i must be smaller than %i" % (compid, MAVLINK_COMPID_MAX))
+
+    lines = []
+    if format_type == "qgcs":
         # see https://dev.qgroundcontrol.com/master/en/file_formats/parameters.html
-        print("""
+        lines.append("""
 # # Vehicle-Id Component-Id Name Value Type
 """)
 
@@ -188,20 +198,31 @@ def output_params(defaults: Dict[str, float], format_type: str = 'missionplanner
                 default_value = format(default_value, '.6f').rstrip('0').rstrip('.')
             except ValueError:
                 pass # preserve non-floating point strings, if present
-            print(f"{param_name},{default_value}")
+            lines.append(f"{param_name},{default_value}")
         elif format_type == "mavproxy":
-            print("%-15s %.6f" % (param_name, default_value))
+            lines.append("%-15s %.6f" % (param_name, default_value))
         elif format_type == "qgcs":
             MAV_PARAM_TYPE_REAL32 = 9
-            print("%u %u %-15s %.6f %u" %
-                  (sysid, compid, param_name, default_value, MAV_PARAM_TYPE_REAL32))
+            lines.append("%u %u %-15s %.6f %u" %
+                         (sysid, compid, param_name, default_value, MAV_PARAM_TYPE_REAL32))
+
+    if output_file is not None and output_file != "-":
+        try:
+            with open(output_file, 'w', encoding='utf-8', newline='\n') as out_fh:
+                for line in lines:
+                    print(line, file=out_fh)
+        except OSError as e:
+            raise SystemExit(f"Error writing output file {output_file}: {e}") from e
+    else:
+        for line in lines:
+            print(line)
 
 
 def main():
     args = parse_arguments()
     parameter_default_values = extract_parameter_default_values(args.bin_file)
     parameter_default_values = sort_params(parameter_default_values, args.sort)
-    output_params(parameter_default_values, args.format, args.sysid, args.compid)
+    output_params(parameter_default_values, args.format, args.sysid, args.compid, args.output)
 
 
 if __name__ == "__main__":
