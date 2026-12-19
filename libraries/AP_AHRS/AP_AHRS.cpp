@@ -626,6 +626,10 @@ void AP_AHRS::update(bool skip_ins_update)
     update_active_EKF_type();
     update_secondary_backend_pointers();
 
+#if AP_INERTIALSENSOR_GYRO_NOISE_CHECK_ENABLED
+    act_on_gyro_noise();
+#endif
+
     // update blinking lights, buzzer etc bsaed on active EKF type:
     update_notify_from_filter_status(active_estimates->filter_status);
 
@@ -1951,6 +1955,81 @@ bool AP_AHRS::set_primary_imu_for_configured_backend(uint8_t imu_index)
     return ekf3.EKF3.setPrimaryIMU(imu_index, hal.util->get_soft_armed());
 }
 #endif  // AP_AHRS_NAVEKF3_ENABLED
+
+#if AP_INERTIALSENSOR_GYRO_NOISE_CHECK_ENABLED
+/*
+  after the gyro noise check, look for a gyro clearly quieter than the one EKF3's primary core
+  flies on. With INS_GYR_CAL 3 make the core on it the primary and save that, and with 2 only
+  recommend it. Gyros compare by noise density, the raw noise over
+  the root of the bandwidth its driver sets, so a gyro behind a narrower filter does not win
+  for that alone. Only a gyro the check found fit to fly on, with a healthy core, sampled at
+  the primary's rate is chosen, so the rate loop keeps its rate, and of those the quietest whose
+  core the primary can move to for its gyro alone. Disarmed only, and where a change of core would
+  change more than the gyro, a quieter gyro is only reported. The result waits for the primary core
+  to be healthy, as Plane's cores start only with a GPS fix and the check can finish before one
+ */
+void AP_AHRS::act_on_gyro_noise()
+{
+    // a gyro must be this much quieter than the primary to replace it. A board's noise at rest
+    // varies by 2-5% from boot to boot, and on boards where one gyro was usually more than 10%
+    // quieter, it was so on every boot
+    static constexpr float QUIETER_RATIO = 0.9f;
+    // gyros sampled within this of each other's rate are at the same rate; a gyro's measured
+    // rate wanders by under 1%
+    static constexpr float SAME_RATE_RATIO = 0.05f;
+
+    const bool ekf3_configured = configured_ekf_type() == EKFType::THREE;
+    if (hal.util->get_soft_armed() || (ekf3_configured && !ekf3.EKF3.healthy())) {
+        return;
+    }
+    float noise_density[INS_MAX_INSTANCES];
+    uint8_t flyable_mask;
+    bool choose_gyro;
+    AP_InertialSensor &ins = AP::ins();
+    if (!ins.take_gyro_noise(noise_density, flyable_mask, choose_gyro) || !ekf3_configured) {
+        return;
+    }
+    const int8_t primary = ekf3.EKF3.getPrimaryCoreIMUIndex();
+    if (primary < 0 || primary >= INS_MAX_INSTANCES || !is_positive(noise_density[primary])) {
+        GCS_SEND_TEXT(MAV_SEVERITY_INFO, "EK3_PRIMARY kept: its gyro's noise not known");
+        return;
+    }
+    const float primary_rate_hz = ins.get_raw_gyro_rate_hz(primary);
+    // the quietest candidate the primary can move to, and the quietest it cannot
+    int8_t quietest = -1;
+    int8_t quietest_kept = -1;
+    for (uint8_t i = 0; i < ins.get_gyro_count(); i++) {
+        if ((flyable_mask & (1U << i)) == 0 || i == primary || !ekf3.EKF3.hasHealthyCoreOnIMU(i) ||
+            fabsf(ins.get_raw_gyro_rate_hz(i) - primary_rate_hz) > SAME_RATE_RATIO * primary_rate_hz ||
+            noise_density[i] >= QUIETER_RATIO * noise_density[primary]) {
+            continue;
+        }
+        if (!ekf3.EKF3.canChoosePrimaryByIMU(i)) {
+            if (quietest_kept < 0 || noise_density[i] < noise_density[quietest_kept]) {
+                quietest_kept = i;
+            }
+            continue;
+        }
+        if (quietest < 0 || noise_density[i] < noise_density[quietest]) {
+            quietest = i;
+        }
+    }
+    if (quietest < 0) {
+        if (quietest_kept >= 0) {
+            GCS_SEND_TEXT(MAV_SEVERITY_INFO, "IMU%u quieter, EK3_PRIMARY kept for lane options", unsigned(quietest_kept));
+        }
+        return;
+    }
+    if (!choose_gyro) {
+        GCS_SEND_TEXT(MAV_SEVERITY_INFO, "IMU%u quieter, INS_GYR_CAL 3 to fly on it", unsigned(quietest));
+        return;
+    }
+    if (set_primary_imu_for_configured_backend(quietest)) {
+        ekf3.EKF3.savePrimaryCore();
+        GCS_SEND_TEXT(MAV_SEVERITY_INFO, "EK3_PRIMARY set to the core on quieter IMU%u", unsigned(quietest));
+    }
+}
+#endif  // AP_INERTIALSENSOR_GYRO_NOISE_CHECK_ENABLED
 
 //returns active source set used, 0=primary, 1=secondary, 2=tertiary
 uint8_t AP_AHRS::get_posvelyaw_source_set() const
