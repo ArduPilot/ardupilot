@@ -40,10 +40,8 @@ uint32_t AP_Filesystem_FATFS::io_size = AP_FATFS_MIN_IO_SIZE;
 // mkdir() inside sdcard_retry()
 static HAL_Semaphore sem;
 
-// another thread may hold sem through a card remount of a few
-// seconds; tell the main thread watchdog to expect that wait so it
-// does not force-release sem
-#define FS_SEMAPHORE() EXPECT_DELAY_MS(5000); WITH_SEMAPHORE(sem)
+// another thread can hold sem for several seconds while a card is failing
+#define FS_SEMAPHORE() EXPECT_DELAY_MS(10000); WITH_SEMAPHORE(sem)
 
 typedef struct {
     FIL fobj; // should be first member; it's the most used
