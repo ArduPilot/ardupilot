@@ -39,7 +39,7 @@ SCRIPT_VERSION = "4.6.0-023"
 
 STARTUP_DELAY = 25  -- wait this many seconds for the FC to come up before starting the script
 
-FLIGHT_MODE = {FBWA=5, AUTO=10, RTL=11, LOITER=12, GUIDED=15, QHOVER=18, QLOITER=19, QLAND=20, QRTL=21}
+FLIGHT_MODE = {FBWA=5, AUTO=10, RTL=11, LOITER=12, GUIDED=15, QHOVER=18, QLOITER=19, QLAND=20, QRTL=21, AUTO_RTL=28}
 
 MAV_SEVERITY = {EMERGENCY=0, ALERT=1, CRITICAL=2, ERROR=3, WARNING=4, NOTICE=5, INFO=6, DEBUG=7}
 MAV_FRAME = { GLOBAL = 0, GLOBAL_RELATIVE_ALT = 3}
@@ -377,16 +377,19 @@ function reset_avoid_mode()
     local new_mode = FLIGHT_MODE.AUTO
     if avoid_enter_mode == FLIGHT_MODE.AUTO or avoid_enter_mode == FLIGHT_MODE.GUIDED or avoid_enter_mode == FLIGHT_MODE.LOITER or
         avoid_enter_mode == FLIGHT_MODE.QHOVER or avoid_enter_mode == FLIGHT_MODE.QLOITER or avoid_enter_mode == FLIGHT_MODE.QRTL or
-        avoid_enter_mode == FLIGHT_MODE.RTL then
+        avoid_enter_mode == FLIGHT_MODE.RTL or avoid_enter_mode == FLIGHT_MODE.AUTO_RTL then
        new_mode= avoid_enter_mode
     end
 
     set_vehicle_mode(new_mode)
     avoid_enter_mode = -1
 
-    if new_mode == FLIGHT_MODE.AUTO then
+    if new_mode == FLIGHT_MODE.AUTO or new_mode == FLIGHT_MODE.AUTO_RTL then
         airspeed_desired = airspeed_cruise
+    end
 
+    -- AUTO RTL joins the mission again at the closest point, only AUTO picks up the previous leg
+    if new_mode == FLIGHT_MODE.AUTO then
         previous_location = location_tracker.get_saved_location()
         if previous_location ~= nil then
             vehicle:set_crosstrack_start(previous_location)
@@ -1184,7 +1187,7 @@ local function terravoid_active()
     if not (arming:is_armed()) then
         return false
     end
-    if not(vehicle_mode == FLIGHT_MODE.AUTO or vehicle_mode == FLIGHT_MODE.GUIDED or
+    if not(vehicle_mode == FLIGHT_MODE.AUTO or vehicle_mode == FLIGHT_MODE.AUTO_RTL or vehicle_mode == FLIGHT_MODE.GUIDED or
         vehicle_mode == FLIGHT_MODE.RTL or vehicle_mode == FLIGHT_MODE.QRTL or vehicle_mode == FLIGHT_MODE.QLAND or
         ((quading.active or airbrake_on) and (vehicle_mode == FLIGHT_MODE.QLOITER or vehicle_mode == FLIGHT_MODE.QHOVER))) then
         return false
@@ -1227,7 +1230,7 @@ function Update()
 
     -- save the previous target location only if in auto mode, if restoring it in AUTO mode
     -- don't update it if already pitching or quading because the altitude change will mess up the history
-    if (vehicle_mode == FLIGHT_MODE.AUTO or vehicle_mode == FLIGHT_MODE.GUIDED) and
+    if (vehicle_mode == FLIGHT_MODE.AUTO or vehicle_mode == FLIGHT_MODE.AUTO_RTL or vehicle_mode == FLIGHT_MODE.GUIDED) and
             location_tracker ~= nil and
             not (pitching.active or quading.active) then
         location_tracker.update()
