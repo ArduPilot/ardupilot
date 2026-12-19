@@ -58,6 +58,12 @@ clock (`slowdown`).
 - `boot-slowdown`: the card works only at the clock set by `BRD_SD_SLOWDOWN`.
   As for the other boot scenarios, and the card must be mounted early enough
   in boot for its message interval files to be used.
+- `crashdump-working-card`, `crashdump-failing-card`: the firmware crashes and
+  reboots. The crash dump on the card must refuse arming until it is
+  acknowledged with `ARMING_CRSDP_IGN`, also while the card has stopped
+  answering; the acknowledgement must survive the card failing and coming back.
+- `crashdump-dead-card`: the card stops answering just before the crash. The
+  vehicle must still reboot, report the crash (`WDG:`) and refuse arming.
 - `flight-read`, `flight-write`, `flight-unresponsive`: the card fails at
   10 m during a 40 m VTOL hop. The vehicle must land without its main loop
   stalling for more than 1 s, and must not reboot or report a deadlock or
