@@ -242,6 +242,7 @@ class ExtractFeatures(BuildScriptBase):
             ('AP_PICCOLOCAN_ENABLED', r'AP_PiccoloCAN::update',),
             ('EK3_FEATURE_EXTERNAL_NAV', r'NavEKF3_core::CorrectExtNavVelForSensorOffset'),
             ('EK3_FEATURE_DRAG_FUSION', r'NavEKF3_core::FuseDragForces'),
+            ('EK3_FEATURE_GPS_HIGH_G_VEL_CHECK', r'NavEKF3_core::updateGpsHighGLagErr'),
             ('EK3_FEATURE_OPTFLOW_FUSION', r'NavEKF3_core::FuseOptFlow'),
             ('EK3_FEATURE_OPTFLOW_SRTM', r'NavEKF3_core::writeTerrainData'),
             ('EK3_FEATURE_OPTFLOW_AGL_KF', r'NavEKF3_core::UpdateAglKf'),
