@@ -18605,8 +18605,8 @@ return update, 1000
                               (log, frames_for_log[log], most))
         return ret
 
-    def run_replay(self, filepath):
-        '''runs replay in filepath, returns filepath to Replay logfile'''
+    def run_replay(self, filepath, args=[]):
+        '''runs replay in filepath with any extra arguments, returns filepath to Replay logfile'''
         # stop the SITL for the duration of the replay.  Replay writes
         # its output into the same logs/ directory the SITL logs into,
         # and these tests run with LOG_DISARMED set, so with the SITL
@@ -18625,7 +18625,7 @@ return update, 1000
             # input path and the logs/ it writes into are relative, and
             # must be the logs/ log_list() reads, which need not be in
             # the checkout (build_autotest.sh runs autotest from above it)
-            cmd = [util.reltopdir('build/sitl/tool/Replay'), filepath]
+            cmd = [util.reltopdir('build/sitl/tool/Replay')] + args + [filepath]
             self.progress("Running: %s" % util.cmd_as_shell(cmd))
             replay = subprocess.run(
                 cmd,
