@@ -6,7 +6,21 @@
 #include <unistd.h>
 
 #define IIO_ANALOG_IN_COUNT 8
+#ifndef IIO_ANALOG_IN_DIR
 #define IIO_ANALOG_IN_DIR "/sys/bus/iio/devices/iio:device0/"
+#endif
+
+/*
+  if set, the IIO device is found by its name attribute (e.g. "dln2-adc")
+  instead of IIO_ANALOG_IN_DIR, and raw values are scaled to volts with
+  the device's "scale" attribute times AP_HAL_LINUX_ANALOGIN_IIO_SCALE_UNIT
+ */
+
+// IIO ABI: scale is millivolts per LSB. Some drivers (dln2-adc) report
+// volts per LSB; their boards set this to 1.0
+#ifndef AP_HAL_LINUX_ANALOGIN_IIO_SCALE_UNIT
+#define AP_HAL_LINUX_ANALOGIN_IIO_SCALE_UNIT 0.001f
+#endif
 
 #ifndef AP_HAL_LINUX_ANALOGIN_IIO_VOLTAGE_SCALING
 #define AP_HAL_LINUX_ANALOGIN_IIO_VOLTAGE_SCALING 1.0
@@ -37,6 +51,7 @@ private:
     void select_pin(void);
 
     static const char *analog_sources[];
+    static bool find_device(char *dir, size_t len, float &scale);
 };
 
 class AnalogIn_IIO : public AP_HAL::AnalogIn {
