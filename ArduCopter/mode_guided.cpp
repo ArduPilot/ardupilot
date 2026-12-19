@@ -33,7 +33,7 @@ struct Guided_Limit {
 bool ModeGuided::takeoff_complete;      // true once takeoff has completed (used to trigger retracting of landing gear)
 
 // init - initialise guided controller
-bool ModeGuided::init(bool ignore_checks)
+void ModeGuided::enter()
 {
     // start in velaccel control mode
     velaccel_control_start();
@@ -43,8 +43,6 @@ bool ModeGuided::init(bool ignore_checks)
 
     // clear pause state when entering guided mode
     _paused = false;
-
-    return true;
 }
 
 // hold_position - bring vehicle to a stop and hold current position

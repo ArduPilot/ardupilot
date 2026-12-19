@@ -2,19 +2,28 @@
 
 #if MODE_THROW_ENABLED
 
-// throw_init - initialise throw controller
-bool ModeThrow::init(bool ignore_checks)
+// _pre_arm_checks - helicopters may not use throw to start
+bool ModeThrow::_pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const
 {
 #if FRAME_CONFIG == HELI_FRAME
-    // do not allow helis to use throw to start
+    hal.util->snprintf(failure_msg, failure_msg_len, "not available on helicopters");
     return false;
+#else
+    return true;
 #endif
+}
 
+// _enter_checks - only called while armed; throw mode starts disarmed
+bool ModeThrow::_enter_checks(char *failure_msg, uint8_t failure_msg_len) const
+{
     // do not enter the mode when already armed or when flying
-    if (motors->armed()) {
-        return false;
-    }
+    hal.util->snprintf(failure_msg, failure_msg_len, "must be disarmed");
+    return false;
+}
 
+// throw_init - initialise throw controller
+void ModeThrow::enter()
+{
     // init state
     stage = Throw_Disarmed;
     nextmode_attempted = false;
@@ -26,8 +35,6 @@ bool ModeThrow::init(bool ignore_checks)
     // set vertical speed and acceleration limits
     pos_control->D_set_max_speed_accel_m(BRAKE_MODE_SPEED_Z_MS, BRAKE_MODE_SPEED_Z_MS, BRAKE_MODE_DECEL_RATE_MSS);
     pos_control->D_set_correction_speed_accel_m(BRAKE_MODE_SPEED_Z_MS, BRAKE_MODE_SPEED_Z_MS, BRAKE_MODE_DECEL_RATE_MSS);
-
-    return true;
 }
 
 // runs the throw to start controller
