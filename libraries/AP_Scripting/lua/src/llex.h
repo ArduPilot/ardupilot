@@ -69,6 +69,10 @@ typedef struct LexState {
   struct Dyndata *dyd;  /* dynamic structures used by the parser */
   TString *source;  /* current source name */
   TString *envn;  /* environment variable name */
+#if LUA_IMAGE_ENABLED
+  int trimnodes;  /* size of 'h' when it was last emptied, see lparser.c */
+  struct FuncState *trimfs;  /* function whose constants that kept, or NULL */
+#endif
 } LexState;
 
 
