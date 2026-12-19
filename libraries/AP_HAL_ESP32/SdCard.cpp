@@ -34,8 +34,10 @@
 
 #ifdef HAL_ESP32_SDCARD
 
-#if CONFIG_IDF_TARGET_ESP32S2 ||CONFIG_IDF_TARGET_ESP32C3
+#if CONFIG_IDF_TARGET_ESP32S2 || CONFIG_IDF_TARGET_ESP32C3
 #define SPI_DMA_CHAN    host.slot
+#elif CONFIG_IDF_TARGET_ESP32S3
+#define SPI_DMA_CHAN    SPI_DMA_CH_AUTO
 #else
 #define SPI_DMA_CHAN    1
 #endif
@@ -219,12 +221,16 @@ void mount_sdcard_spi()
         .sclk_io_num = bus_.sclk,
         .quadwp_io_num = -1,
         .quadhd_io_num = -1,
-        .max_transfer_sz = 4000,
+        .max_transfer_sz = 4096,
     };
-    ret = spi_bus_initialize((spi_host_device_t)host.slot, &bus_cfg, SPI_DMA_CHAN);
-    if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to initialize bus.");
-        return;
+    static bool spi_bus_initialized = false;
+    if (!spi_bus_initialized) {
+        ret = spi_bus_initialize((spi_host_device_t)host.slot, &bus_cfg, SPI_DMA_CHAN);
+        if (ret != ESP_OK) {
+            ESP_LOGE(TAG, "Failed to initialize bus.");
+            return;
+        }
+        spi_bus_initialized = true;
     }
 
     sdspi_device_config_t slot_config = SDSPI_DEVICE_CONFIG_DEFAULT();
@@ -232,7 +238,7 @@ void mount_sdcard_spi()
     slot_config.host_id = (spi_host_device_t)host.slot;
 
     //host.flags = SDMMC_HOST_FLAG_1BIT | SDMMC_HOST_FLAG_DDR;
-    host.max_freq_khz = SDMMC_FREQ_PROBING;
+    host.max_freq_khz = 10000;
     ret = esp_vfs_fat_sdspi_mount("/SDCARD", &host, &slot_config, &mount_config, &card);
 
     if (ret == ESP_OK) {
@@ -267,6 +273,7 @@ void unmount_sdcard()
 {
     if (card != nullptr) {
         esp_vfs_fat_sdcard_unmount( "/SDCARD", card);
+        card = nullptr;
     }
     sdcard_running = false;
 }

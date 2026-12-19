@@ -28,6 +28,32 @@ I2CBusDesc i2c_bus_desc[] = { HAL_ESP32_I2C_BUSES };
 
 I2CBus I2CDeviceManager::businfo[ARRAY_SIZE(i2c_bus_desc)];
 
+static void i2c_bus_recover(gpio_num_t sda, gpio_num_t scl)
+{
+    gpio_reset_pin(sda);
+    gpio_reset_pin(scl);
+    gpio_set_pull_mode(sda, GPIO_PULLUP_ONLY);
+    gpio_set_pull_mode(scl, GPIO_PULLUP_ONLY);
+    gpio_set_direction(sda, GPIO_MODE_INPUT_OUTPUT_OD);
+    gpio_set_direction(scl, GPIO_MODE_INPUT_OUTPUT_OD);
+    gpio_set_level(sda, 1);
+    gpio_set_level(scl, 1);
+    esp_rom_delay_us(10);
+    for (int j = 0; j < 9; j++) {
+        gpio_set_level(scl, 0);
+        esp_rom_delay_us(10);
+        gpio_set_level(scl, 1);
+        esp_rom_delay_us(10);
+    }
+    // generate STOP condition: SDA low -> SCL high -> SDA high
+    gpio_set_level(sda, 0);
+    esp_rom_delay_us(10);
+    gpio_set_level(scl, 1);
+    esp_rom_delay_us(10);
+    gpio_set_level(sda, 1);
+    esp_rom_delay_us(10);
+}
+
 I2CDeviceManager::I2CDeviceManager(void)
 {
     for (uint8_t i=0; i<ARRAY_SIZE(i2c_bus_desc); i++) {
@@ -51,6 +77,7 @@ I2CDeviceManager::I2CDeviceManager(void)
             businfo[i].port = p;
             businfo[i].bus_clock = i2c_bus_desc[i].speed;
             businfo[i].soft = false;
+            i2c_bus_recover(i2c_bus_desc[i].sda, i2c_bus_desc[i].scl);
             i2c_param_config(p, &i2c_bus_config);
             i2c_driver_install(p, I2C_MODE_MASTER, 0, 0, ESP_INTR_FLAG_IRAM);
             i2c_filter_enable(p, 7);
