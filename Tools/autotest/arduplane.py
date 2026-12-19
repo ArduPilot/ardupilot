@@ -9800,9 +9800,9 @@ return update()
                 # on the held bearing and the first contact still gates mission rejoin.
                 injection = '''        if raw_ok and not self.test_missed_sweep and last_avoid_bearing_deg ~= nil
                 and moving_command.obstacle ~= nil and moving_command.obstacle.sysid == 30
-                and (now_ms - moving_command.time_ms):tofloat() <= MISSED_SWEEP_HOLD_MS
+                and (now_ms - moving_command.timestamp_ms):tofloat() <= MISSED_SWEEP_HOLD_MS
                 and (now_ms - uint32_t(moving_command.obstacle.timestamp_ms)):tofloat() <= MISSED_SWEEP_HOLD_MS
-                and moving_command.rejoin_conflicts(moving_command.obstacle, bearing_deg, target_loc) then
+                and moving_command.is_conflict(moving_command.obstacle, bearing_deg, target_loc) then
             if not self.test_detour_announced then
                 self.test_detour_announced = true
                 gcs:send_text(6, string.format("DAA test detour %.1f", last_avoid_bearing_deg))
@@ -12636,7 +12636,7 @@ return update()
             side_hold_s, slew_dps, slew_urg_s = hold, slew, 1
             committed_side_sign, side_flip_pending = side, false
             last_avoid_bearing_deg = last
-            now_ms, moving_command.time_ms = uint32_t(10000), uint32_t(9900)
+            now_ms, moving_command.timestamp_ms = uint32_t(10000), uint32_t(9900)
             probe_bearing = function(bearing)
                 local key = math.floor(wrap_360(bearing) * 100 + 0.5) / 100
                 local path = assert(paths[key], "unexpected probe bearing " .. key)
