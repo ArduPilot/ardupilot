@@ -402,6 +402,14 @@ return update, 100
         self.progress("Stopped sending MANUAL_CONTROL")
         self.wait_statustext("Lost manual control", timeout=10, check_context=True)
 
+        self.start_subtest("arming after pilot input lost while disarmed")
+        self.context_clear_collection('STATUSTEXT')
+        self.run_cmd(mavutil.mavlink.MAV_CMD_COMPONENT_ARM_DISARM, p1=1)
+        self.wait_statustext("Arming motors", timeout=10, check_context=True)
+        self.wait_statustext("Lost manual control", timeout=10, check_context=True)
+        self.wait_statustext("Disarming motors", timeout=10, check_context=True)
+        self.wait_disarmed(timeout=10)
+
         self.start_subtest("scripted RC overrides")
         # start again with no pilot input received and no failsafe;
         # the reboot also empties the STATUSTEXT collection
@@ -416,6 +424,34 @@ return update, 100
         self.set_parameter("SCR_USER1", 0)
         self.progress("Script stopped overriding RC")
         self.wait_statustext("Lost manual control", timeout=10, check_context=True)
+        self.context_pop()
+        self.reboot_sitl()
+
+    def EKFFailsafeRearm(self):
+        '''check EKF failsafe acts again after re-arming while EKF is still bad'''
+        self.context_push()
+        self.context_collect('STATUSTEXT')
+        self.set_parameter("FS_EKF_ACTION", 2)  # Disarm
+        self.change_mode("ALT_HOLD")
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+
+        self.progress("Injecting compass and GPS velocity faults")
+        self.set_parameters({
+            "SIM_MAG_ALY_HGT": 1000,
+            "SIM_MAG_ALY_X": -1000,
+            "SIM_GPS1_GLTV_X": 30,
+        })
+        self.wait_statustext("Disarming motors", timeout=15, check_context=True)
+        self.wait_disarmed(timeout=10)
+
+        self.progress("Re-arming while EKF is still bad")
+        self.context_clear_collection('STATUSTEXT')
+        self.run_cmd(mavutil.mavlink.MAV_CMD_COMPONENT_ARM_DISARM, p1=1)
+        self.wait_statustext("Arming motors", timeout=10, check_context=True)
+        self.wait_statustext("Disarming motors", timeout=10, check_context=True)
+        self.wait_disarmed(timeout=10)
+
         self.context_pop()
         self.reboot_sitl()
 
@@ -2176,6 +2212,7 @@ return update, 100
             self.GCSFailsafe,
             self.MANUAL_CONTROL,
             self.LostManualControl,
+            self.EKFFailsafeRearm,
             self.ThrottleFailsafe,
             self.AltitudeHold,
             self.Surftrak,
