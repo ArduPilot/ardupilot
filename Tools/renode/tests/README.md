@@ -61,7 +61,8 @@ clock (`slowdown`).
 - `crashdump-working-card`, `crashdump-failing-card`: the firmware crashes and
   reboots. The crash dump on the card must refuse arming until it is
   acknowledged with `ARMING_CRSDP_IGN`, also while the card has stopped
-  answering; the acknowledgement must survive the card failing and coming back.
+  answering; after that it must only be a warning. The acknowledgement must
+  survive the card failing and coming back, and the dump must then be readable.
 - `crashdump-dead-card`: the card stops answering just before the crash. The
   vehicle must still reboot, report the crash (`WDG:`) and refuse arming.
 - `flight-read`, `flight-write`, `flight-unresponsive`: the card fails at
