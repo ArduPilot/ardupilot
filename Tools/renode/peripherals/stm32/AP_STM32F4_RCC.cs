@@ -14,7 +14,7 @@ using Antmicro.Renode.Peripherals.Bus;
 namespace Antmicro.Renode.Peripherals.Miscellaneous
 {
     [AllowedTranslations(AllowedTranslation.ByteToDoubleWord | AllowedTranslation.WordToDoubleWord)]
-    public class AP_STM32F4_RCC : IDoubleWordPeripheral, IKnownSize
+    public class AP_STM32F4_RCC : IDoubleWordPeripheral, IKnownSize, IGPIOReceiver
     {
         public AP_STM32F4_RCC(
             IMachine machine, IPeripheral rtcPeripheral = null,
@@ -53,6 +53,14 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
 
         public long Size => 0x400;
 
+        public void OnGPIO(int number, bool value)
+        {
+            if(number == 0 && value)
+            {
+                nextResetFlags = IWDGRSTF | PINRSTF;
+            }
+        }
+
         public uint HseFrequency
         {
             get { return hseFrequency; }
@@ -85,7 +93,8 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             registers[PLLCFGR] = 0x24003010;
             registers[PLLI2SCFGR] = 0x20003000;
             registers[PLLSAICFGR] = 0x24003000;
-            registers[CSR] = PORRSTF | PINRSTF | BORRSTF;
+            registers[CSR] = nextResetFlags;
+            nextResetFlags = SFTRSTF | PINRSTF;
             appliedFrequencies.Clear();
             UpdateClocks();
         }
@@ -129,9 +138,9 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             case CSR:
                 if((value & RMVF) != 0)
                 {
-                    value &= ~RESET_FLAGS;
+                    registers[CSR] &= ~RESET_FLAGS;
                 }
-                registers[CSR] = value & ~(LSIRDY | RMVF);
+                registers[CSR] = (Register(CSR) & RESET_FLAGS) | (value & ~(RESET_FLAGS | LSIRDY | RMVF));
                 break;
             case CIR:
                 // Oscillators stabilize immediately, so no clock interrupt is pending.
@@ -486,11 +495,14 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         private const uint SW_MASK = 0x3;
         private const uint SWS_MASK = 0xC;
         private const uint CR_READ_ONLY_MASK = HSIRDY | HSERDY | PLLRDY | PLLI2SRDY | PLLSAIRDY;
-        private const uint PORRSTF = 1u << 27;
-        private const uint PINRSTF = 1u << 26;
-        private const uint BORRSTF = 1u << 25;
-        private const uint RESET_FLAGS = 0xFE000000;
+        private uint nextResetFlags = PORRSTF | PINRSTF | BORRSTF;
 
+        private const uint IWDGRSTF = 1u << 29;
+        private const uint SFTRSTF  = 1u << 28;
+        private const uint PORRSTF  = 1u << 27;
+        private const uint PINRSTF  = 1u << 26;
+        private const uint BORRSTF  = 1u << 25;
+        private const uint RESET_FLAGS = 0xFE000000;
         private const ulong HsiFrequency = 16000000;
         private const ulong LsiFrequency = 32000;
         private const uint DefaultHseFrequency = 8000000;
