@@ -202,10 +202,14 @@ void AP_InertialSensor_Backend::_publish_gyro(uint8_t instance, const Vector3f &
 void AP_InertialSensor_Backend::save_gyro_window(const uint8_t instance, const Vector3f &gyro, uint8_t phase)
 {
 #if HAL_GYROFFT_ENABLED
+    // the FFT SNR threshold and noise floor are absolute, so every gyro needs the
+    // same scale whatever its range. The samples are floats, so can't overflow
+    const uint16_t gyro_fft_multiplier = INT16_MAX/radians(2000);
+
     // capture gyro window for FFT analysis
     if (_imu._fft_window_phase == phase) {
         if (_imu._gyro_window_size > 0) {
-            Vector3f scaled_gyro = gyro * _imu._gyro_raw_sampling_multiplier[instance];
+            Vector3f scaled_gyro = gyro * gyro_fft_multiplier;
             // LPF always must come last to remove high-frequency shot noise, but the FFT still
             // needs to see the same data so gets its own LPF at the tap point
             if (_imu._post_filter_fft) {
@@ -216,7 +220,7 @@ void AP_InertialSensor_Backend::save_gyro_window(const uint8_t instance, const V
             _imu._gyro_window[instance][2].push(scaled_gyro.z);
             _imu._last_gyro_for_fft[instance] = scaled_gyro;
         } else {
-            _imu._last_gyro_for_fft[instance] = gyro * _imu._gyro_raw_sampling_multiplier[instance];;
+            _imu._last_gyro_for_fft[instance] = gyro * gyro_fft_multiplier;
         }
     }
 #endif

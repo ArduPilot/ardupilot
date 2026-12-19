@@ -58,7 +58,7 @@ private:
         GyroNC_T1 = 0x0B,
         Gyro2xC = 0x0C,
         Gyro3xC = 0x0D,
-        RouteExt = 0x1D,
+        AccelHighG = 0x1D,  // LSM6DSK320X high-g accelerometer
         Unsupported = 0xFF,
     };
 
@@ -72,6 +72,7 @@ private:
         FifoTag tag;
         uint16_t unread_words;
         uint8_t tag_count;
+        bool overrun;
     };
 
     AP_InertialSensor_LSM6DSV(AP_InertialSensor &imu,
@@ -81,10 +82,16 @@ private:
     bool init();
     bool hardware_init();
     bool check_whoami();
+    bool disable_i2c_i3c();
     bool reset_device();
     bool configure_gyro();
     bool configure_accel();
     bool configure_primary_fifo();
+    bool configure_streaming();
+    bool configure_high_g_accel();
+    uint8_t high_g_odr_code_for_rate(uint16_t rate_hz) const;
+    void reset_fifo();
+    bool set_odr(uint8_t odr);
     bool wait_for_data_ready();
 
     bool read_registers(uint8_t reg, uint8_t *data, uint8_t len);
@@ -119,4 +126,9 @@ private:
     bool _fast_sampling = false;
     LSM6DSV_Type _lsm6dsv_type;
     uint8_t *_fifo_buffer;
+    Vector3f _accel_high_g;     // latest high-g reading, sensor frame
+    Vector3f _high_g_offset;    // learned low-g minus high-g offset, sensor frame
+    float _low_g_clip_limit;
+    bool _high_g_fresh;         // _accel_high_g arrived since the last low-g word
+    bool _high_g_enabled;
 };

@@ -31,6 +31,7 @@
 #include <AP_BoardConfig/AP_BoardConfig.h>
 #include <AP_HAL/utility/sparse-endian.h>
 #include <AP_Math/AP_Math.h>
+#include <AP_Logger/AP_Logger.h>
 
 extern const AP_HAL::HAL& hal;
 
@@ -67,6 +68,11 @@ namespace {
 
 // ---- Accelerometer control register 1 (R/W) ----
 // [6:4] OP_MODE_XL: operating mode   [3:0] ODR_XL: output data rate
+// ---- Interface configuration (R/W), not reset by SW_RESET ----
+// [0] I2C_I3C_disable: turn off the I2C and MIPI I3C blocks
+#define LSM6DSV_REG_IF_CFG                  0x03
+#define LSM6DSV_IF_CFG_I2C_I3C_DISABLE      (1U << 0)
+
 #define LSM6DSV_REG_CTRL1                   0x10
 
 // ---- Gyroscope control register 2 (R/W) ----
@@ -81,6 +87,7 @@ namespace {
 
 // [4] OP_MODE: 0=high-performance, 1=high-accuracy ODR
 #define LSM6DSV_CTRL_MODE_HAODR             0x10
+#define LSM6DSV_CTRL_ODR_MASK               0x0F
 
 // ---- Control register 6 — gyro full-scale selection (R/W) ----
 // [3:0] FS_G: gyroscope full-scale
@@ -92,8 +99,8 @@ namespace {
 #define LSM6DSV_CTRL6_FS_G_2000DPS          0x04
 #define LSM6DSV_CTRL6_FS_G_4000DPS          0x0C
 #define LSM6DSK320X_CTRL6_VARIANT_BIT        0x08  // bit3: must-be-1 on DSK320X
-// DSK320X FS_G: bit3 must-be-1, FS_G[2:0]=100 → 2000 dps
-#define LSM6DSK320X_CTRL6_FS_G_2000DPS      (0x04 | LSM6DSK320X_CTRL6_VARIANT_BIT)
+// DSK320X FS_G: bit3 must-be-1, FS_G[2:0]=101 → 4000 dps
+#define LSM6DSK320X_CTRL6_FS_G_4000DPS      (0x05 | LSM6DSK320X_CTRL6_VARIANT_BIT)
 
 // ---- Control register 8 — accel full-scale & LPF2 BW (R/W) ----
 // [7:5] HP_LPF2_XL_BW   [3] XL_DualC_EN   [1:0] FS_XL
@@ -115,10 +122,38 @@ namespace {
 #define LSM6DSV_REG_CTRL9                   0x18
 #define LSM6DSV_CTRL9_LPF2_XL_EN            (1U << 3)
 
+// ---- LSM6DSK320X high-g accelerometer ----
+// COUNTER_BDR_REG1 [3] XL_HG_BATCH_EN: batch high-g accel into the FIFO
+#define LSM6DSK320X_REG_COUNTER_BDR_REG1    0x0B
+#define LSM6DSK320X_XL_HG_BATCH_EN          (1U << 3)
+// CTRL1_XL_HG [7] XL_HG_REGOUT_EN  [5:3] ODR_XL_HG  [2:0] FS_XL_HG
+#define LSM6DSK320X_REG_CTRL1_XL_HG         0x4E
+#define LSM6DSK320X_XL_HG_REGOUT_EN         (1U << 7)
+#define LSM6DSK320X_XL_HG_FS_320G           0x04
+#define LSM6DSK320X_XL_HG_ODR_960HZ         0x04
+#define LSM6DSK320X_XL_HG_ODR_1920HZ        0x05
+#define LSM6DSK320X_XL_HG_ODR_3840HZ        0x06
+#define LSM6DSK320X_XL_HG_ODR_7680HZ        0x07
+// 10.417 mg/LSB at the 320 g full-scale setting, so the output spans about ±341 g
+#define LSM6DSK320X_ACCEL_HIGH_G_SCALE_320G (GRAVITY_MSS * 0.010417f)
+#define LSM6DSK320X_ACCEL_HIGH_G_MAX_MSS    (342.0f * GRAVITY_MSS)
+// clips are counted on the raw reading
+#define LSM6DSK320X_HIGH_G_CLIP_RAW         (340.0f / 0.010417f)
+// the low-g output is filtered and never quite reaches full scale when the
+// sensor saturates, so switch per axis on the high-g reading, or on the
+// low-g reading being within 2% of full scale
+#define LSM6DSK320X_HIGH_G_SWITCH_MSS       (14.0f * GRAVITY_MSS)
+#define LSM6DSK320X_LOW_G_SWITCH_RAW        32000.0f
+// below this the low-g reading is trusted for learning the high-g offset
+#define LSM6DSK320X_OFFSET_LEARN_MSS        (8.0f * GRAVITY_MSS)
+#define LSM6DSK320X_OFFSET_LEARN_TIME_S     2.0f
+
 // ---- FIFO status registers (R) ----
 #define LSM6DSV_REG_FIFO_STATUS1            0x1B  // DIFF_FIFO [7:0]
 #define LSM6DSV_REG_FIFO_STATUS2            0x1C  // flags + DIFF_FIFO [8]
 #define LSM6DSV_FIFO_STATUS2_DIFF_FIFO_8    (1U << 0)
+// set when continuous mode overwrote unread words, cleared by reading FIFO_STATUS2
+#define LSM6DSV_FIFO_STATUS2_FIFO_OVR_LATCHED (1U << 3)
 
 // ---- Status register (R) ----
 #define LSM6DSV_REG_STATUS                  0x1E
@@ -157,7 +192,9 @@ namespace {
 #define LSM6DSV_INIT_MAX_TRIES              5
 #define LSM6DSV_RESET_TIMEOUT_MS            100
 #define LSM6DSV_DATA_READY_TIMEOUT_MS       20
-#define LSM6DSV_POWERUP_DELAY_MS            5
+// AN5763 5.7: after power-up the boot takes up to 10 ms, with the registers
+// not accessible
+#define LSM6DSV_POWERUP_DELAY_MS            10
 
 // ---- FIFO sizing ----
 #define LSM6DSV_PRIMARY_FIFO_WATERMARK_WORDS 2
@@ -264,28 +301,39 @@ void AP_InertialSensor_LSM6DSV::start()
         devtype = DEVTYPE_INS_LSM6DSV32X;
         break;
     }
+    // set the sensor up before registering it, as Invensensev3 does. All these
+    // registers are monitored, so a write that still fails after the retries is
+    // restored by the register monitor and the IMU is registered regardless
+    bool configured = false;
+    {
+        WITH_SEMAPHORE(_dev->get_semaphore());
+        for (uint8_t attempt = 0; attempt < LSM6DSV_INIT_MAX_TRIES && !configured; attempt++) {
+            configured = configure_streaming();
+        }
+        // the high-g accel can only be enabled once the low-g accel runs in
+        // high-performance or HAODR mode
+        if (_lsm6dsv_type == LSM6DSV_Type::LSM6DSK320X) {
+            _high_g_enabled = true;
+            bool high_g_configured = false;
+            for (uint8_t attempt = 0; attempt < LSM6DSV_INIT_MAX_TRIES && !high_g_configured; attempt++) {
+                high_g_configured = configure_high_g_accel();
+            }
+        }
+    }
     if (!_imu.register_accel(accel_instance, _backend_rate_hz, _dev->get_bus_id_devtype(devtype)) ||
         !_imu.register_gyro(gyro_instance, _backend_rate_hz, _dev->get_bus_id_devtype(devtype))) {
         return;
     }
-
-    {
-        WITH_SEMAPHORE(_dev->get_semaphore());
-        if (!write_register(LSM6DSV_REG_FIFO_CTRL1, 0x00, true) ||
-            !write_register(LSM6DSV_REG_FIFO_CTRL2, 0x00, true) ||
-            !write_register(LSM6DSV_REG_FIFO_CTRL3, LSM6DSV_FIFO_CTRL3_BDR_DISABLED, true) ||
-            !write_register(LSM6DSV_REG_FIFO_CTRL4, LSM6DSV_FIFO_CTRL4_MODE_BYPASS, true)) {
-            return;
-        }
-        if (!configure_primary_fifo()) {
-            return;
-        }
-
-        // re-configure ODR registers for the target sampling rate
-        const uint8_t odr = odr_code_for_rate(_backend_rate_hz);
-        write_register(LSM6DSV_REG_CTRL1, LSM6DSV_CTRL_MODE_HAODR | odr, true);
-        write_register(LSM6DSV_REG_CTRL2, LSM6DSV_CTRL_MODE_HAODR | odr, true);
-        configure_primary_fifo();
+    if (_lsm6dsv_type == LSM6DSV_Type::LSM6DSK320X) {
+        // after register_gyro(), which sets the 2000 dps default. Used for batch
+        // logging only: one count per sensor count covers the full range of
+        // about 4587 dps
+        _set_raw_sample_gyro_multiplier(gyro_instance, 1.0f / _gyro_scale);
+    }
+    if (_high_g_enabled) {
+        // after register_accel(), which sets the 16 g default
+        _low_g_clip_limit = _clip_limit;
+        _set_raw_sample_accel_multiplier(accel_instance, INT16_MAX / LSM6DSK320X_ACCEL_HIGH_G_MAX_MSS);
     }
 
     set_gyro_orientation(gyro_instance, _rotation);
@@ -322,11 +370,12 @@ bool AP_InertialSensor_LSM6DSV::get_output_banner(char* banner, uint8_t banner_l
         chip_name = "LSM6DSK320X";
         break;
     }
-    snprintf(banner, banner_len, "IMU%u: %s %s sampling %.1fkHz",
+    snprintf(banner, banner_len, "IMU%u: %s %s sampling %.1fkHz%s",
              gyro_instance,
              chip_name,
              _fast_sampling ? "fast" : "normal",
-             _backend_rate_hz * 0.001f);
+             _backend_rate_hz * 0.001f,
+             _high_g_enabled ? " +320g" : "");
     return true;
 }
 
@@ -351,6 +400,9 @@ bool AP_InertialSensor_LSM6DSV::hardware_init()
             continue;
         }
 
+        if (!disable_i2c_i3c()) {
+            continue;
+        }
         if (!reset_device()) {
             continue;
         }
@@ -373,11 +425,7 @@ bool AP_InertialSensor_LSM6DSV::hardware_init()
             continue;
         }
 
-        if (!write_register(LSM6DSV_REG_CTRL1, LSM6DSV_CTRL_MODE_HAODR | LSM6DSV_MODE1_ODR_1000HZ, true)) {
-            continue;
-        }
-
-        if (!write_register(LSM6DSV_REG_CTRL2, LSM6DSV_CTRL_MODE_HAODR | LSM6DSV_MODE1_ODR_1000HZ, true)) {
+        if (!set_odr(LSM6DSV_MODE1_ODR_1000HZ)) {
             continue;
         }
 
@@ -431,9 +479,44 @@ bool AP_InertialSensor_LSM6DSV::check_whoami()
     return false;
 }
 
+// AN5763 3.1: in HAODR mode wait at least 500 us with both sensors in
+// power-down, then turn the gyro on before the accel. Only the final writes are
+// monitored, and every write is attempted, so the register monitor restores a
+// failed one to the final rate
+bool AP_InertialSensor_LSM6DSV::set_odr(uint8_t odr)
+{
+    bool ok = write_register(LSM6DSV_REG_CTRL1, LSM6DSV_CTRL_MODE_HAODR);
+    ok = write_register(LSM6DSV_REG_CTRL2, LSM6DSV_CTRL_MODE_HAODR) && ok;
+    hal.scheduler->delay_microseconds(500);
+    ok = write_register(LSM6DSV_REG_CTRL2, LSM6DSV_CTRL_MODE_HAODR | odr, true) && ok;
+    ok = write_register(LSM6DSV_REG_CTRL1, LSM6DSV_CTRL_MODE_HAODR | odr, true) && ok;
+    return ok;
+}
+
+// The I2C and I3C blocks share the SPI pins, so on a shared SPI bus they see
+// the traffic for other devices. The datasheet's way to turn them off is
+// I2C_I3C_disable in IF_CFG, which a software reset leaves as it is
+bool AP_InertialSensor_LSM6DSV::disable_i2c_i3c()
+{
+    if (_dev->bus_type() != AP_HAL::Device::BUS_TYPE_SPI) {
+        return true;
+    }
+    uint8_t if_cfg = 0;
+    return read_registers(LSM6DSV_REG_IF_CFG, &if_cfg, 1) &&
+           write_register(LSM6DSV_REG_IF_CFG, if_cfg | LSM6DSV_IF_CFG_I2C_I3C_DISABLE, true);
+}
+
 bool AP_InertialSensor_LSM6DSV::reset_device()
 {
-    if (!write_register(LSM6DSV_REG_CTRL3, LSM6DSV_CTRL3_SW_RESET)) {
+    // AN5763 5.7: put both sensors in power-down before the software reset.
+    // Keep the operating modes, as HAODR may only change in power-down. Clear
+    // BDU too: SW_RESET sets it again, which shows the reset write arrived
+    uint8_t ctrl[2] {};
+    if (!read_registers(LSM6DSV_REG_CTRL1, ctrl, sizeof(ctrl)) ||
+        !write_register(LSM6DSV_REG_CTRL1, ctrl[0] & ~LSM6DSV_CTRL_ODR_MASK) ||
+        !write_register(LSM6DSV_REG_CTRL2, ctrl[1] & ~LSM6DSV_CTRL_ODR_MASK) ||
+        !write_register(LSM6DSV_REG_CTRL3, LSM6DSV_CTRL3_IF_INC) ||
+        !write_register(LSM6DSV_REG_CTRL3, LSM6DSV_CTRL3_SW_RESET)) {
         return false;
     }
 
@@ -444,7 +527,7 @@ bool AP_InertialSensor_LSM6DSV::reset_device()
         if (!read_registers(LSM6DSV_REG_CTRL3, &ctrl3, 1)) {
             continue;
         }
-        if ((ctrl3 & LSM6DSV_CTRL3_SW_RESET) == 0) {
+        if ((ctrl3 & (LSM6DSV_CTRL3_SW_RESET | LSM6DSV_CTRL3_BDU)) == LSM6DSV_CTRL3_BDU) {
             return true;
         }
     }
@@ -462,8 +545,8 @@ bool AP_InertialSensor_LSM6DSV::configure_gyro()
         _gyro_scale = LSM6DSV_GYRO_SCALE_2000DPS;
         break;
     case LSM6DSV_Type::LSM6DSK320X:
-        fs_g = LSM6DSK320X_CTRL6_FS_G_2000DPS;
-        _gyro_scale = LSM6DSV_GYRO_SCALE_2000DPS;
+        fs_g = LSM6DSK320X_CTRL6_FS_G_4000DPS;
+        _gyro_scale = LSM6DSV_GYRO_SCALE_4000DPS;
         break;
     }
     return write_register(LSM6DSV_REG_CTRL6, fs_g, true);
@@ -502,12 +585,50 @@ bool AP_InertialSensor_LSM6DSV::configure_primary_fifo()
     const uint8_t odr = odr_code_for_rate(_backend_rate_hz);
     const uint8_t fifo_ctrl3 = uint8_t((odr << 4) | odr);
 
-    return write_register(LSM6DSV_REG_FIFO_CTRL1,
-                          uint8_t(LSM6DSV_PRIMARY_FIFO_WATERMARK_WORDS & 0xFFU),
-                          true) &&
-           write_register(LSM6DSV_REG_FIFO_CTRL2, 0x00, true) &&
-           write_register(LSM6DSV_REG_FIFO_CTRL3, fifo_ctrl3, true) &&
-           write_register(LSM6DSV_REG_FIFO_CTRL4, LSM6DSV_FIFO_CTRL4_MODE_CONTINUOUS, true);
+    bool ok = write_register(LSM6DSV_REG_FIFO_CTRL1,
+                             uint8_t(LSM6DSV_PRIMARY_FIFO_WATERMARK_WORDS & 0xFFU),
+                             true);
+    ok = write_register(LSM6DSV_REG_FIFO_CTRL2, 0x00, true) && ok;
+    ok = write_register(LSM6DSV_REG_FIFO_CTRL3, fifo_ctrl3, true) && ok;
+    ok = write_register(LSM6DSV_REG_FIFO_CTRL4, LSM6DSV_FIFO_CTRL4_MODE_CONTINUOUS, true) && ok;
+    return ok;
+}
+
+// FIFO, output rate and batching for streaming, in the order the sensor needs
+// them. Every write is attempted and monitored, so the register monitor restores
+// any that fails
+bool AP_InertialSensor_LSM6DSV::configure_streaming()
+{
+    bool ok = write_register(LSM6DSV_REG_FIFO_CTRL1, 0x00, true);
+    ok = write_register(LSM6DSV_REG_FIFO_CTRL2, 0x00, true) && ok;
+    ok = write_register(LSM6DSV_REG_FIFO_CTRL3, LSM6DSV_FIFO_CTRL3_BDR_DISABLED, true) && ok;
+    ok = write_register(LSM6DSV_REG_FIFO_CTRL4, LSM6DSV_FIFO_CTRL4_MODE_BYPASS, true) && ok;
+    ok = configure_primary_fifo() && ok;
+    ok = set_odr(odr_code_for_rate(_backend_rate_hz)) && ok;
+    ok = configure_primary_fifo() && ok;
+    return ok;
+}
+
+bool AP_InertialSensor_LSM6DSV::configure_high_g_accel()
+{
+    const uint8_t ctrl1_xl_hg = LSM6DSK320X_XL_HG_REGOUT_EN |
+                                uint8_t(high_g_odr_code_for_rate(_backend_rate_hz) << 3) |
+                                LSM6DSK320X_XL_HG_FS_320G;
+    bool ok = write_register(LSM6DSK320X_REG_CTRL1_XL_HG, ctrl1_xl_hg, true);
+    ok = write_register(LSM6DSK320X_REG_COUNTER_BDR_REG1, LSM6DSK320X_XL_HG_BATCH_EN, true) && ok;
+    return ok;
+}
+
+// pick the high-g ODR code for the backend rate; in HAODR mode 1 codes 4 to 7 run at 1, 2, 4 and 8 kHz
+uint8_t AP_InertialSensor_LSM6DSV::high_g_odr_code_for_rate(uint16_t rate_hz) const
+{
+    switch (rate_hz) {
+    case 8000: return LSM6DSK320X_XL_HG_ODR_7680HZ;
+    case 4000: return LSM6DSK320X_XL_HG_ODR_3840HZ;
+    case 2000: return LSM6DSK320X_XL_HG_ODR_1920HZ;
+    case 1000:
+    default:   return LSM6DSK320X_XL_HG_ODR_960HZ;
+    }
 }
 
 uint8_t AP_InertialSensor_LSM6DSV::odr_code_for_rate(uint16_t rate_hz) const
@@ -539,7 +660,7 @@ uint16_t AP_InertialSensor_LSM6DSV::calculate_backend_rate(uint16_t base_rate_hz
 
 bool AP_InertialSensor_LSM6DSV::fifo_tag_supported_for_primary(const FifoTag tag)
 {
-    return tag == FifoTag::GyroNC || tag == FifoTag::AccelNC;
+    return tag == FifoTag::GyroNC || tag == FifoTag::AccelNC || tag == FifoTag::AccelHighG;
 }
 
 AP_InertialSensor_LSM6DSV::FifoTag AP_InertialSensor_LSM6DSV::decode_fifo_tag(const uint8_t raw_tag)
@@ -574,7 +695,7 @@ AP_InertialSensor_LSM6DSV::FifoTag AP_InertialSensor_LSM6DSV::decode_fifo_tag(co
     case 0x0D:
         return FifoTag::Gyro3xC;
     case 0x1D:
-        return FifoTag::RouteExt;
+        return FifoTag::AccelHighG;
     default:
         return FifoTag::Unsupported;
     }
@@ -609,7 +730,15 @@ bool AP_InertialSensor_LSM6DSV::read_registers(uint8_t reg, uint8_t *data, uint8
 
 bool AP_InertialSensor_LSM6DSV::write_register(uint8_t reg, uint8_t value, bool checked)
 {
-    return _dev->write_register(reg, value, checked);
+    if (!_dev->write_register(reg, value, checked)) {
+        return false;
+    }
+    if (!checked) {
+        return true;
+    }
+    // read back configuration writes, so a write lost on the bus fails the setup
+    uint8_t readback = 0;
+    return read_registers(reg, &readback, 1) && readback == value;
 }
 
 bool AP_InertialSensor_LSM6DSV::read_fifo_status(FifoFrame &frame, uint32_t now_us)
@@ -623,6 +752,7 @@ bool AP_InertialSensor_LSM6DSV::read_fifo_status(FifoFrame &frame, uint32_t now_
 
     frame.unread_words = fifo_status[0] |
                          (((fifo_status[1] & LSM6DSV_FIFO_STATUS2_DIFF_FIFO_8) != 0U) ? 0x100U : 0U);
+    frame.overrun = (fifo_status[1] & LSM6DSV_FIFO_STATUS2_FIFO_OVR_LATCHED) != 0U;
 
     return true;
 }
@@ -654,6 +784,9 @@ bool AP_InertialSensor_LSM6DSV::consume_fifo_word(FifoFrame &frame, SampleFrame 
     frame.tag_count = decode_fifo_tag_count(raw.tag);
 
     if (!fifo_tag_supported_for_primary(frame.tag)) {
+        // skipped, but it may be a damaged low-g word, so a waiting high-g
+        // word can no longer be paired
+        _high_g_fresh = false;
         return true;
     }
 
@@ -669,6 +802,56 @@ bool AP_InertialSensor_LSM6DSV::consume_fifo_word(FifoFrame &frame, SampleFrame 
         break;
     case FifoTag::AccelNC:
         sample.accel = axes * _accel_scale;
+        if (_high_g_fresh) {
+            // in HAODR mode each low-g word has its own high-g word, used only once
+            _high_g_fresh = false;
+#if HAL_LOGGING_ENABLED
+            if (should_log_imu_raw()) {
+                // both readings as measured, sensor frame, before the offset and the switch
+                const struct log_ACCH pkt {
+                    LOG_PACKET_HEADER_INIT(LOG_ACCH_MSG),
+                    time_us  : AP_HAL::micros64(),
+                    instance : accel_instance,
+                    low_x    : sample.accel.x,
+                    low_y    : sample.accel.y,
+                    low_z    : sample.accel.z,
+                    high_x   : _accel_high_g.x,
+                    high_y   : _accel_high_g.y,
+                    high_z   : _accel_high_g.z,
+                };
+                AP::logger().WriteBlock(&pkt, sizeof(pkt));
+            }
+#endif
+            const float learn_rate = 1.0f / (LSM6DSK320X_OFFSET_LEARN_TIME_S * _backend_rate_hz);
+            for (uint8_t i = 0; i < 3; i++) {
+                if (fabsf(sample.accel[i]) < LSM6DSK320X_OFFSET_LEARN_MSS &&
+                    fabsf(_accel_high_g[i]) < LSM6DSK320X_OFFSET_LEARN_MSS) {
+                    // both channels are valid: track the high-g offset against the low-g reading
+                    _high_g_offset[i] += learn_rate * ((sample.accel[i] - _accel_high_g[i]) - _high_g_offset[i]);
+                }
+                if (fabsf(_accel_high_g[i]) > LSM6DSK320X_HIGH_G_SWITCH_MSS ||
+                    fabsf(axes[i]) >= LSM6DSK320X_LOW_G_SWITCH_RAW) {
+                    // a low-g axis near saturation takes the offset-corrected high-g reading
+                    sample.accel[i] = _accel_high_g[i] + _high_g_offset[i];
+                }
+            }
+            _clip_limit = LSM6DSK320X_ACCEL_HIGH_G_MAX_MSS;
+        } else if (_high_g_enabled) {
+            // no high-g word came with this low-g word, so only the low-g range is left
+            _clip_limit = _low_g_clip_limit;
+        }
+        break;
+    case FifoTag::AccelHighG:
+        if (!_high_g_enabled) {
+            break;
+        }
+        if (fabsf(axes.x) > LSM6DSK320X_HIGH_G_CLIP_RAW ||
+            fabsf(axes.y) > LSM6DSK320X_HIGH_G_CLIP_RAW ||
+            fabsf(axes.z) > LSM6DSK320X_HIGH_G_CLIP_RAW) {
+            increment_clip_count(accel_instance);
+        }
+        _accel_high_g = axes * LSM6DSK320X_ACCEL_HIGH_G_SCALE_320G;
+        _high_g_fresh = true;
         break;
     default:
         return false;
@@ -677,11 +860,32 @@ bool AP_InertialSensor_LSM6DSV::consume_fifo_word(FifoFrame &frame, SampleFrame 
     return true;
 }
 
+// bypass mode empties the FIFO (datasheet 6.5.1); only continuous mode is a
+// checked register value
+void AP_InertialSensor_LSM6DSV::reset_fifo()
+{
+    write_register(LSM6DSV_REG_FIFO_CTRL4, LSM6DSV_FIFO_CTRL4_MODE_BYPASS);
+    write_register(LSM6DSV_REG_FIFO_CTRL4, LSM6DSV_FIFO_CTRL4_MODE_CONTINUOUS);
+    notify_accel_fifo_reset(accel_instance);
+    notify_gyro_fifo_reset(gyro_instance);
+    // a high-g word left waiting has lost its low-g partner
+    _high_g_fresh = false;
+}
+
 uint16_t AP_InertialSensor_LSM6DSV::drain_fifo(uint32_t now_us)
 {
     FifoFrame frame{};
 
     if (!read_fifo_status(frame, now_us)) {
+        return 0;
+    }
+
+    if (frame.overrun) {
+        // the oldest words were overwritten and the rest are stale: empty the
+        // FIFO and carry on with new samples
+        _inc_accel_error_count(accel_instance);
+        _inc_gyro_error_count(gyro_instance);
+        reset_fifo();
         return 0;
     }
 
@@ -698,12 +902,16 @@ uint16_t AP_InertialSensor_LSM6DSV::drain_fifo(uint32_t now_us)
         const uint16_t block_words = MIN(remaining, LSM6DSV_FIFO_BURST_WORDS);
 
         if (!read_fifo_words_block(block_words, now_us)) {
+            // the words in the failed read are lost, so a waiting high-g
+            // word has no low-g partner
+            _high_g_fresh = false;
             break;
         }
 
         const uint8_t *raw_word = _fifo_buffer + 1;
         for (uint16_t i = 0; i < block_words; i++, raw_word += sizeof(RawFifoWord)) {
             if (!consume_fifo_word(frame, frame.sample, raw_word)) {
+                _high_g_fresh = false;
                 return samples_published;
             }
             drained++;
