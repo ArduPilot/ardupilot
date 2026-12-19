@@ -106,8 +106,18 @@ void ModeGuided::run()
     case SubMode::Angle:
         angle_control_run();
         break;
+
+#if AC_COPTER_MODEGUIDED_ORBIT_ENABLED
+    case SubMode::Orbit:
+        if (_circle_moving_to_edge) {
+            wp_control_run();
+        } else {
+            orbit_run();
+        }
+        break;
+#endif  // AC_COPTER_MODEGUIDED_ORBIT_ENABLED
     }
- }
+}
 
 // returns true if the Guided-mode-option is set (see GUID_OPTIONS)
 bool ModeGuided::option_is_enabled(Option option) const
@@ -147,6 +157,9 @@ bool ModeGuided::move_vehicle_on_ekf_reset() const
     case SubMode::WP:
     case SubMode::Pos:
     case SubMode::PosVelAccel:
+#if AC_COPTER_MODEGUIDED_ORBIT_ENABLED
+    case SubMode::Orbit:
+#endif  // AC_COPTER_MODEGUIDED_ORBIT_ENABLED
         // these submodes have absolute position targets so we smoothly slew the target upon an ekf reset
         return true;
     }
@@ -240,6 +253,20 @@ void ModeGuided::wp_control_run()
 
     // run waypoint controller
     copter.failsafe_terrain_set_status(wp_nav->update_wpnav());
+
+    // if moving to circle edge, check if we've arrived
+#if AC_COPTER_MODEGUIDED_ORBIT_ENABLED
+    if (guided_mode == SubMode::Orbit && _circle_moving_to_edge && wp_nav->reached_wp_destination()) {
+        // initialise circle controller and switch to circle submode
+        copter.circle_nav->init_NED_m(
+            copter.circle_nav->get_center_NED_m(),
+            copter.circle_nav->center_is_terrain_alt(),
+            _orbit_rate_degs);
+        _circle_moving_to_edge = false;
+        orbit_apply_yaw_behaviour();
+        guided_mode = SubMode::Orbit;
+    }
+#endif  // AC_COPTER_MODEGUIDED_ORBIT_ENABLED
 
     // call z-axis position controller (wpnav should have already updated it's alt target)
     pos_control->D_update_controller();
@@ -483,6 +510,26 @@ bool ModeGuided::get_nav_target(NavTarget& target) const
                               POSITION_TARGET_TYPEMASK_AY_IGNORE |
                               POSITION_TARGET_TYPEMASK_AZ_IGNORE);
         break;
+
+#if AC_COPTER_MODEGUIDED_ORBIT_ENABLED
+    case SubMode::Orbit: {
+        if (_circle_moving_to_edge) {
+            return get_wpnav_target(target, true);
+        }
+        // already orbiting - report the circle center, whose altitude is
+        // above terrain for a terrain-relative orbit.  As in
+        // get_target_pos_loc(), the origin is checked first
+        Location origin;
+        if (!ahrs.get_origin(origin)) {
+            return false;
+        }
+        target.loc = Location::from_ekf_offset_NED_m(copter.circle_nav->get_center_NED_m(), copter.circle_nav->center_is_terrain_alt() ? Location::AltFrame::ABOVE_TERRAIN : Location::AltFrame::ABOVE_ORIGIN);
+        target.type_mask &= ~(POSITION_TARGET_TYPEMASK_X_IGNORE |
+                              POSITION_TARGET_TYPEMASK_Y_IGNORE |
+                              POSITION_TARGET_TYPEMASK_Z_IGNORE);
+        break;
+    }
+#endif  // AC_COPTER_MODEGUIDED_ORBIT_ENABLED
 
     case SubMode::Angle:
     case SubMode::TakeOff:
@@ -1216,6 +1263,12 @@ float ModeGuided::wp_distance_m() const
         return get_horizontal_distance(pos_control->get_pos_estimate_NED_m().xy().tofloat(), guided_pos_target_ned_m.xy().tofloat());
     case SubMode::PosVelAccel:
         return pos_control->get_pos_error_NE_m();
+#if AC_COPTER_MODEGUIDED_ORBIT_ENABLED
+    case SubMode::Orbit:
+        return _circle_moving_to_edge ?
+            wp_nav->get_wp_distance_to_destination_m() :
+            copter.circle_nav->get_distance_to_target_m();
+#endif  // AC_COPTER_MODEGUIDED_ORBIT_ENABLED
     default:
         return 0.0f;
     }
@@ -1230,6 +1283,12 @@ float ModeGuided::wp_bearing_deg() const
         return degrees(get_bearing_rad(pos_control->get_pos_estimate_NED_m().xy().tofloat(), guided_pos_target_ned_m.xy().tofloat()));
     case SubMode::PosVelAccel:
         return degrees(pos_control->get_bearing_to_target_rad());
+#if AC_COPTER_MODEGUIDED_ORBIT_ENABLED
+    case SubMode::Orbit:
+        return _circle_moving_to_edge ?
+            degrees(wp_nav->get_wp_bearing_to_destination_rad()) :
+            degrees(copter.circle_nav->get_bearing_to_target_rad());
+#endif  // AC_COPTER_MODEGUIDED_ORBIT_ENABLED
     case SubMode::TakeOff:
     case SubMode::Accel:
     case SubMode::VelAccel:
@@ -1252,6 +1311,11 @@ float ModeGuided::crosstrack_error_m() const
     case SubMode::VelAccel:
     case SubMode::PosVelAccel:
         return pos_control->crosstrack_error_m();
+#if AC_COPTER_MODEGUIDED_ORBIT_ENABLED
+    case SubMode::Orbit:
+        return _circle_moving_to_edge ?
+            wp_nav->crosstrack_error_m() : 0;
+#endif  // AC_COPTER_MODEGUIDED_ORBIT_ENABLED
     case SubMode::Angle:
         // no track to have a crosstrack to
         return 0;
@@ -1280,4 +1344,242 @@ bool ModeGuided::resume()
     return true;
 }
 
-#endif
+#if AC_COPTER_MODEGUIDED_ORBIT_ENABLED
+// orbit_start - initialise guided controller to fly a circle around a specified location
+// MAV_CMD_DO_ORBIT's defaults are resolved here: default_lat and
+// default_lng each use that coordinate of the current centre while
+// orbiting and of the current position otherwise,
+// default_alt uses the current altitude, a NaN radius_m (signed, negative
+// for counter-clockwise) keeps the current radius and direction while
+// orbiting and uses CIRCLE_RADIUS_M and CIRCLE_RATE's direction otherwise,
+// a NaN speed_ms keeps the current speed while orbiting, a NaN or zero
+// speed_ms otherwise uses CIRCLE_RATE, and NaN turns keeps the current turn
+// count while orbiting and orbits forever otherwise
+// returns false if the orbit cannot be flown
+bool ModeGuided::orbit_start(const Location &requested_center, bool default_lat, bool default_lng, bool default_alt, float radius_m, float speed_ms, float turns, ORBIT_YAW_BEHAVIOUR yaw_behaviour)
+{
+    // a finished orbit has switched to holding position
+    const bool already_orbiting = (guided_mode == SubMode::Orbit);
+
+    Location circle_center = requested_center;
+    if (default_lat || default_lng || default_alt) {
+        Location here;
+        if (!ahrs.get_location(here)) {
+            return false;
+        }
+        if (default_lat || default_lng) {
+            Location center_ne = here;
+            if (already_orbiting) {
+                // only the horizontal position is used, so a terrain-relative
+                // centre needs no altitude conversion
+                UNUSED_RESULT(ahrs.get_location_from_origin_offset_NED(center_ne, copter.circle_nav->get_center_NED_m()));
+            }
+            if (default_lat) {
+                circle_center.lat = center_ne.lat;
+            }
+            if (default_lng) {
+                circle_center.lng = center_ne.lng;
+            }
+        }
+        if (default_alt) {
+            circle_center.copy_alt_from(here);
+        }
+    }
+
+#if AP_FENCE_ENABLED
+    // reject a centre outside the fence, as set_destination() does for a destination
+    if (!copter.fence.check_location_within_fence(circle_center)) {
+        LOGGER_WRITE_ERROR(LogErrorSubsystem::NAVIGATION, LogErrorCode::DEST_OUTSIDE_FENCE);
+        return false;
+    }
+#endif  // AP_FENCE_ENABLED
+
+    // a terrain-relative orbit needs terrain data whether or not it starts
+    // with an approach
+    float terrain_u_m;
+    if (circle_center.get_alt_frame() == Location::AltFrame::ABOVE_TERRAIN && !wp_nav->get_terrain_U_m(terrain_u_m)) {
+        LOGGER_WRITE_ERROR(LogErrorSubsystem::NAVIGATION, LogErrorCode::FAILED_TO_SET_DESTINATION);
+        return false;
+    }
+
+    const float current_radius_m = copter.circle_nav->get_radius_m();
+    float radius_abs_m;
+    bool ccw;
+    if (!isnan(radius_m)) {
+        radius_abs_m = fabsf(radius_m);
+        ccw = is_negative(radius_m);
+    } else if (already_orbiting) {
+        radius_abs_m = current_radius_m;
+        ccw = is_negative(_orbit_rate_degs);
+    } else {
+        // a zero commanded radius makes AC_Circle report CIRCLE_RADIUS_M
+        copter.circle_nav->set_radius_m(0);
+        radius_abs_m = copter.circle_nav->get_radius_m();
+        ccw = is_negative(copter.circle_nav->get_rate_degs());
+    }
+    if (radius_abs_m < 0.1f) {
+        return false;
+    }
+
+    // convert tangential speed to angular rate.  NaN is tested first as
+    // comparing it raises a floating point exception
+    float rate_abs_degs;
+    if (isnan(speed_ms) && already_orbiting) {
+        // keep the tangential speed of the running orbit
+        rate_abs_degs = fabsf(_orbit_rate_degs) * current_radius_m / radius_abs_m;
+    } else if (!isnan(speed_ms) && is_positive(speed_ms)) {
+        rate_abs_degs = degrees(speed_ms / radius_abs_m);
+    } else {
+        rate_abs_degs = fabsf(copter.circle_nav->get_rate_degs());
+    }
+    _orbit_rate_degs = ccw ? -rate_abs_degs : rate_abs_degs;
+
+    // set circle center, radius and direction
+    copter.circle_nav->set_center(circle_center);
+    // configure position controller speeds and accelerations
+    pos_control->NE_set_max_speed_accel_m(wp_nav->get_default_speed_NE_ms(), wp_nav->get_wp_acceleration_mss());
+    pos_control->NE_set_correction_speed_accel_m(wp_nav->get_default_speed_NE_ms(), wp_nav->get_wp_acceleration_mss());
+    pos_control->D_set_max_speed_accel_m(wp_nav->get_default_speed_down_ms(), wp_nav->get_default_speed_up_ms(), wp_nav->get_accel_D_mss());
+    pos_control->D_set_correction_speed_accel_m(wp_nav->get_default_speed_down_ms(), wp_nav->get_default_speed_up_ms(), wp_nav->get_accel_D_mss());
+    copter.circle_nav->set_radius_m(radius_abs_m);
+    copter.circle_nav->set_rate_degs(_orbit_rate_degs);
+    // store requested number of turns (0 = orbit forever)
+    if (!isnan(turns)) {
+        _orbit_turns = turns;
+    } else if (!already_orbiting) {
+        _orbit_turns = 0;
+    }
+    // ORBIT_YAW_BEHAVIOUR_UNCHANGED keeps a running orbit's yaw behaviour
+    // and selects the default one for a new orbit
+    if (yaw_behaviour != ORBIT_YAW_BEHAVIOUR_UNCHANGED) {
+        _orbit_yaw_behaviour = yaw_behaviour;
+    } else if (!already_orbiting) {
+        _orbit_yaw_behaviour = ORBIT_YAW_BEHAVIOUR_HOLD_FRONT_TO_CIRCLE_CENTER;
+    }
+    if (yaw_behaviour == ORBIT_YAW_BEHAVIOUR_HOLD_INITIAL_HEADING) {
+        // hold the heading at the time of the command, not the heading
+        // an approach arrives at the edge with
+        _orbit_initial_yaw_rad = ahrs.get_yaw_rad();
+    }
+
+    // check distance to edge of circle
+    Vector3p circle_edge_ned_m;
+    float dist_to_edge_m;
+    copter.circle_nav->get_closest_point_on_circle_NED_m(circle_edge_ned_m, dist_to_edge_m);
+
+    // if more than 0.1m away, fly to edge first
+    if (dist_to_edge_m > 0.1f) {
+        Location circle_edge = Location::from_ekf_offset_NED_m(circle_edge_ned_m, Location::AltFrame::ABOVE_ORIGIN);
+        circle_edge.copy_alt_from(circle_center);
+        if (!wp_nav->set_wp_destination_loc(circle_edge)) {
+            // failure to set destination can only be because of missing terrain data
+            LOGGER_WRITE_ERROR(LogErrorSubsystem::NAVIGATION, LogErrorCode::FAILED_TO_SET_DESTINATION);
+            hold_position();
+            return false;
+        }
+        // during approach look in direction of travel (default WP yaw behaviour)
+        auto_yaw.set_mode_to_default(false);
+        guided_mode = SubMode::Orbit;
+        _circle_moving_to_edge = true;
+    } else {
+        // already at edge - start circling immediately
+        copter.circle_nav->init_NED_m(
+            copter.circle_nav->get_center_NED_m(),
+            copter.circle_nav->center_is_terrain_alt(),
+            _orbit_rate_degs);
+        // set yaw behaviour
+        orbit_apply_yaw_behaviour();
+        guided_mode = SubMode::Orbit;
+        _circle_moving_to_edge = false;
+    }
+    return true;
+}
+
+// orbit_apply_yaw_behaviour - set yaw mode based on ORBIT_YAW_BEHAVIOUR parameter
+void ModeGuided::orbit_apply_yaw_behaviour()
+{
+    switch ((ORBIT_YAW_BEHAVIOUR)_orbit_yaw_behaviour) {
+    case ORBIT_YAW_BEHAVIOUR_HOLD_FRONT_TO_CIRCLE_CENTER:
+    default:
+        auto_yaw.set_mode(AutoYaw::Mode::CIRCLE);
+        break;
+    case ORBIT_YAW_BEHAVIOUR_HOLD_INITIAL_HEADING:
+        auto_yaw.set_fixed_yaw_rad(_orbit_initial_yaw_rad, 0.0f, 0, false);
+        break;
+    case ORBIT_YAW_BEHAVIOUR_UNCONTROLLED:
+        auto_yaw.set_mode(AutoYaw::Mode::HOLD);
+        break;
+    case ORBIT_YAW_BEHAVIOUR_HOLD_FRONT_TANGENT_TO_CIRCLE:
+        auto_yaw.set_mode(AutoYaw::Mode::LOOK_AHEAD);
+        break;
+    case ORBIT_YAW_BEHAVIOUR_RC_CONTROLLED:
+        auto_yaw.set_mode(AutoYaw::Mode::PILOT_RATE);
+        break;
+    case ORBIT_YAW_BEHAVIOUR_UNCHANGED:
+        // not stored: orbit_start() resolves it to a real behaviour
+        break;
+    }
+}
+
+// orbit_run - run circle controller
+void ModeGuided::orbit_run()
+{
+    // if not armed set throttle to zero and exit immediately
+    if (is_disarmed_or_landed()) {
+        // do not spool down tradheli when on the ground with motor interlock enabled
+        make_safe_ground_handling(copter.is_tradheli() && motors->get_interlock());
+        return;
+    }
+
+    // set motors to full range
+    motors->set_desired_spool_state(AP_Motors::DesiredSpoolState::THROTTLE_UNLIMITED);
+
+    // call circle controller
+    copter.failsafe_terrain_set_status(copter.circle_nav->update_ms(0.0f));
+    // check if we've completed the requested number of turns
+    if (is_positive(_orbit_turns)) {
+        const float turns_completed = fabsf(copter.circle_nav->get_angle_total_rad() / float(M_2PI));
+        if (turns_completed >= _orbit_turns) {
+            // orbit complete - hold position and maintain yaw behaviour
+            hold_position();
+            orbit_apply_yaw_behaviour();
+            // AutoYaw::CIRCLE takes its heading from AC_Circle, which is no
+            // longer updated, and which faces the direction of travel when
+            // CIRCLE_OPTIONS asks for it.  Face the centre from where the
+            // vehicle will stop
+            Vector2p stopping_point_ne_m;
+            pos_control->get_stopping_point_NE_m(stopping_point_ne_m);
+            float yaw_to_center_rad;
+            if (auto_yaw.mode() == AutoYaw::Mode::CIRCLE && orbit_yaw_to_center_rad(stopping_point_ne_m, yaw_to_center_rad)) {
+                auto_yaw.set_fixed_yaw_rad(yaw_to_center_rad, 0.0f, 0, false);
+            }
+            return;
+        }
+    }
+    // call attitude, position and yaw controllers
+    pos_control->D_update_controller();
+    AC_AttitudeControl::HeadingCommand heading = auto_yaw.get_heading();
+    if (auto_yaw.mode() == AutoYaw::Mode::CIRCLE && copter.circle_nav->face_direction_of_travel()) {
+        // AC_Circle's yaw follows the direction of travel when CIRCLE_OPTIONS
+        // asks for it in Circle mode, but
+        // ORBIT_YAW_BEHAVIOUR_HOLD_FRONT_TO_CIRCLE_CENTER always faces the
+        // centre.  Like AC_Circle, use the position target rather than the
+        // estimate
+        UNUSED_RESULT(orbit_yaw_to_center_rad(pos_control->get_pos_desired_NED_m().xy(), heading.yaw_angle_rad));
+    }
+    attitude_control->input_thrust_vector_heading(pos_control->get_thrust_vector(), heading);
+}
+
+// orbit_yaw_to_center_rad - heading from pos_ne_m (from the EKF origin) to
+// the orbit centre.  returns false, leaving yaw_rad unchanged, at the centre
+bool ModeGuided::orbit_yaw_to_center_rad(const Vector2p &pos_ne_m, float &yaw_rad) const
+{
+    const Vector2f pos_to_center_ne = (copter.circle_nav->get_center_NED_m().xy() - pos_ne_m).tofloat();
+    if (pos_to_center_ne.is_zero()) {
+        return false;
+    }
+    yaw_rad = pos_to_center_ne.angle();
+    return true;
+}
+#endif  // AC_COPTER_MODEGUIDED_ORBIT_ENABLED
+#endif  // MODE_GUIDED_ENABLED
