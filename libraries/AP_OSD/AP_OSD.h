@@ -210,6 +210,7 @@ private:
     AP_OSD_Setting gps_longitude{true, 9, 14};
     AP_OSD_Setting roll_angle;
     AP_OSD_Setting pitch_angle;
+    AP_OSD_Setting vaccel;
     AP_OSD_Setting temp;
 #if BARO_MAX_INSTANCES > 1
     AP_OSD_Setting btemp;
@@ -312,6 +313,7 @@ private:
     void draw_gps_longitude(uint8_t x, uint8_t y);
     void draw_roll_angle(uint8_t x, uint8_t y);
     void draw_pitch_angle(uint8_t x, uint8_t y);
+    void draw_vaccel(uint8_t x, uint8_t y);
     void draw_temp(uint8_t x, uint8_t y);
 #if BARO_MAX_INSTANCES > 1
     void draw_btemp(uint8_t x, uint8_t y);
