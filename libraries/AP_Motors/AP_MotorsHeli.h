@@ -130,6 +130,9 @@ public:
     //return zero lift collective position
     float get_coll_mid() const { return _collective_zero_thrust_pct; }
 
+    //return the limited collective position for landing based on throttle input
+    float get_landing_limited_coll(float throttle_in);
+
     // enum for heli optional features
     enum class HeliOption {
         USE_LEAKY_I                     = (1<<0),   // 1

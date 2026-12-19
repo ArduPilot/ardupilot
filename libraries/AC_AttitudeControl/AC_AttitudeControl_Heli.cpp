@@ -449,7 +449,7 @@ float AC_AttitudeControl_Heli::rate_target_to_motor_yaw(float rate_yaw_actual_ra
 
 void AC_AttitudeControl_Heli::set_throttle_out(float throttle_in, bool apply_angle_boost, float filter_cutoff)
 {
-    _throttle_in = throttle_in;
+    _throttle_in = ((AP_MotorsHeli&)_motors).get_landing_limited_coll(throttle_in);
     update_althold_lean_angle_max(throttle_in);
 
     _motors.set_throttle_filter_cutoff(filter_cutoff);

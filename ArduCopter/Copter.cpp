@@ -120,6 +120,7 @@ const AP_Scheduler::Task Copter::scheduler_tasks[] = {
 #endif
 #if FRAME_CONFIG == HELI_FRAME
     FAST_TASK(heli_update_autorotation),
+    FAST_TASK(heli_update_landing_swash),
 #endif //HELI_FRAME
     // send outputs to the motors library immediately
     FAST_TASK(motors_output_main),
@@ -605,7 +606,7 @@ void Copter::throttle_loop()
     heli_update_rotor_speed_targets();
 
     // update trad heli swash plate movement
-    heli_update_landing_swash();
+//    heli_update_landing_swash();
 #endif
 
     // compensate for ground effect (if enabled)
@@ -651,6 +652,10 @@ void Copter::loop_rate_logging()
         AP::ins().Write_IMU();
     }
 
+    if (should_log(MASK_LOG_CTUN)) {
+        Log_Write_Control_Tuning();
+    }
+    
     motors->Log_Write_SPOL();
 }
 
@@ -893,7 +898,7 @@ void Copter::update_altitude()
 
 #if HAL_LOGGING_ENABLED
     if (should_log(MASK_LOG_CTUN)) {
-        Log_Write_Control_Tuning();
+//        Log_Write_Control_Tuning();
         if (!should_log(MASK_LOG_FTN_FAST)) {
 #if AP_INERTIALSENSOR_HARMONICNOTCH_ENABLED
             AP::ins().write_notch_log_messages();
