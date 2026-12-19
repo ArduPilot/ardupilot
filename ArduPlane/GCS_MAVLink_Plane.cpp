@@ -777,25 +777,25 @@ MAV_RESULT GCS_MAVLINK_Plane::handle_command_int_packet(const mavlink_command_in
 
     case MAV_CMD_DO_RETURN_PATH_START:
         // attempt to rejoin after the next DO_RETURN_PATH_START command in the mission
-        if (plane.have_position && plane.mission.jump_to_closest_mission_leg(plane.current_loc)) {
-            plane.mission.set_force_resume(true);
+        if (plane.have_position && plane.mode_auto.mission.jump_to_closest_mission_leg(plane.current_loc)) {
+            plane.mode_auto.mission.set_force_resume(true);
             if (plane.set_mode(plane.mode_auto, ModeReason::GCS_COMMAND)) {
                 return MAV_RESULT_ACCEPTED;
             }
             // mode change failed, revert force resume flag
-            plane.mission.set_force_resume(false);
+            plane.mode_auto.mission.set_force_resume(false);
         }
         return MAV_RESULT_FAILED;
 
     case MAV_CMD_DO_LAND_START:
         // attempt to switch to next DO_LAND_START command in the mission
-        if (plane.have_position && plane.mission.jump_to_landing_sequence(plane.current_loc)) {
-            plane.mission.set_force_resume(true);
+        if (plane.have_position && plane.mode_auto.mission.jump_to_landing_sequence(plane.current_loc)) {
+            plane.mode_auto.mission.set_force_resume(true);
             if (plane.set_mode(plane.mode_auto, ModeReason::GCS_COMMAND)) {
                 return MAV_RESULT_ACCEPTED;
             }
             // mode change failed, revert force resume flag
-            plane.mission.set_force_resume(false);
+            plane.mode_auto.mission.set_force_resume(false);
         }
         return MAV_RESULT_FAILED;
 
@@ -1138,8 +1138,8 @@ MAV_RESULT GCS_MAVLINK_Plane::handle_command_do_set_mission_current(const mavlin
 
     // if you change this you must change handle_mission_set_current
     plane.auto_state.next_wp_crosstrack = false;
-    if (plane.control_mode == &plane.mode_auto && plane.mission.state() == AP_Mission::MISSION_STOPPED) {
-        plane.mission.resume();
+    if (plane.control_mode == &plane.mode_auto && plane.mode_auto.mission.state() == AP_Mission::MISSION_STOPPED) {
+        plane.mode_auto.mission.resume();
     }
 
     return result;
@@ -1151,8 +1151,8 @@ void GCS_MAVLINK_Plane::handle_mission_set_current(AP_Mission &mission, const ma
     // if you change this you must change handle_command_do_set_mission_current
     plane.auto_state.next_wp_crosstrack = false;
     GCS_MAVLINK::handle_mission_set_current(mission, msg);
-    if (plane.control_mode == &plane.mode_auto && plane.mission.state() == AP_Mission::MISSION_STOPPED) {
-        plane.mission.resume();
+    if (plane.control_mode == &plane.mode_auto && plane.mode_auto.mission.state() == AP_Mission::MISSION_STOPPED) {
+        plane.mode_auto.mission.resume();
     }
 }
 #endif

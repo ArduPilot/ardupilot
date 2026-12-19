@@ -707,7 +707,7 @@ void Plane::update_flight_stage(void)
             if (auto_state.takeoff_complete == false) {
                 set_flight_stage(AP_FixedWing::FlightStage::TAKEOFF);
                 return;
-            } else if (mission.get_current_nav_cmd().id == MAV_CMD_NAV_LAND) {
+            } else if (mode_auto.mission.get_current_nav_cmd().id == MAV_CMD_NAV_LAND) {
                 if (landing.is_commanded_go_around() || flight_stage == AP_FixedWing::FlightStage::ABORT_LANDING) {
                     // abort mode is sticky, it must complete while executing NAV_LAND
                     set_flight_stage(AP_FixedWing::FlightStage::ABORT_LANDING);
@@ -783,12 +783,12 @@ bool Plane::trigger_land_abort(const float climb_to_alt_m)
     }
 #endif
 
-    uint16_t mission_id = plane.mission.get_current_nav_cmd().id;
+    uint16_t mission_id = plane.mode_auto.mission.get_current_nav_cmd().id;
     bool is_in_landing = (plane.flight_stage == AP_FixedWing::FlightStage::LAND) ||
         plane.is_land_command(mission_id);
     if (is_in_landing) {
         // fly a user planned abort pattern if available
-        if (plane.have_position && plane.mission.jump_to_abort_landing_sequence(plane.current_loc)) {
+        if (plane.have_position && plane.mode_auto.mission.jump_to_abort_landing_sequence(plane.current_loc)) {
             return true;
         }
 
