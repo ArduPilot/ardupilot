@@ -1426,18 +1426,18 @@ class chibios(Board):
 
         # whitelist of compilers which we should build with -Werror
         gcc_whitelist = frozenset([
-            ('4','9','3'),
-            ('6','3','1'),
-            ('9','2','1'),
-            ('9','3','1'),
             ('10','2','1'),
+            ('10','3','1'),
             ('11','3','0'),
             ('11','4','0'),
+            ('16','1','0'),
         ])
 
         # whitelist of compilers which we should build C files with -Werror
         gcc_c_whitelist = frozenset([
             ('10','2','1'),
+            ('10','3','1'),
+            ('16','1','0'),
         ])
 
         if cfg.env.HAL_CANFD_SUPPORTED:
