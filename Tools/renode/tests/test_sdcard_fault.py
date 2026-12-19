@@ -4,10 +4,10 @@
 
 """Run CubeOrangePlus QuadPlane with a failing microSD card.
 
-The card fails in one of four ways, emulated by AP_STM32H7_SDMMC: reads
+The card fails in one of five ways, emulated by AP_STM32H7_SDMMC: reads
 never return data (read), writes are never taken (write), no command is
-answered (unresponsive), or none is at full clock speed (slowdown). The
-firmware must give up on the card and keep running instead of waiting for it
+answered (unresponsive), none is at full clock speed (slowdown), or none is
+until 300 ms after the first (slow-start). The firmware must give up on the card and keep running instead of waiting for it
 forever.
 
 boot-read            the card fails from power-up; the vehicle must finish
@@ -17,6 +17,8 @@ boot-unresponsive    keep running, and report nothing a boot with a working
                      scripts, terrain)
 boot-slowdown        the card works only with BRD_SD_SLOWDOWN set; as above,
                      and the message interval files on it must be used
+boot-slow-start      the card answers only 300 ms after it is first used; as
+                     for boot-slowdown
 crashdump-working-card
                      the firmware crashes; after the reboot arming must be
                      refused until the crash dump on the card is acknowledged
@@ -48,6 +50,7 @@ from pymavlink import mavutil
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import fat_image  # noqa: E402
 import test_crashdump  # noqa: E402
 import test_mission as common  # noqa: E402
 import test_physics_flight as flight  # noqa: E402
@@ -60,6 +63,7 @@ BOOT_SCENARIOS = {
     'boot-read': 'read',
     'boot-write': 'write',
     'boot-unresponsive': 'unresponsive',
+    'boot-slow-start': 'slow-start',
     'boot-slowdown': 'fast-clock',
 }
 # flight scenario: AP_STM32H7_SDMMC property switched on in flight
@@ -146,7 +150,7 @@ def check_texts(name, texts):
         raise RuntimeError('%s: %s' % (name, failures[0]))
 
 
-def prepare_slowdown_card(state_dir):
+def add_interval_files(state_dir):
     '''Put message interval files on the card. The channel number depends on
     the board's serial ports, so cover all of them.'''
     with PyFatFS(str(state_dir / 'sdcard.img')) as filesystem:
@@ -267,7 +271,13 @@ def run_boot_scenario(args, root, name, output_dir, reference):
     if name == 'boot-slowdown':
         # boot again with the parameters and card of the working card boot
         state_dir = output_dir / 'boot-working-card'
-        prepare_slowdown_card(state_dir)
+        add_interval_files(state_dir)
+    elif name == 'boot-slow-start':
+        # a new card, as run.py creates it, and default parameters
+        state_dir = output_dir / name
+        fat_image.create_image(state_dir / 'sdcard.img', 512 * 1024 * 1024,
+                               sectors_per_cluster=8)
+        add_interval_files(state_dir)
     texts, unhealthy, ready_ms, max_gap_ms, interval_file_messages = run_boot(
         args, root, name, output_dir, BOOT_SCENARIOS[name], state_dir)
     reference_texts, reference_unhealthy, reference_ready_ms = reference
@@ -282,7 +292,7 @@ def run_boot_scenario(args, root, name, output_dir, reference):
     if new_unhealthy:
         raise RuntimeError('%s: sensors unhealthy that are healthy with a '
                            'working card: 0x%x' % (name, new_unhealthy))
-    if (name == 'boot-slowdown' and
+    if (name in ('boot-slowdown', 'boot-slow-start') and
             interval_file_messages < MIN_INTERVAL_FILE_MESSAGES):
         raise RuntimeError('%s: the message interval files were not used, the '
                            'card was mounted too late' % name)

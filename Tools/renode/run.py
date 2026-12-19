@@ -67,6 +67,7 @@ SDCARD_FAULTS = {
     'write': 'WriteFault',
     'unresponsive': 'Unresponsive',
     'fast-clock': 'FastClockFault',
+    'slow-start': 'SlowStart',
 }
 
 GDB_LAUNCH = r'''#!/bin/bash
@@ -906,8 +907,9 @@ def main():
     parser.add_argument('--sdcard-fault', choices=sorted(SDCARD_FAULTS),
                         help='emulate a failing microSD card from power-up: read '
                              '(never returns data), write (never takes data), '
-                             'unresponsive (answers no command) or fast-clock '
-                             '(answers only below 10 MHz); STM32H7 SDMMC only')
+                             'unresponsive (answers no command), fast-clock '
+                             '(answers only below 10 MHz) or slow-start (answers '
+                             '300 ms after the first command); STM32H7 SDMMC only')
     parser.add_argument('--port', type=int,
                         help='telnet monitor on this port instead of the interactive console')
     parser.add_argument('--rc-channels', metavar='PWM,...',

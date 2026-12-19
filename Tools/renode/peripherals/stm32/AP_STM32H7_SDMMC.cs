@@ -19,7 +19,7 @@
 // command for block I/O, but writes it before the command for short
 // card-register reads, so either write can complete the setup.
 //
-// Four faults emulate a failing card. Set them from the monitor, before
+// Five faults emulate a failing card. Set them from the monitor, before
 // the firmware starts (run.py --sdcard-fault) or while it runs; a card that
 // has failed stays failed.
 //
@@ -31,10 +31,13 @@
 // reports the stuck state from then on, and a later initialisation never
 // completes ACMD41.
 // Unresponsive: the card stops answering, as if it died or was pulled out.
-// Every command ends in CTIMEOUT and a data transfer in DTIMEOUT.
+// Every command that expects a response ends in CTIMEOUT and a data transfer
+// in DTIMEOUT.
 // FastClockFault: the card is unresponsive while its clock is faster than
 // FastClockLimitHz, and works below it, like a card that needs
 // BRD_SD_SLOWDOWN.
+// SlowStart: the card is unresponsive for SlowStartMs from the first command
+// it is sent, like a card that is still powering up, and works after that.
 //
 using System;
 using Antmicro.Renode.Core;
@@ -72,6 +75,13 @@ namespace Antmicro.Renode.Peripherals.SD
                 (offset, value) =>
                 {
                     currentCommand = value & CommandIndexMask;
+                    responseExpected = (value & WaitResponseMask) != 0;
+                    if(!firstCommandSeen)
+                    {
+                        firstCommandSeen = true;
+                        slowStartEnd = machine.ElapsedVirtualTime.TimeElapsed +
+                            TimeInterval.FromMilliseconds(SlowStartMs);
+                    }
                     CheckCommandFaults();
                     QueueIdmaPump();
                 });
@@ -118,6 +128,11 @@ namespace Antmicro.Renode.Peripherals.SD
         public bool FastClockFault { get; set; }
 
         public long FastClockLimitHz { get; set; } = 10000000;
+
+        // Answer only from SlowStartMs after the first command.
+        public bool SlowStart { get; set; }
+
+        public ulong SlowStartMs { get; set; } = 300;
 
         // True once the firmware has run into one of the faults.
         public bool FaultTriggered => stuckCardState != 0 || unresponsiveSeen;
@@ -183,7 +198,12 @@ namespace Antmicro.Renode.Peripherals.SD
             {
                 value |= DataTimeoutFlag;
             }
-            if(Silent)
+            if(Silent && !responseExpected)
+            {
+                // CMDSENT doesn't depend on the card
+                value &= ~(DataEndFlag | DataBlockEndFlag);
+            }
+            else if(Silent)
             {
                 value &= ~(CommandCrcFailFlag | CommandResponseFlag | CommandSentFlag |
                            DataEndFlag | DataBlockEndFlag);
@@ -282,7 +302,9 @@ namespace Antmicro.Renode.Peripherals.SD
         }
 
         private bool Silent => unresponsive ||
-                               (FastClockFault && CardClockHz > FastClockLimitHz);
+                               (FastClockFault && CardClockHz > FastClockLimitHz) ||
+                               (SlowStart && firstCommandSeen &&
+                                machine.ElapsedVirtualTime.TimeElapsed < slowStartEnd);
 
         private readonly IMachine machine;
         private bool idmaEnabled;
@@ -290,10 +312,13 @@ namespace Antmicro.Renode.Peripherals.SD
         private uint idmaBase;
         private uint currentCommand;
         private uint previousCommand;
+        private bool responseExpected;
         // CMD13 CURRENT_STATE the card is stuck in, 0 when it works
         private uint stuckCardState;
         private bool unresponsive;
         private bool unresponsiveSeen;
+        private bool firstCommandSeen;
+        private TimeInterval slowStartEnd;
         private bool dataTimeout;
         private ulong transfer;
 
@@ -327,6 +352,7 @@ namespace Antmicro.Renode.Peripherals.SD
         private const long IDMACtrl = 0x50;
         private const long IDMABase0 = 0x58;
         private const uint CommandIndexMask = 0x3Fu;
+        private const uint WaitResponseMask = 3u << 8;
         private const uint DataTransferEnable = 1u << 0;
         private const uint ReadSingleBlockCommand = 17;
         private const uint WriteSingleBlockCommand = 24;
