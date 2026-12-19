@@ -169,7 +169,7 @@ class build_binaries(object):
 
     def board_options(self, board):
         '''return board-specific options'''
-        if board in ["bebop", "disco"]:
+        if board in ["bebop", "disco", "navigator", "navigator64"]:
             return ["--static"]
         return []
 
