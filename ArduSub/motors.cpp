@@ -27,7 +27,7 @@ void Sub::motors_output()
     SRV_Channels::calc_pwm();
     SRV_Channels::output_ch_all();
     // Only do motor matrix calculations when not controlling thrusters directly
-    if ((control_mode != Mode::Number::MOTOR_DETECT) && !ap.motor_test) {
+    if (((control_mode != Mode::Number::MOTOR_DETECT) || !motors.armed()) && !ap.motor_test) {
         motors.output();
     }
     srv.push();
