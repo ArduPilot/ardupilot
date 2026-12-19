@@ -662,6 +662,8 @@ public:
     // gyro and accel fail masks
     AP_Int8 gyro_fail_mask;
     AP_Int8 accel_fail_mask;
+    AP_Float gyro_floor_dps;   // RMS of white noise added to the gyros in gyro_floor_mask, deg/s
+    AP_Int8 gyro_floor_mask;   // gyros that gyro_floor_dps adds noise to
 
     // Sailboat sim only
     AP_Int8 sail_type;

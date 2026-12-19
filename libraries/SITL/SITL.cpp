@@ -1345,6 +1345,20 @@ const AP_Param::GroupInfo SIM::var_ins[] = {
     // @Units: deg
     AP_GROUPINFO("AHRS_OFF_YAW", 52, SIM, sim_ahrs_offset.yaw, 0),
 
+    // @Param: GYR_FLR
+    // @DisplayName: Gyro noise floor
+    // @Description: RMS of white noise added to the gyros in SIM_GYR_FLR_MSK, at rest as in flight, as a board with a noisy supply shows. It is the RMS of the samples the IMU delivers, so each sensor-rate sample averaged into one carries more
+    // @Units: deg/s
+    // @User: Advanced
+    AP_GROUPINFO("GYR_FLR",      55, SIM, gyro_floor_dps, 0),
+
+    // @Param: GYR_FLR_MSK
+    // @DisplayName: Gyro noise floor mask
+    // @Description: The gyros SIM_GYR_FLR adds noise to
+    // @Bitmask: 0:Gyro1, 1:Gyro2, 2:Gyro3, 3:Gyro4, 4:Gyro5
+    // @User: Advanced
+    AP_GROUPINFO("GYR_FLR_MSK",  56, SIM, gyro_floor_mask, 0),
+
     // the IMUT parameters must be last due to the enable parameters
 #if HAL_INS_TEMPERATURE_CAL_ENABLE
 
