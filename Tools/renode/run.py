@@ -909,7 +909,7 @@ def main():
                              '(never returns data), write (never takes data), '
                              'unresponsive (answers no command), fast-clock '
                              '(answers only below 10 MHz) or slow-start (answers '
-                             '300 ms after the first command); STM32H7 SDMMC only')
+                             '1400 ms after the first command); STM32H7 SDMMC only')
     parser.add_argument('--port', type=int,
                         help='telnet monitor on this port instead of the interactive console')
     parser.add_argument('--rc-channels', metavar='PWM,...',

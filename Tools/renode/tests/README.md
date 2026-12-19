@@ -47,7 +47,7 @@ Tools/renode/tests/test_serial_passthru.py --renode build/renode/renode
 `test_sdcard_fault.py` runs CubeOrangePlus QuadPlane with a failing microSD
 card. The card either never returns data (`read`), never takes data
 (`write`), answers no command (`unresponsive`), works only at a slower
-clock (`slowdown`) or only 300 ms after it is first used (`slow-start`).
+clock (`slowdown`) or only 1400 ms after it is first used (`slow-start`).
 
 - `boot-read`, `boot-write`, `boot-unresponsive`: the card fails from
   power-up. The vehicle must finish booting at most 15 s later than with a
@@ -58,8 +58,9 @@ clock (`slowdown`) or only 300 ms after it is first used (`slow-start`).
 - `boot-slowdown`: the card works only at the clock set by `BRD_SD_SLOWDOWN`.
   As for the other boot scenarios, and the card must be mounted early enough
   in boot for its message interval files to be used.
-- `boot-slow-start`: the card answers only 300 ms after the first command. As
-  for `boot-slowdown`, with default parameters.
+- `boot-slow-start`: the card answers only 1400 ms after the first command,
+  when the storage backup has stopped trying to mount it. As for
+  `boot-slowdown`, with default parameters.
 - `crashdump-working-card`, `crashdump-failing-card`: the firmware crashes and
   reboots. The crash dump on the card must refuse arming until it is
   acknowledged with `ARMING_CRSDP_IGN`, also while the card has stopped

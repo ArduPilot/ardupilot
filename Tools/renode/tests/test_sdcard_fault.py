@@ -7,7 +7,7 @@
 The card fails in one of five ways, emulated by AP_STM32H7_SDMMC: reads
 never return data (read), writes are never taken (write), no command is
 answered (unresponsive), none is at full clock speed (slowdown), or none is
-until 300 ms after the first (slow-start). The firmware must give up on the card and keep running instead of waiting for it
+until 1400 ms after the first (slow-start). The firmware must give up on the card and keep running instead of waiting for it
 forever.
 
 boot-read            the card fails from power-up; the vehicle must finish
@@ -17,7 +17,7 @@ boot-unresponsive    keep running, and report nothing a boot with a working
                      scripts, terrain)
 boot-slowdown        the card works only with BRD_SD_SLOWDOWN set; as above,
                      and the message interval files on it must be used
-boot-slow-start      the card answers only 300 ms after it is first used; as
+boot-slow-start      the card answers only 1400 ms after it is first used; as
                      for boot-slowdown
 crashdump-working-card
                      the firmware crashes; after the reboot arming must be
