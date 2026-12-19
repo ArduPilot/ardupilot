@@ -31,6 +31,9 @@ public:
     // get inertially interpolated rangefinder height
     bool get_rangefinder_height_interpolated_m(float& height_m) const;
 
+    // move the terrain offset with EKF height resets, call before the flight mode is updated
+    void handle_ekf_reset();
+
     bool enabled;                           // not to be confused with rangefinder enabled, this state is to be set by the vehicle.
     bool alt_healthy;                       // true if we can trust the altitude from the rangefinder
     float alt_m;                            // tilt compensated altitude (in cm) from rangefinder
@@ -40,6 +43,7 @@ public:
     int8_t glitch_count;                    // non-zero number indicates rangefinder is glitching
     uint32_t glitch_cleared_ms;             // system time glitch cleared
     float terrain_u_m;                      // filtered terrain offset (e.g. terrain's height above EKF origin)
+    float ekf_reset_shift_u_m;              // sum of terrain offset moves made for EKF height resets
 
     // accessor functions for the params
     static const struct AP_Param::GroupInfo var_info[];
@@ -56,4 +60,7 @@ private:
     const uint8_t instance;
     uint8_t status;
     uint32_t last_healthy_ms;
+    uint16_t ekf_pos_d_reset_count;         // EKF height reset count when last checked
+    float last_pos_u_m;                     // EKF height when last checked
+    bool last_pos_set;                      // true once last_pos_u_m has been set
 };
