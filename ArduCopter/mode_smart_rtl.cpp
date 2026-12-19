@@ -17,7 +17,7 @@ bool ModeSmartRTL::enabled() const
 
 bool ModeSmartRTL::init(bool ignore_checks)
 {
-    if (enabled() && g2.smart_rtl.is_active()) {
+    if (enabled() && g2.smart_rtl.is_active() && (g2.smart_rtl.get_num_points() > 0)) {
         // initialise waypoint and spline controller
         wp_nav->wp_and_spline_init_m();
 
