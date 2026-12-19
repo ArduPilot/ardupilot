@@ -105,16 +105,40 @@ bool AutoTune::position_ok()
 */
 bool ModeAutoTune::init(bool ignore_checks)
 {
+    // may be entered while disarmed, in which case it does nothing
+    // and the pre-arm checks stop arming
+    entered_disarmed = !motors->armed();
+    if (entered_disarmed) {
+        return true;
+    }
     return autotune.init();
+}
+
+/*
+  autotune can only be started in flight
+*/
+bool ModeAutoTune::_pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const
+{
+    hal.util->snprintf(failure_msg, failure_msg_len, "must be flying");
+    return false;
 }
 
 void ModeAutoTune::run()
 {
+    if (entered_disarmed) {
+        make_safe_ground_handling();
+        return;
+    }
     autotune.run();
 }
 
 void ModeAutoTune::exit()
 {
+    // autotune was never started if we entered while disarmed, so
+    // there are no original gains to restore
+    if (entered_disarmed) {
+        return;
+    }
     autotune.stop();
 }
 

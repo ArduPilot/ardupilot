@@ -2,14 +2,20 @@
 
 #if MODE_THROW_ENABLED
 
+// _pre_arm_checks - helicopters may not use throw to start
+bool ModeThrow::_pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const
+{
+#if FRAME_CONFIG == HELI_FRAME
+    hal.util->snprintf(failure_msg, failure_msg_len, "not available on helicopters");
+    return false;
+#else
+    return true;
+#endif
+}
+
 // throw_init - initialise throw controller
 bool ModeThrow::init(bool ignore_checks)
 {
-#if FRAME_CONFIG == HELI_FRAME
-    // do not allow helis to use throw to start
-    return false;
-#endif
-
     // do not enter the mode when already armed or when flying
     if (motors->armed()) {
         return false;
