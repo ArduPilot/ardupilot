@@ -29,6 +29,9 @@ crashdump-failing-card
 crashdump-dead-card  the card stops answering just before the firmware
                      crashes; the vehicle must still reboot, report the crash
                      and refuse arming, though there is no dump
+ground-write         the card stops taking data while the vehicle logs on the
+                     ground; log list requests must not stall the main loop
+                     for over 10 s, report a deadlock or cause a reboot
 flight-read          the card fails during a VTOL flight; the vehicle lands,
 flight-write         keeps its main loop running throughout, and still
 flight-unresponsive  answers a log list request after landing
@@ -77,7 +80,12 @@ CRASHDUMP_SCENARIOS = (
     'crashdump-failing-card',
     'crashdump-dead-card',
 )
-SCENARIOS = list(BOOT_SCENARIOS) + list(CRASHDUMP_SCENARIOS) + list(FLIGHT_SCENARIOS)
+GROUND_FAULT_SCENARIO = 'ground-write'
+SCENARIOS = (list(BOOT_SCENARIOS) + list(CRASHDUMP_SCENARIOS) +
+             [GROUND_FAULT_SCENARIO] + list(FLIGHT_SCENARIOS))
+# vehicle time to keep requesting the log list once the card failed
+GROUND_FAULT_MS = 60000
+LOG_LIST_INTERVAL_MS = 2000
 # extra boot time allowed over a boot with a working card
 MAX_EXTRA_BOOT_MS = 15000
 # vehicle time to keep watching after boot completes; prearm failures are
@@ -482,6 +490,42 @@ def run_crashdump_scenario(args, root, name, output_dir):
     print('%s: passed' % name, flush=True)
 
 
+def run_ground_fault_scenario(args, root, name, output_dir):
+    vehicle = CrashdumpVehicle(args, root, name, output_dir)
+    try:
+        vehicle.connect()
+        vehicle.run_until(BOOTED_MS)
+        # keep the logger writing to the card
+        common.set_parameter(vehicle.connection, vehicle.renode, vehicle.log_path,
+                             'LOG_DISARMED', 1, timeout=60)
+        vehicle.connection.mav.request_data_stream_send(
+            vehicle.connection.target_system, vehicle.connection.target_component,
+            mavutil.mavlink.MAV_DATA_STREAM_EXTRA1, ATTITUDE_RATE_HZ, 1)
+        vehicle.run_until(vehicle.boot_ms + 10000)
+        connect_monitor(vehicle.client, vehicle.renode, vehicle.log_path, vehicle.deadline)
+        watch = FlightWatch(name)
+        watch.max_gap_ms = MAX_GROUND_GAP_MS
+        monitor(vehicle.client, 'sysbus.sdmmc WriteFault true')
+        end_ms = vehicle.boot_ms + GROUND_FAULT_MS
+        next_request_ms = vehicle.boot_ms
+        while vehicle.boot_ms < end_ms:
+            if vehicle.boot_ms >= next_request_ms:
+                next_request_ms = vehicle.boot_ms + LOG_LIST_INTERVAL_MS
+                vehicle.connection.mav.log_request_list_send(
+                    vehicle.connection.target_system,
+                    vehicle.connection.target_component, 0, 0xFFFF)
+            message = vehicle.recv(['STATUSTEXT', 'ATTITUDE'])
+            if message.get_type() == 'STATUSTEXT':
+                check_texts(name, [message.text])
+            else:
+                watch.update(message)
+        check_fault_triggered(vehicle.client, name)
+    finally:
+        vehicle.close()
+    print('%s: passed, longest main loop gap %u ms' % (
+        name, watch.max_attitude_gap_ms), flush=True)
+
+
 def vtol_hop_items(home_lat, home_lon):
     frame = mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT_INT
     return [
@@ -723,6 +767,9 @@ def main():
                 continue
             if name in CRASHDUMP_SCENARIOS:
                 run_crashdump_scenario(args, root, name, output_dir)
+                continue
+            if name == GROUND_FAULT_SCENARIO:
+                run_ground_fault_scenario(args, root, name, output_dir)
                 continue
             if reference is None:
                 texts, unhealthy, ready_ms, _, _ = run_boot(
