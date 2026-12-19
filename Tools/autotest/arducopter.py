@@ -11237,6 +11237,75 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.set_rc(2, 1500)
         self.land_and_disarm()
 
+    def MountXFRobot(self):
+        '''Check XFRobot roll and pitch locks in RC angle targeting'''
+        self.set_parameters({
+            "MNT1_TYPE": 14,  # XFRobot
+            "SERIAL5_PROTOCOL": 8,
+            "MNT1_RC_RATE": 0,
+            "MNT1_PITCH_MIN": -50,
+            "MNT1_PITCH_MAX": 50,
+            "RC7_OPTION": 213,  # Mount1 Pitch
+            "RC7_DZ": 0,
+            "RC11_OPTION": 185,  # Mount Roll/Pitch Lock
+            # Tilt the simulated sensors so the two frames differ while disarmed.
+            "SIM_BRD_TRIM_X": math.radians(15),
+            "SIM_BRD_TRIM_Y": math.radians(10),
+        })
+        port = self.spare_network_port()
+        self.customise_SITL_commandline(["--serial5=tcp:%u" % port])
+        self.wait_attitude(desroll=15, despitch=10, tolerance=1, timeout=30)
+
+        def check_target(roll, pitch):
+            # Connect after the switch debounce so we only read fresh angle commands.
+            self.delay_sim_time(1, reason="mount target to settle")
+            with socket.create_connection(("127.0.0.1", port), timeout=5) as sock, sock.makefile('rb') as stream:
+                for _ in range(10):
+                    packet = stream.read(72)
+                    if len(packet) != 72 or packet[:2] != b'\xa8\xe5' or packet[69] != 0x10 or not (packet[11] & 4):
+                        raise NotAchievedException("Expected XFRobot angle control packet, got %s" % packet.hex())
+                    # Control values are signed centidegrees, starting at byte 5.
+                    r, p, y = (angle * 0.01 for angle in struct.unpack_from('<hhh', packet, 5))
+                    if abs(r - roll) > 1 or abs(p - pitch) > 1 or y != 0:
+                        raise NotAchievedException("Expected mount angles (%d, %d, 0), got (%.2f, %.2f, %.2f)" %
+                                                   (roll, pitch, r, p, y))
+
+        self.start_subtest("Horizon, pitch lock and FPV with a separate pitch input")
+        self.set_rc_from_map({7: 1300, 11: 1900})
+        check_target(0, -20)
+        self.set_rc(11, 1500)
+        check_target(15, -20)
+        self.set_rc(11, 1100)
+        check_target(15, -10)
+        self.set_rc(7, 1600)
+        check_target(15, 20)
+
+        self.start_subtest("Hold the last target or go to neutral on RC loss")
+        self.context_collect('STATUSTEXT')
+        self.set_parameter("SIM_RC_FAIL", 1)
+        self.wait_statustext("Radio Failsafe", check_context=True)
+        check_target(15, 20)
+        self.set_parameter("MNT1_OPTIONS", 2)  # Neutral on RC failsafe
+        check_target(0, 0)
+        self.set_parameter("SIM_RC_FAIL", 0)
+        check_target(15, 20)
+        self.set_rc(11, 1900)
+        check_target(0, 10)
+
+        self.start_subtest("Apply forced FPV only to RC angle targets")
+        self.set_parameter("MNT1_OPTIONS", 4)
+        check_target(15, 20)
+        self.set_rc(7, 1500)
+        check_target(15, 10)
+        self.set_parameter("MNT1_RC_RATE", 10)
+        check_target(15, 10)
+        self.run_cmd(
+            mavutil.mavlink.MAV_CMD_DO_MOUNT_CONTROL,
+            p1=-30,
+            p7=mavutil.mavlink.MAV_MOUNT_MODE_MAVLINK_TARGETING,
+        )
+        check_target(0, -30)
+
     def MountTopotek(self):
         '''test Topotek gimbal using SIM_Topotek simulator'''
         self.set_parameters({
@@ -23749,6 +23818,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.AUTO_LAND_TO_BRAKE,
             self.GPS_INPUT,
             self.ScriptMountAllModes,
+            self.MountXFRobot,
             self.MountTopotek,
             self.MountAVTCM62,
             self.MountMAVLinkROI,
