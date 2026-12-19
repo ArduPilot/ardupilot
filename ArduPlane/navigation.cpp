@@ -194,14 +194,17 @@ void Plane::calc_airspeed_errors()
         float delta = 1e-3f * (now - guided_state.target_airspeed_time_ms);
         guided_state.target_airspeed_time_ms = now;
         float delta_amt = 100 * delta * guided_state.target_airspeed_accel;
-        target_airspeed_cm += delta_amt;
+        // slew in float so small steps are not lost to integer truncation
+        float slewed_cm = guided_state.slewed_airspeed_cm + delta_amt;
 
-        //target_airspeed_cm recalculated then clamped to between MIN airspeed and MAX airspeed by constrain_float
+        //slewed airspeed recalculated then clamped to between MIN airspeed and MAX airspeed by constrain_float
         if (is_positive(guided_state.target_airspeed_accel)) {
-            target_airspeed_cm = constrain_float(MIN(guided_state.target_airspeed_cm, target_airspeed_cm), aparm.airspeed_min *100, aparm.airspeed_max *100);
+            slewed_cm = constrain_float(MIN(guided_state.target_airspeed_cm, slewed_cm), aparm.airspeed_min *100, aparm.airspeed_max *100);
         } else {
-            target_airspeed_cm = constrain_float(MAX(guided_state.target_airspeed_cm, target_airspeed_cm), aparm.airspeed_min *100, aparm.airspeed_max *100);
+            slewed_cm = constrain_float(MAX(guided_state.target_airspeed_cm, slewed_cm), aparm.airspeed_min *100, aparm.airspeed_max *100);
         }
+        guided_state.slewed_airspeed_cm = slewed_cm;
+        target_airspeed_cm = slewed_cm;
 
 #endif // AP_PLANE_OFFBOARD_GUIDED_SLEW_ENABLED
 
