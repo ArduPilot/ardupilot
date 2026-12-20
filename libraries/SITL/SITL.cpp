@@ -1359,6 +1359,13 @@ const AP_Param::GroupInfo SIM::var_ins[] = {
     // @User: Advanced
     AP_GROUPINFO("GYR_FLR_MSK",  56, SIM, gyro_floor_mask, 0),
 
+    // @Param: USB_CONN
+    // @DisplayName: USB connected
+    // @Description: Makes the simulated board report a USB cable connected
+    // @Values: 0:Not connected, 1:Connected
+    // @User: Advanced
+    AP_GROUPINFO("USB_CONN",     57, SIM, usb_connected, 0),
+
     // the IMUT parameters must be last due to the enable parameters
 #if HAL_INS_TEMPERATURE_CAL_ENABLE
 
