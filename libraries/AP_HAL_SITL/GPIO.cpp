@@ -91,7 +91,7 @@ AP_HAL::DigitalSource* GPIO::channel(uint16_t n) {
 
 bool GPIO::usb_connected(void)
 {
-    return false;
+    return _sitlState->_sitl != nullptr && _sitlState->_sitl->usb_connected != 0;
 }
 
 DigitalSource::DigitalSource(uint8_t pin) :
