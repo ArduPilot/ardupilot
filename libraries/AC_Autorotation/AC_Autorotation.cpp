@@ -127,7 +127,7 @@ const AP_Param::GroupInfo AC_Autorotation::var_info[] = {
     // @Range: 0 100
     // @Units: Hz
     // @User: Advanced
-    AP_SUBGROUPINFO(_fwd_speed_pid, "FWD_", 9, AC_Autorotation, AC_PID_Basic),
+    AP_SUBGROUPINFO_TABLE(_fwd_speed_pid, "FWD_", 9, AC_Autorotation, AC_PID, var_info_basic),
 
     AP_GROUPEND
 };
@@ -316,7 +316,8 @@ void AC_Autorotation::update_forward_speed_controller(float pilot_accel_norm)
     _target_vel_ms = constrain_float(_desired_vel_ms, min_vel_ms, max_vel_ms); // (m/s)
 
     // Calculate acceleration target
-    const float fwd_accel_target_mss  = _fwd_speed_pid.update_all(_target_vel_ms, get_speed_forward_ms(), _dt, _limit_accel); // (m/s/s)
+    float fwd_accel_target_mss = _fwd_speed_pid.update_all(_target_vel_ms, get_speed_forward_ms(), _dt, _limit_accel); // (m/s/s)
+    fwd_accel_target_mss += _fwd_speed_pid.get_ff();
 
     // Build the body frame XY accel vector.
     // Pilot can request as much as 1/2 of the max accel laterally to perform a turn.
