@@ -194,7 +194,7 @@ const AP_Param::GroupInfo AC_PosControl::var_info[] = {
     // @Increment: 1.0
     // @Units: Hz
     // @User: Advanced
-    AP_SUBGROUPINFO(_pid_vel_d_m, "_D_VEL_", 12, AC_PosControl, AC_PID_Basic),
+    AP_SUBGROUPINFO_TABLE(_pid_vel_d_m, "_D_VEL_", 12, AC_PosControl, AC_PID, var_info_basic),
 
     // @Param: _D_ACC_P
     // @DisplayName: Acceleration (vertical) controller P gain
@@ -357,7 +357,7 @@ AC_PosControl::AC_PosControl(AP_AHRS_View& ahrs, const AP_Motors& motors, AC_Att
     _p_pos_ne_m(POSCONTROL_NE_POS_P),
     _p_pos_d_m(POSCONTROL_D_POS_P),
     _pid_vel_ne_m(POSCONTROL_NE_VEL_P, POSCONTROL_NE_VEL_I, POSCONTROL_NE_VEL_D, 0.0f, POSCONTROL_NE_VEL_IMAX, POSCONTROL_NE_VEL_FILT_HZ, POSCONTROL_NE_VEL_FILT_D_HZ),
-    _pid_vel_d_m(POSCONTROL_D_VEL_P, 0.0f, 0.0f, 0.0f, POSCONTROL_D_VEL_IMAX, POSCONTROL_D_VEL_FILT_HZ, POSCONTROL_D_VEL_FILT_D_HZ),
+    _pid_vel_d_m(POSCONTROL_D_VEL_P, 0.0f, 0.0f, 0.0f, POSCONTROL_D_VEL_IMAX, 0.0f, POSCONTROL_D_VEL_FILT_HZ, POSCONTROL_D_VEL_FILT_D_HZ),
     _pid_accel_d_m(POSCONTROL_D_ACC_P, POSCONTROL_D_ACC_I, POSCONTROL_D_ACC_D, 0.0f, POSCONTROL_D_ACC_IMAX, 0.0f, POSCONTROL_D_ACC_FILT_HZ, 0.0f),
     _vel_max_ne_ms(POSCONTROL_SPEED_MS),
     _vel_max_up_ms(POSCONTROL_SPEED_UP_MS),
@@ -1118,7 +1118,8 @@ void AC_PosControl::D_update_controller()
     // Velocity Controller
 
     // PID controller: convert velocity error to acceleration
-    _accel_target_ned_mss.z = _pid_vel_d_m.update_all(_vel_target_ned_ms.z, _vel_estimate_ned_ms.z, _dt_s, _motors.limit.throttle_lower, _motors.limit.throttle_upper);
+    _accel_target_ned_mss.z = _pid_vel_d_m.update_all_limit_dir(_vel_target_ned_ms.z, _vel_estimate_ned_ms.z, _dt_s, _motors.limit.throttle_lower, _motors.limit.throttle_upper);
+    _accel_target_ned_mss.z += _pid_vel_d_m.get_ff();
     _accel_target_ned_mss.z *= AP::ahrs().get_control_gain_scaler_Z();
 
     // add feed forward component

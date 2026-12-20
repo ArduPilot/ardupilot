@@ -8,7 +8,6 @@
 #include <AC_PID/AC_P_1D.h>         // P library (1-axis)
 #include <AC_PID/AC_P_2D.h>         // P library (2-axis)
 #include <AC_PID/AC_PI_2D.h>        // PI library (2-axis)
-#include <AC_PID/AC_PID_Basic.h>    // PID library (1-axis)
 #include <AC_PID/AC_PID_2D.h>       // PID library (2-axis)
 #include <AP_Scripting/AP_Scripting_config.h>
 #include "AC_AttitudeControl.h"     // Attitude control library
@@ -558,7 +557,7 @@ public:
     AC_PID_2D& NE_get_vel_pid() { return _pid_vel_ne_m; }
 
     // Returns reference to the D (vertical) velocity PID controller.
-    AC_PID_Basic& D_get_vel_pid() { return _pid_vel_d_m; }
+    AC_PID& D_get_vel_pid() { return _pid_vel_d_m; }
 
     // Returns reference to the D acceleration PID controller.
     AC_PID& D_get_accel_pid() { return _pid_accel_d_m; }
@@ -723,7 +722,7 @@ protected:
     AC_P_2D         _p_pos_ne_m;            // XY axis position controller to convert target distance (m) to target velocity (m/s)
     AC_P_1D         _p_pos_d_m;             // Z axis position controller to convert target altitude (m) to target climb rate (m/s)
     AC_PID_2D       _pid_vel_ne_m;          // XY axis velocity controller to convert target velocity (m/s) to target acceleration (m/s²)
-    AC_PID_Basic    _pid_vel_d_m;           // Z axis velocity controller to convert target climb rate (m/s) to target acceleration (m/s²)
+    AC_PID          _pid_vel_d_m;           // Z axis velocity controller to convert target climb rate (m/s) to target acceleration (m/s²)
     AC_PID          _pid_accel_d_m;         // Z axis acceleration controller to convert target acceleration (in units of gravity) to normalised throttle output
 
     // internal variables
