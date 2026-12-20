@@ -456,14 +456,22 @@ bool AP_Landing_Deepstall::send_deepstall_message(mavlink_channel_t chan) const
     return true;
 }
 
-const AP_PIDInfo& AP_Landing_Deepstall::get_pid_info(void) const
+// returns the steering PID info, nullptr if the PID is not in use
+const AP_PIDInfo* AP_Landing_Deepstall::get_pid_info(void) const
 {
-    return ds_PID.get_pid_info();
+    if (stage < DEEPSTALL_STAGE_LAND) {
+        // the steering PID only runs in the land stage
+        return nullptr;
+    }
+    return &ds_PID.get_pid_info();
 }
 
 #if HAL_LOGGING_ENABLED
 void AP_Landing_Deepstall::Log(void) const {
     const AP_PIDInfo& pid_info = ds_PID.get_pid_info();
+    // the steering PID only runs in the land stage, log NaN when it is not in use
+    const bool pid_active = stage >= DEEPSTALL_STAGE_LAND;
+
     struct log_DSTL pkt = {
         LOG_PACKET_HEADER_INIT(LOG_DSTL_MSG),
         time_us          : AP_HAL::micros64(),
@@ -478,10 +486,10 @@ void AP_Landing_Deepstall::Log(void) const {
                              constrain_float(predicted_travel_distance * 1e2f, (float)INT16_MIN, (float)INT16_MAX) : 0),
         l1_i             : stage >= DEEPSTALL_STAGE_LAND ? L1_xtrack_i : 0.0f,
         loiter_sum_cd    : stage >= DEEPSTALL_STAGE_ESTIMATE_WIND ? loiter_sum_cd : 0,
-        desired          : pid_info.target,
-        P                : pid_info.P,
-        I                : pid_info.I,
-        D                : pid_info.D,
+        desired          : pid_active ? pid_info.target : AP_Logger::quiet_nanf(),
+        P                : pid_active ? pid_info.P : AP_Logger::quiet_nanf(),
+        I                : pid_active ? pid_info.I : AP_Logger::quiet_nanf(),
+        D                : pid_active ? pid_info.D : AP_Logger::quiet_nanf(),
     };
     AP::logger().WriteBlock(&pkt, sizeof(pkt));
 }

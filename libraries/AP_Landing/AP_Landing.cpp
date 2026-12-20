@@ -473,7 +473,7 @@ const AP_PIDInfo* AP_Landing::get_pid_info(void) const
     switch (type) {
 #if HAL_LANDING_DEEPSTALL_ENABLED
     case TYPE_DEEPSTALL:
-        return &deepstall.get_pid_info();
+        return deepstall.get_pid_info();
 #endif
     case TYPE_STANDARD_GLIDE_SLOPE:
     default:
