@@ -664,6 +664,7 @@ public:
     AP_Int8 accel_fail_mask;
     AP_Float gyro_floor_dps;   // RMS of white noise added to the gyros in gyro_floor_mask, deg/s
     AP_Int8 gyro_floor_mask;   // gyros that gyro_floor_dps adds noise to
+    AP_Int8 usb_connected;     // the board reports a USB cable connected
 
     // Sailboat sim only
     AP_Int8 sail_type;
