@@ -682,7 +682,7 @@ void Mode::make_safe_ground_handling(bool force_throttle_unlimited)
 
     pos_control->NE_relax_velocity_controller();
     pos_control->NE_update_controller();
-    pos_control->D_relax_controller(0.0f);   // forces throttle output to decay to zero
+    pos_control->D_relax_controller(motors->get_throttle_landed());   // forces throttle output to decay to zero
     pos_control->D_update_controller();
     // we may need to move this out
     attitude_control->input_euler_angle_roll_pitch_euler_rate_yaw_rad(0.0f, 0.0f, 0.0f);

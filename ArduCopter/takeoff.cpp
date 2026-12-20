@@ -145,7 +145,7 @@ void _AutoTakeoff::run()
         // motors have not completed spool up yet so relax navigation and position controllers
         pos_control->NE_relax_velocity_controller();
         pos_control->NE_update_controller();
-        pos_control->D_relax_controller(0.0f);   // forces throttle output to decay to zero
+        pos_control->D_relax_controller(motors->get_throttle_landed());   // forces throttle output to decay to zero
         pos_control->D_update_controller();
         attitude_control->reset_yaw_target_and_rate();
         attitude_control->reset_rate_controller_I_terms();

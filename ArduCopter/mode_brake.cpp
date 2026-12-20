@@ -37,7 +37,7 @@ void ModeBrake::run()
     // if not armed set throttle to zero and exit immediately
     if (is_disarmed_or_landed()) {
         make_safe_ground_handling();
-        pos_control->D_relax_controller(0.0f);
+        pos_control->D_relax_controller(motors->get_throttle_landed());
         return;
     }
 
