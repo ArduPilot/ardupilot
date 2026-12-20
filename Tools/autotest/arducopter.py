@@ -5179,6 +5179,71 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
         self.do_RTL()
 
+    def CompassSlotPriorityMismatch(self):
+        '''check scale factor and per-motor compensation when compass slot and priority differ'''
+        self.context_push()
+        mag1 = self.get_parameter("SIM_MAG1_DEVID")
+        mag2 = self.get_parameter("SIM_MAG2_DEVID")
+        # two compasses: detection puts mag1 in slot 1 and mag2 in
+        # slot 2, while the priority list puts mag2 first
+        self.set_parameters({
+            "SIM_MAG_SAVE_IDS": 0,
+            "SIM_MAG3_DEVID": 0,
+            "SIM_MAG4_DEVID": 0,
+            "SIM_MAG5_DEVID": 0,
+            "SIM_MAG6_DEVID": 0,
+            "COMPASS_DEV_ID": 0,
+            "COMPASS_DEV_ID2": 0,
+            "COMPASS_DEV_ID3": 0,
+            "COMPASS_PRIO1_ID": mag2,
+            "COMPASS_PRIO2_ID": mag1,
+            "COMPASS_PRIO3_ID": 0,
+            "COMPASS_SCALE": 0,
+            "COMPASS_SCALE2": 1,
+            "COMPASS_PMOT_EN": 1,
+        })
+        self.reboot_sitl()
+        failures = []
+
+        self.start_subtest("Unset scale factor must not zero the field")
+        self.delay_sim_time(5, "compass fields to settle")
+        m = self.poll_message('SCALED_IMU2')
+        field = Vector3(m.xmag, m.ymag, m.zmag).length()
+        self.progress(f"Priority 2 compass field: {field:.0f} mGauss")
+        if field < 100:
+            failures.append(f"priority 2 compass field is {field:.0f} mGauss")
+
+        self.start_subtest("Per-motor compensation goes to the priority 1 compass")
+        self.set_parameters({
+            "COMPASS_PMOT1_X": 50,
+            "COMPASS_PMOT2_X": 50,
+            "COMPASS_PMOT3_X": 50,
+            "COMPASS_PMOT4_X": 50,
+        })
+        self.change_mode('STABILIZE')
+        # compasses are not calibrated after the slot change
+        self.arm_vehicle(force=True)
+        self.set_rc(3, 1300)  # motors spin, vehicle stays on the ground
+        self.delay_sim_time(5, "motors to spin")
+        self.set_rc(3, 1000)
+        self.disarm_vehicle(force=True)
+
+        motor_offset = [0, 0]
+        dfreader = self.dfreader_for_current_onboard_log()
+        while True:
+            m = dfreader.recv_match(type='MAG')
+            if m is None:
+                break
+            motor_offset[m.I] = max(motor_offset[m.I], Vector3(m.MOX, m.MOY, m.MOZ).length())
+        self.progress(f"Largest motor offset per priority: {motor_offset}")
+        if motor_offset[0] < 100 or motor_offset[1] != 0:
+            failures.append(f"per-motor offset on wrong compass: {motor_offset}")
+
+        self.context_pop()
+        self.reboot_sitl()
+        if failures:
+            raise NotAchievedException("; ".join(failures))
+
     def CompassMotFastRate(self):
         '''test compassmot with the rate thread driving the motors'''
         self.set_parameter("FSTRATE_ENABLE", 1)
@@ -23739,6 +23804,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.PIDNotches,
             self.mission_NAV_LOITER_TURNS_zero_radius,
             self.SixCompassCalibrationAndReordering,
+            self.CompassSlotPriorityMismatch,
             self.AltEstimation,
             self.FlyEachFrame,
             self.GPSBlendingLog,
