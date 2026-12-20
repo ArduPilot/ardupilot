@@ -86,7 +86,7 @@ void AP_Compass_Backend::correct_field(Vector3f &mag)
 
     // add in scale factor, use a wide sanity check. The calibrator
     // uses a narrower check.
-    if (_compass.have_scale_factor(instance)) {
+    if (_compass.have_scale_factor(uint8_t(state.priority))) {
         mag *= state.scale_factor;
     }
 
@@ -111,8 +111,8 @@ void AP_Compass_Backend::correct_field(Vector3f &mag)
       being applied so it can be logged correctly
     */    
     state.motor_offset.zero();
-    if (_compass._per_motor.enabled() && instance == 0) {
-        // per-motor correction is only valid for first compass
+    if (_compass._per_motor.enabled() && uint8_t(state.priority) == 0) {
+        // per-motor correction is only valid for the first priority compass
         _compass._per_motor.compensate(state.motor_offset);
     } else if (_compass._motor_comp_type == AP_COMPASS_MOT_COMP_THROTTLE) {
         state.motor_offset = mot * _compass._thr;
