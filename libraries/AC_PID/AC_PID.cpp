@@ -3,6 +3,7 @@
 
 #include <AP_Math/AP_Math.h>
 #include "AC_PID.h"
+#include <AP_InternalError/AP_InternalError.h>
 
 #define AC_PID_DEFAULT_NOTCH_ATTENUATION 40
 
@@ -96,6 +97,28 @@ const AP_Param::GroupInfo AC_PID::var_info[] = {
     AP_GROUPINFO("NEF", 16, AC_PID, _notch_E_filter, 0),
 #endif
 
+    AP_GROUPEND
+};
+
+// Cut down tables. These deliberately have no parameter documentation, it is given by the user of the table.
+// The indexes match those of the removed AC_PID_Basic class.
+const AP_Param::GroupInfo AC_PID::var_info_basic[] = {
+    AP_GROUPINFO_FLAGS_DEFAULT_POINTER("P",    0, AC_PID, _kp, default_kp),
+    AP_GROUPINFO_FLAGS_DEFAULT_POINTER("I",    1, AC_PID, _ki, default_ki),
+    AP_GROUPINFO_FLAGS_DEFAULT_POINTER("IMAX", 2, AC_PID, _kimax, default_kimax),
+    AP_GROUPINFO_FLAGS_DEFAULT_POINTER("FLTE", 3, AC_PID, _filt_E_hz, default_filt_E_hz),
+    AP_GROUPINFO_FLAGS_DEFAULT_POINTER("D",    4, AC_PID, _kd, default_kd),
+    AP_GROUPINFO_FLAGS_DEFAULT_POINTER("FLTD", 5, AC_PID, _filt_D_hz, default_filt_D_hz),
+    AP_GROUPINFO_FLAGS_DEFAULT_POINTER("FF",   6, AC_PID, _kff, default_kff),
+    AP_GROUPEND
+};
+
+// The indexes match those of the removed PID class, in which IMAX was a int16.
+const AP_Param::GroupInfo AC_PID::var_info_minimal[] = {
+    AP_GROUPINFO_FLAGS_DEFAULT_POINTER("P",    0, AC_PID, _kp, default_kp),
+    AP_GROUPINFO_FLAGS_DEFAULT_POINTER("I",    1, AC_PID, _ki, default_ki),
+    AP_GROUPINFO_FLAGS_DEFAULT_POINTER("D",    2, AC_PID, _kd, default_kd),
+    AP_GROUPINFO_FLAGS_DEFAULT_POINTER("IMAX", 3, AC_PID, _kimax, default_kimax),
     AP_GROUPEND
 };
 
@@ -195,8 +218,23 @@ void AC_PID::set_notch_sample_rate(float sample_rate)
 // If `limit` is true, the integrator is allowed to shrink but not grow.
 float AC_PID::update_all(float target, float measurement, float dt, bool limit, float pd_scale, float i_scale)
 {
+    // The limit is applied in the direction that would grow the integrator
+    const bool limit_neg = limit && !is_positive(_integrator);
+    const bool limit_pos = limit && !is_negative(_integrator);
+    return update_all_limit_dir(target, measurement, dt, limit_neg, limit_pos, pd_scale, i_scale);
+}
+
+// Computes the PID output using a target and measurement input, with the integrator limited by direction.
+// Applies filters to the target and error, calculates the derivative and updates the integrator.
+// If `limit_neg` is true the integrator may only increase, if `limit_pos` is true it may only decrease.
+float AC_PID::update_all_limit_dir(float target, float measurement, float dt, bool limit_neg, bool limit_pos, float pd_scale, float i_scale)
+{
     // Return zero if input is invalid (NaN or infinite)
     if (!isfinite(target) || !isfinite(measurement)) {
+        INTERNAL_ERROR(AP_InternalError::error_t::invalid_arg_or_result);
+        // no feed forward, get_ff must not return the value from the last valid update
+        _pid_info.FF = 0.0f;
+        _pid_info.DFF = 0.0f;
         return 0.0f;
     }
 
@@ -262,9 +300,8 @@ float AC_PID::update_all(float target, float measurement, float dt, bool limit, 
         }
     }
 
-    // Integrate error (with wind-up protection if limit is active)
-    // If limit is active, allow I-term to shrink but not grow
-    update_i(dt, limit, i_scale);
+    // Integrate error (with wind-up protection if a limit is active)
+    update_i(dt, limit_neg, limit_pos, i_scale);
 
     float P_out = (_error * _kp);
     float D_out = (_derivative * _kd);
@@ -300,7 +337,7 @@ float AC_PID::update_all(float target, float measurement, float dt, bool limit, 
     _pid_info.P = P_out;
     _pid_info.D = D_out;
     _pid_info.I = I_out;
-    _pid_info.limit = limit;
+    _pid_info.limit = limit_neg || limit_pos;
     // Set I set flag for logging and clear
     _pid_info.I_term_set = _flags._I_set;
     _flags._I_set = false;
@@ -335,13 +372,13 @@ float AC_PID::update_error(float error, float dt, bool limit)
 }
 
 // Updates the integrator based on current error and dt.
-// If `limit` is true, the integrator is only allowed to shrink to avoid wind-up.
+// If `limit_neg` is true the integrator may only increase, if `limit_pos` is true it may only decrease.
 // i_scale can be used to temporarily scale the updated I-term, by default is 1 - should not be set to 0
-void AC_PID::update_i(float dt, bool limit, float i_scale)
+void AC_PID::update_i(float dt, bool limit_neg, bool limit_pos, float i_scale)
 {
     if (!is_zero(_ki) && is_positive(dt)) {
-        // Allow integrator growth only if not limited, or if error opposes the integrator direction
-        if (!limit || ((is_positive(_integrator) && is_negative(_error)) || (is_negative(_integrator) && is_positive(_error)))) {
+        // Allow integrator growth only if not limited, or if the error is in a direction that is not limited
+        if ((!limit_neg && !limit_pos) || (!limit_neg && is_negative(_error)) || (!limit_pos && is_positive(_error))) {
             _integrator += ((float)_error * _ki) * i_scale * dt;
             _integrator = constrain_float(_integrator, -_kimax, _kimax);
         }
