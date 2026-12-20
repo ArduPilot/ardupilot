@@ -778,4 +778,8 @@ void AP_Landing::convert_parameters(void)
     // PARAMETER_CONVERSION - Added: Mar-2026 for THR_SLEWRATE width change
     // Convert throttle slewrate from int8 to int16 to support higher slew rates
     throttle_slewrate.convert_parameter_width(AP_PARAM_INT8);
+
+#if HAL_LANDING_DEEPSTALL_ENABLED
+    deepstall.convert_parameters();
+#endif
 }

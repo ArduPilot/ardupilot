@@ -23,7 +23,7 @@
 #include <AP_Mission/AP_Mission.h>
 #include <AP_Common/AP_Common.h>
 #include <AP_Navigation/AP_Navigation.h>
-#include <PID/PID.h>
+#include <AC_PID/AC_PID.h>
 
 class AP_Landing;
 
@@ -73,7 +73,9 @@ private:
     uint16_t initial_elevator_pwm; // PWM to start slewing the elevator up from
     uint32_t last_time;            // last time the controller ran
     float L1_xtrack_i;             // L1 integrator for navigation
-    PID ds_PID;
+    // P, I and D only, the D term has a fixed 20Hz filter
+    AC_PID ds_PID{0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 20.0f};
+    uint64_t last_pid_us;          // last time the PID ran (in micros)
     int32_t last_target_bearing;   // used for tracking the progress on loitering
     float crosstrack_error; // current crosstrack error
     float predicted_travel_distance; // distance the aircraft is perdicted to travel during deepstall
@@ -107,6 +109,9 @@ private:
     float predict_travel_distance(const Vector3f wind, const float height, const bool print);
     bool verify_breakout(const Location &current_loc, const Location &target_loc, const float height_error) const;
     float update_steering(void);
+    void reset_pid();
+    float update_pid(float error);
+    void convert_parameters();
 
     #define DEEPSTALL_LOITER_ALT_TOLERANCE 5.0f
 };
