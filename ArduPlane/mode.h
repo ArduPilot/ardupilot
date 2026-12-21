@@ -467,6 +467,8 @@ public:
 protected:
 
     bool _enter() override;
+
+    virtual bool loiter_alt_control_enabled() const;
 };
 
 #if HAL_QUADPLANE_ENABLED
@@ -485,6 +487,8 @@ protected:
     bool _enter() override;
 
     void navigate() override;
+
+    bool loiter_alt_control_enabled() const override { return false; }
 
 private:
     void switch_qland();

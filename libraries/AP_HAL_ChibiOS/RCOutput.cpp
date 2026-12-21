@@ -2456,7 +2456,6 @@ void RCOutput::serial_end(uint32_t chanmask)
 void RCOutput::serial_reset(uint32_t chanmask)
 {
     osalDbgAssert(hal.scheduler->in_main_thread(), "serial_reset(): not called from main thread");
-    chanmask >>= chan_offset;
     // reset settings as best we can
     if (in_soft_serial()) {
         stm32_set_line_mode(serial_group->pal_lines[serial_group->serial.chan], serial_mode);
