@@ -1401,12 +1401,48 @@ namespace Antmicro.Renode.Peripherals.Sensors
                 break;
             case Chip.Lsm6dsv:
             case Chip.Asm330:
-                fifo.Enqueue(Lsm6dsvGyroTag);
-                PushVector(gyro, LsmGyroScale);
-                fifo.Enqueue(Lsm6dsvAccelTag);
+                // TAG_CNT (tag bits 2:1) counts time slots; every word of one sample shares it
+                var slot = (byte)(lsmTimeSlot++ << 1 & 0x06);
+                fifo.Enqueue((byte)(Lsm6dsvGyroTag | slot));
+                PushVector(gyro, chip == Chip.Lsm6dsv ? Lsm6dsvGyroScale() : LsmGyroScale);
+                // saturates at 16 g, where the LSM6DSK320X high-g accel keeps measuring
+                fifo.Enqueue((byte)(Lsm6dsvAccelTag | slot));
                 PushVector(accel, Accel16GScale);
+                // the device writes the high-g word after the low-g word of the same slot
+                if(HighGSampleDue())
+                {
+                    for(var axis = 0; axis < accel.Length; axis++)
+                    {
+                        highG[axis] = accel[axis] + HighGOffset[axis];
+                    }
+                    fifo.Enqueue((byte)(Lsm6dsk320xHighGTag | slot));
+                    PushVector(highG, Accel320GScale);
+                }
                 break;
             }
+        }
+
+        // The LSM6DSK320X batches its 320 g accel beside the 16 g one. In HAODR
+        // mode both run at the same rate, so every sample has one. Only the
+        // 320 g range the driver selects is modelled.
+        private bool HighGSampleDue()
+        {
+            if(whoAmI != Lsm6dsk320xWhoAmI ||
+               (registers[Lsm6dsk320xCounterBdrReg1] & Lsm6dsk320xHighGBatch) == 0 ||
+               (registers[Lsm6dsk320xControl1HighG] & Lsm6dsk320xHighGOdrMask) == 0 ||
+               (registers[Lsm6dsk320xControl1HighG] & Lsm6dsk320xHighGRangeMask) != Lsm6dsk320xHighG320G)
+            {
+                return false;
+            }
+            return true;
+        }
+
+        // CTRL6 FS_G selects 4000 dps with 0x0C on the LSM6DSV16X/32X and with
+        // 0x0D (FS_G 101 plus the must-be-1 bit 3) on the LSM6DSK320X
+        private double Lsm6dsvGyroScale()
+        {
+            var fsG = registers[Lsm6dsvControl6] & 0x0F;
+            return fsG == (whoAmI == Lsm6dsk320xWhoAmI ? 0x0D : 0x0C) ? LsmGyroScale * 2.0 : LsmGyroScale;
         }
 
         // the LSM9DS0 backend reads its axes as (x, -y, -z)
@@ -1497,6 +1533,7 @@ namespace Antmicro.Renode.Peripherals.Sensors
         private bool lsm6dsvOverrun;
         private bool lsm6dsvOverrunLatched;
         private double sampleCredit;
+        private readonly float[] highG = new float[3];
 
         private const int RegisterCount = 128;
         private const double MaxSamplesPerRefill = 8;
@@ -1551,6 +1588,7 @@ namespace Antmicro.Renode.Peripherals.Sensors
         private const byte Lsm6dsvControl2 = 0x11;
         private const byte Lsm6dsvInterfaceConfig = 0x03;
         private const byte Lsm6dsvControl3 = 0x12;
+        private const byte Lsm6dsvControl6 = 0x15;
         // BDU and IF_INC are set at reset
         private const byte Lsm6dsvControl3Reset = 0x44;
         private const byte Lsm6dsvFifoOverrun = 0x40;
@@ -1573,12 +1611,24 @@ namespace Antmicro.Renode.Peripherals.Sensors
         private const byte Lsm6dsvGyroTag = 0x01 << 3;
         private const byte Lsm6dsvAccelTag = 0x02 << 3;
         private const int Lsm6dsvWordSize = 7;
+        private const byte Lsm6dsk320xWhoAmI = 0x75;
+        private const byte Lsm6dsk320xCounterBdrReg1 = 0x0B;
+        private const byte Lsm6dsk320xHighGBatch = 0x08;
+        private const byte Lsm6dsk320xControl1HighG = 0x4E;
+        private const byte Lsm6dsk320xHighGOdrMask = 0x38;
+        private const byte Lsm6dsk320xHighGRangeMask = 0x07;
+        private const byte Lsm6dsk320xHighG320G = 0x04;
+        private const byte Lsm6dsk320xHighGTag = 0x1D << 3;
+        private uint lsmTimeSlot;
 
         private const double Gravity = 9.80665;
         private const double DegreesToRadians = Math.PI / 180.0;
         private const double Bmi055AccelScale = 7.81e-3 * Gravity / 16.0;
         private const double Bmi088AccelScale = Gravity * 24.0 / 32768.0;
         private const double Accel16GScale = Gravity * 16.0 / 32768.0;
+        private const double Accel320GScale = Gravity * 0.010417;
+        // high-g minus low-g reading measured on one LSM6DSK320X, sensor frame m/s^2
+        private static readonly float[] HighGOffset = { 1.07f, -0.78f, 0.82f };
         private const double BoschGyroScale = DegreesToRadians * 2000.0 / 32767.0;
         private const double Bmi160GyroScale = DegreesToRadians * 1000.0 / 16384.0;
         private const double LsmGyroScale = DegreesToRadians * 0.070;
