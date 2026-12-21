@@ -853,6 +853,13 @@ void Sub::default_js_buttons()
 
 void Sub::set_neutral_controls()
 {
+    channel_roll->set_control_in(0);
+    channel_pitch->set_control_in(0);
+    channel_yaw->set_control_in(0);
+    channel_throttle->set_control_in(channel_throttle->get_control_mid());
+    channel_forward->set_control_in(0);
+    channel_lateral->set_control_in(0);
+
     channel_roll->set_radio_in(channel_roll->get_radio_trim());
     channel_pitch->set_radio_in(channel_pitch->get_radio_trim());
     channel_yaw->set_radio_in(channel_yaw->get_radio_trim());
