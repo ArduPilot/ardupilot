@@ -1178,8 +1178,17 @@ bool NavEKF3::setPrimaryIMU(uint8_t imu_index, bool armed)
     if (_enable != 0 && imu_index < INS_MAX_INSTANCES && (_imuMask & (1U<<imu_index)) != 0) {
         core_index = __builtin_popcount(_imuMask & ((1U<<imu_index) - 1U));
     }
-    if (core_index >= MAX_EKF_CORES) {
+    // an EK3_IMU_MASK changed since the cores started can name a core that never started, or one
+    // started on another IMU
+    if (core_index >= MAX_EKF_CORES ||
+        (core != nullptr && (core_index >= num_cores || coreImuIndex[core_index] != imu_index))) {
         GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "EKF3 has no core on IMU%u", (unsigned)imu_index);
+        return false;
+    }
+    // a core whose own gyro has failed runs on another IMU's, so choosing it would not fly on this one
+    if (core != nullptr && core[core_index].getIMUIndex() != imu_index) {
+        GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "EKF3 core on IMU%u is using IMU%u's gyro", (unsigned)imu_index,
+                      (unsigned)core[core_index].getIMUIndex());
         return false;
     }
     if (armed && !option_is_enabled(Option::ManualLaneSwitch)) {
