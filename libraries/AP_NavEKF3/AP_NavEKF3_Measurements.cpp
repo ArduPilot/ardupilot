@@ -452,9 +452,9 @@ void NavEKF3_core::readIMUData(bool startPredictEnabled)
     imuDataNew.delAngDT = MAX(imuDataNew.delAngDT, 1.0e-4f);
     imuDataNew.gyro_index = gyro_index_active;
 
-    // the output predictor can optionally integrate notch filtered delta angles
-    // to keep motor noise out of the attitude output
-    if (haveDelAng && frontend->option_is_enabled(NavEKF3::Option::NotchedOutputPredictor)) {
+    // the output predictor integrates notch filtered delta angles to keep
+    // motor noise out of the attitude output, unless disabled by option
+    if (haveDelAng && !frontend->option_is_enabled(NavEKF3::Option::DisableNotchedOutputPredictor)) {
         delAngOutput = delAngNotched;
     } else {
         delAngOutput = imuDataNew.delAng;
