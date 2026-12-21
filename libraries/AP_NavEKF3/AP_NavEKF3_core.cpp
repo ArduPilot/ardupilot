@@ -230,6 +230,7 @@ void NavEKF3_core::InitialiseVariables()
     flowVelResetPause_ms = 0;
     flowVelResetDeferTime_ms = 0;
     flowVelResetUnhealthy = false;
+    flowBlindStart_ms = 0;
     aglKfRestartConfirm = 0;
     rngNewReadingTime_ms = 0;
 #endif
@@ -265,6 +266,7 @@ void NavEKF3_core::InitialiseVariables()
     memset(&KHP[0][0], 0, sizeof(KHP));
     flowDataValid = false;
     flowRngBelowAltMin = false;
+    flowHgtNearGround = false;
     rangeDataToFuse  = false;
 #if EK3_FEATURE_OPTFLOW_FUSION
     Popt = 0.0f;

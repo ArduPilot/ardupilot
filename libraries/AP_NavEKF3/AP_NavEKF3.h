@@ -463,6 +463,7 @@ private:
     AP_Float _gpsVAccThreshold;     // vertical accuracy threshold to use GPS as an altitude source
     AP_UInt32 _options;              // bit mask of processing options
     AP_Int16 _flowQualMin;          // flow quality below which a lockout is not recovered by a reset
+    AP_Float _flowQualTime;         // time flow must look blind before it stops being used, and look good before it is used again (s), 0 to use only the lockout latch
 
     // enum for processing options
     enum class Option {
