@@ -4447,7 +4447,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
     def EKFFailsafeRestoreMode(self):
         '''EKF failsafe returns to Loiter once it clears'''
-        restore_delay = 3      # EKF_FAILSAFE_RESTORE_DELAY_MS
+        restore_delay = 1      # EKF_FAILSAFE_RESTORE_DELAY_MS
         self.set_rc(9, 1000)
         self.set_rc(10, 1000)
         self.set_parameters({
@@ -4507,7 +4507,8 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         assert_not_restored()
         self.set_rc(2, 1500)
         # a brief input part way through the delay starts it again
-        self.delay_sim_time(restore_delay - 1, "most of the restore delay")
+        # early in the delay, as confirming each RC change takes a few tenths of a second
+        self.delay_sim_time(0.2 * restore_delay, "part of the restore delay")
         self.set_rc(1, 1600)
         self.delay_sim_time(0.5, "longer than an EKF check")
         self.set_rc(1, 1500)
@@ -4587,15 +4588,59 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         assert_not_restored()
         self.change_mode('LOITER')
 
-        self.start_subtest("at most three restores a flight")
-        # two so far, so the next one is the last
-        lose_gps()
-        regain_gps()
-        assert_restored()
-        lose_gps()
-        regain_gps()
-        assert_not_restored()
-        self.change_mode('LOITER')
+        self.start_subtest("at most three restores a minute")
+        # the window has to start empty, so wait out the restores above. A source set with no
+        # position fails over and back within seconds, so four fit inside the minute
+
+        def source_set_cycle(restore):
+            self.context_clear_collection('STATUSTEXT')
+            self.set_rc(10, 1500)
+            self.wait_mode('ALT_HOLD', timeout=30)
+            self.set_rc(10, 1000)
+            if restore:
+                self.wait_statustext("EKF Failsafe: restored", check_context=True, timeout=30)
+                self.wait_mode('LOITER')
+            else:
+                # from the clear, so a restore held only by the EKF still clearing is not taken for a refusal
+                self.wait_statustext("EKF Failsafe Cleared", check_context=True, timeout=30)
+                assert_not_restored()
+                self.change_mode('LOITER')
+
+        self.delay_sim_time(61, "a minute since the last restore")
+        switched = self.get_sim_time()
+        source_set_cycle(True)
+        first = self.get_sim_time_cached()
+        # a lost position is acted on in half a second: from the primary core's first row without a position
+        # (XKF4.SS bits 3 and 4) to the failsafe's mode change, both after the switch
+        lost_us = None
+        althold_us = None
+        dfreader = self.dfreader_for_current_onboard_log()
+        while althold_us is None:
+            m = dfreader.recv_match(type=['XKF4', 'MODE'])
+            if m is None:
+                break
+            if m.TimeUS < switched * 1e6:
+                continue
+            if m.get_type() == 'XKF4':
+                if lost_us is None and m.C == m.PI and (int(m.SS) & 0x18) == 0:
+                    lost_us = m.TimeUS
+            elif lost_us is not None and m.Mode == 2:
+                althold_us = m.TimeUS
+        if lost_us is None or althold_us is None:
+            raise NotAchievedException("no lost position and failsafe AltHold in the log")
+        failover = (althold_us - lost_us) * 1e-6
+        self.progress("AltHold %.2f s after the position was lost" % failover)
+        if failover > 0.8:
+            raise NotAchievedException("AltHold %.2f s after the position was lost, over half a second" % failover)
+        for i in range(2):
+            source_set_cycle(True)
+        elapsed = self.get_sim_time() - first
+        if elapsed > 50:
+            raise NotAchievedException("three restores took %.0f s, too long to test the minute" % elapsed)
+        source_set_cycle(False)
+        # a minute after the first of the three there is room for another
+        self.delay_sim_time(max(0, 61 - (self.get_sim_time() - first)), "a minute since the first of the three")
+        source_set_cycle(True)
 
         self.start_subtest("a new flight can restore again, PosHold too")
         self.do_RTL()
