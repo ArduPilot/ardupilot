@@ -98,8 +98,8 @@ namespace {
 #define LSM6DSV_CTRL6_FS_G_2000DPS          0x04
 #define LSM6DSV_CTRL6_FS_G_4000DPS          0x0C
 #define LSM6DSK320X_CTRL6_VARIANT_BIT        0x08  // bit3: must-be-1 on DSK320X
-// DSK320X FS_G: bit3 must-be-1, FS_G[2:0]=100 → 2000 dps
-#define LSM6DSK320X_CTRL6_FS_G_2000DPS      (0x04 | LSM6DSK320X_CTRL6_VARIANT_BIT)
+// DSK320X FS_G: bit3 must-be-1, FS_G[2:0]=101 → 4000 dps
+#define LSM6DSK320X_CTRL6_FS_G_4000DPS      (0x05 | LSM6DSK320X_CTRL6_VARIANT_BIT)
 
 // ---- Control register 8 — accel full-scale & LPF2 BW (R/W) ----
 // [7:5] HP_LPF2_XL_BW   [3] XL_DualC_EN   [1:0] FS_XL
@@ -287,6 +287,12 @@ void AP_InertialSensor_LSM6DSV::start()
     if (!_imu.register_accel(accel_instance, _backend_rate_hz, _dev->get_bus_id_devtype(devtype)) ||
         !_imu.register_gyro(gyro_instance, _backend_rate_hz, _dev->get_bus_id_devtype(devtype))) {
         return;
+    }
+    if (_lsm6dsv_type == LSM6DSV_Type::LSM6DSK320X) {
+        // after register_gyro(), which sets the 2000 dps default: one batch
+        // sample count per sensor count covers the full range of about
+        // 4587 dps. The FFT keeps the default scale
+        _set_gyro_batch_sampling_multiplier(gyro_instance, 1.0f / _gyro_scale);
     }
 
     set_gyro_orientation(gyro_instance, _rotation);
@@ -497,8 +503,8 @@ bool AP_InertialSensor_LSM6DSV::configure_gyro()
         _gyro_scale = LSM6DSV_GYRO_SCALE_2000DPS;
         break;
     case LSM6DSV_Type::LSM6DSK320X:
-        fs_g = LSM6DSK320X_CTRL6_FS_G_2000DPS;
-        _gyro_scale = LSM6DSV_GYRO_SCALE_2000DPS;
+        fs_g = LSM6DSK320X_CTRL6_FS_G_4000DPS;
+        _gyro_scale = LSM6DSV_GYRO_SCALE_4000DPS;
         break;
     }
     return write_register(LSM6DSV_REG_CTRL6, fs_g, true);
