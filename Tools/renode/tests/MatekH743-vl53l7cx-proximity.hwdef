@@ -1,0 +1,2 @@
+# Build the opt-in VL53L7CX proximity backend on I2C bus 0 for this probe.
+define AP_PROXIMITY_VL53L7CX_ENABLED 1

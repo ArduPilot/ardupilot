@@ -870,4 +870,402 @@ namespace Antmicro.Renode.Peripherals.Sensors
         private const int IdentityModule = 0x0110;
         private const byte RangeComplete = 9;
     }
+
+    // VL53L7CX 8x8 multizone ToF sensor at 0x29, as driven by the ST ULD in
+    // AP_Proximity_VL53L7CX. The register space is paged through 0x7FFF.
+    //
+    // Simplification: the ST firmware upload is accepted and discarded and the
+    // MCU is never really booted. The model answers the ULD boot, firmware
+    // access and command handshakes, keeps DCI records written by the host so
+    // later read-modify-write cycles see them, and streams 10 Hz 8x8 frames in
+    // the ULD's word-swapped block format. Every zone reports the physics
+    // distance as a valid target (status 5), i.e. a flat obstacle in view.
+    public class AP_VL53L7CX : II2CPeripheral
+    {
+        public AP_VL53L7CX(IMachine machine)
+        {
+            this.machine = machine;
+            physics = AP_PhysicsState.ForMachine(machine);
+            Reset();
+        }
+
+        public void Reset()
+        {
+            Array.Clear(ui, 0, ui.Length);
+            registers.Clear();
+            dci.Clear();
+            page = 0;
+            register = 0;
+            readIndex = 0;
+            readSinceFinish = false;
+            ranging = false;
+            mcuStopped = false;
+            streamCount = 0;
+            frame = null;
+            lastFrameSeconds = double.NegativeInfinity;
+        }
+
+        public void Write(byte[] data)
+        {
+            if(data.Length < 2)
+            {
+                return;
+            }
+            WriteCount++;
+            register = (ushort)((data[0] << 8) | data[1]);
+            readIndex = 0;
+            readSinceFinish = false;
+            var length = data.Length - 2;
+            if(length == 0)
+            {
+                return;
+            }
+            if(register == PageSelect)
+            {
+                page = data[2];
+                return;
+            }
+            if(page >= FirmwarePageFirst && page <= FirmwarePageLast)
+            {
+                return;
+            }
+            if(page == UiPage)
+            {
+                for(var i = 0; i < length && register + i < ui.Length; i++)
+                {
+                    ui[register + i] = data[2 + i];
+                }
+                if(register + length == ui.Length)
+                {
+                    HandleCommand(register, length);
+                }
+                return;
+            }
+            for(var i = 0; i < length; i++)
+            {
+                WriteRegister(register + i, data[2 + i]);
+            }
+        }
+
+        public byte[] Read(int count = 1)
+        {
+            var result = new byte[count];
+            var start = register + readIndex;
+            if(page == UiPage && start == 0)
+            {
+                UpdateFrame();
+            }
+            for(var i = 0; i < count; i++)
+            {
+                result[i] = ReadRegister(start + i);
+            }
+            ReadCount += (ulong)count;
+            readIndex += count;
+            readSinceFinish = true;
+            return result;
+        }
+
+        public void FinishTransmission()
+        {
+            if(readSinceFinish)
+            {
+                readIndex = 0;
+                readSinceFinish = false;
+            }
+        }
+
+        public uint RangefinderIndex { get; set; }
+        public bool SuppressOutput { get; set; }
+        public bool Ranging => ranging;
+        public ulong FrameCount { get; private set; }
+        public ulong ReadCount { get; private set; }
+        public ulong WriteCount { get; private set; }
+
+        private void WriteRegister(int address, byte value)
+        {
+            registers[(page << 16) | address] = value;
+            if(page != 0)
+            {
+                return;
+            }
+            if(address == PowerControl && value == PowerWakeup)
+            {
+                // Written by the init reboot and when stop_ranging ends.
+                ranging = false;
+                mcuStopped = false;
+            }
+            else if(address == McuStop)
+            {
+                mcuStopped = value != 0;
+                if(mcuStopped)
+                {
+                    ranging = false;
+                }
+            }
+        }
+
+        private byte ReadRegister(int address)
+        {
+            if(address == PageSelect)
+            {
+                return page;
+            }
+            if(page == 0)
+            {
+                switch(address)
+                {
+                case DeviceId:
+                    return DeviceIdValue;
+                case RevisionId:
+                    return RevisionIdValue;
+                case Go2Status0:
+                    // Booted; bit 7 reports a stopped MCU to stop_ranging.
+                    return mcuStopped ? (byte)0x81 : (byte)0x01;
+                case Go2Status1:
+                    return mcuStopped ? McuStoppedStatus : (byte)0;
+                }
+            }
+            if(page == 1 && address == FirmwareAccessStatus)
+            {
+                return FirmwareAccessReady;
+            }
+            if(page == UiPage)
+            {
+                if(address >= UiCommandStatus && address < UiCommandStatus + 4)
+                {
+                    // Byte 0 answers the NVM request, byte 1 every other
+                    // command. Byte 2 below 0x7F reports no MCU error.
+                    return CommandStatus[address - UiCommandStatus];
+                }
+                if(frame != null && address < frame.Length)
+                {
+                    return frame[address];
+                }
+                if(address == AutoStopFlag && !ranging)
+                {
+                    return 0xFF;
+                }
+                if(address == AutoStopFlag + 1 && !ranging)
+                {
+                    return 0x04;
+                }
+                return address < ui.Length ? ui[address] : (byte)0;
+            }
+            byte value;
+            return registers.TryGetValue((page << 16) | address, out value)
+                ? value : (byte)0;
+        }
+
+        private void HandleCommand(int start, int length)
+        {
+            if(start == UiCommandEnd - 3 && length == 4)
+            {
+                if(ui[start + 1] == StartRangingCommand)
+                {
+                    ranging = true;
+                    frame = null;
+                    lastFrameSeconds = double.NegativeInfinity;
+                }
+                return;
+            }
+            var footer = ui.Length - 8;
+            if(start == UiCommandEnd - 11 && length == 12 &&
+               ui[footer + 3] == 0x0F && ui[footer + 4] == 0x00 &&
+               ui[footer + 5] == 0x02)
+            {
+                var index = (ui[start] << 8) | ui[start + 1];
+                var size = (ui[start + 2] << 4) | (ui[start + 3] >> 4);
+                AnswerDciRead(index, size);
+                return;
+            }
+            if(ui[footer + 3] == 0x0F && ui[footer + 4] == 0x05 &&
+               ui[footer + 5] == 0x01)
+            {
+                var size = ((ui[footer + 6] << 8) | ui[footer + 7]) - 8;
+                var recordStart = ui.Length - (size + 12);
+                if(size <= 0 || recordStart < UiCommandStart)
+                {
+                    return;
+                }
+                var index = (ui[recordStart] << 8) | ui[recordStart + 1];
+                var stored = new byte[size];
+                Array.Copy(ui, recordStart + 4, stored, 0, size);
+                dci[index] = stored;
+            }
+        }
+
+        private void AnswerDciRead(int index, int size)
+        {
+            if(UiCommandStart + size + 12 > ui.Length)
+            {
+                return;
+            }
+            Array.Clear(ui, UiCommandStart, size + 12);
+            ui[UiCommandStart] = (byte)(index >> 8);
+            ui[UiCommandStart + 1] = (byte)index;
+            byte[] stored;
+            if(index == RangeDataInfo)
+            {
+                // start_ranging compares this with its own output size.
+                var native = new byte[size];
+                if(size >= 10)
+                {
+                    native[8] = (byte)ResultSize;
+                    native[9] = (byte)(ResultSize >> 8);
+                }
+                stored = SwapWords(native);
+            }
+            else if(!dci.TryGetValue(index, out stored))
+            {
+                stored = new byte[0];
+            }
+            Array.Copy(stored, 0, ui, UiCommandStart + 4,
+                       Math.Min(size, stored.Length));
+        }
+
+        // Host output size, as configured through VL53L7CX_DCI_OUTPUT_CONFIG.
+        private int ResultSize
+        {
+            get
+            {
+                byte[] config;
+                if(!dci.TryGetValue(OutputConfig, out config) || config.Length < 4)
+                {
+                    return 0;
+                }
+                return (config[0] << 24) | (config[1] << 16) |
+                       (config[2] << 8) | config[3];
+            }
+        }
+
+        private void UpdateFrame()
+        {
+            if(!ranging || SuppressOutput)
+            {
+                return;
+            }
+            var now = machine.ElapsedVirtualTime.TimeElapsed.TotalSeconds;
+            if(frame != null && now - lastFrameSeconds < FramePeriodSeconds)
+            {
+                return;
+            }
+            var size = ResultSize;
+            if(size != ExpectedResultSize)
+            {
+                return;
+            }
+            lastFrameSeconds = now;
+            streamCount = (byte)(streamCount == 254 ? 0 : streamCount + 1);
+            FrameCount++;
+            var raw = AP_I2CRangefinderPhysics.DistanceMillimetres(
+                physics, RangefinderIndex);
+            var quarterMm = (short)Math.Min(short.MaxValue, raw * 4);
+
+            // Build the frame in host order, then swap it like the sensor.
+            var native = new byte[size];
+            native[0] = 0x10;
+            native[1] = 0x05;
+            native[2] = 0x05;
+            native[3] = streamCount;
+            native[8] = 0x5A;
+            native[9] = streamCount;
+            var offset = 16;
+            offset = PutHeader(native, offset, StartBlockHeader);
+            offset = PutHeader(native, offset, MetadataBlockHeader);
+            offset += 12;
+            offset = PutHeader(native, offset, CommonDataBlockHeader);
+            offset += 4;
+            offset = PutHeader(native, offset, TargetCountBlockHeader);
+            for(var zone = 0; zone < Zones; zone++)
+            {
+                native[offset++] = 1;
+            }
+            offset = PutHeader(native, offset, DistanceBlockHeader);
+            for(var zone = 0; zone < Zones; zone++)
+            {
+                native[offset++] = (byte)quarterMm;
+                native[offset++] = (byte)(quarterMm >> 8);
+            }
+            offset = PutHeader(native, offset, TargetStatusBlockHeader);
+            for(var zone = 0; zone < Zones; zone++)
+            {
+                native[offset++] = ValidTarget;
+            }
+            native[size - 4] = native[8];
+            native[size - 3] = native[9];
+            frame = SwapWords(native);
+        }
+
+        private static int PutHeader(byte[] buffer, int offset, uint header)
+        {
+            buffer[offset] = (byte)header;
+            buffer[offset + 1] = (byte)(header >> 8);
+            buffer[offset + 2] = (byte)(header >> 16);
+            buffer[offset + 3] = (byte)(header >> 24);
+            return offset + 4;
+        }
+
+        private static byte[] SwapWords(byte[] data)
+        {
+            var result = (byte[])data.Clone();
+            for(var i = 0; i + 3 < result.Length; i += 4)
+            {
+                Array.Reverse(result, i, 4);
+            }
+            return result;
+        }
+
+        private readonly IMachine machine;
+        private readonly AP_PhysicsState physics;
+        private readonly byte[] ui = new byte[UiCommandEnd + 1];
+        private readonly Dictionary<int, byte> registers = new Dictionary<int, byte>();
+        private readonly Dictionary<int, byte[]> dci = new Dictionary<int, byte[]>();
+        private byte page;
+        private ushort register;
+        private int readIndex;
+        private bool readSinceFinish;
+        private bool ranging;
+        private bool mcuStopped;
+        private byte streamCount;
+        private byte[] frame;
+        private double lastFrameSeconds;
+
+        private static readonly byte[] CommandStatus = { 0x02, 0x03, 0x00, 0x00 };
+        private const int PageSelect = 0x7FFF;
+        private const byte UiPage = 2;
+        private const byte FirmwarePageFirst = 9;
+        private const byte FirmwarePageLast = 11;
+        private const int DeviceId = 0x0000;
+        private const int RevisionId = 0x0001;
+        private const int Go2Status0 = 0x0006;
+        private const int Go2Status1 = 0x0007;
+        private const int PowerControl = 0x0009;
+        private const int McuStop = 0x0014;
+        private const int FirmwareAccessStatus = 0x0021;
+        private const byte DeviceIdValue = 0xF0;
+        private const byte RevisionIdValue = 0x02;
+        private const byte PowerWakeup = 0x04;
+        private const byte McuStoppedStatus = 0x84;
+        private const byte FirmwareAccessReady = 0x10;
+        private const int UiCommandStatus = 0x2C00;
+        private const int UiCommandStart = 0x2C04;
+        private const int UiCommandEnd = 0x2FFF;
+        private const int AutoStopFlag = 0x2FFC;
+        private const byte StartRangingCommand = 0x03;
+        private const int RangeDataInfo = 0x5440;
+        private const int OutputConfig = 0xD968;
+        private const int Zones = 64;
+        private const byte ValidTarget = 5;
+        private const double FramePeriodSeconds = 0.1;
+        // Start, metadata, common data, target count, distance and status
+        // blocks enabled by the ArduPilot platform.h, plus 24 framing bytes.
+        // Any other output layout is deliberately left without frames.
+        private const int ExpectedResultSize = 320;
+        private const uint StartBlockHeader = 0x0000000D;
+        private const uint MetadataBlockHeader = 0x54B400C0;
+        private const uint CommonDataBlockHeader = 0x54C00040;
+        private const uint TargetCountBlockHeader = 0xDB840401;
+        private const uint DistanceBlockHeader = 0xDF440402;
+        private const uint TargetStatusBlockHeader = 0xE0840401;
+    }
 }
