@@ -413,7 +413,8 @@ AP_HW_SPARKNAVI_ETH                  1366
 
 # IDs 1380-1389 reserved for Skandavel Dynamics
 AP_HW_Kao1                           1380
-AP_HW_ARKLAB_HJ743                  1388
+# IDs 1390-1399 reserved for ArkLab
+AP_HW_ARKLAB_HJ743                  1390
 
 AP_HW_CUBEORANGE_PERIPH              1400
 AP_HW_CUBEBLACK_PERIPH               1401
