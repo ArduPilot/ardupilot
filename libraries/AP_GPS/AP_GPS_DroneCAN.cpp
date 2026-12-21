@@ -738,6 +738,22 @@ bool AP_GPS_DroneCAN::read(void)
     return false;
 }
 
+// driver specific lag
+bool AP_GPS_DroneCAN::get_lag(float &lag_sec) const
+{
+    // the fix time is jitter corrected and, when the node sends its GNSS time stamp, moved back to when the node
+    // received the fix, leaving the receiver output latency. 120ms matches the lag used for u-blox M8/F9 receivers
+    lag_sec = 0.12f;
+#if GPS_MOVING_BASELINE
+    if (role == AP_GPS::GPS_ROLE_MB_BASE ||
+        role == AP_GPS::GPS_ROLE_MB_ROVER) {
+        // allow for the moving baseline rover lagging the base, as for u-blox
+        lag_sec += 0.04f;
+    }
+#endif
+    return true;
+}
+
 bool AP_GPS_DroneCAN::is_healthy(void) const
 {
     // if we don't have any health reports, assume it's healthy
