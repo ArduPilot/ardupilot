@@ -38,6 +38,7 @@ namespace {
 
 // Enable the second-stage digital low-pass filter (LPF2) on the
 // accelerometer output.  Bandwidth is set by LSM6DSV_ACCEL_LPF2_BW.
+// Not used on the LSM6DSK320X.
 #ifndef LSM6DSV_ACCEL_LPF2_ENABLED
 #define LSM6DSV_ACCEL_LPF2_ENABLED 1
 #endif
@@ -528,6 +529,13 @@ bool AP_InertialSensor_LSM6DSV::configure_accel()
         fs_xl = LSM6DSV32X_CTRL8_FS_XL_16G;
         _accel_scale = LSM6DSV_ACCEL_SCALE_16G;
         break;
+    }
+    if (_lsm6dsv_type == LSM6DSV_Type::LSM6DSK320X) {
+        // the high-g output has no second-stage filter, so leave LPF2 off to
+        // give both outputs a similar bandwidth. The analog anti-aliasing
+        // filter and the ODR/2 LPF1 stay on
+        return write_register(LSM6DSV_REG_CTRL8, fs_xl, true) &&
+               write_register(LSM6DSV_REG_CTRL9, 0, true);
     }
 #if LSM6DSV_ACCEL_LPF2_ENABLED
     const uint8_t ctrl8 = fs_xl | LSM6DSV_ACCEL_LPF2_BW;
