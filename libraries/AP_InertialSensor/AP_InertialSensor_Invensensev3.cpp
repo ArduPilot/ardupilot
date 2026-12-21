@@ -850,8 +850,9 @@ uint16_t AP_InertialSensor_Invensensev3::calculate_fast_sampling_backend_rate(ui
   group delay between gyros and accels should be <5ms to avoid inertial nav errors.
 
   The UI filter block cannot be disabled and is fixed at ODR/4. This is a 2p filter by default
-  (as is the AAF). Since the order of the UI filter does not appear to significantly affect
-  group delay at higher ODRs it is left at the default. The group delay of the AAF is not documented,
+  (as is the AAF); the ICM-40609-D defaults to 3p and is set to 2p to match. Since the order of
+  the UI filter does not appear to significantly affect group delay at higher ODRs it is
+  otherwise left at the default. The group delay of the AAF is not documented,
   but we assume it is similar to the UI 2p performance:
 
   2Khz  - 0.2ms
@@ -979,6 +980,13 @@ void AP_InertialSensor_Invensensev3::set_filter_and_scaling(void)
     register_write_bank(2, INV3REG_ACCEL_CONFIG_STATIC2, accel_aaf_delt<<1); // ACCEL_AAF_DELT | enabled bit
     register_write_bank(2, INV3REG_ACCEL_CONFIG_STATIC3, (accel_aaf_deltsqr & 0xFF)); // ACCEL_AAF_DELTSQR
     register_write_bank(2, INV3REG_ACCEL_CONFIG_STATIC4, ((accel_aaf_bitshift<<4) & 0xF0) | ((accel_aaf_deltsqr>>8) & 0x0F)); // ACCEL_AAF_BITSHIFT | ACCEL_AAF_DELTSQR
+
+    if (inv3_type == Invensensev3_Type::ICM40609) {
+        // the ICM-40609-D resets its UI filters to 3rd order, the ICM-42688 to 2nd: write the
+        // ICM-42688's reset values, which differ from the ICM-40609-D's only in the UI filter order
+        register_write(INV3REG_GYRO_CONFIG1, 0x16);  // GYRO_UI_FILT_ORD 2nd order
+        register_write(INV3REG_ACCEL_CONFIG1, 0x0D); // ACCEL_UI_FILT_ORD 2nd order
+    }
 
     switch (inv3_type) {
     case Invensensev3_Type::ICM42688:
