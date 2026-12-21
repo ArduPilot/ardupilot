@@ -305,6 +305,11 @@ define CH_CFG_SMP_MODE TRUE
 # both, and system.cpp checks this rate against the PLL.
 MCU_CLOCKRATE_MHZ 200
 
+# R4 carries a Puya PY25Q32HB, which ships with its Quad Enable bit clear, so
+# the bootrom falls back to the dual I/O read. ChibiOS sets QE once at boot;
+# both parts keep it in status register 2 bit 1, written with 31h.
+define RP_QMI_SET_QUAD_ENABLE TRUE
+
 # Board-specific notes:
 # - GPIO27 is the IMU CLKIN net; not driven or configured by this port.
 # - GPIO5 (ESC_TELEMETRY) can only reach UART1 RX, which the GPS already owns,
