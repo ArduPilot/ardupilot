@@ -6467,6 +6467,90 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.set_parameter("SIM_FLOW_OFS_X", 0)
         self.disarm_vehicle(force=True)
 
+    def EK3FlowBlindFailover(self):
+        '''flow reported as poor that measures nothing stops being used after EK3_FLOW_QTIME'''
+        # A sensor in the dark reports poor quality and no motion, which fused holds the velocity at
+        # zero while the vehicle drifts, until the pilot moves it.  With EK3_FLOW_QTIME set the EKF stops
+        # using such flow and stops aiding, and quality back above EK3_FLOW_QMIN brings flow back.  With no
+        # GPS there is no EKF origin, so Copter's EKF failsafe does not act on it here (#35615).  SITL's
+        # flow for a still vehicle with no noise is that nothing.
+        self.set_parameters({
+            "AHRS_EKF_TYPE": 3,
+            "EK3_ENABLE": 1,
+            "EK2_ENABLE": 0,
+            "SIM_FLOW_ENABLE": 1,
+            "FLOW_TYPE": 10,
+            "SIM_GPS1_ENABLE": 0,
+            "SIM_TERRAIN": 0,
+            "SIM_FLOW_RND": 0,
+            "SIM_FLOW_QUAL": 100,
+            "EK3_FLOW_QMIN": 40,
+            "EK3_FLOW_QTIME": 0.5,
+            # no yaw source, as on the flow quads this is for: with compass yaw fused, flow aiding
+            # restarts only once the Z gyro bias variance is learnt again, about 12 s here
+            "EK3_SRC1_YAW": 0,
+        })
+        self.configure_EKFs_to_use_optical_flow_instead_of_GPS()
+        self.set_analog_rangefinder_parameters()
+        self.reboot_sitl()
+        self.context_collect('STATUSTEXT')
+        self.wait_ready_to_arm(require_absolute=False, timeout=120)
+        self.takeoff(altitude_min=3, mode='ALT_HOLD', require_absolute=False, takeoff_throttle=1700)
+        self.change_mode('LOITER')
+        self.delay_sim_time(5, "settle in Loiter")
+
+        # the messages of the primary core, IMU0, so a second core cannot stand in for it
+        self.start_subtest("dark: flow dropped and aiding stopped after EK3_FLOW_QTIME")
+        self.context_clear_collection('STATUSTEXT')
+        # send_set_parameter, as set_parameter's read-back takes over a second of sim time
+        dark = self.get_sim_time()
+        self.send_set_parameter("SIM_FLOW_QUAL", 20)
+        self.wait_statustext("IMU0 flow quality 20, no motion seen", check_context=True, timeout=10)
+        latched = self.get_sim_time_cached() - dark
+        self.wait_statustext("IMU0 stopped aiding", check_context=True, timeout=1)
+        self.progress("flow dropped %.2f s after the quality fell" % latched)
+        # telemetry takes up to about 0.15 s each way
+        if not 0.3 < latched < 1.0:
+            raise NotAchievedException("flow dropped %.2f s after the quality fell, not EK3_FLOW_QTIME" % latched)
+
+        self.start_subtest("light: flow back within EK3_FLOW_QTIME of the quality returning")
+        self.context_clear_collection('STATUSTEXT')
+        light = self.get_sim_time()
+        self.send_set_parameter("SIM_FLOW_QUAL", 100)
+        self.wait_statustext("IMU0 flow quality recovered", check_context=True, timeout=5)
+        self.wait_statustext("IMU0 started relative aiding", check_context=True, timeout=5)
+        back = self.get_sim_time_cached() - light
+        self.progress("flow aiding %.2f s after the quality came back" % back)
+        if not 0.3 < back < 1.5:
+            raise NotAchievedException("flow aiding %.2f s after the quality came back, not EK3_FLOW_QTIME" % back)
+        self.delay_sim_time(5, "settle in Loiter")
+
+        self.start_subtest("poor quality with motion seen keeps flow in use")
+        self.context_clear_collection('STATUSTEXT')
+        self.set_rc(2, 1300)
+        self.delay_sim_time(3, "flying forward")
+        self.send_set_parameter("SIM_FLOW_QUAL", 20)
+        self.delay_sim_time(3, "moving with poor quality")
+        self.send_set_parameter("SIM_FLOW_QUAL", 100)
+        self.set_rc(2, 1500)
+        if self.statustext_in_collections("no motion seen") or self.statustext_in_collections("stopped aiding"):
+            raise NotAchievedException("flow dropped while it measured the vehicle moving")
+        self.assert_mode_is('LOITER')
+        self.delay_sim_time(5, "stop")
+
+        self.start_subtest("EK3_FLOW_QTIME 0 keeps flow in use")
+        self.set_parameter("EK3_FLOW_QTIME", 0)
+        self.context_clear_collection('STATUSTEXT')
+        self.send_set_parameter("SIM_FLOW_QUAL", 20)
+        self.delay_sim_time(5, "still, with poor quality")
+        self.send_set_parameter("SIM_FLOW_QUAL", 100)
+        if self.statustext_in_collections("no motion seen") or self.statustext_in_collections("stopped aiding"):
+            raise NotAchievedException("flow dropped with EK3_FLOW_QTIME 0")
+        self.assert_mode_is('LOITER')
+
+        self.set_rc(3, 1000)
+        self.wait_disarmed(timeout=120)
+
     def EK3_FlowAxisLockoutRecovery(self):
         '''Recover horizontal velocity from a single-axis optical-flow innovation lockout'''
         # A rate offset on one flow axis is rejected by that axis's innovation gate while the
@@ -24158,6 +24242,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.EK3_PerCoreLogging,
             self.EK3_PerCoreLoggingGated,
             self.EK3_FlowAxisLockoutRecovery,
+            self.EK3FlowBlindFailover,
         ])
         return ret
 
