@@ -6471,7 +6471,8 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         '''flow reported as poor that measures nothing stops being used after EK3_FLOW_QTIME'''
         # A sensor in the dark reports poor quality and no motion, which fused holds the velocity at
         # zero while the vehicle drifts, until the pilot moves it.  With EK3_FLOW_QTIME set the EKF stops
-        # using such flow and stops aiding, and quality back above EK3_FLOW_QMIN brings flow back.  With no
+        # fusing such flow and navigates on the IMU until the flow fusion timeout, and quality back above
+        # EK3_FLOW_QMIN brings flow back, before the timeout or after it.  With no
         # GPS there is no EKF origin, so Copter's EKF failsafe does not act on it here (#35615).  SITL's
         # flow for a still vehicle with no noise is that nothing.
         self.set_parameters({
@@ -6500,18 +6501,23 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.delay_sim_time(5, "settle in Loiter")
 
         # the messages of the primary core, IMU0, so a second core cannot stand in for it
-        self.start_subtest("dark: flow dropped and aiding stopped after EK3_FLOW_QTIME")
+        self.start_subtest("dark: flow dropped after EK3_FLOW_QTIME, and aiding stopped at the flow timeout")
         self.context_clear_collection('STATUSTEXT')
         # send_set_parameter, as set_parameter's read-back takes over a second of sim time
         dark = self.get_sim_time()
         self.send_set_parameter("SIM_FLOW_QUAL", 20)
         self.wait_statustext("IMU0 flow quality 20, no motion seen", check_context=True, timeout=10)
         latched = self.get_sim_time_cached() - dark
-        self.wait_statustext("IMU0 stopped aiding", check_context=True, timeout=1)
         self.progress("flow dropped %.2f s after the quality fell" % latched)
         # telemetry takes up to about 0.15 s each way
         if not 0.3 < latched < 1.0:
             raise NotAchievedException("flow dropped %.2f s after the quality fell, not EK3_FLOW_QTIME" % latched)
+        self.wait_statustext("IMU0 stopped aiding", check_context=True, timeout=10)
+        on_imu = self.get_sim_time_cached() - dark - latched
+        self.progress("aiding stopped %.2f s after flow was dropped" % on_imu)
+        # the EKF's flow fusion timeout is 5 s
+        if not 4.5 < on_imu < 5.5:
+            raise NotAchievedException("aiding stopped %.2f s after flow was dropped, not at the flow timeout" % on_imu)
 
         self.start_subtest("light: flow back within EK3_FLOW_QTIME of the quality returning")
         self.context_clear_collection('STATUSTEXT')
@@ -6524,6 +6530,18 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         if not 0.3 < back < 1.5:
             raise NotAchievedException("flow aiding %.2f s after the quality came back, not EK3_FLOW_QTIME" % back)
         self.delay_sim_time(5, "settle in Loiter")
+
+        self.start_subtest("short dark: flow back before the flow timeout, with aiding kept throughout")
+        self.context_clear_collection('STATUSTEXT')
+        self.send_set_parameter("SIM_FLOW_QUAL", 20)
+        self.wait_statustext("IMU0 flow quality 20, no motion seen", check_context=True, timeout=10)
+        self.delay_sim_time(2, "dark, on the IMU alone")
+        self.send_set_parameter("SIM_FLOW_QUAL", 100)
+        self.wait_statustext("IMU0 flow quality recovered", check_context=True, timeout=5)
+        self.delay_sim_time(5, "past the flow timeout")
+        if self.statustext_in_collections("IMU0 stopped aiding"):
+            raise NotAchievedException("aiding stopped in a dark shorter than the flow timeout")
+        self.assert_mode_is('LOITER')
 
         self.start_subtest("poor quality with motion seen keeps flow in use")
         self.context_clear_collection('STATUSTEXT')
