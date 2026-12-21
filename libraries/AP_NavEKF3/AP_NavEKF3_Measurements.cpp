@@ -592,6 +592,10 @@ void NavEKF3_core::readGpsData()
     gps.get_lag(selected_gps, gps_delay_sec);
     gpsDataNew.time_ms = lastTimeGpsReceived_ms - (uint32_t)(gps_delay_sec * 1000.0f);
 
+    // how much older the measurement is than the oldest data in the buffer. It will be fused at that time,
+    // so its position is extrapolated forward by this below
+    const int32_t gpsLate_ms = MAX(int32_t(imuDataDelayed.time_ms - gpsDataNew.time_ms), 0);
+
     // Correct for the average intersampling delay due to the filter updaterate
     gpsDataNew.time_ms -= localFilterTimeStep_ms/2;
 
@@ -718,14 +722,24 @@ void NavEKF3_core::readGpsData()
     // convert GPS measurements to local NED and save to buffer to be fused later if we have a valid origin
     // and are not waiting for GPs checks to pass
     if (validOrigin && !waitingForGpsChecks) {
-        gpsDataNew.lat = gpsloc.lat;
-        gpsDataNew.lng = gpsloc.lng;
+        // if the measurement arrived late, extrapolate the position forward using the GPS velocity
+        // The height is only extrapolated if the GPS vertical velocity is being used.
+        Location gpsloc_fused = gpsloc;
+        const Vector3F dpos = gpsDataNew.vel * (gpsLate_ms * 0.001f);
+        if (gpsLate_ms > 0 && !dpos.is_nan() && !dpos.is_inf()) {
+            gpsloc_fused.offset(dpos.x, dpos.y);
+            if (useGpsVertVel) {
+                gpsloc_fused.alt -= (int32_t)(100.0f * dpos.z);
+            }
+        }
+        gpsDataNew.lat = gpsloc_fused.lat;
+        gpsDataNew.lng = gpsloc_fused.lng;
         if ((frontend->_originHgtMode & (1<<2)) == 0) {
             // the height adjustment to match GPS is being achieved by adjusting the origin height
-            gpsDataNew.hgt = (ftype)((double)0.01 * (double)gpsloc.alt - ekfGpsRefHgt);
+            gpsDataNew.hgt = (ftype)((double)0.01 * (double)gpsloc_fused.alt - ekfGpsRefHgt);
         } else {
             // the height adjustment to match GPS is being achieved by adjusting the measurements
-            gpsDataNew.hgt = 0.01 * (gpsloc.alt - EKF_origin.alt);
+            gpsDataNew.hgt = 0.01 * (gpsloc_fused.alt - EKF_origin.alt);
         }
         storedGPS.push(gpsDataNew);
         // declare GPS in use
