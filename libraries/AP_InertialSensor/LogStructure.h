@@ -8,7 +8,8 @@
     LOG_IMU_MSG, \
     LOG_ISBH_MSG, \
     LOG_ISBD_MSG, \
-    LOG_VIBE_MSG
+    LOG_VIBE_MSG, \
+    LOG_ACCA_MSG
 
 // @LoggerMessage: ACC
 // @Description: IMU accelerometer data
@@ -24,6 +25,25 @@ struct PACKED log_ACC {
     uint8_t instance;
     uint64_t sample_us;
     float AccX, AccY, AccZ;
+};
+
+// @LoggerMessage: ACCA
+// @Description: second accel reading of each ACC sample, on IMUs with two accels, logged with raw IMU logging
+// @Field: TimeUS: Time since system startup
+// @Field: I: accelerometer sensor instance number
+// @Field: SampleUS: SampleUS of the ACC sample
+// @Field: AuxX: reading not used in the ACC sample, along X axis
+// @Field: AuxY: reading not used in the ACC sample, along Y axis
+// @Field: AuxZ: reading not used in the ACC sample, along Z axis
+// @Field: Switched: sensor axes where the ACC sample uses the second accel
+// @FieldBits: Switched: X,Y,Z
+struct PACKED log_ACCA {
+    LOG_PACKET_HEADER;
+    uint64_t time_us;
+    uint8_t instance;
+    uint64_t sample_us;
+    float AuxX, AuxY, AuxZ;
+    uint8_t Switched;
 };
 
 // @LoggerMessage: GYR
@@ -132,6 +152,8 @@ struct PACKED log_Vibe {
 #define LOG_STRUCTURE_FROM_INERTIALSENSOR        \
     { LOG_ACC_MSG, sizeof(log_ACC), \
       "ACC", "QBQfff",        "TimeUS,I,SampleUS,AccX,AccY,AccZ", "s#sooo", "F-F000" , true }, \
+    { LOG_ACCA_MSG, sizeof(log_ACCA), \
+      "ACCA", "QBQfffB",      "TimeUS,I,SampleUS,AuxX,AuxY,AuxZ,Switched", "s#sooo-", "F-F000-" , true }, \
     { LOG_GYR_MSG, sizeof(log_GYR), \
       "GYR", "QBQfff",        "TimeUS,I,SampleUS,GyrX,GyrY,GyrZ", "s#sEEE", "F-F000" , true }, \
     { LOG_IMU_MSG, sizeof(log_IMU), \

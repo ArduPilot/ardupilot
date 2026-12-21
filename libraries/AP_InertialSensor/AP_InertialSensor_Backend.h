@@ -390,14 +390,27 @@ protected:
 
 private:
 
+    // the other accel reading of the next sample, as set by _set_accel_aux()
+    Vector3f _accel_aux_difference;
+    uint8_t _accel_aux_switched;
+    bool _accel_aux_valid;
+
     bool should_log_imu_raw() const ;
     void log_accel_raw(uint8_t instance, const uint64_t sample_us, const Vector3f &accel) __RAMFUNC__;
     void log_gyro_raw(uint8_t instance, const uint64_t sample_us, const Vector3f &raw_gyro, const Vector3f &filtered_gyro) __RAMFUNC__;
 
     // logging
     void Write_ACC(const uint8_t instance, const uint64_t sample_us, const Vector3f &accel) const __RAMFUNC__; // Write ACC data packet: raw accel data
+    void Write_ACCA(const uint8_t instance, const uint64_t sample_us, const Vector3f &accel) const __RAMFUNC__; // Write ACCA data packet: second accel reading
+    bool accel_aux_matches_acc() const;
 
 protected:
+    // log a second reading of the next accel sample in ACCA, beside ACC, for an
+    // IMU with two accels. used and other are sensor frame readings of the same sample:
+    // the one published and the one not used. switched has a bit set for each
+    // sensor axis where the published sample uses the second accel
+    void _set_accel_aux(const Vector3f &used, const Vector3f &other, uint8_t switched);
+
     void Write_GYR(const uint8_t instance, const uint64_t sample_us, const Vector3f &gyro, bool use_sample_timestamp=false) const __RAMFUNC__;  // Write GYR data packet: raw gyro data
 
 };
