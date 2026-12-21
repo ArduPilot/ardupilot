@@ -11263,6 +11263,108 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.mount_test_body(pitch_rc_neutral=1818, do_rate_tests=False,
                              constrain_sysid_target=False)
 
+    def NetworkUDPServerSecondClient(self):
+        '''check a second client on a UDP Server port cannot have its commands acknowledged to the first'''
+        port = 16010
+        self.set_parameters({
+            "NET_ENABLE": 1,
+            "NET_P1_TYPE": 2,      # UDP server
+            "NET_P1_PROTOCOL": 2,  # MAVLink2
+            "NET_P1_PORT": port,
+            "NET_P1_IP0": 127,
+            "NET_P1_IP1": 0,
+            "NET_P1_IP2": 0,
+            "NET_P1_IP3": 1,
+        })
+        self.reboot_sitl()
+        self.context_set_speedup(1)
+
+        a = mavutil.mavlink_connection(f"udpout:127.0.0.1:{port}", source_system=201, source_component=190)
+        b = mavutil.mavlink_connection(f"udpout:127.0.0.1:{port}", source_system=202, source_component=190)
+        c = mavutil.mavlink_connection(f"udpout:127.0.0.1:{port}", source_system=203, source_component=190)
+        clients = {"A": a, "B": b, "C": c}
+
+        def send_heartbeat(conn):
+            conn.mav.heartbeat_send(mavutil.mavlink.MAV_TYPE_GCS, mavutil.mavlink.MAV_AUTOPILOT_INVALID, 0, 0, 0)
+
+        def request_version(conn):
+            conn.mav.command_long_send(
+                1, 1,
+                mavutil.mavlink.MAV_CMD_REQUEST_MESSAGE,
+                0,
+                mavutil.mavlink.MAVLINK_MSG_ID_AUTOPILOT_VERSION,
+                0, 0, 0, 0, 0, 0)
+
+        def run(duration, keep_alive, send):
+            '''keep the clients in keep_alive sending heartbeats, send
+            one REQUEST_MESSAGE from each client in send and return
+            which client each COMMAND_ACK arrived at, by the
+            requester it is addressed to'''
+            acks = []
+            tstart = time.time()
+            last_heartbeat = 0
+            sent = False
+            while time.time() - tstart < duration:
+                if time.time() - last_heartbeat > 0.5:
+                    for name in keep_alive:
+                        send_heartbeat(clients[name])
+                    last_heartbeat = time.time()
+                if not sent and time.time() - tstart > 1:
+                    for name in send:
+                        request_version(clients[name])
+                    sent = True
+                for name, conn in clients.items():
+                    m = conn.recv_match(type='COMMAND_ACK', blocking=False)
+                    if m is None:
+                        continue
+                    if m.command != mavutil.mavlink.MAV_CMD_REQUEST_MESSAGE:
+                        continue
+                    acks.append((name, m.target_system, m.result))
+                self.drain_mav()
+                time.sleep(0.01)
+            self.progress(f"acks (received by, addressed to, result): {acks}")
+            return acks
+
+        try:
+            # A is the client the port is talking to:
+            self.progress("A sends a command")
+            acks = run(3, ["A"], ["A"])
+            if ("A", 201, mavutil.mavlink.MAV_RESULT_ACCEPTED) not in acks:
+                raise NotAchievedException("A did not get its ACK")
+
+            # B sends a command while A is still in use, with C sending
+            # too.  The port must ignore it, so no ACK addressed to B
+            # may arrive at any client:
+            self.progress("B sends a command while A is active")
+            self.context_collect('STATUSTEXT')
+            acks = run(3, ["A", "B", "C"], ["B"])
+            for (received_by, addressed_to, result) in acks:
+                if addressed_to == 202:
+                    raise NotAchievedException(f"B's command was acknowledged to {received_by} while A was active")
+            # the port says it is ignoring a sender, but only once in
+            # this time although B and C take turns:
+            self.wait_statustext("UDP\\[[0-9]+\\]: ignoring 127.0.0.1:[0-9]+, port in use", regex=True, check_context=True)
+            ignoring = [m.text for m in self.context_collection('STATUSTEXT') if "ignoring" in m.text]
+            if len(ignoring) != 1:
+                raise NotAchievedException(f"Expected one ignoring warning, got {ignoring}")
+
+            # the port must still be talking to A:
+            self.progress("A sends a command after B")
+            acks = run(3, ["A"], ["A"])
+            if ("A", 201, mavutil.mavlink.MAV_RESULT_ACCEPTED) not in acks:
+                raise NotAchievedException("A did not get its ACK after B sent a command")
+
+            # once A has been quiet for more than 3 seconds B takes the port over:
+            self.progress("A stops, B takes the port over")
+            self.delay_sim_time(4, reason="A quiet for longer than the 3s timeout")
+            acks = run(3, ["B"], ["B"])
+            if ("B", 202, mavutil.mavlink.MAV_RESULT_ACCEPTED) not in acks:
+                raise NotAchievedException("B did not get its ACK after A stopped")
+        finally:
+            a.close()
+            b.close()
+            c.close()
+
     def MountTopotekNetwork(self):
         '''test Topotek gimbal connected via a network port rather than a serial port'''
         self.set_parameters({
@@ -28791,6 +28893,7 @@ return update, 2000
             self.GuidedEKFLaneChange,
             self.TerrainDBPreArm,
             self.MountTopotekNetwork,
+            self.NetworkUDPServerSecondClient,
             self.MountAVTCM62Dual,
             self.MountAVTCM62DualMission,
             self.MountAVTCM62DualImageStartCapture,
