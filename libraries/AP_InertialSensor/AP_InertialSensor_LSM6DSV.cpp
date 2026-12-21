@@ -281,6 +281,10 @@ void AP_InertialSensor_LSM6DSV::start()
             return;
         }
 
+        // set the filters for the sampling rate
+        configure_gyro(_backend_rate_hz);
+        configure_accel(_backend_rate_hz);
+
         // re-configure ODR registers for the target sampling rate
         const uint8_t odr = odr_code_for_rate(_backend_rate_hz);
         write_register(LSM6DSV_REG_CTRL1, LSM6DSV_CTRL_MODE_HAODR | odr, true);
@@ -361,11 +365,11 @@ bool AP_InertialSensor_LSM6DSV::hardware_init()
             continue;
         }
 
-        if (!configure_gyro()) {
+        if (!configure_gyro(LSM6DSV_DEFAULT_BACKEND_RATE_HZ)) {
             continue;
         }
 
-        if (!configure_accel()) {
+        if (!configure_accel(LSM6DSV_DEFAULT_BACKEND_RATE_HZ)) {
             continue;
         }
 
@@ -452,7 +456,10 @@ bool AP_InertialSensor_LSM6DSV::reset_device()
     return false;
 }
 
-bool AP_InertialSensor_LSM6DSV::configure_gyro()
+/*
+  set the gyro full scale and filters for a sample rate in Hz
+ */
+bool AP_InertialSensor_LSM6DSV::configure_gyro(uint16_t rate_hz)
 {
     uint8_t fs_g = LSM6DSV_CTRL6_FS_G_2000DPS;
     switch (_lsm6dsv_type) {
@@ -469,7 +476,10 @@ bool AP_InertialSensor_LSM6DSV::configure_gyro()
     return write_register(LSM6DSV_REG_CTRL6, fs_g, true);
 }
 
-bool AP_InertialSensor_LSM6DSV::configure_accel()
+/*
+  set the accel full scale and filters for a sample rate in Hz
+ */
+bool AP_InertialSensor_LSM6DSV::configure_accel(uint16_t rate_hz)
 {
     // FS_XL encoding differs between variants:
     // - 16X and DSK320X: bit2 must be 0, range codes (00=±2g, 01=±4g, 10=±8g, 11=±16g)

@@ -82,8 +82,9 @@ private:
     bool hardware_init();
     bool check_whoami();
     bool reset_device();
-    bool configure_gyro();
-    bool configure_accel();
+    // set the full scale and filters for a sample rate in Hz
+    bool configure_gyro(uint16_t rate_hz);
+    bool configure_accel(uint16_t rate_hz);
     bool configure_primary_fifo();
     bool wait_for_data_ready();
 
