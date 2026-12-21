@@ -985,13 +985,17 @@ void AP_InertialSensor_Invensensev3::set_filter_and_scaling(void)
     case Invensensev3_Type::ICM42605:
     case Invensensev3_Type::IIM42652:
     case Invensensev3_Type::IIM42653:
-    case Invensensev3_Type::ICM42670: {
+    case Invensensev3_Type::ICM42670:
+    case Invensensev3_Type::ICM40609: {
         /*
           fix for the "stuck gyro" issue, which affects all IxM42xxx
           sensors. This disables the AFSR feature which changes the
           noise sensitivity with angular rate. When the switch happens
           (at around 100 deg/sec) the gyro gets stuck for around 2ms,
-          producing constant output which causes a DC gyro bias
+          producing constant output which causes a DC gyro bias.
+          The ICM-40609-D also resets INTF_CONFIG1 to 0x91, bits 7:6 at
+          10, and its datasheet (DS-000330) requires bits 7:6 to be set
+          to 01 for normal operation.
         */
         const uint8_t v = register_read(INV3REG_42XXX_INTF_CONFIG1);
 #if defined(INVENSENSEV3_CLKIN_BITMASK)
@@ -1014,7 +1018,6 @@ void AP_InertialSensor_Invensensev3::set_filter_and_scaling(void)
         break;
     }
     case Invensensev3_Type::ICM40605:
-    case Invensensev3_Type::ICM40609:
     case Invensensev3_Type::ICM45686:
     case Invensensev3_Type::ICM56686:
         break;
