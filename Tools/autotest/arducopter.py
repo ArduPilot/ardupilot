@@ -6937,6 +6937,25 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         if not check_replay.check_log(new_logs[0], self.progress, verbose=True):
             raise NotAchievedException("check_replay (%s) failed" % new_logs[0])
 
+        self.start_subtest("An IMU whose core has fallen back to another gyro is refused")
+        # after the log Replay checked, as Replay is not what this tests
+        self.set_parameter("AHRS_EKF_TYPE", 3)
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+        self.run_auxfunc(188, 1)
+        self.assert_parameter_value("EK3_PRIMARY", 0)
+        # with its own gyro failed, the core on IMU2 runs on the first usable gyro, IMU0's
+        self.set_parameter("SIM_GYR_FAIL_MSK", 4)
+        self.delay_sim_time(2, reason="the core to move to IMU0's gyro")
+        set_switch(2000, "EKF3 core on IMU2 is using IMU0's gyro")
+        self.run_auxfunc(188, 2, want_result=mavutil.mavlink.MAV_RESULT_FAILED)
+        self.assert_parameter_value("EK3_PRIMARY", 0)
+        # with the gyro back its core runs on it again, and can be chosen
+        self.set_parameter("SIM_GYR_FAIL_MSK", 0)
+        self.delay_sim_time(2, reason="the core to move back to IMU2's gyro")
+        self.run_auxfunc(188, 2)
+        self.assert_parameter_value("EK3_PRIMARY", 1)
+
     def AutoTuneSwitch(self):
         """Test autotune on a switch with gains being saved"""
 
