@@ -23,7 +23,7 @@ Visit [Accton-IoT Godwit](https://www.accton-iot.com/godwit/) for more informati
 - TDK Barometric Pressure and Temperature Sensor CP-20100 x 2 (one vibration isolated)
 - PNI RM3100 Geomagnetic Sensor (vibration isolated)
 
-INS_ENABLE_MASK has one bit for each IMU probe, whichever parts are fitted:
+INS_ENABLE_MASK has one bit for each IMU probe, whichever parts are fitted. The table assumes no external AHRS IMU, which on custom builds takes bit 0 and moves the rest up by one:
 
 | Bit | IMU |
 | --- | --- |
@@ -33,13 +33,13 @@ INS_ENABLE_MASK has one bit for each IMU probe, whichever parts are fitted:
 | 3 | SPI1 ICM-42688-P / ICM-45686 / ICM-56686 |
 | 4 | SPI1 LSM6DSK320X |
 
-Each IMU socket has two bits, one for each part it can hold, so clear both to disable that socket:
+The SPI2 and SPI1 sockets each have two bits, one for each part they can hold, so clear both to disable that socket. The BMI088 has one bit (bit 2):
 
 - Disable the heated SPI2 IMU: 0x1C
 - Disable the BMI088: 0x7B
 - Disable the SPI1 IMU: 0x67
 
-The IMU heater regulates on IMU instance 0, the first IMU detected. That is the heated SPI2 IMU, unless it is disabled in INS_ENABLE_MASK (for example with 0x1C) or not detected at boot. The BMI088 then becomes instance 0 and the heater regulates on the BMI088 temperature.
+The IMU heater regulates on IMU instance 0, the first IMU detected. That is the heated SPI2 IMU, unless it is disabled in INS_ENABLE_MASK or not detected at boot. Then the heater regulates on the next IMU detected: normally the BMI088 (for example with 0x1C), or the SPI1 IMU if the BMI088 is also disabled (for example with 0x18) or not detected.
 
 ### **Power**
 
