@@ -24,6 +24,7 @@
  */
 
 #include "AP_InertialSensor_LSM6DSV.h"
+#include "AP_InertialSensor_rate_config.h"
 
 #include <stdio.h>
 #include <utility>
@@ -168,6 +169,15 @@ namespace {
 #define LSM6DSV_PRIMARY_FIFO_WATERMARK_WORDS 2
 #define LSM6DSV_FIFO_MAX_DRAIN_WORDS        32
 #define LSM6DSV_FIFO_BURST_WORDS            16
+#define LSM6DSV_FIFO_WORDS_PER_SAMPLE       2   // a gyro and an accel word
+
+// ---- Non-primary read rate with the fast rate loop ----
+// Invensensev3's bounds on a non-primary IMU's read rate
+#define LSM6DSV_NON_PRIMARY_READ_MIN_HZ     400
+#define LSM6DSV_NON_PRIMARY_READ_MAX_HZ     LSM6DSV_DEFAULT_BACKEND_RATE_HZ
+// a read limited to LSM6DSV_FIFO_MAX_DRAIN_WORDS must drain this many
+// times what the FIFO gains between reads, or lost reads build a backlog
+#define LSM6DSV_NON_PRIMARY_DRAIN_MARGIN    2
 
 // temperature update interval in milliseconds
 #define LSM6DSV_TEMPERATURE_UPDATE_MS       100
@@ -777,11 +787,39 @@ uint16_t AP_InertialSensor_LSM6DSV::drain_fifo(uint32_t now_us)
         }
     }
 
-    if (samples_published > 0) {
+    // keep the primary's reads in step with its samples, as Invensensev3
+    // does, without undoing the slower rate set_primary() gives the others
+    if (samples_published > 0 && is_primary) {
         _dev->adjust_periodic_callback(periodic_handle, _backend_period_us);
     }
 
     return samples_published;
+}
+
+/*
+  with the fast rate loop, read the primary at its sample rate and the
+  others at twice the loop rate, as Invensensev3 does. A read drains at
+  most LSM6DSV_FIFO_MAX_DRAIN_WORDS, so the slower rate is held at no
+  less than twice the rate that keeps up with the FIFO: 1000Hz at 8kHz,
+  500Hz at 4kHz.
+  A new primary only learns of the switch at its next slower read, so the
+  fast rate loop can wait up to one of those periods at a primary switch
+ */
+void AP_InertialSensor_LSM6DSV::set_primary(bool _is_primary)
+{
+#if AP_INERTIALSENSOR_FAST_SAMPLE_WINDOW_ENABLED
+    if (!_imu.is_dynamic_fifo_enabled(gyro_instance)) {
+        return;
+    }
+    if (_is_primary) {
+        _dev->adjust_periodic_callback(periodic_handle, _backend_period_us);
+        return;
+    }
+    const uint16_t keep_up_rate_hz = LSM6DSV_FIFO_WORDS_PER_SAMPLE * _backend_rate_hz / LSM6DSV_FIFO_MAX_DRAIN_WORDS;
+    const uint16_t min_read_rate_hz = MAX(LSM6DSV_NON_PRIMARY_READ_MIN_HZ, LSM6DSV_NON_PRIMARY_DRAIN_MARGIN * keep_up_rate_hz);
+    const uint16_t read_rate_hz = constrain_int16(get_loop_rate_hz() * 2, min_read_rate_hz, LSM6DSV_NON_PRIMARY_READ_MAX_HZ);
+    _dev->adjust_periodic_callback(periodic_handle, 1000000UL / read_rate_hz);
+#endif
 }
 
 void AP_InertialSensor_LSM6DSV::publish_gyro_sample(SampleFrame &sample)

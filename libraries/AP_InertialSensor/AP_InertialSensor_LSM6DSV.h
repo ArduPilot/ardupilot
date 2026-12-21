@@ -41,6 +41,8 @@ public:
     void start() override;
     bool update() override;
     bool get_output_banner(char* banner, uint8_t banner_len) override;
+    // set the read rate for a primary or non-primary IMU
+    void set_primary(bool _is_primary) override;
 
 private:
     enum class FifoTag : uint8_t {
