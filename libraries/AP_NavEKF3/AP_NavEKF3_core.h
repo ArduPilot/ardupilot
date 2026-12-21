@@ -1427,6 +1427,7 @@ private:
     bool flowVelResetUnhealthy;     // true when the flow sensor reports a lockout sample too poor to recover from
     uint32_t flowQualRecoverStart_ms; // start of the current run of flow samples clear of the quality that releases flowVelResetUnhealthy, 0 if none
     uint32_t flowBlindStart_ms;     // start of the current run of flow samples reported as poor that measure no motion, 0 if none
+    bool flowBlindLatched;          // true while flowVelResetUnhealthy is held by such a run rather than a lockout sample: flow is not fused, and relative aiding ends at the flow fusion timeout
     // after a restart from one range sample, the further samples in a row that must agree with the
     // AGL KF before a flow lockout recovery may scale by its height; 0 once confirmed. A sample from
     // a reading an earlier sample came from is a copy and does not count, so each reading counts at

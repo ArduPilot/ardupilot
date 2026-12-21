@@ -205,6 +205,7 @@ void NavEKF3_core::writeOptFlowMeas(const uint8_t rawFlowQuality, const Vector2f
             flowQualRecoverStart_ms = imuSampleTime_ms;
         } else if (imuSampleTime_ms - flowQualRecoverStart_ms >= recover_ms) {
             flowVelResetUnhealthy = false;
+            flowBlindLatched = false;
             flowQualRecoverStart_ms = 0;
             GCS_SEND_TEXT(MAV_SEVERITY_INFO, "EKF3 IMU%u flow quality recovered", (unsigned)imu_index);
         }
@@ -212,9 +213,11 @@ void NavEKF3_core::writeOptFlowMeas(const uint8_t rawFlowQuality, const Vector2f
 
     // a sensor that cannot see the ground, as in the dark, can report poor quality and no motion at all,
     // which fused holds the velocity at zero while the vehicle drifts, until the pilot moves it and a
-    // lockout finds out. A run of such samples lasting EK3_FLOW_QTIME latches flow out as a poor lockout
-    // sample does. Only in relative aiding in flight, where flow is fused: above the focus altitude, within
-    // the tilt limit and FLOW_BLIND_HGT_MIN_M above the ground. A quality 0 sample is never used, so it
+    // lockout finds out. A run of such samples lasting EK3_FLOW_QTIME holds flow out until the quality
+    // recovers, as a poor lockout sample does, but stops only its fusion: relative aiding ends at the flow
+    // fusion timeout, as after any loss of flow, and in a hover the IMU alone held the position within
+    // 1.3 m for 4 s in Replay of ten dark windows. Only in relative aiding in flight, where flow is
+    // fused: above the focus altitude, within the tilt limit and FLOW_BLIND_HGT_MIN_M above the ground. A quality 0 sample is never used, so it
     // neither extends nor breaks the run
     static constexpr float FLOW_BLIND_RATE_MAX = 0.05f; // rad/s, 5 cm/s at 1 m; dark spells in flight logs fire alike at 0, 0.02 and 0.05
     const bool blindSample = (frontend->_flowQualMin > 0) && (rawFlowQuality < frontend->_flowQualMin) &&
@@ -231,6 +234,7 @@ void NavEKF3_core::writeOptFlowMeas(const uint8_t rawFlowQuality, const Vector2f
             flowQualRecoverStart_ms = 0;
             flowBlindStart_ms = 0;
             flowVelResetUnhealthy = true;
+            flowBlindLatched = true;
             GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "EKF3 IMU%u flow quality %u, no motion seen", (unsigned)imu_index, (unsigned)rawFlowQuality);
         }
     }

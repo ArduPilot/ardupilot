@@ -22,6 +22,7 @@ void NavEKF3_core::controlFilterModes()
     if (!motorsArmed) {
         // give flow aiding a fresh start for the next flight, whether or not the flow sensor is sending
         flowVelResetUnhealthy = false;
+        flowBlindLatched = false;
         // a release run cut short by disarming must not carry into the next latch
         flowQualRecoverStart_ms = 0;
         flowBlindStart_ms = 0;
@@ -342,7 +343,8 @@ void NavEKF3_core::setAidingMode()
             const uint32_t flowWithheldCounted_ms = (dal.get_time_flying_ms() > 0) ? MIN(flowWithheld_ms, flowUnfused_ms) : 0;
             bool flowFusionTimeout = (flowUnfused_ms - flowWithheldCounted_ms) > 5000;
 #if EK3_FEATURE_OPTFLOW_AGL_KF
-            flowFusionTimeout |= flowVelResetUnhealthy;
+            // a lockout sample too poor to recover from ends relative aiding at once, blind flow at the timeout
+            flowFusionTimeout |= flowVelResetUnhealthy && !flowBlindLatched;
 #endif
             // Check if the fusion has timed out (body odometry measurements have been rejected for too long)
             bool bodyOdmFusionTimeout = ((imuSampleTime_ms - bodyOdm.prevFuseTime_ms) > 5000);

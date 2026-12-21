@@ -276,7 +276,7 @@ struct PACKED log_XKFA {
 // @Field: TimeUS: Time since system startup
 // @Field: C: EKF3 core this data is for
 // @Field: FVC: Optical flow velocity reset count
-// @Field: FVU: 1 when a flow lockout sample below EK3_FLOW_QMIN has stopped lockout recovery, and flow-only relative aiding, until disarm or until the sensor recovers
+// @Field: FVU: 1 while flow is held out until disarm or until the sensor recovers: by a lockout sample below EK3_FLOW_QMIN, which also stops lockout recovery and flow-only relative aiding, or by EK3_FLOW_QTIME of flow reported as poor that measures nothing, after which flow-only relative aiding ends at the flow fusion timeout
 struct PACKED log_XKF7 {
     LOG_PACKET_HEADER;
     uint64_t time_us;

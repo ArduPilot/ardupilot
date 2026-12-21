@@ -230,6 +230,7 @@ void NavEKF3_core::InitialiseVariables()
     flowVelResetDeferTime_ms = 0;
     flowVelResetUnhealthy = false;
     flowBlindStart_ms = 0;
+    flowBlindLatched = false;
     aglKfRestartConfirm = 0;
     rngNewReadingTime_ms = 0;
 #endif
