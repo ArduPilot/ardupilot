@@ -37,18 +37,17 @@ extern const AP_HAL::HAL& hal;
 namespace {
 
 // Enable the second-stage digital low-pass filter (LPF2) on the
-// accelerometer output.  Bandwidth is set by LSM6DSV_ACCEL_LPF2_BW.
+// accelerometer output.  Its bandwidth depends on the rate, see
+// accel_lpf2_bw_for_rate().
 #ifndef LSM6DSV_ACCEL_LPF2_ENABLED
 #define LSM6DSV_ACCEL_LPF2_ENABLED 1
 #endif
 
-// LPF2 bandwidth selection written to CTRL8 HP_LPF2_XL_BW bits [7:5].
-// When CTRL9.LPF2_XL_EN = 1 these select the second-stage cutoff:
-//   0x00 = ODR/4   0x20 = ODR/10   0x40 = ODR/20   0x60 = ODR/45
-//   0x80 = ODR/100 0xA0 = ODR/200  0xC0 = ODR/400  0xE0 = ODR/800
-#ifndef LSM6DSV_ACCEL_LPF2_BW
-#define LSM6DSV_ACCEL_LPF2_BW 0x20  // ODR/10 → 200 Hz @ 2 kHz ODR
-#endif
+// LPF2 bandwidth selection written to CTRL8 HP_LPF2_XL_BW bits [7:5],
+// used when CTRL9.LPF2_XL_EN = 1
+#define LSM6DSV_CTRL8_LPF2_XL_BW_ODR_DIV10  0x20
+#define LSM6DSV_CTRL8_LPF2_XL_BW_ODR_DIV20  0x40
+#define LSM6DSV_CTRL8_LPF2_XL_BW_ODR_DIV45  0x60
 
 // ---- FIFO control registers (R/W) ----
 #define LSM6DSV_REG_FIFO_CTRL1              0x07  // FIFO watermark threshold [7:0]
@@ -531,12 +530,30 @@ bool AP_InertialSensor_LSM6DSV::configure_accel(uint16_t rate_hz)
         break;
     }
 #if LSM6DSV_ACCEL_LPF2_ENABLED
-    const uint8_t ctrl8 = fs_xl | LSM6DSV_ACCEL_LPF2_BW;
+    const uint8_t ctrl8 = fs_xl | accel_lpf2_bw_for_rate(rate_hz);
     return write_register(LSM6DSV_REG_CTRL8, ctrl8, true) &&
            write_register(LSM6DSV_REG_CTRL9, LSM6DSV_CTRL9_LPF2_XL_EN, true);
 #else
     return write_register(LSM6DSV_REG_CTRL8, fs_xl, true);
 #endif
+}
+
+/*
+  the accel LPF2 bandwidth setting for a sample rate in Hz. The
+  ICM-42688's accel AAF and UI filter together give about 177Hz at
+  1kHz and 210-213Hz above it. ODR/10 stays at 1kHz, where its 100Hz
+  and ODR/4's 250Hz are about as far from 177Hz, and gives 200Hz at
+  2kHz; ODR/20 gives 200Hz at 4kHz and ODR/45 178Hz at 8kHz
+ */
+uint8_t AP_InertialSensor_LSM6DSV::accel_lpf2_bw_for_rate(uint16_t rate_hz) const
+{
+    switch (rate_hz) {
+    case 8000: return LSM6DSV_CTRL8_LPF2_XL_BW_ODR_DIV45;
+    case 4000: return LSM6DSV_CTRL8_LPF2_XL_BW_ODR_DIV20;
+    case 2000:
+    case 1000:
+    default:   return LSM6DSV_CTRL8_LPF2_XL_BW_ODR_DIV10;
+    }
 }
 
 bool AP_InertialSensor_LSM6DSV::configure_primary_fifo()

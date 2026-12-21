@@ -99,6 +99,8 @@ private:
     void check_register_monitor();
     void update_temperature();
     uint8_t odr_code_for_rate(uint16_t rate_hz) const;
+    // accel LPF2 bandwidth bits for CTRL8 at a sample rate in Hz
+    uint8_t accel_lpf2_bw_for_rate(uint16_t rate_hz) const;
     uint16_t calculate_backend_rate(uint16_t base_rate_hz) const;
 
     static bool fifo_tag_supported_for_primary(FifoTag tag);
