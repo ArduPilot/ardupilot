@@ -267,6 +267,11 @@ protected:
     void _set_raw_sample_gyro_multiplier(uint8_t instance, uint16_t mul) {
         _imu._gyro_raw_sampling_multiplier[instance] = mul;
     }
+    // for a gyro whose range doesn't fit the default batch sampler scale,
+    // without changing the scale of its FFT input
+    void _set_gyro_batch_sampling_multiplier(uint8_t instance, uint16_t mul) {
+        _imu._gyro_batch_sampling_multiplier[instance] = mul;
+    }
 
     // update the sensor rate for FIFO sensors
     void _update_sensor_rate(uint16_t &count, uint32_t &start_us, float &rate_hz) const __RAMFUNC__;

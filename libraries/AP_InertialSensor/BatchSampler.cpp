@@ -130,7 +130,7 @@ void AP_InertialSensor::BatchSampler::rotate_to_next_sensor()
     if (type == IMU_SENSOR_TYPE_ACCEL) {
         // we have logged accelerometers, now log gyros:
         type = IMU_SENSOR_TYPE_GYRO;
-        multiplier = _imu._gyro_raw_sampling_multiplier[instance];
+        multiplier = _imu._gyro_batch_sampling_multiplier[instance];
         update_doing_sensor_rate_logging();
         return;
     }
