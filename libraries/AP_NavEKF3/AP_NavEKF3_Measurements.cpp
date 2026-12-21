@@ -194,16 +194,44 @@ void NavEKF3_core::writeOptFlowMeas(const uint8_t rawFlowQuality, const Vector2f
     // reports an unbroken run of samples 10% clear of EK3_FLOW_QMIN has recovered, so flow aiding may
     // restart. Checked first, so every sample breaks or extends the run: the quality 0 samples a dropout
     // gives are dropped below, and so is a sample inside the sensor interval
+    static constexpr float FLOW_QUAL_TIME_MAX_S = 5.0f; // EK3_FLOW_QTIME's @Range
+    const uint32_t flowQualTime_ms = uint32_t(constrain_float(frontend->_flowQualTime.get(), 0.0f, FLOW_QUAL_TIME_MAX_S) * 1000.0f);
     if (flowVelResetUnhealthy) {
         const int16_t releaseQuality = MIN(frontend->_flowQualMin + frontend->_flowQualMin / 10, 255);
+        const uint32_t recover_ms = (flowQualTime_ms > 0) ? flowQualTime_ms : FLOW_QUAL_RECOVER_MS;
         if ((rawFlowQuality < releaseQuality) || (imuSampleTime_ms - flowMeaTime_ms > 500)) {
             flowQualRecoverStart_ms = 0;
         } else if (flowQualRecoverStart_ms == 0) {
             flowQualRecoverStart_ms = imuSampleTime_ms;
-        } else if (imuSampleTime_ms - flowQualRecoverStart_ms >= FLOW_QUAL_RECOVER_MS) {
+        } else if (imuSampleTime_ms - flowQualRecoverStart_ms >= recover_ms) {
             flowVelResetUnhealthy = false;
             flowQualRecoverStart_ms = 0;
             GCS_SEND_TEXT(MAV_SEVERITY_INFO, "EKF3 IMU%u flow quality recovered", (unsigned)imu_index);
+        }
+    }
+
+    // a sensor that cannot see the ground, as in the dark, can report poor quality and no motion at all,
+    // which fused holds the velocity at zero while the vehicle drifts, until the pilot moves it and a
+    // lockout finds out. A run of such samples lasting EK3_FLOW_QTIME latches flow out as a poor lockout
+    // sample does. Only in relative aiding in flight, where flow is fused: above the focus altitude, within
+    // the tilt limit and FLOW_BLIND_HGT_MIN_M above the ground. A quality 0 sample is never used, so it
+    // neither extends nor breaks the run
+    static constexpr float FLOW_BLIND_RATE_MAX = 0.05f; // rad/s, 5 cm/s at 1 m; dark spells in flight logs fire alike at 0, 0.02 and 0.05
+    const bool blindSample = (frontend->_flowQualMin > 0) && (rawFlowQuality < frontend->_flowQualMin) &&
+                             (rawFlowRates.length() < FLOW_BLIND_RATE_MAX);
+    if (rawFlowQuality != 0) {
+        if ((flowQualTime_ms == 0) || flowVelResetUnhealthy || !blindSample || !takeOffDetected ||
+            flowRngBelowAltMin || flowHgtNearGround || (prevTnb.c.z <= frontend->DCM33FlowMin) ||
+            (PV_AidingMode != AID_RELATIVE) || (imuSampleTime_ms - flowMeaTime_ms > 500)) {
+            flowBlindStart_ms = 0;
+        } else if (flowBlindStart_ms == 0) {
+            flowBlindStart_ms = imuSampleTime_ms;
+        } else if (imuSampleTime_ms - flowBlindStart_ms >= flowQualTime_ms) {
+            // the run start first, as at the lockout latch
+            flowQualRecoverStart_ms = 0;
+            flowBlindStart_ms = 0;
+            flowVelResetUnhealthy = true;
+            GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "EKF3 IMU%u flow quality %u, no motion seen", (unsigned)imu_index, (unsigned)rawFlowQuality);
         }
     }
 #endif

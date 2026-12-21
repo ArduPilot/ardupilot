@@ -113,6 +113,10 @@
 // time flow quality must stay clear of the release quality, with no gap over 0.5 s, to lift a latch on a poor lockout sample (msec)
 #define FLOW_QUAL_RECOVER_MS 2000
 
+// height above ground below which flow reported as poor and seeing nothing is not taken as a blind sensor, as one
+// closing on the floor at landing fades out too: the height SelectFlowFusion() takes as on the ground before takeoff (m)
+#define FLOW_BLIND_HGT_MIN_M 0.5f
+
 // wind state variance limits
 #define WIND_VEL_VARIANCE_MAX 400.0f
 #define WIND_VEL_VARIANCE_MIN 0.25f
@@ -1357,6 +1361,7 @@ private:
     EKF_obs_buffer_t<of_elements> storedOF;    // OF data buffer
     bool flowDataValid;             // true while optical flow data is still fresh
     bool flowRngBelowAltMin;        // true if the range used for fusing optical flow is below the altitude minimum
+    bool flowHgtNearGround;         // true if the height above ground optical flow was last scaled by is under FLOW_BLIND_HGT_MIN_M
     Vector2F auxFlowObsInnov;       // optical flow rate innovation from 1-state terrain offset estimator
     uint32_t flowValidMeaTime_ms;   // time stamp from latest valid flow measurement (msec)
     uint32_t rngValidMeaTime_ms;    // time stamp from latest valid range measurement (msec)
@@ -1421,6 +1426,7 @@ private:
     uint32_t flowVelResetPause_ms;  // length of that pause, doubled on each burst unless it follows a quiet spell
     bool flowVelResetUnhealthy;     // true when the flow sensor reports a lockout sample too poor to recover from
     uint32_t flowQualRecoverStart_ms; // start of the current run of flow samples clear of the quality that releases flowVelResetUnhealthy, 0 if none
+    uint32_t flowBlindStart_ms;     // start of the current run of flow samples reported as poor that measure no motion, 0 if none
     // after a restart from one range sample, the further samples in a row that must agree with the
     // AGL KF before a flow lockout recovery may scale by its height; 0 once confirmed. A sample from
     // a reading an earlier sample came from is a copy and does not count, so each reading counts at

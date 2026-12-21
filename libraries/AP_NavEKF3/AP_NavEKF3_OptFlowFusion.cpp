@@ -337,6 +337,8 @@ void NavEKF3_core::FuseOptFlow(const of_elements &ofDataDelayed, bool really_fus
     }
 #endif
 
+    flowHgtNearGround = (heightAboveGndEst < FLOW_BLIND_HGT_MIN_M);
+
     // calculate range from ground plain to centre of sensor fov assuming flat earth
     ftype range = constrain_ftype((heightAboveGndEst/prevTnb.c.z),rngOnGnd,1000.0f);
 
