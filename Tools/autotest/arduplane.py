@@ -6807,6 +6807,70 @@ return update()
         self.wait_current_waypoint(11, timeout=1200)
         self.wait_disarmed(120)
 
+    def TakeoffAutoUnderspeed(self):
+        '''Test that TECS underspeed persists during AUTO takeoff with TKOFF_OPTIONS[0]=1.'''
+        self.customise_SITL_commandline(
+            [],
+            model='plane-catapult',
+        )
+        airspeed_min = 15.0
+        self.set_parameters({
+            "ARSPD_USE": 1.0,
+            "AIRSPEED_MIN": airspeed_min,
+            "AIRSPEED_CRUISE": 20.0,
+            "AIRSPEED_MAX": 25.0,
+            "THR_MAX": 100.0,
+            "THR_MIN": 0.0,
+            "TKOFF_OPTIONS": 1.0,
+            "TKOFF_LVL_ALT": 5.0,
+            "TKOFF_THR_MAX": 100.0,
+            "TKOFF_THR_MAX_T": 0.0,
+            "TKOFF_THR_MINACC": 3.0,
+            "TECS_PITCH_MAX": 35.0,
+            "PTCH_LIM_MAX_DEG": 35.0,
+        })
+
+        self.wait_ready_to_arm()
+        self.load_mission_from_filepath(
+            os.path.join(testdir, "ArduPlane_Tests", "TakeoffAuto3", "catapult.txt"),
+            strict=True,
+        )
+        self.change_mode('AUTO')
+        self.arm_vehicle()
+
+        # Throw the catapult.
+        self.set_servo(7, 2000)
+
+        # Wait for the takeoff waypoint to complete, then disarm to flush the onboard log.
+        self.wait_current_waypoint(2, timeout=60)
+        self.disarm_vehicle(force=True)
+
+        self.progress("Check TECS underspeed persistence during takeoff")
+        dfreader = self.dfreader_for_current_onboard_log()
+        saw_underspeed = False
+        while True:
+            m = dfreader.recv_match(type=['MSG', 'TECS'])
+            if m is None:
+                break
+            if m.get_type() == 'MSG':
+                if m.Message.startswith("Takeoff complete"):
+                    break
+                continue
+            underspeed = bool(m.f & 1)
+            if underspeed:
+                saw_underspeed = True
+            elif saw_underspeed and m.h < m.hdem and m.sp < airspeed_min:
+                raise NotAchievedException(
+                    f"TECS underspeed cleared prematurely during takeoff: "
+                    f"sp={m.sp:.2f} < {airspeed_min}, h={m.h:.2f} < hdem={m.hdem:.2f}, th={m.th:.2f}"
+                )
+            if saw_underspeed and m.h < m.hdem and m.sp < airspeed_min and m.th < 0.95:
+                raise NotAchievedException(
+                    f"TECS throttle dropped during takeoff underspeed: th={m.th:.2f}, sp={m.sp:.2f}"
+                )
+        if not saw_underspeed:
+            raise NotAchievedException("Did not observe TECS underspeed during takeoff")
+
     def TakeoffTakeoff1(self):
         '''Test the behaviour of a takeoff in TAKEOFF mode, pt1.'''
         '''
@@ -16886,6 +16950,7 @@ return update, 200
             self.AHRS2Logging,
             self.TakeoffAuto2,
             self.TakeoffAuto3,
+            self.TakeoffAutoUnderspeed,
             self.TakeoffTakeoff2,
             self.TakeoffTakeoff3,
             self.TakeoffIdleThrottle,
