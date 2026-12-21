@@ -16,8 +16,8 @@
   driver for ST LSM6DSV16X IMU
 
   Uses HAODR mode-1 for high-accuracy ODR (1000-8000 Hz) and
-  continuous FIFO for burst reads.  Digital filters auto-adapt to ODR
-  so no per-rate AAF register reconfiguration is needed.
+  continuous FIFO for burst reads.  The gyro LPF1 and accel LPF2
+  bandwidths are set for each ODR.
 
   fast sampling is controlled via INS_FAST_SAMPLE / INS_GYRO_RATE
   with base rate 1000 Hz.
@@ -94,6 +94,12 @@ namespace {
 #define LSM6DSK320X_CTRL6_VARIANT_BIT        0x08  // bit3: must-be-1 on DSK320X
 // DSK320X FS_G: bit3 must-be-1, FS_G[2:0]=100 → 2000 dps
 #define LSM6DSK320X_CTRL6_FS_G_2000DPS      (0x04 | LSM6DSK320X_CTRL6_VARIANT_BIT)
+// [6:4] LPF1_G_BW: 001 takes the gyro chain to 195 Hz at 960 Hz ODR (AN5763 table 20)
+#define LSM6DSV_CTRL6_LPF1_G_BW_001         (0x1U << 4)
+
+// ---- Control register 7 - gyro LPF1 enable (R/W) ----
+#define LSM6DSV_REG_CTRL7                   0x16
+#define LSM6DSV_CTRL7_LPF1_G_EN             (1U << 0)
 
 // ---- Control register 8 — accel full-scale & LPF2 BW (R/W) ----
 // [7:5] HP_LPF2_XL_BW   [3] XL_DualC_EN   [1:0] FS_XL
@@ -473,7 +479,33 @@ bool AP_InertialSensor_LSM6DSV::configure_gyro(uint16_t rate_hz)
         _gyro_scale = LSM6DSV_GYRO_SCALE_2000DPS;
         break;
     }
-    return write_register(LSM6DSV_REG_CTRL6, fs_g, true);
+    /*
+      enable LPF1 at 1kHz only. AN5763 table 20 gives the gyro chain at
+      the 960Hz ODR as 342Hz without LPF1, close to the Nyquist
+      frequency, and 195Hz with 18.3 degrees of lag at 20Hz with LPF1 at
+      001; the ICM-42688's AAF and UI filter give about 195Hz and 21
+      degrees at 1kHz. At 1.92kHz the chain without LPF1 gives 491Hz and
+      8.3 degrees against the ICM-42688's 425Hz and 8.8 degrees at 2kHz,
+      and every LPF1 setting adds lag. The ICM-42688 bandwidths treat its
+      two filters as 2nd order Butterworth, and its lag adds the AAF's
+      phase to the UI filter delay its datasheet gives
+     */
+    bool lpf1_enabled = false;
+    switch (rate_hz) {
+    case 8000:
+    case 4000:
+    case 2000:
+        break;
+    case 1000:
+    default:
+        // odr_code_for_rate() runs any other rate at 1kHz
+        lpf1_enabled = true;
+        break;
+    }
+    // write CTRL7 even if CTRL6 fails, or the register check restores the init setting
+    const bool ctrl6_ok = write_register(LSM6DSV_REG_CTRL6, fs_g | (lpf1_enabled ? LSM6DSV_CTRL6_LPF1_G_BW_001 : 0), true);
+    const bool ctrl7_ok = write_register(LSM6DSV_REG_CTRL7, lpf1_enabled ? LSM6DSV_CTRL7_LPF1_G_EN : 0, true);
+    return ctrl6_ok && ctrl7_ok;
 }
 
 /*
