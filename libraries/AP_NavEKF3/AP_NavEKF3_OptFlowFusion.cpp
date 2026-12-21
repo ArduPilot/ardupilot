@@ -68,12 +68,19 @@ void NavEKF3_core::SelectFlowFusion()
 
     // Fuse optical flow data into the main filter
     const bool fuse_optflow = (frontend->_flowUse == FLOW_USE_NAV) && frontend->sources.useVelXYSource(AP_NavEKF_Source::SourceXY::OPTFLOW, core_index);
+#if EK3_FEATURE_OPTFLOW_AGL_KF
+    // blind flow is checked but not fused, nor counted as withheld, so the IMU carries the filter to the
+    // flow fusion timeout
+    const bool flowBlind = flowBlindLatched;
+#else
+    const bool flowBlind = false;
+#endif
     if (flowDataToFuse && tiltOK) {
         // Set the flow noise used by the fusion processes
         R_LOS = sq(MAX(frontend->_flowNoise, 0.05f));
         // Fuse the optical flow X and Y axis data into the main filter sequentially
-        FuseOptFlow(ofDataDelayed, fuse_optflow);
-    } else if (flowDataToFuse && fuse_optflow && flowSampleTime_ms != 0) {
+        FuseOptFlow(ofDataDelayed, fuse_optflow && !flowBlind);
+    } else if (flowDataToFuse && fuse_optflow && flowSampleTime_ms != 0 && !flowBlind) {
         // a gap longer than the flow valid time is missing flow, not withheld flow
         const uint32_t flowGap_ms = imuSampleTime_ms - flowSampleTime_ms;
         if (flowGap_ms < 1000) {
