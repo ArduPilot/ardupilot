@@ -680,7 +680,9 @@ void Tiltrotor::bicopter_output(void)
     if (quadplane.assisted_flight) {
         quadplane.hold_stabilize(throttle * 0.01f);
         quadplane.motors_output(true);
-    } else {
+    } else if (quadplane.in_vtol_mode()) {
+        // restore the VTOL motor outputs overwritten by the fixed wing mixers,
+        // in unassisted fixed wing flight the fixed wing outputs are kept
         quadplane.motors_output(false);
     }
 

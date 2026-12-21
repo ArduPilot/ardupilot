@@ -1656,8 +1656,7 @@ void SLT_Transition::update()
     }
 
     case State::DONE:
-        quadplane.set_desired_spool_state(AP_Motors::DesiredSpoolState::SHUT_DOWN);
-        motors->output();
+        quadplane.shutdown_vtol_motors();
         set_last_fw_pitch();
         in_forced_transition = false;
         return;
@@ -1748,8 +1747,7 @@ void QuadPlane::update(void)
             plane.control_mode == &plane.mode_training) {
             // in manual modes quad motors are always off
             if (!tailsitter.enabled()) {
-                set_desired_spool_state(AP_Motors::DesiredSpoolState::SHUT_DOWN);
-                motors->output();
+                shutdown_vtol_motors();
             }
             transition->force_transition_complete();
             assisted_flight = false;
@@ -1937,6 +1935,19 @@ void QuadPlane::update_throttle_hover()
 #endif
     }
 }
+
+/*
+  shut down the VTOL motors in fixed wing flight, keeping the fixed wing throttle demand
+ */
+void QuadPlane::shutdown_vtol_motors(void)
+{
+    // AP_MotorsTailsitter, used by bicopter tiltrotors, also outputs k_throttle
+    const float fw_throttle = SRV_Channels::get_output_scaled(SRV_Channel::k_throttle);
+    set_desired_spool_state(AP_Motors::DesiredSpoolState::SHUT_DOWN);
+    motors->output();
+    SRV_Channels::set_output_scaled(SRV_Channel::k_throttle, fw_throttle);
+}
+
 /*
   output motors and do any copter needed
  */
