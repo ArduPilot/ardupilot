@@ -1694,7 +1694,7 @@ void AP_OSD_Screen::draw_gspeed(uint8_t x, uint8_t y)
     if (length > 1.0f) {
         float roll_rad, pitch_rad, yaw_rad;
         AP::vehicle()->get_osd_attitude_rad(roll_rad, pitch_rad, yaw_rad);
-        angle = wrap_2PI(atan2f(v.y, v.x) - yaw_rad);
+        angle = wrap_2PI(v.angle() - yaw_rad);
     }
     draw_speed(x + 1, y, angle, length);
 }
