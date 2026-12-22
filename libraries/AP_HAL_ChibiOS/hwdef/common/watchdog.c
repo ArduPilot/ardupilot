@@ -98,9 +98,9 @@ static volatile bool lockup_paused;
 void stm32_watchdog_init(void)
 {
     // setup the watchdog timeout
-    // t = 4 * 2^PR * (RLR+1) / 32KHz LSI clock
+    // t = 4 * 2^PR * (RLR+1) / 32KHz
     IWDGD.KR = 0x5555;
-    IWDGD.PR = 3; // divider /32
+    IWDGD.PR = 3; // changing this would change the definition of STM32_WDG_TIMEOUT_MS
     IWDGD.RLR = STM32_WDG_TIMEOUT_MS - 1;
     IWDGD.KR = 0xCCCC;
     watchdog_enabled = true;
@@ -215,6 +215,16 @@ bool stm32_was_software_reset(void)
     return (reset_reason & WDG_RESET_IS_SFT) != 0;
 }
 
+#if defined(STM32H5)
+// the H5 has the same flags as the G4, in RSR rather than CSR
+#define RCC_CSR_BORRSTF RCC_RSR_BORRSTF
+#define RCC_CSR_PINRSTF RCC_RSR_PINRSTF
+#define RCC_CSR_SFTRSTF RCC_RSR_SFTRSTF
+#define RCC_CSR_IWDGRSTF RCC_RSR_IWDGRSTF
+#define RCC_CSR_WWDGRSTF RCC_RSR_WWDGRSTF
+#define RCC_CSR_LPWRRSTF RCC_RSR_LPWRRSTF
+#endif
+
 /*
   return the reasons for the last reset as STM32_RESET_REASON_* flags
  */
@@ -262,7 +272,7 @@ uint8_t stm32_reset_reason(void)
     }
 #endif // defined(RCC_CSR_BORRSTF)
 #elif defined(RCC_CSR_BORRSTF)
-    // G4 and L4 have no separate power-on flag
+    // G4, H5 and L4 have no separate power-on flag
     if (r & RCC_CSR_BORRSTF) {
         reason |= STM32_RESET_REASON_POWER_ON;
     }
