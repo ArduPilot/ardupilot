@@ -680,10 +680,13 @@ void Tiltrotor::bicopter_output(void)
     if (quadplane.assisted_flight) {
         quadplane.hold_stabilize(throttle * 0.01f);
         quadplane.motors_output(true);
-    } else if (quadplane.in_vtol_mode()) {
-        // restore the VTOL motor outputs overwritten by the fixed wing mixers,
-        // in unassisted fixed wing flight the fixed wing outputs are kept
+    } else if (quadplane.in_vtol_mode() || !plane.arming.is_armed_and_safety_off()) {
         quadplane.motors_output(false);
+    } else {
+        // unassisted fixed wing flight, update the tilt outputs but
+        // keep the fixed wing throttle on the motors
+        quadplane.shutdown_vtol_motors();
+        plane.servos_twin_engine_mix();
     }
 
     // bicopter assumes that trim is up so we scale down so match
