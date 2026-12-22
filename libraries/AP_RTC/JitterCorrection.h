@@ -24,6 +24,11 @@ private:
     const uint16_t convergence_loops;
     int64_t link_offset_usec;
     int64_t min_sample_us;
+    int64_t prev_min_sample_us;
+    int64_t drift_step_us;
+    int64_t catchup_step_us;
     bool initialised;
+    bool have_prev_min;
     uint16_t min_sample_counter;
+    uint16_t catchup_remaining_counter;
 };
