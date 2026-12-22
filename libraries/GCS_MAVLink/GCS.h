@@ -790,6 +790,10 @@ protected:
     virtual bool try_send_message(enum ap_message id);
     virtual void send_global_position_int();
 
+#if AP_MAVLINK_MSG_GLOBAL_POSITION_INT_COV_ENABLED
+    virtual void send_global_position_int_cov();
+#endif  // AP_MAVLINK_MSG_GLOBAL_POSITION_INT_COV_ENABLED
+
 #if AP_MAVLINK_UTM_GLOBAL_POSITION_SENDING_ENABLED
     void send_utm_global_position() const;
 #endif  // AP_MAVLINK_UTM_GLOBAL_POSITION_SENDING_ENABLED

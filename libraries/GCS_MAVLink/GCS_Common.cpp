@@ -1230,6 +1230,9 @@ ap_message GCS_MAVLINK::mavlink_id_to_ap_message_id(const uint32_t mavlink_id) c
 #if AP_MAVLINK_UTM_GLOBAL_POSITION_SENDING_ENABLED
         { MAVLINK_MSG_ID_UTM_GLOBAL_POSITION, MSG_UTM_GLOBAL_POSITION},
 #endif  // AP_MAVLINK_UTM_GLOBAL_POSITION_SENDING_ENABLED
+#if AP_MAVLINK_MSG_GLOBAL_POSITION_INT_COV_ENABLED
+        { MAVLINK_MSG_ID_GLOBAL_POSITION_INT_COV, MSG_GLOBAL_POSITION_INT_COV},
+#endif  // AP_MAVLINK_MSG_GLOBAL_POSITION_INT_COV_ENABLED
     };
 
     for (uint8_t i=0; i<ARRAY_SIZE(map); i++) {
@@ -6277,6 +6280,78 @@ void GCS_MAVLINK::send_global_position_int()
 #endif  // AP_AHRS_ENABLED
 }
 
+#if AP_MAVLINK_MSG_GLOBAL_POSITION_INT_COV_ENABLED
+void GCS_MAVLINK::send_global_position_int_cov()
+{
+    const AP_AHRS &ahrs = AP::ahrs();
+
+    UNUSED_RESULT(ahrs.get_location(global_position_current_loc)); // return value ignored; we send stale data
+
+    Vector3f vel;
+    if (!ahrs.get_velocity_NED(vel)) {
+        vel.zero();
+    }
+
+    uint8_t estimator_type = MAV_ESTIMATOR_TYPE_UNKNOWN;
+    switch (ahrs.active_EKF_type()) {
+#if AP_AHRS_DCM_ENABLED
+    case AP_AHRS::EKFType::DCM:
+        estimator_type = MAV_ESTIMATOR_TYPE_NAIVE;
+        break;
+#endif
+#if AP_AHRS_NAVEKF2_ENABLED
+    case AP_AHRS::EKFType::TWO:
+        estimator_type = MAV_ESTIMATOR_TYPE_AUTOPILOT;
+        break;
+#endif
+#if AP_AHRS_NAVEKF3_ENABLED
+    case AP_AHRS::EKFType::THREE:
+        estimator_type = MAV_ESTIMATOR_TYPE_AUTOPILOT;
+        break;
+#endif
+#if AP_AHRS_SIM_ENABLED
+    case AP_AHRS::EKFType::SIM:
+        estimator_type = MAV_ESTIMATOR_TYPE_NAIVE;
+        break;
+#endif
+#if AP_AHRS_EXTERNAL_ENABLED
+    case AP_AHRS::EKFType::EXTERNAL:
+        estimator_type = MAV_ESTIMATOR_TYPE_UNKNOWN;
+        break;
+#endif
+    }
+
+    mavlink_global_position_int_cov_t packet {
+        time_usec      : AP_HAL::micros64(),
+        lat            : global_position_current_loc.lat,   // in 1E7 degrees
+        lon            : global_position_current_loc.lng,   // in 1E7 degrees
+        alt            : global_position_int_alt(),         // millimeters above MSL
+        relative_alt   : global_position_int_relative_alt(),// millimeters above home
+        vx             : vel.x,                             // X speed m/s (+ve North)
+        vy             : vel.y,                             // Y speed m/s (+ve East)
+        vz             : vel.z,                             // Z speed m/s (+ve Down)
+        covariance     : {},
+        estimator_type : estimator_type,
+    };
+
+    if (!ahrs.get_pos_vel_covariance_NED(packet.covariance)) {
+        packet.covariance[0] = NaNf;
+    } else {
+        // Convert NED position D (state index 2) to altitude Up (alt = -D):
+        // negate off-diagonal cross-covariances in row 2 and column 2.
+        // Diagonal entry (2,2) is (-1)*(-1) = +1 so remains unchanged.
+        for (uint8_t i = 0; i < 6; i++) {
+            if (i != 2) {
+                packet.covariance[2 * 6 + i] = -packet.covariance[2 * 6 + i];
+                packet.covariance[i * 6 + 2] = -packet.covariance[i * 6 + 2];
+            }
+        }
+    }
+
+    mavlink_msg_global_position_int_cov_send_struct(chan, &packet);
+}
+#endif  // AP_MAVLINK_MSG_GLOBAL_POSITION_INT_COV_ENABLED
+
 #if AP_MAVLINK_UTM_GLOBAL_POSITION_SENDING_ENABLED
 void GCS_MAVLINK::send_utm_global_position() const
 {
@@ -6791,6 +6866,13 @@ bool GCS_MAVLINK::try_send_message(const enum ap_message id)
         send_utm_global_position();
         break;
 #endif  // AP_MAVLINK_UTM_GLOBAL_POSITION_SENDING_ENABLED
+
+#if AP_MAVLINK_MSG_GLOBAL_POSITION_INT_COV_ENABLED
+    case MSG_GLOBAL_POSITION_INT_COV:
+        CHECK_PAYLOAD_SIZE(GLOBAL_POSITION_INT_COV);
+        send_global_position_int_cov();
+        break;
+#endif  // AP_MAVLINK_MSG_GLOBAL_POSITION_INT_COV_ENABLED
 
 #if AP_RPM_ENABLED
     case MSG_RPM:
