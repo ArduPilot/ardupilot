@@ -4205,10 +4205,12 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
         })
         self.reboot_sitl()
 
-        class MotorsRunning(vehicle_test_suite.TestSuite.MessageHook):
-            '''Checks that neither motor stops'''
-            def __init__(self, suite):
-                super(MotorsRunning, self).__init__(suite)
+        class MotorsInRange(vehicle_test_suite.TestSuite.MessageHook):
+            '''Checks that both motor outputs stay in a range'''
+            def __init__(self, suite, value_min, value_max):
+                super(MotorsInRange, self).__init__(suite)
+                self.value_min = value_min
+                self.value_max = value_max
                 self.num_samples = 0
 
             def hook_removed(self):
@@ -4219,9 +4221,10 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
                 if m.get_type() != 'SERVO_OUTPUT_RAW':
                     return
                 self.num_samples += 1
-                if min(m.servo3_raw, m.servo5_raw) < 1500:
-                    raise NotAchievedException("Motor stopped (left=%u right=%u)" %
-                                               (m.servo3_raw, m.servo5_raw))
+                for value in m.servo3_raw, m.servo5_raw:
+                    if value < self.value_min or value > self.value_max:
+                        raise NotAchievedException("Motor output not in range (left=%u right=%u)" %
+                                                   (m.servo3_raw, m.servo5_raw))
 
         self.progress("Fixed wing takeoff")
         self.wait_ready_to_arm()
@@ -4236,7 +4239,7 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
         for mode in 'MANUAL', 'ACRO', 'STABILIZE', 'FBWA':
             self.progress("Checking motors in %s" % mode)
             self.context_push()
-            self.install_message_hook_context(MotorsRunning(self))
+            self.install_message_hook_context(MotorsInRange(self, 1500, 2000))
             self.change_mode(mode)
             self.delay_sim_time(2, reason="check motors in %s" % mode)
             self.context_pop()
@@ -4249,24 +4252,24 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             self.wait_servo_channel_value(3, 1550, comparator=operator.gt, timeout=10)
             self.wait_servo_channel_value(5, 1550, comparator=operator.gt, timeout=10)
             self.context_push()
-            self.install_message_hook_context(MotorsRunning(self))
+            self.install_message_hook_context(MotorsInRange(self, 1500, 2000))
             self.change_mode(mode)
             self.wait_servo_channel_value(6, 1100, timeout=10)
             self.context_pop()
             self.change_mode('FBWA')
             self.delay_sim_time(5, reason="recover")
 
-        self.progress("Checking motors stop on emergency stop while tilting forward")
+        self.progress("Checking emergency stop keeps motors stopped while tilting forward")
         self.change_mode('QSTABILIZE')
         self.wait_servo_channel_value(6, 1400, comparator=operator.gt, timeout=10)
-        self.wait_servo_channel_value(3, 1550, comparator=operator.gt, timeout=10)
-        self.wait_servo_channel_value(5, 1550, comparator=operator.gt, timeout=10)
-        self.change_mode('MANUAL')
         self.set_rc(9, 2000)
         self.wait_servo_channel_value(3, 1000)
         self.wait_servo_channel_value(5, 1000)
-        if self.get_servo_channel_value(6) <= 1100:
-            raise NotAchievedException("Motors stopped after the tilt finished")
+        self.context_push()
+        self.install_message_hook_context(MotorsInRange(self, 1000, 1000))
+        self.change_mode('MANUAL')
+        self.wait_servo_channel_value(6, 1100, timeout=10)
+        self.context_pop()
         self.set_rc(9, 1000)
         self.wait_servo_channel_value(3, 1550, comparator=operator.gt, timeout=10)
 
@@ -4281,6 +4284,15 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
         self.disarm_vehicle(force=True)
         self.wait_servo_channel_value(3, 1000)
         self.wait_servo_channel_value(5, 1000)
+
+        self.progress("Checking motors stay stopped when the rotors tilt forward")
+        self.wait_servo_channel_value(6, 1200, comparator=operator.gt, timeout=10)
+        self.context_push()
+        self.install_message_hook_context(MotorsInRange(self, 1000, 1000))
+        self.set_parameter("Q_OPTIONS", 0)
+        self.wait_servo_channel_value(6, 1100, timeout=10)
+        self.delay_sim_time(0.5, reason="use fixed wing outputs")
+        self.context_pop()
 
     def CircuitStatusScript(self):
         '''test CircuitStatus lua driver against a CAN periph'''
