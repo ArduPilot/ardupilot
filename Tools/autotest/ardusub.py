@@ -419,11 +419,64 @@ return update, 100
         self.context_pop()
         self.reboot_sitl()
 
+    def PreArmFailsafeChecks(self):
+        '''Test pre-arm checks block arming while Sub failsafes are active'''
+        # 1. Leak failsafe blocks arming until cleared
+        self.start_subtest("Leak failsafe blocks arming")
+        self.context_push()
+        self.set_parameters({
+            'LEAK1_PIN': 5,
+            'FS_LEAK_ENABLE': 1,
+        })
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+        self.context_collect('STATUSTEXT')
+        self.set_parameter('SIM_PIN_MASK', 32)
+        self.wait_statustext('Leak Detected', check_context=True, timeout=10)
+        self.run_cmd(
+            mavutil.mavlink.MAV_CMD_COMPONENT_ARM_DISARM,
+            p1=1,
+            want_result=mavutil.mavlink.MAV_RESULT_FAILED,
+        )
+        self.wait_statustext('Arm: Leak failsafe', check_context=True, timeout=5)
+        self.set_parameter('SIM_PIN_MASK', 0)
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.disarm_vehicle()
+        self.context_pop()
+        self.reboot_sitl()
+
+        # 2. Pilot input failsafe blocks arming while lost, and clears on new input
+        self.start_subtest("Pilot input failsafe blocks arming")
+        self.context_push()
+        self.wait_ready_to_arm()
+        self.context_collect('STATUSTEXT')
+        self.set_parameters({
+            'FS_THR_ENABLE': 0,
+            'FS_PILOT_INPUT': 1,
+            'FS_PILOT_TIMEOUT': 1.0,
+            'SIM_RC_FAIL': 1,
+        })
+        self.wait_statustext('Lost manual control', check_context=True, timeout=10)
+        self.run_cmd(
+            mavutil.mavlink.MAV_CMD_COMPONENT_ARM_DISARM,
+            p1=1,
+            want_result=mavutil.mavlink.MAV_RESULT_FAILED,
+        )
+        self.wait_statustext('Arm: Pilot input failsafe', check_context=True, timeout=5)
+        # Restoring pilot input clears the failsafe and allows arming
+        self.set_parameter('SIM_RC_FAIL', 0)
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.disarm_vehicle()
+        self.context_pop()
+
     # Tests actions and logic behind the radio failsafe
     def ThrottleFailsafe(self):
         '''Test RC and RC Failsafe'''
-        # disable GCS and enable RC
+        # disable GCS and pilot input failsafes, and enable RC
         self.set_parameter('FS_GCS_ENABLE', 0)
+        self.set_parameter('FS_PILOT_INPUT', 0)
         self.set_parameter('RC_PROTOCOLS', 1)
         self.set_heartbeat_rate(0)
         # Trigger an RC failure with the failsafe disabled. Verify no action taken.
@@ -2177,6 +2230,7 @@ return update, 100
             self.MANUAL_CONTROL,
             self.LostManualControl,
             self.ThrottleFailsafe,
+            self.PreArmFailsafeChecks,
             self.AltitudeHold,
             self.Surftrak,
             self.SimTerrainSurftrak,
