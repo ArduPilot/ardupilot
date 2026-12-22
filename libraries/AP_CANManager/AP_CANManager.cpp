@@ -356,7 +356,7 @@ void AP_CANManager::can_logging_callback(uint8_t bus, const AP_HAL::CANFrame &fr
             id      : frame.id,
             dlc     : frame.dlc
         };
-        memcpy(pkt.data, frame.data, frame.dlcToDataLength(frame.dlc));
+        memcpy(pkt.data, frame.data, frame.dataLength());
         AP::logger().WriteBlock(&pkt, sizeof(pkt));
         return;
     }
@@ -368,7 +368,7 @@ void AP_CANManager::can_logging_callback(uint8_t bus, const AP_HAL::CANFrame &fr
         id      : frame.id,
         dlc     : frame.dlc
     };
-    memcpy(pkt.data, frame.data, frame.dlc);
+    memcpy(pkt.data, frame.data, frame.dataLength());
     AP::logger().WriteBlock(&pkt, sizeof(pkt));
 }
 
