@@ -28,6 +28,7 @@
 #include <drivers/stm32/canard_stm32.h>
 #include "app_comms.h"
 #include <AP_HAL_ChibiOS/hwdef/common/watchdog.h>
+#include <AP_HAL_ChibiOS/hwdef/common/stm32_util.h>
 #include <stdio.h>
 #include <AP_HAL_ChibiOS/CANIface.h>
 #include <AP_CheckFirmware/AP_CheckFirmware.h>
@@ -109,7 +110,7 @@ static void readUniqueID(uint8_t* out_uid)
 {
     uint8_t len = sizeof(uavcan_protocol_dynamic_node_id_Allocation::unique_id.data);
     memset(out_uid, 0, len);
-    memcpy(out_uid, (const void *)UDID_START, MIN(len,12));
+    memcpy(out_uid, DEV_UDID, MIN(len,12));
 }
 
 /*
