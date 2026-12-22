@@ -642,6 +642,7 @@ modules/ChibiOS/os/hal/src/hal_spi_v1.inc|spiAcquireBus
 (profiled)|AP_HAL::RCOutput::is_dshot_protocol
 (profiled)|AP_InertialSensor::get_num_gyro_samples
 (profiled)|AP_InertialSensor::is_rate_loop_gyro_enabled
+(profiled)|AP_InertialSensor::get_rate_loop_gyro_instance
 (profiled)|AP_InertialSensor::calc_vibration_and_clipping
 (profiled)|AP::scheduler
 (profiled)|ChibiOS::Shared_DMA::lock
