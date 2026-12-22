@@ -42,6 +42,9 @@ private:
     void handle_set_attitude_target(const mavlink_message_t &msg);
 
     void send_global_position_int() override;
+#if AP_MAVLINK_MSG_GLOBAL_POSITION_INT_COV_ENABLED
+    void send_global_position_int_cov() override;
+#endif  // AP_MAVLINK_MSG_GLOBAL_POSITION_INT_COV_ENABLED
 
     uint8_t base_mode() const override;
     MAV_STATE vehicle_system_status() const override;
