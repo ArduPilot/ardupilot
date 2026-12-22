@@ -54,8 +54,8 @@ void AP_Frsky_Backend::calc_nav_alt(void)
     _SPort_data.vario_vspd = (int32_t)(AP_RCTelemetry::get_vspeed_ms()*100); //convert to cm/s
 
     float current_height = AP_RCTelemetry::get_nav_alt_m(Location::AltFrame::ABOVE_HOME);
-    _SPort_data.alt_nav_meters = float_to_uint16(current_height);
-    _SPort_data.alt_nav_cm = float_to_uint16((current_height - _SPort_data.alt_nav_meters) * 100);
+    _SPort_data.alt_nav_meters = float_to_int16(current_height);
+    _SPort_data.alt_nav_cm = float_to_int16((current_height - _SPort_data.alt_nav_meters) * 100);
 }
 
 /*
@@ -90,8 +90,8 @@ void AP_Frsky_Backend::calc_gps_position(void)
         _SPort_data.lon_ew = (loc.lng < 0) ? 'W' : 'E';
 
         float alt = loc.alt * 0.01f;
-        _SPort_data.alt_gps_meters = float_to_uint16(alt);
-        _SPort_data.alt_gps_cm = float_to_uint16((alt - _SPort_data.alt_gps_meters) * 100);
+        _SPort_data.alt_gps_meters = float_to_int16(alt);
+        _SPort_data.alt_gps_cm = float_to_int16((alt - _SPort_data.alt_gps_meters) * 100);
 
         const float speed = AP::ahrs().groundspeed();
         _SPort_data.speed_in_meter = float_to_int16(speed);
