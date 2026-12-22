@@ -25,7 +25,7 @@
 #include <hrt.h>
 
 static int64_t utc_time_offset;
-// copy of device UID to avoid icache errors on startup
+// copy of device UID, some MCUs cannot read the original a byte at a time
 uint32_t DEV_UDID[STM32_UID_SIZE];
 
 /*

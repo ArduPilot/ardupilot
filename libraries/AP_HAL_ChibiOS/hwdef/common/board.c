@@ -225,6 +225,29 @@ static void stm32_gpio_init(void) {
 
 #endif //!STM32F100_MCUCONF
 
+#if defined(STM32H5)
+// OTP and read-only system area: OTP, UID, flash size and ADC calibration
+#define H5_FLASH_RO_BASE  0x08FFF000U
+#define H5_FLASH_RO_LIMIT 0x08FFFFFFU
+
+/*
+  mark the OTP and read-only flash area as non-cacheable. The ICACHE
+  covers it by default and a cached read of it is a bus fault. Byte
+  reads are a bus fault even with this region in place
+ */
+static void stm32h5_mpu_init(void)
+{
+  ARM_MPU_Disable();
+  ARM_MPU_SetMemAttr(0U, ARM_MPU_ATTR(ARM_MPU_ATTR_NON_CACHEABLE, ARM_MPU_ATTR_NON_CACHEABLE));
+  // non-shareable, read-only, any privilege, no execute
+  ARM_MPU_SetRegion(0U,
+                    ARM_MPU_RBAR(H5_FLASH_RO_BASE, 0U, 1U, 1U, 1U),
+                    ARM_MPU_RLAR(H5_FLASH_RO_LIMIT, 0U));
+  // keep the default memory map for everything else
+  ARM_MPU_Enable(MPU_CTRL_PRIVDEFENA_Msk);
+}
+#endif // STM32H5
+
 /**
  * @brief   Early initialization code.
  * @details This initialization must be performed just after stack setup
@@ -243,6 +266,9 @@ void __early_init(void) {
 #endif
 #if defined(HAL_DISABLE_DCACHE)
   SCB_DisableDCache();
+#endif
+#if defined(STM32H5)
+  stm32h5_mpu_init();
 #endif
 #if defined(STM32H7)
 
@@ -279,20 +305,14 @@ void __late_init(void) {
   halInit();
   chSysInit();
 
-  /* Copy the MCU UID. Copy in word chunks to avoid any flash exceptions.*/
-#if defined(STM32_HAS_ICACHE)
-#if STM32_HAS_ICACHE
-  icache_deinit();
-#endif
-#endif
-  uint32_t *uid = (uint32_t *)UDID_START;
-  for (int i = 0; i < STM32_UID_SIZE; i++) {
+  // copy the MCU UID a word at a time, a byte read of it is a bus fault on H5
+  const uint32_t *uid = (const uint32_t *)UDID_START;
+  for (uint8_t i = 0; i < STM32_UID_SIZE; i++) {
     DEV_UDID[i] = uid[i];
   }
-#if defined(STM32_HAS_ICACHE)
-#if STM32_HAS_ICACHE
+#if defined(STM32H5)
+  // ChibiOS does not enable the ICACHE on H5
   icache_init();
-#endif
 #endif
 
   /*

@@ -211,7 +211,7 @@ void stm32_disable_cm4_core(void);
 #ifndef STM32_UID_SIZE
 #define STM32_UID_SIZE 3
 #endif
-// copy of device UID to avoid icache errors on startup
+// copy of device UID, some MCUs cannot read the original a byte at a time
 extern uint32_t DEV_UDID[STM32_UID_SIZE];
 
 #ifdef __cplusplus
