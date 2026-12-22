@@ -554,7 +554,13 @@ void UARTDriver::rx_irq_cb(void* self)
     if (!uart_drv->rx_dma_enabled) {
         return;
     }
+#if defined(STM32_DMA3_PRESENT)
+    // stopping a GPDMA channel does not raise a completion interrupt,
+    // so collect the data here
+    rxbuff_full_irq(self, 0);
+#else
     uart_drv->dma_rxdma_disable_on_idle();
+#endif
 #endif // HAL_USE_SERIAL
 }
 #endif
@@ -1669,13 +1675,13 @@ bool UARTDriver::_set_options(uint16_t options)
             half_duplex = true;
         }
 #ifndef HAL_UART_NODMA
-#if defined(STM32_DMA3_PRESENT)
-        dma3ChannelDisable(rxdma);
-#else
         if (rx_dma_enabled && rxdma) {
+#if defined(STM32_DMA3_PRESENT)
+            dma3ChannelDisable(rxdma);
+#else
             dmaStreamDisable(rxdma);
-        }
 #endif
+        }
 #endif
         // force DMA off when using half-duplex as the timing may affect other devices
         // sharing the DMA channel
@@ -1882,6 +1888,7 @@ void UARTDriver::dma_rxdma_enable()
 
     dma3ChannelSetupTransfer(rxdma,
         STM32_DMA3_CCR_DTEIE | STM32_DMA3_CCR_TCIE,
+        STM32_DMA3_CTR1_SAP_PER | STM32_DMA3_CTR1_DAP_MEM |
         STM32_DMA3_CTR1_DINC | STM32_DMA3_CTR1_DDW_BYTE | STM32_DMA3_CTR1_SDW_BYTE,
         STM32_DMA3_CTR2_REQSEL(sdef.dma_rx_channel_id),
         RX_BOUNCE_BUFSIZE,
@@ -1897,8 +1904,10 @@ void UARTDriver::dma_txdma_start(uint16_t n)
     stm32_cacheBufferFlush(tx_bounce_buf, n);
     dma3ChannelSetupTransfer(txdma,
         STM32_DMA3_CCR_DTEIE | STM32_DMA3_CCR_TCIE,
+        STM32_DMA3_CTR1_SAP_MEM | STM32_DMA3_CTR1_DAP_PER |
         STM32_DMA3_CTR1_SINC | STM32_DMA3_CTR1_DDW_BYTE | STM32_DMA3_CTR1_SDW_BYTE,
-        STM32_DMA3_CTR2_REQSEL(sdef.dma_tx_channel_id),
+        // the request comes from the destination
+        STM32_DMA3_CTR2_REQSEL(sdef.dma_tx_channel_id) | STM32_DMA3_CTR2_DREQ,
         n,
         tx_bounce_buf,
         &((SerialDriver*)sdef.serial)->usart->TDR,
@@ -1908,9 +1917,7 @@ void UARTDriver::dma_txdma_start(uint16_t n)
 
 void UARTDriver::dma_rxdma_irq_handler()
 {
-    size_t remaining = dma3ChannelGetTransactionSize(rxdma);
-    uint16_t len = RX_BOUNCE_BUFSIZE - remaining;
-    dma3ChannelDisable(rxdma);
+    const uint16_t len = RX_BOUNCE_BUFSIZE - dma3ChannelDisable(rxdma);
     dma_rxdma_enable(); // Restart with the other buffer
 
     if (len > 0) {
@@ -1932,10 +1939,6 @@ void UARTDriver::dma_txdma_irq_handler(uint32_t csr)
     chEvtSignalI(uart_thread_ctx, EVT_TRANSMIT_DMA_COMPLETE);
 }
 
-void UARTDriver::dma_rxdma_disable_on_idle() {
-    dma3ChannelDisable(rxdma);
-}
-
 void UARTDriver::dma_txdma_disable() {
     dma3ChannelDisable(txdma);
 }
@@ -1948,7 +1951,7 @@ uint16_t UARTDriver::dma_rxdma_get_remaining() {
     return dma3ChannelGetTransactionSize(rxdma);
 }
 
-#else 
+#else
 // =================== DMAv2 (e.g., F4/F7/H7) IMPLEMENTATIONS ===================
 
 void UARTDriver::dma_rxdma_alloc()

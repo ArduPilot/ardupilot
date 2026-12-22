@@ -312,12 +312,14 @@ private:
 #else
     void dma_txdma_irq_handler(uint32_t flags);
 #endif
+#if !defined(STM32_DMA3_PRESENT)
     void dma_rxdma_disable_on_idle();
+#endif
     void dma_txdma_disable();
     uint16_t dma_txdma_get_remaining();
+    uint16_t dma_rxdma_get_remaining();
 #endif
 
-    uint16_t dma_rxdma_get_remaining();
 protected:
     void _begin(uint32_t b, uint16_t rxS, uint16_t txS) override;
     void _end() override;
