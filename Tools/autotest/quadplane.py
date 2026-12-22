@@ -1212,6 +1212,49 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
         self.set_parameter("FFT_ENABLE", 0)
         self.reboot_sitl()
 
+    def StoppedMotorVibration(self):
+        '''SITL motor vibration must stop with the motors, not freeze as a gyro bias'''
+        self.set_parameters({
+            # the vibration amplitude is scaled by SIM_GYR1_RND
+            "SIM_GYR1_RND": 20,
+            "SIM_VIB_MOT_MAX": 350,
+        })
+        self.reboot_sitl()
+
+        # take off in VTOL, then fly away as a plane so the lift motors stop
+        self.takeoff(50, mode="QHOVER", timeout=120)
+        self.set_rc(3, 1800)
+        self.change_mode("FBWA")
+        thr_min_pwm = self.get_parameter("Q_M_PWM_MIN")
+        self.wait_servo_channel_value(5,
+                                      thr_min_pwm,
+                                      timeout=30,
+                                      comparator=operator.eq)
+        self.delay_sim_time(10, reason="settle into level forward flight")
+
+        # in steady level flight the gyros must average to about zero.  A
+        # stopped motor used to keep its last vibration phase, which added
+        # a constant offset of 15 deg/s or more to every gyro axis
+        samples = 200
+        total = [0.0, 0.0, 0.0]
+        for i in range(samples):
+            m = self.assert_receive_message('RAW_IMU')
+            total[0] += m.xgyro
+            total[1] += m.ygyro
+            total[2] += m.zgyro
+        # RAW_IMU gyro is in mrad/s
+        mean = [t / samples * 0.001 for t in total]
+        self.progress("Mean gyro in level flight: %s rad/s" % mean)
+        max_bias = 0.05  # rad/s, about 3 deg/s
+        for axis, value in zip("xyz", mean):
+            if abs(value) > max_bias:
+                raise NotAchievedException(
+                    "Stopped motors still bias the %s gyro by %f rad/s" % (axis, value))
+
+        self.set_rc(3, 1000)
+        self.change_mode("QLAND")
+        self.wait_disarmed(timeout=120)
+
     def PIDTuning(self):
         '''Test PID Tuning'''
         self.change_mode("FBWA") # we don't update PIDs in MANUAL
@@ -5216,6 +5259,7 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             self.Mission,
             self.Weathervane,
             self.GyroFFT,
+            self.StoppedMotorVibration,
             self.Tailsitter,
             self.TailsitterTransition,
             self.ICEngineRPMGovernor,
