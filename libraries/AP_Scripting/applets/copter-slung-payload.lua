@@ -159,15 +159,15 @@ end
 -- returns true if the message was from the payload and updates payload_loc, payload_vel, payload_acc and payload_loc_update_ms
 function handle_global_position_int(msg)
     -- check if message is from the correct system id
-    if (SLUP_SYSID:get() > 0 and msg.sysid ~= SLUP_SYSID:get()) then
+    if (SLUP_SYSID:get() > 0 and msg.header.sysid ~= SLUP_SYSID:get()) then
         return false
     end
 
     -- lock onto the first matching system id
     if payload_sysid == nil then
-        payload_sysid = msg.sysid
-        gcs:send_text(MAV_SEVERITY.INFO, string.format("%s found sysid:%d", TEXT_PREFIX_STR, msg.sysid))
-    elseif payload_sysid ~= msg.sysid then
+        payload_sysid = msg.header.sysid
+        gcs:send_text(MAV_SEVERITY.INFO, string.format("%s found sysid:%d", TEXT_PREFIX_STR, msg.header.sysid))
+    elseif payload_sysid ~= msg.header.sysid then
         return false
     end
 
@@ -321,20 +321,20 @@ function update()
 
     -- consume all available mavlink messages
     local payload_update_received = false
-    local msg
+    local frame
     repeat
-        msg, _ = mavlink:receive_chan()
-        if (msg ~= nil) then
-            local parsed_msg = mavlink_msgs.decode(msg, msg_map)
+        frame = mavlink:receive_message()
+        if (frame ~= nil) then
+            local parsed_msg = mavlink_msgs.decode_frame(frame, msg_map)
             if (parsed_msg ~= nil) then
-                if parsed_msg.msgid == GLOBAL_POSITION_INT_ID then
+                if parsed_msg.header.msgid == GLOBAL_POSITION_INT_ID then
                     if handle_global_position_int(parsed_msg) then
                         payload_update_received = true
                     end
                 end
             end
         end
-    until msg == nil
+    until frame == nil
 
     -- warn user on loss of recovery of telemetry from payload
     local payload_timeout = millis() - payload_loc_update_ms > PAYLOAD_UPDATE_TIMEOUT_MS
