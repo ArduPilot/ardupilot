@@ -1606,6 +1606,12 @@ void GCS_MAVLINK::update_send()
     uint32_t retry_deferred_body_start = AP_HAL::micros();
 #endif
 
+#if AP_MAVLINK_SIGNING_ENABLED
+    // the stored timestamp is what stops old signed packets being
+    // replayed after power loss.  This does its own rate-limiting.
+    save_signing_timestamp(false);
+#endif  // AP_MAVLINK_SIGNING_ENABLED
+
     // check for any in-progress tasks; check_tasks does its own rate-limiting
     GCS_MAVLINK_InProgress::check_tasks();
 
@@ -1858,9 +1864,6 @@ void GCS_MAVLINK::send_message(enum ap_message id)
 #if HAL_HIGH_LATENCY2_ENABLED
     case MSG_HIGH_LATENCY2:
 #endif
-#if AP_MAVLINK_SIGNING_ENABLED
-        save_signing_timestamp(false);
-#endif // AP_MAVLINK_SIGNING_ENABLED
         // update the mask of all streaming channels
         if (is_streaming()) {
             GCS_MAVLINK::chan_is_streaming |= (1U<<(chan-MAVLINK_COMM_0));
