@@ -14,6 +14,8 @@ HERE = Path(__file__).resolve().parents[1]
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 
+import gen_board  # noqa: E402
+
 from launch import clean_monitor_text  # noqa: E402
 from process_utils import terminate_process_group  # noqa: E402
 
@@ -224,3 +226,18 @@ def test_rejected_write(renode):
     lines = lines_of(output)
     assert 'FF FF' in lines, output
     assert '55 55' in lines, output
+
+
+def test_generated_board_has_the_page_eeprom(tmp_path):
+    generated = gen_board.generate(
+        ROOT, 'MatekH743', tmp_path / 'generated', state_dir=tmp_path,
+        extra_hwdef=HERE / 'tests' / 'MatekH743-pageeeprom.hwdef')
+    repl = generated['repl'].read_text()
+    assert generated['has_page_eeprom'], generated['warnings']
+    assert 'pgeeprom: Miscellaneous.AP_M95P @ spi3Mux' in repl, repl
+    assert str(tmp_path / gen_board.PAGE_EEPROM_IMAGE) in repl, repl
+
+    plain = gen_board.generate(
+        ROOT, 'MatekH743', tmp_path / 'plain', state_dir=tmp_path)
+    assert not plain['has_page_eeprom']
+    assert 'AP_M95P' not in plain['repl'].read_text()

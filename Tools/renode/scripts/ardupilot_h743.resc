@@ -74,6 +74,7 @@ include $repo/Tools/renode/peripherals/sensors/AP_LTMOutput.cs
 include $repo/Tools/renode/peripherals/sensors/AP_DevoOutput.cs
 include $repo/Tools/renode/peripherals/sensors/AP_FrSkyDOutput.cs
 include $repo/Tools/renode/peripherals/storage/AP_RAMTRON.cs
+include $repo/Tools/renode/peripherals/storage/AP_M95P.cs
 
 include $repo/Tools/renode/peripherals/sensors/AP_SPIBarometer.cs
 include $repo/Tools/renode/peripherals/common/AP_MAX7456.cs
