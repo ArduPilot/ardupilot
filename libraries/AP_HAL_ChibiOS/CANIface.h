@@ -41,7 +41,7 @@
 #pragma once
 
 #include "AP_HAL_ChibiOS.h"
-# if defined(STM32H7XX) || defined(STM32G4)
+# if defined(STM32H7XX) || defined(STM32G4) || defined(STM32H5)
 #include "CANFDIface.h"
 # else
 #if HAL_NUM_CAN_IFACES
@@ -237,4 +237,4 @@ protected:
     }
 };
 #endif //HAL_NUM_CAN_IFACES
-#endif //# if defined(STM32H7XX) || defined(STM32G4)
+#endif //# if defined(STM32H7XX) || defined(STM32G4) || defined(STM32H5)

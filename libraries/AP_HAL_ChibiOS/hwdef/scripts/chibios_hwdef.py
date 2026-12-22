@@ -760,7 +760,7 @@ class ChibiOSHWDef(hwdef.HWDef):
 
     def enable_can(self, f):
         '''setup for a CAN enabled board'''
-        if self.mcu_series.startswith("STM32H7") or self.mcu_series.startswith("STM32G4"):
+        if self.mcu_series.startswith(("STM32H7", "STM32G4", "STM32H5")):
             prefix = "FDCAN"
             cast = "CanType"
         else:

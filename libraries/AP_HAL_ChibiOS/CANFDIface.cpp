@@ -49,7 +49,7 @@
 #include <AP_CANManager/AP_CANManager.h>
 #include <AP_Common/ExpandingString.h>
 
-# if defined(STM32H7XX) || defined(STM32G4)
+# if defined(STM32H7XX) || defined(STM32G4) || defined(STM32H5)
 #include "CANFDIface.h"
 
 #define FDCAN1_IT0_IRQHandler      STM32_FDCAN1_IT0_HANDLER
@@ -69,7 +69,7 @@
 #define FDCAN_TX_FIFO_BUFFER_SIZE 126U      //7 Frames
 #define MESSAGE_RAM_END_ADDR 0x4000B5FC
 
-#elif defined(STM32G4)
+#elif defined(STM32G4) || defined(STM32H5)
 #define MAX_FILTER_LIST_SIZE 80U            //80 element Standard Filter List elements or 40 element Extended Filter List
 #define FDCAN_NUM_RXFIFO0_SIZE 104U         //26 Frames
 #define FDCAN_TX_FIFO_BUFFER_SIZE 128U      //32 Frames
@@ -602,13 +602,13 @@ bool CANIface::init(const uint32_t bitrate, const uint32_t fdbitrate)
                 FDCAN_IE_RF0FE |  // Rx FIFO 0 FIFO Full
                 FDCAN_IE_RF1NE |  // RX FIFO 1 new message
                 FDCAN_IE_RF1FE;   // Rx FIFO 1 FIFO Full
-#if defined(STM32G4)
+#if defined(STM32G4) || defined(STM32H5)
     can_->ILS = FDCAN_ILS_PERR | FDCAN_ILS_SMSG;
 #else
     can_->ILS = FDCAN_ILS_TCL | FDCAN_ILS_BOE;  //Set Line 1 for Transmit Complete Event Interrupt and Bus Off Interrupt
 #endif
     // And Busoff error
-#if defined(STM32G4)
+#if defined(STM32G4) || defined(STM32H5)
     can_->TXBTIE = 0x7;
 #else
     can_->TXBTIE = 0xFFFFFFFF;
@@ -642,7 +642,7 @@ void CANIface::clear_rx()
 
 void CANIface::setupMessageRam()
 {
-#if defined(STM32G4)
+#if defined(STM32G4) || defined(STM32H5)
     const uint32_t base = SRAMCAN_BASE + FDCAN_MESSAGERAM_STRIDE * can_interfaces[self_index_];
     memset((void*)base, 0, FDCAN_MESSAGERAM_STRIDE);
     MessageRam_.StandardFilterSA = base;
@@ -718,7 +718,7 @@ bool CANIface::readRxFIFO(uint8_t fifo_index)
     uint32_t index;
     uint64_t timestamp_us = AP_HAL::micros64();
     if (fifo_index == 0) {
-#if !defined(STM32G4)
+#if !defined(STM32G4) && !defined(STM32H5)
         //Check if RAM allocated to RX FIFO
         if ((can_->RXF0C & FDCAN_RXF0C_F0S) == 0) {
             return false;
@@ -736,7 +736,7 @@ bool CANIface::readRxFIFO(uint8_t fifo_index)
             frame_ptr = (uint32_t *)(MessageRam_.RxFIFO0SA + (index * FDCAN_FRAME_BUFFER_SIZE * 4));
         }
     } else if (fifo_index == 1) {
-#if !defined(STM32G4)
+#if !defined(STM32G4) && !defined(STM32H5)
         //Check if RAM allocated to RX FIFO
         if ((can_->RXF1C & FDCAN_RXF1C_F1S) == 0) {
             return false;
@@ -855,7 +855,7 @@ void CANIface::pollErrorFlags()
 
 bool CANIface::canAcceptNewTxFrame() const
 {
-#if !defined(STM32G4)
+#if !defined(STM32G4) && !defined(STM32H5)
     //Check if Tx FIFO is allocated
     if ((can_->TXBC & FDCAN_TXBC_TFQS) == 0) {
         return false;
@@ -1086,6 +1086,6 @@ extern "C"
     
 } // extern "C"
 
-#endif //defined(STM32H7XX) || defined(STM32G4)
+#endif //defined(STM32H7XX) || defined(STM32G4) || defined(STM32H5)
 
 #endif //HAL_NUM_CAN_IFACES

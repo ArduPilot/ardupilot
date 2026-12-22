@@ -49,7 +49,7 @@
 #include <AP_CANManager/AP_CANManager.h>
 #include <AP_Common/ExpandingString.h>
 
-# if !defined(STM32H7XX) && !defined(STM32G4)
+# if !defined(STM32H7XX) && !defined(STM32G4) && !defined(STM32H5)
 #include "CANIface.h"
 
 /* STM32F3's only CAN inteface does not have a number. */
