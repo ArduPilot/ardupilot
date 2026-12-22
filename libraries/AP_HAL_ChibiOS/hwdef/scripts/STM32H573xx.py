@@ -52,7 +52,6 @@ mcu = {
     'DEFINES' : {
         'HAL_HAVE_HARDWARE_DOUBLE' : '0',
         'STM32H5' : '1',
-        'AP_FASTBOOT_ENABLED' : '0',
     }
 }
 
