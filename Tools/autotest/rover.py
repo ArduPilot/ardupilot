@@ -4726,6 +4726,36 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
 
         self.disarm_vehicle()
 
+    def RTLHoldOnArrival(self):
+        '''check RTL_OPTIONS and SRTL_OPTIONS switch to Hold on arrival'''
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        # each option should only affect its own mode
+        for (mode, rtl_options, srtl_options, mode_after) in (
+                ("RTL", 0, 1, "RTL"),
+                ("RTL", 1, 0, "HOLD"),
+                ("SMART_RTL", 1, 0, "SMART_RTL"),
+                ("SMART_RTL", 0, 1, "HOLD"),
+        ):
+            self.start_subtest("%s with RTL_OPTIONS=%u SRTL_OPTIONS=%u" % (mode, rtl_options, srtl_options))
+            self.set_parameters({
+                "RTL_OPTIONS": rtl_options,
+                "SRTL_OPTIONS": srtl_options,
+            })
+            self.change_mode("ACRO")
+            self.set_rc(3, 1600)
+            self.wait_distance_to_home(10, 100, timeout=60)
+            self.set_rc(3, 1500)
+            self.context_push()
+            self.context_collect('STATUSTEXT')
+            self.change_mode(mode)
+            self.wait_statustext("Reached destination", check_context=True, timeout=120)
+            self.context_pop()
+            self.delay_sim_time(2, reason="allow time for mode change")
+            self.wait_heartbeat()
+            self.assert_mode(mode_after)
+        self.disarm_vehicle()
+
     def MotorTest(self):
         '''Motor Test triggered via mavlink'''
         magic_throttle_value = 1812
@@ -8690,6 +8720,7 @@ return update()
             self.AuxModeSwitch,
             self.DriveRTL,
             self.SmartRTL,
+            self.RTLHoldOnArrival,
             self.DriveSquare,
             self.SIMCompare,
             self.DriveMission,
