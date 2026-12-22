@@ -56,6 +56,9 @@ void ModeSmartRTL::update()
                     // if not more points, we have reached home
                     GCS_SEND_TEXT(MAV_SEVERITY_INFO, "Reached destination");
                     smart_rtl_state = SmartRTLState::StopAtHome;
+                    if (g2.smart_rtl.hold_on_arrival()) {
+                        rover.set_mode(rover.mode_hold, ModeReason::MISSION_END);
+                    }
                     break;
                 } else {
                     // peek at the next point.  this can fail if the IO task currently has the path semaphore

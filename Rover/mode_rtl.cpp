@@ -38,6 +38,9 @@ void ModeRTL::update()
         if (send_notification) {
             send_notification = false;
             GCS_SEND_TEXT(MAV_SEVERITY_INFO, "Reached destination");
+            if (hold_on_arrival() && rover.set_mode(rover.mode_hold, ModeReason::MISSION_END)) {
+                return;
+            }
         }
 
         // we have reached the destination
@@ -75,6 +78,11 @@ bool ModeRTL::get_desired_location(Location& destination) const
 bool ModeRTL::reached_destination() const
 {
     return g2.wp_nav.reached_destination();
+}
+
+bool ModeRTL::hold_on_arrival() const
+{
+    return (g.rtl_options.get() & uint32_t(Options::HoldOnArrival)) != 0;
 }
 
 // set desired speed in m/s
