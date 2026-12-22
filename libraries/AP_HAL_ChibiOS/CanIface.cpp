@@ -491,6 +491,9 @@ void CANIface::handleRxInterrupt(uint8_t fifo_index, uint64_t timestamp_us)
     }
 
     frame.dlc = rf.RDTR & 15;
+    if (frame.dlc > AP_HAL::CANFrame::NonFDCANMaxDataLen) {
+        frame.dlc = AP_HAL::CANFrame::NonFDCANMaxDataLen;
+    }
 
     frame.data[0] = uint8_t(0xFF & (rf.RDLR >> 0));
     frame.data[1] = uint8_t(0xFF & (rf.RDLR >> 8));
