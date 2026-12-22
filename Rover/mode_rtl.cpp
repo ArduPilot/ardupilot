@@ -37,7 +37,7 @@ void ModeRTL::update()
         // send notification
         if (send_notification) {
             send_notification = false;
-            GCS_SEND_TEXT(MAV_SEVERITY_INFO, "Reached destination");
+            GCS_SEND_TEXT(MAV_SEVERITY_NOTICE, "Reached destination");
             if (hold_on_arrival() && rover.set_mode(rover.mode_hold, ModeReason::MISSION_END)) {
                 return;
             }
