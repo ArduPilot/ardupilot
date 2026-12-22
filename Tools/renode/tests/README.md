@@ -44,6 +44,22 @@ recovery with ChibiOS UART ownership checks. Build MatekH743 Copter first:
 Tools/renode/tests/test_serial_passthru.py --renode build/renode/renode
 ```
 
+`test_sdcard_fault.py` runs CubeOrangePlus QuadPlane with a failing microSD
+card. The card either never returns data (`read`) or never takes data
+(`write`).
+
+- `boot-read`, `boot-write`: the card fails from power-up. The vehicle must
+  finish booting and keep running without a reboot or a main loop stall
+  over 10 s.
+
+The test builds the same QuadPlane firmware as `test_physics_flight.py
+quadplane`; pass `--skip-build` to reuse it:
+
+```sh
+Tools/renode/tests/test_sdcard_fault.py --renode build/renode/renode
+Tools/renode/tests/test_sdcard_fault.py boot-write --skip-build
+```
+
 `test_bdshot.py` checks bidirectional DShot telemetry with the built-in
 AM32-style ESCs: all four answering, only one answering, one that is silent
 and then starts answering, and extended telemetry (EDT). Build
