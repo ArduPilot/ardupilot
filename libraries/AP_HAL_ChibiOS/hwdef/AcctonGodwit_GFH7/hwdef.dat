@@ -166,11 +166,13 @@ SPIDEV icm42688 SPI4 DEVID1 GYRO1_CS MODE3 1*MHZ 8*MHZ
 # alternative to icm42688 at IMU0, using the same SPI bus and CS line
 SPIDEV lsm6dsv_1 SPI4 DEVID2 GYRO1_CS MODE3 1*MHZ 8*MHZ
 SPIDEV lsm6dsv  SPI2 DEVID1 GYRO2_CS MODE3 1*MHZ 8*MHZ
-# IMU0 is populated with either an ICM-42688-P or an LSM6DSK320X. INSTANCE:0
-# makes the LSM6DSK320X probe run only if the ICM-42688-P was not found, so
-# the IMU on SPI4 is always instance 0. The second IMU is always probed.
-IMU Invensensev3 SPI:icm42688  ROTATION_ROLL_180_YAW_270 INSTANCE:0
-IMU LSM6DSV      SPI:lsm6dsv_1 ROTATION_ROLL_180_YAW_270 INSTANCE:0
+# SPI4 (GYRO1_CS) is populated with either an ICM-42688-P or an LSM6DSK320X;
+# the SPI4 lines come first so it is instance 0 when present. Only the fitted
+# part matches WHOAMI while the other fails cleanly. Probing without INSTANCE
+# ensures SPI2 is still probed on single-IMU builds or if SPI4 fails. Every
+# line takes one INS_ENABLE_MASK bit (0: icm42688, 1: lsm6dsv_1, 2: lsm6dsv).
+IMU Invensensev3 SPI:icm42688  ROTATION_ROLL_180_YAW_270
+IMU LSM6DSV      SPI:lsm6dsv_1 ROTATION_ROLL_180_YAW_270
 IMU LSM6DSV      SPI:lsm6dsv   ROTATION_ROLL_180
 
 define HAL_INS_HIGHRES_SAMPLE 1
