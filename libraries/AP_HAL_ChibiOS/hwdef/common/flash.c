@@ -245,6 +245,21 @@ static void stm32_flash_wait_idle(void)
 #endif
 }
 
+#if defined(STM32H5)
+/*
+  drop the contents of the ICACHE. It holds data reads of flash as well
+  as instructions, so without this a read after an erase or a write can
+  return the old contents
+ */
+static void stm32_flash_invalidate_icache(void)
+{
+    ICACHE->CR |= ICACHE_CR_CACHEINV;
+    while (ICACHE->SR & ICACHE_SR_BUSYF) {
+        // nop
+    }
+}
+#endif
+
 static void stm32_flash_clear_errors(void)
 {
 #if defined(STM32H7)
@@ -660,6 +675,11 @@ bool stm32_flash_erasepage(uint32_t page)
     stm32_flash_wait_idle();
 
     stm32_cacheBufferInvalidate((void*)stm32_flash_getpageaddr(page), stm32_flash_getpagesize(page));
+#if defined(STM32H5)
+    // a write fails with a sequence error if SER is still set
+    FLASH->NSCR &= ~FLASH_CR_SER;
+    stm32_flash_invalidate_icache();
+#endif
 
     stm32_flash_lock();
 #if STM32_FLASH_DISABLE_ISR
@@ -822,6 +842,8 @@ static bool stm32_flash_write_h5(uint32_t addr, const void *buf, uint32_t count)
 
         // The PG bit is not automatically cleared, so we do it manually.
         FLASH->NSCR &= ~FLASH_CR_PG;
+
+        stm32_flash_invalidate_icache();
 
         // Verify the written data
         if (memcmp((const void*)addr, b, 16) != 0) {
