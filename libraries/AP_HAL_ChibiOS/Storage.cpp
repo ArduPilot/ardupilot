@@ -419,7 +419,7 @@ bool Storage::_flash_erase_sector(uint8_t sector)
 #if AP_FLASH_STORAGE_DOUBLE_PAGE
     sector *= 2;
 #endif
-#if HAL_USE_SERIAL_USB == TRUE && !defined(RP2350)
+#if HAL_USE_SERIAL_USB == TRUE
     // Erasing a sector holds interrupts disabled, and will also stall the MCU
     // if that sector is in the same flash bank as the running code. Detach
     // during the erase if the host is still enumerating.
@@ -448,7 +448,7 @@ bool Storage::_flash_erase_sector(uint8_t sector)
         }
         hal.scheduler->delay(1);
     }
-#if HAL_USE_SERIAL_USB == TRUE && !defined(RP2350)
+#if HAL_USE_SERIAL_USB == TRUE
     if (reconnect_usb) {
         usbConnectBus(usbp);
     }
