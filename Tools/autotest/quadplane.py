@@ -4270,7 +4270,14 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
         self.set_rc(9, 1000)
         self.wait_servo_channel_value(3, 1550, comparator=operator.gt, timeout=10)
 
-        self.progress("Checking motors stop on disarm")
+        self.progress("Checking motors stop on disarm without throttle slew")
+        self.change_mode('FBWB')
+        self.delay_sim_time(5, reason="recover")
+        self.wait_servo_channel_value(3, 1300, comparator=operator.gt, timeout=30)
+        self.set_parameters({
+            "Q_OPTIONS": 1 << 21,  # tilt up when disarmed
+            "THR_SLEWRATE": 5,
+        })
         self.disarm_vehicle(force=True)
         self.wait_servo_channel_value(3, 1000)
         self.wait_servo_channel_value(5, 1000)
