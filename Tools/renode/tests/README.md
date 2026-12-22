@@ -61,6 +61,11 @@ it is first used (`slow-start`).
 - `boot-slow-start`: the card answers only 1400 ms after the first command,
   when the storage backup has stopped trying to mount it. As for
   `boot-slowdown`, with default parameters.
+- `crashdump-failing-card`: the firmware crashes and reboots, then the card
+  stops answering. The crash dump on the card must refuse arming until it is
+  acknowledged with `ARMING_CRSDP_IGN`, also while the card is not
+  answering; after that it must only be a warning. The acknowledgement must
+  survive the card failing and coming back, and the dump must then be readable.
 - `ground-write`: the card stops taking data while the vehicle logs on the
   ground (`LOG_DISARMED`). Log list requests must not stall the main loop for
   more than 10 s, report a deadlock or an internal error, or cause a reboot.

@@ -19,6 +19,11 @@ boot-slowdown        the card works only with BRD_SD_SLOWDOWN set; as above,
                      and the message interval files on it must be used
 boot-slow-start      the card answers only 1400 ms after it is first used; as
                      for boot-slowdown
+crashdump-failing-card
+                     the firmware crashes, then the card stops answering; the
+                     crash dump on the card must still refuse arming, and an
+                     acknowledgement must be kept while the card is gone and
+                     when it comes back
 ground-write         the card stops taking data while the vehicle logs on the
                      ground; log list requests must not stall the main loop
                      for over 10 s, report a deadlock or cause a reboot
@@ -30,6 +35,7 @@ flight-write         keeps its main loop running throughout, and still
 import argparse
 import os
 import re
+import struct
 import subprocess
 import sys
 import time
@@ -43,6 +49,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import fat_image  # noqa: E402
+import test_crashdump  # noqa: E402
 import test_mission as common  # noqa: E402
 import test_physics_flight as flight  # noqa: E402
 
@@ -61,9 +68,10 @@ FLIGHT_SCENARIOS = {
     'flight-read': 'ReadFault',
     'flight-write': 'WriteFault',
 }
+CRASHDUMP_SCENARIO = 'crashdump-failing-card'
 GROUND_FAULT_SCENARIO = 'ground-write'
-SCENARIOS = (list(BOOT_SCENARIOS) + [GROUND_FAULT_SCENARIO] +
-             list(FLIGHT_SCENARIOS))
+SCENARIOS = (list(BOOT_SCENARIOS) + [CRASHDUMP_SCENARIO] +
+             [GROUND_FAULT_SCENARIO] + list(FLIGHT_SCENARIOS))
 # vehicle time to keep requesting the log list once the card failed
 GROUND_FAULT_MS = 60000
 LOG_LIST_INTERVAL_MS = 2000
@@ -92,6 +100,8 @@ INTERVAL_FILE_LINE = '%u 1000\n' % INTERVAL_FILE_MESSAGE_ID
 MIN_INTERVAL_FILE_MESSAGES = 10
 # vehicle time by which a boot has completed, with or without a card
 BOOTED_MS = 25000
+# vehicle time for the firmware to notice that the card failed or came back
+CARD_CHANGE_MS = 15000
 TAKEOFF_ALTITUDE = 40
 FAULT_ALTITUDE = 10
 # longest gap between ATTITUDE messages, which the main loop sends; a main
@@ -330,6 +340,128 @@ class Vehicle:
     def run_until(self, boot_ms):
         while self.boot_ms < boot_ms:
             self.recv(['STATUSTEXT'])
+
+    def crash(self):
+        '''Crash the firmware and reconnect once it has rebooted.'''
+        crashed_ms = self.boot_ms
+        test_crashdump.send_crashdump(self.connection, 'hardfault')
+        while time.monotonic() < self.deadline:
+            # the connection doesn't recover reliably from a reboot
+            time.sleep(1)
+            self.connection.close()
+            self.connect()
+            try:
+                while self.recv([], time.monotonic() + 20).get_type() != 'SYSTEM_TIME':
+                    pass
+            except RuntimeError:
+                common.check_process(self.renode, self.log_path)
+                continue
+            if self.boot_ms < crashed_ms:
+                print('%s: rebooted after the crash' % self.name, flush=True)
+                return
+        raise RuntimeError('%s: no reboot after the crash' % self.name)
+
+    def set_card_unresponsive(self, unresponsive):
+        monitor(self.client, 'sysbus.sdmmc Unresponsive %s' % str(unresponsive).lower())
+
+    def acknowledge_dump(self):
+        common.set_parameter(self.connection, self.renode, self.log_path,
+                             'ARMING_CRSDP_IGN', 1, timeout=60)
+
+    def dump_acknowledged(self):
+        self.connection.mav.param_request_read_send(
+            self.connection.target_system, self.connection.target_component,
+            b'ARMING_CRSDP_IGN', -1)
+        while True:
+            message = self.recv(['PARAM_VALUE'])
+            if (message.get_type() == 'PARAM_VALUE' and
+                    message.param_id == 'ARMING_CRSDP_IGN'):
+                return message.param_value == 1
+
+    def arming_texts(self):
+        '''Try to arm and return the texts sent in response.'''
+        self.connection.mav.command_long_send(
+            self.connection.target_system, self.connection.target_component,
+            mavutil.mavlink.MAV_CMD_COMPONENT_ARM_DISARM, 0, 1, 0, 0, 0, 0, 0, 0)
+        texts = []
+        end_ms = self.boot_ms + 5000
+        while self.boot_ms < end_ms:
+            message = self.recv(['STATUSTEXT'])
+            if message.get_type() == 'STATUSTEXT':
+                texts.append(message.text)
+        return texts
+
+    def dump_refuses_arming(self):
+        return 'Arm: ' + test_crashdump.CRASHDUMP_TEXT in self.arming_texts()
+
+    def dump_only_warns(self):
+        '''An acknowledged dump is still reported, but not as a failed check.'''
+        texts = self.arming_texts()
+        return (test_crashdump.CRASHDUMP_TEXT in texts and
+                'Arm: ' + test_crashdump.CRASHDUMP_TEXT not in texts)
+
+    def dump_readable(self):
+        '''Open the dump on the card with MAVLink FTP.'''
+        open_file_ro = 4
+        path = b'/APM/CrashDump.DAT'
+        # sequence, session, opcode, size, requested opcode, burst, pad, offset
+        request = struct.pack('<HBBBBBBI', 1, 0, open_file_ro, len(path), 0, 0, 0, 0) + path
+        self.connection.mav.file_transfer_protocol_send(
+            0, self.connection.target_system, self.connection.target_component,
+            request.ljust(251, b'\0'))
+        ack = 128
+        end_ms = self.boot_ms + CARD_CHANGE_MS
+        while self.boot_ms < end_ms:
+            message = self.recv(['FILE_TRANSFER_PROTOCOL'])
+            if message.get_type() == 'FILE_TRANSFER_PROTOCOL':
+                return message.payload[3] == ack and message.payload[5] == open_file_ro
+        return False
+
+
+def check_dump(vehicle, name, check):
+    check(not any(test_crashdump.CRASHDUMP_TEXT in text for text in vehicle.arming_texts()),
+          'dump reported before the crash')
+    vehicle.crash()
+    vehicle.run_until(BOOTED_MS)
+    check(vehicle.dump_refuses_arming(), 'dump does not refuse arming after the crash')
+    vehicle.set_card_unresponsive(True)
+    vehicle.run_until(vehicle.boot_ms + CARD_CHANGE_MS)
+    check_fault_triggered(vehicle.client, name)
+    check(vehicle.dump_refuses_arming(),
+          'dump does not refuse arming once the card failed')
+    vehicle.acknowledge_dump()
+    vehicle.run_until(vehicle.boot_ms + CARD_CHANGE_MS)
+    check(vehicle.dump_acknowledged(), 'acknowledgement lost')
+    check(vehicle.dump_only_warns(), 'acknowledged dump not reported as a warning')
+    vehicle.set_card_unresponsive(False)
+    vehicle.run_until(vehicle.boot_ms + CARD_CHANGE_MS)
+    # the dump size is kept in memory, so check the card itself
+    check(vehicle.dump_readable(), 'dump not readable when the card came back')
+    check(vehicle.dump_acknowledged(),
+          'acknowledgement lost when the card came back')
+    check(vehicle.dump_only_warns(),
+          'dump not reported as a warning when the card came back')
+
+
+def run_crashdump_scenario(args, root, name, output_dir):
+    failures = []
+
+    def check(passed, failure):
+        if not passed:
+            print('%s: %s' % (name, failure), flush=True)
+            failures.append(failure)
+
+    vehicle = Vehicle(args, root, name, output_dir)
+    try:
+        vehicle.connect()
+        vehicle.run_until(BOOTED_MS)
+        connect_monitor(vehicle.client, vehicle.renode, vehicle.log_path, vehicle.deadline)
+        check_dump(vehicle, name, check)
+    finally:
+        vehicle.close()
+    if failures:
+        raise RuntimeError('%s: %s' % (name, ', '.join(failures)))
+    print('%s: passed' % name, flush=True)
 
 
 def run_ground_fault_scenario(args, root, name, output_dir):
@@ -605,6 +737,9 @@ def main():
         try:
             if name in FLIGHT_SCENARIOS:
                 run_flight_scenario(args, root, name, output_dir)
+                continue
+            if name == CRASHDUMP_SCENARIO:
+                run_crashdump_scenario(args, root, name, output_dir)
                 continue
             if name == GROUND_FAULT_SCENARIO:
                 run_ground_fault_scenario(args, root, name, output_dir)
