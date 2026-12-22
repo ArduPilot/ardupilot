@@ -176,6 +176,9 @@ public:
     // return 1-sigma position and velocity uncertainty from the EKF state error covariance matrix P
     bool getPosVelUncertainty(float &pos_horiz_m, float &pos_vert_m, float &vel_m_s) const;
 
+    // return 6x6 NED position and velocity state error covariance matrix (row-major)
+    bool getPosVelCovarianceNED(float cov[36]) const;
+
     // get a source's velocity innovations
     // returns true on success and results are placed in innovations and variances arguments
     bool getVelInnovationsAndVariancesForSource(AP_NavEKF_Source::SourceXY source, Vector3f &innovations, Vector3f &variances) const WARN_IF_UNUSED;

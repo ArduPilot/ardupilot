@@ -494,6 +494,22 @@ bool NavEKF3_core::getPosVelUncertainty(float &pos_horiz_m, float &pos_vert_m, f
     return true;
 }
 
+// return 6x6 NED position and velocity state error covariance matrix (row-major)
+// states: [posN, posE, posD, velN, velE, velD] in m and m/s
+bool NavEKF3_core::getPosVelCovarianceNED(float cov[36]) const
+{
+    if (!statesInitialised) {
+        return false;
+    }
+    static constexpr uint8_t state_idx[6] = {7, 8, 9, 4, 5, 6};
+    for (uint8_t i = 0; i < 6; i++) {
+        for (uint8_t j = 0; j < 6; j++) {
+            cov[i * 6 + j] = (float)P[state_idx[i]][state_idx[j]];
+        }
+    }
+    return true;
+}
+
 // get a particular source's velocity innovations
 // returns true on success and results are placed in innovations and variances arguments
 bool NavEKF3_core::getVelInnovationsAndVariancesForSource(AP_NavEKF_Source::SourceXY source, Vector3f &innovations, Vector3f &variances) const
