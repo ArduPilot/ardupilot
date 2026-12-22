@@ -1854,6 +1854,19 @@ bool AP_AHRS::get_pos_vel_uncertainty(float &pos_horiz_m, float &pos_vert_m, flo
     }
 }
 
+// get 6x6 NED position and velocity state error covariance matrix (row-major)
+bool AP_AHRS::get_pos_vel_covariance_NED(float cov[36]) const
+{
+    switch (active_EKF_type()) {
+#if HAL_NAVEKF3_AVAILABLE
+    case EKFType::THREE:
+        return ekf3.EKF3.getPosVelCovarianceNED(cov);
+#endif
+    default:
+        return false;
+    }
+}
+
 // get a source's velocity innovations.  source should be from 0 to 7 (see AP_NavEKF_Source::SourceXY)
 // returns true on success and results are placed in innovations and variances arguments
 bool AP_AHRS::get_vel_innovations_and_variances_for_source(uint8_t source, Vector3f &innovations, Vector3f &variances) const
