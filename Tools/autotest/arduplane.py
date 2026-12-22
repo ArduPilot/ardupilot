@@ -8,6 +8,7 @@ import math
 import operator
 import os
 import re
+import shutil
 import signal
 import time
 
@@ -15694,6 +15695,191 @@ return update, 200
 
         self.reboot_sitl()
 
+    def ScriptedFigure8(self):
+        '''test the fw_figure8.lua example script'''
+        self.install_example_script_context("fw_figure8.lua")
+        # the script uses the MAVLink modules from the source tree
+        shutil.copytree(self.script_modules_source_path("MAVLink"),
+                        self.installed_script_module_path("MAVLink"))
+        self.context_get().installed_modules.append("MAVLink")
+
+        radius = 250
+        # the script uses these proportions of the inner lobe radius
+        offset = 0.2 * radius
+        radius2 = 0.65 * radius
+        alt = 120
+        self.set_parameters({
+            "SCR_ENABLE": 1,
+            "WP_LOITER_RAD": radius,
+            "SIM_WIND_SPD": 8,
+            "SIM_WIND_DIR": 270,
+        })
+
+        self.context_collect("STATUSTEXT")
+        self.reboot_sitl()
+        self.wait_text("FIG8: loaded", check_context=True)
+        self.set_parameters({
+            "FIG8_ENABLE": 1,
+            "FIG8_COUNT": 0,
+        })
+        self.wait_text("FIG8: ready", check_context=True)
+
+        target = self.offset_location_ne(self.home_position_as_location(), 500, 300)
+
+        figure_cmd = mavutil.mavlink.MAV_CMD_WAYPOINT_USER_1
+
+        def start_figure(frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT_INT, z=alt, **kwargs):
+            self.run_cmd_int(
+                figure_cmd,
+                x=int(target.lat * 1e7),
+                y=int(target.lng * 1e7),
+                z=z,
+                frame=frame,
+                **kwargs
+            )
+
+        self.start_subtest("Command is rejected on the ground")
+        start_figure(want_result=mavutil.mavlink.MAV_RESULT_TEMPORARILY_REJECTED)
+
+        # start above the target to exercise GUIDED descent slope handling
+        self.takeoff(alt=150, mode="TAKEOFF")
+
+        self.start_subtest("Reject a local frame")
+        start_figure(frame=mavutil.mavlink.MAV_FRAME_LOCAL_NED,
+                     want_result=mavutil.mavlink.MAV_RESULT_COMMAND_UNSUPPORTED_MAV_FRAME)
+        self.assert_mode_is("TAKEOFF")
+
+        self.start_subtest("Fly an unlimited figure with altitude relative to home")
+        start_figure()
+        self.wait_mode("GUIDED")
+        self.wait_text("FIG8: started", check_context=True)
+
+        def fly_figure(duration, max_passes=None):
+            '''fly until timeout, max_passes or the figure stops
+            return the distance range and bearing from the target
+            at the closest point of each close pass'''
+            dist_min = None
+            dist_max = None
+            pass_bearings = []
+            pass_min = None
+            pass_bearing = None
+            tstart = self.get_sim_time()
+            while self.get_sim_time_cached() - tstart < duration:
+                stop = next((t.text for t in self.context_collection("STATUSTEXT")
+                             if t.text.startswith("FIG8: stopped")), None)
+                if stop is not None:
+                    # the script completes the pattern just before the final crossing
+                    if pass_min is not None and stop.startswith("FIG8: stopped, complete"):
+                        pass_bearings.append(pass_bearing)
+                    break
+                m = self.assert_receive_message('GLOBAL_POSITION_INT')
+                loc = Location.latlon_only(m.lat * 1e-7, m.lon * 1e-7)
+                dist = self.get_distance(loc, target)
+                if dist_min is None or dist < dist_min:
+                    dist_min = dist
+                if dist_max is None or dist > dist_max:
+                    dist_max = dist
+                if dist < offset + 20:
+                    if pass_min is None or dist < pass_min:
+                        pass_min = dist
+                        pass_bearing = util.gps_bearing(target.lat, target.lng, loc.lat, loc.lng)
+                elif pass_min is not None and dist > offset + 60:
+                    pass_bearings.append(pass_bearing)
+                    pass_min = None
+                alt_error = m.relative_alt * 0.001 - alt
+                if abs(alt_error) > 5:
+                    raise NotAchievedException("Altitude error %.1fm" % alt_error)
+                if len(pass_bearings) == max_passes:
+                    break
+            self.progress("Close passes at %s" % ", ".join(["%.0f" % b for b in pass_bearings]))
+            return dist_min, dist_max, pass_bearings
+
+        def count_rotations(pass_bearings):
+            '''the figure is held still on the outer lobe and turns
+            clockwise by 120 degrees on the inner lobe'''
+            rotations = 0
+            total_rotation = 0
+            # each lap passes twice on one bearing, then the figure turns
+            for i, (b1, b2) in enumerate(zip(pass_bearings, pass_bearings[1:])):
+                step = (b2 - b1 + 180) % 360 - 180
+                if i % 2 == 0:
+                    good = abs(step) < 20
+                else:
+                    # the last pass is cut short when the figure completes
+                    good = abs(step - 120) < 30
+                    rotations += 1
+                if not good:
+                    raise NotAchievedException("Bad rotation of the figure %.0f at pass %u" % (step, i+1))
+                total_rotation += step
+                if (i + 1) % 6 == 0:
+                    if abs(total_rotation - 360) >= 30:
+                        raise NotAchievedException("Pattern rotated %.0f degrees" % total_rotation)
+                    total_rotation = 0
+            return rotations
+
+        # nine close passes take us one lap into the second pattern
+        self.wait_altitude(alt-3, alt+3, relative=True, timeout=200)
+        self.wait_text("FIG8: approaching first crossing", timeout=200, check_context=True)
+        self.wait_distance_to_location(target, 0, offset + 10, timeout=200)
+        dist_min, dist_max, pass_bearings = fly_figure(900, max_passes=9)
+        self.progress("Distance to target %.1fm to %.1fm" % (dist_min, dist_max))
+        if dist_min < offset - 8 or dist_min > offset + 8:
+            raise NotAchievedException("Bad closest approach %.1fm" % dist_min)
+        dist_max_expected = max(2 * radius - offset, 2 * radius2 + offset)
+        if abs(dist_max - dist_max_expected) > 15:
+            raise NotAchievedException("Bad maximum distance %.1fm" % dist_max)
+        if count_rotations(pass_bearings) < 4:
+            raise NotAchievedException("Figure did not continue into the second pattern")
+
+        self.start_subtest("New guided target stops the figure")
+        home = self.home_position_as_location()
+        self.run_cmd_int(
+            mavutil.mavlink.MAV_CMD_DO_REPOSITION,
+            p1=-1,
+            x=int(home.lat * 1e7),
+            y=int(home.lng * 1e7),
+            z=alt,
+            frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT_INT,
+        )
+        self.wait_text("FIG8: stopped, new guided target", check_context=True)
+        self.wait_distance_to_location(home, 0, 2 * radius, timeout=120)
+
+        self.start_subtest("Reuse the guided target and stop on mode change")
+        self.context_clear_collection("STATUSTEXT")
+        self.run_cmd_int(figure_cmd, x=0, y=0, z=0)
+        self.wait_text("FIG8: started", check_context=True)
+        self.wait_altitude(alt-5, alt+5, relative=True, minimum_duration=20)
+        self.change_mode("LOITER")
+        self.wait_text("FIG8: stopped, mode change", check_context=True)
+
+        self.start_subtest("Reject a zero target outside GUIDED")
+        self.run_cmd_int(figure_cmd, x=0, y=0, z=0, want_result=mavutil.mavlink.MAV_RESULT_DENIED)
+        self.assert_mode_is("LOITER")
+
+        self.start_subtest("Reject a fractional pattern count")
+        self.set_parameter("FIG8_COUNT", 0.5)
+        start_figure(want_result=mavutil.mavlink.MAV_RESULT_DENIED)
+        self.assert_mode("LOITER")
+
+        self.start_subtest("One pattern at an AMSL altitude then back to a guided loiter")
+        self.set_parameter("FIG8_COUNT", 1)
+        self.context_clear_collection("STATUSTEXT")
+        start_figure(frame=mavutil.mavlink.MAV_FRAME_GLOBAL, z=home.get_alt_m(AltFrame.ABSOLUTE) + alt)
+        self.wait_mode("GUIDED")
+        self.wait_text("FIG8: started", check_context=True)
+        # Ignore any close approach while joining the inner lobe.
+        self.wait_text("FIG8: approaching first crossing", timeout=200, check_context=True)
+        _, _, pass_bearings = fly_figure(900)
+        self.wait_text("FIG8: stopped, complete", check_context=True)
+        # the pattern is a full turn of the figure in three laps
+        rotations = count_rotations(pass_bearings)
+        if rotations != 3 or len(pass_bearings) != 7:
+            raise NotAchievedException("Figure rotated %u times in %u passes" % (rotations, len(pass_bearings)))
+        self.assert_mode("GUIDED")
+        self.wait_distance_to_location(target, radius - 20, radius + 40, timeout=120, minimum_duration=30)
+
+        self.fly_home_land_and_disarm()
+
     def PreflightRebootComponent(self):
         '''Ensure that PREFLIGHT_REBOOT commands sent to components don't reboot Autopilot'''
         self.run_cmd_int(
@@ -17407,6 +17593,7 @@ return update, 200
             self.DO_CHANGE_ALTITUDE,
             self.SET_POSITION_TARGET_GLOBAL_INT_for_altitude,
             self.PlaneFollowAppletSanity,
+            self.ScriptedFigure8,
             self.PreflightRebootComponent,
             self.PreflightRebootROMBootloader,
             self.UTMGlobalPosition,
