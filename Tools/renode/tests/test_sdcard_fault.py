@@ -4,13 +4,21 @@
 
 """Run CubeOrangePlus QuadPlane with a failing microSD card.
 
-The card fails in one of two ways, emulated by AP_STM32H7_SDMMC: reads
-never return data (read) or writes are never taken (write). The firmware
-must give up on the card and keep running instead of waiting for it
+The card fails in one of five ways, emulated by AP_STM32H7_SDMMC: reads
+never return data (read), writes are never taken (write), no command is
+answered (unresponsive), none is at full clock speed (slowdown), or none is
+until 1400 ms after the first (slow-start). The firmware must give up on the card and keep running instead of waiting for it
 forever.
 
 boot-read            the card fails from power-up; the vehicle must finish
-boot-write           booting and keep running
+boot-write           booting at most 15 s later than with a working card,
+                     keep running, and report nothing a boot with a working
+                     card doesn't, apart from what needs the card (logging,
+                     scripts, terrain)
+boot-slowdown        the card works only with BRD_SD_SLOWDOWN set; as above,
+                     and the message interval files on it must be used
+boot-slow-start      the card answers only 1400 ms after it is first used; as
+                     for boot-slowdown
 ground-write         the card stops taking data while the vehicle logs on the
                      ground; log list requests must not stall the main loop
                      for over 10 s, report a deadlock or cause a reboot
@@ -21,17 +29,20 @@ flight-write         keeps its main loop running throughout, and still
 
 import argparse
 import os
+import re
 import subprocess
 import sys
 import time
 
 from pathlib import Path
 
+from pyfatfs.PyFatFS import PyFatFS
 from pymavlink import mavutil
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import fat_image  # noqa: E402
 import test_mission as common  # noqa: E402
 import test_physics_flight as flight  # noqa: E402
 
@@ -42,6 +53,8 @@ from launch import MonitorClient  # noqa: E402
 BOOT_SCENARIOS = {
     'boot-read': 'read',
     'boot-write': 'write',
+    'boot-slow-start': 'slow-start',
+    'boot-slowdown': 'fast-clock',
 }
 # flight scenario: AP_STM32H7_SDMMC property switched on in flight
 FLIGHT_SCENARIOS = {
@@ -54,14 +67,29 @@ SCENARIOS = (list(BOOT_SCENARIOS) + [GROUND_FAULT_SCENARIO] +
 # vehicle time to keep requesting the log list once the card failed
 GROUND_FAULT_MS = 60000
 LOG_LIST_INTERVAL_MS = 2000
+# extra boot time allowed over a boot with a working card
+MAX_EXTRA_BOOT_MS = 15000
 # vehicle time to keep watching after boot completes; prearm failures are
 # reported every 30 s
 RUN_AFTER_READY_MS = 65000
+# boot texts of this severity or worse are compared with a working card boot
+COMPARED_SEVERITY = mavutil.mavlink.MAV_SEVERITY_WARNING
+# texts and health bits a boot without a working card may add
+CARD_TEXT_RE = re.compile(r'/APM|[Ll]og|Scripting|Lua|[Tt]errain')
+CARD_HEALTH_BITS = (mavutil.mavlink.MAV_SYS_STATUS_LOGGING |
+                    mavutil.mavlink.MAV_SYS_STATUS_TERRAIN |
+                    mavutil.mavlink.MAV_SYS_STATUS_PREARM_CHECK)
 FAILURE_TEXTS = (
     # the main loop blocked on a lock held by the thread retrying the card
     'CRITICAL Deadlock',
     'Internal Errors',
 )
+# slows the card clock below the limit of the fast-clock fault
+SD_SLOWDOWN = 8
+# a message that is in no stream, so only an interval file makes it periodic
+INTERVAL_FILE_MESSAGE_ID = mavutil.mavlink.MAVLINK_MSG_ID_AUTOPILOT_VERSION
+INTERVAL_FILE_LINE = '%u 1000\n' % INTERVAL_FILE_MESSAGE_ID
+MIN_INTERVAL_FILE_MESSAGES = 10
 # vehicle time by which a boot has completed, with or without a card
 BOOTED_MS = 25000
 TAKEOFF_ALTITUDE = 40
@@ -109,6 +137,15 @@ def check_texts(name, texts):
         raise RuntimeError('%s: %s' % (name, failures[0]))
 
 
+def add_interval_files(state_dir):
+    '''Put message interval files on the card. The channel number depends on
+    the board's serial ports, so cover all of them.'''
+    with PyFatFS(str(state_dir / 'sdcard.img')) as filesystem:
+        for channel in range(8):
+            filesystem.writetext('/message-intervals-chan%u.txt' % channel,
+                                 INTERVAL_FILE_LINE)
+
+
 def start_boot(args, root, state_dir, log_path, fault=None, options=()):
     '''Start the firmware and return the Renode process, its MAVLink port
     and its monitor port.'''
@@ -138,15 +175,19 @@ def start_boot(args, root, state_dir, log_path, fault=None, options=()):
     return renode, uart_port, monitor_port
 
 
-def run_boot_scenario(args, root, name, output_dir):
-    '''Boot with the card failing from power-up. The vehicle must finish
-    booting and keep running without a reboot or a long main loop stall.'''
-    state_dir = output_dir / name
-    state_dir.mkdir(parents=True)
+def run_boot(args, root, name, output_dir, fault, state_dir=None):
+    '''Boot with the given card fault (None: working card) and return what
+    the vehicle reported: compared texts, the final sensor health, when boot
+    completed, the longest main loop gap and how many of the message in the
+    interval files arrived. A boot with a working card leaves
+    BRD_SD_SLOWDOWN set in its state directory.'''
+    if state_dir is None:
+        state_dir = output_dir / name
+        state_dir.mkdir(parents=True)
     log_path = output_dir / ('%s-renode.log' % name)
     deadline = time.monotonic() + args.timeout
     renode, uart_port, monitor_port = start_boot(
-        args, root, state_dir, log_path, BOOT_SCENARIOS[name])
+        args, root, state_dir, log_path, fault)
     connection = None
     client = MonitorClient('127.0.0.1', monitor_port)
     try:
@@ -159,32 +200,91 @@ def run_boot_scenario(args, root, name, output_dir):
             connection.target_system, connection.target_component,
             mavutil.mavlink.MAV_DATA_STREAM_EXTRA1, ATTITUDE_RATE_HZ, 1)
         watch = MainLoopWatch(name, MAX_GROUND_GAP_MS)
+        texts = set()
         ready = False
         ready_ms = None
+        sys_status = None
+        interval_file_messages = 0
         while ready_ms is None or watch.last_boot_ms < ready_ms + RUN_AFTER_READY_MS:
             message = common.recv_match(
                 connection, renode, log_path,
-                ['STATUSTEXT', 'ATTITUDE', 'SYSTEM_TIME'], deadline)
-            if message.get_type() == 'STATUSTEXT' and 'ArduPilot Ready' in message.text:
-                if ready:
-                    raise RuntimeError('%s: vehicle rebooted after boot completed' % name)
-                ready = True
-                # setup may delay telemetry; watch the main loop from here
-                watch.last_attitude_ms = None
+                ['STATUSTEXT', 'SYS_STATUS', 'ATTITUDE', 'SYSTEM_TIME',
+                 'AUTOPILOT_VERSION'], deadline)
+            if message.get_type() == 'STATUSTEXT':
+                if message.severity <= COMPARED_SEVERITY:
+                    texts.add(re.sub(r'[0-9][0-9.]*', '#', message.text))
+                if 'ArduPilot Ready' in message.text:
+                    if ready:
+                        raise RuntimeError('%s: vehicle rebooted after boot completed' % name)
+                    ready = True
+                    # setup may delay telemetry; watch the main loop from here
+                    watch.last_attitude_ms = None
+            elif message.get_type() == 'SYS_STATUS':
+                sys_status = message
+            elif message.get_type() == 'AUTOPILOT_VERSION':
+                interval_file_messages += 1
             watch.update(message)
             if ready and ready_ms is None and hasattr(message, 'time_boot_ms'):
                 # the text has no timestamp, and may be the first message sent
                 ready_ms = message.time_boot_ms
                 print('%s: boot completed at %u ms' % (name, ready_ms), flush=True)
-        connect_monitor(client, renode, log_path, deadline)
-        check_fault_triggered(client, name)
-        print('%s: passed, boot %u ms, longest main loop gap %u ms' % (
-            name, ready_ms, watch.max_attitude_gap_ms), flush=True)
+        if sys_status is None:
+            raise RuntimeError('%s: no SYS_STATUS received' % name)
+        if fault is not None:
+            connect_monitor(client, renode, log_path, deadline)
+            check_fault_triggered(client, name)
+        else:
+            common.set_parameter(connection, renode, log_path,
+                                 'BRD_SD_SLOWDOWN', SD_SLOWDOWN, timeout=60)
+            # parameters are saved to FRAM in the background
+            saved_ms = watch.last_boot_ms + 5000
+            while watch.last_boot_ms < saved_ms:
+                watch.update(common.recv_match(
+                    connection, renode, log_path, ['ATTITUDE', 'STATUSTEXT'], deadline))
+        unhealthy = (sys_status.onboard_control_sensors_enabled &
+                     ~sys_status.onboard_control_sensors_health)
+        return (texts, unhealthy, ready_ms, watch.max_attitude_gap_ms,
+                interval_file_messages)
     finally:
         client.close()
         if connection is not None:
             connection.close()
         common.stop_process_group(renode)
+
+
+def run_boot_scenario(args, root, name, output_dir, reference):
+    state_dir = None
+    if name == 'boot-slowdown':
+        # boot again with the parameters and card of the working card boot
+        state_dir = output_dir / 'boot-working-card'
+        add_interval_files(state_dir)
+    elif name == 'boot-slow-start':
+        # a new card, as run.py creates it, and default parameters
+        state_dir = output_dir / name
+        fat_image.create_image(state_dir / 'sdcard.img', 512 * 1024 * 1024,
+                               sectors_per_cluster=8)
+        add_interval_files(state_dir)
+    texts, unhealthy, ready_ms, max_gap_ms, interval_file_messages = run_boot(
+        args, root, name, output_dir, BOOT_SCENARIOS[name], state_dir)
+    reference_texts, reference_unhealthy, reference_ready_ms = reference
+    if ready_ms > reference_ready_ms + MAX_EXTRA_BOOT_MS:
+        raise RuntimeError('%s: boot took %u ms, %u ms with a working card' %
+                           (name, ready_ms, reference_ready_ms))
+    new_texts = sorted(text for text in texts - reference_texts
+                       if not CARD_TEXT_RE.search(text))
+    if new_texts:
+        raise RuntimeError('%s: reported %s' % (name, new_texts))
+    new_unhealthy = unhealthy & ~reference_unhealthy & ~CARD_HEALTH_BITS
+    if new_unhealthy:
+        raise RuntimeError('%s: sensors unhealthy that are healthy with a '
+                           'working card: 0x%x' % (name, new_unhealthy))
+    if (name in ('boot-slowdown', 'boot-slow-start') and
+            interval_file_messages < MIN_INTERVAL_FILE_MESSAGES):
+        raise RuntimeError('%s: the message interval files were not used, the '
+                           'card was mounted too late' % name)
+    print('%s: passed, boot %u ms (%u ms with a working card), longest main '
+          'loop gap %u ms' % (name, ready_ms, reference_ready_ms, max_gap_ms),
+          flush=True)
 
 
 class Vehicle:
@@ -500,6 +600,7 @@ def main():
         parser.error('--output-dir already exists: %s' % output_dir)
     output_dir.mkdir(parents=True)
     failed = []
+    reference = None
     for name in scenarios:
         try:
             if name in FLIGHT_SCENARIOS:
@@ -508,7 +609,13 @@ def main():
             if name == GROUND_FAULT_SCENARIO:
                 run_ground_fault_scenario(args, root, name, output_dir)
                 continue
-            run_boot_scenario(args, root, name, output_dir)
+            if reference is None:
+                texts, unhealthy, ready_ms, _, _ = run_boot(
+                    args, root, 'boot-working-card', output_dir, None)
+                reference = (texts, unhealthy, ready_ms)
+                print('boot-working-card: reported %s, unhealthy 0x%x' % (
+                    sorted(texts), unhealthy), flush=True)
+            run_boot_scenario(args, root, name, output_dir, reference)
         except (OSError, RuntimeError) as error:
             print('FAILED %s: %s' % (name, error), file=sys.stderr, flush=True)
             failed.append(name)
