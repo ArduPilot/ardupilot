@@ -213,6 +213,17 @@ void AP_VideoTX::set_configured_power_mw(uint16_t power)
     _power_mw.set_and_save_ifchanged(power);
 }
 
+#if AP_VIDEOTX_DEVICE_TABLE_ENABLED
+// true if powers are selected from the levels an MSP VTX has declared. Not
+// while SmartAudio or CRSF is in use too, as they only take the built-in ones
+bool AP_VideoTX::uses_device_power_levels() const
+{
+    const AP_VideoTX_DeviceTable *table = get_device_table();
+    return table != nullptr && table->has_known_power() &&
+           (_types & (VTXType::MSP | VTXType::SmartAudio | VTXType::CRSF)) == VTXType::MSP;
+}
+#endif
+
 // the configured power, rounded down to one that the VTX has, or its lowest if
 // they are all higher. VTX_POWER is left as it was set. Tramp takes any power,
 // and has no table of them
@@ -221,6 +232,13 @@ uint16_t AP_VideoTX::get_supported_power_mw() const
     if (_power_mw > 0 && is_provider_enabled(VTXType::Tramp)) {
         return _power_mw;
     }
+#if AP_VIDEOTX_DEVICE_TABLE_ENABLED
+    // nor are an MSP VTX's own levels in the table, and AP_MSP selects from
+    // them. SmartAudio and CRSF only take powers that are
+    if (_power_mw > 0 && uses_device_power_levels()) {
+        return _power_mw;
+    }
+#endif
     uint16_t power_mw = 0;
     uint16_t lowest_mw = UINT16_MAX;
     for (uint8_t i = 0; i < VTX_MAX_POWER_LEVELS; i++) {
@@ -624,6 +642,29 @@ bool AP_VideoTX::is_tuning_taken_up() const
     return _tuning_index == uint8_t(_band * VTX_MAX_CHANNELS + _channel) && _num_selected == _num_taken_up;
 }
 
+// have the band or channel been set, in storage or since boot
+bool AP_VideoTX::is_channel_set() const
+{
+    return _band != 0 || _channel != 0 || _band.configured() || _channel.configured();
+}
+
+// the band and channel that update_configured_settings() will settle on, for
+// a backend that has to give them before it can be called
+void AP_VideoTX::get_selected_band_and_channel(uint8_t &band, uint8_t &channel) const
+{
+    band = _band;
+    channel = _channel;
+    const bool channel_wins = _defaults_set ? !is_tuning_taken_up() : is_channel_set();
+    const uint16_t frequency_mhz = _frequency_mhz;
+    VideoBand frequency_band;
+    uint8_t frequency_channel;
+    if (!channel_wins && frequency_mhz != get_frequency_mhz(band, channel) &&
+        get_band_and_channel(frequency_mhz, frequency_band, frequency_channel)) {
+        band = frequency_band;
+        channel = frequency_channel;
+    }
+}
+
 // take up what the user has changed, making the band, channel and frequency
 // agree. Band and channel win if they have changed too. Only for use once
 // set_defaults() has been called, as until then they may not have been set
@@ -929,7 +970,7 @@ bool AP_VideoTX::set_defaults()
     _last_power_mw = _power_mw;
     // band, channel and frequency are one setting: R1 has the default
     // channel, so it is not stored and must not be taken as not having been set
-    if (_band != 0 || _channel != 0 || _band.configured() || _channel.configured()) {
+    if (is_channel_set()) {
         // they win over the frequency, which is the old one if they were
         // changed while the VTX was not powered
         _tuning_index = UINT8_MAX;

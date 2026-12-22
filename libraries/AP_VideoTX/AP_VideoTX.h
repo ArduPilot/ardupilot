@@ -46,7 +46,9 @@
   AP_SmartAudio does this from its own thread, AP_Tramp from the main loop and
   AP_CRSF_Telem from the thread that reads the RC input. An MSP VTX gives its
   settings when it starts but does not confirm a change, so AP_MSP does not use
-  next_change() and sends all of the settings when one is changed. VTX_TYPES
+  next_change() and sends all of the settings when one is changed. While none of
+  the others is in use it calls update_configured_settings() to take the change
+  up, and set_* with what it has sent. VTX_TYPES
   selects which of these are allowed, and CRSF is not used once a VTX has
   answered SmartAudio or Tramp.
 
@@ -188,6 +190,11 @@ public:
     // for use by the backend controlling the VTX, from one thread:
     // the next change to send, or NONE. locked is whether the VTX only takes options
     Change next_change(bool locked);
+    // take up what the user has changed. next_change() does this, so it is only
+    // for a backend that does not use that, once set_defaults() has been called
+    void update_configured_settings();
+    // the band and channel that will be taken up, without changing anything
+    void get_selected_band_and_channel(uint8_t &band, uint8_t &channel) const;
     // the VTX cannot make, or has refused, a change
     void change_refused(Change change);
     // the VTX has refused something, which it may take after a restart
@@ -315,7 +322,11 @@ private:
     uint8_t find_power(uint16_t power_mw) const;
     void set_configured_tuning(AP_Int8 &param, uint8_t value);
     bool is_tuning_taken_up() const;
-    void update_configured_settings();
+    bool is_channel_set() const;
+#if AP_VIDEOTX_DEVICE_TABLE_ENABLED
+    // true if powers are selected from the levels an MSP VTX has declared
+    bool uses_device_power_levels() const;
+#endif
     uint16_t get_supported_power_mw() const;
     bool is_refused(Change change) const;
     void forget_refusals();
