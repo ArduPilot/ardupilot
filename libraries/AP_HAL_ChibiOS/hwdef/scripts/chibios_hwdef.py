@@ -862,7 +862,7 @@ class ChibiOSHWDef(hwdef.HWDef):
                         256, 256, 256, 256]
             else:
                 raise Exception("Unsupported flash size %u" % self.get_config('FLASH_SIZE_KB', type=int))
-        elif mcu_type.startswith('STM32H7A'):
+        elif mcu_type.startswith('STM32H7A') or mcu_series.startswith('STM32H5'):
             return [8] * (self.get_config('FLASH_SIZE_KB', type=int)//8)
         elif mcu_series.startswith('STM32H7'):
             return [128] * (self.get_config('FLASH_SIZE_KB', type=int)//128)
