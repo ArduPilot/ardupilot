@@ -228,7 +228,7 @@ void AP_NMEA_Output::update()
 #if AP_AHRS_ENABLED
         const Vector2f speed = ahrs.groundspeed_vector();
         const float speed_knots = speed.length() * M_PER_SEC_TO_KNOTS;
-        const float heading = wrap_360(degrees(atan2f(speed.x, speed.y)));
+        const float heading = wrap_360(degrees(speed.angle()));
 #else
         const float speed_knots = gps.ground_speed() * M_PER_SEC_TO_KNOTS;
         const float heading = gps.ground_course();
