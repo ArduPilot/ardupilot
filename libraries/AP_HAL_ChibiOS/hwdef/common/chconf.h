@@ -154,6 +154,15 @@ extern "C" {
 #define PORT_INT_REQUIRED_STACK 128
 #endif
 
+/*
+  the ARMv8-M port defaults to 16, which leaves the idle thread less
+  than the 64 bytes that check_stack_free() needs. This is the ARMv7-M
+  default
+ */
+#ifndef PORT_IDLE_THREAD_STACK_SIZE
+#define PORT_IDLE_THREAD_STACK_SIZE 64
+#endif
+
 /**
  * @brief   Kernel hardening level.
  * @details This option is the level of functional-safety checks enabled
