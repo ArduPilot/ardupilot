@@ -48,6 +48,25 @@ typedef uint64_t rcout_timer_t;
 
 #define RCOU_DSHOT_TIMING_DEBUG 0
 
+#if defined(STM32_DMA3_PRESENT)
+typedef stm32_dma3_channel_t rcout_dma_t;
+#define RCOUT_DMA_ERRORS STM32_DMA3_CSR_ERRORS
+// GPDMA has no DMAMUX, the request is selected when a transfer is set up
+#define STM32_DMA_SUPPORTS_DMAMUX FALSE
+#else
+typedef stm32_dma_stream_t rcout_dma_t;
+#define RCOUT_DMA_ERRORS (STM32_DMA_ISR_TEIF | STM32_DMA_ISR_DMEIF)
+#endif
+
+// timer event that triggers a DMAR burst, on MCUs which have to be told
+#ifdef TIM_DCR_DBSS_Pos
+#define RCOUT_DCR_BURST_UP      (1U << TIM_DCR_DBSS_Pos)
+#define RCOUT_DCR_BURST_CC(ch)  ((2U + (ch)) << TIM_DCR_DBSS_Pos)
+#else
+#define RCOUT_DCR_BURST_UP      0U
+#define RCOUT_DCR_BURST_CC(ch)  0U
+#endif
+
 class ChibiOS::RCOutput : public AP_HAL::RCOutput
 #ifdef HAL_WITH_BIDIR_DSHOT
   , AP_ESC_Telem_Backend
@@ -371,7 +390,7 @@ private:
         uint32_t ch_mask;
         // mask of channels that are enabled and active
         uint32_t en_mask;
-        const stm32_dma_stream_t *dma;
+        const rcout_dma_t *dma;
 #if AP_HAL_SHARED_DMA_ENABLED
         Shared_DMA *dma_handle;
 #endif
@@ -420,7 +439,7 @@ private:
         struct {
             uint16_t erpm[4];
             volatile bool enabled;
-            const stm32_dma_stream_t *ic_dma[4];
+            const rcout_dma_t *ic_dma[4];
             uint16_t dma_tx_size; // save tx value from last read
             Shared_DMA *ic_dma_handle[4];
             uint8_t telem_tim_ch[4];
@@ -737,6 +756,10 @@ private:
     void dshot_collect_dma_locks(rcout_timer_t cycle_start_us, rcout_timer_t timeout_period_us, bool led_thread = false);
     static void dma_up_irq_callback(void *p, uint32_t flags);
     static void dma_unlock(virtual_timer_t*, void *p);
+    // DMA operations that differ between MCUs
+    static const rcout_dma_t *dma_alloc_I(uint8_t stream_id, void (*callback)(void *, uint32_t), pwm_group &group);
+    static void dma_free_I(const rcout_dma_t *dma);
+    static uint32_t dma_stop(const rcout_dma_t *dma);
     void dma_cancel(pwm_group& group);
     bool mode_requires_dma(enum output_mode mode) const;
     bool setup_group_DMA(pwm_group &group, uint32_t bitrate, uint32_t bit_width, bool active_high,
@@ -799,5 +822,43 @@ private:
 #else
 #define TOGGLE_PIN_DEBUG(pin) do {} while (0)
 #endif
+
+/*
+  allocate a DMA channel. Called with the system locked
+ */
+inline const rcout_dma_t *ChibiOS::RCOutput::dma_alloc_I(uint8_t stream_id, void (*callback)(void *, uint32_t), pwm_group &group)
+{
+#if defined(STM32_DMA3_PRESENT)
+    return dma3ChannelAllocI(1U << stream_id, 10, callback, &group);
+#else
+    return dmaStreamAllocI(stream_id, 10, callback, &group);
+#endif
+}
+
+/*
+  free a DMA channel. Called with the system locked
+ */
+inline void ChibiOS::RCOutput::dma_free_I(const rcout_dma_t *dma)
+{
+#if defined(STM32_DMA3_PRESENT)
+    dma3ChannelFreeI(dma);
+#else
+    dmaStreamFreeI(dma);
+#endif
+}
+
+/*
+  stop a DMA channel, returning the number of dmar_uint_t not transferred
+ */
+inline uint32_t ChibiOS::RCOutput::dma_stop(const rcout_dma_t *dma)
+{
+#if defined(STM32_DMA3_PRESENT)
+    // the count is in bytes, and is lost when the channel is reset
+    return dma3ChannelDisable(dma) / sizeof(dmar_uint_t);
+#else
+    dmaStreamDisable(dma);
+    return dmaStreamGetTransactionSize(dma);
+#endif
+}
 
 #endif // HAL_USE_PWM
