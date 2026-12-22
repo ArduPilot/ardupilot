@@ -69,8 +69,10 @@ uint32_t get_fattime(void);
  */
 bool check_limit_flash_1M(void);
 
-// one-time programmable area
-#if defined(FLASH_OTP_BASE)
+// one-time programmable area. Not available on H5, where reading a word
+// that was never programmed is an ECC error that raises an NMI
+#if defined(STM32H5)
+#elif defined(FLASH_OTP_BASE)
 #define OTP_BASE FLASH_OTP_BASE
 #if defined(FLASH_OTP_SIZE)
 #define OTP_SIZE FLASH_OTP_SIZE
