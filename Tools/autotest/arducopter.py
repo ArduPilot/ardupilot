@@ -18954,6 +18954,103 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             if len(wanted_distances.keys()) == 0:
                 break
 
+    def MAVLinkSigningReplay(self):
+        '''check an old signed packet is not accepted again after power loss'''
+        # GPS time also updates the stored signing timestamp, so do without it:
+        self.set_parameters({
+            "GPS1_TYPE": 0,
+            "PILOT_THR_FILT": 1,
+        })
+        self.reboot_sitl(check_position=False)
+
+        key = bytes(range(1, 33))
+        # signing timestamps are in units of 10us
+        timestamp_base = int((time.time() - 1420070400) * 1e5)
+        tstart = self.get_sim_time()
+
+        def connect():
+            return mavutil.mavlink_connection(
+                self.sitl_serial_endpoint(2),
+                robust_parsing=True,
+                source_system=7,
+                source_component=7,
+            )
+
+        def param_set(value):
+            return mavutil.mavlink.MAVLink_param_set_message(
+                self.sysid_thismav(),
+                1,
+                b"PILOT_THR_FILT",
+                value,
+                mavutil.mavlink.MAV_PARAM_TYPE_REAL32,
+            )
+
+        def signed(mav, m):
+            '''return bytes for m, signed as if by a GCS with a good clock'''
+            mav.mav.signing.timestamp = max(
+                mav.mav.signing.timestamp,
+                timestamp_base + int((self.get_sim_time_cached() - tstart) * 1e5),
+            )
+            return m.pack(mav.mav)
+
+        mav2 = None
+        try:
+            # the first port is always trusted, so set the key there:
+            self.mav.mav.setup_signing_send(self.sysid_thismav(), 1, key, timestamp_base)
+            mav2 = connect()
+            mav2.setup_signing(key, sign_outgoing=True, initial_timestamp=timestamp_base)
+
+            self.start_subtest("Unsigned packet is ignored")
+            unsigned = mavutil.mavlink.MAVLink(None, srcSystem=7, srcComponent=7)
+            mav2.write(param_set(2).pack(unsigned))
+            self.delay_sim_time(2, "give the packet time to be processed")
+            self.assert_parameter_value("PILOT_THR_FILT", 1)
+
+            self.start_subtest("Signed packet is accepted")
+            recorded = signed(mav2, param_set(3))
+            mav2.write(recorded)
+            self.wait_parameter_value("PILOT_THR_FILT", 3, timeout=10)
+            mav2.write(signed(mav2, param_set(1)))
+            self.wait_parameter_value("PILOT_THR_FILT", 1, timeout=10)
+
+            self.start_subtest("Stay connected for longer than the save interval")
+            heartbeat = mavutil.mavlink.MAVLink_heartbeat_message(
+                mavutil.mavlink.MAV_TYPE_GCS,
+                mavutil.mavlink.MAV_AUTOPILOT_INVALID,
+                0, 0, 0, 3,
+            )
+            for _ in range(45):
+                mav2.write(signed(mav2, heartbeat))
+                self.delay_sim_time(1, "signed traffic")
+                self.drain_mav(mav2)
+            mav2.close()
+            mav2 = None
+
+            # stop the process rather than asking for a reboot, which would
+            # store the timestamp on the way down.  Storage is kept.
+            self.customise_SITL_commandline([])
+
+            self.start_subtest("Recorded packet is not accepted after power loss")
+            # no key on this connection; just the recorded bytes
+            mav2 = connect()
+            mav2.write(recorded)
+            self.delay_sim_time(2, "give the packet time to be processed")
+            self.assert_parameter_value("PILOT_THR_FILT", 1)
+
+            self.start_subtest("New signed packet is accepted on the same link")
+            mav2.setup_signing(
+                key,
+                sign_outgoing=True,
+                initial_timestamp=timestamp_base + int(600 * 1e5),
+            )
+            mav2.write(param_set(2).pack(mav2.mav))
+            self.wait_parameter_value("PILOT_THR_FILT", 2, timeout=10)
+        finally:
+            if mav2 is not None:
+                mav2.close()
+            # an all-zero key and timestamp turns signing off again:
+            self.mav.mav.setup_signing_send(self.sysid_thismav(), 1, bytes(32), 0)
+
     def MAVLinkRangeFinderIDs(self):
         '''test multiple MAVLink rangefinders selected by DISTANCE_SENSOR id'''
         self.context_push()
@@ -23969,6 +24066,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.ModeFollow_with_FOLLOW_TARGET,
             self.ModeFollow_TimestampJitter,
             self.MAVLinkRangeFinderIDs,
+            self.MAVLinkSigningReplay,
             self.MAV_CMD_NAV_LOITER_UNLIM,
             self.FenceRelativePreArms,
             self.mission_NAV_LOITER_TURNS_off_center,
