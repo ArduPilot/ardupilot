@@ -1213,47 +1213,61 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
         self.reboot_sitl()
 
     def StoppedMotorVibration(self):
-        '''SITL motor vibration must stop with the motors, not freeze as a gyro bias'''
+        '''SITL motor vibration must stop with the motors, not freeze as an IMU bias'''
         self.set_parameters({
-            # the vibration amplitude is scaled by SIM_GYR1_RND
+            # the vibration amplitude is scaled by the sensor noise
             "SIM_GYR1_RND": 20,
+            "SIM_GYR2_RND": 20,
+            "SIM_ACC1_RND": 5,
+            "SIM_ACC2_RND": 5,
             "SIM_VIB_MOT_MAX": 350,
         })
-        self.reboot_sitl()
 
         # take off in VTOL, then fly away as a plane so the lift motors stop
         self.takeoff(50, mode="QHOVER", timeout=120)
         self.set_rc(3, 1800)
         self.change_mode("FBWA")
-        thr_min_pwm = self.get_parameter("Q_M_PWM_MIN")
         self.wait_servo_channel_value(5,
-                                      thr_min_pwm,
+                                      self.get_parameter("Q_M_PWM_MIN"),
                                       timeout=30,
                                       comparator=operator.eq)
         self.delay_sim_time(10, reason="settle into level forward flight")
 
-        # in steady level flight the gyros must average to about zero.  A
-        # stopped motor used to keep its last vibration phase, which added
-        # a constant offset of 15 deg/s or more to every gyro axis
+        # In steady level flight both gyros must average to about zero, and
+        # both accelerometers to about zero sideways.  A stopped motor used
+        # to keep its last vibration phase, which added a constant offset
+        # that depends on the phase where each motor stopped.
         samples = 200
-        total = [0.0, 0.0, 0.0]
+        sums = {
+            "RAW_IMU": [0.0, 0.0, 0.0, 0.0],
+            "SCALED_IMU2": [0.0, 0.0, 0.0, 0.0],
+        }
         for i in range(samples):
-            m = self.assert_receive_message('RAW_IMU')
-            total[0] += m.xgyro
-            total[1] += m.ygyro
-            total[2] += m.zgyro
-        # RAW_IMU gyro is in mrad/s
-        mean = [t / samples * 0.001 for t in total]
-        self.progress("Mean gyro in level flight: %s rad/s" % mean)
-        max_bias = 0.05  # rad/s, about 3 deg/s
-        for axis, value in zip("xyz", mean):
-            if abs(value) > max_bias:
+            for msg_name, total in sums.items():
+                m = self.assert_receive_message(msg_name)
+                total[0] += m.xgyro
+                total[1] += m.ygyro
+                total[2] += m.zgyro
+                total[3] += m.yacc
+        max_gyro_bias = 0.01  # rad/s
+        max_acc_bias = 0.1  # m/s/s
+        for msg_name, total in sums.items():
+            # the gyro in these messages is in mrad/s, the accel in milli-g
+            gyro = [t / samples * 0.001 for t in total[:3]]
+            acc_y = total[3] / samples * 0.001 * 9.80665
+            self.progress("%s level flight: gyro %s rad/s, y accel %f m/s/s" %
+                          (msg_name, gyro, acc_y))
+            for axis, value in zip("xyz", gyro):
+                if abs(value) > max_gyro_bias:
+                    raise NotAchievedException(
+                        "Stopped motors still bias the %s gyro in %s by %f rad/s" %
+                        (axis, msg_name, value))
+            if abs(acc_y) > max_acc_bias:
                 raise NotAchievedException(
-                    "Stopped motors still bias the %s gyro by %f rad/s" % (axis, value))
+                    "Stopped motors still bias the y accel in %s by %f m/s/s" %
+                    (msg_name, acc_y))
 
-        self.set_rc(3, 1000)
-        self.change_mode("QLAND")
-        self.wait_disarmed(timeout=120)
+        self.disarm_vehicle(force=True)
 
     def PIDTuning(self):
         '''Test PID Tuning'''
