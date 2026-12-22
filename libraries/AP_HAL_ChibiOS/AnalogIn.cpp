@@ -587,6 +587,13 @@ void AnalogIn::setup_adc(uint8_t index)
 #endif
     for (uint8_t i=0; i<num_grp_channels; i++) {
         uint8_t chan = get_pin_channel(index, i);
+#if defined(STM32H5)
+        if (chan == 0) {
+            // channel 0 only reaches its pin with this switch closed. ADC1
+            // has the switch for both ADCs
+            ADC1->OR |= ADC_OR_OP0;
+        }
+#endif
         // setup cycles per sample for the channel
 #if defined(STM32H7)
         adcgrpcfg[index].pcsel |= (1<<chan);

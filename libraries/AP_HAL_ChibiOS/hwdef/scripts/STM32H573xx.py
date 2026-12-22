@@ -1168,6 +1168,9 @@ AltFunction_map = {
 
 ADC1_map = {
     # format is PIN : ADC1_CHAN
+    # channels 16 and 17 are the temperature sensor and VREFINT
+    "PA0"	:	0,
+    "PA1"	:	1,
     "PF11"  :   2,
     "PA6"	:	3,
     "PC4"	:	4,
@@ -1182,13 +1185,13 @@ ADC1_map = {
     "PC3"	:	13,
     "PA2"	:	14,
     "PA3"	:	15,
-    "PA0"	:	16,
-    "PA1"	:	17,
     "PA4"	:	18,
     "PA5"	:	19,
 }
 
 ADC2_map = {
+    "PA0"	:	0,
+    "PA1"	:	1,
     "PF13"	:	2,
     "PA6"	:	3,
     "PC4"	:	4,
@@ -1203,8 +1206,6 @@ ADC2_map = {
     "PC3"	:	13,
     "PA2"	:	14,
     "PA3"	:	15,
-    "N/A"	:	16,
-    "N/A"	:	17,
     "PA4"	:	18,
     "PA5"	:	19,
 }
