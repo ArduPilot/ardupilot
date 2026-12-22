@@ -1876,7 +1876,7 @@ def wait_for_nmea_output(process, log_path, physics, monitor, model,
         'LastSpeedCentiKnots': round(
             math.hypot(north, east) * 1.94384449 * 100.0),
         'LastCourseCentiDegrees': round(
-            math.degrees(math.atan2(north, east)) % 360.0 * 100.0),
+            math.degrees(math.atan2(east, north)) % 360.0 * 100.0),
     }
     tolerances = {
         'LastLatitudeE7': 300,
