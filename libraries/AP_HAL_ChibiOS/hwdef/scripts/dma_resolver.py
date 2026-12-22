@@ -2,7 +2,7 @@
 
 # flake8: noqa
 
-import sys, fnmatch
+import sys, fnmatch, re
 import importlib
 
 # peripheral types that can be shared, wildcard patterns
@@ -612,8 +612,10 @@ def write_gpdma_header(f, periph_list, mcu_type, gpdma_map, dma_exclude, dma_pri
         if p_name in dma_exclude:
             continue
         req_id = None
+        # the request of a timer channel is named CCn
+        req_name = re.sub(r'^(TIM\d+)_CH(\d)$', r'\1_CC\2', p_name.upper())
         for k, v in gpdma_map.items():
-            if k.upper().startswith(p_name.upper()):
+            if k.upper().startswith(req_name):
                  req_id = v
                  break
         if req_id is not None:
@@ -629,6 +631,10 @@ def write_gpdma_header(f, periph_list, mcu_type, gpdma_map, dma_exclude, dma_pri
         if p_name in dma_exclude or p_name not in req_map:
             continue
         
+        if re.match(r'^TIM\d+_CH\d$', p_name):
+            # input capture uses the channel of the timer's update request, see below
+            continue
+
         if len(available_channels) == 0:
             if not quiet:
                 print(f"Warning: Ran out of GPDMA channels. Cannot assign DMA to {p_name}")
@@ -637,6 +643,18 @@ def write_gpdma_header(f, periph_list, mcu_type, gpdma_map, dma_exclude, dma_pri
         # Simple sequential assignment from the list of available channels.
         assigned_channel = available_channels.pop(0)
         gpdma_assignments[p_name] = {'channel': assigned_channel, 'req_id': req_map[p_name]}
+
+    # DShot output uses the update request of a timer. Bi-directional DShot never
+    # sends and receives at once, so the capture requests share its channel
+    f.write("// GPDMA channels for RCOutput\n")
+    for p_name in sorted(req_map.keys()):
+        m = re.match(r'^(TIM\d+)_(UP|CH\d)$', p_name)
+        if m is None or f'{m.group(1)}_UP' not in gpdma_assignments:
+            continue
+        channel = gpdma_assignments[f'{m.group(1)}_UP']['channel']
+        gpdma_assignments[p_name] = {'channel': channel, 'req_id': req_map[p_name]}
+        f.write(f"#define STM32_TIM_{p_name}_DMA_STREAM {channel}\n")
+        f.write(f"#define STM32_TIM_{p_name}_DMA_CHAN STM32_GPDMA_REQ_{p_name}\n")
 
     # the ChibiOS drivers take a mask of channels to choose from. Give each its own
     # channel so they can't take one assigned to a UART
@@ -698,7 +716,11 @@ def write_gpdma_header(f, periph_list, mcu_type, gpdma_map, dma_exclude, dma_pri
         f.write(f"\n// Note: The following peripherals could not be assigned a GPDMA channel: {unassigned}\n\n")
 
     f.write('\n// End of GPDMA Configuration\n')
-    return unassigned, []
+
+    # order timers by channel, so RCOutput takes the DMA locks in the same order as other drivers
+    up_channels = [p for p in gpdma_assignments if p.startswith('TIM') and p.endswith('_UP')]
+    up_channels.sort(key=lambda p: gpdma_assignments[p]['channel'])
+    return unassigned, [p[:-3] for p in up_channels]
 
 
 if __name__ == '__main__':
