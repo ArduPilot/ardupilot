@@ -1,7 +1,7 @@
 # ArduPilot under Renode
 
 Runs unmodified ArduPilot STM32 firmware in the [Renode](https://renode.io)
-emulator. Supported STM32 F1, F3, F4, F7, G4, H7, and L4 boards are assembled
+emulator. Supported STM32 F1, F3, F4, F7, G4, H5, H7, and L4 boards are assembled
 from their normal `hwdef.dat` and `hwdef-bl.dat`, following the
 target-generation pattern used by the AM32 Renode harness. This is a decision
 log as much as a README.
@@ -211,7 +211,7 @@ every pause-at-a-breakpoint into a reboot).
   safely unregister a peripheral and its external UART connection while the
   emulated machine is running.
 - `peripherals/stm32/AP_STM32*_RCC.cs` — register-driven STM32 clock trees for
-  the F1/F3, F4/F7, H7, and L4/G4 families. Firmware oscillator, PLL,
+  the F1/F3, F4/F7, H5, H7, and L4/G4 families. Firmware oscillator, PLL,
   prescaler, and peripheral-mux writes determine UART, timer, CAN, SPI, I2C,
   ADC, and other kernel clocks instead of relying on fixed platform values.
   Generated board overlays supply `OSCILLATOR_HZ` from the compiled hwdef.
@@ -241,6 +241,10 @@ every pause-at-a-breakpoint into a reboot).
   memory, DMA/DMAMUX, UART, flash storage, and fixed-message-RAM FDCAN support
   used by HolybroG4_GPS. `peripherals/sensors/AP_UBlox.cs` supplies its
   deterministic serial GNSS input.
+- `platforms/stm32h573_base.repl` and `scripts/ardupilot_h573.resc` — H563/H573
+  with GPDMA, per-line EXTI, 8k-sector flash, FDCAN and SDMMC. `TBS_LUCID_H5`,
+  a made-up board, is a Lucid H7 with an H573 for trying sensors on H5. USB and
+  DShot ESCs (`--usb`, `--esc-sim`) are not modelled on this family.
 - `platforms/stm32l4_base.repl`, `platforms/stm32f303_base.repl`, and their
   scripts — L431/L476/L496 and F303 AP_Periph memory and peripheral platforms.
 - `platforms/stm32f103_base.repl` and `scripts/ardupilot_f103.resc` — shared

@@ -62,6 +62,10 @@ DATA_FILES = {
         'size': 82513,
         'sha256': 'c23dd506885baccb6d7615f833d65d8572c3785048f979a710e161d35fbf27ef',
     },
+    'SVD/STM32H573.svd.gz': {
+        'size': 652623,
+        'sha256': '9b418f47e9081d409111c2db11e814e12c23634b0d6cab769c3c7fe35f1454a8',
+    },
     'SVD/STM32H723.svd.gz': {
         'size': 201668,
         'sha256': '1e67df5a3c03e9b723b06b38b57a86563d72dc81d32f39b977a87e132e69d81d',
@@ -101,6 +105,7 @@ MCU_DATA_FILES = {
     'STM32G441xx': {'svd': 'SVD/STM32G441.svd.gz'},
     'STM32G474xx': {'svd': 'SVD/STM32G474.svd.gz'},
     'STM32G491xx': {'svd': 'SVD/STM32G491.svd.gz'},
+    'STM32H573xx': {'svd': 'SVD/STM32H573.svd.gz'},
     'STM32H723xx': {'svd': 'SVD/STM32H723.svd.gz'},
     'STM32H743xx': {'svd': 'SVD/STM32H743.svd.gz'},
     'STM32H757xx': {'svd': 'SVD/STM32H757.svd.gz'},

@@ -42,10 +42,11 @@ The following STMicroelectronics CMSIS-SVD deliverables are hosted in the
   `STM32F427.svd.gz`
 - `STM32F732.svd.gz`, `STM32F767.svd.gz`
 - `STM32G441.svd.gz`, `STM32G474.svd.gz`, `STM32G491.svd.gz`
+- `STM32H573.svd.gz`
 - `STM32H723.svd.gz`, `STM32H743.svd.gz`, `STM32H757.svd.gz`
 - `STM32L431.svd.gz`, `STM32L4R5.svd.gz`, `STM32L4x6.svd.gz`
 
-All except the H723 and H757 files are redistributed under the
+All except the H573, H723 and H757 files are redistributed under the
 [STMicroelectronics End User License Agreement, version 1.0][st-eula]. The
 F405 and G474 files preserve the previously vendored deliverables; the other
 files in this group are sourced from the pinned
@@ -56,10 +57,13 @@ to develop and debug software for the identified STMicroelectronics devices.
 The H723 and H757 files are sourced from the pinned
 [Open-CMSIS-Pack STM32H7 device family pack][h7-dfp-source] and distributed
 under the [Apache License 2.0][h7-dfp-license]. For H757, the CM7 description
-is used because ArduPilot executes on that core.
+is used because ArduPilot executes on that core. The H573 file is sourced from
+the [STM32H5 pack][h5-dfp-source] under the [same licence][h5-dfp-license].
 
 [svd-data]: https://firmware.ardupilot.org/Tools/Renode/data/SVD/
 [cmsis-svd-source]: https://github.com/cmsis-svd/cmsis-svd-data/tree/40327a4d2dff0992682be2872aaa6e096f35d2f4/data/STMicro
 [st-eula]: https://github.com/cmsis-svd/cmsis-svd-data/blob/40327a4d2dff0992682be2872aaa6e096f35d2f4/data/STMicro/License.html
+[h5-dfp-source]: https://github.com/Open-CMSIS-Pack/STM32H5xx_DFP/tree/f954be2f9afd93c90a2c47d6c339a67a7569ed77/CMSIS/SVD
+[h5-dfp-license]: https://github.com/Open-CMSIS-Pack/STM32H5xx_DFP/blob/f954be2f9afd93c90a2c47d6c339a67a7569ed77/LICENSE
 [h7-dfp-source]: https://github.com/Open-CMSIS-Pack/STM32H7xx_DFP/tree/058af2e871a1ee2f203459f8780c02741079ba5a/CMSIS/SVD
 [h7-dfp-license]: https://github.com/Open-CMSIS-Pack/STM32H7xx_DFP/blob/058af2e871a1ee2f203459f8780c02741079ba5a/LICENSE-Apache-2.0

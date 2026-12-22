@@ -109,6 +109,8 @@ def storage_region(hwdef_h):
     text = open(hwdef_h).read() if os.path.exists(hwdef_h) else ''
     if 'STM32H7' in text:
         sectors = [128 * 1024] * 16          # uniform on the H743
+    elif 'STM32H5' in text:
+        sectors = [8 * 1024] * 256           # uniform on the H563/H573
     elif 'STM32G4' in text:
         sectors = [2 * 1024] * 256           # uniform on the G474
     elif 'STM32L4' in text:

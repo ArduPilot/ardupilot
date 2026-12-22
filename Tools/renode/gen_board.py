@@ -291,6 +291,31 @@ FAMILIES['STM32F105xC'] = dict(
 # corresponding STM32 family platforms.
 FAMILIES['CKS32F407xx'] = FAMILIES['STM32F407xx']
 FAMILIES['STM32H723xx'] = FAMILIES['STM32H743xx']
+FAMILIES['STM32H573xx'] = {
+    'name': 'h573',
+    'base': 'stm32h573_base.repl',
+    'script': 'ardupilot_h573.resc',
+    'uid_address': 0x08FFF800,
+    'adcs': {'ADC1': 'adc1'},
+    'adc_existing': True,
+    'spis': {'SPI1', 'SPI2', 'SPI3', 'SPI4', 'SPI5', 'SPI6'},
+    'i2cs': {'I2C1', 'I2C2', 'I2C3', 'I2C4'},
+    'uarts': {
+        'USART1', 'USART2', 'USART3', 'UART4', 'UART5', 'USART6',
+        'UART7', 'UART8',
+    },
+    'sd_buses': {'SDMMC1': 'sdmmc'},
+    'can_buses': {'CAN1': 'fdcan1', 'CAN2': 'fdcan2'},
+    'timers': {1, 2, 3, 4, 5, 6, 7, 8, 12, 15},
+    'uart_irq': {
+        'USART1': 58, 'USART2': 59, 'USART3': 60, 'UART4': 61,
+        'UART5': 62, 'USART6': 85, 'UART7': 98, 'UART8': 99,
+    },
+    'spi_irq': {
+        'SPI1': 55, 'SPI2': 56, 'SPI3': 57,
+        'SPI4': 82, 'SPI5': 83, 'SPI6': 84,
+    },
+}
 # The AP_Periph L4 targets use the same peripheral instances, with the L496
 # additionally exposing UART5.
 FAMILIES['STM32L476xx'] = FAMILIES['STM32L431xx']
@@ -625,7 +650,7 @@ def _configuration_ports(app, family):
         if peripheral in family['uarts']:
             target = peripheral.lower()
             if family['name'] in (
-                    'h743', 'h757', 'f303', 'f767', 'g474', 'l4'):
+                    'h573', 'h743', 'h757', 'f303', 'f767', 'g474', 'l4'):
                 target += 'Host'
             ports.append({
                 'id': 'SERIAL%u' % index,
@@ -1647,6 +1672,8 @@ def _gpio_routes(family_name, chip_selects, sigrok_pins=None,
             if family_name in ('f103', 'f105'):
                 targets.append('afio#%d@%d' %
                                (ord(port) - ord('A'), pin))
+            elif family_name == 'h573':
+                targets.append('exti#%d@%d' % (ord(port) - ord('A'), pin))
             else:
                 targets.append('syscfg#%d@%d' % (ord(port) - ord('A'), pin))
             lines.append('    %d -> %s' % (pin, ' | '.join(targets)))
@@ -1995,6 +2022,54 @@ def _g474_dma_wiring(root, defines, family, alloc, warnings):
         _g474_dmamux_requests(root), defines, family, alloc, warnings)
 
 
+def _h573_dma_wiring(root, family, alloc):
+    '''Connect every modeled request. The firmware selects one by number on
+    whichever channel it likes, so nothing here depends on the board.'''
+    path = (root / 'modules' / 'ChibiOS' / 'os' / 'hal' / 'ports' /
+            'STM32' / 'STM32H5xx' / 'stm32_registry.h')
+    requests = {name: int(number) for name, number in re.findall(
+        r'^#define\s+STM32_DMA3_REQ_(\w+)\s+(\d+)U', path.read_text(), re.M)}
+
+    def route(name):
+        return 'gpdma1@%u | gpdma2@%u' % (requests[name], requests[name])
+
+    lines = ['adc1:', '    DMARequest -> %s' % route('ADC1'), '']
+    for i2c in sorted(family['i2cs']):
+        lines += [
+            '%s:' % i2c.lower(),
+            '    RxDmaRequest -> %s' % route(i2c + '_RX'),
+            '    TxDmaRequest -> %s' % route(i2c + '_TX'),
+            '',
+        ]
+    for uart in sorted(family['uarts']):
+        lines += [
+            '%s:' % uart.lower(),
+            '    ReceiveDmaRequest -> %s' % route(uart + '_RX'),
+            '',
+            '%sIdle: Miscellaneous.AP_STM32F7_USART_Idle @ sysbus 0x%08X' %
+            (uart.lower(), alloc()),
+            '    uart: %s' % uart.lower(),
+            '',
+        ]
+    for spi in sorted(family['spis']):
+        lines += [
+            '%s:' % spi.lower(),
+            '    DMARecieve -> %s' % route(spi + '_RX'),
+            '',
+        ]
+    for timer in sorted(family['timers']):
+        if 'TIM%u_UPD' % timer not in requests:
+            continue
+        lines += [
+            'timer%uUpdateDMA: Miscellaneous.AP_STM32_Timer_UpdateDMA @ '
+            'sysbus 0x%08X' % (timer, alloc()),
+            '    timer: timer%u' % timer,
+            '    UpdateDMA -> %s' % route('TIM%u_UPD' % timer),
+            '',
+        ]
+    return lines
+
+
 def _l4plus_dma_wiring(root, defines, family, alloc, warnings):
     return _dmamux_dma_wiring(
         _l4plus_dmamux_requests(root), defines, family, alloc, warnings)
@@ -2235,7 +2310,7 @@ def _platform(root, board, app, bootloader, outdir, fram_path, is_periph, warnin
             ]
     if family['name'] in (
             'f103', 'f105', 'f303', 'f405', 'f407', 'f427', 'f767',
-            'h743', 'h757', 'l4', 'g474'):
+            'h573', 'h743', 'h757', 'l4', 'g474'):
         lines += [
             'rcc:',
             '    hseFrequency: %u' % app.get_config(
@@ -2585,7 +2660,7 @@ def _platform(root, board, app, bootloader, outdir, fram_path, is_periph, warnin
             '',
         ]
 
-    if family['name'] not in ('f103', 'f105', 'f303', 'g474', 'l4'):
+    if family['name'] not in ('f103', 'f105', 'f303', 'g474', 'h573', 'l4'):
         lines += [
             'dma1Fix: Miscellaneous.AP_STM32DMA_Fixup @ sysbus 0x%08X' % alloc(),
             '    dma: dma1',
@@ -2604,10 +2679,13 @@ def _platform(root, board, app, bootloader, outdir, fram_path, is_periph, warnin
         lines += _l4plus_dma_wiring(root, defines, family, alloc, warnings)
     elif family['name'] in ('f103', 'f105', 'f303', 'l4'):
         lines += _l4_dma_wiring(defines, family, alloc, warnings)
+    elif family['name'] == 'h573':
+        lines += _h573_dma_wiring(root, family, alloc)
     elif family['name'] in ('h743', 'h757'):
         lines += _h743_dma_wiring(root, defines, family, alloc, warnings)
     if family['name'] in (
-            'f303', 'f405', 'f407', 'f427', 'f767', 'g474', 'h743', 'h757', 'l4'):
+            'f303', 'f405', 'f407', 'f427', 'f767', 'g474', 'h573',
+            'h743', 'h757', 'l4'):
         serial_uarts = app.get_config('SERIAL_ORDER', required=False, aslist=True) or []
         for peripheral in dict.fromkeys(serial_uarts):
             if peripheral not in family['uarts']:
@@ -2802,7 +2880,8 @@ def _script(root, board, app, bootloader, platform, serial_index, uart_port,
     if serial is not None:
         serial_target = serial.lower()
         if family['name'] in (
-                'f303', 'f405', 'f407', 'f427', 'f767', 'g474', 'h743', 'h757', 'l4'):
+                'f303', 'f405', 'f407', 'f427', 'f767', 'g474', 'h573',
+                'h743', 'h757', 'l4'):
             serial_target += 'Host'
         terminal_target = serial_target
         if sigrok_capture is not None:
@@ -2875,7 +2954,7 @@ def _script(root, board, app, bootloader, platform, serial_index, uart_port,
         ]
     if gps_uart is not None:
         gps_target = gps_uart.lower()
-        if family['name'] in ('h743', 'h757', 'f303', 'f767', 'g474', 'l4'):
+        if family['name'] in ('h573', 'h743', 'h757', 'f303', 'f767', 'g474', 'l4'):
             gps_target += 'Host'
         lines += [
             'emulation CreateUARTHub "gpsHub"',
@@ -2885,7 +2964,7 @@ def _script(root, board, app, bootloader, platform, serial_index, uart_port,
         ]
     if rangefinder_uart is not None:
         rangefinder_target = rangefinder_uart.lower()
-        if family['name'] in ('h743', 'h757', 'f303', 'f767', 'g474', 'l4'):
+        if family['name'] in ('h573', 'h743', 'h757', 'f303', 'f767', 'g474', 'l4'):
             rangefinder_target += 'Host'
         lines += [
             'emulation CreateUARTHub "rangefinderHub"',
@@ -2898,7 +2977,7 @@ def _script(root, board, app, bootloader, platform, serial_index, uart_port,
             continue
         peripheral = attachment['port']['peripheral']
         target = peripheral.lower()
-        if family['name'] in ('h743', 'h757', 'f303', 'f767', 'g474', 'l4'):
+        if family['name'] in ('h573', 'h743', 'h757', 'f303', 'f767', 'g474', 'l4'):
             target += 'Host'
         hub = '%sHub' % attachment['id']
         lines += [
@@ -2969,7 +3048,7 @@ def _script(root, board, app, bootloader, platform, serial_index, uart_port,
     elif tick is not None:
         warnings.append('system timer%s is not in the current MCU base' % tick)
 
-    if family['name'] in ('h743', 'h757'):
+    if family['name'] in ('h573', 'h743', 'h757'):
         for spi in app.spi_list:
             if spi in family['spis']:
                 lines.append('sysbus SetHookBeforePeripheralWrite sysbus.%s '

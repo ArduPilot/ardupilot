@@ -51,6 +51,67 @@ def renode(tmp_path):
     return run
 
 
+def test_h573_generation(tmp_path):
+    generated = gen_board.generate(ROOT, 'TBS_LUCID_H5', tmp_path / 'generated')
+    text = generated['repl'].read_text()
+    # every request reaches both controllers, numbered by REQSEL
+    assert 'spi1:\n    DMARecieve -> gpdma1@6 | gpdma2@6\n' in text
+    assert 'usart3:\n    ReceiveDmaRequest -> gpdma1@25 | gpdma2@25\n' in text
+    assert 'timer1:' not in text
+    assert 'UpdateDMA -> gpdma1@62 | gpdma2@62\n' in text
+    assert 'sdmmc' in generated['resc'].read_text()
+    assert 'syscfg' not in text
+
+
+def test_h573_dma_and_flash(renode):
+    output = renode('''
+mach create
+include @%s/peripherals/stm32/AP_STM32H5_GPDMA.cs
+include @%s/peripherals/stm32/AP_STM32H5_FlashController.cs
+machine LoadPlatformDescriptionFromString "sram: Memory.MappedMemory @ sysbus 0x20000000 { size: 0x1000 }"
+machine LoadPlatformDescriptionFromString "flash: Memory.MappedMemory @ sysbus 0x08000000 { size: 0x200000 }"
+machine LoadPlatformDescriptionFromString "gpdma: DMA.AP_STM32H5_GPDMA @ sysbus 0x40020000"
+machine LoadPlatformDescriptionFromString "ctl: MTD.AP_STM32H5_FlashController @ sysbus 0x40022000 { flash: flash }"
+sysbus WriteDoubleWord 0x20000000 0x11223344
+sysbus WriteDoubleWord 0x20000004 0x55667788
+# reload the block length and destination from a link, so it runs twice
+sysbus WriteDoubleWord 0x20000100 0x20000200
+sysbus WriteDoubleWord 0x20000104 0x0
+sysbus WriteDoubleWord 0x40020050 0x20000000
+sysbus WriteDoubleWord 0x40020090 0x000A000A
+sysbus WriteDoubleWord 0x40020094 5
+sysbus WriteDoubleWord 0x40020098 4
+sysbus WriteDoubleWord 0x4002009C 0x20000000
+sysbus WriteDoubleWord 0x400200A0 0x20000010
+sysbus WriteDoubleWord 0x400200CC 0x08010100
+sysbus WriteDoubleWord 0x40020064 0x101
+gpdma OnGPIO 6 true
+gpdma OnGPIO 5 true
+echo "first"
+sysbus ReadDoubleWord 0x20000010
+sysbus ReadDoubleWord 0x20000200
+gpdma OnGPIO 5 true
+echo "second"
+sysbus ReadDoubleWord 0x20000200
+sysbus ReadDoubleWord 0x40020060
+echo "erase"
+sysbus WriteDoubleWord 0x08102000 0
+sysbus WriteDoubleWord 0x08104000 0
+sysbus WriteDoubleWord 0x40022004 0x45670123
+sysbus WriteDoubleWord 0x40022004 0xCDEF89AB
+sysbus WriteDoubleWord 0x40022028 0x80000064
+sysbus ReadDoubleWord 0x08102000
+sysbus ReadDoubleWord 0x08104000
+''' % (HERE, HERE))
+    values = re.findall(r'^(?:0x[0-9A-F]+|first|second|erase)$', output, re.M)
+    assert values == [
+        'first', '0x11223344', '0x00000000',
+        # transfer complete, and idle as the last link was empty
+        'second', '0x55667788', '0x00000301',
+        'erase', '0xFFFFFFFF', '0x00000000',
+    ], output
+
+
 def test_generated_gpio_defaults_survive_reset(tmp_path, renode):
     generated = gen_board.generate(ROOT, 'CubeOrangePlus', tmp_path / 'generated')
     script = generated['resc'].read_text()
