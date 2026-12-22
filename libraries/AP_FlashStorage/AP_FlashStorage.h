@@ -54,9 +54,10 @@
   unless all bits in the 16 bit word are 1
  */
 #define AP_FLASHSTORAGE_TYPE AP_FLASHSTORAGE_TYPE_F1
-#elif defined(STM32H7)
+#elif defined(STM32H7) || defined(STM32H5)
 /*
-  STM32H7 can only write in 32 byte chunks, and must only write when all bits are 1
+  STM32H7 can only write in 32 byte chunks, and must only write when all bits are 1.
+  STM32H5 has the same restriction with 16 byte chunks
  */
 #define AP_FLASHSTORAGE_TYPE AP_FLASHSTORAGE_TYPE_H7
 #elif defined(STM32G4) || defined(STM32L4) || defined(STM32L4PLUS)
