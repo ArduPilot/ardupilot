@@ -1,6 +1,6 @@
 ArduPilot Sub Release Notes:
 ------------------------------------------------------------------
-Release 4.7.4-beta1 30-Nov-2026
+Release 4.7.4 22-December-2026 / 4.7.4-beta1 30-Nov-2026
 
 Changes from 4.7.3
 
