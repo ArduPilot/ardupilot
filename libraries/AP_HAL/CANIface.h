@@ -97,6 +97,13 @@ struct AP_HAL::CANFrame {
 
     static uint8_t dlcToDataLength(uint8_t dlc);
 
+    uint8_t dataLength() const
+    {
+        const uint8_t len = isCanFDFrame() ? dlcToDataLength(dlc) : dlc;
+        const uint8_t max_len = isCanFDFrame() ? MaxDataLen : NonFDCANMaxDataLen;
+        return len > max_len ? max_len : len;
+    }
+
     static uint8_t dataLengthToDlc(uint8_t data_length);
     /**
      * CAN frame arbitration rules, particularly STD vs EXT:
