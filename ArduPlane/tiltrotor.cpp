@@ -689,6 +689,13 @@ void Tiltrotor::bicopter_output(void)
         plane.servos_twin_engine_mix();
     }
 
+    if (!plane.arming.is_armed_and_safety_off()) {
+        // clear the throttle slew history, so that the motors do not
+        // restart when the fixed wing outputs are used again
+        SRV_Channels::set_slew_last_scaled_output(SRV_Channel::k_throttleLeft, 0);
+        SRV_Channels::set_slew_last_scaled_output(SRV_Channel::k_throttleRight, 0);
+    }
+
     // bicopter assumes that trim is up so we scale down so match
     float tilt_left = SRV_Channels::get_output_scaled(SRV_Channel::k_tiltMotorLeft);
     float tilt_right = SRV_Channels::get_output_scaled(SRV_Channel::k_tiltMotorRight);
