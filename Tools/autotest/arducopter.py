@@ -9066,6 +9066,25 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.disarm_vehicle(force=True)
         self.reboot_sitl()
 
+        self.context_push()
+        self.progress("Test 3pos switch back to middle before the release delay ends")
+        # the release has already stopped the motors, so the enable
+        # position must not cancel it.  Use a long delay so that the
+        # switch change is seen before it ends
+        self.set_parameter("CHUTE_DELAY_MS", 5000)
+        self.takeoff(20)
+        self.context_collect('STATUSTEXT')
+        self.set_rc(9, 2000)
+        self.wait_statustext('Parachute: Released', timeout=10, check_context=True)
+        self.set_rc(9, 1500)
+        self.wait_statustext('RC9: Parachute3Position MIDDLE', timeout=10, check_context=True)
+        # no check_context: the BANG must come after the switch change
+        self.wait_statustext('BANG', timeout=20)
+        self.set_rc(9, 1000)
+        self.disarm_vehicle(force=True)
+        self.reboot_sitl()
+        self.context_pop()
+
         self.progress("Test mavlink triggering")
         self.takeoff(20)
         command(
@@ -9139,6 +9158,30 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             "SIM_ENGINE_FAIL": (1 << 0) | (1 << 2), # motors 1 and 3
         })
         self.wait_statustext('BANG!  Parachute deployed', timeout=60)
+        self.set_rc(9, 1000)
+        self.disarm_vehicle(force=True)
+        self.reboot_sitl()
+        self.context_pop()
+
+        self.context_push()
+        self.progress("Release, then 3pos switch to release before the release delay ends")
+        self.set_parameter("CHUTE_DELAY_MS", 5000)
+        self.takeoff(20)
+        self.context_collect('STATUSTEXT')
+        self.set_rc(9, 1500)
+        # the switch is debounced; the parachute is not enabled until then
+        self.wait_statustext('RC9: Parachute3Position MIDDLE', timeout=10, check_context=True)
+        command(
+            mavutil.mavlink.MAV_CMD_DO_PARACHUTE,
+            p1=mavutil.mavlink.PARACHUTE_RELEASE,
+        )
+        self.wait_statustext('Parachute: Released', timeout=10, check_context=True)
+        # the pilot asks for the parachute as well; that must not
+        # cancel the release which is already pending
+        self.set_rc(9, 2000)
+        self.wait_statustext('RC9: Parachute3Position HIGH', timeout=10, check_context=True)
+        # no check_context: the BANG must come after the switch change
+        self.wait_statustext('BANG!  Parachute deployed', timeout=20)
         self.set_rc(9, 1000)
         self.disarm_vehicle(force=True)
         self.reboot_sitl()
