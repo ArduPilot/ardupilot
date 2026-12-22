@@ -9,8 +9,6 @@
 #ifndef IWDG_BASE
 #if defined(STM32H7)
 #define IWDG_BASE             0x58004800
-#elif defined(STM32H5)
-#define IWDG_BASE             0x58004800
 #elif defined(STM32F7) || defined(STM32F4)
 #define IWDG_BASE             0x40003000
 #elif defined(STM32F1) || defined(STM32F3)
@@ -31,7 +29,12 @@
 /*
   defines for working out if the reset was from the watchdog
  */
-#if defined(STM32H7) || defined(STM32H5)
+#if defined(STM32H5)
+#define WDG_RESET_STATUS (*(__IO uint32_t *)(RCC_BASE + 0xF4))
+#define WDG_RESET_CLEAR (1U<<23)
+#define WDG_RESET_IS_IWDG (1U<<29)
+#define WDG_RESET_IS_SFT (1U<<28)
+#elif defined(STM32H7)
 #define WDG_RESET_STATUS (*(__IO uint32_t *)(RCC_BASE + 0xD0))
 #define WDG_RESET_CLEAR (1U<<16)
 #define WDG_RESET_IS_IWDG (1U<<26)
