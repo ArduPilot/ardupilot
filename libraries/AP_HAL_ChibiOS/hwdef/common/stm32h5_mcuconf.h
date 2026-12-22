@@ -405,7 +405,9 @@
 #endif
 
 #define STM32_DMA_ADVANCED          FALSE
+#ifndef SHARED_DMA_MASK
 #define SHARED_DMA_MASK             0
+#endif
 /*
  * IRQ system settings.
  */

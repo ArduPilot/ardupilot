@@ -2095,14 +2095,18 @@ INCLUDE common.ld
             if uses_i2cv4:
                 # I2Cv4 (STM32G0/G4/C0/U0/U3/H5/L4+) uses a single DMA
                 # channel for both TX and RX on each I2C peripheral
+                channel = 'STM32_I2C_I2C%u_DMA_CHANNEL' % n
+                if self.mcu_series.startswith('STM32H5'):
+                    # ChibiOS uses that name for a mask of GPDMA channels
+                    channel = 'STM32_I2C_I2C%u_GPDMA_CHANNEL' % n
                 f.write('''
-#if defined(STM32_I2C_I2C%u_DMA_CHANNEL)
-#define HAL_I2C%u_CONFIG { &I2CD%u, %u, STM32_I2C_I2C%u_DMA_CHANNEL, SHARED_DMA_NONE, %s, %s }
+#if defined(%s)
+#define HAL_I2C%u_CONFIG { &I2CD%u, %u, %s, SHARED_DMA_NONE, %s, %s }
 #else
 #define HAL_I2C%u_CONFIG { &I2CD%u, %u, SHARED_DMA_NONE, SHARED_DMA_NONE, %s, %s }
 #endif
 '''
-                        % (n, n, n, n, n, scl_line, sda_line, n, n, n, scl_line, sda_line))
+                        % (channel, n, n, n, channel, scl_line, sda_line, n, n, n, scl_line, sda_line))
             else:
                 f.write('''
 #if defined(STM32_I2C_I2C%u_RX_DMA_STREAM) && defined(STM32_I2C_I2C%u_TX_DMA_STREAM)
