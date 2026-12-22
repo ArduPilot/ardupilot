@@ -1,5 +1,5 @@
 # hw definition file for processing by chibios_hwdef.py
-# for H743 bootloader
+# for the ST Nucleo-H563ZI, H573 is the same part with crypto
 
 AUTOBUILD_TARGETS None
 
@@ -12,7 +12,7 @@ OSCILLATOR_HZ 8000000
 define STM32_HSE_BYPASS
 
 # board ID. See Tools/AP_Bootloader/board_types.txt
-APJ_BOARD_ID AP_HW_DURANDAL
+APJ_BOARD_ID AP_HW_NucleoH573
 
 FLASH_SIZE_KB 2048
 
