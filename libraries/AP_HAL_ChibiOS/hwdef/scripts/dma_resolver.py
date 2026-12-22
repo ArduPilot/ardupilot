@@ -595,8 +595,9 @@ def write_gpdma_header(f, periph_list, mcu_type, gpdma_map, dma_exclude, dma_pri
 
     f.write('// STM32H5 GPDMA Configuration\n\n')
 
-    # GPDMA on H5 has 8 channels in the main domain (GPDMA1) that we can use.
-    available_channels = list(range(8))
+    # GPDMA1 and GPDMA2 have 8 channels each and any request can use any channel.
+    # Numbering follows STM32_DMA3_CHANNEL_ID
+    available_channels = list(range(16))
     gpdma_assignments = {}
 
     # Sort peripherals by priority to assign channels to more critical peripherals first
@@ -622,7 +623,7 @@ def write_gpdma_header(f, periph_list, mcu_type, gpdma_map, dma_exclude, dma_pri
             print(f"Note: No GPDMA mapping found for {p_name}")
     f.write('\n')
 
-    # Now, assign available GPDMA channels (0-7) to peripherals that need DMA.
+    # Now, assign available GPDMA channels to peripherals that need DMA.
     # The assignment is done sequentially based on the peripheral priority list.
     for p_name in sorted_periphs:
         if p_name in dma_exclude or p_name not in req_map:
@@ -636,6 +637,28 @@ def write_gpdma_header(f, periph_list, mcu_type, gpdma_map, dma_exclude, dma_pri
         # Simple sequential assignment from the list of available channels.
         assigned_channel = available_channels.pop(0)
         gpdma_assignments[p_name] = {'channel': assigned_channel, 'req_id': req_map[p_name]}
+
+    # the ChibiOS drivers take a mask of channels to choose from. Give each its own
+    # channel so they can't take one assigned to a UART
+    f.write("// GPDMA channels for ChibiOS drivers\n")
+    for p_name in sorted(gpdma_assignments.keys()):
+        bus = p_name.split('_')[0]
+        lld = bus.rstrip('0123456789')
+        if lld not in ['ADC', 'SPI', 'I2C']:
+            continue
+        channel = gpdma_assignments[p_name]['channel']
+        f.write(f"#define STM32_{lld}_{p_name}_DMA3_CHANNEL (1U<<{channel})\n")
+
+    # TX and RX channel of each SPI bus, for SPIDevice.cpp
+    for p_name in sorted(gpdma_assignments.keys()):
+        if not p_name.startswith('SPI') or not p_name.endswith('_TX'):
+            continue
+        bus = p_name[:-3]
+        if f'{bus}_RX' not in gpdma_assignments:
+            continue
+        tx = gpdma_assignments[p_name]['channel']
+        rx = gpdma_assignments[f'{bus}_RX']['channel']
+        f.write(f"#define STM32_SPI_{bus}_DMA_STREAMS {tx}, {rx}\n")
 
     # Now generate the UARTDriver.cpp DMA config lines in the format:
     # (enabled, channel_id, request_id_define)
