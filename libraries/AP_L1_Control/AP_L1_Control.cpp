@@ -288,7 +288,7 @@ void AP_L1_Control::update_waypoint(const Location &prev_WP, const Location &nex
         xtrackVel = _groundspeed_vector % (-A_air_unit); // Velocity across line
         ltrackVel = _groundspeed_vector * (-A_air_unit); // Velocity along line
         Nu = atan2f(xtrackVel,ltrackVel);
-        _nav_bearing = atan2f(-A_air_unit.y , -A_air_unit.x); // bearing (radians) from AC to L1 point
+        _nav_bearing = (-A_air_unit).angle(); // bearing (radians) from AC to L1 point
     } else if (alongTrackDist > AB_length + groundSpeed*3) {
         // we have passed point B by 3 seconds. Head towards B
         // Calc Nu to fly To WP B
@@ -297,7 +297,7 @@ void AP_L1_Control::update_waypoint(const Location &prev_WP, const Location &nex
         xtrackVel = _groundspeed_vector % (-B_air_unit); // Velocity across line
         ltrackVel = _groundspeed_vector * (-B_air_unit); // Velocity along line
         Nu = atan2f(xtrackVel,ltrackVel);
-        _nav_bearing = atan2f(-B_air_unit.y , -B_air_unit.x); // bearing (radians) from AC to L1 point
+        _nav_bearing = (-B_air_unit).angle(); // bearing (radians) from AC to L1 point
     } else { // Calc Nu to fly along AB line
 
         // Calculate Nu2 angle (angle of velocity vector relative to line connecting waypoints)
@@ -327,7 +327,7 @@ void AP_L1_Control::update_waypoint(const Location &prev_WP, const Location &nex
         Nu1 += _L1_xtrack_i;
 
         Nu = Nu1 + Nu2;
-        _nav_bearing = wrap_PI(atan2f(AB.y, AB.x) + Nu1);   // bearing (radians) from AC to L1 point
+        _nav_bearing = wrap_PI(AB.angle() + Nu1);   // bearing (radians) from AC to L1 point
     }
 
     _prevent_indecision(Nu);
@@ -474,13 +474,13 @@ void AP_L1_Control::update_loiter(const Location &center_WP, float radius, int8_
         }
 
         _bearing_error = Nu; // angle between demanded and achieved velocity vector, +ve to left of track
-        _nav_bearing = atan2f(-A_air_unit.y , -A_air_unit.x); // bearing (radians) from AC to L1 point
+        _nav_bearing = (-A_air_unit).angle(); // bearing (radians) from AC to L1 point
     } else {
         _latAccDem = latAccDemCirc;
         _WPcircle = true;
         _last_loiter.reached_loiter_target_ms = now_ms;
         _bearing_error = 0.0f; // bearing error (radians), +ve to left of track
-        _nav_bearing = atan2f(-A_air_unit.y , -A_air_unit.x); // bearing (radians) from AC to L1 point
+        _nav_bearing = (-A_air_unit).angle(); // bearing (radians) from AC to L1 point
     }
 
     _last_loiter.radius = radius_unscaled;
