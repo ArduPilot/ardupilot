@@ -1097,7 +1097,7 @@ void UARTDriver::_rx_timer_tick(void)
         bool enabled = (rxdma->stream->CR & STM32_DMA_CR_EN);
 #endif
         if (!enabled) {
-            uint8_t len = RX_BOUNCE_BUFSIZE - dma_txdma_get_remaining();
+            uint8_t len = RX_BOUNCE_BUFSIZE - dma_rxdma_get_remaining();
             if (len != 0) {
                 const uint32_t written = _readbuf.write(rx_bounce_buf[rx_bounce_idx], len);
                 _rx_stats_bytes += len;
@@ -1944,6 +1944,10 @@ uint16_t UARTDriver::dma_txdma_get_remaining() {
     return dma3ChannelGetTransactionSize(txdma);
 }
 
+uint16_t UARTDriver::dma_rxdma_get_remaining() {
+    return dma3ChannelGetTransactionSize(rxdma);
+}
+
 #else 
 // =================== DMAv2 (e.g., F4/F7/H7) IMPLEMENTATIONS ===================
 
@@ -2066,6 +2070,10 @@ void UARTDriver::dma_txdma_disable() {
 
 uint16_t UARTDriver::dma_txdma_get_remaining() {
     return dmaStreamGetTransactionSize(txdma);
+}
+
+uint16_t UARTDriver::dma_rxdma_get_remaining() {
+    return dmaStreamGetTransactionSize(rxdma);
 }
 
 #endif // STM32_DMA3_PRESENT

@@ -317,6 +317,7 @@ private:
     uint16_t dma_txdma_get_remaining();
 #endif
 
+    uint16_t dma_rxdma_get_remaining();
 protected:
     void _begin(uint32_t b, uint16_t rxS, uint16_t txS) override;
     void _end() override;
