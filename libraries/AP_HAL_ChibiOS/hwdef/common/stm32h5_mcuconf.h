@@ -483,14 +483,22 @@
 /*
  * ADC driver system settings.
  */
+#ifndef STM32_ADC_USE_ADC1
 #define STM32_ADC_USE_ADC1                  TRUE
+#endif
+#ifndef STM32_ADC_USE_ADC2
 #define STM32_ADC_USE_ADC2                  TRUE
+#endif
 #ifndef STM32_ADC_DUAL_MODE
 #define STM32_ADC_DUAL_MODE                 FALSE
 #endif
 #define STM32_ADC_COMPACT_SAMPLES           FALSE
+#ifndef STM32_ADC_ADC1_DMA3_CHANNEL
 #define STM32_ADC_ADC1_DMA3_CHANNEL         STM32_DMA3_MASK_FIFO2
+#endif
+#ifndef STM32_ADC_ADC2_DMA3_CHANNEL
 #define STM32_ADC_ADC2_DMA3_CHANNEL         STM32_DMA3_MASK_FIFO2
+#endif
 #define STM32_ADC_ADC1_DMA_PRIORITY         2
 #define STM32_ADC_ADC2_DMA_PRIORITY         2
 #define STM32_ADC_ADC1_IRQ_PRIORITY         5
@@ -503,15 +511,23 @@
 /*
  * CAN driver system settings.
  */
+#ifndef STM32_CAN_USE_FDCAN1
 #define STM32_CAN_USE_FDCAN1                FALSE
+#endif
+#ifndef STM32_CAN_USE_FDCAN2
 #define STM32_CAN_USE_FDCAN2                FALSE
+#endif
 
 /*
  * DAC driver system settings.
  */
 #define STM32_DAC_DUAL_MODE                 FALSE
+#ifndef STM32_DAC_USE_DAC1_CH1
 #define STM32_DAC_USE_DAC1_CH1              FALSE
+#endif
+#ifndef STM32_DAC_USE_DAC1_CH2
 #define STM32_DAC_USE_DAC1_CH2              FALSE
+#endif
 #define STM32_DAC_DAC1_CH1_IRQ_PRIORITY     10
 #define STM32_DAC_DAC1_CH2_IRQ_PRIORITY     10
 #define STM32_DAC_DAC1_CH1_DMA_PRIORITY     2
@@ -522,52 +538,116 @@
 /*
  * GPT driver system settings.
  */
+#ifndef STM32_GPT_USE_TIM1
 #define STM32_GPT_USE_TIM1                  FALSE
+#endif
+#ifndef STM32_GPT_USE_TIM2
 #define STM32_GPT_USE_TIM2                  FALSE
+#endif
+#ifndef STM32_GPT_USE_TIM3
 #define STM32_GPT_USE_TIM3                  FALSE
+#endif
+#ifndef STM32_GPT_USE_TIM4
 #define STM32_GPT_USE_TIM4                  FALSE
+#endif
+#ifndef STM32_GPT_USE_TIM5
 #define STM32_GPT_USE_TIM5                  FALSE
+#endif
+#ifndef STM32_GPT_USE_TIM6
 #define STM32_GPT_USE_TIM6                  FALSE
+#endif
+#ifndef STM32_GPT_USE_TIM7
 #define STM32_GPT_USE_TIM7                  FALSE
+#endif
+#ifndef STM32_GPT_USE_TIM8
 #define STM32_GPT_USE_TIM8                  FALSE
+#endif
+#ifndef STM32_GPT_USE_TIM12
 #define STM32_GPT_USE_TIM12                 FALSE
+#endif
+#ifndef STM32_GPT_USE_TIM13
 #define STM32_GPT_USE_TIM13                 FALSE
+#endif
+#ifndef STM32_GPT_USE_TIM14
 #define STM32_GPT_USE_TIM14                 FALSE
+#endif
+#ifndef STM32_GPT_USE_TIM15
 #define STM32_GPT_USE_TIM15                 FALSE
+#endif
+#ifndef STM32_GPT_USE_TIM16
 #define STM32_GPT_USE_TIM16                 FALSE
+#endif
+#ifndef STM32_GPT_USE_TIM17
 #define STM32_GPT_USE_TIM17                 FALSE
+#endif
 
 /*
  * I2C driver system settings.
  */
+#ifndef STM32_I2C_USE_I2C1
 #define STM32_I2C_USE_I2C1                  FALSE
+#endif
+#ifndef STM32_I2C_USE_I2C2
 #define STM32_I2C_USE_I2C2                  FALSE
+#endif
+#ifndef STM32_I2C_USE_I2C3
 #define STM32_I2C_USE_I2C3                  FALSE
+#endif
+#ifndef STM32_I2C_USE_I2C4
 #define STM32_I2C_USE_I2C4                  FALSE
+#endif
 #define STM32_I2C_BUSY_TIMEOUT              50
 #define STM32_I2C_I2C1_DMA_PRIORITY         3
 #define STM32_I2C_I2C2_DMA_PRIORITY         3
 #define STM32_I2C_I2C3_DMA_PRIORITY         3
 #define STM32_I2C_I2C4_DMA_PRIORITY         3
+#ifndef STM32_I2C_I2C1_DMA3_CHANNEL
 #define STM32_I2C_I2C1_DMA3_CHANNEL         STM32_DMA3_MASK_FIFO2
+#endif
+#ifndef STM32_I2C_I2C2_DMA3_CHANNEL
 #define STM32_I2C_I2C2_DMA3_CHANNEL         STM32_DMA3_MASK_FIFO2
+#endif
+#ifndef STM32_I2C_I2C3_DMA3_CHANNEL
 #define STM32_I2C_I2C3_DMA3_CHANNEL         STM32_DMA3_MASK_FIFO2
+#endif
+#ifndef STM32_I2C_I2C4_DMA3_CHANNEL
 #define STM32_I2C_I2C4_DMA3_CHANNEL         STM32_DMA3_MASK_FIFO2
+#endif
 #define STM32_I2C_DMA_ERROR_HOOK(i2cp)      osalSysHalt("DMA failure")
 
 /*
  * ICU driver system settings.
  */
+#ifndef STM32_ICU_USE_TIM1
 #define STM32_ICU_USE_TIM1                  FALSE
+#endif
+#ifndef STM32_ICU_USE_TIM2
 #define STM32_ICU_USE_TIM2                  FALSE
+#endif
+#ifndef STM32_ICU_USE_TIM3
 #define STM32_ICU_USE_TIM3                  FALSE
+#endif
+#ifndef STM32_ICU_USE_TIM4
 #define STM32_ICU_USE_TIM4                  FALSE
+#endif
+#ifndef STM32_ICU_USE_TIM5
 #define STM32_ICU_USE_TIM5                  FALSE
+#endif
+#ifndef STM32_ICU_USE_TIM8
 #define STM32_ICU_USE_TIM8                  FALSE
+#endif
+#ifndef STM32_ICU_USE_TIM12
 #define STM32_ICU_USE_TIM12                 FALSE
+#endif
+#ifndef STM32_ICU_USE_TIM15
 #define STM32_ICU_USE_TIM15                 FALSE
+#endif
+#ifndef STM32_ICU_USE_TIM16
 #define STM32_ICU_USE_TIM16                 FALSE
+#endif
+#ifndef STM32_ICU_USE_TIM17
 #define STM32_ICU_USE_TIM17                 FALSE
+#endif
 
 /*
  * MAC driver system settings.
@@ -583,18 +663,42 @@
 /*
  * PWM driver system settings.
  */
+#ifndef STM32_PWM_USE_TIM1
 #define STM32_PWM_USE_TIM1                  FALSE
+#endif
+#ifndef STM32_PWM_USE_TIM2
 #define STM32_PWM_USE_TIM2                  FALSE
+#endif
+#ifndef STM32_PWM_USE_TIM3
 #define STM32_PWM_USE_TIM3                  FALSE
+#endif
+#ifndef STM32_PWM_USE_TIM4
 #define STM32_PWM_USE_TIM4                  FALSE
+#endif
+#ifndef STM32_PWM_USE_TIM5
 #define STM32_PWM_USE_TIM5                  FALSE
+#endif
+#ifndef STM32_PWM_USE_TIM8
 #define STM32_PWM_USE_TIM8                  FALSE
+#endif
+#ifndef STM32_PWM_USE_TIM12
 #define STM32_PWM_USE_TIM12                 FALSE
+#endif
+#ifndef STM32_PWM_USE_TIM13
 #define STM32_PWM_USE_TIM13                 FALSE
+#endif
+#ifndef STM32_PWM_USE_TIM14
 #define STM32_PWM_USE_TIM14                 FALSE
+#endif
+#ifndef STM32_PWM_USE_TIM15
 #define STM32_PWM_USE_TIM15                 FALSE
+#endif
+#ifndef STM32_PWM_USE_TIM16
 #define STM32_PWM_USE_TIM16                 FALSE
+#endif
+#ifndef STM32_PWM_USE_TIM17
 #define STM32_PWM_USE_TIM17                 FALSE
+#endif
 
 /*
  * RTC driver system settings.
@@ -610,8 +714,12 @@
 /*
  * SDC driver system settings.
  */
+#ifndef STM32_SDC_USE_SDMMC1
 #define STM32_SDC_USE_SDMMC1                FALSE
+#endif
+#ifndef STM32_SDC_USE_SDMMC2
 #define STM32_SDC_USE_SDMMC2                FALSE
+#endif
 #define STM32_SDC_SDMMC_UNALIGNED_SUPPORT   TRUE
 #define STM32_SDC_SDMMC_WRITE_TIMEOUT       10000
 #define STM32_SDC_SDMMC_READ_TIMEOUT        10000
@@ -621,38 +729,88 @@
 /*
  * SERIAL driver system settings.
  */
+#ifndef STM32_SERIAL_USE_USART1
 #define STM32_SERIAL_USE_USART1             FALSE
+#endif
+#ifndef STM32_SERIAL_USE_USART2
 #define STM32_SERIAL_USE_USART2             FALSE
+#endif
+#ifndef STM32_SERIAL_USE_USART3
 #define STM32_SERIAL_USE_USART3             FALSE
+#endif
+#ifndef STM32_SERIAL_USE_UART4
 #define STM32_SERIAL_USE_UART4              FALSE
+#endif
+#ifndef STM32_SERIAL_USE_UART5
 #define STM32_SERIAL_USE_UART5              FALSE
+#endif
+#ifndef STM32_SERIAL_USE_USART6
 #define STM32_SERIAL_USE_USART6             FALSE
+#endif
 #ifndef STM32_SERIAL_USE_UART7
 #define STM32_SERIAL_USE_UART7              FALSE
 #endif
+#ifndef STM32_SERIAL_USE_UART8
 #define STM32_SERIAL_USE_UART8              FALSE
+#endif
+#ifndef STM32_SERIAL_USE_UART9
 #define STM32_SERIAL_USE_UART9              FALSE
+#endif
+#ifndef STM32_SERIAL_USE_USART10
 #define STM32_SERIAL_USE_USART10            FALSE
+#endif
+#ifndef STM32_SERIAL_USE_USART11
 #define STM32_SERIAL_USE_USART11            FALSE
+#endif
+#ifndef STM32_SERIAL_USE_UART12
 #define STM32_SERIAL_USE_UART12             FALSE
+#endif
+#ifndef STM32_SERIAL_USE_LPUART1
 #define STM32_SERIAL_USE_LPUART1            FALSE
+#endif
 
 /*
  * SIO driver system settings.
  */
+#ifndef STM32_SIO_USE_USART1
 #define STM32_SIO_USE_USART1                FALSE
+#endif
+#ifndef STM32_SIO_USE_USART2
 #define STM32_SIO_USE_USART2                FALSE
+#endif
+#ifndef STM32_SIO_USE_USART3
 #define STM32_SIO_USE_USART3                TRUE
+#endif
+#ifndef STM32_SIO_USE_UART4
 #define STM32_SIO_USE_UART4                 FALSE
+#endif
+#ifndef STM32_SIO_USE_UART5
 #define STM32_SIO_USE_UART5                 FALSE
+#endif
+#ifndef STM32_SIO_USE_USART6
 #define STM32_SIO_USE_USART6                FALSE
+#endif
+#ifndef STM32_SIO_USE_UART7
 #define STM32_SIO_USE_UART7                 FALSE
+#endif
+#ifndef STM32_SIO_USE_UART8
 #define STM32_SIO_USE_UART8                 FALSE
+#endif
+#ifndef STM32_SIO_USE_UART9
 #define STM32_SIO_USE_UART9                 FALSE
+#endif
+#ifndef STM32_SIO_USE_USART10
 #define STM32_SIO_USE_USART10               FALSE
+#endif
+#ifndef STM32_SIO_USE_USART11
 #define STM32_SIO_USE_USART11               FALSE
+#endif
+#ifndef STM32_SIO_USE_UART12
 #define STM32_SIO_USE_UART12                FALSE
+#endif
+#ifndef STM32_SIO_USE_LPUART1
 #define STM32_SIO_USE_LPUART1               FALSE
+#endif
 
 /*
  * SPI driver system settings.
@@ -675,18 +833,42 @@
 #ifndef STM32_SPI_USE_SPI6
 #define STM32_SPI_USE_SPI6                  FALSE
 #endif
+#ifndef STM32_SPI_SPI1_RX_DMA3_CHANNEL
 #define STM32_SPI_SPI1_RX_DMA3_CHANNEL      STM32_DMA3_MASK_FIFO2
+#endif
+#ifndef STM32_SPI_SPI1_TX_DMA3_CHANNEL
 #define STM32_SPI_SPI1_TX_DMA3_CHANNEL      STM32_DMA3_MASK_FIFO2
+#endif
+#ifndef STM32_SPI_SPI2_RX_DMA3_CHANNEL
 #define STM32_SPI_SPI2_RX_DMA3_CHANNEL      STM32_DMA3_MASK_FIFO2
+#endif
+#ifndef STM32_SPI_SPI2_TX_DMA3_CHANNEL
 #define STM32_SPI_SPI2_TX_DMA3_CHANNEL      STM32_DMA3_MASK_FIFO2
+#endif
+#ifndef STM32_SPI_SPI3_RX_DMA3_CHANNEL
 #define STM32_SPI_SPI3_RX_DMA3_CHANNEL      STM32_DMA3_MASK_FIFO2
+#endif
+#ifndef STM32_SPI_SPI3_TX_DMA3_CHANNEL
 #define STM32_SPI_SPI3_TX_DMA3_CHANNEL      STM32_DMA3_MASK_FIFO2
+#endif
+#ifndef STM32_SPI_SPI4_RX_DMA3_CHANNEL
 #define STM32_SPI_SPI4_RX_DMA3_CHANNEL      STM32_DMA3_MASK_FIFO2
+#endif
+#ifndef STM32_SPI_SPI4_TX_DMA3_CHANNEL
 #define STM32_SPI_SPI4_TX_DMA3_CHANNEL      STM32_DMA3_MASK_FIFO2
+#endif
+#ifndef STM32_SPI_SPI5_RX_DMA3_CHANNEL
 #define STM32_SPI_SPI5_RX_DMA3_CHANNEL      STM32_DMA3_MASK_FIFO2
+#endif
+#ifndef STM32_SPI_SPI5_TX_DMA3_CHANNEL
 #define STM32_SPI_SPI5_TX_DMA3_CHANNEL      STM32_DMA3_MASK_FIFO2
+#endif
+#ifndef STM32_SPI_SPI6_RX_DMA3_CHANNEL
 #define STM32_SPI_SPI6_RX_DMA3_CHANNEL      STM32_DMA3_MASK_FIFO2
+#endif
+#ifndef STM32_SPI_SPI6_TX_DMA3_CHANNEL
 #define STM32_SPI_SPI6_TX_DMA3_CHANNEL      STM32_DMA3_MASK_FIFO2
+#endif
 #define STM32_SPI_SPI1_DMA_PRIORITY         1
 #define STM32_SPI_SPI2_DMA_PRIORITY         1
 #define STM32_SPI_SPI3_DMA_PRIORITY         1
@@ -711,12 +893,16 @@
 /*
  * TRNG driver system settings.
  */
+#ifndef STM32_TRNG_USE_RNG1
 #define STM32_TRNG_USE_RNG1                 FALSE
+#endif
 
 /*
  * USB driver system settings.
  */
+#ifndef STM32_USB_USE_USB1
 #define STM32_USB_USE_USB1                  TRUE
+#endif
 #define STM32_USB_LOW_POWER_ON_SUSPEND      FALSE
 #define STM32_USB_USB1_HP_IRQ_PRIORITY      13
 #define STM32_USB_USB1_LP_IRQ_PRIORITY      14
@@ -724,7 +910,9 @@
 /*
  * WDG driver system settings.
  */
+#ifndef STM32_WDG_USE_IWDG
 #define STM32_WDG_USE_IWDG                  FALSE
+#endif
 
 // limit SDMMC clock to 50MHz by default
 #ifndef STM32_SDC_MAX_CLOCK
