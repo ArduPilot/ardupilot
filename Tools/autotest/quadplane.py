@@ -952,6 +952,67 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
                 return
         raise NotAchievedException("Failed to attain level flight")
 
+    def ExtNavDropoutPositionRecovery(self):
+        '''position must stay valid in VTOL modes after ExternalNav recovers from a dropout'''
+        self.customise_SITL_commandline(["--serial5=sim:vicon:"])
+        # ExternalNav is the only horizontal position source, there is
+        # never a GPS fix:
+        self.set_parameters({
+            "EK3_SRC1_POSXY": 6,
+            "EK3_SRC1_VELXY": 0,
+            "EK3_SRC1_VELZ": 0,
+            "GPS1_TYPE": 0,
+            "SERIAL5_PROTOCOL": 2,
+            "SIM_VICON_TMASK": 1,  # send VISION_POSITION_ESTIMATE
+            "VISO_DELAY_MS": 250,  # longest supported delay
+            "VISO_TYPE": 1,
+        })
+        self.reboot_sitl()
+        # without a GPS the EKF only initialises in a VTOL mode:
+        self.change_mode('QHOVER')
+        self.wait_ekf_flags(mavutil.mavlink.EKF_ATTITUDE, 0, timeout=60)
+        loc = self.sitl_start_location()
+        for cmd in mavutil.mavlink.MAV_CMD_DO_SET_GLOBAL_ORIGIN, mavutil.mavlink.MAV_CMD_DO_SET_HOME:
+            self.run_cmd_int(
+                cmd,
+                p5=int(loc.lat * 1e7),
+                p6=int(loc.lng * 1e7),
+                p7=loc.get_alt_m(AltFrame.ABSOLUTE),
+                frame=mavutil.mavlink.MAV_FRAME_GLOBAL,
+            )
+
+        self.takeoff(30, mode='QHOVER')
+        self.context_collect('STATUSTEXT')
+        self.change_mode('CRUISE')
+        self.wait_statustext('Transition done', check_context=True, timeout=60)
+
+        # airspeed keeps the EKF navigating while there is no position
+        # for longer than its position timeout, the wind makes it drift:
+        self.set_parameters({
+            "SIM_VICON_FAIL": 1,
+            "SIM_WIND_SPD": 12,
+        })
+        self.delay_sim_time(40, reason="EKF position to time out")
+
+        # the position must be corrected without losing the velocity:
+        def check_groundspeed(mav, m):
+            if m.get_type() == 'VFR_HUD' and m.groundspeed < 15:
+                raise NotAchievedException(f"EKF lost its velocity ({m.groundspeed=})")
+        self.context_set_message_rate_hz('VFR_HUD', 20)
+        self.install_message_hook(check_groundspeed)
+        self.set_parameter("SIM_VICON_FAIL", 0)
+        self.wait_simstate_divergence_below(10, minimum_duration=5, timeout=10)
+        self.remove_message_hook(check_groundspeed)
+
+        # airspeed is not used in VTOL modes, so from here the position
+        # is only valid if the EKF accepts ExternalNav again:
+        self.change_mode('QLOITER')
+        self.wait_simstate_divergence_below(10, minimum_duration=10, timeout=30)
+        self.wait_ekf_flags(mavutil.mavlink.ESTIMATOR_POS_HORIZ_ABS, 0, timeout=10)
+
+        self.change_mode('QLAND')
+        self.wait_disarmed(timeout=120)
+
     def CompassLearnCopyFromEKFAffinity(self):
         '''check EKF-learned offsets are saved for several compasses at once'''
         # A pure fixed-wing never satisfies the finalInflightMagInit
@@ -5184,6 +5245,7 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             self.FenceRelativeToOriginMaxAltHomeAbove,
             self.FenceRelativeToOriginMinAltHomeAbove,
             self.CompassLearnCopyFromEKFAffinity,
+            self.ExtNavDropoutPositionRecovery,
         ])
         return ret
 
