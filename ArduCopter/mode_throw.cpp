@@ -177,7 +177,14 @@ void ModeThrow::run()
         // call attitude controller
         attitude_control->input_euler_angle_roll_pitch_euler_rate_yaw_rad(0.0f, 0.0f, 0.0f);
 
-        // follow any EKF altitude reset the position controller has applied to its desired position
+        // re-apply the target every loop so the position controller's error limit cannot overwrite it
+        pos_control->set_pos_desired_U_m(target_pos_u_m);
+
+        // call height controller
+        pos_control->D_set_pos_target_from_climb_rate_ms(0.0f);
+        pos_control->D_update_controller();
+
+        // follow any EKF altitude reset the position controller has just applied to its desired position
         target_pos_u_m += pos_control->get_pos_desired_reset_U_m() - target_reset_u_m;
         target_reset_u_m = pos_control->get_pos_desired_reset_U_m();
 
@@ -187,13 +194,6 @@ void ModeThrow::run()
         } else {
             target_pos_u_m = MAX(target_pos_u_m, pos_control->get_pos_estimate_U_m() - pos_control->get_pos_offset_U_m());
         }
-
-        // re-apply the target every loop so the position controller's error limit cannot overwrite it
-        pos_control->set_pos_desired_U_m(target_pos_u_m);
-
-        // call height controller
-        pos_control->D_set_pos_target_from_climb_rate_ms(0.0f);
-        pos_control->D_update_controller();
 
         break;
 
