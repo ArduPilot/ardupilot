@@ -318,12 +318,6 @@ void AP_Beacon_Marvelmind::update(void)
     }
 }
 
-bool AP_Beacon_Marvelmind::healthy()
-{
-    // healthy if we have parsed a message within the past 300ms
-    return ((AP_HAL::millis() - last_update_ms) < AP_BEACON_TIMEOUT_MS);
-}
-
 void AP_Beacon_Marvelmind::set_stationary_beacons_positions()
 {
     bool set = false;
