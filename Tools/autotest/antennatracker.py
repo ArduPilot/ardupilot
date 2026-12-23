@@ -370,7 +370,7 @@ class AutoTestTracker(vehicle_test_suite.TestSuite):
             self.progress(f"yaw match ({gps_raw_hdg} vs {sim_hdg}")
 
     def StationaryGlobalPositionIntAlt(self):
-        '''Test GLOBAL_POSITION_INT.alt is correct in stationary mode'''
+        '''Test stationary GLOBAL_POSITION_INT and GLOBAL_POSITION_INT_COV'''
         # Disable GPS so the tracker stays in stationary mode (stationary=true).
         # With GPS enabled the tracker gets a fix, sets stationary=false, and
         # delegates to the base-class send_global_position_int() which is correct.
@@ -382,9 +382,22 @@ class AutoTestTracker(vehicle_test_suite.TestSuite):
         home_loc = self.sitl_start_location()
         self.set_home(home_loc)
 
+        alt_mm = int(home_loc.get_alt_m(AltFrame.ABSOLUTE) * 1000)
         self.assert_received_message_field_values("GLOBAL_POSITION_INT", {
-            "alt": int(home_loc.get_alt_m(AltFrame.ABSOLUTE) * 1000),
+            "alt": alt_mm,
         })
+        m = self.assert_received_message_field_values("GLOBAL_POSITION_INT_COV", {
+            "lat": int(home_loc.lat * 1e7),
+            "lon": int(home_loc.lng * 1e7),
+            "alt": alt_mm,
+            "relative_alt": 0,
+            "vx": 0.0,
+            "vy": 0.0,
+            "vz": 0.0,
+            "estimator_type": mavutil.mavlink.MAV_ESTIMATOR_TYPE_NAIVE,
+        }, poll=True)
+        if not math.isnan(m.covariance[0]):
+            raise NotAchievedException(f"Expected NaN covariance[0], got {m.covariance[0]}")
 
     def LoggerMsgChunks(self):
         '''create MSG dataflash entries for very long messages'''
