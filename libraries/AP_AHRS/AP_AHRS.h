@@ -104,6 +104,14 @@ public:
     // get current location estimate
     bool get_location(Location &loc) const WARN_IF_UNUSED;
 
+    // where the location returned by get_location() came from
+    enum class LocationSource : uint8_t {
+        ESTIMATOR,  // the active estimator's own solution
+        RAW_GPS,    // the raw GPS measurement the active EKF fell back to
+        DCM,        // DCM's estimate, used when the active estimator has no location
+    };
+    LocationSource get_location_source() const { return state.location_source; }
+
     // get latest altitude estimate above ground level in meters and validity flag
     bool get_hagl(float &hagl) const WARN_IF_UNUSED { return active_estimates->get_hagl(hagl); }
 
@@ -430,10 +438,9 @@ public:
     // returns false if not available
     bool get_pos_vel_uncertainty(float &pos_horiz_m, float &pos_vert_m, float &vel_m_s) const;
 
-    // get 6x6 NED position and velocity state error covariance matrix (row-major)
-    // states: [posN, posE, posD, velN, velE, velD] in m and m/s
+    // get 6x6 row-major covariance of states [posN, posE, posD, velN, velE, velD] in m and m/s
     // returns false if not available
-    bool get_pos_vel_covariance_NED(float cov[36]) const;
+    bool get_pos_vel_covariance_NED(float cov[36]) const WARN_IF_UNUSED;
 
     // get a source's velocity innovations
     // returns true on success and results are placed in innovations and variances arguments
@@ -976,7 +983,7 @@ private:
     bool _get_secondary_EKF_type(EKFType &secondary_ekf_type) const;
 
     // get current location estimate
-    bool _get_location(Location &loc) const;
+    bool _get_location(Location &loc, LocationSource &source) const;
 
     /*
       update state structure
@@ -1022,6 +1029,7 @@ private:
         bool quat_ok;
         Location location;
         bool location_ok;
+        LocationSource location_source;
         Vector2f ground_speed_vec;
         float ground_speed;
         bool corrected_dv_valid;

@@ -461,7 +461,7 @@ void AP_AHRS::update_state(void)
     update_trig();
 
     state.quat_ok = active_estimates->get_quaternion(state.quat);
-    state.location_ok = _get_location(state.location);
+    state.location_ok = _get_location(state.location, state.location_source);
 #if CONFIG_HAL_BOARD == HAL_BOARD_SITL
     if (state.location_ok && !state.location.initialised()) {
         AP_HAL::panic("uninitialised location returned by _get_location");
@@ -686,15 +686,20 @@ void AP_AHRS::reset()
 }
 
 // dead-reckoning support
-bool AP_AHRS::_get_location(Location &loc) const
+bool AP_AHRS::_get_location(Location &loc, LocationSource &source) const
 {
+    source = LocationSource::ESTIMATOR;
     if (active_estimates->get_location(loc)) {
+        if (active_estimates->location_is_raw_gps) {
+            source = LocationSource::RAW_GPS;
+        }
         return true;
     }
 
 #if AP_AHRS_DCM_ENABLED
     // fall back to position from DCM
     if (!always_use_EKF()) {
+        source = LocationSource::DCM;
         return dcm_estimates.get_location(loc);
     }
 #endif
