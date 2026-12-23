@@ -311,7 +311,7 @@ void Glider::calculate_forces(const struct sitl_input &input, Vector3f &rot_acce
 
     // calculate angle of attack
     alpharad = atan2f(velocity_air_bf.z, velocity_air_bf.x);
-    betarad = atan2f(velocity_air_bf.y,velocity_air_bf.x);
+    betarad = velocity_air_bf.xy().angle();
 
     alpharad = constrain_float(alpharad, -model.alphaRadMax, model.alphaRadMax);
     betarad = constrain_float(betarad, -model.betaRadMax, model.betaRadMax);

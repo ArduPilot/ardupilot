@@ -478,7 +478,7 @@ void Plane::calculate_forces(const struct sitl_input &input, Vector3f &rot_accel
 
     // calculate angle of attack
     angle_of_attack = atan2f(velocity_air_bf.z, velocity_air_bf.x);
-    beta = atan2f(velocity_air_bf.y,velocity_air_bf.x);
+    beta = velocity_air_bf.xy().angle();
 
     if (tailsitter || aerobatic) {
         /*

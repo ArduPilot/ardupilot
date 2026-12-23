@@ -247,7 +247,7 @@ void ADSB::send_report(const class Aircraft &aircraft)
             adsb_vehicle.lon = loc.lng;
             adsb_vehicle.altitude_type = ADSB_ALTITUDE_TYPE_PRESSURE_QNH;
             adsb_vehicle.altitude = -vehicle.position.z * 1000;
-            adsb_vehicle.heading = wrap_360_cd(100*degrees(atan2f(vehicle.velocity_ef.y, vehicle.velocity_ef.x)));
+            adsb_vehicle.heading = wrap_360_cd(100*degrees(vehicle.velocity_ef.xy().angle()));
             adsb_vehicle.hor_velocity = norm(vehicle.velocity_ef.x, vehicle.velocity_ef.y) * 100;
             adsb_vehicle.ver_velocity = -vehicle.velocity_ef.z * 100;
             memcpy(adsb_vehicle.callsign, vehicle.callsign, sizeof(adsb_vehicle.callsign));
