@@ -167,10 +167,10 @@ void NavEKF3_core::realignYawGPS(bool emergency_reset)
 
     if (gpsDataDelayed.vel.xy().length_squared() > sq(GPS_VEL_YAW_ALIGN_MIN_SPD)) {
         // calculate course yaw angle
-        ftype velYaw = atan2F(stateStruct.velocity.y,stateStruct.velocity.x);
+        ftype velYaw = stateStruct.velocity.xy().angle();
 
         // calculate course yaw angle from GPS velocity
-        ftype gpsCourseYaw = atan2F(gpsDataDelayed.vel.y,gpsDataDelayed.vel.x);
+        ftype gpsCourseYaw = gpsDataDelayed.vel.xy().angle();
 
         // Check the yaw angles for consistency
         ftype yawErr = MAX(fabsF(wrap_PI(gpsCourseYaw - velYaw)),fabsF(wrap_PI(gpsCourseYaw - eulerAngles.z)));
@@ -318,8 +318,8 @@ bool NavEKF3_core::correctGPSYawForAntennaOffset(yaw_elements &yawAngData) const
 
     // replace the body-frame bearing of the antenna offset subtracted by the
     // driver with the bearing of the offset at the estimated attitude
-    const ftype bearingBody = atan2F(-antOffsetBody.y, -antOffsetBody.x);
-    const ftype bearingLevel = atan2F(-antOffsetLevel.y, -antOffsetLevel.x);
+    const ftype bearingBody = (-antOffsetBody.xy()).angle();
+    const ftype bearingLevel = (-antOffsetLevel.xy()).angle();
     yawAngData.yawAng = wrap_PI(yawAngData.yawAng + bearingBody - bearingLevel);
     return true;
 }
@@ -1169,7 +1169,7 @@ bool NavEKF3_core::fuseEulerYaw(yawFusionMethod method)
         // Use the difference between the horizontal projection and declination to give the measured yaw
         // rotate measured mag components into earth frame
         Vector3F magMeasNED = Tbn_zeroYaw*magDataDelayed.mag;
-        ftype yawAngMeasured = wrap_PI(-atan2F(magMeasNED.y, magMeasNED.x) + MagDeclination());
+        ftype yawAngMeasured = wrap_PI(-magMeasNED.xy().angle() + MagDeclination());
         innovYaw = wrap_PI(yawAngPredicted - yawAngMeasured);
         break;
     }
