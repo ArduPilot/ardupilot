@@ -2283,6 +2283,10 @@ function mission:set_item(index, item) end
 ---@return mavlink_mission_item_int_t_ud|nil
 function mission:get_item(index) end
 
+-- Milliseconds since boot at the last mission edit, excluding home updates.
+---@return uint32_t_ud
+function mission:last_change_time_ms() end
+
 -- num_commands - returns total number of commands in the mission
 --                 this number includes offset 0, the home location
 ---@return integer
