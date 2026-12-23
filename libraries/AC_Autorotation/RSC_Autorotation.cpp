@@ -27,7 +27,7 @@ const AP_Param::GroupInfo RSC_Autorotation::var_info[] = {
 
     // @Param: IDLE
     // @DisplayName: Idle throttle percentage during autorotation
-    // @Description: Idle throttle used for during autotoration. For external governors, this would be set to a value that is within the autorotation window of the governer/ESC to enable fast spool-up, when bailing out of an autorotation.  Set 0 to disable.
+    // @Description: Idle throttle used during autorotation. For external governors, this would be set to a value that is within the autorotation window of the governor/ESC to enable fast spool-up when bailing out of an autorotation. Set 0 to disable.
     // @Range: 0 40
     // @Units: %
     // @Increment: 1
