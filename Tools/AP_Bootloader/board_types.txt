@@ -503,6 +503,11 @@ AP_HW_SULILGH7-P1-P2                 2005
 
 AP_HW_AET-H743-Basic                 2024
 
+# IDs 2400-2409 reserved for 3DR
+AP_HW_QZPRO                          2400
+AP_HW_QZPRO-SE                       2401
+AP_HW_QZPRO-SE-B                     2402
+
 AP_HW_BOTWINGF405                    2501
 
 AP_HW_AET-H743-AIR-PRO               2508
