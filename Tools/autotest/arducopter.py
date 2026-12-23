@@ -6323,76 +6323,61 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
                     raise NotAchievedException("primary core %s, want %u" % (primary, core_index))
                 self.delay_sim_time(1, "the primary core to reach the log")
 
-        def set_switch(pwm, text):
-            '''move the switch and wait for its own message, as each position has to outlast the debounce'''
-            self.context_clear_collection('STATUSTEXT')
+        def set_switch(pwm):
+            '''move the switch, leaving it long enough to outlast the debounce'''
             self.set_rc(9, pwm)
-            self.wait_statustext(text, check_context=True)
+            self.delay_sim_time(1, "the switch to debounce")
 
-        self.context_collect('STATUSTEXT')
         self.start_subtest("Disarmed, the switch selects the core on an IMU")
-        for pwm, imu_index, core_index in (2000, 2, 1), (1500, 1, 0):
-            set_switch(pwm, "EKF primary IMU%u" % imu_index)
-            self.assert_parameter_value("EK3_PRIMARY", core_index)
+        for pwm, core_index in (2000, 1), (1500, 0):
+            set_switch(pwm)
             wait_primary_core(core_index)
+            # a switch must not change a setting the user may back up and restore
+            self.assert_parameter_value("EK3_PRIMARY", 0)
 
         self.start_subtest("An IMU with no core is refused")
-        set_switch(1000, "EKF3 has no core on IMU0")
+        set_switch(1000)
         self.run_auxfunc(188, 0, want_result=mavutil.mavlink.MAV_RESULT_FAILED)
-        self.assert_parameter_value("EK3_PRIMARY", 0)
 
         self.start_subtest("Armed, a core change needs EK3_OPTIONS bit 1")
-        set_switch(1500, "EKF primary IMU1")
+        set_switch(1500)
         self.change_mode('STABILIZE')
         self.arm_vehicle()
-        set_switch(2000, "EKF3 core change armed needs EK3_OPTIONS bit 1")
-        self.assert_parameter_value("EK3_PRIMARY", 0)
+        set_switch(2000)
+        self.run_auxfunc(188, 2, want_result=mavutil.mavlink.MAV_RESULT_FAILED)
+        wait_primary_core(0)
+        # changed while disarmed, as Replay applies a parameter one EKF update early, which armed
+        # would leave its lane error scores different
+        self.disarm_vehicle()
         self.set_parameter("EK3_OPTIONS", 2)  # ManualLaneSwitch
-        set_switch(1500, "EKF primary IMU1")
-        set_switch(2000, "EKF primary IMU2")
-        self.assert_parameter_value("EK3_PRIMARY", 1)
+        self.arm_vehicle()
+        set_switch(1500)
+        set_switch(2000)
         wait_primary_core(1)
         self.disarm_vehicle()
 
         self.start_subtest("With another estimator configured the switch is refused")
         self.set_parameter("AHRS_EKF_TYPE", 10)  # SITL
-        set_switch(1500, "EKF primary IMU needs EKF3")
-        self.assert_parameter_value("EK3_PRIMARY", 1)
+        self.run_auxfunc(188, 1, want_result=mavutil.mavlink.MAV_RESULT_FAILED)
 
         # close the log, leaving LOG_REPLAY set so every EKF sample logged has its Replay data, and
         # stop a new one opening, so Replay's output is the only new log
         self.set_parameter("LOG_DISARMED", 0)
         self.reboot_sitl()
 
-        self.start_subtest("Each change is logged after the EKF update that ran without it")
-        # Replay runs a frame's EKF update when it reaches the frame's RFRF, so a change logged
-        # before that RFRF would reach Replay's update one frame before the vehicle's
+        self.start_subtest("Only a selection taken is logged for Replay")
         self.assert_log_has_no_dropped_blocks(log_filepath)
         dfreader = self.dfreader_for_path(log_filepath)
-        frames_started = False
-        frame_open = False
-        changes = []
-        in_frame = []
+        events = []
         while True:
-            m = dfreader.recv_match(type=['RFRH', 'RFRF', 'PARM'])
+            m = dfreader.recv_match(type='REV3')
             if m is None:
                 break
-            mtype = m.get_type()
-            if mtype == 'RFRH':
-                frames_started = True
-                frame_open = True
-            elif mtype == 'RFRF':
-                frame_open = False
-            elif m.Name == 'EK3_PRIMARY' and frames_started:
-                changes.append(int(m.Value))
-                if frame_open:
-                    in_frame.append(int(m.Value))
-        self.progress("EK3_PRIMARY logged %s, inside a frame: %s" % (str(changes), str(in_frame)))
-        # a parameter is logged only when it changes, and a switch read at boot may add one before these
-        if changes[-3:] != [1, 0, 1]:
-            raise NotAchievedException("expected cores 1, 0 and 1 selected, logged %s" % str(changes))
-        if len(in_frame):
-            raise NotAchievedException("primary core change logged before the end of the frame: %s" % str(in_frame))
+            if 16 <= m.Event <= 18:  # setPrimaryIMU0 to setPrimaryIMU2
+                events.append(m.Event - 16)
+        # the switch's first read at boot may add one before these
+        if events[-5:] != [2, 1, 1, 1, 2]:
+            raise NotAchievedException("expected IMUs 2, 1, 1, 1 and 2 selected, logged %s" % str(events))
 
         self.start_subtest("Replay follows the switch")
         self.build_replay()
@@ -6405,24 +6390,21 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         if not check_replay.check_log(new_logs[0], self.progress, verbose=True):
             raise NotAchievedException("check_replay (%s) failed" % new_logs[0])
 
-        self.start_subtest("An IMU whose core has fallen back to another gyro is refused")
+        self.start_subtest("An IMU whose core has fallen back to another gyro or accel is refused")
         # after the log Replay checked, as Replay is not what this tests
         self.set_parameter("AHRS_EKF_TYPE", 3)
         self.reboot_sitl()
         self.wait_ready_to_arm()
         self.run_auxfunc(188, 1)
-        self.assert_parameter_value("EK3_PRIMARY", 0)
-        # with its own gyro failed, the core on IMU2 runs on the first usable gyro, IMU0's
-        self.set_parameter("SIM_GYR_FAIL_MSK", 4)
-        self.delay_sim_time(2, reason="the core to move to IMU0's gyro")
-        set_switch(2000, "EKF3 core on IMU2 is using IMU0's gyro")
-        self.run_auxfunc(188, 2, want_result=mavutil.mavlink.MAV_RESULT_FAILED)
-        self.assert_parameter_value("EK3_PRIMARY", 0)
-        # with the gyro back its core runs on it again, and can be chosen
-        self.set_parameter("SIM_GYR_FAIL_MSK", 0)
-        self.delay_sim_time(2, reason="the core to move back to IMU2's gyro")
-        self.run_auxfunc(188, 2)
-        self.assert_parameter_value("EK3_PRIMARY", 1)
+        for fail_mask in "SIM_GYR_FAIL_MSK", "SIM_ACC_FAIL_MSK":
+            # with its own sensor failed, the core on IMU2 runs on the first usable one, IMU0's
+            self.set_parameter(fail_mask, 4)
+            self.delay_sim_time(2, reason="the core to move to IMU0's sensor")
+            self.run_auxfunc(188, 2, want_result=mavutil.mavlink.MAV_RESULT_FAILED)
+            # with the sensor back its core runs on it again, and can be chosen
+            self.set_parameter(fail_mask, 0)
+            self.delay_sim_time(2, reason="the core to move back to IMU2's sensor")
+            self.run_auxfunc(188, 2)
 
     def AutoTuneSwitch(self):
         """Test autotune on a switch with gains being saved"""
