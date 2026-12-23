@@ -1939,16 +1939,11 @@ bool AP_AHRS::set_posvelyaw_source_set(AP_NavEKF_Source::SourceSetSelection sour
 }
 
 #if AP_AHRS_NAVEKF3_ENABLED
-// prefer as primary the configured EKF's core on IMU imu_index, without saving it. Only EKF3
-// offers it, so with another estimator configured nothing is set and this returns false. Each
-// refusal says why
+// prefer as primary the configured EKF's core on IMU imu_index until reboot. Only EKF3 offers it,
+// so with another estimator configured nothing is set and this returns false
 bool AP_AHRS::set_primary_imu_for_configured_backend(uint8_t imu_index)
 {
-    if (configured_ekf_type() != EKFType::THREE) {
-        GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "EKF primary IMU needs EKF3");
-        return false;
-    }
-    return ekf3.EKF3.setPrimaryIMU(imu_index, hal.util->get_soft_armed());
+    return configured_ekf_type() == EKFType::THREE && ekf3.EKF3.setPrimaryIMU(imu_index);
 }
 #endif  // AP_AHRS_NAVEKF3_ENABLED
 

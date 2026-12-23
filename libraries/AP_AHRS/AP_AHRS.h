@@ -486,7 +486,7 @@ public:
     bool set_posvelyaw_source_set(AP_NavEKF_Source::SourceSetSelection source_set_idx);
 
 #if AP_AHRS_NAVEKF3_ENABLED
-    // prefer as primary the configured EKF's core on IMU imu_index without saving it, returning false if refused
+    // prefer as primary the configured EKF's core on IMU imu_index until reboot, returning false if refused
     bool set_primary_imu_for_configured_backend(uint8_t imu_index);
 #endif
 
