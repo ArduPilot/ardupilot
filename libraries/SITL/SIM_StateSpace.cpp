@@ -606,19 +606,13 @@ void StateSpace::Log_Write_SimData(float dlong, float dlat, float dthr, float dp
 {
 #if HAL_LOGGING_ENABLED
     // @LoggerMessage: SIMD
-    // @Description: Sim data packet
-    // @Vehicles: Copter
+    // @Description: Simulated statespace input packet
     // @Field: TimeUS: Time since system startup
     // @Field: dlng: longitudinal input
     // @Field: dlat: lateral input
     // @Field: dthr: throttle input
     // @Field: dped: pedal input
-    AP::logger().WriteStreaming(
-        "SIMD",
-        "TimeUS,dlng,dlat,dthr,dped",
-        "s----",
-        "F0000",
-        "Qffff",
+    AP::logger().WriteStreaming("SIMD","TimeUS,dlng,dlat,dthr,dped","Qffff",
         AP_HAL::micros64(),
         dlong,
         dlat,
