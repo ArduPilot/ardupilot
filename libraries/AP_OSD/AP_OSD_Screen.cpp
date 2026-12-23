@@ -1959,7 +1959,7 @@ void AP_OSD_Screen::draw_wind(uint8_t x, uint8_t y)
         }
         float roll_rad, pitch_rad, yaw_rad;
         AP::vehicle()->get_osd_attitude_rad(roll_rad, pitch_rad, yaw_rad);
-        angle = wrap_2PI(angle + atan2f(v.y, v.x) - yaw_rad);
+        angle = wrap_2PI(angle + v.xy().angle() - yaw_rad);
     } 
     draw_speed(x + 1, y, angle, length);
 
