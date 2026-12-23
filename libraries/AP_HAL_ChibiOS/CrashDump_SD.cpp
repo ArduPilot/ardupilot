@@ -154,6 +154,8 @@ static uint32_t sd_dma_buf_size;
 static uint32_t accumulator_offset;
 static uint32_t sd_write_offset;
 static uint32_t next_watchdog_pat_offset;
+// size of the dump last found on a card. Kept while the card is stopped, so
+// that a card failure doesn't clear the crashdump arming check
 static uint32_t sd_dump_size;
 static uint32_t sd_firmware_crc;
 static uint32_t sd_firmware_size;
@@ -1248,7 +1250,6 @@ bool crashdump_sd_init()
 
     sd_is_ready = false;
     sd_fault_write_available = false;
-    sd_dump_size = 0;
     delete[] sd_extents;
     sd_extents = nullptr;
     sd_extent_count = 0;
@@ -1409,9 +1410,11 @@ static bool crashdump_sd_init_file(FIL &fp)
     }
 
     calculate_firmware_identity();
-    if (get_dump_state(fp, crashdump_published_path, sd_dump_size) !=
-        CrashDumpFileState::COMPLETE) {
-        sd_dump_size = 0;
+    uint32_t dump_size;
+    if (get_dump_state(fp, crashdump_published_path, dump_size) !=
+        CrashDumpFileState::IO_ERROR) {
+        // zero unless there is a complete dump
+        sd_dump_size = dump_size;
     }
 
     printf("CrashDumpSD: fs %u, %u extents, %u sectors, %u byte buffer, firmware %08x/%u\n",
@@ -1583,7 +1586,7 @@ bool crashdump_sd_end(uint32_t dump_size)
 
 uint32_t crashdump_sd_dump_size()
 {
-    return sd_is_ready ? sd_dump_size : 0;
+    return sd_dump_size;
 }
 
 void crashdump_sd_update()

@@ -40,6 +40,9 @@ uint32_t AP_Filesystem_FATFS::io_size = AP_FATFS_MIN_IO_SIZE;
 // mkdir() inside sdcard_retry()
 static HAL_Semaphore sem;
 
+// another thread can hold sem for several seconds while a card is failing
+#define FS_SEMAPHORE() EXPECT_DELAY_MS(10000); WITH_SEMAPHORE(sem)
+
 typedef struct {
     FIL fobj; // should be first member; it's the most used
     char *name;
@@ -123,6 +126,13 @@ static int fatfs_to_errno(FRESULT Result)
     case FR_OK:              /* FatFS (0) Succeeded */
         return 0;          /* POSIX OK */
     case FR_DISK_ERR:        /* FatFS (1) A hard error occurred in the low level disk I/O layer */
+        // the disk layer already retried for seconds; stop the card so
+        // later operations go through the rate-limited remount instead of
+        // each waiting on it again
+        if (!remount_needed) {
+            sdcard_stop();
+            remount_needed = true;
+        }
         return EIO;        /* POSIX Input/output error (POSIX.1) */
 
     case FR_INT_ERR:         /* FatFS (2) Assertion failed */
@@ -236,7 +246,7 @@ int AP_Filesystem_FATFS::open(const char *pathname, int flags, bool allow_absolu
     int res;
 
     FS_CHECK_ALLOWED(-1);
-    WITH_SEMAPHORE(sem);
+    FS_SEMAPHORE();
 
     CHECK_REMOUNT();
 
@@ -299,7 +309,7 @@ int AP_Filesystem_FATFS::close(int fileno)
     int res;
 
     FS_CHECK_ALLOWED(-1);
-    WITH_SEMAPHORE(sem);
+    FS_SEMAPHORE();
 
     errno = 0;
 
@@ -323,7 +333,7 @@ int32_t AP_Filesystem_FATFS::read(int fd, void *buf, uint32_t count)
     FIL *fh;
 
     FS_CHECK_ALLOWED(-1);
-    WITH_SEMAPHORE(sem);
+    FS_SEMAPHORE();
 
     CHECK_REMOUNT();
 
@@ -375,7 +385,7 @@ int32_t AP_Filesystem_FATFS::write(int fd, const void *buf, uint32_t count)
     errno = 0;
 
     FS_CHECK_ALLOWED(-1);
-    WITH_SEMAPHORE(sem);
+    FS_SEMAPHORE();
 
     CHECK_REMOUNT();
 
@@ -423,7 +433,7 @@ int AP_Filesystem_FATFS::fsync(int fileno)
     int res;
 
     FS_CHECK_ALLOWED(-1);
-    WITH_SEMAPHORE(sem);
+    FS_SEMAPHORE();
 
     errno = 0;
 
@@ -446,7 +456,7 @@ int32_t AP_Filesystem_FATFS::lseek(int fileno, int32_t position, int whence)
     errno = 0;
 
     FS_CHECK_ALLOWED(-1);
-    WITH_SEMAPHORE(sem);
+    FS_SEMAPHORE();
 
     fh = fileno_to_fatfs(fileno);
     if (fh == nullptr) { // unknown fileno?
@@ -492,7 +502,7 @@ int AP_Filesystem_FATFS::stat(const char *name, struct stat *buf)
     uint16_t mode;
 
     FS_CHECK_ALLOWED(-1);
-    WITH_SEMAPHORE(sem);
+    FS_SEMAPHORE();
 
     CHECK_REMOUNT();
 
@@ -556,7 +566,7 @@ int AP_Filesystem_FATFS::stat(const char *name, struct stat *buf)
 int AP_Filesystem_FATFS::unlink(const char *pathname)
 {
     FS_CHECK_ALLOWED(-1);
-    WITH_SEMAPHORE(sem);
+    FS_SEMAPHORE();
 
     errno = 0;
     int res = f_unlink(pathname);
@@ -570,7 +580,7 @@ int AP_Filesystem_FATFS::unlink(const char *pathname)
 int AP_Filesystem_FATFS::mkdir(const char *pathname)
 {
     FS_CHECK_ALLOWED(-1);
-    WITH_SEMAPHORE(sem);
+    FS_SEMAPHORE();
 
     errno = 0;
 
@@ -586,7 +596,7 @@ int AP_Filesystem_FATFS::mkdir(const char *pathname)
 int AP_Filesystem_FATFS::rename(const char *oldpath, const char *newpath)
 {
     FS_CHECK_ALLOWED(-1);
-    WITH_SEMAPHORE(sem);
+    FS_SEMAPHORE();
 
     errno = 0;
 
@@ -610,7 +620,7 @@ struct DIR_Wrapper {
 void *AP_Filesystem_FATFS::opendir(const char *pathdir)
 {
     FS_CHECK_ALLOWED(nullptr);
-    WITH_SEMAPHORE(sem);
+    FS_SEMAPHORE();
 
     CHECK_REMOUNT_NULL();
 
@@ -638,7 +648,7 @@ void *AP_Filesystem_FATFS::opendir(const char *pathdir)
 struct dirent *AP_Filesystem_FATFS::readdir(void *dirp_void)
 {
     FS_CHECK_ALLOWED(nullptr);
-    WITH_SEMAPHORE(sem);
+    FS_SEMAPHORE();
     DIR *dirp = (DIR *)dirp_void;
 
     struct DIR_Wrapper *d = (struct DIR_Wrapper *)dirp;
@@ -671,7 +681,7 @@ int AP_Filesystem_FATFS::closedir(void *dirp_void)
 {
     DIR *dirp = (DIR *)dirp_void;
     FS_CHECK_ALLOWED(-1);
-    WITH_SEMAPHORE(sem);
+    FS_SEMAPHORE();
 
     struct DIR_Wrapper *d = (struct DIR_Wrapper *)dirp;
     if (!d) {
@@ -694,7 +704,7 @@ int AP_Filesystem_FATFS::closedir(void *dirp_void)
 uint32_t AP_Filesystem_FATFS::bytes_until_fsync(int fd)
 {
     FS_CHECK_ALLOWED(0);
-    WITH_SEMAPHORE(sem);
+    FS_SEMAPHORE();
 
     FIL *fh = fileno_to_fatfs(fd);
     if (fh == nullptr) { // unknown fd?
@@ -711,7 +721,7 @@ uint32_t AP_Filesystem_FATFS::bytes_until_fsync(int fd)
 int64_t AP_Filesystem_FATFS::disk_free(const char *path)
 {
     FS_CHECK_ALLOWED(-1);
-    WITH_SEMAPHORE(sem);
+    FS_SEMAPHORE();
 
     FATFS *fs;
     DWORD fre_clust, fre_sect;
@@ -721,7 +731,7 @@ int64_t AP_Filesystem_FATFS::disk_free(const char *path)
     /* Get volume information and free clusters of drive 1 */
     FRESULT res = f_getfree("/", &fre_clust, &fs);
     if (res) {
-        return res;
+        return -1;
     }
 
     /* Get total sectors and free sectors */
@@ -733,7 +743,7 @@ int64_t AP_Filesystem_FATFS::disk_free(const char *path)
 int64_t AP_Filesystem_FATFS::disk_space(const char *path)
 {
     FS_CHECK_ALLOWED(-1);
-    WITH_SEMAPHORE(sem);
+    FS_SEMAPHORE();
 
     CHECK_REMOUNT();
 
@@ -783,7 +793,7 @@ bool AP_Filesystem_FATFS::set_mtime(const char *filename, const uint32_t mtime_s
     fno.ftime = ftime;
 
     FS_CHECK_ALLOWED(false);
-    WITH_SEMAPHORE(sem);
+    FS_SEMAPHORE();
 
     return f_utime(filename, (FILINFO *)&fno) == FR_OK;
 }
@@ -794,7 +804,7 @@ bool AP_Filesystem_FATFS::set_mtime(const char *filename, const uint32_t mtime_s
 bool AP_Filesystem_FATFS::retry_mount(void)
 {
     FS_CHECK_ALLOWED(false);
-    WITH_SEMAPHORE(sem);
+    FS_SEMAPHORE();
     return sdcard_retry();
 }
 
@@ -803,7 +813,7 @@ bool AP_Filesystem_FATFS::retry_mount(void)
 */
 void AP_Filesystem_FATFS::unmount(void)
 {
-    WITH_SEMAPHORE(sem);
+    FS_SEMAPHORE();
     return sdcard_stop();
 }
 
@@ -813,7 +823,7 @@ void AP_Filesystem_FATFS::unmount(void)
 bool AP_Filesystem_FATFS::format(void)
 {
 #if FF_USE_MKFS
-    WITH_SEMAPHORE(sem);
+    FS_SEMAPHORE();
     hal.scheduler->register_io_process(FUNCTOR_BIND_MEMBER(&AP_Filesystem_FATFS::format_handler, void));
     // the format is handled asynchronously, we inform user of success
     // via a text message.  format_status can be polled for progress
@@ -833,7 +843,7 @@ void AP_Filesystem_FATFS::format_handler(void)
     if (format_status != FormatStatus::PENDING) {
         return;
     }
-    WITH_SEMAPHORE(sem);
+    FS_SEMAPHORE();
     format_status = FormatStatus::IN_PROGRESS;
     GCS_SEND_TEXT(MAV_SEVERITY_NOTICE, "Formatting SDCard");
     uint8_t *buf = (uint8_t *)hal.util->malloc_type(FF_MAX_SS, AP_HAL::Util::MEM_DMA_SAFE);

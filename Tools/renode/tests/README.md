@@ -44,6 +44,48 @@ recovery with ChibiOS UART ownership checks. Build MatekH743 Copter first:
 Tools/renode/tests/test_serial_passthru.py --renode build/renode/renode
 ```
 
+`test_sdcard_fault.py` runs CubeOrangePlus QuadPlane with a failing microSD
+card. The card either never returns data (`read`), never takes data
+(`write`), answers no command (`unresponsive`), works only at a slower
+clock (`slowdown`) or only 1400 ms after it is first used (`slow-start`).
+
+- `boot-read`, `boot-write`, `boot-unresponsive`: the card fails from
+  power-up. The vehicle must finish booting at most 15 s later than with a
+  working card, and keep running without a reboot or a main loop stall over
+  10 s. Its warnings and sensor health are compared
+  with a boot with a working card, run first; anything new fails the
+  scenario, apart from what needs the card (logging, scripts, terrain).
+- `boot-slowdown`: the card works only at the clock set by `BRD_SD_SLOWDOWN`.
+  As for the other boot scenarios, and the card must be mounted early enough
+  in boot for its message interval files to be used.
+- `boot-slow-start`: the card answers only 1400 ms after the first command,
+  when the storage backup has stopped trying to mount it. As for
+  `boot-slowdown`, with default parameters.
+- `crashdump-working-card`, `crashdump-failing-card`: the firmware crashes and
+  reboots. The crash dump on the card must refuse arming until it is
+  acknowledged with `ARMING_CRSDP_IGN`, also while the card has stopped
+  answering; after that it must only be a warning. The acknowledgement must
+  survive the card failing and coming back, and the dump must then be readable.
+- `crashdump-dead-card`: the card stops answering just before the crash. The
+  vehicle must still reboot, report the crash (`WDG:`) and refuse arming.
+- `ground-write`: the card stops taking data while the vehicle logs on the
+  ground (`LOG_DISARMED`). Log list requests must not stall the main loop for
+  more than 10 s, report a deadlock or an internal error, or cause a reboot.
+- `flight-read`, `flight-write`, `flight-unresponsive`: the card fails at
+  10 m during a 40 m VTOL hop. The vehicle must land without its main loop
+  stalling for more than 1 s, and must not reboot or report a deadlock or
+  internal error. Once disarmed it must answer a log list request and keep
+  running; the main loop may then remount the card itself, which can take a
+  few seconds, so up to 10 s is allowed.
+
+The test builds the physics sidecar and the same QuadPlane firmware as
+`test_physics_flight.py quadplane`; pass `--skip-build` to reuse them:
+
+```sh
+Tools/renode/tests/test_sdcard_fault.py --renode build/renode/renode
+Tools/renode/tests/test_sdcard_fault.py flight-write --skip-build
+```
+
 `test_bdshot.py` checks bidirectional DShot telemetry with the built-in
 AM32-style ESCs: all four answering, only one answering, one that is silent
 and then starts answering, and extended telemetry (EDT). Build

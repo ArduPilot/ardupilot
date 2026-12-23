@@ -408,6 +408,7 @@ crc: CRC.STM32_CRC @ sysbus 0x58024C00
     configurablePoly: true
 
 watchdog: Miscellaneous.AP_STM32_IWDG @ sysbus 0x58004800
+    TimedOut -> rcc@0
 
 hsem: Miscellaneous.STM32H7_HardwareSemaphore @ sysbus 0x58026400
 
