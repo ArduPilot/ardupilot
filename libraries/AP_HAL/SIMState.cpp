@@ -113,7 +113,7 @@ void SIMState::_fdm_input_step(void)
  */
 void SIMState::fdm_input_local(void)
 {
-    struct sitl_input input;
+    struct sitl_input input {};
 
     // construct servos structure for FDM
     _simulator_servos(input);

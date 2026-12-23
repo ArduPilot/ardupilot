@@ -760,7 +760,7 @@ class ChibiOSHWDef(hwdef.HWDef):
 
     def enable_can(self, f):
         '''setup for a CAN enabled board'''
-        if self.mcu_series.startswith("STM32H7") or self.mcu_series.startswith("STM32G4"):
+        if self.mcu_series.startswith(("STM32H7", "STM32G4", "STM32H5")):
             prefix = "FDCAN"
             cast = "CanType"
         else:
@@ -862,7 +862,7 @@ class ChibiOSHWDef(hwdef.HWDef):
                         256, 256, 256, 256]
             else:
                 raise Exception("Unsupported flash size %u" % self.get_config('FLASH_SIZE_KB', type=int))
-        elif mcu_type.startswith('STM32H7A'):
+        elif mcu_type.startswith('STM32H7A') or mcu_series.startswith('STM32H5'):
             return [8] * (self.get_config('FLASH_SIZE_KB', type=int)//8)
         elif mcu_series.startswith('STM32H7'):
             return [128] * (self.get_config('FLASH_SIZE_KB', type=int)//128)
@@ -1117,6 +1117,11 @@ class ChibiOSHWDef(hwdef.HWDef):
             f.write("#define HAL_USE_HW_RNG TRUE\n")
         elif 'HAL_USE_HW_RNG' not in defines.keys():
             f.write("#define HAL_USE_HW_RNG FALSE\n")
+
+        if self.mcu_series.startswith("STM32H5"):
+            self.build_flags.append('USE_ARMV8=yes')
+        else:
+            self.build_flags.append('USE_ARMV8=no')
 
         if self.get_config('PROCESS_STACK', required=False):
             self.env_vars['PROCESS_STACK'] = self.get_config('PROCESS_STACK')
@@ -2090,14 +2095,18 @@ INCLUDE common.ld
             if uses_i2cv4:
                 # I2Cv4 (STM32G0/G4/C0/U0/U3/H5/L4+) uses a single DMA
                 # channel for both TX and RX on each I2C peripheral
+                channel = 'STM32_I2C_I2C%u_DMA_CHANNEL' % n
+                if self.mcu_series.startswith('STM32H5'):
+                    # ChibiOS uses that name for a mask of GPDMA channels
+                    channel = 'STM32_I2C_I2C%u_GPDMA_CHANNEL' % n
                 f.write('''
-#if defined(STM32_I2C_I2C%u_DMA_CHANNEL)
-#define HAL_I2C%u_CONFIG { &I2CD%u, %u, STM32_I2C_I2C%u_DMA_CHANNEL, SHARED_DMA_NONE, %s, %s }
+#if defined(%s)
+#define HAL_I2C%u_CONFIG { &I2CD%u, %u, %s, SHARED_DMA_NONE, %s, %s }
 #else
 #define HAL_I2C%u_CONFIG { &I2CD%u, %u, SHARED_DMA_NONE, SHARED_DMA_NONE, %s, %s }
 #endif
 '''
-                        % (n, n, n, n, n, scl_line, sda_line, n, n, n, scl_line, sda_line))
+                        % (channel, n, n, n, channel, scl_line, sda_line, n, n, n, scl_line, sda_line))
             else:
                 f.write('''
 #if defined(STM32_I2C_I2C%u_RX_DMA_STREAM) && defined(STM32_I2C_I2C%u_TX_DMA_STREAM)
@@ -2598,6 +2607,10 @@ Please run: Tools/scripts/build_bootloaders.py %s
                     dma_exclude.add(periph)
         return list(dma_exclude)
 
+    def get_gpdma_map(self):
+        lib = self.get_mcu_lib(self.mcu_type)
+        return getattr(lib, 'GPDMA_Map', None)
+
     def write_alt_config(self, f):
         '''write out alternate config settings'''
         if len(self.altmap.keys()) == 0:
@@ -2686,7 +2699,29 @@ Please run: Tools/scripts/build_bootloaders.py %s
 
         if self.get_config('DMA_NOMAP', required=False) is not None:
             dma_unassigned, ordered_timers = [], []
+        elif self.mcu_series.startswith("STM32H5"):
+            if not self.is_bootloader_fw():
+                f.write('#define STM32_GPDMA_REQUIRED TRUE\n')
+
+            # For H5, we use the GPDMA map instead of the DMAMUX resolver
+            # The resolver will need the new GPDMA_Map from the MCU definition file
+            gpdma_map = self.get_gpdma_map()
+            if gpdma_map is None:
+                self.error("Missing GPDMA_Map for MCU %s" % self.mcu_type)
+
+            # Call a new or modified DMA resolver function for GPDMA
+            dma_unassigned, ordered_timers = dma_resolver.write_gpdma_header(
+                f,
+                self.periph_list,
+                self.mcu_type,
+                gpdma_map,  # Pass the new map
+                dma_exclude=self.get_dma_exclude(self.periph_list),
+                dma_priority=self.get_config('DMA_PRIORITY', default='TIM* SPI*', spaces=True),
+                dma_noshare=self.dma_noshare,
+                quiet=self.quiet,
+            )
         else:
+            # Existing logic for H7 and other MCUs
             dma_unassigned, ordered_timers = dma_resolver.write_dma_header(
                 f,
                 self.periph_list,

@@ -207,7 +207,7 @@ void RCOutput::bdshot_ic_dma_allocate(Shared_DMA *ctx)
         for (uint8_t icuch = 0; icuch < 4; icuch++) {
             if (group.bdshot.ic_dma_handle[icuch] == ctx && group.bdshot.ic_dma[icuch] == nullptr) {
                 chSysLock();
-                group.bdshot.ic_dma[icuch] = dmaStreamAllocI(group.dma_ch[icuch].stream_id, 10, bdshot_dma_ic_irq_callback, &group);
+                group.bdshot.ic_dma[icuch] = dma_alloc_I(group.dma_ch[icuch].stream_id, bdshot_dma_ic_irq_callback, group);
 #if STM32_DMA_SUPPORTS_DMAMUX
                 if (group.bdshot.ic_dma[icuch]) {
                     dmaSetRequestSource(group.bdshot.ic_dma[icuch], group.dma_ch[icuch].channel);
@@ -229,7 +229,7 @@ void RCOutput::bdshot_ic_dma_deallocate(Shared_DMA *ctx)
         for (uint8_t icuch = 0; icuch < 4; icuch++) {
             chSysLock();
             if (group.bdshot.ic_dma_handle[icuch] == ctx && group.bdshot.ic_dma[icuch] != nullptr) {
-                dmaStreamFreeI(group.bdshot.ic_dma[icuch]);
+                dma_free_I(group.bdshot.ic_dma[icuch]);
 #if defined(STM32F1)
                 if (group.bdshot.ic_dma_handle[icuch]->is_shared()) {
                     bdshot_disable_pwm_f1(group);
@@ -355,10 +355,21 @@ void RCOutput::bdshot_receive_pulses_DMAR(pwm_group* group)
         dmaSetRequestSource(group->dma, group->dma_ch[curr_ch].channel);
     }
 #endif
-    const stm32_dma_stream_t *ic_dma =
+    const rcout_dma_t *ic_dma =
         group->has_shared_ic_up_dma() ? group->dma : group->bdshot.ic_dma[curr_ch];
 
     // Configure DMA
+#if defined(STM32_DMA3_PRESENT)
+    dma3ChannelSetupTransfer(ic_dma,
+                             STM32_DMA3_CCR_PRIO(3) | STM32_DMA3_CCR_DTEIE | STM32_DMA3_CCR_USEIE | STM32_DMA3_CCR_TCIE,
+                             STM32_DMA3_CTR1_SAP_PER | STM32_DMA3_CTR1_DAP_MEM |
+                             STM32_DMA3_CTR1_DINC | STM32_DMA3_CTR1_SDW_WORD | STM32_DMA3_CTR1_DDW_WORD,
+                             STM32_DMA3_CTR2_REQSEL(group->dma_ch[curr_ch].channel),
+                             GCR_TELEMETRY_BIT_LEN * sizeof(dmar_uint_t),
+                             &(group->pwm_drv->tim->DMAR),
+                             group->dma_buffer,
+                             0);
+#else
     dmaStreamSetPeripheral(ic_dma, &(group->pwm_drv->tim->DMAR));
     dmaStreamSetMemory0(ic_dma, group->dma_buffer);
     dmaStreamSetTransactionSize(ic_dma, GCR_TELEMETRY_BIT_LEN);
@@ -372,17 +383,23 @@ void RCOutput::bdshot_receive_pulses_DMAR(pwm_group* group)
                     STM32_DMA_CR_MSIZE_WORD |
                     STM32_DMA_CR_MINC | STM32_DMA_CR_PL(3) |
                     STM32_DMA_CR_TEIE | STM32_DMA_CR_TCIE);
+#endif // STM32_DMA3_PRESENT
 
     // setup for transfers. 0x0D is the register
     // address offset of the CCR registers in the timer peripheral
     const uint8_t ccr_ofs = offsetof(stm32_tim_t, CCR)/4 + group->bdshot.telem_tim_ch[curr_ch];
-    group->pwm_drv->tim->DCR = STM32_TIM_DCR_DBA(ccr_ofs) | STM32_TIM_DCR_DBL(0);
+    group->pwm_drv->tim->DCR = STM32_TIM_DCR_DBA(ccr_ofs) | STM32_TIM_DCR_DBL(0) |
+        RCOUT_DCR_BURST_CC(group->bdshot.telem_tim_ch[curr_ch]);
 
     // Start Timer
     group->pwm_drv->tim->EGR |= STM32_TIM_EGR_UG;
     group->pwm_drv->tim->SR = 0;
     group->pwm_drv->tim->CR1 = TIM_CR1_ARPE | STM32_TIM_CR1_URS | STM32_TIM_CR1_UDIS | STM32_TIM_CR1_CEN;
+#if defined(STM32_DMA3_PRESENT)
+    dma3ChannelEnable(ic_dma);
+#else
     dmaStreamEnable(ic_dma);
+#endif
 }
 
 
@@ -508,13 +525,12 @@ __RAMFUNC__ void RCOutput::bdshot_finish_dshot_gcr_transaction(virtual_timer_t* 
 
     // the DMA buffer is either the regular outbound one because we are sharing UP and CH
     // or the input channel buffer
-    const stm32_dma_stream_t *dma =
+    const rcout_dma_t *dma =
         group->has_shared_ic_up_dma() ? group->dma : group->bdshot.ic_dma[curr_telem_chan];
     osalDbgAssert(dma, "No DMA channel");
     // record the transaction size before the stream is released
-    dmaStreamDisable(dma);
     group->bdshot.dma_tx_size = MIN(uint16_t(GCR_TELEMETRY_BIT_LEN),
-        GCR_TELEMETRY_BIT_LEN - dmaStreamGetTransactionSize(dma));
+        GCR_TELEMETRY_BIT_LEN - dma_stop(dma));
 
     // flush / invalidate all the data we are going to read
     stm32_cacheBufferInvalidate(group->dma_buffer, ((sizeof(dmar_uint_t) * group->bdshot.dma_tx_size)+31)&~31);
@@ -640,10 +656,10 @@ __RAMFUNC__ void RCOutput::dma_up_irq_callback(void *p, uint32_t flags)
     }
 
     // check nothing bad happened
-    if ((flags & (STM32_DMA_ISR_TEIF | STM32_DMA_ISR_DMEIF)) != 0) {
+    if ((flags & RCOUT_DMA_ERRORS) != 0) {
         INTERNAL_ERROR(AP_InternalError::error_t::dma_fail);
     }
-    dmaStreamDisable(group->dma);
+    dma_stop(group->dma);
 
     if (soft_serial_waiting()) {
 #if HAL_SERIAL_ESC_COMM_ENABLED
@@ -681,7 +697,7 @@ __RAMFUNC__ void RCOutput::bdshot_dma_ic_irq_callback(void *p, uint32_t flags)
     chSysLockFromISR();
 
     // check nothing bad happened
-    if ((flags & (STM32_DMA_ISR_TEIF | STM32_DMA_ISR_DMEIF)) != 0) {
+    if ((flags & RCOUT_DMA_ERRORS) != 0) {
         INTERNAL_ERROR(AP_InternalError::error_t::dma_fail);
     }
 

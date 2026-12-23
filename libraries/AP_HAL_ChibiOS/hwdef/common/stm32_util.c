@@ -17,10 +17,16 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#if defined(STM32H5)
+#include <stm32_dma3.h>
+#else
 #include <stm32_dma.h>
+#endif
 #include <hrt.h>
 
 static int64_t utc_time_offset;
+// copy of device UID, some MCUs cannot read the original a byte at a time
+uint32_t DEV_UDID[STM32_UID_SIZE];
 
 /*
   setup the timer capture digital filter for a channel
@@ -211,15 +217,27 @@ uint32_t get_fattime()
 
 #if AP_FASTBOOT_ENABLED
 
+#if defined(STM32H5)
+// the backup registers read as zero without the RTC bus clock
+static void enable_rtc_bus_clock(void)
+{
+    RCC->APB3ENR |= RCC_APB3ENR_RTCAPBEN;
+    (void)RCC->APB3ENR;
+}
+#endif
+
 // get RTC backup registers starting at given idx
 void get_rtc_backup(uint8_t idx, uint32_t *v, uint8_t n)
 {
+#if defined(STM32H5)
+    enable_rtc_bus_clock();
+#endif
     while (n--) {
 #if defined(STM32F1)
         (void)idx;
         __IO uint32_t *dr = (__IO uint32_t *)&BKP->DR1;
         *v++ = (dr[n/2]&0xFFFF) | (dr[n/2+1]<<16);
-#elif defined(STM32G4)
+#elif defined(STM32G4) || defined(STM32H5)
         *v++ = ((__IO uint32_t *)&TAMP->BKP0R)[idx++];
 #else
         *v++ = ((__IO uint32_t *)&RTC->BKP0R)[idx++];
@@ -235,7 +253,10 @@ void set_rtc_backup(uint8_t idx, const uint32_t *v, uint8_t n)
         RCC->BDCR |= STM32_RTCSEL;
         RCC->BDCR |= RCC_BDCR_RTCEN;
     }
-#ifdef PWR_CR_DBP
+#if defined(STM32H5)
+    enable_rtc_bus_clock();
+    PWR->DBPCR |= PWR_DBPCR_DBP;
+#elif defined(PWR_CR_DBP)
     PWR->CR |= PWR_CR_DBP;
 #else
     PWR->CR1 |= PWR_CR1_DBP;
@@ -247,7 +268,7 @@ void set_rtc_backup(uint8_t idx, const uint32_t *v, uint8_t n)
         __IO uint32_t *dr = (__IO uint32_t *)&BKP->DR1;
         dr[n/2] =   (*v) & 0xFFFF;
         dr[n/2+1] = (*v) >> 16;
-#elif defined(STM32G4)
+#elif defined(STM32G4) || defined(STM32H5)
         ((__IO uint32_t *)&TAMP->BKP0R)[idx++] = *v++;
 #else
         ((__IO uint32_t *)&RTC->BKP0R)[idx++] = *v++;
@@ -350,7 +371,7 @@ void peripheral_power_enable(void)
 #endif
 }
 
-#if defined(STM32F7) || defined(STM32H7) || defined(STM32F4) || defined(STM32F3) || defined(STM32G4) || defined(STM32L4) || defined(STM32L4PLUS)
+#if defined(STM32F7) || defined(STM32H7) || defined(STM32F4) || defined(STM32F3) || defined(STM32G4) || defined(STM32L4) || defined(STM32L4PLUS) || defined(STM32L4) || defined(STM32H5)
 /*
   read mode of a pin. This allows a pin config to be read, changed and
   then written back

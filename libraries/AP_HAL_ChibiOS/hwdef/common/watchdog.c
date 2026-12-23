@@ -29,7 +29,12 @@
 /*
   defines for working out if the reset was from the watchdog
  */
-#if defined(STM32H7)
+#if defined(STM32H5)
+#define WDG_RESET_STATUS (*(__IO uint32_t *)(RCC_BASE + 0xF4))
+#define WDG_RESET_CLEAR (1U<<23)
+#define WDG_RESET_IS_IWDG (1U<<29)
+#define WDG_RESET_IS_SFT (1U<<28)
+#elif defined(STM32H7)
 #define WDG_RESET_STATUS (*(__IO uint32_t *)(RCC_BASE + 0xD0))
 #define WDG_RESET_CLEAR (1U<<16)
 #define WDG_RESET_IS_IWDG (1U<<26)
@@ -210,6 +215,16 @@ bool stm32_was_software_reset(void)
     return (reset_reason & WDG_RESET_IS_SFT) != 0;
 }
 
+#if defined(STM32H5)
+// the H5 has the same flags as the G4, in RSR rather than CSR
+#define RCC_CSR_BORRSTF RCC_RSR_BORRSTF
+#define RCC_CSR_PINRSTF RCC_RSR_PINRSTF
+#define RCC_CSR_SFTRSTF RCC_RSR_SFTRSTF
+#define RCC_CSR_IWDGRSTF RCC_RSR_IWDGRSTF
+#define RCC_CSR_WWDGRSTF RCC_RSR_WWDGRSTF
+#define RCC_CSR_LPWRRSTF RCC_RSR_LPWRRSTF
+#endif
+
 /*
   return the reasons for the last reset as STM32_RESET_REASON_* flags
  */
@@ -257,7 +272,7 @@ uint8_t stm32_reset_reason(void)
     }
 #endif // defined(RCC_CSR_BORRSTF)
 #elif defined(RCC_CSR_BORRSTF)
-    // G4 and L4 have no separate power-on flag
+    // G4, H5 and L4 have no separate power-on flag
     if (r & RCC_CSR_BORRSTF) {
         reason |= STM32_RESET_REASON_POWER_ON;
     }

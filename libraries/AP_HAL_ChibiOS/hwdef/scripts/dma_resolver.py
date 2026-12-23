@@ -2,7 +2,7 @@
 
 # flake8: noqa
 
-import sys, fnmatch
+import sys, fnmatch, re
 import importlib
 
 # peripheral types that can be shared, wildcard patterns
@@ -317,6 +317,11 @@ def write_dma_header(f, peripheral_list, mcu_type, dma_exclude=[],
 
     try:
         lib = importlib.import_module(mcu_type)
+        if hasattr(lib, "GPDMA_Map"):
+            # This is an STM32H5 or similar with GPDMA, delegate to the new function
+            gpdma_map = lib.GPDMA_Map
+            return write_gpdma_header(f, peripheral_list, mcu_type, gpdma_map, dma_exclude, dma_priority, dma_noshare, quiet)
+
         if hasattr(lib, "DMA_Map"):
             dma_map = lib.DMA_Map
         else:
@@ -411,27 +416,29 @@ def write_dma_header(f, peripheral_list, mcu_type, dma_exclude=[],
         for streamchan in dma_map[periph]:
             stream = (streamchan[0], streamchan[1])
             share_ok = True
-            for periph2 in stream_assign[stream]:
+            for periph2 in stream_assign.get(stream, []):
                 if not can_share(periph, noshare_list) or not can_share(periph2, noshare_list) or periph2 in forbidden_map[periph]:
                     share_ok = False
             if share_ok:
                 share_possibility.append(stream)
         if share_possibility:
             # sort the possible sharings so minimise impact on high priority streams
-            share_possibility = sorted(share_possibility, key=lambda x: get_sharing_priority(stream_assign[x], priority_list))
+            share_possibility = sorted(share_possibility, key=lambda x: get_sharing_priority(stream_assign.get(x, []), priority_list))
             # and take the one with the least impact (lowest value for highest priority stream share)
             stream = share_possibility[-1]
             if debug:
                 print("Sharing %s on %s with %s" % (periph, stream,
-                                                    stream_assign[stream]))
+                                                    stream_assign.get(stream, [])))
             curr_dict[periph] = stream
+            if stream not in stream_assign:
+                stream_assign[stream] = []
             stream_assign[stream].append(periph)
             unassigned_new.remove(periph)
     unassigned = unassigned_new
 
     for key in sorted(curr_dict.keys()):
         stream = curr_dict[key]
-        if len(stream_assign[stream]) > 1:
+        if len(stream_assign.get(stream, [])) > 1:
             if not check_sharing(stream_assign[stream]):
                 sys.exit(1)
     
@@ -467,7 +474,7 @@ def write_dma_header(f, peripheral_list, mcu_type, dma_exclude=[],
     for key in sorted(curr_dict.keys()):
         stream = curr_dict[key]
         shared = ''
-        if len(stream_assign[stream]) > 1:
+        if len(stream_assign.get(stream, [])) > 1:
             shared = ' // shared %s' % ','.join(stream_assign[stream])
             if stream[0] in [1,2]:
                 shared_set.add("(1U<<STM32_DMA_STREAM_ID(%u,%u))" % (stream[0],stream[1]))
@@ -583,6 +590,156 @@ def write_dma_header(f, peripheral_list, mcu_type, dma_exclude=[],
                 key, key, dma_name(key), key, dma_name(key)))
     return unassigned, ordered_timers
 
+def write_gpdma_header(f, periph_list, mcu_type, gpdma_map, dma_exclude, dma_priority, dma_noshare, quiet):
+    '''Write a DMA header file for STM32H5 GPDMA.'''
+
+    f.write('// STM32H5 GPDMA Configuration\n\n')
+
+    # GPDMA1 and GPDMA2 have 8 channels each and any request can use any channel.
+    # Numbering follows STM32_DMA3_CHANNEL_ID
+    available_channels = list(range(16))
+    gpdma_assignments = {}
+
+    # Sort peripherals by priority to assign channels to more critical peripherals first
+    priority_list = dma_priority.split()
+    sorted_periphs = sorted(periph_list, key=lambda x: get_list_index(x, priority_list))
+
+    # First, generate the request ID defines for all peripherals. This maps a peripheral
+    # to its GPDMA request number (REQSEL).
+    f.write('// GPDMA Request Mappings (REQSEL)\n')
+    req_map = {}
+    for p_name in sorted(periph_list):
+        if p_name in dma_exclude:
+            continue
+        req_id = None
+        # the request of a timer channel is named CCn
+        req_name = re.sub(r'^(TIM\d+)_CH(\d)$', r'\1_CC\2', p_name.upper())
+        for k, v in gpdma_map.items():
+            if k.upper().startswith(req_name):
+                 req_id = v
+                 break
+        if req_id is not None:
+            req_map[p_name] = req_id
+            f.write(f'#define STM32_GPDMA_REQ_{p_name.upper()} {req_id}\n')
+        elif not quiet:
+            print(f"Note: No GPDMA mapping found for {p_name}")
+    f.write('\n')
+
+    # input capture uses the channel of the timer's update request, see below
+    needs_channel = [p for p in sorted_periphs if p in req_map and not re.match(r'^TIM\d+_CH\d$', p)]
+
+    # peripherals which can't share take a channel first, then the rest take
+    # what is left in order of priority. After that they share
+    needs_channel.sort(key=lambda p: can_share(p, dma_noshare))
+    channel_users = {}
+    for p_name in needs_channel:
+        if available_channels:
+            channel = available_channels.pop(0)
+        else:
+            candidates = [c for c, users in channel_users.items() if
+                          can_share(p_name, dma_noshare) and
+                          all(can_share(u, dma_noshare) and
+                              sharing_allowed(p_name, u) and
+                              sharing_allowed(u, p_name) for u in users)]
+            if not candidates:
+                print(f"Warning: Ran out of GPDMA channels. Cannot assign DMA to {p_name}")
+                continue
+            # minimise the impact on high priority peripherals, then spread the load
+            channel = min(candidates, key=lambda c: (
+                -get_sharing_priority(channel_users[c], priority_list), len(channel_users[c]), c))
+        channel_users.setdefault(channel, []).append(p_name)
+        gpdma_assignments[p_name] = {'channel': channel, 'req_id': req_map[p_name]}
+
+    shared_channels = {c: users for c, users in channel_users.items() if len(users) > 1}
+    for users in shared_channels.values():
+        if not check_sharing(users):
+            sys.exit(1)
+    f.write('// Mask of GPDMA channels which are shared\n')
+    for c in sorted(shared_channels):
+        f.write(f"// channel {c}: {', '.join(shared_channels[c])}\n")
+    f.write('#define SHARED_DMA_MASK (%s)\n\n' % ('|'.join(f'(1U<<{c})' for c in sorted(shared_channels)) or '0'))
+
+    # DShot output uses the update request of a timer. Bi-directional DShot never
+    # sends and receives at once, so the capture requests share its channel
+    f.write("// GPDMA channels for RCOutput\n")
+    for p_name in sorted(req_map.keys()):
+        m = re.match(r'^(TIM\d+)_(UP|CH\d)$', p_name)
+        if m is None or f'{m.group(1)}_UP' not in gpdma_assignments:
+            continue
+        channel = gpdma_assignments[f'{m.group(1)}_UP']['channel']
+        gpdma_assignments[p_name] = {'channel': channel, 'req_id': req_map[p_name]}
+        f.write(f"#define STM32_TIM_{p_name}_DMA_STREAM {channel}\n")
+        f.write(f"#define STM32_TIM_{p_name}_DMA_CHAN STM32_GPDMA_REQ_{p_name}\n")
+
+    # the ChibiOS drivers take a mask of channels to choose from. Allow only the
+    # assigned one, as that is the one the driver locks
+    f.write("// GPDMA channels for ChibiOS drivers\n")
+    for p_name in sorted(gpdma_assignments.keys()):
+        bus = p_name.split('_')[0]
+        lld = bus.rstrip('0123456789')
+        if lld not in ['ADC', 'SPI', 'I2C']:
+            continue
+        channel = gpdma_assignments[p_name]['channel']
+        f.write(f"#define STM32_{lld}_{p_name}_DMA3_CHANNEL (1U<<{channel})\n")
+        if lld == 'I2C':
+            # for the lock in I2CDevice.cpp
+            f.write(f"#define STM32_I2C_{p_name}_GPDMA_CHANNEL {channel}\n")
+
+    # TX and RX channel of each SPI bus, for SPIDevice.cpp
+    for p_name in sorted(gpdma_assignments.keys()):
+        if not p_name.startswith('SPI') or not p_name.endswith('_TX'):
+            continue
+        bus = p_name[:-3]
+        if f'{bus}_RX' not in gpdma_assignments:
+            continue
+        tx = gpdma_assignments[p_name]['channel']
+        rx = gpdma_assignments[f'{bus}_RX']['channel']
+        f.write(f"#define STM32_SPI_{bus}_DMA_STREAMS {tx}, {rx}\n")
+
+    # Now generate the UARTDriver.cpp DMA config lines in the format:
+    # (enabled, channel_id, request_id_define)
+    f.write("\n// Generated GPDMA UART configuration lines\n")
+    for u in range(1, 9):
+        # Construct key for USART or UART
+        key = None
+        if f'USART{u}_TX' in periph_list or f'USART{u}_RX' in periph_list:
+            key = f'USART{u}'
+        elif f'UART{u}_TX' in periph_list or f'UART{u}_RX' in periph_list:
+            key = f'UART{u}'
+        if key is None:
+            continue
+
+        # RX Config
+        rx_key = f'{key}_RX'
+        f.write(f"#define STM32_{key}_RX_DMA_CONFIG ")
+        if rx_key in gpdma_assignments:
+            channel = gpdma_assignments[rx_key]['channel']
+            req_define = f'STM32_GPDMA_REQ_{rx_key.upper()}'
+            f.write(f"true, {channel}, {req_define}\n")
+        else:
+            f.write("false, 0, 0\n")
+
+        # TX Config
+        tx_key = f'{key}_TX'
+        f.write(f"#define STM32_{key}_TX_DMA_CONFIG ")
+        if tx_key in gpdma_assignments:
+            channel = gpdma_assignments[tx_key]['channel']
+            req_define = f'STM32_GPDMA_REQ_{tx_key.upper()}'
+            f.write(f"true, {channel}, {req_define}\n")
+        else:
+            f.write("false, 0, 0\n")
+            
+    unassigned = [p for p in periph_list if p not in gpdma_assignments and p not in dma_exclude]
+    if unassigned and not quiet:
+        f.write(f"\n// Note: The following peripherals could not be assigned a GPDMA channel: {unassigned}\n\n")
+
+    f.write('\n// End of GPDMA Configuration\n')
+
+    # order timers by channel, so RCOutput takes the DMA locks in the same order as other drivers
+    up_channels = [p for p in gpdma_assignments if p.startswith('TIM') and p.endswith('_UP')]
+    up_channels.sort(key=lambda p: gpdma_assignments[p]['channel'])
+    return unassigned, [p[:-3] for p in up_channels]
+
 
 if __name__ == '__main__':
     import optparse
@@ -614,4 +771,3 @@ if __name__ == '__main__':
 
     f = open("dma.h", "w")
     write_dma_header(f, plist, mcu_type)
-

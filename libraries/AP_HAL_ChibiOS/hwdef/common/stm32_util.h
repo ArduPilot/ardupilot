@@ -69,10 +69,16 @@ uint32_t get_fattime(void);
  */
 bool check_limit_flash_1M(void);
 
-// one-time programmable area
-#if defined(FLASH_OTP_BASE)
+// one-time programmable area. Not available on H5, where reading a word
+// that was never programmed is an ECC error that raises an NMI
+#if defined(STM32H5)
+#elif defined(FLASH_OTP_BASE)
 #define OTP_BASE FLASH_OTP_BASE
+#if defined(FLASH_OTP_SIZE)
+#define OTP_SIZE FLASH_OTP_SIZE
+#else
 #define OTP_SIZE (FLASH_OTP_END-FLASH_OTP_BASE)
+#endif
 #elif defined(STM32F4)
 #define OTP_BASE 0x1fff7800
 #define OTP_SIZE 512
@@ -105,7 +111,7 @@ void malloc_init(void);
   read mode of a pin. This allows a pin config to be read, changed and
   then written back
  */
-#if defined(STM32F7) || defined(STM32H7) || defined(STM32F4) || defined(STM32F3) || defined(STM32G4) || defined(STM32L4) ||defined(STM32L4PLUS)
+#if defined(STM32F7) || defined(STM32H7) || defined(STM32F4) || defined(STM32F3) || defined(STM32G4) || defined(STM32L4) || defined(STM32L4PLUS) || defined(STM32H5)
 iomode_t palReadLineMode(ioline_t line);
 
 enum PalPushPull {
@@ -203,6 +209,12 @@ extern stkalign_t __main_thread_stack_base__;
 extern stkalign_t __main_thread_stack_end__;
 
 void stm32_disable_cm4_core(void);
+
+#ifndef STM32_UID_SIZE
+#define STM32_UID_SIZE 3
+#endif
+// copy of device UID, some MCUs cannot read the original a byte at a time
+extern uint32_t DEV_UDID[STM32_UID_SIZE];
 
 #ifdef __cplusplus
 }
