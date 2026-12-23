@@ -503,6 +503,11 @@ AP_HW_SULILGH7-P1-P2                 2005
 
 AP_HW_AET-H743-Basic                 2024
 
+# IDs 2400-2409 reserved for 3DR
+AP_HW_QZPRO                          2400
+AP_HW_QZPRO-SE                       2401
+AP_HW_QZPRO-SE-B                     2402
+
 AP_HW_BOTWINGF405                    2501
 
 AP_HW_AET-H743-AIR-PRO               2508
@@ -690,6 +695,9 @@ AP_HW_PILOTIX                          6120
 
 # IDs 6130-6139 reserved for Saolah
 AP_HW_Saolah743                      6130
+
+# IDs 6140-6149 reserved for ReBit Telematics
+AP_HW_BitH7v1                      6140
 
 # IDs 6500-6509 reserved for AD SYSTEM (AD-TALON flight controllers)
 AP_HW_AD_TALON_V6                    6500
