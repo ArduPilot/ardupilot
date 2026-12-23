@@ -64,6 +64,9 @@ public:
         setSourceSet0             = 13,
         setSourceSet1             = 14,
         setSourceSet2             = 15,
+        setPrimaryIMU0            = 16,
+        setPrimaryIMU1            = 17,
+        setPrimaryIMU2            = 18,
     };
 
     // must remain the same as AP_AHRS_VehicleClass numbers-wise
