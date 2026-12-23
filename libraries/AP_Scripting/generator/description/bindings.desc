@@ -564,6 +564,7 @@ singleton AP_Mission method get_prev_nav_cmd_id uint16_t
 singleton AP_Mission method get_current_nav_id uint16_t
 singleton AP_Mission method get_current_do_cmd_id uint16_t
 singleton AP_Mission method num_commands uint16_t
+singleton AP_Mission method last_change_time_ms uint32_t
 singleton AP_Mission method get_item boolean uint16_t'skip_check mavlink_mission_item_int_t'Null
 singleton AP_Mission method set_item boolean uint16_t'skip_check mavlink_mission_item_int_t
 singleton AP_Mission method clear boolean
