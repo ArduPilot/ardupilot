@@ -143,7 +143,7 @@ private:
 
     uint8_t current_sector;
     uint32_t write_offset;
-    uint32_t reserved_space;
+    uint32_t reserved_space = 0;
     bool write_error;
 
     // 24 bit signature
@@ -240,5 +240,5 @@ private:
     // write() which can call switch_full_sector.  This has been seen
     // in practice.
     bool protected_switch_full_sector(void) WARN_IF_UNUSED;
-    bool in_switch_full_sector;
+    bool in_switch_full_sector = false;
 };

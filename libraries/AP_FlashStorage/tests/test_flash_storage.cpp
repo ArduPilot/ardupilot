@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <new>
 #include <vector>
 
 const AP_HAL::HAL& hal = AP_HAL::get_HAL();
@@ -67,6 +68,7 @@ public:
                         FUNCTOR_BIND_MEMBER(&FlashStorageRecovery::erase_ok, bool)};
 };
 
+#if AP_FLASHSTORAGE_TYPE == AP_FLASHSTORAGE_TYPE_H7
 TEST_F(FlashStorageRecovery, RestoresSnapshotIncludingPartialFinalRecord)
 {
     std::fill(image.begin() + AP_FlashStorage::storage_size, image.end(), 0xD3);
@@ -82,7 +84,9 @@ TEST_F(FlashStorageRecovery, RestoresSnapshotIncludingPartialFinalRecord)
 TEST_F(FlashStorageRecovery, RebuildAfterSectorRotation)
 {
     FlashStorageRecovery *fixture = this;
-    AP_FlashStorage compact_storage {
+    alignas(AP_FlashStorage) uint8_t storage_memory[sizeof(AP_FlashStorage)];
+    std::fill_n(storage_memory, sizeof(storage_memory), 1);
+    AP_FlashStorage &compact_storage = *new (storage_memory) AP_FlashStorage {
         image.data(), 32U * 1024U,
              FUNCTOR_BIND(fixture, &FlashStorageRecovery::write, bool, uint8_t, uint32_t, const uint8_t *, uint16_t),
              FUNCTOR_BIND(fixture, &FlashStorageRecovery::read, bool, uint8_t, uint32_t, uint8_t *, uint16_t),
@@ -91,7 +95,7 @@ TEST_F(FlashStorageRecovery, RebuildAfterSectorRotation)
     ASSERT_TRUE(compact_storage.init());
     image[0] = 0x42;
     const auto second_sector_header = std::vector<uint8_t>(sectors[1].begin(), sectors[1].begin() + 128);
-    for (unsigned i = 0; i < 1050; i++) {
+    for (unsigned i = 0; i < 1600; i++) {
         ASSERT_TRUE(compact_storage.write(0, 1)) << i;
     }
     ASSERT_FALSE(std::equal(second_sector_header.begin(), second_sector_header.end(), sectors[1].begin()));
@@ -103,7 +107,9 @@ TEST_F(FlashStorageRecovery, RebuildAfterSectorRotation)
     [](uint8_t value) {
         return value == 0x42;
     }));
+    compact_storage.~AP_FlashStorage();
 }
+#endif
 
 TEST_F(FlashStorageRecovery, FailedErasePreservesRecoveryImage)
 {
@@ -138,6 +144,7 @@ TEST_F(FlashStorageRecovery, FailedHeaderReadDoesNotEraseStorage)
     EXPECT_EQ(erase_count, 0U);
 }
 
+#if AP_FLASHSTORAGE_TYPE == AP_FLASHSTORAGE_TYPE_H7
 TEST_F(FlashStorageRecovery, OversizedSnapshotDoesNotEraseStorage)
 {
     FlashStorageRecovery *fixture = this;
@@ -151,5 +158,6 @@ TEST_F(FlashStorageRecovery, OversizedSnapshotDoesNotEraseStorage)
     EXPECT_FALSE(compact_storage.re_initialise());
     EXPECT_EQ(erase_count, 0U);
 }
+#endif
 
 AP_GTEST_MAIN()

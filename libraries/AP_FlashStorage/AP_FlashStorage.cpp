@@ -21,14 +21,6 @@
 #include <AP_InternalError/AP_InternalError.h>
 #include <stdio.h>
 
-#if AP_FLASHSTORAGE_TYPE == AP_FLASHSTORAGE_TYPE_H7 && \
-    ((defined(STM32H7) && defined(STORAGE_FLASH_PAGE) && !defined(HAL_BOOTLOADER_BUILD)) || \
-     (CONFIG_HAL_BOARD == HAL_BOARD_SITL && defined(AP_FLASHSTORAGE_H743_ECC_TEST)))
-#define AP_FLASHSTORAGE_H7_ECC_ENABLED 1
-#else
-#define AP_FLASHSTORAGE_H7_ECC_ENABLED 0
-#endif
-
 #define FLASHSTORAGE_DEBUG 0
 
 #if FLASHSTORAGE_DEBUG
@@ -225,7 +217,7 @@ bool AP_FlashStorage::write(uint16_t offset, uint16_t length)
         uint16_t block_ofs = blk.header.block_num*block_size;
         uint16_t block_nbytes = (blk.header.num_blocks_minus_one+1)*block_size;
 
-#if AP_FLASHSTORAGE_H7_ECC_ENABLED
+#if AP_FLASHSTORAGE_TYPE == AP_FLASHSTORAGE_TYPE_H7
         if (block_ofs >= storage_size) {
             return false;
         }
@@ -315,11 +307,11 @@ bool AP_FlashStorage::load_sector(uint8_t sector)
         case BLOCK_STATE_VALID: {
             uint16_t block_nbytes = (header.num_blocks_minus_one+1)*block_size;
             uint16_t block_ofs = header.block_num*block_size;
-#if AP_FLASHSTORAGE_H7_ECC_ENABLED
+#if AP_FLASHSTORAGE_TYPE == AP_FLASHSTORAGE_TYPE_H7
             uint16_t copy_nbytes = block_nbytes;
 #endif
             if (block_ofs + block_nbytes > storage_size) {
-#if AP_FLASHSTORAGE_H7_ECC_ENABLED
+#if AP_FLASHSTORAGE_TYPE == AP_FLASHSTORAGE_TYPE_H7
                 if (block_ofs >= storage_size || block_nbytes != block_size) {
                     return false;
                 }
@@ -329,7 +321,7 @@ bool AP_FlashStorage::load_sector(uint8_t sector)
                 return false;
 #endif
             }
-#if AP_FLASHSTORAGE_H7_ECC_ENABLED
+#if AP_FLASHSTORAGE_TYPE == AP_FLASHSTORAGE_TYPE_H7
             if (!flash_read(sector, ofs+sizeof(header), &mem_buffer[block_ofs], copy_nbytes)) {
 #else
             if (!flash_read(sector, ofs+sizeof(header), &mem_buffer[block_ofs], block_nbytes)) {
@@ -388,7 +380,7 @@ bool AP_FlashStorage::erase_all(void)
     if (!erase_sector(1, current_sector!=1)) {
         return false;
     }
-#if AP_FLASHSTORAGE_H7_ECC_ENABLED
+#if AP_FLASHSTORAGE_TYPE == AP_FLASHSTORAGE_TYPE_H7
     reserved_space = 0;
 #endif
     
@@ -491,7 +483,7 @@ bool AP_FlashStorage::re_initialise(void)
     if (!flash_erase_ok()) {
         return false;
     }
-#if AP_FLASHSTORAGE_H7_ECC_ENABLED
+#if AP_FLASHSTORAGE_TYPE == AP_FLASHSTORAGE_TYPE_H7
     // A rebuilt image must fit one sector so normal sector rotation can resume.
     uint32_t required = sizeof(sector_header);
     for (uint16_t ofs = 0; ofs < storage_size; ofs += max_write) {
