@@ -882,7 +882,7 @@ bool NavEKF3::InitialiseFilter(void)
     resetCoreErrors();
 
     // Set the primary initially to be users selected primary
-    primary = _primary_core < num_cores? _primary_core : 0;
+    primary = getUserPrimary();
 
     // invalidate shared origin
     common_origin_valid = false;
@@ -969,7 +969,7 @@ void NavEKF3::UpdateFilter(void)
         runCoreSelection = (imuSampleTime_us - lastUnhealthyTime_us) > 1E7;
     }
 
-    const uint8_t user_primary = _primary_core < num_cores? _primary_core : 0;
+    const uint8_t user_primary = getUserPrimary();
     bool lane_switching_enabled = true;
     if (option_is_enabled(Option::ManualLaneSwitch)) {
         lane_switching_enabled = false;
@@ -1162,6 +1162,31 @@ bool NavEKF3::setPosVelYawSourceSet(uint8_t source_set_idx)
     }
     dal.log_event3(AP_DAL::Event(uint8_t(AP_DAL::Event::setSourceSet0)+source_set_idx));
     return true;
+}
+
+// prefer as primary the first core running on IMU imu_index, in place of EK3_PRIMARY until reboot.
+// Returns false if no core is running on that IMU's gyro and accel, and while armed without EK3_OPTIONS bit 1, when
+// the primary would not move until disarmed. Only a selection taken is logged for Replay
+bool NavEKF3::setPrimaryIMU(uint8_t imu_index)
+{
+    if (dal.get_armed() && !option_is_enabled(Option::ManualLaneSwitch)) {
+        return false;
+    }
+    for (uint8_t i=0; i<num_cores; i++) {
+        if (core[i].usingIMU(imu_index)) {
+            dal.log_event3(AP_DAL::Event(uint8_t(AP_DAL::Event::setPrimaryIMU0)+imu_index));
+            primary_override = i + 1;
+            return true;
+        }
+    }
+    return false;
+}
+
+// the core the user wants as primary: the one chosen by setPrimaryIMU(), else EK3_PRIMARY
+uint8_t NavEKF3::getUserPrimary() const
+{
+    const uint8_t user_primary = primary_override != 0 ? primary_override - 1 : _primary_core;
+    return user_primary < num_cores ? user_primary : 0;
 }
 
 // prefer as primary the core running on IMU imu_index, setting EK3_PRIMARY without saving it.
