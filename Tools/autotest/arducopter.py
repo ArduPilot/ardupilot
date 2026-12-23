@@ -7835,6 +7835,49 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         else:
             raise NotAchievedException("Detected peak %.1f Hz %.2f dB" % (freq, peakdB))
 
+    def DenyForcedArming(self):
+        """Test ARMING_OPTIONS bit 3 denies forced arming."""
+        self.wait_ready_to_arm()
+        self.set_parameter("ARMING_MIS_ITEMS", 8)
+
+        self.start_subtest("Forced GCS arming works when option is disabled")
+        self.set_parameter("ARMING_OPTIONS", 0)
+        self.arm_vehicle(force=True)
+        self.disarm_vehicle()
+
+        self.start_subtest("Forced GCS arming is denied when option bit 3 is set")
+        self.set_parameter("ARMING_OPTIONS", 8)
+        self.context_collect('STATUSTEXT')
+        self.run_cmd(
+            mavutil.mavlink.MAV_CMD_COMPONENT_ARM_DISARM,
+            p1=1,
+            p2=2989,
+            want_result=mavutil.mavlink.MAV_RESULT_FAILED,
+        )
+        self.wait_statustext("Arm: Forced arming disabled", timeout=5, check_context=True)
+        self.context_clear_collection('STATUSTEXT')
+        if self.armed():
+            raise NotAchievedException("Vehicle armed despite DENY_FORCED_ARMING")
+
+        self.start_subtest("Forced GCS arming (21196) is denied even when checks pass")
+        self.set_parameter("ARMING_MIS_ITEMS", 0)
+        self.wait_ready_to_arm()
+        self.context_collect('STATUSTEXT')
+        self.run_cmd(
+            mavutil.mavlink.MAV_CMD_COMPONENT_ARM_DISARM,
+            p1=1,
+            p2=21196,
+            want_result=mavutil.mavlink.MAV_RESULT_FAILED,
+        )
+        self.wait_statustext("Arm: Forced arming disabled", timeout=5, check_context=True)
+        self.context_clear_collection('STATUSTEXT')
+        if self.armed():
+            raise NotAchievedException("Vehicle armed despite DENY_FORCED_ARMING")
+
+        self.start_subtest("Normal GCS arming still works when option bit 3 is set")
+        self.arm_vehicle()
+        self.disarm_vehicle()
+
     def VisionPosition(self):
         """Disable GPS navigation, enable Vicon input."""
         # scribble down a location we can set origin to:
@@ -23862,6 +23905,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.LoiterNoCompassYawGPS,
             self.FlowGyroZBiasNoYawReference,
             self.FlowAidingRestartsWithoutYawFusion,
+            self.DenyForcedArming,
             self.VisionPosition,
             self.Mount,
             self.MountPOIFromAuxFunction,
