@@ -5801,6 +5801,16 @@ MAV_RESULT GCS_MAVLINK::handle_command_int_packet(const mavlink_command_int_t &p
         return handle_command_preflight_calibration(packet, msg);
 
     case MAV_CMD_PREFLIGHT_STORAGE:
+#if defined(STM32H7) && defined(STORAGE_FLASH_PAGE) && !defined(HAL_BOOTLOADER_BUILD)
+        if (is_equal(packet.param1, float(PARAM_WRITE_PERSISTENT))) {
+            if (!hal.storage->request_recovery()) {
+                send_text(MAV_SEVERITY_WARNING, "Storage recovery unavailable");
+                return MAV_RESULT_DENIED;
+            }
+            send_text(MAV_SEVERITY_INFO, "Storage recovery requested");
+            return MAV_RESULT_ACCEPTED;
+        }
+#endif
         if (uint8_t(packet.param1) == PARAM_RESET_FACTORY_DEFAULT ||
             uint8_t(packet.param1) == PARAM_RESET_ALL_DEFAULT) {
             AP_Param::erase_all();
