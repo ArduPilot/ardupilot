@@ -604,6 +604,7 @@ void StateSpace::parse_float(AP_JSON::value val, const char* label, float &param
 
 void StateSpace::Log_Write_SimData(float dlong, float dlat, float dthr, float dped)
 {
+#if HAL_LOGGING_ENABLED
     // @LoggerMessage: SIMD
     // @Description: Sim data packet
     // @Vehicles: Copter
@@ -623,5 +624,6 @@ void StateSpace::Log_Write_SimData(float dlong, float dlat, float dthr, float dp
         dlat,
         dthr,
         dped);
+#endif
 }
 } // namespace SITL
