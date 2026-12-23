@@ -21851,9 +21851,15 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             "EK3_SRC2_YAW": 1,  # compass
         })
 
+        def ekf_minus_true_alt_m():
+            return self.get_altitude() - self.get_altitude(altitude_source='SIM_STATE.alt')
+
+        reset = {}
+
         def force_height_reset(gps_alt_offset_m):
             self.progress("Offsetting GPS altitude by %.1fm and switching EKF height source to it to force a height reset" %
                           gps_alt_offset_m)
+            reset['offset_m'] = gps_alt_offset_m
             self.set_parameter("SIM_GPS1_ALT_OFS", gps_alt_offset_m)
             self.run_cmd(mavutil.mavlink.MAV_CMD_SET_EKF_SOURCE_SET, 2)
 
@@ -21876,8 +21882,20 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         ]:
             self.start_subtest(name)
             self.set_parameter("SIM_GPS1_ALT_OFS", 0)
+            reset.clear()
             self.throw_lift_and_arm()
+            # measure while the vehicle is held still, before it is dropped
+            reset['before_m'] = ekf_minus_true_alt_m()
             descended_m = self.throw_drop_descent(during_height_control=during_height_control)
+
+            # check the EKF height really was reset by the GPS offset
+            shift_m = ekf_minus_true_alt_m() - reset['before_m']
+            self.progress("%s: EKF height moved %.1fm relative to true height (GPS offset %.1fm)" %
+                          (name, shift_m, reset['offset_m']))
+            if abs(shift_m - reset['offset_m']) > 1.5:
+                raise NotAchievedException("%s: EKF height reset did not happen (moved %.1fm, expected %.1fm)" %
+                                           (name, shift_m, reset['offset_m']))
+
             self.progress("%s: descended %.1fm (THROW_ALT_DCSND=%.1fm)" % (name, descended_m, descend_m))
             # if a reset were undone or applied twice the vehicle would end up ~5m away from the target
             if abs(descended_m - descend_m) > 1.5:
