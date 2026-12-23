@@ -1444,6 +1444,15 @@ bool NavEKF3::getLLH(Location &loc) const
     return core[primary].getLLH(loc);
 }
 
+bool NavEKF3::getLLH(Location &loc, bool &using_raw_gps) const
+{
+    using_raw_gps = false;
+    if (!core) {
+        return false;
+    }
+    return core[primary].getLLH(loc, using_raw_gps);
+}
+
 // Return the latitude and longitude and height used to set the NED origin
 // All NED positions calculated by the filter are relative to this location
 // Returns false if the origin has not been set

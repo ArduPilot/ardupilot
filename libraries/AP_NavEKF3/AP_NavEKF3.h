@@ -140,6 +140,8 @@ public:
     // The status will return true if a calculation or raw measurement is available
     // The getFilterStatus() function provides a more detailed description of data health and must be checked if data is to be used for flight control
     bool getLLH(Location &loc) const;
+    // as above, but also reports whether the location is a raw GPS measurement
+    bool getLLH(Location &loc, bool &using_raw_gps) const;
 
     // Return the latitude and longitude and height used to set the NED origin
     // All NED positions calculated by the filter are relative to this location
