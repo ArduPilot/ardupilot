@@ -20,6 +20,7 @@
 #if HAL_GCS_ENABLED
 
 #include "GCS.h"
+#include "GlobalPositionIntCov.h"
 
 #include <AC_Fence/AC_Fence.h>
 #include <AP_Compass/AP_Compass.h>
@@ -6285,41 +6286,13 @@ void GCS_MAVLINK::send_global_position_int_cov()
 {
     const AP_AHRS &ahrs = AP::ahrs();
 
-    UNUSED_RESULT(ahrs.get_location(global_position_current_loc)); // return value ignored; we send stale data
-
+    const bool location_valid = ahrs.get_location(global_position_current_loc);
     Vector3f vel;
-    if (!ahrs.get_velocity_NED(vel)) {
+    const bool velocity_valid = ahrs.get_velocity_NED(vel);
+    if (!velocity_valid) {
         vel.zero();
     }
-
-    uint8_t estimator_type = MAV_ESTIMATOR_TYPE_UNKNOWN;
-    switch (ahrs.active_EKF_type()) {
-#if AP_AHRS_DCM_ENABLED
-    case AP_AHRS::EKFType::DCM:
-        estimator_type = MAV_ESTIMATOR_TYPE_NAIVE;
-        break;
-#endif
-#if AP_AHRS_NAVEKF2_ENABLED
-    case AP_AHRS::EKFType::TWO:
-        estimator_type = MAV_ESTIMATOR_TYPE_AUTOPILOT;
-        break;
-#endif
-#if AP_AHRS_NAVEKF3_ENABLED
-    case AP_AHRS::EKFType::THREE:
-        estimator_type = MAV_ESTIMATOR_TYPE_AUTOPILOT;
-        break;
-#endif
-#if AP_AHRS_SIM_ENABLED
-    case AP_AHRS::EKFType::SIM:
-        estimator_type = MAV_ESTIMATOR_TYPE_NAIVE;
-        break;
-#endif
-#if AP_AHRS_EXTERNAL_ENABLED
-    case AP_AHRS::EKFType::EXTERNAL:
-        estimator_type = MAV_ESTIMATOR_TYPE_UNKNOWN;
-        break;
-#endif
-    }
+    const bool state_valid = location_valid && velocity_valid;
 
     mavlink_global_position_int_cov_t packet {
         time_usec      : AP_HAL::micros64(),
@@ -6329,23 +6302,61 @@ void GCS_MAVLINK::send_global_position_int_cov()
         relative_alt   : global_position_int_relative_alt(),// millimeters above home
         vx             : vel.x,                             // X speed m/s (+ve North)
         vy             : vel.y,                             // Y speed m/s (+ve East)
-        vz             : vel.z,                             // Z speed m/s (+ve Down)
+        vz             : vel.z,                             // Z speed m/s (+ve Down to match GLOBAL_POSITION_INT, though the spec says Z-up)
         covariance     : {},
-        estimator_type : estimator_type,
+        estimator_type : MAV_ESTIMATOR_TYPE_UNKNOWN,
     };
 
-    if (!ahrs.get_pos_vel_covariance_NED(packet.covariance)) {
-        packet.covariance[0] = NaNf;
-    } else {
-        // Convert NED position D (state index 2) to altitude Up (alt = -D):
-        // negate off-diagonal cross-covariances in row 2 and column 2.
-        // Diagonal entry (2,2) is (-1)*(-1) = +1 so remains unchanged.
-        for (uint8_t i = 0; i < 6; i++) {
-            if (i != 2) {
-                packet.covariance[2 * 6 + i] = -packet.covariance[2 * 6 + i];
-                packet.covariance[i * 6 + 2] = -packet.covariance[i * 6 + 2];
+    // Technically inconsistent: P is for the EKF's delayed fusion-horizon state, not the current
+    // state sent here, so it slightly understates the current uncertainty.
+    bool have_covariance = false;
+    if (state_valid) {
+        switch (ahrs.get_location_source()) {
+        case AP_AHRS::LocationSource::ESTIMATOR:
+            switch (ahrs.active_EKF_type()) {
+#if AP_AHRS_DCM_ENABLED
+            case AP_AHRS::EKFType::DCM:
+#endif
+#if AP_AHRS_SIM_ENABLED
+            case AP_AHRS::EKFType::SIM:
+#endif
+#if AP_AHRS_DCM_ENABLED || AP_AHRS_SIM_ENABLED
+                packet.estimator_type = MAV_ESTIMATOR_TYPE_NAIVE;
+                break;
+#endif
+#if AP_AHRS_NAVEKF3_ENABLED
+            case AP_AHRS::EKFType::THREE:
+                packet.estimator_type = MAV_ESTIMATOR_TYPE_AUTOPILOT;
+                have_covariance = ahrs.get_pos_vel_covariance_NED(packet.covariance);
+                break;
+#endif
+            default:
+                break;
             }
+            break;
+        case AP_AHRS::LocationSource::RAW_GPS: {
+            packet.estimator_type = MAV_ESTIMATOR_TYPE_GPS;
+#if AP_GPS_ENABLED
+            // the velocity is still the EKF's, so keep its block of P
+            float hacc, vacc;
+            if (AP::gps().horizontal_accuracy(hacc) && AP::gps().vertical_accuracy(vacc) &&
+                ahrs.get_pos_vel_covariance_NED(packet.covariance)) {
+                GlobalPositionIntCov::use_gps_position_accuracy(packet.covariance, hacc, vacc);
+                have_covariance = true;
+            }
+#endif
+            break;
         }
+        case AP_AHRS::LocationSource::DCM:
+            packet.estimator_type = MAV_ESTIMATOR_TYPE_NAIVE;
+            break;
+        }
+    }
+
+    if (have_covariance) {
+        GlobalPositionIntCov::use_altitude_up(packet.covariance);
+    } else {
+        packet.covariance[0] = NaNf;
     }
 
     mavlink_msg_global_position_int_cov_send_struct(chan, &packet);
