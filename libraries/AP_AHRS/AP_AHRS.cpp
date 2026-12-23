@@ -731,7 +731,7 @@ float AP_AHRS::wind_alignment(const float heading_deg) const
     if (!get_wind(wind)) {
         return 0;
     }
-    const float wind_heading_rad = atan2f(-wind.y, -wind.x);
+    const float wind_heading_rad = (-wind.xy()).angle();
     return cosf(wind_heading_rad - radians(heading_deg));
 }
 
