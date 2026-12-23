@@ -733,7 +733,7 @@ void RC_Channel::init_aux_function(const AUX_FUNC ch_option, const AuxSwitchPos 
     case AUX_FUNC::EKF_SOURCE_SET:
 #endif
 #if AP_AHRS_NAVEKF3_ENABLED
-    case AUX_FUNC::EKF_PRIMARY_IMU:
+    case AUX_FUNC::SET_CONFIGURED_BACKEND_PRIMARY_IMU:
 #endif
 #if HAL_TORQEEDO_ENABLED
     case AUX_FUNC::TORQEEDO_CLEAR_ERR:
@@ -1730,27 +1730,9 @@ bool RC_Channel::do_aux_function(const AuxFuncTrigger &trigger)
 #endif  // AP_AHRS_ENABLED
 
 #if AP_AHRS_NAVEKF3_ENABLED
-    case AUX_FUNC::EKF_PRIMARY_IMU: {
-        // a position outside the enum matches no case and leaves an index the EKF refuses
-        uint8_t imu_index = UINT8_MAX;
-        switch (ch_flag) {
-        case AuxSwitchPos::LOW:
-            imu_index = 0;
-            break;
-        case AuxSwitchPos::MIDDLE:
-            imu_index = 1;
-            break;
-        case AuxSwitchPos::HIGH:
-            imu_index = 2;
-            break;
-        }
-        // a refusal is reported by the EKF or AHRS, which know why
-        if (!AP::ahrs().set_primary_imu_for_configured_backend(imu_index)) {
-            return false;
-        }
-        GCS_SEND_TEXT(MAV_SEVERITY_INFO, "EKF primary IMU%u", imu_index);
-        break;
-    }
+    case AUX_FUNC::SET_CONFIGURED_BACKEND_PRIMARY_IMU:
+        // low, middle and high are IMUs 0, 1 and 2
+        return AP::ahrs().set_primary_imu_for_configured_backend(uint8_t(ch_flag));
 #endif  // AP_AHRS_NAVEKF3_ENABLED
 
 #if AP_OPTICALFLOW_CALIBRATOR_ENABLED
