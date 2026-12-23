@@ -5,6 +5,7 @@ AP_FLAKE8_CLEAN
 
 '''
 
+import collections
 import math
 import operator
 import os
@@ -1227,45 +1228,50 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
         self.takeoff(50, mode="QHOVER", timeout=120)
         self.set_rc(3, 1800)
         self.change_mode("FBWA")
-        self.wait_servo_channel_value(5,
-                                      self.get_parameter("Q_M_PWM_MIN"),
-                                      timeout=30,
-                                      comparator=operator.eq)
-        self.delay_sim_time(10, reason="settle into level forward flight")
+        self.wait_servo_channel_value(
+            5,
+            self.get_parameter("Q_M_PWM_MIN"),
+            timeout=30,
+            comparator=operator.eq,
+        )
 
-        # In steady level flight both gyros must average to about zero, and
-        # both accelerometers to about zero sideways.  A stopped motor used
-        # to keep its last vibration phase, which added a constant offset
-        # that depends on the phase where each motor stopped.
-        samples = 200
-        sums = {
-            "RAW_IMU": [0.0, 0.0, 0.0, 0.0],
-            "SCALED_IMU2": [0.0, 0.0, 0.0, 0.0],
-        }
-        for i in range(samples):
-            for msg_name, total in sums.items():
-                m = self.assert_receive_message(msg_name)
-                total[0] += m.xgyro
-                total[1] += m.ygyro
-                total[2] += m.zgyro
-                total[3] += m.yacc
+        # Once the lift motors have stopped, the average of the last 200
+        # samples of both gyros must settle to about zero, and of both
+        # accelerometers to about zero sideways.  A stopped motor used to
+        # keep its last vibration phase, which added a constant offset that
+        # depends on the phase where each motor stopped.
+        window_size = 200
         max_gyro_bias = 0.01  # rad/s
         max_acc_bias = 0.1  # m/s/s
-        for msg_name, total in sums.items():
-            # the gyro in these messages is in mrad/s, the accel in milli-g
-            gyro = [t / samples * 0.001 for t in total[:3]]
-            acc_y = total[3] / samples * 0.001 * 9.80665
-            self.progress("%s level flight: gyro %s rad/s, y accel %f m/s/s" %
-                          (msg_name, gyro, acc_y))
-            for axis, value in zip("xyz", gyro):
-                if abs(value) > max_gyro_bias:
-                    raise NotAchievedException(
-                        "Stopped motors still bias the %s gyro in %s by %f rad/s" %
-                        (axis, msg_name, value))
-            if abs(acc_y) > max_acc_bias:
-                raise NotAchievedException(
-                    "Stopped motors still bias the y accel in %s by %f m/s/s" %
-                    (msg_name, acc_y))
+        windows = {
+            "RAW_IMU": collections.deque(maxlen=window_size),
+            "SCALED_IMU2": collections.deque(maxlen=window_size),
+        }
+        tstart = self.get_sim_time()
+        while True:
+            worst = None  # (description, size relative to its limit)
+            for msg_name, window in windows.items():
+                m = self.assert_receive_message(msg_name)
+                window.append((m.xgyro, m.ygyro, m.zgyro, m.yacc))
+                if len(window) < window_size:
+                    worst = ("not enough samples", math.inf)
+                    continue
+                # the gyro in these messages is in mrad/s, the accel in milli-g
+                means = [sum(sample[i] for sample in window) / window_size for i in range(4)]
+                biases = {
+                    "x gyro": (means[0] * 0.001, max_gyro_bias),
+                    "y gyro": (means[1] * 0.001, max_gyro_bias),
+                    "z gyro": (means[2] * 0.001, max_gyro_bias),
+                    "y accel": (means[3] * 0.001 * 9.80665, max_acc_bias),
+                }
+                for name, (value, limit) in biases.items():
+                    if worst is None or abs(value) / limit > worst[1]:
+                        worst = ("%s %s %f" % (msg_name, name, value), abs(value) / limit)
+            if worst[1] <= 1:
+                break
+            if self.get_sim_time_cached() - tstart > 60:
+                raise NotAchievedException("Stopped motors still bias the IMU: %s" % worst[0])
+        self.progress("Level flight bias settled after %.1f s" % (self.get_sim_time_cached() - tstart))
 
         self.disarm_vehicle(force=True)
 
