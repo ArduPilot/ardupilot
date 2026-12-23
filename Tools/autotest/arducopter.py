@@ -21783,9 +21783,10 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
         self.reboot_sitl(force=True)
 
-    def throw_drop_descent(self, during_height_control=None):
-        '''drop the lifted, armed vehicle and return how far it descends in
-        true altitude from when height control starts until it stops'''
+    def throw_drop_descent(self, during_height_control=None, release=None):
+        '''drop the lifted, armed vehicle (or call release to throw it) and
+        return how far it descends in true altitude from when height
+        control starts until it stops'''
         # take the start altitude from the SIM_STATE stream at the moment
         # the vehicle reports height control starting, as it is still
         # falling fast and polling afterwards would read it too low
@@ -21803,8 +21804,11 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.set_message_rate_hz('SIM_STATE', 50)
         self.install_message_hook_context(hook)
 
-        self.progress("Dropping the vehicle")
-        self.set_parameter("SIM_SHOVE_Z", 0)
+        if release is None:
+            self.progress("Dropping the vehicle")
+            self.set_parameter("SIM_SHOVE_Z", 0)
+        else:
+            release()
         self.wait_statustext("throw detected - spooling motors", check_context=True, timeout=10)
         self.wait_statustext("uprighted - controlling height", check_context=True, timeout=10)
         if during_height_control is not None:
@@ -21833,6 +21837,38 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         if abs(descended_m - descend_m) > 1.5:
             raise NotAchievedException("Expected to descend about %.1fm, descended %.1fm" %
                                        (descend_m, descended_m))
+
+        self.reboot_sitl(force=True)
+
+    def ThrowUpHeight(self):
+        '''check an upward Throw-mode throw climbs THROW_ALT_ACSND above where height control starts'''
+        # THROW_ALT_ACSND beyond the position controller's ~2.5m error
+        # limit used to be overwritten, so the vehicle stopped ~2.5m up
+        ascend_m = 8
+        self.set_parameters({
+            "THROW_TYPE": 0,  # upward
+            "THROW_ALT_ACSND": ascend_m,
+        })
+        self.change_mode('THROW')
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.context_collect('STATUSTEXT')
+        self.context_clear_collection('STATUSTEXT')
+
+        def throw_up():
+            self.progress("Throwing the vehicle up")
+            self.set_parameter("SIM_SHOVE_Z", -30)
+            try:
+                self.set_parameter("SIM_SHOVE_TIME", 500)
+            except ValueError:
+                # the shove resets this to zero
+                pass
+
+        ascended_m = -self.throw_drop_descent(release=throw_up)
+        self.progress("Ascended %.1fm (THROW_ALT_ACSND=%.1fm)" % (ascended_m, ascend_m))
+        if abs(ascended_m - ascend_m) > 1.5:
+            raise NotAchievedException("Expected to ascend about %.1fm, ascended %.1fm" %
+                                       (ascend_m, ascended_m))
 
         self.reboot_sitl(force=True)
 
@@ -23960,6 +23996,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.ThrowDoubleDrop,
             self.ThrowDropYawAlign,
             self.ThrowDropHeight,
+            self.ThrowUpHeight,
             self.ThrowDropHeightEKFReset,
             self.HorizontalFence,
             self.FenceTypeChangeTakesEffect,
