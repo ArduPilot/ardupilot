@@ -343,6 +343,7 @@ void AP_L1_Control::update_waypoint(const Location &prev_WP, const Location &nex
 
     _bearing_error = Nu; // bearing error angle (radians), +ve to left of track
 
+    _record_steering(Steering::COG, _nav_bearing);
     _data_is_stale = false; // status are correctly updated with current waypoint data
 }
 
@@ -475,12 +476,18 @@ void AP_L1_Control::update_loiter(const Location &center_WP, float radius, int8_
 
         _bearing_error = Nu; // angle between demanded and achieved velocity vector, +ve to left of track
         _nav_bearing = atan2f(-A_air_unit.y , -A_air_unit.x); // bearing (radians) from AC to L1 point
+        // capturing the circle steers towards its centre
+        _record_steering(Steering::COG, _nav_bearing);
     } else {
         _latAccDem = latAccDemCirc;
         _WPcircle = true;
         _last_loiter.reached_loiter_target_ms = now_ms;
         _bearing_error = 0.0f; // bearing error (radians), +ve to left of track
         _nav_bearing = atan2f(-A_air_unit.y , -A_air_unit.x); // bearing (radians) from AC to L1 point
+        // on the circle the course is its tangent, a quarter turn from
+        // the radial (outwards from the centre) in the loiter direction
+        // (1 is clockwise)
+        _record_steering(Steering::COG, atan2f(A_air_unit.y, A_air_unit.x) + loiter_direction * M_PI_2);
     }
 
     _last_loiter.radius = radius_unscaled;
@@ -530,6 +537,7 @@ void AP_L1_Control::update_heading_hold(int32_t navigation_heading_cd)
     Nu = constrain_float(Nu, -M_PI_2, M_PI_2);
     _latAccDem = 2.0f*sinf(Nu)*VomegaA;
 
+    _record_steering(Steering::HEADING, _nav_bearing);
     _data_is_stale = false; // status are correctly updated with current waypoint data
 }
 
@@ -548,5 +556,46 @@ void AP_L1_Control::update_level_flight(void)
 
     _latAccDem = 0;
 
+    _record_steering(Steering::NONE, 0);
     _data_is_stale = false; // status are correctly updated with current waypoint data
+}
+
+// record what the latest update steered by
+void AP_L1_Control::_record_steering(Steering type, float direction_rad)
+{
+    _steering.type = type;
+    _steering.direction_rad = wrap_2PI(direction_rad);
+    _steering.last_ms = AP_HAL::millis();
+}
+
+// true if the latest update steered by type, and is recent and not
+// stale.  Plane updates the controller at 10Hz; a mode which stops
+// updating it (CIRCLE, a script taking over) or changing mode
+// (which marks the data stale) leaves it steering by nothing
+bool AP_L1_Control::_steering_is_current(Steering type) const
+{
+    const uint32_t timeout_ms = 300;
+    return !_data_is_stale &&
+        _steering.type == type &&
+        AP_HAL::millis() - _steering.last_ms < timeout_ms;
+}
+
+// see AP_Navigation.h
+bool AP_L1_Control::get_desired_cog_rad(float &cog_rad) const
+{
+    if (!_steering_is_current(Steering::COG)) {
+        return false;
+    }
+    cog_rad = _steering.direction_rad;
+    return true;
+}
+
+// see AP_Navigation.h
+bool AP_L1_Control::get_desired_heading_rad(float &heading_rad) const
+{
+    if (!_steering_is_current(Steering::HEADING)) {
+        return false;
+    }
+    heading_rad = _steering.direction_rad;
+    return true;
 }
