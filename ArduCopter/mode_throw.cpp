@@ -245,7 +245,7 @@ void ModeThrow::run()
 // @Field: AccEfZ: Vertical earth frame accelerometer value
 // @Field: Throw: True if a throw has been detected since entering this mode
 // @Field: AttOk: True if the vehicle is upright 
-// @Field: HgtOk: True if the vehicle is within 0.5 m of the demanded height
+// @Field: HgtOk: True if the vehicle is within 0.5 m of the demanded height and its vertical speed is below 0.5 m/s
 // @Field: PosOk: True if the vehicle is within 0.5 m of the demanded horizontal position
 
         AP::logger().WriteStreaming(
