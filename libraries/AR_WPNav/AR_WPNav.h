@@ -96,6 +96,11 @@ public:
     float get_radius() const { return _radius; }
     float get_pivot_rate() const { return _pivot.get_rate_max(); }
 
+    // true while a pivot turn is in progress, including slowing to a
+    // stop before turning, when nothing is steered.  For reporting
+    // purposes only
+    bool pivoting() const { return is_active() && _pivot.active(); }
+
     // calculate stopping location using current position and attitude controller provided maximum deceleration
     // returns true on success, false on failure
     bool get_stopping_location(Location& stopping_loc) WARN_IF_UNUSED;
