@@ -696,6 +696,9 @@ AP_HW_PILOTIX                          6120
 # IDs 6130-6139 reserved for Saolah
 AP_HW_Saolah743                      6130
 
+# IDs 6140-6149 reserved for ReBit Telematics
+AP_HW_BitH7v1                      6140
+
 # IDs 6500-6509 reserved for AD SYSTEM (AD-TALON flight controllers)
 AP_HW_AD_TALON_V6                    6500
 AP_HW_AD_TALON_V6_PRO                6501
