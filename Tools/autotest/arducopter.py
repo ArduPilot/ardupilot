@@ -21724,8 +21724,8 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         # we are not at the home location - reboot so the next test starts there
         self.reboot_sitl()
 
-    def throw_drop(self):
-        '''lift the disarmed vehicle to ~50m in THROW mode, arm it and drop it'''
+    def throw_lift_and_arm(self):
+        '''lift the disarmed vehicle to ~50m in THROW mode and arm it, ready to drop'''
         self.change_mode('THROW')
         self.wait_ready_to_arm()
 
@@ -21744,6 +21744,10 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.arm_vehicle()
         self.context_collect('STATUSTEXT')
         self.context_clear_collection('STATUSTEXT')
+
+    def throw_drop(self):
+        '''lift the disarmed vehicle to ~50m in THROW mode, arm it and drop it'''
+        self.throw_lift_and_arm()
         self.progress("Dropping the vehicle")
         self.set_parameter("SIM_SHOVE_Z", 0)
         self.wait_statustext("throw detected - spooling motors", check_context=True, timeout=10)
@@ -21776,6 +21780,87 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             count = texts.count(alignment_text % imu)
             if count != 1:
                 raise NotAchievedException("Expected one in-flight yaw alignment on IMU%u, got %u" % (imu, count))
+
+        self.reboot_sitl(force=True)
+
+    def throw_drop_descent(self, during_height_control=None):
+        '''drop the lifted, armed vehicle and return how far it descends in
+        true altitude from when height control starts until it stops'''
+        # take the start altitude from the SIM_STATE stream at the moment
+        # the vehicle reports height control starting, as it is still
+        # falling fast and polling afterwards would read it too low
+        latest = {}
+        start = {}
+
+        def hook(mav, m):
+            m_type = m.get_type()
+            if m_type == 'SIM_STATE':
+                latest['alt'] = m.alt
+            elif (m_type == 'STATUSTEXT' and m.text.startswith("uprighted") and
+                  'alt' in latest and 'alt' not in start):
+                start['alt'] = latest['alt']
+
+        self.set_message_rate_hz('SIM_STATE', 50)
+        self.install_message_hook_context(hook)
+
+        self.progress("Dropping the vehicle")
+        self.set_parameter("SIM_SHOVE_Z", 0)
+        self.wait_statustext("throw detected - spooling motors", check_context=True, timeout=10)
+        self.wait_statustext("uprighted - controlling height", check_context=True, timeout=10)
+        if during_height_control is not None:
+            during_height_control()
+        self.wait_statustext("height achieved - controlling position", check_context=True, timeout=30)
+        self.wait_speed_vector(Vector3(0, 0, 0), timeout=30)
+        end_alt_m = self.get_altitude(altitude_source='SIM_STATE.alt')
+        if 'alt' not in start:
+            raise NotAchievedException("Did not get altitude when height control started")
+        return start['alt'] - end_alt_m
+
+    def ThrowDropHeight(self):
+        '''check a Throw-mode drop descends THROW_ALT_DCSND below where height control starts'''
+        # THROW_ALT_DCSND beyond the position controller's ~2.5m error
+        # limit used to be overwritten, so the vehicle stopped ~2.5m down
+        descend_m = 10
+        self.set_parameters({
+            "THROW_TYPE": 1,  # drop
+            "THROW_ALT_DCSND": descend_m,
+        })
+        self.throw_lift_and_arm()
+        descended_m = self.throw_drop_descent()
+        self.progress("Descended %.1fm (THROW_ALT_DCSND=%.1fm)" % (descended_m, descend_m))
+        if abs(descended_m - descend_m) > 1.5:
+            raise NotAchievedException("Expected to descend about %.1fm, descended %.1fm" %
+                                       (descend_m, descended_m))
+
+        self.reboot_sitl(force=True)
+
+    def ThrowDropHeightEKFReset(self):
+        '''check an EKF height reset during a Throw-mode drop does not move the stopping height'''
+        descend_m = 10
+        gps_alt_offset_m = 5
+        self.set_parameters({
+            "THROW_TYPE": 1,  # drop
+            "THROW_ALT_DCSND": descend_m,
+            # source set 2 uses GPS for height
+            "EK3_SRC2_POSXY": 3,  # GPS
+            "EK3_SRC2_VELXY": 3,  # GPS
+            "EK3_SRC2_POSZ": 3,  # GPS
+            "EK3_SRC2_VELZ": 3,  # GPS
+            "EK3_SRC2_YAW": 1,  # compass
+        })
+        self.throw_lift_and_arm()
+
+        def force_height_reset():
+            self.progress("Offsetting GPS altitude and switching EKF height source to it to force a height reset")
+            self.set_parameter("SIM_GPS1_ALT_OFS", gps_alt_offset_m)
+            self.run_cmd(mavutil.mavlink.MAV_CMD_SET_EKF_SOURCE_SET, 2)
+
+        descended_m = self.throw_drop_descent(during_height_control=force_height_reset)
+        self.progress("Descended %.1fm (THROW_ALT_DCSND=%.1fm)" % (descended_m, descend_m))
+        # if the reset were undone the vehicle would end up ~5m away from the target
+        if abs(descended_m - descend_m) > 1.5:
+            raise NotAchievedException("Expected to descend about %.1fm, descended %.1fm" %
+                                       (descend_m, descended_m))
 
         self.reboot_sitl(force=True)
 
@@ -23835,6 +23920,8 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.EK3_AccelBiasZeroVelOptFlow,
             self.ThrowDoubleDrop,
             self.ThrowDropYawAlign,
+            self.ThrowDropHeight,
+            self.ThrowDropHeightEKFReset,
             self.HorizontalFence,
             self.FenceTypeChangeTakesEffect,
             self.FenceActionAutoRTL,
