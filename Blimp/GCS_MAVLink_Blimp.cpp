@@ -325,7 +325,7 @@ void GCS_MAVLINK_Blimp::send_wind() const
     IGNORE_RETURN(AP::ahrs().get_wind(wind));
     mavlink_msg_wind_send(
         chan,
-        degrees(atan2f(-wind.y, -wind.x)),
+        degrees((-wind.xy()).angle()),
         wind.xy().length(),
         wind.z);
 }
@@ -360,7 +360,7 @@ uint8_t GCS_MAVLINK_Blimp::high_latency_wind_direction() const
     // existing behaviour
     IGNORE_RETURN(AP::ahrs().get_wind(wind));
     // need to convert -180->180 to 0->360/2
-    return wrap_360(degrees(atan2f(-wind.y, -wind.x))) / 2;
+    return wrap_360(degrees((-wind.xy()).angle())) / 2;
 }
 #endif // HAL_HIGH_LATENCY2_ENABLED
 
