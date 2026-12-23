@@ -428,6 +428,119 @@ uint32_t stm32_flash_getnumpages()
     return STM32_FLASH_NPAGES;
 }
 
+#if STM32_FLASH_STORAGE_ECC_ENABLED
+#define ECC_FLASH_BASE 0x08000000U
+#define ECC_FLASH_SIZE (BOARD_FLASH_SIZE * 1024U)
+#if defined(STM32H7A3xx)
+#define ECC_FLASHWORD_SIZE 16U
+#else
+#define ECC_FLASHWORD_SIZE 32U
+#endif
+
+static struct stm32_flash_ecc_error flash_ecc_error;
+
+const struct stm32_flash_ecc_error *stm32_flash_get_ecc_error(void)
+{
+    return &flash_ecc_error;
+}
+
+void stm32_flash_clear_ecc_error(void)
+{
+    const uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    flash_ecc_error.status = 0;
+    __set_PRIMASK(primask);
+}
+
+bool stm32_flash_read(uint32_t addr, void *buf, uint32_t count)
+{
+    if (addr < ECC_FLASH_BASE || addr - ECC_FLASH_BASE > ECC_FLASH_SIZE ||
+        count > ECC_FLASH_SIZE - (addr - ECC_FLASH_BASE)) {
+        return false;
+    }
+    uint8_t *dst = buf;
+    while (count > 0) {
+        const uint32_t remaining = ECC_FLASHWORD_SIZE - (addr & (ECC_FLASHWORD_SIZE - 1U));
+        const uint32_t n = count < remaining ? count : remaining;
+        volatile uint32_t *SR = &FLASH->SR1;
+        volatile uint32_t *CCR = &FLASH->CCR1;
+        volatile uint32_t *FA = &FLASH->ECC_FA1;
+        uint32_t bank_base = ECC_FLASH_BASE;
+#if BOARD_FLASH_SIZE > 1024
+        if (addr - ECC_FLASH_BASE >= 1024U * 1024U) {
+            SR = &FLASH->SR2;
+            CCR = &FLASH->CCR2;
+            FA = &FLASH->ECC_FA2;
+            bank_base += 1024U * 1024U;
+        }
+#endif
+        const uint32_t primask = __get_PRIMASK();
+        const uint32_t faultmask = __get_FAULTMASK();
+        __disable_irq();
+        const uint32_t ignore_fault = SCB->CCR & SCB_CCR_BFHFNMIGN_Msk;
+        SCB->CCR |= SCB_CCR_BFHFNMIGN_Msk;
+        __set_FAULTMASK(1);
+        __DSB();
+        __ISB();
+        *CCR = FLASH_CCR_CLR_DBECCERR | FLASH_CCR_CLR_SNECCERR;
+        SCB_InvalidateDCache_by_Addr((void *)(uintptr_t)(addr & ~31U), 32);
+        // Use single loads: BFHFNMIGN does not protect instruction fetches or LDM.
+        for (uint32_t i = 0; i < n; i++) {
+            dst[i] = *(volatile const uint8_t *)(uintptr_t)(addr + i);
+        }
+        __DSB();
+        const uint32_t status = *SR & (FLASH_SR_DBECCERR | FLASH_SR_SNECCERR);
+        if (status != 0 &&
+            (flash_ecc_error.status == 0 || (status & FLASH_SR_DBECCERR) != 0)) {
+            flash_ecc_error.address = bank_base + (*FA & FLASH_ECC_FA_FAIL_ECC_ADDR) * ECC_FLASHWORD_SIZE;
+            flash_ecc_error.status = status;
+        }
+        *CCR = FLASH_CCR_CLR_DBECCERR | FLASH_CCR_CLR_SNECCERR;
+        SCB->CCR = (SCB->CCR & ~SCB_CCR_BFHFNMIGN_Msk) | ignore_fault;
+        __DSB();
+        __ISB();
+        __set_FAULTMASK(faultmask);
+        __set_PRIMASK(primask);
+        if ((status & FLASH_SR_DBECCERR) != 0) {
+            return false;
+        }
+        addr += n;
+        dst += n;
+        count -= n;
+    }
+    return true;
+}
+
+bool stm32_flash_check_ecc(uint32_t addr, uint32_t count)
+{
+    uint8_t buf[32];
+    if (addr < ECC_FLASH_BASE || addr - ECC_FLASH_BASE > ECC_FLASH_SIZE ||
+        count > ECC_FLASH_SIZE - (addr - ECC_FLASH_BASE)) {
+        return false;
+    }
+    while (count > 0) {
+        const uint32_t n = count < sizeof(buf) ? count : sizeof(buf);
+        if (!stm32_flash_read(addr, buf, n)) {
+            return false;
+        }
+        addr += n;
+        count -= n;
+    }
+    return true;
+}
+
+static bool stm32_flash_storage_contains(uint32_t addr, uint32_t count)
+{
+    const uint32_t start = stm32_flash_getpageaddr(STORAGE_FLASH_PAGE);
+#if defined(AP_FLASH_STORAGE_DOUBLE_PAGE) && AP_FLASH_STORAGE_DOUBLE_PAGE
+    const uint32_t size = stm32_flash_getpagesize(STORAGE_FLASH_PAGE) * 4U;
+#else
+    const uint32_t size = stm32_flash_getpagesize(STORAGE_FLASH_PAGE) * 2U;
+#endif
+    return addr >= start && addr - start <= size && count <= size - (addr - start);
+}
+#endif // STM32_FLASH_STORAGE_ECC_ENABLED
+
 bool stm32_flash_ispageerased(uint32_t page)
 {
     uint32_t addr;
@@ -437,6 +550,23 @@ bool stm32_flash_ispageerased(uint32_t page)
         return false;
     }
 
+#if STM32_FLASH_STORAGE_ECC_ENABLED
+    if (stm32_flash_storage_contains(stm32_flash_getpageaddr(page), stm32_flash_getpagesize(page))) {
+        uint32_t words[8];
+        for (addr = stm32_flash_getpageaddr(page), count = stm32_flash_getpagesize(page);
+             count; count -= sizeof(words), addr += sizeof(words)) {
+            if (!stm32_flash_read(addr, words, sizeof(words))) {
+                return false;
+            }
+            for (uint8_t i = 0; i < 8; i++) {
+                if (words[i] != 0xFFFFFFFF) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+#endif
     for (addr = stm32_flash_getpageaddr(page), count = stm32_flash_getpagesize(page);
         count; count -= 4, addr += 4) {
         uint32_t v = getreg32(addr);
@@ -687,9 +817,31 @@ static bool stm32_flash_write_h7(uint32_t addr, const void *buf, uint32_t count)
     bool success = true;
 
     while (count >= 32) {
+#if STM32_FLASH_STORAGE_ECC_ENABLED
+        const bool storage = stm32_flash_storage_contains(addr, 32);
+        uint32_t old[8];
+        if (storage && !stm32_flash_read(addr, old, sizeof(old))) {
+            success = false;
+            goto failed;
+        }
+#endif
         // if the bytes already match then skip this chunk
+#if STM32_FLASH_STORAGE_ECC_ENABLED
+        if (memcmp(storage ? (const void *)old : (const void *)addr, b, 32) != 0) {
+#else
         if (memcmp((void*)addr, b, 32) != 0) {
+#endif
             // check for erasure
+#if STM32_FLASH_STORAGE_ECC_ENABLED
+            if (storage) {
+                for (uint8_t i = 0; i < 8; i++) {
+                    if (old[i] != 0xFFFFFFFF) {
+                        success = false;
+                        goto failed;
+                    }
+                }
+            } else
+#endif
             if (!stm32h7_check_all_ones(addr, 8)) {
                 return false;
             }
@@ -709,10 +861,21 @@ static bool stm32_flash_write_h7(uint32_t addr, const void *buf, uint32_t count)
                 goto failed;
             }
             // check contents after invalidating so we see what actually got written
-            SCB_InvalidateDCache_by_Addr((void*)addr, 32);
-            if (memcmp((void*)addr, b, 32) != 0) {
-                success = false;
-                goto failed;
+#if STM32_FLASH_STORAGE_ECC_ENABLED
+            if (storage) {
+                if (!stm32_flash_read(addr, old, sizeof(old)) ||
+                    memcmp(old, b, sizeof(old)) != 0) {
+                    success = false;
+                    goto failed;
+                }
+            } else
+#endif
+            {
+                SCB_InvalidateDCache_by_Addr((void*)addr, 32);
+                if (memcmp((void*)addr, b, 32) != 0) {
+                    success = false;
+                    goto failed;
+                }
             }
         }
 
