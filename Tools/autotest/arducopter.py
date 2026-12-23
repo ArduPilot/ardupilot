@@ -21808,7 +21808,9 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.wait_statustext("throw detected - spooling motors", check_context=True, timeout=10)
         self.wait_statustext("uprighted - controlling height", check_context=True, timeout=10)
         if during_height_control is not None:
-            during_height_control()
+            if 'alt' not in start:
+                raise NotAchievedException("Did not get altitude when height control started")
+            during_height_control(start['alt'])
         self.wait_statustext("height achieved - controlling position", check_context=True, timeout=30)
         self.wait_speed_vector(Vector3(0, 0, 0), timeout=30)
         end_alt_m = self.get_altitude(altitude_source='SIM_STATE.alt')
@@ -21835,9 +21837,9 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.reboot_sitl(force=True)
 
     def ThrowDropHeightEKFReset(self):
-        '''check an EKF height reset during a Throw-mode drop does not move the stopping height'''
+        '''check EKF height resets during a Throw-mode drop do not move the stopping height'''
         descend_m = 10
-        gps_alt_offset_m = 5
+        reset_m = 5
         self.set_parameters({
             "THROW_TYPE": 1,  # drop
             "THROW_ALT_DCSND": descend_m,
@@ -21848,21 +21850,40 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             "EK3_SRC2_VELZ": 3,  # GPS
             "EK3_SRC2_YAW": 1,  # compass
         })
-        self.throw_lift_and_arm()
 
-        def force_height_reset():
-            self.progress("Offsetting GPS altitude and switching EKF height source to it to force a height reset")
+        def force_height_reset(gps_alt_offset_m):
+            self.progress("Offsetting GPS altitude by %.1fm and switching EKF height source to it to force a height reset" %
+                          gps_alt_offset_m)
             self.set_parameter("SIM_GPS1_ALT_OFS", gps_alt_offset_m)
             self.run_cmd(mavutil.mavlink.MAV_CMD_SET_EKF_SOURCE_SET, 2)
 
-        descended_m = self.throw_drop_descent(during_height_control=force_height_reset)
-        self.progress("Descended %.1fm (THROW_ALT_DCSND=%.1fm)" % (descended_m, descend_m))
-        # if the reset were undone the vehicle would end up ~5m away from the target
-        if abs(descended_m - descend_m) > 1.5:
-            raise NotAchievedException("Expected to descend about %.1fm, descended %.1fm" %
-                                       (descend_m, descended_m))
+        def early_positive_reset(start_alt_m):
+            force_height_reset(reset_m)
 
-        self.reboot_sitl(force=True)
+        def late_negative_reset(start_alt_m):
+            # a reset larger than the remaining descent must not be applied twice
+            late_m = descend_m - 1.5
+            self.progress("Waiting until %.1fm into the descent" % late_m)
+            tstart = self.get_sim_time()
+            while self.get_altitude(altitude_source='SIM_STATE.alt') > start_alt_m - late_m:
+                if self.get_sim_time_cached() - tstart > 30:
+                    raise NotAchievedException("Did not descend %.1fm" % late_m)
+            force_height_reset(-reset_m)
+
+        for (name, during_height_control) in [
+                ("early positive reset", early_positive_reset),
+                ("late negative reset", late_negative_reset),
+        ]:
+            self.start_subtest(name)
+            self.set_parameter("SIM_GPS1_ALT_OFS", 0)
+            self.throw_lift_and_arm()
+            descended_m = self.throw_drop_descent(during_height_control=during_height_control)
+            self.progress("%s: descended %.1fm (THROW_ALT_DCSND=%.1fm)" % (name, descended_m, descend_m))
+            # if a reset were undone or applied twice the vehicle would end up ~5m away from the target
+            if abs(descended_m - descend_m) > 1.5:
+                raise NotAchievedException("%s: expected to descend about %.1fm, descended %.1fm" %
+                                           (name, descend_m, descended_m))
+            self.reboot_sitl(force=True)
 
     def GroundEffectCompensation_takeOffExpected(self):
         '''Test EKF's handling of takeoff-expected'''
