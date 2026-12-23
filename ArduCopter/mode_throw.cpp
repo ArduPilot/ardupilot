@@ -72,7 +72,8 @@ void ModeThrow::run()
         // initialise the demanded height below/above the throw height from user parameters
         // this allows for rapidly clearing surrounding obstacles
         const float pos_u_m = pos_control->get_pos_estimate_U_m() - pos_control->get_pos_offset_U_m();
-        if (g2.throw_type == ThrowType::Drop) {
+        target_below = (g2.throw_type == ThrowType::Drop);
+        if (target_below) {
             target_pos_u_m = pos_u_m - g.throw_altitude_descend;
         } else {
             target_pos_u_m = pos_u_m + g.throw_altitude_ascend;
@@ -189,7 +190,7 @@ void ModeThrow::run()
         target_reset_u_m = pos_control->get_pos_desired_reset_U_m();
 
         // if the vehicle overshoots the target, hold wherever it comes to a stop
-        if (g2.throw_type == ThrowType::Drop) {
+        if (target_below) {
             target_pos_u_m = MIN(target_pos_u_m, pos_control->get_pos_estimate_U_m() - pos_control->get_pos_offset_U_m());
         } else {
             target_pos_u_m = MAX(target_pos_u_m, pos_control->get_pos_estimate_U_m() - pos_control->get_pos_offset_U_m());
