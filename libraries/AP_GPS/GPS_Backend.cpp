@@ -109,7 +109,7 @@ void AP_GPS_Backend::fill_3d_velocity(void)
  */
 void AP_GPS_Backend::velocity_to_speed_course(AP_GPS::GPS_State &s)
 {
-    s.ground_course = wrap_360(degrees(atan2f(s.velocity.y, s.velocity.x)));
+    s.ground_course = wrap_360(degrees(s.velocity.xy().angle()));
     s.ground_speed = s.velocity.xy().length();
 }
 
