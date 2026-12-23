@@ -27,14 +27,14 @@ an ECC failure, but cannot receive the MAVLink storage-recovery command.
 The C++ recovery tests require the H7 flash-storage format:
 
 ```sh
-./waf configure --board sitl --define AP_FLASHSTORAGE_TYPE=3 --define AP_FLASHSTORAGE_H743_ECC_TEST=1
+./waf configure --board sitl
 ./waf --targets tests/test_flash_storage,tests/test_storage_failure
 build/sitl/tests/test_flash_storage
 build/sitl/tests/test_storage_failure
 ```
 
-The test define retains its historical H743 name. The recovery tests do not
-all pass with SITL's default F4-style flash-storage format.
+SITL uses the H7 flash-storage format by default. The H7-specific tests run
+whenever that format is selected; the other tests also run with other formats.
 
 This is a fault-*status* model, not an ECC implementation. It does not generate
 bus faults, model cache effects, implement flash programming or erase, run a
