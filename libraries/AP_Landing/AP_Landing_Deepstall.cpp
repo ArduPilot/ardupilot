@@ -517,7 +517,7 @@ void AP_Landing_Deepstall::build_approach_path(bool use_current_heading)
     // existing behaviour
     IGNORE_RETURN(landing.ahrs.get_wind(wind));
     // TODO: Support a user defined approach heading
-    target_heading_deg = use_current_heading ? landing.ahrs.get_yaw_deg() : (degrees(atan2f(-wind.y, -wind.x)));
+    target_heading_deg = use_current_heading ? landing.ahrs.get_yaw_deg() : (degrees((-wind.xy()).angle()));
 
     memcpy(&extended_approach, &landing_point, sizeof(Location));
     memcpy(&arc_exit, &landing_point, sizeof(Location));
@@ -571,7 +571,7 @@ float AP_Landing_Deepstall::predict_travel_distance(const Vector3f wind, const f
     float wind_length = MAX(wind_vec.length(), 0.05f); // always assume a slight wind to avoid divide by 0
     Vector2f course_vec(cosf(course), sinf(course));
 
-    float offset = course - atan2f(-wind.y, -wind.x);
+    float offset = course - (-wind.xy()).angle();
 
     // estimator for how far the aircraft will travel while entering the stall
     float stall_distance = slope_a * wind_length * cosf(offset) + slope_b;
