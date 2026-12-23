@@ -350,7 +350,7 @@ bool Copter::set_target_velocity_NED(const Vector3f& target_vel_ned_ms, bool ali
     if (align_yaw_to_target) {
         const float speed_sq = target_vel_ned_ms.xy().length_squared();
         if (copter.position_ok() && (speed_sq > (YAW_LOOK_AHEAD_MIN_SPEED_MS * YAW_LOOK_AHEAD_MIN_SPEED_MS))) {
-            yaw_rads = atan2f(target_vel_ned_ms.y, target_vel_ned_ms.x);
+            yaw_rads = target_vel_ned_ms.xy().angle();
         }
     }
 

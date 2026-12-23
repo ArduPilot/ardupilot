@@ -20,7 +20,7 @@ float Mode::AutoYaw::look_ahead_yaw_rad()
     if (copter.position_ok() && AP::ahrs().get_velocity_NED(vel_ned_ms)) {
         const float speed_ms_sq = vel_ned_ms.xy().length_squared();
         if (speed_ms_sq > (YAW_LOOK_AHEAD_MIN_SPEED_MS * YAW_LOOK_AHEAD_MIN_SPEED_MS)) {
-            _look_ahead_yaw_rad = atan2f(vel_ned_ms.y,vel_ned_ms.x);
+            _look_ahead_yaw_rad = vel_ned_ms.xy().angle();
         }
     }
     return _look_ahead_yaw_rad;
