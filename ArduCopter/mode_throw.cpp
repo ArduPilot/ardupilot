@@ -71,11 +71,13 @@ void ModeThrow::run()
 
         // initialise the demanded height below/above the throw height from user parameters
         // this allows for rapidly clearing surrounding obstacles
+        const float pos_u_m = pos_control->get_pos_estimate_U_m() - pos_control->get_pos_offset_U_m();
         if (g2.throw_type == ThrowType::Drop) {
-            target_pos_u_m = pos_control->get_pos_estimate_U_m() - g.throw_altitude_descend;
+            target_pos_u_m = pos_u_m - g.throw_altitude_descend;
         } else {
-            target_pos_u_m = pos_control->get_pos_estimate_U_m() + g.throw_altitude_ascend;
+            target_pos_u_m = pos_u_m + g.throw_altitude_ascend;
         }
+        target_reset_u_m = pos_control->get_pos_desired_reset_U_m();
 
         // Set the auto_arm status to true to avoid a possible automatic disarm caused by selection of an auto mode with throttle at minimum
         copter.set_auto_armed(true);
@@ -175,14 +177,18 @@ void ModeThrow::run()
         // call attitude controller
         attitude_control->input_euler_angle_roll_pitch_euler_rate_yaw_rad(0.0f, 0.0f, 0.0f);
 
-        // vehicles falling past their target hold wherever they come to a stop
+        // follow any EKF altitude reset the position controller has applied to its desired position
+        target_pos_u_m += pos_control->get_pos_desired_reset_U_m() - target_reset_u_m;
+        target_reset_u_m = pos_control->get_pos_desired_reset_U_m();
+
+        // if the vehicle overshoots the target, hold wherever it comes to a stop
         if (g2.throw_type == ThrowType::Drop) {
-            target_pos_u_m = MIN(target_pos_u_m, pos_control->get_pos_estimate_U_m());
+            target_pos_u_m = MIN(target_pos_u_m, pos_control->get_pos_estimate_U_m() - pos_control->get_pos_offset_U_m());
         } else {
-            target_pos_u_m = MAX(target_pos_u_m, pos_control->get_pos_estimate_U_m());
+            target_pos_u_m = MAX(target_pos_u_m, pos_control->get_pos_estimate_U_m() - pos_control->get_pos_offset_U_m());
         }
 
-        // set target on every loop
+        // re-apply the target every loop so the position controller's error limit cannot overwrite it
         pos_control->set_pos_desired_U_m(target_pos_u_m);
 
         // call height controller
