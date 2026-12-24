@@ -82,8 +82,8 @@ private:
     void database_items_remove_all_expired();
 
     // get bitmask of gcs channels item should be sent to based on its importance
-    // returns 0xFF (send to all channels) if should be sent or 0 if it should not be sent
-    uint8_t get_send_to_gcs_flags(const OA_DbItemImportance importance) const;
+    // returns all bits set (send to all channels) if should be sent or 0 if it should not be sent
+    mavlink_channel_mask_t get_send_to_gcs_flags(const OA_DbItemImportance importance) const;
 
     // Return true if item A is likely the same as item B
     bool item_match(const OA_DbItem& A, const OA_DbItem& B) const;
