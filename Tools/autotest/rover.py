@@ -5835,6 +5835,69 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
         self.disarm_vehicle()
         self.context_pop()
 
+    def SlewRateSkid(self):
+        '''Test slew rate for skid steering vehicles.
+        Test gets flaky if speedup is too high.'''
+        self.context_push()
+        self.context_set_speedup(25)
+        self.customise_SITL_commandline([], model="rover-skid")
+
+        self.change_mode("MANUAL")
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+
+        self.start_subtest("Test no slew behavior whilst turning hard right")
+        roll_channel = 1
+        roll_max = 2000
+        roll_min = 1000
+        roll_trim = 1500
+        left_servo_channel = 1
+        right_servo_channel = 3
+        self.set_parameter("MOT_SLEWRATE", 0)
+        # Hard right turn
+        self.set_rc(roll_channel, roll_max)
+        tstart = self.get_sim_time()
+        self.wait_servo_channel_value(right_servo_channel, roll_min)
+        self.wait_servo_channel_value(left_servo_channel, roll_max)
+        tstop = self.get_sim_time()
+        achieved_time = tstop - tstart
+        self.progress("achieved_time: %0.1fs" % achieved_time)
+        if achieved_time > 0.6:
+            raise NotAchievedException("Output response should be instant, got %f" % achieved_time)
+        self.set_rc(roll_channel, roll_trim)
+        self.wait_servo_channel_value(left_servo_channel, roll_trim)
+        self.wait_servo_channel_value(right_servo_channel, roll_trim)
+
+        self.start_subtest("Test 100% slew rate whilst turning hard right")
+        self.set_parameter("MOT_SLEWRATE", 100)
+        self.set_rc(roll_channel, roll_max)
+        tstart = self.get_sim_time()
+        self.wait_servo_channel_value(right_servo_channel, roll_min)
+        tstop = self.get_sim_time()
+        achieved_time = tstop - tstart
+        self.progress("achieved_time: %0.1fs" % achieved_time)
+        if achieved_time < 0.75 or achieved_time > 2.0:
+            raise NotAchievedException("Output response should be 1s, got %f" % achieved_time)
+        self.set_rc(roll_channel, roll_trim)
+        self.wait_servo_channel_value(left_servo_channel, roll_trim)
+
+        self.start_subtest("Test 50% slew rate")
+        self.set_parameter("MOT_SLEWRATE", 50)
+        self.set_rc(roll_channel, roll_max)
+        tstart = self.get_sim_time()
+        self.wait_servo_channel_value(left_servo_channel, roll_max, timeout=10)
+        tstop = self.get_sim_time()
+        achieved_time = tstop - tstart
+        self.progress("achieved_time: %0.1fs" % achieved_time)
+        if achieved_time < 1.8 or achieved_time > 2.25:
+            raise NotAchievedException("Output response should be 2s, got %f" % achieved_time)
+        self.set_rc(roll_channel, roll_trim)
+        self.wait_servo_channel_value(left_servo_channel, roll_trim)
+        self.wait_servo_channel_value(right_servo_channel, roll_trim)
+
+        self.disarm_vehicle(force=True)
+        self.context_pop()
+
     def SET_ATTITUDE_TARGET(self, target_sysid=None, target_compid=1):
         '''Test handling of SET_ATTITUDE_TARGET'''
         if target_sysid is None:
@@ -9085,6 +9148,7 @@ return update()
             self.ScriptingAuxFunc,
             self.ScriptingSerialLoopback,
             self.ScriptingCallbackTime,
+            self.SlewRateSkid,
             self.ScriptingMAVLink,
             self.ScriptingSteeringAndThrottle,
             self.MissionFrames,
