@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+#define MSPM0G3519_MCUCONF
+#define PLATFORM_EFL_USE_EFL1 TRUE
+#define MSPM0_CAN_USE_CAN0 TRUE
+#define MSPM0_I2C_USE_I2C2 TRUE
+#define MSPM0_SERIAL_USE_UART1 TRUE
+#define MSPM0_WDG_USE_WWDT0 TRUE
