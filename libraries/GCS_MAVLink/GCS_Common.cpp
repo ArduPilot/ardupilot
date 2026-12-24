@@ -1135,6 +1135,9 @@ ap_message GCS_MAVLINK::mavlink_id_to_ap_message_id(const uint32_t mavlink_id) c
 #if AP_FENCE_ENABLED
         { MAVLINK_MSG_ID_FENCE_STATUS,          MSG_FENCE_STATUS},
 #endif
+#if AP_CORRIDOR_ENABLED
+        { MAVLINK_MSG_ID_CORRIDOR_STATUS,       MSG_CORRIDOR_STATUS},
+#endif
 #if AP_SIM_ENABLED
         { MAVLINK_MSG_ID_SIMSTATE,              MSG_SIMSTATE},
         { MAVLINK_MSG_ID_SIM_STATE,             MSG_SIM_STATE},
@@ -6882,6 +6885,17 @@ bool GCS_MAVLINK::try_send_message(const enum ap_message id)
         send_fence_status();
         break;
 #endif
+
+#if AP_CORRIDOR_ENABLED
+    case MSG_CORRIDOR_STATUS: {
+        AP_Corridor *corridor = AP::corridor();
+        if (corridor != nullptr) {
+            CHECK_PAYLOAD_SIZE(CORRIDOR_STATUS);
+            corridor->send_status(chan);
+        }
+        break;
+    }
+#endif  // AP_CORRIDOR_ENABLED
 
 #if AP_MAVLINK_MSG_RANGEFINDER_SENDING_ENABLED
     case MSG_RANGEFINDER:

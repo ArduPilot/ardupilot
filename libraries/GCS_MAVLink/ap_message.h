@@ -119,6 +119,7 @@ enum ap_message : uint8_t {
 #endif  // AP_MAVLINK_UTM_GLOBAL_POSITION_SENDING_ENABLED
 #if AP_CORRIDOR_ENABLED
     MSG_NEXT_MISSION_REQUEST_CORRIDOR  = 102,
+    MSG_CORRIDOR_STATUS                = 103,
 #endif  // AP_CORRIDOR_ENABLED
     MSG_LAST // MSG_LAST must be the last entry in this enum
 };
