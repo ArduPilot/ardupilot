@@ -72,6 +72,12 @@ void Rover::fence_check()
                         set_mode(mode_hold, ModeReason::FENCE_BREACHED);
                     }
                     break;
+                case FailsafeAction::Auto_DO_LAND_START_RTL:
+                    // not offered for fence; behave like RTL
+                    if (!set_mode(mode_rtl, ModeReason::FENCE_BREACHED)) {
+                        set_mode(mode_hold, ModeReason::FENCE_BREACHED);
+                    }
+                    break;
                 case FailsafeAction::Terminate:
                     arming.disarm(AP_Arming::Method::FENCEBREACH);
                     break;
