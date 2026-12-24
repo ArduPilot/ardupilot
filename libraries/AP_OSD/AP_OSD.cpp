@@ -541,6 +541,8 @@ void AP_OSD::update_stats()
 //Thanks to minimosd authors for the multiple osd screen idea
 void AP_OSD::update_current_screen()
 {
+    WITH_SEMAPHORE(_sem);
+
     // Switch on ARM/DISARM event
     if (AP_Notify::flags.armed) {
         if (!was_armed && arm_scr > 0 && arm_scr <= AP_OSD_NUM_DISPLAY_SCREENS && get_screen(arm_scr-1).enabled) {
