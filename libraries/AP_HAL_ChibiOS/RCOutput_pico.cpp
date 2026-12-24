@@ -185,6 +185,9 @@ static_assert(ws2812_T1 + ws2812_T2 + ws2812_T3 == WS2812_CYCLES_PER_BIT, "ws281
  */
 #define WS2812_RESET_US 300U
 
+// time to send the eight words a full FIFO holds
+#define WS2812_FIFO_DRAIN_US ((WS2812_BITS_PER_LED * 8U * 1000000UL) / WS2812_CARRIER_HZ)
+
 // one LED is 24 bits at 800 kHz, so 30 us. Bound the wait well above that.
 #define WS2812_SEND_TIMEOUT_US 20000U
 
@@ -781,17 +784,11 @@ bool RCOutput_pico::neopixel_send_begin(uint8_t chan)
       new frame as a continuation of the old one and the colours walk along the
       strip.
 
-      The compare is signed on purpose. neopixel_send_end() stamps a time in
-      the future, because words can still be queued in the FIFO when it
-      returns, and an unsigned difference against a future stamp wraps to about
-      4e9 - which passes a "have we waited long enough" test every time and
-      disables the guard completely. Signed, a future stamp reads negative and
-      waits.
+      The gap runs from the end of the frame on the wire, and up to eight words
+      can still be queued in the FIFO when neopixel_send_end() stamps the time.
      */
-    if ((int32_t)(AP_HAL::micros() - _neop_last_send_us[idx]) < (int32_t)WS2812_RESET_US) {
-        return false;
-    }
-    return true;
+    return AP_HAL::timeout_expired(_neop_last_send_us[idx], AP_HAL::micros(),
+                                   WS2812_FIFO_DRAIN_US + WS2812_RESET_US);
 }
 
 bool RCOutput_pico::neopixel_send_word(uint8_t chan, uint32_t word)
@@ -820,12 +817,7 @@ void RCOutput_pico::neopixel_send_end(uint8_t chan)
     if (idx < 0) {
         return;
     }
-    /*
-      The reset gap has to be measured from the end of the frame on the wire,
-      not from the last FIFO write - up to eight words can still be queued.
-     */
-    _neop_last_send_us[idx] = AP_HAL::micros()
-                            + (WS2812_BITS_PER_LED * 8U * 1000000UL) / WS2812_CARRIER_HZ;
+    _neop_last_send_us[idx] = AP_HAL::micros();
 }
 
 #endif // HAL_SERIALLED_ENABLED

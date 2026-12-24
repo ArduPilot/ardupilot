@@ -177,7 +177,7 @@ private:
     static uint32_t _neop_chan_mask;
     static uint8_t  _neop_chan[MAX_CHANNELS];
 
-    // end of the last frame, for the inter-frame reset gap
+    // when the last frame was queued, for the inter-frame reset gap
     static uint32_t _neop_last_send_us[MAX_CHANNELS];
 #endif // HAL_SERIALLED_ENABLED
 };
