@@ -66,9 +66,6 @@ public:
      */
     static TelemetryResult read_telemetry(uint8_t chan, uint16_t &encoded);
 
-    // write_frame() held the last frame back, so the next reply is for a frame already counted as missing
-    static bool frame_held(uint8_t chan) { return _stall_count[chan] != 0; }
-
     static bool is_bidir(void) { return _bidir; }
     static bool is_initialised(void) { return _initialised; }
 
@@ -155,9 +152,8 @@ private:
     // sample counts at which a run becomes 1, 2, 3 or 4 bits long
     static uint8_t  _len_transition[4];
 
-    // consecutive updates found parked on a wait, and how often that has
-    // forced a restart - the second is a diagnostic for a flaky ESC or wiring
-    static uint8_t  _stall_count[MAX_CHANNELS];
+    // frames that found the last one unanswered and restarted the state
+    // machine, a diagnostic for a flaky ESC or wiring
     static uint32_t _stall_restarts[MAX_CHANNELS];
 
 #if HAL_SERIAL_ESC_COMM_ENABLED

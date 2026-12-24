@@ -1318,8 +1318,8 @@ samples 128 times, 5.56 samples a telemetry bit, autopushing four words.
 turns runs into GCR bits (after Betaflight `decodeOversampledTelemetry()`)
 and shares `bdshot_decode_gcr_erpm()` with the timer path. `write_frame()`
 hands over a frame only at `pull` or past `complete`, after flushing stale
-RX words, or autopush blocks mid-sample. An SM parked on a wait for two
-updates running (a silent ESC) is restarted, counted in `_stall_restarts[]`.
+RX words, or autopush blocks mid-sample. An SM still parked on a wait at the
+next update (a silent ESC) is restarted, counted in `_stall_restarts[]`.
 
 The eRPM scale matches the motor peak in pre-filter accel spectra on two
 airframes (slope 1.01-1.03, `SERVO_BLH_POLES` 14), good enough for a

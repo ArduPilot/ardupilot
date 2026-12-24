@@ -102,14 +102,6 @@ extern const AP_HAL::HAL& hal;
 #define DSHOT600_BIDIR_PC_COMPLETE  dshot_600_bidir_offset_complete
 
 /*
-  Consecutive updates parked on a wait before the machine is restarted. The
-  rcout thread runs at 1 kHz and a real ESC turnaround is tens of microseconds,
-  so two in a row is already far past normal and this costs 2 ms of output on a
-  channel whose ESC has gone quiet.
- */
-#define DSHOT600_BIDIR_STALL_LIMIT  2U
-
-/*
   Bit periods in PIO cycles, fixed by the programs above. The bitrate sets the
   PIO clock, as in Betaflight: DShot600 runs the non-bidirectional program at
   24 MHz and the bidirectional one at 75 MHz, DShot300 at half that and
@@ -202,7 +194,6 @@ uint32_t RCOutput_pico::_bitrate;
 uint32_t RCOutput_pico::_chan_mask;
 uint8_t  RCOutput_pico::_gpio[RCOutput_pico::MAX_CHANNELS];
 uint8_t  RCOutput_pico::_len_transition[4];
-uint8_t  RCOutput_pico::_stall_count[RCOutput_pico::MAX_CHANNELS];
 uint32_t RCOutput_pico::_stall_restarts[RCOutput_pico::MAX_CHANNELS];
 #if HAL_SERIAL_ESC_COMM_ENABLED
 uint32_t RCOutput_pico::_paused_mask;
@@ -399,24 +390,20 @@ void RCOutput_pico::write_frame(uint8_t chan, uint16_t frame)
             (void)pio->RXF[sm];
         }
         pio->TXF[sm] = (uint32_t)frame;
-        _stall_count[chan] = 0;
         return;
     }
 
     if (pc == DSHOT600_BIDIR_PC_WAIT_ONE || pc == DSHOT600_BIDIR_PC_WAIT_ZERO) {
         /*
-          Parked waiting for the ESC. An ESC that never answers leaves the
-          second wait looking for a falling edge that will not come, and
-          without this the channel stops driving for good.
+          The ESC did not answer: can_send_dshot_pulse() has already allowed
+          for the last frame and its reply. Restart at once, so an ESC that
+          is not answering still gets every frame. A settings command only
+          takes effect after several in a row.
          */
-        if (++_stall_count[chan] >= DSHOT600_BIDIR_STALL_LIMIT) {
-            restart_sm(chan, frame);
-        }
-        return;
+        restart_sm(chan, frame);
     }
 
-    // mid transmit or mid receive; let it finish
-    _stall_count[chan] = 0;
+    // otherwise mid transmit or mid receive; let it finish
 }
 
 /*
@@ -440,7 +427,6 @@ void RCOutput_pico::restart_sm(uint8_t chan, uint16_t frame)
     pio->TXF[sm] = (uint32_t)frame;
     rp2350_reg_set_bits(&pio->CTRL, 1U << (PIO_CTRL_SM_ENABLE_LSB + sm));
 
-    _stall_count[chan] = 0;
     _stall_restarts[chan]++;
 }
 
@@ -483,7 +469,6 @@ void RCOutput_pico::resume_channel(uint8_t chan)
     }
     stop_sm(chan);
     start_sm(chan, _gpio[chan]);
-    _stall_count[chan] = 0;
     _paused_mask &= ~(1U << chan);
     _chan_mask |= (1U << chan);
 }
