@@ -38,7 +38,7 @@ const AP_Param::GroupInfo AC_Autorotation::var_info[] = {
 
     // @Param: FWD_SP_TARG
     // @DisplayName: Target Glide Body Frame Forward Speed
-    // @Description: Target ground speed in cm/s for the autorotation controller to try and achieve/ maintain during the glide phase.
+    // @Description: Target ground speed in m/s for the autorotation controller to try and achieve or maintain during the glide phase.
     // @Units: m/s
     // @Range: 8 20
     // @Increment: 0.5
@@ -75,9 +75,8 @@ const AP_Param::GroupInfo AC_Autorotation::var_info[] = {
     // @Param: HS_SENSOR
     // @DisplayName: Main Rotor RPM Sensor 
     // @Description: Allocate the RPM sensor instance to use for measuring head speed. RPM1 = 0.  RPM2 = 1.
-    // @Units: s
-    // @Range: 0.5 3
-    // @Increment: 0.1
+    // @Range: 0 1
+    // @Values: 0:RPM1,1:RPM2
     // @User: Standard
     AP_GROUPINFO("HS_SENSOR", 8, AC_Autorotation, _param_rpm_instance, 0),
 
