@@ -334,6 +334,9 @@ void RCOutput::rcout_thread()
         // main thread requested a new dshot send or we timed out - if we are not running
         // as a multiple of loop rate then ignore EVT_PWM_SEND events to preserve periodicity
         if (!in_soft_serial() && have_pwm_event) {
+#if defined(RP2350) && HAL_DSHOT_ENABLED
+            dshot_wait_ready();
+#endif
             dshot_send_groups(cycle_start_us, timeout_period_us);
 
             // now unlock everything
@@ -359,6 +362,32 @@ void RCOutput::rcout_thread()
     }
 }
 #endif
+
+#if defined(RP2350) && HAL_DSHOT_ENABLED
+/*
+  Sleep until the last frame and its reply are done on every DShot group, for
+  about 140us at most with bidirectional DShot600. The rate thread's updates
+  come in bursts, one for each sample in a FIFO read, and the last of a burst
+  can arrive while the ESC is still replying. Skipping it would leave the
+  motors on older values until the next burst. The values are read after this
+  returns, so the frame carries the newest.
+ */
+void RCOutput::dshot_wait_ready()
+{
+    rcout_timer_t wait_us = 0;
+    const rcout_timer_t now = rcout_micros();
+    for (const auto &group : pwm_group_list) {
+        if (is_dshot_protocol(group.current_mode)) {
+            // can_send_dshot_pulse() needs more than the spacing to have passed
+            const rcout_timer_t spacing_us = group.dshot_pulse_time_us + pwm_group::DSHOT_SEND_GAP_US + 1U;
+            wait_us = MAX(wait_us, AP_HAL::timeout_remaining(group.last_dmar_send_us, now, spacing_us));
+        }
+    }
+    if (wait_us > 0) {
+        hal.scheduler->delay_microseconds(wait_us);
+    }
+}
+#endif  // defined(RP2350) && HAL_DSHOT_ENABLED
 
 __RAMFUNC__ void RCOutput::dshot_update_tick(virtual_timer_t* vt, void* p)
 {

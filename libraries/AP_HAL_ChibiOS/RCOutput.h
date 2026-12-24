@@ -477,9 +477,12 @@ private:
           return bdshot.enabled && has_ic();
         }
 #endif // HAL_WITH_BIDIR_DSHOT
+        // gap left after a frame and any reply before the next frame
+        static constexpr uint32_t DSHOT_SEND_GAP_US = 50;
+
         // are we safe to send another pulse?
         bool can_send_dshot_pulse() const {
-          return is_dshot_protocol(current_mode) && rcout_micros() - last_dmar_send_us > (dshot_pulse_time_us + 50);
+          return is_dshot_protocol(current_mode) && rcout_micros() - last_dmar_send_us > (dshot_pulse_time_us + DSHOT_SEND_GAP_US);
         }
 
         // return whether the group channel is both enabled in the group and for output
@@ -749,6 +752,10 @@ private:
 
     void dshot_send_groups(rcout_timer_t cycle_start_us, rcout_timer_t timeout_us);
     void dshot_send(pwm_group &group, rcout_timer_t cycle_start_us, rcout_timer_t timeout_us);
+#if defined(RP2350) && HAL_DSHOT_ENABLED
+    // sleep until every DShot group can take a new frame
+    void dshot_wait_ready();
+#endif
     bool dshot_send_command(pwm_group &group, uint8_t command, uint8_t chan);
     static void dshot_update_tick(virtual_timer_t*, void* p);
     static void dshot_send_next_group(void* p);
