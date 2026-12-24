@@ -750,7 +750,8 @@ void PIORXDriver::_begin(uint32_t b, uint16_t rxSpace, uint16_t txSpace)
     }
 
     if (b == 0) {
-        b = 57600;
+        // the caller wants the port at whatever rate it is running
+        b = _active_baud != 0 ? _active_baud : 57600;
     }
 
     _sbus_rx.ofs = 0;
