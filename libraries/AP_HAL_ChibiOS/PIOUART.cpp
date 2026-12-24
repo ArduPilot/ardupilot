@@ -1073,13 +1073,14 @@ bool PIORXDriver::tx_pending()
 
 /*
   The base class accepts nothing, which would leave SmartAudio's request for
-  half duplex silently ignored on a port that can do it. Inversion and the
-  half-duplex turnaround both live in the pad and the state machine setup, so
-  applying a change means going back through _begin(); the no-change guard
-  there is defeated deliberately rather than reproducing the setup here.
+  half duplex silently ignored on a port that can do it. Inversion, the
+  half-duplex turnaround and the pull-downs all live in the pad and the state
+  machine setup, so applying a change means going back through _begin(); the
+  no-change guard there is defeated deliberately rather than reproducing the
+  setup here.
 
-  Pull direction is fixed by the pad configuration each mode needs, and there
-  is no DMA on this path, so those options are accepted and do nothing.
+  A pad pulls up unless a pull-down is asked for, and there is no DMA on this
+  path, so the pull-up and DMA options are accepted and do nothing.
  */
 bool PIORXDriver::_set_options(uint16_t options)
 {
@@ -1091,7 +1092,8 @@ bool PIORXDriver::_set_options(uint16_t options)
     _last_options = options;
 
     if (_initialized
-        && (changed & (OPTION_RXINV | OPTION_TXINV | OPTION_HDPLEX)) != 0) {
+        && (changed & (OPTION_RXINV | OPTION_TXINV | OPTION_HDPLEX
+                       | OPTION_PULLDOWN_RX | OPTION_PULLDOWN_TX)) != 0) {
         const uint32_t baud = _active_baud;
         _active_baud = 0;
         _begin(baud, 0, 0);
