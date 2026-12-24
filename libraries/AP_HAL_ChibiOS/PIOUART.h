@@ -158,6 +158,9 @@ public:
         return _active_baud != 0U ? _active_baud / 10U : AP_HAL::UARTDriver::bw_in_bytes_per_second();
     }
 
+    // GPS auto-baud starts from this, and never moves on from 0
+    uint32_t get_baud_rate() const override { return _active_baud; }
+
 #if HAL_UART_STATS_ENABLED
     void uart_info(ExpandingString &str, StatsTracker &stats, const uint32_t dt_ms) override;
     // cumulative receive counters for a PIO UART; false if it is not running
