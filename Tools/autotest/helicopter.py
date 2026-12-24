@@ -322,6 +322,21 @@ class AutoTestHelicopter(AutoTestCopter):
         self.set_parameter("ATC_RAT_YAW_I", 0.2)
         self.do_RTL()
 
+    def ParamCountSwashType(self):
+        '''check the parameter count when the swashplate type changes'''
+        self.start_subtest("H3-120 swashplate, generic H3 parameters hidden")
+        self.set_parameter("H_SW_TYPE", 3)
+        self.delay_sim_time(2, reason="swashplate to be reconfigured")
+        self.assert_advertised_parameter_count(absent=["H_SW_H3_SV1_POS"])
+        self.start_subtest("generic H3 swashplate")
+        self.set_parameter("H_SW_TYPE", 0)
+        self.delay_sim_time(2, reason="swashplate to be reconfigured")
+        self.assert_advertised_parameter_count(present=["H_SW_H3_SV1_POS"])
+        self.start_subtest("back to H3-120")
+        self.set_parameter("H_SW_TYPE", 3)
+        self.delay_sim_time(2, reason="swashplate to be reconfigured")
+        self.assert_advertised_parameter_count(absent=["H_SW_H3_SV1_POS"])
+
     def DDVPTail(self):
         # simple check to ensure servo output to DDVP tail is working
         '''Test DDVP Tail Rotor'''
@@ -1446,6 +1461,7 @@ class AutoTestHelicopter(AutoTestCopter):
             self.AutoTune,
             self.DDFPTail,
             self.DDVPTail,
+            self.ParamCountSwashType,
             self.HeliQuad,
             self.HeliQuadFlip,
             self.HeliQuadInvertedFlight,
