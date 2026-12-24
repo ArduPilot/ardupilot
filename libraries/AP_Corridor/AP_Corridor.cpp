@@ -20,6 +20,10 @@
 #include "AP_Corridor.h"
 
 #include <AP_HAL/AP_HAL.h>
+#include <AP_Math/crc.h>
+#include <GCS_MAVLink/GCS.h>
+
+extern const AP_HAL::HAL& hal;
 
 AP_Corridor *AP_Corridor::_singleton;
 
@@ -117,6 +121,9 @@ bool AP_Corridor::set_graph(const Item *items, uint16_t count)
     _first_link = new_first_link;
     _num_nodes = new_num_nodes;
     _num_edges = new_num_edges;
+    _graph_id = calc_graph_id();
+    _no_route = false;
+    status_changed();
 
     return true;
 }
@@ -134,6 +141,35 @@ void AP_Corridor::clear()
     _first_link = nullptr;
     _num_nodes = 0;
     _num_edges = 0;
+    _graph_id = 0;
+    _no_route = false;
+    status_changed();
+}
+
+// a CRC of the graph's items, never 0
+uint32_t AP_Corridor::calc_graph_id() const
+{
+    uint32_t crc = 0;
+    for (uint16_t i=0; i<_num_nodes; i++) {
+        const Node &n = _nodes[i];
+        const uint8_t type = uint8_t(n.type);
+        crc = crc_crc32(crc, (const uint8_t *)&n.id, sizeof(n.id));
+        crc = crc_crc32(crc, &type, sizeof(type));
+        crc = crc_crc32(crc, (const uint8_t *)&n.lat, sizeof(n.lat));
+        crc = crc_crc32(crc, (const uint8_t *)&n.lng, sizeof(n.lng));
+        crc = crc_crc32(crc, (const uint8_t *)&n.alt_cm, sizeof(n.alt_cm));
+        crc = crc_crc32(crc, (const uint8_t *)&n.radius_m, sizeof(n.radius_m));
+        crc = crc_crc32(crc, (const uint8_t *)&n.half_height_m, sizeof(n.half_height_m));
+    }
+    for (uint16_t i=0; i<_num_edges; i++) {
+        const Edge &e = _edges[i];
+        crc = crc_crc32(crc, (const uint8_t *)&e.from, sizeof(e.from));
+        crc = crc_crc32(crc, (const uint8_t *)&e.to, sizeof(e.to));
+        crc = crc_crc32(crc, (const uint8_t *)&e.cost, sizeof(e.cost));
+        crc = crc_crc32(crc, (const uint8_t *)&e.half_width_m, sizeof(e.half_width_m));
+        crc = crc_crc32(crc, (const uint8_t *)&e.half_height_m, sizeof(e.half_height_m));
+    }
+    return crc != 0 ? crc : 1;
 }
 
 bool AP_Corridor::get_node(uint16_t index, Node &node) const
@@ -380,6 +416,80 @@ void AP_Corridor::free_route(Route &route)
     delete[] route.node_ids;
     route = {};
 }
+
+// record the route the vehicle is following, for CORRIDOR_STATUS
+void AP_Corridor::set_active_route(const Route *route, uint16_t target)
+{
+    if (route == _active_route && target == _route_target) {
+        return;
+    }
+    _active_route = route;
+    _route_target = target;
+    if (route != nullptr) {
+        _no_route = false;
+    }
+    status_changed();
+}
+
+// record that no route could be found, for CORRIDOR_STATUS
+void AP_Corridor::set_no_route()
+{
+    _active_route = nullptr;
+    _no_route = true;
+    status_changed();
+}
+
+// send CORRIDOR_STATUS on every link now
+void AP_Corridor::status_changed() const
+{
+#if HAL_GCS_ENABLED
+    gcs().send_message(MSG_CORRIDOR_STATUS);
+#endif
+}
+
+#if HAL_GCS_ENABLED
+// send CORRIDOR_STATUS on chan
+void AP_Corridor::send_status(mavlink_channel_t chan)
+{
+    if (_no_route && !hal.util->get_soft_armed()) {
+        _no_route = false;
+    }
+
+    MAV_CORRIDOR_STATE state;
+    uint16_t destination = 0;
+    uint16_t previous = 0;
+    uint16_t route_ids[32] {};
+    if (_active_route != nullptr) {
+        const Route &route = *_active_route;
+        state = _route_target == 0 ? MAV_CORRIDOR_STATE_JOINING : MAV_CORRIDOR_STATE_FOLLOWING;
+        destination = route.site;
+        if (_route_target > 0) {
+            previous = route.node_ids[_route_target-1];
+        }
+        // the entry point is not a node, so is not listed
+        uint8_t count = 0;
+        for (uint16_t i=_route_target; i<route.num_points && count<ARRAY_SIZE(route_ids); i++) {
+            if (route.node_ids[i] != 0) {
+                route_ids[count++] = route.node_ids[i];
+            }
+        }
+    } else if (_no_route) {
+        state = MAV_CORRIDOR_STATE_NO_ROUTE;
+    } else if (_num_nodes == 0) {
+        state = MAV_CORRIDOR_STATE_NO_GRAPH;
+    } else {
+        state = MAV_CORRIDOR_STATE_IDLE;
+    }
+
+    mavlink_msg_corridor_status_send(
+        chan,
+        _graph_id,
+        destination,
+        previous,
+        state,
+        route_ids);
+}
+#endif  // HAL_GCS_ENABLED
 
 namespace AP {
 

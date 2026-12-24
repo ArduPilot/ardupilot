@@ -31,6 +31,8 @@
 
 #include <AP_Common/AP_Common.h>
 #include <AP_Common/Location.h>
+#include <GCS_MAVLink/GCS_config.h>
+#include <GCS_MAVLink/GCS_MAVLink.h>
 
 class AP_Corridor
 {
@@ -122,6 +124,26 @@ public:
     bool plan_route(const Location &loc, Route &route) const WARN_IF_UNUSED;
     static void free_route(Route &route);
 
+    // the route the vehicle is following, for CORRIDOR_STATUS: it is
+    // flying to route->points[target], and target is
+    // route->num_points once it has reached the end.  route must stay
+    // valid until this is next called; nullptr means the vehicle is
+    // not following a route
+    void set_active_route(const Route *route, uint16_t target);
+
+    // a route was requested but none could be found.  This is reported
+    // until a route is followed, the graph changes or the vehicle
+    // disarms
+    void set_no_route();
+
+    // identifies the stored graph, changing when it changes; 0 if
+    // there is no graph
+    uint32_t graph_id() const { return _graph_id; }
+
+#if HAL_GCS_ENABLED
+    void send_status(mavlink_channel_t chan);
+#endif
+
 private:
     static AP_Corridor *_singleton;
 
@@ -142,6 +164,16 @@ private:
 
     // index of the node with the given ID, or UINT16_MAX if there is none
     static uint16_t node_index(const Node *nodes, uint16_t num_nodes, uint16_t id);
+
+    uint32_t _graph_id;
+    uint32_t calc_graph_id() const;
+
+    const Route *_active_route;
+    uint16_t _route_target;
+    bool _no_route;
+
+    // send CORRIDOR_STATUS now, as it has changed
+    void status_changed() const;
 
     // weight of an edge between two nodes (by index) for routing: its
     // cost if it has one, otherwise the 3D distance between its nodes
