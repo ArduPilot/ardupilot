@@ -7393,6 +7393,73 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
         self.context_pop()
 
+    def DroneCANProximityNoObstacle(self):
+        '''check a DroneCAN proximity sensor with nothing in range'''
+        # A proximity sensor on a peripheral that sees nothing is
+        # healthy, not missing: the autopilot must not report
+        # "PRX1: Not Connected" or "PRX1: No Data" and refuse to arm.
+        # The peripheral's proximity sensor is a forward-facing
+        # rangefinder (periph-proximity.parm, 20m maximum); the vehicle's
+        # SIM_SONAR_ROT decides which way the simulated rangefinder looks.
+        # At this home, facing 231 degrees (as in Rover's RangeFinder
+        # test), SIM_SONAR_ROT 0 sees one of SITL's posts 9.7m ahead and
+        # SIM_SONAR_ROT 1 sees nothing within 20m.
+        home_string = "%s,%s,%s,%s" % (51.8752066, 14.6487840, 54.15, 231)
+        nothing_in_range = 1
+        post_ahead = 0
+
+        self.context_push()
+        self.set_parameters({
+            "CAN_P1_DRIVER": 1,
+            "PRX1_TYPE": 14,  # DroneCAN
+            "SIM_SONAR_ROT": nothing_in_range,
+        })
+        # SITL must be restarted: CAN_P1_DRIVER only takes effect on a
+        # reboot, and the periph must not be spawned until the vehicle
+        # is up and publishing the multicast sim state.
+        self.restart_SITL_frame('copter-periph-proximity', customisations=[
+            "--home", home_string,
+        ])
+
+        self.start_subtest("nothing in range since boot")
+        self.wait_ready_to_arm()
+
+        self.start_subtest("an obstacle in range is reported")
+        self.set_parameter("SIM_SONAR_ROT", post_ahead)
+        self.wait_proximity_distance_ahead(9.2, 10.3)
+
+        self.start_subtest("the obstacle goes out of range")
+        self.set_parameter("SIM_SONAR_ROT", nothing_in_range)
+        self.delay_sim_time(5, reason="let the autopilot time out the obstacle")
+        self.wait_ready_to_arm()
+
+        self.context_pop()
+
+    def wait_proximity_distance_ahead(self, dist_min, dist_max, timeout=30):
+        '''wait for the proximity library's straight-ahead sector to
+        report a distance (in metres) between dist_min and dist_max'''
+        sensor_id = 10  # PROXIMITY_SENSOR_ID_START + sector 0
+        self.set_message_rate_hz('DISTANCE_SENSOR', 10)
+
+        def get_distance():
+            # a sector is only sent once it has had a valid reading
+            m = self.assert_receive_message(
+                'DISTANCE_SENSOR',
+                condition=f'DISTANCE_SENSOR.id=={sensor_id}',
+                timeout=10)
+            if m.orientation != mavutil.mavlink.MAV_SENSOR_ROTATION_NONE:
+                raise NotAchievedException(f"Unexpected orientation {m.orientation}")
+            return m.current_distance * 0.01
+
+        self.wait_and_maintain_range(
+            "ProximityAhead",
+            minimum=dist_min,
+            maximum=dist_max,
+            current_value_getter=get_distance,
+            timeout=timeout,
+            minimum_duration=2,
+        )
+
     def CANGPSCopterMission(self):
         '''fly mission which tests normal operation alongside CAN GPS'''
         self.set_parameters({
@@ -23903,6 +23970,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         ret = ([
             # anomalous: ~12 minutes on CI against ~30s on a desktop; to be investigated
             self.DroneCANCompass,
+            self.DroneCANProximityNoObstacle,
         ])
         return ret
 
