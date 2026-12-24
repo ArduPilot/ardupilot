@@ -870,4 +870,136 @@ namespace Antmicro.Renode.Peripherals.Sensors
         private const int IdentityModule = 0x0110;
         private const byte RangeComplete = 9;
     }
+
+    // VL53L3CX at 0x29. Flat 16-bit register address space with 8-bit values,
+    // addressed as a two-byte big-endian index like the VL53L1X model.
+    //
+    // Simplification: the production driver reaches the range through the ST
+    // histogram pipeline (bins, sigma, crosstalk), which cannot be reproduced
+    // register-by-register here. The model therefore satisfies startup and
+    // detection faithfully and publishes the physics distance in the result
+    // registers, so ranging reads return a plausible value without emulating
+    // the histogram algorithm.
+    public class AP_VL53L3CX : II2CPeripheral
+    {
+        public AP_VL53L3CX(IMachine machine)
+        {
+            physics = AP_PhysicsState.ForMachine(machine);
+            Reset();
+        }
+
+        public void Reset()
+        {
+            registers.Clear();
+            register = 0;
+            readIndex = 0;
+            readSinceFinish = false;
+            SetRegister(IdentificationModelId, ModelIdValue);
+            SetRegister(IdentificationModuleType, ModuleTypeValue);
+            SetRegister(FirmwareSystemStatus, FirmwareReady);
+            SetRegister(GPIOStatus, DataReadyBit);
+            SetRegister(RangeStatus, RangeValid);
+            SetRegister(RangeHigh, 0);
+            SetRegister(RangeHigh + 1, 0);
+        }
+
+        public void Write(byte[] data)
+        {
+            if(data.Length < 2)
+            {
+                return;
+            }
+            WriteCount++;
+            register = (ushort)((data[0] << 8) | data[1]);
+            for(var offset = 2; offset < data.Length; offset++)
+            {
+                var target = register + offset - 2;
+                SetRegister(target, data[offset]);
+            }
+            readIndex = 0;
+            readSinceFinish = false;
+        }
+
+        public byte[] Read(int count = 1)
+        {
+            var result = new byte[count];
+            for(var i = 0; i < count; i++)
+            {
+                result[i] = ReadRegister(register + readIndex + i);
+            }
+            ReadCount += (ulong)count;
+            readIndex += count;
+            readSinceFinish = true;
+            return result;
+        }
+
+        public void FinishTransmission()
+        {
+            if(readSinceFinish)
+            {
+                readIndex = 0;
+                readSinceFinish = false;
+            }
+        }
+
+        public uint RangefinderIndex { get; set; }
+        public bool SuppressData { get; set; }
+        public ulong ReadCount { get; private set; }
+        public ulong WriteCount { get; private set; }
+
+        private byte ReadRegister(int address)
+        {
+            if(address == GPIOStatus)
+            {
+                return SuppressData ? (byte)0 : DataReadyBit;
+            }
+            if(address == InterruptStatus)
+            {
+                return SuppressData ? (byte)0 : NewSampleReady;
+            }
+            if(address == RangeStatus)
+            {
+                return SuppressData ? (byte)RangeInvalid : RangeValid;
+            }
+            if(address == RangeHigh || address == RangeHigh + 1)
+            {
+                var distance = SuppressData
+                    ? (ushort)0
+                    : AP_I2CRangefinderPhysics.DistanceMillimetres(
+                        physics, RangefinderIndex);
+                return address == RangeHigh ? (byte)(distance >> 8) : (byte)distance;
+            }
+            byte value;
+            return registers.TryGetValue(address, out value) ? value : (byte)0;
+        }
+
+        private void SetRegister(int address, byte value)
+        {
+            registers[address] = value;
+        }
+
+        private readonly AP_PhysicsState physics;
+        private readonly Dictionary<int, byte> registers = new Dictionary<int, byte>();
+        private ushort register;
+        private int readIndex;
+        private bool readSinceFinish;
+        // Configuration writes (EXTSUP_CONFIG 0x002E, GPIO_HV_MUX__CTRL 0x0030,
+        // FIRMWARE__ENABLE 0x0085, SYSTEM__INTERRUPT_CLEAR 0x0086) are kept as
+        // plain register state and read back unchanged.
+        private const int SoftReset = 0x0000;
+        private const int GPIOStatus = 0x0031;
+        private const int InterruptStatus = 0x0088;
+        private const int RangeStatus = 0x0089;
+        private const int RangeHigh = 0x008A;
+        private const int FirmwareSystemStatus = 0x00E5;
+        private const int IdentificationModelId = 0x010F;
+        private const int IdentificationModuleType = 0x0110;
+        private const byte ModelIdValue = 0xEA;
+        private const byte ModuleTypeValue = 0xAA;
+        private const byte FirmwareReady = 0x01;
+        private const byte DataReadyBit = 0x01;
+        private const byte NewSampleReady = 0x20;
+        private const byte RangeValid = 0;
+        private const byte RangeInvalid = 5;
+    }
 }
