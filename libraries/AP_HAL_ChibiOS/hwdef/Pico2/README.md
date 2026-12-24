@@ -47,7 +47,7 @@ GPIO numbers are the RP2350 GPIO; board pins are the module's header pins,
 | RSSI (ADC2) | 28 | 34 |
 
 GPIO21 is shared between PPM input and SERIAL3 RX. With SERIAL3_PROTOCOL left
-at 0 it reads PPM; set SERIAL3_PROTOCOL 23 to use it as a serial RC input
+at its default of -1 it reads PPM; set SERIAL3_PROTOCOL 23 to use it as a serial RC input
 instead. SERIAL1-SERIAL4 have no protocol-specific defaults beyond that.
 
 DShot is not enabled: the RP2350 DShot driver drives at most four channels.
