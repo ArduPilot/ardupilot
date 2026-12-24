@@ -11670,10 +11670,16 @@ Also, ignores heartbeats not from our target system'''
             pexpect_timeout=pexpect_timeout,
             sitl_rcin_port=sitl_rcin_port,
         )
-        mavproxy.expect(r'Telemetry log: (\S+)\r\n')
-        self.logfile = mavproxy.match.group(1)
-        self.progress("LOGFILE %s" % self.logfile)
-        self.try_symlink_tlog()
+        try:
+            mavproxy.expect(r'Telemetry log: (\S+)\r\n')
+            self.logfile = mavproxy.match.group(1)
+            self.progress("LOGFILE %s" % self.logfile)
+            self.try_symlink_tlog()
+        except Exception:
+            # nothing but the end-of-step cleanup knows about this
+            # child yet, so close it now rather than leave it running:
+            util.pexpect_close(mavproxy)
+            raise
 
         self.expect_list_add(mavproxy)
         util.expect_setup_callback(mavproxy, self.expect_callback)
