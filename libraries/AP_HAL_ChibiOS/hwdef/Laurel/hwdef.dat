@@ -253,10 +253,10 @@ define AP_COMPASS_QMC5883P_ENABLED         1
 
 define HAL_I2C_INTERNAL_MASK               0
 
-# OSD_TYPE 1 is the SPI OSD: uncomment the SPIDEV osd line above, and disable
-# the sdcard path above, if SPI1 is being used for it instead of the microSD
-# socket.
-define HAL_OSD_TYPE_DEFAULT                1
+# DisplayPort on SERIAL1. OSD_TYPE 1 is the SPI OSD: uncomment the SPIDEV osd
+# line above, and disable the sdcard path above, if SPI1 is being used for it
+# instead of the microSD socket.
+define HAL_OSD_TYPE_DEFAULT                5
 ROMFS_WILDCARD libraries/AP_OSD/fonts/font*.bin
 
 define HAL_ENABLE_THREAD_STATISTICS TRUE
