@@ -211,7 +211,7 @@ def strip_signature(demangled):
             depth -= 1
         elif c == '(' and depth == 0:
             return demangled[:i].strip()
-    return re.sub(r'\(.*', '', demangled).strip()
+    return demangled.strip()
 
 
 def registry_key(name):
