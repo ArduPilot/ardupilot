@@ -60,7 +60,7 @@ void Radio_CC2500::WriteReg(uint8_t address, uint8_t data)
 
 void Radio_CC2500::SetPower(uint8_t power)
 {
-    const uint8_t patable[8] = {
+    static const uint8_t patable[8] {
         0xC6, // -12dbm
         0x97, // -10dbm
         0x6E, // -8dbm

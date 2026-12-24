@@ -621,7 +621,7 @@ void AP_MotorsHeli::heli_motors_param_conversions(void)
 {
     // PARAMETER_CONVERSION - Added: Sep-2024
     // move autorotation related parameters within the RSC into their own class
-    const AP_Param::ConversionInfo rsc_arot_conversion_info[] = {
+    static const AP_Param::ConversionInfo rsc_arot_conversion_info[] {
         { 90, 108096, AP_PARAM_INT8,  "H_RSC_AROT_ENBL" },
         { 90, 104000, AP_PARAM_INT8,  "H_RSC_AROT_RAMP" },
         { 90, 112192, AP_PARAM_INT16,  "H_RSC_AROT_IDLE" },

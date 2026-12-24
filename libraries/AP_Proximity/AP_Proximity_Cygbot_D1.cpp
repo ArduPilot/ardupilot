@@ -37,7 +37,7 @@ void AP_Proximity_Cygbot_D1::update()
 void AP_Proximity_Cygbot_D1::send_sensor_start()
 {
     // this message corresponds to "start message"
-    const uint8_t packet_start_2d[8] = { CYGBOT_PACKET_HEADER_0, CYGBOT_PACKET_HEADER_1, CYGBOT_PACKET_HEADER_2, 0x02, 0x00, 0x01, 0x00, 0x03 };
+    static const uint8_t packet_start_2d[8] { CYGBOT_PACKET_HEADER_0, CYGBOT_PACKET_HEADER_1, CYGBOT_PACKET_HEADER_2, 0x02, 0x00, 0x01, 0x00, 0x03 };
     _uart->write(packet_start_2d, 8);
 }
 
