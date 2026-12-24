@@ -86,7 +86,7 @@ bool Parameter::set(float value)
     }
     switch (vtype) {
     case AP_PARAM_INT8:
-        ((AP_Int8 *)vp)->set(value);
+        ((AP_Int8 *)vp)->set_enable(value);
         return true;
     case AP_PARAM_INT16:
         ((AP_Int16 *)vp)->set(value);
