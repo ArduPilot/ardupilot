@@ -49,12 +49,10 @@ RE_BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
 # if it runs from XIP flash it evicts everything else from the cache every EKF cycle
 # (400 Hz on Laurel) -> massive latency spike -> scheduler watchdog reset.
 _RP2350_XIP_CACHE_SIZE = 16 * 1024
-# The MAVFTP worker thread is given an 8 KB stack on RP2350 (vs 2560 B default).
 # After a full boot the heap is fragmented; empirically, < 48 KB of slack above the
-# linker-enforced __rp2350_min_heap__ means the 8 KB contiguous alloc fails silently
-# and ftp get @SYS/threads.txt never completes.
-_MAVFTP_THREAD_STACK_RP2350 = 8 * 1024
-_MAVFTP_MIN_HEAP_SLACK = 48 * 1024   # 8 KB stack + ~40 KB ExpandingString/frag margin
+# linker-enforced __rp2350_min_heap__ means the MAVFTP thread or the buffers for
+# ftp get @SYS/threads.txt cannot be allocated, and the transfer never completes.
+_MAVFTP_MIN_HEAP_SLACK = 48 * 1024
 # RAMFUNC below this risks CovariancePrediction running from XIP -> EKF watchdog.
 _RAMFUNC_EKF_WATCHDOG_THRESHOLD = 32 * 1024
 
@@ -83,7 +81,8 @@ _MSP_ALIGNMENT       = 256     # MAIN_STACK rounds to 256-byte boundaries
 # min_current_value_to_edit).
 # For "hwdef_define:" the source file is where the shared default lives, read
 # when the board's hwdef.dat does not set the define. Scheduler.h's defaults are
-# #ifndef fallbacks for every ChibiOS board, so they are never edited.
+# #ifndef fallbacks for every ChibiOS board, and PICO2.py's cover every RP2350
+# board, so they are never edited.
 #
 # edit_spec formats:
 #   "define:NAME"       -- replace  #define NAME  <value>  in the source file
@@ -99,7 +98,8 @@ _THREAD_MAP: Dict[str, Tuple[str, str, int]] = {
     "rcin":    ("hwdef_define:RCIN_THD_WA_SIZE",    "libraries/AP_HAL_ChibiOS/Scheduler.h", 0),
     "io":      ("hwdef_define:IO_THD_WA_SIZE",      "libraries/AP_HAL_ChibiOS/Scheduler.h", 0),
     "storage": ("hwdef_define:STORAGE_THD_WA_SIZE", "libraries/AP_HAL_ChibiOS/Scheduler.h", 0),
-    "rate":    ("hwdef_define:AP_RATE_THREAD_STACK_SIZE", "", 1024),
+    "rate":    ("hwdef_define:AP_RATE_THREAD_STACK_SIZE",
+                "libraries/AP_HAL_ChibiOS/hwdef/scripts/PICO2.py", 1024),
     "ekf":     ("thread_arg:ekf",              "ArduCopter/Copter.cpp",                1024),
     # Threads intentionally NOT in this map (no editable single define):
     #   ArduCopter  -- main thread WA set in ChibiOS linker script
@@ -152,6 +152,22 @@ def read_current_define(source_path: Path, define_name: str,
     except OSError:
         pass
     return None
+
+
+def read_default_define(source_path: Path, define_name: str) -> Optional[int]:
+    """Return the shared default of define_name. The last one in the file counts:
+    where Scheduler.h has two, the first is for a trace build. The MCU's Python
+    file lists its defaults as 'NAME' : 'value'."""
+    name = re.escape(define_name)
+    if source_path.suffix == ".py":
+        re_def = re.compile(r"""^\s*['"]""" + name + r"""['"]\s*:\s*['"]?(0x[0-9a-fA-F]+|\d+)\b""", re.M)
+    else:
+        re_def = re.compile(r'^\s*#\s*define\s+' + name + r'\s+(0x[0-9a-fA-F]+|\d+)\b', re.M)
+    try:
+        values = re_def.findall(source_path.read_text(encoding="utf-8", errors="replace"))
+    except OSError:
+        return None
+    return int(values[-1], 0) if values else None
 
 
 def read_current_thread_arg(source_path: Path, thread_label: str) -> Optional[int]:
@@ -218,14 +234,17 @@ def plan_wa_edits(
     for row in thread_rows:
         name = row.name.lower()
 
+        # no size to plan from: a wrapped or missing total, or a free count that
+        # is not below it
+        if row.invalid_total or row.used == 0:
+            continue
+
         # ISR / MSP -- planned after the loop.
         if name == "isr":
             isr_used = row.used if isr_used is None else max(isr_used, row.used)
             continue
 
         if name not in _THREAD_MAP:
-            continue
-        if row.invalid_total:
             continue
 
         edit_spec, rel_file, min_cur = _THREAD_MAP[name]
@@ -249,7 +268,7 @@ def plan_wa_edits(
             define_name = edit_spec[len("hwdef_define:"):]
             current = read_hwdef_define(source_path, define_name)
             if current is None and default_file:
-                current = read_current_define(repo_root / default_file, define_name, 0)
+                current = read_default_define(repo_root / default_file, define_name)
         else:
             current = None
 
@@ -1000,13 +1019,13 @@ def recommend_min_heap(
     )
 
     # Live heap measurement: when available this overrides all heuristics.
-    # After full boot init the heap is in a stable post-allocation state.
-    # peak_used = heap_total - live_free; recommend = peak_used + 32 KB margin.
+    # It is one snapshot, taken after boot, so use can have been higher:
+    # recommend = heap_total - live_free + 32 KB margin.
     live_recommendation = 0
     if live_heap is not None:
         heap_total = map_metrics.heap_size
-        live_peak_used = heap_total - live_heap.heap_free
-        live_recommendation = live_peak_used + 32 * 1024
+        live_used = heap_total - live_heap.heap_free
+        live_recommendation = live_used + 32 * 1024
         recommended = max(recommended, live_recommendation)
 
     # Keep recommendation sane and inside RAM.
@@ -1042,7 +1061,7 @@ def check_ramfunc_dangers(ramfunc_size: int, heap_size: int, min_heap: int) -> L
         dangers.append(
             f"DANGER: RAMFUNC too large -- heap slack is only {human_bytes(heap_slack)}"
             f" (need >= {human_bytes(_MAVFTP_MIN_HEAP_SLACK)})\n"
-            f"  MAVFTP thread (8 KB stack) cannot allocate after EKF init fragments the heap.\n"
+            f"  MAVFTP cannot allocate its thread and buffers after EKF init fragments the heap.\n"
             f"  ftp get @SYS/threads.txt will silently fail or return NAK FileNotFound.\n"
             f"  Fix: comment out NavEKF3 entries in rp2350_ramfunc2_registry.txt to free heap."
         )
@@ -1066,17 +1085,19 @@ def human_bytes(value: int) -> str:
     return f"{value} B"
 
 
-def detect_default_map(repo_root: Path) -> Optional[Path]:
-    # Prefer the common RP2350 targets first, then fall back to newest build map.
-    preferred = [
-        repo_root / "build" / "Laurel" / "Linker.map",
-        repo_root / "build" / "Pico2" / "Linker.map",
-    ]
-    for candidate in preferred:
-        if candidate.exists():
-            return candidate
+_RP2350_BOARDS = ("RPI_UAVFC", "Laurel", "Pico2")
 
-    maps = list((repo_root / "build").glob("*/Linker.map"))
+
+def map_board(map_path: Path) -> str:
+    """The board a build/<board>/bin/<program>.map is for."""
+    parent = map_path.parent
+    return parent.parent.name if parent.name == "bin" else parent.name
+
+
+def detect_default_map(repo_root: Path) -> Optional[Path]:
+    """The newest firmware map of an RP2350 board; waf writes it beside the ELF."""
+    maps = [p for p in (repo_root / "build").glob("*/bin/*.map")
+            if p.stem != "AP_Bootloader" and map_board(p) in _RP2350_BOARDS]
     if not maps:
         return None
     maps.sort(key=lambda p: p.stat().st_mtime, reverse=True)
@@ -1084,19 +1105,9 @@ def detect_default_map(repo_root: Path) -> Optional[Path]:
 
 
 def detect_default_hwdef(repo_root: Path, map_path: Path) -> Optional[Path]:
-    board = map_path.parent.name
-    preferred = repo_root / "libraries" / "AP_HAL_ChibiOS" / "hwdef" / board / "hwdef.dat"
-    if preferred.exists():
-        return preferred
-
-    fallbacks = [
-        repo_root / "libraries" / "AP_HAL_ChibiOS" / "hwdef" / "Laurel" / "hwdef.dat",
-        repo_root / "libraries" / "AP_HAL_ChibiOS" / "hwdef" / "Pico2" / "hwdef.dat",
-    ]
-    for candidate in fallbacks:
-        if candidate.exists():
-            return candidate
-    return None
+    # no fallback to another board: --apply would edit that board's file
+    hwdef = repo_root / "libraries" / "AP_HAL_ChibiOS" / "hwdef" / map_board(map_path) / "hwdef.dat"
+    return hwdef if hwdef.exists() else None
 
 
 _HWDEF_FALLBACK_DIRS = [
@@ -1398,9 +1409,9 @@ def print_human_report(report: Dict[str, object]) -> None:
         print(f"- Largest block:      {human_bytes(live_heap['heap_largest'])}")
         heap_total = sram['heap_size']
         if heap_total > 0:
-            peak_used = heap_total - live_heap['heap_free']
+            used = heap_total - live_heap['heap_free']
             frag_gap = live_heap['heap_free'] - live_heap['heap_largest']
-            print(f"- Peak heap used:     {human_bytes(peak_used)}  (heap_total - free)")
+            print(f"- Heap used now:      {human_bytes(used)}  (heap_total - free)")
             print(f"- Fragmentation gap:  {human_bytes(frag_gap)}  (free - largest_block)")
         for r in live_heap.get('regions', []):
             print(f"  region START=0x{r['start']:08x} LEN={r['len_kb']}k  "
@@ -1418,7 +1429,7 @@ def print_human_report(report: Dict[str, object]) -> None:
     print(f"- runtime_overrun:    {human_bytes(rec['runtime_overrun_pressure'])}")
     print(f"- hwdef_pressure:     {human_bytes(rec['hwdef_pressure'])}")
     if rec.get('live_recommendation', 0) > 0:
-        print(f"- live_measurement:   {human_bytes(rec['live_recommendation'])}  *** authoritative (peak_used + 32KB margin)")
+        print(f"- live_measurement:   {human_bytes(rec['live_recommendation'])}  *** from one snapshot (used + 32KB margin)")
     print(f"- recommended min:    {human_bytes(rec['recommended_min_heap'])}")
 
     delta = rec["delta_vs_current"]
@@ -1435,7 +1446,7 @@ def main() -> int:
     parser.add_argument(
         "--map",
         default="",
-        help="Path to linker map file (default: auto-detect Laurel/Pico2/latest Linker.map)",
+        help="Path to linker map file (default: the newest build/<board>/bin/*.map of an RP2350 board)",
     )
     parser.add_argument(
         "--source-root",
@@ -1487,7 +1498,7 @@ def main() -> int:
     else:
         detected = detect_default_map(repo_root)
         if detected is None:
-            print("error: no Linker.map found under build/*/Linker.map", file=sys.stderr)
+            print("error: no RP2350 firmware map found under build/*/bin", file=sys.stderr)
             print("hint: build a RP2350 target first "
                   "(e.g. ./waf configure --board=Laurel --debug && ./waf copter)",
                   file=sys.stderr)
