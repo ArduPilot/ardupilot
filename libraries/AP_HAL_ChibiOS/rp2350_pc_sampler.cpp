@@ -67,7 +67,7 @@
 extern uint32_t __vectors_base__[];
 
 /* Code regions, used only to classify PCs for the summary line. Bases:
- * F=XIP flash text, S=SRAM ramfunc, C=scratch banks (ram4/ram5). F spans the
+ * F=XIP flash text, S=main SRAM, C=scratch banks (ram4/ram5). F spans the
  * whole flash size from the app base, which runs past the end of flash by the
  * reserved space but cannot miss the end of the image. */
 static const struct {
@@ -76,7 +76,7 @@ static const struct {
     char     tag;
 } prof_regions[] = {
     { (uint32_t)(uintptr_t)__vectors_base__, RP_FLASH_SIZE, 'F' },
-    { 0x20000000u, 0x020000u, 'S' },
+    { 0x20000000u, 0x080000u, 'S' },
     { 0x20080000u, 0x002000u, 'C' },
 };
 #define PROF_NREGIONS   (sizeof(prof_regions) / sizeof(prof_regions[0]))
