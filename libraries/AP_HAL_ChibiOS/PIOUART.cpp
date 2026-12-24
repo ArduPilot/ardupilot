@@ -746,6 +746,15 @@ uint64_t PIORXDriver::receive_time_constraint_us(uint16_t nbytes)
 
 // --------------------------------------------------------------------------- AP_HAL::UARTDriver protected virtual overrides ---------------------------------------------------------------------------
 
+// allocate a ring, or give one an earlier failure left empty another try
+static bool ring_allocate(ByteBuffer *&ring, uint16_t size)
+{
+    if (ring == nullptr) {
+        ring = new ByteBuffer(size);
+    }
+    return ring != nullptr && (ring->get_size() > 0 || ring->set_size_best(size));
+}
+
 void PIORXDriver::_begin(uint32_t b, uint16_t rxSpace, uint16_t txSpace)
 {
     if (_instance >= PIO_NUM_INSTANCES) {
@@ -787,18 +796,8 @@ void PIORXDriver::_begin(uint32_t b, uint16_t rxSpace, uint16_t txSpace)
     rxSpace = uint16_t(MAX(uint32_t(rxSpace), min_rx));
     txSpace = uint16_t(MAX(uint32_t(txSpace), min_tx));
 
-    if (_readbuf == nullptr) {
-        _readbuf = new ByteBuffer(rxSpace);
-        if (!_readbuf) {
-            return;
-        }
-    }
-
-    if (_writebuf == nullptr) {
-        _writebuf = new ByteBuffer(txSpace);
-        if (!_writebuf) {
-            return;
-        }
+    if (!ring_allocate(_readbuf, rxSpace) || !ring_allocate(_writebuf, txSpace)) {
+        return;
     }
 
     if (!_upload_programs()) {
