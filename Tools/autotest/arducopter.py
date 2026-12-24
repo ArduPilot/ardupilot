@@ -30607,11 +30607,29 @@ gcs:send_text(6, 'VTX set')
         ]
         good_items = self.corridor_items(nodes, edges)
 
+        def assert_status(fieldvalues):
+            # CORRIDOR_STATUS is sent whenever it changes
+            return self.assert_received_message_field_values('CORRIDOR_STATUS', fieldvalues)
+
+        self.context_set_message_rate_hz('CORRIDOR_STATUS', 1)
+
         self.start_subtest("Empty to start with")
         self.assert_corridor_matches([])
+        assert_status({
+            "corridor_id": 0,
+            "state": mavutil.mavlink.MAV_CORRIDOR_STATE_NO_GRAPH,
+        })
 
+        self.start_subtest("Upload and download")
         self.upload_using_mission_protocol(CORRIDOR, good_items)
         self.assert_corridor_matches(good_items)
+        good_id = assert_status({
+            "state": mavutil.mavlink.MAV_CORRIDOR_STATE_IDLE,
+            "destination_node": 0,
+            "previous_node": 0,
+        }).corridor_id
+        if good_id == 0:
+            raise NotAchievedException("No corridor_id for a stored graph")
 
         def expect_rejected(items, result):
             self.corridor_upload_expect(items, result)
@@ -30622,6 +30640,11 @@ gcs:send_text(6, 'VTX set')
         shuffled_items = self.corridor_items(nodes, [edges[4], edges[1], edges[2], edges[0], edges[3]])
         self.upload_using_mission_protocol(CORRIDOR, shuffled_items)
         self.assert_corridor_matches(shuffled_items)
+        shuffled_id = assert_status({"state": mavutil.mavlink.MAV_CORRIDOR_STATE_IDLE}).corridor_id
+        if shuffled_id in (0, good_id):
+            raise NotAchievedException(f"corridor_id {shuffled_id} did not change from {good_id}")
+        self.upload_using_mission_protocol(CORRIDOR, good_items)
+        assert_status({"corridor_id": good_id})
 
         self.start_subtest("Node after an edge")
         items = self.corridor_items(nodes[:3], edges[:2]) + self.corridor_items(nodes[3:], [])
@@ -30753,6 +30776,11 @@ gcs:send_text(6, 'VTX set')
 
         self.start_subtest("Clear with a zero count")
         self.clear_mission(CORRIDOR)
+        self.assert_corridor_matches([])
+        assert_status({
+            "corridor_id": 0,
+            "state": mavutil.mavlink.MAV_CORRIDOR_STATE_NO_GRAPH,
+        })
 
         self.start_subtest("Clear with MISSION_CLEAR_ALL")
         self.upload_using_mission_protocol(CORRIDOR, good_items)
@@ -30837,7 +30865,18 @@ gcs:send_text(6, 'VTX set')
         # how close (in 3D) the vehicle came to each node:
         closest = [math.inf] * len(nodes)
 
+        # each different CORRIDOR_STATUS, as (state, destination,
+        # previous node, route)
+        statuses = []
+        JOINING = mavutil.mavlink.MAV_CORRIDOR_STATE_JOINING
+        FOLLOWING = mavutil.mavlink.MAV_CORRIDOR_STATE_FOLLOWING
+
         def hook(mav, m):
+            if m.get_type() == 'CORRIDOR_STATUS':
+                status = (m.state, m.destination_node, m.previous_node, tuple(n for n in m.route if n != 0))
+                if len(statuses) == 0 or statuses[-1] != status:
+                    statuses.append(status)
+                return
             if m.get_type() != 'GLOBAL_POSITION_INT':
                 return
             here = Location(m.lat * 1e-7, m.lon * 1e-7, m.alt * 1e-3, AltFrame.ABSOLUTE)
@@ -30857,10 +30896,12 @@ gcs:send_text(6, 'VTX set')
                 self.fly_guided_move_to(dest, timeout=120)
             for i in range(len(closest)):
                 closest[i] = math.inf
+            statuses.clear()
             trigger()
             self.wait_mode(CORRIDOR_RTL)
             self.wait_disarmed(timeout=300)
             self.progress("Closest approach to nodes: %s" % str(["%.1f" % c for c in closest]))
+            self.progress("CORRIDOR_STATUS: %s" % str(statuses))
 
         def assert_passed(node, within):
             if closest[node] > within:
@@ -30870,7 +30911,22 @@ gcs:send_text(6, 'VTX set')
             if closest[node] < distance:
                 raise NotAchievedException("Went within %.1fm of node %u" % (closest[node], node))
 
+        def assert_route_reported(destination, entry_route):
+            '''check CORRIDOR_STATUS followed the route: joining the
+            graph part way along an edge, then passing each node of
+            entry_route (node IDs) in turn'''
+            want = [
+                (JOINING, destination, 0, entry_route),
+                (FOLLOWING, destination, 0, entry_route),
+            ]
+            for i in range(len(entry_route)):
+                want.append((FOLLOWING, destination, entry_route[i], entry_route[i+1:]))
+            got = [status for status in statuses if status[0] in (JOINING, FOLLOWING)]
+            if got != want:
+                raise NotAchievedException(f"CORRIDOR_STATUS want={want} got={got}")
+
         self.install_message_hook_context(hook)
+        self.context_set_message_rate_hz('CORRIDOR_STATUS', 1)
         self.context_collect('STATUSTEXT')
 
         self.start_subtest("Upper lane: radio failsafe, west then down to the nest")
@@ -30884,6 +30940,7 @@ gcs:send_text(6, 'VTX set')
         fly_to_corridor_and_return(edges, UPPER + 5, radio_failsafe)
         self.wait_statustext("CorridorRTL: to nest 10", check_context=True)
         self.set_parameter("SIM_RC_FAIL", 0)
+        assert_route_reported(10, (40, 10))
         # joined the upper lane, went west to node 3 and descended to
         # the nest; never dropped to the lower lane 50m below
         assert_passed(3, 5)
@@ -30900,6 +30957,7 @@ gcs:send_text(6, 'VTX set')
         # the same place on the ground, but at the height of the lower lane
         fly_to_corridor_and_return(edges, LOWER + 5, mode_change)
         self.wait_statustext("CorridorRTL: to nest 10", check_context=True)
+        assert_route_reported(10, (30, 50, 40, 10))
         # the lower lane only goes east, so it flew away from home to
         # climb the vertical corridor, then back along the upper lane
         assert_passed(2, 5)
@@ -30924,8 +30982,14 @@ gcs:send_text(6, 'VTX set')
         self.wait_statustext("CorridorRTL: no landing site reachable", check_context=True)
         self.wait_statustext("CorridorRTL Unavailable, Trying RTL Mode", check_context=True)
         self.wait_mode('RTL')
+        self.assert_received_message_field_values('CORRIDOR_STATUS', {
+            "state": mavutil.mavlink.MAV_CORRIDOR_STATE_NO_ROUTE,
+        })
         self.wait_disarmed(timeout=120)
         self.set_parameter("SIM_RC_FAIL", 0)
+        self.wait_message_field_values('CORRIDOR_STATUS', {
+            "state": mavutil.mavlink.MAV_CORRIDOR_STATE_IDLE,
+        })
 
         self.start_subtest("No graph: the failsafe falls back to RTL")
         self.clear_mission(CORRIDOR)
@@ -30934,6 +30998,9 @@ gcs:send_text(6, 'VTX set')
         self.set_parameter("SIM_RC_FAIL", 1)
         self.wait_statustext("CorridorRTL Unavailable, Trying RTL Mode", check_context=True)
         self.wait_mode('RTL')
+        self.assert_received_message_field_values('CORRIDOR_STATUS', {
+            "state": mavutil.mavlink.MAV_CORRIDOR_STATE_NO_GRAPH,
+        })
         self.wait_disarmed(timeout=120)
         self.set_parameter("SIM_RC_FAIL", 0)
 
@@ -30941,6 +31008,7 @@ gcs:send_text(6, 'VTX set')
         self.context_clear_collection('STATUSTEXT')
         fly_to_corridor_and_return(no_way_home, LOWER + 5, mode_change)
         self.wait_statustext("CorridorRTL: to divert site 60", check_context=True)
+        assert_route_reported(60, (30, 60))
         # east along the lower lane and down to the divert site, without
         # climbing to the upper lane
         assert_passed(2, 5)
