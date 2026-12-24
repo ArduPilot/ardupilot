@@ -31,6 +31,16 @@
 
 //#define SCHEDULERDEBUG 1
 
+#ifndef HAL_BOARD_INIT_HOOK_DEFINE
+#define HAL_BOARD_INIT_HOOK_DEFINE
+#endif
+
+#ifndef HAL_BOARD_INIT_HOOK_CALL
+#define HAL_BOARD_INIT_HOOK_CALL
+#endif
+
+HAL_BOARD_INIT_HOOK_DEFINE
+
 using namespace ESP32;
 
 extern const AP_HAL::HAL& hal;
@@ -551,6 +561,8 @@ void IRAM_ATTR Scheduler::_main_thread(void *arg)
     hal.analogin->init();
 #endif
     hal.rcout->init();
+
+    HAL_BOARD_INIT_HOOK_CALL
 
     sched->callbacks->setup();
 
