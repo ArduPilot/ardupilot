@@ -15440,6 +15440,124 @@ RTL_ALT_M 111
         # Test done
         self.land_and_disarm()
 
+    def ScriptingOSDAIStatus(self):
+        '''companion computer detector status is shown on the OSD'''
+        self.set_parameters({
+            "SCR_ENABLE": 1,
+            "SERIAL5_PROTOCOL": 42,
+            "OSD_TYPE": 5,
+            "OSD_CHAN": 8,
+            "OSD_SW_METHOD": 1,
+            "OSD1_CHAN_MAX": 1500,
+            "OSD5_ENABLE": 1,
+            "SIM_SPEEDUP": 1,
+        })
+        self.set_parameter("OSD5_CHAN_MIN", 1500)
+        self.set_rc(8, 1000)
+        self.install_applet_script_context("osd_ai_status.lua")
+        self.context_collect('STATUSTEXT')
+        port = self.spare_network_port()
+        self.customise_SITL_commandline(["--serial5=tcp:%u" % port])
+        self.wait_statustext("OSD AI status loaded", check_context=True)
+        msp = self.msp_connect(port)
+
+        MSP_STATUS = 101
+        MSP_DISPLAYPORT = 182
+        CLEAR_SCREEN = 2
+        WRITE_STRING = 3
+        DRAW_SCREEN = 4
+        texts = [b"SEARCH", b"DETECTED", b"NO DATA"]
+        writes = []
+        frames = []
+        arm_bits = []
+        cleared = False
+
+        def collect(cmd, data):
+            nonlocal cleared
+            if cmd == MSP_STATUS and len(data) >= 10:
+                arm_bits.append(data[6] & 1)
+            if cmd != MSP_DISPLAYPORT or len(data) == 0:
+                return
+            if data[0] == CLEAR_SCREEN:
+                writes.clear()
+                cleared = True
+            elif data[0] == WRITE_STRING:
+                writes.append((data[1], data[2], bytes(data[4:])))
+            elif data[0] == DRAW_SCREEN and cleared:
+                frames.append(list(writes))
+
+        msp.callback = collect
+
+        def send_corrupt(name):
+            m = self.mav.mav.named_value_int_encode(0, name, 0)
+            buf = bytearray(m.pack(self.mav.mav))
+            buf[len(m.get_header().pack()) + 4] ^= 1
+            self.mav.write(bytes(buf))
+
+        def run(duration, name=None, value=0, corrupt=False):
+            tstart = self.get_sim_time()
+            next_send = tstart
+            while self.get_sim_time_cached() - tstart < duration:
+                if self.get_sim_time_cached() >= next_send:
+                    next_send += 0.2
+                    msp.send_command(MSP_STATUS)
+                    if corrupt:
+                        send_corrupt(name)
+                    elif name is not None:
+                        self.mav.mav.named_value_int_send(0, name, value)
+                msp.update()
+                self.drain_mav(quiet=True)
+
+        def check(want, name=None, value=0, settle=1, corrupt=False, screen=b"%"):
+            run(settle, name, value, corrupt)
+            frames.clear()
+            arm_bits.clear()
+            run(2, name, value, corrupt)
+            if len(frames) < 10:
+                raise NotAchievedException("only %u OSD frames drawn" % len(frames))
+            if len(arm_bits) < 5:
+                raise NotAchievedException("only %u MSP_STATUS replies" % len(arm_bits))
+            for frame in frames:
+                got = [w for w in frame if w[2] in texts]
+                expected = [] if want is None else [(10, 2, want)]
+                if got != expected:
+                    raise NotAchievedException("want %s on the OSD, got %s" % (expected, got))
+                if not any(screen in w[2] for w in frame):
+                    raise NotAchievedException("%s missing from the OSD, got %s" % (screen, frame))
+            self.progress("%u OSD frames with %s" % (len(frames), want))
+
+        try:
+            check(b"NO DATA", settle=8)
+            check(b"SEARCH", b"AI_STATUS", 0)
+            check(b"DETECTED", b"AI_STATUS", 1)
+            check(b"SEARCH", b"AI_STATUS", 0)
+            check(b"DETECTED", b"AI_STATUS", 1)
+            check(b"NO DATA", settle=3)
+            check(b"NO DATA", b"AI_STATUS", 2)
+            check(b"NO DATA", b"AI_STATUS", -1)
+            check(b"NO DATA", b"AI_STATUS2", 1)
+            check(b"NO DATA", b"AI_STAT", 1)
+            check(b"NO DATA", b"AI_STATUS", corrupt=True)
+            check(b"DETECTED", b"AI_STATUS", 1)
+            self.set_rc(8, 2000)
+            check(None, b"AI_STATUS", 1, screen=b"REBOOT")
+            self.set_rc(8, 1000)
+            check(b"DETECTED", b"AI_STATUS", 1)
+            self.run_cmd_int(
+                mavutil.mavlink.MAV_CMD_SCRIPTING,
+                p1=mavutil.mavlink.SCRIPTING_CMD_STOP,
+            )
+            check(None, b"AI_STATUS", 1, settle=4)
+            run(3)
+            frames.clear()
+            self.scripting_restart()
+            run(8)
+            shown = [w[2] for frame in frames for w in frame if w[2] in texts]
+            if b"NO DATA" not in shown or b"DETECTED" in shown:
+                raise NotAchievedException("old status shown after a scripting restart: %s" % set(shown))
+        finally:
+            msp.callback = None
+
     def RTLYaw(self):
         '''test that vehicle yaws to original heading on RTL'''
         # 0 is WP_YAW_BEHAVIOR_NONE
@@ -16583,6 +16701,7 @@ return update, 1000
             self.ScriptingFlipMode,
             self.RC_OPTIONS_1_FS_THR_ENABLE_0,
             self.ScriptingFlyVelocity,
+            self.ScriptingOSDAIStatus,
             self.EK3_EXT_NAV_vel_without_vert,
             self.CompassLearnCopyFromEKF,
             self.AHRSAutoTrim,

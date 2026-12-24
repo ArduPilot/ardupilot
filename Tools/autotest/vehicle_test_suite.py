@@ -955,6 +955,15 @@ class MSP_Generic(Telem):
         else:
             print("cmd=%s" % str(cmd))
 
+    def send_command(self, cmd, data=bytes()):
+        '''send an MSPv1 request frame ($M<) to the autopilot'''
+        frame = bytearray([len(data), cmd]) + bytearray(data)
+        checksum = 0
+        for b in frame:
+            checksum ^= b
+        frame.append(checksum)
+        self.do_write(b'$M<' + bytes(frame))
+
     def update_read(self):
         for byte in self.do_read():
             c = chr(byte)
@@ -14661,6 +14670,16 @@ switch value'''
             break
         self.context_pop()
         self.reboot_sitl()
+
+    def msp_connect(self, port, timeout=30):
+        '''connect an MSP client to the autopilot's (TCP server) MSP port'''
+        msp = MSP_Generic(("127.0.0.1", port))
+        tstart = self.get_sim_time()
+        while not msp.connected:
+            if self.get_sim_time_cached() - tstart > timeout:
+                raise NotAchievedException("Failed to connect to MSP port")
+            msp.connect()
+        return msp
 
     def MSP_DJI(self):
         '''Test MSP DJI serial output'''
