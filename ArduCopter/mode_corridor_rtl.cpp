@@ -9,7 +9,7 @@
  * and along it to the best reachable landing site.  The route is fed
  * to WPNav one point at a time, and the vehicle lands at the site.
  * The route is fixed on entry; a new graph uploaded in flight does not
- * change it.
+ * change it.  Progress along the route is reported in CORRIDOR_STATUS.
  */
 
 // Return true if this mode is enabled, used by MAVLink available modes
@@ -20,7 +20,7 @@ bool ModeCorridorRTL::enabled() const
 
 bool ModeCorridorRTL::init(bool ignore_checks)
 {
-    const AP_Corridor *corridor = AP::corridor();
+    AP_Corridor *corridor = AP::corridor();
     if (corridor == nullptr || corridor->num_nodes() == 0) {
         GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "CorridorRTL: no corridor graph");
         return false;
@@ -33,6 +33,7 @@ bool ModeCorridorRTL::init(bool ignore_checks)
 
     AP_Corridor::Route new_route;
     if (!corridor->plan_route(current_loc, new_route)) {
+        corridor->set_no_route();
         GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "CorridorRTL: no landing site reachable");
         return false;
     }
@@ -62,13 +63,28 @@ bool ModeCorridorRTL::init(bool ignore_checks)
 
 void ModeCorridorRTL::exit()
 {
+    AP_Corridor *corridor = AP::corridor();
+    if (corridor != nullptr) {
+        corridor->set_active_route(nullptr, 0);
+    }
     AP_Corridor::free_route(route);
+}
+
+// report that the vehicle is flying to route.points[target]
+void ModeCorridorRTL::report_progress(uint16_t target)
+{
+    AP_Corridor *corridor = AP::corridor();
+    if (corridor != nullptr) {
+        corridor->set_active_route(&route, target);
+    }
 }
 
 void ModeCorridorRTL::set_submode(SubMode submode)
 {
     _submode = submode;
     if (submode == SubMode::LAND) {
+        // over the landing site, at the end of the route
+        report_progress(route.num_points);
         land_start();
     }
 }
@@ -90,6 +106,7 @@ void ModeCorridorRTL::set_next_destination()
     if (next_point + 1 < route.num_points) {
         IGNORE_RETURN(wp_nav->set_wp_destination_next_loc(route.points[next_point + 1]));
     }
+    report_progress(next_point);
     next_point++;
 }
 

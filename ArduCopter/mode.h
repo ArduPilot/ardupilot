@@ -1773,6 +1773,7 @@ private:
     void set_submode(SubMode submode);
     void set_next_destination();
     void path_follow_run();
+    void report_progress(uint16_t target);
 
     SubMode _submode = SubMode::PATH_FOLLOW;
 
