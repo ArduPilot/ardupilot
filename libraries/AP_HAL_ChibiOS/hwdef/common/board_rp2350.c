@@ -34,16 +34,16 @@ static volatile uint8_t e_number = 0;
 /*
  * Override ChibiOS weak _unhandled_exception for RP2350.
  * Persist useful breadcrumbs, then force a clean system reset so we recover
- * instead of getting wedged in an infinite fault loop.
+ * instead of getting wedged in an infinite fault loop. SCRATCH[0] and
+ * SCRATCH[6] are left alone, so the next boot treats this as a watchdog
+ * reset: the bootloader does not wait and the app restores its saved state.
  */
 void __attribute__((noreturn)) _unhandled_exception(void)
 {
-    WATCHDOG->SCRATCH[0] = SCB->VTOR;
     WATCHDOG->SCRATCH[2] = e_number = (__get_xPSR() & 0x1FFU) - 16U;
     WATCHDOG->SCRATCH[3] = etype = SCB->ICSR;
     WATCHDOG->SCRATCH[4] = NVIC->ISPR[0];
     WATCHDOG->SCRATCH[5] = NVIC->ISPR[1];
-    __asm volatile ("str lr, %0" : "=m"(WATCHDOG->SCRATCH[6]) :: "memory");
     WATCHDOG->SCRATCH[RP2350_RESET_DIAG_SCRATCH_IDX] = RP2350_RESET_DIAG_UNHANDLED_EXCEPTION;
     __DSB();
     __ISB();
