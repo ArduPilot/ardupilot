@@ -27,7 +27,7 @@ bool ModeQLoiter::_enter()
 
 void ModeQLoiter::update()
 {
-    plane.mode_qstabilize.update();
+    set_vtol_roll_pitch_from_pilot();
 }
 
 // run quadplane loiter controller

@@ -21,7 +21,7 @@ bool ModeQLand::_enter()
 
 void ModeQLand::update()
 {
-    plane.mode_qstabilize.update();
+    set_vtol_roll_pitch_from_pilot();
 }
 
 void ModeQLand::run()

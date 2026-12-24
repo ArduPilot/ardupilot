@@ -17,7 +17,7 @@ bool ModeQHover::_enter()
 
 void ModeQHover::update()
 {
-    plane.mode_qstabilize.update();
+    set_vtol_roll_pitch_from_pilot();
 }
 
 /*

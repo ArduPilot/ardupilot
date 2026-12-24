@@ -208,8 +208,18 @@ protected:
     AC_Loiter*& loiter_nav;
     QuadPlane& quadplane;
     QuadPlane::PosControlState &poscontrol;
+
+    // set nav_roll and nav_pitch from pilot input for VTOL modes
+    void set_vtol_roll_pitch_from_pilot();
 #endif
     AP_AHRS& ahrs;
+
+private:
+
+#if HAL_QUADPLANE_ENABLED
+    void set_vtol_tailsitter_roll_pitch(const float roll_input, const float pitch_input);
+    void set_vtol_limited_roll_pitch(const float roll_input, const float pitch_input);
+#endif
 };
 
 
@@ -760,9 +770,6 @@ public:
     
 protected:
 private:
-
-    void set_tailsitter_roll_pitch(const float roll_input, const float pitch_input);
-    void set_limited_roll_pitch(const float roll_input, const float pitch_input);
 
 };
 

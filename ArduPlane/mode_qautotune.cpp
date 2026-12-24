@@ -16,7 +16,7 @@ bool ModeQAutotune::_enter()
 
 void ModeQAutotune::update()
 {
-    plane.mode_qstabilize.update();
+    set_vtol_roll_pitch_from_pilot();
 }
 
 void ModeQAutotune::run()
