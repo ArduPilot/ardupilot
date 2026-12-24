@@ -434,7 +434,7 @@ void AP_Spektrum_Telem::calc_altitude()
     float alt = 0;
     ahrs.get_relative_position_D_home(alt);
     alt = roundf(-alt * 10.0f);
-    _telem.alt.altitude = htobe16(uint16_t(alt));            // .1m increments
+    _telem.alt.altitude = htobe16(int16_t(alt));             // .1m increments
     _max_alt = MAX(alt, _max_alt);
     _telem.alt.maxAltitude = htobe16(uint16_t(_max_alt));    // .1m increments
     _telem_pending = true;
