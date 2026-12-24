@@ -30449,6 +30449,7 @@ gcs:send_text(6, 'VTX set')
             Test(self.GyroFFTAverage, attempts=1, speedup=8),
             self.CRSF,
             self.CRSFLinkRate,
+            self.SpektrumTelemetry,
             self.SerialPassthroughRCIN,
             self.CRSFParameterMenu,
             self.CRSFParameterMenuScripted,
