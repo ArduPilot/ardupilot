@@ -22,6 +22,8 @@ import sys
 
 from pathlib import Path
 
+from rp2350_ramfunc2_update import normalise
+
 REGISTRY = Path(__file__).resolve().parent.parent.parent / \
     "libraries/AP_HAL_ChibiOS/rp2350/rp2350_ramfunc2_registry.txt"
 
@@ -65,8 +67,7 @@ def load_symbols(elf: Path):
     result = {}  # demangled_no_args -> (size, addr)
     for sym, dem in zip(mangled.keys(), demangled_out):
         size, addr = mangled[sym]
-        # strip argument list and spaces
-        dem_stripped = re.sub(r'\(.*', '', dem).replace(' ', '')
+        dem_stripped = normalise(dem)
         if dem_stripped not in result or result[dem_stripped][0] < size:
             result[dem_stripped] = (size, addr)
     return result
