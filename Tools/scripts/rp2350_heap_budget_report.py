@@ -1110,14 +1110,9 @@ def detect_default_hwdef(repo_root: Path, map_path: Path) -> Optional[Path]:
     return hwdef if hwdef.exists() else None
 
 
-_HWDEF_FALLBACK_DIRS = [
-    Path("libraries/AP_HAL_ChibiOS/hwdef/Laurel"),
-    Path("libraries/AP_HAL_ChibiOS/hwdef/Pico2"),
-]
-
-
-def detect_default_runtime_file(repo_root: Path, names: List[str]) -> Optional[Path]:
-    search_dirs = [repo_root] + [repo_root / d for d in _HWDEF_FALLBACK_DIRS]
+def detect_default_runtime_file(repo_root: Path, map_path: Path, names: List[str]) -> Optional[Path]:
+    # never another board's directory: --apply would size this board's stacks from its capture
+    search_dirs = [repo_root, repo_root / "libraries" / "AP_HAL_ChibiOS" / "hwdef" / map_board(map_path)]
     for name in names:
         for d in search_dirs:
             candidate = d / name
@@ -1539,14 +1534,14 @@ def main() -> int:
     if args.threads_file:
         threads_path = Path(args.threads_file).expanduser().resolve()
     else:
-        threads_path = detect_default_runtime_file(repo_root, [
+        threads_path = detect_default_runtime_file(repo_root, map_path, [
             "threads.new2.txt", "threads.new.txt", "threads.current.txt",
             "threads.txt"])
 
     if args.tasks_file:
         tasks_path = Path(args.tasks_file).expanduser().resolve()
     else:
-        tasks_path = detect_default_runtime_file(repo_root, [
+        tasks_path = detect_default_runtime_file(repo_root, map_path, [
             "tasks.new2.txt", "tasks.new.txt", "tasks.current.txt",
             "tasks.txt"])
 
