@@ -31,6 +31,18 @@ static BaseChannel *uarts[] = { BOOTLOADER_DEV_LIST };
 #if HAL_USE_SERIAL == TRUE
 static SerialConfig sercfg;
 #endif
+#if defined(BOOTLOADER_SIO_LIST)
+// the UARTs in uarts[] that the SIO driver runs, and their pins
+static const struct {
+    SIODriver *sio;
+    ioline_t tx_line;
+    ioline_t rx_line;
+    uint8_t tx_funcsel;
+    uint8_t rx_funcsel;
+} sio_uarts[] = { BOOTLOADER_SIO_LIST };
+// the driver keeps a pointer to this
+static SIOConfig siocfg;
+#endif
 static int8_t locked_uart = -1;
 static uint8_t last_uart;
 
@@ -563,6 +575,17 @@ void lock_bl_port(void)
     locked_uart = last_uart;
 }
 
+#if defined(BOOTLOADER_SIO_LIST)
+// start, or restart at a new baud rate, a UART run by the SIO driver
+static void start_sio(SIODriver *sio, uint32_t baudrate)
+{
+    siocfg.baud = baudrate;
+    siocfg.UARTLCR_H = UART_UARTLCR_H_WLEN_8BITS | UART_UARTLCR_H_FEN;
+    siocfg.UARTIFLS = UART_UARTIFLS_RXIFLSEL_1_2F | UART_UARTIFLS_TXIFLSEL_1_2E;
+    sioStart(sio, &siocfg);
+}
+#endif
+
 /*
   initialise serial ports
  */
@@ -596,6 +619,16 @@ void init_uarts(void)
         }
 #endif
         sdStart((SerialDriver *)uart, &sercfg);
+    }
+#endif
+
+#if defined(BOOTLOADER_SIO_LIST)
+    for (const auto &u : sio_uarts) {
+        palSetLineMode(u.tx_line, PAL_MODE_ALTERNATE(u.tx_funcsel));
+        palSetLineMode(u.rx_line, PAL_MODE_ALTERNATE(u.rx_funcsel));
+        // an unconnected RX must idle high, or it reads as an endless break
+        palLineSetPushPull(u.rx_line, PAL_PUSHPULL_PULLUP);
+        start_sio(u.sio, BOOTLOADER_BAUDRATE);
     }
 #endif
 }
@@ -655,6 +688,13 @@ void port_setbaud(uint32_t baudrate)
     memset(&sercfg, 0, sizeof(sercfg));
     sercfg.speed = baudrate;
     sdStart((SerialDriver *)uarts[last_uart], &sercfg);
+#endif
+#if defined(BOOTLOADER_SIO_LIST)
+    for (const auto &u : sio_uarts) {
+        if (uarts[last_uart] == (BaseChannel *)u.sio) {
+            start_sio(u.sio, baudrate);
+        }
+    }
 #endif
 }
 #endif // BOOTLOADER_DEV_LIST
