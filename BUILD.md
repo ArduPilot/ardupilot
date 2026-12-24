@@ -242,6 +242,26 @@ so the `-j` option is usually not needed, unless you are using icecc (thus
 you want a bigger value) or you don't want to stress your machine with
 the build.
 
+### Reproducible ROMFS compression
+
+ROMFS files are compressed by `Tools/ardupilotwaf/embed.py` using the zlib
+library linked into the Python interpreter running Waf. zlib-ng can produce
+different, equally valid DEFLATE streams from classic zlib, so the resulting
+firmware image may differ even when the decompressed ROMFS contents are
+identical.
+
+This does not affect flight behaviour. It matters when comparing a build
+byte-for-byte with an official firmware image. For those comparisons, use a
+Python interpreter linked against classic zlib rather than zlib-ng. Check the
+runtime version with:
+
+```sh
+python3 -c 'import zlib; print(zlib.ZLIB_RUNTIME_VERSION)'
+```
+
+A version string ending in `zlib-ng` indicates that the interpreter is using
+zlib-ng.
+
 ### Program groups
 
 Program groups are used to represent a class of programs. They can be used to
