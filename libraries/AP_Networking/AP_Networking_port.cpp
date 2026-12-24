@@ -46,7 +46,7 @@ const AP_Param::GroupInfo AP_Networking::Port::var_info[] = {
 
     // @Param: PROTOCOL
     // @DisplayName: Protocol
-    // @Description: Networked serial port protocol
+    // @Description: Networked serial port protocol. Too many MAVLink links in total, including serial and USB, gives a config error
     // @User: Advanced
     // @RebootRequired: True
     // @CopyFieldsFrom: SERIAL1_PROTOCOL
