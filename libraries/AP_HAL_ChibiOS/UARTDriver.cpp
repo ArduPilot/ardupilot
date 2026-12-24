@@ -2342,8 +2342,8 @@ bool UARTDriver::_set_options(uint16_t options)
     arts_line = GPIO::resolve_alt_config(sdef.rts_line, PERIPH_TYPE::OTHER, sdef.instance);
     acts_line = GPIO::resolve_alt_config(sdef.cts_line, PERIPH_TYPE::OTHER, sdef.instance);
     sio_apply_inversion();
-    if (options & OPTION_SWAP) {
-        ret = false;  // pin swap not supported on RP2350 hardware UART
+    if (options & (OPTION_SWAP | OPTION_HDPLEX | OPTION_PULLDOWN_RX | OPTION_PULLUP_TX | OPTION_PULLDOWN_TX)) {
+        ret = false;  // not available on an RP2350 hardware UART, whose RX always has a pull-up
     }
     set_pushpull(options);
 #endif // HAL_USE_SERIAL == TRUE
