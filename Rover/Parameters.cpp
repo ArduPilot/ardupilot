@@ -671,6 +671,10 @@ const AP_Param::GroupInfo ParametersG2::var_info[] = {
     // @User: Advanced
     AP_GROUPINFO("GUID_TIMEOUT", 62, ParametersG2, guided_timeout, 3.0),
 
+    // @Group: TIP_
+    // @Path: tip_check.cpp
+    AP_SUBGROUPINFO(tip_check, "TIP_", 63, ParametersG2, TipCheck),
+
     AP_GROUPEND
 };
 
