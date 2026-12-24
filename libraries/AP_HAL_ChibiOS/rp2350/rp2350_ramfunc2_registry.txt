@@ -1195,7 +1195,7 @@ libraries/AP_InertialSensor/AP_InertialSensor.cpp|AP_InertialSensor::use_accel  
 libraries/AP_Vehicle/AP_Vehicle.cpp|voidFunctor<void>::method_wrapper<AP_Vehicle,&AP_Vehicle::fence_checks_async>  # 8 B, 0.042% [ardurover]
 libraries/AP_Logger/AP_Logger.cpp|AP_Logger::logging_enabled  # 44 B, 0.041% [ardurover]
 libraries/AP_NavEKF3/AP_NavEKF3_Outputs.cpp|NavEKF3_core::getPosD_local  # 34 B, 0.041% [ardurover]
-libraries/AP_NavEKF3/AP_NavEKF3_Outputs.cpp|NavEKF3_core::getMagXYZ  # 36 B, 0.041% [ardurover]
+libraries/AP_NavEKF3/AP_NavEKF3_Outputs.cpp|NavEKF3_core::getMagBias  # 36 B, 0.041% [ardurover]
 Rover/Rover.cpp|Rover::update_current_mode  # 44 B, 0.040% [ardurover]
 libraries/AP_Common/Location.cpp|Location::limit_lattitude  # 48 B, 0.039% [ardurover]
 libraries/AP_Math/control.cpp|Vector2<float>::is_zero  # 56 B, 0.039% [ardurover]
