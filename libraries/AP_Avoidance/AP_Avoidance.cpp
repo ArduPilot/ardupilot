@@ -232,8 +232,10 @@ void AP_Avoidance::init(void)
     if (_obstacles_max <= 0) {
         // we have been asked to track no obstacles at all; there is no
         // array to allocate, so disable ourselves as we do when the
-        // allocation fails
-        _enabled.set(0);
+        // allocation fails.  set_enable() rather than set(): this
+        // hides the other AVD_ parameters, so the cached parameter
+        // count must be invalidated
+        _enabled.set_enable(0);
         return;
     }
 #if AP_OA_SCRIPTING_ENABLED
