@@ -1819,8 +1819,8 @@ It lags RPI_UAVFC in ways that matter before it flies again:
   `GPS_DRV_OPTIONS` 4.
 - Thread statistics are on. On RPI_UAVFC they cost 10.2% of core0 and
   13.6% of core1 non-idle time.
-- `HAL_OSD_TYPE_DEFAULT` 1 with no SPI OSD declared; DisplayPort on SERIAL1
-  needs `OSD_TYPE` 5.
+- `HAL_OSD_TYPE_DEFAULT` is 5, DisplayPort on SERIAL1; no SPI OSD is
+  declared.
 - The 9 V rail (GPIO15) is held low with no `GPIO(n)` or relay, so a VTX on
   J5 cannot be powered without a hwdef edit.
 - Current scale is a 1.0 placeholder; voltage is from one 5.9 V reading.
