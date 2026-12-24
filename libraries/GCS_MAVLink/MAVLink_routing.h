@@ -63,7 +63,7 @@ private:
     } routes[MAVLINK_MAX_ROUTES];
     
     // a channel mask to block routing as required
-    uint8_t no_route_mask;
+    mavlink_channel_mask_t no_route_mask;
     
     // learn new routes
     void learn_route(GCS_MAVLINK &link, const mavlink_message_t &msg);
