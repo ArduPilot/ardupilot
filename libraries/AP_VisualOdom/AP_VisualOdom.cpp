@@ -293,6 +293,12 @@ bool AP_VisualOdom::pre_arm_check(char *failure_msg, uint8_t failure_msg_len) co
         return false;
     }
 
+    // readings below the minimum quality are not sent to the EKF
+    if (quality() < get_quality_min()) {
+        hal.util->snprintf(failure_msg, failure_msg_len, "quality %d < VISO_QUAL_MIN %d", int(quality()), int(get_quality_min()));
+        return false;
+    }
+
     // call backend specific arming check
     return _driver->pre_arm_check(failure_msg, failure_msg_len);
 }
