@@ -1121,6 +1121,9 @@ private:
         return const_cast<AP_AHRS*>(this)->backend_for_type(type);
     }
     AP_AHRS_Backend::Estimates *estimates_for_type(EKFType type);
+
+    // replace estimates with backend's latest results:
+    void get_backend_results(AP_AHRS_Backend &backend, AP_AHRS_Backend::Estimates &estimates);
     const AP_AHRS_Backend::Estimates *estimates_for_type(EKFType type) const {
         return const_cast<AP_AHRS*>(this)->estimates_for_type(type);
     }

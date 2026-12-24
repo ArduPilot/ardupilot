@@ -553,6 +553,24 @@ void AP_AHRS::update_reset_counters()
     position_D_reset_tracker.update(active_estimates->position_D_reset_count);
 }
 
+// replace estimates with backend's latest results, carrying forward
+// whether it has ever been initialised and healthy
+void AP_AHRS::get_backend_results(AP_AHRS_Backend &backend, AP_AHRS_Backend::Estimates &estimates)
+{
+    const bool has_initialised = estimates.has_initialised;
+    estimates = {};
+    backend.get_results(estimates);
+    // the EKFs clear their initalized flag whenever they are
+    // unhealthy; latch it here so the "uninitialised" flags we send
+    // mean "never healthy since it started".  Some External AHRS
+    // backends report themselves initialised before they have any
+    // data, so require them to be healthy too:
+    estimates.has_initialised = has_initialised ||
+        (estimates.filter_status_valid &&
+         estimates.filter_status.flags.initalized &&
+         estimates.healthy);
+}
+
 // update run at loop rate
 void AP_AHRS::update(bool skip_ins_update)
 {
@@ -591,8 +609,7 @@ void AP_AHRS::update(bool skip_ins_update)
     // isn't enough time left.  Copy back their results while we are
     // at it.
     configured_backend->update();
-    *configured_estimates = {};
-    configured_backend->get_results(*configured_estimates);
+    get_backend_results(*configured_backend, *configured_estimates);
     // if we don't have an origin, maybe set one:
     try_set_common_origin(*configured_backend, *configured_estimates);
 
@@ -602,8 +619,7 @@ void AP_AHRS::update(bool skip_ins_update)
             continue;
         }
         backend_and_estimates.backend.update();
-        backend_and_estimates.estimates = {};
-        backend_and_estimates.backend.get_results(backend_and_estimates.estimates);
+        get_backend_results(backend_and_estimates.backend, backend_and_estimates.estimates);
         // if we don't have an origin, maybe set one:
         try_set_common_origin(backend_and_estimates.backend, backend_and_estimates.estimates);
     }
@@ -1690,7 +1706,7 @@ void AP_AHRS::send_ekf_status_report(GCS_MAVLINK &link) const
     if (configured_estimates->filter_status.flags.pred_horiz_pos_abs) {
         flags |= EKF_PRED_POS_HORIZ_ABS;
     }
-    if (!configured_estimates->filter_status.flags.initalized) {
+    if (!configured_estimates->has_initialised) {
         flags |= EKF_UNINITIALIZED;
     }
     if (configured_estimates->filter_status.flags.gps_glitching) {
@@ -1768,7 +1784,7 @@ void AP_AHRS::send_estimator_status(GCS_MAVLINK &link) const
     if (status.flags.gps_glitching) {
         flags |= ESTIMATOR_GPS_GLITCH;
     }
-    if (!status.flags.initalized) {
+    if (!configured_estimates->has_initialised) {
         flags |= ESTIMATOR_UNINITIALIZED;
     }
 
