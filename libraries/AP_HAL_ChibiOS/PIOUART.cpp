@@ -755,6 +755,38 @@ static bool ring_allocate(ByteBuffer *&ring, uint16_t size)
     return ring != nullptr && (ring->get_size() > 0 || ring->set_size_best(size));
 }
 
+/*
+  Stop the port from any state. When this returns the interrupt is off and
+  _write() refuses, on either core, so the caller has the state machines and
+  the rings to itself until it sets _initialized. The bytes still queued were
+  meant for the old line settings and are dropped.
+ */
+void PIORXDriver::_stop()
+{
+    PIO_TypeDef *const pio   = cfg().pio;
+    const uint8_t      sm_tx = cfg().sm_tx;
+    const uint8_t      sm_rx = cfg().sm_rx;
+
+    WITH_SEMAPHORE(_write_mutex);
+    const uint32_t basepri = _lock_thread();
+    _initialized = false;
+    // the PIO's own enables reach both cores, unlike the vector; a stopped
+    // transmitter's FIFO is never full, so its source would fire for ever
+    *_inte_reg() &= ~(PIO_INTE_RX_NOTEMPTY(sm_rx) | PIO_INTE_TX_NOTFULL(sm_tx)
+                      | PIO_IRQ_SM(sm_tx));
+    rp2350_reg_clear_bits(&pio->CTRL, (1u << (PIO_CTRL_SM_ENABLE_LSB + sm_tx))
+                                    | (1u << (PIO_CTRL_SM_ENABLE_LSB + sm_rx)));
+    // toggling the FIFO join empties the transmit FIFO; there is no direct flush
+    pio->SM[sm_tx].SHIFTCTRL ^= PIO_SHIFTCTRL_FJOIN_TX;
+    pio->SM[sm_tx].SHIFTCTRL ^= PIO_SHIFTCTRL_FJOIN_TX;
+    _purge_rx_fifo();
+    _readbuf->clear();
+    _writebuf->clear();
+    _hd_echo_active = false;
+    _sbus_rx.ofs = 0;
+    _unlock_thread(basepri);
+}
+
 void PIORXDriver::_begin(uint32_t b, uint16_t rxSpace, uint16_t txSpace)
 {
     if (_instance >= PIO_NUM_INSTANCES) {
@@ -765,8 +797,6 @@ void PIORXDriver::_begin(uint32_t b, uint16_t rxSpace, uint16_t txSpace)
         // the caller wants the port at whatever rate it is running
         b = _active_baud != 0 ? _active_baud : 57600;
     }
-
-    _sbus_rx.ofs = 0;
 
 // SERIAL_CONTROL commonly calls begin() repeatedly with unchanged parameters.
 // Reinitializing PIO SMs on each packet disrupts RX/TX and can inject framing noise into loopback tests.
@@ -806,8 +836,11 @@ void PIORXDriver::_begin(uint32_t b, uint16_t rxSpace, uint16_t txSpace)
         return;
     }
 
+    if (_initialized) {
+        _stop();
+    }
+
     _hd_enabled = hdplex;
-    _hd_echo_active = false;
 
     _configure_gpio(cfg().tx_pin, true);
     if (!hdplex) {
@@ -827,25 +860,17 @@ void PIORXDriver::_begin(uint32_t b, uint16_t rxSpace, uint16_t txSpace)
 
 // Start each session from a clean RX state.
 // During clock/pin bring-up, the RX SM can capture transient bits
-    // on a re-begin the RX IRQ is still live and writes _readbuf, so purge
-    // under the port lock as _discard_input() does
+    // _enable_rx_irq() purges those. It also writes the interrupt enables
+    // whole, so it shares the lock with _initialized: a _write() let in
+    // between would have its transmit interrupt turned off again.
     const uint32_t basepri = _lock_thread();
-    {
-        _purge_rx_fifo();
-        if (_readbuf) {
-            _readbuf->clear();
-        }
-    }
-    _unlock_thread(basepri);
-
-    // Mark initialized before enabling RX IRQ so ISR writes can safely append
-    // into the software ring buffer as soon as bytes start arriving.
     _initialized = true;
     _active_baud = b;
     _active_rxinv = rxinv;
     _active_hdplex = hdplex;
     _active_stop_bits = _stop_bits;
     _enable_rx_irq();
+    _unlock_thread(basepri);
 }
 
 void PIORXDriver::_end()
@@ -853,30 +878,15 @@ void PIORXDriver::_end()
     if (!_initialized) {
         return;
     }
-    PIO_TypeDef *const pio   = cfg().pio;
-    const uint8_t      sm_tx = cfg().sm_tx;
-    const uint8_t      sm_rx = cfg().sm_rx;
-
-    rp2350_reg_clear_bits(&pio->CTRL, (1u << (PIO_CTRL_SM_ENABLE_LSB + sm_tx))
-                                    | (1u << (PIO_CTRL_SM_ENABLE_LSB + sm_rx)));
-
+    _stop();
     nvicDisableVector(cfg().irq_num);
-    // the PIO's own enables reach both cores, unlike the vector; a stopped
-    // transmitter's FIFO is never full, so its source would fire for ever
-    const uint32_t basepri = _lock_thread();
-    *_inte_reg() &= ~(PIO_INTE_RX_NOTEMPTY(sm_rx) | PIO_INTE_TX_NOTFULL(sm_tx)
-                      | PIO_IRQ_SM(sm_tx));
-    _unlock_thread(basepri);
 
-    _initialized = false;
     _active_baud = 0;
     _active_rxinv = false;
     _active_hdplex = false;
     _active_stop_bits = 0;
     _sbus_rx_prog = false;
     _hd_enabled = false;
-    _hd_echo_active = false;
-    _sbus_rx.ofs = 0;
 }
 
 void PIORXDriver::_flush()
@@ -980,6 +990,10 @@ size_t PIORXDriver::_write(const uint8_t *buffer, size_t size)
     size_t written;
     {
         WITH_SEMAPHORE(_write_mutex);
+        if (!_initialized) {
+            // stopped by _begin() or _end() since the check above
+            return 0;
+        }
         written = _writebuf->write(buffer, size);
     }
 
@@ -993,7 +1007,7 @@ size_t PIORXDriver::_write(const uint8_t *buffer, size_t size)
         _drain_tx_fifo();
         // inside the lock as well: the drain clears PIO_INTE_TX_NOTFULL when it
         // empties the ring, so testing out here would re-arm it for nothing
-        if (_writebuf->available() > 0) {
+        if (_initialized && _writebuf->available() > 0) {
             _enable_tx_irq();
         }
         _unlock_thread(basepri);

@@ -282,6 +282,8 @@ private:
     // that it has all come back; called from the interrupt
     void _hd_echo_check();
     void _enable_rx_irq();
+    // stop both state machines and their interrupts, dropping all queued data
+    void _stop();
     void _drain_tx_fifo();
     // one entry point for the shared PIO vector: errors, then RX, then TX
     void _service_irq();
