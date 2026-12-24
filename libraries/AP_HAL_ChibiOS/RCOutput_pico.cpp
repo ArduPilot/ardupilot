@@ -332,6 +332,8 @@ void RCOutput_pico::start_sm(uint8_t chan, uint8_t gpio)
 
     rp2350_reg_set_bits(&pio->CTRL, (1U << (PIO_CTRL_CLKDIV_RESTART_LSB + sm))
                                   | (1U << (PIO_CTRL_SM_RESTART_LSB + sm)));
+    // SM_RESTART leaves the program counter where it was stopped
+    pio->SM[sm].INSTR = 0x0000U;                       // jmp 0
     rp2350_reg_set_bits(&pio->CTRL, 1U << (PIO_CTRL_SM_ENABLE_LSB + sm));
 }
 
