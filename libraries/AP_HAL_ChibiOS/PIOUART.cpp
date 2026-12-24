@@ -817,7 +817,7 @@ void PIORXDriver::_begin(uint32_t b, uint16_t rxSpace, uint16_t txSpace)
     uint32_t int_div, frac_div;
     _calc_clkdiv(b, int_div, frac_div);
 
-    _sbus_rx_prog = rxinv && (b == 100000U);
+    _sbus_rx_prog = rxinv && (b == 100000U || b == 200000U);
 
     _start_tx_sm(int_div, frac_div);
     _start_rx_sm(int_div, frac_div);

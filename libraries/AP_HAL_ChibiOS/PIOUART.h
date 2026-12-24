@@ -215,8 +215,9 @@ private:
     bool  _active_rxinv;
     bool  _active_hdplex;
     uint32_t _active_baud;
-    // the 8E2 receive program is for SBUS only: inverted at 100000 baud. FPort
-    // is inverted too but 8N1, and the parity skip would eat its stop bit
+    // the 8E2 receive program is for SBUS only: inverted at 100000 baud, or
+    // 200000 for FastSBUS. FPort is inverted too but 8N1, and the parity skip
+    // would eat its stop bit
     bool  _sbus_rx_prog;
     // half duplex: both state machines work the transmit pin, and the
     // transmit program releases it between frames
