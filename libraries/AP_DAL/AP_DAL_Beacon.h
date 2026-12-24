@@ -42,6 +42,11 @@ public:
         return _RBCI[i].distance;
     }
 
+    // return 1-sigma accuracy of the distance to beacon in meters, zero if unknown
+    float beacon_distance_accuracy(uint8_t i) const {
+        return _RBCI[i].distance_accuracy;
+    }
+
     // return NED position of beacon in meters relative to the beacon systems origin
     const Vector3f &beacon_position(uint8_t i) const {
         return _RBCI[i].position;

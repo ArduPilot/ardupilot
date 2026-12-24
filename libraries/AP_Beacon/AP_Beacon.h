@@ -49,6 +49,9 @@ public:
         Pozyx  = 1,
         Marvelmind = 2,
         Nooploop  = 3,
+#if AP_BEACON_MAVLINK_ENABLED
+        MAVLink   = 4,
+#endif
 #if AP_BEACON_SITL_ENABLED
         SITL   = 10
 #endif
@@ -60,6 +63,7 @@ public:
         bool     healthy;       // true if beacon is healthy
         float    distance;      // distance from vehicle to beacon (in meters)
         uint32_t distance_update_ms;    // system time of last update from this beacon
+        float    distance_accuracy;     // 1-sigma accuracy of distance (in meters), zero if unknown
         Vector3f position;      // location of beacon as an offset from origin in NED in meters
     };
 
@@ -74,6 +78,9 @@ public:
 
     // update state of all beacons
     void update(void);
+
+    // handle mavlink message
+    void handle_msg(const struct __mavlink_message &msg);
 
     // return origin of position estimate system in lat/lon
     bool get_origin(Location &origin_loc) const;
@@ -97,6 +104,9 @@ public:
 
     // return distance to beacon in meters
     float beacon_distance(uint8_t beacon_instance) const;
+
+    // return 1-sigma accuracy of the distance to beacon in meters, zero if unknown
+    float beacon_distance_accuracy(uint8_t beacon_instance) const;
 
     // return NED position of beacon in meters relative to the beacon systems origin
     Vector3f beacon_position(uint8_t beacon_instance) const;

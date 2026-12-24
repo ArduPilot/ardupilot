@@ -66,6 +66,7 @@ class ExtractFeatures(BuildScriptBase):
             ('AP_TEMPERATURE_SENSOR_{type}_ENABLED', 'AP_TemperatureSensor_(?P<type>.*)::update',),
 
             ('AP_BEACON_ENABLED', 'AP_Beacon::AP_Beacon',),
+            ('AP_BEACON_MAVLINK_ENABLED', 'AP_Beacon_MAVLink::handle_msg',),
             ('HAL_TORQEEDO_ENABLED', 'AP_Torqeedo::AP_Torqeedo'),
 
             ('HAL_NAVEKF3_AVAILABLE', 'NavEKF3::NavEKF3',),

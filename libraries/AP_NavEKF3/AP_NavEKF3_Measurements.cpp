@@ -971,9 +971,8 @@ void NavEKF3_core::readRngBcnData()
             rngBcn.lastTime_ms[index] = beacon->beacon_last_update_ms(index);
             rngBcnDataNew.time_ms = rngBcn.lastTime_ms[index] - frontend->_rngBcnDelay_ms - localFilterTimeStep_ms/2;
 
-            // set the range noise
-            // TODO the range library should provide the noise/accuracy estimate for each beacon
-            rngBcnDataNew.rngErr = frontend->_rngBcnNoise.get();
+            // set the range noise from the accuracy reported for the measurement, but not less than the configured noise
+            rngBcnDataNew.rngErr = MAX(beacon->beacon_distance_accuracy(index), frontend->_rngBcnNoise.get());
 
             // set the range measurement
             rngBcnDataNew.rng = beacon->beacon_distance(index);
@@ -1035,13 +1034,6 @@ void NavEKF3_core::readRngBcnData()
 
     // Check the buffer for measurements that have been overtaken by the fusion time horizon and need to be fused
     rngBcn.dataToFuse = rngBcn.storedRange.recall(rngBcn.dataDelayed, imuDataDelayed.time_ms);
-
-    // Correct the range beacon earth frame origin for estimated offset relative to the EKF earth frame origin
-    if (rngBcn.dataToFuse) {
-        rngBcn.dataDelayed.beacon_posNED.x += rngBcn.posOffsetNED.x;
-        rngBcn.dataDelayed.beacon_posNED.y += rngBcn.posOffsetNED.y;
-    }
-
 }
 #endif  // EK3_FEATURE_BEACON_FUSION
 

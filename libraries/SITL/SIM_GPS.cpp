@@ -183,6 +183,13 @@ const AP_Param::GroupInfo SIM::GPSParms::var_info[] = {
     // @User: Advanced
     AP_GROUPINFO("UBXMDL",    22, GPSParms, ubx_model, 0),
 
+    // @Param: UNDUL
+    // @DisplayName: GPS undulation
+    // @Description: Height of mean sea level above the WGS84 ellipsoid reported by the simulated GPS
+    // @Units: m
+    // @User: Advanced
+    AP_GROUPINFO("UNDUL",     23, GPSParms, undulation, 0),
+
     AP_GROUPEND
 };
 }
