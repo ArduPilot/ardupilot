@@ -99,14 +99,15 @@ Tools/scripts/build_bootloaders.py RPI_UAVFC   # refreshes Tools/bootloaders/
 ```
 
 `build_bootloaders.py` writes `<board>_bl.bin`, `.hex` and `.uf2`, which are
-committed, plus an `.elf`, which is not. The app hwdefs set
-`AP_BOOTLOADER_FLASHING_ENABLED 0`, so only BOOTSEL or SWD can change the
-bootloader.
+committed, plus an `.elf`, which is not. The app embeds the committed `.bin`
+and can flash it, as on STM32 boards, so commit a rebuilt bootloader before
+building the app that is to carry it. BOOTSEL and SWD work as well.
 
 The bootloader runs on core0 only (`RP_CORE1_START FALSE`); the app starts
 core1. On a cold power-up it waits `HAL_BOOTLOADER_TIMEOUT` for an uploader
 before starting the app: 3 s on Laurel and RPI_UAVFC, 15 s on Pico2. After a
-software reboot or a watchdog reset it starts the app at once. The app's
+software reboot, a watchdog reset or an unhandled exception it starts the app
+at once. The app's
 request to stay in the bootloader is a flag in WATCHDOG `SCRATCH[0]`, which
 survives every reset except power-on.
 
@@ -389,8 +390,8 @@ that the compiler hoisted out of the loop, so a core1 that arrived early spun
 for ever; the fix is in the ChibiOS submodule. Boot-test on hardware any
 change to core1's start-up timing.
 
-Core1's exception stack (`.c1_mstack`) is the same size as core0's. Its 1 KB
-process stack carries only `c1_main()`. In a `stack_overflow` internal error,
+Core1's exception stack (`.c1_mstack`) is the same size as core0's. Its
+640 byte process stack carries only `c1_main()`. In a `stack_overflow` internal error,
 line `0xFFFE` means core1's exception stack and `0xFFFF` means core0's.
 
 ### Thread placement
@@ -567,8 +568,9 @@ reads, no rate loop and no DShot frames. On RPI_UAVFC the interval between
 during boot and around arming.
 
 `AP_STORAGE_NO_WRITE_WHILE_ARMED` in `Storage.cpp` keeps parks out of flight.
-On arming it flushes the lines already queued, then writes nothing until
-disarm; stock code only defers the sector erase. Logging goes to microSD, not
+On arming it keeps writing until no line is queued, for at most one write per
+line of storage, so a line queued during that drain is written too. After that
+it writes nothing until disarm; stock code only defers the sector erase. Logging goes to microSD, not
 boot flash. Across three bdshot flights on RPI_UAVFC, `RTDT.dtMax` stayed at
 or below 1.3 ms while armed. All three boards set the define.
 
@@ -1539,8 +1541,8 @@ with W 0 black, with W 1 white; both idle low, so the camera passes through.
 | PIO clock | 75 MHz: divider 3 at 225 MHz, fractional (75.07 MHz) at 200 MHz |
 | DMA | one channel, any free, claimed on core1; DREQ PIO1 TX0; about 1.3 MB/s |
 | Interrupts | PIO1_IRQ_0 (field flag) at 7; core1's DMA vector, which runs at 2 |
-| Thread | `OSD_c1`, 1 KB stack, `PRIORITY_IO` (58), core1 |
-| Heap | about 19 KB: font 13,824 B, backend object about 3.9 KB, stack 1 KB |
+| Thread | `OSD_c1`, 768 byte stack, `PRIORITY_IO` (58), core1 |
+| Heap | about 19 KB: font 13,824 B, backend object about 3.9 KB, stack 768 B |
 | Code | the per-block path is listed in the RAMFUNC2 registry, so runs from SRAM |
 
 All of it is claimed in `init()`, only when selected; the object is mostly
