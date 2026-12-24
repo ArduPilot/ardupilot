@@ -110,7 +110,7 @@ void RCOutput::send_packet(uint8_t type, uint8_t *data, uint16_t size)
  */
 static int16_t pwm_to_esc(uint16_t pwm)
 {
-    const float p = constrain_float((pwm-1000)*0.001, 0, 1);
+    const float p = constrain_float((pwm-1000)*0.001f, 0, 1);
     return int16_t(800*p);
 }
 
