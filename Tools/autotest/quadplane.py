@@ -4817,6 +4817,72 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
         self.change_mode('QLAND')
         self.wait_disarmed(timeout=120)
 
+    def TiltrotorTransitionYawTarget(self):
+        '''check a vectored tiltrotor's yaw target does not jump at the start of a banked transition'''
+        # During the forward transition a vectored-yaw tiltrotor holds a
+        # yaw target, advanced at the coordinated-turn rate while banked.
+        # On the first call of a transition the turn rate used to be
+        # integrated over the whole time since the previous transition
+        # (or since boot), so the target jumped to an arbitrary heading.
+        # The target is logged as ANG.DesYaw.  The size of the jump
+        # depends on the hover time, so fly several transitions.
+        self.customise_SITL_commandline(
+            [],
+            model="quadplane-tilthvec",
+            wipe=True,
+        )
+        self.takeoff(40, mode='QHOVER', timeout=120)
+
+        fbwa_num = self.get_mode_from_mode_mapping('FBWA')
+        for hover_time in 7, 8, 9, 11, 12, 14:
+            self.progress("Hovering %us before transition" % hover_time)
+            self.delay_sim_time(hover_time, reason="hover before transition")
+            # bank right (nav_roll over 10 degrees) and start the transition
+            self.set_rc(1, 1750)
+            self.change_mode('FBWA')
+            self.set_rc(3, 1800)
+            self.delay_sim_time(2.5, reason="early part of transition")
+            self.set_rc(1, 1500)
+            self.set_rc(3, 1500)
+            self.change_mode('QHOVER')
+            self.wait_altitude(15, 100, relative=True, timeout=30)
+
+        self.change_mode('QLAND')
+        self.wait_disarmed(timeout=120)
+
+        # check ANG.DesYaw stays close to ANG.Yaw for the first 1.5s of
+        # each transition
+        dfreader = self.dfreader_for_current_onboard_log()
+        window_us = 1.5e6
+        transitions = []   # [start_us, max_error_deg, samples]
+        while True:
+            m = dfreader.recv_match(type=['MODE', 'ANG'])
+            if m is None:
+                break
+            if m.get_type() == 'MODE':
+                if m.Mode == fbwa_num:
+                    transitions.append([m.TimeUS, 0, 0])
+                continue
+            if not transitions:
+                continue
+            t = transitions[-1]
+            if m.TimeUS - t[0] > window_us:
+                continue
+            error = abs((m.DesYaw - m.Yaw + 180) % 360 - 180)
+            t[1] = max(t[1], error)
+            t[2] += 1
+
+        if len(transitions) != 6:
+            raise NotAchievedException("Expected 6 transitions in log, got %u" % len(transitions))
+        for (start_us, max_error, samples) in transitions:
+            self.progress("transition at %.1fs: max DesYaw error %.1f deg over %u ANG samples" %
+                          (start_us * 1e-6, max_error, samples))
+            if samples == 0:
+                raise NotAchievedException("No ANG samples at start of transition at %.1fs" % (start_us * 1e-6))
+            if max_error > 20:
+                raise NotAchievedException(
+                    "Yaw target jumped %.1f deg at start of transition at %.1fs" % (max_error, start_us * 1e-6))
+
     def TiltrotorVectoringRoll(self):
         '''check tilt-vectoring drives the tilt servos the correct way for roll'''
 
@@ -5255,6 +5321,7 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             self.LANDING_TARGET,
             self.BatteryFailsafeLandAUTORefused,
             self.QHoverPilotDescentSpeed,
+            self.TiltrotorTransitionYawTarget,
             self.TiltrotorVectoringRoll,
             self.KalaupapaCanyonRun,
             self.VTOLMissionItemTypes,
