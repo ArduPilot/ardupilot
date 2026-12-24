@@ -546,9 +546,6 @@ private:
         // should we use cross-tracking for this waypoint?
         bool crosstrack;
 
-        // in FBWA taildragger takeoff mode
-        bool fbwa_tdrag_takeoff_mode;
-
         // have we checked for an auto-land?
         bool checked_for_autoland;
 

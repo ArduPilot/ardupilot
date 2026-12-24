@@ -1053,7 +1053,7 @@ bool Plane::is_taking_off() const
         return true;
     }
 #endif
-    return control_mode->is_taking_off();
+    return control_mode->is_fixedwing_takeoff();
 }
 
 #if HAL_QUADPLANE_ENABLED
