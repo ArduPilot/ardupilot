@@ -512,6 +512,53 @@ def post_link(self):
         _upload_task = self.create_task('upload_fw_blueos', src=link_output)
         _upload_task.set_run_after(self.link_task)
 
+class param_metadata(Task.Task):
+    '''run param_parse.py for the vehicle and embed its compressed JSON in AP_ROMFS'''
+    color = 'BLUE'
+    vars = ['PYTHON', 'ROMFS_UNCOMPRESSED']
+
+    def keyword(self):
+        return 'Generating'
+
+    def __str__(self):
+        return self.outputs[1].path_from(self.generator.bld.bldnode)
+
+    def run(self):
+        import embed
+        param_parse = self.generator.bld.srcnode.find_node('Tools/autotest/param_metadata/param_parse.py')
+        cpp, xz = self.outputs
+        # param_parse.py writes apm.pdef.json and apm.pdef.json.xz into its
+        # working directory, and returns the number of documentation errors
+        ret = self.exec_command(self.env.PYTHON + [param_parse.abspath(), '--vehicle', self.generator.path.name,
+                                                   '--format', 'json', '--compress'], cwd=xz.parent.abspath())
+        if ret:
+            return ret
+        name = 'param/apm.pdef.json.xz'
+        with open(cpp.abspath(), 'wb') as out:
+            embed.write_encode(out, '#include <AP_Common/AP_Common.h>\n#include <AP_ROMFS/AP_ROMFS.h>\n\n')
+            crc, size = embed.embed_file(out, xz.abspath(), 0, name, self.env.ROMFS_UNCOMPRESSED)
+            embed.write_encode(out, f'''const AP_ROMFS::embedded_file *AP_ROMFS::vehicle_files(uint16_t &count)
+{{
+    static const embedded_file file {{ "{name}", sizeof(ap_romfs_0), {size}, {crc}, ap_romfs_0 }};
+    count = 1;
+    return &file;
+}}
+''')
+
+@feature('ap_param_metadata')
+@before_method('process_source')
+def ap_param_metadata(self):
+    '''link the vehicle's parameter metadata into its ROMFS as @ROMFS/param/apm.pdef.json.xz'''
+    outdir = self.bld.bldnode.make_node('param_metadata/' + self.program_name)
+    outdir.mkdir()
+    cpp = outdir.make_node('param_metadata.cpp')
+    # everything param_parse.py reads the documentation from
+    docs = self.bld.srcnode.ant_glob('Tools/autotest/param_metadata/*.py libraries/**/*.cpp libraries/**/*.h '
+                                     'libraries/AP_Scripting/**/*.lua')
+    docs += self.path.ant_glob('*.cpp *.h')
+    self.create_task('param_metadata', src=docs, tgt=[cpp, outdir.make_node('apm.pdef.json.xz')])
+    self.source = self.to_nodes(self.source) + [cpp]
+
 @conf
 def ap_program(bld,
                program_groups='bin',
@@ -536,6 +583,9 @@ def ap_program(bld,
         kw['defines'].extend(get_legacy_defines(bld.path.name, ap_build_type))
 
     kw['features'] = kw.get('features', []) + bld.env.AP_PROGRAM_FEATURES + ['post_link']
+
+    if bld.env.PARAM_METADATA and vehicle_binary and bld.path.find_node('Parameters.cpp'):
+        kw['features'] += ['ap_param_metadata']
 
     program_groups = Utils.to_list(program_groups)
 
