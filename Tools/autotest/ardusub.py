@@ -419,6 +419,46 @@ return update, 100
         self.context_pop()
         self.reboot_sitl()
 
+    def RadioFailsafeNeutralControls(self):
+        '''Test FS_THR_ENABLE=1 resets control_in so ALT_HOLD holds depth and level attitude'''
+        self.set_parameters({'FS_THR_ENABLE': 1, 'FS_PILOT_INPUT': 0})
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.change_mode('ALT_HOLD')
+
+        # Command descend and roll right
+        self.set_rc(3, 1300)
+        self.set_rc(2, 1700)
+        self.delay_sim_time(2, reason="descend and roll before RC loss")
+
+        # Trigger RC loss (SIM_RC_FAIL=1)
+        self.context_push()
+        self.context_collect('STATUSTEXT')
+        self.set_parameter('SIM_RC_FAIL', 1)
+        self.wait_statustext('RC Failsafe', check_context=True, timeout=10)
+
+        # Vehicle should level out and hold depth (climb ~ 0, roll ~ 0)
+        self.wait_and_maintain(
+            value_name="Climb rate",
+            target=0,
+            current_value_getter=lambda: self.assert_receive_message('VFR_HUD', timeout=5).climb,
+            accuracy=0.2,
+            minimum_duration=2,
+            timeout=10,
+        )
+        self.wait_and_maintain(
+            value_name="Roll angle (deg)",
+            target=0,
+            current_value_getter=lambda: math.degrees(self.assert_receive_message('ATTITUDE', timeout=5).roll),
+            accuracy=3,
+            minimum_duration=2,
+            timeout=10,
+        )
+        self.context_pop()
+
+        self.disarm_vehicle()
+        self.set_parameters({'SIM_RC_FAIL': 0, 'FS_THR_ENABLE': 0, 'FS_PILOT_INPUT': 1})
+
     # Tests actions and logic behind the radio failsafe
     def ThrottleFailsafe(self):
         '''Test RC and RC Failsafe'''
@@ -2177,6 +2217,7 @@ return update, 100
             self.MANUAL_CONTROL,
             self.LostManualControl,
             self.ThrottleFailsafe,
+            self.RadioFailsafeNeutralControls,
             self.AltitudeHold,
             self.Surftrak,
             self.SimTerrainSurftrak,
