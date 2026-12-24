@@ -193,7 +193,7 @@ def sym_size(syms, name):
 
 
 class Entry:
-    def __init__(self, reg, idx, path, name, size, active, programs):
+    def __init__(self, reg, idx, path, name, size, active, programs, condition=""):
         self.reg = reg
         self.idx = idx
         self.path = path
@@ -202,6 +202,8 @@ class Entry:
         self.active = active
         # the programs a "[<program>,...]" entry is placed in, or None for all
         self.programs = programs
+        # its "[needs X]", "[unless X]", "[without X]" or "[inlinable]" marker, or ""
+        self.condition = condition
 
 
 def load_registries():
@@ -217,7 +219,7 @@ def load_registries():
                 continue
             path, rest = body.split("|", 1)
             path = path.strip()
-            if not re.fullmatch(r"\(archive\)|[\w./+-]+", path):
+            if not re.fullmatch(r"\(archive\)|\(profiled\)|[\w./+-]+", path):
                 continue
             sym, _, comment = rest.partition("#")
             sym = re.sub(r"\s+", "", sym)
@@ -226,9 +228,10 @@ def load_registries():
             # comment other than [inlinable]
             programs = {p for tag in re.findall(r"\[([A-Za-z_][\w,-]*)\]", comment) if tag != "inlinable"
                         for p in tag.split(",")}
+            cond = re.search(r"\[(?:(?:needs|unless|without) \w+|inlinable)\]", comment)
             if sym:
                 entries.append(Entry(reg, idx, path, sym, int(m.group(1)) if m else None, active,
-                                     programs or None))
+                                     programs or None, cond.group(0) if cond else ""))
     return lines, entries
 
 
@@ -419,6 +422,8 @@ class Plan:
         self.budget = sum(e.size or 0 for e in stale)
         # the programs what goes in is placed for, or None for all
         self.programs = None
+        # the condition marker of an entry moved between banks
+        self.condition = ""
 
     def take_programs(self):
         """Place what goes in for the programs of what it replaces: all of them if
@@ -427,7 +432,8 @@ class Plan:
         self.programs = None if not sets or any(s is None for s in sets) else set().union(*sets)
 
     def marker(self):
-        return f" [{','.join(sorted(self.programs))}]" if self.programs else ""
+        return (f" {self.condition}" if self.condition else "") + \
+            (f" [{','.join(sorted(self.programs))}]" if self.programs else "")
 
     def fill(self, cands, slack):
         used = 0
@@ -552,6 +558,7 @@ def plan_bank_overflow(reg, over, entries, syms):
     out_plan = Plan(reg, [entry], f"moved to {RAMFUNC2}, as this bank overflowed by {over} B")
     in_plan = Plan(RAMFUNC2, [], f"moved here from {reg}, which overflowed by {over} B")
     in_plan.programs = entry.programs
+    in_plan.condition = entry.condition
     in_plan.add.append((name, entry.path, size, "moved"))
     return [out_plan, in_plan]
 
@@ -612,8 +619,9 @@ def fix_names(buildroot, prefix, slack, write, program):
     return plans, manual
 
 
-def configured_board():
-    cache = ROOT / "build/c4che/_cache.py"
+def configured_board(buildroot):
+    # waf keeps its cache beside the board directories, wherever --out put them
+    cache = buildroot.parent / "c4che/_cache.py"
     m = re.search(r"^BOARD = '([^']+)'", cache.read_text(), re.M) if cache.is_file() else None
     return m.group(1) if m else None
 
@@ -659,7 +667,7 @@ def verify(elf, buildroot, prefix):
 
 
 def build_loop(args, buildroot):
-    board = configured_board()
+    board = configured_board(buildroot)
     if board != args.board:
         sys.exit(f"waf is configured for {board}: run ./waf configure --board {args.board} first")
     for _ in range(MAX_BUILDS):
