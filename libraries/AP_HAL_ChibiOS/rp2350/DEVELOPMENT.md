@@ -1110,8 +1110,8 @@ and the `RP2350` blocks of `UARTDriver.cpp`).
   a permanent BREAK whose interrupts starve USB.
 - Inversion is INOVER/OUTOVER on the pad. Parity and stop bits on a running
   port go through `sio_apply_framing()`, so SBUS out works here.
-  `OPTION_SWAP` is refused and RS-485 DE falls back to none.
-  `OPTION_HDPLEX` is accepted and ignored: half duplex needs a PIO UART.
+  `OPTION_SWAP`, `OPTION_HDPLEX` and every pull but RX pull-up are refused:
+  half duplex needs a PIO UART. RS-485 DE falls back to none.
 - DMA channel numbers in `hwdef.h` are advisory. SPI and ADC take
   `RP_DMA_CHANNEL_ID_ANY` and start first, so the UART falls back to any
   channel (TREQ selects the peripheral) and to non-DMA if none is free;
@@ -1144,7 +1144,7 @@ cycles a bit, divider from the runtime `clk_sys`, 512-byte rings, no DMA.
 - One vector per port serves errors, RX and TX, from Scratch X on core0,
   sharing a per-port spinlock with callers on either core.
 - `uart_rx_sbus` (8E2, parity skipped) is used for `OPTION_RXINV` at 100000
-  baud; the ISR then passes on only 25-byte frames that start with 0x0F
+  baud, or 200000 for FastSBUS; the ISR then passes on only 25-byte frames that start with 0x0F
   after a 2 ms gap and have a clear top flags nibble. FPort and other
   inverted 8N1 use the normal program.
 - No parity on transmit (`_write()` sends nothing and warns once, so SBUS
