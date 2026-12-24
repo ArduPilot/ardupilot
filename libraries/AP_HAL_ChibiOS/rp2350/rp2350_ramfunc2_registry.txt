@@ -798,6 +798,7 @@ modules/picolibc/libc/machine/arm/memcmp.c|memcmp  # 32 B
 # update_rpm belongs here rather than Scratch Y because core0 reads ESC telemetry state for
 # logging and GCS telemetry, and Scratch Y punishes any core0 access.
 libraries/AP_HAL_ChibiOS/RCOutput.cpp|ChibiOS::RCOutput::rcout_thread  # 236 B
+libraries/AP_HAL_ChibiOS/RCOutput.cpp|ChibiOS::RCOutput::dshot_wait_ready  # 92 B [needs HAL_DSHOT_ENABLED]
 libraries/AP_HAL_ChibiOS/RCOutput.cpp|ChibiOS::RCOutput::dshot_collect_dma_locks  # 168 B
 libraries/AP_HAL_ChibiOS/RCOutput.cpp|ChibiOS::RCOutput::trigger_groups  # 116 B
 libraries/AP_ESC_Telem/AP_ESC_Telem.cpp|AP_ESC_Telem::update_rpm  # 124 B
