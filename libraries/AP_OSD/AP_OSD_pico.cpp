@@ -838,6 +838,11 @@ void AP_OSD_pico::core1_thread(void)
         // timeout covers a missed field flag
         chEvtWaitAnyTimeout(EVENT_MASK(0), chTimeMS2I(100));
     }
+
+    // start_scanout() gave up waiting while this was starting. The vector is
+    // enabled on this core only, so it is given back from here
+    nvicDisableVector(RP_PIO1_IRQ_0_NUMBER);
+    release();
 }
 
 bool AP_OSD_pico::start_scanout(bool pal)
