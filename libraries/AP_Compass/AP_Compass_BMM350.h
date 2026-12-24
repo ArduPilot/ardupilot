@@ -26,6 +26,9 @@
 
 #include "AP_Compass.h"
 #include "AP_Compass_Backend.h"
+#ifdef MSPM0_CHIBIOS
+#include <AP_HAL_ChibiOS/MSPM0/BMM350Recovery.h>
+#endif
 
 #define BMM350_I2C_ADDR_MIN 0x14
 #define BMM350_I2C_ADDR_MAX 0x17
@@ -39,6 +42,10 @@ public:
                                      enum Rotation rotation);
 
     static constexpr const char *name = "BMM350";
+#ifdef MSPM0_CHIBIOS
+    static AP_Compass_Backend *discover(uint8_t occupied);
+    void read() override;
+#endif
 
 private:
     AP_Compass_BMM350(AP_HAL::Device &dev,
@@ -96,6 +103,14 @@ private:
     bool init();
     void timer();
     bool read_otp_data();
+    void decode_otp(const uint16_t *otp_data);
+    bool attach();
+#ifdef MSPM0_CHIBIOS
+    MSPM0::BMM350Recovery recovery;
+    uint8_t failures = 0;
+    uint8_t samples = 0;
+    void recover();
+#endif
     bool wait_pmu_cmd_ready(const uint8_t cmd, const uint32_t timeout);
     bool mag_reset_and_wait();
     bool set_power_mode(const enum power_mode mode);

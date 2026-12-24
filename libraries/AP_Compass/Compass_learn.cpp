@@ -102,14 +102,6 @@ bool Compass::instance_is_unrotated(uint8_t i) const
     return (enum Rotation)state.orientation.get() == ROTATION_NONE;
 }
 
-uint32_t Compass::get_dev_id(uint8_t i) const
-{
-    if (i >= COMPASS_MAX_INSTANCES) {
-        return 0;
-    }
-    return uint32_t(_get_state(Priority(i)).dev_id.get());
-}
-
 /*
   save any compass offsets the EKF has learned.  Called on disarm.
  */
