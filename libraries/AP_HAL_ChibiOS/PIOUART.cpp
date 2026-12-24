@@ -879,14 +879,17 @@ void PIORXDriver::_end()
         return;
     }
     _stop();
-    nvicDisableVector(cfg().irq_num);
 
-    _active_baud = 0;
-    _active_rxinv = false;
-    _active_hdplex = false;
-    _active_stop_bits = 0;
-    _sbus_rx_prog = false;
-    _hd_enabled = false;
+    const uint32_t basepri = _lock_thread();
+    // another thread may have opened the port again since _stop()
+    if (!_initialized) {
+        nvicDisableVector(cfg().irq_num);
+        _active_baud = 0;
+        _active_rxinv = false;
+        _active_hdplex = false;
+        _active_stop_bits = 0;
+    }
+    _unlock_thread(basepri);
 }
 
 void PIORXDriver::_flush()
