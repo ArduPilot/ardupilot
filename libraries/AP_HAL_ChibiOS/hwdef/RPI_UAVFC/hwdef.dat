@@ -177,16 +177,14 @@ define HAL_BUZZER_NOMINAL_FREQ_HZ 4000
 
 # Regulator enables.  Each drives the EN pin of an MP4334 buck directly, with
 # a pull-down holding the rail off when the pin is low or floating, so both are
-# active HIGH.  On the supported final revision GPIO18 is the 5V rail and
-# GPIO19 the 9V rail (VID connector); an earlier revision had the two swapped,
-# which is where the opposite mapping in the notes came from.
+# active HIGH.  GPIO18 is the 9V rail (VID connector) and GPIO19 the 5V rail,
+# as on the R3 and R4 schematics and checked by switching each relay on a board.
+# The vendor GPIO assignment sheet has the two the other way round.
 # Both rails are enabled from boot, which is what RELAY2_DEFAULT and
 # RELAY3_DEFAULT below ask for anyway; declaring the level here only decides
 # whether the pad starts enabled or is raised a moment later by AP_Relay.
-# RELAY3 has not yet been seen to switch the 9V rail on this revision - see
-# rp2350/DEVELOPMENT.md, and do not infer an active-low enable from that.
-PA18 BEC_5V_EN OUTPUT HIGH GPIO(81)
-PA19 BEC_9V_EN OUTPUT HIGH GPIO(82)
+PA18 BEC_9V_EN OUTPUT HIGH GPIO(81)
+PA19 BEC_5V_EN OUTPUT HIGH GPIO(82)
 
 define RELAY2_PIN_DEFAULT 81
 define RELAY3_PIN_DEFAULT 82

@@ -38,8 +38,8 @@ so do not take pin numbers from it.
 | 14 | GP3 spare pad | Output 7, PWM7_A, through a 27 ohm resistor |
 | 16 | PIO UART1 TX | SERIAL4, VID connector |
 | 17 | PIO UART1 RX | SERIAL4, VID connector |
-| 18 | 5 V rail enable | RELAY2, on at boot |
-| 19 | 9 V rail enable | RELAY3, on at boot, feeds the VID connector |
+| 18 | 9 V rail enable | RELAY2, on at boot, feeds the VID connector |
+| 19 | 5 V rail enable | RELAY3, on at boot |
 | 21 | `OSD_W` | Analog OSD output |
 | 22 | `OSD_EN` | Analog OSD enable |
 | 23 | `OSD_SYNC` | Analog OSD sync input |
@@ -104,5 +104,5 @@ tied to ground. No LED is fitted on the board.
 ## Regulator enables
 
 Both enables drive an MP4334 EN pin with a pull-down, so they are active
-high and the rail is off while the pin is low or floating. An earlier board
-revision had GPIO18 and GPIO19 the other way round.
+high and the rail is off while the pin is low or floating. The vendor GPIO
+assignment sheet has GPIO18 and GPIO19 the other way round.

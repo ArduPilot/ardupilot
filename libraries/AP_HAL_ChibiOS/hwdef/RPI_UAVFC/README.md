@@ -164,10 +164,10 @@ SmartAudio v2 VTX.
 
 ## VTX power control
 
-The 9 V rail on the VID connector is switched by GPIO19 (RELAY3), and the 5
-V peripheral rail by GPIO18 (RELAY2). Both are on by default. Switching
-them from software has not yet been confirmed at the regulators, so check
-with a meter before relying on it.
+The 9 V rail on the VID connector is switched by GPIO18 (RELAY2), and the 5
+V peripheral rail by GPIO19 (RELAY3). Both are on by default. Use RELAY2 to
+switch video power: RELAY3 cuts the 5 V to everything on the peripheral
+rail.
 
 ## Logging
 
