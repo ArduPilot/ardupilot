@@ -278,6 +278,9 @@ void AP_AHRS::update_configured_ekf_type()
     const auto new_type = _configured_ekf_type();
     auto *new_backend = backend_for_type(new_type);
     if (new_backend != nullptr) {
+        if (new_type != state.configured_ekf_type) {
+            configured_ekf_has_initialised = false;
+        }
         state.configured_ekf_type = new_type;
         configured_backend = new_backend;
         configured_estimates = estimates_for_type(new_type);
@@ -593,6 +596,13 @@ void AP_AHRS::update(bool skip_ins_update)
     configured_backend->update();
     *configured_estimates = {};
     configured_backend->get_results(*configured_estimates);
+    // the EKFs clear their initalized flag whenever they are
+    // unhealthy; latch it here so the "uninitialised" flags we send
+    // mean "never healthy since it started":
+    if (configured_estimates->filter_status_valid &&
+        configured_estimates->filter_status.flags.initalized) {
+        configured_ekf_has_initialised = true;
+    }
     // if we don't have an origin, maybe set one:
     try_set_common_origin(*configured_backend, *configured_estimates);
 
@@ -1690,7 +1700,7 @@ void AP_AHRS::send_ekf_status_report(GCS_MAVLINK &link) const
     if (configured_estimates->filter_status.flags.pred_horiz_pos_abs) {
         flags |= EKF_PRED_POS_HORIZ_ABS;
     }
-    if (!configured_estimates->filter_status.flags.initalized) {
+    if (!configured_ekf_has_initialised) {
         flags |= EKF_UNINITIALIZED;
     }
     if (configured_estimates->filter_status.flags.gps_glitching) {
@@ -1758,7 +1768,7 @@ void AP_AHRS::send_estimator_status(GCS_MAVLINK &link) const
     if (status.flags.gps_glitching) {
         flags |= ESTIMATOR_GPS_GLITCH;
     }
-    if (!status.flags.initalized) {
+    if (!configured_ekf_has_initialised) {
         flags |= ESTIMATOR_UNINITIALIZED;
     }
 

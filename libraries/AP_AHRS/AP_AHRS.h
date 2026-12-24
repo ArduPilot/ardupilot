@@ -1129,6 +1129,9 @@ private:
     // indicated by parameter values
     AP_AHRS_Backend *configured_backend;
     AP_AHRS_Backend::Estimates *configured_estimates;
+    // true once the configured backend has reported itself
+    // initialised; cleared when the configured EKF type changes
+    bool configured_ekf_has_initialised;
 
     // active_backend is the backend which is currently providing
     // results (e.g. this may be a fallback estimator if the
