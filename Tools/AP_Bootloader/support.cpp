@@ -232,8 +232,10 @@ bool flash_func_erase_apparea_fast(bool force)
     const uint32_t PAGE_SIZE = stm32_flash_getpagesize(flash_base_page);
     const uint32_t BLOCK_SIZE = 64U * 1024U;
     const uint32_t PAGES_PER_BLOCK = BLOCK_SIZE / PAGE_SIZE;
+    // num_pages counts from flash_base_page
+    const uint32_t end_page = flash_base_page + num_pages;
 
-    for (uint32_t i = flash_base_page; i + PAGES_PER_BLOCK <= (uint32_t)num_pages; i += PAGES_PER_BLOCK) {
+    for (uint32_t i = flash_base_page; i + PAGES_PER_BLOCK <= end_page; i += PAGES_PER_BLOCK) {
         if (!force && stm32_flash_ispageerased(i) && stm32_flash_ispageerased(i + PAGES_PER_BLOCK - 1)) {
             continue;
         }
