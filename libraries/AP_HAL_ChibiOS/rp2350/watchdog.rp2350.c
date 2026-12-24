@@ -156,7 +156,9 @@ void rp2350_watchdog_save(const uint32_t *data, uint32_t nwords)
     for (uint32_t i = 0U; i < nwords; i++) {
         wd_persist_buf.data[i] = data[i];
     }
-    /* Write magic last so a partial write leaves an invalid header. */
+    /* Magic last, so a first save cut short is not taken as valid. Later saves
+     * leave it set: a reset during one restores a mix of two consecutive
+     * saves, which is better than restoring nothing. */
     wd_persist_buf.magic = RP2350_WD_PERSIST_MAGIC;
 }
 
