@@ -1965,6 +1965,8 @@ INCLUDE common.ld
                 if int(dev[7:]) != pio_idx:
                     self.error("%s: PIOUARTs must be numbered from 0 in SERIAL_ORDER order, expected PIOUART%u" %
                                (dev, pio_idx))
+                if pio_idx > 3:
+                    self.error("%s: PIORXDriver supports at most four PIOUARTs" % dev)
                 f.write(
                     '#define HAL_SERIAL%s_DRIVER ChibiOS::PIORXDriver serial%sDriver(%u)\n'
                     % (idx, idx, pio_idx))
@@ -2146,6 +2148,13 @@ INCLUDE common.ld
                     tx_label = dev + '_TX'
                     ua_af = self.bylabel[tx_label].af if tx_label in self.bylabel else None
                     rp_uart_funcsel = ua_af if ua_af else 2
+                    rx_label = dev + '_RX'
+                    rx_af = self.bylabel[rx_label].af if rx_label in self.bylabel else None
+                    # the driver has one FUNCSEL for both pins, and takes line 0 to mean no pin
+                    if ua_af and rx_af and ua_af != rx_af:
+                        self.error("%s: TX and RX need the same FUNCSEL (%u and %u)" % (dev, ua_af, rx_af))
+                    if tx_label in self.bylabel and self.bylabel[tx_label].portpin == 'PA0':
+                        self.error("%s: UART TX on GPIO0 is not supported" % dev)
                 if have_low_noise:
                     low_noise = 'false'
                     rx_port = dev + '_RX'
