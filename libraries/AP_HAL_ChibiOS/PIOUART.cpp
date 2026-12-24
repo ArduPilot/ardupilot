@@ -1098,14 +1098,16 @@ bool PIORXDriver::_set_options(uint16_t options)
 }
 
 /*
-  Stop bits reach the wire through Y in the transmit program, so a change only
-  takes effect at the next _begin(). AP_SmartAudio sets this before it calls
-  begin() from its own thread, which is the order that matters; a later change
-  on a running port is picked up by the guard in _begin().
+  Stop bits reach the wire through Y in the transmit program, which only
+  _begin() loads, so a change on a running port goes back through it. With no
+  change its guard returns at once.
  */
 void PIORXDriver::_set_stop_bits(int n)
 {
     _stop_bits = (n >= 2) ? 2 : 1;
+    if (_initialized) {
+        _begin(_active_baud, 0, 0);
+    }
 }
 
 bool PIORXDriver::wait_timeout(uint16_t n, uint32_t timeout_ms)

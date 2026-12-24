@@ -1143,7 +1143,7 @@ cycles a bit, divider from the runtime `clk_sys`, 512-byte rings, no DMA.
   Nothing blocks. `tx_pending()` covers ring, FIFO and SM back at `pull`.
 - One vector per port serves errors, RX and TX, from Scratch X on core0,
   sharing a per-port spinlock with callers on either core.
-- A change of rate or options restarts the port through `_stop()`,
+- A change of rate, options or stop bits restarts the port through `_stop()`,
   which drops what is queued both ways. The rings are sized once.
 - `uart_rx_sbus` (8E2, parity skipped) is used for `OPTION_RXINV` at 100000
   baud, or 200000 for FastSBUS; the ISR then passes on only 25-byte frames that start with 0x0F
