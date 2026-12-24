@@ -59,7 +59,7 @@ public:
 
     uint32_t bw_in_bytes_per_second() const override
     {
-        return 10*1024;
+        return (_baudrate > 0) ? (_baudrate / 10) : (10 * 1024);
     }
 
     /*
@@ -79,9 +79,9 @@ public:
 
 private:
     bool _initialized;
-    const size_t TX_BUF_SIZE = 1024;
-    const size_t RX_BUF_SIZE = 1024;
-    uint8_t _buffer[32];
+    const size_t TX_BUF_SIZE = 4096;
+    const size_t RX_BUF_SIZE = 4096;
+    uint8_t _buffer[128];
     ByteBuffer _readbuf{0};
     ByteBuffer _writebuf{0};
     Semaphore _write_mutex;
