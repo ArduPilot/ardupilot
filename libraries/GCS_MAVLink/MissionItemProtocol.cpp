@@ -6,6 +6,10 @@
 
 #include "GCS.h"
 
+#if CONFIG_HAL_BOARD == HAL_BOARD_SITL
+#include <stdlib.h>
+#endif // CONFIG_HAL_BOARD == HAL_BOARD_SITL
+
 void MissionItemProtocol::init_send_requests(GCS_MAVLINK &_link,
                                              const mavlink_message_t &msg,
                                              const int16_t _request_first,
@@ -56,6 +60,10 @@ bool MissionItemProtocol::mavlink2_requirement_met(const GCS_MAVLINK &_link, con
 // cancelled an existing upload:
 bool MissionItemProtocol::cancel_upload(const GCS_MAVLINK &_link, const mavlink_message_t &msg)
 {
+    if (finishing) {
+        send_mission_ack(_link, msg, MAV_MISSION_DENIED);
+        return false;
+    }
     if (receiving) {
         // someone is already uploading a mission.  If we are
         // receiving from someone then we will allow them to restart -
@@ -268,6 +276,11 @@ void MissionItemProtocol::handle_mission_item(const mavlink_message_t &msg, cons
         return;
     }
 
+    if (finishing) {
+        // a repeat of the last item while the result is awaited
+        return;
+    }
+
     // check if this is the requested waypoint
     if (cmd.seq != request_i) {
         send_mission_ack(msg, MAV_MISSION_INVALID_SEQUENCE);
@@ -323,6 +336,13 @@ void MissionItemProtocol::handle_mission_item(const mavlink_message_t &msg, cons
 void MissionItemProtocol::transfer_is_complete(const GCS_MAVLINK &_link, const mavlink_message_t &msg)
 {
     const MAV_MISSION_RESULT result = complete(_link);
+    if (result == MAV_MISSION_ACCEPTED && complete_pending()) {
+        // the answer is sent from update() when the backend is done
+        finishing = true;
+        finish_latched = false;
+        finish_start_ms = AP_HAL::millis();
+        return;
+    }
     send_mission_ack(_link, msg, result);
     free_upload_resources();
     receiving = false;
@@ -391,8 +411,41 @@ void MissionItemProtocol::update()
         INTERNAL_ERROR(AP_InternalError::error_t::gcs_bad_missionprotocol_link);
         return;
     }
-    // stop waypoint receiving if timeout
     const uint32_t tnow = AP_HAL::millis();
+    if (finishing) {
+        if (!finish_latched) {
+            MAV_MISSION_RESULT result = complete_poll();
+            if (result == FINISHING && tnow - finish_start_ms > finish_timeout_ms) {
+                result = MAV_MISSION_ERROR;
+            }
+            if (result == FINISHING) {
+                return;
+            }
+            // keep the answer until there is room to send it
+            finish_result = result;
+            finish_latched = true;
+        }
+        const MAV_MISSION_RESULT result = finish_result;
+        const mavlink_channel_t chan = link->get_chan();
+        if (!HAVE_PAYLOAD_SPACE(chan, MISSION_ACK)) {
+            return;
+        }
+#if CONFIG_HAL_BOARD == HAL_BOARD_SITL
+        // test fault: no room for the ACK until this long after finishing began
+        const char *hold = getenv("SITL_MISSION_ACK_HOLD_MS");
+        if (hold != nullptr && tnow - finish_start_ms < strtoul(hold, nullptr, 10)) {
+            return;
+        }
+#endif // CONFIG_HAL_BOARD == HAL_BOARD_SITL
+        mavlink_msg_mission_ack_send(chan, dest_sysid, dest_compid, result, mission_type());
+        finishing = false;
+        finish_latched = false;
+        free_upload_resources();
+        receiving = false;
+        link = nullptr;
+        return;
+    }
+    // stop waypoint receiving if timeout
     if (tnow - timelast_receive_ms > upload_timeout_ms) {
         receiving = false;
         timeout();
