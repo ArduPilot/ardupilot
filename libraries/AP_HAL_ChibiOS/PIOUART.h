@@ -216,6 +216,8 @@ private:
     static const InstanceConfig _cfg_table[PIO_NUM_INSTANCES];
     static PIORXDriver          *_instances[PIO_NUM_INSTANCES];
     static bool                  _pgm_loaded[2];   // [0]=PIO0, [1]=PIO1
+    // held while a PIO block is set up, as two ports share each one
+    static HAL_Semaphore         _block_setup_sem;
 
     const uint8_t _instance;
     bool  _initialized;

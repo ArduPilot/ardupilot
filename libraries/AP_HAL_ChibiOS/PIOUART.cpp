@@ -48,6 +48,7 @@ static inline uint32_t pio_tx_level(PIO_TypeDef *pio, uint8_t sm)
 
 PIORXDriver *PIORXDriver::_instances[PIO_NUM_INSTANCES];
 bool         PIORXDriver::_pgm_loaded[2];
+HAL_Semaphore PIORXDriver::_block_setup_sem;
 
 
 // InstanceConfig: pin numbers from hwdef.h PIORXDRIVERn_TX/RX_PIN defines
@@ -284,6 +285,8 @@ void PIORXDriver::_configure_gpio(uint8_t pin, bool is_output)
 bool PIORXDriver::_upload_programs()
 {
     const uint8_t pio_idx = (cfg().pio == PIO0) ? 0U : 1U;
+    // stopping the block below must not stop a port already running on it
+    WITH_SEMAPHORE(_block_setup_sem);
     if (_pgm_loaded[pio_idx]) {
         return true;
     }
