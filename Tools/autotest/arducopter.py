@@ -4632,6 +4632,46 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.assert_estimator_status_matches_ekf_status_report()
         self.do_RTL()
 
+    def EstimatorUninitialisedLatched(self):
+        '''check the uninitialised flags stay clear once the EKF has been healthy'''
+        # without GPS the EKF is in constant-position mode on the
+        # ground, where a large position innovation makes it unhealthy:
+        self.context_push()
+        self.set_parameter("GPS1_TYPE", 0)
+        self.reboot_sitl()
+        self.set_message_rate_hz('EKF_STATUS_REPORT', 10)
+        self.set_message_rate_hz('ESTIMATOR_STATUS', 10)
+        self.wait_ekf_flags(mavutil.mavlink.EKF_ATTITUDE, mavutil.mavlink.EKF_UNINITIALIZED, timeout=60)
+        # just after alignment the EKF explains a horizontal
+        # accelerometer bias as a tilt (3 m/s/s is about 18 degrees of
+        # pitch) and stays healthy; once its attitude has converged the
+        # bias moves its position instead:
+        self.delay_sim_time(20, "EKF attitude to converge")
+
+        # an accelerometer bias moves the EKF's position away from the
+        # position it is holding:
+        self.set_parameters({
+            "SIM_ACC1_BIAS_X": 3,
+            "SIM_ACC2_BIAS_X": 3,
+            "SIM_ACC3_BIAS_X": 3,
+        })
+        for (msg_type, attitude_bit, uninitialised_bit) in [
+                ('EKF_STATUS_REPORT', mavutil.mavlink.EKF_ATTITUDE, mavutil.mavlink.EKF_UNINITIALIZED),
+                ('ESTIMATOR_STATUS', mavutil.mavlink.ESTIMATOR_ATTITUDE, mavutil.mavlink.ESTIMATOR_UNINITIALIZED),
+        ]:
+            m = self.assert_receive_message(
+                msg_type,
+                condition=f"{msg_type}.flags & {attitude_bit} == 0",
+                timeout=30,
+                verbose=True,
+            )
+            if m.flags & uninitialised_bit:
+                raise NotAchievedException(
+                    f"{msg_type} reports uninitialised after the EKF was healthy (flags=0x{m.flags:x})")
+
+        self.context_pop()
+        self.reboot_sitl()
+
     def GPSGlitchAuto(self, timeout=180):
         '''fly mission and test reaction to gps glitch'''
         # set-up gps glitch array
@@ -24508,6 +24548,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.MaxAltFenceAvoid,
             self.GPSGlitchLoiter2,
             self.EstimatorStatus,
+            self.EstimatorUninitialisedLatched,
             self.SuperSimpleCircle,
             self.MagFail,
             self.LoiterNoCompassYaw,
