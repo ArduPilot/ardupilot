@@ -1441,8 +1441,7 @@ void RCOutput::set_output_mode(uint32_t mask, const enum output_mode mode)
           DShot and serial LED both come out of the PIO on this chip rather
           than a timer DMAR burst, so the group's UP DMA has nothing to do
           with either - requiring one here downgrades the request to plain PWM
-          before set_group_mode() can reach the PIO path. Serial ESC
-          passthrough does still need a DMA and is still refused.
+          before set_group_mode() can reach the PIO path.
 
           mode_requires_dma() itself is deliberately left alone: set_freq_group()
           uses it to skip the PWM clock setup, which is still the right thing

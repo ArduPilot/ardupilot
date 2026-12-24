@@ -824,10 +824,9 @@ bool RCOutput::setup_group_DMA(pwm_group &group, uint32_t bitrate, uint32_t bit_
 {
     /*
       This sets up a timer-driven DMAR burst, which RP2350 has no equivalent
-      of. DShot is driven from the PIO instead, see RCOutput_pico.cpp. The
-      other two callers - serial LED output and serial ESC passthrough - are
-      not supported on this chip either, so failing here is the honest answer
-      rather than leaving them half-configured.
+      of. DShot and serial LEDs are driven from the PIO instead, and ESC
+      passthrough from the CPU, see RCOutput_pico_serial.cpp, so nothing that
+      works on this chip needs this to succeed.
      */
     (void)group; (void)bitrate; (void)bit_width; (void)active_high;
     (void)buffer_length; (void)pulse_time_us; (void)at_least_freq;
