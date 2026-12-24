@@ -715,14 +715,24 @@ void Tiltrotor::bicopter_output(void)
  */
 void Tiltrotor::update_yaw_target(void)
 {
-    uint32_t now = AP_HAL::millis();
-    if (now - transition_yaw_set_ms > 100 ||
+    const uint32_t now = AP_HAL::millis();
+    const uint32_t dt_ms = now - transition_yaw_set_ms;
+    transition_yaw_set_ms = now;
+
+    // not called for a while: this is the start of a transition
+    const bool transition_started = dt_ms > 100;
+    if (transition_started ||
         !is_zero(quadplane.get_pilot_input_yaw_rate_cds())) {
         // lock initial yaw when transition is started or when
         // pilot commands a yaw change. This allows us to track
         // straight in transitions for tilt-vectored planes, but
         // allows for turns when level transition is not wanted
         transition_yaw_cd = quadplane.ahrs.yaw_sensor;
+    }
+    if (transition_started) {
+        // dt_ms is the time since the previous transition (or since
+        // boot); don't integrate the turn rate over it
+        return;
     }
 
     /*
@@ -732,13 +742,12 @@ void Tiltrotor::update_yaw_target(void)
     float aspeed;
     bool have_airspeed = quadplane.ahrs.airspeed_EAS(aspeed);
     if (have_airspeed && labs(plane.nav_roll_cd)>1000) {
-        float dt = (now - transition_yaw_set_ms) * 0.001;
+        float dt = dt_ms * 0.001;
         // calculate the yaw rate to achieve the desired turn rate
         const float airspeed_min = MAX(plane.aparm.airspeed_min,5);
         const float yaw_rate_cds = fixedwing_turn_rate(plane.nav_roll_cd*0.01, MAX(aspeed,airspeed_min))*100;
         transition_yaw_cd += yaw_rate_cds * dt;
     }
-    transition_yaw_set_ms = now;
 }
 
 
