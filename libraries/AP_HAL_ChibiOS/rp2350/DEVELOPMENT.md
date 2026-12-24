@@ -1692,9 +1692,8 @@ which is not in the tree, and it wins over the vendor GPIO assignment
 sheet. The sheet lists the ESC channels ascending, but the connector is
 wired descending, DSHOT1 on GPIO9 to DSHOT4 on GPIO6, so PWM1-2 sit on slice
 4 and PWM3-4 on slice 3. It also names an ICM42688P and DPS310 where the
-schematic has an ICM-56686 and DPS368. Its regulator enables are right for
-the final revision, GPIO18 for 5 V and GPIO19 for 9 V; an earlier revision
-had them swapped and is not supported. SWD is on dedicated pins. The
+schematic has an ICM-56686 and DPS368, and has the regulator enables
+swapped: GPIO18 is 9 V and GPIO19 is 5 V. SWD is on dedicated pins. The
 Spare IO pads GP1-GP3, GPIO12-14, are PWM outputs 5-7 on slices 6 and 7,
 and the LED connector is output 8.
 Left unbound: GPIO27 (IMU CLKIN), and by default GPIO5 (ESC telemetry) and
@@ -1793,13 +1792,12 @@ reads. The fallback is a Lua `BATT_MONITOR` 29 model from eRPM,
 `I = 0.5 + 9.0e-4 * SUM (RPM/1000)^3` amps, fitted on the Evoque F5.
 `HAL_BATT_VOLT_SCALE` 11.1 is measured against a bench supply.
 
-VTX power: GPIO18 (5 V, `RELAY2`, GPIO 81) and GPIO19 (9 V to the VID
-connector, `RELAY3`, GPIO 82) each drive an MP4334 EN pin with a pull-down,
-so both are active high. Both are `OUTPUT HIGH` with `RELAYn_DEFAULT` 1, on
-from boot; the bootloader holds them low. `RELAY3` has not been seen to
-switch the 9 V rail. Meter GPIO19 and the EN pin while toggling it before
-concluding anything about polarity; `MAV_CMD_DO_SET_RELAY` counts from 0,
-so `RELAY3` is instance 2.
+VTX power: GPIO18 (9 V to the VID connector, `RELAY2`, GPIO 81) and GPIO19
+(5 V, `RELAY3`, GPIO 82) each drive an MP4334 EN pin with a pull-down, so
+both are active high. Both are `OUTPUT HIGH` with `RELAYn_DEFAULT` 1, on
+from boot; the bootloader holds them low. Each relay was seen to switch its
+own rail on the bench. `MAV_CMD_DO_SET_RELAY` counts from 0, so `RELAY2` is
+instance 1.
 
 ### Laurel
 
