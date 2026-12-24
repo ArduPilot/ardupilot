@@ -230,6 +230,7 @@ public:
 
         k_param_vehicle = 257, // vehicle common block of parameters
         k_param__gcs = 258,
+        k_param_rtl_options,
         };
 
     AP_Int16    format_version;
@@ -260,6 +261,9 @@ public:
     AP_Int8     fs_crash_check;
     AP_Int8     fs_ekf_action;
     AP_Float    fs_ekf_thresh;
+
+    // RTL mode options
+    AP_UInt32   rtl_options;
 
     // driving modes
     //

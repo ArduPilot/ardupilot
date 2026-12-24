@@ -39,7 +39,8 @@ const AP_Param::GroupInfo AP_SmartRTL::var_info[] = {
     // @Param: OPTIONS
     // @DisplayName: SmartRTL options
     // @Description: Bitmask of SmartRTL options.
-    // @Bitmask: 2:Ignore pilot yaw
+    // @Bitmask{Copter}: 2:Ignore pilot yaw
+    // @Bitmask{Rover}: 0:Switch to Hold on arrival
     // @User: Standard
     AP_GROUPINFO("OPTIONS", 2, AP_SmartRTL, _options, 0),
 
@@ -910,5 +911,11 @@ bool AP_SmartRTL::loops_overlap(const prune_loop_t &loop1, const prune_loop_t &l
 bool AP_SmartRTL::use_pilot_yaw(void) const
 {
     return (_options.get() & uint32_t(Options::IgnorePilotYaw)) == 0;
+}
+
+// returns true if vehicle should switch to Hold when it reaches home (Rover only)
+bool AP_SmartRTL::hold_on_arrival(void) const
+{
+    return (_options.get() & uint32_t(Options::HoldOnArrival)) != 0;
 }
 
