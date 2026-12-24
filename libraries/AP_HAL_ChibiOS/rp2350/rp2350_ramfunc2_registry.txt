@@ -232,7 +232,7 @@ libraries/AP_InertialSensor/AP_InertialSensor.cpp|AP_InertialSensor::HarmonicNot
 libraries/AP_Motors/AP_MotorsMulticopter.cpp|Thrust_Linearization::remove_thrust_curve_and_volt_scaling  # 188 B (sram)
 libraries/AP_Motors/AP_MotorsMulticopter.cpp|Thrust_Linearization::actuator_to_thrust  # 48 B (sram)
 libraries/AP_InertialSensor/AP_InertialSensor_Backend.cpp|AP_InertialSensor_Backend::sensors_converging  # 44 B (sram)
-libraries/AP_HAL_ChibiOS/RCOutput_pico.cpp|ChibiOS::RCOutput_pico::restart_sm  # 104 B (sram) [needs HAL_DSHOT_ENABLED]
+libraries/AP_HAL_ChibiOS/RCOutput_pico.cpp|ChibiOS::RCOutput_pico::restart_sm  # 104 B (sram) [unless HAL_DSHOT_ENABLED]
 libraries/AP_HAL_ChibiOS/SPIDevice.cpp|ChibiOS::SPIBus::apply_config  # 78 B (sram)
 
 # The rate-loop logging chain. Only reachable armed, which is why it does not
@@ -376,8 +376,8 @@ ArduCopter/mode.h|Mode::logs_attitude  # 4 B (sram) [inlinable]
 libraries/AP_Math/vector3.cpp|Vector3<float>::operator!=  # 60 B (sram)
 # Bidirectional DShot, ESC telemetry and the IMU bus's pad switching.
 libraries/AP_HAL_ChibiOS/RCOutput.cpp|ChibiOS::RCOutput::timer_tick  # 40 B (sram)
-libraries/AP_HAL_ChibiOS/RCOutput.cpp|ChibiOS::RCOutput::dshot_send_command  # 198 B (sram) [needs HAL_DSHOT_ENABLED]
-libraries/AP_HAL_ChibiOS/RCOutput.cpp|ChibiOS::RCOutput::send_pulses_DMAR  # 8 B (sram) [needs HAL_DSHOT_ENABLED]
+libraries/AP_HAL_ChibiOS/RCOutput.cpp|ChibiOS::RCOutput::dshot_send_command  # 198 B (sram) [unless HAL_DSHOT_ENABLED]
+libraries/AP_HAL_ChibiOS/RCOutput.cpp|ChibiOS::RCOutput::send_pulses_DMAR  # 8 B (sram) [unless HAL_DSHOT_ENABLED]
 libraries/AP_BLHeli/AP_BLHeli.cpp|AP_BLHeli::log_bidir_telemetry  # 252 B (sram)
 libraries/SRV_Channel/SRV_Channel.h|SRV_Channels::have_digital_outputs  # 24 B (sram) [inlinable]
 libraries/AP_ESC_Telem/AP_ESC_Telem_Backend.cpp|AP_ESC_Telem_Backend::update_rpm  # 6 B (sram)
@@ -798,7 +798,7 @@ modules/picolibc/libc/machine/arm/memcmp.c|memcmp  # 32 B
 # update_rpm belongs here rather than Scratch Y because core0 reads ESC telemetry state for
 # logging and GCS telemetry, and Scratch Y punishes any core0 access.
 libraries/AP_HAL_ChibiOS/RCOutput.cpp|ChibiOS::RCOutput::rcout_thread  # 236 B
-libraries/AP_HAL_ChibiOS/RCOutput.cpp|ChibiOS::RCOutput::dshot_wait_ready  # 92 B [needs HAL_DSHOT_ENABLED]
+libraries/AP_HAL_ChibiOS/RCOutput.cpp|ChibiOS::RCOutput::dshot_wait_ready  # 92 B [unless HAL_DSHOT_ENABLED]
 libraries/AP_HAL_ChibiOS/RCOutput.cpp|ChibiOS::RCOutput::dshot_collect_dma_locks  # 168 B
 libraries/AP_HAL_ChibiOS/RCOutput.cpp|ChibiOS::RCOutput::trigger_groups  # 116 B
 libraries/AP_ESC_Telem/AP_ESC_Telem.cpp|AP_ESC_Telem::update_rpm  # 124 B
