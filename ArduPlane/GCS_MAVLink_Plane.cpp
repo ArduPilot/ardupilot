@@ -785,7 +785,7 @@ MAV_RESULT GCS_MAVLINK_Plane::handle_command_int_packet(const mavlink_command_in
             // mode change failed, revert force resume flag
             plane.mission.set_force_resume(false);
         }
-        return MAV_RESULT_FAILED;
+        return plane.mission.index_pending() ? MAV_RESULT_TEMPORARILY_REJECTED : MAV_RESULT_FAILED;
 
     case MAV_CMD_DO_LAND_START:
         // attempt to switch to next DO_LAND_START command in the mission
@@ -797,7 +797,7 @@ MAV_RESULT GCS_MAVLINK_Plane::handle_command_int_packet(const mavlink_command_in
             // mode change failed, revert force resume flag
             plane.mission.set_force_resume(false);
         }
-        return MAV_RESULT_FAILED;
+        return plane.mission.index_pending() ? MAV_RESULT_TEMPORARILY_REJECTED : MAV_RESULT_FAILED;
 
     case MAV_CMD_MISSION_START:
         if (!is_zero(packet.param1) || !is_zero(packet.param2)) {
