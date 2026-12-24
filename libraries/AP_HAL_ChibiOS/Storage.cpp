@@ -244,6 +244,17 @@ void Storage::write_block(uint16_t loc, const void *src, size_t n)
     }
 }
 
+// True once every write has been stored. Writes are flushed by the timer
+// tick, so a caller which needs persistence polls until this is true.
+bool Storage::sync()
+{
+    if (_initialisedType == StorageBackend::None) {
+        return false;
+    }
+    WITH_SEMAPHORE(sem);
+    return _dirty_mask.empty();
+}
+
 void Storage::_timer_tick(void)
 {
     if (_initialisedType == StorageBackend::None) {
