@@ -50,6 +50,7 @@ enum failsafe_action_long {
     FS_ACTION_LONG_PARACHUTE = 3,
     FS_ACTION_LONG_AUTO = 4,
     FS_ACTION_LONG_AUTOLAND = 5,
+    FS_ACTION_LONG_AUTO_RTL = 6,
 };
 
 // type of stick mixing enabled
@@ -167,6 +168,7 @@ enum FlightOptions {
     FLAP_ACTUAL_SPEED = (1<<15),
     ENABLE_FULL_AERO_LF_ROLL_LIMITS = (1<<16),
     RESET_ALT_OFFSET = (1<<17),
+    GCS_REPORT_AUTO_RTL_AS_AUTO = (1<<18),
 };
 
 enum CrowFlapOptions {

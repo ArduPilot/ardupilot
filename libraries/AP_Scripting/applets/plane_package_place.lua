@@ -6,6 +6,7 @@ local PARAM_TABLE_KEY = 9
 local PARAM_TABLE_PREFIX = "PKG_"
 
 local MODE_AUTO = 10
+local MODE_AUTO_RTL = 28
 
 local NAV_VTOL_PAYLOAD_PLACE = 94
 
@@ -71,8 +72,9 @@ function update()
       return
    end
 
-   -- only do something if in AUTO and in a PACKAGE_PLACE waypoint
-   if vehicle:get_mode() ~= MODE_AUTO or mission:get_current_nav_id() ~= NAV_VTOL_PAYLOAD_PLACE then
+   -- only do something if in AUTO or Auto RTL and in a PACKAGE_PLACE waypoint
+   local mode = vehicle:get_mode()
+   if (mode ~= MODE_AUTO and mode ~= MODE_AUTO_RTL) or mission:get_current_nav_id() ~= NAV_VTOL_PAYLOAD_PLACE then
       reset()
       return
    end
