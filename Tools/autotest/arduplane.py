@@ -6810,6 +6810,187 @@ return update()
         self.wait_current_waypoint(11, timeout=1200)
         self.wait_disarmed(120)
 
+    def FBWATaildraggerTakeoff(self):
+        '''Test the FBWA taildragger takeoff RC option'''
+        tdrag_elev = 50
+        tdrag_spd1 = 10
+        self.set_parameters({
+            "RC9_OPTION": 95,  # FBWA taildragger takeoff mode
+            "TKOFF_TDRAG_ELEV": tdrag_elev,
+            "TKOFF_TDRAG_SPD1": tdrag_spd1,
+        })
+        self.set_rc(9, 1000)
+
+        # work out the elevator output expected while the tail is held down
+        trim = self.get_parameter("SERVO2_TRIM")
+        if self.get_parameter("SERVO2_REVERSED") == 0:
+            travel = self.get_parameter("SERVO2_MAX") - trim
+        else:
+            travel = self.get_parameter("SERVO2_MIN") - trim
+        hold_pwm = int(trim + travel * tdrag_elev * 0.01)
+
+        def assert_tail_held():
+            # elevator should be held at the fixed value whatever the stick is doing
+            for pitch_input in 1000, 2000, 1500:
+                self.set_rc(2, pitch_input)
+                self.delay_sim_time(1, reason="elevator output to settle")
+                self.wait_servo_channel_value(2, hold_pwm, epsilon=2)
+
+        def assert_tail_not_held():
+            # nose-down stick should give an elevator output on the
+            # other side of trim to the tail hold value
+            self.set_rc(2, 2000)
+            self.delay_sim_time(1, reason="elevator output to settle")
+            if hold_pwm > trim:
+                self.wait_servo_channel_value(2, trim, comparator=operator.lt)
+            else:
+                self.wait_servo_channel_value(2, trim, comparator=operator.gt)
+            self.set_rc(2, 1500)
+
+        self.change_mode("FBWA")
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        assert_tail_not_held()
+
+        self.context_collect('STATUSTEXT')
+        self.context_collect('ATTITUDE')
+
+        self.start_subtest("Switch does nothing in AUTOTUNE, which runs the FBWA update")
+        self.change_mode("AUTOTUNE")
+        self.set_rc(9, 2000)
+        self.delay_sim_time(2, reason="tail hold to be enabled")
+        if self.statustext_in_collections("FBWA tdrag"):
+            raise NotAchievedException("Tail hold enabled in AUTOTUNE")
+        assert_tail_not_held()
+        self.set_rc(9, 1000)
+        self.change_mode("FBWA")
+
+        self.start_subtest("Switch does nothing if TKOFF_TDRAG_ELEV is zero")
+        self.set_parameter("TKOFF_TDRAG_ELEV", 0)
+        self.set_rc(9, 2000)
+        self.delay_sim_time(2, reason="tail hold to be enabled")
+        if self.statustext_in_collections("FBWA tdrag"):
+            raise NotAchievedException("Tail hold enabled with TKOFF_TDRAG_ELEV zero")
+        self.set_rc(9, 1000)
+        self.set_parameter("TKOFF_TDRAG_ELEV", tdrag_elev)
+
+        self.start_subtest("Switch enables the tail hold")
+
+        def max_collected_pitch():
+            # the nose comes up quickly and the last ATTITUDE received
+            # before the tail hold ends can be well short of the 10
+            # degree limit, give it time to arrive
+            self.delay_sim_time(0.5, reason="attitude to be received")
+            return max(math.degrees(m.pitch) for m in self.context_collection('ATTITUDE'))
+        self.set_rc(9, 2000)
+        self.wait_statustext("FBWA tdrag mode", check_context=True)
+        assert_tail_held()
+
+        self.start_subtest("Tail hold is latched when the switch is lowered")
+        self.set_rc(9, 1000)
+        assert_tail_held()
+
+        self.start_subtest("Tail hold is cleared by a mode change")
+        self.change_mode("MANUAL")
+        self.change_mode("FBWA")
+        assert_tail_not_held()
+
+        self.start_subtest("Tail hold ends when airspeed passes TKOFF_TDRAG_SPD1")
+        self.context_clear_collection('STATUSTEXT')
+        self.set_rc(9, 2000)
+        self.wait_statustext("FBWA tdrag mode", check_context=True)
+        assert_tail_held()
+        initial_pitch = math.degrees(self.assert_receive_message('ATTITUDE').pitch)
+        self.context_clear_collection('ATTITUDE')
+        self.set_rc(3, 2000)
+        self.wait_statustext("FBWA tdrag off", check_context=True, timeout=30)
+        # the tail hold also ends if the pitch rises 10 degrees above
+        # the initial pitch, make sure it was the airspeed that ended it
+        airspeed = self.assert_receive_message('VFR_HUD').airspeed
+        pitch = max_collected_pitch()
+        self.progress(f"Tail hold ended at {airspeed:.1f}m/s, max pitch {pitch:.1f} (initial {initial_pitch:.1f})")
+        if pitch > initial_pitch + 5:
+            raise NotAchievedException("Tail hold ended by pitch rather than airspeed")
+        if airspeed > tdrag_spd1 + 5:
+            raise NotAchievedException("Tail hold ended above TKOFF_TDRAG_SPD1")
+        assert_tail_not_held()
+
+        self.start_subtest("Tail hold can not be enabled above TKOFF_TDRAG_SPD1")
+        self.context_clear_collection('STATUSTEXT')
+        self.set_rc(9, 1000)
+        self.set_rc(9, 2000)
+        self.delay_sim_time(2, reason="tail hold to be enabled")
+        if self.statustext_in_collections("FBWA tdrag mode"):
+            raise NotAchievedException("Tail hold enabled above TKOFF_TDRAG_SPD1")
+
+        self.start_subtest("Tail hold ends when the pitch rises 10 degrees")
+        self.set_rc(3, 1000)
+        self.set_rc(9, 1000)
+        self.disarm_vehicle(force=True)
+        self.reboot_sitl()
+        # a speed which will not be reached before the nose comes up
+        tdrag_spd1 = 40
+        self.set_parameter("TKOFF_TDRAG_SPD1", tdrag_spd1)
+        self.change_mode("FBWA")
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.context_clear_collection('STATUSTEXT')
+        self.set_rc(9, 2000)
+        self.wait_statustext("FBWA tdrag mode", check_context=True)
+        assert_tail_held()
+        initial_pitch = math.degrees(self.assert_receive_message('ATTITUDE').pitch)
+        self.context_clear_collection('ATTITUDE')
+        self.set_rc(3, 2000)
+        self.wait_statustext("FBWA tdrag off", check_context=True, timeout=30)
+        airspeed = self.assert_receive_message('VFR_HUD').airspeed
+        pitch = max_collected_pitch()
+        self.progress(f"Tail hold ended at {airspeed:.1f}m/s, max pitch {pitch:.1f} (initial {initial_pitch:.1f})")
+        if airspeed >= tdrag_spd1:
+            raise NotAchievedException("Tail hold ended by airspeed rather than pitch")
+        if pitch < initial_pitch + 5:
+            raise NotAchievedException("Tail hold ended without the pitch rising")
+        self.wait_servo_channel_value(2, hold_pwm, comparator=operator.ne)
+
+        self.set_rc(3, 1000)
+        self.disarm_vehicle(force=True)
+
+    def TakeoffTaildragger(self):
+        '''Test the taildragger tail hold in TAKEOFF mode'''
+        tdrag_elev = 50
+        tdrag_spd1 = 10
+        self.set_parameters({
+            "TKOFF_TDRAG_ELEV": tdrag_elev,
+            "TKOFF_TDRAG_SPD1": tdrag_spd1,
+        })
+
+        # work out the elevator output expected while the tail is held down
+        trim = self.get_parameter("SERVO2_TRIM")
+        if self.get_parameter("SERVO2_REVERSED") == 0:
+            travel = self.get_parameter("SERVO2_MAX") - trim
+        else:
+            travel = self.get_parameter("SERVO2_MIN") - trim
+        hold_pwm = int(trim + travel * tdrag_elev * 0.01)
+
+        self.change_mode("TAKEOFF")
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+
+        self.start_subtest("Tail is held down at the start of the takeoff")
+        self.wait_servo_channel_value(2, hold_pwm, epsilon=2, timeout=5)
+
+        self.start_subtest("Tail is still held down below TKOFF_TDRAG_SPD1")
+        self.wait_airspeed(tdrag_spd1 - 5, tdrag_spd1 - 2)
+        self.wait_servo_channel_value(2, hold_pwm, epsilon=2)
+
+        self.start_subtest("Tail is released above TKOFF_TDRAG_SPD1")
+        self.wait_airspeed(tdrag_spd1 + 1, 100)
+        self.wait_servo_channel_value(2, hold_pwm, comparator=operator.ne)
+
+        self.start_subtest("Takeoff completes")
+        self.wait_altitude(20, 200, relative=True, timeout=60)
+
+        self.disarm_vehicle(force=True)
+
     def TakeoffTakeoff1(self):
         '''Test the behaviour of a takeoff in TAKEOFF mode, pt1.'''
         '''
@@ -16977,6 +17158,8 @@ return update, 200
             self.LandingDrift,
             self.TakeoffAuto4,
             self.TakeoffTakeoff1,
+            self.FBWATaildraggerTakeoff,
+            self.TakeoffTaildragger,
             self.TakeoffGround,
             self.TakeoffGroundNegativePitch,
             self.TakeoffModeLevelOffStateReset,
