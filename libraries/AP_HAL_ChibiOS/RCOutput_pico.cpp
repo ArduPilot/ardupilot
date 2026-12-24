@@ -863,7 +863,8 @@ void RCOutput::send_pulses_DMAR(pwm_group &group, uint32_t buffer_length)
       machine by the time we return, so the group really is idle.
      */
     group.dshot_state = DshotState::IDLE;
-    return;
+    // can_send_dshot_pulse() keeps the next frame off this one and its reply
+    group.last_dmar_send_us = rcout_micros();
 }
 
 #if HAL_SERIALLED_ENABLED
