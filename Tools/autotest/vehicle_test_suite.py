@@ -9876,6 +9876,7 @@ class TestSuite(abc.ABC):
             current_value_getter=lambda: get_distance(),
             validator=lambda value2, target2: validator(value2, target2),
             accuracy=(distance_max - distance_min), timeout=timeout,
+            drain_mav=False,
             **kwargs
         )
 
