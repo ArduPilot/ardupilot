@@ -328,6 +328,14 @@
                     "default_params/copter-X.parm",
                     "models/freestyle.parm"
                 ]
+            },
+            "statespace-multi": {
+                "waf_target": "bin/arducopter",
+                "default_params_filename": "default_params/copter.parm"
+            },
+            "statespace-heli": {
+                "waf_target": "bin/arducopter-heli",
+                "default_params_filename": "default_params/copter-heli.parm"
             }
         }
     },
@@ -379,15 +387,6 @@
                     "default_params/copter-heli.parm",
                     "default_params/copter-heliquad.parm"
                 ]
-            }
-        }
-    },
-    "StateSpace": {
-        "default_frame": "statespace-multi",
-        "frames": {
-            "statespace-multi": {
-                "waf_target": "bin/arducopter",
-                "default_params_filename": "default_params/copter.parm"
             },
             "statespace-heli": {
                 "waf_target": "bin/arducopter-heli",
