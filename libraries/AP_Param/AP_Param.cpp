@@ -2839,7 +2839,7 @@ bool AP_Param::set_by_name(const char *name, float value)
     const enum ap_var_type vtype = found.var_type;
     switch (vtype) {
     case AP_PARAM_INT8:
-        ((AP_Int8 *)vp)->set(value);
+        ((AP_Int8 *)vp)->set_enable(value);
         return true;
     case AP_PARAM_INT16:
         ((AP_Int16 *)vp)->set(value);
