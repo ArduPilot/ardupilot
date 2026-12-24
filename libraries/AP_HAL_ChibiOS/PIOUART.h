@@ -191,7 +191,11 @@ protected:
     // the transmit program has no parity bit, so with parity set nothing is
     // sent rather than a frame the far end would reject; SBUS output needs a
     // hardware UART. Receive is unaffected: SBUS input has its own program
-    void _configure_parity(uint8_t v) override { _parity_requested = (v != 0); }
+    void _configure_parity(uint8_t v) override {
+        // the base class member is what get_parity() returns
+        parity = v;
+        _parity_requested = (v != 0);
+    }
 
 #if HAL_UART_STATS_ENABLED
     uint32_t get_total_tx_bytes() const override { return _tx_stats_bytes; }
