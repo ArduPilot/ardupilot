@@ -400,6 +400,14 @@ public:
         TRANSMITTER_TUNING = 219, // use a transmitter knob or slider for in-flight tuning
         TRANSMITTER_TUNING2 = 220, // use another transmitter knob or slider for in-flight tuning
 #endif  // AP_RC_TRANSMITTER_TUNING_ENABLED
+#if HAL_MOUNT_ENABLED
+        MOUNT2_YAW_LOCK =    221, // Mount2 earth frame yaw lock forced on all axes
+        MOUNT2_LRF_ENABLE =  222, // mount2 LRF enable/disable
+        MOUNT2_RP_LOCK =     223, // mount2 lock modes for roll and pitch axes
+#if AP_MOUNT_POI_LOCK_ENABLED
+        MOUNT2_POI_LOCK =    224, // Lock mount2 target to current ROI seen and switch mount2 to GPS Targeting
+#endif  // AP_MOUNT_POI_LOCK_ENABLED
+#endif  // HAL_MOUNT_ENABLED
 
         // inputs 248-249 are reserved for the Skybrush fork at
         // https://github.com/skybrush-io/ardupilot
