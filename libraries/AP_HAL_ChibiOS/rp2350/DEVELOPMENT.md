@@ -99,14 +99,15 @@ Tools/scripts/build_bootloaders.py RPI_UAVFC   # refreshes Tools/bootloaders/
 ```
 
 `build_bootloaders.py` writes `<board>_bl.bin`, `.hex` and `.uf2`, which are
-committed, plus an `.elf`, which is not. The app hwdefs set
-`AP_BOOTLOADER_FLASHING_ENABLED 0`, so only BOOTSEL or SWD can change the
-bootloader.
+committed, plus an `.elf`, which is not. The app embeds the committed `.bin`
+and can flash it, as on STM32 boards, so commit a rebuilt bootloader before
+building the app that is to carry it. BOOTSEL and SWD work as well.
 
 The bootloader runs on core0 only (`RP_CORE1_START FALSE`); the app starts
 core1. On a cold power-up it waits `HAL_BOOTLOADER_TIMEOUT` for an uploader
 before starting the app: 3 s on Laurel and RPI_UAVFC, 15 s on Pico2. After a
-software reboot or a watchdog reset it starts the app at once. The app's
+software reboot, a watchdog reset or an unhandled exception it starts the app
+at once. The app's
 request to stay in the bootloader is a flag in WATCHDOG `SCRATCH[0]`, which
 survives every reset except power-on.
 
@@ -389,8 +390,8 @@ that the compiler hoisted out of the loop, so a core1 that arrived early spun
 for ever; the fix is in the ChibiOS submodule. Boot-test on hardware any
 change to core1's start-up timing.
 
-Core1's exception stack (`.c1_mstack`) is the same size as core0's. Its 1 KB
-process stack carries only `c1_main()`. In a `stack_overflow` internal error,
+Core1's exception stack (`.c1_mstack`) is the same size as core0's. Its
+640 byte process stack carries only `c1_main()`. In a `stack_overflow` internal error,
 line `0xFFFE` means core1's exception stack and `0xFFFF` means core0's.
 
 ### Thread placement
@@ -567,8 +568,9 @@ reads, no rate loop and no DShot frames. On RPI_UAVFC the interval between
 during boot and around arming.
 
 `AP_STORAGE_NO_WRITE_WHILE_ARMED` in `Storage.cpp` keeps parks out of flight.
-On arming it flushes the lines already queued, then writes nothing until
-disarm; stock code only defers the sector erase. Logging goes to microSD, not
+On arming it keeps writing until no line is queued, for at most one write per
+line of storage, so a line queued during that drain is written too. After that
+it writes nothing until disarm; stock code only defers the sector erase. Logging goes to microSD, not
 boot flash. Across three bdshot flights on RPI_UAVFC, `RTDT.dtMax` stayed at
 or below 1.3 ms while armed. All three boards set the define.
 
@@ -1108,8 +1110,8 @@ and the `RP2350` blocks of `UARTDriver.cpp`).
   a permanent BREAK whose interrupts starve USB.
 - Inversion is INOVER/OUTOVER on the pad. Parity and stop bits on a running
   port go through `sio_apply_framing()`, so SBUS out works here.
-  `OPTION_SWAP` is refused and RS-485 DE falls back to none.
-  `OPTION_HDPLEX` is accepted and ignored: half duplex needs a PIO UART.
+  `OPTION_SWAP`, `OPTION_HDPLEX` and every pull but RX pull-up are refused:
+  half duplex needs a PIO UART. RS-485 DE falls back to none.
 - DMA channel numbers in `hwdef.h` are advisory. SPI and ADC take
   `RP_DMA_CHANNEL_ID_ANY` and start first, so the UART falls back to any
   channel (TREQ selects the peripheral) and to non-DMA if none is free;
@@ -1144,7 +1146,7 @@ cycles a bit, divider from the runtime `clk_sys`, 512-byte rings, no DMA.
 - A change of rate, options or stop bits restarts the port through `_stop()`,
   which drops what is queued both ways. The rings are sized once.
 - `uart_rx_sbus` (8E2, parity skipped) is used for `OPTION_RXINV` at 100000
-  baud; the ISR then passes on only 25-byte frames that start with 0x0F
+  baud, or 200000 for FastSBUS; the ISR then passes on only 25-byte frames that start with 0x0F
   after a 2 ms gap and have a clear top flags nibble. FPort and other
   inverted 8N1 use the normal program.
 - No parity on transmit (`_write()` sends nothing and warns once, so SBUS
@@ -1541,8 +1543,8 @@ with W 0 black, with W 1 white; both idle low, so the camera passes through.
 | PIO clock | 75 MHz: divider 3 at 225 MHz, fractional (75.07 MHz) at 200 MHz |
 | DMA | one channel, any free, claimed on core1; DREQ PIO1 TX0; about 1.3 MB/s |
 | Interrupts | PIO1_IRQ_0 (field flag) at 7; core1's DMA vector, which runs at 2 |
-| Thread | `OSD_c1`, 1 KB stack, `PRIORITY_IO` (58), core1 |
-| Heap | about 19 KB: font 13,824 B, backend object about 3.9 KB, stack 1 KB |
+| Thread | `OSD_c1`, 768 byte stack, `PRIORITY_IO` (58), core1 |
+| Heap | about 19 KB: font 13,824 B, backend object about 3.9 KB, stack 768 B |
 | Code | the per-block path is listed in the RAMFUNC2 registry, so runs from SRAM |
 
 All of it is claimed in `init()`, only when selected; the object is mostly
@@ -1690,9 +1692,8 @@ which is not in the tree, and it wins over the vendor GPIO assignment
 sheet. The sheet lists the ESC channels ascending, but the connector is
 wired descending, DSHOT1 on GPIO9 to DSHOT4 on GPIO6, so PWM1-2 sit on slice
 4 and PWM3-4 on slice 3. It also names an ICM42688P and DPS310 where the
-schematic has an ICM-56686 and DPS368. Its regulator enables are right for
-the final revision, GPIO18 for 5 V and GPIO19 for 9 V; an earlier revision
-had them swapped and is not supported. SWD is on dedicated pins. The
+schematic has an ICM-56686 and DPS368, and has the regulator enables
+swapped: GPIO18 is 9 V and GPIO19 is 5 V. SWD is on dedicated pins. The
 Spare IO pads GP1-GP3, GPIO12-14, are PWM outputs 5-7 on slices 6 and 7,
 and the LED connector is output 8.
 Left unbound: GPIO27 (IMU CLKIN), and by default GPIO5 (ESC telemetry) and
@@ -1791,13 +1792,12 @@ reads. The fallback is a Lua `BATT_MONITOR` 29 model from eRPM,
 `I = 0.5 + 9.0e-4 * SUM (RPM/1000)^3` amps, fitted on the Evoque F5.
 `HAL_BATT_VOLT_SCALE` 11.1 is measured against a bench supply.
 
-VTX power: GPIO18 (5 V, `RELAY2`, GPIO 81) and GPIO19 (9 V to the VID
-connector, `RELAY3`, GPIO 82) each drive an MP4334 EN pin with a pull-down,
-so both are active high. Both are `OUTPUT HIGH` with `RELAYn_DEFAULT` 1, on
-from boot; the bootloader holds them low. `RELAY3` has not been seen to
-switch the 9 V rail. Meter GPIO19 and the EN pin while toggling it before
-concluding anything about polarity; `MAV_CMD_DO_SET_RELAY` counts from 0,
-so `RELAY3` is instance 2.
+VTX power: GPIO18 (9 V to the VID connector, `RELAY2`, GPIO 81) and GPIO19
+(5 V, `RELAY3`, GPIO 82) each drive an MP4334 EN pin with a pull-down, so
+both are active high. Both are `OUTPUT HIGH` with `RELAYn_DEFAULT` 1, on
+from boot; the bootloader holds them low. Each relay was seen to switch its
+own rail on the bench. `MAV_CMD_DO_SET_RELAY` counts from 0, so `RELAY2` is
+instance 1.
 
 ### Laurel
 
@@ -1817,8 +1817,8 @@ It lags RPI_UAVFC in ways that matter before it flies again:
   `GPS_DRV_OPTIONS` 4.
 - Thread statistics are on. On RPI_UAVFC they cost 10.2% of core0 and
   13.6% of core1 non-idle time.
-- `HAL_OSD_TYPE_DEFAULT` 1 with no SPI OSD declared; DisplayPort on SERIAL1
-  needs `OSD_TYPE` 5.
+- `HAL_OSD_TYPE_DEFAULT` is 5, DisplayPort on SERIAL1; no SPI OSD is
+  declared.
 - The 9 V rail (GPIO15) is held low with no `GPIO(n)` or relay, so a VTX on
   J5 cannot be powered without a hwdef edit.
 - Current scale is a 1.0 placeholder; voltage is from one 5.9 V reading.
