@@ -376,8 +376,8 @@ ArduCopter/mode.h|Mode::logs_attitude  # 4 B (sram) [inlinable]
 libraries/AP_Math/vector3.cpp|Vector3<float>::operator!=  # 60 B (sram)
 # Bidirectional DShot, ESC telemetry and the IMU bus's pad switching.
 libraries/AP_HAL_ChibiOS/RCOutput.cpp|ChibiOS::RCOutput::timer_tick  # 40 B (sram)
-libraries/AP_HAL_ChibiOS/RCOutput.cpp|ChibiOS::RCOutput::dshot_send_command  # 198 B (sram)
-libraries/AP_HAL_ChibiOS/RCOutput.cpp|ChibiOS::RCOutput::send_pulses_DMAR  # 8 B (sram)
+libraries/AP_HAL_ChibiOS/RCOutput.cpp|ChibiOS::RCOutput::dshot_send_command  # 198 B (sram) [needs HAL_DSHOT_ENABLED]
+libraries/AP_HAL_ChibiOS/RCOutput.cpp|ChibiOS::RCOutput::send_pulses_DMAR  # 8 B (sram) [needs HAL_DSHOT_ENABLED]
 libraries/AP_BLHeli/AP_BLHeli.cpp|AP_BLHeli::log_bidir_telemetry  # 252 B (sram)
 libraries/SRV_Channel/SRV_Channel.h|SRV_Channels::have_digital_outputs  # 24 B (sram) [inlinable]
 libraries/AP_ESC_Telem/AP_ESC_Telem_Backend.cpp|AP_ESC_Telem_Backend::update_rpm  # 6 B (sram)
