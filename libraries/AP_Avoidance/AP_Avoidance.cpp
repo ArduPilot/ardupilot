@@ -241,7 +241,7 @@ void AP_Avoidance::init(void)
             // dynamic RAM allocation of _obstacles[] failed, disable gracefully
             DEV_PRINTF("Unable to initialize Avoidance obstacle list\n");
             // disable ourselves to avoid repeated allocation attempts
-            _enabled.set(0);
+            _enabled.set_enable(0);
             return;
         }
         _obstacles_allocated = _obstacles_max;
