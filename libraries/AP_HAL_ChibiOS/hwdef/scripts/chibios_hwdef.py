@@ -2200,6 +2200,7 @@ INCLUDE common.ld
             return
         f.write('\n// UART configuration\n')
         devlist = []
+        siolist = []
         have_serial = False
         OTG2_index = None
         for s in serial_list:
@@ -2213,11 +2214,20 @@ INCLUDE common.ld
                 if self.mcu_series.startswith('PICO2'):
                     # RP2350 uses the SIO driver (SIOD) not the Serial driver (SD)
                     devlist.append('(BaseChannel *)&SIOD%u' % snum)
+                    tx_pin = self.bylabel.get(s + '_TX')
+                    rx_pin = self.bylabel.get(s + '_RX')
+                    if tx_pin is None or rx_pin is None:
+                        self.error("%s needs TX and RX pins in the bootloader" % s)
+                    siolist.append('{ &SIOD%u, %s, %s, %u, %u }' % (
+                        snum, self.make_line(s + '_TX'), self.make_line(s + '_RX'), tx_pin.af, rx_pin.af))
                 else:
                     devlist.append('(BaseChannel *)&SD%u' % snum)
                 have_serial = True
         if len(devlist) > 0:
             f.write('#define BOOTLOADER_DEV_LIST %s\n' % ','.join(devlist))
+        if len(siolist) > 0:
+            # driver, TX line, RX line, TX FUNCSEL, RX FUNCSEL
+            f.write('#define BOOTLOADER_SIO_LIST %s\n' % ','.join(siolist))
         if OTG2_index is not None:
             f.write('#define HAL_OTG2_UART_INDEX %d\n' % OTG2_index)
         if not have_serial:
