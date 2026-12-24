@@ -240,6 +240,10 @@ const AP_Param::GroupInfo GCS_MAVLINK::var_info[] = {
     // @Values: 131334:NET_P2
     // @Values: 131590:NET_P3
     // @Values: 131846:NET_P4
+    // @Values: 132102:NET_P5
+    // @Values: 132358:NET_P6
+    // @Values: 132614:NET_P7
+    // @Values: 132870:NET_P8
     // @Values: 196614:CAN_D1_UC_S1
     // @Values: 196870:CAN_D1_UC_S2
     // @Values: 197126:CAN_D1_UC_S3
