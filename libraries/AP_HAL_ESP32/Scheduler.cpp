@@ -184,7 +184,8 @@ bool Scheduler::thread_create(AP_HAL::MemberProc proc, const char *name, uint32_
 #ifdef SCHEDDEBUG
             printf("%s:%d \n", __PRETTY_FUNCTION__, __LINE__);
 #endif
-            thread_priority = constrain_int16(priority_map[i].p + priority, 1, 25);
+            const int16_t total_priority = priority_map[i].p + priority;
+            thread_priority = constrain_int16(total_priority, 1, 25);
             break;
         }
     }
