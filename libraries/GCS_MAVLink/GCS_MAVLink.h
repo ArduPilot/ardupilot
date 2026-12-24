@@ -18,6 +18,9 @@
 #ifndef MAVLINK_COMM_NUM_BUFFERS
 #if CONFIG_HAL_BOARD == HAL_BOARD_SITL
 #define MAVLINK_COMM_NUM_BUFFERS 16
+#elif HAL_PROGRAM_SIZE_LIMIT_KB >= 2048
+// eight network ports, plus USB and serial telemetry
+#define MAVLINK_COMM_NUM_BUFFERS 12
 #elif HAL_PROGRAM_SIZE_LIMIT_KB > 1024
 // allow 8 telemetry ports, allowing for extra networking or CAN ports
 #define MAVLINK_COMM_NUM_BUFFERS 8
