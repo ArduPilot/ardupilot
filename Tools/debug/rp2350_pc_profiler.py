@@ -200,7 +200,17 @@ def region_of(pc):
 
 
 def strip_signature(demangled):
-    """'Foo::bar(int, float)' -> 'Foo::bar' to match the registry format."""
+    """'Foo::bar(int, float)' -> 'Foo::bar' to match the registry format. A "("
+    inside template brackets, as in 'Bitmask<(unsigned short)256>::get(...)', is
+    part of the name."""
+    depth = 0
+    for i, c in enumerate(demangled):
+        if c == '<':
+            depth += 1
+        elif c == '>' and depth > 0:
+            depth -= 1
+        elif c == '(' and depth == 0:
+            return demangled[:i].strip()
     return re.sub(r'\(.*', '', demangled).strip()
 
 
