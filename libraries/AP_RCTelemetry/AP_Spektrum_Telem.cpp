@@ -502,7 +502,7 @@ void AP_Spektrum_Telem::calc_gps_location()
     _telem.gpsloc.sID = 0;                                          // Secondary ID
     uint32_t alt = (abs(loc.alt) / 10) % u1e6;
     _telem.gpsloc.altitudeLow = ((alt % u1e4 / 1000) << 12) | ((alt % 1000 / 100) << 8)
-        | ((alt % 100 / 10) << 4) | (alt % 100); // BCD, meters, format 3.1 (Low order of altitude)
+        | ((alt % 100 / 10) << 4) | (alt % 10); // BCD, meters, format 3.1 (Low order of altitude)
 
     const float lat = fabsf(loc.lat / 1.0e7f);                       // BCD, format 4.4, Degrees * 100 + minutes, less than 100 degrees
     const float lng = fabsf(loc.lng / 1.0e7f);                       // BCD, format 4.4 , Degrees * 100 + minutes, flag indicates > 99 degrees
@@ -516,7 +516,7 @@ void AP_Spektrum_Telem::calc_gps_location()
         | ((ulng % u1e4 / 1000) << 12) | ((ulng % 1000 / 100) << 8) | ((ulng % 100 / 10) << 4) | (ulng % 10);
 
     uint16_t course = uint16_t(roundf(AP::gps().ground_course() * 10.0f));
-    _telem.gpsloc.course = ((course % u1e5 / u1e4) << 12) | ((course % u1e4 / 1000) << 8)  | ((course % 1000 / 100) << 4) | (course % 100 / 10);  // BCD, 3.1
+    _telem.gpsloc.course = ((course % u1e4 / 1000) << 12) | ((course % 1000 / 100) << 8) | ((course % 100 / 10) << 4) | (course % 10);  // BCD, 3.1
     uint16_t hdop = AP::gps().get_hdop(0);
     _telem.gpsloc.HDOP = ((hdop % 1000 / 100) << 4) | (hdop % 100 / 10); // BCD, format 1.1
     _telem.gpsloc.GPSflags = 0;
@@ -527,7 +527,7 @@ void AP_Spektrum_Telem::calc_gps_location()
     if (loc.alt < 0) {
         _telem.gpsloc.GPSflags |= GPS_INFO_FLAGS_NEGATIVE_ALT;
     }
-    if ((loc.lng / 1e7) > 99) {
+    if (lng >= 100) {
         _telem.gpsloc.GPSflags |= GPS_INFO_FLAGS_LONGITUDE_GREATER_99;
     }
     if (loc.lat >= 0) {
