@@ -1,6 +1,12 @@
 #include "mode.h"
 #include "Plane.h"
 
+void ModeFBWA::_exit()
+{
+    // disable taildrag takeoff on mode exit
+    tdrag_takeoff_mode = false;
+}
+
 void ModeFBWA::update()
 {
     // set nav_roll and nav_pitch using sticks
@@ -18,16 +24,28 @@ void ModeFBWA::update()
         plane.nav_pitch_cd = -plane.nav_pitch_cd;
     }
 
+    // Autotune mode also calls this update function
+    if (plane.control_mode != this) {
+        return;
+    }
+
     RC_Channel *chan = rc().find_channel_for_option(RC_Channel::AUX_FUNC::FBWA_TAILDRAGGER);
     if (chan != nullptr) {
         // check for the user enabling FBWA taildrag takeoff mode
         bool tdrag_mode = chan->get_aux_switch_pos() == RC_Channel::AuxSwitchPos::HIGH;
-        if (tdrag_mode && !plane.auto_state.fbwa_tdrag_takeoff_mode) {
-            if (plane.auto_state.highest_airspeed < plane.g.takeoff_tdrag_speed1) {
-                plane.auto_state.fbwa_tdrag_takeoff_mode = true;
+        if (tdrag_mode && !tdrag_takeoff_mode) {
+            if ((plane.g.takeoff_tdrag_elevator != 0) &&
+                (plane.auto_state.highest_airspeed < plane.g.takeoff_tdrag_speed1)) {
+                tdrag_takeoff_mode = true;
                 plane.gcs().send_text(MAV_SEVERITY_WARNING, "FBWA tdrag mode");
             }
         }
+    }
+
+    // leave FBWA taildrag takeoff mode once the tail is no longer being held down
+    if (tdrag_takeoff_mode && (plane.takeoff_tail_hold() == 0)) {
+        plane.gcs().send_text(MAV_SEVERITY_NOTICE, "FBWA tdrag off");
+        tdrag_takeoff_mode = false;
     }
 }
 

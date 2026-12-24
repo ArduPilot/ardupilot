@@ -71,9 +71,6 @@ bool Mode::enter()
     plane.auto_state.highest_airspeed = 0;
     plane.auto_state.initial_pitch_cd = ahrs.pitch_sensor;
 
-    // disable taildrag takeoff on mode change
-    plane.auto_state.fbwa_tdrag_takeoff_mode = false;
-
     // wipe the takeoff rotation complete state
     plane.auto_state.rotation_complete = false;
 
@@ -291,7 +288,7 @@ void Mode::reset_controllers()
     plane.TECS_controller.reset();
 }
 
-bool Mode::is_taking_off() const
+bool Mode::is_fixedwing_takeoff() const
 {
     return (plane.flight_stage == AP_FixedWing::FlightStage::TAKEOFF);
 }
@@ -391,7 +388,7 @@ bool Mode::allow_fw_systemid() const {
         return false;
     }
 
-    if (is_taking_off() || is_landing()) {
+    if (is_fixedwing_takeoff() || is_landing()) {
         // Taking off or landing
         return false;
     }

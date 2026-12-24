@@ -346,20 +346,18 @@ int16_t Plane::get_takeoff_pitch_min_cd(void)
  */
 int8_t Plane::takeoff_tail_hold(void)
 {
-    bool in_takeoff = ((plane.flight_stage == AP_FixedWing::FlightStage::TAKEOFF) ||
-                       (control_mode == &mode_fbwa && auto_state.fbwa_tdrag_takeoff_mode));
-    if (!in_takeoff) {
+    if (!control_mode->is_fixedwing_takeoff()) {
         // not in takeoff
         return 0;
     }
     if (g.takeoff_tdrag_elevator == 0) {
         // no takeoff elevator set
-        goto return_zero;
+        return 0;
     }
     if (auto_state.highest_airspeed >= g.takeoff_tdrag_speed1) {
         // we've passed speed1. We now raise the tail and aim for
         // level pitch. Return 0 meaning no fixed elevator setting
-        goto return_zero;
+        return 0;
     }
     if (ahrs.pitch_sensor > auto_state.initial_pitch_cd + 1000) {
         // the pitch has gone up by more then 10 degrees over the
@@ -367,17 +365,10 @@ int8_t Plane::takeoff_tail_hold(void)
         // early liftoff, perhaps due to a bad setting of
         // g.takeoff_tdrag_speed1. Go to level flight to prevent a
         // stall
-        goto return_zero;
+        return 0;
     }
     // we are holding the tail down
     return g.takeoff_tdrag_elevator;
-
-return_zero:
-    if (auto_state.fbwa_tdrag_takeoff_mode) {
-        gcs().send_text(MAV_SEVERITY_NOTICE, "FBWA tdrag off");
-        auto_state.fbwa_tdrag_takeoff_mode = false;
-    }
-    return 0;
 }
 
 #if AP_LANDINGGEAR_ENABLED
