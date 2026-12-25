@@ -473,7 +473,7 @@ const AP_PIDInfo* AP_Landing::get_pid_info(void) const
     switch (type) {
 #if HAL_LANDING_DEEPSTALL_ENABLED
     case TYPE_DEEPSTALL:
-        return &deepstall.get_pid_info();
+        return deepstall.get_pid_info();
 #endif
     case TYPE_STANDARD_GLIDE_SLOPE:
     default:
@@ -778,4 +778,8 @@ void AP_Landing::convert_parameters(void)
     // PARAMETER_CONVERSION - Added: Mar-2026 for THR_SLEWRATE width change
     // Convert throttle slewrate from int8 to int16 to support higher slew rates
     throttle_slewrate.convert_parameter_width(AP_PARAM_INT8);
+
+#if HAL_LANDING_DEEPSTALL_ENABLED
+    deepstall.convert_parameters();
+#endif
 }

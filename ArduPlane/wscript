@@ -19,7 +19,6 @@ def build(bld):
             'AC_AttitudeControl',
             'AP_Motors',
             'AP_Landing',
-            'PID',
             'AP_Soaring',
             'AP_LTM_Telem',
             'AP_Devo_Telem',
