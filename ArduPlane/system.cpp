@@ -316,10 +316,19 @@ bool Plane::set_mode(Mode &new_mode, const ModeReason reason)
     // including when mode entry subsequently fails.
     reset_alt_offset();
 
+    // Mode::enter() resets the takeoff state before it is known if the
+    // new mode can be entered, keep it so it can be put back on failure
+    const float old_highest_airspeed = auto_state.highest_airspeed;
+    const int16_t old_initial_pitch_cd = auto_state.initial_pitch_cd;
+
     // attempt to enter new mode
     if (!new_mode.enter()) {
         // Log error that we failed to enter desired flight mode
         gcs().send_text(MAV_SEVERITY_WARNING, "Flight mode change failed");
+
+        // restore the takeoff state, the old mode may still be in a takeoff
+        auto_state.highest_airspeed = old_highest_airspeed;
+        auto_state.initial_pitch_cd = old_initial_pitch_cd;
 
         // we failed entering new mode, roll back to old
         previous_mode = &old_previous_mode;
