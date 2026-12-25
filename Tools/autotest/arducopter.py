@@ -4336,6 +4336,32 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
         self.wait_disarmed()
 
+    def FenceMaxAltNoTerrainZeroThrottle(self):
+        '''ensure a max-alt breach due to missing terrain data does not disarm in flight at zero throttle'''
+        self.set_parameters({
+            "AVOID_ENABLE": 0,
+            "FENCE_ACTION": 1,  # RTL
+            "FENCE_ALT_MAX": 100,
+            "FENCE_AUTOENABLE": 0,
+            "FENCE_ENABLE": 0,
+            "FENCE_TYPE": 1,  # ALT_MAX
+            "TERRAIN_ENABLE": 0,
+        })
+        self.takeoff(50, mode='GUIDED')
+        # set in flight as the vehicle will not arm without terrain data
+        self.set_parameter("FENCE_ALT_MAX_TP", 3)  # above terrain
+        self.zero_throttle()
+        self.change_mode('STABILIZE')
+        self.wait_climbrate(-20, -5)
+        self.set_parameter("FENCE_ENABLE", 1)
+        self.wait_mode('RTL', timeout=5)
+        self.assert_armed()
+
+        # the altitude is still unavailable, so stop the fence acting again
+        self.set_parameter("FENCE_ENABLE", 0)
+        self.wait_disarmed()
+        self.assert_at_home()
+
     def GPSGlitchLoiter(self, timeout=30, max_distance=20):
         """fly_gps_glitch_loiter_test. Fly south east in loiter and test
         reaction to gps glitch."""
@@ -30531,6 +30557,7 @@ gcs:send_text(6, 'VTX set')
             self.BackupFence,
             self.BackupFenceDuringManualRecovery,
             self.FenceReEnableWhileBreached,
+            self.FenceMaxAltNoTerrainZeroThrottle,
             self.CorrectedDeltaVelocity,
             self.TakeoffGroundEffectAlt,
             self.BaroGroundEffectRangefinderSwitch,
