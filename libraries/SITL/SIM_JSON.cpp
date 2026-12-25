@@ -410,6 +410,7 @@ void JSON::recv_fdm(const struct sitl_input &input)
                 // if not using time sync then default EKF type to 10, as
                 // otherwise EKF is likely to diverge
                 AP_Param::set_default_by_name("AHRS_EKF_TYPE", 10);
+                printf("no_time_sync set: AHRS_EKF_TYPE now defaults to 10 (simulator truth), set AHRS_EKF_TYPE to override\n");
             }
         }
     }
