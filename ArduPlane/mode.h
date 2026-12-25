@@ -654,6 +654,9 @@ private:
     // in FBWA taildragger takeoff mode
     bool tdrag_takeoff_mode;
 
+    // the switch must be lowered before FBWA taildragger takeoff mode can be enabled again
+    bool tdrag_switch_low_required;
+
 };
 
 class ModeFBWB : public Mode
