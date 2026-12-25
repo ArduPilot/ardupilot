@@ -58,7 +58,7 @@ end
 
 -- Main loop
 local function update()
-    local msg, chan = mavlink:receive_chan()
+    local msg, chan = mavlink:receive_chan(true)
     local parsed_msg = nil
 
     if (msg ~= nil) then
