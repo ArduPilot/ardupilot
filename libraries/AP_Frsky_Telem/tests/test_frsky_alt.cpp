@@ -7,14 +7,14 @@
 #define private public
 #define protected public
 #include <AP_AHRS/AP_AHRS.h>
+#include <AP_Baro/AP_Baro.h>
+#include <AP_GPS/AP_GPS.h>
 #include <AP_Frsky_Telem/AP_Frsky_SPort.h>
 #include <AP_Frsky_Telem/AP_Frsky_D.h>
 #undef private
 #undef protected
 
-#include <AP_Baro/AP_Baro.h>
 #include <AP_BattMonitor/AP_BattMonitor.h>
-#include <AP_GPS/AP_GPS.h>
 #include <AP_Mission/AP_Mission.h>
 #include <GCS_MAVLink/GCS_Dummy.h>
 
