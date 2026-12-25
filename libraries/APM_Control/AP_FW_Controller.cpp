@@ -192,6 +192,7 @@ float AP_FW_Controller::run_rate_control(float desired_rate_degs, float scaler, 
     pinfo.DFF = dff;
 
     // fix the logged target and actual values to not have the scalers applied
+    pinfo.target_raw = desired_rate_degs;
     pinfo.target = desired_rate_degs;
     pinfo.actual = degrees(rate_rads);
 

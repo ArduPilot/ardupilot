@@ -111,6 +111,8 @@ float AC_PID_Basic::update_all(float target, float measurement, float dt, bool l
     _pid_info.target = _target;
     _pid_info.actual = measurement;
     _pid_info.error = _error;
+    _pid_info.target_raw = _target;
+    _pid_info.error_raw = _target - measurement;
     _pid_info.P = _error * _kp;
     _pid_info.I = _integrator;
     _pid_info.D = _derivative * _kd;

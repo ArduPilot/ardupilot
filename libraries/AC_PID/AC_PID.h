@@ -130,7 +130,7 @@ public:
     void set_kDff(const float v) { _kdff.set(v); }
 
     // Sets target and actual rate values for external logging (optional).
-    void set_target_rate(float target) { _pid_info.target = target; }
+    void set_target_rate(float target) { _pid_info.target = target; _pid_info.target_raw = target; }
     void set_actual_rate(float actual) { _pid_info.actual = actual; }
 
     // Sets the integrator directly, clamped to the IMAX bounds. Also flags I-term as externally set.

@@ -102,6 +102,8 @@ Vector2f AC_PID_2D::update_all(const Vector2f &target, const Vector2f &measureme
     _pid_info_x.target = _target.x;
     _pid_info_x.actual = measurement.x;
     _pid_info_x.error = _error.x;
+    _pid_info_x.target_raw = _target.x;
+    _pid_info_x.error_raw = _target.x - measurement.x;
     _pid_info_x.P = _error.x * _kp;
     _pid_info_x.I = _integrator.x;
     _pid_info_x.D = _derivative.x * _kd;
@@ -110,6 +112,8 @@ Vector2f AC_PID_2D::update_all(const Vector2f &target, const Vector2f &measureme
     _pid_info_y.target = _target.y;
     _pid_info_y.actual = measurement.y;
     _pid_info_y.error = _error.y;
+    _pid_info_y.target_raw = _target.y;
+    _pid_info_y.error_raw = _target.y - measurement.y;
     _pid_info_y.P = _error.y * _kp;
     _pid_info_y.I = _integrator.y;
     _pid_info_y.D = _derivative.y * _kd;
