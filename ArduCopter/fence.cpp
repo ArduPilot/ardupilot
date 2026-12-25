@@ -51,6 +51,9 @@ void Copter::fence_check()
         return;
     }
 
+    // ignore breaches of fences which have been disabled since the check was made
+    fence_breaches.new_breaches &= fence.get_enabled_fences();
+
     if (fence_breaches.new_breaches) {
 
         if (!copter.ap.land_complete) {
