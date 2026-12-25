@@ -1379,7 +1379,7 @@ void NavEKF3_core::selectHeightForFusion()
         // correct for tilt using a flat earth model
         if (prevTnb.c.z >= 0.7) {
             // calculate height above ground
-            hgtMea  = MAX(rangeDataDelayed.rng * prevTnb.c.z, rngOnGnd);
+            hgtMea  = MAX(rangeDataDelayed.rng * prevTnb.c.z, rangeDataDelayed.rngOnGnd);
             // correct for terrain position relative to datum
             hgtMea -= terrainState;
             // correct sensor so that local position height adjusts to match GPS
