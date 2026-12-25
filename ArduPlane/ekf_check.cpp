@@ -163,8 +163,11 @@ void Plane::failsafe_ekf_event()
         return;
     }
 
-    if (quadplane.in_vtol_auto()) {
-        // the pilot is not controlling via sticks so switch to QLAND
+    if (quadplane.in_vtol_auto() ||
+        control_mode == &mode_qland ||
+        control_mode == &mode_qrtl) {
+        // the pilot is not controlling via sticks so switch to (or
+        // continue) QLAND
         IGNORE_RETURN(plane.set_mode(mode_qland, ModeReason::EKF_FAILSAFE));
     } else {
         // the pilot is controlling via sticks so fallback to QHOVER
