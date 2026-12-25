@@ -257,11 +257,10 @@ public:
     // meaningful for such an instance; see AP_AHRS_SIM::get_mag_offsets().
     bool instance_is_unrotated(uint8_t i) const;
 
-    // device id of the compass at this priority index.  Used to find
-    // the simulated sensor a priority index corresponds to; see
-    // AP_AHRS_SIM::get_mag_offsets().  Zero if there is none.
-    uint32_t get_dev_id(uint8_t i) const;
 #endif
+
+    // Device ID at this priority index. Zero if there is no sensor.
+    uint32_t get_dev_id(uint8_t i) const;
 
     /// Set the motor compensation type
     ///

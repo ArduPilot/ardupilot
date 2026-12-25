@@ -178,14 +178,16 @@ const AP_Param::GroupInfo Compass::var_info[] = {
     AP_GROUPINFO("MOT",    7, Compass, _state._priv_instance[0].motor_compensation, 0),
 #endif
 
-#ifndef HAL_BUILD_AP_PERIPH
+#if AP_COMPASS_ORIENT_PARAM_ENABLED
     // @Param: ORIENT
     // @DisplayName: Compass orientation
     // @Description: The orientation of the first external compass relative to the vehicle frame. This value will be ignored unless this compass is set as an external compass. When set correctly in the northern hemisphere, pointing the nose and right side down should increase the MagX and MagY values respectively. Rolling the vehicle upside down should decrease the MagZ value. For southern hemisphere, switch increase and decrease. NOTE: For internal compasses, AHRS_ORIENT is used. The label for each option is specified in the order of rotations for that orientation. Firmware versions 4.2 and prior can use a CUSTOM (100) rotation to set the COMPASS_CUS_ROLL/PIT/YAW angles for Compass orientation. Later versions provide two general custom rotations which can be used, Custom 1 and Custom 2, with CUST_1_ROLL/PIT/YAW or CUST_2_ROLL/PIT/YAW angles.
     // @Values: 0:None,1:Yaw45,2:Yaw90,3:Yaw135,4:Yaw180,5:Yaw225,6:Yaw270,7:Yaw315,8:Roll180,9:Yaw45Roll180,10:Yaw90Roll180,11:Yaw135Roll180,12:Pitch180,13:Yaw225Roll180,14:Yaw270Roll180,15:Yaw315Roll180,16:Roll90,17:Yaw45Roll90,18:Yaw90Roll90,19:Yaw135Roll90,20:Roll270,21:Yaw45Roll270,22:Yaw90Roll270,23:Yaw135Roll270,24:Pitch90,25:Pitch270,26:Yaw90Pitch180,27:Yaw270Pitch180,28:Pitch90Roll90,29:Pitch90Roll180,30:Pitch90Roll270,31:Pitch180Roll90,32:Pitch180Roll270,33:Pitch270Roll90,34:Pitch270Roll180,35:Pitch270Roll270,36:Yaw90Pitch180Roll90,37:Yaw270Roll90,38:Yaw293Pitch68Roll180,39:Pitch315,40:Pitch315Roll90,42:Roll45,43:Roll315,100:Custom 4.1 and older,101:Custom 1,102:Custom 2
     // @User: Advanced
     AP_GROUPINFO("ORIENT", 8, Compass, _state._priv_instance[0].orientation, ROTATION_NONE),
+#endif
 
+#ifndef HAL_BUILD_AP_PERIPH
     // @Param: EXTERNAL
     // @DisplayName: Compass is attached via an external cable
     // @Description: Configure compass so it is attached externally. This is auto-detected on most boards. Set to 1 if the compass is externally connected. When externally connected the COMPASS_ORIENT option operates independently of the AHRS_ORIENTATION board orientation option. If set to 0 or 1 then auto-detection by bus connection can override the value. If set to 2 then auto-detection will be disabled.
@@ -930,7 +932,7 @@ bool Compass::register_compass(uint32_t dev_id, uint8_t& instance)
     // to state order while detection is preserved, this ensures that if compasses in priority
     // list show up out of order during detection, it does not replace the state.
     StateIndex priority_index = StateIndex(uint8_t(priority));
-    if (!_state[priority_index].registered && priority < COMPASS_MAX_INSTANCES) {
+    if (priority < COMPASS_MAX_INSTANCES && !_state[priority_index].registered) {
         _state[priority_index].registered = true;
         _state[priority_index].priority = priority;
         instance = uint8_t(priority_index);
@@ -1584,7 +1586,16 @@ void Compass::probe_i2c_dev(DriverType driver_type, probe_i2c_dev_probefn_t prob
     if (!_driver_enabled(driver_type)) {
         return;
     }
+#if defined(MSPM0_CHIBIOS) && AP_COMPASS_BMM350_ENABLED
+    if (_i2c_sensor_is_registered(i2c_bus, i2c_addr)) {
+        return;
+    }
+    auto *dev = driver_type == DRIVER_BMM350 ?
+        MSPM0::BMM350Recovery::open_device(*hal.i2c_mgr, i2c_bus, i2c_addr) :
+        hal.i2c_mgr->get_device_ptr(i2c_bus, i2c_addr);
+#else
     auto *dev = GET_I2C_DEVICE_PTR(i2c_bus, i2c_addr);
+#endif
     if (dev == nullptr) {
         return;
     }
@@ -1866,6 +1877,21 @@ Compass::read(void)
     }
 #endif
 
+#if defined(MSPM0_CHIBIOS) && AP_COMPASS_BMM350_ENABLED
+    if (_driver_enabled(DRIVER_BMM350) &&
+        MSPM0::BMM350Recovery::can_discover(_backend_count, COMPASS_MAX_BACKEND,
+            COMPASS_MAX_INSTANCES, [this](unsigned i) { return _state[StateIndex(i)].registered; })) {
+        uint8_t occupied = 0;
+        for (uint8_t addr = BMM350_I2C_ADDR_MIN; addr <= BMM350_I2C_ADDR_MAX; addr++) {
+            if (_i2c_sensor_is_registered(0, addr)) {
+                occupied |= 1U << (addr - BMM350_I2C_ADDR_MIN);
+            }
+        }
+        if (auto *backend = AP_Compass_BMM350::discover(occupied)) {
+            add_backend(DRIVER_BMM350, backend);
+        }
+    }
+#endif
     _detect_runtime();
 
     for (uint8_t i=0; i< _backend_count; i++) {
@@ -2302,6 +2328,14 @@ bool Compass::consistent() const
         }
     }
     return true;
+}
+
+uint32_t Compass::get_dev_id(uint8_t i) const
+{
+    if (i >= COMPASS_MAX_INSTANCES) {
+        return 0;
+    }
+    return uint32_t(_get_state(Priority(i)).dev_id.get());
 }
 
 bool Compass::healthy(uint8_t i) const
