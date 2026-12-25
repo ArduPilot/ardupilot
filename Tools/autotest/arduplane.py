@@ -1560,6 +1560,24 @@ class AutoTestPlane(vehicle_test_suite.TestSuite):
         self.set_heartbeat_rate(self.speedup)
         self.end_subtest("Completed RTL Failsafe test")
 
+        self.start_subtest("Test Failsafe: RC lost after the pilot leaves a GCS failsafe")
+        self.delay_sim_time(5, reason="the GCS failsafe above to clear")
+        self.change_mode('FBWA')
+        self.context_collect('STATUSTEXT')
+        self.progress("Disconnecting GCS")
+        self.set_heartbeat_rate(0)
+        self.wait_mode("RTL", timeout=10)
+        self.progress("Pilot takes over in FBWA, then RC is lost as well")
+        self.change_mode('FBWA')
+        self.set_parameter("SIM_RC_FAIL", 1)  # no pulses
+        self.wait_statustext("RC Long Failsafe On", check_context=True, timeout=30)
+        self.wait_mode("RTL", timeout=10)
+        self.set_parameter("SIM_RC_FAIL", 0)
+        self.set_heartbeat_rate(self.speedup)
+        self.wait_statustext("RC Long Failsafe Cleared", check_context=True, timeout=30)
+        self.context_stop_collecting('STATUSTEXT')
+        self.end_subtest("Completed RC failsafe during GCS failsafe test")
+
         self.start_subtest("Test Failsafe: Glide")
         self.set_parameters({
             "FS_LONG_ACTN": 2,
