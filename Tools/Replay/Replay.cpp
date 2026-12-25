@@ -148,6 +148,8 @@ void Replay::_parse_command_line(uint8_t argc, char * const argv[])
     };
 
     GetOptLong gopt(argc, argv, "p:F:Ph", options);
+    // report which argument was wrong before printing usage
+    gopt.opterr = 1;
 
     int opt;
     while ((opt = gopt.getoption()) != -1) {
@@ -183,9 +185,12 @@ void Replay::_parse_command_line(uint8_t argc, char * const argv[])
             break;
 
         case 'h':
-        default:
             usage();
             exit(0);
+
+        default:
+            usage();
+            exit(1);
         }
     }
 
