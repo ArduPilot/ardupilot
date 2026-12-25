@@ -17,10 +17,8 @@ void ModeQStabilize::update()
 // quadplane stabilize mode
 void ModeQStabilize::run()
 {
-    const uint32_t now = AP_HAL::millis();
-    if (quadplane.tailsitter.in_vtol_transition(now)) {
-        // Tailsitters in FW pull up phase of VTOL transition run FW controllers
-        Mode::run();
+    // Tailsitters in FW pull up phase of VTOL transition run FW controllers
+    if (vtol_tailsitter_transition_run()) {
         return;
     }
 
@@ -38,12 +36,7 @@ void ModeQStabilize::run()
     float pilot_throttle_scaled = quadplane.get_pilot_throttle();
     quadplane.hold_stabilize(pilot_throttle_scaled);
 
-    // Stabilize with fixed wing surfaces
-    plane.stabilize_roll();
-    plane.stabilize_pitch();
-
-    // Center rudder
-    output_rudder_and_steering(0.0);
+    vtol_stabilize_fixed_wing();
 }
 
 #endif

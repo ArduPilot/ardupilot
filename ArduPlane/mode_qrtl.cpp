@@ -86,10 +86,8 @@ void ModeQRTL::update()
  */
 void ModeQRTL::run()
 {
-    const uint32_t now = AP_HAL::millis();
-    if (quadplane.tailsitter.in_vtol_transition(now)) {
-        // Tailsitters in FW pull up phase of VTOL transition run FW controllers
-        Mode::run();
+    // Tailsitters in FW pull up phase of VTOL transition run FW controllers
+    if (vtol_tailsitter_transition_run()) {
         return;
     }
 

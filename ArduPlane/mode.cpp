@@ -473,4 +473,154 @@ void Mode::set_vtol_limited_roll_pitch(const float roll_input, const float pitch
         plane.nav_pitch_cd = pitch_input * MIN(-plane.pitch_limit_min*100, angle_max_cd);
     }
 }
+
+// stabilize roll and pitch with the fixed wing surfaces and center the rudder, used by VTOL modes
+void Mode::vtol_stabilize_fixed_wing()
+{
+    // Stabilize with fixed wing surfaces
+    plane.stabilize_roll();
+    plane.stabilize_pitch();
+
+    // Center rudder
+    output_rudder_and_steering(0.0);
+}
+
+// run the fixed wing controllers if a tailsitter is in the FW pull up phase of a VTOL transition
+// returns true if the fixed wing controllers were run, the calling mode should then return
+bool Mode::vtol_tailsitter_transition_run()
+{
+    if (!quadplane.tailsitter.in_vtol_transition(AP_HAL::millis())) {
+        return false;
+    }
+    Mode::run();
+    return true;
+}
+
+// set motors to ground idle with the attitude and vertical controllers relaxed
+// used by QHover, QLoiter and QLand when waiting for throttle
+void Mode::vtol_ground_idle()
+{
+    quadplane.set_desired_spool_state(AP_Motors::DesiredSpoolState::GROUND_IDLE);
+    attitude_control->set_throttle_out(0, true, 0);
+    quadplane.relax_attitude_control();
+    pos_control->D_relax_controller(0);
+}
+
+// run the VTOL hover controller, used by QHover and by QLoiter and QLand for attitude recovery
+// the calling mode must have called check_VTOL_recovery and handled the tailsitter transition
+void Mode::vtol_hover_run()
+{
+    if (quadplane.throttle_wait) {
+        vtol_ground_idle();
+    } else {
+        quadplane.assign_tilt_to_fwd_thr();
+        quadplane.hold_hover(quadplane.get_pilot_desired_climb_rate_cms());
+    }
+
+    vtol_stabilize_fixed_wing();
+
+    // possibly apply spin recovery
+    quadplane.assist.output_spin_recovery();
+}
+
+// initialise the VTOL loiter horizontal controller, used by QLoiter and QLand
+void Mode::vtol_loiter_init()
+{
+    // initialise loiter
+    loiter_nav->clear_pilot_desired_acceleration();
+    loiter_nav->init_target();
+
+    // prevent re-init of target position
+    quadplane.last_loiter_ms = AP_HAL::millis();
+
+    // clear precland timestamp
+    poscontrol.last_target_loc_set_ms = 0;
+}
+
+// run the VTOL loiter horizontal controller, used by QLoiter and QLand
+// this sets nav_roll_cd and nav_pitch_cd, the calling mode must run the attitude and vertical controllers
+void Mode::vtol_loiter_run_horizontal()
+{
+    const uint32_t now = AP_HAL::millis();
+
+#if AC_PRECLAND_ENABLED
+    const uint32_t precland_timeout_ms = 250;
+    /*
+      see if precision landing or precision loiter is active with
+      an override of the target location.
+
+    */
+    const uint32_t last_pos_set_ms = poscontrol.last_target_loc_set_ms;
+    const uint32_t last_vel_set_ms = poscontrol.last_velocity_match_ms;
+
+    if (last_pos_set_ms != 0 && now - last_pos_set_ms < precland_timeout_ms) {
+        // we have an active landing target override
+        Vector2f rel_origin;
+        if (plane.next_WP_loc.get_vector_xy_from_origin_NE_cm(rel_origin)) {
+            pos_control->set_pos_desired_NE_m(rel_origin.topostype() * 0.01);
+            poscontrol.last_target_loc_set_ms = 0;
+        }
+    }
+
+    // allow for velocity override as well
+    if (last_vel_set_ms != 0 && now - last_vel_set_ms < precland_timeout_ms) {
+        // we have an active landing velocity override
+        Vector2f target_accel;
+        Vector2f target_speed_xy_ms{poscontrol.velocity_match_ms.x, poscontrol.velocity_match_ms.y};
+        pos_control->input_vel_accel_NE_m(target_speed_xy_ms, target_accel);
+        poscontrol.last_velocity_match_ms = 0;
+    }
+#endif // AC_PRECLAND_ENABLED
+
+    if (quadplane.should_relax()) {
+        loiter_nav->soften_for_landing();
+    }
+
+    if (now - quadplane.last_loiter_ms > 500) {
+        loiter_nav->clear_pilot_desired_acceleration();
+        loiter_nav->init_target();
+    }
+    quadplane.last_loiter_ms = now;
+
+    // process pilot's roll and pitch input
+    float target_roll_cd, target_pitch_cd;
+    quadplane.get_pilot_desired_lean_angles(target_roll_cd, target_pitch_cd, loiter_nav->get_angle_max_cd(), attitude_control->get_althold_lean_angle_max_cd());
+    loiter_nav->set_pilot_desired_acceleration_cd(target_roll_cd, target_pitch_cd);
+
+    // run loiter controller
+    if (!pos_control->NE_is_active()) {
+        pos_control->NE_init_controller();
+    }
+    loiter_nav->update();
+
+    // nav roll and pitch are controlled by loiter controller
+    plane.nav_roll_cd = loiter_nav->get_roll_cd();
+    plane.nav_pitch_cd = loiter_nav->get_pitch_cd();
+
+    quadplane.assign_tilt_to_fwd_thr();
+
+    if (quadplane.transition->set_VTOL_roll_pitch_limit(plane.nav_roll_cd, plane.nav_pitch_cd)) {
+        pos_control->NE_set_externally_limited();
+    }
+}
+
+// run the attitude controller with nav_roll_cd, nav_pitch_cd and pilot yaw rate, used by QLoiter and QLand
+void Mode::vtol_run_attitude_pilot_yaw()
+{
+    // Pilot input, use yaw rate time constant
+    quadplane.set_pilot_yaw_rate_time_constant();
+
+    Vector3f target { plane.nav_roll_cd*0.01, plane.nav_pitch_cd*0.01, quadplane.get_desired_yaw_rate_cds() * 0.01 };
+
+#if AP_PLANE_SYSTEMID_ENABLED
+    auto &systemid = plane.g2.systemid;
+    systemid.vtol_update();
+    target += systemid.get_attitude_offset_deg();
+#endif
+
+    // call attitude controller
+    attitude_control->input_euler_angle_roll_pitch_euler_rate_yaw_cd(target.x*100,
+                                                                  target.y*100,
+                                                                  target.z*100);
+}
 #endif // HAL_QUADPLANE_ENABLED
