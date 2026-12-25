@@ -1,7 +1,8 @@
 #include <AP_gtest.h>
 
-#include <vector>
 #include <cstring>
+#include <memory>
+#include <vector>
 
 // reach private members to set vehicle state without running a vehicle
 #define private public
@@ -40,7 +41,7 @@ public:
 static DummyMissionHolder mission_holder;
 #endif
 
-class CaptureUart : public AP_HAL::UARTDriver {
+class CaptureUart final : public AP_HAL::UARTDriver {
 public:
     std::vector<uint8_t> tx, rx;
     bool is_initialized() override { return true; }
@@ -150,16 +151,16 @@ TEST(AP_Frsky_Telem, d_altitude_keeps_sign)
     set_altitude_amsl(-42.25f);
     gps.state[0].status = AP_GPS_FixType::FIX_3D;
 
-    CaptureUart &uart = *new CaptureUart;
-    AP_Frsky_D &frsky_d = *new AP_Frsky_D{&uart};
+    std::unique_ptr<CaptureUart> uart(new CaptureUart);
+    std::unique_ptr<AP_Frsky_D> frsky_d(new AP_Frsky_D{uart.get()});
     hal.scheduler->delay(1100);
-    frsky_d.send();
+    frsky_d->send();
 
     // whole metres are signed, the fraction is a magnitude
-    EXPECT_EQ(d_value(uart.tx, 0x10), -42);     // nav alt BP
-    EXPECT_NEAR(d_value(uart.tx, 0x21), 25, 1); // nav alt AP
-    EXPECT_EQ(d_value(uart.tx, 0x01), -42);     // GPS alt BP
-    EXPECT_NEAR(d_value(uart.tx, 0x09), 25, 1); // GPS alt AP
+    EXPECT_EQ(d_value(uart->tx, 0x10), -42);     // nav alt BP
+    EXPECT_NEAR(d_value(uart->tx, 0x21), 25, 1); // nav alt AP
+    EXPECT_EQ(d_value(uart->tx, 0x01), -42);     // GPS alt BP
+    EXPECT_NEAR(d_value(uart->tx, 0x09), 25, 1); // GPS alt AP
 }
 
 // sets home, so keep this after the tests that need home unset
