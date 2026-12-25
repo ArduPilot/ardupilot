@@ -16696,6 +16696,52 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.wait_location(detour_midpoint, accuracy=8, timeout=120)
         self.wait_rtl_complete()
 
+    def AC_Avoidance_Dijkstra_FastWaypointsLargeRadius(self):
+        '''Test Dijkstra's object avoidance does not stall at a sharp corner of
+        its path when fast waypoints are allowed and WP_RADIUS_M is large'''
+
+        self.context_set_speedup(4)
+        self.set_parameters({
+            "FENCE_ENABLE": 1,
+            "OA_TYPE": 2,           # Dijkstra's
+            "OA_OPTIONS": 4,        # allow fast waypoints
+            "WP_RADIUS_M": 10,
+            "AUTO_OPTIONS": 3,      # allow arming and takeoff in auto
+        })
+        self.reboot_sitl()
+
+        # triangle with its sharp tip at (25,10).  with the 5m OA margin the
+        # path from (10,-5) to (40,-5) runs round the tip via (25,15), turning
+        # through more than 100 degrees there.  with a 10m waypoint radius the
+        # vehicle cuts that corner by far more than the 2m that Dijkstra's
+        # waited for, and never crosses the line through the corner square to
+        # the leg it arrived on
+        home_loc_plus_15m = self.offset_location_up(self.home_position_as_location(), 15)
+        self.upload_fences_from_locations([
+            (mavutil.mavlink.MAV_CMD_NAV_FENCE_POLYGON_VERTEX_EXCLUSION, [
+                self.offset_location_ne(home_loc_plus_15m, 15, -40),
+                self.offset_location_ne(home_loc_plus_15m, 35, -40),
+                self.offset_location_ne(home_loc_plus_15m, 25, 10),
+            ]),
+        ])
+
+        self.upload_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 15),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 10, -5, 15),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 40, -5, 15),
+            (mavutil.mavlink.MAV_CMD_NAV_RETURN_TO_LAUNCH, 0, 0, 0),
+        ])
+
+        self.change_mode("AUTO")
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+
+        # the vehicle must get round the wall to the far waypoint, then RTL
+        # must bring it back round the wall again
+        self.wait_location(self.offset_location_ne(home_loc_plus_15m, 40, -5), accuracy=3, timeout=120)
+        self.wait_current_waypoint(4, timeout=60)
+        self.wait_rtl_complete()
+
     def AC_Avoidance_Dijkstra_ExclusionBesideEdge(self):
         '''Test Dijkstra's object avoidance finds the fence entry point for a
         vehicle outside the fence when an exclusion polygon sits just inside
@@ -23841,6 +23887,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.AC_Avoidance_Dijkstra_InsideFence,
             self.AC_Avoidance_Dijkstra_FenceEntryPoint,
             self.AC_Avoidance_Dijkstra_ExclusionPolygon,
+            self.AC_Avoidance_Dijkstra_FastWaypointsLargeRadius,
             self.AC_Avoidance_Dijkstra_HomeOutside_EntryNearest,
             self.AC_Avoidance_Dijkstra_HomeOutside_ViaInnerCorner,
             self.AC_Avoidance_Dijkstra_HomeOutside_NorthWestCorner,
