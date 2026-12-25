@@ -1723,15 +1723,20 @@ void RCOutput::dshot_send(pwm_group &group, rcout_timer_t cycle_start_us, rcout_
     }
 
 #if AP_HAL_SHARED_DMA_ENABLED
-    // first make sure we have the DMA channel before anything else
-    osalDbgAssert(!group.dma_handle->is_locked(), "DMA handle is already locked");
-    group.dma_handle->lock();
+    // a group that sends DShot without DMA has no handle
+    if (group.dma_handle != nullptr) {
+        // first make sure we have the DMA channel before anything else
+        osalDbgAssert(!group.dma_handle->is_locked(), "DMA handle is already locked");
+        group.dma_handle->lock();
+    }
 #endif
     // if we are sharing UP channels then it might have taken a long time to get here,
     // if there's not enough time to actually send a pulse then cancel
 #if AP_HAL_SHARED_DMA_ENABLED
     if (AP_HAL::timeout_remaining(cycle_start_us, rcout_micros(), timeout_period_us) < group.dshot_pulse_time_us) {
-        group.dma_handle->unlock();
+        if (group.dma_handle != nullptr) {
+            group.dma_handle->unlock();
+        }
         return;
     }
 #endif
