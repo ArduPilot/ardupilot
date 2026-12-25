@@ -1716,6 +1716,21 @@ ATTACHABLE_DEVICES = {
         'hotplug': 'boot-probe',
         'selection': 'hwdef-probe',
     },
+    'is31fl3193-led': {
+        'name': 'IS31FL3193 RGB LED controller',
+        'category': 'LED',
+        'bus': 'i2c',
+        'model': 'Sensors.AP_IS31FL3193',
+        'address': 0x68,
+        'driver': 'AP_Notify/IS31FL3193.cpp',
+        'feature': 'AP_NOTIFY_IS31FL3193_ENABLED',
+        'coverage': COVERAGE_DYNAMIC,
+        'hotplug': 'boot-probe',
+        'parameters': (
+            ('NTF_LED_TYPES', 1 << 20),
+            ('NTF_LED_OVERRIDE', 1),
+        ),
+    },
     'is31fl3195-led': {
         'name': 'IS31FL3195 RGB LED controller',
         'category': 'LED',
@@ -3703,6 +3718,21 @@ DRIVER_PROBE_PROFILES = {
             },
         ),
     },
+    'matekh743-is31fl3193-led': {
+        'board': 'MatekH743',
+        'vehicle': 'arduplane',
+        'build_target': 'plane',
+        'defaults': 'Tools/renode/tests/MatekH743-is31fl3193-led.parm',
+        'extra_hwdef': 'Tools/renode/tests/MatekH743-is31fl3193-led.hwdef',
+        'devices': (
+            {
+                'device': 'is31fl3193-led',
+                'port': 'I2C1',
+                'instance': 1,
+                'assertions': ('stable-values', 'stepped-values'),
+            },
+        ),
+    },
     'matekh743-is31fl3195-led': {
         'board': 'MatekH743',
         'vehicle': 'arduplane',
@@ -4305,6 +4335,7 @@ I2C_SOURCE_CLASSIFICATIONS = {
     'AP_InertialSensor/AP_InertialSensor_Invensensev2.cpp': 'device',
     'AP_InertialSensor/AP_InertialSensor_L3G4200D.cpp': 'device',
     'AP_Notify/Display.cpp': 'frontend',
+    'AP_Notify/IS31FL3193.cpp': 'device',
     'AP_Notify/IS31FL3195.cpp': 'device',
     'AP_Notify/LP5562.cpp': 'device',
     'AP_Notify/NCP5623.cpp': 'device',

@@ -1,0 +1,5 @@
+define AP_NOTIFY_IS31FL3193_ENABLED 1
+# the driver only probes internal buses and MatekH743 has none, so make the
+# bus the emulated part sits on internal
+undef HAL_I2C_INTERNAL_MASK
+define HAL_I2C_INTERNAL_MASK 2
