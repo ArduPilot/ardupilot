@@ -167,15 +167,13 @@ static inline bool run_decimated_callback(uint16_t decimation_rate, uint16_t& de
 */
 void Copter::rate_controller_thread()
 {
-    // set up the decimation rates
-    RateControllerRates rates;
+    // set by enable_fast_rate_loop(), so a thread parked from boot changes nothing
+    RateControllerRates rates {};
     rates.gyro_instance = ins.get_rate_loop_gyro_instance();
 
     uint8_t target_rate_decimation = constrain_int16(g2.att_decimation.get(), 1,
                                                      MAX(DIV_ROUND_INT(ins.get_raw_gyro_rate_hz(rates.gyro_instance), AP::scheduler().get_loop_rate_hz()), 1));
     uint8_t rate_decimation = target_rate_decimation;
-
-    rate_controller_set_rates(rate_decimation, rates, false);
 
     uint32_t rate_loop_count = 0;
     uint32_t prev_loop_count = 0;
@@ -226,7 +224,11 @@ void Copter::rate_controller_thread()
 #endif
 
         // allow changing option at runtime
-        if (get_fast_rate_type() == FastRateType::FAST_RATE_DISABLED) {
+        if (get_fast_rate_type() == FastRateType::FAST_RATE_DISABLED
+#if HAL_INS_TEMPERATURE_CAL_ENABLE
+            || ins.temperature_cal_running()
+#endif
+            ) {
             if (was_using_rate_thread) {
                 disable_fast_rate_loop(rates);
                 was_using_rate_thread = false;
