@@ -4793,6 +4793,31 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             # the battery failsafe latches until reboot
             self.reboot_sitl()
 
+    def EKFFailsafeDuringQLand(self):
+        '''an EKF failsafe must not stop a battery failsafe QLAND'''
+        self.set_parameters({
+            "BATT_MONITOR": 4,
+            "BATT_FS_CRT_ACT": 4,  # QLAND
+            "BATT_CRT_VOLT": 11.8,
+        })
+        self.reboot_sitl()
+        self.takeoff(35, mode="QLOITER", timeout=60)
+        self.set_rc(3, 1500)
+
+        self.set_parameter("SIM_BATT_VOLTAGE", 11.5)
+        self.wait_mode('QLAND')
+        self.wait_altitude(25, 32, relative=True, timeout=60)
+
+        self.context_collect('STATUSTEXT')
+        self.set_parameter("FS_EKF_THRESH", 0.001)
+        self.wait_statustext("EKF variance", check_context=True, timeout=30)
+        self.set_parameter("FS_EKF_THRESH", 0.8)
+
+        # the landing must continue, not hover in QHOVER with the
+        # throttle stick centred
+        self.assert_mode('QLAND')
+        self.wait_disarmed(timeout=120)
+
     def QHoverPilotDescentSpeed(self):
         '''check QHOVER full-down stick descends at the fractional Q_PILOT_SPD_DN/UP rate'''
         self.takeoff(40, mode="QHOVER", timeout=60)
@@ -5254,6 +5279,7 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             self.VTOLCommandRejections,
             self.LANDING_TARGET,
             self.BatteryFailsafeLandAUTORefused,
+            self.EKFFailsafeDuringQLand,
             self.QHoverPilotDescentSpeed,
             self.TiltrotorVectoringRoll,
             self.KalaupapaCanyonRun,
