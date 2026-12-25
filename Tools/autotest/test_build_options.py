@@ -383,6 +383,7 @@ class TestBuildOptions(object):
             feature_define_whitelist.add('HAL_TORQEEDO_ENABLED')
             feature_define_whitelist.add('AP_ROVER_ADVANCED_FAILSAFE_ENABLED')
             feature_define_whitelist.add('AP_ROVER_AUTO_ARM_ONCE_ENABLED')
+            feature_define_whitelist.add('AP_WHEELENCODER_MAVLINK_ENABLED')
         if target.lower() != "sub":
             # only on Sub:
             feature_define_whitelist.add('AP_BARO_KELLERLD_ENABLED')
