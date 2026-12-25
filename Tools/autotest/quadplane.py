@@ -2299,9 +2299,9 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
         self.context_pop()
         self.reboot_sitl()
 
-    def PrecisionLanding(self):
-        '''VTOL precision landing'''
-
+    def precision_landing_setup(self, extra_parameters=None):
+        '''setup for precision landing tests using the plane_precland applet,
+        returns the location of the simulated target'''
         self.install_applet_script_context("plane_precland.lua")
 
         self.set_parameters({
@@ -2317,6 +2317,7 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             "RNGFND1_SCALING" : 12.2,
             "RNGFND1_MAX" : 50.00,
             "RNGFND_LANDING" : 1,
+            **(extra_parameters or {}),
         })
 
         self.reboot_sitl()
@@ -2345,6 +2346,12 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             "SIM_PLD_LON": target.lng,
         })
 
+        return target
+
+    def PrecisionLanding(self):
+        '''VTOL precision landing'''
+        target = self.precision_landing_setup()
+
         self.change_mode("GUIDED")
         self.arm_vehicle()
         self.takeoff(60, 'GUIDED')
@@ -2360,6 +2367,49 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
         self.progress("Target error %.1fm" % error)
         if error > 2:
             raise NotAchievedException("too far from target %.1fm" % error)
+
+    def PrecisionLandingQLand(self):
+        '''VTOL precision landing in QLAND'''
+        target = self.precision_landing_setup()
+
+        self.takeoff(30, 'QLOITER')
+        self.change_mode("QLAND")
+
+        self.wait_text("PLND: Target Acquired", check_context=True, timeout=60)
+
+        self.wait_disarmed(timeout=180)
+        loc2 = self.get_location()
+        error = self.get_distance(target, loc2)
+        self.progress("Target error %.1fm" % error)
+        if error > 2:
+            raise NotAchievedException("too far from target %.1fm" % error)
+
+    def PrecisionLoiter(self):
+        '''VTOL precision loiter in QLOITER'''
+        target = self.precision_landing_setup(extra_parameters={
+            "RC7_OPTION": 39,  # precision loiter
+        })
+        self.set_rc(7, 1000)
+
+        self.takeoff(30, 'QLOITER')
+
+        # without precision loiter the vehicle should stay away from the target
+        self.delay_sim_time(10, reason="check position is held away from the target")
+        error = self.get_distance(target, self.get_location())
+        self.progress("Target error before precision loiter %.1fm" % error)
+        if error < 15:
+            raise NotAchievedException("moved towards target without precision loiter, %.1fm" % error)
+
+        self.set_rc(7, 2000)
+        self.wait_text("PLND: PrecLoiter enabled", check_context=True)
+        self.wait_text("PLND: Target Acquired", check_context=True, timeout=60)
+        self.wait_distance_to_location(target, 0, 2, timeout=120, minimum_duration=10)
+
+        self.set_rc(7, 1000)
+        self.wait_text("PLND: PrecLoiter disabled", check_context=True)
+
+        self.change_mode("QLAND")
+        self.wait_disarmed(timeout=180)
 
     def ShipLanding(self):
         '''ship landing test'''
@@ -3142,6 +3192,120 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
         self.arm_vehicle(force=True)
         self.change_mode("QLAND")
         self.wait_disarmed(timeout=300) # give quadplane a long time to land
+
+    def AUTOResumeAfterQLoiter(self):
+        '''check a VTOL AUTO mission flies on after a pause in QLOITER'''
+        self.set_parameter("Q_ENABLE", 2)
+        self.upload_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_VTOL_TAKEOFF, 0, 0, 30),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 2000, 0, 30),
+            (mavutil.mavlink.MAV_CMD_NAV_VTOL_LAND, 2300, 0, 0),
+        ])
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.change_mode('AUTO')
+        self.wait_current_waypoint(2, timeout=60)
+        self.wait_groundspeed(3, 20, timeout=30)
+
+        self.set_rc(3, 1500)
+        self.change_mode('QLOITER')
+        self.wait_groundspeed(0, 1, timeout=30)
+        self.delay_sim_time(5, reason="hold in QLOITER")
+
+        # should resume flying towards the waypoint
+        waypoint = self.offset_location_ne(self.home_position_as_location(), 2000, 0)
+        distance_before = self.get_distance(waypoint, self.get_location())
+        self.change_mode('AUTO')
+        self.wait_groundspeed(3, 20, timeout=30)
+        self.delay_sim_time(10, reason="fly towards the waypoint")
+        distance_after = self.get_distance(waypoint, self.get_location())
+        self.progress("Distance to waypoint %.1fm before resume, %.1fm after" % (distance_before, distance_after))
+        if distance_before - distance_after < 20:
+            raise NotAchievedException("Not flying towards waypoint, distance was %.1fm now %.1fm" %
+                                       (distance_before, distance_after))
+
+        self.change_mode('QLAND')
+        self.wait_disarmed(timeout=120)
+
+    def QLoiterThrottleWait(self):
+        '''test QLOITER waiting for throttle on the ground'''
+        rudder_trim = self.get_parameter("SERVO4_TRIM")
+
+        # deflect the rudder in manual, left rudder so as not to rudder arm
+        self.change_mode("MANUAL")
+        self.set_rc(3, 1000)
+        self.set_rc(4, 1000)
+        self.wait_servo_channel_value(4, rudder_trim, timeout=10, comparator=operator.ne)
+
+        # rudder should be centered while waiting for throttle
+        self.change_mode("QLOITER")
+        self.wait_servo_channel_value(4, rudder_trim, timeout=10)
+        self.set_rc(4, 1500)
+
+        # should not takeoff with low throttle
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.delay_sim_time(10, reason="check vehicle stays on the ground")
+        self.assert_altitude(0, relative=True, accuracy=1)
+        start = self.get_location()
+
+        # takeoff once throttle is raised and hold position
+        self.set_rc(3, 1800)
+        self.wait_altitude(10, 15, relative=True, timeout=30)
+        self.set_rc(3, 1500)
+        self.wait_distance_to_location(start, 0, 2, timeout=30, minimum_duration=10)
+
+        self.change_mode("QLAND")
+        self.wait_disarmed(timeout=120)
+
+    def TailsitterTransitionQLoiterQLand(self):
+        '''tailsitter transition from fixed wing into QLOITER and QLAND'''
+        self.customise_SITL_commandline(
+            [],
+            defaults_filepath=self.model_defaults_filepath('plane-tailsitter'),
+            model="plane-tailsitter",
+            wipe=True,
+        )
+        self.reboot_sitl()
+
+        # slow the pitch up so the fixed wing controller can reach the
+        # transition angle, with the default rate the transition times out
+        self.set_parameter("Q_TAILSIT_RAT_VT", 15)
+
+        self.context_push()
+        self.install_message_hook_context(vehicle_test_suite.TestSuite.FailFastHardGroundStrike(self, 5))
+        self.takeoff(30, mode='GUIDED')
+        self.context_collect('STATUSTEXT')
+
+        stop_distance = {}
+        for mode in 'QLOITER', 'QLAND':
+            self.set_rc(3, 2000)
+            self.change_mode('FBWA')
+            self.wait_statustext('Transition FW done', check_context=True, timeout=120)
+            self.delay_sim_time(10, reason="fly fixed-wing")
+            self.context_clear_collection('STATUSTEXT')
+            self.set_rc(3, 1500)
+            self.change_mode(mode)
+            entry = self.get_location()
+            m = self.wait_statustext('Transition VTOL done', check_context=True, timeout=60)
+            if m.text != 'Transition VTOL done':
+                raise NotAchievedException("VTOL transition did not finish on angle: %s" % m.text)
+            self.context_clear_collection('STATUSTEXT')
+            self.wait_groundspeed(0, 2, timeout=60)
+            stop_distance[mode] = self.get_distance(entry, self.get_location())
+            self.progress("%s stopped %.1fm after mode change" % (mode, stop_distance[mode]))
+
+        self.wait_disarmed(timeout=300)
+        self.context_pop()
+
+        # both modes use the fixed wing controllers for the pull up and then the same horizontal
+        # controller, QLAND should stop in a similar distance to QLOITER
+        if abs(stop_distance['QLAND'] - stop_distance['QLOITER']) > 15:
+            raise NotAchievedException("QLAND stopping distance %.1fm differs from QLOITER %.1fm" %
+                                       (stop_distance['QLAND'], stop_distance['QLOITER']))
+
+        # check both transitions passed through the VTOL angle wait state
+        self.assert_transition_state_logging((10, 11, 12), [10, 12, 11, 10, 12, 11, 10])
 
     def SimBatteryResistance(self):
         '''check SIM_BATT_RES_OHM controls simulated battery voltage sag under load'''
@@ -5292,6 +5456,11 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             self.VTOLQuicktune,
             self.VTOLQuicktune_CPP,
             self.PrecisionLanding,
+            self.PrecisionLandingQLand,
+            self.PrecisionLoiter,
+            self.QLoiterThrottleWait,
+            self.AUTOResumeAfterQLoiter,
+            self.TailsitterTransitionQLoiterQLand,
             self.TransitionMinThrottle,
             self.BackTransitionMinThrottle,
             self.VTOLApproachRadiusHighAltitude,
