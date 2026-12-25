@@ -6985,6 +6985,16 @@ return update()
             raise NotAchievedException("Tail hold ended late, pitch limit moved by refused mode change")
         self.wait_servo_channel_value(2, hold_pwm, comparator=operator.ne)
 
+        self.start_subtest("Tail hold is not enabled again until the switch is lowered")
+        self.delay_sim_time(2, reason="tail hold to be enabled again")
+        enable_count = len([m for m in self.context_collection('STATUSTEXT') if "FBWA tdrag mode" in m.text])
+        if enable_count != 1:
+            raise NotAchievedException(f"Tail hold enabled {enable_count} times with the switch held high")
+        self.context_clear_collection('STATUSTEXT')
+        self.set_rc(9, 1000)
+        self.set_rc(9, 2000)
+        self.wait_statustext("FBWA tdrag mode", check_context=True)
+
         self.set_rc(3, 1000)
         self.disarm_vehicle(force=True)
 
