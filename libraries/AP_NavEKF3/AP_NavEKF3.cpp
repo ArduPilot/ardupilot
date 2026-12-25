@@ -777,6 +777,24 @@ const AP_Param::GroupInfo NavEKF3::var_info2[] = {
     // @User: Advanced
     AP_GROUPINFO("OPTIONS",  11, NavEKF3, _options, 0),
 
+    // @Param: FLOW_QMIN
+    // @DisplayName: Optical flow quality required to re-anchor velocity
+    // @Description: Minimum surface quality the flow sensor must report before a single-axis lockout is recovered by re-anchoring velocity to the flow. Below it the lockout is not recovered and flow no longer keeps the filter in relative aiding: unless another relative aiding source such as body odometry is fusing, it leaves relative aiding and does not re-enter it until the sensor has reported quality 10% above this value (at most 255) for 2 s, or EK3_FLOW_QTIME when that is set, with no gap over 0.5 s, on the basis that a sample the sensor itself calls poor is as likely to be the fault as the cure. Flow samples that pass the innovation checks are still fused. 0 disables the check and always re-anchors. Sensors do not share a quality scale, so set this from the quality your own sensor reports in good conditions (logged as OF.Qual).
+    // @Range: 0 255
+    // @User: Advanced
+    AP_GROUPINFO("FLOW_QMIN", 13, NavEKF3, _flowQualMin, 0),
+
+#if EK3_FEATURE_OPTFLOW_AGL_KF
+    // @Param: FLOW_QTIME
+    // @DisplayName: Optical flow quality time
+    // @Description: With EK3_FLOW_QMIN set, the time every flow sample must report quality below EK3_FLOW_QMIN and a rate under 0.05 rad/s, as a sensor that cannot see the ground does, before flow stops being used in flight, and the time quality must then stay 10% above EK3_FLOW_QMIN before it is used again. The filter then navigates on its IMU alone until the 5 s flow fusion timeout, as after any loss of flow, while the sensor goes on reporting, so flow whose quality has recovered for EK3_FLOW_QTIME before then is used again with no loss of position. After that, unless another source keeps it, the filter has no position, which a vehicle that needs one can act on. Too short and a dim patch or a flickering light drops the flow, too long and the vehicle holds a position on flow that is not measuring. 0 leaves flow in use until a lockout meets a poor sample, and waits 2 s for the quality to recover.
+    // @Units: s
+    // @Range: 0 5
+    // @Increment: 0.1
+    // @User: Advanced
+    AP_GROUPINFO("FLOW_QTIME", 16, NavEKF3, _flowQualTime, 0.0f),
+#endif
+
     AP_GROUPEND
 };
 
