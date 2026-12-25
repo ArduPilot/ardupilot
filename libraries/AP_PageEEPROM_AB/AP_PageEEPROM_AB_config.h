@@ -1,0 +1,18 @@
+#pragma once
+
+#include <AP_HAL/AP_HAL_Boards.h>
+
+// also built on SITL so CI runs examples/ABStorageTest
+#ifndef AP_PAGEEEPROM_AB_ENABLED
+#if defined(HAL_WITH_PAGE_EEPROM) && HAL_WITH_PAGE_EEPROM
+#define AP_PAGEEEPROM_AB_ENABLED 1
+#elif CONFIG_HAL_BOARD == HAL_BOARD_SITL
+#define AP_PAGEEEPROM_AB_ENABLED 1
+#else
+#define AP_PAGEEEPROM_AB_ENABLED 0
+#endif
+#endif
+
+#if defined(HAL_WITH_PAGE_EEPROM) && HAL_WITH_PAGE_EEPROM && !AP_PAGEEEPROM_AB_ENABLED
+#error "HAL_WITH_PAGE_EEPROM needs AP_PAGEEEPROM_AB_ENABLED"
+#endif

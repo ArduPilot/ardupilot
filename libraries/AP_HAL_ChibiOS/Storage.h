@@ -22,6 +22,8 @@
 #include <AP_FlashStorage/AP_FlashStorage.h>
 #include "hwdef/common/flash.h"
 #include <AP_RAMTRON/AP_RAMTRON.h>
+#include <AP_PageEEPROM/AP_PageEEPROM.h>
+#include <AP_PageEEPROM_AB/AP_PageEEPROM_AB.h>
 
 #define CH_STORAGE_SIZE HAL_STORAGE_SIZE
 
@@ -64,6 +66,10 @@ public:
     void _timer_tick(void) override;
     bool healthy(void) override;
     bool get_storage_ptr(void *&ptr, size_t &size) override;
+#if HAL_WITH_PAGE_EEPROM
+    // commit pending page EEPROM writes, waiting at most 2 s
+    void flush(void);
+#endif
 
 private:
     enum class StorageBackend: uint8_t {
@@ -71,6 +77,7 @@ private:
         FRAM,
         Flash,
         SDCard,
+        Page_EEPROM,
     };
     StorageBackend _initialisedType = StorageBackend::None;
     void _storage_create(void);
@@ -112,6 +119,17 @@ private:
 #endif
 #ifdef USE_POSIX
     int log_fd;
+#endif
+#if HAL_WITH_PAGE_EEPROM
+    AP_PageEEPROM pg_eeprom;
+    AP_PageEEPROM_AB _ab_storage{_buffer, sem,
+        FUNCTOR_BIND_MEMBER(&Storage::_ab_pg_read, bool, uint32_t, uint8_t *, uint32_t),
+        FUNCTOR_BIND_MEMBER(&Storage::_ab_pg_write, bool, uint32_t, const uint8_t *, uint32_t)};
+    bool _ab_pg_read(uint32_t offset, uint8_t *buf, uint32_t size);
+    bool _ab_pg_write(uint32_t offset, const uint8_t *buf, uint32_t size);
+    uint32_t _last_ab_recovery_ms;
+    bool _ab_recovery_done;
+    bool _ab_fault_sent;
 #endif
 };
 

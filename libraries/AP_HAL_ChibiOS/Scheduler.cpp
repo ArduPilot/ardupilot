@@ -306,6 +306,13 @@ void Scheduler::reboot(bool hold_in_bootloader)
     AP::FS().unmount();
 #endif
 
+#if HAL_WITH_PAGE_EEPROM && !defined(HAL_USE_EMPTY_STORAGE)
+    // commit parameter changes still waiting for storage
+    if (!port_is_isr_context()) {
+        static_cast<Storage *>(hal.storage)->flush();
+    }
+#endif
+
 #if AP_FASTBOOT_ENABLED
     // setup RTC for fast reboot
     set_fast_reboot(hold_in_bootloader?RTC_BOOT_HOLD:RTC_BOOT_FAST);

@@ -823,6 +823,8 @@ def main():
              '(default: build/<board>/bin/<vehicle>)')
     parser.add_argument('--bootloader',
                         help='bootloader ELF, BIN, or HEX to execute before the firmware')
+    parser.add_argument('--extra-hwdef',
+                        help='extra hwdef the firmware was configured with')
     parser.add_argument('--hold-bootloader', action='store_true',
                         help='keep an H7 bootloader running until an upload or '
                              'reboot command')
@@ -1065,7 +1067,8 @@ def main():
             num_imus=args.num_imus, imu_names=args.imu_names,
             real_iomcu=args.real_iomcu,
             attachments=attachments, uds=args.uds,
-            esc_signal_port=args.esc_signal_port, esc_sim=args.esc_sim)
+            esc_signal_port=args.esc_signal_port, esc_sim=args.esc_sim,
+            extra_hwdef=Path(args.extra_hwdef).resolve() if args.extra_hwdef else None)
     except (OSError, ValueError) as error:
         sys.exit('failed to generate Renode board: %s' % error)
     if args.hold_bootloader and generated['family'] not in ('h743', 'h757'):
@@ -1125,7 +1128,7 @@ def main():
     flash_size = flash_size_kb * 1024
     legacy_regions = []
     storage = storage_region(generated['hwdef_h'])
-    if storage and not generated['has_fram']:
+    if storage and not (generated['has_fram'] or generated['has_page_eeprom']):
         base, size = storage
         legacy_regions.append((state_dir / 'storage.img', base, size))
     legacy_crashlog = state_dir / 'crashlog.img'
@@ -1180,6 +1183,8 @@ def main():
     ]
     if generated['has_fram']:
         make_erased(state_dir / 'fram.img', generated['fram_size'])
+    if generated['has_page_eeprom']:
+        make_erased(state_dir / gen_board.PAGE_EEPROM_IMAGE, gen_board.PAGE_EEPROM_SIZE)
 
     iomcu_flash = None
     iomcu_persistence_repl = None

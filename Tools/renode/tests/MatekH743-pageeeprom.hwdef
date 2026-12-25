@@ -1,0 +1,3 @@
+# M95P08 page EEPROM on the spare SPI3 chip select
+SPIDEV pg_eeprom SPI3 DEVID2 EXT_CS2 MODE3 8*MHZ 8*MHZ
+define HAL_WITH_PAGE_EEPROM 1

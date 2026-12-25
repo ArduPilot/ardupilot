@@ -24,6 +24,9 @@ from pathlib import Path
 from driver_catalog import ATTACHABLE_DEVICES
 from driver_catalog import i2c_endpoints
 
+PAGE_EEPROM_IMAGE = 'pg_eeprom.img'
+PAGE_EEPROM_SIZE = 1024 * 1024
+
 FAMILIES = {
     'STM32F103xB': {
         'name': 'f103',
@@ -577,15 +580,18 @@ def _load_compiler(root):
     return ChibiOSHWDef
 
 
-def _compile_hwdef(root, hwdef, outdir, bootloader=False):
+def _compile_hwdef(root, hwdef, outdir, bootloader=False, extra_hwdef=None):
     '''Run the production hwdef parser and return its resolved object.'''
     outdir.mkdir(parents=True, exist_ok=True)
     compiler = _load_compiler(root)
+    hwdefs = [str(hwdef)]
+    if extra_hwdef is not None:
+        hwdefs.append(str(extra_hwdef))
     config = compiler(
         outdir=str(outdir),
         bootloader=bootloader,
         quiet=True,
-        hwdef=[str(hwdef)],
+        hwdef=hwdefs,
         # The direct script currently requires a string here. A deliberately
         # absent absolute path still allows the board's defaults.parm fallback.
         default_params_filepath=str(outdir / '__no_command_line_defaults__'),
@@ -1312,6 +1318,23 @@ def _sensor_devices(config, family, defines, fram_path, warnings,
                 spi_children.append((
                     'fram', 'Miscellaneous.AP_RAMTRON', bus, cs,
                     ['    fileName: %s' % json.dumps(str(fram_path))]))
+
+    if defines.get('HAL_WITH_PAGE_EEPROM', '0') != '0':
+        device = spi_devices.get('pg_eeprom')
+        if device is None:
+            warnings.append('HAL_WITH_PAGE_EEPROM is set without SPIDEV pg_eeprom')
+        else:
+            bus, cs_label = device[1], device[3]
+            cs = config.bylabel.get(cs_label)
+            if bus not in family['spis']:
+                warnings.append('%s page EEPROM bus is not present in the current MCU base' % bus)
+            elif cs is None:
+                warnings.append('cannot resolve page EEPROM chip select %s' % cs_label)
+            else:
+                spi_children.append((
+                    'pgeeprom', 'Miscellaneous.AP_M95P', bus, cs,
+                    ['    fileName: %s' % json.dumps(
+                        str(Path(fram_path).with_name(PAGE_EEPROM_IMAGE)))]))
 
     device = spi_devices.get('osd')
     if device is not None:
@@ -3017,7 +3040,8 @@ def _script(root, board, app, bootloader, platform, serial_index, uart_port,
 def generate(root, board, outdir, serial_index=None, uart_port=5762,
              state_dir=None, quiet_peripherals=True, sigrok=False,
              sigrok_channels=None, num_imus=None, imu_names=None, real_iomcu=False,
-             attachments=None, uds=False, esc_signal_port=None, esc_sim=False):
+             attachments=None, uds=False, esc_signal_port=None, esc_sim=False,
+             extra_hwdef=None):
     '''Generate the board REPL/RESC and return paths plus run metadata.'''
     root = root.resolve()
     outdir = outdir.resolve()
@@ -3033,7 +3057,8 @@ def generate(root, board, outdir, serial_index=None, uart_port=5762,
     board_dir = _hwdef_root(root) / board
     is_periph = _resolved_env(board_dir / 'hwdef.dat', 'AP_PERIPH') == '1'
     outdir.mkdir(parents=True, exist_ok=True)
-    app = _compile_hwdef(root, board_dir / 'hwdef.dat', outdir / 'hwdef')
+    app = _compile_hwdef(root, board_dir / 'hwdef.dat', outdir / 'hwdef',
+                         extra_hwdef=extra_hwdef)
     app_defines = _defines(outdir / 'hwdef' / 'hwdef.h')
     if not app.imu_list and _define_enabled(app_defines, 'HAL_CHIBIOS_ARCH_FMUV3'):
         # board_autodetect looks for the Pixhawk1 sensors; add the kinds
@@ -3085,6 +3110,7 @@ def generate(root, board, outdir, serial_index=None, uart_port=5762,
         'hwdef_h': outdir / 'hwdef' / 'hwdef.h',
         'has_fram': has_fram,
         'fram_size': 32 * 1024 if has_fram else 0,
+        'has_page_eeprom': 'Miscellaneous.AP_M95P' in platform,
         'gps_uart': gps_uart,
         'iomcu_firmware': iomcu_firmware,
         'iomcu_peripherals': iomcu_peripherals,
