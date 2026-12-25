@@ -5,6 +5,7 @@ void ModeFBWA::_exit()
 {
     // disable taildrag takeoff on mode exit
     tdrag_takeoff_mode = false;
+    tdrag_switch_low_required = false;
 }
 
 void ModeFBWA::update()
@@ -33,7 +34,10 @@ void ModeFBWA::update()
     if (chan != nullptr) {
         // check for the user enabling FBWA taildrag takeoff mode
         bool tdrag_mode = chan->get_aux_switch_pos() == RC_Channel::AuxSwitchPos::HIGH;
-        if (tdrag_mode && !tdrag_takeoff_mode) {
+        if (!tdrag_mode) {
+            tdrag_switch_low_required = false;
+        }
+        if (tdrag_mode && !tdrag_takeoff_mode && !tdrag_switch_low_required) {
             if ((plane.g.takeoff_tdrag_elevator != 0) &&
                 (plane.auto_state.highest_airspeed < plane.g.takeoff_tdrag_speed1)) {
                 tdrag_takeoff_mode = true;
@@ -46,6 +50,9 @@ void ModeFBWA::update()
     if (tdrag_takeoff_mode && (plane.takeoff_tail_hold() == 0)) {
         plane.gcs().send_text(MAV_SEVERITY_NOTICE, "FBWA tdrag off");
         tdrag_takeoff_mode = false;
+
+        // do not enable again until the switch has been lowered
+        tdrag_switch_low_required = true;
     }
 }
 
