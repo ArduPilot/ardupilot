@@ -32,12 +32,6 @@ void Copter::ekf_check()
     // ensure EKF_CHECK_ITERATIONS_MAX is at least 7
     static_assert(EKF_CHECK_ITERATIONS_MAX >= 7, "EKF_CHECK_ITERATIONS_MAX must be at least 7");
 
-    // exit immediately if ekf has no origin yet - this assumes the origin can never become unset
-    Location temp_loc;
-    if (!ahrs.get_origin(temp_loc)) {
-        return;
-    }
-
     // return immediately if ekf check is disabled
     if (g.fs_ekf_thresh <= 0.0f) {
         ekf_check_state.fail_count = 0;
