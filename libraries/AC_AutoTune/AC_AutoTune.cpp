@@ -238,7 +238,7 @@ void AC_AutoTune::run()
     if (!motors->armed() || !motors->get_interlock()) {
         motors->set_desired_spool_state(AP_Motors::DesiredSpoolState::GROUND_IDLE);
         attitude_control->set_throttle_out(0.0f, true, 0.0f);
-        pos_control->D_relax_controller(0.0f);
+        pos_control->D_relax_controller(motors->get_throttle_landed());
         return;
     }
 

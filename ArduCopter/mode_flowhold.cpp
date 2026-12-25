@@ -271,7 +271,7 @@ void ModeFlowHold::run()
         copter.motors->set_desired_spool_state(AP_Motors::DesiredSpoolState::SHUT_DOWN);
         copter.attitude_control->reset_rate_controller_I_terms();
         copter.attitude_control->reset_yaw_target_and_rate();
-        copter.pos_control->D_relax_controller(0.0f);   // forces throttle output to decay to zero
+        copter.pos_control->D_relax_controller(motors->get_throttle_landed());   // forces throttle output to decay to zero
         flow_pi_xy.reset_I();
         break;
 
@@ -297,7 +297,7 @@ void ModeFlowHold::run()
 
     case AltHoldModeState::Landed_Pre_Takeoff:
         attitude_control->reset_rate_controller_I_terms_smoothly();
-        pos_control->D_relax_controller(0.0f);   // forces throttle output to decay to zero
+        pos_control->D_relax_controller(motors->get_throttle_landed());   // forces throttle output to decay to zero
         break;
 
     case AltHoldModeState::Flying:

@@ -453,6 +453,11 @@ void AP_MotorsHeli::update_throttle_filter()
 {
     _throttle_filter.apply(_throttle_in,  _dt_s);
 
+    if (_heliflags.landing_collective && !in_autorotation() &&
+        _throttle_filter.get() < _collective_land_min_pct) {
+        _throttle_filter.reset(_collective_land_min_pct);
+    }
+
     // constrain filtered throttle
     if (_throttle_filter.get() < 0.0f) {
         _throttle_filter.reset(0.0f);

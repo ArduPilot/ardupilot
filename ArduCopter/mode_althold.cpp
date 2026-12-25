@@ -48,7 +48,7 @@ void ModeAltHold::run()
     case AltHoldModeState::MotorStopped:
         attitude_control->reset_rate_controller_I_terms();
         attitude_control->reset_yaw_target_and_rate(false);
-        pos_control->D_relax_controller(0.0f);   // forces throttle output to decay to zero
+        pos_control->D_relax_controller(motors->get_throttle_landed());   // forces throttle output to decay to zero
         break;
 
     case AltHoldModeState::Landed_Ground_Idle:
@@ -57,7 +57,7 @@ void ModeAltHold::run()
 
     case AltHoldModeState::Landed_Pre_Takeoff:
         attitude_control->reset_rate_controller_I_terms_smoothly();
-        pos_control->D_relax_controller(0.0f);   // forces throttle output to decay to zero
+        pos_control->D_relax_controller(motors->get_throttle_landed());   // forces throttle output to decay to zero
         break;
 
     case AltHoldModeState::Takeoff:

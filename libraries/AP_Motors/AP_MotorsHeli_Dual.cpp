@@ -410,7 +410,7 @@ void AP_MotorsHeli_Dual::move_actuators(float roll_out, float pitch_out, float c
     }
 
     // ensure not below landed/landing collective
-    if (_heliflags.landing_collective && collective_out < _collective_land_min_pct) {
+    if (_heliflags.landing_collective && collective_out <= _collective_land_min_pct) {
         collective_out = _collective_land_min_pct;
         limit.throttle_lower = true;
     }
