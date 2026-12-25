@@ -750,6 +750,7 @@ bool AP_Mission::set_current_cmd(uint16_t index)
                 if (!_flags.do_cmd_loaded) {
                     _do_cmd = cmd;
                     _flags.do_cmd_loaded = true;
+                    memcpy(_do_jump_tracking, _jump_tracking, sizeof(_do_jump_tracking));
                 }
             }
         }
@@ -2349,6 +2350,9 @@ bool AP_Mission::advance_current_nav_cmd(uint16_t starting_index)
             if (!_flags.do_cmd_loaded) {
                 _do_cmd = cmd;
                 _flags.do_cmd_loaded = true;
+                // the do commands after this one are found by retracing this scan from here,
+                // so keep the jump counters as they are before the scan takes any further jumps
+                memcpy(_do_jump_tracking, _jump_tracking, sizeof(_do_jump_tracking));
                 start_command(_do_cmd);
             }
         }
@@ -2376,6 +2380,8 @@ void AP_Mission::advance_current_do_cmd()
     uint16_t cmd_index = _do_cmd.index;
     if (cmd_index == AP_MISSION_CMD_INDEX_NONE) {
         cmd_index = AP_MISSION_FIRST_REAL_COMMAND;
+        // no do command has been passed, so scan from the start with the running mission's counters
+        memcpy(_do_jump_tracking, _jump_tracking, sizeof(_do_jump_tracking));
     } else {
         // start from one position past the current do command
         cmd_index = _do_cmd.index + 1;
@@ -2488,13 +2494,13 @@ bool AP_Mission::get_next_do_cmd(uint16_t start_index, Mission_Command& cmd)
         return false;
     }
 
-    // look ahead on a private copy of the jump tracking so the running mission's jump counters are untouched
-    jump_tracking_array_t jump_state;
-    memcpy(jump_state, _jump_tracking, sizeof(jump_state));
+    // follow jumps on the counters the nav command scan had when it passed _do_cmd, so each jump
+    // goes the same way it did for that scan.  _jump_tracking already counts those jumps, so on the
+    // last pass of a finite loop it would send this scan on into the commands after the jump
 
     // get next command; the scan position is discarded, only the single command is wanted
     uint16_t scan_index = start_index;
-    if (!get_next_cmd(scan_index, temp_cmd, jump_state)) {
+    if (!get_next_cmd(scan_index, temp_cmd, _do_jump_tracking)) {
         // no more commands so return failure
         return false;
     } else if (is_nav_cmd(temp_cmd)) {
