@@ -98,6 +98,7 @@ private:
     bool _has_cell_voltages;
     bool _has_time_remaining;
     bool _has_battery_info_aux;
+    bool _has_aux_capacity;             // BatteryInfoAux supplies consumed charge and energy
     uint8_t _instance;                  // instance of this battery monitor
 
     AP_Float _curr_mult;                 // scaling multiplier applied to current reports for adjustment
