@@ -278,6 +278,7 @@ private:
     float desired_auto_yaw_rate_cds(bool body_frame = false) const;
 
     bool should_relax(void);
+    void shutdown_vtol_motors(void);
     void motors_output(bool run_rate_controller = true);
     void Log_Write_QControl_Tuning();
     void log_QPOS(void);

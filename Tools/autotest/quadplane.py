@@ -4177,6 +4177,123 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
         self.wait_disarmed(timeout=100)
         self.zero_throttle()
 
+    def BicopterTiltrotorFwdThrottle(self):
+        '''Ensure bicopter tiltrotor motors give forward thrust in fixed wing modes'''
+        # there is no bicopter simulation, so fly the plane model with
+        # the left motor as its engine. This has no vertical thrust, so
+        # only the fixed wing modes can be flown
+        self.customise_SITL_commandline(
+            [],
+            model="plane",
+            defaults_filepath=self.model_defaults_filepath("plane"),
+            wipe=True,
+        )
+        self.set_parameter("Q_ENABLE", 1)
+        self.reboot_sitl()
+        self.set_parameters({
+            "Q_FRAME_CLASS": 10,
+            "Q_TILT_TYPE": 3,  # bicopter
+            "Q_TILT_MASK": 3,
+            "Q_ASSIST_SPEED": -1,
+            "SERVO3_FUNCTION": 73,  # throttle left
+            "SERVO5_FUNCTION": 74,  # throttle right
+            "SERVO5_MIN": 1000,
+            "SERVO5_MAX": 2000,
+            "SERVO6_FUNCTION": 75,  # tilt left
+            "SERVO8_FUNCTION": 76,  # tilt right
+            "RC9_OPTION": 31,  # motor emergency stop
+        })
+        self.reboot_sitl()
+
+        class MotorsInRange(vehicle_test_suite.TestSuite.MessageHook):
+            '''Checks that both motor outputs stay in a range'''
+            def __init__(self, suite, value_min, value_max):
+                super(MotorsInRange, self).__init__(suite)
+                self.value_min = value_min
+                self.value_max = value_max
+                self.num_samples = 0
+
+            def hook_removed(self):
+                if self.num_samples == 0:
+                    raise NotAchievedException("Did not get SERVO_OUTPUT_RAW")
+
+            def process(self, mav, m):
+                if m.get_type() != 'SERVO_OUTPUT_RAW':
+                    return
+                self.num_samples += 1
+                for value in m.servo3_raw, m.servo5_raw:
+                    if value < self.value_min or value > self.value_max:
+                        raise NotAchievedException("Motor output not in range (left=%u right=%u)" %
+                                                   (m.servo3_raw, m.servo5_raw))
+
+        self.progress("Fixed wing takeoff")
+        self.wait_ready_to_arm()
+        self.change_mode('FBWA')
+        self.arm_vehicle()
+        self.set_rc(3, 1800)
+        self.set_rc(2, 1800)
+        self.wait_altitude(80, 1000, relative=True, timeout=60)
+        self.set_rc(2, 1500)
+
+        self.set_message_rate_hz('SERVO_OUTPUT_RAW', 50)
+        for mode in 'MANUAL', 'ACRO', 'STABILIZE', 'FBWA':
+            self.progress("Checking motors in %s" % mode)
+            self.context_push()
+            self.install_message_hook_context(MotorsInRange(self, 1500, 2000))
+            self.change_mode(mode)
+            self.delay_sim_time(2, reason="check motors in %s" % mode)
+            self.context_pop()
+
+        for mode in 'MANUAL', 'ACRO':
+            self.progress("Checking motors while tilting forward in %s" % mode)
+            self.change_mode('QSTABILIZE')
+            # vertical is SERVO6_TRIM, fully forward is SERVO6_MIN
+            self.wait_servo_channel_value(6, 1400, comparator=operator.gt, timeout=10)
+            self.wait_servo_channel_value(3, 1550, comparator=operator.gt, timeout=10)
+            self.wait_servo_channel_value(5, 1550, comparator=operator.gt, timeout=10)
+            self.context_push()
+            self.install_message_hook_context(MotorsInRange(self, 1500, 2000))
+            self.change_mode(mode)
+            self.wait_servo_channel_value(6, 1100, timeout=10)
+            self.context_pop()
+            self.change_mode('FBWA')
+            self.delay_sim_time(5, reason="recover")
+
+        self.progress("Checking emergency stop keeps motors stopped while tilting forward")
+        self.change_mode('QSTABILIZE')
+        self.wait_servo_channel_value(6, 1400, comparator=operator.gt, timeout=10)
+        self.set_rc(9, 2000)
+        self.wait_servo_channel_value(3, 1000)
+        self.wait_servo_channel_value(5, 1000)
+        self.context_push()
+        self.install_message_hook_context(MotorsInRange(self, 1000, 1000))
+        self.change_mode('MANUAL')
+        self.wait_servo_channel_value(6, 1100, timeout=10)
+        self.context_pop()
+        self.set_rc(9, 1000)
+        self.wait_servo_channel_value(3, 1550, comparator=operator.gt, timeout=10)
+
+        self.progress("Checking motors stop on disarm without throttle slew")
+        self.change_mode('FBWB')
+        self.delay_sim_time(5, reason="recover")
+        self.wait_servo_channel_value(3, 1300, comparator=operator.gt, timeout=30)
+        self.set_parameters({
+            "Q_OPTIONS": 1 << 21,  # tilt up when disarmed
+            "THR_SLEWRATE": 5,
+        })
+        self.disarm_vehicle(force=True)
+        self.wait_servo_channel_value(3, 1000)
+        self.wait_servo_channel_value(5, 1000)
+
+        self.progress("Checking motors stay stopped when the rotors tilt forward")
+        self.wait_servo_channel_value(6, 1200, comparator=operator.gt, timeout=10)
+        self.context_push()
+        self.install_message_hook_context(MotorsInRange(self, 1000, 1000))
+        self.set_parameter("Q_OPTIONS", 0)
+        self.wait_servo_channel_value(6, 1100, timeout=10)
+        self.delay_sim_time(0.5, reason="use fixed wing outputs")
+        self.context_pop()
+
     def CircuitStatusScript(self):
         '''test CircuitStatus lua driver against a CAN periph'''
         self.context_collect('STATUSTEXT')
@@ -5323,6 +5440,7 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             self.QHoverPilotDescentSpeed,
             self.TiltrotorTransitionYawTarget,
             self.TiltrotorVectoringRoll,
+            self.BicopterTiltrotorFwdThrottle,
             self.KalaupapaCanyonRun,
             self.VTOLMissionItemTypes,
         ])
