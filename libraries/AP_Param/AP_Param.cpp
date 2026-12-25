@@ -51,14 +51,6 @@ uint16_t AP_Param::sentinel_offset;
 // singleton instance
 AP_Param *AP_Param::_singleton;
 
-#ifndef AP_PARAM_STORAGE_BAK_ENABLED
-// we only have a storage region for backup storage if we have at
-// least 32768 bytes or storage. We also don't enable when using flash
-// storage as this can lead to loss of storage when updating to a
-// larger storage size
-#define AP_PARAM_STORAGE_BAK_ENABLED (HAL_STORAGE_SIZE>=32768) && !defined(STORAGE_FLASH_PAGE)
-#endif
-
 
 #define ENABLE_DEBUG 0
 
@@ -147,6 +139,7 @@ StorageAccess AP_Param::_storage(StorageManager::StorageParam);
 #if AP_PARAM_STORAGE_BAK_ENABLED
 // backup storage object
 StorageAccess AP_Param::_storage_bak(StorageManager::StorageParamBak);
+bool AP_Param::params_restored_pending;
 #endif
 
 // flags indicating frame type
@@ -179,6 +172,12 @@ void AP_Param::write_sentinel(uint16_t ofs)
 void AP_Param::erase_all(void)
 {
     struct EEPROM_header hdr;
+
+#if AP_PARAM_STORAGE_BAK_ENABLED
+    // Firmware/layout changes call erase_all() before load_all(); discard any
+    // pending restore notice from setup() so the first boot is not flagged.
+    params_restored_pending = false;
+#endif
 
     // write the header
     hdr.magic[0] = k_EEPROM_magic0;
@@ -366,34 +365,50 @@ bool AP_Param::setup(void)
     // check the header
     _storage.read_block(&hdr, 0, sizeof(hdr));
 
+    const bool hdr_valid = (hdr.magic[0] == k_EEPROM_magic0 &&
+                            hdr.magic[1] == k_EEPROM_magic1 &&
+                            hdr.revision == k_EEPROM_revision);
+
 #if AP_PARAM_STORAGE_BAK_ENABLED
     struct EEPROM_header hdr2 {};
     _storage_bak.read_block(&hdr2, 0, sizeof(hdr2));
-#endif
 
-    if (hdr.magic[0] != k_EEPROM_magic0 ||
-        hdr.magic[1] != k_EEPROM_magic1 ||
-        hdr.revision != k_EEPROM_revision) {
-#if AP_PARAM_STORAGE_BAK_ENABLED
-        if (hdr2.magic[0] == k_EEPROM_magic0 &&
-            hdr2.magic[1] == k_EEPROM_magic1 &&
-            hdr2.revision == k_EEPROM_revision &&
-            _storage.copy_area(_storage_bak)) {
+    const bool hdr2_valid = (hdr2.magic[0] == k_EEPROM_magic0 &&
+                             hdr2.magic[1] == k_EEPROM_magic1 &&
+                             hdr2.revision == k_EEPROM_revision);
+
+    if (!hdr_valid) {
+        if (hdr2_valid && _storage.copy_area(_storage_bak)) {
             // restored from backup
             INTERNAL_ERROR(AP_InternalError::error_t::params_restored);
             return true;
         }
-#endif // AP_PARAM_STORAGE_BAK_ENABLED
+        // header doesn't match. We can't recover any variables. Wipe
+        // the header and setup the sentinel directly after the header
+        Debug("bad header in setup - erasing");
+        erase_all();
+    } else if (!validate_storage(_storage)) {
+        if (hdr2_valid && validate_storage(_storage_bak, true) && _storage.copy_area(_storage_bak)) {
+            // Defer reporting until load_all() so a vehicle change that calls
+            // erase_all() before load_all() does not raise params_restored.
+            params_restored_pending = true;
+        }
+        // either restored from backup or primary records are incomplete
+        // (e.g. interrupted save) with no complete backup; do not erase
+        // readable records or overwrite backup with unvalidated primary
+        return true;
+    }
+
+    // ensure that backup is in sync with primary
+    _storage_bak.copy_area(_storage);
+#else
+    if (!hdr_valid) {
         // header doesn't match. We can't recover any variables. Wipe
         // the header and setup the sentinel directly after the header
         Debug("bad header in setup - erasing");
         erase_all();
     }
-
-#if AP_PARAM_STORAGE_BAK_ENABLED
-    // ensure that backup is in sync with primary
-    _storage_bak.copy_area(_storage);
-#endif
+#endif // AP_PARAM_STORAGE_BAK_ENABLED
 
     return true;
 }
@@ -775,6 +790,37 @@ bool AP_Param::is_sentinel(const Param_header &phdr)
     }
     return false;
 }
+
+#if AP_PARAM_STORAGE_BAK_ENABLED
+bool AP_Param::validate_storage(const StorageAccess &storage, bool require_records)
+{
+    struct Param_header phdr;
+    uint32_t ofs = sizeof(AP_Param::EEPROM_header);
+    const uint16_t storage_size = storage.size();
+    while (ofs + sizeof(phdr) <= storage_size) {
+        if (!storage.read_block(&phdr, ofs, sizeof(phdr))) {
+            return false;
+        }
+        if (is_sentinel(phdr)) {
+            // require an exact end-of-storage sentinel rather than a
+            // partial write, reserved key, or 0x00000000 / 0xFFFFFFFF fill
+            return (!require_records || ofs > sizeof(AP_Param::EEPROM_header)) &&
+                   phdr.type == _sentinel_type &&
+                   get_key(phdr) == _sentinel_key &&
+                   phdr.group_element == _sentinel_group;
+        }
+        if (phdr.type > AP_PARAM_GROUP) {
+            return false;
+        }
+        const uint8_t tsize = type_size((enum ap_var_type)phdr.type);
+        if (tsize == 0 || ofs + sizeof(phdr) + tsize > storage_size) {
+            return false;
+        }
+        ofs += sizeof(phdr) + tsize;
+    }
+    return false;
+}
+#endif // AP_PARAM_STORAGE_BAK_ENABLED
 
 // scan the EEPROM looking for a given variable by header content
 // return true if found, along with the offset in the EEPROM where
@@ -1579,6 +1625,13 @@ bool AP_Param::load_all()
 {
     struct Param_header phdr;
     uint16_t ofs = sizeof(AP_Param::EEPROM_header);
+
+#if AP_PARAM_STORAGE_BAK_ENABLED
+    if (params_restored_pending) {
+        params_restored_pending = false;
+        INTERNAL_ERROR(AP_InternalError::error_t::params_restored);
+    }
+#endif
 
     reload_defaults_file(false);
 
