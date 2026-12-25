@@ -66,8 +66,8 @@ float AP_FW_Controller::run_angle_control(int32_t desired_angle_cd, float scaler
         angle_err_deg = wrap_180(desired_angle_deg - get_measured_angle_deg());
         float desired_rate_degs = angle_err_deg / gains.tau;
 
-        // Reset input shaping set points
-        reset_input_shaping_deg(desired_angle_deg, desired_rate_degs);
+        // Reset input shaping to the demand at rest; seeded with this rate it would overshoot the demand on resuming
+        reset_input_shaping_deg(desired_angle_deg, 0.0);
 
         // Add coordination offset
         desired_rate_degs += get_rate_target_offset_degs();
