@@ -189,6 +189,7 @@ public:
     Change next_change(bool locked);
     // the VTX cannot make, or has refused, a change
     void change_refused(Change change);
+    void unlock_refused();
     // the VTX has refused something, which it may take after a restart
     bool is_change_refused() const;
     // set_defaults() has not been called, with all that the VTX is set to, since it was sent a change
@@ -265,6 +266,7 @@ public:
     bool get_configured_pitmode() const { return _options.get() & uint8_t(AP_VideoTX::VideoOptions::VTX_PITMODE); }
     bool get_pitmode() const { return _current_options & uint8_t(AP_VideoTX::VideoOptions::VTX_PITMODE); }
     bool update_options() const;
+    bool is_unlock_needed() const;
     // get / set whether the vtx is enabled
     void set_enabled(bool enabled);
     bool get_enabled() const { return _enabled; }
@@ -353,6 +355,13 @@ private:
     static constexpr uint8_t NUM_CHANGES = uint8_t(Change::NONE);
     static constexpr uint8_t REFUSED = UINT8_MAX;
     uint8_t _attempts[NUM_CHANGES];
+    // the same for the unlock, which is counted apart from pit mode in the
+    // options. One that has been refused is not asked for until the option
+    // is cleared and set again. A change of pit mode still carries it, as
+    // one command sets both
+    uint8_t _unlock_attempts;
+    // the configured pit mode that the attempts are counted for
+    bool _last_pitmode;
     // the change whose turn it is
     uint8_t _next_change;
     // changes sent since the VTX last answered, one bit for each

@@ -577,8 +577,9 @@ class SmartAudioVTX(SimulatedVTX):
     corrupt (answers with a bad checksum), no_settings (answers
     everything but a request for its settings), refuse_mode (answers, but
     stays in or out of pit mode), same_channel (ignores the channel it had
-    before it was set with a frequency) and locked (stays where it is until
-    unlocked is set, as the button on a VTX does)."""
+    before it was set with a frequency), locked (stays where it is until
+    unlocked is set, as the button on a VTX does), refuse_unlock (answers,
+    but stays locked) and refuse_pitmode (as refuse_mode, but unlocks)."""
 
     # the settings reply's command for SmartAudio 2.0
     SETTINGS_REPLY = 0x09
@@ -691,7 +692,10 @@ class SmartAudioVTX(SimulatedVTX):
         elif command == self.CMD_SET_MODE:
             # bit 0 puts the VTX in pit mode and bit 2 takes it out, which
             # its settings give as bit 1
-            if "refuse_mode" in self.behaviour:
+            # bit 3 unlocks the VTX and without it the VTX is locked
+            if "refuse_unlock" not in self.behaviour and "refuse_mode" not in self.behaviour:
+                self.unlocked = bool(payload[0] & 0x08)
+            if "refuse_mode" in self.behaviour or "refuse_pitmode" in self.behaviour:
                 pass
             elif payload[0] & 0x01:
                 self.mode |= 0x02
