@@ -999,6 +999,26 @@ void stm32_flash_keep_unlocked(bool set)
 }
 
 /**
+ * @brief return true if the hardware write protects a page, as
+ * stm32_flash_protect_flash() left it, possibly on an earlier boot
+ */
+bool stm32_flash_ispageprotected(uint32_t page)
+{
+    (void)page;
+#if defined(STM32H7) && HAL_FLASH_PROTECTION
+    if (page < 8) {
+        return (FLASH->WPSN_CUR1 & (1U<<page)) == 0;
+    }
+#if STM32_FLASH_NBANKS > 1
+    if (page < 16) {
+        return (FLASH->WPSN_CUR2 & (1U<<(page-8))) == 0;
+    }
+#endif
+#endif
+    return false;
+}
+
+/**
  * @brief write protect the main flash or bootloader sectors
  */
 void stm32_flash_protect_flash(bool bootloader, bool protect)

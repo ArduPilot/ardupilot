@@ -19,5 +19,6 @@ class BinarySemaphore;
 class GPIO;
 class DigitalSource;
 class DSP;
+class Flash;
 class CANIface;
 }  // namespace HALSITL
