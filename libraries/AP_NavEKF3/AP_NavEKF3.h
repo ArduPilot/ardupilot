@@ -469,6 +469,7 @@ private:
         ManualLaneSwitch        = (1<<1),
         OptflowMayUseTerrainAlt = (1<<2),
         AglKfForOptflow         = (1<<3),  // Use IMU-aided 2-state AGL KF for optflow scaling
+        DisableNotchedOutputPredictor = (1<<4),  // Output predictor integrates unfiltered delta angles, not notch filtered
     };
     bool option_is_enabled(Option option) const {
         return (_options & (uint32_t)option) != 0;
