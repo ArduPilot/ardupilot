@@ -19,6 +19,7 @@
 
 #include <AP_RCTelemetry/AP_CRSF_Telem.h>
 #include <GCS_MAVLink/GCS.h>
+#include <RC_Channel/RC_Channel.h>
 
 #include <AP_HAL/AP_HAL.h>
 
@@ -66,9 +67,8 @@ const AP_Param::GroupInfo AP_VideoTX::var_info[] = {
 
     // @Param: FREQ
     // @DisplayName: Video Transmitter Frequency
-    // @Description: Video Transmitter Frequency. The frequency is derived from the setting of BAND and CHANNEL
+    // @Description: Video Transmitter Frequency. It follows BAND and CHANNEL, and setting it on its own selects the band and channel that have it
     // @User: Standard
-    // @ReadOnly: True
     // @Range: 1000 6000
     AP_GROUPINFO("FREQ",  5, AP_VideoTX, _frequency_mhz, 0),
 
@@ -81,7 +81,7 @@ const AP_Param::GroupInfo AP_VideoTX::var_info[] = {
 
     // @Param: MAX_POWER
     // @DisplayName: Video Transmitter Max Power Level
-    // @Description: Video Transmitter Maximum Power Level. Different VTXs support different power levels, this prevents the power aux switch from requesting too high a power level. The switch supports 6 power levels and the selected power will be a subdivision between 0 and this setting.
+    // @Description: Video Transmitter Maximum Power Level. Different VTXs support different power levels, this prevents the power aux switch from requesting too high a power level. The switch supports 6 power levels and the selected power will be a subdivision between 0 and this setting. A VTX that declares its own power levels (MSP) is switched between pitmode and its levels up to this setting, or its least powerful level if all are above it.
     // @Range: 25 1000
     AP_GROUPINFO("MAX_POWER", 7, AP_VideoTX, _max_power_mw, 800),
 
@@ -213,6 +213,17 @@ void AP_VideoTX::set_configured_power_mw(uint16_t power)
     _power_mw.set_and_save_ifchanged(power);
 }
 
+#if AP_VIDEOTX_DEVICE_TABLE_ENABLED
+// true if powers are selected from the levels an MSP VTX has declared. Not
+// while SmartAudio or CRSF is in use too, as they only take the built-in ones
+bool AP_VideoTX::uses_device_power_levels() const
+{
+    const AP_VideoTX_DeviceTable *table = get_device_table();
+    return table != nullptr && table->has_known_power() &&
+           (_types & (VTXType::MSP | VTXType::SmartAudio | VTXType::CRSF)) == VTXType::MSP;
+}
+#endif
+
 // the configured power, rounded down to one that the VTX has, or its lowest if
 // they are all higher. VTX_POWER is left as it was set. Tramp takes any power,
 // and has no table of them
@@ -221,6 +232,13 @@ uint16_t AP_VideoTX::get_supported_power_mw() const
     if (_power_mw > 0 && is_provider_enabled(VTXType::Tramp)) {
         return _power_mw;
     }
+#if AP_VIDEOTX_DEVICE_TABLE_ENABLED
+    // nor are an MSP VTX's own levels in the table, and AP_MSP selects from
+    // them. SmartAudio and CRSF only take powers that are
+    if (_power_mw > 0 && uses_device_power_levels()) {
+        return _power_mw;
+    }
+#endif
     uint16_t power_mw = 0;
     uint16_t lowest_mw = UINT16_MAX;
     for (uint8_t i = 0; i < VTX_MAX_POWER_LEVELS; i++) {
@@ -313,6 +331,70 @@ uint8_t AP_VideoTX::update_power_dbm(uint8_t power, PowerActive active)
     return VTX_MAX_POWER_LEVELS-1;
 }
 
+/*
+  mW for a power in dBm. Where a built-in level has that dBm its mW is used,
+  so 26dBm is the 400mW a user sets rather than the 398mW it converts to.
+  Powers above what a uint16_t holds (48dBm) give UINT16_MAX
+ */
+uint16_t AP_VideoTX::get_power_mw_for_dbm(uint8_t dbm)
+{
+    // the last level is the slot for a custom power
+    for (uint8_t i = 0; i < VTX_MAX_POWER_LEVELS - 1; i++) {
+        if (dbm == DEFAULT_POWER_LEVELS[i].dbm) {
+            return DEFAULT_POWER_LEVELS[i].mw;
+        }
+    }
+    return uint16_t(MIN(roundf(powf(10, dbm * 0.1f)), float(UINT16_MAX)));
+}
+
+/*
+  the power levels a VTX that gives its power as an index is taken to have
+  until it declares its own: CRSF VTXs, and MSP VTXs without a table. The
+  index is one based, so index 1 is 25mW.
+  14dBm (25mW), 20dBm (100mW), 26dBm (400mW), 29dBm (800mW)
+ */
+static const uint16_t default_power_mw[] { 25, 100, 400, 800 };
+
+// mW of a one based index into the default levels, 0 past them
+uint16_t AP_VideoTX::get_default_power_mw(uint8_t index)
+{
+    if (index < 1 || index > ARRAY_SIZE(default_power_mw)) {
+        return 0;
+    }
+    return default_power_mw[index - 1];
+}
+
+/*
+  the one based index into the default levels for a power in mW: the most
+  powerful level not above it, or the least powerful if every level is.
+  0 for 0mW
+ */
+uint8_t AP_VideoTX::get_default_power_index(uint16_t power_mw)
+{
+    if (power_mw == 0) {
+        return 0;
+    }
+    uint8_t index = 1;
+    for (uint8_t i = 0; i < ARRAY_SIZE(default_power_mw); i++) {
+        if (power_mw >= default_power_mw[i]) {
+            index = i + 1;
+        }
+    }
+    return index;
+}
+
+#if AP_VIDEOTX_DEVICE_TABLE_ENABLED
+// allocated on the VTX's first declaration, so only a VTX that has a table pays for it
+AP_VideoTX_DeviceTable *AP_VideoTX::declare_device_table()
+{
+    WITH_SEMAPHORE(_device_table_sem);
+    if (_device_table == nullptr) {
+        _device_table = NEW_NOTHROW AP_VideoTX_DeviceTable;
+    }
+    return _device_table;
+}
+#endif
+
 // add all active power setting in dbm
 void AP_VideoTX::update_all_power_dbm(uint8_t nlevels, const uint8_t power[])
 {
@@ -325,67 +407,6 @@ void AP_VideoTX::update_all_power_dbm(uint8_t nlevels, const uint8_t power[])
             _power_levels[i].active = PowerActive::Inactive;
         }
     }
-}
-
-// mark the level matching the given mW as active, stashing a non-standard
-// value in the custom slot; does not change the currently selected power
-void AP_VideoTX::update_power_mw(uint16_t power_mw, PowerActive active)
-{
-    for (uint8_t i = 0; i < ARRAY_SIZE(_power_levels); i++) {
-        if (power_mw == _power_levels[i].mw) {
-            _power_levels[i].active = active;
-            return;
-        }
-    }
-    if (power_mw == 0) {
-        return;
-    }
-    // non-standard value: use the custom slot
-    PowerLevel &slot = _power_levels[ARRAY_SIZE(_power_levels) - 1];
-    slot.mw = power_mw;
-    slot.dbm = uint8_t(roundf(10.0f * log10f(float(power_mw))));
-    slot.level = 255;
-    slot.dac = 255;
-    slot.active = active;
-}
-
-// number of active power levels
-uint8_t AP_VideoTX::get_num_power_levels() const
-{
-    uint8_t count = 0;
-    for (uint8_t i = 0; i < ARRAY_SIZE(_power_levels); i++) {
-        if (_power_levels[i].active == PowerActive::Active) {
-            count++;
-        }
-    }
-    return count;
-}
-
-// mW for a one based index into the active levels (ascending), 0 if unknown
-uint16_t AP_VideoTX::get_power_mw_for_index(uint8_t index) const
-{
-    uint8_t count = 0;
-    for (uint8_t i = 0; i < ARRAY_SIZE(_power_levels); i++) {
-        if (_power_levels[i].active == PowerActive::Active && ++count == index) {
-            return _power_levels[i].mw;
-        }
-    }
-    return 0;
-}
-
-// one based index into the active levels for a mW value, 0 if not matched
-uint8_t AP_VideoTX::get_power_index_for_mw(uint16_t power_mw) const
-{
-    uint8_t count = 0;
-    for (uint8_t i = 0; i < ARRAY_SIZE(_power_levels); i++) {
-        if (_power_levels[i].active == PowerActive::Active) {
-            count++;
-            if (_power_levels[i].mw == power_mw) {
-                return count;
-            }
-        }
-    }
-    return 0;
 }
 
 // set the power in mw
@@ -490,6 +511,10 @@ void AP_VideoTX::update(void)
         return;
     }
 
+#if AP_VIDEOTX_DEVICE_TABLE_ENABLED
+    update_for_device_table();
+#endif
+
     // manipulate pitmode if pitmode-on-disarm or power-on-arm is set
     if (has_option(VideoOptions::VTX_PITMODE_ON_DISARM) || has_option(VideoOptions::VTX_PITMODE_UNTIL_ARM)) {
         if (hal.util->get_soft_armed() && has_option(VideoOptions::VTX_PITMODE)) {
@@ -558,6 +583,29 @@ void AP_VideoTX::set_configured_tuning(AP_Int8 &param, uint8_t value)
 bool AP_VideoTX::is_tuning_taken_up() const
 {
     return _tuning_index == uint8_t(_band * VTX_MAX_CHANNELS + _channel) && _num_selected == _num_taken_up;
+}
+
+// have the band or channel been set, in storage or since boot
+bool AP_VideoTX::is_channel_set() const
+{
+    return _band != 0 || _channel != 0 || _band.configured() || _channel.configured();
+}
+
+// the band and channel that update_configured_settings() will settle on, for
+// a backend that has to give them before it can be called
+void AP_VideoTX::get_selected_band_and_channel(uint8_t &band, uint8_t &channel) const
+{
+    band = _band;
+    channel = _channel;
+    const bool channel_wins = _defaults_set ? !is_tuning_taken_up() : is_channel_set();
+    const uint16_t frequency_mhz = _frequency_mhz;
+    VideoBand frequency_band;
+    uint8_t frequency_channel;
+    if (!channel_wins && frequency_mhz != get_frequency_mhz(band, channel) &&
+        get_band_and_channel(frequency_mhz, frequency_band, frequency_channel)) {
+        band = frequency_band;
+        channel = frequency_channel;
+    }
 }
 
 // take up what the user has changed, making the band, channel and frequency
@@ -865,7 +913,7 @@ bool AP_VideoTX::set_defaults()
     _last_power_mw = _power_mw;
     // band, channel and frequency are one setting: R1 has the default
     // channel, so it is not stored and must not be taken as not having been set
-    if (_band != 0 || _channel != 0 || _band.configured() || _channel.configured()) {
+    if (is_channel_set()) {
         // they win over the frequency, which is the old one if they were
         // changed while the VTX was not powered
         _tuning_index = UINT8_MAX;
@@ -904,6 +952,82 @@ void AP_VideoTX::change_power(int8_t position)
     if (!_enabled || position < 0 || position > 5) {
         return;
     }
+#if AP_VIDEOTX_DEVICE_TABLE_ENABLED
+    _switch_position = position;
+#endif
+    const uint16_t power = get_switch_power_mw(position);
+
+    if (power == 0) {
+        if (!hal.util->get_soft_armed()) {    // don't allow pitmode to be entered if already armed
+            set_configured_options(get_configured_options() | uint8_t(VideoOptions::VTX_PITMODE));
+        }
+    } else {
+        if (has_option(VideoOptions::VTX_PITMODE)) {
+            set_configured_options(get_configured_options() & ~uint8_t(VideoOptions::VTX_PITMODE));
+        }
+        set_configured_power_mw(power);
+    }
+}
+
+#if AP_VIDEOTX_DEVICE_TABLE_ENABLED
+/*
+  act on the power levels an MSP VTX declares once they have stopped
+  changing for a tick, on the main thread as the power switch is read. The
+  switch is first read soon after boot, before the VTX has declared its
+  levels, so it chose from the built-in ones: choose again from the VTX's own
+ */
+void AP_VideoTX::update_for_device_table()
+{
+    const AP_VideoTX_DeviceTable *table = get_device_table();
+    if (table == nullptr) {
+        return;
+    }
+    const uint8_t changes = table->get_power_levels_changes();
+    if (changes != _device_table_changes) {
+        _device_table_changes = changes;
+        _device_table_changed = true;
+        return;
+    }
+    if (!_device_table_changed) {
+        return;
+    }
+    _device_table_changed = false;
+#if AP_RC_CHANNEL_ENABLED
+    // unless the switch has been unassigned since
+    if (_switch_position >= 0 && rc().find_channel_for_option(RC_Channel::AUX_FUNC::VTX_POWER) != nullptr) {
+        change_power(_switch_position);
+    }
+#endif
+}
+
+AP_VideoTX_DeviceTable *AP_VideoTX::get_device_table() const
+{
+    WITH_SEMAPHORE(_device_table_sem);
+    return _device_table;
+}
+#endif
+
+// the power the RC power switch selects at a position from 0 to 5, 0 for pitmode
+uint16_t AP_VideoTX::get_switch_power_mw(int8_t position) const
+{
+#if AP_VIDEOTX_DEVICE_TABLE_ENABLED
+    // an MSP VTX that has declared its own power levels is switched between
+    // pitmode, at the bottom position, and those allowed by VTX_MAX_POWER,
+    // spread evenly over the other five with the least powerful at position 1
+    // and the most powerful at the top, since it has none above them
+    const AP_VideoTX_DeviceTable *table = get_device_table();
+    if (is_type_enabled(VTXType::MSP) && uses_device_power_levels()) {
+        uint16_t powers_mw[AP_VideoTX_DeviceTable::MAX_POWER_LEVELS + 1];
+        const uint8_t num_powers = table->get_switch_powers_mw(powers_mw, uint16_t(MAX(_max_power_mw.get(), 0)));
+        if (num_powers > 1) {
+            if (position == 0) {
+                return 0;
+            }
+            const uint8_t num_levels = num_powers - 1;
+            return powers_mw[1 + uint8_t(roundf((num_levels - 1) * (position - 1) * 0.25f))];
+        }
+    }
+#endif
     // first find out how many possible levels there are
     uint8_t num_active_levels = 0;
     for (uint8_t i = 0; i < VTX_MAX_POWER_LEVELS; i++) {
@@ -930,17 +1054,7 @@ void AP_VideoTX::change_power(int8_t position)
         power = _max_power_mw;
         debug("selected power %dmw", power);
     }
-
-    if (power == 0) {
-        if (!hal.util->get_soft_armed()) {    // don't allow pitmode to be entered if already armed
-            set_configured_options(get_configured_options() | uint8_t(VideoOptions::VTX_PITMODE));
-        }
-    } else {
-        if (has_option(VideoOptions::VTX_PITMODE)) {
-            set_configured_options(get_configured_options() & ~uint8_t(VideoOptions::VTX_PITMODE));
-        }
-        set_configured_power_mw(power);
-    }
+    return power;
 }
 
 namespace AP {

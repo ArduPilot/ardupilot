@@ -19,6 +19,7 @@
 #if AP_VIDEOTX_ENABLED
 
 #include <AP_Param/AP_Param.h>
+#include "AP_VideoTX_DeviceTable.h"
 
 #define VTX_MAX_CHANNELS 8
 #define VTX_MAX_POWER_LEVELS 10
@@ -45,7 +46,9 @@
   AP_SmartAudio does this from its own thread, AP_Tramp from the main loop and
   AP_CRSF_Telem from the thread that reads the RC input. An MSP VTX gives its
   settings when it starts but does not confirm a change, so AP_MSP does not use
-  next_change() and sends all of the settings when one is changed. VTX_TYPES
+  next_change() and sends all of the settings when one is changed. While none of
+  the others is in use it calls update_configured_settings() to take the change
+  up, and set_* with what it has sent. VTX_TYPES
   selects which of these are allowed, and CRSF is not used once a VTX has
   answered SmartAudio or Tramp.
 
@@ -187,6 +190,11 @@ public:
     // for use by the backend controlling the VTX, from one thread:
     // the next change to send, or NONE. locked is whether the VTX only takes options
     Change next_change(bool locked);
+    // take up what the user has changed. next_change() does this, so it is only
+    // for a backend that does not use that, once set_defaults() has been called
+    void update_configured_settings();
+    // the band and channel that will be taken up, without changing anything
+    void get_selected_band_and_channel(uint8_t &band, uint8_t &channel) const;
     // the VTX cannot make, or has refused, a change
     void change_refused(Change change);
     // the VTX has refused something, which it may take after a restart
@@ -211,6 +219,18 @@ public:
     // add a new dbm setting to those supported
     uint8_t update_power_dbm(uint8_t power, PowerActive active=PowerActive::Active);
     void update_all_power_dbm(uint8_t nlevels, const uint8_t levels[]);
+    // mW for a power in dBm, the built-in level's mW where there is one
+    static uint16_t get_power_mw_for_dbm(uint8_t dbm);
+    // mW of a one based index into the levels of a VTX that has not declared its own, 0 past them
+    static uint16_t get_default_power_mw(uint8_t index);
+    // one based index into those levels for a power in mW, 0 for 0mW
+    static uint8_t get_default_power_index(uint16_t power_mw);
+#if AP_VIDEOTX_DEVICE_TABLE_ENABLED
+    // the bands and power levels the VTX declared for itself, nullptr until it does
+    AP_VideoTX_DeviceTable *get_device_table() const;
+    // the VTX's table, allocated when it first declares one; nullptr if there is no memory for it
+    AP_VideoTX_DeviceTable *declare_device_table();
+#endif
     void set_configured_power_mw(uint16_t power);
     // rounded down to one that the VTX has, or the current one if it has refused it
     uint16_t get_configured_power_mw() const;
@@ -225,17 +245,6 @@ public:
     uint8_t get_configured_power_dbm() const {
         return _power_levels[find_current_power()].dbm;
     }
-
-    // mark the power level matching the given mW as supported, learning it
-    // into the custom slot if it is not a standard value
-    void update_power_mw(uint16_t power_mw, PowerActive active = PowerActive::Active);
-    // a provider's power index is one based and refers to the supported (active)
-    // levels in ascending order, so index 1 is the lowest supported level
-    uint8_t get_num_power_levels() const;
-    // mW for a one based power index, 0 if not known
-    uint16_t get_power_mw_for_index(uint8_t index) const;
-    // one based power index for a mW value, 0 if not matched
-    uint8_t get_power_index_for_mw(uint16_t power_mw) const;
 
     bool update_power() const;
     // change the video power based on switch input
@@ -302,11 +311,21 @@ private:
     uint8_t find_power(uint16_t power_mw) const;
     void set_configured_tuning(AP_Int8 &param, uint8_t value);
     bool is_tuning_taken_up() const;
-    void update_configured_settings();
+    bool is_channel_set() const;
+#if AP_VIDEOTX_DEVICE_TABLE_ENABLED
+    // true if powers are selected from the levels an MSP VTX has declared
+    bool uses_device_power_levels() const;
+#endif
     uint16_t get_supported_power_mw() const;
     bool is_refused(Change change) const;
     void forget_refusals();
     uint8_t find_current_power() const { return find_power(get_configured_power_mw()); }
+    // the power the RC power switch selects at a position, 0 for pitmode
+    uint16_t get_switch_power_mw(int8_t position) const;
+#if AP_VIDEOTX_DEVICE_TABLE_ENABLED
+    // act on a VTX's own power levels once they have stopped changing
+    void update_for_device_table();
+#endif
     // channel frequency
     AP_Int16 _frequency_mhz;
     uint16_t _current_frequency;
@@ -364,6 +383,18 @@ private:
 
     // true when configuration have been applied successfully to the VTX
     bool _configuration_finished;
+#if AP_VIDEOTX_DEVICE_TABLE_ENABLED
+    // see get_device_table()
+    AP_VideoTX_DeviceTable *_device_table;
+    // the MSP and OSD threads may both declare the table
+    mutable HAL_Semaphore _device_table_sem;
+    // the power switch's last position, -1 before it has one
+    int8_t _switch_position = -1;
+    // the table's power level changes last acted on
+    uint8_t _device_table_changes;
+    // the table's power levels have changed and are yet to be acted on
+    bool _device_table_changed;
+#endif
 
     // types of VTX providers
     uint8_t _types;
