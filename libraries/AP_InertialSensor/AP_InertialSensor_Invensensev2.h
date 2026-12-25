@@ -55,6 +55,21 @@ public:
     // get a startup banner to output to the GCS
     bool get_output_banner(char* banner, uint8_t banner_len) override;
 
+#if AP_INERTIALSENSOR_GYRO_NOISE_CHECK_ENABLED
+    // The raw gyro noise expected at rest is the datasheet's rate noise density times the
+    // root of the noise bandwidth. Fast sampling runs the gyro at 9kHz without its DLPF, whose
+    // noise bandwidth of 12316Hz then all folds into the samples, and averages them down to the
+    // backend rate, scaling that bandwidth by the backend rate over 9kHz. Without fast sampling
+    // the DLPF setting 1 has a noise bandwidth of 187.6Hz (DS-000189 table 16). Densities in
+    // deg/s/sqrt(Hz):
+    //
+    //   ICM-20948    0.015    DS-000189
+    //   ICM-20648    0.015    DS-000179
+    //   ICM-20649    0.0175   DS-000192
+    float expected_gyro_noise_dps() const override;
+    float gyro_noise_bandwidth_hz() const override;
+#endif
+
     // get the gyro backend rate in Hz at which the FIFO is being read
     uint16_t get_gyro_backend_rate_hz() const override {
         return _gyro_backend_rate_hz;

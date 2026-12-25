@@ -485,6 +485,11 @@ public:
     // returns false if the set was not selected
     bool set_posvelyaw_source_set(AP_NavEKF_Source::SourceSetSelection source_set_idx);
 
+#if AP_AHRS_NAVEKF3_ENABLED
+    // prefer as primary the configured EKF's core on IMU imu_index without saving it, returning false if refused
+    bool set_primary_imu_for_configured_backend(uint8_t imu_index);
+#endif
+
     //returns index of active source set used, 0=primary, 1=secondary, 2=tertiary
     uint8_t get_posvelyaw_source_set() const;
 
@@ -926,6 +931,11 @@ private:
 
     // poke AP_Notify based on values from status
     void update_notify_from_filter_status(const nav_filter_status &status);
+
+#if AP_INERTIALSENSOR_GYRO_NOISE_CHECK_ENABLED
+    // after the gyro noise check, recommend a clearly quieter gyro, or make it EKF3's primary
+    void act_on_gyro_noise();
+#endif
 
     // write out secondary estimates:
     void Write_AHRS2(void) const;

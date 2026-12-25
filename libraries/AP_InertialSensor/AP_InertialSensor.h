@@ -93,7 +93,9 @@ public:
 
     enum Gyro_Calibration_Timing {
         GYRO_CAL_NEVER = 0,
-        GYRO_CAL_STARTUP_ONLY = 1
+        GYRO_CAL_STARTUP_ONLY = 1,
+        GYRO_CAL_STARTUP_AND_NOISE_CHECK = 2,  // start-up, then the gyro noise check once
+        GYRO_CAL_STARTUP_AND_QUIETER_GYRO = 3, // as 2, then fly on a clearly quieter gyro
     };
 
     /// Perform startup initialisation.
@@ -174,6 +176,11 @@ public:
     bool gyro_calibrated_ok_all() const;
     bool use_gyro(uint8_t instance) const;
     Gyro_Calibration_Timing gyro_calibration_timing();
+
+#if AP_INERTIALSENSOR_GYRO_NOISE_CHECK_ENABLED
+    // once, after the gyro noise check, each gyro's raw noise density, the gyros fit to fly on and whether to choose one
+    bool take_gyro_noise(float noise_density[INS_MAX_INSTANCES], uint8_t &flyable_mask, bool &choose_gyro);
+#endif
 
     bool get_accel_health(uint8_t instance) const { return (instance<_accel_count) ? _accel_healthy[instance] : false; }
     bool get_accel_health(void) const { return get_accel_health(_first_usable_accel); }
@@ -543,6 +550,13 @@ private:
 
     // look up the backend that owns the given gyro instance, or nullptr
     const AP_InertialSensor_Backend *_find_gyro_backend(uint8_t instance) const;
+
+#if AP_INERTIALSENSOR_GYRO_NOISE_CHECK_ENABLED
+    // the one-time gyro noise check, allocated on the boot it runs. It is never freed, as a
+    // backend's thread reads the pointer and the INS cannot take a backend's semaphore
+    class GyroNoiseCheck;
+    GyroNoiseCheck *gyro_noise_check;
+#endif
 
     // backend objects
     AP_InertialSensor_Backend *_backends[INS_MAX_BACKENDS];

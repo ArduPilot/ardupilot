@@ -42,6 +42,18 @@ public:
     bool update() override;
     bool get_output_banner(char* banner, uint8_t banner_len) override;
 
+#if AP_INERTIALSENSOR_GYRO_NOISE_CHECK_ENABLED
+    // The raw gyro noise expected at rest is the datasheet's high-performance rate noise
+    // density times the root of the gyro's cutoff at the ODR in its LPF2 table, as the driver
+    // leaves LPF1 off. Every variant has the same table. Densities in deg/s/sqrt(Hz):
+    //
+    //   LSM6DSV16X   0.0028   DS13510, and the LSM6DSV, DS13476, which shares its WHO_AM_I
+    //   LSM6DSV32X   0.0028   DS13511
+    //   LSM6DSK320X  0.0038   DS15060
+    float expected_gyro_noise_dps() const override;
+    float gyro_noise_bandwidth_hz() const override;
+#endif
+
 private:
     enum class FifoTag : uint8_t {
         Empty = 0x00,

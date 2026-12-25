@@ -6878,6 +6878,149 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             raise NotAchievedException("expected the second and first sets selected, logged EV %s, REV3 %s" %
                                        (str(events), str(replay_events)))
 
+    def EKF3PrimaryIMUSwitch(self):
+        '''an RC switch selects the IMU of the EKF3 primary core, and Replay follows it'''
+        self.set_parameters({
+            "RC9_OPTION": 188,  # EKF Primary IMU
+            # with the first IMU left out, core 0 runs on IMU1 and core 1 on IMU2
+            "SIM_IMU_COUNT": 3,
+            "EK3_IMU_MASK": 6,
+            "INS_ACC3OFFS_X": 0.001,
+            "INS_ACC3OFFS_Y": 0.001,
+            "INS_ACC3OFFS_Z": 0.001,
+            "DISARM_DELAY": 0,  # stay armed on the ground
+            "LOG_REPLAY": 1,
+            "LOG_DISARMED": 1,
+            # Replay needs every message
+            "LOG_DARM_RATEMAX": 0,
+            "LOG_FILE_RATEMAX": 0,
+            "LOG_FILE_BUFSIZE": 32767,
+        })
+        # force-calibrate the third accel
+        self.run_cmd(mavutil.mavlink.MAV_CMD_PREFLIGHT_CALIBRATION, p5=76)
+        self.reboot_sitl()
+        self.wait_sensor_state(mavutil.mavlink.MAV_SYS_STATUS_LOGGING, True, True, True)
+        log_filepath = self.current_onboard_log_filepath()
+        self.wait_ready_to_arm()
+
+        def wait_primary_core(core_index):
+            '''wait for XKF4 to log core_index as the primary core'''
+            tstart = self.get_sim_time()
+            while True:
+                primary = None
+                dfreader = self.dfreader_for_current_onboard_log()
+                while True:
+                    m = dfreader.recv_match(type='XKF4', condition='XKF4.C==0')
+                    if m is None:
+                        break
+                    primary = m.PI
+                if primary == core_index:
+                    return
+                if self.get_sim_time_cached() - tstart > 10:
+                    raise NotAchievedException("primary core %s, want %u" % (primary, core_index))
+                self.delay_sim_time(1, "the primary core to reach the log")
+
+        def set_switch(pwm, text):
+            '''move the switch and wait for its own message, as each position has to outlast the debounce'''
+            self.context_clear_collection('STATUSTEXT')
+            self.set_rc(9, pwm)
+            self.wait_statustext(text, check_context=True)
+
+        self.context_collect('STATUSTEXT')
+        self.start_subtest("Disarmed, the switch selects the core on an IMU")
+        for pwm, imu_index, core_index in (2000, 2, 1), (1500, 1, 0):
+            set_switch(pwm, "EKF primary IMU%u" % imu_index)
+            self.assert_parameter_value("EK3_PRIMARY", core_index)
+            wait_primary_core(core_index)
+
+        self.start_subtest("An IMU with no core is refused")
+        set_switch(1000, "EKF3 has no core on IMU0")
+        self.run_auxfunc(188, 0, want_result=mavutil.mavlink.MAV_RESULT_FAILED)
+        self.assert_parameter_value("EK3_PRIMARY", 0)
+
+        self.start_subtest("Armed, a core change needs EK3_OPTIONS bit 1")
+        set_switch(1500, "EKF primary IMU1")
+        self.change_mode('STABILIZE')
+        self.arm_vehicle()
+        set_switch(2000, "EKF3 core change armed needs EK3_OPTIONS bit 1")
+        self.assert_parameter_value("EK3_PRIMARY", 0)
+        self.set_parameter("EK3_OPTIONS", 2)  # ManualLaneSwitch
+        set_switch(1500, "EKF primary IMU1")
+        set_switch(2000, "EKF primary IMU2")
+        self.assert_parameter_value("EK3_PRIMARY", 1)
+        wait_primary_core(1)
+        self.disarm_vehicle()
+
+        self.start_subtest("With another estimator configured the switch is refused")
+        self.set_parameter("AHRS_EKF_TYPE", 10)  # SITL
+        set_switch(1500, "EKF primary IMU needs EKF3")
+        self.assert_parameter_value("EK3_PRIMARY", 1)
+
+        # close the log, leaving LOG_REPLAY set so every EKF sample logged has its Replay data, and
+        # stop a new one opening, so Replay's output is the only new log
+        self.set_parameter("LOG_DISARMED", 0)
+        self.reboot_sitl()
+
+        self.start_subtest("Each change is logged after the EKF update that ran without it")
+        # Replay runs a frame's EKF update when it reaches the frame's RFRF, so a change logged
+        # before that RFRF would reach Replay's update one frame before the vehicle's
+        self.assert_log_has_no_dropped_blocks(log_filepath)
+        dfreader = self.dfreader_for_path(log_filepath)
+        frames_started = False
+        frame_open = False
+        changes = []
+        in_frame = []
+        while True:
+            m = dfreader.recv_match(type=['RFRH', 'RFRF', 'PARM'])
+            if m is None:
+                break
+            mtype = m.get_type()
+            if mtype == 'RFRH':
+                frames_started = True
+                frame_open = True
+            elif mtype == 'RFRF':
+                frame_open = False
+            elif m.Name == 'EK3_PRIMARY' and frames_started:
+                changes.append(int(m.Value))
+                if frame_open:
+                    in_frame.append(int(m.Value))
+        self.progress("EK3_PRIMARY logged %s, inside a frame: %s" % (str(changes), str(in_frame)))
+        # a parameter is logged only when it changes, and a switch read at boot may add one before these
+        if changes[-3:] != [1, 0, 1]:
+            raise NotAchievedException("expected cores 1, 0 and 1 selected, logged %s" % str(changes))
+        if len(in_frame):
+            raise NotAchievedException("primary core change logged before the end of the frame: %s" % str(in_frame))
+
+        self.start_subtest("Replay follows the switch")
+        self.build_replay()
+        old_logs = set(self.log_list())
+        util.run_cmd(['build/sitl/tool/Replay', log_filepath], directory=util.topdir(), checkfail=True)
+        new_logs = [x for x in self.log_list() if x not in old_logs]
+        if len(new_logs) != 1:
+            raise NotAchievedException("Expected one new log from Replay, got %s" % str(new_logs))
+        check_replay = util.load_local_module("Tools/Replay/check_replay.py")
+        if not check_replay.check_log(new_logs[0], self.progress, verbose=True):
+            raise NotAchievedException("check_replay (%s) failed" % new_logs[0])
+
+        self.start_subtest("An IMU whose core has fallen back to another gyro is refused")
+        # after the log Replay checked, as Replay is not what this tests
+        self.set_parameter("AHRS_EKF_TYPE", 3)
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+        self.run_auxfunc(188, 1)
+        self.assert_parameter_value("EK3_PRIMARY", 0)
+        # with its own gyro failed, the core on IMU2 runs on the first usable gyro, IMU0's
+        self.set_parameter("SIM_GYR_FAIL_MSK", 4)
+        self.delay_sim_time(2, reason="the core to move to IMU0's gyro")
+        set_switch(2000, "EKF3 core on IMU2 is using IMU0's gyro")
+        self.run_auxfunc(188, 2, want_result=mavutil.mavlink.MAV_RESULT_FAILED)
+        self.assert_parameter_value("EK3_PRIMARY", 0)
+        # with the gyro back its core runs on it again, and can be chosen
+        self.set_parameter("SIM_GYR_FAIL_MSK", 0)
+        self.delay_sim_time(2, reason="the core to move back to IMU2's gyro")
+        self.run_auxfunc(188, 2)
+        self.assert_parameter_value("EK3_PRIMARY", 1)
+
     def AutoTuneSwitch(self):
         """Test autotune on a switch with gains being saved"""
 
@@ -23662,6 +23805,222 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         if self.get_sim_time() - tstart < 8:
             raise NotAchievedException("Should take 10 seconds to become armableafter IMU upset")
 
+    def GyroNoiseCheck(self):
+        '''INS_GYR_CAL 2 and 3 measure each gyro's noise once and warn of a noisy one, and 3 flies on a quieter one'''
+        # SITL's IMU0 and IMU2 sample at 1000Hz and IMU1 at 760Hz. With the first IMU's cores on
+        # IMU0 and IMU2, core 1 runs on IMU2
+        self.set_parameters({
+            "SIM_IMU_COUNT": 3,
+            "EK3_IMU_MASK": 5,
+            "INS_ACC3OFFS_X": 0.001,
+            "INS_ACC3OFFS_Y": 0.001,
+            "INS_ACC3OFFS_Z": 0.001,
+            "EK3_PRIMARY": 0,
+            "EK3_AFFINITY": 0,
+            # IMU0 as noisy as a board with a bad supply. The battery reads what a monitor does
+            # on USB power alone, so the check must wait for one
+            "SIM_GYR_FLR": 0.5,
+            "SIM_GYR_FLR_MSK": 1,
+            "SIM_BATT_VOLTAGE": 0.8,
+            "SIM_USB_CONN": 1,
+            "INS_GYR_CAL": 2,
+        })
+        # force-calibrate the third accel
+        self.run_cmd(mavutil.mavlink.MAV_CMD_PREFLIGHT_CALIBRATION, p5=76)
+        self.context_collect('STATUSTEXT')
+        self.reboot_sitl()
+
+        self.start_subtest("Nothing is measured on USB power")
+        self.wait_statustext("Gyro noise check enabled, waiting for battery", check_context=True)
+        self.delay_sim_time(20, reason="the check takes ten seconds of samples once it may start")
+        if self.statustext_in_collections(r"IMU\d gyro nois", regex=True):
+            raise NotAchievedException("Gyro noise measured without a battery")
+        self.assert_parameter_value("INS_GYR_CAL", 2)
+
+        self.start_subtest("Nor with a battery connected after USB, as the noise may not show until a restart")
+        self.set_parameter("SIM_BATT_VOLTAGE", 12.6)
+        self.wait_statustext("Gyro noise check: power up on battery, then USB", check_context=True)
+        self.delay_sim_time(20, reason="the check takes ten seconds of samples once it may start")
+        if self.statustext_in_collections(r"IMU\d gyro nois", regex=True):
+            raise NotAchievedException("Gyro noise measured with the battery connected after USB")
+        self.assert_parameter_value("INS_GYR_CAL", 2)
+
+        self.start_subtest("However soon after USB the battery follows, as the monitor read USB alone")
+        # the battery is connected as soon as the monitor reads USB power alone, well inside the
+        # wait for a monitor that reads nothing
+        self.install_script_content_context("gyro_noise_battery.lua", """
+local function update()
+    if battery:healthy(0) and battery:voltage(0) < 2 then
+        gcs:send_text(6, string.format("battery connected at %u ms", millis():toint()))
+        param:set_and_save('SIM_BATT_VOLTAGE', 12.6)
+        return
+    end
+    return update, 10
+end
+return update()
+""")
+        self.set_parameters({
+            "SCR_ENABLE": 1,
+            "SIM_BATT_VOLTAGE": 0.8,
+        })
+        self.context_clear_collection('STATUSTEXT')
+        self.reboot_sitl()
+        m = self.wait_statustext(r"battery connected at (\d+) ms", regex=True, check_context=True)
+        connected_ms = int(re.match(r"battery connected at (\d+) ms", m.text).group(1))
+        # the wait for a monitor that reads nothing starts after boot, so this is inside it
+        if connected_ms >= 3000:
+            raise NotAchievedException("battery connected at %u ms, too late to test the reading" % connected_ms)
+        self.wait_statustext("Gyro noise check: power up on battery, then USB", check_context=True)
+        self.delay_sim_time(20, reason="the check takes ten seconds of samples once it may start")
+        if self.statustext_in_collections(r"IMU\d gyro nois", regex=True):
+            raise NotAchievedException("Gyro noise measured with the battery connected soon after USB")
+        self.assert_parameter_value("INS_GYR_CAL", 2)
+        self.set_parameter("SCR_ENABLE", 0)
+
+        self.start_subtest("Powered up on a battery the noisy gyro is warned of and a quieter one recommended")
+        self.context_clear_collection('STATUSTEXT')
+        self.reboot_sitl()
+        self.wait_statustext("Gyro noise check: hold vehicle still and level", check_context=True)
+        self.wait_statustext(r"IMU0 gyro noisy: \d\.\d+ dps, \d+x expected", regex=True, check_context=True, timeout=60)
+        # IMU1 is measured but has no core and samples at another rate
+        self.wait_statustext(r"IMU1 gyro noise \d\.\d+ dps, \d\.\dx expected", regex=True, check_context=True)
+        self.wait_statustext(r"IMU2 gyro noise \d\.\d+ dps, \d\.\dx expected", regex=True, check_context=True)
+        self.wait_statustext("IMU2 quieter, INS_GYR_CAL 3 to fly on it", check_context=True)
+        self.delay_sim_time(5, reason="a change of primary would follow the report")
+        if self.statustext_in_collections("EK3_PRIMARY set"):
+            raise NotAchievedException("EK3_PRIMARY changed with INS_GYR_CAL 2")
+        self.assert_parameter_value("INS_GYR_CAL", 1)
+        self.assert_parameter_value("EK3_PRIMARY", 0)
+
+        self.start_subtest("With INS_GYR_CAL 3 the EKF flies on the quieter gyro")
+        self.set_parameter("INS_GYR_CAL", 3)
+        self.context_clear_collection('STATUSTEXT')
+        self.reboot_sitl()
+        self.wait_statustext("IMU0 gyro noisy", check_context=True, timeout=60)
+        self.wait_statustext("EK3_PRIMARY set to the core on quieter IMU2", check_context=True)
+        self.wait_statustext("EKF3 primary changed:1", check_context=True)
+        self.assert_parameter_value("INS_GYR_CAL", 1)
+        self.assert_parameter_value("EK3_PRIMARY", 1)
+
+        self.start_subtest("The choice is kept and the check does not run again")
+        self.context_clear_collection('STATUSTEXT')
+        self.reboot_sitl()
+        self.assert_parameter_value("EK3_PRIMARY", 1)
+        self.delay_sim_time(20, reason="the check would have finished by now")
+        if self.statustext_in_collections(r"IMU\d gyro nois", regex=True):
+            raise NotAchievedException("Gyro noise check ran again")
+
+        self.start_subtest("A gyro noisier than the primary leaves EK3_PRIMARY alone")
+        self.set_parameters({
+            "SIM_GYR_FLR_MSK": 4,
+            "EK3_PRIMARY": 0,
+            "INS_GYR_CAL": 3,
+            # without USB a battery seen late, as by a slow monitor, is still what powers the board
+            "SIM_USB_CONN": 0,
+            "SIM_BATT_VOLTAGE": 0.8,
+        })
+        self.context_clear_collection('STATUSTEXT')
+        self.reboot_sitl()
+        self.wait_statustext("Gyro noise check enabled, waiting for battery", check_context=True)
+        self.set_parameter("SIM_BATT_VOLTAGE", 12.6)
+        self.wait_statustext("Gyro noise check: hold vehicle still and level", check_context=True)
+        self.delay_sim_time(6, reason="part of the check")
+        self.set_parameter("SIM_BATT_VOLTAGE", 0.8)
+        self.delay_sim_time(1, reason="the battery to go")
+        self.context_clear_collection('STATUSTEXT')
+        self.set_parameter("SIM_BATT_VOLTAGE", 12.6)
+        self.wait_statustext("Gyro noise check: hold vehicle still and level", check_context=True)
+        tstart = self.get_sim_time()
+        self.wait_statustext("IMU2 gyro noisy", check_context=True, timeout=60)
+        if self.get_sim_time() - tstart < 9:
+            raise NotAchievedException("Check did not start again after an interruption")
+        self.delay_sim_time(5, reason="a change of primary would follow the report")
+        if self.statustext_in_collections("EK3_PRIMARY set"):
+            raise NotAchievedException("EK3_PRIMARY changed for a gyro noisier than the primary")
+        self.assert_parameter_value("EK3_PRIMARY", 0)
+
+        self.start_subtest("A gyro less than 10% quieter than the primary leaves EK3_PRIMARY alone")
+        # at rest SITL's fast-sampled IMU0 reads 0.0115 deg/s and IMU2 0.0327; this puts IMU0 at
+        # 0.0343, 5% above IMU2
+        self.set_parameters({
+            "SIM_GYR_FLR": 0.0323,
+            "SIM_GYR_FLR_MSK": 1,
+            "INS_GYR_CAL": 3,
+        })
+        self.context_clear_collection('STATUSTEXT')
+        self.reboot_sitl()
+        self.wait_statustext(r"IMU2 gyro noise \d", regex=True, check_context=True, timeout=60)
+        self.delay_sim_time(5, reason="a change of primary would follow the report")
+        if self.statustext_in_collections("EK3_PRIMARY set"):
+            raise NotAchievedException("EK3_PRIMARY changed for a gyro less than 10% quieter")
+        self.assert_parameter_value("EK3_PRIMARY", 0)
+
+        self.start_subtest("With EK3_AFFINITY set the quieter gyro is reported and EK3_PRIMARY kept")
+        self.set_parameter("SIM_GYR_FLR", 0.5)
+        self.set_parameters({
+            "SIM_GYR_FLR_MSK": 1,
+            "EK3_AFFINITY": 1,
+            "INS_GYR_CAL": 3,
+        })
+        self.context_clear_collection('STATUSTEXT')
+        self.reboot_sitl()
+        self.wait_statustext("IMU2 quieter, EK3_PRIMARY kept for lane options", check_context=True, timeout=60)
+        self.assert_parameter_value("EK3_PRIMARY", 0)
+
+        self.start_subtest("With IMU2's core alone without a GSF yaw estimator EK3_PRIMARY is kept")
+        self.set_parameters({
+            "EK3_AFFINITY": 0,
+            "EK3_GSF_RUN_MASK": 1,
+            "INS_GYR_CAL": 3,
+        })
+        self.context_clear_collection('STATUSTEXT')
+        self.reboot_sitl()
+        # an edit giving it one at the next boot does not give it one now
+        self.wait_statustext("EKF3 IMU2 initialised", check_context=True)
+        self.set_parameter("EK3_GSF_RUN_MASK", 3)
+        self.wait_statustext("IMU2 quieter, EK3_PRIMARY kept for lane options", check_context=True, timeout=60)
+        self.assert_parameter_value("EK3_PRIMARY", 0)
+
+        self.start_subtest("An EK3_GSF_RUN_MASK edit waiting for a reboot keeps EK3_PRIMARY too")
+        self.set_parameters({
+            "EK3_GSF_RUN_MASK": 3,
+            "INS_GYR_CAL": 3,
+        })
+        self.context_clear_collection('STATUSTEXT')
+        self.reboot_sitl()
+        self.wait_statustext("Gyro noise check: hold vehicle still and level", check_context=True)
+        # IMU2's core has made its GSF yaw estimator, and the edit would start it without one
+        self.wait_statustext("EKF3 IMU2 initialised", check_context=True)
+        self.set_parameter("EK3_GSF_RUN_MASK", 1)
+        self.wait_statustext("IMU2 quieter, EK3_PRIMARY kept for lane options", check_context=True, timeout=60)
+        self.assert_parameter_value("EK3_PRIMARY", 0)
+
+        self.start_subtest("A quieter gyro sampled at another rate leaves EK3_PRIMARY alone")
+        # cores on the noisy IMU0 at 1000Hz and the quiet IMU1 at 760Hz
+        self.set_parameters({
+            "EK3_GSF_RUN_MASK": 3,
+            "EK3_IMU_MASK": 3,
+            "INS_GYR_CAL": 3,
+        })
+        self.context_clear_collection('STATUSTEXT')
+        self.reboot_sitl()
+        self.wait_statustext(r"IMU1 gyro noise \d", regex=True, check_context=True, timeout=60)
+        self.delay_sim_time(5, reason="a change of primary would follow the report")
+        if self.statustext_in_collections("EK3_PRIMARY set") or self.statustext_in_collections("kept for lane options"):
+            raise NotAchievedException("A gyro at another rate was a candidate")
+        self.assert_parameter_value("EK3_PRIMARY", 0)
+
+        self.start_subtest("A current-only battery monitor, which reads no voltage, is not waited for")
+        self.set_parameters({
+            "BATT_MONITOR": 31,
+            "INS_GYR_CAL": 3,
+        })
+        self.context_clear_collection('STATUSTEXT')
+        self.reboot_sitl()
+        self.wait_statustext("Gyro noise check: hold vehicle still and level", check_context=True, timeout=60)
+        if self.statustext_in_collections("Gyro noise check enabled, waiting for battery"):
+            raise NotAchievedException("The check waited for a current-only monitor")
+
     def Sprayer(self):
         """Test sprayer functionality."""
         self.context_push()
@@ -23966,6 +24325,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.MountMT11,
             self.MountMT11Telemetry,
             self.IMUConsistency,
+            self.GyroNoiseCheck,
             self.WaitAndMaintainAttitude_RCFlight,
             self.HomeCircleInclusionFence_MultipleHomeCircle,
             self.HomeCircleInclusionFence_Avoidance,
@@ -30410,6 +30770,7 @@ gcs:send_text(6, 'VTX set')
             self.TestEKF3CompassFailover,
             self.EKF3SRCPerCore,
             self.EKF3SRCPerCoreSelection,
+            self.EKF3PrimaryIMUSwitch,
             self.ToyModeDescentLimit,
         ])
         return ret
