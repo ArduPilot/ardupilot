@@ -5426,6 +5426,58 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
         self.do_RTL()
 
+    def MagFailFrozen(self):
+        '''test EKF3 failover on frozen compasses with 3 compasses enabled'''
+        self.set_parameters({
+            "EK3_ENABLE": 1,
+        })
+
+        self.takeoff(10, mode="LOITER")
+
+        self.change_mode('CIRCLE')
+
+        # fusionTimeout in AP_NavEKF3_Measurements.cpp requires > 30s since EKF start
+        self.delay_sim_time(25, reason="build attitude history and pass 30s startup window")
+
+        self.context_collect("STATUSTEXT")
+
+        self.progress("Freezing compass 1")
+        self.set_parameter("SIM_MAG1_FAIL", 2)
+
+        self.wait_statustext("EKF3 IMU0 switching to compass 1", check_context=True, timeout=30)
+        self.wait_statustext("EKF3 IMU1 switching to compass 1", check_context=True, timeout=30)
+
+        self.delay_sim_time(2, reason="confirm EKF3 does not switch back to frozen compass 0")
+        if self.statustext_in_collections("switching to compass 0") is not None:
+            raise NotAchievedException("EKF3 switched back to frozen compass 0")
+        self.assert_statustext_count_in_collections("EKF3 IMU0 switching to compass 1", 1)
+        self.assert_statustext_count_in_collections("EKF3 IMU1 switching to compass 1", 1)
+        self.progress("Frozen compass 0 -> 1 failover OK")
+
+        self.context_clear_collection("STATUSTEXT")
+
+        self.progress("Freezing compass 2")
+        self.set_parameter("SIM_MAG2_FAIL", 2)
+
+        self.wait_statustext("EKF3 IMU0 switching to compass 2", check_context=True, timeout=30)
+        self.wait_statustext("EKF3 IMU1 switching to compass 2", check_context=True, timeout=30)
+
+        self.delay_sim_time(2, reason="confirm EKF3 does not switch back to frozen compass 1")
+        if self.statustext_in_collections("switching to compass 1") is not None:
+            raise NotAchievedException("EKF3 switched back to frozen compass 1")
+        if self.statustext_in_collections("switching to compass 0") is not None:
+            raise NotAchievedException("EKF3 switched back to frozen compass 0")
+        self.assert_statustext_count_in_collections("EKF3 IMU0 switching to compass 2", 1)
+        self.assert_statustext_count_in_collections("EKF3 IMU1 switching to compass 2", 1)
+
+        # circle longer than magFailTimeLimit_ms (7s) to verify EKF3 stays on compass 2
+        self.context_clear_collection("STATUSTEXT")
+        self.delay_sim_time(10, reason="confirm EKF3 remains settled on compass 2")
+        if self.statustext_in_collections("switching to compass") is not None:
+            raise NotAchievedException("Unexpected compass switch while on healthy compass 2")
+
+        self.do_RTL()
+
     def TestEKF3CompassFailover(self):
         '''Test if changed compasses goes back to primary in EKF3 on disarm'''
         # Enable only EKF3
@@ -23989,6 +24041,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.GPSGlitchLoiter2,
             self.SuperSimpleCircle,
             self.MagFail,
+            self.MagFailFrozen,
             self.LoiterNoCompassYaw,
             self.CopterMission,
             self.TakeoffAlt,
