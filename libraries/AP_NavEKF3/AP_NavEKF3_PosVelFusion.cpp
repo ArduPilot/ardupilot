@@ -144,7 +144,7 @@ void NavEKF3_core::ResetPosition(resetDataSource posResetSource)
             Pmut[8][8] = rngBcn.receiverPosCov[1][1];
 #endif
 #if EK3_FEATURE_EXTERNAL_NAV
-        } else if ((imuSampleTime_ms - extNav.dataDelayed.time_ms < 250) && (posResetSource == resetDataSource::DEFAULT || posResetSource == resetDataSource::EXTNAV)) {
+        } else if ((imuDataDelayed.time_ms - extNav.dataDelayed.time_ms < 250) && (posResetSource == resetDataSource::DEFAULT || posResetSource == resetDataSource::EXTNAV)) {
             // use external nav data as the third preference
             stateStruct.position.x = extNav.dataDelayed.pos.x;
             stateStruct.position.y = extNav.dataDelayed.pos.y;
@@ -926,9 +926,9 @@ void NavEKF3_core::FuseVelPosNED()
             // from the measurement un-opposed if test threshold is exceeded.
             if (posCheckPassed || posTimeout || badIMUdata) {
                 // if timed out or outside the specified uncertainty radius, reset to the external sensor
-                // if velocity drift is being constrained, dont reset until gps passes quality checks
+                // if velocity drift is being constrained, dont reset until gps passes quality checks (external nav has none)
                 const bool posVarianceIsTooLarge = (frontend->_gpsGlitchRadiusMax > 0) && (P[8][8] + P[7][7]) > sq(ftype(frontend->_gpsGlitchRadiusMax));
-                if ((posTimeout || posVarianceIsTooLarge) && (!velAiding || gpsGoodToAlign)) {
+                if ((posTimeout || posVarianceIsTooLarge) && (!velAiding || gpsGoodToAlign || frontend->sources.getPosXYSource(core_index) == AP_NavEKF_Source::SourceXY::EXTNAV)) {
                     // reset the position to the current external sensor position
                     ResetPosition(resetDataSource::DEFAULT);
 
@@ -944,7 +944,7 @@ void NavEKF3_core::FuseVelPosNED()
                     posTestRatio = 0.0f;
 
                     // Reset velocity if it has timed out
-                    if (velTimeout) {
+                    if (velTimeout && (!velAiding || gpsGoodToAlign)) {
                         ResetVelocity(resetDataSource::DEFAULT);
 
                         // Don't fuse the same data we have used to reset states.
