@@ -1340,6 +1340,18 @@ void AC_AttitudeControl::inertial_frame_reset()
     _attitude_target.to_euler(_euler_angle_target_rad);
 }
 
+// Rotates the attitude target about the earth vertical by yaw_rad. Used when the attitude estimate has been
+// rotated by yaw_rad about the vertical without the vehicle turning, as by an estimator correction: the attitude
+// error is then kept, so the vehicle is not turned to match the estimate
+void AC_AttitudeControl::shift_attitude_target_yaw_rad(float yaw_rad)
+{
+    Quaternion rot;
+    rot.from_axis_angle(Vector3f{0.0f, 0.0f, yaw_rad});
+    _attitude_target = rot * _attitude_target;
+    _attitude_target.normalize();
+    _attitude_target.to_euler(_euler_angle_target_rad);
+}
+
 // euler_derivative_to_body - transform euler angle derivative to body-frame
 // Converts euler derivatives (rate, acceleration, etc.) to body-frame equivalents.
 // The same transformation applies regardless of derivative order.
