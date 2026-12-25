@@ -51,8 +51,9 @@ public:
 
     class FFTWindowState {
     public:
-        // frequency width of a FFT bin
-        const float _bin_resolution;
+        // frequency width of a FFT bin: the sample rate over the window size, updated by the owner
+        // if it refines the sample rate after init
+        float _bin_resolution;
         // number of FFT bins
         const uint16_t _bin_count;
         // number of stored frequencies (_bin_count + DC)

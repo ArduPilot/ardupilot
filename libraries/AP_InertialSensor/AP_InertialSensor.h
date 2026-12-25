@@ -195,6 +195,8 @@ public:
     const Vector3f& get_gyro_for_fft(void) const { return _gyro_for_fft[_primary]; }
     FloatBuffer&  get_raw_gyro_window(uint8_t instance, uint8_t axis) { return _gyro_window[instance][axis]; }
     FloatBuffer&  get_raw_gyro_window(uint8_t axis) { return get_raw_gyro_window(_primary, axis); }
+    // measured sample rate of the gyro get_raw_gyro_window(axis) reads
+    float get_raw_gyro_window_rate_hz(void) const { return _gyro_raw_sample_rates[_primary]; }
 #if AP_INERTIALSENSOR_HARMONICNOTCH_ENABLED
     bool has_fft_notch() const;
 #endif
