@@ -109,6 +109,22 @@ float safe_asin(const T v);
 template <typename T>
 float safe_sqrt(const T v);
 
+// use ArduPilot's own sincosf_fast(), in place of sinf() and cosf()
+#ifndef AP_MATH_SINCOSF_FAST_ENABLED
+#define AP_MATH_SINCOSF_FAST_ENABLED 0
+#endif
+
+// sine and cosine of an angle in radians, with sincosf()'s arguments; fast from -pi to pi when enabled
+#if AP_MATH_SINCOSF_FAST_ENABLED
+void sincosf_fast(float angle_rad, float *sin_out, float *cos_out);
+#else
+static inline void sincosf_fast(float angle_rad, float *sin_out, float *cos_out)
+{
+    *sin_out = sinf(angle_rad);
+    *cos_out = cosf(angle_rad);
+}
+#endif
+
 // matrix multiplication of two NxN matrices
 template <typename T>
 void mat_mul(const T *A, const T *B, T *C, uint16_t n);
