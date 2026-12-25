@@ -22,6 +22,9 @@
 #include "Scheduler.h"
 #include "hwdef/common/flash.h"
 #include <AP_Filesystem/AP_Filesystem.h>
+#if STM32_FLASH_STORAGE_ECC_ENABLED
+#include <GCS_MAVLink/GCS.h>
+#endif
 #include <stdio.h>
 
 using namespace ChibiOS;
@@ -202,6 +205,58 @@ void Storage::_save_backup(void)
 #endif
 }
 
+#if STM32_FLASH_STORAGE_ECC_ENABLED
+bool Storage::_flash_check_ecc(void)
+{
+    uint32_t addr = stm32_flash_getpageaddr(_flash_page);
+    uint32_t count = stm32_flash_getpagesize(_flash_page) *
+                     (AP_FLASH_STORAGE_DOUBLE_PAGE ? 4U : 2U);
+    while (count > 0) {
+        const uint32_t n = count < 4096U ? count : 4096U;
+        if ((_flash_recovering && !_flash_erase_ok()) || !stm32_flash_check_ecc(addr, n)) {
+            return false;
+        }
+        addr += n;
+        count -= n;
+    }
+    return true;
+}
+
+bool Storage::request_recovery(void)
+{
+    if (_initialisedType != StorageBackend::Flash || !_flash_failed || !_flash_erase_ok()) {
+        return false;
+    }
+    return !_flash_recovery_requested.exchange(true);
+}
+
+void Storage::_flash_recover(void)
+{
+    bool recovered = false;
+    {
+        WITH_SEMAPHORE(flash_sem);
+        WITH_SEMAPHORE(sem);
+        if (_flash_erase_ok()) {
+            _flash_recovering = true;
+            stm32_flash_clear_ecc_error();
+            recovered = _flash.re_initialise() && _flash_check_ecc();
+            _flash_recovering = false;
+            if (recovered) {
+                _dirty_mask.clearall();
+                _last_empty_ms = AP_HAL::millis();
+                _flash_failed = false;
+            }
+        }
+    }
+    _flash_recovery_requested = false;
+    if (recovered) {
+        GCS_SEND_TEXT(MAV_SEVERITY_INFO, "Storage ECC recovery complete");
+    } else {
+        GCS_SEND_TEXT(MAV_SEVERITY_CRITICAL, "Storage ECC recovery failed");
+    }
+}
+#endif
+
 /*
   mark some lines as dirty. Note that there is no attempt to avoid
   the race condition between this code and the _timer_tick() code
@@ -249,6 +304,14 @@ void Storage::_timer_tick(void)
     if (_initialisedType == StorageBackend::None) {
         return;
     }
+#if STM32_FLASH_STORAGE_ECC_ENABLED
+    if (_initialisedType == StorageBackend::Flash && _flash_failed) {
+        if (_flash_recovery_requested) {
+            _flash_recover();
+        }
+        return;
+    }
+#endif
     if (_dirty_mask.empty()) {
         _last_empty_ms = AP_HAL::millis();
         return;
@@ -301,10 +364,19 @@ void Storage::_timer_tick(void)
 
 #ifdef STORAGE_FLASH_PAGE
     if (_initialisedType == StorageBackend::Flash) {
+#if STM32_FLASH_STORAGE_ECC_ENABLED
+        WITH_SEMAPHORE(flash_sem);
+#endif
         // save to storage backend
         if (_flash_write(i)) {
             write_ok = true;
         }
+#if STM32_FLASH_STORAGE_ECC_ENABLED
+        if (!write_ok && (stm32_flash_get_ecc_error()->status & FLASH_SR_DBECCERR) != 0) {
+            _flash_failed = true;
+            GCS_SEND_TEXT(MAV_SEVERITY_CRITICAL, "Storage ECC error: recovery required");
+        }
+#endif
     }
 #endif
 
@@ -336,7 +408,26 @@ void Storage::_flash_load(void)
     ::printf("Storage: Using flash pages %u and %u\n", _flash_page, _flash_page+1);
 #endif
 
-    if (!_flash.init()) {
+#if STM32_FLASH_STORAGE_ECC_ENABLED
+    const bool loaded = _flash_check_ecc() && _flash.init();
+    if (!loaded && (stm32_flash_get_ecc_error()->status & FLASH_SR_DBECCERR) != 0) {
+        _flash_failed = true;
+        const auto &error = *stm32_flash_get_ecc_error();
+        ::printf("Storage: ECC error at 0x%08lx status=0x%08lx\n",
+                 (unsigned long)error.address, (unsigned long)error.status);
+        if (hal.util->was_watchdog_armed()) {
+            AP_BoardConfig::config_error("Storage ECC after armed watchdog");
+        }
+        hal.scheduler->reboot(true);
+        AP_HAL::panic("Storage ECC: bootloader reboot failed");
+    }
+    if (loaded && stm32_flash_get_ecc_error()->status != 0) {
+        ::printf("Storage: corrected single-bit ECC error\n");
+    }
+#else
+    const bool loaded = _flash.init();
+#endif
+    if (!loaded) {
         AP_HAL::panic("Unable to init flash storage");
     }
 #else
@@ -363,6 +454,11 @@ bool Storage::_flash_write(uint16_t line)
 bool Storage::_flash_write_data(uint8_t sector, uint32_t offset, const uint8_t *data, uint16_t length)
 {
 #ifdef STORAGE_FLASH_PAGE
+#if STM32_FLASH_STORAGE_ECC_ENABLED
+    if ((_flash_failed && !_flash_recovering) || (_flash_recovering && !_flash_erase_ok())) {
+        return false;
+    }
+#endif
 #if AP_FLASH_STORAGE_DOUBLE_PAGE
     sector *= 2;
 #endif
@@ -372,8 +468,19 @@ bool Storage::_flash_write_data(uint8_t sector, uint32_t offset, const uint8_t *
         if (hal.flash->write(base_address+offset, data, length)) {
             return true;
         }
+#if STM32_FLASH_STORAGE_ECC_ENABLED
+        if ((stm32_flash_get_ecc_error()->status & FLASH_SR_DBECCERR) != 0) {
+            _flash_failed = true;
+            return false;
+        }
+#endif
         hal.scheduler->delay(1);
     }
+#if STM32_FLASH_STORAGE_ECC_ENABLED
+    if (_flash_failed) {
+        return false;
+    }
+#endif
     if (_flash_erase_ok()) {
         // we are getting flash write errors while disarmed. Try
         // re-writing all of flash
@@ -401,9 +508,17 @@ bool Storage::_flash_read_data(uint8_t sector, uint32_t offset, uint8_t *data, u
     sector *= 2;
 #endif
     size_t base_address = hal.flash->getpageaddr(_flash_page+sector);
+#if STM32_FLASH_STORAGE_ECC_ENABLED
+    const bool ok = stm32_flash_read(base_address + offset, data, length);
+    if (!ok) {
+        _flash_failed = true;
+    }
+    return ok;
+#else
     const uint8_t *b = ((const uint8_t *)base_address)+offset;
     memcpy(data, b, length);
     return true;
+#endif
 #else
     return false;
 #endif
@@ -415,6 +530,11 @@ bool Storage::_flash_read_data(uint8_t sector, uint32_t offset, uint8_t *data, u
 bool Storage::_flash_erase_sector(uint8_t sector)
 {
 #ifdef STORAGE_FLASH_PAGE
+#if STM32_FLASH_STORAGE_ECC_ENABLED
+    if ((_flash_failed && !_flash_recovering) || (_flash_recovering && !_flash_erase_ok())) {
+        return false;
+    }
+#endif
 #if AP_FLASH_STORAGE_DOUBLE_PAGE
     sector *= 2;
 #endif
@@ -455,6 +575,11 @@ bool Storage::_flash_erase_ok(void)
  */
 bool Storage::healthy(void)
 {
+#if STM32_FLASH_STORAGE_ECC_ENABLED
+    if (_initialisedType == StorageBackend::Flash && _flash_failed) {
+        return false;
+    }
+#endif
 #ifdef USE_POSIX
     // SD card storage is really slow
     if (_initialisedType == StorageBackend::SDCard) {
@@ -481,6 +606,9 @@ bool Storage::erase(void)
     }
 #endif
 #ifdef STORAGE_FLASH_PAGE
+#if STM32_FLASH_STORAGE_ECC_ENABLED
+    WITH_SEMAPHORE(flash_sem);
+#endif
     return _flash.erase();
 #else
     return false;

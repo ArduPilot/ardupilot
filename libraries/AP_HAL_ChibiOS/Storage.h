@@ -22,6 +22,9 @@
 #include <AP_FlashStorage/AP_FlashStorage.h>
 #include "hwdef/common/flash.h"
 #include <AP_RAMTRON/AP_RAMTRON.h>
+#if STM32_FLASH_STORAGE_ECC_ENABLED
+#include <atomic>
+#endif
 
 #define CH_STORAGE_SIZE HAL_STORAGE_SIZE
 
@@ -63,6 +66,9 @@ public:
 
     void _timer_tick(void) override;
     bool healthy(void) override;
+#if STM32_FLASH_STORAGE_ECC_ENABLED
+    bool request_recovery(void) override;
+#endif
     bool get_storage_ptr(void *&ptr, size_t &size) override;
 
 private:
@@ -87,7 +93,9 @@ private:
     bool _flash_erase_sector(uint8_t sector);
     bool _flash_erase_ok(void);
     uint16_t _flash_page;
+#if !STM32_FLASH_STORAGE_ECC_ENABLED
     bool _flash_failed;
+#endif
     uint32_t _last_re_init_ms;
     uint32_t _last_empty_ms;
 
@@ -106,6 +114,14 @@ private:
 
     void _flash_load(void);
     bool _flash_write(uint16_t line);
+#if STM32_FLASH_STORAGE_ECC_ENABLED
+    bool _flash_check_ecc(void);
+    void _flash_recover(void);
+    HAL_Semaphore flash_sem;
+    std::atomic<bool> _flash_failed {false};
+    std::atomic<bool> _flash_recovery_requested {false};
+    bool _flash_recovering = false;
+#endif
 
 #if HAL_WITH_RAMTRON
     AP_RAMTRON fram;
