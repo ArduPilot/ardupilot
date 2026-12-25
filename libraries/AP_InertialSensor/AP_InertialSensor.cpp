@@ -764,6 +764,7 @@ bool AP_InertialSensor::register_gyro(uint8_t &instance, uint16_t raw_sample_rat
     _gyro_raw_sample_rates[_gyro_count] = raw_sample_rate_hz;
     _gyro_over_sampling[_gyro_count] = 1;
     _gyro_raw_sampling_multiplier[_gyro_count] = INT16_MAX/radians(2000);
+    _gyro_batch_sampling_multiplier[_gyro_count] = _gyro_raw_sampling_multiplier[_gyro_count];
 
     bool saved = _gyro_id(_gyro_count).load();
 

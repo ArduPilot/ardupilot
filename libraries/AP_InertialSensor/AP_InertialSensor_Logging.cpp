@@ -24,6 +24,33 @@ void AP_InertialSensor_Backend::Write_ACC(const uint8_t instance, const uint64_t
         AP::logger().WriteBlock(&pkt, sizeof(pkt));
 }
 
+// Write ACCA data packet: the second accel reading of the sample in ACC
+void AP_InertialSensor_Backend::Write_ACCA(const uint8_t instance, const uint64_t sample_us, const Vector3f &accel) const
+{
+        // the same rotations and scaling as the ACC reading; offsets cancel in
+        // the difference
+        Vector3f difference = _accel_aux_difference;
+        difference.rotate(_imu._accel_orientation[instance]);
+        const Vector3f &accel_scale = _imu._accel_scale(instance).get();
+        difference.x *= accel_scale.x;
+        difference.y *= accel_scale.y;
+        difference.z *= accel_scale.z;
+        difference.rotate(_imu._board_orientation);
+        const Vector3f aux = accel + difference;
+        const uint64_t now = AP_HAL::micros64();
+        const struct log_ACCA pkt {
+            LOG_PACKET_HEADER_INIT(LOG_ACCA_MSG),
+            time_us   : now,
+            instance  : instance,
+            sample_us : sample_us?sample_us:now,
+            AuxX      : aux.x,
+            AuxY      : aux.y,
+            AuxZ      : aux.z,
+            Switched  : _accel_aux_switched,
+        };
+        AP::logger().WriteBlock(&pkt, sizeof(pkt));
+}
+
 // Write GYR data packet: raw gyro data
 void AP_InertialSensor_Backend::Write_GYR(const uint8_t instance, const uint64_t sample_us, const Vector3f &gyro, bool use_sample_timestamp) const
 {
