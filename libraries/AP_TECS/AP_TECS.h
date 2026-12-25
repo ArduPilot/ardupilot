@@ -164,6 +164,11 @@ public:
     // Return true if airspeed should be used
     bool use_airspeed() const;
 
+    // Return true if airspeed is used outside of a QuadPlane transition
+    bool use_airspeed_outside_transition() const {
+        return _ahrs.using_airspeed_sensor() || _use_synthetic_airspeed;
+    }
+
     // this supports the TECS_* user settable parameters
     static const struct AP_Param::GroupInfo var_info[];
 
