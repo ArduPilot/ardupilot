@@ -1094,6 +1094,7 @@ private:
     void fence_checks_async() override;
     bool fence_stickmixing() const;
     bool in_fence_recovery() const;
+    void fence_reenter_guided();
     uint8_t orig_breaches;
 #endif
 
