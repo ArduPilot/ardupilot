@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AP_Common/AP_Common.h>
+#include <AP_HAL/utility/functor.h>
 #include <AP_Param/AP_Param.h>
 #include <AP_Math/AP_Math.h>
 #include <AC_PID/AC_P.h>            // P library
@@ -291,6 +292,15 @@ public:
     // Feedforward velocity and acceleration are combined with corrections to produce a smooth vertical command.
     // Desired position, velocity, and acceleration must be set before calling.
     void D_update_controller();
+
+    FUNCTOR_TYPEDEF(velocity_constraint_fn_t, void, Vector3f &);
+
+    // Runs both controllers with a motion constraint supplied by the caller.
+    // The callback receives position correction + shaped velocity + offsets in NED m/s.
+    // Material changes reconcile the reference along the removed motion, retaining
+    // braking/tangential acceleration. Unchanged components retain PVA exactly.
+    // Call instead of NE_update_controller() and D_update_controller(), once per loop.
+    void update_NED_controller(const velocity_constraint_fn_t &constraint);
 
 
 
@@ -656,6 +666,12 @@ public:
     static const struct AP_Param::GroupInfo var_info[];
 
 protected:
+
+    float NE_update_pos_controller();
+    void NE_update_vel_controller(float ahrs_control_scale_xy);
+    void D_update_pos_controller();
+    void D_update_vel_controller();
+    void apply_velocity_constraint(const Vector3f &vel_ned_ms, float ne_gain = 1.0f, float d_gain = 1.0f);
 
     // Calculates vertical throttle using vibration-resistant feedforward estimation.
     // Returns throttle output using manual feedforward gain for vibration compensation mode.
