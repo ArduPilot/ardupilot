@@ -3592,7 +3592,10 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
         # sample the elevator through the climb
         held_count = 0
         total_count = 0
+        tstart = self.get_sim_time()
         while self.get_altitude(relative=True) < 5:
+            if self.get_sim_time_cached() - tstart > 60:
+                raise AutoTestTimeoutException("Did not climb in VTOL takeoff")
             m = self.assert_receive_message('SERVO_OUTPUT_RAW')
             total_count += 1
             if abs(m.servo2_raw - hold_pwm) <= 2:

@@ -6913,6 +6913,10 @@ return update()
             raise NotAchievedException("Tail hold ended by pitch rather than airspeed")
         if airspeed > tdrag_spd1 + 5:
             raise NotAchievedException("Tail hold ended above TKOFF_TDRAG_SPD1")
+        # the airspeed is read after the tail hold has ended, at full
+        # throttle it is a couple of m/s above the speed it ended at
+        if airspeed < tdrag_spd1:
+            raise NotAchievedException("Tail hold ended below TKOFF_TDRAG_SPD1")
         assert_tail_not_held()
 
         self.start_subtest("Tail hold can not be enabled above TKOFF_TDRAG_SPD1")
@@ -6940,8 +6944,36 @@ return update()
         assert_tail_held()
         initial_pitch = math.degrees(self.assert_receive_message('ATTITUDE').pitch)
         self.context_clear_collection('ATTITUDE')
+        # a refused mode change must not move the pitch the limit is
+        # measured from, keep trying to enter THERMAL which is refused
+        # as soaring is not enabled. Run in real time so the requests
+        # keep arriving as the nose comes up
+        self.set_parameter("SIM_SPEEDUP", 1)
         self.set_rc(3, 2000)
-        self.wait_statustext("FBWA tdrag off", check_context=True, timeout=30)
+        last_mode_request = 0
+
+        def request_refused_mode_change():
+            nonlocal last_mode_request
+            now = self.get_sim_time_cached()
+            if now - last_mode_request < 0.05:
+                return
+            last_mode_request = now
+            self.send_cmd(
+                mavutil.mavlink.MAV_CMD_DO_SET_MODE,
+                p1=mavutil.mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED,
+                p2=self.get_mode_from_mode_mapping("THERMAL"),
+                quiet=True,
+            )
+
+        self.wait_statustext(
+            "FBWA tdrag off",
+            check_context=True,
+            timeout=30,
+            the_function=request_refused_mode_change,
+        )
+        self.wait_mode("FBWA")
+        if not self.statustext_in_collections("Flight mode change failed"):
+            raise NotAchievedException("Mode change was not refused")
         airspeed = self.assert_receive_message('VFR_HUD').airspeed
         pitch = max_collected_pitch()
         self.progress(f"Tail hold ended at {airspeed:.1f}m/s, max pitch {pitch:.1f} (initial {initial_pitch:.1f})")
@@ -6949,6 +6981,8 @@ return update()
             raise NotAchievedException("Tail hold ended by airspeed rather than pitch")
         if pitch < initial_pitch + 5:
             raise NotAchievedException("Tail hold ended without the pitch rising")
+        if pitch > initial_pitch + 40:
+            raise NotAchievedException("Tail hold ended late, pitch limit moved by refused mode change")
         self.wait_servo_channel_value(2, hold_pwm, comparator=operator.ne)
 
         self.set_rc(3, 1000)
