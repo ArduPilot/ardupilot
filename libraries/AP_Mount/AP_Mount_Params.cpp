@@ -193,6 +193,15 @@ const AP_Param::GroupInfo AP_Mount_Params::var_info[] = {
     // @User: Advanced
     AP_GROUPINFO("_TARG_RATE", 18, AP_Mount_Params, target_rate_hz, 10),
 
+    // @Param: _SLEWRATE
+    // @DisplayName: Mount target slew rate
+    // @Description: Maximum rate at which a servo mount moves to a new target in roll, pitch and yaw. Does not limit the stabilization against the movement of the vehicle, or the movement to the neutral and retracted positions. Only used by the Servo and BrushlessPWM mount types. Zero disables the limit
+    // @Units: deg/s
+    // @Range: 0 180
+    // @Increment: 1
+    // @User: Standard
+    AP_GROUPINFO("_SLEWRATE", 19, AP_Mount_Params, slew_rate_degs, 0),
+
     AP_GROUPEND
 };
 
