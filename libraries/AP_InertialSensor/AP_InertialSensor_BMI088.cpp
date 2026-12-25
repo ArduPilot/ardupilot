@@ -223,6 +223,9 @@ bool AP_InertialSensor_BMI088::accel_init()
             return false;
     }
 
+    // 0.5g below full scale, as on the 16g IMUs
+    _clip_limit = (accel_range - 0.5f) * GRAVITY_MSS;
+
     if (!setup_accel_config()) {
         DEV_PRINTF("BMI08x: delaying accel config\n");
     }
