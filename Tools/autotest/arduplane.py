@@ -6607,6 +6607,73 @@ return update()
         if match is None or abs(abs(int(match.group(1))) - 45) > 5:
             raise NotAchievedException("report does not give the 45 degree roll: %s" % reports[0])
 
+    def EK3GPSHighGLaunchYaw(self):
+        '''a launch with a bad compass yaw is realigned with EK3_OPTIONS GpsHighGVelCheck on'''
+        # the launch opens the option's gate. The yaw is checked against the GPS course
+        # once, and is only taken as bad if the GPS velocity test ratio is over 1: read
+        # with the option's widening it was not, and the plane flew on about 70 degrees out.
+        # It needs a gentle launch, so no throttle: with it the ratio passes 1 in time
+        self.customise_SITL_commandline(
+            [],
+            model='plane-catapult',
+        )
+        self.set_parameters({
+            "EK3_OPTIONS": 1 << 4,  # GpsHighGVelCheck
+            "SIM_GPS1_TYPE": 9,  # SBP2, which reports a speed accuracy of 0.7 m/s
+            "SIM_GPS1_HZ": 10,
+            "SIM_MAG1_ORIENT": 2,  # Yaw90
+            "SIM_MAG2_ORIENT": 2,
+            "SIM_MAG3_ORIENT": 2,
+        })
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+        self.change_mode('FBWA')
+        self.arm_vehicle()
+        self.set_servo(7, 2000)  # throw the catapult
+        self.delay_sim_time(6, reason="let the launch's yaw check be made")
+        self.disarm_vehicle(force=True)
+
+        # compare the first core's yaw with the simulator's on the catapult, where the compasses
+        # must have put it out, and from 2 to 3 s after the plane passes 8 m/s
+        yaw_error_max_deg = 20
+        launched_us = None
+        sim = None
+        on_catapult = []
+        errors = []
+        dfreader = self.dfreader_for_current_onboard_log()
+        while True:
+            m = dfreader.recv_match(type=['GPS', 'SIM', 'XKF1'])
+            if m is None:
+                break
+            if m.get_type() == 'GPS':
+                if launched_us is None and m.Spd > 8:
+                    launched_us = m.TimeUS
+                continue
+            if m.get_type() == 'SIM':
+                sim = m
+                continue
+            if m.C != 0 or sim is None or m.TimeUS - sim.TimeUS > 200000:
+                continue
+            error = abs((m.Yaw - sim.Yaw + 180) % 360 - 180)
+            if launched_us is None:
+                on_catapult.append((m.TimeUS, error))
+            elif 2000000 <= m.TimeUS - launched_us < 3000000:
+                errors.append(error)
+        if launched_us is None:
+            raise NotAchievedException("The plane was not launched")
+        # it passes 8 m/s about 0.6 s after the throw, and may be realigned by then
+        errors_before = [error for (t, error) in on_catapult if t < launched_us - 1000000]
+        if len(errors_before) == 0:
+            raise NotAchievedException("No yaw samples until 1 s before the launch")
+        error_before = errors_before[-1]
+        if error_before < 70:
+            raise NotAchievedException("Yaw only %.0f degrees out before the launch" % error_before)
+        if len(errors) < 5:
+            raise NotAchievedException("Only %u yaw samples after the launch" % len(errors))
+        self.progress("Yaw %.0f degrees out before the launch and at most %.0f after it" % (error_before, max(errors)))
+        if max(errors) > yaw_error_max_deg:
+            raise NotAchievedException("Yaw %.0f degrees out after the launch (max %u)" % (max(errors), yaw_error_max_deg))
+
     def TakeoffAuto1(self):
         '''Test the behaviour of an AUTO takeoff, pt1.'''
         '''
@@ -17368,6 +17435,7 @@ return update, 200
             self.AHRSTrim,
             self.TakeoffAuto1,
             self.TakeoffBadLaunchReport,
+            self.EK3GPSHighGLaunchYaw,
             self.TakeoffTakeoff4,
             self.TakeoffTakeoff5,
             self.TakeoffLevelOffWind,

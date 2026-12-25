@@ -4,6 +4,7 @@ Fly Copter in SITL
 AP_FLAKE8_CLEAN
 '''
 
+import bisect
 import copy
 import logging
 import math
@@ -20691,6 +20692,151 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
         return current_log_filepath
 
+    def test_replay_gps_high_g_bit(self):
+        '''EK3_OPTIONS GpsHighGVelCheck on, through hard accelerations that
+        widen the GPS velocity check'''
+        self.set_parameters({
+            "LOG_REPLAY": 1,
+            "LOG_DISARMED": 1,
+            "EK3_ENABLE": 1,
+            "EK3_OPTIONS": 1 << 4,  # GpsHighGVelCheck
+        })
+        self.reboot_sitl()
+
+        self.wait_sensor_state(mavutil.mavlink.MAV_SYS_STATUS_LOGGING, True, True, True)
+
+        current_log_filepath = self.current_onboard_log_filepath()
+        self.progress("Current log path: %s" % str(current_log_filepath))
+
+        # pitches hard from a hover, which the IMU shows as a manoeuvre
+        self.takeoffAndMoveAway()
+        self.do_RTL()
+
+        self.reboot_sitl()
+
+        # Replay matching proves nothing about the option unless it widened a
+        # check: replayed with it off, the GPS velocity test ratio must be
+        # higher on some samples, lower on none, and the same in steady flight,
+        # and the lane score the same throughout. The flight never comes near a
+        # rejection, so both runs fuse the same samples.
+        util.run_cmd(
+            ['build/sitl/tool/Replay', '--parm', 'EK3_OPTIONS=0', current_log_filepath],
+            directory=util.topdir(),
+            checkfail=True,
+            show=True,
+        )
+        off_log_filepath = self.current_onboard_log_filepath()
+        # steady by the GPS: under 0.5 m/s/s for the last 4 s, by when the IMU's
+        # velocity change from any manoeuvre has leaked away
+        steady_accel_mss = 0.5
+        steady_time_us = 4000000
+        # lanes are compared without the widening, so the lane score may differ
+        # only by rounding: 1e-7 with the change, 0.37 without it
+        lane_score_tolerance = 1e-5
+        flown = {}
+        flown_score = {}
+        unsteady_us = []
+        airborne_us = []
+        last_gps = None
+        dfreader = self.dfreader_for_path(current_log_filepath)
+        while True:
+            m = dfreader.recv_match(type=['XKF4', 'XKF3', 'GPS', 'EV'])
+            if m is None:
+                break
+            if m.get_type() == 'EV':
+                if m.Id in (28, 18):  # NOT_LANDED, LAND_COMPLETE
+                    airborne_us.append(m.TimeUS)
+                continue
+            if m.get_type() == 'XKF4':
+                flown[(m.TimeUS, m.C)] = m.SV
+                continue
+            if m.get_type() == 'XKF3':
+                flown_score[(m.TimeUS, m.C)] = m.ErSc
+                continue
+            if m.I != 0 or m.Status < 3:
+                continue
+            crs = math.radians(m.GCrs)
+            gps = (m.TimeUS, m.Spd * math.cos(crs), m.Spd * math.sin(crs), m.VZ)
+            if last_gps is not None and gps[0] > last_gps[0]:
+                dt = (gps[0] - last_gps[0]) * 1.0e-6
+                if any(abs(gps[i] - last_gps[i]) > steady_accel_mss * dt for i in (1, 2, 3)):
+                    unsteady_us.append(gps[0])
+            last_gps = gps
+        if len(airborne_us) < 2:
+            raise NotAchievedException("No take-off and landing in the flight's log")
+        compared = 0
+        widened = 0
+        narrowed = 0
+        in_steady = 0
+        steady_changed = 0
+        score_diff = 0
+        score_rows = 0
+        replay_score = {}
+        replay_ratio = {}
+        last_score = {}
+        dfreader = self.dfreader_for_path(off_log_filepath)
+        while True:
+            m = dfreader.recv_match(type=['XKF4', 'XKF3'])
+            if m is None:
+                break
+            if m.get_type() == 'XKF3':
+                k = (m.TimeUS, m.C - 100)
+                if m.C >= 100 and k in flown_score:
+                    score_rows += 1
+                    if not (math.isfinite(m.ErSc) and math.isfinite(flown_score[k])):
+                        score_diff = float('inf')
+                    else:
+                        score_diff = max(score_diff, abs(m.ErSc - flown_score[k]) / max(abs(m.ErSc), 1e-6))
+                    # the score is only updated while the lanes are being compared
+                    replay_score[k] = m.ErSc != last_score.get(m.C)
+                    last_score[m.C] = m.ErSc
+                continue
+            key = (m.TimeUS, m.C - 100)
+            if m.C < 100 or key not in flown:
+                continue
+            replay_ratio[key] = (m.SV, m.SP, m.SH)
+            compared += 1
+            i = bisect.bisect_right(unsteady_us, m.TimeUS)
+            steady = i == 0 or m.TimeUS - unsteady_us[i - 1] > steady_time_us
+            if steady and airborne_us[0] < m.TimeUS < airborne_us[-1]:
+                in_steady += 1
+            if m.SV == flown[key]:
+                continue
+            if m.SV > flown[key]:
+                widened += 1
+            else:
+                narrowed += 1
+            if steady:
+                steady_changed += 1
+        self.progress("Without the option the GPS velocity test ratio is higher on %u and lower on %u of %u XKF4 samples, "
+                      "%u of them while steady; %u were in steady flight" %
+                      (widened, narrowed, compared, steady_changed, in_steady))
+        self.progress("Lane score differs by at most %g (relative) over %u samples" % (score_diff, score_rows))
+        # a replay cut short, or a flight with no steady part, shows nothing
+        if compared < 0.9 * len(flown) or in_steady < 100:
+            raise NotAchievedException("Only compared %u of %u samples, %u of them in steady flight" %
+                                       (compared, len(flown), in_steady))
+        if widened == 0:
+            raise NotAchievedException("Option did not widen the GPS velocity check (0 of %u samples)" % compared)
+        if score_rows < 0.9 * len(flown_score) or score_diff > lane_score_tolerance:
+            raise NotAchievedException("Option moved the lane score by %g (relative) over %u of %u samples" %
+                                       (score_diff, score_rows, len(flown_score)))
+        # the comparison only shows something where the GPS velocity sets the score:
+        # the score is the larger of the mean of the velocity and position test
+        # ratios and the height test ratio, which XKF4 logs as square roots cut to 0.01
+        gps_scored = 0
+        for k, (sv, sp, sh) in replay_ratio.items():
+            if replay_score.get(k) and flown[k] < sv and 0.5 * (sv ** 2 + sp ** 2) > (sh + 0.01) ** 2:
+                gps_scored += 1
+        if gps_scored == 0:
+            raise NotAchievedException("No widened sample had a live lane score set by the GPS")
+        self.progress("%u widened samples had a live lane score set by the GPS" % gps_scored)
+        if narrowed != 0 or steady_changed != 0:
+            raise NotAchievedException("Option narrowed the check on %u samples and changed it on %u while steady" %
+                                       (narrowed, steady_changed))
+
+        return current_log_filepath
+
     def test_replay_trim_bit(self):
         '''with significant AHRS_TRIM set, replayed estimators must
         reproduce the trim-dependent outputs of the original flight'''
@@ -21404,6 +21550,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             ('BodyOdom', self.test_replay_body_odom_bit),
             ('Beacon', self.test_replay_beacon_bit),
             ('OpticalFlow', self.test_replay_optical_flow_bit),
+            ('GPSHighGVelCheck', self.test_replay_gps_high_g_bit),
         ]
         for (name, func) in bits:
             self.start_subtest("%s" % name)
