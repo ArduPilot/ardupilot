@@ -1,0 +1,213 @@
+# hw definition file for the Avian Automata 305AP
+# https://www.avianautomata.com/products/305ap
+#
+# Pins, buses and clocks come from the PX4 board port
+# (PX4-Autopilot boards/avianautomata/305ap)
+
+# MCU: STM32H743VIH6 (2 MB flash)
+MCU STM32H7xx STM32H743xx
+
+# board ID 6700, reserved in Tools/AP_Bootloader/board_types.txt
+APJ_BOARD_ID AP_HW_AVIANAUTOMATA_305AP
+
+# 24 MHz HSE crystal (X1)
+OSCILLATOR_HZ 24000000
+
+FLASH_SIZE_KB 2048
+
+# bootloader takes the first 128 KB sector, the app loads at 0x08020000
+FLASH_RESERVE_START_KB 128
+
+# TIM5 drives the buzzer, so use TIM12 for the ChibiOS system timer
+STM32_ST_USE_TIMER 12
+define CH_CFG_ST_RESOLUTION 16
+
+# USB OTG FS. VBUS (PE15) is not connected
+PA11 OTG_FS_DM OTG1
+PA12 OTG_FS_DP OTG1
+define BOARD_OTG_NOVBUSSENS 1
+
+# no SWD: PA14 is the IMU2 chip select
+
+# --------------------- SPI ---------------------
+# SPI1 - BMP581 baro
+PA5 SPI1_SCK SPI1
+PA6 SPI1_MISO SPI1
+PD7 SPI1_MOSI SPI1
+PD11 BMP581_CS CS
+PB15 BMP581_DRDY INPUT
+
+# SPI2 - IMU1 (LSM6DSV or ICM-45686, same footprint)
+PD3 SPI2_SCK SPI2
+PC2 SPI2_MISO SPI2
+PC1 SPI2_MOSI SPI2
+PE4 IMU1_CS CS
+PE0 IMU1_DRDY INPUT
+
+# SPI3 - IMU2 (LSM6DSV or ICM-45686, same footprint)
+PB3 SPI3_SCK SPI3
+PB4 SPI3_MISO SPI3
+PB2 SPI3_MOSI SPI3
+PA14 IMU2_CS CS
+PC15 IMU2_DRDY INPUT
+
+# SPI4 - external connector
+PE2 SPI4_SCK SPI4
+PE13 SPI4_MISO SPI4
+PE6 SPI4_MOSI SPI4
+PC13 EXT_CS1 CS
+PC14 EXT_CS2 CS
+
+SPIDEV bmp581      SPI1 DEVID1 BMP581_CS MODE3 7.5*MHZ 12*MHZ
+SPIDEV lsm6dsv_1   SPI2 DEVID1 IMU1_CS   MODE3 1*MHZ   8*MHZ
+SPIDEV icm45686_1  SPI2 DEVID2 IMU1_CS   MODE3 2*MHZ   16*MHZ
+SPIDEV lsm6dsv_2   SPI3 DEVID1 IMU2_CS   MODE3 1*MHZ   8*MHZ
+SPIDEV icm45686_2  SPI3 DEVID2 IMU2_CS   MODE3 2*MHZ   16*MHZ
+SPIDEV pixartflow  SPI4 DEVID1 EXT_CS1   MODE3 2*MHZ   2*MHZ
+
+# --------------------- I2C ---------------------
+# I2C1 - internal (MMC5983MA mag), I2C2 - external connector, I2C4 - GPS connector
+I2C_ORDER I2C1 I2C2 I2C4
+PB8 I2C1_SCL I2C1
+PB9 I2C1_SDA I2C1
+PB10 I2C2_SCL I2C2
+PB11 I2C2_SDA I2C2
+PD12 I2C4_SCL I2C4
+PD13 I2C4_SDA I2C4
+define HAL_I2C_INTERNAL_MASK 1
+
+# --------------------- UARTs ---------------------
+# SERIAL0 USB
+# SERIAL1 UART4  TELEM1 (with flow control)
+# SERIAL2 UART7  TELEM2 (with flow control)
+# SERIAL3 USART6 GPS
+# SERIAL4 USART2 VTX (MSP / DisplayPort)
+# SERIAL5 UART5  RC input on the TX pin (swapped)
+# SERIAL6 USART1 ESC telemetry, single wire on the TX pin
+# SERIAL7 USART3 VTX SBUS output, TX only
+SERIAL_ORDER OTG1 UART4 UART7 USART6 USART2 UART5 USART1 USART3
+
+# UART4 - TELEM1
+PA0 UART4_TX UART4
+PA1 UART4_RX UART4
+PB14 UART4_RTS UART4
+PB0 UART4_CTS UART4
+
+# UART7 - TELEM2
+PE8 UART7_TX UART7
+PE7 UART7_RX UART7
+PE9 UART7_RTS UART7
+PE10 UART7_CTS UART7
+
+# USART6 - GPS
+PC6 USART6_TX USART6
+PC7 USART6_RX USART6
+
+# USART2 - VTX
+PD5 USART2_TX USART2
+PD6 USART2_RX USART2
+
+# UART5 - RC input. Only the TX pin (PB13) is routed. The default option swaps
+# TX/RX so the pin is a plain receive input and is never driven
+PB13 UART5_TX UART5 NODMA
+
+# USART1 - ESC telemetry. Only the TX pin (PA9) is routed, used half-duplex
+PA9 USART1_TX USART1 NODMA
+
+# USART3 - VTX SBUS, TX only (PD9 is the red LED)
+PD8 USART3_TX USART3 NODMA
+
+define DEFAULT_SERIAL3_PROTOCOL SerialProtocol_GPS
+define DEFAULT_SERIAL4_PROTOCOL SerialProtocol_MSP_DisplayPort
+define DEFAULT_SERIAL5_PROTOCOL SerialProtocol_RCIN
+define DEFAULT_SERIAL5_OPTIONS 8
+define DEFAULT_SERIAL6_PROTOCOL SerialProtocol_ESCTelemetry
+define DEFAULT_SERIAL6_OPTIONS 4
+define DEFAULT_SERIAL7_PROTOCOL SerialProtocol_None
+
+# --------------------- CAN ---------------------
+# transceiver standby pins, low = active
+PD0 CAN1_RX CAN1
+PD1 CAN1_TX CAN1
+PA10 GPIO_CAN1_STB OUTPUT PUSHPULL SPEED_LOW LOW
+PB5 CAN2_RX CAN2
+PB6 CAN2_TX CAN2
+PE1 GPIO_CAN2_STB OUTPUT PUSHPULL SPEED_LOW LOW
+
+# --------------------- PWM outputs ---------------------
+# BIDIR is set on one channel of each timer channel pair (outputs 1 and 2
+# share a pair), which gives bi-directional DShot on all 8 outputs
+PA8  TIM1_CH1 TIM1 PWM(1) GPIO(50) BIDIR
+PE11 TIM1_CH2 TIM1 PWM(2) GPIO(51)
+PA15 TIM2_CH1 TIM2 PWM(3) GPIO(52) BIDIR
+PA2  TIM2_CH3 TIM2 PWM(4) GPIO(53) BIDIR
+PA7  TIM3_CH2 TIM3 PWM(5) GPIO(54) BIDIR
+PB1  TIM3_CH4 TIM3 PWM(6) GPIO(55) BIDIR
+PB7  TIM4_CH2 TIM4 PWM(7) GPIO(56) BIDIR
+PD14 TIM4_CH3 TIM4 PWM(8) GPIO(57) BIDIR
+
+# buzzer
+PA3 TIM5_CH4 TIM5 GPIO(32) ALARM
+
+# --------------------- ADC ---------------------
+# battery voltage through a 10k/1k divider
+PC4 BATT_VOLTAGE_SENS ADC1 SCALE(1)
+# current sense input from an external sensor. The signal is on the PC3_C pad,
+# which the (default closed) analog switch connects to PC3 / ADC1 INP13
+PC3 BATT_CURRENT_SENS ADC1 SCALE(1)
+
+# voltage only by default: there is no onboard current sensor. The current sense
+# input has the same 1:11 divider as battery voltage. With an external sensor set
+# BATT_MONITOR 4, BATT_CURR_PIN 13 and BATT_AMP_PERVLT to 11 times its amps per volt
+define HAL_BATT_MONITOR_DEFAULT 3
+define HAL_BATT_VOLT_PIN 4
+define HAL_BATT_VOLT_SCALE 11.0
+
+# --------------------- LEDs ---------------------
+# active low
+PD9  LED_RED   OUTPUT HIGH GPIO(0)
+PB12 LED_GREEN OUTPUT HIGH GPIO(1)
+PE12 LED_BLUE  OUTPUT HIGH GPIO(2)
+define AP_NOTIFY_GPIO_LED_RGB_ENABLED 1
+define AP_NOTIFY_GPIO_LED_RGB_RED_PIN 0
+define AP_NOTIFY_GPIO_LED_RGB_GREEN_PIN 1
+define AP_NOTIFY_GPIO_LED_RGB_BLUE_PIN 2
+
+# --------------------- microSD ---------------------
+PC8 SDMMC1_D0 SDMMC1
+PC9 SDMMC1_D1 SDMMC1
+PC10 SDMMC1_D2 SDMMC1
+PC11 SDMMC1_D3 SDMMC1
+PC12 SDMMC1_CK SDMMC1
+PD2 SDMMC1_CMD SDMMC1
+PE3 SD_DETECT INPUT PULLUP
+define FATFS_HAL_DEVICE SDCD1
+define HAL_OS_FATFS_IO 1
+
+# build an .abin for the bootloader to flash from the microSD card
+env BUILD_ABIN True
+
+DMA_PRIORITY SDMMC* TIM1* TIM2* TIM3* TIM4* SPI2* SPI3*
+DMA_NOSHARE SPI2* SPI3*
+
+# --------------------- storage ---------------------
+# parameters in the last two 128 KB flash sectors (14 and 15)
+define HAL_STORAGE_SIZE 32768
+STORAGE_FLASH_PAGE 14
+
+# --------------------- sensors ---------------------
+# IMUs: chip X = board right, chip Y = board forward, chip Z = up
+IMU LSM6DSV      SPI:lsm6dsv_1  ROTATION_ROLL_180_YAW_90
+IMU Invensensev3 SPI:icm45686_1 ROTATION_ROLL_180_YAW_90
+IMU LSM6DSV      SPI:lsm6dsv_2  ROTATION_ROLL_180_YAW_90
+IMU Invensensev3 SPI:icm45686_2 ROTATION_ROLL_180_YAW_90
+define HAL_DEFAULT_INS_FAST_SAMPLE 3
+# 20-bit FIFO samples on the ICM-45686. The LSM6DSV driver ignores this
+define HAL_INS_HIGHRES_SAMPLE 3
+
+BARO BMP581 SPI:bmp581
+
+# MMC5983MA on the internal I2C bus
+COMPASS MMC5XX3 I2C:0:0x30 false ROTATION_ROLL_180_YAW_270
+define AP_COMPASS_PROBING_ENABLED 1
+define HAL_COMPASS_AUTO_ROT_DEFAULT 2

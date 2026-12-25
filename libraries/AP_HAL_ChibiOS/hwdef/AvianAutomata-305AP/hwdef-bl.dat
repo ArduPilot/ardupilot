@@ -1,0 +1,65 @@
+# hw definition file for the Avian Automata 305AP bootloader
+# Pin and clock values come from the PX4 board port
+# (PX4-Autopilot boards/avianautomata/305ap: src/hw_config.h, src/board_config.h,
+#  nuttx-config/include/board.h)
+
+# MCU: STM32H743VIH6 (2 MB flash)
+MCU STM32H7xx STM32H743xx
+
+# board ID 6700, reserved in Tools/AP_Bootloader/board_types.txt
+APJ_BOARD_ID AP_HW_AVIANAUTOMATA_305AP
+
+# 24 MHz HSE crystal (X1)
+OSCILLATOR_HZ 24000000
+
+FLASH_SIZE_KB 2048
+
+# bootloader takes the first 128 KB sector; the app loads at 0x08020000,
+# the same as the PX4 bootloader (APP_LOAD_ADDRESS)
+FLASH_RESERVE_START_KB 0
+FLASH_BOOTLOADER_LOAD_KB 128
+
+# USB only, as in PX4 (INTERFACE_USART 0)
+SERIAL_ORDER OTG1
+
+# USB OTG FS. VBUS (PE15) is not connected; the board is bus/VBAT powered
+PA11 OTG_FS_DM OTG1
+PA12 OTG_FS_DP OTG1
+
+# LEDs are active low (GPIO low = on)
+PE12 LED_BOOTLOADER OUTPUT HIGH
+PB12 LED_ACTIVITY OUTPUT HIGH
+PD9 LED_RED OUTPUT HIGH
+define HAL_LED_ON 0
+
+# no VBUS sense pin
+define BOARD_OTG_NOVBUSSENS 1
+
+# Add CS pins to ensure they are high in bootloader
+PD11 BMP581_CS CS
+PE4 IMU1_CS CS
+PA14 IMU2_CS CS
+PC13 EXT_CS1 CS
+PC14 EXT_CS2 CS
+
+# support flashing from SD card:
+# FATFS support:
+define CH_CFG_USE_MEMCORE 1
+define CH_CFG_USE_HEAP 1
+define CH_CFG_USE_SEMAPHORES 0
+define CH_CFG_USE_MUTEXES 1
+define CH_CFG_USE_DYNAMIC 1
+define CH_CFG_USE_WAITEXIT 1
+define CH_CFG_USE_REGISTRY 1
+
+# microSD support
+PC8 SDMMC1_D0 SDMMC1
+PC9 SDMMC1_D1 SDMMC1
+PC10 SDMMC1_D2 SDMMC1
+PC11 SDMMC1_D3 SDMMC1
+PC12 SDMMC1_CK SDMMC1
+PD2 SDMMC1_CMD SDMMC1
+
+# enable FAT filesystem support (needs a microSD defined via SDMMC)
+define HAL_OS_FATFS_IO 1
+define AP_BOOTLOADER_FLASH_FROM_SD_ENABLED 1
