@@ -6041,6 +6041,44 @@ return update()
         attempt_fence_breached_disable(start_mode="FBWA", end_mode="FBWA", expected_mode="GUIDED", action=6)
         attempt_fence_breached_disable(start_mode="FBWA", end_mode="FBWA", expected_mode="GUIDED", action=7)
 
+    def FenceGuidedActionInGuided(self):
+        '''a GUIDED fence action must override offboard GUIDED targets'''
+        fence_alt_max = 120
+        self.set_parameters({
+            "FENCE_TYPE": 1,     # maximum altitude only
+            "FENCE_ACTION": 6,   # GUIDED
+            "FENCE_ALT_MAX": fence_alt_max,
+            "FENCE_RET_ALT": 80,
+        })
+        self.takeoff(100, mode='TAKEOFF')
+        self.change_mode('GUIDED')
+
+        self.progress("Steer away from home and climb using offboard targets")
+        self.run_cmd_int(
+            mavutil.mavlink.MAV_CMD_GUIDED_CHANGE_HEADING,
+            p1=mavutil.mavlink.HEADING_TYPE_HEADING,
+            p2=90,
+            p3=10,
+        )
+        self.run_cmd_int(
+            mavutil.mavlink.MAV_CMD_GUIDED_CHANGE_ALTITUDE,
+            p7=fence_alt_max + 30,
+            frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT,
+        )
+        self.wait_heading(90, accuracy=10, minimum_duration=5, timeout=60)
+
+        self.context_collect('STATUSTEXT')
+        self.do_fence_enable()
+        self.wait_statustext("Max Alt fence breached", check_context=True, timeout=60)
+        self.assert_mode('GUIDED')
+
+        self.progress("Vehicle must head for the fence return point (home)")
+        self.wait_altitude(70, 90, relative=True, minimum_duration=10, timeout=120)
+        self.wait_distance_to_home(0, 300, timeout=180)
+
+        self.do_fence_disable()
+        self.fly_home_land_and_disarm()
+
     def _MAV_CMD_DO_AUX_FUNCTION(self, run_cmd):
         '''Test triggering Auxiliary Functions via mavlink'''
         self.context_collect('STATUSTEXT')
@@ -16948,6 +16986,7 @@ return update, 200
             self.FenceBreachedChangeMode,
             self.FenceNoFenceReturnPoint,
             self.FenceDisableUnderAction,
+            self.FenceGuidedActionInGuided,
             self.ADSBResumeActionResumeLoiter,
             self.SimADSB,
             self.Button,
