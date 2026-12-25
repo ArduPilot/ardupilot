@@ -142,3 +142,7 @@ JSON received:
         velocity
         rng_1
 ```
+
+## no_time_sync changes the default attitude source
+
+If the JSON data contains `"no_time_sync": 1`, SITL changes the default of `AHRS_EKF_TYPE` to 10. ArduPilot then takes attitude, velocity and position directly from the simulator instead of estimating them with the EKF. To test the estimator, set `AHRS_EKF_TYPE` yourself (for example 3).
