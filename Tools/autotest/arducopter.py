@@ -27194,6 +27194,50 @@ return update()
         self.assert_prearm_failure("OSD_TYPE2 not compatible with first OSD",
                                    other_prearm_failures_fatal=False)
 
+    def OSDCellCountAutodetect(self):
+        '''check the cell voltage on the OSD when the cell count is autodetected'''
+        self.set_parameters({
+            "SERIAL5_PROTOCOL": 42,  # MSP DisplayPort
+            "OSD_TYPE": 5,           # MSP DisplayPort
+            "OSD_OPTIONS": 0,        # send the decimal point as text
+            "OSD_CELL_COUNT": 0,     # autodetect
+            "OSD1_AVGCELLV_EN": 1,
+            "OSD1_AVGCELLV_X": 1,
+            "OSD1_AVGCELLV_Y": 2,
+        })
+        port = self.spare_network_port()
+        self.customise_SITL_commandline(["--serial5=tcp:%u" % port])
+        msp = self.msp_connect(port)
+        readings = []
+
+        def collect(cmd, data):
+            # MSP_DISPLAYPORT write string: subcommand 3, row, column, attribute, text
+            if cmd == 182 and data[:3] == bytes([3, 2, 1]):
+                readings.append(re.sub(rb"[^0-9.]", b"", bytes(data[4:])).decode())
+        msp.callback = collect
+
+        def wait_cell_voltage(want):
+            del readings[:]
+            tstart = self.get_sim_time()
+            while readings[-10:] != [want] * 10:
+                if self.get_sim_time_cached() - tstart > 10:
+                    raise NotAchievedException("OSD shows %s V per cell, want %s" % (readings[-1:], want))
+                msp.update()
+                self.drain_mav(quiet=True)
+
+        # the count comes from the highest voltage seen, so work up in size
+        for cells in 3, 4, 6, 12:
+            self.start_subtest("%u cell battery" % cells)
+            self.set_parameters({
+                "SIM_FRM_BAT_VOLT": cells * 4.2,  # voltage when full
+                "SIM_BATT_VOLTAGE": cells * 4.2,
+            })
+            wait_cell_voltage("4.20")
+            # the count must not change as the battery runs down
+            self.set_parameter("SIM_BATT_VOLTAGE", cells * 3.7)
+            wait_cell_voltage("3.70")
+        msp.callback = None
+
     def RTLYaw(self):
         '''test that vehicle yaws to original heading on RTL'''
         # the vehicle's heading is whatever the previous test left it
@@ -30407,6 +30451,7 @@ gcs:send_text(6, 'VTX set')
             self.ScriptingOSDDisplayPortReplies,
             self.ScriptingOSDDrawScreen,
             self.OSDFirstBackendFails,
+            self.OSDCellCountAutodetect,
             self.TestEKF3CompassFailover,
             self.EKF3SRCPerCore,
             self.EKF3SRCPerCoreSelection,
