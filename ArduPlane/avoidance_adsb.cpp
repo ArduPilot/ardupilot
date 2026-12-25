@@ -185,10 +185,13 @@ bool AP_Avoidance_Plane::handle_avoidance_vertical(const AP_Avoidance::Obstacle 
          new_loc.set_alt_cm(plane.current_loc.alt + 1000, Location::AltFrame::ABSOLUTE);
          return true;
 
-     } else if (plane.current_loc.alt > plane.g.RTL_altitude*100) {
+     } else if (plane.current_loc.alt > plane.get_RTL_altitude_cm()) {
          // should descend while above RTL alt
          // TODO: consider using a lower altitude than RTL_altitude since it's default (100m) is quite high
-         new_loc.set_alt_cm(plane.current_loc.alt - 1000, Location::AltFrame::ABSOLUTE);
+         // Don't target below RTL alt: once the guard above stops the
+         // action nothing replaces this target, so the plane would
+         // settle up to 10m below RTL alt.
+         new_loc.set_alt_cm(MAX(plane.current_loc.alt - 1000, plane.get_RTL_altitude_cm()), Location::AltFrame::ABSOLUTE);
          return true;
      }
 
