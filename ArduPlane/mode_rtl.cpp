@@ -120,8 +120,10 @@ void ModeRTL::navigate()
                 }
 
                 // prevent running the expensive jump_to_landing_sequence
-                // on every loop
-                plane.auto_state.checked_for_autoland = true;
+                // on every loop, unless the mission is still being indexed
+                if (!plane.mission.index_pending()) {
+                    plane.auto_state.checked_for_autoland = true;
+                }
 
         } else if (plane.g.rtl_autoland == RtlAutoland::DO_RETURN_PATH_START) {
             if (plane.have_position && plane.mission.jump_to_closest_mission_leg(plane.current_loc)) {
@@ -133,7 +135,9 @@ void ModeRTL::navigate()
                 // mode change failed, revert force resume flag
                 plane.mission.set_force_resume(false);
             }
-            plane.auto_state.checked_for_autoland = true;
+            if (!plane.mission.index_pending()) {
+                plane.auto_state.checked_for_autoland = true;
+            }
         }
     }
 }

@@ -10,6 +10,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <stdio.h>
+#include <string.h>
 
 #ifndef HAL_STORAGE_FILE
 #if APM_BUILD_TYPE(APM_BUILD_Replay)
@@ -375,6 +376,50 @@ bool Storage::_flash_erase_ok(void)
 }
 
 #endif // STORAGE_USE_FLASH
+
+bool Storage::sync()
+{
+    // Fault injection: "fail" never confirms persistence, a number is how many
+    // calls fail before it is confirmed, as when a flush is slow.
+    static unsigned faulted;
+    if (const char *fault = getenv("SITL_STORAGE_SYNC_FAULT")) {
+        if (strcmp(fault, "fail") == 0 || faulted++ < strtoul(fault, nullptr, 10)) {
+            return false;
+        }
+    }
+    // Fault injection for restart tests. Exit without normal teardown
+    // immediately after the requested successful durability barrier.
+    static unsigned barriers;
+    const auto persisted = []() {
+        const char *cut = getenv("SITL_STORAGE_CUT_AFTER");
+        if (cut && ++barriers == strtoul(cut, nullptr, 10)) {
+            _exit(86);
+        }
+        return true;
+    };
+    // _timer_tick uses the same recursive semaphore. Bound retries on IO error.
+    WITH_SEMAPHORE(_timer_sem);
+    for (unsigned n = 0; n <= STORAGE_NUM_LINES; n++) {
+        {
+            WITH_SEMAPHORE(_sem);
+            if (_dirty_mask.empty()) {
+#if STORAGE_USE_POSIX
+                if (_initialisedType == StorageBackend::SDCard) {
+                    return log_fd >= 0 && fsync(log_fd) == 0 && persisted();
+                }
+#endif
+#if STORAGE_USE_FLASH
+                if (_initialisedType == StorageBackend::Flash) {
+                    return flash_fd >= 0 && fsync(flash_fd) == 0 && persisted();
+                }
+#endif
+                return _initialisedType == StorageBackend::FRAM && persisted();
+            }
+        }
+        _timer_tick();
+    }
+    return false;
+}
 
 /*
   consider storage healthy if we have nothing to write sometime in the

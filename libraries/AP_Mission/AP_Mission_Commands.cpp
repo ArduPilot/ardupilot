@@ -159,8 +159,13 @@ bool AP_Mission::start_command_parachute(const AP_Mission::Mission_Command& cmd)
 
 bool AP_Mission::command_do_set_repeat_dist(const AP_Mission::Mission_Command& cmd)
 {
+#if AP_MISSION_EXTENSIONS_ENABLED
+    _repeat_dist = cmd.precise_p1();
+    GCS_SEND_TEXT(MAV_SEVERITY_INFO, "Resume repeat dist set to %.2f m", double(_repeat_dist));
+#else
     _repeat_dist = cmd.p1;
     GCS_SEND_TEXT(MAV_SEVERITY_INFO, "Resume repeat dist set to %u m",_repeat_dist);
+#endif
     return true;
 }
 
@@ -224,17 +229,19 @@ bool AP_Mission::start_command_do_gimbal_manager_pitchyaw(const AP_Mission::Miss
         return true;
     }
 
-    // handle angle target
-    const bool pitch_angle_valid = abs(cmd.content.gimbal_manager_pitchyaw.pitch_angle_deg) <= 90;
-    const bool yaw_angle_valid = abs(cmd.content.gimbal_manager_pitchyaw.yaw_angle_deg) <= 360;
-    if (pitch_angle_valid && yaw_angle_valid) {
-        mount->set_angle_target(gimbal_instance, 0, cmd.content.gimbal_manager_pitchyaw.pitch_angle_deg, cmd.content.gimbal_manager_pitchyaw.yaw_angle_deg, cmd.content.gimbal_manager_pitchyaw.flags & GIMBAL_MANAGER_FLAGS_YAW_LOCK);
+    const auto &g = cmd.content.gimbal_manager_pitchyaw;
+    const bool yaw_lock = g.flags & GIMBAL_MANAGER_FLAGS_YAW_LOCK;
+    const float pitch = cmd.precise_param(1, g.pitch_angle_deg);
+    const float yaw = cmd.precise_param(2, g.yaw_angle_deg);
+    if (isfinite(pitch) && isfinite(yaw) && fabsf(pitch) <= 90 && fabsf(yaw) <= 360) {
+        mount->set_angle_target(gimbal_instance, 0, pitch, yaw, yaw_lock);
         return true;
     }
 
-    // handle rate target
-    if (!isnan(cmd.content.gimbal_manager_pitchyaw.pitch_rate_degs) && !isnan(cmd.content.gimbal_manager_pitchyaw.yaw_rate_degs)) {
-        mount->set_rate_target(gimbal_instance, 0, cmd.content.gimbal_manager_pitchyaw.pitch_rate_degs, cmd.content.gimbal_manager_pitchyaw.yaw_rate_degs, cmd.content.gimbal_manager_pitchyaw.flags & GIMBAL_MANAGER_FLAGS_YAW_LOCK);
+    const float pitch_rate = cmd.precise_param(3, g.pitch_rate_degs);
+    const float yaw_rate = cmd.precise_param(4, g.yaw_rate_degs);
+    if (isfinite(pitch_rate) && isfinite(yaw_rate)) {
+        mount->set_rate_target(gimbal_instance, 0, pitch_rate, yaw_rate, yaw_lock);
         return true;
     }
 
@@ -306,7 +313,7 @@ bool AP_Mission::start_command_do_set_roi_wpnext_offset(const AP_Mission::Missio
     mount->set_roi_target_wpnext_offset(instance, Vector3f{
         cmd.content.wpnext_offset.roll_offset_cd * 0.01f,
         cmd.content.wpnext_offset.pitch_offset_cd * 0.01f,
-        cmd.content.wpnext_offset.yaw_offset_cd * 0.01f
+        cmd.precise_scalar(cmd.content.wpnext_offset.yaw_offset_cd * 0.01f)
     });
 
     return true;
