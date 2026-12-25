@@ -16,14 +16,15 @@
   driver for ST LSM6DSV16X IMU
 
   Uses HAODR mode-1 for high-accuracy ODR (1000-8000 Hz) and
-  continuous FIFO for burst reads.  Digital filters auto-adapt to ODR
-  so no per-rate AAF register reconfiguration is needed.
+  continuous FIFO for burst reads.  The gyro LPF1 and accel LPF2
+  bandwidths are set for each ODR.
 
   fast sampling is controlled via INS_FAST_SAMPLE / INS_GYRO_RATE
   with base rate 1000 Hz.
  */
 
 #include "AP_InertialSensor_LSM6DSV.h"
+#include "AP_InertialSensor_rate_config.h"
 
 #include <stdio.h>
 #include <utility>
@@ -37,18 +38,17 @@ extern const AP_HAL::HAL& hal;
 namespace {
 
 // Enable the second-stage digital low-pass filter (LPF2) on the
-// accelerometer output.  Bandwidth is set by LSM6DSV_ACCEL_LPF2_BW.
+// accelerometer output.  Its bandwidth depends on the rate, see
+// accel_lpf2_bw_for_rate().
 #ifndef LSM6DSV_ACCEL_LPF2_ENABLED
 #define LSM6DSV_ACCEL_LPF2_ENABLED 1
 #endif
 
-// LPF2 bandwidth selection written to CTRL8 HP_LPF2_XL_BW bits [7:5].
-// When CTRL9.LPF2_XL_EN = 1 these select the second-stage cutoff:
-//   0x00 = ODR/4   0x20 = ODR/10   0x40 = ODR/20   0x60 = ODR/45
-//   0x80 = ODR/100 0xA0 = ODR/200  0xC0 = ODR/400  0xE0 = ODR/800
-#ifndef LSM6DSV_ACCEL_LPF2_BW
-#define LSM6DSV_ACCEL_LPF2_BW 0x20  // ODR/10 → 200 Hz @ 2 kHz ODR
-#endif
+// LPF2 bandwidth selection written to CTRL8 HP_LPF2_XL_BW bits [7:5],
+// used when CTRL9.LPF2_XL_EN = 1
+#define LSM6DSV_CTRL8_LPF2_XL_BW_ODR_DIV10  0x20
+#define LSM6DSV_CTRL8_LPF2_XL_BW_ODR_DIV20  0x40
+#define LSM6DSV_CTRL8_LPF2_XL_BW_ODR_DIV45  0x60
 
 // ---- FIFO control registers (R/W) ----
 #define LSM6DSV_REG_FIFO_CTRL1              0x07  // FIFO watermark threshold [7:0]
@@ -94,6 +94,12 @@ namespace {
 #define LSM6DSK320X_CTRL6_VARIANT_BIT        0x08  // bit3: must-be-1 on DSK320X
 // DSK320X FS_G: bit3 must-be-1, FS_G[2:0]=100 → 2000 dps
 #define LSM6DSK320X_CTRL6_FS_G_2000DPS      (0x04 | LSM6DSK320X_CTRL6_VARIANT_BIT)
+// [6:4] LPF1_G_BW: 001 takes the gyro chain to 195 Hz at 960 Hz ODR (AN5763 table 20)
+#define LSM6DSV_CTRL6_LPF1_G_BW_001         (0x1U << 4)
+
+// ---- Control register 7 - gyro LPF1 enable (R/W) ----
+#define LSM6DSV_REG_CTRL7                   0x16
+#define LSM6DSV_CTRL7_LPF1_G_EN             (1U << 0)
 
 // ---- Control register 8 — accel full-scale & LPF2 BW (R/W) ----
 // [7:5] HP_LPF2_XL_BW   [3] XL_DualC_EN   [1:0] FS_XL
@@ -163,6 +169,15 @@ namespace {
 #define LSM6DSV_PRIMARY_FIFO_WATERMARK_WORDS 2
 #define LSM6DSV_FIFO_MAX_DRAIN_WORDS        32
 #define LSM6DSV_FIFO_BURST_WORDS            16
+#define LSM6DSV_FIFO_WORDS_PER_SAMPLE       2   // a gyro and an accel word
+
+// ---- Non-primary read rate with the fast rate loop ----
+// Invensensev3's bounds on a non-primary IMU's read rate
+#define LSM6DSV_NON_PRIMARY_READ_MIN_HZ     400
+#define LSM6DSV_NON_PRIMARY_READ_MAX_HZ     LSM6DSV_DEFAULT_BACKEND_RATE_HZ
+// a read limited to LSM6DSV_FIFO_MAX_DRAIN_WORDS must drain this many
+// times what the FIFO gains between reads, or lost reads build a backlog
+#define LSM6DSV_NON_PRIMARY_DRAIN_MARGIN    2
 
 // temperature update interval in milliseconds
 #define LSM6DSV_TEMPERATURE_UPDATE_MS       100
@@ -281,6 +296,10 @@ void AP_InertialSensor_LSM6DSV::start()
             return;
         }
 
+        // set the filters for the sampling rate
+        configure_gyro(_backend_rate_hz);
+        configure_accel(_backend_rate_hz);
+
         // re-configure ODR registers for the target sampling rate
         const uint8_t odr = odr_code_for_rate(_backend_rate_hz);
         write_register(LSM6DSV_REG_CTRL1, LSM6DSV_CTRL_MODE_HAODR | odr, true);
@@ -361,11 +380,11 @@ bool AP_InertialSensor_LSM6DSV::hardware_init()
             continue;
         }
 
-        if (!configure_gyro()) {
+        if (!configure_gyro(LSM6DSV_DEFAULT_BACKEND_RATE_HZ)) {
             continue;
         }
 
-        if (!configure_accel()) {
+        if (!configure_accel(LSM6DSV_DEFAULT_BACKEND_RATE_HZ)) {
             continue;
         }
 
@@ -452,7 +471,10 @@ bool AP_InertialSensor_LSM6DSV::reset_device()
     return false;
 }
 
-bool AP_InertialSensor_LSM6DSV::configure_gyro()
+/*
+  set the gyro full scale and filters for a sample rate in Hz
+ */
+bool AP_InertialSensor_LSM6DSV::configure_gyro(uint16_t rate_hz)
 {
     uint8_t fs_g = LSM6DSV_CTRL6_FS_G_2000DPS;
     switch (_lsm6dsv_type) {
@@ -466,10 +488,39 @@ bool AP_InertialSensor_LSM6DSV::configure_gyro()
         _gyro_scale = LSM6DSV_GYRO_SCALE_2000DPS;
         break;
     }
-    return write_register(LSM6DSV_REG_CTRL6, fs_g, true);
+    /*
+      enable LPF1 at 1kHz only. AN5763 table 20 gives the gyro chain at
+      the 960Hz ODR as 342Hz without LPF1, close to the Nyquist
+      frequency, and 195Hz with 18.3 degrees of lag at 20Hz with LPF1 at
+      001; the ICM-42688's AAF and UI filter give about 195Hz and 21
+      degrees at 1kHz. At 1.92kHz the chain without LPF1 gives 491Hz and
+      8.3 degrees against the ICM-42688's 425Hz and 8.8 degrees at 2kHz,
+      and every LPF1 setting adds lag. The ICM-42688 bandwidths treat its
+      two filters as 2nd order Butterworth, and its lag adds the AAF's
+      phase to the UI filter delay its datasheet gives
+     */
+    bool lpf1_enabled = false;
+    switch (rate_hz) {
+    case 8000:
+    case 4000:
+    case 2000:
+        break;
+    case 1000:
+    default:
+        // odr_code_for_rate() runs any other rate at 1kHz
+        lpf1_enabled = true;
+        break;
+    }
+    // write CTRL7 even if CTRL6 fails, or the register check restores the init setting
+    const bool ctrl6_ok = write_register(LSM6DSV_REG_CTRL6, fs_g | (lpf1_enabled ? LSM6DSV_CTRL6_LPF1_G_BW_001 : 0), true);
+    const bool ctrl7_ok = write_register(LSM6DSV_REG_CTRL7, lpf1_enabled ? LSM6DSV_CTRL7_LPF1_G_EN : 0, true);
+    return ctrl6_ok && ctrl7_ok;
 }
 
-bool AP_InertialSensor_LSM6DSV::configure_accel()
+/*
+  set the accel full scale and filters for a sample rate in Hz
+ */
+bool AP_InertialSensor_LSM6DSV::configure_accel(uint16_t rate_hz)
 {
     // FS_XL encoding differs between variants:
     // - 16X and DSK320X: bit2 must be 0, range codes (00=±2g, 01=±4g, 10=±8g, 11=±16g)
@@ -489,12 +540,30 @@ bool AP_InertialSensor_LSM6DSV::configure_accel()
         break;
     }
 #if LSM6DSV_ACCEL_LPF2_ENABLED
-    const uint8_t ctrl8 = fs_xl | LSM6DSV_ACCEL_LPF2_BW;
+    const uint8_t ctrl8 = fs_xl | accel_lpf2_bw_for_rate(rate_hz);
     return write_register(LSM6DSV_REG_CTRL8, ctrl8, true) &&
            write_register(LSM6DSV_REG_CTRL9, LSM6DSV_CTRL9_LPF2_XL_EN, true);
 #else
     return write_register(LSM6DSV_REG_CTRL8, fs_xl, true);
 #endif
+}
+
+/*
+  the accel LPF2 bandwidth setting for a sample rate in Hz. The
+  ICM-42688's accel AAF and UI filter together give about 177Hz at
+  1kHz and 210-213Hz above it. ODR/10 stays at 1kHz, where its 100Hz
+  and ODR/4's 250Hz are about as far from 177Hz, and gives 200Hz at
+  2kHz; ODR/20 gives 200Hz at 4kHz and ODR/45 178Hz at 8kHz
+ */
+uint8_t AP_InertialSensor_LSM6DSV::accel_lpf2_bw_for_rate(uint16_t rate_hz) const
+{
+    switch (rate_hz) {
+    case 8000: return LSM6DSV_CTRL8_LPF2_XL_BW_ODR_DIV45;
+    case 4000: return LSM6DSV_CTRL8_LPF2_XL_BW_ODR_DIV20;
+    case 2000:
+    case 1000:
+    default:   return LSM6DSV_CTRL8_LPF2_XL_BW_ODR_DIV10;
+    }
 }
 
 bool AP_InertialSensor_LSM6DSV::configure_primary_fifo()
@@ -718,11 +787,39 @@ uint16_t AP_InertialSensor_LSM6DSV::drain_fifo(uint32_t now_us)
         }
     }
 
-    if (samples_published > 0) {
+    // keep the primary's reads in step with its samples, as Invensensev3
+    // does, without undoing the slower rate set_primary() gives the others
+    if (samples_published > 0 && is_primary) {
         _dev->adjust_periodic_callback(periodic_handle, _backend_period_us);
     }
 
     return samples_published;
+}
+
+/*
+  with the fast rate loop, read the primary at its sample rate and the
+  others at twice the loop rate, as Invensensev3 does. A read drains at
+  most LSM6DSV_FIFO_MAX_DRAIN_WORDS, so the slower rate is held at no
+  less than twice the rate that keeps up with the FIFO: 1000Hz at 8kHz,
+  500Hz at 4kHz.
+  A new primary only learns of the switch at its next slower read, so the
+  fast rate loop can wait up to one of those periods at a primary switch
+ */
+void AP_InertialSensor_LSM6DSV::set_primary(bool _is_primary)
+{
+#if AP_INERTIALSENSOR_FAST_SAMPLE_WINDOW_ENABLED
+    if (!_imu.is_dynamic_fifo_enabled(gyro_instance)) {
+        return;
+    }
+    if (_is_primary) {
+        _dev->adjust_periodic_callback(periodic_handle, _backend_period_us);
+        return;
+    }
+    const uint16_t keep_up_rate_hz = LSM6DSV_FIFO_WORDS_PER_SAMPLE * _backend_rate_hz / LSM6DSV_FIFO_MAX_DRAIN_WORDS;
+    const uint16_t min_read_rate_hz = MAX(LSM6DSV_NON_PRIMARY_READ_MIN_HZ, LSM6DSV_NON_PRIMARY_DRAIN_MARGIN * keep_up_rate_hz);
+    const uint16_t read_rate_hz = constrain_int16(get_loop_rate_hz() * 2, min_read_rate_hz, LSM6DSV_NON_PRIMARY_READ_MAX_HZ);
+    _dev->adjust_periodic_callback(periodic_handle, 1000000UL / read_rate_hz);
+#endif
 }
 
 void AP_InertialSensor_LSM6DSV::publish_gyro_sample(SampleFrame &sample)
