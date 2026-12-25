@@ -319,7 +319,7 @@ const AP_Param::GroupInfo AP_SerialManager::var_info[] = {
     // @Param: _PASS1
     // @DisplayName: Serial passthru first port
     // @Description: This sets one side of pass-through between two serial ports. Once both sides are set then all data received on either port will be passed to the other port
-    // @Values: -1:Disabled,0:Serial0,1:Serial1,2:Serial2,3:Serial3,4:Serial4,5:Serial5,6:Serial6,7:Serial7,8:Serial8,9:Serial9,21:Network Port1,22:Network Port2,23:Network Port3,24:Network Port4,41:CAN1 Serial1,42:CAN1 Serial2,43:CAN1 Serial3,51:CAN2 Serial1,52:CAN2 Serial2,53:CAN2 Serial3,61:Scripting Serial1,62:Scripting Serial2,63:Scripting Serial3
+    // @Values: -1:Disabled,0:Serial0,1:Serial1,2:Serial2,3:Serial3,4:Serial4,5:Serial5,6:Serial6,7:Serial7,8:Serial8,9:Serial9,21:Network Port1,22:Network Port2,23:Network Port3,24:Network Port4,25:Network Port5,26:Network Port6,27:Network Port7,28:Network Port8,41:CAN1 Serial1,42:CAN1 Serial2,43:CAN1 Serial3,51:CAN2 Serial1,52:CAN2 Serial2,53:CAN2 Serial3,61:Scripting Serial1,62:Scripting Serial2,63:Scripting Serial3
     // @User: Advanced
     AP_GROUPINFO("_PASS1",  20, AP_SerialManager, passthru_port1, 0),
 

@@ -130,8 +130,13 @@
 #endif
 
 #ifndef AP_NETWORKING_NUM_PORTS
+// 1MB vehicle boards keep four ports
+#if defined(HAL_BUILD_AP_PERIPH) || HAL_PROGRAM_SIZE_LIMIT_KB >= 2048
+#define AP_NETWORKING_NUM_PORTS 8
+#else
 #define AP_NETWORKING_NUM_PORTS 4
 #endif
+#endif  // AP_NETWORKING_NUM_PORTS
 
 #ifndef AP_NETWORKING_NUM_SENDFILES
 #define AP_NETWORKING_NUM_SENDFILES 20

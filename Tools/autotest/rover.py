@@ -7743,6 +7743,38 @@ return update()
             "NET_P4_PORT": 6703,
             "NET_P4_PROTOCOL": 2,
 
+            "NET_P5_TYPE": 4,
+            "NET_P5_IP0": 127,
+            "NET_P5_IP1": 0,
+            "NET_P5_IP2": 0,
+            "NET_P5_IP3": 1,
+            "NET_P5_PORT": 6704,
+            "NET_P5_PROTOCOL": 2,
+
+            "NET_P6_TYPE": 4,
+            "NET_P6_IP0": 127,
+            "NET_P6_IP1": 0,
+            "NET_P6_IP2": 0,
+            "NET_P6_IP3": 1,
+            "NET_P6_PORT": 6705,
+            "NET_P6_PROTOCOL": 2,
+
+            "NET_P7_TYPE": 4,
+            "NET_P7_IP0": 127,
+            "NET_P7_IP1": 0,
+            "NET_P7_IP2": 0,
+            "NET_P7_IP3": 1,
+            "NET_P7_PORT": 6706,
+            "NET_P7_PROTOCOL": 2,
+
+            "NET_P8_TYPE": 4,
+            "NET_P8_IP0": 127,
+            "NET_P8_IP1": 0,
+            "NET_P8_IP2": 0,
+            "NET_P8_IP3": 1,
+            "NET_P8_PORT": 6707,
+            "NET_P8_PROTOCOL": 2,
+
             "SCR_ENABLE": 1,
         })
 
@@ -7766,6 +7798,10 @@ return update()
             "tcp:localhost:6701",
             "tcp:localhost:6702",
             "tcp:localhost:6703",
+            "tcp:localhost:6704",
+            "tcp:localhost:6705",
+            "tcp:localhost:6706",
+            "tcp:localhost:6707",
         ]
         for cstring in endpoints:
             self.progress(f"Connecting to {cstring}")
