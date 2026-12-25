@@ -67,8 +67,8 @@ void Rover::failsafe_trigger(uint8_t failsafe_type, const char* type_str, bool o
         AP_Notify::flags.failsafe_gcs = on;
     }
 
-    if ((failsafe.triggered == 0) &&
-        (failsafe.bits != 0) &&
+    // act once for each failsafe type, from the caller that owns it
+    if (((failsafe.bits & ~failsafe.triggered & failsafe_type) != 0) &&
         (millis() - failsafe.start_time > g.fs_timeout * 1000) &&
         (control_mode != &mode_rtl) &&
         ((control_mode != &mode_hold || (g2.fs_options & (uint32_t)Failsafe_Options::Failsafe_Option_Active_In_Hold)))) {
@@ -78,9 +78,10 @@ void Rover::failsafe_trigger(uint8_t failsafe_type, const char* type_str, bool o
         // clear rc overrides
         RC_Channels::clear_overrides();
 
-        if ((control_mode == &mode_auto) &&
-            ((failsafe_type == FAILSAFE_EVENT_THROTTLE && g.fs_throttle_enabled == FS_THR_ENABLED_CONTINUE_MISSION) ||
-             (failsafe_type == FAILSAFE_EVENT_GCS && g.fs_gcs_enabled == FS_GCS_ENABLED_CONTINUE_MISSION))) {
+        // continue the mission only if every failsafe that has started is set to continue in auto
+        const bool throttle_continue = ((failsafe.bits & FAILSAFE_EVENT_THROTTLE) == 0) || (g.fs_throttle_enabled == FS_THR_ENABLED_CONTINUE_MISSION);
+        const bool gcs_continue = ((failsafe.bits & FAILSAFE_EVENT_GCS) == 0) || (g.fs_gcs_enabled == FS_GCS_ENABLED_CONTINUE_MISSION);
+        if ((control_mode == &mode_auto) && throttle_continue && gcs_continue) {
             // continue with mission in auto mode
             GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "Failsafe - Continuing Auto Mode");
         } else {

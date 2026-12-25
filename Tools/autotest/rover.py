@@ -2076,6 +2076,35 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
         self.set_heartbeat_rate(self.speedup)
         self.wait_statustext("GCS Failsafe Cleared", timeout=60)
 
+        # FS_THR_ENABLE=2 lets the radio failsafe continue in auto; it
+        # must not stop the GCS failsafe from taking its action
+        self.start_subtest("GCS failsafe in auto with FS_THR_ENABLE=2: FS_GCS_ENABLE=1 should RTL")
+        self.set_parameter("FS_THR_ENABLE", 2)
+        self.setGCSfailsafe(1)
+        self.change_mode("AUTO")
+        self.set_heartbeat_rate(0)
+        self.wait_mode("RTL")
+        self.set_heartbeat_rate(self.speedup)
+        self.wait_statustext("GCS Failsafe Cleared", timeout=60)
+        self.set_parameter("FS_THR_ENABLE", 0)
+        self.end_subtest("Completed GCS failsafe in auto with FS_THR_ENABLE=2")
+
+        # RC and GCS lost together: the radio failsafe starts first and
+        # continues in auto, the GCS failsafe must still take its action
+        self.start_subtest("RC and GCS lost in auto with FS_THR_ENABLE=2: FS_GCS_ENABLE=1 should RTL")
+        self.set_parameter("FS_THR_ENABLE", 2)
+        self.setGCSfailsafe(1)
+        self.change_mode("AUTO")
+        self.set_parameter("SIM_RC_FAIL", 1)  # no-pulses failsafe
+        self.set_heartbeat_rate(0)
+        self.wait_mode("RTL")
+        self.set_parameter("SIM_RC_FAIL", 0)
+        self.wait_sensor_state(mavutil.mavlink.MAV_SYS_STATUS_SENSOR_RC_RECEIVER, healthy=True)
+        self.set_heartbeat_rate(self.speedup)
+        self.wait_statustext("GCS Failsafe Cleared", timeout=60)
+        self.set_parameter("FS_THR_ENABLE", 0)
+        self.end_subtest("Completed RC and GCS lost in auto with FS_THR_ENABLE=2")
+
         self.start_subtest("GCS failsafe RTL with no options test: FS_GCS_ENABLE=1 and FS_GCS_TIMEOUT=10")
         self.setGCSfailsafe(1)
         old_gcs_timeout = self.get_parameter("FS_GCS_TIMEOUT")
