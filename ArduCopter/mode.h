@@ -1607,7 +1607,8 @@ protected:
     void land_start();
     void land_run(bool disarm_on_land);
 
-    void set_descent_target_alt(uint32_t alt) { rtl_path.descent_target.alt = alt; }
+    // set the final descent target alt_m above home; returns false if it can't be converted to the EKF origin frame
+    bool set_descent_target_alt_above_home_m(float alt_m) WARN_IF_UNUSED;
 
 private:
 

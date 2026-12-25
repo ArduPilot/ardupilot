@@ -54,7 +54,12 @@ void ModeSmartRTL::set_submode(SubMode submode)
         // wp destination is data-dependent and set by the caller
         break;
     case SubMode::DESCEND:
-        set_descent_target_alt(get_alt_final_m() * 100);
+        // RTL_ALT_FINAL_M is registered on copter.mode_rtl; this object's inherited copy is never loaded
+        if (!set_descent_target_alt_above_home_m(copter.mode_rtl.get_alt_final_m())) {
+            // can't hold at RTL_ALT_FINAL_M without a valid target, land instead
+            set_submode(SubMode::LAND);
+            return;
+        }
         descent_start();
         break;
     case SubMode::LAND:
@@ -183,8 +188,8 @@ void ModeSmartRTL::pre_land_position_run()
 {
     // if we are close to 2m above start point, we are ready to land.
     if (wp_nav->reached_wp_destination()) {
-        // choose descend and hold, or land based on user parameter rtl_alt_final_cm
-        if (get_alt_final_m() <= 0 || copter.failsafe.radio) {
+        // choose descend and hold, or land based on RTL_ALT_FINAL_M, which is registered on copter.mode_rtl
+        if (copter.mode_rtl.get_alt_final_m() <= 0 || copter.failsafe.radio) {
             set_submode(SubMode::LAND);
         } else {
             set_submode(SubMode::DESCEND);
