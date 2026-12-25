@@ -140,6 +140,15 @@ bool AC_WPNav_OA::update_wpnav()
         bool dest_to_next_dest_clear = true;
         AP_OAPathPlanner::OAPathPlannerUsed path_planner_used = AP_OAPathPlanner::OAPathPlannerUsed::None;
 
+        // Tell the planner once the leg to its intermediate destination is complete.  On a fast
+        // waypoint this happens half way round the corner, which with a large waypoint radius may
+        // be far from the intermediate destination, after which the vehicle flies on to the next
+        // intermediate destination and stops there unless the planner advances along its path
+        Location reached_oa_destination;
+        if ((_oa_state == AP_OAPathPlanner::OA_SUCCESS) && AC_WPNav::reached_wp_destination()) {
+            reached_oa_destination = _oa_destination;
+        }
+
         // Request obstacle-avoidance-adjusted path from planner
         const AP_OAPathPlanner::OA_RetState oa_retstate = oa_ptr->mission_avoidance(current_loc,
                                                                                     origin_loc,
@@ -149,7 +158,8 @@ bool AC_WPNav_OA::update_wpnav()
                                                                                     oa_destination_new,
                                                                                     oa_next_destination_new,
                                                                                     dest_to_next_dest_clear,
-                                                                                    path_planner_used);
+                                                                                    path_planner_used,
+                                                                                    reached_oa_destination);
 
         switch (oa_retstate) {
 
