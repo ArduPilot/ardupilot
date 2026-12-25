@@ -38,13 +38,15 @@ public:
     // returns DIJKSTRA_STATE_SUCCESS and populates origin_new, destination_new and next_destination_new if avoidance is required
     // next_destination_new will be non-zero if there is a next destination
     // dest_to_next_dest_clear will be set to true if the path from (the input) destination to (input) next_destination is clear
+    // reached_oa_destination is the intermediate destination the caller's navigation has completed, zero if none
     AP_OADijkstra_State update(const Location &current_loc,
                                const Location &destination,
                                const Location &next_destination,
                                Location& origin_new,
                                Location& destination_new,
                                Location& next_destination_new,
-                               bool& dest_to_next_dest_clear);
+                               bool& dest_to_next_dest_clear,
+                               const Location &reached_oa_destination);
 
 private:
 

@@ -55,6 +55,9 @@ public:
     // returns true and updates result_origin, result_destination and result_next_destination with an intermediate path
     // result_dest_to_next_dest_clear is set to true if the path from result_destination to result_next_destination is clear  (only supported by Dijkstras)
     // path_planner_used updated with which path planner produced the result
+    // reached_oa_destination should be set to the intermediate destination last returned once the caller's
+    // navigation has completed it (e.g. on a fast waypoint corner), or left zero if it has not.  Dijkstra's
+    // uses it to move on to the next point on its path even if the vehicle never comes close to the point
     OA_RetState mission_avoidance(const Location &current_loc,
                            const Location &origin,
                            const Location &destination,
@@ -63,7 +66,8 @@ public:
                            Location &result_destination,
                            Location &result_next_destination,
                            bool &result_dest_to_next_dest_clear,
-                           OAPathPlannerUsed &path_planner_used) WARN_IF_UNUSED;
+                           OAPathPlannerUsed &path_planner_used,
+                           const Location &reached_oa_destination = Location()) WARN_IF_UNUSED;
 
     // enumerations for _TYPE parameter
     enum OAPathPlanTypes {
@@ -100,6 +104,7 @@ private:
         Location origin;
         Location destination;
         Location next_destination;
+        Location reached_oa_destination;    // intermediate destination the caller has completed, zero if none
         Vector2f ground_speed_vec;
         uint32_t request_time_ms;
     } avoidance_request, avoidance_request2;
