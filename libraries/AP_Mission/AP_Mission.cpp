@@ -269,7 +269,7 @@ bool AP_Mission::starts_with_takeoff_cmd()
 /*
     return true if MIS_OPTIONS is set to allow continue of mission
     logic after a land and the next waypoint is a takeoff. If this
-    is false then after a landing is complete the vehicle should 
+    is false then after a landing is complete the vehicle should
     disarm and mission logic should stop
 */
 bool AP_Mission::continue_after_land_check_for_takeoff()
@@ -954,6 +954,9 @@ bool AP_Mission::read_cmd_from_storage(uint16_t index, Mission_Command& cmd) con
         _storage.read_block(packed_content.bytes, pos_in_storage+3, 12);
     }
 
+    // Read expanded yaw field (17-byte format)
+    cmd.loiter_yaw_cd = _storage.read_uint16(pos_in_storage + 15);
+
     if (stored_in_location(cmd.id)) {
 #if CONFIG_HAL_BOARD == HAL_BOARD_SITL
         // NOTE!  no 16-bit command may be stored_in_location as only
@@ -1086,6 +1089,8 @@ bool AP_Mission::write_cmd_to_storage(uint16_t index, const Mission_Command& cmd
         _storage.write_uint16(pos_in_storage+3, cmd.p1);
         _storage.write_block(pos_in_storage+5, packed.bytes, 10);
     }
+
+    _storage.write_uint16(pos_in_storage+15, cmd.loiter_yaw_cd);
 
     // remember when the mission last changed
     if (index != 0) {
@@ -1266,6 +1271,12 @@ MAV_MISSION_RESULT AP_Mission::mavlink_int_to_mission_cmd(const mavlink_mission_
     case MAV_CMD_NAV_LOITER_UNLIM:                      // MAV ID: 17
         cmd.p1 = fabsf(packet.param3);                  // store radius as 16bit since no other params are competing for space
         cmd.content.location.loiter_ccw = (packet.param3 < 0);    // -1 = counter clockwise, +1 = clockwise
+
+        if(isnan(packet.param4)){
+            cmd.loiter_yaw_cd = UINT16_MAX;
+        } else {
+            cmd.loiter_yaw_cd = (uint16_t)(wrap_360(packet.param4) * 100.0f);
+        }
         break;
 
     case MAV_CMD_NAV_LOITER_TURNS: {                    // MAV ID: 18
@@ -1831,6 +1842,12 @@ bool AP_Mission::mission_cmd_to_mavlink_int(const AP_Mission::Mission_Command& c
         packet.param3 = (float)cmd.p1;
         if (cmd.content.location.loiter_ccw) {
             packet.param3 *= -1;
+        }
+
+        if (cmd.loiter_yaw_cd == UINT16_MAX) {
+            packet.param4 = NAN;
+        } else {
+            packet.param4 = cmd.loiter_yaw_cd * 0.01f;
         }
         break;
 

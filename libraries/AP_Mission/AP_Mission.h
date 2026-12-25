@@ -23,8 +23,8 @@
 #include <AP_Common/float16.h>
 
 // definitions
-#define AP_MISSION_EEPROM_VERSION           0x65AE  // version number stored in first four bytes of eeprom.  increment this by one when eeprom format is changed
-#define AP_MISSION_EEPROM_COMMAND_SIZE      15      // size in bytes of all mission commands
+#define AP_MISSION_EEPROM_VERSION           0x65AF  // version number stored in first four bytes of eeprom.  increment this by one when eeprom format is changed
+#define AP_MISSION_EEPROM_COMMAND_SIZE      17      // size in bytes of all mission commands
 
 #ifndef AP_MISSION_MAX_NUM_DO_JUMP_COMMANDS
 #if HAL_MEM_CLASS >= HAL_MEM_CLASS_500
@@ -433,6 +433,8 @@ public:
         uint16_t p1;                // general purpose parameter 1
         Content content;
 
+        uint16_t loiter_yaw_cd; // LOITER_UNLIM yaw in centidegrees; UINT16_MAX means NaN
+
         // for items which store in location, we offer a few more bits
         // of storage:
         uint8_t type_specific_bits;  // bitmask of set/unset bits
@@ -767,7 +769,7 @@ public:
 
     // returns true if the mission has a terrain relative mission item
     bool contains_terrain_alt_items(void);
-    
+
     // returns true if the mission cmd has a location
     static bool cmd_has_location(const uint16_t command);
 
@@ -777,7 +779,7 @@ public:
     /*
       Option::FailsafeToBestLanding -  continue mission
       logic after a land if the next waypoint is a takeoff. If this
-      is false then after a landing is complete the vehicle should 
+      is false then after a landing is complete the vehicle should
       disarm and mission logic should stop
      */
     enum class Option {
