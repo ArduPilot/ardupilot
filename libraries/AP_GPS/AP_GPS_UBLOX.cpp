@@ -59,6 +59,21 @@
 
 extern const AP_HAL::HAL& hal;
 
+// the one definition of each config list, shared with the CFGv2 code
+constexpr ubx_config_list AP_GPS_UBLOX_CFG_List::config_common_uart[];
+constexpr ubx_config_list AP_GPS_UBLOX_CFG_List::config_common_uart1[];
+constexpr ubx_config_list AP_GPS_UBLOX_CFG_List::config_common_uart2[];
+#if GPS_MOVING_BASELINE
+constexpr ubx_config_list AP_GPS_UBLOX_CFG_List::config_MB_Base_uart1[];
+constexpr ubx_config_list AP_GPS_UBLOX_CFG_List::config_MB_Base_uart2[];
+constexpr ubx_config_list AP_GPS_UBLOX_CFG_List::config_MB_Rover_uart1[];
+constexpr ubx_config_list AP_GPS_UBLOX_CFG_List::config_MB_Rover_uart2[];
+constexpr ubx_config_list AP_GPS_UBLOX_CFG_List::config_DAHeading_uart1[];
+#endif
+constexpr ubx_config_list AP_GPS_UBLOX_CFG_List::config_M10[];
+constexpr ubx_config_list AP_GPS_UBLOX_CFG_List::config_L5_ovrd_ena[];
+constexpr ubx_config_list AP_GPS_UBLOX_CFG_List::config_L5_ovrd_dis[];
+
 #if UBLOX_DEBUGGING
 #if defined(HAL_BUILD_AP_PERIPH)
  extern "C" {
@@ -313,20 +328,20 @@ AP_GPS_UBLOX::_request_next_config(void)
     case STEP_RTK_MOVBASE:
 #if GPS_MOVING_BASELINE
         if (supports_F9_config()) {
-            static_assert(sizeof(active_config.done_mask)*8 > ARRAY_SIZE(config_MB_Base_uart1), "done_mask too small, base1");
-            static_assert(sizeof(active_config.done_mask)*8 > ARRAY_SIZE(config_MB_Base_uart2), "done_mask too small, base2");
-            static_assert(sizeof(active_config.done_mask)*8 > ARRAY_SIZE(config_MB_Rover_uart1), "done_mask too small, rover1");
-            static_assert(sizeof(active_config.done_mask)*8 > ARRAY_SIZE(config_MB_Rover_uart2), "done_mask too small, rover2");
+            static_assert(sizeof(active_config.done_mask)*8 > ARRAY_SIZE(AP_GPS_UBLOX_CFG_List::config_MB_Base_uart1), "done_mask too small, base1");
+            static_assert(sizeof(active_config.done_mask)*8 > ARRAY_SIZE(AP_GPS_UBLOX_CFG_List::config_MB_Base_uart2), "done_mask too small, base2");
+            static_assert(sizeof(active_config.done_mask)*8 > ARRAY_SIZE(AP_GPS_UBLOX_CFG_List::config_MB_Rover_uart1), "done_mask too small, rover1");
+            static_assert(sizeof(active_config.done_mask)*8 > ARRAY_SIZE(AP_GPS_UBLOX_CFG_List::config_MB_Rover_uart2), "done_mask too small, rover2");
             if (role == AP_GPS::GPS_ROLE_MB_BASE) {
-                const config_list *list = mb_use_uart2()?config_MB_Base_uart2:config_MB_Base_uart1;
-                uint8_t list_length = mb_use_uart2()?ARRAY_SIZE(config_MB_Base_uart2):ARRAY_SIZE(config_MB_Base_uart1);
+                const config_list *list = mb_use_uart2()?AP_GPS_UBLOX_CFG_List::config_MB_Base_uart2:AP_GPS_UBLOX_CFG_List::config_MB_Base_uart1;
+                uint8_t list_length = mb_use_uart2()?ARRAY_SIZE(AP_GPS_UBLOX_CFG_List::config_MB_Base_uart2):ARRAY_SIZE(AP_GPS_UBLOX_CFG_List::config_MB_Base_uart1);
                 if (!_configure_config_set(list, list_length, CONFIG_RTK_MOVBASE)) {
                     _next_message--;
                 }
             }
             if (role == AP_GPS::GPS_ROLE_MB_ROVER) {
-                const config_list *list = mb_use_uart2()?config_MB_Rover_uart2:config_MB_Rover_uart1;
-                uint8_t list_length = mb_use_uart2()?ARRAY_SIZE(config_MB_Rover_uart2):ARRAY_SIZE(config_MB_Rover_uart1);
+                const config_list *list = mb_use_uart2()?AP_GPS_UBLOX_CFG_List::config_MB_Rover_uart2:AP_GPS_UBLOX_CFG_List::config_MB_Rover_uart1;
+                uint8_t list_length = mb_use_uart2()?ARRAY_SIZE(AP_GPS_UBLOX_CFG_List::config_MB_Rover_uart2):ARRAY_SIZE(AP_GPS_UBLOX_CFG_List::config_MB_Rover_uart1);
                 if (!_configure_config_set(list, list_length, CONFIG_RTK_MOVBASE)) {
                     _next_message--;
                 }
@@ -386,9 +401,9 @@ AP_GPS_UBLOX::_request_next_config(void)
     case STEP_M10: {
         if (_hardware_generation == UBLOX_M10) {
             // special handling of M10 config
-            const config_list *list = config_M10;
-            const uint8_t list_length = ARRAY_SIZE(config_M10);
-            static_assert(sizeof(active_config.done_mask)*8 > ARRAY_SIZE(config_M10), "done_mask too small, M10");
+            const config_list *list = AP_GPS_UBLOX_CFG_List::config_M10;
+            const uint8_t list_length = ARRAY_SIZE(AP_GPS_UBLOX_CFG_List::config_M10);
+            static_assert(sizeof(active_config.done_mask)*8 > ARRAY_SIZE(AP_GPS_UBLOX_CFG_List::config_M10), "done_mask too small, M10");
             Debug("Sending M10 settings");
             if (!_configure_config_set(list, list_length, CONFIG_M10, UBX_VALSET_LAYER_RAM | UBX_VALSET_LAYER_BBR)) {
                 _next_message--;
@@ -399,16 +414,16 @@ AP_GPS_UBLOX::_request_next_config(void)
 
     case STEP_L5: {
         if (supports_l5 && option_set(AP_GPS::DriverOptions::GPSL5HealthOverride)) {
-            const config_list *list = config_L5_ovrd_ena;
-            const uint8_t list_length = ARRAY_SIZE(config_L5_ovrd_ena);
-            static_assert(sizeof(active_config.done_mask)*8 > ARRAY_SIZE(config_L5_ovrd_ena), "done_mask too small, L5 enable");
+            const config_list *list = AP_GPS_UBLOX_CFG_List::config_L5_ovrd_ena;
+            const uint8_t list_length = ARRAY_SIZE(AP_GPS_UBLOX_CFG_List::config_L5_ovrd_ena);
+            static_assert(sizeof(active_config.done_mask)*8 > ARRAY_SIZE(AP_GPS_UBLOX_CFG_List::config_L5_ovrd_ena), "done_mask too small, L5 enable");
             if (!_configure_config_set(list, list_length, CONFIG_L5, UBX_VALSET_LAYER_RAM | UBX_VALSET_LAYER_BBR)) {
                 _next_message--;
             }
         } else if (supports_l5 && !option_set(AP_GPS::DriverOptions::GPSL5HealthOverride)) {
-            const config_list *list = config_L5_ovrd_dis;
-            const uint8_t list_length = ARRAY_SIZE(config_L5_ovrd_dis);
-            static_assert(sizeof(active_config.done_mask)*8 > ARRAY_SIZE(config_L5_ovrd_dis), "done_mask too small, L5 disable");
+            const config_list *list = AP_GPS_UBLOX_CFG_List::config_L5_ovrd_dis;
+            const uint8_t list_length = ARRAY_SIZE(AP_GPS_UBLOX_CFG_List::config_L5_ovrd_dis);
+            static_assert(sizeof(active_config.done_mask)*8 > ARRAY_SIZE(AP_GPS_UBLOX_CFG_List::config_L5_ovrd_dis), "done_mask too small, L5 disable");
             if (!_configure_config_set(list, list_length, CONFIG_L5, UBX_VALSET_LAYER_RAM | UBX_VALSET_LAYER_BBR)) {
                 _next_message--;
             }
