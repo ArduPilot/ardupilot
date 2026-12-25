@@ -21614,6 +21614,34 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.wait_current_waypoint(4, timeout=60)
         self.wait_disarmed()
 
+    def MissionRTLAltFinalHold(self):
+        '''check vehicle holds at RTL_ALT_FINAL_M when RTL is the last item in
+        an AUTO mission'''
+        target_alt = 2
+        self.set_parameters({
+            "AUTO_OPTIONS": 3,
+            "RTL_ALT_FINAL_M": target_alt,
+        })
+        self.start_flying_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_RETURN_TO_LAUNCH, 0, 0, 0),
+        ])
+        self.wait_message_field_values('MISSION_CURRENT', {
+            "mission_state": mavutil.mavlink.MISSION_STATE_COMPLETE,
+        }, timeout=120)
+
+        self.wait_altitude(
+            target_alt-0.2,
+            target_alt+0.2,
+            relative=True,
+            minimum_duration=10,
+            timeout=30,
+        )
+        self.assert_mode_is('AUTO')
+
+        self.change_mode('LAND')
+        self.wait_disarmed()
+
     def SMART_RTL(self):
         '''Check SMART_RTL'''
         self.progress("arm the vehicle and takeoff in Guided")
@@ -30371,6 +30399,7 @@ gcs:send_text(6, 'VTX set')
             self.EKFBootstrapReset,
             self.RTL_ALT_FINAL_M,
             self.MissionRTLAltFinalContinue,
+            self.MissionRTLAltFinalHold,
             self.SMART_RTL_EnterLeave,
             self.SMART_RTL_Repeat,
             self.RTL_TO_RALLY,
