@@ -32,10 +32,10 @@ private:
         uint16_t pixel_size_y;
     };
 
-    bool timer(void);
+    bool timer(void) WARN_IF_UNUSED;
 
-    bool sync_frame_start(void);
-    bool read_block(struct frame &irframe);
+    bool sync_frame_start(void) WARN_IF_UNUSED;
+    bool read_block(struct frame &irframe) WARN_IF_UNUSED;
     void read_frames(void);
 
     void pixel_to_1M_plane(float pix_x, float pix_y, float &ret_x, float &ret_y);

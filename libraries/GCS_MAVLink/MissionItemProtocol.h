@@ -55,7 +55,7 @@ public:
     void queued_request_send();
     void update();
 
-    bool active_link_is(const GCS_MAVLINK *_link) const { return _link == link; };
+    bool active_link_is(const GCS_MAVLINK *_link) const WARN_IF_UNUSED { return _link == link; };
 
     virtual MAV_MISSION_TYPE mission_type() const = 0;
 
@@ -73,7 +73,7 @@ protected:
     // item request to the GCS:
     virtual ap_message next_item_ap_message_id() const = 0;
 
-    virtual bool clear_all_items() = 0;
+    virtual bool clear_all_items() WARN_IF_UNUSED = 0;
 
     uint16_t        request_last; // last request index
 
@@ -81,7 +81,7 @@ private:
 
     // returns true if we are either not receiving, or we successfully
     // cancelled an existing upload:
-    bool cancel_upload(const GCS_MAVLINK &_link, const mavlink_message_t &msg);
+    bool cancel_upload(const GCS_MAVLINK &_link, const mavlink_message_t &msg) WARN_IF_UNUSED;
 
     virtual void truncate(const mavlink_mission_count_t &packet) = 0;
 
@@ -141,5 +141,5 @@ private:
     // this routine
     virtual void timeout() {};
 
-    bool mavlink2_requirement_met(const GCS_MAVLINK &_link, const mavlink_message_t &msg) const;
+    bool mavlink2_requirement_met(const GCS_MAVLINK &_link, const mavlink_message_t &msg) const WARN_IF_UNUSED;
 };

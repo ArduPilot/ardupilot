@@ -126,7 +126,7 @@ public:
     // handle a message from the GCS. This is static as we don't have an AP_CheckFirmware object
     static void handle_msg(mavlink_channel_t chan, const mavlink_message_t &msg);
     static void handle_secure_command(mavlink_channel_t chan, const mavlink_secure_command_t &pkt);
-    static bool check_signature(const mavlink_secure_command_t &pkt);
+    static bool check_signature(const mavlink_secure_command_t &pkt) WARN_IF_UNUSED;
 #endif
     static const struct ap_secure_data *find_public_keys(void);
 
@@ -149,10 +149,10 @@ public:
         }
     };
     static struct bl_data *read_bootloader(void);
-    static bool write_bootloader(const struct bl_data *bld);
-    static bool set_public_keys(uint8_t key_idx, uint8_t num_keys, const uint8_t *key_data);
-    static bool all_zero_keys(const struct ap_secure_data *sec_data);
-    static bool check_signed_bootloader(const uint8_t *fw, uint32_t fw_size);
+    static bool write_bootloader(const struct bl_data *bld) WARN_IF_UNUSED;
+    static bool set_public_keys(uint8_t key_idx, uint8_t num_keys, const uint8_t *key_data) WARN_IF_UNUSED;
+    static bool all_zero_keys(const struct ap_secure_data *sec_data) WARN_IF_UNUSED;
+    static bool check_signed_bootloader(const uint8_t *fw, uint32_t fw_size) WARN_IF_UNUSED;
 
 private:
 #if HAL_GCS_ENABLED && AP_SIGNED_FIRMWARE

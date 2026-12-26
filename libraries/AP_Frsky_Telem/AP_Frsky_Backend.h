@@ -35,13 +35,13 @@ public:
     }
 
     // get next telemetry data for external consumers of SPort data
-    virtual bool get_telem_data(sport_packet_t* packet_array, uint8_t &packet_count, const uint8_t max_size)
+    virtual bool get_telem_data(sport_packet_t* packet_array, uint8_t &packet_count, const uint8_t max_size) WARN_IF_UNUSED
     {
         return false;
     }
 
 #if HAL_WITH_FRSKY_TELEM_BIDIRECTIONAL
-    virtual bool set_telem_data(const uint8_t frame, const uint16_t appid, const uint32_t data)
+    virtual bool set_telem_data(const uint8_t frame, const uint16_t appid, const uint32_t data) WARN_IF_UNUSED
     {
         return false;
     }
@@ -53,11 +53,11 @@ protected:
 
     AP_HAL::UARTDriver *_port;  // UART used to send data to FrSky receiver
 
-    virtual bool init_serial_port();
+    virtual bool init_serial_port() WARN_IF_UNUSED;
 
     void calc_nav_alt(void);
     void calc_gps_position(void);
-    bool calc_rpm(const uint8_t instance, int32_t &value) const;
+    bool calc_rpm(const uint8_t instance, int32_t &value) const WARN_IF_UNUSED;
 
     float get_vspeed_ms(void);
 

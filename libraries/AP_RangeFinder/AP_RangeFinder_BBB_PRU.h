@@ -31,7 +31,7 @@ public:
     using AP_RangeFinder_Backend::AP_RangeFinder_Backend;
 
     // static detection function
-    static bool detect();
+    static bool detect() WARN_IF_UNUSED;
 
     // update state
     void update(void) override;

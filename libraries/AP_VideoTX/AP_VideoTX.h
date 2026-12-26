@@ -172,14 +172,14 @@ public:
 
     // 0 if there is no such band or channel
     static uint16_t get_frequency_mhz(uint8_t band, uint8_t channel);
-    static bool get_band_and_channel(uint16_t freq, VideoBand& band, uint8_t& channel);
+    static bool get_band_and_channel(uint16_t freq, VideoBand& band, uint8_t& channel) WARN_IF_UNUSED;
 
     void set_configured_frequency_mhz(uint16_t freq) { _frequency_mhz.set_and_save_ifchanged(freq); }
     uint16_t get_frequency_mhz() const { return _current_frequency; }
     uint16_t get_configured_frequency_mhz() const { return _frequency_mhz; }
-    bool update_frequency() const { return _defaults_set && _frequency_mhz != _current_frequency; }
+    bool update_frequency() const WARN_IF_UNUSED { return _defaults_set && _frequency_mhz != _current_frequency; }
     // the VTX is not on the configured band, channel and frequency, and has not refused them
-    bool update_tuning() const;
+    bool update_tuning() const WARN_IF_UNUSED;
     // record the band and channel, or the frequency, that the VTX is on
     void set_band_and_channel(uint8_t band, uint8_t channel);
     void set_frequency_and_channel(uint16_t frequency_mhz);
@@ -190,11 +190,11 @@ public:
     // the VTX cannot make, or has refused, a change
     void change_refused(Change change);
     // the VTX has refused something, which it may take after a restart
-    bool is_change_refused() const;
+    bool is_change_refused() const WARN_IF_UNUSED;
     // set_defaults() has not been called, with all that the VTX is set to, since it was sent a change
-    bool is_status_due() const { return _status_due; }
+    bool is_status_due() const WARN_IF_UNUSED { return _status_due; }
     // next_change() needs to be called
-    bool is_update_needed() const;
+    bool is_update_needed() const WARN_IF_UNUSED;
     // a request that the VTX answers has been sent, and its answer received.
     // A backend that cannot tell that the VTX is there and has not been
     // restarted is not certain, and a change is then never taken to be refused
@@ -237,41 +237,41 @@ public:
     // one based power index for a mW value, 0 if not matched
     uint8_t get_power_index_for_mw(uint16_t power_mw) const;
 
-    bool update_power() const;
+    bool update_power() const WARN_IF_UNUSED;
     // change the video power based on switch input
     void change_power(int8_t position);
     // get / set the frequency band
     void set_configured_band(uint8_t band) { set_configured_tuning(_band, band); }
     uint8_t get_configured_band() const { return _band; }
     uint8_t get_band() const { return _current_band; }
-    bool update_band() const { return _defaults_set && _band != _current_band; }
+    bool update_band() const WARN_IF_UNUSED { return _defaults_set && _band != _current_band; }
     // get / set the frequency channel
     void set_configured_channel(uint8_t channel) { set_configured_tuning(_channel, channel); }
     uint8_t get_configured_channel() const { return _channel; }
     uint8_t get_channel() const { return _current_channel; }
-    bool update_channel() const { return _defaults_set && _channel != _current_channel; }
+    bool update_channel() const WARN_IF_UNUSED { return _defaults_set && _channel != _current_channel; }
     // get / set vtx option
     void set_options(uint16_t options);
     void set_pitmode(bool pitmode);
     void set_configured_options(uint16_t options) { _options.set_and_save_ifchanged(options); }
     uint16_t get_configured_options() const { return _options; }
     uint16_t get_options() const { return _current_options; }
-    bool has_option(VideoOptions option) const { return _options.get() & uint16_t(option); }
+    bool has_option(VideoOptions option) const WARN_IF_UNUSED { return _options.get() & uint16_t(option); }
     // set or clear a single configured option bit, leaving the others untouched
     void set_option_enabled(VideoOptions option, bool enabled) {
         set_configured_options(enabled ? (get_configured_options() | uint16_t(option))
                                        : (get_configured_options() & ~uint16_t(option)));
     }
-    bool get_configured_pitmode() const { return _options.get() & uint8_t(AP_VideoTX::VideoOptions::VTX_PITMODE); }
-    bool get_pitmode() const { return _current_options & uint8_t(AP_VideoTX::VideoOptions::VTX_PITMODE); }
-    bool update_options() const;
+    bool get_configured_pitmode() const WARN_IF_UNUSED { return _options.get() & uint8_t(AP_VideoTX::VideoOptions::VTX_PITMODE); }
+    bool get_pitmode() const WARN_IF_UNUSED { return _current_options & uint8_t(AP_VideoTX::VideoOptions::VTX_PITMODE); }
+    bool update_options() const WARN_IF_UNUSED;
     // get / set whether the vtx is enabled
     void set_enabled(bool enabled);
-    bool get_enabled() const { return _enabled; }
-    bool update_enabled() const { return _defaults_set && _enabled != _current_enabled; }
+    bool get_enabled() const WARN_IF_UNUSED { return _enabled; }
+    bool update_enabled() const WARN_IF_UNUSED { return _defaults_set && _enabled != _current_enabled; }
 
     // have the parameters been updated
-    bool have_params_changed() const;
+    bool have_params_changed() const WARN_IF_UNUSED;
     // set configured defaults from current settings, return true if defaults were set
     bool set_defaults();
     // display the current VTX settings in the GCS
@@ -282,16 +282,16 @@ public:
     void set_options_are_current() {  _current_options = _options; }
 
     void set_configuration_finished(bool configuration_finished) { _configuration_finished = configuration_finished; }
-    bool is_configuration_finished() { return _configuration_finished; }
+    bool is_configuration_finished() WARN_IF_UNUSED { return _configuration_finished; }
 
     // manage VTX backends
-    bool is_provider_enabled(VTXType type) const { return (_types & type) != 0; }
+    bool is_provider_enabled(VTXType type) const WARN_IF_UNUSED { return (_types & type) != 0; }
     // a provider may only register if the user allows its type (VTX_TYPES)
     void set_provider_enabled(VTXType type);
     // is the VTX enabled and this control transport allowed to manage it. A
     // Crossfire receiver can report a VTX that is not the one in use, so CRSF is
     // not used once one has answered SmartAudio or Tramp
-    bool is_type_enabled(VTXType type) const {
+    bool is_type_enabled(VTXType type) const WARN_IF_UNUSED {
         return _enabled && (_types_allowed & uint8_t(type)) != 0 &&
                (type != CRSF || (_types & (SmartAudio | Tramp)) == 0);
     }
@@ -301,10 +301,10 @@ public:
 private:
     uint8_t find_power(uint16_t power_mw) const;
     void set_configured_tuning(AP_Int8 &param, uint8_t value);
-    bool is_tuning_taken_up() const;
+    bool is_tuning_taken_up() const WARN_IF_UNUSED;
     void update_configured_settings();
     uint16_t get_supported_power_mw() const;
-    bool is_refused(Change change) const;
+    bool is_refused(Change change) const WARN_IF_UNUSED;
     void forget_refusals();
     uint8_t find_current_power() const { return find_power(get_configured_power_mw()); }
     // channel frequency

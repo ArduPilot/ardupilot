@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdint.h>
+#include <AP_Common/AP_Common.h>
 
 #include "AP_HAL_Namespace.h"
 
@@ -56,14 +57,14 @@ public:
     virtual uint8_t read(uint8_t pin) = 0;
     virtual void    write(uint8_t pin, uint8_t value) = 0;
     virtual void    toggle(uint8_t pin) = 0;
-    virtual bool    valid_pin(uint8_t pin) const { return true; }
+    virtual bool    valid_pin(uint8_t pin) const WARN_IF_UNUSED { return true; }
 
     // return servo channel associated with GPIO pin.  Returns true on success and fills in servo_ch argument
     // servo_ch uses zero-based indexing
-    virtual bool    pin_to_servo_channel(uint8_t pin, uint8_t& servo_ch) const { return false; }
+    virtual bool    pin_to_servo_channel(uint8_t pin, uint8_t& servo_ch) const WARN_IF_UNUSED { return false; }
 
     // allow for save and restore of pin settings
-    virtual bool    get_mode(uint8_t pin, uint32_t &mode) { return false; }
+    virtual bool    get_mode(uint8_t pin, uint32_t &mode) WARN_IF_UNUSED { return false; }
     virtual void    set_mode(uint8_t pin, uint32_t mode) {}
 
     /* Alternative interface: */
@@ -106,15 +107,15 @@ public:
       block waiting for a pin to change. A timeout of 0 means wait
       forever. Return true on pin change, false on timeout
      */
-    virtual bool wait_pin(uint8_t pin, INTERRUPT_TRIGGER_TYPE mode, uint32_t timeout_us) { return false; }
+    virtual bool wait_pin(uint8_t pin, INTERRUPT_TRIGGER_TYPE mode, uint32_t timeout_us) WARN_IF_UNUSED { return false; }
 
     /* return true if USB cable is connected */
-    virtual bool    usb_connected(void) = 0;
+    virtual bool    usb_connected(void) WARN_IF_UNUSED = 0;
 
     // optional timer tick
     virtual void timer_tick(void) {};
 
     // Run arming checks
-    virtual bool arming_checks(size_t buflen, char *buffer) const { return true; }
+    virtual bool arming_checks(size_t buflen, char *buffer) const WARN_IF_UNUSED { return true; }
 
 };

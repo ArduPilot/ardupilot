@@ -25,7 +25,7 @@ public:
     void request_align_yaw_to_ahrs() override { _align_yaw = true; }
 
     // arming check
-    bool pre_arm_check(char *failure_msg, uint8_t failure_msg_len) const override;
+    bool pre_arm_check(char *failure_msg, uint8_t failure_msg_len) const override WARN_IF_UNUSED;
 
 protected:
 
@@ -45,7 +45,7 @@ protected:
     // returns true if sensor data should be consumed, false if it should be ignored
     // set vision_position_estimate to true if reset_counter is from the VISION_POSITION_ESTIMATE source, false otherwise
     // only the VISION_POSITION_ESTIMATE message's reset_counter is used to determine if sensor data should be ignored
-    bool should_consume_sensor_data(bool vision_position_estimate, uint8_t reset_counter);
+    bool should_consume_sensor_data(bool vision_position_estimate, uint8_t reset_counter) WARN_IF_UNUSED;
 
     // record voxl camera's position and reset counter for reset jump handling
     // position is post scaling, offset and orientation corrections

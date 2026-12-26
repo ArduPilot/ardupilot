@@ -114,13 +114,13 @@ public:
     void     register_timer_failsafe(AP_HAL::Proc, uint32_t period_us) override;
     void     reboot(bool hold_in_bootloader) override;
 
-    bool     in_main_thread() const override { return get_main_thread() == chThdGetSelfX(); }
+    bool     in_main_thread() const override WARN_IF_UNUSED { return get_main_thread() == chThdGetSelfX(); }
 
     void     set_system_initialized() override;
-    bool     is_system_initialized() override { return _initialized; };
+    bool     is_system_initialized() override WARN_IF_UNUSED { return _initialized; };
     void     hal_initialized() { _hal_initialized = true; }
 
-    bool     check_called_boost(void);
+    bool     check_called_boost(void) WARN_IF_UNUSED;
 
     /*
       inform the scheduler that we are calling an operation from the
@@ -134,7 +134,7 @@ public:
       return true if we are in a period of expected delay. This can be
       used to suppress error messages
      */
-    bool in_expected_delay(void) const override;
+    bool in_expected_delay(void) const override WARN_IF_UNUSED;
     
     /*
       disable interrupts and return a context that can be used to

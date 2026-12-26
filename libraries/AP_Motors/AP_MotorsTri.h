@@ -56,7 +56,7 @@ public:
     float               get_pitch_factor_json(uint8_t i);
 
     // Run arming checks
-    bool arming_checks(size_t buflen, char *buffer) const override;
+    bool arming_checks(size_t buflen, char *buffer) const override WARN_IF_UNUSED;
 
     // Get the testing order for the motors, this is used for AP_Motors_test
     uint8_t get_motor_test_order(uint8_t i);

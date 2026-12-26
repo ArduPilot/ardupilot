@@ -24,8 +24,8 @@ namespace ChibiOS {
 // Attach/detach at a main-loop safe point; the monitor runs in debug exceptions.
 void usb_debug_poll();
 void usb_debug_startup_wait();
-bool usb_debug_active();
-bool usb_debug_configured();
+bool usb_debug_active() WARN_IF_UNUSED;
+bool usb_debug_configured() WARN_IF_UNUSED;
 uint32_t usb_debug_gcs_read(uint8_t *data, uint32_t size);
 uint32_t usb_debug_gcs_write(const uint8_t *data, uint32_t size);
 }

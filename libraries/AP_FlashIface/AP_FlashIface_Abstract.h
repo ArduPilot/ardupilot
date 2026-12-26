@@ -71,7 +71,7 @@ public:
      * @retval true             if the operation succeeded.
      *
      */
-    virtual bool start_program_page(uint32_t page, const uint8_t *data, uint32_t &delay_us, uint32_t &timeout_us) = 0;
+    virtual bool start_program_page(uint32_t page, const uint8_t *data, uint32_t &delay_us, uint32_t &timeout_us) WARN_IF_UNUSED = 0;
 
     /**
      * @details Tries to program as much as possible starting from the offset
@@ -90,7 +90,7 @@ public:
      *
      */
     virtual bool start_program_offset(uint32_t offset, const uint8_t* data, uint32_t size, uint32_t &programming,
-                                      uint32_t &delay_us, uint32_t &timeout_us)
+                                      uint32_t &delay_us, uint32_t &timeout_us) WARN_IF_UNUSED
     {
         return false;
     }
@@ -123,7 +123,7 @@ public:
      * @retval true             if the operation succeeded.
      *
      */
-    virtual bool start_mass_erase(uint32_t &delay_ms, uint32_t &timeout_ms) = 0;
+    virtual bool start_mass_erase(uint32_t &delay_ms, uint32_t &timeout_ms) WARN_IF_UNUSED = 0;
 
     /**
      * @details Sends command to erase a sector of the chip.
@@ -137,7 +137,7 @@ public:
      * @retval true             if the operation succeeded.
      *
      */
-    virtual bool start_sector_erase(uint32_t sector, uint32_t &delay_ms, uint32_t &timeout_ms) = 0;
+    virtual bool start_sector_erase(uint32_t sector, uint32_t &delay_ms, uint32_t &timeout_ms) WARN_IF_UNUSED = 0;
 
     /**
      * @details Tries to erase as much as possible starting from the offset
@@ -157,7 +157,7 @@ public:
      *
      */
     virtual bool start_erase_offset(uint32_t offset, uint32_t size, uint32_t &erasing,
-                                    uint32_t &delay_ms, uint32_t &timeout_ms)
+                                    uint32_t &delay_ms, uint32_t &timeout_ms) WARN_IF_UNUSED
     {
         return false;
     }
@@ -171,7 +171,7 @@ public:
      * @retval true             if the device is busy.
      *
      */
-    virtual bool is_device_busy() = 0;
+    virtual bool is_device_busy() WARN_IF_UNUSED = 0;
 
 
     /**
@@ -183,7 +183,7 @@ public:
      * @retval true             if the operation succeeded.
      *
      */
-    virtual bool verify_sector_erase(uint32_t sector) = 0;
+    virtual bool verify_sector_erase(uint32_t sector) WARN_IF_UNUSED = 0;
 
     /**
      * @details minimum number of bytes that can be erased
@@ -202,7 +202,7 @@ public:
      * @retval true             the device has entered XIP mode.
      *
      */
-    virtual bool start_xip_mode(void** addr) { return false; }
+    virtual bool start_xip_mode(void** addr) WARN_IF_UNUSED { return false; }
 
     virtual bool stop_xip_mode() { return false; }
 };

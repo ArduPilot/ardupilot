@@ -40,12 +40,12 @@ public:
     void update(void) override;
 
     // is the receiver active, used to detect power loss and baudrate changes
-    bool is_rx_active() const override {
+    bool is_rx_active() const override WARN_IF_UNUSED {
         return _last_rx_frame_time_us != 0 && AP_HAL::micros() - _last_rx_frame_time_us < GHST_RX_TIMEOUT;
     }
 
     // is the transmitter active, used to adjust telemetry data
-    bool is_tx_active() const {
+    bool is_tx_active() const WARN_IF_UNUSED {
         // this is the same as the Copter failsafe timeout
         return _last_tx_frame_time_us != 0 && AP_HAL::micros() - _last_tx_frame_time_us < GHST_TX_TIMEOUT;
     }
@@ -143,7 +143,7 @@ public:
         uint8_t rf_mode;
     };
 
-    bool is_telemetry_supported() const;
+    bool is_telemetry_supported() const WARN_IF_UNUSED;
 
     // this will be used by AP_GHST_Telem to access link status data
     // from within AP_RCProtocol_GHST thread so no need for cross-thread synch
@@ -168,10 +168,10 @@ private:
     static AP_RCProtocol_GHST* _singleton;
 
     void _process_byte(uint32_t timestamp_us, uint8_t byte);
-    bool decode_ghost_packet();
+    bool decode_ghost_packet() WARN_IF_UNUSED;
     bool process_telemetry(bool check_constraint = true);
     void process_link_stats_frame(const void* data);
-    bool write_frame(Frame* frame);
+    bool write_frame(Frame* frame) WARN_IF_UNUSED;
     AP_HAL::UARTDriver* get_current_UART() { return get_available_UART(); }
 
     uint16_t _channels[GHST_MAX_CHANNELS];    /* buffer for extracted RC channel data as pulsewidth in microseconds */

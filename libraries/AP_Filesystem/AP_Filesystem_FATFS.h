@@ -45,16 +45,16 @@ public:
     int64_t disk_space(const char *path) override;
 
     // set modification time on a file
-    bool set_mtime(const char *filename, const uint32_t mtime_sec) override;
+    bool set_mtime(const char *filename, const uint32_t mtime_sec) override WARN_IF_UNUSED;
 
     // retry mount of filesystem if needed
-    bool retry_mount(void) override;
+    bool retry_mount(void) override WARN_IF_UNUSED;
 
     // unmount filesystem for reboot
     void unmount(void) override;
 
     // format sdcard.  This is async, monitor get_format_status for progress
-    bool format(void) override;
+    bool format(void) override WARN_IF_UNUSED;
     AP_Filesystem_Backend::FormatStatus get_format_status() const override;
 
     static void set_io_size(uint32_t _io_size) { io_size = _io_size; }

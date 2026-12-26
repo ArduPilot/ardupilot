@@ -13,7 +13,7 @@ public:
     bool init() override;
 
 protected:
-    virtual bool hw_set_rgb(uint8_t red, uint8_t green, uint8_t blue) override;
+    virtual bool hw_set_rgb(uint8_t red, uint8_t green, uint8_t blue) override WARN_IF_UNUSED;
     virtual uint16_t get_duty_cycle_for_color(const uint8_t color, const uint16_t usec_period) const;
 
 private:
@@ -45,7 +45,7 @@ public:
 
     /* Override the hw_set_rgb method to turn leds off regardless of the
      * values passed */
-    bool hw_set_rgb(uint8_t red, uint8_t green, uint8_t blue) override
+    bool hw_set_rgb(uint8_t red, uint8_t green, uint8_t blue) override WARN_IF_UNUSED
     {
         return RCOutputRGBLed::hw_set_rgb(_led_off, _led_off, _led_off);
     }

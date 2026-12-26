@@ -145,7 +145,7 @@ public:
     // Set command header for upcoming transfer call(s)
     virtual void set_cmd_header(const CommandHeader& cmd_hdr) override = 0;
 
-    virtual bool is_busy() = 0;
+    virtual bool is_busy() WARN_IF_UNUSED = 0;
 
     virtual AP_HAL::Semaphore* get_semaphore() override = 0;
 

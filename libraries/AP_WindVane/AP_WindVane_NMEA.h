@@ -41,10 +41,10 @@ private:
     void update();
 
     // try and decode NMEA message
-    bool decode(char c);
+    bool decode(char c) WARN_IF_UNUSED;
 
     // decode each term
-    bool decode_latest_term();
+    bool decode_latest_term() WARN_IF_UNUSED;
 
     // latest values read in
     float _speed_ms;

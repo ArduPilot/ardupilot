@@ -134,10 +134,10 @@ protected:
     virtual void test_run(AxisType test_axis, const float dir_sign) = 0;
 
     // return true if user has enabled autotune for roll, pitch or yaw axis
-    bool roll_enabled() const;
-    bool pitch_enabled() const;
-    bool yaw_enabled() const;
-    bool yaw_d_enabled() const;
+    bool roll_enabled() const WARN_IF_UNUSED;
+    bool pitch_enabled() const WARN_IF_UNUSED;
+    bool yaw_enabled() const WARN_IF_UNUSED;
+    bool yaw_d_enabled() const WARN_IF_UNUSED;
 
     // update gains for the rate p up tune type
     virtual void updating_rate_p_up_all(AxisType test_axis)=0;
@@ -158,7 +158,7 @@ protected:
     virtual void set_tuning_gains_with_backoff(AxisType test_axis)=0;
 
     // reverse the direction of the next test
-    virtual bool reverse_test_direction() = 0;
+    virtual bool reverse_test_direction() WARN_IF_UNUSED = 0;
 
 
 #if HAL_LOGGING_ENABLED
@@ -171,7 +171,7 @@ protected:
     bool init_internals(bool use_poshold,
                         AC_AttitudeControl *attitude_control,
                         AC_PosControl *pos_control,
-                        AP_AHRS_View *ahrs_view);
+                        AP_AHRS_View *ahrs_view) WARN_IF_UNUSED;
 
     // send intermittent updates to user on status of tune
     virtual void do_gcs_announcements() = 0;
@@ -308,7 +308,7 @@ protected:
 
 private:
     // return true if we have a good position estimate
-    virtual bool position_ok();
+    virtual bool position_ok() WARN_IF_UNUSED;
 
     // methods subclasses must implement to specify max/min test angles:
     virtual float target_angle_max_rp_rad() const = 0;
@@ -336,7 +336,7 @@ private:
     void control_attitude();
 
     // returns true if vehicle is close to level
-    bool currently_level();
+    bool currently_level() WARN_IF_UNUSED;
 
     bool     pilot_override;        // true = pilot is overriding controls so we suspend tuning temporarily
     bool     use_poshold;           // true = enable position hold

@@ -78,7 +78,7 @@ public:
     AP_Int8 update_rate; // update rate in Hz
 
     // Checks if PRODUCT_NAME payload matches expected GRF signature
-    static bool matches_product_name(const uint8_t *buf, uint16_t len);
+    static bool matches_product_name(const uint8_t *buf, uint16_t len) WARN_IF_UNUSED;
 
     // Turn the chosen return-type param into the 4-byte value to write for
     // the sensor's distance-output config.
@@ -88,7 +88,7 @@ public:
     // Rejects zero / out-of-range distances and echoes below the strength
     // threshold. Returns false if the reading should be discarded.
     bool parse_distance_cm_payload(const uint8_t *payload, uint16_t len,
-                                   float &distance_m) const;
+                                   float &distance_m) const WARN_IF_UNUSED;
 };
 
 #endif  // AP_RANGEFINDER_LIGHTWARE_GRF_ENABLED || AP_RANGEFINDER_LIGHTWARE_GRF_I2C_ENABLED

@@ -35,7 +35,7 @@ public:
     void set_flying(bool b);
 
     // accessor for is_flying
-    bool get_is_flying(void) const {
+    bool get_is_flying(void) const WARN_IF_UNUSED {
         return _flying_ms != 0;
     }
 

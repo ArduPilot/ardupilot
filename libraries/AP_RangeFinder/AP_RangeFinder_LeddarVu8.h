@@ -33,7 +33,7 @@ protected:
     }
 
     // get a reading, distance returned in reading_cm
-    bool get_reading(float &reading_m) override;
+    bool get_reading(float &reading_m) override WARN_IF_UNUSED;
 
     // maximum time between readings before we change state to NoData:
     uint16_t read_timeout_ms() const override { return 500; }
@@ -84,7 +84,7 @@ private:
     // process one byte received on serial port
     // returns true if successfully parsed a message
     // if distances are valid, valid_readings is set to true and distance is stored in reading_cm
-    bool parse_byte(uint8_t b, bool &valid_reading, uint16_t &reading_cm);
+    bool parse_byte(uint8_t b, bool &valid_reading, uint16_t &reading_cm) WARN_IF_UNUSED;
 
     // structure holding latest message contents
     // the order of fields matches the incoming message so it can be used to calculate the crc

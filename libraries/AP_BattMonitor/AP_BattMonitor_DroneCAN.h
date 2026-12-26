@@ -29,25 +29,25 @@ public:
     void read() override;
 
     /// capacity_remaining_pct - returns true if the percentage is valid and writes to percentage argument
-    bool capacity_remaining_pct(uint8_t &percentage) const override;
+    bool capacity_remaining_pct(uint8_t &percentage) const override WARN_IF_UNUSED;
 
-    bool has_temperature() const override { return _has_temperature; }
+    bool has_temperature() const override WARN_IF_UNUSED { return _has_temperature; }
 
-    bool has_current() const override { return true; }
+    bool has_current() const override WARN_IF_UNUSED { return true; }
 
     // Always have consumed energy, either directly from BatteryInfoAux msg or by cumulative current draw
-    bool has_consumed_energy() const override { return true; }
+    bool has_consumed_energy() const override WARN_IF_UNUSED { return true; }
 
-    bool has_time_remaining() const override { return _has_time_remaining; }
+    bool has_time_remaining() const override WARN_IF_UNUSED { return _has_time_remaining; }
 
-    bool has_cell_voltages() const override { return _has_cell_voltages; }
+    bool has_cell_voltages() const override WARN_IF_UNUSED { return _has_cell_voltages; }
 
-    bool get_cycle_count(uint16_t &cycles) const override;
+    bool get_cycle_count(uint16_t &cycles) const override WARN_IF_UNUSED;
 
     // return mavlink fault bitmask (see MAV_BATTERY_FAULT enum)
     uint32_t get_mavlink_fault_bitmask() const override;
 
-    static bool subscribe_msgs(AP_DroneCAN* ap_dronecan);
+    static bool subscribe_msgs(AP_DroneCAN* ap_dronecan) WARN_IF_UNUSED;
     static AP_BattMonitor_DroneCAN* get_dronecan_backend(AP_DroneCAN* ap_dronecan, uint8_t node_id, uint8_t battery_id);
     static void handle_battery_info_trampoline(AP_DroneCAN *ap_dronecan, const CanardRxTransfer& transfer, const uavcan_equipment_power_BatteryInfo &msg);
     static void handle_battery_info_aux_trampoline(AP_DroneCAN *ap_dronecan, const CanardRxTransfer& transfer, const ardupilot_equipment_power_BatteryInfoAux &msg);
@@ -56,14 +56,14 @@ public:
     void set_powered_state(bool power_on) override;
 
     // reset remaining percentage to given value
-    bool reset_remaining(float percentage) override;
+    bool reset_remaining(float percentage) override WARN_IF_UNUSED;
 
 private:
     void handle_battery_info(const uavcan_equipment_power_BatteryInfo &msg);
     void handle_battery_info_aux(const ardupilot_equipment_power_BatteryInfoAux &msg);
     void update_interim_state(const float voltage, const float current, const float temperature_K, const uint8_t soc, uint8_t soh_pct);
 
-    static bool match_battery_id(uint8_t instance, uint8_t battery_id);
+    static bool match_battery_id(uint8_t instance, uint8_t battery_id) WARN_IF_UNUSED;
 
     // MPPT related enums and methods
     enum class MPPT_FaultFlags : uint8_t {
@@ -82,7 +82,7 @@ private:
 
     // Return true if the DroneCAN state of charge should be used.
     // Return false if state of charge should be calculated locally by counting mah.
-    bool use_CAN_SoC() const;
+    bool use_CAN_SoC() const WARN_IF_UNUSED;
 
     AP_BattMonitor::BattMonitor_State _interim_state;
 

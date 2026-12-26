@@ -64,12 +64,12 @@ public:
 
 private:
     // reset device
-    bool reset(void) const;
+    bool reset(void) const WARN_IF_UNUSED;
 
     // prod device to start preparing a measurement:
     void start_next_sample();
     // read measurements from device:
-    bool read_measurements(uint16_t &temp, uint16_t &humidity) const;
+    bool read_measurements(uint16_t &temp, uint16_t &humidity) const WARN_IF_UNUSED;
 
     // update the temperature, called at 20Hz
     void _timer(void);

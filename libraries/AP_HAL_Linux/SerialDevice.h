@@ -9,7 +9,7 @@ class SerialDevice {
 public: 
     virtual ~SerialDevice() {}
 
-    virtual bool open() = 0;
+    virtual bool open() WARN_IF_UNUSED = 0;
     virtual bool close() = 0;
     virtual ssize_t write(const uint8_t *buf, uint16_t n) = 0;
     virtual ssize_t read(uint8_t *buf, uint16_t n) = 0;

@@ -126,19 +126,19 @@ private:
     };
 
     Model model() const;
-    bool config_simulated() const { return model() != Model::SIMPLE; }
-    bool has_flash() const;
-    bool supports(uint8_t msg_class, uint8_t msg_id) const;
+    bool config_simulated() const WARN_IF_UNUSED { return model() != Model::SIMPLE; }
+    bool has_flash() const WARN_IF_UNUSED;
+    bool supports(uint8_t msg_class, uint8_t msg_id) const WARN_IF_UNUSED;
     int8_t tracked_index(uint8_t msg_class, uint8_t msg_id) const;
     void factory_config(Config &cfg) const;
     void load_saved_config();
     void store_saved_config() const;
     void config_filename(char *buf, uint8_t buflen) const;
-    bool should_send(uint8_t msg_class, uint8_t msg_id);
+    bool should_send(uint8_t msg_class, uint8_t msg_id) WARN_IF_UNUSED;
 
     void handle_ubx(uint8_t msg_class, uint8_t msg_id, const uint8_t *payload, uint16_t len);
     void handle_cfg(uint8_t msg_id, const uint8_t *payload, uint16_t len);
-    bool supports_valset() const;
+    bool supports_valset() const WARN_IF_UNUSED;
     uint8_t *config_value(Config &cfg, uint32_t key);
     void handle_valget(const uint8_t *payload, uint16_t len);
     void handle_valset(const uint8_t *payload, uint16_t len);
@@ -149,7 +149,7 @@ private:
 
     int8_t x20_key_index(uint32_t key) const;
     uint32_t x20_value(const Config &cfg, uint32_t key) const;
-    bool x20_signal_config_valid(const Config &cfg) const;
+    bool x20_signal_config_valid(const Config &cfg) const WARN_IF_UNUSED;
     void x20_handle_valget(const uint8_t *payload, uint16_t len);
     void x20_handle_valset(const uint8_t *payload, uint16_t len);
     void x20_handle_valdel(const uint8_t *payload, uint16_t len);

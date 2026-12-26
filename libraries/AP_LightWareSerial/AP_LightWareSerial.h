@@ -26,7 +26,7 @@ protected:
     // process one byte received on serial port
     // returns true if a complete message has been received
     // state is stored in _msg structure
-    bool parse_byte(uint8_t b);
+    bool parse_byte(uint8_t b) WARN_IF_UNUSED;
 
     enum class ParseState {
         HEADER = 0,

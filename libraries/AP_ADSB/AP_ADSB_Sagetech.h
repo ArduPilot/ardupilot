@@ -29,7 +29,7 @@ public:
     void update() override;
 
     // static detection function
-    static bool detect();
+    static bool detect() WARN_IF_UNUSED;
 
 private:
 
@@ -104,12 +104,12 @@ private:
 
     // compute Sum and FletcherSum values
     uint16_t checksum_generate_XP(Packet_XP &msg) const;
-    bool checksum_verify_XP(Packet_XP &msg) const;
+    bool checksum_verify_XP(Packet_XP &msg) const WARN_IF_UNUSED;
     void checksum_assign_XP(Packet_XP &msg);
 
 
     // handling inbound byte and process it in the state machine
-    bool parse_byte_XP(const uint8_t data);
+    bool parse_byte_XP(const uint8_t data) WARN_IF_UNUSED;
 
     // handle inbound packet
     void handle_packet_XP(const Packet_XP &msg);

@@ -42,10 +42,10 @@ private:
     uint16_t _k[5];         // internal calibration for temperature calculation
 
     // reset device
-    bool reset(void) const;
+    bool reset(void) const WARN_IF_UNUSED;
 
     // read (relevant) internal calibration registers into _k
-    bool read_prom(void);
+    bool read_prom(void) WARN_IF_UNUSED;
     uint16_t read_prom_word(const uint8_t word) const;
 
     // begin an ADC conversion (min:7.40ms typ:8.22ms max:9.04ms)

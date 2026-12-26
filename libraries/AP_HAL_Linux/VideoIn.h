@@ -41,17 +41,17 @@ public:
         uint32_t buf_index;
     };
 
-    bool get_frame(Frame &frame);
+    bool get_frame(Frame &frame) WARN_IF_UNUSED;
     void put_frame(Frame &frame);
     void set_device_path(const char* path);
     void init();
-    bool open_device(const char *device_path, uint32_t memtype);
+    bool open_device(const char *device_path, uint32_t memtype) WARN_IF_UNUSED;
     bool allocate_buffers(uint32_t nbufs);
     void get_pixel_formats(std::vector<uint32_t> *formats);
     bool set_format(uint32_t *width, uint32_t *height, uint32_t *format,
-                    uint32_t *bytesperline, uint32_t *sizeimage);
+                    uint32_t *bytesperline, uint32_t *sizeimage) WARN_IF_UNUSED;
     bool set_crop(uint32_t left, uint32_t top,
-                  uint32_t width, uint32_t height);
+                  uint32_t width, uint32_t height) WARN_IF_UNUSED;
     void prepare_capture();
 
     static void shrink_8bpp(uint8_t *buffer, uint8_t *new_buffer,
@@ -69,8 +69,8 @@ public:
 
 private:
     void _queue_buffer(int index);
-    bool _set_streaming(bool enable);
-    bool _dequeue_frame(Frame &frame);
+    bool _set_streaming(bool enable) WARN_IF_UNUSED;
+    bool _dequeue_frame(Frame &frame) WARN_IF_UNUSED;
     uint32_t _timeval_to_us(struct timeval& tv);
     int _fd = -1;
     struct buffer *_buffers;

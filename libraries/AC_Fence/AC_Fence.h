@@ -105,7 +105,7 @@ public:
     bool auto_enable_fence_floor();
 
     /// enabled - returns whether fencing is enabled or not
-    bool enabled() const { return _enabled_fences; }
+    bool enabled() const WARN_IF_UNUSED { return _enabled_fences; }
 
     /// present - returns true if any of the provided types is present
     uint8_t present() const;
@@ -117,10 +117,10 @@ public:
     void update();
 
     /// pre_arm_check - returns true if all pre-takeoff checks have completed successfully
-    bool pre_arm_check(char *failure_msg, const uint8_t failure_msg_len) const;
+    bool pre_arm_check(char *failure_msg, const uint8_t failure_msg_len) const WARN_IF_UNUSED;
 
     // used by AP_Arming for pre-arm checks
-    bool terrain_database_required() const;
+    bool terrain_database_required() const WARN_IF_UNUSED;
 
     ///
     /// methods to check we are within the boundaries and recover
@@ -131,7 +131,7 @@ public:
     uint8_t check(bool disable_auto_fence = false);
 
     // returns true if the location is within fence (used to reject waypoints outside the fence)
-    bool check_location_within_fence(const class Location& loc);
+    bool check_location_within_fence(const class Location& loc) WARN_IF_UNUSED;
 
     /// get_breaches - returns bit mask of the fence types that have been breached
     uint8_t get_breaches() const { return _breached_fences; }
@@ -155,7 +155,7 @@ public:
     /// get_breach_direction_NED - returns direction in meters outside/inside
     /// of the given fences.  fence_check_pos is the absolute position when the check was made.
     // fence_type is a bitmask.
-    bool get_breach_direction_NED(uint8_t fence_type, Vector3f& direction, Location& fence_check_pos) const;
+    bool get_breach_direction_NED(uint8_t fence_type, Vector3f& direction, Location& fence_check_pos) const WARN_IF_UNUSED;
 
     /// get_action - getter for user requested action on limit breach
     Action get_action() const { return _action; }
@@ -208,9 +208,9 @@ public:
     void manual_recovery_start();
 
     // methods for mavlink SYS_STATUS message (send_sys_status)
-    bool sys_status_present() const;
-    bool sys_status_enabled() const;
-    bool sys_status_failed() const;
+    bool sys_status_present() const WARN_IF_UNUSED;
+    bool sys_status_enabled() const WARN_IF_UNUSED;
+    bool sys_status_failed() const WARN_IF_UNUSED;
 
     // distance in metres from the line segment (start_NE_cm, end_NE_cm) to the nearest
     // fence of each kind, or FLT_MAX if none is loaded. Positive while inside an
@@ -231,25 +231,25 @@ public:
         INCLUSION_UNION = 1U << 1,
         NOTIFY_MARGIN_BREACH = 1U << 2,
     };
-    static bool option_enabled(OPTIONS opt, const AP_UInt16 &options) {
+    static bool option_enabled(OPTIONS opt, const AP_UInt16 &options) WARN_IF_UNUSED {
         return (options & uint16_t(opt)) != 0;
     }
-    bool option_enabled(OPTIONS opt) const {
+    bool option_enabled(OPTIONS opt) const WARN_IF_UNUSED {
         return option_enabled(opt, _options);
     }
 
     static const struct AP_Param::GroupInfo var_info[];
 
 #if AP_SDCARD_STORAGE_ENABLED
-    bool failed_sdcard_storage(void) const {
+    bool failed_sdcard_storage(void) const WARN_IF_UNUSED {
         return _poly_loader.failed_sdcard_storage();
     }
 #endif
 
     // get altitude in alt max frame
-    bool get_alt_in_alt_max_frame_m(float &alt) const { return get_alt_in_frame_m(_alt_max_type, alt); }
+    bool get_alt_in_alt_max_frame_m(float &alt) const WARN_IF_UNUSED { return get_alt_in_frame_m(_alt_max_type, alt); }
     // get altitude in alt min frame
-    bool get_alt_in_alt_min_frame_m(float &alt) const { return get_alt_in_frame_m(_alt_min_type, alt); }
+    bool get_alt_in_alt_min_frame_m(float &alt) const WARN_IF_UNUSED { return get_alt_in_frame_m(_alt_min_type, alt); }
     // get alt max frame
     Location::AltFrame get_alt_max_frame() const { return (Location::AltFrame)_alt_max_type.get(); }
     // get alt min frame
@@ -259,16 +259,16 @@ private:
     static AC_Fence *_singleton;
 
     /// check_fence_alt_max - true if max alt fence has been newly breached
-    bool check_fence_alt_max();
+    bool check_fence_alt_max() WARN_IF_UNUSED;
 
     /// check_fence_alt_min - true if min alt fence has been newly breached
-    bool check_fence_alt_min();
+    bool check_fence_alt_min() WARN_IF_UNUSED;
 
     /// check_fence_polygon - true if polygon fence has been newly breached
-    bool check_fence_polygon();
+    bool check_fence_polygon() WARN_IF_UNUSED;
 
     /// check_fence_circle - true if circle fence has been newly breached
-    bool check_fence_circle();
+    bool check_fence_circle() WARN_IF_UNUSED;
 
     /// update safe alt min
     void update_safe_alt_min();
@@ -286,17 +286,17 @@ private:
     void clear_margin_breach(uint8_t fence_type);
 
     /// retrieve the current NED position relative to home
-    bool get_current_position_NED(Vector3f& currpos) const;
+    bool get_current_position_NED(Vector3f& currpos) const WARN_IF_UNUSED;
 
     // get altitude in the supplied frame
-    bool get_alt_in_frame_m(Location::AltFrame alt_frame, float &alt) const;
+    bool get_alt_in_frame_m(Location::AltFrame alt_frame, float &alt) const WARN_IF_UNUSED;
 
     // additional checks for the different fence types:
-    bool pre_arm_check_polygon(char *failure_msg, const uint8_t failure_msg_len) const;
-    bool pre_arm_check_circle(char *failure_msg, const uint8_t failure_msg_len) const;
-    bool pre_arm_check_alt(char *failure_msg, const uint8_t failure_msg_len) const;
+    bool pre_arm_check_polygon(char *failure_msg, const uint8_t failure_msg_len) const WARN_IF_UNUSED;
+    bool pre_arm_check_circle(char *failure_msg, const uint8_t failure_msg_len) const WARN_IF_UNUSED;
+    bool pre_arm_check_alt(char *failure_msg, const uint8_t failure_msg_len) const WARN_IF_UNUSED;
     // fence floor is enabled
-    bool floor_enabled() const { return _enabled_fences & AC_FENCE_TYPE_ALT_MIN; }
+    bool floor_enabled() const WARN_IF_UNUSED { return _enabled_fences & AC_FENCE_TYPE_ALT_MIN; }
 
     // parameters
     uint8_t         _enabled_fences;    // fences that are currently enabled/disabled

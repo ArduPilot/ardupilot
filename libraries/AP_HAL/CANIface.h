@@ -73,15 +73,15 @@ struct AP_HAL::CANFrame {
         return isExtended()? int32_t(id & MaskExtID) : int32_t(id & MaskStdID);
     }
 
-    bool isExtended()                  const
+    bool isExtended()                  const WARN_IF_UNUSED
     {
         return id & FlagEFF;
     }
-    bool isRemoteTransmissionRequest() const
+    bool isRemoteTransmissionRequest() const WARN_IF_UNUSED
     {
         return id & FlagRTR;
     }
-    bool isErrorFrame()                const
+    bool isErrorFrame()                const WARN_IF_UNUSED
     {
         return id & FlagERR;
     }
@@ -90,7 +90,7 @@ struct AP_HAL::CANFrame {
         canfd = canfd_frame;
     }
 
-    bool isCanFDFrame() const
+    bool isCanFDFrame() const WARN_IF_UNUSED
     {
         return canfd;
     }
@@ -103,8 +103,8 @@ struct AP_HAL::CANFrame {
      *     Marco Di Natale - "Understanding and using the Controller Area Network"
      *     http://www6.in.tum.de/pub/Main/TeachingWs2013MSE/CANbus.pdf
      */
-    bool priorityHigherThan(const CANFrame& rhs) const;
-    bool priorityLowerThan(const CANFrame& rhs) const
+    bool priorityHigherThan(const CANFrame& rhs) const WARN_IF_UNUSED;
+    bool priorityLowerThan(const CANFrame& rhs) const WARN_IF_UNUSED
     {
         return rhs.priorityHigherThan(*this);
     }
@@ -169,7 +169,7 @@ public:
         return false;
     }
 
-    virtual bool set_event_handle(AP_HAL::BinarySemaphore *sem_handle)
+    virtual bool set_event_handle(AP_HAL::BinarySemaphore *sem_handle) WARN_IF_UNUSED
     {
         return true;
     }
@@ -215,7 +215,7 @@ public:
 #endif
 
     // return true if busoff was detected and not cleared
-    virtual bool is_busoff() const
+    virtual bool is_busoff() const WARN_IF_UNUSED
     {
         return false;
     }
@@ -226,7 +226,7 @@ public:
     virtual void clear_rx() {}
 
     // return true if init was called and successful
-    virtual bool is_initialized() const = 0;
+    virtual bool is_initialized() const WARN_IF_UNUSED = 0;
 
     FUNCTOR_TYPEDEF(FrameCb, void, uint8_t, const AP_HAL::CANFrame &, CanIOFlags);
 

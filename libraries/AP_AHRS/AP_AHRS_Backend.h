@@ -109,7 +109,7 @@ public:
         // frame.  A backend using the autopilot sensors will need to
         // rotate according to the TRIM parameters.  An ExternalAHRS
         // won't!
-        bool get_quaternion(Quaternion &quat) const {
+        bool get_quaternion(Quaternion &quat) const WARN_IF_UNUSED {
             quat = quaternion;
             return attitude_valid;
         }
@@ -164,7 +164,7 @@ public:
         // This is different to the vertical velocity from the EKF
         // which is not always consistent with the vertical position
         // due to the various errors that are being corrected for.
-        bool get_vert_pos_rate_D(float &velocity) const {
+        bool get_vert_pos_rate_D(float &velocity) const WARN_IF_UNUSED {
             if (!vert_pos_rate_D_valid) {
                 return false;
             }
@@ -178,7 +178,7 @@ public:
         Location location;
         bool location_valid;
 
-        bool get_location(Location &loc) const {
+        bool get_location(Location &loc) const WARN_IF_UNUSED {
             loc = location;
             return location_valid;
         };
@@ -296,7 +296,7 @@ public:
 
     // returns false if we fail arming checks, in which case the buffer will be populated with a failure message
     // requires_position should be true if horizontal position configuration should be checked
-    virtual bool pre_arm_check(bool requires_position, char *failure_msg, uint8_t failure_msg_len) const = 0;
+    virtual bool pre_arm_check(bool requires_position, char *failure_msg, uint8_t failure_msg_len) const WARN_IF_UNUSED = 0;
 
     // see if EKF lane switching is possible to avoid EKF failsafe
     virtual void check_lane_switch(void) {}
@@ -348,17 +348,17 @@ public:
     virtual bool set_origin(const Location &loc) {
         return false;
     }
-    virtual bool get_origin(Location &ret) const = 0;
+    virtual bool get_origin(Location &ret) const WARN_IF_UNUSED = 0;
 
     // return true if we will use compass for yaw
-    virtual bool use_compass(void) = 0;
+    virtual bool use_compass(void) WARN_IF_UNUSED = 0;
 
 #if AP_COMPASS_LEARN_COPY_FROM_EKF_ENABLED
     // return the compass offsets this backend has estimated for a
     // compass instance, in body frame, milligauss; returns true if the
     // offsets are valid.  Backends which do not estimate compass
     // offsets need not override this.
-    virtual bool get_mag_offsets(uint8_t mag_idx, Vector3f &magOffsets) const {
+    virtual bool get_mag_offsets(uint8_t mag_idx, Vector3f &magOffsets) const WARN_IF_UNUSED {
         return false;
     }
 #endif  // AP_COMPASS_LEARN_COPY_FROM_EKF_ENABLED
@@ -370,7 +370,7 @@ public:
 
     // return the innovations for the specified instance
     // An out of range instance (eg -1) returns data for the primary instance
-    virtual bool get_innovations(Vector3f &velInnov, Vector3f &posInnov, Vector3f &magInnov, float &tasInnov, float &yawInnov) const {
+    virtual bool get_innovations(Vector3f &velInnov, Vector3f &posInnov, Vector3f &magInnov, float &tasInnov, float &yawInnov) const WARN_IF_UNUSED {
         return false;
     }
 
@@ -406,7 +406,7 @@ protected:
     // returns DCM_FALLBACK, which the frontend fills in from the DCM backend
     // (see AP_AHRS::fallback_synthetic_airspeed_EAS()).  Backends with their
     // own synthetic airspeed (DCM, EKF3, SIM) override this:
-    virtual bool synthetic_airspeed_EAS(const Estimates &results, float &airspeed_ret, AirspeedEstimateType &type);
+    virtual bool synthetic_airspeed_EAS(const Estimates &results, float &airspeed_ret, AirspeedEstimateType &type) WARN_IF_UNUSED;
 
     // constrain an EAS estimate to the GPS ground speed +/- the wind
     // limit, matching the constraint historically applied to both
@@ -418,20 +418,20 @@ private:
     // fill results.airspeed_EAS / airspeed_estimate_type from this
     // backend's sensor or synthetic source; returns whether the estimate
     // is valid.  fill_airspeed_estimate() wraps this and derives the TAS:
-    bool fill_airspeed_EAS_estimate(Estimates &results);
+    bool fill_airspeed_EAS_estimate(Estimates &results) WARN_IF_UNUSED;
 
 #if AP_AIRSPEED_ENABLED
     // fill results.airspeed_EAS from the active airspeed sensor if it should
     // be used, applying the ground-speed constraint and tagging it
     // AIRSPEED_SENSOR; returns false (for the synthetic to fill in) otherwise:
-    bool airspeed_from_sensor(Estimates &results) const;
+    bool airspeed_from_sensor(Estimates &results) const WARN_IF_UNUSED;
 #endif
 
     // fill airspeed_ret (unconstrained) from the primary airspeed sensor
     // if usable, else the cached wind-triangle value; returns false when
     // only the previous (dead-reckoned) estimate is available.  Used by
     // airspeed_EAS():
-    bool get_unconstrained_airspeed_EAS(bool have_velocity_source, float &airspeed_ret) const;
+    bool get_unconstrained_airspeed_EAS(bool have_velocity_source, float &airspeed_ret) const WARN_IF_UNUSED;
 
     // support for wind estimation
     Vector3f _last_fuse;

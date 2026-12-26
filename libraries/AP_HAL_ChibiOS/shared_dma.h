@@ -44,7 +44,7 @@ public:
     void lock(void);
 
     // non-blocking lock call
-    bool lock_nonblock(void);
+    bool lock_nonblock(void) WARN_IF_UNUSED;
 
     // unlock call. The DMA channel will not be immediately
     // deallocated. Instead it will be deallocated if another driver
@@ -56,10 +56,10 @@ public:
 
     // return true if this DMA channel is being actively contended for
     // by multiple drivers
-    bool has_contention(void) const { return contention; }
+    bool has_contention(void) const WARN_IF_UNUSED { return contention; }
 
     // is this DMA channel locked?
-    bool is_locked(void) const { return have_lock; }
+    bool is_locked(void) const WARN_IF_UNUSED { return have_lock; }
 
     // lock all shared DMA channels. Used on reboot
     static void lock_all(void);
@@ -68,8 +68,8 @@ public:
     static void dma_info(ExpandingString &str);
 
     // return true if a stream ID is shared between two peripherals
-    static bool is_shared(uint8_t stream_id);
-    bool is_shared();
+    static bool is_shared(uint8_t stream_id) WARN_IF_UNUSED;
+    bool is_shared() WARN_IF_UNUSED;
 
 private:
     dma_allocate_fn_t allocate;
@@ -92,7 +92,7 @@ private:
     void unlock_stream(uint8_t stream_id, bool success);
 
     // lock one stream, non-blocking
-    bool lock_stream_nonblocking(uint8_t stream_id);
+    bool lock_stream_nonblocking(uint8_t stream_id) WARN_IF_UNUSED;
 
     static struct dma_lock {
         // semaphore to ensure only one peripheral uses a DMA channel at a time

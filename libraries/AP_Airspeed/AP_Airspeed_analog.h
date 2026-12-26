@@ -17,10 +17,10 @@ public:
     bool init(void) override;
 
     // return the current differential_pressure in Pascal
-    bool get_differential_pressure(float &pressure) override;
+    bool get_differential_pressure(float &pressure) override WARN_IF_UNUSED;
 
     // temperature not available via analog backend
-    bool get_temperature(float &temperature) override { return false; }
+    bool get_temperature(float &temperature) override WARN_IF_UNUSED { return false; }
 
 private:
     AP_HAL::AnalogSource *_source;

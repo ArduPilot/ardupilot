@@ -38,7 +38,7 @@ public:
     float get_voltage(void) const { return voltage_filter.get(); }
     float get_capacity(void) const { return capacity_Ah; }
     float get_temperature_degC(void) const { return temperature_degC; }
-    bool capacity_is_unlimited(void) const { return !(is_positive(capacity_Ah)); } // for readability
+    bool capacity_is_unlimited(void) const WARN_IF_UNUSED { return !(is_positive(capacity_Ah)); } // for readability
 
 private:
     float capacity_Ah; // set <= 0 for unlmited capacity

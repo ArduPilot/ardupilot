@@ -13,8 +13,8 @@ public:
     }
 
     // handler for incoming frames. Return true if consumed
-    bool handle_frame(AP_HAL::CANFrame &frame) override;
-    bool handle_frame_H30(AP_HAL::CANFrame &frame);
+    bool handle_frame(AP_HAL::CANFrame &frame) override WARN_IF_UNUSED;
+    bool handle_frame_H30(AP_HAL::CANFrame &frame) WARN_IF_UNUSED;
 
 protected:
 

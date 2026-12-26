@@ -32,7 +32,7 @@ public:
 
     void init();
 
-    virtual bool setup_notch_filter(NotchFilterFloat& filter, float sample_rate) { return false; }
+    virtual bool setup_notch_filter(NotchFilterFloat& filter, float sample_rate) WARN_IF_UNUSED { return false; }
 
     FilterType _type;
 };
@@ -50,7 +50,7 @@ struct AP_NotchFilter_params : public AP_Filter {
 public:
     AP_NotchFilter_params();
 
-    bool setup_notch_filter(NotchFilterFloat& filter, float sample_rate) override;
+    bool setup_notch_filter(NotchFilterFloat& filter, float sample_rate) override WARN_IF_UNUSED;
 
     static const struct AP_Param::GroupInfo var_info[];
 

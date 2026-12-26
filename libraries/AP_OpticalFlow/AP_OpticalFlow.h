@@ -78,10 +78,10 @@ public:
     void init(uint32_t log_bit);
 
     // enabled - returns true if optical flow is enabled
-    bool enabled() const { return _type != Type::NONE; }
+    bool enabled() const WARN_IF_UNUSED { return _type != Type::NONE; }
 
     // healthy - return true if the sensor is healthy
-    bool healthy() const { return backend != nullptr && _flags.healthy; }
+    bool healthy() const WARN_IF_UNUSED { return backend != nullptr && _flags.healthy; }
 
     // read latest values from sensor and fill in x,y and totals.
     void update(void);

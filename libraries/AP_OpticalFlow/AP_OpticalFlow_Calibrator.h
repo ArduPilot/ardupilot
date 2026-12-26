@@ -34,22 +34,22 @@ private:
     void add_sample(uint32_t timestamp_ms, const Vector2f& flow_rate, const Vector2f& body_rate, const Vector2f& los_pred);
 
     // returns true once the sample buffer is full
-    bool sample_buffers_full() const;
+    bool sample_buffers_full() const WARN_IF_UNUSED;
 
     // run calibration algorithm for both axis
     // returns true on success and updates _cal_data[0,1].best_scale and best_scale_fitness
-    bool run_calibration();
+    bool run_calibration() WARN_IF_UNUSED;
 
     // Run fitting algorithm for all samples of the given axis
     // returns a scalar and fitness (lower numbers mean a better result) in the arguments provided
-    bool calc_scalars(uint8_t axis, float& scalar, float& fitness);
+    bool calc_scalars(uint8_t axis, float& scalar, float& fitness) WARN_IF_UNUSED;
 
     // calculate a single sample's residual given a scalar parameter
     float calc_sample_residual(const sample_t& sample, float scalar) const;
 
     // calculate the scalar that minimises the residual for a single sample
     // returns true on success and populates the best_scalar argument
-    bool calc_sample_best_scalar(const sample_t& sample, float& best_scalar) const;
+    bool calc_sample_best_scalar(const sample_t& sample, float& best_scalar) const WARN_IF_UNUSED;
 
     // calculate mean squared residual for all samples of a single axis (0 or 1) given a scalar parameter
     float calc_mean_squared_residuals(uint8_t axis, float scalar) const;

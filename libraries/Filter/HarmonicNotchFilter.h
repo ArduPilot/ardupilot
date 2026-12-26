@@ -148,7 +148,7 @@ public:
     void set_reference(float ref) { _reference.set(ref); }
 
     // notch options
-    bool hasOption(Options option) const { return _options & uint16_t(option); }
+    bool hasOption(Options option) const WARN_IF_UNUSED { return _options & uint16_t(option); }
     // notch dynamic tracking mode
     HarmonicNotchDynamicMode tracking_mode(void) const { return HarmonicNotchDynamicMode(_tracking_mode.get()); }
     static const struct AP_Param::GroupInfo var_info[];

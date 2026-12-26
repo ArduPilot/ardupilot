@@ -25,15 +25,15 @@ private:
     AP_Compass_LSM9DS1(AP_HAL::Device &dev,
                        enum Rotation rotation);
     bool init();
-    bool _check_id(void);
-    bool _configure(void);
-    bool _set_scale(void);
+    bool _check_id(void) WARN_IF_UNUSED;
+    bool _configure(void) WARN_IF_UNUSED;
+    bool _set_scale(void) WARN_IF_UNUSED;
     void _update(void);
 
     uint8_t _register_read(uint8_t reg);
     void _register_write(uint8_t reg, uint8_t val);
     void _register_modify(uint8_t reg, uint8_t clearbits, uint8_t setbits);
-    bool _block_read(uint8_t reg, uint8_t *buf, uint32_t size);
+    bool _block_read(uint8_t reg, uint8_t *buf, uint32_t size) WARN_IF_UNUSED;
     void _dump_registers();
 
     AP_HAL::Device *_dev;

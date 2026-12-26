@@ -32,10 +32,10 @@ private:
     void timer();
 
     // check sensor ID
-    bool check_id(void);
+    bool check_id(void) WARN_IF_UNUSED;
 
     // get a reading
-    bool get_reading(uint16_t &reading_cm);
+    bool get_reading(uint16_t &reading_cm) WARN_IF_UNUSED;
     AP_HAL::OwnPtr<AP_HAL::I2CDevice> dev;
 
     uint8_t read_register(uint8_t reg);
@@ -64,7 +64,7 @@ private:
     
     enum vcselPeriodType { VcselPeriodPreRange, VcselPeriodFinalRange };
     
-    bool get_SPAD_info(uint8_t * count, bool *type_is_aperture);
+    bool get_SPAD_info(uint8_t * count, bool *type_is_aperture) WARN_IF_UNUSED;
     void getSequenceStepEnables(SequenceStepEnables * enables);
     uint32_t getMeasurementTimingBudget(void);
     void getSequenceStepTimeouts(SequenceStepEnables const * enables, SequenceStepTimeouts * timeouts);
@@ -74,7 +74,7 @@ private:
     bool setMeasurementTimingBudget(uint32_t budget_us);
     uint32_t timeoutMicrosecondsToMclks(uint32_t timeout_period_us, uint8_t vcsel_period_pclks);
     uint16_t encodeTimeout(uint16_t timeout_mclks);
-    bool performSingleRefCalibration(uint8_t vhv_init_byte);
+    bool performSingleRefCalibration(uint8_t vhv_init_byte) WARN_IF_UNUSED;
     void start_continuous(void);
     
     uint8_t stop_variable;

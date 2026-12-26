@@ -27,7 +27,7 @@ public:
         config(_config) { }
 
     // true if winch is healthy
-    virtual bool healthy() const = 0;
+    virtual bool healthy() const WARN_IF_UNUSED = 0;
 
     // initialise the backend
     virtual void init();
@@ -47,7 +47,7 @@ public:
 #endif
 
     // helper to check if option enabled
-    bool option_enabled(AP_Winch::Options option) const {
+    bool option_enabled(AP_Winch::Options option) const WARN_IF_UNUSED {
         return (config.options & uint16_t(option)) != 0;
     }
 

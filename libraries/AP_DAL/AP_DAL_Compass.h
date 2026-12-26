@@ -8,11 +8,11 @@ class AP_DAL_Compass {
 public:
 
     // Compass-like methods:
-    bool use_for_yaw(uint8_t i) const {
+    bool use_for_yaw(uint8_t i) const WARN_IF_UNUSED {
         return _RMGI[i].use_for_yaw;
     }
 
-    bool healthy(uint8_t i) const {
+    bool healthy(uint8_t i) const WARN_IF_UNUSED {
         return _RMGI[i].healthy;
     }
 
@@ -20,11 +20,11 @@ public:
         return _RMGI[i].offsets;
     }
 
-    bool have_scale_factor(uint8_t i) const {
+    bool have_scale_factor(uint8_t i) const WARN_IF_UNUSED {
         return _RMGI[i].have_scale_factor;
     }
 
-    bool auto_declination_enabled() const {
+    bool auto_declination_enabled() const WARN_IF_UNUSED {
         return _RMGH.auto_declination_enabled;
     }
 
@@ -36,7 +36,7 @@ public:
         return _RMGH.declination;
     }
 
-    bool available() const {
+    bool available() const WARN_IF_UNUSED {
         return _RMGH.available;
     }
 
@@ -44,7 +44,7 @@ public:
     uint8_t get_num_enabled(void) const { return _RMGH.num_enabled; }
 
     // learn offsets accessor
-    bool learn_offsets_enabled() const { return _RMGH.learn_offsets_enabled; }
+    bool learn_offsets_enabled() const WARN_IF_UNUSED { return _RMGH.learn_offsets_enabled; }
 
     // return last update time in microseconds
     uint32_t last_update_usec(uint8_t i) const { return _RMGI[i].last_update_usec; }
@@ -53,7 +53,7 @@ public:
     const Vector3f &get_field(uint8_t i) const { return _RMGI[i].field; }
 
     // check if the compasses are pointing in the same direction
-    bool consistent() const { return _RMGH.consistent; }
+    bool consistent() const WARN_IF_UNUSED { return _RMGH.consistent; }
 
     // returns first usable compass
     uint8_t get_first_usable() const { return _RMGH.first_usable; }

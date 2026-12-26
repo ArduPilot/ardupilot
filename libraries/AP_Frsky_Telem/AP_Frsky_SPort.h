@@ -18,7 +18,7 @@ public:
 
     void send() override;
     // send an sport packet by responding to the specified polled sensor
-    bool sport_telemetry_push(const uint8_t sensor, const uint8_t frame, const uint16_t appid, const int32_t data);
+    bool sport_telemetry_push(const uint8_t sensor, const uint8_t frame, const uint16_t appid, const int32_t data) WARN_IF_UNUSED;
     // utility method to pack numbers in a compact size
     uint16_t prep_number(int32_t const number, const uint8_t digits, const uint8_t power);
 

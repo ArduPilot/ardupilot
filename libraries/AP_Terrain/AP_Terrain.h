@@ -99,7 +99,7 @@ public:
     // update terrain state. Should be called at 1Hz or more
     void update(void);
 
-    bool enabled() const { return enable; }
+    bool enabled() const WARN_IF_UNUSED { return enable; }
 
     // only called by unit tests!
     void set_enabled(bool _enable) {
@@ -147,7 +147,7 @@ public:
        terrain altitude based on the last available data       
     */
     bool height_terrain_difference_home(float &terrain_difference, 
-                                        bool extrapolate = false);
+                                        bool extrapolate = false) WARN_IF_UNUSED;
 
     /* 
        return estimated equivalent relative-to-home altitude in meters
@@ -166,7 +166,7 @@ public:
     */
     bool height_relative_home_equivalent(float terrain_altitude, 
                                          float &relative_altitude, 
-                                         bool extrapolate = false);
+                                         bool extrapolate = false) WARN_IF_UNUSED;
 
     /* 
        return current height above terrain at current AHRS position.
@@ -205,7 +205,7 @@ public:
     /*
       returns true if initialisation failed because out-of-memory
      */
-    bool init_failed() const { return memory_alloc_failed; }
+    bool init_failed() const WARN_IF_UNUSED { return memory_alloc_failed; }
 
     /*
       setup a reference location for terrain adjustment. This should
@@ -219,7 +219,7 @@ public:
 
 private:
     // true if system is enabled and ready to go
-    bool active(void) {
+    bool active(void) WARN_IF_UNUSED {
         return (enable && cache != nullptr);
     }
 
@@ -340,14 +340,14 @@ private:
       given a grid_info check that a given idx_x/idx_y is available (set
       in the bitmap)
     */
-    bool check_bitmap(const struct grid_block &grid, uint8_t idx_x, uint8_t idx_y);
+    bool check_bitmap(const struct grid_block &grid, uint8_t idx_x, uint8_t idx_y) WARN_IF_UNUSED;
 
 #if HAL_GCS_ENABLED
     /*
       request any missing 4x4 grids from a block
     */
-    bool request_missing(class GCS_MAVLINK &link, struct grid_cache &gcache);
-    bool request_missing(GCS_MAVLINK &link, const struct grid_info &info);
+    bool request_missing(class GCS_MAVLINK &link, struct grid_cache &gcache) WARN_IF_UNUSED;
+    bool request_missing(GCS_MAVLINK &link, const struct grid_info &info) WARN_IF_UNUSED;
 #endif  // HAL_GCS_ENABLED
 
     /*
@@ -375,7 +375,7 @@ private:
     void read_block(void);
 
     // check for missing data in squares surrounding loc:
-    bool update_surrounding_tiles(const Location &loc);
+    bool update_surrounding_tiles(const Location &loc) WARN_IF_UNUSED;
 
     /*
       check for missing mission terrain data
@@ -407,11 +407,11 @@ private:
         AcceptOldData = (1U<<2),
     };
 
-    inline bool option_set(enum Options option) const {
+    inline bool option_set(enum Options option) const WARN_IF_UNUSED {
         return (options.get() & uint16_t(option)) != 0;
     }
 
-    inline bool diskless() const {
+    inline bool diskless() const WARN_IF_UNUSED {
         return option_set(Options::DisableDisk);
     }
 

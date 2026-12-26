@@ -61,7 +61,7 @@ public:
      */
     Vector2f get_ground_speed_adjustment(const Location &loc, float &yaw_rate);
 
-    bool get_location(Location &loc) const;
+    bool get_location(Location &loc) const WARN_IF_UNUSED;
 
 private:
 

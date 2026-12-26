@@ -32,18 +32,18 @@ public:
     void update() override;
 
     // returns true if this mount can control its roll
-    bool has_roll_control() const override;
+    bool has_roll_control() const override WARN_IF_UNUSED;
 
     // returns true if this mount can control its tilt
-    bool has_pitch_control() const override;
+    bool has_pitch_control() const override WARN_IF_UNUSED;
 
     // returns true if this mount can control its pan (required for multicopters)
-    bool has_pan_control() const override;
+    bool has_pan_control() const override WARN_IF_UNUSED;
 
 protected:
 
     // get attitude as a quaternion.  returns true on success
-    bool get_attitude_quaternion(Quaternion& att_quat) override;
+    bool get_attitude_quaternion(Quaternion& att_quat) override WARN_IF_UNUSED;
 
     // servo only natively supports angles:
     uint8_t natively_supported_mount_target_types() const override {

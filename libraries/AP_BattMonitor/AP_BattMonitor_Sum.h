@@ -17,13 +17,13 @@ public:
     void read() override;
 
     /// returns true if battery monitor provides consumed energy info
-    bool has_consumed_energy() const override { return has_current(); }
+    bool has_consumed_energy() const override WARN_IF_UNUSED { return has_current(); }
 
     /// returns true if battery monitor provides current info
-    bool has_current() const override { return _has_current; }
+    bool has_current() const override WARN_IF_UNUSED { return _has_current; }
 
     /// returns true if battery monitor provides temperature info
-    bool has_temperature() const override { return _has_temperature; }
+    bool has_temperature() const override WARN_IF_UNUSED { return _has_temperature; }
 
     void init(void) override {}
 

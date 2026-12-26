@@ -123,20 +123,20 @@ class ChibiOS::CANIface : public AP_HAL::CANIface
 
     const uint8_t self_index_;
 
-    bool computeTimings(uint32_t target_bitrate, Timings& out_timings) const;
-    bool computeFDTimings(uint32_t target_bitrate, Timings& out_timings) const;
+    bool computeTimings(uint32_t target_bitrate, Timings& out_timings) const WARN_IF_UNUSED;
+    bool computeFDTimings(uint32_t target_bitrate, Timings& out_timings) const WARN_IF_UNUSED;
 
     void setupMessageRam(void);
 
-    bool readRxFIFO(uint8_t fifo_index);
+    bool readRxFIFO(uint8_t fifo_index) WARN_IF_UNUSED;
 
     void discardTimedOutTxMailboxes(uint64_t current_time);
 
-    bool canAcceptNewTxFrame() const;
+    bool canAcceptNewTxFrame() const WARN_IF_UNUSED;
 
-    bool isRxBufferEmpty() const;
+    bool isRxBufferEmpty() const WARN_IF_UNUSED;
 
-    bool recover_from_busoff();
+    bool recover_from_busoff() WARN_IF_UNUSED;
 
     void pollErrorFlags();
 
@@ -190,7 +190,7 @@ public:
                     CanIOFlags& out_flags) override;
 
     // returns true if busoff state was detected and not handled yet
-    bool is_busoff() const override
+    bool is_busoff() const override WARN_IF_UNUSED
     {
         return _detected_bus_off;
     }
@@ -202,7 +202,7 @@ public:
     uint32_t getErrorCount() const override;
 
     // returns true if init was successfully called
-    bool is_initialized() const override
+    bool is_initialized() const override WARN_IF_UNUSED
     {
         return initialised_;
     }
@@ -216,7 +216,7 @@ public:
                 uint64_t blocking_deadline) override;
 
     // setup event handle for waiting on events
-    bool set_event_handle(AP_HAL::BinarySemaphore *handle) override;
+    bool set_event_handle(AP_HAL::BinarySemaphore *handle) override WARN_IF_UNUSED;
 
 #if !defined(HAL_BOOTLOADER_BUILD)
     // fetch stats text and return the size of the same,

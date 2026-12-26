@@ -45,10 +45,10 @@ private:
     };
     
     // scan I2C bus addresses and buses
-    bool scan_buses(void);
+    bool scan_buses(void) WARN_IF_UNUSED;
 
     // setup sensor
-    bool setup_sensor(void);
+    bool setup_sensor(void) WARN_IF_UNUSED;
 
     void timer(void);
 };

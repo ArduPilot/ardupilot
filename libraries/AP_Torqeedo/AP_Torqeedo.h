@@ -64,12 +64,12 @@ public:
     void init();
 
     // returns true if at least one backend has been configured (e.g. TYPE param has been set)
-    bool enabled() const;
-    bool enabled(uint8_t instance) const;
+    bool enabled() const WARN_IF_UNUSED;
+    bool enabled(uint8_t instance) const WARN_IF_UNUSED;
 
     // returns true if all backends are communicating with the motor
-    bool healthy();
-    bool healthy(uint8_t instance);
+    bool healthy() WARN_IF_UNUSED;
+    bool healthy(uint8_t instance) WARN_IF_UNUSED;
 
     // run pre-arm check.  returns false on failure and fills in failure_msg
     // any failure_msg returned will not include a prefix
@@ -81,7 +81,7 @@ public:
     // get latest battery status info.  returns true on success and populates arguments
     // instance is normally 0 or 1, if invalid instances are provided the first instance is used
     bool get_batt_info(uint8_t instance, float &voltage, float &current_amps, float &temp_C, uint8_t &pct_remaining) const WARN_IF_UNUSED;
-    bool get_batt_capacity_Ah(uint8_t instance, uint16_t &amp_hours) const;
+    bool get_batt_capacity_Ah(uint8_t instance, uint16_t &amp_hours) const WARN_IF_UNUSED;
 
     // parameter var table
     static const struct AP_Param::GroupInfo var_info[];

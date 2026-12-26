@@ -94,7 +94,7 @@ private:
     // battery resistance reference value in Ohms
     float default_battery_resistance_ohm = 0.01;
     void update_battery() override;
-    bool battery_is_empty() { return battery_voltage < 0.5f; };
+    bool battery_is_empty() WARN_IF_UNUSED { return battery_voltage < 0.5f; };
     
 };
 

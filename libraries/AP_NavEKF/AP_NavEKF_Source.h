@@ -81,18 +81,18 @@ public:
     SourceZ getPosZSource(uint8_t core_index) const;
 
     // set position, velocity and yaw sources to either 0=primary, 1=secondary, 2=tertiary, returning false if not selected
-    bool setPosVelYawSourceSet(SourceSetSelection source_set_idx);
+    bool setPosVelYawSourceSet(SourceSetSelection source_set_idx) WARN_IF_UNUSED;
 
     // get/set velocity source
     SourceXY getVelXYSource(uint8_t core_index) const { return _source_set[getActiveSourceSet(core_index)].velxy; }
     SourceZ getVelZSource(uint8_t core_index) const { return _source_set[getActiveSourceSet(core_index)].velz; }
 
     // true/false of whether velocity source should be used
-    bool useVelXYSource(SourceXY velxy_source, uint8_t core_index) const;
-    bool useVelZSource(SourceZ velz_source, uint8_t core_index) const;
+    bool useVelXYSource(SourceXY velxy_source, uint8_t core_index) const WARN_IF_UNUSED;
+    bool useVelZSource(SourceZ velz_source, uint8_t core_index) const WARN_IF_UNUSED;
 
     // true if a velocity source is configured
-    bool haveVelZSource(uint8_t core_index) const;
+    bool haveVelZSource(uint8_t core_index) const WARN_IF_UNUSED;
 
     // get yaw source
     SourceYaw getYawSource(uint8_t core_index) const;
@@ -106,29 +106,29 @@ public:
     bool usingGPS(uint8_t core_index) const;
 
     // true if source parameters have been configured (used for parameter conversion)
-    bool configured();
+    bool configured() WARN_IF_UNUSED;
 
     // mark parameters as configured (used to ensure parameter conversion is only done once)
     void mark_configured();
 
     // returns false if we fail arming checks, in which case the buffer will be populated with a failure message
     // requires_position should be true if horizontal position configuration should be checked
-    bool pre_arm_check(bool requires_position, char *failure_msg, uint8_t failure_msg_len) const;
+    bool pre_arm_check(bool requires_position, char *failure_msg, uint8_t failure_msg_len) const WARN_IF_UNUSED;
 
     // return true if ext nav is enabled on any source
-    bool ext_nav_enabled(void) const;
+    bool ext_nav_enabled(void) const WARN_IF_UNUSED;
 
     // return true if GPS yaw is enabled on any source
-    bool gps_yaw_enabled(void) const;
+    bool gps_yaw_enabled(void) const WARN_IF_UNUSED;
 
     // return true if wheel encoder is enabled on any source
-    bool wheel_encoder_enabled(void) const;
+    bool wheel_encoder_enabled(void) const WARN_IF_UNUSED;
 
     // returns active source set 
     uint8_t get_active_source_set() const;
 
     // returns true if each core uses its own source set (SRC_PER_CORE option)
-    bool source_per_core_enabled() const { return option_is_set(SourceOptions::SRC_PER_CORE); }
+    bool source_per_core_enabled() const WARN_IF_UNUSED { return option_is_set(SourceOptions::SRC_PER_CORE); }
 
     static const struct AP_Param::GroupInfo var_info[];
 
@@ -144,7 +144,7 @@ private:
     } _source_set[AP_NAKEKF_SOURCE_SET_MAX];
 
     // helper to check if an option parameter bit has been set
-    bool option_is_set(SourceOptions option) const { return (_options.get() & int16_t(option)) != 0; }
+    bool option_is_set(SourceOptions option) const WARN_IF_UNUSED { return (_options.get() & int16_t(option)) != 0; }
 
     AP_UInt16 _options;      // source options bitmask
 

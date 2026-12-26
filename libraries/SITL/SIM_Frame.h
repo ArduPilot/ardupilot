@@ -81,7 +81,7 @@ public:
     float get_model_batt_resistance_ohm(void) const { return model.refBatRes; }
 
     // returns true once when the battery model values have changed
-    bool battery_changed(void);
+    bool battery_changed(void) WARN_IF_UNUSED;
     
 private:
     /*

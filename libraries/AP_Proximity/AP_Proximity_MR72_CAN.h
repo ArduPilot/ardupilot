@@ -22,7 +22,7 @@ public:
     void update() override;
 
     // handler for incoming frames. Return true if consumed
-    bool handle_frame(AP_HAL::CANFrame &frame);
+    bool handle_frame(AP_HAL::CANFrame &frame) WARN_IF_UNUSED;
 
     // parse a distance message from CAN frame
     bool parse_distance_message(AP_HAL::CANFrame &frame);

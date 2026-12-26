@@ -34,17 +34,17 @@ public:
     AP_GPS_DroneCAN(AP_GPS &_gps, AP_GPS::Params &_params, AP_GPS::GPS_State &_state, AP_GPS::GPS_Role role);
     ~AP_GPS_DroneCAN();
 
-    bool read() override;
+    bool read() override WARN_IF_UNUSED;
 
-    bool is_healthy(void) const override;
+    bool is_healthy(void) const override WARN_IF_UNUSED;
 
-    bool logging_healthy(void) const override;
+    bool logging_healthy(void) const override WARN_IF_UNUSED;
 
-    bool is_configured(void) const override;
+    bool is_configured(void) const override WARN_IF_UNUSED;
 
     const char *name() const override { return _name; }
 
-    static bool subscribe_msgs(AP_DroneCAN* ap_dronecan);
+    static bool subscribe_msgs(AP_DroneCAN* ap_dronecan) WARN_IF_UNUSED;
     static AP_GPS_Backend* probe(AP_GPS &_gps, AP_GPS::GPS_State &_state);
 
     static void handle_fix2_msg_trampoline(AP_DroneCAN *ap_dronecan, const CanardRxTransfer& transfer, const uavcan_equipment_gnss_Fix2& msg);
@@ -56,18 +56,18 @@ public:
     static void handle_moving_baseline_msg_trampoline(AP_DroneCAN *ap_dronecan, const CanardRxTransfer& transfer, const ardupilot_gnss_MovingBaselineData& msg);
     static void handle_relposheading_msg_trampoline(AP_DroneCAN *ap_dronecan, const CanardRxTransfer& transfer, const ardupilot_gnss_RelPosHeading& msg);
 #endif
-    static bool inter_instance_pre_arm_checks(char failure_msg[], uint16_t failure_msg_len);
+    static bool inter_instance_pre_arm_checks(char failure_msg[], uint16_t failure_msg_len) WARN_IF_UNUSED;
     void inject_data(const uint8_t *data, uint16_t len) override;
 
-    bool get_error_codes(uint32_t &error_codes) const override { error_codes = error_code; return seen_status; };
+    bool get_error_codes(uint32_t &error_codes) const override WARN_IF_UNUSED { error_codes = error_code; return seen_status; };
 
 #if GPS_MOVING_BASELINE
-    bool get_RTCMV3(const uint8_t *&data, uint16_t &len) override;
+    bool get_RTCMV3(const uint8_t *&data, uint16_t &len) override WARN_IF_UNUSED;
     void clear_RTCMV3() override;
 #endif
 
 #if AP_DRONECAN_SEND_GPS
-    static bool instance_exists(const AP_DroneCAN* ap_dronecan);
+    static bool instance_exists(const AP_DroneCAN* ap_dronecan) WARN_IF_UNUSED;
 #endif
 
 private:
@@ -83,7 +83,7 @@ private:
     bool requires_save_and_reboot;
 
     // returns true once configuration has finished
-    bool do_config(void);
+    bool do_config(void) WARN_IF_UNUSED;
 
     void handle_fix2_msg(const uavcan_equipment_gnss_Fix2& msg, uint64_t timestamp_usec);
     void handle_aux_msg(const uavcan_equipment_gnss_Auxiliary& msg);
@@ -96,7 +96,7 @@ private:
     void handle_relposheading_msg(const ardupilot_gnss_RelPosHeading& msg, uint8_t node_id);
 #endif
 
-    static bool take_registry();
+    static bool take_registry() WARN_IF_UNUSED;
     static void give_registry();
     static AP_GPS_DroneCAN* get_dronecan_backend(AP_DroneCAN* ap_dronecan, uint8_t node_id);
 
@@ -141,8 +141,8 @@ private:
     FUNCTOR_DECLARE(param_float_cb, bool, AP_DroneCAN*, const uint8_t, const char*, float &);
     FUNCTOR_DECLARE(param_save_cb, void, AP_DroneCAN*, const uint8_t, bool);
 
-    bool handle_param_get_set_response_int(AP_DroneCAN* ap_dronecan, const uint8_t node_id, const char* name, int32_t &value);
-    bool handle_param_get_set_response_float(AP_DroneCAN* ap_dronecan, const uint8_t node_id, const char* name, float &value);
+    bool handle_param_get_set_response_int(AP_DroneCAN* ap_dronecan, const uint8_t node_id, const char* name, int32_t &value) WARN_IF_UNUSED;
+    bool handle_param_get_set_response_float(AP_DroneCAN* ap_dronecan, const uint8_t node_id, const char* name, float &value) WARN_IF_UNUSED;
     void handle_param_save_response(AP_DroneCAN* ap_dronecan, const uint8_t node_id, bool success);
     void send_rtcm(void);
 
@@ -153,7 +153,7 @@ private:
     } _rtcm_stream;
 
     // returns true if the supplied GPS_Type is a DroneCAN GPS type
-    static bool is_dronecan_gps_type(AP_GPS::GPS_Type type) {
+    static bool is_dronecan_gps_type(AP_GPS::GPS_Type type) WARN_IF_UNUSED {
         return (
             type == AP_GPS::GPS_TYPE_UAVCAN ||
             type == AP_GPS::GPS_TYPE_UAVCAN_RTK_BASE ||

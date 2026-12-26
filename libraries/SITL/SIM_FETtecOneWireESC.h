@@ -61,7 +61,7 @@ public:
 
     static const AP_Param::GroupInfo var_info[];
 
-    bool enabled() const { return _enabled.get(); }
+    bool enabled() const WARN_IF_UNUSED { return _enabled.get(); }
 
     void update_sitl_input_pwm(struct sitl_input &input);
 

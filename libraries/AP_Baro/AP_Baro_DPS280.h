@@ -25,7 +25,7 @@ public:
 
 protected:
     bool init();
-    bool read_calibration(void);
+    bool read_calibration(void) WARN_IF_UNUSED;
     void timer(void);
     void calculate_PT(int32_t UT, int32_t UP, float &pressure, float &temperature);
 

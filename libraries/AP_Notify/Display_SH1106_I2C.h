@@ -28,7 +28,7 @@ protected:
 
 private:
 
-    bool hw_init() override;
+    bool hw_init() override WARN_IF_UNUSED;
 
     void _timer();
 

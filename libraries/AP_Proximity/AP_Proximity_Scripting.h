@@ -19,17 +19,17 @@ public:
     float distance_min_m() const override { return _distance_min; }
 
     // Set max and min range of the sensor. only needs to be set once
-    bool set_distance_min_max(float min, float max) override;
+    bool set_distance_min_max(float min, float max) override WARN_IF_UNUSED;
 
     // get distance upwards in meters. returns true on success
-    bool get_upward_distance(float &distance) const override;
+    bool get_upward_distance(float &distance) const override WARN_IF_UNUSED;
 
     // handle script messages
-    bool handle_script_distance_msg(float dist_m, float yaw_deg, float pitch_deg, bool push_to_boundary) override;
-    bool handle_script_3d_msg(const Vector3f &vec_to_obstacle, bool push_to_boundary) override;
+    bool handle_script_distance_msg(float dist_m, float yaw_deg, float pitch_deg, bool push_to_boundary) override WARN_IF_UNUSED;
+    bool handle_script_3d_msg(const Vector3f &vec_to_obstacle, bool push_to_boundary) override WARN_IF_UNUSED;
 
     // update the temporary (buffer) boundary
-    bool update_virtual_boundary() override;
+    bool update_virtual_boundary() override WARN_IF_UNUSED;
 
 private:
 

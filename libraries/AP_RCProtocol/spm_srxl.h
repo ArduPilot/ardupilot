@@ -494,22 +494,22 @@ typedef struct SrxlDevice
 
 
 // Function prototypes
-bool srxlInitDevice(uint8_t deviceID, uint8_t priority, uint8_t info, uint32_t uid);
-bool srxlInitBus(uint8_t busIndex, uint8_t uart, uint8_t baudSupported);
-bool srxlIsBusMaster(uint8_t busIndex);
+bool srxlInitDevice(uint8_t deviceID, uint8_t priority, uint8_t info, uint32_t uid) WARN_IF_UNUSED;
+bool srxlInitBus(uint8_t busIndex, uint8_t uart, uint8_t baudSupported) WARN_IF_UNUSED;
+bool srxlIsBusMaster(uint8_t busIndex) WARN_IF_UNUSED;
 uint16_t srxlGetTimeoutCount_ms(uint8_t busIndex);
 uint8_t srxlGetDeviceID(uint8_t busIndex);
-bool srxlParsePacket(uint8_t busIndex, uint8_t *packet, uint8_t length);
+bool srxlParsePacket(uint8_t busIndex, uint8_t *packet, uint8_t length) WARN_IF_UNUSED;
 void srxlRun(uint8_t busIndex, int16_t timeoutDelta_ms);
 bool srxlEnterBind(uint8_t bindType, bool broadcast);
-bool srxlSetBindInfo(uint8_t bindType, uint64_t guid, uint32_t uid);
+bool srxlSetBindInfo(uint8_t bindType, uint64_t guid, uint32_t uid) WARN_IF_UNUSED;
 void srxlOnFrameError(uint8_t busIndex);
 SrxlFullID srxlGetTelemetryEndpoint(void);
-bool srxlSetVtxData(SrxlVtxData *pVtxData);
-bool srxlPassThruFwdPgm(uint8_t *pData, uint8_t length);
+bool srxlSetVtxData(SrxlVtxData *pVtxData) WARN_IF_UNUSED;
+bool srxlPassThruFwdPgm(uint8_t *pData, uint8_t length) WARN_IF_UNUSED;
 void srxlSetHoldThreshold(uint8_t countdownReset);
 void srxlClearCommStats(void);
-bool srxlUpdateCommStats(bool isFade);
+bool srxlUpdateCommStats(bool isFade) WARN_IF_UNUSED;
 
 #ifdef __cplusplus
 } // extern "C"

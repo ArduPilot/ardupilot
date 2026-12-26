@@ -51,7 +51,7 @@ public:
     static void clear_all(void);
     static void clear_bus(uint8_t busidx);
     static uint8_t read_sda(uint8_t busidx);
-    static bool check_select_pins(uint8_t check_pins);
+    static bool check_select_pins(uint8_t check_pins) WARN_IF_UNUSED;
     static void set_bus_to_floating(uint8_t busidx);
 };
 
@@ -79,7 +79,7 @@ public:
                   uint8_t *recv, uint32_t recv_len) override;
 
     bool read_registers_multiple(uint8_t first_reg, uint8_t *recv,
-                                 uint32_t recv_len, uint8_t times) override;
+                                 uint32_t recv_len, uint8_t times) override WARN_IF_UNUSED;
 
     /* See AP_HAL::Device::register_periodic_callback() */
     AP_HAL::Device::PeriodicHandle register_periodic_callback(
@@ -100,7 +100,7 @@ public:
 private:
     I2CBus &bus;
     bool _transfer(const uint8_t *send, uint32_t send_len,
-                         uint8_t *recv, uint32_t recv_len);
+                         uint8_t *recv, uint32_t recv_len) WARN_IF_UNUSED;
 
     /* I2C interface #2 */
     uint8_t _retries;

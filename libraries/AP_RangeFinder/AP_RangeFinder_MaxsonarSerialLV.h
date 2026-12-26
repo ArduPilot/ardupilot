@@ -29,7 +29,7 @@ private:
     AP_RangeFinder_MaxsonarSerialLV(RangeFinder::RangeFinder_State &_state, AP_RangeFinder_Params &_params);
 
     // get a reading
-    bool get_reading(float &reading_m) override;
+    bool get_reading(float &reading_m) override WARN_IF_UNUSED;
 
     uint16_t read_timeout_ms() const override { return 500; }
 

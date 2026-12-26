@@ -46,10 +46,10 @@ protected:
     // sensor if it can't init it.
     static AP_Baro_Backend *_probe(AP_Baro &baro, AP_Baro_MS56XX *sensor);
 
-    virtual bool _init();
+    virtual bool _init() WARN_IF_UNUSED;
 
-    bool _read_prom_5611(uint16_t prom[8]);
-    bool _read_prom_5637(uint16_t prom[8]);
+    bool _read_prom_5611(uint16_t prom[8]) WARN_IF_UNUSED;
+    bool _read_prom_5637(uint16_t prom[8]) WARN_IF_UNUSED;
 
     virtual const char *name() const = 0;
     virtual DevTypes devtype() const = 0;
@@ -95,7 +95,7 @@ private:
 
     bool _discard_next;
 
-    virtual bool _read_prom(uint16_t *prom) = 0;
+    virtual bool _read_prom(uint16_t *prom) WARN_IF_UNUSED = 0;
     virtual void _calculate() = 0;
 };
 
@@ -107,7 +107,7 @@ public:
     static AP_Baro_Backend *probe(AP_Baro &baro, AP_HAL::Device &dev);
 protected:
     const char *name() const override { return "MS5607"; }
-    bool _read_prom(uint16_t *prom) override { return _read_prom_5611(prom); }
+    bool _read_prom(uint16_t *prom) override WARN_IF_UNUSED { return _read_prom_5611(prom); }
     DevTypes devtype() const override { return DEVTYPE_BARO_MS5607; }
     void _calculate() override;
 };
@@ -121,7 +121,7 @@ public:
     static AP_Baro_Backend *probe(AP_Baro &baro, AP_HAL::Device &dev);
 protected:
     const char *name() const override { return "MS5611"; }
-    bool _read_prom(uint16_t *prom) override { return _read_prom_5611(prom); }
+    bool _read_prom(uint16_t *prom) override WARN_IF_UNUSED { return _read_prom_5611(prom); }
     DevTypes devtype() const override { return DEVTYPE_BARO_MS5611; }
     void _calculate() override;
 };
@@ -135,7 +135,7 @@ public:
     static AP_Baro_Backend *probe(AP_Baro &baro, AP_HAL::Device &dev);
 protected:
     const char *name() const override { return "MS5637"; }
-    bool _read_prom(uint16_t *prom) override { return _read_prom_5637(prom); }
+    bool _read_prom(uint16_t *prom) override WARN_IF_UNUSED { return _read_prom_5637(prom); }
     DevTypes devtype() const override { return DEVTYPE_BARO_MS5637; }
     void _calculate() override;
 };
@@ -149,9 +149,9 @@ public:
     static AP_Baro_Backend *probe(AP_Baro &baro, AP_HAL::Device &dev);
 protected:
     const char *name() const override { return "MS5837"; }
-    bool _read_prom(uint16_t *prom) override { return _read_prom_5637(prom); }
+    bool _read_prom(uint16_t *prom) override WARN_IF_UNUSED { return _read_prom_5637(prom); }
     DevTypes devtype() const override;
-    bool _init() override;
+    bool _init() override WARN_IF_UNUSED;
     void _calculate() override;
     void _calculate_5837_02ba();
     void _calculate_5837_30ba();

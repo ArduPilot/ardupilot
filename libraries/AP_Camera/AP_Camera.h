@@ -92,7 +92,7 @@ public:
 
     // send a mavlink message; returns false if there was not space to
     // send the message, true otherwise
-    bool send_mavlink_message(class GCS_MAVLINK &link, const enum ap_message id);
+    bool send_mavlink_message(class GCS_MAVLINK &link, const enum ap_message id) WARN_IF_UNUSED;
 
     // send camera information for a specific instance (0-based) to GCS
     void send_camera_information(uint8_t instance, mavlink_channel_t chan);
@@ -143,21 +143,21 @@ public:
     // time_interval_ms must be positive
     // total_num is number of pictures to be taken, -1 means capture forever
     // returns true if at least one camera is successful
-    bool take_multiple_pictures(uint32_t time_interval_ms, int16_t total_num);
-    bool take_multiple_pictures(uint8_t instance, uint32_t time_interval_ms, int16_t total_num);
+    bool take_multiple_pictures(uint32_t time_interval_ms, int16_t total_num) WARN_IF_UNUSED;
+    bool take_multiple_pictures(uint8_t instance, uint32_t time_interval_ms, int16_t total_num) WARN_IF_UNUSED;
 
     // stop capturing multiple image sequence
     void stop_capture();
-    bool stop_capture(uint8_t instance);
+    bool stop_capture(uint8_t instance) WARN_IF_UNUSED;
 
     // start/stop recording video
     // start_recording should be true to start recording, false to stop recording
-    bool record_video(bool start_recording);
-    bool record_video(uint8_t instance, bool start_recording);
+    bool record_video(bool start_recording) WARN_IF_UNUSED;
+    bool record_video(uint8_t instance, bool start_recording) WARN_IF_UNUSED;
 
     // set zoom specified as a rate or percentage
-    bool set_zoom(ZoomType zoom_type, float zoom_value);
-    bool set_zoom(uint8_t instance, ZoomType zoom_type, float zoom_value);
+    bool set_zoom(ZoomType zoom_type, float zoom_value) WARN_IF_UNUSED;
+    bool set_zoom(uint8_t instance, ZoomType zoom_type, float zoom_value) WARN_IF_UNUSED;
 
     // set focus specified as rate, percentage or auto
     // focus in = -1, focus hold = 0, focus out = 1
@@ -167,13 +167,13 @@ public:
     // set tracking to none, point or rectangle (see TrackingType enum)
     // if POINT only p1 is used, if RECTANGLE then p1 is top-left, p2 is bottom-right
     // p1,p2 are in range 0 to 1.  0 is left or top, 1 is right or bottom
-    bool set_tracking(TrackingType tracking_type, const Vector2f& p1, const Vector2f& p2);
-    bool set_tracking(uint8_t instance, TrackingType tracking_type, const Vector2f& p1, const Vector2f& p2);
+    bool set_tracking(TrackingType tracking_type, const Vector2f& p1, const Vector2f& p2) WARN_IF_UNUSED;
+    bool set_tracking(uint8_t instance, TrackingType tracking_type, const Vector2f& p1, const Vector2f& p2) WARN_IF_UNUSED;
 
 #if AP_CAMERA_SET_CAMERA_SOURCE_ENABLED
     // set camera lens as a value from 0 to 5, instance starts from 0
-    bool set_lens(uint8_t lens);
-    bool set_lens(uint8_t instance, uint8_t lens);
+    bool set_lens(uint8_t lens) WARN_IF_UNUSED;
+    bool set_lens(uint8_t instance, uint8_t lens) WARN_IF_UNUSED;
 
     // camera source handling enum.  This is a one-to-one mapping with the CAMERA_SOURCE mavlink enum
     // set_camera_source is functionally the same as set_lens except primary and secondary lenses are specified by type
@@ -184,7 +184,7 @@ public:
         NDVI = 3,
         RGB_WIDEANGLE = 4,
     };
-    bool set_camera_source(uint8_t instance, CameraSource primary_source, CameraSource secondary_source);
+    bool set_camera_source(uint8_t instance, CameraSource primary_source, CameraSource secondary_source) WARN_IF_UNUSED;
 #endif
 
     // set if vehicle is in AUTO mode
@@ -206,10 +206,10 @@ public:
 
     // accessor to allow scripting backend to retrieve state
     // returns true on success and cam_state is filled in
-    bool get_state(uint8_t instance, camera_state_t& cam_state);
+    bool get_state(uint8_t instance, camera_state_t& cam_state) WARN_IF_UNUSED;
 
     // change camera settings not normally used by autopilot
-    bool change_setting(uint8_t instance, CameraSetting setting, float value);
+    bool change_setting(uint8_t instance, CameraSetting setting, float value) WARN_IF_UNUSED;
 #endif
 
 #if AP_CAMERA_INFO_FROM_SCRIPT_ENABLED
@@ -221,7 +221,7 @@ public:
 #endif // AP_CAMERA_INFO_FROM_SCRIPT_ENABLED
 
     // Return true and the relay index if relay camera backend is selected, used for conversion to relay functions
-    bool get_legacy_relay_index(int8_t &index) const;
+    bool get_legacy_relay_index(int8_t &index) const WARN_IF_UNUSED;
 
     // allow threads to lock against AHRS update
     HAL_Semaphore &get_semaphore() { return _rsem; }
@@ -232,7 +232,7 @@ public:
 protected:
 
     // return true if vehicle mode allows trigg dist
-    bool vehicle_mode_ok_for_trigg_dist() const { return (_auto_mode_only == 0) || _is_in_auto_mode; }
+    bool vehicle_mode_ok_for_trigg_dist() const WARN_IF_UNUSED { return (_auto_mode_only == 0) || _is_in_auto_mode; }
 
     // return maximum acceptable vehicle roll angle (in degrees)
     int16_t get_roll_max() const { return _max_roll; }
@@ -257,7 +257,7 @@ private:
     AP_Int16 _max_roll;         // Maximum acceptable roll angle when trigging camera
 
     // Resolve 0 (all/default), 1..6 (legacy slots), or a native component ID.
-    bool resolve_camera_id(float camera_id, uint8_t &instance_id) const;
+    bool resolve_camera_id(float camera_id, uint8_t &instance_id) const WARN_IF_UNUSED;
 
     // check instance number is valid
     AP_Camera_Backend *get_instance(uint8_t instance) const;
@@ -275,7 +275,7 @@ private:
     void send_camera_information(mavlink_channel_t chan);
 
 #if AP_MAVLINK_MSG_VIDEO_STREAM_INFORMATION_ENABLED
-    bool send_video_stream_information(mavlink_channel_t chan);
+    bool send_video_stream_information(mavlink_channel_t chan) WARN_IF_UNUSED;
     struct {
         uint8_t instance;
         uint8_t stream;

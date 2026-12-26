@@ -25,7 +25,7 @@ public:
     void update() override;
 
     // static detection function
-    static bool detect();
+    static bool detect() WARN_IF_UNUSED;
 
 private:
     // send static and dynamic data to ADSB transceiver

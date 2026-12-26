@@ -138,7 +138,7 @@ private:
 
     void reset_axes_done();
     void setup_filters(AxisName axis);
-    bool have_pilot_input() const;
+    bool have_pilot_input() const WARN_IF_UNUSED;
     AxisName get_current_axis() const;
     float get_slew_rate(AxisName axis) const;
     void advance_stage(AxisName axis);

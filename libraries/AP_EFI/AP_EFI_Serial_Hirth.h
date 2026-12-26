@@ -204,8 +204,8 @@ private:
     void check_response();
     void send_request();
     void decode_data();
-    bool send_request_status();
-    bool send_target_values(uint16_t);
+    bool send_request_status() WARN_IF_UNUSED;
+    bool send_target_values(uint16_t) WARN_IF_UNUSED;
     void log_status();
 };
 

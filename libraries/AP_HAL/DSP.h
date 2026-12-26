@@ -97,7 +97,7 @@ public:
     // perform remaining steps of an FFT analysis
     virtual uint16_t fft_analyse(FFTWindowState* state, uint16_t start_bin, uint16_t end_bin, float noise_att_cutoff) = 0;
     // start averaging FFT data
-    bool fft_start_average(FFTWindowState* fft);
+    bool fft_start_average(FFTWindowState* fft) WARN_IF_UNUSED;
     // finish the averaging process
     uint16_t fft_stop_average(FFTWindowState* fft, uint16_t start_bin, uint16_t end_bin, float* peaks);
 
@@ -134,7 +134,7 @@ protected:
     // Jain's estimator
     float calculate_jains_estimator(const FFTWindowState* fft, const float* real_fft, uint16_t k_max);
     // init averaging FFT data
-    bool fft_init_average(FFTWindowState* fft);
+    bool fft_init_average(FFTWindowState* fft) WARN_IF_UNUSED;
 
 #endif // HAL_WITH_DSP
 };

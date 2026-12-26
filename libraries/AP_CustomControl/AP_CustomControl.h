@@ -45,11 +45,11 @@ public:
     void init(void);
 
     // Queried by Plane to determine if controllers need reset.
-    bool needs_reset_roll() { return _reset_roll; }
-    bool needs_reset_pitch() { return _reset_pitch; }
-    bool needs_reset_yaw() {  return _reset_yaw; }
-    bool needs_reset_steer() { return _reset_steer; }
-    bool needs_reset_throttle() { return _reset_throttle; }
+    bool needs_reset_roll() WARN_IF_UNUSED { return _reset_roll; }
+    bool needs_reset_pitch() WARN_IF_UNUSED { return _reset_pitch; }
+    bool needs_reset_yaw() WARN_IF_UNUSED {  return _reset_yaw; }
+    bool needs_reset_steer() WARN_IF_UNUSED { return _reset_steer; }
+    bool needs_reset_throttle() WARN_IF_UNUSED { return _reset_throttle; }
 
     // Write a scaled value to all channels with a function.
     void set_output_scaled(SRV_Channel::Function function, float value);
@@ -113,12 +113,12 @@ private:
  
     void set_controls();
     void clear_reset_flags(void);
-    bool is_safe_to_run(void);
+    bool is_safe_to_run(void) WARN_IF_UNUSED;
     void log_switch(void);
     // zero index controller type param, only use it to access _backend or _backend_var_info array
     uint8_t get_type() { return _controller_type > 0 ? (_controller_type - 1) : 0; };
     // Whether a function or channel of this function has been set in this cycle.
-    bool function_is_set(SRV_Channel::Function);
+    bool function_is_set(SRV_Channel::Function) WARN_IF_UNUSED;
     // Return the index in functions where a function is found, or -1 if not found.
     int8_t get_function_index(SRV_Channel::Function);
     int8_t allocate_function(); // Find an empty slot. Return FUNCTIONS_MAX-1 if all slots are full.

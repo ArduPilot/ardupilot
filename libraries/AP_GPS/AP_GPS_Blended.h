@@ -35,22 +35,22 @@ public:
 
     // pre-arm check of GPS blending.  False if blending is unhealthy,
     // True if healthy or blending is not being used
-    bool is_healthy() const override {
+    bool is_healthy() const override WARN_IF_UNUSED {
         return (_blend_health_counter < 50);
     }
 
-    bool read() override { return true; }
+    bool read() override WARN_IF_UNUSED { return true; }
 
     const char *name() const override { return "Blended"; }
 
-    bool get_lag(float &lag_sec) const override;
+    bool get_lag(float &lag_sec) const override WARN_IF_UNUSED;
     const Vector3f &get_antenna_offset() const {
         return _blended_antenna_offset;
     }
 
     // calculate the blend weight.  Returns true if blend could be
     // calculated, false if not
-    bool calc_weights(void);
+    bool calc_weights(void) WARN_IF_UNUSED;
     // calculate the blended state
     void calc_state(void);
 
@@ -67,7 +67,7 @@ private:
     uint8_t _blend_health_counter;  // 0 = perfectly health, 100 = very unhealthy
 
     AP_GPS::GPS_timing &timing;
-    bool _calc_weights(void);
+    bool _calc_weights(void) WARN_IF_UNUSED;
 };
 
 #endif  // AP_GPS_BLENDED_ENABLED

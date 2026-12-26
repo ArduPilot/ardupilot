@@ -37,33 +37,33 @@ public:
     AP_GPS_FixType highest_supported_status(void) override { return AP_GPS_FixType::RTK_FIXED; }
 
     // Methods
-    bool read() override;
+    bool read() override WARN_IF_UNUSED;
 
     const char *name() const override { return "SBF"; }
 
-    bool is_configured (void) const override;
+    bool is_configured (void) const override WARN_IF_UNUSED;
 
     void broadcast_configuration_failure_reason(void) const override;
 
 #if HAL_GCS_ENABLED
-    bool supports_mavlink_gps_rtk_message(void) const override { return true; };
+    bool supports_mavlink_gps_rtk_message(void) const override WARN_IF_UNUSED { return true; };
 #endif
 
     // get the velocity lag, returns true if the driver is confident in the returned value
-    bool get_lag(float &lag_sec) const override { lag_sec = 0.08f; return true; } ;
+    bool get_lag(float &lag_sec) const override WARN_IF_UNUSED { lag_sec = 0.08f; return true; } ;
 
-    bool is_healthy(void) const override;
+    bool is_healthy(void) const override WARN_IF_UNUSED;
 
-    bool logging_healthy(void) const override;
+    bool logging_healthy(void) const override WARN_IF_UNUSED;
 
-    bool prepare_for_arming(void) override;
+    bool prepare_for_arming(void) override WARN_IF_UNUSED;
 
-    bool get_error_codes(uint32_t &error_codes) const override { error_codes = RxError; return true; };
+    bool get_error_codes(uint32_t &error_codes) const override WARN_IF_UNUSED { error_codes = RxError; return true; };
 
 private:
 
-    bool parse(uint8_t temp);
-    bool process_message();
+    bool parse(uint8_t temp) WARN_IF_UNUSED;
+    bool process_message() WARN_IF_UNUSED;
 
     static const uint8_t SBF_PREAMBLE1 = '$';
     static const uint8_t SBF_PREAMBLE2 = '@';

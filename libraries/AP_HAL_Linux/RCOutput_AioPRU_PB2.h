@@ -54,7 +54,7 @@ private:
     enum output_mode _mode;
     
     void push_internal();
-    bool is_dshot_mode(enum RCOutput::output_mode mode);
+    bool is_dshot_mode(enum RCOutput::output_mode mode) WARN_IF_UNUSED;
     uint16_t create_dshot_packet(const uint16_t value, bool telem_request);
 };
 

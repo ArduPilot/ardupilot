@@ -34,13 +34,13 @@ public:
 private:
     virtual ~AP_Baro_LPS2XH(void) {};
 
-    bool _init(void);
+    bool _init(void) WARN_IF_UNUSED;
     void _timer(void);
     void _update_temperature(void);
     void _update_pressure(void);
-    bool _imu_i2c_init(uint8_t imu_address);
+    bool _imu_i2c_init(uint8_t imu_address) WARN_IF_UNUSED;
 
-    bool _check_whoami(void);
+    bool _check_whoami(void) WARN_IF_UNUSED;
 
     AP_HAL::Device *_dev;
 

@@ -45,12 +45,12 @@ public:
     /* parse a home location string */
     static bool parse_home(const char *home_str,
                            Location &loc,
-                           float &yaw_degrees);
+                           float &yaw_degrees) WARN_IF_UNUSED;
 
     /* lookup a location in locations.txt */
     static bool lookup_location(const char *home_str,
                                 Location &loc,
-                                float &yaw_degrees);
+                                float &yaw_degrees) WARN_IF_UNUSED;
     
     uint8_t get_instance() const { return _instance; }
 

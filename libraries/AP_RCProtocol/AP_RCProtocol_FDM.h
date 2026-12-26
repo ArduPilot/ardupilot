@@ -13,7 +13,7 @@ public:
 
     void update() override;
 
-    bool active() const { return last_input_ms > 0; }
+    bool active() const WARN_IF_UNUSED { return last_input_ms > 0; }
 
 private:
 

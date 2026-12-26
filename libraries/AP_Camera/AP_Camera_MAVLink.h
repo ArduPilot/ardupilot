@@ -33,7 +33,7 @@ public:
     CLASS_NO_COPY(AP_Camera_MAVLink);
 
     // entry point to actually take a picture
-    bool trigger_pic() override;
+    bool trigger_pic() override WARN_IF_UNUSED;
 
     // configure camera
     void configure(float shooting_mode, float shutter_speed, float aperture, float ISO, int32_t exposure_type, int32_t cmd_id, float engine_cutoff_time) override;

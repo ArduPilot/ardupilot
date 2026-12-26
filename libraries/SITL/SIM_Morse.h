@@ -74,9 +74,9 @@ private:
         OUTPUT_PWM=4
     } output_type;
 
-    bool connect_sockets(void);
-    bool parse_sensors(const char *json);
-    bool sensors_receive(void);
+    bool connect_sockets(void) WARN_IF_UNUSED;
+    bool parse_sensors(const char *json) WARN_IF_UNUSED;
+    bool sensors_receive(void) WARN_IF_UNUSED;
     void output_rover_regular(const struct sitl_input &input);
     void output_rover_skid(const struct sitl_input &input);
     void output_quad(const struct sitl_input &input);

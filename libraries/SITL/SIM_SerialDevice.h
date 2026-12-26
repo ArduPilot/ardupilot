@@ -54,13 +54,13 @@ public:
 
     // true if this device is attached to the autopilot via a network
     // socket rather than via a simulated serial port
-    bool is_network_attached() const { return listener != nullptr; }
+    bool is_network_attached() const WARN_IF_UNUSED { return listener != nullptr; }
 
     // move bytes between the network socket and this device.  Does
     // nothing if the device is not attached to a socket
     void network_update();
 #else
-    bool is_network_attached() const { return false; }
+    bool is_network_attached() const WARN_IF_UNUSED { return false; }
 #endif  // AP_SIM_SERIALDEVICE_NETWORK_ENABLED
 
 protected:
@@ -74,7 +74,7 @@ protected:
 
 private:
 
-    bool is_match_baud(void) const;
+    bool is_match_baud(void) const WARN_IF_UNUSED;
 
     // baudrate the autopilot has this device open at; zero if the
     // device is not attached to a simulated serial port

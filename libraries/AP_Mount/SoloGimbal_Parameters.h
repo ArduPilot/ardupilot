@@ -50,8 +50,8 @@ public:
     SoloGimbal_Parameters();
     void reset();
 
-    bool initialized();
-    bool received_all();
+    bool initialized() WARN_IF_UNUSED;
+    bool received_all() WARN_IF_UNUSED;
     void fetch_params();
 
     void get_param(gmb_param_t param, float& value, float def_val = 0.0f);
@@ -70,7 +70,7 @@ public:
 
     float get_K_rate();
     void flash();
-    bool flashing();
+    bool flashing() WARN_IF_UNUSED;
 
     void set_channel(mavlink_channel_t chan) { _chan = chan; }
 

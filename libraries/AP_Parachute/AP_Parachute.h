@@ -51,19 +51,19 @@ public:
     void enabled(bool on_off);
 
     /// enabled - returns true if parachute release is enabled
-    bool enabled() const { return _enabled; }
+    bool enabled() const WARN_IF_UNUSED { return _enabled; }
 
     /// release - release parachute
     void release();
 
     /// released - true if the parachute has been released (or release is in progress)
-    bool released() const { return _released; }
+    bool released() const WARN_IF_UNUSED { return _released; }
 
     /// release_initiated - true if the parachute release sequence has been initiated (may wait before actual release)
-    bool release_initiated() const { return _release_initiated; }
+    bool release_initiated() const WARN_IF_UNUSED { return _release_initiated; }
 
     /// release_in_progress - true if the parachute release sequence is in progress
-    bool release_in_progress() const { return _release_in_progress; }
+    bool release_in_progress() const WARN_IF_UNUSED { return _release_in_progress; }
 
     /// update - shuts off the trigger should be called at about 10hz
     void update();
@@ -82,10 +82,10 @@ public:
     void check_sink_rate();
 
     // check settings are valid
-    bool arming_checks(size_t buflen, char *buffer) const;
+    bool arming_checks(size_t buflen, char *buffer) const WARN_IF_UNUSED;
 
     // Return the relay index that would be used for param conversion to relay functions
-    bool get_legacy_relay_index(int8_t &index) const;
+    bool get_legacy_relay_index(int8_t &index) const WARN_IF_UNUSED;
 
     static const struct AP_Param::GroupInfo        var_info[];
 

@@ -5,6 +5,7 @@
 #pragma once
 
 #include <cstdio>
+#include <AP_Common/AP_Common.h>
 #include <map>
 #include <string>
 #include <vector>
@@ -54,17 +55,17 @@ public:
         value(value &&x) noexcept;
         value &operator=(value &&x) noexcept;
         void swap(value &x) noexcept;
-        template <typename T> bool is() const;
+        template <typename T> bool is() const WARN_IF_UNUSED;
         template <typename T> const T &get() const;
         template <typename T> T &get();
         template <typename T> void set(const T &);
         template <typename T> void set(T &&);
-        bool evaluate_as_boolean() const;
+        bool evaluate_as_boolean() const WARN_IF_UNUSED;
         const value &get(const size_t idx) const;
         const value &get(const std::string &key) const;
 
-        bool contains(const size_t idx) const;
-        bool contains(const std::string &key) const;
+        bool contains(const size_t idx) const WARN_IF_UNUSED;
+        bool contains(const std::string &key) const WARN_IF_UNUSED;
         std::string to_str() const;
 
     private:

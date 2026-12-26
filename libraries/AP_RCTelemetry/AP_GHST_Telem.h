@@ -91,11 +91,11 @@ public:
     const char* get_protocol_string() const { return AP::ghost()->get_protocol_string(); }
 
     // Process a frame from the CRSF protocol decoder
-    static bool process_frame(AP_RCProtocol_GHST::FrameType frame_type, void* data);
+    static bool process_frame(AP_RCProtocol_GHST::FrameType frame_type, void* data) WARN_IF_UNUSED;
     // process any changed settings and schedule for transmission
     void update();
     // get next telemetry data for external consumers of SPort data
-    static bool get_telem_data(AP_RCProtocol_GHST::Frame* frame, bool is_tx_active);
+    static bool get_telem_data(AP_RCProtocol_GHST::Frame* frame, bool is_tx_active) WARN_IF_UNUSED;
 
 private:
 
@@ -109,7 +109,7 @@ private:
     };
 
     // passthrough WFQ scheduler
-    bool is_packet_ready(uint8_t idx, bool queue_empty) override;
+    bool is_packet_ready(uint8_t idx, bool queue_empty) override WARN_IF_UNUSED;
     void process_packet(uint8_t idx) override;
     void setup_custom_telemetry();
     void update_custom_telemetry_rates(const AP_RCProtocol_GHST::RFMode rf_mode);
@@ -122,14 +122,14 @@ private:
     bool process_rf_mode_changes();
     AP_RCProtocol_GHST::RFMode get_rf_mode() const;
     uint16_t get_telemetry_rate() const;
-    bool is_high_speed_telemetry(const AP_RCProtocol_GHST::RFMode rf_mode) const;
+    bool is_high_speed_telemetry(const AP_RCProtocol_GHST::RFMode rf_mode) const WARN_IF_UNUSED;
 
     // setup ready for passthrough operation
     void setup_wfq_scheduler(void) override;
 
     // get next telemetry data for external consumers
-    bool _get_telem_data(AP_RCProtocol_GHST::Frame* data, bool is_tx_active);
-    bool _process_frame(AP_RCProtocol_GHST::FrameType frame_type, void* data);
+    bool _get_telem_data(AP_RCProtocol_GHST::Frame* data, bool is_tx_active) WARN_IF_UNUSED;
+    bool _process_frame(AP_RCProtocol_GHST::FrameType frame_type, void* data) WARN_IF_UNUSED;
 
     TelemetryPayload _telem;
     uint8_t _telem_size;

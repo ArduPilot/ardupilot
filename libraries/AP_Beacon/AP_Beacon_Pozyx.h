@@ -19,7 +19,7 @@ public:
     using AP_Beacon_Backend::AP_Beacon_Backend;
 
     // return true if sensor is basically healthy (we are receiving data)
-    bool healthy() override;
+    bool healthy() override WARN_IF_UNUSED;
 
     // update
     void update() override;

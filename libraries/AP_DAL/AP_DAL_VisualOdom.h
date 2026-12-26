@@ -10,11 +10,11 @@ class AP_DAL_VisualOdom {
 public:
 
     // return VisualOdom health
-    bool healthy() const {
+    bool healthy() const WARN_IF_UNUSED {
         return RVOH.healthy;
     }
 
-    bool enabled() const {
+    bool enabled() const WARN_IF_UNUSED {
         return RVOH.enabled;
     }
 

@@ -39,7 +39,7 @@ public:
     static AP_AIS *get_singleton();
 
     // return true if AIS is enabled
-    bool enabled() const;
+    bool enabled() const WARN_IF_UNUSED;
 
     // Initialize the AIS object and prepare it for use
     void init();
@@ -125,7 +125,7 @@ private:
     void send_to_object_avoidance_database(const struct ais_vehicle_t &vessel);
 
     // Return true if location is valid
-    bool check_location(int32_t lat, int32_t lng) const;
+    bool check_location(int32_t lat, int32_t lng) const WARN_IF_UNUSED;
 
     // removed the given index from the AIVDM buffer shift following elements
     void buffer_shift(uint8_t i);

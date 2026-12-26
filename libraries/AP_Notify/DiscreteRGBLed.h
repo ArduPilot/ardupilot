@@ -30,7 +30,7 @@ public:
     bool init(void) override;
 
 protected:
-    bool hw_set_rgb(uint8_t red, uint8_t green, uint8_t blue) override;
+    bool hw_set_rgb(uint8_t red, uint8_t green, uint8_t blue) override WARN_IF_UNUSED;
 
 private:
     AP_HAL::DigitalSource *red_pin;

@@ -62,11 +62,11 @@ private:
         OUTPUT_PWM=4
     } output_type;
 
-    bool connect_sockets(void);
+    bool connect_sockets(void) WARN_IF_UNUSED;
     static const char *find_key(const char *p, const char *key, const char *end);
-    bool parse_sensors(const char *json);
+    bool parse_sensors(const char *json) WARN_IF_UNUSED;
     void parse_error(const char *fmt, ...) FMT_PRINTF(2, 3);
-    bool sensors_receive(void);
+    bool sensors_receive(void) WARN_IF_UNUSED;
     void send_frame(const char *buf, size_t len);
     void output_rover(const struct sitl_input &input);
     void output_quad(const struct sitl_input &input);

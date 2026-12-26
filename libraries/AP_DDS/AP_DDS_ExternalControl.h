@@ -11,12 +11,12 @@ class AP_DDS_External_Control
 public:
     // REP-147 Goal Interface Global Position Control
     // https://ros.org/reps/rep-0147.html#goal-interface
-    static bool handle_global_position_control(ardupilot_msgs_msg_GlobalPosition& cmd_pos);
-    static bool handle_velocity_control(geometry_msgs_msg_TwistStamped& cmd_vel);
+    static bool handle_global_position_control(ardupilot_msgs_msg_GlobalPosition& cmd_pos) WARN_IF_UNUSED;
+    static bool handle_velocity_control(geometry_msgs_msg_TwistStamped& cmd_vel) WARN_IF_UNUSED;
     static bool arm(AP_Arming::Method method, bool do_arming_checks);
     static bool disarm(AP_Arming::Method method, bool do_disarm_checks);
 
 private:
-    static bool convert_alt_frame(const uint8_t frame_in,  Location::AltFrame& frame_out);
+    static bool convert_alt_frame(const uint8_t frame_in,  Location::AltFrame& frame_out) WARN_IF_UNUSED;
 };
 #endif // AP_DDS_ENABLED

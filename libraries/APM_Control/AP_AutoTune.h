@@ -122,7 +122,7 @@ private:
     // update rmax and tau towards target
     void update_rmax();
 
-    bool has_option(Options option) {
+    bool has_option(Options option) WARN_IF_UNUSED {
         return (aparm.autotune_options.get() & uint32_t(1<<uint32_t(option))) != 0;
     }
 

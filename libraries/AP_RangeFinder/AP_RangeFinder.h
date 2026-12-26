@@ -258,7 +258,7 @@ public:
     }
 
     // prearm checks
-    bool prearm_healthy(char *failure_msg, const uint8_t failure_msg_len) const;
+    bool prearm_healthy(char *failure_msg, const uint8_t failure_msg_len) const WARN_IF_UNUSED;
 
     // detect and initialise any available rangefinders
     void init(enum Rotation orientation_default);
@@ -275,7 +275,7 @@ public:
     void handle_msp(const MSP::msp_rangefinder_data_message_t &pkt);
 #endif
     // return true if we have a range finder with the specified orientation
-    bool has_orientation(enum Rotation orientation) const;
+    bool has_orientation(enum Rotation orientation) const WARN_IF_UNUSED;
 
     // find first range finder instance with the specified orientation
     AP_RangeFinder_Backend *find_instance(enum Rotation orientation) const;
@@ -317,13 +317,13 @@ public:
     float ground_clearance_orient(enum Rotation orientation) const;
     MAV_DISTANCE_SENSOR get_mav_distance_sensor_type_orient(enum Rotation orientation) const;
     RangeFinder::Status status_orient(enum Rotation orientation) const;
-    bool has_data_orient(enum Rotation orientation) const;
+    bool has_data_orient(enum Rotation orientation) const WARN_IF_UNUSED;
     uint8_t range_valid_count_orient(enum Rotation orientation) const;
     const Vector3f &get_pos_offset_orient(enum Rotation orientation) const;
     uint32_t last_reading_ms(enum Rotation orientation) const;
 
     // get temperature reading in C.  returns true on success and populates temp argument
-    bool get_temp(enum Rotation orientation, float &temp) const;
+    bool get_temp(enum Rotation orientation, float &temp) const WARN_IF_UNUSED;
 
 #if AP_TEMPERATURE_SENSOR_ENABLED
     // set an externally-measured temperature (C) for a rangefinder instance.

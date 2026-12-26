@@ -37,10 +37,10 @@ public:
     virtual bool init(void) = 0;
 
     // init - reset radio
-    virtual bool reset(void) = 0;
+    virtual bool reset(void) WARN_IF_UNUSED = 0;
 
     // send a packet
-    virtual bool send(const uint8_t *pkt, uint16_t len) = 0;
+    virtual bool send(const uint8_t *pkt, uint16_t len) WARN_IF_UNUSED = 0;
 
     // start bind process as a receiver
     virtual void start_recv_bind(void) = 0;
@@ -83,7 +83,7 @@ protected:
         return (uint8_t)radio.debug_level.get();
     }
 
-    bool get_disable_crc(void) const
+    bool get_disable_crc(void) const WARN_IF_UNUSED
     {
         return (bool)radio.disable_crc.get();
     }
@@ -108,7 +108,7 @@ protected:
         return radio.tx_pps_chan;
     }
 
-    bool get_telem_enable(void) const
+    bool get_telem_enable(void) const WARN_IF_UNUSED
     {
         return radio.telem_enable.get() > 0;
     }

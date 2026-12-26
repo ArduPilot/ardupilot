@@ -63,10 +63,10 @@ private:
     using AP_RangeFinder_Backend_Serial::AP_RangeFinder_Backend_Serial;
 
     // get a reading
-    bool get_reading(float &reading_m) override;
+    bool get_reading(float &reading_m) override WARN_IF_UNUSED;
 
     // CRC16
-    bool CRC16(uint8_t *aBuffer, uint8_t aLength, bool aCheck);
+    bool CRC16(uint8_t *aBuffer, uint8_t aLength, bool aCheck) WARN_IF_UNUSED;
 
     // parse a response message from ModBus
     LeddarOne_Status parse_response(uint8_t &number_detections);

@@ -33,9 +33,9 @@ public:
 
     using AP_GPS_Backend::AP_GPS_Backend;
 
-    bool read() override;
+    bool read() override WARN_IF_UNUSED;
 
-    static bool _detect(struct MAV_detect_state &state, uint8_t data);
+    static bool _detect(struct MAV_detect_state &state, uint8_t data) WARN_IF_UNUSED;
 
     void handle_msg(const mavlink_message_t &msg) override;
 

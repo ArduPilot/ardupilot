@@ -73,7 +73,7 @@ public:
                                                 // Return values
                                                 float       &distance_m,
                                                 OAObstacle  &any_obstacle
-                                                ) const;
+                                                ) const WARN_IF_UNUSED;
 
     // As find_threats(), but fences only - never masked by a moving obstacle (ADS-B/
     // MAVLink traffic, AP_OADatabase objects) that happens to be closer along the same
@@ -84,12 +84,12 @@ public:
                                                 // Return values
                                                 float       &distance_m,
                                                 OAObstacle  &any_obstacle
-                                                ) const;
+                                                ) const WARN_IF_UNUSED;
 
     bool find_aircraft(const Location &vehicle_loc, const float lookahead_m, const float vertical_lookahead_m,
                                     float       &distance_m,
                                     OAObstacle  &aircraft_obstacle
-                            ) const;
+                            ) const WARN_IF_UNUSED;
 
     // As find_threats(), but AP_Avoidance (ADS-B/MAVLink) contacts only, and excluding one
     // specific contact by its src_id. For re-checking whether a DIFFERENT contact is still a
@@ -101,7 +101,7 @@ public:
                                                 // Return values
                                                 float       &distance_m,
                                                 OAObstacle  &any_obstacle
-                                                ) const;
+                                                ) const WARN_IF_UNUSED;
 
     // closest distance (metres) from a location to the nearest fence boundary edge.  For Lua so
     // the AVOIDING message can report a real distance to a fence obstacle (which, unlike ADS-B
@@ -110,7 +110,7 @@ public:
     // distance belongs to the same kind of fence the message names; pass 0 (GENERAL) or any
     // non-fence value to search all polygon/circle fences.  Returns true and sets distance_m if a
     // matching polygon/circle fence is found, false otherwise.
-    bool fence_distance(const Location &loc, uint8_t fence_type, float &distance_m) const;
+    bool fence_distance(const Location &loc, uint8_t fence_type, float &distance_m) const WARN_IF_UNUSED;
 
 
 private:

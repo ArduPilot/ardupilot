@@ -128,7 +128,7 @@ protected:
     enum class LoiterOption {
         COORDINATED_TURN_ENABLED    = (1U << 0),    // Enable Coordinated Turn
     };
-    bool loiter_option_is_set(LoiterOption option) const;
+    bool loiter_option_is_set(LoiterOption option) const WARN_IF_UNUSED;
 
     // loiter controller internal variables
     Vector2f    _desired_accel_ne_mss;      // Pilot-requested horizontal acceleration in m/s² (after smoothing), in the NE (horizontal) frame.

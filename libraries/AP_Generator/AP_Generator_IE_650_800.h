@@ -27,7 +27,7 @@ private:
     void set_failsafe_mask(uint32_t err_in);
 
     // Check if we have received an error code and populate message with error code
-    bool check_for_err_code(char* msg_txt, uint8_t msg_len) const override;
+    bool check_for_err_code(char* msg_txt, uint8_t msg_len) const override WARN_IF_UNUSED;
 
     // IE 650/800 W error codes
     // Note: The error codes for this unit are defined as a bitmask

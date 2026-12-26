@@ -73,7 +73,7 @@ public:
         return _singleton;
     }
 
-    bool enabled() { return _enable; }
+    bool enabled() WARN_IF_UNUSED { return _enable; }
 
     // check that everything is OK
     void check(uint32_t last_valid_rc_ms);
@@ -83,10 +83,10 @@ public:
     void heartbeat(void);
 
     //return true if we should jump to _wp_comms_hold
-    bool should_use_comms_hold(void);
+    bool should_use_comms_hold(void) WARN_IF_UNUSED;
 
     // return true if we are terminating (deliberately crashing the vehicle)
-    bool should_crash_vehicle(void);
+    bool should_crash_vehicle(void) WARN_IF_UNUSED;
 
     // enables or disables a GCS based termination, returns true if AFS is in the desired termination state
     bool gcs_terminate(bool should_terminate, const char *reason);
@@ -97,7 +97,7 @@ public:
     // for holding parameters
     static const struct AP_Param::GroupInfo var_info[];
 
-    bool terminating_vehicle_via_landing() const {
+    bool terminating_vehicle_via_landing() const WARN_IF_UNUSED {
         return _terminate_action == TERMINATE_ACTION_LAND;
     };
 
@@ -162,7 +162,7 @@ protected:
     bool _have_first_location;
     uint32_t _term_range_notice_ms;
 
-    bool check_altlimit(void);
+    bool check_altlimit(void) WARN_IF_UNUSED;
 
 private:
     static AP_AdvancedFailsafe *_singleton;
@@ -176,11 +176,11 @@ private:
         GCS_FS_ALL_AUTONOMOUS_MODES = (1U<<1),
         CONTINUE_IF_ALREADY_IN_RETURN_PATH = (1U<<2),
     };
-    bool option_is_set(Option option) const {
+    bool option_is_set(Option option) const WARN_IF_UNUSED {
         return (options.get() & int16_t(option)) != 0;
     }
 
-    bool gps_altitude_ok() const;
+    bool gps_altitude_ok() const WARN_IF_UNUSED;
 };
 
 namespace AP {

@@ -57,7 +57,7 @@ private:
                         enum Rotation rotation);
 
     void _dump_registers();
-    bool _check_whoami();
+    bool _check_whoami() WARN_IF_UNUSED;
     void timer();
     bool init();
 

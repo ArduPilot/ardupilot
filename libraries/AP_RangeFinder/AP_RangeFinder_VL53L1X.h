@@ -1253,10 +1253,10 @@ private:
     void timer();
 
     // check sensor ID
-    bool check_id(void);
+    bool check_id(void) WARN_IF_UNUSED;
 
     // get a reading
-    bool get_reading(uint16_t &reading_cm);
+    bool get_reading(uint16_t &reading_cm) WARN_IF_UNUSED;
     AP_HAL::OwnPtr<AP_HAL::I2CDevice> dev;
 
     // value used in measurement timing budget calculations
@@ -1285,7 +1285,7 @@ private:
     bool write_register(uint16_t reg, uint8_t value) WARN_IF_UNUSED;
     bool write_register16(uint16_t reg, uint16_t value) WARN_IF_UNUSED;
     bool write_register32(uint16_t reg, uint32_t value) WARN_IF_UNUSED;
-    bool dataReady(void);
+    bool dataReady(void) WARN_IF_UNUSED;
     bool reset(void) WARN_IF_UNUSED;
     bool setDistanceMode(DistanceMode distance_mode) WARN_IF_UNUSED;
     bool setMeasurementTimingBudget(uint32_t budget_us) WARN_IF_UNUSED;
@@ -1296,7 +1296,7 @@ private:
     uint32_t timeoutMclksToMicroseconds(uint32_t timeout_mclks, uint32_t macro_period_us);
     uint32_t timeoutMicrosecondsToMclks(uint32_t timeout_us, uint32_t macro_period_us);
     uint32_t calcMacroPeriod(uint8_t vcsel_period) const;
-    bool setupManualCalibration(void);
+    bool setupManualCalibration(void) WARN_IF_UNUSED;
 };
 
 #endif  // AP_RANGEFINDER_VL53L1X_ENABLED

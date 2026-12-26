@@ -63,7 +63,7 @@ void crashdump_sd_invalidate(void);
 /*
   return true if SD crash dump is ready to use
  */
-bool crashdump_sd_ready(void);
+bool crashdump_sd_ready(void) WARN_IF_UNUSED;
 
 /*
   update cached SD crash dump state from a non-main thread
@@ -79,7 +79,7 @@ uint32_t crashdump_sd_max_size(void);
   called from CrashCatcher to start a dump to SD. Returns true if
   dump can proceed.
  */
-bool crashdump_sd_start(void);
+bool crashdump_sd_start(void) WARN_IF_UNUSED;
 
 /*
   write data to the SD crash dump. Called from fault handler context.
@@ -87,7 +87,7 @@ bool crashdump_sd_start(void);
  */
 bool crashdump_sd_write(const void *data,
                         CrashCatcherElementSizes element_size,
-                        size_t element_count);
+                        size_t element_count) WARN_IF_UNUSED;
 
 /*
   finish the SD crash dump, writing any remaining buffered data and
@@ -103,7 +103,7 @@ uint32_t crashdump_sd_dump_size(void);
 
 #if AP_CRASHDUMP_FLASH_ENABLED
 /* Flash backend calls made by the common CrashCatcher callbacks. */
-bool crashdump_flash_start(const CrashCatcherInfo *info);
+bool crashdump_flash_start(const CrashCatcherInfo *info) WARN_IF_UNUSED;
 const CrashCatcherMemoryRegion *crashdump_flash_memory_regions(bool active);
 void crashdump_flash_write(const void *memory,
                            CrashCatcherElementSizes element_size,

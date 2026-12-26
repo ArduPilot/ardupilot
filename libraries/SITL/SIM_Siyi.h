@@ -67,7 +67,7 @@ protected:
             checksum = calculate_checksum();
         }
 
-        bool response_requested() const { return (ctrl & 0x1) == 0x1; }
+        bool response_requested() const WARN_IF_UNUSED { return (ctrl & 0x1) == 0x1; }
     };
 
     // message ids

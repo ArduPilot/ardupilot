@@ -28,7 +28,7 @@ public:
     virtual ~AP_ADSB_Backend(void) {}
 
     // static detection function
-    static bool detect();
+    static bool detect() WARN_IF_UNUSED;
 
     virtual void update() = 0;
 

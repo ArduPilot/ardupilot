@@ -43,18 +43,18 @@ public:
     // virtual destructor to reduce compiler warnings
     virtual ~AP_BattMonitor_SMBus() {}
 
-    bool has_cell_voltages() const override { return _has_cell_voltages; }
+    bool has_cell_voltages() const override WARN_IF_UNUSED { return _has_cell_voltages; }
 
-    bool has_temperature() const override { return _has_temperature; }
+    bool has_temperature() const override WARN_IF_UNUSED { return _has_temperature; }
 
     // all smart batteries are expected to provide current
-    bool has_current() const override { return true; }
+    bool has_current() const override WARN_IF_UNUSED { return true; }
 
     // don't allow reset of remaining capacity for SMBus
-    bool reset_remaining(float percentage) override { return false; }
+    bool reset_remaining(float percentage) override WARN_IF_UNUSED { return false; }
 
     // return true if cycle count can be provided and fills in cycles argument
-    bool get_cycle_count(uint16_t &cycles) const override;
+    bool get_cycle_count(uint16_t &cycles) const override WARN_IF_UNUSED;
 
     virtual void init(void) override;
 
@@ -86,7 +86,7 @@ protected:
 
      // read word from register
      // returns true if read was successful, false if failed
-    bool read_word(uint8_t reg, uint16_t& data) const;
+    bool read_word(uint8_t reg, uint16_t& data) const WARN_IF_UNUSED;
 
     // read_block - returns number of characters read if successful, zero if unsuccessful
     uint8_t read_block(uint8_t reg, uint8_t* data, uint8_t len) const;

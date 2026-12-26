@@ -53,7 +53,7 @@ public:
     /*
      * Currently this function always returns false.
      */
-    bool usb_connected() override;
+    bool usb_connected() override WARN_IF_UNUSED;
 
 protected:
     void _pinMode(unsigned int pin, uint8_t output);

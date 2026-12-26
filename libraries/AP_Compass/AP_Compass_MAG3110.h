@@ -34,9 +34,9 @@ private:
 
     bool init(enum Rotation rotation);
 
-    bool _read_sample();
+    bool _read_sample() WARN_IF_UNUSED;
 
-    bool _hardware_init();
+    bool _hardware_init() WARN_IF_UNUSED;
     void _update();
 
     AP_HAL::Device *_dev;

@@ -63,7 +63,7 @@ public:
     void            reset() override { reset(false); }
 
     // return true if yaw has been initialised
-    bool yaw_initialised(void) const {
+    bool yaw_initialised(void) const WARN_IF_UNUSED {
         return have_initial_yaw;
     }
 
@@ -75,36 +75,36 @@ public:
         return _error_yaw;
     }
 
-    bool            use_compass() override;
+    bool            use_compass() override WARN_IF_UNUSED;
 
     // returns false if we fail arming checks, in which case the buffer will be populated with a failure message
     // requires_position should be true if horizontal position configuration should be checked (not used)
-    bool pre_arm_check(bool requires_position, char *failure_msg, uint8_t failure_msg_len) const override {
+    bool pre_arm_check(bool requires_position, char *failure_msg, uint8_t failure_msg_len) const override WARN_IF_UNUSED {
         return true;
     }
 
     // relative-origin functions for fallback in AP_InertialNav
-    bool get_origin(Location &ret) const override;
+    bool get_origin(Location &ret) const override WARN_IF_UNUSED;
 
     // return true if DCM has a yaw source
-    bool yaw_source_available(void) const;
+    bool yaw_source_available(void) const WARN_IF_UNUSED;
 
 private:
 
     // DCM maintains _last_airspeed_TAS in its drift correction; use it
     // directly rather than recomputing from the published velocity:
-    bool synthetic_airspeed_EAS(const Estimates &results, float &airspeed_ret, AirspeedEstimateType &type) override;
+    bool synthetic_airspeed_EAS(const Estimates &results, float &airspeed_ret, AirspeedEstimateType &type) override WARN_IF_UNUSED;
 
     // Get a derivative of the vertical position in m/s which is kinematically consistent with the vertical position is required by some control loops.
     // This is different to the vertical velocity from the EKF which is not always consistent with the vertical position due to the various errors that are being corrected for.
-    bool get_vert_pos_rate_D(float &velocity) const;
+    bool get_vert_pos_rate_D(float &velocity) const WARN_IF_UNUSED;
 
-    bool get_velocity_NED(Vector3f &vec) const;
+    bool get_velocity_NED(Vector3f &vec) const WARN_IF_UNUSED;
     // return a ground velocity estimate in meters/second, in North/East order
     Vector2f groundspeed_vector();
 
     // dead-reckoning support
-    bool get_location(Location &loc) const;
+    bool get_location(Location &loc) const WARN_IF_UNUSED;
 
     // settable parameters
     AP_Float &_kp_yaw;
@@ -129,12 +129,12 @@ private:
     void            matrix_update(void);
     void            normalize(void);
     void            check_matrix(void);
-    bool            renorm(Vector3f const &a, Vector3f &result);
+    bool            renorm(Vector3f const &a, Vector3f &result) WARN_IF_UNUSED;
     void            drift_correction(float deltat);
     void            drift_correction_yaw(void);
     float           yaw_error_compass(class Compass &compass);
-    bool            have_gps(void) const;
-    bool            use_fast_gains(void) const;
+    bool            have_gps(void) const WARN_IF_UNUSED;
+    bool            use_fast_gains(void) const WARN_IF_UNUSED;
     void            backup_attitude(void);
 
     // internal reset function.  Called externally, we never reset the
@@ -180,7 +180,7 @@ private:
      * vehicles while the vehicle is disarmed to avoid the HUD bobbing
      * around while the vehicle is disarmed.
      */
-    bool should_correct_centrifugal() const;
+    bool should_correct_centrifugal() const WARN_IF_UNUSED;
 
     // state to support status reporting
     float _renorm_val_sum;

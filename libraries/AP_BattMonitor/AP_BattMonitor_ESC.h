@@ -36,13 +36,13 @@ public:
     void read() override;
 
     // ESC_Telem provides current info
-    bool has_current() const override { return have_current; };
+    bool has_current() const override WARN_IF_UNUSED { return have_current; };
 
     // ESC_Telem provides temperature info
-    bool has_temperature() const override { return have_temperature; };
+    bool has_temperature() const override WARN_IF_UNUSED { return have_temperature; };
 
     // reset remaining percentage to given value
-    virtual bool reset_remaining(float percentage) override;
+    virtual bool reset_remaining(float percentage) override WARN_IF_UNUSED;
 
     static const struct AP_Param::GroupInfo var_info[];
 

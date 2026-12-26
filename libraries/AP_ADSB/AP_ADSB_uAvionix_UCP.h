@@ -38,7 +38,7 @@ public:
     void update() override;
 
     // static detection function
-    static bool detect();
+    static bool detect() WARN_IF_UNUSED;
 
 private:
 
@@ -49,9 +49,9 @@ private:
     void send_Transponder_Control();
     const char* get_hardware_name(const uint8_t hwId);
 
-    bool hostTransmit(uint8_t *buffer, uint16_t length);
+    bool hostTransmit(uint8_t *buffer, uint16_t length) WARN_IF_UNUSED;
     uint16_t gdl90Transmit(GDL90_TX_MESSAGE &message, const uint16_t length);
-    static bool parseByte(const uint8_t data, GDL90_RX_MESSAGE &msg, GDL90_RX_STATUS &status);
+    static bool parseByte(const uint8_t data, GDL90_RX_MESSAGE &msg, GDL90_RX_STATUS &status) WARN_IF_UNUSED;
 
     struct {
         uint32_t last_msg_ms;

@@ -295,7 +295,7 @@ public:
     };
 
     // return true if AP_Param has been initialised via setup()
-    static bool initialised(void);
+    static bool initialised(void) WARN_IF_UNUSED;
 
     // the 'group_id' of a element of a group is the 18 bit identifier
     // used to distinguish between this element of the group and other
@@ -377,7 +377,7 @@ public:
     /// @param  name            The full name of the variable to be found.
     /// @param  value           A reference to the variable
     /// @return                 true if the variable is found
-    static bool get(const char *name, float &value);
+    static bool get(const char *name, float &value) WARN_IF_UNUSED;
 
     /// set and save a value by name
     ///
@@ -385,7 +385,7 @@ public:
     /// @param  value           The new value
     /// @return                 true if the variable is found
     static bool set_and_save_by_name(const char *name, float value);
-    static bool set_and_save_by_name_ifchanged(const char *name, float value);
+    static bool set_and_save_by_name_ifchanged(const char *name, float value) WARN_IF_UNUSED;
 
     /// Find a variable by index.
     ///
@@ -405,15 +405,15 @@ public:
     /// @param  p               Pointer to variable
     /// @return                 key for variable
     static bool find_key_by_pointer_group(const void *ptr, uint16_t vindex, const struct GroupInfo *group_info,
-                                          ptrdiff_t offset, uint16_t &key);
-    static bool find_key_by_pointer(const void *ptr, uint16_t &key);
+                                          ptrdiff_t offset, uint16_t &key) WARN_IF_UNUSED;
+    static bool find_key_by_pointer(const void *ptr, uint16_t &key) WARN_IF_UNUSED;
 
     /// Find key of top level group variable by pointer
     ///
     ///
     /// @param  p               Pointer to variable
     /// @return                 key for variable
-    static bool find_top_level_key_by_pointer(const void *ptr, uint16_t &key);
+    static bool find_top_level_key_by_pointer(const void *ptr, uint16_t &key) WARN_IF_UNUSED;
 
 
     /// Notify GCS of current parameter value
@@ -455,7 +455,7 @@ public:
     static bool load_all();
 
     // return true if eeprom is full, used for arming check
-    static bool get_eeprom_full(void) {
+    static bool get_eeprom_full(void) WARN_IF_UNUSED {
         return eeprom_full;
     }
 
@@ -494,7 +494,7 @@ public:
     static void         setup_sketch_defaults(void);
 
     // find an old parameter and return it.
-    static bool find_old_parameter(const struct ConversionInfo *info, AP_Param *value);
+    static bool find_old_parameter(const struct ConversionInfo *info, AP_Param *value) WARN_IF_UNUSED;
 
     // convert old vehicle parameters to new object parameters
     static void         convert_old_parameters(const struct ConversionInfo *conversion_table, uint8_t table_size, uint8_t flags=0);
@@ -556,7 +556,7 @@ public:
       is used to find the old value of a parameter that has been
       removed from an object.
     */
-    static bool get_param_by_index(void *obj_ptr, uint32_t idx, ap_var_type old_ptype, void *pvalue);
+    static bool get_param_by_index(void *obj_ptr, uint32_t idx, ap_var_type old_ptype, void *pvalue) WARN_IF_UNUSED;
     
     /// Erase all variables in EEPROM.
     ///
@@ -588,17 +588,17 @@ public:
     static void             check_var_info(void);
 
     // return true if the parameter is configured
-    bool configured(void) const;
+    bool configured(void) const WARN_IF_UNUSED;
 
     // return true if the parameter is read-only
-    bool is_read_only(void) const;
+    bool is_read_only(void) const WARN_IF_UNUSED;
 
     // return the persistent top level key for the ParamToken key
     static uint16_t get_persistent_key(uint16_t key) { return var_info(key).key; }
 
     // returns true if this parameter should be settable via the
     // MAVLink interface:
-    bool allow_set_via_mavlink(uint16_t flags) const;
+    bool allow_set_via_mavlink(uint16_t flags) const WARN_IF_UNUSED;
 
     // count of parameters in tree
     static uint16_t count_parameters(void);
@@ -615,7 +615,7 @@ public:
     }
 
     // check if a given frame type should be included
-    static bool check_frame_type(uint16_t flags);
+    static bool check_frame_type(uint16_t flags) WARN_IF_UNUSED;
 
 #if AP_PARAM_KEY_DUMP
     /// print the value of all variables
@@ -638,9 +638,9 @@ public:
 
 #if AP_PARAM_DYNAMIC_ENABLED
     // allow for dynamically added parameter tables from scripts
-    static bool add_table(uint8_t key, const char *prefix, uint8_t num_params);
-    static bool add_param(uint8_t key, uint8_t param_num, const char *pname, float default_value);
-    static bool load_int32(uint16_t key, uint32_t group_element, int32_t &value);
+    static bool add_table(uint8_t key, const char *prefix, uint8_t num_params) WARN_IF_UNUSED;
+    static bool add_param(uint8_t key, uint8_t param_num, const char *pname, float default_value) WARN_IF_UNUSED;
+    static bool load_int32(uint16_t key, uint32_t group_element, int32_t &value) WARN_IF_UNUSED;
 #endif
 
     static bool load_defaults_file(const char *filename, bool last_pass);
@@ -720,10 +720,10 @@ private:
 
     static void                 check_group_info(const struct GroupInfo *group_info, uint16_t *total_size, 
                                                  uint8_t max_bits, uint8_t prefix_length);
-    static bool                 duplicate_key(uint16_t vindex, uint16_t key);
+    static bool                 duplicate_key(uint16_t vindex, uint16_t key) WARN_IF_UNUSED;
 
-    static bool adjust_group_offset(uint16_t vindex, const struct GroupInfo &group_info, ptrdiff_t &new_offset);
-    static bool get_base(const struct Info &info, ptrdiff_t &base);
+    static bool adjust_group_offset(uint16_t vindex, const struct GroupInfo &group_info, ptrdiff_t &new_offset) WARN_IF_UNUSED;
+    static bool get_base(const struct Info &info, ptrdiff_t &base) WARN_IF_UNUSED;
 
     /// get group_info pointer based on flags
     static const struct GroupInfo *get_group_info(const struct GroupInfo &ginfo);
@@ -770,14 +770,14 @@ private:
                                     uint16_t vindex,
                                     ptrdiff_t group_offset,
                                     const struct GroupInfo *group_info,
-                                    FoundParamInfo &found_param);
+                                    FoundParamInfo &found_param) WARN_IF_UNUSED;
     static void                 write_sentinel(uint16_t ofs);
     static uint16_t             get_key(const Param_header &phdr);
     static void                 set_key(Param_header &phdr, uint16_t key);
-    static bool                 is_sentinel(const Param_header &phrd);
+    static bool                 is_sentinel(const Param_header &phrd) WARN_IF_UNUSED;
     static bool                 scan(
                                     const struct Param_header *phdr,
-                                    uint16_t *pofs);
+                                    uint16_t *pofs) WARN_IF_UNUSED;
     static void                 eeprom_write_check(
                                     const void *ptr,
                                     uint16_t ofs,
@@ -798,14 +798,14 @@ private:
     static float get_default_value(const AP_Param *object_ptr, const struct GroupInfo &info);
     static float get_default_value(const AP_Param *object_ptr, const struct Info &info);
 
-    static bool parse_param_line(char *line, char **vname, float &value, bool &read_only);
+    static bool parse_param_line(char *line, char **vname, float &value, bool &read_only) WARN_IF_UNUSED;
 
     /*
       load a parameter defaults file. This happens as part of load_all()
      */
-    static bool count_defaults_in_file(const char *filename, uint16_t &num_defaults);
-    static bool count_param_defaults(const volatile char *ptr, int32_t length, uint16_t &count);
-    static bool read_param_defaults_file(const char *filename, bool last_pass, uint16_t &idx, bool &done_all);
+    static bool count_defaults_in_file(const char *filename, uint16_t &num_defaults) WARN_IF_UNUSED;
+    static bool count_param_defaults(const volatile char *ptr, int32_t length, uint16_t &count) WARN_IF_UNUSED;
+    static bool read_param_defaults_file(const char *filename, bool last_pass, uint16_t &idx, bool &done_all) WARN_IF_UNUSED;
 
     // load a defaults.parm using AP_FileSystem:
     static void load_defaults_file_from_filesystem(const char *filename, bool lastpass);
@@ -818,21 +818,21 @@ private:
     /*
       load defaults from embedded parameters
      */
-    static bool count_embedded_param_defaults(uint16_t &count);
+    static bool count_embedded_param_defaults(uint16_t &count) WARN_IF_UNUSED;
     static void load_embedded_param_defaults(bool last_pass);
 
     // return true if the parameter is configured in the defaults file
-    bool configured_in_defaults_file(bool &read_only) const;
+    bool configured_in_defaults_file(bool &read_only) const WARN_IF_UNUSED;
 
     // return true if the parameter is configured in EEPROM/FRAM
-    bool configured_in_storage(void) const;
+    bool configured_in_storage(void) const WARN_IF_UNUSED;
 
     /*
       convert width of a parameter, allowing update to wider scalar
       values without changing the parameter indexes. This will return
       true if the parameter was converted from an old parameter value
     */
-    bool _convert_parameter_width(ap_var_type old_ptype, float scale_factor, bool bitmask);
+    bool _convert_parameter_width(ap_var_type old_ptype, float scale_factor, bool bitmask) WARN_IF_UNUSED;
 
     // send a parameter to all GCS instances
     void send_parameter(const char *name, enum ap_var_type param_header_type, uint8_t idx) const;
@@ -848,7 +848,7 @@ private:
 
     // true if _parameter_count is the count of the parameters as they
     // are now; the caller holds _count_sem
-    static bool count_is_current(void) {
+    static bool count_is_current(void) WARN_IF_UNUSED {
         return _parameter_count != 0 && _count_marker == _count_marker_done;
     }
 

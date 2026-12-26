@@ -41,7 +41,7 @@ public:
     // return a correction factor used to display angles correctly
     float get_aspect_ratio_correction() const override;
 
-    bool is_compatible_with_backend_type(AP_OSD::osd_types type) const override {
+    bool is_compatible_with_backend_type(AP_OSD::osd_types type) const override WARN_IF_UNUSED {
         switch(type) {
         case AP_OSD::osd_types::OSD_MAX7456:
         case AP_OSD::osd_types::OSD_SITL:
@@ -68,9 +68,9 @@ private:
 
     bool update_font();
 
-    bool check_font_char(uint8_t chr, const uint8_t* font_data);
+    bool check_font_char(uint8_t chr, const uint8_t* font_data) WARN_IF_UNUSED;
 
-    bool update_font_char(uint8_t chr, const uint8_t* font_data);
+    bool update_font_char(uint8_t chr, const uint8_t* font_data) WARN_IF_UNUSED;
 
     void check_reinit();
 
@@ -78,7 +78,7 @@ private:
 
     void transfer_frame();
 
-    bool is_dirty(uint8_t x, uint8_t y);
+    bool is_dirty(uint8_t x, uint8_t y) WARN_IF_UNUSED;
 
     AP_HAL::OwnPtr<AP_HAL::Device> _dev;
 

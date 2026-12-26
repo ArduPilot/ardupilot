@@ -14,11 +14,11 @@ public:
     // update state
     void read(void) override;
 
-    bool has_current(void) const override {
+    bool has_current(void) const override WARN_IF_UNUSED {
         return true;
     }
 
-    bool has_consumed_energy(void) const override {
+    bool has_consumed_energy(void) const override WARN_IF_UNUSED {
         return true;
     }
 };

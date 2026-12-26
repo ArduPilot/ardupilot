@@ -27,7 +27,7 @@ public:
     PCA9685LED_I2C(void);
     bool init(void) override;
 protected:
-    bool hw_set_rgb(uint8_t r, uint8_t g, uint8_t b) override;
+    bool hw_set_rgb(uint8_t r, uint8_t g, uint8_t b) override WARN_IF_UNUSED;
 
 private:
     AP_HAL::OwnPtr<AP_HAL::I2CDevice> _dev;

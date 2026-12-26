@@ -16,9 +16,9 @@ public:
     AP_HAL::DigitalSource* channel(uint16_t n) override;
 
     /* return true if USB cable is connected */
-    bool usb_connected(void) override;
+    bool usb_connected(void) override WARN_IF_UNUSED;
 
-    bool valid_pin(uint8_t pin) const override { return pin < 16; }
+    bool valid_pin(uint8_t pin) const override WARN_IF_UNUSED { return pin < 16; }
     
 private:
     SITL_State *_sitlState;

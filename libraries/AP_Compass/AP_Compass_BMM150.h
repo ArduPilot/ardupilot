@@ -46,7 +46,7 @@ private:
      */
     bool init();
     void _update();
-    bool _load_trim_values();
+    bool _load_trim_values() WARN_IF_UNUSED;
     int16_t _compensate_xy(int16_t xy, uint32_t rhall, int32_t txy1, int32_t txy2) const;
     int16_t _compensate_z(int16_t z, uint32_t rhall) const;
 

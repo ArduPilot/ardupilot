@@ -32,14 +32,14 @@ public:
     ~AP_RangeFinder_PWM(void) {};
 
     // static detection function
-    static bool detect();
+    static bool detect() WARN_IF_UNUSED;
 
     // update state
     void update(void) override;
 
 protected:
 
-    bool get_reading(float &reading_m);
+    bool get_reading(float &reading_m) WARN_IF_UNUSED;
 
     MAV_DISTANCE_SENSOR _get_mav_distance_sensor_type() const override {
         return MAV_DISTANCE_SENSOR_UNKNOWN;
@@ -47,9 +47,9 @@ protected:
 
 private:
 
-    bool check_pin();
+    bool check_pin() WARN_IF_UNUSED;
     void check_stop_pin();
-    bool check_pins();
+    bool check_pins() WARN_IF_UNUSED;
     uint8_t last_stop_pin = -1;
 
     AP_HAL::PWMSource pwm_source;

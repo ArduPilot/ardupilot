@@ -99,7 +99,7 @@ public:
     AP_Int16 channel_max;
 
 protected:
-    bool check_option(uint32_t option);
+    bool check_option(uint32_t option) WARN_IF_UNUSED;
 #if HAL_WITH_MSP_DISPLAYPORT
     virtual uint8_t get_txt_resolution() const {
         return 0;
@@ -341,7 +341,7 @@ private:
 
 #if AP_OSD_EXTENDED_LNK_STATS
     // Extended link stats data panels
-    bool is_btfl_fonts();    
+    bool is_btfl_fonts() WARN_IF_UNUSED;    
     void draw_rc_tx_power(uint8_t x, uint8_t y);
     void draw_rc_rssi_dbm(uint8_t x, uint8_t y);
     void draw_rc_snr(uint8_t x, uint8_t y);
@@ -430,7 +430,7 @@ public:
     // copy the name converting FOO_BAR_BAZ to FooBarBaz
     void copy_name_camel_case(char* name, size_t len) const;
     // set the ranges from static metadata
-    bool set_from_metadata();
+    bool set_from_metadata() WARN_IF_UNUSED;
     bool set_by_name(const char* name, uint8_t config_type, float pmin=0, float pmax=0, float pincr=0);
     void guess_ranges(bool force = false);
     void save_as_new();
@@ -557,7 +557,7 @@ public:
         OSD_MSP_DISPLAYPORT=5
     };
 
-    bool init_backend(const osd_types type, const uint8_t instance);
+    bool init_backend(const osd_types type, const uint8_t instance) WARN_IF_UNUSED;
 
     enum switch_method {
         TOGGLE=0,
@@ -673,7 +673,7 @@ public:
             update_osd(false);
         }
     }
-    bool display_disabled() const { return _disable; }
+    bool display_disabled() const WARN_IF_UNUSED { return _disable; }
     uint8_t get_screen() const { return current_screen; }
 #endif // AP_EXTERNAL_BINDING_ENABLED
 
@@ -687,8 +687,8 @@ public:
     }
 
     // Check whether arming is allowed
-    bool pre_arm_check(char *failure_msg, const uint8_t failure_msg_len) const;
-    bool is_readonly_screen() const { return current_screen < AP_OSD_NUM_DISPLAY_SCREENS; }
+    bool pre_arm_check(char *failure_msg, const uint8_t failure_msg_len) const WARN_IF_UNUSED;
+    bool is_readonly_screen() const WARN_IF_UNUSED { return current_screen < AP_OSD_NUM_DISPLAY_SCREENS; }
     // get the current screen
     uint8_t get_current_screen() const { return current_screen; };
 #endif // OSD_ENABLED

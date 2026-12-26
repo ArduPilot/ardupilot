@@ -37,8 +37,8 @@ public:
     void erpm_update();
     void telem_update();
 
-    bool handle_code_write();
-    bool handle_code_read();
+    bool handle_code_write() WARN_IF_UNUSED;
+    bool handle_code_read() WARN_IF_UNUSED;
     void schedule_reboot(uint32_t time_ms);
 #if AP_IOMCU_PROFILED_SUPPORT_ENABLED
     void profiled_update();

@@ -18,7 +18,7 @@ public:
     virtual void update() = 0;
 
     // Check if the conditions are met to run the custom controller this loop.
-    virtual bool can_run() { return true; }
+    virtual bool can_run() WARN_IF_UNUSED { return true; }
 
     // Reset the custom controllers e.g. to avoid buildups in integrators or initialize filters.
     // This will be called upon engaging the custom controller, so it's a good place to also do output matching.

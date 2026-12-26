@@ -30,13 +30,13 @@ public:
     AP_SmartRTL(bool example_mode = false);
 
     // Return true if SmartRTL is enabled
-    bool enabled() const;
+    bool enabled() const WARN_IF_UNUSED;
 
     // initialise safe rtl including setting up background processes
     void init();
 
     // return true if smart_rtl is usable (it may become unusable if the user took off without GPS lock or the path became too long)
-    bool is_active() const { return _active; }
+    bool is_active() const WARN_IF_UNUSED { return _active; }
 
     // returns number of points on the path
     uint16_t get_num_points() const;
@@ -45,14 +45,14 @@ public:
     const Vector3f& get_point(uint16_t index) const { return _path[index]; }
 
     // add point to end of path. returns true on success, false on failure (due to failure to take the semaphore)
-    bool add_point(const Vector3p& point);
+    bool add_point(const Vector3p& point) WARN_IF_UNUSED;
 
     // get next point on the path to home, returns true on success
-    bool pop_point(Vector3p& point);
+    bool pop_point(Vector3p& point) WARN_IF_UNUSED;
 
     // peek at next point on the path without removing it form the path. Returns true on success
     // this may fail if the IO thread has taken the path semaphore
-    bool peek_point(Vector3p& point);
+    bool peek_point(Vector3p& point) WARN_IF_UNUSED;
 
     // clear return path and set return location if position_ok is true.  This should be called as part of the arming procedure
     // if position_ok is false, SmartRTL will not be available.
@@ -77,7 +77,7 @@ public:
     // returns true if the thorough cleanup was completed, false if it has not yet completed
     // this method should be called repeatedly until it returns true before initiating the return journey
     // clean_type should only be set by the example sketch
-    bool request_thorough_cleanup(ThoroughCleanupType clean_type = THOROUGH_CLEAN_DEFAULT);
+    bool request_thorough_cleanup(ThoroughCleanupType clean_type = THOROUGH_CLEAN_DEFAULT) WARN_IF_UNUSED;
 
     // cancel request for thorough cleanup
     void cancel_request_for_thorough_cleanup();
@@ -86,7 +86,7 @@ public:
     void run_background_cleanup();
 
     // returns true if pilot's yaw input should be used to adjust vehicle's heading
-    bool use_pilot_yaw(void) const;
+    bool use_pilot_yaw(void) const WARN_IF_UNUSED;
 
     // parameter var table
     static const struct AP_Param::GroupInfo var_info[];
@@ -120,7 +120,7 @@ private:
 
     // thorough cleanup simplifies and prunes all loops.  returns true if the cleanup was completed.
     // path_points_count is _path_points_count but passed in to avoid having to take the semaphore
-    bool thorough_cleanup(uint16_t path_points_count, ThoroughCleanupType clean_type);
+    bool thorough_cleanup(uint16_t path_points_count, ThoroughCleanupType clean_type) WARN_IF_UNUSED;
 
     // the two cleanup steps run from the background thread
     // these are public so that they can be tested by the example sketch
@@ -162,7 +162,7 @@ private:
     //  returns true if loop added successfully, false on failure (because loop array is full)
     //  checks if loop overlaps with an existing loop, keeps only the longer loop
     //  example: segment_a(point2~point3) overlaps with segment_b (point5~point6), add_loop(3,5,midpoint)
-    bool add_loop(uint16_t start_index, uint16_t end_index, const Vector3f& midpoint);
+    bool add_loop(uint16_t start_index, uint16_t end_index, const Vector3f& midpoint) WARN_IF_UNUSED;
 
     // dist_point holds the closest distance reached between 2 line segments, and the point exactly between them
     typedef struct {
@@ -242,5 +242,5 @@ private:
     } _prune;
 
     // returns true if the two loops overlap (used within add_loop to determine which loops to keep or throw away)
-    bool loops_overlap(const prune_loop_t& loop1, const prune_loop_t& loop2) const;
+    bool loops_overlap(const prune_loop_t& loop1, const prune_loop_t& loop2) const WARN_IF_UNUSED;
 };

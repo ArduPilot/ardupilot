@@ -200,7 +200,7 @@ template<typename s, size_t t> struct assert_storage_size {
   Return true if value is between lower and upper bound inclusive.
   False otherwise.
 */
-bool is_bounded_int32(int32_t value, int32_t lower_bound, int32_t upper_bound);
+bool is_bounded_int32(int32_t value, int32_t lower_bound, int32_t upper_bound) WARN_IF_UNUSED;
 
 bool WARN_IF_UNUSED hex_char_to_nibble(uint8_t a, uint8_t &res);  // return the uint8 value of an ascii hex character
 

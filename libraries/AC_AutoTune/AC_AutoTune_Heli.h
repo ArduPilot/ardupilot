@@ -101,7 +101,7 @@ protected:
     void set_tuning_gains_with_backoff(AxisType test_axis) override;
 
     // reverse the direction of the next test
-    bool reverse_test_direction() override { return positive_direction; }
+    bool reverse_test_direction() override WARN_IF_UNUSED { return positive_direction; }
 
 #if HAL_LOGGING_ENABLED
     // methods to log autotune summary data
@@ -198,7 +198,7 @@ private:
     void updating_max_gains(sweep_info &test_data, float &next_freq, max_gain_data &max_gain_p, max_gain_data &max_gain_d, float &tune_p, float &tune_d);
 
     // freq_search_for_phase: general search strategy for specified phase.  interpolation done once specified phase has been bounded.
-    bool freq_search_for_phase(sweep_info test, float desired_phase, float freq_incr, sweep_info &est_data, float &new_freq);
+    bool freq_search_for_phase(sweep_info test, float desired_phase, float freq_incr, sweep_info &est_data, float &new_freq) WARN_IF_UNUSED;
 
     // reset the max_gains update gain variables
     void reset_maxgains_update_gain_variables();
@@ -207,7 +207,7 @@ private:
     void reset_sweep_variables();
 
     // exceeded_freq_range - ensures tuning remains inside frequency range
-    bool exceeded_freq_range(float frequency);
+    bool exceeded_freq_range(float frequency) WARN_IF_UNUSED;
 
     // report gain formatting helper
     void report_axis_gains(const char* axis_string, float rate_P, float rate_I, float rate_D, float rate_ff, float angle_P, float max_accel_radss) const;

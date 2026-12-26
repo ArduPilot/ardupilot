@@ -47,41 +47,41 @@ public:
     float get_average_motor_rpm() const { return get_average_motor_rpm(0xFFFFFFFF); }
 
     // determine whether all the motors in servo_channel_mask are running
-    bool are_motors_running(uint32_t servo_channel_mask, float min_rpm, float max_rpm) const;
+    bool are_motors_running(uint32_t servo_channel_mask, float min_rpm, float max_rpm) const WARN_IF_UNUSED;
 
     // get an individual ESC's temperature in centi-degrees if available, returns true on success
-    bool get_temperature(uint8_t esc_index, int16_t& temp) const;
+    bool get_temperature(uint8_t esc_index, int16_t& temp) const WARN_IF_UNUSED;
 
     // get an individual motor's temperature in centi-degrees if available, returns true on success
-    bool get_motor_temperature(uint8_t esc_index, int16_t& temp) const;
+    bool get_motor_temperature(uint8_t esc_index, int16_t& temp) const WARN_IF_UNUSED;
 
     // get the highest ESC temperature in centi-degrees if available, returns true if there is valid data for at least one ESC
     bool get_highest_temperature(int16_t& temp) const;
 
     // get an individual ESC's current in Ampere if available, returns true on success
-    bool get_current(uint8_t esc_index, float& amps) const;
+    bool get_current(uint8_t esc_index, float& amps) const WARN_IF_UNUSED;
 
     // get an individual ESC's usage time in seconds if available, returns true on success
-    bool get_usage_seconds(uint8_t esc_index, uint32_t& usage_sec) const;
+    bool get_usage_seconds(uint8_t esc_index, uint32_t& usage_sec) const WARN_IF_UNUSED;
 
     // get an individual ESC's voltage in Volt if available, returns true on success
-    bool get_voltage(uint8_t esc_index, float& volts) const;
+    bool get_voltage(uint8_t esc_index, float& volts) const WARN_IF_UNUSED;
 
     // get an individual ESC's consumption in milli-Ampere.hour if available, returns true on success
-    bool get_consumption_mah(uint8_t esc_index, float& consumption_mah) const;
+    bool get_consumption_mah(uint8_t esc_index, float& consumption_mah) const WARN_IF_UNUSED;
 
 #if AP_EXTENDED_ESC_TELEM_ENABLED
     // get an individual ESC's input duty cycle if available, returns true on success
-    bool get_input_duty(uint8_t esc_index, uint8_t& input_duty) const;
+    bool get_input_duty(uint8_t esc_index, uint8_t& input_duty) const WARN_IF_UNUSED;
 
     // get an individual ESC's output duty cycle if available, returns true on success
-    bool get_output_duty(uint8_t esc_index, uint8_t& output_duty) const;
+    bool get_output_duty(uint8_t esc_index, uint8_t& output_duty) const WARN_IF_UNUSED;
 
     // get an individual ESC's status flags if available, returns true on success
-    bool get_flags(uint8_t esc_index, uint32_t& flags) const;
+    bool get_flags(uint8_t esc_index, uint32_t& flags) const WARN_IF_UNUSED;
 
     // get an individual ESC's percentage of output power if available, returns true on success
-    bool get_power_percentage(uint8_t esc_index, uint8_t& power_percentage) const;
+    bool get_power_percentage(uint8_t esc_index, uint8_t& power_percentage) const WARN_IF_UNUSED;
 #endif
 
     // return the average motor frequency in Hz for dynamic filtering
@@ -113,7 +113,7 @@ public:
     void update();
 
     // is rpm telemetry configured for the provided channel mask
-    bool is_telemetry_active(uint32_t servo_channel_mask) const;
+    bool is_telemetry_active(uint32_t servo_channel_mask) const WARN_IF_UNUSED;
 
     // callback to update the rpm in the frontend, should be called by the driver when new data is available
     // can also be called from scripting
@@ -132,8 +132,8 @@ public:
 private:
 
     // helper that validates RPM data
-    static bool rpm_data_within_timeout (const volatile AP_ESC_Telem_Backend::RpmData &instance, const uint32_t timeout_us);
-    static bool was_rpm_data_ever_reported (const volatile AP_ESC_Telem_Backend::RpmData &instance);
+    static bool rpm_data_within_timeout (const volatile AP_ESC_Telem_Backend::RpmData &instance, const uint32_t timeout_us) WARN_IF_UNUSED;
+    static bool was_rpm_data_ever_reported (const volatile AP_ESC_Telem_Backend::RpmData &instance) WARN_IF_UNUSED;
 
 #if AP_EXTENDED_DSHOT_TELEM_V2_ENABLED
     // helpers that aggregate data in EDTv2 messages

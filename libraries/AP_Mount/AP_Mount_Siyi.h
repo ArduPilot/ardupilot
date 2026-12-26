@@ -45,40 +45,40 @@ public:
     void update() override;
 
     // return true if healthy
-    bool healthy() const override;
+    bool healthy() const override WARN_IF_UNUSED;
 
     // return true if this mount accepts roll targets
-    bool has_roll_control() const override { return false; }
+    bool has_roll_control() const override WARN_IF_UNUSED { return false; }
 
     // has_pan_control - returns true if this mount can control its pan (required for multicopters)
-    bool has_pan_control() const override { return yaw_range_valid(); };
+    bool has_pan_control() const override WARN_IF_UNUSED { return yaw_range_valid(); };
 
     //
     // camera controls
     //
 
     // take a picture.  returns true on success
-    bool take_picture() override;
+    bool take_picture() override WARN_IF_UNUSED;
 
     // start or stop video recording
     // set start_recording = true to start record, false to stop recording
-    bool record_video(bool start_recording) override;
+    bool record_video(bool start_recording) override WARN_IF_UNUSED;
 
     // set zoom specified as a rate or percentage
-    bool set_zoom(ZoomType zoom_type, float zoom_value) override;
+    bool set_zoom(ZoomType zoom_type, float zoom_value) override WARN_IF_UNUSED;
 
     // set focus specified as rate, percentage or auto
     // focus in = -1, focus hold = 0, focus out = 1
     SetFocusResult set_focus(FocusType focus_type, float focus_value) override;
 
     // set camera lens as a value from 0 to 8.  ZT30 only
-    bool set_lens(uint8_t lens) override;
+    bool set_lens(uint8_t lens) override WARN_IF_UNUSED;
 
     // set_camera_source is functionally the same as set_lens except primary and secondary lenses are specified by type
     // primary and secondary sources use the AP_Camera::CameraSource enum cast to uint8_t
-    bool set_camera_source(uint8_t primary_source, uint8_t secondary_source) override;
+    bool set_camera_source(uint8_t primary_source, uint8_t secondary_source) override WARN_IF_UNUSED;
 
-    bool has_camera_information() const override { return true; }
+    bool has_camera_information() const override WARN_IF_UNUSED { return true; }
     // return camera vendor name
     void get_camera_vendor_name(char *buf, uint8_t buflen) const override { strncpy(buf, "Siyi", buflen); }
     // return camera model name
@@ -109,22 +109,22 @@ public:
     // THERMAL_PALETTE: 0:WhiteHot, 2:Sepia, 3:IronBow, 4:Rainbow, 5:Night, 6:Aurora, 7:RedHot, 8:Jungle, 9:Medical, 10:BlackHot, 11:GloryHot
     // THERMAL_GAIN: 0:Low gain (50C ~ 550C), 1:High gain (-20C ~ 150C)
     // THERMAL_RAW_DATA: 0:Disable Raw Data (30fps), 1:Enable Raw Data (25fps)
-    bool change_setting(CameraSetting setting, float value) override;
+    bool change_setting(CameraSetting setting, float value) override WARN_IF_UNUSED;
 
     //
     // rangefinder
     //
 
     // get rangefinder distance.  Returns true on success
-    bool get_rangefinder_distance(float& distance_m) const override;
+    bool get_rangefinder_distance(float& distance_m) const override WARN_IF_UNUSED;
 
 protected:
 
     // get attitude as a quaternion.  returns true on success
-    bool get_attitude_quaternion(Quaternion& att_quat) override;
+    bool get_attitude_quaternion(Quaternion& att_quat) override WARN_IF_UNUSED;
 
     // get angular velocity of mount. Only available on some backends
-    bool get_angular_velocity(Vector3f& rates) override {
+    bool get_angular_velocity(Vector3f& rates) override WARN_IF_UNUSED {
         rates = _current_rates_rads;
         return true;
     }
@@ -296,7 +296,7 @@ private:
     //   LOCK: roll, pitch and yaw are all in earth-frame
     //   FPV: roll, pitch and yaw are all in body-frame
     // Returns true if message successfully sent to Gimbal
-    bool set_motion_mode(const GimbalMotionMode mode, const bool force=false);
+    bool set_motion_mode(const GimbalMotionMode mode, const bool force=false) WARN_IF_UNUSED;
 
     // Siyi can send either rates or angles
     uint8_t natively_supported_mount_target_types() const override {
@@ -313,7 +313,7 @@ private:
     bool send_zoom_rate(float zoom_value);
 
     // send zoom multiple command to camera. e.g. 1x, 10x, 30x
-    bool send_zoom_mult(float zoom_mult);
+    bool send_zoom_mult(float zoom_mult) WARN_IF_UNUSED;
 
     // get zoom multiple max
     float get_zoom_mult_max() const;

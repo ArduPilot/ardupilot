@@ -65,9 +65,9 @@ public:
     uint32_t get_rpm() const { return state.engine_speed_rpm; }
 
     // returns enabled state of EFI
-    bool enabled() const { return type != Type::NONE; }
+    bool enabled() const WARN_IF_UNUSED { return type != Type::NONE; }
 
-    bool is_healthy() const;
+    bool is_healthy() const WARN_IF_UNUSED;
 
     // return timestamp of last update
     uint32_t get_last_update_ms(void) const {

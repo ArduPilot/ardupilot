@@ -56,8 +56,8 @@ public:
 
     // returns true if the steering has been limited which can be caused by the physical steering surface
     // reaching its physical limits (aka motor limits) or acceleration or turn rate limits being applied
-    bool steering_limit_left() const { return _steering_limit_left; }
-    bool steering_limit_right() const { return _steering_limit_right; }
+    bool steering_limit_left() const WARN_IF_UNUSED { return _steering_limit_left; }
+    bool steering_limit_right() const WARN_IF_UNUSED { return _steering_limit_right; }
 
     //
     // throttle / speed controller
@@ -85,7 +85,7 @@ public:
 
     // returns true if the pitch angle has been limited to prevent falling over
     // pitch limit protection is implemented within get_throttle_out_from_pitch
-    bool pitch_limited() const { return _pitch_limited; }
+    bool pitch_limited() const WARN_IF_UNUSED { return _pitch_limited; }
 
     // get latest desired pitch in radians for reporting purposes
     float get_desired_pitch() const;
@@ -116,7 +116,7 @@ public:
     float get_decel_max() const;
 
     // check if speed controller active
-    bool speed_control_active() const;
+    bool speed_control_active() const WARN_IF_UNUSED;
 
     // get latest desired speed recorded during call to get_throttle_out_speed.  For reporting purposes only
     float get_desired_speed() const;

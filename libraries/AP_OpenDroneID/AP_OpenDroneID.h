@@ -71,7 +71,7 @@ public:
     static const struct AP_Param::GroupInfo var_info[];
 
     void init();
-    bool pre_arm_check(char* failmsg, uint8_t failmsg_len);
+    bool pre_arm_check(char* failmsg, uint8_t failmsg_len) WARN_IF_UNUSED;
     void update();
 
     // send pending dronecan messages
@@ -80,7 +80,7 @@ public:
     // handle a message from the GCS
     void handle_msg(mavlink_channel_t chan, const mavlink_message_t &msg);
 
-    bool enabled(void) const {
+    bool enabled(void) const WARN_IF_UNUSED {
         return _enable != 0;
     }
 
@@ -119,7 +119,7 @@ private:
     };
 
     // check if an option is set
-    bool option_enabled(const Options option) const
+    bool option_enabled(const Options option) const WARN_IF_UNUSED
     {
         return (_options & uint16_t(option)) != 0;
     }

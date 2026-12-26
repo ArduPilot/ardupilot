@@ -29,7 +29,7 @@ public:
 
     void update() override;
 
-    bool healthy() const override;
+    bool healthy() const override WARN_IF_UNUSED;
 
 };
 

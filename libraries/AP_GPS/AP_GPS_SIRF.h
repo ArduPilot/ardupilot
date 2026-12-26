@@ -33,9 +33,9 @@ class AP_GPS_SIRF : public AP_GPS_Backend {
 public:
 	AP_GPS_SIRF(AP_GPS &_gps, AP_GPS::Params &_params, AP_GPS::GPS_State &_state, AP_HAL::UARTDriver *_port);
 
-    bool read() override;
+    bool read() override WARN_IF_UNUSED;
 
-	static bool _detect(struct SIRF_detect_state &state, uint8_t data);
+	static bool _detect(struct SIRF_detect_state &state, uint8_t data) WARN_IF_UNUSED;
 
     const char *name() const override { return "SIRF"; }
 
@@ -104,7 +104,7 @@ private:
         sirf_geonav nav;
     } _buffer;
 
-    bool        _parse_gps(void);
+    bool        _parse_gps(void) WARN_IF_UNUSED;
     void        _accumulate(uint8_t val);
 
     static const uint8_t _initialisation_blob[];

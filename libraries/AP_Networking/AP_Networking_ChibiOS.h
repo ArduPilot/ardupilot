@@ -24,7 +24,7 @@ private:
     static void link_down_cb(void*);
     static int8_t ethernetif_init(struct netif *netif);
     static int8_t low_level_output(struct netif *netif, struct pbuf *p);
-    static bool low_level_input(struct netif *netif, struct pbuf **pbuf);
+    static bool low_level_input(struct netif *netif, struct pbuf **pbuf) WARN_IF_UNUSED;
 #if AP_NETWORKING_CAPTURE_ENABLED
     void start_capture(void);
     void stop_capture(void);

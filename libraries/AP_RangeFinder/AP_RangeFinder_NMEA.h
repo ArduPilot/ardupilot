@@ -53,21 +53,21 @@ private:
     };
 
     // get a distance reading
-    bool get_reading(float &reading_m) override;
+    bool get_reading(float &reading_m) override WARN_IF_UNUSED;
 
     // get temperature reading in C.  returns true on success and populates temp argument
-    bool _get_temp(float &temp) const override;
+    bool _get_temp(float &temp) const override WARN_IF_UNUSED;
 
     uint16_t read_timeout_ms() const override { return 3000; }
 
     // add a single character to the buffer and attempt to decode
     // returns true if a distance was successfully decoded
     // distance should be pulled directly from _distance_m member
-    bool decode(char c);
+    bool decode(char c) WARN_IF_UNUSED;
 
     // decode the just-completed term
     // returns true if new sentence has just passed checksum test and is validated
-    bool decode_latest_term();
+    bool decode_latest_term() WARN_IF_UNUSED;
 
     // message decoding related members
     char _term[15];                         // buffer for the current term within the current sentence

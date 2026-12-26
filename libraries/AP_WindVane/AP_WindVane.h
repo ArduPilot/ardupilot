@@ -55,10 +55,10 @@ public:
     static AP_WindVane *get_singleton();
 
     // return true if wind vane is enabled
-    bool enabled() const;
+    bool enabled() const WARN_IF_UNUSED;
 
     // return true if wind speed is enabled
-    bool wind_speed_enabled() const;
+    bool wind_speed_enabled() const WARN_IF_UNUSED;
 
     // Initialize the Wind Vane object and prepare it for use
     void init(const class AP_SerialManager& serial_manager);
@@ -94,8 +94,8 @@ public:
     void record_home_heading();
 
     // start calibration routine
-    bool start_direction_calibration();
-    bool start_speed_calibration();
+    bool start_direction_calibration() WARN_IF_UNUSED;
+    bool start_speed_calibration() WARN_IF_UNUSED;
 
     // send mavlink wind message
     void send_wind(mavlink_channel_t chan) const;

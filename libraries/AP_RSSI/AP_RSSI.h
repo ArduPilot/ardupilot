@@ -48,7 +48,7 @@ public:
     void init();
 
     // return true if rssi reading is enabled
-    bool enabled() const { return RssiType(rssi_type.get()) != RssiType::TYPE_DISABLED; }
+    bool enabled() const WARN_IF_UNUSED { return RssiType(rssi_type.get()) != RssiType::TYPE_DISABLED; }
 
     // Read the receiver RSSI value as a float 0.0f - 1.0f.
     // 0.0 represents weakest signal, 1.0 represents maximum signal.

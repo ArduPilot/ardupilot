@@ -117,8 +117,8 @@ public:
     };
 
     // convenience methods for working out what general type an instance is:
-    bool is_rtk_base(uint8_t instance) const;
-    bool is_rtk_rover(uint8_t instance) const;
+    bool is_rtk_base(uint8_t instance) const WARN_IF_UNUSED;
+    bool is_rtk_rover(uint8_t instance) const WARN_IF_UNUSED;
 
     // return the instance whose moving baseline rover solution provides the
     // yaw reported for this instance by gps_yaw_deg
@@ -345,7 +345,7 @@ public:
 
     // get the difference between WGS84 and AMSL. A positive value means
     // the AMSL height is higher than WGS84 ellipsoid height
-    bool get_undulation(uint8_t instance, float &undulation) const;
+    bool get_undulation(uint8_t instance, float &undulation) const WARN_IF_UNUSED;
 
     // get the difference between WGS84 and AMSL. A positive value means
     // the AMSL height is higher than WGS84 ellipsoid height
@@ -355,17 +355,17 @@ public:
 
     // report speed accuracy
     bool speed_accuracy(uint8_t instance, float &sacc) const;
-    bool speed_accuracy(float &sacc) const {
+    bool speed_accuracy(float &sacc) const WARN_IF_UNUSED {
         return speed_accuracy(primary_instance, sacc);
     }
 
     bool horizontal_accuracy(uint8_t instance, float &hacc) const;
-    bool horizontal_accuracy(float &hacc) const {
+    bool horizontal_accuracy(float &hacc) const WARN_IF_UNUSED {
         return horizontal_accuracy(primary_instance, hacc);
     }
 
     bool vertical_accuracy(uint8_t instance, float &vacc) const;
-    bool vertical_accuracy(float &vacc) const {
+    bool vertical_accuracy(float &vacc) const WARN_IF_UNUSED {
         return vertical_accuracy(primary_instance, vacc);
     }
 
@@ -404,7 +404,7 @@ public:
 
     // yaw in degrees if available
     bool gps_yaw_deg(uint8_t instance, float &yaw_deg, float &accuracy_deg, uint32_t &time_ms) const;
-    bool gps_yaw_deg(float &yaw_deg, float &accuracy_deg, uint32_t &time_ms) const {
+    bool gps_yaw_deg(float &yaw_deg, float &accuracy_deg, uint32_t &time_ms) const WARN_IF_UNUSED {
         return gps_yaw_deg(primary_instance, yaw_deg, accuracy_deg, time_ms);
     }
 
@@ -475,25 +475,25 @@ public:
     }
 
     // return true if the GPS supports vertical velocity values
-    bool have_vertical_velocity(uint8_t instance) const {
+    bool have_vertical_velocity(uint8_t instance) const WARN_IF_UNUSED {
         return state[instance].have_vertical_velocity;
     }
-    bool have_vertical_velocity(void) const {
+    bool have_vertical_velocity(void) const WARN_IF_UNUSED {
         return have_vertical_velocity(primary_instance);
     }
 
     // return true if the GPS currently has yaw available
-    bool have_gps_yaw(uint8_t instance) const {
+    bool have_gps_yaw(uint8_t instance) const WARN_IF_UNUSED {
         return !_force_disable_gps_yaw && state[instance].have_gps_yaw;
     }
-    bool have_gps_yaw(void) const {
+    bool have_gps_yaw(void) const WARN_IF_UNUSED {
         return have_gps_yaw(primary_instance);
     }
 
     // return true if the GPS is configured to provide yaw. This will
     // be true if we expect the GPS to provide yaw, even if it
     // currently is not able to provide yaw
-    bool have_gps_yaw_configured(uint8_t instance) const {
+    bool have_gps_yaw_configured(uint8_t instance) const WARN_IF_UNUSED {
         return state[instance].gps_yaw_configured;
     }
     
@@ -528,7 +528,7 @@ public:
     void broadcast_first_configuration_failure_reason(void) const;
 
     // pre-arm check that all GPSs are close to each other.  farthest distance between GPSs (in meters) is returned
-    bool all_consistent(float &distance) const;
+    bool all_consistent(float &distance) const WARN_IF_UNUSED;
 
     // handle sending of initialisation strings to the GPS - only used by backends
     void send_blob_start(uint8_t instance);
@@ -560,11 +560,11 @@ public:
 
     // report if the gps is healthy (this is defined as existing, an update at a rate greater than 4Hz,
     // as well as any driver specific behaviour)
-    bool is_healthy(uint8_t instance) const;
-    bool is_healthy(void) const { return is_healthy(primary_instance); }
+    bool is_healthy(uint8_t instance) const WARN_IF_UNUSED;
+    bool is_healthy(void) const WARN_IF_UNUSED { return is_healthy(primary_instance); }
 
     // returns true if all GPS instances have passed all final arming checks/state changes
-    bool prepare_for_arming(void);
+    bool prepare_for_arming(void) WARN_IF_UNUSED;
 
     // returns true if all GPS backend drivers are OK with the concept
     // of the vehicle arming.  this is for backends to be able to
@@ -572,10 +572,10 @@ public:
     bool pre_arm_checks(char failure_msg[], uint16_t failure_msg_len);
 
     // returns false if any GPS drivers are not performing their logging appropriately
-    bool logging_failed(void) const;
+    bool logging_failed(void) const WARN_IF_UNUSED;
 
-    bool logging_present(void) const { return _raw_data != 0; }
-    bool logging_enabled(void) const { return _raw_data != 0; }
+    bool logging_present(void) const WARN_IF_UNUSED { return _raw_data != 0; }
+    bool logging_enabled(void) const WARN_IF_UNUSED { return _raw_data != 0; }
 
     // used to disable GPS for GPS failure testing in flight
     void force_disable(bool disable) {
@@ -598,8 +598,8 @@ public:
     // get iTOW, if supported, zero otherwie
     uint32_t get_itow(uint8_t instance) const;
 
-    bool get_error_codes(uint8_t instance, uint32_t &error_codes) const;
-    bool get_error_codes(uint32_t &error_codes) const { return get_error_codes(primary_instance, error_codes); }
+    bool get_error_codes(uint8_t instance, uint32_t &error_codes) const WARN_IF_UNUSED;
+    bool get_error_codes(uint32_t &error_codes) const WARN_IF_UNUSED { return get_error_codes(primary_instance, error_codes); }
 
     enum class SBAS_Mode : int8_t {
         Disabled = 0,
@@ -611,7 +611,7 @@ public:
     // methods used by UAVCAN GPS driver and AP_Periph for moving baseline
     void inject_MBL_data(uint8_t* data, uint16_t length);
     bool get_RelPosHeading(uint32_t &timestamp, float &relPosHeading, float &relPosLength, float &relPosD, float &accHeading) WARN_IF_UNUSED;
-    bool get_RTCMV3(const uint8_t *&bytes, uint16_t &len);
+    bool get_RTCMV3(const uint8_t *&bytes, uint16_t &len) WARN_IF_UNUSED;
     void clear_RTCMV3();
 #endif // GPS_MOVING_BASELINE
 
@@ -655,7 +655,7 @@ protected:
     };
 
     // check if an option is set
-    bool option_set(const DriverOptions option) const {
+    bool option_set(const DriverOptions option) const WARN_IF_UNUSED {
         return (_driver_options & uint16_t(option)) != 0;
     }
 
@@ -783,9 +783,9 @@ private:
     bool _output_is_blended; // true when a blended GPS solution being output
 #endif
 
-    bool should_log() const;
+    bool should_log() const WARN_IF_UNUSED;
 
-    bool needs_uart(GPS_Type type) const;
+    bool needs_uart(GPS_Type type) const WARN_IF_UNUSED;
 
 #if GPS_MAX_RECEIVERS > 1
     // Selection priority is independent of the protocol fix-type numbering.
@@ -834,7 +834,7 @@ private:
         uint8_t sent_idx;
         uint16_t seen_mav_channels;
     } rtcm;
-    bool parse_rtcm_injection(mavlink_channel_t chan, const mavlink_gps_rtcm_data_t &pkt);
+    bool parse_rtcm_injection(mavlink_channel_t chan, const mavlink_gps_rtcm_data_t &pkt) WARN_IF_UNUSED;
 #endif
 
     void convert_parameters();

@@ -36,14 +36,14 @@ public:
     bool init() override;
 
     // return the current differential_pressure in Pascal
-    bool get_differential_pressure(float &_pressure) override;
+    bool get_differential_pressure(float &_pressure) override WARN_IF_UNUSED;
 
     // return the current temperature in degrees C, if available
-    bool get_temperature(float &_temperature) override;
+    bool get_temperature(float &_temperature) override WARN_IF_UNUSED;
 
 private:
     void timer();
-    bool confirm_sensor_id(void);
+    bool confirm_sensor_id(void) WARN_IF_UNUSED;
     float temp_sum;
     float press_sum;
     float last_pressure;

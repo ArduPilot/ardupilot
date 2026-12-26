@@ -62,7 +62,7 @@ public:
     /// Read the battery voltage and current.  Should be called at 10hz
     void read() override;
 
-    bool has_current() const override {
+    bool has_current() const override WARN_IF_UNUSED {
         return true;
     }
 
@@ -75,9 +75,9 @@ private:
     AP_Int8 channel;
 
     static struct AddressDriver {
-        bool read_register(uint8_t addr, uint16_t &ret);
-        bool write_register(uint8_t addr, uint16_t val);
-        bool write_config(void);
+        bool read_register(uint8_t addr, uint16_t &ret) WARN_IF_UNUSED;
+        bool write_register(uint8_t addr, uint16_t val) WARN_IF_UNUSED;
+        bool write_config(void) WARN_IF_UNUSED;
         void timer(void);
         void register_timer();
 

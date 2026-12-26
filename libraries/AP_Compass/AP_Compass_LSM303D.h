@@ -31,12 +31,12 @@ private:
     uint8_t _register_read(uint8_t reg);
     void _register_write(uint8_t reg, uint8_t val);
     void _register_modify(uint8_t reg, uint8_t clearbits, uint8_t setbits);
-    bool _block_read(uint8_t reg, uint8_t *buf, uint32_t size);
+    bool _block_read(uint8_t reg, uint8_t *buf, uint32_t size) WARN_IF_UNUSED;
 
-    bool _read_sample();
+    bool _read_sample() WARN_IF_UNUSED;
 
-    bool _data_ready();
-    bool _hardware_init();
+    bool _data_ready() WARN_IF_UNUSED;
+    bool _hardware_init() WARN_IF_UNUSED;
     void _update();
     void _disable_i2c();
     bool _mag_set_range(uint8_t max_ga);

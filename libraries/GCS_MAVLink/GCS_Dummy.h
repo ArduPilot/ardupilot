@@ -23,7 +23,7 @@ public:
 
 private:
 
-    bool try_send_message(enum ap_message id) override { return true; }
+    bool try_send_message(enum ap_message id) override WARN_IF_UNUSED { return true; }
 
 protected:
 

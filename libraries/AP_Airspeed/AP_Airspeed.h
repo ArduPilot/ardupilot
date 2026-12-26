@@ -125,7 +125,7 @@ public:
     float get_airspeed_ratio(void) const { return get_airspeed_ratio(primary); }
 
     // get temperature if available
-    bool get_temperature(uint8_t i, float &temperature) const;
+    bool get_temperature(uint8_t i, float &temperature) const WARN_IF_UNUSED;
     bool get_temperature(float &temperature) const { return get_temperature(primary, temperature); }
 
     // set the airspeed ratio (dimensionless)
@@ -137,8 +137,8 @@ public:
 #endif
 
     // return true if airspeed is enabled, and airspeed use is set
-    bool use(uint8_t i) const;
-    bool use(void) const { return use(primary); }
+    bool use(uint8_t i) const WARN_IF_UNUSED;
+    bool use(void) const WARN_IF_UNUSED { return use(primary); }
 
     // force disabling of all airspeed sensors
     void force_disable_use(bool value) {
@@ -146,8 +146,8 @@ public:
     }
 
     // return true if airspeed is enabled
-    bool enabled(uint8_t i) const;
-    bool enabled(void) const { return enabled(primary); }
+    bool enabled(uint8_t i) const WARN_IF_UNUSED;
+    bool enabled(void) const WARN_IF_UNUSED { return enabled(primary); }
 
     // return the differential pressure in Pascal for the last airspeed reading
     float get_differential_pressure(uint8_t i) const;
@@ -157,18 +157,18 @@ public:
     void update_calibration(const Vector3f &vground, int16_t max_airspeed_allowed_during_cal);
 
     // return health status of sensor
-    bool healthy(uint8_t i) const;
-    bool healthy(void) const { return healthy(primary); }
+    bool healthy(uint8_t i) const WARN_IF_UNUSED;
+    bool healthy(void) const WARN_IF_UNUSED { return healthy(primary); }
 
     // return true if all enabled sensors are healthy
-    bool all_healthy(void) const;
+    bool all_healthy(void) const WARN_IF_UNUSED;
     
     // return time in ms of last update
     uint32_t last_update_ms(uint8_t i) const { return state[i].last_update_ms; }
     uint32_t last_update_ms(void) const { return last_update_ms(primary); }
 
 #if AP_AIRSPEED_HYGROMETER_ENABLE
-    bool get_hygrometer(uint8_t i, uint32_t &last_sample_ms, float &temperature, float &humidity) const;
+    bool get_hygrometer(uint8_t i, uint32_t &last_sample_ms, float &temperature, float &humidity) const WARN_IF_UNUSED;
 #endif
 
     static const struct AP_Param::GroupInfo var_info[];
@@ -277,13 +277,13 @@ public:
     CalibrationState get_calibration_state() const;
 
     // returns false if we fail arming checks, in which case the buffer will be populated with a failure message
-    bool arming_checks(size_t buflen, char *buffer) const;
+    bool arming_checks(size_t buflen, char *buffer) const WARN_IF_UNUSED;
 
 private:
     static AP_Airspeed *_singleton;
 
     AP_Int8 _enable;
-    bool lib_enabled() const;
+    bool lib_enabled() const WARN_IF_UNUSED;
 
     AP_Int8 primary_sensor;
     AP_Int8 max_speed_pcnt;
@@ -378,7 +378,7 @@ private:
 
     void Log_Airspeed();
 
-    bool add_backend(AP_Airspeed_Backend *backend);
+    bool add_backend(AP_Airspeed_Backend *backend) WARN_IF_UNUSED;
     
     const AP_FixedWing *fixed_wing_parameters;
 

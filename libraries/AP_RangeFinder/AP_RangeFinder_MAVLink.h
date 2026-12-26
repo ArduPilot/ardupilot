@@ -20,7 +20,7 @@ public:
 
     // Assume that if the user set the RANGEFINDER_TYPE parameter to MAVLink,
     // there is an attached MAVLink rangefinder
-    static bool detect() { return true; }
+    static bool detect() WARN_IF_UNUSED { return true; }
 
     // update state
     void update(void) override;
@@ -46,8 +46,8 @@ private:
     int8_t signal_quality;
 
     // start a reading
-    static bool start_reading(void);
-    static bool get_reading(uint16_t &reading_cm);
+    static bool start_reading(void) WARN_IF_UNUSED;
+    static bool get_reading(uint16_t &reading_cm) WARN_IF_UNUSED;
 
     MAV_DISTANCE_SENSOR sensor_type = MAV_DISTANCE_SENSOR_UNKNOWN;
 };
