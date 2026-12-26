@@ -44,6 +44,8 @@ public:
 
     const char *name() const override { return _name; }
 
+    bool get_lag(float &lag_sec) const override;
+
     static bool subscribe_msgs(AP_DroneCAN* ap_dronecan);
     static AP_GPS_Backend* probe(AP_GPS &_gps, AP_GPS::GPS_State &_state);
 

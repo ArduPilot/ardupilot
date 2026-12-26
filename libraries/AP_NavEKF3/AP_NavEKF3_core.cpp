@@ -69,6 +69,13 @@ bool NavEKF3_core::setup_core(uint8_t _imu_index, uint8_t _core_index)
 #endif
             return false;
         }
+        // allow for the largest lag of the other receivers, as the EKF may switch to them. Include receivers not yet
+        // detected, as this is not re-run, using the lag the GPS library provides even when it is not yet confirmed
+        for (uint8_t i=0; i<GPS_MAX_RECEIVERS; i++) {
+            float lag_sec;
+            IGNORE_RETURN(dal.gps().get_lag(i, lag_sec));
+            gps_delay_sec = MAX(gps_delay_sec, lag_sec);
+        }
         // limit the time delay value from the GPS library to a max of 250 msec which is the max value the EKF has been tested for.
         maxTimeDelay_ms = MAX(maxTimeDelay_ms , MIN((uint16_t)(gps_delay_sec * 1000.0f),250));
     }
@@ -89,8 +96,16 @@ bool NavEKF3_core::setup_core(uint8_t _imu_index, uint8_t _core_index)
     }
 #endif
 
-    // calculate the IMU buffer length required to accommodate the maximum delay with some allowance for jitter
-    imu_buffer_length = (maxTimeDelay_ms / (uint16_t)(EKF_TARGET_DT_MS)) + 1;
+    // calculate the IMU buffer length required to accommodate the maximum delay plus the half filter step subtracted
+    // from measurement time stamps. The buffer spans one step less than its length, and readIMUData() makes each step
+    // the nearest whole number of IMU samples to EKF_TARGET_DT, which can be shorter than EKF_TARGET_DT.
+    // Never make it shorter than the length based on EKF_TARGET_DT.
+    const uint32_t loop_rate_hz = dal.ins().get_loop_rate_hz();
+    const uint32_t imuSamplesPerStep = MAX((EKF_TARGET_DT_MS * loop_rate_hz + 499U) / 1000U, 1U);
+    const uint32_t halfFilterStep_ms = MAX(1000U / loop_rate_hz, uint32_t(EKF_TARGET_DT_MS)) / 2U;
+    const uint32_t stepScaled = imuSamplesPerStep * 1000U;
+    imu_buffer_length = MAX(((maxTimeDelay_ms + halfFilterStep_ms) * loop_rate_hz + stepScaled - 1U) / stepScaled,
+                            uint32_t(maxTimeDelay_ms / EKF_TARGET_DT_MS)) + 1;
 
     // set the observation buffer length to handle the minimum time of arrival between observations in combination
     // with the worst case delay from current time to ekf fusion time
