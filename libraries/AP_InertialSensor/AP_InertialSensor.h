@@ -107,22 +107,22 @@ public:
     __INITFUNC__ void init(uint16_t sample_rate_hz);
 
     // get accel/gyro instance numbers that a backend will get when they register
-    bool get_accel_instance(uint8_t &instance) const;
-    bool get_gyro_instance(uint8_t &instance) const;
+    bool get_accel_instance(uint8_t &instance) const WARN_IF_UNUSED;
+    bool get_gyro_instance(uint8_t &instance) const WARN_IF_UNUSED;
 
     /// Register a new gyro/accel driver, allocating an instance
     /// number
-    bool register_gyro(uint8_t &instance, uint16_t raw_sample_rate_hz, uint32_t id);
-    bool register_accel(uint8_t &instance, uint16_t raw_sample_rate_hz, uint32_t id);
+    bool register_gyro(uint8_t &instance, uint16_t raw_sample_rate_hz, uint32_t id) WARN_IF_UNUSED;
+    bool register_accel(uint8_t &instance, uint16_t raw_sample_rate_hz, uint32_t id) WARN_IF_UNUSED;
 
     // a function called by the main thread at the main loop rate:
     void periodic();
 
     /// calibrating - returns true if the gyros or accels are currently being calibrated
-    bool calibrating() const;
+    bool calibrating() const WARN_IF_UNUSED;
 
     /// calibrating - returns true if a temperature calibration is running
-    bool temperature_cal_running() const;
+    bool temperature_cal_running() const WARN_IF_UNUSED;
     
     /// Perform cold-start initialisation for just the gyros.
     ///
@@ -132,7 +132,7 @@ public:
     void init_gyro(void);
 
     // get startup messages to output to the GCS
-    bool get_output_banner(uint8_t instance_id, char* banner, uint8_t banner_len);
+    bool get_output_banner(uint8_t instance_id, char* banner, uint8_t banner_len) WARN_IF_UNUSED;
 
     /// Fetch the current gyro values
     ///
@@ -165,30 +165,30 @@ public:
     const Vector3f     &get_accel(void) const { return get_accel(_first_usable_accel); }
 
     // multi-device interface
-    bool get_gyro_health(uint8_t instance) const { return (instance<_gyro_count) ? _gyro_healthy[instance] : false; }
-    bool get_gyro_health(void) const { return get_gyro_health(_first_usable_gyro); }
-    bool get_gyro_health_all(void) const;
-    bool gyros_consistent(uint8_t threshold) const;
+    bool get_gyro_health(uint8_t instance) const WARN_IF_UNUSED { return (instance<_gyro_count) ? _gyro_healthy[instance] : false; }
+    bool get_gyro_health(void) const WARN_IF_UNUSED { return get_gyro_health(_first_usable_gyro); }
+    bool get_gyro_health_all(void) const WARN_IF_UNUSED;
+    bool gyros_consistent(uint8_t threshold) const WARN_IF_UNUSED;
     uint8_t get_gyro_count(void) const { return MIN(INS_MAX_INSTANCES, _gyro_count); }
-    bool gyro_calibrated_ok(uint8_t instance) const { return _gyro_cal_ok[instance]; }
-    bool gyro_calibrated_ok_all() const;
-    bool use_gyro(uint8_t instance) const;
+    bool gyro_calibrated_ok(uint8_t instance) const WARN_IF_UNUSED { return _gyro_cal_ok[instance]; }
+    bool gyro_calibrated_ok_all() const WARN_IF_UNUSED;
+    bool use_gyro(uint8_t instance) const WARN_IF_UNUSED;
     Gyro_Calibration_Timing gyro_calibration_timing();
 
-    bool get_accel_health(uint8_t instance) const { return (instance<_accel_count) ? _accel_healthy[instance] : false; }
-    bool get_accel_health(void) const { return get_accel_health(_first_usable_accel); }
-    bool get_accel_health_all(void) const;
-    bool accels_consistent(float accel_error_threshold) const;
+    bool get_accel_health(uint8_t instance) const WARN_IF_UNUSED { return (instance<_accel_count) ? _accel_healthy[instance] : false; }
+    bool get_accel_health(void) const WARN_IF_UNUSED { return get_accel_health(_first_usable_accel); }
+    bool get_accel_health_all(void) const WARN_IF_UNUSED;
+    bool accels_consistent(float accel_error_threshold) const WARN_IF_UNUSED;
     uint8_t get_accel_count(void) const { return MIN(INS_MAX_INSTANCES, _accel_count); }
-    bool accel_calibrated_ok_all() const;
-    bool use_accel(uint8_t instance) const;
+    bool accel_calibrated_ok_all() const WARN_IF_UNUSED;
+    bool use_accel(uint8_t instance) const WARN_IF_UNUSED;
 
     // get observed sensor rates, including any internal sampling multiplier
     uint16_t get_gyro_rate_hz(uint8_t instance) const { return uint16_t(_gyro_raw_sample_rates[instance] * _gyro_over_sampling[instance]); }
     uint16_t get_accel_rate_hz(uint8_t instance) const { return uint16_t(_accel_raw_sample_rates[instance] * _accel_over_sampling[instance]); }
 
     // validate backend sample rates
-    bool pre_arm_check_gyro_backend_rate_hz(char* fail_msg, uint16_t fail_msg_len) const;
+    bool pre_arm_check_gyro_backend_rate_hz(char* fail_msg, uint16_t fail_msg_len) const WARN_IF_UNUSED;
 
     // FFT support access
 #if HAL_GYROFFT_ENABLED
@@ -196,12 +196,12 @@ public:
     FloatBuffer&  get_raw_gyro_window(uint8_t instance, uint8_t axis) { return _gyro_window[instance][axis]; }
     FloatBuffer&  get_raw_gyro_window(uint8_t axis) { return get_raw_gyro_window(_primary, axis); }
 #if AP_INERTIALSENSOR_HARMONICNOTCH_ENABLED
-    bool has_fft_notch() const;
+    bool has_fft_notch() const WARN_IF_UNUSED;
 #endif
 #endif
     uint16_t get_raw_gyro_rate_hz(uint8_t instance) const { return (instance < _gyro_count) ? _gyro_raw_sample_rates[instance] : 0; }
     uint16_t get_raw_gyro_rate_hz() const { return get_raw_gyro_rate_hz(_first_usable_gyro); }
-    bool set_gyro_window_size(uint16_t size);
+    bool set_gyro_window_size(uint16_t size) WARN_IF_UNUSED;
     // get accel offsets in m/s/s
     const Vector3f &get_accel_offsets(uint8_t i) const { return _accel_offset(i); }
     const Vector3f &get_accel_offsets(void) const { return get_accel_offsets(_first_usable_accel); }
@@ -262,7 +262,7 @@ public:
     // return the main loop delta_t in seconds
     float get_loop_delta_t(void) const { return _loop_delta_t; }
 
-    bool healthy(void) const { return get_gyro_health() && get_accel_health(); }
+    bool healthy(void) const WARN_IF_UNUSED { return get_gyro_health() && get_accel_health(); }
 
     uint8_t get_first_usable_accel(void) const { return _first_usable_accel; }
     uint8_t get_first_usable_gyro(void) const { return _first_usable_gyro; }
@@ -275,7 +275,7 @@ public:
 
 #if AP_INERTIALSENSOR_HARMONICNOTCH_ENABLED
     // setup the notch for throttle based tracking
-    bool setup_throttle_gyro_harmonic_notch(float center_freq_hz, float lower_freq_hz, float ref, uint8_t harmonics);
+    bool setup_throttle_gyro_harmonic_notch(float center_freq_hz, float lower_freq_hz, float ref, uint8_t harmonics) WARN_IF_UNUSED;
 
     // write out harmonic notch log messages
     void write_notch_log_messages() const;
@@ -299,7 +299,7 @@ public:
     uint32_t get_accel_clip_count(uint8_t instance) const;
 
     // check for vibration movement. True when all axis show nearly zero movement
-    bool is_still();
+    bool is_still() WARN_IF_UNUSED;
 
     AuxiliaryBus *get_auxiliary_bus(int16_t backend_id) { return get_auxiliary_bus(backend_id, 0); }
     AuxiliaryBus *get_auxiliary_bus(int16_t backend_id, uint8_t instance);
@@ -315,13 +315,13 @@ public:
     AP_AccelCal* get_acal() const { return _acal; }
 
     // Returns body fixed accelerometer level data averaged during accel calibration's first step
-    bool get_fixed_mount_accel_cal_sample(uint8_t sample_num, Vector3f& ret) const;
+    bool get_fixed_mount_accel_cal_sample(uint8_t sample_num, Vector3f& ret) const WARN_IF_UNUSED;
 
     // Returns primary accelerometer level data averaged during accel calibration's first step
     bool get_first_usable_accel_cal_sample_avg(uint8_t sample_num, Vector3f& ret) const;
 
     // Returns newly calculated trim values if calculated
-    bool get_new_trim(Vector3f &trim_rad);
+    bool get_new_trim(Vector3f &trim_rad) WARN_IF_UNUSED;
 
     // notify IMUs of the new primary
     void set_primary(uint8_t instance);
@@ -336,7 +336,7 @@ public:
 #endif
 
 #if HAL_GCS_ENABLED
-    bool calibrate_gyros();
+    bool calibrate_gyros() WARN_IF_UNUSED;
 
     MAV_RESULT calibrate_trim();
 
@@ -347,7 +347,7 @@ private:
 public:
 #endif
 
-    bool accel_cal_requires_reboot() const { return _accel_cal_requires_reboot; }
+    bool accel_cal_requires_reboot() const WARN_IF_UNUSED { return _accel_cal_requires_reboot; }
 
     // return time in microseconds of last update() call
     uint32_t get_last_update_usec(void) const { return _last_update_usec; }
@@ -386,15 +386,15 @@ public:
         // a function called by the main thread at the main loop rate:
         void periodic();
 
-        bool doing_sensor_rate_logging() const { return _doing_sensor_rate_logging; }
-        bool doing_post_filter_logging() const {
+        bool doing_sensor_rate_logging() const WARN_IF_UNUSED { return _doing_sensor_rate_logging; }
+        bool doing_post_filter_logging() const WARN_IF_UNUSED {
             return (_doing_post_filter_logging && (post_filter || !_doing_sensor_rate_logging))
                 || (_doing_pre_post_filter_logging && post_filter);
         }
 
         // Getters for arming check
-        bool is_initialised() const { return initialised; }
-        bool enabled() const { return _sensor_mask > 0; }
+        bool is_initialised() const WARN_IF_UNUSED { return initialised; }
+        bool enabled() const WARN_IF_UNUSED { return _sensor_mask > 0; }
 
         // class level parameters
         static const struct AP_Param::GroupInfo var_info[];
@@ -434,10 +434,10 @@ public:
         void push_data_to_log();
 
         // Logging functions
-        bool Write_ISBH(const float sample_rate_hz) const;
-        bool Write_ISBD() const;
+        bool Write_ISBH(const float sample_rate_hz) const WARN_IF_UNUSED;
+        bool Write_ISBD() const WARN_IF_UNUSED;
 
-        bool has_option(batch_opt_t option) const { return _batch_options_mask & uint16_t(option); }
+        bool has_option(batch_opt_t option) const WARN_IF_UNUSED { return _batch_options_mask & uint16_t(option); }
 
         uint64_t measurement_started_us;
 
@@ -507,7 +507,7 @@ public:
             inactive = _inactive;
         }
 
-        bool is_inactive(void) const {
+        bool is_inactive(void) const WARN_IF_UNUSED {
             return inactive;
         }
 
@@ -522,7 +522,7 @@ public:
 
 private:
     // load backend drivers
-    bool _add_backend(AP_InertialSensor_Backend *backend);
+    bool _add_backend(AP_InertialSensor_Backend *backend) WARN_IF_UNUSED;
     void _start_backends();
     AP_InertialSensor_Backend *_find_backend(int16_t backend_id, uint8_t instance);
 
@@ -844,7 +844,7 @@ private:
         PRE_AND_POST_FILTER = (1U<<3),
     };
     AP_UInt16 raw_logging_options;
-    bool raw_logging_option_set(RAW_LOGGING_OPTION option) const {
+    bool raw_logging_option_set(RAW_LOGGING_OPTION option) const WARN_IF_UNUSED {
         return (raw_logging_options.get() & int32_t(option)) != 0;
     }
     // if AP_INERTIALSENSOR_FAST_SAMPLE_WINDOW_ENABLED
@@ -858,21 +858,21 @@ public:
     // disable the fast rate buffer and stop pushing samples to it
     void disable_fast_rate_buffer();
     // get the next available gyro sample from the fast rate buffer
-    bool get_next_gyro_sample(Vector3f& gyro);
+    bool get_next_gyro_sample(Vector3f& gyro) WARN_IF_UNUSED;
     // get the number of available gyro samples in the fast rate buffer
     uint32_t get_num_gyro_samples();
     // set the rate at which samples are collected, unused samples are dropped
     void set_rate_decimation(uint8_t rdec);
     // push a new gyro sample into the fast rate buffer
-    bool push_next_gyro_sample(const Vector3f& gyro);
+    bool push_next_gyro_sample(const Vector3f& gyro) WARN_IF_UNUSED;
     // run the filter parmeter update code.
     void update_backend_filters();
     // are rate loop samples enabled for this instance?
-    bool is_rate_loop_gyro_enabled(uint8_t instance) const;
+    bool is_rate_loop_gyro_enabled(uint8_t instance) const WARN_IF_UNUSED;
     // gyro instance feeding the rate loop
     uint8_t get_rate_loop_gyro_instance() const;
     // is dynamic fifo enabled for this instance
-    bool is_dynamic_fifo_enabled(uint8_t instance) const;
+    bool is_dynamic_fifo_enabled(uint8_t instance) const WARN_IF_UNUSED;
     // endif AP_INERTIALSENSOR_FAST_SAMPLE_WINDOW_ENABLED
 
     uint8_t get_first_onboard_imu_instance() const { return _first_onboard_imu_instance; }

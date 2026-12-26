@@ -40,7 +40,7 @@ public:
 
     void start() override;
     bool update() override;
-    bool get_output_banner(char* banner, uint8_t banner_len) override;
+    bool get_output_banner(char* banner, uint8_t banner_len) override WARN_IF_UNUSED;
 
 private:
     enum class FifoTag : uint8_t {
@@ -79,19 +79,19 @@ private:
                               enum Rotation rotation);
 
     bool init();
-    bool hardware_init();
-    bool check_whoami();
-    bool reset_device();
-    bool configure_gyro();
-    bool configure_accel();
+    bool hardware_init() WARN_IF_UNUSED;
+    bool check_whoami() WARN_IF_UNUSED;
+    bool reset_device() WARN_IF_UNUSED;
+    bool configure_gyro() WARN_IF_UNUSED;
+    bool configure_accel() WARN_IF_UNUSED;
     bool configure_primary_fifo();
-    bool wait_for_data_ready();
+    bool wait_for_data_ready() WARN_IF_UNUSED;
 
-    bool read_registers(uint8_t reg, uint8_t *data, uint8_t len);
+    bool read_registers(uint8_t reg, uint8_t *data, uint8_t len) WARN_IF_UNUSED;
     bool write_register(uint8_t reg, uint8_t value, bool checked=false);
-    bool read_fifo_status(FifoFrame &frame, uint32_t now_us);
-    bool read_fifo_words_block(uint16_t n_words, uint32_t now_us);
-    bool consume_fifo_word(FifoFrame &frame, SampleFrame &sample, const uint8_t *raw_word);
+    bool read_fifo_status(FifoFrame &frame, uint32_t now_us) WARN_IF_UNUSED;
+    bool read_fifo_words_block(uint16_t n_words, uint32_t now_us) WARN_IF_UNUSED;
+    bool consume_fifo_word(FifoFrame &frame, SampleFrame &sample, const uint8_t *raw_word) WARN_IF_UNUSED;
     uint16_t drain_fifo(uint32_t now_us);
     void publish_gyro_sample(SampleFrame &sample);
     void publish_accel_sample(SampleFrame &sample);
@@ -100,7 +100,7 @@ private:
     uint8_t odr_code_for_rate(uint16_t rate_hz) const;
     uint16_t calculate_backend_rate(uint16_t base_rate_hz) const;
 
-    static bool fifo_tag_supported_for_primary(FifoTag tag);
+    static bool fifo_tag_supported_for_primary(FifoTag tag) WARN_IF_UNUSED;
     static FifoTag decode_fifo_tag(uint8_t raw_tag);
     static uint8_t decode_fifo_tag_count(uint8_t raw_tag);
 

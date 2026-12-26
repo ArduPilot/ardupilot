@@ -76,10 +76,10 @@ private:
     void read_accel();
     void read_gyro();
 
-    bool read_register(uint8_t tp, reg_scha63t reg, uint8_t* val);
+    bool read_register(uint8_t tp, reg_scha63t reg, uint8_t* val) WARN_IF_UNUSED;
     bool write_register(uint8_t tp, reg_scha63t reg, uint16_t val);
     void set_temperature(uint8_t instance, int16_t temper);
-    bool check_startup();
+    bool check_startup() WARN_IF_UNUSED;
 
     AP_HAL::OwnPtr<AP_HAL::Device> dev_uno;
     AP_HAL::OwnPtr<AP_HAL::Device> dev_due;

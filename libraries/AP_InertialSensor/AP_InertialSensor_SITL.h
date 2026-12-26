@@ -25,7 +25,7 @@ public:
     static AP_InertialSensor_Backend *detect(AP_InertialSensor &imu, const uint16_t sample_rates[]);
 
 private:
-    bool init_sensor(void);
+    bool init_sensor(void) WARN_IF_UNUSED;
     void timer_update();
     float gyro_drift(void) const;
     void generate_accel();

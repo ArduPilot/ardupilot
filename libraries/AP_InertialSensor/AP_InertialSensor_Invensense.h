@@ -56,7 +56,7 @@ public:
     void start() override;
 
     // get a startup banner to output to the GCS
-    bool get_output_banner(char* banner, uint8_t banner_len) override;
+    bool get_output_banner(char* banner, uint8_t banner_len) override WARN_IF_UNUSED;
 
     // get the gyro backend rate in Hz at which the FIFO is being read
     uint16_t get_gyro_backend_rate_hz() const override {
@@ -88,15 +88,15 @@ private:
                               enum Rotation rotation);
 
     /* Initialize sensor*/
-    bool _init();
-    bool _hardware_init();
-    bool _check_whoami();
+    bool _init() WARN_IF_UNUSED;
+    bool _hardware_init() WARN_IF_UNUSED;
+    bool _check_whoami() WARN_IF_UNUSED;
 
     void _set_filter_register(void);
     void _fifo_reset(bool log_error) __RAMFUNC__;
     void _fast_fifo_reset() __RAMFUNC__;
 
-    bool _has_auxiliary_bus();
+    bool _has_auxiliary_bus() WARN_IF_UNUSED;
 
     /* Read samples from FIFO (FIFO enabled) */
     void _read_fifo() __RAMFUNC__;
