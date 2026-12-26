@@ -205,6 +205,7 @@ class AutoTestHelicopter(AutoTestCopter):
         vinfo = vehicleinfo.VehicleInfo()
         vinfo_options = vinfo.options[self.vehicleinfo_key()]
         known_broken_frames = {
+            'statespace-heli': "needs a model JSON file",
         }
         for frame in sorted(vinfo_options["frames"].keys()):
             self.start_subtest("Testing frame (%s)" % str(frame))
