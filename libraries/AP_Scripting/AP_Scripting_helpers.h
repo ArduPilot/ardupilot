@@ -15,14 +15,14 @@ public:
     bool init(const char *name);
 
     // init by token, to get the value of old params
-    bool init_by_info(uint16_t key, uint32_t group_element, enum ap_var_type type);
+    bool init_by_info(uint16_t key, uint32_t group_element, enum ap_var_type type) WARN_IF_UNUSED;
 
     // setters and getters
-    bool set(float value);
-    bool set_and_save(float value);
-    bool get(float &value);
-    bool configured();
-    bool set_default(float value);
+    bool set(float value) WARN_IF_UNUSED;
+    bool set_and_save(float value) WARN_IF_UNUSED;
+    bool get(float &value) WARN_IF_UNUSED;
+    bool configured() WARN_IF_UNUSED;
+    bool set_default(float value) WARN_IF_UNUSED;
 
 private:
     enum ap_var_type vtype;
@@ -47,7 +47,7 @@ public:
     void close(void);
     static int request(lua_State *L);
     static int check_message(lua_State *L);
-    bool subscribe(void);
+    bool subscribe(void) WARN_IF_UNUSED;
 
     uint64_t signature;
     uint16_t data_type;
@@ -77,7 +77,7 @@ private:
         CanardTransferType trans_type;
 
     private:
-        bool handle_message(const CanardRxTransfer& transfer) override;
+        bool handle_message(const CanardRxTransfer& transfer) override WARN_IF_UNUSED;
         DroneCAN_Handle *handle;
     };
 

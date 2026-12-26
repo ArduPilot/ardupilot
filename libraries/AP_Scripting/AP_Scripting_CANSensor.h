@@ -41,7 +41,7 @@ public:
     }
 
     // handler for outgoing frames, using uint32
-    bool write_frame(AP_HAL::CANFrame &out_frame, const uint32_t timeout_us);
+    bool write_frame(AP_HAL::CANFrame &out_frame, const uint32_t timeout_us) WARN_IF_UNUSED;
 
     // handler for incoming frames, add to buffers
     void handle_frame(AP_HAL::CANFrame &frame) override;
@@ -66,16 +66,16 @@ public:
     {};
 
     // Call main sensor write method
-    bool write_frame(AP_HAL::CANFrame &out_frame, const uint32_t timeout_us);
+    bool write_frame(AP_HAL::CANFrame &out_frame, const uint32_t timeout_us) WARN_IF_UNUSED;
 
     // read a frame from the buffer
-    bool read_frame(AP_HAL::CANFrame &frame);
+    bool read_frame(AP_HAL::CANFrame &frame) WARN_IF_UNUSED;
 
     // add frame to buffer
     void handle_frame(AP_HAL::CANFrame &frame);
 
     // Add a filter to this buffer
-    bool add_filter(uint32_t mask, uint32_t value);
+    bool add_filter(uint32_t mask, uint32_t value) WARN_IF_UNUSED;
 
 private:
 
