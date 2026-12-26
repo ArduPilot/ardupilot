@@ -175,7 +175,7 @@ public:
     AP_HAL::UARTDriver *find_serial(enum SerialProtocol protocol, uint8_t instance) const;
 
     // have_serial - return true if we have the corresponding serial protocol configured
-    bool have_serial(enum SerialProtocol protocol, uint8_t instance) const;
+    bool have_serial(enum SerialProtocol protocol, uint8_t instance) const WARN_IF_UNUSED;
     
     // find_baudrate - searches available serial ports for the first instance that allows the given protocol
     //  instance should be zero if searching for the first instance, 1 for the second, etc
@@ -187,7 +187,7 @@ public:
 
     // get the passthru ports if enabled, with their configured baud rates and options
     bool get_passthru(AP_HAL::UARTDriver *&port1, AP_HAL::UARTDriver *&port2, uint8_t &timeout_s,
-                      uint32_t &baud1, uint32_t &baud2, uint16_t &options1, uint16_t &options2);
+                      uint32_t &baud1, uint32_t &baud2, uint16_t &options1, uint16_t &options2) WARN_IF_UNUSED;
 
     // disable passthru by settings SERIAL_PASS2 to -1
     void disable_passthru(void);
@@ -208,7 +208,7 @@ public:
     class UARTState {
         friend class AP_SerialManager;
     public:
-        bool option_enabled(uint16_t option) const {
+        bool option_enabled(uint16_t option) const WARN_IF_UNUSED {
             return (options & option) == option;
         }
         // returns a baudrate such as 9600.  May map from a special
@@ -302,7 +302,7 @@ private:
     AP_Int8 passthru_timeout;
 
     // protocol_match - returns true if the protocols match
-    bool protocol_match(enum SerialProtocol protocol1, enum SerialProtocol protocol2) const;
+    bool protocol_match(enum SerialProtocol protocol1, enum SerialProtocol protocol2) const WARN_IF_UNUSED;
 
     // setup any special options
     void set_options(uint16_t i);
