@@ -117,7 +117,8 @@ float Copter::get_pilot_desired_climb_rate_ms()
 // get_non_takeoff_throttle - a throttle somewhere between min and mid throttle which should not lead to a takeoff
 float Copter::get_non_takeoff_throttle()
 {
-    return MAX(0,motors->get_throttle_hover() / 2.0);
+    const float landed = motors->get_throttle_landed();
+    return MAX(0.0f, landed + MAX(motors->get_throttle_hover() - landed, 0.1f) / 2.0f);
 }
 
 // set_accel_throttle_I_from_pilot_throttle - smoothes transition from pilot controlled throttle to autopilot throttle
