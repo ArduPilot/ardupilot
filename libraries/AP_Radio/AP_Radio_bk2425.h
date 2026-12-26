@@ -164,8 +164,8 @@ public:
     // Override base class functions
     AP_Radio_beken(AP_Radio &radio); // Normal constructore
     bool init(void) override; // initialise the radio
-    bool reset(void) override; // reset the radio
-    bool send(const uint8_t *pkt, uint16_t len) override; // send a packet
+    bool reset(void) override WARN_IF_UNUSED; // reset the radio
+    bool send(const uint8_t *pkt, uint16_t len) override WARN_IF_UNUSED; // send a packet
     void start_recv_bind(void) override; // start bind process as a receiver
     uint32_t last_recv_us(void) override; // return time in microseconds of last received R/C packet
     uint8_t num_channels(void) override; // return number of input channels
@@ -203,7 +203,7 @@ private:
     void irq_handler(uint32_t when);
     void irq_timeout(uint32_t when);
     void save_bind_info(void);
-    bool load_bind_info(void);
+    bool load_bind_info(void) WARN_IF_UNUSED;
     void UpdateFccScan(void);
     bool UpdateTxData(void);
     void map_stick_mode(void); // Support mode1,2,3,4 for stick mapping

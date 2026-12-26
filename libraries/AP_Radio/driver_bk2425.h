@@ -390,11 +390,11 @@ public:
     bool SendPacket(uint8_t type, const uint8_t* pbuf, uint8_t len);
     void DelayCE(void);
     void DumpRegisters(void);
-    bool WasTxMode(void);
-    bool WasRxMode(void);
+    bool WasTxMode(void) WARN_IF_UNUSED;
+    bool WasRxMode(void) WARN_IF_UNUSED;
     void ResetAddress(void);
     void EnableCarrierDetect(bool bEnable);
-    bool CarrierDetect(void);
+    bool CarrierDetect(void) WARN_IF_UNUSED;
 
     // Visible public variables (naughty)
     volatile uint8_t bkReady; // initialised in AP_Radio_bk2425.h radio_init() at the very end. Similar to a semaphore.

@@ -41,10 +41,10 @@ public:
     bool init(void) override;
 
     // rest radio
-    bool reset(void) override;
+    bool reset(void) override WARN_IF_UNUSED;
 
     // send a packet
-    bool send(const uint8_t *pkt, uint16_t len) override;
+    bool send(const uint8_t *pkt, uint16_t len) override WARN_IF_UNUSED;
 
     // start bind process as a receiver
     void start_recv_bind(void) override;
@@ -81,7 +81,7 @@ public:
     }
 
     // static probe function for device detection
-    static bool probe(void);
+    static bool probe(void) WARN_IF_UNUSED;
 
 private:
     AP_HAL::OwnPtr<AP_HAL::SPIDevice> dev;
@@ -136,15 +136,15 @@ private:
     void initialiseData(uint8_t adr);
     void initGetBind(void);
     bool tuneRx(uint8_t ccLen, uint8_t *packet);
-    bool getBindData(uint8_t ccLen, uint8_t *packet);
-    bool check_best_LQI(void);
+    bool getBindData(uint8_t ccLen, uint8_t *packet) WARN_IF_UNUSED;
+    bool check_best_LQI(void) WARN_IF_UNUSED;
     void setChannel(uint8_t channel);
     void setChannelRX(uint8_t channel);
     void nextChannel(uint8_t skip);
 
     void parse_frSkyX(const uint8_t *packet);
     uint16_t calc_crc(const uint8_t *data, uint8_t len);
-    bool check_crc(uint8_t ccLen, uint8_t *packet);
+    bool check_crc(uint8_t ccLen, uint8_t *packet) WARN_IF_UNUSED;
 
     void send_D16_telemetry(void);
     void send_SRT_telemetry(void);
@@ -163,7 +163,7 @@ private:
     };
 
     void save_bind_info(void);
-    bool load_bind_info(void);
+    bool load_bind_info(void) WARN_IF_UNUSED;
 
     enum {
         STATE_INIT = 0,
@@ -213,10 +213,10 @@ private:
     uint8_t last_fcc_chan;
     uint32_t telem_send_count;
 
-    bool handle_D16_packet(const uint8_t *packet);
-    bool handle_SRT_packet(const uint8_t *packet);
-    bool handle_autobind_packet(const uint8_t *packet, uint8_t lqi);
-    bool have_channel(uint8_t channel, uint8_t count, uint8_t loop);
+    bool handle_D16_packet(const uint8_t *packet) WARN_IF_UNUSED;
+    bool handle_SRT_packet(const uint8_t *packet) WARN_IF_UNUSED;
+    bool handle_autobind_packet(const uint8_t *packet, uint8_t lqi) WARN_IF_UNUSED;
+    bool have_channel(uint8_t channel, uint8_t count, uint8_t loop) WARN_IF_UNUSED;
     void setup_hopping_table_SRT(void);
     uint8_t map_RSSI_to_dBm(uint8_t rssi_raw);
 
