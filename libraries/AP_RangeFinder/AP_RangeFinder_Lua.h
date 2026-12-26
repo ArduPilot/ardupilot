@@ -20,8 +20,8 @@ public:
     void update(void) override;
 
     // Get update from Lua script
-    bool handle_script_msg(float dist_m) override;
-    bool handle_script_msg(const RangeFinder::RangeFinder_State &state_arg) override;
+    bool handle_script_msg(float dist_m) override WARN_IF_UNUSED;
+    bool handle_script_msg(const RangeFinder::RangeFinder_State &state_arg) override WARN_IF_UNUSED;
 
     MAV_DISTANCE_SENSOR _get_mav_distance_sensor_type() const override {
         return MAV_DISTANCE_SENSOR_UNKNOWN;

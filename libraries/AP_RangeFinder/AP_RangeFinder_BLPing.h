@@ -173,7 +173,7 @@ private:
      * @return true
      * @return false
      */
-    bool get_reading(float &reading_m) override;
+    bool get_reading(float &reading_m) override WARN_IF_UNUSED;
 
     /**
      * @brief Timeout between messages

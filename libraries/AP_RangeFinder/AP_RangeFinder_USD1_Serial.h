@@ -37,10 +37,10 @@ private:
     using AP_RangeFinder_Backend_Serial::AP_RangeFinder_Backend_Serial;
 
     // detect USD1_Serial Firmware Version
-    bool detect_version(void);
+    bool detect_version(void) WARN_IF_UNUSED;
 
     // get a reading
-    bool get_reading(float &reading_m) override;
+    bool get_reading(float &reading_m) override WARN_IF_UNUSED;
 
     uint8_t  _linebuf[6];
     uint8_t  _linebuf_len;

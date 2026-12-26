@@ -18,7 +18,7 @@ public:
     AP_RangeFinder_MSP(RangeFinder::RangeFinder_State &_state, AP_RangeFinder_Params &_params);
 
     // static detection function
-    static bool detect();
+    static bool detect() WARN_IF_UNUSED;
 
     // update state
     void update(void) override;
@@ -36,8 +36,8 @@ private:
     uint16_t distance_cm;
 
     // start a reading
-    static bool start_reading(void);
-    static bool get_reading(uint16_t &reading_cm);
+    static bool start_reading(void) WARN_IF_UNUSED;
+    static bool get_reading(uint16_t &reading_cm) WARN_IF_UNUSED;
 };
 
 #endif  //HAL_MSP_RANGEFINDER_ENABLED

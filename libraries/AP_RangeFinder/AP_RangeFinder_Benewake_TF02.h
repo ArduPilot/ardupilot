@@ -18,7 +18,7 @@ public:
 
 protected:
     float model_dist_max_cm() const override { return 2200; }
-    bool has_signal_byte() const override { return true; }
+    bool has_signal_byte() const override WARN_IF_UNUSED { return true; }
 
 private:
 

@@ -93,7 +93,7 @@ public:
     AP_RangeFinder_Bebop(RangeFinder::RangeFinder_State &_state, AP_RangeFinder_Params &_params);
 
     ~AP_RangeFinder_Bebop(void);
-    static bool detect();
+    static bool detect() WARN_IF_UNUSED;
     void update(void) override;
 
 protected:

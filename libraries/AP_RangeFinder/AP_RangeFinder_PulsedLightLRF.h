@@ -48,7 +48,7 @@ private:
     // start a reading
     bool init(void);
     void timer(void);
-    bool lidar_transfer(const uint8_t *send, unsigned send_len, uint8_t *recv, unsigned recv_len);
+    bool lidar_transfer(const uint8_t *send, unsigned send_len, uint8_t *recv, unsigned recv_len) WARN_IF_UNUSED;
     
     AP_HAL::OwnPtr<AP_HAL::I2CDevice> _dev;
 
