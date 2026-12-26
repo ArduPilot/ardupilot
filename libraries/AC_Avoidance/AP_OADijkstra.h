@@ -49,7 +49,7 @@ public:
 private:
 
     // returns true if at least one inclusion or exclusion zone is enabled
-    bool some_fences_enabled() const;
+    bool some_fences_enabled() const WARN_IF_UNUSED;
 
     enum class AP_OADijkstra_Error : uint8_t {
         DIJKSTRA_ERROR_NONE = 0,
@@ -75,11 +75,11 @@ private:
 
     // check if inclusion polygons have been updated since create_inclusion_polygon_with_margin was run
     // returns true if changed
-    bool check_inclusion_polygon_updated() const;
+    bool check_inclusion_polygon_updated() const WARN_IF_UNUSED;
 
     // create polygons inside the existing inclusion polygons
     // returns true on success.  returns false on failure and err_id is updated
-    bool create_inclusion_polygon_with_margin(float margin_cm, AP_OADijkstra_Error &err_id);
+    bool create_inclusion_polygon_with_margin(float margin_cm, AP_OADijkstra_Error &err_id) WARN_IF_UNUSED;
 
     //
     // exclusion polygon methods
@@ -87,11 +87,11 @@ private:
 
     // check if exclusion polygons have been updated since create_exclusion_polygon_with_margin was run
     // returns true if changed
-    bool check_exclusion_polygon_updated() const;
+    bool check_exclusion_polygon_updated() const WARN_IF_UNUSED;
 
     // create polygons around existing exclusion polygons
     // returns true on success.  returns false on failure and err_id is updated
-    bool create_exclusion_polygon_with_margin(float margin_cm, AP_OADijkstra_Error &err_id);
+    bool create_exclusion_polygon_with_margin(float margin_cm, AP_OADijkstra_Error &err_id) WARN_IF_UNUSED;
 
     //
     // exclusion circle methods
@@ -99,11 +99,11 @@ private:
 
     // check if exclusion circles have been updated since create_exclusion_circle_with_margin was run
     // returns true if changed
-    bool check_exclusion_circle_updated() const;
+    bool check_exclusion_circle_updated() const WARN_IF_UNUSED;
 
     // create polygons around existing exclusion circles
     // returns true on success.  returns false on failure and err_id is updated
-    bool create_exclusion_circle_with_margin(float margin_cm, AP_OADijkstra_Error &err_id);
+    bool create_exclusion_circle_with_margin(float margin_cm, AP_OADijkstra_Error &err_id) WARN_IF_UNUSED;
 
     //
     // other methods
@@ -114,27 +114,27 @@ private:
 
     // get a single point across the total list of points from all fence types
     // also returns the type of point
-    bool get_point(uint16_t index, Vector2f& point) const;
+    bool get_point(uint16_t index, Vector2f& point) const WARN_IF_UNUSED;
 
     // returns true if line segment intersects polygon or circular fence
-    bool intersects_fence(const Vector2f &seg_start, const Vector2f &seg_end) const;
+    bool intersects_fence(const Vector2f &seg_start, const Vector2f &seg_end) const WARN_IF_UNUSED;
 
     // returns true if line segment intersects an inclusion polygon or circle
-    bool intersects_inclusion(const Vector2f &seg_start, const Vector2f &seg_end) const;
+    bool intersects_inclusion(const Vector2f &seg_start, const Vector2f &seg_end) const WARN_IF_UNUSED;
 
     // returns true if line segment intersects an exclusion polygon or circle.  if allow_leaving_start_zone
     // is true then a segment may leave the exclusion zone it starts in but not cross back into it
-    bool intersects_exclusion(const Vector2f &seg_start, const Vector2f &seg_end, bool allow_leaving_start_zone) const;
+    bool intersects_exclusion(const Vector2f &seg_start, const Vector2f &seg_end, bool allow_leaving_start_zone) const WARN_IF_UNUSED;
 
     // create visibility graph for all fence (with margin) points
     // returns true on success.  returns false on failure and err_id is updated
-    bool create_fence_visgraph(AP_OADijkstra_Error &err_id);
+    bool create_fence_visgraph(AP_OADijkstra_Error &err_id) WARN_IF_UNUSED;
 
     // calculate shortest path from origin to destination
     // returns true on success.  returns false on failure and err_id is updated
     // requires create_polygon_fence_with_margin and create_polygon_fence_visgraph to have been run
     // resulting path is stored in _shortest_path array as vector offsets from EKF origin
-    bool calc_shortest_path(const Location &origin, const Location &destination, AP_OADijkstra_Error &err_id);
+    bool calc_shortest_path(const Location &origin, const Location &destination, AP_OADijkstra_Error &err_id) WARN_IF_UNUSED;
 
     // shortest path state variables
     bool _inclusion_polygon_with_margin_ok;
@@ -175,7 +175,7 @@ private:
     // to add an additional position (i.e. the destination) set add_extra_position = true and provide the position in the extra_position argument
     // requires create_polygon_fence_with_margin to have been run
     // returns true on success
-    bool update_visgraph(AP_OAVisGraph& visgraph, const AP_OAVisGraph::OAItemID& oaid, const Vector2f &position, bool add_extra_position = false, Vector2f extra_position = Vector2f(0,0));
+    bool update_visgraph(AP_OAVisGraph& visgraph, const AP_OAVisGraph::OAItemID& oaid, const Vector2f &position, bool add_extra_position = false, Vector2f extra_position = Vector2f(0,0)) WARN_IF_UNUSED;
 
     typedef uint8_t node_index;         // indices into short path data
     struct ShortPathNode {
@@ -193,11 +193,11 @@ private:
 
     // find a node's index into _short_path_data array from it's id (i.e. id type and id number)
     // returns true if successful and node_idx is updated
-    bool find_node_from_id(const AP_OAVisGraph::OAItemID &id, node_index &node_idx) const;
+    bool find_node_from_id(const AP_OAVisGraph::OAItemID &id, node_index &node_idx) const WARN_IF_UNUSED;
 
     // find index of node with lowest tentative distance (ignore visited nodes)
     // returns true if successful and node_idx argument is updated
-    bool find_closest_node_idx(node_index &node_idx) const;
+    bool find_closest_node_idx(node_index &node_idx) const WARN_IF_UNUSED;
 
     // final path variables and functions
     AP_ExpandingArray<AP_OAVisGraph::OAItemID> _path;   // ids of points on return path in reverse order (i.e. destination is first element)
@@ -210,11 +210,11 @@ private:
     uint8_t get_shortest_path_numpoints() const { return _path_numpoints; }
 
     // return point from final path as an offset (in cm) from the ekf origin
-    bool get_shortest_path_point(uint8_t point_num, Vector2f& pos) const;
+    bool get_shortest_path_point(uint8_t point_num, Vector2f& pos) const WARN_IF_UNUSED;
 
     // find the position of a node as an offset (in cm) from the ekf origin
     // returns true if successful and pos is updated
-    bool convert_node_to_point(const AP_OAVisGraph::OAItemID& id, Vector2f& pos) const;
+    bool convert_node_to_point(const AP_OAVisGraph::OAItemID& id, Vector2f& pos) const WARN_IF_UNUSED;
 
     AP_OADijkstra_Error _error_last_id;                 // last error id sent to GCS
     uint32_t _error_last_report_ms;                     // last time an error message was sent to GCS

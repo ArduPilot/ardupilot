@@ -33,7 +33,7 @@ public:
     void init();
 
     /// returns true if all pre-takeoff checks have completed successfully
-    bool pre_arm_check(char *failure_msg, uint8_t failure_msg_len) const;
+    bool pre_arm_check(char *failure_msg, uint8_t failure_msg_len) const WARN_IF_UNUSED;
 
     // object avoidance processing return status enum
     enum OA_RetState : uint8_t {

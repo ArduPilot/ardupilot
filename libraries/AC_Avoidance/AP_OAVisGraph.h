@@ -47,7 +47,7 @@ public:
     uint16_t num_items() const { return _num_items; }
 
     // add item to visiblity graph, returns true on success, false if graph is full
-    bool add_item(const OAItemID &id1, const OAItemID &id2, float distance_cm);
+    bool add_item(const OAItemID &id1, const OAItemID &id2, float distance_cm) WARN_IF_UNUSED;
 
     // allow accessing graph as an array, 0 indexed
     // Note: no protection against out-of-bounds accesses so use with num_items()
