@@ -144,8 +144,8 @@ public:
         AUTOPILOT_MODE      = 25,
     };
 
-    static bool flag_is_set(Flag flag) { return flags & (1U << (uint8_t)flag); }
-    static void set_flag(Flag flag, bool value);
+    static bool flag_is_set(Flag flag) { return flags[(uint8_t)flag]; }
+    static void set_flag(Flag flag, bool value) { flags[(uint8_t)flag] = value; }
 
     static void set_flight_mode(uint8_t flight_mode) { _flight_mode = flight_mode; }
     static uint8_t flight_mode() { return _flight_mode; }
@@ -179,39 +179,13 @@ public:
         INITIATED_TEMP_CAL                    = 16,
         TEMP_CAL_SAVED                        = 17,
         TEMP_CAL_FAILED                       = 18,
-
-        FLAG_CHANGED_ARMED_ON                 = 19,
-        FLAG_CHANGED_ARMED_OFF                = 20,
-        FLAG_CHANGED_BATTERY_FAILSAFE_ON      = 21,
-        FLAG_CHANGED_BATTERY_FAILSAFE_OFF     = 22,
-        FLAG_CHANGED_PARACHUTE_RELEASED_ON    = 23,
-        FLAG_CHANGED_PARACHUTE_RELEASED_OFF   = 24,
-        FLAG_CHANGED_PRE_ARMS_OK_ON           = 25,
-        FLAG_CHANGED_PRE_ARMS_OK_OFF          = 26,
-        FLAG_CHANGED_RADIO_FAILSAFE_ON        = 27,
-        FLAG_CHANGED_RADIO_FAILSAFE_OFF       = 28,
-        FLAG_CHANGED_GCS_FAILSAFE_ON          = 29,
-        FLAG_CHANGED_GCS_FAILSAFE_OFF         = 30,
-        FLAG_CHANGED_EKF_FAILSAFE_ON          = 31,
-        FLAG_CHANGED_EKF_FAILSAFE_OFF         = 32,
-        FLAG_CHANGED_VEHICLE_LOST_ON          = 33,
-        FLAG_CHANGED_VEHICLE_LOST_OFF         = 34,
-        FLAG_CHANGED_COMPASS_CAL_RUNNING_ON   = 35,
-        FLAG_CHANGED_COMPASS_CAL_RUNNING_OFF  = 36,
-        FLAG_CHANGED_WAITING_FOR_THROW_ON     = 37,
-        FLAG_CHANGED_WAITING_FOR_THROW_OFF    = 38,
-        FLAG_CHANGED_LEAK_DETECTED_ON         = 39,
-        FLAG_CHANGED_LEAK_DETECTED_OFF        = 40,
-        FLAG_CHANGED_POWERING_OFF_ON          = 41,
-        FLAG_CHANGED_POWERING_OFF_OFF         = 42,
-        FLAG_CHANGED_TEMP_CAL_RUNNING_ON      = 43,
-        FLAG_CHANGED_TEMP_CAL_RUNNING_OFF     = 44,
-        FLAG_CHANGED_EKF_BAD_ON               = 45,
-        FLAG_CHANGED_EKF_BAD_OFF              = 46,
     };
 
-    static void event(Event event) { events |= (1ULL<<(uint8_t)event); }
-    static bool event_triggered(Event event) { return events & (1ULL<<(uint8_t)event); }
+    // raise an event; backends see it during the next call to update()
+    static void event(Event event) { pending_events[(uint8_t)event] = true; }
+    // returns true if an event is being notified; for use by backends
+    // from within update()
+    static bool event_triggered(Event event) { return active_events[(uint8_t)event]; }
 
 private:
 
@@ -219,13 +193,16 @@ private:
     static uint8_t _gps_num_sats;     // number of sats
     static uint8_t _flight_mode;      // flight mode
 
-    static uint32_t flags;
+    // flags and events can be set from several threads. Each one has its
+    // own byte so that setting one can't corrupt another
+    static constexpr uint8_t NUM_FLAGS = (uint8_t)Flag::AUTOPILOT_MODE + 1;
+    static bool flags[NUM_FLAGS];
+
+    static constexpr uint8_t NUM_EVENTS = (uint8_t)Event::TEMP_CAL_FAILED + 1;
+    static bool pending_events[NUM_EVENTS];  // raised since the last update()
+    static bool active_events[NUM_EVENTS];   // being notified by this update()
 
     static uint8_t tune;
-
-    // The notify flags and values are static to allow direct class access
-    // without declaring the object.
-    static uint64_t events;
 
 public:
 

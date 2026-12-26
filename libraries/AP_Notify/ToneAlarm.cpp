@@ -425,7 +425,6 @@ void AP_ToneAlarm::update()
     if (AP_Notify::get_tune_next()) {
         // signify which parameter in the set is starting
         play_tone(AP_NOTIFY_TONE_LOUD_1 + (AP_Notify::get_tune_next()-1));
-        AP_Notify::set_tune_next(0);
     }
     if (AP_Notify::event_triggered(AP_Notify::Event::TUNE_SAVE)) {
         play_tone(AP_NOTIFY_TONE_TUNING_SAVE);

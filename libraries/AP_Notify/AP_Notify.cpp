@@ -222,8 +222,9 @@ AP_Notify::AP_Notify()
 }
 
 // static flags, to allow for direct class update from device drivers
-uint64_t AP_Notify::events;
-uint32_t AP_Notify::flags;
+bool AP_Notify::flags[NUM_FLAGS];
+bool AP_Notify::pending_events[NUM_EVENTS];
+bool AP_Notify::active_events[NUM_EVENTS];
 AP_GPS_FixType AP_Notify::_gps_status;
 uint8_t AP_Notify::_flight_mode;
 uint8_t AP_Notify::_gps_num_sats;
@@ -231,119 +232,6 @@ uint8_t AP_Notify::tune;
 
 NotifyDevice *AP_Notify::_devices[CONFIG_NOTIFY_DEVICES_MAX];
 uint8_t AP_Notify::_num_devices;
-
-void AP_Notify::set_flag(AP_Notify::Flag flag, bool value)
-{
-    const uint32_t mask = 1U << (uint8_t)flag;
-    const bool current = (flags & mask) != 0;
-    if (current == value) {
-        return;
-    }
-    if (value) {
-        flags |= mask;
-    } else {
-        flags &= ~mask;
-    }
-
-    // trigger events for some flags:
-    Event ev;
-    if (value) {
-        switch (flag) {
-        case Flag::RADIO_FAILSAFE:
-            ev = Event::FLAG_CHANGED_RADIO_FAILSAFE_ON;
-            break;
-        case Flag::GCS_FAILSAFE:
-            ev = Event::FLAG_CHANGED_GCS_FAILSAFE_ON;
-            break;
-        case Flag::BATTERY_FAILSAFE:
-            ev = Event::FLAG_CHANGED_BATTERY_FAILSAFE_ON;
-            break;
-        case Flag::EKF_FAILSAFE:
-            ev = Event::FLAG_CHANGED_EKF_FAILSAFE_ON;
-            break;
-        case Flag::PRE_ARMS_OK:
-            ev = Event::FLAG_CHANGED_PRE_ARMS_OK_ON;
-            break;
-        case Flag::COMPASS_CAL_RUNNING:
-            ev = Event::FLAG_CHANGED_COMPASS_CAL_RUNNING_ON;
-            break;
-        case Flag::ARMED:
-            ev = Event::FLAG_CHANGED_ARMED_ON;
-            break;
-        case Flag::TEMP_CAL_RUNNING:
-            ev = Event::FLAG_CHANGED_TEMP_CAL_RUNNING_ON;
-            break;
-        case Flag::PARACHUTE_RELEASED:
-            ev = Event::FLAG_CHANGED_PARACHUTE_RELEASED_ON;
-            break;
-        case Flag::POWERING_OFF:
-            ev = Event::FLAG_CHANGED_POWERING_OFF_ON;
-            break;
-        case Flag::VEHICLE_LOST:
-            ev = Event::FLAG_CHANGED_VEHICLE_LOST_ON;
-            break;
-        case Flag::EKF_BAD:
-            ev = Event::FLAG_CHANGED_EKF_BAD_ON;
-            break;
-        case Flag::LEAK_DETECTED:
-            ev = Event::FLAG_CHANGED_LEAK_DETECTED_ON;
-            break;
-        case Flag::WAITING_FOR_THROW:
-            ev = Event::FLAG_CHANGED_WAITING_FOR_THROW_ON;
-            break;
-        default:
-            return;
-        }
-    } else {
-        switch (flag) {
-        case Flag::RADIO_FAILSAFE:
-            ev = Event::FLAG_CHANGED_RADIO_FAILSAFE_OFF;
-            break;
-        case Flag::GCS_FAILSAFE:
-            ev = Event::FLAG_CHANGED_GCS_FAILSAFE_OFF;
-            break;
-        case Flag::BATTERY_FAILSAFE:
-            ev = Event::FLAG_CHANGED_BATTERY_FAILSAFE_OFF;
-            break;
-        case Flag::EKF_FAILSAFE:
-            ev = Event::FLAG_CHANGED_EKF_FAILSAFE_OFF;
-            break;
-        case Flag::PRE_ARMS_OK:
-            ev = Event::FLAG_CHANGED_PRE_ARMS_OK_OFF;
-            break;
-        case Flag::COMPASS_CAL_RUNNING:
-            ev = Event::FLAG_CHANGED_COMPASS_CAL_RUNNING_OFF;
-            break;
-        case Flag::ARMED:
-            ev = Event::FLAG_CHANGED_ARMED_OFF;
-            break;
-        case Flag::TEMP_CAL_RUNNING:
-            ev = Event::FLAG_CHANGED_TEMP_CAL_RUNNING_OFF;
-            break;
-        case Flag::PARACHUTE_RELEASED:
-            ev = Event::FLAG_CHANGED_PARACHUTE_RELEASED_OFF;
-            break;
-        case Flag::POWERING_OFF:
-            ev = Event::FLAG_CHANGED_POWERING_OFF_OFF;
-            break;
-        case Flag::VEHICLE_LOST:
-            ev = Event::FLAG_CHANGED_VEHICLE_LOST_OFF;
-            break;
-        case Flag::EKF_BAD:
-            ev = Event::FLAG_CHANGED_EKF_BAD_OFF;
-            break;
-        case Flag::LEAK_DETECTED:
-            ev = Event::FLAG_CHANGED_LEAK_DETECTED_OFF;
-            break;
-        case Flag::WAITING_FOR_THROW:
-            ev = Event::FLAG_CHANGED_WAITING_FOR_THROW_OFF;
-            break;
-        default:
-            return;
-        }
-    }
-    event(ev);
-}
 
 void AP_Notify::add_backend_helper(NotifyDevice *backend)
 {
@@ -534,14 +422,23 @@ void AP_Notify::init(void)
 // main update function, called at 50Hz
 void AP_Notify::update(void)
 {
+    // take the events raised since the last update.  An event raised
+    // while we are doing this is notified either now or next time
+    for (uint8_t i = 0; i < NUM_EVENTS; i++) {
+        active_events[i] = pending_events[i];
+        if (active_events[i]) {
+            pending_events[i] = false;
+        }
+    }
+
     for (uint8_t i = 0; i < _num_devices; i++) {
         if (_devices[i] != nullptr) {
             _devices[i]->update();
         }
     }
 
-    //reset the events
-    memset(&AP_Notify::events, 0, sizeof(AP_Notify::events));
+    // like events, this only lasts for one update
+    tune = 0;
 }
 
 #if AP_NOTIFY_MAVLINK_LED_CONTROL_SUPPORT_ENABLED
