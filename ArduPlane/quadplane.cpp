@@ -1521,10 +1521,10 @@ void SLT_Transition::update()
                 gcs().send_text(MAV_SEVERITY_CRITICAL, "Transition failed, exceeded time limit");
                 quadplane.transition_failure.warned = true;
             }
-            // if option is set and ground speed> 1/2 AIRSPEED_MIN for non-tiltrotors, then complete transition, otherwise QLAND.
-            // tiltrotors will immediately transition
-            const bool tiltrotor_with_ground_speed = quadplane.tiltrotor.enabled() && (plane.ahrs.groundspeed() > plane.aparm.airspeed_min * 0.5);
-            if (quadplane.option_is_set(QuadPlane::Option::TRANS_FAIL_TO_FW) && tiltrotor_with_ground_speed) {
+            // if option is set and ground speed >= 1/2 AIRSPEED_MIN for non-tiltrotors, then complete transition,
+            // otherwise take Q_TRANS_FAIL_ACT. Tiltrotors will always complete the transition
+            const bool can_force_fw = quadplane.tiltrotor.enabled() || (plane.ahrs.groundspeed() >= plane.aparm.airspeed_min * 0.5);
+            if (quadplane.option_is_set(QuadPlane::Option::TRANS_FAIL_TO_FW) && can_force_fw) {
                 transition_state = State::TIMER;
                 in_forced_transition = true;
             } else {

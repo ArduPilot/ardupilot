@@ -1314,6 +1314,55 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
         if position_drift > 5.0 :
             raise NotAchievedException("position drift high, want < 5.0 m got %f m" % (position_drift))
 
+    def TransitionFailToFixedWing(self):
+        '''test Q_OPTIONS TransFailToFW forces the transition only with enough ground speed'''
+        self.set_parameters({
+            "Q_OPTIONS": 1 << 19,  # complete transition to fixed wing on Q_TRANS_FAIL
+            "Q_TRANS_FAIL": 10,
+            "Q_TRANS_FAIL_ACT": 0,  # QLAND
+        })
+        airspeed_min = self.get_parameter("AIRSPEED_MIN")
+        self.context_collect('STATUSTEXT')
+
+        # without forward thrust the transition can never reach
+        # AIRSPEED_MIN, so it always times out.  With no wind the
+        # ground speed stays below AIRSPEED_MIN/2 and Q_TRANS_FAIL_ACT
+        # (QLAND) must be taken
+        self.takeoff(30, mode="QLOITER")
+        self.set_parameter("SIM_ENGINE_FAIL", 1 << 2)
+        self.change_mode("FBWA")
+        self.wait_statustext("Transition failed, exceeded time limit", check_context=True, timeout=30)
+        groundspeed = self.assert_receive_message('VFR_HUD').groundspeed
+        if groundspeed >= airspeed_min * 0.5:
+            raise NotAchievedException("groundspeed %.1f should be below %.1f" % (groundspeed, airspeed_min * 0.5))
+        self.wait_mode("QLAND")
+        self.set_parameter("SIM_ENGINE_FAIL", 0)
+        self.wait_disarmed(timeout=120)
+        self.zero_throttle()
+
+        # with a strong wind the plane drifts downwind at near-zero
+        # airspeed, so ground speed is above AIRSPEED_MIN/2 and the
+        # transition must be forced to complete instead of taking QLAND
+        self.context_clear_collection('STATUSTEXT')
+        self.set_parameters({
+            "SIM_WIND_SPD": 15,
+            "SIM_WIND_DIR": 360,
+        })
+        self.takeoff(50, mode="QLOITER", timeout=60)
+        self.set_parameter("SIM_ENGINE_FAIL", 1 << 2)
+        self.change_mode("FBWA")
+        self.wait_statustext("Transition failed, exceeded time limit", check_context=True, timeout=30)
+        groundspeed = self.assert_receive_message('VFR_HUD').groundspeed
+        if groundspeed < airspeed_min * 0.5:
+            raise NotAchievedException("groundspeed %.1f should be at least %.1f" % (groundspeed, airspeed_min * 0.5))
+        self.wait_statustext("Transition done", check_context=True, timeout=30)
+        self.assert_mode("FBWA")
+
+        self.set_parameter("SIM_ENGINE_FAIL", 0)
+        self.change_mode("QLAND")
+        self.wait_disarmed(timeout=120)
+        self.zero_throttle()
+
     def Weathervane(self):
         '''test nose-into-wind functionality'''
         # We test nose into wind code paths and yaw direction in copter autotest,
@@ -5203,6 +5252,7 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
         ret = super(AutoTestQuadPlane, self).tests()
         ret.extend([
             self.FwdThrInVTOL,
+            self.TransitionFailToFixedWing,
             self.AirMode,
             self.TestMotorMask,
             self.ParameterChecks,
