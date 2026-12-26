@@ -48,10 +48,10 @@ public:
 
     // get state of a button
     // used by scripting
-    bool get_button_state(uint8_t number);
+    bool get_button_state(uint8_t number) WARN_IF_UNUSED;
 
     // check settings are valid
-    bool arming_checks(size_t buflen, char *buffer) const;
+    bool arming_checks(size_t buflen, char *buffer) const WARN_IF_UNUSED;
     
 private:
 
@@ -61,10 +61,10 @@ private:
     AP_Int8 pin[AP_BUTTON_NUM_PINS];
     AP_UInt8 options[AP_BUTTON_NUM_PINS];  // if a pin's bit is set then it uses PWM assertion
 
-    bool is_pwm_input(uint8_t n) const {
+    bool is_pwm_input(uint8_t n) const WARN_IF_UNUSED {
         return (options[n] & (1U<<0)) != 0;
     }
-    bool is_input_inverted(uint8_t n) const {
+    bool is_input_inverted(uint8_t n) const WARN_IF_UNUSED {
         return (options[n] & (1U<<1)) != 0;
     }
 
