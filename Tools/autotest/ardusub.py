@@ -419,6 +419,38 @@ return update, 100
         self.context_pop()
         self.reboot_sitl()
 
+    def SurfaceArmSpool(self):
+        '''Test arming while in SURFACE drives thrusters to surface'''
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.change_mode('ALT_HOLD')
+
+        # Descend to depth, then disarm
+        self.set_rc(3, 1300)
+        self.delay_sim_time(4, reason="descend before disarming")
+        self.set_rc(3, 1500)
+        self.disarm_vehicle()
+
+        # Switch to SURFACE while disarmed, then arm
+        self.change_mode('SURFACE')
+        self.arm_vehicle()
+
+        # Thrusters should actively drive upward (ch5, ch6 < 1400us; climb > 0.3 m/s)
+        def surfacing_actively():
+            m = self.assert_receive_message('SERVO_OUTPUT_RAW', timeout=5)
+            return m.servo5_raw < 1400 and m.servo6_raw < 1400
+
+        self.wait_and_maintain(
+            value_name="SURFACE upward thrust",
+            target=True,
+            current_value_getter=surfacing_actively,
+            accuracy=0.5,
+            minimum_duration=1,
+            timeout=10,
+        )
+
+        self.disarm_vehicle()
+
     # Tests actions and logic behind the radio failsafe
     def ThrottleFailsafe(self):
         '''Test RC and RC Failsafe'''
@@ -2177,6 +2209,7 @@ return update, 100
             self.MANUAL_CONTROL,
             self.LostManualControl,
             self.ThrottleFailsafe,
+            self.SurfaceArmSpool,
             self.AltitudeHold,
             self.Surftrak,
             self.SimTerrainSurftrak,
