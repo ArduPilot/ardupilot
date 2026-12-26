@@ -6075,8 +6075,27 @@ return update()
         self.progress("Vehicle must head for the fence return point (home)")
         self.wait_altitude(70, 90, relative=True, minimum_duration=10, timeout=120)
         self.wait_distance_to_home(0, 300, timeout=180)
-
         self.do_fence_disable()
+
+        self.start_subtest("FENCE_ACTION 7 gives throttle back when the fence is disabled")
+        self.set_parameter("FENCE_ACTION", 7)
+        self.run_cmd_int(
+            mavutil.mavlink.MAV_CMD_GUIDED_CHANGE_ALTITUDE,
+            p7=fence_alt_max + 30,
+            frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT,
+        )
+        self.wait_altitude(fence_alt_max + 10, fence_alt_max + 40, relative=True, timeout=120)
+        self.do_fence_enable()
+        self.wait_statustext("Max Alt fence breached", check_context=True, timeout=60)
+        self.assert_mode('GUIDED')
+        self.wait_altitude(70, 90, relative=True, minimum_duration=5, timeout=120)
+        self.do_fence_disable()
+        self.assert_mode('GUIDED')
+        # with the pilot's throttle at idle, TECS must still hold altitude
+        self.set_rc(3, 1000)
+        self.wait_altitude(70, 90, relative=True, minimum_duration=20, timeout=60)
+        self.set_rc(3, 1500)
+
         self.fly_home_land_and_disarm()
 
     def _MAV_CMD_DO_AUX_FUNCTION(self, run_cmd):
