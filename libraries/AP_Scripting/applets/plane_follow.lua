@@ -25,7 +25,7 @@
    FOLLP_TURN_DEG - if the target is more than this many degrees left or right, assume it's turning
 --]]
 
-SCRIPT_VERSION = "4.7.0-079"
+SCRIPT_VERSION = "4.7.0-080"
 SCRIPT_NAME = "Plane Follow"
 SCRIPT_NAME_SHORT = "PFollow"
 
@@ -45,6 +45,7 @@ MAV_DATA_STREAM = { MAV_DATA_STREAM_ALL=0, MAV_DATA_STREAM_RAW_SENSORS=1, MAV_DA
                      MAV_DATA_STREAM_RAW_CONTROLLER=4, MAV_DATA_STREAM_POSITION=6, MAV_DATA_STREAM_EXTRA1=10, MAV_DATA_STREAM_EXTRA2=11 }
 
 FLIGHT_MODE = {AUTO=10, RTL=11, LOITER=12, GUIDED=15, QHOVER=18, QLOITER=19, QRTL=21}
+MODE_REASON = {FENCE_BREACHED=10} -- from AP_Vehicle/ModeReason.h
 
 local ahrs_eas2tas = ahrs:get_EAS2TAS()
 -- assume zero wind if we have no estimate; this is only used to derive an
@@ -102,6 +103,7 @@ local foll_alt_type = FOLL_ALT_TYPE:get()
   // @Param: FOLLP_FAIL_MODE
   // @DisplayName: Plane Follow lost target mode
   // @Description: Mode to switch to if the target is lost (no signal or > FOLL_DIST_MAX). 
+  // @Values: 0:Manual,1:CIRCLE,2:STABILIZE,3:TRAINING,4:ACRO,5:FBWA,6:FBWB,7:CRUISE,8:AUTOTUNE,10:Auto,11:RTL,12:Loiter,13:TAKEOFF,17:QSTABILIZE,18:QHOVER,19:QLOITER,20:QLAND,21:QRTL,22:QAUTOTUNE,23:QACRO,24:THERMAL,25:Loiter to QLand,26:AUTOLAND,27:Glide
   // @User: Standard
 --]]
 FOLLP_FAIL_MODE = bind_add_param('FAIL_MODE', 1, FLIGHT_MODE.RTL)
@@ -110,6 +112,7 @@ FOLLP_FAIL_MODE = bind_add_param('FAIL_MODE', 1, FLIGHT_MODE.RTL)
   // @Param: FOLLP_EXIT_MODE
   // @DisplayName: Plane Follow exit mode
   // @Description: Mode to switch to when follow mode is exited normally
+  // @Values: 0:Manual,1:CIRCLE,2:STABILIZE,3:TRAINING,4:ACRO,5:FBWA,6:FBWB,7:CRUISE,8:AUTOTUNE,10:Auto,11:RTL,12:Loiter,13:TAKEOFF,17:QSTABILIZE,18:QHOVER,19:QLOITER,20:QLAND,21:QRTL,22:QAUTOTUNE,23:QACRO,24:THERMAL,25:Loiter to QLand,26:AUTOLAND,27:Glide
   // @User: Standard
 --]]
 FOLLP_EXIT_MODE = bind_add_param('EXIT_MODE', 2, FLIGHT_MODE.LOITER)
@@ -306,9 +309,6 @@ TURNING_ANGLE = FOLLP_TURN_DEG:get()
 DISTANCE_LOOKAHEAD_SECONDS = FOLLP_LKAHD:get()
 
 local lost_target_countdown = LOST_TARGET_TIMEOUT
-
-local fail_mode = FOLLP_FAIL_MODE:get()
-local exit_mode = FOLLP_EXIT_MODE:get()
 
 local use_wide_turns = FOLLP_WIDE_TURNS:get()
 
@@ -563,23 +563,70 @@ end) ()
 -------------------------------------------------------------------------------
 --- FOLLOW mode managmenet
 -------------------------------------------------------------------------------
+--[[
+   change_mode() - switch from GUIDED to the mode in a parameter, and report it if that fails:
+      set_mode() returns false for a mode the vehicle refuses, and raises an error for a
+      value that is not a whole number from 0 to 255, such as 11.5
+--]]
+local function change_mode(mode_param, name)
+   local mode = mode_param:get()
+   local valid, changed = pcall(vehicle.set_mode, vehicle, mode)
+   if not (valid and changed) then
+      gcs:send_text(MAV_SEVERITY.ERROR, SCRIPT_NAME_SHORT .. string.format(": %s %g failed, still GUIDED", name, mode))
+   end
+end
+
 local follow_mode = {
    enabled = false,
+   guided_reason = -1, -- the mode reason of the GUIDED that follow holds, -1 if it holds none
 }
 (function ()
    local reported_target = true
    local lost_target_now_ms = now_ms
+
+   --[[
+      holds_guided() - return true while the vehicle is in the GUIDED that follow was switched on in
+   --]]
+   local function holds_guided()
+      return vehicle:get_mode() == FLIGHT_MODE.GUIDED and
+             vehicle:get_control_mode_reason() == follow_mode.guided_reason
+   end
+
+   --[[
+      in_fence_recovery() - return true if a fence breach has the vehicle in GUIDED. A breach
+         while already in GUIDED leaves the mode reason as it was (#35444), so look for a
+         breached fence with a GUIDED action (FENCE_ACTION 6 or 7) as well
+   --]]
+   local function in_fence_recovery()
+      if vehicle:get_mode() ~= FLIGHT_MODE.GUIDED then
+         return false
+      end
+      if vehicle:get_control_mode_reason() == MODE_REASON.FENCE_BREACHED then
+         return true
+      end
+      -- a fence that FENCE_ENABLE 0 switched off keeps its breach: look at the enabled ones only
+      if fence == nil or (fence:get_breaches() & fence:get_enabled_fences()) == 0 then
+         return false
+      end
+      local fence_action = param:get('FENCE_ACTION')
+      return fence_action == 6 or fence_action == 7
+   end
+
    --[[
       follow_active() - return true if we are in a state where follow can apply
    --]]
    function follow_mode.active()
-      local mode = vehicle:get_mode()
-
       if not follow_mode.enabled then
          return false
       end
 
-      if mode ~= FLIGHT_MODE.GUIDED then
+      -- once the vehicle has left follow's GUIDED, a later GUIDED belongs to whatever
+      -- selected it: following resumes only when follow is switched on again
+      if not holds_guided() then
+         if follow_mode.guided_reason ~= -1 then
+            follow_mode.guided_reason = -1
+            gcs:send_text(MAV_SEVERITY.WARNING, SCRIPT_NAME_SHORT .. ": paused, switch off and on to resume")
+         end
          reported_target = false
          return reported_target
       end
@@ -599,15 +646,31 @@ local follow_mode = {
       return reported_target
    end
    function follow_mode.enable()
-      if follow_mode.enabled then
+      if follow_mode.enabled and holds_guided() then
          return
       end
       if not arming:is_armed() then
          gcs:send_text(MAV_SEVERITY.ERROR, SCRIPT_NAME_SHORT .. ": must be armed")
          return
       end
+      if in_fence_recovery() then
+         -- nothing would stop follow from leading the vehicle out of the fence again
+         gcs:send_text(MAV_SEVERITY.ERROR, SCRIPT_NAME_SHORT .. ": not enabled, in fence recovery")
+         return
+      end
       -- Follow enabled - switch to guided mode but only if armed 
-      vehicle:set_mode(FLIGHT_MODE.GUIDED)
+      if not vehicle:set_mode(FLIGHT_MODE.GUIDED) then
+         gcs:send_text(MAV_SEVERITY.ERROR, SCRIPT_NAME_SHORT .. ": not enabled, GUIDED refused")
+         return
+      end
+      -- SCRIPTING, or the reason it already had if the vehicle was in GUIDED
+      local reason = vehicle:get_control_mode_reason()
+      if reason == MODE_REASON.FENCE_BREACHED then
+         -- a fence breach changed the mode to GUIDED after the check above
+         gcs:send_text(MAV_SEVERITY.ERROR, SCRIPT_NAME_SHORT .. ": not enabled, in fence recovery")
+         return
+      end
+      follow_mode.guided_reason = reason
       follow_mode.enabled = true
       lost_target_countdown = LOST_TARGET_TIMEOUT
       pid_controller_distance.reset()
@@ -622,12 +685,16 @@ local follow_mode = {
       if not follow_mode.enabled then
          return
       end
-      -- Follow switched to disabled - return to EXIT mode - but not if disarmed
-      if not arming:is_armed() then
-         vehicle:set_mode(exit_mode)
-      end
+      -- Follow switched to disabled - return to EXIT mode - but not if disarmed,
+      -- and only if follow still has the vehicle: the GUIDED it was switched on in
+      local return_to_exit_mode = arming:is_armed() and holds_guided()
+      -- disabled first, so that follow is off whatever becomes of the mode change
       follow_mode.enabled = false
+      follow_mode.guided_reason = -1
       gcs:send_text(MAV_SEVERITY.INFO, SCRIPT_NAME_SHORT .. ": disabled")
+      if return_to_exit_mode then
+         change_mode(FOLLP_EXIT_MODE, "FOLLP_EXIT_MODE")
+      end
    end
 
    --[[
@@ -807,7 +874,8 @@ function Update()
       lost_target_countdown = lost_target_countdown - 1
       if lost_target_countdown <= 0 then
          follow_mode.enabled = false
-         vehicle:set_mode(fail_mode)
+         follow_mode.guided_reason = -1
+         change_mode(FOLLP_FAIL_MODE, "FOLLP_FAIL_MODE")
          gcs:send_text(MAV_SEVERITY.ERROR, SCRIPT_NAME_SHORT .. string.format(": follow: %.0f FAILED", foll_sysid))
          return
       end
