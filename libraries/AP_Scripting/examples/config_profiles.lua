@@ -714,7 +714,7 @@ local function handle_param_setting()
 
    while true do
       -- we consume all mavlink messages even when we won't set parameters
-      local msg, _ = mavlink:receive_chan()
+      local msg, _ = mavlink:receive_chan(true)
       if msg == nil then
          break
       end

@@ -192,7 +192,7 @@ local function update()
         end
         -- drain all mavlink messages to avoid processing them when enabled
         while true do
-          local msg, _ = mavlink:receive_chan()
+          local msg, _ = mavlink:receive_chan(true)
           if msg == nil then
             break
           end
@@ -208,7 +208,7 @@ local function update()
 
     -- consume all available mavlink messages
     while true do
-        local msg, chan, _ = mavlink:receive_chan()
+        local msg, chan, _ = mavlink:receive_chan(true)
         if msg == nil then
             break
         end

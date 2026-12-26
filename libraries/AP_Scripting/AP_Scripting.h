@@ -129,6 +129,23 @@ public:
     SocketAPM *_net_sockets[SCRIPTING_MAX_NUM_NET_SOCKET];
 #endif
 
+    // Because the script parses the C structure we need to convert to the 8bit sysid struct to maintain compatibility with scripts
+    // Scripts can ask for the full structure with 32bit sysid support by passing true to receive_chan
+    struct PACKED mavlink_message_t_original {
+        uint16_t checksum;      ///< sent at end of packet
+        uint8_t magic;          ///< protocol magic marker
+        uint8_t len;            ///< Length of payload
+        uint8_t incompat_flags; ///< flags that must be understood
+        uint8_t compat_flags;   ///< flags that can be ignored if not understood
+        uint8_t seq;            ///< Sequence of packet
+        uint8_t sysid;          ///< ID of message sender system/aircraft
+        uint8_t compid;         ///< ID of the message sender component
+        uint32_t msgid:24;      ///< ID of message in payload
+        uint64_t payload64[(MAVLINK_MAX_PAYLOAD_LEN+MAVLINK_NUM_CHECKSUM_BYTES+7)/8];
+        uint8_t ck[2];          ///< incoming checksum bytes
+        uint8_t signature[MAVLINK_SIGNATURE_BLOCK_LEN];
+    };
+
     struct mavlink_msg {
         mavlink_message_t msg;
         mavlink_channel_t chan;

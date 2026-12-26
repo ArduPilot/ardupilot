@@ -131,8 +131,8 @@ function mavlink_msgs.decode(message, msg_map, wide_sysid)
         end
         crc_buffer = crc_buffer .. string.sub(message, 12, 15)
         if (result.incompat_flags & 0x04) ~= 0 then
-          -- TARGET32 always carries all four target bytes.
-          crc_buffer = crc_buffer .. string.sub(message, #message - 3, #message)
+          -- TARGET32 always carries a uint32 target system.
+          crc_buffer = crc_buffer .. string.sub(message, #message - 3)
         end
         crc_buffer = crc_buffer .. string.sub(message, payload_ofs, payload_ofs - 1 + result.payload_length)
       end
