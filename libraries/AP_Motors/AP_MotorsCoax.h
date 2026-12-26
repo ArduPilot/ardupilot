@@ -48,7 +48,7 @@ public:
     uint32_t            get_motor_mask() override;
 
     // Run arming checks
-    bool arming_checks(size_t buflen, char *buffer) const override { return AP_Motors::arming_checks(buflen, buffer); }
+    bool arming_checks(size_t buflen, char *buffer) const override WARN_IF_UNUSED { return AP_Motors::arming_checks(buflen, buffer); }
 
 protected:
     // output - sends commands to the motors

@@ -51,7 +51,7 @@ public:
     void servo_test() override;
 
     // Run arming checks
-    bool arming_checks(size_t buflen, char *buffer) const override;
+    bool arming_checks(size_t buflen, char *buffer) const override WARN_IF_UNUSED;
 
     // Helper function for param conversions to be done in motors class
     void heli_motors_param_conversions(void) override;

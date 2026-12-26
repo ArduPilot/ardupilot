@@ -81,7 +81,7 @@ public:
     void        set_collective(float collective) { _collective_in = collective; }
 
     // true if we are considered to be autorotating or bailing out of an autorotation
-    bool        in_autorotation(void) const;
+    bool        in_autorotation(void) const WARN_IF_UNUSED;
 
     // true if we are using a manual collective flight mode
     void        set_using_manual_collective_mode(bool using_manual_collective_mode) { _using_manual_collective_mode = using_manual_collective_mode; }
@@ -146,7 +146,7 @@ private:
     float           calculate_throttlecurve(float collective_in);
 
     // rotor_speed_above_critical - return true if rotor speed is above that critical for flight
-    bool            rotor_speed_above_critical(void) const { return _rotor_runup_output >= get_critical_speed(); }
+    bool            rotor_speed_above_critical(void) const WARN_IF_UNUSED { return _rotor_runup_output >= get_critical_speed(); }
 
     uint64_t        _last_update_us;
     const uint8_t   _instance;

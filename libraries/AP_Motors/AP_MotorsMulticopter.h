@@ -62,7 +62,7 @@ public:
     float               get_throttle_thrust_max() const { return _throttle_thrust_max; }
 
     // return true if spool up is complete
-    bool spool_up_complete() const { return _spool_state == SpoolState::THROTTLE_UNLIMITED; }
+    bool spool_up_complete() const WARN_IF_UNUSED { return _spool_state == SpoolState::THROTTLE_UNLIMITED; }
 
     // output a thrust to all motors that match a given motor
     // mask. This is used to control tiltrotor motors in forward
@@ -78,7 +78,7 @@ public:
     int16_t             get_pwm_output_max() const { return _pwm_max; }
     
     // parameter check for MOT_PWM_MIN/MAX, returns true if parameters are valid
-    bool check_mot_pwm_params() const;
+    bool check_mot_pwm_params() const WARN_IF_UNUSED;
 
     // set thrust compensation callback
     FUNCTOR_TYPEDEF(thrust_compensation_fn_t, void, float *, uint8_t);
@@ -91,15 +91,15 @@ public:
     virtual void        disable_yaw_torque(void) {}
 
     // return whether a motor is enabled or not
-    bool                is_motor_enabled(uint8_t i) override { return motor_enabled[i]; }
+    bool                is_motor_enabled(uint8_t i) override WARN_IF_UNUSED { return motor_enabled[i]; }
 
     // convert values to PWM min and max if not configured
     void                convert_pwm_min_max_param(int16_t radio_min, int16_t radio_max);
 
     // return thrust for motor motor_num, returns true if value is valid false otherwise
-    bool                get_thrust(uint8_t motor_num, float& thr_out) const override;
+    bool                get_thrust(uint8_t motor_num, float& thr_out) const override WARN_IF_UNUSED;
 
-    bool                get_raw_motor_throttle(uint8_t motor_num, float& thr_out) const override;
+    bool                get_raw_motor_throttle(uint8_t motor_num, float& thr_out) const override WARN_IF_UNUSED;
 
 #if HAL_LOGGING_ENABLED
     // 10hz logging of voltage scaling and max trust
@@ -107,7 +107,7 @@ public:
 #endif
 
     // Run arming checks
-    bool arming_checks(size_t buflen, char *buffer) const override;
+    bool arming_checks(size_t buflen, char *buffer) const override WARN_IF_UNUSED;
 
     // Getters for AP_Motors example, not used by vehicles
     float get_throttle_avg_max() const;
@@ -229,7 +229,7 @@ protected:
     /* motor enabled, checking the override mask
        _motor_mask_override is only set for tilt quadplanes
      */
-    bool motor_enabled_mask(uint8_t i) const {
+    bool motor_enabled_mask(uint8_t i) const WARN_IF_UNUSED {
         return motor_enabled[i] && (_motor_mask_override & (1U << i)) == 0;
     }
 
