@@ -34,6 +34,9 @@ void Blimp::set_failsafe_radio(bool b)
             // ------------------------
             failsafe_radio_on_event();
         }
+
+        // update AP_Notify
+        AP_Notify::set_flag(AP_Notify::Flag::RADIO_FAILSAFE, b);
     }
 }
 
