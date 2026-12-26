@@ -27,7 +27,7 @@ local GPS_SECOND = 1
 
 function update()
    -- Read switch position (0=low, 1=mid, 2=high)
-   local sw_pos = rc:get_aux_cached(AUX_FUNCTION_NUM)
+   local sw_pos = auxfunc:get_cached(AUX_FUNCTION_NUM)
    if sw_pos == nil then
       return update, 100
    end

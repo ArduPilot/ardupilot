@@ -25,7 +25,7 @@
 #include <AC_AttitudeControl/AC_AttitudeControl.h>
 #include <AC_AttitudeControl/AC_PosControl.h>
 #include <AP_Math/AP_Math.h>
-#include <RC_Channel/RC_Channel.h>
+#include <AP_AuxFunc/AP_AuxFunc.h>
 #include "AC_AutoTune_FreqResp.h"
 
 #define AUTOTUNE_AXIS_BITMASK_ROLL            1
@@ -63,7 +63,7 @@ public:
     void stop();
 
     // Autotune aux function trigger
-    void do_aux_function(const RC_Channel::AuxSwitchPos ch_flag);
+    void do_aux_function(const AP_AuxFunc::SwitchPos ch_flag);
 
 protected:
 

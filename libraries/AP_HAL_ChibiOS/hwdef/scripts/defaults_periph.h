@@ -175,6 +175,11 @@
 #define AP_RC_CHANNEL_ENABLED 0
 #endif
 
+// heavy periphs which enable RC_Channel need AP_AuxFunc too:
+#ifndef AP_AUXFUNC_ENABLED
+#define AP_AUXFUNC_ENABLED AP_RC_CHANNEL_ENABLED
+#endif
+
 #define HAL_CRSF_TELEM_ENABLED 0
 #define AP_GHST_TELEM_ENABLED 0
 

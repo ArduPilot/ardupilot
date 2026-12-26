@@ -71,6 +71,7 @@
 #include <AC_PrecLand/AC_PrecLand.h>
 #endif
 #include "RC_Channel_Rover.h"                  // RC Channel Library
+#include "AP_AuxFunc_Rover.h"
 
 #include "mode.h"
 
@@ -109,6 +110,7 @@ public:
 
     friend class RC_Channel_Rover;
     friend class RC_Channels_Rover;
+    friend class AP_AuxFunc_Rover;
 
     friend class Sailboat;
 
@@ -138,6 +140,8 @@ private:
 
     // Arming/Disarming management class
     AP_Arming_Rover arming;
+
+    AP_AuxFunc_Rover auxfunc;
 
     // external control implementation
 #if AP_EXTERNAL_CONTROL_ENABLED

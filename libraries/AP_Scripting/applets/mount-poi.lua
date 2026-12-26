@@ -165,12 +165,12 @@ gcs:send_text(MAV_SEVERITY.INFO, "Mount-poi script started")
 function update()
 
   -- check if user has raised POI switch
-  local poi_switch_pos = rc:get_aux_cached(300) -- scripting ch 1 (drop icon on map where mount is pointing)
+  local poi_switch_pos = auxfunc:get_cached(300) -- scripting ch 1 (drop icon on map where mount is pointing)
   local poi_switch_pulled_high = (poi_switch_pos ~= nil) and (poi_switch_pos ~= last_poi_switch_pos) and (poi_switch_pos == 2)
   last_poi_switch_pos = poi_switch_pos
 
   -- check if user has raised ROI switch
-  local roi_switch_pos = rc:get_aux_cached(301) -- scripting ch 2 (drop icon and lock mount on location)
+  local roi_switch_pos = auxfunc:get_cached(301) -- scripting ch 2 (drop icon and lock mount on location)
   local roi_switch_pulled_high = (roi_switch_pos ~= nil) and (roi_switch_pos ~= last_roi_switch_pos) and (roi_switch_pos == 2)
   last_roi_switch_pos = roi_switch_pos
   

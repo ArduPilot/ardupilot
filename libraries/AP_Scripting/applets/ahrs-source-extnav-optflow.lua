@@ -135,7 +135,7 @@ end
 function update()
 
   -- check for EKF Source Select switch position change
-  local rc_ekfsrc_pos = rc:get_aux_cached(90)  -- RCx_OPTION = 90 (EKF Source Set)
+  local rc_ekfsrc_pos = auxfunc:get_cached(90)  -- RCx_OPTION = 90 (EKF Source Set)
   if rc_ekfsrc_pos == nil then
     rc_ekfsrc_pos = 0
   end
@@ -143,7 +143,7 @@ function update()
   last_rc_ekfsrc_pos = rc_ekfsrc_pos
 
   -- check for EKF automatic source select switch position change
-  local rc_autosrc_pos = rc:get_aux_cached(300) -- RCx_OPTION = 300 (Scripting1)
+  local rc_autosrc_pos = auxfunc:get_cached(300) -- RCx_OPTION = 300 (Scripting1)
   if rc_autosrc_pos == nil then
     rc_autosrc_pos = 0
   end

@@ -175,7 +175,7 @@ local done_revert = false
 
 -- main update function
 function update()
-   local sw_pos = rc:get_aux_cached(PREV_RC_FUNC:get())
+   local sw_pos = auxfunc:get_cached(PREV_RC_FUNC:get())
    if not sw_pos then
       return
    end

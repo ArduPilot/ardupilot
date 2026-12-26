@@ -15,7 +15,7 @@
 #include <AP_Terrain/AP_Terrain.h>
 #include <AP_Vehicle/AP_Vehicle_Type.h>
 #include <GCS_MAVLink/GCS.h>
-#include <RC_Channel/RC_Channel_config.h>
+#include <AP_AuxFunc/AP_AuxFunc_config.h>
 #include <AC_Fence/AC_Fence.h>
 #include <AP_Logger/AP_Logger.h>
 
@@ -481,7 +481,7 @@ bool AP_Mission::start_command(const Mission_Command& cmd)
     }
 
     switch (cmd.id) {
-#if AP_RC_CHANNEL_ENABLED
+#if AP_AUXFUNC_ENABLED
     case MAV_CMD_DO_AUX_FUNCTION:
         return start_command_do_aux_function(cmd);
 #endif

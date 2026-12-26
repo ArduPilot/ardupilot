@@ -30,12 +30,6 @@ void RC_Channel_Sub::mode_switch_changed(modeswitch_pos_t new_pos)
     }
 }
 
-// init_aux_switch_function - initialize aux functions
-void RC_Channel_Sub::init_aux_function(const AUX_FUNC ch_option, const AuxSwitchPos ch_flag)
-{
-    RC_Channel::init_aux_function(ch_option, ch_flag);
-}
-
 bool RC_Channels_Sub::in_rc_failsafe() const
 {
     return sub.failsafe.radio;
@@ -66,12 +60,6 @@ bool RC_Channels_Sub::has_pilot_input_for_override_clear()
     return false;
 }
 
-
-// do_aux_function - implement the function invoked by auxiliary switches
-bool RC_Channel_Sub::do_aux_function(const AuxFuncTrigger &trigger)
-{
-   return RC_Channel::do_aux_function(trigger);
-}
 #else
 // note that this callback is not presently used on Plane:
 int8_t RC_Channels_Sub::flight_mode_channel_number() const
