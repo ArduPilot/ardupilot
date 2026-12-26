@@ -18,12 +18,12 @@ public:
     };
 
     // state accessors
-    bool active(void) const { return state == State::ACTIVE; }
-    bool bailing_out(void) const { return state == State::BAILING_OUT; }
-    bool enabled(void) const { return enable.get() == 1; }
+    bool active(void) const WARN_IF_UNUSED { return state == State::ACTIVE; }
+    bool bailing_out(void) const WARN_IF_UNUSED { return state == State::BAILING_OUT; }
+    bool enabled(void) const WARN_IF_UNUSED { return enable.get() == 1; }
 
     // update idle throttle when in autorotation
-    bool get_idle_throttle(float& idle_throttle);
+    bool get_idle_throttle(float& idle_throttle) WARN_IF_UNUSED;
 
     // get the throttle ramp rate needed when bailing out of autorotation
     float get_bailout_ramp(void) const;
@@ -35,7 +35,7 @@ public:
     void set_active(bool active, bool force_state);
 
     // sanity check of parameters, should be called only whilst disarmed
-    bool arming_checks(size_t buflen, char *buffer) const;
+    bool arming_checks(size_t buflen, char *buffer) const WARN_IF_UNUSED;
 
     // var_info for holding Parameter information
     static const struct AP_Param::GroupInfo var_info[];
