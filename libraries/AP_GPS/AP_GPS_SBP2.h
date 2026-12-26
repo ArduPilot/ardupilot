@@ -33,11 +33,11 @@ public:
     AP_GPS_FixType highest_supported_status(void) override { return AP_GPS_FixType::RTK_FIXED; }
 
     // Methods
-    bool read() override;
+    bool read() override WARN_IF_UNUSED;
 
     void inject_data(const uint8_t *data, uint16_t len) override;
 
-    static bool _detect(struct SBP2_detect_state &state, uint8_t data);
+    static bool _detect(struct SBP2_detect_state &state, uint8_t data) WARN_IF_UNUSED;
 
     const char *name() const override { return "SBP2"; }
 
@@ -167,7 +167,7 @@ private:
 
     void _sbp_process();
     void _sbp_process_message();
-    bool _attempt_state_update();
+    bool _attempt_state_update() WARN_IF_UNUSED;
 
     // ************************************************************************
     // Internal Received Messages State

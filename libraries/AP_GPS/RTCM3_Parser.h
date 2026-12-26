@@ -55,7 +55,7 @@ private:
     // length of found packet
     uint16_t found_len;
     
-    bool parse(void);
+    bool parse(void) WARN_IF_UNUSED;
     void resync(void);
 };
 

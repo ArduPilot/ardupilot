@@ -28,7 +28,7 @@ public:
 
     using AP_GPS_Backend::AP_GPS_Backend;
 
-    bool        read() override;
+    bool        read() override WARN_IF_UNUSED;
 
     const char *name() const override { return "SITL"; }
 

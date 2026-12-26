@@ -42,7 +42,7 @@ public:
 private:
 
     // Configure the GPS device
-    bool configure();
+    bool configure() WARN_IF_UNUSED;
 
     // A subset of the port identifiers in the GSOF protocol that are used for serial.
     // Ethernet, USB, etc are not supported by the GPS driver at this time so they are omitted.
