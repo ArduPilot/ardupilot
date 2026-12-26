@@ -65,7 +65,7 @@ public:
     }
 
     // returns true if library is enabled
-    bool enabled() const { return _enabled; }
+    bool enabled() const WARN_IF_UNUSED { return _enabled; }
 
     // set which target to follow
     void set_target_sysid(uint32_t sysid) { _sysid.set(sysid); }
@@ -80,7 +80,7 @@ public:
     // Returns true if a usable estimate of the configured target is available.  Every accessor
     // below is gated on this, but a true return does not guarantee they will succeed, so callers
     // must still check what each accessor returns.
-    bool have_target() const;
+    bool have_target() const WARN_IF_UNUSED;
 
     // Projects the target’s position, velocity, and heading forward using the latest updates, smoothing with input shaping if necessary 
     void update_estimates();
@@ -89,27 +89,27 @@ public:
     void convert_params();
 
     // Retrieves the estimated target position, velocity, and acceleration in the NED frame relative to the origin (units: meters and meters/second).
-    bool get_target_pos_vel_accel_NED_m(Vector3p &pos_ned_m, Vector3f &vel_ned_ms, Vector3f &accel_ned_mss) const;
+    bool get_target_pos_vel_accel_NED_m(Vector3p &pos_ned_m, Vector3f &vel_ned_ms, Vector3f &accel_ned_mss) const WARN_IF_UNUSED;
 
     // Retrieves the estimated target position, velocity, and acceleration in the NED frame, including configured positional offsets.
-    bool get_ofs_pos_vel_accel_NED_m(Vector3p &pos_ofs_ned_m, Vector3f &vel_ofs_ned_ms, Vector3f &accel_ofs_ned_mss) const;
+    bool get_ofs_pos_vel_accel_NED_m(Vector3p &pos_ofs_ned_m, Vector3f &vel_ofs_ned_ms, Vector3f &accel_ofs_ned_mss) const WARN_IF_UNUSED;
 
     // Retrieves the estimated target heading and heading rate in radians.
-    bool get_heading_heading_rate_rad(float &heading_rad, float &heading_rate_rads) const;
+    bool get_heading_heading_rate_rad(float &heading_rad, float &heading_rate_rads) const WARN_IF_UNUSED;
 
     //==========================================================================
     // Global Location and Velocity Retrieval (LUA Bindings)
     //==========================================================================
 
     // Retrieves the estimated global location and velocity of the target
-    bool get_target_location_and_velocity(Location &loc, Vector3f &vel_ned);
+    bool get_target_location_and_velocity(Location &loc, Vector3f &vel_ned) WARN_IF_UNUSED;
 
     // Retrieves the estimated global location including configured positional offsets and velocity of the target,  (for LUA bindings).
-    bool get_target_location_and_velocity_ofs(Location &loc, Vector3f &vel_ned);
+    bool get_target_location_and_velocity_ofs(Location &loc, Vector3f &vel_ned) WARN_IF_UNUSED;
 
     // Retrieves the estimated global location including configured positional offsets,
     // in the FOLL_ALT_TYPE frame, with the matching velocity and acceleration (NED, m/s, m/s/s).
-    bool get_target_location_vel_accel_ofs(Location &loc, Vector3f &vel_ned_ms, Vector3f &accel_ned_mss);
+    bool get_target_location_vel_accel_ofs(Location &loc, Vector3f &vel_ned_ms, Vector3f &accel_ned_mss) WARN_IF_UNUSED;
 
     // Retrieves the estimated target heading in degrees (0° = North, 90° = East) for LUA bindings.
     bool get_target_heading_deg(float &heading);
@@ -118,7 +118,7 @@ public:
     bool get_target_heading_rate_degs(float &_target_heading_rate_degs);
 
     // Retrieves the distance vector to the target, the distance vector including configured offsets, and the target’s velocity in the NED frame (units: meters).
-    bool get_target_dist_and_vel_NED_m(Vector3f &dist_ned, Vector3f &dist_with_ofs, Vector3f &vel_ned);
+    bool get_target_dist_and_vel_NED_m(Vector3f &dist_ned, Vector3f &dist_with_ofs, Vector3f &vel_ned) WARN_IF_UNUSED;
 
     //==========================================================================
     // Accessor Methods
@@ -157,7 +157,7 @@ public:
     uint32_t get_last_update_ms() const { return _last_location_update_ms; }
 
     // returns true if a follow option enabled
-    bool option_is_enabled(Option option) const { return (_options.get() & (uint16_t)option) != 0; }
+    bool option_is_enabled(Option option) const WARN_IF_UNUSED { return (_options.get() & (uint16_t)option) != 0; }
 
     //==========================================================================
     // Parameter Group Info
@@ -175,13 +175,13 @@ private:
     static AP_Follow *_singleton;
 
     // returns true if we should extract information from msg
-    bool should_handle_message(const mavlink_message_t &msg) const;
+    bool should_handle_message(const mavlink_message_t &msg) const WARN_IF_UNUSED;
 
     // Returns true if the target data we hold is fresh and was supplied by the configured system.
-    bool have_target_data() const;
+    bool have_target_data() const WARN_IF_UNUSED;
 
     // Checks whether the current estimate should be reset based on position and velocity errors.
-    bool estimate_error_too_large() const;
+    bool estimate_error_too_large() const WARN_IF_UNUSED;
 
     // Projects the last received target position and velocity forward by dt seconds at constant acceleration.
     void project_target(float dt, Vector3f &delta_pos_m, Vector3f &delta_vel_ms) const;
@@ -197,8 +197,8 @@ private:
     void update_dist_and_bearing_to_target();
 
     // handle various mavlink messages supplying position:
-    bool handle_global_position_int_message(const mavlink_message_t &msg);
-    bool handle_follow_target_message(const mavlink_message_t &msg);
+    bool handle_global_position_int_message(const mavlink_message_t &msg) WARN_IF_UNUSED;
+    bool handle_follow_target_message(const mavlink_message_t &msg) WARN_IF_UNUSED;
 
     // write out an onboard-log message to help diagnose follow problems:
     void Log_Write_FOLL();
