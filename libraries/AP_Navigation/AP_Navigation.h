@@ -101,7 +101,7 @@ public:
     // when on the circular path around the waypoint, and not when
     // tracking towards the center. This function is only valid when
     // the update_loiter() method is used
-    virtual bool reached_loiter_target(void) = 0;
+    virtual bool reached_loiter_target(void) WARN_IF_UNUSED = 0;
 
     // notify Navigation controller that a new waypoint has just been
     // processed. This means that until we handle an update_XXX() function
@@ -112,7 +112,7 @@ public:
     // controller but the navigation controller still has old stale data
     // from previous waypoint navigation handling. This gets cleared on
     // every update_XXXXXX() call.
-    virtual bool data_is_stale(void) const = 0;
+    virtual bool data_is_stale(void) const WARN_IF_UNUSED = 0;
 
     virtual void set_reverse(bool reverse) = 0;
 
