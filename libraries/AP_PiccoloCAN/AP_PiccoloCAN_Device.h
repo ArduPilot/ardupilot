@@ -54,13 +54,13 @@ enum class PiccoloCAN_DeviceType : uint8_t {
 class AP_PiccoloCAN_Device
 {
 public:
-    virtual bool handle_can_frame(AP_HAL::CANFrame &frame) = 0;
+    virtual bool handle_can_frame(AP_HAL::CANFrame &frame) WARN_IF_UNUSED = 0;
 
     // Determine if this device is "enabled" (default implementation returns false)
-    virtual bool is_enabled(void) const { return false; }
+    virtual bool is_enabled(void) const WARN_IF_UNUSED { return false; }
 
     // Determine if this device has been seen within a specified timeframe
-    virtual bool is_connected(uint32_t timeout_us) const {
+    virtual bool is_connected(uint32_t timeout_us) const WARN_IF_UNUSED {
         uint64_t now = AP_HAL::micros64();
 
         return now < (last_msg_timestamp + timeout_us);
