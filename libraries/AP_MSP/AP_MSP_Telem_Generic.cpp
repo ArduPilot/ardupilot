@@ -19,10 +19,10 @@
 #include "AP_MSP.h"
 #include "AP_MSP_Telem_Generic.h"
 
-#if HAL_MSP_ENABLED
+#if AP_MSP_TELEM_ENABLED
 
 extern const AP_HAL::HAL& hal;
 
 using namespace MSP;
 
-#endif //HAL_MSP_ENABLED
+#endif //AP_MSP_TELEM_ENABLED

@@ -24,7 +24,7 @@
 
 #include <stdio.h>
 
-#if HAL_MSP_ENABLED
+#if AP_MSP_TELEM_ENABLED
 extern const AP_HAL::HAL& hal;
 
 using namespace MSP;
@@ -249,4 +249,4 @@ bool AP_MSP_Telem_DJI::get_rssi(float &rssi) const
 #endif
     return true;
 }
-#endif //HAL_MSP_ENABLED
+#endif //AP_MSP_TELEM_ENABLED
