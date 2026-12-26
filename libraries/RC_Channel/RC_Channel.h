@@ -512,7 +512,7 @@ protected:
     void do_aux_function_runcam_control(const AuxSwitchPos ch_flag);
     void do_aux_function_runcam_osd_control(const AuxSwitchPos ch_flag);
     void do_aux_function_fence(const AuxSwitchPos ch_flag);
-    void do_aux_function_clear_wp(const AuxSwitchPos ch_flag);
+    bool do_aux_function_clear_wp(const AuxSwitchPos ch_flag);
     void do_aux_function_gripper(const AuxSwitchPos ch_flag);
     void do_aux_function_lost_vehicle_sound(const AuxSwitchPos ch_flag);
     void do_aux_function_mission_reset(const AuxSwitchPos ch_flag);
