@@ -45,13 +45,13 @@ bool GPIO_LED_1::init(void)
 void GPIO_LED_1::update(void)
 {
     uint32_t new_pattern;
-    if (AP_Notify::flags.initialising) {
+    if (AP_Notify::flag_is_set(AP_Notify::Flag::INITIALISING)) {
         new_pattern = INITIALIZING;
-    } else if (AP_Notify::flags.failsafe_radio || AP_Notify::flags.failsafe_gcs || AP_Notify::flags.failsafe_battery) {
+    } else if (AP_Notify::flag_is_set(AP_Notify::Flag::RADIO_FAILSAFE) || AP_Notify::flag_is_set(AP_Notify::Flag::GCS_FAILSAFE) || AP_Notify::flag_is_set(AP_Notify::Flag::BATTERY_FAILSAFE)) {
         new_pattern = FAILSAFE;
-    } else if (AP_Notify::flags.armed) {
+    } else if (AP_Notify::flag_is_set(AP_Notify::Flag::ARMED)) {
         new_pattern = ARMED;
-    } else if (AP_Notify::flags.pre_arm_check) {
+    } else if (AP_Notify::flag_is_set(AP_Notify::Flag::PRE_ARMS_OK)) {
         new_pattern = READY_TO_ARM;
     } else {
         new_pattern = NOT_READY_TO_ARM;

@@ -135,7 +135,7 @@ void AP_Arming_Rover::update_soft_armed()
 bool AP_Arming_Rover::arm(AP_Arming::Method method, const bool do_arming_checks)
 {
     if (!AP_Arming::arm(method, do_arming_checks)) {
-        AP_Notify::events.arming_failed = true;
+        AP_Notify::event(AP_Notify::Event::ARMING_FAILED);
         return false;
     }
 
@@ -233,6 +233,17 @@ bool AP_Arming_Rover::mode_checks(bool report)
         return false;
     }
     return true;
+}
+
+// returns true if an RC failsafe should prevent arming.  The failsafe
+// stays latched if FS_THR_ENABLE is set to 0 while it is active, so
+// check that too
+bool AP_Arming_Rover::rc_failsafe_prevents_arming() const
+{
+    if (!rover.g.fs_throttle_enabled) {
+        return false;
+    }
+    return AP_Arming::rc_failsafe_prevents_arming();
 }
 
 // check motors are ready

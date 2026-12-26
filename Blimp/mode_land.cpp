@@ -33,5 +33,5 @@ void Blimp::set_mode_land_failsafe(ModeReason reason)
     set_mode(Mode::Number::LAND, reason);
 
     // alert pilot to mode change
-    AP_Notify::events.failsafe_mode_change = 1;
+    AP_Notify::event(AP_Notify::Event::FAILSAFE_MODE_CHANGE);
 }

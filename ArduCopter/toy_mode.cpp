@@ -817,14 +817,14 @@ void ToyMode::action_arm(void)
 #endif
         copter.arming.arm(AP_Arming::Method::TOYMODE);
         if (!copter.motors->armed()) {
-            AP_Notify::events.arming_failed = true;
+            AP_Notify::event(AP_Notify::Event::ARMING_FAILED);
             gcs().send_text(MAV_SEVERITY_ERROR, "Tmode: GPS arming failed");
         } else {
             gcs().send_text(MAV_SEVERITY_ERROR, "Tmode: GPS armed motors");
         }
     } else if (needs_gps) {
         // notify of arming fail
-        AP_Notify::events.arming_failed = true;
+        AP_Notify::event(AP_Notify::Event::ARMING_FAILED);
         gcs().send_text(MAV_SEVERITY_ERROR, "Tmode: GPS arming failed");
     } else {
 #if AP_FENCE_ENABLED
@@ -833,7 +833,7 @@ void ToyMode::action_arm(void)
 #endif
         copter.arming.arm(AP_Arming::Method::TOYMODE);
         if (!copter.motors->armed()) {
-            AP_Notify::events.arming_failed = true;
+            AP_Notify::event(AP_Notify::Event::ARMING_FAILED);
             gcs().send_text(MAV_SEVERITY_ERROR, "Tmode: non-GPS arming failed");
         } else {
             gcs().send_text(MAV_SEVERITY_ERROR, "Tmode: non-GPS armed motors");
@@ -923,12 +923,8 @@ void ToyMode::blink_update(void)
 
     // let the TX know we are recording video
     uint32_t now = AP_HAL::millis();
-    if (now - last_video_ms < 1000) {
-        AP_Notify::flags.video_recording = true;
-    } else {
-        AP_Notify::flags.video_recording = false;
-    }
-    
+    AP_Notify::set_flag(AP_Notify::Flag::VIDEO_RECORDING, now - last_video_ms < 1000);
+
     if (red_blink_count > 0 && green_blink_count > 0) {
         return;
     }
@@ -938,7 +934,7 @@ void ToyMode::blink_update(void)
 
     // full on when we can see the TX, except for battery failsafe,
     // when we blink rapidly
-    if (copter.motors->armed() && AP_Notify::flags.failsafe_battery) {
+    if (copter.motors->armed() && AP_Notify::flag_is_set(AP_Notify::Flag::BATTERY_FAILSAFE)) {
         pattern = BLINK_8;
     } else if (!copter.motors->armed() && (blink_disarm > 0)) {
         pattern = BLINK_8;
@@ -1001,7 +997,7 @@ void ToyMode::handle_message(const mavlink_message_t &msg)
         green_blink_count = 1;
         last_video_ms = AP_HAL::millis();
         // immediately update AP_Notify recording flag
-        AP_Notify::flags.video_recording = true;
+        AP_Notify::set_flag(AP_Notify::Flag::VIDEO_RECORDING, true);
     } else if (strncmp(m.name, "LOGDISARM", 10) == 0) {
         AP_Param::FoundParamInfo found;
         if (AP_Param::find("LOG_DISARMED", found)) {

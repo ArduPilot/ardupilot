@@ -32,4 +32,6 @@ protected:
     bool mode_checks(bool report);
     bool motor_checks(bool report);
 
+    bool rc_failsafe_prevents_arming() const override;
+
 };

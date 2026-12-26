@@ -1019,7 +1019,7 @@ void AP_Vehicle::poweroff_start()
 
 #ifndef HAL_BUILD_AP_PERIPH
     // Set the AP_Notify flag, which plays the power off tones
-    AP_Notify::flags.powering_off = true;
+    AP_Notify::set_flag(AP_Notify::Flag::POWERING_OFF, true);
 #endif // HAL_BUILD_AP_PERIPH
 
 #if HAL_GCS_ENABLED
@@ -1062,7 +1062,7 @@ void AP_Vehicle::prepare_for_reboot()
     SRV_Channels::prepare_for_reboot();
 
     // Notify might want to blink some LEDs:
-    AP_Notify::flags.firmware_update = 1;
+    AP_Notify::set_flag(AP_Notify::Flag::FIRMWARE_UPDATE, true);
     notify.update();
 
     // force safety on

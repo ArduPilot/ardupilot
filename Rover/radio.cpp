@@ -78,7 +78,7 @@ void Rover::radio_failsafe_check(uint16_t pwm)
 {
     if (!g.fs_throttle_enabled) {
         // radio failsafe disabled
-        AP_Notify::flags.failsafe_radio = false;
+        AP_Notify::set_flag(AP_Notify::Flag::RADIO_FAILSAFE, false);
         return;
     }
 
@@ -87,6 +87,6 @@ void Rover::radio_failsafe_check(uint16_t pwm)
         // we haven't had a valid RC frame for RC_FS_TIMEOUT seconds
         failed = true;
     }
-    AP_Notify::flags.failsafe_radio = failed;
+    AP_Notify::set_flag(AP_Notify::Flag::RADIO_FAILSAFE, failed);
     failsafe_trigger(FAILSAFE_EVENT_THROTTLE, "Radio", failed);
 }

@@ -368,38 +368,38 @@ bool AP_Arming_Copter::gps_checks(bool display_failure)
     // call parent gps checks
     if (mode_requires_gps) {
         if (!AP_Arming::gps_checks(display_failure)) {
-            AP_Notify::flags.pre_arm_gps_check = false;
+            AP_Notify::set_flag(AP_Notify::Flag::PRE_ARM_GPS_CHECK, false);
             return false;
         }
     }
 
     // run mandatory position checks first
     if (!mandatory_position_checks(display_failure)) {
-        AP_Notify::flags.pre_arm_gps_check = false;
+        AP_Notify::set_flag(AP_Notify::Flag::PRE_ARM_GPS_CHECK, false);
         return false;
     }
 
     // return true if GPS is not required
     if (!mode_requires_gps) {
-        AP_Notify::flags.pre_arm_gps_check = true;
+        AP_Notify::set_flag(AP_Notify::Flag::PRE_ARM_GPS_CHECK, true);
         return true;
     }
 
     // return true immediately if gps check is disabled
     if (!check_enabled(Check::GPS)) {
-        AP_Notify::flags.pre_arm_gps_check = true;
+        AP_Notify::set_flag(AP_Notify::Flag::PRE_ARM_GPS_CHECK, true);
         return true;
     }
 
     // warn about hdop separately - to prevent user confusion with no gps lock
     if ((copter.gps.num_sensors() > 0) && (copter.gps.get_hdop() > copter.g.gps_hdop_good)) {
         check_failed(Check::GPS, display_failure, "High GPS HDOP");
-        AP_Notify::flags.pre_arm_gps_check = false;
+        AP_Notify::set_flag(AP_Notify::Flag::PRE_ARM_GPS_CHECK, false);
         return false;
     }
 
     // if we got here all must be ok
-    AP_Notify::flags.pre_arm_gps_check = true;
+    AP_Notify::set_flag(AP_Notify::Flag::PRE_ARM_GPS_CHECK, true);
     return true;
 }
 
@@ -655,7 +655,7 @@ bool AP_Arming_Copter::mandatory_checks(bool display_failure)
 {
     // call mandatory position checks and update notify status because regular position checks will not run
     bool result = mandatory_position_checks(display_failure);
-    AP_Notify::flags.pre_arm_gps_check = result;
+    AP_Notify::set_flag(AP_Notify::Flag::PRE_ARM_GPS_CHECK, result);
 
     // call mandatory alt check
     if (!alt_checks(display_failure)) {
@@ -668,7 +668,7 @@ bool AP_Arming_Copter::mandatory_checks(bool display_failure)
 void AP_Arming_Copter::set_pre_arm_check(bool b)
 {
     copter.ap.pre_arm_check = b;
-    AP_Notify::flags.pre_arm_check = b;
+    AP_Notify::set_flag(AP_Notify::Flag::PRE_ARMS_OK, b);
 }
 
 bool AP_Arming_Copter::arm(const AP_Arming::Method method, const bool do_arming_checks)
@@ -688,7 +688,7 @@ bool AP_Arming_Copter::arm(const AP_Arming::Method method, const bool do_arming_
     }
 
     if (!AP_Arming::arm(method, do_arming_checks)) {
-        AP_Notify::events.arming_failed = true;
+        AP_Notify::event(AP_Notify::Event::ARMING_FAILED);
         in_arm_motors = false;
         return false;
     }
@@ -702,7 +702,7 @@ bool AP_Arming_Copter::arm(const AP_Arming::Method method, const bool do_arming_
     copter.failsafe_disable();
 
     // notify that arming will occur (we do this early to give plenty of warning)
-    AP_Notify::flags.armed = true;
+    AP_Notify::set_flag(AP_Notify::Flag::ARMED, true);
     // call notify update a few times to ensure the message gets out
     for (uint8_t i=0; i<=10; i++) {
         AP::notify().update();

@@ -178,7 +178,7 @@ void Copter::mode_change_failed(const Mode *mode, const char *reason)
     LOGGER_WRITE_ERROR(LogErrorSubsystem::FLIGHT_MODE, LogErrorCode(mode->mode_number()));
     // make sad noise
     if (copter.ap.initialised) {
-        AP_Notify::events.user_mode_change_failed = 1;
+        AP_Notify::event(AP_Notify::Event::USER_MODE_CHANGE_FAILED);
     }
 }
 
@@ -330,7 +330,7 @@ bool Copter::set_mode(Mode::Number mode, ModeReason reason)
         }
         // make happy noise
         if (copter.ap.initialised && (reason != last_reason)) {
-            AP_Notify::events.user_mode_change = 1;
+            AP_Notify::event(AP_Notify::Event::USER_MODE_CHANGE);
         }
         return true;
     }
@@ -464,7 +464,7 @@ bool Copter::set_mode(Mode::Number mode, ModeReason reason)
 
     // make happy noise
     if (copter.ap.initialised) {
-        AP_Notify::events.user_mode_change = 1;
+        AP_Notify::event(AP_Notify::Event::USER_MODE_CHANGE);
     }
 
     // return success
@@ -538,8 +538,8 @@ void Copter::exit_mode(Mode *&old_flightmode,
 
 // notify_flight_mode - sets notify object based on current flight mode.  Only used for OreoLED notify device
 void Copter::notify_flight_mode() {
-    AP_Notify::flags.autopilot_mode = flightmode->is_autopilot();
-    AP_Notify::flags.flight_mode = (uint8_t)flightmode->mode_number();
+    AP_Notify::set_flag(AP_Notify::Flag::AUTOPILOT_MODE, flightmode->is_autopilot());
+    AP_Notify::set_flight_mode((uint8_t)flightmode->mode_number());
     notify.set_flight_mode_str(flightmode->name4());
 }
 

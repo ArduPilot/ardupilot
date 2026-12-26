@@ -270,7 +270,7 @@ bool ModeAuto::jump_to_landing_sequence_auto_RTL(ModeReason reason)
         LOGGER_WRITE_ERROR(LogErrorSubsystem::FLIGHT_MODE, LogErrorCode(Number::AUTO_RTL));
         // make sad noise
         if (copter.ap.initialised) {
-            AP_Notify::events.user_mode_change_failed = 1;
+            AP_Notify::event(AP_Notify::Event::USER_MODE_CHANGE_FAILED);
         }
         gcs().send_text(MAV_SEVERITY_WARNING, "Mode change to AUTO RTL failed: No landing sequence found");
         return false;
@@ -295,7 +295,7 @@ bool ModeAuto::return_path_start_auto_RTL(ModeReason reason)
         LOGGER_WRITE_ERROR(LogErrorSubsystem::FLIGHT_MODE, LogErrorCode(Number::AUTO_RTL));
         // make sad noise
         if (copter.ap.initialised) {
-            AP_Notify::events.user_mode_change_failed = 1;
+            AP_Notify::event(AP_Notify::Event::USER_MODE_CHANGE_FAILED);
         }
         gcs().send_text(MAV_SEVERITY_WARNING, "Mode change to AUTO RTL failed: No return path found");
         return false;
@@ -321,7 +321,7 @@ bool ModeAuto::return_path_or_jump_to_landing_sequence_auto_RTL(ModeReason reaso
         LOGGER_WRITE_ERROR(LogErrorSubsystem::FLIGHT_MODE, LogErrorCode(Number::AUTO_RTL));
         // make sad noise
         if (copter.ap.initialised) {
-            AP_Notify::events.user_mode_change_failed = 1;
+            AP_Notify::event(AP_Notify::Event::USER_MODE_CHANGE_FAILED);
         }
         gcs().send_text(MAV_SEVERITY_WARNING, "Mode change to AUTO RTL failed: No return path or landing sequence found");
         return false;
@@ -346,7 +346,7 @@ bool ModeAuto::enter_auto_rtl(ModeReason reason)
 
         // make happy noise
         if (copter.ap.initialised) {
-            AP_Notify::events.user_mode_change = 1;
+            AP_Notify::event(AP_Notify::Event::USER_MODE_CHANGE);
         }
         return true;
     }
@@ -357,7 +357,7 @@ bool ModeAuto::enter_auto_rtl(ModeReason reason)
     LOGGER_WRITE_ERROR(LogErrorSubsystem::FLIGHT_MODE, LogErrorCode(Number::AUTO_RTL));
     // make sad noise
     if (copter.ap.initialised) {
-        AP_Notify::events.user_mode_change_failed = 1;
+        AP_Notify::event(AP_Notify::Event::USER_MODE_CHANGE_FAILED);
     }
     return false;
 }
@@ -932,7 +932,7 @@ void ModeAuto::exit_mission()
     }
 
     // play a tone
-    AP_Notify::events.mission_complete = 1;
+    AP_Notify::event(AP_Notify::Event::MISSION_COMPLETE);
     // if we are not on the ground switch to loiter or land
     if (!copter.ap.land_complete) {
         // try to enter loiter but if that fails land
@@ -2359,7 +2359,7 @@ bool ModeAuto::verify_nav_wp(const AP_Mission::Mission_Command& cmd)
         loiter_time = millis();
         if (loiter_time_max > 0) {
             // play a tone
-            AP_Notify::events.waypoint_complete = 1;
+            AP_Notify::event(AP_Notify::Event::WAYPOINT_COMPLETE);
         }
     }
 
@@ -2367,7 +2367,7 @@ bool ModeAuto::verify_nav_wp(const AP_Mission::Mission_Command& cmd)
     if (((millis() - loiter_time) / 1000) >= loiter_time_max) {
         if (loiter_time_max == 0) {
             // play a tone
-            AP_Notify::events.waypoint_complete = 1;
+            AP_Notify::event(AP_Notify::Event::WAYPOINT_COMPLETE);
         }
         gcs().send_text(MAV_SEVERITY_INFO, "Reached command #%i",cmd.index);
         return true;

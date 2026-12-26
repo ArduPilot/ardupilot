@@ -64,7 +64,7 @@ void Copter::set_failsafe_radio(bool b)
         }
 
         // update AP_Notify
-        AP_Notify::flags.failsafe_radio = b;
+        AP_Notify::set_flag(AP_Notify::Flag::RADIO_FAILSAFE, b);
     }
 }
 
@@ -75,7 +75,7 @@ void Copter::set_failsafe_gcs(bool b)
     failsafe.gcs = b;
 
     // update AP_Notify
-    AP_Notify::flags.failsafe_gcs = b;
+    AP_Notify::set_flag(AP_Notify::Flag::GCS_FAILSAFE, b);
 }
 
 // ---------------------------------------------

@@ -222,8 +222,13 @@ AP_Notify::AP_Notify()
 }
 
 // static flags, to allow for direct class update from device drivers
-struct AP_Notify::notify_flags_and_values_type AP_Notify::flags;
-struct AP_Notify::notify_events_type AP_Notify::events;
+bool AP_Notify::flags[NUM_FLAGS];
+bool AP_Notify::pending_events[NUM_EVENTS];
+bool AP_Notify::active_events[NUM_EVENTS];
+AP_GPS_FixType AP_Notify::_gps_status;
+uint8_t AP_Notify::_flight_mode;
+uint8_t AP_Notify::_gps_num_sats;
+uint8_t AP_Notify::_tune_next;
 
 NotifyDevice *AP_Notify::_devices[CONFIG_NOTIFY_DEVICES_MAX];
 uint8_t AP_Notify::_num_devices;
@@ -417,14 +422,23 @@ void AP_Notify::init(void)
 // main update function, called at 50Hz
 void AP_Notify::update(void)
 {
+    // take the events raised since the last update.  An event raised
+    // while we are doing this is notified either now or next time
+    for (uint8_t i = 0; i < NUM_EVENTS; i++) {
+        active_events[i] = pending_events[i];
+        if (active_events[i]) {
+            pending_events[i] = false;
+        }
+    }
+
     for (uint8_t i = 0; i < _num_devices; i++) {
         if (_devices[i] != nullptr) {
             _devices[i]->update();
         }
     }
 
-    //reset the events
-    memset(&AP_Notify::events, 0, sizeof(AP_Notify::events));
+    // like events, this only lasts for one update
+    _tune_next = 0;
 }
 
 #if AP_NOTIFY_MAVLINK_LED_CONTROL_SUPPORT_ENABLED
