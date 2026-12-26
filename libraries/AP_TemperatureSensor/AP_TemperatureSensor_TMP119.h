@@ -41,10 +41,10 @@ private:
     void _timer(void);
 
     // read a 16-bit big-endian register
-    bool read_registers(uint8_t reg, uint16_t &value) const;
+    bool read_registers(uint8_t reg, uint16_t &value) const WARN_IF_UNUSED;
 
     // write a 16-bit big-endian register
-    bool write_register(uint8_t reg, uint16_t value) const;
+    bool write_register(uint8_t reg, uint16_t value) const WARN_IF_UNUSED;
 };
 
 #endif // AP_TEMPERATURE_SENSOR_TMP119_ENABLED

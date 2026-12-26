@@ -30,7 +30,7 @@ public:
 
     __INITFUNC__ void init(void) override;
 
-    static bool subscribe_msgs(AP_DroneCAN* ap_dronecan);
+    static bool subscribe_msgs(AP_DroneCAN* ap_dronecan) WARN_IF_UNUSED;
 
     // Don't do anything in update, but still need to override the pure virtual method.
     void update(void) override {};
