@@ -18,25 +18,25 @@ public:
     const Location &location(uint8_t instance) const {
         return tmp_location[instance];
     }
-    bool have_vertical_velocity(uint8_t instance) const {
+    bool have_vertical_velocity(uint8_t instance) const WARN_IF_UNUSED {
         return _RGPI[instance].have_vertical_velocity;
     }
-    bool have_vertical_velocity() const {
+    bool have_vertical_velocity() const WARN_IF_UNUSED {
         return have_vertical_velocity(primary_sensor());
     }
-    bool horizontal_accuracy(uint8_t instance, float &hacc) const {
+    bool horizontal_accuracy(uint8_t instance, float &hacc) const WARN_IF_UNUSED {
         hacc = _RGPJ[instance].hacc;
         return _RGPI[instance].horizontal_accuracy_returncode;
     }
-    bool horizontal_accuracy(float &hacc) const {
+    bool horizontal_accuracy(float &hacc) const WARN_IF_UNUSED {
         return horizontal_accuracy(primary_sensor(),hacc);
     }
 
-    bool vertical_accuracy(uint8_t instance, float &vacc) const {
+    bool vertical_accuracy(uint8_t instance, float &vacc) const WARN_IF_UNUSED {
         vacc = _RGPJ[instance].vacc;
         return _RGPI[instance].vertical_accuracy_returncode;
     }
-    bool vertical_accuracy(float &vacc) const {
+    bool vertical_accuracy(float &vacc) const WARN_IF_UNUSED {
         return vertical_accuracy(primary_sensor(), vacc);
     }
 
@@ -73,15 +73,15 @@ public:
         return velocity(primary_sensor());
     }
 
-    bool speed_accuracy(uint8_t instance, float &sacc) const {
+    bool speed_accuracy(uint8_t instance, float &sacc) const WARN_IF_UNUSED {
         sacc = _RGPJ[instance].sacc;
         return _RGPI[instance].speed_accuracy_returncode;
     }
-    bool speed_accuracy(float &sacc) const {
+    bool speed_accuracy(float &sacc) const WARN_IF_UNUSED {
         return speed_accuracy(primary_sensor(), sacc);
     }
 
-    bool gps_yaw_deg(uint8_t instance, float &yaw_deg, float &accuracy_deg, uint32_t &time_ms) const {
+    bool gps_yaw_deg(uint8_t instance, float &yaw_deg, float &accuracy_deg, uint32_t &time_ms) const WARN_IF_UNUSED {
         yaw_deg = _RGPJ[instance].yaw_deg;
         accuracy_deg = _RGPJ[instance].yaw_accuracy_deg;
         time_ms = _RGPJ[instance].yaw_deg_time_ms;

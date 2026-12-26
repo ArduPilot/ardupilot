@@ -13,7 +13,7 @@ public:
     uint8_t num_instances() const {
         return _RBRH.num_instances;
     }
-    bool healthy(uint8_t sensor_id) const {
+    bool healthy(uint8_t sensor_id) const WARN_IF_UNUSED {
         return _RBRI[sensor_id].healthy;
     }
     uint32_t get_last_update(uint8_t sensor_id) const {

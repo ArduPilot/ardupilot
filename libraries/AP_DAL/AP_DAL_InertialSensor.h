@@ -20,7 +20,7 @@ public:
     uint8_t get_accel_count(void) const { return _RISH.accel_count; }
     uint8_t get_first_usable_accel(void) const { return _RISH.first_usable_accel; };
 
-    bool use_accel(uint8_t instance) const { return _RISI[instance].use_accel; }
+    bool use_accel(uint8_t instance) const WARN_IF_UNUSED { return _RISI[instance].use_accel; }
     const Vector3f     &get_accel(uint8_t i) const { return accel_filtered[i]; }
     bool get_delta_velocity(uint8_t i, Vector3f &delta_velocity, float &delta_velocity_dt) const {
         delta_velocity = _RISI[i].delta_velocity;
@@ -32,7 +32,7 @@ public:
     uint8_t get_gyro_count(void) const { return _RISH.gyro_count; }
     uint8_t get_first_usable_gyro(void) const { return _RISH.first_usable_gyro; };
 
-    bool use_gyro(uint8_t instance) const { return _RISI[instance].use_gyro; }
+    bool use_gyro(uint8_t instance) const WARN_IF_UNUSED { return _RISI[instance].use_gyro; }
     float get_gyro_bias_limit(uint8_t instance) const { return _RISJ[instance].gyro_bias_limit; }
     float get_gyro_bias_init_dps(uint8_t instance) const { return _RISJ[instance].gyro_bias_init_dps; }
     const Vector3f     &get_gyro(uint8_t i) const { return gyro_filtered[i]; }
