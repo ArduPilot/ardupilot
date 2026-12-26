@@ -33,7 +33,7 @@ public:
     void update(float command, float tgt_resp, float meas_resp, float tgt_freq);
 
     // Enable external query if cycle is complete and freq response data are available
-    bool is_cycle_complete() { return cycle_complete;}
+    bool is_cycle_complete() WARN_IF_UNUSED { return cycle_complete;}
 
     // Reset cycle_complete flag
     void reset_cycle_complete() { cycle_complete = false; }
