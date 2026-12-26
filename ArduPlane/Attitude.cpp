@@ -187,11 +187,10 @@ float Plane::stabilize_roll_get_roll_out()
  */
 void Plane::stabilize_pitch()
 {
-    int8_t force_elevator = takeoff_tail_hold();
-    if (force_elevator != 0) {
+    if (takeoff_tail_hold()) {
         // we are holding the tail down during takeoff. Just convert
         // from a percentage to a -4500..4500 centidegree angle
-        SRV_Channels::set_output_scaled(SRV_Channel::k_elevator, 45*force_elevator);
+        SRV_Channels::set_output_scaled(SRV_Channel::k_elevator, 45*g.takeoff_tdrag_elevator);
 
         // the pitch controller is not being run, reset it
         pitchController.reset();
