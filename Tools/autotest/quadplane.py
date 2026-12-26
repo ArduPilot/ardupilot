@@ -3258,6 +3258,72 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
         self.change_mode("QLAND")
         self.wait_disarmed(timeout=120)
 
+    def QLandRecovery(self):
+        '''test QLAND recovery from a spin'''
+        self.install_example_script_context("sim_arming_pos.lua")
+        self.install_terrain_handlers_context()
+
+        self.set_parameters({
+            "SCR_ENABLE": 1,
+            "AHRS_EKF_TYPE": 10,
+            "EK3_ENABLE": 0,
+            "LOG_DISARMED": 1,
+            "HOME_RESET_ALT" : -1,
+        })
+
+        self.reboot_sitl(check_position=True)
+
+        self.context_collect('STATUSTEXT')
+        self.set_parameters({
+            "SIM_APOS_ENABLE" : 1,
+            "SIM_APOS_PIT" : -70,
+            "SIM_APOS_POS_D" : -200,
+            "SIM_APOS_POS_E" : 400,
+            "SIM_APOS_POS_N" : 200,
+            "SIM_APOS_RLL" : 150,
+            "SIM_APOS_VEL_X" : 0.0,
+            "SIM_APOS_VEL_Y" : 0.0,
+            "SIM_APOS_VEL_Z" : 0.0,
+            "SIM_APOS_YAW" : 250,
+            "SIM_APOS_GX" : 200,
+            "SIM_APOS_GY" : 100,
+            "SIM_APOS_GZ" : -200,
+            "SIM_APOS_MODE" : 20, # QLAND
+            })
+
+        self.scripting_restart()
+        self.wait_text("Loaded arm pose", check_context=True)
+        self.wait_ready_to_arm()
+
+        # don't start QAssist, let QLAND do the recovery
+        self.set_parameter("Q_ASSIST_SPEED", 0)
+
+        self.change_mode("FBWA")
+        self.delay_sim_time(3, reason="mode change to stabilise")
+        self.arm_vehicle(force=True)
+        self.wait_attitude(desroll=0, despitch=0, timeout=10, tolerance=5)
+        self.wait_groundspeed(0, 2, timeout=10)
+        final_alt = self.assert_receive_message('TERRAIN_REPORT').current_height
+        if final_alt < 100:
+            raise NotAchievedException(f"Final alt {final_alt:.1f}")
+
+        # should carry on with the landing descent after the recovery
+        self.wait_climbrate(-10, -0.5, timeout=20)
+        self.disarm_vehicle(force=True)
+
+        # QLAND always centres the rudder, only the spin recovery uses it
+        dfreader = self.dfreader_for_current_onboard_log()
+        rudder_trim = self.get_parameter("SERVO4_TRIM")
+        max_rudder_offset = 0
+        while True:
+            m = dfreader.recv_match(type='RCOU')
+            if m is None:
+                break
+            max_rudder_offset = max(max_rudder_offset, abs(m.C4 - rudder_trim))
+        self.progress("Max rudder offset %u PWM" % max_rudder_offset)
+        if max_rudder_offset < 300:
+            raise NotAchievedException("Rudder not used for spin recovery, max offset %u PWM" % max_rudder_offset)
+
     def TailsitterTransitionQLoiterQLand(self):
         '''tailsitter transition from fixed wing into QLOITER and QLAND'''
         self.customise_SITL_commandline(
@@ -5469,6 +5535,7 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             self.VTOLLandGoAround,
             self.AHRSFlyForwardFlag,
             self.QLoiterRecovery,
+            self.QLandRecovery,
             self.CruiseRecovery,
             self.RudderArmingWithARMING_CHECK_THROTTLEUnset,
             self.ScriptedArmingChecksApplet,
