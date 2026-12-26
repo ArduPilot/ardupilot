@@ -31,10 +31,10 @@ public:
         AP_Int8 idx;
 
     private:
-        bool is_initialized() override {
+        bool is_initialized() override WARN_IF_UNUSED {
             return true;
         }
-        bool tx_pending() override {
+        bool tx_pending() override WARN_IF_UNUSED {
             return false;
         }
 
@@ -47,7 +47,7 @@ public:
         uint32_t _available() override;
         void _end() override {}
         void _flush() override {}
-        bool _discard_input() override;
+        bool _discard_input() override WARN_IF_UNUSED;
         uint64_t receive_time_constraint_us(uint16_t nbytes) override;
 
         ByteBuffer *readbuffer;
