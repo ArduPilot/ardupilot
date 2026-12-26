@@ -57,7 +57,7 @@ const AP_Param::GroupInfo AP_Vehicle::var_info[] = {
     AP_SUBGROUPINFO(vtx, "VTX_",  4, AP_Vehicle, AP_VideoTX),
 #endif
 
-#if HAL_MSP_ENABLED
+#if AP_MSP_TELEM_ENABLED
     // @Group: MSP
     // @Path: ../AP_MSP/AP_MSP.cpp
     AP_SUBGROUPINFO(msp, "MSP",  5, AP_Vehicle, AP_MSP),
@@ -437,7 +437,7 @@ void AP_Vehicle::setup()
     stats.init();
 #endif
 
-#if HAL_MSP_ENABLED
+#if AP_MSP_TELEM_ENABLED
     // call MSP init before init_ardupilot to allow for MSP sensors
     msp.init();
 #endif
