@@ -58,14 +58,14 @@ end
 
 -- Main loop
 local function update()
-    local msg, chan = mavlink:receive_chan()
+    local frame, chan = mavlink:receive_message()
     local parsed_msg = nil
 
-    if (msg ~= nil) then
-        parsed_msg = mavlink_msgs.decode(msg, msg_map)
+    if (frame ~= nil) then
+        parsed_msg = mavlink_msgs.decode_frame(frame, msg_map)
     end
 
-    if parsed_msg ~= nil and (parsed_msg.msgid == COMMAND_LONG_ID) and (parsed_msg.command == MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN) then
+    if parsed_msg ~= nil and (parsed_msg.header.msgid == COMMAND_LONG_ID) and (parsed_msg.command == MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN) then
         -- Prepare ack
         local ack = {}
         ack.command = parsed_msg.command
@@ -73,11 +73,11 @@ local function update()
         ack.progress = 0
         ack.result_param2 = 0
         ack.target_system = 0 -- send_chan supplies the full target below
-        ack.target_component = parsed_msg.compid
+        ack.target_component = parsed_msg.header.compid
 
         local function send_ack()
             local msgid, payload = mavlink_msgs.encode("COMMAND_ACK", ack)
-            mavlink:send_chan(chan, msgid, payload, parsed_msg.sysid)
+            mavlink:send_chan(chan, msgid, payload, parsed_msg.header.sysid)
         end
 
         -- Don't shutdown if armed

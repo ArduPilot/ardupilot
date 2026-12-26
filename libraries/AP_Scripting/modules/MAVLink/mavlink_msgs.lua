@@ -30,8 +30,8 @@ end
 
 ---Return a object containing everything that is not the payload
 ---@param message any -- encoded message
----@return table
----@return integer -- offset of the payload in the message
+---@return table|nil -- nil if the incompat flags are not supported
+---@return integer|nil -- offset of the payload in the message
 function mavlink_msgs.decode_header(message, wide_sysid)
   -- build up a map of the result
   local result = {}
@@ -97,6 +97,25 @@ function mavlink_msgs.generateCRC(buffer)
   return crc
 end
 
+-- map the fields of a payload out into result, the payload starting at offset in message
+local function unpack_fields(message_map, message, offset, result)
+  for _,v in ipairs(message_map.fields) do
+    if v[3] then
+      result[v[1]] = {}
+      for j=1,v[3] do
+        result[v[1]][j], offset = string.unpack(v[2], message, offset)
+      end
+    else
+      result[v[1]], offset = string.unpack(v[2], message, offset)
+      if string.sub(v[2],2,2) == 'c' then
+        -- Got string, unpack includes 0 values to the set length
+        -- this is annoying, so remove them
+        result[v[1]] = string.gsub(result[v[1]], string.char(0), "")
+      end
+    end
+  end
+end
+
 -- Note that this does not parse the serial data, it parses the MAVLink 2 C structure `mavlink_message_t`
 -- This structure is passed in by the ArduPilot bindings as a string
 ---@param message any -- encoded message
@@ -104,7 +123,9 @@ end
 ---@return table|nil -- a table representing the contents of the message, or nill if decode failed
 function mavlink_msgs.decode(message, msg_map, wide_sysid)
   local result, payload_ofs = mavlink_msgs.decode_header(message, wide_sysid)
-  if not result then return nil end
+  if not result or not payload_ofs then
+    return nil
+  end
   local message_map = require("MAVLink/mavlink_msg_" .. msg_map[result.msgid])
   if not message_map then
     -- we don't know how to decode this message, bail on it
@@ -131,8 +152,8 @@ function mavlink_msgs.decode(message, msg_map, wide_sysid)
         end
         crc_buffer = crc_buffer .. string.sub(message, 12, 15)
         if (result.incompat_flags & 0x04) ~= 0 then
-          -- TARGET32 always carries all four target bytes.
-          crc_buffer = crc_buffer .. string.sub(message, #message - 3, #message)
+          -- TARGET32 always carries a uint32 target system.
+          crc_buffer = crc_buffer .. string.sub(message, #message - 3)
         end
         crc_buffer = crc_buffer .. string.sub(message, payload_ofs, payload_ofs - 1 + result.payload_length)
       end
@@ -158,22 +179,121 @@ function mavlink_msgs.decode(message, msg_map, wide_sysid)
     end
   end
 
-  -- map all the fields out
-  local offset = payload_ofs
-  for _,v in ipairs(message_map.fields) do
-    if v[3] then
-      result[v[1]] = {}
-      for j=1,v[3] do
-        result[v[1]][j], offset = string.unpack(v[2], message, offset)
-      end
-    else
-      result[v[1]], offset = string.unpack(v[2], message, offset)
-      if string.sub(v[2],2,2) == 'c' then
-        -- Got string, unpack includes 0 values to the set length
-        -- this is annoying, so remove them
-        result[v[1]] = string.gsub(result[v[1]], string.char(0), "")
-      end
+  unpack_fields(message_map, message, payload_ofs, result)
+
+  return result
+end
+
+
+---Decode a message from its MAVLink wire frame, as returned by ArduPilot's mavlink:receive_message().
+---This is the byte stream format of MAVLink 1 and 2, including the MAVLink 2.1 32 bit system ID and
+---target system headers and the signature block, it does not depend on the layout of a C structure.
+---The CRC is checked over the frame as received, a message module without a crc_extra is rejected. A signature is passed
+---through, not verified.
+---The frame header fields (protocol_version, payload_length, incompat_flags, compat_flags, seq, sysid, compid, msgid,
+---target_sysid, signature and checksum) are returned in the header sub table, so a payload field of the same name, such as
+---seq in MISSION_CURRENT, does not replace one. The generator rejects a message field named header.
+---A message module named in msg_map which is not installed raises an error from require().
+---A 32 bit target system from the header is returned as header.target_sysid, the payload target_system keeps the byte on the
+---wire (255 for a target above 255), so route on header.target_sysid when it is present.
+---On a Lua with 32 bit integers a uint64 value above 2^32-1 or an int64 outside the int32 range raises an error, uint64
+---values from 2^31 read as negative, a system ID of 0xFFFFFFFF reads as -1, and doubles round to float precision.
+---@param frame string -- one complete MAVLink frame
+---@param msg_map table -- table containing message names with keys of the message ID
+---@return table|nil -- a table representing the contents of the message, or nil if the frame is invalid or the message unknown
+function mavlink_msgs.decode_frame(frame, msg_map)
+  local magic = string.byte(frame, 1)
+  local header = {}
+  local header_len
+  local sig_len = 0
+  if magic == 0xFE then
+    if #frame < 8 then
+      return nil
     end
+    header.protocol_version = 1
+    header_len = 6
+    header.payload_length, header.seq, header.sysid, header.compid, header.msgid = string.unpack("<BBBBB", frame, 2)
+    -- MAVLink 1 has no flags
+    header.incompat_flags, header.compat_flags = 0, 0
+    if #frame ~= header_len + header.payload_length + 2 then
+      return nil
+    end
+  elseif magic == 0xFD then
+    if #frame < 12 then
+      return nil
+    end
+    header.protocol_version = 2
+    header.payload_length, header.incompat_flags, header.compat_flags, header.seq = string.unpack("<BBBB", frame, 2)
+    local flags = header.incompat_flags
+    if (flags & 0xF8) ~= 0 then
+      return nil
+    end
+    -- the system ID is 1 byte unless MAVLINK_IFLAG_SYSID32 is set, with MAVLINK_IFLAG_TARGET32 a 4 byte target follows
+    header_len = 10
+    if (flags & 0x02) ~= 0 then
+      header_len = header_len + 3
+    end
+    if (flags & 0x04) ~= 0 then
+      header_len = header_len + 4
+    end
+    if (flags & 0x01) ~= 0 then
+      sig_len = 13
+    end
+    if #frame ~= header_len + header.payload_length + 2 + sig_len then
+      return nil
+    end
+    local pos = 6
+    if (flags & 0x02) ~= 0 then
+      header.sysid, pos = string.unpack("<I4", frame, pos)
+    else
+      header.sysid, pos = string.unpack("<B", frame, pos)
+    end
+    header.compid, header.msgid, pos = string.unpack("<BI3", frame, pos)
+    if (flags & 0x04) ~= 0 then
+      header.target_sysid = string.unpack("<I4", frame, pos)
+    end
+    if sig_len ~= 0 then
+      header.signature = string.sub(frame, -sig_len)
+    end
+  else
+    return nil
+  end
+
+  local name = msg_map[header.msgid]
+  if not name then
+    return nil
+  end
+  local message_map = require("MAVLink/mavlink_msg_" .. name)
+  if not message_map then
+    -- we don't know how to decode this message, bail on it
+    return nil
+  end
+  if message_map.id ~= header.msgid then
+    -- msg_map names a module for a different message, which could share the crc extra
+    return nil
+  end
+
+  local payload_end = header_len + header.payload_length
+  header.checksum = string.unpack("<I2", frame, payload_end + 1)
+
+  -- a frame can't be checked without the crc extra for its message
+  if not message_map.crc_extra then
+    return nil
+  end
+  -- the CRC covers everything after the magic byte up to the checksum, and the crc extra
+  local crc_buffer = string.sub(frame, 2, payload_end) .. string.char(message_map.crc_extra)
+  if mavlink_msgs.generateCRC(crc_buffer) ~= header.checksum then
+    -- crc failed
+    return nil
+  end
+
+  -- MAVLink 2 drops trailing zero bytes from the payload, put them back
+  local payload = string.sub(frame, header_len + 1, payload_end)
+  local result = {header = header}
+  unpack_fields(message_map, payload .. string.rep("\0", 255 - #payload), 1, result)
+  if result.header ~= header then
+    -- a message module generated before the generator rejected a field named header
+    return nil
   end
 
   return result

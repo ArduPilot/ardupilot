@@ -17,7 +17,7 @@ When enabled, the script disables ArduPilot's default GCS handling for parameter
 
 ## Requirements
 
-- ArduPilot 4.7 or later with Lua scripting enabled (`SCR_ENABLE = 1`)
+- ArduPilot 4.8 or later (the script uses `mavlink:receive_message()`) with Lua scripting enabled (`SCR_ENABLE = 1`)
 - copy the script to the vehicle autopilot's "scripts" directory
 - The script must be placed in appropriate directories:
 
