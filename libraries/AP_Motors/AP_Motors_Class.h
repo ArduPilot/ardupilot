@@ -169,23 +169,23 @@ public:
     static AP_Motors    *get_singleton(void) { return _singleton; }
 
     // check initialisation succeeded
-    virtual bool        arming_checks(size_t buflen, char *buffer) const;
-    virtual bool        motor_test_checks(size_t buflen, char *buffer) const;
-    bool                initialised_ok() const { return _initialised_ok; }
+    virtual bool        arming_checks(size_t buflen, char *buffer) const WARN_IF_UNUSED;
+    virtual bool        motor_test_checks(size_t buflen, char *buffer) const WARN_IF_UNUSED;
+    bool                initialised_ok() const WARN_IF_UNUSED { return _initialised_ok; }
     void                set_initialised_ok(bool val) { _initialised_ok = val; }
 
     // arm, disarm or check status status of motors
-    bool                armed() const { return _armed; }
+    bool                armed() const WARN_IF_UNUSED { return _armed; }
     void                armed(bool arm);
 
     // set motor interlock status
     void                set_interlock(bool set) { _interlock = set;}
 
     // get motor interlock status.  true means motors run, false motors don't run
-    bool                get_interlock() const { return _interlock; }
+    bool                get_interlock() const WARN_IF_UNUSED { return _interlock; }
 
     // get/set spoolup block
-    bool                get_spoolup_block() const { return _spoolup_block; }
+    bool                get_spoolup_block() const WARN_IF_UNUSED { return _spoolup_block; }
     void                set_spoolup_block(bool set) { _spoolup_block = set; }
 
     // set_roll, set_pitch, set_yaw, set_throttle
@@ -213,8 +213,8 @@ public:
     float               get_yaw() const { return _yaw_in; }
     float               get_yaw_ff() const { return _yaw_in_ff; }
     float               get_throttle_out() const { return _throttle_out; }
-    virtual bool        get_thrust(uint8_t motor_num, float& thr_out) const { return false; }
-    virtual bool        get_raw_motor_throttle(uint8_t motor_num, float& thr_out) const { return false; }
+    virtual bool        get_thrust(uint8_t motor_num, float& thr_out) const WARN_IF_UNUSED { return false; }
+    virtual bool        get_raw_motor_throttle(uint8_t motor_num, float& thr_out) const WARN_IF_UNUSED { return false; }
     float               get_throttle_in() const { return _throttle_in; }
     float               get_throttle() const { return constrain_float(_throttle_filter.get(), 0.0f, 1.0f); }
     float               get_throttle_bidirectional() const { return constrain_float(2 * (_throttle_filter.get() - 0.5f), -1.0f, 1.0f); }
@@ -225,7 +225,7 @@ public:
 
     // motor failure handling
     void                set_thrust_boost(bool enable) { _thrust_boost = enable; }
-    bool                get_thrust_boost() const { return _thrust_boost; }
+    bool                get_thrust_boost() const WARN_IF_UNUSED { return _thrust_boost; }
     virtual uint8_t     get_lost_motor() const { return 0; }
 
     // desired spool states
@@ -316,20 +316,20 @@ public:
     virtual float       get_pitch_factor(uint8_t i) { return 0.0f; }
 
     // return whether a motor is enabled or not
-    virtual bool        is_motor_enabled(uint8_t i) { return false; }
+    virtual bool        is_motor_enabled(uint8_t i) WARN_IF_UNUSED { return false; }
 
     // This function required for tradheli. Tradheli initializes targets when going from unarmed to armed state.
     // This function is overriden in motors_heli class.   Always true for multicopters.
-    virtual bool init_targets_on_arming() const { return true; }
+    virtual bool init_targets_on_arming() const WARN_IF_UNUSED { return true; }
 
     // returns true if the configured PWM type is digital and should have fixed endpoints
-    bool is_digital_pwm_type() const;
+    bool is_digital_pwm_type() const WARN_IF_UNUSED;
 
     // returns true is pwm type is brushed
-    bool is_brushed_pwm_type() const { return _pwm_type == PWMType::BRUSHED; }
+    bool is_brushed_pwm_type() const WARN_IF_UNUSED { return _pwm_type == PWMType::BRUSHED; }
 
     // returns true is pwm type is normal
-    bool is_normal_pwm_type() const { return (_pwm_type == PWMType::NORMAL) || (_pwm_type == PWMType::PWM_RANGE) || (_pwm_type == PWMType::PWM_ANGLE); }
+    bool is_normal_pwm_type() const WARN_IF_UNUSED { return (_pwm_type == PWMType::NORMAL) || (_pwm_type == PWMType::PWM_RANGE) || (_pwm_type == PWMType::PWM_ANGLE); }
 
     MAV_TYPE get_frame_mav_type() const { return _mav_type; }
 
@@ -351,7 +351,7 @@ public:
     enum MotorOptions : uint8_t {
         BATT_RAW_VOLTAGE = (1 << 0U)
     };
-    bool has_option(MotorOptions option) { return _options.get() & uint8_t(option); }
+    bool has_option(MotorOptions option) WARN_IF_UNUSED { return _options.get() & uint8_t(option); }
 
 protected:
     // output functions that should be overloaded by child classes

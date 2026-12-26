@@ -95,13 +95,13 @@ public:
     float get_throttle_hover() const override { return constrain_float(_collective_hover, AP_MOTORS_HELI_COLLECTIVE_HOVER_MIN, AP_MOTORS_HELI_COLLECTIVE_HOVER_MAX); }
 
     // accessor to get the takeoff collective flag signifying that current collective is greater than collective required to indicate takeoff
-    bool get_takeoff_collective() const { return _heliflags.takeoff_collective; }
+    bool get_takeoff_collective() const WARN_IF_UNUSED { return _heliflags.takeoff_collective; }
 
     // accessor to get the land min collective flag signifying that current collective is lower than collective required for landing
-    bool get_below_land_min_coll() const { return _heliflags.below_land_min_coll; }
+    bool get_below_land_min_coll() const WARN_IF_UNUSED { return _heliflags.below_land_min_coll; }
 
     // support passing init_targets_on_arming flag to greater code
-    bool init_targets_on_arming() const override { return _heliflags.init_targets_on_arming; }
+    bool init_targets_on_arming() const override WARN_IF_UNUSED { return _heliflags.init_targets_on_arming; }
 
     // helper for vehicle code to request autorotation states in the RSC.
     void set_autorotation_active(bool tf) { _main_rotor.autorotation.set_active(tf, false); }
@@ -113,13 +113,13 @@ public:
     void force_deactivate_autorotation(void) { _main_rotor.autorotation.set_active(false, true); }
 
     // true if RSC is actively autorotating or bailing out
-    bool in_autorotation(void) const { return _main_rotor.in_autorotation(); }
+    bool in_autorotation(void) const WARN_IF_UNUSED { return _main_rotor.in_autorotation(); }
 
     // true if bailing out autorotation
-    bool autorotation_bailout(void) const { return _main_rotor.autorotation.bailing_out(); }
+    bool autorotation_bailout(void) const WARN_IF_UNUSED { return _main_rotor.autorotation.bailing_out(); }
 
     // true if the autorotation functionality within the rsc has been enabled
-    bool rsc_autorotation_enabled(void) const { return _main_rotor.autorotation.enabled(); }
+    bool rsc_autorotation_enabled(void) const WARN_IF_UNUSED { return _main_rotor.autorotation.enabled(); }
 
     // set land complete flag
     void set_land_complete(bool landed) { _heliflags.land_complete = landed; }
@@ -139,10 +139,10 @@ public:
     bool using_leaky_integrator() const { return heli_option(HeliOption::USE_LEAKY_I); }
 
     // Run arming checks
-    bool arming_checks(size_t buflen, char *buffer) const override;
+    bool arming_checks(size_t buflen, char *buffer) const override WARN_IF_UNUSED;
 
     // Tell user motor test is disabled on heli
-    bool motor_test_checks(size_t buflen, char *buffer) const override;
+    bool motor_test_checks(size_t buflen, char *buffer) const override WARN_IF_UNUSED;
 
     // output_test_seq - disabled on heli, do nothing
     void _output_test_seq(uint8_t motor_seq, int16_t pwm) override {};
@@ -211,7 +211,7 @@ protected:
     void save_params_on_disarm() override;
 
     // Determines if _heli_options bit is set
-    bool heli_option(HeliOption opt) const;
+    bool heli_option(HeliOption opt) const WARN_IF_UNUSED;
 
     // updates the takeoff collective flag indicating that current collective is greater than collective required to indicate takeoff.
     void update_takeoff_collective_flag(float coll_out);

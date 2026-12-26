@@ -54,7 +54,7 @@ public:
     uint32_t get_motor_mask() override;
 
     // Run arming checks
-    bool arming_checks(size_t buflen, char *buffer) const override;
+    bool arming_checks(size_t buflen, char *buffer) const override WARN_IF_UNUSED;
 
     // Helper function for param conversions to be done in motors class
     void heli_motors_param_conversions(void) override;
@@ -109,10 +109,10 @@ protected:
     TAIL_TYPE get_tail_type() const { return TAIL_TYPE(_tail_type.get()); }
 
     // Helper to return true for direct drive fixed pitch tail, either CW or CCW
-    bool have_DDFP_tail() const;
+    bool have_DDFP_tail() const WARN_IF_UNUSED;
 
     // Helper to return true if the tail RSC should be used
-    bool use_tail_RSC() const;
+    bool use_tail_RSC() const WARN_IF_UNUSED;
 
     // external objects we depend upon
     AP_MotorsHeli_RSC   _tail_rotor;            // tail rotor

@@ -66,7 +66,7 @@ private:
     void rc_write(uint8_t chan, float swash_in);
 
     // get_actual_servo_input - retrieves the actual servo input for a swashplate servo.  This is the servo output pwm converted to a -1 to +1 range.
-    bool get_actual_servo_input(uint8_t chan, float &input) const;
+    bool get_actual_servo_input(uint8_t chan, float &input) const WARN_IF_UNUSED;
 
 
     enum CollectiveDirection {
