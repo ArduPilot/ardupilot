@@ -109,7 +109,7 @@ bool AP_Proximity_Scripting::handle_script_3d_msg(const Vector3f &vec_to_obstacl
     const Vector3f obstacle(vec_to_obstacle.x, vec_to_obstacle.y, vec_to_obstacle.z * -1.0f);
 
     // extract yaw and pitch from Obstacle Vector
-    const float yaw = wrap_360(degrees(atan2f(obstacle.y, obstacle.x)));
+    const float yaw = wrap_360(degrees(obstacle.xy().angle()));
     const float pitch = wrap_180(degrees(M_PI_2 - atan2f(obstacle.xy().length(), obstacle.z)));
 
     // now simply handle as a distance msg

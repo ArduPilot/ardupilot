@@ -393,7 +393,7 @@ void AC_Circle::init_start_angle(bool use_heading)
             _angle_rad = wrap_PI(_ahrs.yaw - M_PI);
         } else {
             // Calculate bearing from circle center to current position
-            float bearing_rad = atan2f(curr_pos_desired_ned_m.y - _center_ned_m.y, curr_pos_desired_ned_m.x - _center_ned_m.x);
+            float bearing_rad = (curr_pos_desired_ned_m.xy() - _center_ned_m.xy()).angle();
             _angle_rad = wrap_PI(bearing_rad);
         }
     }

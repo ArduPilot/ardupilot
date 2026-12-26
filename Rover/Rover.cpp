@@ -179,7 +179,7 @@ bool Rover::set_target_velocity_NED(const Vector3f& vel_ned_ms, bool align_yaw_t
     const float target_speed_ms = safe_sqrt(sq(vel_ned_ms.x) + sq(vel_ned_ms.y));
 
     // convert vector direction to target yaw
-    const float target_yaw_cd = degrees(atan2f(vel_ned_ms.y, vel_ned_ms.x)) * 100.0f;
+    const float target_yaw_cd = degrees(vel_ned_ms.xy().angle()) * 100.0f;
 
     // send target heading and speed
     mode_guided.set_desired_heading_and_speed(target_yaw_cd, target_speed_ms);

@@ -365,7 +365,7 @@ bool AP_Beacon::get_next_boundary_point(const Vector2f* boundary_pts, uint8_t nu
         if (i != current_index) {
             Vector2f vec = boundary_pts[i] - curr_point;
             if (!vec.is_zero()) {
-                float angle = wrap_2PI(atan2f(vec.y, vec.x));
+                float angle = wrap_2PI(vec.angle());
                 float angle_relative = wrap_2PI(angle - start_angle);
                 if ((angle_relative < lowest_angle_relative) || !lowest_found) {
                     lowest_angle = angle;

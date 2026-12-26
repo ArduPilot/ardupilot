@@ -877,7 +877,7 @@ float SoloGimbalEKF::calcMagHeadingInnov()
 
     float declination;
     if (!earth_magfield.is_zero()) {
-        declination = atan2f(earth_magfield.y,earth_magfield.x);
+        declination = earth_magfield.xy().angle();
     } else {
         declination = AP::compass().get_declination();
     }
@@ -892,7 +892,7 @@ float SoloGimbalEKF::calcMagHeadingInnov()
     Vector3f magMeasNED = Tmn*(magData - body_magfield);
 
     // calculate the innovation where the predicted measurement is the angle wrt magnetic north of the horizontal component of the measured field
-    float innovation = atan2f(magMeasNED.y,magMeasNED.x) - declination;
+    float innovation = magMeasNED.xy().angle() - declination;
 
     // wrap the innovation so it sits on the range from +-pi
     if (innovation > M_PI) {

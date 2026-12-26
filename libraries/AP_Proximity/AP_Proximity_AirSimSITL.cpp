@@ -58,7 +58,7 @@ void AP_Proximity_AirSimSITL::update(void)
         if (distance_sq > distance_min_sq) {
 
             // add distance to the 3D boundary
-            const float yaw_angle_deg = wrap_360(degrees(atan2f(point.y, point.x)));
+            const float yaw_angle_deg = wrap_360(degrees(point.xy().angle()));
             const AP_Proximity_Boundary_3D::Face face = frontend.boundary.get_face(yaw_angle_deg);
             // store the min distance in each face in a temp boundary
             temp_boundary.add_distance(face, yaw_angle_deg, safe_sqrt(distance_sq));

@@ -191,7 +191,7 @@ void Mode::yaw_forward()
     // Make sure the blimp is keeping up with the target
     const bool close_yaw = fabsf(wrap_PI(target_yaw-ahrs.get_yaw_rad())) < (loiter->max_pos_yaw*blimp.loiter->pos_lag);
     if ((speed_sq > sq(g.wp_yaw_min_vel)) && close_yaw) {
-        const float new_tar = atan2f(blimp.vel_ned_filtd.y,blimp.vel_ned_filtd.x);
+        const float new_tar = blimp.vel_ned_filtd.xy().angle();
         // Set target_yaw to automatically look ahead
         if (wrap_PI(new_tar - target_yaw) > 0) {
             target_yaw = wrap_PI(target_yaw + g.wp_yaw_spd*blimp.scheduler.get_last_loop_time_s());

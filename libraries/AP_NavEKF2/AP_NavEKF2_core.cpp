@@ -1606,7 +1606,7 @@ QuaternionF NavEKF2_core::calcQuatAndFieldStates(ftype roll, ftype pitch)
         initMagNED = Tbn * magDataDelayed.mag;
 
         // calculate heading of mag field rel to body heading
-        ftype magHeading = atan2F(initMagNED.y, initMagNED.x);
+        ftype magHeading = initMagNED.xy().angle();
 
         // get the magnetic declination
         ftype magDecAng = MagDeclination();

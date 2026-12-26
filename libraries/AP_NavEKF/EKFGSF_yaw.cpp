@@ -108,7 +108,7 @@ void EKFGSF_yaw::update(const Vector3F &delAng,
         yaw_vector[0] += GSF.weights[mdl_idx] * cosF(EKF[mdl_idx].X[2]);
         yaw_vector[1] += GSF.weights[mdl_idx] * sinF(EKF[mdl_idx].X[2]);
     }
-    GSF.yaw = atan2F(yaw_vector[1],yaw_vector[0]);
+    GSF.yaw = yaw_vector.angle();
 
     // Example for future reference showing how a full GSF covariance matrix could be calculated if required
     /*

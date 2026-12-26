@@ -2128,7 +2128,7 @@ void NavEKF3_core::setYawFromMag()
     }
 
     Vector3F magMeasNED = Tbn_zeroYaw * magDataDelayed.mag;
-    ftype yawAngMeasured = wrap_PI(-atan2F(magMeasNED.y, magMeasNED.x) + MagDeclination());
+    ftype yawAngMeasured = wrap_PI(-magMeasNED.xy().angle() + MagDeclination());
 
     // update quaternion states and covariances
     resetQuatStateYawOnly(yawAngMeasured, sq(MAX(frontend->_yawNoise, 1.0e-2f)), order);

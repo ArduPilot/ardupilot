@@ -76,7 +76,7 @@ float Sub::get_look_ahead_yaw()
     const float speed_sq_cms2 = vel_neu_cms.xy().length_squared();
     // Commanded Yaw to automatically look ahead.
     if (position_ok() && (speed_sq_cms2 > (YAW_LOOK_AHEAD_MIN_SPEED_CMS * YAW_LOOK_AHEAD_MIN_SPEED_CMS))) {
-        yaw_look_ahead_bearing = degrees(atan2f(vel_neu_cms.y, vel_neu_cms.x))*100.0f;
+        yaw_look_ahead_bearing = degrees(vel_neu_cms.xy().angle())*100.0f;
     }
     return yaw_look_ahead_bearing;
 }

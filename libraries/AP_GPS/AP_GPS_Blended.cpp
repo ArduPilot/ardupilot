@@ -340,7 +340,7 @@ void AP_GPS_Blended::calc_state(void)
 
     // Calculate ground speed and course from blended velocity vector
     state.ground_speed = state.velocity.xy().length();
-    state.ground_course = wrap_360(degrees(atan2f(state.velocity.y, state.velocity.x)));
+    state.ground_course = wrap_360(degrees(state.velocity.xy().angle()));
 
     // If the GPS week is the same then use a blended time_week_ms
     // If week is different, then use time stamp from GPS with largest weighting
