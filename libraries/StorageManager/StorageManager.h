@@ -65,7 +65,7 @@ public:
     // erase whole of storage
     static void erase(void);
 
-    static bool storage_failed(void) {
+    static bool storage_failed(void) WARN_IF_UNUSED {
         return last_io_failed;
     }
 
@@ -117,7 +117,7 @@ public:
     bool copy_area(const StorageAccess &source) const;
 
     // attach a storage file from microSD
-    bool attach_file(const char *fname, uint16_t size_kbyte);
+    bool attach_file(const char *fname, uint16_t size_kbyte) WARN_IF_UNUSED;
 
 private:
     const StorageManager::StorageType type;
