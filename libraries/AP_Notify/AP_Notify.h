@@ -156,8 +156,8 @@ public:
     static void set_gps_num_sats(uint8_t num_sats) { _gps_num_sats = num_sats; }
     static uint8_t gps_num_sats() { return _gps_num_sats; }
 
-    static void set_tune_next(uint8_t _tune) { tune = _tune; }
-    static uint8_t get_tune_next() { return tune; }
+    static void set_tune_next(uint8_t tune_next) { _tune_next = tune_next; }
+    static uint8_t get_tune_next() { return _tune_next; }
 
     enum class Event {
         ARMING_FAILED                         =  0,
@@ -202,7 +202,7 @@ private:
     static bool pending_events[NUM_EVENTS];  // raised since the last update()
     static bool active_events[NUM_EVENTS];   // being notified by this update()
 
-    static uint8_t tune;
+    static uint8_t _tune_next;
 
 public:
 

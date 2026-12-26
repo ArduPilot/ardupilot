@@ -228,7 +228,7 @@ bool AP_Notify::active_events[NUM_EVENTS];
 AP_GPS_FixType AP_Notify::_gps_status;
 uint8_t AP_Notify::_flight_mode;
 uint8_t AP_Notify::_gps_num_sats;
-uint8_t AP_Notify::tune;
+uint8_t AP_Notify::_tune_next;
 
 NotifyDevice *AP_Notify::_devices[CONFIG_NOTIFY_DEVICES_MAX];
 uint8_t AP_Notify::_num_devices;
@@ -438,7 +438,7 @@ void AP_Notify::update(void)
     }
 
     // like events, this only lasts for one update
-    tune = 0;
+    _tune_next = 0;
 }
 
 #if AP_NOTIFY_MAVLINK_LED_CONTROL_SUPPORT_ENABLED
