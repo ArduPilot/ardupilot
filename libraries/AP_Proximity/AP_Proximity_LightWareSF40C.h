@@ -91,7 +91,7 @@ private:
 
     // request token of sensor (required for reset)
     void request_token();
-    bool got_token() const { return (_sensor_state.token[0] != 0 || _sensor_state.token[1] != 0); }
+    bool got_token() const WARN_IF_UNUSED { return (_sensor_state.token[0] != 0 || _sensor_state.token[1] != 0); }
     void clear_token() { memset(_sensor_state.token, 0, ARRAY_SIZE(_sensor_state.token)); }
 
     // request reset of sensor

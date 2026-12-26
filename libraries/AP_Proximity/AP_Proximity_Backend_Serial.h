@@ -15,7 +15,7 @@ public:
     // static detection function
     // detect if a proximity sensor is connected by looking for a configured serial port
     // serial_instance affects which serial port is used.  Should be 0 or 1 depending on whether this is the 1st or 2nd proximity sensor with a serial interface
-    static bool detect(uint8_t serial_instance);
+    static bool detect(uint8_t serial_instance) WARN_IF_UNUSED;
 
 protected:
     virtual uint16_t rxspace() const { return 0; };
