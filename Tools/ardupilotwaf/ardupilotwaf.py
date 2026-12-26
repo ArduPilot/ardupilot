@@ -54,6 +54,7 @@ COMMON_VEHICLE_DEPENDENT_LIBRARIES = [
     'AP_OpticalFlow',
     'AP_Param',
     'AP_Rally',
+    'AP_Corridor',
     'AP_LightWareSerial',
     'AP_RangeFinder',
     'AP_Scheduler',
