@@ -338,26 +338,26 @@ int16_t Plane::get_takeoff_pitch_min_cd(void)
 }
 
 /*
-  return a tail hold percentage during initial takeoff for a tail
-  dragger
+  return true if the tail should be held down during initial takeoff
+  for a tail dragger, the elevator is fixed at TKOFF_TDRAG_ELEV
 
   This can be used either in auto-takeoff or in FBWA mode with
-  FBWA_TDRAG_CHAN enabled
+  the FBWA taildragger takeoff RC option
  */
-int8_t Plane::takeoff_tail_hold(void)
+bool Plane::takeoff_tail_hold(void)
 {
     if (!control_mode->is_fixedwing_takeoff()) {
         // not in takeoff
-        return 0;
+        return false;
     }
     if (g.takeoff_tdrag_elevator == 0) {
         // no takeoff elevator set
-        return 0;
+        return false;
     }
     if (auto_state.highest_airspeed >= g.takeoff_tdrag_speed1) {
         // we've passed speed1. We now raise the tail and aim for
-        // level pitch. Return 0 meaning no fixed elevator setting
-        return 0;
+        // level pitch. Return false meaning no fixed elevator setting
+        return false;
     }
     if (ahrs.pitch_sensor > auto_state.initial_pitch_cd + 1000) {
         // the pitch has gone up by more then 10 degrees over the
@@ -365,10 +365,10 @@ int8_t Plane::takeoff_tail_hold(void)
         // early liftoff, perhaps due to a bad setting of
         // g.takeoff_tdrag_speed1. Go to level flight to prevent a
         // stall
-        return 0;
+        return false;
     }
     // we are holding the tail down
-    return g.takeoff_tdrag_elevator;
+    return true;
 }
 
 #if AP_LANDINGGEAR_ENABLED
