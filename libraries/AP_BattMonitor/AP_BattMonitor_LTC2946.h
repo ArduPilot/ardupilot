@@ -13,10 +13,10 @@ public:
     // inherit constructor
     using AP_BattMonitor_Backend::AP_BattMonitor_Backend;
 
-    bool has_cell_voltages() const override { return false; }
-    bool has_temperature() const override { return false; }
-    bool has_current() const override { return true; }
-    bool get_cycle_count(uint16_t &cycles) const override { return false; }
+    bool has_cell_voltages() const override WARN_IF_UNUSED { return false; }
+    bool has_temperature() const override WARN_IF_UNUSED { return false; }
+    bool has_current() const override WARN_IF_UNUSED { return true; }
+    bool get_cycle_count(uint16_t &cycles) const override WARN_IF_UNUSED { return false; }
 
     virtual void init(void) override;
     virtual void read() override;
@@ -24,7 +24,7 @@ public:
 private:
     AP_HAL::I2CDevice *dev;
 
-    bool read_word(const uint8_t reg, uint16_t& data) const;
+    bool read_word(const uint8_t reg, uint16_t& data) const WARN_IF_UNUSED;
     void timer(void);
 
     struct {

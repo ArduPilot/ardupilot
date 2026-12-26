@@ -39,32 +39,32 @@ public:
     virtual void read() = 0;
 
     /// returns true if battery monitor instance provides time remaining info
-    virtual bool has_time_remaining() const { return false; }
+    virtual bool has_time_remaining() const WARN_IF_UNUSED { return false; }
 
     /// returns true if battery monitor instance provides consumed energy info
-    virtual bool has_consumed_energy() const { return false; }
+    virtual bool has_consumed_energy() const WARN_IF_UNUSED { return false; }
 
     /// returns true if battery monitor instance provides current info
-    virtual bool has_current() const = 0;
+    virtual bool has_current() const WARN_IF_UNUSED = 0;
 
     // returns true if battery monitor provides individual cell voltages
-    virtual bool has_cell_voltages() const { return false; }
+    virtual bool has_cell_voltages() const WARN_IF_UNUSED { return false; }
 
     // returns true if battery monitor provides temperature
-    virtual bool has_temperature() const { return false; }
+    virtual bool has_temperature() const WARN_IF_UNUSED { return false; }
 
     // returns true if temperature retrieved successfully
-    virtual bool get_temperature(float &temperature) const;
+    virtual bool get_temperature(float &temperature) const WARN_IF_UNUSED;
 
     // capacity_remaining_pct - returns true if the battery % is available and writes to the percentage argument
     // returns false if the battery is unhealthy, does not have current monitoring, or the pack_capacity is too small
     virtual bool capacity_remaining_pct(uint8_t &percentage) const WARN_IF_UNUSED;
 
     // return true if cycle count can be provided and fills in cycles argument
-    virtual bool get_cycle_count(uint16_t &cycles) const { return false; }
+    virtual bool get_cycle_count(uint16_t &cycles) const WARN_IF_UNUSED { return false; }
 
     // return true if state of health (as a percentage) can be provided and fills in soh_pct argument
-    bool get_state_of_health_pct(uint8_t &soh_pct) const;
+    bool get_state_of_health_pct(uint8_t &soh_pct) const WARN_IF_UNUSED;
 
     /// get voltage with sag removed (based on battery current draw and resistance)
     /// this will always be greater than or equal to the raw voltage
@@ -77,7 +77,7 @@ public:
     virtual AP_BattMonitor::Failsafe update_failsafes(void);
 
     // returns false if we fail arming checks, in which case the buffer will be populated with a failure message
-    bool arming_checks(char * buffer, size_t buflen) const;
+    bool arming_checks(char * buffer, size_t buflen) const WARN_IF_UNUSED;
 
     // reset remaining percentage to given value
     virtual bool reset_remaining(float percentage);
@@ -100,12 +100,12 @@ public:
     static float calculate_mah(float amps, float dt_us) { return (float) (amps * dt_us * AUS_TO_MAH); }
 
     // check if a option is set
-    bool option_is_set(const AP_BattMonitor_Params::Options option) const {
+    bool option_is_set(const AP_BattMonitor_Params::Options option) const WARN_IF_UNUSED {
         return (_params._options & uint32_t(option)) != 0;
     }
     
 #if AP_BATTERY_SCRIPTING_ENABLED
-    virtual bool handle_scripting(const BattMonitorScript_State &battmon_state) { return false; }
+    virtual bool handle_scripting(const BattMonitorScript_State &battmon_state) WARN_IF_UNUSED { return false; }
 #endif
 
     // set battery BMS sleep timeout in seconds

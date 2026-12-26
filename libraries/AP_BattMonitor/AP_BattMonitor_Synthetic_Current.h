@@ -15,10 +15,10 @@ public:
     void read() override;
 
     /// returns true if battery monitor provides consumed energy info
-    bool has_consumed_energy() const override { return true; }
+    bool has_consumed_energy() const override WARN_IF_UNUSED { return true; }
 
     /// returns true if battery monitor provides current info
-    bool has_current() const override { return true; }
+    bool has_current() const override WARN_IF_UNUSED { return true; }
 
     void init(void) override {}
 
