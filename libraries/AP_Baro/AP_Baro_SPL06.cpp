@@ -88,31 +88,17 @@ extern const AP_HAL::HAL &hal;
 #define AP_BARO_SPL06_BACKGROUND_ENABLE 1
 #endif
 
-AP_Baro_SPL06::AP_Baro_SPL06(AP_Baro &baro, AP_HAL::Device &dev)
-    : AP_Baro_Backend(baro)
-    , _dev(&dev)
-{
-}
-
-AP_Baro_Backend *AP_Baro_SPL06::probe(AP_Baro &baro, AP_HAL::Device &dev)
+AP_Baro_Backend *AP_Baro_SPL06::probe(AP_HAL::Device &dev)
 {
     if (dev.bus_type() == AP_HAL::Device::BUS_TYPE_SPI) {
         dev.set_read_flag(0x80);
     }
-
-    AP_Baro_SPL06 *sensor = NEW_NOTHROW AP_Baro_SPL06(baro, dev);
-    if (!sensor || !sensor->_init()) {
-        delete sensor;
-        return nullptr;
-    }
-    return sensor;
+    // probe_sensor will have deleted this allocation if it returns nullptr:
+    return probe_sensor(NEW_NOTHROW AP_Baro_SPL06(dev));
 }
 
-bool AP_Baro_SPL06::_init()
+bool AP_Baro_SPL06::init()
 {
-    if (!_dev) {
-        return false;
-    }
     WITH_SEMAPHORE(_dev->get_semaphore());
 
     _dev->set_speed(AP_HAL::Device::SPEED_HIGH);
@@ -249,16 +235,6 @@ bool AP_Baro_SPL06::_init()
     }
     _dev->write_register(SPL06_REG_INT_AND_FIFO_CFG, int_and_fifo_reg_value, true);
 
-    _instance = _frontend.register_sensor();
-
-    if(type == Type::SPA06) {
-	    _dev->set_device_type(DEVTYPE_BARO_SPA06);
-    } else {
-	    _dev->set_device_type(DEVTYPE_BARO_SPL06);
-    }
-
-    set_bus_id(_instance, _dev->get_bus_id());
-    
     // request 50Hz update
     _timer_counter = -1;
 #if AP_BARO_SPL06_BACKGROUND_ENABLE
@@ -331,7 +307,7 @@ void AP_Baro_SPL06::update(void)
         return;
     }
 
-    _copy_to_frontend(_instance, _pressure_sum/_pressure_count, _temperature);
+    _copy_to_frontend(instance, _pressure_sum/_pressure_count, _temperature);
 
     _pressure_sum = 0;
     _pressure_count = 0;

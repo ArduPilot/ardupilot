@@ -35,27 +35,8 @@ extern const AP_HAL::HAL &hal;
 #define OVERSAMPLING BMP085_OVERSAMPLING_HIGHRES
 #endif
 
-AP_Baro_BMP085::AP_Baro_BMP085(AP_Baro &baro, AP_HAL::Device &dev)
-    : AP_Baro_Backend(baro)
-    , _dev(&dev)
-{ }
-
-AP_Baro_Backend * AP_Baro_BMP085::probe(AP_Baro &baro, AP_HAL::Device &dev)
+bool AP_Baro_BMP085::init()
 {
-    AP_Baro_BMP085 *sensor = NEW_NOTHROW AP_Baro_BMP085(baro, dev);
-    if (!sensor || !sensor->_init()) {
-        delete sensor;
-        return nullptr;
-    }
-    return sensor;
-
-}
-
-bool AP_Baro_BMP085::_init()
-{
-    if (!_dev) {
-        return false;
-    }
     union {
         uint8_t buff[22];
         uint16_t wb[11];
@@ -134,11 +115,6 @@ bool AP_Baro_BMP085::_init()
 
     _state = 0;
 
-    _instance = _frontend.register_sensor();
-
-    _dev->set_device_type(DEVTYPE_BARO_BMP085);
-    set_bus_id(_instance, _dev->get_bus_id());
-    
     _dev->register_periodic_callback(20000, FUNCTOR_BIND_MEMBER(&AP_Baro_BMP085::_timer, void));
     return true;
 }
@@ -208,7 +184,7 @@ void AP_Baro_BMP085::update(void)
     float temperature = 0.1f * _temp;
     float pressure = _pressure_filter.getf();
 
-    _copy_to_frontend(_instance, pressure, temperature);
+    _copy_to_frontend(instance, pressure, temperature);
 }
 
 // Send command to Read Pressure

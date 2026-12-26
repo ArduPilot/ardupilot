@@ -1,11 +1,10 @@
 #pragma once
 
-#include "AP_Baro_Backend.h"
+#include "AP_Baro_config.h"
 
 #if AP_BARO_BMP280_ENABLED
 
-#include <AP_HAL/AP_HAL.h>
-#include <AP_HAL/Device.h>
+#include "AP_Baro_HALDev.h"
 
 #ifndef HAL_BARO_BMP280_I2C_ADDR
  #define HAL_BARO_BMP280_I2C_ADDR  (0x76)
@@ -14,26 +13,28 @@
  #define HAL_BARO_BMP280_I2C_ADDR2 (0x77)
 #endif
 
-class AP_Baro_BMP280 : public AP_Baro_Backend
+class AP_Baro_BMP280 : public AP_Baro_HALDev
 {
 public:
-    AP_Baro_BMP280(AP_Baro &baro, AP_HAL::Device &dev);
+    using AP_Baro_HALDev::AP_Baro_HALDev;
 
     /* AP_Baro public interface: */
     void update() override;
 
-    static AP_Baro_Backend *probe(AP_Baro &baro, AP_HAL::Device &dev);
+    static AP_Baro_Backend *probe(AP_HAL::Device &dev) {
+        // probe_sensor will have deleted this allocation if it returns nullptr:
+        return probe_sensor(NEW_NOTHROW AP_Baro_BMP280(dev));
+    }
+
+    DevTypes device_type() const override { return DEVTYPE_BARO_BMP280; }
 
 private:
 
-    bool _init(void);
+    bool init(void) override;
     void _timer(void);
     void _update_temperature(int32_t);
     void _update_pressure(int32_t);
 
-    AP_HAL::Device *_dev;
-
-    uint8_t _instance;
     int32_t _t_fine;
     float _pressure_sum;
     uint32_t _pressure_count;
