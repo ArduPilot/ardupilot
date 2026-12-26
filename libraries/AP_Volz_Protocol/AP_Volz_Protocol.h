@@ -113,7 +113,7 @@ private:
     void request_telem();
 
     // Return true if the given ID is a valid response
-    bool is_response(uint8_t ID) const;
+    bool is_response(uint8_t ID) const WARN_IF_UNUSED;
 
     // Reading of telem packets
     void read_telem();
