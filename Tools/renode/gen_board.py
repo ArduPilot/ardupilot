@@ -763,9 +763,37 @@ def _resolve_attachments(app, family, attachments):
     return resolved
 
 
+def generated_header_text(hwdef_h):
+    '''Text of a generated hwdef.h plus the headers it was split into.
+    chibios_hwdef_internal.h includes hwdef.h and every hwdef_*.h
+    fragment before its own definitions, so expanding its local includes
+    in order yields every generated definition in the order the compiler
+    sees them.'''
+    hwdef_h = Path(hwdef_h)
+    internal = hwdef_h.parent / 'chibios_hwdef_internal.h'
+    if not internal.exists():
+        return hwdef_h.read_text()
+    seen = set()
+
+    def expand(path):
+        if path in seen:
+            return []
+        seen.add(path)
+        lines = []
+        for line in path.read_text().splitlines(keepends=True):
+            match = re.match(r'\s*#\s*include\s+"([^"]+)"', line)
+            if match and (path.parent / match.group(1)).exists():
+                lines.extend(expand(path.parent / match.group(1)))
+            else:
+                lines.append(line)
+        return lines
+
+    return ''.join(expand(internal))
+
+
 def _defines(path):
     found = {}
-    for line in path.read_text().splitlines():
+    for line in generated_header_text(path).splitlines():
         fields = line.split('//', 1)[0].split(None, 2)
         if len(fields) == 3 and fields[0] == '#define':
             # Board-specific definitions precede the guarded AP_Periph
@@ -839,7 +867,7 @@ def _analog_pins(path):
     '''Return logical analog pin -> (ADC channel, volts/count).'''
     pins = {}
     in_macro = False
-    for line in path.read_text().splitlines():
+    for line in generated_header_text(path).splitlines():
         if line.startswith('#define HAL_ANALOG_PINS'):
             in_macro = True
             continue
