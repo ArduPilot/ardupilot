@@ -56,8 +56,8 @@ private:
     static const uint8_t MAX_LEDS = 64;
 
     // LED layout control
-    bool layout_size(SITL::LedLayout layout, uint16_t &xsize, uint16_t &ysize);
-    bool layout_pos(SITL::LedLayout layout, uint8_t chan, uint8_t led, uint16_t &xpos, uint16_t &ypos);
+    bool layout_size(SITL::LedLayout layout, uint16_t &xsize, uint16_t &ysize) WARN_IF_UNUSED;
+    bool layout_pos(SITL::LedLayout layout, uint8_t chan, uint8_t led, uint16_t &xpos, uint16_t &ypos) WARN_IF_UNUSED;
 };
 
 #endif

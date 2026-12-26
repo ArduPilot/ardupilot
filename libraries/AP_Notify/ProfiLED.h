@@ -43,7 +43,7 @@ public:
 
 protected:
 
-    bool hw_set_rgb(uint8_t r, uint8_t g, uint8_t b) override;
+    bool hw_set_rgb(uint8_t r, uint8_t g, uint8_t b) override WARN_IF_UNUSED;
 
 private:
     uint16_t num_leds;

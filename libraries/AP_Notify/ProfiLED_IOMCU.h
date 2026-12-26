@@ -27,7 +27,7 @@ public:
     bool init(void) override { return true; }
 
 protected:
-    bool hw_set_rgb(uint8_t r, uint8_t g, uint8_t b) override {
+    bool hw_set_rgb(uint8_t r, uint8_t g, uint8_t b) override WARN_IF_UNUSED {
         const auto iomcu = AP::iomcu();
         if (iomcu == nullptr) {
             return false;

@@ -202,7 +202,7 @@ public:
     // play a tune string
     static void play_tune(const char *tune);
 
-    bool buzzer_enabled() const { return _buzzer_type != 0; }
+    bool buzzer_enabled() const WARN_IF_UNUSED { return _buzzer_type != 0; }
 
     uint8_t get_buzzer_types() const { return _buzzer_type; }
 
