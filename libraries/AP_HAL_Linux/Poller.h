@@ -96,7 +96,7 @@ public:
      * Register @p in this poller so calls to poll() will wait for
      * events specified in @events argument.
      */
-    bool register_pollable(Pollable *p, uint32_t events);
+    bool register_pollable(Pollable *p, uint32_t events) WARN_IF_UNUSED;
 
     /*
      * Unregister @p from this Poller so it doesn't generate any more

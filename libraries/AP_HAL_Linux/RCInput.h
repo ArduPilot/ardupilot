@@ -21,7 +21,7 @@ public:
     }
 
     virtual void init() override;
-    bool new_input() override;
+    bool new_input() override WARN_IF_UNUSED;
     uint8_t num_channels() override;
     void set_num_channels(uint8_t num);
     uint16_t read(uint8_t ch) override;

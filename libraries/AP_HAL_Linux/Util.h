@@ -60,9 +60,9 @@ public:
     }
 
     /* Parse cpu set in the form 0; 0,2; or 0-2 */
-    bool parse_cpu_set(const char *s, cpu_set_t *cpu_set) const;
+    bool parse_cpu_set(const char *s, cpu_set_t *cpu_set) const WARN_IF_UNUSED;
 
-    bool is_chardev_node(const char *path);
+    bool is_chardev_node(const char *path) WARN_IF_UNUSED;
     void set_imu_temp(float current) override;
     void set_imu_target_temp(int8_t *target) override;
 

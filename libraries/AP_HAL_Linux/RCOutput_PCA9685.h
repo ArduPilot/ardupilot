@@ -33,7 +33,7 @@ public:
     void     push() override;
     uint16_t read(uint8_t ch) override;
     void     read(uint16_t* period_us, uint8_t len) override;
-    bool     supports_gpio() override { return true; };
+    bool     supports_gpio() override WARN_IF_UNUSED { return true; };
     void     write_gpio(uint8_t chan, bool active) override;
 
 private:

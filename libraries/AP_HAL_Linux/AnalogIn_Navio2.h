@@ -12,7 +12,7 @@ public:
     AnalogSource_Navio2(uint8_t pin);
     float read_average() override;
     float read_latest() override;
-    bool set_pin(uint8_t p) override;
+    bool set_pin(uint8_t p) override WARN_IF_UNUSED;
     float voltage_average() override;
     float voltage_latest() override;
     float voltage_average_ratiometric() override;

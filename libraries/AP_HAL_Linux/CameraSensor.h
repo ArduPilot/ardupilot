@@ -22,8 +22,8 @@ class CameraSensor {
 public:
     CameraSensor(const char *device_path) { _device_path = device_path; }
 
-    bool set_format(uint32_t width, uint32_t height, uint32_t format);
-    bool set_crop(uint32_t left, uint32_t top);
+    bool set_format(uint32_t width, uint32_t height, uint32_t format) WARN_IF_UNUSED;
+    bool set_crop(uint32_t left, uint32_t top) WARN_IF_UNUSED;
 
 private:
     const char *_device_path;
