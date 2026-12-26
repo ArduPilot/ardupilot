@@ -2562,6 +2562,86 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.context_pop()
         self.reboot_sitl()
 
+    def SimAccelRange(self):
+        '''check SIM_ACC_RANGE clips vibration and gravity makes the clipping rectify'''
+        self.context_set_message_rate_hz('SCALED_IMU', 20)
+        self.context_set_message_rate_hz('SIM_STATE', 20)
+        self.context_set_message_rate_hz('VIBRATION', 5)
+        self.takeoff(10, mode="LOITER")
+        gravity = 9.80665
+
+        state = {"sim": None, "errors": []}
+
+        def collect_error(mav, m):
+            if m.get_type() == 'SIM_STATE':
+                state["sim"] = m
+            elif m.get_type() == 'SCALED_IMU' and state["sim"] is not None:
+                sim = state["sim"]
+                state["errors"].append(Vector3(
+                    m.xacc * gravity * 0.001 - sim.xacc,
+                    m.yacc * gravity * 0.001 - sim.yacc,
+                    m.zacc * gravity * 0.001 - sim.zacc,
+                ))
+        self.install_message_hook_context(collect_error)
+
+        def mean_accel_error(description):
+            '''mean of the IMU's error against the true specific force'''
+            state["errors"] = []
+            self.delay_sim_time(5, description)
+            n = len(state["errors"])
+            if n < 50:
+                raise NotAchievedException(f"only {n} samples")
+            total = Vector3()
+            for e in state["errors"]:
+                total += e
+            mean = total * (1.0 / n)
+            self.progress(f"{description}: mean accel error {mean}")
+            return mean
+
+        def clip_count():
+            return self.assert_receive_message('VIBRATION').clipping_0
+
+        # a 16g sensor; a vibration amplitude of 170m/s/s peaks
+        # outside the range, and with gravity offsetting the
+        # z-axis by -1g the negative peaks clip harder than the
+        # positive peaks, so the z mean rises by about 2.4m/s/s
+        accel_range = 16 * gravity
+        vibration = {
+            'SIM_ACC1_RND': 170,
+            'SIM_ACC2_RND': 170,
+            'SIM_ACC3_RND': 170,
+        }
+        self.set_parameters(vibration)
+
+        self.start_subtest("unclipped z vibration does not bias the accelerometer")
+        self.set_parameter("SIM_VIB_FREQ_Z", 137)
+        mean = mean_accel_error("unclipped z vibration")
+        if abs(mean.z) > 0.3:
+            raise NotAchievedException(f"unclipped vibration biased z by {mean.z:.2f}m/s/s")
+
+        self.start_subtest("clipped z vibration biases the accelerometer")
+        clips_before = clip_count()
+        self.set_parameter("SIM_ACC_RANGE", accel_range)
+        mean = mean_accel_error("clipped z vibration")
+        if clip_count() <= clips_before:
+            raise NotAchievedException("no clipping counted")
+        if mean.z < 1.5 or mean.z > 3.5:
+            raise NotAchievedException(f"clipped z vibration biased z by {mean.z:.2f}m/s/s, expected about 2.4")
+
+        self.start_subtest("clipped x vibration is symmetric and does not bias the accelerometer")
+        self.set_parameters({
+            "SIM_VIB_FREQ_Z": 0,
+            "SIM_VIB_FREQ_X": 137,
+        })
+        clips_before = clip_count()
+        mean = mean_accel_error("clipped x vibration")
+        if clip_count() <= clips_before:
+            raise NotAchievedException("no clipping counted")
+        if abs(mean.x) > 0.3:
+            raise NotAchievedException(f"clipped x vibration biased x by {mean.x:.2f}m/s/s")
+
+        self.disarm_vehicle(force=True)
+
     # Tests the motor failsafe
     def TakeoffCheck(self):
         '''Test takeoff check'''
@@ -19493,6 +19573,157 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
         self.do_RTL()
 
+    def EK3GlitchRadiusZeroLimitsGPS(self):
+        '''with EK3_GLITCH_RAD=0 a GPS step is fused with limited weight, not full weight'''
+        # EK3_GLITCH_RAD=0 asks EKF3 to fuse GPS innovations which
+        # fail the innovation gate with their variance inflated, so
+        # the state update is limited to about that of an innovation
+        # clipped to the gate, rather than rejecting them.  A large GPS
+        # step should therefore pull the estimate across at a steady
+        # rate, whatever the size of the step.
+        self.set_parameter("EK3_GLITCH_RAD", 0)
+
+        failures = []
+
+        def measure_shift(glitch_param, glitch_value, description, get_position, distance):
+            '''apply a GPS glitch and check how far the EKF3 estimate follows it in 5s'''
+            self.wait_ready_to_arm()
+            start = get_position()
+            self.progress(f"Applying {description} GPS glitch")
+            self.set_parameter(glitch_param, glitch_value)
+            shift = 0
+            tstart = self.get_sim_time()
+            while self.get_sim_time_cached() - tstart < 5:
+                shift = max(shift, distance(start, get_position()))
+                self.progress(f"EKF3 shift={shift:.1f}m")
+            self.set_parameter(glitch_param, 0)
+            self.progress(f"EKF3 moved {shift:.1f}m in 5s towards a {description} GPS glitch")
+            # limited, EKF3 moves about 25m in this time; at full
+            # weight it follows most or all of the glitch, and if the
+            # glitch were rejected it would not move at all
+            if shift > 100:
+                failures.append(f"EKF3 followed the {description} GPS glitch {shift:.1f}m")
+            elif shift < 5:
+                failures.append(f"EKF3 ignored the {description} GPS glitch ({shift:.1f}m)")
+
+        self.start_subtest("Horizontal position")
+        measure_shift(
+            "SIM_GPS1_GLTCH_X", 0.003, "333m north",
+            self.get_location,
+            self.get_distance,
+        )
+
+        self.start_subtest("Height")
+        # the reboot also discards the estimate the horizontal glitch
+        # dragged away:
+        self.set_parameter("EK3_SRC1_POSZ", 3)  # GPS
+        self.reboot_sitl()
+        measure_shift(
+            "SIM_GPS1_GLTCH_Z", 300, "300m up",
+            lambda: self.get_altitude(altitude_source='GLOBAL_POSITION_INT.alt'),
+            lambda a, b: abs(b - a),
+        )
+
+        if failures:
+            raise NotAchievedException(
+                "; ".join(failures) + "; it should have been fused with limited weight")
+
+    def EK3GlitchRadiusZeroVibration(self):
+        '''with EK3_GLITCH_RAD=0 and GPS height, clipping vibration does not take the height estimate away from GPS'''
+        # EK3_GLITCH_RAD=0 is meant to keep GPS in use when bad IMU
+        # data, such as vibration, makes the GPS innovations fail
+        # their gates.  Vibration beyond the range of a 16g
+        # accelerometer clips, and with gravity offsetting the z axis
+        # it rectifies into an offset of about 2.4m/s/s at hover.
+        self.set_parameters({
+            "EK3_GLITCH_RAD": 0,
+            "EK3_SRC1_POSZ": 3,  # GPS
+        })
+        self.reboot_sitl()
+        self.context_set_message_rate_hz('SIM_STATE', 10)
+        self.context_set_message_rate_hz('GLOBAL_POSITION_INT', 10)
+        self.takeoff(20, mode="LOITER")
+
+        state = {"sim_alt": None, "max_error": 0}
+
+        def check_height_error(mav, m):
+            if m.get_type() == 'SIM_STATE':
+                state["sim_alt"] = m.alt
+            elif m.get_type() == 'GLOBAL_POSITION_INT' and state["sim_alt"] is not None:
+                error = abs(m.alt * 0.001 - state["sim_alt"])
+                state["max_error"] = max(state["max_error"], error)
+        self.install_message_hook_context(check_height_error)
+
+        self.set_parameters({
+            "SIM_ACC_RANGE": 16 * 9.80665,
+            "SIM_VIB_FREQ_Z": 137,
+            "SIM_ACC1_RND": 170,
+            "SIM_ACC2_RND": 170,
+            "SIM_ACC3_RND": 170,
+        })
+        self.delay_sim_time(30, "fly with clipping vibration")
+        self.progress(f"Maximum EKF3 height error {state['max_error']:.1f}m")
+        # tracking GPS, the error stays within about 3m; with GPS
+        # de-weighted the estimate dead-reckons on the clipped
+        # accelerometers and the error grows to tens of metres
+        if state["max_error"] > 10:
+            raise NotAchievedException(
+                f"EKF3 height error reached {state['max_error']:.1f}m under vibration")
+
+        self.disarm_vehicle(force=True)
+
+    def EK3GlitchRadiusZeroGyroBias(self):
+        '''with EK3_GLITCH_RAD=0, a wandering gyro bias does not take the horizontal position away from GPS'''
+        # A gyro bias tilts the attitude estimate, which turns gravity
+        # into a false horizontal acceleration, so the GPS horizontal
+        # innovations fail their checks because of the IMU, not the
+        # GPS.  Only the faulty IMU's EKF3 lane is run, and the EKF
+        # failsafe is disabled so the vehicle keeps hovering while the
+        # estimate is measured.
+        self.set_parameters({
+            "EK3_GLITCH_RAD": 0,
+            "EK3_IMU_MASK": 1,
+            "FS_EKF_ACTION": 0,
+            "SIM_GYR1_BIAS_X": 0,
+        })
+        self.reboot_sitl()
+        self.context_set_message_rate_hz('SIM_STATE', 10)
+        self.context_set_message_rate_hz('GLOBAL_POSITION_INT', 10)
+        self.takeoff(20, mode="LOITER")
+        self.set_rc(3, 1500)
+
+        state = {"sim": None, "max_error": 0}
+
+        def check_position_error(mav, m):
+            if m.get_type() == 'SIM_STATE':
+                state["sim"] = m
+            elif m.get_type() == 'GLOBAL_POSITION_INT' and state["sim"] is not None:
+                sim = state["sim"]
+                error = self.get_distance(
+                    mavutil.location(sim.lat_int * 1e-7, sim.lon_int * 1e-7, 0),
+                    mavutil.location(m.lat * 1e-7, m.lon * 1e-7, 0))
+                state["max_error"] = max(state["max_error"], error)
+        self.install_message_hook_context(check_position_error)
+
+        # wander the roll gyro bias by 0.1rad/s with a 40s period
+        tstart = self.get_sim_time()
+        while True:
+            t = self.get_sim_time_cached() - tstart
+            if t > 40:
+                break
+            self.set_parameter("SIM_GYR1_BIAS_X", 0.1 * math.sin(2 * math.pi * t / 40), add_to_context=False)
+            self.wait_heartbeat()
+        self.set_parameter("SIM_GYR1_BIAS_X", 0, add_to_context=False)
+
+        self.progress(f"Maximum EKF3 horizontal position error {state['max_error']:.1f}m")
+        # with GPS fused at full weight the error stays near 7m; with
+        # GPS de-weighted it grows to almost 12m
+        if state["max_error"] > 9:
+            raise NotAchievedException(
+                f"EKF3 horizontal position error reached {state['max_error']:.1f}m with a wandering gyro bias")
+
+        self.disarm_vehicle(force=True)
+
     def EK3SrcSwitchPosDownReset(self):
         '''in-filter EKF position-down resets must be handled by the position controller'''
         # EKF3 uses the baro for height by default; drift the baro,
@@ -23876,6 +24107,9 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.DynamicRpmNotchesESCMask,
             self.WPYawBehaviour1RTL,
             self.AHRSSwitchBackendPositionNEReset,
+            self.EK3GlitchRadiusZeroLimitsGPS,
+            self.EK3GlitchRadiusZeroVibration,
+            self.EK3GlitchRadiusZeroGyroBias,
             self.GPSForYawAttitudeCorrection,
             self.EK3_RNG_USE_HGT,
             self.NoRC,
@@ -23921,6 +24155,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.BatteryMissing,
             self.VibrationFailsafe,
             self.VibrationCompensationThrottle,
+            self.SimAccelRange,
             self.EK3_AccelBiasInhibitOnGroundMoving,
             self.EK3_ZeroVelFusionNotUsedWithGPS,
             self.OBSTACLE_DISTANCE_3D,
