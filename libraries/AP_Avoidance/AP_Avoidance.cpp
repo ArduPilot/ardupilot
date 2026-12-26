@@ -475,24 +475,28 @@ float closest_approach_D_m(const Location &loc,
                          const uint8_t time_horizon_s)
 {
 
-    float delta_vel_d_ms = obstacle_vel_ned_ms[2] - vel_ned_ms[2];
-    float delta_pos_d_cm = obstacle_loc.alt - loc.alt;
+    // obstacle position and velocity relative to us, positive down
+    const float delta_vel_d_ms = obstacle_vel_ned_ms[2] - vel_ned_ms[2];
+    const float delta_pos_d_m = (loc.alt - obstacle_loc.alt) * 0.01f;
 
-    float dist_d_cm;
-    if (delta_pos_d_cm >= 0 && delta_vel_d_ms >= 0) {
-        dist_d_cm = delta_pos_d_cm;
-    } else if (delta_pos_d_cm <= 0 && delta_vel_d_ms <= 0) {
-        dist_d_cm = fabsf(delta_pos_d_cm);
+    // relative position at the end of the time horizon
+    const float final_pos_d_m = delta_pos_d_m + delta_vel_d_ms * time_horizon_s;
+
+    float dist_d_m;
+    if (is_positive(delta_pos_d_m) != is_positive(final_pos_d_m)) {
+        // we pass through the same altitude within the time horizon
+        dist_d_m = 0.0f;
     } else {
-        dist_d_cm = fabsf(delta_pos_d_cm - delta_vel_d_ms * time_horizon_s * 100.0);
+        // closest either now or at the end of the time horizon
+        dist_d_m = MIN(fabsf(delta_pos_d_m), fabsf(final_pos_d_m));
     }
 
     debug("   time_horizon: (%d)", time_horizon_s);
-    debug("   delta pos: (%f) metres", delta_pos_d_cm*0.01f);
+    debug("   delta pos: (%f) metres", delta_pos_d_m);
     debug("   delta vel: (%f) m/s", delta_vel_d_ms);
-    debug("   closest: (%f) metres", dist_d_cm*0.01f);
+    debug("   closest: (%f) metres", dist_d_m);
 
-    return dist_d_cm * 0.01f;
+    return dist_d_m;
 }
 
 void AP_Avoidance::update_threat_level(const Location &loc,
