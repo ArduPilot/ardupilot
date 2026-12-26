@@ -83,13 +83,13 @@ public:
 
 
     // return true if healthy
-    bool healthy() const override;
+    bool healthy() const override WARN_IF_UNUSED;
 
     // momentary switch to change camera between picture and video modes
     void cam_mode_toggle() override;
 
     // entry point to actually take a picture.  returns true on success
-    bool trigger_pic() override;
+    bool trigger_pic() override WARN_IF_UNUSED;
 
     // send camera information message to GCS
     void send_camera_information(mavlink_channel_t chan) const override;
@@ -107,7 +107,7 @@ public:
     void stop_recording();
     // start or stop video recording.  returns true on success
     // set start_recording = true to start record, false to stop recording
-    bool record_video(bool _start_recording) override {
+    bool record_video(bool _start_recording) override WARN_IF_UNUSED {
         if (_start_recording) {
             start_recording();
         } else {
@@ -125,7 +125,7 @@ public:
     // update - should be called at 50hz
     void update() override;
     // Check whether arming is allowed
-    bool pre_arm_check(char *failure_msg, const uint8_t failure_msg_len) const;
+    bool pre_arm_check(char *failure_msg, const uint8_t failure_msg_len) const WARN_IF_UNUSED;
 
     static const struct AP_Param::GroupInfo var_info[];
 
@@ -441,24 +441,24 @@ private:
     // handle a device info response
     void parse_device_info(const Request& request);
     // wait for the RunCam device to be fully ready
-    bool camera_ready() const;
+    bool camera_ready() const WARN_IF_UNUSED;
     // whether or not the requested feature is supported
-    bool has_feature(const Feature feature) const { return _features.get() & uint16_t(feature); }
+    bool has_feature(const Feature feature) const WARN_IF_UNUSED { return _features.get() & uint16_t(feature); }
     // input mode
-    bool has_2_key_OSD() const {
+    bool has_2_key_OSD() const WARN_IF_UNUSED {
         return (_features.get() & RCDEVICE_PROTOCOL_FEATURE_2_KEY_OSD) == RCDEVICE_PROTOCOL_FEATURE_2_KEY_OSD;
     }
-    bool has_5_key_OSD() const {
+    bool has_5_key_OSD() const WARN_IF_UNUSED {
         // RunCam Hybrid lies about supporting both 5-key and 2-key
         return !has_2_key_OSD() && has_feature(Feature::RCDEVICE_PROTOCOL_FEATURE_SIMULATE_5_KEY_OSD_CABLE);
     }
 
     // whether or not we can arm
-    bool is_arming_prevented() const { return _in_menu > _menu_enter_level; }
+    bool is_arming_prevented() const WARN_IF_UNUSED { return _in_menu > _menu_enter_level; }
     // error handler for OSD simulation
     void simulation_OSD_cable_failed(const Request& request);
     // process pending request, retrying as necessary
-    bool request_pending(uint32_t now);
+    bool request_pending(uint32_t now) WARN_IF_UNUSED;
 
     static AP_RunCam *_singleton;
 };

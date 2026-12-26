@@ -36,7 +36,7 @@ public:
     void update() override;
 
     // entry point to actually take a picture.  returns true on success
-    bool trigger_pic() override;
+    bool trigger_pic() override WARN_IF_UNUSED;
 
 private:
 

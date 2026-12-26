@@ -41,15 +41,15 @@ public:
     void update() override;
 
     // entry point to actually take a picture
-    bool trigger_pic() override;
+    bool trigger_pic() override WARN_IF_UNUSED;
 
     // start or stop video recording.  returns true on success
     // set start_recording = true to start record, false to stop recording
-    bool record_video(bool start_recording) override;
-    bool record_video_stream(bool start_recording, uint8_t stream_id, float status_frequency) override;
+    bool record_video(bool start_recording) override WARN_IF_UNUSED;
+    bool record_video_stream(bool start_recording, uint8_t stream_id, float status_frequency) override WARN_IF_UNUSED;
 
     // set zoom specified as a rate or percentage
-    bool set_zoom(ZoomType zoom_type, float zoom_value) override;
+    bool set_zoom(ZoomType zoom_type, float zoom_value) override WARN_IF_UNUSED;
 
     // set focus specified as rate, percentage or auto
     // focus in = -1, focus hold = 0, focus out = 1
@@ -72,7 +72,7 @@ public:
 
 #if AP_MAVLINK_MSG_VIDEO_STREAM_INFORMATION_ENABLED
     // send cached video stream information messages to GCS
-    bool send_video_stream_information(mavlink_channel_t chan, uint8_t &next_stream) const override;
+    bool send_video_stream_information(mavlink_channel_t chan, uint8_t &next_stream) const override WARN_IF_UNUSED;
 #endif // AP_MAVLINK_MSG_VIDEO_STREAM_INFORMATION_ENABLED
 
 private:
@@ -92,7 +92,7 @@ private:
 #if AP_MAVLINK_MSG_VIDEO_STREAM_INFORMATION_ENABLED
     // request and cache VIDEO_STREAM_INFORMATION from the remote camera
     void request_video_stream_information();
-    bool video_stream_information_complete() const;
+    bool video_stream_information_complete() const WARN_IF_UNUSED;
     void reset_video_stream_information(uint8_t stream_count);
 
     // Bound RAM use while supporting multi-sensor cameras.
