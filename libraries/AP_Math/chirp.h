@@ -17,7 +17,7 @@ public:
     float get_frequency_rads() {return waveform_freq_rads; }
 
     // Return true if chirp is completed
-    bool completed() const { return complete; }
+    bool completed() const WARN_IF_UNUSED { return complete; }
 
 private:
     // Total chirp length in seconds
