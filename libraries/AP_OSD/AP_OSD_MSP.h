@@ -19,7 +19,7 @@ public:
     //clear framebuffer
     void clear() override {};
 
-    bool is_compatible_with_backend_type(AP_OSD::osd_types type) const override {
+    bool is_compatible_with_backend_type(AP_OSD::osd_types type) const override WARN_IF_UNUSED {
         switch(type) {
         case AP_OSD::osd_types::OSD_MSP:
         case AP_OSD::osd_types::OSD_MSP_DISPLAYPORT:
