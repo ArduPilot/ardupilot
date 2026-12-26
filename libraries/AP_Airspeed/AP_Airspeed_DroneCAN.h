@@ -16,17 +16,17 @@ public:
     bool init(void) override;
 
     // return the current differential_pressure in Pascal
-    bool get_differential_pressure(float &pressure) override;
+    bool get_differential_pressure(float &pressure) override WARN_IF_UNUSED;
 
     // temperature not available via analog backend
-    bool get_temperature(float &temperature) override;
+    bool get_temperature(float &temperature) override WARN_IF_UNUSED;
 
 #if AP_AIRSPEED_HYGROMETER_ENABLE
     // get hygrometer data
-    bool get_hygrometer(uint32_t &last_sample_ms, float &temperature, float &humidity) override;
+    bool get_hygrometer(uint32_t &last_sample_ms, float &temperature, float &humidity) override WARN_IF_UNUSED;
 #endif
 
-    static bool subscribe_msgs(AP_DroneCAN* ap_dronecan);
+    static bool subscribe_msgs(AP_DroneCAN* ap_dronecan) WARN_IF_UNUSED;
 
     static AP_Airspeed_Backend* probe(AP_Airspeed &_frontend, uint8_t _instance, uint32_t previous_devid);
 

@@ -29,27 +29,27 @@ public:
     }
 
     // handle a differential pressure reading, in Pascal, from a lua script
-    bool handle_script_differential_pressure(float press_pa) override;
+    bool handle_script_differential_pressure(float press_pa) override WARN_IF_UNUSED;
 
     // handle an airspeed reading, in m/s, from a lua script
-    bool handle_script_airspeed(float airspeed_ms) override;
+    bool handle_script_airspeed(float airspeed_ms) override WARN_IF_UNUSED;
 
     // handle a temperature reading, in degrees C, from a lua script
-    bool handle_script_temperature(float temperature_c) override;
+    bool handle_script_temperature(float temperature_c) override WARN_IF_UNUSED;
 
     // return the current differential_pressure in Pascal
-    bool get_differential_pressure(float &pressure) override;
+    bool get_differential_pressure(float &pressure) override WARN_IF_UNUSED;
 
     // return the current temperature in degrees C, if available
-    bool get_temperature(float &temperature) override;
+    bool get_temperature(float &temperature) override WARN_IF_UNUSED;
 
     // true once the script has ever provided an airspeed reading directly. Latches on
     // permanently so that we never fall back to differential pressure once a script
     // has chosen to provide airspeed directly
-    bool has_airspeed() override;
+    bool has_airspeed() override WARN_IF_UNUSED;
 
     // return airspeed in m/s
-    bool get_airspeed(float &airspeed) override;
+    bool get_airspeed(float &airspeed) override WARN_IF_UNUSED;
 
 private:
     float last_pressure;

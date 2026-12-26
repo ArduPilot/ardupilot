@@ -22,10 +22,10 @@ public:
     void handle_external(const AP_ExternalAHRS::airspeed_data_message_t &pkt) override;
 
     // return the current differential_pressure in Pascal
-    bool get_differential_pressure(float &pressure) override;
+    bool get_differential_pressure(float &pressure) override WARN_IF_UNUSED;
 
     // temperature not available via analog backend
-    bool get_temperature(float &temperature) override;
+    bool get_temperature(float &temperature) override WARN_IF_UNUSED;
     
 private:
     float sum_pressure;
