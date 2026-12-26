@@ -20,10 +20,9 @@ bool ModeQAcro::_enter()
 void ModeQAcro::update()
 {
     // get nav_roll and nav_pitch from multicopter attitude controller
-    Vector3f att_target = plane.quadplane.attitude_control->get_att_target_euler_cd();
+    Vector3f att_target = attitude_control->get_att_target_euler_cd();
     plane.nav_pitch_cd = att_target.y;
     plane.nav_roll_cd = att_target.x;
-    return;
 }
 
 
@@ -32,10 +31,8 @@ void ModeQAcro::update()
  */
 void ModeQAcro::run()
 {
-    const uint32_t now = AP_HAL::millis();
-    if (quadplane.tailsitter.in_vtol_transition(now)) {
-        // Tailsitters in FW pull up phase of VTOL transition run FW controllers
-        Mode::run();
+    // Tailsitters in FW pull up phase of VTOL transition run FW controllers
+    if (vtol_tailsitter_transition_run()) {
         return;
     }
 

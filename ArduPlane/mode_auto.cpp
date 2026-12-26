@@ -25,6 +25,9 @@ bool ModeAuto::_enter()
     // changes are picked up on mode entry, matching ArduCopter's mode_auto init
     if (plane.quadplane.available()) {
         plane.quadplane.wp_nav->wp_and_spline_init_m();
+
+        // the waypoint controller must reload its destination after the init above
+        plane.quadplane.last_auto_target.zero();
     }
 #else
     plane.auto_state.vtol_mode = false;
