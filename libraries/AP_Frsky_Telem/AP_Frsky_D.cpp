@@ -37,6 +37,18 @@ void AP_Frsky_D::send_uint16(uint16_t id, uint16_t data)
 }
 
 /*
+ * D sends the sign of an altitude in the integer part only, so the
+ * fraction is a magnitude. Between -1m and 0m the sign can't be sent
+ */
+static uint16_t alt_fraction_cm(int16_t metres, int16_t cm)
+{
+    if (metres == 0 && cm < 0) {
+        return 0;
+    }
+    return abs(cm);
+}
+
+/*
  * send frame1 and frame2 telemetry data
  * one frame (frame1) is sent every 200ms with baro alt, nb sats, batt volts and amp, control_mode
  * a second frame (frame2) is sent every second (1000ms) with gps position data, and ahrs.get_yaw_deg() heading (instead of GPS heading)
@@ -62,7 +74,7 @@ void AP_Frsky_D::send(void)
         send_uint16(DATA_ID_CURRENT, (uint16_t)roundf(current * 10.0f)); // send current consumption
         calc_nav_alt();
         send_uint16(DATA_ID_BARO_ALT_BP, _SPort_data.alt_nav_meters); // send nav altitude integer part
-        send_uint16(DATA_ID_BARO_ALT_AP, _SPort_data.alt_nav_cm); // send nav altitude decimal part
+        send_uint16(DATA_ID_BARO_ALT_AP, alt_fraction_cm(_SPort_data.alt_nav_meters, _SPort_data.alt_nav_cm)); // send nav altitude decimal part
     }
     // send frame2 every second
     if (now - _D.last_1000ms_frame >= 1000) {
@@ -80,7 +92,7 @@ void AP_Frsky_D::send(void)
             send_uint16(DATA_ID_GPS_SPEED_BP, _SPort_data.speed_in_meter); // send gps speed integer part
             send_uint16(DATA_ID_GPS_SPEED_AP, _SPort_data.speed_in_centimeter); // send gps speed decimal part
             send_uint16(DATA_ID_GPS_ALT_BP, _SPort_data.alt_gps_meters); // send gps altitude integer part
-            send_uint16(DATA_ID_GPS_ALT_AP, _SPort_data.alt_gps_cm); // send gps altitude decimal part
+            send_uint16(DATA_ID_GPS_ALT_AP, alt_fraction_cm(_SPort_data.alt_gps_meters, _SPort_data.alt_gps_cm)); // send gps altitude decimal part
         }
     }
 }
