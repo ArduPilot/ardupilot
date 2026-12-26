@@ -52,11 +52,11 @@ public:
     void UpdateFilter(void);
 
     // Check basic filter health metrics and return a consolidated health status
-    bool healthy(void) const;
+    bool healthy(void) const WARN_IF_UNUSED;
 
     // returns false if we fail arming checks, in which case the buffer will be populated with a failure message
     // requires_position should be true if horizontal position configuration should be checked
-    bool pre_arm_check(bool requires_position, char *failure_msg, uint8_t failure_msg_len) const;
+    bool pre_arm_check(bool requires_position, char *failure_msg, uint8_t failure_msg_len) const WARN_IF_UNUSED;
 
     // returns the index of the primary core
     // return -1 if no primary core selected
@@ -69,23 +69,23 @@ public:
     // Write the last calculated NE position relative to the reference point (m)
     // If a calculated solution is not available, use the best available data and return false
     // If false returned, do not use for flight control
-    bool getPosNE(Vector2p &posNE) const;
+    bool getPosNE(Vector2p &posNE) const WARN_IF_UNUSED;
 
     // Write the last calculated D position relative to the reference point (m)
     // If a calculated solution is not available, use the best available data and return false
     // If false returned, do not use for flight control
-    bool getPosD(postype_t &posD) const;
+    bool getPosD(postype_t &posD) const WARN_IF_UNUSED;
 
     // return NED velocity in m/s
     void getVelNED(Vector3f &vel) const;
 
     // return estimate of true airspeed vector in body frame in m/s
     // returns false if estimate is unavailable
-    bool getAirSpdVec(Vector3f &vel) const;
+    bool getAirSpdVec(Vector3f &vel) const WARN_IF_UNUSED;
 
     // return the innovation in m/s, innovation variance in (m/s)^2 and age in msec of the last TAS measurement processed for a given sensor instance
     // returns false if the data is unavailable
-    bool getAirSpdHealthData(uint8_t instance, float &innovation, float &innovationVariance, uint32_t &age_ms) const;
+    bool getAirSpdHealthData(uint8_t instance, float &innovation, float &innovationVariance, uint32_t &age_ms) const WARN_IF_UNUSED;
 
     // Return the rate of change of vertical position in the down direction (dPosD/dt) in m/s
     // This can be different to the z component of the EKF velocity state because it will fluctuate with height errors and corrections in the EKF
@@ -120,7 +120,7 @@ public:
     // return the NED wind speed estimates in m/s (positive is air
     // moving in the direction of the axis) returns true if wind state
     // estimation is active
-    bool getWind(Vector3f &wind) const;
+    bool getWind(Vector3f &wind) const WARN_IF_UNUSED;
 
     // return the earth magnetic field estimate in the NED frame (milligauss)
     void getMagNED(Vector3f &magNED) const;
@@ -133,18 +133,18 @@ public:
 
     // Return estimated magnetometer offsets
     // Return true if magnetometer offsets are valid
-    bool getMagOffsets(uint8_t mag_idx, Vector3f &magOffsets) const;
+    bool getMagOffsets(uint8_t mag_idx, Vector3f &magOffsets) const WARN_IF_UNUSED;
 
     // Return the last calculated latitude, longitude and height in WGS-84
     // If a calculated location isn't available, return a raw GPS measurement
     // The status will return true if a calculation or raw measurement is available
     // The getFilterStatus() function provides a more detailed description of data health and must be checked if data is to be used for flight control
-    bool getLLH(Location &loc) const;
+    bool getLLH(Location &loc) const WARN_IF_UNUSED;
 
     // Return the latitude and longitude and height used to set the NED origin
     // All NED positions calculated by the filter are relative to this location
     // Returns false if the origin has not been set
-    bool getOriginLLH(Location &loc) const;
+    bool getOriginLLH(Location &loc) const WARN_IF_UNUSED;
 
     // set the latitude and longitude and height used to set the NED origin
     // All NED positions calculated by the filter will be relative to this location
@@ -159,7 +159,7 @@ public:
 
     // return estimated height above ground level
     // return false if ground height is not being estimated.
-    bool getHAGL(float &HAGL) const;
+    bool getHAGL(float &HAGL) const WARN_IF_UNUSED;
 
     // return the quaternions defining the rotation from XYZ (body) to NED axes
     void getQuaternionBodyToNED(int8_t instance, Quaternion &quat) const;
@@ -168,13 +168,13 @@ public:
     void getQuaternion(Quaternion &quat) const;
 
     // return the innovations
-    bool getInnovations(Vector3f &velInnov, Vector3f &posInnov, Vector3f &magInnov, float &tasInnov, float &yawInnov) const;
+    bool getInnovations(Vector3f &velInnov, Vector3f &posInnov, Vector3f &magInnov, float &tasInnov, float &yawInnov) const WARN_IF_UNUSED;
 
     // return the innovation consistency test ratios
-    bool getVariances(float &velVar, float &posVar, float &hgtVar, Vector3f &magVar, float &tasVar, Vector2f &offset) const;
+    bool getVariances(float &velVar, float &posVar, float &hgtVar, Vector3f &magVar, float &tasVar, Vector2f &offset) const WARN_IF_UNUSED;
 
     // return 1-sigma position and velocity uncertainty from the EKF state error covariance matrix P
-    bool getPosVelUncertainty(float &pos_horiz_m, float &pos_vert_m, float &vel_m_s) const;
+    bool getPosVelUncertainty(float &pos_horiz_m, float &pos_vert_m, float &vel_m_s) const WARN_IF_UNUSED;
 
     // get a source's velocity innovations
     // returns true on success and results are placed in innovations and variances arguments
@@ -182,7 +182,7 @@ public:
 
     // should we use the compass? This is public so it can be used for
     // reporting via ahrs.use_compass()
-    bool use_compass(void) const;
+    bool use_compass(void) const WARN_IF_UNUSED;
 
     // write the raw optical flow measurements
     // rawFlowQuality is a measured of quality between 0 and 255, with 255 being the best quality
@@ -196,7 +196,7 @@ public:
     void writeOptFlowMeas(const uint8_t rawFlowQuality, const Vector2f &rawFlowRates, const Vector2f &rawGyroRates, const uint32_t msecFlowMeas, const Vector3f &posOffset, float heightOverride, float altMin);
 
     // retrieve latest corrected optical flow samples (used for calibration)
-    bool getOptFlowSample(uint32_t& timeStamp_ms, Vector2f& flowRate, Vector2f& bodyRate, Vector2f& losPred) const;
+    bool getOptFlowSample(uint32_t& timeStamp_ms, Vector2f& flowRate, Vector2f& bodyRate, Vector2f& losPred) const WARN_IF_UNUSED;
 
     /*
      * Write body frame linear and angular displacement measurements from a visual odometry sensor
@@ -292,12 +292,12 @@ public:
     void getFilterStatus(nav_filter_status &status) const;
 
     // return a terrain altitude variance
-    bool getTerrainAltVariance(float &terrain_alt_variance) const;
+    bool getTerrainAltVariance(float &terrain_alt_variance) const WARN_IF_UNUSED;
 
     // provides the height limit to be observed by the control loops
     // returns false if no height limiting is required
     // this is needed to ensure the vehicle does not fly too high when using optical flow navigation
-    bool getHeightControlLimit(float &height) const;
+    bool getHeightControlLimit(float &height) const WARN_IF_UNUSED;
 
     // return a count of yaw reset events; incremented when the
     // primary core changes and when the primary core resets its yaw
@@ -318,7 +318,7 @@ public:
     void set_enable(bool enable) { _enable.set_enable(enable); }
 
     // get the enable parameter
-    bool get_enable(void) const { return bool(_enable.get()); }
+    bool get_enable(void) const WARN_IF_UNUSED { return bool(_enable.get()); }
     
     /*
       check if switching lanes will reduce the normalised
@@ -353,27 +353,27 @@ public:
     bool using_gps() const;
 
     // check if configured to use GPS for horizontal position estimation
-    bool configuredToUseGPSForPosXY(void) const;
+    bool configuredToUseGPSForPosXY(void) const WARN_IF_UNUSED;
     
     // check if configured to use GPS for position estimation
-    bool configuredToUseGPSForPos(void) const;
+    bool configuredToUseGPSForPos(void) const WARN_IF_UNUSED;
 
     // Writes the default equivalent airspeed and 1-sigma uncertainty in m/s to be used in forward flight if a measured airspeed is required and not available.
     void writeDefaultAirSpeed(float airspeed, float uncertainty);
 
     // returns true when the yaw angle has been aligned
-    bool yawAlignmentComplete(void) const;
+    bool yawAlignmentComplete(void) const WARN_IF_UNUSED;
 
     // returns true when the state estimates are significantly
     // degraded by vibration
-    bool isVibrationAffected() const;
+    bool isVibrationAffected() const WARN_IF_UNUSED;
 
     // get a yaw estimator instance
     const EKFGSF_yaw *get_yawEstimator(void) const;
 
     // Do a reset and bootstrap alignment of all EKF cores
     // return true if successful for all cores
-    bool InitialiseFilterBootstrap();
+    bool InitialiseFilterBootstrap() WARN_IF_UNUSED;
 
 private:
     class AP_DAL &dal;
@@ -470,7 +470,7 @@ private:
         OptflowMayUseTerrainAlt = (1<<2),
         AglKfForOptflow         = (1<<3),  // Use IMU-aided 2-state AGL KF for optflow scaling
     };
-    bool option_is_enabled(Option option) const {
+    bool option_is_enabled(Option option) const WARN_IF_UNUSED {
         return (_options & (uint32_t)option) != 0;
     }
 
@@ -578,7 +578,7 @@ private:
 
     // return true if a new core has a better score than an existing core, including
     // checks for alignment
-    bool coreBetterScore(uint8_t new_core, uint8_t current_core) const;
+    bool coreBetterScore(uint8_t new_core, uint8_t current_core) const WARN_IF_UNUSED;
 
     // position, velocity and yaw source control
     AP_NavEKF_Source sources;
