@@ -11,7 +11,7 @@ void Plane::update_soaring() {
     
     // Check if soaring is active. Also sets throttle suppressed
     // status on active state changes.
-    bool override_disable = mission.get_in_landing_sequence_flag();
+    bool override_disable = mode_auto.mission.get_in_landing_sequence_flag();
 
     plane.g2.soaring_controller.update_active_state(override_disable);
 
