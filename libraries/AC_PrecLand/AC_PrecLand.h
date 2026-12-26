@@ -44,10 +44,10 @@ public:
     void init(uint16_t update_rate_hz);
 
     // returns true if precision landing is healthy
-    bool healthy() const { return _backend_state.healthy; }
+    bool healthy() const WARN_IF_UNUSED { return _backend_state.healthy; }
 
     // returns true if precision landing is enabled (used only for logging)
-    bool enabled() const { return _enabled.get(); }
+    bool enabled() const WARN_IF_UNUSED { return _enabled.get(); }
 
     // returns time of last update
     uint32_t last_update_ms() const { return _last_update_ms; }
@@ -83,7 +83,7 @@ public:
     void get_target_velocity_ms(const Vector2f& vehicle_velocity_ms, Vector2f& target_vel_ms);
 
     // returns true when the landing target has been detected
-    bool target_acquired();
+    bool target_acquired() WARN_IF_UNUSED;
 
     // process a LANDING_TARGET mavlink message
     void handle_msg(const mavlink_landing_target_t &packet, uint32_t timestamp_ms);
@@ -114,20 +114,20 @@ public:
     float get_min_retry_time_sec() const { return _retry_timeout_s; }
     AC_PrecLand_StateMachine::RetryAction get_retry_behaviour() const { return static_cast<AC_PrecLand_StateMachine::RetryAction>(_retry_behave.get()); }
 
-    bool allow_precland_after_reposition() const { return _options & PLND_OPTION_PRECLAND_AFTER_REPOSITION; }
-    bool do_fast_descend() const { return _options & PLND_OPTION_FAST_DESCEND; }
+    bool allow_precland_after_reposition() const WARN_IF_UNUSED { return _options & PLND_OPTION_PRECLAND_AFTER_REPOSITION; }
+    bool do_fast_descend() const WARN_IF_UNUSED { return _options & PLND_OPTION_FAST_DESCEND; }
 
     /*
       get target location lat/lon. Note that altitude in returned
       location is not reliable
      */
-    bool get_target_location(Location &loc);
+    bool get_target_location(Location &loc) WARN_IF_UNUSED;
 
     /*
       get the absolute velocity of the target in m/s.
       return false if we cannot estimate target velocity or if the target is not acquired
     */
-    bool get_target_velocity(Vector2f& ret);
+    bool get_target_velocity(Vector2f& ret) WARN_IF_UNUSED;
 
     // parameter var table
     static const struct AP_Param::GroupInfo var_info[];
@@ -173,7 +173,7 @@ private:
 
     // Check if the landing target is supposed to be in sight based on the height of the vehicle from the ground
     // This needs a valid rangefinder to work, if the min/max parameters are non zero
-    bool check_if_sensor_in_range(float rangefinder_alt_m, bool rangefinder_alt_valid) const;
+    bool check_if_sensor_in_range(float rangefinder_alt_m, bool rangefinder_alt_valid) const WARN_IF_UNUSED;
 
     // check if EKF got the time to initialize when the landing target was first detected
     // Expects sensor to update within EKF_INIT_SENSOR_MIN_UPDATE_MS milliseconds till EKF_INIT_TIME_MS milliseconds have passed
@@ -187,7 +187,7 @@ private:
     bool construct_pos_meas_using_rangefinder(float rangefinder_alt_m, bool rangefinder_alt_valid);
 
     // get 3D vector from vehicle to target and frame.  returns true on success, false on failure
-    bool retrieve_los_meas(Vector3f& target_vec_unit, VectorFrame& frame);
+    bool retrieve_los_meas(Vector3f& target_vec_unit, VectorFrame& frame) WARN_IF_UNUSED;
 
     // calculate target's position and velocity relative to the vehicle (used as input to position controller)
     // results are stored in_target_pos_rel_out_NE, _target_vel_rel_out_ne_ms
