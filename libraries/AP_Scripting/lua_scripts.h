@@ -51,8 +51,8 @@ public:
     // return true if initialisation failed
     bool heap_allocated() const { return _heap.available(); }
 
-    // run scripts, does not return unless an error occured
-    void run(void);
+    // run scripts, returns true if stopped cleanly, false if an error occurred
+    bool run(void);
 
     static bool overtime; // script exceeded it's execution slot, and we are bailing out
 

@@ -206,6 +206,7 @@ private:
 
     bool _thread_failed; // thread allocation failed
     bool _init_failed;  // true if memory allocation failed
+    bool _engine_failed; // true if scripting engine exited with an error
     bool _restart; // true if scripts should be restarted
     bool _stop; // true if scripts should be stopped
 
