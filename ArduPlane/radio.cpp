@@ -242,6 +242,7 @@ void Plane::control_failsafe()
         if (failsafe.throttle_counter == 10) {
             gcs().send_text(MAV_SEVERITY_WARNING, "Throttle failsafe %s", "on");
             failsafe.rc_failsafe = true;
+            AP_Notify::set_flag(AP_Notify::Flag::RADIO_FAILSAFE, true);
         }
         if (failsafe.throttle_counter > 10) {
             failsafe.throttle_counter = 10;
@@ -257,6 +258,7 @@ void Plane::control_failsafe()
             gcs().send_text(MAV_SEVERITY_WARNING, "Throttle failsafe %s", "off");
         } else if(failsafe.throttle_counter == 0) {
             failsafe.rc_failsafe = false;
+            AP_Notify::set_flag(AP_Notify::Flag::RADIO_FAILSAFE, false);
         }
     }
 }
