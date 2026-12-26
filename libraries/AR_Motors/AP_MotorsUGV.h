@@ -35,7 +35,7 @@ public:
     void init(uint8_t ftype);
 
     // return true if motors are active
-    bool active() const;
+    bool active() const WARN_IF_UNUSED;
 
     // setup output in case of main CPU failure
     void setup_safety_output();
@@ -87,10 +87,10 @@ public:
     float get_slew_limited_throttle(float throttle, float dt) const;
 
     // true if vehicle is capable of skid steering
-    bool have_skid_steering() const;
+    bool have_skid_steering() const WARN_IF_UNUSED;
 
     // true if vehicle has vectored thrust (i.e. boat with motor on steering servo)
-    bool have_vectored_thrust() const { return is_positive(_vector_angle_max); }
+    bool have_vectored_thrust() const WARN_IF_UNUSED { return is_positive(_vector_angle_max); }
 
     // output to motors and steering servos
     // ground_speed should be the vehicle's speed over the surface in m/s
@@ -99,22 +99,22 @@ public:
 
     // test steering or throttle output as a percentage of the total (range -100 to +100)
     // used in response to DO_MOTOR_TEST mavlink command
-    bool output_test_pct(motor_test_order motor_seq, float pct);
+    bool output_test_pct(motor_test_order motor_seq, float pct) WARN_IF_UNUSED;
 
     // test steering or throttle output using a pwm value
-    bool output_test_pwm(motor_test_order motor_seq, float pwm);
+    bool output_test_pwm(motor_test_order motor_seq, float pwm) WARN_IF_UNUSED;
 
     //  returns true if checks pass, false if they fail.  display_failure argument should be true to send text messages to GCS
-    bool pre_arm_check(bool report) const;
+    bool pre_arm_check(bool report) const WARN_IF_UNUSED;
 
     // return the motor mask
     uint32_t get_motor_mask() const { return _motor_mask; }
 
     // returns true if the configured PWM type is digital and should have fixed endpoints
-    bool is_digital_pwm_type() const;
+    bool is_digital_pwm_type() const WARN_IF_UNUSED;
 
     // returns true if the vehicle is omni
-    bool is_omni() const { return _frame_type != FRAME_TYPE_UNDEFINED && _motors_num > 0; }
+    bool is_omni() const WARN_IF_UNUSED { return _frame_type != FRAME_TYPE_UNDEFINED && _motors_num > 0; }
 
     // Return the relay index that would be used for param conversion to relay functions
     bool get_legacy_relay_index(int8_t &index1, int8_t &index2, int8_t &index3, int8_t &index4) const;
@@ -179,7 +179,7 @@ private:
     void output_sail();
 
     // true if the vehicle has a mainsail or wing sail
-    bool has_sail() const;
+    bool has_sail() const WARN_IF_UNUSED;
 
     // slew limit throttle for one iteration
     void slew_limit_throttle(float dt);
