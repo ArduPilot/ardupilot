@@ -14,6 +14,10 @@ static void failsafe_check_static()
 
 void Sub::init_ardupilot()
 {
+#if AP_FENCE_BREACH_ACTIONS_ENABLED
+    fence_init();
+#endif  // AP_FENCE_BREACH_ACTIONS_ENABLED
+
     // initialise notify system
     notify.init();
 

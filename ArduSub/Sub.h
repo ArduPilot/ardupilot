@@ -449,6 +449,9 @@ private:
     void mainloop_failsafe_disable();
 #if AP_FENCE_ENABLED
     void fence_check();
+#if AP_FENCE_BREACH_ACTIONS_ENABLED
+    void fence_init();
+#endif  // AP_FENCE_BREACH_ACTIONS_ENABLED
     void fence_checks_async() override;
 #endif
     bool set_mode(Mode::Number mode, ModeReason reason);
