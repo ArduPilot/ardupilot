@@ -37,7 +37,7 @@
 #include <ctype.h>
 #include <stdio.h>
 
-#if HAL_MSP_ENABLED
+#if AP_MSP_TELEM_ENABLED
 
 extern const AP_HAL::HAL& hal;
 constexpr uint8_t AP_MSP_Telem_Backend::arrows[8];
@@ -1775,4 +1775,4 @@ bool AP_MSP_Telem_Backend::get_rssi(float &rssi) const
 #endif
 }
 
-#endif //HAL_MSP_ENABLED
+#endif //AP_MSP_TELEM_ENABLED

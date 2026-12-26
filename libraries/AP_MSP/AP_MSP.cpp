@@ -26,7 +26,7 @@
 #include <ctype.h>
 #include <stdio.h>
 
-#if HAL_MSP_ENABLED
+#if AP_MSP_TELEM_ENABLED
 
 const uint16_t  OSD_FLIGHT_MODE_FOCUS_TIME = 2000;
 extern const AP_HAL::HAL& hal;
@@ -241,4 +241,4 @@ AP_MSP *msp()
 }
 };
 
-#endif //HAL_MSP_ENABLED
+#endif //AP_MSP_TELEM_ENABLED

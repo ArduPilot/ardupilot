@@ -21,7 +21,7 @@
 
 #include "AP_MSP_config.h"
 
-#if HAL_MSP_ENABLED
+#if AP_MSP_TELEM_ENABLED
 
 #include <AP_OSD/AP_OSD.h>
 #include "AP_MSP_Telem_Backend.h"
@@ -106,4 +106,4 @@ namespace AP
 AP_MSP *msp();
 };
 
-#endif //HAL_MSP_ENABLED
+#endif //AP_MSP_TELEM_ENABLED
