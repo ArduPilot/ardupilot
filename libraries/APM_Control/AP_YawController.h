@@ -13,10 +13,10 @@ public:
     CLASS_NO_COPY(AP_YawController);
 
     // return true if rate control or damping is enabled
-    bool enabled() const { return rate_control_enabled() || (_K_D > 0.0); } 
+    bool enabled() const WARN_IF_UNUSED { return rate_control_enabled() || (_K_D > 0.0); } 
 
     // return true if rate control is enabled
-    bool rate_control_enabled(void) const { return _rate_enable != 0; }
+    bool rate_control_enabled(void) const WARN_IF_UNUSED { return _rate_enable != 0; }
 
     // get actuator output for sideslip and yaw damping control
     int32_t get_servo_out(float scaler, bool disable_integrator);

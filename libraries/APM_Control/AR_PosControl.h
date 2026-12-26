@@ -20,7 +20,7 @@ public:
     void update(float dt);
 
     // true if update has been called recently
-    bool is_active() const;
+    bool is_active() const WARN_IF_UNUSED;
 
     // set speed, acceleration and jerk limits
     void set_limits(float speed_max, float accel_max, float lat_accel_max, float jerk_max);
@@ -32,7 +32,7 @@ public:
     void set_reversed(bool reversed) { _reversed = reversed; }
 
     // accessor for _reversed
-    bool get_reversed() { return _reversed; }
+    bool get_reversed() WARN_IF_UNUSED { return _reversed; }
 
     // get limits
     float get_speed_max() const { return _speed_max; }

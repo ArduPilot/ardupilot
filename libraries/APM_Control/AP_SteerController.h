@@ -49,7 +49,7 @@ public:
     }
 
     // Returns true if controller has been run recently
-    bool active() const;
+    bool active() const WARN_IF_UNUSED;
 
 private:
     AP_Float _tau;
