@@ -27,13 +27,37 @@ FOLL_DIST_MAX.
 
 ### FOLLP_EXIT_MODE
 
-The flight mode the plane will switch to if it exits following.
+The flight mode the plane will switch to when following is switched off. It is only
+used while follow still has the GUIDED mode it was switched on in: if the pilot, the
+ground station, a failsafe or a fence has changed the mode since, that mode is kept.
+
+If the plane cannot change to this mode, because the value is not a flight mode or the
+plane refuses it, following is still switched off but the plane stays in GUIDED. The
+script then sends the message "PFollow: FOLLP_EXIT_MODE (value) failed, still GUIDED":
+select another mode. A FOLLP_FAIL_MODE that fails is reported in the same way.
 
 ### FOLLP_ACT_FN
 
 The scripting action that will trigger the plane to start following. When this
 happens the plane will switch to GUIDED mode and the script will use guided mode
 commands to steer the plane towards the target.
+
+Following stops when the plane leaves that GUIDED mode, whether the pilot, the ground
+station, a failsafe or a fence changed the mode. The script sends the message "PFollow:
+paused, switch off and on to resume", and does not steer the plane again if it returns
+to GUIDED: switch following off and on again to resume.
+
+A fence breach with FENCE_ACTION 6 or 7 (GUIDED) does not stop following, because the
+plane is in GUIDED already. Use FENCE_ACTION 1 (RTL) if the fence has to stop it. With
+FENCE_ACTION 7 the throttle follows the pilot's stick from the breach until the plane leaves
+GUIDED: with the stick at idle the plane descends to the ground, although it is still following.
+
+Following cannot be switched on while the plane is in GUIDED because of a fence breach
+(FENCE_ACTION 6 or 7). Once the plane is back inside the fence, select another mode and
+then switch following on. Always select the other mode first: if the plane was already in
+GUIDED before the breach, following is refused only until the breach clears. It can then be
+switched on while the plane is still flying to the fence's return point and, with
+FENCE_ACTION 7, while the throttle still follows the pilot's stick.
 
 ### FOLLP_TIMEOUT
 
