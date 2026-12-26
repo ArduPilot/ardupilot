@@ -43,6 +43,7 @@ public:
 
     // https://receiverhelp.trimble.com/oem-gnss/ICD_ApplicationFilePackets.html?tocpath=API%20Documentation%7CCommand%20and%20report%20packets%7CApplication%20file%20packets%7C_____0
     enum class Packet_Type : uint8_t {
+        LOGGING_CONTROL = 0x4C,
         COMMAND_APPFILE = 0x64,
     };
 
@@ -102,6 +103,8 @@ private:
     bool parse_payload();
     // https://receiverhelp.trimble.com/oem-gnss/ICD_Pkt_Command64h_APPFILE.html
     bool parse_cmd_appfile();
+    // start/stop of the receiver's internal logging
+    bool parse_cmd_logging();
 
 
     // states for currently parsing packet
