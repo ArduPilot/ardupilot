@@ -24,7 +24,7 @@ class AP_MSP_Telem_Generic : public AP_MSP_Telem_Backend
 {
     using AP_MSP_Telem_Backend::AP_MSP_Telem_Backend;
 public:
-    bool is_scheduler_enabled() const override { return false; }
+    bool is_scheduler_enabled() const override WARN_IF_UNUSED { return false; }
     AP_SerialManager::SerialProtocol get_serial_protocol() const override { return AP_SerialManager::SerialProtocol::SerialProtocol_MSP; };
 };
 
