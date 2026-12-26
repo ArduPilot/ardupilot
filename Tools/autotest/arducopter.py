@@ -16544,11 +16544,12 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
         # centre the roll stick and re-enable the fence; this should trigger
         # RTL, and Dijkstra must route the vehicle home passing close to
-        # the stalk-top-left point rather than flying straight home
+        # the stalk-top-left point rather than flying straight home.  the path
+        # keeps the 5m OA margin from both edges, so it turns 7.1m from that point
         self.set_rc(1, 1500)
         self.set_rc(11, 2000)
         self.wait_mode("RTL")
-        self.wait_location(stalk_top_left, accuracy=5, timeout=100)
+        self.wait_location(stalk_top_left, accuracy=8, timeout=100)
         self.wait_rtl_complete()
 
     def upload_T_shaped_fence(self):
@@ -16695,6 +16696,87 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         detour_midpoint = self.offset_location_ne(home_loc_plus_15m, 45, 13.5)
         self.wait_location(detour_midpoint, accuracy=8, timeout=120)
         self.wait_rtl_complete()
+
+    def dijkstra_rtl_min_fence_distance(self, polygon, start_n, start_e):
+        '''fly to (start_n, start_e) with the fence disabled, enable it and RTL.
+        Returns the closest (in metres) that the vehicle came to the edges of
+        polygon, a list of (north, east) offsets from home, until it was home'''
+        self.set_rc(11, 1000)
+        self.takeoff(15, mode="GUIDED")
+        self.fly_guided_move_local(start_n, start_e, 15)
+        self.set_rc(11, 2000)
+
+        home_loc = self.home_position_as_location()
+        closest = [float("inf")]
+
+        def edge_distance(p, a, b):
+            (dn, de) = (b[0] - a[0], b[1] - a[1])
+            t = ((p[0] - a[0]) * dn + (p[1] - a[1]) * de) / (dn**2 + de**2)
+            t = min(max(t, 0), 1)
+            return math.hypot(p[0] - a[0] - t * dn, p[1] - a[1] - t * de)
+
+        def check_distance(mav, m):
+            if m.get_type() != "GLOBAL_POSITION_INT":
+                return
+            pos = (
+                (m.lat * 1.0e-7 - home_loc.lat) * 1.113195e5,
+                (m.lon * 1.0e-7 - home_loc.lng) * 1.113195e5 * math.cos(math.radians(home_loc.lat)),
+            )
+            for (i, vertex) in enumerate(polygon):
+                closest[0] = min(closest[0], edge_distance(pos, polygon[i-1], vertex))
+
+        self.context_push()
+        self.context_set_message_rate_hz("GLOBAL_POSITION_INT", 10)
+        self.install_message_hook_context(check_distance)
+        self.change_mode("RTL")
+        self.wait_rtl_complete()
+        self.context_pop()
+        self.progress(f"Closest distance to the fence {closest[0]:.2f}m")
+        return closest[0]
+
+    def AC_Avoidance_Dijkstra_FenceMargin(self):
+        '''Test Dijkstra's object avoidance keeps OA_MARGIN_MAX from fences, but
+        still finds a path through a gap that is too narrow for the margin'''
+
+        self.context_set_speedup(4)
+        margin = 5
+        self.set_parameters({
+            "FENCE_ENABLE": 1,
+            "OA_TYPE": 2,        # Dijkstra's
+            "OA_MARGIN_MAX": margin,
+            "RC11_OPTION": 11,   # RC aux switch to enable/disable the fence
+        })
+        self.reboot_sitl()
+        home_loc_plus_15m = self.offset_location_up(self.home_position_as_location(), 15)
+
+        def upload_fence(polygon, command):
+            self.upload_fences_from_locations([
+                (command, [self.offset_location_ne(home_loc_plus_15m, n, e) for (n, e) in polygon]),
+            ])
+
+        self.start_subtest("Straight line home is clear but passes 1m from an exclusion polygon")
+        polygon = [(30, -40), (60, -40), (60, -1), (30, -1)]
+        upload_fence(polygon, mavutil.mavlink.MAV_CMD_NAV_FENCE_POLYGON_VERTEX_EXCLUSION)
+        closest = self.dijkstra_rtl_min_fence_distance(polygon, 90, 0)
+        if closest < margin - 1:
+            raise NotAchievedException(f"Came {closest:.2f}m from the side of the fence")
+
+        self.start_subtest("Sharp corner of an exclusion polygon")
+        polygon = [(35, -60), (55, -60), (45, 15)]
+        upload_fence(polygon, mavutil.mavlink.MAV_CMD_NAV_FENCE_POLYGON_VERTEX_EXCLUSION)
+        closest = self.dijkstra_rtl_min_fence_distance(polygon, 80, -30)
+        if closest < margin - 1:
+            raise NotAchievedException(f"Came {closest:.2f}m from the corner of the fence")
+
+        self.start_subtest("Only path home is through a gap 4m wide")
+        polygon = [
+            (-20, -30), (30, -30), (30, 8), (50, 8), (50, -30), (90, -30),
+            (90, 30), (50, 30), (50, 12), (30, 12), (30, 30), (-20, 30),
+        ]
+        upload_fence(polygon, mavutil.mavlink.MAV_CMD_NAV_FENCE_POLYGON_VERTEX_INCLUSION)
+        closest = self.dijkstra_rtl_min_fence_distance(polygon, 75, -10)
+        if closest < 1:
+            raise NotAchievedException(f"Came {closest:.2f}m from the side of the gap")
 
     def AC_Avoidance_Dijkstra_ExclusionBesideEdge(self):
         '''Test Dijkstra's object avoidance finds the fence entry point for a
@@ -23841,6 +23923,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.AC_Avoidance_Dijkstra_InsideFence,
             self.AC_Avoidance_Dijkstra_FenceEntryPoint,
             self.AC_Avoidance_Dijkstra_ExclusionPolygon,
+            self.AC_Avoidance_Dijkstra_FenceMargin,
             self.AC_Avoidance_Dijkstra_HomeOutside_EntryNearest,
             self.AC_Avoidance_Dijkstra_HomeOutside_ViaInnerCorner,
             self.AC_Avoidance_Dijkstra_HomeOutside_NorthWestCorner,
