@@ -5689,6 +5689,11 @@ MAV_RESULT GCS_MAVLINK::handle_command_do_set_roi(const mavlink_command_int_t &p
     if (loc_result != MAV_RESULT_ACCEPTED) {
         return loc_result;
     }
+    // an all-zero location clears the ROI; 0,0 with an altitude is a
+    // genuine ROI
+    if (roi_loc.initialised()) {
+        roi_loc.nudge_off_zero_latlng();
+    }
     return handle_command_do_set_roi(roi_loc);
 }
 
@@ -5709,6 +5714,11 @@ MAV_RESULT GCS_MAVLINK::handle_command_do_set_roi_location(const mavlink_command
         if (!roi_loc.check_latlng()) {
             return MAV_RESULT_DENIED;
         }
+    }
+    // an all-zero location clears the ROI; 0,0 with an altitude is a
+    // genuine ROI
+    if (roi_loc.initialised()) {
+        roi_loc.nudge_off_zero_latlng();
     }
     if (isnan(packet.param1) || is_zero(packet.param1)) {
         return handle_command_do_set_roi(roi_loc);
