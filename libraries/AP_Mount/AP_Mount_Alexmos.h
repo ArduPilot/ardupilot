@@ -26,12 +26,12 @@ public:
     void update() override;
 
     // has_pan_control - returns true if this mount can control its pan (required for multicopters)
-    bool has_pan_control() const override;
+    bool has_pan_control() const override WARN_IF_UNUSED;
 
 protected:
 
     // get attitude as a quaternion.  returns true on success
-    bool get_attitude_quaternion(Quaternion& att_quat) override;
+    bool get_attitude_quaternion(Quaternion& att_quat) override WARN_IF_UNUSED;
 
     // servo only natively supports angles:
     uint8_t natively_supported_mount_target_types() const override {
@@ -40,7 +40,7 @@ protected:
 
 private:
     // allow removing lean angles for pitch and roll locks
-    bool apply_bf_roll_pitch_adjustments_in_rc_targeting() const override {
+    bool apply_bf_roll_pitch_adjustments_in_rc_targeting() const override WARN_IF_UNUSED {
         return true;
     }
 
@@ -62,7 +62,7 @@ private:
     // write_params - write new parameters to the gimbal settings
     void write_params();
 
-    bool get_realtimedata(Vector3f& angle);
+    bool get_realtimedata(Vector3f& angle) WARN_IF_UNUSED;
 
     // Alexmos Serial Protocol reading part implementation
     // send_command - send a command to the Alemox Serial API

@@ -23,12 +23,12 @@ public:
     void update() override;
 
     // has_pan_control - returns true if this mount can control its pan (required for multicopters)
-    bool has_pan_control() const override { return yaw_range_valid(); }
+    bool has_pan_control() const override WARN_IF_UNUSED { return yaw_range_valid(); }
 
 protected:
 
     // get attitude as a quaternion.  returns true on success
-    bool get_attitude_quaternion(Quaternion& att_quat) override;
+    bool get_attitude_quaternion(Quaternion& att_quat) override WARN_IF_UNUSED;
 
 private:
 
@@ -41,7 +41,7 @@ private:
     };
     
     // allow removing lean angles for pitch and roll locks
-    bool apply_bf_roll_pitch_adjustments_in_rc_targeting() const override {
+    bool apply_bf_roll_pitch_adjustments_in_rc_targeting() const override WARN_IF_UNUSED {
         return true;
     }
 

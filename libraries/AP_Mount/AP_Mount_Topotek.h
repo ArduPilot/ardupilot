@@ -44,24 +44,24 @@ public:
     void update() override;
 
     // return true if healthy
-    bool healthy() const override;
+    bool healthy() const override WARN_IF_UNUSED;
 
     // has_pan_control - returns true if this mount can control its pan (required for multicopters)
-    bool has_pan_control() const override { return yaw_range_valid(); };
+    bool has_pan_control() const override WARN_IF_UNUSED { return yaw_range_valid(); };
 
     //
     // camera controls for gimbals
     //
 
     // take a picture.  returns true on success
-    bool take_picture() override;
+    bool take_picture() override WARN_IF_UNUSED;
 
     // start or stop video recording
     // set start_recording = true to start record, false to stop recording
-    bool record_video(bool start_recording) override;
+    bool record_video(bool start_recording) override WARN_IF_UNUSED;
 
     // set zoom specified as a rate
-    bool set_zoom(ZoomType zoom_type, float zoom_value) override;
+    bool set_zoom(ZoomType zoom_type, float zoom_value) override WARN_IF_UNUSED;
 
     // set focus specified as rate or auto
     // focus in = -1, focus hold = 0, focus out = 1
@@ -70,22 +70,22 @@ public:
     // set tracking to none, point or rectangle (see TrackingType enum)
     // if POINT only p1 is used, if RECTANGLE then p1 is top-left, p2 is bottom-right
     // p1,p2 are in range 0 to 1.  0 is left or top, 1 is right or bottom
-    bool set_tracking(TrackingType tracking_type, const Vector2f& p1, const Vector2f& p2) override;
+    bool set_tracking(TrackingType tracking_type, const Vector2f& p1, const Vector2f& p2) override WARN_IF_UNUSED;
 
     // send command to gimbal to cancel tracking (if necessary)
     // returns true on success, false on failure to send message
     bool cancel_tracking();
 
     // set camera picture-in-picture mode
-    bool set_lens(uint8_t lens) override;
+    bool set_lens(uint8_t lens) override WARN_IF_UNUSED;
 
 #if HAL_MOUNT_SET_CAMERA_SOURCE_ENABLED
     // set_camera_source is functionally the same as set_lens except primary and secondary lenses are specified by type
     // primary and secondary sources use the AP_Camera::CameraSource enum cast to uint8_t
-    bool set_camera_source(uint8_t primary_source, uint8_t secondary_source) override;
+    bool set_camera_source(uint8_t primary_source, uint8_t secondary_source) override WARN_IF_UNUSED;
 #endif
 
-    bool has_camera_information() const override { return true; }
+    bool has_camera_information() const override WARN_IF_UNUSED { return true; }
     // return camera vendor name
     void get_camera_vendor_name(char *buf, uint8_t buflen) const override { strncpy(buf, "Topotek", buflen); }
     // return camera model name
@@ -115,15 +115,15 @@ public:
     //
 
     // get rangefinder distance.  Returns true on success
-    bool get_rangefinder_distance(float& distance_m) const override;
+    bool get_rangefinder_distance(float& distance_m) const override WARN_IF_UNUSED;
 
     // enable/disable rangefinder.  Returns true on success
-    bool set_rangefinder_enable(bool enable) override;
+    bool set_rangefinder_enable(bool enable) override WARN_IF_UNUSED;
 
 protected:
 
     // get attitude as a quaternion.  returns true on success
-    bool get_attitude_quaternion(Quaternion& att_quat) override;
+    bool get_attitude_quaternion(Quaternion& att_quat) override WARN_IF_UNUSED;
 
     // Topotek can send either rates or angles
     uint8_t natively_supported_mount_target_types() const override {
@@ -213,7 +213,7 @@ private:
     void send_target_rates(const MountRateTarget& rate_rads) override;
 
     // send time and date to gimbal
-    bool send_time_to_gimbal();
+    bool send_time_to_gimbal() WARN_IF_UNUSED;
 
     // send GPS-related information to the gimbal
     bool send_location_info();
@@ -265,7 +265,7 @@ private:
     // set gimbal's lock vs follow mode
     // lock should be true if gimbal should maintain an earth-frame target
     // lock is false to follow / maintain a body-frame target
-    bool set_gimbal_lock(bool lock);
+    bool set_gimbal_lock(bool lock) WARN_IF_UNUSED;
 
     // members
     bool _recording;                                            // recording status (received from gimbal)
