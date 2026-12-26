@@ -108,7 +108,7 @@ public:
     /// check for new input on the port. Can be used
     /// to allow for the menu to operate asynchronously
     /// this will return true if the user asked to exit the menu
-    bool        check_input(void);
+    bool        check_input(void) WARN_IF_UNUSED;
 
 private:
     /// Implements the default 'help' command.
@@ -140,11 +140,11 @@ private:
     uint8_t                 _input_len;
 
     // check for next input character
-    bool                    _check_for_input(void);
+    bool                    _check_for_input(void) WARN_IF_UNUSED;
 
     // run one full entered command. 
     // return true if the menu loop should exit
-    bool                    _run_command(bool prompt_on_enter);
+    bool                    _run_command(bool prompt_on_enter) WARN_IF_UNUSED;
 
     void                    _display_prompt();
     
