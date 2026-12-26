@@ -43,7 +43,6 @@ class VehicleInfo(object):
                 if frame.startswith(p):
                     ret = dict(self.options[vehicle]["frames"][p])
                     break
-        print("ret is (%s)" % ret)
         if ret is None:
             if frame.endswith("-heli"):
                 ret = dict(self.options[vehicle]["frames"]["heli"])
