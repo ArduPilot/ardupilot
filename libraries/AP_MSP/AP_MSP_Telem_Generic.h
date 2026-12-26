@@ -18,7 +18,7 @@
 
 #include "AP_MSP_Telem_Backend.h"
 
-#if HAL_MSP_ENABLED
+#if AP_MSP_TELEM_ENABLED
 
 class AP_MSP_Telem_Generic : public AP_MSP_Telem_Backend
 {
@@ -28,4 +28,4 @@ public:
     AP_SerialManager::SerialProtocol get_serial_protocol() const override { return AP_SerialManager::SerialProtocol::SerialProtocol_MSP; };
 };
 
-#endif //HAL_MSP_ENABLED
+#endif //AP_MSP_TELEM_ENABLED
