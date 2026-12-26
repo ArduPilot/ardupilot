@@ -107,7 +107,7 @@ private:
     void reset();
 #if AP_PROXIMITY_RPLIDAR_EXPRESSSCAN_ENABLED
     void handle_express_data();
-    bool express_time_exceeded(uint32_t start_us) const;
+    bool express_time_exceeded(uint32_t start_us) const WARN_IF_UNUSED;
     void ensure_express_stream_space(uint16_t need);
 #endif
 
@@ -116,7 +116,7 @@ private:
 
 #if AP_PROXIMITY_RPLIDAR_EXPRESSSCAN_ENABLED
     // verify Dense capsulated (Express) block checksum
-    bool verify_cabin_checksum(const uint8_t *buf, size_t len);
+    bool verify_cabin_checksum(const uint8_t *buf, size_t len) WARN_IF_UNUSED;
 #endif
 
     uint8_t _sync_error;
@@ -209,7 +209,7 @@ private:
         S2,
     } model = Model::UNKNOWN;
 
-    bool make_first_byte_in_payload(uint8_t desired_byte);
+    bool make_first_byte_in_payload(uint8_t desired_byte) WARN_IF_UNUSED;
 };
 
 #endif // AP_PROXIMITY_RPLIDARA2_ENABLED
