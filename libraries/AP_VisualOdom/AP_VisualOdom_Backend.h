@@ -27,7 +27,7 @@ public:
     AP_VisualOdom_Backend(AP_VisualOdom &frontend);
 
     // return true if sensor is basically healthy (we are receiving data)
-    bool healthy() const;
+    bool healthy() const WARN_IF_UNUSED;
 
     // return quality as a measure from -1 ~ 100
     // -1 means failed, 0 means unknown, 1 is worst, 100 is best
@@ -53,7 +53,7 @@ public:
     virtual void align_position_to_ahrs(bool align_xy, bool align_z) {}
 
     // arming check - by default no checks performed
-    virtual bool pre_arm_check(char *failure_msg, uint8_t failure_msg_len) const { return true; }
+    virtual bool pre_arm_check(char *failure_msg, uint8_t failure_msg_len) const WARN_IF_UNUSED { return true; }
 
 protected:
 
@@ -74,7 +74,7 @@ protected:
 
     // align position with ahrs position by updating _pos_correction
     // sensor_pos should be the position directly from the sensor with only scaling applied (i.e. no yaw or position corrections)
-    bool align_position_to_ahrs(const Vector3f &sensor_pos, bool align_xy, bool align_z);
+    bool align_position_to_ahrs(const Vector3f &sensor_pos, bool align_xy, bool align_z) WARN_IF_UNUSED;
 
     // align position with a new position by updating _pos_correction
     // sensor_pos should be the position directly from the sensor with only scaling applied (i.e. no yaw or position corrections)

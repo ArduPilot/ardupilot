@@ -57,10 +57,10 @@ public:
     void init();
 
     // return true if sensor is enabled
-    bool enabled() const;
+    bool enabled() const WARN_IF_UNUSED;
 
     // return true if sensor is basically healthy (we are receiving data)
-    bool healthy() const;
+    bool healthy() const WARN_IF_UNUSED;
 
     // get user defined orientation
     enum Rotation get_orientation() const { return (enum Rotation)_orientation.get(); }
@@ -115,7 +115,7 @@ public:
     void align_position_to_ahrs(bool align_xy, bool align_z);
 
     // returns false if we fail arming checks, in which case the buffer will be populated with a failure message
-    bool pre_arm_check(char *failure_msg, uint8_t failure_msg_len) const;
+    bool pre_arm_check(char *failure_msg, uint8_t failure_msg_len) const WARN_IF_UNUSED;
 
     static const struct AP_Param::GroupInfo var_info[];
 
