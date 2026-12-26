@@ -249,8 +249,8 @@ void GCS_MAVLINK::handle_param_request_read(const mavlink_message_t &msg)
     req.src_component_id = msg.compid;
     req.chan = chan;
     req.param_index = packet.param_index;
-    memcpy(req.param_name, packet.param_id, MIN(sizeof(packet.param_id), sizeof(req.param_name)));
-    req.param_name[AP_MAX_NAME_SIZE] = 0;
+    static_assert(sizeof(req.param_name) == MAVLINK_STRING_LEN(packet.param_id) + 1, "param_name must hold param_id plus NUL");
+    mavlink_string_copy(req.param_name, packet.param_id);
 
     // queue it for processing by io timer
     param_requests.push(req);
@@ -270,9 +270,8 @@ void GCS_MAVLINK::handle_param_set(const mavlink_message_t &msg)
 
     // set parameter
     AP_Param *vp;
-    char key[AP_MAX_NAME_SIZE+1];
-    strncpy(key, (char *)packet.param_id, AP_MAX_NAME_SIZE);
-    key[AP_MAX_NAME_SIZE] = 0;
+    const auto key_str = mavlink_string(packet.param_id);
+    const char *key = key_str.c_str();
 
     // find existing param so we can get the old value
     AP_Param::FoundParamInfo found;
@@ -337,9 +336,13 @@ void GCS_MAVLINK::send_parameter_value(const char *param_name, ap_var_type param
     if (!HAVE_PAYLOAD_SPACE(chan, PARAM_VALUE)) {
         return;
     }
+    // the send copies all of param_id, so zero-fill after the name
+    // rather than echo whatever follows the NUL in param_name
+    char param_id[MAVLINK_MSG_PARAM_VALUE_FIELD_PARAM_ID_LEN] {};
+    strncpy_noterm(param_id, param_name, ARRAY_SIZE(param_id));
     mavlink_msg_param_value_send(
         chan,
-        param_name,
+        param_id,
         param_value,
         mav_param_type(param_type),
         AP_Param::count_parameters(),

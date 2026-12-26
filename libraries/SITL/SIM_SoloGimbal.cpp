@@ -183,9 +183,10 @@ void SoloGimbal::send_report(void)
                 case MAVLINK_MSG_ID_PARAM_SET: {
                     mavlink_param_set_t pkt;
                     mavlink_msg_param_set_decode(&msg, &pkt);
-                    printf("SoloGimbal got PARAM_SET %.16s %f\n", pkt.param_id, pkt.param_value);
+                    const auto param_id = mavlink_string(pkt.param_id);
+                    printf("SoloGimbal got PARAM_SET %s %f\n", param_id.c_str(), pkt.param_value);
 
-                    struct gimbal_param *p = param_find(pkt.param_id);
+                    struct gimbal_param *p = param_find(param_id.c_str());
                     if (p) {
                         p->value = pkt.param_value;
                         param_send(p);
