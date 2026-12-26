@@ -22,19 +22,19 @@ public:
     /// @brief broadcast message to all listeners on Interface
     /// @param bc_transfer
     /// @return true if message was added to the queue
-    bool broadcast(const Canard::Transfer &bcast_transfer) override;
+    bool broadcast(const Canard::Transfer &bcast_transfer) override WARN_IF_UNUSED;
 
     /// @brief request message from
     /// @param destination_node_id
     /// @param req_transfer
     /// @return true if request was added to the queue
-    bool request(uint8_t destination_node_id, const Canard::Transfer &req_transfer) override;
+    bool request(uint8_t destination_node_id, const Canard::Transfer &req_transfer) override WARN_IF_UNUSED;
 
     /// @brief respond to a request
     /// @param destination_node_id
     /// @param res_transfer
     /// @return true if response was added to the queue
-    bool respond(uint8_t destination_node_id, const Canard::Transfer &res_transfer) override;
+    bool respond(uint8_t destination_node_id, const Canard::Transfer &res_transfer) override WARN_IF_UNUSED;
 
     void processTx(bool raw_commands_only);
     void processRx();
@@ -46,15 +46,15 @@ public:
                                      uint64_t* out_data_type_signature,
                                      uint16_t data_type_id,
                                      CanardTransferType transfer_type,
-                                     uint8_t source_node_id);
+                                     uint8_t source_node_id) WARN_IF_UNUSED;
 
     bool add_interface(AP_HAL::CANIface *can_drv);
 
     // add an auxillary driver for 11 bit frames
-    bool add_11bit_driver(CANSensor *sensor);
+    bool add_11bit_driver(CANSensor *sensor) WARN_IF_UNUSED;
 
     // handler for outgoing frames for auxillary drivers
-    bool write_aux_frame(AP_HAL::CANFrame &out_frame, const uint32_t timeout_us);
+    bool write_aux_frame(AP_HAL::CANFrame &out_frame, const uint32_t timeout_us) WARN_IF_UNUSED;
     
 #if AP_TEST_DRONECAN_DRIVERS
     static CanardInterface& get_test_iface() { return test_iface; }
