@@ -15187,6 +15187,39 @@ switch value'''
                       (count, attempt_count))
         return (seen_ids, id_seq)
 
+    def assert_advertised_parameter_count(self, present=[], absent=[]):
+        '''download all parameters, checking the advertised param_count is the
+        number of parameters sent.  The names in present must be among
+        them, and those in absent must not.'''
+        self.drain_mav()
+        self.mav.mav.param_request_list_send(self.sysid_thismav(), 1)
+        advertised = None
+        seen = set()
+        # download_parameters() stops once it has the advertised number of
+        # parameters, so would not notice extra ones; keep going until
+        # the vehicle stops sending.  Sending is paced by the link, not
+        # the simulation, so this is wallclock time:
+        last_received = time.time()
+        while True:
+            quiet_time = 2 if advertised is not None and len(seen) >= advertised else 10
+            if time.time() - last_received > quiet_time:
+                break
+            m = self.mav.recv_match(type='PARAM_VALUE', blocking=True, timeout=0.1)
+            if m is None or m.param_index == 65535:
+                continue
+            advertised = m.param_count
+            seen.add(m.param_id)
+            last_received = time.time()
+        self.progress(f"advertised={advertised} received={len(seen)}")
+        for name in present:
+            if name not in seen:
+                raise NotAchievedException(f"{name} not downloaded")
+        for name in absent:
+            if name in seen:
+                raise NotAchievedException(f"{name} downloaded when it should be hidden")
+        if advertised != len(seen):
+            raise NotAchievedException(f"{advertised} parameters advertised but {len(seen)} sent")
+
     def ParametersDownload(self):
         '''check parameter download gives a consistent result'''
         if self.is_balancebot():

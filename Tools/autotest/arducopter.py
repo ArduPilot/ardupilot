@@ -24006,6 +24006,8 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.SMART_RTL,
             self.ScriptParamRegistration,
             self.ScriptParamCount,
+            self.ScriptParamCountEnable,
+            self.ParamCountEnableCommands,
             self.PerfInfo,
             self.FETtecESC,
             self.DO_CHANGE_SPEED,
@@ -28932,6 +28934,68 @@ return update, 2000
         add_and_check([5, 2, 7, 5], [2, 5, 7], [])
         self.start_subtest("restart with fewer parameters")
         add_and_check([2], [2], [5, 7])
+
+    def ParamCountEnableCommands(self):
+        '''check the parameter count when a command enables or disables a feature'''
+        self.set_parameters({
+            "ADSB_TYPE": 1,
+            "AVD_ENABLE": 1,
+            "CHUTE_ENABLED": 1,
+        })
+        self.reboot_sitl()
+
+        def set_parachute(enable):
+            self.run_cmd(
+                mavutil.mavlink.MAV_CMD_DO_PARACHUTE,
+                p1=mavutil.mavlink.PARACHUTE_ENABLE if enable else mavutil.mavlink.PARACHUTE_DISABLE,
+            )
+
+        def set_avoidance(enable):
+            self.run_auxfunc(38, 2 if enable else 0)
+
+        for (name, setter, hidden) in [
+                ("parachute", set_parachute, "CHUTE_TYPE"),
+                ("ADSB avoidance", set_avoidance, "AVD_F_ACTION"),
+        ]:
+            self.start_subtest(f"{name} starts enabled")
+            self.assert_advertised_parameter_count(present=[hidden])
+            self.start_subtest(f"{name} disabled")
+            setter(False)
+            self.assert_advertised_parameter_count(absent=[hidden])
+            self.start_subtest(f"{name} enabled")
+            setter(True)
+            self.assert_advertised_parameter_count(present=[hidden])
+
+    def ScriptParamCountEnable(self):
+        '''check the parameter count when a script sets an enable parameter'''
+        self.set_parameters({
+            'SCR_ENABLE': 1,
+        })
+        self.reboot_sitl()
+
+        # nothing here is saved, so the reboot at the end undoes it.
+        # set_default() only acts on a parameter which has never been
+        # configured, so each case has a parameter to itself
+        self.context_push()
+        for (call, hidden) in [
+                ("param:set('GRIP_ENABLE', 1)", "GRIP_TYPE"),
+                ("param:set_default('FOLL_ENABLE', 1)", "FOLL_SYSID"),
+                ("Parameter('SPRAY_ENABLE'):set(1)", "SPRAY_PUMP_RATE"),
+                ("Parameter('ZIGZ_AUTO_ENABLE'):set_default(1)", "ZIGZ_SPRAYER"),
+        ]:
+            self.start_subtest(call)
+            self.assert_advertised_parameter_count(absent=[hidden])
+            self.context_collect('STATUSTEXT')
+            self.install_script_content_context("pcnt.lua", f"""
+assert({call}, 'set failed')
+gcs:send_text(6, "PCNT done")
+""")
+            self.scripting_restart()
+            self.wait_statustext("PCNT done", timeout=30, check_context=True)
+            self.context_stop_collecting('STATUSTEXT')
+            self.assert_advertised_parameter_count(present=[hidden])
+        self.context_pop()
+        self.reboot_sitl()
 
     def start_simulated_vtx(self, vtx_class, serial_protocol, sitl_args=[], speedup=4, **vtx_kwargs):
         """restart SITL with a simulated VTX on serial5, on R3 at 25mW"""

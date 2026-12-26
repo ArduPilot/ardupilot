@@ -312,7 +312,8 @@ void AP_OSD_ParamScreen::modify_parameter(uint8_t number, Event ev)
         // integer types going below -1;
         case AP_PARAM_INT8: {
             AP_Int8* param = (AP_Int8*)p;
-            param->set(constrain_int16(param->get() + incr_int, min_int, max_int));
+            // this may be an enable parameter
+            param->set_enable(constrain_int16(param->get() + incr_int, min_int, max_int));
             break;
         }
         case AP_PARAM_INT16: {

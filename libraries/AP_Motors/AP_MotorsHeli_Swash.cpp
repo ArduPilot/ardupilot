@@ -106,7 +106,7 @@ void AP_MotorsHeli_Swash::configure()
     _swash_type = static_cast<SwashPlateType>(_swashplate_type.get());
     _collective_direction = static_cast<CollectiveDirection>(_swash_coll_dir.get());
     _make_servo_linear = _linear_swash_servo != 0;
-    enable.set(_swash_type == SWASHPLATE_TYPE_H3);
+    enable.set_enable(_swash_type == SWASHPLATE_TYPE_H3);
 
     calculate_roll_pitch_collective_factors();
 
