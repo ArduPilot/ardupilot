@@ -42,14 +42,14 @@ private:
                        bool force_external, enum Rotation rotation);
 
     bool init();
-    bool _check_whoami();
-    bool _calibrate();
-    bool _setup_sampling_mode();
+    bool _check_whoami() WARN_IF_UNUSED;
+    bool _calibrate() WARN_IF_UNUSED;
+    bool _setup_sampling_mode() WARN_IF_UNUSED;
 
     void _timer();
 
     /* Read a single sample */
-    bool _read_sample();
+    bool _read_sample() WARN_IF_UNUSED;
 
     // ask for a new sample
     void _take_sample();
@@ -74,14 +74,14 @@ class AP_HMC5843_BusDriver
 public:
     virtual ~AP_HMC5843_BusDriver() { }
 
-    virtual bool block_read(uint8_t reg, uint8_t *buf, uint32_t size) = 0;
-    virtual bool register_read(uint8_t reg, uint8_t *val) = 0;
+    virtual bool block_read(uint8_t reg, uint8_t *buf, uint32_t size) WARN_IF_UNUSED = 0;
+    virtual bool register_read(uint8_t reg, uint8_t *val) WARN_IF_UNUSED = 0;
     virtual bool register_write(uint8_t reg, uint8_t val) = 0;
 
     virtual AP_HAL::Semaphore *get_semaphore() = 0;
 
-    virtual bool configure() { return true; }
-    virtual bool start_measurements() { return true; }
+    virtual bool configure() WARN_IF_UNUSED { return true; }
+    virtual bool start_measurements() WARN_IF_UNUSED { return true; }
 
     virtual AP_HAL::Device::PeriodicHandle register_periodic_callback(uint32_t, AP_HAL::Device::PeriodicCb) = 0;
 
@@ -99,8 +99,8 @@ class AP_HMC5843_BusDriver_HALDevice : public AP_HMC5843_BusDriver
 public:
     AP_HMC5843_BusDriver_HALDevice(AP_HAL::Device &dev);
 
-    bool block_read(uint8_t reg, uint8_t *buf, uint32_t size) override;
-    bool register_read(uint8_t reg, uint8_t *val) override;
+    bool block_read(uint8_t reg, uint8_t *buf, uint32_t size) override WARN_IF_UNUSED;
+    bool register_read(uint8_t reg, uint8_t *val) override WARN_IF_UNUSED;
     bool register_write(uint8_t reg, uint8_t val) override;
 
     AP_HAL::Semaphore *get_semaphore() override;
@@ -133,14 +133,14 @@ public:
                                    uint8_t addr);
     virtual ~AP_HMC5843_BusDriver_Auxiliary();
 
-    bool block_read(uint8_t reg, uint8_t *buf, uint32_t size) override;
-    bool register_read(uint8_t reg, uint8_t *val) override;
+    bool block_read(uint8_t reg, uint8_t *buf, uint32_t size) override WARN_IF_UNUSED;
+    bool register_read(uint8_t reg, uint8_t *val) override WARN_IF_UNUSED;
     bool register_write(uint8_t reg, uint8_t val) override;
 
     AP_HAL::Semaphore *get_semaphore() override;
 
-    bool configure() override;
-    bool start_measurements() override;
+    bool configure() override WARN_IF_UNUSED;
+    bool start_measurements() override WARN_IF_UNUSED;
 
     AP_HAL::Device::PeriodicHandle register_periodic_callback(uint32_t period_usec, AP_HAL::Device::PeriodicCb) override;
 

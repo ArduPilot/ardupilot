@@ -95,11 +95,11 @@ private:
      */
     bool init();
     void timer();
-    bool read_otp_data();
+    bool read_otp_data() WARN_IF_UNUSED;
     bool wait_pmu_cmd_ready(const uint8_t cmd, const uint32_t timeout);
-    bool mag_reset_and_wait();
-    bool set_power_mode(const enum power_mode mode);
-    bool read_bytes(const uint8_t reg, uint8_t *out, const uint16_t read_len);
+    bool mag_reset_and_wait() WARN_IF_UNUSED;
+    bool set_power_mode(const enum power_mode mode) WARN_IF_UNUSED;
+    bool read_bytes(const uint8_t reg, uint8_t *out, const uint16_t read_len) WARN_IF_UNUSED;
 
     bool _force_external;
     enum Rotation _rotation;

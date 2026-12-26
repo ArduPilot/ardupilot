@@ -51,7 +51,7 @@ private:
                         bool force_external,
                         enum Rotation rotation);
 
-    bool check_whoami();
+    bool check_whoami() WARN_IF_UNUSED;
     void timer();
     bool init();
 

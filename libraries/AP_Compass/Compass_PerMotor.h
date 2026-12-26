@@ -15,7 +15,7 @@ public:
 
     Compass_PerMotor(Compass &_compass);
 
-    bool enabled(void) const {
+    bool enabled(void) const WARN_IF_UNUSED {
         return enable.get() != 0;
     }
     
