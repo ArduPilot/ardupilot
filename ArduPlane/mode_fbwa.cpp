@@ -5,7 +5,6 @@ void ModeFBWA::_exit()
 {
     // disable taildrag takeoff on mode exit
     tdrag_takeoff_mode = false;
-    tdrag_switch_low_required = false;
 }
 
 void ModeFBWA::update()
@@ -30,29 +29,33 @@ void ModeFBWA::update()
         return;
     }
 
-    RC_Channel *chan = rc().find_channel_for_option(RC_Channel::AUX_FUNC::FBWA_TAILDRAGGER);
-    if (chan != nullptr) {
-        // check for the user enabling FBWA taildrag takeoff mode
-        bool tdrag_mode = chan->get_aux_switch_pos() == RC_Channel::AuxSwitchPos::HIGH;
-        if (!tdrag_mode) {
-            tdrag_switch_low_required = false;
-        }
-        if (tdrag_mode && !tdrag_takeoff_mode && !tdrag_switch_low_required) {
-            if ((plane.g.takeoff_tdrag_elevator != 0) &&
-                (plane.auto_state.highest_airspeed < plane.g.takeoff_tdrag_speed1)) {
-                tdrag_takeoff_mode = true;
-                plane.gcs().send_text(MAV_SEVERITY_WARNING, "FBWA tdrag mode");
-            }
-        }
-    }
-
     // leave FBWA taildrag takeoff mode once the tail is no longer being held down
+    // it is only enabled again by the switch going high
     if (tdrag_takeoff_mode && (plane.takeoff_tail_hold() == 0)) {
         plane.gcs().send_text(MAV_SEVERITY_NOTICE, "FBWA tdrag off");
         tdrag_takeoff_mode = false;
+    }
+}
 
-        // do not enable again until the switch has been lowered
-        tdrag_switch_low_required = true;
+// set the position of the FBWA taildragger takeoff switch
+void ModeFBWA::set_tdrag_switch(bool high)
+{
+    if (!high) {
+        // once in FBWA taildrag takeoff is latched until the tail is no longer being held down
+        if (plane.control_mode != this) {
+            tdrag_takeoff_mode = false;
+        }
+        return;
+    }
+
+    // the switch going high enables taildrag takeoff, this can be done before entering FBWA
+    if (tdrag_takeoff_mode) {
+        return;
+    }
+    if ((plane.g.takeoff_tdrag_elevator != 0) &&
+        (plane.auto_state.highest_airspeed < plane.g.takeoff_tdrag_speed1)) {
+        tdrag_takeoff_mode = true;
+        plane.gcs().send_text(MAV_SEVERITY_WARNING, "FBWA tdrag mode");
     }
 }
 
