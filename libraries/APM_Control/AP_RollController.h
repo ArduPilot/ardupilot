@@ -25,7 +25,7 @@ private:
     float run_axis_rate_control(float desired_rate_degs, float scaler, bool disable_integrator, bool ground_mode) override;
 
     // Return true if the airspeed should be considered as under speed
-    bool is_underspeed() const override;
+    bool is_underspeed() const override WARN_IF_UNUSED;
 
     // Return the measured roll angle in degrees
     float get_measured_angle_deg() const override;
@@ -34,7 +34,7 @@ private:
     float get_measured_rate_rads() const override;
 
     // Return true if rate limits should be applied
-    bool should_apply_rate_limits() const override;
+    bool should_apply_rate_limits() const override WARN_IF_UNUSED;
 
     // Return positive rate limit in deg per second, zero if disabled
     float get_positive_rate_limit_degs() const override;
