@@ -457,6 +457,7 @@ public:
 
 #if AP_MAVLINK_COMPONENT_INFORMATION_ENABLED
     void send_component_information() const;
+    void send_component_metadata() const;
 #endif  // AP_MAVLINK_COMPONENT_INFORMATION_ENABLED
 
     // lock a channel, preventing use by MAVLink
