@@ -6829,6 +6829,11 @@ return update()
             travel = self.get_parameter("SERVO2_MIN") - trim
         hold_pwm = int(trim + travel * tdrag_elev * 0.01)
 
+        def set_tdrag_switch(pwm):
+            # switch changes are debounced, hold the position for long enough to be seen
+            self.set_rc(9, pwm)
+            self.delay_sim_time(0.5, reason="switch debounce")
+
         def assert_tail_held():
             # elevator should be held at the fixed value whatever the stick is doing
             for pitch_input in 1000, 2000, 1500:
@@ -6855,23 +6860,37 @@ return update()
         self.context_collect('STATUSTEXT')
         self.context_collect('ATTITUDE')
 
-        self.start_subtest("Switch does nothing in AUTOTUNE, which runs the FBWA update")
+        self.start_subtest("Tail is not held in AUTOTUNE, which runs the FBWA update")
         self.change_mode("AUTOTUNE")
-        self.set_rc(9, 2000)
-        self.delay_sim_time(2, reason="tail hold to be enabled")
-        if self.statustext_in_collections("FBWA tdrag"):
-            raise NotAchievedException("Tail hold enabled in AUTOTUNE")
+        set_tdrag_switch(2000)
+        self.wait_statustext("FBWA tdrag mode", check_context=True)
         assert_tail_not_held()
-        self.set_rc(9, 1000)
+        if self.statustext_in_collections("FBWA tdrag off"):
+            raise NotAchievedException("Tail hold ended in AUTOTUNE")
+
+        self.start_subtest("Lowering the switch outside FBWA cancels the tail hold")
+        set_tdrag_switch(1000)
         self.change_mode("FBWA")
+        assert_tail_not_held()
+
+        self.start_subtest("Switch raised before entering FBWA holds the tail on entry")
+        self.change_mode("MANUAL")
+        set_tdrag_switch(2000)
+        self.change_mode("FBWA")
+        assert_tail_held()
+        self.change_mode("MANUAL")
+        set_tdrag_switch(1000)
+        self.change_mode("FBWA")
+        assert_tail_not_held()
+        self.context_clear_collection('STATUSTEXT')
 
         self.start_subtest("Switch does nothing if TKOFF_TDRAG_ELEV is zero")
         self.set_parameter("TKOFF_TDRAG_ELEV", 0)
-        self.set_rc(9, 2000)
+        set_tdrag_switch(2000)
         self.delay_sim_time(2, reason="tail hold to be enabled")
         if self.statustext_in_collections("FBWA tdrag"):
             raise NotAchievedException("Tail hold enabled with TKOFF_TDRAG_ELEV zero")
-        self.set_rc(9, 1000)
+        set_tdrag_switch(1000)
         self.set_parameter("TKOFF_TDRAG_ELEV", tdrag_elev)
 
         self.start_subtest("Switch enables the tail hold")
@@ -6882,12 +6901,12 @@ return update()
             # degree limit, give it time to arrive
             self.delay_sim_time(0.5, reason="attitude to be received")
             return max(math.degrees(m.pitch) for m in self.context_collection('ATTITUDE'))
-        self.set_rc(9, 2000)
+        set_tdrag_switch(2000)
         self.wait_statustext("FBWA tdrag mode", check_context=True)
         assert_tail_held()
 
         self.start_subtest("Tail hold is latched when the switch is lowered")
-        self.set_rc(9, 1000)
+        set_tdrag_switch(1000)
         assert_tail_held()
 
         self.start_subtest("Tail hold is cleared by a mode change")
@@ -6897,7 +6916,7 @@ return update()
 
         self.start_subtest("Tail hold ends when airspeed passes TKOFF_TDRAG_SPD1")
         self.context_clear_collection('STATUSTEXT')
-        self.set_rc(9, 2000)
+        set_tdrag_switch(2000)
         self.wait_statustext("FBWA tdrag mode", check_context=True)
         assert_tail_held()
         initial_pitch = math.degrees(self.assert_receive_message('ATTITUDE').pitch)
@@ -6921,26 +6940,27 @@ return update()
 
         self.start_subtest("Tail hold can not be enabled above TKOFF_TDRAG_SPD1")
         self.context_clear_collection('STATUSTEXT')
-        self.set_rc(9, 1000)
-        self.set_rc(9, 2000)
+        set_tdrag_switch(1000)
+        set_tdrag_switch(2000)
         self.delay_sim_time(2, reason="tail hold to be enabled")
         if self.statustext_in_collections("FBWA tdrag mode"):
             raise NotAchievedException("Tail hold enabled above TKOFF_TDRAG_SPD1")
 
         self.start_subtest("Tail hold ends when the pitch rises 10 degrees")
         self.set_rc(3, 1000)
-        self.set_rc(9, 1000)
         self.disarm_vehicle(force=True)
+        # the switch is left high over the reboot, the tail hold
+        # should be enabled at boot without the switch being moved
         self.reboot_sitl()
         # a speed which will not be reached before the nose comes up
         tdrag_spd1 = 40
         self.set_parameter("TKOFF_TDRAG_SPD1", tdrag_spd1)
-        self.change_mode("FBWA")
+        # wait for the attitude to settle before entering FBWA, the
+        # pitch moving as it initialises can end the tail hold
         self.wait_ready_to_arm()
-        self.arm_vehicle()
-        self.context_clear_collection('STATUSTEXT')
-        self.set_rc(9, 2000)
         self.wait_statustext("FBWA tdrag mode", check_context=True)
+        self.change_mode("FBWA")
+        self.arm_vehicle()
         assert_tail_held()
         initial_pitch = math.degrees(self.assert_receive_message('ATTITUDE').pitch)
         self.context_clear_collection('ATTITUDE')
@@ -6990,9 +7010,21 @@ return update()
         enable_count = len([m for m in self.context_collection('STATUSTEXT') if "FBWA tdrag mode" in m.text])
         if enable_count != 1:
             raise NotAchievedException(f"Tail hold enabled {enable_count} times with the switch held high")
+
+        self.start_subtest("An out of range switch reading does not count as lowering the switch")
+        for bad_pwm in 700, 2250:
+            self.set_rc(9, bad_pwm)
+            self.delay_sim_time(0.5, reason="out of range reading to be seen")
+            set_tdrag_switch(2000)
+            self.delay_sim_time(1, reason="tail hold to be enabled again")
+            enable_count = len([m for m in self.context_collection('STATUSTEXT') if "FBWA tdrag mode" in m.text])
+            if enable_count != 1:
+                raise NotAchievedException(f"Tail hold enabled again after a switch reading of {bad_pwm}")
+
+        self.start_subtest("Tail hold can be enabled again once the switch is lowered")
         self.context_clear_collection('STATUSTEXT')
-        self.set_rc(9, 1000)
-        self.set_rc(9, 2000)
+        set_tdrag_switch(1000)
+        set_tdrag_switch(2000)
         self.wait_statustext("FBWA tdrag mode", check_context=True)
 
         self.set_rc(3, 1000)
