@@ -52,7 +52,7 @@ public:
     void        set_range(uint16_t high);
     uint16_t    get_range() const { return high_in; }
     void        set_angle(uint16_t angle);
-    bool        get_reverse(void) const;
+    bool        get_reverse(void) const WARN_IF_UNUSED;
     void        set_default_dead_zone(int16_t dzone);
     uint16_t    get_dead_zone(void) const { return dead_zone; }
 
@@ -81,17 +81,17 @@ public:
     // return a normalised input for a channel, in range -1 to 1 (in
     // return parameter).  Ignores trim and deadzone.  Returns false
     // if a current value is not available (eg. in RC failsafe)
-    bool       norm_input_ignore_trim(float &norm_in) const;
+    bool       norm_input_ignore_trim(float &norm_in) const WARN_IF_UNUSED;
 
     // returns true if input is within deadzone of min
-    bool        in_min_dz() const;
+    bool        in_min_dz() const WARN_IF_UNUSED;
 
     uint8_t     percent_input() const;
 
     static const struct AP_Param::GroupInfo var_info[];
 
     // return true if input is within deadzone of trim
-    bool       in_trim_dz() const;
+    bool       in_trim_dz() const WARN_IF_UNUSED;
 
     int16_t    get_radio_in() const { return radio_in;}
     void       set_radio_in(int16_t val) {radio_in = val;}
@@ -101,7 +101,7 @@ public:
 
     void       clear_override();
     void       set_override(const uint16_t v, const uint32_t timestamp_ms);
-    bool       has_override() const;
+    bool       has_override() const WARN_IF_UNUSED;
 
     float    stick_mixing(const float servo_in);
 
@@ -120,7 +120,7 @@ public:
     void       set_and_save_radio_trim(int16_t val) { radio_trim.set_and_save_ifchanged(val);}
 
     // check if any of the trim/min/max param are configured, this would indicate that the user has done a calibration at somepoint
-    bool       configured() { return radio_min.configured() || radio_max.configured() || radio_trim.configured(); }
+    bool       configured() WARN_IF_UNUSED { return radio_min.configured() || radio_max.configured() || radio_trim.configured(); }
 
     ControlType get_type(void) const { return type_in; }
 
@@ -128,7 +128,7 @@ public:
 
     // auxiliary switch support
     void init_aux();
-    bool read_aux();
+    bool read_aux() WARN_IF_UNUSED;
 
     // Aux Switch enumeration
     enum class AUX_FUNC {
@@ -497,18 +497,18 @@ protected:
     __INITFUNC__ virtual void init_aux_function(AUX_FUNC ch_option, AuxSwitchPos);
 
     // virtual function to be overridden my subclasses
-    virtual bool do_aux_function(const AuxFuncTrigger &trigger);
+    virtual bool do_aux_function(const AuxFuncTrigger &trigger) WARN_IF_UNUSED;
 
     void do_aux_function_armdisarm(const AuxSwitchPos ch_flag);
     void do_aux_function_avoid_adsb(const AuxSwitchPos ch_flag);
     void do_aux_function_avoid_proximity(const AuxSwitchPos ch_flag);
     void do_aux_function_camera_trigger(const AuxSwitchPos ch_flag);
-    bool do_aux_function_record_video(const AuxSwitchPos ch_flag);
-    bool do_aux_function_camera_zoom(const AuxSwitchPos ch_flag);
-    bool do_aux_function_camera_manual_focus(const AuxSwitchPos ch_flag);
-    bool do_aux_function_camera_auto_focus(const AuxSwitchPos ch_flag);
-    bool do_aux_function_camera_image_tracking(const AuxSwitchPos ch_flag);
-    bool do_aux_function_camera_lens(const AuxSwitchPos ch_flag);
+    bool do_aux_function_record_video(const AuxSwitchPos ch_flag) WARN_IF_UNUSED;
+    bool do_aux_function_camera_zoom(const AuxSwitchPos ch_flag) WARN_IF_UNUSED;
+    bool do_aux_function_camera_manual_focus(const AuxSwitchPos ch_flag) WARN_IF_UNUSED;
+    bool do_aux_function_camera_auto_focus(const AuxSwitchPos ch_flag) WARN_IF_UNUSED;
+    bool do_aux_function_camera_image_tracking(const AuxSwitchPos ch_flag) WARN_IF_UNUSED;
+    bool do_aux_function_camera_lens(const AuxSwitchPos ch_flag) WARN_IF_UNUSED;
     void do_aux_function_runcam_control(const AuxSwitchPos ch_flag);
     void do_aux_function_runcam_osd_control(const AuxSwitchPos ch_flag);
     void do_aux_function_fence(const AuxSwitchPos ch_flag);
@@ -556,7 +556,7 @@ private:
     uint32_t last_override_time;
 
     // return true if raw input is within deadzone of trim
-    bool in_raw_trim_dz() const;
+    bool in_raw_trim_dz() const WARN_IF_UNUSED;
     int16_t get_raw_radio_in() const { return raw_radio_in; }
 
     float pwm_to_angle() const;
@@ -578,14 +578,14 @@ private:
 
     void reset_mode_switch();
     void read_mode_switch();
-    bool debounce_completed(int8_t position);
+    bool debounce_completed(int8_t position) WARN_IF_UNUSED;
     // returns true if the first time we successfully read the
     // channel's three-position-switch position we should record that
     // position as the current position *without* executing the
     // associated auxiliary function.  e.g. do not attempt to arm a
     // vehicle when the user turns on their transmitter with the arm
     // switch high!
-    bool init_position_on_first_radio_read(AUX_FUNC func) const;
+    bool init_position_on_first_radio_read(AUX_FUNC func) const WARN_IF_UNUSED;
 
 #if AP_RC_CHANNEL_AUX_FUNCTION_STRINGS_ENABLED
     // Structure to lookup switch change announcements
@@ -637,14 +637,14 @@ public:
     bool read_input(void);                                             // returns true if new input has been read in
     static void clear_overrides(void);                                 // clears any active overrides
     static void set_override(const uint8_t chan, const int16_t value, const uint32_t timestamp_ms = 0); // set a channels override value
-    static bool has_active_overrides(void);                            // returns true if there are overrides applied that are valid
+    static bool has_active_overrides(void) WARN_IF_UNUSED;                            // returns true if there are overrides applied that are valid
 
     // returns a mask indicating which channels have overrides.  Bit 0
     // is RC channel 1.  Beware this is not a cheap call.
     uint16_t get_override_mask() const;
 
     class RC_Channel *find_channel_for_option(const RC_Channel::AUX_FUNC option);
-    bool duplicate_options_exist();
+    bool duplicate_options_exist() WARN_IF_UNUSED;
 
     void init_aux_all();
     void read_aux_all();
@@ -653,11 +653,11 @@ public:
     void reset_mode_switch();
     virtual void read_mode_switch();
 
-    virtual bool in_rc_failsafe() const { return true; };
-    virtual bool has_valid_input() const;
+    virtual bool in_rc_failsafe() const WARN_IF_UNUSED { return true; };
+    virtual bool has_valid_input() const WARN_IF_UNUSED;
     virtual RC_Channel *get_arming_channel(void) const { return nullptr; };
 
-    bool gcs_overrides_enabled() const { return _gcs_overrides_enabled; }
+    bool gcs_overrides_enabled() const WARN_IF_UNUSED { return _gcs_overrides_enabled; }
     void set_gcs_overrides_enabled(bool enable) {
         _gcs_overrides_enabled = enable;
         if (!_gcs_overrides_enabled) {
@@ -683,18 +683,18 @@ public:
         CLEAR_OVERRIDES_BY_RC   = (1U << 14), // clear MAVLink overrides when the pilot moves the RC sticks (per-vehicle definition)
     };
 
-    bool option_is_enabled(Option option) const {
+    bool option_is_enabled(Option option) const WARN_IF_UNUSED {
         return _options & uint32_t(option);
     }
 
-    virtual bool arming_check_throttle() const {
+    virtual bool arming_check_throttle() const WARN_IF_UNUSED {
         return option_is_enabled(Option::ARMING_CHECK_THROTTLE);
     }
 
     // returns true if overrides should time out.  If true is returned
     // then returned_timeout_ms will contain the timeout in
     // milliseconds, with 0 meaning overrides are disabled.
-    bool get_override_timeout_ms(uint32_t &returned_timeout_ms) const {
+    bool get_override_timeout_ms(uint32_t &returned_timeout_ms) const WARN_IF_UNUSED {
         const float value = _override_timeout.get();
         if (is_positive(value)) {
             returned_timeout_ms = uint32_t(value * 1e3f);
@@ -712,17 +712,17 @@ public:
     uint32_t enabled_protocols() const;
 
     // returns true if we have had a direct detach RC receiver, does not include overrides
-    bool has_had_rc_receiver() const { return _has_had_rc_receiver; }
+    bool has_had_rc_receiver() const WARN_IF_UNUSED { return _has_had_rc_receiver; }
 
     // returns true if we have had an override on any channel
-    bool has_had_rc_override() const { return _has_had_override; }
+    bool has_had_rc_override() const WARN_IF_UNUSED { return _has_had_override; }
 
     /*
       get the RC input PWM value given a channel number.  Note that
       channel numbers start at 1, as this API is designed for use in
       LUA
     */
-    bool get_pwm(uint8_t channel, uint16_t &pwm) const;
+    bool get_pwm(uint8_t channel, uint16_t &pwm) const WARN_IF_UNUSED;
 
     uint32_t last_input_ms() const { return last_update_ms; };
 
@@ -734,23 +734,23 @@ public:
 
     // check if flight mode channel is assigned RC option
     // return true if assigned
-    bool flight_mode_channel_conflicts_with_rc_option() const;
+    bool flight_mode_channel_conflicts_with_rc_option() const WARN_IF_UNUSED;
 
     // flight_mode_channel_number must be overridden in vehicle specific code
     virtual int8_t flight_mode_channel_number() const = 0;
 
     // set and get calibrating flag, stops arming if true
     void calibrating(bool b) { gcs_is_calibrating = b; }
-    bool calibrating() { return gcs_is_calibrating; }
+    bool calibrating() WARN_IF_UNUSED { return gcs_is_calibrating; }
 
 #if AP_EXTERNAL_BINDING_ENABLED
     // get last aux cached value for scripting. Returns false if never set, otherwise 0,1,2
-    bool get_aux_cached(RC_Channel::AUX_FUNC aux_fn, uint8_t &pos);
+    bool get_aux_cached(RC_Channel::AUX_FUNC aux_fn, uint8_t &pos) WARN_IF_UNUSED;
 #endif
 
     // returns true if we've ever seen RC input, via overrides or via
     // AP_RCProtocol
-    bool has_ever_seen_rc_input() const {
+    bool has_ever_seen_rc_input() const WARN_IF_UNUSED {
         return _has_ever_seen_rc_input;
     }
 
@@ -772,10 +772,10 @@ public:
     RC_Channel &get_forward_channel();
     RC_Channel &get_lateral_channel();
 
-    bool seen_neutral_rudder() const { return have_seen_neutral_rudder; }
+    bool seen_neutral_rudder() const WARN_IF_UNUSED { return have_seen_neutral_rudder; }
 
     // returns true when pilot input should clear an active MAVLink override; vehicles override to define which axes count
-    virtual bool has_pilot_input_for_override_clear();
+    virtual bool has_pilot_input_for_override_clear() WARN_IF_UNUSED;
 
 protected:
 
@@ -785,10 +785,10 @@ protected:
     }
 
     // returns true if the channel's raw pwm is outside its trim deadzone
-    static bool channel_outside_trim_dz(const RC_Channel &ch);
+    static bool channel_outside_trim_dz(const RC_Channel &ch) WARN_IF_UNUSED;
 
     // returns true if throttle moved beyond deadzone since override start
-    bool throttle_moved_since_override_start() const;
+    bool throttle_moved_since_override_start() const WARN_IF_UNUSED;
 
 private:
     static RC_Channels *_singleton;
@@ -839,7 +839,7 @@ private:
     void rudder_arm_disarm_check();
 
     // returns true if pilot stick input has exited any deadzone (or throttle moved)
-    bool should_ignore_overrides(void);
+    bool should_ignore_overrides(void) WARN_IF_UNUSED;
     void set_override_start_throttle(int16_t pwm) { override_start_throttle = pwm; }
 };
 
