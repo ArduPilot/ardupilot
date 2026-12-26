@@ -155,7 +155,6 @@ void RC_Channel_Plane::init_aux_function(const RC_Channel::AUX_FUNC ch_option,
     case AUX_FUNC::QRTL:
     case AUX_FUNC::QSTABILIZE:
 #endif
-    case AUX_FUNC::FBWA_TAILDRAGGER:
     case AUX_FUNC::FWD_THR:
     case AUX_FUNC::LANDING_FLARE:
 #if HAL_PARACHUTE_ENABLED
@@ -196,6 +195,7 @@ void RC_Channel_Plane::init_aux_function(const RC_Channel::AUX_FUNC ch_option,
 #endif
     case AUX_FUNC::TER_DISABLE:
     case AUX_FUNC::CROW_SELECT:
+    case AUX_FUNC::FBWA_TAILDRAGGER:
 #if AP_ICENGINE_ENABLED
     case AUX_FUNC::ICE_START_STOP:
 #endif
@@ -304,8 +304,11 @@ bool RC_Channel_Plane::do_aux_function(const AuxFuncTrigger &trigger)
         break;
 #endif
 
-    case AUX_FUNC::FLAP:
     case AUX_FUNC::FBWA_TAILDRAGGER:
+        plane.mode_fbwa.set_tdrag_switch(ch_flag == AuxSwitchPos::HIGH);
+        break;
+
+    case AUX_FUNC::FLAP:
     case AUX_FUNC::AIRBRAKE:
         break; // input labels, nothing to do
 

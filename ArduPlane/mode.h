@@ -645,17 +645,17 @@ public:
     // true if in FBWA taildragger takeoff mode
     bool is_fixedwing_takeoff() const override { return tdrag_takeoff_mode; }
 
+    // set the position of the FBWA taildragger takeoff switch
+    void set_tdrag_switch(bool high);
+
 protected:
 
     void _exit() override;
 
 private:
 
-    // in FBWA taildragger takeoff mode
+    // FBWA taildragger takeoff mode is enabled, this can be set before entering FBWA
     bool tdrag_takeoff_mode;
-
-    // the switch must be lowered before FBWA taildragger takeoff mode can be enabled again
-    bool tdrag_switch_low_required;
 
 };
 
