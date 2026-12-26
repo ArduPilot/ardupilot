@@ -112,6 +112,11 @@ bool AP_ToneAlarm::init()
 #endif
 
 
+    // set initial boot states. This prevents us issuing a arming
+    // warning in plane and rover on every boot
+    flags.armed = AP_Notify::flag_is_set(AP_Notify::Flag::ARMED);
+    flags.failsafe_battery = AP_Notify::flag_is_set(AP_Notify::Flag::BATTERY_FAILSAFE);
+    flags.pre_arm_check = 1;
     _cont_tone_playing = -1;
     hal.scheduler->register_timer_process(FUNCTOR_BIND(this, &AP_ToneAlarm::_timer_task, void));
 
@@ -189,8 +194,6 @@ void AP_ToneAlarm::check_cont_tone()
 // update - updates led according to timed_updated.  Should be called at 50Hz
 void AP_ToneAlarm::update()
 {
-    const bool armed = AP_Notify::flag_is_set(AP_Notify::Flag::ARMED);
-
     // exit if buzzer is not enabled
     if (pNotify->buzzer_enabled() == false) {
         return;
@@ -198,20 +201,25 @@ void AP_ToneAlarm::update()
 
     check_cont_tone();
 
-    if (AP_Notify::event_triggered(AP_Notify::Event::FLAG_CHANGED_POWERING_OFF_ON)) {
+    if (AP_Notify::flag_is_set(AP_Notify::Flag::POWERING_OFF)) {
+        if (!flags.powering_off) {
             play_tone(AP_NOTIFY_TONE_QUIET_SHUTDOWN);
+        }
+        flags.powering_off = AP_Notify::flag_is_set(AP_Notify::Flag::POWERING_OFF);
         return;
     }
 
-    if (AP_Notify::event_triggered(AP_Notify::Event::FLAG_CHANGED_COMPASS_CAL_RUNNING_ON)) {
+    if (AP_Notify::flag_is_set(AP_Notify::Flag::COMPASS_CAL_RUNNING) != flags.compass_cal_running) {
+        if (AP_Notify::flag_is_set(AP_Notify::Flag::COMPASS_CAL_RUNNING)) {
             play_tone(AP_NOTIFY_TONE_QUIET_CALIBRATING_CTS);
             play_tone(AP_NOTIFY_TONE_QUIET_POS_FEEDBACK);
-    }
-    if (AP_Notify::event_triggered(AP_Notify::Event::FLAG_CHANGED_COMPASS_CAL_RUNNING_OFF)) {
+        } else {
             if (_cont_tone_playing == AP_NOTIFY_TONE_QUIET_CALIBRATING_CTS) {
                 stop_cont_tone();
             }
+        }
     }
+    flags.compass_cal_running = AP_Notify::flag_is_set(AP_Notify::Flag::COMPASS_CAL_RUNNING);
 
     if (AP_Notify::event_triggered(AP_Notify::Event::COMPASS_CAL_CANCELED)) {
         play_tone(AP_NOTIFY_TONE_QUIET_NEU_FEEDBACK);
@@ -240,16 +248,18 @@ void AP_ToneAlarm::update()
         return;
     }
 
-    if (AP_Notify::event_triggered(AP_Notify::Event::FLAG_CHANGED_TEMP_CAL_RUNNING_ON)) {
+    if (AP_Notify::flag_is_set(AP_Notify::Flag::TEMP_CAL_RUNNING) != flags.temp_cal_running) {
+        if (AP_Notify::flag_is_set(AP_Notify::Flag::TEMP_CAL_RUNNING)) {
             play_tone(AP_NOTIFY_TONE_QUIET_CALIBRATING_CTS);
             play_tone(AP_NOTIFY_TONE_QUIET_POS_FEEDBACK);
-    }
-    if (AP_Notify::event_triggered(AP_Notify::Event::FLAG_CHANGED_TEMP_CAL_RUNNING_OFF)) {
+        } else {
             if (_cont_tone_playing == AP_NOTIFY_TONE_QUIET_CALIBRATING_CTS) {
                 stop_cont_tone();
             }
+        }
     }
-
+    flags.temp_cal_running = AP_Notify::flag_is_set(AP_Notify::Flag::TEMP_CAL_RUNNING);
+    
     // don't play other tones if cal is running
     if (AP_Notify::flag_is_set(AP_Notify::Flag::COMPASS_CAL_RUNNING) ||
         AP_Notify::flag_is_set(AP_Notify::Flag::TEMP_CAL_RUNNING)) {
@@ -257,15 +267,12 @@ void AP_ToneAlarm::update()
     }
 
     // notify the user when autotune or mission completes
-    if (armed &&
-        (AP_Notify::event_triggered(AP_Notify::Event::AUTOTUNE_COMPLETE) ||
-         AP_Notify::event_triggered(AP_Notify::Event::MISSION_COMPLETE))) {
+    if (AP_Notify::flag_is_set(AP_Notify::Flag::ARMED) && (AP_Notify::event_triggered(AP_Notify::Event::AUTOTUNE_COMPLETE) || AP_Notify::event_triggered(AP_Notify::Event::MISSION_COMPLETE))) {
         play_tone(AP_NOTIFY_TONE_LOUD_READY_OR_FINISHED);
     }
 
     //notify the user when autotune fails
-    if (AP_Notify::flag_is_set(AP_Notify::Flag::ARMED) &&
-        (AP_Notify::event_triggered(AP_Notify::Event::AUTOTUNE_FAILED))) {
+    if (AP_Notify::flag_is_set(AP_Notify::Flag::ARMED) && (AP_Notify::event_triggered(AP_Notify::Event::AUTOTUNE_FAILED))) {
         play_tone(AP_NOTIFY_TONE_LOUD_NEG_FEEDBACK);
     }
 
@@ -276,7 +283,7 @@ void AP_ToneAlarm::update()
 
     // notify the user when their mode change was successful
     if (AP_Notify::event_triggered(AP_Notify::Event::USER_MODE_CHANGE)) {
-        if (armed) {
+        if (AP_Notify::flag_is_set(AP_Notify::Flag::ARMED)) {
             play_tone(AP_NOTIFY_TONE_LOUD_NEU_FEEDBACK);
         } else {
             play_tone(AP_NOTIFY_TONE_QUIET_NEU_FEEDBACK);
@@ -285,7 +292,7 @@ void AP_ToneAlarm::update()
 
     // notify the user when their mode change failed
     if (AP_Notify::event_triggered(AP_Notify::Event::USER_MODE_CHANGE_FAILED)) {
-        if (armed) {
+        if (AP_Notify::flag_is_set(AP_Notify::Flag::ARMED)) {
             play_tone(AP_NOTIFY_TONE_LOUD_NEG_FEEDBACK);
         } else {
             play_tone(AP_NOTIFY_TONE_QUIET_NEG_FEEDBACK);
@@ -303,102 +310,121 @@ void AP_ToneAlarm::update()
     }
 
     // notify the user when RC contact is lost
-    if (AP_Notify::event_triggered(AP_Notify::Event::FLAG_CHANGED_RADIO_FAILSAFE_ON)) {
+    if (flags.failsafe_radio != AP_Notify::flag_is_set(AP_Notify::Flag::RADIO_FAILSAFE)) {
+        flags.failsafe_radio = AP_Notify::flag_is_set(AP_Notify::Flag::RADIO_FAILSAFE);
+        if (flags.failsafe_radio) {
             // armed case handled by events.failsafe_mode_change
-            if (!armed) {
+            if (!AP_Notify::flag_is_set(AP_Notify::Flag::ARMED)) {
                 play_tone(AP_NOTIFY_TONE_QUIET_NEG_FEEDBACK);
             }
-    }
-    if (AP_Notify::event_triggered(AP_Notify::Event::FLAG_CHANGED_RADIO_FAILSAFE_OFF)) {
-            if (armed) {
+        } else {
+            if (AP_Notify::flag_is_set(AP_Notify::Flag::ARMED)) {
                 play_tone(AP_NOTIFY_TONE_LOUD_POS_FEEDBACK);
             } else {
                 play_tone(AP_NOTIFY_TONE_QUIET_POS_FEEDBACK);
             }
+        }
     }
 
     // notify the user when GCS failsafe is triggered
-    if (AP_Notify::event_triggered(AP_Notify::Event::FLAG_CHANGED_GCS_FAILSAFE_ON)) {
+    if (flags.failsafe_gcs != AP_Notify::flag_is_set(AP_Notify::Flag::GCS_FAILSAFE)) {
+        flags.failsafe_gcs = AP_Notify::flag_is_set(AP_Notify::Flag::GCS_FAILSAFE);
+        if (flags.failsafe_gcs) {
             // armed case handled by events.failsafe_mode_change
-            if (!armed) {
+            if (!AP_Notify::flag_is_set(AP_Notify::Flag::ARMED)) {
                 play_tone(AP_NOTIFY_TONE_QUIET_NEG_FEEDBACK);
             }
-    }
-    if (AP_Notify::event_triggered(AP_Notify::Event::FLAG_CHANGED_GCS_FAILSAFE_OFF)) {
-            if (armed) {
+        } else {
+            if (AP_Notify::flag_is_set(AP_Notify::Flag::ARMED)) {
                 play_tone(AP_NOTIFY_TONE_LOUD_POS_FEEDBACK);
             } else {
                 play_tone(AP_NOTIFY_TONE_QUIET_POS_FEEDBACK);
             }
+        }
     }
 
     // notify the user when pre_arm checks are passing
-    if (AP_Notify::event_triggered(AP_Notify::Event::FLAG_CHANGED_PRE_ARMS_OK_ON)) {
+    if (flags.pre_arm_check != AP_Notify::flag_is_set(AP_Notify::Flag::PRE_ARMS_OK)) {
+        flags.pre_arm_check = AP_Notify::flag_is_set(AP_Notify::Flag::PRE_ARMS_OK);
+        if (flags.pre_arm_check) {
             play_tone(AP_NOTIFY_TONE_QUIET_READY_OR_FINISHED);
             _have_played_ready_tone = true;
-    }
-    if (AP_Notify::event_triggered(AP_Notify::Event::FLAG_CHANGED_PRE_ARMS_OK_OFF)) {
+        } else {
             // only play sad tone if we've ever played happy tone:
             if (_have_played_ready_tone) {
                 play_tone(AP_NOTIFY_TONE_QUIET_NOT_READY_OR_NOT_FINISHED);
             }
+        }
     }
 
     // check if arming status has changed
-    if (AP_Notify::event_triggered(AP_Notify::Event::FLAG_CHANGED_ARMED_ON)) {
+    if (flags.armed != AP_Notify::flag_is_set(AP_Notify::Flag::ARMED)) {
+        flags.armed = AP_Notify::flag_is_set(AP_Notify::Flag::ARMED);
+        if (flags.armed) {
             // arming tune
             play_tone(AP_NOTIFY_TONE_QUIET_ARMING_WARNING);
-    }
-    if (AP_Notify::event_triggered(AP_Notify::Event::FLAG_CHANGED_ARMED_OFF)) {
+        } else {
             // disarming tune
             play_tone(AP_NOTIFY_TONE_QUIET_NEU_FEEDBACK);
-            if (!AP_Notify::flag_is_set(AP_Notify::Flag::LEAK_DETECTED)) {
+            if (!flags.leak_detected) {
                 stop_cont_tone();
             }
+        }
     }
 
     // check if battery status has changed
-    if (AP_Notify::event_triggered(AP_Notify::Event::FLAG_CHANGED_BATTERY_FAILSAFE_ON)) {
+    if (flags.failsafe_battery != AP_Notify::flag_is_set(AP_Notify::Flag::BATTERY_FAILSAFE)) {
+        flags.failsafe_battery = AP_Notify::flag_is_set(AP_Notify::Flag::BATTERY_FAILSAFE);
+        if (flags.failsafe_battery) {
             // battery warning tune
             play_tone(AP_NOTIFY_TONE_LOUD_BATTERY_ALERT_CTS);
+        }
     }
 
     // check parachute release
-    if (AP_Notify::event_triggered(AP_Notify::Event::FLAG_CHANGED_PARACHUTE_RELEASED_ON)) {
+    if (flags.parachute_release != AP_Notify::flag_is_set(AP_Notify::Flag::PARACHUTE_RELEASED)) {
+        flags.parachute_release = AP_Notify::flag_is_set(AP_Notify::Flag::PARACHUTE_RELEASED);
+        if (flags.parachute_release) {
             // parachute release warning tune
             play_tone(AP_NOTIFY_TONE_LOUD_ATTENTION_NEEDED);
+        }
     }
 
     // lost vehicle tone
-    if (AP_Notify::event_triggered(AP_Notify::Event::FLAG_CHANGED_VEHICLE_LOST_ON)) {
+    if (flags.vehicle_lost != AP_Notify::flag_is_set(AP_Notify::Flag::VEHICLE_LOST)) {
+        flags.vehicle_lost = AP_Notify::flag_is_set(AP_Notify::Flag::VEHICLE_LOST);
+        if (flags.vehicle_lost) {
             play_tone(AP_NOTIFY_TONE_LOUD_VEHICLE_LOST_CTS);
-    }
-    if (AP_Notify::event_triggered(AP_Notify::Event::FLAG_CHANGED_VEHICLE_LOST_OFF)) {
+        } else {
             stop_cont_tone();
+        }
     }
 
     // waiting to be thrown vehicle tone
-    if (AP_Notify::event_triggered(AP_Notify::Event::FLAG_CHANGED_WAITING_FOR_THROW_ON)) {
+    if (flags.waiting_for_throw != AP_Notify::flag_is_set(AP_Notify::Flag::WAITING_FOR_THROW)) {
+        flags.waiting_for_throw = AP_Notify::flag_is_set(AP_Notify::Flag::WAITING_FOR_THROW);
+        if (flags.waiting_for_throw) {
             play_tone(AP_NOTIFY_TONE_WAITING_FOR_THROW);
-    }
-    if (AP_Notify::event_triggered(AP_Notify::Event::FLAG_CHANGED_WAITING_FOR_THROW_OFF)) {
+        } else {
             stop_cont_tone();
+        }
     }
 
-    if (AP_Notify::event_triggered(AP_Notify::Event::FLAG_CHANGED_LEAK_DETECTED_ON)) {
+    if (flags.leak_detected != AP_Notify::flag_is_set(AP_Notify::Flag::LEAK_DETECTED)) {
+        flags.leak_detected = AP_Notify::flag_is_set(AP_Notify::Flag::LEAK_DETECTED);
+        if (flags.leak_detected) {
             play_tone(AP_NOTIFY_TONE_LEAK_DETECTED);
-    }
-    if (AP_Notify::event_triggered(AP_Notify::Event::FLAG_CHANGED_LEAK_DETECTED_OFF)) {
+        } else {
             stop_cont_tone();
+        }
     }
 
     if (AP_Notify::event_triggered(AP_Notify::Event::TUNE_STARTED)) {
         play_tone(AP_NOTIFY_TONE_TUNING_START);
     }
-    uint8_t tune_next = AP_Notify::get_tune_next();
-    if (tune_next) {
+    if (AP_Notify::get_tune_next()) {
         // signify which parameter in the set is starting
-        play_tone(AP_NOTIFY_TONE_LOUD_1 + tune_next - 1);
+        play_tone(AP_NOTIFY_TONE_LOUD_1 + (AP_Notify::get_tune_next()-1));
         AP_Notify::set_tune_next(0);
     }
     if (AP_Notify::event_triggered(AP_Notify::Event::TUNE_SAVE)) {
@@ -409,8 +435,11 @@ void AP_ToneAlarm::update()
     }
 
     // notify the user when ekf failsafe is triggered
-    if (AP_Notify::event_triggered(AP_Notify::Event::FLAG_CHANGED_EKF_FAILSAFE_ON)) {
-        play_tone(AP_NOTIFY_TONE_EKF_ALERT);
+    if (flags.failsafe_ekf != AP_Notify::flag_is_set(AP_Notify::Flag::EKF_FAILSAFE)) {
+        flags.failsafe_ekf = AP_Notify::flag_is_set(AP_Notify::Flag::EKF_FAILSAFE);
+        if (flags.failsafe_ekf) {
+            play_tone(AP_NOTIFY_TONE_EKF_ALERT);
+        }
     }
 }
 
