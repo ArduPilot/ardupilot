@@ -56,7 +56,7 @@ public:
     void set_throttle_mix_max(float ratio) override { _throttle_rpy_mix_desired = _thr_mix_max; }
 
     // Returns true if throttle mix is near minimum (i.e., attitude control is deprioritised)
-    bool is_throttle_mix_min() const override { return (_throttle_rpy_mix < 1.25f*_thr_mix_min); }
+    bool is_throttle_mix_min() const override WARN_IF_UNUSED { return (_throttle_rpy_mix < 1.25f*_thr_mix_min); }
 
     // run lowest level body-frame rate controller and send outputs to the motors
     void rate_controller_run() override;
