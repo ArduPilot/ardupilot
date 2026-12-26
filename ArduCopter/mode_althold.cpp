@@ -7,7 +7,7 @@
  */
 
 // althold_init - initialise althold controller
-bool ModeAltHold::init(bool ignore_checks)
+void ModeAltHold::enter()
 {
 
     // initialise the vertical position controller
@@ -18,8 +18,6 @@ bool ModeAltHold::init(bool ignore_checks)
     // set vertical speed and acceleration limits
     pos_control->D_set_max_speed_accel_m(get_pilot_speed_dn_ms(), get_pilot_speed_up_ms(), get_pilot_accel_D_mss());
     pos_control->D_set_correction_speed_accel_m(get_pilot_speed_dn_ms(), get_pilot_speed_up_ms(), get_pilot_accel_D_mss());
-
-    return true;
 }
 
 // althold_run - runs the althold controller

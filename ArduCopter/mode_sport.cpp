@@ -7,7 +7,7 @@
  */
 
 // sport_init - initialise sport controller
-bool ModeSport::init(bool ignore_checks)
+void ModeSport::enter()
 {
     // set vertical speed and acceleration limits
     pos_control->D_set_max_speed_accel_m(get_pilot_speed_dn_ms(), get_pilot_speed_up_ms(), get_pilot_accel_D_mss());
@@ -17,8 +17,6 @@ bool ModeSport::init(bool ignore_checks)
     if (!pos_control->D_is_active()) {
         pos_control->D_init_controller();
     }
-
-    return true;
 }
 
 // sport_run - runs the sport controller
