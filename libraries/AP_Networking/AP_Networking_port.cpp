@@ -380,6 +380,10 @@ bool AP_Networking::Port::send_receive(void)
                 uint32_t src_addr = 0;
                 uint16_t src_port = 0;
                 accept = sock->last_recv_address(src_addr, src_port) && (src_addr == ip.get_uint32());
+            } else if (type == NetworkPortType::UDP_SERVER) {
+                uint32_t src_addr = 0;
+                uint16_t src_port = 0;
+                accept = sock->last_recv_address(src_addr, src_port) && udp_server_accept(src_addr, src_port);
             }
             if (accept) {
                 WITH_SEMAPHORE(sem);
@@ -390,31 +394,6 @@ bool AP_Networking::Port::send_receive(void)
                 rx_stats_bytes += ret;
 
                 active = true;
-                have_received = true;
-            }
-        }
-    }
-
-    if (type == NetworkPortType::UDP_SERVER && have_received) {
-        // connect the socket to the last receive address if we have one
-        uint32_t last_addr = 0;
-        uint16_t last_port = 0;
-        if (sock->last_recv_address(last_addr, last_port)) {
-            // we might be disconnected and want to reconnect to a different address/port
-            // if we haven't received anything for a while
-            bool maybe_disconnected = (AP_HAL::millis() - last_udp_srv_recv_time_ms) > 3000 &&
-                                      ((last_addr != last_udp_connect_address) || (last_port != last_udp_connect_port));
-            if (maybe_disconnected || !connected) {
-                char last_addr_str[IP4_STR_LEN];
-                sock->inet_addr_to_str(last_addr, last_addr_str, sizeof(last_addr_str));
-                GCS_SEND_TEXT(MAV_SEVERITY_INFO, "UDP[%u]: connected to %s:%u", unsigned(state.idx), last_addr_str, unsigned(last_port));
-                connected = true;
-                last_udp_connect_address = last_addr;
-                last_udp_connect_port = last_port;
-            }
-            // if we received something from the same address, reset the timer
-            if (((last_addr == last_udp_connect_address) && (last_port == last_udp_connect_port))) {
-                last_udp_srv_recv_time_ms = AP_HAL::millis();
             }
         }
     }
@@ -482,6 +461,42 @@ bool AP_Networking::Port::send_receive(void)
     }
 
     return active;
+}
+
+/*
+  a UDP Server port talks to one client at a time, the one replies are
+  sent to.  Accept a packet from that client, or from a new one once
+  the current client has been silent for more than 3 seconds.  Packets
+  from anyone else are dropped, as replies to them would go to the
+  current client
+ */
+bool AP_Networking::Port::udp_server_accept(uint32_t addr, uint16_t port_in)
+{
+    const uint32_t now_ms = AP_HAL::millis();
+    if (!connected || addr != last_udp_connect_address || port_in != last_udp_connect_port) {
+        if (connected && now_ms - last_udp_srv_recv_time_ms <= 3000) {
+            if ((addr != last_udp_ignored_address || port_in != last_udp_ignored_port) &&
+                (last_udp_ignored_ms == 0 || now_ms - last_udp_ignored_ms > 5000)) {
+                // say which sender is being ignored, to help find a lost
+                // one-way feed, at most once every 5 seconds
+                char addr_str[IP4_STR_LEN];
+                sock->inet_addr_to_str(addr, addr_str, sizeof(addr_str));
+                GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "UDP[%u]: ignoring %s:%u, port in use", unsigned(state.idx), addr_str, unsigned(port_in));
+                last_udp_ignored_address = addr;
+                last_udp_ignored_port = port_in;
+                last_udp_ignored_ms = now_ms;
+            }
+            return false;
+        }
+        char addr_str[IP4_STR_LEN];
+        sock->inet_addr_to_str(addr, addr_str, sizeof(addr_str));
+        GCS_SEND_TEXT(MAV_SEVERITY_INFO, "UDP[%u]: connected to %s:%u", unsigned(state.idx), addr_str, unsigned(port_in));
+        connected = true;
+        last_udp_connect_address = addr;
+        last_udp_connect_port = port_in;
+    }
+    last_udp_srv_recv_time_ms = now_ms;
+    return true;
 }
 
 /*

@@ -309,12 +309,15 @@ private:
         bool is_udp_client_unicast;  // only meaningful when type == UDP_CLIENT, set in udp_client_loop()
         uint32_t last_udp_connect_address;
         uint16_t last_udp_connect_port;
-        bool have_received;
+        uint32_t last_udp_ignored_address;
+        uint16_t last_udp_ignored_port;
+        uint32_t last_udp_ignored_ms;
         bool close_on_recv_error;
         bool tcp_writes_enabled;
         uint32_t last_udp_srv_recv_time_ms;
 
         void tcp_disconnect(const char *reason);
+        bool udp_server_accept(uint32_t addr, uint16_t port_in);
 
         // statistics
         uint32_t tx_stats_bytes;
