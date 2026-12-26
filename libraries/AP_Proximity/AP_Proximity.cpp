@@ -30,6 +30,7 @@
 #include "AP_Proximity_DroneCAN.h"
 #include "AP_Proximity_Scripting.h"
 #include "AP_Proximity_LD06.h"
+#include "AP_Proximity_VL53L7CX.h"
 #include "AP_Proximity_MR72_CAN.h"
 
 
@@ -257,6 +258,12 @@ void AP_Proximity::init()
         case Type::AirSimSITL:
             state[instance].instance = instance;
             drivers[instance] = NEW_NOTHROW AP_Proximity_AirSimSITL(*this, state[instance], params[instance]);
+            break;
+#endif
+#if AP_PROXIMITY_VL53L7CX_ENABLED
+        case Type::VL53L7CX:
+            state[instance].instance = instance;
+            drivers[instance] = NEW_NOTHROW AP_Proximity_VL53L7CX(*this, state[instance], params[instance]);
             break;
 #endif
 #if AP_PROXIMITY_LD06_ENABLED

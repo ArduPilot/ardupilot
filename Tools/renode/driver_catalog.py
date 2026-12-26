@@ -711,6 +711,26 @@ ATTACHABLE_DEVICES = {
             ('PRX{instance}_TYPE', 16),
         ),
     },
+    'vl53l7cx-proximity': {
+        'name': 'ST VL53L7CX 8x8 multizone I2C proximity sensor',
+        'category': 'Proximity',
+        'bus': 'i2c',
+        'model': 'Sensors.AP_VL53L7CX',
+        'address': 0x29,
+        'driver': 'AP_Proximity/AP_Proximity_VL53L7CX.cpp',
+        'feature': 'AP_PROXIMITY_VL53L7CX_ENABLED',
+        'coverage': COVERAGE_DYNAMIC,
+        'hotplug': 'boot-probe',
+        'physics': {
+            'source': 'rangefinder',
+            'property': 'RangefinderIndex',
+            'count': 10,
+        },
+        'parameters': (
+            ('PRX{instance}_TYPE', 19),
+            ('PRX{instance}_ADDR', 0x29),
+        ),
+    },
     'nmea-airspeed': {
         'name': 'NMEA water-speed sensor',
         'category': 'Airspeed',
@@ -2724,6 +2744,24 @@ DRIVER_PROBE_PROFILES = {
             },
         ),
     },
+    'matekh743-vl53l7cx-proximity': {
+        'board': 'MatekH743',
+        'vehicle': 'arducopter',
+        'build_target': 'copter',
+        'defaults': 'Tools/renode/tests/MatekH743-vl53l7cx-proximity.parm',
+        'extra_hwdef': 'Tools/renode/tests/MatekH743-vl53l7cx-proximity.hwdef',
+        'devices': (
+            {
+                'device': 'vl53l7cx-proximity',
+                'port': 'I2C0',
+                'instance': 1,
+                'assertions': (
+                    'stable-values', 'stepped-values',
+                    'output-suppression-recovery',
+                ),
+            },
+        ),
+    },
     'matekh743-nmea-airspeed': {
         'board': 'MatekH743',
         'vehicle': 'ardurover',
@@ -4312,6 +4350,7 @@ I2C_SOURCE_CLASSIFICATIONS = {
     'AP_Notify/PCA9685LED_I2C.cpp': 'device',
     'AP_Notify/ToshibaLED_I2C.cpp': 'device',
     'AP_OpticalFlow/AP_OpticalFlow_PX4Flow.cpp': 'device',
+    'AP_Proximity/AP_Proximity_VL53L7CX.cpp': 'device',
     'AP_RangeFinder/AP_RangeFinder.cpp': 'frontend',
     'AP_RangeFinder/AP_RangeFinder_Benewake_TFS20L.cpp': 'device',
     'AP_RangeFinder/AP_RangeFinder_LightWare_GRF_I2C.cpp': 'device',

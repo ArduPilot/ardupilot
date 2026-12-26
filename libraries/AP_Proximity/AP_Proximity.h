@@ -95,6 +95,9 @@ public:
 #if AP_PROXIMITY_HEXSOONRADAR_ENABLED
         Hexsoon_Radar = 18,
 #endif
+#if AP_PROXIMITY_VL53L7CX_ENABLED
+        VL53L7CX = 19,
+#endif
     };
 
     enum class Status {
