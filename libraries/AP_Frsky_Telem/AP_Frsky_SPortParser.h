@@ -27,7 +27,7 @@ class AP_Frsky_SPortParser
 public:
 
     // packet parser helpers
-    bool process_byte(AP_Frsky_SPort::sport_packet_t &sport_packet, const uint8_t data);
+    bool process_byte(AP_Frsky_SPort::sport_packet_t &sport_packet, const uint8_t data) WARN_IF_UNUSED;
 
 private:
     enum class ParseState : uint8_t {
@@ -44,8 +44,8 @@ private:
         ParseState state;
     } _parse_state;
 
-    bool should_process_packet(const uint8_t *packet, bool discard_duplicates);
-    bool get_packet(AP_Frsky_SPort::sport_packet_t &sport_packet, bool discard_duplicates);
+    bool should_process_packet(const uint8_t *packet, bool discard_duplicates) WARN_IF_UNUSED;
+    bool get_packet(AP_Frsky_SPort::sport_packet_t &sport_packet, bool discard_duplicates) WARN_IF_UNUSED;
 };
 
 #endif  // AP_FRSKY_SPORT_TELEM_ENABLED
