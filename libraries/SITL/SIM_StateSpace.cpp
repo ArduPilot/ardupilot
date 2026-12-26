@@ -42,7 +42,7 @@
   Xa1s, Yb1s - aircraft longitudinal and lateral axis rotor flapping derivatives
   Ma1s, Lb1s - aircraft pitch and roll axis rotor flapping derivatives
   Mfb1s, Lfa1s- rotor pitch and roll axis coupling derivative
-  Mfln, Mflt, Lfln, Lflt - rotor control input derivatives
+  Mflg, Mflt, Lflg, Lflt - rotor control input derivatives
   tf - rotor flapping time constant
 
   multirotor specific terms
@@ -68,7 +68,10 @@ equations for lagged control inputs for modeling motor response
 The Helicopter state space equations of motion are given below
 
 the helicopter can be modeled in two ways however any combination of these models could be used as the equations
-in the code include all of the terms from both model methods for modeling a helicopter
+in the code include all of the terms from both model methods for modeling a helicopter.  Regardless of the model used,
+a flapping time, tf, constant must be provided for the helicopter model to work correctly.  The flapping time constant is 
+used to model the rotor dynamics and if this is unknown for the the helicopter being modeled then 50 milliseconds would 
+be a reasonable estimate.
 
 Without a rotor model
     roll accel = Lu * u + Lv * v + Lq * q + Lp * p + Lr * r + Llon * _pitch_in + Llat * _roll_in
@@ -88,8 +91,8 @@ With a rotor model
     longitudinal accel = Xu * u + Xa1s * a1s
     vertical accel = Zcol * (_coll_in - hover coll) - 9.81 + Zw * w
 
-    b1s_dot = - p - b1s / tf +  (Lfa1s * a1s + Lflt * roll_in + Lfln * pitch_in) / tf
-    a1s_dot = - q - a1s / tf + (Mfb1s * b1s + Mflt * roll_in + Mfln * pitch_in) / tf
+    b1s_dot = - p - b1s / tf +  (Lfa1s * a1s + Lflt * roll_in + Lflg * pitch_in) / tf
+    a1s_dot = - q - a1s / tf + (Mfb1s * b1s + Mflt * roll_in + Mflg * pitch_in) / tf
 
 */
 
@@ -237,11 +240,11 @@ void StateSpace::update(const struct sitl_input &input)
             update_rotor_dynamics(gyro, ctrl_pos, _tpp_angle, dt);
 
             // rotational acceleration, in rad/s/s, in body frame
-            rot_accel.x = _tpp_angle.x * model.Lb1s + model.Lu * velocity_air_bf.x + model.Lv * velocity_air_bf.y + model.Llon * _pitch_in + model.Llat * _roll_in + model.Lq * gyro.y + model.Lp * gyro.x;
+            rot_accel.x = _tpp_angle.x * model.Lb1s + model.Lu * velocity_air_bf.x + model.Lv * velocity_air_bf.y + model.Llon * _pitch_in + model.Llat * _roll_in + model.Lq * gyro.y + model.Lp * gyro.x + model.Lr * gyro.z;
             rot_accel.y = _tpp_angle.y * model.Ma1s + model.Mu * velocity_air_bf.x + model.Mv * velocity_air_bf.y + model.Mlon * _pitch_in + model.Mlat * _roll_in + model.Mq * gyro.y + model.Mp * gyro.x;
             rot_accel.z = model.Nv * velocity_air_bf.y + model.Nr * gyro.z + sq(rpm[0]/model.nominal_rpm) * model.Nped * _yaw_in + model.Nw * velocity_air_bf.z + sq(rpm[0]/model.nominal_rpm) * model.Ncol * (_coll_in - hover_coll);
 
-            float lateral_y_thrust = model.Yb1s * _tpp_angle.x + model.Yv * velocity_air_bf.y + model.Yp * gyro.x - model.hover_lean * 0.01745 * GRAVITY_MSS + model.Ylat * _roll_in;
+            float lateral_y_thrust = model.Yb1s * _tpp_angle.x + model.Yv * velocity_air_bf.y + model.Yp * gyro.x + model.Yr * gyro.z - model.hover_lean * 0.01745 * GRAVITY_MSS + model.Ylat * _roll_in;
             float lateral_x_thrust = model.Xa1s * _tpp_angle.y + model.Xu * velocity_air_bf.x + model.Xlon * _pitch_in;
             float vertical_thrust = (model.Zcol * (_coll_in - hover_coll) - GRAVITY_MSS) * sq(rpm[0]/model.nominal_rpm) + velocity_air_bf.z * model.Zw;
             accel_body = Vector3f(lateral_x_thrust, lateral_y_thrust, vertical_thrust);
@@ -595,6 +598,14 @@ void StateSpace::load_frame_params(const char *model_json)
     }
 
     delete obj;
+
+    if (frame_type == HELI_FRAME && model.nominal_rpm <= 0.0f) {
+        AP_HAL::panic("Invalid nominal_rpm for heli frame: %s", model_json);
+    }
+
+    if (frame_type == HELI_FRAME && model.tf <= 0.0f) {
+        AP_HAL::panic("Invalid flapping time constant for heli frame: %s", model_json);
+    }
 
     ::printf("Loaded model params from %s\n", fname);
     free(fname);
