@@ -6556,6 +6556,54 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.set_parameter("SIM_FLOW_OFS_X", 0)
         self.disarm_vehicle(force=True)
 
+    def OpticalFlowPosOffsetLowHeight(self):
+        '''flow sensor offset larger than the height estimate must not invert the flow fusion'''
+        # the flow sensor is mounted 0.5m below the IMU. The rangefinder is level with the IMU
+        self.set_parameters({
+            "SIM_FLOW_ENABLE": 1,
+            "FLOW_TYPE": 10,
+            "FLOW_POS_Z": 0.5,
+            "SIM_FLOW_POS_Z": 0.5,
+            "SIM_GPS1_ENABLE": 0,
+            "SURFTRAK_MODE": 0,  # don't climb in response to the low rangefinder
+        })
+        self.configure_EKFs_to_use_optical_flow_instead_of_GPS()
+        self.set_analog_rangefinder_parameters()
+        self.reboot_sitl()
+        self.wait_ready_to_arm(require_absolute=False, timeout=120)
+        self.takeoff(altitude_min=5, mode='ALT_HOLD', require_absolute=False, takeoff_throttle=1700)
+        self.change_mode('GUIDED')
+        self.send_position_target_local_ned(0, 0, 2.0)
+        self.wait_altitude(1.7, 2.3, relative=True, minimum_duration=3, timeout=90)
+        self.hover()
+        self.change_mode('ALT_HOLD')
+
+        # the rangefinder now reads low, so the EKF comes to believe that the IMU is closer to
+        # the ground than the length of the flow sensor offset
+        self.context_collect('STATUSTEXT')
+        self.set_parameter("SIM_SONAR_OFFSET", -1.8)
+        self.delay_sim_time(35, "terrain estimate to follow the rangefinder")
+        if self.statustext_in_collections("stopped aiding"):
+            raise NotAchievedException("EKF stopped aiding while hovering")
+
+        # the wrong height scales the velocity estimate but must not reverse it
+        self.context_set_message_rate_hz('SIM_STATE', 10)
+        self.set_rc(2, 1400)
+        tstart = self.get_sim_time()
+        while self.get_sim_time_cached() - tstart < 15:
+            truth = self.assert_receive_message('SIM_STATE', timeout=5)
+            est = self.assert_receive_message('LOCAL_POSITION_NED', timeout=5)
+            speed = math.hypot(truth.vn, truth.ve)
+            if speed < 1:
+                continue
+            est_along_track = (est.vx * truth.vn + est.vy * truth.ve) / speed
+            self.progress(f"true speed={speed:.2f} estimate along track={est_along_track:.2f}")
+            if est_along_track < -0.2:
+                raise NotAchievedException(
+                    f"EKF velocity is reversed: true speed={speed:.2f} estimate along track={est_along_track:.2f}")
+        self.set_rc(2, 1500)
+        self.disarm_vehicle(force=True)
+
     def OpticalFlowCalibration(self):
         '''test optical flow calibration'''
         ex = None
@@ -24045,6 +24093,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.OpticalFlow,
             self.OpticalFlowLimits,
             self.OpticalFlowFocusAlt,
+            self.OpticalFlowPosOffsetLowHeight,
             self.OpticalFlowQuality,
             self.OpticalFlowTiltNoTimeout,
             self.OpticalFlowTiltTurnRecovery,
