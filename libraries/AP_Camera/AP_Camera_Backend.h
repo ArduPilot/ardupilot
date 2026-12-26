@@ -40,7 +40,7 @@ public:
     enum class Option : uint8_t {
         RecordWhileArmed = (1 << 0U)
     };
-    bool option_is_enabled(Option option) const {
+    bool option_is_enabled(Option option) const WARN_IF_UNUSED {
         return (_params.options & (uint8_t)option) != 0;
     }
 
@@ -51,7 +51,7 @@ public:
     virtual void update();
 
     // return true if healthy
-    virtual bool healthy() const { return true; }
+    virtual bool healthy() const WARN_IF_UNUSED { return true; }
 
     // momentary switch to change camera between picture and video modes
     virtual void cam_mode_toggle() {}
@@ -67,21 +67,21 @@ public:
     void stop_capture();
 
     // entry point to actually take a picture.  returns true on success
-    virtual bool trigger_pic() = 0;
+    virtual bool trigger_pic() WARN_IF_UNUSED = 0;
 
     // start or stop video recording.  returns true on success
     // set start_recording = true to start record, false to stop recording
-    virtual bool record_video(bool start_recording) { return false; }
+    virtual bool record_video(bool start_recording) WARN_IF_UNUSED { return false; }
 
     // Non-MAVLink cameras expose a single stream. Keep the legacy API for
     // missions, scripting and automatic recording.
-    virtual bool record_video_stream(bool start_recording, uint8_t stream_id, float status_frequency)
+    virtual bool record_video_stream(bool start_recording, uint8_t stream_id, float status_frequency) WARN_IF_UNUSED
     {
         return stream_id <= 1 && record_video(start_recording);
     }
 
     // set zoom specified as a rate or percentage
-    virtual bool set_zoom(ZoomType zoom_type, float zoom_value) { return false; }
+    virtual bool set_zoom(ZoomType zoom_type, float zoom_value) WARN_IF_UNUSED { return false; }
 
     // set focus specified as rate, percentage or auto
     // focus in = -1, focus hold = 0, focus out = 1
@@ -90,14 +90,14 @@ public:
     // set tracking to none, point or rectangle (see TrackingType enum)
     // if POINT only p1 is used, if RECTANGLE then p1 is top-left, p2 is bottom-right
     // p1,p2 are in range 0 to 1.  0 is left or top, 1 is right or bottom
-    virtual bool set_tracking(TrackingType tracking_type, const Vector2f& p1, const Vector2f& p2) { return false; }
+    virtual bool set_tracking(TrackingType tracking_type, const Vector2f& p1, const Vector2f& p2) WARN_IF_UNUSED { return false; }
 
     // set camera lens as a value from 0 to 5
-    virtual bool set_lens(uint8_t lens) { return false; }
+    virtual bool set_lens(uint8_t lens) WARN_IF_UNUSED { return false; }
 
 #if AP_CAMERA_SET_CAMERA_SOURCE_ENABLED
     // set_camera_source is functionally the same as set_lens except primary and secondary lenses are specified by type
-    virtual bool set_camera_source(AP_Camera::CameraSource primary_source, AP_Camera::CameraSource secondary_source) { return false; }
+    virtual bool set_camera_source(AP_Camera::CameraSource primary_source, AP_Camera::CameraSource secondary_source) WARN_IF_UNUSED { return false; }
 #endif
 
     // get camera image horizontal or vertical field of view in degrees.  returns 0 if unknown
@@ -124,7 +124,7 @@ public:
 
 #if AP_MAVLINK_MSG_VIDEO_STREAM_INFORMATION_ENABLED
     // Return false on insufficient TX space, retaining the next unsent index.
-    virtual bool send_video_stream_information(mavlink_channel_t chan, uint8_t &next_stream) const;
+    virtual bool send_video_stream_information(mavlink_channel_t chan, uint8_t &next_stream) const WARN_IF_UNUSED;
 #endif // AP_MAVLINK_MSG_VIDEO_STREAM_INFORMATION_ENABLED
 
 #if AP_CAMERA_INFO_FROM_SCRIPT_ENABLED
@@ -151,10 +151,10 @@ public:
 #if AP_CAMERA_SCRIPTING_ENABLED
     // accessor to allow scripting backend to retrieve state
     // returns true on success and cam_state is filled in
-    virtual bool get_state(AP_Camera::camera_state_t& cam_state) { return false; }
+    virtual bool get_state(AP_Camera::camera_state_t& cam_state) WARN_IF_UNUSED { return false; }
 
     // change camera settings not normally used by autopilot
-    virtual bool change_setting(CameraSetting setting, float value) { return false; }
+    virtual bool change_setting(CameraSetting setting, float value) WARN_IF_UNUSED { return false; }
 #endif
 
 protected:
