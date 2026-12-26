@@ -89,10 +89,10 @@ private:
 
     // passthrough WFQ scheduler
     // Text Generator
-    bool get_next_msg_chunk(void) override;
-    bool repeat_msg_chunk(void);
+    bool get_next_msg_chunk(void) override WARN_IF_UNUSED;
+    bool repeat_msg_chunk(void) WARN_IF_UNUSED;
     void send_msg_chunk(const MessageChunk& message);
-    bool is_packet_ready(uint8_t idx, bool queue_empty) override;
+    bool is_packet_ready(uint8_t idx, bool queue_empty) override WARN_IF_UNUSED;
     void process_packet(uint8_t idx) override;
     void adjust_packet_weight(bool queue_empty) override;
     // RxV + flight log data
@@ -124,7 +124,7 @@ private:
     void setup_wfq_scheduler(void) override;
 
      // get next telemetry data for external consumers of SPort data (internal function)
-    bool _get_telem_data(uint8_t* data);
+    bool _get_telem_data(uint8_t* data) WARN_IF_UNUSED;
 
     // all Spektrum telemtry packets are big-endian!
     PACKED UN_TELEMETRY _telem;

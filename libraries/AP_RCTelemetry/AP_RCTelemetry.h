@@ -57,7 +57,7 @@ public:
         }
         _scheduler.packet_min_period[slot] = min_period_ms;
     }
-    bool is_scheduler_entry_enabled(const uint8_t slot) const {
+    bool is_scheduler_entry_enabled(const uint8_t slot) const WARN_IF_UNUSED {
         if (slot >= TELEM_TIME_SLOT_MAX) {
             return false;
         }
@@ -84,7 +84,7 @@ public:
 protected:
     uint8_t run_wfq_scheduler(const bool use_shaper = true);
     // process a specific entry
-    bool process_scheduler_entry(const uint8_t slot );
+    bool process_scheduler_entry(const uint8_t slot ) WARN_IF_UNUSED;
     // set an entry in the scheduler table
     void set_scheduler_entry(uint8_t slot, uint32_t weight, uint32_t min_period_ms) {
         if (slot >= TELEM_TIME_SLOT_MAX) {
@@ -133,11 +133,11 @@ private:
 
     // passthrough WFQ scheduler
     virtual void setup_wfq_scheduler() = 0;
-    virtual bool get_next_msg_chunk(void) { return false; }
-    virtual bool is_packet_ready(uint8_t idx, bool queue_empty) { return true; }
+    virtual bool get_next_msg_chunk(void) WARN_IF_UNUSED { return false; }
+    virtual bool is_packet_ready(uint8_t idx, bool queue_empty) WARN_IF_UNUSED { return true; }
     virtual void process_packet(uint8_t idx) = 0;
     virtual void adjust_packet_weight(bool queue_empty) {};
-    bool check_scheduler_entry_time_constraints(const uint32_t now, uint8_t slot, const bool use_shaper) const {
+    bool check_scheduler_entry_time_constraints(const uint32_t now, uint8_t slot, const bool use_shaper) const WARN_IF_UNUSED {
         if (!use_shaper) {
             return true;
         }
