@@ -226,3 +226,13 @@
 #ifndef AP_MAVLINK_REBOOT_TO_ROM_BOOTLOADER_ENABLED
 #define AP_MAVLINK_REBOOT_TO_ROM_BOOTLOADER_ENABLED HAL_GCS_ENABLED
 #endif  // AP_MAVLINK_REBOOT_TO_ROM_BOOTLOADER_ENABLED
+
+// CODE_REMOVAL
+// ArduPilot can be commanded by a mission item with its "current" field
+// set to 2 (go to position) or 3 (change altitude only):
+// ArduPilot 4.8 warns if the functionality is used
+// ArduPilot 4.9 stops compiling support in by default
+// ArduPilot 4.10 removes the code entirely
+#ifndef HAL_GCS_GUIDED_MISSION_REQUESTS_ENABLED
+#define HAL_GCS_GUIDED_MISSION_REQUESTS_ENABLED AP_MISSION_ENABLED
+#endif  // HAL_GCS_GUIDED_MISSION_REQUESTS_ENABLED
