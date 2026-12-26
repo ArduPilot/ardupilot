@@ -78,13 +78,13 @@ private:
         ExpandingString *writebuf; // for upload
     } file[max_open_file];
 
-    bool token_seek(const struct rfile &r, const uint32_t data_ofs, struct cursor &c);
+    bool token_seek(const struct rfile &r, const uint32_t data_ofs, struct cursor &c) WARN_IF_UNUSED;
     uint8_t pack_param(const struct rfile &r, struct cursor &c, uint8_t *buf);
-    bool check_file_name(const char *fname);
+    bool check_file_name(const char *fname) WARN_IF_UNUSED;
 
     // finish uploading parameters
-    bool finish_upload(const rfile &r);
-    bool param_upload_parse(const rfile &r, bool apply, bool &need_retry);
+    bool finish_upload(const rfile &r) WARN_IF_UNUSED;
+    bool param_upload_parse(const rfile &r, bool apply, bool &need_retry) WARN_IF_UNUSED;
 };
 
 #endif  // AP_FILESYSTEM_PARAM_ENABLED

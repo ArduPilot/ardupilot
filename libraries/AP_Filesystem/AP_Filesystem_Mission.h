@@ -62,22 +62,22 @@ private:
         uint32_t last_op_ms;
     } file[max_open_file];
 
-    bool check_file_name(const char *fname, enum MAV_MISSION_TYPE &mtype);
+    bool check_file_name(const char *fname, enum MAV_MISSION_TYPE &mtype) WARN_IF_UNUSED;
 
     // get one item
-    bool get_item(uint32_t idx, enum MAV_MISSION_TYPE mtype, mavlink_mission_item_int_t &item) const;
+    bool get_item(uint32_t idx, enum MAV_MISSION_TYPE mtype, mavlink_mission_item_int_t &item) const WARN_IF_UNUSED;
 
     // get number of items
     uint32_t get_num_items(enum MAV_MISSION_TYPE mtype) const;
 
     // finish loading items
-    bool finish_upload(const rfile &r);
-    bool finish_upload_mission(const struct header &hdr, const rfile &r, const uint8_t *b);
-    bool finish_upload_fence(const struct header &hdr, const rfile &r, const uint8_t *b);
-    bool finish_upload_rally(const struct header &hdr, const rfile &r, const uint8_t *b);
+    bool finish_upload(const rfile &r) WARN_IF_UNUSED;
+    bool finish_upload_mission(const struct header &hdr, const rfile &r, const uint8_t *b) WARN_IF_UNUSED;
+    bool finish_upload_fence(const struct header &hdr, const rfile &r, const uint8_t *b) WARN_IF_UNUSED;
+    bool finish_upload_rally(const struct header &hdr, const rfile &r, const uint8_t *b) WARN_IF_UNUSED;
 
     // see if a block of memory is all zero
-    bool all_zero(const uint8_t *b, uint8_t size) const;
+    bool all_zero(const uint8_t *b, uint8_t size) const WARN_IF_UNUSED;
 };
 
 #endif  // AP_FILESYSTEM_MISSION_ENABLED

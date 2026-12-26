@@ -47,12 +47,12 @@ public:
     int64_t disk_space(const char *path) override;
 
     // set modification time on a file
-    bool set_mtime(const char *filename, const uint32_t mtime_sec) override;
+    bool set_mtime(const char *filename, const uint32_t mtime_sec) override WARN_IF_UNUSED;
 
-    bool retry_mount(void) override;
+    bool retry_mount(void) override WARN_IF_UNUSED;
     void unmount(void) override;
     // format flash.  This is async, monitor get_format_status for progress
-    bool format(void) override;
+    bool format(void) override WARN_IF_UNUSED;
     AP_Filesystem_Backend::FormatStatus get_format_status() const override;
 
     int _flashmem_read(lfs_block_t block, lfs_off_t off, void* buffer, lfs_size_t size);
@@ -108,8 +108,8 @@ private:
     uint32_t find_block_size_and_count();
     bool init_flash() WARN_IF_UNUSED;
     bool write_enable() WARN_IF_UNUSED;
-    bool is_busy();
-    bool mount_filesystem();
+    bool is_busy() WARN_IF_UNUSED;
+    bool mount_filesystem() WARN_IF_UNUSED;
     void send_command_addr(uint8_t command, uint32_t addr);
     void send_command_page(uint8_t command, uint32_t page);
     bool wait_until_device_is_ready() WARN_IF_UNUSED;

@@ -47,7 +47,7 @@ public:
     int64_t disk_space(const char *path) override;
 
     // set modification time on a file
-    bool set_mtime(const char *filename, const uint32_t mtime_sec) override;
+    bool set_mtime(const char *filename, const uint32_t mtime_sec) override WARN_IF_UNUSED;
 
     /*
       load a full file. Use delete to free the data

@@ -70,10 +70,10 @@ public:
     virtual int64_t disk_space(const char *path) { return 0; }
 
     // set modification time on a file
-    virtual bool set_mtime(const char *filename, const uint32_t mtime_sec) { return false; }
+    virtual bool set_mtime(const char *filename, const uint32_t mtime_sec) WARN_IF_UNUSED { return false; }
 
     // retry mount of filesystem if needed
-    virtual bool retry_mount(void) { return true; }
+    virtual bool retry_mount(void) WARN_IF_UNUSED { return true; }
 
     // unmount filesystem for reboot
     virtual void unmount(void) {}
@@ -87,7 +87,7 @@ public:
     };
 
     // format sdcard.  This is async, monitor get_format_status for progress
-    virtual bool format(void) { return false; }
+    virtual bool format(void) WARN_IF_UNUSED { return false; }
     virtual AP_Filesystem_Backend::FormatStatus get_format_status() const { return FormatStatus::NOT_STARTED; }
 
     /*
@@ -102,7 +102,7 @@ public:
 
 protected:
     // return true if file operations are allowed
-    bool file_op_allowed(void) const;
+    bool file_op_allowed(void) const WARN_IF_UNUSED;
 };
 
 
