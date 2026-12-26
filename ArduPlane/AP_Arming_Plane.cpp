@@ -460,6 +460,13 @@ bool AP_Arming_Plane::mission_checks(bool report)
 }
 #endif  // AP_MISSION_ENABLED
 
+// returns true if an RC failsafe should prevent arming.  Only a latched
+// failsafe does; it does not latch unless THR_FAILSAFE is 1 (Enabled)
+bool AP_Arming_Plane::rc_failsafe_prevents_arming() const
+{
+    return plane.failsafe.rc_failsafe;
+}
+
 // Checks rc has been received if it is configured to be used
 bool AP_Arming_Plane::rc_received_if_enabled_check(bool display_failure)
 {

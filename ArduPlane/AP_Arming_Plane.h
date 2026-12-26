@@ -48,6 +48,8 @@ protected:
     // Checks rc has been received if it is configured to be used
     bool rc_received_if_enabled_check(bool display_failure);
 
+    bool rc_failsafe_prevents_arming() const override;
+
 private:
     void change_arm_state(void);
 
