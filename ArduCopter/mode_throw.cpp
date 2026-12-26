@@ -71,11 +71,14 @@ void ModeThrow::run()
 
         // initialise the demanded height below/above the throw height from user parameters
         // this allows for rapidly clearing surrounding obstacles
-        if (g2.throw_type == ThrowType::Drop) {
-            pos_control->set_pos_desired_U_m(pos_control->get_pos_estimate_U_m() - g.throw_altitude_descend);
+        const float pos_u_m = pos_control->get_pos_estimate_U_m() - pos_control->get_pos_offset_U_m();
+        target_below = (g2.throw_type == ThrowType::Drop);
+        if (target_below) {
+            target_pos_u_m = pos_u_m - g.throw_altitude_descend;
         } else {
-            pos_control->set_pos_desired_U_m(pos_control->get_pos_estimate_U_m() + g.throw_altitude_ascend);
+            target_pos_u_m = pos_u_m + g.throw_altitude_ascend;
         }
+        target_reset_u_m = pos_control->get_pos_desired_reset_U_m();
 
         // Set the auto_arm status to true to avoid a possible automatic disarm caused by selection of an auto mode with throttle at minimum
         copter.set_auto_armed(true);
@@ -175,9 +178,23 @@ void ModeThrow::run()
         // call attitude controller
         attitude_control->input_euler_angle_roll_pitch_euler_rate_yaw_rad(0.0f, 0.0f, 0.0f);
 
+        // re-apply the target every loop so the position controller's error limit cannot overwrite it
+        pos_control->set_pos_desired_U_m(target_pos_u_m);
+
         // call height controller
         pos_control->D_set_pos_target_from_climb_rate_ms(0.0f);
         pos_control->D_update_controller();
+
+        // follow any EKF altitude reset the position controller has just applied to its desired position
+        target_pos_u_m += pos_control->get_pos_desired_reset_U_m() - target_reset_u_m;
+        target_reset_u_m = pos_control->get_pos_desired_reset_U_m();
+
+        // if the vehicle overshoots the target, hold wherever it comes to a stop
+        if (target_below) {
+            target_pos_u_m = MIN(target_pos_u_m, pos_control->get_pos_estimate_U_m() - pos_control->get_pos_offset_U_m());
+        } else {
+            target_pos_u_m = MAX(target_pos_u_m, pos_control->get_pos_estimate_U_m() - pos_control->get_pos_offset_U_m());
+        }
 
         break;
 
@@ -228,7 +245,7 @@ void ModeThrow::run()
 // @Field: AccEfZ: Vertical earth frame accelerometer value
 // @Field: Throw: True if a throw has been detected since entering this mode
 // @Field: AttOk: True if the vehicle is upright 
-// @Field: HgtOk: True if the vehicle is within 0.5 m of the demanded height
+// @Field: HgtOk: True if the vehicle is within 0.5 m of the demanded height and its vertical speed is below 0.5 m/s
 // @Field: PosOk: True if the vehicle is within 0.5 m of the demanded horizontal position
 
         AP::logger().WriteStreaming(
@@ -319,8 +336,9 @@ bool ModeThrow::throw_attitude_good() const
 
 bool ModeThrow::throw_height_good() const
 {
-    // Check that we are within 0.5m of the demanded height
-    return (fabsf(pos_control->get_pos_error_D_m()) < 0.5);
+    // Check that we are within 0.5m of the demanded height and have stopped climbing or descending
+    return (fabsf(pos_control->get_pos_error_D_m()) < 0.5
+            && fabsf(pos_control->get_vel_estimate_U_ms()) < THROW_VERTICAL_SPEED_MS);
 }
 
 bool ModeThrow::throw_position_good() const

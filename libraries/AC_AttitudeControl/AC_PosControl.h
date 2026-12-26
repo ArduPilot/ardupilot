@@ -590,6 +590,10 @@ public:
     };
     void set_reset_handling_method(EKFResetMethod reset_method) { _ekf_reset_method = reset_method; }
 
+    // Returns the total vertical shift in meters (up positive) applied to the desired position by EKF resets.
+    // Callers holding their own copy of a desired altitude can apply changes in this value to stay aligned with the controller.
+    float get_pos_desired_reset_U_m() const { return -_pos_desired_reset_d_m; }
+
     // Returns confidence (0–1) in vertical control authority based on output usage.
     // Used to assess throttle margin and PID effectiveness.
     float get_vel_D_control_ratio() const { return constrain_float(_vel_d_control_ratio, 0.0f, 1.0f); }
@@ -779,6 +783,7 @@ protected:
     // ekf reset handling
     uint16_t    _ahrs_position_NE_reset_count;       // count of ekf ne position resets
     uint16_t    _ahrs_position_D_reset_count;        // count of ekf altitude resets
+    postype_t   _pos_desired_reset_d_m;              // total shift in m applied to the desired D position by ekf altitude resets
     EKFResetMethod _ekf_reset_method = EKFResetMethod::MoveTarget;  // EKF reset handling method.  Loiter should use MoveTarget, Auto should use MoveVehicle
 
     // high vibration handling
