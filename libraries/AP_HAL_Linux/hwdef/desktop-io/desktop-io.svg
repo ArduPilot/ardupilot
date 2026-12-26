@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="420" viewBox="0 0 900 420" font-family="DejaVu Sans, Arial, sans-serif" font-size="14">
+  <rect width="900" height="420" fill="#ffffff"/>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#333"/>
+    </marker>
+  </defs>
+  <text x="450" y="30" text-anchor="middle" font-size="20" font-weight="bold">desktop-io: ArduPilot on an x86 PC with real peripherals</text>
+
+  <!-- PC -->
+  <rect x="20" y="60" width="300" height="330" rx="10" fill="#eef3fb" stroke="#3b6db3" stroke-width="2"/>
+  <text x="170" y="85" text-anchor="middle" font-weight="bold">x86 Linux PC</text>
+  <rect x="40" y="100" width="260" height="70" rx="6" fill="#fff" stroke="#3b6db3"/>
+  <text x="170" y="125" text-anchor="middle" font-weight="bold">arducopter (desktop-io)</text>
+  <text x="170" y="145" text-anchor="middle" font-size="12">AP_HAL_Linux, --bus-path</text>
+  <text x="170" y="161" text-anchor="middle" font-size="12">normal user, no realtime</text>
+  <rect x="40" y="182" width="270" height="128" rx="6" fill="#fff" stroke="#3b6db3"/>
+  <text x="170" y="205" text-anchor="middle" font-weight="bold">Linux drivers</text>
+  <text x="55" y="228" font-size="12">/dev/dln2/spidev-SERIAL  (spi0.0)</text>
+  <text x="55" y="246" font-size="12">/dev/dln2/i2c-SERIAL     (i2c0)</text>
+  <text x="55" y="264" font-size="12">/dev/dln2/uart0-SERIAL   (SERIAL3)</text>
+  <text x="55" y="282" font-size="12">iio dln2-adc             (ADC 0..7)</text>
+  <text x="55" y="300" font-size="12">SocketCAN can0           (CAN 1)</text>
+  <rect x="40" y="320" width="260" height="55" rx="6" fill="#fff" stroke="#3b6db3"/>
+  <text x="170" y="343" text-anchor="middle" font-weight="bold">GCS over UDP 14550</text>
+  <text x="170" y="362" text-anchor="middle" font-size="12">QGC / Mission Planner / APM Planner</text>
+
+  <!-- bridge -->
+  <rect x="390" y="90" width="200" height="170" rx="10" fill="#fdf2e6" stroke="#c47a1d" stroke-width="2"/>
+  <text x="490" y="118" text-anchor="middle" font-weight="bold">USB I/O bridge</text>
+  <text x="490" y="138" text-anchor="middle" font-size="12">DLN2 over USB</text>
+  <text x="490" y="165" text-anchor="middle" font-size="12">SPI  I2C  UART</text>
+  <text x="490" y="183" text-anchor="middle" font-size="12">ADC  GPIO</text>
+  <text x="490" y="210" text-anchor="middle" font-size="12">STM32U5 bridge or</text>
+  <text x="490" y="226" text-anchor="middle" font-size="12">Pico USB I/O board</text>
+
+  <!-- CAN adapter -->
+  <rect x="390" y="300" width="200" height="80" rx="10" fill="#eef8ee" stroke="#3a8a3a" stroke-width="2"/>
+  <text x="490" y="328" text-anchor="middle" font-weight="bold">USB CAN adapter</text>
+  <text x="490" y="348" text-anchor="middle" font-size="12">PCAN-USB FD, gs_usb, ...</text>
+  <text x="490" y="366" text-anchor="middle" font-size="12">SocketCAN</text>
+
+  <!-- devices -->
+  <rect x="660" y="70" width="220" height="210" rx="10" fill="#f4f4f4" stroke="#555" stroke-width="2"/>
+  <text x="770" y="95" text-anchor="middle" font-weight="bold">Sensors (ADA Pilot)</text>
+  <text x="675" y="125" font-size="12">SPI: ICM-42670-P IMU</text>
+  <text x="675" y="150" font-size="12">I2C 0x77: DPS310 baro</text>
+  <text x="675" y="175" font-size="12">I2C 0x10: BMM150 compass</text>
+  <text x="675" y="200" font-size="12">UART: SAM-M8Q GPS</text>
+  <text x="675" y="225" font-size="12">ADC: voltage inputs</text>
+  <rect x="660" y="300" width="220" height="80" rx="10" fill="#f4f4f4" stroke="#555" stroke-width="2"/>
+  <text x="770" y="328" text-anchor="middle" font-weight="bold">CAN devices</text>
+  <text x="770" y="350" text-anchor="middle" font-size="12">DroneCAN ESC, GPS, ...</text>
+
+  <!-- links -->
+  <line x1="310" y1="240" x2="388" y2="175" stroke="#333" stroke-width="2" marker-end="url(#a)" marker-start="url(#a)"/>
+  <text x="322" y="192" font-size="12">USB</text>
+  <line x1="310" y1="290" x2="388" y2="340" stroke="#333" stroke-width="2" marker-end="url(#a)" marker-start="url(#a)"/>
+  <text x="325" y="338" font-size="12">USB</text>
+  <line x1="590" y1="175" x2="658" y2="175" stroke="#333" stroke-width="2" marker-end="url(#a)" marker-start="url(#a)"/>
+  <text x="596" y="168" font-size="11">bus</text>
+  <line x1="590" y1="340" x2="658" y2="340" stroke="#333" stroke-width="2" marker-end="url(#a)" marker-start="url(#a)"/>
+  <text x="605" y="333" font-size="12">CAN</text>
+</svg>

@@ -75,10 +75,20 @@ void Scheduler::init_realtime()
     mlockall(MCL_CURRENT|MCL_FUTURE);
 
     struct sched_param param = { .sched_priority = APM_LINUX_MAIN_PRIORITY };
+#if AP_HAL_LINUX_REALTIME_OPTIONAL
+    // desktop boards for peripheral testing may run as a normal user;
+    // pthread_setschedparam() returns the error number, not -1
+    const int r = pthread_setschedparam(pthread_self(), SCHED_FIFO, &param);
+    if (r != 0) {
+        fprintf(stderr, "WARNING: no realtime scheduling (%s); timing is best effort\n",
+                strerror(r));
+    }
+#else
     if (pthread_setschedparam(pthread_self(), SCHED_FIFO, &param) == -1) {
         AP_HAL::panic("Scheduler: failed to set scheduling parameters: %s",
                       strerror(errno));
     }
+#endif
 }
 
 void Scheduler::init_cpu_affinity()

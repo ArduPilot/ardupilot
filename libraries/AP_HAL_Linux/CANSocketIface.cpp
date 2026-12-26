@@ -38,6 +38,7 @@
 #include <net/if.h>
 #include <linux/can/raw.h>
 #include <cstring>
+#include "DevicePaths.h"
 #include "Scheduler.h"
 #include <AP_CANManager/AP_CANManager.h>
 #include <AP_Common/ExpandingString.h>
@@ -405,14 +406,22 @@ void CANIface::_updateDownStatusFromPollResult(const pollfd& pfd)
 
 bool CANIface::init(const uint32_t bitrate)
 {
-    char iface_name[16];
-#if HAL_LINUX_USE_VIRTUAL_CAN
-    sprintf(iface_name, "vcan%u", _self_index);
-#else
-    sprintf(iface_name, "can%u", _self_index);
-#endif
+    char iface_name[IFNAMSIZ];
     if (_initialized) {
         return _initialized;
+    }
+    switch (DevicePaths::can(_self_index, iface_name, sizeof(iface_name))) {
+    case DevicePaths::Result::NOT_MAPPED:
+#if HAL_LINUX_USE_VIRTUAL_CAN
+        snprintf(iface_name, sizeof(iface_name), "vcan%u", _self_index);
+#else
+        snprintf(iface_name, sizeof(iface_name), "can%u", _self_index);
+#endif
+        break;
+    case DevicePaths::Result::FOUND:
+        break;
+    case DevicePaths::Result::MISSING:
+        return false;
     }
     bitrate_ = bitrate;
     // TODO: Add possibility change bitrate
