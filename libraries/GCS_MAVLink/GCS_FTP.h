@@ -96,7 +96,7 @@ private:
         uint32_t sysid;
         uint8_t compid;
 
-        bool check_name_len(const Transaction &request);
+        bool check_name_len(const Transaction &request) WARN_IF_UNUSED;
         int gen_dir_entry(char *dest, size_t space, const char * path, const struct dirent * entry, bool with_time); // FTP helper for emitting a dir response
         void list_dir(Transaction &request, Transaction &response, bool with_time);
         bool push_reply(Transaction &reply);
@@ -108,7 +108,7 @@ private:
 
     bool init(void);
 
-    static bool send_reply(const Transaction &reply);
+    static bool send_reply(const Transaction &reply) WARN_IF_UNUSED;
     static bool send_reply_blocking(const Transaction &reply);
     // channels whose last wait for room on the link timed out
     static uint16_t stalled_chans;

@@ -19,7 +19,7 @@ public:
     /*
       static function to get rally item as mavlink_mission_item_int_t
     */
-    static bool get_item_as_mission_item(uint16_t seq, mavlink_mission_item_int_t &ret_packet);
+    static bool get_item_as_mission_item(uint16_t seq, mavlink_mission_item_int_t &ret_packet) WARN_IF_UNUSED;
 
     static MAV_MISSION_RESULT convert_MISSION_ITEM_INT_to_RallyLocation(const mavlink_mission_item_int_t &cmd, class RallyLocation &ret) WARN_IF_UNUSED;
 
