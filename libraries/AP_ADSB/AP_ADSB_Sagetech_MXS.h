@@ -58,7 +58,7 @@ public:
      * @return true 
      * @return false 
      */
-    static bool detect();
+    static bool detect() WARN_IF_UNUSED;
 
 private:
 
