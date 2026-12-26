@@ -36,7 +36,7 @@ public:
     virtual void update() = 0;
 
     // do we have a valid temperature reading?
-    virtual bool healthy(void) const;
+    virtual bool healthy(void) const WARN_IF_UNUSED;
 
     // logging functions
     void Log_Write_TEMP() const;

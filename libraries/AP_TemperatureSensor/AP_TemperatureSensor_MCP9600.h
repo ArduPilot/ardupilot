@@ -53,9 +53,9 @@ private:
 
     void _timer(void);
 
-    bool read_temperature(float &temperature);
+    bool read_temperature(float &temperature) WARN_IF_UNUSED;
 
-    bool set_config(const ThermocoupleType type, const uint8_t filter);
+    bool set_config(const ThermocoupleType type, const uint8_t filter) WARN_IF_UNUSED;
 };
 
 #endif // AP_TEMPERATURE_SENSOR_MCP9600_ENABLED
