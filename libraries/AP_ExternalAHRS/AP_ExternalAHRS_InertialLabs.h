@@ -33,11 +33,11 @@ public:
     int8_t get_port(void) const override;
 
     // accessors for AP_AHRS
-    bool healthy(void) const override;
-    bool initialised(void) const override;
-    bool pre_arm_check(char *failure_msg, uint8_t failure_msg_len) const override;
+    bool healthy(void) const override WARN_IF_UNUSED;
+    bool initialised(void) const override WARN_IF_UNUSED;
+    bool pre_arm_check(char *failure_msg, uint8_t failure_msg_len) const override WARN_IF_UNUSED;
     void get_filter_status(nav_filter_status &status) const override;
-    bool get_variances(float &velVar, float &posVar, float &hgtVar, Vector3f &magVar, float &tasVar) const override;
+    bool get_variances(float &velVar, float &posVar, float &hgtVar, Vector3f &magVar, float &tasVar) const override WARN_IF_UNUSED;
 
     // check for new data
     void update() override {
@@ -219,7 +219,7 @@ private:
 
     void update_thread();
     bool check_uart();
-    bool check_header(const ILabsHeader *h) const;
+    bool check_header(const ILabsHeader *h) const WARN_IF_UNUSED;
 
     // re-sync on header bytes
     void re_sync(void);
