@@ -43,7 +43,7 @@ public:
     void update(void);
 
     // check for throttle override
-    bool throttle_override(float &percent, const float base_throttle);
+    bool throttle_override(float &percent, const float base_throttle) WARN_IF_UNUSED;
 
     enum ICE_State {
         ICE_DISABLED = -1,
@@ -61,14 +61,14 @@ public:
     bool engine_control(float start_control, float cold_start, float height_delay, uint32_t flags);
 
     // do we have throttle while disarmed enabled?
-    bool allow_throttle_while_disarmed(void) const;
+    bool allow_throttle_while_disarmed(void) const WARN_IF_UNUSED;
 
     // Handle incoming aux function trigger
     void do_aux_function(const RC_Channel::AuxFuncTrigger &trigger);
 
 #if AP_RELAY_ENABLED
     // Needed for param conversion from relay numbers to functions
-    bool get_legacy_ignition_relay_index(int8_t &num);
+    bool get_legacy_ignition_relay_index(int8_t &num) WARN_IF_UNUSED;
 #endif
 
     int8_t get_min_throttle_pct() const { return min_throttle_pct; }
@@ -170,7 +170,7 @@ private:
     };
     AP_UInt16 options;
 
-    bool option_set(Options option) const {
+    bool option_set(Options option) const WARN_IF_UNUSED {
         return (options & uint16_t(option)) != 0;
     }
 
