@@ -582,6 +582,8 @@ float AR_AttitudeControl::get_steering_out_lat_accel(float desired_accel, bool m
 // return value is normally in range -1.0 to +1.0 but can be higher or lower
 float AR_AttitudeControl::get_steering_out_heading(float heading_rad, float rate_max_rads, bool motor_limit_left, bool motor_limit_right, float dt)
 {
+    record_desired_heading(heading_rad);
+
     // calculate the desired turn rate (in radians) from the angle error (also in radians)
     float desired_rate = get_turn_rate_from_heading(heading_rad, rate_max_rads);
 
@@ -751,6 +753,7 @@ float AR_AttitudeControl::get_throttle_out_speed(float desired_speed, bool motor
         _desired_speed = speed;
     }
     _speed_last_ms = AP_HAL::millis();
+    _stopped_without_speed_control = false;
 
     // acceleration limit desired speed
     _desired_speed = get_desired_speed_accel_limited(desired_speed, dt);
@@ -828,6 +831,7 @@ float AR_AttitudeControl::get_throttle_out_stop(bool motor_limit_low, bool motor
         _throttle_speed_pid.reset_I();
         // ensure desired speed is zero
         _desired_speed = 0.0f;
+        _stopped_without_speed_control = true;
         return 0.0f;
     }
 
@@ -993,6 +997,27 @@ bool AR_AttitudeControl::speed_control_active() const
     if ((_speed_last_ms == 0) || ((AP_HAL::millis() - _speed_last_ms) > AR_ATTCONTROL_TIMEOUT_MS)) {
         return false;
     }
+    return true;
+}
+
+// record a heading demand for reporting.  get_steering_out_heading
+// does this itself; callers which turn a heading into a turn rate
+// themselves (pivot turns) call it directly
+void AR_AttitudeControl::record_desired_heading(float heading_rad)
+{
+    _desired_heading_rad = heading_rad;
+    _steer_heading_last_ms = AP_HAL::millis();
+}
+
+// get the latest heading demand (in radians) from
+// get_steering_out_heading or record_desired_heading.  Returns false
+// if there has not been one recently
+bool AR_AttitudeControl::get_desired_heading_rad(float &heading_rad) const
+{
+    if ((_steer_heading_last_ms == 0) || ((AP_HAL::millis() - _steer_heading_last_ms) > AR_ATTCONTROL_TIMEOUT_MS)) {
+        return false;
+    }
+    heading_rad = _desired_heading_rad;
     return true;
 }
 

@@ -164,6 +164,13 @@ public:
     // Return true if airspeed should be used
     bool use_airspeed() const;
 
+    // Return true if the last update controlled throttle using airspeed
+    bool using_airspeed_for_throttle() const { return _using_airspeed_for_throttle; }
+
+    // Return true if the last update was gliding (no throttle): with an
+    // airspeed, height then has no weight
+    bool is_gliding() const { return _flags.is_gliding; }
+
     // this supports the TECS_* user settable parameters
     static const struct AP_Param::GroupInfo var_info[];
 

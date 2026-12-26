@@ -30,6 +30,19 @@ public:
     // controller
     virtual int32_t nav_bearing_cd(void) const = 0;
 
+    // return the course over ground the controller is steering by,
+    // in radians.  Unlike nav_bearing_cd() this is what the vehicle
+    // is meant to be travelling along: in a loiter that is the tangent
+    // to the circle, not the bearing to its centre.  Returns false if
+    // the controller is not steering by a course (holding a heading,
+    // or levelling the wings) or has not been updated recently
+    virtual bool get_desired_cog_rad(float &cog_rad) const { return false; }
+
+    // return the heading the controller is steering by, in radians.
+    // Returns false if the controller is not holding a heading or has
+    // not been updated recently
+    virtual bool get_desired_heading_rad(float &heading_rad) const { return false; }
+
     // return the difference between the vehicles current course and
     // the nav_bearing_cd() in centi-degrees. A positive value means
     // the vehicle is tracking too far to the left of the correct

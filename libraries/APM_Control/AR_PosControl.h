@@ -68,6 +68,18 @@ public:
     // returns desired velocity vector (i.e. feed forward) in m/s in NE frame
     Vector2f get_desired_velocity() const;
 
+    // get the velocity target in m/s in NE frame: the desired velocity
+    // plus the position correction, after speed limits and avoidance.
+    // This is what the velocity controller steers to.  For reporting
+    // purposes only, and only meaningful while is_active()
+    const Vector2f &get_vel_target() const { return _vel_target; }
+
+    // true if the latest update steered towards the velocity target:
+    // false when stopping at the end of a path, which holds the turn
+    // rate at zero, or without a position estimate.  For reporting
+    // purposes only
+    bool steering_to_vel_target() const { return _steering_to_vel_target; }
+
     // return desired acceleration vector in m/s in NE frame
     Vector2f get_desired_accel() const;
 
@@ -114,6 +126,7 @@ private:
     Vector2f _accel_target;         // accel target in m/s/s in NE frame
     bool _pos_target_valid;         // true if _pos_target is valid
     bool _vel_desired_valid;        // true if _vel_desired is valid
+    bool _steering_to_vel_target;   // true if the latest update steered towards _vel_target (for reporting)
     bool _accel_desired_valid;      // true if _accel_desired is valid
 
     // variables for navigation

@@ -118,6 +118,20 @@ public:
     // check if speed controller active
     bool speed_control_active() const;
 
+    // true if the latest call to get_throttle_out_stop() found the
+    // vehicle stopped and output zero throttle without running the
+    // speed controller.  For reporting purposes only
+    bool stopped_without_speed_control() const { return _stopped_without_speed_control; }
+
+    // get the heading (in radians) from the latest call to
+    // get_steering_out_heading.  Returns false if the heading
+    // controller has not been used recently.  For reporting purposes only
+    bool get_desired_heading_rad(float &heading_rad) const;
+
+    // record a heading demand for reporting by get_desired_heading_rad,
+    // for callers which turn a heading into a turn rate themselves
+    void record_desired_heading(float heading_rad);
+
     // get latest desired speed recorded during call to get_throttle_out_speed.  For reporting purposes only
     float get_desired_speed() const;
 
@@ -161,6 +175,8 @@ private:
     // steering control
     uint32_t _steer_lat_accel_last_ms;  // system time of last call to lateral acceleration controller (i.e. get_steering_out_lat_accel)
     uint32_t _steer_turn_last_ms;   // system time of last call to steering rate controller
+    uint32_t _steer_heading_last_ms;    // system time of last call to heading controller (i.e. get_steering_out_heading)
+    float    _desired_heading_rad;  // desired heading (in radians) from latest call to get_steering_out_heading (for reporting purposes)
     float    _desired_lat_accel;    // desired lateral acceleration (in m/s/s) from latest call to get_steering_out_lat_accel (for reporting purposes)
     float    _desired_turn_rate;    // desired turn rate (in radians/sec) either from external caller or from lateral acceleration controller
     bool     _steering_limit_left;  // true when the steering control has reached its left limit (e.g. motor has reached limits or accel or turn rate limits applied)
@@ -170,6 +186,7 @@ private:
     uint32_t _speed_last_ms;        // system time of last call to get_throttle_out_speed
     float    _desired_speed;        // last recorded desired speed
     uint32_t _stop_last_ms;         // system time the vehicle was at a complete stop
+    bool     _stopped_without_speed_control;    // true if the latest speed update found the vehicle stopped (for reporting)
     bool     _throttle_limit_low;   // throttle output was limited from going too low (used to reduce i-term buildup)
     bool     _throttle_limit_high;  // throttle output was limited from going too high (used to reduce i-term buildup)
     AP_PIDInfo _throttle_speed_pid_info;   // local copy of throttle_speed controller's PID info to allow reporting of unusual FF
