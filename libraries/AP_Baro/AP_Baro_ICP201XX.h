@@ -24,11 +24,11 @@ private:
     bool read_reg(uint8_t reg, uint8_t *val);
     bool write_reg(uint8_t reg, uint8_t val);
     bool mode_select(uint8_t mode);
-    bool read_otp_data(uint8_t addr, uint8_t cmd, uint8_t *val);
-    bool get_sensor_data(float *pressure, float *temperature);
+    bool read_otp_data(uint8_t addr, uint8_t cmd, uint8_t *val) WARN_IF_UNUSED;
+    bool get_sensor_data(float *pressure, float *temperature) WARN_IF_UNUSED;
     void soft_reset();
-    bool boot_sequence();
-    bool configure();
+    bool boot_sequence() WARN_IF_UNUSED;
+    bool configure() WARN_IF_UNUSED;
     void wait_read();
     bool flush_fifo();
     void timer();

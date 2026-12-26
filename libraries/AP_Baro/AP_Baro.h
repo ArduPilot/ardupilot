@@ -55,15 +55,15 @@ public:
     void update(void);
 
     // healthy - returns true if sensor and derived altitude are good
-    bool healthy(void) const { return healthy(_primary); }
+    bool healthy(void) const WARN_IF_UNUSED { return healthy(_primary); }
 
-    bool healthy(uint8_t instance) const;
+    bool healthy(uint8_t instance) const WARN_IF_UNUSED;
 
     // check if all baros are healthy - used for SYS_STATUS report
-    bool all_healthy(void) const;
+    bool all_healthy(void) const WARN_IF_UNUSED;
 
     // returns false if we fail arming checks, in which case the buffer will be populated with a failure message
-    bool arming_checks(size_t buflen, char *buffer) const;
+    bool arming_checks(size_t buflen, char *buffer) const WARN_IF_UNUSED;
 
     // get primary sensor
     uint8_t get_primary(void) const { return _primary; }
@@ -208,7 +208,7 @@ public:
 
     // indicate which bit in LOG_BITMASK indicates baro logging enabled
     void set_log_baro_bit(uint32_t bit) { _log_baro_bit = bit; }
-    bool should_log() const;
+    bool should_log() const WARN_IF_UNUSED;
 
     // allow threads to lock against baro update
     HAL_Semaphore &get_semaphore(void) {
@@ -227,7 +227,7 @@ public:
     };
 
     // check if an option is set
-    bool option_enabled(const Options option) const
+    bool option_enabled(const Options option) const WARN_IF_UNUSED
     {
         return (_options & uint16_t(option)) != 0;
     }
@@ -336,7 +336,7 @@ private:
     uint32_t                            _last_notify_ms;
 
     // see if we already have probed a i2c sensor by bus number and address
-    bool _i2c_sensor_is_registered(uint8_t bus_num, uint8_t address) const;
+    bool _i2c_sensor_is_registered(uint8_t bus_num, uint8_t address) const WARN_IF_UNUSED;
     bool _add_backend(AP_Baro_Backend *backend);
     void _probe_i2c_barometers(void);
 

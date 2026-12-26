@@ -19,14 +19,14 @@ private:
     AP_Baro_ICP101XX(AP_Baro &baro, AP_HAL::Device &dev);
 
     bool init();
-    bool send_cmd16(uint16_t cmd);
-    bool read_measure_results(uint8_t *buf, uint8_t len);
+    bool send_cmd16(uint16_t cmd) WARN_IF_UNUSED;
+    bool read_measure_results(uint8_t *buf, uint8_t len) WARN_IF_UNUSED;
     bool read_response(uint16_t cmd, uint8_t *buf, uint8_t len);
-    bool send_command(uint16_t cmd);
-    bool send_command(uint16_t cmd, uint8_t *data, uint8_t len);
+    bool send_command(uint16_t cmd) WARN_IF_UNUSED;
+    bool send_command(uint16_t cmd, uint8_t *data, uint8_t len) WARN_IF_UNUSED;
     int8_t cal_crc(uint8_t seed, uint8_t data);
     bool start_measure(uint16_t mode);
-    bool read_calibration_data(void);
+    bool read_calibration_data(void) WARN_IF_UNUSED;
     void convert_data(uint32_t Praw, uint32_t Traw);
     void calculate_conversion_constants(const float p_Pa[3], const float p_LUT[3],
                                         float &A, float &B, float &C);

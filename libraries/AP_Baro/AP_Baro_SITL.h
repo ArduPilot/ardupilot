@@ -39,7 +39,7 @@ private:
     VectorN<readings_baro, _buffer_length> _buffer;
 
     // is the barometer usable for flight 
-    bool healthy(uint8_t instance);
+    bool healthy(uint8_t instance) WARN_IF_UNUSED;
     
     void _timer();
     bool _has_sample;
