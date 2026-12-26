@@ -55,22 +55,22 @@ public:
     virtual void update_fast() {}
 
     // return true if healthy
-    virtual bool healthy() const { return true; }
+    virtual bool healthy() const WARN_IF_UNUSED { return true; }
 
     // return true if this mount accepts roll or pitch targets
-    virtual bool has_roll_control() const;
-    virtual bool has_pitch_control() const;
+    virtual bool has_roll_control() const WARN_IF_UNUSED;
+    virtual bool has_pitch_control() const WARN_IF_UNUSED;
 
     // returns true if this mount can control its pan (required for multicopters)
-    virtual bool has_pan_control() const = 0;
+    virtual bool has_pan_control() const WARN_IF_UNUSED = 0;
 
     // get attitude as a quaternion.  returns true on success.
     // att_quat will be an earth-frame quaternion rotated such that
     // yaw is in body-frame.
-    virtual bool get_attitude_quaternion(Quaternion& att_quat) = 0;
+    virtual bool get_attitude_quaternion(Quaternion& att_quat) WARN_IF_UNUSED = 0;
 
     // get angular velocity of mount. Only available on some backends
-    virtual bool get_angular_velocity(Vector3f& rates) { return false; }
+    virtual bool get_angular_velocity(Vector3f& rates) WARN_IF_UNUSED { return false; }
 
     using Mode = AP_Mount_Params::Mode;
     Mode get_mode() const { return _mode; }
@@ -98,7 +98,7 @@ public:
     // reverts to saved poi entry mode but maintains poi location if set_poi_lock is called again without clearing it
     void suspend_poi_lock();
     // check that poi_target has been set
-    bool roi_is_set() { return !_roi_target.is_zero(); }
+    bool roi_is_set() WARN_IF_UNUSED { return !_roi_target.is_zero(); }
 #endif // AP_MOUNT_POI_LOCK_ENABLED
 
     // set angle target in degrees
@@ -164,13 +164,13 @@ public:
 
 #if AP_EXTERNAL_BINDING_ENABLED
     // get target rate in deg/sec. returns true on success
-    virtual bool get_rate_target(float& roll_degs, float& pitch_degs, float& yaw_degs, bool& yaw_is_earth_frame);
+    virtual bool get_rate_target(float& roll_degs, float& pitch_degs, float& yaw_degs, bool& yaw_is_earth_frame) WARN_IF_UNUSED;
 
     // get target angle in deg. returns true on success
-    virtual bool get_angle_target(float& roll_deg, float& pitch_deg, float& yaw_deg, bool& yaw_is_earth_frame);
+    virtual bool get_angle_target(float& roll_deg, float& pitch_deg, float& yaw_deg, bool& yaw_is_earth_frame) WARN_IF_UNUSED;
 
     // get mount target location. returns true on success
-    bool get_location_target(Location &target_loc);
+    bool get_location_target(Location &target_loc) WARN_IF_UNUSED;
 #endif
 
     // accessors for scripting backends
@@ -191,14 +191,14 @@ public:
     //
 
     // take a picture.  returns true on success
-    virtual bool take_picture() { return false; }
+    virtual bool take_picture() WARN_IF_UNUSED { return false; }
 
     // start or stop video recording.  returns true on success
     // set start_recording = true to start record, false to stop recording
-    virtual bool record_video(bool start_recording) { return false; }
+    virtual bool record_video(bool start_recording) WARN_IF_UNUSED { return false; }
 
     // set zoom specified as a rate or percentage
-    virtual bool set_zoom(ZoomType zoom_type, float zoom_value) { return false; }
+    virtual bool set_zoom(ZoomType zoom_type, float zoom_value) WARN_IF_UNUSED { return false; }
 
     // set focus specified as rate, percentage or auto
     // focus in = -1, focus hold = 0, focus out = 1
@@ -207,15 +207,15 @@ public:
     // set tracking to none, point or rectangle (see TrackingType enum)
     // if POINT only p1 is used, if RECTANGLE then p1 is top-left, p2 is bottom-right
     // p1,p2 are in range 0 to 1.  0 is left or top, 1 is right or bottom
-    virtual bool set_tracking(TrackingType tracking_type, const Vector2f& p1, const Vector2f& p2) { return false; }
+    virtual bool set_tracking(TrackingType tracking_type, const Vector2f& p1, const Vector2f& p2) WARN_IF_UNUSED { return false; }
 
     // set camera lens as a value from 0 to 5
-    virtual bool set_lens(uint8_t lens) { return false; }
+    virtual bool set_lens(uint8_t lens) WARN_IF_UNUSED { return false; }
 
 #if HAL_MOUNT_SET_CAMERA_SOURCE_ENABLED
     // set_camera_source is functionally the same as set_lens except primary and secondary lenses are specified by type
     // primary and secondary sources use the AP_Camera::CameraSource enum cast to uint8_t
-    virtual bool set_camera_source(uint8_t primary_source, uint8_t secondary_source) { return false; }
+    virtual bool set_camera_source(uint8_t primary_source, uint8_t secondary_source) WARN_IF_UNUSED { return false; }
 #endif
 
     // send camera information message to GCS
@@ -224,7 +224,7 @@ public:
     // virtual methods supplying data for send_camera_information
     // backends that have no associated camera (e.g. pass-through gimbals like STorM32)
     // should leave has_camera_information() returning false to suppress sending
-    virtual bool has_camera_information() const { return false; }
+    virtual bool has_camera_information() const WARN_IF_UNUSED { return false; }
     virtual void get_camera_vendor_name(char *buf, uint8_t buflen) const { }
     virtual void get_camera_model_name(char *buf, uint8_t buflen) const { }
     virtual uint32_t get_camera_firmware_version() const { return 0; }
@@ -244,11 +244,11 @@ public:
 #endif
 
     // change camera settings not normally used by autopilot
-    virtual bool change_setting(CameraSetting setting, float value) { return false; }
+    virtual bool change_setting(CameraSetting setting, float value) WARN_IF_UNUSED { return false; }
 
 #if AP_MOUNT_POI_TO_LATLONALT_ENABLED
     // get poi information.  Returns true on success and fills in gimbal attitude, location and poi location
-    bool get_poi(uint8_t instance, Quaternion &quat, Location &loc, Location &poi_loc);
+    bool get_poi(uint8_t instance, Quaternion &quat, Location &loc, Location &poi_loc) WARN_IF_UNUSED;
 #endif
 
     //
@@ -256,10 +256,10 @@ public:
     //
 
     // get rangefinder distance.  Returns true on success
-    virtual bool get_rangefinder_distance(float& distance_m) const { return false; }
+    virtual bool get_rangefinder_distance(float& distance_m) const WARN_IF_UNUSED { return false; }
 
     // enable/disable rangefinder.  Returns true on success
-    virtual bool set_rangefinder_enable(bool enable) { return false; }
+    virtual bool set_rangefinder_enable(bool enable) WARN_IF_UNUSED { return false; }
 
 protected:
 
@@ -318,7 +318,7 @@ protected:
     // natively_supported_mount_target_types() bitmask then we can can
     // send_angle_targets on the backend and have that work (meaning
     // the backend has overrriden that method).
-    bool natively_supports(MountTargetType type) const {
+    bool natively_supports(MountTargetType type) const WARN_IF_UNUSED {
         uint8_t supported = natively_supported_mount_target_types();
         return (supported & (1U<<(uint8_t(type)))) != 0;
     }
@@ -342,7 +342,7 @@ protected:
         NEUTRAL_ON_RC_FS               = (1U << 1), // move mount to netral position on RC failsafe
         FPV_LOCK                       = (1U << 2), // if mount supports, force body frame FPV lock on yaw/roll/pitch unconditionally in RC Targeting mode
     };
-    bool option_set(Options opt) const { return (_params.options.get() & (uint8_t)opt) != 0; }
+    bool option_set(Options opt) const WARN_IF_UNUSED { return (_params.options.get() & (uint8_t)opt) != 0; }
 
     // called when mount mode is RC-targetting, updates the mnt_target object from RC inputs:
     void update_mnt_target_from_rc_target();
@@ -357,7 +357,7 @@ protected:
     // frame.  This is used on mounts which do not have the option to
     // move in body frame themselves (e.g. SToRM32 in its normal
     // configuration) and can be overriden in their heading files
-    virtual bool apply_bf_roll_pitch_adjustments_in_rc_targeting() const {
+    virtual bool apply_bf_roll_pitch_adjustments_in_rc_targeting() const WARN_IF_UNUSED {
         return false;
     }
 
@@ -369,18 +369,18 @@ protected:
 
     // returns true if user has configured a valid roll angle range
     // allows user to disable roll even on 3-axis gimbal
-    bool roll_range_valid() const { return (_params.roll_angle_min < _params.roll_angle_max); }
+    bool roll_range_valid() const WARN_IF_UNUSED { return (_params.roll_angle_min < _params.roll_angle_max); }
 
     // returns true if user has configured a valid pitch angle range
     // allows user to disable pitch even on 3-axis gimbal
-    bool pitch_range_valid() const { return (_params.pitch_angle_min < _params.pitch_angle_max); }
+    bool pitch_range_valid() const WARN_IF_UNUSED { return (_params.pitch_angle_min < _params.pitch_angle_max); }
 
     // returns true if user has configured a valid yaw angle range
     // allows user to disable yaw even on 3-axis gimbal
-    bool yaw_range_valid() const { return (_params.yaw_angle_min < _params.yaw_angle_max); }
+    bool yaw_range_valid() const WARN_IF_UNUSED { return (_params.yaw_angle_min < _params.yaw_angle_max); }
 
     // returns true if mavlink heartbeat should be suppressed for this gimbal (only used by Solo gimbal)
-    virtual bool suppress_heartbeat() const { return false; }
+    virtual bool suppress_heartbeat() const WARN_IF_UNUSED { return false; }
 
     // change to RC_TARGETTING mode if rc inputs have changed by more than the dead zone
     // should be called on every update
@@ -453,7 +453,7 @@ private:
 
 #if AP_MOUNT_POI_LOCK_ENABLED
     // calculate the Location that the gimbal is pointing at, assuming the target is at home altitude
-    bool calculate_poi_at_home_alt(Location &target_location);
+    bool calculate_poi_at_home_alt(Location &target_location) WARN_IF_UNUSED;
 #endif
 
     bool _yaw_lock;                 // yaw_lock used in RC_TARGETING mode. True if the gimbal's yaw target is maintained in earth-frame, if false (aka "follow") it is maintained in body-frame

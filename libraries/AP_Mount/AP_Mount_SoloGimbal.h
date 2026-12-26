@@ -27,7 +27,7 @@ public:
     void update() override;
 
     // has_pan_control - returns true if this mount can control its pan (required for multicopters)
-    bool has_pan_control() const override { return false; }
+    bool has_pan_control() const override WARN_IF_UNUSED { return false; }
 
     // handle a GIMBAL_REPORT message
     void handle_gimbal_report(mavlink_channel_t chan, const mavlink_message_t &msg) override;
@@ -39,10 +39,10 @@ public:
 protected:
 
     // returns true if heart beat should be suppressed for this gimbal
-    bool suppress_heartbeat() const override { return true; }
+    bool suppress_heartbeat() const override WARN_IF_UNUSED { return true; }
 
     // get attitude as a quaternion.  returns true on success
-    bool get_attitude_quaternion(Quaternion& att_quat) override;
+    bool get_attitude_quaternion(Quaternion& att_quat) override WARN_IF_UNUSED;
 
 private:
     // internal variables

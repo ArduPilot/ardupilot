@@ -21,18 +21,18 @@ public:
     void update() override;
 
     // has_pan_control - returns true if this mount can control its pan (required for multicopters)
-    bool has_pan_control() const override { return yaw_range_valid(); };
+    bool has_pan_control() const override WARN_IF_UNUSED { return yaw_range_valid(); };
 
     // has_roll_control - returns true if this mount can control its roll
-    bool has_roll_control() const override { return roll_range_valid(); };
+    bool has_roll_control() const override WARN_IF_UNUSED { return roll_range_valid(); };
 
     // has_pitch_control - returns true if this mount can control its tilt
-    bool has_pitch_control() const override { return pitch_range_valid(); };
+    bool has_pitch_control() const override WARN_IF_UNUSED { return pitch_range_valid(); };
 
 protected:
 
     // get attitude as a quaternion.  returns true on success
-    bool get_attitude_quaternion(Quaternion& att_quat) override;
+    bool get_attitude_quaternion(Quaternion& att_quat) override WARN_IF_UNUSED;
 
 private:
 

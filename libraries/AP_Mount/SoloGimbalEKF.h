@@ -54,7 +54,7 @@ public:
     void getQuat(Quaternion &quat) const;
 
     // get filter alignment status - true is aligned
-    bool getStatus(void) const;
+    bool getStatus(void) const WARN_IF_UNUSED;
 
     static const struct AP_Param::GroupInfo var_info[];
 
