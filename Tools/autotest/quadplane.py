@@ -2775,6 +2775,83 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
         # reboot SITL
         self.reboot_sitl(force=True)
 
+    def RTLBatteryEstimate(self):
+        '''Compare the predicted landing charge at RTL entry with the first battery at disarm'''
+        self.install_example_script_context("rtl_batt_estimate.lua")
+        self.set_parameters({
+            "SCR_ENABLE": 1,
+            "RTL_AUTOLAND": 4,
+            "Q_RTL_MODE": 0,
+            "AIRSPEED_CRUISE": 18,
+            "Q_ASSIST_SPEED": 14,
+            "BATT_MONITOR": 4,
+            "BATT_CAPACITY": 4000,
+            "TERRAIN_ENABLE": 0,  # flat site, touchdown at home altitude
+            "SIM_WIND_T_ALT": 25,  # full wind at 30 m, calm on the ground
+            "SIM_WIND_DIR": 180,  # headwind on the return leg
+        })
+        previous_used = None
+        for wind in (0, 8, 12):
+            self.start_subtest(f"RTL with {wind} m/s wind")
+            self.set_parameter("SIM_WIND_SPD", wind)
+            self.reboot_sitl()
+            # SITL draws about 7 A at 18 m/s and 30-40 A in VTOL descent on 3S.
+            self.set_parameters({
+                "BLND_CRUISE_W": 85,
+                "BLND_HOVER_W": 420,
+                "BLND_TAS_SCALE": 1,
+                "BLND_CELLS": 3,
+            })
+            self.wait_ready_to_arm()
+            # Rejoin between 4 and 5. Going via WP4 adds over 3 km.
+            wps = self.create_simple_relhome_mission([
+                (mavutil.mavlink.MAV_CMD_NAV_VTOL_TAKEOFF, 0, 0, 30),
+                (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 2200, 0, 30),
+                (mavutil.mavlink.MAV_CMD_DO_RETURN_PATH_START, 0, 0, 0),
+                (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 3200, 1300, 30),
+                (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 150, 1300, 30),
+                (mavutil.mavlink.MAV_CMD_DO_LAND_START, 0, 0, 0),
+                self.create_MISSION_ITEM_INT(mavutil.mavlink.MAV_CMD_DO_JUMP, p1=9, p2=1),
+                (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 2000, 0, 30),  # skipped
+                (mavutil.mavlink.MAV_CMD_NAV_VTOL_LAND, 100, 0, 0),
+            ])
+            self.check_mission_upload_download(wps)
+            landing = Location.latlon_only(wps[-1].x * 1e-7, wps[-1].y * 1e-7)
+            self.change_mode('AUTO')
+            self.arm_vehicle()
+            self.wait_distance_to_home(1000, 1200, timeout=120)
+            self.drain_mav()
+            prediction = self.assert_receive_named_value_float("BATT_LAND").value
+            if not 0 <= prediction <= 100:
+                raise NotAchievedException(f"Invalid BATT_LAND at RTL entry: {prediction}")
+            start_mah = self.assert_receive_message('BATTERY_STATUS', instance=0, timeout=5).current_consumed
+            # RTL immediately resumes AUTO on the return path.
+            self.send_cmd_do_set_mode('RTL')
+            self.wait_current_waypoint(4, timeout=10)
+            self.wait_current_waypoint(5, timeout=150)
+            self.wait_current_waypoint(9, timeout=200)
+            self.wait_disarmed(timeout=200)
+            self.assert_distance(self.get_location('SIMSTATE'), landing, 0, 5)
+            used_mah = self.assert_receive_message('BATTERY_STATUS', instance=0, timeout=5).current_consumed - start_mah
+            # The named value and BLND.Pct carry the same float.
+            log = self.dfreader_for_current_onboard_log()
+            while True:
+                estimate = log.recv_match(type='BLND')
+                if estimate is None:
+                    raise NotAchievedException("Missing BLND at RTL entry")
+                if estimate.Pct == prediction:
+                    break
+            self.progress(f"BLND joined at {estimate.Join}, predicted {estimate.Used:.1f} mAh, used {used_mah} mAh")
+            if estimate.Join != 4:
+                raise NotAchievedException(f"Expected mid-leg rejoin at 4, got {estimate.Join}")
+            # Compare return charge alone, independent of the outbound tailwind.
+            if previous_used is not None and estimate.Used < previous_used + 50:
+                raise NotAchievedException(f"Expected at least 50 mAh more, got {estimate.Used - previous_used:.1f} mAh")
+            previous_used = estimate.Used
+            # Allow for the turn and VTOL transition, which are approximated.
+            if abs(used_mah - estimate.Used) > 0.2 * estimate.Used:
+                raise NotAchievedException(f"Predicted {estimate.Used:.1f} mAh, used {used_mah} mAh")
+
     def RTL_AUTOLAND_1(self):
         '''test behaviour when RTL_AUTOLAND==1'''
 
@@ -5360,6 +5437,7 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             self.TransitionMinThrottle,
             self.BackTransitionMinThrottle,
             self.VTOLApproachRadiusHighAltitude,
+            self.RTLBatteryEstimate,
             self.RTL_AUTOLAND_1,  # as in fly-home then go to landing sequence
             self.RTL_AUTOLAND_1_FROM_GUIDED,  # as in fly-home then go to landing sequence
             self.VTOLLandGoAround,
