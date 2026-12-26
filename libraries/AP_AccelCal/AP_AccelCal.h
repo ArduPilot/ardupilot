@@ -40,7 +40,7 @@ public:
     accel_cal_status_t get_status() { return _status; }
     
     // Set vehicle position sent by the GCS
-    bool gcs_vehicle_position(float position);
+    bool gcs_vehicle_position(float position) WARN_IF_UNUSED;
 
     // interface to the clients for registration
     static void register_client(AP_AccelCal_Client* client);
@@ -50,7 +50,7 @@ public:
 #endif
 
     // true if we are in a calibration process
-    bool running(void) const;
+    bool running(void) const WARN_IF_UNUSED;
 
 private:
     class GCS_MAVLINK *_gcs;
@@ -82,10 +82,10 @@ private:
     void update_status();
 
     // checks if no new sample has been received for considerable amount of time
-    bool check_for_timeout();
+    bool check_for_timeout() WARN_IF_UNUSED;
 
     // check if client's calibrator is active
-    bool client_active(uint8_t client_num);
+    bool client_active(uint8_t client_num) WARN_IF_UNUSED;
 
     bool _started;
     bool _saving;
@@ -99,9 +99,9 @@ class AP_AccelCal_Client {
 friend class AP_AccelCal;
 private:
     // getters
-    virtual bool _acal_get_saving() { return false; }
-    virtual bool _acal_get_ready_to_sample() { return true; }
-    virtual bool _acal_get_fail() { return false; }
+    virtual bool _acal_get_saving() WARN_IF_UNUSED { return false; }
+    virtual bool _acal_get_ready_to_sample() WARN_IF_UNUSED { return true; }
+    virtual bool _acal_get_fail() WARN_IF_UNUSED { return false; }
     virtual AccelCalibrator* _acal_get_calibrator(uint8_t instance) = 0;
 
     // events
