@@ -27,7 +27,7 @@ private:
     bool init();
     bool send_cmd16(uint16_t cmd);
 
-    bool read_calibration_data(void);
+    bool read_calibration_data(void) WARN_IF_UNUSED;
 
     void convert_data(uint32_t Praw, uint32_t Traw);
 
@@ -35,8 +35,8 @@ private:
                                         float &A, float &B, float &C);
     float get_pressure(uint32_t p_LSB, uint32_t T_LSB);
 
-    bool imu_spi_init(void);
-    bool imu_i2c_init(void);
+    bool imu_spi_init(void) WARN_IF_UNUSED;
+    bool imu_i2c_init(void) WARN_IF_UNUSED;
     
     void timer(void);
     
