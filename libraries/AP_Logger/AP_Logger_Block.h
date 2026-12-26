@@ -14,7 +14,7 @@ public:
     AP_Logger_Block(AP_Logger &front, LoggerMessageWriter_DFLogStart *writer);
 
     virtual void Init(void) override;
-    virtual bool CardInserted(void) const override = 0;
+    virtual bool CardInserted(void) const override WARN_IF_UNUSED = 0;
 
     // erase handling
     void EraseAll() override;
@@ -30,16 +30,16 @@ public:
     uint32_t bufferspace_available() override;
     void stop_logging(void) override;
     void stop_logging_async(void) override;
-    bool logging_failed() const override;
-    bool logging_started(void) const override { return log_write_started; }
+    bool logging_failed() const override WARN_IF_UNUSED;
+    bool logging_started(void) const override WARN_IF_UNUSED { return log_write_started; }
     void io_timer(void) override;
 
 protected:
     /* Write a block of data at current offset */
-    bool _WritePrioritisedBlock(const void *pBuffer, uint16_t size, bool is_critical) override;
+    bool _WritePrioritisedBlock(const void *pBuffer, uint16_t size, bool is_critical) override WARN_IF_UNUSED;
     void periodic_1Hz() override;
     void periodic_10Hz(const uint32_t now) override;
-    bool WritesOK() const override;
+    bool WritesOK() const override WARN_IF_UNUSED;
 
     // get the current sector from the current page
     uint32_t get_sector(uint32_t current_page) const {
@@ -74,7 +74,7 @@ private:
     virtual void SectorErase(uint32_t SectorAdr) = 0;
     virtual void Sector4kErase(uint32_t SectorAdr) = 0;
     virtual void StartErase() = 0;
-    virtual bool InErase() = 0;
+    virtual bool InErase() WARN_IF_UNUSED = 0;
     void         flash_test(void);
 
     struct PACKED PageHeader {
@@ -135,7 +135,7 @@ private:
     bool BlockRead(uint16_t IntPageAdr, void *pBuffer, uint16_t size);
 
     // erase handling
-    bool NeedErase(void);
+    bool NeedErase(void) WARN_IF_UNUSED;
     void validate_log_structure();
 
     // internal high level functions
@@ -146,12 +146,12 @@ private:
     uint16_t ReadHeaders();
     uint32_t find_last_page(void);
     uint32_t find_last_page_of_log(uint16_t log_number);
-    bool is_wrapped(void);
+    bool is_wrapped(void) WARN_IF_UNUSED;
     void StartWrite(uint32_t PageAdr);
     void FinishWrite(void);
 
     // Read methods
-    bool ReadBlock(void *pBuffer, uint16_t size);
+    bool ReadBlock(void *pBuffer, uint16_t size) WARN_IF_UNUSED;
 
     void StartLogFile(uint16_t FileNumber);
     // file numbers
@@ -160,7 +160,7 @@ private:
     void _print_log_formats(AP_HAL::BetterStream *port);
 
     // callback on IO thread
-    bool io_thread_alive() const;
+    bool io_thread_alive() const WARN_IF_UNUSED;
     void write_log_page();
 };
 

@@ -20,8 +20,8 @@ public:
     AP_Logger_RateLimiter(const class AP_Logger &_front, const AP_Float &_limit_hz, const AP_Float &_disarm_limit_hz);
 
     // return true if message passes the rate limit test
-    bool should_log(uint8_t msgid, bool writev_streaming);
-    bool should_log_streaming(uint8_t msgid, float rate_hz);
+    bool should_log(uint8_t msgid, bool writev_streaming) WARN_IF_UNUSED;
+    bool should_log_streaming(uint8_t msgid, float rate_hz) WARN_IF_UNUSED;
 
 private:
     const AP_Logger &front;
@@ -55,7 +55,7 @@ public:
 
     vehicle_startup_message_Writer vehicle_message_writer() const;
 
-    virtual bool CardInserted(void) const = 0;
+    virtual bool CardInserted(void) const WARN_IF_UNUSED = 0;
 
     // erase handling
     virtual void EraseAll() = 0;
@@ -80,7 +80,7 @@ public:
     virtual uint16_t get_num_logs() = 0;
     virtual uint16_t find_oldest_log();
 
-    virtual bool logging_started(void) const = 0;
+    virtual bool logging_started(void) const WARN_IF_UNUSED = 0;
 
     virtual void Init() = 0;
 
@@ -132,15 +132,15 @@ public:
                           const class RallyLocation &rally_point);
     bool Write_Rally();
 #if HAL_LOGGER_FENCE_ENABLED
-    bool Write_FencePoint(uint8_t total, uint8_t sequence, const class AC_PolyFenceItem &fence_point);
+    bool Write_FencePoint(uint8_t total, uint8_t sequence, const class AC_PolyFenceItem &fence_point) WARN_IF_UNUSED;
     bool Write_Fence();
 #endif
-    bool Write_Format(const struct LogStructure *structure);
-    bool have_emitted_format_for_type(LogMessages a_type) const {
+    bool Write_Format(const struct LogStructure *structure) WARN_IF_UNUSED;
+    bool have_emitted_format_for_type(LogMessages a_type) const WARN_IF_UNUSED {
         return _formats_written.get(uint8_t(a_type));
     }
     bool Write_Message(const char *message);
-    bool Write_MessageF(const char *fmt, ...);
+    bool Write_MessageF(const char *fmt, ...) WARN_IF_UNUSED;
     bool Write_MessageChunk(uint8_t id, const char *messagechunk, uint16_t chunk_seq);
     bool Write_Mission_Cmd(const AP_Mission &mission,
                            const AP_Mission::Mission_Command &cmd,
@@ -150,8 +150,8 @@ public:
     bool Write_Parameter(const AP_Param *ap,
                              const AP_Param::ParamToken &token,
                              enum ap_var_type type,
-                             float default_val);
-    bool Write_VER();
+                             float default_val) WARN_IF_UNUSED;
+    bool Write_VER() WARN_IF_UNUSED;
 
     uint32_t num_dropped(void) const {
         return _dropped;
@@ -172,18 +172,18 @@ public:
     bool Write(uint8_t msg_type, va_list arg_list, bool is_critical=false, bool is_streaming=false);
 
     // these methods are used for mavlink system status and arming checks
-    virtual bool logging_enabled() const;
-    virtual bool logging_failed() const = 0;
+    virtual bool logging_enabled() const WARN_IF_UNUSED;
+    virtual bool logging_failed() const WARN_IF_UNUSED = 0;
 
     // We may need to make sure data is loggable before starting the
     // EKF; when allow_start_ekf we should be able to log that data
-    bool allow_start_ekf() const;
+    bool allow_start_ekf() const WARN_IF_UNUSED;
 
     virtual void vehicle_was_disarmed();
 
-    bool Write_Unit(const struct UnitStructure *s);
-    bool Write_Multiplier(const struct MultiplierStructure *s);
-    bool Write_Format_Units(const struct LogStructure *structure);
+    bool Write_Unit(const struct UnitStructure *s) WARN_IF_UNUSED;
+    bool Write_Multiplier(const struct MultiplierStructure *s) WARN_IF_UNUSED;
+    bool Write_Format_Units(const struct LogStructure *structure) WARN_IF_UNUSED;
 
     virtual void io_timer(void) {}
 
@@ -195,9 +195,9 @@ protected:
     virtual void periodic_1Hz();
     virtual void periodic_fullrate();
 
-    bool ShouldLog(bool is_critical);
-    virtual bool WritesOK() const = 0;
-    virtual bool StartNewLogOK() const;
+    bool ShouldLog(bool is_critical) WARN_IF_UNUSED;
+    virtual bool WritesOK() const WARN_IF_UNUSED = 0;
+    virtual bool StartNewLogOK() const WARN_IF_UNUSED;
 
     // called by PrepForArming to actually start logging
     virtual void PrepForArming_start_logging(void) {
@@ -245,7 +245,7 @@ protected:
         return ret;
     };
 
-    virtual bool _WritePrioritisedBlock(const void *pBuffer, uint16_t size, bool is_critical) = 0;
+    virtual bool _WritePrioritisedBlock(const void *pBuffer, uint16_t size, bool is_critical) WARN_IF_UNUSED = 0;
 
     bool _initialised;
 
@@ -273,9 +273,9 @@ private:
     void Write_AP_Logger_Stats_File(const struct df_stats &_stats);
     void validate_WritePrioritisedBlock(const void *pBuffer, uint16_t size);
 
-    bool message_type_from_block(const void *pBuffer, uint16_t size, LogMessages &type) const;
-    bool ensure_format_emitted(const void *pBuffer, uint16_t size);
-    bool emit_format_for_type(LogMessages a_type);
+    bool message_type_from_block(const void *pBuffer, uint16_t size, LogMessages &type) const WARN_IF_UNUSED;
+    bool ensure_format_emitted(const void *pBuffer, uint16_t size) WARN_IF_UNUSED;
+    bool emit_format_for_type(LogMessages a_type) WARN_IF_UNUSED;
     Bitmask<256> _formats_written;
 
     uint8_t msg_id;  // the ID of the next MSG message that will be logged

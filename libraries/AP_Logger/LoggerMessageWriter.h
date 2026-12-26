@@ -9,13 +9,13 @@ public:
 
     virtual void reset() = 0;
     virtual void process() = 0;
-    bool finished() const { return _finished; }
+    bool finished() const WARN_IF_UNUSED { return _finished; }
 
     virtual void set_logger_backend(class AP_Logger_Backend *backend) {
         _logger_backend = backend;
     }
 
-    bool out_of_time_for_writing_messages() const;
+    bool out_of_time_for_writing_messages() const WARN_IF_UNUSED;
 
 protected:
     bool _finished = false;
@@ -128,29 +128,29 @@ public:
 #endif
     }
 
-    bool out_of_time_for_writing_messages_df() const;
+    bool out_of_time_for_writing_messages_df() const WARN_IF_UNUSED;
 
     void reset() override;
     void process() override;
-    bool fmt_done() const { return _fmt_done; }
-    bool params_done() const { return _params_done; }
+    bool fmt_done() const WARN_IF_UNUSED { return _fmt_done; }
+    bool params_done() const WARN_IF_UNUSED { return _params_done; }
 
     // reset some writers so we push stuff out to logs again.  Will
     // only work if we are in state DONE!
 #if AP_MISSION_ENABLED
-    bool writeentiremission();
+    bool writeentiremission() WARN_IF_UNUSED;
 #endif
 #if HAL_RALLY_ENABLED
-    bool writeallrallypoints();
+    bool writeallrallypoints() WARN_IF_UNUSED;
 #endif
 #if HAL_LOGGER_FENCE_ENABLED
-    bool writeallfence();
+    bool writeallfence() WARN_IF_UNUSED;
 #endif
 
 private:
 
     // check for using too much time
-    static bool check_process_limit(uint32_t start_us);
+    static bool check_process_limit(uint32_t start_us) WARN_IF_UNUSED;
 
     enum class Stage {
         FORMATS = 0,

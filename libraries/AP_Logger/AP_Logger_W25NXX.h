@@ -20,7 +20,7 @@ public:
         return NEW_NOTHROW AP_Logger_W25NXX(front, ls);
     }
     void              Init(void) override;
-    bool              CardInserted() const override { return !flash_died && df_NumPages > 0; }
+    bool              CardInserted() const override WARN_IF_UNUSED { return !flash_died && df_NumPages > 0; }
 
 private:
     void              BufferToPage(uint32_t PageAdr) override;
@@ -28,15 +28,15 @@ private:
     void              SectorErase(uint32_t SectorAdr) override;
     void              Sector4kErase(uint32_t SectorAdr) override;
     void              StartErase() override;
-    bool              InErase() override;
+    bool              InErase() override WARN_IF_UNUSED;
     void              send_command_addr(uint8_t cmd, uint32_t address);
     void              WaitReady();
-    bool              Busy();
+    bool              Busy() WARN_IF_UNUSED;
     uint8_t           ReadStatusRegBits(uint8_t bits);
     void              WriteStatusReg(uint8_t reg, uint8_t bits);
 
     void              WriteEnable();
-    bool              getSectorCount(void);
+    bool              getSectorCount(void) WARN_IF_UNUSED;
 
     AP_HAL::OwnPtr<AP_HAL::SPIDevice> dev;
     AP_HAL::Semaphore *dev_sem;
