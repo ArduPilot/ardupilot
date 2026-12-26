@@ -66,6 +66,10 @@ void Plane::fence_check()
             case AC_Fence::Action::AUTOLAND_OR_RTL:
                 if (plane.control_mode_reason == ModeReason::FENCE_BREACHED &&
                     control_mode->is_guided_mode()) {
+                    // a breach while already in GUIDED returns to GUIDED,
+                    // which set_mode() does not re-enter, so give the
+                    // throttle back to the autopilot here
+                    guided_throttle_passthru = false;
                     IGNORE_RETURN(set_mode(*previous_mode, ModeReason::FENCE_RETURN_PREVIOUS_MODE));
                 }
                 break;
