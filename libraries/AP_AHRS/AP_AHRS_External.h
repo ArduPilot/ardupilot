@@ -46,7 +46,7 @@ public:
     void            get_results(Estimates &results) override;
     void            reset() override {}
 
-    bool            use_compass() override {
+    bool            use_compass() override WARN_IF_UNUSED {
         // this is actually never called at the moment; we use dcm's
         // return value.
         return true;
@@ -54,13 +54,13 @@ public:
 
     // returns false if we fail arming checks, in which case the buffer will be populated with a failure message
     // requires_position should be true if horizontal position configuration should be checked (not used)
-    bool pre_arm_check(bool requires_position, char *failure_msg, uint8_t failure_msg_len) const override;
+    bool pre_arm_check(bool requires_position, char *failure_msg, uint8_t failure_msg_len) const override WARN_IF_UNUSED;
 
     // relative-origin functions for fallback in AP_InertialNav
     // set the origin, allowing a common origin established by another
     // AHRS backend to be shared with the external AHRS
     bool set_origin(const Location &loc) override;
-    bool get_origin(Location &ret) const override;
+    bool get_origin(Location &ret) const override WARN_IF_UNUSED;
 };
 
 #endif

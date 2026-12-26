@@ -54,7 +54,7 @@ public:
     // configured_backend_has_status returns information about the
     // configured backend's health and capabilities.  Returns false if
     // the configured backend does not provide filter status (e.g. DCM).
-    bool configured_backend_has_status(Status status) const;
+    bool configured_backend_has_status(Status status) const WARN_IF_UNUSED;
 
     // Constructor
     AP_AHRS(uint8_t flags = 0);
@@ -119,11 +119,11 @@ public:
     void set_wind_estimation_enabled(bool b) { wind_estimation_enabled = b; }
 
     // wind_estimation_enabled returns true if wind estimation is enabled
-    bool get_wind_estimation_enabled() const { return wind_estimation_enabled; }
+    bool get_wind_estimation_enabled() const WARN_IF_UNUSED { return wind_estimation_enabled; }
 
     // return a wind estimation vector in "wind" (m/s); returns false if
     // we have no valid estimate
-    bool get_wind(Vector3f &wind) const;
+    bool get_wind(Vector3f &wind) const WARN_IF_UNUSED;
 
     // Determine how aligned heading_deg is with the wind. Return result
     // is 1.0 when perfectly aligned heading into wind, -1 when perfectly
@@ -158,7 +158,7 @@ public:
     // return an (equivalent) airspeed estimate if available. return
     // true if airspeed_ret is valid.  This value may be derived from
     // airspeed data or synthesised from other sources.
-    bool airspeed_EAS(float &airspeed_ret) const;
+    bool airspeed_EAS(float &airspeed_ret) const WARN_IF_UNUSED;
 
     // the airspeed-estimate source enum now lives on the backend so it
     // can be stored in AP_AHRS_Backend::Estimates; keep the AP_AHRS name
@@ -178,22 +178,22 @@ public:
     // available. return true if airspeed_ret is valid.  This value
     // may be derived from actual airspeed sensor data or synthesized
     // from other sources.
-    bool airspeed_TAS(float &airspeed_ret) const;
+    bool airspeed_TAS(float &airspeed_ret) const WARN_IF_UNUSED;
 
     // return estimate of true airspeed vector in body frame in m/s
     // returns false if estimate is unavailable
-    bool airspeed_vector_TAS(Vector3f &vec) const;
+    bool airspeed_vector_TAS(Vector3f &vec) const WARN_IF_UNUSED;
 
     // return the innovation in m/s, innovation variance in (m/s)^2 and age in msec of the last TAS measurement processed for a given sensor instance
     // returns false if the data is unavailable
-    bool airspeed_health_data(uint8_t instance, float &innovation, float &innovationVariance, uint32_t &age_ms) const;
+    bool airspeed_health_data(uint8_t instance, float &innovation, float &innovationVariance, uint32_t &age_ms) const WARN_IF_UNUSED;
 
     // returns true if airspeed sensor data is being consumed by the
     // active backend
-    bool airspeed_sensor_data_being_consumed(void) const;
+    bool airspeed_sensor_data_being_consumed(void) const WARN_IF_UNUSED;
 
     // true if compass is being used
-    bool use_compass();
+    bool use_compass() WARN_IF_UNUSED;
 
     // return the quaternion defining the rotation from NED to XYZ (body) axes
     bool get_quaternion(Quaternion &quat) const WARN_IF_UNUSED;
@@ -214,7 +214,7 @@ public:
     }
 
     // Retrieves the corrected NED delta velocity in use by the inertial navigation
-    bool getCorrectedDeltaVelocityNED(Vector3f& ret, float& dt) const {
+    bool getCorrectedDeltaVelocityNED(Vector3f& ret, float& dt) const WARN_IF_UNUSED {
         if (!state.corrected_dv_valid) {
             return false;
         }
@@ -240,7 +240,7 @@ public:
     // pos_accuracy is the standard deviation of the horizontal position uncertainty in metres.
     // The altitude element of the location is not used.
     // Returns true if the set was successful.
-    bool handle_external_position_estimate(const Location &loc, float pos_accuracy, uint32_t timestamp_);
+    bool handle_external_position_estimate(const Location &loc, float pos_accuracy, uint32_t timestamp_) WARN_IF_UNUSED;
 #endif
 
     // returns the inertial navigation origin in lat/lon/alt
@@ -248,7 +248,7 @@ public:
     // returns true if the global navigation origin is valid
     bool has_origin() const WARN_IF_UNUSED { return state.origin_ok; }
 
-    bool have_inertial_nav() const;
+    bool have_inertial_nav() const WARN_IF_UNUSED;
 
     // return a ground velocity in meters/second, North/East/Down
     // order. Must only be called if have_inertial_nav() is true
@@ -297,13 +297,13 @@ public:
 
     // Get a derivative of the vertical position in m/s which is kinematically consistent with the vertical position is required by some control loops.
     // This is different to the vertical velocity from the EKF which is not always consistent with the vertical position due to the various errors that are being corrected for.
-    bool get_vert_pos_rate_D(float &velocity) const;
+    bool get_vert_pos_rate_D(float &velocity) const WARN_IF_UNUSED;
 
     // write optical flow measurements to EKF
     void writeOptFlowMeas(const uint8_t rawFlowQuality, const Vector2f &rawFlowRates, const Vector2f &rawGyroRates, const uint32_t msecFlowMeas, const Vector3f &posOffset, const float heightOverride, const float altMin);
 
     // retrieve latest corrected optical flow samples (used for calibration)
-    bool getOptFlowSample(uint32_t& timeStamp_ms, Vector2f& flowRate, Vector2f& bodyRate, Vector2f& losPred) const;
+    bool getOptFlowSample(uint32_t& timeStamp_ms, Vector2f& flowRate, Vector2f& bodyRate, Vector2f& losPred) const WARN_IF_UNUSED;
 
     // write body odometry measurements to the EKF
     void writeBodyFrameOdom(float quality, const Vector3f &delPos, const Vector3f &delAng, float delTime, uint32_t timeStamp_ms, uint16_t delay_ms, const Vector3f &posOffset);
@@ -327,20 +327,20 @@ public:
     float get_control_gain_scaler_Z() const { return active_estimates->control_gain_scaler_Z; }
 
     // is the AHRS subsystem healthy?
-    bool healthy() const;
+    bool healthy() const WARN_IF_UNUSED;
 
     // returns false if we fail arming checks, in which case the buffer will be populated with a failure message
     // requires_position should be true if horizontal position configuration should be checked
-    bool pre_arm_check(bool requires_position, char *failure_msg, uint8_t failure_msg_len) const;
+    bool pre_arm_check(bool requires_position, char *failure_msg, uint8_t failure_msg_len) const WARN_IF_UNUSED;
 
     // true if the AHRS has completed initialisation
-    bool initialised() const {
+    bool initialised() const WARN_IF_UNUSED {
         return configured_estimates->initialised;
     }
 
 #if AP_AHRS_DCM_ENABLED
     // return true if *DCM* yaw has been initialised
-    bool dcm_yaw_initialised(void) const {
+    bool dcm_yaw_initialised(void) const WARN_IF_UNUSED {
         return dcm.yaw_initialised();
     }
 #endif
@@ -354,7 +354,7 @@ public:
 #if AP_COMPASS_LEARN_COPY_FROM_EKF_ENABLED
     // get compass offset estimates, in body frame, milligauss
     // true if offsets are valid
-    bool getMagOffsets(uint8_t mag_idx, Vector3f &magOffsets) const {
+    bool getMagOffsets(uint8_t mag_idx, Vector3f &magOffsets) const WARN_IF_UNUSED {
         return configured_backend->get_mag_offsets(mag_idx, magOffsets);
     }
 #endif  // AP_COMPASS_LEARN_COPY_FROM_EKF_ENABLED
@@ -390,7 +390,7 @@ public:
     // get_hgt_ctrl_limit - get maximum height to be observed by the control loops in meters and a validity flag
     // this is used to limit height during optical flow navigation
     // it will return invalid when no limiting is required
-    bool get_hgt_ctrl_limit(float &limit) const {
+    bool get_hgt_ctrl_limit(float &limit) const WARN_IF_UNUSED {
         limit = active_estimates->control_height_limit_m;
         return active_estimates->control_height_limit_valid;
     }
@@ -401,12 +401,12 @@ public:
 
     // return the innovations for the specified instance
     // An out of range instance (eg -1) returns data for the primary instance
-    bool get_innovations(Vector3f &velInnov, Vector3f &posInnov, Vector3f &magInnov, float &tasInnov, float &yawInnov) const {
+    bool get_innovations(Vector3f &velInnov, Vector3f &posInnov, Vector3f &magInnov, float &tasInnov, float &yawInnov) const WARN_IF_UNUSED {
         return configured_backend->get_innovations(velInnov, posInnov, magInnov, tasInnov, yawInnov);
     }
 
     // returns true when the state estimates are significantly degraded by vibration
-    bool is_vibration_affected() const {
+    bool is_vibration_affected() const WARN_IF_UNUSED {
         return configured_estimates->is_vibration_affected;
     }
 
@@ -428,7 +428,7 @@ public:
     // pos_vert_m:  1-sigma vertical position uncertainty (m)
     // vel_m_s:     1-sigma worst-case NED velocity uncertainty (m/s)
     // returns false if not available
-    bool get_pos_vel_uncertainty(float &pos_horiz_m, float &pos_vert_m, float &vel_m_s) const;
+    bool get_pos_vel_uncertainty(float &pos_horiz_m, float &pos_vert_m, float &vel_m_s) const WARN_IF_UNUSED;
 
     // get a source's velocity innovations
     // returns true on success and results are placed in innovations and variances arguments
@@ -478,12 +478,12 @@ public:
 #if AP_AHRS_EKF_RESET_ENABLED
     // request full backend reset, currently only implemented for EKF3
     // returns true if the reset was performed
-    bool reset_configured_backend(void);
+    bool reset_configured_backend(void) WARN_IF_UNUSED;
 #endif  // AP_AHRS_EKF_RESET_ENABLED
 
     // set position, velocity and yaw sources to either 0=primary, 1=secondary, 2=tertiary
     // returns false if the set was not selected
-    bool set_posvelyaw_source_set(AP_NavEKF_Source::SourceSetSelection source_set_idx);
+    bool set_posvelyaw_source_set(AP_NavEKF_Source::SourceSetSelection source_set_idx) WARN_IF_UNUSED;
 
     //returns index of active source set used, 0=primary, 1=secondary, 2=tertiary
     uint8_t get_posvelyaw_source_set() const;
@@ -499,7 +499,7 @@ public:
     // active_backend_configured_to_use_gps will be true if the
     // estimator will use GPS data in creating its estimate when the
     // data is good
-    bool active_backend_configured_to_use_gps() const { return active_estimates->configured_to_use_gps; }
+    bool active_backend_configured_to_use_gps() const WARN_IF_UNUSED { return active_estimates->configured_to_use_gps; }
 
     // set and save the ALT_M_NSE parameter value
     void set_alt_measurement_noise(float noise);
@@ -599,12 +599,12 @@ public:
 
     // true if home has been locked by passing lock to set_home().
     // Some vehicles use this to allow GCS to lock in a home location.
-    bool home_is_locked() const {
+    bool home_is_locked() const WARN_IF_UNUSED {
         return _home_locked;
     }
 
     // returns true if home is set
-    bool home_is_set(void) const {
+    bool home_is_set(void) const WARN_IF_UNUSED {
         return _home_is_set;
     }
 
@@ -713,13 +713,13 @@ public:
      */
     void set_takeoff_expected(bool b);
 
-    bool get_takeoff_expected(void) const {
+    bool get_takeoff_expected(void) const WARN_IF_UNUSED {
         return takeoff_expected;
     }
 
     void set_touchdown_expected(bool b);
 
-    bool get_touchdown_expected(void) const {
+    bool get_touchdown_expected(void) const WARN_IF_UNUSED {
         return touchdown_expected;
     }
 
@@ -730,7 +730,7 @@ public:
         vehicle_landed = b;
     }
 
-    bool get_vehicle_landed(void) const {
+    bool get_vehicle_landed(void) const WARN_IF_UNUSED {
         return vehicle_landed;
     }
 
@@ -743,7 +743,7 @@ public:
     void set_fly_forward(bool b) {
         fly_forward = b;
     }
-    bool get_fly_forward(void) const {
+    bool get_fly_forward(void) const WARN_IF_UNUSED {
         return fly_forward;
     }
 
@@ -817,12 +817,12 @@ private:
 
     EKFType active_EKF_type(void) const { return state.active_EKF_type; }
 
-    bool always_use_EKF() const {
+    bool always_use_EKF() const WARN_IF_UNUSED {
         return _ekf_flags & FLAG_ALWAYS_USE_EKF;
     }
 
     // check all cores providing consistent attitudes for prearm checks
-    bool attitudes_consistent(char *failure_msg, const uint8_t failure_msg_len) const;
+    bool attitudes_consistent(char *failure_msg, const uint8_t failure_msg_len) const WARN_IF_UNUSED;
     // convenience method for setting error string:
     void set_failure_inconsistent_message(const char *estimator, const char *axis, float diff_rad, char *failure_msg, const uint8_t failure_msg_len) const;
 
@@ -949,7 +949,7 @@ private:
 
     // return estimate of true airspeed vector in body frame in m/s
     // returns false if estimate is unavailable
-    bool _airspeed_TAS(Vector3f &vec) const;
+    bool _airspeed_TAS(Vector3f &vec) const WARN_IF_UNUSED;
 
     // Retrieves the corrected NED delta velocity in use by the inertial navigation
     bool _getCorrectedDeltaVelocityNED(Vector3f& ret, float& dt) const WARN_IF_UNUSED;
@@ -958,17 +958,17 @@ private:
     bool _get_origin(Location &ret) const WARN_IF_UNUSED;
 
     // return origin for a specified EKF type
-    bool _get_origin(EKFType type, Location &ret) const;
+    bool _get_origin(EKFType type, Location &ret) const WARN_IF_UNUSED;
 
     // return a ground velocity in meters/second, North/East/Down
     // order. Must only be called if have_inertial_nav() is true
     bool _get_velocity_NED(Vector3f &vec) const WARN_IF_UNUSED;
 
     // get secondary EKF type.  returns false if no secondary (i.e. only using DCM)
-    bool _get_secondary_EKF_type(EKFType &secondary_ekf_type) const;
+    bool _get_secondary_EKF_type(EKFType &secondary_ekf_type) const WARN_IF_UNUSED;
 
     // get current location estimate
-    bool _get_location(Location &loc) const;
+    bool _get_location(Location &loc) const WARN_IF_UNUSED;
 
     /*
       update state structure
@@ -1093,7 +1093,7 @@ public:
 
     // return true if the given AHRS_OPTIONS bit is set.  Public so the
     // backends can consult AHRS options while filling their results:
-    bool option_set(Options option) const {
+    bool option_set(Options option) const WARN_IF_UNUSED {
         return (_options & uint16_t(option)) != 0;
     }
 
