@@ -136,7 +136,7 @@ private:
     uint64_t last_goal_time_ms;
     //! @brief Serialize the current goal and publish to the IO stream(s)
     void write_goal_topic();
-    bool update_topic_goal(geographic_msgs_msg_GeoPointStamped& msg);
+    bool update_topic_goal(geographic_msgs_msg_GeoPointStamped& msg) WARN_IF_UNUSED;
     geographic_msgs_msg_GeoPointStamped prev_goal_msg;
 #endif // AP_DDS_GOAL_PUB_ENABLED
 
@@ -295,9 +295,9 @@ private:
     };
 
     // functions for serial transport
-    bool ddsSerialInit();
-    static bool serial_transport_open(uxrCustomTransport* args);
-    static bool serial_transport_close(uxrCustomTransport* transport);
+    bool ddsSerialInit() WARN_IF_UNUSED;
+    static bool serial_transport_open(uxrCustomTransport* args) WARN_IF_UNUSED;
+    static bool serial_transport_close(uxrCustomTransport* transport) WARN_IF_UNUSED;
     static size_t serial_transport_write(uxrCustomTransport* transport, const uint8_t* buf, size_t len, uint8_t* error);
     static size_t serial_transport_read(uxrCustomTransport* transport, uint8_t* buf, size_t len, int timeout, uint8_t* error);
     struct {
@@ -307,9 +307,9 @@ private:
 
 #if AP_DDS_UDP_ENABLED
     // functions for udp transport
-    bool ddsUdpInit();
-    static bool udp_transport_open(uxrCustomTransport* args);
-    static bool udp_transport_close(uxrCustomTransport* transport);
+    bool ddsUdpInit() WARN_IF_UNUSED;
+    static bool udp_transport_open(uxrCustomTransport* args) WARN_IF_UNUSED;
+    static bool udp_transport_close(uxrCustomTransport* transport) WARN_IF_UNUSED;
     static size_t udp_transport_write(uxrCustomTransport* transport, const uint8_t* buf, size_t len, uint8_t* error);
     static size_t udp_transport_read(uxrCustomTransport* transport, uint8_t* buf, size_t len, int timeout, uint8_t* error);
 
@@ -338,7 +338,7 @@ private:
 public:
     ~AP_DDS_Client();
 
-    bool start(void);
+    bool start(void) WARN_IF_UNUSED;
     void main_loop(void);
 
     //! @brief Initialize the client's transport
