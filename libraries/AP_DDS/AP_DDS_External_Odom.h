@@ -21,7 +21,7 @@ public:
     // Checks the child and parent frames match a set needed for external odom.
     // Since multiple different transforms can be sent, this validates the specific transform is
     // for odometry.
-    static bool is_odometry_frame(const geometry_msgs_msg_TransformStamped& msg);
+    static bool is_odometry_frame(const geometry_msgs_msg_TransformStamped& msg) WARN_IF_UNUSED;
 
     // Helper to convert from ROS transform to AP datatypes
     // ros_transform is in ENU
