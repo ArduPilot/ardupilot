@@ -42,32 +42,32 @@ public:
     virtual void update(void) override;
 
     // methods to control the generator state:
-    virtual bool stop(void) override;
-    virtual bool idle(void) override;
-    virtual bool run(void) override;
+    virtual bool stop(void) override WARN_IF_UNUSED;
+    virtual bool idle(void) override WARN_IF_UNUSED;
+    virtual bool run(void) override WARN_IF_UNUSED;
 
     // method to send a GENERATOR_STATUS mavlink message
     virtual void send_generator_status(const GCS_MAVLINK &channel) override;
 
     // prearm checks to ensure generator is good for arming.
-    virtual bool pre_arm_check(char *failmsg, uint8_t failmsg_len) const override;
+    virtual bool pre_arm_check(char *failmsg, uint8_t failmsg_len) const override WARN_IF_UNUSED;
 
     // Update front end with voltage, current, and rpm values
     void update_frontend_readings(void);
 
-    bool is_connected(void) const;
+    bool is_connected(void) const WARN_IF_UNUSED;
 
-    bool is_inhibited(void) const {
+    bool is_inhibited(void) const WARN_IF_UNUSED {
         return telemetry.status.status.inhibited;
     }
 
-    bool is_ready(void) const {
+    bool is_ready(void) const WARN_IF_UNUSED {
         return is_connected() && telemetry.status.status.readyToRun;
     }
 
     // healthy returns true if the generator is not present, or it is
     // present, providing telemetry and not indicating an errors.
-    bool healthy() const override {
+    bool healthy() const override WARN_IF_UNUSED {
         return is_connected();
     }
 
@@ -76,7 +76,7 @@ public:
         return _singleton;
     }
 
-    bool handle_message(AP_HAL::CANFrame &frame, AP_PiccoloCAN &can_iface);
+    bool handle_message(AP_HAL::CANFrame &frame, AP_PiccoloCAN &can_iface) WARN_IF_UNUSED;
 
 private:
     static AP_Generator_Cortex* _singleton;
@@ -114,7 +114,7 @@ private:
     // Connection state, used to detect changes
     bool connected;
 
-    bool send_message(AP_HAL::CANFrame &frame);
+    bool send_message(AP_HAL::CANFrame &frame) WARN_IF_UNUSED;
 };
 
 #endif // AP_GENERATOR_CORTEX_ENABLED

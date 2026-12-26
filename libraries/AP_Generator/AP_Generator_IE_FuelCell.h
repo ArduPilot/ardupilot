@@ -18,10 +18,10 @@ public:
     __INITFUNC__ void init(void) override;
 
     // Check if readings are healthy
-    bool healthy(void) const override { return _healthy; }
+    bool healthy(void) const override WARN_IF_UNUSED { return _healthy; }
 
     // Check for arming
-    bool pre_arm_check(char *failmsg, uint8_t failmsg_len) const override;
+    bool pre_arm_check(char *failmsg, uint8_t failmsg_len) const override WARN_IF_UNUSED;
 
     // Update fuel cell, expected to be called at 20hz
     void update(void) override;
@@ -95,7 +95,7 @@ protected:
 
     // Add a single character to the buffer and attempt to decode.
     // Returns true if a complete sentence was successfully decoded or if the buffer is full.
-    bool decode(char c);
+    bool decode(char c) WARN_IF_UNUSED;
 
     // Unit specific decoding to process characters received and build sentence
     virtual void decode_latest_term(void) = 0;
@@ -104,16 +104,16 @@ protected:
     virtual void check_status(const uint32_t now);
 
     // Check error codes and populate message with error code
-    virtual bool check_for_err_code(char* msg_txt, uint8_t msg_len) const = 0;
+    virtual bool check_for_err_code(char* msg_txt, uint8_t msg_len) const WARN_IF_UNUSED = 0;
 
     // Check if we have received an warning code and populate message with warning code
-    virtual bool check_for_warning_code(char* msg_txt, uint8_t msg_len) const { return false; }
+    virtual bool check_for_warning_code(char* msg_txt, uint8_t msg_len) const WARN_IF_UNUSED { return false; }
 
     // Only check the error code if it has changed since we last checked
     void check_for_err_code_if_changed();
 
     // Return true is fuel cell is in running state suitable for arming
-    virtual bool is_running() const;
+    virtual bool is_running() const WARN_IF_UNUSED;
 
     // Print msg to user updating on state change
     virtual void update_state_msg();
