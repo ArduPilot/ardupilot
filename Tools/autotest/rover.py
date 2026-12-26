@@ -4726,6 +4726,49 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
 
         self.disarm_vehicle()
 
+    def PivotInsideWPRadius(self):
+        '''check pivot turn towards a waypoint inside WP_RADIUS completes'''
+        model = "rover-skid"
+        self.customise_SITL_commandline([],
+                                        model=model,
+                                        defaults_filepath=self.model_defaults_filepath(model))
+        self.set_parameters({
+            "WP_RADIUS": 0.5,
+            "WP_PIVOT_ANGLE": 60,
+            "WP_PIVOT_RATE": 120,
+            # GPS antenna ahead of the turning centre and not configured
+            # in the EKF, so the position estimate moves while pivoting
+            "SIM_GPS1_POS_X": 0.3,
+        })
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+
+        # first waypoint is behind the antenna, at the turning centre
+        yaw = self.assert_receive_message('ATTITUDE').yaw
+        self.upload_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, -d * math.cos(yaw), -d * math.sin(yaw), 0) for d in (0.3, 5)
+        ])
+        self.context_collect('STATUSTEXT')
+        self.change_mode("GUIDED")
+        self.arm_vehicle()
+        self.change_mode("AUTO")
+
+        # the pivot should be about 180 degrees, not several turns
+        rotation_deg = 0
+        last_yaw_deg = None
+        tstart = self.get_sim_time()
+        while not self.statustext_in_collections("Mission Complete"):
+            if self.get_sim_time_cached() - tstart > 60:
+                raise NotAchievedException("Mission did not complete")
+            yaw_deg = math.degrees(self.assert_receive_message('ATTITUDE').yaw)
+            if last_yaw_deg is not None:
+                rotation_deg += self.heading_delta(yaw_deg, last_yaw_deg)
+            last_yaw_deg = yaw_deg
+            if rotation_deg > 360:
+                raise NotAchievedException("Vehicle is spinning in place")
+        self.progress("Rotated %.0f degrees" % rotation_deg)
+        self.disarm_vehicle()
+
     def MotorTest(self):
         '''Motor Test triggered via mavlink'''
         magic_throttle_value = 1812
@@ -8690,6 +8733,7 @@ return update()
             self.AuxModeSwitch,
             self.DriveRTL,
             self.SmartRTL,
+            self.PivotInsideWPRadius,
             self.DriveSquare,
             self.SIMCompare,
             self.DriveMission,
