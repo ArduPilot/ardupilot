@@ -11,7 +11,7 @@ class HALSITL::RCInput : public AP_HAL::RCInput {
 public:
     explicit RCInput() {}
     void init() override;
-    bool new_input() override;
+    bool new_input() override WARN_IF_UNUSED;
     uint8_t num_channels() override;
     uint16_t read(uint8_t ch) override;
     uint8_t read(uint16_t* periods, uint8_t len) override;

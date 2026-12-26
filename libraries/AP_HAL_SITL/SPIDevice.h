@@ -67,7 +67,7 @@ private:
 
     Semaphore _semaphore;
 
-    bool do_transfer(const uint8_t *send, uint8_t *recv, uint32_t len);
+    bool do_transfer(const uint8_t *send, uint8_t *recv, uint32_t len) WARN_IF_UNUSED;
 };
 
 class SPIDeviceManager : public AP_HAL::SPIDeviceManager {

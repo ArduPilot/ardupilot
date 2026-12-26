@@ -63,7 +63,7 @@ public:
                     CanIOFlags& out_flags) override;
 
     // Always return false, there's no busoff condition in virtual CAN
-    bool is_busoff() const override
+    bool is_busoff() const override WARN_IF_UNUSED
     {
         return false;
     }
@@ -76,7 +76,7 @@ public:
     uint32_t getErrorCount() const override;
 
     // returns true if init was successfully called
-    bool is_initialized() const override;
+    bool is_initialized() const override WARN_IF_UNUSED;
 
     /******************************************
      * Select Method                          *
@@ -87,7 +87,7 @@ public:
                 uint64_t blocking_deadline) override;
     
     // setup event handle for waiting on events
-    bool set_event_handle(AP_HAL::BinarySemaphore *handle) override;
+    bool set_event_handle(AP_HAL::BinarySemaphore *handle) override WARN_IF_UNUSED;
 
     // fetch stats text and return the size of the same,
     // results available via @SYS/can0_stats.txt or @SYS/can1_stats.txt 
@@ -107,9 +107,9 @@ private:
 
     void _confirmSentFrame();
 
-    bool _hasReadyTx();
+    bool _hasReadyTx() WARN_IF_UNUSED;
 
-    bool _hasReadyRx();
+    bool _hasReadyRx() WARN_IF_UNUSED;
 
     void _poll(bool read, bool write);
 

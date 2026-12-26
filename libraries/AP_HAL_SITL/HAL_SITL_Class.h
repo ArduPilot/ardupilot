@@ -17,17 +17,17 @@ public:
     void set_storage_posix_enabled(bool _enabled) {
         storage_posix_enabled = _enabled;
     }
-    bool get_storage_posix_enabled() const { return storage_posix_enabled; }
+    bool get_storage_posix_enabled() const WARN_IF_UNUSED { return storage_posix_enabled; }
     void set_storage_flash_enabled(bool _enabled) {
         storage_flash_enabled = _enabled;
     }
-    bool get_storage_flash_enabled() const { return storage_flash_enabled; }
+    bool get_storage_flash_enabled() const WARN_IF_UNUSED { return storage_flash_enabled; }
     void set_storage_fram_enabled(bool _enabled) {
         storage_fram_enabled = _enabled;
     }
-    bool get_storage_fram_enabled() const { return storage_fram_enabled; }
+    bool get_storage_fram_enabled() const WARN_IF_UNUSED { return storage_fram_enabled; }
 
-    bool get_dds_use_sim_time() const { return dds_use_sim_time; }
+    bool get_dds_use_sim_time() const WARN_IF_UNUSED { return dds_use_sim_time; }
     void set_dds_use_sim_time(bool _enabled) {
         dds_use_sim_time = _enabled;
     }
@@ -38,12 +38,12 @@ public:
     void set_wipe_storage(bool _wipe_storage) {
         wipe_storage = _wipe_storage;
     }
-    bool get_wipe_storage() const { return wipe_storage; }
+    bool get_wipe_storage() const WARN_IF_UNUSED { return wipe_storage; }
 
     uint8_t get_instance() const;
 
 #if defined(HAL_BUILD_AP_PERIPH)
-    bool run_in_maintenance_mode() const;
+    bool run_in_maintenance_mode() const WARN_IF_UNUSED;
 #endif
 
     uint32_t get_uart_output_full_queue_count() const;
