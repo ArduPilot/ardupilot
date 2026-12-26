@@ -46,7 +46,7 @@ public:
 
     // permit other libraries (in particular, GCS_MAVLink) to detect
     // that we're never going to boot properly:
-    static bool in_config_error(void) { return _in_error_loop; }
+    static bool in_config_error(void) WARN_IF_UNUSED { return _in_error_loop; }
 
 #if AP_FEATURE_BOARD_DETECT
     // valid types for BRD_TYPE: these values need to be in sync with the
@@ -101,7 +101,7 @@ public:
 #endif
     }
 
-    static bool io_dshot(void) {
+    static bool io_dshot(void) WARN_IF_UNUSED {
 #if HAL_WITH_IO_MCU_DSHOT
         return io_enabled() && _singleton?_singleton->state.io_dshot.get():false;
 #else
@@ -156,7 +156,7 @@ public:
 #endif
 
 #if AP_CPU_IDLE_STATS_ENABLED
-    static bool use_idle_stats(void) {
+    static bool use_idle_stats(void) WARN_IF_UNUSED {
         return _singleton?_singleton->state.idle_stats.get():0;
     }
 #endif
@@ -175,7 +175,7 @@ public:
     };
 
     //return true if arming gpio output is disabled
-    static bool arming_gpio_disabled(void) {
+    static bool arming_gpio_disabled(void) WARN_IF_UNUSED {
         return _singleton?(_singleton->_options & DISABLE_ARMING_GPIO)!=0:1;
     }
     
@@ -184,44 +184,44 @@ public:
 #endif
 
     // return true if ftp is disabled
-    static bool ftp_disabled(void) {
+    static bool ftp_disabled(void) WARN_IF_UNUSED {
         return _singleton?(_singleton->_options & DISABLE_FTP)!=0:1;
     }
 
     // return true if watchdog enabled
-    static bool watchdog_enabled(void) {
+    static bool watchdog_enabled(void) WARN_IF_UNUSED {
         return _singleton?(_singleton->_options & BOARD_OPTION_WATCHDOG)!=0:HAL_WATCHDOG_ENABLED_DEFAULT;
     }
 
     // return true if flash should be unlocked
-    static bool unlock_flash(void) {
+    static bool unlock_flash(void) WARN_IF_UNUSED {
         return _singleton && (_singleton->_options & UNLOCK_FLASH) != 0;
     }
 
     // return true if flash should be write protected
-    static bool protect_flash(void) {
+    static bool protect_flash(void) WARN_IF_UNUSED {
         return _singleton && (_singleton->_options & WRITE_PROTECT_FLASH) != 0;
     }
 
     // return true if bootloader should be write protected
-    static bool protect_bootloader(void) {
+    static bool protect_bootloader(void) WARN_IF_UNUSED {
         return _singleton && (_singleton->_options & WRITE_PROTECT_BOOTLOADER) != 0;
     }
 
     // return true if we allow setting of internal parameters (for developers)
-    static bool allow_set_internal_parameters(void) {
+    static bool allow_set_internal_parameters(void) WARN_IF_UNUSED {
         return _singleton?(_singleton->_options & ALLOW_SET_INTERNAL_PARM)!=0:false;
     }
     
 #if HAL_WITH_IO_MCU
-    static bool use_safety_as_led(void) {
+    static bool use_safety_as_led(void) WARN_IF_UNUSED {
         return _singleton?(_singleton->_options & IO_SAFETY_PINS_AS_PROFILED)!=0:false;
     }
 #endif
 
     // handle press of safety button. Return true if safety state
     // should be toggled
-    bool safety_button_handle_pressed(uint8_t press_count);
+    bool safety_button_handle_pressed(uint8_t press_count) WARN_IF_UNUSED;
 
 #if HAL_HAVE_IMU_HEATER
     void set_imu_temp(float current_temp_c);
@@ -232,8 +232,8 @@ public:
     }
 
     // getters for current temperature and min arming temperature, return false if heater disabled
-    bool get_board_heater_temperature(float &temperature) const;
-    bool get_board_heater_arming_temperature(int8_t &temperature) const;
+    bool get_board_heater_temperature(float &temperature) const WARN_IF_UNUSED;
+    bool get_board_heater_arming_temperature(int8_t &temperature) const WARN_IF_UNUSED;
 #endif
 
 #if AP_SDCARD_STORAGE_ENABLED
@@ -282,14 +282,14 @@ private:
     static enum px4_board_type px4_configured_board;
 
     void board_setup_drivers(void);
-    bool spi_check_register(const char *devname, uint8_t regnum, uint8_t value, uint8_t read_flag = 0x80);
-    bool spi_check_register_inv2(const char *devname, uint8_t regnum, uint8_t value, uint8_t read_flag = 0x80);
+    bool spi_check_register(const char *devname, uint8_t regnum, uint8_t value, uint8_t read_flag = 0x80) WARN_IF_UNUSED;
+    bool spi_check_register_inv2(const char *devname, uint8_t regnum, uint8_t value, uint8_t read_flag = 0x80) WARN_IF_UNUSED;
     void validate_board_type(void);
     void board_autodetect(void);
     void detect_fmuv6_variant(void);
-    bool probe_lsm6dsv_family(const char *devname);
-    bool probe_compatible_imu_slot(const char *icm_devname, const char *lsm6_devname);
-    bool check_ms5611(const char* devname);
+    bool probe_lsm6dsv_family(const char *devname) WARN_IF_UNUSED;
+    bool probe_compatible_imu_slot(const char *icm_devname, const char *lsm6_devname) WARN_IF_UNUSED;
+    bool check_ms5611(const char* devname) WARN_IF_UNUSED;
 
 #endif // AP_FEATURE_BOARD_DETECT
 
