@@ -9,10 +9,21 @@ ModeGuidedCustom::ModeGuidedCustom(const Number _number, const char* _full_name,
 {
 }
 
+// _pre_arm_checks - a script blocking entry also blocks arming
+bool ModeGuidedCustom::_pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const
+{
+    if (!state.allow_entry) {
+        hal.util->snprintf(failure_msg, failure_msg_len, "blocked by script");
+        return false;
+    }
+    return ModeGuided::_pre_arm_checks(failure_msg, failure_msg_len);
+}
+
 bool ModeGuidedCustom::init(bool ignore_checks)
 {
-    // Stript can block entry
-    if (!state.allow_entry) {
+    // Script can block entry while armed; while disarmed it blocks
+    // arming instead
+    if (!ignore_checks && !state.allow_entry) {
         return false;
     }
 

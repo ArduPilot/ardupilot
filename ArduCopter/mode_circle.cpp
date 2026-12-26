@@ -26,13 +26,16 @@ bool ModeCircle::init(bool ignore_checks)
     if (copter.circle_nav->roi_at_center()) {
         const Vector3p &pos_ned_m { copter.circle_nav->get_center_NED_m() };
         Location circle_center;
-        if (!AP::ahrs().get_location_from_origin_offset_NED(circle_center, pos_ned_m)) {
+        if (AP::ahrs().get_location_from_origin_offset_NED(circle_center, pos_ned_m)) {
+            // point at the ground:
+            circle_center.set_alt_m(0, Location::AltFrame::ABOVE_TERRAIN);
+            AP_Mount *s = AP_Mount::get_singleton();
+            s->set_roi_target(circle_center);
+        } else if (!ignore_checks) {
+            // no origin; while disarmed we enter without pointing the
+            // mount, and arming needs a position estimate
             return false;
         }
-        // point at the ground:
-        circle_center.set_alt_m(0, Location::AltFrame::ABOVE_TERRAIN);
-        AP_Mount *s = AP_Mount::get_singleton();
-        s->set_roi_target(circle_center);
     }
 #endif
 

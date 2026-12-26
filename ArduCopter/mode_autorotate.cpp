@@ -11,8 +11,22 @@
 
 #if MODE_AUTOROTATE_ENABLED
 
+// _pre_arm_checks - autorotation can only be performed in flight
+bool ModeAutorotate::_pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const
+{
+    hal.util->snprintf(failure_msg, failure_msg_len, "must be flying");
+    return false;
+}
+
 bool ModeAutorotate::init(bool ignore_checks)
 {
+    // may be entered while disarmed, in which case it does nothing
+    // and the pre-arm checks stop arming
+    entered_disarmed = !motors->armed();
+    if (entered_disarmed) {
+        return true;
+    }
+
 #if FRAME_CONFIG != HELI_FRAME
     // Only allow trad heli to use autorotation mode
     return false;
@@ -48,6 +62,11 @@ bool ModeAutorotate::init(bool ignore_checks)
 
 void ModeAutorotate::run()
 {
+    if (entered_disarmed) {
+        make_safe_ground_handling();
+        return;
+    }
+
     // Current time
     const uint32_t now_ms = millis();
 

@@ -79,6 +79,7 @@ bool AP_Arming_Copter::run_pre_arm_checks(bool display_failure)
         & gcs_failsafe_check(display_failure)
         & winch_checks(display_failure)
         & rc_throttle_failsafe_checks(display_failure)
+        & mode_checks(display_failure)
         & alt_checks(display_failure)
 #if AP_AIRSPEED_ENABLED
         & AP_Arming::airspeed_checks(display_failure)
@@ -121,6 +122,17 @@ bool AP_Arming_Copter::rc_throttle_failsafe_checks(bool display_failure) const
         return false;
     }
 
+    return true;
+}
+
+// check the current flight mode allows arming now
+bool AP_Arming_Copter::mode_checks(bool display_failure) const
+{
+    char failure_msg[50] {};
+    if (!copter.flightmode->pre_arm_checks(failure_msg, ARRAY_SIZE(failure_msg))) {
+        check_failed(display_failure, "%s: %s", copter.flightmode->name(), failure_msg);
+        return false;
+    }
     return true;
 }
 
@@ -659,6 +671,12 @@ bool AP_Arming_Copter::mandatory_checks(bool display_failure)
 
     // call mandatory alt check
     if (!alt_checks(display_failure)) {
+        result = false;
+    }
+
+    // the mode's checks are mandatory as modes may be entered while
+    // disarmed without their entry checks
+    if (!mode_checks(display_failure)) {
         result = false;
     }
 
