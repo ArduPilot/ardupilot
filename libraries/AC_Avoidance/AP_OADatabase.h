@@ -53,7 +53,7 @@ public:
     void queue_push(const Vector3f &pos, const uint32_t timestamp_ms, const float distance, const OA_DbItem::Source source, const uint32_t id = 0);
 
     // returns true if database is healthy
-    bool healthy() const { return (_queue.items != nullptr) && (_database.items != nullptr); }
+    bool healthy() const WARN_IF_UNUSED { return (_queue.items != nullptr) && (_database.items != nullptr); }
 
     // fetch an item in database. Undefined result when i >= _database.count.
     const OA_DbItem& get_item(uint32_t i) const { return _database.items[i]; }
@@ -86,7 +86,7 @@ private:
     uint8_t get_send_to_gcs_flags(const OA_DbItemImportance importance) const;
 
     // Return true if item A is likely the same as item B
-    bool item_match(const OA_DbItem& A, const OA_DbItem& B) const;
+    bool item_match(const OA_DbItem& A, const OA_DbItem& B) const WARN_IF_UNUSED;
 
     // enum for use with _OUTPUT parameter
     enum class OutputLevel {
