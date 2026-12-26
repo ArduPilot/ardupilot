@@ -144,9 +144,9 @@ protected:
 
     // Handle a single byte.
     // If the byte matches a descriptor, it returns true and that type should be handled.
-    bool handle_byte(const uint8_t b, DescriptorSet& descriptor);
+    bool handle_byte(const uint8_t b, DescriptorSet& descriptor) WARN_IF_UNUSED;
     // Returns true if the fletcher checksum for the packet is valid, else false.
-    static bool valid_packet(const MicroStrain_Packet &packet);
+    static bool valid_packet(const MicroStrain_Packet &packet) WARN_IF_UNUSED;
     // Calls the correct functions based on the packet descriptor of the packet
     DescriptorSet handle_packet(const MicroStrain_Packet &packet);
     // Collects data from an imu packet into `imu_data`
@@ -157,7 +157,7 @@ protected:
     static Vector3f populate_vector3f(const uint8_t* data, uint8_t offset);
     static Quaternion populate_quaternion(const uint8_t* data, uint8_t offset);
     // Depending on the descriptor, the data corresponds to a different GNSS instance.
-    static bool get_gnss_instance(const DescriptorSet& descriptor, uint8_t& instance);
+    static bool get_gnss_instance(const DescriptorSet& descriptor, uint8_t& instance) WARN_IF_UNUSED;
 };
 
 #endif // AP_MICROSTRAIN_ENABLED

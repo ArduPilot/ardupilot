@@ -36,13 +36,13 @@ public:
     int8_t get_port(void) const override { return (uart == nullptr) ? -1 : port_num; }
 
     // accessors for AP_AHRS
-    bool healthy(void) const override { return last_received_ms > 0 && (AP_HAL::millis() - last_received_ms < 500); }
-    bool initialised(void) const override { return setup_complete; };
-    bool pre_arm_check(char *failure_msg, uint8_t failure_msg_len) const override;
+    bool healthy(void) const override WARN_IF_UNUSED { return last_received_ms > 0 && (AP_HAL::millis() - last_received_ms < 500); }
+    bool initialised(void) const override WARN_IF_UNUSED { return setup_complete; };
+    bool pre_arm_check(char *failure_msg, uint8_t failure_msg_len) const override WARN_IF_UNUSED;
 
     void get_filter_status(nav_filter_status &status) const override;
 
-    bool get_variances(float &velVar, float &posVar, float &hgtVar, Vector3f &magVar, float &tasVar) const override;
+    bool get_variances(float &velVar, float &posVar, float &hgtVar, Vector3f &magVar, float &tasVar) const override WARN_IF_UNUSED;
 
     // check for new data
     void update() override { }
@@ -146,16 +146,16 @@ private:
     } _inbound_state;
 
     void handle_msg(const sbgMessage &msg);
-    static bool parse_byte(const uint8_t data, sbgMessage &msg, SBG_PACKET_INBOUND_STATE &inbound_state);
+    static bool parse_byte(const uint8_t data, sbgMessage &msg, SBG_PACKET_INBOUND_STATE &inbound_state) WARN_IF_UNUSED;
     void update_thread();
-    bool check_uart();
+    bool check_uart() WARN_IF_UNUSED;
     static uint16_t calcCRC(const void *pBuffer, uint16_t bufferSize);
-    static bool send_sbgMessage(AP_HAL::UARTDriver *_uart, const sbgMessage &msg);
+    static bool send_sbgMessage(AP_HAL::UARTDriver *_uart, const sbgMessage &msg) WARN_IF_UNUSED;
     static void safe_copy_msg_to_object(uint8_t* dest, const uint16_t dest_len, const uint8_t* src, const uint16_t src_len);
     static uint16_t make_gps_week(const SbgEComLogUtc *utc_data);
 
     bool ekf_is_full_nav;
-    static bool SbgEkfStatus_is_fullNav(const uint32_t ekfStatus);
+    static bool SbgEkfStatus_is_fullNav(const uint32_t ekfStatus) WARN_IF_UNUSED;
 
     static AP_GPS_FixType SbgGpsPosStatus_to_GpsFixType(const uint32_t gpsPosStatus);
 
@@ -163,8 +163,8 @@ private:
     uint32_t send_AirData_ms;
     uint32_t send_mag_error_last_ms;
     uint32_t send_air_error_last_ms;
-    static bool send_MagData(AP_HAL::UARTDriver *_uart);
-    static bool send_AirData(AP_HAL::UARTDriver *_uart);
+    static bool send_MagData(AP_HAL::UARTDriver *_uart) WARN_IF_UNUSED;
+    static bool send_AirData(AP_HAL::UARTDriver *_uart) WARN_IF_UNUSED;
 
     AP_HAL::UARTDriver *uart;
     int8_t port_num;
