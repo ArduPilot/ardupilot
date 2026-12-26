@@ -412,7 +412,6 @@ void StorageAccess::flush_file(void)
     if (now_ms - file->last_clean_ms < 1000U) {
         return;
     }
-    WITH_SEMAPHORE(file->sem);
 
     if (StorageManager::last_io_failed &&
         now_ms - file->last_io_fail_ms < 2000U) {
@@ -420,21 +419,43 @@ void StorageAccess::flush_file(void)
         return;
     }
 
-    // write out 1k at a time
-    bool io_fail = false;
-    const int b = __builtin_ffsll(file->dirty_mask);
-    const uint32_t ofs = (b-1)*1024;
-    const uint32_t len = MIN(1024U, file->bufsize-ofs);
-    if (AP::FS().lseek(file->fd, ofs, SEEK_SET) != int32_t(ofs) ||
-        AP::FS().write(file->fd, &file->buffer[ofs], len) != int32_t(len)) {
-        io_fail = true;
-    } else {
-        file->dirty_mask &= ~(1ULL<<(b-1));
+    // Write out 1k at a time. The semaphore is not held during file IO as the
+    // main thread needs it in write_block(). A copy of the block is written,
+    // and a change made during the write marks the block dirty again
+    uint32_t ofs;
+    uint32_t len;
+    uint64_t block_mask;
+    {
+        WITH_SEMAPHORE(file->sem);
+        const uint8_t b = __builtin_ffsll(file->dirty_mask) - 1;
+        block_mask = 1ULL<<b;
+        ofs = b*1024U;
+        len = MIN(sizeof(file->write_buffer), file->bufsize-ofs);
+        memcpy(file->write_buffer, &file->buffer[ofs], len);
+        file->dirty_mask &= ~block_mask;
     }
-    if (file->dirty_mask == 0) {
+
+    bool io_fail = false;
+    if (AP::FS().lseek(file->fd, ofs, SEEK_SET) != int32_t(ofs) ||
+        AP::FS().write(file->fd, file->write_buffer, len) != int32_t(len)) {
+        io_fail = true;
+    }
+
+    bool all_clean;
+    {
+        WITH_SEMAPHORE(file->sem);
+        if (io_fail) {
+            file->dirty_mask |= block_mask;
+        }
+        all_clean = file->dirty_mask == 0;
+    }
+    if (all_clean) {
         file->last_clean_ms = now_ms;
         if (AP::FS().fsync(file->fd) != 0) {
             io_fail = true;
+            // write the block again, to retry the fsync
+            WITH_SEMAPHORE(file->sem);
+            file->dirty_mask |= block_mask;
         }
     }
     if (io_fail && !StorageManager::last_io_failed) {
