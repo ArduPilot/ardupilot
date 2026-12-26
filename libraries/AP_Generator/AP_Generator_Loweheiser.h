@@ -38,9 +38,9 @@ public:
     void update(void) override;
 
     // methods to control the desired generator state:
-    bool stop(void) override;
-    bool idle(void) override;
-    bool run(void) override;
+    bool stop(void) override WARN_IF_UNUSED;
+    bool idle(void) override WARN_IF_UNUSED;
+    bool run(void) override WARN_IF_UNUSED;
 
     // handle loweheiser_gov_efi and related MAVLink messages:
     void handle_mavlink_msg(const class GCS_MAVLINK &channel, const mavlink_message_t &msg);
@@ -50,11 +50,11 @@ public:
     void send_generator_status(const class GCS_MAVLINK &channel) override;
 
     // prearm checks to ensure generator is good for arming:
-    bool pre_arm_check(char *failmsg, uint8_t failmsg_len) const override;
+    bool pre_arm_check(char *failmsg, uint8_t failmsg_len) const override WARN_IF_UNUSED;
 
     // healthy returns true if the generator is not present, or it is
     // present, providing telemetry and not indicating an errors:
-    bool healthy() const override;
+    bool healthy() const override WARN_IF_UNUSED;
 
     // parameters for the Loweheiser generator:
     static const struct AP_Param::GroupInfo var_info[];
@@ -66,7 +66,7 @@ public:
     // method to reset the amount of energy consumed by the generator.
     // This typically means someone has refueled the vehicle without
     // powering it off.
-    bool reset_consumed_energy() override {
+    bool reset_consumed_energy() override WARN_IF_UNUSED {
         accumulated_consumed_fuel_litres = 0.0f;
         return true;
     }
@@ -130,12 +130,12 @@ private:
 
     // returns true if the generator should be allowed to move into
     // the "run" (high-RPM) state:
-    bool generator_ok_to_run() const;
+    bool generator_ok_to_run() const WARN_IF_UNUSED;
 
     // returns true if the generator should be allowed to move into
     // the "stop" state.  This is used to enforce a cool-down period
     // for the device
-    bool generator_ok_to_stop() const;
+    bool generator_ok_to_stop() const WARN_IF_UNUSED;
 
     // timestamp of last time we told the user we're waiting for the
     // generator to change temperature:
@@ -183,7 +183,7 @@ private:
 
     // should_emergency_stop - returns true if the generator must stop
     // immediately
-    bool should_emergency_stop();
+    bool should_emergency_stop() WARN_IF_UNUSED;
 
     // periodically checks parameters related to rc input and updates
     // some data sources appropriately:

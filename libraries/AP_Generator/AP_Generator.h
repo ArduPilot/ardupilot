@@ -34,7 +34,7 @@ public:
     void init(void);
     void update(void);
 
-    bool pre_arm_check(char *failmsg, uint8_t failmsg_len) const;
+    bool pre_arm_check(char *failmsg, uint8_t failmsg_len) const WARN_IF_UNUSED;
 
     AP_BattMonitor::Failsafe update_failsafes(void);
 
@@ -48,19 +48,19 @@ public:
     uint16_t get_rpm(void) const { return _rpm; }
 
     // Helpers to see if backend has a measurement
-    bool has_current() const { return _has_current; }
-    bool has_consumed_energy() const { return _has_consumed_energy; }
-    bool has_fuel_remaining() const { return _has_fuel_remaining; }
-    bool has_fuel_remaining_l() const { return _has_fuel_remaining_l; }
+    bool has_current() const WARN_IF_UNUSED { return _has_current; }
+    bool has_consumed_energy() const WARN_IF_UNUSED { return _has_consumed_energy; }
+    bool has_fuel_remaining() const WARN_IF_UNUSED { return _has_fuel_remaining; }
+    bool has_fuel_remaining_l() const WARN_IF_UNUSED { return _has_fuel_remaining_l; }
 
     // method to reset the amount of energy remaining in a generator.
     // This typically means someone has refueled the vehicle without
     // powering it off, and is indicating that the fuel tank is full.
-    bool reset_consumed_energy();
+    bool reset_consumed_energy() WARN_IF_UNUSED;
 
     // healthy() returns true if the generator is not present, or it is
     // present, providing telemetry and not indicating any errors.
-    bool healthy(void) const { return _healthy; }
+    bool healthy(void) const WARN_IF_UNUSED { return _healthy; }
 
     // Generator controls must return true if present in generator type
     bool stop(void);
@@ -86,7 +86,7 @@ public:
         INHIBIT_MAINTENANCE_WARNINGS = 0,
     };
 
-    bool option_set(Option opt) const {
+    bool option_set(Option opt) const WARN_IF_UNUSED {
         return (_options & 1U<<uint32_t(opt)) != 0;
     }
 

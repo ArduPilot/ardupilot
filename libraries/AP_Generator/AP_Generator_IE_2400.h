@@ -34,10 +34,10 @@ private:
     void decode_info_packet();
 
     // Check if we have received an error code and populate message with error code
-    bool check_for_err_code(char* msg_txt, uint8_t msg_len) const override;
+    bool check_for_err_code(char* msg_txt, uint8_t msg_len) const override WARN_IF_UNUSED;
 
     // Check if we have received an warning code and populate message with warning code
-    bool check_for_warning_code(char* msg_txt, uint8_t msg_len) const override;
+    bool check_for_warning_code(char* msg_txt, uint8_t msg_len) const override WARN_IF_UNUSED;
 
 #if HAL_GCS_ENABLED
     // Get the MAV_SEVERITY level of a given error code
@@ -48,17 +48,17 @@ private:
     void check_status(const uint32_t now) override;
 
     // Check for error codes that are deemed critical
-    bool is_critical_error(const uint32_t err_in) const;
+    bool is_critical_error(const uint32_t err_in) const WARN_IF_UNUSED;
 
     // Check for error codes that are deemed severe and would be cause to trigger a battery monitor low failsafe action
-    bool is_low_error(const uint32_t err_in) const;
+    bool is_low_error(const uint32_t err_in) const WARN_IF_UNUSED;
 
 #if HAL_LOGGING_ENABLED
     void log_write(void) override;
 #endif
 
     // Return true is fuel cell is in running state suitable for arming
-    bool is_running() const override;
+    bool is_running() const override WARN_IF_UNUSED;
 
     // Print msg to user updating on state change
     void update_state_msg() override;
