@@ -25,7 +25,7 @@ struct ap_signature_buffer {
 };
 
 struct ap_secure_command_sequence {
-    bool accept(uint32_t sequence)
+    bool accept(uint32_t sequence) WARN_IF_UNUSED
     {
         if (have_sequence) {
             // accept forward progress across wrap, but not the ambiguous half-range
