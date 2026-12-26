@@ -95,7 +95,8 @@ uint8_t Scheduler::calculate_thread_priority(priority_base base, int8_t priority
     };
     for (const auto &m : priority_map) {
         if (m.base == base) {
-            thread_priority = constrain_int16(m.p + priority, 1, APM_QURT_MAX_PRIORITY);
+            const int16_t total_priority = m.p + priority;
+            thread_priority = constrain_int16(total_priority, 1, APM_QURT_MAX_PRIORITY);
             break;
         }
     }

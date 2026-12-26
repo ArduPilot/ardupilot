@@ -202,7 +202,7 @@ void AP_ADSB::init(void)
 {
     if (in_state.vehicle_list == nullptr) {
         // sanity check param
-        in_state.list_size_param.set(constrain_int16(in_state.list_size_param, 1, INT16_MAX));
+        in_state.list_size_param.set(constrain_uint16(in_state.list_size_param.get(), 1, INT16_MAX));
 
         in_state.vehicle_list = NEW_NOTHROW adsb_vehicle_t[in_state.list_size_param];
 
