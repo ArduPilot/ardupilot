@@ -74,7 +74,7 @@ const AP_Param::GroupInfo AP_MotorsUGV::var_info[] = {
 
     // @Param: SLEWRATE
     // @DisplayName: Throttle slew rate
-    // @Description: Throttle slew rate as a percentage of total range per second. A value of 100 allows the motor to change over its full range in one second.  A value of zero disables the limit.  Note some NiMH powered rovers require a lower setting of 40 to reduce current demand to avoid brownouts.
+    // @Description: Throttle slew rate as a percentage of total range per second. A value of 100 allows the motor to change over its full range in one second.  A value of zero disables the limit.  Note some NiMH powered rovers require a lower setting of 40 to reduce current demand to avoid brownouts. For skid-steering vehicles this also applies per motor.
     // @Units: %/s
     // @Range: 0 1000
     // @Increment: 1
@@ -342,6 +342,7 @@ void AP_MotorsUGV::output(bool armed, float ground_speed, float dt)
     // clear limit flags
     // output_ methods are responsible for setting them to true if required on each iteration
     limit.steer_left = limit.steer_right = limit.throttle_lower = limit.throttle_upper = false;
+    _power_limit_delta_normalized = 0.0f;
 
     // sanity check parameters
     sanity_check_parameters();
@@ -832,6 +833,8 @@ void AP_MotorsUGV::output_skid_steering(bool armed, float steering, float thrott
 
     // handle simpler disarmed case
     if (!armed) {
+        _throttle_left = _throttle_left_prev = 0.0f;
+        _throttle_right = _throttle_right_prev = 0.0f;
         if (_disarm_disable_pwm) {
             SRV_Channels::set_output_limit(SRV_Channel::k_throttleLeft, SRV_Channel::Limit::ZERO_PWM);
             SRV_Channels::set_output_limit(SRV_Channel::k_throttleRight, SRV_Channel::Limit::ZERO_PWM);
@@ -839,6 +842,16 @@ void AP_MotorsUGV::output_skid_steering(bool armed, float steering, float thrott
             SRV_Channels::set_output_limit(SRV_Channel::k_throttleLeft, SRV_Channel::Limit::TRIM);
             SRV_Channels::set_output_limit(SRV_Channel::k_throttleRight, SRV_Channel::Limit::TRIM);
         }
+        return;
+    }
+
+    // omni frames satisfy have_skid_steering() but do not use k_throttleLeft/k_throttleRight;
+    // skip the mixer and slew code to avoid spurious limit flags and active() staying true.
+    // also clear saved outputs so motors don't jump if the channels are later restored.
+    if (!SRV_Channels::function_assigned(SRV_Channel::k_throttleLeft) ||
+        !SRV_Channels::function_assigned(SRV_Channel::k_throttleRight)) {
+        _throttle_left = _throttle_left_prev = 0.0f;
+        _throttle_right = _throttle_right_prev = 0.0f;
         return;
     }
 
@@ -926,20 +939,57 @@ void AP_MotorsUGV::output_skid_steering(bool armed, float steering, float thrott
     }
 
     // add in throttle and steering
-    float motor_left = throttle_scaled + steering_scaled;
-    float motor_right = throttle_scaled - steering_scaled;
+    _throttle_left = throttle_scaled + steering_scaled;
+    _throttle_right = throttle_scaled - steering_scaled;
 
-    // Apply asymmetry correction
-    if (is_negative(motor_right)) {
-        motor_right *= thrust_asymmetry;
+    // Reset slew state during emergency stop so motors don't jump when stop is released
+    if (SRV_Channels::get_emergency_stop()) {
+        _throttle_left = _throttle_left_prev = 0.0f;
+        _throttle_right = _throttle_right_prev = 0.0f;
     }
-    if (is_negative(motor_left)) {
-        motor_left *= thrust_asymmetry;
+
+    // Apply slew rate limiting before asymmetry correction so both motors ramp at the
+    // same pre-asymmetry rate and reach neutral at the same time when a pivot stops.
+    // Balance bots need instant motor response to maintain balance, so skip slew.
+    if (!_is_balance_bot) {
+        slew_limit_throttle_left(dt);
+        slew_limit_throttle_right(dt);
+    }
+
+    // Apply asymmetry correction after slew
+    if (is_negative(_throttle_right)) {
+        _throttle_right *= thrust_asymmetry;
+    }
+    if (is_negative(_throttle_left)) {
+        _throttle_left *= thrust_asymmetry;
+    }
+
+    // Clamp to [-1, 1] after asymmetry correction
+    if (_throttle_left > 1.0) {
+        _throttle_left = 1.0;
+    } else if (_throttle_left < -1.0f) {
+        _throttle_left = -1.0f;
+    }
+    if (_throttle_right > 1.0) {
+        _throttle_right = 1.0;
+    } else if (_throttle_right < -1.0f) {
+        _throttle_right = -1.0f;
     }
 
     // send pwm value to each motor
-    output_throttle(SRV_Channel::k_throttleLeft, 100.0f * motor_left, dt);
-    output_throttle(SRV_Channel::k_throttleRight, 100.0f * motor_right, dt);
+    output_throttle(SRV_Channel::k_throttleLeft, 100.0f * _throttle_left, dt);
+    output_throttle(SRV_Channel::k_throttleRight, 100.0f * _throttle_right, dt);
+
+    // while the reverse delay holds a motor at neutral, keep the slew state at zero
+    // so that the motor ramps from rest when the delay expires rather than jumping.
+    // guard with _reverse_delay > 0 so a stale delaying flag is ignored if the
+    // parameter is set to zero while a delay is in progress
+    if (_reverse_delay > 0 && rev_delay_throttleLeft.delaying) {
+        _throttle_left_prev = 0.0f;
+    }
+    if (_reverse_delay > 0 && rev_delay_throttleRight.delaying) {
+        _throttle_right_prev = 0.0f;
+    }
 }
 
 // output for omni frames
@@ -1148,6 +1198,51 @@ void AP_MotorsUGV::slew_limit_throttle(float dt)
     _throttle_prev = _throttle;
 }
 
+// slew limit throttle left for one iteration
+void AP_MotorsUGV::slew_limit_throttle_left(float dt)
+{
+    if (_slew_rate > 0) {
+        const float throttle_orig = _throttle_left;
+        const float change_max = static_cast<float>(_slew_rate) * dt * 0.01f;
+        // expand the slew window by the exact amount the battery power limiter moved
+        // the main throttle this iteration (normalized); only the steering-induced
+        // portion of any per-motor change is then slew limited
+        _throttle_left = constrain_float(_throttle_left,
+            _throttle_left_prev - change_max + MIN(0.0f, _power_limit_delta_normalized),
+            _throttle_left_prev + change_max + MAX(0.0f, _power_limit_delta_normalized));
+        // propagate limit flags so steering/throttle controllers can clamp integrators
+        if (throttle_orig > _throttle_left) {
+            limit.steer_right = true;
+            limit.throttle_upper = true;
+        } else if (throttle_orig < _throttle_left) {
+            limit.steer_left = true;
+            limit.throttle_lower = true;
+        }
+    }
+    _throttle_left_prev = _throttle_left;
+}
+
+// slew limit throttle right for one iteration
+void AP_MotorsUGV::slew_limit_throttle_right(float dt)
+{
+    if (_slew_rate > 0) {
+        const float throttle_orig = _throttle_right;
+        const float change_max = static_cast<float>(_slew_rate) * dt * 0.01f;
+        _throttle_right = constrain_float(_throttle_right,
+            _throttle_right_prev - change_max + MIN(0.0f, _power_limit_delta_normalized),
+            _throttle_right_prev + change_max + MAX(0.0f, _power_limit_delta_normalized));
+        // propagate limit flags so steering/throttle controllers can clamp integrators
+        if (throttle_orig > _throttle_right) {
+            limit.steer_left = true;
+            limit.throttle_upper = true;
+        } else if (throttle_orig < _throttle_right) {
+            limit.steer_right = true;
+            limit.throttle_lower = true;
+        }
+    }
+    _throttle_right_prev = _throttle_right;
+}
+
 // apply power limiting to throttle for one iteration
 #if AP_BATTERY_WATT_MAX_ENABLED
 void AP_MotorsUGV::power_limit_throttle(float dt)
@@ -1157,6 +1252,7 @@ void AP_MotorsUGV::power_limit_throttle(float dt)
     const float throttle_max = 100.0f * power_limit_max;
     const float throttle_min = -100.0f * power_limit_max;
     
+    const float throttle_before = _throttle;
     if (_throttle > throttle_max) {
         _throttle = throttle_max;
         limit.throttle_upper = true;
@@ -1164,6 +1260,9 @@ void AP_MotorsUGV::power_limit_throttle(float dt)
         _throttle = throttle_min;
         limit.throttle_lower = true;
     }
+    // record the normalized delta so per-motor slew can pass through exactly
+    // this amount of reduction without slowing the battery limiter's response
+    _power_limit_delta_normalized = (_throttle - throttle_before) * 0.01f;
 }
 #endif
 
@@ -1240,8 +1339,8 @@ bool AP_MotorsUGV::active() const
         return true;
     }
 
-    // skid-steering vehicles active when steering
-    if (have_skid_steering() && !is_zero(get_steering())) {
+    // skid-steering vehicles active when steering or while per-motor outputs are still ramping down
+    if (have_skid_steering() && (!is_zero(get_steering()) || !is_zero(_throttle_left) || !is_zero(_throttle_right))) {
         return true;
     }
 
@@ -1274,14 +1373,17 @@ void AP_MotorsUGV::ReverseThrottle::output(SRV_Channel::Function function, float
 {
     const uint32_t now_ms = AP_HAL::millis();
     if (is_zero(throttle)) {
+        delaying = false;
         // pass through, no change, don't update the last throttle
     } else if (throttle * last_throttle < 0 &&
         now_ms - last_output_ms < delay*1000) {
         // sign change, add pause
         throttle = 0;
+        delaying = true;
     } else {
         last_output_ms = now_ms;
         last_throttle = throttle;
+        delaying = false;
     }
     SRV_Channels::set_output_scaled(function, throttle);
 }

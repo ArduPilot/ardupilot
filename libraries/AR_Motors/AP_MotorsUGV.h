@@ -110,6 +110,9 @@ public:
     // return the motor mask
     uint32_t get_motor_mask() const { return _motor_mask; }
 
+    // inform the library that this is a balance-bot frame so per-motor slew is skipped
+    void set_balance_bot(bool balance_bot) { _is_balance_bot = balance_bot; }
+
     // returns true if the configured PWM type is digital and should have fixed endpoints
     bool is_digital_pwm_type() const;
 
@@ -184,6 +187,12 @@ private:
     // slew limit throttle for one iteration
     void slew_limit_throttle(float dt);
 
+    // slew limit left throttle for one iteration
+    void slew_limit_throttle_left(float dt);
+
+    // slew limit right throttle for one iteration
+    void slew_limit_throttle_right(float dt);
+
     // apply power limiting to throttle for one iteration
 #if AP_BATTERY_WATT_MAX_ENABLED
     void power_limit_throttle(float dt);
@@ -225,6 +234,12 @@ private:
     float   _steering;  // requested steering as a value from -4500 to +4500
     float   _throttle;  // requested throttle as a value from -100 to 100
     float   _throttle_prev; // throttle input from previous iteration
+    float   _throttle_left;  // requested left throttle as a value from -1 to 1
+    float   _throttle_left_prev; // left throttle input from previous iteration
+    float   _throttle_right;  // requested right throttle as a value from -1 to 1
+    float   _throttle_right_prev; // right throttle input from previous iteration
+    float   _power_limit_delta_normalized; // change applied by power_limit_throttle() this iteration (normalized, 0 when inactive)
+    bool    _is_balance_bot;               // true when set by Rover to skip per-motor slew (balance bots need instant response)
     float   _throttle_limit = 1.0f;  // used for current limiting
     bool    _scale_steering = true; // true if we should scale steering by speed or angle
     float   _lateral;  // requested lateral input as a value from -100 to +100
@@ -249,6 +264,7 @@ private:
     struct ReverseThrottle {
         float last_throttle;
         uint32_t last_output_ms;
+        bool delaying;  // true when output is being held at zero for a direction change
 
         // output with delay for reversal
         void output(SRV_Channel::Function function, float throttle, float delay);
