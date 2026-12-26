@@ -31,14 +31,14 @@ public:
     AP_GPS_FixType highest_supported_status(void) override { return AP_GPS_FixType::RTK_FIXED; }
 
     // Methods
-    bool read() override;
+    bool read() override WARN_IF_UNUSED;
 
     const char *name() const override { return "NOVA"; }
 
 private:
 
-    bool parse(uint8_t temp);
-    bool process_message();
+    bool parse(uint8_t temp) WARN_IF_UNUSED;
+    bool process_message() WARN_IF_UNUSED;
 
     static const uint8_t NOVA_PREAMBLE1 = 0xaa;
     static const uint8_t NOVA_PREAMBLE2 = 0x44;

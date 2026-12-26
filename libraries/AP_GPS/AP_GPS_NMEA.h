@@ -60,17 +60,17 @@ public:
     /// Checks the serial receive buffer for characters,
     /// attempts to parse NMEA data and updates internal state
     /// accordingly.
-    bool        read() override;
+    bool        read() override WARN_IF_UNUSED;
 
-	static bool _detect(struct NMEA_detect_state &state, uint8_t data);
+	static bool _detect(struct NMEA_detect_state &state, uint8_t data) WARN_IF_UNUSED;
 
     const char *name() const override { return "NMEA"; }
 
     // driver specific health, returns true if the driver is healthy
-    bool is_healthy(void) const override;
+    bool is_healthy(void) const override WARN_IF_UNUSED;
 
     // get lag in seconds
-    bool get_lag(float &lag_sec) const override;
+    bool get_lag(float &lag_sec) const override WARN_IF_UNUSED;
 
 #if HAL_LOGGING_ENABLED
     void Write_AP_Logger_Log_Startup_messages() const override;
@@ -129,10 +129,10 @@ private:
     ///
     /// @returns		True if completing the term has resulted in
     ///					an update to the GPS state.
-    bool                        _term_complete();
+    bool                        _term_complete() WARN_IF_UNUSED;
 
     /// return true if we have a new set of NMEA messages
-    bool _have_new_message(void);
+    bool _have_new_message(void) WARN_IF_UNUSED;
 
 #if AP_GPS_NMEA_UNICORE_ENABLED
     /*

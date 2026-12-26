@@ -58,19 +58,19 @@ public:
     // The read() method is the only one needed in each driver. It
     // should return true when the backend has successfully received a
     // valid packet from the GPS.
-    virtual bool read() = 0;
+    virtual bool read() WARN_IF_UNUSED = 0;
 
     // Highest status supported by this GPS. 
     // Allows external system to identify type of receiver connected.
     virtual AP_GPS_FixType highest_supported_status(void) { return AP_GPS_FixType::FIX_3D; }
 
-    virtual bool is_configured(void) const { return true; }
+    virtual bool is_configured(void) const WARN_IF_UNUSED { return true; }
 
     virtual void inject_data(const uint8_t *data, uint16_t len);
 
 #if HAL_GCS_ENABLED
     //MAVLink methods
-    virtual bool supports_mavlink_gps_rtk_message() const { return false; }
+    virtual bool supports_mavlink_gps_rtk_message() const WARN_IF_UNUSED { return false; }
 #if AP_GPS_GPS_RTK_SENDING_ENABLED || AP_GPS_GPS2_RTK_SENDING_ENABLED
     virtual void send_mavlink_gps_rtk(mavlink_channel_t chan);
 #endif
@@ -87,12 +87,12 @@ public:
 #endif
     
     // driver specific lag, returns true if the driver is confident in the provided lag
-    virtual bool get_lag(float &lag) const { lag = 0.2f; return true; }
+    virtual bool get_lag(float &lag) const WARN_IF_UNUSED { lag = 0.2f; return true; }
 
     // driver specific health, returns true if the driver is healthy
-    virtual bool is_healthy(void) const { return true; }
+    virtual bool is_healthy(void) const WARN_IF_UNUSED { return true; }
     // returns true if the GPS is doing any logging it is expected to
-    virtual bool logging_healthy(void) const { return true; }
+    virtual bool logging_healthy(void) const WARN_IF_UNUSED { return true; }
 
     virtual const char *name() const = 0;
 
@@ -101,19 +101,19 @@ public:
     virtual void Write_AP_Logger_Log_Startup_messages() const;
 #endif
 
-    virtual bool prepare_for_arming(void) { return true; }
+    virtual bool prepare_for_arming(void) WARN_IF_UNUSED { return true; }
 
     // optional support for retrieving RTCMv3 data from a moving baseline base
-    virtual bool get_RTCMV3(const uint8_t *&bytes, uint16_t &len) { return false; }
+    virtual bool get_RTCMV3(const uint8_t *&bytes, uint16_t &len) WARN_IF_UNUSED { return false; }
     virtual void clear_RTCMV3(void) {};
 
-    virtual bool get_error_codes(uint32_t &error_codes) const { return false; }
+    virtual bool get_error_codes(uint32_t &error_codes) const WARN_IF_UNUSED { return false; }
 
     // return iTOW of last message, or zero if not supported
     uint32_t get_last_itow_ms(void) const;
 
     // check if an option is set
-    bool option_set(const AP_GPS::DriverOptions option) const {
+    bool option_set(const AP_GPS::DriverOptions option) const WARN_IF_UNUSED {
         return gps.option_set(option);
     }
 
@@ -152,7 +152,7 @@ protected:
 
     void _detection_message(char *buffer, uint8_t buflen) const;
 
-    bool should_log() const;
+    bool should_log() const WARN_IF_UNUSED;
 
     /*
       set a timestamp based on arrival time on uart at current byte,
@@ -164,7 +164,7 @@ protected:
 
 #if GPS_MOVING_BASELINE
     bool calculate_moving_base_yaw(const float reported_heading_deg, const float reported_distance, const float reported_D);
-    bool calculate_moving_base_yaw(AP_GPS::GPS_State &interim_state, const float reported_heading_deg, const float reported_distance, const float reported_D);
+    bool calculate_moving_base_yaw(AP_GPS::GPS_State &interim_state, const float reported_heading_deg, const float reported_distance, const float reported_D) WARN_IF_UNUSED;
 #endif //GPS_MOVING_BASELINE
 
     // get GPS type, for subtype config
