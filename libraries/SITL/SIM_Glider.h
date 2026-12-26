@@ -42,7 +42,7 @@ public:
         return NEW_NOTHROW Glider(frame_str);
     }
 
-    bool on_ground() const override;
+    bool on_ground() const override WARN_IF_UNUSED;
 
     static const struct AP_Param::GroupInfo var_info[];
 
@@ -179,7 +179,7 @@ protected:
 
     Vector3f getForce(float inputAileron, float inputElevator, float inputRudder);
     Vector3f getTorque(float inputAileron, float inputElevator, float inputRudder, const Vector3f &force) const;
-    bool update_balloon(float balloon, Vector3f &force, Vector3f &rot_accel);
+    bool update_balloon(float balloon, Vector3f &force, Vector3f &rot_accel) WARN_IF_UNUSED;
     void calculate_forces(const struct sitl_input &input, Vector3f &rot_accel, Vector3f &body_accel);
 
     Vector3f balloon_velocity;           // balloon velocity NED

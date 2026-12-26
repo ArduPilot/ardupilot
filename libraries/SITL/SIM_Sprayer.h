@@ -36,7 +36,7 @@ public:
     float payload_mass() const { return static_cast<float>(capacity); }; // kg; water, so kg=l
 
     static const struct AP_Param::GroupInfo var_info[];
-    bool is_enabled() const {return static_cast<bool>(sprayer_enable);}
+    bool is_enabled() const WARN_IF_UNUSED {return static_cast<bool>(sprayer_enable);}
 
  private:
 
@@ -59,7 +59,7 @@ public:
 
     uint64_t last_update_us;
 
-    bool should_report();
+    bool should_report() WARN_IF_UNUSED;
     bool zero_report_done = false;
 };
 

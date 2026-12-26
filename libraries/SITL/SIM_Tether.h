@@ -65,7 +65,7 @@ private:
 
     // Retrieve the location of the tether anchor point on the ground
     // Returns true on success and fills in the tether_anchor_loc argument; false on failure
-    bool get_tether_ground_location(Location& tether_anchor_loc) const;
+    bool get_tether_ground_location(Location& tether_anchor_loc) const WARN_IF_UNUSED;
 
     // Update forces exerted by the tether based on the vehicle's position
     // Takes the vehicle's position and the simulation time step (dt) as inputs

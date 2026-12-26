@@ -334,15 +334,15 @@ private:
 
     // called when there is a message in the buffer which should be
     // handled.  If they return true then an ACK is sent.
-    bool handle_message(const SITL::ADSB_Sagetech_MXS::Installation&);
-    bool handle_message(const SITL::ADSB_Sagetech_MXS::FlightIDMessage&);
-    bool handle_message(const SITL::ADSB_Sagetech_MXS::Operating&);
-    bool handle_message(const SITL::ADSB_Sagetech_MXS::GPS&);
-    bool handle_message(const SITL::ADSB_Sagetech_MXS::DataRequest&);
-    bool handle_message(const SITL::ADSB_Sagetech_MXS::TargetRequest&);
+    bool handle_message(const SITL::ADSB_Sagetech_MXS::Installation&) WARN_IF_UNUSED;
+    bool handle_message(const SITL::ADSB_Sagetech_MXS::FlightIDMessage&) WARN_IF_UNUSED;
+    bool handle_message(const SITL::ADSB_Sagetech_MXS::Operating&) WARN_IF_UNUSED;
+    bool handle_message(const SITL::ADSB_Sagetech_MXS::GPS&) WARN_IF_UNUSED;
+    bool handle_message(const SITL::ADSB_Sagetech_MXS::DataRequest&) WARN_IF_UNUSED;
+    bool handle_message(const SITL::ADSB_Sagetech_MXS::TargetRequest&) WARN_IF_UNUSED;
     // bool handle_message(const SITL::ADSB_Sagetech_MXS::StateVectorReport&);
 
-    bool _handle_message();
+    bool _handle_message() WARN_IF_UNUSED;
     void handle_message();
 
     double lon_string_to_double(const uint8_t *lat);

@@ -18,9 +18,9 @@ class MAVLinkGimbalv2_Estimator
 public:
     void handle_position(const mavlink_global_position_int_t &packet, uint32_t now_ms);
     void handle_attitude(const mavlink_autopilot_state_for_gimbal_device_t &packet, uint32_t now_ms);
-    bool position_valid(uint32_t now_ms) const;
-    bool attitude_valid(uint32_t now_ms) const;
-    bool get_location(uint32_t now_ms, Location &location) const;
+    bool position_valid(uint32_t now_ms) const WARN_IF_UNUSED;
+    bool attitude_valid(uint32_t now_ms) const WARN_IF_UNUSED;
+    bool get_location(uint32_t now_ms, Location &location) const WARN_IF_UNUSED;
     bool get_attitude(uint32_t now_ms, const Vector3f &encoders,
                       Matrix3f &vehicle_dcm, Matrix3f &gimbal_dcm) const;
     const Vector3f &vehicle_rates() const

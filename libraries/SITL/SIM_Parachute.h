@@ -37,7 +37,7 @@ public:
     Vector3f drag() const;
 
     static const struct AP_Param::GroupInfo var_info[];
-    bool is_enabled() const {return static_cast<bool>(parachute_enable);}
+    bool is_enabled() const WARN_IF_UNUSED {return static_cast<bool>(parachute_enable);}
 
  private:
 
@@ -51,7 +51,7 @@ public:
 
     uint64_t last_update_us;
 
-    bool should_report() const;
+    bool should_report() const WARN_IF_UNUSED;
     bool zero_report_done = false;
 };
 

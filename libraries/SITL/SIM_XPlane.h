@@ -47,7 +47,7 @@ public:
 
 private:
 
-    bool receive_data(void);
+    bool receive_data(void) WARN_IF_UNUSED;
     void send_dref(const char *name, float value);
     void request_drefs(void);
     void request_dref(const char *name, uint8_t code, uint32_t rate_hz);
@@ -58,7 +58,7 @@ private:
     int8_t find_data_index(uint8_t id);
 
     // return true if at least X
-    bool is_xplane12(void) const {
+    bool is_xplane12(void) const WARN_IF_UNUSED {
         return xplane_version / 10000 >= 12;
     }
     

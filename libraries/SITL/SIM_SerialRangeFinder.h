@@ -39,7 +39,7 @@ public:
     virtual uint16_t reading_interval_ms() const { return 200; } // 5Hz default
 
     // Rangefinders that return temperature most likely a depthfinder for boats
-    virtual bool has_temperature() const { return false; }
+    virtual bool has_temperature() const WARN_IF_UNUSED { return false; }
     virtual uint32_t packet_for_temperature(float temperature, uint8_t *buffer, uint8_t buflen) { return 0; }; // 0 length packet by default
 
 private:

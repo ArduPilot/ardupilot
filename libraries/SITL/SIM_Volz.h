@@ -56,7 +56,7 @@ public:
 
     static const AP_Param::GroupInfo var_info[];
 
-    bool enabled() const { return _enabled.get(); }
+    bool enabled() const WARN_IF_UNUSED { return _enabled.get(); }
 
     void update_sitl_input_pwm(struct sitl_input &input);
 
@@ -98,7 +98,7 @@ private:
         uint8_t buffer[128];
     } u;
     uint8_t buflen;
-    bool shift_command_to_front_of_buffer();
+    bool shift_command_to_front_of_buffer() WARN_IF_UNUSED;
     void consume_command();
     void process_command(const Command &command);
     void update_servos(const class Aircraft &aircraft);
