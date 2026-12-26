@@ -62,7 +62,7 @@ public:
 private:
     uint8_t checksum(uint8_t *buf);
     // Check if race lock is enabled
-    bool is_race_lock_enabled(void) {
+    bool is_race_lock_enabled(void) WARN_IF_UNUSED {
         return cur_control_mode & TRAMP_CONTROL_RACE_LOCK;
     }
     void send_command(uint8_t cmd, uint16_t param);
@@ -71,11 +71,11 @@ private:
     char receive_response();
     void send_query(uint8_t cmd);
     void process_requests();
-    bool is_device_ready();
+    bool is_device_ready() WARN_IF_UNUSED;
     // whether the VTX covers a frequency
-    bool is_valid_frequency(uint16_t freq) const;
+    bool is_valid_frequency(uint16_t freq) const WARN_IF_UNUSED;
     // send the next change the VTX needs, false if there is none
-    bool send_change();
+    bool send_change() WARN_IF_UNUSED;
     // change baud automatically when request-response fails many times
     void update_baud_rate();
 
