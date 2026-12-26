@@ -105,8 +105,8 @@ public:
     // this supports the TECS_* user settable parameters
     static const struct AP_Param::GroupInfo var_info[];
     void get_target(Location & wp);
-    bool suppress_throttle();
-    bool check_thermal_criteria();
+    bool suppress_throttle() WARN_IF_UNUSED;
+    bool check_thermal_criteria() WARN_IF_UNUSED;
     LoiterStatus check_cruise_criteria(Vector2f prev_wp, Vector2f next_wp);
     void init_thermalling();
     void init_cruising();
@@ -114,7 +114,7 @@ public:
     void update_cruising();
     void set_throttle_suppressed(bool suppressed);
 
-    bool get_throttle_suppressed() const
+    bool get_throttle_suppressed() const WARN_IF_UNUSED
     {
         return _throttle_suppressed;
     }
@@ -126,11 +126,11 @@ public:
 
     void update_vario();
 
-    bool check_drift(Vector2f prev_wp, Vector2f next_wp);
+    bool check_drift(Vector2f prev_wp, Vector2f next_wp) WARN_IF_UNUSED;
 
     void update_active_state(bool override_disable);
 
-    bool is_active() const {return _last_update_status>=SoaringController::ActiveStatus::MANUAL_MODE_CHANGE;};
+    bool is_active() const WARN_IF_UNUSED {return _last_update_status>=SoaringController::ActiveStatus::MANUAL_MODE_CHANGE;};
 
     void set_pilot_desired_state(ActiveStatus pilot_desired_state) {_pilot_desired_state = pilot_desired_state;};
 
