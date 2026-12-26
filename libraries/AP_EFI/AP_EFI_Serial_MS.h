@@ -36,7 +36,7 @@ public:
 private:
     AP_HAL::UARTDriver *port;
     void parse_realtime_data();
-    bool read_incoming_realtime_data();
+    bool read_incoming_realtime_data() WARN_IF_UNUSED;
     void send_request(uint8_t table, uint16_t first_offset, uint16_t last_offset);
     uint8_t read_byte_CRC32();
     uint32_t CRC32_compute_byte(uint32_t inCrc32, uint8_t data);
