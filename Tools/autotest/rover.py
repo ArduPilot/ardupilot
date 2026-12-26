@@ -237,6 +237,53 @@ class AutoTestRover(vehicle_test_suite.TestSuite):
         self.arm_vehicle()
         self.disarm_vehicle()
 
+    def RCFailsafeDisabledWhileActive(self):
+        '''test setting FS_THR_ENABLE to 0 in an RC failsafe does not affect the vehicle'''
+        self.start_subtest("Stopped vehicle does not drive off on its last throttle input")
+        self.set_parameters({
+            "FS_THR_ENABLE": 1,
+            "FS_ACTION": 0,
+        })
+        self.change_mode("MANUAL")
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.set_rc(3, 1700)
+        self.wait_groundspeed(3, 100)
+        self.set_parameter("SIM_RC_FAIL", 1)
+        self.wait_groundspeed(0, 0.5, minimum_duration=2)
+        self.set_parameter("FS_THR_ENABLE", 0)
+        self.wait_groundspeed(0, 0.5, minimum_duration=10, timeout=15)
+        self.set_parameters({
+            "SIM_RC_FAIL": 0,
+            "FS_THR_ENABLE": 1,
+        })
+        self.set_rc(3, 1500)
+        self.disarm_vehicle()
+
+        self.start_subtest("Mission continues if the GCS has also been lost")
+        self.set_parameters({
+            "FS_THR_ENABLE": 2,  # continue with mission in AUTO
+            "FS_GCS_ENABLE": 2,  # continue with mission in AUTO
+            "FS_ACTION": 2,  # HOLD
+            "MAV_GCS_SYSID": self.mav.source_system,
+        })
+        self.upload_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 1000, 0, 0),
+        ])
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.change_mode("AUTO")
+        self.context_collect("STATUSTEXT")
+        self.set_parameter("SIM_RC_FAIL", 1)
+        self.wait_statustext("Continuing Auto Mode", check_context=True)
+        self.set_heartbeat_rate(0)
+        self.delay_sim_time(10, reason="GCS failsafe to take effect")
+        self.set_parameter("FS_THR_ENABLE", 0)
+        self.delay_sim_time(5, reason="any mode change")
+        self.assert_mode_is("AUTO")
+        self.set_heartbeat_rate(self.speedup)
+        self.disarm_vehicle(force=True)
+
     def CrashCheck(self):
         """Test crash detection with FS_CRASH_CHECK 1 (hold) and 2 (hold+disarm)"""
         self.set_parameters({
@@ -8832,6 +8879,7 @@ return update()
             self.EnterModeOnSafetySwitch,
             self.ThrottleFailsafe,
             self.ArmInRCFailsafe,
+            self.RCFailsafeDisabledWhileActive,
             self.CrashCheck,
             self.DriveEachFrame,
             self.AP_ROVER_AUTO_ARM_ONCE_ENABLED,
