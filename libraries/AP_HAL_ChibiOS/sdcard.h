@@ -21,8 +21,8 @@ namespace AP_HAL {
 class SPIDevice;
 }
 
-bool sdcard_init();
-bool sdcard_init_raw(uint8_t slowdown, uint8_t tries);
+bool sdcard_init() WARN_IF_UNUSED;
+bool sdcard_init_raw(uint8_t slowdown, uint8_t tries) WARN_IF_UNUSED;
 BaseBlockDevice *sdcard_get_block_device();
 void sdcard_stop();
 bool sdcard_retry();

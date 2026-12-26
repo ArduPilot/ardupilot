@@ -77,12 +77,12 @@ public:
     /*
       allow all erpm values to be read and for new updates to be detected - primarily for IOMCU
      */
-    bool  new_erpm() override { return _bdshot.update_mask != 0; }
+    bool  new_erpm() override WARN_IF_UNUSED { return _bdshot.update_mask != 0; }
     uint32_t read_erpm(uint16_t* erpm, uint8_t len) override;
 #endif
     void set_output_mode(uint32_t mask, const enum output_mode mode) override;
     enum output_mode get_output_mode(uint32_t& mask) override;
-    bool get_output_mode_banner(char banner_msg[], uint8_t banner_msg_len) const override;
+    bool get_output_mode_banner(char banner_msg[], uint8_t banner_msg_len) const override WARN_IF_UNUSED;
 
     /*
      * return mask of channels that must be disabled because they share a group with a digital channel
@@ -105,7 +105,7 @@ public:
      */
     void force_safety_off(void) override;
 
-    bool enable_px4io_sbus_out(uint16_t rate_hz) override;
+    bool enable_px4io_sbus_out(uint16_t rate_hz) override WARN_IF_UNUSED;
 
     /*
       set default update rate
@@ -134,7 +134,7 @@ public:
       flashing
      */
 #if HAL_SERIAL_ESC_COMM_ENABLED
-    bool setup_serial_output(uint32_t chan_mask, ByteBuffer *buffer, uint32_t baudrate);
+    bool setup_serial_output(uint32_t chan_mask, ByteBuffer *buffer, uint32_t baudrate) WARN_IF_UNUSED;
 
     /*
       setup for serial output to an ESC using the given
@@ -147,13 +147,13 @@ public:
       same channel timer group) may also be stopped, depending on the
       implementation
      */
-    bool serial_setup_output(uint8_t chan, uint32_t baudrate, uint32_t motor_mask) override;
+    bool serial_setup_output(uint8_t chan, uint32_t baudrate, uint32_t motor_mask) override WARN_IF_UNUSED;
 
     /*
       write a set of bytes to an ESC, using settings from
       serial_setup_output. This is a blocking call
      */
-    bool serial_write_bytes(const uint8_t *bytes, uint16_t len) override;
+    bool serial_write_bytes(const uint8_t *bytes, uint16_t len) override WARN_IF_UNUSED;
 
     /*
       read a byte from a port, using serial parameters from serial_setup_output()
@@ -437,35 +437,35 @@ private:
         } bdshot;
 
         // do we have an input capture dma channel
-        bool has_ic_dma() const {
+        bool has_ic_dma() const WARN_IF_UNUSED {
           return bdshot.ic_dma_handle[bdshot.curr_telem_chan] != nullptr;
         }
 
-        bool has_shared_ic_up_dma() const {
+        bool has_shared_ic_up_dma() const WARN_IF_UNUSED {
           return bdshot.ic_dma_handle[bdshot.curr_telem_chan] == dma_handle;
         }
 
         // is input capture currently enabled
-        bool ic_dma_enabled() const {
+        bool ic_dma_enabled() const WARN_IF_UNUSED {
           return bdshot.enabled && has_ic_dma() && bdshot.ic_dma[bdshot.curr_telem_chan] != nullptr;
         }
 
-        bool has_ic() const {
+        bool has_ic() const WARN_IF_UNUSED {
           return has_ic_dma() || has_shared_ic_up_dma();
         }
 
         // do we have any kind of input capture
-        bool ic_enabled() const {
+        bool ic_enabled() const WARN_IF_UNUSED {
           return bdshot.enabled && has_ic();
         }
 #endif // HAL_WITH_BIDIR_DSHOT
         // are we safe to send another pulse?
-        bool can_send_dshot_pulse() const {
+        bool can_send_dshot_pulse() const WARN_IF_UNUSED {
           return is_dshot_protocol(current_mode) && AP_HAL::micros64() - last_dmar_send_us > (dshot_pulse_time_us + 50);
         }
 
         // return whether the group channel is both enabled in the group and for output
-        bool is_chan_enabled(uint8_t c) const {
+        bool is_chan_enabled(uint8_t c) const WARN_IF_UNUSED {
           return chan[c] != CHAN_DISABLED && (en_mask & (1U << chan[c]));
         }
     };
@@ -531,7 +531,7 @@ private:
     uint32_t serial_chanmask;
 #endif // HAL_SERIAL_ESC_COMM_ENABLED
 
-    static bool soft_serial_waiting() {
+    static bool soft_serial_waiting() WARN_IF_UNUSED {
 #if HAL_SERIAL_ESC_COMM_ENABLED
       return irq.waiter != nullptr;
 #else
@@ -539,7 +539,7 @@ private:
 #endif
     }
 
-    bool in_soft_serial() const {
+    bool in_soft_serial() const WARN_IF_UNUSED {
 #if HAL_SERIAL_ESC_COMM_ENABLED
       return serial_group != nullptr;
 #else
@@ -622,7 +622,7 @@ private:
     // control updates to channel masks
     bool _disable_channel_mask_updates;
 
-    bool dshot_command_is_active(const pwm_group& group) const {
+    bool dshot_command_is_active(const pwm_group& group) const WARN_IF_UNUSED {
       return (_dshot_current_command.chan == RCOutput::ALL_CHANNELS || (group.ch_mask & (1UL << _dshot_current_command.chan)))
                 && _dshot_current_command.cycle > 0;
     }
@@ -661,14 +661,14 @@ private:
 
     volatile bool _initialised;
 
-    bool is_bidir_dshot_enabled(const pwm_group& group) const { return (_bdshot.mask & group.ch_mask) != 0; }
+    bool is_bidir_dshot_enabled(const pwm_group& group) const WARN_IF_UNUSED { return (_bdshot.mask & group.ch_mask) != 0; }
 
-    static bool is_dshot_send_allowed(DshotState state) {
+    static bool is_dshot_send_allowed(DshotState state) WARN_IF_UNUSED {
       return state == DshotState::IDLE || state == DshotState::RECV_COMPLETE || state == DshotState::RECV_FAILED;
     }
 
     // are all the ESCs returning data
-    bool group_escs_active(const pwm_group& group) const {
+    bool group_escs_active(const pwm_group& group) const WARN_IF_UNUSED {
       return group.en_mask > 0 && (group.en_mask & _active_escs_mask) == group.en_mask;
     }
 
@@ -699,7 +699,7 @@ private:
 
     // LED thread
     void led_thread();
-    bool start_led_thread();
+    bool start_led_thread() WARN_IF_UNUSED;
 
     uint32_t telem_request_mask;
 
@@ -729,7 +729,7 @@ private:
 
     void dshot_send_groups(rcout_timer_t cycle_start_us, rcout_timer_t timeout_us);
     void dshot_send(pwm_group &group, rcout_timer_t cycle_start_us, rcout_timer_t timeout_us);
-    bool dshot_send_command(pwm_group &group, uint8_t command, uint8_t chan);
+    bool dshot_send_command(pwm_group &group, uint8_t command, uint8_t chan) WARN_IF_UNUSED;
     static void dshot_update_tick(virtual_timer_t*, void* p);
     static void dshot_send_next_group(void* p);
     // release locks on the groups that are pending in reverse order
@@ -738,10 +738,10 @@ private:
     static void dma_up_irq_callback(void *p, uint32_t flags);
     static void dma_unlock(virtual_timer_t*, void *p);
     void dma_cancel(pwm_group& group);
-    bool mode_requires_dma(enum output_mode mode) const;
+    bool mode_requires_dma(enum output_mode mode) const WARN_IF_UNUSED;
     bool setup_group_DMA(pwm_group &group, uint32_t bitrate, uint32_t bit_width, bool active_high,
                          const uint16_t buffer_length, rcout_timer_t pulse_time_us,
-                         bool at_least_freq);
+                         bool at_least_freq) WARN_IF_UNUSED;
     void send_pulses_DMAR(pwm_group &group, uint32_t buffer_length);
     void set_group_mode(pwm_group &group);
     static uint32_t protocol_bitrate(const enum output_mode mode);
@@ -756,11 +756,11 @@ private:
     static uint32_t bdshot_decode_telemetry_packet(dmar_uint_t* buffer, uint32_t count);
     static uint32_t bdshot_decode_telemetry_packet_f1(dmar_uint_t* buffer, uint32_t count, bool reversed);
     bool bdshot_decode_telemetry_from_erpm(uint16_t erpm, uint8_t chan);
-    bool bdshot_decode_dshot_telemetry(pwm_group& group, uint8_t chan);
+    bool bdshot_decode_dshot_telemetry(pwm_group& group, uint8_t chan) WARN_IF_UNUSED;
     static uint8_t bdshot_find_next_ic_channel(const pwm_group& group);
     static void bdshot_dma_ic_irq_callback(void *p, uint32_t flags);
     static void bdshot_finish_dshot_gcr_transaction(virtual_timer_t* vt, void *p);
-    bool bdshot_setup_group_ic_DMA(pwm_group &group);
+    bool bdshot_setup_group_ic_DMA(pwm_group &group) WARN_IF_UNUSED;
     void bdshot_prepare_for_next_pulse(pwm_group& group);
     static void bdshot_receive_pulses_DMAR(pwm_group* group);
     static void bdshot_receive_pulses_DMAR_f1(pwm_group* group);
@@ -786,8 +786,8 @@ private:
     /*
       serial output support
      */
-    bool serial_write_byte(uint8_t b);
-    bool serial_read_byte(uint8_t &b, uint32_t timeout_us);
+    bool serial_write_byte(uint8_t b) WARN_IF_UNUSED;
+    bool serial_read_byte(uint8_t &b, uint32_t timeout_us) WARN_IF_UNUSED;
     void fill_DMA_buffer_byte(dmar_uint_t *buffer, uint8_t stride, uint8_t b , uint32_t bitval);
     static void serial_bit_irq(void);
     static void serial_byte_timeout(virtual_timer_t* vt, void *ctx);
