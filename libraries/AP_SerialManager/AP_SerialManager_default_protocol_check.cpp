@@ -40,7 +40,7 @@
 // to lightweight *_config.h headers where the subsystem provides one.
 #include <AP_HAL/AP_HAL_Boards.h>            // AP_CAN_SLCAN_ENABLED
 #include <AP_RCProtocol/AP_RCProtocol_config.h>   // AP_RCPROTOCOL_ENABLED
-#include <AP_MSP/AP_MSP_config.h>            // HAL_MSP_ENABLED
+#include <AP_MSP/AP_MSP_config.h>            // AP_MSP_TELEM_ENABLED
 #include <AP_Scripting/AP_Scripting_config.h>     // AP_EXTERNAL_BINDING_ENABLED
 #include <AP_EFI/AP_EFI_config.h>            // HAL_EFI_ENABLED
 #include <AP_Torqeedo/AP_Torqeedo_config.h>  // HAL_TORQEEDO_ENABLED
@@ -84,7 +84,7 @@ constexpr bool serial_protocol_compiled_in(AP_SerialManager::SerialProtocol p)
         (p != AP_SerialManager::SerialProtocol_CRSF             || (HAL_CRSF_TELEM_ENABLED)) &&
         (p != AP_SerialManager::SerialProtocol_DDS_XRCE         || (AP_DDS_ENABLED)) &&
         (p != AP_SerialManager::SerialProtocol_Devo_Telem       || (AP_DEVO_TELEM_ENABLED)) &&
-        (p != AP_SerialManager::SerialProtocol_DJI_FPV          || (HAL_MSP_ENABLED)) &&
+        (p != AP_SerialManager::SerialProtocol_DJI_FPV          || (AP_MSP_TELEM_ENABLED)) &&
         (p != AP_SerialManager::SerialProtocol_EFI              || (HAL_EFI_ENABLED)) &&
         (p != AP_SerialManager::SerialProtocol_FETtecOneWire    || (AP_FETTEC_ONEWIRE_ENABLED)) &&
         (p != AP_SerialManager::SerialProtocol_FrSky_D          || (AP_FRSKY_TELEM_ENABLED)) &&
@@ -95,8 +95,8 @@ constexpr bool serial_protocol_compiled_in(AP_SerialManager::SerialProtocol p)
         (p != AP_SerialManager::SerialProtocol_Hott             || (HAL_HOTT_TELEM_ENABLED)) &&
         (p != AP_SerialManager::SerialProtocol_IMUOUT           || (AP_SERIALMANAGER_IMUOUT_ENABLED)) &&
         (p != AP_SerialManager::SerialProtocol_LTM_Telem        || (AP_LTM_TELEM_ENABLED)) &&
-        (p != AP_SerialManager::SerialProtocol_MSP              || (HAL_MSP_ENABLED)) &&
-        (p != AP_SerialManager::SerialProtocol_MSP_DisplayPort  || (HAL_MSP_ENABLED)) &&
+        (p != AP_SerialManager::SerialProtocol_MSP              || (AP_MSP_TELEM_ENABLED)) &&
+        (p != AP_SerialManager::SerialProtocol_MSP_DisplayPort  || (AP_MSP_TELEM_ENABLED)) &&
         (p != AP_SerialManager::SerialProtocol_NMEAOutput       || (HAL_NMEA_OUTPUT_ENABLED)) &&
         (p != AP_SerialManager::SerialProtocol_OpticalFlow      || (AP_OPTICALFLOW_ENABLED)) &&
         (p != AP_SerialManager::SerialProtocol_PPP              || (AP_NETWORKING_BACKEND_PPP)) &&
