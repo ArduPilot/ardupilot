@@ -15,6 +15,10 @@ void NavEKF3_core::controlFilterModes()
     prevMotorsArmed = motorsArmed;
     motorsArmed = dal.get_armed();
     if (motorsArmed && !prevMotorsArmed) {
+        if (hgtFallbackActive && core_index == frontend->primary) {
+            // warn again of a fallback which started before arming
+            frontend->hgtFallbackReported = false;
+        }
         // set the time at which we arm to assist with checks
         timeAtArming_ms =  imuSampleTime_ms;
     }
