@@ -27,6 +27,7 @@
   use just one area per storage type for boards with 4k of
   storage. Use larger areas for other boards
  */
+#ifndef STORAGE_NUM_AREAS
 #if HAL_STORAGE_SIZE >= 32768
 #define STORAGE_NUM_AREAS 18
 #elif HAL_STORAGE_SIZE >= 16384
@@ -43,6 +44,7 @@
 #define STORAGE_NUM_AREAS 1
 #else
 #error "Unsupported storage size"
+#endif
 #endif
 
 /*
