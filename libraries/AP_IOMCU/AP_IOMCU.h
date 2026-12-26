@@ -68,12 +68,12 @@ public:
     /*
       enable sbus output
     */
-    bool enable_sbus_out(uint16_t rate_hz);
+    bool enable_sbus_out(uint16_t rate_hz) WARN_IF_UNUSED;
 
     /*
       check for new RC input
      */
-    bool check_rcinput(uint32_t &last_frame_us, uint8_t &num_channels, uint16_t *channels, uint8_t max_channels);
+    bool check_rcinput(uint32_t &last_frame_us, uint8_t &num_channels, uint16_t *channels, uint8_t max_channels) WARN_IF_UNUSED;
 
     // Do DSM receiver binding
     void bind_dsm();
@@ -147,7 +147,7 @@ public:
     void     disable_ch(uint8_t ch);
 
     // check if IO is healthy
-    bool healthy(void);
+    bool healthy(void) WARN_IF_UNUSED;
 
     // shutdown IO protocol (for reboot)
     void shutdown();
@@ -159,10 +159,10 @@ public:
                       float mixing_gain, uint16_t manual_rc_mask);
 
     // Check if pin number is valid and configured for GPIO
-    bool valid_GPIO_pin(uint8_t pin) const;
+    bool valid_GPIO_pin(uint8_t pin) const WARN_IF_UNUSED;
 
     // convert external pin numbers 101 to 108 to internal 0 to 7
-    bool convert_pin_number(uint8_t& pin) const;
+    bool convert_pin_number(uint8_t& pin) const WARN_IF_UNUSED;
 
     // set GPIO mask of channels setup for output
     void set_GPIO_mask(uint8_t mask);
@@ -205,12 +205,12 @@ private:
     bool write_registers(uint8_t page, uint8_t offset, uint8_t count, const uint16_t *regs);
 
     // write a single register
-    bool write_register(uint8_t page, uint8_t offset, uint16_t v) {
+    bool write_register(uint8_t page, uint8_t offset, uint16_t v) WARN_IF_UNUSED {
         return write_registers(page, offset, 1, &v);
     }
 
     // modify a single register
-    bool modify_register(uint8_t page, uint8_t offset, uint16_t clearbits, uint16_t setbits);
+    bool modify_register(uint8_t page, uint8_t offset, uint16_t clearbits, uint16_t setbits) WARN_IF_UNUSED;
 
     // trigger an ioevent
     void trigger_event(uint8_t event);
@@ -346,19 +346,19 @@ private:
     uint32_t fw_size;
 
     size_t write_wait(const uint8_t *pkt, uint8_t len);
-    bool upload_fw(void);
-    bool recv_byte_with_timeout(uint8_t *c, uint32_t timeout_ms);
-    bool recv_bytes(uint8_t *p, uint32_t count);
+    bool upload_fw(void) WARN_IF_UNUSED;
+    bool recv_byte_with_timeout(uint8_t *c, uint32_t timeout_ms) WARN_IF_UNUSED;
+    bool recv_bytes(uint8_t *p, uint32_t count) WARN_IF_UNUSED;
     void drain(void);
     bool send(uint8_t c);
     bool send(const uint8_t *p, uint32_t count);
     bool get_sync(uint32_t timeout = 40);
-    bool sync();
-    bool get_info(uint8_t param, uint32_t &val);
-    bool erase();
-    bool program(uint32_t fw_size);
-    bool verify_rev2(uint32_t fw_size);
-    bool verify_rev3(uint32_t fw_size_local);
+    bool sync() WARN_IF_UNUSED;
+    bool get_info(uint8_t param, uint32_t &val) WARN_IF_UNUSED;
+    bool erase() WARN_IF_UNUSED;
+    bool program(uint32_t fw_size) WARN_IF_UNUSED;
+    bool verify_rev2(uint32_t fw_size) WARN_IF_UNUSED;
+    bool verify_rev3(uint32_t fw_size_local) WARN_IF_UNUSED;
     bool reboot();
 
     bool check_crc(void);
