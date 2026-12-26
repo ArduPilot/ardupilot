@@ -873,8 +873,13 @@ void NavEKF3_core::runYawEstimatorPrediction()
     }
 
     ftype trueAirspeed;
-    if (tas.dataDelayed.allowFusion && assume_zero_sideslip()) {
+    if (useAirspeed() && tas.dataDelayed.allowFusion && assume_zero_sideslip()) {
         trueAirspeed = MAX(tas.dataDelayed.tas, 0.0f);
+    } else if (inFlight && assume_zero_sideslip()) {
+        // Without a speed the estimator treats the acceleration in a turn as
+        // tilt, which corrupts its yaw, so use the main filter's speed
+        // relative to its wind estimate.
+        trueAirspeed = (stateStruct.velocity.xy() - stateStruct.wind_vel).length();
     } else {
         trueAirspeed = 0.0f;
     }
