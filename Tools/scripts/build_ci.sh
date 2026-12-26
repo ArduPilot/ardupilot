@@ -447,6 +447,21 @@ for t in $CI_BUILD_TARGET; do
         continue
     fi
 
+    if [ "$t" == "stack-analysis" ]; then
+        python3 -m pip install --progress-bar off --cache-dir /tmp/pip-cache --user pyelftools
+        PYTHONPATH=Tools/scripts python3 -m unittest discover -s Tools/autotest/unittest -p stack_analysis_unittest.py
+        echo "Building CubeOrange plane for static stack analysis"
+        $waf configure --board CubeOrange --stack-analysis
+        $waf clean
+        $waf plane
+        Tools/scripts/stack_analysis.py build/CubeOrange --elf build/CubeOrange/bin/arduplane --check
+        echo "Building CubeOrange copter for static stack analysis"
+        $waf clean
+        $waf copter
+        Tools/scripts/stack_analysis.py build/CubeOrange --elf build/CubeOrange/bin/arducopter --check
+        continue
+    fi
+
     if [ "$t" == "CubeOrange-EKF2" ]; then
         echo "Building CubeOrange with EKF2 enabled"
         $waf configure --board CubeOrange --enable-EKF2

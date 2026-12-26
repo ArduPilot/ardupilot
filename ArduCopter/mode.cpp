@@ -315,7 +315,26 @@ uint32_t Copter::get_available_mode_enabled_mask() const
 // returns true if mode was successfully set
 // compiled-in ACRO, STABILIZE, ALTHOLD, LAND, DRIFT and SPORT modes can always be set successfully,
 // but the return state of other flight modes should be checked and the caller should deal with failures appropriately
+// @StackCallLimit: 5
+// Four active mode changes are allowed; a fifth invocation returns at the depth guard.
 bool Copter::set_mode(Mode::Number mode, ModeReason reason)
+{
+    WITH_DEPTH_GUARD(mode_change_depth);
+
+    if (WithDepthGuard::value(mode_change_depth) > 4) {
+        const Mode *new_flightmode = mode_from_mode_num(mode);
+        GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "Mode change to %s denied, recursion limit",
+                      new_flightmode != nullptr ? new_flightmode->name() : "?");
+        AP_Notify::events.user_mode_change_failed = 1;
+        return false;
+    }
+
+    return set_mode_internal(mode, reason);
+}
+
+// @StackCallLimit: 4
+// set_mode() admits at most four active changes.
+bool Copter::set_mode_internal(Mode::Number mode, ModeReason reason)
 {
     // update last reason
     const ModeReason last_reason = _last_reason;

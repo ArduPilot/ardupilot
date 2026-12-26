@@ -697,6 +697,8 @@ void AnalogIn::read_adc(uint8_t index, uint32_t *val)
 /*
   read the data from an ADC index
  */
+// @StackDynamicMax: 80
+// an ADC has at most 20 channels
 void AnalogIn::timer_tick_adc(uint8_t index)
 {
     const uint8_t num_grp_channels = get_num_grp_channels(index);

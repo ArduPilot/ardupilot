@@ -25,9 +25,10 @@
 
 extern const AP_HAL::HAL& hal;
 
-CANSensor::CANSensor(const char *driver_name, uint16_t stack_size) :
-    _driver_name(driver_name),
-    _stack_size(stack_size)
+#define CAN_SENSOR_STACK_SIZE 2048
+
+CANSensor::CANSensor(const char *driver_name) :
+    _driver_name(driver_name)
 {}
 
 
@@ -85,7 +86,7 @@ void CANSensor::init(uint8_t driver_index)
 #endif
 
     // start thread for receiving and sending CAN frames
-    if (!hal.scheduler->thread_create(FUNCTOR_BIND_MEMBER(&CANSensor::loop, void), _driver_name, _stack_size, AP_HAL::Scheduler::PRIORITY_CAN, 0)) {
+    if (!hal.scheduler->thread_create(FUNCTOR_BIND_MEMBER(&CANSensor::loop, void), _driver_name, CAN_SENSOR_STACK_SIZE, AP_HAL::Scheduler::PRIORITY_CAN, 0)) {
         return;
     }
 

@@ -309,6 +309,8 @@ uint32_t SPIDevice::derive_freq_flag(uint32_t _frequency)
     return derive_freq_flag_bus(busid, _frequency);
 }
 
+// @StackDynamicMax: 128
+// larger transfers go through the bus bounce buffers
 bool SPIDevice::transfer(const uint8_t *send, uint32_t send_len,
                          uint8_t *recv, uint32_t recv_len)
 {
@@ -319,6 +321,21 @@ bool SPIDevice::transfer(const uint8_t *send, uint32_t send_len,
     if ((send_len == recv_len && send == recv) || !send || !recv) {
         // simplest cases, needed for DMA
         return do_transfer(send, recv, recv_len?recv_len:send_len);
+    }
+    if (send_len > 128 || recv_len > 128 - send_len) {
+        // send then receive with CS held, instead of a large stack buffer
+        const bool old_cs_forced = cs_forced;
+        if (!set_chip_select(true)) {
+            return false;
+        }
+        bool ret = send_len == 0 || do_transfer(send, nullptr, send_len);
+        if (ret && recv_len > 0) {
+            // clock out zeros while receiving, as the combined buffer did
+            memset(recv, 0, recv_len);
+            ret = do_transfer(recv, recv, recv_len);
+        }
+        set_chip_select(old_cs_forced);
+        return ret;
     }
     uint8_t buf[send_len+recv_len];
     if (send_len > 0) {

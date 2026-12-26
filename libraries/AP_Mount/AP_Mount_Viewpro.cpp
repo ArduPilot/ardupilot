@@ -339,6 +339,8 @@ uint8_t AP_Mount_Viewpro::get_length_and_frame_count_byte(uint8_t length)
 
 // send packet to gimbal.  databuff includes everything after the length-and-frame-counter, does not include crc
 // returns true on success, false if outgoing serial buffer is full
+// @StackDynamicMax: 64
+// packets are at most AP_MOUNT_VIEWPRO_PACKETLEN_MAX
 bool AP_Mount_Viewpro::send_packet(const uint8_t* databuff, uint8_t databuff_len)
 {
     if (!_initialised) {

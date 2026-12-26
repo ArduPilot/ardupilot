@@ -32,6 +32,7 @@ public:
     void     reboot(bool hold_in_bootloader) override;
 
     bool     in_main_thread() const override;
+    void     set_main_thread() { _main_thread_ctx = pthread_self(); }
     void     hal_initialized();
 
     void     set_system_initialized() override;
@@ -46,8 +47,6 @@ public:
 private:
     bool _initialized;
     volatile bool _hal_initialized;
-    AP_HAL::Proc _delay_cb;
-    uint16_t _min_delay_cb_ms;
     AP_HAL::Proc _failsafe;
 
     volatile bool _timer_suspended;

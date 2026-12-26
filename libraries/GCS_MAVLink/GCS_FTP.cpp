@@ -54,7 +54,7 @@ bool GCS_FTP::init(void)
     }
 
     initialised = hal.scheduler->thread_create(FUNCTOR_BIND_MEMBER(&GCS_FTP::worker, void),
-                                               "FTP", 2560, AP_HAL::Scheduler::PRIORITY_IO, 0);
+                                               "FTP", 3072, AP_HAL::Scheduler::PRIORITY_IO, 0);
     if (!initialised) {
         GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "failed to initialize MAVFTP");
     }
@@ -201,6 +201,8 @@ static uint32_t gen_dir_entry_mtime(const struct stat &st)
 
 // stat the entry named by entry->d_name in the directory path.  returns false
 // if it could not be stat'ed
+// @StackDynamicMax: 496
+// 238 byte request path, 255 byte name and 2 more
 static bool gen_dir_entry_stat(const char *path, const struct dirent *entry, struct stat &st)
 {
 #ifdef MAX_NAME_LEN

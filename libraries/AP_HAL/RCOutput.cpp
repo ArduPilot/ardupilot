@@ -41,6 +41,8 @@ const char* AP_HAL::RCOutput::get_output_mode_string(enum output_mode out_mode) 
 }
 
 // convert output mode to string.  helper function for implementation of get_output_mode_banner
+// @StackDynamicMax: 56
+// callers pass a 50 byte banner
 void AP_HAL::RCOutput::append_to_banner(char banner_msg[], uint8_t banner_msg_len, output_mode out_mode, uint8_t low_ch, uint8_t high_ch) const
 {
     const char* mode_str = get_output_mode_string(out_mode);
