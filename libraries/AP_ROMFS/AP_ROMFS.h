@@ -4,6 +4,7 @@
 #pragma once
 
 #include <stdint.h>
+#include <AP_Common/AP_Common.h>
 
 class AP_ROMFS {
 public:
@@ -17,7 +18,7 @@ public:
     static void free(const uint8_t *data);
 
     // get the size of a file without decompressing
-    static bool find_size(const char *name, uint32_t &size);
+    static bool find_size(const char *name, uint32_t &size) WARN_IF_UNUSED;
 
     /*
       directory listing interface. Start with ofs=0. Returns pathnames
