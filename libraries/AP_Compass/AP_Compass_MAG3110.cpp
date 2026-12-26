@@ -85,11 +85,10 @@ AP_Compass_MAG3110::AP_Compass_MAG3110(AP_HAL::Device &dev)
 {
 }
 
-AP_Compass_Backend *AP_Compass_MAG3110::probe(AP_HAL::Device &dev,
-                                              enum Rotation rotation)
+AP_Compass_Backend *AP_Compass_MAG3110::probe(AP_HAL::Device &dev)
 {
     AP_Compass_MAG3110 *sensor = NEW_NOTHROW AP_Compass_MAG3110(dev);
-    if (!sensor || !sensor->init(rotation)) {
+    if (!sensor || !sensor->init()) {
         delete sensor;
         return nullptr;
     }
@@ -98,7 +97,7 @@ AP_Compass_Backend *AP_Compass_MAG3110::probe(AP_HAL::Device &dev,
 }
 
 
-bool AP_Compass_MAG3110::init(enum Rotation rotation)
+bool AP_Compass_MAG3110::init()
 {
 
     bool success = _hardware_init();
@@ -114,12 +113,11 @@ bool AP_Compass_MAG3110::init(enum Rotation rotation)
     
     /* register the compass instance in the frontend */
     _dev->set_device_type(DEVTYPE_MAG3110);
-    if (!register_compass(_dev->get_bus_id())) {
+    if (!register_compass(_dev->get_bus_id(), name)) {
         return false;
     }
 
-    set_rotation(rotation);
-
+    // the MAG3110 is always external
     set_external(true);
 
     // read at 75Hz
@@ -156,8 +154,6 @@ bool AP_Compass_MAG3110::_hardware_init()
     ret = true;
 
     _dev->set_retries(3);
-    
-    printf("MAG3110 found on bus 0x%x\n", (uint16_t)_dev->get_bus_id());
 
 exit:
     _dev->set_speed(AP_HAL::Device::SPEED_HIGH);
