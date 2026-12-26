@@ -196,6 +196,7 @@ rng: Miscellaneous.STM32F4_RNG @ sysbus 0x50060800
     -> nvic@80
 
 iwdg: Miscellaneous.AP_STM32_IWDG @ sysbus 0x40003000
+    WatchdogReset -> rcc@0
 
 // installs a real ICSR.RETTOBASE on the stock NVIC (see the .cs for
 // why ChibiOS is dead without it); the bus address is a formality
