@@ -109,6 +109,12 @@ private:
     // other methods
     //
 
+    // calculate the path points used to pass around a polygon corner while staying margin_cm from both of its edges
+    // before_dir and after_dir are unit vectors from the corner along its two edges
+    // fallback_pt is returned if no point near the corner is clear of the other fences
+    // returns the number of points (1 or 2) written to points
+    uint8_t get_corner_points(const Vector2f &corner, const Vector2f &before_dir, const Vector2f &after_dir, const Vector2f &fallback_pt, float margin_cm, Vector2f (&points)[2]) const;
+
     // returns total number of points across all fence types
     uint16_t total_numpoints() const;
 
@@ -125,6 +131,17 @@ private:
     // returns true if line segment intersects an exclusion polygon or circle.  if allow_leaving_start_zone
     // is true then a segment may leave the exclusion zone it starts in but not cross back into it
     bool intersects_exclusion(const Vector2f &seg_start, const Vector2f &seg_end, bool allow_leaving_start_zone) const;
+
+    // returns the distance (in cm) that a line segment comes inside margin_cm of the closest fence, zero if it keeps the margin
+    // the segment should not intersect any fence
+    float get_margin_shortfall(const Vector2f &seg_start, const Vector2f &seg_end, float margin_cm) const;
+
+    // returns true if a point is within the fence and at least margin_cm from its edges
+    bool point_clears_fence(const Vector2f &point, float margin_cm) const;
+
+    // returns the cost (in cm) of flying a line segment that does not intersect any fence
+    // this is its length plus a penalty for coming inside the margin
+    float get_segment_cost(const Vector2f &seg_start, const Vector2f &seg_end) const;
 
     // create visibility graph for all fence (with margin) points
     // returns true on success.  returns false on failure and err_id is updated
@@ -153,12 +170,12 @@ private:
     // inclusion polygon (with margin) related variables
     float _polyfence_margin = 10;           // margin around polygon defaults to 10m but is overriden with set_fence_margin
     AP_ExpandingArray<Vector2f> _inclusion_polygon_pts; // array of nodes corresponding to inclusion polygon points plus a margin
-    uint8_t _inclusion_polygon_numpoints;   // number of points held in above array
+    uint16_t _inclusion_polygon_numpoints;  // number of points held in above array
     uint32_t _inclusion_polygon_update_ms;  // system time of boundary update from AC_Fence (used to detect changes to polygon fence)
 
     // exclusion polygon related variables
     AP_ExpandingArray<Vector2f> _exclusion_polygon_pts; // array of nodes corresponding to exclusion polygon points plus a margin
-    uint8_t _exclusion_polygon_numpoints;   // number of points held in above array
+    uint16_t _exclusion_polygon_numpoints;  // number of points held in above array
     uint32_t _exclusion_polygon_update_ms;  // system time exclusion polygon was updated (used to detect changes)
 
     // exclusion circle related variables
