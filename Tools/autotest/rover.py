@@ -213,6 +213,30 @@ class AutoTestRover(vehicle_test_suite.TestSuite):
         self.disarm_vehicle()
         self.progress("Loiter or Hold as throttle failsafe OK")
 
+    def ArmInRCFailsafe(self):
+        '''test FS_THR_ENABLE determines whether we can arm in an RC failsafe'''
+        self.set_parameters({
+            "FS_THR_ENABLE": 0,
+            "FS_ACTION": 0,
+            "SIM_RC_FAIL": 1,
+        })
+        self.progress("Can arm if the failsafe is disabled")
+        self.delay_sim_time(2, reason="RC failsafe to take effect")
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.disarm_vehicle()
+
+        self.progress("Can't arm if the failsafe is enabled")
+        self.set_parameter("FS_THR_ENABLE", 1)
+        self.delay_sim_time(2, reason="RC failsafe to take effect")
+        self.assert_prearm_failure("Radio failsafe on", other_prearm_failures_fatal=False)
+
+        self.progress("Can arm if the failsafe is disabled while it is active")
+        self.set_parameter("FS_THR_ENABLE", 0)
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.disarm_vehicle()
+
     def CrashCheck(self):
         """Test crash detection with FS_CRASH_CHECK 1 (hold) and 2 (hold+disarm)"""
         self.set_parameters({
@@ -8807,6 +8831,7 @@ return update()
             self.SafetySwitch,
             self.EnterModeOnSafetySwitch,
             self.ThrottleFailsafe,
+            self.ArmInRCFailsafe,
             self.CrashCheck,
             self.DriveEachFrame,
             self.AP_ROVER_AUTO_ARM_ONCE_ENABLED,
