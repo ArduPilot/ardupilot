@@ -1114,8 +1114,8 @@ MSPCommandResult AP_MSP_Telem_Backend::msp_process_out_esc_sensor_data(sbuf_t *d
             float rpm = 0.0f;
             IGNORE_RETURN(telem.get_rpm(i, rpm));
             IGNORE_RETURN(telem.get_temperature(i, temp));
-            esc_sensor.data[i].temp = uint8_t(temp * 0.01f);
-            esc_sensor.data[i].rpm = uint16_t(rpm * 0.1f);
+            esc_sensor.data[i].temp = uint8_t(constrain_int16(temp / 100, 0, UINT8_MAX));
+            esc_sensor.data[i].rpm = uint16_t(constrain_float(fabsf(rpm) * 0.1f, 0, UINT16_MAX));
         }
         sbuf_write_data(dst, &esc_sensor, 1 + 3*esc_sensor.num_motors);
     }

@@ -107,8 +107,8 @@ MSPCommandResult AP_MSP_Telem_DJI::msp_process_out_esc_sensor_data(sbuf_t *dst)
         uint8_t temp;
         uint16_t rpm;
     } esc_sensor_data {
-        temp : uint8_t(highest_temperature * 0.01f),            // deg, report max temperature
-        rpm : uint16_t(telem.get_average_motor_rpm() * 0.1f)    // rpm, report average RPM across all motors
+        temp : uint8_t(constrain_int16(highest_temperature / 100, 0, UINT8_MAX)),
+        rpm : uint16_t(constrain_float(fabsf(telem.get_average_motor_rpm()) * 0.1f, 0, UINT16_MAX))
     };
 
     sbuf_write_data(dst, &esc_sensor_data, sizeof(esc_sensor_data));
