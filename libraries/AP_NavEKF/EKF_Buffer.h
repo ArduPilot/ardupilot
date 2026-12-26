@@ -4,6 +4,7 @@
 */
 
 #include <stdint.h>
+#include <AP_Common/AP_Common.h>
 #include <type_traits>
 
 typedef struct {
@@ -28,7 +29,7 @@ public:
      * Zeros old data so it cannot not be used again
      * Returns false if no data can be found that is less than 100msec old
     */
-    bool recall(void *element, const uint32_t sample_time_ms);
+    bool recall(void *element, const uint32_t sample_time_ms) WARN_IF_UNUSED;
 
     /*
      * Writes data and timestamp to a Ring buffer and advances indices that
@@ -75,7 +76,7 @@ public:
         return ekf_ring_buffer::init(_size);
     }
 
-    bool recall(element_type &element,uint32_t sample_time) {
+    bool recall(element_type &element,uint32_t sample_time) WARN_IF_UNUSED {
         return ekf_ring_buffer::recall(&element, sample_time);
     }
 
@@ -107,7 +108,7 @@ public:
     void push_youngest_element(const void *element);
 
     // return true if the buffer has been filled at least once
-    bool is_filled(void) const {
+    bool is_filled(void) const WARN_IF_UNUSED {
         return _filled;
     }
     
@@ -166,7 +167,7 @@ public:
     }
 
     // return true if the buffer has been filled at least once
-    bool is_filled(void) const {
+    bool is_filled(void) const WARN_IF_UNUSED {
         return ekf_imu_buffer::is_filled();
     }
     

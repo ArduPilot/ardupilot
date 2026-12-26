@@ -40,11 +40,11 @@ public:
     // yaw estimation is inactive.  n_clips will contain the number of
     // models which were *not* used to create the yaw and yawVariance
     // return values.
-    bool getYawData(ftype &yaw, ftype &yawVariance, uint8_t *n_clips=nullptr) const;
+    bool getYawData(ftype &yaw, ftype &yawVariance, uint8_t *n_clips=nullptr) const WARN_IF_UNUSED;
 
     // get the length of the weighted average velocity innovation vector
     // return false if not available
-    bool getVelInnovLength(ftype &velInnovLength) const;
+    bool getVelInnovLength(ftype &velInnovLength) const WARN_IF_UNUSED;
 
     // log EKFGSF data on behalf of an EKF caller.  id0 and id1 are the
     // IDs of the messages to log, e.g. LOG_NKY0_MSG, LOG_NKY1_MSG
@@ -125,7 +125,7 @@ private:
 
     // Runs the state and covariance update for the selected EKF using the GPS NE velocity measurement
     // Returns false if the sttae and covariance correction failed
-    bool correct(const uint8_t mdl_idx, const Vector2F &vel, const ftype velObsVar);
+    bool correct(const uint8_t mdl_idx, const Vector2F &vel, const ftype velObsVar) WARN_IF_UNUSED;
 
     // Forces symmetry on the covariance matrix for the selected EKF
     void forceSymmetry(const uint8_t mdl_idx);
