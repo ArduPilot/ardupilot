@@ -19,7 +19,7 @@ public:
     /**
      * Return true if there has been new input since the last call to new_input()
      */
-    virtual bool new_input(void) = 0;
+    virtual bool new_input(void) WARN_IF_UNUSED = 0;
 
     /**
      * Return the number of valid channels in the last read
