@@ -51,7 +51,7 @@ public:
     // destructor
     ~ExpandingString();
 
-    bool has_failed_allocation() const {
+    bool has_failed_allocation() const WARN_IF_UNUSED {
         return allocation_failed;
     }
 
