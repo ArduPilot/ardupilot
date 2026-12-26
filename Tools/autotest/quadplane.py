@@ -4894,6 +4894,9 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             wipe=True,
         )
         self.takeoff(40, mode='QHOVER', timeout=120)
+        # the log may open while the vehicle is still in its boot mode,
+        # FBWA, so only FBWA records from here on are transitions:
+        flight_start_us = self.get_sim_time() * 1e6
 
         fbwa_num = self.get_mode_from_mode_mapping('FBWA')
         for hover_time in 7, 8, 9, 11, 12, 14:
@@ -4922,7 +4925,7 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             if m is None:
                 break
             if m.get_type() == 'MODE':
-                if m.Mode == fbwa_num:
+                if m.Mode == fbwa_num and m.TimeUS > flight_start_us:
                     transitions.append([m.TimeUS, 0, 0])
                 continue
             if not transitions:
