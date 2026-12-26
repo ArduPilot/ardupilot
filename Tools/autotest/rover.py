@@ -7380,6 +7380,53 @@ return update()
             want_type=mavutil.mavlink.MAV_MISSION_OPERATION_CANCELLED,
         )
 
+    def FencePartialUpdateWithNoFence(self, target_system=1, target_component=1):
+        '''a partial fence update with no fence stored is refused'''
+        self.clear_fence()
+        self.drain_mav()
+        # a partial write replaces items which are already stored; with
+        # none stored there is nothing for it to replace:
+        self.mav.mav.mission_write_partial_list_send(
+            target_system,
+            target_component,
+            0,
+            0,
+            mavutil.mavlink.MAV_MISSION_TYPE_FENCE)
+        m = self.assert_receive_message(
+            ['MISSION_ACK', 'MISSION_REQUEST', 'MISSION_REQUEST_INT'],
+            timeout=5,
+            verbose=True,
+        )
+        if m.get_type() != 'MISSION_ACK':
+            # answer the request as a GCS would, to show where accepting
+            # the update leads:
+            self.progress("Answering request for fence item %u" % m.seq)
+            loc = self.sitl_start_location()
+            self.mav.mav.mission_item_int_send(
+                target_system,
+                target_component,
+                m.seq,
+                mavutil.mavlink.MAV_FRAME_GLOBAL,
+                mavutil.mavlink.MAV_CMD_NAV_FENCE_CIRCLE_INCLUSION,
+                0, # current
+                0, # autocontinue
+                100, # p1 - radius
+                0, # p2
+                0, # p3
+                0, # p4
+                int(loc.lat * 1e7), # latitude
+                int(loc.lng * 1e7), # longitude
+                0, # altitude
+                mavutil.mavlink.MAV_MISSION_TYPE_FENCE)
+            reply = self.mav.recv_match(type='MISSION_ACK', blocking=True, timeout=5)
+            raise NotAchievedException(
+                "Partial fence update accepted with no fence stored; reply to item %u: %s" %
+                (m.seq, str(reply)))
+        if m.mission_type != mavutil.mavlink.MAV_MISSION_TYPE_FENCE:
+            raise NotAchievedException("Unexpected mission type %u" % m.mission_type)
+        if m.type != mavutil.mavlink.MAV_MISSION_ERROR:
+            raise NotAchievedException("Expected MAV_MISSION_ERROR, got %u" % m.type)
+
     def MissionRetransfer(self, target_system=1, target_component=1):
         '''torture-test with MISSION_COUNT'''
 #        self.send_debug_trap()
@@ -8793,6 +8840,7 @@ return update()
             self.ScriptingLocationBindings,
             self.MissionRetransfer,
             self.FenceFullAndPartialTransfer,
+            self.FencePartialUpdateWithNoFence,
             self.MissionPolyEnabledPreArm,
             self.OpticalFlow,
             self.RCDuplicateOptionsExist,
