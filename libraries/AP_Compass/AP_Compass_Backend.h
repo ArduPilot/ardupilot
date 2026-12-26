@@ -132,7 +132,7 @@ protected:
     void set_external(bool external);
 
     // tell if instance is an external compass
-    bool is_external();
+    bool is_external() WARN_IF_UNUSED;
 
     // set rotation of an instance
     void set_rotation(enum Rotation rotation);
@@ -147,7 +147,7 @@ protected:
     HAL_Semaphore _sem;
 
     // Check that the compass field is valid by using a mean filter on the vector length
-    bool field_ok(const Vector3f &field);
+    bool field_ok(const Vector3f &field) WARN_IF_UNUSED;
     
     uint32_t get_error_count() const { return _error_count; }
 private:

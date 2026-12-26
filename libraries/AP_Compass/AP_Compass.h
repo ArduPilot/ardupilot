@@ -96,7 +96,7 @@ public:
 
     // available returns true if the compass is both enabled and has
     // been initialised
-    bool available() const { return _enabled && init_done; }
+    bool available() const WARN_IF_UNUSED { return _enabled && init_done; }
 
     /// Calculate the tilt-compensated heading_ variables.
     ///
@@ -147,7 +147,7 @@ public:
     const Vector3f &get_field(void) const { return get_field(_first_usable); }
 
     /// Return true if we have set a scale factor for a compass
-    bool have_scale_factor(uint8_t i) const;
+    bool have_scale_factor(uint8_t i) const WARN_IF_UNUSED;
 
 #if COMPASS_MOT_ENABLED
     // per-motor calibration access
@@ -172,8 +172,8 @@ public:
 
     void cancel_calibration_all();
 
-    bool compass_cal_requires_reboot() const { return _cal_requires_reboot; }
-    bool is_calibrating() const;
+    bool compass_cal_requires_reboot() const WARN_IF_UNUSED { return _cal_requires_reboot; }
+    bool is_calibrating() const WARN_IF_UNUSED;
 
 #if HAL_MAVLINK_BINDINGS_ENABLED
     /*
@@ -181,8 +181,8 @@ public:
     */
     MAV_RESULT handle_mag_cal_command(const mavlink_command_int_t &packet);
 
-    bool send_mag_cal_progress(const class GCS_MAVLINK& link);
-    bool send_mag_cal_report(const class GCS_MAVLINK& link);
+    bool send_mag_cal_progress(const class GCS_MAVLINK& link) WARN_IF_UNUSED;
+    bool send_mag_cal_report(const class GCS_MAVLINK& link) WARN_IF_UNUSED;
 #endif  // HAL_MAVLINK_BINDINGS_ENABLED
 #endif  // COMPASS_CAL_ENABLED
 
@@ -193,11 +193,11 @@ public:
     void Write_Compass_instance(uint64_t time_us, uint8_t mag_instance);
 
     // check if the compasses are pointing in the same direction
-    bool consistent() const;
+    bool consistent() const WARN_IF_UNUSED;
 
     /// Return the health of a compass
-    bool healthy(uint8_t i) const;
-    bool healthy(void) const { return healthy(_first_usable); }
+    bool healthy(uint8_t i) const WARN_IF_UNUSED;
+    bool healthy(void) const WARN_IF_UNUSED { return healthy(_first_usable); }
     uint8_t get_healthy_mask() const;
 
     /// Returns the current offset values
@@ -216,7 +216,7 @@ public:
 #endif  // AP_COMPASS_DIAGONALS_ENABLED
 
     // learn offsets accessor
-    bool learn_offsets_enabled() const { return _learn == LearnType::INFLIGHT; }
+    bool learn_offsets_enabled() const WARN_IF_UNUSED { return _learn == LearnType::INFLIGHT; }
 
 #if AP_COMPASS_LEARN_COPY_FROM_EKF_ENABLED
     // if COMPASS_LEARN==COPY_FROM_EKF, save the offsets the EKF has
@@ -227,8 +227,8 @@ public:
 #endif  // AP_COMPASS_LEARN_COPY_FROM_EKF_ENABLED
 
     /// return true if the compass should be used for yaw calculations
-    bool use_for_yaw(uint8_t i) const;
-    bool use_for_yaw(void) const;
+    bool use_for_yaw(uint8_t i) const WARN_IF_UNUSED;
+    bool use_for_yaw(void) const WARN_IF_UNUSED;
 
     /// Sets the local magnetic field declination.
     ///
@@ -238,7 +238,7 @@ public:
     void set_declination(float radians, bool save_to_eeprom = true);
     float get_declination() const;
 
-    bool auto_declination_enabled() const { return _auto_declination != 0; }
+    bool auto_declination_enabled() const WARN_IF_UNUSED { return _auto_declination != 0; }
 
     // set overall board orientation
     void set_board_orientation(enum Rotation orientation) {
@@ -255,7 +255,7 @@ public:
     // body frame - that is, AP_Compass_Backend::rotate_field() applies
     // no rotation to it.  An offset computed in the body frame is only
     // meaningful for such an instance; see AP_AHRS_SIM::get_mag_offsets().
-    bool instance_is_unrotated(uint8_t i) const;
+    bool instance_is_unrotated(uint8_t i) const WARN_IF_UNUSED;
 
     // device id of the compass at this priority index.  Used to find
     // the simulated sensor a priority index corresponds to; see
@@ -317,8 +317,8 @@ public:
     ///
     /// @returns                    True if compass has been configured
     ///
-    bool configured(uint8_t i);
-    bool configured(char *failure_msg, uint8_t failure_msg_len);
+    bool configured(uint8_t i) WARN_IF_UNUSED;
+    bool configured(char *failure_msg, uint8_t failure_msg_len) WARN_IF_UNUSED;
 
     // return last update time in microseconds
     uint32_t last_update_usec(void) const { return last_update_usec(_first_usable); }
@@ -372,7 +372,7 @@ public:
      */
     bool mag_cal_fixed_yaw(float yaw_deg, uint8_t compass_mask,
                            float lat_deg, float lon_deg,
-                           bool force_use=false);
+                           bool force_use=false) WARN_IF_UNUSED;
 #endif
 
 #if AP_COMPASS_MSP_ENABLED
@@ -418,12 +418,12 @@ private:
     // compass cal
     void _update_calibration_trampoline();
     bool _accept_calibration(uint8_t i);
-    bool _accept_calibration_mask(uint8_t mask);
+    bool _accept_calibration_mask(uint8_t mask) WARN_IF_UNUSED;
     void _cancel_calibration(uint8_t i);
     void _cancel_calibration_mask(uint8_t mask);
     uint8_t _get_cal_mask();
-    bool _start_calibration(uint8_t i, bool retry=false, float delay_sec=0.0f);
-    bool _start_calibration_mask(uint8_t mask, bool retry=false, bool autosave=false, float delay_sec=0.0f, bool autoreboot=false);
+    bool _start_calibration(uint8_t i, bool retry=false, float delay_sec=0.0f) WARN_IF_UNUSED;
+    bool _start_calibration_mask(uint8_t mask, bool retry=false, bool autosave=false, float delay_sec=0.0f, bool autoreboot=false) WARN_IF_UNUSED;
 #if HAL_MAVLINK_BINDINGS_ENABLED
     Priority next_cal_progress_idx[MAVLINK_COMM_NUM_BUFFERS];
     Priority next_cal_report_idx[MAVLINK_COMM_NUM_BUFFERS];
@@ -431,14 +431,14 @@ private:
 #endif  // COMPASS_CAL_ENABLED
 
     // see if we already have probed a i2c sensor by bus number and address
-    bool _i2c_sensor_is_registered(uint8_t bus_num, uint8_t address) const;
+    bool _i2c_sensor_is_registered(uint8_t bus_num, uint8_t address) const WARN_IF_UNUSED;
 
 #if AP_COMPASS_CALIBRATION_FIXED_YAW_ENABLED
     /*
       get mag field with the effects of offsets, diagonals and
       off-diagonals removed
     */
-    bool get_uncorrected_field(uint8_t instance, Vector3f &field) const;
+    bool get_uncorrected_field(uint8_t instance, Vector3f &field) const WARN_IF_UNUSED;
 #endif
 
 #if COMPASS_CAL_ENABLED
@@ -529,7 +529,7 @@ private:
 #endif
 };
 
-    bool _driver_enabled(enum DriverType driver_type);
+    bool _driver_enabled(enum DriverType driver_type) WARN_IF_UNUSED;
     void add_backend(DriverType driver_type, AP_Compass_Backend *backend);
 
     // helper probe functions
@@ -659,7 +659,7 @@ private:
     
     // method to check if the mag with the devid 
     // is a replacement mag
-    bool is_replacement_mag(uint32_t dev_id);
+    bool is_replacement_mag(uint32_t dev_id) WARN_IF_UNUSED;
 
     //remove the devid from unreg compass list
     void remove_unreg_dev_id(uint32_t devid);
@@ -679,7 +679,7 @@ private:
         CAL_REQUIRE_GPS = (1U<<0),
         ALLOW_DRONECAN_AUTO_REPLACEMENT = (1U<<1),
     };
-    bool option_set(Option opt) const { return (_options.get() & uint16_t(opt)) != 0; }
+    bool option_set(Option opt) const WARN_IF_UNUSED { return (_options.get() & uint16_t(opt)) != 0; }
     AP_UInt16 _options;
 
 #if COMPASS_CAL_ENABLED

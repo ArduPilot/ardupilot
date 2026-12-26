@@ -93,8 +93,8 @@ private:
 
     bool _reset();
     bool _setup_mode();
-    bool _check_id();
-    bool _calibrate();
+    bool _check_id() WARN_IF_UNUSED;
+    bool _calibrate() WARN_IF_UNUSED;
 
     void _update();
 
@@ -113,14 +113,14 @@ class AP_AK09916_BusDriver
 public:
     virtual ~AP_AK09916_BusDriver() { }
 
-    virtual bool block_read(uint8_t reg, uint8_t *buf, uint32_t size) = 0;
-    virtual bool register_read(uint8_t reg, uint8_t *val) = 0;
+    virtual bool block_read(uint8_t reg, uint8_t *buf, uint32_t size) WARN_IF_UNUSED = 0;
+    virtual bool register_read(uint8_t reg, uint8_t *val) WARN_IF_UNUSED = 0;
     virtual bool register_write(uint8_t reg, uint8_t val, bool checked=false) = 0;
 
     virtual AP_HAL::Semaphore  *get_semaphore() = 0;
 
-    virtual bool configure() { return true; }
-    virtual bool start_measurements() { return true; }
+    virtual bool configure() WARN_IF_UNUSED { return true; }
+    virtual bool start_measurements() WARN_IF_UNUSED { return true; }
     virtual AP_HAL::Device::PeriodicHandle register_periodic_callback(uint32_t, AP_HAL::Device::PeriodicCb) = 0;
 
     // set device type within a device class
@@ -143,8 +143,8 @@ class AP_AK09916_BusDriver_HALDevice: public AP_AK09916_BusDriver
 public:
     AP_AK09916_BusDriver_HALDevice(AP_HAL::Device &dev);
 
-    virtual bool block_read(uint8_t reg, uint8_t *buf, uint32_t size) override;
-    virtual bool register_read(uint8_t reg, uint8_t *val) override;
+    virtual bool block_read(uint8_t reg, uint8_t *buf, uint32_t size) override WARN_IF_UNUSED;
+    virtual bool register_read(uint8_t reg, uint8_t *val) override WARN_IF_UNUSED;
     virtual bool register_write(uint8_t reg, uint8_t val, bool checked) override;
 
     virtual AP_HAL::Semaphore  *get_semaphore() override;
@@ -183,16 +183,16 @@ public:
                                   uint8_t backend_instance, uint8_t addr);
     ~AP_AK09916_BusDriver_Auxiliary();
 
-    bool block_read(uint8_t reg, uint8_t *buf, uint32_t size) override;
-    bool register_read(uint8_t reg, uint8_t *val) override;
+    bool block_read(uint8_t reg, uint8_t *buf, uint32_t size) override WARN_IF_UNUSED;
+    bool register_read(uint8_t reg, uint8_t *val) override WARN_IF_UNUSED;
     bool register_write(uint8_t reg, uint8_t val, bool checked) override;
 
     AP_HAL::Device::PeriodicHandle register_periodic_callback(uint32_t period_usec, AP_HAL::Device::PeriodicCb) override;
     
     AP_HAL::Semaphore  *get_semaphore() override;
 
-    bool configure() override;
-    bool start_measurements() override;
+    bool configure() override WARN_IF_UNUSED;
+    bool start_measurements() override WARN_IF_UNUSED;
 
     // set device type within a device class
     void set_device_type(uint8_t devtype) override;
