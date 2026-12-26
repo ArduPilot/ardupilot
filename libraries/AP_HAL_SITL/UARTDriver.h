@@ -26,7 +26,7 @@ public:
         _listen_fd = -1;
     }
 
-    bool is_initialized() override {
+    bool is_initialized() override WARN_IF_UNUSED {
         return true;
     }
 
@@ -36,7 +36,7 @@ public:
     // on reboot, just before exec(): get queued output to the peer
     void drain_before_exec(uint32_t timeout_ms, uint64_t deadline_ms);
 
-    bool tx_pending() override {
+    bool tx_pending() override WARN_IF_UNUSED {
         return false;
     }
 
@@ -119,7 +119,7 @@ private:
     void _udp_start_client(const char *address, uint16_t port);
     void _udp_start_multicast(const char *address, uint16_t port);
     void _check_connection(void);
-    static bool _select_check(int );
+    static bool _select_check(int ) WARN_IF_UNUSED;
 
     bool set_speed(int speed) const;
 
@@ -162,7 +162,7 @@ protected:
     uint32_t _available() override;
     void _end() override;
     void _flush() override;
-    bool _discard_input() override;
+    bool _discard_input() override WARN_IF_UNUSED;
     void _set_flow_control(enum flow_control flow_control_setting) override;
     void _configure_parity(uint8_t v) override;
     void _set_stop_bits(int n) override;
