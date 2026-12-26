@@ -14,7 +14,7 @@ public:
     AP_Beacon_SITL(AP_Beacon &frontend);
 
     // return true if sensor is basically healthy (we are receiving data)
-    bool healthy() override;
+    bool healthy() override WARN_IF_UNUSED;
 
     // update
     void update() override;
