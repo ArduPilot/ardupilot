@@ -40,7 +40,7 @@ public:
     void set_collective_ramp(float ramp) { _ramp = constrain_float(ramp, 0.0, 1.0); }
 
     // parameter_check - returns true if input manager specific parameters are sensible, used for pre-arm check
-    bool parameter_check(char* fail_msg, uint8_t fail_msg_len) const;
+    bool parameter_check(char* fail_msg, uint8_t fail_msg_len) const WARN_IF_UNUSED;
 
     static const struct AP_Param::GroupInfo        var_info[];
 
