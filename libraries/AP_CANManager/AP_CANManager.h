@@ -58,10 +58,10 @@ public:
     __INITFUNC__ void init(void);
 
     // register a new driver
-    bool register_driver(AP_CAN::Protocol dtype, AP_CANDriver *driver);
+    bool register_driver(AP_CAN::Protocol dtype, AP_CANDriver *driver) WARN_IF_UNUSED;
 
     // register a new auxillary sensor driver for 11 bit address frames
-    bool register_11bit_driver(AP_CAN::Protocol dtype, CANSensor *sensor, uint8_t &driver_index);
+    bool register_11bit_driver(AP_CAN::Protocol dtype, CANSensor *sensor, uint8_t &driver_index) WARN_IF_UNUSED;
 
     // returns number of active CAN Drivers
     uint8_t get_num_drivers(void) const
@@ -114,7 +114,7 @@ private:
             LOG_ALL_FRAMES = (1U<<0),
         };
 
-        bool option_is_set(Options option) const {
+        bool option_is_set(Options option) const WARN_IF_UNUSED {
             return (_options & uint32_t(option)) != 0;
         }
 
