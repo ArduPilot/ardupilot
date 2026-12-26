@@ -538,7 +538,7 @@ public:
     }
 
     // Present - returns true if there is a mission currently loaded, ignoring home which is stored in index 0
-    bool present() const { return _cmd_total > 1; }
+    bool present() const WARN_IF_UNUSED { return _cmd_total > 1; }
 
     /// start - resets current commands to point to the beginning of the mission
     ///     To-Do: should we validate the mission first and return true/false?
@@ -555,7 +555,7 @@ public:
     void start_or_resume();
 
     /// check mission starts with a takeoff command
-    bool starts_with_takeoff_cmd();
+    bool starts_with_takeoff_cmd() WARN_IF_UNUSED;
 
     /// reset - reset mission to the first command
     void reset();
@@ -580,18 +580,18 @@ public:
     /// add_cmd - adds a command to the end of the command list and writes to storage
     ///     returns true if successfully added, false on failure
     ///     cmd.index is updated with it's new position in the mission
-    bool add_cmd(Mission_Command& cmd);
+    bool add_cmd(Mission_Command& cmd) WARN_IF_UNUSED;
 
     /// replace_cmd - replaces the command at position 'index' in the command list with the provided cmd
     ///     replacing the current active command will have no effect until the command is restarted
     ///     returns true if successfully replaced, false on failure
-    bool replace_cmd(uint16_t index, const Mission_Command& cmd);
+    bool replace_cmd(uint16_t index, const Mission_Command& cmd) WARN_IF_UNUSED;
 
     /// is_nav_cmd - returns true if the command's id is a "navigation" command, false if "do" or "conditional" command
-    static bool is_nav_cmd(const Mission_Command& cmd);
+    static bool is_nav_cmd(const Mission_Command& cmd) WARN_IF_UNUSED;
 
     // check if command is a takeoff type command.
-    bool is_takeoff_type_cmd(uint16_t id) const;
+    bool is_takeoff_type_cmd(uint16_t id) const WARN_IF_UNUSED;
 
     /// get_current_nav_cmd - returns the current "navigation" command
     const Mission_Command& get_current_nav_cmd() const
@@ -632,7 +632,7 @@ public:
     /// nav_cmd_follows_prev - true if the current nav command was started because the previous
     ///     nav command completed or was skipped.  False if it was started from outside the sequence:
     ///     mission start, resume, set_current_cmd or a restart of the current command
-    bool nav_cmd_follows_prev() const
+    bool nav_cmd_follows_prev() const WARN_IF_UNUSED
     {
         return _flags.nav_cmd_follows_prev;
     }
@@ -648,7 +648,7 @@ public:
     /// get_next_nav_cmd - gets next "navigation" command found at or after start_index
     ///     returns true if found, false if not found (i.e. reached end of mission command list)
     ///     accounts for do_jump commands
-    bool get_next_nav_cmd(uint16_t start_index, Mission_Command& cmd);
+    bool get_next_nav_cmd(uint16_t start_index, Mission_Command& cmd) WARN_IF_UNUSED;
 
     /// get the ground course of the next navigation leg in centidegrees
     /// from 0 36000. Return default_angle if next navigation
@@ -672,7 +672,7 @@ public:
 
     // restart current navigation command.  Used to handle external changes to mission
     // returns true on success, false if current nav command has been deleted
-    bool restart_current_nav_cmd();
+    bool restart_current_nav_cmd() WARN_IF_UNUSED;
 
     // fast call to get command ID of a mission index
     uint16_t get_command_id(uint16_t index) const;
@@ -712,23 +712,23 @@ public:
     // find the nearest landing sequence starting point (DO_LAND_START) and
     // switch to that mission item.  Returns false if no DO_LAND_START
     // available.
-    bool jump_to_landing_sequence(const Location &current_loc);
+    bool jump_to_landing_sequence(const Location &current_loc) WARN_IF_UNUSED;
 
     // jumps the mission to the closest landing abort that is planned, returns false if unable to find a valid abort
-    bool jump_to_abort_landing_sequence(const Location &current_loc);
+    bool jump_to_abort_landing_sequence(const Location &current_loc) WARN_IF_UNUSED;
 
     // Scripting helpers for the above functions to fill in the location
 #if AP_EXTERNAL_BINDING_ENABLED
-    bool jump_to_landing_sequence(void);
-    bool jump_to_abort_landing_sequence(void);
+    bool jump_to_landing_sequence(void) WARN_IF_UNUSED;
+    bool jump_to_abort_landing_sequence(void) WARN_IF_UNUSED;
 #endif
 
     // join the mission at the closest point after a DO_RETURN_PATH_START and before DO_LAND_START or landing
     // if that point is part way along a leg the vehicle flies to it and then follows the leg
-    bool jump_to_closest_mission_leg(const Location &current_loc);
+    bool jump_to_closest_mission_leg(const Location &current_loc) WARN_IF_UNUSED;
 
     // check which is the shortest route to landing an RTL via a DO_LAND_START or continuing on the current mission plan
-    bool is_best_land_sequence(const Location &current_loc);
+    bool is_best_land_sequence(const Location &current_loc) WARN_IF_UNUSED;
 
     // set in_landing_sequence flag
     void set_in_landing_sequence_flag(bool flag)
@@ -737,12 +737,12 @@ public:
     }
 
     // get in_landing_sequence flag
-    bool get_in_landing_sequence_flag() const {
+    bool get_in_landing_sequence_flag() const WARN_IF_UNUSED {
         return _flags.in_landing_sequence;
     }
 
     // get in_return_path flag
-    bool get_in_return_path_flag() const {
+    bool get_in_return_path_flag() const WARN_IF_UNUSED {
         return _flags.in_return_path;
     }
 
@@ -753,7 +753,7 @@ public:
     }
 
     // returns true if configured to resume
-    bool is_resume() const { return _restart == 0 || _force_resume; }
+    bool is_resume() const WARN_IF_UNUSED { return _restart == 0 || _force_resume; }
 
     // get a reference to the AP_Mission semaphore, allowing an external caller to lock the
     // storage while working with multiple waypoints
@@ -763,13 +763,13 @@ public:
     }
 
     // returns true if the mission contains the requested items
-    bool contains_item(MAV_CMD command) const;
+    bool contains_item(MAV_CMD command) const WARN_IF_UNUSED;
 
     // returns true if the mission has a terrain relative mission item
-    bool contains_terrain_alt_items(void);
+    bool contains_terrain_alt_items(void) WARN_IF_UNUSED;
     
     // returns true if the mission cmd has a location
-    static bool cmd_has_location(const uint16_t command);
+    static bool cmd_has_location(const uint16_t command) WARN_IF_UNUSED;
 
     // reset the mission history to prevent recalling previous mission histories when restarting missions.
     void reset_wp_history(void);
@@ -786,12 +786,12 @@ public:
         CONTINUE_AFTER_LAND      = (1U<<2), // continue running mission (do not disarm) after land if takeoff is next waypoint
         DONT_ZERO_COUNTER        = (1U<<3), // don't zero counter on completion
     };
-    bool option_is_set(Option option) const {
+    bool option_is_set(Option option) const WARN_IF_UNUSED {
         return (_options.get() & (uint16_t)option) != 0;
     }
 
-    bool continue_after_land_check_for_takeoff(void);
-    bool continue_after_land(void) const {
+    bool continue_after_land_check_for_takeoff(void) WARN_IF_UNUSED;
+    bool continue_after_land(void) const WARN_IF_UNUSED {
         return option_is_set(Option::CONTINUE_AFTER_LAND);
     }
 
@@ -799,28 +799,28 @@ public:
     static const struct AP_Param::GroupInfo var_info[];
 
     // allow lua to get/set any WP items in any order in a mavlink-ish kinda way.
-    bool get_item(uint16_t index, mavlink_mission_item_int_t& result) const ;
-    bool set_item(uint16_t index, mavlink_mission_item_int_t& source) ;
+    bool get_item(uint16_t index, mavlink_mission_item_int_t& result) const WARN_IF_UNUSED;
+    bool set_item(uint16_t index, mavlink_mission_item_int_t& source) WARN_IF_UNUSED;
 
     // Jump Tags. When a JUMP_TAG is run in the mission, either via DO_JUMP_TAG or
     // by just being the next item, the tag is remembered and the age is set to 1.
     // Only the most recent tag is remembered. It's age is how many NAV items have
     // progressed since the tag was seen. While executing the tag, the
     // age will be 1. The next NAV command after it will tick the age to 2, and so on.
-    bool get_last_jump_tag(uint16_t &tag, uint16_t &age) const;
+    bool get_last_jump_tag(uint16_t &tag, uint16_t &age) const WARN_IF_UNUSED;
 
     // Set the mission index to the first JUMP_TAG with this tag.
     // Returns true on success, else false if no appropriate JUMP_TAG match can be found or if setting the index failed
-    bool jump_to_tag(const uint16_t tag);
+    bool jump_to_tag(const uint16_t tag) WARN_IF_UNUSED;
 
     // find the first JUMP_TAG with this tag and return its index.
     // Returns 0 if no appropriate JUMP_TAG match can be found.
     uint16_t get_index_of_jump_tag(const uint16_t tag) const;
 
-    bool is_valid_index(const uint16_t index) const { return index < _cmd_total; }
+    bool is_valid_index(const uint16_t index) const WARN_IF_UNUSED { return index < _cmd_total; }
 
 #if AP_SDCARD_STORAGE_ENABLED
-    bool failed_sdcard_storage(void) const {
+    bool failed_sdcard_storage(void) const WARN_IF_UNUSED {
         return _failed_sdcard_storage;
     }
 #endif
@@ -834,7 +834,7 @@ private:
 
     static StorageAccess _storage;
 
-    static bool stored_in_location(uint16_t id);
+    static bool stored_in_location(uint16_t id) WARN_IF_UNUSED;
 
     // record of how many times a do-jump command has been run. The mission keeps one set of these
     // in _jump_tracking; look-aheads scan on a copy so the running mission is unaffected
@@ -877,7 +877,7 @@ private:
     /// complete - mission is marked complete and clean-up performed including calling the mission_complete_fn
     void complete();
 
-    bool verify_command(const Mission_Command& cmd);
+    bool verify_command(const Mission_Command& cmd) WARN_IF_UNUSED;
     bool start_command(const Mission_Command& cmd);
 
     /// advance_current_nav_cmd - moves current nav command forward
@@ -885,7 +885,7 @@ private:
     ///     do command will also be loaded
     ///     accounts for do-jump commands
     //      returns true if command is advanced, false if failed (i.e. mission completed)
-    bool advance_current_nav_cmd(uint16_t starting_index = 0);
+    bool advance_current_nav_cmd(uint16_t starting_index = 0) WARN_IF_UNUSED;
 
     /// advance_current_do_cmd - moves current do command forward
     ///     accounts for do-jump commands
@@ -902,14 +902,14 @@ private:
     ///     act on the running mission, or a private copy to look ahead without disturbing it.
     ///     A look-ahead on a private cursor is not taking the jumps it follows, so it does not
     ///     report them to the GCS either
-    bool get_next_cmd(uint16_t &scan_index, Mission_Command& cmd, jump_tracking_array_t &jump_state);
+    bool get_next_cmd(uint16_t &scan_index, Mission_Command& cmd, jump_tracking_array_t &jump_state) WARN_IF_UNUSED;
 
     /// get_next_do_cmd - gets next "do" or "conditional" command after start_index
     ///     returns true if found, false if not found
     ///     stops and returns false if it hits another navigation command before it finds the first do or conditional command
     ///     accounts for do_jump commands, following them on a private copy of the jump counters so the running
     ///     mission's num_times_run is never changed (advance_current_nav_cmd is responsible for that)
-    bool get_next_do_cmd(uint16_t start_index, Mission_Command& cmd);
+    bool get_next_do_cmd(uint16_t start_index, Mission_Command& cmd) WARN_IF_UNUSED;
 
     ///
     /// jump handling methods
@@ -932,24 +932,24 @@ private:
     void check_eeprom_version();
 
     // check if command is a landing type command.  Asside the obvious, MAV_CMD_DO_PARACHUTE is considered a type of landing
-    bool is_landing_type_cmd(uint16_t id) const;
+    bool is_landing_type_cmd(uint16_t id) const WARN_IF_UNUSED;
 
     // approximate the distance travelled to get to a landing.  DO_JUMP commands are observed in look forward.
-    bool distance_to_landing(uint16_t index, float &tot_distance,Location current_loc);
+    bool distance_to_landing(uint16_t index, float &tot_distance,Location current_loc) WARN_IF_UNUSED;
 
     // Approximate the distance traveled to return to the mission path. DO_JUMP commands are observed in look forward.
     // Stop searching once reaching a landing or do-land-start
     // If the closest point is part way along a leg, rejoin_leg_start_index is the index of the leg's first wp and rejoin_loc is the point, otherwise rejoin_leg_start_index is AP_MISSION_CMD_INDEX_NONE
-    bool distance_to_mission_leg(uint16_t index, uint16_t &search_remaining, float &rejoin_distance, uint16_t &rejoin_index, uint16_t &rejoin_leg_start_index, Location &rejoin_loc, const Location& current_loc);
+    bool distance_to_mission_leg(uint16_t index, uint16_t &search_remaining, float &rejoin_distance, uint16_t &rejoin_index, uint16_t &rejoin_leg_start_index, Location &rejoin_loc, const Location& current_loc) WARN_IF_UNUSED;
 
     // calculate the point the given proportion along the leg from start to end, returns false if the leg can not be rejoined part way
-    bool calc_rejoin_loc(const Location &start, const Mission_Command &end, const Vector3f &leg, float proportion, Location &rejoin_loc) const;
+    bool calc_rejoin_loc(const Location &start, const Mission_Command &end, const Vector3f &leg, float proportion, Location &rejoin_loc) const WARN_IF_UNUSED;
 
     // start the mission from a virtual wp at rejoin_loc on the leg from leg_start_index to leg_end_index
-    bool start_return_path_rejoin(uint16_t leg_start_index, uint16_t leg_end_index, const Location &rejoin_loc);
+    bool start_return_path_rejoin(uint16_t leg_start_index, uint16_t leg_end_index, const Location &rejoin_loc) WARN_IF_UNUSED;
 
     // calculate the location of a resume cmd wp
-    bool calc_rewind_pos(Mission_Command& rewind_cmd);
+    bool calc_rewind_pos(Mission_Command& rewind_cmd) WARN_IF_UNUSED;
 
     // update progress made in mission to store last position in the event of mission exit
     void update_exit_position(void);
@@ -961,10 +961,10 @@ private:
 
     /// get_next_nav_cmd, following jumps on the supplied jump_state instead of a fresh private copy
     ///     jump_state is left advanced, so chained look-aheads can share one copy
-    bool get_next_nav_cmd(uint16_t start_index, Mission_Command& cmd, jump_tracking_array_t &jump_state);
+    bool get_next_nav_cmd(uint16_t start_index, Mission_Command& cmd, jump_tracking_array_t &jump_state) WARN_IF_UNUSED;
 
     /// check if the next nav command is a takeoff, skipping delays
-    bool is_takeoff_next(uint16_t start_index);
+    bool is_takeoff_next(uint16_t start_index) WARN_IF_UNUSED;
 
     // pointer to main program functions
     mission_cmd_fn_t        _cmd_start_fn;  // pointer to function which will be called when a new command is started
@@ -1010,27 +1010,27 @@ private:
     // memoisation of contains-relative:
     bool _contains_terrain_alt_items;  // true if the mission has terrain-relative items
     uint32_t _last_contains_relative_calculated_ms;  // will be equal to _last_change_time_ms if _contains_terrain_alt_items is up-to-date
-    bool calculate_contains_terrain_alt_items(void) const;
+    bool calculate_contains_terrain_alt_items(void) const WARN_IF_UNUSED;
 
     // multi-thread support. This is static so it can be used from
     // const functions
     static HAL_Semaphore _rsem;
 
     // mission items common to all vehicles:
-    bool start_command_do_aux_function(const AP_Mission::Mission_Command& cmd);
-    bool start_command_do_gripper(const AP_Mission::Mission_Command& cmd);
-    bool start_command_do_servorelayevents(const AP_Mission::Mission_Command& cmd);
-    bool start_command_camera(const AP_Mission::Mission_Command& cmd);
-    bool start_command_parachute(const AP_Mission::Mission_Command& cmd);
-    bool command_do_set_repeat_dist(const AP_Mission::Mission_Command& cmd);
+    bool start_command_do_aux_function(const AP_Mission::Mission_Command& cmd) WARN_IF_UNUSED;
+    bool start_command_do_gripper(const AP_Mission::Mission_Command& cmd) WARN_IF_UNUSED;
+    bool start_command_do_servorelayevents(const AP_Mission::Mission_Command& cmd) WARN_IF_UNUSED;
+    bool start_command_camera(const AP_Mission::Mission_Command& cmd) WARN_IF_UNUSED;
+    bool start_command_parachute(const AP_Mission::Mission_Command& cmd) WARN_IF_UNUSED;
+    bool command_do_set_repeat_dist(const AP_Mission::Mission_Command& cmd) WARN_IF_UNUSED;
 
-    bool start_command_do_sprayer(const AP_Mission::Mission_Command& cmd);
-    bool start_command_do_scripting(const AP_Mission::Mission_Command& cmd);
-    bool start_command_do_gimbal_manager_pitchyaw(const AP_Mission::Mission_Command& cmd);
-    bool start_command_do_set_roi(const AP_Mission::Mission_Command &cmd);
-    bool start_command_fence(const AP_Mission::Mission_Command& cmd);
+    bool start_command_do_sprayer(const AP_Mission::Mission_Command& cmd) WARN_IF_UNUSED;
+    bool start_command_do_scripting(const AP_Mission::Mission_Command& cmd) WARN_IF_UNUSED;
+    bool start_command_do_gimbal_manager_pitchyaw(const AP_Mission::Mission_Command& cmd) WARN_IF_UNUSED;
+    bool start_command_do_set_roi(const AP_Mission::Mission_Command &cmd) WARN_IF_UNUSED;
+    bool start_command_fence(const AP_Mission::Mission_Command& cmd) WARN_IF_UNUSED;
 #if AP_MISSION_MAV_CMD_DO_SET_ROI_WPNEXT_OFFSET_ENABLED
-    bool start_command_do_set_roi_wpnext_offset(const AP_Mission::Mission_Command& cmd);
+    bool start_command_do_set_roi_wpnext_offset(const AP_Mission::Mission_Command& cmd) WARN_IF_UNUSED;
 #endif  // AP_MISSION_MAV_CMD_DO_SET_ROI_WPNEXT_OFFSET_ENABLED
 
     /*
