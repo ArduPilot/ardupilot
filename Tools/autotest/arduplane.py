@@ -7067,6 +7067,55 @@ return update()
 
         self.fly_home_land_and_disarm()
 
+    def GSFYawWithoutAirspeedSensor(self):
+        '''check the EKF3 GSF yaw estimate in turns with no airspeed sensor or compass'''
+        self.set_parameters({
+            "ARSPD_USE": 0,
+            "COMPASS_USE": 0,
+            "COMPASS_USE2": 0,
+            "COMPASS_USE3": 0,
+            "SIM_WIND_SPD": 5,
+            "SIM_WIND_DIR": 84,
+        })
+        self.reboot_sitl()
+        self.change_mode("TAKEOFF")
+        # with no compass the EKF has no yaw until the plane is moving
+        self.wait_prearm_sys_status_healthy()
+        self.arm_vehicle()
+        self.wait_altitude(40, 200, relative=True, timeout=60)
+        self.change_mode("LOITER")
+        self.delay_sim_time(20, reason="the plane to start circling")
+        tstart = self.get_sim_time()
+        self.delay_sim_time(60, reason="circling to be logged")
+        tend = self.get_sim_time()
+        self.disarm_vehicle(force=True)
+
+        max_err_deg = 20
+        worst_err_deg = 0
+        samples = 0
+        true_yaw = None
+        dfreader = self.dfreader_for_current_onboard_log()
+        while True:
+            m = dfreader.recv_match(type=['SIM', 'XKY0'])
+            if m is None:
+                break
+            if not tstart < m.TimeUS * 1.0e-6 < tend:
+                continue
+            if m.get_type() == 'SIM':
+                true_yaw = m.Yaw
+                continue
+            if true_yaw is None:
+                continue
+            samples += 1
+            worst_err_deg = max(worst_err_deg, abs(mavextra.angle_diff(true_yaw, m.YC)))
+        self.reboot_sitl()
+
+        self.progress(f"Worst GSF yaw error {worst_err_deg:.1f}deg in {samples} samples")
+        if samples < 100:
+            raise NotAchievedException(f"Only {samples} GSF yaw samples logged")
+        if worst_err_deg > max_err_deg:
+            raise NotAchievedException(f"GSF yaw error {worst_err_deg:.1f}deg > {max_err_deg}deg")
+
     def takeoff_ground(self, gnd_pitch):
         '''Do a rolling TAKEOFF with the given TKOFF_GND_PITCH.'''
 
@@ -17370,6 +17419,7 @@ return update, 200
             self.TakeoffBadLaunchReport,
             self.TakeoffTakeoff4,
             self.TakeoffTakeoff5,
+            self.GSFYawWithoutAirspeedSensor,
             self.TakeoffLevelOffWind,
             self.MAVFTPBurstMissionDat,
             self.MAVFTPParamPck,
