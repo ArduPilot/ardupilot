@@ -24,7 +24,7 @@ public:
     float max_distance_orient(enum Rotation orientation) const;
 
     // return true if we have a range finder with the specified orientation
-    bool has_orientation(enum Rotation orientation) const;
+    bool has_orientation(enum Rotation orientation) const WARN_IF_UNUSED;
 
     // DAL methods:
     AP_DAL_RangeFinder();

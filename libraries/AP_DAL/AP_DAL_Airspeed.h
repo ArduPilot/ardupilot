@@ -10,19 +10,19 @@ public:
     // Airspeed-like methods:
 
     // return health status of sensor
-    bool healthy(uint8_t i) const {
+    bool healthy(uint8_t i) const WARN_IF_UNUSED {
         return _RASI[i].healthy;
     }
     // return health status of primary sensor
-    bool healthy() const {
+    bool healthy() const WARN_IF_UNUSED {
         return healthy(get_primary());
     }
 
     // return true if airspeed is enabled, and airspeed use is set
-    bool use(uint8_t i) const {
+    bool use(uint8_t i) const WARN_IF_UNUSED {
         return _RASI[i].use;
     }
-    bool use() const {
+    bool use() const WARN_IF_UNUSED {
         return use(get_primary());
     }
 

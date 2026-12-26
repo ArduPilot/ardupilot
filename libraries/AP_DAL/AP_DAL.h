@@ -123,10 +123,10 @@ public:
     };
 
     // check if we are low on CPU for this core
-    bool ekf_low_time_remaining(EKFType etype, uint8_t core);
+    bool ekf_low_time_remaining(EKFType etype, uint8_t core) WARN_IF_UNUSED;
     
     // returns armed state for the current frame
-    bool get_armed() const { return _RFRN.armed; }
+    bool get_armed() const WARN_IF_UNUSED { return _RFRN.armed; }
 
     // memory available at start of current frame.  While this could
     // potentially change as we go through the frame, the
@@ -190,20 +190,20 @@ public:
         return (VehicleClass)_RFRN.vehicle_class;
     }
 
-    bool get_fly_forward(void) const {
+    bool get_fly_forward(void) const WARN_IF_UNUSED {
         return _RFRN.fly_forward;
     }
 
-    bool get_takeoff_expected(void) const {
+    bool get_takeoff_expected(void) const WARN_IF_UNUSED {
         return _RFRN.takeoff_expected;
     }
 
-    bool get_touchdown_expected(void) const {
+    bool get_touchdown_expected(void) const WARN_IF_UNUSED {
         return _RFRN.touchdown_expected;
     }
 
     // true if the vehicle code reports it has landed
-    bool get_vehicle_landed(void) const {
+    bool get_vehicle_landed(void) const WARN_IF_UNUSED {
         return _RFRN.vehicle_landed;
     }
 
@@ -229,11 +229,11 @@ public:
         return _RFRH.time_flying_ms;
     }
 
-    bool opticalflow_enabled(void) const {
+    bool opticalflow_enabled(void) const WARN_IF_UNUSED {
         return _RFRN.opticalflow_enabled;
     }
 
-    bool wheelencoder_enabled(void) const {
+    bool wheelencoder_enabled(void) const WARN_IF_UNUSED {
         return _RFRN.wheelencoder_enabled;
     }
 
