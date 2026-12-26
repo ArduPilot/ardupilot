@@ -61,10 +61,10 @@ bool Semaphore::take_nonblocking()
  */
 
 BinarySemaphore::BinarySemaphore(bool initial_state) :
-    AP_HAL::BinarySemaphore(initial_state)
+    AP_HAL::BinarySemaphore(initial_state),
+    cond(PTHREAD_COND_INITIALIZER),
+    pending(initial_state)
 {
-    pthread_cond_init(&cond, NULL);
-    pending = initial_state;
 }
 
 bool BinarySemaphore::wait(uint32_t timeout_us)

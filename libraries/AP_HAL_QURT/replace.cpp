@@ -1,6 +1,8 @@
 #include <stdio.h>
 #include <stdint.h>
+#include <stdarg.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 #include <sys/types.h>
 #include <sys/stat.h>
@@ -28,9 +30,8 @@ extern "C" {
         //usleep(20000);
     }
 
-    /**
-       QURT doesn't have strnlen()
-    **/
+#ifndef AP_QURT_OPEN_TOOLCHAIN
+    // Only the SDK build needs these replacements. Public builds use Picolibc.
     size_t strnlen(const char *s, size_t max)
     {
         size_t len;
@@ -116,24 +117,18 @@ extern "C" {
         return ret;
     }
 
-    int pthread_cond_init(pthread_cond_t *cond, pthread_condattr_t *attr)
+    // The SDK's strdup allocates from a different heap than __wrap_free.
+    char *__wrap_strdup(const char *s)
     {
-        return 0;
+        return strndup(s, strlen(s));
     }
+#endif
 
     // INVESTIGATE: What is this needed on QURT?
     int apfs_rename(const char *oldpath, const char *newpath)
     {
         return 0;
     }
-
-    // INVESTIGATE: Seems important :-)
-    int ArduPilot_main(int argc, const char *argv[])
-    {
-        return 0;
-    }
-
-    char *__wrap_strdup(const char *s);
 }
 
 extern "C" int qurt_ardupilot_main(int argc, char* const argv[]);
@@ -168,6 +163,7 @@ typedef void (*mavlink_data_callback_t)(const struct qurt_rpc_msg *msg, void* p)
 
 static mavlink_data_callback_t mav_cb[MAX_MAVLINK_INSTANCES];
 static void *mav_cb_ptr[MAX_MAVLINK_INSTANCES];
+static pthread_mutex_t rpc_send_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 void register_mavlink_data_callback(uint8_t instance, mavlink_data_callback_t func, void *p)
 {
@@ -245,20 +241,18 @@ int __wrap_printf(const char *fmt, ...)
 }
 
 /*
-  free() on strdup return on QURT causes a memory fault
- */
-char *__wrap_strdup(const char *s)
-{
-    return strndup(s, strlen(s));
-}
-
-/*
   send a RPC message to the host
+
+  sl_client_send_data can double-free its internal buffer when called
+  concurrently, so serialize all callers here.
  */
 bool qurt_rpc_send(struct qurt_rpc_msg &msg)
 {
     if (msg.data_length > sizeof(msg.data)) {
         return false;
     }
-    return sl_client_send_data((const uint8_t*)&msg, msg.data_length + QURT_RPC_MSG_HEADER_LEN) >= 0;
+    pthread_mutex_lock(&rpc_send_mutex);
+    const int ret = sl_client_send_data((const uint8_t*)&msg, msg.data_length + QURT_RPC_MSG_HEADER_LEN);
+    pthread_mutex_unlock(&rpc_send_mutex);
+    return ret >= 0;
 }
