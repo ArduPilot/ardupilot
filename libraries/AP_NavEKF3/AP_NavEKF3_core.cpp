@@ -825,7 +825,7 @@ void NavEKF3_core::UpdateStrapdownEquationsNED()
 void NavEKF3_core::calcOutputStates()
 {
     // apply corrections to the IMU data
-    Vector3F delAngNewCorrected = imuDataNew.delAng;
+    Vector3F delAngNewCorrected = delAngOutput;
     Vector3F delVelNewCorrected = imuDataNew.delVel;
     correctDeltaAngle(delAngNewCorrected, imuDataNew.delAngDT, imuDataNew.gyro_index);
     correctDeltaVelocity(delVelNewCorrected, imuDataNew.delVelDT, imuDataNew.accel_index);

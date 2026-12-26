@@ -141,6 +141,9 @@ struct log_RISH {
 // @Field: DAX: x-axis delta-angle
 // @Field: DAY: y-axis delta-angle
 // @Field: DAZ: z-axis delta-angle
+// @Field: NDAX: x-axis notch filtered delta-angle
+// @Field: NDAY: y-axis notch filtered delta-angle
+// @Field: NDAZ: z-axis notch filtered delta-angle
 // @Field: DVDT: delta-velocity-delta-time
 // @Field: DADT: delta-angle-delta-time
 // @Field: Flags: use-accel, use-gyro, delta-vel-valid, delta-accel-valid
@@ -148,6 +151,8 @@ struct log_RISH {
 struct log_RISI {
     Vector3f delta_velocity;
     Vector3f delta_angle;
+    // Replay recognises logs without delta_angle_notched by their format
+    Vector3f delta_angle_notched;
     float delta_velocity_dt;
     float delta_angle_dt;
     uint8_t use_accel:1;
@@ -675,7 +680,7 @@ struct log_RTER {
     { LOG_RISH_MSG, RLOG_SIZE(RISH),                                   \
       "RISH", "HBBfBB", "LR,PG,PA,LD,AC,GC", "------", "------" }, \
     { LOG_RISI_MSG, RLOG_SIZE(RISI),                                   \
-      "RISI", "ffffffffBB", "DVX,DVY,DVZ,DAX,DAY,DAZ,DVDT,DADT,Flags,I", "---------#", "----------" }, \
+      "RISI", "fffffffffffBB", "DVX,DVY,DVZ,DAX,DAY,DAZ,NDAX,NDAY,NDAZ,DVDT,DADT,Flags,I", "------------#", "-------------" }, \
     { LOG_RISJ_MSG, RLOG_SIZE(RISJ),                                   \
       "RISJ", "ffB", "GBL,GBI,I", "--#", "---" }, \
     { LOG_RASH_MSG, RLOG_SIZE(RASH),                                   \

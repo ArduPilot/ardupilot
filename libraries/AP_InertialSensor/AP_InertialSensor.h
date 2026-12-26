@@ -146,7 +146,18 @@ public:
     const Vector3f &get_gyro_offsets(void) const { return get_gyro_offsets(_first_usable_gyro); }
 
     //get delta angle if available
-    bool get_delta_angle(uint8_t i, Vector3f &delta_angle, float &delta_angle_dt) const;
+    // delta_angle is integrated from the unfiltered gyro, delta_angle_notched from the
+    // gyro after the harmonic notch filters (no low pass). If no notch filtered
+    // data is available delta_angle_notched is the same as delta_angle
+    bool get_delta_angle(uint8_t i, Vector3f &delta_angle, Vector3f &delta_angle_notched, float &delta_angle_dt) const;
+
+    // Delta angle helper without notched
+    bool get_delta_angle(uint8_t i, Vector3f &delta_angle, float &delta_angle_dt) const {
+        Vector3f delta_angle_notched;
+        return get_delta_angle(i, delta_angle, delta_angle_notched, delta_angle_dt);
+    }
+
+    // Delta angle helper without index, first usable is returned
     bool get_delta_angle(Vector3f &delta_angle, float &delta_angle_dt) const {
         return get_delta_angle(_first_usable_gyro, delta_angle, delta_angle_dt);
     }
@@ -598,6 +609,12 @@ private:
     Vector3f _delta_angle_acc[INS_MAX_INSTANCES];
     Vector3f _last_delta_angle[INS_MAX_INSTANCES];
     Vector3f _last_raw_gyro[INS_MAX_INSTANCES];
+#if AP_INERTIALSENSOR_HARMONICNOTCH_ENABLED
+    // delta angle integrated from the notch filtered (but not low pass filtered) gyro
+    Vector3f _delta_angle_notched[INS_MAX_INSTANCES];
+    Vector3f _delta_angle_notched_acc[INS_MAX_INSTANCES];
+    Vector3f _last_notched_gyro[INS_MAX_INSTANCES];
+#endif
 
     // bitmask indicating if a sensor is doing sensor-rate sampling:
     uint8_t _accel_sensor_rate_sampling_enabled;

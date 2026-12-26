@@ -270,8 +270,11 @@ public:
 
     void process_message(uint8_t *msg) override;
 
+    // apply parameter changes held back until the end of the frame
+    static void apply_deferred();
+
 private:
-    bool set_parameter(const char *name, const float value);
+    static bool set_parameter(const char *name, const float value);
 };
 
 class LR_MsgHandler_RTER : public LR_MsgHandler_EKF
