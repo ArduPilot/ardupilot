@@ -1215,6 +1215,39 @@ void NavEKF3_core::FuseVelPosNED()
     }
 }
 
+// tell the operator when baro starts, and stops, standing in for the configured height source.
+// Only the primary core reports, but all cores keep track so that a lane switch is handled
+void NavEKF3_core::reportHeightFallback(bool source_changed)
+{
+    // prevHgtSource alone is not enough: it stays at baro until a newly selected source is first fused.
+    // Baro is also the initial value of both on a vehicle which has no baro
+    const bool baroStandingIn = (activeHgtSource == AP_NavEKF_Source::SourceZ::BARO) &&
+                                (prevHgtSource == AP_NavEKF_Source::SourceZ::BARO) &&
+                                (frontend->sources.getPosZSource(core_index) != AP_NavEKF_Source::SourceZ::BARO) &&
+                                (dal.baro().num_instances() > 0);
+    // using baro until the configured source first becomes available is only a concern once armed.
+    // A fallback reported but not yet ended resumes if baro is briefly the configured source
+    hgtFallbackActive = baroStandingIn &&
+                        (hgtFallbackActive || frontend->hgtFallbackReported || source_changed || motorsArmed);
+
+    if (core_index != frontend->primary) {
+        return;
+    }
+
+    // some sources come back on their first good sample, so a marginal one can flap. Only report
+    // the end once clear for 10 seconds, so that flapping gives one warning
+    if (hgtFallbackActive) {
+        frontend->lastHgtFallback_ms = imuSampleTime_ms;
+        if (!frontend->hgtFallbackReported) {
+            frontend->hgtFallbackReported = true;
+            GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "EKF3 IMU%u alt fallback to baro",(unsigned)imu_index);
+        }
+    } else if (frontend->hgtFallbackReported && imuSampleTime_ms - frontend->lastHgtFallback_ms > 10000) {
+        frontend->hgtFallbackReported = false;
+        GCS_SEND_TEXT(MAV_SEVERITY_INFO, "EKF3 IMU%u alt fallback ended",(unsigned)imu_index);
+    }
+}
+
 /********************************************************
 *                   MISC FUNCTIONS                      *
 ********************************************************/
@@ -1443,13 +1476,15 @@ void NavEKF3_core::selectHeightForFusion()
     }
 
     // detect changes in source and reset height
-    if ((activeHgtSource != prevHgtSource) && fuseHgtData) {
+    const bool hgtSourceChanged = (activeHgtSource != prevHgtSource) && fuseHgtData;
+    if (hgtSourceChanged) {
         prevHgtSource = activeHgtSource;
         // a baro in ground effect is no height to reset to, so a switch to it keeps the height held
         if (activeHgtSource != AP_NavEKF_Source::SourceZ::BARO || !baroInGndEffect) {
             ResetPositionD(-hgtMea);
         }
     }
+    reportHeightFallback(hgtSourceChanged);
 
     // If we haven't fused height data for a while or have bad IMU data, then declare the height data as being timed out
     // set height timeout period based on whether we have vertical GPS velocity available to constrain drift

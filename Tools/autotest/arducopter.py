@@ -20494,6 +20494,111 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.assert_prearm_failure("EK3 sources require Compass")
         self.context_pop()
 
+    def EK3HeightFallbackToBaro(self):
+        '''the operator is told when baro replaces the configured height source, and when that ends'''
+        self.set_parameters({
+            "EK3_SRC1_POSZ": 3,  # GPS
+            "EK3_GPS_VACC_MAX": 2,
+            "EK3_SRC2_POSXY": 3,  # GPS
+            "EK3_SRC2_VELXY": 3,  # GPS
+            "EK3_SRC2_POSZ": 1,  # Baro
+            "EK3_SRC2_VELZ": 3,  # GPS
+            "EK3_SRC2_YAW": 1,  # Compass
+        })
+        self.context_collect('STATUSTEXT')
+        self.reboot_sitl()
+
+        started = "EKF3 IMU0 alt fallback to baro"
+        ended = "EKF3 IMU0 alt fallback ended"
+
+        def wait_report(text):
+            '''wait for a report made since the last call'''
+            self.wait_statustext(text, check_context=True, timeout=30)
+            self.delay_sim_time(1, "allow for reports by other cores")
+            reports = [m.text for m in self.context_collection('STATUSTEXT') if "alt fallback" in m.text]
+            if reports != [text]:
+                raise NotAchievedException("Want only (%s), got %s" % (text, reports))
+            self.context_clear_collection('STATUSTEXT')
+
+        def assert_no_report(why):
+            '''check no core has made a report since the last wait_report'''
+            m = self.statustext_in_collections("alt fallback")
+            if m:
+                raise NotAchievedException("Got (%s) %s" % (m.text, why))
+
+        self.takeoff(10, mode='LOITER')
+        self.delay_sim_time(5, "fly on GPS height")
+        assert_no_report("without a fallback")
+
+        self.start_subtest("Selecting healthy sources is not a fallback")
+        for _ in range(3):
+            for source_set in 2, 1:
+                self.run_cmd(mavutil.mavlink.MAV_CMD_SET_EKF_SOURCE_SET, source_set)
+                self.delay_sim_time(3, "use the height source of set %u" % source_set)
+        assert_no_report("switching between healthy sources")
+
+        self.start_subtest("GPS vertical accuracy lost and regained")
+        self.set_parameter("SIM_GPS1_ACC", 5)
+        wait_report(started)
+        self.set_parameter("SIM_GPS1_ACC", 0.3)
+        wait_report(ended)
+
+        self.start_subtest("A flapping source gives one warning")
+        self.set_parameter("SIM_GPS1_ACC", 5)
+        wait_report(started)
+        for _ in range(4):
+            # the EKF needs 3 seconds of good accuracy to return to GPS and 1 second of bad to leave it
+            self.set_parameter("SIM_GPS1_ACC", 0.3)
+            self.delay_sim_time(5, "return to GPS height")
+            self.set_parameter("SIM_GPS1_ACC", 5)
+            self.delay_sim_time(4, "fall back to baro height")
+        assert_no_report("while flapping")
+        self.set_parameter("SIM_GPS1_ACC", 0.3)
+        wait_report(ended)
+
+        self.start_subtest("Selecting baro height ends a fallback, selecting unusable GPS height starts one")
+        self.set_parameter("SIM_GPS1_ACC", 5)
+        wait_report(started)
+        self.run_cmd(mavutil.mavlink.MAV_CMD_SET_EKF_SOURCE_SET, 2)
+        wait_report(ended)
+        self.run_cmd(mavutil.mavlink.MAV_CMD_SET_EKF_SOURCE_SET, 1)
+        wait_report(started)
+
+        self.start_subtest("A fallback which lasts through a landing is reported again on arming")
+        self.do_RTL()
+        self.delay_sim_time(15, "stay on the ground in fallback")
+        assert_no_report("while the fallback continues")
+        self.run_cmd(mavutil.mavlink.MAV_CMD_SET_EKF_SOURCE_SET, 2)
+        self.delay_sim_time(2, "briefly select baro height")
+        self.run_cmd(mavutil.mavlink.MAV_CMD_SET_EKF_SOURCE_SET, 1)
+        self.delay_sim_time(15, "return to the unusable GPS height")
+        assert_no_report("while still using baro in place of GPS")
+        self.change_mode('STABILIZE')
+        self.arm_vehicle(force=True)  # the poor GPS accuracy may fail prearm checks
+        wait_report(started)
+        self.disarm_vehicle()
+
+        self.start_subtest("Only the primary core reports, across lane switches")
+        self.set_parameter("EK3_SRC_OPTIONS", 8)  # core 1 uses the second source set, so baro
+        self.delay_sim_time(2, "use a source set per core")
+        self.set_parameter("EK3_PRIMARY", 1)
+        wait_report("EKF3 IMU1 alt fallback ended")
+        self.set_parameter("EK3_PRIMARY", 0)
+        wait_report(started)
+
+        self.start_subtest("There is no fallback to baro without a baro")
+        self.set_parameters({
+            "EK3_SRC_OPTIONS": 0,
+            "SIM_BARO_COUNT": 0,
+        })
+        self.reboot_sitl()
+        self.context_clear_collection('STATUSTEXT')
+        self.delay_sim_time(20, "let the EKF start")
+        self.arm_vehicle(force=True)
+        self.delay_sim_time(5, "stay armed with GPS height unusable")
+        assert_no_report("without a baro")
+        self.disarm_vehicle()
+
     def HeightKeptOnAidingLossWithAltOffset(self):
         '''losing aiding must not step the height by the baro offset'''
         # the EKF only learns an offset between baro and its height estimate
@@ -24127,6 +24232,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.FenceRelativeToAMSLMaxAlt,
             self.MotorTest,
             self.EKFSource,
+            self.EK3HeightFallbackToBaro,
             self.HeightKeptOnAidingLossWithAltOffset,
             self.HeightKeptOnAidingLossWithOgnHgtMask,
             self.AHRSSwitchBackendPositionReset,
