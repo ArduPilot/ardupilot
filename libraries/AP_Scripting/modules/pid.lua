@@ -31,7 +31,7 @@
 
 local PIDcontroller = {}
 
-PIDcontroller.SCRIPT_VERSION = "4.7.0-001"
+PIDcontroller.SCRIPT_VERSION = "4.7.0-002"
 PIDcontroller.SCRIPT_NAME = "PID Controller"
 PIDcontroller.SCRIPT_NAME_SHORT = "PID"
 
@@ -122,7 +122,7 @@ function PIDcontroller.PID_controller(kP,kI,kD,iMax,min,max)
             _error = _error + self.get_filt_E_alpha(dt) * ((_target - current) - _error);
 
             -- calculate and filter derivative
-            if (dt >= 0) then
+            if (dt > 0) then
                 local derivative = (_error - error_last) / dt;
                 _derivative = _derivative + self.get_filt_D_alpha(dt) * (derivative - _derivative);
             end
