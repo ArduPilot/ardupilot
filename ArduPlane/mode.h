@@ -151,8 +151,8 @@ public:
     // true if is landing 
     virtual bool is_landing() const { return false; }
 
-    // true if is taking 
-    virtual bool is_taking_off() const;
+    // true if in a fixed wing takeoff
+    virtual bool is_fixedwing_takeoff() const;
 
     // true if throttle min/max limits should be applied
     virtual bool use_throttle_limits() const;
@@ -641,6 +641,21 @@ public:
     // true if mode allows landing direction to be set on first takeoff after arm in this mode 
     bool allows_autoland_direction_capture() const override { return true; }
 #endif
+
+    // true if in FBWA taildragger takeoff mode
+    bool is_fixedwing_takeoff() const override { return tdrag_takeoff_mode; }
+
+    // set the position of the FBWA taildragger takeoff switch
+    void set_tdrag_switch(bool high);
+
+protected:
+
+    void _exit() override;
+
+private:
+
+    // in FBWA taildragger takeoff mode
+    bool tdrag_takeoff_mode;
 
 };
 

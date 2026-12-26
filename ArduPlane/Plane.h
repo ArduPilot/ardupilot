@@ -546,9 +546,6 @@ private:
         // should we use cross-tracking for this waypoint?
         bool crosstrack;
 
-        // in FBWA taildragger takeoff mode
-        bool fbwa_tdrag_takeoff_mode;
-
         // have we checked for an auto-land?
         bool checked_for_autoland;
 
@@ -1179,7 +1176,7 @@ private:
     void takeoff_calc_roll(void);
     void takeoff_calc_pitch(void);
     void takeoff_calc_throttle();
-    int8_t takeoff_tail_hold(void);
+    bool takeoff_tail_hold(void);
     int16_t get_takeoff_pitch_min_cd(void);
     void landing_gear_update(void);
     bool check_takeoff_timeout(void);

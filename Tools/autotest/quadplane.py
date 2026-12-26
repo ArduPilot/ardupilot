@@ -3565,6 +3565,49 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
         self.mav.motors_disarmed_wait()
         self.reset_SITL_commandline()
 
+    def VTOLTakeoffNoTailHold(self):
+        '''check the taildragger tail hold is not applied in a VTOL takeoff'''
+        tdrag_elev = 50
+        self.set_parameters({
+            "TKOFF_TDRAG_ELEV": tdrag_elev,
+            "TKOFF_TDRAG_SPD1": 10,
+        })
+
+        # work out the elevator output which would be seen if the tail was held down
+        trim = self.get_parameter("SERVO2_TRIM")
+        if self.get_parameter("SERVO2_REVERSED") == 0:
+            travel = self.get_parameter("SERVO2_MAX") - trim
+        else:
+            travel = self.get_parameter("SERVO2_MIN") - trim
+        hold_pwm = int(trim + travel * tdrag_elev * 0.01)
+
+        self.upload_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_VTOL_TAKEOFF, 0, 0, 10),
+            (mavutil.mavlink.MAV_CMD_NAV_VTOL_LAND, 0, 0, 0),
+        ])
+        self.change_mode('AUTO')
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+
+        # sample the elevator through the climb
+        held_count = 0
+        total_count = 0
+        tstart = self.get_sim_time()
+        while self.get_altitude(relative=True) < 5:
+            if self.get_sim_time_cached() - tstart > 60:
+                raise AutoTestTimeoutException("Did not climb in VTOL takeoff")
+            m = self.assert_receive_message('SERVO_OUTPUT_RAW')
+            total_count += 1
+            if abs(m.servo2_raw - hold_pwm) <= 2:
+                held_count += 1
+        self.progress(f"Elevator at the tail hold value in {held_count} of {total_count} samples")
+        if total_count < 10:
+            raise NotAchievedException("Not enough elevator samples")
+        if held_count > total_count * 0.5:
+            raise NotAchievedException("Tail held down in VTOL takeoff")
+
+        self.wait_disarmed(timeout=120)
+
     def RudderArmedTakeoffRequiresNeutralThrottle(self):
         '''check rudder must be neutral before VTOL takeoff allowed'''
         self.upload_simple_relhome_mission([
@@ -5242,6 +5285,7 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             self.SimBatteryResistance,
             self.FastInvertedRecovery,
             self.RudderArmedTakeoffRequiresNeutralThrottle,
+            self.VTOLTakeoffNoTailHold,
             self.TerrainAvoidAppletPitching,
             self.MAVFTPBadReadOffset,
             self.FenceRelativeToHomeMaxAlt,

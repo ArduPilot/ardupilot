@@ -1,6 +1,12 @@
 #include "mode.h"
 #include "Plane.h"
 
+void ModeFBWA::_exit()
+{
+    // disable taildrag takeoff on mode exit
+    tdrag_takeoff_mode = false;
+}
+
 void ModeFBWA::update()
 {
     // set nav_roll and nav_pitch using sticks
@@ -18,17 +24,48 @@ void ModeFBWA::update()
         plane.nav_pitch_cd = -plane.nav_pitch_cd;
     }
 
-    RC_Channel *chan = rc().find_channel_for_option(RC_Channel::AUX_FUNC::FBWA_TAILDRAGGER);
-    if (chan != nullptr) {
-        // check for the user enabling FBWA taildrag takeoff mode
-        bool tdrag_mode = chan->get_aux_switch_pos() == RC_Channel::AuxSwitchPos::HIGH;
-        if (tdrag_mode && !plane.auto_state.fbwa_tdrag_takeoff_mode) {
-            if (plane.auto_state.highest_airspeed < plane.g.takeoff_tdrag_speed1) {
-                plane.auto_state.fbwa_tdrag_takeoff_mode = true;
-                plane.gcs().send_text(MAV_SEVERITY_WARNING, "FBWA tdrag mode");
-            }
-        }
+    // Autotune mode also calls this update function
+    if (plane.control_mode != this) {
+        return;
     }
+
+    // leave FBWA taildrag takeoff mode once the tail is no longer being held down
+    // it is only enabled again by the switch going high
+    if (tdrag_takeoff_mode && !plane.takeoff_tail_hold()) {
+        plane.gcs().send_text(MAV_SEVERITY_NOTICE, "FBWA tdrag off");
+        tdrag_takeoff_mode = false;
+    }
+}
+
+// set the position of the FBWA taildragger takeoff switch
+void ModeFBWA::set_tdrag_switch(bool high)
+{
+    // taildrag takeoff is enabled by the switch going high, lowering it does nothing
+    if (!high || tdrag_takeoff_mode) {
+        return;
+    }
+
+    // report why the switch has not enabled taildrag takeoff
+    if (plane.control_mode != this) {
+        GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "FBWA tdrag: not in FBWA");
+        return;
+    }
+    if (plane.g.takeoff_tdrag_elevator == 0) {
+        GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "FBWA tdrag: TKOFF_TDRAG_ELEV is zero");
+        return;
+    }
+    if (plane.auto_state.highest_airspeed >= plane.g.takeoff_tdrag_speed1) {
+        GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "FBWA tdrag: airspeed too high");
+        return;
+    }
+    if (plane.is_flying()) {
+        // the highest airspeed is reset on mode entry, it can not be relied on in flight
+        GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "FBWA tdrag: must be landed");
+        return;
+    }
+
+    tdrag_takeoff_mode = true;
+    plane.gcs().send_text(MAV_SEVERITY_WARNING, "FBWA tdrag mode");
 }
 
 void ModeFBWA::run()
