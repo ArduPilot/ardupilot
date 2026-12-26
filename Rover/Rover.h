@@ -318,6 +318,9 @@ private:
     // fence.cpp
     void fence_checks_async() override;
     void fence_check();
+#if AP_OAPATHPLANNER_ENABLED
+    uint32_t fence_recovery_start_ms;
+#endif
 #endif
     // GCS_Mavlink.cpp
     void send_wheel_encoder_distance(mavlink_channel_t chan);

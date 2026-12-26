@@ -27,6 +27,9 @@ public:
     // trigger Dijkstra's to recalculate shortest path based on current location 
     void recalculate_path() { _shortest_path_ok = false; }
 
+    // returns true if at least one supported inclusion or exclusion zone is enabled
+    bool some_fences_enabled() const;
+
     // update return status enum
     enum AP_OADijkstra_State : uint8_t {
         DIJKSTRA_STATE_NOT_REQUIRED = 0,
@@ -47,9 +50,6 @@ public:
                                bool& dest_to_next_dest_clear);
 
 private:
-
-    // returns true if at least one inclusion or exclusion zone is enabled
-    bool some_fences_enabled() const;
 
     enum class AP_OADijkstra_Error : uint8_t {
         DIJKSTRA_ERROR_NONE = 0,
