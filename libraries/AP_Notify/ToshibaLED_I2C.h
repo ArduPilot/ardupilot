@@ -30,7 +30,7 @@ public:
     ~ToshibaLED_I2C() { delete _dev; }
     bool init(void) override;
 protected:
-    bool hw_set_rgb(uint8_t r, uint8_t g, uint8_t b) override;
+    bool hw_set_rgb(uint8_t r, uint8_t g, uint8_t b) override WARN_IF_UNUSED;
 
 private:
     AP_HAL::I2CDevice *_dev;

@@ -32,11 +32,11 @@ public:
     LP5562(uint8_t bus, uint8_t addr);
     bool init(void) override;
 protected:
-    bool hw_set_rgb(uint8_t r, uint8_t g, uint8_t b) override;
+    bool hw_set_rgb(uint8_t r, uint8_t g, uint8_t b) override WARN_IF_UNUSED;
 
 private:
 
-    bool configure_dev();
+    bool configure_dev() WARN_IF_UNUSED;
 
     AP_HAL::I2CDevice *_dev;
     uint8_t _bus;

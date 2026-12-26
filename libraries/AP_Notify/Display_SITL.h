@@ -34,7 +34,7 @@ private:
     static constexpr const uint8_t ROWS = 64;
     static constexpr const uint8_t SCALE = 4; // make it more readable
 
-    bool hw_init() override;
+    bool hw_init() override WARN_IF_UNUSED;
 
     void _timer();
 

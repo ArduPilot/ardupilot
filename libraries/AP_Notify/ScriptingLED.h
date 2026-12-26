@@ -37,7 +37,7 @@ public:
 
 protected:
 
-    bool hw_set_rgb(uint8_t red, uint8_t green, uint8_t blue) override {return true;}
+    bool hw_set_rgb(uint8_t red, uint8_t green, uint8_t blue) override WARN_IF_UNUSED {return true;}
 
 private:
     static ScriptingLED *_singleton;

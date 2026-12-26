@@ -17,6 +17,6 @@ protected:
 
     virtual ~Display_Backend() {}
 
-    virtual bool hw_init() = 0;
+    virtual bool hw_init() WARN_IF_UNUSED = 0;
 
 };
