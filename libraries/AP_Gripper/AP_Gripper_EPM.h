@@ -37,10 +37,10 @@ public:
     void        release() override;
 
     // grabbed - returns true if gripper in grabbed state
-    bool grabbed() const override;
+    bool grabbed() const override WARN_IF_UNUSED;
 
     // released - returns true if gripper in released state
-    bool released() const override;
+    bool released() const override WARN_IF_UNUSED;
 
     // update - moves the pwm back to neutral after the timeout has passed
     // should be called at at least 10hz
@@ -51,7 +51,7 @@ private:
     // neutral - return the EPM pwm output to the neutral position
     void        neutral();
 
-    bool should_use_uavcan() const { return _uavcan_fd >= 0; }
+    bool should_use_uavcan() const WARN_IF_UNUSED { return _uavcan_fd >= 0; }
 
     struct UAVCANCommand make_uavcan_command(uint16_t command) const;
 

@@ -34,13 +34,13 @@ public:
     void release() override;
 
     // grabbed - returns true if gripper in grabbed state
-    bool grabbed() const override;
+    bool grabbed() const override WARN_IF_UNUSED;
 
     // released - returns true if gripper in released state
-    bool released() const override;
+    bool released() const override WARN_IF_UNUSED;
 
     // valid - returns true if the backend should be working
-    bool valid() const override;
+    bool valid() const override WARN_IF_UNUSED;
 
 protected:
 
@@ -52,7 +52,7 @@ protected:
 
 private:
 
-    bool has_state_pwm(const uint16_t pwm) const;
+    bool has_state_pwm(const uint16_t pwm) const WARN_IF_UNUSED;
 };
 
 #endif  // AP_GRIPPER_SERVO_ENABLED
