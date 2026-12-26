@@ -54,13 +54,13 @@ public:
     }
     
     // Networking interface is enabled and initialized
-    bool is_healthy() const
+    bool is_healthy() const WARN_IF_UNUSED
     {
         return param.enabled && backend != nullptr;
     }
 
     // returns true if DHCP is enabled
-    bool get_dhcp_enabled() const
+    bool get_dhcp_enabled() const WARN_IF_UNUSED
     {
 #if AP_NETWORKING_DHCP_AVAILABLE
         return param.dhcp;
@@ -150,7 +150,7 @@ public:
 
     // add new routes for an interface.
     // Returns true if the route is added or the route already exists
-    bool add_route(uint8_t backend_idx, uint8_t iface_idx, uint32_t dest_ip, uint8_t mask_len);
+    bool add_route(uint8_t backend_idx, uint8_t iface_idx, uint32_t dest_ip, uint8_t mask_len) WARN_IF_UNUSED;
 
     // hook for custom routes
     struct netif *routing_hook(uint32_t dest);
@@ -158,7 +158,7 @@ public:
     /*
       send contents of a file to a socket then close both socket and file
      */
-    bool sendfile(SocketAPM *sock, int fd);
+    bool sendfile(SocketAPM *sock, int fd) WARN_IF_UNUSED;
 
     static const struct AP_Param::GroupInfo var_info[];
 
@@ -178,12 +178,12 @@ public:
         CAPTURE_PACKETS=(1U<<7),
 #endif
     };
-    bool option_is_set(OPTION option) const {
+    bool option_is_set(OPTION option) const WARN_IF_UNUSED {
         return (param.options.get() & int32_t(option)) != 0;
     }
 
 #if AP_NETWORKING_CAN_MCAST_BRIDGING_ENABLED
-    bool is_can_mcast_ep_bridged(uint8_t bus) const {
+    bool is_can_mcast_ep_bridged(uint8_t bus) const WARN_IF_UNUSED {
         return (option_is_set(OPTION::CAN1_MCAST_BRIDGED) && bus == 0) ||
                (option_is_set(OPTION::CAN2_MCAST_BRIDGED) && bus == 1);
     }
@@ -251,13 +251,13 @@ private:
         SocketAPM *sock;
         SocketAPM *listen_sock;
 
-        bool is_initialized() override {
+        bool is_initialized() override WARN_IF_UNUSED {
             return true;
         }
-        bool tx_pending() override {
+        bool tx_pending() override WARN_IF_UNUSED {
             return false;
         }
-        bool is_network_port() const override {
+        bool is_network_port() const override WARN_IF_UNUSED {
             return true;
         }
 
@@ -271,7 +271,7 @@ private:
         void tcp_client_loop(void);
         void tcp_server_loop(void);
 
-        bool send_receive(void);
+        bool send_receive(void) WARN_IF_UNUSED;
 
     private:
         bool init_buffers(const uint32_t size_rx, const uint32_t size_tx);
@@ -279,7 +279,7 @@ private:
 
         // true if addr (host byte order, as returned by AP_Networking_IPV4::get_uint32()
         // or SocketAPM::last_recv_address()) is the broadcast or a multicast address
-        static bool is_broadcast_or_multicast(uint32_t addr) {
+        static bool is_broadcast_or_multicast(uint32_t addr) WARN_IF_UNUSED {
             const uint8_t first_octet = (addr >> 24) & 0xFF;
             return addr == 0xFFFFFFFF || (first_octet >= 224 && first_octet <= 239);
         }
@@ -291,7 +291,7 @@ private:
         uint32_t _available() override;
         void _end() override {}
         void _flush() override {}
-        bool _discard_input() override;
+        bool _discard_input() override WARN_IF_UNUSED;
 
         enum flow_control get_flow_control(void) override;
 

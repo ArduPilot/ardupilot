@@ -61,7 +61,7 @@ private:
     } iface[AP_NETWORKING_PPP_NUM_INTERFACES];
 
     void restart_instance(const uint8_t idx);
-    bool update_instance(const uint8_t idx);
+    bool update_instance(const uint8_t idx) WARN_IF_UNUSED;
 #if AP_NETWORKING_CAPTURE_ENABLED
     void start_capture(void);
     void stop_capture(void);

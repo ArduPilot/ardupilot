@@ -27,7 +27,7 @@ public:
 
     // add a new route for an interface
     // Returns true if the route is added or the route already exists
-    bool add_route(uint8_t iface_idx, uint32_t dest_ip, uint8_t mask_len);
+    bool add_route(uint8_t iface_idx, uint32_t dest_ip, uint8_t mask_len) WARN_IF_UNUSED;
 
     // hook for custom routes
     virtual struct netif *routing_hook(uint32_t dest) { return nullptr; }
