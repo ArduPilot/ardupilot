@@ -22,6 +22,7 @@
  */
 
 #include "AP_AHRS_config.h"
+#include <GCS_MAVLink/GCS_config.h>
 
 #include <AP_HAL/Semaphores.h>
 
@@ -384,8 +385,15 @@ public:
     // Adjusts the EKf origin height so that the EKF height + origin height is the same as before
     void resetHeightDatum();
 
+#if AP_MAVLINK_MSG_EKF_STATUS_REPORT_ENABLED
     // send a EKF_STATUS_REPORT for current EKF
     void send_ekf_status_report(class GCS_MAVLINK &link) const;
+#endif  // AP_MAVLINK_MSG_EKF_STATUS_REPORT_ENABLED
+
+#if AP_MAVLINK_MSG_ESTIMATOR_STATUS_ENABLED
+    // send an ESTIMATOR_STATUS for the configured EKF
+    void send_estimator_status(class GCS_MAVLINK &link) const;
+#endif  // AP_MAVLINK_MSG_ESTIMATOR_STATUS_ENABLED
 
     // get_hgt_ctrl_limit - get maximum height to be observed by the control loops in meters and a validity flag
     // this is used to limit height during optical flow navigation
@@ -960,6 +968,9 @@ private:
     // return origin for a specified EKF type
     bool _get_origin(EKFType type, Location &ret) const;
 
+    // get 1-sigma position and velocity uncertainty for a specified EKF type
+    bool _get_pos_vel_uncertainty(EKFType type, float &pos_horiz_m, float &pos_vert_m, float &vel_m_s) const;
+
     // return a ground velocity in meters/second, North/East/Down
     // order. Must only be called if have_inertial_nav() is true
     bool _get_velocity_NED(Vector3f &vec) const WARN_IF_UNUSED;
@@ -1118,6 +1129,9 @@ private:
     // indicated by parameter values
     AP_AHRS_Backend *configured_backend;
     AP_AHRS_Backend::Estimates *configured_estimates;
+    // true once the configured backend has reported itself
+    // initialised; cleared when the configured EKF type changes
+    bool configured_ekf_has_initialised;
 
     // active_backend is the backend which is currently providing
     // results (e.g. this may be a fallback estimator if the
