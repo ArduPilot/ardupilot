@@ -17383,6 +17383,8 @@ return update, 200
             self.MAVFTPListROMFSLongNames,
             self.MAVFTPListROMFSMissingDirectory,
             self.MAVFTPListROMFSFile,
+            self.ParamMetadata,
+            self.ParamNamesFromELF,
             self.AUTOTUNE,
             self.Hirth,
             self.MSP_DJI,
