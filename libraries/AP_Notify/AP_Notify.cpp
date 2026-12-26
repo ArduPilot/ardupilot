@@ -234,7 +234,7 @@ uint8_t AP_Notify::_num_devices;
 
 void AP_Notify::set_flag(AP_Notify::Flag flag, bool value)
 {
-    const uint32_t mask = 1U << (uint8_t)value;
+    const uint32_t mask = 1U << (uint8_t)flag;
     const bool current = (flags & mask) != 0;
     if (current == value) {
         return;
@@ -250,7 +250,7 @@ void AP_Notify::set_flag(AP_Notify::Flag flag, bool value)
     if (value) {
         switch (flag) {
         case Flag::RADIO_FAILSAFE:
-            ev = Event::FLAG_CHANGED_ARMED_ON;
+            ev = Event::FLAG_CHANGED_RADIO_FAILSAFE_ON;
             break;
         case Flag::GCS_FAILSAFE:
             ev = Event::FLAG_CHANGED_GCS_FAILSAFE_ON;
@@ -285,13 +285,19 @@ void AP_Notify::set_flag(AP_Notify::Flag flag, bool value)
         case Flag::EKF_BAD:
             ev = Event::FLAG_CHANGED_EKF_BAD_ON;
             break;
+        case Flag::LEAK_DETECTED:
+            ev = Event::FLAG_CHANGED_LEAK_DETECTED_ON;
+            break;
+        case Flag::WAITING_FOR_THROW:
+            ev = Event::FLAG_CHANGED_WAITING_FOR_THROW_ON;
+            break;
         default:
             return;
         }
     } else {
         switch (flag) {
         case Flag::RADIO_FAILSAFE:
-            ev = Event::FLAG_CHANGED_ARMED_OFF;
+            ev = Event::FLAG_CHANGED_RADIO_FAILSAFE_OFF;
             break;
         case Flag::GCS_FAILSAFE:
             ev = Event::FLAG_CHANGED_GCS_FAILSAFE_OFF;
@@ -325,6 +331,12 @@ void AP_Notify::set_flag(AP_Notify::Flag flag, bool value)
             break;
         case Flag::EKF_BAD:
             ev = Event::FLAG_CHANGED_EKF_BAD_OFF;
+            break;
+        case Flag::LEAK_DETECTED:
+            ev = Event::FLAG_CHANGED_LEAK_DETECTED_OFF;
+            break;
+        case Flag::WAITING_FOR_THROW:
+            ev = Event::FLAG_CHANGED_WAITING_FOR_THROW_OFF;
             break;
         default:
             return;

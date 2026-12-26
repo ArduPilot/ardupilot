@@ -210,8 +210,8 @@ public:
         FLAG_CHANGED_EKF_BAD_OFF              = 46,
     };
 
-    static void event(Event event) { events |= (1U<<(uint8_t)event); }
-    static bool event_triggered(Event event) { return events & (1U<<(uint8_t)event); }
+    static void event(Event event) { events |= (1ULL<<(uint8_t)event); }
+    static bool event_triggered(Event event) { return events & (1ULL<<(uint8_t)event); }
 
 private:
 
