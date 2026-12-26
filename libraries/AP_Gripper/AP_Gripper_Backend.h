@@ -37,13 +37,13 @@ public:
     virtual void release() = 0;
 
     // valid - returns true if the backend should be working
-    virtual bool valid() const { return true; };
+    virtual bool valid() const WARN_IF_UNUSED { return true; };
 
     // released - returns true if currently in released position
-    virtual bool released() const = 0;
+    virtual bool released() const WARN_IF_UNUSED = 0;
 
     // grabbed - returns true if currently in grabbed position
-    virtual bool grabbed() const = 0;
+    virtual bool grabbed() const WARN_IF_UNUSED = 0;
 
     // type-specific initialisations:
     virtual void init_gripper() = 0;

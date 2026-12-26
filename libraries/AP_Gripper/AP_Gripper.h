@@ -34,7 +34,7 @@ public:
     static AP_Gripper *_singleton;
 
     // indicate whether this module is enabled or not
-    bool enabled() const { return _enabled; }
+    bool enabled() const WARN_IF_UNUSED { return _enabled; }
 
     // initialise the gripper
     void init();
@@ -46,16 +46,16 @@ public:
     void release();
 
     // released - returns true if currently in released position
-    bool released() const;
+    bool released() const WARN_IF_UNUSED;
 
     // grabbed - returns true if currently in grabbed position
-    bool grabbed() const;
+    bool grabbed() const WARN_IF_UNUSED;
 
     // update - should be called at at least 10hz
     void update();
 
     // valid - returns true if we have a gripper and it should work
-    bool valid() const;
+    bool valid() const WARN_IF_UNUSED;
 
     static const struct AP_Param::GroupInfo        var_info[];
 
