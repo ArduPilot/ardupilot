@@ -64,14 +64,14 @@ public:
     void init() override;
 
     // returns true if communicating with the motor
-    bool healthy() override;
+    bool healthy() override WARN_IF_UNUSED;
 
     // clear motor errors
     void clear_motor_error() override { _motor_clear_error = true; }
 
     // get latest battery status info.  returns true on success and populates arguments
-    bool get_batt_info(float &voltage, float &current_amps, float &temp_C, uint8_t &pct_remaining) const override;
-    bool get_batt_capacity_Ah(uint16_t &amp_hours) const override;
+    bool get_batt_info(float &voltage, float &current_amps, float &temp_C, uint8_t &pct_remaining) const override WARN_IF_UNUSED;
+    bool get_batt_capacity_Ah(uint16_t &amp_hours) const override WARN_IF_UNUSED;
 
 private:
 
@@ -121,17 +121,17 @@ private:
 
     // initialise serial port and gpio pins (run from background thread)
     // returns true on success
-    bool init_internals();
+    bool init_internals() WARN_IF_UNUSED;
 
     // process a single byte received on serial port
     // return true if a complete message has been received (the message will be held in _received_buff)
-    bool parse_byte(uint8_t b);
+    bool parse_byte(uint8_t b) WARN_IF_UNUSED;
 
     // process message held in _received_buff
     void parse_message();
 
     // returns true if it is safe to send a message
-    bool safe_to_send() const { return ((_send_delay_us == 0) && (_reply_wait_start_ms == 0)); }
+    bool safe_to_send() const WARN_IF_UNUSED { return ((_send_delay_us == 0) && (_reply_wait_start_ms == 0)); }
 
     // set pin to enable sending a message
     void send_start();
@@ -154,12 +154,12 @@ private:
     // send a message to the motor with the specified message contents
     // msg_contents should not include the header, footer or CRC
     // returns true on success
-    bool send_message(const uint8_t msg_contents[], uint8_t num_bytes);
+    bool send_message(const uint8_t msg_contents[], uint8_t num_bytes) WARN_IF_UNUSED;
 
     // add a byte to a message buffer including adding the escape character (0xAE) if necessary
     // this should only be used when adding the contents to the buffer, not the header and footer
     // num_bytes is updated to the next free byte
-    bool add_byte_to_message(uint8_t byte_to_add, uint8_t msg_buff[], uint8_t msg_buff_size, uint8_t &num_bytes) const;
+    bool add_byte_to_message(uint8_t byte_to_add, uint8_t msg_buff[], uint8_t msg_buff_size, uint8_t &num_bytes) const WARN_IF_UNUSED;
 
     // send a motor speed command as a value from -1000 to +1000
     // value is taken directly from SRV_Channel
