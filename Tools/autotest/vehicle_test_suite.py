@@ -8,6 +8,7 @@ AP_FLAKE8_CLEAN
 from __future__ import annotations
 
 import abc
+import binascii
 import copy
 import enum
 import errno
@@ -1743,6 +1744,103 @@ class CRSFVTX(CRSF):
                 elif name == "PITMODE":
                     self.pitmode = bool(value)
             self.write_vtx_telem()
+
+
+class SRXL2(Telem):
+    """A Spektrum receiver, which sends RC input and is answered with telemetry"""
+    SRXL_ID = 0xA6
+    PACKET_HANDSHAKE = 0x21
+    PACKET_TELEMETRY = 0x80
+    PACKET_CONTROL = 0xCD
+    # a packet starts with the SRXL ID, its type and its length, and ends
+    # with a CRC
+    OVERHEAD = 5
+    MAX_PACKET_LENGTH = 80
+    DEVICE_RECEIVER = 0x21
+    DEVICE_FLIGHT_CONTROLLER = 0x31
+    SENSOR_ALTITUDE = 0x12
+    SENSOR_GPS_LOCATION = 0x16
+    GPS_FLAG_NORTH = 1 << 0
+    GPS_FLAG_EAST = 1 << 1
+    GPS_FLAG_LONGITUDE_OVER_99 = 1 << 2
+    GPS_FLAG_NEGATIVE_ALTITUDE = 1 << 7
+
+    def __init__(self, destination_address):
+        super().__init__(destination_address)
+        self.handshake_answered = False
+
+    def progress_tag(self):
+        return "SRXL2"
+
+    def write_packet(self, packet_type, payload):
+        packet = bytes([self.SRXL_ID, packet_type, len(payload) + self.OVERHEAD]) + payload
+        self.do_write(packet + struct.pack(">H", binascii.crc_hqx(packet, 0)))
+
+    def write_next(self):
+        '''send a handshake until one is answered, and from then on RC input
+        that asks the flight controller for telemetry'''
+        if not self.handshake_answered:
+            # source, destination, priority, extra baud rates, info, unique ID
+            self.write_packet(self.PACKET_HANDSHAKE, struct.pack(
+                "<BBBBBI", self.DEVICE_RECEIVER, self.DEVICE_FLIGHT_CONTROLLER, 10, 0, 0, 1))
+            return
+        # command, device to answer, RSSI, frame losses, channel mask, channels
+        self.write_packet(self.PACKET_CONTROL, struct.pack(
+            "<BBbHI8H", 0, self.DEVICE_FLIGHT_CONTROLLER, 100, 0, 0xFF, *[0x8000] * 8))
+
+    def read_telemetry(self):
+        '''return a list of the telemetry received, 16 bytes each'''
+        self.buffer += self.do_read()
+        telemetry = []
+        while len(self.buffer) >= 3:
+            length = self.buffer[2]
+            if self.buffer[0] != self.SRXL_ID or length < self.OVERHEAD or length > self.MAX_PACKET_LENGTH:
+                self.buffer = self.buffer[1:]
+                continue
+            if len(self.buffer) < length:
+                break
+            packet = self.buffer[:length]
+            if binascii.crc_hqx(packet, 0) != 0:
+                self.buffer = self.buffer[1:]
+                continue
+            if packet[1] == self.PACKET_HANDSHAKE:
+                self.handshake_answered = True
+            elif packet[1] == self.PACKET_TELEMETRY:
+                # follows the ID of the device to transmit it
+                telemetry.append(packet[4:-2])
+            self.buffer = self.buffer[length:]
+        return telemetry
+
+    @staticmethod
+    def altitude(data):
+        return struct.unpack(">h", data[2:4])[0] * 0.1
+
+    @staticmethod
+    def bcd(data):
+        digits = data[::-1].hex()
+        if not digits.isdecimal():
+            raise NotAchievedException("%s is not BCD" % digits)
+        return int(digits)
+
+    def gps_location(self, data):
+        '''return the latitude, longitude, altitude and course'''
+        flags = data[15]
+
+        def degrees(ddmm):
+            return ddmm // 1000000 + ddmm % 1000000 * 1.0e-4 / 60
+
+        lat = degrees(self.bcd(data[4:8]))
+        if not flags & self.GPS_FLAG_NORTH:
+            lat = -lat
+        lng = degrees(self.bcd(data[8:12]))
+        if flags & self.GPS_FLAG_LONGITUDE_OVER_99:
+            lng += 100
+        if not flags & self.GPS_FLAG_EAST:
+            lng = -lng
+        alt = self.bcd(data[2:4]) * 0.1
+        if flags & self.GPS_FLAG_NEGATIVE_ALTITUDE:
+            alt = -alt
+        return (lat, lng, alt, self.bcd(data[12:14]) * 0.1)
 
 
 class DEVO(Telem):
@@ -16929,6 +17027,93 @@ switch value'''
             break
         self.context_pop()
         self.reboot_sitl()
+
+    def SpektrumTelemetry(self):
+        '''Test the altitude and GPS location sent to a Spektrum receiver'''
+        self.set_parameters({
+            "SERIAL5_PROTOCOL": 23, # serial5 is RCIN input
+            # SRXL2 and CRSF: SITL's own RC input must not take over, and with
+            # SRXL2 alone the flight controller takes on the receiver's role
+            "RC_PROTOCOLS": 768,
+            "GPS1_TYPE": 14,        # MAV, for the test to choose the location
+        })
+        port = self.spare_network_port()
+        self.customise_SITL_commandline([
+            "--serial5=tcp:%u" % port # serial5 is a localhost port the receiver connects to
+        ])
+        # sim time moves on at each SYSTEM_TIME, and the receiver sends a
+        # packet at each step
+        self.context_set_message_rate_hz('SYSTEM_TIME', 50)
+        srxl2 = SRXL2(("127.0.0.1", port))
+
+        def wait_telemetry(sensor, decode, want, accuracy, send_gps_input=None):
+            '''act as the receiver until a sensor's telemetry has the values in want'''
+            got = None
+            last_write_time = None
+            last_gps_input_time = None
+            tstart = self.get_sim_time_cached()
+            while True:
+                now = self.get_sim_time_cached()
+                if now - tstart > 10:
+                    raise NotAchievedException("Want %s, got %s" % (want, got))
+                self.drain_mav()
+                if not srxl2.connected and not srxl2.connect():
+                    continue
+                if (send_gps_input is not None and
+                        (last_gps_input_time is None or now - last_gps_input_time >= 0.2)):
+                    send_gps_input(now)
+                    last_gps_input_time = now
+                if now != last_write_time:
+                    srxl2.write_next()
+                    last_write_time = now
+                for data in srxl2.read_telemetry():
+                    if data[0] != sensor:
+                        continue
+                    got = decode(data)
+                    if all(abs(g - w) <= a for (g, w, a) in zip(got, want, accuracy)):
+                        return
+
+        self.progress("Altitude below home")
+        self.set_parameter("SIM_BARO_GLITCH", -20)
+        wait_telemetry(srxl2.SENSOR_ALTITUDE, lambda data: [srxl2.altitude(data)], [-20], [1])
+
+        for (lat, lng, alt, course) in [
+                # the longitude has two digits of whole degrees and a flag for
+                # the third
+                (37.427475, -122.169719, 123.4, 45.6),
+                (-35.363262, 149.165237, 584.9, 321.0),
+                (51.873600, -8.480000, 9.7, 5.0),
+                (18.787747, 99.500000, 310.2, 200.3),
+                # the shore of the Dead Sea
+                (31.500000, 35.500000, -430.5, 90.0),
+        ]:
+            self.progress("GPS location %f %f %.1f, course %.1f" % (lat, lng, alt, course))
+
+            def send_gps_input(now):
+                self.mav.mav.gps_input_send(
+                    int(now * 1e6),     # time_usec
+                    0,                  # gps_id (first instance)
+                    0,                  # ignore_flags: 0 == every field is valid
+                    int(now * 1000),    # time_week_ms
+                    2345,               # time_week
+                    3,                  # fix_type: 3D fix
+                    round(lat * 1e7),
+                    round(lng * 1e7),
+                    alt,
+                    1.0,                # hdop
+                    1.5,                # vdop
+                    20 * math.cos(math.radians(course)),
+                    20 * math.sin(math.radians(course)),
+                    0,                  # vd
+                    0.2,                # speed_accuracy, m/s
+                    0.5,                # horiz_accuracy, m
+                    0.8,                # vert_accuracy, m
+                    15,                 # satellites_visible
+                )
+
+            wait_telemetry(srxl2.SENSOR_GPS_LOCATION, srxl2.gps_location,
+                           [lat, lng, alt, course], [0.0001, 0.0001, 0.11, 0.11],
+                           send_gps_input=send_gps_input)
 
     def MSP_DJI(self):
         '''Test MSP DJI serial output'''
