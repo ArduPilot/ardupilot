@@ -59,10 +59,10 @@ public:
     uint16_t max_items() const { return chunk_size * chunk_count; }
 
     // expand the array by specified number of chunks, returns true on success
-    bool expand(uint16_t num_chunks = 1);
+    bool expand(uint16_t num_chunks = 1) WARN_IF_UNUSED;
 
     // expand to hold at least num_items
-    bool expand_to_hold(uint16_t num_items);
+    bool expand_to_hold(uint16_t num_items) WARN_IF_UNUSED;
 
 protected:
 

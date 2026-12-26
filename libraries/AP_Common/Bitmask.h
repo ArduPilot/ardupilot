@@ -123,7 +123,7 @@ public:
     }
 
     // return true if all bits are clear
-    bool empty(void) const {
+    bool empty(void) const WARN_IF_UNUSED {
         for (uint16_t i=0; i<NUMWORDS; i++) {
             if (bits[i] != 0) {
                 return false;
@@ -157,7 +157,7 @@ public:
     }
 
 private:
-    bool validate(uint16_t bit) const {
+    bool validate(uint16_t bit) const WARN_IF_UNUSED {
         if (bit >= NUMBITS) {
             INTERNAL_ERROR(AP_InternalError::error_t::bitmask_range);
             return false;

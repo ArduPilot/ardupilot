@@ -89,11 +89,11 @@ public:
     // metres.  If this method returns false then vec_ne is
     // unmodified.
     template<typename T>
-    bool get_vector_xy_from_origin_NE_m(T &vec_ne) const;
+    bool get_vector_xy_from_origin_NE_m(T &vec_ne) const WARN_IF_UNUSED;
     template<typename T>
     bool get_vector_from_origin_NEU_m(T &vec_neu) const;
     template<typename T>
-    bool get_vector_from_origin_NED_m(T &vec_ned) const;
+    bool get_vector_from_origin_NED_m(T &vec_ned) const WARN_IF_UNUSED;
 
     // return horizontal distance in meters between two locations
     ftype get_distance(const Location &loc2) const;
@@ -157,13 +157,13 @@ public:
     }
 
     // check if lat and lng match. Ignore altitude and options
-    bool same_latlon_as(const Location &loc2) const;
+    bool same_latlon_as(const Location &loc2) const WARN_IF_UNUSED;
 
     // check if altitude matches.
-    bool same_alt_as(const Location &loc2) const;
+    bool same_alt_as(const Location &loc2) const WARN_IF_UNUSED;
 
     // check if lat, lng, and alt match.
-    bool same_loc_as(const Location &loc2) const {
+    bool same_loc_as(const Location &loc2) const WARN_IF_UNUSED {
         return same_latlon_as(loc2) && same_alt_as(loc2);
     }
 
@@ -173,14 +173,14 @@ public:
     bool sanitize(const Location &defaultLoc);
 
     // return true when lat and lng are within range
-    bool check_latlng() const;
+    bool check_latlng() const WARN_IF_UNUSED;
 
     // see if location is past a line perpendicular to
     // the line between point1 and point2 and passing through point2.
     // If point1 is our previous waypoint and point2 is our target waypoint
     // then this function returns true if we have flown past
     // the target waypoint
-    bool past_interval_finish_line(const Location &point1, const Location &point2) const;
+    bool past_interval_finish_line(const Location &point1, const Location &point2) const WARN_IF_UNUSED;
 
     /*
       return the proportion we are along the path from point1 to
@@ -195,11 +195,11 @@ public:
     // this alt-frame will be updated to match the destination alt frame
     void linearly_interpolate_alt(const Location &point1, const Location &point2);
 
-    bool initialised() const { return (lat !=0 || lng != 0 || alt != 0); }
+    bool initialised() const WARN_IF_UNUSED { return (lat !=0 || lng != 0 || alt != 0); }
     // return true if alt is *exactly* zero.  This is not intended to
     // be used for anything except magically changing a 0-altitude
     // passed via mavlink into the current vehicle's altitude
-    bool alt_is_zero() const { return alt == 0; }
+    bool alt_is_zero() const WARN_IF_UNUSED { return alt == 0; }
 
     // wrap longitude at -180e7 to 180e7
     static int32_t wrap_longitude(int64_t lon);
