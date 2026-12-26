@@ -9088,6 +9088,48 @@ return update()
         self.disarm_vehicle(force=True)
         self.reboot_sitl()
 
+    def SetHomeAltChangeTerrainMission(self):
+        '''check height above terrain is retained in a mission when home alt changed'''
+        self.install_terrain_handlers_context()
+
+        terrain_alt = 100
+        self.start_flying_simple_relhome_mission([
+            # climb to the waypoint's height so there is no altitude slope on the leg:
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, terrain_alt),
+            # a distant terrain-relative waypoint; we do not reach it
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 0, -8000, terrain_alt, {
+                "frame": mavutil.mavlink.MAV_FRAME_GLOBAL_TERRAIN_ALT,
+            }),
+        ])
+        self.wait_current_waypoint(2, timeout=60)
+
+        # the plane pitches up and down a little to follow the terrain
+        accuracy = 15
+        self.wait_altitude(
+            terrain_alt-accuracy,
+            terrain_alt+accuracy,
+            altitude_source="TERRAIN_REPORT.current_height",
+            minimum_duration=10,
+            timeout=90,
+        )
+
+        home = self.home_position_as_location()
+        for offset in 40, -40:
+            self.progress("Moving home altitude by %dm" % offset)
+            self.set_home(self.offset_location_up(home, offset))
+            # the timeout permits no excursion from the altitude band:
+            self.wait_altitude(
+                terrain_alt-accuracy,
+                terrain_alt+accuracy,
+                altitude_source="TERRAIN_REPORT.current_height",
+                minimum_duration=20,
+                timeout=20.5,
+            )
+        # ensure we were testing the terrain-relative leg throughout:
+        self.assert_current_waypoint(2)
+
+        self.disarm_vehicle(force=True)
+
     def ForceArm(self):
         '''check force-arming functionality'''
         self.set_parameter("SIM_GPS1_ENABLE", 0)
@@ -17020,6 +17062,7 @@ return update, 200
             self.ClimbThrottleSaturation,
             self.SetHomeAltChange,
             self.SetHomeAltChange3,
+            self.SetHomeAltChangeTerrainMission,
             self.ForceArm,
             self.VolzMission,
             self.Volz,
