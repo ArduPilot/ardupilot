@@ -37,16 +37,16 @@ public:
     virtual bool init(void) = 0;
 
     // return the current differential_pressure in Pascal
-    virtual bool get_differential_pressure(float &pressure) {return false;}
+    virtual bool get_differential_pressure(float &pressure) WARN_IF_UNUSED {return false;}
 
     // return the current temperature in degrees C, if available
-    virtual bool get_temperature(float &temperature) = 0;
+    virtual bool get_temperature(float &temperature) WARN_IF_UNUSED = 0;
 
     // true if sensor reads airspeed directly, not via pressure
-    virtual bool has_airspeed() {return false;}
+    virtual bool has_airspeed() WARN_IF_UNUSED {return false;}
 
     // return airspeed in m/s if available
-    virtual bool get_airspeed(float& airspeed) {return false;}
+    virtual bool get_airspeed(float& airspeed) WARN_IF_UNUSED {return false;}
 
     virtual void handle_msp(const MSP::msp_airspeed_data_message_t &pkt) {}
 #if AP_AIRSPEED_EXTERNAL_ENABLED
@@ -55,31 +55,31 @@ public:
 
 #if AP_AIRSPEED_HYGROMETER_ENABLE
     // optional hygrometer support
-    virtual bool get_hygrometer(uint32_t &last_sample_ms, float &temperature, float &humidity) { return false; }
+    virtual bool get_hygrometer(uint32_t &last_sample_ms, float &temperature, float &humidity) WARN_IF_UNUSED { return false; }
 #endif
 
 #if AP_AIRSPEED_SCRIPTING_ENABLED
     // handle a differential pressure reading, in Pascal, from a lua script
-    virtual bool handle_script_differential_pressure(float press_pa) { return false; }
+    virtual bool handle_script_differential_pressure(float press_pa) WARN_IF_UNUSED { return false; }
 
     // handle an airspeed reading, in m/s, from a lua script
-    virtual bool handle_script_airspeed(float airspeed_ms) { return false; }
+    virtual bool handle_script_airspeed(float airspeed_ms) WARN_IF_UNUSED { return false; }
 
     // handle a temperature reading, in degrees C, from a lua script
-    virtual bool handle_script_temperature(float temperature_c) { return false; }
+    virtual bool handle_script_temperature(float temperature_c) WARN_IF_UNUSED { return false; }
 #endif // AP_AIRSPEED_SCRIPTING_ENABLED
 
 protected:
     int8_t get_pin(void) const;
     float get_psi_range(void) const;
     uint8_t get_bus(void) const;
-    bool bus_is_configured(void) const;
+    bool bus_is_configured(void) const WARN_IF_UNUSED;
     uint8_t get_instance(void) const {
         return instance;
     }
 
     // see if voltage correction should be disabled
-    bool disable_voltage_correction(void) const {
+    bool disable_voltage_correction(void) const WARN_IF_UNUSED {
         return (frontend._options.get() & AP_Airspeed::OptionsMask::DISABLE_VOLTAGE_CORRECTION) != 0;
     }
 

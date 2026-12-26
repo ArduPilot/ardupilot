@@ -73,7 +73,7 @@ public:
     void read_coefficients();
 
     // Read 4 bytes compensation coefficient
-    bool read_register(uint8_t cmd, uint16_t &result);
+    bool read_register(uint8_t cmd, uint16_t &result) WARN_IF_UNUSED;
 
 private:
     AP_HAL::Device *&dev;
@@ -110,13 +110,13 @@ public:
     bool init() override;
 
     // return the current differential_pressure in Pascal
-    bool get_differential_pressure(float &pressure) override;
+    bool get_differential_pressure(float &pressure) override WARN_IF_UNUSED;
 
     // return the current temperature in degrees C, if available
-    bool get_temperature(float &temperature) override;
+    bool get_temperature(float &temperature) override WARN_IF_UNUSED;
 
 private:
-    bool probe(uint8_t bus, uint8_t address);
+    bool probe(uint8_t bus, uint8_t address) WARN_IF_UNUSED;
     void _timer();
 
     uint32_t last_sample_time_ms;
