@@ -8512,6 +8512,119 @@ class TestSuite(abc.ABC):
         self.githash = util.get_git_hash(short=True)
         self.progress(f"Git hash {self.githash}")
 
+    def PlayTune(self):
+        '''test PLAY_TUNE and sending tunes to the GCS'''
+        gcs_sysid = int(self.get_parameter('MAV_GCS_SYSID'))
+
+        def send_tune(tune):
+            self.mav.mav.play_tune_send(
+                self.sysid_thismav(),
+                1,
+                tune[:30].encode('ascii'),
+                tune[30:].encode('ascii'),
+            )
+
+        def tunes_sent_to_gcs():
+            return [x.tune + x.tune2 for x in self.context_collection('PLAY_TUNE')]
+
+        def wait_tune_sent_to_gcs(want, timeout=5):
+            tstart = self.get_sim_time()
+            while self.get_sim_time_cached() - tstart < timeout:
+                for m in self.context_collection('PLAY_TUNE'):
+                    if m.target_system != gcs_sysid or m.target_component != 0:
+                        raise NotAchievedException(f"Tune sent to {m.target_system}/{m.target_component}")
+                if want in tunes_sent_to_gcs():
+                    return
+                self.delay_sim_time(0.2, reason="waiting for tune to be sent to GCS")
+            raise NotAchievedException(f"Tune ({want}) not sent to GCS; got {tunes_sent_to_gcs()}")
+
+        # SITL has no buzzer hardware, so the tone alarm is only
+        # started at boot if tunes are to be sent to the GCS:
+        self.set_parameter('NTF_OPTIONS', 1)
+        self.context_collect('PLAY_TUNE')
+        self.reboot_sitl()
+
+        self.progress("The startup tune is sent to the GCS")
+        wait_tune_sent_to_gcs("MFT240L8O4aO5dcO4aO5dcO4aO5dcL16dcdcdcdc")
+
+        self.progress("Tunes are not sent to the GCS when the option is clear")
+        self.set_parameter('NTF_OPTIONS', 0)
+        self.delay_sim_time(2, reason="allow any earlier tunes to be sent")
+        self.context_clear_collection('PLAY_TUNE')
+        send_tune("MFT200L16O3CDE")
+        self.delay_sim_time(2, reason="check no tune is sent to GCS")
+        if len(self.context_collection('PLAY_TUNE')):
+            raise NotAchievedException(f"Tunes sent to GCS without option: {tunes_sent_to_gcs()}")
+
+        self.set_parameter('NTF_OPTIONS', 1)
+
+        # tunes which fit in the message's tune field, which fill it, and
+        # which continue in tune2
+        base = "MFT200L16O3" + "CDEFGAB" * 30
+        for length in 14, 30, 31, 99:
+            self.progress(f"A {length}-character PLAY_TUNE is played")
+            send_tune(base[:length])
+            wait_tune_sent_to_gcs(base[:length])
+
+        # the ready-to-arm tone would replace the tunes below
+        self.wait_ready_to_arm()
+        self.delay_sim_time(2, reason="let the ready-to-arm tone play")
+
+        # a tune repeats if the last of its MB and MF is MB
+        for alarm in "MBT255L32C", "MFT255L32CMB":
+            self.progress(f"A repeating tune ({alarm}) is sent again while it plays")
+            self.context_clear_collection('PLAY_TUNE')
+            send_tune(alarm)
+            wait_tune_sent_to_gcs(alarm)
+            self.delay_sim_time(7, reason="let the alarm repeat")
+            copies = tunes_sent_to_gcs().count(alarm)
+            # sent when it starts and then every 2 seconds
+            if copies < 3 or copies > 5:
+                raise NotAchievedException(f"Repeating tune sent {copies} times in 7 seconds; got {tunes_sent_to_gcs()}")
+
+            self.progress("A repeating tune is not sent again once stopped")
+            send_tune("")
+            wait_tune_sent_to_gcs("")
+            self.context_clear_collection('PLAY_TUNE')
+            self.delay_sim_time(5, reason="check the alarm is not sent again")
+            if alarm in tunes_sent_to_gcs():
+                raise NotAchievedException(f"Stopped repeating tune sent again; got {tunes_sent_to_gcs()}")
+
+        # the player stops at a bad tempo, length, note or command, so
+        # these play a 7.5 second note once and don't repeat
+        stops = ["MBT32L1C" + bad for bad in ("T12", "L0", "N85", "X")]
+        for tune in [base[:14], "MBT255L32CMF"] + stops:
+            self.progress(f"A tune which doesn't repeat ({tune}) is sent once")
+            self.context_clear_collection('PLAY_TUNE')
+            send_tune(tune)
+            wait_tune_sent_to_gcs(tune)
+            self.delay_sim_time(5, reason="check the tune is not sent again")
+            copies = tunes_sent_to_gcs().count(tune)
+            if copies != 1:
+                raise NotAchievedException(f"Tune which doesn't repeat sent {copies} times; got {tunes_sent_to_gcs()}")
+
+        self.progress("Tunes too long for the vehicle are truncated")
+        self.context_clear_collection('PLAY_TUNE')
+        send_tune(base[:150])
+        wait_tune_sent_to_gcs(base[:99])
+
+        self.progress("Alert tones are sent to the GCS")
+        self.context_clear_collection('PLAY_TUNE')
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        wait_tune_sent_to_gcs("MNT75L1O2G")  # arming
+        self.context_clear_collection('PLAY_TUNE')
+        self.disarm_vehicle()
+        wait_tune_sent_to_gcs("MFT200L4<B#")  # disarming
+
+        self.progress("Tunes are sent to a GCS with a system ID over 255")
+        gcs_sysid = 100000
+        self.set_parameter('MAV_GCS_SYSID', gcs_sysid)
+        self.delay_sim_time(2, reason="allow any earlier tunes to be sent")
+        self.context_clear_collection('PLAY_TUNE')
+        send_tune(base[:40])
+        wait_tune_sent_to_gcs(base[:40])
+
     def GetCapabilities(self):
         '''Get Capabilities'''
         self.assert_capability(mavutil.mavlink.MAV_PROTOCOL_CAPABILITY_PARAM_FLOAT)

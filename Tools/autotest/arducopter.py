@@ -30300,6 +30300,7 @@ gcs:send_text(6, 'VTX set')
     def tests2b(self):
         '''return list of all tests'''
         ret = ([
+            self.PlayTune,
             self.ThrottleFailsafe,
             self.CustomController,
             self.WPArcs,

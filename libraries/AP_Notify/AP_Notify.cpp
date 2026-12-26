@@ -15,6 +15,8 @@
 
 #include "AP_Notify.h"
 
+#include <GCS_MAVLink/GCS.h>
+
 #include "AP_BoardLED.h"
 #include "PixRacerLED.h"
 #include "Buzzer.h"
@@ -207,6 +209,15 @@ const AP_Param::GroupInfo AP_Notify::var_info[] = {
     // @User: Advanced
     // @RebootRequired: True
     AP_GROUPINFO("LED_LEN", 9, AP_Notify, _led_len, NOTIFY_LED_LEN_DEFAULT),
+
+#if AP_NOTIFY_SEND_TUNES_TO_GCS_ENABLED
+    // @Param: OPTIONS
+    // @DisplayName: Notify options
+    // @Description: Notify options. Send tunes to GCS: every tune the buzzer plays, including alert tones and tunes requested via MAVLink or scripting, is also sent in a PLAY_TUNE message addressed to the ground station (MAV_GCS_SYSID) so it can play the tune too. A repeating tune is sent again every 2 seconds while it plays. This works on vehicles with no buzzer fitted, but they must be rebooted after setting this option. NTF_BUZZ_TYPES must not be zero.
+    // @Bitmask: 0:Send tunes to GCS
+    // @User: Advanced
+    AP_GROUPINFO("OPTIONS", 10, AP_Notify, _options, 0),
+#endif  // AP_NOTIFY_SEND_TUNES_TO_GCS_ENABLED
 
     AP_GROUPEND
 };
@@ -425,6 +436,22 @@ void AP_Notify::update(void)
 
     //reset the events
     memset(&AP_Notify::events, 0, sizeof(AP_Notify::events));
+
+#if AP_NOTIFY_SEND_TUNES_TO_GCS_ENABLED
+    // queue any newly-played tune for sending to the GCS.  This is
+    // done here rather than in tune_played() as tunes may be played
+    // from threads other than the main thread; this may be called from
+    // them too, e.g. by arming from a script
+    bool send_tune = false;
+    if (hal.scheduler->in_main_thread()) {
+        WITH_SEMAPHORE(_gcs_tune.sem);
+        send_tune = _gcs_tune.send_pending;
+        _gcs_tune.send_pending = false;
+    }
+    if (send_tune) {
+        gcs().send_message(MSG_PLAY_TUNE);
+    }
+#endif  // AP_NOTIFY_SEND_TUNES_TO_GCS_ENABLED
 }
 
 #if AP_NOTIFY_MAVLINK_LED_CONTROL_SUPPORT_ENABLED
@@ -467,6 +494,57 @@ void AP_Notify::play_tune(const char *tune)
         }
     }
 }
+
+#if AP_NOTIFY_SEND_TUNES_TO_GCS_ENABLED
+// a recorded tune older than this is not sent to the GCS
+#define AP_NOTIFY_GCS_TUNE_MAX_AGE_MS 5000
+
+// record a tune the tone alarm has started playing, or a repeating
+// tune it is still playing, so it can be sent to the GCS
+void AP_Notify::tune_played(const char *tune)
+{
+    const bool send = option_is_set(Option::SEND_TUNES_TO_GCS);
+    WITH_SEMAPHORE(_gcs_tune.sem);
+    if (_gcs_tune.tune == nullptr) {
+        if (!send) {
+            return;
+        }
+        _gcs_tune.tune = NEW_NOTHROW char[AP_NOTIFY_TONEALARM_TONE_BUF_SIZE];
+        if (_gcs_tune.tune == nullptr) {
+            return;
+        }
+    }
+    // while the option is clear an empty tune is recorded, so that a
+    // send queued before it was cleared and set again stops the GCS's
+    // tune rather than starting one which may have ended
+    strncpy_noterm(_gcs_tune.tune, send ? tune : "", AP_NOTIFY_TONEALARM_TONE_BUF_SIZE-1);
+    _gcs_tune.tune[AP_NOTIFY_TONEALARM_TONE_BUF_SIZE-1] = '\0';
+    _gcs_tune.recorded_ms = AP_HAL::millis();
+    _gcs_tune.send_pending = send;
+}
+
+// copy the most recently recorded tune into buf; returns false if there
+// is none, or it was recorded too long ago
+bool AP_Notify::get_tune_for_gcs(char *buf, uint16_t buflen)
+{
+    if (buflen == 0) {
+        return false;
+    }
+    WITH_SEMAPHORE(_gcs_tune.sem);
+    if (_gcs_tune.tune == nullptr) {
+        return false;
+    }
+    // a link which couldn't send for a while (e.g. a TCP client
+    // connecting late) shouldn't be sent a tune which has long ended.
+    // A repeating tune is recorded again while it plays
+    if (AP_HAL::millis() - _gcs_tune.recorded_ms > AP_NOTIFY_GCS_TUNE_MAX_AGE_MS) {
+        return false;
+    }
+    strncpy_noterm(buf, _gcs_tune.tune, buflen-1);
+    buf[buflen-1] = '\0';
+    return true;
+}
+#endif  // AP_NOTIFY_SEND_TUNES_TO_GCS_ENABLED
 
 // set flight mode string
 void AP_Notify::set_flight_mode_str(const char *str)
