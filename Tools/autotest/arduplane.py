@@ -2836,6 +2836,118 @@ class AutoTestPlane(vehicle_test_suite.TestSuite):
         self.set_rc(12, 2000)
         self.delay_sim_time(1, reason="RC switch to be polled")
 
+    def ADSBDescendStopsAtRTLAltitude(self):
+        '''ADSB ascend-or-descend action only descends while above RTL_ALTITUDE'''
+        # With a threat overhead the plane descends, but only while it is
+        # above RTL_ALTITUDE.  RTL_ALTITUDE is above home, while the
+        # plane's altitude is AMSL; comparing the two directly made the
+        # guard always pass wherever home is well above sea level (about
+        # 584m at the default SITL location).  The action taken is
+        # reported in COLLISION.action: NONE when the guard stops the
+        # descent, ASCEND_OR_DESCEND when it allows it.  Each descent
+        # step targets 10m lower, and that target stays in place once the
+        # guard stops the action, so it must not be below RTL_ALTITUDE.
+        self.set_parameters({
+            "ADSB_TYPE": 1,
+            "AVD_ENABLE": 1,
+            "AVD_F_ACTION": mavutil.mavlink.MAV_COLLISION_ACTION_ASCEND_OR_DESCEND,
+        })
+        self.reboot_sitl()
+        self.takeoff(50)
+        self.set_message_rate_hz('POSITION_TARGET_GLOBAL_INT', 4)
+        home_alt_m = self.home_position_as_location().get_alt_m(AltFrame.ABSOLUTE)
+
+        # re-send the threat from every GLOBAL_POSITION_INT so it stays
+        # overhead; re-sending it once per loop below lets the plane fly
+        # away from a stale threat at high speedup, dropping it below
+        # HIGH and resuming before any target is checked
+        follow = [False]
+        rel_alt = [0.0]
+        # HIGH-threat COLLISION reports with a descent since the threat
+        # was first sent, counted here so that none are lost to drain_mav
+        descend_count = [0]
+
+        def follow_hook(mav, m):
+            if m.get_type() == 'GLOBAL_POSITION_INT':
+                rel_alt[0] = m.relative_alt * 0.001
+            if (follow[0] and m.get_type() == 'COLLISION' and
+                    m.threat_level == mavutil.mavlink.MAV_COLLISION_THREAT_LEVEL_HIGH and
+                    m.action == mavutil.mavlink.MAV_COLLISION_ACTION_ASCEND_OR_DESCEND):
+                descend_count[0] += 1
+            if follow[0] and m.get_type() == 'GLOBAL_POSITION_INT':
+                self.test_adsb_send_threatening_adsb_message(
+                    Location(m.lat * 1e-7, m.lon * 1e-7, m.alt * 0.001, AltFrame.ABSOLUTE))
+        self.install_message_hook_context(follow_hook)
+        self.set_message_rate_hz('GLOBAL_POSITION_INT', 10)
+
+        def threat_leg(rtl_altitude, want_action=None, check_target=False, duration=10):
+            '''keep a threat 10m above the plane.  Check COLLISION.action
+            on HIGH-threat messages, but expect a descent only while the
+            plane is clearly above RTL_ALTITUDE (the guard stops it
+            there, when no action is correct), and optionally
+            that the plane descends, and that the position target is
+            never below RTL_ALTITUDE and is at it at least once'''
+            self.change_mode('LOITER')
+            # LOITER settles a few metres above the 50m takeoff altitude
+            self.wait_altitude(40, 85, relative=True, minimum_duration=5, timeout=60)
+            # don't start below RTL_ALTITUDE while still sinking
+            self.wait_climbrate(-0.3, 0.3, minimum_duration=5, timeout=120)
+            if rtl_altitude is None:
+                # just below the plane
+                rtl_altitude = int(self.get_altitude(relative=True)) - 2
+            self.set_parameter("RTL_ALTITUDE", rtl_altitude)
+            descend_count[0] = 0
+            follow[0] = True
+            self.wait_mode('AVOID_ADSB')
+            # discard messages sent before the action was taken
+            self.drain_mav()
+            high_count = 0
+            at_rtl_count = 0
+            tstart = self.get_sim_time()
+            while self.get_sim_time_cached() - tstart < duration:
+                m = self.assert_receive_message('COLLISION', timeout=5)
+                if m.threat_level == mavutil.mavlink.MAV_COLLISION_THREAT_LEVEL_HIGH:
+                    high_count += 1
+                    descent_expected = rel_alt[0] > rtl_altitude + 2
+                    if (want_action is not None and m.action != want_action and
+                            (want_action != mavutil.mavlink.MAV_COLLISION_ACTION_ASCEND_OR_DESCEND or
+                             descent_expected)):
+                        raise NotAchievedException(
+                            "RTL_ALTITUDE=%u at %.1fm above home: want action=%u got=%u" %
+                            (rtl_altitude, self.get_altitude(relative=True), want_action, m.action))
+                if check_target:
+                    t = self.assert_receive_message('POSITION_TARGET_GLOBAL_INT', timeout=5)
+                    target_rel = t.alt - home_alt_m
+                    if target_rel < rtl_altitude - 0.5:
+                        raise NotAchievedException(
+                            "Target altitude %.1fm above home is below RTL_ALTITUDE=%u" %
+                            (target_rel, rtl_altitude))
+                    if target_rel < rtl_altitude + 0.5:
+                        at_rtl_count += 1
+            if high_count == 0:
+                raise NotAchievedException("No HIGH threat COLLISION message with RTL_ALTITUDE=%u" % rtl_altitude)
+            if check_target and descend_count[0] == 0:
+                raise NotAchievedException("Plane never descended with RTL_ALTITUDE=%u" % rtl_altitude)
+            if check_target and at_rtl_count == 0:
+                raise NotAchievedException("Plane never targeted RTL_ALTITUDE=%u" % rtl_altitude)
+            follow[0] = False
+            self.wait_for_collision_threat_to_clear()
+
+        self.start_subtest("below RTL_ALTITUDE: no descent")
+        threat_leg(100, want_action=mavutil.mavlink.MAV_COLLISION_ACTION_NONE)
+
+        self.start_subtest("above RTL_ALTITUDE: descend")
+        threat_leg(30, want_action=mavutil.mavlink.MAV_COLLISION_ACTION_ASCEND_OR_DESCEND)
+
+        self.start_subtest("just above RTL_ALTITUDE: target not below it")
+        # stay in AVOID_ADSB if the threat drops below HIGH, so that
+        # recovery doesn't replace the target with the current
+        # altitude, which may be just below RTL_ALTITUDE
+        self.set_parameter("AVD_F_RCVRY", 0)
+        threat_leg(None, check_target=True, duration=20)
+
+        self.fly_home_land_and_disarm()
+
     def GuidedRequest(self, target_system=1, target_component=1):
         '''Test handling of MISSION_ITEM in guided mode'''
         self.progress("Takeoff")
@@ -16868,6 +16980,7 @@ return update, 200
             self.FenceAutoEnableDisableSwitch,
             Test(self.FenceCircleExclusionAutoEnable, speedup=20),
             self.ADSBFailActionRTL,
+            self.ADSBDescendStopsAtRTLAltitude,
             self.FRSkyPassThroughSensorIDs,
             self.FRSkyD,
             self.DEVO,
