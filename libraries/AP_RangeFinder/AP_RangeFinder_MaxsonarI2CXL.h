@@ -42,7 +42,7 @@ private:
     
     // start a reading
     bool start_reading(void);
-    bool get_reading(uint16_t &reading_cm);
+    bool get_reading(uint16_t &reading_cm) WARN_IF_UNUSED;
 };
 
 #endif  // AP_RANGEFINDER_MAXSONARI2CXL_ENABLED

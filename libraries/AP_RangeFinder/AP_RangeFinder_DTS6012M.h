@@ -39,7 +39,7 @@ protected:
     MAV_DISTANCE_SENSOR _get_mav_distance_sensor_type() const override { return MAV_DISTANCE_SENSOR_LASER; }
 
 private:
-    bool get_reading(float &reading_m) override;
+    bool get_reading(float &reading_m) override WARN_IF_UNUSED;
     uint32_t initial_baudrate(uint8_t serial_instance) const override { return 921600; }
     int8_t get_signal_quality_pct() const override { return _signal_quality_pct; }
 

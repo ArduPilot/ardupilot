@@ -13,7 +13,7 @@ public:
     }
 
     // handler for incoming frames
-    bool handle_frame(AP_HAL::CANFrame &frame) override;
+    bool handle_frame(AP_HAL::CANFrame &frame) override WARN_IF_UNUSED;
 
     static const struct AP_Param::GroupInfo var_info[];
 

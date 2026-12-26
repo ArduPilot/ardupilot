@@ -51,10 +51,10 @@ private:
     // 40Hz, so there should only ever be one sample available.  Assuming
     // that something's gone wrong with scheduling, we will simply return
     // the last.
-    bool get_reading(float &reading_m) override;
+    bool get_reading(float &reading_m) override WARN_IF_UNUSED;
 
     // get a reading
-    bool get_one_reading(float &reading_m);
+    bool get_one_reading(float &reading_m) WARN_IF_UNUSED;
 
     // 0 is no return value, 100 is perfect.  false means signal
     // quality is not available

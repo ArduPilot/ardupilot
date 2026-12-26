@@ -57,7 +57,7 @@ private:
     void process_raw_measure(le16_t distance_raw, le16_t strength_raw,
                              uint16_t &output_distance_cm);
 
-    bool check_checksum(uint8_t *arr, int pkt_len);
+    bool check_checksum(uint8_t *arr, int pkt_len) WARN_IF_UNUSED;
 
     // Track powered down status
     struct {

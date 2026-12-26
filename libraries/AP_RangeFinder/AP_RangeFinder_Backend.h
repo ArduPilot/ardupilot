@@ -43,8 +43,8 @@ public:
     void get_state(RangeFinder::RangeFinder_State &state_arg);
 
     // Returns false if scripting backing hasn't been setup.
-    virtual bool handle_script_msg(float dist_m) { return false; } // legacy interface
-    virtual bool handle_script_msg(const RangeFinder::RangeFinder_State &state_arg) { return false; }
+    virtual bool handle_script_msg(float dist_m) WARN_IF_UNUSED { return false; } // legacy interface
+    virtual bool handle_script_msg(const RangeFinder::RangeFinder_State &state_arg) WARN_IF_UNUSED { return false; }
 #endif
 
 #if HAL_MSP_RANGEFINDER_ENABLED
@@ -63,7 +63,7 @@ public:
     RangeFinder::Type type() const { return (RangeFinder::Type)params.type.get(); }
 
     // true if sensor is returning data
-    bool has_data() const;
+    bool has_data() const WARN_IF_UNUSED;
 
     // returns count of consecutive good readings
     // note that this method returning zero does not mean that the device is unhealthy:
@@ -80,7 +80,7 @@ public:
     // non-virtual: checks for an externally-supplied temperature first (e.g. from
     // AP_TemperatureSensor, TEMPx_SRC=Rangefinder), then falls back to the backend's
     // own reading via _get_temp().
-    bool get_temp(float &temp) const;
+    bool get_temp(float &temp) const WARN_IF_UNUSED;
 
     // return the actual type of the rangefinder, as opposed to the
     // parameter value which may be changed at runtime.
@@ -109,10 +109,10 @@ protected:
 
     // backend-specific temperature reading.  Override in backends that have their
     // own temperature source (e.g. NMEA depth sounders reporting MTW).
-    virtual bool _get_temp(float &temp) const { return false; }
+    virtual bool _get_temp(float &temp) const WARN_IF_UNUSED { return false; }
 
     // return true if rangefinder should be powered down
-    bool should_power_down() const;
+    bool should_power_down() const WARN_IF_UNUSED;
 
 };
 

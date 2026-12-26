@@ -28,16 +28,16 @@ protected:
     virtual void update(void) override;
 
     // get distance measurement
-    bool get_reading(float &reading_m);
+    bool get_reading(float &reading_m) WARN_IF_UNUSED;
 
     // it is essential that anyone relying on the base-class update to implement this
-    virtual bool handle_frame(AP_HAL::CANFrame &frame) = 0;
+    virtual bool handle_frame(AP_HAL::CANFrame &frame) WARN_IF_UNUSED = 0;
 
     // maximum time between readings before we change state to NoData:
     virtual uint32_t read_timeout_ms() const { return 200; }
 
     // return true if the CAN ID is correct
-    bool is_correct_id(uint32_t can_id) const;
+    bool is_correct_id(uint32_t can_id) const WARN_IF_UNUSED;
 
     // set distance and count
     void accumulate_distance_m(float distance_m) {

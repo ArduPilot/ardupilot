@@ -34,7 +34,7 @@ private:
     using AP_RangeFinder_Backend_Serial::AP_RangeFinder_Backend_Serial;
 
     // get a reading
-    bool get_reading(float &reading_m) override;
+    bool get_reading(float &reading_m) override WARN_IF_UNUSED;
 
     uint8_t buf[6];
     uint8_t buf_len = 0;

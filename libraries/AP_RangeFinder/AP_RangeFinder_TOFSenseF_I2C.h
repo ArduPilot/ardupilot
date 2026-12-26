@@ -41,7 +41,7 @@ private:
 
     // get a reading
     bool start_reading(void);
-    bool get_reading(uint32_t &reading_mm, uint16_t &signal_strength, uint16_t &status);
+    bool get_reading(uint32_t &reading_mm, uint16_t &signal_strength, uint16_t &status) WARN_IF_UNUSED;
 };
 
 #endif  // AP_RANGEFINDER_TOFSENSEF_I2C_ENABLED

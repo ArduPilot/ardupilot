@@ -16,7 +16,7 @@ public:
     AP_RangeFinder_HC_SR04(RangeFinder::RangeFinder_State &_state, AP_RangeFinder_Params &_params);
 
     // static detection function
-    static bool detect(AP_RangeFinder_Params &_params);
+    static bool detect(AP_RangeFinder_Params &_params) WARN_IF_UNUSED;
 
     // update state
     void update(void) override;
@@ -29,8 +29,8 @@ protected:
 
 private:
 
-    bool check_pins();
-    bool check_echo_pin();
+    bool check_pins() WARN_IF_UNUSED;
+    bool check_echo_pin() WARN_IF_UNUSED;
     void check_trigger_pin();
 
     int8_t trigger_pin;

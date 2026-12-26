@@ -33,7 +33,7 @@ private:
     using AP_RangeFinder_Backend_Serial::AP_RangeFinder_Backend_Serial;
 
     // get a reading
-    bool get_reading(float &reading_m) override;
+    bool get_reading(float &reading_m) override WARN_IF_UNUSED;
 
     // find signature byte in buffer starting at start, moving that
     // byte and following bytes to start of buffer.

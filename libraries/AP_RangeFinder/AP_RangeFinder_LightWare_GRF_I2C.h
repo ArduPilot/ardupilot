@@ -50,7 +50,7 @@ private:
 
     // Write/read a register on the sensor.
     bool write_command(MessageID msgid, const uint8_t *payload, uint16_t payload_len);
-    bool read_payload(MessageID msgid, uint8_t *payload_buf, uint16_t payload_len);
+    bool read_payload(MessageID msgid, uint8_t *payload_buf, uint16_t payload_len) WARN_IF_UNUSED;
 
     // Apply one step of the configuration.
     void run_config_step();

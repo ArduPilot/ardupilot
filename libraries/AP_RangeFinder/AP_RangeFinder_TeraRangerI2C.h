@@ -32,8 +32,8 @@ private:
     using AP_RangeFinder_Backend_I2C::AP_RangeFinder_Backend_I2C;
 
     bool measure(void);
-    bool collect_raw(uint16_t &raw_distance);
-    bool process_raw_measure(uint16_t raw_distance, uint16_t &distance_cm);
+    bool collect_raw(uint16_t &raw_distance) WARN_IF_UNUSED;
+    bool process_raw_measure(uint16_t raw_distance, uint16_t &distance_cm) WARN_IF_UNUSED;
 
     bool init(void) override;
     void timer(void);

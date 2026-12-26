@@ -53,7 +53,7 @@ private:
     void move_header_in_buffer(uint8_t initial_offset);
 
     // get a distance reading
-    bool get_reading(float &reading_m) override;
+    bool get_reading(float &reading_m) override WARN_IF_UNUSED;
     uint16_t read_timeout_ms() const override { return 500; }
 
     // make sure readings go out-of-range when necessary

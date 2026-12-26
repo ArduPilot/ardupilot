@@ -28,7 +28,7 @@ protected:
     MAV_DISTANCE_SENSOR _get_mav_distance_sensor_type() const override { return MAV_DISTANCE_SENSOR_LASER; }
 
     // Called periodically to fetch a new range reading
-    bool get_reading(float &reading_m) override;
+    bool get_reading(float &reading_m) override WARN_IF_UNUSED;
 
     // Returns read timeout in milliseconds
     uint16_t read_timeout_ms() const override { return 500; }
