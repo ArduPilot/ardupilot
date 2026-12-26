@@ -37,7 +37,7 @@ public:
 
     static const struct AP_Param::GroupInfo var_info[];
 
-    bool is_enabled() const {return static_cast<bool>(_enable);}
+    bool is_enabled() const WARN_IF_UNUSED {return static_cast<bool>(_enable);}
 
  private:
 

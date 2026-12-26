@@ -72,7 +72,7 @@ private:
                         const Vector3f& wind_ef, float dt);
 
     // returns true if the two vectors point in the same direction, false if perpendicular or opposite
-    bool vectors_same_direction(const Vector3f& v1, const Vector3f& v2) const;
+    bool vectors_same_direction(const Vector3f& v1, const Vector3f& v2) const WARN_IF_UNUSED;
 
     // socket connection variables
     const char *target_address = "127.0.0.1";

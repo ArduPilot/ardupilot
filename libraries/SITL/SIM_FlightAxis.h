@@ -165,13 +165,13 @@ public:
 private:
     bool soap_request_start(const char *action, const char *fmt, ...);
     char *soap_request_end(uint32_t timeout_ms);
-    bool exchange_data(const struct sitl_input &input);
+    bool exchange_data(const struct sitl_input &input) WARN_IF_UNUSED;
     void start_controller();
     void send_request_message(const struct sitl_input &input);
-    bool process_reply_message();
+    bool process_reply_message() WARN_IF_UNUSED;
     void parse_reply(const char *reply);
 
-    bool wait_for_sample(const struct sitl_input &input);
+    bool wait_for_sample(const struct sitl_input &input) WARN_IF_UNUSED;
     void update_loop(void);
     void report_FPS(void);
     void socket_creator(void);
@@ -190,7 +190,7 @@ private:
     };
 
     // return true if an option is set
-    bool option_is_set(Option option) const {
+    bool option_is_set(Option option) const WARN_IF_UNUSED {
         return (uint32_t(option) & _options) != 0;
     }
 

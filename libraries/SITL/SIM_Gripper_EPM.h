@@ -36,7 +36,7 @@ public:
     void update(const struct sitl_input &input);
 
     static const struct AP_Param::GroupInfo var_info[];
-    bool is_enabled() const {return static_cast<bool>(gripper_emp_enable);}
+    bool is_enabled() const WARN_IF_UNUSED {return static_cast<bool>(gripper_emp_enable);}
 
 private:
 
@@ -58,7 +58,7 @@ private:
 
     uint64_t last_update_us;
 
-    bool should_report() const;
+    bool should_report() const WARN_IF_UNUSED;
 
     void update_from_demand();
     void update_servobased(int16_t gripper_pwm);

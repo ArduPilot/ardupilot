@@ -31,13 +31,13 @@ public:
     void update(const Location &loc);
 
     // true if precland sensor is online and healthy
-    bool healthy() const { return _healthy; }
+    bool healthy() const WARN_IF_UNUSED { return _healthy; }
 
     // timestamp of most recent data read from the sensor
     uint32_t last_update_ms() const { return _last_update_ms; }
 
     const Vector3d &get_target_position() const { return _target_pos; }
-    bool is_enabled() const {return static_cast<bool>(_enable);}
+    bool is_enabled() const WARN_IF_UNUSED {return static_cast<bool>(_enable);}
     void set_default_location(float lat, float lon, int16_t yaw);
     static const struct AP_Param::GroupInfo var_info[];
 
@@ -67,7 +67,7 @@ public:
         PRECLAND_TYPE_SPHERE = 2,
     };
 
-    bool option_enabled(Option option) const {
+    bool option_enabled(Option option) const WARN_IF_UNUSED {
         return (_options & uint8_t(option)) != 0;
     }
 private:

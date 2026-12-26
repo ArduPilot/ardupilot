@@ -17,7 +17,7 @@ public:
     // If the data reaches a parse state that needs to write ACK/NACK back out,
     // the function returns true with a populated data_out value.
     // Otherwise, it returns false waiting for more data.
-    bool dcol_parse(const char data_in);
+    bool dcol_parse(const char data_in) WARN_IF_UNUSED;
 
     static constexpr uint8_t STX = 0x02;
     static constexpr uint8_t ETX = 0x03;
@@ -98,10 +98,10 @@ private:
         WAITING_ON_ETX,
     };
 
-    bool valid_csum();
-    bool parse_payload();
+    bool valid_csum() WARN_IF_UNUSED;
+    bool parse_payload() WARN_IF_UNUSED;
     // https://receiverhelp.trimble.com/oem-gnss/ICD_Pkt_Command64h_APPFILE.html
-    bool parse_cmd_appfile();
+    bool parse_cmd_appfile() WARN_IF_UNUSED;
 
 
     // states for currently parsing packet

@@ -37,7 +37,7 @@ public:
         return NEW_NOTHROW Sailboat(frame_str);
     }
 
-    bool on_ground() const override {return true;};
+    bool on_ground() const override WARN_IF_UNUSED {return true;};
 
 protected:
     bool motor_connected;       // true if this frame has a motor
