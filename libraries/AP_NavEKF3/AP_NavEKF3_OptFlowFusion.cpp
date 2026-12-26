@@ -347,6 +347,9 @@ void NavEKF3_core::FuseOptFlow(const of_elements &ofDataDelayed, bool really_fus
     if (!posOffsetBody.is_zero()) {
         Vector3F posOffsetEarth = prevTnb.mul_transpose(posOffsetBody);
         range -= posOffsetEarth.z / prevTnb.c.z;
+        // a sensor mounted further below the IMU than the estimated height above ground gives a zero or
+        // negative range, which would divide by zero or invert the sign of the predicted flow
+        range = MAX(range, rngOnGnd);
     }
     
     bool rangeIsEstimated = true;
