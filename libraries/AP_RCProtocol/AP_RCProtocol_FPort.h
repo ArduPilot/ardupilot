@@ -38,7 +38,7 @@ public:
 private:
     void decode_control(const FPort_Frame &frame);
     void decode_downlink(const FPort_Frame &frame);
-    bool check_checksum(void);
+    bool check_checksum(void) WARN_IF_UNUSED;
 
     void _process_byte(uint32_t timestamp_us, uint8_t byte);
     SoftSerial ss{115200, SoftSerial::SERIAL_CONFIG_8N1};

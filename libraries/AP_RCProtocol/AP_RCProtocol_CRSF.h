@@ -45,10 +45,10 @@ public:
     void update(void) override;
 #if HAL_CRSF_TELEM_ENABLED
     void start_bind(void) override;
-    bool bind_in_progress(void);
+    bool bind_in_progress(void) WARN_IF_UNUSED;
 #endif
     // support for CRSF v3
-    bool change_baud_rate(uint32_t baudrate);
+    bool change_baud_rate(uint32_t baudrate) WARN_IF_UNUSED;
     // bootstrap baudrate
     uint32_t get_bootstrap_baud_rate() const {
 #if AP_RC_CHANNEL_ENABLED
@@ -59,14 +59,14 @@ public:
     }
 
     // is the receiver active, used to detect power loss and baudrate changes
-    bool is_rx_active() const override {
+    bool is_rx_active() const override WARN_IF_UNUSED {
         // later versions of CRSFv3 will send link rate frames every 200ms
         // but only before an initial failsafe
         return _last_rx_frame_time_us != 0 && AP_HAL::micros() - _last_rx_frame_time_us < CRSF_RX_TIMEOUT;
     }
 
     // is the transmitter active, used to adjust telemetry data
-    bool is_tx_active() const {
+    bool is_tx_active() const WARN_IF_UNUSED {
         // this is the same as the Copter failsafe timeout
         return _last_tx_frame_time_us != 0 && AP_HAL::micros() - _last_tx_frame_time_us < CRSF_TX_TIMEOUT;
     }
@@ -215,7 +215,7 @@ private:
     void _process_byte(uint8_t byte);
     bool check_frame(uint32_t timestamp_us);
     void skip_to_next_frame(uint32_t timestamp_us);
-    bool decode_crsf_packet();
+    bool decode_crsf_packet() WARN_IF_UNUSED;
     bool process_telemetry(bool check_constraint = true);
     void process_link_stats_frame(const void* data);
     void process_link_stats_rx_frame(const void* data);

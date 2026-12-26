@@ -35,7 +35,7 @@ public:
     virtual void process_handshake(uint32_t baudrate) {}
     uint16_t read(uint8_t chan);
     void read(uint16_t *pwm, uint8_t n);
-    bool new_input();
+    bool new_input() WARN_IF_UNUSED;
     uint8_t num_channels() const;
 
     // support for receivers that have FC initiated bind support
@@ -68,7 +68,7 @@ public:
         return frontend.rc_protocols_mask;
     }
 
-    bool protocol_enabled(enum AP_RCProtocol::rcprotocol_t protocol) const {
+    bool protocol_enabled(enum AP_RCProtocol::rcprotocol_t protocol) const WARN_IF_UNUSED {
         return frontend.protocol_enabled(protocol);
     }
 
@@ -91,16 +91,16 @@ public:
     }
 
     // return true if we have a uart available for protocol handling.
-    bool have_UART(void) const {
+    bool have_UART(void) const WARN_IF_UNUSED {
         return frontend.added.uart != nullptr;
     }
 
     // is the receiver active, used to detect power loss and baudrate changes
-    virtual bool is_rx_active() const {
+    virtual bool is_rx_active() const WARN_IF_UNUSED {
         return true;
     }
 
-    bool is_detected() const {
+    bool is_detected() const WARN_IF_UNUSED {
         return frontend._detected_protocol != AP_RCProtocol::NONE && frontend.backend[frontend._detected_protocol] == this;
     }
 
