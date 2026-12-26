@@ -22,14 +22,14 @@ public:
     // get or set maximum speed in m/s
     // if set_speed_max is called in rapid succession changes in speed may be delayed by up to 0.5sec
     float get_speed_max() const { return _base_speed_max; }
-    bool set_speed_max(float speed_max);
+    bool set_speed_max(float speed_max) WARN_IF_UNUSED;
 
     // set speed nudge in m/s.  this will have no effect unless nudge_speed_max > speed_max
     // nudge_speed_max should always be positive regardless of whether the vehicle is travelling forward or reversing
     void set_nudge_speed_max(float nudge_speed_max);
 
     // execute the mission in reverse (i.e. drive backwards to destination)
-    bool get_reversed() const { return _reversed; }
+    bool get_reversed() const WARN_IF_UNUSED { return _reversed; }
     void set_reversed(bool reversed) { _reversed = reversed; }
 
     // get navigation outputs for speed (in m/s) and turn rate (in rad/sec)
@@ -56,13 +56,13 @@ public:
     bool set_desired_location_expect_fast_update(const Location &destination) WARN_IF_UNUSED;
 
     // true if vehicle has reached desired location. defaults to true because this is normally used by missions and we do not want the mission to become stuck
-    virtual bool reached_destination() const { return _reached_destination; }
+    virtual bool reached_destination() const WARN_IF_UNUSED { return _reached_destination; }
 
     // return straight-line distance (in meters) to destination
     float get_distance_to_destination() const { return _distance_to_destination; }
 
     // return true if destination is valid
-    bool is_destination_valid() const { return _orig_and_dest_valid; }
+    bool is_destination_valid() const WARN_IF_UNUSED { return _orig_and_dest_valid; }
 
     // get current destination. Note: this is not guaranteed to be valid (i.e. _orig_and_dest_valid is not checked)
     const Location &get_destination() const { return _destination; }
@@ -101,7 +101,7 @@ public:
     bool get_stopping_location(Location& stopping_loc) WARN_IF_UNUSED;
 
     // is_fast_waypoint returns true if vehicle will not stop at destination (e.g. set_desired_location provided a next_destination)
-    bool is_fast_waypoint() const { return _fast_waypoint; }
+    bool is_fast_waypoint() const WARN_IF_UNUSED { return _fast_waypoint; }
 
     // parameter var table
     static const struct AP_Param::GroupInfo var_info[];
@@ -109,7 +109,7 @@ public:
 protected:
 
     // true if update has been called recently
-    bool is_active() const;
+    bool is_active() const WARN_IF_UNUSED;
 
     // move target location along track from origin to destination using SCurves navigation
     void advance_wp_target_along_track(const Location &current_loc, float dt);
