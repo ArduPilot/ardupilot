@@ -532,9 +532,11 @@ void StateSpace::load_frame_params(const char *model_json)
         FRAME_VAR(Lu),
         FRAME_VAR(Lv),
         FRAME_VAR(Lp),
+        FRAME_VAR(Lq),
         FRAME_VAR(Lr),
         FRAME_VAR(Mu),
         FRAME_VAR(Mv),
+        FRAME_VAR(Mp),
         FRAME_VAR(Mq),
         FRAME_VAR(Nr),
         FRAME_VAR(Nw),
@@ -563,6 +565,8 @@ void StateSpace::load_frame_params(const char *model_json)
         FRAME_VAR(thr_hover),
 
         // Heli specific derivatives
+        FRAME_VAR(Yb1s),
+        FRAME_VAR(Xa1s),
         FRAME_VAR(Lb1s),
         FRAME_VAR(Ma1s),
         FRAME_VAR(tf),
