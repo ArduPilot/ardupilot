@@ -8,7 +8,7 @@ public:
     UARTDevice(const char *device_path);
     virtual ~UARTDevice();
 
-    virtual bool open() override;
+    virtual bool open() override WARN_IF_UNUSED;
     virtual bool close() override;
     virtual ssize_t write(const uint8_t *buf, uint16_t n) override;
     virtual ssize_t read(uint8_t *buf, uint16_t n) override;

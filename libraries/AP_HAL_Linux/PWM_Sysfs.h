@@ -18,7 +18,7 @@ public:
 
     void init();
     void enable(bool value);
-    bool is_enabled();
+    bool is_enabled() WARN_IF_UNUSED;
     void set_period(uint32_t nsec_period);
     uint32_t get_period();
     void set_freq(uint32_t freq);

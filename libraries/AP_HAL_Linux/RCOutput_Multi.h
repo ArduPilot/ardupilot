@@ -48,7 +48,7 @@ public:
     void     disable_ch(uint8_t ch) override;
     bool     force_safety_on() override;
     void     force_safety_off() override;
-    bool     supports_gpio() override { return false; };
+    bool     supports_gpio() override WARN_IF_UNUSED { return false; };
 
     typedef struct {
         uint8_t num_channels;
@@ -58,7 +58,7 @@ public:
 private:
     uint8_t num_outputs;
     RCOutputGroup *outputs;
-    bool resolve_channel(uint8_t ch, uint8_t & gid, uint8_t &cid);
+    bool resolve_channel(uint8_t ch, uint8_t & gid, uint8_t &cid) WARN_IF_UNUSED;
 };
 
 }

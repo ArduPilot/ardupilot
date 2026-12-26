@@ -17,6 +17,7 @@
 #pragma once
 
 #include <pthread.h>
+#include <AP_Common/AP_Common.h>
 #include <inttypes.h>
 #include <stdlib.h>
 
@@ -37,9 +38,9 @@ public:
 
     bool start(const char *name, int policy, int prio);
 
-    bool is_current_thread();
+    bool is_current_thread() WARN_IF_UNUSED;
 
-    bool is_started() const { return _started; }
+    bool is_started() const WARN_IF_UNUSED { return _started; }
 
     size_t get_stack_usage();
 
@@ -47,7 +48,7 @@ public:
 
     void set_auto_free(bool auto_free) { _auto_free = auto_free; }
 
-    virtual bool stop() { return false; }
+    virtual bool stop() WARN_IF_UNUSED { return false; }
 
     bool join();
 

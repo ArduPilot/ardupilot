@@ -149,7 +149,7 @@ private:
     int _system_memory_device;
     uint32_t _gpio_output_port_status = 0;
 
-    bool openMemoryDevice();
+    bool openMemoryDevice() WARN_IF_UNUSED;
     void closeMemoryDevice();
     volatile uint32_t* get_memory_pointer(uint32_t address, uint32_t range) const;
 

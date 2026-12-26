@@ -32,12 +32,12 @@ public:
     void     register_timer_process(AP_HAL::MemberProc) override;
     void     register_io_process(AP_HAL::MemberProc) override;
 
-    bool     in_main_thread() const override;
+    bool     in_main_thread() const override WARN_IF_UNUSED;
 
     void     register_timer_failsafe(AP_HAL::Proc, uint32_t period_us) override;
 
     void     set_system_initialized() override;
-    bool     is_system_initialized() override { return _initialized; };
+    bool     is_system_initialized() override WARN_IF_UNUSED { return _initialized; };
 
     void     reboot(bool hold_in_bootloader) override;
 

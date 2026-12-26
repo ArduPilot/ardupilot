@@ -25,7 +25,7 @@ public:
     AP_HAL::DigitalSource* channel(uint16_t n);
 
     /* return true if USB cable is connected */
-    bool    usb_connected(void);
+    bool    usb_connected(void) WARN_IF_UNUSED;
 
 private:
     // Raspberry Pi BASE memory address
@@ -47,7 +47,7 @@ private:
      * @return true
      * @return false
      */
-    bool openMemoryDevice();
+    bool openMemoryDevice() WARN_IF_UNUSED;
 
     /**
      * @brief Close open memory device
@@ -169,7 +169,7 @@ private:
      * @return true
      * @return false
      */
-    bool get_gpio_logic_state(int pin);
+    bool get_gpio_logic_state(int pin) WARN_IF_UNUSED;
 
     // Memory pointer to gpio registers
     volatile uint32_t* _gpio;

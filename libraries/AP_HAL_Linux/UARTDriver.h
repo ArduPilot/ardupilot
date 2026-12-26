@@ -17,14 +17,14 @@ public:
         return static_cast<UARTDriver*>(uart);
     }
 
-    bool is_initialized() override;
-    bool tx_pending() override;
+    bool is_initialized() override WARN_IF_UNUSED;
+    bool tx_pending() override WARN_IF_UNUSED;
 
     uint32_t txspace() override;
 
     void set_device_path(const char *path);
 
-    bool _write_pending_bytes(void);
+    bool _write_pending_bytes(void) WARN_IF_UNUSED;
     virtual void _timer_tick(void) override;
 
     virtual enum flow_control get_flow_control(void) override
@@ -85,7 +85,7 @@ protected:
 
     Linux::Semaphore _write_mutex;
 
-    bool _discard_input() override;
+    bool _discard_input() override WARN_IF_UNUSED;
     void _begin(uint32_t b, uint16_t rxS, uint16_t txS) override;
     void _end() override;
     void _flush() override;

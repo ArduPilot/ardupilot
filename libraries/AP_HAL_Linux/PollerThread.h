@@ -44,8 +44,8 @@ public:
 
     void on_can_read() override;
 
-    bool setup_timer(uint32_t timeout_usec);
-    bool adjust_timer(uint32_t timeout_usec);
+    bool setup_timer(uint32_t timeout_usec) WARN_IF_UNUSED;
+    bool adjust_timer(uint32_t timeout_usec) WARN_IF_UNUSED;
 
 protected:
     TimerPollable(PeriodicCb cb, WrapperCb *wrapper)
@@ -68,7 +68,7 @@ public:
     TimerPollable *add_timer(TimerPollable::PeriodicCb cb,
                              TimerPollable::WrapperCb *wrapper,
                              uint32_t timeout_usec);
-    bool adjust_timer(TimerPollable *p, uint32_t timeout_usec);
+    bool adjust_timer(TimerPollable *p, uint32_t timeout_usec) WARN_IF_UNUSED;
 
     void mainloop();
 
