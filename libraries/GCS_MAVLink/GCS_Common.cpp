@@ -3367,6 +3367,16 @@ MAV_RESULT GCS_MAVLINK::handle_command_request_message(const mavlink_command_int
         break;
 #endif
 
+#if AP_MAVLINK_COMPONENT_INFORMATION_ENABLED
+    case MSG_COMPONENT_INFORMATION:
+    case MSG_COMPONENT_METADATA:
+        // the metadata files can only be fetched with FTP
+        if (AP_BoardConfig::ftp_disabled()) {
+            return MAV_RESULT_FAILED;
+        }
+        break;
+#endif  // AP_MAVLINK_COMPONENT_INFORMATION_ENABLED
+
     default:
         break;
     }
