@@ -26,7 +26,7 @@ public:
     void enable(bool enable_pivot);
 
     // true if this controller is controlling vehicle
-    bool active() const;
+    bool active() const WARN_IF_UNUSED;
 
     // checks if pivot turns should be activated or deactivated
     // force_active should be true if the caller wishes to trigger the start of a pivot turn regardless of the heading error
