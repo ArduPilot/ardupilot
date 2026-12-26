@@ -37,8 +37,11 @@ public:
         int16_t pcb_temperature_cdeg;   // centi-degrees C, negative values allowed
         uint8_t status_flags;           // Type specific status flags
 
-        // last update time in milliseconds, determines data is stale
+        // Last update to any telemetry field, in milliseconds since boot
         uint32_t last_update_ms;
+
+        // Last update carrying measured_position, in milliseconds since boot
+        uint32_t last_position_ms;
 
         // telemetry types present
         enum Types {
@@ -59,25 +62,26 @@ public:
         bool present(const uint16_t type_mask) const volatile;
     };
 
-    // update at 10Hz to log telemetry
+    // Periodic logging only. Drivers publish telemetry as it arrives.
     void update();
 
     // record an update to the telemetry data together with timestamp
     // callback to update the data in the frontend, should be called by the driver when new data is available
     void update_telem_data(const uint8_t servo_index, const TelemetryData& new_data);
 
-    // Fill in telem structure if telem is available, return false if not
-    bool get_telem(const uint8_t servo_index, TelemetryData& telem) const volatile;
+    // Take a consistent snapshot of the slot. Check timestamps for freshness.
+    bool get_telem(const uint8_t servo_index, TelemetryData& telem) const;
 
-    // return true if a servo with specific node id is currently sending servo telemetry data
-    bool is_active(const uint8_t servo_index) const volatile;
+    // True if this zero-based slot has received telemetry since boot.
+    bool is_active(const uint8_t servo_index) const;
 
 private:
 
     // Log telem of each servo
     void write_log();
 
-    volatile TelemetryData _telem_data[SERVO_TELEM_MAX_SERVOS];
+    mutable HAL_Semaphore _sem;
+    TelemetryData _telem_data[SERVO_TELEM_MAX_SERVOS];
 
     uint32_t _last_telem_log_ms[SERVO_TELEM_MAX_SERVOS];
 
