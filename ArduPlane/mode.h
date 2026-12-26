@@ -549,8 +549,19 @@ protected:
 
 private:
 
+#if HAL_QUADPLANE_ENABLED
+    bool defer_qrtl_for_fence() const;
+    bool fence_recovery_in_progress(bool wait_for_turn);
+    void reset_fence_recovery();
+    uint16_t qrtl_switch_radius() const;
+    bool fence_recovery_vtol_approach;
+    uint32_t fence_recovery_turn_ms;
+    uint32_t fence_recovery_progress_ms;
+    float fence_recovery_best_distance_m;
+
     // Switch to QRTL if enabled and within radius
     bool switch_QRTL();
+#endif
 };
 
 class ModeStabilize : public Mode
