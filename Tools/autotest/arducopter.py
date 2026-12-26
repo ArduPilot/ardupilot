@@ -22853,6 +22853,57 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.change_mode('GUIDED')
         self.do_RTL()
 
+    def AP_AvoidanceClosestVertical(self):
+        '''closest vertical approach takes direction of travel and crossings into account'''
+        self.set_parameters({
+            "AVD_ENABLE": 1,
+            "ADSB_TYPE": 1,  # mavlink
+            "AVD_F_ACTION": mavutil.mavlink.MAV_COLLISION_ACTION_REPORT,
+        })
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+        here = self.get_location()
+
+        # we are stationary, and the default time horizon is 30s.
+        # Climb rate is positive up.
+        for (name, offset_up_m, climb_rate_ms, want_m) in [
+                ("above, level", 80, 0, 80),
+                ("above, climbing away", 80, 5, 80),
+                ("above, descending towards us", 80, -1, 50),
+                ("above, descending through our altitude", 80, -5, 0),
+                ("below, level", -80, 0, 80),
+                ("below, descending away", -80, -5, 80),
+                ("below, climbing towards us", -80, 1, 50),
+                ("below, climbing through our altitude", -80, 5, 0),
+        ]:
+            self.start_subtest("Traffic %s" % name)
+            self.drain_mav()
+            tstart = self.get_sim_time()
+            while True:
+                if self.get_sim_time_cached() - tstart > 10:
+                    raise NotAchievedException("Did not get altitude_minimum_delta=%f" % want_m)
+                self.mav.mav.adsb_vehicle_send(
+                    37, # ICAO address
+                    int(here.lat * 1e7),
+                    int(here.lng * 1e7),
+                    mavutil.mavlink.ADSB_ALTITUDE_TYPE_GEOMETRIC,
+                    int((here.get_alt_m(AltFrame.ABSOLUTE) + offset_up_m) * 1000),
+                    0, # heading in cdeg
+                    0, # horizontal velocity cm/s
+                    int(climb_rate_ms * 100), # vertical velocity cm/s
+                    "bob".encode("ascii"), # callsign
+                    mavutil.mavlink.ADSB_EMITTER_TYPE_LIGHT,
+                    0, # time since last communication
+                    65535, # flags
+                    17 # squawk
+                )
+                m = self.assert_receive_message('COLLISION', timeout=5)
+                self.progress("altitude_minimum_delta: want=%f got=%f" %
+                              (want_m, m.altitude_minimum_delta))
+                # one second of traffic movement is allowed for message age
+                if abs(m.altitude_minimum_delta - want_m) < 3:
+                    break
+
     def PAUSE_CONTINUE(self):
         '''Test MAV_CMD_DO_PAUSE_CONTINUE in AUTO mode'''
         self.load_mission(filename="copter_mission.txt", strict=False)
@@ -24069,6 +24120,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.EK3SrcSwitchPosDownReset,
             self.AP_Avoidance,
             self.AP_AvoidanceVertical,
+            self.AP_AvoidanceClosestVertical,
             self.GPSBlending,
             self.GPSWeightedBlending,
             self.DataFlashErase,
