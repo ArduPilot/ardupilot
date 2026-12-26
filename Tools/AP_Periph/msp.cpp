@@ -6,6 +6,8 @@
 #include <AP_HAL/AP_HAL_Boards.h>
 #include "AP_Periph.h"
 
+#include <time.h>
+
 #if AP_PERIPH_MSP_ENABLED
 
 void AP_Periph_FW::msp_init(AP_HAL::UARTDriver *_uart)
