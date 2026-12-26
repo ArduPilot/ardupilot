@@ -414,6 +414,7 @@ bool AP_Filesystem_Mission::finish_upload_mission(const struct header &hdr, cons
 {
     auto &mission = AP::mission();
     WITH_SEMAPHORE(mission.get_semaphore());
+    mission.reset_inexact_report();
     if ((hdr.options & unsigned(Options::NO_CLEAR)) == 0) {
         mission.clear();
     }

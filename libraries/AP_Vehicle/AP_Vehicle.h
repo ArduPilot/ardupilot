@@ -607,6 +607,10 @@ private:
     // if there's been a watchdog reset, notify the world via a
     // statustext:
     void send_watchdog_reset_statustext();
+#if AP_MISSION_INDEX_ENABLED
+    // build the index of the mission contents a few commands at a time
+    void update_mission_index();
+#endif  // AP_MISSION_INDEX_ENABLED
 
     // the cleanups done before any reboot
     void prepare_for_reboot();

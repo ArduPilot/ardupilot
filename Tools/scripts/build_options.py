@@ -215,6 +215,8 @@ BUILD_OPTIONS = [
 
     Feature('Mission', 'MISSION_NAV_PAYLOAD_PLACE', 'AP_MISSION_NAV_PAYLOAD_PLACE_ENABLED', 'Enable NAV_PAYLOAD_PLACE', 0, None),  # noqa
     Feature('Mission', 'MISSION_WPNEXT_OFFSET', 'AP_MISSION_MAV_CMD_DO_SET_ROI_WPNEXT_OFFSET_ENABLED', 'Enable SET_ROI_WPNEXT_OFFSET command', 0, "MOUNT_WPNEXT_OFFSET"),  # noqa
+    Feature('Mission', 'MISSION_EXTENSIONS', 'AP_MISSION_EXTENSIONS_ENABLED', 'Enable storing mission commands with 16-bit ids and locations, and exact parameters', 0, None),  # noqa
+    Feature('Mission', 'MISSION_INDEX', 'AP_MISSION_INDEX_ENABLED', 'Enable the mission index used by arming checks and landing sequence search', 0, None),  # noqa
 
     Feature('Copter', 'AC_PAYLOAD_PLACE_ENABLED', 'AC_PAYLOAD_PLACE_ENABLED', 'Enable Copter Payload Place', 0, 'MISSION_NAV_PAYLOAD_PLACE'),  # noqa
 

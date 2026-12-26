@@ -55,6 +55,9 @@
 #define AP_MISSION_SDCARD_FILENAME "mission.stg"
 #endif
 
+#include "AP_Mission_Storage.h"
+#include "AP_Mission_Index.h"
+
 union PackedContent;
 
 /// @class    AP_Mission
@@ -440,21 +443,117 @@ public:
         // return a human-readable interpretation of the ID stored in this command
         const char *type() const;
 
-        // comparison operator (relies on all bytes in the structure even if they may not be used)
-        bool operator ==(const Mission_Command &b) const { return (memcmp(this, &b, sizeof(Mission_Command)) == 0); }
+        // comparison operator. A yaw which no vehicle flies only changes
+        // what is downloaded, so it does not make a different command
+        bool operator ==(const Mission_Command &b) const;
         bool operator !=(const Mission_Command &b) const { return !operator==(b); }
 
-        /*
-          return the number of turns for a LOITER_TURNS command
-          this has special handling for loiter turns from cmd.p1 and type_specific_bits
-         */
-        float get_loiter_turns(void) const {
-            float turns = LOWBYTE(p1);
-            if (type_specific_bits & (1U<<1)) {
-                // special storage handling allows for fractional turns
-                turns *= (1.0/256.0);
+#if AP_MISSION_EXTENSIONS_ENABLED
+        bool has_extension;
+        bool inexact;   // values were sent which cannot be stored
+        AP_Mission_Storage::Extension extension;
+#endif
+
+        float waypoint_acceptance_m() const {
+#if AP_MISSION_EXTENSIONS_ENABLED
+            if (has_extension) {
+                return extension.param2;
             }
-            return turns;
+#endif
+            return LOWBYTE(p1);
+        }
+
+        float waypoint_passby_m() const {
+#if AP_MISSION_EXTENSIONS_ENABLED
+            if (has_extension) {
+                return MAX(0.0f, extension.param3);
+            }
+#endif
+            return HIGHBYTE(p1);
+        }
+
+        // A one-value extension stores the wire value (or magnitude for
+        // signed location commands) in its first float, regardless of slot.
+        float precise_scalar(float legacy) const {
+#if AP_MISSION_EXTENSIONS_ENABLED
+            if (has_extension) {
+                return extension.param1;
+            }
+#endif
+            return legacy;
+        }
+
+        float precise_p1() const {
+            return precise_scalar(p1);
+        }
+
+        uint32_t guided_timeout_ms() const {
+#if AP_MISSION_EXTENSIONS_ENABLED
+            if (has_extension) {
+                return uint32_t(ceilf(extension.param1 * 1000.0f));
+            }
+#endif
+            return uint32_t(p1) * 1000U;
+        }
+
+        float payload_descent_m() const {
+            return precise_scalar(p1 * 0.01f);
+        }
+
+        // Access the four floating-point MAVLink parameters without
+        // changing packed command layouts used by legacy firmware.
+        float precise_param(uint8_t number, float legacy) const {
+#if AP_MISSION_EXTENSIONS_ENABLED
+            if (has_extension) {
+                switch (number) {
+                case 1:
+                    return extension.param1;
+                case 2:
+                    return extension.param2;
+                case 3:
+                    return extension.param3;
+                case 4:
+                    return extension.param4;
+                }
+            }
+#endif
+            return legacy;
+        }
+
+        float get_loiter_turns() const {
+#if AP_MISSION_EXTENSIONS_ENABLED
+            if (has_extension) {
+                return extension.param1;
+            }
+#endif
+            return LOWBYTE(p1) * ((type_specific_bits & 2U) ? 1.0f / 256 : 1.0f);
+        }
+
+        float get_loiter_time_s() const {
+#if AP_MISSION_EXTENSIONS_ENABLED
+            if (has_extension) {
+                return extension.param1;
+            }
+#endif
+            return p1;
+        }
+
+        uint32_t get_loiter_time_ms() const {
+            const float seconds = get_loiter_time_s();
+            const uint32_t whole = uint32_t(seconds);
+            return whole * 1000U + uint32_t(roundf((seconds - whole) * 1000.0f));
+        }
+
+        float get_loiter_radius_m() const {
+#if AP_MISSION_EXTENSIONS_ENABLED
+            if (has_extension) {
+                return fabsf(extension.param3);
+            }
+#endif
+            if (id == MAV_CMD_NAV_LOITER_TIME) {
+                return 0; // use configured radius for old records
+            }
+            return HIGHBYTE(p1) * ((id == MAV_CMD_NAV_LOITER_TURNS && (type_specific_bits & 1U)) ? 10 : 1);
         }
 
         /*
@@ -463,7 +562,7 @@ public:
          */
         float get_arc_angle_rad(void) const {
             const float sign = (content.location.loiter_ccw == 0) ? 1.0f : -1.0f;
-            return radians(float(p1) * sign);
+            return radians(precise_p1() * sign);
         }
     };
 
@@ -532,10 +631,24 @@ public:
         return _cmd_total;
     }
 
+
+    /// reset_inexact_report - a warning is sent the first time that exact values are not kept.
+    ///     Uploads call this so that there is at most one for each of them
+    void reset_inexact_report() {
+#if AP_MISSION_EXTENSIONS_ENABLED
+        _inexact_reported = false;
+#endif // AP_MISSION_EXTENSIONS_ENABLED
+    }
+
     /// num_commands_max - returns maximum number of commands that can be stored
     uint16_t num_commands_max() const {
-        return _commands_max;
+        // a clear or a whole new mission may reinitialise storage of an unknown format
+        return _unknown_format ? _storage.capacity() : _commands_max;
     }
+
+    // true if the storage holds a format this firmware does not know. It is
+    // reinitialised by a clear or an upload of a whole mission.
+    bool unknown_format() const { return _unknown_format; }
 
     // Present - returns true if there is a mission currently loaded, ignoring home which is stored in index 0
     bool present() const { return _cmd_total > 1; }
@@ -585,7 +698,9 @@ public:
     /// replace_cmd - replaces the command at position 'index' in the command list with the provided cmd
     ///     replacing the current active command will have no effect until the command is restarted
     ///     returns true if successfully replaced, false on failure
-    bool replace_cmd(uint16_t index, const Mission_Command& cmd);
+    ///     replacing_rest is true if every later command is about to be replaced as well, so the
+    ///     exact parameters stored for them can be dropped if their space is needed
+    bool replace_cmd(uint16_t index, const Mission_Command& cmd, bool replacing_rest = false);
 
     /// is_nav_cmd - returns true if the command's id is a "navigation" command, false if "do" or "conditional" command
     static bool is_nav_cmd(const Mission_Command& cmd);
@@ -762,11 +877,41 @@ public:
         return _rsem;
     }
 
-    // returns true if the mission contains the requested items
-    bool contains_item(MAV_CMD command) const;
+#if AP_MISSION_ENABLED
+    // what the mission contains. PENDING means the answer is not known yet
+    // and FAILED that it cannot be given, see index_failure()
+    using ScanResult = AP_Mission_Index::Result;
+
+    // does the mission contain this command?
+    ScanResult find_item(MAV_CMD command) const;
+
+    // does it contain a takeoff command with zero altitude?
+    ScanResult find_zero_alt_takeoff() const;
+
+    // length of the shortest waypoint to land leg (NAV_LAND, NAV_VTOL_LAND
+    // and NAV_PAYLOAD_PLACE preceded by a NAV_WAYPOINT). NOT_FOUND if none
+    ScanResult shortest_land_leg_m(float &leg_m) const;
+#endif // AP_MISSION_ENABLED
+
+#if AP_MISSION_INDEX_ENABLED
+    // why the index cannot answer, if it cannot. item is the unreadable command
+    AP_Mission_Index::Failure index_failure(uint16_t &item) const;
+
+    // true while the index is still being built
+    bool index_pending() const;
+
+    // index more commands for up to limit_us; called from the vehicle scheduler
+    void index_update(uint32_t limit_us);
+
+    // true if the mission has a terrain relative mission item, or might
+    // have while the index is still being built
+    bool contains_terrain_alt_items(void) const;
+#else
+    bool index_pending() const { return false; }
 
     // returns true if the mission has a terrain relative mission item
     bool contains_terrain_alt_items(void);
+#endif // AP_MISSION_INDEX_ENABLED
     
     // returns true if the mission cmd has a location
     static bool cmd_has_location(const uint16_t command);
@@ -832,7 +977,8 @@ public:
 private:
     static AP_Mission *_singleton;
 
-    static StorageAccess _storage;
+    static AP_Mission_Storage _storage;
+    static AP_Mission_Storage::Record pack_record(const Mission_Command &cmd);
 
     static bool stored_in_location(uint16_t id);
 
@@ -872,7 +1018,7 @@ private:
     /// write_cmd_to_storage - write a command to storage
     ///     cmd.index is used to calculate the storage location
     ///     true is returned if successful
-    bool write_cmd_to_storage(uint16_t index, const Mission_Command& cmd);
+    bool write_cmd_to_storage(uint16_t index, const Mission_Command& cmd, bool replacing_rest = false);
 
     /// complete - mission is marked complete and clean-up performed including calling the mission_complete_fn
     void complete();
@@ -928,8 +1074,14 @@ private:
     void increment_jump_times_run(Mission_Command& cmd, jump_tracking_array_t &jump_state);
 
     /// check_eeprom_version - checks version of missions stored in eeprom matches this library
-    /// command list will be cleared if they do not match
-    void check_eeprom_version();
+    bool check_eeprom_version();
+
+    // set a known version and an empty mission in storage of an unknown format
+    bool reinitialise_storage();
+
+    // drop the wide-location marker from the version word when no such command remains.
+    // Only at start up, when earlier writes have reached the medium.
+    void update_wide_marker();
 
     // check if command is a landing type command.  Asside the obvious, MAV_CMD_DO_PARACHUTE is considered a type of landing
     bool is_landing_type_cmd(uint16_t id) const;
@@ -978,7 +1130,12 @@ private:
 
     // internal variables
     bool                    _force_resume;  // when set true it forces mission to resume irrespective of MIS_RESTART param.
-    uint16_t                _repeat_dist; // Distance to repeat on mission resume (m), can be set with MAV_CMD_DO_SET_RESUME_REPEAT_DIST
+    // Distance to repeat on mission resume (m)
+#if AP_MISSION_EXTENSIONS_ENABLED
+    float _repeat_dist;
+#else
+    uint16_t _repeat_dist;
+#endif
     struct Mission_Command  _nav_cmd;   // current "navigation" command.  It's position in the command list is held in _nav_cmd.index
     struct Mission_Command  _do_cmd;    // current "do" command.  It's position in the command list is held in _do_cmd.index
     struct Mission_Command  _resume_cmd;  // virtual wp command that is used to resume mission if the mission needs to be rewound on resume.
@@ -1002,15 +1159,26 @@ private:
 
     // maximum number of commands that will fit in storage
     uint16_t _commands_max;
+#if AP_MISSION_EXTENSIONS_ENABLED
+    bool _inexact_reported;  // see reset_inexact_report()
+#endif // AP_MISSION_EXTENSIONS_ENABLED
+
+    bool _unknown_format;
 
 #if AP_SDCARD_STORAGE_ENABLED
     bool _failed_sdcard_storage;
 #endif
 
+#if AP_MISSION_INDEX_ENABLED
+    // what the mission contains, built by index_update()
+    AP_Mission_Index _index;
+    class IndexReader;
+#else
     // memoisation of contains-relative:
     bool _contains_terrain_alt_items;  // true if the mission has terrain-relative items
     uint32_t _last_contains_relative_calculated_ms;  // will be equal to _last_change_time_ms if _contains_terrain_alt_items is up-to-date
     bool calculate_contains_terrain_alt_items(void) const;
+#endif // AP_MISSION_INDEX_ENABLED
 
     // multi-thread support. This is static so it can be used from
     // const functions
