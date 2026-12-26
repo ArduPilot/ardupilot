@@ -47,19 +47,19 @@ public:
         started = EKF2.InitialiseFilter();
     }
 
-    bool get_origin(Location &ret) const override {
+    bool get_origin(Location &ret) const override WARN_IF_UNUSED {
         return EKF2.getOriginLLH(ret);
     }
     bool set_origin(const Location &loc) override {
         return EKF2.setOriginLLH(loc);
     }
 
-    bool use_compass() override {
+    bool use_compass() override WARN_IF_UNUSED {
         return EKF2.use_compass();
     }
 
 #if AP_COMPASS_LEARN_COPY_FROM_EKF_ENABLED
-    bool get_mag_offsets(uint8_t mag_idx, Vector3f &magOffsets) const override {
+    bool get_mag_offsets(uint8_t mag_idx, Vector3f &magOffsets) const override WARN_IF_UNUSED {
         return EKF2.getMagOffsets(mag_idx, magOffsets);
     }
 #endif  // AP_COMPASS_LEARN_COPY_FROM_EKF_ENABLED
@@ -68,11 +68,11 @@ public:
         EKF2.resetHeightDatum();
     }
 
-    bool pre_arm_check(bool requires_position, char *failure_msg, uint8_t failure_msg_len) const override;
+    bool pre_arm_check(bool requires_position, char *failure_msg, uint8_t failure_msg_len) const override WARN_IF_UNUSED;
 
     // // return the innovations for the specified instance
     // // An out of range instance (eg -1) returns data for the primary instance
-    bool get_innovations(Vector3f &velInnov, Vector3f &posInnov, Vector3f &magInnov, float &tasInnov, float &yawInnov) const override {
+    bool get_innovations(Vector3f &velInnov, Vector3f &posInnov, Vector3f &magInnov, float &tasInnov, float &yawInnov) const override WARN_IF_UNUSED {
         return EKF2.getInnovations(velInnov, posInnov, magInnov, tasInnov, yawInnov);
     }
 
@@ -86,7 +86,7 @@ public:
     // this is out here so parameters can be poked into it
     static NavEKF2 EKF2;
 
-    bool start();
+    bool start() WARN_IF_UNUSED;
     bool started;
     uint32_t start_time_ms;  // timer used to delay starting the filter
 
