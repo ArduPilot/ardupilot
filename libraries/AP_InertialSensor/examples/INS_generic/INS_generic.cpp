@@ -25,7 +25,7 @@ static void display_offsets_and_scaling();
 static void run_test();
 
 // board specific config
-static AP_BoardConfig BoardConfig;
+static AP_BoardConfig boardconfig;
 static AP_Int32 log_bitmask;
 static AP_Logger logger;
 static AP_Baro baro;
@@ -45,7 +45,7 @@ void setup(void)
     sitl.init();
 #endif  // AP_SIM_ENABLED
 
-    BoardConfig.init();
+    boardconfig.init();
 
     hal.console->begin(115200);
     hal.console->printf("AP_InertialSensor startup...\n");
