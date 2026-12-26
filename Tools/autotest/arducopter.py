@@ -10964,6 +10964,56 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.test_mount_configure_invalid_modes()
         self.mount_test_body()
 
+    def MountNaNRates(self):
+        '''check GIMBAL_MANAGER_SET_ATTITUDE rate commands with NaN axes'''
+        self.setup_servo_mount()
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+        nan = float('nan')
+
+        def send_rates(roll, pitch, yaw):
+            self.mav.mav.gimbal_manager_set_attitude_send(
+                self.sysid_thismav(),
+                1,  # target component
+                0,  # flags
+                0,  # gimbal device id: primary mount
+                [nan, nan, nan, nan],
+                roll,
+                pitch,
+                yaw,
+            )
+
+        self.start_subtest("NaN axes get no rate")
+        roll, pitch, yaw, _ = self.get_mount_roll_pitch_yaw_deg()
+        self.progress("Mount starts at roll=%f pitch=%f yaw=%f" % (roll, pitch, yaw))
+        tstart = self.get_sim_time()
+        while True:
+            if self.get_sim_time_cached() - tstart > 20:
+                raise NotAchievedException("Mount did not pitch down")
+            send_rates(nan, math.radians(-20), nan)
+            roll, pitch, yaw, _ = self.get_mount_roll_pitch_yaw_deg()
+            if pitch < -30:
+                break
+        send_rates(nan, 0, nan)
+        self.progress("Mount reached roll=%f pitch=%f yaw=%f after %fs" %
+                      (roll, pitch, yaw, self.get_sim_time_cached() - tstart))
+        if abs(roll) > 1 or abs(yaw) > 1:
+            raise NotAchievedException("Mount moved on a NaN axis (roll=%f yaw=%f)" % (roll, yaw))
+
+        self.start_subtest("all-NaN rates do not move the mount")
+        _, pitch_before, _, _ = self.get_mount_roll_pitch_yaw_deg()
+        tstart = self.get_sim_time()
+        while self.get_sim_time_cached() - tstart < 3:
+            send_rates(nan, nan, nan)
+            _, pitch, _, _ = self.get_mount_roll_pitch_yaw_deg()
+            if abs(pitch - pitch_before) > 1:
+                raise NotAchievedException("Mount moved on all-NaN rates (%f -> %f)" % (pitch_before, pitch))
+
+        self.start_subtest("arming is not blocked")
+        self.wait_ready_to_arm(timeout=10)
+        self.arm_vehicle()
+        self.disarm_vehicle()
+
     def MountRCFailAngle(self):
         '''check mount behaviour when RC input becomes bad'''
         yaw_servo = 7
@@ -30460,6 +30510,7 @@ gcs:send_text(6, 'VTX set')
             self.SIMCompare,
             self.WatchAlts,
             self.TakeoffWithLocation,
+            self.MountNaNRates,
             self.MountRCFailAngle,
             self.MountRCFailRate,
             self.InvalidJumpTags,
