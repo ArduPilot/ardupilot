@@ -52,9 +52,9 @@ public:
     CLASS_NO_COPY(AP_Rally);
 
     // data handling
-    bool get_rally_point_with_index(uint8_t i, RallyLocation &ret) const;
-    bool get_rally_location_with_index(uint8_t i, Location &ret) const;
-    bool set_rally_point_with_index(uint8_t i, const RallyLocation &rallyLoc);
+    bool get_rally_point_with_index(uint8_t i, RallyLocation &ret) const WARN_IF_UNUSED;
+    bool get_rally_location_with_index(uint8_t i, Location &ret) const WARN_IF_UNUSED;
+    bool set_rally_point_with_index(uint8_t i, const RallyLocation &rallyLoc) WARN_IF_UNUSED;
     uint8_t get_rally_total() const {
         return _rally_point_total_count;
     }
@@ -76,7 +76,7 @@ public:
 
     // logic handling
     Location calc_best_rally_or_home_location(const Location &current_loc, float rtl_home_alt_amsl_cm) const;
-    bool find_nearest_rally_point(const Location &myloc, RallyLocation &ret) const;
+    bool find_nearest_rally_point(const Location &myloc, RallyLocation &ret) const WARN_IF_UNUSED;
 
     // last time rally points changed
     uint32_t last_change_time_ms(void) const { return _last_change_time_ms; }
@@ -91,7 +91,7 @@ public:
 private:
     static AP_Rally *_singleton;
 
-    virtual bool is_valid(const Location &rally_point) const { return true; }
+    virtual bool is_valid(const Location &rally_point) const WARN_IF_UNUSED { return true; }
 
     static StorageAccess _storage;
 
