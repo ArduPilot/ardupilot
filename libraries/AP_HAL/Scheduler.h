@@ -41,7 +41,7 @@ public:
       return true if we are in a period of expected delay. This can be
       used to suppress error messages
      */
-    virtual bool     in_expected_delay(void) const { return false; }
+    virtual bool     in_expected_delay(void) const WARN_IF_UNUSED { return false; }
 
     /*
       end the priority boost from delay_microseconds_boost()
@@ -55,7 +55,7 @@ public:
     // returns true if the Scheduler has called the delay callback
     // function.  If you are on the main thread that means your call
     // stack has the scheduler on it somewhere.
-    virtual bool     in_delay_callback() const { return _in_delay_callback; }
+    virtual bool     in_delay_callback() const WARN_IF_UNUSED { return _in_delay_callback; }
 
     // register a high priority timer task
     virtual void     register_timer_process(AP_HAL::MemberProc) = 0;
@@ -68,7 +68,7 @@ public:
 
     // check and set the startup state
     virtual void     set_system_initialized() = 0;
-    virtual bool     is_system_initialized() = 0;
+    virtual bool     is_system_initialized() WARN_IF_UNUSED = 0;
 
     virtual void     reboot(bool hold_in_bootloader = false) = 0;
 
@@ -77,7 +77,7 @@ public:
      */
     virtual void     stop_clock(uint64_t time_usec) {}
 
-    virtual bool     in_main_thread() const = 0;
+    virtual bool     in_main_thread() const WARN_IF_UNUSED = 0;
 
     /*
       disable interrupts and return a context that can be used to

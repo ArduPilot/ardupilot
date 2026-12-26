@@ -44,7 +44,7 @@ public:
      * time
      */
     virtual bool read_registers_multiple(uint8_t first_reg, uint8_t *recv,
-                                         uint32_t recv_len, uint8_t times) = 0;
+                                         uint32_t recv_len, uint8_t times) WARN_IF_UNUSED = 0;
 
     /* See Device::get_semaphore() */
     virtual Semaphore *get_semaphore() override = 0;

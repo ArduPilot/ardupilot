@@ -16,26 +16,26 @@ public:
                   const char *format, va_list ap);
 
     virtual void set_soft_armed(const bool b);
-    bool get_soft_armed() const { return soft_armed; }
+    bool get_soft_armed() const WARN_IF_UNUSED { return soft_armed; }
 
     // return the time that the armed state last changed
     uint32_t get_last_armed_change() const { return last_armed_change_ms; };
 
     // return true if the reason for the reboot was a watchdog reset
-    virtual bool was_watchdog_reset() const { return false; }
+    virtual bool was_watchdog_reset() const WARN_IF_UNUSED { return false; }
 
 #if AP_REBOOT_MASS_STORAGE_ENABLED
     // support an early application mode which exports the SD card over USB
-    virtual bool request_usb_msd() { return false; }
+    virtual bool request_usb_msd() WARN_IF_UNUSED { return false; }
 #endif
 
     // return true if safety was off and this was a watchdog reset
-    bool was_watchdog_safety_off() const {
+    bool was_watchdog_safety_off() const WARN_IF_UNUSED {
         return was_watchdog_reset() && persistent_data.safety_state == SAFETY_ARMED;
     }
 
     // return true if this is a watchdog reset boot and we were armed
-    bool was_watchdog_armed() const { return was_watchdog_reset() && persistent_data.armed; }
+    bool was_watchdog_armed() const WARN_IF_UNUSED { return was_watchdog_reset() && persistent_data.armed; }
 
     virtual const char* get_custom_log_directory() const { return nullptr; }
     virtual const char* get_custom_terrain_directory() const { return nullptr;  }
@@ -156,7 +156,7 @@ public:
     virtual uint32_t available_memory(void) { return 4096; }
 
     // attempt to trap the processor, presumably to enter an attached debugger
-    virtual bool trap() const { return false; }
+    virtual bool trap() const WARN_IF_UNUSED { return false; }
 
     // request information on running threads
     virtual void thread_info(ExpandingString &str) {}
@@ -170,7 +170,7 @@ public:
     // load persistent parameters from bootloader sector
     virtual bool load_persistent_params(ExpandingString &str) const { return false; }
 
-    virtual bool get_persistent_param_by_name(const char *name, char* value, size_t& len) const {
+    virtual bool get_persistent_param_by_name(const char *name, char* value, size_t& len) const WARN_IF_UNUSED {
         return false;
     }
 
@@ -191,7 +191,7 @@ public:
     virtual bool get_random_vals(uint8_t* data, size_t size) { return false; }
 
     // generate Random values, will block until enough entropy is available
-    virtual bool get_true_random_vals(uint8_t* data, size_t size, uint32_t timeout_us) { return false; }
+    virtual bool get_true_random_vals(uint8_t* data, size_t size, uint32_t timeout_us) WARN_IF_UNUSED { return false; }
 
     // log info on stack usage
     virtual void log_stack_info(void) {}
@@ -202,7 +202,7 @@ public:
 #endif
 
     // get the system load
-    virtual bool get_system_load(float& avg_load, float& peak_load) const { return false; }
+    virtual bool get_system_load(float& avg_load, float& peak_load) const WARN_IF_UNUSED { return false; }
 
 #if HAL_ENABLE_DFU_BOOT
     virtual void boot_to_dfu(void) {}

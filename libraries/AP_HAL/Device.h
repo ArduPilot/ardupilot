@@ -149,8 +149,8 @@ public:
      * Sets up peripheral for execution in place mode
      * Only relevant for Wide SPI setup.
      */
-    virtual bool enter_xip_mode(void** map_ptr) { return false; }
-    virtual bool exit_xip_mode() { return false; }
+    virtual bool enter_xip_mode(void** map_ptr) WARN_IF_UNUSED { return false; }
+    virtual bool exit_xip_mode() WARN_IF_UNUSED { return false; }
 
     /**
      * Wrapper function over #transfer() to read recv_len registers, starting
@@ -184,7 +184,7 @@ public:
      * Return: true on a successful transfer, false on failure.
      */
     bool transfer_bank(uint8_t bank, const uint8_t *send, uint32_t send_len,
-                          uint8_t *recv, uint32_t recv_len);
+                          uint8_t *recv, uint32_t recv_len) WARN_IF_UNUSED;
 
     /**
      * Wrapper function over #transfer_bank() to read recv_len registers, starting
@@ -238,14 +238,14 @@ public:
      * failure value. Return false if value is incorrect or register
      * checking has not been setup
      */
-    bool check_next_register(struct checkreg &fail);
+    bool check_next_register(struct checkreg &fail) WARN_IF_UNUSED;
     
     /**
      * Wrapper function over #transfer() to read a sequence of bytes from
      * device. No value is written, differently from the #read_registers()
      * method and hence doesn't include the read flag set by #set_read_flag()
      */
-    bool read(uint8_t *recv, uint32_t recv_len)
+    bool read(uint8_t *recv, uint32_t recv_len) WARN_IF_UNUSED
     {
         return transfer(nullptr, 0, recv, recv_len);
     }
@@ -287,7 +287,7 @@ public:
      * Return: true if callback was successfully unregistered, false
      * otherwise.
      */
-    virtual bool unregister_callback(PeriodicHandle h) { return false; }
+    virtual bool unregister_callback(PeriodicHandle h) WARN_IF_UNUSED { return false; }
 
     /*
      * Sets a bank_select callback to be used for bank selection during register check

@@ -231,7 +231,7 @@ public:
      * push_force() N objects
      */
     // !!! Note ObjectBuffer_TS is a duplicate of this update, in both places !!!
-    bool push_force(const T *object, uint32_t n) {
+    bool push_force(const T *object, uint32_t n) WARN_IF_UNUSED {
         const uint32_t _space = buffer->space();  // in bytes
         const uint32_t needed = sizeof(T)*n;
         if (_space < needed) {
@@ -319,7 +319,7 @@ public:
     }
 
     // set size of ringbuffer, caller responsible for locking
-    bool set_size(uint32_t size) {
+    bool set_size(uint32_t size) WARN_IF_UNUSED {
         WITH_SEMAPHORE(sem);
         return buffer->set_size(((size+1) * sizeof(T)));
     }
@@ -418,7 +418,7 @@ public:
      * push_force() N objects
      */
     // !!! Note this is a duplicate of ObjectBuffer with semaphore, update in both places !!!
-    bool push_force(const T *object, uint32_t n) {
+    bool push_force(const T *object, uint32_t n) WARN_IF_UNUSED {
         WITH_SEMAPHORE(sem);
         const uint32_t _space = buffer->space();  // in bytes
         const uint32_t needed = sizeof(T)*n;
@@ -460,7 +460,7 @@ public:
 
     // advance the read pointer (discarding objects)
     // !!! Note this is a duplicate of ObjectBuffer with semaphore, update in both places !!!
-    bool advance(uint32_t n) {
+    bool advance(uint32_t n) WARN_IF_UNUSED {
         WITH_SEMAPHORE(sem);
         return buffer->advance(n * sizeof(T));
     }

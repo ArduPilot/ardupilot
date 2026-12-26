@@ -168,13 +168,13 @@ public:
     /*
       allow all erpm values to be read and for new updates to be detected - primarily for IOMCU
      */
-    virtual bool  new_erpm() { return false; }
+    virtual bool  new_erpm() WARN_IF_UNUSED { return false; }
     virtual uint32_t  read_erpm(uint16_t* erpm, uint8_t len) { return 0; }
 
     /*
       enable PX4IO SBUS out at the given rate
      */
-    virtual bool enable_px4io_sbus_out(uint16_t rate_hz) { return false; }
+    virtual bool enable_px4io_sbus_out(uint16_t rate_hz) WARN_IF_UNUSED { return false; }
 
     /*
      * Optional method to control the update of the motors. Derived classes
@@ -193,13 +193,13 @@ public:
       as those in the same channel timer groups) may also be stopped,
       depending on the implementation
      */
-    virtual bool serial_setup_output(uint8_t chan, uint32_t baudrate, uint32_t chanmask) { return false; }
+    virtual bool serial_setup_output(uint8_t chan, uint32_t baudrate, uint32_t chanmask) WARN_IF_UNUSED { return false; }
 
     /*
       write a set of bytes to an ESC, using settings from
       serial_setup_output. This is a blocking call
      */
-    virtual bool serial_write_bytes(const uint8_t *bytes, uint16_t len) { return false; }
+    virtual bool serial_write_bytes(const uint8_t *bytes, uint16_t len) WARN_IF_UNUSED { return false; }
 
     /*
       read a series of bytes from a port, using serial parameters from serial_setup_output()
@@ -241,9 +241,9 @@ public:
     };
     // true when the output mode is of type dshot
     // static to allow use in the ChibiOS thread stuff
-    static bool is_dshot_protocol(const enum output_mode mode);
+    static bool is_dshot_protocol(const enum output_mode mode) WARN_IF_UNUSED;
 
-    static bool is_led_protocol(const enum output_mode mode) {
+    static bool is_led_protocol(const enum output_mode mode) WARN_IF_UNUSED {
       switch (mode) {
       case MODE_NEOPIXEL:
       case MODE_NEOPIXELRGB:
@@ -305,7 +305,7 @@ public:
     /*
      * get output mode banner to inform user of how outputs are configured
      */
-    virtual bool get_output_mode_banner(char banner_msg[], uint8_t banner_msg_len) const { return false; }
+    virtual bool get_output_mode_banner(char banner_msg[], uint8_t banner_msg_len) const WARN_IF_UNUSED { return false; }
 
     /*
      * return mask of channels that must be disabled because they share a group with a digital channel
@@ -386,7 +386,7 @@ public:
     /*
       Can this driver handle gpio as well as RC
     */
-    virtual bool supports_gpio() { return false; };
+    virtual bool supports_gpio() WARN_IF_UNUSED { return false; };
 
     /*
       Writes gpio state to a channel
