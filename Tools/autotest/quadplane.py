@@ -5,6 +5,7 @@ AP_FLAKE8_CLEAN
 
 '''
 
+import collections
 import math
 import operator
 import os
@@ -1211,6 +1212,78 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
         # prevent update parameters from messing with the settings when we pop the context
         self.set_parameter("FFT_ENABLE", 0)
         self.reboot_sitl()
+
+    def StoppedMotorVibration(self):
+        '''SITL motor vibration must stop with the motors, not freeze as an IMU bias'''
+        self.set_parameters({
+            # the vibration amplitude is scaled by the sensor noise
+            "SIM_GYR1_RND": 20,
+            "SIM_GYR2_RND": 20,
+            "SIM_ACC1_RND": 5,
+            "SIM_ACC2_RND": 5,
+            "SIM_VIB_MOT_MAX": 350,
+        })
+
+        # take off in VTOL, then fly away as a plane so the lift motors stop
+        self.takeoff(50, mode="QHOVER", timeout=120)
+        # a crash would make VTOL assist restart the lift motors, which hides the bias
+        self.install_message_hook_context(vehicle_test_suite.TestSuite.FailFastStatusText(self, "SIM Hit ground"))
+        self.set_rc(3, 1800)
+        self.change_mode("FBWA")
+        self.wait_servo_channel_value(
+            5,
+            self.get_parameter("Q_M_PWM_MIN"),
+            timeout=30,
+            comparator=operator.eq,
+        )
+
+        # Once the lift motors have stopped, the average of the last 200
+        # samples of both gyros must stay about zero, and of both
+        # accelerometers about zero sideways, for a while.  A stopped motor
+        # used to keep its last vibration phase, which added a constant
+        # offset that depends on the phase where each motor stopped.
+        window_size = 200
+        max_gyro_bias = 0.01  # rad/s
+        max_acc_bias = 0.1  # m/s/s
+        hold_time = 20  # s
+        windows = {
+            "RAW_IMU": collections.deque(maxlen=window_size),
+            "SCALED_IMU2": collections.deque(maxlen=window_size),
+        }
+        tstart = self.get_sim_time()
+        in_limits_since = None
+        while True:
+            now = self.get_sim_time_cached()
+            if now - tstart > 80:
+                raise NotAchievedException("Stopped motors still bias the IMU: %s" % details)
+            worst = 0  # the largest bias relative to its limit
+            details = []
+            for msg_name, window in windows.items():
+                m = self.assert_receive_message(msg_name)
+                window.append((m.xgyro, m.ygyro, m.zgyro, m.yacc))
+                if len(window) < window_size:
+                    worst = math.inf
+                    continue
+                means = [sum(sample[i] for sample in window) / window_size for i in range(4)]
+                # the gyro in these messages is in mrad/s, the accel in milli-g
+                biases = {
+                    "x gyro": (means[0] * 0.001, max_gyro_bias),
+                    "y gyro": (means[1] * 0.001, max_gyro_bias),
+                    "z gyro": (means[2] * 0.001, max_gyro_bias),
+                    "y accel": (means[3] * 0.001 * 9.80665, max_acc_bias),
+                }
+                for name, (value, limit) in biases.items():
+                    worst = max(worst, abs(value) / limit)
+                    details.append("%s %s %f" % (msg_name, name, value))
+            if worst > 1:
+                in_limits_since = None
+            elif in_limits_since is None:
+                in_limits_since = now
+            elif now - in_limits_since >= hold_time:
+                break
+        self.progress("Level flight bias settled: %s" % details)
+
+        self.disarm_vehicle(force=True)
 
     def PIDTuning(self):
         '''Test PID Tuning'''
@@ -5282,6 +5355,7 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             self.Mission,
             self.Weathervane,
             self.GyroFFT,
+            self.StoppedMotorVibration,
             self.Tailsitter,
             self.TailsitterTransition,
             self.ICEngineRPMGovernor,
