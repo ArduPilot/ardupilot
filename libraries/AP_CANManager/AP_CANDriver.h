@@ -36,8 +36,8 @@ public:
     virtual bool add_interface(AP_HAL::CANIface* can_iface) = 0;
 
     // add an 11 bit auxillary driver
-    virtual bool add_11bit_driver(CANSensor *sensor) { return false; }
+    virtual bool add_11bit_driver(CANSensor *sensor) WARN_IF_UNUSED { return false; }
 
     // handler for outgoing frames for auxillary drivers
-    virtual bool write_aux_frame(AP_HAL::CANFrame &out_frame, const uint32_t timeout_us) { return false; }
+    virtual bool write_aux_frame(AP_HAL::CANFrame &out_frame, const uint32_t timeout_us) WARN_IF_UNUSED { return false; }
 };
