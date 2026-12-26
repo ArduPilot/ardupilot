@@ -654,7 +654,7 @@ protected:
 
 private:
 
-    // FBWA taildragger takeoff mode is enabled, this can be set before entering FBWA
+    // in FBWA taildragger takeoff mode
     bool tdrag_takeoff_mode;
 
 };
