@@ -136,7 +136,7 @@ StorageAccess::StorageAccess(StorageManager::StorageType _type) :
   base read function. The src offset is within the bytes allocated
   for the storage type of this StorageAccess object
 */
-bool StorageAccess::read_block(void *data, uint16_t addr, size_t n) const
+bool StorageAccess::read_block(void *data, uint32_t addr, size_t n) const
 {
     uint8_t *b = (uint8_t *)data;
 
@@ -164,12 +164,12 @@ bool StorageAccess::read_block(void *data, uint16_t addr, size_t n) const
             addr -= length;
             continue;
         }
-        uint16_t count = n;
+        uint32_t count = n;
         if (count+addr > length) {
             // the data crosses a boundary between two areas
             count = length - addr;
         }
-        hal.storage->read_block(b, addr+offset, count);
+        hal.storage->read_block(b, uint16_t(addr+offset), count);
         n -= count;
 
         if (n == 0) {
@@ -190,7 +190,7 @@ bool StorageAccess::read_block(void *data, uint16_t addr, size_t n) const
   base write function. The addr offset is within the bytes allocated
   for the storage type of this StorageAccess object
 */
-bool StorageAccess::write_block(uint16_t addr, const void *data, size_t n) const
+bool StorageAccess::write_block(uint32_t addr, const void *data, size_t n) const
 {
     const uint8_t *b = (const uint8_t *)data;
 
@@ -203,8 +203,8 @@ bool StorageAccess::write_block(uint16_t addr, const void *data, size_t n) const
         WITH_SEMAPHORE(file->sem);
         const size_t n2 = MIN(n, file->bufsize - addr);
         memcpy(&file->buffer[addr], b, n2);
-        for (uint8_t i=addr/1024U; i<(addr+n2+1023U)/1024U; i++) {
-            file->dirty_mask |= (1ULL<<i);
+        for (uint32_t i=addr/1024U; i<(addr+n2+1023U)/1024U; i++) {
+            file->dirty_mask[i/32U] |= (1U<<(i%32U));
         }
         return n == n2;
     }
@@ -222,12 +222,12 @@ bool StorageAccess::write_block(uint16_t addr, const void *data, size_t n) const
             addr -= length;
             continue;
         }
-        uint16_t count = n;
+        uint32_t count = n;
         if (count+addr > length) {
             // the data crosses a boundary between two areas
             count = length - addr;
         }
-        hal.storage->write_block(addr+offset, b, count);
+        hal.storage->write_block(uint16_t(addr+offset), b, count);
         n -= count;
 
         if (n == 0) {
@@ -246,7 +246,7 @@ bool StorageAccess::write_block(uint16_t addr, const void *data, size_t n) const
 /*
   read a byte
  */
-uint8_t StorageAccess::read_byte(uint16_t loc) const
+uint8_t StorageAccess::read_byte(uint32_t loc) const
 {
     uint8_t v;
     read_block(&v, loc, sizeof(v));
@@ -256,7 +256,7 @@ uint8_t StorageAccess::read_byte(uint16_t loc) const
 /*
   read 16 bit value
  */
-uint16_t StorageAccess::read_uint16(uint16_t loc) const
+uint16_t StorageAccess::read_uint16(uint32_t loc) const
 {
     uint16_t v;
     read_block(&v, loc, sizeof(v));
@@ -266,7 +266,7 @@ uint16_t StorageAccess::read_uint16(uint16_t loc) const
 /*
   read 32 bit value
  */
-uint32_t StorageAccess::read_uint32(uint16_t loc) const
+uint32_t StorageAccess::read_uint32(uint32_t loc) const
 {
     uint32_t v;
     read_block(&v, loc, sizeof(v));
@@ -276,7 +276,7 @@ uint32_t StorageAccess::read_uint32(uint16_t loc) const
 /*
   read a float
  */
-float StorageAccess::read_float(uint16_t loc) const
+float StorageAccess::read_float(uint32_t loc) const
 {
     float v;
     read_block(&v, loc, sizeof(v));
@@ -286,7 +286,7 @@ float StorageAccess::read_float(uint16_t loc) const
 /*
   write a byte
  */
-void StorageAccess::write_byte(uint16_t loc, uint8_t value) const
+void StorageAccess::write_byte(uint32_t loc, uint8_t value) const
 {
     write_block(loc, &value, sizeof(value));
 }
@@ -294,7 +294,7 @@ void StorageAccess::write_byte(uint16_t loc, uint8_t value) const
 /*
   write a uint16
  */
-void StorageAccess::write_uint16(uint16_t loc, uint16_t value) const
+void StorageAccess::write_uint16(uint32_t loc, uint16_t value) const
 {
     write_block(loc, &value, sizeof(value));
 }
@@ -302,7 +302,7 @@ void StorageAccess::write_uint16(uint16_t loc, uint16_t value) const
 /*
   write a uint32
  */
-void StorageAccess::write_uint32(uint16_t loc, uint32_t value) const
+void StorageAccess::write_uint32(uint32_t loc, uint32_t value) const
 {
     write_block(loc, &value, sizeof(value));
 }
@@ -310,7 +310,7 @@ void StorageAccess::write_uint32(uint16_t loc, uint32_t value) const
 /*
   write a float
  */
-void StorageAccess::write_float(uint16_t loc, float value) const
+void StorageAccess::write_float(uint32_t loc, float value) const
 {
     write_block(loc, &value, sizeof(value));
 }
@@ -322,11 +322,11 @@ bool StorageAccess::copy_area(const StorageAccess &source) const
 {
     // we deliberately allow for copies from smaller areas. This
     // allows for a partial backup region for parameters
-    uint16_t total = MIN(source.size(), size());
-    uint16_t ofs = 0;
+    uint32_t total = MIN(source.size(), size());
+    uint32_t ofs = 0;
     while (total > 0) {
         uint8_t block[32];
-        uint16_t n = MIN(sizeof(block), total);
+        uint32_t n = MIN(sizeof(block), total);
         if (!source.read_block(block, ofs, n) ||
             !write_block(ofs, block, n)) {
             return false;
@@ -347,7 +347,9 @@ bool StorageAccess::attach_file(const char *filename, uint16_t size_kbyte)
         // only one attach per boot
         return false;
     }
-    const uint32_t size = MIN(0xFFFFU, size_kbyte * 1024U);
+    // up to 64 KB the file is one byte short of 64 KB, as it always has been
+    const uint32_t size = size_kbyte <= 64 ? MIN(0xFFFFU, size_kbyte * 1024U) :
+                          MIN(uint32_t(AP_STORAGE_FILE_MAX_KB), uint32_t(size_kbyte)) * 1024U;
     auto *newfile = NEW_NOTHROW FileStorage;
     if (newfile == nullptr) {
         AP_BoardConfig::allocation_error("StorageFile");
@@ -363,6 +365,11 @@ bool StorageAccess::attach_file(const char *filename, uint16_t size_kbyte)
         AP_BoardConfig::allocation_error("StorageFile");
     }
     newfile->bufsize = size;
+    newfile->dirty_words = (((size + 1023U) / 1024U) + 31U) / 32U;
+    newfile->dirty_mask = NEW_NOTHROW uint32_t[newfile->dirty_words];
+    if (newfile->dirty_mask == nullptr) {
+        AP_BoardConfig::allocation_error("StorageFile");
+    }
     nread = AP::FS().read(newfile->fd, newfile->buffer, size);
     if (nread == -1) {
         goto fail;
@@ -396,8 +403,20 @@ fail:
     if (newfile->buffer != nullptr) {
         delete[] newfile->buffer;
     }
+    delete[] newfile->dirty_mask;
     delete newfile;
     return false;
+}
+
+// first dirty 1k block of a dirty bitmap, or -1
+static int32_t first_dirty_block(const uint32_t *mask, uint16_t words)
+{
+    for (uint16_t w=0; w<words; w++) {
+        if (mask[w] != 0) {
+            return w*32 + __builtin_ctz(mask[w]);
+        }
+    }
+    return -1;
 }
 
 /*
@@ -405,7 +424,10 @@ fail:
  */
 void StorageAccess::flush_file(void)
 {
-    if (file == nullptr || file->dirty_mask == 0) {
+    if (file == nullptr) {
+        return;
+    }
+    if (first_dirty_block(file->dirty_mask, file->dirty_words) < 0) {
         return;
     }
     const uint32_t now_ms = AP_HAL::millis();
@@ -414,6 +436,10 @@ void StorageAccess::flush_file(void)
     }
     WITH_SEMAPHORE(file->sem);
 
+    const int32_t dirty_block = first_dirty_block(file->dirty_mask, file->dirty_words);
+    if (dirty_block < 0) {
+        return;
+    }
     if (StorageManager::last_io_failed &&
         now_ms - file->last_io_fail_ms < 2000U) {
         // don't retry too fast
@@ -422,16 +448,22 @@ void StorageAccess::flush_file(void)
 
     // write out 1k at a time
     bool io_fail = false;
-    const int b = __builtin_ffsll(file->dirty_mask);
-    const uint32_t ofs = (b-1)*1024;
+    const uint32_t ofs = dirty_block*1024U;
     const uint32_t len = MIN(1024U, file->bufsize-ofs);
     if (AP::FS().lseek(file->fd, ofs, SEEK_SET) != int32_t(ofs) ||
         AP::FS().write(file->fd, &file->buffer[ofs], len) != int32_t(len)) {
         io_fail = true;
     } else {
-        file->dirty_mask &= ~(1ULL<<(b-1));
+        file->dirty_mask[dirty_block/32] &= ~(1U<<(dirty_block%32));
     }
-    if (file->dirty_mask == 0) {
+    bool all_clean = true;
+    for (uint16_t w=0; w<file->dirty_words; w++) {
+        if (file->dirty_mask[w] != 0) {
+            all_clean = false;
+            break;
+        }
+    }
+    if (all_clean) {
         file->last_clean_ms = now_ms;
         if (AP::FS().fsync(file->fd) != 0) {
             io_fail = true;
@@ -449,3 +481,24 @@ void StorageAccess::flush_file(void)
 }
 #endif // AP_SDCARD_STORAGE_ENABLED
 
+
+bool StorageAccess::sync() const
+{
+#if AP_SDCARD_STORAGE_ENABLED
+    if (file != nullptr) {
+        WITH_SEMAPHORE(file->sem);
+        int32_t block;
+        while ((block = first_dirty_block(file->dirty_mask, file->dirty_words)) >= 0) {
+            const uint32_t offset = block * 1024U;
+            const uint32_t len = MIN(1024U, file->bufsize - offset);
+            if (AP::FS().lseek(file->fd, offset, SEEK_SET) != int32_t(offset) ||
+                AP::FS().write(file->fd, file->buffer + offset, len) != int32_t(len)) {
+                return false;
+            }
+            file->dirty_mask[block/32] &= ~(1U<<(block%32));
+        }
+        return AP::FS().fsync(file->fd) == 0;
+    }
+#endif
+    return hal.storage->sync();
+}

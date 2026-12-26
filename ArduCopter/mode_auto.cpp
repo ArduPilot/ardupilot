@@ -272,7 +272,7 @@ bool ModeAuto::jump_to_landing_sequence_auto_RTL(ModeReason reason)
         if (copter.ap.initialised) {
             AP_Notify::events.user_mode_change_failed = 1;
         }
-        gcs().send_text(MAV_SEVERITY_WARNING, "Mode change to AUTO RTL failed: No landing sequence found");
+        gcs().send_text(MAV_SEVERITY_WARNING, mission.index_pending() ? "AUTO RTL failed: mission is being indexed" : "Mode change to AUTO RTL failed: No landing sequence found");
         return false;
     }
 
@@ -297,7 +297,7 @@ bool ModeAuto::return_path_start_auto_RTL(ModeReason reason)
         if (copter.ap.initialised) {
             AP_Notify::events.user_mode_change_failed = 1;
         }
-        gcs().send_text(MAV_SEVERITY_WARNING, "Mode change to AUTO RTL failed: No return path found");
+        gcs().send_text(MAV_SEVERITY_WARNING, mission.index_pending() ? "AUTO RTL failed: mission is being indexed" : "Mode change to AUTO RTL failed: No return path found");
         return false;
     }
 
@@ -323,7 +323,7 @@ bool ModeAuto::return_path_or_jump_to_landing_sequence_auto_RTL(ModeReason reaso
         if (copter.ap.initialised) {
             AP_Notify::events.user_mode_change_failed = 1;
         }
-        gcs().send_text(MAV_SEVERITY_WARNING, "Mode change to AUTO RTL failed: No return path or landing sequence found");
+        gcs().send_text(MAV_SEVERITY_WARNING, mission.index_pending() ? "AUTO RTL failed: mission is being indexed" : "Mode change to AUTO RTL failed: No return path or landing sequence found");
         return false;
     }
 
@@ -1657,7 +1657,8 @@ bool ModeAuto::set_next_wp(const AP_Mission::Mission_Command& current_cmd, const
 {
     // Do not add the next WP if the current command includes a delay (p1 > 0).
     // Only MAV_CMD_NAV_WAYPOINT and MAV_CMD_NAV_SPLINE_WAYPOINT use p1 as a delay.
-    if (current_cmd.p1 > 0 && (current_cmd.id == MAV_CMD_NAV_WAYPOINT || current_cmd.id == MAV_CMD_NAV_SPLINE_WAYPOINT)) {
+    if ((current_cmd.id == MAV_CMD_NAV_WAYPOINT || current_cmd.id == MAV_CMD_NAV_SPLINE_WAYPOINT) &&
+        current_cmd.get_loiter_time_ms() > 0) {
         return true;
     }
 
@@ -1808,12 +1809,7 @@ void ModeAuto::do_circle(const AP_Mission::Mission_Command& cmd)
     }
 
     // calculate radius
-    uint16_t radius_m = HIGHBYTE(cmd.p1); // circle radius held in high byte of p1
-    if (cmd.id == MAV_CMD_NAV_LOITER_TURNS &&
-        cmd.type_specific_bits & (1U << 0)) {
-        // special storage handling allows for larger radii
-        radius_m *= 10;
-    }
+    const float radius_m = cmd.get_loiter_radius_m();
 
     // true if circle should be ccw
     const bool circle_direction_ccw = cmd.content.location.loiter_ccw;
@@ -1836,7 +1832,6 @@ void ModeAuto::do_loiter_time(const AP_Mission::Mission_Command& cmd)
 
     // setup loiter timer
     loiter_time     = 0;
-    loiter_time_max = cmd.p1;     // units are (seconds)
 }
 
 // do_loiter_alt - initiate loitering at a point until a given altitude is reached
@@ -1941,7 +1936,7 @@ bool ModeAuto::get_spline_from_cmd(const AP_Mission::Mission_Command& cmd, const
 
     // Only location-bearing commands can be used as the next spline control point.
     AP_Mission::Mission_Command temp_cmd;
-    if (cmd.p1 == 0 &&
+    if (cmd.get_loiter_time_ms() == 0 &&
         mission.get_next_nav_cmd(cmd.index+1, temp_cmd) &&
         AP_Mission::cmd_has_location(temp_cmd.id)) {
         if (!get_loc_from_cmd(temp_cmd, dest_loc, next_dest_loc)) {
@@ -1970,7 +1965,7 @@ void ModeAuto::do_nav_guided_enable(const AP_Mission::Mission_Command& cmd)
 void ModeAuto::do_guided_limits(const AP_Mission::Mission_Command& cmd)
 {
     copter.mode_guided.limit_set(
-        cmd.p1 * 1000, // convert seconds to ms
+        cmd.guided_timeout_ms(),
         cmd.content.guided_limits.alt_min,
         cmd.content.guided_limits.alt_max,
         cmd.content.guided_limits.horiz_max);
@@ -2006,9 +2001,10 @@ void ModeAuto::do_nav_script_time(const AP_Mission::Mission_Command& cmd)
         nav_scripting.id++;
         nav_scripting.start_ms = millis();
         nav_scripting.command = cmd.content.nav_script_time.command;
-        nav_scripting.timeout_s = cmd.content.nav_script_time.timeout_s;
-        nav_scripting.arg1 = cmd.content.nav_script_time.arg1.get();
-        nav_scripting.arg2 = cmd.content.nav_script_time.arg2.get();
+        const float timeout_s = cmd.precise_param(2, cmd.content.nav_script_time.timeout_s);
+        nav_scripting.timeout_ms = uint32_t(ceilf(timeout_s * 1000));
+        nav_scripting.arg1 = cmd.precise_param(3, cmd.content.nav_script_time.arg1.get());
+        nav_scripting.arg2 = cmd.precise_param(4, cmd.content.nav_script_time.arg2.get());
         nav_scripting.arg3 = cmd.content.nav_script_time.arg3;
         nav_scripting.arg4 = cmd.content.nav_script_time.arg4;
         set_submode(SubMode::NAV_SCRIPT_TIME);
@@ -2023,9 +2019,9 @@ void ModeAuto::do_nav_script_time(const AP_Mission::Mission_Command& cmd)
 void ModeAuto::do_nav_attitude_time(const AP_Mission::Mission_Command& cmd)
 {
     // copy command arguments into local structure
-    nav_attitude_time.roll_deg = cmd.content.nav_attitude_time.roll_deg;
-    nav_attitude_time.pitch_deg = cmd.content.nav_attitude_time.pitch_deg;
-    nav_attitude_time.yaw_deg = cmd.content.nav_attitude_time.yaw_deg;
+    nav_attitude_time.roll_deg = cmd.precise_param(2, cmd.content.nav_attitude_time.roll_deg);
+    nav_attitude_time.pitch_deg = cmd.precise_param(3, cmd.content.nav_attitude_time.pitch_deg);
+    nav_attitude_time.yaw_deg = cmd.precise_param(4, cmd.content.nav_attitude_time.yaw_deg);
     nav_attitude_time.climb_rate_ms = cmd.content.nav_attitude_time.climb_rate;
     nav_attitude_time.start_ms = AP_HAL::millis();
     set_submode(SubMode::NAV_ATTITUDE_TIME);
@@ -2172,7 +2168,7 @@ void ModeAuto::do_payload_place(const AP_Mission::Mission_Command& cmd)
         // initialise placing controller
         payload_place.start_descent();
     }
-    payload_place.descent_max_m = cmd.p1 * 0.01;
+    payload_place.descent_max_m = cmd.precise_scalar(cmd.p1 * 0.01);
 
     // set submode
     set_submode(SubMode::NAV_PAYLOAD_PLACE);
@@ -2288,7 +2284,7 @@ bool ModeAuto::verify_loiter_time(const AP_Mission::Mission_Command& cmd)
     }
 
     // check if loiter timer has run out
-    if (((millis() - loiter_time) / 1000) >= loiter_time_max) {
+    if (millis() - loiter_time >= cmd.get_loiter_time_ms()) {
         gcs().send_text(MAV_SEVERITY_INFO, "Reached command #%i",cmd.index);
         return true;
     }
@@ -2354,18 +2350,20 @@ bool ModeAuto::verify_nav_wp(const AP_Mission::Mission_Command& cmd)
         return false;
     }
 
+    const uint32_t hold_ms = (cmd.id == MAV_CMD_NAV_WAYPOINT || cmd.id == MAV_CMD_NAV_SPLINE_WAYPOINT) ?
+                             cmd.get_loiter_time_ms() : loiter_time_max * 1000U;
     // start timer if necessary
     if (loiter_time == 0) {
         loiter_time = millis();
-        if (loiter_time_max > 0) {
+        if (hold_ms > 0) {
             // play a tone
             AP_Notify::events.waypoint_complete = 1;
         }
     }
 
     // check if timer has run out
-    if (((millis() - loiter_time) / 1000) >= loiter_time_max) {
-        if (loiter_time_max == 0) {
+    if ((millis() - loiter_time) >= hold_ms) {
+        if (hold_ms == 0) {
             // play a tone
             AP_Notify::events.waypoint_complete = 1;
         }
@@ -2425,7 +2423,7 @@ bool ModeAuto::verify_spline_wp(const AP_Mission::Mission_Command& cmd)
     }
 
     // check if timer has run out
-    if (((millis() - loiter_time) / 1000) >= loiter_time_max) {
+    if (millis() - loiter_time >= cmd.get_loiter_time_ms()) {
         gcs().send_text(MAV_SEVERITY_INFO, "Reached command #%i",cmd.index);
         return true;
     }
@@ -2462,8 +2460,8 @@ bool ModeAuto::verify_nav_script_time()
 {
     // if done or timeout then return true
     if (nav_scripting.done ||
-        ((nav_scripting.timeout_s > 0) &&
-         (AP_HAL::millis() - nav_scripting.start_ms) > (nav_scripting.timeout_s * 1000))) {
+        ((nav_scripting.timeout_ms > 0) &&
+         (AP_HAL::millis() - nav_scripting.start_ms) > nav_scripting.timeout_ms)) {
         return true;
     }
     return false;
@@ -2473,7 +2471,7 @@ bool ModeAuto::verify_nav_script_time()
 // check if nav_attitude_time command has completed
 bool ModeAuto::verify_nav_attitude_time(const AP_Mission::Mission_Command& cmd)
 {
-    return ((AP_HAL::millis() - nav_attitude_time.start_ms) > (cmd.content.nav_attitude_time.time_sec * 1000));
+    return ((AP_HAL::millis() - nav_attitude_time.start_ms) > uint32_t(roundf(cmd.precise_param(1, cmd.content.nav_attitude_time.time_sec) * 1000)));
 }
 
 // pause - Prevent aircraft from progressing along the track

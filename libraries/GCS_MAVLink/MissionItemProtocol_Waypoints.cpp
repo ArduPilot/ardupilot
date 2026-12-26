@@ -44,7 +44,11 @@ MAV_MISSION_RESULT MissionItemProtocol_Waypoints::append_item(const mavlink_miss
         }
     }
 
+#if AP_MISSION_ATOMIC_UPLOAD
+    if (!mission.stage_cmd(cmd)) {
+#else
     if (!mission.add_cmd(cmd)) {
+#endif
         return MAV_MISSION_ERROR;
     }
     return MAV_MISSION_ACCEPTED;
@@ -57,12 +61,49 @@ bool MissionItemProtocol_Waypoints::clear_all_items()
 
 MAV_MISSION_RESULT MissionItemProtocol_Waypoints::complete(const GCS_MAVLINK &_link)
 {
+#if AP_MISSION_ATOMIC_UPLOAD
+    if (!mission.commit_upload()) {
+        return MAV_MISSION_ERROR;
+    }
+#endif
+#if AP_MISSION_ATOMIC_UPLOAD
+    if (mission.install_running()) {
+        return MAV_MISSION_ACCEPTED;
+    }
+#endif
     _link.send_text(MAV_SEVERITY_INFO, "Flight plan received");
 #if HAL_LOGGING_ENABLED
     AP::logger().Write_EntireMission();
 #endif
     return MAV_MISSION_ACCEPTED;
 }
+
+#if AP_MISSION_ATOMIC_UPLOAD
+bool MissionItemProtocol_Waypoints::complete_pending() const
+{
+    return mission.install_running();
+}
+
+MAV_MISSION_RESULT MissionItemProtocol_Waypoints::complete_poll()
+{
+    switch (mission.install_update()) {
+    case AP_Mission::InstallResult::RUNNING:
+        return FINISHING;
+    case AP_Mission::InstallResult::DONE:
+        break;
+    case AP_Mission::InstallResult::NONE:
+    case AP_Mission::InstallResult::FAILED:
+        mission.install_taken();
+        return MAV_MISSION_ERROR;
+    }
+    mission.install_taken();
+    GCS_SEND_TEXT(MAV_SEVERITY_INFO, "Flight plan received");
+#if HAL_LOGGING_ENABLED
+    AP::logger().Write_EntireMission();
+#endif
+    return MAV_MISSION_ACCEPTED;
+}
+#endif // AP_MISSION_ATOMIC_UPLOAD
 
 MAV_MISSION_RESULT MissionItemProtocol_Waypoints::get_item(uint16_t seq, mavlink_mission_item_int_t &ret_packet)
 {
@@ -92,11 +133,20 @@ MAV_MISSION_RESULT MissionItemProtocol_Waypoints::get_item(uint16_t seq, mavlink
 }
 
 uint16_t MissionItemProtocol_Waypoints::item_count() const {
+#if AP_MISSION_ATOMIC_UPLOAD
+    if (receiving) {
+        return mission.upload_count();
+    }
+#endif
     return mission.num_commands();
 }
 
 uint16_t MissionItemProtocol_Waypoints::max_items() const {
+#if AP_MISSION_ATOMIC_UPLOAD
+    return mission.upload_max();
+#else
     return mission.num_commands_max();
+#endif // AP_MISSION_ATOMIC_UPLOAD
 }
 
 MAV_MISSION_RESULT MissionItemProtocol_Waypoints::replace_item(const mavlink_mission_item_int_t &mission_item_int)
@@ -114,7 +164,11 @@ MAV_MISSION_RESULT MissionItemProtocol_Waypoints::replace_item(const mavlink_mis
             return MAV_MISSION_ERROR;
         }
     }
+#if AP_MISSION_ATOMIC_UPLOAD
+    if (!mission.stage_cmd(cmd)) {
+#else
     if (!mission.replace_cmd(cmd.index, cmd)) {
+#endif
         return MAV_MISSION_ERROR;
     }
     return MAV_MISSION_ACCEPTED;
@@ -127,8 +181,26 @@ void MissionItemProtocol_Waypoints::timeout()
 
 void MissionItemProtocol_Waypoints::truncate(const mavlink_mission_count_t &packet)
 {
-    // new mission arriving, truncate mission to be the same length
+#if !AP_MISSION_ATOMIC_UPLOAD
     mission.truncate(packet.count);
+#endif
 }
+
+#if AP_MISSION_ATOMIC_UPLOAD
+MAV_MISSION_RESULT MissionItemProtocol_Waypoints::allocate_receive_resources(uint16_t count)
+{
+    return mission.begin_upload(count, false) ? MAV_MISSION_ACCEPTED : MAV_MISSION_NO_SPACE;
+}
+
+MAV_MISSION_RESULT MissionItemProtocol_Waypoints::allocate_update_resources()
+{
+    return mission.begin_upload(mission.num_commands(), true) ? MAV_MISSION_ACCEPTED : MAV_MISSION_NO_SPACE;
+}
+
+void MissionItemProtocol_Waypoints::free_upload_resources()
+{
+    mission.cancel_upload();
+}
+#endif
 
 #endif  // HAL_GCS_ENABLED && AP_MISSION_ENABLED

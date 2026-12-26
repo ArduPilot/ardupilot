@@ -3049,6 +3049,24 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
                 self.progress("Wind estimates correlated")
                 break
 
+    def VTOLLandTooShortCheck(self):
+        '''VTOL landing leg pre-arm check follows mission changes'''
+        self.wait_ready_to_arm()
+        short_leg = [
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 100, 0, 50),
+            (mavutil.mavlink.MAV_CMD_NAV_VTOL_LAND, 100, 10, 0),
+        ]
+        long_leg = [
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 100, 0, 50),
+            (mavutil.mavlink.MAV_CMD_NAV_VTOL_LAND, 100, 2000, 0),
+        ]
+        self.upload_simple_relhome_mission(short_leg)
+        self.assert_prearm_failure("VTOL land too short", other_prearm_failures_fatal=False)
+        self.upload_simple_relhome_mission(long_leg)
+        self.wait_ready_to_arm()
+        self.upload_simple_relhome_mission(short_leg)
+        self.assert_prearm_failure("VTOL land too short", other_prearm_failures_fatal=False)
+
     def QLoiterRecovery(self):
         '''test QLOITER recovery from bad attitude'''
         self.install_example_script_context("sim_arming_pos.lua")
@@ -5300,6 +5318,7 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             self.VTOLLandGoAround,
             self.AHRSFlyForwardFlag,
             self.QLoiterRecovery,
+            self.VTOLLandTooShortCheck,
             self.CruiseRecovery,
             self.RudderArmingWithARMING_CHECK_THROTTLEUnset,
             self.ScriptedArmingChecksApplet,

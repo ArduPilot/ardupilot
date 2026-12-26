@@ -125,6 +125,12 @@ bool Plane::start_command(const AP_Mission::Mission_Command& cmd)
 
     // Conditional commands
 
+#if AP_MISSION_ATOMIC_UPLOAD
+    case MAV_CMD_CONDITION_GATE:
+        // The next navigation command may not be loaded until after start.
+        break;
+#endif
+
     case MAV_CMD_CONDITION_DELAY:
         do_wait_delay(cmd);
         break;
@@ -197,7 +203,7 @@ bool Plane::start_command(const AP_Mission::Mission_Command& cmd)
     case MAV_CMD_DO_ENGINE_CONTROL:
         plane.g2.ice_control.engine_control(cmd.content.do_engine_control.start_control,
                                             cmd.content.do_engine_control.cold_start,
-                                            cmd.content.do_engine_control.height_delay_cm*0.01f,
+                                            cmd.precise_scalar(cmd.content.do_engine_control.height_delay_cm * 0.01f),
                                             cmd.content.do_engine_control.allow_disarmed_start);
         break;
 #endif
@@ -274,7 +280,7 @@ bool Plane::verify_command(const AP_Mission::Mission_Command& cmd)        // Ret
         return verify_loiter_turns(cmd);
 
     case MAV_CMD_NAV_LOITER_TIME:
-        return verify_loiter_time();
+        return verify_loiter_time(cmd);
 
     case MAV_CMD_NAV_LOITER_TO_ALT:
         return verify_loiter_to_alt(cmd);
@@ -301,6 +307,31 @@ bool Plane::verify_command(const AP_Mission::Mission_Command& cmd)        // Ret
 #endif  // HAL_QUADPLANE_ENABLED
 
     // Conditional commands
+
+#if AP_MISSION_ATOMIC_UPLOAD
+    case MAV_CMD_CONDITION_GATE: {
+        // Project the displacement from the gate onto the active leg.
+        // A positive projection means we have passed the gate plane.
+        const Location &gate = cmd.content.location;
+        const Vector2f leg = prev_WP_loc.get_distance_NE(next_WP_loc);
+        const Vector2f offset = gate.get_distance_NE(current_loc);
+        float projection = leg * offset;
+        float length_sq = leg.length_squared();
+        if (cmd.type_specific_bits & 1U) {
+            float start_alt, end_alt, gate_alt, current_alt;
+            if (!prev_WP_loc.get_alt_m(Location::AltFrame::ABSOLUTE, start_alt) ||
+                !next_WP_loc.get_alt_m(Location::AltFrame::ABSOLUTE, end_alt) ||
+                !gate.get_alt_m(Location::AltFrame::ABSOLUTE, gate_alt) ||
+                !current_loc.get_alt_m(Location::AltFrame::ABSOLUTE, current_alt)) {
+                return false;
+            }
+            const float dz = end_alt - start_alt;
+            projection += dz * (current_alt - gate_alt);
+            length_sq += sq(dz);
+        }
+        return is_positive(length_sq) && projection >= 0;
+    }
+#endif
 
     case MAV_CMD_CONDITION_DELAY:
         return verify_wait_delay();
@@ -393,7 +424,7 @@ void Plane::do_takeoff(const AP_Mission::Mission_Command& cmd)
     prev_WP_loc = current_loc;
     set_next_WP(cmd.content.location);
     // pitch in deg, airspeed  m/s, throttle %, track WP 1 or 0
-    auto_state.takeoff_pitch_cd        = (int16_t)cmd.p1 * 100;
+    auto_state.takeoff_pitch_cd        = int16_t(MIN(roundf(cmd.precise_p1() * 100), INT16_MAX));
     if (auto_state.takeoff_pitch_cd <= 0) {
         // if the mission doesn't specify a pitch use 4 degrees
         auto_state.takeoff_pitch_cd = 400;
@@ -423,8 +454,8 @@ void Plane::do_land(const AP_Mission::Mission_Command& cmd)
 
     // configure abort altitude and pitch
     // if NAV_LAND has an abort altitude then use it, else use last takeoff, else use 30m
-    if (cmd.p1 > 0) {
-        auto_state.takeoff_altitude_rel_cm = (int16_t)cmd.p1 * 100;
+    if (cmd.precise_p1() > 0) {
+        auto_state.takeoff_altitude_rel_cm = int32_t(roundf(cmd.precise_p1() * 100));
     } else if (auto_state.takeoff_altitude_rel_cm <= 0) {
         auto_state.takeoff_altitude_rel_cm = 3000;
     }
@@ -496,7 +527,7 @@ void Plane::do_loiter_time(const AP_Mission::Mission_Command& cmd)
     loiter_set_direction_wp(cmd);
 
     // we set start_time_ms when we reach the waypoint
-    loiter.time_max_ms = cmd.p1 * (uint32_t)1000;     // convert sec to ms
+    loiter.time_max_ms = cmd.get_loiter_time_ms();
     condition_value = 1; // used to signify primary time goal not yet met
 }
 
@@ -653,10 +684,10 @@ bool Plane::verify_nav_wp(const AP_Mission::Mission_Command& cmd)
     // fly past it for set distance along the line of waypoints
     Location flex_next_WP_loc = next_WP_loc;
 
-    uint8_t cmd_passby = HIGHBYTE(cmd.p1); // distance in meters to pass beyond the wp
-    uint8_t cmd_acceptance_distance = LOWBYTE(cmd.p1); // radius in meters to accept reaching the wp
+    const float cmd_passby = cmd.waypoint_passby_m();
+    const float cmd_acceptance_distance = cmd.waypoint_acceptance_m();
 
-    if (cmd_passby > 0) {
+    if (is_positive(cmd_passby)) {
         const float dist = prev_WP_loc.get_distance(flex_next_WP_loc);
         const float bearing_deg = degrees(prev_WP_loc.get_bearing(flex_next_WP_loc));
 
@@ -677,7 +708,7 @@ bool Plane::verify_nav_wp(const AP_Mission::Mission_Command& cmd)
         auto_state.wp_distance > g.waypoint_max_radius) {
         if (current_loc.past_interval_finish_line(prev_WP_loc, flex_next_WP_loc)) {
             // this is needed to ensure completion of the waypoint
-            if (cmd_passby == 0) {
+            if (is_zero(cmd_passby)) {
                 prev_WP_loc = current_loc;
             }
         }
@@ -685,10 +716,10 @@ bool Plane::verify_nav_wp(const AP_Mission::Mission_Command& cmd)
     }
 
     float acceptance_distance_m = 0; // default to: if overflown - let it fly up to the point
-    if (cmd_acceptance_distance > 0) {
+    if (is_positive(cmd_acceptance_distance)) {
         // allow user to override acceptance radius
         acceptance_distance_m = cmd_acceptance_distance;
-    } else if (cmd_passby == 0) {
+    } else if (is_zero(cmd_passby)) {
         acceptance_distance_m = nav_controller->turn_distance(get_wp_radius(), auto_state.next_turn_angle);
     }
     const float wp_dist = current_loc.get_distance(flex_next_WP_loc);
@@ -713,15 +744,14 @@ bool Plane::verify_nav_wp(const AP_Mission::Mission_Command& cmd)
 bool Plane::verify_loiter_unlim(const AP_Mission::Mission_Command &cmd)
 {
     // else use mission radius
-    update_loiter(cmd.p1);
+    update_loiter(cmd.precise_p1());
     return false;
 }
 
-bool Plane::verify_loiter_time()
+bool Plane::verify_loiter_time(const AP_Mission::Mission_Command& cmd)
 {
     bool result = false;
-    // mission radius is always aparm.loiter_radius
-    update_loiter(0);
+    update_loiter(cmd.get_loiter_radius_m());
 
     if (loiter.start_time_ms == 0) {
         if (reached_loiter_target() && loiter.sum_cd > 1) {
@@ -750,12 +780,7 @@ bool Plane::verify_loiter_time()
 bool Plane::verify_loiter_turns(const AP_Mission::Mission_Command &cmd)
 {
     bool result = false;
-    uint16_t radius = HIGHBYTE(cmd.p1);
-    if (cmd.type_specific_bits & (1U<<0)) {
-        // special storage handling allows for larger radii
-        radius *= 10;
-    }
-    update_loiter(radius);
+    update_loiter(cmd.get_loiter_radius_m());
 
     // LOITER_TURNS makes no sense as VTOL
     auto_state.vtol_loiter = false;
@@ -789,7 +814,7 @@ bool Plane::verify_loiter_to_alt(const AP_Mission::Mission_Command &cmd)
 {
     bool result = false;
 
-    update_loiter(cmd.p1);
+    update_loiter(cmd.precise_p1());
 
     // condition_value == 0 means alt has never been reached
     if (condition_value == 0) {
@@ -895,10 +920,11 @@ bool ModeAuto::verify_altitude_wait(const AP_Mission::Mission_Command &cmd)
       we don't start a wiggle if we expect to release soon as we don't
       want the servos to be off trim at the time of release
     */
-    if (cmd.content.altitude_wait.wiggle_time != 0 &&
-        (plane.auto_state.sink_rate > 0 || time_to_alt > cmd.content.altitude_wait.wiggle_time*5)) {
+    const float interval_s = cmd.precise_scalar(cmd.content.altitude_wait.wiggle_time);
+    if (interval_s > 0 &&
+        (plane.auto_state.sink_rate > 0 || time_to_alt > interval_s * 5)) {
         if (wiggle.stage == 0 &&
-            AP_HAL::millis() - wiggle.last_ms > cmd.content.altitude_wait.wiggle_time*1000) {
+            AP_HAL::millis() - wiggle.last_ms > uint32_t(ceilf(interval_s * 1000))) {
             wiggle.stage = 1;
             wiggle.last_ms = AP_HAL::millis();
             // idle_wiggle_stage is updated in wiggle_servos()
@@ -1244,9 +1270,10 @@ void Plane::do_nav_script_time(const AP_Mission::Mission_Command& cmd)
  */
 bool Plane::verify_nav_script_time(const AP_Mission::Mission_Command& cmd)
 {
-    if (cmd.content.nav_script_time.timeout_s > 0) {
+    const float timeout_s = cmd.precise_param(2, cmd.content.nav_script_time.timeout_s);
+    if (timeout_s > 0) {
         const uint32_t now = AP_HAL::millis();
-        if (now - nav_scripting.start_ms > cmd.content.nav_script_time.timeout_s*1000U) {
+        if (now - nav_scripting.start_ms > uint32_t(ceilf(timeout_s * 1000))) {
             gcs().send_text(MAV_SEVERITY_INFO, "NavScriptTime timed out");
             nav_scripting.enabled = false;
             nav_scripting.rudder_offset_pct = 0;
@@ -1281,11 +1308,12 @@ bool Plane::nav_script_time(uint16_t &id, uint8_t &cmd, float &arg1, float &arg2
         // not in NAV_SCRIPT_TIME
         return false;
     }
-    const auto &c = mission.get_current_nav_cmd().content.nav_script_time;
+    const auto &item = mission.get_current_nav_cmd();
+    const auto &c = item.content.nav_script_time;
     id = nav_scripting.id;
     cmd = c.command;
-    arg1 = c.arg1.get();
-    arg2 = c.arg2.get();
+    arg1 = item.precise_param(3, c.arg1.get());
+    arg2 = item.precise_param(4, c.arg2.get());
     arg3 = c.arg3;
     arg4 = c.arg4;
     return true;

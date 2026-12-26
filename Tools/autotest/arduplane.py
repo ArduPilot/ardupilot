@@ -9,6 +9,7 @@ import operator
 import os
 import re
 import signal
+import struct
 import time
 
 from pymavlink import mavextra
@@ -7480,6 +7481,81 @@ return update()
 
         self.progress("Mission OK")
 
+    def MissionConditionGate(self):
+        """Release the following condition only after crossing a 16-bit gate"""
+        m = mavutil.mavlink
+        items = self.create_simple_relhome_mission([
+            (m.MAV_CMD_NAV_TAKEOFF, 0, 0, 80),
+            (m.MAV_CMD_NAV_WAYPOINT, 600, 0, 80),
+            (m.MAV_CMD_CONDITION_GATE, 1100, 75, 80),
+            (m.MAV_CMD_CONDITION_DELAY, 0, 0, 0, {"p1": 1}),
+            (m.MAV_CMD_NAV_WAYPOINT, 1600, 0, 80),
+            (m.MAV_CMD_NAV_RETURN_TO_LAUNCH, 0, 0, 0),
+        ])
+        items[3].frame = m.MAV_FRAME_GLOBAL_RELATIVE_ALT_INT
+        items[3].param2 = 1
+        self.upload_using_mission_protocol(m.MAV_MISSION_TYPE_MISSION, items)
+        self.reboot_sitl()
+        saved = self.download_using_mission_protocol(m.MAV_MISSION_TYPE_MISSION)[3]
+        expected = (m.MAV_CMD_CONDITION_GATE, 1, items[3].x, items[3].y, 80)
+        if (saved.command, saved.param2, saved.x, saved.y, saved.z) != expected:
+            raise NotAchievedException("Gate did not survive reboot: %s" % saved)
+        self.change_mode("AUTO")
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.wait_text("Mission: 4 CondDelay", timeout=180)
+        distance = self.distance_to_home()
+        if not 1050 < distance < 1180:
+            raise NotAchievedException("Gate released at %fm from home" % distance)
+        self.fly_home_land_and_disarm(timeout=180)
+
+    def WaypointPrecision(self):
+        """Verify Plane accepts a waypoint beyond the legacy 255 m limit"""
+        target = self.offset_location_ne(self.home_position_as_location(), 1500, 0)
+        items = self.create_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 80),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 1500, 0, 80),
+            (mavutil.mavlink.MAV_CMD_NAV_RETURN_TO_LAUNCH, 0, 0, 0),
+        ])
+        items[2].param2 = 500.25
+        self.upload_using_mission_protocol(mavutil.mavlink.MAV_MISSION_TYPE_MISSION, items)
+        self.reboot_sitl()
+        self.change_mode("AUTO")
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.wait_current_waypoint(2)
+        self.wait_current_waypoint(3, timeout=180)
+        distance = self.get_distance(self.mav.location(), target)
+        if not 420 < distance < 540:
+            raise NotAchievedException("Unexpected acceptance distance %fm" % distance)
+        self.fly_home_land_and_disarm(timeout=180)
+
+    def MAV_CMD_NAV_LOITER_TIME(self):
+        """Fly a timed orbit at the uploaded radius instead of WP_LOITER_RAD"""
+        self.set_parameter("WP_LOITER_RAD", 65)
+        centre = self.offset_location_ne(self.home_position_as_location(), 450, 100)
+        items = self.create_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 100),
+            (mavutil.mavlink.MAV_CMD_NAV_LOITER_TIME, 450, 100, 100, {"p1": 60.75}),
+            (mavutil.mavlink.MAV_CMD_NAV_RETURN_TO_LAUNCH, 0, 0, 0),
+        ])
+        items[2].param3 = -155.5
+        self.upload_using_mission_protocol(mavutil.mavlink.MAV_MISSION_TYPE_MISSION, items)
+        self.reboot_sitl()
+        saved = self.download_using_mission_protocol(mavutil.mavlink.MAV_MISSION_TYPE_MISSION)[2]
+        if saved.param1 != 60.75 or saved.param3 != -155.5:
+            raise NotAchievedException("Timed orbit lost precision: %s" % saved)
+        self.change_mode("AUTO")
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.wait_current_waypoint(2)
+        start = self.get_sim_time()
+        self.wait_circling_point_with_radius(centre, 155.5, epsilon=20, timeout=90)
+        self.wait_current_waypoint(3, timeout=120)
+        if self.get_sim_time() - start < 60.75:
+            raise NotAchievedException("Timed orbit ended early")
+        self.fly_home_land_and_disarm(timeout=180)
+
     def MAV_CMD_NAV_LOITER_TURNS(self, target_system=1, target_component=1):
         '''test MAV_CMD_NAV_LOITER_TURNS mission item'''
         alt = 100
@@ -7573,16 +7649,12 @@ return update()
         self.progress("Checking downloaded mission is as expected")
         for (loc, radius, turn) in tests:
             downloaded = downloaded_items[ofs]
-            if radius > 255:
-                # ArduPilot only stores % 10
-                radius = radius - radius % 10
             if downloaded.param3 != radius:
                 raise NotAchievedException(
                     "Did not get expected radius for item %u; want=%f got=%f" %
                     (ofs, radius, downloaded.param3))
-            if turn > 0 and turn < 1:
-                # ArduPilot stores fractions in 8 bits (*256) and unpacks it (/256)
-                turn = int(turn*256) / 256.0
+            # Compare at MAVLink float32 precision without legacy rounding.
+            turn = struct.unpack("<f", struct.pack("<f", turn))[0]
             if downloaded.param1 != turn:
                 raise NotAchievedException(
                     "Did not get expected turn for item %u; want=%f got=%f" %
@@ -7777,17 +7849,134 @@ return update()
         if self.get_distance(loc, self.get_location()) > 35:
             raise NotAchievedException("Did not land close to home")
 
+    def RTLWhileMissionIndexing(self):
+        '''RTL requested while a replaced mission is still being indexed still reaches its landing sequence'''
+        self.install_test_script_context("mission_replace_rtl.lua")
+        self.set_parameters({
+            "RTL_AUTOLAND": 2,  # land at the DO_LAND_START straight away
+            "SCR_ENABLE": 1,
+            "SCR_VM_I_COUNT": 1000000,
+        })
+        self.reboot_sitl()
+        self.upload_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 30),
+            (mavutil.mavlink.MAV_CMD_NAV_LOITER_UNLIM, 0, 0, 30),
+        ])
+        self.change_mode('AUTO')
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.wait_current_waypoint(2)
+        self.change_mode('FBWA')
+
+        # the script replaces the mission and starts RTL in one call, while
+        # the new mission has not been indexed yet
+        count = 640
+        self.set_parameter("SCR_USER1", count)
+        self.wait_mode('RTL', timeout=10)
+        self.wait_mode('AUTO', timeout=30)
+        self.wait_current_waypoint(count + 2)
+        self.disarm_vehicle(force=True)
+
+    def MissionIndexFollowsEdits(self):
+        '''pre-arm mission checks follow single item edits'''
+        self.install_test_script_context("mission_index_edit.lua")
+        self.set_parameters({
+            "SCR_ENABLE": 1,
+            "RTL_AUTOLAND": 0,
+        })
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+        self.upload_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 100, 0, 50),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 100, 100, 50),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 0, 100, 50),
+        ])
+        self.wait_ready_to_arm()
+
+        self.start_subtest("DO_LAND_START added by editing an item")
+        self.set_parameter("SCR_USER2", 2)
+        self.set_parameter("SCR_USER1", mavutil.mavlink.MAV_CMD_DO_LAND_START)
+        self.assert_prearm_failure("DO_LAND_START set and RTL_AUTOLAND disable", other_prearm_failures_fatal=False)
+
+        self.start_subtest("DO_LAND_START removed by editing the item back")
+        self.set_parameter("SCR_USER1", mavutil.mavlink.MAV_CMD_NAV_WAYPOINT)
+        self.wait_ready_to_arm()
+
+        self.start_subtest("takeoff with zero altitude")
+        self.set_parameter("SCR_USER2", 1)
+        self.set_parameter("SCR_USER1", mavutil.mavlink.MAV_CMD_NAV_TAKEOFF)
+        self.assert_prearm_failure("Mission: Zero takeoff altitude", other_prearm_failures_fatal=False)
+        self.set_parameter("SCR_USER1", mavutil.mavlink.MAV_CMD_NAV_WAYPOINT)
+        self.wait_ready_to_arm()
+
+        self.start_subtest("more landing starts than the index lists")
+        self.set_parameter("RTL_AUTOLAND", 1)
+        items = [(mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 100, 0, 50)]
+        items += [(mavutil.mavlink.MAV_CMD_DO_LAND_START, 0, 0, 0)] * 17
+        self.upload_simple_relhome_mission(items)
+        self.assert_prearm_failure("Over 16 DO_LAND_START items", other_prearm_failures_fatal=False)
+        self.upload_simple_relhome_mission(items[:17])
+        self.wait_ready_to_arm()
+
+    def MissionInternalCapacity(self):
+        """Keep every record in Plane's 16 KiB SITL storage layout"""
+        self.install_example_script_context("mission_spiral.lua")
+        self.context_collect('STATUSTEXT')
+        self.set_parameters({
+            "BRD_SD_MISSION": 0,
+            "SCR_ENABLE": 1,
+            "SCR_VM_I_COUNT": 1000000,
+            "SCR_USER1": 0,
+            "SCR_USER2": 19,
+            "SCR_USER3": -35.36322,
+            "SCR_USER4": 149.16525,
+            "SCR_USER5": 684.13,
+            "SCR_USER6": 0,
+        })
+        self.reboot_sitl()
+        self.wait_text("Loaded spiral mission creator", check_context=True)
+        count = (2506 + 2132 + 5204 - 4) // 15
+        self.set_parameter("SCR_USER1", count + 1)
+        self.wait_text("Failed to create WP %u" % count, check_context=True)
+        self.assert_parameter_value("MIS_TOTAL", count)
+        # Thirteen free bytes cannot hold even the smallest extension.
+        # Reject the replacement before modifying the original waypoint.
+        kind = mavutil.mavlink.MAV_MISSION_TYPE_MISSION
+        self.mav.mav.mission_write_partial_list_send(1, 1, 1, 1, kind)
+        request = self.assert_receive_message("MISSION_REQUEST")
+        if request.seq != 1 or request.mission_type != kind:
+            raise NotAchievedException("Unexpected partial request: %s" % request)
+        self.mav.mav.mission_item_int_send(
+            1, 1, 1, mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT,
+            mavutil.mavlink.MAV_CMD_NAV_LOITER_TURNS, 0, 1, 1.5, 0, -375.5, 0,
+            -353629380, 1491650850, 100, kind)
+        ack = self.assert_receive_message("MISSION_ACK")
+        if ack.type != mavutil.mavlink.MAV_MISSION_ERROR:
+            raise NotAchievedException("Expected full-storage rejection: %s" % ack)
+        self.wait_ready_to_arm()
+        self.reboot_sitl()
+        self.assert_parameter_value("MIS_TOTAL", count)
+        self.set_parameter("SCR_USER6", count)
+        self.wait_text("Compared spiral of size %u OK" % count, check_context=True)
+
     def SDCardWPTest(self):
         '''test BRD_SD_MISSION support'''
+        self.sdcard_wp_test(64, (65536 // 15) - 1)
+
+    def SDCardWPTestLarge(self):
+        '''test BRD_SD_MISSION support beyond 64k of storage'''
+        self.sdcard_wp_test(256, 16000)
+
+    def sdcard_wp_test(self, size_kb, count):
         spiral_script = "mission_spiral.lua"
 
         self.context_push()
         self.install_example_script_context(spiral_script)
         self.context_collect('STATUSTEXT')
         self.set_parameters({
-            "BRD_SD_MISSION" : 64,
+            "BRD_SD_MISSION" : size_kb,
             "SCR_ENABLE" : 1,
-            "SCR_VM_I_COUNT" : 1000000
+            "SCR_VM_I_COUNT" : max(1000000, count * 300)
             })
 
         self.wait_ready_to_arm()
@@ -7800,8 +7989,6 @@ return update()
             "SCR_USER4": 149.16525, # lon
             "SCR_USER5": 684.13, # alt
         })
-
-        count = (65536 // 15) - 1
 
         self.progress("Creating spiral mission of size %s" % count)
         self.set_parameter("SCR_USER1", count)
@@ -7818,6 +8005,51 @@ return update()
         self.progress("Checking spiral after reboot")
         self.set_parameter("SCR_USER6", count)
         self.wait_text("Compared spiral of size %u OK" % count, check_context=True)
+
+        if size_kb == 64:
+            # Grow the same legacy file, then exercise the final partial cache
+            # page and the first records whose byte offsets exceed UINT16_MAX.
+            self.set_parameter("SCR_USER6", 0)
+            self.set_parameter("BRD_SD_MISSION", 80)
+            self.context_clear_collection("STATUSTEXT")
+            self.reboot_sitl()
+            self.wait_text("Loaded spiral mission creator", check_context=True)
+            self.assert_parameter_value("MIS_TOTAL", count)
+            self.set_parameter("SCR_USER6", count)
+            self.wait_text("Compared spiral of size %u OK" % count, check_context=True)
+
+            count = (80 * 1024 - 4) // 15
+            self.set_parameter("SCR_USER6", 0)
+            self.set_parameter("SCR_USER1", count)
+            self.wait_text("Created spiral of size %u" % count, check_context=True)
+            self.assert_parameter_value("MIS_TOTAL", count)
+            self.context_clear_collection("STATUSTEXT")
+            self.reboot_sitl()
+            self.wait_text("Loaded spiral mission creator", check_context=True)
+            self.assert_parameter_value("MIS_TOTAL", count)
+            self.set_parameter("SCR_USER6", count)
+            self.wait_text("Compared spiral of size %u OK" % count, check_context=True)
+
+            # Simulate a newer firmware format. Restore the fixture before
+            # leaving so later tests can use this storage area.
+            with open("mission.stg", "rb") as f:
+                original = f.read()
+            if len(original) != 80 * 1024 or original[:4] != bytes.fromhex("ae650000"):
+                raise NotAchievedException("Unexpected mission size or legacy header")
+            for invalid in (b"NEXT" + original[4:], original[:-32]):
+                try:
+                    with open("mission.stg", "wb") as f:
+                        f.write(invalid)
+                    self.reboot_sitl()
+                    self.assert_parameter_value("MIS_TOTAL", 0)
+                    with open("mission.stg", "rb") as f:
+                        if f.read() != invalid:
+                            raise NotAchievedException("Invalid mission was modified")
+                finally:
+                    with open("mission.stg", "wb") as f:
+                        f.write(original)
+                self.reboot_sitl()
+                self.assert_parameter_value("MIS_TOTAL", count)
 
         self.context_pop()
         self.wait_ready_to_arm()
@@ -8611,13 +8843,24 @@ return update()
     def MAV_CMD_NAV_ALTITUDE_WAIT(self):
         '''test MAV_CMD_NAV_ALTITUDE_WAIT mission item, wiggling only'''
 
-        # Load a single waypoint
+        self.check_altitude_wait_wiggle(10)
+
+    def AltitudeWaitPrecision(self):
+        """Verify fractional altitude-wait timing from elevator cycles"""
+        # A wiggle takes about four seconds. Measure consecutive starts
+        # above that duration to distinguish 5.5 s from the 6 s fallback.
+        self.check_altitude_wait_wiggle(5.5, measure=True)
+
+    def check_altitude_wait_wiggle(self, interval, measure=False):
+        starts = []
+        if measure:
+            self.set_message_rate_hz(mavutil.mavlink.MAVLINK_MSG_ID_SERVO_OUTPUT_RAW, 20)
         self.upload_simple_relhome_mission([
             self.create_MISSION_ITEM_INT(
                 mavutil.mavlink.MAV_CMD_NAV_ALTITUDE_WAIT,
                 p1=1000, # 1000m alt threshold, this should not trigger
                 p2=10, # 10m/s descent rate, this should not trigger
-                p3=10 # servo wiggle every 10 seconds
+                p3=interval
             )
         ])
 
@@ -8636,6 +8879,11 @@ return update()
                     servo_wiggled[1] = True
                 if m.servo2_raw != 1500:
                     servo_wiggled[2] = True
+                    if measure and abs(m.servo2_raw - 1500) > 100:
+                        now = m.time_usec * 1.0e-6
+                        # Group both halves of the elevator movement.
+                        if not starts or now - starts[-1] > 3:
+                            starts.append(now)
                 if m.servo4_raw != 1500:
                     servo_wiggled[4] = True
 
@@ -8662,6 +8910,14 @@ return update()
             raise NotAchievedException("Not all servos have moved within the test frame")
 
         self.disarm_vehicle()
+        if measure:
+            if len(starts) < 5:
+                raise NotAchievedException("Too few elevator cycles %s" % starts)
+            # Skip the first cycle, which may already be in progress at arm.
+            period = (starts[-1] - starts[1]) / (len(starts) - 2)
+            self.progress("Measured altitude wait interval %.3f s" % period)
+            if abs(period - interval) > 0.25:
+                raise NotAchievedException("Unexpected wiggle interval %.3f s" % period)
 
     def WaypointPassBy(self):
         '''test NAV_WAYPOINT param3 (pass-by distance) and its interaction with param2'''
@@ -16872,6 +17128,9 @@ return update, 200
             self.FRSkyD,
             self.DEVO,
             self.loiter_inside_circle,
+            self.MissionConditionGate,
+            self.WaypointPrecision,
+            self.MAV_CMD_NAV_LOITER_TIME,
             self.MAV_CMD_NAV_LOITER_TURNS,
             self.WatchdogHome,
             self.Soaring,
@@ -16905,7 +17164,11 @@ return update, 200
             self.MidAirDisarmDisallowed,
             self.AerobaticsScripting,
             self.MANUAL_CONTROL,
+            self.MissionInternalCapacity,
+            self.MissionIndexFollowsEdits,
+            self.RTLWhileMissionIndexing,
             self.SDCardWPTest,
+            self.SDCardWPTestLarge,
             self.SagetechMXS,
             self.MAV_CMD_GUIDED_CHANGE_ALTITUDE,
             self.MAV_CMD_PREFLIGHT_CALIBRATION,
@@ -17012,6 +17275,7 @@ return update, 200
             self.RudderArmedTakeoffRequiresNeutralThrottle,
             self.MAV_CMD_DO_AUTOTUNE_ENABLE,
             self.MAV_CMD_NAV_ALTITUDE_WAIT,
+            self.AltitudeWaitPrecision,
             self.WaypointPassBy,
             self.MAV_CMD_NAV_CONTINUE_AND_CHANGE_ALT,
             self.InteractTest,

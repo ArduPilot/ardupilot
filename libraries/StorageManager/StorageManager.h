@@ -82,6 +82,11 @@ private:
     static const StorageArea layout[STORAGE_NUM_AREAS];
 };
 
+#ifndef AP_STORAGE_FILE_MAX_KB
+// largest microSD-backed storage file; the whole file is held in RAM
+#define AP_STORAGE_FILE_MAX_KB 512
+#endif
+
 /*
   A StorageAccess object allows access to one type of storage
 
@@ -94,34 +99,36 @@ public:
     StorageAccess(StorageManager::StorageType _type);
 
     // return total size of this accessor
-    uint16_t size(void) const { return total_size; }
+    uint32_t size(void) const { return total_size; }
 
     // base access via block functions
-    bool read_block(void *dst, uint16_t src, size_t n) const;
-    bool write_block(uint16_t dst, const void* src, size_t n) const;    
+    bool read_block(void *dst, uint32_t src, size_t n) const;
+    bool write_block(uint32_t dst, const void* src, size_t n) const;
 
     // helper functions
-    uint8_t  read_byte(uint16_t loc) const;
-    uint8_t  read_uint8(uint16_t loc) const { return read_byte(loc); }
-    uint16_t read_uint16(uint16_t loc) const;
-    uint32_t read_uint32(uint16_t loc) const;
-    float read_float(uint16_t loc) const;
+    uint8_t  read_byte(uint32_t loc) const;
+    uint8_t  read_uint8(uint32_t loc) const { return read_byte(loc); }
+    uint16_t read_uint16(uint32_t loc) const;
+    uint32_t read_uint32(uint32_t loc) const;
+    float read_float(uint32_t loc) const;
 
-    void write_byte(uint16_t loc, uint8_t value) const;
-    void write_uint8(uint16_t loc, uint8_t value) const { return write_byte(loc, value); }
-    void write_uint16(uint16_t loc, uint16_t value) const;
-    void write_uint32(uint16_t loc, uint32_t value) const;
-    void write_float(uint16_t loc, float value) const;
+    void write_byte(uint32_t loc, uint8_t value) const;
+    void write_uint8(uint32_t loc, uint8_t value) const { return write_byte(loc, value); }
+    void write_uint16(uint32_t loc, uint16_t value) const;
+    void write_uint32(uint32_t loc, uint32_t value) const;
+    void write_float(uint32_t loc, float value) const;
 
     // copy from one storage area to another
     bool copy_area(const StorageAccess &source) const;
+
+    bool sync() const;
 
     // attach a storage file from microSD
     bool attach_file(const char *fname, uint16_t size_kbyte);
 
 private:
     const StorageManager::StorageType type;
-    uint16_t total_size;
+    uint32_t total_size;
 
 #if AP_SDCARD_STORAGE_ENABLED
     /*
@@ -136,7 +143,8 @@ private:
         uint32_t last_clean_ms;
         uint32_t last_io_fail_ms;
         // each bit of the dirty mask covers 1k of data
-        uint64_t dirty_mask;
+        uint32_t *dirty_mask;
+        uint16_t dirty_words;
     } *file;
 
     void flush_file(void);

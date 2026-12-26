@@ -51,8 +51,98 @@ const AP_Param::GroupInfo AP_Mission::var_info[] = {
 
 extern const AP_HAL::HAL& hal;
 
+#if AP_MISSION_EXTENSIONS_ENABLED
+bool AP_Mission_Storage::Extension::valid(uint16_t command, uint16_t version) const
+{
+    if (version >= 6) {
+        switch (command) {
+        case MAV_CMD_NAV_LAND:
+        case MAV_CMD_NAV_TAKEOFF:
+            return isfinite(param1) && param1 >= 0 && param1 <= UINT16_MAX &&
+                   (is_zero(param3) || (is_equal(param3, 1.0f) && isfinite(param2) && isfinite(param4)));
+        case MAV_CMD_NAV_LOITER_UNLIM:
+        case MAV_CMD_NAV_LOITER_TO_ALT:
+            return isfinite(param1) && param1 >= 0 && param1 <= UINT16_MAX && isfinite(param3);
+        case MAV_CMD_DO_SET_ROI_LOCATION:
+        case MAV_CMD_DO_SET_ROI_NONE:
+        case MAV_CMD_SET_CAMERA_ZOOM:
+        case MAV_CMD_SET_CAMERA_FOCUS:
+        case MAV_CMD_VIDEO_START_CAPTURE:
+        case MAV_CMD_VIDEO_STOP_CAPTURE:
+            return isnan(param1) && is_zero(param3);
+        case MAV_CMD_DO_MOUNT_CONTROL:
+            // The last eight bytes are the two int32 coordinates.
+            return isfinite(param1) && isfinite(param3);
+        case MAV_CMD_NAV_VTOL_TAKEOFF:
+        case MAV_CMD_NAV_VTOL_LAND:
+        case MAV_CMD_DO_SET_ROI:
+            return isfinite(param1) && isfinite(param3);
+        case MAV_CMD_DO_SET_CAM_TRIGG_DIST:
+            return isfinite(param1) && (isnan(param3) || is_zero(param3));
+        case MAV_CMD_DO_GO_AROUND:
+        case MAV_CMD_DO_DIGICAM_CONTROL:
+        case MAV_CMD_DO_FENCE_ENABLE:
+        case MAV_CMD_DO_AUTOTUNE_ENABLE:
+        case MAV_CMD_DO_VTOL_TRANSITION:
+            return isfinite(param1) && is_zero(param3);
+        }
+    }
+    if (version >= 5 && isfinite(param1) && isfinite(param3) && is_zero(param3)) {
+        switch (command) {
+        case MAV_CMD_DO_GUIDED_LIMITS:
+        case MAV_CMD_DO_SET_RESUME_REPEAT_DIST:
+            return param1 >= 0 && param1 <= UINT16_MAX;
+        case MAV_CMD_NAV_ALTITUDE_WAIT:
+            return param1 >= 0 && param1 <= UINT8_MAX;
+        case MAV_CMD_DO_ENGINE_CONTROL:
+        case MAV_CMD_NAV_PAYLOAD_PLACE:
+            return param1 >= 0 && param1 <= 655.35f;
+        case MAV_CMD_DO_SET_ROI_WPNEXT_OFFSET:
+            return param1 >= -327.68f && param1 <= 327.67f;
+        }
+    }
+    if (version >= 4) {
+        switch (command) {
+        case MAV_CMD_NAV_SCRIPT_TIME:
+            return isfinite(param1) && param1 >= 0 && param1 <= 255 && param1 <= floorf(param1) &&
+                   isfinite(param2) && param2 >= 0 && param2 <= 255 && isfinite(param3) && isfinite(param4);
+        case MAV_CMD_NAV_ATTITUDE_TIME:
+            return isfinite(param1) && param1 >= 0 && param1 <= UINT16_MAX &&
+                   isfinite(param2) && fabsf(param2) <= 180 && isfinite(param3) && fabsf(param3) <= 90 &&
+                   isfinite(param4) && param4 >= -180 && param4 <= 360;
+        case MAV_CMD_DO_GIMBAL_MANAGER_PITCHYAW:
+            // Mode-only requests can omit both pairs. The mode flags
+            // live in the base record and are checked at upload.
+            return !isinf(param1) && !isinf(param2) && !isinf(param3) && !isinf(param4);
+        case MAV_CMD_NAV_SPLINE_WAYPOINT:
+        case MAV_CMD_NAV_LOITER_UNLIM:
+        case MAV_CMD_NAV_LOITER_TO_ALT:
+        case MAV_CMD_NAV_ARC_WAYPOINT:
+        case MAV_CMD_NAV_TAKEOFF:
+        case MAV_CMD_NAV_LAND:
+            return isfinite(param1) && param1 >= 0 && param1 <= UINT16_MAX && isfinite(param3) && is_zero(param3);
+        }
+    }
+    if (!isfinite(param1) || !isfinite(param3) || param1 < 0 || fabsf(param3) > UINT16_MAX) {
+        return false;
+    }
+    switch (command) {
+    case MAV_CMD_NAV_WAYPOINT:
+        return version >= 3 && param1 <= UINT16_MAX && isfinite(param2) && param2 >= 0 &&
+               param2 <= UINT16_MAX && !isinf(param4);
+    case MAV_CMD_NAV_LOITER_TURNS:
+        return param1 <= 255;
+    case MAV_CMD_NAV_LOITER_TIME:
+        return version >= 2 && param1 <= UINT16_MAX;
+    default:
+        return version >= 2 && command >= 256 && AP_Mission::cmd_has_location(command) &&
+               param1 >= 1 && param1 <= UINT16_MAX && param1 <= floorf(param1) && is_zero(param3);
+    }
+}
+#endif
+
 // storage object
-StorageAccess AP_Mission::_storage(StorageManager::StorageMission);
+AP_Mission_Storage AP_Mission::_storage;
 
 HAL_Semaphore AP_Mission::_rsem;
 
@@ -63,34 +153,39 @@ HAL_Semaphore AP_Mission::_rsem;
 /// init - initialises this library including checks the version in eeprom matches this library
 void AP_Mission::init()
 {
+    bool available = true;
 #if AP_SDCARD_STORAGE_ENABLED
-    // check for extra storage on microsd
-    const auto *bc = AP::boardConfig();
-    if (bc != nullptr) {
-        const auto size_kb = bc->get_sdcard_mission_kb();
-        if (size_kb > 0) {
-            _failed_sdcard_storage = !_storage.attach_file(AP_MISSION_SDCARD_FILENAME, size_kb);
-            if (_failed_sdcard_storage) {
-                // wipe mission if storage not available, but don't save. This allows sdcard error to be fixed and reboot
-                _cmd_total.set(0);
-            }
-        }
+    const uint16_t size_kb = AP_BoardConfig::get_sdcard_mission_kb();
+    if (size_kb > 0) {
+        available = _storage.attach_file(AP_MISSION_SDCARD_FILENAME, size_kb, _cmd_total.get());
     }
 #endif
-
-    // work out maximum index for our storage size
-    if (_storage.size() >= AP_MISSION_EEPROM_COMMAND_SIZE+4) {
-        _commands_max = (_storage.size()-4U) / AP_MISSION_EEPROM_COMMAND_SIZE;
+#if AP_MISSION_ATOMIC_UPLOAD
+    available = available && _storage.recover(_cmd_total);
+#endif
+#if AP_MISSION_PAGED_STORAGE && AP_MISSION_ATOMIC_UPLOAD
+    if (_storage.installing()) {
+        // recovery runs on the IO thread: the mission is unavailable until
+        // install_update() collects it
+        GCS_SEND_TEXT(MAV_SEVERITY_INFO, "Mission install resuming");
     }
-    if (_cmd_total.get() > _commands_max) {
-        // wipe mission if storage not available, but don't save. This allows sdcard error to be fixed and reboot
+#endif // AP_MISSION_PAGED_STORAGE && AP_MISSION_ATOMIC_UPLOAD
+    _commands_max = available && check_eeprom_version() ? _storage.capacity() : 0;
+    _index.reset();
+#if AP_SDCARD_STORAGE_ENABLED
+    _failed_sdcard_storage = size_kb > 0 && _commands_max == 0;
+#endif
+    if (_commands_max == 0 || _cmd_total.get() < 0 || _cmd_total.get() > _commands_max) {
+        // Leave the saved count intact so restoring the file or firmware works.
         _cmd_total.set(0);
+        GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "Mission storage unavailable");
     }
 
-
-    // check_eeprom_version - checks version of missions stored in eeprom matches this library
-    // command list will be cleared if they do not match
-    check_eeprom_version();
+#if AP_MISSION_EXTENSIONS_ENABLED
+    if (_commands_max > 0) {
+        _storage.load_extensions(_cmd_total.get());
+    }
+#endif
 
     // initialize the jump tracking array
     init_jump_tracking();
@@ -321,7 +416,29 @@ bool AP_Mission::clear()
     if (hal.util->get_soft_armed() && _flags.state == MISSION_RUNNING) {
         return false;
     }
+#if AP_MISSION_PAGED_STORAGE && AP_MISSION_ATOMIC_UPLOAD
+    if (_storage.staging()) {
+        return false;
+    }
+#endif // AP_MISSION_PAGED_STORAGE && AP_MISSION_ATOMIC_UPLOAD
 
+#if AP_MISSION_ATOMIC_UPLOAD && APM_BUILD_TYPE(APM_BUILD_ArduPlane)
+    // Clear a gated mission through the publisher so subsequent ordinary
+    // missions are readable by legacy firmware again.
+    WITH_SEMAPHORE(_rsem);
+    uint32_t version;
+    if (!_storage.read_version(version)) {
+        return false;
+    }
+    if (version == AP_Mission_Storage::GATE_VERSION) {
+        if (!_storage.commit(nullptr, 0, _cmd_total)) {
+            return false;
+        }
+        _storage.load_extensions(0);
+        _index.reset();
+        _last_change_time_ms = AP_HAL::millis();
+    }
+#endif
     // remove all commands
     truncate(0);
 
@@ -339,8 +456,20 @@ bool AP_Mission::clear()
 /// trucate - truncate any mission items beyond index
 void AP_Mission::truncate(uint16_t index)
 {
+    WITH_SEMAPHORE(_rsem);
+#if AP_MISSION_PAGED_STORAGE && AP_MISSION_ATOMIC_UPLOAD
+    if (_storage.staging()) {
+        return;
+    }
+#endif // AP_MISSION_PAGED_STORAGE && AP_MISSION_ATOMIC_UPLOAD
     if ((unsigned)_cmd_total > index) {
+#if AP_MISSION_EXTENSIONS_ENABLED
+        _storage.truncate(index);
+#endif
         _cmd_total.set_and_save(index);
+        if (index < _index.next()) {
+            _index.reset();
+        }
         _last_change_time_ms = AP_HAL::millis();
     }
 }
@@ -552,6 +681,9 @@ bool AP_Mission::add_cmd(Mission_Command& cmd)
     // Add home if its not already present
     if (_cmd_total < 1) {
         write_home_to_storage();
+        if (_cmd_total < 1) {
+            return false;
+        }
     }
 
     // attempt to write the command to storage
@@ -579,8 +711,7 @@ bool AP_Mission::replace_cmd(uint16_t index, const Mission_Command& cmd)
 
     // Writing index zero is not allowed, it must be home
     if (index == 0) {
-        // Really should be returning false in this case, but in order to not break things we return true
-        return true;
+        return _cmd_total > 0;
     }
 
     // attempt to write the command to storage
@@ -834,8 +965,7 @@ bool AP_Mission::set_item(uint16_t index, mavlink_mission_item_int_t& src_packet
         if (_cmd_total < 1) {
             write_home_to_storage();
         }
-        // Really should be returning false in this case, but in order to not break things we return true
-        return true;
+        return _cmd_total > 0;
     }
 
     // A request to set the 'next' item after the end is how we add an extra
@@ -877,10 +1007,37 @@ bool AP_Mission::get_item(uint16_t index, mavlink_mission_item_int_t& ret_packet
     return true;
 }
 
+// A command opts in only for optional fields with a free location bit.
+// In particular LOITER_TURNS owns both type-specific bits for scaling.
+// The third bit is only available on narrow IDs (wide IDs need it for p1).
+static constexpr uint8_t DEFAULT_PARAM4 = 1U << 0;
+static constexpr uint8_t DEFAULT_PARAM3 = 1U << 1;
+static constexpr uint8_t DEFAULT_PARAM2 = 1U << 2;
+#if AP_MISSION_EXTENSIONS_ENABLED
+static constexpr uint8_t LAND_ZERO_YAW = 1U << 1;
+#endif
+
+static uint8_t location_default_mask(uint16_t id)
+{
+    switch (id) {
+    case MAV_CMD_NAV_WAYPOINT:
+    case MAV_CMD_NAV_LOITER_UNLIM:
+    case MAV_CMD_NAV_LAND:
+    case MAV_CMD_NAV_TAKEOFF:
+    case MAV_CMD_NAV_VTOL_TAKEOFF:
+        return DEFAULT_PARAM4;
+    case MAV_CMD_NAV_VTOL_LAND:
+        return DEFAULT_PARAM3 | DEFAULT_PARAM4;
+    case MAV_CMD_NAV_ARC_WAYPOINT:
+        return DEFAULT_PARAM2 | DEFAULT_PARAM3 | DEFAULT_PARAM4;
+    default:
+        return 0;
+    }
+}
 
 struct PACKED Packed_Location_Option_Flags {
     uint8_t relative_alt : 1;           // 1 if altitude is relative to home
-    uint8_t unused1      : 1;           // unused flag (defined so that loiter_ccw uses the correct bit)
+    uint8_t extra        : 1;           // optional param2 for narrow IDs, required p1 for wide IDs
     uint8_t loiter_ccw   : 1;           // 0 if clockwise, 1 if counter clockwise
     uint8_t terrain_alt  : 1;           // this altitude is above terrain
     uint8_t origin_alt   : 1;           // this altitude is above ekf origin
@@ -935,34 +1092,38 @@ bool AP_Mission::read_cmd_from_storage(uint16_t index, Mission_Command& cmd) con
     // ensure all bytes of cmd are zeroed
     cmd = {};
 
-    // Find out proper location in memory by using the start_byte position + the index
-    // we can load a command, we don't process it yet
-    // read WP position
-    const uint16_t pos_in_storage = 4 + (index * AP_MISSION_EEPROM_COMMAND_SIZE);
-
+    AP_Mission_Storage::Record record;
+    if (!_storage.read(index, record)) {
+        return false;
+    }
     PackedContent packed_content {};
-
-    const uint8_t b1 = _storage.read_byte(pos_in_storage);
-    if (b1 == 0 || b1 == 1) {
-        cmd.id = _storage.read_uint16(pos_in_storage+1);
-        cmd.p1 = _storage.read_uint16(pos_in_storage+3);
-        _storage.read_block(packed_content.bytes, pos_in_storage+5, 10);
-        format_conversion(b1, cmd, packed_content);
+    cmd.id = record.id();
+    const bool wide_location = cmd.id >= 256 && stored_in_location(cmd.id);
+    if (wide_location) {
+        const AP_Mission_Storage::Extension *extra = nullptr;
+#if AP_MISSION_EXTENSIONS_ENABLED
+        AP_Mission_Storage::Extension value;
+        bool found;
+        if (!_storage.read_extension(index, record, value, found, cmd.altitude_bits)) {
+            return false;
+        }
+        if (found) {
+            extra = &value;
+        }
+#endif
+        if (!record.unpack_location16(cmd.p1, packed_content.bytes, extra)) {
+            return false;
+        }
+    } else if (record.extended()) {
+        cmd.p1 = record.p1();
+        memcpy(packed_content.bytes, record.bytes + 5, 10);
+        format_conversion(record.bytes[0], cmd, packed_content);
     } else {
-        cmd.id = b1;
-        cmd.p1 = _storage.read_uint16(pos_in_storage+1);
-        _storage.read_block(packed_content.bytes, pos_in_storage+3, 12);
+        cmd.p1 = record.p1();
+        memcpy(packed_content.bytes, record.bytes + 3, 12);
     }
 
     if (stored_in_location(cmd.id)) {
-#if CONFIG_HAL_BOARD == HAL_BOARD_SITL
-        // NOTE!  no 16-bit command may be stored_in_location as only
-        // 10 bytes are available for storage and lat/lon/alt required
-        // 4*sizeof(float) == 12 bytes of storage.
-        if (b1 == 0) {
-            AP_HAL::panic("May not store location for 16-bit commands");
-        }
-#endif
         // Location is not PACKED; field-wise copy it:
         cmd.content.location.relative_alt = packed_content.location.flags.relative_alt;
         cmd.content.location.loiter_ccw = packed_content.location.flags.loiter_ccw;
@@ -973,6 +1134,11 @@ bool AP_Mission::read_cmd_from_storage(uint16_t index, Mission_Command& cmd) con
         cmd.content.location.lat = packed_content.location.lat;
         cmd.content.location.lng = packed_content.location.lng;
 
+#if AP_MISSION_EXTENSIONS_ENABLED
+        if (!wide_location && packed_content.location.flags.extra && (location_default_mask(cmd.id) & DEFAULT_PARAM2)) {
+            cmd.type_specific_bits |= DEFAULT_PARAM2;
+        }
+#endif
         if (packed_content.location.flags.type_specific_bit_0) {
             cmd.type_specific_bits |= 1U << 0;
         }
@@ -987,6 +1153,11 @@ bool AP_Mission::read_cmd_from_storage(uint16_t index, Mission_Command& cmd) con
         memcpy((void *)&cmd.content, packed_content.bytes, 12);
     }
 
+#if AP_MISSION_EXTENSIONS_ENABLED
+    if (!wide_location && !_storage.read_extension(index, record, cmd.extension, cmd.has_extension, cmd.altitude_bits)) {
+        return false;
+    }
+#endif
     // set command's index to it's position in eeprom
     cmd.index = index;
 
@@ -1018,6 +1189,7 @@ bool AP_Mission::stored_in_location(uint16_t id)
     case MAV_CMD_NAV_VTOL_TAKEOFF:
     case MAV_CMD_NAV_VTOL_LAND:
     case MAV_CMD_NAV_PAYLOAD_PLACE:
+    case MAV_CMD_CONDITION_GATE:
     case MAV_CMD_NAV_FENCE_POLYGON_VERTEX_INCLUSION:
     case MAV_CMD_NAV_FENCE_POLYGON_VERTEX_EXCLUSION:
     case MAV_CMD_NAV_FENCE_CIRCLE_INCLUSION:
@@ -1031,18 +1203,8 @@ bool AP_Mission::stored_in_location(uint16_t id)
     }
 }
 
-/// write_cmd_to_storage - write a command to storage
-///     index is used to calculate the storage location
-///     true is returned if successful
-bool AP_Mission::write_cmd_to_storage(uint16_t index, const Mission_Command& cmd)
+AP_Mission_Storage::Record AP_Mission::pack_record(const Mission_Command &cmd)
 {
-    WITH_SEMAPHORE(_rsem);
-
-    // range check cmd's index
-    if (index >= num_commands_max()) {
-        return false;
-    }
-
     PackedContent packed {};
     if (stored_in_location(cmd.id)) {
         // Location is not PACKED; field-wise copy it:
@@ -1051,6 +1213,9 @@ bool AP_Mission::write_cmd_to_storage(uint16_t index, const Mission_Command& cmd
         packed.location.flags.terrain_alt = cmd.content.location.terrain_alt;
         packed.location.flags.origin_alt = cmd.content.location.origin_alt;
         packed.location.flags.loiter_xtrack = cmd.content.location.loiter_xtrack;
+#if AP_MISSION_EXTENSIONS_ENABLED
+        packed.location.flags.extra = (cmd.type_specific_bits & location_default_mask(cmd.id) & DEFAULT_PARAM2) != 0;
+#endif
         packed.location.flags.type_specific_bit_0 = (cmd.type_specific_bits & (1U<<0)) >> 0;
         packed.location.flags.type_specific_bit_1 = (cmd.type_specific_bits & (1U<<1)) >> 1;
         packed.location.alt = cmd.content.location.alt;
@@ -1063,28 +1228,97 @@ bool AP_Mission::write_cmd_to_storage(uint16_t index, const Mission_Command& cmd
         memcpy(packed.bytes, &cmd.content, 12);
     }
 
-    // calculate where in storage the command should be placed
-    uint16_t pos_in_storage = 4 + (index * AP_MISSION_EEPROM_COMMAND_SIZE);
-
-    if (cmd.id < 256) {
-        // for commands below 256 we store up to 12 bytes
-        _storage.write_byte(pos_in_storage, cmd.id);
-        _storage.write_uint16(pos_in_storage+1, cmd.p1);
-        _storage.write_block(pos_in_storage+3, packed.bytes, 12);
+    AP_Mission_Storage::Record record;
+    const bool wide_location = cmd.id >= 256 && stored_in_location(cmd.id);
+    if (wide_location) {
+        record.pack_location16(cmd.id, cmd.p1, packed.bytes);
     } else {
-        // if the command ID is above 256 we store a tag byte followed
-        // by the 16 bit command ID. The tag byte is 1 for commands
-        // where we have changed the storage format (see
-        // format_conversion), 0 otherwise
-        uint8_t tag_byte = 0;
-        if (cmd.id == MAV_CMD_NAV_SCRIPT_TIME ||
-            cmd.id == MAV_CMD_VIDEO_START_CAPTURE || cmd.id == MAV_CMD_VIDEO_STOP_CAPTURE) {
-            tag_byte = 1;
+        record.pack(cmd.id, cmd.p1, packed.bytes);
+    }
+    return record;
+}
+
+// reads commands for the mission index
+class AP_Mission::IndexReader : public AP_Mission_Index::Reader {
+public:
+    explicit IndexReader(const AP_Mission &mission) : _mission(mission) {}
+
+    bool read(uint16_t index, AP_Mission_Index::Item &item) const override
+    {
+        WITH_SEMAPHORE(_mission._rsem);
+        AP_Mission_Storage::Record record;
+        if (!_mission._storage.read(index, record)) {
+            return false;
         }
-        _storage.write_byte(pos_in_storage, tag_byte);
-        _storage.write_uint16(pos_in_storage+1, cmd.id);
-        _storage.write_uint16(pos_in_storage+3, cmd.p1);
-        _storage.write_block(pos_in_storage+5, packed.bytes, 10);
+        item = {};
+        item.id = record.id();
+        item.takeoff = _mission.is_takeoff_type_cmd(item.id);
+        if (stored_in_location(item.id)) {
+            Mission_Command cmd;
+            if (!_mission.read_cmd_from_storage(index, cmd)) {
+                return false;
+            }
+            item.has_location = true;
+            item.loc = cmd.content.location;
+        }
+        return true;
+    }
+
+private:
+    const AP_Mission &_mission;
+};
+
+/// write_cmd_to_storage - write a command to storage
+///     index is used to calculate the storage location
+///     true is returned if successful
+bool AP_Mission::write_cmd_to_storage(uint16_t index, const Mission_Command& cmd)
+{
+    WITH_SEMAPHORE(_rsem);
+
+    // Direct writers cannot publish the compatibility marker.
+    if (cmd.id == MAV_CMD_CONDITION_GATE) {
+        return false;
+    }
+    // range check cmd's index
+    if (index >= num_commands_max()) {
+        return false;
+    }
+#if AP_MISSION_PAGED_STORAGE && AP_MISSION_ATOMIC_UPLOAD
+    // a staged replacement would overwrite this edit, which would be acknowledged
+    if (index != 0 && _storage.staging()) {
+        return false;
+    }
+#endif // AP_MISSION_PAGED_STORAGE && AP_MISSION_ATOMIC_UPLOAD
+
+    // an indexed command is being replaced: remember what it was
+    const IndexReader reader {*this};
+    const bool indexed = index >= 1 && index < _index.next();
+    AP_Mission_Index::Item replaced {};
+    const bool have_replaced = indexed && reader.read(index, replaced);
+
+    const auto record = pack_record(cmd);
+    const bool wide_location = cmd.id >= 256 && stored_in_location(cmd.id);
+#if AP_MISSION_EXTENSIONS_ENABLED
+    const AP_Mission_Storage::Extension wide_param {float(cmd.p1), 0, 0, 0};
+    const auto *extension = cmd.has_extension ? &cmd.extension : nullptr;
+    if (wide_location) {
+        extension = cmd.p1 != 0 ? &wide_param : nullptr;
+    }
+    const bool stored = _storage.store(index, record, _cmd_total.get(), extension, cmd.wire_altitude_bits());
+#else
+    const bool stored = (!wide_location || cmd.p1 == 0) && _storage.write(index, record);
+#endif
+    if (!stored) {
+        return false;
+    }
+
+    if (indexed) {
+        AP_Mission_Index::Item written {};
+        if (have_replaced && reader.read(index, written)) {
+            _index.replace(reader, index, replaced, written);
+        } else {
+            _index.reset();
+        }
     }
 
     // remember when the mission last changed
@@ -1104,7 +1338,9 @@ void AP_Mission::write_home_to_storage()
     Mission_Command home_cmd = {};
     home_cmd.id = MAV_CMD_NAV_WAYPOINT;
     home_cmd.content.location = AP::ahrs().get_home();
-    write_cmd_to_storage(0,home_cmd);
+    if (!write_cmd_to_storage(0, home_cmd)) {
+        return;
+    }
 
     // Make sure command total reflects that home has been added
     if (_cmd_total < 1) {
@@ -1112,50 +1348,53 @@ void AP_Mission::write_home_to_storage()
     }
 }
 
+#if AP_MISSION_EXTENSIONS_ENABLED
+uint32_t AP_Mission::Mission_Command::wire_altitude_bits() const
+{
+    if (!altitude_bits || !AP_Mission::stored_in_location(id)) {
+        return 0;
+    }
+    // A script may edit the Location after reading a command. Never
+    // override a new centimetre altitude with the previous wire value.
+    float metres;
+    memcpy(&metres, &altitude_bits, sizeof(metres));
+    if (!isfinite(metres) || fabsf(metres) >= LOCATION_ALT_MAX_M ||
+        int32_t(metres * 100.0f) != content.location.alt) {
+        return 0;
+    }
+    return altitude_bits;
+}
+#endif
+
 MAV_MISSION_RESULT AP_Mission::sanity_check_params(const mavlink_mission_item_int_t& packet)
 {
-    uint8_t nan_mask;
-    switch (packet.command) {
-    case MAV_CMD_NAV_WAYPOINT:
-        nan_mask = ~(1 << 3); // param 4 can be nan
-        break;
-    case MAV_CMD_NAV_LOITER_UNLIM:
-        nan_mask = ~(1 << 3); // param 4 can be nan
-        break;
-    case MAV_CMD_NAV_LAND:
-        nan_mask = ~(1 << 3); // param 4 can be nan
-        break;
-    case MAV_CMD_NAV_TAKEOFF:
-        nan_mask = ~(1 << 3); // param 4 can be nan
-        break;
-    case MAV_CMD_NAV_ARC_WAYPOINT:
-        nan_mask = ~((1 << 1) | (1 << 2) | (1 << 3)); // param 2,3 & 4 can be nan
-        break;
-    case MAV_CMD_NAV_VTOL_TAKEOFF:
-        nan_mask = ~(1 << 3); // param 4 can be nan
-        break;
-    case MAV_CMD_NAV_VTOL_LAND:
-        nan_mask = ~((1 << 2) | (1 << 3)); // param 3 and 4 can be nan
-        break;
-    default:
-        nan_mask = 0xff;
-        break;
+#if AP_MISSION_EXTENSIONS_ENABLED
+    if (packet.command == MAV_CMD_DO_GIMBAL_MANAGER_PITCHYAW) {
+        // NaN means the angle or rate is unspecified. A complete pair
+        // is required below before accepting a motion command.
+        if (isinf(packet.param1)) {
+            return MAV_MISSION_INVALID_PARAM1;
+        }
+        if (isinf(packet.param2)) {
+            return MAV_MISSION_INVALID_PARAM2;
+        }
+        if (isinf(packet.param3)) {
+            return MAV_MISSION_INVALID_PARAM3;
+        }
+        return isinf(packet.param4) ? MAV_MISSION_INVALID_PARAM4 : MAV_MISSION_ACCEPTED;
     }
-
-    if (((nan_mask & (1 << 0)) && isnan(packet.param1)) ||
-        isinf(packet.param1)) {
+#endif
+    const uint8_t allowed = location_default_mask(packet.command);
+    if (!isfinite(packet.param1)) {
         return MAV_MISSION_INVALID_PARAM1;
     }
-    if (((nan_mask & (1 << 1)) && isnan(packet.param2)) ||
-        isinf(packet.param2)) {
+    if ((!(allowed & DEFAULT_PARAM2) && isnan(packet.param2)) || isinf(packet.param2)) {
         return MAV_MISSION_INVALID_PARAM2;
     }
-    if (((nan_mask & (1 << 2)) && isnan(packet.param3)) ||
-        isinf(packet.param3)) {
+    if ((!(allowed & DEFAULT_PARAM3) && isnan(packet.param3)) || isinf(packet.param3)) {
         return MAV_MISSION_INVALID_PARAM3;
     }
-    if (((nan_mask & (1 << 3)) && isnan(packet.param4)) ||
-        isinf(packet.param4)) {
+    if ((!(allowed & DEFAULT_PARAM4) && isnan(packet.param4)) || isinf(packet.param4)) {
         return MAV_MISSION_INVALID_PARAM4;
     }
     return MAV_MISSION_ACCEPTED;
@@ -1229,6 +1468,58 @@ MAV_MISSION_RESULT AP_Mission::mavlink_int_to_mission_cmd(const mavlink_mission_
         return param_check;
     }
 
+#if AP_MISSION_EXTENSIONS_ENABLED
+    // Keep the integer base for downgrade and add a block only if the
+    // magnitude would be truncated. Validate before narrowing to uint16.
+    // Compare exact float32 values after decoding the legacy field.
+    // A tiny positive timeout is distinct from the unlimited zero sentinel.
+    const auto preserve_scalar = [&cmd](float value, float legacy) {
+        if (value < legacy || value > legacy) {
+            cmd.extension = {value, 0, 0, 0};
+            cmd.has_extension = true;
+        }
+    };
+    // A legacy download multiplied by 100 can fall just below its
+    // integer value. Recover that exact representation before truncation.
+    const auto scaled_legacy = [](float value) -> int32_t {
+        const int32_t nearest = roundf(value * 100);
+        const float decoded = nearest * 0.01f;
+        if (value < decoded || value > decoded) {
+            return int32_t(value * 100);
+        }
+        return nearest;
+    };
+    float magnitude = 0;
+    switch (cmd.id) {
+    case MAV_CMD_NAV_LOITER_UNLIM:
+        magnitude = fabsf(packet.param3);
+        if (magnitude > UINT16_MAX) {
+            return MAV_MISSION_INVALID_PARAM3;
+        }
+        break;
+    case MAV_CMD_NAV_LOITER_TO_ALT:
+        magnitude = fabsf(packet.param2);
+        if (magnitude > UINT16_MAX) {
+            return MAV_MISSION_INVALID_PARAM2;
+        }
+        break;
+    case MAV_CMD_NAV_ARC_WAYPOINT:
+        magnitude = fabsf(packet.param1);
+        break;
+    case MAV_CMD_NAV_SPLINE_WAYPOINT:
+    case MAV_CMD_NAV_LAND:
+    case MAV_CMD_NAV_TAKEOFF:
+        magnitude = packet.param1;
+        break;
+    }
+    if (magnitude < 0 || magnitude > UINT16_MAX) {
+        return MAV_MISSION_INVALID_PARAM1;
+    }
+    if (magnitude > floorf(magnitude)) {
+        cmd.has_extension = true;
+        cmd.extension = {magnitude, 0, 0, 0};
+    }
+#endif
     // command specific conversions from mavlink packet to mission command
     switch (cmd.id) {
 
@@ -1237,6 +1528,39 @@ MAV_MISSION_RESULT AP_Mission::mavlink_int_to_mission_cmd(const mavlink_mission_
         return MAV_MISSION_INVALID;
 
     case MAV_CMD_NAV_WAYPOINT: {                        // MAV ID: 16
+#if AP_MISSION_EXTENSIONS_ENABLED
+        if (packet.param1 < 0 || packet.param1 > UINT16_MAX) {
+            return MAV_MISSION_INVALID_PARAM1;
+        }
+        if (packet.param2 < 0 || packet.param2 > UINT16_MAX) {
+            return MAV_MISSION_INVALID_PARAM2;
+        }
+        if (fabsf(packet.param3) > UINT16_MAX) {
+            return MAV_MISSION_INVALID_PARAM3;
+        }
+        // NaN requests the vehicle yaw default. Preserve it without a tail
+        // allocation even in a full mission of otherwise legacy waypoints.
+        const bool default_yaw = isnan(packet.param4);
+        AP_Mission_Storage::Extension legacy {};
+#if APM_BUILD_TYPE(APM_BUILD_ArduPlane)
+        // Plane implements a distance beyond the waypoint, not a signed orbit.
+        const uint16_t acceptance = MIN(255.0f, packet.param2);
+        const uint16_t passby = constrain_float(packet.param3, 0, 255);
+        cmd.p1 = acceptance | (passby << 8);
+        legacy.param2 = acceptance;
+        legacy.param3 = passby;
+#else
+        cmd.p1 = uint16_t(packet.param1);
+        legacy.param1 = cmd.p1;
+#endif
+        // Normalise signed zero for the exact comparison with legacy data.
+        const AP_Mission_Storage::Extension input {packet.param1 + 0.0f, packet.param3 + 0.0f,
+                                                  packet.param2 + 0.0f, default_yaw ? 0.0f : packet.param4 + 0.0f};
+        if (memcmp(&legacy, &input, sizeof(input)) != 0) {
+            cmd.has_extension = true;
+            cmd.extension = {packet.param1, packet.param3, packet.param2, packet.param4};
+        }
+#else
         /*
           the 15 byte limit means we can't fit both delay and radius
           in the cmd structure. When we expand the mission structure
@@ -1260,6 +1584,7 @@ MAV_MISSION_RESULT AP_Mission::mavlink_int_to_mission_cmd(const mavlink_mission_
         }
         cmd.p1 = (uint16_t)packet.param1;
 #endif
+#endif // AP_MISSION_EXTENSIONS_ENABLED
     }
     break;
 
@@ -1275,6 +1600,14 @@ MAV_MISSION_RESULT AP_Mission::mavlink_int_to_mission_cmd(const mavlink_mission_
         // Radii below 255m are stored in the top 8 bits as an 8-bit integer.
         // Radii above 255m are stored divided by 10 and a bit set in
         // storage so that on retrieval they are multiplied by 10
+#if AP_MISSION_EXTENSIONS_ENABLED
+        if (packet.param1 < 0 || packet.param1 > 255) {
+            return MAV_MISSION_INVALID_PARAM1;
+        }
+        if (fabsf(packet.param3) > UINT16_MAX) {
+            return MAV_MISSION_INVALID_PARAM3;
+        }
+#endif
         float param1_stored = packet.param1;
         if (param1_stored > 0 && param1_stored < 1) {
             param1_stored *= 256.0;
@@ -1290,15 +1623,45 @@ MAV_MISSION_RESULT AP_Mission::mavlink_int_to_mission_cmd(const mavlink_mission_
             cmd.type_specific_bits |= (1U << 0);
         }
         cmd.p1 |= (radius_m<<8);   // store radius in high byte of p1
+#if AP_MISSION_EXTENSIONS_ENABLED
+        // Compare the exact MAVLink float representation, including fractions
+        // too small for the legacy quantisation. Keep p1 intact for downgrade.
+        const AP_Mission_Storage::Extension legacy {cmd.get_loiter_turns(), cmd.get_loiter_radius_m(), 0, 0};
+        const AP_Mission_Storage::Extension input {packet.param1, abs_radius, 0, 0};
+        if (memcmp(&legacy, &input, sizeof(input)) != 0) {
+            cmd.has_extension = true;
+            cmd.extension = {packet.param1, packet.param3, 0, 0};
+        }
+#endif
         cmd.content.location.loiter_ccw = (packet.param3 < 0);
         cmd.content.location.loiter_xtrack = (packet.param4 > 0); // 0 to xtrack from center of waypoint, 1 to xtrack from tangent exit location
     }
     break;
 
     case MAV_CMD_NAV_LOITER_TIME:                       // MAV ID: 19
-        cmd.p1 = packet.param1;                         // loiter time in seconds uses all 16 bits, 8bit seconds is too small. No room for radius.
-        cmd.content.location.loiter_ccw = (packet.param3 < 0);
-        cmd.content.location.loiter_xtrack = (packet.param4 > 0); // 0 to xtrack from center of waypoint, 1 to xtrack from tangent exit location
+#if AP_MISSION_EXTENSIONS_ENABLED
+        if (packet.param1 < 0 || packet.param1 > UINT16_MAX) {
+            return MAV_MISSION_INVALID_PARAM1;
+        }
+        if (fabsf(packet.param3) > UINT16_MAX) {
+            return MAV_MISSION_INVALID_PARAM3;
+        }
+#endif
+        cmd.p1 = packet.param1;
+        cmd.content.location.loiter_ccw = packet.param3 < 0;
+        cmd.content.location.loiter_xtrack = packet.param4 > 0;
+#if AP_MISSION_EXTENSIONS_ENABLED
+        // The legacy record recovers only whole seconds and a direction
+        // marker (+1 or -1). Preserve all other radius values, including 0.
+        {
+            const AP_Mission_Storage::Extension legacy {float(cmd.p1), cmd.content.location.loiter_ccw ? -1.0f : 1.0f, 0, 0};
+            const AP_Mission_Storage::Extension input {packet.param1, packet.param3, 0, 0};
+            if (memcmp(&legacy, &input, sizeof(input)) != 0) {
+                cmd.has_extension = true;
+                cmd.extension = input;
+            }
+        }
+#endif
         break;
 
     case MAV_CMD_NAV_RETURN_TO_LAUNCH:                  // MAV ID: 20
@@ -1307,6 +1670,13 @@ MAV_MISSION_RESULT AP_Mission::mavlink_int_to_mission_cmd(const mavlink_mission_
     case MAV_CMD_NAV_LAND:                              // MAV ID: 21
         cmd.p1 = packet.param1;                         // abort target altitude(m)  (plane only)
         if (!isnan(packet.param4)) {
+#if AP_MISSION_EXTENSIONS_ENABLED
+            // Legacy LAND decodes every non-negative yaw as +1. Never
+            // compare an optional NaN with zero when FP traps are enabled.
+            if (is_zero(packet.param4)) {
+                cmd.type_specific_bits |= LAND_ZERO_YAW;
+            }
+#endif
             cmd.content.location.loiter_ccw = is_negative(packet.param4); // yaw direction, (plane deepstall only)
         }
         break;
@@ -1351,6 +1721,19 @@ MAV_MISSION_RESULT AP_Mission::mavlink_int_to_mission_cmd(const mavlink_mission_
         cmd.content.nav_delay.min_utc = packet.param3;// absolute time's min (utc)
         cmd.content.nav_delay.sec_utc = packet.param4; // absolute time's second (utc)
         break;
+
+#if AP_MISSION_ATOMIC_UPLOAD && APM_BUILD_TYPE(APM_BUILD_ArduPlane)
+    case MAV_CMD_CONDITION_GATE:
+        // Geometry zero is the plane perpendicular to the active leg.
+        if (fpclassify(packet.param1) != FP_ZERO) {
+            return MAV_MISSION_INVALID_PARAM1;
+        }
+        if (packet.param2 < 0 || packet.param2 > 1 || packet.param2 > floorf(packet.param2)) {
+            return MAV_MISSION_INVALID_PARAM2;
+        }
+        cmd.type_specific_bits = uint8_t(packet.param2);
+        break;
+#endif
 
     case MAV_CMD_CONDITION_DELAY:                       // MAV ID: 112
         cmd.content.delay.seconds = packet.param1;      // delay in seconds
@@ -1487,7 +1870,16 @@ MAV_MISSION_RESULT AP_Mission::mavlink_int_to_mission_cmd(const mavlink_mission_
 #endif
 
     case MAV_CMD_DO_GUIDED_LIMITS:                      // MAV ID: 222
+#if AP_MISSION_EXTENSIONS_ENABLED
+        if (packet.param1 < 0 || packet.param1 > UINT16_MAX) {
+            return MAV_MISSION_INVALID_PARAM1;
+        }
+        // Keep a positive limit on downgrade. Zero would disable it.
+        cmd.p1 = ceilf(packet.param1);
+        preserve_scalar(packet.param1, cmd.p1);
+#else
         cmd.p1 = packet.param1;                         // max time in seconds the external controller will be allowed to control the vehicle
+#endif
         cmd.content.guided_limits.alt_min = packet.param2;  // min alt below which the command will be aborted.  0 for no lower alt limit
         cmd.content.guided_limits.alt_max = packet.param3;  // max alt above which the command will be aborted.  0 for no upper alt limit
         cmd.content.guided_limits.horiz_max = packet.param4;// max horizontal distance the vehicle can move before the command will be aborted.  0 for no horizontal limit
@@ -1500,7 +1892,16 @@ MAV_MISSION_RESULT AP_Mission::mavlink_int_to_mission_cmd(const mavlink_mission_
     case MAV_CMD_NAV_ALTITUDE_WAIT:                     // MAV ID: 83
         cmd.content.altitude_wait.altitude = packet.param1;
         cmd.content.altitude_wait.descent_rate = packet.param2;
+#if AP_MISSION_EXTENSIONS_ENABLED
+        if (packet.param3 < 0 || packet.param3 > UINT8_MAX) {
+            return MAV_MISSION_INVALID_PARAM3;
+        }
+        // Keep a positive interval on downgrade. Zero would disable the wiggle.
+        preserve_scalar(packet.param3, ceilf(packet.param3));
+        cmd.content.altitude_wait.wiggle_time = ceilf(packet.param3);
+#else
         cmd.content.altitude_wait.wiggle_time = packet.param3;
+#endif
         break;
 
     case MAV_CMD_NAV_VTOL_TAKEOFF:
@@ -1521,13 +1922,31 @@ MAV_MISSION_RESULT AP_Mission::mavlink_int_to_mission_cmd(const mavlink_mission_
     case MAV_CMD_DO_ENGINE_CONTROL:
         cmd.content.do_engine_control.start_control = (packet.param1>0);
         cmd.content.do_engine_control.cold_start = (packet.param2>0);
+#if AP_MISSION_EXTENSIONS_ENABLED
+        if (packet.param3 < 0 || packet.param3 > 655.35f) {
+            return MAV_MISSION_INVALID_PARAM3;
+        }
+        // Keep a nonzero legacy limit even below one centimetre.
+        cmd.content.do_engine_control.height_delay_cm = packet.param3 > 0 ? MAX(1, scaled_legacy(packet.param3)) : 0;
+        preserve_scalar(packet.param3, cmd.content.do_engine_control.height_delay_cm * 0.01f);
+#else
         cmd.content.do_engine_control.height_delay_cm = packet.param3*100;
+#endif
         cmd.content.do_engine_control.allow_disarmed_start = (((uint32_t)packet.param4) & ENGINE_CONTROL_OPTIONS_ALLOW_START_WHILE_DISARMED) != 0;
         break;
 
 #if AP_MISSION_NAV_PAYLOAD_PLACE_ENABLED
     case MAV_CMD_NAV_PAYLOAD_PLACE:
+#if AP_MISSION_EXTENSIONS_ENABLED
+        if (packet.param1 < 0 || packet.param1 > 655.35f) {
+            return MAV_MISSION_INVALID_PARAM1;
+        }
+        // Keep a nonzero legacy limit even below one centimetre.
+        cmd.p1 = packet.param1 > 0 ? MAX(1, scaled_legacy(packet.param1)) : 0;
+        preserve_scalar(packet.param1, cmd.p1 * 0.01f);
+#else
         cmd.p1 = packet.param1*100; // copy max-descend parameter (m->cm)
+#endif
         break;
 #endif
 
@@ -1545,6 +1964,12 @@ MAV_MISSION_RESULT AP_Mission::mavlink_int_to_mission_cmd(const mavlink_mission_
         break;
 
     case MAV_CMD_DO_SET_RESUME_REPEAT_DIST:
+#if AP_MISSION_EXTENSIONS_ENABLED
+        if (packet.param1 < 0 || packet.param1 > UINT16_MAX) {
+            return MAV_MISSION_INVALID_PARAM1;
+        }
+        preserve_scalar(packet.param1, floorf(packet.param1));
+#endif
         cmd.p1 = packet.param1; // Resume repeat distance (m)
         break;
 
@@ -1561,16 +1986,53 @@ MAV_MISSION_RESULT AP_Mission::mavlink_int_to_mission_cmd(const mavlink_mission_
 
 #if AP_EXTERNAL_BINDING_ENABLED
     case MAV_CMD_NAV_SCRIPT_TIME:
+#if AP_MISSION_EXTENSIONS_ENABLED
+        if (packet.param1 < 0 || packet.param1 > 255 || packet.param1 > floorf(packet.param1)) {
+            return MAV_MISSION_INVALID_PARAM1;
+        }
+        if (packet.param2 < 0 || packet.param2 > 255) {
+            return MAV_MISSION_INVALID_PARAM2;
+        }
+        if (packet.x < INT16_MIN || packet.x > INT16_MAX) {
+            return MAV_MISSION_INVALID_PARAM5_X;
+        }
+        if (packet.y < INT16_MIN || packet.y > INT16_MAX) {
+            return MAV_MISSION_INVALID_PARAM6_Y;
+        }
+        // Do not turn a sub-second timeout into unlimited on downgrade.
+        cmd.content.nav_script_time.command = packet.param1;
+        cmd.content.nav_script_time.timeout_s = ceilf(packet.param2);
+        cmd.content.nav_script_time.arg1.set(constrain_float(packet.param3, -65504, 65504));
+        cmd.content.nav_script_time.arg2.set(constrain_float(packet.param4, -65504, 65504));
+#else
         cmd.content.nav_script_time.command = packet.param1;
         cmd.content.nav_script_time.timeout_s = packet.param2;
         cmd.content.nav_script_time.arg1.set(packet.param3);
         cmd.content.nav_script_time.arg2.set(packet.param4);
+#endif
         cmd.content.nav_script_time.arg3 = int16_t(packet.x);
         cmd.content.nav_script_time.arg4 = int16_t(packet.y);
         break;
 #endif
 
     case MAV_CMD_NAV_ATTITUDE_TIME:
+#if AP_MISSION_EXTENSIONS_ENABLED
+        if (packet.param1 < 0 || packet.param1 > UINT16_MAX) {
+            return MAV_MISSION_INVALID_PARAM1;
+        }
+        if (fabsf(packet.param2) > 180) {
+            return MAV_MISSION_INVALID_PARAM2;
+        }
+        if (fabsf(packet.param3) > 90) {
+            return MAV_MISSION_INVALID_PARAM3;
+        }
+        if (packet.param4 < -180 || packet.param4 > 360) {
+            return MAV_MISSION_INVALID_PARAM4;
+        }
+        if (packet.x < INT16_MIN || packet.x > INT16_MAX) {
+            return MAV_MISSION_INVALID_PARAM5_X;
+        }
+#endif
         cmd.content.nav_attitude_time.time_sec = constrain_float(packet.param1, 0, UINT16_MAX);
         cmd.content.nav_attitude_time.roll_deg = (fabsf(packet.param2) <= 180) ? packet.param2 : 0;
         cmd.content.nav_attitude_time.pitch_deg = (fabsf(packet.param3) <= 90) ? packet.param3 : 0;
@@ -1583,10 +2045,37 @@ MAV_MISSION_RESULT AP_Mission::mavlink_int_to_mission_cmd(const mavlink_mission_
         break;
 
     case MAV_CMD_DO_GIMBAL_MANAGER_PITCHYAW:
+#if AP_MISSION_EXTENSIONS_ENABLED
+        {
+            const bool angles = isfinite(packet.param1) && isfinite(packet.param2) &&
+                                fabsf(packet.param1) <= 90 && fabsf(packet.param2) <= 360;
+            const bool rates = isfinite(packet.param3) && isfinite(packet.param4);
+            if (packet.x < 0 || packet.x > UINT8_MAX) {
+                return MAV_MISSION_INVALID_PARAM5_X;
+            }
+            const bool mode_only = packet.x & (GIMBAL_MANAGER_FLAGS_RETRACT | GIMBAL_MANAGER_FLAGS_NEUTRAL);
+            if (!mode_only && !angles && !rates) {
+                return MAV_MISSION_INVALID;
+            }
+            // Out-of-range pitch selects legacy rate mode. Never cast NaN
+            // or an unbounded rate directly to an integer.
+            auto &g = cmd.content.gimbal_manager_pitchyaw;
+            // Preserve integer rate-mode sentinels verbatim. If truncation
+            // would accidentally select angle mode, force invalid pitch.
+            g.pitch_angle_deg = isfinite(packet.param1) ? int8_t(constrain_float(packet.param1, -128, 127)) : 127;
+            g.yaw_angle_deg = isfinite(packet.param2) ? int16_t(constrain_float(packet.param2, INT16_MIN, INT16_MAX)) : 0;
+            if (!angles && abs(int(g.pitch_angle_deg)) <= 90 && abs(int(g.yaw_angle_deg)) <= 360) {
+                g.pitch_angle_deg = 127;
+            }
+            g.pitch_rate_degs = rates ? int8_t(constrain_float(packet.param3, -128, 127)) : 0;
+            g.yaw_rate_degs = rates ? int8_t(constrain_float(packet.param4, -128, 127)) : 0;
+        }
+#else
         cmd.content.gimbal_manager_pitchyaw.pitch_angle_deg = packet.param1;
         cmd.content.gimbal_manager_pitchyaw.yaw_angle_deg = packet.param2;
         cmd.content.gimbal_manager_pitchyaw.pitch_rate_degs = packet.param3;
         cmd.content.gimbal_manager_pitchyaw.yaw_rate_degs = packet.param4;
+#endif
         cmd.content.gimbal_manager_pitchyaw.flags = packet.x;
         cmd.content.gimbal_manager_pitchyaw.gimbal_id = packet.z;
         break;
@@ -1642,10 +2131,24 @@ MAV_MISSION_RESULT AP_Mission::mavlink_int_to_mission_cmd(const mavlink_mission_
 
 #if AP_MISSION_MAV_CMD_DO_SET_ROI_WPNEXT_OFFSET_ENABLED
     case MAV_CMD_DO_SET_ROI_WPNEXT_OFFSET:
+#if AP_MISSION_EXTENSIONS_ENABLED
+        if (packet.x < -327 || packet.x > 327) {
+            return MAV_MISSION_INVALID_PARAM5_X;
+        }
+        if (packet.y < -327 || packet.y > 327) {
+            return MAV_MISSION_INVALID_PARAM6_Y;
+        }
+        if (!isfinite(packet.z) || packet.z < -327.68f || packet.z > 327.67f) {
+            return MAV_MISSION_INVALID_PARAM7;
+        }
+        cmd.content.wpnext_offset.yaw_offset_cd = scaled_legacy(packet.z);
+        preserve_scalar(packet.z, cmd.content.wpnext_offset.yaw_offset_cd * 0.01f);
+#else
+        cmd.content.wpnext_offset.yaw_offset_cd = packet.z * 100;
+#endif
         cmd.content.wpnext_offset.gimbal_id = packet.param1;
         cmd.content.wpnext_offset.roll_offset_cd = packet.y * 100;
         cmd.content.wpnext_offset.pitch_offset_cd = packet.x * 100;
-        cmd.content.wpnext_offset.yaw_offset_cd = packet.z * 100;
         break;
 #endif  // AP_MISSION_MAV_CMD_DO_SET_ROI_WPNEXT_OFFSET_ENABLED
 
@@ -1654,8 +2157,113 @@ MAV_MISSION_RESULT AP_Mission::mavlink_int_to_mission_cmd(const mavlink_mission_
         return MAV_MISSION_UNSUPPORTED;
     }
 
+#if AP_MISSION_EXTENSIONS_ENABLED
+    // Preserve fields that the vehicle does not execute. Keep selectors
+    // normalised in the base record for the existing device handlers.
+    const auto preserve_pair = [&cmd](float first, float second) {
+        if (fpclassify(first) != FP_ZERO || fpclassify(second) != FP_ZERO) {
+            cmd.extension = {first, second, 0, 0};
+            cmd.has_extension = true;
+        }
+    };
+    const auto optional_value = [](float value) { return isnan(value) ? 0.0f : value; };
+    switch (cmd.id) {
+    case MAV_CMD_NAV_LAND:
+    case MAV_CMD_NAV_TAKEOFF: {
+        const bool land = cmd.id == MAV_CMD_NAV_LAND;
+        const float option = land ? packet.param2 : packet.param3;
+        const float yaw = optional_value(packet.param4);
+        const float base_yaw = land && !is_zero(yaw) ? (yaw < 0 ? -1.0f : 1.0f) : 0.0f;
+        if (fpclassify(option) != FP_ZERO || yaw < base_yaw || yaw > base_yaw) {
+            cmd.extension = {packet.param1, 1, option, yaw};
+            cmd.has_extension = true;
+        }
+        break;
+    }
+    case MAV_CMD_NAV_LOITER_UNLIM:
+    case MAV_CMD_NAV_LOITER_TO_ALT: {
+        const float other = cmd.id == MAV_CMD_NAV_LOITER_UNLIM ? optional_value(packet.param4) : packet.param1;
+        if (fpclassify(other) != FP_ZERO) {
+            cmd.extension = {magnitude, other, 0, 0};
+            cmd.has_extension = true;
+        }
+        break;
+    }
+    case MAV_CMD_NAV_VTOL_TAKEOFF:
+        preserve_pair(packet.param2, optional_value(packet.param4));
+        break;
+    case MAV_CMD_NAV_VTOL_LAND:
+        preserve_pair(optional_value(packet.param3), optional_value(packet.param4));
+        break;
+    case MAV_CMD_DO_SET_ROI:
+        preserve_pair(packet.param2, packet.param3);
+        break;
+    case MAV_CMD_DO_GO_AROUND:
+        preserve_scalar(packet.param1, 0);
+        break;
+    case MAV_CMD_DO_SET_CAM_TRIGG_DIST:
+        preserve_pair(packet.param2, isnan(input_packet.param4) ? NAN : 0);
+        break;
+    case MAV_CMD_DO_FENCE_ENABLE:
+    case MAV_CMD_DO_AUTOTUNE_ENABLE:
+    case MAV_CMD_DO_VTOL_TRANSITION:
+        preserve_scalar(packet.param2, 0);
+        break;
+    case MAV_CMD_DO_DIGICAM_CONTROL:
+        if (isfinite(packet.z)) {
+            preserve_scalar(packet.z, 0);
+        }
+        break;
+    case MAV_CMD_DO_MOUNT_CONTROL:
+        if (isfinite(packet.z) && (fpclassify(packet.param4) != FP_ZERO || packet.x != 0 || packet.y != 0 ||
+                                   packet.z < float(MAV_MOUNT_MODE_MAVLINK_TARGETING) ||
+                                   packet.z > float(MAV_MOUNT_MODE_MAVLINK_TARGETING))) {
+            cmd.extension = {packet.param4, packet.z, 0, 0};
+            memcpy(&cmd.extension.param2, &packet.x, sizeof(packet.x));
+            memcpy(&cmd.extension.param4, &packet.y, sizeof(packet.y));
+            cmd.has_extension = true;
+        }
+        break;
+    case MAV_CMD_DO_SET_ROI_LOCATION:
+    case MAV_CMD_DO_SET_ROI_NONE:
+    case MAV_CMD_SET_CAMERA_ZOOM:
+    case MAV_CMD_SET_CAMERA_FOCUS:
+    case MAV_CMD_VIDEO_START_CAPTURE:
+    case MAV_CMD_VIDEO_STOP_CAPTURE:
+        if (isnan(input_packet.param1) || isnan(input_packet.param2) || isnan(input_packet.param3)) {
+            cmd.extension = {NAN, 0, 0, 0};
+            cmd.has_extension = true;
+        }
+        break;
+    }
+    // Compare against this vehicle's actual legacy decoder, including
+    // float16 rounding, integer truncation and gimbal mode sentinels.
+    if (cmd.id == MAV_CMD_NAV_SCRIPT_TIME || cmd.id == MAV_CMD_NAV_ATTITUDE_TIME ||
+        cmd.id == MAV_CMD_DO_GIMBAL_MANAGER_PITCHYAW) {
+        mavlink_mission_item_int_t base {};
+        if (!mission_cmd_to_mavlink_int(cmd, base)) {
+            return MAV_MISSION_ERROR;
+        }
+        const AP_Mission_Storage::Extension legacy {base.param1, base.param3, base.param2, base.param4};
+        // Integer zero represents either sign of zero. Preserve every
+        // nonzero float, even when it is smaller than FLT_EPSILON.
+        const auto canonical = [](float v) { return fpclassify(v) == FP_ZERO ? 0.0f : v; };
+        const AP_Mission_Storage::Extension input {canonical(packet.param1), canonical(packet.param3),
+                                                   canonical(packet.param2), canonical(packet.param4)};
+        if (memcmp(&legacy, &input, sizeof(input)) != 0) {
+            cmd.extension = input;
+            cmd.has_extension = true;
+        }
+    }
+#endif
     // copy location from mavlink to command
     if (stored_in_location(cmd.id)) {
+#if AP_MISSION_EXTENSIONS_ENABLED
+        const uint8_t defaults = (isnan(packet.param2) ? DEFAULT_PARAM2 : 0) |
+                                 (isnan(packet.param3) ? DEFAULT_PARAM3 : 0) |
+                                 (isnan(packet.param4) ? DEFAULT_PARAM4 : 0);
+        cmd.type_specific_bits |= defaults & location_default_mask(cmd.id);
+#endif
 
         // sanity check location
         if (!check_lat(packet.x)) {
@@ -1671,8 +2279,7 @@ MAV_MISSION_RESULT AP_Mission::mavlink_int_to_mission_cmd(const mavlink_mission_
         cmd.content.location.lat = packet.x;
         cmd.content.location.lng = packet.y;
 
-        cmd.content.location.alt = packet.z * 100.0f;       // convert packet's alt (m) to cmd alt (cm)
-
+        Location::AltFrame frame;
         switch (packet.frame) {
 
         case MAV_FRAME_MISSION:
@@ -1680,14 +2287,14 @@ MAV_MISSION_RESULT AP_Mission::mavlink_int_to_mission_cmd(const mavlink_mission_
 #if AP_MISSION_GLOBAL_INT_FRAMES_ENABLED
         case MAV_FRAME_GLOBAL_INT:
 #endif  // AP_MISSION_GLOBAL_INT_FRAMES_ENABLED
-            cmd.content.location.relative_alt = 0;
+            frame = Location::AltFrame::ABSOLUTE;
             break;
 
         case MAV_FRAME_GLOBAL_RELATIVE_ALT:
 #if AP_MISSION_GLOBAL_INT_FRAMES_ENABLED
         case MAV_FRAME_GLOBAL_RELATIVE_ALT_INT:
 #endif  // AP_MISSION_GLOBAL_INT_FRAMES_ENABLED
-            cmd.content.location.relative_alt = 1;
+            frame = Location::AltFrame::ABOVE_HOME;
             break;
 
 #if AP_TERRAIN_AVAILABLE
@@ -1695,17 +2302,20 @@ MAV_MISSION_RESULT AP_Mission::mavlink_int_to_mission_cmd(const mavlink_mission_
 #if AP_MISSION_GLOBAL_INT_FRAMES_ENABLED
         case MAV_FRAME_GLOBAL_TERRAIN_ALT_INT:
 #endif  // AP_MISSION_GLOBAL_INT_FRAMES_ENABLED
-            // we mark it as a relative altitude, as it doesn't have
-            // home alt added
-            cmd.content.location.relative_alt = 1;
-            // mark altitude as above terrain, not above home
-            cmd.content.location.terrain_alt = 1;
+            frame = Location::AltFrame::ABOVE_TERRAIN;
             break;
 #endif
 
         default:
             return MAV_MISSION_UNSUPPORTED_FRAME;
         }
+        cmd.content.location.set_alt_m(packet.z, frame);
+#if AP_MISSION_EXTENSIONS_ENABLED
+        const float legacy_m = cmd.content.location.alt * 0.01f;
+        if (memcmp(&packet.z, &legacy_m, sizeof(legacy_m)) != 0) {
+            memcpy(&cmd.altitude_bits, &packet.z, sizeof(packet.z));
+        }
+#endif
     }
 
     // if we got this far then it must have been successful
@@ -1825,37 +2435,40 @@ bool AP_Mission::mission_cmd_to_mavlink_int(const AP_Mission::Mission_Command& c
         // delay at waypoint in seconds
         packet.param1 = cmd.p1;
 #endif
+#if AP_MISSION_EXTENSIONS_ENABLED
+        if (cmd.has_extension) {
+            packet.param1 = cmd.extension.param1;
+            packet.param2 = cmd.extension.param2;
+            packet.param3 = cmd.extension.param3;
+            packet.param4 = cmd.extension.param4;
+        }
+#endif
         break;
 
     case MAV_CMD_NAV_LOITER_UNLIM:                      // MAV ID: 17
-        packet.param3 = (float)cmd.p1;
+        packet.param3 = (float)cmd.precise_p1();
         if (cmd.content.location.loiter_ccw) {
             packet.param3 *= -1;
         }
         break;
 
     case MAV_CMD_NAV_LOITER_TURNS:                      // MAV ID: 18
-        packet.param1 = LOWBYTE(cmd.p1);                // number of times to circle is held in low byte of p1
-        packet.param3 = HIGHBYTE(cmd.p1);               // radius is held in high byte of p1
+        packet.param1 = cmd.get_loiter_turns();
+        packet.param3 = cmd.get_loiter_radius_m();
         if (cmd.content.location.loiter_ccw) {
             packet.param3 = -packet.param3;
-        }
-        if (cmd.type_specific_bits & (1U<<0)) {
-            packet.param3 *= 10;
-        }
-        if (cmd.type_specific_bits & (1U<<1)) {
-            packet.param1 /= 256.0;
         }
         packet.param4 = cmd.content.location.loiter_xtrack; // 0 to xtrack from center of waypoint, 1 to xtrack from tangent exit location
         break;
 
     case MAV_CMD_NAV_LOITER_TIME:                       // MAV ID: 19
-        packet.param1 = cmd.p1;                         // loiter time in seconds
-        if (cmd.content.location.loiter_ccw) {
-            packet.param3 = -1;
-        } else {
-            packet.param3 = 1;
+        packet.param1 = cmd.get_loiter_time_s();
+        packet.param3 = cmd.content.location.loiter_ccw ? -1.0f : 1.0f;
+#if AP_MISSION_EXTENSIONS_ENABLED
+        if (cmd.has_extension) {
+            packet.param3 = cmd.extension.param3;
         }
+#endif
         packet.param4 = cmd.content.location.loiter_xtrack; // 0 to xtrack from center of waypoint, 1 to xtrack from tangent exit location
         break;
 
@@ -1863,12 +2476,17 @@ bool AP_Mission::mission_cmd_to_mavlink_int(const AP_Mission::Mission_Command& c
         break;
 
     case MAV_CMD_NAV_LAND:                              // MAV ID: 21
-        packet.param1 = cmd.p1;                        // abort target altitude(m)  (plane only)
+        packet.param1 = cmd.precise_p1();                        // abort target altitude(m)  (plane only)
         packet.param4 = cmd.content.location.loiter_ccw ? -1 : 1; // yaw direction, (plane deepstall only)
+#if AP_MISSION_EXTENSIONS_ENABLED
+        if (cmd.type_specific_bits & LAND_ZERO_YAW) {
+            packet.param4 = 0;
+        }
+#endif
         break;
 
     case MAV_CMD_NAV_TAKEOFF:                           // MAV ID: 22
-        packet.param1 = cmd.p1;                         // minimum pitch (plane only)
+        packet.param1 = cmd.precise_p1();                         // minimum pitch (plane only)
         break;
 
     case MAV_CMD_NAV_CONTINUE_AND_CHANGE_ALT:           // MAV ID: 30
@@ -1879,7 +2497,7 @@ bool AP_Mission::mission_cmd_to_mavlink_int(const AP_Mission::Mission_Command& c
         break;
 
     case MAV_CMD_NAV_LOITER_TO_ALT:                     // MAV ID: 31
-        packet.param2 = cmd.p1;                        // loiter radius(m)
+        packet.param2 = cmd.precise_p1();                        // loiter radius(m)
         if (cmd.content.location.loiter_ccw) {
             packet.param2 = -packet.param2;
         }
@@ -1888,11 +2506,11 @@ bool AP_Mission::mission_cmd_to_mavlink_int(const AP_Mission::Mission_Command& c
 
     case MAV_CMD_NAV_ARC_WAYPOINT: {                    // MAV ID: 36
         const float sign = cmd.content.location.loiter_ccw == 0 ? 1.0 : -1.0; // Mavlink command specifies positiive is CW
-        packet.param1 = float(cmd.p1) * sign;
+        packet.param1 = float(cmd.precise_p1()) * sign;
         break;
     }
     case MAV_CMD_NAV_SPLINE_WAYPOINT:                   // MAV ID: 82
-        packet.param1 = cmd.p1;                         // delay at waypoint in seconds
+        packet.param1 = cmd.precise_p1();                         // delay at waypoint in seconds
         break;
 
     case MAV_CMD_NAV_GUIDED_ENABLE:                     // MAV ID: 92
@@ -1905,6 +2523,12 @@ bool AP_Mission::mission_cmd_to_mavlink_int(const AP_Mission::Mission_Command& c
         packet.param3 = cmd.content.nav_delay.min_utc; // absolute time's hour (utc)
         packet.param4 = cmd.content.nav_delay.sec_utc; // absolute time's min (utc)
         break;
+
+#if AP_MISSION_ATOMIC_UPLOAD && APM_BUILD_TYPE(APM_BUILD_ArduPlane)
+    case MAV_CMD_CONDITION_GATE:
+        packet.param2 = cmd.type_specific_bits & 1U;
+        break;
+#endif
 
     case MAV_CMD_CONDITION_DELAY:                       // MAV ID: 112
         packet.param1 = cmd.content.delay.seconds;      // delay in seconds
@@ -2045,7 +2669,7 @@ bool AP_Mission::mission_cmd_to_mavlink_int(const AP_Mission::Mission_Command& c
 #endif
 
     case MAV_CMD_DO_GUIDED_LIMITS:                      // MAV ID: 222
-        packet.param1 = cmd.p1;                         // max time in seconds the external controller will be allowed to control the vehicle
+        packet.param1 = cmd.precise_p1();                         // max time in seconds the external controller will be allowed to control the vehicle
         packet.param2 = cmd.content.guided_limits.alt_min;  // min alt below which the command will be aborted.  0 for no lower alt limit
         packet.param3 = cmd.content.guided_limits.alt_max;  // max alt above which the command will be aborted.  0 for no upper alt limit
         packet.param4 = cmd.content.guided_limits.horiz_max;// max horizontal distance the vehicle can move before the command will be aborted.  0 for no horizontal limit
@@ -2062,7 +2686,7 @@ bool AP_Mission::mission_cmd_to_mavlink_int(const AP_Mission::Mission_Command& c
     case MAV_CMD_NAV_ALTITUDE_WAIT:                     // MAV ID: 83
         packet.param1 = cmd.content.altitude_wait.altitude;
         packet.param2 = cmd.content.altitude_wait.descent_rate;
-        packet.param3 = cmd.content.altitude_wait.wiggle_time;
+        packet.param3 = cmd.precise_scalar(cmd.content.altitude_wait.wiggle_time);
         break;
 
     case MAV_CMD_NAV_VTOL_TAKEOFF:
@@ -2079,7 +2703,7 @@ bool AP_Mission::mission_cmd_to_mavlink_int(const AP_Mission::Mission_Command& c
     case MAV_CMD_DO_ENGINE_CONTROL:
         packet.param1 = cmd.content.do_engine_control.start_control?1:0;
         packet.param2 = cmd.content.do_engine_control.cold_start?1:0;
-        packet.param3 = cmd.content.do_engine_control.height_delay_cm*0.01f;
+        packet.param3 = cmd.precise_scalar(cmd.content.do_engine_control.height_delay_cm * 0.01f);
         if (cmd.content.do_engine_control.allow_disarmed_start) {
             packet.param4 = ENGINE_CONTROL_OPTIONS_ALLOW_START_WHILE_DISARMED;
         }
@@ -2087,7 +2711,7 @@ bool AP_Mission::mission_cmd_to_mavlink_int(const AP_Mission::Mission_Command& c
 
 #if AP_MISSION_NAV_PAYLOAD_PLACE_ENABLED
     case MAV_CMD_NAV_PAYLOAD_PLACE:
-        packet.param1 = cmd.p1*0.01f; // copy max-descend parameter (cm->m)
+        packet.param1 = cmd.payload_descent_m();
         break;
 #endif
 
@@ -2105,7 +2729,7 @@ bool AP_Mission::mission_cmd_to_mavlink_int(const AP_Mission::Mission_Command& c
         break;
 
     case MAV_CMD_DO_SET_RESUME_REPEAT_DIST:
-        packet.param1 = cmd.p1; // Resume repeat distance (m)
+        packet.param1 = cmd.precise_p1(); // Resume repeat distance (m)
         break;
 
     case MAV_CMD_DO_SEND_SCRIPT_MESSAGE:
@@ -2192,7 +2816,7 @@ bool AP_Mission::mission_cmd_to_mavlink_int(const AP_Mission::Mission_Command& c
         packet.param1 = cmd.content.wpnext_offset.gimbal_id;
         packet.y = cmd.content.wpnext_offset.roll_offset_cd * 0.01;
         packet.x = cmd.content.wpnext_offset.pitch_offset_cd * 0.01;
-        packet.z = cmd.content.wpnext_offset.yaw_offset_cd * 0.01;
+        packet.z = cmd.precise_scalar(cmd.content.wpnext_offset.yaw_offset_cd * 0.01f);
         break;
 #endif  // AP_MISSION_MAV_CMD_DO_SET_ROI_WPNEXT_OFFSET_ENABLED
 
@@ -2201,12 +2825,104 @@ bool AP_Mission::mission_cmd_to_mavlink_int(const AP_Mission::Mission_Command& c
         return false;
     }
 
+#if AP_MISSION_EXTENSIONS_ENABLED
+    if (cmd.has_extension) {
+        const auto &ext = cmd.extension;
+        switch (cmd.id) {
+        case MAV_CMD_NAV_TAKEOFF:
+        case MAV_CMD_NAV_LAND:
+            if (!is_zero(ext.param3)) {
+                if (cmd.id == MAV_CMD_NAV_LAND) {
+                    packet.param2 = ext.param2;
+                } else {
+                    packet.param3 = ext.param2;
+                }
+                packet.param4 = ext.param4;
+            }
+            break;
+        case MAV_CMD_NAV_LOITER_UNLIM:
+            packet.param4 = ext.param3;
+            break;
+        case MAV_CMD_NAV_LOITER_TO_ALT:
+            packet.param1 = ext.param3;
+            break;
+        case MAV_CMD_NAV_VTOL_TAKEOFF:
+            packet.param2 = ext.param1;
+            packet.param4 = ext.param3;
+            break;
+        case MAV_CMD_NAV_VTOL_LAND:
+            packet.param3 = ext.param1;
+            packet.param4 = ext.param3;
+            break;
+        case MAV_CMD_DO_SET_ROI:
+            packet.param2 = ext.param1;
+            packet.param3 = ext.param3;
+            break;
+        case MAV_CMD_DO_GO_AROUND:
+        case MAV_CMD_DO_SET_ROI_LOCATION:
+        case MAV_CMD_DO_SET_ROI_NONE:
+            packet.param1 = ext.param1;
+            break;
+        case MAV_CMD_DO_SET_CAM_TRIGG_DIST:
+            packet.param2 = ext.param1;
+            if (isnan(ext.param3)) {
+                packet.param4 = NAN;
+            }
+            break;
+        case MAV_CMD_DO_FENCE_ENABLE:
+        case MAV_CMD_DO_AUTOTUNE_ENABLE:
+        case MAV_CMD_DO_VTOL_TRANSITION:
+        case MAV_CMD_VIDEO_STOP_CAPTURE:
+            packet.param2 = ext.param1;
+            break;
+        case MAV_CMD_SET_CAMERA_ZOOM:
+        case MAV_CMD_SET_CAMERA_FOCUS:
+        case MAV_CMD_VIDEO_START_CAPTURE:
+            packet.param3 = ext.param1;
+            break;
+        case MAV_CMD_DO_DIGICAM_CONTROL:
+            packet.z = ext.param1;
+            break;
+        case MAV_CMD_DO_MOUNT_CONTROL:
+            packet.param4 = ext.param1;
+            packet.z = ext.param3;
+            memcpy(&packet.x, &ext.param2, sizeof(packet.x));
+            memcpy(&packet.y, &ext.param4, sizeof(packet.y));
+            break;
+        }
+    }
+    if (cmd.has_extension && (cmd.id == MAV_CMD_NAV_SCRIPT_TIME || cmd.id == MAV_CMD_NAV_ATTITUDE_TIME ||
+                              cmd.id == MAV_CMD_DO_GIMBAL_MANAGER_PITCHYAW)) {
+        packet.param1 = cmd.extension.param1;
+        packet.param2 = cmd.extension.param2;
+        packet.param3 = cmd.extension.param3;
+        packet.param4 = cmd.extension.param4;
+    }
+#endif
     // copy location from mavlink to command
     if (stored_in_location(cmd.id)) {
+#if AP_MISSION_EXTENSIONS_ENABLED
+        const uint8_t defaults = cmd.type_specific_bits & location_default_mask(cmd.id);
+        if (defaults & DEFAULT_PARAM2) {
+            packet.param2 = NAN;
+        }
+        if (defaults & DEFAULT_PARAM3) {
+            packet.param3 = NAN;
+        }
+        if (defaults & DEFAULT_PARAM4) {
+            packet.param4 = NAN;
+        }
+#endif
         packet.x = cmd.content.location.lat;
         packet.y = cmd.content.location.lng;
 
         packet.z = cmd.content.location.alt * 0.01f;   // cmd alt in cm to m
+#if AP_MISSION_EXTENSIONS_ENABLED
+        const uint32_t bits = cmd.wire_altitude_bits();
+        if (bits) {
+            memcpy(&packet.z, &bits, sizeof(bits));
+        }
+#endif
         if (cmd.content.location.relative_alt) {
             packet.frame = MAV_FRAME_GLOBAL_RELATIVE_ALT;
         } else {
@@ -2224,7 +2940,6 @@ bool AP_Mission::mission_cmd_to_mavlink_int(const AP_Mission::Mission_Command& c
                 // interpret it
                 return false;
             }
-            packet.z = cmd.content.location.alt * 0.01f;
             packet.frame = MAV_FRAME_GLOBAL_TERRAIN_ALT;
         }
 #else
@@ -2627,18 +3342,25 @@ void AP_Mission::increment_jump_times_run(Mission_Command& cmd, jump_tracking_ar
     return;
 }
 
-// check_eeprom_version - checks version of missions stored in eeprom matches this library
-// command list will be cleared if they do not match
-void AP_Mission::check_eeprom_version()
+bool AP_Mission::check_eeprom_version()
 {
-    uint32_t eeprom_version = _storage.read_uint32(0);
-
-    // if eeprom version does not match, clear the command list and update the eeprom version
-    if (eeprom_version != AP_MISSION_EEPROM_VERSION) {
-        if (clear()) {
-            _storage.write_uint32(0, AP_MISSION_EEPROM_VERSION);
-        }
+    uint32_t version;
+    if (!_storage.read_version(version)) {
+        return false;
     }
+#if AP_MISSION_ATOMIC_UPLOAD
+    if (AP_Mission_Storage::committed(version)) {
+#else
+    if (version == AP_MISSION_EEPROM_VERSION) {
+#endif
+        return true;
+    }
+    // Only initialise erased storage. A different format may belong to
+    // newer firmware and must survive a downgrade.
+    if (version != 0 && version != UINT32_MAX) {
+        return false;
+    }
+    return clear() && _storage.set_version(AP_MISSION_EEPROM_VERSION);
 }
 
 // find the nearest landing sequence starting point (DO_LAND_START) and
@@ -2649,12 +3371,20 @@ uint16_t AP_Mission::get_landing_sequence_start(const Location &current_loc)
     uint16_t landing_start_index = 0;
     float min_distance = -1;
 
-    // Go through mission looking for nearest landing start command
-    const auto count = num_commands();
-    for (uint16_t i = 1; i < count; i++) {
-        if (get_command_id(i) != uint16_t(MAV_CMD_DO_LAND_START)) {
-            continue;
-        }
+    // The index is still being built for a new mission
+    if (index_pending()) {
+        return 0;
+    }
+    const auto &land_starts = _index.land_starts();
+    if (land_starts.overflow) {
+        // the list is not complete, so the nearest may be missing
+        GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "Over %u DO_LAND_START items", unsigned(AP_MISSION_INDEX_LIST_MAX));
+        return 0;
+    }
+
+    // Go through the landing start commands looking for the nearest
+    for (uint8_t n = 0; n < land_starts.count; n++) {
+        const uint16_t i = land_starts.item[n];
         Mission_Command tmp;
         if (!read_cmd_from_storage(i, tmp)) {
             continue;
@@ -2725,23 +3455,32 @@ bool AP_Mission::jump_to_closest_mission_leg(const Location &current_loc)
     // This defines the maximum number of waypoints that will be searched, this limits the worst case runtime
     uint16_t search_remaining = 1000;
 
-    // Go through mission and check each DO_RETURN_PATH_START
-    for (uint16_t i = 1; i < num_commands(); i++) {
-        if (get_command_id(i) == uint16_t(MAV_CMD_DO_RETURN_PATH_START)) {
-            uint16_t tmp_index;
-            uint16_t tmp_leg_start_index;
-            Location tmp_rejoin_loc;
-            float tmp_distance;
-            if (distance_to_mission_leg(i, search_remaining, tmp_distance, tmp_index, tmp_leg_start_index, tmp_rejoin_loc, current_loc) && (min_distance < 0 || tmp_distance <= min_distance)){
-                min_distance = tmp_distance;
-                landing_start_index = tmp_index;
-                rejoin_leg_start_index = tmp_leg_start_index;
-                rejoin_loc = tmp_rejoin_loc;
-            }
-            if (search_remaining == 0) {
-                // Run out of time to search, stop and return the best so far
-                break;
-            }
+    // The index is still being built for a new mission
+    if (index_pending()) {
+        return false;
+    }
+    const auto &return_paths = _index.return_paths();
+    if (return_paths.overflow) {
+        GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "Over %u DO_RETURN_PATH_START items", unsigned(AP_MISSION_INDEX_LIST_MAX));
+        return false;
+    }
+
+    // Go through each DO_RETURN_PATH_START
+    for (uint8_t n = 0; n < return_paths.count; n++) {
+        const uint16_t i = return_paths.item[n];
+        uint16_t tmp_index;
+        uint16_t tmp_leg_start_index;
+        Location tmp_rejoin_loc;
+        float tmp_distance;
+        if (distance_to_mission_leg(i, search_remaining, tmp_distance, tmp_index, tmp_leg_start_index, tmp_rejoin_loc, current_loc) && (min_distance < 0 || tmp_distance <= min_distance)){
+            min_distance = tmp_distance;
+            landing_start_index = tmp_index;
+            rejoin_leg_start_index = tmp_leg_start_index;
+            rejoin_loc = tmp_rejoin_loc;
+        }
+        if (search_remaining == 0) {
+            // Run out of time to search, stop and return the best so far
+            break;
         }
     }
 
@@ -3115,6 +3854,10 @@ const char *AP_Mission::Mission_Command::type() const
         return "LoitAltitude";
     case MAV_CMD_NAV_SET_YAW_SPEED:
         return "SetYawSpd";
+#if AP_MISSION_ATOMIC_UPLOAD && APM_BUILD_TYPE(APM_BUILD_ArduPlane)
+    case MAV_CMD_CONDITION_GATE:
+        return "Gate";
+#endif
     case MAV_CMD_CONDITION_DELAY:
         return "CondDelay";
     case MAV_CMD_CONDITION_DISTANCE:
@@ -3252,42 +3995,14 @@ const char *AP_Mission::Mission_Command::type() const
  */
 uint16_t AP_Mission::get_command_id(uint16_t index) const
 {
-    const uint16_t pos_in_storage = 4 + (index * AP_MISSION_EEPROM_COMMAND_SIZE);
-    uint8_t b[3] {};
-    if (!_storage.read_block(b, pos_in_storage, sizeof(b))) {
-        return 0U;
-    }
-    uint16_t id = 0;
-    if (b[0] == 0 || b[0] == 1) {
-        memcpy((void*)&id, (void*)&b[1], 2);
-    } else {
-        id = b[0];
-    }
-    return id;
+    WITH_SEMAPHORE(_rsem);
+    AP_Mission_Storage::Record record;
+    return _storage.read(index, record) ? record.id() : 0;
 }
 
 /*
   see if the mission contains a particular item
  */
-bool AP_Mission::contains_item(MAV_CMD command) const
-{
-    const auto count = num_commands();
-    for (uint16_t i = 1; i < count; i++) {
-        if (get_command_id(i) != uint16_t(command)) {
-            continue;
-        }
-        // confirm with full read
-        Mission_Command tmp;
-        if (!read_cmd_from_storage(i, tmp)) {
-            continue;
-        }
-        if (tmp.id == command) {
-            return true;
-        }
-    }
-    return false;
-}
-
 /*
   return true if the mission item has a location
 */
@@ -3297,34 +4012,36 @@ bool AP_Mission::cmd_has_location(const uint16_t command)
     return stored_in_location(command);
 }
 
-/*
-  return true if the mission has a terrain relative item.  ~2200us for 530 items on H7
- */
-bool AP_Mission::contains_terrain_alt_items(void)
+// index more commands, for as long as the time budget allows
+void AP_Mission::index_update()
 {
-    if (_last_contains_relative_calculated_ms != _last_change_time_ms) {
-        _contains_terrain_alt_items = calculate_contains_terrain_alt_items();
-        _last_contains_relative_calculated_ms = _last_change_time_ms;
+#if AP_MISSION_PAGED_STORAGE && AP_MISSION_ATOMIC_UPLOAD
+    if (_storage.installing()) {
+        install_update();
+        return;
     }
-    return _contains_terrain_alt_items;
+#endif // AP_MISSION_PAGED_STORAGE && AP_MISSION_ATOMIC_UPLOAD
+    if (!index_pending()) {
+        return;
+    }
+    WITH_SEMAPHORE(_rsem);
+    const IndexReader reader {*this};
+    const uint32_t budget_us = hal.util->get_soft_armed() ? AP_MISSION_INDEX_ARMED_US : AP_MISSION_INDEX_DISARMED_US;
+    const uint32_t start_us = AP_HAL::micros();
+    do {
+        if (_index.update(reader, _cmd_total, AP_HAL::millis(), AP_MISSION_INDEX_STEP_ITEMS) == 0) {
+            break;
+        }
+    } while (AP_HAL::micros() - start_us < budget_us);
 }
 
-bool AP_Mission::calculate_contains_terrain_alt_items(void) const
+/*
+  return true if the mission has a terrain relative item, or might have
+  while the index is being built
+ */
+bool AP_Mission::contains_terrain_alt_items(void) const
 {
-    const auto count = num_commands();
-    for (uint16_t i = 1; i < count; i++) {
-        if (!stored_in_location(get_command_id(i))) {
-            continue;
-        }
-        Mission_Command tmp;
-        if (!read_cmd_from_storage(i, tmp)) {
-            continue;
-        }
-        if (stored_in_location(tmp.id) && tmp.content.location.terrain_alt) {
-            return true;
-        }
-    }
-    return false;
+    return _index.terrain_alt(_cmd_total) != ScanResult::NOT_FOUND;
 }
 
 // reset the mission history to prevent recalling previous mission histories after a mission restart.

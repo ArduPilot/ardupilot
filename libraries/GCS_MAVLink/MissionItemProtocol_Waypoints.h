@@ -1,6 +1,7 @@
 #pragma once
 
 #include "MissionItemProtocol.h"
+#include <AP_Mission/AP_Mission_config.h>
 
 class MissionItemProtocol_Waypoints : public MissionItemProtocol {
 public:
@@ -17,6 +18,10 @@ public:
     // been received.  _link is the link which the last item was
     // transfered on.
     MAV_MISSION_RESULT complete(const GCS_MAVLINK &_link) override;
+#if AP_MISSION_ATOMIC_UPLOAD
+    bool complete_pending() const override;
+    MAV_MISSION_RESULT complete_poll() override;
+#endif // AP_MISSION_ATOMIC_UPLOAD
     // timeout() is called by the base class in the case that the GCS
     // does not transfer all waypoints to the vehicle.
     void timeout() override;
@@ -40,6 +45,11 @@ protected:
 
 private:
     AP_Mission &mission;
+#if AP_MISSION_ATOMIC_UPLOAD
+    MAV_MISSION_RESULT allocate_receive_resources(uint16_t count) override;
+    MAV_MISSION_RESULT allocate_update_resources() override;
+    void free_upload_resources() override;
+#endif
 
     // append_item() is called by the base class to add the supplied
     // item to the end of the list of stored items.

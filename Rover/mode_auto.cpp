@@ -733,10 +733,13 @@ bool ModeAuto::do_nav_wp(const AP_Mission::Mission_Command& cmd, bool always_sto
     Location cmdloc = cmd.content.location;
     cmdloc.sanitize(rover.current_loc);
 
-    // delayed stored in p1 in seconds
-    loiter_duration = ((int16_t) cmd.p1 < 0) ? 0 : cmd.p1;
+    if (cmd.id == MAV_CMD_NAV_LOITER_TIME || (cmd.id == MAV_CMD_NAV_WAYPOINT && cmd.p1 <= INT16_MAX)) {
+        loiter_duration_ms = cmd.get_loiter_time_ms();
+    } else {
+        loiter_duration_ms = (int16_t)cmd.p1 < 0 ? 0U : cmd.p1 * 1000U;
+    }
     loiter_start_time = 0;
-    if (loiter_duration > 0) {
+    if (loiter_duration_ms > 0) {
         always_stop_at_destination = true;
     }
 
@@ -835,11 +838,11 @@ bool ModeAuto::verify_nav_wp(const AP_Mission::Mission_Command& cmd)
         previously_reached_wp = true;
 
         // check if we are loitering at this waypoint - the message sent to the GCS is different
-        if (loiter_duration > 0) {
+        if (loiter_duration_ms > 0) {
             // send message including loiter time
             GCS_SEND_TEXT(MAV_SEVERITY_INFO, "Reached waypoint #%u. Loiter for %u seconds",
                             (unsigned int)cmd.index,
-                            (unsigned int)loiter_duration);
+                            (unsigned int)(loiter_duration_ms / 1000U));
             // record the current time i.e. start timer
             loiter_start_time = millis();
         } else {
@@ -849,10 +852,10 @@ bool ModeAuto::verify_nav_wp(const AP_Mission::Mission_Command& cmd)
     }
 
     // Check if we have loitered long enough
-    if (loiter_duration == 0) {
+    if (loiter_duration_ms == 0) {
         return true;
     } else {
-        return (((millis() - loiter_start_time) / 1000) >= loiter_duration);
+        return millis() - loiter_start_time >= loiter_duration_ms;
     }
 }
 
@@ -925,12 +928,7 @@ bool ModeAuto::do_circle(const AP_Mission::Mission_Command& cmd)
     circle_center.sanitize(rover.current_loc);
 
     // calculate radius
-    uint16_t circle_radius_m = HIGHBYTE(cmd.p1); // circle radius held in high byte of p1
-    if (cmd.id == MAV_CMD_NAV_LOITER_TURNS &&
-        cmd.type_specific_bits & (1U << 0)) {
-        // special storage handling allows for larger radii
-        circle_radius_m *= 10;
-    }
+    const float circle_radius_m = cmd.get_loiter_radius_m();
 
     // initialise circle mode
     if (g2.mode_circle.set_center(circle_center, circle_radius_m, cmd.content.location.loiter_ccw)) {
@@ -1019,7 +1017,7 @@ void ModeAuto::do_set_reverse(const AP_Mission::Mission_Command& cmd)
 void ModeAuto::do_guided_limits(const AP_Mission::Mission_Command& cmd)
 {
     rover.mode_guided.limit_set(
-        cmd.p1 * 1000, // convert seconds to ms
+        cmd.guided_timeout_ms(),
         cmd.content.guided_limits.horiz_max);
 }
 
@@ -1034,9 +1032,10 @@ void ModeAuto::do_nav_script_time(const AP_Mission::Mission_Command& cmd)
         nav_scripting.id++;
         nav_scripting.start_ms = millis();
         nav_scripting.command = cmd.content.nav_script_time.command;
-        nav_scripting.timeout_s = cmd.content.nav_script_time.timeout_s;
-        nav_scripting.arg1 = cmd.content.nav_script_time.arg1.get();
-        nav_scripting.arg2 = cmd.content.nav_script_time.arg2.get();
+        const float timeout_s = cmd.precise_param(2, cmd.content.nav_script_time.timeout_s);
+        nav_scripting.timeout_ms = uint32_t(ceilf(timeout_s * 1000));
+        nav_scripting.arg1 = cmd.precise_param(3, cmd.content.nav_script_time.arg1.get());
+        nav_scripting.arg2 = cmd.precise_param(4, cmd.content.nav_script_time.arg2.get());
         nav_scripting.arg3 = cmd.content.nav_script_time.arg3;
         nav_scripting.arg4 = cmd.content.nav_script_time.arg4;
     } else {
@@ -1050,8 +1049,8 @@ bool ModeAuto::verify_nav_script_time()
 {
     // if done or timeout then return true
     if (nav_scripting.done ||
-        ((nav_scripting.timeout_s > 0) &&
-         (AP_HAL::millis() - nav_scripting.start_ms) > (nav_scripting.timeout_s * 1000))) {
+        ((nav_scripting.timeout_ms > 0) &&
+         (AP_HAL::millis() - nav_scripting.start_ms) > nav_scripting.timeout_ms)) {
         return true;
     }
     return false;

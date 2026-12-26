@@ -1062,6 +1062,60 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.wait_disarmed(timeout=600)
         self.context_pop()
 
+    def WaypointHoldPrecision(self):
+        """A sub-second hold must stop the vehicle before the next leg"""
+        self.check_waypoint_hold(mavutil.mavlink.MAV_CMD_NAV_WAYPOINT)
+
+    def ResumeRepeatPrecision(self):
+        """Check that a fractional repeat distance reaches the running mission"""
+        self.context_collect("STATUSTEXT")
+        self.start_flying_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 20),
+            self.create_MISSION_ITEM_INT(mavutil.mavlink.MAV_CMD_DO_SET_RESUME_REPEAT_DIST, p1=0.75),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 30, 0, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_RETURN_TO_LAUNCH, 0, 0, 0),
+        ])
+        self.wait_statustext("Resume repeat dist set to 0.75 m", check_context=True)
+        self.wait_disarmed()
+
+    def GuidedTimeoutPrecision(self):
+        """A half-second guided limit must neither disable the timer nor round up to one second"""
+        self.set_message_rate_hz(mavutil.mavlink.MAVLINK_MSG_ID_MISSION_CURRENT, 20)
+        self.set_message_rate_hz(mavutil.mavlink.MAVLINK_MSG_ID_SYSTEM_TIME, 20)
+        self.start_flying_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 20),
+            self.create_MISSION_ITEM_INT(mavutil.mavlink.MAV_CMD_DO_GUIDED_LIMITS, p1=0.5),
+            self.create_MISSION_ITEM_INT(mavutil.mavlink.MAV_CMD_NAV_GUIDED_ENABLE, p1=1),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 30, 0, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_RETURN_TO_LAUNCH, 0, 0, 0),
+        ])
+        self.wait_current_waypoint(3)
+        start = self.get_sim_time_cached()
+        self.wait_current_waypoint(4, timeout=3)
+        elapsed = self.get_sim_time_cached() - start
+        self.progress("Guided leg lasted %.3f s" % elapsed)
+        if not 0.3 <= elapsed <= 0.8:
+            raise NotAchievedException("Unexpected guided timeout %.3f s" % elapsed)
+        self.wait_disarmed()
+
+    def SplineHoldPrecision(self):
+        """Verify a fractional spline delay stops the vehicle"""
+        self.check_waypoint_hold(mavutil.mavlink.MAV_CMD_NAV_SPLINE_WAYPOINT)
+
+    def check_waypoint_hold(self, command):
+        self.set_message_rate_hz(mavutil.mavlink.MAVLINK_MSG_ID_VFR_HUD, 20)
+        self.start_flying_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 20),
+            (command, 60, 0, 20, {"p1": 0.75}),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 120, 0, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_RETURN_TO_LAUNCH, 0, 0, 0),
+        ])
+        self.wait_current_waypoint(2)
+        self.wait_distance_to_home(57, 62, timeout=45)
+        self.wait_groundspeed(0, 0.5, minimum_duration=0.4, timeout=5)
+        self.wait_current_waypoint(3)
+        self.wait_disarmed()
+
     def WPArcDelay(self):
         '''test arc waypoints after delays'''
         self.set_parameters({
@@ -23832,6 +23886,10 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         ret.extend([
             self.SetModesViaModeSwitch,
             self.WPArcs2,
+            self.WaypointHoldPrecision,
+            self.SplineHoldPrecision,
+            self.ResumeRepeatPrecision,
+            self.GuidedTimeoutPrecision,
             self.WPArcDelay,
             self.WPArcSplineDefinedStart,
             self.BatteryFailsafeBrakeLandNoGPS,

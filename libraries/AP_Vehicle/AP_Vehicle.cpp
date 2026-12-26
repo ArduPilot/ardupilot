@@ -709,6 +709,9 @@ const AP_Scheduler::Task AP_Vehicle::scheduler_tasks[] = {
 #if HAL_INS_ACCELCAL_ENABLED
     SCHED_TASK(accel_cal_update,                                                      10, 100, 245),
 #endif
+#if AP_MISSION_ENABLED
+    SCHED_TASK(update_mission_index,                                                  20, 5000, 247),
+#endif
 #if AP_FENCE_ENABLED
     SCHED_TASK_CLASS(AC_Fence,     &vehicle.fence,          update,                   10, 100, 248),
 #endif
@@ -794,6 +797,13 @@ void AP_Vehicle::scheduler_delay_callback()
 #endif  // AP_SCHEDULER_ENABLED
 
 // if there's been a watchdog reset, notify the world via a statustext:
+#if AP_MISSION_ENABLED
+void AP_Vehicle::update_mission_index()
+{
+    AP::mission().index_update();
+}
+#endif  // AP_MISSION_ENABLED
+
 void AP_Vehicle::send_watchdog_reset_statustext()
 {
     if (!hal.util->was_watchdog_reset()) {

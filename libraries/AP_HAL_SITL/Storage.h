@@ -31,6 +31,7 @@ public:
     bool get_storage_ptr(void *&ptr, size_t &size) override;
 
     void _timer_tick(void) override;
+    bool sync() override;
     bool healthy(void) override;
 
 private:

@@ -77,6 +77,9 @@ protected:
 
     uint16_t        request_last; // last request index
 
+    // complete_poll() result while a background finish is not done
+    static constexpr MAV_MISSION_RESULT FINISHING = MAV_MISSION_RESULT(0xFF);
+
 private:
 
     // returns true if we are either not receiving, or we successfully
@@ -91,6 +94,11 @@ private:
     uint32_t        dest_sysid;  // where to send requests
     uint8_t         dest_compid; // "
     uint32_t        timelast_receive_ms;
+    bool            finishing;
+    bool            finish_latched;   // finish_result holds the answer to send
+    MAV_MISSION_RESULT finish_result;   // the last item is in; the result is awaited
+    uint32_t        finish_start_ms;
+    static constexpr uint32_t finish_timeout_ms = 120000;
     uint32_t        timelast_request_ms;
     const uint16_t  upload_timeout_ms = 8000;
 
@@ -125,6 +133,12 @@ private:
 
     virtual MAV_MISSION_RESULT replace_item(const mavlink_mission_item_int_t &mission_item_int) = 0;
     virtual MAV_MISSION_RESULT append_item(const mavlink_mission_item_int_t &mission_item_int) = 0;
+
+    // A backend which finishes a transfer in the background returns true
+    // from complete_pending() after complete() and then answers from
+    // complete_poll() until it returns something other than FINISHING.
+    virtual bool complete_pending() const { return false; }
+    virtual MAV_MISSION_RESULT complete_poll() { return MAV_MISSION_ACCEPTED; }
 
     // complete - method called when transfer is complete - backends
     // are expected to override this method to do any required tidy up.
