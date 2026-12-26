@@ -17,11 +17,11 @@ public:
 
     // Returns the object-avoidance-adjusted waypoint location (in global coordinates).
     // Falls back to original destination if OA is not active.
-    bool get_oa_wp_destination(Location& destination) const override;
+    bool get_oa_wp_destination(Location& destination) const override WARN_IF_UNUSED;
 
     // Sets the waypoint destination using NEU coordinates in centimeters.
     // See set_wp_destination_NED_m() for full details.
-    bool set_wp_destination_NEU_cm(const Vector3f& destination_neu_cm, bool is_terrain_alt = false) override;
+    bool set_wp_destination_NEU_cm(const Vector3f& destination_neu_cm, bool is_terrain_alt = false) override WARN_IF_UNUSED;
 
     // Sets the waypoint destination using NED coordinates in meters.
     // - destination_ned_m: NED offset from EKF origin in meters.
@@ -48,7 +48,7 @@ public:
 
     // Returns true if the vehicle has reached the final destination within radius threshold.
     // Ignores OA-adjusted intermediate destinations.
-    bool reached_wp_destination() const override;
+    bool reached_wp_destination() const override WARN_IF_UNUSED;
 
     // Runs the waypoint navigation update loop, including OA path planning logic.
     // Delegates to parent class if the leg is a circular orbit, or if OA is not active or not required.
