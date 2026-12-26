@@ -35,7 +35,7 @@ public:
     virtual void init(int8_t bus) = 0;
 
     // true if irlock sensor is online and healthy
-    bool healthy() const { return _flags.healthy; }
+    bool healthy() const WARN_IF_UNUSED { return _flags.healthy; }
 
     // timestamp of most recent data read from the sensor
     uint32_t last_update_ms() const { return _last_update_ms; }
