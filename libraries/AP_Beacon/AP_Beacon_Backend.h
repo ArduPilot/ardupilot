@@ -29,7 +29,7 @@ public:
     AP_Beacon_Backend(AP_Beacon &frontend);
 
     // return true if sensor is basically healthy (we are receiving data)
-    virtual bool healthy() = 0;
+    virtual bool healthy() WARN_IF_UNUSED = 0;
 
     // update
     virtual void update() = 0;
