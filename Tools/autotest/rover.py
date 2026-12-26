@@ -8809,8 +8809,10 @@ return update()
         '''check SITL runs as fast as a JSON physics backend using no_time_sync'''
         self.context_set_speedup(1)
         with self.JSON_physics(fields={'no_time_sync': True}) as physics:
-            # SIM_JSON makes the simulator AHRS the default
-            self.assert_parameter_value("AHRS_EKF_TYPE", 10)
+            # SIM_JSON makes the simulator AHRS the default, unless
+            # --force-ahrs-type has overridden it
+            if self.force_ahrs_type is None:
+                self.assert_parameter_value("AHRS_EKF_TYPE", 10)
 
             # not held to the speedup
             ratio = self.JSON_sim_wall_ratio()
