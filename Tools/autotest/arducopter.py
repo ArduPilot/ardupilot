@@ -4294,6 +4294,74 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.wait_disarmed()
         self.assert_at_home()
 
+    def FenceReEnableWhileBreached(self):
+        '''ensure a fence re-enabled using FENCE_ENABLE acts on an existing breach'''
+        self.set_parameters({
+            "AVOID_ENABLE": 0,
+            "FENCE_ACTION": 1,  # RTL
+            "FENCE_ALT_MAX": 8,
+            "FENCE_AUTOENABLE": 0,
+            "FENCE_ENABLE": 0,
+            "FENCE_TYPE": 1,  # ALT_MAX
+        })
+        self.takeoff(10, mode='GUIDED')
+
+        self.start_subtest("fence acts when enabled above the maximum altitude")
+        self.set_parameter("FENCE_ENABLE", 1)
+        self.wait_mode('RTL', timeout=5)
+        self.assert_fence_breached()
+
+        self.start_subtest("fence acts when re-enabled above the maximum altitude")
+        self.set_parameter("FENCE_ENABLE", 0)
+        self.wait_sensor_state(mavutil.mavlink.MAV_SYS_STATUS_GEOFENCE,
+                               present=True,
+                               enabled=False,
+                               healthy=True)
+        self.change_mode('GUIDED')
+        self.set_parameter("FENCE_ENABLE", 1)
+        self.wait_mode('RTL', timeout=5)
+
+        self.start_subtest("disabling the fence ends manual recovery")
+        # changing mode while breached starts a 10 second manual recovery
+        self.context_collect('STATUSTEXT')
+        self.change_mode('GUIDED')
+        self.wait_statustext("Manual recovery started", check_context=True)
+        self.set_parameter("FENCE_ENABLE", 0)
+        self.wait_sensor_state(mavutil.mavlink.MAV_SYS_STATUS_GEOFENCE,
+                               present=True,
+                               enabled=False,
+                               healthy=True)
+        self.set_parameter("FENCE_ENABLE", 1)
+        self.wait_mode('RTL', timeout=5)
+
+        self.wait_disarmed()
+
+    def FenceMaxAltNoTerrainZeroThrottle(self):
+        '''ensure a max-alt breach due to missing terrain data does not disarm in flight at zero throttle'''
+        self.set_parameters({
+            "AVOID_ENABLE": 0,
+            "FENCE_ACTION": 1,  # RTL
+            "FENCE_ALT_MAX": 100,
+            "FENCE_AUTOENABLE": 0,
+            "FENCE_ENABLE": 0,
+            "FENCE_TYPE": 1,  # ALT_MAX
+            "TERRAIN_ENABLE": 0,
+        })
+        self.takeoff(50, mode='GUIDED')
+        # set in flight as the vehicle will not arm without terrain data
+        self.set_parameter("FENCE_ALT_MAX_TP", 3)  # above terrain
+        self.zero_throttle()
+        self.change_mode('STABILIZE')
+        self.wait_climbrate(-20, -5)
+        self.set_parameter("FENCE_ENABLE", 1)
+        self.wait_mode('RTL', timeout=5)
+        self.assert_armed()
+
+        # the altitude is still unavailable, so stop the fence acting again
+        self.set_parameter("FENCE_ENABLE", 0)
+        self.wait_disarmed()
+        self.assert_at_home()
+
     def GPSGlitchLoiter(self, timeout=30, max_distance=20):
         """fly_gps_glitch_loiter_test. Fly south east in loiter and test
         reaction to gps glitch."""
@@ -30488,6 +30556,8 @@ gcs:send_text(6, 'VTX set')
             self.PrecisionLoiterCompanion,
             self.BackupFence,
             self.BackupFenceDuringManualRecovery,
+            self.FenceReEnableWhileBreached,
+            self.FenceMaxAltNoTerrainZeroThrottle,
             self.CorrectedDeltaVelocity,
             self.TakeoffGroundEffectAlt,
             self.BaroGroundEffectRangefinderSwitch,

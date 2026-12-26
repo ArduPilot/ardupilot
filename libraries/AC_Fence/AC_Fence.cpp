@@ -270,6 +270,11 @@ void AC_Fence::update()
         } else {
             _enabled_fences = 0;
             _commanded_fences = 0;
+            // forget existing breaches, and any manual recovery from them, so
+            // that they are acted on if the fence is enabled again
+            clear_breach(AC_FENCE_ALL_FENCES);
+            _manual_recovery_start_ms = 0;
+            _manual_recovery_breaches = 0;
         }
     } else if (_configured_fences != _last_configured_fences) {
         // FENCE_TYPE changed on its own.  What we enforce also carries
