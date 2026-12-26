@@ -66,6 +66,10 @@ void Plane::fence_check()
             case AC_Fence::Action::AUTOLAND_OR_RTL:
                 if (plane.control_mode_reason == ModeReason::FENCE_BREACHED &&
                     control_mode->is_guided_mode()) {
+                    // a breach while already in GUIDED returns to GUIDED,
+                    // which set_mode() does not re-enter, so give the
+                    // throttle back to the autopilot here
+                    guided_throttle_passthru = false;
                     IGNORE_RETURN(set_mode(*previous_mode, ModeReason::FENCE_RETURN_PREVIOUS_MODE));
                 }
                 break;
@@ -144,7 +148,14 @@ void Plane::fence_check()
 
         case AC_Fence::Action::GUIDED:
         case AC_Fence::Action::GUIDED_THROTTLE_PASS:
-            IGNORE_RETURN(set_mode(mode_guided, ModeReason::FENCE_BREACHED));
+            if (control_mode == &mode_guided) {
+                // set_mode() does nothing when already in GUIDED, which
+                // would leave offboard heading, altitude and airspeed
+                // targets steering the vehicle and the breach unrecorded
+                fence_reenter_guided();
+            } else {
+                IGNORE_RETURN(set_mode(mode_guided, ModeReason::FENCE_BREACHED));
+            }
 
             Location loc;
             if (fence.get_return_rally() != 0) {
@@ -197,6 +208,19 @@ void Plane::fence_check()
 
 fence_check_complete:
     fence_breaches.have_updates = false;
+}
+
+// re-enter GUIDED for a fence breach while already in GUIDED
+void Plane::fence_reenter_guided()
+{
+    // record GUIDED as the mode to return to when the fence is disabled
+    previous_mode = control_mode;
+    previous_mode_reason = control_mode_reason;
+    control_mode_reason = ModeReason::FENCE_BREACHED;
+    IGNORE_RETURN(mode_guided.enter());
+#if HAL_LOGGING_ENABLED
+    logger.Write_Mode(control_mode->mode_number(), control_mode_reason);
+#endif
 }
 
 bool Plane::fence_stickmixing(void) const
