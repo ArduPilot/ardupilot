@@ -27,10 +27,10 @@ public:
     Semaphore();
     virtual bool give() override;
     virtual bool take(uint32_t timeout_ms) override;
-    virtual bool take_nonblocking() override;
+    virtual bool take_nonblocking() override WARN_IF_UNUSED;
 
     // methods within HAL_ChibiOS only
-    bool check_owner(void);
+    bool check_owner(void) WARN_IF_UNUSED;
     void assert_owner(void);
 protected:
     // to avoid polluting the global namespace with the 'ch' variable,
@@ -47,7 +47,7 @@ public:
 
     CLASS_NO_COPY(BinarySemaphore);
 
-    bool wait(uint32_t timeout_us) override;
+    bool wait(uint32_t timeout_us) override WARN_IF_UNUSED;
     bool wait_blocking(void) override;
     void signal(void) override;
     void signal_ISR(void) override;

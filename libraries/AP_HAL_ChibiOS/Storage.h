@@ -57,13 +57,13 @@ static_assert(CH_STORAGE_SIZE % CH_STORAGE_LINE_SIZE == 0,
 class ChibiOS::Storage : public AP_HAL::Storage {
 public:
     void init() override {}
-    bool erase() override;
+    bool erase() override WARN_IF_UNUSED;
     void read_block(void *dst, uint16_t src, size_t n) override;
     void write_block(uint16_t dst, const void* src, size_t n) override;
 
     void _timer_tick(void) override;
-    bool healthy(void) override;
-    bool get_storage_ptr(void *&ptr, size_t &size) override;
+    bool healthy(void) override WARN_IF_UNUSED;
+    bool get_storage_ptr(void *&ptr, size_t &size) override WARN_IF_UNUSED;
 
 private:
     enum class StorageBackend: uint8_t {
@@ -82,10 +82,10 @@ private:
     HAL_Semaphore sem;
     uint8_t tmpline[CH_STORAGE_LINE_SIZE];
 
-    bool _flash_write_data(uint8_t sector, uint32_t offset, const uint8_t *data, uint16_t length);
-    bool _flash_read_data(uint8_t sector, uint32_t offset, uint8_t *data, uint16_t length);
-    bool _flash_erase_sector(uint8_t sector);
-    bool _flash_erase_ok(void);
+    bool _flash_write_data(uint8_t sector, uint32_t offset, const uint8_t *data, uint16_t length) WARN_IF_UNUSED;
+    bool _flash_read_data(uint8_t sector, uint32_t offset, uint8_t *data, uint16_t length) WARN_IF_UNUSED;
+    bool _flash_erase_sector(uint8_t sector) WARN_IF_UNUSED;
+    bool _flash_erase_ok(void) WARN_IF_UNUSED;
     uint16_t _flash_page;
     bool _flash_failed;
     uint32_t _last_re_init_ms;

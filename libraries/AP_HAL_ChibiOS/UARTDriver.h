@@ -40,8 +40,8 @@ public:
     /* Do not allow copies */
     CLASS_NO_COPY(UARTDriver);
 
-    bool is_initialized() override;
-    bool tx_pending() override;
+    bool is_initialized() override WARN_IF_UNUSED;
+    bool tx_pending() override WARN_IF_UNUSED;
     uint32_t get_usb_baud() const override;
     uint8_t get_usb_parity() const override;
 
@@ -86,7 +86,7 @@ public:
 #endif
     };
 
-    bool wait_timeout(uint16_t n, uint32_t timeout_ms) override;
+    bool wait_timeout(uint16_t n, uint32_t timeout_ms) override WARN_IF_UNUSED;
 
     enum flow_control get_flow_control(void) override { return _flow_control; }
 
@@ -136,17 +136,17 @@ public:
     /*
       return true if this UART has DMA enabled on both RX and TX
      */
-    bool is_dma_enabled() const override { return rx_dma_enabled && tx_dma_enabled; }
+    bool is_dma_enabled() const override WARN_IF_UNUSED { return rx_dma_enabled && tx_dma_enabled; }
 
     /*
       return true if this UART has DMA enabled on RX
      */
-    bool is_rx_dma_enabled() const override { return rx_dma_enabled; }
+    bool is_rx_dma_enabled() const override WARN_IF_UNUSED { return rx_dma_enabled; }
 
     /*
       check that the current thread owns the uart making certain operations possible
      */
-    bool is_owned_by_current_thread() const override { return _uart_owner_thd == chThdGetSelfX(); }
+    bool is_owned_by_current_thread() const override WARN_IF_UNUSED { return _uart_owner_thd == chThdGetSelfX(); }
 
 private:
     const SerialDef &sdef;
@@ -296,8 +296,8 @@ protected:
     size_t _write(const uint8_t *buffer, size_t size) override;
     ssize_t _read(uint8_t *buffer, uint16_t count) override;
     uint32_t _available() override;
-    bool _discard_input() override;
-    bool _set_options(uint16_t options) override;
+    bool _discard_input() override WARN_IF_UNUSED;
+    bool _set_options(uint16_t options) override WARN_IF_UNUSED;
     void _set_flow_control(enum flow_control flow_control) override;
     void _configure_parity(uint8_t v) override;
     void _set_stop_bits(int n) override;

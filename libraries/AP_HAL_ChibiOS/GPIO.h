@@ -56,33 +56,33 @@ public:
 #endif // PAL_USE_CALLBACKS == TRUE
 
     /* return true if USB cable is connected */
-    bool    usb_connected(void) override;
+    bool    usb_connected(void) override WARN_IF_UNUSED;
 
     void set_usb_connected() { _usb_connected = true; }
 
     /* attach interrupt via ioline_t */
-    bool _attach_interrupt(ioline_t line, AP_HAL::Proc p, uint8_t mode);
+    bool _attach_interrupt(ioline_t line, AP_HAL::Proc p, uint8_t mode) WARN_IF_UNUSED;
 
     /*
       block waiting for a pin to change. A timeout of 0 means wait
       forever. Return true on pin change, false on timeout
      */
-    bool wait_pin(uint8_t pin, INTERRUPT_TRIGGER_TYPE mode, uint32_t timeout_us) override;
+    bool wait_pin(uint8_t pin, INTERRUPT_TRIGGER_TYPE mode, uint32_t timeout_us) override WARN_IF_UNUSED;
 
 #ifndef IOMCU_FW
     // timer tick
     void timer_tick(void) override;
 
     // Check for ISR floods
-    bool arming_checks(size_t buflen, char *buffer) const override;
+    bool arming_checks(size_t buflen, char *buffer) const override WARN_IF_UNUSED;
 #endif
 
     // check if a pin number is valid
-    bool valid_pin(uint8_t pin) const override;
+    bool valid_pin(uint8_t pin) const override WARN_IF_UNUSED;
 
     // return servo channel associated with GPIO pin.  Returns true on success and fills in servo_ch argument
     // servo_ch uses zero-based indexing
-    bool pin_to_servo_channel(uint8_t pin, uint8_t& servo_ch) const override;
+    bool pin_to_servo_channel(uint8_t pin, uint8_t& servo_ch) const override WARN_IF_UNUSED;
 
     /*
       resolve an ioline to take account of alternative configurations
@@ -91,7 +91,7 @@ public:
 
 #if defined(STM32F7) || defined(STM32H7) || defined(STM32F4) || defined(STM32F3) || defined(STM32G4) || defined(STM32L4) || defined(STM32L4PLUS)
     // allow for save and restore of pin settings
-    bool    get_mode(uint8_t pin, uint32_t &mode) override;
+    bool    get_mode(uint8_t pin, uint32_t &mode) override WARN_IF_UNUSED;
     void    set_mode(uint8_t pin, uint32_t mode) override;
 #endif
     
@@ -100,7 +100,7 @@ private:
     bool _ext_started;
 
     bool _attach_interruptI(ioline_t line, palcallback_t cb, void *p, uint8_t mode);
-    bool _attach_interrupt(ioline_t line, palcallback_t cb, void *p, uint8_t mode);
+    bool _attach_interrupt(ioline_t line, palcallback_t cb, void *p, uint8_t mode) WARN_IF_UNUSED;
 #ifdef HAL_PIN_ALT_CONFIG
     void setup_alt_config(void);
     static uint8_t alt_config;

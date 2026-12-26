@@ -66,10 +66,10 @@ public:
     static uint8_t _toneAlarm_types;
 
     // return true if the reason for the reboot was a watchdog reset
-    bool was_watchdog_reset() const override;
+    bool was_watchdog_reset() const override WARN_IF_UNUSED;
 
 #if AP_REBOOT_MASS_STORAGE_ENABLED && HAL_USB_MSD_BOOT_ENABLED
-    bool request_usb_msd() override;
+    bool request_usb_msd() override WARN_IF_UNUSED;
 #endif
 
 #if CH_DBG_ENABLE_STACK_CHECK == TRUE
@@ -92,7 +92,7 @@ public:
 #if HAL_ENABLE_SAVE_PERSISTENT_PARAMS
     // save/load key persistent parameters in bootloader sector
     bool load_persistent_params(ExpandingString &str) const override;
-    bool get_persistent_param_by_name(const char *name, char* value, size_t& len) const override;
+    bool get_persistent_param_by_name(const char *name, char* value, size_t& len) const override WARN_IF_UNUSED;
 #endif
 #if HAL_UART_STATS_ENABLED
     // request information on uart I/O
@@ -111,7 +111,7 @@ public:
     bool get_random_vals(uint8_t* data, size_t size) override;
 
     // returns true random values
-    bool get_true_random_vals(uint8_t* data, size_t size, uint32_t timeout_us) override;
+    bool get_true_random_vals(uint8_t* data, size_t size, uint32_t timeout_us) override WARN_IF_UNUSED;
 
     // set armed state
     void set_soft_armed(const bool b) override;
@@ -164,7 +164,7 @@ private:
 #endif
 
     // get the system load
-    bool get_system_load(float& avg_load, float& peak_load) const override;
+    bool get_system_load(float& avg_load, float& peak_load) const override WARN_IF_UNUSED;
 
 #if HAL_ENABLE_DFU_BOOT
     void boot_to_dfu() override;

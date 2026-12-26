@@ -10,7 +10,7 @@ public:
     uint32_t getpageaddr(uint32_t page) override { return stm32_flash_getpageaddr(page); }
     uint32_t getpagesize(uint32_t page) override { return stm32_flash_getpagesize(page); }
     uint32_t getnumpages(void) override { return stm32_flash_getnumpages(); }
-    bool erasepage(uint32_t page) override {
+    bool erasepage(uint32_t page) override WARN_IF_UNUSED {
         WITH_SEMAPHORE(sem);
         // a sector erase can block for longer than the lockup detector allows
         stm32_lockup_detect_pause(true);
@@ -22,7 +22,7 @@ public:
         WITH_SEMAPHORE(sem);
         return stm32_flash_write(addr, buf, count); }
     void keep_unlocked(bool set) override { stm32_flash_keep_unlocked(set); }
-    bool ispageerased(uint32_t page) override { return stm32_flash_ispageerased(page); }
+    bool ispageerased(uint32_t page) override WARN_IF_UNUSED { return stm32_flash_ispageerased(page); }
 
 private:
     HAL_Semaphore sem;

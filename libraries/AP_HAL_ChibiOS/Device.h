@@ -46,7 +46,7 @@ public:
     Shared_DMA *dma_handle;
 
     AP_HAL::Device::PeriodicHandle register_periodic_callback(uint32_t period_usec, AP_HAL::Device::PeriodicCb, AP_HAL::Device *hal_device);
-    bool adjust_timer(AP_HAL::Device::PeriodicHandle h, uint32_t period_usec);
+    bool adjust_timer(AP_HAL::Device::PeriodicHandle h, uint32_t period_usec) WARN_IF_UNUSED;
     static void bus_thread(void *arg);
 
     bool bouncebuffer_setup(const uint8_t *&buf_tx, uint16_t tx_len,

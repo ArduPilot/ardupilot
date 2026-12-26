@@ -111,12 +111,12 @@ public:
 #endif
     }
 
-    bool is_busy() override;
+    bool is_busy() override WARN_IF_UNUSED;
     bool acquire_bus(bool acquire);
 
     // Enters Memory mapped or eXecution In Place or 0-4-4 mode
-    bool enter_xip_mode(void** map_ptr) override;
-    bool exit_xip_mode() override;
+    bool enter_xip_mode(void** map_ptr) override WARN_IF_UNUSED;
+    bool exit_xip_mode() override WARN_IF_UNUSED;
 
 private:
     WSPIBus &bus;

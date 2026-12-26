@@ -40,7 +40,7 @@ public:
     }
 
     void init(EICUDriver* icu_drv, eicuchannel_t chan);
-    bool read(uint32_t &widths0, uint32_t &widths1);
+    bool read(uint32_t &widths0, uint32_t &widths1) WARN_IF_UNUSED;
     void disable(void);
 private:
     // singleton
