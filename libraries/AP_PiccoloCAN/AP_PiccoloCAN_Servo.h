@@ -38,9 +38,9 @@ class AP_PiccoloCAN_Servo : public AP_PiccoloCAN_Device
 {
 public:
 
-    virtual bool handle_can_frame(AP_HAL::CANFrame &frame) override;
+    virtual bool handle_can_frame(AP_HAL::CANFrame &frame) override WARN_IF_UNUSED;
 
-    virtual bool is_enabled(void) const override { return status.statusA.status.enabled; }
+    virtual bool is_enabled(void) const override WARN_IF_UNUSED { return status.statusA.status.enabled; }
 
     // Helper functions for accessing servo status data
     float position() const { return (float) status.statusA.position; }

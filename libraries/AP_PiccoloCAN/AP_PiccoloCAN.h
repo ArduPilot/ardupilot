@@ -64,25 +64,25 @@ public:
     void update();
 
     // return true if a particular servo is 'active' on the Piccolo interface
-    bool is_servo_channel_active(uint8_t chan);
+    bool is_servo_channel_active(uint8_t chan) WARN_IF_UNUSED;
 
     // return true if a particular ESC is 'active' on the Piccolo interface
-    bool is_esc_channel_active(uint8_t chan);
+    bool is_esc_channel_active(uint8_t chan) WARN_IF_UNUSED;
 
     // return true if a particular servo has been detected on the CAN interface
-    bool is_servo_present(uint8_t chan, uint32_t timeout_us = 2000000);
+    bool is_servo_present(uint8_t chan, uint32_t timeout_us = 2000000) WARN_IF_UNUSED;
 
     // return true if a particular ESC has been detected on the CAN interface
-    bool is_esc_present(uint8_t chan, uint32_t timeout_us = 2000000);
+    bool is_esc_present(uint8_t chan, uint32_t timeout_us = 2000000) WARN_IF_UNUSED;
 
     // return true if a particular servo is enabled
-    bool is_servo_enabled(uint8_t chan);
+    bool is_servo_enabled(uint8_t chan) WARN_IF_UNUSED;
 
     // return true if a particular ESC is enabled
-    bool is_esc_enabled(uint8_t chan);
+    bool is_esc_enabled(uint8_t chan) WARN_IF_UNUSED;
 
     // test if the Piccolo CAN driver is ready to be armed
-    bool pre_arm_check(char* reason, uint8_t reason_len);
+    bool pre_arm_check(char* reason, uint8_t reason_len) WARN_IF_UNUSED;
 
 private:
 
@@ -90,7 +90,7 @@ private:
     void loop();
 
     // read frame on CAN bus, returns true on succses
-    bool read_frame(AP_HAL::CANFrame &recv_frame, uint32_t timeout_us);
+    bool read_frame(AP_HAL::CANFrame &recv_frame, uint32_t timeout_us) WARN_IF_UNUSED;
 
     // send ESC commands over CAN
     void send_esc_messages(void);
