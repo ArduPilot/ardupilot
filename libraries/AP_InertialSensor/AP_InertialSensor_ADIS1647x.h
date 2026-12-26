@@ -50,7 +50,7 @@ private:
     void read_sensor32(void);
     void read_sensor32_delta(void);
     void loop(void);
-    bool check_product_id(uint16_t &id);
+    bool check_product_id(uint16_t &id) WARN_IF_UNUSED;
 
     // read a 16 bit register
     uint16_t read_reg16(uint8_t regnum) const;

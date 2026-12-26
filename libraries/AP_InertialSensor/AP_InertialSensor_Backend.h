@@ -88,16 +88,16 @@ public:
     float get_clip_limit() const { return _clip_limit; }
 
     // get a startup banner to output to the GCS
-    virtual bool get_output_banner(char* banner, uint8_t banner_len) { return false; }
+    virtual bool get_output_banner(char* banner, uint8_t banner_len) WARN_IF_UNUSED { return false; }
 
 #if AP_EXTERNAL_AHRS_ENABLED
     virtual void handle_external(const AP_ExternalAHRS::ins_data_message_t &pkt) {}
 #endif
 
 #if AP_INERTIALSENSOR_KILL_IMU_ENABLED
-    bool has_been_killed(uint8_t instance) const { return ((1U<<instance) & _imu.imu_kill_mask); }
+    bool has_been_killed(uint8_t instance) const WARN_IF_UNUSED { return ((1U<<instance) & _imu.imu_kill_mask); }
 #else
-    bool has_been_killed(uint8_t instance) const { return false; }
+    bool has_been_killed(uint8_t instance) const WARN_IF_UNUSED { return false; }
 #endif
 
     // get the backend update rate for the gyro in Hz
@@ -272,7 +272,7 @@ protected:
     void _update_sensor_rate(uint16_t &count, uint32_t &start_us, float &rate_hz) const __RAMFUNC__;
 
     // return true if the sensors are still converging and sampling rates could change significantly
-    bool sensors_converging() const;
+    bool sensors_converging() const WARN_IF_UNUSED;
 
     // get accelerometer raw sample rate.
     float _accel_raw_sample_rate(uint8_t instance) const {
@@ -351,12 +351,12 @@ protected:
     }
 
     // should fast sampling be enabled on this IMU?
-    bool enable_fast_sampling(uint8_t instance) const {
+    bool enable_fast_sampling(uint8_t instance) const WARN_IF_UNUSED {
         return (_imu._fast_sampling_mask & (1U<<instance)) != 0;
     }
 
     // should highres sampling be enabled on this IMU?
-    bool enable_highres_sampling(uint8_t instance) const {
+    bool enable_highres_sampling(uint8_t instance) const WARN_IF_UNUSED {
         return (HAL_INS_HIGHRES_SAMPLE & (1U<<instance)) != 0;
     }
 
@@ -385,7 +385,7 @@ protected:
 
 private:
 
-    bool should_log_imu_raw() const ;
+    bool should_log_imu_raw() const WARN_IF_UNUSED;
     void log_accel_raw(uint8_t instance, const uint64_t sample_us, const Vector3f &accel) __RAMFUNC__;
     void log_gyro_raw(uint8_t instance, const uint64_t sample_us, const Vector3f &raw_gyro, const Vector3f &filtered_gyro) __RAMFUNC__;
 

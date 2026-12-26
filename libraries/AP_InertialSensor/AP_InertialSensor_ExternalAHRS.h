@@ -18,7 +18,7 @@ public:
     void accumulate() override;
 
     void handle_external(const AP_ExternalAHRS::ins_data_message_t &pkt) override;
-    bool get_output_banner(char* banner, uint8_t banner_len) override;
+    bool get_output_banner(char* banner, uint8_t banner_len) override WARN_IF_UNUSED;
 
 private:
     const uint8_t serial_port;

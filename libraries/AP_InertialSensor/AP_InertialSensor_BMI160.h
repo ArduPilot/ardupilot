@@ -63,7 +63,7 @@ private:
      *
      * @return true on success, false otherwise.
      */
-    bool _hardware_init();
+    bool _hardware_init() WARN_IF_UNUSED;
 
     /**
      * Try to initialize this driver.
@@ -72,7 +72,7 @@ private:
      *
      * @return true on success, false otherwise.
      */
-    bool _init();
+    bool _init() WARN_IF_UNUSED;
 
     /**
      * Configure accelerometer sensor. The device semaphore must already be
@@ -80,7 +80,7 @@ private:
      *
      * @return true on success, false otherwise.
      */
-    bool _configure_accel();
+    bool _configure_accel() WARN_IF_UNUSED;
 
     /**
      * Configure gyroscope sensor. The device semaphore must already be
@@ -88,7 +88,7 @@ private:
      *
      * @return true on success, false otherwise.
      */
-    bool _configure_gyro();
+    bool _configure_gyro() WARN_IF_UNUSED;
 
     /**
      * Configure INT1 pin as watermark interrupt pin at the level of one sample
@@ -96,14 +96,14 @@ private:
      *
      * @return true on success, false otherwise.
      */
-    bool _configure_int1_pin();
+    bool _configure_int1_pin() WARN_IF_UNUSED;
 
     /**
      * Configure FIFO.
      *
      * @return true on success, false otherwise.
      */
-    bool _configure_fifo();
+    bool _configure_fifo() WARN_IF_UNUSED;
 
     /**
      * Device periodic callback to read data from the sensors.

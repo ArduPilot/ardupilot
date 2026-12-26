@@ -32,13 +32,13 @@ private:
         int16_t z;
     };
 
-    bool init_sensor();
-    bool hardware_init();
+    bool init_sensor() WARN_IF_UNUSED;
+    bool hardware_init() WARN_IF_UNUSED;
 
     uint8_t register_read(uint8_t reg);
     void register_write(uint8_t reg, uint8_t val, bool checked=false);
 
-    bool chip_reset();
+    bool chip_reset() WARN_IF_UNUSED;
     void fifo_reset();
 
     void common_init();

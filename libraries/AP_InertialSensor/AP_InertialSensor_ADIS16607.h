@@ -59,7 +59,7 @@ private:
       initialise driver
      */
     bool init();
-    bool check_dev_id();
+    bool check_dev_id() WARN_IF_UNUSED;
     void accumulate_samples(const struct adis_fifo_data *fifo, const uint8_t num);
     void read_sensor_fifo(void);
 #if defined (ADIS16607_SYNC_INPUT_CLOCK_HZ) && defined (ADIS16607_SYNC_INPUT_BITMASK)

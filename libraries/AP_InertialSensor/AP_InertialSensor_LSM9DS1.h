@@ -43,8 +43,8 @@ private:
     void _poll_data();
     void _fifo_reset();
 
-    bool _init_sensor();
-    bool _hardware_init();
+    bool _init_sensor() WARN_IF_UNUSED;
+    bool _hardware_init() WARN_IF_UNUSED;
 
     void _gyro_init();
     void _accel_init();

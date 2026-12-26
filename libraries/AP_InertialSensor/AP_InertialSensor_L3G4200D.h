@@ -38,7 +38,7 @@ public:
 private:
     bool _accel_init();
     bool _gyro_init();
-    bool _init_sensor();
+    bool _init_sensor() WARN_IF_UNUSED;
     void _accumulate_gyro();
     void _accumulate_accel();
     

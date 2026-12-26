@@ -64,7 +64,7 @@ private:
      *
      * @return true on success, false otherwise.
      */
-    bool hardware_init();
+    bool hardware_init() WARN_IF_UNUSED;
 
     /**
      * Try to initialize this driver.
