@@ -225,25 +225,25 @@ void AP_OADatabase::init_database()
 }
 
 // get bitmask of gcs channels item should be sent to based on its importance
-// returns 0xFF (send to all channels) if should be sent, 0 if it should not be sent
-uint8_t AP_OADatabase::get_send_to_gcs_flags(const OA_DbItemImportance importance) const
+// returns all bits set (send to all channels) if should be sent, 0 if it should not be sent
+mavlink_channel_mask_t AP_OADatabase::get_send_to_gcs_flags(const OA_DbItemImportance importance) const
 {
     switch (importance) {
     case OA_DbItemImportance::Low:
         if (_output_level >= OutputLevel::ALL) {
-            return 0xFF;
+            return ~mavlink_channel_mask_t(0);
         }
         break;
 
     case OA_DbItemImportance::Normal:
         if (_output_level >= OutputLevel::HIGH_AND_NORMAL) {
-            return 0xFF;
+            return ~mavlink_channel_mask_t(0);
         }
         break;
 
     case OA_DbItemImportance::High:
         if (_output_level >= OutputLevel::HIGH) {
-            return 0xFF;
+            return ~mavlink_channel_mask_t(0);
         }
         break;
     }
@@ -407,7 +407,7 @@ void AP_OADatabase::send_adsb_vehicle(mavlink_channel_t chan, uint16_t interval_
         return;
     }
 
-    const uint8_t chan_as_bitmask = 1 << chan;
+    const mavlink_channel_mask_t chan_as_bitmask = 1U << chan;
     static const char callsign[9] = "OA_DB";
 
     // calculate how many messages we should send

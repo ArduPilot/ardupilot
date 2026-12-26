@@ -111,7 +111,7 @@ GCS_MAVLINK *GCS_MAVLINK::find_by_mavtype_and_compid(uint8_t mav_type, uint8_t c
 // don't get broadcast packets or forwarded packets
 void GCS_MAVLINK::set_channel_private(mavlink_channel_t _chan)
 {
-    const uint8_t mask = (1U<<(unsigned)_chan);
+    const mavlink_channel_mask_t mask = (1U<<(unsigned)_chan);
     mavlink_private |= mask;
 }
 
