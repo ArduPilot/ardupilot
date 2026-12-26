@@ -5259,6 +5259,18 @@ class TestSuite(abc.ABC):
             31.0000, # altitude
             mavutil.mavlink.MAV_MISSION_TYPE_MISSION)
 
+    def damage_mission_item(self, seq):
+        """Make an item of the mission on the microSD card unreadable. Needs BRD_SD_MISSION."""
+        self.stop_SITL()
+        path = pathlib.Path("mission.stg")
+        data = bytearray(path.read_bytes())
+        # a location command with a 16-bit id, and a flag for an extension which it does not have
+        struct.pack_into("<BHB", data, 4 + 15 * seq, 1, 4501, 1 << 1)
+        path.write_bytes(data)
+        self.start_SITL(wipe=False)
+        self.set_streamrate(self.sitl_streamrate())
+        self.wait_heartbeat()
+
     def upload_simple_relhome_mission(self, items, target_system=1, target_component=1, start_index=None):
         '''if start_index is supplied the items replace existing mission
         items starting at that index, using MISSION_WRITE_PARTIAL_LIST'''
