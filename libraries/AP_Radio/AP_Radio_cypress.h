@@ -40,10 +40,10 @@ public:
     bool init(void) override;
 
     // rest radio
-    bool reset(void) override;
+    bool reset(void) override WARN_IF_UNUSED;
 
     // send a packet
-    bool send(const uint8_t *pkt, uint16_t len) override;
+    bool send(const uint8_t *pkt, uint16_t len) override WARN_IF_UNUSED;
 
     // start bind process as a receiver
     void start_recv_bind(void) override;
@@ -244,7 +244,7 @@ private:
     void map_stick_mode(uint16_t *channels);
 
     // parse DSM channels from a packet
-    bool parse_dsm_channels(const uint8_t *data);
+    bool parse_dsm_channels(const uint8_t *data) WARN_IF_UNUSED;
 
     // process an incoming packet
     void process_packet(const uint8_t *pkt, uint8_t len);
@@ -258,7 +258,7 @@ private:
     // save bind info to storage
     void save_bind_info(void);
 
-    bool is_DSM2(void);
+    bool is_DSM2(void) WARN_IF_UNUSED;
 
     // send a 16 byte packet
     void transmit16(const uint8_t data[16]);

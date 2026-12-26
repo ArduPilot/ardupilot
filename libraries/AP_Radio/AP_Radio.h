@@ -39,10 +39,10 @@ public:
     bool init(void);
 
     // reset the radio
-    bool reset(void);
+    bool reset(void) WARN_IF_UNUSED;
 
     // send a packet
-    bool send(const uint8_t *pkt, uint16_t len);
+    bool send(const uint8_t *pkt, uint16_t len) WARN_IF_UNUSED;
 
     // start bind process as a receiver
     void start_recv_bind(void);
