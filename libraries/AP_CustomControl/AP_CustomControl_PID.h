@@ -18,7 +18,7 @@ public:
 
     // run lowest level body-frame rate controller and send outputs to the servos
     void update() override;
-    bool can_run() override;
+    bool can_run() override WARN_IF_UNUSED;
     void reset(void) override;
 
 #if AP_FILTER_ENABLED
@@ -31,7 +31,7 @@ public:
 
 protected:
     // Return true if the vehicle is inverted
-    bool is_inverted() const;
+    bool is_inverted() const WARN_IF_UNUSED;
 
     // Angle P controller objects
     AC_P _p_angle_roll;
