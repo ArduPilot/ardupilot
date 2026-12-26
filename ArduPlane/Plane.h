@@ -998,7 +998,7 @@ private:
     void do_RTL(int32_t alt);
     bool verify_takeoff();
     bool verify_loiter_unlim(const AP_Mission::Mission_Command &cmd);
-    bool verify_loiter_time();
+    bool verify_loiter_time(const AP_Mission::Mission_Command& cmd);
     bool verify_loiter_turns(const AP_Mission::Mission_Command &cmd);
     bool verify_loiter_to_alt(const AP_Mission::Mission_Command &cmd);
     bool verify_continue_and_change_alt();
@@ -1135,8 +1135,8 @@ private:
     void calc_airspeed_errors();
     float mode_auto_target_airspeed_cm();
     void calc_gndspeed_undershoot();
-    void update_loiter(uint16_t radius);
-    void update_loiter_update_nav(uint16_t radius);
+    void update_loiter(float radius);
+    void update_loiter_update_nav(float radius);
     void update_fbwb_speed_height(void);
     void setup_turn_angle(void);
     bool reached_loiter_target(void);

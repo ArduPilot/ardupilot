@@ -423,36 +423,49 @@ bool AP_Arming_Plane::mission_checks(bool report)
     // base checks
     bool ret = AP_Arming::mission_checks(report);
     if (plane.g.rtl_autoland == RtlAutoland::RTL_DISABLE) {
-        if (plane.mission.contains_item(MAV_CMD_DO_LAND_START)) {
+        const AP_Mission::ScanResult land_start = plane.mission.find_item(MAV_CMD_DO_LAND_START);
+        if (land_start == AP_Mission::ScanResult::FOUND) {
             ret = false;
             check_failed(Check::MISSION, report, "DO_LAND_START set and RTL_AUTOLAND disabled");
         }
-        if (plane.mission.contains_item(MAV_CMD_DO_RETURN_PATH_START)) {
+        const AP_Mission::ScanResult return_path = plane.mission.find_item(MAV_CMD_DO_RETURN_PATH_START);
+        if (return_path == AP_Mission::ScanResult::FOUND) {
             ret = false;
             check_failed(Check::MISSION, report, "DO_RETURN_PATH_START set and RTL_AUTOLAND disabled");
+        }
+        if (land_start == AP_Mission::ScanResult::PENDING || return_path == AP_Mission::ScanResult::PENDING) {
+            ret = false;
+            check_failed(Check::MISSION, report, "Mission is being indexed");
+        }
+        if (land_start == AP_Mission::ScanResult::FAILED || return_path == AP_Mission::ScanResult::FAILED) {
+            ret = false;
+            check_failed(Check::MISSION, report, "Mission index unavailable");
         }
     }
 #if HAL_QUADPLANE_ENABLED
     if (plane.quadplane.available()) {
-        const uint16_t num_commands = plane.mission.num_commands();
-        AP_Mission::Mission_Command prev_cmd {};
-        for (uint16_t i=1; i<num_commands; i++) {
-            AP_Mission::Mission_Command cmd;
-            if (!plane.mission.read_cmd_from_storage(i, cmd)) {
-                break;
+        float shortest_leg_m;
+        switch (plane.mission.shortest_land_leg_m(shortest_leg_m)) {
+        case AP_Mission::ScanResult::NOT_FOUND:
+            break;
+        case AP_Mission::ScanResult::PENDING:
+            ret = false;
+            check_failed(Check::MISSION, report, "Mission is being indexed");
+            break;
+        case AP_Mission::ScanResult::FAILED:
+            ret = false;
+            check_failed(Check::MISSION, report, "Mission index unavailable");
+            break;
+        case AP_Mission::ScanResult::FOUND: {
+            const float tecs_land_speed = plane.TECS_controller.get_land_airspeed();
+            const float landing_speed = is_positive(tecs_land_speed)?tecs_land_speed:plane.aparm.airspeed_cruise;
+            const float min_dist = 0.75 * plane.quadplane.stopping_distance_m(sq(landing_speed));
+            if (shortest_leg_m < min_dist) {
+                ret = false;
+                check_failed(Check::MISSION, report, "VTOL land too short, min %.0fm", min_dist);
             }
-            if (plane.is_land_command(cmd.id) &&
-                prev_cmd.id == MAV_CMD_NAV_WAYPOINT) {
-                const float dist = cmd.content.location.get_distance(prev_cmd.content.location);
-                const float tecs_land_speed = plane.TECS_controller.get_land_airspeed();
-                const float landing_speed = is_positive(tecs_land_speed)?tecs_land_speed:plane.aparm.airspeed_cruise;
-                const float min_dist = 0.75 * plane.quadplane.stopping_distance_m(sq(landing_speed));
-                if (dist < min_dist) {
-                    ret = false;
-                    check_failed(Check::MISSION, report, "VTOL land too short, min %.0fm", min_dist);
-                }
-            }
-            prev_cmd = cmd;
+            break;
+        }
         }
     }
 #endif  // HAL_QUADPLANE_ENABLED
