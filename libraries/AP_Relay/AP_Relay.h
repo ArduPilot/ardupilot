@@ -51,31 +51,31 @@ public:
     void        off(uint8_t instance) { set(instance, false); }
 
     // get state of relay
-    bool        get(uint8_t instance) const;
+    bool        get(uint8_t instance) const WARN_IF_UNUSED;
     
     // see if the relay is enabled
-    bool        enabled(uint8_t instance) const;
+    bool        enabled(uint8_t instance) const WARN_IF_UNUSED;
 
     // toggle the relay status
     void        toggle(uint8_t instance);
 
     // check settings are valid
-    bool arming_checks(size_t buflen, char *buffer) const;
+    bool arming_checks(size_t buflen, char *buffer) const WARN_IF_UNUSED;
     
     static AP_Relay *get_singleton(void) {return singleton; }
 
     static const struct AP_Param::GroupInfo        var_info[];
 
-    bool send_relay_status(const class GCS_MAVLINK &link) const;
+    bool send_relay_status(const class GCS_MAVLINK &link) const WARN_IF_UNUSED;
 
     // Set the state of all relays that are configured as the specified function type
     void set(AP_Relay_Params::FUNCTION function, bool value);
 
     // see if the relay is enabled
-    bool enabled(AP_Relay_Params::FUNCTION function) const;
+    bool enabled(AP_Relay_Params::FUNCTION function) const WARN_IF_UNUSED;
 
     // Get the pin number of the instance (if assigned to a pin)
-    bool get_pin_by_instance(uint8_t instance, uint8_t &pin) const;
+    bool get_pin_by_instance(uint8_t instance, uint8_t &pin) const WARN_IF_UNUSED;
 
 private:
     static AP_Relay *singleton;
@@ -83,7 +83,7 @@ private:
     AP_Relay_Params _params[AP_RELAY_NUM_RELAYS];
 
     // Return true if function is valid
-    bool function_valid(AP_Relay_Params::FUNCTION function) const;
+    bool function_valid(AP_Relay_Params::FUNCTION function) const WARN_IF_UNUSED;
 
     // Set the state of the specified instance, if it is a valid relay
     void set(uint8_t instance, bool value);
@@ -98,26 +98,26 @@ private:
     void set_pin_state(const int16_t pin, const bool value);
 
     // Get the state of the specified pin
-    bool get_pin_state(const int16_t pin) const;
+    bool get_pin_state(const int16_t pin) const WARN_IF_UNUSED;
 
 #if AP_RELAY_DRONECAN_ENABLED
     // Virtual DroneCAN pins
     class DroneCAN {
     public:
         // Return true if pin number is a virtual DroneCAN pin
-        bool valid_pin(int16_t pin) const;
+        bool valid_pin(int16_t pin) const WARN_IF_UNUSED;
 
         // Enable streaming of pin number
         void enable_pin(int16_t pin);
 
         // Populate message and update index with the sent command
-        bool populate_next_command(uint8_t &index, uavcan_equipment_hardpoint_Command &msg) const;
+        bool populate_next_command(uint8_t &index, uavcan_equipment_hardpoint_Command &msg) const WARN_IF_UNUSED;
 
         // Set DroneCAN relay state from pin number
         void set_pin_state(const int16_t pin, const bool value);
 
         // Get relay state from pin number
-        bool get_pin_state(const int16_t pin) const;
+        bool get_pin_state(const int16_t pin) const WARN_IF_UNUSED;
 
     private:
 
