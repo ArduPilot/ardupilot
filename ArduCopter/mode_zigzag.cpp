@@ -112,7 +112,7 @@ void ModeZigZag::run()
 
     // set the direction and the total number of lines
     zigzag_direction = (Direction)constrain_int16(_direction, 0, 3);
-    line_num = constrain_int16(_line_num, ZIGZAG_LINE_INFINITY, INT16_MAX);
+    line_num = MAX(int16_t(ZIGZAG_LINE_INFINITY), _line_num.get());
 
     // auto control
     if (stage == AUTO) {
@@ -388,7 +388,7 @@ bool ModeZigZag::reached_destination()
     if (reach_wp_time_ms == 0) {
         reach_wp_time_ms = now;
     }
-    return ((now - reach_wp_time_ms) >= (uint16_t)constrain_int16(_wp_delay_s, 0, 127) * 1000);
+    return ((now - reach_wp_time_ms) >= (uint16_t)MAX(0, _wp_delay_s.get()) * 1000);
 }
 
 // calculate next destination according to vector A-B and current position
