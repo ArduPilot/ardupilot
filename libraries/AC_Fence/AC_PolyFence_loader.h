@@ -117,7 +117,7 @@ public:
 
     /// returns the specified exclusion circle
     /// center is offsets in cm from EKF origin in NE frame, radius is in meters
-    bool get_exclusion_circle(uint8_t index, Vector2f &center_pos_cm, float &radius) const;
+    bool get_exclusion_circle(uint8_t index, Vector2f &center_pos_cm, float &radius) const WARN_IF_UNUSED;
 
     /// return system time of last update to the exclusion circles
     uint32_t get_exclusion_circle_update_ms() const {
@@ -134,10 +134,10 @@ public:
 
     /// returns the specified inclusion circle
     /// center is offsets in cm from EKF origin in NE frame, radius is in meters
-    bool get_inclusion_circle(uint8_t index, Vector2f &center_pos_cm, float &radius) const;
+    bool get_inclusion_circle(uint8_t index, Vector2f &center_pos_cm, float &radius) const WARN_IF_UNUSED;
 
     // false if margin < fence radius 
-    bool check_inclusion_circle_margin(float margin) const;
+    bool check_inclusion_circle_margin(float margin) const WARN_IF_UNUSED;
 
     ///
     /// mavlink
@@ -225,7 +225,7 @@ public:
     float distance_line_to_polygon_exclusion(const Vector2f& start_NE_cm, const Vector2f &end_NE_cm) const;
 
 #if AP_SDCARD_STORAGE_ENABLED
-    bool failed_sdcard_storage(void) const {
+    bool failed_sdcard_storage(void) const WARN_IF_UNUSED {
         return _failed_sdcard_storage;
     }
 #endif
@@ -402,7 +402,7 @@ private:
     // where possible, at least margin_cm from the edge of every loaded polygon and circle
     //   pos_cm, closest_pos_cm: offsets in cm from the fence origin
     // returns false if no candidate is inside the fence
-    bool find_closest_pos_within_fence(const Vector2f &pos_cm, float margin_cm, Vector2f &closest_pos_cm) const;
+    bool find_closest_pos_within_fence(const Vector2f &pos_cm, float margin_cm, Vector2f &closest_pos_cm) const WARN_IF_UNUSED;
 
     // helper for get_closest_loc_within_fence: tests candidate_pos_cm and keeps it as the best point that
     // clears every boundary by margin_cm, and as the best point that is merely inside the fence, if it is
@@ -413,7 +413,7 @@ private:
 
     // helper for get_closest_loc_within_fence: returns true if pos_cm (an offset in cm from the fence
     // origin) is at least margin_cm from the edge of every loaded polygon and circle
-    bool clears_margin(const Vector2f &pos_cm, float margin_cm) const;
+    bool clears_margin(const Vector2f &pos_cm, float margin_cm) const WARN_IF_UNUSED;
 
     // helper for get_closest_loc_within_fence: returns the number of loaded inclusion and exclusion polygons
     uint8_t offset_polygon_count() const;
@@ -422,7 +422,7 @@ private:
     // polygons) and the distance each of its edges must move to its left to move margin_cm into the fence
     //   points, count: polygon vertices (unclosed), as offsets in cm from the fence origin
     // returns false if the polygon has fewer than 3 vertices
-    bool get_offset_polygon(uint8_t idx, float margin_cm, const Vector2f *&points, uint16_t &count, float &inset_cm) const;
+    bool get_offset_polygon(uint8_t idx, float margin_cm, const Vector2f *&points, uint16_t &count, float &inset_cm) const WARN_IF_UNUSED;
 
     // helper for get_closest_loc_within_fence: returns the number of loaded inclusion and exclusion circles
     uint8_t offset_circle_count() const;
@@ -431,7 +431,7 @@ private:
     // circles) with its radius changed so that its edge is margin_cm into the fence
     //   center_pos_cm: offset in cm from the fence origin
     // returns false if the circle could not be retrieved or an inclusion circle is smaller than margin_cm
-    bool get_offset_circle(uint8_t idx, float margin_cm, Vector2f &center_pos_cm, float &radius_cm) const;
+    bool get_offset_circle(uint8_t idx, float margin_cm, Vector2f &center_pos_cm, float &radius_cm) const WARN_IF_UNUSED;
 
     // helper for get_closest_loc_within_fence: returns vertex i of the polygon moved to where its two
     // neighbouring edges meet once each is moved inset_cm to its left.  At a near hairpin corner the
@@ -457,7 +457,7 @@ private:
     bool read_latlon_from_storage(uint16_t &read_offset, Vector2l &latlon) const WARN_IF_UNUSED;
 
     // methods to write specific types of fencepoint out:
-    bool write_eos_to_storage(uint16_t &offset);
+    bool write_eos_to_storage(uint16_t &offset) WARN_IF_UNUSED;
 
     // _total - reference to FENCE_TOTAL parameter.  This is used
     // solely for compatibility with the FENCE_POINT protocol
