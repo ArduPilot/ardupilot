@@ -6,8 +6,8 @@ class Empty::UARTDriver : public AP_HAL::UARTDriver {
 public:
     UARTDriver();
     /* Empty implementations of UARTDriver virtual methods */
-    bool is_initialized() override;
-    bool tx_pending() override;
+    bool is_initialized() override WARN_IF_UNUSED;
+    bool tx_pending() override WARN_IF_UNUSED;
 
     /* Empty implementations of Stream virtual methods */
     uint32_t txspace() override;
@@ -25,5 +25,5 @@ protected:
     void _end() override;
     void _flush() override;
     uint32_t _available() override;
-    bool _discard_input() override;
+    bool _discard_input() override WARN_IF_UNUSED;
 };

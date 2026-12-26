@@ -15,7 +15,7 @@ public:
     AP_HAL::DigitalSource* channel(uint16_t n) override;
 
     /* return true if USB cable is connected */
-    bool    usb_connected(void) override;
+    bool    usb_connected(void) override WARN_IF_UNUSED;
 };
 
 class Empty::DigitalSource : public AP_HAL::DigitalSource {

@@ -50,7 +50,7 @@ public:
     }
 
     bool read_registers_multiple(uint8_t first_reg, uint8_t *recv,
-                                 uint32_t recv_len, uint8_t times) override
+                                 uint32_t recv_len, uint8_t times) override WARN_IF_UNUSED
     {
         return true;
     }

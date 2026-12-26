@@ -17,7 +17,7 @@
 class Empty::OpticalFlow : public AP_HAL::OpticalFlow {
 public:
     void init() override { }
-    bool read(Data_Frame& frame) override { return false; }
+    bool read(Data_Frame& frame) override WARN_IF_UNUSED { return false; }
     void push_gyro(float gyro_x, float gyro_y, float dt) override { };
     void push_gyro_bias(float gyro_bias_x, float gyro_bias_y) override { }
 };
