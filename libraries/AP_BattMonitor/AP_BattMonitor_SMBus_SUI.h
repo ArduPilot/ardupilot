@@ -24,7 +24,7 @@ private:
     void update_health();
 
     // read_block_bare - returns number of characters read if successful, zero if unsuccessful
-    bool read_block_bare(uint8_t reg, uint8_t* data, uint8_t len) const;
+    bool read_block_bare(uint8_t reg, uint8_t* data, uint8_t len) const WARN_IF_UNUSED;
 
     const uint8_t cell_count;
     bool phase_voltages;

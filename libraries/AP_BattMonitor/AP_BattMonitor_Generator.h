@@ -20,9 +20,9 @@ public:
     // Read the battery voltage and current
     void read(void) override;
 
-    bool has_current(void) const override;
+    bool has_current(void) const override WARN_IF_UNUSED;
 
-    bool has_consumed_energy(void) const override;
+    bool has_consumed_energy(void) const override WARN_IF_UNUSED;
 
     // Override backend update_failsafes
     AP_BattMonitor::Failsafe update_failsafes() override;
@@ -42,19 +42,19 @@ public:
     void read(void) override;
 
     // This is where we tell the battery monitor 'we have current' if we want to report a fuel level remaining
-    bool has_current(void) const override;
+    bool has_current(void) const override WARN_IF_UNUSED;
 
     // This is where we tell the battery monitor 'we have consumed energy' if we want to report a fuel level remaining
-    bool has_consumed_energy(void) const override;
+    bool has_consumed_energy(void) const override WARN_IF_UNUSED;
 
     // reset remaining percentage to given value
-    bool reset_remaining(float percentage) override;
+    bool reset_remaining(float percentage) override WARN_IF_UNUSED;
 
     // capacity_remaining_ml - returns true if the capacity remaining in (mL) is valid and writes to capacity_ml
-    bool capacity_remaining_ml(float &capacity_ml) const;
+    bool capacity_remaining_ml(float &capacity_ml) const WARN_IF_UNUSED;
 
     // capacity_remaining_pct - returns true if the percentage is valid and writes to percentage argument
-    bool capacity_remaining_pct(uint8_t &percentage) const override;
+    bool capacity_remaining_pct(uint8_t &percentage) const override WARN_IF_UNUSED;
 
     // Override backend update_failsafes
     AP_BattMonitor::Failsafe update_failsafes() override;

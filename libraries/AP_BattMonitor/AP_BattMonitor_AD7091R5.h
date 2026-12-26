@@ -31,13 +31,13 @@ public:
     void init(void) override;
 
     // returns true if battery monitor provides consumed energy info
-    bool has_consumed_energy() const override
+    bool has_consumed_energy() const override WARN_IF_UNUSED
     {
         return has_current();
     }
 
     // returns true if battery monitor provides current info
-    bool has_current() const override
+    bool has_current() const override WARN_IF_UNUSED
     {
         return true;
     }

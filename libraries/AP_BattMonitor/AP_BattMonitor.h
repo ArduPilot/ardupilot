@@ -154,10 +154,10 @@ public:
     void read();
 
     // healthy - returns true if monitor is functioning
-    bool healthy(uint8_t instance) const;
+    bool healthy(uint8_t instance) const WARN_IF_UNUSED;
 
     // return true if all configured battery monitors are healthy
-    bool healthy() const;
+    bool healthy() const WARN_IF_UNUSED;
 
     /// voltage - returns battery voltage in volts
     float voltage(uint8_t instance) const;
@@ -193,7 +193,7 @@ public:
     int32_t pack_capacity_mah() const { return pack_capacity_mah(AP_BATT_PRIMARY_INSTANCE); }
  
     /// returns true if a battery failsafe has ever been triggered
-    bool has_failsafed(void) const { return _has_triggered_failsafe; };
+    bool has_failsafed(void) const WARN_IF_UNUSED { return _has_triggered_failsafe; };
 
     /// returns the highest failsafe action that has been triggered
     int8_t get_highest_failsafe_priority(void) const { return _highest_failsafe_priority; };
@@ -214,8 +214,8 @@ public:
     }
 
     /// true when (voltage * current) > watt_max
-    bool overpower_detected() const;
-    bool overpower_detected(uint8_t instance) const;
+    bool overpower_detected() const WARN_IF_UNUSED;
+    bool overpower_detected(uint8_t instance) const WARN_IF_UNUSED;
 
 #if AP_BATTERY_WATT_MAX_ENABLED
     /// get_watt_max - returns maximum power in watts
@@ -226,17 +226,17 @@ public:
 #endif // AP_BATTERY_WATT_MAX_ENABLED
 
     // cell voltages in millivolts
-    bool has_cell_voltages() const { return has_cell_voltages(AP_BATT_PRIMARY_INSTANCE); }
-    bool has_cell_voltages(const uint8_t instance) const;
+    bool has_cell_voltages() const WARN_IF_UNUSED { return has_cell_voltages(AP_BATT_PRIMARY_INSTANCE); }
+    bool has_cell_voltages(const uint8_t instance) const WARN_IF_UNUSED;
     const cells &get_cell_voltages() const { return get_cell_voltages(AP_BATT_PRIMARY_INSTANCE); }
     const cells &get_cell_voltages(const uint8_t instance) const;
 
     // get once cell voltage (for scripting)
-    bool get_cell_voltage(uint8_t instance, uint8_t cell, float &voltage) const;
+    bool get_cell_voltage(uint8_t instance, uint8_t cell, float &voltage) const WARN_IF_UNUSED;
 
     // temperature
-    bool get_temperature(float &temperature) const { return get_temperature(temperature, AP_BATT_PRIMARY_INSTANCE); }
-    bool get_temperature(float &temperature, const uint8_t instance) const;
+    bool get_temperature(float &temperature) const WARN_IF_UNUSED { return get_temperature(temperature, AP_BATT_PRIMARY_INSTANCE); }
+    bool get_temperature(float &temperature, const uint8_t instance) const WARN_IF_UNUSED;
 #if AP_TEMPERATURE_SENSOR_ENABLED
     bool set_temperature(const float temperature, const uint8_t instance);
     bool set_temperature_by_serial_number(const float temperature, const int32_t serial_number);
@@ -246,23 +246,23 @@ public:
     void set_powered_state_to_all(const bool power_on);
     void set_powered_state(const uint8_t instance, const bool power_on);
 
-    bool option_is_set(uint8_t instance, AP_BattMonitor_Params::Options option) const;
+    bool option_is_set(uint8_t instance, AP_BattMonitor_Params::Options option) const WARN_IF_UNUSED;
 
     // cycle count
-    bool get_cycle_count(uint8_t instance, uint16_t &cycles) const;
+    bool get_cycle_count(uint8_t instance, uint16_t &cycles) const WARN_IF_UNUSED;
 
     // get battery resistance estimate in ohms
     float get_resistance() const { return get_resistance(AP_BATT_PRIMARY_INSTANCE); }
     float get_resistance(uint8_t instance) const { return state[instance].resistance; }
 
     // returns false if we fail arming checks, in which case the buffer will be populated with a failure message
-    bool arming_checks(size_t buflen, char *buffer) const;
+    bool arming_checks(size_t buflen, char *buffer) const WARN_IF_UNUSED;
 
     // sends powering off mavlink broadcasts and sets notify flag
     void checkPoweringOff(void);
 
     // reset battery remaining percentage
-    bool reset_remaining_mask(uint16_t battery_mask, float percentage);
+    bool reset_remaining_mask(uint16_t battery_mask, float percentage) WARN_IF_UNUSED;
     bool reset_remaining(uint8_t instance, float percentage) { return reset_remaining_mask(1U<<instance, percentage);}
 
     // Returns mavlink charge state
@@ -272,7 +272,7 @@ public:
     uint32_t get_mavlink_fault_bitmask(const uint8_t instance) const;
 
     // return true if state of health (as a percentage) can be provided and fills in soh_pct argument
-    bool get_state_of_health_pct(uint8_t instance, uint8_t &soh_pct) const;
+    bool get_state_of_health_pct(uint8_t instance, uint8_t &soh_pct) const WARN_IF_UNUSED;
 
     // get charging state (idle, charging, discharging)
     ChargingState get_charging_state() const { return get_charging_state(AP_BATT_PRIMARY_INSTANCE); }
@@ -281,7 +281,7 @@ public:
     static const struct AP_Param::GroupInfo var_info[];
 
 #if AP_BATTERY_SCRIPTING_ENABLED
-    bool handle_scripting(uint8_t idx, const struct BattMonitorScript_State &state);
+    bool handle_scripting(uint8_t idx, const struct BattMonitorScript_State &state) WARN_IF_UNUSED;
 #endif
 
     // set battery BMS sleep timeout in seconds

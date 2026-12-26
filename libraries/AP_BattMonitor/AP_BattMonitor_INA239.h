@@ -15,10 +15,10 @@ public:
                           AP_BattMonitor::BattMonitor_State &mon_state,
                           AP_BattMonitor_Params &params);
 
-    bool has_cell_voltages() const override { return false; }
-    bool has_temperature() const override { return false; }
-    bool has_current() const override { return true; }
-    bool get_cycle_count(uint16_t &cycles) const override { return false; }
+    bool has_cell_voltages() const override WARN_IF_UNUSED { return false; }
+    bool has_temperature() const override WARN_IF_UNUSED { return false; }
+    bool has_current() const override WARN_IF_UNUSED { return true; }
+    bool get_cycle_count(uint16_t &cycles) const override WARN_IF_UNUSED { return false; }
 
     void init(void) override;
     void read() override;
@@ -29,8 +29,8 @@ protected:
     AP_HAL::Device *dev;
 
     void configure(void);
-    bool read_word(const uint8_t reg, int16_t& data) const;
-    bool write_word(const uint8_t reg, const uint16_t data) const;
+    bool read_word(const uint8_t reg, int16_t& data) const WARN_IF_UNUSED;
+    bool write_word(const uint8_t reg, const uint16_t data) const WARN_IF_UNUSED;
     void timer(void);
 
     bool configured;

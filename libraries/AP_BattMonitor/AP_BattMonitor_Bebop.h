@@ -38,10 +38,10 @@ public:
     void read() override;
 
     // bebop provides current info
-    bool has_current() const override { return true; };
+    bool has_current() const override WARN_IF_UNUSED { return true; };
 
     // don't allow reset of remaining capacity for bebop battery
-    bool reset_remaining(float percentage) override { return false; }
+    bool reset_remaining(float percentage) override WARN_IF_UNUSED { return false; }
 
 private:
     float _prev_vbat_raw;
