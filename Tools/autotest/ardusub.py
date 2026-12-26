@@ -419,6 +419,39 @@ return update, 100
         self.context_pop()
         self.reboot_sitl()
 
+    def LowThrottleRadioFailsafe(self):
+        '''Test low-throttle radio failsafe holds depth instead of descending'''
+        self.set_parameter('FS_THR_ENABLE', 1)
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.change_mode('ALT_HOLD')
+
+        # Descend briefly, then return throttle to neutral
+        self.set_rc(3, 1300)
+        self.delay_sim_time(2, reason="descend before triggering failsafe")
+        self.set_rc(3, 1500)
+        self.delay_sim_time(1, reason="stabilize depth before failsafe")
+
+        # Trigger low-throttle radio failsafe (SIM_RC_FAIL=2 sends 950us on ch3)
+        self.context_push()
+        self.context_collect('STATUSTEXT')
+        self.set_parameter('SIM_RC_FAIL', 2)
+        self.wait_statustext('RC Failsafe', check_context=True, timeout=10)
+        self.context_pop()
+
+        # Vehicle should hold depth (climb rate near 0) rather than descending at full rate
+        self.wait_and_maintain(
+            value_name="Climb rate",
+            target=0,
+            current_value_getter=lambda: self.assert_receive_message('VFR_HUD', timeout=5).climb,
+            accuracy=0.2,
+            minimum_duration=5,
+            timeout=15,
+        )
+
+        self.disarm_vehicle()
+        self.set_parameters({'SIM_RC_FAIL': 0, 'FS_THR_ENABLE': 0})
+
     # Tests actions and logic behind the radio failsafe
     def ThrottleFailsafe(self):
         '''Test RC and RC Failsafe'''
@@ -2177,6 +2210,7 @@ return update, 100
             self.MANUAL_CONTROL,
             self.LostManualControl,
             self.ThrottleFailsafe,
+            self.LowThrottleRadioFailsafe,
             self.AltitudeHold,
             self.Surftrak,
             self.SimTerrainSurftrak,

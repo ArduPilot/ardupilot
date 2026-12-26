@@ -90,7 +90,7 @@ float Sub::get_look_ahead_yaw()
 float Sub::get_pilot_desired_climb_rate_cms(float throttle_control)
 {
     // throttle failsafe check
-    if (failsafe.pilot_input) {
+    if (failsafe.pilot_input || failsafe.radio) {
         return 0.0f;
     }
 
