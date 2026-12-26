@@ -70,25 +70,25 @@ public:
 
     void do_land(const AP_Mission::Mission_Command& cmd, const float relative_altitude);
     bool verify_abort_landing(const Location &prev_WP_loc, Location &next_WP_loc, const Location &current_loc,
-            const int32_t auto_state_takeoff_altitude_rel_cm, bool &throttle_suppressed);
+            const int32_t auto_state_takeoff_altitude_rel_cm, bool &throttle_suppressed) WARN_IF_UNUSED;
     bool verify_land(const Location &prev_WP_loc, Location &next_WP_loc, const Location &current_loc,
-            const float height, const float sink_rate, const float wp_proportion, const uint32_t last_flying_ms, const bool is_armed, const bool is_flying, const bool rangefinder_state_in_range);
+            const float height, const float sink_rate, const float wp_proportion, const uint32_t last_flying_ms, const bool is_armed, const bool is_flying, const bool rangefinder_state_in_range) WARN_IF_UNUSED;
     void adjust_landing_slope_for_rangefinder_bump(AP_FixedWing::Rangefinder_State &rangefinder_state, Location &prev_WP_loc, Location &next_WP_loc, const Location &current_loc, const float wp_distance, int32_t &target_altitude_offset_cm);
     void setup_landing_glide_slope(const Location &prev_WP_loc, const Location &next_WP_loc, const Location &current_loc, int32_t &target_altitude_offset_cm);
     bool override_servos(void);
     void check_if_need_to_abort(const AP_FixedWing::Rangefinder_State &rangefinder_state);
-    bool request_go_around(void);
-    bool is_flaring(void) const;
-    bool is_on_final(void) const;
-    bool is_on_approach(void) const;
-    bool is_ground_steering_allowed(void) const;
-    bool is_throttle_suppressed(void) const;
-    bool is_flying_forward(void) const;
-    bool use_thr_min_during_flare(void) const; //defaults to false, but _options bit zero enables it.
-    bool allow_max_airspeed_on_land(void) const; //defaults to false, but _options bit one enables it.
+    bool request_go_around(void) WARN_IF_UNUSED;
+    bool is_flaring(void) const WARN_IF_UNUSED;
+    bool is_on_final(void) const WARN_IF_UNUSED;
+    bool is_on_approach(void) const WARN_IF_UNUSED;
+    bool is_ground_steering_allowed(void) const WARN_IF_UNUSED;
+    bool is_throttle_suppressed(void) const WARN_IF_UNUSED;
+    bool is_flying_forward(void) const WARN_IF_UNUSED;
+    bool use_thr_min_during_flare(void) const WARN_IF_UNUSED; //defaults to false, but _options bit zero enables it.
+    bool allow_max_airspeed_on_land(void) const WARN_IF_UNUSED; //defaults to false, but _options bit one enables it.
     void handle_flight_stage_change(const bool _in_landing_stage);
     int32_t constrain_roll(const int32_t desired_roll_cd, const int32_t level_roll_limit_cd);
-    bool get_target_altitude_location(Location &location);
+    bool get_target_altitude_location(Location &location) WARN_IF_UNUSED;
     bool send_landing_message(mavlink_channel_t chan);
 
     // terminate the flight with an immediate landing, returns false if unable to be used for termination
@@ -111,10 +111,10 @@ public:
     int8_t get_abort_throttle_enable(void) const { return abort_throttle_enable; }
     int8_t get_flap_percent(void) const { return flap_percent; }
     int16_t get_throttle_slewrate(void) const { return throttle_slewrate; }
-    bool is_commanded_go_around(void) const { return flags.commanded_go_around; }
-    bool is_complete(void) const;
+    bool is_commanded_go_around(void) const WARN_IF_UNUSED { return flags.commanded_go_around; }
+    bool is_complete(void) const WARN_IF_UNUSED;
     void set_initial_slope(void) { initial_slope = slope; }
-    bool is_expecting_impact(void) const;
+    bool is_expecting_impact(void) const WARN_IF_UNUSED;
     void Log(void) const;
     const class AP_PIDInfo * get_pid_info(void) const;
 
@@ -195,7 +195,7 @@ private:
     void type_slope_do_land(const AP_Mission::Mission_Command& cmd, const float relative_altitude);
     void type_slope_verify_abort_landing(const Location &prev_WP_loc, Location &next_WP_loc, bool &throttle_suppressed);
     bool type_slope_verify_land(const Location &prev_WP_loc, Location &next_WP_loc, const Location &current_loc,
-            const float height, const float sink_rate, const float wp_proportion, const uint32_t last_flying_ms, const bool is_armed, const bool is_flying, const bool rangefinder_state_in_range);
+            const float height, const float sink_rate, const float wp_proportion, const uint32_t last_flying_ms, const bool is_armed, const bool is_flying, const bool rangefinder_state_in_range) WARN_IF_UNUSED;
 
     void type_slope_adjust_landing_slope_for_rangefinder_bump(AP_FixedWing::Rangefinder_State &rangefinder_state, Location &prev_WP_loc, Location &next_WP_loc, const Location &current_loc, const float wp_distance, int32_t &target_altitude_offset_cm);
 
@@ -205,12 +205,12 @@ private:
     int32_t type_slope_constrain_roll(const int32_t desired_roll_cd, const int32_t level_roll_limit_cd);
     bool type_slope_request_go_around(void);
     void type_slope_log(void) const;
-    bool type_slope_is_complete(void) const;
-    bool type_slope_is_flaring(void) const;
-    bool type_slope_is_on_final(void) const;
-    bool type_slope_is_on_approach(void) const;
-    bool type_slope_is_expecting_impact(void) const;
-    bool type_slope_is_throttle_suppressed(void) const;
+    bool type_slope_is_complete(void) const WARN_IF_UNUSED;
+    bool type_slope_is_flaring(void) const WARN_IF_UNUSED;
+    bool type_slope_is_on_final(void) const WARN_IF_UNUSED;
+    bool type_slope_is_on_approach(void) const WARN_IF_UNUSED;
+    bool type_slope_is_expecting_impact(void) const WARN_IF_UNUSED;
+    bool type_slope_is_throttle_suppressed(void) const WARN_IF_UNUSED;
 
     // return a location alt in cm as AMSL
     int32_t loc_alt_AMSL_cm(const Location &loc) const;
