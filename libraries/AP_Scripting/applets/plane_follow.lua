@@ -25,7 +25,7 @@
    FOLLP_TURN_DEG - if the target is more than this many degrees left or right, assume it's turning
 --]]
 
-SCRIPT_VERSION = "4.7.0-080"
+SCRIPT_VERSION = "4.7.0-081"
 SCRIPT_NAME = "Plane Follow"
 SCRIPT_NAME_SHORT = "PFollow"
 
@@ -55,6 +55,7 @@ local windspeed_vector = ahrs:get_wind() or Vector3f()
 local now_ms = millis()
 local now_target_heading_ms = now_ms
 local now_follow_lost_ms = now_ms
+local last_target_ms = now_ms -- the last update with a target: FOLLP_TIMEOUT starts here
 local now_heading_ms = now_ms
 local now_xt_params_ms = now_ms
 local xt_pid_active = false
@@ -102,7 +103,7 @@ local foll_alt_type = FOLL_ALT_TYPE:get()
 --[[
   // @Param: FOLLP_FAIL_MODE
   // @DisplayName: Plane Follow lost target mode
-  // @Description: Mode to switch to if the target is lost (no signal or > FOLL_DIST_MAX). 
+  // @Description: Mode to switch to if the target is lost (no signal or > FOLL_DIST_MAX). If the vehicle refuses this mode, RTL is used
   // @Values: 0:Manual,1:CIRCLE,2:STABILIZE,3:TRAINING,4:ACRO,5:FBWA,6:FBWB,7:CRUISE,8:AUTOTUNE,10:Auto,11:RTL,12:Loiter,13:TAKEOFF,17:QSTABILIZE,18:QHOVER,19:QLOITER,20:QLAND,21:QRTL,22:QAUTOTUNE,23:QACRO,24:THERMAL,25:Loiter to QLand,26:AUTOLAND,27:Glide
   // @User: Standard
 --]]
@@ -303,12 +304,9 @@ FOLLP_HDG_FF = bind_add_param("HDG_FF", 26, 1.0)
 GUIDED_P = Parameter('GUIDED_P')
 
 local refresh_rate = FOLLP_REFRESH:get()
-LOST_TARGET_TIMEOUT = FOLLP_TIMEOUT:get() / refresh_rate
 OVERSHOOT_ANGLE = FOLLP_OVRSHT_DEG:get()
 TURNING_ANGLE = FOLLP_TURN_DEG:get()
 DISTANCE_LOOKAHEAD_SECONDS = FOLLP_LKAHD:get()
-
-local lost_target_countdown = LOST_TARGET_TIMEOUT
 
 local use_wide_turns = FOLLP_WIDE_TURNS:get()
 
@@ -495,7 +493,7 @@ function set_vehicle_heading(heading)
 
    if not gcs:run_command_int(MAV_CMD_INT.GUIDED_CHANGE_HEADING, { frame = MAV_FRAME.GLOBAL,
                                  p1 = heading_type, 
-                                 p2 = heading_heading,
+                                 p2 = wrap_360(heading_heading), -- a negative heading is refused
                                  p3 = heading_accel }) then
       gcs:send_text(MAV_SEVERITY.ERROR, SCRIPT_NAME_SHORT .. ": MAVLink GUIDED_CHANGE_HEADING failed")
    end
@@ -564,15 +562,16 @@ end) ()
 --- FOLLOW mode managmenet
 -------------------------------------------------------------------------------
 --[[
-   change_mode() - switch from GUIDED to the mode in a parameter, and report it if that fails:
+   change_mode() - switch from GUIDED to the mode in a parameter. If that fails, report it
+      together with what happens instead:
       set_mode() returns false for a mode the vehicle refuses, and raises an error for a
       value that is not a whole number from 0 to 255, such as 11.5
 --]]
-local function change_mode(mode_param, name)
+local function change_mode(mode_param, name, instead)
    local mode = mode_param:get()
    local valid, changed = pcall(vehicle.set_mode, vehicle, mode)
    if not (valid and changed) then
-      gcs:send_text(MAV_SEVERITY.ERROR, SCRIPT_NAME_SHORT .. string.format(": %s %g failed, still GUIDED", name, mode))
+      gcs:send_text(MAV_SEVERITY.ERROR, SCRIPT_NAME_SHORT .. string.format(": %s %g failed, %s", name, mode, instead))
    end
 end
 
@@ -640,7 +639,7 @@ local follow_mode = {
                lost_target_now_ms = now_ms
             end
          end
-         reported_target = false
+         -- reported_target is kept: Update() then waits FOLLP_TIMEOUT and changes to FOLLP_FAIL_MODE
          gcs:send_text(MAV_SEVERITY.WARNING, SCRIPT_NAME_SHORT .. ": no target SYSID: " .. tostring(follow:get_target_sysid()))
       end
       return reported_target
@@ -672,7 +671,7 @@ local follow_mode = {
       end
       follow_mode.guided_reason = reason
       follow_mode.enabled = true
-      lost_target_countdown = LOST_TARGET_TIMEOUT
+      reported_target = false -- no target yet, so none to lose
       pid_controller_distance.reset()
       pid_controller_velocity.reset()
       xt_pid:reset()
@@ -693,8 +692,29 @@ local follow_mode = {
       follow_mode.guided_reason = -1
       gcs:send_text(MAV_SEVERITY.INFO, SCRIPT_NAME_SHORT .. ": disabled")
       if return_to_exit_mode then
-         change_mode(FOLLP_EXIT_MODE, "FOLLP_EXIT_MODE")
+         change_mode(FOLLP_EXIT_MODE, "FOLLP_EXIT_MODE", "still GUIDED")
       end
+   end
+
+   --[[
+      fail() - the target is lost: change to FOLLP_FAIL_MODE, or to RTL if that leaves the vehicle
+         in follow's GUIDED. Follow is switched off only once the vehicle is out of it: until
+         then Update() tries again
+   --]]
+   function follow_mode.fail()
+      -- look at the mode before each change: one that was selected after active() looked is kept
+      if holds_guided() then
+         change_mode(FOLLP_FAIL_MODE, "FOLLP_FAIL_MODE", "trying RTL")
+      end
+      if holds_guided() then -- the mode was refused, or it is GUIDED itself
+         vehicle:set_mode(FLIGHT_MODE.RTL)
+      end
+      if holds_guided() then
+         return
+      end
+      follow_mode.enabled = false
+      follow_mode.guided_reason = -1
+      gcs:send_text(MAV_SEVERITY.ERROR, SCRIPT_NAME_SHORT .. string.format(": follow: %.0f FAILED", foll_sysid))
    end
 
    --[[
@@ -819,6 +839,7 @@ function Update()
    simulate_failure.check()
    follow_mode.check()
    if not follow_mode.active() then
+      last_target_ms = now_ms -- no target to lose, so FOLLP_TIMEOUT has not started
       return
    end
 
@@ -827,7 +848,6 @@ function Update()
    local long_distance = close_distance * 4.0
    local altitude_override = FOLLP_ALT_OVR:get()
 
-   LOST_TARGET_TIMEOUT = FOLLP_TIMEOUT:get() / refresh_rate
    OVERSHOOT_ANGLE = FOLLP_OVRSHT_DEG:get()
    TURNING_ANGLE = FOLLP_TURN_DEG:get()
    hdg_ff_gain = constrain(FOLLP_HDG_FF:get(), 0, 2)
@@ -867,16 +887,13 @@ function Update()
 
    target_heading = follow:get_target_heading_deg() or -400
 
-   -- if we lose the target wait for LOST_TARGET_TIMEOUT seconds to try to re-aquire it
+   -- if we lose the target wait for FOLLP_TIMEOUT seconds to try to re-aquire it
    if target_location == nil or target_location_offset == nil or
       target_velocity == nil or target_velocity_offset == nil or current_target == nil or
       simulate_failure.telemetry then
-      lost_target_countdown = lost_target_countdown - 1
-      if lost_target_countdown <= 0 then
-         follow_mode.enabled = false
-         follow_mode.guided_reason = -1
-         change_mode(FOLLP_FAIL_MODE, "FOLLP_FAIL_MODE")
-         gcs:send_text(MAV_SEVERITY.ERROR, SCRIPT_NAME_SHORT .. string.format(": follow: %.0f FAILED", foll_sysid))
+      -- compare times, don't count updates: they can come late, and FOLLP_REFRESH can be 0
+      if (now_ms - last_target_ms):tofloat() * 0.001 >= FOLLP_TIMEOUT:get() then
+         follow_mode.fail()
          return
       end
 
@@ -888,8 +905,8 @@ function Update()
       end
       return
    else
-      -- have a good target so reset the countdown 
-      lost_target_countdown = LOST_TARGET_TIMEOUT
+      -- have a good target so FOLLP_TIMEOUT starts again
+      last_target_ms = now_ms
       now_follow_lost_ms = now_ms
    end
 
