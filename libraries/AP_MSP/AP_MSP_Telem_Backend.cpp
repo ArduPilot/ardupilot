@@ -528,8 +528,10 @@ MSPCommandResult AP_MSP_Telem_Backend::msp_process_out_command(uint16_t cmd_msp,
 #endif
     case MSP_RTC:
         return msp_process_out_rtc(dst);
+#if AP_RC_CHANNEL_ENABLED
     case MSP_RC:
         return msp_process_out_rc(dst);
+#endif  // AP_RC_CHANNEL_ENABLED
 #if AP_MSP_VIDEOTX_ENABLED
     case MSP_VTX_CONFIG:
         // reply with our config whether this is our proactive push (src == null)
