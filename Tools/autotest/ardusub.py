@@ -790,6 +790,110 @@ return update, 100
         self.context_pop()
         self.reboot_sitl()
 
+    def AngleMaxInCircleGuidedAuto(self):
+        '''Test CIRCLE, GUIDED (pos/vel/posvelaccel), and AUTO circle apply ATC_ANGLE_MAX'''
+        self.context_push()
+        self.context_set_message_rate_hz('NAV_CONTROLLER_OUTPUT', 10)
+        angle_max_deg = self.get_parameter('ATC_ANGLE_MAX')
+
+        def check_roll(expected_deg=angle_max_deg):
+            self.set_rc(Joystick.Roll, 1900)
+            self.wait_roll(expected_deg, accuracy=3, minimum_duration=2, timeout=10)
+            self.set_rc(Joystick.Roll, 1500)
+            self.wait_roll(0, accuracy=3, timeout=10)
+
+        self.dive(-10, mode='ALT_HOLD')
+
+        self.start_subtest('CIRCLE respects ATC_ANGLE_MAX for roll and pitch')
+        self.change_mode('CIRCLE')
+        check_roll()
+        # Default VECTORED frame has no pitch thrusters, so verify the commanded pitch target
+        self.set_rc(Joystick.Pitch, 1900)
+        self.wait_and_maintain(
+            value_name='CIRCLE |nav_pitch| (deg)',
+            target=angle_max_deg,
+            current_value_getter=lambda: abs(self.assert_receive_message('NAV_CONTROLLER_OUTPUT', timeout=5).nav_pitch),
+            accuracy=3,
+            minimum_duration=2,
+            timeout=10,
+        )
+        self.set_rc(Joystick.Pitch, 1500)
+        self.wait_and_maintain(
+            value_name='CIRCLE |nav_pitch| reset (deg)',
+            target=0,
+            current_value_getter=lambda: abs(self.assert_receive_message('NAV_CONTROLLER_OUTPUT', timeout=5).nav_pitch),
+            accuracy=3,
+            minimum_duration=1,
+            timeout=10,
+        )
+
+        self.start_subtest('GUIDED position respects ATC_ANGLE_MAX')
+        self.change_mode('GUIDED')
+        check_roll()
+
+        self.start_subtest('GUIDED velocity respects ATC_ANGLE_MAX')
+        vel_mode = (mavutil.mavlink.POSITION_TARGET_TYPEMASK_X_IGNORE |
+                    mavutil.mavlink.POSITION_TARGET_TYPEMASK_Y_IGNORE |
+                    mavutil.mavlink.POSITION_TARGET_TYPEMASK_Z_IGNORE |
+                    mavutil.mavlink.POSITION_TARGET_TYPEMASK_AX_IGNORE |
+                    mavutil.mavlink.POSITION_TARGET_TYPEMASK_AY_IGNORE |
+                    mavutil.mavlink.POSITION_TARGET_TYPEMASK_AZ_IGNORE |
+                    mavutil.mavlink.POSITION_TARGET_TYPEMASK_YAW_IGNORE |
+                    mavutil.mavlink.POSITION_TARGET_TYPEMASK_YAW_RATE_IGNORE)
+        self.mav.mav.set_position_target_local_ned_send(
+            0,
+            1, 1,
+            mavutil.mavlink.MAV_FRAME_LOCAL_NED,
+            vel_mode,
+            0, 0, 0,
+            0, 0, 0,
+            0, 0, 0,
+            0, 0,
+        )
+        check_roll()
+
+        self.start_subtest('GUIDED posvelaccel respects ATC_ANGLE_MAX')
+        pva_mode = (mavutil.mavlink.POSITION_TARGET_TYPEMASK_YAW_IGNORE |
+                    mavutil.mavlink.POSITION_TARGET_TYPEMASK_YAW_RATE_IGNORE)
+        pos = self.assert_receive_message('LOCAL_POSITION_NED', timeout=5)
+        self.mav.mav.set_position_target_local_ned_send(
+            0,
+            1, 1,
+            mavutil.mavlink.MAV_FRAME_LOCAL_NED,
+            pva_mode,
+            pos.x, pos.y, pos.z,
+            0, 0, 0,
+            0, 0, 0,
+            0, 0,
+        )
+        check_roll()
+
+        self.start_subtest('AUTO circle respects ATC_ANGLE_MAX')
+        # Radius 2 m <= 3 m threshold enters Auto_Circle immediately rather than Auto_CircleMoveToEdge
+        circle_loc = self.get_location()
+        self.upload_simple_relhome_mission([
+            self.create_MISSION_ITEM_INT(
+                mavutil.mavlink.MAV_CMD_NAV_LOITER_TURNS,
+                p1=5,
+                p3=2,
+                x=int(circle_loc.lat * 1e7),
+                y=int(circle_loc.lng * 1e7),
+                z=-10,
+                frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT,
+            ),
+        ])
+        self.change_mode('AUTO')
+        self.wait_current_waypoint(1)
+        check_roll()
+
+        self.start_subtest('AUTO circle tracks updated ATC_ANGLE_MAX')
+        self.set_parameter('ATC_ANGLE_MAX', 20)
+        check_roll(expected_deg=20)
+
+        self.set_rc_default()
+        self.disarm_vehicle()
+        self.context_pop()
+
     def SIMCompare(self):
         '''compare logged EKF2 and EKF3 estimates against simulator truth'''
         self.set_parameters({
@@ -2202,6 +2306,7 @@ return update, 100
             self.mission_NAV_LOITER_TURNS_ccw,
             self.MotorThrustHoverParameterIgnore,
             self.MotorDetect,
+            self.AngleMaxInCircleGuidedAuto,
             self.SET_POSITION_TARGET_GLOBAL_INT,
             self.TestLogDownloadMAVProxy,
             self.TestLogDownloadMAVProxyNetwork,
