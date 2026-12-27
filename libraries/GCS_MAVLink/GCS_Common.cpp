@@ -1082,7 +1082,9 @@ ap_message GCS_MAVLINK::mavlink_id_to_ap_message_id(const uint32_t mavlink_id) c
         { MAVLINK_MSG_ID_MEMINFO,               MSG_MEMINFO},
         { MAVLINK_MSG_ID_NAV_CONTROLLER_OUTPUT, MSG_NAV_CONTROLLER_OUTPUT},
         { MAVLINK_MSG_ID_MISSION_CURRENT,       MSG_CURRENT_WAYPOINT},
+#if AP_SRV_CHANNELS_ENABLED
         { MAVLINK_MSG_ID_SERVO_OUTPUT_RAW,      MSG_SERVO_OUTPUT_RAW},
+#endif  // AP_SRV_CHANNELS_ENABLED
         { MAVLINK_MSG_ID_RC_CHANNELS,           MSG_RC_CHANNELS},
 #if AP_MAVLINK_MSG_RC_CHANNELS_RAW_ENABLED
         { MAVLINK_MSG_ID_RC_CHANNELS_RAW,       MSG_RC_CHANNELS_RAW},
@@ -3431,6 +3433,7 @@ bool GCS_MAVLINK::telemetry_delayed() const
 }
 
 
+#if AP_SRV_CHANNELS_ENABLED
 /*
   send SERVO_OUTPUT_RAW
  */
@@ -3478,6 +3481,7 @@ void GCS_MAVLINK::send_servo_output_raw()
     }
 #endif
 }
+#endif  // AP_SRV_CHANNELS_ENABLED
 
 
 void GCS_MAVLINK::send_accelcal_vehicle_position(uint32_t position)
@@ -5955,8 +5959,10 @@ MAV_RESULT GCS_MAVLINK::handle_command_int_packet(const mavlink_command_int_t &p
         return handle_do_set_safety_switch_state(packet, msg);
 
 #if AP_MAVLINK_SERVO_RELAY_ENABLED
+#if AP_SRV_CHANNELS_ENABLED
     case MAV_CMD_DO_SET_SERVO:
     case MAV_CMD_DO_REPEAT_SERVO:
+#endif  // AP_SRV_CHANNELS_ENABLED
     case MAV_CMD_DO_SET_RELAY:
     case MAV_CMD_DO_REPEAT_RELAY:
         return handle_servorelay_message(packet);
@@ -7036,10 +7042,12 @@ bool GCS_MAVLINK::try_send_message(const enum ap_message id)
         break;
 #endif
 
+#if AP_SRV_CHANNELS_ENABLED
     case MSG_SERVO_OUTPUT_RAW:
         CHECK_PAYLOAD_SIZE(SERVO_OUTPUT_RAW);
         send_servo_output_raw();
         break;
+#endif  // AP_SRV_CHANNELS_ENABLED
 
 #if AP_SIM_ENABLED
     case MSG_SIMSTATE:
