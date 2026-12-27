@@ -862,6 +862,11 @@ private:
     // rudder mixing gain for differential thrust (0 - 1)
     float rudder_dt;
 
+#if AP_ICENGINE_ENABLED
+    // true if the ICE controller is overriding the throttle
+    bool ice_throttle_override;
+#endif
+
     // soaring mode-change timer
     uint32_t soaring_mode_timer_ms;
 
@@ -1202,6 +1207,9 @@ private:
     void servos_output(void);
     void servos_auto_trim(void);
     void servos_twin_engine_mix();
+    bool throttle_disarmed_zero_pwm() const;
+    float get_throttle_disarmed() const;
+    void servos_throttle_disarmed();
     void force_flare();
     void throttle_watt_limiter(int8_t &min_throttle, int8_t &max_throttle);
     void throttle_slew_limit();
