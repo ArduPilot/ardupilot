@@ -790,6 +790,102 @@ return update, 100
         self.context_pop()
         self.reboot_sitl()
 
+    def MotorDetectDisarm(self):
+        '''Test disarming during MOTOR_DETECT or DO_MOTOR_TEST stops all thruster outputs'''
+        def all_neutral():
+            m = self.assert_receive_message('SERVO_OUTPUT_RAW', timeout=5)
+            return all(getattr(m, f'servo{i}_raw') == 1500 for i in range(1, 7))
+
+        def pulse_started():
+            m = self.assert_receive_message('SERVO_OUTPUT_RAW', timeout=5)
+            return any(getattr(m, f'servo{i}_raw') != 1500 for i in range(1, 7))
+
+        self.start_subtest("disarm mid-pulse in MOTOR_DETECT and re-arm")
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.change_mode(20)  # MOTOR_DETECT
+
+        # Wait for MOTOR_DETECT to start pulsing a thruster
+        self.wait_and_maintain(
+            value_name="MOTOR_DETECT pulse",
+            target=True,
+            current_value_getter=pulse_started,
+            accuracy=0.5,
+            timeout=10,
+        )
+
+        self.disarm_vehicle()
+
+        # All thruster outputs should return to neutral (1500) after disarm
+        self.wait_and_maintain(
+            value_name="Neutral thruster outputs",
+            target=True,
+            current_value_getter=all_neutral,
+            accuracy=0.5,
+            minimum_duration=1,
+            timeout=5,
+        )
+
+        # Re-arming in MOTOR_DETECT should cleanly start pulsing again
+        self.arm_vehicle()
+        self.wait_and_maintain(
+            value_name="MOTOR_DETECT pulse after re-arm",
+            target=True,
+            current_value_getter=pulse_started,
+            accuracy=0.5,
+            timeout=10,
+        )
+        self.disarm_vehicle()
+        self.wait_and_maintain(
+            value_name="Neutral thruster outputs after second disarm",
+            target=True,
+            current_value_getter=all_neutral,
+            accuracy=0.5,
+            minimum_duration=1,
+            timeout=5,
+        )
+        self.change_mode("MANUAL")
+
+        self.start_subtest("disarm during MAV_CMD_DO_MOTOR_TEST")
+        self.arm_vehicle()
+        self.run_cmd_int(
+            mavutil.mavlink.MAV_CMD_DO_MOTOR_TEST,
+            p1=0,  # motor 0 -> servo1
+            p2=mavutil.mavlink.MOTOR_TEST_THROTTLE_PWM,
+            p3=1800,
+            y=mavutil.mavlink.MOTOR_TEST_ORDER_BOARD,
+        )
+        self.wait_servo_channel_value(1, 1800, timeout=5)
+
+        # Disarm via COMMAND_LONG (do not wait ~1s for a HEARTBEAT so the 500ms
+        # motor test timeout does not elapse before repeated DO_MOTOR_TEST arrives)
+        self.run_cmd(mavutil.mavlink.MAV_CMD_COMPONENT_ARM_DISARM, p1=0)
+
+        # Even if DO_MOTOR_TEST requests keep arriving after disarm, they must
+        # be rejected and all thruster outputs must immediately stay at neutral (1500).
+        for _ in range(4):
+            self.run_cmd_int(
+                mavutil.mavlink.MAV_CMD_DO_MOTOR_TEST,
+                p1=0,
+                p2=mavutil.mavlink.MOTOR_TEST_THROTTLE_PWM,
+                p3=1800,
+                y=mavutil.mavlink.MOTOR_TEST_ORDER_BOARD,
+                want_result=mavutil.mavlink.MAV_RESULT_FAILED,
+            )
+            self.delay_sim_time(0.2, reason="send repeated DO_MOTOR_TEST while disarmed")
+            if not all_neutral():
+                raise NotAchievedException("Thruster output remained non-neutral while disarmed during DO_MOTOR_TEST")
+        self.wait_disarmed()
+
+        self.wait_and_maintain(
+            value_name="Neutral thruster outputs after DO_MOTOR_TEST disarm",
+            target=True,
+            current_value_getter=all_neutral,
+            accuracy=0.5,
+            minimum_duration=1,
+            timeout=5,
+        )
+
     def SIMCompare(self):
         '''compare logged EKF2 and EKF3 estimates against simulator truth'''
         self.set_parameters({
@@ -2202,6 +2298,7 @@ return update, 100
             self.mission_NAV_LOITER_TURNS_ccw,
             self.MotorThrustHoverParameterIgnore,
             self.MotorDetect,
+            self.MotorDetectDisarm,
             self.SET_POSITION_TARGET_GLOBAL_INT,
             self.TestLogDownloadMAVProxy,
             self.TestLogDownloadMAVProxyNetwork,
