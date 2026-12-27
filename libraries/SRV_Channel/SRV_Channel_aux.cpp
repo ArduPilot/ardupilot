@@ -599,6 +599,22 @@ bool SRV_Channels::set_aux_channel_default(SRV_Channel::Function function, uint8
     return true;
 }
 
+// convert all channels assigned to one function to another and save
+// no change is made if the new function is already assigned
+void SRV_Channels::convert_function(SRV_Channel::Function old_function, SRV_Channel::Function new_function)
+{
+    if (!function_assigned(old_function) || function_assigned(new_function)) {
+        return;
+    }
+    for (uint8_t i = 0; i < NUM_SERVO_CHANNELS; i++) {
+        if (channels[i].function == old_function) {
+            channels[i].type_setup = false;
+            channels[i].function.set_and_save(new_function);
+        }
+    }
+    update_aux_servo_function();
+}
+
 // find first channel that a function is assigned to
 bool SRV_Channels::find_channel(SRV_Channel::Function function, uint8_t &chan)
 {
