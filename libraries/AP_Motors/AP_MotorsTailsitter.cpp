@@ -35,14 +35,31 @@ extern const AP_HAL::HAL& hal;
 // init
 void AP_MotorsTailsitter::init(motor_frame_class frame_class, motor_frame_type frame_type)
 {
+    // PARAMETER_CONVERSION - Added: Dec-2026
+    // motors were previously output on throttle right, throttle left and throttle
+    SRV_Channels::convert_function(SRV_Channel::k_throttleRight, SRV_Channels::get_motor_function(AP_MOTORS_MOT_1));
+    SRV_Channels::convert_function(SRV_Channel::k_throttleLeft, SRV_Channels::get_motor_function(AP_MOTORS_MOT_2));
+    SRV_Channels::convert_function(SRV_Channel::k_throttle, SRV_Channels::get_motor_function(AP_MOTORS_MOT_3));
+
     // setup default motor and servo mappings
-    _has_diff_thrust = SRV_Channels::function_assigned(SRV_Channel::k_throttleRight) || SRV_Channels::function_assigned(SRV_Channel::k_throttleLeft);
+    // right motor is motor 1 and defaults to servo output 1
+    add_motor_num(AP_MOTORS_MOT_1);
 
-    // right throttle defaults to servo output 1
-    SRV_Channels::set_aux_channel_default(SRV_Channel::k_throttleRight, CH_1);
+    // left motor is motor 2 and defaults to servo output 2
+    add_motor_num(AP_MOTORS_MOT_2);
 
-    // left throttle defaults to servo output 2
-    SRV_Channels::set_aux_channel_default(SRV_Channel::k_throttleLeft, CH_2);
+    // motor 3 is the average throttle with no differential thrust, it has no default output
+
+    // motors are only enabled if they have an output assigned,
+    // a vehicle with a single motor may only have motor 3
+    motor_enabled[AP_MOTORS_MOT_1] = SRV_Channels::function_assigned(SRV_Channels::get_motor_function(AP_MOTORS_MOT_1));
+    motor_enabled[AP_MOTORS_MOT_2] = SRV_Channels::function_assigned(SRV_Channels::get_motor_function(AP_MOTORS_MOT_2));
+    motor_enabled[AP_MOTORS_MOT_3] = SRV_Channels::function_assigned(SRV_Channels::get_motor_function(AP_MOTORS_MOT_3));
+
+    _has_diff_thrust = motor_enabled[AP_MOTORS_MOT_1] || motor_enabled[AP_MOTORS_MOT_2];
+
+    // set update rate for the motors
+    set_update_rate(_speed_hz);
 
     // right servo defaults to servo output 3
     SRV_Channels::set_aux_channel_default(SRV_Channel::k_tiltMotorRight, CH_3);
@@ -63,7 +80,6 @@ void AP_MotorsTailsitter::init(motor_frame_class frame_class, motor_frame_type f
 AP_MotorsTailsitter::AP_MotorsTailsitter(uint16_t speed_hz) :
     AP_MotorsMulticopter(speed_hz)
 {
-    set_update_rate(speed_hz);
 }
 
 
@@ -73,8 +89,11 @@ void AP_MotorsTailsitter::set_update_rate(uint16_t speed_hz)
     // record requested speed
     _speed_hz = speed_hz;
 
-    SRV_Channels::set_rc_frequency(SRV_Channel::k_throttleLeft, speed_hz);
-    SRV_Channels::set_rc_frequency(SRV_Channel::k_throttleRight, speed_hz);
+    const uint32_t mask =
+        1U << AP_MOTORS_MOT_1 |
+        1U << AP_MOTORS_MOT_2 |
+        1U << AP_MOTORS_MOT_3;
+    rc_set_freq(mask, _speed_hz);
 }
 
 void AP_MotorsTailsitter::output_to_motors()
@@ -85,31 +104,42 @@ void AP_MotorsTailsitter::output_to_motors()
 
     switch (_spool_state) {
         case SpoolState::SHUT_DOWN:
-            _actuator[0] = 0.0f;
-            _actuator[1] = 0.0f;
-            _actuator[2] = 0.0f;
+            // don't reset motors which are being overridden by output_motor_mask
+            if (motor_enabled_mask(AP_MOTORS_MOT_1)) {
+                _actuator[AP_MOTORS_MOT_1] = 0.0f;
+            }
+            if (motor_enabled_mask(AP_MOTORS_MOT_2)) {
+                _actuator[AP_MOTORS_MOT_2] = 0.0f;
+            }
+            if (motor_enabled_mask(AP_MOTORS_MOT_3)) {
+                _actuator[AP_MOTORS_MOT_3] = 0.0f;
+            }
             _external_min_throttle = 0.0;
             break;
         case SpoolState::GROUND_IDLE:
-            set_actuator_with_slew(_actuator[0], actuator_spin_up_to_ground_idle());
-            set_actuator_with_slew(_actuator[1], actuator_spin_up_to_ground_idle());
-            set_actuator_with_slew(_actuator[2], actuator_spin_up_to_ground_idle());
+            set_actuator_with_slew(_actuator[AP_MOTORS_MOT_1], actuator_spin_up_to_ground_idle());
+            set_actuator_with_slew(_actuator[AP_MOTORS_MOT_2], actuator_spin_up_to_ground_idle());
+            set_actuator_with_slew(_actuator[AP_MOTORS_MOT_3], actuator_spin_up_to_ground_idle());
             _external_min_throttle = 0.0;
             break;
         case SpoolState::SPOOLING_UP:
         case SpoolState::THROTTLE_UNLIMITED:
         case SpoolState::SPOOLING_DOWN:
-            set_actuator_with_slew(_actuator[0], thr_lin.thrust_to_actuator(_thrust_left));
-            set_actuator_with_slew(_actuator[1], thr_lin.thrust_to_actuator(_thrust_right));
-            set_actuator_with_slew(_actuator[2], thr_lin.thrust_to_actuator(_throttle));
+            set_actuator_with_slew(_actuator[AP_MOTORS_MOT_1], thr_lin.thrust_to_actuator(_thrust_right));
+            set_actuator_with_slew(_actuator[AP_MOTORS_MOT_2], thr_lin.thrust_to_actuator(_thrust_left));
+            set_actuator_with_slew(_actuator[AP_MOTORS_MOT_3], thr_lin.thrust_to_actuator(_throttle));
             break;
     }
 
-    SRV_Channels::set_output_pwm(SRV_Channel::k_throttleLeft, output_to_pwm(_actuator[0]));
-    SRV_Channels::set_output_pwm(SRV_Channel::k_throttleRight, output_to_pwm(_actuator[1]));
-
-    // use set scaled to allow a different PWM range on plane forward throttle, throttle range is 0 to 100
-    SRV_Channels::set_output_scaled(SRV_Channel::k_throttle, _actuator[2]*100);
+    if (motor_enabled[AP_MOTORS_MOT_1]) {
+        rc_write(AP_MOTORS_MOT_1, output_to_pwm(_actuator[AP_MOTORS_MOT_1]));
+    }
+    if (motor_enabled[AP_MOTORS_MOT_2]) {
+        rc_write(AP_MOTORS_MOT_2, output_to_pwm(_actuator[AP_MOTORS_MOT_2]));
+    }
+    if (motor_enabled[AP_MOTORS_MOT_3]) {
+        rc_write(AP_MOTORS_MOT_3, output_to_pwm(_actuator[AP_MOTORS_MOT_3]));
+    }
 
     SRV_Channels::set_output_scaled(SRV_Channel::k_tiltMotorLeft, _tilt_left*SERVO_OUTPUT_RANGE);
     SRV_Channels::set_output_scaled(SRV_Channel::k_tiltMotorRight, _tilt_right*SERVO_OUTPUT_RANGE);
@@ -120,19 +150,54 @@ void AP_MotorsTailsitter::output_to_motors()
 //  this can be used to ensure other pwm outputs (i.e. for servos) do not conflict
 uint32_t AP_MotorsTailsitter::get_motor_mask()
 {
-    uint32_t motor_mask = 0;
-    uint8_t chan;
-    if (SRV_Channels::find_channel(SRV_Channel::k_throttleLeft, chan)) {
-        motor_mask |= 1U << chan;
-    }
-    if (SRV_Channels::find_channel(SRV_Channel::k_throttleRight, chan)) {
-        motor_mask |= 1U << chan;
-    }
+    const uint32_t motor_mask =
+        1U << AP_MOTORS_MOT_1 |
+        1U << AP_MOTORS_MOT_2 |
+        1U << AP_MOTORS_MOT_3;
+    uint32_t mask = motor_mask_to_srv_channel_mask(motor_mask);
 
     // add parent's mask
-    motor_mask |= AP_MotorsMulticopter::get_motor_mask();
+    mask |= AP_MotorsMulticopter::get_motor_mask();
 
-    return motor_mask;
+    return mask;
+}
+
+// return the roll factor of any motor, this is used for tilt rotors and tail sitters
+// using copter motors for forward flight
+float AP_MotorsTailsitter::get_roll_factor(uint8_t i)
+{
+    switch (i) {
+        // right motor
+        case AP_MOTORS_MOT_1:
+            return -1.0f;
+        // left motor
+        case AP_MOTORS_MOT_2:
+            return 1.0f;
+    }
+    return 0.0f;
+}
+
+// run arming checks
+bool AP_MotorsTailsitter::arming_checks(size_t buflen, char *buffer) const
+{
+    // run base class checks
+    if (!AP_MotorsMulticopter::arming_checks(buflen, buffer)) {
+        return false;
+    }
+
+    // left and right motors must be used as a pair
+    if (motor_enabled[AP_MOTORS_MOT_1] != motor_enabled[AP_MOTORS_MOT_2]) {
+        hal.util->snprintf(buffer, buflen, "no SERVOx_FUNCTION set to Motor%u", motor_enabled[AP_MOTORS_MOT_1] ? 2 : 1);
+        return false;
+    }
+
+    // there must be at least one output for thrust
+    if (!_has_diff_thrust && !motor_enabled[AP_MOTORS_MOT_3]) {
+        hal.util->snprintf(buffer, buflen, "no SERVOx_FUNCTION set to Motor1, Motor2 or Motor3");
+        return false;
+    }
+
+    return true;
 }
 
 // calculate outputs to the motors
@@ -227,7 +292,7 @@ void AP_MotorsTailsitter::_output_test_seq(uint8_t motor_seq, int16_t pwm)
     switch (motor_seq) {
         case 1:
             // right throttle
-            SRV_Channels::set_output_pwm(SRV_Channel::k_throttleRight, pwm);
+            rc_write(AP_MOTORS_MOT_1, pwm);
             break;
         case 2:
             // right tilt servo
@@ -235,11 +300,15 @@ void AP_MotorsTailsitter::_output_test_seq(uint8_t motor_seq, int16_t pwm)
             break;
         case 3:
             // left throttle
-            SRV_Channels::set_output_pwm(SRV_Channel::k_throttleLeft, pwm);
+            rc_write(AP_MOTORS_MOT_2, pwm);
             break;
         case 4:
             // left tilt servo
             SRV_Channels::set_output_pwm(SRV_Channel::k_tiltMotorLeft, pwm);
+            break;
+        case 5:
+            // throttle
+            rc_write(AP_MOTORS_MOT_3, pwm);
             break;
         default:
             // do nothing
