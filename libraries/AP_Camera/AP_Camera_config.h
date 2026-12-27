@@ -4,6 +4,7 @@
 #include <AP_Mount/AP_Mount_config.h>
 #include <AP_Relay/AP_Relay_config.h>
 #include <GCS_MAVLink/GCS_config.h>
+#include <RC_Channel/RC_Channel_config.h>
 
 #ifndef AP_CAMERA_ENABLED
 #define AP_CAMERA_ENABLED 1
@@ -73,5 +74,5 @@
 #endif
 
 #ifndef AP_CAMERA_RUNCAM_ENABLED
-#define AP_CAMERA_RUNCAM_ENABLED AP_CAMERA_BACKEND_DEFAULT_ENABLED && HAL_RUNCAM_ENABLED
+#define AP_CAMERA_RUNCAM_ENABLED AP_CAMERA_BACKEND_DEFAULT_ENABLED && HAL_RUNCAM_ENABLED && AP_RC_CHANNEL_ENABLED
 #endif
