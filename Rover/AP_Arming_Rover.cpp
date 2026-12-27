@@ -176,9 +176,8 @@ bool AP_Arming_Rover::disarm(const AP_Arming::Method method, bool do_disarm_chec
     if (!AP_Arming::disarm(method, do_disarm_checks)) {
         return false;
     }
-    if (rover.control_mode != &rover.mode_auto) {
-        // reset the mission on disarm if we are not in auto
-        rover.mode_auto.mission.reset();
+    if (!rover.current_mode_requires_mission()) {
+        rover.mission.reset();
     }
 
 #if HAL_LOGGING_ENABLED

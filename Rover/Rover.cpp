@@ -265,29 +265,52 @@ bool Rover::get_control_output(AP_Vehicle::ControlOutput control_output, float &
 // returns true if mode supports NAV_SCRIPT_TIME mission commands
 bool Rover::nav_scripting_enable(uint8_t mode)
 {
+#if MODE_AUTORTL_ENABLED
+    if (mode == (uint8_t)mode_auto_rtl.mode_number()) {
+        return true;
+    }
+#endif
     return mode == (uint8_t)mode_auto.mode_number();
 }
 
 // lua scripts use this to retrieve the contents of the active command
 bool Rover::nav_script_time(uint16_t &id, uint8_t &cmd, float &arg1, float &arg2, int16_t &arg3, int16_t &arg4)
 {
-    if (control_mode != &mode_auto) {
-        return false;
-    }
-
-    return mode_auto.nav_script_time(id, cmd, arg1, arg2, arg3, arg4);
+    return current_mode_requires_mission() && mission_mode().nav_script_time(id, cmd, arg1, arg2, arg3, arg4);
 }
 
-// lua scripts use this to indicate when they have complete the command
 void Rover::nav_script_time_done(uint16_t id)
 {
-    if (control_mode != &mode_auto) {
-        return;
+    if (current_mode_requires_mission()) {
+        mission_mode().nav_script_time_done(id);
     }
-
-    return mode_auto.nav_script_time_done(id);
 }
 #endif // AP_EXTERNAL_BINDING_ENABLED
+
+ModeAuto &Rover::mission_mode()
+{
+#if MODE_AUTORTL_ENABLED
+    if (control_mode == &mode_auto_rtl) {
+        return mode_auto_rtl;
+    }
+#endif
+    return mode_auto;
+}
+
+bool Rover::start_command_callback(const AP_Mission::Mission_Command &cmd)
+{
+    return mission_mode().start_command(cmd);
+}
+
+bool Rover::verify_command_callback(const AP_Mission::Mission_Command &cmd)
+{
+    return mission_mode().verify_command_callback(cmd);
+}
+
+void Rover::exit_mission_callback()
+{
+    mission_mode().exit_mission();
+}
 
 // update AHRS system
 void Rover::ahrs_update()
