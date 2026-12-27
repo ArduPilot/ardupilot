@@ -210,6 +210,7 @@ const AP_Param::GroupInfo AP_Vehicle::var_info[] = {
     // @Bitmask{Rover}: 9:SmartRTL
     // @Bitmask{Rover}: 10:Guided
     // @Bitmask{Rover}: 11:Dock
+    // @Bitmask{Rover}: 12:Auto RTL
     // @User: Standard
     AP_GROUPINFO("FLTMODE_GCSBLOCK", 20, AP_Vehicle, flight_mode_GCS_block, 0),
 #endif // APM_BUILD_COPTER_OR_HELI || APM_BUILD_TYPE(APM_BUILD_ArduPlane) || APM_BUILD_TYPE(APM_BUILD_Rover)
