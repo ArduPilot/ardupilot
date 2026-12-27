@@ -1,6 +1,12 @@
 #include "AP_Mount_Params.h"
 #include <GCS_MAVLink/GCS_MAVLink.h>
 
+#if AP_RC_CHANNEL_ENABLED
+#define AP_MOUNT_DEFAULT_MODE MAV_MOUNT_MODE_RC_TARGETING
+#else
+#define AP_MOUNT_DEFAULT_MODE MAV_MOUNT_MODE_NEUTRAL
+#endif  // AP_RC_CHANNEL_ENABLED
+
 // table of user settable parameters
 const AP_Param::GroupInfo AP_Mount_Params::var_info[] = {
 
@@ -20,8 +26,9 @@ const AP_Param::GroupInfo AP_Mount_Params::var_info[] = {
     // @Description: Mount default operating mode on startup and after control is returned from autopilot
     // @Values: 0:Retracted,1:Neutral,2:MavLink Targeting,3:RC Targeting,4:GPS Point,5:SysID Target,6:Home Location
     // @User: Standard
-    AP_GROUPINFO("_DEFLT_MODE", 2, AP_Mount_Params, default_mode, MAV_MOUNT_MODE_RC_TARGETING),
+    AP_GROUPINFO("_DEFLT_MODE", 2, AP_Mount_Params, default_mode, AP_MOUNT_DEFAULT_MODE),
 
+#if AP_RC_CHANNEL_ENABLED
     // @Param: _RC_RATE
     // @DisplayName: Mount RC Rate
     // @Description: Pilot rate control's maximum rate.  Set to zero to use angle control
@@ -30,6 +37,7 @@ const AP_Param::GroupInfo AP_Mount_Params::var_info[] = {
     // @Increment: 1
     // @User: Standard
     AP_GROUPINFO("_RC_RATE", 3, AP_Mount_Params, rc_rate_max, 0),
+#endif  // AP_RC_CHANNEL_ENABLED
 
     // @Param: _ROLL_MIN
     // @DisplayName: Mount Roll angle minimum
