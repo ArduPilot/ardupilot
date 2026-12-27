@@ -7888,6 +7888,123 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.context_clear_collection("STATUSTEXT")
         self.disarm_vehicle(force=True)
 
+    def bicopter_setup(self, extra_params, default_functions=False):
+        '''setup a bicopter using the old throttle left and right
+        outputs or the default output functions'''
+        self.customise_SITL_commandline([], wipe=True)
+        params = {
+            "FRAME_CLASS": 10,
+            # tilt servos default to outputs 3 and 4, trim to min to
+            # prevent them from running motors in the simulation
+            "SERVO3_MIN": 1000,
+            "SERVO3_TRIM": 1000,
+            "SERVO4_MIN": 1000,
+            "SERVO4_TRIM": 1000,
+        }
+        if default_functions:
+            # right and left motors default to outputs 1 and 2
+            for chan in range(1, 5):
+                params[f"SERVO{chan}_FUNCTION"] = 0
+        else:
+            params.update({
+                "SERVO1_FUNCTION": 74,  # throttle right
+                "SERVO2_FUNCTION": 73,  # throttle left
+                "SERVO3_FUNCTION": 76,  # tilt motor right
+                "SERVO4_FUNCTION": 75,  # tilt motor left
+            })
+        params.update(extra_params)
+        self.set_parameters(params)
+        self.reboot_sitl()
+
+    def BiCopterMotorOutputs(self):
+        '''check motor outputs of a bicopter'''
+        # This test uses the old throttle right and throttle left
+        # functions which are converted to motors 1 and 2. The
+        # expected outputs are those given by the throttle functions
+        # prior to that conversion.
+        self.bicopter_setup({})
+        self.bicopter_check_motor_outputs()
+
+        self.progress("Outputs should be the same with default functions")
+        self.bicopter_setup({}, default_functions=True)
+        self.bicopter_check_motor_outputs()
+
+    def bicopter_check_motor_outputs(self):
+        '''check right and left motors are on outputs 1 and 2'''
+        right = 1
+        left = 2
+
+        pwm_min = self.get_parameter("MOT_PWM_MIN")
+        pwm_max = self.get_parameter("MOT_PWM_MAX")
+        self.wait_ready_to_arm()
+        self.assert_servo_channel_value(right, pwm_min)
+        self.assert_servo_channel_value(left, pwm_min)
+
+        self.progress("Motor test should run right then left")
+        for (seq, chan, other) in (1, right, left), (3, left, right):
+            pwm = 1150
+            self.run_cmd(
+                mavutil.mavlink.MAV_CMD_DO_MOTOR_TEST,
+                p1=seq,
+                p2=mavutil.mavlink.MOTOR_TEST_THROTTLE_PWM,
+                p3=pwm,
+                p4=2, # timeout in seconds
+                p5=1, # number of motors to output
+            )
+            self.wait_servo_channel_value(chan, pwm, timeout=10)
+            self.assert_servo_channel_value(other, pwm_min)
+            self.wait_servo_channel_value(chan, pwm_min, timeout=10)
+            self.wait_disarmed()
+            self.delay_sim_time(10, reason="motors to fully disarm")
+
+        self.progress("Motors should idle when armed")
+        self.change_mode('STABILIZE')
+        self.arm_vehicle()
+        idle = pwm_min + self.get_parameter("MOT_SPIN_ARM") * (pwm_max - pwm_min)
+        self.wait_servo_channel_value(right, idle, epsilon=2, timeout=10)
+        self.wait_servo_channel_value(left, idle, epsilon=2, timeout=10)
+
+        self.disarm_vehicle()
+        self.wait_servo_channel_value(right, pwm_min, timeout=10)
+        self.wait_servo_channel_value(left, pwm_min, timeout=10)
+
+    def BiCopterParamConversion(self):
+        '''check conversion of bicopter output functions'''
+        # throttle right, throttle left and throttle should be
+        # converted to motors 1, 2 and 3
+        self.bicopter_setup({
+            "SERVO9_FUNCTION": 70,
+        })
+        self.assert_parameter_values({
+            "SERVO1_FUNCTION": 33,
+            "SERVO2_FUNCTION": 34,
+            "SERVO9_FUNCTION": 35,
+        })
+
+        self.progress("Motor 3 should follow the average throttle")
+        pwm_min = self.get_parameter("MOT_PWM_MIN")
+        pwm_max = self.get_parameter("MOT_PWM_MAX")
+        self.wait_ready_to_arm()
+        self.assert_servo_channel_value(9, pwm_min)
+        self.change_mode('STABILIZE')
+        self.arm_vehicle()
+        idle = pwm_min + self.get_parameter("MOT_SPIN_ARM") * (pwm_max - pwm_min)
+        self.wait_servo_channel_value(9, idle, epsilon=2, timeout=10)
+        self.disarm_vehicle()
+        self.wait_servo_channel_value(9, pwm_min, timeout=10)
+
+        self.progress("Check default functions")
+        self.bicopter_setup({}, default_functions=True)
+        self.assert_parameter_values({
+            "SERVO1_FUNCTION": 33,  # motor 1, right
+            "SERVO2_FUNCTION": 34,  # motor 2, left
+            "SERVO3_FUNCTION": 76,  # tilt motor right
+            "SERVO4_FUNCTION": 75,  # tilt motor left
+        })
+        # motor 3 has no default output
+        for chan in range(5, 17):
+            self.assert_parameter_value(f"SERVO{chan}_FUNCTION", 0)
+
     def MotorFail(self, ):
         """Test flight with reduced motor efficiency"""
         # we only expect an octocopter to survive ATM:
@@ -24594,6 +24711,8 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.FenceRelativeToOriginMinAltHomeAbove,
             self.FenceRelativeToAMSLMaxAlt,
             self.MotorTest,
+            self.BiCopterMotorOutputs,
+            self.BiCopterParamConversion,
             self.EKFSource,
             self.HeightKeptOnAidingLossWithAltOffset,
             self.HeightKeptOnAidingLossWithOgnHgtMask,
