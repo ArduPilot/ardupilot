@@ -412,6 +412,9 @@ AP_HW_SPARKNAVI_F405                 1364
 AP_HW_SPARKNAVI_H743_R45             1365
 AP_HW_SPARKNAVI_ETH                  1366
 
+# IDs 1370-1379 reserved for WTech Avionics
+AP_HW_WTECH_WALNUT_BLOCK1            1370
+
 # IDs 1380-1389 reserved for Skandavel Dynamics
 AP_HW_Kao1                           1380
 
