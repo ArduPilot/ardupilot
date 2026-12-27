@@ -435,6 +435,7 @@ private:
     bool verify_within_distance();
     bool verify_yaw();
 
+    void failsafe_clear_on_arm();
     void failsafe_sensors_check(void);
     void failsafe_crash_check();
     void failsafe_ekf_check(void);

@@ -64,6 +64,26 @@ void Sub::mainloop_failsafe_check()
     }
 }
 
+// Clear latched one-shot failsafe flags on arming so any fault that is still
+// active is re-evaluated rather than suppressed by an early return.
+void Sub::failsafe_clear_on_arm()
+{
+    if (failsafe.last_pilot_input_ms != 0) {
+        failsafe.pilot_input = false;
+    }
+    failsafe.ekf = false;
+    failsafe.sensor_health = false;
+    failsafe.gcs = false;
+    failsafe.leak = false;
+    failsafe.terrain = false;
+    failsafe.terrain_first_failure_ms = 0;
+    failsafe.terrain_last_failure_ms = 0;
+#if AP_SUB_RC_ENABLED
+    failsafe.radio = false;
+    AP_Notify::flags.failsafe_radio = false;
+#endif
+}
+
 void Sub::failsafe_sensors_check()
 {
     if (!ap.depth_sensor_present) {
