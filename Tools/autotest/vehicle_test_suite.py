@@ -10730,8 +10730,13 @@ class TestSuite(abc.ABC):
         '''return angle between two 0-360 headings'''
         return math.fabs((heading1 - heading2 + 180) % 360 - 180)
 
-    def get_heading(self, timeout=1):
+    def get_heading(self, timeout=None):
         '''return heading 0-359'''
+        # timeout is wall-clock, as in assert_receive_message(), whose
+        # default this takes: one second is a bet that this process gets
+        # scheduled promptly, which on a machine running the suite
+        # --parallel it may not:
+        #     FenceRetRally (...) (Did not get VFR_HUD after 1.1857043309137225 seconds)
         m = self.assert_receive_message('VFR_HUD', timeout=timeout)
         return m.heading
 
