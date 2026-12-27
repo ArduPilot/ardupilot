@@ -1066,11 +1066,21 @@ class AutoTestHelicopter(AutoTestCopter):
         SETPOINT = 66
         IDLE = 15
         COOLDOWN_TIME = 5
+        disarm_delay = self.get_parameter("DISARM_DELAY")
         self.set_parameters({"RC6_OPTION": 161,
                              "H_RSC_RAMP_TIME": RAMP_TIME,
                              "H_RSC_SETPOINT": SETPOINT,
                              "H_RSC_IDLE": IDLE,
-                             "H_RSC_CLDWN_TIME": COOLDOWN_TIME})
+                             "H_RSC_CLDWN_TIME": COOLDOWN_TIME,
+                             # armed with the interlock off, the vehicle
+                             # disarms itself after DISARM_DELAY, and the
+                             # turbine must start before we engage the
+                             # interlock.  Ten simulated seconds is a
+                             # tenth of a second at speedup 100, which a
+                             # loaded host can take between the two:
+                             #     AP: Turbine startup
+                             #     AP: Disarming motors
+                             "DISARM_DELAY": 0})
         self.set_rc_from_map({3: 1000, 8: 1000})
 
         self.progress("Starting turbine")
@@ -1102,6 +1112,8 @@ class AutoTestHelicopter(AutoTestCopter):
         if (abs(measured_time - COOLDOWN_TIME) > 1.0):
             raise NotAchievedException('Throttle did not reduce to idle within H_RSC_CLDWN_TIME')
 
+        # now the vehicle should disarm itself:
+        self.set_parameter("DISARM_DELAY", disarm_delay)
         self.set_rc(6, 1000)
         self.wait_disarmed(timeout=20)
         self.context_pop()
