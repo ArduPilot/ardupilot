@@ -4989,17 +4989,25 @@ class TestSuite(abc.ABC):
             tstart = self.get_sim_time()
         timesync_cookie = (self.timesync_number << 32) | self.mav.source_system
         self.mav.mav.timesync_send(0, timesync_cookie)
+        overdue = None
         while True:
             if timeout_in_wallclock:
                 now = time.monotonic()
+                if now - tstart > 5:
+                    raise AutoTestTimeoutException("Did not get timesync response")
             else:
                 now = self.get_sim_time_cached()
-            if now - tstart > 5:
-                raise AutoTestTimeoutException("Did not get timesync response")
-            m = self.mav.recv_match(type='TIMESYNC', blocking=True, timeout=1)
+                if now - tstart > 5:
+                    # the response may be queued behind messages we have
+                    # not read yet; see recv_match_overdue()
+                    if overdue is None:
+                        overdue = time.monotonic()
+            m = self.recv_match_overdue(self.mav, overdue, type='TIMESYNC', timeout=1)
             if not quiet:
                 self.progress("Received: %s" % str(m))
             if m is None:
+                if overdue is not None:
+                    raise AutoTestTimeoutException("Did not get timesync response")
                 continue
             if m.tc1 == 0:
                 self.progress("this is a timesync request, which we don't answer")
@@ -9669,6 +9677,36 @@ class TestSuite(abc.ABC):
         )
         self.run_cmd_get_ack(command, want_result, timeout, quiet=quiet, mav=mav)
 
+    def recv_match_overdue(self, mav, overdue, type=None, timeout=0.1):
+        '''receive the next message (of type, if given) for a wait whose
+        budget is in simulated time.
+
+        Such a wait measures the budget with the simulated time of the
+        messages it reads, so it is only as current as its reader.  If
+        this process stalls before the vehicle has received the request
+        the vehicle runs on, and the reply then sits behind however many
+        simulated seconds were queued meanwhile; reading through those
+        uses up the budget before the reply is reached.  A heli test at
+        speedup 100 needs a stall of only a tenth of a second to lose its
+        ten seconds, and on threads at --parallel=32 that happened to
+        three of them at once, each with 1300-2100 messages still unread:
+
+            governortest (...) (Did not get good COMMAND_ACK within 10.000000s)
+            ManAutorotation (...) (Did not receive polled message)
+
+        So until the budget is used up (overdue is None), wait as usual.
+        Once it is, overdue holds the wall-clock time it ran out: read
+        only what has already arrived, without waiting for more, and
+        return None when that runs out - or five seconds of wall clock
+        after going overdue, lest a vehicle producing faster than we read
+        keeps us here.  The caller fails then, and not before.'''
+        if overdue is None:
+            return mav.recv_match(type=type, blocking=True, timeout=timeout)
+        remaining = 5 - (time.monotonic() - overdue)
+        if remaining <= 0:
+            return None
+        return mav.recv_match(type=type, blocking=False, timeout=remaining)
+
     def run_cmd_get_ack(self, command, want_result, timeout, quiet=False, mav=None, ignore_in_progress=None):
         # note that the caller should ensure that this cached
         # timestamp is reasonably up-to-date!
@@ -9677,16 +9715,20 @@ class TestSuite(abc.ABC):
         if ignore_in_progress is None:
             ignore_in_progress = want_result != mavutil.mavlink.MAV_RESULT_IN_PROGRESS
         tstart = self.get_sim_time_cached()
+        overdue = None
         while True:
             if mav != self.mav:
                 self.drain_mav()
             delta_time = self.get_sim_time_cached() - tstart
             if delta_time > timeout:
-                raise AutoTestTimeoutException("Did not get good COMMAND_ACK within %fs" % timeout)
-            m = mav.recv_match(type='COMMAND_ACK',
-                               blocking=True,
-                               timeout=0.1)
+                # the ack may be queued behind messages we have not read
+                # yet; see recv_match_overdue()
+                if overdue is None:
+                    overdue = time.monotonic()
+            m = self.recv_match_overdue(mav, overdue, type='COMMAND_ACK')
             if m is None:
+                if overdue is not None:
+                    raise AutoTestTimeoutException("Did not get good COMMAND_ACK within %fs" % timeout)
                 continue
             if not quiet:
                 self.progress("ACK received: %s (%fs)" % (str(m), delta_time))
@@ -15579,14 +15621,19 @@ Also, ignores heartbeats not from our target system'''
             quiet=quiet,
             mav=mav,
         )
+        overdue = None
         while True:
             if self.get_sim_time_cached() - tstart > timeout:
-                raise NotAchievedException("Did not receive polled message")
-            m = mav.recv_match(blocking=True,
-                               timeout=0.1)
+                # the response may be queued behind messages we have not
+                # read yet; see recv_match_overdue()
+                if overdue is None:
+                    overdue = time.monotonic()
+            m = self.recv_match_overdue(mav, overdue)
             if self.mav != mav:
                 self.drain_mav()
             if m is None:
+                if overdue is not None:
+                    raise NotAchievedException("Did not receive polled message")
                 continue
             if m.id != message_id:
                 continue
