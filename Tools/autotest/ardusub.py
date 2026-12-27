@@ -402,6 +402,38 @@ return update, 100
         self.progress("Stopped sending MANUAL_CONTROL")
         self.wait_statustext("Lost manual control", timeout=10, check_context=True)
 
+        self.start_subtest("re-arm while pilot input is still lost")
+        self.context_clear_collection('STATUSTEXT')
+        self.run_cmd(mavutil.mavlink.MAV_CMD_COMPONENT_ARM_DISARM, p1=1)
+        self.wait_statustext("Arming motors", timeout=10, check_context=True)
+        self.wait_statustext("Lost manual control", timeout=10, check_context=True)
+        self.wait_statustext("Disarming motors", timeout=10, check_context=True)
+        self.wait_disarmed(timeout=10)
+
+        self.start_subtest("re-arm after armed pilot-input failsafe disarm and recovery")
+        self.context_clear_collection('STATUSTEXT')
+        # Resume MANUAL_CONTROL so pilot input recovers, then arm
+        self.mav.mav.manual_control_send(1, 0, 0, 500, 0, 0)
+        self.delay_sim_time(0.2, reason="allow pilot input failsafe to clear")
+        self.arm_vehicle()
+        # Keep sending MANUAL_CONTROL briefly and verify vehicle stays armed
+        tstart = self.get_sim_time()
+        while self.get_sim_time() - tstart < 1.5:
+            self.mav.mav.manual_control_send(1, 0, 0, 500, 0, 0)
+            self.delay_sim_time(0.1, reason="MANUAL_CONTROL while armed")
+        self.assert_armed()
+        # Stop sending MANUAL_CONTROL while armed -> should disarm
+        self.wait_statustext("Lost manual control", timeout=10, check_context=True)
+        self.wait_statustext("Disarming motors", timeout=10, check_context=True)
+        self.wait_disarmed(timeout=10)
+        # Re-arm while pilot input is still lost -> must disarm again
+        self.context_clear_collection('STATUSTEXT')
+        self.run_cmd(mavutil.mavlink.MAV_CMD_COMPONENT_ARM_DISARM, p1=1)
+        self.wait_statustext("Arming motors", timeout=10, check_context=True)
+        self.wait_statustext("Lost manual control", timeout=10, check_context=True)
+        self.wait_statustext("Disarming motors", timeout=10, check_context=True)
+        self.wait_disarmed(timeout=10)
+
         self.start_subtest("scripted RC overrides")
         # start again with no pilot input received and no failsafe;
         # the reboot also empties the STATUSTEXT collection
@@ -418,6 +450,235 @@ return update, 100
         self.wait_statustext("Lost manual control", timeout=10, check_context=True)
         self.context_pop()
         self.reboot_sitl()
+
+    def FailsafeRearm(self):
+        '''check latched Sub failsafes re-evaluate on re-arm and recover cleanly'''
+
+        self.start_subtest("EKF failsafe re-arm")
+        self.context_push()
+        self.context_collect('STATUSTEXT')
+        self.set_parameter("FS_EKF_ACTION", 2)  # Disarm
+        self.change_mode("ALT_HOLD")
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+
+        self.progress("Injecting compass and GPS velocity faults")
+        self.set_parameters({
+            "SIM_MAG_ALY_HGT": 1000,
+            "SIM_MAG_ALY_X": -1000,
+            "SIM_GPS1_GLTV_X": 30,
+        })
+        self.wait_statustext("Disarming motors", timeout=15, check_context=True)
+        self.wait_disarmed(timeout=10)
+
+        # Re-arm twice while EKF is still bad: must disarm every time
+        for attempt in (1, 2):
+            self.progress(f"Re-arm attempt {attempt} while EKF is still bad")
+            self.context_clear_collection('STATUSTEXT')
+            self.run_cmd(mavutil.mavlink.MAV_CMD_COMPONENT_ARM_DISARM, p1=1)
+            self.wait_statustext("Arming motors", timeout=10, check_context=True)
+            self.wait_statustext("Disarming motors", timeout=10, check_context=True)
+            self.wait_disarmed(timeout=10)
+
+        self.context_pop()
+        self.reboot_sitl()
+
+        self.start_subtest("GCS failsafe re-arm")
+        self.context_push()
+        self.context_collect('STATUSTEXT')
+        self.set_parameters({
+            "MAV_GCS_SYSID": self.mav.source_system,
+            "FS_GCS_ENABLE": 2,  # FS_GCS_DISARM
+            "FS_GCS_TIMEOUT": 1,
+        })
+        self.change_mode("ALT_HOLD")
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+
+        self.progress("Stopping GCS heartbeats")
+        self.set_heartbeat_rate(0)
+        self.wait_statustext("Disarming motors", timeout=15, check_context=True)
+        self.wait_disarmed(timeout=10)
+
+        # Re-arm while GCS heartbeat is still missing: must disarm again
+        self.progress("Re-arming while GCS heartbeat is still lost")
+        self.context_clear_collection('STATUSTEXT')
+        self.run_cmd(mavutil.mavlink.MAV_CMD_COMPONENT_ARM_DISARM, p1=1)
+        self.wait_statustext("Arming motors", timeout=10, check_context=True)
+        self.wait_statustext("Disarming motors", timeout=10, check_context=True)
+        self.wait_disarmed(timeout=10)
+
+        # Restore GCS heartbeat -> failsafe clears and re-arming stays armed
+        self.progress("Restoring GCS heartbeats and verifying recovery")
+        self.set_heartbeat_rate(self.speedup)
+        self.wait_statustext("GCS Failsafe Cleared", timeout=15, check_context=True)
+        self.arm_vehicle()
+        self.delay_sim_time(2, reason="verify vehicle stays armed after GCS recovery")
+        self.assert_armed()
+        self.disarm_vehicle()
+        self.context_pop()
+
+        self.start_subtest("Depth sensor health failsafe re-arm")
+        self.context_push()
+        self.context_collect('STATUSTEXT')
+        self.wait_ready_to_arm()
+        self.change_mode("SURFACE")
+
+        self.progress("Disabling barometer while disarmed in SURFACE")
+        self.set_parameter("SIM_BARO_DISABLE", 1)
+        self.wait_statustext("Depth sensor error!", timeout=10, check_context=True)
+        self.wait_mode("MANUAL", timeout=10)
+
+        # Reselect SURFACE while disarmed and baro is still unhealthy, then arm
+        self.change_mode("SURFACE")
+        self.context_clear_collection('STATUSTEXT')
+        self.run_cmd(mavutil.mavlink.MAV_CMD_COMPONENT_ARM_DISARM, p1=1, p2=21196)
+        self.wait_armed(timeout=10)
+        self.wait_statustext("Depth sensor error!", timeout=10, check_context=True)
+        self.wait_mode("MANUAL", timeout=10)
+        self.disarm_vehicle()
+
+        # Restore barometer and verify arming in ALT_HOLD holds (does not fall back to MANUAL)
+        self.progress("Restoring barometer and verifying recovery")
+        self.set_parameter("SIM_BARO_DISABLE", 0)
+        self.delay_sim_time(2, reason="allow depth sensor health to recover")
+        self.change_mode("ALT_HOLD")
+        self.context_clear_collection('STATUSTEXT')
+        self.arm_vehicle()
+        self.delay_sim_time(2, reason="verify ALT_HOLD holds after baro recovery")
+        self.wait_mode("ALT_HOLD", timeout=5)
+        self.disarm_vehicle()
+        self.context_pop()
+
+        self.start_subtest("Leak failsafe re-arm")
+        self.context_push()
+        self.context_collect('STATUSTEXT')
+        self.set_parameters({
+            "LEAK1_PIN": 50,
+            "LEAK1_LOGIC": 0,  # dry when pin reads 0
+            "FS_LEAK_ENABLE": 2,  # FS_LEAK_SURFACE
+        })
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+        # Dive underwater so SURFACE mode does not immediately complete to ALT_HOLD
+        self.dive(-5, mode="ALT_HOLD")
+        self.disarm_vehicle()
+        self.change_mode("MANUAL")
+
+        # Trigger leak while disarmed: latches failsafe.leak without switching mode
+        self.progress("Triggering leak while disarmed in MANUAL")
+        self.set_parameter("LEAK1_LOGIC", 1)
+        self.wait_statustext("Leak Detected", timeout=10, check_context=True)
+        self.wait_mode("MANUAL", timeout=5)
+
+        # Arm while leak is still active: must re-evaluate and switch to SURFACE
+        self.arm_vehicle()
+        self.wait_mode("SURFACE", timeout=10)
+
+        # Disarm, return to MANUAL, re-arm while still leaking -> must SURFACE again
+        self.disarm_vehicle()
+        self.change_mode("MANUAL")
+        self.arm_vehicle()
+        self.wait_mode("SURFACE", timeout=10)
+        self.disarm_vehicle()
+
+        # Clear leak and verify arming in MANUAL stays in MANUAL
+        self.progress("Clearing leak and verifying recovery")
+        self.set_parameter("LEAK1_LOGIC", 0)
+        # AP_LeakDetector holds _status true for LEAKDETECTOR_COOLDOWN_MS (3s)
+        self.delay_sim_time(4, reason="allow leak detector cooldown to expire")
+        self.change_mode("MANUAL")
+        self.arm_vehicle()
+        self.delay_sim_time(2, reason="verify MANUAL holds after leak clears")
+        self.wait_mode("MANUAL", timeout=5)
+        self.disarm_vehicle()
+        self.context_pop()
+
+        self.start_subtest("Radio failsafe re-arm")
+        self.context_push()
+        self.context_collect('STATUSTEXT')
+        self.set_parameters({
+            "FS_GCS_ENABLE": 0,
+            "FS_THR_ENABLE": 2,  # FS_THR_SURFACE
+            "RC_PROTOCOLS": 1,
+        })
+        self.wait_ready_to_arm()
+        # Dive underwater so SURFACE mode holds instead of immediately completing
+        self.dive(-5, mode="ALT_HOLD")
+        self.disarm_vehicle()
+        self.change_mode("MANUAL")
+
+        # Trigger RC failsafe while disarmed -> switches to SURFACE
+        self.progress("Triggering RC failsafe while disarmed")
+        self.set_parameter("SIM_RC_FAIL", 1)
+        self.wait_statustext("RC Failsafe", timeout=10, check_context=True)
+        self.wait_mode("SURFACE", timeout=10)
+
+        # Switch back to MANUAL while disarmed, force-arm while RC is still lost
+        self.change_mode("MANUAL")
+        self.context_clear_collection('STATUSTEXT')
+        self.run_cmd(mavutil.mavlink.MAV_CMD_COMPONENT_ARM_DISARM, p1=1, p2=21196)
+        self.wait_armed(timeout=10)
+        self.wait_statustext("RC Failsafe", timeout=10, check_context=True)
+        self.wait_mode("SURFACE", timeout=10)
+        self.disarm_vehicle()
+
+        # Restore RC and verify arming in MANUAL stays in MANUAL
+        self.progress("Restoring RC and verifying recovery")
+        self.set_parameter("SIM_RC_FAIL", 0)
+        self.wait_statustext("Radio Failsafe Cleared", timeout=10, check_context=True)
+        self.change_mode("MANUAL")
+        self.arm_vehicle()
+        self.delay_sim_time(2, reason="verify MANUAL holds after RC recovery")
+        self.wait_mode("MANUAL", timeout=5)
+        self.disarm_vehicle()
+        self.context_pop()
+
+        self.start_subtest("Terrain failsafe re-arm")
+        self.context_push()
+        self.context_collect('STATUSTEXT')
+        self.set_parameters({
+            "RNGFND1_MAX": 50,
+            "CIRCLE_RADIUS_M": 1,  # 1m so AUTO enters Auto_Circle immediately
+        })
+        self.dive(-5, mode="ALT_HOLD")
+        self.upload_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_LOITER_TURNS, 0, 0, 20, {
+                "frame": mavutil.mavlink.MAV_FRAME_GLOBAL_TERRAIN_ALT,
+                "p1": 10,
+            }),
+        ])
+        self.change_mode("AUTO")
+        self.delay_sim_time(2, reason="wait for AUTO circle mission to start")
+
+        # Point rangefinder forward so downward rangefinder is NotConnected
+        # (non-recoverable -> FS_TERRAIN_DISARM after 5s timeout)
+        self.progress("Disabling downward rangefinder to trigger terrain failsafe")
+        self.set_parameter("RNGFND1_ORIENT", 0)
+        self.wait_statustext("Failsafe terrain triggered", timeout=15, check_context=True)
+        self.wait_statustext("Disarming motors", timeout=10, check_context=True)
+        self.wait_disarmed(timeout=10)
+
+        # Re-arm in AUTO while terrain data is still unavailable: must re-trigger and disarm
+        self.progress("Re-arming in AUTO while terrain data is still missing")
+        self.context_clear_collection('STATUSTEXT')
+        self.arm_vehicle()
+        self.wait_statustext("Failsafe terrain triggered", timeout=15, check_context=True)
+        self.wait_statustext("Disarming motors", timeout=10, check_context=True)
+        self.wait_disarmed(timeout=10)
+
+        # Restore downward rangefinder and verify re-arming holds (no stale timestamp disarm)
+        self.progress("Restoring downward rangefinder and verifying recovery")
+        self.change_mode("ALT_HOLD")
+        self.set_parameter("RNGFND1_ORIENT", 25)
+        self.delay_sim_time(1, reason="allow downward rangefinder readings to resume")
+        self.change_mode("AUTO")
+        self.context_clear_collection('STATUSTEXT')
+        self.arm_vehicle()
+        self.delay_sim_time(6, reason="verify AUTO stays armed past FS_TERRAIN_TIMEOUT_MS")
+        self.assert_armed()
+        self.disarm_vehicle()
+        self.context_pop()
 
     # Tests actions and logic behind the radio failsafe
     def ThrottleFailsafe(self):
@@ -2186,6 +2447,7 @@ return update, 100
             self.GCSFailsafe,
             self.MANUAL_CONTROL,
             self.LostManualControl,
+            self.FailsafeRearm,
             self.ThrottleFailsafe,
             self.AltitudeHold,
             self.Surftrak,
