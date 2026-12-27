@@ -281,7 +281,14 @@ void AP_Mount::set_mode_to_default(uint8_t instance)
     if (backend == nullptr) {
         return;
     }
+#if AP_RC_CHANNEL_ENABLED
     backend->set_mode(_params[instance].default_mode);
+#else
+    // the stored default may be RC targeting, which is not available
+    if (!backend->set_mode(_params[instance].default_mode)) {
+        backend->set_mode(AP_Mount_Backend::Mode::NEUTRAL);
+    }
+#endif  // AP_RC_CHANNEL_ENABLED
 }
 
 // set_mode - sets mount's mode

@@ -2,6 +2,7 @@
 
 #include <AP_Param/AP_Param.h>
 #include <AP_Math/AP_Math.h>
+#include <RC_Channel/RC_Channel_config.h>
 
 class AP_Mount_Params {
 
@@ -21,7 +22,9 @@ public:
         RETRACT = 0,
         NEUTRAL = 1,
         MAVLINK_TARGETING = 2,
+#if AP_RC_CHANNEL_ENABLED
         RC_TARGETING = 3,
+#endif  // AP_RC_CHANNEL_ENABLED
         GPS_POINT = 4,
         SYSID_TARGET = 5,
         HOME_LOCATION = 6,
@@ -30,7 +33,9 @@ public:
 
     AP_Int8     type;               // mount type (see Mount::Type enum)
     AP_Enum<Mode> default_mode;     // default mode on startup and when control is returned from autopilot
+#if AP_RC_CHANNEL_ENABLED
     AP_Int16    rc_rate_max;        // Pilot rate control's maximum rate.  Set to zero to use angle control
+#endif  // AP_RC_CHANNEL_ENABLED
     AP_Int16    roll_angle_min;     // roll angle min in degrees
     AP_Int16    roll_angle_max;     // roll angle max in degrees
     AP_Int16    pitch_angle_min;    // pitch angle min in degrees
