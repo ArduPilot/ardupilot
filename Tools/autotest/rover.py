@@ -563,6 +563,43 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
         '''maximum distance allowed from home at end'''
         return 6.5
 
+    def DriveReturnPathStart(self):
+        """Check that Auto RTL follows a marked return path via an offset waypoint."""
+        return_path_start = 188
+        auto_rtl = 17
+        waypoint = mavutil.mavlink.MAV_CMD_NAV_WAYPOINT
+        outbound = [(waypoint, 50, 0, 0), (waypoint, 100, 0, 0)]
+
+        self.change_mode('MANUAL')
+        self.upload_simple_relhome_mission(outbound)
+        self.run_cmd_int(return_path_start, want_result=mavutil.mavlink.MAV_RESULT_FAILED)
+        self.assert_mode_is('MANUAL')
+
+        self.upload_simple_relhome_mission(outbound + [
+            self.create_MISSION_ITEM_INT(return_path_start),
+            (waypoint, 80, 30, 0),
+            (waypoint, 40, 30, 0),
+            (waypoint, 1, 0, 0),
+        ])
+        self.set_parameter('MIS_RESTART', 1)
+        self.change_mode('AUTO')
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.wait_current_waypoint(2, timeout=120)
+        self.wait_distance_to_home(65, 95, timeout=60)
+
+        self.run_cmd_int(return_path_start)
+        self.wait_mode(auto_rtl)
+        self.wait_current_waypoint(4, timeout=15)
+        home = self.home_position_as_location()
+        corridor_wp = self.offset_location_ne(home, 40, 30)
+        self.wait_distance_to_location(corridor_wp, 0, 10, timeout=120)
+        self.wait_distance_to_home(0, 8, timeout=120)
+
+        self.change_mode('MANUAL')
+        self.disarm_vehicle(force=True)
+        self.clear_mission(mavutil.mavlink.MAV_MISSION_TYPE_MISSION)
+
     def DriveRTL(self, timeout=120):
         '''Drive an RTL Mission'''
         self.wait_ready_to_arm()
@@ -8940,6 +8977,7 @@ return update()
             self.DriveSquare,
             self.SIMCompare,
             self.DriveMission,
+            self.DriveReturnPathStart,
             # self.DriveBrake,  # disabled due to frequent failures
             self.MAV_CMD_DO_SEND_BANNER,
             self.DO_SET_MODE,
