@@ -1450,5 +1450,7 @@ class AutoTestHelicopter(AutoTestCopter):
         return ret
 
     def disabled_tests(self):
-        return {
-        }
+        ret = {}
+        for (frame, reason) in self.fly_each_frame_known_broken.items():
+            ret["FlyFrame_%s" % frame] = reason
+        return ret
