@@ -58,12 +58,6 @@ void ModeMotordetect::run()
     // if not armed set throttle to zero and exit immediately
     if (!motors.armed()) {
         motors.set_desired_spool_state(AP_Motors::DesiredSpoolState::GROUND_IDLE);
-        // Force all motors to stop
-        for(uint8_t i=0; i < AP_MOTORS_MAX_NUM_MOTORS; i++) {
-            if (motors.motor_is_enabled(i)) {
-                motors.output_test_num(i, 1500);
-            }
-        }
         md_state = STANDBY;
         return;
     }
