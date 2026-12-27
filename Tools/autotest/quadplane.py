@@ -1784,6 +1784,54 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
                 raise NotAchievedException("Changed throttle output on mode change to QHOVER")
         self.disarm_vehicle()
 
+    def TailsitterThrottleOutputArmingRequire(self):
+        """check tailsitter throttle outputs for all ARMING_REQUIRE values and arming states"""
+        self.set_parameters({
+            'Q_FRAME_CLASS': 10,
+            'Q_ENABLE': 1,
+            'Q_TAILSIT_ENABLE': 1,
+            'SERVO5_FUNCTION': 73,
+            'SERVO6_FUNCTION': 74,
+            # allow the outputs to be seen with the safety switch on
+            'BRD_SAFETY_MASK': (1 << 2) | (1 << 4) | (1 << 5),
+        })
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+        throttle_min = self.get_parameter("SERVO3_MIN")
+        left_min = self.get_parameter("SERVO5_MIN")
+        right_min = self.get_parameter("SERVO6_MIN")
+        for require in 1, 2:
+            for mode in "MANUAL", "FBWA", "QHOVER":
+                for state in "disarmed", "armed_safety_on":
+                    self.set_parameter("ARMING_REQUIRE", require)
+                    self.change_mode(mode)
+                    self.set_rc(3, 1000)
+                    self.set_safetyswitch_off()
+                    if state != "disarmed":
+                        self.arm_vehicle(force=True)
+                        self.set_safetyswitch_on()
+                    for stick in 1000, 1500:
+                        self.set_rc(3, stick)
+                        self.delay_sim_time(1.5, "outputs to settle")
+                        m = self.assert_receive_message('SERVO_OUTPUT_RAW')
+                        got = (m.servo3_raw, m.servo5_raw, m.servo6_raw)
+                        if require == 2:
+                            expected = [0, 0, 0]
+                        else:
+                            expected = [throttle_min, left_min, right_min]
+                        if mode == "MANUAL" and state == "armed_safety_on":
+                            # manual throttle is left for the safety switch to block
+                            expected[0] = stick
+                        description = "require=%u %s %s stick=%u" % (require, mode, state, stick)
+                        self.progress("%s: got %s expected %s" % (description, got, expected))
+                        if any(abs(g - e) > 10 for g, e in zip(got, expected)):
+                            raise NotAchievedException("%s: got %s expected %s" % (description, got, expected))
+                    self.set_rc(3, 1000)
+                    self.set_safetyswitch_off()
+                    if state != "disarmed":
+                        self.disarm_vehicle(force=True)
+        self.set_parameter("ARMING_REQUIRE", 1)
+
     def TailsitterTransition(self):
         '''simple transition for tailsitter'''
         self.customise_SITL_commandline(
@@ -5464,6 +5512,7 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             self.GyroFFT,
             self.StoppedMotorVibration,
             self.Tailsitter,
+            self.TailsitterThrottleOutputArmingRequire,
             self.TailsitterTransition,
             self.ICEngineRPMGovernor,
             self.MidAirDisarmDisallowed,

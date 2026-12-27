@@ -2277,6 +2277,233 @@ class AutoTestPlane(vehicle_test_suite.TestSuite):
             self.context_pop()
             self.reboot_sitl()
 
+    def throttle_output_expected(self, require, mode, state, stick, thr_min=0, flare=False, rudder=False,
+                                 ice=False, ice_options=0, ice_idle=0, ice_start=30, engine="off"):
+        """return the expected (throttle, throttle left, throttle right) PWM,
+        outputs are assumed to be 1000 to 2000 for throttle and 1100 to 1900 for left and right"""
+        manual = mode == "MANUAL"
+        stick_pct = (stick - 1000) * 0.1
+        disarmed = state == "disarmed"
+        safety_on = state == "armed_safety_on"
+        zero_pwm = require == 2
+        throttle_while_disarmed = ice and (ice_options & 4) != 0
+        disarmed_pct = thr_min if throttle_while_disarmed else 0
+
+        # throttle demand from the mode
+        pct = stick_pct
+        if not manual:
+            pct = max(pct, thr_min)
+            if disarmed or safety_on:
+                pct = 0
+
+        # ICE override of the throttle
+        ice_override = False
+        if ice:
+            base = pct
+            if disarmed and not zero_pwm:
+                pct = disarmed_pct
+            if engine == "starting":
+                pct = ice_start
+                ice_override = True
+            elif engine == "running" and ice_idle > pct:
+                pct = ice_idle
+                if throttle_while_disarmed and disarmed:
+                    pct = max(pct, base)
+                ice_override = True
+            elif engine != "running" and not disarmed:
+                pct = 0
+                ice_override = True
+            elif throttle_while_disarmed and disarmed and base > pct:
+                pct = base
+                ice_override = True
+
+        # twin engine mix
+        left = right = max(pct, 0)
+        if rudder and pct > 0:
+            left -= 25
+            right += 25
+
+        if flare and stick_pct <= 0 and not disarmed:
+            pct = left = right = max(thr_min, 0)
+
+        def pwm(value, pwm_min, pwm_max):
+            return pwm_min + (pwm_max - pwm_min) * value * 0.01
+
+        if not disarmed and not safety_on:
+            return (pwm(pct, 1000, 2000), pwm(left, 1100, 1900), pwm(right, 1100, 1900))
+
+        # disarmed or safety on, left and right are always off
+        left = right = 0 if zero_pwm else 1100
+        if ice_override or (safety_on and manual):
+            # ICE is allowed to run the engine, manual throttle is left for the safety switch to block
+            return (pwm(pct, 1000, 2000), left, right)
+        if zero_pwm:
+            return (0, left, right)
+        return (pwm(disarmed_pct if disarmed else 0, 1000, 2000), left, right)
+
+    def throttle_output_check(self, description, expected):
+        """check the throttle, throttle left and throttle right outputs"""
+        self.delay_sim_time(1.5, "throttle outputs to settle")
+        m = self.assert_receive_message('SERVO_OUTPUT_RAW')
+        got = (m.servo3_raw, m.servo9_raw, m.servo10_raw)
+        self.progress("%s: got %s expected %s" % (description, got, expected))
+        # allow for small differential thrust from the stabilised rudder output
+        if any(abs(g - e) > 10 for g, e in zip(got, expected)):
+            raise NotAchievedException("%s: got %s expected %s" % (description, got, expected))
+
+    def throttle_output_set_state(self, state):
+        """move to the given arming and safety switch state"""
+        self.set_rc(3, 1000)
+        self.set_safetyswitch_off()
+        arming_required = self.get_parameter("ARMING_REQUIRE") != 0
+        if state == "disarmed":
+            if arming_required and self.armed():
+                self.disarm_vehicle(force=True)
+            return
+        if arming_required and not self.armed():
+            self.arm_vehicle(force=True)
+        if state == "armed_safety_on":
+            self.set_safetyswitch_on()
+
+    def throttle_output_sweep(self, name, requires=(1, 2), **kwargs):
+        """check throttle outputs over ARMING_REQUIRE, mode, arming state and throttle stick"""
+        for require in requires:
+            for mode in "MANUAL", "FBWA":
+                for state in "disarmed", "armed_safety_on", "armed":
+                    if require == 0 and state == "disarmed":
+                        # always armed
+                        continue
+                    self.set_parameter("ARMING_REQUIRE", require)
+                    self.change_mode(mode)
+                    self.throttle_output_set_state(state)
+                    for stick in 1000, 1500:
+                        self.set_rc(3, stick)
+                        self.throttle_output_check(
+                            "%s require=%u %s %s stick=%u" % (name, require, mode, state, stick),
+                            self.throttle_output_expected(require, mode, state, stick, **kwargs))
+                    self.throttle_output_set_state("disarmed")
+
+    def ThrottleOutputArmingRequire(self):
+        """check throttle outputs for all ARMING_REQUIRE values and arming states"""
+        self.set_parameters({
+            "SERVO9_FUNCTION": 73,
+            "SERVO10_FUNCTION": 74,
+            # allow the outputs to be seen with the safety switch on
+            "BRD_SAFETY_MASK": (1 << 2) | (1 << 8) | (1 << 9),
+            "RC9_OPTION": 89,
+            "AFS_ENABLE": 1,
+            "MAV_GCS_SYSID": self.mav.source_system,
+        })
+        self.set_rc(9, 1000)
+        self.set_rc(11, 1000)
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+
+        self.throttle_output_sweep("base", requires=(0, 1, 2))
+
+        self.start_subtest("Rudder differential thrust")
+        self.set_parameter("RUDD_DT_GAIN", 50)
+        self.set_rc(4, 2000)
+        self.throttle_output_sweep("rudder", rudder=True)
+        self.set_rc(4, 1500)
+
+        self.start_subtest("MANUAL_RCMASK")
+        self.set_parameter("MANUAL_RCMASK", 1 << 2)
+        self.throttle_output_sweep("rcmask")
+        self.set_parameter("MANUAL_RCMASK", 0)
+
+        self.start_subtest("Forced flare and THR_MIN")
+        self.set_rc(9, 2000)
+        self.throttle_output_sweep("flare", flare=True)
+        self.set_parameter("THR_MIN", 20)
+        self.throttle_output_sweep("flare thr_min", flare=True, thr_min=20)
+        self.set_rc(9, 1000)
+        self.throttle_output_sweep("thr_min", thr_min=20)
+        self.set_parameter("THR_MIN", 0)
+
+        self.start_subtest("ICE")
+        self.set_parameters({
+            "ICE_ENABLE": 1,
+            "RC11_OPTION": 179,
+        })
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+        ice_start = 30
+        thr_min = 10
+        self.set_parameters({
+            # long starter time so the outputs can be checked while starting
+            "ICE_STARTER_TIME": 30,
+            "ICE_START_DELAY": 1,
+            "ICE_START_PCT": ice_start,
+            "THR_MIN": thr_min,
+        })
+        for options in 0, 4:
+            for idle in 0, 15:
+                self.set_parameters({
+                    "ICE_OPTIONS": options,
+                    "ICE_IDLE_PCT": idle,
+                })
+                ice = {"ice": True, "ice_options": options, "ice_idle": idle, "ice_start": ice_start, "thr_min": thr_min}
+                name = "ice options=%u idle=%u" % (options, idle)
+                self.throttle_output_sweep(name + " off", **ice)
+                for require in 1, 2:
+                    for mode in "MANUAL", "FBWA":
+                        for state in "disarmed", "armed_safety_on":
+                            for stick in 1000, 1500:
+                                self.set_parameter("ARMING_REQUIRE", require)
+                                self.change_mode(mode)
+                                self.throttle_output_set_state(state)
+                                self.set_rc(3, stick)
+                                self.context_push()
+                                self.context_collect("STATUSTEXT")
+                                self.set_rc(11, 2000)
+                                # the engine can only run when disarmed with a idle percentage or throttle while disarmed
+                                engines = ["off"]
+                                if (state != "disarmed") or (idle > 0) or (options != 0):
+                                    engines = ["starting", "running"]
+                                for engine in engines:
+                                    if engine == "starting":
+                                        self.wait_statustext("Starting engine", check_context=True, timeout=5)
+                                    elif engine == "running":
+                                        self.wait_statustext("Engine running", check_context=True, timeout=60)
+                                    self.throttle_output_check(
+                                        "%s require=%u %s %s stick=%u %s" % (name, require, mode, state, stick, engine),
+                                        self.throttle_output_expected(require, mode, state, stick, engine=engine, **ice))
+                                self.context_pop()
+                                self.set_rc(11, 1000)
+                                self.delay_sim_time(3, "engine to stop")
+                                self.throttle_output_set_state("disarmed")
+        self.set_parameters({
+            "ICE_ENABLE": 0,
+            "THR_MIN": 0,
+        })
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+
+        self.start_subtest("AFS termination")
+        # AFS_TERMINATE is saved by the code
+        self.context_preserve_parameters(["AFS_TERMINATE"])
+        self.change_mode("MANUAL")
+        self.set_parameter("ARMING_REQUIRE", 2)
+        self.throttle_output_set_state("armed")
+        self.set_rc(3, 1500)
+        self.set_parameter("AFS_TERM_ACTION", 42)
+        self.set_parameter("AFS_TERMINATE", 1)
+        self.wait_disarmed()
+        self.throttle_output_check("afs require=2 disarmed", (0, 0, 0))
+        self.set_parameter("ARMING_REQUIRE", 1)
+        self.throttle_output_check("afs require=1 disarmed", (1000, 1100, 1100))
+        self.set_safetyswitch_on()
+        self.throttle_output_check("afs require=1 disarmed safety on", (1000, 1100, 1100))
+        self.set_parameter("ARMING_REQUIRE", 2)
+        self.throttle_output_check("afs require=2 disarmed safety on", (0, 0, 0))
+        self.set_safetyswitch_off()
+        self.set_parameter("ARMING_REQUIRE", 1)
+        self.set_parameter("AFS_TERMINATE", 0)
+        self.set_rc(3, 1000)
+
+        self.reboot_sitl()
+
     def MainFlight(self):
         '''Lots of things in one flight'''
         self.change_mode('MANUAL')
@@ -17781,6 +18008,7 @@ return update, 200
             self.DO_CHANGE_SPEED,
             self.GuidedRequest,
             self.MainFlight,
+            self.ThrottleOutputArmingRequire,
             self.TestGripperMission,
             self.AIRSPEED_AUTOCAL,
             self.RangeFinder,
