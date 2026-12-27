@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AP_HAL/AP_HAL_Boards.h>
+#include <SRV_Channel/SRV_Channel_config.h>
 #include <AP_CANManager/AP_CANSensor.h>
 #include <AP_Scripting/AP_Scripting_config.h>
 #include <AP_Generator/AP_Generator_config.h>
@@ -46,7 +47,7 @@
 #endif
 
 #ifndef AP_EFI_SERIAL_HIRTH_ENABLED
-#define AP_EFI_SERIAL_HIRTH_ENABLED AP_EFI_BACKEND_DEFAULT_ENABLED
+#define AP_EFI_SERIAL_HIRTH_ENABLED AP_EFI_BACKEND_DEFAULT_ENABLED && AP_SRV_CHANNELS_ENABLED
 #endif
 
 #ifndef AP_EFI_THROTTLE_LINEARISATION_ENABLED
