@@ -1047,7 +1047,9 @@ void AP_Vehicle::poweroff_start()
     _poweroff_start_ms = AP_HAL::millis();
 
     // Disable servo outputs
+#if AP_SRV_CHANNELS_ENABLED
     SRV_Channels::prepare_for_reboot();
+#endif  // AP_SRV_CHANNELS_ENABLED
     hal.rcout->force_safety_on();
 
     // flush pending parameter writes
@@ -1095,7 +1097,9 @@ void AP_Vehicle::reboot_to_rom_bootloader()
 
 void AP_Vehicle::prepare_for_reboot()
 {
+#if AP_SRV_CHANNELS_ENABLED
     SRV_Channels::prepare_for_reboot();
+#endif  // AP_SRV_CHANNELS_ENABLED
 
     // Notify might want to blink some LEDs:
     AP_Notify::flags.firmware_update = 1;
