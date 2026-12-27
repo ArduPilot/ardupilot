@@ -105,7 +105,12 @@ void JSON::output_servos(const struct sitl_input &input)
 {
     size_t pkt_size = 0;
     ssize_t send_ret = -1;
-    if (SRV_Channels::have_32_channels()) {
+#if AP_SRV_CHANNELS_ENABLED
+    const bool have_32_channels = SRV_Channels::have_32_channels();
+#else
+    const bool have_32_channels = false;
+#endif  // AP_SRV_CHANNELS_ENABLED
+    if (have_32_channels) {
       servo_packet_32 pkt;
       pkt.frame_rate = rate_hz;
       pkt.frame_count = frame_counter;
