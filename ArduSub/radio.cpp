@@ -79,6 +79,9 @@ void Sub::read_radio()
         last_radio_update_ms = tnow_ms;
         failsafe.last_pilot_input_ms = tnow_ms;
         set_throttle_and_failsafe(channel_throttle->get_radio_in());
+        if (failsafe.radio) {
+            set_neutral_controls();
+        }
         return;
     }
     
