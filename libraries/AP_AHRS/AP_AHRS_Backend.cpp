@@ -85,7 +85,9 @@ void AP_AHRS::update_orientation()
     const enum Rotation orientation = (enum Rotation)_board_orientation.get();
 
     AP::ins().set_board_orientation(orientation);
+#if AP_COMPASS_ENABLED
     AP::compass().set_board_orientation(orientation);
+#endif  // AP_COMPASS_ENABLED
 }
 
 /*
