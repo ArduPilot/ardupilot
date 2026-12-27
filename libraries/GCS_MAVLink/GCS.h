@@ -30,6 +30,7 @@
 #include <AP_Arming/AP_Arming_config.h>
 #include <AP_Airspeed/AP_Airspeed_config.h>
 #include <AP_Follow/AP_Follow.h>
+#include <SRV_Channel/SRV_Channel_config.h>
 
 #include "ap_message.h"
 
@@ -422,7 +423,9 @@ public:
     // or would head to in an autonomous mode
     virtual bool get_target_location(Location &loc) const { return false; }
     virtual void send_position_target_local_ned() { };
+#if AP_SRV_CHANNELS_ENABLED
     void send_servo_output_raw();
+#endif  // AP_SRV_CHANNELS_ENABLED
     void send_accelcal_vehicle_position(uint32_t position);
     void send_scaled_imu(uint8_t instance, void (*send_fn)(mavlink_channel_t chan, uint32_t time_ms, int16_t xacc, int16_t yacc, int16_t zacc, int16_t xgyro, int16_t ygyro, int16_t zgyro, int16_t xmag, int16_t ymag, int16_t zmag, int16_t temperature));
     void send_sys_status();
