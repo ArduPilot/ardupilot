@@ -16904,6 +16904,62 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.wait_location(detour_midpoint, accuracy=8, timeout=120)
         self.wait_rtl_complete()
 
+    def AC_Avoidance_Dijkstra_TooManyFencePoints(self):
+        '''Test Dijkstra's object avoidance reports a fence with too many points'''
+
+        self.context_set_speedup(4)
+        self.set_parameters({
+            "FENCE_ENABLE": 1,
+            "OA_TYPE": 2,        # Dijkstra's
+            "RC11_OPTION": 11,   # RC aux switch to enable/disable the fence
+            "BRD_SD_FENCE": 32,  # these zones do not fit in internal storage
+        })
+        self.reboot_sitl()
+
+        home_loc_plus_15m = self.offset_location_up(self.home_position_as_location(), 15)
+
+        def circle(north, east, radius):
+            return (mavutil.mavlink.MAV_CMD_NAV_FENCE_CIRCLE_EXCLUSION, {
+                "radius": radius,
+                "loc": self.offset_location_ne(home_loc_plus_15m, north, east),
+            })
+
+        # one circle lies across the direct line home, the others are out of
+        # the way.  Dijkstra's places 6 points around each circle
+        circles = [circle(45, -5, 15)]
+        circles.extend([circle(20 * (i // 6), 200 + 20 * (i % 6), 2) for i in range(42)])
+
+        # an octagon adds 8 points
+        octagon = (mavutil.mavlink.MAV_CMD_NAV_FENCE_POLYGON_VERTEX_EXCLUSION, [
+            self.offset_location_ne(
+                home_loc_plus_15m,
+                200 + 10 * math.cos(math.radians(45 * i)),
+                200 + 10 * math.sin(math.radians(45 * i)),
+            ) for i in range(8)
+        ])
+
+        self.takeoff(15, mode="GUIDED")
+        for (num_points, fences) in [
+                (254, circles[:41] + [octagon]),  # fence points fit in 8 bits but source and destination do not
+                (258, circles),                   # fence points do not fit in 8 bits
+        ]:
+            self.start_subtest(f"{num_points} fence points")
+            # fence is off for the trip out, see AC_Avoidance_Dijkstra_ExclusionPolygon
+            self.set_rc(11, 1000)
+            self.change_mode("GUIDED")
+            self.fly_guided_move_local(90, 0, 15)
+            self.upload_fences_from_locations(fences)
+            self.context_push()
+            self.context_collect("STATUSTEXT")
+            self.set_rc(11, 2000)
+            self.change_mode("RTL")
+            self.wait_statustext("Dijkstra: too many fence points", check_context=True, timeout=30)
+            self.context_pop()
+
+        # without the fence there is nothing to avoid
+        self.set_rc(11, 1000)
+        self.wait_rtl_complete()
+
     def AC_Avoidance_Dijkstra_ExclusionBesideEdge(self):
         '''Test Dijkstra's object avoidance finds the fence entry point for a
         vehicle outside the fence when an exclusion polygon sits just inside
@@ -24251,6 +24307,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.AC_Avoidance_Dijkstra_InsideFence,
             self.AC_Avoidance_Dijkstra_FenceEntryPoint,
             self.AC_Avoidance_Dijkstra_ExclusionPolygon,
+            self.AC_Avoidance_Dijkstra_TooManyFencePoints,
             self.AC_Avoidance_Dijkstra_HomeOutside_EntryNearest,
             self.AC_Avoidance_Dijkstra_HomeOutside_ViaInnerCorner,
             self.AC_Avoidance_Dijkstra_HomeOutside_NorthWestCorner,
