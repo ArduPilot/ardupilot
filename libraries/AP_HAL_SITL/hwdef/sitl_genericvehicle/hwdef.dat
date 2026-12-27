@@ -1,0 +1,6 @@
+include ../sitl/hwdef.dat
+
+# AP_GenericVehicle has no RC input, servo outputs or arming
+define AP_RC_CHANNEL_ENABLED 0
+define AP_SRV_CHANNELS_ENABLED 0
+define AP_ARMING_ENABLED 0
