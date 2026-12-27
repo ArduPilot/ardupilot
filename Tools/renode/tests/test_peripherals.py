@@ -143,3 +143,41 @@ pause
     else:
         assert image.read_bytes() == b'\x78\x56\x34\x12' + bytes(4092)
         assert not temporary.exists()
+
+
+def test_f4_reset_flags(tmp_path, renode):
+    platform = tmp_path / 'reset.repl'
+    platform.write_text('''
+rcc: Miscellaneous.AP_STM32F4_RCC @ sysbus 0x40023800
+iwdg: Miscellaneous.AP_STM32_IWDG @ sysbus 0x40003000
+    WatchdogReset -> rcc@0
+''')
+    stm32 = HERE / 'peripherals/stm32'
+    output = renode('''
+include @%s
+include @%s
+mach create
+machine LoadPlatformDescription @%s
+sysbus ReadDoubleWord 0x40023874
+sysbus WriteDoubleWord 0x40023874 0x20000001
+sysbus ReadDoubleWord 0x40023874
+sysbus WriteDoubleWord 0x40023874 0x01000000
+sysbus ReadDoubleWord 0x40023874
+machine Reset
+sysbus ReadDoubleWord 0x40023874
+sysbus WriteDoubleWord 0x40023874 0x01000000
+sysbus.iwdg EnforceReset true
+sysbus WriteDoubleWord 0x40003000 0xCCCC
+emulation RunFor "0.6"
+sysbus ReadDoubleWord 0x40023874
+sysbus WriteDoubleWord 0x40023874 0x01000000
+machine Reset
+sysbus ReadDoubleWord 0x40023874
+''' % (stm32 / 'AP_STM32F4_RCC.cs', stm32 / 'AP_STM32_IWDG.cs', platform))
+    readings = re.findall(r'(?m)^[ \t]*(0x[0-9A-Fa-f]+)[ \t]*$', output)
+    power_on = 0x0E000000
+    software = 0x14000000
+    watchdog = 0x24000000
+    assert [int(value, 16) for value in readings] == [
+        power_on, power_on | 3, 0, software, watchdog, software,
+    ], output
