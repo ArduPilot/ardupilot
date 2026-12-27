@@ -141,6 +141,7 @@ float AP_RSSI::read_receiver_rssi()
             return 0.0f;
         case RssiType::ANALOG_PIN:
             return read_pin_rssi();
+#if AP_RC_CHANNEL_ENABLED
         case RssiType::RC_CHANNEL_VALUE:
             return read_channel_rssi();
         case RssiType::RECEIVER: {
@@ -150,6 +151,7 @@ float AP_RSSI::read_receiver_rssi()
             }
             return 0.0f;
         }
+#endif  // AP_RC_CHANNEL_ENABLED
         case RssiType::PWM_PIN:
             return read_pwm_pin_rssi();
         case RssiType::TELEMETRY_RADIO_RSSI:
@@ -162,9 +164,11 @@ float AP_RSSI::read_receiver_rssi()
 // Only valid for RECEIVER type RSSI selections. Returns -1 if protocol does not provide link quality report.
 float AP_RSSI::read_receiver_link_quality()
 {
+#if AP_RC_CHANNEL_ENABLED
     if (RssiType(rssi_type.get()) == RssiType::RECEIVER) {
         return RC_Channels::get_receiver_link_quality();
     }
+#endif  // AP_RC_CHANNEL_ENABLED
     return -1;
 }
 
@@ -189,6 +193,7 @@ float AP_RSSI::read_pin_rssi()
     return scale_and_constrain_float_rssi(current_analog_voltage, rssi_analog_pin_range_low, rssi_analog_pin_range_high);
 }
 
+#if AP_RC_CHANNEL_ENABLED
 // read the RSSI value from a PWM value on a RC channel
 float AP_RSSI::read_channel_rssi()
 {
@@ -200,6 +205,7 @@ float AP_RSSI::read_channel_rssi()
     float channel_rssi = scale_and_constrain_float_rssi(rssi_channel_value, rssi_channel_low_pwm_value, rssi_channel_high_pwm_value);
     return channel_rssi;    
 }
+#endif  // AP_RC_CHANNEL_ENABLED
 
 // read the PWM value from a pin
 float AP_RSSI::read_pwm_pin_rssi()
