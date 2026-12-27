@@ -126,8 +126,8 @@ const AP_Param::GroupInfo AP_Logger::var_info[] = {
 
     // @Param: _REPLAY
     // @DisplayName: Enable logging of information needed for Replay
-    // @Description: If LOG_REPLAY is set to 1 then the EKF2 and EKF3 state estimators will log detailed information needed for diagnosing problems with the Kalman filter. LOG_DISARMED must be set to 1 or 2 or else the log will not contain the pre-flight data required for replay testing of the EKF's. It is suggested that you also raise LOG_FILE_BUFSIZE to give more buffer space for logging and use a high quality microSD card to ensure no sensor data is lost.
-    // @Values: 0:Disabled,1:Enabled
+    // @Description: Log detailed EKF2 and EKF3 data for Replay. Set to 1 to include replay data on all enabled logging backends or 2 to include it only on the File and Block backends. With 2, normal MAVLink logging continues and EKF startup does not wait for the MAVLink logger. Enable LOG_DISARMED to capture the pre-flight data required for Replay. Consider increasing LOG_FILE_BUFSIZE and using a high quality microSD card to avoid losing sensor data.
+    // @Values: 0:Disabled,1:All backends,2:Onboard only
     // @User: Standard
     AP_GROUPINFO("_REPLAY",  3, AP_Logger, _params.log_replay,       0),
 
@@ -281,6 +281,9 @@ void AP_Logger::init(const AP_UInt32 &log_bitmask, const struct LogStructure *st
         backends[_next_backend] = backend_config.probe_fn(*this, message_writer);
         if (backends[_next_backend] == nullptr) {
             AP_BoardConfig::allocation_error("logger backend");
+        }
+        if (backend_config.type == Backend_Type::MAVLINK) {
+            _mavlink_backend = _next_backend;
         }
         _next_backend++;
     }
@@ -790,6 +793,9 @@ bool AP_Logger::WriteReplayBlock(uint8_t msg_id, const void *pBuffer, uint16_t s
         buf[2] = msg_id;
         memcpy(&buf[3], pBuffer, size);
         for (uint8_t i=0; i<_next_backend; i++) {
+            if (skip_replay(i)) {
+                continue;
+            }
             if (!backends[i]->WritePrioritisedBlock(buf, sizeof(buf), true)) {
                 ret = false;
             }
@@ -1090,6 +1096,9 @@ bool AP_Logger::allow_start_ekf() const
     }
 
     for (uint8_t i=0; i<_next_backend; i++) {
+        if (skip_replay(i)) {
+            continue;
+        }
         if (!backends[i]->allow_start_ekf()) {
             return false;
         }
