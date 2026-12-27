@@ -938,12 +938,14 @@ bool AP_Airspeed::use(uint8_t i) const
     if (!enabled(i) || !param[i].use) {
         return false;
     }
+#if AP_SRV_CHANNELS_ENABLED
     if (param[i].use == 2 && !is_zero(SRV_Channels::get_output_scaled(SRV_Channel::k_throttle))) {
         // special case for gliders with airspeed sensors behind the
         // propeller. Allow airspeed to be disabled when throttle is
         // running
         return false;
     }
+#endif  // AP_SRV_CHANNELS_ENABLED
     return true;
 #else
     return false;
