@@ -2504,6 +2504,53 @@ class AutoTestPlane(vehicle_test_suite.TestSuite):
 
         self.reboot_sitl()
 
+    def ThrottleOutputAFSTermination(self):
+        """check throttle stays cut after an AFS termination in a auto throttle mode"""
+        self.set_parameters({
+            "AFS_ENABLE": 1,
+            "AFS_TERM_ACTION": 42,
+            "MAV_GCS_SYSID": self.mav.source_system,
+            "SERVO9_FUNCTION": 73,
+            "SERVO10_FUNCTION": 74,
+        })
+        # AFS_TERMINATE is saved by the code
+        self.context_preserve_parameters(["AFS_TERMINATE"])
+        throttle_min = self.get_parameter("SERVO3_MIN")
+        for require in 1, 2:
+            self.set_parameter("ARMING_REQUIRE", require)
+            self.takeoff(alt=50)
+            self.change_mode("CRUISE")
+            self.set_rc(3, 1500)
+            self.wait_servo_channel_value(3, throttle_min + 200, comparator=operator.gt, timeout=30)
+
+            throttle = []
+            left_right = []
+
+            def record_throttle(mav, m):
+                if m.get_type() == 'SERVO_OUTPUT_RAW':
+                    throttle.append(m.servo3_raw)
+                    left_right.append((m.servo9_raw, m.servo10_raw))
+
+            self.context_push()
+            self.install_message_hook_context(record_throttle)
+            self.set_parameter("AFS_TERMINATE", 1)
+            self.wait_disarmed()
+            self.delay_sim_time(5, "throttle to stay cut")
+            self.context_pop()
+
+            self.progress("ARMING_REQUIRE=%u throttle after termination: %s" % (require, throttle))
+            self.progress("ARMING_REQUIRE=%u left and right after termination: %s" % (require, left_right))
+            # allow for a message sent before the termination, throttle must then be cut with no slew
+            for value in throttle[2:]:
+                if value > throttle_min:
+                    raise NotAchievedException("Throttle %u after termination" % value)
+            if require == 2 and throttle[-1] != 0:
+                raise NotAchievedException("Expected zero PWM after termination, got %u" % throttle[-1])
+
+            self.set_parameter("AFS_TERMINATE", 0)
+            self.set_rc(3, 1000)
+            self.reboot_sitl(force=True)
+
     def MainFlight(self):
         '''Lots of things in one flight'''
         self.change_mode('MANUAL')
@@ -18009,6 +18056,7 @@ return update, 200
             self.GuidedRequest,
             self.MainFlight,
             self.ThrottleOutputArmingRequire,
+            self.ThrottleOutputAFSTermination,
             self.TestGripperMission,
             self.AIRSPEED_AUTOCAL,
             self.RangeFinder,
