@@ -75,6 +75,7 @@ public:
 
     static const struct AP_Param::GroupInfo *backend_var_info[AP_FILTER_NUM_FILTERS];
 
+    // return pointer to filter using 1-based index (1..AP_FILTER_NUM_FILTERS), or nullptr if invalid
     AP_Filter* get_filter(uint8_t filt_num);
 
 private:
