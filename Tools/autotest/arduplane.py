@@ -6448,6 +6448,53 @@ return update()
         # context-pop restore happens to re-enable
         self.disarm_vehicle()
 
+    def AutoLandDeepStall(self):
+        '''Test AUTOLAND mode with a deepstall landing'''
+        deepstall_elevator_pwm = 1661
+        wp_alt = 70  # not the default, so ignoring it is noticed
+        self.set_parameters({
+            "LAND_TYPE": 1,  # deepstall
+            "LAND_DS_ELEV_PWM": deepstall_elevator_pwm,
+            "AUTOLAND_WP_ALT": wp_alt,
+        })
+        self.context_collect('STATUSTEXT')
+        self.takeoff(alt=80, mode="TAKEOFF")
+        self.wait_text("Autoland direction", check_context=True)
+
+        home = self.poll_home_position()
+        home_alt = home.altitude * 0.001
+        home_lat = home.latitude * 1.0e-7
+        home_lng = home.longitude * 1.0e-7
+
+        # AUTOLAND with a deepstall should fly the usual climb and
+        # base-leg loiter, then start the deepstall with home as the
+        # landing point and AUTOLAND_WP_ALT as the approach altitude
+        # offset.  Without that, NAV_LAND starts with p1=0, so the
+        # deepstall approach altitude is home altitude.
+        self.change_mode("AUTOLAND")
+        self.wait_text("Loiter to alt complete", check_context=True, timeout=240)
+        m = self.assert_receive_message('DEEPSTALL', timeout=10)
+        self.progress("DEEPSTALL: %s" % str(m))
+        if abs(m.altitude - (home_alt + wp_alt)) > 1:
+            raise NotAchievedException(
+                "Deepstall altitude %.1f, want %.1f (home %.1f + AUTOLAND_WP_ALT %.1f)" %
+                (m.altitude, home_alt + wp_alt, home_alt, wp_alt))
+        landing_point = Location.latlon_only(m.landing_lat * 1.0e-7, m.landing_lon * 1.0e-7)
+        home_loc = Location.latlon_only(home_lat, home_lng)
+        dist = self.get_distance(landing_point, home_loc)
+        if dist > 1:
+            raise NotAchievedException("Deepstall landing point %.1f m from home" % dist)
+
+        # assume elevator is on channel 2:
+        self.wait_servo_channel_value(2, deepstall_elevator_pwm, timeout=240)
+        self.progress("Waiting for stage DEEPSTALL_STAGE_LAND")
+        self.assert_receive_message(
+            'DEEPSTALL',
+            condition='DEEPSTALL.stage==6',
+            timeout=240,
+        )
+        self.disarm_wait(timeout=120)
+
     def RCDisableAirspeedUse(self):
         '''Test RC DisableAirspeedUse option'''
         self.set_parameter("RC9_OPTION", 106)
@@ -17907,6 +17954,7 @@ return update, 200
             self.AirspeedDrivers,
             self.IMUTempCal,
             self.AutoLandMode,
+            self.AutoLandDeepStall,
             self.TakeoffAuto1,
             self.TakeoffBadLaunchReport,
             self.TakeoffTakeoff4,
