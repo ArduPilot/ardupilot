@@ -300,6 +300,8 @@ const AP_Param::GroupInfo AP_Vehicle::var_info[] = {
     AP_SUBGROUPINFO(beacon, "BCN", 33, AP_Vehicle, AP_Beacon),
 #endif  // AP_BEACON_ENABLED
 
+    // parameters for the objects in PARAM_VEHICLE_OBJECTS:
+
     AP_GROUPEND
 };
 
