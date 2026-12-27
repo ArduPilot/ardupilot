@@ -1054,6 +1054,7 @@ public:
 
 protected:
     bool _enter() override;
+    void start_landing();
     AP_Mission::Mission_Command cmd_climb;
     AP_Mission::Mission_Command cmd_loiter;
     AP_Mission::Mission_Command cmd_land;
