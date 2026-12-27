@@ -1252,6 +1252,7 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
         }
         tstart = self.get_sim_time()
         in_limits_since = None
+        details = []
         while True:
             now = self.get_sim_time_cached()
             if now - tstart > 80:
