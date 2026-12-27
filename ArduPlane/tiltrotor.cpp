@@ -111,10 +111,16 @@ void Tiltrotor::setup()
     _is_vectored = tilt_mask != 0 && type == TILT_TYPE_VECTORED_YAW;
 
     // true if a fixed forward motor is configured, either throttle, throttle left  or throttle right.
-    // bicopter tiltrotors use throttle left and right as tilting motors, so they don't count in that case.
     _have_fw_motor = SRV_Channels::function_assigned(SRV_Channel::k_throttle) ||
-                    ((SRV_Channels::function_assigned(SRV_Channel::k_throttleLeft) || SRV_Channels::function_assigned(SRV_Channel::k_throttleRight))
-                        && (type != TILT_TYPE_BICOPTER));
+                     SRV_Channels::function_assigned(SRV_Channel::k_throttleLeft) ||
+                     SRV_Channels::function_assigned(SRV_Channel::k_throttleRight);
+
+    // PARAMETER_CONVERSION - Added: Dec-2026
+    // all motors of a bicopter tilt, they are now run as forward motors via the tilt mask
+    const uint16_t bicopter_mask = (1U << AP_MOTORS_MOT_1) | (1U << AP_MOTORS_MOT_2) | (1U << AP_MOTORS_MOT_3);
+    if ((type == TILT_TYPE_BICOPTER) && ((tilt_mask.get() & bicopter_mask) != bicopter_mask)) {
+        tilt_mask.set_and_save(tilt_mask.get() | bicopter_mask);
+    }
 
 
     // check if there are any permanent VTOL motors
