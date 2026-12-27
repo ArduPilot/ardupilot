@@ -5,9 +5,10 @@
 #include <AP_OSD/AP_OSD_config.h>
 #include <AP_RCProtocol/AP_RCProtocol_config.h>
 #include <AP_Scripting/AP_Scripting_config.h>
+#include <RC_Channel/RC_Channel_config.h>
 
 #ifndef HAL_CRSF_TELEM_ENABLED
-#define HAL_CRSF_TELEM_ENABLED AP_RCPROTOCOL_CRSF_ENABLED && AP_FRSKY_SPORT_PASSTHROUGH_ENABLED
+#define HAL_CRSF_TELEM_ENABLED AP_RCPROTOCOL_CRSF_ENABLED && AP_FRSKY_SPORT_PASSTHROUGH_ENABLED && AP_RC_CHANNEL_ENABLED
 #endif
 
 #ifndef HAL_CRSF_TELEM_TEXT_SELECTION_ENABLED
