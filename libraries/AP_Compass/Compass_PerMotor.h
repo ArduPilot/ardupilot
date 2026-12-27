@@ -1,3 +1,9 @@
+#pragma once
+
+#include "AP_Compass_config.h"
+
+#if AP_COMPASS_PER_MOTOR_ENABLED
+
 /*
   per-motor compass compensation
  */
@@ -64,3 +70,5 @@ private:
     uint8_t motor_map[4];
 };
 
+
+#endif  // AP_COMPASS_PER_MOTOR_ENABLED

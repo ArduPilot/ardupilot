@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AP_HAL/AP_HAL_Boards.h>
+#include <SRV_Channel/SRV_Channel_config.h>
 #include <AP_ExternalAHRS/AP_ExternalAHRS_config.h>
 #include <AP_MSP/msp.h>
 #include <AP_AHRS/AP_AHRS_config.h>
@@ -17,6 +18,16 @@
 
 #ifndef COMPASS_CAL_ENABLED
 #define COMPASS_CAL_ENABLED AP_COMPASS_ENABLED && AP_AHRS_DCM_ENABLED
+#endif
+
+// motor interference compensation; throttle, current and per-motor
+#ifndef COMPASS_MOT_ENABLED
+#define COMPASS_MOT_ENABLED AP_COMPASS_ENABLED
+#endif
+
+// quadcopter-specific per-motor compensation, which uses the motor outputs
+#ifndef AP_COMPASS_PER_MOTOR_ENABLED
+#define AP_COMPASS_PER_MOTOR_ENABLED COMPASS_MOT_ENABLED && AP_SRV_CHANNELS_ENABLED
 #endif
 
 #ifndef AP_COMPASS_CALIBRATION_FIXED_YAW_ENABLED
