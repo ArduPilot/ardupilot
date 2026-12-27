@@ -16439,6 +16439,135 @@ return update, 200
         self.disarm_vehicle(force=True)
         self.reboot_sitl()
 
+    def PlaneFollowAppletLostTarget(self):
+        '''Plane Follow: FOLLP_FAIL_MODE when the target is lost'''
+        self.install_applet_script_context("plane_follow.lua")
+        self.install_script_module_context(self.script_modules_source_path("pid.lua"), "pid.lua")
+        self.install_script_module_context(self.script_modules_source_path("mavlink_attitude.lua"), "mavlink_attitude.lua")
+        self.install_mavlink_module_context()
+
+        self.set_parameters({
+            "SCR_ENABLE": 1,
+            "SIM_SPEEDUP": 10, # need to give some cycles to lua
+            "RC7_OPTION": 301,
+            "FOLL_ENABLE": 1,
+            "FOLL_SYSID": self.mav.source_system,  # this test is the target
+        })
+
+        self.context_collect("STATUSTEXT")
+
+        self.reboot_sitl()
+
+        self.wait_text("Plane Follow .* script loaded", timeout=30, regex=True, check_context=True)
+
+        follow_timeout = 30
+        self.set_parameters({
+            "FOLLP_TIMEOUT": follow_timeout,
+            "FOLLP_FAIL_MODE": 1,  # CIRCLE, not the default
+        })
+
+        self.takeoff(alt=50, mode="TAKEOFF")
+
+        # while it transmits, the target is seen flying west, 1km north of here
+        target_start = self.offset_location_ne(self.get_location(), 1000, 0)
+        target_start_time = self.get_sim_time()
+        target_speed = 20
+        transmitting = False
+
+        def send_target(mav, m):
+            if not transmitting or m.get_type() != "SYSTEM_TIME":
+                return
+            flown = target_speed * (m.time_boot_ms * 0.001 - target_start_time)
+            loc = self.offset_location_ne(target_start, 0, -flown)
+            self.mav.mav.global_position_int_send(
+                m.time_boot_ms,
+                int(loc.lat * 1e7),
+                int(loc.lng * 1e7),
+                int(loc.get_alt_m(AltFrame.ABSOLUTE) * 1000),
+                50 * 1000,  # above home
+                0,
+                -target_speed * 100,
+                0,
+                270 * 100,
+            )
+        self.install_message_hook_context(send_target)
+
+        def switch_follow_on():
+            # off first: FOLLP_FAIL_MODE ends following with the switch still on
+            self.set_rc(7, 1000)
+            self.delay_sim_time(1, "the switch to be debounced")
+            self.context_clear_collection("STATUSTEXT")
+            self.set_rc(7, 2000)
+            self.wait_text("PFollow: enabled", check_context=True)
+
+        self.start_subtest("A silent target: fly its last heading for FOLLP_TIMEOUT, then use FOLLP_FAIL_MODE")
+        transmitting = True
+        switch_follow_on()
+        # follow heads north for the target, so the turn to the target's heading shows
+        self.wait_heading(0, accuracy=45, minimum_duration=5, timeout=60)
+        self.context_clear_collection("STATUSTEXT")
+        transmitting = False
+        self.wait_text("PFollow: no target", check_context=True)
+        tstart = self.get_sim_time_cached()
+        self.wait_heading(270, accuracy=10, timeout=follow_timeout)
+        self.assert_mode("GUIDED")
+        self.wait_mode("CIRCLE")
+        waited = self.get_sim_time_cached() - tstart
+        if abs(waited - follow_timeout) > 5:
+            raise NotAchievedException("Waited %.1fs, FOLLP_TIMEOUT is %u" % (waited, follow_timeout))
+
+        self.start_subtest("Following does not resume when the target comes back")
+        transmitting = True
+        self.delay_sim_time(5, "following to resume, if it does")
+        self.assert_mode("CIRCLE")
+
+        self.start_subtest("A FOLLP_FAIL_MODE that leaves the vehicle in GUIDED: RTL instead")
+        for fail_mode in 15, 19:  # GUIDED itself, and QLOITER: refused without Q_ENABLE
+            self.set_parameter("FOLLP_FAIL_MODE", fail_mode)
+            transmitting = True
+            switch_follow_on()
+            self.delay_sim_time(5, "the target to be followed")
+            transmitting = False
+            self.delay_sim_time(follow_timeout - 5, "less than FOLLP_TIMEOUT")
+            self.assert_mode("GUIDED")
+            self.wait_mode("RTL")
+        self.wait_text("PFollow: FOLLP_FAIL_MODE 19 failed", check_context=True)
+        self.set_parameter("FOLLP_FAIL_MODE", 1)  # CIRCLE
+
+        self.start_subtest("A target lost twice, each time for less than FOLLP_TIMEOUT: FOLLP_FAIL_MODE is not used")
+        switch_follow_on()
+        for _ in range(2):
+            transmitting = True
+            self.delay_sim_time(5, "the target to be followed")
+            self.context_clear_collection("STATUSTEXT")
+            transmitting = False
+            # sent only if the target was there before
+            self.wait_text("PFollow: follow: lost", check_context=True)
+            self.delay_sim_time(follow_timeout * 0.6, "less than FOLLP_TIMEOUT")
+            self.assert_mode("GUIDED")
+
+        self.start_subtest("A target further away than FOLL_DIST_MAX is lost too")
+        # the vehicle may be within FOLL_DIST_MAX by now, so start the target 1km north of it again
+        target_start = self.offset_location_ne(self.get_location(), 1000, 0)
+        target_start_time = self.get_sim_time()
+        transmitting = True
+        self.delay_sim_time(5, "the target to be followed")
+        self.context_clear_collection("STATUSTEXT")
+        self.set_parameter("FOLL_DIST_MAX", 100)
+        self.wait_text("PFollow: no target", check_context=True)
+        self.wait_mode("CIRCLE")
+
+        self.start_subtest("No target since Follow On, so none to lose: the vehicle stays in GUIDED")
+        transmitting = False
+        self.delay_sim_time(5, "the target to be silent")
+        switch_follow_on()
+        self.wait_text("PFollow: no target", check_context=True)
+        self.delay_sim_time(follow_timeout + 10, "more than FOLLP_TIMEOUT")
+        self.assert_mode("GUIDED")
+
+        self.disarm_vehicle(force=True)
+        self.reboot_sitl()
+
     def PreflightRebootComponent(self):
         '''Ensure that PREFLIGHT_REBOOT commands sent to components don't reboot Autopilot'''
         self.run_cmd_int(
@@ -18229,6 +18358,7 @@ return update, 200
             self.SET_POSITION_TARGET_GLOBAL_INT_for_altitude,
             self.PlaneFollowAppletSanity,
             self.PlaneFollowAppletFollowOff,
+            self.PlaneFollowAppletLostTarget,
             self.PreflightRebootComponent,
             self.PreflightRebootROMBootloader,
             self.UTMGlobalPosition,
