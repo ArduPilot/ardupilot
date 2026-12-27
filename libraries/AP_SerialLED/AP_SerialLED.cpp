@@ -45,6 +45,7 @@ bool AP_SerialLED::set_num_neopixel_rgb(uint8_t chan, uint8_t num_leds)
     return false;
 }
 
+#if AP_SRV_CHANNELS_ENABLED
 // set number of ProfiLEDs per pin
 bool AP_SerialLED::set_num_profiled(uint8_t chan, uint8_t num_leds)
 {
@@ -60,6 +61,7 @@ bool AP_SerialLED::set_num_profiled(uint8_t chan, uint8_t num_leds)
     }
     return false;
 }
+#endif  // AP_SRV_CHANNELS_ENABLED
 
 // set RGB value on LED number. LED number -1 is all LEDs. First LED is 0. chan is PWM output, 1..16
 bool AP_SerialLED::set_RGB(uint8_t chan, int8_t led, uint8_t red, uint8_t green, uint8_t blue)
