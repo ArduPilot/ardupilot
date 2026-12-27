@@ -137,6 +137,11 @@ private:
         uint32_t last_io_fail_ms;
         // each bit of the dirty mask covers 1k of data
         uint64_t dirty_mask;
+        // copy of the block being written to the card. Keep it after a word
+        // sized member, as SDMMC writes unaligned data a sector at a time
+        uint8_t write_buffer[1024];
+        // the last fsync failed
+        bool sync_failed;
     } *file;
 
     void flush_file(void);
