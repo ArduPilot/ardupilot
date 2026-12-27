@@ -15,6 +15,11 @@
 /*
   SRV_Channel_aux.cpp - handling of servo auxiliary functions
  */
+
+#include "SRV_Channel_config.h"
+
+#if AP_SRV_CHANNELS_ENABLED
+
 #include "SRV_Channel.h"
 
 #include <AP_Math/AP_Math.h>
@@ -932,3 +937,5 @@ void SRV_Channels::set_rc_frequency(SRV_Channel::Function function, uint16_t fre
         hal.rcout->set_freq(mask, frequency_hz);
     }
 }
+
+#endif  // AP_SRV_CHANNELS_ENABLED
