@@ -83,19 +83,21 @@ GPIO::GPIO()
 void GPIO::init()
 {
 #if !APM_BUILD_TYPE(APM_BUILD_iofirmware) && !defined(HAL_BOOTLOADER_BUILD)
-#if HAL_WITH_IO_MCU || HAVE_GPIO_PINS
+#if AP_SRV_CHANNELS_ENABLED && (HAL_WITH_IO_MCU || HAVE_GPIO_PINS)
     uint8_t chan_offset = 0;
 #endif
 #if HAL_WITH_IO_MCU
     if (AP_BoardConfig::io_enabled()) {
         uint8_t GPIO_mask = 0;
+#if AP_SRV_CHANNELS_ENABLED
         for (uint8_t i=0; i<8; i++) {
             if (SRV_Channels::is_GPIO(i)) {
                 GPIO_mask |= 1U << i;
             }
         }
-        iomcu.set_GPIO_mask(GPIO_mask);
         chan_offset = 8;
+#endif  // AP_SRV_CHANNELS_ENABLED
+        iomcu.set_GPIO_mask(GPIO_mask);
     }
 #endif
     // auto-disable pins being used for PWM output
@@ -103,7 +105,11 @@ void GPIO::init()
     for (uint8_t i=0; i<ARRAY_SIZE(_gpio_tab); i++) {
         struct gpio_entry *g = &_gpio_tab[i];
         if (g->pwm_num != 0) {
+#if AP_SRV_CHANNELS_ENABLED
             g->enabled = SRV_Channels::is_GPIO((g->pwm_num-1)+chan_offset);
+#else
+            g->enabled = false;
+#endif  // AP_SRV_CHANNELS_ENABLED
         }
     }
 #endif // HAVE_GPIO_PINS
