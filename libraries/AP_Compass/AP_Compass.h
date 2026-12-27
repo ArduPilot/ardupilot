@@ -29,10 +29,6 @@
 #define MAG_BOARD_ORIENTATION ROTATION_NONE
 #endif
 
-#ifndef COMPASS_MOT_ENABLED
-#define COMPASS_MOT_ENABLED 1
-#endif  // COMPASS_MOT_ENABLED
-
 #ifndef COMPASS_LEARN_ENABLED
 #define COMPASS_LEARN_ENABLED AP_COMPASS_CALIBRATION_FIXED_YAW_ENABLED
 #endif  // COMPASS_LEARN_ENABLED
@@ -155,7 +151,7 @@ public:
     /// Return true if we have set a scale factor for a compass
     bool have_scale_factor(uint8_t i) const;
 
-#if COMPASS_MOT_ENABLED
+#if AP_COMPASS_PER_MOTOR_ENABLED
     // per-motor calibration access
     void per_motor_calibration_start(void) {
         _per_motor.calibration_start();
@@ -312,7 +308,7 @@ public:
         }
     }
 
-#if COMPASS_MOT_ENABLED
+#if AP_COMPASS_PER_MOTOR_ENABLED
     /// Set the battery voltage for per-motor compensation
     void set_voltage(float voltage) {
         _per_motor.set_voltage(voltage);
@@ -692,7 +688,7 @@ private:
     RestrictIDTypeArray<CompassCalibrator*, COMPASS_MAX_INSTANCES, Priority> _calibrator;
 #endif
 
-#if COMPASS_MOT_ENABLED
+#if AP_COMPASS_PER_MOTOR_ENABLED
     // per-motor compass compensation
     Compass_PerMotor _per_motor{*this};
 #endif

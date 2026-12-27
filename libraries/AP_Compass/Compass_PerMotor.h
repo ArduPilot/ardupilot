@@ -2,7 +2,7 @@
 
 #include "AP_Compass_config.h"
 
-#if COMPASS_MOT_ENABLED
+#if AP_COMPASS_PER_MOTOR_ENABLED
 
 /*
   per-motor compass compensation
@@ -71,4 +71,4 @@ private:
 };
 
 
-#endif  // COMPASS_MOT_ENABLED
+#endif  // AP_COMPASS_PER_MOTOR_ENABLED
