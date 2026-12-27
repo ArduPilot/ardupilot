@@ -159,7 +159,7 @@ void StateSpace::update(const struct sitl_input &input)
             if (model.coll_max - model.coll_min > 0.0f) {
                 hover_coll = (model.coll_hover - model.coll_min) / (model.coll_max - model.coll_min);
             }
-            float servos_raw[16];
+            float servos_raw[32];
             float swash_roll = (input.servos[0]-1000) / 1000.0f;
             float swash_pitch = (input.servos[1]-1000) / 1000.0f;
             float swash_coll = (input.servos[2]-1000) / 1000.0f;
@@ -256,8 +256,8 @@ void StateSpace::update(const struct sitl_input &input)
 
         case MULTI_FRAME: {
 
-            float servos_raw[16];
-            float servos_adj[16];
+            float servos_raw[32];
+            float servos_adj[32];
             // A scale factor has to be used to make the motors class inputs match the calculated inputs from the servos.
             float servo_sf = 1.0;
             servos_adj[0]= (input.servos[0] - 1000) * servo_sf + 1000;
