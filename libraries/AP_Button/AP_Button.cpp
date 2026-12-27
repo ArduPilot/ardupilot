@@ -25,6 +25,19 @@
 // very crude debounce method
 #define DEBOUNCE_MS 50
 
+// limits and thresholds for PWM inputs; these match those in RC_Channel
+static constexpr uint16_t PWM_MIN_LIMIT_US = 800;
+static constexpr uint16_t PWM_MAX_LIMIT_US = 2200;
+static constexpr uint16_t PWM_TRIGGER_LOW_US = 1200;
+static constexpr uint16_t PWM_TRIGGER_HIGH_US = 1800;
+
+#if AP_RC_CHANNEL_ENABLED
+static_assert(PWM_MIN_LIMIT_US == RC_Channel::RC_MIN_LIMIT_PWM, "must match RC_Channel");
+static_assert(PWM_MAX_LIMIT_US == RC_Channel::RC_MAX_LIMIT_PWM, "must match RC_Channel");
+static_assert(PWM_TRIGGER_LOW_US == RC_Channel::AUX_SWITCH_PWM_TRIGGER_LOW, "must match RC_Channel");
+static_assert(PWM_TRIGGER_HIGH_US == RC_Channel::AUX_SWITCH_PWM_TRIGGER_HIGH, "must match RC_Channel");
+#endif  // AP_RC_CHANNEL_ENABLED
+
 extern const AP_HAL::HAL& hal;
 
 AP_Button *AP_Button::_singleton;
@@ -104,6 +117,7 @@ const AP_Param::GroupInfo AP_Button::var_info[] = {
     // @Bitmask: 0:PWM Input,1:InvertInput
     AP_GROUPINFO("OPTIONS4",  9, AP_Button, options[3], 0),
 
+#if AP_RC_CHANNEL_ENABLED
     // @Param: FUNC1
     // @CopyFieldsFrom: RC1_OPTION
     // @DisplayName: Button Pin 1 RC Channel function
@@ -125,6 +139,7 @@ const AP_Param::GroupInfo AP_Button::var_info[] = {
     // @CopyFieldsFrom: BTN_FUNC1
     // @DisplayName: Button Pin 4 RC Channel function
     AP_GROUPINFO("FUNC4",  13, AP_Button, pin_func[3], (uint16_t)RC_Channel::AUX_FUNC::DO_NOTHING),
+#endif  // AP_RC_CHANNEL_ENABLED
 
     AP_GROUPEND    
 };
@@ -182,7 +197,7 @@ void AP_Button::update(void)
             continue;
         }
         const uint16_t pwm_us = pwm_pin_source[i].get_pwm_us();
-        if (pwm_us < RC_Channel::RC_MIN_LIMIT_PWM || pwm_us > RC_Channel::RC_MAX_LIMIT_PWM) {
+        if (pwm_us < PWM_MIN_LIMIT_US || pwm_us > PWM_MAX_LIMIT_US) {
             // invalid pulse width, trigger low
             if (pwm_state & mask) {
                 new_pwm_state &= ~mask;
@@ -192,12 +207,12 @@ void AP_Button::update(void)
         // these values are the same as used in RC_Channel:
         if (pwm_state & mask) {
             // currently asserted; check to see if we should de-assert
-            if (pwm_us < RC_Channel::AUX_SWITCH_PWM_TRIGGER_LOW) {
+            if (pwm_us < PWM_TRIGGER_LOW_US) {
                 new_pwm_state &= ~mask;
             }
         } else {
             // currently not asserted; check to see if we should assert
-            if (pwm_us > RC_Channel::AUX_SWITCH_PWM_TRIGGER_HIGH) {
+            if (pwm_us > PWM_TRIGGER_HIGH_US) {
                 new_pwm_state |= mask;
             }
         }
@@ -228,6 +243,7 @@ void AP_Button::update(void)
     }
 #endif
 
+#if AP_RC_CHANNEL_ENABLED
     if (!aux_functions_initialised) {
         run_aux_functions(true);
         aux_functions_initialised = true;
@@ -238,8 +254,10 @@ void AP_Button::update(void)
         last_action_time_ms = last_debounce_ms;
         run_aux_functions(false);
     }
+#endif  // AP_RC_CHANNEL_ENABLED
 }
 
+#if AP_RC_CHANNEL_ENABLED
 void AP_Button::run_aux_functions(bool force)
 {
     RC_Channel *rc_channel = rc().channel(1);
@@ -285,6 +303,7 @@ void AP_Button::run_aux_functions(bool force)
         rc_channel->run_aux_function(func, pos, RC_Channel::AuxFuncTrigger::Source::BUTTON, i);
     }
 }
+#endif  // AP_RC_CHANNEL_ENABLED
 
 // get state of a button
 // used by scripting
