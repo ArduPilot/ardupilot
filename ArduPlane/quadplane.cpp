@@ -1527,6 +1527,8 @@ void SLT_Transition::update()
             if (quadplane.option_is_set(QuadPlane::Option::TRANS_FAIL_TO_FW) && can_force_fw) {
                 transition_state = State::TIMER;
                 in_forced_transition = true;
+                // start the tilt throttle blend from the current tilt, as when airspeed is reached
+                airspeed_reached_tilt = quadplane.tiltrotor.current_tilt;
             } else {
                 switch (QuadPlane::TRANS_FAIL::ACTION(quadplane.transition_failure.action)) {
                     case QuadPlane::TRANS_FAIL::ACTION::QLAND:
@@ -1667,8 +1669,9 @@ void SLT_Transition::VTOL_update()
     */
     transition_start_ms = 0;
     transition_low_airspeed_ms = 0;
+    // a forced transition interrupted by a VTOL mode must not carry over to the next transition
+    in_forced_transition = false;
     if (quadplane.throttle_wait && !plane.is_flying()) {
-        in_forced_transition = false;
         transition_state = State::DONE;
     } else {
         /*
