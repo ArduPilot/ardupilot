@@ -2070,8 +2070,12 @@ void AP_OSD_Screen::draw_esc_amps(uint8_t x, uint8_t y)
 #if AP_OSD_EXTENDED_LNK_STATS
 bool AP_OSD_Screen::is_btfl_fonts()
 {
+#if AP_MSP_TELEM_ENABLED
     const AP_MSP *p_msp = AP::msp();
     return (p_msp != nullptr && p_msp->is_option_enabled(AP_MSP::Option::DISPLAYPORT_BTFL_SYMBOLS) && !p_msp->is_option_enabled(AP_MSP::Option::DISPLAYPORT_INAV_SYMBOLS));
+#else
+    return false;
+#endif  // AP_MSP_TELEM_ENABLED
 }
 
 void AP_OSD_Screen::draw_rc_tx_power(uint8_t x, uint8_t y)
