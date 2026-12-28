@@ -68,6 +68,7 @@
 #include <AP_LandingGear/AP_LandingGear.h>
 #include <AP_Landing/AP_Landing_config.h>
 #include <AP_Generator/AP_Generator_Loweheiser.h>
+#include <AP_Mins50/AP_Mins50.h>
 
 #include "MissionItemProtocol_Waypoints.h"
 #include "MissionItemProtocol_Rally.h"
@@ -5142,6 +5143,15 @@ MAV_RESULT GCS_MAVLINK::handle_command_set_ekf_source_set(const mavlink_command_
     // source set must be between 1 and 3
     uint32_t source_set = uint32_t(packet.param1);
     if ((source_set >= 1) && (source_set <= 3)) {
+#if AP_MINS50_ENABLED
+        if (source_set == 2) {
+            if (!AP::mins50().is_serial_connected()) {
+                return MAV_RESULT_FAILED;
+            }
+            AP::mins50().capture_yaw_reference();
+        }
+#endif
+
         // mavlink command uses range 1 to 3 while ahrs interface accepts 0 to 2
         AP::ahrs().set_posvelyaw_source_set((AP_NavEKF_Source::SourceSetSelection)(source_set-1));
         return MAV_RESULT_ACCEPTED;
