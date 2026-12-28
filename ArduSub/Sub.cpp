@@ -113,6 +113,9 @@ const AP_Scheduler::Task Sub::scheduler_tasks[] = {
 #endif
     SCHED_TASK(update_batt_compass,   10,    120,  12),
     SCHED_TASK(read_rangefinder,      20,    100,  15),
+#if AP_MINS50_ENABLED
+    SCHED_TASK_CLASS(AP_Mins50, &sub.mins50, update, 100, 100, 16),
+#endif
     SCHED_TASK(update_altitude,       10,    100,  18),
 #if AP_SUB_RC_ENABLED
     SCHED_TASK_CLASS(RC_Channels, (RC_Channels*)&sub.g2.rc_channels, read_aux_all, 10,  50,  18),

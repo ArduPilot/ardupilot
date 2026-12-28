@@ -137,6 +137,10 @@ void Sub::init_ardupilot()
     init_rangefinder();
 #endif
 
+#if AP_MINS50_ENABLED
+    mins50.init();
+#endif
+
     // initialise mission library
     mission.init();
 #if HAL_LOGGING_ENABLED
