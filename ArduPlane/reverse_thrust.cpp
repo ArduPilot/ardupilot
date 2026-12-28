@@ -75,6 +75,18 @@ bool Plane::allow_reverse_thrust(void) const
         }
         break;
 
+#if MODE_AUTOLAND_ENABLED
+    case Mode::Number::AUTOLAND:
+        // AUTOLAND is an automatic landing pattern ending in a NAV_LAND,
+        // so it follows the AUTO options for always, landing and landing
+        // pattern
+        allow |= reverse_thrust_enabled(UseReverseThrust::AUTO_ALWAYS);
+        allow |= reverse_thrust_enabled(UseReverseThrust::AUTO_LAND_APPROACH) &&
+                mode_autoland.is_landing();
+        allow |= reverse_thrust_enabled(UseReverseThrust::AUTO_LANDING_PATTERN);
+        break;
+#endif
+
     case Mode::Number::LOITER:
         allow |= reverse_thrust_enabled(UseReverseThrust::LOITER);
         break;
