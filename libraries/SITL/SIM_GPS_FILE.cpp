@@ -45,7 +45,7 @@ void GPS_FILE::publish(const GPS_Data *d)
             header.magic != magic) {
             goto rewind_file;
         }
-        if (header.time_ms+base_time[instance] > AP_HAL::millis()) {
+        if (header.time_ms+base_time[instance] > _sitl->simulation_time_ms()) {
             // not ready for this data yet
             ::lseek(fd[instance], -sizeof(header), SEEK_CUR);
             return;
@@ -62,7 +62,7 @@ void GPS_FILE::publish(const GPS_Data *d)
 
 rewind_file:
     ::printf("GPS[%u] rewind\n", unsigned(instance));
-    base_time[instance] = AP_HAL::millis();
+    base_time[instance] = _sitl->simulation_time_ms();
     ::lseek(fd[instance], 0, SEEK_SET);
     delete[] buf;
 }

@@ -283,7 +283,7 @@ ssize_t GPS::write_to_autopilot(const char *p, size_t size) const
  */
 void GPS_Backend::simulation_timeval(struct timeval *tv)
 {
-    uint64_t now = AP_HAL::micros64();
+    uint64_t now = AP::sitl()->simulation_time_us();
     static uint64_t first_usec;
     static struct timeval first_tv;
     if (first_usec == 0) {
@@ -303,7 +303,7 @@ void GPS_Backend::simulation_timeval(struct timeval *tv)
 void GPS::simulate_jamming(struct GPS_Data &d)
 {
     auto &jam = jamming[instance];
-    const uint32_t now_ms = AP_HAL::millis();
+    const uint32_t now_ms = _sitl->simulation_time_ms();
     if (now_ms - jam.last_jam_ms > 1000) {
         jam.jam_start_ms = now_ms;
         jam.latitude = d.latitude;
@@ -479,7 +479,7 @@ void GPS::update()
     const double speedN = _sitl->state.speedN;
     const double speedE = _sitl->state.speedE;
     const double speedD = _sitl->state.speedD;
-    const uint32_t now_ms = AP_HAL::millis();
+    const uint32_t now_ms = _sitl->simulation_time_ms();
 
     if (now_ms < 20000) {
         // apply the init offsets for the first 20s. This allows for

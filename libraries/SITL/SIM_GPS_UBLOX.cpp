@@ -224,7 +224,7 @@ void GPS_UBlox::publish(const GPS_Data *d)
     status.differential_status = 0;
     status.res = 0;
     status.time_to_first_fix = 0;
-    status.uptime = AP_HAL::millis();
+    status.uptime = _sitl->simulation_time_ms();
 
     velned.time = gps_tow.ms;
     velned.ned_north = 100.0f * d->speedN;
@@ -379,7 +379,7 @@ void GPS_UBlox::publish(const GPS_Data *d)
     const bool is_f9p = (_sitl->gps[instance].options & static_cast<int32_t>(SITL::SIM::GPSOptions::UBX_IS_F9P)) != 0;
 
     if (is_f9p) {
-        const uint32_t now_ms = AP_HAL::millis();
+        const uint32_t now_ms = _sitl->simulation_time_ms();
         if ((int32_t)(now_ms - _next_timegps_send_ms) >= 0) {
             _next_timegps_send_ms = now_ms + 1000;
             send_ubx(MSG_TIMEGPS, (uint8_t*)&timegps, sizeof(timegps));

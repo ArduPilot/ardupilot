@@ -683,6 +683,15 @@ const AP_Param::GroupInfo SIM::var_info3[] = {
 #endif // SFML_JOYSTICK
     //
     // 57 was SONAR_OFFSET
+#if CONFIG_HAL_BOARD == HAL_BOARD_SITL
+    // @Param: CLOCK_DRIFT
+    // @DisplayName: Simulated clock drift
+    // @Description: Controller clock error in parts per million relative to simulation time. Positive values make the controller clock run fast.
+    // @Range: -100000 100000
+    // @Increment: 1
+    // @User: Advanced
+    AP_GROUPINFO("CLOCK_DRIFT", 58, SIM, clock_drift, 0),
+#endif
 
     AP_GROUPEND
 };
@@ -1649,6 +1658,34 @@ const AP_Param::GroupInfo SIM::ModelParm::var_info[] = {
 
     AP_GROUPEND
 };
+
+#if CONFIG_HAL_BOARD == HAL_BOARD_SITL
+uint64_t SIM::drifted_time_us(uint64_t time_us)
+{
+    if (time_us < _simulation_time_us) {
+        // An external simulator can reset its time. Keep the controller clock continuous.
+        _clock_offset_us += _simulation_time_us - time_us;
+    } else {
+        const int32_t ppm = constrain_int32(clock_drift, -100000, 100000);
+        // Carry fractions across frames so even a 1 ppm error accumulates.
+        const int64_t drift = int64_t(time_us - _simulation_time_us) * ppm + _clock_remainder;
+        _clock_offset_us += drift / 1000000;
+        _clock_remainder = drift % 1000000;
+    }
+    _simulation_time_us = time_us;
+    return time_us + _clock_offset_us;
+}
+#endif
+
+uint64_t SIM::simulation_time_us() const
+{
+#if CONFIG_HAL_BOARD == HAL_BOARD_SITL
+    if (_simulation_time_us != 0) {
+        return _simulation_time_us;
+    }
+#endif
+    return AP_HAL::micros64();
+}
 
 const Location post_origin {
     518752066,
