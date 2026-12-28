@@ -217,6 +217,18 @@ uint64_t micros64()
     return uint64_div1000(ts_to_nsec(ts) - state.start_time_ns);
 }
 
+#if AP_CLOCK_DRIFT_CORRECTION_ENABLED
+uint64_t micros64_raw()
+{
+    return HALSITL::Scheduler::from(hal.scheduler)->raw_clock_usec();
+}
+
+void set_clock_drift(int32_t ppm)
+{
+    HALSITL::Scheduler::from(hal.scheduler)->set_clock_drift(ppm);
+}
+#endif
+
 uint64_t millis64()
 {
     return uint64_div1000(micros64());
