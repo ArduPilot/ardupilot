@@ -366,7 +366,8 @@ bool AC_AutoTune::currently_level()
     // threshold grows linearly from zero to 2x over 2 * AUTOTUNE_LEVEL_TIMEOUT_MS
     const float threshold_mul = constrain_float((float)(now_ms - level_start_time_ms) / (float)AUTOTUNE_LEVEL_TIMEOUT_MS, 0.0, 2.0);
 
-    if (fabsf(ahrs_view->get_roll_rad() - desired_roll_rad) > threshold_mul * AUTOTUNE_LEVEL_ANGLE_RAD) {
+    const float trimmed_roll_rad = desired_roll_rad + attitude_control->get_roll_trim_rad();
+    if (fabsf(ahrs_view->get_roll_rad() - trimmed_roll_rad) > threshold_mul * AUTOTUNE_LEVEL_ANGLE_RAD) {
         return false;
     }
     if (fabsf(ahrs_view->get_pitch_rad() - desired_pitch_rad) > threshold_mul * AUTOTUNE_LEVEL_ANGLE_RAD) {
