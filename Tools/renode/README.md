@@ -759,7 +759,9 @@ Tools/renode/run.py CubeOrange --cpusel 6
 
 Use `--clock-drift PPM` to vary the external oscillator by up to ±100000
 parts per million. Positive values make HSE-derived clocks run fast.
-Renode virtual time and the simulated GPS remain independent. For example,
+Both `launch.py` and `run.py` accept the option. It affects the main MCU's
+RCC-derived timers and peripherals, including UART clocks. Renode virtual
+time, the simulated GPS and a separate IOMCU remain independent. For example,
 to simulate a board gaining 2.5 ms per second, run
 
 ```sh

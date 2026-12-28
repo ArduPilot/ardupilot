@@ -138,6 +138,7 @@ def test_build_command_contains_selected_options(tmp_path):
         renode='/opt/renode/renode',
         data_cache='/tmp/ardupilot-renode-cache/data',
         state_dir='/tmp/ardupilot-renode-launch-test',
+        clock_drift=-2500,
     )
     launcher = launch.Launcher(args)
     launcher.board = 'CubeOrangePlus'
@@ -172,6 +173,7 @@ def test_build_command_contains_selected_options(tmp_path):
         'CubeOrangePlus',
     ]
     assert command[command.index('--cpusel') + 1] == str(launcher.cpu)
+    assert command[command.index('--clock-drift') + 1] == '-2500'
     assert [command[index + 1] for index, value in enumerate(command)
             if value == '--imu'] == launcher.imu_names
     assert command[command.index('--data-cache') + 1] == args.data_cache
