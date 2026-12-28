@@ -25618,6 +25618,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
     def HomeCircleInclusionFence_OriginBeforeHome(self):
         '''Home circle fence loads cleanly when EKF origin is set before home'''
+        self.wait_ready_to_arm()
         origin = self.assert_receive_message('GLOBAL_POSITION_INT')
         self.check_fence_upload_download([
             self.fence_item_NAV_FENCE_HOME_CIRCLE_INCLUSION(radius=50),
