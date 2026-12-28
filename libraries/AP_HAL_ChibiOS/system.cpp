@@ -401,12 +401,9 @@ uint32_t chibios_rand_generate()
 static struct clock_drift hal_clock;
 static volatile int32_t delay_ppm;
 
-// A fast oscillator needs more kernel ticks for a given HAL duration.
-// The product fits in 32 bits for a 16-bit duration and up to 10000 ppm.
 uint32_t ChibiOS::raw_delay_us(uint16_t usec)
 {
-    const int32_t delta = usec * delay_ppm;
-    return usec + (delta + (delta >= 0 ? 500000 : -500000)) / 1000000;
+    return clock_drift_raw_delay(usec, delay_ppm);
 }
 #endif
 

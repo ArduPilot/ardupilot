@@ -170,7 +170,7 @@ void Scheduler::delay_microseconds(uint16_t usec)
 #if CH_CFG_ST_RESOLUTION == 16
     // On 1 MHz 16-bit timers the scaled delay can exceed one full wrap.
     if (raw_us > TIME_MAX_INTERVAL) {
-        chThdSleep(60000);
+        chThdSleep(chTimeUS2I(60000));
         raw_us -= 60000;
     }
 #endif
