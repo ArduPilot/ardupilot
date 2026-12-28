@@ -72,6 +72,10 @@ def parse_af_table(fname, table):
             if len(value) > 0:
                 for single_function in value.split('/'):
                     table['{0}:{1}'.format(pin, single_function)] = af_index
+                    # CubeMX exports USB_OTG_* data pins. Most hwdefs use OTG_*,
+                    # but some boards also need the original spelling.
+                    if re.fullmatch(r'USB_OTG_[FH]S_D[MP]', single_function):
+                        table.setdefault('{0}:{1}'.format(pin, single_function[4:]), af_index)
 
 # Key: PIN:FUNCTION
 # Value: AFNUMBER
