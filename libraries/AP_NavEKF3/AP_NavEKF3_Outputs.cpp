@@ -594,6 +594,8 @@ void NavEKF3_core::getLaneStatus(nav_lane_status &status) const
         status.flow_stop = nav_lane_status::FlowStop::QUALITY;
     } else if (prevTnb.c.z <= frontend->DCM33FlowMin) {
         status.flow_stop = nav_lane_status::FlowStop::TILT;
+    } else if (flowRngBelowAltMin) {
+        status.flow_stop = nav_lane_status::FlowStop::LOW;
     } else {
         status.flow_stop = nav_lane_status::FlowStop::REJECTED;
     }
