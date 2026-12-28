@@ -35,4 +35,15 @@ TEST(ClockDrift, Continuous)
     EXPECT_GT(clock_drift_time(&clock, 6000), before + 1000);
 }
 
+TEST(ClockDrift, RawDelay)
+{
+    EXPECT_EQ(clock_drift_raw_delay(0, 10000), 0U);
+    EXPECT_EQ(clock_drift_raw_delay(1, -10000), 1U);
+    EXPECT_EQ(clock_drift_raw_delay(2500, 0), 2500U);
+    EXPECT_EQ(clock_drift_raw_delay(1000, 2500), 1003U);
+    EXPECT_EQ(clock_drift_raw_delay(1000, -2500), 997U);
+    EXPECT_EQ(clock_drift_raw_delay(60000, -6631), 59602U);
+    EXPECT_EQ(clock_drift_raw_delay(UINT16_MAX, 10000), 66190U);
+}
+
 AP_GTEST_MAIN()

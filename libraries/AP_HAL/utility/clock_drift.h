@@ -2,7 +2,7 @@
 
 #include <stdint.h>
 
-// Shared by the ChibiOS timer (C) and the SITL scheduler. The owner serialises
+// Shared by the ChibiOS HAL and the SITL scheduler. The owner serialises
 // changes with reads. A zeroed clock passes raw timestamps through unchanged.
 struct clock_drift {
     uint64_t anchor_us;
@@ -19,6 +19,14 @@ static inline int32_t clock_drift_rate(int32_t ppm)
         return 0;
     }
     return -(INT64_C(1) << 32) * ppm / (1000000 + ppm);
+}
+
+// A fast oscillator needs more kernel ticks for a given HAL duration.
+// The product fits in 32 bits for a 16-bit duration and up to 10000 ppm.
+static inline uint32_t clock_drift_raw_delay(uint16_t usec, int32_t ppm)
+{
+    const int32_t delta = usec * ppm;
+    return usec + (delta + (delta >= 0 ? 500000 : -500000)) / 1000000;
 }
 
 static inline uint64_t clock_drift_time(const struct clock_drift *clock, uint64_t raw_us)
