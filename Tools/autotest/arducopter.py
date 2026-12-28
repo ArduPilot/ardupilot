@@ -27574,6 +27574,35 @@ return update()
         self.wait_osd_ekf_lane(msp, 9, b"CST", flashing=True)
         self.set_parameter("SIM_GPS1_ENABLE", 1)
 
+        self.start_subtest("An airborne flow lane says why it is not fusing")
+        # on the ground flow is fused as zero, whatever the sensor reads
+        self.takeoff(5, mode='LOITER')
+        self.wait_osd_ekf_lane(msp, 10, b"C1 REL")
+        self.set_parameter("FLOW_ALT_MIN", 10)
+        self.wait_osd_ekf_lane(msp, 10, b"LOW", flashing=True)
+        self.set_parameter("FLOW_ALT_MIN", 0)
+        self.wait_osd_ekf_lane(msp, 10, arrows)
+        self.set_parameter("SIM_FLOW_QUAL", 0)
+        self.wait_osd_ekf_lane(msp, 10, b"QUAL", flashing=True)
+        self.set_parameter("SIM_FLOW_QUAL", 51)
+        self.wait_osd_ekf_lane(msp, 10, arrows)
+
+        # an offset on the X axis alone, which sideways motion gives, stops the sideways arrow
+        self.set_parameter("SIM_FLOW_OFS_X", 2)
+        self.wait_osd_ekf_lane(msp, 10, arrows, flashing=True)
+        texts = [s[10] for s in self.osd_displayport_rows(msp, [10], 2)]
+        if any(t[10:11] != arrows[:1] for t in texts):
+            raise NotAchievedException("forward arrow not steady with only the X axis failing: %s" % texts)
+        if all(t[11:12] == arrows[1:] for t in texts):
+            raise NotAchievedException("sideways arrow steady with the X axis failing: %s" % texts)
+        self.set_parameter("SIM_FLOW_OFS_Y", 2)
+        self.wait_osd_ekf_lane(msp, 10, b"REJ", flashing=True)
+        self.set_parameters({
+            "SIM_FLOW_OFS_X": 0,
+            "SIM_FLOW_OFS_Y": 0,
+        })
+        self.do_RTL()
+
         self.start_subtest("The flow arrows map to the Betaflight font")
         self.set_parameter("MSP_OPTIONS", 4)  # DisplayPort uses the Betaflight symbol table
         self.reboot_sitl()
