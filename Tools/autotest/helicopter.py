@@ -627,6 +627,40 @@ class AutoTestHelicopter(AutoTestCopter):
 
         self.context_pop()
 
+    def ManAutorotationGovernor(self):
+        """Check manual autorotation bailout with the internal governor"""
+        self.customise_SITL_commandline([], model="heli-gas", wipe=True)
+        self.set_parameters({
+            "H_RSC_MODE": 4,
+            "H_RSC_AROT_ENBL": 1,
+            "H_RSC_AROT_RAMP": 2,
+            "H_RSC_AROT_RUNUP": 6,
+            "H_RSC_AROT_IDLE": 10,
+        })
+        self.takeoff(60, mode="POSHOLD")
+        rpm = self.get_parameter("H_RSC_GOV_RPM")
+        self.wait_rpm(1, rpm - 100, rpm + 100)
+        self.change_mode("STABILIZE")
+        self.context_collect("STATUSTEXT")
+        self.set_rc_from_map({3: 1000, 8: 1000})
+        self.wait_statustext("RSC: In Autorotation", check_context=True)
+        self.wait_servo_channel_in_range(8, 1098, 1102, timeout=2)
+        self.delay_sim_time(2, reason="establish autorotation")
+
+        self.set_rc(8, 2000)
+        self.wait_statustext("RSC: Bailing Out", check_context=True)
+        self.set_rc(3, 1500)
+        # Rotor inertia alone can keep RPM up briefly. Check that power
+        # returns and the governor holds speed after the bailout ramp.
+        self.wait_servo_channel_in_range(8, 1200, 2000, timeout=3)
+        self.wait_statustext("RSC: Autorotation Stopped", check_context=True, timeout=10)
+        self.wait_rpm(1, rpm - 30, rpm + 30, minimum_duration=3, timeout=12)
+        if self.statustext_in_collections("Governor Fault"):
+            raise NotAchievedException("Governor fault during bailout")
+        if self.get_altitude(relative=True) < 10 or self.statustext_in_collections("SIM Hit ground"):
+            raise NotAchievedException("Bailout did not recover in flight")
+        self.do_RTL()
+
     def ManAutorotation(self, timeout=600):
         """Check autorotation power recovery behaviour"""
         RSC_CHAN = 8
@@ -1428,6 +1462,7 @@ class AutoTestHelicopter(AutoTestCopter):
             self.AutorotationPreArm,
             self.Autorotation,
             self.ManAutorotation,
+            self.ManAutorotationGovernor,
             self.governortest,
             self.GovernorNotEngagedManualThrottle,
             self.AirspeedDrivers,
