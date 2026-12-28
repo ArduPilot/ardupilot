@@ -4695,42 +4695,48 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
     def ClockDrift(self):
         """Measure the simulated oscillator against GPS before and after acquisition."""
-        # Run with and without --define=AP_CLOCK_DRIFT_CORRECTION_ENABLED=1.
+        # Run with and without --enable-Clock-Drift-Correction.
         # Determine the expected behaviour independently of the measured slope.
         symbols = subprocess.check_output(['nm', '-C', self.binary])
         corrected = b'AP_HAL::set_clock_drift(' in symbols
         self.progress(f"HAL clock drift correction compiled in: {corrected}")
         self.set_parameter("LOG_DISARMED", 1)
-        for ppm in (2500, -6631):
-            self.set_parameter("SIM_CLOCK_DRIFT", ppm)
+        original = self.get_parameter("SIM_CLOCK_DRIFT")
+        try:
+            for ppm in (2500, -6631):
+                self.check_clock_drift(ppm, corrected)
+        finally:
+            self.set_parameter("SIM_CLOCK_DRIFT", original)
             self.reboot_sitl()
-            self.wait_gps_fix_type_gte(3)
-            self.delay_sim_time(125, reason="Collect GPS clock observations")
-            log = self.dfreader_for_current_onboard_log()
-            samples = []
-            while True:
-                m = log.recv_match(type='GPS')
-                if m is None:
-                    break
-                if m.I == 0 and m.Status >= 3:
-                    samples.append((m.GWk * 604800000 + m.GMS, m.TimeUS))
-            if len(samples) < 500:
-                raise NotAchievedException("Too few GPS measurements")
-            gps_ms, local_us = numpy.array(samples).T
-            if numpy.any(numpy.diff(local_us) <= 0):
-                raise NotAchievedException("Controller clock went backwards")
-            seconds = (gps_ms - gps_ms[0]) * 0.001
-            error_us = local_us - local_us[0] - (gps_ms - gps_ms[0]) * 1000
-            for start, end, expected, tolerance in [(0, 20, ppm, 500), (60, 120, 0 if corrected else ppm, 150)]:
-                mask = (seconds >= start) & (seconds < end)
-                if mask.sum() < (end - start) * 4:
-                    raise NotAchievedException("Insufficient GPS coverage")
-                measured = numpy.polyfit(seconds[mask], error_us[mask], 1)[0]
-                self.progress(f"{ppm} ppm from {start} to {end}s measured {measured:.1f} ppm")
-                if abs(measured - expected) > tolerance:
-                    raise NotAchievedException(f"Expected {expected} ppm, got {measured:.1f}")
-        self.set_parameter("SIM_CLOCK_DRIFT", 0)
+
+    def check_clock_drift(self, ppm, corrected):
+        self.set_parameter("SIM_CLOCK_DRIFT", ppm)
         self.reboot_sitl()
+        self.wait_gps_fix_type_gte(3)
+        self.delay_sim_time(185, reason="Collect GPS clock observations")
+        log = self.dfreader_for_current_onboard_log()
+        samples = []
+        while True:
+            m = log.recv_match(type='GPS')
+            if m is None:
+                break
+            if m.I == 0 and m.Status >= 3:
+                samples.append((m.GWk * 604800000 + m.GMS, m.TimeUS))
+        if len(samples) < 500:
+            raise NotAchievedException("Too few GPS measurements")
+        gps_ms, local_us = numpy.array(samples).T
+        if numpy.any(numpy.diff(local_us) <= 0):
+            raise NotAchievedException("Controller clock went backwards")
+        seconds = (gps_ms - gps_ms[0]) * 0.001
+        error_us = local_us - local_us[0] - (gps_ms - gps_ms[0]) * 1000
+        for start, end, expected, tolerance in [(0, 30, ppm, 400), (90, 180, 0 if corrected else ppm, 80)]:
+            mask = (seconds >= start) & (seconds < end)
+            if mask.sum() < (end - start) * 4:
+                raise NotAchievedException("Insufficient GPS coverage")
+            measured = numpy.polyfit(seconds[mask], error_us[mask], 1)[0]
+            self.progress(f"{ppm} ppm from {start} to {end}s measured {measured:.1f} ppm")
+            if abs(measured - expected) > tolerance:
+                raise NotAchievedException(f"Expected {expected} ppm, got {measured:.1f}")
 
     def GPSFixTypes(self):
         '''Test that SIM_GPS1_FIXTYPE maps correctly to GPS_RAW_INT.fix_type'''
