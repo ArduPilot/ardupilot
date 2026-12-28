@@ -5265,7 +5265,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.do_RTL()
 
     def CompassSlotPriorityMismatch(self):
-        '''check scale factor and per-motor compensation when compass slot and priority differ'''
+        '''check offsets, scale factor and per-motor compensation when compass slot and priority differ'''
         self.context_push()
         mag1 = self.get_parameter("SIM_MAG1_DEVID")
         mag2 = self.get_parameter("SIM_MAG2_DEVID")
@@ -5283,12 +5283,26 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             "COMPASS_PRIO1_ID": mag2,
             "COMPASS_PRIO2_ID": mag1,
             "COMPASS_PRIO3_ID": 0,
+            "SIM_MAG1_OFS_X": 11,
+            "SIM_MAG2_OFS_X": 22,
+            "COMPASS_OFS_X": 0,
+            "COMPASS_OFS_Y": 0,
+            "COMPASS_OFS_Z": 0,
+            "COMPASS_OFS2_X": 0,
+            "COMPASS_OFS2_Y": 0,
+            "COMPASS_OFS2_Z": 0,
             "COMPASS_SCALE": 0,
             "COMPASS_SCALE2": 1,
             "COMPASS_PMOT_EN": 1,
         })
         self.reboot_sitl()
         failures = []
+
+        self.start_subtest("Each compass slot gets its own simulated offsets")
+        self.assert_parameter_values({
+            "COMPASS_OFS_X": 11,
+            "COMPASS_OFS2_X": 22,
+        })
 
         self.start_subtest("Unset scale factor must not zero the field")
         self.delay_sim_time(5, "compass fields to settle")
