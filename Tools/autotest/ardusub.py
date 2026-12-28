@@ -297,8 +297,8 @@ class AutoTestSub(vehicle_test_suite.TestSuite):
         self.change_mode('MANUAL')
         self.set_message_rate_hz('RC_CHANNELS', 10)
 
-        # Sub's default RC mapping: 3=throttle, 4=yaw, 5=forward, 6=lateral
-        def wait_rc(x, y, z, r, want, timeout=5):
+        # Sub's default RC mapping: 1=pitch, 2=roll, 3=throttle, 4=yaw, 5=forward, 6=lateral
+        def wait_rc(x, y, z, r, want, timeout=5, **extensions):
             tstart = self.get_sim_time()
             while True:
                 if self.get_sim_time_cached() - tstart > timeout:
@@ -310,6 +310,7 @@ class AutoTestSub(vehicle_test_suite.TestSuite):
                     z,  # throttle
                     r,  # yaw
                     0,  # buttons
+                    **extensions,
                 )
                 m = self.assert_receive_message('RC_CHANNELS', timeout=2)
                 got = {ch: getattr(m, f"chan{ch}_raw") for ch in want}
@@ -335,6 +336,14 @@ class AutoTestSub(vehicle_test_suite.TestSuite):
             6: neutral,
         })
 
+        self.start_subtest("pitch and roll extension axes")
+        wait_rc(0, 0, 500, 0, {
+            1: near(1600),
+            2: near(1300),
+            5: neutral,
+            6: neutral,
+        }, enabled_extensions=3, s=500, t=-1000)
+
         self.start_subtest("INT16_MAX marks an axis invalid: channel released to the receiver")
         invalid = 32767  # INT16_MAX
         wait_rc(invalid, invalid, invalid, invalid, {
@@ -353,6 +362,44 @@ class AutoTestSub(vehicle_test_suite.TestSuite):
         })
 
         self.set_rc_default()
+
+    def JoystickButtons(self):
+        """Check joystick trim and gain buttons via MANUAL_CONTROL"""
+        self.set_parameter("MAV_GCS_SYSID", self.mav.source_system)
+        self.set_message_rate_hz('RC_CHANNELS', 10)
+        self.set_parameters({
+            "BTN0_FUNCTION": 44,  # roll trim increase
+            "BTN1_FUNCTION": 45,  # roll trim decrease
+            "BTN2_FUNCTION": 46,  # pitch trim increase
+            "BTN3_FUNCTION": 47,  # pitch trim decrease
+            "BTN4_FUNCTION": 42,  # gain increase
+            "BTN5_FUNCTION": 43,  # gain decrease
+        })
+
+        def press(button, channel, pwm, forward=1000):
+            # Full forward input makes gain changes visible on channel 5.
+            self.mav.mav.manual_control_send(1, forward, 0, 500, 0, 1 << button)
+            self.mav.mav.manual_control_send(1, forward, 0, 500, 0, 0)
+            self.wait_rc_channel_value(channel, pwm)
+
+        self.start_subtest("Roll and pitch trim")
+        press(0, 2, 1510)
+        press(1, 2, 1500)
+        press(2, 1, 1510)
+        press(3, 1, 1500)
+
+        self.start_subtest("Pilot gain steps and limits")
+        # Default gain is 50%, with 25% steps from 25% to 100%.
+        press(4, 5, 1800)
+        press(4, 5, 1900)
+        # Reverse the stick at each limit so stale samples cannot match.
+        press(4, 5, 1100, forward=-1000)
+        for pwm in (1800, 1700, 1600):
+            press(5, 5, pwm)
+        press(5, 5, 1400, forward=-1000)
+        press(4, 5, 1700)
+        self.mav.mav.manual_control_send(1, 0, 0, 500, 0, 0)
+        self.wait_rc_channel_value(5, 1500)
 
     def LostManualControl(self):
         '''check pilot input failsafe only fires once pilot input has been received'''
@@ -2185,6 +2232,7 @@ return update, 100
             self.SIMCompare,
             self.GCSFailsafe,
             self.MANUAL_CONTROL,
+            self.JoystickButtons,
             self.LostManualControl,
             self.ThrottleFailsafe,
             self.AltitudeHold,
