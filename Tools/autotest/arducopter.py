@@ -14294,6 +14294,72 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
         self.do_RTL()
 
+    def MountYawVehicleForMountROIGimbalID(self):
+        '''Test DO_SET_ROI_LOCATION / DO_SET_ROI_NONE with gimbal_device_id for 2-axis and 3-axis mounts'''
+        self.set_parameter("MAV_GCS_SYSID", self.mav.source_system)
+        yaw_servo = 7
+        self.setup_servo_mount(yaw_servo=yaw_servo)
+        self.reboot_sitl()  # to handle MNT1_TYPE changing
+
+        self.takeoff(20, mode='GUIDED')
+        self.guided_achieve_heading(0, direction=1, accuracy=2)
+        self.delay_sim_time(2, reason="heading to stabilise")
+
+        start = self.get_location()
+        (east_lat, east_lon) = mavextra.gps_offset(start.lat, start.lng, 500, 0)
+        (north_lat, north_lon) = mavextra.gps_offset(start.lat, start.lng, 0, 200)
+
+        # 3-axis mount: targeting gimbal 1 should not yaw the vehicle body
+        self.progress("Checking 3-axis mount ignores body yaw for param1=1")
+        self.run_cmd_int(
+            mavutil.mavlink.MAV_CMD_DO_SET_ROI_LOCATION,
+            p1=1,
+            x=int(east_lat * 1e7),
+            y=int(east_lon * 1e7),
+            z=0,
+            frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT_INT,
+        )
+        self.delay_sim_time(5, reason="ensure vehicle does not yaw")
+        self.wait_heading(0, accuracy=5, timeout=30, minimum_duration=2)
+
+        # 2-axis mount: remove pan servo so vehicle must yaw for ROI
+        self.progress("Switching mount to 2-axis (no pan control)")
+        self.set_parameter("SERVO%u_FUNCTION" % yaw_servo, 0)
+        self.delay_sim_time(5, reason="servo map to update")
+
+        self.progress("Checking DO_SET_ROI_LOCATION(param1=1) yaws vehicle for 2-axis mount")
+        self.run_cmd_int(
+            mavutil.mavlink.MAV_CMD_DO_SET_ROI_LOCATION,
+            p1=1,
+            x=int(east_lat * 1e7),
+            y=int(east_lon * 1e7),
+            z=0,
+            frame=mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT_INT,
+        )
+        self.wait_heading(90, accuracy=5, timeout=60, minimum_duration=2)
+
+        self.progress("Checking DO_SET_ROI_NONE(param1=1) restores default yaw for 2-axis mount")
+        self.run_cmd_int(
+            mavutil.mavlink.MAV_CMD_DO_SET_ROI_NONE,
+            p1=1,
+        )
+        self.mav.mav.set_position_target_global_int_send(
+            0,
+            1,
+            1,
+            mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT_INT,
+            MAV_POS_TARGET_TYPE_MASK.POS_ONLY | MAV_POS_TARGET_TYPE_MASK.LAST_BYTE,
+            int(north_lat * 1e7),
+            int(north_lon * 1e7),
+            20,
+            0, 0, 0,
+            0, 0, 0,
+            0, 0,
+        )
+        self.wait_heading(0, accuracy=5, timeout=60, minimum_duration=2)
+
+        self.do_RTL()
+
     def ThrowMode(self):
         '''Fly Throw Mode'''
         # test boomerang mode:
@@ -24471,6 +24537,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.BodyFrameOdomDelay,
             self.RTLSpeed,
             self.MountYawVehicleForMountROI,
+            self.MountYawVehicleForMountROIGimbalID,
             self.MAV_CMD_DO_MOUNT_CONTROL,
             self.SurfaceTrackingCornerCases,
             self.ManualThrottleModeChange,
