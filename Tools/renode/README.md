@@ -757,6 +757,15 @@ on the selected core. For example:
 Tools/renode/run.py CubeOrange --cpusel 6
 ```
 
+Use `--clock-drift PPM` to vary the external oscillator by up to ±100000
+parts per million. Positive values make HSE-derived clocks run fast.
+Renode virtual time and the simulated GPS remain independent. For example,
+to simulate a board gaining 2.5 ms per second, run
+
+```sh
+Tools/renode/run.py MatekH743-bdshot --clock-drift 2500 --device '{"port":"SERIAL3","device":"ublox-gps"}'
+```
+
 Use `--num-imus N` to limit sensor emulation to the first N distinct IMUs in
 the board's hwdef. Barometers and other sensors are unaffected. This is useful
 for reducing the peripheral workload on boards with several redundant IMUs:

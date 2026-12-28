@@ -2173,7 +2173,7 @@ def _mapped_memory(root, repl):
 
 def _platform(root, board, app, bootloader, outdir, fram_path, is_periph, warnings,
               sigrok=False, num_imus=None, imu_names=None, synthetic_iomcu=True,
-              attachments=None, esc_signal_port=None, esc_sim=False):
+              attachments=None, esc_signal_port=None, esc_sim=False, clock_drift=0):
     family = FAMILIES[app.mcu_type]
     base = root / 'Tools' / 'renode' / 'platforms' / family['base']
     lines = [
@@ -2236,10 +2236,15 @@ def _platform(root, board, app, bootloader, outdir, fram_path, is_periph, warnin
     if family['name'] in (
             'f103', 'f105', 'f303', 'f405', 'f407', 'f427', 'f767',
             'h743', 'h757', 'l4', 'g474'):
+        # The RCC model derives timer and peripheral clocks from the HSE.
+        # Leave Renode virtual time and external sensors running at nominal rate.
+        hse = app.get_config('OSCILLATOR_HZ', type=int)
+        if clock_drift and not hse:
+            raise ValueError('clock drift requires an external oscillator')
+        hse = (hse * (1000000 + clock_drift) + 500000) // 1000000
         lines += [
             'rcc:',
-            '    hseFrequency: %u' % app.get_config(
-                'OSCILLATOR_HZ', type=int),
+            '    hseFrequency: %u' % hse,
             '',
         ]
     hwdef_h = outdir / 'hwdef' / 'hwdef.h'
@@ -3017,12 +3022,14 @@ def _script(root, board, app, bootloader, platform, serial_index, uart_port,
 def generate(root, board, outdir, serial_index=None, uart_port=5762,
              state_dir=None, quiet_peripherals=True, sigrok=False,
              sigrok_channels=None, num_imus=None, imu_names=None, real_iomcu=False,
-             attachments=None, uds=False, esc_signal_port=None, esc_sim=False):
+             attachments=None, uds=False, esc_signal_port=None, esc_sim=False, clock_drift=0):
     '''Generate the board REPL/RESC and return paths plus run metadata.'''
     root = root.resolve()
     outdir = outdir.resolve()
     state_dir = (Path(state_dir) if state_dir is not None else
                  root / 'renode' / board).resolve()
+    if not -100000 <= clock_drift <= 100000:
+        raise ValueError('clock drift must be between -100000 and 100000 ppm')
     if num_imus is not None and num_imus < 0:
         raise ValueError('number of IMUs cannot be negative')
     if imu_names is None:
@@ -3060,7 +3067,8 @@ def generate(root, board, outdir, serial_index=None, uart_port=5762,
      spi_sdcard, resolved_attachments) = _platform(
         root, board, app, bootloader, outdir, state_dir / 'fram.img', is_periph, warnings,
         sigrok, num_imus, imu_names, synthetic_iomcu=not real_iomcu,
-        attachments=attachments, esc_signal_port=esc_signal_port, esc_sim=esc_sim)
+        attachments=attachments, esc_signal_port=esc_signal_port, esc_sim=esc_sim,
+        clock_drift=clock_drift)
     repl.write_text(platform)
     script, metadata = _script(
         root, board, app, bootloader, repl, serial_index, uart_port,

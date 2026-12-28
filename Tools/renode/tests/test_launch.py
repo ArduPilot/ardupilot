@@ -577,6 +577,18 @@ def test_timer_actuators_start_at_output_one_without_iomcu(tmp_path):
     assert '    output4: 1\n' in repl
 
 
+@pytest.mark.parametrize('board', ['MatekH743-bdshot', 'MatekF765-Wing', 'MatekG474-GPS'])
+@pytest.mark.parametrize('ppm', [0, 2500, -6631])
+def test_clock_drift(tmp_path, board, ppm):
+    generated = gen_board.generate(launch.ROOT, board, tmp_path, clock_drift=ppm)
+    assert '    hseFrequency: %u\n' % (8000000 + 8 * ppm) in generated['repl'].read_text()
+
+
+def test_clock_drift_out_of_range(tmp_path):
+    with pytest.raises(ValueError, match='clock drift'):
+        gen_board.generate(launch.ROOT, 'CubeOrange', tmp_path, clock_drift=-100001)
+
+
 def test_system_timer_compare_zero_is_kept_enabled(tmp_path):
     generated = gen_board.generate(
         launch.ROOT, 'KakuteF4', tmp_path / 'generated',
