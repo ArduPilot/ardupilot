@@ -30,6 +30,11 @@
 #include <ch.h>
 #include "hal.h"
 #include <hrt.h>
+#if AP_CLOCK_DRIFT_CORRECTION_ENABLED
+#include "AP_HAL_ChibiOS.h"
+#include <AP_HAL/utility/clock_drift.h>
+#include <AP_Math/div1000.h>
+#endif
 
 // we rely on systimestamp_t for 64 bit timestamps
 static_assert(sizeof(uint64_t) == sizeof(systimestamp_t), "unexpected systimestamp_t size");
@@ -392,6 +397,19 @@ uint32_t chibios_rand_generate()
 }
 
 }
+#if AP_CLOCK_DRIFT_CORRECTION_ENABLED
+static struct clock_drift hal_clock;
+static volatile int32_t delay_ppm;
+
+// A fast oscillator needs more kernel ticks for a given HAL duration.
+// The product fits in 32 bits for a 16-bit duration and up to 10000 ppm.
+uint32_t ChibiOS::raw_delay_us(uint16_t usec)
+{
+    const int32_t delta = usec * delay_ppm;
+    return usec + (delta + (delta >= 0 ? 500000 : -500000)) / 1000000;
+}
+#endif
+
 namespace AP_HAL {
 
 void init()
@@ -421,6 +439,63 @@ void panic(const char *errormsg, ...)
 #endif
 }
 
+#if AP_CLOCK_DRIFT_CORRECTION_ENABLED
+uint64_t micros64_raw()
+{
+    return hrt_micros64();
+}
+
+void set_clock_drift(int32_t ppm)
+{
+    const int32_t rate = clock_drift_rate(ppm);
+    chSysLock();
+    clock_drift_set_rate(&hal_clock, hrt_micros64(), rate);
+    delay_ppm = rate == 0 ? 0 : ppm;
+    chSysUnlock();
+}
+
+__FASTRAMFUNC__ uint64_t micros64()
+{
+    // Sample the raw timestamp and rate under the same lock, including
+    // when called from an ISR or with the kernel already locked.
+    const syssts_t sts = chSysGetStatusAndLockX();
+    const uint64_t now = clock_drift_time(&hal_clock, hrt_micros64());
+    // Read-only, no reschedule needed (as in hrt_micros64).
+    if (!port_is_locked(sts)) {
+        if (port_is_isr_context()) {
+            chSysUnlockFromISR();
+        } else {
+            chSysUnlock();
+        }
+    }
+    return now;
+}
+
+__FASTRAMFUNC__ uint64_t millis64()
+{
+    return uint64_div1000(micros64());
+}
+
+__FASTRAMFUNC__ uint32_t micros()
+{
+    return uint32_t(micros64());
+}
+
+uint16_t micros16()
+{
+    return uint16_t(micros64());
+}
+
+__FASTRAMFUNC__ uint32_t millis()
+{
+    return uint32_t(millis64());
+}
+
+__FASTRAMFUNC__ uint16_t millis16()
+{
+    return uint16_t(millis64());
+}
+#else
 __FASTRAMFUNC__ uint32_t micros()
 {
 #if CH_CFG_ST_RESOLUTION == 32 && CH_CFG_ST_FREQUENCY==1000000U
@@ -465,6 +540,7 @@ __FASTRAMFUNC__ uint64_t millis64()
 {
     return hrt_millis64();
 }
+#endif // AP_CLOCK_DRIFT_CORRECTION_ENABLED
 
 
 } // namespace AP_HAL
