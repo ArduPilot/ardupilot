@@ -664,6 +664,9 @@ struct dirent *AP_Filesystem_FATFS::readdir(void *dirp_void)
     } else {
         d->de.d_type = DT_REG;
     }
+    d->de.d_stat_valid = true;
+    d->de.d_size = fno.fsize;
+    d->de.d_mtime = fat_time_to_unix(fno.fdate, fno.ftime);
     return &d->de;
 }
 

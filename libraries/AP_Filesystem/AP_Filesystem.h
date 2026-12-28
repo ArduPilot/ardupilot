@@ -49,7 +49,12 @@
 struct dirent {
    char    d_name[MAX_NAME_LEN]; /* filename */
    uint8_t d_type;
+   bool     d_stat_valid; /* true if d_size and d_mtime were filled in by readdir */
+   uint32_t d_size;       /* file size in bytes */
+   uint32_t d_mtime;      /* modification time in seconds since the UNIX epoch */
 };
+// readdir may provide the size and time of an entry, which saves a stat()
+#define AP_FILESYSTEM_HAVE_DIRENT_STAT 1
 
 #endif // HAL_BOARD_CHIBIOS
 
@@ -86,6 +91,10 @@ struct dirent {
 #ifndef AP_FILESYSTEM_POSIX_MAP_FILENAME_ALLOC
 // this requires AP_FILESYSTEM_POSIX_MAP_FILENAME_BASEDIR
 #define AP_FILESYSTEM_POSIX_MAP_FILENAME_ALLOC 0
+#endif
+
+#ifndef AP_FILESYSTEM_HAVE_DIRENT_STAT
+#define AP_FILESYSTEM_HAVE_DIRENT_STAT 0
 #endif
 
 #ifndef AP_FILESYSTEM_HAVE_DIRENT_DTYPE
