@@ -334,6 +334,7 @@ class ExtractFeatures(BuildScriptBase):
             ('AP_PLANE_CUSTOMCONTROL_ENABLED', r'Plane::run_custom_controller'),
             ('AP_DDS_ENABLED', r'AP_DDS_Client::start'),
             ('AP_RC_TRANSMITTER_TUNING_ENABLED',  r'Copter::tuning'),
+            ('AP_CLOCK_DRIFT_CORRECTION_ENABLED', r'AP_HAL::set_clock_drift'),
             ('AP_CPU_IDLE_STATS_ENABLED', r'AP_BoardConfig::use_idle_stats'),
 
             ('AP_PERIPH_DEVICE_TEMPERATURE_ENABLED', r'AP_Periph_FW::temperature_sensor_update'),
