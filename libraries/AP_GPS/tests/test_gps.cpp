@@ -335,4 +335,22 @@ TEST(GPSClock, RateAndHoldover)
     }
 }
 
+TEST(GPSClock, DelayAfterAcquisition)
+{
+    for (int32_t error : {-8000, 8000}) {
+        AP_GPS_Clock observer {};
+        int32_t ppm = 0;
+        for (uint32_t i = 0; i < 900; i++) {
+            // After lock, introduce variable delay smaller than the drift
+            // per sample at both ends of each window.
+            const uint32_t delay = i < 250 || i % 25 == 12 ? 0 : (i / 25) * 40;
+            observer.update(i*200, i*(200000 + error/5) + delay, ppm);
+            if (i >= 250) {
+                EXPECT_EQ(ppm, error);
+                EXPECT_EQ(observer.raw_age_us(100000), uint32_t(100000 + error/10));
+            }
+        }
+    }
+}
+
 AP_GTEST_MAIN()

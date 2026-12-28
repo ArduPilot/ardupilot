@@ -7,6 +7,11 @@
 // Only differences are used, so constant receiver and transport delays cancel.
 class AP_GPS_Clock {
 public:
+    uint32_t raw_age_us(uint32_t age_us) const
+    {
+        return age_us + int64_t(age_us) * applied_ppm / 1000000;
+    }
+
     bool update(uint32_t tow_ms, uint32_t raw_us, int32_t &ppm)
     {
         const Sample sample {tow_ms, raw_us};
@@ -26,8 +31,10 @@ public:
         // Keep the least delayed observation in each five second window.
         // Use its actual epoch when calculating slopes, not the bin centre.
         if (count != 0 && tow_ms / 5000 == history[count-1].tow_ms / 5000) {
-            if (sample.error_us(history[count-1]) < 0) {
-                history[count-1] = sample;
+            Sample &best = history[count-1];
+            // Remove the known skew before comparing transport delays.
+            if (raw_us - best.raw_us < raw_age_us((tow_ms - best.tow_ms) * 1000U)) {
+                best = sample;
             }
             return false;
         }
@@ -35,7 +42,7 @@ public:
         // Use three disjoint pairs of completed windows. Require agreement
         // before applying a new rate, then extend the baseline to about 2 min.
         bool change = false;
-        if (count >= 6) {
+        if (count >= 8) {
             int32_t estimates[3];
             for (uint8_t i = 0; i < 3; i++) {
                 const Sample &a = history[i];

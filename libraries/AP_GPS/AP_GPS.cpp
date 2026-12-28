@@ -302,7 +302,7 @@ void AP_GPS::update_clock(const GPS_State &s)
     if (age_us > 100000) {
         return;
     }
-    const uint32_t raw_us = AP_HAL::micros64_raw() - age_us;
+    const uint32_t raw_us = AP_HAL::micros64_raw() - clock_observer.raw_age_us(age_us);
     int32_t ppm;
     if (clock_observer.update(s.time_week_ms, raw_us, ppm)) {
         AP_HAL::set_clock_drift(ppm);
