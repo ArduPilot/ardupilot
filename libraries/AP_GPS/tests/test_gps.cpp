@@ -16,6 +16,7 @@
  */
 #include <AP_gtest.h>
 
+#include <AP_GPS/AP_GPS_Clock.h>
 #include <AP_GPS/AP_GPS_NMEA.h>
 #include <AP_GPS/AP_GPS_Blended.h>
 #include <memory>
@@ -311,6 +312,27 @@ TEST(AP_GPS_NMEA, term_number_does_not_wrap)
     body += KSXT_21_FIELDS;
     AP_GPS_NMEA_Test::feed(nmea, body, false);
     EXPECT_TRUE(AP_GPS_NMEA_Test::is_rmc(nmea));
+}
+
+TEST(GPSClock, RateAndHoldover)
+{
+    for (int32_t error : {-6631, 0, 2500, 12000}) {
+        AP_GPS_Clock observer {};
+        int32_t ppm = 0;
+        uint32_t raw = UINT32_MAX - 10000000;
+        for (uint32_t i = 0; i < 500; i++) {
+            // Periodic queueing delay, and a raw counter wrap during acquisition.
+            const uint32_t arrival = raw + (i % 5 == 0 ? 8000 : 0);
+            observer.update(100000 + i*200, arrival, ppm);
+            raw += 200000 + error/5;
+        }
+        EXPECT_NEAR(ppm, error > 10000 ? 0 : error, 5);
+        const int32_t held = ppm;
+        EXPECT_FALSE(observer.update(300000, raw + 100000000, ppm));
+        EXPECT_FALSE(observer.update(300000, raw + 100000001, ppm));
+        EXPECT_FALSE(observer.update(0, raw + 100200000, ppm));
+        EXPECT_EQ(ppm, held);
+    }
 }
 
 AP_GTEST_MAIN()

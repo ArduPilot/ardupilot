@@ -339,6 +339,10 @@ void AP_GPS_DroneCAN::handle_fix2_msg(const uavcan_equipment_gnss_Fix2& msg, uin
                 uint64_t gps_ms = epoch_ms - UNIX_OFFSET_MSEC;
                 interim_state.time_week = (uint16_t)(gps_ms / AP_MSEC_PER_WEEK);
                 interim_state.time_week_ms = (uint32_t)(gps_ms - (interim_state.time_week) * AP_MSEC_PER_WEEK);
+#if AP_CLOCK_DRIFT_CORRECTION_ENABLED
+                interim_state.clock_sample_us = timestamp_usec + NATIVE_TIME_OFFSET;
+                interim_state.clock_sample_tow_ms = interim_state.time_week_ms;
+#endif
             }
         }
 

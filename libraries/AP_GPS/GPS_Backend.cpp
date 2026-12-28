@@ -253,6 +253,12 @@ void AP_GPS_Backend::check_new_itow(uint32_t itow, uint32_t msg_length)
             uart_us = AP_HAL::micros64();
         }
 
+#if AP_CLOCK_DRIFT_CORRECTION_ENABLED
+        if (port != nullptr) {
+            state.clock_sample_us = uart_us;
+            state.clock_sample_tow_ms = itow;
+        }
+#endif
         uint32_t now = AP_HAL::millis();
         uint32_t dt_ms = now - _last_ms;
         _last_ms = now;
