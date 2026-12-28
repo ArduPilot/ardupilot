@@ -45,6 +45,9 @@ protected:
     // points the vehicle at the region of interest
     MAV_RESULT handle_command_do_set_roi(const Location &roi_loc) override;
 
+    // handles ROI_LOCATION/NONE, also updating vehicle yaw for non-panning gimbals
+    MAV_RESULT handle_command_do_set_roi_location(const mavlink_command_int_t &packet) override;
+
     // rejects a reboot while ESC calibration on the next boot is set to auto
     MAV_RESULT handle_preflight_reboot(const mavlink_command_int_t &packet, const mavlink_message_t &msg) override;
 
