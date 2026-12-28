@@ -492,21 +492,7 @@ void ModeGuided::guided_pos_control_run()
     position_control->D_update_controller();
 
     // call attitude controller
-    if (sub.auto_yaw_mode == AUTO_YAW_HOLD) {
-        // roll & pitch & yaw rate from pilot
-        attitude_control->input_euler_angle_roll_pitch_euler_rate_yaw_cd(channel_roll->get_control_in(), channel_pitch->get_control_in(), target_yaw_rate);
-    } else if (sub.auto_yaw_mode == AUTO_YAW_LOOK_AT_HEADING) {
-        // roll, pitch from pilot, yaw & yaw_rate from auto_control
-        target_yaw_rate = sub.yaw_look_at_heading_slew * 100.0;
-        attitude_control->input_euler_angle_roll_pitch_slew_yaw_cd(channel_roll->get_control_in(), channel_pitch->get_control_in(), get_auto_heading(), target_yaw_rate);
-    } else if (sub.auto_yaw_mode == AUTO_YAW_RATE) {
-        // roll, pitch from pilot, yaw_rate from auto_control
-        target_yaw_rate = sub.yaw_look_at_heading_slew * 100.0;
-        attitude_control->input_euler_angle_roll_pitch_euler_rate_yaw_cd(channel_roll->get_control_in(), channel_pitch->get_control_in(), target_yaw_rate);
-    } else {
-        // roll, pitch from pilot, yaw heading from auto_heading()
-        attitude_control->input_euler_angle_roll_pitch_yaw_cd(channel_roll->get_control_in(), channel_pitch->get_control_in(), get_auto_heading(), true);
-    }
+    update_attitude_control(target_yaw_rate);
 }
 
 // guided_vel_control_run - runs the guided velocity controller
@@ -565,21 +551,7 @@ void ModeGuided::guided_vel_control_run()
     motors.set_forward(forward_out);
 
     // call attitude controller
-    if (sub.auto_yaw_mode == AUTO_YAW_HOLD) {
-        // roll & pitch & yaw rate from pilot
-        attitude_control->input_euler_angle_roll_pitch_euler_rate_yaw_cd(channel_roll->get_control_in(), channel_pitch->get_control_in(), target_yaw_rate);
-    } else if (sub.auto_yaw_mode == AUTO_YAW_LOOK_AT_HEADING) {
-        // roll, pitch from pilot, yaw & yaw_rate from auto_control
-        target_yaw_rate = sub.yaw_look_at_heading_slew * 100.0;
-        attitude_control->input_euler_angle_roll_pitch_slew_yaw_cd(channel_roll->get_control_in(), channel_pitch->get_control_in(), get_auto_heading(), target_yaw_rate);
-    } else if (sub.auto_yaw_mode == AUTO_YAW_RATE) {
-        // roll, pitch from pilot, yaw_rate from auto_control
-        target_yaw_rate = sub.yaw_look_at_heading_slew * 100.0;
-        attitude_control->input_euler_angle_roll_pitch_euler_rate_yaw_cd(channel_roll->get_control_in(), channel_pitch->get_control_in(), target_yaw_rate);
-    } else {
-        // roll, pitch from pilot, yaw heading from auto_heading()
-        attitude_control->input_euler_angle_roll_pitch_yaw_cd(channel_roll->get_control_in(), channel_pitch->get_control_in(), get_auto_heading(), true);
-    }
+    update_attitude_control(target_yaw_rate);
 }
 
 // guided_posvelaccel_control_run - runs the guided posvelaccel controller
@@ -643,6 +615,12 @@ void ModeGuided::guided_posvelaccel_control_run()
     motors.set_forward(forward_out);
 
     // call attitude controller
+    update_attitude_control(target_yaw_rate);
+}
+
+// update_attitude_control - calls the attitude controller with pilot roll/pitch and active yaw mode
+void ModeGuided::update_attitude_control(float target_yaw_rate)
+{
     if (sub.auto_yaw_mode == AUTO_YAW_HOLD) {
         // roll & pitch & yaw rate from pilot
         attitude_control->input_euler_angle_roll_pitch_euler_rate_yaw_cd(channel_roll->get_control_in(), channel_pitch->get_control_in(), target_yaw_rate);
@@ -651,7 +629,7 @@ void ModeGuided::guided_posvelaccel_control_run()
         target_yaw_rate = sub.yaw_look_at_heading_slew * 100.0;
         attitude_control->input_euler_angle_roll_pitch_slew_yaw_cd(channel_roll->get_control_in(), channel_pitch->get_control_in(), get_auto_heading(), target_yaw_rate);
     } else if (sub.auto_yaw_mode == AUTO_YAW_RATE) {
-        // roll, pitch from pilot, and yaw_rate from auto_control
+        // roll, pitch from pilot, yaw_rate from auto_control
         target_yaw_rate = sub.yaw_look_at_heading_slew * 100.0;
         attitude_control->input_euler_angle_roll_pitch_euler_rate_yaw_cd(channel_roll->get_control_in(), channel_pitch->get_control_in(), target_yaw_rate);
     } else {
