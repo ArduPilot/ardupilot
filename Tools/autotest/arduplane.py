@@ -1703,6 +1703,49 @@ class AutoTestPlane(vehicle_test_suite.TestSuite):
         self.set_parameter("SIM_RC_FAIL", 0)
         self.fly_home_land_and_disarm()
 
+    def ReverseThrustAutoThrottle(self):
+        '''Ensure auto throttle uses reverse thrust when USE_REV_THRUST allows it'''
+        # the reverse thrust sim model interprets throttle as an angle
+        # output: 1000 = full reverse, 1500 = zero thrust, 2000 = full forward
+        self.customise_SITL_commandline([], model="plane-revthrust", wipe=True)
+        self.set_parameters({
+            "THR_MIN": -100,       # negative THR_MIN enables reverse thrust
+            "SERVO3_MIN": 1000,
+            "SERVO3_TRIM": 1500,   # zero-thrust point for a reversible ESC
+            "SERVO3_MAX": 2000,
+            "USE_REV_THRUST": 64,  # RTL only
+            "RTL_ALTITUDE": 30,
+            "TECS_SINK_MAX": 10,   # steep enough that TECS needs reverse thrust
+            "ICE_ENABLE": 0,       # the default; its idle throttle must not apply
+        })
+        self.takeoff(120, mode='TAKEOFF', timeout=120)
+
+        min_pwm = None
+
+        def hook(mav, m):
+            nonlocal min_pwm
+            if m.get_type() != 'SERVO_OUTPUT_RAW':
+                return
+            if self.mav.flightmode != "RTL":
+                return
+            if min_pwm is None or m.servo3_raw < min_pwm:
+                min_pwm = m.servo3_raw
+
+        self.install_message_hook_context(hook)
+        # descending from 120 m to RTL_ALTITUDE asks TECS for less than zero thrust
+        self.change_mode("RTL")
+        self.wait_altitude(25, 35, relative=True, timeout=120)
+        self.change_mode("FBWA")
+
+        if min_pwm is None:
+            raise NotAchievedException("No throttle output seen in RTL")
+        self.progress("Lowest throttle PWM in RTL: %u" % min_pwm)
+        # allow for rounding around SERVO3_TRIM
+        if min_pwm >= self.get_parameter("SERVO3_TRIM") - 10:
+            raise NotAchievedException("RTL never used reverse thrust (lowest PWM %u)" % min_pwm)
+
+        self.fly_home_land_and_disarm()
+
     def GlidePitchTarget(self):
         '''Ensure GLIDE holds STAB_PITCH_DOWN and ignores the flare switch'''
         self.set_parameters({
@@ -17527,6 +17570,7 @@ return update, 200
             Test(self.GCSFailsafe, speedup=8),
             self.GlideFailsafeThrottle,
             self.GlideFailsafeThrottleReverse,
+            self.ReverseThrustAutoThrottle,
             self.GlidePitchTarget,
             self.RudderArmedTakeoffRequiresNeutralThrottle,
             self.MAV_CMD_DO_AUTOTUNE_ENABLE,
