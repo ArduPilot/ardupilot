@@ -539,8 +539,14 @@ float Plane::apply_throttle_limits(float throttle_in)
     int8_t max_throttle = aparm.throttle_max.get();
 
 #if AP_ICENGINE_ENABLED
-    // Get the idle throttle (parameter or idle governor) from AP_ICEngine
-    min_throttle = MAX(min_throttle, g2.ice_control.get_min_throttle_pct());
+    // Get the idle throttle (parameter or idle governor) from AP_ICEngine.
+    // Only apply it when the engine is enabled and has an idle set,
+    // otherwise it would raise a negative THR_MIN to zero and block
+    // reverse thrust
+    const int8_t ice_min_throttle = g2.ice_control.get_min_throttle_pct();
+    if ((g2.ice_control.get_state() != AP_ICEngine::ICE_DISABLED) && (ice_min_throttle > 0)) {
+        min_throttle = MAX(min_throttle, ice_min_throttle);
+    }
 #endif
 
     // If reverse thrust is enabled not allowed right now, the minimum throttle must not fall below 0.
