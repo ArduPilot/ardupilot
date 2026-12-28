@@ -590,7 +590,7 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
 
         self.run_cmd_int(return_path_start)
         self.wait_mode(auto_rtl)
-        self.wait_current_waypoint(4, timeout=15)
+        self.wait_current_waypoint(5, timeout=15)
         home = self.home_position_as_location()
         corridor_wp = self.offset_location_ne(home, 40, 30)
         self.wait_distance_to_location(corridor_wp, 0, 10, timeout=120)
