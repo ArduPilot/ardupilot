@@ -368,7 +368,11 @@ void NavEKF3_core::SelectMagFusion()
     if (yaw_source_last == AP_NavEKF_Source::SourceYaw::EXTNAV) {
         if (extNavYawDataToFuse) {
             if (tiltAlignComplete && (!yawAlignComplete || yaw_source_reset)) {
-                alignYawAngle(extNavYawAngDataDelayed);
+                yaw_elements zero_yaw{};
+                zero_yaw.yawAng = 0.0f;
+                zero_yaw.yawAngErr = radians(5.0f);
+                zero_yaw.order = rotationOrder::TAIT_BRYAN_321;
+                alignYawAngle(zero_yaw);
                 yaw_source_reset = false;
             } else if (tiltAlignComplete && yawAlignComplete) {
                 fuseEulerYaw(yawFusionMethod::EXTNAV);
@@ -415,6 +419,16 @@ void NavEKF3_core::SelectMagFusion()
         if (yaw_source_reset && (yaw_source_last == AP_NavEKF_Source::SourceYaw::COMPASS ||
                                  yaw_source_last == AP_NavEKF_Source::SourceYaw::GPS_COMPASS_FALLBACK)) {
             magYawResetRequest = true;
+
+            // Drop yaw gyro bias learned while using external heading.
+            stateStruct.gyro_bias.z = 0.0f;
+            zeroRows(P, 12, 12);
+            zeroCols(P, 12, 12);
+            P[12][12] = sq(radians(0.5f * dtIMUavg));
+            for (uint8_t i = 0; i < INS_MAX_INSTANCES; i++) {
+                inactiveBias[i].gyro_bias.z = 0.0f;
+            }
+
             yaw_source_reset = false;
         }
         controlMagYawReset();

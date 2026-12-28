@@ -227,6 +227,12 @@ void NavEKF3_core::setYawSource()
     if (yaw_source != yaw_source_last) {
         yaw_source_last = yaw_source;
         yaw_source_reset = true;
+
+#if EK3_FEATURE_EXTERNAL_NAV
+        if (yaw_source == AP_NavEKF_Source::SourceYaw::EXTNAV) {
+            storedExtNavYawAng.reset();
+        }
+#endif
     }
 }
 
