@@ -88,6 +88,7 @@ public:
         SerialProtocol_IBUS_Telem = 49,                // i-BUS telemetry data, ie via sensor port of FS-iA6B
         SerialProtocol_IOMCU = 50,                     // IOMCU
         SerialProtocol_ThrusterRS485 = 51,             // RS485 thruster output
+        SerialProtocol_Mins50 = 52,                    // MINS50 Modbus heading
         SerialProtocol_NumProtocols                    // must be the last value
     };
 
