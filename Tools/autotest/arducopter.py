@@ -4716,12 +4716,17 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.delay_sim_time(185, reason="Collect GPS clock observations")
         log = self.dfreader_for_current_onboard_log()
         samples = []
+        applied = None
         while True:
-            m = log.recv_match(type='GPS')
+            m = log.recv_match(type=['GPS', 'GCLK'])
             if m is None:
                 break
-            if m.I == 0 and m.Status >= 3:
+            if m.get_type() == 'GCLK':
+                applied = m.PPM
+            elif m.I == 0 and m.Status >= 3:
                 samples.append((m.GWk * 604800000 + m.GMS, m.TimeUS))
+        if corrected and (applied is None or abs(applied - ppm) > 80):
+            raise NotAchievedException(f"Expected GCLK near {ppm} ppm, got {applied}")
         if len(samples) < 500:
             raise NotAchievedException("Too few GPS measurements")
         gps_ms, local_us = numpy.array(samples).T
