@@ -5,10 +5,13 @@ AP_FLAKE8_CLEAN
 
 '''
 
+import itertools
 import math
 import operator
 import os
+import shutil
 import tempfile
+import time
 
 import numpy
 
@@ -5116,6 +5119,266 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
         # believes it is flying:
         self.disarm_vehicle(force=True)
 
+    def PlaneFollowAppletFormation(self):
+        '''one quadplane flies a mission while three others follow it in formation'''
+        # The formation and the route are from a flight of four quadplanes at
+        # SpringValley.  Metres ahead, to the right and below the lead:
+        offsets = {
+            2: (-15, 10, 0),
+            3: (-10, -10, 5),
+            4: (-25, 0, 0),
+        }
+        LEAD_SYSID = 1
+        LEAD_AIRSPEED_CRUISE = 22  # slower than the followers can fly
+        LOITER_WP = 2
+        FINAL_WP = 16
+        STREAMRATE_HZ = 4
+        ACQUIRE_M = 30
+        ACQUIRE_TIME_S = 300
+        MISSION_TIME_S = 1200
+        REPORT_INTERVAL_S = 5
+        FIRST_CHECKED_WP = 6        # the lead turns sharply out of its loiter
+        MAX_OFFSET_ERROR_M = 25
+        MIN_SEPARATION_M = 2        # positions are up to 0.25s apart
+        MAX_CLOCK_CHANGE_S = 1
+        DRAIN_INTERVAL_S = 0.005
+
+        # keeps the clocks of all the vehicles in step; unique to this process
+        shared_args = ["--serial5=mcast:", "--cluster=%u" % (os.getpid() % 65536)]
+        stream_names = "RAW_SENS", "EXT_STAT", "RC_CHAN", "RAW_CTRL", "POSITION", "EXTRA1", "EXTRA2", "EXTRA3"
+        serial0_streams = {"MAV1_%s" % name: STREAMRATE_HZ for name in stream_names}
+        # serial5 is MAV4, on MAVLink channel 3.  Only the lead sends on it, and only what
+        # plane_follow.lua uses.  Without option 2 it would all be forwarded to serial0
+        serial5_params = {"MAV4_OPTIONS": 2, **{"MAV4_%s" % name: 0 for name in stream_names}}
+        lead_intervals_path = "message-intervals-chan3.txt"
+        lead_intervals_ms = {
+            mavutil.mavlink.MAVLINK_MSG_ID_GLOBAL_POSITION_INT: 100,
+            mavutil.mavlink.MAVLINK_MSG_ID_ATTITUDE: 100,
+        }
+        test_dir = os.path.join(testdir, "ArduPlane_Tests/PlaneFollowAppletFormation")
+        flight_speedup = self.speedup
+        vehicles = {}  # sysid to (sitl, connection)
+
+        def home(east_m):
+            loc = self.offset_location_ne(Location(-35.279984, 149.005829, 600, AltFrame.ABSOLUTE), 0, east_m)
+            return "%.7f,%.7f,600,353" % (loc.lat, loc.lng)
+
+        def launch(sysid, mission):
+            mav = vehicles[sysid][1]
+            self.start_subtest("Launch vehicle %u" % sysid)
+            self.wait_ready_to_arm(mav=mav, target_sysid=sysid)
+            self.load_mission_from_filepath(
+                os.path.join(test_dir, mission), target_system=sysid, target_component=1, strict=True, mav=mav)
+            self.change_mode("AUTO", mav=mav, mav_sysid=sysid)
+            self.arm_vehicle(mav=mav, target_sysid=sysid)
+
+        def latest(sysid, message):
+            '''the newest message, whoever read it from the connection'''
+            mav = vehicles[sysid][1]
+            while mav.recv_match(type=message, blocking=False) is not None:
+                pass
+            m = mav.messages.get(message, None)
+            if m is None:
+                raise NotAchievedException("No %s from vehicle %u" % (message, sysid))
+            return m
+
+        def formation():
+            '''offset error of each follower, and the closest two vehicles'''
+            positions = {sysid: latest(sysid, "GLOBAL_POSITION_INT") for sysid in vehicles}
+            locations = {sysid: Location.latlon_only(m.lat * 1e-7, m.lon * 1e-7) for sysid, m in positions.items()}
+            altitudes = {sysid: m.alt * 1e-3 for sysid, m in positions.items()}
+            heading = math.radians(positions[LEAD_SYSID].hdg * 0.01)
+            errors = {}
+            for sysid, (forward, right, down) in offsets.items():
+                wanted = self.offset_location_ne(
+                    locations[LEAD_SYSID],
+                    forward * math.cos(heading) - right * math.sin(heading),
+                    forward * math.sin(heading) + right * math.cos(heading))
+                errors[sysid] = math.hypot(self.get_distance(locations[sysid], wanted),
+                                           altitudes[sysid] - (altitudes[LEAD_SYSID] - down))
+            closest = min(math.hypot(self.get_distance(locations[a], locations[b]), altitudes[a] - altitudes[b])
+                          for a, b in itertools.combinations(vehicles, 2))
+            return errors, closest
+
+        last_position_ms = {}
+
+        def check_positions_are_new():
+            '''every vehicle must have sent its position since the last call'''
+            for sysid in vehicles:
+                position_ms = latest(sysid, "GLOBAL_POSITION_INT").time_boot_ms
+                if position_ms == last_position_ms.get(sysid):
+                    raise NotAchievedException("No new GLOBAL_POSITION_INT from vehicle %u" % sysid)
+                last_position_ms[sysid] = position_ms
+
+        def clock_differences():
+            lead_ms = latest(LEAD_SYSID, "GLOBAL_POSITION_INT").time_boot_ms
+            return {sysid: (latest(sysid, "GLOBAL_POSITION_INT").time_boot_ms - lead_ms) * 1e-3 for sysid in offsets}
+
+        def report(description, errors, closest):
+            self.progress("%s: offset errors %s closest %.1fm" % (
+                description, " ".join("%u:%.1fm" % e for e in sorted(errors.items())), closest))
+
+        def set_vehicle_speedup(sysid, speedup):
+            if sysid == LEAD_SYSID:
+                self.context_set_speedup(speedup)
+                return
+            mav = vehicles[sysid][1]
+            for _ in range(3):
+                mav.mav.param_set_send(sysid, mav.target_component, b"SIM_SPEEDUP", speedup,
+                                       mavutil.mavlink.MAV_PARAM_TYPE_REAL32)
+                if self.get_parameter("SIM_SPEEDUP", mav=mav) == speedup:
+                    return
+            raise NotAchievedException("Could not set the speedup of vehicle %u" % sysid)
+
+        try:
+            # mission replies can be dropped when serial0 is busy
+            self.context_set_speedup(5)
+            self.install_applet_script_context("plane_follow.lua")
+            for module in "pid.lua", "mavlink_attitude.lua":
+                self.install_script_module_context(self.script_modules_source_path(module), module)
+            self.install_mavlink_module_context()
+
+            self.set_parameters({
+                "SERIAL5_PROTOCOL": 2,
+                "AIRSPEED_CRUISE": LEAD_AIRSPEED_CRUISE,
+                "ROLL_LIMIT_DEG": 35,
+                "WP_LOITER_RAD": 150,
+            })
+            self.customise_SITL_commandline(shared_args + ["--home", home(0)])
+            self.set_parameters(serial5_params)
+            with open(lead_intervals_path, "w") as f:
+                f.writelines("%u %u\n" % item for item in lead_intervals_ms.items())
+            # this is not the usual start location, so do not let the context reboot here
+            self.reboot_sitl(check_position=False, mark_context=False)
+            self.set_streamrate(STREAMRATE_HZ)
+            vehicles[LEAD_SYSID] = (None, self.mav)
+
+            for sysid, (forward, right, down) in offsets.items():
+                rundir = self.buildlogs_path("PlaneFollowAppletFormation-%u" % sysid)
+                shutil.copytree("scripts", os.path.join(rundir, "scripts"), dirs_exist_ok=True)
+                vehicles[sysid] = self.start_additional_vehicle(
+                    instance=sysid - 1,
+                    sysid=sysid,
+                    model="quadplane",
+                    home=home(20 * (sysid - 1)),
+                    rundir=rundir,
+                    defaults_filepath=os.path.join(testdir, "default_params/quadplane.parm"),
+                    customisations=shared_args,
+                    param_defaults={
+                        **serial0_streams,
+                        **serial5_params,
+                        "SERIAL5_PROTOCOL": 2,
+                        "SCR_ENABLE": 1,
+                        "FOLL_ENABLE": 1,
+                        "FOLL_SYSID": LEAD_SYSID,
+                        "FOLL_OFS_TYPE": 1,  # relative to the lead's heading
+                        "FOLL_OFS_X": forward,
+                        "FOLL_OFS_Y": right,
+                        "FOLL_OFS_Z": down,
+                        "FOLL_ALT_TYPE": 1,
+                        "FOLL_DIST_MAX": 0,
+                        "ROLL_LIMIT_DEG": 40,
+                        "WP_LOITER_RAD": 150,
+                    })
+
+                def print_statustext(conn, m, sysid=sysid):
+                    if m.get_type() == "STATUSTEXT":
+                        self.progress("VEHICLE %u: %s" % (sysid, m.text))
+                vehicles[sysid][1].message_hooks.append(print_statustext)
+
+            launch(LEAD_SYSID, "lead.txt")
+            self.wait_current_waypoint(LOITER_WP, timeout=120)
+            # each follower's mission switches follow on after its takeoff
+            for sysid in offsets:
+                launch(sysid, "follower.txt")
+
+            # stop the streams which are not used
+            keep = "GLOBAL_POSITION_INT", "HEARTBEAT", "MISSION_CURRENT", "SYSTEM_TIME"
+            for sysid, (_, mav) in vehicles.items():
+                for name in set(mav.messages) - set(keep):
+                    message_id = getattr(mavutil.mavlink, "MAVLINK_MSG_ID_%s" % name, None)
+                    if message_id is not None:
+                        mav.mav.command_long_send(
+                            sysid, 1, mavutil.mavlink.MAV_CMD_SET_MESSAGE_INTERVAL, 0, message_id, -1, 0, 0, 0, 0, 0)
+            for sysid in vehicles:
+                set_vehicle_speedup(sysid, flight_speedup)
+            clocks_at_start = clock_differences()
+
+            self.start_subtest("Form up around the loitering lead")
+            tstart = self.get_sim_time_cached()
+            last_report = tstart
+            while True:
+                self.drain_all_pexpects()
+                self.drain_additional_connections()
+                errors, closest = formation()
+                now = self.get_sim_time_cached()
+                if now - last_report >= REPORT_INTERVAL_S:
+                    report("Forming up", errors, closest)
+                    last_report = now
+                if max(errors.values()) < ACQUIRE_M:
+                    report("Formed up after %.0fs" % (now - tstart), errors, closest)
+                    break
+                if now - tstart > ACQUIRE_TIME_S:
+                    raise AutoTestTimeoutException("Followers did not form up: %s" % errors)
+                time.sleep(DRAIN_INTERVAL_S)
+
+            self.start_subtest("Fly the mission in formation")
+            self.set_current_waypoint(LOITER_WP + 1, check_afterwards=False)
+            tstart = self.get_sim_time_cached()
+            last_report = tstart
+            last_wp = None
+            all_errors = {sysid: [] for sysid in offsets}
+            all_closest = []
+            while True:
+                self.drain_all_pexpects()
+                self.drain_additional_connections()
+                now = self.get_sim_time_cached()
+                wp = latest(LEAD_SYSID, "MISSION_CURRENT").seq
+                if wp != last_wp:
+                    self.progress("Lead is flying to waypoint %u of %u" % (wp, FINAL_WP))
+                    last_wp = wp
+                if wp >= FINAL_WP:
+                    break
+                if now - tstart > MISSION_TIME_S:
+                    raise AutoTestTimeoutException("Lead only got to waypoint %u" % wp)
+                if now - last_report >= REPORT_INTERVAL_S:
+                    last_report = now
+                    check_positions_are_new()
+                    errors, closest = formation()
+                    report("Waypoint %u" % wp, errors, closest)
+                    if wp >= FIRST_CHECKED_WP:
+                        all_closest.append(closest)
+                        for sysid, error in errors.items():
+                            all_errors[sysid].append(error)
+                time.sleep(DRAIN_INTERVAL_S)
+
+            # a vehicle which is dropped from the cluster joins again at a different time
+            clocks_at_end = clock_differences()
+            changes = {sysid: abs(clocks_at_end[sysid] - clocks_at_start[sysid]) for sysid in offsets}
+            self.progress("Clock changes: %s" % changes)
+            for sysid, errors in all_errors.items():
+                self.progress("Vehicle %u offset error: mean %.1fm max %.1fm in %u reports" % (
+                    sysid, sum(errors) / len(errors), max(errors), len(errors)))
+            self.progress("Closest two vehicles: %.1fm" % min(all_closest))
+            if max(changes.values()) > MAX_CLOCK_CHANGE_S:
+                raise NotAchievedException("The vehicles' clocks moved apart: %s" % changes)
+            for sysid, errors in all_errors.items():
+                if max(errors) > MAX_OFFSET_ERROR_M:
+                    raise NotAchievedException("Vehicle %u was %.1fm from its place (limit %.0fm)" % (
+                        sysid, max(errors), MAX_OFFSET_ERROR_M))
+            if min(all_closest) < MIN_SEPARATION_M:
+                raise NotAchievedException("Two vehicles were only %.1fm apart" % min(all_closest))
+        finally:
+            if os.path.exists(lead_intervals_path):
+                os.unlink(lead_intervals_path)
+            for sysid, (sitl, mav) in vehicles.items():
+                try:
+                    self.disarm_vehicle(force=True, mav=mav, target_sysid=sysid)
+                except Exception as e:  # noqa: BLE001
+                    self.progress("Could not disarm vehicle %u: %s" % (sysid, e))
+                if sysid != LEAD_SYSID:
+                    self.stop_additional_vehicle(sitl, mav)
+
     def KalaupapaCanyonRun(self):
         '''fly a scenic mission through the canyons around KalaupapaCliffs'''
         # The mission takes off from the clifftop and:
@@ -5430,6 +5693,7 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             self.TiltrotorTransitionYawTarget,
             self.TiltrotorVectoringRoll,
             self.KalaupapaCanyonRun,
+            Test(self.PlaneFollowAppletFormation, speedup=100),
             self.VTOLMissionItemTypes,
         ])
         return ret
