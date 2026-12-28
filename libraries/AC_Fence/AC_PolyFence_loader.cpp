@@ -1114,6 +1114,12 @@ bool AC_PolyFence_loader::load_from_storage()
         return false;
     }
 
+    if (index_fence_count(AC_PolyFenceType::HOME_CIRCLE_INCLUSION) != 0 &&
+        !AP::ahrs().home_is_set()) {
+//        Debug("home circle fence load requires home");
+        return false;
+    }
+
     // find indexes of each fence:
     if (!get_loaded_fence_semaphore().take_nonblocking()) {
         return false;
@@ -1326,7 +1332,9 @@ bool AC_PolyFence_loader::load_from_storage()
                 // technically we could look at this when we go to use
                 // the fence, but that's a lot of places to get
                 // correct!
-                return false;
+                _load_attempted = false;
+                storage_valid = false;
+                break;
             }
             InclusionCircle &circle = _loaded_circle_inclusion_boundary[_num_loaded_circle_inclusion_boundaries];
             circle.set_home_centered();
