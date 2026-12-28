@@ -306,6 +306,17 @@ void AP_GPS::update_clock(const GPS_State &s)
     int32_t ppm;
     if (clock_observer.update(s.time_week_ms, raw_us, ppm)) {
         AP_HAL::set_clock_drift(ppm);
+#if HAL_LOGGING_ENABLED
+        if (should_log()) {
+            // @LoggerMessage: GCLK
+            // @Description: Change in controller oscillator error estimated from GPS1
+            // @Field: TimeUS: Time since system startup
+            // @Field: RawUS: Uncorrected controller time since startup
+            // @Field: PPM: Applied oscillator error in parts per million, positive for a fast clock
+            AP::logger().Write("GCLK", "TimeUS,RawUS,PPM", "ss-", "FF-", "QQi",
+                               AP_HAL::micros64(), AP_HAL::micros64_raw(), ppm);
+        }
+#endif
     }
 }
 #endif
