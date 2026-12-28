@@ -27,10 +27,9 @@ AP_Compass_SITL::AP_Compass_SITL(uint8_t _sitl_instance) :
                 }
                 set_rotation(ROTATION_NONE);
 
-        // Scroll through the registered compasses, and set the offsets
-            if (_compass.get_offsets(instance).is_zero()) {
-                _compass.set_offsets(instance, _sitl->mag_ofs[sitl_instance]);
-            }
+    if (sitl_instance < ARRAY_SIZE(_sitl->mag_ofs)) {
+        init_sim_offsets(_sitl->mag_ofs[sitl_instance]);
+    }
 
         // we want to simulate a calibrated compass by default, so set
         // scale to 1
