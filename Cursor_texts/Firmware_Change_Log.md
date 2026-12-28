@@ -6,6 +6,27 @@
 
 当前工作区相对已提交的 `f7571341de` 还有未提交改动。`./waf` 打印的 githash 只反映 HEAD，不包含这些未提交改动。
 
+## 2026-12-28 FST_JL 分支配置见龙 SUB_FRAME_CUSTOM 机架
+
+### 改了什么
+
+- `libraries/AP_Motors/AP_Motors6DOF.cpp`
+  - 在 `AP_Motors6DOF::setup_motors()` 的 `case SUB_FRAME_CUSTOM:` 中配置见龙（JL）7 推混控矩阵（`AP_MOTORS_MOT_1`–`AP_MOTORS_MOT_7`），设置 `_frame_class_string = "CUSTOM_JL"` 并取消 `break;` 注释。
+
+### 为什么
+
+在独立分支 `FST_JL` 中支持见龙 7 推水下机器人（`FRAME_CONFIG = 7`），改动最小且不引入额外参数。
+
+### 没有改什么
+
+- 没有新增参数、没有修改 `AP_Motors6DOF.h`、`ArduSub/Parameters.cpp` 和任何参数索引。
+- 没有修改 `output_armed_stabilizing()` 混控饱和策略（`SUB_FRAME_CUSTOM` 仍走通用分支）。
+- 没有修改其他 `SUB_FRAME_*` 构型和 `AP_ThrusterRS485`。
+
+### 验证
+
+已在 `FST_JL` 分支核对 7 路推力系数与 `git diff`。当前远程环境未初始化子模块且无 `arm-none-eabi-gcc`，未在此环境执行 `./waf sub` 编译与实机验证；需在本地 WSL 执行目标板编译并刷机验证。
+
 ## 2026-12-01 满量程电压改为参数
 
 ### 改了什么
