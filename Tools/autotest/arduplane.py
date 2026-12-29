@@ -800,6 +800,11 @@ class AutoTestPlane(vehicle_test_suite.TestSuite):
         # self.fly_deepstall_absolute()
         self.fly_deepstall_relative()
 
+        self.reboot_sitl()
+        self.set_rc_default()
+        self.set_parameter("WP_LOITER_RAD", -self.get_parameter("WP_LOITER_RAD"))
+        self.fly_deepstall_relative()
+
     def fly_deepstall_absolute(self):
         self.start_subtest("DeepStall Relative Absolute")
         deepstall_elevator_pwm = 1661
