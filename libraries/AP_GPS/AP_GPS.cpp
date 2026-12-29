@@ -292,7 +292,7 @@ AP_GPS::AP_GPS()
 #if AP_CLOCK_DRIFT_CORRECTION_ENABLED
 void AP_GPS::update_clock(const GPS_State &s)
 {
-    if (s.status < AP_GPS_FixType::FIX_3D || s.time_week == 0 ||
+    if (AP_BoardConfig::clock_drift_fixed() || s.status < AP_GPS_FixType::FIX_3D || s.time_week == 0 ||
         s.clock_sample_us == 0 || s.clock_sample_tow_ms != s.time_week_ms) {
         return;
     }
@@ -317,6 +317,9 @@ void AP_GPS::update_clock(const GPS_State &s)
                                AP_HAL::micros64(), AP_HAL::micros64_raw(), ppm);
         }
 #endif
+    }
+    if (clock_observer.stable_estimate(ppm)) {
+        AP_BoardConfig::save_clock_drift(ppm);
     }
 }
 #endif
@@ -343,6 +346,9 @@ bool AP_GPS::needs_uart(GPS_Type type) const
 /// Startup initialisation.
 void AP_GPS::init()
 {
+#if AP_CLOCK_DRIFT_CORRECTION_ENABLED
+    clock_observer.init(AP_BoardConfig::boot_clock_drift());
+#endif
     // set the default for the first GPS according to define:
     params[0].type.set_default(HAL_GPS1_TYPE_DEFAULT);
 

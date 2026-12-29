@@ -7,6 +7,22 @@
 // Only differences are used, so constant receiver and transport delays cancel.
 class AP_GPS_Clock {
 public:
+    void init(int32_t boot_ppm)
+    {
+        applied_ppm = boot_ppm;
+        count = 0;
+        stable = false;
+    }
+
+    bool stable_estimate(int32_t &ppm) const
+    {
+        if (!stable) {
+            return false;
+        }
+        ppm = applied_ppm;
+        return true;
+    }
+
     uint32_t raw_age_us(uint32_t age_us) const
     {
         return age_us + int64_t(age_us) * applied_ppm / 1000000;
@@ -14,6 +30,7 @@ public:
 
     bool update(uint32_t tow_ms, uint32_t raw_us, int32_t &ppm)
     {
+        stable = false;
         const Sample sample {tow_ms, raw_us};
         if (count != 0) {
             if (tow_ms == last.tow_ms) {
@@ -61,6 +78,9 @@ public:
                     ppm = target;
                     change = true;
                 }
+                // Persistence requires a fresh, tighter fit over the full
+                // history, even if the live rate has already converged.
+                stable = count == ARRAY_SIZE(history) && high - low <= 100;
             }
         }
         if (count == ARRAY_SIZE(history)) {
@@ -83,5 +103,6 @@ private:
     Sample last;
     Sample history[24];
     uint8_t count;
+    bool stable;
     int32_t applied_ppm;
 };

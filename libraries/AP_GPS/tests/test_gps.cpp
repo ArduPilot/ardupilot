@@ -353,4 +353,25 @@ TEST(GPSClock, DelayAfterAcquisition)
     }
 }
 
+TEST(GPSClock, PersistenceRequiresFreshFit)
+{
+    AP_GPS_Clock observer {};
+    observer.init(-2500);
+    EXPECT_EQ(observer.raw_age_us(100000), 99750U);
+    int32_t ppm = 0;
+    for (uint32_t i = 0; i < 600; i++) {
+        observer.update(i*200, i*200500, ppm);
+        EXPECT_FALSE(observer.stable_estimate(ppm));
+    }
+    // The rate has already settled. A full fit is useful even without a change.
+    EXPECT_EQ(ppm, 2500);
+    EXPECT_FALSE(observer.update(120000, 120300000, ppm));
+    EXPECT_TRUE(observer.stable_estimate(ppm));
+    EXPECT_EQ(ppm, 2500);
+    EXPECT_FALSE(observer.update(120000, 120300000, ppm));
+    EXPECT_FALSE(observer.stable_estimate(ppm));
+    EXPECT_FALSE(observer.update(125000, 125312500, ppm));
+    EXPECT_FALSE(observer.stable_estimate(ppm));
+}
+
 AP_GTEST_MAIN()
