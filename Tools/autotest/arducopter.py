@@ -7239,6 +7239,63 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             if self.max_dfreader_field('XKF5', 'NI') < 100:
                 raise NotAchievedException("no flow axis lockout was provoked")
 
+    def EK3_FlowLockoutSlowRangeFinder(self):
+        '''A steady range finder slower than the EKF polls it does not read as stale'''
+        self.set_parameters({
+            "SIM_FLOW_ENABLE": 1,
+            "FLOW_TYPE": 10,
+            "SIM_GPS1_ENABLE": 0,
+            "SIM_TERRAIN": 0,
+            "EK3_OPTIONS": 8,  # AglKfForOptflow
+            "RNGFND1_TYPE": 10,  # MAVLink
+            "RNGFND1_ORIENT": 25,
+            "RNGFND1_MIN": 0.05,
+            "RNGFND1_MAX": 40,
+            "ARMING_SKIPCHK": 1 << 15,  # range finder: it has no data until it is sent some
+        })
+        self.configure_EKFs_to_use_optical_flow_instead_of_GPS()
+        self.reboot_sitl()
+        self.context_collect('STATUSTEXT')
+
+        last_send = [0]
+        steady_cm = [None]  # the range to go on sending once in the hover
+
+        def send_range(mav, m):
+            if m.get_type() != 'LOCAL_POSITION_NED' or m.time_boot_ms - last_send[0] < 300:
+                return
+            last_send[0] = m.time_boot_ms
+            self.mav.mav.distance_sensor_send(
+                0,  # time_boot_ms
+                10,  # min_distance cm
+                4000,  # max_distance cm
+                steady_cm[0] or max(10, int(-100 * m.z)),  # current_distance cm
+                mavutil.mavlink.MAV_DISTANCE_SENSOR_LASER,  # type
+                1,  # id
+                mavutil.mavlink.MAV_SENSOR_ROTATION_PITCH_270,  # orientation
+                255)  # covariance
+        self.set_message_rate_hz('LOCAL_POSITION_NED', 50)
+        self.install_message_hook_context(send_range)
+
+        self.wait_ready_to_arm(require_absolute=False, timeout=120)
+        self.takeoff(altitude_min=3, mode='ALT_HOLD', require_absolute=False, takeoff_throttle=1700)
+        self.set_parameter("SIM_SPEEDUP", 4)  # so the readings go out evenly, 300 ms apart
+        self.delay_sim_time(5, "let the AGL KF converge before injecting the fault")
+        steady_cm[0] = int(-100 * self.assert_receive_message('LOCAL_POSITION_NED').z)
+        self.context_clear_collection('STATUSTEXT')
+        # the EKF keeps one sample of a steady range in 150 ms, so readings 300 ms apart can all fall on
+        # the ones it drops. A lockout has to come while they do to show it. Six seconds apart is
+        # under the five resets in 20 s that pause them
+        lockouts = 12
+        for i in range(lockouts):
+            self.set_parameter("SIM_FLOW_OFS_X", 1.0 if i % 2 == 0 else -1.0)
+            self.delay_sim_time(6, "a lockout and its recovery")
+        self.set_parameter("SIM_SPEEDUP", self.speedup)
+        self.disarm_vehicle(force=True)
+        if self.statustext_in_collections("deferred, range stale"):
+            raise NotAchievedException("a steady range read every 300 ms was taken as stale")
+        if not self.statustext_in_collections("flow vel reset %u" % lockouts):
+            raise NotAchievedException("not every lockout was recovered")
+
     def OpticalFlowCalibration(self):
         '''test optical flow calibration'''
         ex = None
@@ -24961,6 +25018,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.EK3_PerCoreLoggingGated,
             self.EK3_FlowAxisLockoutRecovery,
             self.EK3_FlowLockoutOtherVelocitySource,
+            self.EK3_FlowLockoutSlowRangeFinder,
         ])
         return ret
 
