@@ -24,6 +24,17 @@
 
 extern const AP_HAL::HAL& hal;
 
+// return the maximum steering command (scaled -1 to +1) that the skid-steering mixer can realise
+static float skid_steering_max_scaled(float throttle_scaled, float thrust_asymmetry)
+{
+    const float lower_throttle_limit = -1.0f / MAX(thrust_asymmetry, 1.0f);
+    const float best_steering_throttle = (1.0f + lower_throttle_limit) * 0.5f;
+    if (throttle_scaled < best_steering_throttle) {
+        return MAX(throttle_scaled, 0.0f) - lower_throttle_limit;
+    }
+    return 1.0f - best_steering_throttle;
+}
+
 // singleton instance
 AP_MotorsUGV *AP_MotorsUGV::_singleton;
 
@@ -74,7 +85,7 @@ const AP_Param::GroupInfo AP_MotorsUGV::var_info[] = {
 
     // @Param: SLEWRATE
     // @DisplayName: Throttle slew rate
-    // @Description: Throttle slew rate as a percentage of total range per second. A value of 100 allows the motor to change over its full range in one second.  A value of zero disables the limit.  Note some NiMH powered rovers require a lower setting of 40 to reduce current demand to avoid brownouts.
+    // @Description: Throttle slew rate as a percentage of total range per second. A value of 100 allows the motor to change over its full range in one second.  A value of zero disables the limit.  Note some NiMH powered rovers require a lower setting of 40 to reduce current demand to avoid brownouts. For skid-steering vehicles the throttle and steering are each limited separately before thrust asymmetry is applied, so when both change together one motor can change at up to twice MOT_SLEWRATE. Balance bots should use zero.
     // @Units: %/s
     // @Range: 0 1000
     // @Increment: 1
@@ -247,6 +258,9 @@ void AP_MotorsUGV::setup_servo_output()
 void AP_MotorsUGV::set_steering(float steering, bool apply_scaling)
 {
     _steering = steering;
+    if (have_skid_steering()) {
+        _skid_steering = _steering;
+    }
     _scale_steering = apply_scaling;
 }
 
@@ -317,6 +331,18 @@ float AP_MotorsUGV::get_slew_limited_throttle(float throttle, float dt) const
     return constrain_float(throttle, _throttle_prev - throttle_change_max, _throttle_prev + throttle_change_max);
 }
 
+// get slew limited steering
+float AP_MotorsUGV::get_slew_limited_steering(float steering, float dt) const
+{
+    if (_slew_rate <= 0) {
+        return steering;
+    }
+
+    // steering ranges from -4500 to +4500, so ensure the slew rate is applied correctly
+    const float steering_change_max = static_cast<float>(_slew_rate) * dt * 45.0f;
+    return constrain_float(steering, _skid_steering_prev - steering_change_max, _skid_steering_prev + steering_change_max);
+}
+
 /*
   work out if skid steering is available
  */
@@ -339,6 +365,13 @@ void AP_MotorsUGV::output(bool armed, float ground_speed, float dt)
         _throttle = 0.0f;
     }
 
+    // Only use steering slew for active non-omni skid steering vehicles.
+    const bool steering_slew_active = armed && !is_omni() && have_skid_steering() &&
+                                        !SRV_Channels::get_emergency_stop();
+    if (!steering_slew_active) {
+        _skid_steering_prev = 0.0f;
+    }
+
     // clear limit flags
     // output_ methods are responsible for setting them to true if required on each iteration
     limit.steer_left = limit.steer_right = limit.throttle_lower = limit.throttle_upper = false;
@@ -354,11 +387,17 @@ void AP_MotorsUGV::output(bool armed, float ground_speed, float dt)
     power_limit_throttle(dt);
 #endif
 
+    // slew limit steering for active non-omni skid steering
+    // needs to be after power limiting to ensure correct throttle value is used for mixer
+    if (steering_slew_active) {
+        slew_limit_steering(dt);
+    }
+
     // output for regular steering/throttle style frames
     output_regular(armed, ground_speed, _steering, _throttle);
 
     // output for skid steering style frames
-    output_skid_steering(armed, _steering, _throttle, dt);
+    output_skid_steering(armed, _skid_steering, _throttle, dt);
 
     // output for omni frames
     output_omni(armed, _steering, _throttle, _lateral);
@@ -847,19 +886,12 @@ void AP_MotorsUGV::output_skid_steering(bool armed, float steering, float thrott
     float throttle_scaled = throttle * 0.01f;  // throttle scaled -1 to +1
 
     // sanitize values for asymmetry of thrust, mixer assumes forward thrust is always larger than reverse
-    const float thrust_asymmetry = MAX(_thrust_asymmetry, 1.0);
-    const float lower_throttle_limit = -1.0 / thrust_asymmetry;
+    const float thrust_asymmetry = MAX(_thrust_asymmetry, 1.0f);
+    const float lower_throttle_limit = -1.0f / thrust_asymmetry;
 
     // Maximum steering is half way between upper and lower limits
-    const float best_steering_throttle = (1.0 + lower_throttle_limit) * 0.5;
-    float steering_range;
-    if (throttle_scaled < best_steering_throttle) {
-        // steering range is reduced as throttle will never be increased by mixer
-        steering_range = MAX(throttle_scaled,0.0) - lower_throttle_limit;
-    } else {
-        // full range available, throttle can always be lowered down to best_steering_throttle
-        steering_range = 1 - best_steering_throttle;
-    }
+    const float best_steering_throttle = (1.0f + lower_throttle_limit) * 0.5f;
+    const float steering_range = skid_steering_max_scaled(throttle_scaled, thrust_asymmetry);
 
     // apply constraints
     if (steering_scaled > steering_range) {
@@ -929,6 +961,15 @@ void AP_MotorsUGV::output_skid_steering(bool armed, float steering, float thrott
     float motor_left = throttle_scaled + steering_scaled;
     float motor_right = throttle_scaled - steering_scaled;
 
+    // zero out tiny residuals from floating-point arithmetic so they are not
+    // mistaken for a direction change by the reverse delay logic
+    if (fabsf(motor_left) < 1e-3f) {
+        motor_left = 0.0f;
+    }
+    if (fabsf(motor_right) < 1e-3f) {
+        motor_right = 0.0f;
+    }
+
     // Apply asymmetry correction
     if (is_negative(motor_right)) {
         motor_right *= thrust_asymmetry;
@@ -940,6 +981,20 @@ void AP_MotorsUGV::output_skid_steering(bool armed, float steering, float thrott
     // send pwm value to each motor
     output_throttle(SRV_Channel::k_throttleLeft, 100.0f * motor_left, dt);
     output_throttle(SRV_Channel::k_throttleRight, 100.0f * motor_right, dt);
+
+    // while the reverse delay holds at least one motor at neutral, adjust the saved
+    // steering so the slew resumes from a safe value when the delay expires.
+    // when the steering demand is within the non-reversing zone clamp it there;
+    // when the demand is higher, scale it down to the throttle/steering ratio so
+    // the inner motor is held near neutral rather than restarting the delay.
+    if (_reverse_delay > 0 && (rev_delay_throttleLeft.delaying || rev_delay_throttleRight.delaying)) {
+        const float steer_limit = MIN(fabsf(_throttle), 50.0f / thrust_asymmetry) * 45.0f;
+        if (fabsf(_steering) <= steer_limit) {
+            _skid_steering_prev = constrain_float(_skid_steering_prev, -steer_limit, steer_limit);
+        } else if (fabsf(steering_scaled) > fabsf(throttle_scaled)) {
+            _skid_steering_prev *= fabsf(throttle_scaled / steering_scaled);
+        }
+    }
 }
 
 // output for omni frames
@@ -1148,6 +1203,20 @@ void AP_MotorsUGV::slew_limit_throttle(float dt)
     _throttle_prev = _throttle;
 }
 
+// slew limit steering for one iteration
+void AP_MotorsUGV::slew_limit_steering(float dt)
+{
+    const float steering_orig = _skid_steering;
+    _skid_steering = get_slew_limited_steering(_skid_steering, dt);
+    if (steering_orig > _skid_steering) {
+        limit.steer_right = true;
+    } else if (steering_orig < _skid_steering) {
+        limit.steer_left = true;
+    }
+    const float max_skid_steering = skid_steering_max_scaled(_throttle * 0.01f, _thrust_asymmetry) * 4500.0f;
+    _skid_steering_prev = constrain_float(_skid_steering, -max_skid_steering, max_skid_steering);
+}
+
 // apply power limiting to throttle for one iteration
 #if AP_BATTERY_WATT_MAX_ENABLED
 void AP_MotorsUGV::power_limit_throttle(float dt)
@@ -1241,7 +1310,7 @@ bool AP_MotorsUGV::active() const
     }
 
     // skid-steering vehicles active when steering
-    if (have_skid_steering() && !is_zero(get_steering())) {
+    if (have_skid_steering() && (!is_zero(get_steering()) || !is_zero(_skid_steering)) ) {
         return true;
     }
 
@@ -1274,14 +1343,17 @@ void AP_MotorsUGV::ReverseThrottle::output(SRV_Channel::Function function, float
 {
     const uint32_t now_ms = AP_HAL::millis();
     if (is_zero(throttle)) {
+        delaying = false;
         // pass through, no change, don't update the last throttle
     } else if (throttle * last_throttle < 0 &&
         now_ms - last_output_ms < delay*1000) {
         // sign change, add pause
         throttle = 0;
+        delaying = true;
     } else {
         last_output_ms = now_ms;
         last_throttle = throttle;
+        delaying = false;
     }
     SRV_Channels::set_output_scaled(function, throttle);
 }

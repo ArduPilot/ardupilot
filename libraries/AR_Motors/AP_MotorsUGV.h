@@ -86,6 +86,10 @@ public:
     // same as private slew_limit_throttle method (see below) but does not update throttle state
     float get_slew_limited_throttle(float throttle, float dt) const;
 
+    // get slew limited steering
+    // same as private slew_limit_steering method (see below) but does not update steering state
+    float get_slew_limited_steering(float steering, float dt) const;
+
     // true if vehicle is capable of skid steering
     bool have_skid_steering() const;
 
@@ -184,6 +188,9 @@ private:
     // slew limit throttle for one iteration
     void slew_limit_throttle(float dt);
 
+    // slew limit steering for one iteration
+    void slew_limit_steering(float dt);
+
     // apply power limiting to throttle for one iteration
 #if AP_BATTERY_WATT_MAX_ENABLED
     void power_limit_throttle(float dt);
@@ -222,9 +229,11 @@ private:
     AP_Float _batt_power_time_constant;    // Time constant used to limit the battery power
 
     // internal variables
+    float   _skid_steering;  // requested skid steering as a value from -4500 to +4500
     float   _steering;  // requested steering as a value from -4500 to +4500
     float   _throttle;  // requested throttle as a value from -100 to 100
     float   _throttle_prev; // throttle input from previous iteration
+    float   _skid_steering_prev; // skid steering input from previous iteration
     float   _throttle_limit = 1.0f;  // used for current limiting
     bool    _scale_steering = true; // true if we should scale steering by speed or angle
     float   _lateral;  // requested lateral input as a value from -100 to +100
@@ -249,6 +258,7 @@ private:
     struct ReverseThrottle {
         float last_throttle;
         uint32_t last_output_ms;
+        bool delaying;  // true when output is being held at zero for a direction change
 
         // output with delay for reversal
         void output(SRV_Channel::Function function, float throttle, float delay);
