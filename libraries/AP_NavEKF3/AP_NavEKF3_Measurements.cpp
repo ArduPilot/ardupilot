@@ -209,10 +209,9 @@ void NavEKF3_core::writeOptFlowMeas(const uint8_t rawFlowQuality, const Vector2f
     // which fused holds the velocity at zero while the vehicle drifts, until the pilot moves it and a
     // lockout finds out. A run of such samples lasting EK3_FLOW_QTIME holds flow out until the quality
     // recovers, as a poor lockout sample does, but stops only its fusion: relative aiding ends at the flow
-    // fusion timeout, as after any loss of flow, and in a hover the IMU alone held the position within
-    // 1.3 m for 4 s in Replay of ten dark windows. Only in relative aiding in flight, where flow is
-    // fused: above the focus altitude, within the tilt limit and FLOW_BLIND_HGT_MIN_M above the ground. A quality 0 sample is never used, so it
-    // neither extends nor breaks the run
+    // fusion timeout, as after any loss of flow. Only in relative aiding in flight, where flow is fused:
+    // above the focus altitude, within the tilt limit and FLOW_BLIND_HGT_MIN_M above the ground. A quality
+    // 0 sample is never used, so it neither extends nor breaks the run
     static constexpr float FLOW_BLIND_RATE_MAX = 0.05f; // rad/s, 5 cm/s at 1 m; dark spells in flight logs fire alike at 0, 0.02 and 0.05
     const bool blindSample = (frontend->_flowQualMin > 0) && (rawFlowQuality < frontend->_flowQualMin) &&
                              (rawFlowRates.length() < FLOW_BLIND_RATE_MAX);
