@@ -1,4 +1,5 @@
 #include <AP_gtest.h>
+#include <AP_HAL/utility/print_vprintf.h>
 #include <AP_HAL/UARTDriver.h>
 #include <AP_Common/NMEA.h>
 
@@ -12,35 +13,10 @@ void *malloc(size_t size) {
     return calloc(size, 1);
 }
 
-// THAT IS UGLY HACK BUT IT WORKS ... it is just used to make print_vprintf return negative value.
-class BufferPrinter : public AP_HAL::BetterStream {
-public:
-    BufferPrinter(char* str, size_t size)  :
-    _offs(0), _str(str), _size(size)  {}
-
-    size_t write(uint8_t c) override { return 1; }
-    size_t write(const uint8_t *buffer, size_t size) override { return 1; }
-
-    size_t _offs;
-    char* const  _str;
-    const size_t _size;
-
-    uint32_t available() override { return 0; }
-    bool read(uint8_t &c) override { return false; };
-    uint32_t txspace() override { return 0; }
-    bool discard_input() override { return false; }
-};
-
-void print_vprintf(AP_HAL::BetterStream *s, const char *fmt, va_list ap);
-void print_vprintf(AP_HAL::BetterStream *s, const char *fmt, va_list ap) {
-    BufferPrinter* p = static_cast<BufferPrinter*>(s);
-    count++;
-    if (count < 3) {
-        p->_offs = 4;
-        return;
-    }
-    p->_offs = -1;
-    return;
+// Inject formatting failures without depending on the formatter's internal state.
+int ap_picolibc_vsnprintf(char *str, size_t size, const char *fmt, va_list args)
+{
+    return ++count < 3 ? 4 : -1;
 }
 
 class DummyUart: public AP_HAL::UARTDriver {

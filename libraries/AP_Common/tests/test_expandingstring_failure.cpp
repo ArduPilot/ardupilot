@@ -1,4 +1,5 @@
 #include <AP_gtest.h>
+#include <AP_HAL/utility/print_vprintf.h>
 #include <stdlib.h>
 #include <AP_Common/ExpandingString.h>
 #include <AP_HAL/AP_HAL.h>
@@ -37,43 +38,18 @@ void * WEAK mem_realloc(void *ptr, size_t old_size, size_t new_size)
 }
 
 
-// THAT IS UGLY HACK BUT IT WORKS ... it is just used to make print_vprintf return negative value.
-class BufferPrinter : public AP_HAL::BetterStream {
-public:
-    BufferPrinter(char* str, size_t size)  :
-    _offs(0), _str(str), _size(size)  {}
-
-    size_t write(uint8_t c) override { return 1; }
-    size_t write(const uint8_t *buffer, size_t size) override { return 1; }
-
-    size_t _offs;
-    char* const  _str;
-    const size_t _size;
-
-    uint32_t available() override { return 0; }
-    bool read(uint8_t &b) override { return false; }
-    uint32_t txspace() override { return 0; }
-    bool discard_input() override { return false; }
-};
-
-void print_vprintf(AP_HAL::BetterStream *s, const char *fmt, va_list ap);
-void print_vprintf(AP_HAL::BetterStream *s, const char *fmt, va_list ap) {
-    BufferPrinter* p = static_cast<BufferPrinter*>(s);
+// Inject formatting failures without depending on the formatter's internal state.
+int ap_picolibc_vsnprintf(char *str, size_t size, const char *fmt, va_list args)
+{
     if (count < 2) {
-        p->_offs = -1;
-        return;
+        return -1;
     }
-    if (count == 2) {
-        p->_offs = p->_size * 2;
-    } else {
-        p->_offs = p->_size;
-    }
-    return;
+    return count == 2 ? int(size * 2) : int(size - 1);
 }
 
 TEST(ExpandingString, Tests)
 {
-    // Test print_vprintf failure.
+    // Test vsnprintf failure.
     ExpandingString *test_string = NEW_NOTHROW ExpandingString();
     test_string->printf("Test\n");
     EXPECT_STREQ("", test_string->get_string());
