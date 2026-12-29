@@ -81,7 +81,8 @@ void AP_GenericVehicle::init_ardupilot()
 #if AP_AHRS_ENABLED
 void AP_GenericVehicle::ahrs_update()
 {
-    ahrs.update(false);
+    // skip the INS update, as it has its own task
+    ahrs.update(true);
 }
 #endif
 
