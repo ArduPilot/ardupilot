@@ -31,7 +31,9 @@ PA13 JTMS-SWDIO SWD
 PA14 JTCK-SWCLK SWD
 
 # default to all pins low to avoid ESD issues
-DEFAULTGPIO OUTPUT LOW PULLDOWN
+# disabled as it has no effect after the MCU line. Moving it before MCU would
+# change the state of all unlisted pins, so must be tested on hardware
+#DEFAULTGPIO OUTPUT LOW PULLDOWN
 
 
 # Chip select pins
