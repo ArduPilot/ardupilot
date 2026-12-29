@@ -155,6 +155,10 @@ void SITL_State::_usage(void)
            "\t--irlock-port PORT       set port num for irlock\n"
            "\t--start-time TIMESTR     set simulation start time in UNIX timestamp\n"
            "\t--sysid ID               set MAV_SYSID\n"
+#if AP_SIM_CLUSTERCLOCK_ENABLED
+           "\t--cluster ID             keep the clock in step with other SITL processes using this ID (0 to 65535)\n"
+           "\t                         no effect with simulators which set the time themselves, such as X-Plane\n"
+#endif  // AP_SIM_CLUSTERCLOCK_ENABLED
            "\t--slave number           set the number of JSON slaves\n"
            "\t--use_sim_time <true|false>  use ROS2 simulation clock for DDS topics. Defaults to false\n"
         );
@@ -286,6 +290,9 @@ void SITL_State::_parse_command_line(int argc, char * const argv[])
 {
     int opt;
     float speedup = 1.0f;
+#if AP_SIM_CLUSTERCLOCK_ENABLED
+    int32_t cluster_id = -1;
+#endif  // AP_SIM_CLUSTERCLOCK_ENABLED
     float sim_rate_hz = 0;
     _instance = 0;
     // default to CMAC
@@ -367,6 +374,9 @@ void SITL_State::_parse_command_line(int argc, char * const argv[])
         CMDLINE_SLAVE,
         CMDLINE_LIST_MODELS,
         CMDLINE_SIM_PERIPH_LOCKSTEP,
+#if AP_SIM_CLUSTERCLOCK_ENABLED
+        CMDLINE_CLUSTER,
+#endif  // AP_SIM_CLUSTERCLOCK_ENABLED
 #if STORAGE_USE_FLASH
         CMDLINE_SET_STORAGE_FLASH_ENABLED,
 #endif
@@ -433,6 +443,9 @@ void SITL_State::_parse_command_line(int argc, char * const argv[])
         {"slave",           true,   0, CMDLINE_SLAVE},
         {"list-models",     false,  0, CMDLINE_LIST_MODELS},
         {"sim-periph-lockstep", false, 0, CMDLINE_SIM_PERIPH_LOCKSTEP},
+#if AP_SIM_CLUSTERCLOCK_ENABLED
+        {"cluster",         true,   0, CMDLINE_CLUSTER},
+#endif  // AP_SIM_CLUSTERCLOCK_ENABLED
 #if STORAGE_USE_FLASH
         {"set-storage-flash-enabled", true,   0, CMDLINE_SET_STORAGE_FLASH_ENABLED},
 #endif
@@ -679,6 +692,18 @@ void SITL_State::_parse_command_line(int argc, char * const argv[])
         case CMDLINE_SIM_PERIPH_LOCKSTEP:
             _periph_lockstep = true;
             break;
+#if AP_SIM_CLUSTERCLOCK_ENABLED
+        case CMDLINE_CLUSTER: {
+            char *end;
+            const long value = strtol(gopt.optarg, &end, 10);
+            if (end == gopt.optarg || *end != 0 || value < 0 || value > UINT16_MAX) {
+                fprintf(stderr, "Bad --cluster ID: %s\n", gopt.optarg);
+                exit(1);
+            }
+            cluster_id = value;
+            break;
+        }
+#endif  // AP_SIM_CLUSTERCLOCK_ENABLED
         default:
             _usage();
             exit(1);
@@ -731,6 +756,11 @@ void SITL_State::_parse_command_line(int argc, char * const argv[])
             sitl_model->set_interface_ports(simulator_address, simulator_port_in, simulator_port_out);
             sitl_model->set_speedup(speedup);
             sitl_model->set_instance(_instance);
+#if AP_SIM_CLUSTERCLOCK_ENABLED
+            if (cluster_id != -1 && !sitl_model->set_cluster(cluster_id)) {
+                exit(1);
+            }
+#endif  // AP_SIM_CLUSTERCLOCK_ENABLED
             sitl_model->set_autotest_dir(autotest_dir);
             sitl_model->set_config(config);
             sitl_model->launch_external_sim();

@@ -296,6 +296,10 @@ void Aircraft::adjust_frame_time(float new_rate)
 */
 void Aircraft::sync_frame_time(void)
 {
+#if AP_SIM_CLUSTERCLOCK_ENABLED
+    cluster_clock.sync(time_now_us);
+#endif  // AP_SIM_CLUSTERCLOCK_ENABLED
+
     frame_counter++;
     uint64_t now = get_wall_time_us();
     uint64_t dt_us = now - last_wall_time_us;
