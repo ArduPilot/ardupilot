@@ -223,11 +223,12 @@ void NavEKF3_core::writeOptFlowMeas(const uint8_t rawFlowQuality, const Vector2f
         } else if (flowBlindStart_ms == 0) {
             flowBlindStart_ms = imuSampleTime_ms;
         } else if (imuSampleTime_ms - flowBlindStart_ms >= flowQualTime_ms) {
-            // the run start first, as at the lockout latch
+            // the run start first, as at the lockout latch, and the blind latch before the one it
+            // qualifies: an EKF step between the two would otherwise end relative aiding at once
             flowQualRecoverStart_ms = 0;
             flowBlindStart_ms = 0;
-            flowVelResetUnhealthy = true;
             flowBlindLatched = true;
+            flowVelResetUnhealthy = true;
             GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "EKF3 IMU%u flow quality %u, no motion seen", (unsigned)imu_index, (unsigned)rawFlowQuality);
         }
     }
