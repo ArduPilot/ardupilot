@@ -52,6 +52,10 @@ void AP_GenericVehicle::get_scheduler_tasks(const AP_Scheduler::Task *&tasks, ui
 
 void AP_GenericVehicle::init_ardupilot()
 {
+#if AP_BARO_ENABLED
+    barometer.init();
+#endif
+
 #if AP_AHRS_ENABLED
     ahrs.init();
 #endif
@@ -66,6 +70,11 @@ void AP_GenericVehicle::init_ardupilot()
 
 #if AP_AHRS_ENABLED
     ahrs.reset();
+#endif
+
+#if AP_BARO_ENABLED
+    barometer.set_log_baro_bit(-1);
+    barometer.calibrate();
 #endif
 }
 
