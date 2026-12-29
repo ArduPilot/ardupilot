@@ -221,6 +221,8 @@ void Tailsitter::setup()
     // Set tailsitter enable flag based on old heuristics
     if (!enable.configured() && (((is_dual_motor_frame()) || (motor_mask != 0)) && (quadplane.tiltrotor.type != Tiltrotor::TILT_TYPE_BICOPTER))) {
         enable.set_and_save(1);
+        // Return without completing setup, reboot required
+        return;
     }
 
     if (enable <= 0) {

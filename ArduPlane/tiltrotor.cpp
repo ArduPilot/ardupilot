@@ -100,6 +100,8 @@ void Tiltrotor::setup()
 
     if (!enable.configured() && ((tilt_mask != 0) || (type == TILT_TYPE_BICOPTER))) {
         enable.set_and_save(1);
+        // Return without completing setup, reboot required
+        return;
     }
 
     if (enable <= 0) {
