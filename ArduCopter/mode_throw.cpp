@@ -116,10 +116,22 @@ void ModeThrow::throw_setup()
     if (src_init >= 1 && src_init <= 3) {
         saved_source_set = ahrs.get_posvelyaw_source_set();
         throw_source_set = src_init - 1;
-        source_set_switched = true;
-        ahrs.set_posvelyaw_source_set(AP_NavEKF_Source::SourceSetSelection(throw_source_set));
-        gcs().send_text(MAV_SEVERITY_INFO, "Throw: EKF Source Set %d", src_init);
+        source_set_switched = throw_select_source_set(throw_source_set);
+        if (source_set_switched) {
+            gcs().send_text(MAV_SEVERITY_INFO, "Throw: EKF Source Set %d", src_init);
+        }
     }
+}
+
+// Select an EKF source set, counted from 0.  Warns and returns false if the EKF
+// refuses it, as it does when EK3_SRC_OPTIONS gives each core its own set.
+bool ModeThrow::throw_select_source_set(uint8_t source_set)
+{
+    if (ahrs.set_posvelyaw_source_set(AP_NavEKF_Source::SourceSetSelection(source_set))) {
+        return true;
+    }
+    GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "EKF Source Set %u refused: check EK3_SRC_OPTIONS", unsigned(source_set + 1));
+    return false;
 }
 
 // Put back the EKF source set THROW_SRC_INI replaced, unless completion has
@@ -146,7 +158,9 @@ bool ModeThrow::restore_source_set()
         GCS_SEND_TEXT(MAV_SEVERITY_INFO, "Throw: keeping EKF Source Set %u", unsigned(active_set + 1));
         return false;
     }
-    ahrs.set_posvelyaw_source_set(AP_NavEKF_Source::SourceSetSelection(saved_source_set));
+    if (!throw_select_source_set(saved_source_set)) {
+        return false;
+    }
     gcs().send_text(MAV_SEVERITY_INFO, "Throw: restored EKF Source Set %d", saved_source_set + 1);
     return true;
 }
@@ -1250,8 +1264,7 @@ void ModeThrow::throw_set_completion_sources()
     completion_sources_set = true;
     const int8_t srcset = g2.throw_srcset.get();
     bool srcset_changed = false;
-    if (srcset >= 1 && srcset <= 3) {
-        ahrs.set_posvelyaw_source_set(AP_NavEKF_Source::SourceSetSelection(srcset - 1));
+    if (srcset >= 1 && srcset <= 3 && throw_select_source_set(srcset - 1)) {
         gcs().send_text(MAV_SEVERITY_INFO, "EKF Source Set %d", srcset);
         source_set_switched = false;
         srcset_changed = true;

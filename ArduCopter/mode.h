@@ -1965,6 +1965,7 @@ private:
     void throw_do_nextmode_handoff();
     void throw_set_completion_sources();
     bool restore_source_set();
+    bool throw_select_source_set(uint8_t source_set);
     Mode *nextmode() const;
     bool nextmode_requires_position() const;
     void throw_apply_yaw_align(const Vector3f& thrust_vector);

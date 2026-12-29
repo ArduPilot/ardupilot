@@ -1214,14 +1214,14 @@ const AP_Param::GroupInfo ParametersG2::var_info2[] = {
 
     // @Param: THROW_SRC_SET
     // @DisplayName: Throw mode EKF source set on completion
-    // @Description: EKF source set to activate once the vehicle is upright after the throw, as the height arrest begins, or at the hand-over if it never is, and to fly the rest of the throw and THROW_NEXTMODE on. It overrides a set selected in throw mode before then; one selected after it is kept, and a mode change after it leaves the vehicle on it. 0 to leave unchanged.
+    // @Description: EKF source set to activate once the vehicle is upright after the throw, as the height arrest begins, or at the hand-over if it never is, and to fly the rest of the throw and THROW_NEXTMODE on. It overrides a set selected in throw mode before then; one selected after it is kept, and a mode change after it leaves the vehicle on it. Refused with a warning when EK3_SRC_OPTIONS gives each EKF core its own source set. 0 to leave unchanged.
     // @Values: 0:No change,1:Source1,2:Source2,3:Source3
     // @User: Advanced
     AP_GROUPINFO("THROW_SRC_SET", 60, ParametersG2, throw_srcset, 0),
 
     // @Param: THROW_SRC_INI
     // @DisplayName: Throw mode EKF source set on entry
-    // @Description: EKF source set to activate when throw mode is entered. Use a source set with no horizontal aiding to prevent EKF variance growth and nuisance failsafes during the tumble/freefall phase. Once the vehicle is upright after the throw THROW_SRC_SET selects the source set to fly on; if it is 0 the source set in use before throw was entered is restored then, unless another set was selected while in throw mode. 0 to leave unchanged.
+    // @Description: EKF source set to activate when throw mode is entered. Use a source set with no horizontal aiding to prevent EKF variance growth and nuisance failsafes during the tumble/freefall phase. Once the vehicle is upright after the throw THROW_SRC_SET selects the source set to fly on; if it is 0 the source set in use before throw was entered is restored then, unless another set was selected while in throw mode. Refused with a warning when EK3_SRC_OPTIONS gives each EKF core its own source set. 0 to leave unchanged.
     // @Values: 0:No change,1:Source1,2:Source2,3:Source3
     // @User: Advanced
     AP_GROUPINFO("THROW_SRC_INI", 63, ParametersG2, throw_src_init, 0),
