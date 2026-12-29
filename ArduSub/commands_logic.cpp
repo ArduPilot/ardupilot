@@ -241,8 +241,6 @@ void Sub::do_nav_wp(const AP_Mission::Mission_Command& cmd)
 
     // this will be used to remember the time in millis after we reach or pass the WP.
     loiter_time = 0;
-    // this is the delay, stored in seconds
-    loiter_time_max = cmd.p1;
 
     // Set wp navigation target
     mode_auto.auto_wp_start(target_loc);
@@ -321,12 +319,7 @@ void Sub::do_circle(const AP_Mission::Mission_Command& cmd)
         circle_center.lat = current_loc.lat;
         circle_center.lng = current_loc.lng;
     }
-    // calculate radius
-    uint16_t circle_radius_m = HIGHBYTE(cmd.p1); // circle radius held in high byte of p1
-    if (cmd.type_specific_bits & (1U << 0)) {
-        circle_radius_m *= 10;
-    }
-
+    const float circle_radius_m = cmd.get_loiter_radius_m();
 
     // true if circle should be ccw
     const bool circle_direction_ccw = cmd.content.location.loiter_ccw;
@@ -344,7 +337,7 @@ void Sub::do_loiter_time(const AP_Mission::Mission_Command& cmd)
 
     // setup loiter timer
     loiter_time     = 0;
-    loiter_time_max = cmd.p1;     // units are (seconds)
+    loiter_time_max_ms = cmd.get_loiter_time_ms();
 }
 
 #if NAV_GUIDED
@@ -384,7 +377,7 @@ void Sub::do_nav_delay(const AP_Mission::Mission_Command& cmd)
 // do_guided_limits - pass guided limits to guided controller
 void Sub::do_guided_limits(const AP_Mission::Mission_Command& cmd)
 {
-    mode_guided.guided_limit_set(cmd.p1 * 1000, // convert seconds to ms
+    mode_guided.guided_limit_set(cmd.guided_timeout_ms(),
                      cmd.content.guided_limits.alt_min * 100.0f,    // convert meters to cm
                      cmd.content.guided_limits.alt_max * 100.0f,    // convert meters to cm
                      cmd.content.guided_limits.horiz_max * 100.0f); // convert meters to cm
@@ -412,7 +405,7 @@ bool Sub::verify_nav_wp(const AP_Mission::Mission_Command& cmd)
     }
 
     // check if timer has run out
-    if (((AP_HAL::millis() - loiter_time) / 1000) >= loiter_time_max) {
+    if (AP_HAL::millis() - loiter_time >= cmd.get_loiter_time_ms()) {
         gcs().send_text(MAV_SEVERITY_INFO, "Reached command #%i",cmd.index);
         return true;
     }
@@ -480,7 +473,7 @@ bool Sub::verify_loiter_time()
     }
 
     // check if loiter timer has run out
-    return (((AP_HAL::millis() - loiter_time) / 1000) >= loiter_time_max);
+    return AP_HAL::millis() - loiter_time >= loiter_time_max_ms;
 }
 
 // verify_circle - check if we have circled the point enough
