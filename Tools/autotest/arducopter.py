@@ -6809,6 +6809,33 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.assert_mode_is('LOITER')
         self.delay_sim_time(5, "stop")
 
+        self.start_subtest("a gap ended by a quality 0 sample restarts the run")
+        self.set_parameter("EK3_FLOW_QTIME", 2)
+        self.context_clear_collection('STATUSTEXT')
+        self.send_set_parameter("SIM_FLOW_QUAL", 20)
+        self.delay_sim_time(1.5, "most of EK3_FLOW_QTIME")
+        self.send_set_parameter("SIM_FLOW_ENABLE", 0)
+        self.send_set_parameter("SIM_FLOW_QUAL", 0)
+        # over 0.5 s, but short, as a vehicle that drifts restarts the run by moving
+        self.delay_sim_time(0.7, "no samples")
+        self.send_set_parameter("SIM_FLOW_ENABLE", 1)
+        self.delay_sim_time(0.2, "quality 0 samples")
+        poor = self.get_sim_time()
+        self.send_set_parameter("SIM_FLOW_QUAL", 20)
+        self.wait_statustext("IMU0 flow quality 20, no motion seen", check_context=True, timeout=10)
+        latched = self.get_sim_time_cached() - poor
+        self.progress("flow dropped %.2f s after the gap" % latched)
+        if latched < 1.8:
+            raise NotAchievedException("flow dropped %.2f s after the gap, not EK3_FLOW_QTIME" % latched)
+        self.send_set_parameter("SIM_FLOW_QUAL", 100)
+        self.wait_statustext("IMU0 flow quality recovered", check_context=True, timeout=5)
+        self.delay_sim_time(5, "settle in Loiter")
+        self.assert_mode_is('LOITER')
+
+        self.start_subtest("XKF7 logs the latch without EK3_OPTIONS bit 3")
+        if self.max_dfreader_field('XKF7', 'FVU') != 1:
+            raise NotAchievedException("XKF7.FVU did not show flow held out")
+
         self.start_subtest("EK3_FLOW_QTIME 0 keeps flow in use")
         self.set_parameter("EK3_FLOW_QTIME", 0)
         self.context_clear_collection('STATUSTEXT')
