@@ -3013,6 +3013,10 @@ Please run: Tools/scripts/build_bootloaders.py %s
             self.error("ALT() invalid for %s" % a[0])
 
         if a[0] == 'DEFAULTGPIO':
+            if self.mcu_type is not None:
+                # the MCU line has already created all pins using the previous default
+                self.error("DEFAULTGPIO must come before the MCU line, as it has no effect after it. Move it before MCU "
+                           "(this changes the state of all unlisted pins, so test on hardware), or remove it")
             self.default_gpio = a[1:]
             return
 
