@@ -984,6 +984,11 @@ bool NavEKF3_core::InitVelocityFromFlow(const of_elements &ofDataDelayed, ftype 
         ((frontend->_flowQualMin > 0) && (ofDataDelayed.quality < frontend->_flowQualMin))) {
         return false;
     }
+    // MAVLink, MSP, CXOF and UPFLOW sensors send exactly zero flow, at normal quality, in the first
+    // frame after a gap, which is what starts aiding again after an outage. Wait for a measured one
+    if (ofDataDelayed.flowRadXY.is_zero()) {
+        return false;
+    }
     // a restart asked for is waited for, as the AGL KF goes on fusing held readings until it comes
     if (aglKfRestartRequested) {
         return false;
