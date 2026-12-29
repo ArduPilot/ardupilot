@@ -704,7 +704,7 @@ bool QuadPlane::setup(void)
 
     // Make sure not both a tailsiter and tiltrotor
     if ((tailsitter.enable > 0) && (tiltrotor.enable > 0)) {
-        AP_BoardConfig::config_error("set TAILSIT_ENABLE 0 or TILT_ENABLE 0");
+        AP_BoardConfig::config_error("set Q_TAILSIT_ENABLE 0 or Q_TILT_ENABLE 0");
     }
 
 #if AP_MOTORS_FRAME_TAILSITTER_ENABLED && !AP_PLANE_TAILSITTER_ENABLED

@@ -152,7 +152,7 @@ void Tiltrotor::setup()
     }
     quadplane.transition = transition;
 
-    setup_complete = true;
+    setup_completed = true;
 }
 
 /*
