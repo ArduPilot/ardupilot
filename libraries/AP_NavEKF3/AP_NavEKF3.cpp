@@ -1190,13 +1190,12 @@ uint8_t NavEKF3::getUserPrimary() const
     return user_primary < num_cores ? user_primary : 0;
 }
 
-// true if the core setPrimaryIMU() would choose for IMU imu_index was started on it, rather than
-// fallen back to it from another IMU, and is healthy
+// true if setPrimaryIMU() has a core to choose for IMU imu_index, and it is healthy
 bool NavEKF3::hasHealthyCoreOnIMU(uint8_t imu_index) const
 {
     for (uint8_t i = 0; i < num_cores; i++) {
-        if (core[i].usingIMU(imu_index)) {
-            return coreImuIndex[i] == imu_index && core[i].healthy();
+        if (coreImuIndex[i] == imu_index && core[i].usingIMU(imu_index)) {
+            return core[i].healthy();
         }
     }
     return false;
