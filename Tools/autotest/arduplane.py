@@ -3017,11 +3017,62 @@ class AutoTestPlane(vehicle_test_suite.TestSuite):
         threat_leg(30, want_action=mavutil.mavlink.MAV_COLLISION_ACTION_ASCEND_OR_DESCEND)
 
         self.start_subtest("just above RTL_ALTITUDE: target not below it")
+        # the last leg took us down to 30m, climb back up
+        self.change_altitude(60, accuracy=20, relative=True)
         # stay in AVOID_ADSB if the threat drops below HIGH, so that
         # recovery doesn't replace the target with the current
         # altitude, which may be just below RTL_ALTITUDE
         self.set_parameter("AVD_F_RCVRY", 0)
         threat_leg(None, check_target=True, duration=20)
+
+        self.fly_home_land_and_disarm()
+
+    def ADSBAscendOrDescend(self):
+        '''ADSB avoidance climbs or descends away from a threat'''
+        self.set_parameters({
+            "ADSB_TYPE": 1,
+            "AVD_ENABLE": 1,
+            "AVD_F_RCVRY": 0,  # stay in AVOID_ADSB
+            "RTL_ALTITUDE": 70,
+        })
+        self.reboot_sitl()
+        self.takeoff(100)
+
+        # height of the threat above the plane, None for no threat
+        threat_height = [None]
+
+        def follow_hook(mav, m):
+            if m.get_type() != 'GLOBAL_POSITION_INT' or threat_height[0] is None:
+                return
+            # the message is for a threat 10m above the location we give
+            alt = m.alt * 0.001 + threat_height[0] - 10
+            self.test_adsb_send_threatening_adsb_message(
+                Location(m.lat * 1e-7, m.lon * 1e-7, alt, AltFrame.ABSOLUTE))
+        self.install_message_hook_context(follow_hook)
+        self.set_message_rate_hz('GLOBAL_POSITION_INT', 10)
+
+        for action in (mavutil.mavlink.MAV_COLLISION_ACTION_ASCEND_OR_DESCEND,
+                       mavutil.mavlink.MAV_COLLISION_ACTION_MOVE_PERPENDICULAR):
+            self.set_parameter("AVD_F_ACTION", action)
+
+            self.start_subtest("action %u: threat below, climb" % action)
+            self.change_mode('LOITER')
+            self.wait_climbrate(-0.3, 0.3, minimum_duration=5, timeout=60)
+            alt = self.get_altitude(relative=True)
+            threat_height[0] = -10
+            self.wait_mode('AVOID_ADSB')
+            self.wait_altitude(alt + 25, alt + 35, relative=True, timeout=60)
+            threat_height[0] = None
+            self.wait_for_collision_threat_to_clear()
+
+            self.start_subtest("action %u: threat above, descend to RTL_ALTITUDE" % action)
+            self.change_mode('LOITER')
+            self.wait_climbrate(-0.3, 0.3, minimum_duration=5, timeout=60)
+            threat_height[0] = 10
+            self.wait_mode('AVOID_ADSB')
+            self.wait_altitude(65, 75, relative=True, minimum_duration=10, timeout=120)
+            threat_height[0] = None
+            self.wait_for_collision_threat_to_clear()
 
         self.fly_home_land_and_disarm()
 
@@ -17493,6 +17544,7 @@ return update, 200
             Test(self.FenceCircleExclusionAutoEnable, speedup=20),
             self.ADSBFailActionRTL,
             self.ADSBDescendStopsAtRTLAltitude,
+            self.ADSBAscendOrDescend,
             self.FRSkyPassThroughSensorIDs,
             self.FRSkyD,
             self.DEVO,
