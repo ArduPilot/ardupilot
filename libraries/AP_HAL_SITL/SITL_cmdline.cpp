@@ -245,8 +245,8 @@ static const struct {
     { "JSON",               JSON::create },
 #endif  // AP_SIM_JSON_ENABLED
     { "blimp",              Blimp::create },
-    { "statespace-heli",    StateSpace::create },
-    { "statespace-multi",   StateSpace::create },
+    { "statespace-heli",    StateSpace_Heli::create },
+    { "statespace-multi",   StateSpace_Multi::create },
     { "novehicle",          NoVehicle::create },
 #if AP_SIM_STRATOBLIMP_ENABLED
     { "stratoblimp",        StratoBlimp::create },
