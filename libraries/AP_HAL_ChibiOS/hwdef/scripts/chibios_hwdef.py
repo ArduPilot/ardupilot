@@ -2471,6 +2471,8 @@ INCLUDE common.ld
                 f.write('#define HAL_PWM_ALARM_GPIO_LINE %s\n' % alarm_pal_line)
             f.write('// RP2350 PWM slices have 2 channels only (no complementary outputs)\n')
             f.write('#define HAL_PWM_GROUP_CHANNELS 2\n')
+            # DShot comes from the PIO, with no DMA channel to lock
+            f.write('#define AP_HAL_SHARED_DMA_FOR_DSHOT_ENABLED 0\n')
             # DShot comes out of the PIO here and each state machine turns its
             # own line around, so bidirectional support is not gated on the
             # BIDIR pin tag - that encodes an STM32 timer-pair constraint with
