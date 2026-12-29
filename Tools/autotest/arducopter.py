@@ -6871,8 +6871,9 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         fly_with_stuck_flow_axis(8, inject=False)  # AglKfForOptflow
         rng = self.assert_receive_message('DISTANCE_SENSOR').current_distance * 0.01
         tstep = self.get_sim_time()
-        self.set_parameter("SIM_SONAR_OFFSET", 0.5 - rng)
-        self.set_parameter("SIM_FLOW_OFS_X", 1.0)
+        # together, as set_parameter's read-back takes over a second of sim time the heights agree in
+        self.send_set_parameter("SIM_SONAR_OFFSET", 0.5 - rng, add_to_context=True)
+        self.send_set_parameter("SIM_FLOW_OFS_X", 1.0)
         self.wait_statustext("recovery deferred, range step", check_context=True, timeout=4)
         self.delay_sim_time(3, "hold the lockout over the step")
         self.set_parameter("SIM_SONAR_OFFSET", 0)
@@ -7008,22 +7009,31 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.start_subtest("Repeated lockouts: bursts of resets pause them, for longer each time")
         self.context_clear_collection('STATUSTEXT')
         fly_with_stuck_flow_axis(8, inject=False)  # AglKfForOptflow
-        t0 = self.get_sim_time()
         for i in range(1, 17):
-            self.delay_sim_time(t0 + 4 * i - self.get_sim_time(), "the next flip")
-            self.set_parameter("SIM_FLOW_OFS_X", 1.0 if i % 2 == 0 else -1.0)
+            # from the last flip, not a schedule, so a stall does not bring two flips together.
+            # send_set_parameter, as set_parameter's read-back takes over a second of sim time
+            self.delay_sim_time(4, "the next flip")
+            self.send_set_parameter("SIM_FLOW_OFS_X", 1.0 if i % 2 == 0 else -1.0)
         self.delay_sim_time(4, "the last flip and its reset")
         self.set_parameter("SIM_FLOW_OFS_X", 0)
-        stopped = self.statustext_in_collections("stopped aiding")
-        paused = [self.statustext_in_collections("EKF3 IMU0 flow vel resets paused %us" % s) for s in (5, 10)]
+        # not statustext_in_collections(), which puts the text it looks for in the vehicle's log
+        texts = [m.text for m in self.context_collection('STATUSTEXT')]
+        stopped = any("stopped aiding" in t for t in texts)
+        paused = [any("EKF3 IMU0 flow vel resets paused %us" % s in t for t in texts) for s in (5, 10)]
         disarm_and_wait_for_log()
         resets = []
+        pauses = []
         dfreader = self.dfreader_for_current_onboard_log()
         last = 0
         while True:
-            m = dfreader.recv_match(type='XKF7')
+            m = dfreader.recv_match(type=['XKF7', 'MSG'])
             if m is None:
                 break
+            if m.get_type() == 'MSG':
+                match = re.match(r'EKF3 IMU0 flow vel resets paused (\d+)s', m.Message)
+                if match is not None:
+                    pauses.append((m.TimeUS * 1e-6, int(match.group(1))))
+                continue
             if m.C == 0 and m.FVC != last:
                 resets.append(m.TimeUS * 1e-6)
                 last = m.FVC
@@ -7036,8 +7046,13 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             raise NotAchievedException("a burst of resets latched flow aiding off")
         if len(resets) < 11:
             raise NotAchievedException("resets did not resume after the pauses (%u)" % len(resets))
-        if resets[5] - resets[4] < 4.9 or resets[10] - resets[9] < 9.9:
-            raise NotAchievedException("resets not paused for 5 s then 10 s: %s" % str(resets))
+        if len(pauses) < 2:
+            raise NotAchievedException("expected two pauses in the log, got %s" % str(pauses))
+        for (t, pause_s) in pauses:
+            # the reset that starts a pause reaches XKF7, logged every 0.1 to 0.2 s, just after its message
+            early = [r for r in resets if t + 0.3 < r < t + pause_s - 0.1]
+            if early:
+                raise NotAchievedException("reset at %.1f s, in the %u s pause from %.1f s" % (early[0], pause_s, t))
 
         # In a fast rotation the flow lags its own gyro, and the sample a recovery would adopt can be
         # wrong on both axes; a reset to it then puts a jump on the axis that was right.  Lock out X
