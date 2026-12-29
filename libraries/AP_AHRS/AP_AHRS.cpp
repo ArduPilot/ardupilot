@@ -1784,6 +1784,11 @@ void AP_AHRS::send_estimator_status(GCS_MAVLINK &link) const
     if (status.flags.gps_glitching) {
         flags |= ESTIMATOR_GPS_GLITCH;
     }
+    if (configured_estimates->is_vibration_affected) {
+        // EKF3 has found the accelerometers' vertical velocity
+        // inconsistent with both GPS and height measurements:
+        flags |= ESTIMATOR_ACCEL_ERROR;
+    }
     if (!configured_estimates->has_initialised) {
         flags |= ESTIMATOR_UNINITIALIZED;
     }
