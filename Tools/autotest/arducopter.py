@@ -21003,12 +21003,13 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
         self.wait_sensor_state(mavutil.mavlink.MAV_SYS_STATUS_LOGGING, True, True, True)
 
-        current_log_filepath = self.current_onboard_log_filepath()
-        self.progress("Current log path: %s" % str(current_log_filepath))
-
         # pitches hard from a hover, which the IMU shows as a manoeuvre
         self.takeoffAndMoveAway()
         self.do_RTL()
+
+        # not before the flight, when the newest log may still be the last boot's
+        current_log_filepath = self.current_onboard_log_filepath()
+        self.progress("Current log path: %s" % str(current_log_filepath))
 
         self.reboot_sitl()
 
