@@ -5735,6 +5735,43 @@ return update()
         self.change_altitude(cruise_alt, relative=True)
         self.fly_home_land_and_disarm(timeout=250)
 
+    def FenceBreachInAutoLand(self):
+        '''Check a fence breach while already in AUTOLAND does not stop fence checking'''
+        self.set_parameters({
+            "FENCE_TYPE": 1,     # max alt only
+            "FENCE_ACTION": 8,   # AUTOLAND_OR_RTL
+            "FENCE_ALT_MAX": 100,
+            "FENCE_ENABLE": 1,
+            "FENCE_AUTOENABLE": 0,
+            "TKOFF_ALT": 50,
+        })
+        self.reboot_sitl()
+        self.context_collect('STATUSTEXT')
+        self.wait_ready_to_arm()
+
+        self.takeoff(50, mode='TAKEOFF')
+        self.change_mode('AUTOLAND')
+        self.assert_fence_sys_status(True, True, True)
+
+        self.progress("Lower the ceiling below the plane while in AUTOLAND")
+        self.set_parameter("FENCE_ALT_MAX", 30)
+        self.wait_statustext("Max Alt fence breached", timeout=10, check_context=True)
+        self.assert_fence_sys_status(True, True, False)
+        self.assert_mode('AUTOLAND')
+
+        self.progress("Raise the ceiling again; the breach must clear")
+        self.set_parameter("FENCE_ALT_MAX", 100)
+        self.wait_statustext("Fence breach cleared", timeout=10, check_context=True)
+        self.assert_fence_sys_status(True, True, True)
+
+        self.progress("Leaving AUTOLAND must not act on the stale breach")
+        self.change_mode('FBWA')
+        self.delay_sim_time(5, reason="fence checks to run")
+        self.assert_mode('FBWA')
+
+        self.change_mode('AUTOLAND')
+        self.wait_disarmed(timeout=400)
+
     def FenceCircleExclusionAutoEnable(self):
         '''Tests autolanding when alt min fence is enabled'''
         self.set_parameters({
@@ -17731,6 +17768,7 @@ return update, 200
             self.FenceRTL,
             self.FenceRetRally,
             self.FenceAltCeilFloor,
+            self.FenceBreachInAutoLand,
             self.FenceFBWBMinAltMargin,
             self.FenceMinAltAutoEnable,
             self.FenceMinAltAutoEnableAbort,
