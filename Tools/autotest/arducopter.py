@@ -22464,6 +22464,45 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         # active; reboot so the next test starts on the primary set
         self.reboot_sitl()
 
+    def ThrowDropSourceSetRefused(self):
+        '''A throw with a source set per EKF core says its source set changes are refused, and completes'''
+        self.set_parameters({
+            "SIM_SHOVE_Z": -10.5,
+            "THROW_TYPE": 1,           # drop
+            "THROW_NEXTMODE": 5,       # LOITER
+            "THROW_SRC_INI": 2,
+            "THROW_SRC_SET": 3,
+            "EK3_SRC_OPTIONS": 8,      # a source set per core
+            "EK3_SRC2_POSXY": 3,       # GPS, for the second core
+            "EK3_SRC2_VELXY": 3,
+            "EK3_SRC2_VELZ": 3,
+            "EK3_SRC2_YAW": 1,         # compass
+            "MOT_SPOOL_TIME": 0.5,
+        })
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+        self.context_collect('STATUSTEXT')
+        self.change_mode('THROW')
+        self.wait_statustext("EKF Source Set 2 refused", check_context=True)
+        self.arm_vehicle()
+        try:
+            self.set_parameter("SIM_SHOVE_TIME", 20000)
+        except ValueError:
+            # the shove resets this to zero
+            pass
+
+        self.wait_altitude(30, 1000, timeout=60, relative=True)
+        self.wait_statustext("Throw detected", check_context=True, timeout=30)
+        self.wait_statustext("EKF Source Set 3 refused", check_context=True, timeout=30)
+        self.wait_mode('LOITER')
+        for text in "Throw: EKF Source Set", "EKF Source Set 3$", "Throw: restored EKF Source Set":
+            if self.statustext_in_collections(text, regex=True):
+                raise NotAchievedException("throw reported a source set change the EKF refused: %s" % text)
+
+        self.change_mode('LAND')
+        self.wait_disarmed(timeout=90)
+        self.reboot_sitl()
+
     def ThrowAbortRestoresSourceSet(self):
         '''Leaving throw restores the pre-throw EKF source set unless another was picked'''
         # ModeThrow::init() switches to THROW_SRC_INI on entry.  Leaving throw
@@ -23024,9 +23063,15 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.delay_sim_time(3, "held and spinning for many confirmation windows; nothing should happen")
         if self.statustext_in_collections("Throw detected"):
             raise NotAchievedException("held spinning vehicle was detected as dropped")
-        self.assert_receive_message('ATTITUDE', condition='abs(ATTITUDE.roll) < 0.1 and abs(ATTITUDE.pitch) < 0.1')
-        # still spinning past the crossover, or the hold proved nothing
-        self.assert_receive_message('ATTITUDE', condition='abs(ATTITUDE.yawspeed) > 10')
+        # level, and still spinning past the crossover, or the hold proved nothing
+        for condition in ('abs(ATTITUDE.roll) < 0.1 and abs(ATTITUDE.pitch) < 0.1',
+                          'abs(ATTITUDE.yawspeed) > 10'):
+            try:
+                self.assert_receive_message('ATTITUDE', condition=condition)
+            finally:
+                # a detection rights the vehicle, which fails the condition: report the detection instead
+                if self.statustext_in_collections("Throw detected"):
+                    raise NotAchievedException("held spinning vehicle was detected as dropped")
 
         # let go, still spinning
         self.set_parameters({
@@ -26000,6 +26045,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.EK3_PerCoreLoggingGated,
             self.ThrowModeNoGPS,
             self.ThrowDropSourceSwitch,
+            self.ThrowDropSourceSetRefused,
             self.ThrowAbortRestoresSourceSet,
             self.ThrowSpinDrop,
             self.ThrowSpinTumbleDrop,
