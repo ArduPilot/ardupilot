@@ -1856,6 +1856,53 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
 
         self.assert_transition_state_logging((10, 11, 12), [10, 12, 11, 10])
 
+    def ForceArmSetupNotComplete(self):
+        '''check arming is refused, even if forced, after a quadplane, tailsitter or tiltrotor enable change'''
+
+        def assert_arming_refused(params, text):
+            # changing an enable param without a reboot leaves setup not matching
+            self.context_push()
+            self.set_parameters(params)
+            self.context_collect('STATUSTEXT')
+            # 0 is a normal arm, 21196 is the mavlink standard force arm, 2989 is legacy
+            for p2 in 0, 21196, 2989:
+                self.context_clear_collection('STATUSTEXT')
+                self.run_cmd(
+                    mavutil.mavlink.MAV_CMD_COMPONENT_ARM_DISARM,
+                    p1=1,  # ARM
+                    p2=p2,
+                    want_result=mavutil.mavlink.MAV_RESULT_FAILED,
+                )
+                self.wait_statustext(f"Arm: {text}", check_context=True)
+                if self.armed():
+                    raise NotAchievedException("Armed after enable change")
+            self.context_pop()
+
+        # Standard quadplane, enable tailsitter and tiltrotor, disable quadplane
+        self.wait_ready_to_arm()
+        assert_arming_refused({"Q_TAILSIT_ENABLE": 1}, "Q_TAILSIT_ENABLE changed, reboot")
+        assert_arming_refused({"Q_TILT_ENABLE": 1}, "Q_TILT_ENABLE changed, reboot")
+        assert_arming_refused({"Q_TAILSIT_ENABLE": 1, "Q_TILT_ENABLE": 1}, "Q_TAILSIT_ENABLE changed, reboot")
+        assert_arming_refused({"Q_ENABLE": 0}, "Q_ENABLE changed, reboot")
+
+        # Disable tailsitter
+        self.customise_SITL_commandline(
+            [],
+            model="quadplane-copter_tailsitter",
+            wipe=True,
+        )
+        self.wait_ready_to_arm()
+        assert_arming_refused({"Q_TAILSIT_ENABLE": 0}, "Q_TAILSIT_ENABLE changed, reboot")
+
+        # Disable tiltrotor
+        self.customise_SITL_commandline(
+            [],
+            model="quadplane-tilthvec",
+            wipe=True,
+        )
+        self.wait_ready_to_arm()
+        assert_arming_refused({"Q_TILT_ENABLE": 0}, "Q_TILT_ENABLE changed, reboot")
+
     def CopterTailsitter(self):
         '''copter tailsitter test'''
         self.customise_SITL_commandline(
@@ -5394,6 +5441,7 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             self.SLTTransition,
             self.CopterTailsitterTransition,
             self.CopterTailsitter,
+            self.ForceArmSetupNotComplete,
             self.ICEngine,
             self.ICEngineMission,
             self.MAV_CMD_DO_ENGINE_CONTROL,
