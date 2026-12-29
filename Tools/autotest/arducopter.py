@@ -22356,7 +22356,12 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         # a dropped vehicle never climbs above its release point, so the
         # alignment needs EK3_MAG_CAL=8 to allow it after a descent
         alignment_text = "EKF3 IMU%u MAG0 in-flight yaw alignment complete"
-        self.set_parameter("THROW_TYPE", 1)  # drop
+        self.set_parameters({
+            "THROW_TYPE": 1,  # drop
+            # throw climbs back to this far below the release point, and the
+            # EKF aligns once in flight, after that climb, if still 2.5m below it
+            "THROW_ALT_DCSND": 5,
+        })
 
         self.progress("Default EK3_MAG_CAL: a descent must not do the final reset")
         self.throw_drop()
