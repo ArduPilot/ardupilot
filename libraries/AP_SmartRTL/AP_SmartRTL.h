@@ -161,16 +161,16 @@ private:
     // add loop to loops array
     //  returns true if loop added successfully, false on failure (because loop array is full)
     //  checks if loop overlaps with an existing loop, keeps only the longer loop
-    //  example: segment_a(point2~point3) overlaps with segment_b (point5~point6), add_loop(3,5,midpoint)
-    bool add_loop(uint16_t start_index, uint16_t end_index, const Vector3f& midpoint);
+    //  example: segment_a(point2~point3) overlaps with segment_b (point5~point6), add_loop(3,5,junction)
+    bool add_loop(uint16_t start_index, uint16_t end_index, const Vector3f& junction);
 
-    // dist_point holds the closest distance reached between 2 line segments, and the point exactly between them
+    // dist_point holds the closest distance reached between 2 line segments, and the closest point on the second
     typedef struct {
         float distance;
-        Vector3f midpoint;
+        Vector3f closest_point;
     } dist_point;
 
-    // get the closest distance between 2 line segments and the point midway between the closest points
+    // get the closest distance between 2 line segments and the point on the second segment closest to the first
     static dist_point segment_segment_dist(const Vector3f& p1, const Vector3f& p2, const Vector3f& p3, const Vector3f& p4);
 
     // de-activate SmartRTL, send warning to GCS and logger
@@ -227,7 +227,7 @@ private:
     typedef struct {
         uint16_t start_index;   // index of the first point in the loop
         uint16_t end_index;     // index of the last point in the loop
-        Vector3f midpoint;      // midpoint which should replace the first point when the loop is removed
+        Vector3f junction;      // point on the path which should replace the first point when the loop is removed
         float length_squared;   // length squared (in meters) of the loop (used so we can remove the longest loops)
     } prune_loop_t;
     struct {

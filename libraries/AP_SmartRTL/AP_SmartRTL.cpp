@@ -600,11 +600,14 @@ void AP_SmartRTL::detect_loops()
             }
         }
 
-        // find the closest distance between two line segments and the mid-point
+        // find the closest distance between two line segments and the closest point on the older segment
         dist_point dp = segment_segment_dist(_path[_prune.i], _path[_prune.i-1], _path[_prune.j-1], _path[_prune.j]);
         if (dp.distance < SMARTRTL_PRUNING_DELTA) {
-            // if there is a loop here, add to loop array
-            if (!add_loop(_prune.j, _prune.i-1, dp.midpoint)) {
+            // if there is a loop here, add to loop array.  it is joined at a point which is already on the path because
+            // repeated pruning would otherwise move the path away from where the vehicle has been.  if this is the older
+            // segment's first point then start from there so the path is not left with two points in the same place
+            const uint16_t start_index = (dp.closest_point == _path[_prune.j-1]) ? _prune.j-1 : _prune.j;
+            if (!add_loop(start_index, _prune.i-1, dp.closest_point)) {
                 // if the buffer is full, stop trying to prune
                 _prune.complete = true;
             }
@@ -724,8 +727,8 @@ bool AP_SmartRTL::remove_points_by_loops(uint16_t num_points_to_remove)
         i--;
         prune_loop_t loop = _prune.loops[i];
 
-        // midpoint goes into start_index (this is the end point of the first segment)
-        _path[loop.start_index] = loop.midpoint;
+        // junction goes into start_index (this is the end point of the first segment)
+        _path[loop.start_index] = loop.junction;
 
         // shift points after the end of the loop down by the number of points in the loop
         uint16_t loop_num_points_to_remove = loop.end_index - loop.start_index;
@@ -781,7 +784,7 @@ bool AP_SmartRTL::remove_points_by_loops(uint16_t num_points_to_remove)
 // add loop to loops array
 //  returns true if loop added successfully, false if loop array is full
 //  checks if loop overlaps with an existing loop, keeps only the longer loop
-bool AP_SmartRTL::add_loop(uint16_t start_index, uint16_t end_index, const Vector3f& midpoint)
+bool AP_SmartRTL::add_loop(uint16_t start_index, uint16_t end_index, const Vector3f& junction)
 {
     // if the buffer is full, return failure
     if (_prune.loops_count >= _prune.loops_max) {
@@ -794,8 +797,8 @@ bool AP_SmartRTL::add_loop(uint16_t start_index, uint16_t end_index, const Vecto
     }
 
     // create new loop structure and calculate length squared of loop
-    prune_loop_t new_loop = {start_index, end_index, midpoint, 0.0f};
-    new_loop.length_squared = midpoint.distance_squared(_path[start_index]) + midpoint.distance_squared(_path[end_index]);
+    prune_loop_t new_loop = {start_index, end_index, junction, 0.0f};
+    new_loop.length_squared = junction.distance_squared(_path[start_index]) + junction.distance_squared(_path[end_index]);
     for (uint16_t i = start_index; i < end_index; i++) {
         new_loop.length_squared += _path[i].distance_squared(_path[i+1]);
     }
@@ -838,7 +841,7 @@ bool AP_SmartRTL::add_loop(uint16_t start_index, uint16_t end_index, const Vecto
 
 /**
 *  Returns the closest distance in 3D space between any part of two input segments, defined from p1 to p2 and from p3 to p4.
-*  Also returns the point which is halfway between
+*  Also returns the point on the second segment (p3 to p4) which is closest to the first segment
 */
 AP_SmartRTL::dist_point AP_SmartRTL::segment_segment_dist(const Vector3f &p1, const Vector3f &p2, const Vector3f &p3, const Vector3f &p4)
 {
@@ -869,8 +872,7 @@ AP_SmartRTL::dist_point AP_SmartRTL::segment_segment_dist(const Vector3f &p1, co
     // difference between two closest points
     const Vector3f dP = line_start_diff + line1 * t1 - line2 * t2;
 
-    const Vector3f midpoint = (p1 + (line1 * t1) + p3 + (line2 * t2)) / 2.0;
-    return {dP.length(), midpoint};
+    return {dP.length(), p3 + (line2 * t2)};
 }
 
 // de-activate SmartRTL, send warning to GCS and logger
