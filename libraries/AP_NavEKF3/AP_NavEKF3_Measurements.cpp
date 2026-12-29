@@ -215,10 +215,14 @@ void NavEKF3_core::writeOptFlowMeas(const uint8_t rawFlowQuality, const Vector2f
     static constexpr float FLOW_BLIND_RATE_MAX = 0.05f; // rad/s, 5 cm/s at 1 m; dark spells in flight logs fire alike at 0, 0.02 and 0.05
     const bool blindSample = (frontend->_flowQualMin > 0) && (rawFlowQuality < frontend->_flowQualMin) &&
                              (rawFlowRates.length() < FLOW_BLIND_RATE_MAX);
+    if (imuSampleTime_ms - flowMeaTime_ms > 500) {
+        // tested on every sample, as a quality 0 one ends the gap too
+        flowBlindStart_ms = 0;
+    }
     if (rawFlowQuality != 0) {
         if ((flowQualTime_ms == 0) || flowVelResetUnhealthy || !blindSample || !takeOffDetected ||
             flowRngBelowAltMin || flowHgtNearGround || (prevTnb.c.z <= frontend->DCM33FlowMin) ||
-            (PV_AidingMode != AID_RELATIVE) || (imuSampleTime_ms - flowMeaTime_ms > 500)) {
+            (PV_AidingMode != AID_RELATIVE)) {
             flowBlindStart_ms = 0;
         } else if (flowBlindStart_ms == 0) {
             flowBlindStart_ms = imuSampleTime_ms;
