@@ -8146,12 +8146,15 @@ return update()
         # the glitch keeps the 3D fix while the lanes reject GPS, so after 4 s
         # they coast on their last fix and the armed Rover falls back to DCM,
         # until the lanes reset to the glitched fix about 6 s later
+        # slowed so that a stall does not skip those 6 s
+        self.set_parameter("SIM_SPEEDUP", 5)
         self.set_parameter("SIM_GPS1_GLTCH_X", 0.001)
         self.wait_statustext("AHRS: DCM active", check_context=True, timeout=30)
         # no marker, as no lane is flying the vehicle
         self.wait_osd_ekf_lane(msp, 9, b"C0 CST", flashing=True)
         if self.statustext_in_collections("AHRS: EKF3 active"):
             raise NotAchievedException("EKF3 took over again before the lane was seen coasting")
+        self.set_parameter("SIM_SPEEDUP", self.speedup)
 
         self.set_parameter("SIM_GPS1_GLTCH_X", 0)
         self.wait_statustext("AHRS: EKF3 active", check_context=True, timeout=60)
