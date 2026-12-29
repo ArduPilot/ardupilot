@@ -805,7 +805,9 @@ void RC_Channel::init_aux_function(const AUX_FUNC ch_option, const AuxSwitchPos 
 #if AP_MISSION_ENABLED
     case AUX_FUNC::MISSION_RESET:
 #endif
+#if AP_SRV_CHANNELS_ENABLED
     case AUX_FUNC::MOTOR_ESTOP:
+#endif  // AP_SRV_CHANNELS_ENABLED
     case AUX_FUNC::RC_OVERRIDE_ENABLE:
 #if AP_CAMERA_RUNCAM_ENABLED
     case AUX_FUNC::RUNCAM_CONTROL:
@@ -830,7 +832,9 @@ void RC_Channel::init_aux_function(const AUX_FUNC ch_option, const AuxSwitchPos 
 #if HAL_LOGGING_ENABLED
     case AUX_FUNC::LOG_PAUSE:
 #endif
+#if AP_SRV_CHANNELS_ENABLED
     case AUX_FUNC::ARM_EMERGENCY_STOP:
+#endif  // AP_SRV_CHANNELS_ENABLED
 #if AP_CAMERA_ENABLED
     case AUX_FUNC::CAMERA_REC_VIDEO:
     case AUX_FUNC::CAMERA_ZOOM:
@@ -887,7 +891,9 @@ const RC_Channel::LookupTable RC_Channel::lookuptable[] = {
 #if AP_SERVORELAYEVENTS_ENABLED && AP_RELAY_ENABLED
     { AUX_FUNC::RELAY,"Relay1"},
 #endif
+#if AP_SRV_CHANNELS_ENABLED
     { AUX_FUNC::MOTOR_ESTOP,"MotorEStop"},
+#endif  // AP_SRV_CHANNELS_ENABLED
     { AUX_FUNC::MOTOR_INTERLOCK,"MotorInterlock"},
 #if AP_SERVORELAYEVENTS_ENABLED && AP_RELAY_ENABLED
     { AUX_FUNC::RELAY2,"Relay2"},
@@ -1672,6 +1678,7 @@ bool RC_Channel::do_aux_function(const AuxFuncTrigger &trigger)
     }
 #endif
 
+#if AP_SRV_CHANNELS_ENABLED
     case AUX_FUNC::MOTOR_ESTOP:
         switch (ch_flag) {
         case AuxSwitchPos::HIGH: {
@@ -1687,6 +1694,7 @@ bool RC_Channel::do_aux_function(const AuxFuncTrigger &trigger)
         }
         }
         break;
+#endif  // AP_SRV_CHANNELS_ENABLED
 
 #if HAL_VISUALODOM_ENABLED
     case AUX_FUNC::VISODOM_ALIGN:
@@ -1915,7 +1923,7 @@ bool RC_Channel::do_aux_function(const AuxFuncTrigger &trigger)
     }
 #endif
 
-#if AP_ARMING_ENABLED
+#if AP_ARMING_ENABLED && AP_SRV_CHANNELS_ENABLED
     case AUX_FUNC::ARM_EMERGENCY_STOP: {
         switch (ch_flag) {
         case AuxSwitchPos::HIGH:
@@ -1934,7 +1942,7 @@ bool RC_Channel::do_aux_function(const AuxFuncTrigger &trigger)
         }
         break;
     }
-#endif  // AP_ARMING_ENABLED
+#endif  // AP_ARMING_ENABLED && AP_SRV_CHANNELS_ENABLED
 
 #if AP_AHRS_ENABLED
     case AUX_FUNC::EKF_LANE_SWITCH:
