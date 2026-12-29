@@ -7035,6 +7035,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
                     if m is None:
                         break
                     primary = m.PI
+                dfreader.close()
                 if primary == core_index:
                     return
                 if self.get_sim_time_cached() - tstart > 10:
@@ -7054,7 +7055,10 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.assert_parameter_value("EK3_PRIMARY", 0)
 
         self.start_subtest("An IMU with no core is refused")
+        self.context_collect('STATUSTEXT')
         set_switch(1000)
+        # the switch sits on an IMU the EKF is not using, so the pilot is told
+        self.wait_statustext("EKF primary IMU0 refused", check_context=True)
         self.run_auxfunc(188, 0, want_result=mavutil.mavlink.MAV_RESULT_FAILED)
 
         self.start_subtest("Armed, a core change needs EK3_OPTIONS bit 1")
@@ -7123,6 +7127,23 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.set_parameter(fail_mask, 0)
             self.delay_sim_time(2, reason="the core to move back to IMU2's sensor")
             self.run_auxfunc(188, 2)
+
+        self.start_subtest("A core fallen back to an IMU is not chosen ahead of the core started on it")
+        self.set_parameters({
+            "EK3_IMU_MASK": 3,  # core 0 runs on IMU0 and core 1 on IMU1
+            "LOG_DISARMED": 1,
+        })
+        self.reboot_sitl()
+        self.wait_sensor_state(mavutil.mavlink.MAV_SYS_STATUS_LOGGING, True, True, True)
+        self.wait_ready_to_arm()
+        # with IMU0 failed core 0 runs on the first usable one, IMU1
+        self.set_parameters({
+            "SIM_GYR_FAIL_MSK": 1,
+            "SIM_ACC_FAIL_MSK": 1,
+        })
+        self.delay_sim_time(2, reason="core 0 to move to IMU1")
+        self.run_auxfunc(188, 1)
+        wait_primary_core(1)
 
     def AutoTuneSwitch(self):
         """Test autotune on a switch with gains being saved"""
