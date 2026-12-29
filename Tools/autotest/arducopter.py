@@ -6878,7 +6878,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.set_parameter("SIM_FLOW_OFS_X", -1.0)
         self.wait_statustext("flow vel reset", check_context=True, timeout=30)
         self.set_parameter("SIM_FLOW_OFS_X", 0)
-        self.disarm_vehicle(force=True)
+        disarm_and_wait_for_log()
         if check_resets_agree_with_range(tstep, 'XKF5', 'HAGL') == 0:
             raise NotAchievedException("no reset once the terrain estimate agreed with the range again")
 
@@ -6963,7 +6963,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.set_parameter("SIM_FLOW_OFS_X", 1.0)
         self.delay_sim_time(10, "ten times the second a recovery takes with a range")
         self.set_parameter("SIM_FLOW_OFS_X", 0)
-        self.disarm_vehicle(force=True)
+        disarm_and_wait_for_log()
         self.set_analog_rangefinder_parameters()
         if self.max_dfreader_field('XKF5', 'NI') < 100:
             raise NotAchievedException("the lockout was not reproduced with no range finder")
