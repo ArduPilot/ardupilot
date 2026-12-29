@@ -249,7 +249,9 @@ void NavEKF3_core::Log_Write_XKF5(uint64_t time_us) const
 // log XKF7: optical flow lockout recovery diagnostics
 void NavEKF3_core::Log_Write_XKF7(uint64_t time_us) const
 {
-    if (!frontend->option_is_enabled(NavEKF3::Option::AglKfForOptflow)) {
+    // the blind flow check latches flow without the AGL KF
+    const bool blindFlowCheck = (frontend->_flowQualMin > 0) && is_positive(frontend->_flowQualTime.get());
+    if (!frontend->option_is_enabled(NavEKF3::Option::AglKfForOptflow) && !blindFlowCheck) {
         return;
     }
 
