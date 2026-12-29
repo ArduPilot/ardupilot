@@ -22,6 +22,8 @@
 
 #define VTX_MAX_CHANNELS 8
 #define VTX_MAX_POWER_LEVELS 10
+// entries in the user power table, one for each position of a 6 position switch
+#define VTX_USER_POWER_LEVELS 6
 
 /*
   AP_VideoTX represents the one video transmitter (VTX) on the vehicle. It
@@ -241,6 +243,13 @@ public:
     bool update_power() const;
     // change the video power based on switch input
     void change_power(int8_t position);
+#if AP_VIDEOTX_POWER_TABLE_ENABLED
+    // the power table is used in place of the powers that change_power() has
+    bool use_power_table() const { return _power_table_enabled != 0; }
+    uint8_t get_num_power_table_levels() const;
+    static uint8_t get_power_table_level(float input, uint8_t num_levels);
+    void change_power_table_level(uint8_t level);
+#endif
     // get / set the frequency band
     void set_configured_band(uint8_t band) { set_configured_tuning(_band, band); }
     uint8_t get_configured_band() const { return _band; }
@@ -304,6 +313,7 @@ public:
 
 private:
     uint8_t find_power(uint16_t power_mw) const;
+    void set_switch_power_mw(uint16_t power);
     void set_configured_tuning(AP_Int8 &param, uint8_t value);
     bool is_tuning_taken_up() const;
     void update_configured_settings();
@@ -337,6 +347,12 @@ private:
     // another thread, and how many of them have been taken up
     uint8_t _num_selected;
     uint8_t _num_taken_up;
+
+#if AP_VIDEOTX_POWER_TABLE_ENABLED
+    // the powers that the power switch selects, 0 is pit mode and -1 is not used
+    AP_Int8 _power_table_enabled;
+    AP_Int16 _power_table[VTX_USER_POWER_LEVELS];
+#endif
 
     // vtx options
     AP_UInt16 _options;

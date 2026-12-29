@@ -46,7 +46,7 @@ const AP_Param::GroupInfo AP_VideoTX::var_info[] = {
     // @Param: POWER
     // @DisplayName: Video Transmitter Power Level
     // @Description: Video Transmitter Power Level. Different VTXs support different power levels, the power level chosen will be rounded down to the nearest supported power level
-    // @Range: 1 1000
+    // @Range: 1 32767
     AP_GROUPINFO("POWER",    2, AP_VideoTX, _power_mw, 0),
 
     // @Param: CHANNEL
@@ -80,7 +80,7 @@ const AP_Param::GroupInfo AP_VideoTX::var_info[] = {
 
     // @Param: MAX_POWER
     // @DisplayName: Video Transmitter Max Power Level
-    // @Description: Video Transmitter Maximum Power Level. Different VTXs support different power levels, this prevents the power aux switch from requesting too high a power level. The switch supports 6 power levels and the selected power will be a subdivision between 0 and this setting.
+    // @Description: Video Transmitter Maximum Power Level. Different VTXs support different power levels, this prevents the power aux switch from requesting too high a power level. The switch supports 6 power levels and the selected power will be a subdivision between 0 and this setting. The user-defined power table (VTX_PWRTBL_EN) is not limited by this.
     // @Range: 25 1000
     AP_GROUPINFO("MAX_POWER", 7, AP_VideoTX, _max_power_mw, 800),
 
@@ -91,6 +91,63 @@ const AP_Param::GroupInfo AP_VideoTX::var_info[] = {
     // @RebootRequired: True
     // @User: Advanced
     AP_GROUPINFO("TYPES", 8, AP_VideoTX, _types_allowed, uint8_t(CRSF | SmartAudio | Tramp | MSP)),
+
+#if AP_VIDEOTX_POWER_TABLE_ENABLED
+    // @Param: PWRTBL_EN
+    // @DisplayName: Enable user-defined VTX power table
+    // @Description: Enables the user-defined power table in VTX_PWRTBL1 to VTX_PWRTBL6, which replaces the built-in power levels and VTX_MAX_POWER for the VTX power aux switch. A value of -1 ignores a table entry and a 0 entry selects pit mode. The power channel's whole range (RCn_MIN to RCn_MAX) is split evenly between the used entries in slot order, so a pot or a switch can select them; a 6-position switch selects one entry per position when the channel's range is its default or calibrated to the switch. The table follows RCn_REVERSED, which the built-in power levels do not. Only transports that accept arbitrary power levels (IRC Tramp) can use levels outside the built-in list. Enabling or disabling the table, or adding or removing an entry, can change the power without the switch being moved. A new power for the selected entry is used once the switch has been moved to another entry and back, or after a reboot.
+    // @Values: 0:Disabled,1:Enabled
+    // @User: Advanced
+    AP_GROUPINFO("PWRTBL_EN", 9, AP_VideoTX, _power_table_enabled, 0),
+
+    // @Param: PWRTBL1
+    // @DisplayName: Video Transmitter Power Table Entry 1
+    // @Description: Power table entry 1 for the VTX power aux switch (RCn_OPTION = 94) when VTX_PWRTBL_EN is enabled. A value of -1 ignores this entry, 0 selects pit mode at this switch position, otherwise the power in mW.
+    // @Range: -1 32767
+    // @Units: mW
+    // @User: Advanced
+    AP_GROUPINFO("PWRTBL1", 10, AP_VideoTX, _power_table[0], -1),
+
+    // @Param: PWRTBL2
+    // @DisplayName: Video Transmitter Power Table Entry 2
+    // @Description: Power table entry 2 for the VTX power aux switch (RCn_OPTION = 94) when VTX_PWRTBL_EN is enabled. A value of -1 ignores this entry, 0 selects pit mode at this switch position, otherwise the power in mW.
+    // @Range: -1 32767
+    // @Units: mW
+    // @User: Advanced
+    AP_GROUPINFO("PWRTBL2", 11, AP_VideoTX, _power_table[1], -1),
+
+    // @Param: PWRTBL3
+    // @DisplayName: Video Transmitter Power Table Entry 3
+    // @Description: Power table entry 3 for the VTX power aux switch (RCn_OPTION = 94) when VTX_PWRTBL_EN is enabled. A value of -1 ignores this entry, 0 selects pit mode at this switch position, otherwise the power in mW.
+    // @Range: -1 32767
+    // @Units: mW
+    // @User: Advanced
+    AP_GROUPINFO("PWRTBL3", 12, AP_VideoTX, _power_table[2], -1),
+
+    // @Param: PWRTBL4
+    // @DisplayName: Video Transmitter Power Table Entry 4
+    // @Description: Power table entry 4 for the VTX power aux switch (RCn_OPTION = 94) when VTX_PWRTBL_EN is enabled. A value of -1 ignores this entry, 0 selects pit mode at this switch position, otherwise the power in mW.
+    // @Range: -1 32767
+    // @Units: mW
+    // @User: Advanced
+    AP_GROUPINFO("PWRTBL4", 13, AP_VideoTX, _power_table[3], -1),
+
+    // @Param: PWRTBL5
+    // @DisplayName: Video Transmitter Power Table Entry 5
+    // @Description: Power table entry 5 for the VTX power aux switch (RCn_OPTION = 94) when VTX_PWRTBL_EN is enabled. A value of -1 ignores this entry, 0 selects pit mode at this switch position, otherwise the power in mW.
+    // @Range: -1 32767
+    // @Units: mW
+    // @User: Advanced
+    AP_GROUPINFO("PWRTBL5", 14, AP_VideoTX, _power_table[4], -1),
+
+    // @Param: PWRTBL6
+    // @DisplayName: Video Transmitter Power Table Entry 6
+    // @Description: Power table entry 6 for the VTX power aux switch (RCn_OPTION = 94) when VTX_PWRTBL_EN is enabled. A value of -1 ignores this entry, 0 selects pit mode at this switch position, otherwise the power in mW.
+    // @Range: -1 32767
+    // @Units: mW
+    // @User: Advanced
+    AP_GROUPINFO("PWRTBL6", 15, AP_VideoTX, _power_table[5], -1),
+#endif  // AP_VIDEOTX_POWER_TABLE_ENABLED
 
     AP_GROUPEND
 };
@@ -947,7 +1004,8 @@ void AP_VideoTX::change_power(int8_t position)
     debug("looking for pos %d power level %d from %d", position, level, num_active_levels);
     uint16_t power = 0;
     for (uint8_t i = 0, j = 0; i < num_active_levels; i++, j++) {
-        while (j < VTX_MAX_POWER_LEVELS-1 && _power_levels[j].active == PowerActive::Inactive) {
+        while (j < VTX_MAX_POWER_LEVELS-1 &&
+               (_power_levels[j].active == PowerActive::Inactive || _power_levels[j].mw > _max_power_mw)) {
             j++;
         }
         if (i == level) {
@@ -961,7 +1019,50 @@ void AP_VideoTX::change_power(int8_t position)
         power = _max_power_mw;
         debug("selected power %dmw", power);
     }
+    set_switch_power_mw(power);
+}
 
+#if AP_VIDEOTX_POWER_TABLE_ENABLED
+// the number of power table entries that are used
+uint8_t AP_VideoTX::get_num_power_table_levels() const
+{
+    uint8_t num_levels = 0;
+    for (const auto &power_mw : _power_table) {
+        if (power_mw >= 0) {
+            num_levels++;
+        }
+    }
+    return num_levels;
+}
+
+// which of a number of levels an input from 0 to 1 is for, each having an
+// equal share of its range
+uint8_t AP_VideoTX::get_power_table_level(float input, uint8_t num_levels)
+{
+    if (num_levels == 0) {
+        return 0;
+    }
+    return MIN(uint8_t(constrain_float(input, 0, 1) * num_levels), num_levels - 1);
+}
+
+// change the video power to one of the used power table entries
+void AP_VideoTX::change_power_table_level(uint8_t level)
+{
+    if (!_enabled) {
+        return;
+    }
+    for (const auto &power_mw : _power_table) {
+        if (power_mw >= 0 && level-- == 0) {
+            set_switch_power_mw(power_mw);
+            return;
+        }
+    }
+}
+#endif  // AP_VIDEOTX_POWER_TABLE_ENABLED
+
+// set the power that is selected with a switch, 0 is pit mode
+void AP_VideoTX::set_switch_power_mw(uint16_t power)
+{
     if (power == 0) {
         if (!hal.util->get_soft_armed()) {    // don't allow pitmode to be entered if already armed
             set_configured_options(get_configured_options() | uint8_t(VideoOptions::VTX_PITMODE));

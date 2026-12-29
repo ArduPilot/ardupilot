@@ -126,7 +126,11 @@ char AP_Tramp::handle_response(void)
             // VTX-reported rf_power_max is unreliable, so warn on the user cap instead
             if (!_act_power_warned && cur_act_power != 0) {
                 const uint16_t user_cap = vtx.get_max_power_mw();
-                const bool over_cap = (user_cap != 0 && cur_act_power > user_cap);
+                bool over_cap = (user_cap != 0 && cur_act_power > user_cap);
+#if AP_VIDEOTX_POWER_TABLE_ENABLED
+                // the power table is used in place of the cap
+                over_cap &= !vtx.use_power_table();
+#endif
                 const bool over_request = (power != 0 && cur_act_power > power + (power / 2));
                 if (over_cap || over_request) {
                     GCS_SEND_TEXT(MAV_SEVERITY_WARNING,
