@@ -7188,6 +7188,57 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         check_lockout_after_spell("a flow dropout", "SIM_FLOW_ENABLE", 0, 1)
         check_lockout_after_spell("flow over EK3_FLOW_MAX", "EK3_FLOW_MAX", 0.5, 2.5)
 
+    def EK3_FlowLockoutOtherVelocitySource(self):
+        '''A flow axis lockout leaves alone a velocity another source is holding'''
+        self.set_parameters({
+            "SIM_FLOW_ENABLE": 1,
+            "FLOW_TYPE": 10,
+            "SIM_GPS1_ENABLE": 0,
+            "SIM_TERRAIN": 0,
+            "EK3_OPTIONS": 8,  # AglKfForOptflow
+            "EK3_SRC_OPTIONS": 1,  # FuseAllVelocities
+            "EK3_SRC2_POSXY": 0,
+            "EK3_SRC2_VELXY": 6,  # ExternalNav
+            "EK3_SRC2_POSZ": 1,
+            "EK3_SRC2_VELZ": 0,
+            "EK3_SRC2_YAW": 1,
+            "VISO_TYPE": 1,
+            "SERIAL5_PROTOCOL": 2,
+        })
+        self.configure_EKFs_to_use_optical_flow_instead_of_GPS()
+        self.set_analog_rangefinder_parameters()
+        self.customise_SITL_commandline(["--serial5=sim:vicon:"])
+        self.context_collect('STATUSTEXT')
+
+        for (what, tmask, qmin, quality) in [
+                ("VISION_POSITION_DELTA", 8, 0, 51),
+                ("VISION_SPEED_ESTIMATE", 2, 0, 51),
+                ("VISION_SPEED_ESTIMATE, poor flow", 2, 40, 10),
+        ]:
+            self.start_subtest(what)
+            self.set_parameters({
+                "SIM_VICON_TMASK": tmask,
+                "EK3_FLOW_QMIN": qmin,
+                "SIM_FLOW_QUAL": quality,
+                "SIM_FLOW_OFS_X": 0,
+            })
+            self.reboot_sitl()
+            self.wait_ready_to_arm(require_absolute=False, timeout=120)
+            self.takeoff(altitude_min=3, mode='ALT_HOLD', require_absolute=False, takeoff_throttle=1700)
+            self.delay_sim_time(5, "let the AGL KF converge before injecting the fault")
+            self.context_clear_collection('STATUSTEXT')
+            self.set_parameter("SIM_FLOW_OFS_X", 1.0)
+            self.delay_sim_time(10, "twenty times the 500 ms a lockout takes to declare")
+            for text in "flow vel reset", "too low to recover", "stopped aiding":
+                if self.statustext_in_collections(text):
+                    raise NotAchievedException("'%s' with %s holding the velocity" % (text, what))
+            # with that source gone the flow is all there is, and the lockout is recovered or latched
+            self.set_parameter("SIM_VICON_TMASK", 0)
+            self.wait_statustext("too low to recover" if qmin else "flow vel reset", check_context=True, timeout=10)
+            self.disarm_vehicle(force=True)
+            if self.max_dfreader_field('XKF5', 'NI') < 100:
+                raise NotAchievedException("no flow axis lockout was provoked")
+
     def OpticalFlowCalibration(self):
         '''test optical flow calibration'''
         ex = None
@@ -24909,6 +24960,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.EK3_PerCoreLogging,
             self.EK3_PerCoreLoggingGated,
             self.EK3_FlowAxisLockoutRecovery,
+            self.EK3_FlowLockoutOtherVelocitySource,
         ])
         return ret
 
