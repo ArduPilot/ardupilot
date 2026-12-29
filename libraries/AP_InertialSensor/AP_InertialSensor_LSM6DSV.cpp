@@ -493,6 +493,10 @@ bool AP_InertialSensor_LSM6DSV::configure_accel()
     case LSM6DSV_Type::LSM6DSK320X:
         fs_xl = LSM6DSV_CTRL8_FS_XL_16G;
         _accel_scale = LSM6DSV_ACCEL_SCALE_16G;
+#if LSM6DSV32X_ACCEL_32G_ENABLED
+        // back to the 16g limit, as an earlier attempt at initialisation may have read the part as a 32X
+        _clip_limit = (16.0f - 0.5f) * GRAVITY_MSS;
+#endif
         break;
     case LSM6DSV_Type::LSM6DSV32X:
 #if LSM6DSV32X_ACCEL_32G_ENABLED
