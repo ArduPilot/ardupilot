@@ -416,12 +416,14 @@ void AP_DroneCAN_DNA_Server::handleNodeStatus(const CanardRxTransfer& transfer, 
         msg.mode != UAVCAN_PROTOCOL_NODESTATUS_MODE_OPERATIONAL) &&
         !_ap_dronecan.option_is_set(AP_DroneCAN::Options::DNA_IGNORE_UNHEALTHY_NODE)) {
         //if node is not healthy or operational, clear resp health mask, and set fault_node_id
-        fault_node_id = transfer.source_node_id;
-        server_state = NODE_STATUS_UNHEALTHY;
+        if (server_state != DUPLICATE_NODES) {
+            fault_node_id = transfer.source_node_id;
+            server_state = NODE_STATUS_UNHEALTHY;
+        }
         node_healthy.clear(transfer.source_node_id);
     } else {
         node_healthy.set(transfer.source_node_id);
-        if (node_healthy == node_verified) {
+        if (server_state != DUPLICATE_NODES && node_healthy == node_verified) {
             server_state = HEALTHY;
         }
     }
@@ -489,9 +491,11 @@ void AP_DroneCAN_DNA_Server::handleNodeInfo(const CanardRxTransfer& transfer, co
         if (!_ap_dronecan.option_is_set(AP_DroneCAN::Options::DNA_IGNORE_DUPLICATE_NODE)) {
             /* This is a device with node_id already registered
             for another device */
-            server_state = DUPLICATE_NODES;
             fault_node_id = transfer.source_node_id;
-            memcpy(fault_node_name, rsp.name.data, sizeof(fault_node_name));
+            const size_t name_len = MIN(size_t(rsp.name.len), sizeof(fault_node_name) - 1);
+            memcpy(fault_node_name, rsp.name.data, name_len);
+            fault_node_name[name_len] = '\0';
+            server_state = DUPLICATE_NODES;
         }
     } else {
         //Verify as well
