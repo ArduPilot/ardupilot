@@ -4576,7 +4576,8 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         for (esr_bit, es_bit) in mapped_bits:
             if before.flags & esr_bit:
                 want |= es_bit
-        if es.flags != want:
+        # ESTIMATOR_ACCEL_ERROR has no EKF_STATUS_REPORT equivalent:
+        if (es.flags & ~mavutil.mavlink.ESTIMATOR_ACCEL_ERROR) != want:
             raise NotAchievedException(
                 f"ESTIMATOR_STATUS.flags={es.flags} want={want} (EKF_STATUS_REPORT.flags={before.flags})")
 
@@ -4603,6 +4604,8 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         es = self.assert_estimator_status_matches_ekf_status_report()
         if es.flags & mavutil.mavlink.ESTIMATOR_UNINITIALIZED:
             raise NotAchievedException("Estimator reported uninitialised")
+        if es.flags & mavutil.mavlink.ESTIMATOR_ACCEL_ERROR:
+            raise NotAchievedException("Estimator reported bad accelerometer data")
         # only EKF3 supplies position accuracies (e.g. not under
         # --force-ahrs-type=2):
         if self.get_parameter("AHRS_EKF_TYPE") == 3:
@@ -4630,7 +4633,33 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.context_pop()
         self.wait_ekf_flags(0, mavutil.mavlink.EKF_GPS_GLITCHING, timeout=60)
         self.assert_estimator_status_matches_ekf_status_report()
-        self.do_RTL()
+
+        if self.get_parameter("AHRS_EKF_TYPE") != 3:
+            # only EKF3 reports bad accelerometer data (EKF2 detects
+            # it, but does not export it)
+            self.do_RTL()
+            return
+
+        self.start_subtest("Bad accelerometer data is reported")
+        self.context_push()
+        # an accelerometer bias like the one high vibration causes:
+        self.set_parameters({
+            'SIM_ACC1_BIAS_Z': 2,
+            'SIM_ACC2_BIAS_Z': 2,
+            'SIM_ACC3_BIAS_Z': 2,
+        })
+        self.assert_receive_message(
+            'ESTIMATOR_STATUS',
+            condition=f'ESTIMATOR_STATUS.flags & {mavutil.mavlink.ESTIMATOR_ACCEL_ERROR}',
+            timeout=30,
+            verbose=True,
+        )
+        self.change_mode("LAND")
+        self.wait_altitude(-5, 2, timeout=50, relative=True)
+        self.disarm_vehicle(force=True)
+        # revert the bias and reboot to restore EKF health:
+        self.context_pop()
+        self.reboot_sitl()
 
     def EstimatorUninitialisedLatched(self):
         '''check the uninitialised flags stay clear once the EKF has been healthy'''
