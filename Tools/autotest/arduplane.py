@@ -4165,6 +4165,29 @@ return update()
         '''Test VectorNav EAHRS support'''
         self.fly_external_AHRS("VectorNav", 1)
 
+    def VectorNavVN100EstimatorStatus(self):
+        '''check a VN-100, which supplies no variances, sends ESTIMATOR_STATUS'''
+        # see fly_external_AHRS for the reduced speedup:
+        self.context_set_speedup(2)
+        self.customise_SITL_commandline(["--serial4=sim:VectorNav_VN100"])
+        self.set_parameters({
+            "EAHRS_TYPE": 1,
+            "SERIAL4_PROTOCOL": 36,
+            "SERIAL4_BAUD": 230400,
+            "AHRS_EKF_TYPE": 11,
+        })
+        self.reboot_sitl()
+        self.set_message_rate_hz('ESTIMATOR_STATUS', 5)
+        m = self.assert_receive_message(
+            'ESTIMATOR_STATUS',
+            condition=f'ESTIMATOR_STATUS.flags & {mavutil.mavlink.ESTIMATOR_ATTITUDE}',
+            timeout=60,
+            verbose=True,
+        )
+        for field in 'vel_ratio', 'pos_horiz_ratio', 'pos_vert_ratio', 'mag_ratio', 'hagl_ratio', 'tas_ratio':
+            if not math.isnan(getattr(m, field)):
+                raise NotAchievedException(f"Expected NaN {field} from external AHRS, got {m}")
+
     def MicroStrainEAHRS5(self):
         '''Test MicroStrain EAHRS series 5 support'''
         self.fly_external_AHRS("MicroStrain5", 2)
@@ -18181,6 +18204,7 @@ return update, 200
             self.SIMCompare,
             self.Replay,
             self.VectorNavEAHRS,
+            self.VectorNavVN100EstimatorStatus,
             self.MicroStrainEAHRS5,
             self.MicroStrainEAHRS7,
             self.EKF_STATUS_REPORT,
