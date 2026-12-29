@@ -180,6 +180,13 @@ protected:
         bool pitmode;
         bool valid;
     } _vtx_pushed;
+    // what the VTX last reported that it is on or was last given, for when
+    // the configured channel is not used. The frequency is 0 if not known
+    struct {
+        uint8_t band;
+        uint8_t channel;
+        uint16_t freq_mhz;
+    } _vtx_tuning;
     // last raw MSP_SET_VTX_CONFIG frame reported by the air unit, to ignore
     // duplicate periodic resends without clobbering FC-side changes
     struct {
@@ -276,6 +283,7 @@ private:
     // helpers operating on the AP::vtx() singleton, applying a betaflight-style
     // MSP_SET_VTX_CONFIG / MSP_SET_VTXTABLE_POWERLEVEL onto the configured VTX
     void msp_vtx_set_band_and_channel(uint8_t band, uint8_t channel);
+    void msp_vtx_get_tuning(uint8_t &band, uint8_t &channel, uint16_t &freq_mhz) const;
     void msp_vtx_set_frequency(uint16_t freq_mhz);
     uint16_t msp_vtx_power_mw_for_index(uint8_t index) const;
     uint8_t msp_vtx_get_power_index() const;

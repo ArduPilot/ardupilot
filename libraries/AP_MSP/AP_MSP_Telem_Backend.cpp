@@ -1256,11 +1256,18 @@ void AP_MSP_Telem_Backend::msp_vtx_set_frequency(uint16_t freq_mhz)
 {
     AP_VideoTX& vtx = AP::vtx();
     vtx.set_configured_frequency_mhz(freq_mhz);
+    if (AP_VideoTX::get_frequency_mhz(vtx.get_configured_band(), vtx.get_configured_channel()) == freq_mhz) {
+        // another band may have it too
+        return;
+    }
     AP_VideoTX::VideoBand band;
     uint8_t channel;
     if (AP_VideoTX::get_band_and_channel(freq_mhz, band, channel)) {
         vtx.set_configured_band(uint8_t(band));
         vtx.set_configured_channel(channel);
+    } else if (AP_VideoTX::is_user_channel(vtx.get_configured_band(), vtx.get_configured_channel())) {
+        // the VTX is to be moved to the channel's own frequency
+        vtx.set_configured_frequency_mhz(AP_VideoTX::get_frequency_mhz(vtx.get_configured_band(), vtx.get_configured_channel()));
     }
 }
 
@@ -1268,9 +1275,30 @@ void AP_MSP_Telem_Backend::msp_vtx_set_frequency(uint16_t freq_mhz)
 void AP_MSP_Telem_Backend::msp_vtx_set_band_and_channel(uint8_t band, uint8_t channel)
 {
     AP_VideoTX& vtx = AP::vtx();
+    const uint16_t freq_mhz = AP_VideoTX::get_frequency_mhz(band, channel);
+    if (freq_mhz == 0) {
+        // there is no such channel
+        return;
+    }
     vtx.set_configured_band(band);
     vtx.set_configured_channel(channel);
-    vtx.set_configured_frequency_mhz(AP_VideoTX::get_frequency_mhz(band, channel));
+    vtx.set_configured_frequency_mhz(freq_mhz);
+}
+
+// the configured band, channel and frequency, or the ones the VTX was last on
+// if the configured channel is one that is not used
+void AP_MSP_Telem_Backend::msp_vtx_get_tuning(uint8_t &band, uint8_t &channel, uint16_t &freq_mhz) const
+{
+    const AP_VideoTX& vtx = AP::vtx();
+    band = vtx.get_configured_band();
+    channel = vtx.get_configured_channel();
+    // not VTX_FREQ, which does not follow a change of band or channel here
+    freq_mhz = AP_VideoTX::get_frequency_mhz(band, channel);
+    if (freq_mhz == 0 && _vtx_tuning.freq_mhz != 0) {
+        band = _vtx_tuning.band;
+        channel = _vtx_tuning.channel;
+        freq_mhz = _vtx_tuning.freq_mhz;
+    }
 }
 
 MSPCommandResult AP_MSP_Telem_Backend::msp_process_in_vtx_config(sbuf_t *src, sbuf_t *dst)
@@ -1408,12 +1436,29 @@ MSPCommandResult AP_MSP_Telem_Backend::msp_process_in_vtx_config(sbuf_t *src, sb
     } else if (!was_received || changed) {
         vtx.announce_vtx_settings();
     }
+    // what the VTX is on, which is not what is configured if the user has given
+    // the channel another frequency or has it not used
+    uint8_t band = in_band;
+    uint8_t channel = in_channel;
+    uint16_t freq_mhz = AP_VideoTX::get_vtx_frequency_mhz(band, channel);
+    if (!has_band_chan) {
+        band = vtx.get_configured_band();
+        channel = vtx.get_configured_channel();
+        freq_mhz = AP_VideoTX::get_frequency_mhz(band, channel);
+        if (freq_mhz == 0 || AP_VideoTX::is_user_channel(band, channel)) {
+            freq_mhz = in_freq_mhz;
+        }
+    }
+    const uint16_t vtx_freq_mhz = has_band_chan ? freq_mhz : in_freq_mhz;
+    if (vtx_freq_mhz != 0) {
+        _vtx_tuning = { band, channel, vtx_freq_mhz };
+    }
     // seed the push snapshot with the VTX's own values so we only push once the
     // user actually changes something, not immediately after the handshake
     _vtx_pushed = {
-        vtx.get_configured_band(),
-        vtx.get_configured_channel(),
-        vtx.get_configured_frequency_mhz(),
+        band,
+        channel,
+        freq_mhz,
         vtx.get_configured_power_mw(),
         vtx.get_configured_pitmode(),
         true
@@ -1434,9 +1479,14 @@ bool AP_MSP_Telem_Backend::vtx_should_push_config()
         return false;
     }
 
-    const uint8_t band = vtx.get_configured_band();
-    const uint8_t channel = vtx.get_configured_channel();
-    const uint16_t freq_mhz = vtx.get_configured_frequency_mhz();
+    uint8_t band;
+    uint8_t channel;
+    uint16_t freq_mhz;
+    msp_vtx_get_tuning(band, channel, freq_mhz);
+    if (freq_mhz == 0) {
+        // there is no frequency to give it
+        return false;
+    }
     const uint16_t power_mw = vtx.get_configured_power_mw();
     const bool pitmode = vtx.get_configured_pitmode();
 
@@ -1470,6 +1520,18 @@ MSPCommandResult AP_MSP_Telem_Backend::msp_process_out_vtx_config(sbuf_t *src, s
         return MSP_RESULT_ERROR;
     }
 
+    uint8_t band;
+    uint8_t channel;
+    uint16_t freq_mhz;
+    msp_vtx_get_tuning(band, channel, freq_mhz);
+    if (freq_mhz != 0) {
+        _vtx_tuning = { band, channel, freq_mhz };
+    }
+    // it is given as a frequency if that is not what the VTX has for the
+    // channel, or if the user set it
+    const bool use_freq = freq_mhz == 0 || AP_VideoTX::is_user_channel(band, channel) ||
+                          freq_mhz != AP_VideoTX::get_vtx_frequency_mhz(band, channel);
+
     // band/channel are one based on the wire (band == 0 means raw frequency),
     // zero based internally
     const uint8_t VTXDEV_MSP = 5;   // betaflight vtxDevType_e
@@ -1494,16 +1556,16 @@ MSPCommandResult AP_MSP_Telem_Backend::msp_process_out_vtx_config(sbuf_t *src, s
         // the user may change VTX_CHANNEL without VTX_FREQ, and a stale frequency
         // would contradict the band/channel a betaflight-style VTX keys off
         .type = VTXDEV_MSP,
-        .band = uint8_t(vtx.get_configured_band() + 1),
-        .channel = uint8_t(vtx.get_configured_channel() + 1),
+        .band = use_freq ? uint8_t(0) : uint8_t(band + 1),
+        .channel = uint8_t(channel + 1),
         .power = msp_vtx_get_power_index(),
         .pitmode = vtx.get_configured_pitmode(),
-        .freq = AP_VideoTX::get_frequency_mhz(vtx.get_configured_band(), vtx.get_configured_channel()),
+        .freq = freq_mhz,
         // report not-ready until the VTX has uploaded its own config: the HDZero
         // air unit is the MSP master and only runs that handshake against a
         // betaflight FC (FC_VARIANT) that is not yet configured. Once it has
         // pushed its config to us we report ready so it honours our config pushes
-        .deviceIsReady = _vtx_config_received ? uint8_t(1) : uint8_t(0),
+        .deviceIsReady = (_vtx_config_received && freq_mhz != 0) ? uint8_t(1) : uint8_t(0),
         .table = 0,
         .table_bands = 0,
         .table_channels = 0,
