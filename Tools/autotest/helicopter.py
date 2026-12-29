@@ -1423,6 +1423,41 @@ class AutoTestHelicopter(AutoTestCopter):
         self.arm_motors_with_rc_input()
         self.disarm_vehicle()
 
+    def LandedModeChange(self):
+        '''mode changes on the ground must not clear land-complete'''
+        # heli-quad has a landed collective (0.40) above the old non-takeoff
+        # threshold of hover collective / 2
+        self.customise_SITL_commandline(
+            [],
+            defaults_filepath=self.model_defaults_filepath('heli-quad'),
+            model="heli-quad:@ROMFS/models/heliquad.json",
+            wipe=True,
+        )
+        self.context_set_message_rate_hz(
+            id=mavutil.mavlink.MAVLINK_MSG_ID_EXTENDED_SYS_STATE, rate_hz=10)
+
+        self.change_mode('ALT_HOLD')
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.progress("Raising rotor speed")
+        self.set_rc(8, 2000)
+        self.delay_sim_time(self.get_parameter("H_RSC_RAMP_TIME") +
+                            self.get_parameter("H_RSC_RUNUP_TIME") + 10,
+                            reason="rotor ramp and runup")
+
+        for mode in 'LOITER', 'GUIDED':
+            self.change_mode(mode)
+            self.delay_sim_time(1, reason="landed state to update")
+            self.drain_mav()
+            self.assert_extended_sys_state(
+                vtol_state=mavutil.mavlink.MAV_VTOL_STATE_MC,
+                landed_state=mavutil.mavlink.MAV_LANDED_STATE_ON_GROUND)
+
+        # takeoff is refused if the vehicle thinks it is already flying
+        self.run_cmd(mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, p7=5)
+        self.wait_altitude(4, 6, relative=True, timeout=60)
+        self.do_RTL()
+
     def tests(self):
         '''return list of all tests'''
         ret = vehicle_test_suite.TestSuite.tests(self)
@@ -1446,6 +1481,7 @@ class AutoTestHelicopter(AutoTestCopter):
             self.AutoTune,
             self.DDFPTail,
             self.DDVPTail,
+            self.LandedModeChange,
             self.HeliQuad,
             self.HeliQuadFlip,
             self.HeliQuadInvertedFlight,
