@@ -109,18 +109,6 @@ namespace SITL {
 StateSpace::StateSpace(const char *frame_str) :
     Aircraft(frame_str)
 {
-
-    
-    if (strstr(frame_str, "statespace-heli")) {
-        frame_type = HELI_FRAME;
-
-    } else if (strstr(frame_str, "statespace-multi")) {
-        frame_type = MULTI_FRAME;
-
-    } else {
-        AP_HAL::panic("statespace frame not specified");
-    }
-
     const char *colon = strchr(frame_str, ':');
     size_t slen = strlen(frame_str);
     if (colon != nullptr && slen > 5 && strcmp(&frame_str[slen-5], ".json") == 0) {
@@ -136,12 +124,10 @@ StateSpace::StateSpace(const char *frame_str) :
 }
 
 /*
-  update the helicopter simulation by one time step
+  update the simulation by one time step
  */
 void StateSpace::update(const struct sitl_input &input)
 {
-
-    static uint64_t last_calc_us;
     uint64_t now_us = AP_HAL::micros64();
     float dt = 0.0f;
     if (last_calc_us != 0) {
@@ -152,220 +138,17 @@ void StateSpace::update(const struct sitl_input &input)
     // get wind vector setup
     update_wind(input);
 
+    // turn the servo outputs into the inputs of the state space model
+    ControlInputs controls;
+    get_control_inputs(input, controls);
+
+    Log_Write_SimData(controls.pitch, controls.roll, controls.collective, controls.yaw);
+
+    apply_time_delays(controls, dt);
+
+    // run the state space model; this sets accel_body
     Vector3f rot_accel;
-
-    switch (frame_type) {
-        case HELI_FRAME: {
-            if (model.coll_max - model.coll_min > 0.0f) {
-                hover_coll = (model.coll_hover - model.coll_min) / (model.coll_max - model.coll_min);
-            }
-            float servos_raw[32];
-            float swash_roll = (input.servos[0]-1000) / 1000.0f;
-            float swash_pitch = (input.servos[1]-1000) / 1000.0f;
-            float swash_coll = (input.servos[2]-1000) / 1000.0f;
-            float tail_rotor = (input.servos[3] - 1000) / 1000.0f;
-            float rsc = constrain_float((input.servos[7]-1000) / 1000.0f, 0, 1);
-
-            // the factor of 0.9 comes from the swashplate factor for pitch and roll
-            // roll command
-            servos_raw[0] = (2.0f * swash_roll - 1.0f) / 0.9f;
-            // pitch command
-            servos_raw[1] = (2.0f * swash_pitch - 1.0f) / 0.9f;
-            // collective adjusted for coll_min(1460) to coll_max(1740) as 0 to 1 with 1500 being zero thrust
-            servos_raw[2] = swash_coll;
-            // yaw command
-            // scale factor of 1.25 is used because default servo range is 1100-1900
-            servos_raw[3]  = (2.0f * tail_rotor - 1.0f) * 1.25f;  // yaw
-
-            Log_Write_SimData(servos_raw[1], servos_raw[0], servos_raw[2], servos_raw[3]);
-
-            // this adds time delay for roll and pitch inputs
-            if ((uint16_t)model.time_delay_rp == 0 || is_zero(dt)) {
-                for (uint8_t i = 0; i < 2; i++) {
-                _servos_delayed_rp[i] = servos_raw[i];
-                    }
-            } else if (servos_stored_buffer == nullptr) {
-                    uint16_t buffer_size = constrain_int16((uint16_t)model.time_delay_rp, 1, 100) * 0.001f / dt;
-                    servos_stored_buffer = new ObjectBuffer<servos_stored>(buffer_size);
-                    while (servos_stored_buffer->space() != 0) {
-                        push_to_buffer_rp(servos_raw);
-                    }
-                    for (uint8_t i = 0; i < 2; i++) {
-                        _servos_delayed_rp[i] = servos_raw[i];
-                    }
-            } else {
-                    pull_from_buffer_rp(_servos_delayed_rp);
-                    push_to_buffer_rp(servos_raw);
-            }
-
-            // this adds time delay for throttle inputs
-            if ((uint16_t)model.time_delay_col == 0 || is_zero(dt)) {
-                _servo_delayed_col = servos_raw[2];
-            } else if (servo_stored_col_buffer == nullptr) {
-                    uint16_t buffer_size = constrain_int16((uint16_t)model.time_delay_col, 1, 100) * 0.001f / dt;
-                    servo_stored_col_buffer = new ObjectBuffer<servo_stored>(buffer_size);
-                    while (servo_stored_col_buffer->space() != 0) {
-                        push_to_buffer_col(servos_raw);
-                    }
-                    _servo_delayed_col = servos_raw[2];
-            } else {
-                    pull_from_buffer_col(_servo_delayed_col);
-                    push_to_buffer_col(servos_raw);
-            }
-
-            // this adds time delay for pedal inputs
-            if ((uint16_t)model.time_delay_ped == 0 || is_zero(dt)) {
-                _servo_delayed_ped = servos_raw[3];
-            } else if (servo_stored_ped_buffer == nullptr) {
-                    uint16_t buffer_size = constrain_int16((uint16_t)model.time_delay_ped, 1, 100) * 0.001f / dt;
-                    servo_stored_ped_buffer = new ObjectBuffer<servo_stored>(buffer_size);
-                    while (servo_stored_ped_buffer->space() != 0) {
-                        push_to_buffer_ped(servos_raw);
-                    }
-                    _servo_delayed_ped = servos_raw[3];
-            } else {
-                    pull_from_buffer_ped(_servo_delayed_ped);
-                    push_to_buffer_ped(servos_raw);
-            }
-
-            // calculated motors class inputs from delayed servo_out for state space model input
-            float _roll_in = _servos_delayed_rp[0];  // roll
-            float _pitch_in = _servos_delayed_rp[1];  //pitch
-            float _coll_in = _servo_delayed_col;  // throttle
-            float _yaw_in  = _servo_delayed_ped;  // yaw
-
-            // determine RPM
-            rpm[0] = update_rpm(rpm[0], rsc, model.nominal_rpm, dt);
-
-            // Calculate rotor tip path plane angle
-            Vector2f ctrl_pos = Vector2f(_roll_in, _pitch_in);
-            update_rotor_dynamics(gyro, ctrl_pos, _tpp_angle, dt);
-
-            // rotational acceleration, in rad/s/s, in body frame
-            rot_accel.x = _tpp_angle.x * model.Lb1s + model.Lu * velocity_air_bf.x + model.Lv * velocity_air_bf.y + model.Llon * _pitch_in + model.Llat * _roll_in + model.Lq * gyro.y + model.Lp * gyro.x + model.Lr * gyro.z;
-            rot_accel.y = _tpp_angle.y * model.Ma1s + model.Mu * velocity_air_bf.x + model.Mv * velocity_air_bf.y + model.Mlon * _pitch_in + model.Mlat * _roll_in + model.Mq * gyro.y + model.Mp * gyro.x;
-            rot_accel.z = model.Nv * velocity_air_bf.y + model.Nr * gyro.z + sq(rpm[0]/model.nominal_rpm) * model.Nped * _yaw_in + model.Nw * velocity_air_bf.z + sq(rpm[0]/model.nominal_rpm) * model.Ncol * (_coll_in - hover_coll);
-
-            float lateral_y_thrust = model.Yb1s * _tpp_angle.x + model.Yv * velocity_air_bf.y + model.Yp * gyro.x + model.Yr * gyro.z - model.hover_lean * 0.01745 * GRAVITY_MSS + model.Ylat * _roll_in;
-            float lateral_x_thrust = model.Xa1s * _tpp_angle.y + model.Xu * velocity_air_bf.x + model.Xlon * _pitch_in;
-            float vertical_thrust = (model.Zcol * (_coll_in - hover_coll) - GRAVITY_MSS) * sq(rpm[0]/model.nominal_rpm) + velocity_air_bf.z * model.Zw;
-            accel_body = Vector3f(lateral_x_thrust, lateral_y_thrust, vertical_thrust);
-
-            break;
-        }
-
-        case MULTI_FRAME: {
-
-            float servos_raw[32];
-            float servos_adj[32];
-            // A scale factor has to be used to make the motors class inputs match the calculated inputs from the servos.
-            float servo_sf = 1.0;
-            servos_adj[0]= (input.servos[0] - 1000) * servo_sf + 1000;
-            servos_adj[1]= (input.servos[1] - 1000) * servo_sf + 1000;
-            servos_adj[2]= (input.servos[2] - 1000) * servo_sf + 1000;
-            servos_adj[3]= (input.servos[3] - 1000) * servo_sf + 1000;
-
-            // this section turns the servo outputs into the motors class inputs in PWM
-            // it uses the frame quad/plus
-            // roll, pitch, and yaw scale is 1000-2000 with 1000 being -1 and 2000 being +1
-            // throttle scale is 1000-2000 with 1000 being 0 and 2000 being +1
-            servos_raw[0] = (servos_adj[1] - servos_adj[0]) * 0.001f;
-            servos_raw[1] = (servos_adj[2] - servos_adj[3]) * 0.001f;
-            servos_raw[2] = (servos_adj[0] + servos_adj[1] + servos_adj[2] + servos_adj[3]) * 0.00025f - 1.0f;
-            servos_raw[3] = ((servos_adj[0] + servos_adj[1]) * 0.5f - (servos_adj[2] + servos_adj[3]) * 0.5f) * 0.001f;
-
-            Log_Write_SimData(servos_raw[1], servos_raw[0], servos_raw[2], servos_raw[3]);
-
-            // this adds time delay for roll and pitch inputs
-            if ((uint16_t)model.time_delay_rp == 0 || is_zero(dt)) {
-                for (uint8_t i = 0; i < 2; i++) {
-                _servos_delayed_rp[i] = servos_raw[i];
-                    }
-            } else if (servos_stored_buffer == nullptr) {
-                    uint16_t buffer_size = constrain_int16((uint16_t)model.time_delay_rp, 1, 100) * 0.001f / dt;
-                    servos_stored_buffer = new ObjectBuffer<servos_stored>(buffer_size);
-                    while (servos_stored_buffer->space() != 0) {
-                        push_to_buffer_rp(servos_raw);
-                    }
-                    for (uint8_t i = 0; i < 2; i++) {
-                        _servos_delayed_rp[i] = servos_raw[i];
-                    }
-            } else {
-                    pull_from_buffer_rp(_servos_delayed_rp);
-                    push_to_buffer_rp(servos_raw);
-            }
-
-            // this adds time delay for throttle inputs
-            if ((uint16_t)model.time_delay_col == 0 || is_zero(dt)) {
-                _servo_delayed_col = servos_raw[2];
-            } else if (servo_stored_col_buffer == nullptr) {
-                    uint16_t buffer_size = constrain_int16((uint16_t)model.time_delay_col, 1, 100) * 0.001f / dt;
-                    servo_stored_col_buffer = new ObjectBuffer<servo_stored>(buffer_size);
-                    while (servo_stored_col_buffer->space() != 0) {
-                        push_to_buffer_col(servos_raw);
-                    }
-                    _servo_delayed_col = servos_raw[2];
-            } else {
-                    pull_from_buffer_col(_servo_delayed_col);
-                    push_to_buffer_col(servos_raw);
-            }
-
-            // this adds time delay for pedal inputs
-            if ((uint16_t)model.time_delay_ped == 0 || is_zero(dt)) {
-                _servo_delayed_ped = servos_raw[3];
-            } else if (servo_stored_ped_buffer == nullptr) {
-                    uint16_t buffer_size = constrain_int16((uint16_t)model.time_delay_ped, 1, 100) * 0.001f / dt;
-                    servo_stored_ped_buffer = new ObjectBuffer<servo_stored>(buffer_size);
-                    while (servo_stored_ped_buffer->space() != 0) {
-                        push_to_buffer_ped(servos_raw);
-                    }
-                    _servo_delayed_ped = servos_raw[3];
-            } else {
-                    pull_from_buffer_ped(_servo_delayed_ped);
-                    push_to_buffer_ped(servos_raw);
-            }
-
-            // calculated motors class inputs from delayed servo_out for state space model input
-            float _roll_in = _servos_delayed_rp[0];  // roll
-            float _pitch_in = _servos_delayed_rp[1];  //pitch
-            float _throttle_in = _servo_delayed_col;  // throttle
-            float _yaw_in  = _servo_delayed_ped;  // yaw
-
-            if (is_zero(_throttle_in)) {
-            _pitch_in = 0;
-            _roll_in = 0;
-            _yaw_in = 0;
-            }
-
-            static float Dlonlag;
-            static float Dlatlag;
-            static float Dcollag;
-            static float Dpedlag;
-
-            // rotational acceleration (in rad/s/s?) in body frame
-            rot_accel.x = (model.Lv)*(velocity_air_bf.y)+(model.Llat)*(Dlatlag)+(model.Lp)*(gyro.x);
-            rot_accel.y = (model.Mu)*(velocity_air_bf.x)+(model.Mlon)*(Dlonlag)+(model.Mq)*(gyro.y);
-            rot_accel.z = (model.Nr)*(gyro.z)+((model.Nped)-(model.Lag*model.Lead))*(Dpedlag)+(model.Lag*model.Lead)*(_yaw_in);
-
-            float lateral_y_thrust = (model.Yv)*(velocity_air_bf.y)+(model.Ylat)*(Dlatlag);
-            float lateral_x_thrust = (model.Xu)*(velocity_air_bf.x)+(model.Xlon)*Dlonlag;
-            float thrust = model.Zcol * (Dcollag - model.thr_hover) - GRAVITY_MSS + (model.Zw * velocity_air_bf.z);
-            accel_body = Vector3f(lateral_x_thrust, lateral_y_thrust, thrust);
-
-            float Dlatlag_dot = (-model.Lag)*(Dlatlag)+(model.Lag)*(_roll_in);
-            float Dlonlag_dot = (-model.Lag)*(Dlonlag)+(model.Lag)*(_pitch_in);
-            float Dcollag_dot = (-model.Lag)*(Dcollag)+(model.Lag)*(_throttle_in);
-            float Dpedlag_dot = (-model.Lag)*(Dpedlag)+(model.Lag)*(_yaw_in);
-
-            Dlonlag += Dlonlag_dot * dt;
-            Dlatlag += Dlatlag_dot * dt;
-            Dcollag += Dcollag_dot * dt;
-            Dpedlag += Dpedlag_dot * dt;
-
-            break;
-        }
-    }
-
+    calculate_forces(input, controls, dt, rot_accel);
 
     update_dynamics(rot_accel);
     update_external_payload(input);
@@ -378,7 +161,185 @@ void StateSpace::update(const struct sitl_input &input)
     update_mag_field_bf();
 }
 
-void StateSpace::update_rotor_dynamics(Vector3f gyros, Vector2f ctrl_pos, Vector2f &tpp_angle, float dt)
+// replace the control inputs with those from the model's time delays ago
+void StateSpace::apply_time_delays(ControlInputs &controls, float dt)
+{
+    // this adds time delay for roll and pitch inputs
+    if ((uint16_t)model.time_delay_rp == 0 || is_zero(dt)) {
+        _servos_delayed_rp[0] = controls.roll;
+        _servos_delayed_rp[1] = controls.pitch;
+    } else if (servos_stored_buffer == nullptr) {
+        uint16_t buffer_size = constrain_int16((uint16_t)model.time_delay_rp, 1, 100) * 0.001f / dt;
+        servos_stored_buffer = NEW_NOTHROW ObjectBuffer<servos_stored>(buffer_size);
+        while (servos_stored_buffer->space() != 0) {
+            push_to_buffer_rp(controls);
+        }
+        _servos_delayed_rp[0] = controls.roll;
+        _servos_delayed_rp[1] = controls.pitch;
+    } else {
+        pull_from_buffer_rp(_servos_delayed_rp);
+        push_to_buffer_rp(controls);
+    }
+
+    // this adds time delay for collective/throttle inputs
+    if ((uint16_t)model.time_delay_col == 0 || is_zero(dt)) {
+        _servo_delayed_col = controls.collective;
+    } else if (servo_stored_col_buffer == nullptr) {
+        uint16_t buffer_size = constrain_int16((uint16_t)model.time_delay_col, 1, 100) * 0.001f / dt;
+        servo_stored_col_buffer = NEW_NOTHROW ObjectBuffer<servo_stored>(buffer_size);
+        while (servo_stored_col_buffer->space() != 0) {
+            push_to_buffer_col(controls);
+        }
+        _servo_delayed_col = controls.collective;
+    } else {
+        pull_from_buffer_col(_servo_delayed_col);
+        push_to_buffer_col(controls);
+    }
+
+    // this adds time delay for pedal inputs
+    if ((uint16_t)model.time_delay_ped == 0 || is_zero(dt)) {
+        _servo_delayed_ped = controls.yaw;
+    } else if (servo_stored_ped_buffer == nullptr) {
+        uint16_t buffer_size = constrain_int16((uint16_t)model.time_delay_ped, 1, 100) * 0.001f / dt;
+        servo_stored_ped_buffer = NEW_NOTHROW ObjectBuffer<servo_stored>(buffer_size);
+        while (servo_stored_ped_buffer->space() != 0) {
+            push_to_buffer_ped(controls);
+        }
+        _servo_delayed_ped = controls.yaw;
+    } else {
+        pull_from_buffer_ped(_servo_delayed_ped);
+        push_to_buffer_ped(controls);
+    }
+
+    controls.roll = _servos_delayed_rp[0];
+    controls.pitch = _servos_delayed_rp[1];
+    controls.collective = _servo_delayed_col;
+    controls.yaw = _servo_delayed_ped;
+}
+
+// helicopter model; the base class has loaded the model by the time
+// the parameters are checked here
+StateSpace_Heli::StateSpace_Heli(const char *frame_str) :
+    StateSpace(frame_str)
+{
+    if (model.nominal_rpm <= 0.0f) {
+        AP_HAL::panic("Invalid nominal_rpm for heli frame: %s", frame_str);
+    }
+
+    if (model.tf <= 0.0f) {
+        AP_HAL::panic("Invalid flapping time constant for heli frame: %s", frame_str);
+    }
+
+    if (model.coll_max - model.coll_min > 0.0f) {
+        hover_coll = (model.coll_hover - model.coll_min) / (model.coll_max - model.coll_min);
+    }
+}
+
+// turn the swashplate and tail servo outputs into control inputs
+void StateSpace_Heli::get_control_inputs(const struct sitl_input &input, ControlInputs &controls)
+{
+    float swash_roll = (input.servos[0]-1000) / 1000.0f;
+    float swash_pitch = (input.servos[1]-1000) / 1000.0f;
+    float swash_coll = (input.servos[2]-1000) / 1000.0f;
+    float tail_rotor = (input.servos[3] - 1000) / 1000.0f;
+
+    // the factor of 0.9 comes from the swashplate factor for pitch and roll
+    // roll command
+    controls.roll = (2.0f * swash_roll - 1.0f) / 0.9f;
+    // pitch command
+    controls.pitch = (2.0f * swash_pitch - 1.0f) / 0.9f;
+    // collective adjusted for coll_min(1460) to coll_max(1740) as 0 to 1 with 1500 being zero thrust
+    controls.collective = swash_coll;
+    // yaw command
+    // scale factor of 1.25 is used because default servo range is 1100-1900
+    controls.yaw  = (2.0f * tail_rotor - 1.0f) * 1.25f;  // yaw
+}
+
+// run the helicopter equations of motion, setting accel_body and rot_accel
+void StateSpace_Heli::calculate_forces(const struct sitl_input &input, const ControlInputs &controls, float dt, Vector3f &rot_accel)
+{
+    const float _roll_in = controls.roll;
+    const float _pitch_in = controls.pitch;
+    const float _coll_in = controls.collective;
+    const float _yaw_in = controls.yaw;
+
+    // determine RPM
+    float rsc = constrain_float((input.servos[7]-1000) / 1000.0f, 0, 1);
+    rpm[0] = update_rpm(rpm[0], rsc, model.nominal_rpm, dt);
+
+    // Calculate rotor tip path plane angle
+    Vector2f ctrl_pos = Vector2f(_roll_in, _pitch_in);
+    update_rotor_dynamics(gyro, ctrl_pos, _tpp_angle, dt);
+
+    // rotational acceleration, in rad/s/s, in body frame
+    rot_accel.x = _tpp_angle.x * model.Lb1s + model.Lu * velocity_air_bf.x + model.Lv * velocity_air_bf.y + model.Llon * _pitch_in + model.Llat * _roll_in + model.Lq * gyro.y + model.Lp * gyro.x + model.Lr * gyro.z;
+    rot_accel.y = _tpp_angle.y * model.Ma1s + model.Mu * velocity_air_bf.x + model.Mv * velocity_air_bf.y + model.Mlon * _pitch_in + model.Mlat * _roll_in + model.Mq * gyro.y + model.Mp * gyro.x;
+    rot_accel.z = model.Nv * velocity_air_bf.y + model.Nr * gyro.z + sq(rpm[0]/model.nominal_rpm) * model.Nped * _yaw_in + model.Nw * velocity_air_bf.z + sq(rpm[0]/model.nominal_rpm) * model.Ncol * (_coll_in - hover_coll);
+
+    float lateral_y_thrust = model.Yb1s * _tpp_angle.x + model.Yv * velocity_air_bf.y + model.Yp * gyro.x + model.Yr * gyro.z - model.hover_lean * 0.01745 * GRAVITY_MSS + model.Ylat * _roll_in;
+    float lateral_x_thrust = model.Xa1s * _tpp_angle.y + model.Xu * velocity_air_bf.x + model.Xlon * _pitch_in;
+    float vertical_thrust = (model.Zcol * (_coll_in - hover_coll) - GRAVITY_MSS) * sq(rpm[0]/model.nominal_rpm) + velocity_air_bf.z * model.Zw;
+    accel_body = Vector3f(lateral_x_thrust, lateral_y_thrust, vertical_thrust);
+}
+
+// turn the motor outputs into control inputs
+void StateSpace_Multi::get_control_inputs(const struct sitl_input &input, ControlInputs &controls)
+{
+    float servos_adj[4];
+    // A scale factor has to be used to make the motors class inputs match the calculated inputs from the servos.
+    float servo_sf = 1.0;
+    servos_adj[0]= (input.servos[0] - 1000) * servo_sf + 1000;
+    servos_adj[1]= (input.servos[1] - 1000) * servo_sf + 1000;
+    servos_adj[2]= (input.servos[2] - 1000) * servo_sf + 1000;
+    servos_adj[3]= (input.servos[3] - 1000) * servo_sf + 1000;
+
+    // this section turns the servo outputs into the motors class inputs in PWM
+    // it uses the frame quad/plus
+    // roll, pitch, and yaw scale is 1000-2000 with 1000 being -1 and 2000 being +1
+    // throttle scale is 1000-2000 with 1000 being 0 and 2000 being +1
+    controls.roll = (servos_adj[1] - servos_adj[0]) * 0.001f;
+    controls.pitch = (servos_adj[2] - servos_adj[3]) * 0.001f;
+    controls.collective = (servos_adj[0] + servos_adj[1] + servos_adj[2] + servos_adj[3]) * 0.00025f - 1.0f;
+    controls.yaw = ((servos_adj[0] + servos_adj[1]) * 0.5f - (servos_adj[2] + servos_adj[3]) * 0.5f) * 0.001f;
+}
+
+// run the multirotor equations of motion, setting accel_body and rot_accel
+void StateSpace_Multi::calculate_forces(const struct sitl_input &input, const ControlInputs &controls, float dt, Vector3f &rot_accel)
+{
+    float _roll_in = controls.roll;
+    float _pitch_in = controls.pitch;
+    const float _throttle_in = controls.collective;
+    float _yaw_in = controls.yaw;
+
+    if (is_zero(_throttle_in)) {
+        _pitch_in = 0;
+        _roll_in = 0;
+        _yaw_in = 0;
+    }
+
+    // rotational acceleration (in rad/s/s?) in body frame
+    rot_accel.x = (model.Lv)*(velocity_air_bf.y)+(model.Llat)*(Dlatlag)+(model.Lp)*(gyro.x);
+    rot_accel.y = (model.Mu)*(velocity_air_bf.x)+(model.Mlon)*(Dlonlag)+(model.Mq)*(gyro.y);
+    rot_accel.z = (model.Nr)*(gyro.z)+((model.Nped)-(model.Lag*model.Lead))*(Dpedlag)+(model.Lag*model.Lead)*(_yaw_in);
+
+    float lateral_y_thrust = (model.Yv)*(velocity_air_bf.y)+(model.Ylat)*(Dlatlag);
+    float lateral_x_thrust = (model.Xu)*(velocity_air_bf.x)+(model.Xlon)*Dlonlag;
+    float thrust = model.Zcol * (Dcollag - model.thr_hover) - GRAVITY_MSS + (model.Zw * velocity_air_bf.z);
+    accel_body = Vector3f(lateral_x_thrust, lateral_y_thrust, thrust);
+
+    float Dlatlag_dot = (-model.Lag)*(Dlatlag)+(model.Lag)*(_roll_in);
+    float Dlonlag_dot = (-model.Lag)*(Dlonlag)+(model.Lag)*(_pitch_in);
+    float Dcollag_dot = (-model.Lag)*(Dcollag)+(model.Lag)*(_throttle_in);
+    float Dpedlag_dot = (-model.Lag)*(Dpedlag)+(model.Lag)*(_yaw_in);
+
+    Dlonlag += Dlonlag_dot * dt;
+    Dlatlag += Dlatlag_dot * dt;
+    Dcollag += Dcollag_dot * dt;
+    Dpedlag += Dpedlag_dot * dt;
+}
+
+// update the rotor tip path plane angle from the body rates and cyclic inputs
+void StateSpace_Heli::update_rotor_dynamics(Vector3f gyros, Vector2f ctrl_pos, Vector2f &tpp_angle, float dt)
 {
 
     float tf_inv = 1.0f/model.tf;
@@ -391,10 +352,9 @@ void StateSpace::update_rotor_dynamics(Vector3f gyros, Vector2f ctrl_pos, Vector
 
 }
 
-float StateSpace::update_rpm(float curr_rpm, float throttle, float nom_rpm, float dt)
+// ramp the rotor speed towards that commanded by the throttle
+float StateSpace_Heli::update_rpm(float curr_rpm, float throttle, float nom_rpm, float dt)
 {
-    static float rotor_runup_output;
-    static uint8_t motor_status;
     if (throttle > 0.25) {
         motor_status = 3; // throttle unlimited
     } else if (motor_status == 3 && throttle <= 0.25 && throttle > 0.15) {
@@ -431,18 +391,18 @@ float StateSpace::update_rpm(float curr_rpm, float throttle, float nom_rpm, floa
 }
 
 // push servo input to buffer
-void StateSpace::push_to_buffer_rp(const float servos_input[16])
+void StateSpace::push_to_buffer_rp(const ControlInputs &controls)
 {
     servos_stored sample;
-    sample.servo1 = servos_input[0];
-    sample.servo2 = servos_input[1];
+    sample.servo1 = controls.roll;
+    sample.servo2 = controls.pitch;
 
     servos_stored_buffer->push(sample);
 
 }
 
 // pull servo delay from buffer
-void StateSpace::pull_from_buffer_rp(float servos_delayed[3])
+void StateSpace::pull_from_buffer_rp(float servos_delayed[2])
 {
     servos_stored sample;
     if (!servos_stored_buffer->pop(sample)) {
@@ -455,10 +415,10 @@ void StateSpace::pull_from_buffer_rp(float servos_delayed[3])
 }
 
 // push servo input to buffer COL
-void StateSpace::push_to_buffer_col(const float servos_input[16])
+void StateSpace::push_to_buffer_col(const ControlInputs &controls)
 {
     servo_stored sample;
-    sample.servo = servos_input[2];
+    sample.servo = controls.collective;
 
     servo_stored_col_buffer->push(sample);
 
@@ -477,10 +437,10 @@ void StateSpace::pull_from_buffer_col(float &servo_delayed)
 }
 
 // push servo input to buffer PED
-void StateSpace::push_to_buffer_ped(const float servos_input[16])
+void StateSpace::push_to_buffer_ped(const ControlInputs &controls)
 {
     servo_stored sample;
-    sample.servo = servos_input[3];
+    sample.servo = controls.yaw;
 
     servo_stored_ped_buffer->push(sample);
 
@@ -600,14 +560,6 @@ void StateSpace::load_frame_params(const char *model_json)
     }
 
     delete obj;
-
-    if (frame_type == HELI_FRAME && model.nominal_rpm <= 0.0f) {
-        AP_HAL::panic("Invalid nominal_rpm for heli frame: %s", model_json);
-    }
-
-    if (frame_type == HELI_FRAME && model.tf <= 0.0f) {
-        AP_HAL::panic("Invalid flapping time constant for heli frame: %s", model_json);
-    }
 
     ::printf("Loaded model params from %s\n", fname);
     free(fname);

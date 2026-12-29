@@ -25,7 +25,8 @@
 namespace SITL {
 
 /*
-  a State Space dynamics model simulator
+  a State Space dynamics model simulator.  This holds everything common
+  to the vehicle types; the subclasses supply the equations of motion.
  */
 class StateSpace : public Aircraft {
 public:
@@ -34,21 +35,28 @@ public:
     /* update model by one time step */
     void update(const struct sitl_input &input) override;
 
-    /* static object creator */
-    static Aircraft *create(const char *frame_str) {
-        return NEW_NOTHROW StateSpace(frame_str);
-    }
-
 protected:
 
-enum frame_types {
-    HELI_FRAME,
-    MULTI_FRAME,
-} frame_type = MULTI_FRAME;
+    // inputs to the state space model
+    struct ControlInputs {
+        float roll;
+        float pitch;
+        float collective;  // throttle on a multirotor
+        float yaw;
+    };
 
-    void update_rotor_dynamics(Vector3f gyros, Vector2f ctrl_pos, Vector2f &tpp_angle, float dt);
-    float update_rpm(float curr_rpm, float throttle, float nom_rpm, float dt);
+    // turn servo outputs into control inputs
+    virtual void get_control_inputs(const struct sitl_input &input, ControlInputs &controls) = 0;
+
+    // run the equations of motion; must set accel_body and rot_accel (rad/s/s, body frame)
+    virtual void calculate_forces(const struct sitl_input &input, const ControlInputs &controls, float dt, Vector3f &rot_accel) = 0;
+
+private:
+
+    void apply_time_delays(ControlInputs &controls, float dt);
     void Log_Write_SimData(float dlong, float dlat, float dthr, float dped);
+
+    uint64_t last_calc_us;
 
     struct servos_stored {
         float servo1;
@@ -56,7 +64,7 @@ enum frame_types {
     };
     float _servos_delayed_rp[2];
     ObjectBuffer<servos_stored> *servos_stored_buffer;
-    void push_to_buffer_rp(const float servos_input[16]);
+    void push_to_buffer_rp(const ControlInputs &controls);
     void pull_from_buffer_rp(float servos_delayed_rp[2]);
 
     struct servo_stored {
@@ -65,17 +73,19 @@ enum frame_types {
     // PED
     float _servo_delayed_ped;
     ObjectBuffer<servo_stored> *servo_stored_ped_buffer;
-    void push_to_buffer_ped(const float servos_input[16]);
+    void push_to_buffer_ped(const ControlInputs &controls);
     void pull_from_buffer_ped(float &servo_delayed);
 
     // COL
     float _servo_delayed_col;
     ObjectBuffer<servo_stored> *servo_stored_col_buffer;
-    void push_to_buffer_col(const float servos_input[16]);
+    void push_to_buffer_col(const ControlInputs &controls);
     void pull_from_buffer_col(float &servo_delayed);
 
     void load_frame_params(const char *model_json);
     void parse_float(AP_JSON::value val, const char* label, float &param);
+
+protected:
 
     const struct Model {
 
@@ -131,15 +141,58 @@ enum frame_types {
     } default_model;
 
     struct Model model;
+};
+
+/*
+  a helicopter State Space model
+ */
+class StateSpace_Heli : public StateSpace {
+public:
+    StateSpace_Heli(const char *frame_str);
+
+    /* static object creator */
+    static Aircraft *create(const char *frame_str) {
+        return NEW_NOTHROW StateSpace_Heli(frame_str);
+    }
+
+protected:
+    void get_control_inputs(const struct sitl_input &input, ControlInputs &controls) override;
+    void calculate_forces(const struct sitl_input &input, const ControlInputs &controls, float dt, Vector3f &rot_accel) override;
 
 private:
-    // input data
+    void update_rotor_dynamics(Vector3f gyros, Vector2f ctrl_pos, Vector2f &tpp_angle, float dt);
+    float update_rpm(float curr_rpm, float throttle, float nom_rpm, float dt);
+
     float hover_coll = 0.5f;
-
-
-    // variables
     Vector2f _tpp_angle;
 
+    // rotor speed state
+    float rotor_runup_output;
+    uint8_t motor_status;
+};
+
+/*
+  a multirotor State Space model
+ */
+class StateSpace_Multi : public StateSpace {
+public:
+    using StateSpace::StateSpace;
+
+    /* static object creator */
+    static Aircraft *create(const char *frame_str) {
+        return NEW_NOTHROW StateSpace_Multi(frame_str);
+    }
+
+protected:
+    void get_control_inputs(const struct sitl_input &input, ControlInputs &controls) override;
+    void calculate_forces(const struct sitl_input &input, const ControlInputs &controls, float dt, Vector3f &rot_accel) override;
+
+private:
+    // control inputs lagged by the motor response
+    float Dlonlag;
+    float Dlatlag;
+    float Dcollag;
+    float Dpedlag;
 };
 
 } // namespace SITL
