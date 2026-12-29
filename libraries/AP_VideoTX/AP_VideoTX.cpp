@@ -32,6 +32,11 @@ static constexpr uint8_t VTX_MAX_OPTIONS_ATTEMPTS = 60;
 // requests in a row without an answer after which the VTX may have been
 // powered off. Some do not answer every request
 static constexpr uint8_t VTX_MAX_LOST_REQUESTS = 3;
+#if AP_VIDEOTX_TABLE_ENABLED
+// a user band's channel is not used if it is outside of these
+static constexpr int16_t VTX_MIN_USER_FREQUENCY_MHZ = 1000;
+static constexpr int16_t VTX_MAX_USER_FREQUENCY_MHZ = 6000;
+#endif
 
 AP_VideoTX *AP_VideoTX::singleton;
 
@@ -60,7 +65,7 @@ const AP_Param::GroupInfo AP_VideoTX::var_info[] = {
     // @DisplayName: Video Transmitter Band
     // @Description: Video Transmitter Band
     // @User: Standard
-    // @Values: 0:Band A,1:Band B,2:Band E,3:Airwave,4:RaceBand,5:Low RaceBand,6:1G3 Band A,7:1G3 Band B,8:Band X,9:3G3 Band A,10:3G3 Band B
+    // @Values: 0:Band A,1:Band B,2:Band E,3:Airwave,4:RaceBand,5:Low RaceBand,6:1G3 Band A,7:1G3 Band B,8:Band X,9:3G3 Band A,10:3G3 Band B,11:User Band 1,12:User Band 2
     AP_GROUPINFO("BAND",  4, AP_VideoTX, _band, 0),
 
     // @Param: FREQ
@@ -149,6 +154,16 @@ const AP_Param::GroupInfo AP_VideoTX::var_info[] = {
     AP_GROUPINFO("PWRTBL6", 15, AP_VideoTX, _power_table[5], -1),
 #endif  // AP_VIDEOTX_POWER_TABLE_ENABLED
 
+#if AP_VIDEOTX_TABLE_ENABLED
+    // @Group: BND1_
+    // @Path: AP_VideoTX_UserBand.cpp
+    AP_SUBGROUPINFO(_user_bands[0], "BND1_", 16, AP_VideoTX, AP_VideoTX::UserBand),
+
+    // @Group: BND2_
+    // @Path: AP_VideoTX_UserBand.cpp
+    AP_SUBGROUPINFO(_user_bands[1], "BND2_", 17, AP_VideoTX, AP_VideoTX::UserBand),
+#endif  // AP_VIDEOTX_TABLE_ENABLED
+
     AP_GROUPEND
 };
 
@@ -161,7 +176,11 @@ const AP_Param::GroupInfo AP_VideoTX::var_info[] = {
 
 extern const AP_HAL::HAL& hal;
 
-const char * AP_VideoTX::band_names[] = {"A","B","E","F","R","L","1G3_A","1G3_B","X","3G3_A","3G3_B"};
+const char * AP_VideoTX::band_names[] = {"A","B","E","F","R","L","1G3_A","1G3_B","X","3G3_A","3G3_B",
+#if AP_VIDEOTX_TABLE_ENABLED
+                                         "Y","Z",
+#endif
+                                        };
 
 const uint16_t AP_VideoTX::VIDEO_CHANNELS[AP_VideoTX::MAX_BANDS][VTX_MAX_CHANNELS] =
 {
@@ -246,14 +265,46 @@ bool AP_VideoTX::init(void)
 
 uint16_t AP_VideoTX::get_frequency_mhz(uint8_t band, uint8_t channel)
 {
-    return (band < MAX_BANDS && channel < VTX_MAX_CHANNELS) ? VIDEO_CHANNELS[band][channel] : 0;
+#if AP_VIDEOTX_TABLE_ENABLED
+    const int16_t user_frequency = get_user_frequency_mhz(band, channel);
+    if (user_frequency != 0) {
+        // a VTX is never sent one that is not plausible, as SmartAudio takes
+        // some of the bits to be flags
+        return (user_frequency >= VTX_MIN_USER_FREQUENCY_MHZ && user_frequency <= VTX_MAX_USER_FREQUENCY_MHZ) ? user_frequency : 0;
+    }
+#endif
+    return get_vtx_frequency_mhz(band, channel);
 }
+
+#if AP_VIDEOTX_TABLE_ENABLED
+// what the user bands have for a channel, 0 if it is not set in them. The last
+// one wins if both replace the same band
+NOINLINE int16_t AP_VideoTX::get_user_frequency_mhz(uint8_t band, uint8_t channel)
+{
+    if (singleton == nullptr || channel >= VTX_MAX_CHANNELS) {
+        return 0;
+    }
+    for (int8_t i = NUM_USER_BANDS - 1; i >= 0; i--) {
+        const auto &user_band = singleton->_user_bands[i];
+        const int8_t replace = user_band.replace;
+        const uint8_t user_index = (replace >= 0 && replace < MAX_BANDS) ? replace : MAX_BANDS + i;
+        if (user_index == band && user_band.frequency_mhz[channel] != 0) {
+            return user_band.frequency_mhz[channel];
+        }
+    }
+    return 0;
+}
+#endif  // AP_VIDEOTX_TABLE_ENABLED
 
 bool AP_VideoTX::get_band_and_channel(uint16_t freq, VideoBand& band, uint8_t& channel)
 {
-    for (uint8_t i = 0; i < AP_VideoTX::MAX_BANDS; i++) {
+    if (freq == 0) {
+        // a channel that is not used
+        return false;
+    }
+    for (uint8_t i = 0; i < NUM_BANDS; i++) {
         for (uint8_t j = 0; j < VTX_MAX_CHANNELS; j++) {
-            if (VIDEO_CHANNELS[i][j] == freq) {
+            if (get_frequency_mhz(i, j) == freq) {
                 band = VideoBand(i);
                 channel = j;
                 return true;
@@ -609,6 +660,12 @@ void AP_VideoTX::set_configured_tuning(AP_Int8 &param, uint8_t value)
 
 bool AP_VideoTX::is_tuning_taken_up() const
 {
+#if AP_VIDEOTX_TABLE_ENABLED
+    // the channel may have been given another frequency
+    if (_tuning_frequency_mhz != get_frequency_mhz(_band, _channel)) {
+        return false;
+    }
+#endif
     return _tuning_index == uint8_t(_band * VTX_MAX_CHANNELS + _channel) && _num_selected == _num_taken_up;
 }
 
@@ -624,17 +681,27 @@ void AP_VideoTX::update_configured_settings()
     const uint8_t num_selected = _num_selected;
     uint8_t band = _band;
     uint8_t channel = _channel;
-    const bool channel_changed = _tuning_index != uint8_t(band * VTX_MAX_CHANNELS + channel) || _num_taken_up != num_selected;
+    uint16_t channel_frequency_mhz = get_frequency_mhz(band, channel);
+    bool channel_changed = _tuning_index != uint8_t(band * VTX_MAX_CHANNELS + channel) || _num_taken_up != num_selected;
+#if AP_VIDEOTX_TABLE_ENABLED
+    // a channel that is given another frequency stays selected, even if
+    // another band has the old one
+    channel_changed |= _tuning_frequency_mhz != channel_frequency_mhz;
+#endif
     _num_taken_up = num_selected;
-    if (channel_changed || frequency_mhz != get_frequency_mhz(band, channel)) {
+    if (channel_changed || frequency_mhz != channel_frequency_mhz) {
         VideoBand frequency_band;
         if (!channel_changed && get_band_and_channel(frequency_mhz, frequency_band, channel)) {
             band = frequency_band;
+            channel_frequency_mhz = frequency_mhz;
             _band.set_and_save(band);
             _channel.set_and_save(channel);
         }
         _tuning_index = band * VTX_MAX_CHANNELS + channel;
-        _frequency_mhz.set_and_save_ifchanged(get_frequency_mhz(band, channel));
+#if AP_VIDEOTX_TABLE_ENABLED
+        _tuning_frequency_mhz = channel_frequency_mhz;
+#endif
+        _frequency_mhz.set_and_save_ifchanged(channel_frequency_mhz);
         _attempts[uint8_t(Change::TUNING)] = 0;
 
         if (_defaults_set && _frequency_mhz == _current_frequency) {
@@ -877,7 +944,7 @@ void AP_VideoTX::set_pitmode(bool pitmode)
 // record the band and channel that the VTX is on
 void AP_VideoTX::set_band_and_channel(uint8_t band, uint8_t channel)
 {
-    const uint16_t frequency_mhz = get_frequency_mhz(band, channel);
+    const uint16_t frequency_mhz = get_vtx_frequency_mhz(band, channel);
     if (frequency_mhz != 0) {
         _current_band = band;
         _current_channel = channel;
@@ -934,9 +1001,8 @@ bool AP_VideoTX::set_defaults()
             if (get_band_and_channel(_current_frequency, band, channel)) {
                 _current_band = band;
                 _current_channel = channel;
-            } else {
-                _current_frequency = calced_freq;
             }
+            // one that no band has is kept, so that the VTX is moved from it
         } else {
             _current_frequency = calced_freq;
         }
@@ -961,6 +1027,9 @@ bool AP_VideoTX::set_defaults()
         _band.set_and_save(_current_band);
         _channel.set_and_save(_current_channel);
     }
+#if AP_VIDEOTX_TABLE_ENABLED
+    _tuning_frequency_mhz = get_frequency_mhz(_band, _channel);
+#endif
     update_configured_settings();
 
     _defaults_set = true;
@@ -980,7 +1049,7 @@ void AP_VideoTX::announce_vtx_settings() const
     const uint8_t band = refused ? _current_band : _band.get();
     const uint8_t channel = refused ? _current_channel : _channel.get();
     GCS_SEND_TEXT(MAV_SEVERITY_INFO, "VTX: %s%d %dMHz, PWR: %dmW",
-        band < MAX_BANDS ? band_names[band] : "?", channel + 1, refused ? _current_frequency : _frequency_mhz.get(),
+        band < NUM_BANDS ? band_names[band] : "?", channel + 1, refused ? _current_frequency : _frequency_mhz.get(),
         has_option(VideoOptions::VTX_PITMODE) ? 0 : get_configured_power_mw());
 #endif
 }

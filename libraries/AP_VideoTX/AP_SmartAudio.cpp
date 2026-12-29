@@ -181,7 +181,7 @@ bool AP_SmartAudio::send_change()
     case AP_VideoTX::Change::TUNING: {
         debug("update frequency");
         const uint8_t channel = vtx.get_configured_band() * VTX_MAX_CHANNELS + vtx.get_configured_channel();
-        bool use_set_freq = _vtx_use_set_freq;
+        bool use_set_freq = _vtx_use_set_freq || AP_VideoTX::is_user_channel(channel / VTX_MAX_CHANNELS, channel % VTX_MAX_CHANNELS);
         if (!use_set_freq && channel == _vtx_channel) {
             // it is on a frequency, and this is the channel that it had before
             // that. An AKK TX3000AC ignores being set to it, so use both by turns
