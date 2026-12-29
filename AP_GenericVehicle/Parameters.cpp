@@ -26,6 +26,12 @@ const AP_Param::Info AP_GenericVehicle::var_info[] = {
     GSCALAR(log_bitmask,    "LOG_BITMASK",          65535),
 #endif
 
+#if AP_INERTIALSENSOR_ENABLED
+    // @Group: INS
+    // @Path: ../libraries/AP_InertialSensor/AP_InertialSensor.cpp
+    GOBJECT(ins,                    "INS",  AP_InertialSensor),
+#endif  // AP_INERTIALSENSOR_ENABLED
+
     AP_VAREND
 };
 

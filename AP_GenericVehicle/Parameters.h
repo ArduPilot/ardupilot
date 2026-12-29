@@ -30,6 +30,7 @@ public:
 #if HAL_LOGGING_ENABLED
         k_param_log_bitmask = 4,
 #endif
+        k_param_ins = 9,
     };
 
     AP_Int16 format_version;

@@ -30,6 +30,7 @@ AP_GenericVehicle::AP_GenericVehicle()
 }
 
 #if AP_SCHEDULER_ENABLED
+#define SCHED_TASK(func, rate_hz, max_time_micros, priority) SCHED_TASK_CLASS(AP_GenericVehicle, &genericvehicle, func, rate_hz, max_time_micros, priority)
 #define FAST_TASK(func) FAST_TASK_CLASS(AP_GenericVehicle, &genericvehicle, func)
 const AP_Scheduler::Task AP_GenericVehicle::scheduler_tasks[] {
 #if AP_INERTIALSENSOR_ENABLED
@@ -42,6 +43,9 @@ const AP_Scheduler::Task AP_GenericVehicle::scheduler_tasks[] {
     SCHED_TASK_CLASS(GCS,            (GCS*)&genericvehicle._gcs,       update_receive,   300,  500,  57),
     SCHED_TASK_CLASS(GCS,            (GCS*)&genericvehicle._gcs,       update_send,      300,  750,  60),
 #endif  // HAL_GCS_ENABLED
+#if AP_INERTIALSENSOR_ENABLED
+    SCHED_TASK_CLASS(AP_InertialSensor, &genericvehicle.ins,      periodic,          50,   50, 141),
+#endif  // AP_INERTIALSENSOR_ENABLED
 };
 void AP_GenericVehicle::get_scheduler_tasks(const AP_Scheduler::Task *&tasks, uint8_t &task_count, uint32_t &log_bit) {
     tasks = scheduler_tasks;
