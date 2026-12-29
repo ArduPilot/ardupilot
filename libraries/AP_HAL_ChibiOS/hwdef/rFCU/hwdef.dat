@@ -6,7 +6,9 @@ AUTOBUILD_TARGETS None
 # MCU class and specific type
 MCU STM32H7xx STM32H743xx
 
-DEFAULTGPIO OUTPUT LOW PULLDOWN
+# disabled as it has no effect after the MCU line. Moving it before MCU would
+# change the state of all unlisted pins, so must be tested on hardware
+#DEFAULTGPIO OUTPUT LOW PULLDOWN
 
 # crystal frequency
 OSCILLATOR_HZ 16000000

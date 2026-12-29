@@ -133,7 +133,9 @@ PC9  TIM8_CH4  TIM8 PWM(8) GPIO(57)
 PC13 VBUS INPUT OPENDRAIN
 
 # default to all pins low to avoid ESD issues
-DEFAULTGPIO OUTPUT LOW PULLDOWN
+# disabled as it has no effect after the MCU line. Moving it before MCU would
+# change the state of all unlisted pins, so must be tested on hardware
+#DEFAULTGPIO OUTPUT LOW PULLDOWN
 
 #################################################
 ###                 DEVICES                   ###

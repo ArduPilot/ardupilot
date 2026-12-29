@@ -28,7 +28,9 @@ define DEFAULT_SERIAL5_PROTOCOL SerialProtocol_MAVLink2
 define DEFAULT_SERIAL8_PROTOCOL SerialProtocol_RCIN
 
 # default to all pins low to avoid ESD issues
-DEFAULTGPIO OUTPUT LOW PULLDOWN
+# disabled as it has no effect after the MCU line. Moving it before MCU would
+# change the state of all unlisted pins, so must be tested on hardware
+#DEFAULTGPIO OUTPUT LOW PULLDOWN
 
 # USB
 PA11 OTG_FS_DM OTG1

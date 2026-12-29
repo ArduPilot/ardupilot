@@ -26,7 +26,9 @@ define HAL_STORAGE_SIZE 32768
 STORAGE_FLASH_PAGE 14
 
 # default to all pins low to avoid ESD issues
-DEFAULTGPIO OUTPUT LOW PULLDOWN
+# disabled as it has no effect after the MCU line. Moving it before MCU would
+# change the state of all unlisted pins, so must be tested on hardware
+#DEFAULTGPIO OUTPUT LOW PULLDOWN
 
 # SERIALn matches silkscreen UART numbers (U1/U2/U3/U4/U6/U7/U8).
 # EMPTY reserves SERIAL5 so GPS is SERIAL8 and ESC telem is SERIAL7.
