@@ -46,6 +46,9 @@ const AP_Scheduler::Task AP_GenericVehicle::scheduler_tasks[] {
     SCHED_TASK_CLASS(GCS,            (GCS*)&genericvehicle._gcs,       update_receive,   300,  500,  57),
     SCHED_TASK_CLASS(GCS,            (GCS*)&genericvehicle._gcs,       update_send,      300,  750,  60),
 #endif  // HAL_GCS_ENABLED
+#if AP_BATTERY_ENABLED
+    SCHED_TASK_CLASS(AP_BattMonitor, &genericvehicle.battery,   read,              10, 300, 66),
+#endif  // AP_BATTERY_ENABLED
 #if AP_INERTIALSENSOR_ENABLED
     SCHED_TASK_CLASS(AP_InertialSensor, &genericvehicle.ins,      periodic,          50,   50, 141),
 #endif  // AP_INERTIALSENSOR_ENABLED
@@ -59,6 +62,10 @@ void AP_GenericVehicle::get_scheduler_tasks(const AP_Scheduler::Task *&tasks, ui
 
 void AP_GenericVehicle::init_ardupilot()
 {
+#if AP_BATTERY_ENABLED
+    battery.init();
+#endif
+
 #if AP_BARO_ENABLED
     barometer.init();
 #endif

@@ -50,6 +50,12 @@ const AP_Param::Info AP_GenericVehicle::var_info[] = {
     GOBJECT(compass,                "COMPASS_", Compass),
 #endif  // AP_COMPASS_ENABLED
 
+#if AP_BATTERY_ENABLED
+    // @Group: BATT
+    // @Path: ../libraries/AP_BattMonitor/AP_BattMonitor.cpp
+    GOBJECT(battery,                "BATT", AP_BattMonitor),
+#endif  // AP_BATTERY_ENABLED
+
     AP_VAREND
 };
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <AP_BattMonitor/AP_BattMonitor.h>
 #include <AP_Vehicle/AP_Vehicle.h>
 
 #include "Parameters.h"
@@ -35,6 +36,14 @@ public:
     // GCS selection
     GCS_GenericVehicle _gcs; // avoid using this; use gcs()
     GCS_GenericVehicle &gcs() { return _gcs; }
+#endif
+
+#if AP_BATTERY_ENABLED
+    // there are no failsafe actions, but the library calls the handler
+    void handle_battery_failsafe(const char *type_str, const int8_t action) {}
+    AP_BattMonitor battery{UINT32_MAX,  // logged if any bit in LOG_BITMASK is set
+                           FUNCTOR_BIND_MEMBER(&AP_GenericVehicle::handle_battery_failsafe, void, const char*, const int8_t),
+                           nullptr};
 #endif
 
 protected:

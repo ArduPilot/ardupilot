@@ -34,6 +34,7 @@ public:
         k_param_NavEKF2 = 11,
         k_param_NavEKF3 = 12,
         k_param_compass = 15,
+        k_param_battery = 16,
     };
 
     AP_Int16 format_version;
