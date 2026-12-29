@@ -195,7 +195,7 @@ void NavEKF3_core::writeOptFlowMeas(const uint8_t rawFlowQuality, const Vector2f
     // restart. Checked first, so every sample breaks or extends the run: the quality 0 samples a dropout
     // gives are dropped below, and so is a sample inside the sensor interval
     if (flowVelResetUnhealthy) {
-        const int16_t releaseQuality = MIN(frontend->_flowQualMin + frontend->_flowQualMin / 10, 255);
+        const int16_t releaseQuality = MIN(frontend->_flowQualMin + (frontend->_flowQualMin + 9) / 10, 255);
         if ((rawFlowQuality < releaseQuality) || (imuSampleTime_ms - flowMeaTime_ms > 500)) {
             flowQualRecoverStart_ms = 0;
         } else if (flowQualRecoverStart_ms == 0) {
