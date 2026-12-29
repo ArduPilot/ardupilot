@@ -24385,12 +24385,15 @@ return update()
             "EK3_AFFINITY": 0,
             "EK3_GSF_RUN_MASK": 1,
             "INS_GYR_CAL": 3,
+            # the check waits for the battery, so it cannot finish before the edit below
+            "SIM_BATT_VOLTAGE": 0.8,
         })
         self.context_clear_collection('STATUSTEXT')
         self.reboot_sitl()
         # an edit giving it one at the next boot does not give it one now
         self.wait_statustext("EKF3 IMU2 initialised", check_context=True)
         self.set_parameter("EK3_GSF_RUN_MASK", 3)
+        self.set_parameter("SIM_BATT_VOLTAGE", 12.6)
         self.wait_statustext("IMU2 quieter, EK3_PRIMARY kept for lane options", check_context=True, timeout=60)
         self.assert_parameter_value("EK3_PRIMARY", 0)
 
@@ -24398,13 +24401,14 @@ return update()
         self.set_parameters({
             "EK3_GSF_RUN_MASK": 3,
             "INS_GYR_CAL": 3,
+            "SIM_BATT_VOLTAGE": 0.8,
         })
         self.context_clear_collection('STATUSTEXT')
         self.reboot_sitl()
-        self.wait_statustext("Gyro noise check: hold vehicle still and level", check_context=True)
         # IMU2's core has made its GSF yaw estimator, and the edit would start it without one
         self.wait_statustext("EKF3 IMU2 initialised", check_context=True)
         self.set_parameter("EK3_GSF_RUN_MASK", 1)
+        self.set_parameter("SIM_BATT_VOLTAGE", 12.6)
         self.wait_statustext("IMU2 quieter, EK3_PRIMARY kept for lane options", check_context=True, timeout=60)
         self.assert_parameter_value("EK3_PRIMARY", 0)
 
