@@ -50,7 +50,7 @@ bool RCOutput::dshot_send_command(pwm_group& group, uint8_t command, uint8_t cha
     TOGGLE_PIN_DEBUG(81);
 #endif
     // first make sure we have the DMA channel before anything else
-#if AP_HAL_SHARED_DMA_ENABLED
+#if AP_HAL_SHARED_DMA_FOR_DSHOT_ENABLED
     osalDbgAssert(!group.dma_handle->is_locked(), "DMA handle is already locked");
     group.dma_handle->lock();
 #endif
