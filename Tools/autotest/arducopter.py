@@ -6741,7 +6741,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.configure_EKFs_to_use_optical_flow_instead_of_GPS()
         self.set_analog_rangefinder_parameters()
 
-        def fly_with_stuck_flow_axis(options, qmin=0, quality=51, inject=True):
+        def fly_with_stuck_flow_axis(options, qmin=0, quality=51, inject=True, max_height=float('inf')):
             self.set_parameters({"EK3_OPTIONS": options, "SIM_FLOW_OFS_X": 0,
                                  "EK3_FLOW_QMIN": qmin, "SIM_FLOW_QUAL": quality})
             self.reboot_sitl()
@@ -6749,6 +6749,9 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             # ALT_HOLD leaves horizontal position uncontrolled, so nothing fights the estimate
             self.takeoff(altitude_min=3, mode='ALT_HOLD', require_absolute=False, takeoff_throttle=1700)
             self.delay_sim_time(5, "let the AGL KF converge before injecting the fault")
+            height = self.assert_receive_message('DISTANCE_SENSOR').current_distance * 0.01
+            if height > max_height:
+                raise NotAchievedException("hover at %.1f m, over the %.1f m this needs" % (height, max_height))
             if inject:
                 self.set_parameter("SIM_FLOW_OFS_X", 1.0)
 
@@ -7129,7 +7132,8 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         def check_lockout_after_spell(what, name, spell_value, normal_value):
             self.start_subtest("After %s: a lockout still takes 500 ms to declare" % what)
             self.context_clear_collection('STATUSTEXT')
-            fly_with_stuck_flow_axis(8, inject=False)  # AglKfForOptflow
+            # a hover near FLOW_ALT_MIN's limit could not be put below it
+            fly_with_stuck_flow_axis(8, inject=False, max_height=4.5)  # AglKfForOptflow
             self.send_set_parameter(name, spell_value, add_to_context=True)
             self.send_set_parameter("SIM_FLOW_OFS_X", 1.0)
             self.delay_sim_time(1.5, what)
@@ -7179,7 +7183,8 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             if delay_s > 1.0:
                 raise NotAchievedException("reset %.2f s after %s, a lockout was recovered late" % (delay_s, what))
 
-        check_lockout_after_spell("a dip below FLOW_ALT_MIN", "FLOW_ALT_MIN", 10, 0)
+        # FLOW_ALT_MIN is limited to 5 m, over the 3 m hover
+        check_lockout_after_spell("a dip below FLOW_ALT_MIN", "FLOW_ALT_MIN", 5, 0)
         check_lockout_after_spell("a flow dropout", "SIM_FLOW_ENABLE", 0, 1)
         check_lockout_after_spell("flow over EK3_FLOW_MAX", "EK3_FLOW_MAX", 0.5, 2.5)
 
