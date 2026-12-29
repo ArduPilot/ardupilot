@@ -108,6 +108,7 @@ class clean_sdkconfig(Task.Task):
 def pre_build(self):
     """Configure esp-idf as lib target"""
     lib_vars = OrderedDict()
+    lib_vars['PICOLIBC_LIB'] = self.env.PICOLIBC_LIB
     lib_vars['ARDUPILOT_CMD'] = self.cmd
     lib_vars['WAF_BUILD_TARGET'] = self.targets
     lib_vars['ARDUPILOT_LIB'] = self.bldnode.find_or_declare('lib/').abspath()
@@ -155,12 +156,15 @@ def pre_build(self):
 def esp32_firmware(self):
     esp_idf = self.bld.cmake('esp-idf')
 
-    build = esp_idf.build('all', target='esp-idf_build/ardupilot.bin')
+    build = esp_idf.build('all', target=['esp-idf_build/ardupilot.elf', 'esp-idf_build/ardupilot.bin'])
     build.post()
 
     build.cmake_build_task.set_run_after(self.link_task)
+    # Waf produces an archive. Check the firmware that ESP-IDF links from it.
+    self.firmware_link_task = build.cmake_build_task
 
     # optional upload is last
     if self.bld.options.upload:
         flasher = esp_idf.build('flash')
         flasher.post()
+        self.firmware_upload_task = flasher.cmake_build_task

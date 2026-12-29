@@ -355,7 +355,8 @@ class check_elf_symbols(Task.Task):
         check_malloc = self.env.CHECK_MALLOC_WRAPPING and self.env.vehicle_binary
         check_blacklist = (self.env.SYMBOLS_BLACKLIST and self.env.vehicle_binary and
                            not self.env.ALLOW_NONFLIGHT_SYMBOLS and not self.env.SIM_ENABLED)
-        check_picolibc = self.env.PICOLIBC and self.env.TOOLCHAIN != 'emscripten'
+        check_picolibc = (self.env.PICOLIBC_MODE in ('chibios', 'sitl', 'linux', 'esp32') and
+                          self.env.TOOLCHAIN != 'emscripten')
         if not (check_cxx or check_malloc or check_blacklist or check_picolibc):
             return
 
@@ -422,7 +423,12 @@ class check_elf_symbols(Task.Task):
                 raise Errors.WafError("Picolibc archive missing from %s" % map_path)
 
         defined_functions = {name for name, kind in symbols if kind in ('T', 't')}
-        if self.env.PICOLIBC_MODE == 'sitl' and check_picolibc:
+        if self.env.PICOLIBC_MODE == 'esp32':
+            duplicate = defined_functions.intersection(('_vfprintf_r', '_svfprintf_r', '_vfiprintf_r', '_svfiprintf_r'))
+            if duplicate:
+                raise Errors.WafError("Newlib printf linked alongside Picolibc in %s: %s" %
+                                      (elfpath, ', '.join(sorted(duplicate))))
+        if self.env.PICOLIBC_MODE in ('sitl', 'linux', 'esp32') and check_picolibc:
             symbol_prefix = '_' if self.env.DEST_OS == 'darwin' else ''
             parser_pairs = {
                 'atof': 'ap_picolibc_atof',
@@ -440,8 +446,8 @@ class check_elf_symbols(Task.Task):
                     required.update({public_name, symbol_prefix + implementation})
             missing = required - defined_functions
             if missing:
-                raise Errors.WafError("Missing Picolibc SITL symbols in %s: %s" %
-                                      (elfpath, ', '.join(sorted(missing))))
+                raise Errors.WafError("Missing Picolibc %s symbols in %s: %s" %
+                                      (self.env.PICOLIBC_MODE.upper(), elfpath, ', '.join(sorted(missing))))
         if check_malloc and self.env.DEST_OS == 'darwin':
             # no --wrap on Darwin; AP_Common defines malloc in the executable
             if '_malloc' not in defined_functions:
@@ -486,12 +492,13 @@ class check_elf_symbols(Task.Task):
                 raise Errors.WafError("Disallowed symbol in %s: %s" % (elfpath, symbol))
 
 @feature('post_link')
-@after_method('process_source')
+@after_method('process_source', 'esp32_firmware')
 def post_link(self):
     '''
     setup tasks to run after link stage
     '''
-    link_output = self.link_task.outputs[0]
+    link_task = getattr(self, 'firmware_link_task', self.link_task)
+    link_output = link_task.outputs[0]
 
     map_path = None
     if self.env.BOARD_CLASS == 'ChibiOS':
@@ -507,7 +514,10 @@ def post_link(self):
     if map_path is not None:
         check_elf_task.env = check_elf_task.env.derive()
         check_elf_task.env.PICOLIBC_MAP_PATH = map_path
-    check_elf_task.set_run_after(self.link_task)
+    check_elf_task.set_run_after(link_task)
+    upload_task = getattr(self, 'firmware_upload_task', None)
+    if upload_task is not None:
+        upload_task.set_run_after(check_elf_task)
     if self.bld.options.upload_blueos and self.env["BOARD_CLASS"] == "LINUX":
         _upload_task = self.create_task('upload_fw_blueos', src=link_output)
         _upload_task.set_run_after(self.link_task)
