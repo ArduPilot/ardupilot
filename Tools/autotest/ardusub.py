@@ -368,6 +368,9 @@ class AutoTestSub(vehicle_test_suite.TestSuite):
         self.set_parameter("MAV_GCS_SYSID", self.mav.source_system)
         self.set_message_rate_hz('RC_CHANNELS', 10)
         self.set_parameters({
+            # Keep each input active if SITL runs ahead between button presses.
+            "RC_OVERRIDE_TIME": -1,
+            "FS_PILOT_INPUT": 0,
             "BTN0_FUNCTION": 44,  # roll trim increase
             "BTN1_FUNCTION": 45,  # roll trim decrease
             "BTN2_FUNCTION": 46,  # pitch trim increase
@@ -377,8 +380,8 @@ class AutoTestSub(vehicle_test_suite.TestSuite):
         })
 
         def press(button, channel, pwm, forward=1000):
-            # Full forward input makes gain changes visible on channel 5.
-            self.mav.mav.manual_control_send(1, forward, 0, 500, 0, 1 << button)
+            # The new gain applies to the packet after the button press.
+            self.mav.mav.manual_control_send(1, 0, 0, 500, 0, 1 << button)
             self.mav.mav.manual_control_send(1, forward, 0, 500, 0, 0)
             self.wait_rc_channel_value(channel, pwm)
 
