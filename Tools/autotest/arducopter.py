@@ -7443,7 +7443,11 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.wait_statustext("EKF3 IMU0 started relative aiding", check_context=True)
         self.delay_sim_time(3, "fly on with the flow")
         self.set_rc(2, 1500)
+        # rows are written in order, so once this disarm is in the log every row before it is too
+        disarm_us = int(self.get_sim_time() * 1e6)
         self.disarm_vehicle(force=True)
+        self.wait_current_onboard_log_contains_message(
+            'ARM', condition='ARM.ArmState==0 and ARM.TimeUS>=%u' % disarm_us)
         start_us = self.first_message_time_us("EKF3 IMU0 started relative aiding", after_us=10e6)
         errors = self.flow_lane_errors_after(start_us, [0.0, 0.3, 1.0])
         self.progress("speed %.2f m/s at the start; velocity error %s m/s at 0, 0.3 and 1 s" %
