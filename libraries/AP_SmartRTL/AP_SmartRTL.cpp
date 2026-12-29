@@ -839,10 +839,6 @@ bool AP_SmartRTL::add_loop(uint16_t start_index, uint16_t end_index, const Vecto
 /**
 *  Returns the closest distance in 3D space between any part of two input segments, defined from p1 to p2 and from p3 to p4.
 *  Also returns the point which is halfway between
-*
-*  Limitation: This function does not work for parallel lines. In this case, dist_point.distance will be FLT_MAX.
-*  This does not matter for the path cleanup algorithm because the pruning will still occur fine between the first
-*  parallel segment and a segment which is directly before or after the second segment.
 */
 AP_SmartRTL::dist_point AP_SmartRTL::segment_segment_dist(const Vector3f &p1, const Vector3f &p2, const Vector3f &p3, const Vector3f &p4)
 {
@@ -857,22 +853,18 @@ AP_SmartRTL::dist_point AP_SmartRTL::segment_segment_dist(const Vector3f &p1, co
     const float d = line1 * line_start_diff;
     const float e = line2 * line_start_diff;
 
-    // the parameter for the position on line1 and line2 which define the closest points.
+    // t1 and t2 are the positions (0 to 1) along line1 and line2 of the closest points
+    // start with the closest point to the infinite line through line2.  if the lines are parallel any point will do
     float t1 = 0.0f;
-    float t2 = 0.0f;
-
-    // if lines are almost parallel, return a garbage answer. This is irrelevant, since the loop
-    // could always be pruned start/end of the previous/subsequent line segment
-    if (is_zero((a*c)-(b*b))) {
-        return {FLT_MAX, Vector3f(0.0f, 0.0f, 0.0f)};
+    const float denominator = (a * c) - (b * b);
+    if (is_positive(denominator)) {
+        t1 = constrain_float((b * e - c * d) / denominator, 0.0f, 1.0f);
     }
 
-    t1 = (b * e - c * d) / (a * c - b * b);
-    t2 = (a * e - b * d) / (a * c - b * b);
-
-    // restrict both parameters between 0 and 1.
-    t1 = constrain_float(t1, 0.0f, 1.0f);
-    t2 = constrain_float(t2, 0.0f, 1.0f);
+    // constraining one point changes which point is closest to it on the other line, so t2 is calculated from
+    // the constrained t1, and t1 is then recalculated from the constrained t2
+    const float t2 = is_positive(c) ? constrain_float((b * t1 + e) / c, 0.0f, 1.0f) : 0.0f;
+    t1 = is_positive(a) ? constrain_float((b * t2 - d) / a, 0.0f, 1.0f) : 0.0f;
 
     // difference between two closest points
     const Vector3f dP = line_start_diff + line1 * t1 - line2 * t2;
