@@ -5861,7 +5861,9 @@ return update()
 
         # wait to no longer be in breach
         self.delay_sim_time(5, reason="fence disable to take effect")
-        self.assert_fence_disabled()
+        # Two wall-clock seconds in FBWA can put the landing approach over 5 km away.
+        self.assert_not_receive_message('FENCE_STATUS', timeout=2)
+        self.assert_fence_sys_status(True, False, True)
 
         self.fly_home_land_and_disarm(timeout=250)
         self.do_fence_disable() # Ensure the fence is disabled after test
@@ -17299,7 +17301,8 @@ return update, 200
             (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 800, 0, 50),    # 2
             (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 800, 800, 50),  # 3
             (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 0, 800, 50),    # 4
-            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 0, 0, 50),      # 5
+            # Stay in AUTO if we reach item 4 before the command to go back to 3 arrives.
+            (mavutil.mavlink.MAV_CMD_NAV_LOITER_UNLIM, 0, 0, 50),  # 5
         ])
         self.wait_current_waypoint(2, timeout=60)
 
