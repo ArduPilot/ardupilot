@@ -379,7 +379,16 @@ void Helicopter::update(const struct sitl_input &input)
         update_rotor_dynamics(gyro, ctrl_pos_2, _tpp_angle_2, dt);
 
         // determine RPM
-        rpm[0] = update_rpm(rpm[0], rsc, eng_torque, _engine_rpm, (coll_1 + coll_2) * 0.5f, dt);
+        float rpm_collective = (coll_1 + coll_2) * 0.5f;
+        float drag_diff = 0.0f;
+        if (frame_type == HELI_FRAME_COAXIAL) {
+            const float drag_1 = powf(fabsf(coll_1), 1.5f);
+            const float drag_2 = powf(fabsf(coll_2), 1.5f);
+            // Invert update_rpm's |collective|^1.5 law to give it the mean rotor drag.
+            rpm_collective = powf((drag_1 + drag_2) * 0.5f, 2.0f / 3.0f);
+            drag_diff = drag_1 - drag_2;
+        }
+        rpm[0] = update_rpm(rpm[0], rsc, eng_torque, _engine_rpm, rpm_collective, dt);
         if (gas_heli) {
             rpm[1] = _engine_rpm; // engine speed in RPM
         }
@@ -393,7 +402,7 @@ void Helicopter::update(const struct sitl_input &input)
             // The rotor axes coincide. Yaw comes from the difference in drag torque.
             // Reuse the rotor model's collective-dependent drag at half scale per rotor.
             const float drag_scale = 0.5f * torque_scale * sq(rpm[0] * 0.104667f);
-            const float torque_diff = drag_scale * (powf(fabsf(coll_1), 1.5f) - powf(fabsf(coll_2), 1.5f));
+            const float torque_diff = drag_scale * drag_diff;
             rot_accel.y = (_tpp_angle_1.y + _tpp_angle_2.y) * Ma1s + Mu * velocity_air_bf.x;
             rot_accel.z = torque_diff / izz - 0.5f * gyro.z;
         } else {
