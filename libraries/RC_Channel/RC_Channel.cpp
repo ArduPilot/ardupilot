@@ -63,6 +63,12 @@ extern const AP_HAL::HAL& hal;
 #include <AP_Parachute/AP_Parachute_config.h>
 #include <AP_Scripting/AP_Scripting.h>
 #define SWITCH_DEBOUNCE_TIME_MS  200
+// a VTX power level is only sent once the input has settled on it, so moving
+// a pot across several levels sends one change
+#define VTX_POWER_LEVEL_SETTLE_MS 500
+// the levels follow the positions of a 6 position switch, so that changing
+// between the two is taken as the switch having moved
+#define VTX_POWER_LEVEL_FIRST_POSITION 6
 
 const AP_Param::GroupInfo RC_Channel::var_info[] = {
     // @Param: MIN
@@ -650,6 +656,11 @@ void RC_Channel::read_mode_switch()
 
 bool RC_Channel::debounce_completed(int8_t position)
 {
+    return debounce_completed(position, SWITCH_DEBOUNCE_TIME_MS);
+}
+
+bool RC_Channel::debounce_completed(int8_t position, uint32_t debounce_ms)
+{
     // switch change not detected
     if (switch_state.current_position == position) {
         // reset debouncing
@@ -662,7 +673,7 @@ bool RC_Channel::debounce_completed(int8_t position)
         if (switch_state.debounce_position != position) {
             switch_state.debounce_position = position;
             switch_state.last_edge_time_ms = tnow_ms;
-        } else if (tnow_ms - switch_state.last_edge_time_ms >= SWITCH_DEBOUNCE_TIME_MS) {
+        } else if (tnow_ms - switch_state.last_edge_time_ms >= debounce_ms) {
             // position estabilished; debounce completed
             switch_state.current_position = position;
             return true;
@@ -1004,9 +1015,30 @@ bool RC_Channel::read_aux()
         return false;
 #if AP_VIDEOTX_ENABLED
     } else if (_option == AUX_FUNC::VTX_POWER) {
+        AP_VideoTX &vtx = AP::vtx();
+#if AP_VIDEOTX_POWER_TABLE_ENABLED
+        if (vtx.use_power_table()) {
+            // the whole range split evenly between the power table's levels
+            const uint8_t levels = vtx.get_num_power_table_levels();
+            const uint16_t pulsewidth = get_radio_in();
+            float input;
+            if (levels == 0 || pulsewidth <= RC_MIN_LIMIT_PWM || pulsewidth >= RC_MAX_LIMIT_PWM ||
+                !norm_input_ignore_trim(input)) {
+                // the input has to settle again after this
+                switch_state.debounce_position = -1;
+                return false;
+            }
+            const int8_t level = AP_VideoTX::get_power_table_level((input + 1) * 0.5f, levels);
+            if (debounce_completed(VTX_POWER_LEVEL_FIRST_POSITION + level, VTX_POWER_LEVEL_SETTLE_MS)) {
+                vtx.change_power_table_level(level);
+                return true;
+            }
+            return false;
+        }
+#endif  // AP_VIDEOTX_POWER_TABLE_ENABLED
         int8_t position;
         if (read_6pos_switch(position)) {
-            AP::vtx().change_power(position);
+            vtx.change_power(position);
             return true;
         }
         return false;
