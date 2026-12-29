@@ -1732,7 +1732,11 @@ bool RC_Channel::do_aux_function(const AuxFuncTrigger &trigger)
 #if AP_AHRS_NAVEKF3_ENABLED
     case AUX_FUNC::SET_CONFIGURED_BACKEND_PRIMARY_IMU:
         // low, middle and high are IMUs 0, 1 and 2
-        return AP::ahrs().set_primary_imu_for_configured_backend(uint8_t(ch_flag));
+        if (!AP::ahrs().set_primary_imu_for_configured_backend(uint8_t(ch_flag))) {
+            GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "EKF primary IMU%u refused: armed or no core on it", uint8_t(ch_flag));
+            return false;
+        }
+        break;
 #endif  // AP_AHRS_NAVEKF3_ENABLED
 
 #if AP_OPTICALFLOW_CALIBRATOR_ENABLED
