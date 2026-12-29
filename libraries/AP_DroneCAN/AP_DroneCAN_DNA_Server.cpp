@@ -298,6 +298,22 @@ void AP_DroneCAN_DNA_Server::verify_nodes()
     }
 #endif
 
+    /*
+      forget nodes that no longer have a registration in the shared
+      database. This happens when their unique ID is registered under a new
+      node ID, which may be done by any server sharing the database. Such a
+      node would otherwise stay counted as healthy while never being verified
+      again, which stops the server returning to HEALTHY once any node reports
+      unhealthy
+     */
+    for (uint8_t i = 1; i <= MAX_NODE_ID; i++) {
+        if (!db.is_registered(i)) {
+            node_seen.clear(i);
+            node_verified.clear(i);
+            node_healthy.clear(i);
+        }
+    }
+
     //Check if we got acknowledgement from previous request
     //except for requests using our own node_id
     if (curr_verifying_node == self_node_id) {
