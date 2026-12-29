@@ -18,11 +18,12 @@
 #include <cmath>
 
 #include <AP_HAL/utility/BetterStream.h>
+#include <AP_HAL/utility/print_vprintf.h>
 
 /*
   minimal BetterStream implementation capturing all output and
   feeding reads from a caller-supplied buffer.  Used to exercise both
-  the non-pure BetterStream methods and print_vprintf behind them.
+  the non-pure BetterStream methods and the Picolibc stream adapter.
  */
 class CaptureStream : public AP_HAL::BetterStream {
 public:
@@ -34,6 +35,7 @@ public:
         return 1;
     }
     size_t write(const uint8_t *buffer, size_t size) override {
+        block_writes++;
         for (size_t i=0; i<size; i++) {
             write(buffer[i]);
         }
@@ -65,12 +67,14 @@ public:
     void reset() {
         output_len = 0;
         output[0] = 0;
+        block_writes = 0;
         input_len = 0;
         input_ofs = 0;
     }
 
     char output[512] {};
     size_t output_len;
+    uint32_t block_writes;
     char input[64] {};
     size_t input_len;
     size_t input_ofs;
@@ -97,6 +101,10 @@ TEST(BetterStream, PrintfStrings)
     EXPECT_STREQ(fmt_result("[%10s]", "hello"), "[     hello]");
     EXPECT_STREQ(fmt_result("[%-10s]", "hello"), "[hello     ]");
     EXPECT_STREQ(fmt_result("%.3s", "hello"), "hel");
+    const char name[] = {'A', 'B', 'C'};
+    EXPECT_STREQ(fmt_result("[%*.*s] %u", -5, int(sizeof(name)), name, 42U), "[ABC  ] 42");
+    EXPECT_STREQ(fmt_result("%.*s", 0, name), "");
+    EXPECT_STREQ(fmt_result("%.*s", -1, "full"), "full");
     EXPECT_STREQ(fmt_result("%c", 'A'), "A");
     EXPECT_STREQ(fmt_result("[%5c]", 'A'), "[    A]");
     EXPECT_STREQ(fmt_result("100%%"), "100%");
@@ -118,25 +126,21 @@ TEST(BetterStream, PrintfIntegers)
     EXPECT_STREQ(fmt_result("%ld", -1234567890L), "-1234567890");
     EXPECT_STREQ(fmt_result("%lu", 4000000000LU), "4000000000");
     EXPECT_STREQ(fmt_result("%lld", -1234567890123LL), "-1234567890123");
-    // values much beyond INT64_MAX overflow ulltoa_invert's decimal
-    // conversion (acknowledged in a comment there), so stick to this:
     EXPECT_STREQ(fmt_result("%llu", 9223372036854775807ULL), "9223372036854775807");
+    EXPECT_STREQ(fmt_result("%llu", 18446744073709551615ULL), "18446744073709551615");
+    EXPECT_STREQ(fmt_result("%zu", size_t(12345)), "12345");
 }
 
 TEST(BetterStream, PrintfBases)
 {
-    // this printf deviates from the standard: hex is always
-    // upper-case, whether via %x or %X (XTOA_UPPER is set at compile
-    // time in ultoa_invert, and doesn't fit in its uint8_t base
-    // parameter anyway)
-    EXPECT_STREQ(fmt_result("%x", 0xdeadbeefU), "DEADBEEF");
+    EXPECT_STREQ(fmt_result("%x", 0xdeadbeefU), "deadbeef");
     EXPECT_STREQ(fmt_result("%X", 0xdeadbeefU), "DEADBEEF");
-    EXPECT_STREQ(fmt_result("%#x", 0xbeefU), "0xBEEF");
+    EXPECT_STREQ(fmt_result("%#x", 0xbeefU), "0xbeef");
     EXPECT_STREQ(fmt_result("%#X", 0xbeefU), "0XBEEF");
     EXPECT_STREQ(fmt_result("%o", 8U), "10");
     EXPECT_STREQ(fmt_result("%#o", 8U), "010");
-    EXPECT_STREQ(fmt_result("%08x", 0x1fU), "0000001F");
-    EXPECT_STREQ(fmt_result("%llx", 0x123456789abcdefULL), "123456789ABCDEF");
+    EXPECT_STREQ(fmt_result("%08x", 0x1fU), "0000001f");
+    EXPECT_STREQ(fmt_result("%llx", 0x123456789abcdefULL), "123456789abcdef");
     EXPECT_STREQ(fmt_result("%p", (void*)0x1234), "0x1234");
 }
 
@@ -152,6 +156,7 @@ TEST(BetterStream, PrintfFloats)
     EXPECT_STREQ(fmt_result("[%-8.2f]", 3.5), "[3.50    ]");
     EXPECT_STREQ(fmt_result("%08.2f", 3.5), "00003.50");
     EXPECT_STREQ(fmt_result("%.3f", 0.125), "0.125");
+    EXPECT_STREQ(fmt_result("%.1f %u %.*s", 3.75, 42U, 2, "abcd"), "3.8 42 ab");
 }
 
 TEST(BetterStream, PrintfFloatExponent)
@@ -165,16 +170,9 @@ TEST(BetterStream, PrintfFloatExponent)
     EXPECT_STREQ(fmt_result("%g", 10000000.0), "1e+07");
     EXPECT_STREQ(fmt_result("%G", 10000000.0), "1E+07");
 
-    // this printf deviates from the standard: %f of anything larger
-    // than 9999999 falls back to exponent notation
-    EXPECT_STREQ(fmt_result("%f", 100000000.0), "1.000000e+08");
+    EXPECT_STREQ(fmt_result("%f", 100000000.0), "100000000.000000");
 }
 
-/*
-  ftoa_engine produces at most 8 significant digits.  Precisions
-  beyond that used to emit NUL bytes in place of the missing digits;
-  they must be padded with zeros instead, as %f already does
- */
 TEST(BetterStream, PrintfFloatExponentHighPrecision)
 {
     // EXPECT_STREQ stops at the first NUL, so also check the length
@@ -183,20 +181,20 @@ TEST(BetterStream, PrintfFloatExponentHighPrecision)
         EXPECT_EQ(strlen(expected), stream.output_len);           \
     } while (0)
 
+    // The float converter supplies up to nine significant digits.
     EXPECT_FMT("1.2345678e+00", "%.7e", 1.2345678);
-    EXPECT_FMT("1.23456780e+00", "%.8e", 1.2345678);
-    EXPECT_FMT("1.234567800e+00", "%.9e", 1.2345678);
-    EXPECT_FMT("1.2345678000e+00", "%.10e", 1.2345678);
-    // precision is limited to 10
-    EXPECT_FMT("1.2345678000e+00", "%.12e", 1.2345678);
-    EXPECT_FMT("-2.4999999000E-03", "%.10E", -0.0025);
-    EXPECT_FMT("[  1.5000000000e+20]", "[%18.10e]", 1.5e20);
+    EXPECT_FMT("1.23456776e+00", "%.8e", 1.2345678);
+    EXPECT_FMT("1.234567760e+00", "%.9e", 1.2345678);
+    EXPECT_FMT("1.2345677600e+00", "%.10e", 1.2345678);
+    EXPECT_FMT("1.234567760000e+00", "%.12e", 1.2345678);
+    EXPECT_FMT("-2.4999999500E-03", "%.10E", -0.0025);
+    EXPECT_FMT("[  1.5000000300e+20]", "[%18.10e]", 1.5e20);
     EXPECT_FMT("0.0000000000e+00", "%.10e", 0.0);
 
     // %g strips the padding zeros like any other trailing zeros
-    EXPECT_FMT("1.5e+20", "%.10g", 1.5e20);
-    EXPECT_FMT("1.2345678e+20", "%.10g", 1.2345678e20);
-    EXPECT_FMT("1.2345678", "%.10g", 1.2345678);
+    EXPECT_FMT("1.50000003e+20", "%.10g", 1.5e20);
+    EXPECT_FMT("1.23456781e+20", "%.10g", 1.2345678e20);
+    EXPECT_FMT("1.23456776", "%.10g", 1.2345678);
 
     // fixed-form %g used to stop at the first NUL and drop digits
     EXPECT_FMT("1000000000", "%.10g", 1e9);
@@ -215,6 +213,54 @@ TEST(BetterStream, PrintfFloatSpecials)
     EXPECT_STREQ(fmt_result("%F", (double)NAN), "NAN");
     EXPECT_STREQ(fmt_result("[%6f]", (double)INFINITY), "[   inf]");
     EXPECT_STREQ(fmt_result("%+f", (double)INFINITY), "+inf");
+}
+
+TEST(BetterStream, PrintfBlockWrites)
+{
+    // strings are passed on in one block, not a character at a time
+    char str[401];
+    memset(str, 'x', sizeof(str)-1);
+    str[sizeof(str)-1] = 0;
+    fmt_result("%s\r\n", str);
+    EXPECT_EQ(stream.output_len, 402U);
+    EXPECT_STREQ(&stream.output[400], "\r\n");
+    EXPECT_EQ(stream.block_writes, 3U);
+
+    fmt_result("%s", "");
+    EXPECT_EQ(stream.block_writes, 0U);
+
+    // nothing lost or repeated
+    for (int len=1; len<=130; len++) {
+        fmt_result("%.*s", len, str);
+        EXPECT_EQ(stream.output_len, size_t(len));
+    }
+}
+
+static int failing_write(void *context, const char *, size_t)
+{
+    (*static_cast<int *>(context))++;
+    return -1;
+}
+
+static int failing_printf(int &calls, const char *fmt, ...) FMT_PRINTF(2, 3);
+static int failing_printf(int &calls, const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    const int ret = ap_picolibc_vprintf(&calls, failing_write, fmt, ap);
+    va_end(ap);
+    return ret;
+}
+
+TEST(BetterStream, PrintfWriteError)
+{
+    // a failed write is reported and stops the output
+    int calls = 0;
+    EXPECT_EQ(failing_printf(calls, "%200s", "x"), -1);
+    EXPECT_EQ(calls, 1);
+    calls = 0;
+    EXPECT_EQ(failing_printf(calls, "short"), -1);
+    EXPECT_EQ(calls, 1);
 }
 
 TEST(BetterStream, Write)

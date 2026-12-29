@@ -56,8 +56,8 @@ TEST(vsnprintf_Test, Basic)
     }
     { // less simple float
         const int bytes_required = hal.util->snprintf(output, ARRAY_SIZE(output), "%30.9f", 1/3.0);
-        EXPECT_EQ(bytes_required, 28);
-        EXPECT_TRUE(streq(output, "                   0.3333333"));
+        EXPECT_EQ(bytes_required, 30);
+        EXPECT_TRUE(streq(output, "                   0.333333343"));
     }
 
     { // simple string
@@ -67,12 +67,23 @@ TEST(vsnprintf_Test, Basic)
     }
 }
 
+TEST(vsnprintf_Test, BoundedStrings)
+{
+    const char field[] = {'A', 'B', 'C', 'D'};
+    const int len = sizeof(field);
+    char buf[10];
+    EXPECT_EQ(9, hal.util->snprintf(nullptr, 0, "%.*s:%.*s", len, field, len, field));
+    EXPECT_EQ(9, hal.util->snprintf(buf, sizeof(buf), "%.*s:%.*s", len, field, len, field));
+    EXPECT_STREQ("ABCD:ABCD", buf);
+    EXPECT_EQ(4, hal.util->snprintf(buf, 3, "%.*s", len, field));
+    EXPECT_STREQ("AB", buf);
+    EXPECT_EQ('D', buf[3]);
+    EXPECT_EQ(2, hal.util->snprintf(buf, sizeof(buf), "%.*s", len, "AB\0C"));
+    EXPECT_STREQ("AB", buf);
+}
+
 static const char* do_subnormal_format(uint32_t val_hex) {
     // format float represented as a hex number long enough to see all digits
-
-    // note that something else is wrong here and all the strings should be the
-    // same width of 99 chars (or whatever the format string means)! when that
-    // is fixed, update the test and add an assert here.
 
     static char buf[256];
 
@@ -80,38 +91,26 @@ static const char* do_subnormal_format(uint32_t val_hex) {
     static_assert(sizeof(uint32_t) == sizeof(float));
     memcpy(&val, &val_hex, sizeof(float));
 
-    hal.util->snprintf(buf, ARRAY_SIZE(buf), "%.99f", val);
+    EXPECT_EQ(101, hal.util->snprintf(buf, ARRAY_SIZE(buf), "%.99f", val));
 
     return buf;
 }
 
 TEST(vsnprintf_Test, SubnormalFormat)
 {
-    // arbitrary small number (1e-31)
-    // EXPECT_STREQ("0.000000000000000000000000000000099999998000000000000000000000000000000000000000000000000000000000000",
-    EXPECT_STREQ("0.0000000000000000000000000000001000000",
-        do_subnormal_format(0x0C01CEB3));
-
-    // smallest normal (1.1754944e-38)
-    // EXPECT_STREQ("0.000000000000000000000000000000000000011754944000000000000000000000000000000000000000000000000000000",
-    EXPECT_STREQ("0.00000000000000000000000000000000000001175494",
-        do_subnormal_format(0x00800000));
-
-    // largest subnormal (1.1754942e-38)
-    // EXPECT_STREQ("0.000000000000000000000000000000000000011754942000000000000000000000000000000000000000000000000000000",
-    EXPECT_STREQ("0.00000000000000000000000000000000000001175494", // !! same as above
-        do_subnormal_format(0x007FFFFF));
-
-    // moderate subnormal (1.1478e-41)
-    // EXPECT_STREQ("0.000000000000000000000000000000000000000011478036000000000000000000000000000000000000000000000000000",
-    EXPECT_STREQ("0.00000000000000000000000000000000000000001147804",
-        do_subnormal_format(0x00001FFF));
-
-    // smallest subnormal (1e-45)
-    // EXPECT_STREQ("0.000000000000000000000000000000000000000000001401290000000000000000000000000000000000000000000000000",
-    EXPECT_STREQ("0.00000000000000000000000000000000000000000000140130",
-        do_subnormal_format(0x00000001));
-
+    // Picolibc converts up to nine significant digits and pads the remainder.
+    // These cover 1e-31, the smallest normal, the largest subnormal, a
+    // smaller subnormal and the smallest nonzero float.
+    EXPECT_STREQ("0.000000000000000000000000000000099999998000000000000000000000000000000000000000000000000000000000000",
+                 do_subnormal_format(0x0C01CEB3));
+    EXPECT_STREQ("0.000000000000000000000000000000000000011754943500000000000000000000000000000000000000000000000000000",
+                 do_subnormal_format(0x00800000));
+    EXPECT_STREQ("0.000000000000000000000000000000000000011754942100000000000000000000000000000000000000000000000000000",
+                 do_subnormal_format(0x007FFFFF));
+    EXPECT_STREQ("0.000000000000000000000000000000000000000011478035700000000000000000000000000000000000000000000000000",
+                 do_subnormal_format(0x00001FFF));
+    EXPECT_STREQ("0.000000000000000000000000000000000000000000001401290010000000000000000000000000000000000000000000000",
+                 do_subnormal_format(0x00000001));
     // zero
     EXPECT_STREQ("0.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
         do_subnormal_format(0x00000000));
@@ -152,16 +151,16 @@ TEST(vsnprintf_Test, SpecialFormat)
     EXPECT_STREQ("nan", do_special_format(0x7FB01230));
 
     // negative signaling NaN with arbitrary payload A
-    EXPECT_STREQ("nan", do_special_format(0xFFF00800));
+    EXPECT_STREQ("-nan", do_special_format(0xFFF00800));
 
     // negative signaling NaN with arbitrary payload B
-    EXPECT_STREQ("nan", do_special_format(0xFFF01230));
+    EXPECT_STREQ("-nan", do_special_format(0xFFF01230));
 
     // negative quiet NaN with arbitrary payload A
-    EXPECT_STREQ("nan", do_special_format(0xFFB00800));
+    EXPECT_STREQ("-nan", do_special_format(0xFFB00800));
 
     // negative quiet NaN with arbitrary payload B
-    EXPECT_STREQ("nan", do_special_format(0xFFB01230));
+    EXPECT_STREQ("-nan", do_special_format(0xFFB01230));
 
     // largest NaN payload
     EXPECT_STREQ("nan", do_special_format(0x7FFFFFFF));

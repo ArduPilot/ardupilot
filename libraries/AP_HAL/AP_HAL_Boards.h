@@ -166,9 +166,10 @@
 #define HAL_HEAP_ENABLED 1
 #endif // HAL_HEAP_ENABLED
 
-#ifndef AP_PICOLIBC_SITL_ENABLED
-#define AP_PICOLIBC_SITL_ENABLED 0
-#endif // AP_PICOLIBC_SITL_ENABLED
+// strtod(), strtof() and atof() come from Picolibc instead of the system libc
+#ifndef AP_PICOLIBC_STRTOD_ENABLED
+#define AP_PICOLIBC_STRTOD_ENABLED 0
+#endif // AP_PICOLIBC_STRTOD_ENABLED
 
 #ifndef HAL_PARAM_DEFAULTS_PATH
 #define HAL_PARAM_DEFAULTS_PATH nullptr
