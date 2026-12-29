@@ -39,6 +39,9 @@ const AP_Scheduler::Task AP_GenericVehicle::scheduler_tasks[] {
 #if AP_AHRS_ENABLED
     FAST_TASK(ahrs_update),
 #endif
+#if AP_COMPASS_ENABLED
+    SCHED_TASK(update_compass,       10, 200, 39),
+#endif  // AP_COMPASS_ENABLED
 #if HAL_GCS_ENABLED
     SCHED_TASK_CLASS(GCS,            (GCS*)&genericvehicle._gcs,       update_receive,   300,  500,  57),
     SCHED_TASK_CLASS(GCS,            (GCS*)&genericvehicle._gcs,       update_send,      300,  750,  60),
@@ -58,6 +61,10 @@ void AP_GenericVehicle::init_ardupilot()
 {
 #if AP_BARO_ENABLED
     barometer.init();
+#endif
+
+#if AP_COMPASS_ENABLED
+    compass.init();
 #endif
 
 #if AP_AHRS_ENABLED
@@ -87,6 +94,14 @@ void AP_GenericVehicle::ahrs_update()
 {
     // skip the INS update, as it has its own task
     ahrs.update(true);
+}
+#endif
+
+#if AP_COMPASS_ENABLED
+// read the compasses
+void AP_GenericVehicle::update_compass()
+{
+    compass.read();
 }
 #endif
 

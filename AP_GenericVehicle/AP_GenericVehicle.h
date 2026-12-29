@@ -53,6 +53,10 @@ private:
 #if AP_AHRS_ENABLED
     void ahrs_update();
 #endif
+
+#if AP_COMPASS_ENABLED
+    void update_compass();
+#endif
 };
 
 extern AP_GenericVehicle genericvehicle;

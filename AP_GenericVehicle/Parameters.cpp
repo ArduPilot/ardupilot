@@ -44,6 +44,12 @@ const AP_Param::Info AP_GenericVehicle::var_info[] = {
     GOBJECTN(ahrs.ekf3.EKF3, NavEKF3, "EK3_", NavEKF3),
 #endif  // AP_AHRS_ENABLED && HAL_NAVEKF3_AVAILABLE
 
+#if AP_COMPASS_ENABLED
+    // @Group: COMPASS_
+    // @Path: ../libraries/AP_Compass/AP_Compass.cpp
+    GOBJECT(compass,                "COMPASS_", Compass),
+#endif  // AP_COMPASS_ENABLED
+
     AP_VAREND
 };
 
