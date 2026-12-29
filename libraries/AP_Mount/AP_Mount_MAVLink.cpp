@@ -208,9 +208,9 @@ void AP_Mount_MAVLink::handle_gimbal_device_information(const mavlink_message_t 
     device_capapability_flags = (info.cap_flags2 != 0) ? info.cap_flags2 : info.cap_flags;
 
     // display gimbal info to user
-    GCS_SEND_TEXT(MAV_SEVERITY_INFO, "Mount: %s %s fw:%u.%u.%u.%u",
-            info.vendor_name,
-            info.model_name,
+    GCS_SEND_TEXT(MAV_SEVERITY_INFO, "Mount: %.*s %.*s fw:%u.%u.%u.%u",
+            int(sizeof(info.vendor_name)), info.vendor_name,
+            int(sizeof(info.model_name)), info.model_name,
             (unsigned)fw_ver_major,
             (unsigned)fw_ver_minor,
             (unsigned)fw_ver_revision,
