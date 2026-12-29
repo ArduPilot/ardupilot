@@ -5,6 +5,7 @@ const AP_HAL::HAL &hal = AP_HAL::get_HAL();
 
 #if HAL_ENABLE_DRONECAN_DRIVERS
 #include <AP_DroneCAN/AP_DroneCAN.h>
+#include <AP_Logger/AP_Logger.h>
 
 namespace
 {
@@ -110,6 +111,80 @@ TEST(DroneCAN_DNA, SharedPrefix)
 TEST(DroneCAN_DNA, SharedPrefixOverlappingFollowup)
 {
     check_shared_prefix(true);
+}
+
+TEST(DroneCAN_DNA, DuplicateNodeStaysFailed)
+{
+    static MemoryStorage storage;
+    AP_HAL::get_HAL_mutable().storage = &storage;
+#if HAL_LOGGING_ENABLED
+    static AP_Logger logger;
+#endif
+    static AP_DroneCAN dronecan(1);
+    static AllocationInterface iface;
+    static AP_DroneCAN_DNA_Server server(dronecan, iface, 2);
+
+    uint8_t server_uid[16] = {2};
+    ASSERT_TRUE(server.init(server_uid, sizeof(server_uid), 10));
+
+    const uint8_t uid_1[16] = {2, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
+    const uint8_t uid_2[16] = {2, 1, 2, 3, 4, 5, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25};
+    const uint8_t uid_3[16] = {2, 1, 2, 3, 4, 5, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35};
+
+    const auto send_status = [&](uint8_t node_id, uint8_t health, uint8_t mode) {
+        CanardRxTransfer transfer{};
+        transfer.source_node_id = node_id;
+        uavcan_protocol_NodeStatus msg{};
+        msg.health = health;
+        msg.mode = mode;
+        server.handleNodeStatus(transfer, msg);
+    };
+    const auto send_node_info = [&](uint8_t node_id, const uint8_t *uid, const char *name) {
+        CanardRxTransfer transfer{};
+        transfer.source_node_id = node_id;
+        uavcan_protocol_GetNodeInfoResponse rsp{};
+        memcpy(rsp.hardware_version.unique_id, uid, sizeof(rsp.hardware_version.unique_id));
+        const size_t len = strlen(name);
+        ASSERT_LE(len, sizeof(rsp.name.data));
+        rsp.name.len = len;
+        memcpy(rsp.name.data, name, len);
+        server.handleNodeInfo(transfer, rsp);
+    };
+
+    char fail_msg[100] {};
+
+    // Register and verify node 11 as healthy.
+    send_node_info(11, uid_1, "legit.node");
+    send_status(11, UAVCAN_PROTOCOL_NODESTATUS_HEALTH_OK, UAVCAN_PROTOCOL_NODESTATUS_MODE_OPERATIONAL);
+    EXPECT_TRUE(server.prearm_check(fail_msg, sizeof(fail_msg)));
+
+    // A duplicate node with a >14-byte name must fail pre-arm and truncate cleanly.
+    send_node_info(11, uid_2, "0123456789abcdefghij");
+    EXPECT_FALSE(server.prearm_check(fail_msg, sizeof(fail_msg)));
+    EXPECT_STREQ(fail_msg, "Duplicate Node 0123456789abcd../11!");
+
+    // Healthy NodeStatus from the colliding ID must not clear DUPLICATE_NODES.
+    send_status(11, UAVCAN_PROTOCOL_NODESTATUS_HEALTH_OK, UAVCAN_PROTOCOL_NODESTATUS_MODE_OPERATIONAL);
+    EXPECT_FALSE(server.prearm_check(fail_msg, sizeof(fail_msg)));
+    EXPECT_STREQ(fail_msg, "Duplicate Node 0123456789abcd../11!");
+
+    // A subsequent non-duplicate response and healthy status must not clear it either.
+    send_node_info(11, uid_1, "legit.node");
+    send_status(11, UAVCAN_PROTOCOL_NODESTATUS_HEALTH_OK, UAVCAN_PROTOCOL_NODESTATUS_MODE_OPERATIONAL);
+    EXPECT_FALSE(server.prearm_check(fail_msg, sizeof(fail_msg)));
+    EXPECT_STREQ(fail_msg, "Duplicate Node 0123456789abcd../11!");
+
+    // Another node going unhealthy and recovering must not overwrite DUPLICATE_NODES.
+    send_status(12, UAVCAN_PROTOCOL_NODESTATUS_HEALTH_OK, UAVCAN_PROTOCOL_NODESTATUS_MODE_MAINTENANCE);
+    send_node_info(12, uid_3, "other.node");
+    send_status(12, UAVCAN_PROTOCOL_NODESTATUS_HEALTH_OK, UAVCAN_PROTOCOL_NODESTATUS_MODE_OPERATIONAL);
+    EXPECT_FALSE(server.prearm_check(fail_msg, sizeof(fail_msg)));
+    EXPECT_STREQ(fail_msg, "Duplicate Node 0123456789abcd../11!");
+
+    // A shorter duplicate node name must NUL-terminate without leaving stale bytes.
+    send_node_info(11, uid_2, "abc");
+    EXPECT_FALSE(server.prearm_check(fail_msg, sizeof(fail_msg)));
+    EXPECT_STREQ(fail_msg, "Duplicate Node abc../11!");
 }
 
 } // namespace
