@@ -4700,20 +4700,42 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         symbols = subprocess.check_output(['nm', '-C', self.binary])
         corrected = b'AP_HAL::set_clock_drift(' in symbols
         self.progress(f"HAL clock drift correction compiled in: {corrected}")
-        self.set_parameter("LOG_DISARMED", 1)
-        original = self.get_parameter("SIM_CLOCK_DRIFT")
+        # Keep logging bandwidth low at high simulation speeds.
+        self.set_parameters({"LOG_DISARMED": 1, "LOG_BITMASK": 1 << 2})  # GPS
+        original = self.get_parameters(["SIM_CLOCK_DRIFT", "BRD_OPTIONS"])
+        if corrected:
+            original["BRD_CLOCK_DRIFT"] = self.get_parameter("BRD_CLOCK_DRIFT")
         try:
-            for ppm in (2500, -6631):
-                self.check_clock_drift(ppm, corrected)
+            if corrected:
+                self.clear_parameter_bit("BRD_OPTIONS", 10)
+                self.set_parameter("BRD_CLOCK_DRIFT", 0)
+            self.check_clock_drift(2500, corrected)
+            if corrected:
+                self.assert_parameter_value("BRD_CLOCK_DRIFT", 0)
+                # Deliberately leave a residual error to detect any GPS override.
+                self.set_parameter("BRD_CLOCK_DRIFT", 2000)
+                self.check_clock_drift(4500, False, boot_ppm=2000)
+                self.assert_parameter_value("BRD_CLOCK_DRIFT", 2000)
+                self.set_parameter_bit("BRD_OPTIONS", 10)
+            self.check_clock_drift(-6631, corrected, boot_ppm=2000 if corrected else 0)
+            if corrected:
+                learned = self.get_parameter("BRD_CLOCK_DRIFT")
+                if abs(learned + 6631) > 80:
+                    raise NotAchievedException(f"Unexpected saved clock drift {learned}")
+                # Check the stored rate before GPS can acquire another fit.
+                self.clear_parameter_bit("BRD_OPTIONS", 10)
+                self.check_clock_drift(-6631, False, boot_ppm=learned)
         finally:
-            self.set_parameter("SIM_CLOCK_DRIFT", original)
+            self.set_parameters(original)
             self.reboot_sitl()
 
-    def check_clock_drift(self, ppm, corrected):
+    def check_clock_drift(self, ppm, tracking, boot_ppm=0):
         self.set_parameter("SIM_CLOCK_DRIFT", ppm)
         self.reboot_sitl()
+        if boot_ppm:
+            self.assert_parameter_value("BRD_CLOCK_DRIFT", boot_ppm)
         self.wait_gps_fix_type_gte(3)
-        self.delay_sim_time(185, reason="Collect GPS clock observations")
+        self.delay_sim_time(200, reason="Collect GPS clock observations")
         log = self.dfreader_for_current_onboard_log()
         samples = []
         applied = None
@@ -4725,7 +4747,9 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
                 applied = m.PPM
             elif m.I == 0 and m.Status >= 3:
                 samples.append((m.GWk * 604800000 + m.GMS, m.TimeUS))
-        if corrected and (applied is None or abs(applied - ppm) > 80):
+        if not tracking and applied is not None:
+            raise NotAchievedException(f"Unexpected GPS clock override {applied}")
+        if tracking and (applied is None or abs(applied - ppm) > 80):
             raise NotAchievedException(f"Expected GCLK near {ppm} ppm, got {applied}")
         if len(samples) < 500:
             raise NotAchievedException("Too few GPS measurements")
@@ -4734,10 +4758,22 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             raise NotAchievedException("Controller clock went backwards")
         seconds = (gps_ms - gps_ms[0]) * 0.001
         error_us = local_us - local_us[0] - (gps_ms - gps_ms[0]) * 1000
-        for start, end, expected, tolerance in [(0, 30, ppm, 400), (90, 180, 0 if corrected else ppm, 80)]:
+        residual = (ppm - boot_ppm) / (1 + boot_ppm * 1.0e-6)
+        if boot_ppm and not tracking:
+            # GPS.TimeUS is quantised by the 50 Hz poll. A single 20 ms phase
+            # change can bias a slope fit when the clocks nearly agree.
+            # Bound the timing error over the entire run, including startup.
+            spread = numpy.ptp(error_us - seconds * residual)
+            self.progress(f"Fixed {boot_ppm} ppm, timing error span {spread:.0f} us")
+            if seconds[-1] < 180 or spread > 25000:
+                raise NotAchievedException("Fixed clock rate did not match the boot calibration")
+            return
+        for start, end, expected, tolerance in [(0, 30, residual, 400), (90, 180, 0 if tracking else residual, 80)]:
             mask = (seconds >= start) & (seconds < end)
-            if mask.sum() < (end - start) * 4:
-                raise NotAchievedException("Insufficient GPS coverage")
+            # A large initial rate mismatch can skip some 5 Hz GPS epochs.
+            min_rate = 3 if abs(expected) > 8000 else 4
+            if mask.sum() < (end - start) * min_rate or numpy.ptp(seconds[mask]) < end - start - 2:
+                raise NotAchievedException(f"Insufficient GPS coverage from {start} to {end}s")
             measured = numpy.polyfit(seconds[mask], error_us[mask], 1)[0]
             self.progress(f"{ppm} ppm from {start} to {end}s measured {measured:.1f} ppm")
             if abs(measured - expected) > tolerance:
