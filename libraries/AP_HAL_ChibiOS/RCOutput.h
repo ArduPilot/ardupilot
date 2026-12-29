@@ -48,6 +48,12 @@ typedef uint64_t rcout_timer_t;
 
 #define RCOU_DSHOT_TIMING_DEBUG 0
 
+// DShot sends lock a DMA channel through Shared_DMA. Set to 0 where DShot is
+// sent without DMA, which leaves nothing to lock
+#ifndef AP_HAL_SHARED_DMA_FOR_DSHOT_ENABLED
+#define AP_HAL_SHARED_DMA_FOR_DSHOT_ENABLED AP_HAL_SHARED_DMA_ENABLED
+#endif
+
 class ChibiOS::RCOutput : public AP_HAL::RCOutput
 #ifdef HAL_WITH_BIDIR_DSHOT
   , AP_ESC_Telem_Backend
