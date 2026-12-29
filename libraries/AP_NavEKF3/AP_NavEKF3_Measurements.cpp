@@ -191,7 +191,8 @@ void NavEKF3_core::writeOptFlowMeas(const uint8_t rawFlowQuality, const Vector2f
     const uint32_t flowQualTime_ms = uint32_t(constrain_float(frontend->_flowQualTime.get(), 0.0f, FLOW_QUAL_TIME_MAX_S) * 1000.0f);
     if (flowVelResetUnhealthy) {
         const int16_t releaseQuality = MIN(frontend->_flowQualMin + (frontend->_flowQualMin + 9) / 10, 255);
-        const uint32_t recover_ms = (flowQualTime_ms > 0) ? flowQualTime_ms : FLOW_QUAL_RECOVER_MS;
+        // at least the fusion delay, so no poor sample from before the run is left in the buffer to fuse
+        const uint32_t recover_ms = (flowQualTime_ms > 0) ? MAX(flowQualTime_ms, imuSampleTime_ms - imuDataDelayed.time_ms) : FLOW_QUAL_RECOVER_MS;
         if ((rawFlowQuality < releaseQuality) || (imuSampleTime_ms - flowMeaTime_ms > 500)) {
             flowQualRecoverStart_ms = 0;
         } else if (flowQualRecoverStart_ms == 0) {
