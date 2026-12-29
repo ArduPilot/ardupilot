@@ -31,6 +31,8 @@ public:
         k_param_log_bitmask = 4,
 #endif
         k_param_ins = 9,
+        k_param_NavEKF2 = 11,
+        k_param_NavEKF3 = 12,
     };
 
     AP_Int16 format_version;

@@ -32,6 +32,18 @@ const AP_Param::Info AP_GenericVehicle::var_info[] = {
     GOBJECT(ins,                    "INS",  AP_InertialSensor),
 #endif  // AP_INERTIALSENSOR_ENABLED
 
+#if AP_AHRS_ENABLED && HAL_NAVEKF2_AVAILABLE
+    // @Group: EK2_
+    // @Path: ../libraries/AP_NavEKF2/AP_NavEKF2.cpp
+    GOBJECTN(ahrs.ekf2.EKF2, NavEKF2, "EK2_", NavEKF2),
+#endif  // AP_AHRS_ENABLED && HAL_NAVEKF2_AVAILABLE
+
+#if AP_AHRS_ENABLED && HAL_NAVEKF3_AVAILABLE
+    // @Group: EK3_
+    // @Path: ../libraries/AP_NavEKF3/AP_NavEKF3.cpp
+    GOBJECTN(ahrs.ekf3.EKF3, NavEKF3, "EK3_", NavEKF3),
+#endif  // AP_AHRS_ENABLED && HAL_NAVEKF3_AVAILABLE
+
     AP_VAREND
 };
 
