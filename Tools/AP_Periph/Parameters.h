@@ -106,6 +106,8 @@ public:
         k_param_servo_command_timeout_ms,
         k_param_servo_telem_msg_rate,
         k_param_battery_bms,
+        k_param_brd_clock_drift,
+        k_param_brd_options,
     };
 
     AP_Int16 format_version;
@@ -206,6 +208,10 @@ public:
     AP_UInt8 debug;
 
     AP_Int32 serial_number;
+#if AP_CLOCK_DRIFT_CORRECTION_ENABLED
+    AP_Int32 brd_clock_drift;
+    AP_UInt32 brd_options;
+#endif
 
 #if HAL_LOGGING_ENABLED
     AP_UInt32       log_bitmask;
