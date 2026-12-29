@@ -390,8 +390,11 @@ bool AP_Filesystem_Mission::finish_upload(const rfile &r)
 
     switch (r.mtype) {
 #if AP_MISSION_ENABLED
-    case MAV_MISSION_TYPE_MISSION:
-        return finish_upload_mission(hdr, r, b);
+    case MAV_MISSION_TYPE_MISSION: {
+        const bool ret = finish_upload_mission(hdr, r, b);
+        AP::mission().reset_inexact_report();
+        return ret;
+    }
 #endif
 #if HAL_RALLY_ENABLED
     case MAV_MISSION_TYPE_RALLY:
@@ -414,6 +417,7 @@ bool AP_Filesystem_Mission::finish_upload_mission(const struct header &hdr, cons
 {
     auto &mission = AP::mission();
     WITH_SEMAPHORE(mission.get_semaphore());
+    mission.reset_inexact_report();
     if ((hdr.options & unsigned(Options::NO_CLEAR)) == 0) {
         mission.clear();
     }
