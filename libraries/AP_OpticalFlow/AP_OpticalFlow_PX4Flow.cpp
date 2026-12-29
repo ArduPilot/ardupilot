@@ -117,8 +117,11 @@ void AP_OpticalFlow_PX4Flow::update(void)
             return;
         }
         new_frame = false;
-        // a sample is timed when it is published, so drop one a stalled loop has left a sensor period old
-        if (AP_HAL::millis() - latest_frame_ms > 100) {
+        // a sample is timed when it is published, so drop one a stalled loop has left old. EKF3 ignores a
+        // sample within 50 ms of the last, so at the 100 ms read period one published up to 40 ms late
+        // does not cost the next
+        static constexpr uint32_t FRAME_AGE_MAX_MS = 40;
+        if (AP_HAL::millis() - latest_frame_ms > FRAME_AGE_MAX_MS) {
             return;
         }
         frame = latest_frame;
