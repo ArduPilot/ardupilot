@@ -73,7 +73,7 @@ MAV_COLLISION_ACTION AP_Avoidance_Plane::handle_avoidance(const AP_Avoidance::Ob
             // when no vertical action is taken, loc is not used
             Location loc = plane.next_WP_loc;
             if (handle_avoidance_vertical(obstacle, failsafe_state_change, loc)) {
-                plane.set_guided_WP(loc);
+                set_altitude_WP(loc);
             } else {
                 actual_action = MAV_COLLISION_ACTION_NONE;
             }
@@ -111,7 +111,7 @@ MAV_COLLISION_ACTION AP_Avoidance_Plane::handle_avoidance(const AP_Avoidance::Ob
             const bool success_vert = handle_avoidance_vertical(obstacle, failsafe_state_change, loc);
             const bool success_hor = handle_avoidance_horizontal(obstacle, failsafe_state_change, loc);
             if (success_vert || success_hor) {
-                plane.set_guided_WP(loc);
+                set_altitude_WP(loc);
             } else {
                 actual_action = MAV_COLLISION_ACTION_NONE;
             }
@@ -188,6 +188,17 @@ bool AP_Avoidance_Plane::check_flightmode(bool allow_mode_change)
 
     // check flight mode
     return (plane.control_mode == &plane.mode_avoidADSB);
+}
+
+// fly to loc, heading for its altitude straight away
+void AP_Avoidance_Plane::set_altitude_WP(const Location &loc)
+{
+    plane.set_guided_WP(loc);
+
+    // set_guided_WP() makes the current altitude the target. We are called
+    // at 10Hz, so without this the plane would never climb or descend
+    plane.reset_offset_altitude();
+    plane.set_target_altitude_location(plane.next_WP_loc);
 }
 
 bool AP_Avoidance_Plane::handle_avoidance_vertical(const AP_Avoidance::Obstacle *obstacle, bool allow_mode_change, Location &new_loc)
