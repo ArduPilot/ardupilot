@@ -425,13 +425,21 @@ bool Storage::_flash_erase_sector(uint8_t sector)
     // during the erase if the host is still enumerating.
     USBDriver *const usbp = serusbcfg1.usbp;
     bool reconnect_usb = false;
-    if (!hal.scheduler->is_system_initialized()) {
-        chSysLock();
+    // Match the controller used by serusbcfg1.
+#if STM32_OTG2_IS_OTG1 && !HAL_HAVE_DUAL_USB_CDC
+    constexpr IRQn_Type usb_irq = IRQn_Type(STM32_OTG2_NUMBER);
+#else
+    constexpr IRQn_Type usb_irq = IRQn_Type(STM32_OTG1_NUMBER);
+#endif
+    if (!hal.scheduler->is_system_initialized() && NVIC_GetEnableIRQ(usb_irq)) {
+        // Keep SET_CONFIGURATION from racing the detach. usbDisconnectBus()
+        // needs an unlocked thread, so mask only the USB interrupt.
+        NVIC_DisableIRQ(usb_irq);
         reconnect_usb = usbp->state >= USB_READY && usbp->configuration == 0;
         if (reconnect_usb) {
             usbDisconnectBus(usbp);
         }
-        chSysUnlock();
+        NVIC_EnableIRQ(usb_irq);
     }
 #endif
     bool erased = false;
