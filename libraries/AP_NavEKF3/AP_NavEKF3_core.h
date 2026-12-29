@@ -629,6 +629,7 @@ private:
     struct range_elements : EKF_obs_element_t {
         ftype       rng;            // distance measured by the range sensor (m)
         uint8_t     sensor_idx;     // integer either 0 or 1 uniquely identifying up to two range sensors
+        uint32_t    readTime_ms;    // the backend's reading time for the median (msec)
         bool        repeated;       // true when the median is a reading one of the sensor's last two samples was, as while its backend holds one
     };
 
@@ -1467,7 +1468,7 @@ private:
     uint32_t storedRngMeasTime_ms[DOWNWARD_RANGEFINDER_MAX_INSTANCES][3];    // Ringbuffers of stored range measurement times for dual range sensors
     uint8_t rngMeasIndex[DOWNWARD_RANGEFINDER_MAX_INSTANCES];                // Current range measurement ringbuffer index for dual range sensors
     uint32_t storedRngReadTime_ms[DOWNWARD_RANGEFINDER_MAX_INSTANCES][3];    // the backend's reading time for each stored range measurement
-    uint32_t rngLastReadTime_ms[DOWNWARD_RANGEFINDER_MAX_INSTANCES][2];      // reading times of each sensor's last two samples written to storedRange
+    uint32_t rngLastReadTime_ms[DOWNWARD_RANGEFINDER_MAX_INSTANCES][2];      // reading times of each sensor's last two samples recalled from storedRange
 #endif
 
     // body frame odometry fusion

@@ -1227,6 +1227,19 @@ void NavEKF3_core::selectHeightForFusion()
     // This data is used by both height and optical flow fusion processing
     readRangeFinder();
     rangeDataToFuse = storedRange.recall(rangeDataDelayed,imuDataDelayed.time_ms);
+    if (rangeDataToFuse && !rangeDataDelayed.repeated) {
+        // a backend reports its last reading until the next arrives, and a reading stays in the median's
+        // window for three samples, so the median can be the reading either of the last two samples was.
+        // Judged on the samples recalled, as a recall keeps only the newest of those due, and a new
+        // reading dropped for its own copy would never count. A log from before reading times were kept
+        // counts every sample
+        uint32_t *lastReadTime_ms = rngLastReadTime_ms[rangeDataDelayed.sensor_idx];
+        const uint32_t readTime_ms = rangeDataDelayed.readTime_ms;
+        rangeDataDelayed.repeated = dal.rangefinder()->have_reading_time(rangeDataDelayed.sensor_idx) &&
+                                    (readTime_ms == lastReadTime_ms[0] || readTime_ms == lastReadTime_ms[1]);
+        lastReadTime_ms[1] = lastReadTime_ms[0];
+        lastReadTime_ms[0] = readTime_ms;
+    }
 #if EK3_FEATURE_OPTFLOW_AGL_KF
     if (rangeDataToFuse && !rangeDataDelayed.repeated) {
         rngNewReadingTime_ms = imuSampleTime_ms;
