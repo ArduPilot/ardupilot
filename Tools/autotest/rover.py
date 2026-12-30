@@ -1631,6 +1631,10 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
         # everything else uploads rally points natively; see
         # MAVProxyFenceLoad.
         self.load_rally_using_mavproxy("rover-test-rally.txt")
+        # the helper waits for the count MAVProxy says it sent; check
+        # that is every point in the file, so a file MAVProxy only
+        # partly read fails here
+        self.assert_parameter_value('RALLY_TOTAL', 2)
 
     def Rally(self):
         '''Test Rally Points'''
