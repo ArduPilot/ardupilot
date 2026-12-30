@@ -160,35 +160,63 @@ AP_MicroStrain::DescriptorSet AP_MicroStrain::handle_packet(const MicroStrain_Pa
 }
 
 
+// Each field starts with its length, which includes the length and descriptor bytes.
+bool AP_MicroStrain::have_field(const MicroStrain_Packet& packet, uint8_t offset)
+{
+    const uint8_t remaining = packet.payload_length() - offset;
+    if (remaining < 2) {
+        return false;
+    }
+    const uint8_t field_len = packet.payload[offset];
+    return field_len >= 2 && field_len <= remaining;
+}
+
+
 void AP_MicroStrain::handle_imu(const MicroStrain_Packet& packet)
 {
     last_imu_pkt = AP_HAL::millis();
 
     // Iterate through fields of varying lengths in INS packet
-    for (uint8_t i = 0; i < packet.payload_length(); i +=  packet.payload[i]) {
+    for (uint8_t i = 0; have_field(packet, i); i += packet.payload[i]) {
+        const uint8_t field_len = packet.payload[i];
         switch ((INSPacketField) packet.payload[i+1]) {
         // Scaled Ambient Pressure
         case INSPacketField::PRESSURE: {
+            if (field_len < 6) {
+                break;
+            }
             imu_data.pressure = be32tofloat_ptr(packet.payload, i+2) * 100; // Convert millibar to pascals
             break;
         }
         // Scaled Magnetometer Vector
         case INSPacketField::MAG: {
+            if (field_len < 14) {
+                break;
+            }
             imu_data.mag = populate_vector3f(packet.payload, i+2) * 1000; // Convert gauss to milligauss
             break;
         }
         // Scaled Accelerometer Vector
         case INSPacketField::ACCEL: {
+            if (field_len < 14) {
+                break;
+            }
             imu_data.accel = populate_vector3f(packet.payload, i+2) * GRAVITY_MSS; // Convert g's to m/s^2
             break;
         }
         // Scaled Gyro Vector
         case INSPacketField::GYRO: {
+            if (field_len < 14) {
+                break;
+            }
             imu_data.gyro = populate_vector3f(packet.payload, i+2);
             break;
         }
         // Quaternion
         case INSPacketField::QUAT: {
+            if (field_len < 18) {
+                break;
+            }
             imu_data.quat = populate_quaternion(packet.payload, i+2);
             break;
         }
@@ -207,14 +235,21 @@ void AP_MicroStrain::handle_gnss(const MicroStrain_Packet &packet)
     }
 
     // Iterate through fields of varying lengths in GNSS packet
-    for (uint8_t i = 0; i < packet.payload_length(); i += packet.payload[i]) {
+    for (uint8_t i = 0; have_field(packet, i); i += packet.payload[i]) {
+        const uint8_t field_len = packet.payload[i];
         switch ((GNSSPacketField) packet.payload[i+1]) {
         case GNSSPacketField::GPS_TIMESTAMP: {
+            if (field_len < 12) {
+                break;
+            }
             gnss_data[gnss_instance].tow_ms = double_to_uint32(be64todouble_ptr(packet.payload, i+2) * 1000); // Convert seconds to ms
             gnss_data[gnss_instance].week = be16toh_ptr(&packet.payload[i+10]);
             break;
         }
         case GNSSPacketField::FIX_INFO: {
+            if (field_len < 4) {
+                break;
+            }
             switch ((GNSSFixType) packet.payload[i+2]) {
             case (GNSSFixType::FIX_RTK_FLOAT): {
                 gnss_data[gnss_instance].fix_type = AP_GPS_FixType::RTK_FLOAT;
@@ -248,6 +283,9 @@ void AP_MicroStrain::handle_gnss(const MicroStrain_Packet &packet)
             break;
         }
         case GNSSPacketField::LLH_POSITION: {
+            if (field_len < 42) {
+                break;
+            }
             gnss_data[gnss_instance].lat = be64todouble_ptr(packet.payload, i+2) * 1.0e7; // Decimal degrees to degrees
             gnss_data[gnss_instance].lon = be64todouble_ptr(packet.payload, i+10) * 1.0e7;
             gnss_data[gnss_instance].msl_altitude = be64todouble_ptr(packet.payload, i+26) * 1.0e2; // Meters to cm
@@ -256,11 +294,17 @@ void AP_MicroStrain::handle_gnss(const MicroStrain_Packet &packet)
             break;
         }
         case GNSSPacketField::DOP_DATA: {
+            if (field_len < 18) {
+                break;
+            }
             gnss_data[gnss_instance].hdop = be32tofloat_ptr(packet.payload, i+10);
             gnss_data[gnss_instance].vdop = be32tofloat_ptr(packet.payload, i+14);
             break;
         }
         case GNSSPacketField::NED_VELOCITY: {
+            if (field_len < 30) {
+                break;
+            }
             gnss_data[gnss_instance].ned_velocity_north = be32tofloat_ptr(packet.payload, i+2);
             gnss_data[gnss_instance].ned_velocity_east = be32tofloat_ptr(packet.payload, i+6);
             gnss_data[gnss_instance].ned_velocity_down = be32tofloat_ptr(packet.payload, i+10);
@@ -276,31 +320,47 @@ void AP_MicroStrain::handle_filter(const MicroStrain_Packet &packet)
     last_filter_pkt = AP_HAL::millis();
 
     // Iterate through fields of varying lengths in filter packet
-    for (uint8_t i = 0; i < packet.payload_length(); i += packet.payload[i]) {
+    for (uint8_t i = 0; have_field(packet, i); i += packet.payload[i]) {
+        const uint8_t field_len = packet.payload[i];
         switch ((FilterPacketField) packet.payload[i+1]) {
         case FilterPacketField::GPS_TIMESTAMP: {
+            if (field_len < 12) {
+                break;
+            }
             filter_data.tow_ms = be64todouble_ptr(packet.payload, i+2) * 1000; // Convert seconds to ms
             filter_data.week = be16toh_ptr(&packet.payload[i+10]);
             break;
         }
         case FilterPacketField::LLH_POSITION: {
+            if (field_len < 26) {
+                break;
+            }
             filter_data.lat = be64todouble_ptr(packet.payload, i+2) * 1.0e7; // Decimal degrees to degrees
             filter_data.lon = be64todouble_ptr(packet.payload, i+10) * 1.0e7;
             filter_data.hae_altitude = be64todouble_ptr(packet.payload, i+18) * 1.0e2; // Meters to cm
             break;
         }
         case FilterPacketField::NED_VELOCITY: {
+            if (field_len < 14) {
+                break;
+            }
             filter_data.ned_velocity_north = be32tofloat_ptr(packet.payload, i+2);
             filter_data.ned_velocity_east = be32tofloat_ptr(packet.payload, i+6);
             filter_data.ned_velocity_down = be32tofloat_ptr(packet.payload, i+10);
             break;
         }
         case FilterPacketField::ATTITUDE_QUAT: {
+            if (field_len < 18) {
+                break;
+            }
             filter_data.attitude_quat = populate_quaternion(packet.payload, i+2);
             filter_data.attitude_quat.normalize();
             break;
         }
         case FilterPacketField::LLH_POSITION_UNCERTAINTY: {
+            if (field_len < 14) {
+                break;
+            }
             const float north_pos_acc = be32tofloat_ptr(packet.payload, i+2);
             const float east_pos_acc = be32tofloat_ptr(packet.payload, i+6);
             const float down_pos_acc = be32tofloat_ptr(packet.payload, i+10);
@@ -312,6 +372,9 @@ void AP_MicroStrain::handle_filter(const MicroStrain_Packet &packet)
             break;
         }
         case FilterPacketField::NED_VELOCITY_UNCERTAINTY: {
+            if (field_len < 14) {
+                break;
+            }
             const float north_vel_uncertainty = be32tofloat_ptr(packet.payload, i+2);
             const float east_vel_uncertainty = be32tofloat_ptr(packet.payload, i+6);
             const float down_vel_uncertainty = be32tofloat_ptr(packet.payload, i+10);
@@ -323,6 +386,9 @@ void AP_MicroStrain::handle_filter(const MicroStrain_Packet &packet)
             break;
         }
         case FilterPacketField::FILTER_STATUS: {
+            if (field_len < 8) {
+                break;
+            }
             filter_status.state = be16toh_ptr(&packet.payload[i+2]);
             filter_status.mode = be16toh_ptr(&packet.payload[i+4]);
             filter_status.flags = be16toh_ptr(&packet.payload[i+6]);

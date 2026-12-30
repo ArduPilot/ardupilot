@@ -149,6 +149,10 @@ protected:
     static bool valid_packet(const MicroStrain_Packet &packet);
     // Calls the correct functions based on the packet descriptor of the packet
     DescriptorSet handle_packet(const MicroStrain_Packet &packet);
+    // Returns true if there is a complete field at offset in the payload.
+    // A good checksum does not mean the field lengths are good, so check this before using
+    // a field or stepping over it.
+    static bool have_field(const MicroStrain_Packet &packet, uint8_t offset);
     // Collects data from an imu packet into `imu_data`
     void handle_imu(const MicroStrain_Packet &packet);
     // Collects data from a gnss packet into `gnss_data`
