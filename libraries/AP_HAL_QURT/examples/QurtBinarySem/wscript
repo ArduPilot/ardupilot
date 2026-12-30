@@ -1,0 +1,27 @@
+#!/usr/bin/env python3
+# AP_FLAKE8_CLEAN
+
+
+def build(bld):
+    # The generic 'ap' archive builds every library, including AP_ONVIF
+    # even when the board has ONVIF disabled.
+    bld.ap_stlib(
+        name='QurtBinarySem_libs',
+        ap_vehicle='UNKNOWN',
+        # GCS_Common and RC_Channel reference these even for an example.
+        ap_libraries=bld.ap_common_vehicle_libraries() + [
+            'AP_AdvancedFailsafe',
+            'AP_Avoidance',
+        ],
+    )
+
+    # QuRT invokes hexagon-link directly. Trace pthread calls only in this example.
+    bld.ap_example(
+        use='QurtBinarySem_libs',
+        linkflags=[
+            '--wrap=pthread_mutex_init',
+            '--wrap=pthread_cond_timedwait',
+            '--wrap=pthread_cond_wait',
+            '--wrap=pthread_cond_signal',
+        ],
+    )
