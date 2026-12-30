@@ -109,7 +109,7 @@ private:
     bool log_exists(const uint16_t lognum) const;
 
     bool dirent_to_log_num(const dirent *de, uint16_t &log_num) const;
-    bool write_lastlog_file(uint16_t log_num);
+    bool write_lastlog_file(uint16_t log_num, bool marked_discard);
 
     // write buffer
     ByteBuffer _writebuf{0};

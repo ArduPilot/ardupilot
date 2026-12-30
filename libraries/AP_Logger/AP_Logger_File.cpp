@@ -854,8 +854,9 @@ void AP_Logger_File::start_new_log(void)
     // so a log file numbered above LASTLOG.TXT - which is what the other
     // order leaves on disk until we get to the bottom of this function -
     // reads as a wrap, and the wrong "oldest" it computes then gets cached.
-    last_log_is_marked_discard = _front._params.log_disarmed == AP_Logger::LogDisarmed::LOG_WHILE_DISARMED_DISCARD;
-    const bool wrote_lastlog = write_lastlog_file(log_num);
+    const bool wrote_lastlog = write_lastlog_file(
+        log_num,
+        _front._params.log_disarmed == AP_Logger::LogDisarmed::LOG_WHILE_DISARMED_DISCARD);
     if (!wrote_lastlog) {
         _open_error_ms = AP_HAL::millis();
     }
@@ -869,8 +870,7 @@ void AP_Logger_File::start_new_log(void)
         if (wrote_lastlog && prev_log_num != 0) {
             // the log we promised in LASTLOG.TXT does not exist; put it
             // back, with the mark it had rather than this log's
-            last_log_is_marked_discard = prev_log_marked_discard;
-            write_lastlog_file(prev_log_num);
+            write_lastlog_file(prev_log_num, prev_log_marked_discard);
             _cached_oldest_log = 0;
         }
         write_fd_semaphore.give();
@@ -898,11 +898,17 @@ void AP_Logger_File::start_new_log(void)
 }
 
 /*
-  write LASTLOG.TXT, possibly with a discard marker
+  write LASTLOG.TXT, possibly with a discard marker.  The mark is set
+  here, under lastlog_semaphore: set by the caller beforehand, a
+  find_last_log() for a log listing could land in between, reload the
+  mark from the file being replaced, and have it written against this
+  log number - so that the next boot deletes a log it should keep
  */
-bool AP_Logger_File::write_lastlog_file(uint16_t log_num)
+bool AP_Logger_File::write_lastlog_file(uint16_t log_num, bool marked_discard)
 {
     WITH_SEMAPHORE(lastlog_semaphore);
+
+    last_log_is_marked_discard = marked_discard;
 
     // now update lastlog.txt with the new log number
     char *fname = _lastlog_file_name();
@@ -974,8 +980,7 @@ void AP_Logger_File::io_timer(void)
     if (last_log_is_marked_discard && hal.util->get_soft_armed()) {
         // time to make the log permanent
         const auto log_num = find_last_log();
-        last_log_is_marked_discard = false;
-        write_lastlog_file(log_num);
+        write_lastlog_file(log_num, false);
     }
 
     uint32_t nbytes = _writebuf.available();
