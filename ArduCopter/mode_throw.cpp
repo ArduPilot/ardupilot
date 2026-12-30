@@ -283,6 +283,8 @@ void ModeThrow::run()
         // which is why the velocity test has to agree before we abort.
         gcs().send_text(MAV_SEVERITY_WARNING, "Throw: freefall lost, resetting");
         stage = Throw_Detecting;
+        // still held, so a failsafe must disarm it rather than fly it out of the hand
+        copter.set_land_complete(true);
         drop_confirm_start_ms = 0;
         free_fall_start_ms = 0;
         // the direction integrator stopped at detection, so its attitude is

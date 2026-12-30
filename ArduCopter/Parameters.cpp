@@ -552,7 +552,7 @@ const AP_Param::Info Copter::var_info[] = {
 
     // @Param: THROW_ALT_DCSND
     // @DisplayName: Throw mode target altitude to descend
-    // @Description: How far below the release point, where freefall began, a drop is arrested, and how far it falls level at zero throttle before the arrest begins. 0 hands control back as soon as possible: the arrest begins once the vehicle is upright, and the vehicle is then held at the height it stops at, or climbs back to the release point if it is below it; the hand-over then waits at most 3 s for the vertical speed to settle. Use 0 for hand launches, including tosses upwards, and 3-5 for carrier releases that need separation before the arrest. Above 0, with a usable EKF height the fall lasts at most 3 s from the start of uprighting, so a drop that is caught or lands short is still arrested; in constant position mode it is timed from freefall instead. Uprighting overshoots the target, so the position controller then makes a trajectory-limited climb back up to it, never above the release point. Heights are the EKF's: the release point is taken while the vehicle is held or carried, when the EKF height can be metres out.
+    // @Description: How far below the release point, where freefall began, a drop is arrested, and how far it falls level at zero throttle before the arrest begins. 0 hands control back as soon as possible: the arrest begins once the vehicle is upright, and the vehicle is then held at the height it stops at, or climbs back to the release point if it is below it; the hand-over then waits at most 3 s for the vertical speed to settle. Use 0 for hand launches, including tosses upwards, and 3-5 for carrier releases that need separation before the arrest. Above 0, with a usable EKF height the fall lasts at most 3 s from the start of uprighting, so a drop that is caught or lands short is still arrested; in constant position mode it is timed from freefall instead. Uprighting overshoots the target, so the position controller then makes a trajectory-limited climb back up to it, never above the release point. Heights are the EKF's: the release point is taken while the vehicle is held or carried, when the EKF height can be metres out. With EK3_MAG_CAL 8 a value above 0 stops the EKF aligning its yaw in flight after a drop.
     // @Range: 0 20
     // @Units: m
     // @User: Advanced
@@ -1205,7 +1205,7 @@ const AP_Param::GroupInfo ParametersG2::var_info2[] = {
 
     // @Param: THROW_DROP_CNF
     // @DisplayName: Drop confirmation time
-    // @Description: Minimum freefall time (seconds) before drop detection triggers. Props remain off during this period. At 0, a 100ms minimum applies. For carrier drops use 0.5-1.0s to ensure separation before motors start. For hand drops 0 is normally sufficient as the spool-up freefall check provides additional verification. Independent of THROW_ALT_DCSND (altitude target). Only used when THROW_TYPE=1.
+    // @Description: Minimum freefall time (seconds) before drop detection triggers. Props remain off during this period unless THROW_MOT_START is 1. At 0, a 100ms minimum applies. For carrier drops use 0.5-1.0s to ensure separation before motors start. For hand drops 0 is normally sufficient as the spool-up freefall check provides additional verification. Independent of THROW_ALT_DCSND (altitude target). Only used when THROW_TYPE=1.
     // @Range: 0 5
     // @Units: s
     // @Increment: 0.1
@@ -1228,7 +1228,7 @@ const AP_Param::GroupInfo ParametersG2::var_info2[] = {
 
     // @Param: THROW_YAW_TYPE
     // @DisplayName: Throw mode uprighting yaw target
-    // @Description: Selects what heading the vehicle should face after uprighting. 0 holds the current yaw at the time of release. 1 faces the direction of travel at release (estimated by IMU integration during the throw, falling back to the EKF velocity captured at throw mode entry - useful for forward-toss hand throws and most carrier drops). 2 faces 180 degrees from the direction of travel - useful for carrier releases where the vehicle should turn back toward the launch point. 3 faces the absolute compass heading set by THROW_YAW_DEG. If the direction-of-travel cannot be estimated with confidence the heading at mode entry is used instead, and if that is unavailable the current yaw is held.
+    // @Description: Selects what heading the vehicle should face after uprighting. 0 does no yaw alignment: the rotation is stopped and the heading it stops at is held. 1 faces the direction of travel at release (estimated by IMU integration during the throw, falling back to the EKF velocity captured at throw mode entry - useful for forward-toss hand throws and most carrier drops). 2 faces 180 degrees from the direction of travel - useful for carrier releases where the vehicle should turn back toward the launch point. 3 faces the absolute compass heading set by THROW_YAW_DEG. If the direction-of-travel cannot be estimated with confidence the heading at mode entry is used instead, and if that is unavailable the current yaw is held.
     // @Values: 0:None,1:Throw direction,2:Reverse throw direction,3:Absolute heading
     // @User: Advanced
     AP_GROUPINFO("THROW_YAW_TYPE", 27, ParametersG2, throw_yaw_type, (float)ModeThrow::ThrowYawType::None),
