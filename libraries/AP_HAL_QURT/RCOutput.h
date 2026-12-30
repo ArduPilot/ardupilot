@@ -1,6 +1,5 @@
 #pragma once
 
-#include <string>
 #include <AP_HAL/AP_HAL.h>
 #include "AP_HAL_QURT.h"
 #include <AP_ESC_Telem/AP_ESC_Telem.h>
@@ -107,7 +106,7 @@ private:
     void handle_esc_feedback(const struct esc_response_v2 &pkt);
     void handle_power_status(const struct esc_power_status &pkt);
 
-    std::string board_id_to_name(uint16_t board_id);
+    static const char *board_id_to_name(uint16_t board_id);
 
     int fd = -1;
     uint16_t enable_mask;
