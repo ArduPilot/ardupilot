@@ -26900,6 +26900,36 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             raise
         self.ftp_remove_file(script_path)
 
+    def BeaconOriginNotHome(self):
+        '''EKF3 offering a beacon system's origin must not move home'''
+        self.context_push()
+        # GPS stays EKF3's position source, with a fix from boot (the
+        # SITL GPS needs no probing); the beacon map origin is 0.0005
+        # degrees (about 55.6m) north of the vehicle:
+        self.set_parameters({
+            "GPS1_TYPE": 100,  # SITL
+            "BCN_TYPE": 10,  # SITL
+            "BCN_LATITUDE": SITL_START_LOCATION.lat + 0.0005,
+            "BCN_LONGITUDE": SITL_START_LOCATION.lng,
+            "BCN_ALT": SITL_START_LOCATION.get_alt_m(AltFrame.ABSOLUTE),
+            "BCN_ORIENT_YAW": 0,
+        })
+        self.context_collect('STATUSTEXT')
+        self.reboot_sitl(check_position=False)
+        self.wait_statustext("EKF3 IMU0 origin set", check_context=True, timeout=60)
+        self.delay_sim_time(5, reason="home to be set")
+        # the home set while disarmed; arming would move it to the
+        # vehicle again:
+        home = self.home_position_as_location()
+        truth = self.get_location('SIMSTATE')
+        error = self.get_distance(home, truth)
+        self.progress(f"home is {error:.2f}m from the vehicle")
+        if error > 2:
+            raise NotAchievedException(f"home is {error:.2f}m from the vehicle")
+
+        self.context_pop()
+        self.reboot_sitl()
+
     def CommonOrigin(self):
         """Test common origin between EKF2 and EKF3"""
         # start on EKF2
@@ -31208,6 +31238,7 @@ gcs:send_text(6, 'VTX set')
             self.GuidedWeatherVane,
             self.LoggingFormat,
             self.CommonOrigin,
+            self.BeaconOriginNotHome,
             self.EKF2YawAt90Degrees,
             self.RC_OPTIONS_1_FS_THR_ENABLE_0,
             self.CompassLearnCopyFromEKFAffinity,
