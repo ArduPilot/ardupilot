@@ -17513,18 +17513,28 @@ switch value'''
         # (instance 0 is the repo-root working directory, used by serial /
         # non-parallel runs and by the blacklist serial pass):
         self.workers = []
-        for instance in worker_instances:
-            t = mp.Process(
-                target=self.worker_process_main,
-                name='TestRunner-%u' % instance,
-                args=(
-                    (instance,)
+        try:
+            for instance in worker_instances:
+                t = mp.Process(
+                    target=self.worker_process_main,
+                    name='TestRunner-%u' % instance,
+                    args=(
+                        (instance,)
+                    )
                 )
-            )
-            if t is None:
-                raise NotAchievedException("Could not create worker process %u" % instance)
-            t.start()
-            self.workers.append(t)
+                if t is None:
+                    raise NotAchievedException("Could not create worker process %u" % instance)
+                t.start()
+                self.workers.append(t)
+        except Exception:
+            # the dispatcher's cleanup below is not reached from here,
+            # and the workers already running would wait for work until
+            # their assignment timeout
+            self.progress("Failed to start the worker processes; terminating those started")
+            for t in self.workers:
+                if t.is_alive():
+                    t.terminate()
+            raise
 
         # keyed by (suite, name): in a unified multi-suite pool the
         # same framework test name legitimately appears once per suite
