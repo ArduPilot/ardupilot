@@ -21776,8 +21776,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.disarm_vehicle()
         self.delay_sim_time(2, reason="log to be closed")
 
-        self.run_replay(log_filepath)
-        replay_log_filepath = self.current_onboard_log_filepath()
+        replay_log_filepath = self.run_replay(log_filepath)
 
         # replayed cores are logged with 100 added to their index
         horiz_pos_abs = 16  # NavFilterStatusBit.HORIZ_POS_ABS
