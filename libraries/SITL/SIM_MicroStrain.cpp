@@ -269,7 +269,13 @@ void MicroStrain::update(void)
         return;
     }
 
-    uint32_t ms_between_imu_packets = 40;
+    // IMU at the 50Hz the ArduPilot wiki has users set in
+    // SensorConnect for a 230400 baud link.  The filter packets stay
+    // at 25Hz: the drivers pass each one to the GPS backend, which
+    // rounds the interval between updates to 50ms (see
+    // AP_GPS_Backend::check_new_itow()), and at 50Hz that rounds to
+    // nothing and the GPS is marked unhealthy
+    uint32_t ms_between_imu_packets = 20;
     uint32_t ms_between_gnss_packets = 500;
     uint32_t ms_between_filter_packets = 40;
 
