@@ -1,0 +1,21 @@
+# hw definition file for processing by chibios_hwdef.py
+
+# MCU class and specific type
+MCU STM32H7xx STM32H757xx
+define CORE_CM7
+define SMPS_PWR
+
+include ../CubeOrange/hwdef-bl.inc
+
+undef USB_STRING_PRODUCT
+undef USB_STRING_MANUFACTURER
+undef APJ_BOARD_ID
+undef USB_PRODUCT
+undef USB_VENDOR
+
+# USB setup
+USB_VENDOR 0x3909
+USB_PRODUCT 0x0004
+USB_STRING_MANUFACTURER "Gomax"
+
+APJ_BOARD_ID AP_HW_FC001AP
