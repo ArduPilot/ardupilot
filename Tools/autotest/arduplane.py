@@ -3076,6 +3076,97 @@ class AutoTestPlane(vehicle_test_suite.TestSuite):
 
         self.fly_home_land_and_disarm()
 
+    def ADSBAvoidanceFollowsTerrain(self):
+        '''ADSB avoidance keeps following terrain while it descends'''
+        # with a threat above, fly over a ridge which is higher than
+        # RTL_ALTITUDE above home.  A plane which stops following terrain
+        # to descend flies into it.
+
+        # MOVE_PERPENDICULAR's target is soon very far away, and there
+        # is no terrain data for there
+        self.install_terrain_handlers_context(unserveable_requests_fatal=False)
+        rtl_altitude = 70
+        self.set_parameters({
+            "ADSB_TYPE": 1,
+            "AVD_ENABLE": 1,
+            "AVD_F_RCVRY": 0,  # stay in AVOID_ADSB
+            "RTL_ALTITUDE": rtl_altitude,
+            "TERRAIN_FOLLOW": 1,
+        })
+        self.reboot_sitl()
+        self.takeoff(150)
+
+        # the ridge is 4km from home, with ground rising towards it from
+        # both sides
+        home = self.home_position_as_location()
+        home_alt_m = home.get_alt_m(AltFrame.ABSOLUTE)
+        far_side = self.offset_location_ne(home, -4000, -6928)
+        far_side.set_alt_m(150, AltFrame.ABOVE_TERRAIN)
+        near_side = home.copy()
+        near_side.set_alt_m(150, AltFrame.ABOVE_TERRAIN)
+
+        # position of the threat relative to the plane, None for no threat
+        threat_ne = [None]
+        # heights above terrain, and terrain heights, with a threat
+        heights = []
+        terrain_heights = []
+
+        def follow_hook(mav, m):
+            if threat_ne[0] is None:
+                return
+            if m.get_type() == 'TERRAIN_REPORT' and m.spacing != 0:
+                heights.append(m.current_height)
+                terrain_heights.append(m.terrain_height)
+                if m.current_height < rtl_altitude - 30:
+                    raise NotAchievedException(
+                        "Only %.1fm above terrain, RTL_ALTITUDE=%u" %
+                        (m.current_height, rtl_altitude))
+            if m.get_type() == 'GLOBAL_POSITION_INT':
+                # put the threat 40m above us (the message adds 10m), so
+                # that we can't climb past its last position when the
+                # ridge makes us climb
+                self.test_adsb_send_threatening_adsb_message(
+                    Location(m.lat * 1e-7, m.lon * 1e-7, m.alt * 0.001 + 30, AltFrame.ABSOLUTE),
+                    offset_ne=threat_ne[0])
+        self.install_message_hook_context(follow_hook)
+        self.set_message_rate_hz('GLOBAL_POSITION_INT', 10)
+        self.set_message_rate_hz('TERRAIN_REPORT', 5)
+
+        # the threat is behind us, as MOVE_PERPENDICULAR flies directly
+        # away from it and we want to cross the ridge
+        for (action, dest, behind_ne) in (
+                (mavutil.mavlink.MAV_COLLISION_ACTION_ASCEND_OR_DESCEND, far_side, (15, 26)),
+                (mavutil.mavlink.MAV_COLLISION_ACTION_MOVE_PERPENDICULAR, near_side, (-15, -26)),
+        ):
+            self.start_subtest("action %u: threat above, cross the ridge" % action)
+            self.set_parameter("AVD_F_ACTION", action)
+            self.change_mode('GUIDED')
+            self.send_do_reposition(dest)
+            # far enough from dest to have the ridge in front of us
+            self.wait_distance_to_location(dest, 5000, 7500, timeout=300)
+            self.wait_altitude(120, 220, timeout=120,
+                               altitude_source="TERRAIN_REPORT.current_height")
+            heights.clear()
+            terrain_heights.clear()
+            start = self.get_location()
+            threat_ne[0] = behind_ne
+            self.wait_mode('AVOID_ADSB')
+            self.wait_distance_to_location(start, 5000, 6000, timeout=400)
+            threat_ne[0] = None
+            # don't fly on towards the avoidance target while the threat
+            # clears
+            self.set_parameter("AVD_F_ACTION", mavutil.mavlink.MAV_COLLISION_ACTION_NONE)
+            self.change_mode('LOITER')
+            self.progress("Lowest was %.1fm above terrain, crossed terrain %.1fm above home" %
+                          (min(heights), max(terrain_heights) - home_alt_m))
+            if min(heights) > rtl_altitude + 30:
+                raise NotAchievedException("Did not descend, lowest was %.1fm above terrain" % min(heights))
+            if max(terrain_heights) - home_alt_m < rtl_altitude + 30:
+                raise NotAchievedException("Did not cross the ridge")
+            self.wait_for_collision_threat_to_clear()
+
+        self.fly_home_land_and_disarm()
+
     def GuidedRequest(self, target_system=1, target_component=1):
         '''Test handling of MISSION_ITEM in guided mode'''
         self.progress("Takeoff")
@@ -17545,6 +17636,7 @@ return update, 200
             self.ADSBFailActionRTL,
             self.ADSBDescendStopsAtRTLAltitude,
             self.ADSBAscendOrDescend,
+            self.ADSBAvoidanceFollowsTerrain,
             self.FRSkyPassThroughSensorIDs,
             self.FRSkyD,
             self.DEVO,
