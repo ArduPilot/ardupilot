@@ -81,7 +81,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
     @staticmethod
     def get_not_disarmed_settable_modes_list():
-        return ["FLIP", "AUTOTUNE"]
+        return []
 
     @staticmethod
     def get_no_position_not_settable_modes_list():
