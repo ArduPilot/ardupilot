@@ -4168,6 +4168,46 @@ return update()
     def MicroStrainEAHRS5(self):
         '''Test MicroStrain EAHRS series 5 support'''
         self.fly_external_AHRS("MicroStrain5", 2)
+        self.assert_gps_time_current()
+
+    def assert_gps_time_current(self):
+        '''check the GPS time logged from the external AHRS is the
+        simulation's UTC time, and advances with the autopilot's clock.
+        SITL's clock starts at the host's when SITL starts, and these
+        tests run at a low speedup, so the GPS time is within a day of
+        the host's'''
+        unix_offset_ms = 315964800000 - 18000  # GPS epoch, less leap seconds
+        week_ms = 7 * 86400 * 1000
+        host_ms = time.time() * 1000
+        dfreader = self.dfreader_for_current_onboard_log()
+        prev = None
+        count = 0
+        while True:
+            m = dfreader.recv_match(type='GPS')
+            if m is None:
+                break
+            if m.I != 0 or m.Status < 3:
+                continue
+            gps_ms = m.GWk * week_ms + m.GMS
+            if count == 0:
+                self.progress("First GPS time: week %u, %ums" % (m.GWk, m.GMS))
+                if abs(gps_ms + unix_offset_ms - host_ms) > 86400 * 1000:
+                    raise NotAchievedException(
+                        "GPS time week %u %ums is not the simulation's (host %s)" %
+                        (m.GWk, m.GMS, time.ctime(host_ms * 0.001)))
+            if prev is not None:
+                (prev_gps_ms, prev_time_us) = prev
+                gps_dt_ms = gps_ms - prev_gps_ms
+                boot_dt_ms = (m.TimeUS - prev_time_us) * 0.001
+                if abs(gps_dt_ms - boot_dt_ms) > 500:
+                    raise NotAchievedException(
+                        "GPS time advanced %dms over %.0fms (week %u, %ums)" %
+                        (gps_dt_ms, boot_dt_ms, m.GWk, m.GMS))
+            prev = (gps_ms, m.TimeUS)
+            count += 1
+        if count < 100:
+            raise NotAchievedException("Only %u GPS samples with a fix" % count)
+        self.progress("%u GPS samples advanced with the autopilot's clock" % count)
 
     def check_EAHRS_position_lag(self, max_mean_error_m):
         '''check logged AHRS position against simulator truth.  POS and
@@ -4229,6 +4269,7 @@ return update()
     def MicroStrainEAHRS7(self):
         '''Test MicroStrain EAHRS series 7 support'''
         self.fly_external_AHRS("MicroStrain7", 7)
+        self.assert_gps_time_current()
 
     def InertialLabsEAHRS(self):
         '''Test InertialLabs EAHRS support'''
