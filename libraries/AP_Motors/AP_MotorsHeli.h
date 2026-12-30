@@ -97,6 +97,9 @@ public:
     // accessor to get the takeoff collective flag signifying that current collective is greater than collective required to indicate takeoff
     bool get_takeoff_collective() const { return _heliflags.takeoff_collective; }
 
+    // accessor to get collective above which the heli is considered to be taking off, range 0..1
+    float get_takeoff_collective_pct() const { return _collective_zero_thrust_pct + 0.5f * (_collective_hover - _collective_zero_thrust_pct); }
+
     // accessor to get the land min collective flag signifying that current collective is lower than collective required for landing
     bool get_below_land_min_coll() const { return _heliflags.below_land_min_coll; }
 
@@ -129,7 +132,7 @@ public:
 
     //return zero lift collective position
     float get_coll_mid() const { return _collective_zero_thrust_pct; }
-	
+
     // return land_col_min, range 0..1
     float get_throttle_landed() const override { return _collective_land_min_pct; }
 
