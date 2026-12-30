@@ -558,10 +558,13 @@ void AP_GyroFFT::update_parameters(bool force)
     if (!_initialized && !force) {
         return;
     }
+    const uint8_t gyro_instance = _ins->get_raw_gyro_window_instance();
 #if AP_ARMING_ENABLED
     // lock contention is very costly, so don't allow configuration
-    // updates while flying
-    if (AP::arming().is_armed() && !force) {
+    // updates while flying, unless the gyro analysed has changed and with
+    // it the sample rate
+    const bool gyro_changed = _current_sample_mode == 0 && gyro_instance != _fft_gyro_instance;
+    if (AP::arming().is_armed() && !force && !gyro_changed) {
         return;
     }
 #endif
@@ -571,8 +574,8 @@ void AP_GyroFFT::update_parameters(bool force)
     // follow the measured rate of the gyro analysed, which init() takes before the INS has measured it,
     // but not mid-frame: the FFT thread reads the bin width outside the semaphore while analysing
     const uint16_t gyro_rate_hz = lrintf(_ins->get_raw_gyro_window_rate_hz());
-    if (_current_sample_mode == 0 && !_thread_state._analysis_started
-        && gyro_rate_hz > 0 && gyro_rate_hz != _fft_sampling_rate_hz) {
+    if (_current_sample_mode == 0 && !_thread_state._analysis_started && gyro_rate_hz > 0) {
+        _fft_gyro_instance = gyro_instance;
         _fft_sampling_rate_hz = gyro_rate_hz;
         _state->_bin_resolution = float(gyro_rate_hz) / _state->_window_size;
         _frame_time_ms = (_samples_per_frame * 1000U + gyro_rate_hz / 2) / gyro_rate_hz;

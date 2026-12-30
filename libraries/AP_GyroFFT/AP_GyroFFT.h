@@ -317,6 +317,8 @@ private:
 
     // sample rate of the analysed gyro data
     uint16_t _fft_sampling_rate_hz;
+    // gyro instance the sample rate was last taken from
+    uint8_t _fft_gyro_instance;
     // highest frequency the FFT can analyse at its sample
     // rate.  In whole Hz because MAXHZ is clamped to this, and is an AP_Int16
     uint16_t nyquist_limit_hz() const { return _fft_sampling_rate_hz * 48U / 100U; }
