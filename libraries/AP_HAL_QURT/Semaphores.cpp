@@ -6,12 +6,18 @@ extern const AP_HAL::HAL& hal;
 
 using namespace QURT;
 
-// construct a semaphore
-Semaphore::Semaphore()
+Semaphore::Semaphore() : Semaphore(MutexType::RECURSIVE)
+{
+}
+
+Semaphore::Semaphore(MutexType type)
 {
     pthread_mutexattr_t attr;
     pthread_mutexattr_init(&attr);
-    pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
+    // QuRT defaults to a normal mutex, which its condition variables require.
+    if (type == MutexType::RECURSIVE) {
+        pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
+    }
     pthread_mutex_init(&_lock, &attr);
 }
 
@@ -61,10 +67,11 @@ bool Semaphore::take_nonblocking()
  */
 
 BinarySemaphore::BinarySemaphore(bool initial_state) :
-    AP_HAL::BinarySemaphore(initial_state)
+    AP_HAL::BinarySemaphore(initial_state),
+    mtx(Semaphore::MutexType::NORMAL),
+    cond(PTHREAD_COND_INITIALIZER),
+    pending(initial_state)
 {
-    pthread_cond_init(&cond, NULL);
-    pending = initial_state;
 }
 
 bool BinarySemaphore::wait(uint32_t timeout_us)

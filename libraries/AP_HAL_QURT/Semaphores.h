@@ -21,6 +21,11 @@ protected:
     // qurt_mutex_t _lock;
     pthread_mutex_t _lock;
     pthread_t owner;
+
+private:
+    // Only BinarySemaphore needs a non-recursive mutex.
+    enum class MutexType { NORMAL, RECURSIVE };
+    explicit Semaphore(MutexType type);
 };
 
 
