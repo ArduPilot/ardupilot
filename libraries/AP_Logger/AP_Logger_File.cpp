@@ -916,15 +916,23 @@ bool AP_Logger_File::write_lastlog_file(uint16_t log_num, bool marked_discard)
     // now update lastlog.txt with the new log number
     char *fname = _lastlog_file_name();
 
+    // the file is overwritten in place rather than truncated: emptied
+    // first, a write which then failed would leave no log number, and
+    // after a reboot numbering would restart at 1 over the logs already
+    // there.  Every record is the same length - "65535D" at the most,
+    // padded with spaces - so one fully replaces the last, and a
+    // shorter number cannot leave a longer one's digits behind
     EXPECT_DELAY_MS(3000);
-    int fd = AP::FS().open(fname, O_WRONLY|O_CREAT|O_TRUNC);
+    int fd = AP::FS().open(fname, O_WRONLY|O_CREAT);
     free(fname);
     if (fd == -1) {
         return false;
     }
 
+    char num[8];
+    snprintf(num, sizeof(num), "%u%s", (unsigned)log_num, last_log_is_marked_discard?"D":"");
     char buf[30];
-    snprintf(buf, sizeof(buf), "%u%s\r\n", (unsigned)log_num, last_log_is_marked_discard?"D":"");
+    snprintf(buf, sizeof(buf), "%-6s\r\n", num);
     const ssize_t to_write = strlen(buf);
     const ssize_t written = AP::FS().write(fd, buf, to_write);
     AP::FS().close(fd);
