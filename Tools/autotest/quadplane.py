@@ -4816,7 +4816,18 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
         # the landing must continue, not hover in QHOVER with the
         # throttle stick centred
         self.assert_mode('QLAND')
+
+        # without the position estimate QLAND holds the vehicle level
+        # instead of leaning into the wind, so it drifts downwind
+        self.set_parameters({
+            "SIM_WIND_SPD": 6,
+            "SIM_WIND_DIR": 0,
+        })
+        self.wait_groundspeed(3, 10, minimum_duration=3, timeout=30)
+        self.wait_attitude(desroll=0, despitch=0, tolerance=3, timeout=10)
+        self.assert_mode('QLAND')
         self.wait_disarmed(timeout=120)
+        self.set_parameter("SIM_WIND_SPD", 0)
 
     def QHoverPilotDescentSpeed(self):
         '''check QHOVER full-down stick descends at the fractional Q_PILOT_SPD_DN/UP rate'''
