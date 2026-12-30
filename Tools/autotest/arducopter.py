@@ -24437,6 +24437,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.AHRSTrimLand,
             self.CINSPositionDivergence,
             self.CINSUninitialisedSwitch,
+            self.CINSGPSWithoutVerticalVelocity,
             self.IBus,
             self.REQUIRE_LOCATION_FOR_ARMING,
             self.MissionRTLYawBehaviour,
@@ -24965,6 +24966,43 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             minimum_duration=20,
             timeout=30,
         )
+
+        self.change_mode('LAND')
+        self.wait_disarmed(timeout=120)
+
+        self.context_pop()
+        self.reboot_sitl()
+
+    def CINSGPSWithoutVerticalVelocity(self):
+        '''CINS's climb rate is right with a GPS which reports no vertical velocity'''
+        if not self.cins_built_in():
+            self.progress("Skipping: CINS is not built in")
+            return
+        self.context_push()
+        # NMEA reports no vertical velocity:
+        self.set_parameters({
+            "AHRS_EKF_TYPE": 12,
+            "SIM_GPS1_TYPE": 5,
+            "GPS1_TYPE": 5,
+        })
+        self.reboot_sitl()
+        self.cins_test_takeoff()
+
+        # the error grows with the climb rate:
+        self.set_parameter("PILOT_SPD_UP", 5)
+        self.set_rc(3, 2000)
+        self.delay_sim_time(5, reason="reach a steady climb")
+        errors = []
+        tstart = self.get_sim_time()
+        while self.get_sim_time_cached() - tstart < 10:
+            climb = self.assert_receive_message('VFR_HUD').climb
+            true_climb = -self.assert_receive_message('SIM_STATE').vd
+            errors.append(climb - true_climb)
+        self.set_rc(3, 1500)
+        mean_error = sum(errors) / len(errors)
+        self.progress(f"mean climb rate error {mean_error:.2f}m/s")
+        if abs(mean_error) > 0.15:
+            raise NotAchievedException(f"CINS climb rate wrong by {mean_error:.2f}m/s")
 
         self.change_mode('LAND')
         self.wait_disarmed(timeout=120)
