@@ -60,8 +60,8 @@ MAVLink_routing::MAVLink_routing(void) : num_routes(0) {}
     1d) the message has the flight controllers target system and has
        one of the flight controllers component IDs as its
        target_component.  As well as its own component ID the flight
-       controller answers to the IDs of components it sends messages
-       as (e.g. MAV_COMP_ID_LOG)
+       controller answers to MAV_COMP_ID_LOG for REMOTE_LOG_BLOCK_STATUS,
+       the replies to the log blocks it sends as that component
 
     1e) the MAV_OPTIONS bit ACCEPT_MESSAGES_FOR_OTHER_COMPONENTS is set
         and the message has a target_system of zero, or has the flight
@@ -186,18 +186,19 @@ bool MAVLink_routing::check_and_forward(uint8_t framing_status,
 }
 
 /*
-  return true if compid is one of our component IDs.  As well as the
-  autopilot's own component ID we answer to the IDs of components we
-  send messages as.
+  return true if a message with this ID addressed to compid is for
+  one of our component IDs.  As well as the autopilot's own component
+  ID we answer to MAV_COMP_ID_LOG, but only for the replies to the log
+  blocks we send as that component.
 
-  Note that a message addressed to our system and one of these
-  component IDs is taken to be for us alone, so it is not forwarded;
-  if something else on another link uses the same component ID (e.g. a
-  companion computer's own MAV_COMP_ID_LOG) then it will not see
-  messages addressed to that ID.  A message addressed to all systems
-  is still forwarded as usual.
+  Note that such a reply addressed to our system is taken to be for us
+  alone, so it is not forwarded; if something else on another link uses
+  MAV_COMP_ID_LOG (e.g. a companion computer's own logger) then it will
+  not see REMOTE_LOG_BLOCK_STATUS messages addressed to it.  Any other
+  message for that component is routed as for any other component.  A
+  message addressed to all systems is still forwarded as usual.
  */
-static bool compid_is_ours(int16_t compid)
+static bool compid_is_ours(int16_t compid, uint32_t msgid)
 {
     if (compid == mavlink_system.compid) {
         return true;
@@ -205,7 +206,7 @@ static bool compid_is_ours(int16_t compid)
 #if HAL_LOGGING_MAVLINK_ENABLED
     // AP_Logger_MAVLink sends log blocks as MAV_COMP_ID_LOG, so the
     // REMOTE_LOG_BLOCK_STATUS replies are addressed to that component
-    if (compid == MAV_COMP_ID_LOG) {
+    if (compid == MAV_COMP_ID_LOG && msgid == MAVLINK_MSG_ID_REMOTE_LOG_BLOCK_STATUS) {
         return true;
     }
 #endif
@@ -273,7 +274,7 @@ bool MAVLink_routing::forward(GCS_MAVLINK &in_link,
     bool broadcast_component = (target_component == 0 || target_component == -1);
     bool match_system = broadcast_system || (target_system == mavlink_system.sysid);
     bool match_component = match_system && (broadcast_component ||
-                                            compid_is_ours(target_component));
+                                            compid_is_ours(target_component, msg.msgid));
     bool process_locally = match_system && match_component;
 
 #if AP_MAVLINK_COMMANDS_FOR_OTHER_COMPONENTS_ENABLED
