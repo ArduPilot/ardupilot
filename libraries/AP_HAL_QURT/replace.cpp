@@ -260,5 +260,14 @@ bool qurt_rpc_send(struct qurt_rpc_msg &msg)
     if (msg.data_length > sizeof(msg.data)) {
         return false;
     }
-    return sl_client_send_data((const uint8_t*)&msg, msg.data_length + QURT_RPC_MSG_HEADER_LEN) >= 0;
+
+    // All senders share one SLPI link instance. It must publish each
+    // event before allocating the next one.
+    static pthread_mutex_t rpc_send_mutex = PTHREAD_MUTEX_INITIALIZER;
+    if (pthread_mutex_lock(&rpc_send_mutex) != 0) {
+        return false;
+    }
+    const int ret = sl_client_send_data((const uint8_t *)&msg, msg.data_length + QURT_RPC_MSG_HEADER_LEN);
+    pthread_mutex_unlock(&rpc_send_mutex);
+    return ret >= 0;
 }
