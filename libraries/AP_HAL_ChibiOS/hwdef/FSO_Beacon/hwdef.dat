@@ -1,5 +1,7 @@
 include ../Pixhawk6X/hwdef.dat
 
+AUTOBUILD_TARGETS GenericVehicle
+
 # same hardware and board ID as Pixhawk6X, so use its bootloader
 USE_BOOTLOADER_FROM_BOARD Pixhawk6X
 
