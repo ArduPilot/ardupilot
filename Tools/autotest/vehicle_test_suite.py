@@ -18472,9 +18472,19 @@ return update, 1000
         self.reboot_sitl()
         crsf = connect_receiver()
         info = device_info("TBS Tracer nanoRX", 6, 66)
+        # as for the unnamed receiver: once custom telemetry arrives the
+        # receiver has been identified, and a report is only sent on a
+        # change, so provoke one rather than wait for the telemetry rate to
+        # happen to settle while we watch.  A Tracer's link rate is its
+        # reported frame rate whatever its rf_mode
+        act_as_receiver(crsf, info, lambda sub_types: len(sub_types) > 0, "custom telemetry")
+        reports_before = len(link_rate_messages())
+        link_statistics[5] = rf_mode_150hz
         want = "Link rate %uHz" % frame_rate_hz
-        act_as_receiver(crsf, info, lambda sub_types: any(want in text for text in link_rate_messages()),
-                        "'%s'" % want)
+        act_as_receiver(crsf, info,
+                        lambda sub_types: any(want in text for text in link_rate_messages()[reports_before:]),
+                        "'%s' from a Tracer after it was identified" % want)
+        link_statistics[5] = rf_mode_50hz
         # passthrough is packed several to a frame on a low rate link and one to
         # a frame on a high rate one; frames sent before the report may still be
         # arriving for a moment after it
