@@ -16934,8 +16934,9 @@ switch value'''
 
         if not lastlog_filepath.exists():
             return None
-        # the vehicle rewrites this file in place, truncating it before
-        # it writes, so a read can land on an empty or half-written one:
+        # the vehicle rewrites this file in place, so a read can land on
+        # a half-written one - or an empty one, from firmware which
+        # truncated it before writing:
         #     Unable to parse logs/LASTLOG.TXT ('')
         # The firmware takes a semaphore across its own read and write,
         # but that does not help a reader outside the process.  Retry
@@ -16946,7 +16947,8 @@ switch value'''
             with lastlog_filepath.open(newline="") as f:
                 content = f.read()
 
-            m = re.match(r"([0-9]+)(D?)\r\n\Z", content)
+            # the record may be padded with spaces to a fixed width
+            m = re.match(r"([0-9]+)(D?) *\r\n\Z", content)
             if m is not None:
                 break
             if time.monotonic() - tstart > 5:
