@@ -76,6 +76,17 @@ class NewBoardChecksTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'contains no local image references'):
             self.checker.run()
 
+    def test_new_sitl_board_requires_only_readme(self):
+        self.board.hal = 'SITL'
+        self.board.toolchain = None
+        Path(self.main_hwdef).write_text('')
+        self.added = {self.main_hwdef}
+        with self.assertRaisesRegex(ValueError, 'Missing README.md'):
+            self.checker.run()
+        (self.hwdef_dir / 'README.md').write_text('# Test board\n')
+        self.checker.run()
+        self.checker.build_board.assert_called_once_with(self.board)
+
     def test_new_board_with_documentation_and_binary_builds_both(self):
         Path(self.main_hwdef).write_text('')
         (self.hwdef_dir / 'README.md').write_text('# Test board\n\n![Board](board.png)\n')
