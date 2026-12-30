@@ -941,6 +941,8 @@ def run_unified_test_steps(test_steps):
                     getattr(result.test, "suite_step", None) or
                     suites[0]["step"])
             results_by_step[step].append(result)
+            # ... and records the firmware its own tests ran
+            testers_by_step[step].adopt_firmware_identity(result)
             # each suite prints its own timings table, from its own
             # tester, so a test's time has to be recorded there: the
             # dispatcher is only the first suite's tester, and left to

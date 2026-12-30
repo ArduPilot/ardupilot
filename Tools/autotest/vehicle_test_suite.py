@@ -17444,6 +17444,18 @@ switch value'''
 
         return results
 
+    def adopt_firmware_identity(self, result):
+        '''take the firmware version and hashes the JUnit report
+        records from a pooled test's result, if this tester has none'''
+        if hasattr(self, "fcu_firmware_version"):
+            return
+        try:
+            self.fcu_firmware_version = result.fcu_firmware_version
+            self.fcu_firmware_hash = result.fcu_firmware_hash
+            self.githash = result.githash
+        except AttributeError:
+            pass
+
     def run_tests_in_processes(self, tests, parallel, base_instance=1) -> List[Result]:
 
         # the pool depends on fork: each worker runs a bound method of
@@ -17645,13 +17657,12 @@ switch value'''
                         self.test_timings[result.test.description] = result.time_elapsed
                     last_result_time = time.monotonic()
                     stack_dumps_sent = 0
-                    if not hasattr(self, "fcu_firmware_version"):
-                        try:
-                            self.fcu_firmware_version = result.fcu_firmware_version
-                            self.fcu_firmware_hash = result.fcu_firmware_hash
-                            self.githash = result.githash
-                        except AttributeError:
-                            pass
+                    # in a unified pool autotest.py does this for the
+                    # tester which owns each test: here it would give
+                    # the first suite whichever suite's result came
+                    # back first
+                    if not hasattr(self, 'unified_tester_factory'):
+                        self.adopt_firmware_identity(result)
                     outstanding_results.remove(result_key(result.test))
                 except queue.Empty:
                     break
@@ -24714,12 +24725,12 @@ SERIAL5_BAUD 128
             case = TestCase(f"{test.name}", f"{test.function}")
             case.result = [Skipped(f"Skipped : {reason}")]
 
-        # these come off the results, and under --parallel only the
-        # suite which conducted the run has them: a worker's tester
-        # collected them, and the dispatcher copies them onto itself as
-        # the first result arrives.  Every other suite in a multi-suite
-        # pool reaches here without them, and reporting the run is no
-        # place to fall over - the tests have already finished.
+        # under --parallel these come off the results: a worker's
+        # tester collected them, and the suite which owns the test
+        # copies them onto itself (see adopt_firmware_identity).  A
+        # suite none of whose tests ran reaches here without them, and
+        # reporting the run is no place to fall over - the tests have
+        # already finished.
         fcu_firmware_version = getattr(self, "fcu_firmware_version", None)
         if fcu_firmware_version is not None:
             suite.add_property("Firmware Version Major", fcu_firmware_version[0])
