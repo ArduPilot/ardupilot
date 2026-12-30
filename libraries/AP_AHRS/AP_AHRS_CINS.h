@@ -40,7 +40,7 @@ public:
         return done_pos_init && done_attitude_init;
     }
 
-    // true while CINS is initialised and propagating from the IMU:
+    // true while CINS is propagating from the IMU:
     bool healthy(void) const;
 
     // true while CINS is healthy and has recently fused a GPS position:
@@ -134,6 +134,7 @@ private:
     bool attitude_is_sane() const;
     void check_divergence();
     void reset_position_to_gps(const Vector3d &pos, const Vector3F &vel, ResetEvent event);
+    void restart_observer(const Vector3F &vel);
 
     // the observer runs in a frame whose origin is the position of its
     // last reset to GPS, frame_offset_NED from our origin.  Its
@@ -266,6 +267,13 @@ private:
     uint32_t last_imu_update_ms;
     bool done_attitude_init;
     bool done_pos_init;
+    // the observer propagates from the IMU once its attitude has been
+    // initialised and it has had a position.  It keeps propagating
+    // after its position diverges, while it waits for the next GPS
+    // fix to restore the position:
+    bool propagating(void) const {
+        return done_attitude_init && had_position;
+    }
     bool done_init;
     uint32_t last_mag_us;
 

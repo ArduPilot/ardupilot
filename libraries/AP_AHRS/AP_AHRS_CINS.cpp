@@ -258,10 +258,7 @@ void AP_AHRS_CINS::init(void)
 }
 /*
   start the observer from a GPS position and velocity, keeping the
-  attitude and the learnt biases.  The auxiliary state, the bias gain
-  matrices, the GPS delay buffer and the measurement variances restart
-  as they do at start-up, so the innovation gate is open until the
-  variances have been relearnt.
+  attitude and the learnt biases
  */
 void AP_AHRS_CINS::reset_position_to_gps(const Vector3d &pos, const Vector3F &vel, ResetEvent event)
 {
@@ -275,6 +272,20 @@ void AP_AHRS_CINS::reset_position_to_gps(const Vector3d &pos, const Vector3F &ve
     had_position = true;
     // restart the observer's frame at this position:
     frame_offset_NED = pos;
+    restart_observer(vel);
+
+    last_gps_fused_ms = AP_HAL::millis();
+}
+
+/*
+  restart the observer at the origin of its frame with this velocity,
+  keeping the attitude and the learnt biases.  The auxiliary state,
+  the bias gain matrices, the GPS delay buffer and the measurement
+  variances restart as they do at start-up, so the innovation gate is
+  open until the variances have been relearnt.
+ */
+void AP_AHRS_CINS::restart_observer(const Vector3F &vel)
+{
     state.XHat = Gal3F(state.XHat.rot(), Vector3F{}, vel, state.XHat.tau());
     state.ZHat = SIM23::identity();
 
@@ -294,8 +305,6 @@ void AP_AHRS_CINS::reset_position_to_gps(const Vector3d &pos, const Vector3F &ve
     state.variances.velVar = 10.0;
     state.variances.posVar = 10.0;
     state.variances.steps_to_initialise = 100;
-
-    last_gps_fused_ms = AP_HAL::millis();
 }
 
 void AP_AHRS_CINS::reset_gyro_drift(void)
@@ -371,7 +380,7 @@ void AP_AHRS_CINS::update(void)
 
     const uint32_t last_gps_fused_before_ms = last_gps_fused_ms;
 
-    if (initialised()) {
+    if (propagating()) {
         update_imu(gyro, accel, dangle_dt);
         last_imu_update_ms = AP_HAL::millis();
         check_divergence();
@@ -553,7 +562,8 @@ void AP_AHRS_CINS::update_baro_height(bool gps_fused)
     // CINS's own height is kept for as long as its horizontal
     // position:
     HeightSource source = HeightSource::NONE;
-    if (healthy() && AP_HAL::millis() - last_gps_fused_ms <= CINS_GPS_HEIGHT_TIMEOUT_MS) {
+    if (healthy() && done_pos_init &&
+        AP_HAL::millis() - last_gps_fused_ms <= CINS_GPS_HEIGHT_TIMEOUT_MS) {
         source = HeightSource::CINS;
     } else if (healthy() && baro_healthy && have_baro_offset) {
         source = HeightSource::BARO;
@@ -600,12 +610,12 @@ bool AP_AHRS_CINS::attitude_is_sane() const
   restart the estimator if it has diverged, rather than publish its
   state or let it overflow.  The origin is kept.  If only the
   position or velocity diverged, the attitude and biases are kept and
-  the position restarts from the next GPS fix; otherwise the attitude
-  is initialised again from the sensors too
+  keep propagating, and the position restarts from the next GPS fix;
+  otherwise the attitude is initialised again from the sensors too
  */
 void AP_AHRS_CINS::check_divergence()
 {
-    if (!initialised() || state_is_sane()) {
+    if (!propagating() || state_is_sane()) {
         return;
     }
     position_NE_reset_count++;
@@ -613,7 +623,9 @@ void AP_AHRS_CINS::check_divergence()
     done_pos_init = false;
     if (attitude_is_sane()) {
         GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "CINS: position diverged, resetting");
-        state.XHat = Gal3F(state.XHat.rot(), Vector3F{}, Vector3F{}, state.XHat.tau());
+        // without GPS the attitude and the baro height must still be
+        // published, so keep propagating from the IMU:
+        restart_observer(Vector3F{});
         log_reset(ResetEvent::DIVERGED, Vector3F{});
         return;
     }
@@ -860,7 +872,7 @@ bool AP_AHRS_CINS::synthetic_airspeed_EAS(const Estimates &results, float &airsp
 
 bool AP_AHRS_CINS::healthy(void) const
 {
-    if (!initialised()) {
+    if (!propagating()) {
         return false;
     }
     const uint32_t now_ms = AP_HAL::millis();
@@ -872,7 +884,7 @@ bool AP_AHRS_CINS::healthy(void) const
 
 bool AP_AHRS_CINS::fusing_gps(void) const
 {
-    return healthy() &&
+    return healthy() && done_pos_init &&
         AP_HAL::millis() - last_gps_fused_ms <= CINS_GPS_FUSION_TIMEOUT_MS;
 }
 
@@ -1040,6 +1052,11 @@ void AP_AHRS_CINS::update_imu(const Vector3F &gyro_rads, const Vector3F &accel_m
     // dead-reckoning until GPS returns.
     if (last_gps_update_ms == 0 ||
         AP_HAL::millis() - last_gps_update_ms >= 1000U) {
+        return;
+    }
+    // after a divergence, the position waits for a reset to the next
+    // GPS fix rather than being pulled towards it:
+    if (!done_pos_init) {
         return;
     }
 
@@ -1335,9 +1352,9 @@ void AP_AHRS_CINS::update_attitude_from_compass()
     // is too weak to arrest gyro-bias-driven yaw drift, so heading remains
     // effectively observable only through GPS.
 
-    // the attitude is only meaningful, and the observer only
-    // propagating, once it has been initialised:
-    if (!initialised()) {
+    // the attitude is only meaningful while the observer is
+    // propagating:
+    if (!propagating()) {
         return;
     }
 
