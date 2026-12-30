@@ -17,6 +17,7 @@
 #include <AP_gtest.h>
 
 #include <AP_GPS/AP_GPS_Clock.h>
+#include <AP_GPS/AP_GPS_DroneCAN.h>
 #include <AP_GPS/AP_GPS_NMEA.h>
 #include <AP_GPS/AP_GPS_Blended.h>
 #include <memory>
@@ -334,6 +335,45 @@ TEST(GPSClock, RateAndHoldover)
         EXPECT_EQ(ppm, held);
     }
 }
+
+#if AP_GPS_DRONECAN_ENABLED && AP_CLOCK_DRIFT_CORRECTION_ENABLED
+TEST(GPSClock, Fix2PublicationDelay)
+{
+    AP_GPS_Fix2Timing timing {};
+    AP_GPS_Clock observer {};
+    int32_t ppm = 0;
+    for (uint32_t i = 0; i <= 600; i++) {
+        // A 5 Hz receiver on a board running 400 ppm slow. Whole-second
+        // publication delays would reset the observer twice per second.
+        const uint64_t gnss_us = 1700000000000000ULL + i*200000;
+        const uint32_t delay_us = i % 5 == 0 ? 65000 : 8000;
+        const uint64_t arrival_us = 1000000 + i*199920 + delay_us;
+        const uint64_t sample_us = timing.sample_us(arrival_us, gnss_us + delay_us, gnss_us);
+        observer.update(i*200, sample_us, ppm);
+    }
+    EXPECT_TRUE(observer.stable_estimate(ppm));
+    EXPECT_EQ(ppm, -400);
+}
+
+TEST(GPSClock, Fix2TimestampValidity)
+{
+    AP_GPS_Fix2Timing timing {};
+    EXPECT_EQ(timing.sample_us(1000, 0, 100000), 0U);
+    EXPECT_EQ(timing.sample_us(5000, 110000, 100000), 0U);
+    EXPECT_EQ(timing.sample_us(200000, 200000, 100000), 100000U);
+    EXPECT_EQ(timing.sample_us(200000, 200001, 100000), 0U);
+    EXPECT_EQ(timing.sample_us(200000, 100000, 100000), 0U);
+    EXPECT_EQ(timing.sample_us(200000, 99999, 100000), 0U);
+
+    // A node without a synchronised publication timestamp uses CAN arrival.
+    AP_GPS_Fix2Timing unsynced {};
+    for (uint32_t i = 1; i < 5; i++) {
+        EXPECT_EQ(unsynced.sample_us(i*200000, 0, i*200000), 0U);
+    }
+    EXPECT_EQ(unsynced.sample_us(1000000, 0, 1000000), 1000000U);
+    EXPECT_EQ(unsynced.sample_us(1200000, 1210000, 1200000), 1200000U);
+}
+#endif
 
 TEST(GPSClock, DelayAfterAcquisition)
 {

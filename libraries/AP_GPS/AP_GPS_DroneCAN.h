@@ -29,6 +29,36 @@
 #include "RTCM3_Parser.h"
 #include <AP_DroneCAN/AP_DroneCAN.h>
 
+#if AP_CLOCK_DRIFT_CORRECTION_ENABLED
+// Keep one time reference per receiver. Switching between Fix2 publication
+// and measurement time would introduce a step into the oscillator estimate.
+class AP_GPS_Fix2Timing {
+public:
+    uint64_t sample_us(uint64_t arrival_us, uint64_t published_us, uint64_t gnss_us)
+    {
+        const uint64_t delay_us = published_us > gnss_us ? published_us - gnss_us : 0;
+        const bool valid = delay_us > 0 && delay_us <= 100000;
+        if (mode == Mode::UNKNOWN) {
+            // Allow the node's time reference to settle after the first 3D fix.
+            if (!valid && ++missing < 5) {
+                return 0;
+            }
+            mode = valid ? Mode::MEASUREMENT : Mode::ARRIVAL;
+        }
+        if (mode == Mode::ARRIVAL) {
+            return arrival_us;
+        }
+        // A missing or implausible delay invalidates only this clock sample.
+        return valid && arrival_us > delay_us ? arrival_us - delay_us : 0;
+    }
+
+private:
+    enum class Mode : uint8_t { UNKNOWN, ARRIVAL, MEASUREMENT };
+    Mode mode = Mode::UNKNOWN;
+    uint8_t missing = 0;
+};
+#endif
+
 class AP_GPS_DroneCAN : public AP_GPS_Backend {
 public:
     AP_GPS_DroneCAN(AP_GPS &_gps, AP_GPS::Params &_params, AP_GPS::GPS_State &_state, AP_GPS::GPS_Role role);
@@ -108,6 +138,9 @@ private:
     uint8_t _detected_module;
     bool seen_message;
     bool seen_fix2;
+#if AP_CLOCK_DRIFT_CORRECTION_ENABLED
+    AP_GPS_Fix2Timing fix2_timing;
+#endif
     bool seen_aux;
     bool seen_status;
     bool seen_relposheading;
