@@ -165,8 +165,7 @@ void AP_AHRS_SIM::get_results(AP_AHRS_Backend::Estimates &results)
     results.location_valid = get_location(results.location);
 
     // origin-relative position, against the common origin, or the
-    // simulation's home until there is one.  Either way our location
-    // moved back by our position is that origin, so it can establish
+    // simulation's home until there is one.  We offer that origin as
     // the common origin; AP_AHRS takes it only from a configured SIM:
     {
         const Location &orgn = common_origin_ok ? common_origin : _sitl->state.home;
@@ -176,7 +175,8 @@ void AP_AHRS_SIM::get_results(AP_AHRS_Backend::Estimates &results)
         if (results.location_valid) {
             results.position_NE = orgn.get_distance_NE_postype(results.location);
             results.position_NE_valid = true;
-            results.location_suitable_as_origin = true;
+            results.offered_origin = orgn;
+            results.offered_origin_valid = true;
         }
     }
 

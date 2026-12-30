@@ -186,15 +186,11 @@ public:
         /*
          * origin-relative functions
          */
-        // true if location, position_NE and position_D are good
-        // enough to establish the common origin from, whatever their
-        // _valid flags say: the origin is location moved back by the
-        // position, i.e. the point where this backend's position is
-        // zero.  A backend with no origin yet offers one this way.
-        // Location::offset() rounds to the nearest 1e-7 degree, so an
-        // origin offered as a location at a nonzero position is taken
-        // to within about a centimetre rather than exactly:
-        bool location_suitable_as_origin;
+        // the origin this backend offers, i.e. the point where its
+        // position is zero, if it can establish the common origin.  A
+        // backend with no origin yet offers the one it would choose:
+        Location offered_origin;
+        bool offered_origin_valid;
 
         // origin-relative position:
         Vector2p position_NE;

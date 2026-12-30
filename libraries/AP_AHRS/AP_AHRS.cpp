@@ -524,7 +524,7 @@ void AP_AHRS::try_set_common_origin(const AP_AHRS_Backend::Estimates &source_est
         return;
     }
 #endif
-    if (!source_estimates.location_suitable_as_origin) {
+    if (!source_estimates.offered_origin_valid) {
         return;
     }
 #if AP_AHRS_SIM_ENABLED
@@ -535,15 +535,7 @@ void AP_AHRS::try_set_common_origin(const AP_AHRS_Backend::Estimates &source_est
         return;
     }
 #endif
-    // the point where the backend's position is zero.  This is exact
-    // only for a zero position; otherwise Location::offset() rounds it
-    // to about a centimetre (see location_suitable_as_origin):
-    Location new_origin = source_estimates.location;
-    new_origin.offset(Vector3p{
-        -source_estimates.position_NE.x,
-        -source_estimates.position_NE.y,
-        -source_estimates.position_D});
-    IGNORE_RETURN(set_origin(new_origin));
+    IGNORE_RETURN(set_origin(source_estimates.offered_origin));
 }
 
 // method responsible for updating the reset counters in the AHRS.

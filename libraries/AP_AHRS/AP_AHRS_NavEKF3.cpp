@@ -178,16 +178,8 @@ void AP_AHRS_NavEKF3::get_results(AP_AHRS_Backend::Estimates &results)
     results.position_D_valid = EKF3.getPosD(results.position_D);
     results.position_D_reset_count = position_D_reset_tracker.count();
 
-    // before it has an origin EKF3 offers one.  Publish the location
-    // EKF3 will report once it is given that origin, so that the
-    // location minus the position is the origin, and the published
-    // position stays EKF3's own:
-    Location candidate_origin;
-    if (EKF3.getOriginCandidate(candidate_origin)) {
-        results.location = candidate_origin;
-        results.location.offset(Vector3p{results.position_NE.x, results.position_NE.y, results.position_D});
-        results.location_suitable_as_origin = true;
-    }
+    // before it has an origin EKF3 offers one:
+    results.offered_origin_valid = EKF3.getOriginCandidate(results.offered_origin);
 
     results.hagl_valid = EKF3.getHAGL(results.hagl);
 

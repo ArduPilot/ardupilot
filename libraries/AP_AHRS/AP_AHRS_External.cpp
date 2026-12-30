@@ -90,10 +90,8 @@ void AP_AHRS_External::get_results(AP_AHRS_Backend::Estimates &results)
     results.location_valid = AP::externalAHRS().get_location(results.location);
 
     // origin-relative position, against the common origin once there
-    // is one, and until then against the external AHRS's own origin.
-    // Either way our location moved back by our position is that
-    // origin, so it can establish the common origin; AP_AHRS recovers
-    // it to within about a centimetre:
+    // is one, and until then against the external AHRS's own origin,
+    // which we offer as the common origin:
     Location orgn = common_origin;
     if ((common_origin_ok || extahrs.get_origin(orgn)) &&
         results.location_valid) {
@@ -102,7 +100,8 @@ void AP_AHRS_External::get_results(AP_AHRS_Backend::Estimates &results)
         results.position_NE_valid = true;
         results.position_D = posNED.z;
         results.position_D_valid = true;
-        results.location_suitable_as_origin = true;
+        results.offered_origin = orgn;
+        results.offered_origin_valid = true;
     }
 
     // hagl is not supplied:
