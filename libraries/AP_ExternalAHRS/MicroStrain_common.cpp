@@ -286,7 +286,7 @@ void AP_MicroStrain::handle_filter(const MicroStrain_Packet &packet)
         case FilterPacketField::LLH_POSITION: {
             filter_data.lat = be64todouble_ptr(packet.payload, i+2) * 1.0e7; // Decimal degrees to degrees
             filter_data.lon = be64todouble_ptr(packet.payload, i+10) * 1.0e7;
-            filter_data.hae_altitude = be64todouble_ptr(packet.payload, i+26) * 1.0e2; // Meters to cm
+            filter_data.hae_altitude = be64todouble_ptr(packet.payload, i+18) * 1.0e2; // Meters to cm
             break;
         }
         case FilterPacketField::NED_VELOCITY: {
