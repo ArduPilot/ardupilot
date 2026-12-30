@@ -2854,6 +2854,18 @@ class TestSuite(abc.ABC):
         '''host TCP port the IBus test's SERIAL5 listens on'''
         return 19900 + self.instance
 
+    def json_physics_port(self):
+        '''host UDP port the JSON physics backend's physics program
+        listens on: SITL sends its servo packets to 9002, moved by 10
+        for each instance like its other ports'''
+        return self.adjust_ardupilot_port(9002)
+
+    def mt11_rtsp_port(self, camera_instance=0):
+        '''host TCP port the simulated MT11 camera's RTSP server
+        listens on (see SIM_MT11.cpp).  The camera instance counts the
+        simulated MAVLink gimbals'''
+        return self.adjust_ardupilot_port(8554) + camera_instance
+
     def topotek_gimbal_port(self):
         '''host TCP port MountTopotekNetwork's simulated gimbal listens
         on; instance 0 keeps the historical 15005'''
@@ -4247,7 +4259,7 @@ class TestSuite(abc.ABC):
         '''run SITL with --model JSON against pysim's JSON physics backend,
         sending fields from the first frame'''
         # SITL sends to 9002, moved by 10 for each instance like its other ports
-        kwargs.setdefault('port', self.adjust_ardupilot_port(9002))
+        kwargs.setdefault('port', self.json_physics_port())
         physics = json_physics.JSONPhysics(**kwargs)
         physics.set(**(fields or {}))
         physics.start()
@@ -22440,13 +22452,14 @@ def instance_port_map(instance):
     suite's own CAN bus (see sup_customisations()).
 
     Deliberately NOT modelled, because the suite never runs them: the
-    external-physics backends (JSBSim at 5504/5505+10*instance, JSON at
-    9002+10*instance, Gazebo/AirSim/CRRCSim/Webots).  Those are
-    sim_vehicle.py frames - no autotest frame in vehicleinfo.json
-    selects one - and JSBSim's family does overlap sitl_rcin_port()
-    (JSBSim instance 1 takes 5514/5515, and instance 4's RC-in is
-    5513-5515), so adding a JSBSim-backed test means fixing that first.
-    A statement of scope, not an oversight.
+    other external-physics backends (JSBSim at 5504/5505+10*instance,
+    Gazebo/AirSim/CRRCSim/Webots).  Those are sim_vehicle.py frames -
+    no autotest frame in vehicleinfo.json selects one - and JSBSim's
+    family does overlap sitl_rcin_port() (JSBSim instance 1 takes
+    5514/5515, and instance 4's RC-in is 5513-5515), so adding a
+    JSBSim-backed test means fixing that first.  A statement of scope,
+    not an oversight.  The JSON backend is modelled: Rover's JSON tests
+    and Plane's JSONAirData run it.
     '''
     probe = _PortProbe(instance)
     # a SITL instance owns a 10-wide TCP block and the defaults in
@@ -22466,6 +22479,10 @@ def instance_port_map(instance):
         'sitl-can-mcast': [probe.sitl_can_mcast_port()],
         'periph-tunnel-mcast': [probe.periph_tunnel_mcast_port()],
         'topotek-gimbal': [probe.topotek_gimbal_port()],
+        'json-physics': [probe.json_physics_port()],
+        # one camera per simulated MAVLink gimbal; a vehicle has at most
+        # two mounts (AP_MOUNT_MAX_INSTANCES)
+        'mt11-rtsp': [probe.mt11_rtsp_port(c) for c in range(2)],
         'many-mavlink-connections': [probe.many_mavlink_connections_port(n) for n in range(4)],
         'ibus': [probe.ibus_port()],
         'gdbserver': [probe.gdbserver_port()],
