@@ -189,9 +189,6 @@ private:
                        FUNCTOR_BIND_MEMBER(&Blimp::handle_battery_failsafe, void, const char*, const int8_t),
                        _failsafe_priorities};
 
-    // Altitude
-    int32_t baro_alt;            // barometer altitude in cm above home
-
     // filtered pilot's throttle input used to cancel landing if throttle held high
     LowPassFilterFloat rc_throttle_control_in_filter;
 
