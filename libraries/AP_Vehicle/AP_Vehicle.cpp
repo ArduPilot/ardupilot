@@ -300,6 +300,11 @@ const AP_Param::GroupInfo AP_Vehicle::var_info[] = {
     AP_SUBGROUPINFO(beacon, "BCN", 33, AP_Vehicle, AP_Beacon),
 #endif  // AP_BEACON_ENABLED
 
+    // parameters for the objects in PARAM_VEHICLE_OBJECTS:
+
+    // @Group: BARO
+    // @Path: ../AP_Baro/AP_Baro.cpp
+
     AP_GROUPEND
 };
 
@@ -659,6 +664,9 @@ const AP_Scheduler::Task AP_Vehicle::scheduler_tasks[] = {
 #if AP_AIRSPEED_ENABLED
     SCHED_TASK_CLASS(AP_Airspeed,  &vehicle.airspeed,       update,                   10, 100, 41),    // NOTE: the priority number here should be right before Plane's calc_airspeed_errors
 #endif
+#if AP_BARO_ENABLED
+    SCHED_TASK(update_barometer,         10, 200, 43),    // NOTE: must come after Plane's calc_airspeed_errors (42), as Plane runs TECS in here
+#endif  // AP_BARO_ENABLED
 #if COMPASS_CAL_ENABLED
     SCHED_TASK_CLASS(Compass,      &vehicle.compass,        cal_update,     100, 200, 75),
 #endif
@@ -1355,6 +1363,15 @@ void AP_Vehicle::fence_init()
     hal.scheduler->register_io_process(FUNCTOR_BIND_MEMBER(&AP_Vehicle::fence_checks_async, void));
 }
 #endif  // AP_FENCE_ENABLED
+
+#if AP_BARO_ENABLED
+// provide a method which the sub-classes can override to do things
+// immediately after the barometer is read:
+void AP_Vehicle::update_barometer()
+{
+    barometer.update();
+}
+#endif  // AP_BARO_ENABLED
 
 AP_Vehicle *AP_Vehicle::_singleton = nullptr;
 
