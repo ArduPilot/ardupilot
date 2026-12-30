@@ -2794,12 +2794,19 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
     def EK3_TerrainStateFollowsSourceChangeAboveRange(self):
         """A height source change above the range carries ground measured earlier in the flight"""
+        self.terrain_state_follows_source_change_above_range(posz=1)  # baro
+        # range height measures the ground without a terrain state update
+        self.terrain_state_follows_source_change_above_range(posz=2)  # range finder, then baro above it
+
+    def terrain_state_follows_source_change_above_range(self, posz):
+        """climb above the range on height source posz, then change to GPS height"""
         # Above the range the terrain state is frozen and stops being valid after 5 s, but
         # the ground was measured this flight, so a source change that moves the datum has to
         # move it too. A GPS altitude step too large for the GPS height reference filter to
         # take leaves the GPS and baro heights that far apart when the source changes.
         self.set_parameters({
             "EK3_IMU_MASK": 1,      # single core, so there is one XKF5 stream to read
+            "EK3_SRC1_POSZ": posz,
             "EK3_SRC2_POSXY": 3,
             "EK3_SRC2_VELXY": 3,
             "EK3_SRC2_POSZ": 3,     # GPS height
