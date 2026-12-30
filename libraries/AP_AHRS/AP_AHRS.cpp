@@ -1220,6 +1220,13 @@ AP_AHRS::EKFType AP_AHRS::_active_EKF_type(void) const
 #endif
 #if AP_AHRS_CINS_ENABLED
     case EKFType::CINS:
+        // CINS publishes no valid attitude until it has initialised
+        // from GPS and the compass, nor while it re-initialises its
+        // attitude, so fall back until it does, as for EKF2 and EKF3
+        // before they have started:
+        if (!cins_estimates.attitude_valid) {
+            return fallback_active_EKF_type();
+        }
         ret = EKFType::CINS;
         break;
 #endif
