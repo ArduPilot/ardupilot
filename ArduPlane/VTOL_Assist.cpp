@@ -64,9 +64,12 @@ bool VTOL_Assist::should_assist(float aspeed, bool have_airspeed)
         return false;
     }
 
-    if (!quadplane.tailsitter.enabled() && !( (plane.control_mode->does_auto_throttle() && !plane.throttle_suppressed)
-                                                                      || is_positive(plane.get_throttle_input()) 
-                                                                      || plane.is_flying() ) ) {
+    // in auto-throttle modes the pilot's stick does not drive the
+    // throttle, so it must not enable lift motors while the throttle is suppressed
+    const bool throttle_allows_assist = plane.control_mode->does_auto_throttle() ?
+                                        !plane.throttle_suppressed :
+                                        is_positive(plane.get_throttle_input());
+    if (!quadplane.tailsitter.enabled() && !(throttle_allows_assist || plane.is_flying())) {
         // not in a flight mode and condition where it would be safe to turn on vertical lift motors
         // skip this check for tailsitters because the forward and vertical motors are the same and are controlled directly by throttle input unlike other quadplanes
         reset();
