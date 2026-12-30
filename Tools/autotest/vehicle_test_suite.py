@@ -13003,12 +13003,14 @@ Also, ignores heartbeats not from our target system'''
         # running for the rest of the worker.  The 180s parameter wait
         # below makes that a wide window.
         self._mavproxy = mavproxy
+        # and register it, as that cleanup also takes it off the
+        # expect list
+        self.expect_list_add(mavproxy)
         mavproxy.expect(r'Telemetry log: (\S+)\r\n')
         self.logfile = mavproxy.match.group(1)
         self.progress("LOGFILE %s" % self.logfile)
         self.try_symlink_tlog()
 
-        self.expect_list_add(mavproxy)
         util.expect_setup_callback(mavproxy, self.expect_callback)
 
         # MAVProxy downloads the entire parameter set as it connects,
