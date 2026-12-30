@@ -24436,6 +24436,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.MountViewPro,
             self.AHRSTrimLand,
             self.CINSPositionDivergence,
+            self.CINSUninitialisedSwitch,
             self.IBus,
             self.REQUIRE_LOCATION_FOR_ARMING,
             self.MissionRTLYawBehaviour,
@@ -24932,6 +24933,39 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             "SIM_GYR1_BIAS_X": 0,
             "SIM_GYR2_BIAS_X": 0,
         })
+        self.change_mode('LAND')
+        self.wait_disarmed(timeout=120)
+
+        self.context_pop()
+        self.reboot_sitl()
+
+    def CINSUninitialisedSwitch(self):
+        '''switching to a CINS which has never initialised keeps the vehicle flying'''
+        if not self.cins_built_in():
+            self.progress("Skipping: CINS is not built in")
+            return
+        self.context_push()
+        # without GPS, CINS never initialises:
+        self.set_parameter("GPS1_TYPE", 0)
+        self.reboot_sitl()
+        hold_alt = self.cins_test_takeoff()
+
+        self.set_parameter("AHRS_EKF_TYPE", 12)
+        self.delay_sim_time(2, reason="estimator switch")
+        # the vehicle must keep flying on a valid attitude through a
+        # roll input:
+        self.set_rc(1, 1600)
+        self.delay_sim_time(2, reason="roll input")
+        self.set_rc(1, 1500)
+        self.wait_attitude(desroll=0, despitch=0, tolerance=10, message_type='SIM_STATE', timeout=10)
+        self.wait_altitude(
+            hold_alt - 5,
+            hold_alt + 5,
+            altitude_source='SIM_STATE.alt',
+            minimum_duration=20,
+            timeout=30,
+        )
+
         self.change_mode('LAND')
         self.wait_disarmed(timeout=120)
 
