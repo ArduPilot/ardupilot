@@ -29326,23 +29326,27 @@ return update()
         self.progress("Building Periph")
         periph_board = 'sitl_periph_can_to_serial'
         periph_builddir = util.reltopdir('build-periph')
-        util.build_SITL(
-            'bin/AP_Periph',
-            board=periph_board,
-            clean=False,
-            configure=True,
-            debug=True,
-            extra_configure_args=[
-                '--out', periph_builddir,
-            ],
-            # keep this configuration's waf lockfile away from the
-            # tree's default one; without this the next plain "./waf
-            # build" (or autotest --no-configure) silently builds the
-            # peripheral board instead of the configured vehicle board
-            waflock='.lock-waf-build-periph',
-            # extra_defines={
-            # },
-        )
+        # under the isolated-build lock, like the other builds made while
+        # other tests run: another worker may be running this same test,
+        # and two builds of the one output directory at once collide
+        with util.isolated_build_lock():
+            util.build_SITL(
+                'bin/AP_Periph',
+                board=periph_board,
+                clean=False,
+                configure=True,
+                debug=True,
+                extra_configure_args=[
+                    '--out', periph_builddir,
+                ],
+                # keep this configuration's waf lockfile away from the
+                # tree's default one; without this the next plain "./waf
+                # build" (or autotest --no-configure) silently builds the
+                # peripheral board instead of the configured vehicle board
+                waflock='.lock-waf-build-periph',
+                # extra_defines={
+                # },
+            )
 
         binary_path = ""
 
@@ -29352,16 +29356,19 @@ return update()
         ex = None
         try:
             binary_path = pathlib.Path(periph_builddir, periph_board, 'bin', 'AP_Periph')
-            periph_rundir = util.reltopdir('run-periph')
-            if not os.path.exists(periph_rundir):
-                os.mkdir(periph_rundir)
             # the peripheral must not collide with anything else
             # running on this machine - see
             # periph_tunnel_instance_number() and
             # periph_tunnel_mcast_port().  The serial link to it is UDP
             # multicast, shared machine-wide by default, so it needs a
             # port of its own too or other suites' traffic appears on it.
+            # It runs in a directory of its own per instance, as the
+            # vehicle does, or another worker's copy of this test would
+            # share its eeprom
             periph_instance = self.periph_tunnel_instance_number()
+            periph_rundir = os.path.join(util.reltopdir('run-periph'),
+                                         str(periph_instance))
+            os.makedirs(periph_rundir, exist_ok=True)
             periph_port_base = 5760 + 10 * periph_instance
             mcast_device = "mcast:239.255.145.50:%u" % (self.periph_tunnel_mcast_port(),)
             periph_exp = util.start_SITL(
