@@ -1015,6 +1015,11 @@ bool RC_Channel::read_aux()
         }
         return false;
 #endif  // AP_VIDEOTX_ENABLED
+#if AP_AHRS_NAVEKF3_ENABLED
+    } else if (_option == AUX_FUNC::SET_CONFIGURED_BACKEND_PRIMARY_IMU && !AP::ahrs().initialised()) {
+        // there are no cores to choose from yet, so leave a switch held at power-up until there are
+        return false;
+#endif  // AP_AHRS_NAVEKF3_ENABLED
     }
 
     AuxSwitchPos new_position;
