@@ -24435,6 +24435,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.LuaCopterCircleSpeed,
             self.MountViewPro,
             self.AHRSTrimLand,
+            self.CINSPositionDivergence,
             self.IBus,
             self.REQUIRE_LOCATION_FOR_ARMING,
             self.MissionRTLYawBehaviour,
@@ -24876,6 +24877,64 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.set_parameter("PSC_OFS_VEL_N", 0)
         self.set_rc(12, 1000)
         self.do_RTL()
+        self.context_pop()
+        self.reboot_sitl()
+
+    def cins_test_takeoff(self):
+        '''arm in ALT_HOLD and climb about 20m, returning the true
+        altitude being held.  Neither CINS nor EKF3 without GPS reports
+        the EKF flags wait_ready_to_arm needs, so wait for the pre-arm
+        checks instead'''
+        self.context_set_message_rate_hz(mavutil.mavlink.MAVLINK_MSG_ID_SIM_STATE, 10)
+        self.change_mode('ALT_HOLD')
+        self.wait_prearm_sys_status_healthy(timeout=120)
+        self.arm_vehicle()
+        ground_alt = self.get_altitude(altitude_source='SIM_STATE.alt')
+        self.set_rc(3, 1800)
+        self.wait_altitude(ground_alt + 18, ground_alt + 40, altitude_source='SIM_STATE.alt', timeout=60)
+        self.set_rc(3, 1500)
+        self.delay_sim_time(5, reason="settle in ALT_HOLD")
+        return self.get_altitude(altitude_source='SIM_STATE.alt')
+
+    def CINSPositionDivergence(self):
+        '''CINS keeps its attitude and height when its position diverges without GPS'''
+        if not self.cins_built_in():
+            self.progress("Skipping: CINS is not built in")
+            return
+        self.context_push()
+        self.set_parameter("AHRS_EKF_TYPE", 12)
+        self.reboot_sitl()
+        hold_alt = self.cins_test_takeoff()
+
+        # without GPS, a gyro bias tilts CINS's attitude estimate, and
+        # gravity integrated through the tilt drives its velocity past
+        # its divergence limit:
+        self.context_collect('STATUSTEXT')
+        self.set_parameters({
+            "SIM_GPS1_ENABLE": 0,
+            "SIM_GYR1_BIAS_X": 0.002,
+            "SIM_GYR2_BIAS_X": 0.002,
+        })
+        self.wait_statustext("CINS: position diverged", check_context=True, timeout=600)
+
+        # CINS must keep publishing its attitude and the baro height,
+        # so ALT_HOLD keeps holding the vehicle's true altitude:
+        self.wait_altitude(
+            hold_alt - 5,
+            hold_alt + 5,
+            altitude_source='SIM_STATE.alt',
+            minimum_duration=120,
+            timeout=150,
+        )
+
+        self.set_parameters({
+            "SIM_GPS1_ENABLE": 1,
+            "SIM_GYR1_BIAS_X": 0,
+            "SIM_GYR2_BIAS_X": 0,
+        })
+        self.change_mode('LAND')
+        self.wait_disarmed(timeout=120)
+
         self.context_pop()
         self.reboot_sitl()
 
