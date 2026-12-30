@@ -14934,13 +14934,17 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
            with harmonic matching of the first harmonic."""
         self.test_gyro_fft_harmonic(True)
 
-    def gyro_fft_sample_rate_check(self, imu, nominal_rate_hz):
-        '''hover with SIM_IMU_RATE_ERR 3 and check the FFT finds the 250Hz tone on the given IMU'''
+    def gyro_fft_sample_rate_check(self, imu, nominal_rate_hz, switch_in_flight=False):
+        '''hover with SIM_IMU_RATE_ERR 3 and check the FFT finds the 250Hz tone on the given IMU,
+        made primary in the hover if asked'''
         self.reboot_sitl()
-        # the FFT stops following the measured rate once armed, and the INS takes
+        # armed, the FFT follows the measured rate only if the gyro changes, and the INS takes
         # HAL_INS_CONVERGANCE_MS (30s) to converge on it
         self.assert_receive_message('SYSTEM_TIME', condition='SYSTEM_TIME.time_boot_ms>30000', timeout=120)
         self.takeoff(10, mode="ALT_HOLD")
+        if switch_in_flight:
+            self.set_parameter("EK3_PRIMARY", imu)
+            self.delay_sim_time(3, "the FFT's 1Hz update to take the new gyro's rate")
         tstart, tend, hover_throttle = self.hover_for_interval(15)
         self.do_RTL()
 
@@ -15010,6 +15014,14 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             "SIM_GYR1_RND": 0,
         })
         self.gyro_fft_sample_rate_check(1, 760)
+
+        # at the second IMU's rate the first IMU's tone would read 190Hz
+        self.start_subtest("Back to the first IMU in flight")
+        self.set_parameters({
+            "EK3_OPTIONS": 2,  # ManualLaneSwitch
+            "SIM_GYR1_RND": 20,
+        })
+        self.gyro_fft_sample_rate_check(0, 1000, switch_in_flight=True)
 
     def GyroFFT(self):
         """Use dynamic harmonic notch to control motor noise."""
