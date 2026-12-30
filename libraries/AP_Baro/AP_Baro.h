@@ -65,6 +65,16 @@ public:
     // returns false if we fail arming checks, in which case the buffer will be populated with a failure message
     bool arming_checks(size_t buflen, char *buffer) const;
 
+    // true if no sensor supplied data to calibrate with before the
+    // deadline; arming is refused until a reboot
+    bool calibration_timed_out() const {
+#if AP_BARO_CALIBRATION_ENABLED
+        return _cal_timed_out;
+#else
+        return false;
+#endif  // AP_BARO_CALIBRATION_ENABLED
+    }
+
     // get primary sensor
     uint8_t get_primary(void) const { return _primary; }
 
