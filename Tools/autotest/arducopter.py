@@ -26761,6 +26761,81 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.wait_location(takeoff_loc, height_accuracy=None, timeout=120)
         self.wait_disarmed(timeout=60)
 
+    def OAExclusionPolygonExitMoving(self):
+        '''leave an exclusion polygon by its near edge when already heading out across it'''
+        takeoff_loc = self.takeoff_for_fence_breach_test(oa_type=1)
+
+        # a 20m square centred 20m north of home
+        south_edge_north = 10
+        self.upload_fences_from_locations([
+            (mavutil.mavlink.MAV_CMD_NAV_FENCE_POLYGON_VERTEX_EXCLUSION, [
+                self.offset_location_ne(takeoff_loc, 30, -10),
+                self.offset_location_ne(takeoff_loc, 30, 10),
+                self.offset_location_ne(takeoff_loc, south_edge_north, 10),
+                self.offset_location_ne(takeoff_loc, south_edge_north, -10),
+            ]),
+        ])
+        self.context_collect('STATUSTEXT')
+        # slowly enough that BendyRuler can run before the vehicle is out
+        self.set_parameter("WP_SPD", 3)
+
+        # BendyRuler runs once a second, at a time that drifts relative to
+        # the breach, and only looks for an exit if it runs before the
+        # vehicle is out.  Each of several breaches has a fresh chance of that
+        breaches = 3
+        for breach in range(breaches):
+            # enable the fence while flying south at 3m/s, so that it takes
+            # effect a few metres inside the south edge, with the vehicle's
+            # position a second ahead already outside it.  Setting the
+            # parameter takes about half a second
+            run_up_loc = self.offset_location_ne(takeoff_loc, 28, 0)
+            self.send_do_reposition(run_up_loc)
+            self.wait_location(run_up_loc, accuracy=0.2, minimum_duration=3, timeout=60)
+            self.send_do_reposition(self.offset_location_ne(takeoff_loc, -10, 0))
+            trigger_lat = self.offset_location_ne(takeoff_loc, south_edge_north + 4, 0).lat
+            tstart = self.get_sim_time()
+            while self.assert_receive_message('GLOBAL_POSITION_INT').lat * 1e-7 > trigger_lat:
+                if self.get_sim_time_cached() - tstart > 60:
+                    raise NotAchievedException("Did not reach the point to enable the fence")
+
+            self.context_clear_collection('STATUSTEXT')
+            self.set_parameters({
+                "FENCE_ENABLE": 1,
+            })
+            self.wait_mode('RTL')
+            if breach == breaches - 1:
+                break
+            self.wait_statustext('Fence breach cleared', check_context=True, timeout=60)
+            self.delay_sim_time(5, reason="get clear of the polygon")
+            self.set_parameters({
+                "FENCE_ENABLE": 0,
+            })
+            self.change_mode('GUIDED')
+
+        self.wait_location(takeoff_loc, height_accuracy=None, timeout=120)
+        self.wait_disarmed(timeout=60)
+
+        # the south edge is the closest way out, and home is that way too,
+        # so no BendyRuler target should lie north of it
+        edge_lat = self.offset_location_ne(takeoff_loc, south_edge_north, 0).lat
+        dfreader = self.dfreader_for_current_onboard_log()
+        count = 0
+        while True:
+            m = dfreader.recv_match(type='OABR')
+            if m is None:
+                break
+            if m.OLt == 0:
+                continue
+            count += 1
+            if m.OLt > edge_lat:
+                target = Location.latlon_only(m.OLt, m.OLg)
+                raise NotAchievedException(
+                    f"BendyRuler target {self.get_distance(target, takeoff_loc):.1f}m from home "
+                    f"is north of the polygon's south edge (OABR TimeUS={m.TimeUS})")
+        if count == 0:
+            raise NotAchievedException("No BendyRuler targets logged")
+        self.progress(f"All {count} BendyRuler targets were south of the polygon's south edge")
+
     def OARTLNearExclusionZone(self):
         '''RTL just outside an exclusion circle with BendyRuler must climb on the way home if its climb target is too close'''
         takeoff_loc = self.takeoff_for_fence_breach_test(oa_type=1)
@@ -31380,6 +31455,7 @@ gcs:send_text(6, 'VTX set')
             self.OAExclusionExitAvoidsOtherZone,
             self.OAExclusionExitRouteAvoidsOtherZone,
             self.OAExclusionExitRouteAvoidsOtherZoneMoving,
+            self.OAExclusionPolygonExitMoving,
             self.OARTLNearExclusionZone,
             self.CompassMot,
             self.CompassMotFastRate,
