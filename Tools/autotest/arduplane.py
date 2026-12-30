@@ -3074,6 +3074,65 @@ class AutoTestPlane(vehicle_test_suite.TestSuite):
             threat_height[0] = None
             self.wait_for_collision_threat_to_clear()
 
+        self.start_subtest("threat above, descend to AVD_F_ALT_MIN")
+        self.change_altitude(130, accuracy=20, relative=True)
+        self.change_mode('LOITER')
+        self.wait_climbrate(-0.3, 0.3, minimum_duration=5, timeout=60)
+        home_alt_m = self.home_position_as_location().get_alt_m(AltFrame.ABSOLUTE)
+        self.set_parameter("AVD_F_ALT_MIN", int(home_alt_m) + 100)  # above RTL_ALTITUDE
+        threat_height[0] = 10
+        self.wait_mode('AVOID_ADSB')
+        self.wait_altitude(95, 105, relative=True, minimum_duration=20, timeout=120)
+        threat_height[0] = None
+        self.wait_for_collision_threat_to_clear()
+
+        self.fly_home_land_and_disarm()
+
+    def ADSBAvoidanceFromFBWA(self):
+        '''ADSB avoidance entered from FBWA holds the current altitude'''
+        # FBWA doesn't update next_WP_loc, so its altitude can be very
+        # different to ours.  RTL_ALTITUDE is above us, so there is no
+        # vertical action to replace that altitude.
+        self.set_parameters({
+            "ADSB_TYPE": 1,
+            "AVD_ENABLE": 1,
+            "AVD_F_RCVRY": 0,  # stay in AVOID_ADSB
+            "RTL_ALTITUDE": 200,
+        })
+        self.reboot_sitl()
+        self.takeoff(60)
+
+        threat = [False]
+
+        def follow_hook(mav, m):
+            if m.get_type() != 'GLOBAL_POSITION_INT' or not threat[0]:
+                return
+            self.test_adsb_send_threatening_adsb_message(
+                Location(m.lat * 1e-7, m.lon * 1e-7, m.alt * 0.001, AltFrame.ABSOLUTE))
+        self.install_message_hook_context(follow_hook)
+        self.set_message_rate_hz('GLOBAL_POSITION_INT', 10)
+        self.set_message_rate_hz('POSITION_TARGET_GLOBAL_INT', 4)
+        home_alt_m = self.home_position_as_location().get_alt_m(AltFrame.ABSOLUTE)
+
+        # a different altitude each time, as next_WP_loc has the last one
+        for (action, alt) in (
+                (mavutil.mavlink.MAV_COLLISION_ACTION_MOVE_PERPENDICULAR, 80),
+                (mavutil.mavlink.MAV_COLLISION_ACTION_MOVE_HORIZONTALLY, 130),
+        ):
+            self.start_subtest("action %u from FBWA" % action)
+            self.set_parameter("AVD_F_ACTION", action)
+            self.change_altitude(alt, accuracy=20, relative=True)
+            alt = self.get_altitude(relative=True)
+            threat[0] = True
+            self.wait_mode('AVOID_ADSB')
+            self.wait_altitude(alt - 15, alt + 15, relative=True, minimum_duration=20, timeout=30)
+            m = self.assert_receive_message('POSITION_TARGET_GLOBAL_INT', timeout=5)
+            target_alt = m.alt - home_alt_m
+            if abs(target_alt - alt) > 15:
+                raise NotAchievedException("Entered at %.1fm but target is %.1fm" % (alt, target_alt))
+            threat[0] = False
+            self.wait_for_collision_threat_to_clear()
+
         self.fly_home_land_and_disarm()
 
     def ADSBAvoidanceFollowsTerrain(self):
@@ -17636,6 +17695,7 @@ return update, 200
             self.ADSBFailActionRTL,
             self.ADSBDescendStopsAtRTLAltitude,
             self.ADSBAscendOrDescend,
+            self.ADSBAvoidanceFromFBWA,
             self.ADSBAvoidanceFollowsTerrain,
             self.FRSkyPassThroughSensorIDs,
             self.FRSkyD,
