@@ -721,7 +721,7 @@ private:
     void init_simple_bearing();
     void update_super_simple_bearing(bool force_update);
     void read_AHRS(void);
-    void update_altitude();
+    void update_barometer(void) override;
     bool get_wp_distance_m(float &distance) const override;
 #if AP_MOUNT_ROI_WPNEXT_OFFSET_ENABLED
     bool get_wp_location(Location &loc) const override;
@@ -964,6 +964,10 @@ private:
     void set_mode_land_with_pause(ModeReason reason);
     bool landing_with_GPS();
 
+#if AP_GPS_ENABLED
+    uint32_t gps_log_bit() const override { return MASK_LOG_GPS; }
+#endif
+
     // motor_test.cpp
     void motor_test_output();
     bool mavlink_motor_control_check(const GCS_MAVLINK &gcs_chan, bool check_rc, const char* mode);
@@ -999,7 +1003,6 @@ private:
     int16_t get_throttle_mid(void);
 
     // sensors.cpp
-    void read_barometer(void);
     void init_rangefinder(void);
     void read_rangefinder(void);
     bool rangefinder_alt_ok() const;

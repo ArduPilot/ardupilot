@@ -29,6 +29,7 @@ extern AP_IOMCU iomcu;
 #endif
 #include <AP_Scripting/AP_Scripting.h>
 #include <SITL/SITL.h>
+#include <AP_BoardConfig/AP_BoardConfig.h>
 
 #define SCHED_TASK(func, rate_hz, max_time_micros, prio) SCHED_TASK_CLASS(AP_Vehicle, &vehicle, func, rate_hz, max_time_micros, prio)
 
@@ -300,6 +301,20 @@ const AP_Param::GroupInfo AP_Vehicle::var_info[] = {
     AP_SUBGROUPINFO(beacon, "BCN", 33, AP_Vehicle, AP_Beacon),
 #endif  // AP_BEACON_ENABLED
 
+    // parameters for the objects in PARAM_VEHICLE_OBJECTS:
+
+    // @Group: BARO
+    // @Path: ../AP_Baro/AP_Baro.cpp
+
+    // @Group: GPS
+    // @Path: ../AP_GPS/AP_GPS.cpp
+
+    // @Group: CAN_
+    // @Path: ../AP_CANManager/AP_CANManager.cpp
+
+    // @Group: BRD_
+    // @Path: ../AP_BoardConfig/AP_BoardConfig.cpp
+
     AP_GROUPEND
 };
 
@@ -380,7 +395,7 @@ void AP_Vehicle::setup()
 
 #if AP_SERIALMANAGER_ENABLED
 #if HAL_WITH_IO_MCU
-    if (BoardConfig.io_enabled()) {
+    if (AP_BoardConfig::io_enabled()) {
         serial_manager.set_protocol_and_baud(HAL_UART_IOMCU_IDX, AP_SerialManager::SerialProtocol_IOMCU, 0);
     }
 #endif
@@ -409,7 +424,9 @@ void AP_Vehicle::setup()
     hal.scheduler->register_delay_callback(scheduler_delay_callback, 5);
 #endif
 
-    BoardConfig.init();
+#if AP_BOARDCONFIG_SINGLETON_ENABLED
+    boardconfig.init();
+#endif
 
 #if HAL_CANMANAGER_ENABLED
     can_mgr.init();
@@ -455,6 +472,12 @@ void AP_Vehicle::setup()
 #if AP_BEACON_ENABLED
     beacon.init();
 #endif  // AP_BEACON_ENABLED
+
+#if AP_GPS_ENABLED && !APM_BUILD_TYPE(APM_BUILD_Replay)
+    // Replay gets its sensor data from the log
+    gps.init();
+    gps.set_log_gps_bit(gps_log_bit());
+#endif
 
     // init_ardupilot is where the vehicle does most of its initialisation.
     init_ardupilot();
@@ -593,6 +616,7 @@ void AP_Vehicle::loop()
     G_Dt = 0.001;
 #endif
 
+#if AP_BOARDCONFIG_SINGLETON_ENABLED
     if (!done_safety_init) {
         /*
           disable safety if requested. This is delayed till after the
@@ -602,8 +626,11 @@ void AP_Vehicle::loop()
           range which could damage hardware
         */
         done_safety_init = true;
-        BoardConfig.init_safety();
-
+        boardconfig.init_safety();
+    }
+#endif  // AP_BOARDCONFIG_SINGLETON_ENABLED
+    if (!emitted_rc_output_mode_banner) {
+        emitted_rc_output_mode_banner = true;
         // send RC output mode info if available
         char banner_msg[50];
         if (hal.rcout->get_output_mode_banner(banner_msg, sizeof(banner_msg))) {
@@ -653,12 +680,18 @@ const AP_Scheduler::Task AP_Vehicle::scheduler_tasks[] = {
 #if HAL_GYROFFT_ENABLED
     FAST_TASK_CLASS(AP_GyroFFT,    &vehicle.gyro_fft,       sample_gyros),
 #endif
+#if AP_GPS_ENABLED
+    SCHED_TASK(update_gps,               50, 200,  9),
+#endif  // AP_GPS_ENABLED
 #if AP_BEACON_ENABLED
     SCHED_TASK_CLASS(AP_Beacon,    &vehicle.beacon,         update,                  400, 200, 24),
 #endif  // AP_BEACON_ENABLED
 #if AP_AIRSPEED_ENABLED
     SCHED_TASK_CLASS(AP_Airspeed,  &vehicle.airspeed,       update,                   10, 100, 41),    // NOTE: the priority number here should be right before Plane's calc_airspeed_errors
 #endif
+#if AP_BARO_ENABLED
+    SCHED_TASK(update_barometer,         10, 200, 43),    // NOTE: must come after Plane's calc_airspeed_errors (42), as Plane runs TECS in here
+#endif  // AP_BARO_ENABLED
 #if COMPASS_CAL_ENABLED
     SCHED_TASK_CLASS(Compass,      &vehicle.compass,        cal_update,     100, 200, 75),
 #endif
@@ -1355,6 +1388,24 @@ void AP_Vehicle::fence_init()
     hal.scheduler->register_io_process(FUNCTOR_BIND_MEMBER(&AP_Vehicle::fence_checks_async, void));
 }
 #endif  // AP_FENCE_ENABLED
+
+#if AP_BARO_ENABLED
+// provide a method which the sub-classes can override to do things
+// immediately after the barometer is read:
+void AP_Vehicle::update_barometer()
+{
+    barometer.update();
+}
+#endif  // AP_BARO_ENABLED
+
+#if AP_GPS_ENABLED
+// provide a method which the sub-classes can override to do things
+// immediately after the GPS is read:
+void AP_Vehicle::update_gps()
+{
+    gps.update();
+}
+#endif  // AP_GPS_ENABLED
 
 AP_Vehicle *AP_Vehicle::_singleton = nullptr;
 

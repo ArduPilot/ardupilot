@@ -273,7 +273,7 @@ private:
     void three_hz_loop();
     void one_hz_loop();
     void read_AHRS(void);
-    void update_altitude();
+    void update_barometer() override;
     void rotate_NE_to_BF(Vector2f &vec);
     void rotate_BF_to_NE(Vector2f &vec);
 
@@ -374,13 +374,6 @@ private:
     void set_throttle_and_failsafe(uint16_t throttle_pwm);
     void set_throttle_zero_flag(int16_t throttle_control);
 
-    // sensors.cpp
-    void read_barometer(void);
-    void init_rangefinder(void);
-    void read_rangefinder(void);
-    bool rangefinder_alt_ok();
-    bool rangefinder_up_ok();
-
     // system.cpp
     void init_ardupilot() override;
     void startup_INS_ground();
@@ -406,6 +399,10 @@ private:
     // mode.cpp
     Mode *mode_from_mode_num(const Mode::Number mode);
     void exit_mode(Mode *&old_flightmode, Mode *&new_flightmode);
+
+#if AP_GPS_ENABLED
+    uint32_t gps_log_bit() const override { return MASK_LOG_GPS; }
+#endif
 
 public:
     void failsafe_check();      // failsafe.cpp
