@@ -2002,6 +2002,29 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
         self.change_mode("QLAND")
         self.wait_disarmed(timeout=100)
 
+        self.progress("Ordinary quadplane: the VTOL view is only Q_TRIM_PITCH")
+        self.customise_SITL_commandline(
+            [],
+            model="quadplane",
+            wipe=True,
+        )
+        self.reboot_sitl()
+        self.set_message_rate_hz('ATTITUDE', 10)
+        self.set_message_rate_hz('ATTITUDE_QUATERNION', 10)
+        self.set_parameter('PTCH_TRIM_DEG', pitch_trim)
+        self.wait_ready_to_arm()
+        self.takeoff(30, mode='GUIDED')
+
+        self.progress("Hovering, Q_TRIM_PITCH 0: no offset, and no PTCH_TRIM_DEG")
+        check_attitude_quaternion(None)
+
+        self.progress("Hovering, Q_TRIM_PITCH set: offset is Q_TRIM_PITCH")
+        self.set_parameter('Q_TRIM_PITCH', q_trim_pitch)
+        check_attitude_quaternion(pitch_offset(-q_trim_pitch))
+
+        self.change_mode("QLAND")
+        self.wait_disarmed(timeout=100)
+
     def setup_ICEngine_vehicle(self):
         '''restarts SITL with an IC Engine setup'''
         model = "quadplane-ice"
