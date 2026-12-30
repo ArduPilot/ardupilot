@@ -5369,6 +5369,40 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
                 raise NotAchievedException(
                     "Landed %.1fm from home" % distance)
 
+    def AutoGroundThrottleStick(self):
+        '''raising the stick on the ground in AUTO at a fixed-wing waypoint must not start the motors'''
+        self.set_parameters({
+            "Q_OPTIONS": 1,  # level transition
+            # the EKF then believes it is sinking slowly, so a height
+            # controller running on the ground winds its integrator up
+            "SIM_BARO_DRIFT": -0.03,
+            "SIM_BAR2_DRIFT": -0.03,
+        })
+        self.upload_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 0, 300, 50),
+            (mavutil.mavlink.MAV_CMD_NAV_RETURN_TO_LAUNCH, 0, 0, 0),
+        ])
+
+        pwm_min = self.get_parameter("Q_M_PWM_MIN")
+        pwm_max = self.get_parameter("Q_M_PWM_MAX")
+        lift_idle = pwm_min + self.get_parameter("Q_M_SPIN_ARM") * (pwm_max - pwm_min)
+
+        self.change_mode('QHOVER')
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.change_mode('AUTO')
+        self.set_rc(3, 1500)
+        tstart = self.get_sim_time()
+        while self.get_sim_time_cached() - tstart < 15:
+            m = self.assert_receive_message('SERVO_OUTPUT_RAW')
+            if m.servo3_raw > pwm_min + 20:
+                raise NotAchievedException("forward motor running on the ground (%u)" % m.servo3_raw)
+            lift = max(m.servo5_raw, m.servo6_raw, m.servo7_raw, m.servo8_raw)
+            if lift > lift_idle + 20:
+                raise NotAchievedException("lift motors running on the ground (%u)" % lift)
+        self.set_rc(3, 1000)
+        self.disarm_vehicle(force=True)
+
     def tests(self):
         '''return list of all tests'''
         ret = []
@@ -5391,6 +5425,7 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             self.QRTLInsideRadiusStaysVTOL,
             self.QRTLGradualAltDescent,
             self.QAssist,
+            self.AutoGroundThrottleStick,
             self.SLTTransition,
             self.CopterTailsitterTransition,
             self.CopterTailsitter,
