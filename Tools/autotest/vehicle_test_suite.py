@@ -24699,7 +24699,15 @@ SERIAL5_BAUD 128
             # f"{result.test.description}"
             # case.file ## TODO : add file properties to match test location
             if not result.passed:
-                case.result = [Failure(f"see {result.debug_filename}", f"{result.exception}")]
+                # a test whose worker died has no log or exception,
+                # only the reason the dispatcher gave it
+                message = []
+                if result.reason is not None:
+                    message.append(result.reason)
+                if result.debug_filename is not None:
+                    message.append(f"see {result.debug_filename}")
+                detail = result.exception if result.exception is not None else result.reason
+                case.result = [Failure(" ".join(message), f"{detail}")]
             suite.add_testcase(case)
         for skipped in skip_list:
             (test, reason) = skipped
