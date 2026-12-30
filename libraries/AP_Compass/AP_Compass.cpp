@@ -723,26 +723,33 @@ void Compass::init()
     // Load priority list from storage, the changes to priority list
     // by user only take effect post reboot, after this
     if (!suppress_devid_save) {
-        for (Priority i(0); i<COMPASS_MAX_INSTANCES; i++) {
-            if (_priority_did_stored_list[i] != 0) {
-                _priority_did_list[i] = _priority_did_stored_list[i];
-            } else {
-                // Maintain a list without gaps and duplicates
-                for (Priority j(i+1); j<COMPASS_MAX_INSTANCES; j++) {
-                    uint32_t temp;
-                    if (_priority_did_stored_list[j] == _priority_did_stored_list[i]) {
-                        _priority_did_stored_list[j].set_and_save_ifchanged(0);
-                    }
-                    if (_priority_did_stored_list[j] == 0) {
-                        continue;
-                    }
-                    temp = _priority_did_stored_list[j];
-                    _priority_did_stored_list[j].set_and_save_ifchanged(0);
-                    _priority_did_list[i] = temp;
-                    _priority_did_stored_list[i].set_and_save_ifchanged(temp);
+        // Keep the first occurrence of each nonzero device ID in priority order.
+        uint8_t num_ids = 0;
+        for (Priority i(0); i < COMPASS_MAX_INSTANCES; i++) {
+            const uint32_t dev_id = _priority_did_stored_list[i];
+            if (dev_id == 0) {
+                continue;
+            }
+
+            bool duplicate = false;
+            for (Priority j(0); j < num_ids; j++) {
+                if (_priority_did_list[j] == dev_id) {
+                    duplicate = true;
                     break;
                 }
             }
+            if (!duplicate) {
+                _priority_did_list[Priority(num_ids)] = dev_id;
+                num_ids++;
+            }
+        }
+
+        // Clear unused slots and save the priority list.
+        for (Priority i(0); i < COMPASS_MAX_INSTANCES; i++) {
+            if (i >= num_ids) {
+                _priority_did_list[i] = 0;
+            }
+            _priority_did_stored_list[i].set_and_save_ifchanged(_priority_did_list[i]);
         }
     }
 #endif // COMPASS_MAX_INSTANCES
