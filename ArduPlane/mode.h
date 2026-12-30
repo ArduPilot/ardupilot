@@ -844,10 +844,20 @@ public:
 
     void run() override;
 
+    // land without position control, for when the position estimate
+    // can't be trusted.  Cleared when QLAND is next entered
+    void set_no_position() { no_position = true; }
+
 protected:
 
     bool _enter() override;
     bool _pre_arm_checks(size_t buflen, char *buffer) const override { return false; }
+
+private:
+
+    void run_no_position();
+
+    bool no_position;
 };
 
 class ModeQRTL : public Mode
