@@ -36,20 +36,11 @@ void MicroStrain7::send_gnss_packet(void)
     for (uint8_t i = 0; i < ARRAY_SIZE(descriptors); i++) {
         MicroStrain_Packet packet;
 
-        struct timeval tv;
-        simulation_timeval(&tv);
-
         packet.header[0] = 0x75; // Sync One
         packet.header[1] = 0x65; // Sync Two
         packet.header[2] = descriptors[i]; // GNSS Descriptor
 
-        // Add GPS Timestamp
-        // https://s3.amazonaws.com/files.microstrain.com/GQ7+User+Manual/external_content/dcp/Data/shared_data/data/mip_field_shared_gps_timestamp.htm
-        packet.payload[packet.payload_size++] = 0x0E; // GPS Time Field Size
-        packet.payload[packet.payload_size++] = 0xD3; // Descriptor
-        put_double(packet, (double) tv.tv_sec);
-        put_int(packet, tv.tv_usec / (AP_MSEC_PER_WEEK * 1000000ULL));
-        put_int(packet, 0);
+        put_gps_timestamp(packet);
 
         // Add GNSS Fix Information
         // https://s3.amazonaws.com/files.microstrain.com/GQ7+User+Manual/external_content/dcp/Data/gnss_recv_1/data/mip_field_gnss_fix_info.htm
@@ -110,19 +101,11 @@ void MicroStrain7::send_filter_packet(void)
     const auto &fdm = _sitl->state;
     MicroStrain_Packet packet;
 
-    struct timeval tv;
-    simulation_timeval(&tv);
-
     packet.header[0] = 0x75; // Sync One
     packet.header[1] = 0x65; // Sync Two
     packet.header[2] = 0x82; // Filter Descriptor
 
-    // Add GPS Timestamp Shared Data
-    packet.payload[packet.payload_size++] = 0x0E; // GPS Timestamp Field Size
-    packet.payload[packet.payload_size++] = 0xD3; // Descriptor
-    put_double(packet, (double) tv.tv_usec / 1e6);
-    put_int(packet, tv.tv_usec / (AP_MSEC_PER_WEEK * 1000000ULL));
-    put_int(packet, 0x0001);
+    put_gps_timestamp(packet);
 
     // Add GNSS Filter velocity
     packet.payload[packet.payload_size++] = 0x10; // GNSS Velocity Field Size

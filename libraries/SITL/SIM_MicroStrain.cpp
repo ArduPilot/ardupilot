@@ -24,6 +24,7 @@
     sim_vehicle.py -v Plane -A "--serial3=sim:MicroStrain5" --console --map -DG
 */
 #include "SIM_MicroStrain.h"
+#include <AP_GPS/AP_GPS.h>
 #include <stdio.h>
 #include <sys/time.h>
 #include <unistd.h>
@@ -146,19 +147,11 @@ void MicroStrain5::send_gnss_packet(void)
     const auto &fdm = _sitl->state;
     MicroStrain_Packet packet;
 
-    struct timeval tv;
-    simulation_timeval(&tv);
-
     packet.header[0] = 0x75; // Sync One
     packet.header[1] = 0x65; // Sync Two
     packet.header[2] = 0x81; // GNSS Descriptor
 
-    // Add GPS Timestamp
-    packet.payload[packet.payload_size++] = 0x0E; // GPS Time Field Size
-    packet.payload[packet.payload_size++] = 0xD3; // Descriptor
-    put_double(packet, (double) tv.tv_sec);
-    put_int(packet, tv.tv_usec / (AP_MSEC_PER_WEEK * 1000000ULL));
-    put_int(packet, 0);
+    put_gps_timestamp(packet);
 
     // Add GNSS Fix Information
     packet.payload[packet.payload_size++] =  0x08; // GNSS Fix Field Size
@@ -217,19 +210,11 @@ void MicroStrain5::send_filter_packet(void)
     const auto &fdm = _sitl->state;
     MicroStrain_Packet packet;
 
-    struct timeval tv;
-    simulation_timeval(&tv);
-
     packet.header[0] = 0x75; // Sync One
     packet.header[1] = 0x65; // Sync Two
     packet.header[2] = 0x82; // Filter Descriptor
 
-    // Add GPS Timestamp Shared Data
-    packet.payload[packet.payload_size++] = 0x0E; // GPS Timestamp Field Size
-    packet.payload[packet.payload_size++] = 0xD3; // Descriptor
-    put_double(packet, (double) tv.tv_usec / 1e6);
-    put_int(packet, tv.tv_usec / (AP_MSEC_PER_WEEK * 1000000ULL));
-    put_int(packet, 0x0001);
+    put_gps_timestamp(packet);
 
     // Add GNSS Filter velocity
     packet.payload[packet.payload_size++] = 0x10; // GNSS Velocity Field Size
@@ -312,3 +297,21 @@ void MicroStrain::put_int(MicroStrain_Packet &packet, uint16_t t)
     packet.payload_size += sizeof(uint16_t);
 }
 
+/*
+  add the shared GPS timestamp field: GPS time of week in seconds, GPS
+  week number and valid flags
+  https://s3.amazonaws.com/files.microstrain.com/GQ7+User+Manual/external_content/dcp/Data/shared_data/data/mip_field_shared_gps_timestamp.htm
+ */
+void MicroStrain::put_gps_timestamp(MicroStrain_Packet &packet)
+{
+    struct timeval tv;
+    simulation_timeval(&tv);
+    const uint64_t unix_ms = uint64_t(tv.tv_sec) * AP_MSEC_PER_SEC + tv.tv_usec / 1000U;
+    const uint64_t gps_ms = unix_ms - UNIX_OFFSET_MSEC;
+
+    packet.payload[packet.payload_size++] = 0x0E; // GPS Timestamp Field Size
+    packet.payload[packet.payload_size++] = 0xD3; // Descriptor
+    put_double(packet, (gps_ms % AP_MSEC_PER_WEEK) * 0.001); // time of week
+    put_int(packet, gps_ms / AP_MSEC_PER_WEEK); // week number
+    put_int(packet, 0x0003); // valid flags: time of week and week number
+}
