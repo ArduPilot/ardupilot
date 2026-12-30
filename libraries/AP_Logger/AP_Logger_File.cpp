@@ -347,8 +347,11 @@ void AP_Logger_File::Prep_MinSpace()
             DEV_PRINTF("Removing (%s) for minimum-space requirements (%.0fMB < %.0fMB)\n",
                                 filename_to_remove, (double)avail*B_to_MB, (double)target_free*B_to_MB);
             EXPECT_DELAY_MS(2000);
+            // the oldest log was cached as this loop started, and
+            // get_num_logs() counts from it: whether or not this
+            // removal works, it may no longer be the oldest
+            _cached_oldest_log = 0;
             if (AP::FS().unlink(filename_to_remove) == -1) {
-                _cached_oldest_log = 0;
                 DEV_PRINTF("Failed to remove %s: %s\n", filename_to_remove, strerror(errno));
                 free(filename_to_remove);
                 if (errno == ENOENT) {
