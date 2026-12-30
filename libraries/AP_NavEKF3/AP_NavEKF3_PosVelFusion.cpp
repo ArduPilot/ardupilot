@@ -334,7 +334,9 @@ void NavEKF3_core::ResetHeight(void)
         (imuSampleTime_ms - gpsDataDelayed.time_ms < 500)) {
         stateStruct.velocity.z =  gpsDataNew.vel.z;
 #if EK3_FEATURE_EXTERNAL_NAV
-    } else if (inFlight && extNav.useVel && (activeHgtSource == AP_NavEKF_Source::SourceZ::EXTNAV)) {
+    } else if (inFlight && extNav.useVel && (activeHgtSource == AP_NavEKF_Source::SourceZ::EXTNAV) &&
+               frontend->sources.useVelZSource(AP_NavEKF_Source::SourceZ::EXTNAV, core_index) &&
+               (imuSampleTime_ms - extNav.velDelayed.time_ms < 500)) {
         stateStruct.velocity.z = extNav.velDelayed.vel.z;
 #endif
     } else if (onGround) {
