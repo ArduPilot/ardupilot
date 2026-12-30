@@ -7019,6 +7019,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         })
         # force-calibrate the third accel
         self.run_cmd(mavutil.mavlink.MAV_CMD_PREFLIGHT_CALIBRATION, p5=76)
+        self.set_rc(9, 2000)
         self.reboot_sitl()
         self.wait_sensor_state(mavutil.mavlink.MAV_SYS_STATUS_LOGGING, True, True, True)
         log_filepath = self.current_onboard_log_filepath()
@@ -7046,6 +7047,9 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             '''move the switch, leaving it long enough to outlast the debounce'''
             self.set_rc(9, pwm)
             self.delay_sim_time(1, "the switch to debounce")
+
+        self.start_subtest("A switch held from power-up selects its core once the EKF has started")
+        wait_primary_core(1)
 
         self.start_subtest("Disarmed, the switch selects the core on an IMU")
         for pwm, core_index in (2000, 1), (1500, 0):
