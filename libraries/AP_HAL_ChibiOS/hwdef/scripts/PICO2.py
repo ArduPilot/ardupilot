@@ -55,6 +55,9 @@ mcu = {
         # than one update of target motion. The default gate is the declared
         # FLASH_SIZE_KB rather than the FPU, which is why these boards had it.
         'HAL_WITH_POSTYPE_DOUBLE' : '0',
+        # the harmonic notch takes the sine and cosine of one angle for every
+        # notch it re-centres
+        'AP_MATH_SINCOSF_FAST_ENABLED' : '1',
         # Scripting with the memory-class defaults (100 KB heap, 80 KB log
         # buffer) left 36 KB free armed on RPI_UAVFC. LED_roll.lua used 13 KB
         # of Lua heap. A 50 KB heap, and a 64 KB log buffer while scripting is
