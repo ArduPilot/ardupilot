@@ -46,6 +46,7 @@ from vehicle_test_suite import PreconditionFailedException
 from vehicle_test_suite import Test
 from vehicle_test_suite import WaitAndMaintainArmed
 from vehicle_test_suite import WaitAndMaintainAttitude
+from vehicle_test_suite import WaitAndMaintainDisarmed
 from vehicle_test_suite import WaitAndMaintainLocation
 from vehicle_test_suite import WaitModeTimeout
 
@@ -24554,6 +24555,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.MotorTest,
             self.EKFSource,
             self.StabilizeEntryInRCFailsafeWhileDisarmed,
+            self.TurtleEntryInRCFailsafeWhileDisarmed,
             self.TurtleEntryWithThrottleUpWhileDisarmed,
             self.HeightKeptOnAidingLossWithAltOffset,
             self.HeightKeptOnAidingLossWithOgnHgtMask,
@@ -28467,6 +28469,31 @@ return update()
         self.wait_armed()
         self.set_rc(3, 1500)
         self.wait_disarmed()
+        self.change_mode('LOITER')
+        self.set_rc(3, 1000)
+
+    def TurtleEntryInRCFailsafeWhileDisarmed(self):
+        '''test Turtle entered during RC loss does not arm when RC returns with the throttle raised'''
+        self.set_parameters({
+            "SERVO_DSHOT_ESC": 1,
+            "FS_THR_ENABLE": 1,
+        })
+        self.wait_ready_to_arm()
+        # Turtle's throttle is centred on its trim, so 1500 is zero
+        self.set_rc(3, 1500)
+        self.context_collect('STATUSTEXT')
+        self.set_parameter("SIM_RC_FAIL", 1)  # no pulses
+        self.wait_statustext('Radio Failsafe', check_context=True)
+        # the sticks held from before the RC loss are centred with the
+        # throttle at zero; they must not count as the pilot centring
+        # them
+        self.change_mode('TURTLE', timeout=10)
+        self.delay_sim_time(2, reason="turtle sees the held sticks")
+        self.set_rc(3, 2000, timeout=None)
+        self.set_parameter("SIM_RC_FAIL", 0)
+        self.wait_statustext('Radio Failsafe Cleared', check_context=True)
+        WaitAndMaintainDisarmed(self, minimum_duration=5, require_from_start=True).run()
+        self.set_rc(3, 1500)
         self.change_mode('LOITER')
         self.set_rc(3, 1000)
 
