@@ -2014,11 +2014,31 @@ GCS_MAVLINK::update_receive(uint32_t max_time_us)
 
         }
 #if AP_SCRIPTING_LUA_ENABLED
-        if (framing == MAVLINK_FRAMING_BAD_CRC) {
+        if (framing == MAVLINK_FRAMING_BAD_CRC &&
+            status.parse_state == MAVLINK_PARSE_STATE_IDLE) {
             // This may be a valid message that we don't know the crc extra for, pass it to scripting which might
-            AP_Scripting *scripting = AP_Scripting::get_singleton();
-            if (scripting != nullptr) {
-                scripting->handle_message(msg, chan);
+            bool allow_scripting = accept_packet(status, msg);
+#if AP_MAVLINK_SIGNING_ENABLED
+            if (allow_scripting && signing_enabled()) {
+                const mavlink_status_t *chan_status = channel_status();
+                allow_scripting = false;
+                if (chan_status != nullptr && chan_status->signing != nullptr) {
+                    const mavlink_signing_t *link_signing = chan_status->signing;
+                    if ((msg.incompat_flags & MAVLINK_IFLAG_SIGNED) != 0) {
+                        allow_scripting = link_signing->last_status == MAVLINK_SIGNING_STATUS_OK;
+                    }
+                    if (!allow_scripting && link_signing->accept_unsigned_callback != nullptr) {
+                        allow_scripting =
+                            link_signing->accept_unsigned_callback(chan_status, msg.msgid);
+                    }
+                }
+            }
+#endif
+            if (allow_scripting) {
+                AP_Scripting *scripting = AP_Scripting::get_singleton();
+                if (scripting != nullptr) {
+                    scripting->handle_message(msg, chan);
+                }
             }
         }
 #endif // AP_SCRIPTING_LUA_ENABLED
