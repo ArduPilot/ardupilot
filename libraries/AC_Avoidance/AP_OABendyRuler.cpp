@@ -709,8 +709,8 @@ bool AP_OABendyRuler::calc_margin_from_inclusion_and_exclusion_circles(const Loc
 // if current_loc is inside an exclusion polygon or circle, find the point outside it closest to
 // where the vehicle will be OA_BENDYRULER_EXIT_PREDICT_TIME ahead at ground_speed_vec (or, for a
 // polygon that position is already outside, closest to current_loc), placed the fence margin plus
-// OA_MARGIN_MAX beyond its edge, that clears every fence and whose route from there crosses no
-// fence or obstacle other than the zone being left
+// OA_MARGIN_MAX beyond its edge, that clears every fence and whose routes from there and from
+// current_loc cross no fence or obstacle other than the zone being left
 // returns true and updates exit_loc if such a point was found
 bool AP_OABendyRuler::calc_exclusion_zone_exit(const Location &current_loc, const Vector2f &ground_speed_vec, Location &exit_loc) const
 {
@@ -776,7 +776,7 @@ bool AP_OABendyRuler::calc_exclusion_zone_exit(const Location &current_loc, cons
                 const Vector2f candidate_NE = edge_NE + outward[k] * clearance_cm;
                 const float dist_sq = (candidate_NE - start_NE).length_squared();
                 Location candidate_loc;
-                if ((dist_sq < best_dist_sq) && exclusion_zone_exit_clear(start_loc, start_NE, candidate_NE, i, -1, candidate_loc)) {
+                if ((dist_sq < best_dist_sq) && exclusion_zone_exit_clear(current_loc, start_loc, start_NE, candidate_NE, i, -1, candidate_loc)) {
                     best_dist_sq = dist_sq;
                     exit_loc = candidate_loc;
                     found = true;
@@ -818,7 +818,7 @@ bool AP_OABendyRuler::calc_exclusion_zone_exit(const Location &current_loc, cons
                     continue;
                 }
                 Location candidate_loc;
-                if (exclusion_zone_exit_clear(predicted_loc, predicted_NE, candidate_NE, -1, i, candidate_loc)) {
+                if (exclusion_zone_exit_clear(current_loc, predicted_loc, predicted_NE, candidate_NE, -1, i, candidate_loc)) {
                     best_dist_sq = dist_sq;
                     exit_loc = candidate_loc;
                     found = true;
@@ -835,28 +835,38 @@ bool AP_OABendyRuler::calc_exclusion_zone_exit(const Location &current_loc, cons
 }
 
 // returns true if the exit at candidate_NE, an offset in cm from the EKF origin, clears every fence,
-// and the route to it from start_loc (at start_NE) crosses no fence or obstacle other than the
+// and the routes to it from start_loc (at start_NE), where the exit was judged from, and from
+// current_loc, where the vehicle is told to fly it from, cross no fence or obstacle other than the
 // exclusion polygon or circle being left, given by its index (-1 for neither)
 // candidate_loc is set to the exit's location
-bool AP_OABendyRuler::exclusion_zone_exit_clear(const Location &start_loc, const Vector2f &start_NE, const Vector2f &candidate_NE, int16_t polygon_index, int16_t circle_index, Location &candidate_loc) const
+bool AP_OABendyRuler::exclusion_zone_exit_clear(const Location &current_loc, const Location &start_loc, const Vector2f &start_NE, const Vector2f &candidate_NE, int16_t polygon_index, int16_t circle_index, Location &candidate_loc) const
 {
     candidate_loc = start_loc;
     candidate_loc.offset((candidate_NE.x - start_NE.x) * 0.01f, (candidate_NE.y - start_NE.y) * 0.01f);
     if (is_negative(calc_avoidance_margin(candidate_loc, candidate_loc, false))) {
         return false;
     }
+    if (!exclusion_zone_exit_route_clear(start_loc, candidate_loc, polygon_index, circle_index)) {
+        return false;
+    }
+    return current_loc.same_loc_as(start_loc) || exclusion_zone_exit_route_clear(current_loc, candidate_loc, polygon_index, circle_index);
+}
 
-    // the route to the exit may only cross the zone being left.  The object database check also
-    // covers the exit itself, which it skips as a zero length path above.  The circular fence is
-    // convex, so with the exit inside it the route cannot leave it
+// returns true if the route from start_loc to exit_loc crosses no fence or obstacle other than the
+// exclusion polygon or circle being left, given by its index (-1 for neither)
+bool AP_OABendyRuler::exclusion_zone_exit_route_clear(const Location &start_loc, const Location &exit_loc, int16_t polygon_index, int16_t circle_index) const
+{
+    // the object database check also covers the exit itself, which calc_avoidance_margin skips as
+    // a zero length path.  The circular fence is convex, so with the exit inside it the route
+    // cannot leave it
     float margin;
-    if (calc_margin_from_object_database(start_loc, candidate_loc, margin) && is_negative(margin)) {
+    if (calc_margin_from_object_database(start_loc, exit_loc, margin) && is_negative(margin)) {
         return false;
     }
-    if (calc_margin_from_inclusion_and_exclusion_polygons(start_loc, candidate_loc, margin, polygon_index) && is_negative(margin)) {
+    if (calc_margin_from_inclusion_and_exclusion_polygons(start_loc, exit_loc, margin, polygon_index) && is_negative(margin)) {
         return false;
     }
-    if (calc_margin_from_inclusion_and_exclusion_circles(start_loc, candidate_loc, margin, circle_index) && is_negative(margin)) {
+    if (calc_margin_from_inclusion_and_exclusion_circles(start_loc, exit_loc, margin, circle_index) && is_negative(margin)) {
         return false;
     }
     return true;

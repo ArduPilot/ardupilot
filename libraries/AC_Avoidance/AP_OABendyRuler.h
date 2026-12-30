@@ -76,16 +76,21 @@ private:
     // if current_loc is inside an exclusion polygon or circle, find the point outside it closest to
     // where the vehicle will be OA_BENDYRULER_EXIT_PREDICT_TIME ahead at ground_speed_vec (or, for a
     // polygon that position is already outside, closest to current_loc), placed the fence margin plus
-    // OA_MARGIN_MAX beyond its edge, that clears every fence and whose route from there crosses no
-    // fence or obstacle other than the zone being left
+    // OA_MARGIN_MAX beyond its edge, that clears every fence and whose routes from there and from
+    // current_loc cross no fence or obstacle other than the zone being left
     // returns true and updates exit_loc if such a point was found
     bool calc_exclusion_zone_exit(const Location &current_loc, const Vector2f &ground_speed_vec, Location &exit_loc) const;
 
     // returns true if the exit at candidate_NE, an offset in cm from the EKF origin, clears every fence,
-    // and the route to it from start_loc (at start_NE) crosses no fence or obstacle other than the
+    // and the routes to it from start_loc (at start_NE), where the exit was judged from, and from
+    // current_loc, where the vehicle is told to fly it from, cross no fence or obstacle other than the
     // exclusion polygon or circle being left, given by its index (-1 for neither)
     // candidate_loc is set to the exit's location
-    bool exclusion_zone_exit_clear(const Location &start_loc, const Vector2f &start_NE, const Vector2f &candidate_NE, int16_t polygon_index, int16_t circle_index, Location &candidate_loc) const;
+    bool exclusion_zone_exit_clear(const Location &current_loc, const Location &start_loc, const Vector2f &start_NE, const Vector2f &candidate_NE, int16_t polygon_index, int16_t circle_index, Location &candidate_loc) const;
+
+    // returns true if the route from start_loc to exit_loc crosses no fence or obstacle other than the
+    // exclusion polygon or circle being left, given by its index (-1 for neither)
+    bool exclusion_zone_exit_route_clear(const Location &start_loc, const Location &exit_loc, int16_t polygon_index, int16_t circle_index) const;
 
     // calculate minimum distance between a path and proximity sensor obstacles
     // on success returns true and updates margin
