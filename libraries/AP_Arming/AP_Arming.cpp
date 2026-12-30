@@ -394,6 +394,12 @@ void AP_Arming::check_failed(bool report, const char *fmt, ...) const
 bool AP_Arming::barometer_checks(bool report)
 {
 #ifdef HAL_BARO_ALLOW_INIT_NO_BARO
+    // the barometer is optional on these boards, but one which was so
+    // late that it was calibrated after its deadline must not be flown
+    if (check_enabled(Check::BARO) && AP::baro().calibration_timed_out()) {
+        check_failed(Check::BARO, report, "Baro: calibrated late, reboot required");
+        return false;
+    }
     return true;
 #endif
 #if CONFIG_HAL_BOARD == HAL_BOARD_SITL
