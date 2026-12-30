@@ -7247,9 +7247,17 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             for text in "flow vel reset", "too low to recover", "stopped aiding":
                 if self.statustext_in_collections(text):
                     raise NotAchievedException("'%s' with %s holding the velocity" % (text, what))
+            # a short dropout does not hand the velocity to the flow axis the source was contradicting
+            self.set_parameter("SIM_VICON_TMASK", 0)
+            self.delay_sim_time(1, "a gap in the other source")
+            self.set_parameter("SIM_VICON_TMASK", tmask)
+            self.delay_sim_time(3, "that source to be fused again")
+            for text in "flow vel reset", "too low to recover", "stopped aiding":
+                if self.statustext_in_collections(text):
+                    raise NotAchievedException("'%s' after a short gap in %s" % (text, what))
             # with that source gone the flow is all there is, and the lockout is recovered or latched
             self.set_parameter("SIM_VICON_TMASK", 0)
-            self.wait_statustext("too low to recover" if qmin else "flow vel reset", check_context=True, timeout=10)
+            self.wait_statustext("too low to recover" if qmin else "flow vel reset", check_context=True, timeout=15)
             self.disarm_vehicle(force=True)
             if self.max_dfreader_field('XKF5', 'NI') < 100:
                 raise NotAchievedException("no flow axis lockout was provoked")
