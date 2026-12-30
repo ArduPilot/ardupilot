@@ -45,7 +45,8 @@ void NavEKF3_core::SelectFlowFusion()
     gndOffsetValid = ((imuSampleTime_ms - gndHgtValidTime_ms) < 5000) || (activeHgtSource == AP_NavEKF_Source::SourceZ::RANGEFINDER) ||
                      ((imuSampleTime_ms - lastRngHgtPassTime_ms) < 5000);
     // ground measured in flight, not merely valid because the range finder is the height source; cleared while disarmed
-    const bool gndMeasuredNow = (gndHgtValidTime_ms != 0) && ((imuSampleTime_ms - gndHgtValidTime_ms) < 5000);
+    const bool gndMeasuredNow = ((gndHgtValidTime_ms != 0) && ((imuSampleTime_ms - gndHgtValidTime_ms) < 5000)) ||
+                                ((lastRngHgtPassTime_ms != 0) && ((imuSampleTime_ms - lastRngHgtPassTime_ms) < 5000));
     if (onGround) {
         gndOffsetMeasured = false;
     } else if (gndMeasuredNow) {
