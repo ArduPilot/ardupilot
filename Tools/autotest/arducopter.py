@@ -19249,6 +19249,47 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             if len(wanted_distances.keys()) == 0:
                 break
 
+    def LogStorageOption(self):
+        '''check storage, which holds the signing key, is only logged if LOG_OPTIONS asks for it'''
+        key = bytes(range(1, 33))
+
+        def logged_files():
+            self.wait_ready_to_arm()
+            self.arm_vehicle()
+            # files are logged in small pieces after arming
+            self.delay_sim_time(90, "files to be logged")
+            self.disarm_vehicle()
+            files = {}
+            dfreader = self.dfreader_for_current_onboard_log()
+            while True:
+                m = dfreader.recv_match(type="FILE")
+                if m is None:
+                    return files
+                files.setdefault(m.FileName, {})[m.Offset] = bytes(m.Data[:m.Length])
+
+        self.set_parameter("LOG_FILE_DSRMROT", 1)
+        try:
+            self.mav.mav.setup_signing_send(self.sysid_thismav(), 1, key, 1)
+
+            files = logged_files()
+            # make sure file logging itself is working:
+            if "@SYS/uarts.txt" not in files:
+                raise NotAchievedException("No files were logged")
+            if "@SYS/storage.bin" in files:
+                raise NotAchievedException("Storage was logged by default")
+
+            self.set_parameter("LOG_OPTIONS", 1)
+            files = logged_files()
+            content = b"".join(d for (_, d) in sorted(files.get("@SYS/storage.bin", {}).items()))
+            if key not in content:
+                raise NotAchievedException("Storage was not logged with LOG_OPTIONS set")
+        finally:
+            # signing can't be changed while armed:
+            if self.armed():
+                self.disarm_vehicle(force=True)
+            # an all-zero key and timestamp turns signing off again:
+            self.mav.mav.setup_signing_send(self.sysid_thismav(), 1, bytes(32), 0)
+
     def MAVLinkRangeFinderIDs(self):
         '''test multiple MAVLink rangefinders selected by DISTANCE_SENSOR id'''
         self.context_push()
@@ -24415,6 +24456,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.ModeFollow_with_FOLLOW_TARGET,
             self.ModeFollow_TimestampJitter,
             self.MAVLinkRangeFinderIDs,
+            self.LogStorageOption,
             self.MAV_CMD_NAV_LOITER_UNLIM,
             self.FenceRelativePreArms,
             self.mission_NAV_LOITER_TURNS_off_center,
