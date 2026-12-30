@@ -4887,10 +4887,12 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
             d = self.get_distance(loc, self.get_location())
             if closest is None or d < closest:
                 closest = d
-            elif d > closest + 20:
+            elif closest <= 25 and d > closest + 20:
                 # been past it and heading away again; no need to watch
                 # the vehicle all the way home, which takes a good deal
-                # longer than getting to the corner does
+                # longer than getting to the corner does.  Only once it
+                # has been close, though: SMART_RTL starts with the
+                # vehicle still running on east, away from the corner
                 break
             if self.distance_to_home() < 10:
                 break
