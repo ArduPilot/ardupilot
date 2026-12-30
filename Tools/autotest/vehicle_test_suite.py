@@ -15496,6 +15496,8 @@ Also, ignores heartbeats not from our target system'''
         finally:
             self.progress("Resetting CAMERA_FEEDBACK rate to default rate")
             self.set_message_rate_hz(mavutil.mavlink.MAVLINK_MSG_ID_CAMERA_FEEDBACK, 0)
+        # the default rate for this message is none at all:
+        self.assert_message_rate_hz('CAMERA_FEEDBACK', 0)
 
     def SET_MESSAGE_INTERVAL_LoopRate(self):
         '''Test MAV_CMD_SET_MESSAGE_INTERVAL at the vehicle main loop rate'''
@@ -15516,6 +15518,8 @@ Also, ignores heartbeats not from our target system'''
         finally:
             self.progress("Resetting CAMERA_FEEDBACK rate to default rate")
             self.set_message_rate_hz(mavutil.mavlink.MAVLINK_MSG_ID_CAMERA_FEEDBACK, 0)
+        # the default rate for this message is none at all:
+        self.assert_message_rate_hz('CAMERA_FEEDBACK', 0)
 
     def SET_MESSAGE_INTERVAL_UnsupportedMessage(self):
         '''Test MAV_CMD_SET_MESSAGE_INTERVAL for a message we do not stream'''
