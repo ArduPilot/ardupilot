@@ -7,6 +7,8 @@ hardware, pinout and UART order.
 GPS, compass and AHRS are enabled. RC input, servo outputs, arming, the IOMCU
 and most other vehicle features are compiled out.
 
+![FSO_Beacon (placeholder image)](FSO_Beacon.png)
+
 ## Building
 
 ```bash
