@@ -254,6 +254,7 @@ private:
         Gal3F pending_input; // inputs not yet pushed into stamped_inputs
         double last_push_time; // internal_time of the last push
         Vector3F gps_vel;
+        bool gps_have_vel_D;    // the GPS reports a vertical velocity
         Vector3F gps_pos;
         // squared errors expected from the GPS's own noise:
         ftype gps_vel_min_var;

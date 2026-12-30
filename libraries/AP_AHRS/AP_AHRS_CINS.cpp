@@ -966,6 +966,7 @@ void AP_AHRS_CINS::update_gps(const Vector3F &pos, const Vector3F &vel, const ft
     delayer.gps_pos = pos;
 
     const auto &gps = AP::gps();
+    delayer.gps_have_vel_D = gps.have_vertical_velocity();
     float vel_acc = 0, hacc = 0, vacc = 0;
     UNUSED_RESULT(gps.speed_accuracy(vel_acc));
     UNUSED_RESULT(gps.horizontal_accuracy(hacc));
@@ -1068,7 +1069,14 @@ void AP_AHRS_CINS::update_imu(const Vector3F &gyro_rads, const Vector3F &accel_m
     const Gal3& YRInv = delayer.YR.inverse();
     const Vector2F& ref_vel = Vector2F(1., 0.);
     const Vector3F& mu0_vel = YRInv.vel();
-    const Vector3F mu_vel = delayer.gps_vel - left_delay_vel * ref_vel.x - left_delay_pos * ref_vel.y;
+    Vector3F mu_vel = delayer.gps_vel - left_delay_vel * ref_vel.x - left_delay_pos * ref_vel.y;
+    if (!delayer.gps_have_vel_D) {
+        // the GPS reports no vertical velocity, and its velocity's
+        // down component reads zero.  Fuse only the horizontal
+        // velocity, by taking our own estimate as the vertical
+        // measurement; the GPS height still corrects the vertical:
+        mu_vel.z = (state.XHat.rot() * mu0_vel + state.XHat.vel() * ref_vel.x + state.XHat.pos() * ref_vel.y).z;
+    }
     bool vel_accepted;
     state.variances.velTest = update_vector_measurement_cts(mu_vel, mu0_vel, ref_vel, gains.gpsvel_att.get(), gains.gps_vel.get(), gains.gps_vel_gyr_bias.get(), gains.gps_vel_acc_bias.get(), dt, state.variances.velVar, delayer.gps_vel_min_var, CINS_GPS_INNOV_GATE, vel_accepted);
 
