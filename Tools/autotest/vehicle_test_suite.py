@@ -18440,11 +18440,14 @@ switch value'''
     # download parameters tries to cope with its download being
     # interrupted or broken by simply retrying the download a few
     # times.
-    def download_parameters(self, target_system, target_component):
-        seen_ids = self.download_parameters_via_ftp(target_system, target_component)
-        if seen_ids is not None:
-            self.progress("Downloaded %u parameters via FTP" % len(seen_ids))
-            return (seen_ids, {})
+    def download_parameters(self, target_system, target_component, allow_ftp=True):
+        '''download every parameter: over MAVFTP where it works, unless
+        allow_ftp is False, else with PARAM_REQUEST_LIST'''
+        if allow_ftp:
+            seen_ids = self.download_parameters_via_ftp(target_system, target_component)
+            if seen_ids is not None:
+                self.progress("Downloaded %u parameters via FTP" % len(seen_ids))
+                return (seen_ids, {})
 
         # try a simple fetch-all:
         last_parameter_received = 0
@@ -18521,11 +18524,15 @@ switch value'''
         self.start_subtest("parameter download")
         target_system = self.sysid_thismav()
         target_component = 1
+        # this tests the streamed download - PARAM_REQUEST_LIST, and the
+        # index and count of each PARAM_VALUE - so keep it off MAVFTP
         self.progress("First Download:")
-        (parameters, seq_id) = self.download_parameters(target_system, target_component)
+        (parameters, seq_id) = self.download_parameters(
+            target_system, target_component, allow_ftp=False)
         self.reboot_sitl()
         self.progress("Second download:")
-        (parameters2, seq2_id) = self.download_parameters(target_system, target_component)
+        (parameters2, seq2_id) = self.download_parameters(
+            target_system, target_component, allow_ftp=False)
 
         delta = self.dictdiff(parameters, parameters2)
         if len(delta) != 0:
