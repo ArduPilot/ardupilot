@@ -370,13 +370,29 @@ void AP_Baro::update_deferred_calibration(void)
     const uint32_t cal_timeout_ms = 10000;
     const uint32_t now_ms = AP_HAL::millis();
 
+    // a sensor which starts supplying data while the vehicle is armed
+    // - in flight, perhaps - would take the pressure at its current
+    // height as its ground pressure, and if it became the primary the
+    // altitude would drop to zero.  Leave it until the vehicle is
+    // disarmed, unless no sensor has a ground pressure to use yet: a
+    // tracker boots armed
+    bool wait_for_disarm = false;
+    if (hal.util->get_soft_armed()) {
+        for (uint8_t i=0; i<_num_sensors; i++) {
+            if (sensors[i].calibrated) {
+                wait_for_disarm = true;
+                break;
+            }
+        }
+    }
+
     for (uint8_t i=0; i<_num_sensors; i++) {
         if (!sensors[i].cal.pending) {
             continue;
         }
-        if (!sensors[i].healthy) {
-            // no data from this sensor; its settling time is measured
-            // from when it supplies some
+        if (!sensors[i].healthy || wait_for_disarm) {
+            // no data from this sensor, or none we can use yet; its
+            // settling time is measured from when it supplies some
             sensors[i].cal.start_ms = 0;
             continue;
         }
