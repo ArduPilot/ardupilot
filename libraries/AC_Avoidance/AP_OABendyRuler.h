@@ -74,9 +74,10 @@ private:
     bool calc_margin_from_inclusion_and_exclusion_circles(const Location &start, const Location &end, float &margin, int16_t skip_exclusion_index = -1) const;
 
     // if current_loc is inside an exclusion polygon or circle, find the point outside it closest to
-    // where the vehicle will be OA_BENDYRULER_EXIT_PREDICT_TIME ahead at ground_speed_vec, placed the
-    // fence margin plus OA_MARGIN_MAX beyond its edge, that clears every fence and whose route from
-    // there crosses no fence or obstacle other than the zone being left
+    // where the vehicle will be OA_BENDYRULER_EXIT_PREDICT_TIME ahead at ground_speed_vec (or, for a
+    // polygon that position is already outside, closest to current_loc), placed the fence margin plus
+    // OA_MARGIN_MAX beyond its edge, that clears every fence and whose route from there crosses no
+    // fence or obstacle other than the zone being left
     // returns true and updates exit_loc if such a point was found
     bool calc_exclusion_zone_exit(const Location &current_loc, const Vector2f &ground_speed_vec, Location &exit_loc) const;
 

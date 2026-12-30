@@ -707,9 +707,10 @@ bool AP_OABendyRuler::calc_margin_from_inclusion_and_exclusion_circles(const Loc
 }
 
 // if current_loc is inside an exclusion polygon or circle, find the point outside it closest to
-// where the vehicle will be OA_BENDYRULER_EXIT_PREDICT_TIME ahead at ground_speed_vec, placed the
-// fence margin plus OA_MARGIN_MAX beyond its edge, that clears every fence and whose route from
-// there crosses no fence or obstacle other than the zone being left
+// where the vehicle will be OA_BENDYRULER_EXIT_PREDICT_TIME ahead at ground_speed_vec (or, for a
+// polygon that position is already outside, closest to current_loc), placed the fence margin plus
+// OA_MARGIN_MAX beyond its edge, that clears every fence and whose route from there crosses no
+// fence or obstacle other than the zone being left
 // returns true and updates exit_loc if such a point was found
 bool AP_OABendyRuler::calc_exclusion_zone_exit(const Location &current_loc, const Vector2f &ground_speed_vec, Location &exit_loc) const
 {
@@ -748,11 +749,16 @@ bool AP_OABendyRuler::calc_exclusion_zone_exit(const Location &current_loc, cons
         if ((boundary == nullptr) || (num_points < 3) || Polygon_outside(current_NE, boundary, num_points)) {
             continue;
         }
+        // once the predicted position is past an edge, the direction from it to that edge points
+        // back into the polygon, so judge this polygon's exits from where the vehicle is
+        const bool predicted_outside = Polygon_outside(predicted_NE, boundary, num_points);
+        const Vector2f &start_NE = predicted_outside ? current_NE : predicted_NE;
+        const Location &start_loc = predicted_outside ? current_loc : predicted_loc;
         for (uint16_t j = 0; j < num_points; j++) {
             const Vector2f &start = boundary[j];
             const Vector2f &end = boundary[(j + 1) % num_points];
-            const Vector2f edge_NE = Vector2f::closest_point(predicted_NE, start, end);
-            const Vector2f to_edge = edge_NE - predicted_NE;
+            const Vector2f edge_NE = Vector2f::closest_point(start_NE, start, end);
+            const Vector2f to_edge = edge_NE - start_NE;
             Vector2f outward[2];
             uint8_t num_outward = 0;
             if (!to_edge.is_zero()) {
@@ -768,9 +774,9 @@ bool AP_OABendyRuler::calc_exclusion_zone_exit(const Location &current_loc, cons
             }
             for (uint8_t k = 0; k < num_outward; k++) {
                 const Vector2f candidate_NE = edge_NE + outward[k] * clearance_cm;
-                const float dist_sq = (candidate_NE - predicted_NE).length_squared();
+                const float dist_sq = (candidate_NE - start_NE).length_squared();
                 Location candidate_loc;
-                if ((dist_sq < best_dist_sq) && exclusion_zone_exit_clear(predicted_loc, predicted_NE, candidate_NE, i, -1, candidate_loc)) {
+                if ((dist_sq < best_dist_sq) && exclusion_zone_exit_clear(start_loc, start_NE, candidate_NE, i, -1, candidate_loc)) {
                     best_dist_sq = dist_sq;
                     exit_loc = candidate_loc;
                     found = true;
