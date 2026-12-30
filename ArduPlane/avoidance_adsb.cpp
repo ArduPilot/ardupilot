@@ -241,6 +241,10 @@ bool AP_Avoidance_Plane::handle_avoidance_vertical(const AP_Avoidance::Obstacle 
      if (plane.g.RTL_altitude >= 0 && get_terrain_following_height(height_m)) {
          min_alt_cm = plane.current_loc.alt + (plane.g.RTL_altitude - height_m) * 100;
      }
+     // no action is taken below AVD_F_ALT_MIN, so don't target below it
+     if (_fail_altitude_min_m > 0) {
+         min_alt_cm = MAX(min_alt_cm, _fail_altitude_min_m * 100);
+     }
 
      // get best vector away from obstacle
      if (plane.current_loc.alt > obstacle->_location.alt) {
