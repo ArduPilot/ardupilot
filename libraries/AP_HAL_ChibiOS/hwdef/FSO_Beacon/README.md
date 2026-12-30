@@ -9,7 +9,7 @@ and most other vehicle features are compiled out.
 
 ## Building
 
-```
+```bash
 ./waf configure --board FSO_Beacon
 ./waf --targets bin/genericvehicle
 ```
