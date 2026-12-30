@@ -17663,7 +17663,9 @@ switch value'''
                     # back first
                     if not hasattr(self, 'unified_tester_factory'):
                         self.adopt_firmware_identity(result)
-                    outstanding_results.remove(result_key(result.test))
+                    # discard: a suite or test named twice runs twice, as it
+                    # does serially, but has only the one key
+                    outstanding_results.discard(result_key(result.test))
                 except queue.Empty:
                     break
             if len(results) == len(tests):
