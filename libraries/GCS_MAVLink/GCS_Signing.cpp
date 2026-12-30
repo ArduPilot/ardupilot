@@ -140,9 +140,10 @@ void GCS_MAVLINK::load_signing_key(void)
     }
     memcpy(signing.secret_key, key.secret_key, 32);
     signing.link_id = (uint8_t)chan;
-    // use a timestamp 1 minute past the last recorded
-    // timestamp. Combined with saving the key once every 30s this
-    // prevents a window for replay attacks
+    // use a timestamp 1 minute past the last recorded timestamp.
+    // New streams are accepted up to 1 minute behind this, so packets
+    // older than the last recorded timestamp are refused. Packets sent
+    // after it, up to 30s before power loss, can still be replayed
     signing.timestamp = key.timestamp + 60UL * 100UL * 1000UL;
     signing.flags = MAVLINK_SIGNING_FLAG_SIGN_OUTGOING;
     signing.accept_unsigned_callback = accept_unsigned_callback;
@@ -223,8 +224,10 @@ void GCS_MAVLINK::save_signing_timestamp(bool force_save_now)
         }
     }
     if (need_save) {
-        // save updated key
-        signing_key_save(key);
+        // only write the timestamp.  Everything passed to write_block()
+        // is written out again if any of it has changed, and writing the
+        // key each time would fill flash-backed storage much faster
+        _signing_storage.write_block(offsetof(struct SigningKey, timestamp), &key.timestamp, sizeof(key.timestamp));
     }
 }
 
