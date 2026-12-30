@@ -67,7 +67,12 @@ void NavEKF3_core::SelectFlowFusion()
     // out on one axis by then is the lockout recovery's to put right. Ended ahead of the AGL KF
     // update, so a restart the set asked for ends with it
     const uint32_t FLOW_VEL_INIT_WAIT_MAX_MS = 5000;
-    if (flowVelInitPending && (imuSampleTime_ms - flowVelInitStart_ms > FLOW_VEL_INIT_WAIT_MAX_MS)) {
+    // odometry or an external velocity that is passing has set the velocity already. Only recently, as
+    // one lost before aiding started is no reason to start from zero
+    const uint32_t OTHER_VEL_SOURCE_RECENT_MS = 500;
+    const bool otherVelSourceSet = (imuSampleTime_ms - MIN(otherVelPassTime_ms[0], otherVelPassTime_ms[1])) < OTHER_VEL_SOURCE_RECENT_MS;
+    if (flowVelInitPending &&
+        (otherVelSourceSet || (imuSampleTime_ms - flowVelInitStart_ms > FLOW_VEL_INIT_WAIT_MAX_MS))) {
         flowVelInitPending = false;
         aglKfRestartRequested = false;
     }
