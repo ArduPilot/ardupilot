@@ -3061,7 +3061,8 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             matches = True
             for name in estimates:
                 est = latest[name]
-                if abs(est.VWE - xkf2.VWE) >= 1.5 or abs(est.VWN - xkf2.VWN) >= 1.5:
+                # written so that a NaN wind does not match:
+                if not (abs(est.VWE - xkf2.VWE) < 1.5 and abs(est.VWN - xkf2.VWN) < 1.5):
                     matches = False
                     break
 
