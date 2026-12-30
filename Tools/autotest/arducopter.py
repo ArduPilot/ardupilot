@@ -22464,6 +22464,37 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         # active; reboot so the next test starts on the primary set
         self.reboot_sitl()
 
+    def ThrowAbortedReadsLanded(self):
+        '''A drop detected and then aborted leaves the held vehicle landed, so a failsafe disarms it'''
+        self.set_parameters({
+            "SIM_SHOVE_Z": -10.5,
+            "THROW_TYPE": 1,         # drop
+            "MOT_SPOOL_TIME": 2.0,   # time to catch it again before the motors have spooled up
+            "FS_THR_ENABLE": 1,
+        })
+        self.reboot_sitl()
+        self.change_mode('THROW')
+        self.wait_ready_to_arm()
+        self.context_collect('STATUSTEXT')
+        self.arm_vehicle()
+        try:
+            self.set_parameter("SIM_SHOVE_TIME", 60000)
+        except ValueError:
+            # the shove resets this to zero
+            pass
+        self.wait_altitude(40, 1000, timeout=60, relative=True)
+        self.set_parameter("SIM_SHOVE_Z", 0)
+        self.wait_statustext("Throw detected", check_context=True, timeout=10)
+        self.set_parameter("SIM_SHOVE_Z", -10.5)
+        self.wait_statustext("Throw: freefall lost, resetting", check_context=True, timeout=10)
+        self.set_message_rate_hz('EXTENDED_SYS_STATE', 10)
+        self.delay_sim_time(1, "the landed state to be reported")
+        self.assert_extended_sys_state(mavutil.mavlink.MAV_VTOL_STATE_MC,
+                                       mavutil.mavlink.MAV_LANDED_STATE_ON_GROUND)
+        self.set_parameter("SIM_RC_FAIL", 1)
+        self.wait_disarmed(timeout=10)
+        self.reboot_sitl()
+
     def ThrowDropSourceSetRefused(self):
         '''A throw with a source set per EKF core says its source set changes are refused, and completes'''
         self.set_parameters({
@@ -26045,6 +26076,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.EK3_PerCoreLoggingGated,
             self.ThrowModeNoGPS,
             self.ThrowDropSourceSwitch,
+            self.ThrowAbortedReadsLanded,
             self.ThrowDropSourceSetRefused,
             self.ThrowAbortRestoresSourceSet,
             self.ThrowSpinDrop,
