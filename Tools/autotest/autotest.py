@@ -1244,6 +1244,18 @@ def run_tests(steps):
     unified_steps = []
     if opts.parallel > 1:
         unified_steps = [s for s in steps if s in tester_class_map]
+    # a suite named twice would share one set of results in the pool -
+    # each copy reporting both copies' results, to the same JUnit file -
+    # so the pool runs it once.  A single suite named twice is no pool,
+    # and runs twice, one step after the other, as it does serially
+    distinct_steps = list(dict.fromkeys(unified_steps))
+    if len(distinct_steps) > 1:
+        if len(distinct_steps) != len(unified_steps):
+            repeated = sorted(set(s for s in unified_steps if unified_steps.count(s) > 1))
+            print("Note: running %s once in the parallel pool" % " ".join(repeated))
+        unified_steps = distinct_steps
+    else:
+        unified_steps = []
     if len(unified_steps) > 1:
         kept = []
         for s in steps:

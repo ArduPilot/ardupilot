@@ -17676,8 +17676,9 @@ switch value'''
                     # back first
                     if not hasattr(self, 'unified_tester_factory'):
                         self.adopt_firmware_identity(result)
-                    # discard: a suite or test named twice runs twice, as it
-                    # does serially, but has only the one key
+                    # discard: a second result for one key is not an
+                    # error.  A test named twice in a step runs once,
+                    # and autotest.py runs a repeated suite once
                     outstanding_results.discard(result_key(result.test))
                 except queue.Empty:
                     break
