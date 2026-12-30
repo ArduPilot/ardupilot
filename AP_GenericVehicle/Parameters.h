@@ -9,7 +9,9 @@
 class Parameters {
 public:
 
-    static const uint16_t        k_format_version = 120;
+    // must differ from every other vehicle's, so that parameters are
+    // erased when changing from another vehicle's firmware
+    static const uint16_t        k_format_version = 1000;
 
     enum {
         // Layout version number, always key zero.
