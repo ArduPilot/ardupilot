@@ -674,14 +674,17 @@ bool RC_Channel_Copter::do_aux_function(const AuxFuncTrigger &trigger)
 
         case AUX_FUNC::ARMDISARM_AIRMODE:
             if (ch_flag == AuxSwitchPos::HIGH) {
-                if (copter.arming.arm(AP_Arming::Method::AUXSWITCH)) {
-                    copter.ap.armed_with_airmode_switch = true;
-                } else if (copter.arming.option_enabled(AP_Arming::Option::PENDING_ARM_ON_SWITCH)) {
-                    copter.arming.set_pending_arm(true);
+                if (!copter.arming.arm(AP_Arming::Method::AUXSWITCH)) {
+                    if (copter.arming.option_enabled(AP_Arming::Option::PENDING_ARM_ON_SWITCH)) {
+                        copter.arming.set_pending_arm(true);
+                    }
                 }
             } else if (ch_flag == AuxSwitchPos::LOW) {
                 copter.arming.clear_pending_arm();
                 copter.arming.disarm(AP_Arming::Method::AUXSWITCH);
+            }
+            if (copter.arming.is_armed()) {
+                copter.ap.armed_with_airmode_switch = true;
             }
             break;
 

@@ -825,6 +825,16 @@ void AP_Arming_Copter::update_pending_arm()
         return;
     }
 
+    // the request lasts only while an RC switch asks for it: a button, script or GCS can raise the
+    // function too, and must not leave the vehicle to arm itself later
+    const RC_Channel *channel = rc().find_channel_for_option(_pending_arm_airmode ? RC_Channel::AUX_FUNC::ARMDISARM_AIRMODE
+                                                                                  : RC_Channel::AUX_FUNC::ARMDISARM);
+    if (!option_enabled(AP_Arming::Option::PENDING_ARM_ON_SWITCH) ||
+        channel == nullptr || channel->get_aux_switch_pos() != RC_Channel::AuxSwitchPos::HIGH) {
+        clear_pending_arm();
+        return;
+    }
+
     const uint32_t now_ms = millis();
 
     // run pre-arm checks at 4Hz (every 250ms) for faster response
