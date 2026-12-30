@@ -7159,6 +7159,65 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
         # follows this one, so lose it:
         self.reboot_sitl()
 
+    def ParamSetForLogComponent(self):
+        '''a PARAM_SET for another component using MAV_COMP_ID_LOG is forwarded, not acted upon'''
+        # the autopilot sends DataFlash-over-MAVLink log blocks as
+        # MAV_COMP_ID_LOG, so it treats the GCS's REMOTE_LOG_BLOCK_STATUS
+        # replies to that component as its own.  Any other message for
+        # that component is for whatever else uses the ID, e.g. a
+        # companion computer's own logger
+        log_compid = mavutil.mavlink.MAV_COMP_ID_LOG
+        param = "CRUISE_SPEED"
+        self.context_preserve_parameters([param])
+        original = self.get_parameter(param)
+
+        mav2 = mavutil.mavlink_connection(self.sitl_serial_endpoint(2),
+                                          robust_parsing=True,
+                                          source_system=self.sysid_thismav(),
+                                          source_component=log_compid)
+
+        # the autopilot forwards the component's heartbeat to us once it
+        # has learned the route to it:
+        tstart = self.get_sim_time()
+        while True:
+            if self.get_sim_time_cached() - tstart > 30:
+                raise NotAchievedException("No route learned to component %u" % log_compid)
+            mav2.mav.heartbeat_send(
+                mavutil.mavlink.MAV_TYPE_ONBOARD_CONTROLLER,
+                mavutil.mavlink.MAV_AUTOPILOT_INVALID,
+                0,
+                0,
+                0)
+            m = self.mav.recv_match(type='HEARTBEAT', blocking=True, timeout=1)
+            if m is not None and m.get_srcComponent() == log_compid:
+                break
+        self.progress("Route to component %u learned" % log_compid)
+
+        self.drain_mav(mav2)
+        self.mav.mav.param_set_send(
+            self.sysid_thismav(),
+            log_compid,
+            param.encode('ascii'),
+            original + 1,
+            mavutil.mavlink.MAV_PARAM_TYPE_REAL32)
+        self.assert_receive_message(
+            'PARAM_SET',
+            mav=mav2,
+            timeout=5,
+            condition="PARAM_SET.param_id=='%s'" % param)
+        self.delay_sim_time(2, reason="any PARAM_SET to be acted upon")
+        current = self.get_parameter(param)
+        if abs(current - original) > 0.0001:
+            raise NotAchievedException(
+                "PARAM_SET addressed to component %u was acted upon "
+                "(%s changed %f -> %f)" %
+                (log_compid, param, original, current))
+
+        mav2.close()
+        # the learned route would change the behaviour of any test which
+        # follows this one, so lose it:
+        self.reboot_sitl()
+
     def ComponentAgnosticCommandRouting(self):
         '''safety commands for another component are acted on only when we have no route to that component'''
         # parachute and flight-termination commands addressed to another
@@ -9813,6 +9872,7 @@ return update()
             self.CommandForNonAutopilotComponentUnicast,
             self.ParamSetForNonAutopilotComponent,
             self.ParamForComponentOnArrivingLink,
+            self.ParamSetForLogComponent,
             self.ComponentAgnosticCommandRouting,
             self.ComponentAgnosticCommandPassthrough,
             self.GCSFailsafeDisabled,
