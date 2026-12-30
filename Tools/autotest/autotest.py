@@ -393,6 +393,18 @@ def implied_build_steps_for_test_step(step):
 derived_build_opt_overrides = {}
 
 
+# steps which clean the sitl build directory, removing the vehicle
+# binaries built in it
+SITL_CLEANING_STEPS = frozenset([
+    'build.Binaries',
+    'build.All',
+    'build.Parameters',
+    'build.Replay',
+    'build.unit_tests',
+    'build.examples',
+])
+
+
 def expand_build_steps(steps):
     '''absorb explicit vehicle build steps into a derived build phase.
 
@@ -439,8 +451,7 @@ def expand_build_steps(steps):
     # run the derived builds immediately before the first test step, not
     # at the front of the whole run.  They have to come after every step
     # which cleans the sitl build directory, and the default step list
-    # has six of those - build.Binaries, build.All, build.Parameters,
-    # build.Replay, build.unit_tests and build.examples.  Built first,
+    # has six of those - SITL_CLEANING_STEPS.  Built first,
     # the vehicle binaries are wiped by the next clean and every test
     # step is left with nothing to run:
     #     Binary "/.../build/sitl/bin/arduplane" does not exist
@@ -453,7 +464,22 @@ def expand_build_steps(steps):
         if step.startswith("test."):
             insert_at = i
             break
-    return kept[:insert_at] + periph + sitl + kept[insert_at:]
+    ret = kept[:insert_at] + periph + sitl
+    # and again before any test step which follows one of those cleans:
+    # "test.Rover build.unit_tests test.Plane" would otherwise run
+    # test.Plane with no binary.  The peripheral boards build in their
+    # own output directories, which the cleans leave alone
+    cleaned = False
+    for step in kept[insert_at:]:
+        if step in SITL_CLEANING_STEPS:
+            cleaned = True
+        elif step.startswith("test.") and cleaned and sitl:
+            print("Note: building %s again after the sitl build was cleaned" %
+                  " ".join(sitl))
+            ret.extend(sitl)
+            cleaned = False
+        ret.append(step)
+    return ret
 
 
 def binary_path(step, debug=False):
