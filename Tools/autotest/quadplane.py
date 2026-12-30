@@ -1970,12 +1970,16 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             return q
 
         pitch_trim = 3
-        self.set_parameter('PTCH_TRIM_DEG', pitch_trim)
+        q_trim_pitch = 2
+        self.set_parameters({
+            'PTCH_TRIM_DEG': pitch_trim,
+            'Q_TRIM_PITCH': q_trim_pitch,
+        })
         self.wait_ready_to_arm()
         self.takeoff(30, mode='GUIDED')
 
-        self.progress("Hovering: offset is the VTOL view, without PTCH_TRIM_DEG")
-        q = check_attitude_quaternion(pitch_offset(-(90 + self.get_parameter('Q_TRIM_PITCH'))))
+        self.progress("Hovering: offset is the VTOL view including Q_TRIM_PITCH, without PTCH_TRIM_DEG")
+        q = check_attitude_quaternion(pitch_offset(-(90 + q_trim_pitch)))
         raw_pitch = math.degrees(q.euler[1])
         if raw_pitch < 60:
             raise NotAchievedException(f"Expected AHRS pitch near 90 in hover, got {raw_pitch:.1f}")
