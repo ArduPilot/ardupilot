@@ -7454,6 +7454,54 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
                       (errors[0][1], ", ".join("%.2f" % e[0] for e in errors)))
         return errors
 
+    def EK3_FlowVelocityAtAidingStartOtherSource(self):
+        '''A flow velocity set still waiting is dropped once another source holds the velocity'''
+        self.set_parameters({
+            "SIM_FLOW_ENABLE": 1,
+            "FLOW_TYPE": 10,
+            "SIM_GPS1_ENABLE": 0,
+            "SIM_TERRAIN": 0,
+            "EK3_OPTIONS": 8,  # AglKfForOptflow
+            "EK3_SRC_OPTIONS": 1,  # FuseAllVelocities
+            "EK3_SRC2_POSXY": 0,
+            "EK3_SRC2_VELXY": 6,  # ExternalNav
+            "EK3_SRC2_POSZ": 1,
+            "EK3_SRC2_VELZ": 0,
+            "EK3_SRC2_YAW": 1,
+            "EK3_FLOW_QMIN": 40,
+            "SIM_VICON_TMASK": 8,  # VISION_POSITION_DELTA
+            "VISO_TYPE": 1,
+            "SERIAL5_PROTOCOL": 2,
+        })
+        self.configure_EKFs_to_use_optical_flow_instead_of_GPS()
+        self.set_analog_rangefinder_parameters()
+        self.customise_SITL_commandline(["--serial5=sim:vicon:"])
+        self.context_collect('STATUSTEXT')
+        self.wait_ready_to_arm(require_absolute=False, timeout=120)
+        self.takeoff(altitude_min=3, mode='ALT_HOLD', require_absolute=False, takeoff_throttle=1700)
+        self.set_parameters({
+            "SIM_FLOW_ENABLE": 0,
+            "SIM_VICON_TMASK": 0,
+        })
+        self.wait_statustext("EKF3 IMU0 stopped aiding", check_context=True, timeout=30)
+        # flow too poor to set the velocity starts the aiding, then odometry comes back
+        self.set_parameters({
+            "SIM_FLOW_QUAL": 10,
+            "SIM_FLOW_OFS_X": 1.0,
+        })
+        self.context_clear_collection('STATUSTEXT')
+        self.set_parameter("SIM_FLOW_ENABLE", 1)
+        self.wait_statustext("EKF3 IMU0 started relative aiding", check_context=True, timeout=30)
+        self.set_parameter("SIM_VICON_TMASK", 8)
+        self.delay_sim_time(1, "the odometry to be fused")
+        # inside the 5 s the set waits for, the flow becomes good enough for it
+        self.set_parameter("SIM_FLOW_QUAL", 51)
+        self.delay_sim_time(3, "the flow to be used")
+        self.disarm_vehicle(force=True)
+        for text in "flow velocity set at aiding start", "flow vel reset":
+            if self.statustext_in_collections(text):
+                raise NotAchievedException("'%s' with odometry holding the velocity" % text)
+
     def EK3_FlowVelocityAtAidingStart(self):
         '''Relative aiding started in flight takes its velocity from the flow, not zero'''
         self.set_parameters(self.flow_switch_parameters())
@@ -25235,6 +25283,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.EK3_FlowLockoutOtherVelocitySource,
             self.EK3_FlowLockoutSlowRangeFinder,
             self.EK3_FlowVelocityAtAidingStart,
+            self.EK3_FlowVelocityAtAidingStartOtherSource,
         ])
         return ret
 
