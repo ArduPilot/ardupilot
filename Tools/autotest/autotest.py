@@ -421,6 +421,11 @@ def expand_build_steps(steps):
             for b in implied_build_steps_for_test_step(step):
                 if b not in builds:
                     builds.append(b)
+    # --skip filtered the steps before the builds were derived from
+    # them; filter the derived builds too, so "--skip=build.*" still
+    # runs the tests against the binaries already built - the build
+    # step removes the existing binary before it builds
+    builds = [b for b in builds if should_run_step(b)]
     periph_boards = ("build.SITLPeriphUniversal", "build.SITLPeriphBattMon")
     periph = [b for b in builds if b in periph_boards]
     sitl = [b for b in builds if b not in periph_boards]
