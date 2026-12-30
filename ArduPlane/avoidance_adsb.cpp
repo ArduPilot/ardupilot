@@ -190,14 +190,40 @@ bool AP_Avoidance_Plane::check_flightmode(bool allow_mode_change)
     return (plane.control_mode == &plane.mode_avoidADSB);
 }
 
-// fly to loc, heading for its altitude straight away
-void AP_Avoidance_Plane::set_altitude_WP(const Location &loc)
+// get our height above terrain, if we should be following terrain
+bool AP_Avoidance_Plane::get_terrain_following_height(float &height_m) const
 {
-    plane.set_guided_WP(loc);
+#if AP_TERRAIN_AVAILABLE
+    return plane.terrain_enabled_in_current_mode() &&
+           !plane.terrain_disabled() &&
+           plane.terrain.height_above_terrain(height_m, true);
+#else
+    return false;
+#endif
+}
 
-    // set_guided_WP() makes the current altitude the target. We are called
-    // at 10Hz, so without this the plane would never climb or descend
+// fly to loc, heading for its altitude straight away
+void AP_Avoidance_Plane::set_altitude_WP(Location loc)
+{
+    // an absolute altitude would stop terrain following, so make the same
+    // change in height above the terrain below us
+    float height_m;
+    if (!loc.terrain_alt && get_terrain_following_height(height_m)) {
+        loc.set_alt_cm(height_m * 100 + loc.alt - plane.current_loc.alt, Location::AltFrame::ABOVE_TERRAIN);
+    }
+
+    // loc can be very far away, so don't have set_guided_WP() look up the
+    // terrain there; it makes the current altitude the target anyway
+    Location guided_loc = loc;
+    guided_loc.copy_alt_from(plane.current_loc);
+    plane.set_guided_WP(guided_loc);
+
+    // We are called at 10Hz, so with the current altitude as the target
+    // the plane would never climb or descend. Set prev_WP_loc's altitude
+    // too, as a terrain target is interpolated between the two
     plane.reset_offset_altitude();
+    plane.prev_WP_loc.copy_alt_from(loc);
+    plane.next_WP_loc.copy_alt_from(loc);
     plane.set_target_altitude_location(plane.next_WP_loc);
 }
 
@@ -208,19 +234,27 @@ bool AP_Avoidance_Plane::handle_avoidance_vertical(const AP_Avoidance::Obstacle 
          return false;
      }
 
+     // lowest altitude to descend to. As in RTL, RTL_ALTITUDE is a
+     // height above terrain when following terrain
+     int32_t min_alt_cm = plane.get_RTL_altitude_cm();
+     float height_m;
+     if (plane.g.RTL_altitude >= 0 && get_terrain_following_height(height_m)) {
+         min_alt_cm = plane.current_loc.alt + (plane.g.RTL_altitude - height_m) * 100;
+     }
+
      // get best vector away from obstacle
      if (plane.current_loc.alt > obstacle->_location.alt) {
          // should climb, set alt demand to be 10m above us, climb rate will be TECS_CLMB_MAX
          new_loc.set_alt_cm(plane.current_loc.alt + 1000, Location::AltFrame::ABSOLUTE);
          return true;
 
-     } else if (plane.current_loc.alt > plane.get_RTL_altitude_cm()) {
+     } else if (plane.current_loc.alt > min_alt_cm) {
          // should descend while above RTL alt
          // TODO: consider using a lower altitude than RTL_altitude since it's default (100m) is quite high
          // Don't target below RTL alt: once the guard above stops the
          // action nothing replaces this target, so the plane would
          // settle up to 10m below RTL alt.
-         new_loc.set_alt_cm(MAX(plane.current_loc.alt - 1000, plane.get_RTL_altitude_cm()), Location::AltFrame::ABSOLUTE);
+         new_loc.set_alt_cm(MAX(plane.current_loc.alt - 1000, min_alt_cm), Location::AltFrame::ABSOLUTE);
          return true;
      }
 

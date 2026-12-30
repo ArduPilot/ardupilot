@@ -26,8 +26,11 @@ protected:
     // check flight mode is avoid_adsb
     bool check_flightmode(bool allow_mode_change);
 
+    // get our height above terrain, if we should be following terrain
+    bool get_terrain_following_height(float &height_m) const;
+
     // fly to loc, heading for its altitude straight away
-    void set_altitude_WP(const Location &loc);
+    void set_altitude_WP(Location loc);
 
     // vertical avoidance handler
     bool handle_avoidance_vertical(const AP_Avoidance::Obstacle *obstacle, bool allow_mode_change, Location &new_loc);
