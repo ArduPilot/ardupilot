@@ -171,6 +171,9 @@ void Plane::ahrs_update()
 
     ahrs.update();
 
+    // update position
+    update_current_loc();
+
 #if HAL_LOGGING_ENABLED
     if (should_log(MASK_LOG_IMU)) {
         AP::ins().Write_IMU();
@@ -468,8 +471,6 @@ void Plane::airspeed_ratio_update(void)
 void Plane::update_GPS_50Hz(void)
 {
     gps.update();
-
-    update_current_loc();
 }
 
 /*
