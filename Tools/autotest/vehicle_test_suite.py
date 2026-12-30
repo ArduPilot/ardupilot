@@ -18199,9 +18199,19 @@ switch value'''
         self.run_tests_called = True
 
         # a serial run with "-I N" runs in its own working directory; the
-        # default (instance 0) is a no-op:
+        # default (instance 0) is a no-op.  Come back out of it
+        # afterwards: autotest.py runs its later steps from here, and
+        # a second suite would otherwise make its instance directory
+        # inside this one
+        original_cwd = os.getcwd()
         self.enter_instance_dir()
+        try:
+            return self.run_tests_in_cwd(tests)
+        finally:
+            os.chdir(original_cwd)
 
+    def run_tests_in_cwd(self, tests):
+        '''the body of run_tests, run in the instance's directory'''
         result_list = []
 
         # a timeout raised before any test has started - during init,
