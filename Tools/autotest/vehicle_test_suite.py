@@ -4398,9 +4398,12 @@ class TestSuite(abc.ABC):
         if periph_port is not None:
             customisations = [c.replace('{port}', str(periph_port))
                               for c in customisations]
+        # ... and on the binary just built for it, which for a frame
+        # with its own board is not the suite's binary
         self.customise_SITL_commandline(
             customisations,
-            model=frame_opts.get('model', frame))
+            model=frame_opts.get('model', frame),
+            binary=new_binary)
 
         if periph_port is not None:
             topdir = util.topdir()
