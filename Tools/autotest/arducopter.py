@@ -22131,6 +22131,45 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.wait_ready_to_arm()
             self.context_pop()
 
+    def BaroCalibrationWaitsForDisarm(self):
+        """check a barometer which starts in flight is not calibrated there"""
+        # calibrating it in flight would take the pressure at the
+        # vehicle's height as its ground pressure; as the first
+        # barometer it becomes the primary once calibrated, so the
+        # altitude would drop to zero.  It must wait until we land
+        delay_s = 90
+        self.context_push()
+        self.set_parameters({
+            "SIM_BARO_STRTDLY": delay_s,
+            # barometer 1 will not be calibrated when we arm; on a board
+            # with HAL_BARO_ALLOW_INIT_NO_BARO this check is skipped
+            "ARMING_SKIPCHK": 1 << 1,
+        })
+        self.context_collect("STATUSTEXT")
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+        if self.assert_receive_message('SCALED_PRESSURE').press_abs != 0:
+            raise NotAchievedException("Barometer 1 supplied data before takeoff")
+
+        self.takeoff(30, mode='GUIDED')
+        self.progress("Waiting for barometer 1 to supply data")
+        tstart = self.get_sim_time()
+        while self.assert_receive_message('SCALED_PRESSURE').press_abs == 0:
+            if self.get_sim_time_cached() - tstart > delay_s + 10:
+                raise NotAchievedException("Barometer 1 did not start")
+        self.delay_sim_time(10, reason="barometer 1 to settle and be sampled")
+        self.assert_altitude(30, accuracy=5, relative=True)
+        for m in self.context_collection("STATUSTEXT"):
+            if "Barometer 1 calibration complete" in m.text:
+                raise NotAchievedException("Barometer 1 calibrated in flight")
+
+        self.change_mode('LAND')
+        self.wait_disarmed()
+        self.wait_statustext("Barometer 1 calibration complete", check_context=True)
+        self.wait_ready_to_arm()
+        self.context_pop()
+        self.reboot_sitl()
+
     def BaroDrivers(self):
         '''Test Baro Drivers'''
         sensors = [
@@ -31500,6 +31539,7 @@ gcs:send_text(6, 'VTX set')
             self.RangeFinder,
             self.BaroDrivers,
             self.BaroDeferredCalibration,
+            self.BaroCalibrationWaitsForDisarm,
             self.MAVProximity,
             self.LoweheiserAuto,
             self.clear_roi,
