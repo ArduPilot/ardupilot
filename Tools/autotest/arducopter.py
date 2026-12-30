@@ -21943,6 +21943,45 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.replay_setup()
         self.test_replay_bit(self.test_replay_gps_high_g_bit)
 
+    def GPSHighGVelCheckRescue(self):
+        '''EK3_OPTIONS GpsHighGVelCheck fuses GPS velocity that is otherwise rejected'''
+        self.replay_setup()
+        self.set_parameters({
+            "LOG_REPLAY": 1,
+            "LOG_DISARMED": 1,
+            "EK3_GLITCH_RAD": 25,  # above zero, so a failed check rejects the sample
+            "EK3_OPTIONS": 1 << 4,  # GpsHighGVelCheck
+        })
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+        self.takeoff(20, mode='ALT_HOLD')
+        self.set_rc(2, 1000)
+        self.delay_sim_time(1, "pitching hard, before the GPS velocity goes wrong")
+        self.set_parameter("SIM_GPS1_VERR_X", 8)  # also reported as the speed accuracy
+        self.delay_sim_time(1, "a second of bad GPS velocity")
+        self.set_parameter("SIM_GPS1_VERR_X", 0)
+        self.set_rc(2, 1500)
+        self.do_RTL()
+        flown = self.current_onboard_log_filepath()
+        self.reboot_sitl()
+        replayed = self.run_replay(flown, args=['--parm', 'EK3_OPTIONS=0'])
+
+        # Replay is exact, so the velocity differs only if one run fused a sample the other rejected
+        vel = {}
+        worst = 0
+        dfreader = self.dfreader_for_path(replayed)
+        while True:
+            m = dfreader.recv_match(type='XKF1')
+            if m is None:
+                break
+            if m.C < 100:
+                vel[(m.TimeUS, m.C)] = m.VN
+            elif (m.TimeUS, m.C - 100) in vel:
+                worst = max(worst, abs(m.VN - vel[(m.TimeUS, m.C - 100)]))
+        self.progress("the option changed the velocity by up to %g m/s" % worst)
+        if worst == 0:
+            raise NotAchievedException("no GPS velocity sample was fused only because of the option")
+
     def test_replay_bit(self, bit):
 
         self.context_push()
@@ -31048,6 +31087,7 @@ gcs:send_text(6, 'VTX set')
             self.ReplayBeacon,
             self.ReplayOpticalFlow,
             self.ReplayGPSHighGVelCheck,
+            self.GPSHighGVelCheckRescue,
             self.ReplayShortMessage,
             self.ReplayOriginFrame,
             self.GroundEffectCompensation_touchDownExpected,
