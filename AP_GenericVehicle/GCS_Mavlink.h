@@ -22,6 +22,14 @@ protected:
     void send_nav_controller_output() const override {}
     void send_pid_tuning() override {}
 
+    bool try_send_message(enum ap_message id) override {
+        if (id == MSG_WIND) {
+            // in the default streams, but left to each vehicle to send
+            return true;
+        }
+        return GCS_MAVLINK::try_send_message(id);
+    }
+
     // no modes to report
     uint8_t send_available_mode(uint8_t index) const override { return 0; }
 
