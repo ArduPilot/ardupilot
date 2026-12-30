@@ -17988,6 +17988,11 @@ switch value'''
             self.rc_thread_should_quit = True
             self.rc_thread.join()
             self.rc_thread = None
+        # as the serial path does, once nothing else is using it; the
+        # next session opens a connection of its own
+        if getattr(self, "mav", None) is not None:
+            self.mav.close()
+            self.mav = None
 
     def worker_tester_for_step(self, step):
         '''construct, in this worker process, the tester for a suite
