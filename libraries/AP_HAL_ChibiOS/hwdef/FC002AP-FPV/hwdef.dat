@@ -60,7 +60,7 @@ PB11 I2C2_SDA I2C2
 
 # baro
 # MS5611 is on I2C2 (bus index 1)
-BARO MS5611 I2C:1:0x77
+BARO MS5611 I2C:1:0x76
 BARO BMP581 SPI:baro
 # compass
 # also probe for external compasses
