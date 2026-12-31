@@ -805,7 +805,9 @@ void NavEKF3_core::FuseOptFlow(const of_elements &ofDataDelayed, bool really_fus
     // that disagrees is the one at fault. Its timers run on, so it is still recovered if that source stops
     // for the 5 s setAidingMode() gives body odometry
     const uint32_t OTHER_VEL_SOURCE_TIMEOUT_MS = 5000;
-    const bool otherVelSourcePassing = (imuSampleTime_ms - otherVelPassTime_ms) < OTHER_VEL_SOURCE_TIMEOUT_MS;
+    // flow about body X measures the velocity along body Y, and about Y along X, so look at that axis alone
+    const uint8_t lockedVelAxis = (imuSampleTime_ms - flowFuseTimeAxis_ms[0]) > (imuSampleTime_ms - flowFuseTimeAxis_ms[1]) ? 1 : 0;
+    const bool otherVelSourcePassing = (imuSampleTime_ms - otherVelPassTime_ms[lockedVelAxis]) < OTHER_VEL_SOURCE_TIMEOUT_MS;
     if (really_fuse && !flowVelResetUnhealthy && !otherVelSourcePassing &&
         frontend->option_is_enabled(NavEKF3::Option::AglKfForOptflow) && aglKf.valid &&
         PV_AidingMode == AID_RELATIVE && takeOffDetected &&

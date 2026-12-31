@@ -1188,7 +1188,7 @@ private:
     uint32_t lastBaroReceived_ms;   // time last time we received baro height data
     uint16_t hgtRetryTime_ms;       // time allowed without use of height measurements before a height timeout is declared
     uint32_t lastVelPassTime_ms;    // time stamp when GPS velocity measurement last passed innovation consistency check (msec)
-    uint32_t otherVelPassTime_ms;   // time stamp when body odometry on X and Y, or an external velocity in relative aiding, last passed its innovation consistency checks (msec)
+    uint32_t otherVelPassTime_ms[2];// time stamp when body odometry on the body X and Y axes, or an external velocity in relative aiding, last passed its innovation consistency checks (msec)
     uint32_t lastGpsPosPassTime_ms;    // time stamp when GPS position measurement last passed innovation consistency check (msec)
     uint32_t lastHgtPassTime_ms;    // time stamp when height measurement last passed innovation consistency check (msec)
     uint32_t lastTimeGpsReceived_ms;// last time we received GPS data

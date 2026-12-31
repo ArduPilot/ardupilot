@@ -208,7 +208,7 @@ void NavEKF3_core::InitialiseVariables()
     prevBetaDragStep_ms = imuSampleTime_ms;
     lastBaroReceived_ms = imuSampleTime_ms;
     lastVelPassTime_ms = 0;
-    otherVelPassTime_ms = 0;
+    memset(otherVelPassTime_ms, 0, sizeof(otherVelPassTime_ms));
     lastGpsPosPassTime_ms = 0;
     lastHgtPassTime_ms = 0;
     lastSynthYawTime_ms = 0;

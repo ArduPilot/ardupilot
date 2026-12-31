@@ -996,7 +996,7 @@ void NavEKF3_core::FuseVelPosNED()
                 lastVelPassTime_ms = imuSampleTime_ms;
             }
             if (velCheckPassed && (PV_AidingMode == AID_RELATIVE) && !fusingStationaryZeroVel) {
-                otherVelPassTime_ms = imuSampleTime_ms;
+                otherVelPassTime_ms[0] = otherVelPassTime_ms[1] = imuSampleTime_ms;
             }
 
             // Use velocity data if healthy, timed out or when IMU fault has been detected
@@ -2049,8 +2049,8 @@ void NavEKF3_core::FuseBodyVel()
         // calculate the innovation consistency test ratio
         // TODO add tuning parameter for gate
         bodyOdm.testRatio[obsIndex] = sq(bodyOdm.innov[obsIndex]) / (sq(5.0f) * bodyOdm.varInnov[obsIndex]);
-        if (obsIndex == 1 && bodyOdm.testRatio[0] < 1.0f && bodyOdm.testRatio[1] < 1.0f) {
-            otherVelPassTime_ms = imuSampleTime_ms;
+        if (obsIndex < 2 && bodyOdm.testRatio[obsIndex] < 1.0f) {
+            otherVelPassTime_ms[obsIndex] = imuSampleTime_ms;
         }
 
         // Check the innovation for consistency and don't fuse if out of bounds
