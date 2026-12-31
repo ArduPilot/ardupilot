@@ -29034,6 +29034,11 @@ return update()
                 stdout_prefix="periph",
                 gdb=self.gdb,
                 valgrind=self.valgrind,
+                param_defaults={
+                    "NET_ENABLE": 1,
+                    "NET_P1_TYPE": 4,  # TCP server
+                    "NET_P1_PORT": 16010,
+                },
                 customisations=[
                     '-I', str(1),
                     '--serial0', 'mcast:',
@@ -29069,6 +29074,10 @@ return update()
                 "CAN_D1_UC_S2_IDX": 2,  # serial port number on CAN device
                 "CAN_D1_UC_S2_NOD": 125,  # FIXME: set this explicitly
                 "CAN_D1_UC_S2_PRO": 2,  # protocol to set on remote node
+
+                "CAN_D1_UC_S3_IDX": 11,  # first network port on CAN device
+                "CAN_D1_UC_S3_NOD": 125,  # FIXME: set this explicitly
+                "CAN_D1_UC_S3_PRO": 2,  # protocol to set on remote node
             })
 
             self.reboot_sitl()
@@ -29098,6 +29107,27 @@ return update()
             self.assert_receive_message("HEARTBEAT", mav=mav3, very_verbose=True, timeout=5)
             self.drain_mav()
 
+            self.progress("Connect to the network port on the peripheral, which should also be talking mavlink")
+            self.drain_mav()
+            mav4 = mavutil.mavlink_connection(
+                "tcp:localhost:16010",
+                robust_parsing=True,
+                source_system=11,
+                source_component=11,
+            )
+            self.assert_receive_message("HEARTBEAT", mav=mav4, very_verbose=True)
+            self.drain_mav()
+
+            self.progress("The vehicle should hear what is sent to the network port, too")
+            timesync_cookie = 4711
+            self.assert_receive_message(
+                "TIMESYNC",
+                mav=mav4,
+                condition="TIMESYNC.ts1==%u" % timesync_cookie,
+                delay_fn=lambda: mav4.mav.timesync_send(0, timesync_cookie),
+                verbose=True,
+            )
+
             # make sure we continue to get heartbeats:
             tstart = self.get_sim_time()
             while True:
@@ -29107,6 +29137,8 @@ return update()
                 self.assert_receive_message('HEARTBEAT', mav=mav2, verbose=2)
                 self.drain_mav()
                 self.assert_receive_message('HEARTBEAT', mav=mav3, verbose=2)
+                self.drain_mav()
+                self.assert_receive_message('HEARTBEAT', mav=mav4, verbose=2)
                 self.drain_mav()
 
         except Exception as e:  # noqa: BLE001
