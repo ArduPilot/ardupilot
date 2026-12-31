@@ -829,7 +829,11 @@ void AP_Arming_Copter::update_pending_arm()
     // function too, and must not leave the vehicle to arm itself later
     const RC_Channel *channel = rc().find_channel_for_option(_pending_arm_airmode ? RC_Channel::AUX_FUNC::ARMDISARM_AIRMODE
                                                                                   : RC_Channel::AUX_FUNC::ARMDISARM);
+    // the channel keeps its last value when the link is lost, so the input must be recent as well,
+    // to the age AP_Arming::rc_arm_checks() allows
+    const uint32_t RC_INPUT_MAX_AGE_MS = 1000;
     if (!option_enabled(AP_Arming::Option::PENDING_ARM_ON_SWITCH) ||
+        AP_HAL::timeout_expired(rc().last_input_ms(), millis(), RC_INPUT_MAX_AGE_MS) ||
         channel == nullptr || channel->get_aux_switch_pos() != RC_Channel::AuxSwitchPos::HIGH) {
         clear_pending_arm();
         return;
