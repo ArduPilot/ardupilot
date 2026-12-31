@@ -22471,6 +22471,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             "THROW_TYPE": 1,         # drop
             "MOT_SPOOL_TIME": 2.0,   # time to catch it again before the motors have spooled up
             "FS_THR_ENABLE": 1,
+            "PILOT_THR_BHV": 4,      # disarm on landing, which an abort is not
         })
         self.reboot_sitl()
         self.change_mode('THROW')
@@ -22491,6 +22492,8 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.delay_sim_time(1, "the landed state to be reported")
         self.assert_extended_sys_state(mavutil.mavlink.MAV_VTOL_STATE_MC,
                                        mavutil.mavlink.MAV_LANDED_STATE_ON_GROUND)
+        if not self.armed():
+            raise NotAchievedException("the abort disarmed the vehicle")
         self.set_parameter("SIM_RC_FAIL", 1)
         self.wait_disarmed(timeout=10)
         self.reboot_sitl()
