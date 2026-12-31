@@ -481,6 +481,9 @@ void NavEKF3_core::setAidingMode()
                  // Reset time stamps
                 bodyOdm.lastPassTime_ms = imuSampleTime_ms;
                 bodyOdm.prevFuseTime_ms = imuSampleTime_ms;
+                for (auto &passTime_ms : bodyOdm.axisPassTime_ms) {
+                    passTime_ms = imuSampleTime_ms;
+                }
             }
             posTimeout = true;
             velTimeout = true;

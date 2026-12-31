@@ -1490,6 +1490,7 @@ void NavEKF3_core::BodyOdomFusion::InitialiseVariables()
     ZERO_FARRAY(testRatio);
     ZERO_FARRAY(varInnov);
     ZERO_FARRAY(innov);
+    memset(axisPassTime_ms, 0, sizeof(axisPassTime_ms));
     prevFuseTime_ms = 0;
     measTime_ms = 0;
     fusionDelayed = false;
@@ -2032,8 +2033,9 @@ void NavEKF3_core::FuseBodyVel()
         // Check the innovation for consistency and don't fuse if out of bounds
         // TODO also apply angular velocity magnitude check
         if ((bodyOdm.testRatio[obsIndex]) < 1.0f) {
-            // record the last time observations were accepted for fusion
-            bodyOdm.prevFuseTime_ms = imuSampleTime_ms;
+            // record the last time the observation was accepted for fusion
+            bodyOdm.axisPassTime_ms[obsIndex] = imuSampleTime_ms;
+            bodyOdm.prevFuseTime_ms = imuSampleTime_ms - bodyOdmHorizUnfused_ms();
             // notify first time only
             if (!bodyOdm.fusionActive) {
                 bodyOdm.fusionActive = true;
@@ -2071,6 +2073,21 @@ void NavEKF3_core::FuseBodyVel()
             }
         }
     }
+}
+
+// Time since body odometry last held the horizontal velocity, in milliseconds. It does so only while both
+// of the body axes nearest horizontal pass their innovation checks: an error along one of them does not
+// show on the other, and only by the tilt on the axis nearest vertical
+uint32_t NavEKF3_core::bodyOdmHorizUnfused_ms() const
+{
+    uint8_t vertAxis = 0;
+    for (uint8_t i=1; i<=2; i++) {
+        if (fabsF(prevTnb[i][2]) > fabsF(prevTnb[vertAxis][2])) {
+            vertAxis = i;
+        }
+    }
+    return MAX(imuSampleTime_ms - bodyOdm.axisPassTime_ms[(vertAxis + 1) % 3],
+               imuSampleTime_ms - bodyOdm.axisPassTime_ms[(vertAxis + 2) % 3]);
 }
 #endif // EK3_FEATURE_BODY_ODOM
 
