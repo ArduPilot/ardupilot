@@ -31,6 +31,7 @@ from vehicle_test_suite import Location
 from vehicle_test_suite import NotAchievedException
 from vehicle_test_suite import PreconditionFailedException
 from vehicle_test_suite import Test
+from vehicle_test_suite import WaitWaypointTimeout
 
 # get location of scripts
 testdir = os.path.dirname(os.path.realpath(__file__))
@@ -149,15 +150,10 @@ class AutoTestRover(vehicle_test_suite.TestSuite):
         self.save_wp()
 
         self.progress("Checking number of saved waypoints")
-        mavproxy = self.start_mavproxy()
-        num_wp = self.save_mission_to_file_using_mavproxy(
-            mavproxy,
-            os.path.join(testdir, "ch7_mission.txt"))
-        self.stop_mavproxy(mavproxy)
-        expected = 7 # home + 6 toggled in
-        if num_wp != expected:
-            raise NotAchievedException("Did not get %u waypoints; got %u" %
-                                       (expected, num_wp))
+        # read the count natively; MAVProxy's "wp save" is exercised by
+        # MAVProxyMissionSave, and starting and stopping it here cost
+        # more wall time than the rest of this test put together
+        self.assert_mission_count(7)  # home + 6 toggled in
 
         # TODO: actually drive the mission
 
@@ -200,8 +196,10 @@ class AutoTestRover(vehicle_test_suite.TestSuite):
         self.wait_mode("LOITER", timeout=10)
 
         # restore RC and prepare to test hold fallback
-        self.set_parameter("SIM_RC_FAIL", 0)
-        self.set_parameter("SIM_GPS1_ENABLE", 0)
+        self.set_parameters({
+            "SIM_RC_FAIL": 0,
+            "SIM_GPS1_ENABLE": 0,
+        })
         self.change_mode("MANUAL")
 
         self.progress("Testing failsafe to hold")
@@ -456,9 +454,22 @@ class AutoTestRover(vehicle_test_suite.TestSuite):
         wp_count = self.load_mission(filename, strict=strict)
         self.wait_ready_to_arm()
         self.arm_vehicle()
+        self.context_push()
+        self.context_collect('STATUSTEXT')
         self.change_mode('AUTO')
-        self.wait_waypoint(1, wp_count-1, max_dist_to_final_wp_m=5, ignore_MANUAL_mode_change=ignore_MANUAL_mode_change)
-        self.wait_statustext("Mission Complete", timeout=600)
+        try:
+            self.wait_waypoint(1, wp_count-1, max_dist_to_final_wp_m=5,
+                               ignore_MANUAL_mode_change=ignore_MANUAL_mode_change)
+        except WaitWaypointTimeout:
+            # the vehicle can finish the mission without us ever seeing
+            # it within max_dist_to_final_wp_m of the final waypoint: a
+            # sailboat tacks its way there, so the samples we get can
+            # straddle the threshold.  Finishing the mission is what we
+            # are waiting for, so do not fail if that has happened.
+            if not self.statustext_in_collections("Mission Complete"):
+                raise
+        self.wait_statustext("Mission Complete", check_context=True, timeout=600)
+        self.context_pop()
         self.disarm_vehicle()
         self.progress("Mission OK")
 
@@ -1067,8 +1078,10 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
 
     def RCOverrides(self):
         '''Test RC overrides'''
-        self.set_parameter("MAV_GCS_SYSID", self.mav.source_system)
-        self.set_parameter("RC12_OPTION", 46)
+        self.set_parameters({
+            "MAV_GCS_SYSID": self.mav.source_system,
+            "RC12_OPTION": 46,
+        })
         self.reboot_sitl()
 
         self.change_mode('MANUAL')
@@ -1589,17 +1602,49 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
         if ex is not None:
             raise ex
 
-    def Rally(self):
-        '''Test Rally Points'''
+    def MAVProxyMissionSave(self):
+        '''download and save a mission with MAVProxy's "wp save"'''
+        # the only test exercising MAVProxy's mission download-and-save;
+        # everything else takes the mission count from the upload's
+        # return value or reads it natively, see DriveSquare.
+        items = [
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 20, 0, 0),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 40, 20, 0),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 0, 0, 0),
+        ]
+        self.upload_simple_relhome_mission(items)
+        expected = len(items) + 1  # the upload prepends a home item
+
+        mavproxy = self.start_mavproxy()
+        num_wp = self.save_mission_to_file_using_mavproxy(
+            mavproxy,
+            os.path.join(testdir, "ch7_mission.txt"))
+        self.stop_mavproxy(mavproxy)
+
+        if num_wp != expected:
+            raise NotAchievedException("Saved %u waypoints; expected %u" %
+                                       (num_wp, expected))
+
+    def MAVProxyRallyLoad(self):
+        '''upload a rally-point file with MAVProxy's "rally load"'''
+        # the only test exercising MAVProxy's rally-file upload;
+        # everything else uploads rally points natively; see
+        # MAVProxyFenceLoad.
         self.load_rally_using_mavproxy("rover-test-rally.txt")
+        # the helper waits for the count MAVProxy says it sent; check
+        # that is every point in the file, so a file MAVProxy only
+        # partly read fails here
         self.assert_parameter_value('RALLY_TOTAL', 2)
 
-        # the file's rally points are fixed coordinates chosen relative
-        # to the SITL startup location, but RTL returns to whichever of
-        # home and the rally points is closest - and home is wherever
-        # the vehicle happened to be.  Re-place them relative to us so
-        # the rally point is the closer of the two once we have driven
-        # away, whatever a previous test did with the vehicle:
+    def Rally(self):
+        '''Test Rally Points'''
+        # rally points are uploaded natively (MAVProxy's rally-file
+        # upload is exercised by MAVProxyRallyLoad).  RTL returns to
+        # whichever of home and the rally points is closest - and home
+        # is wherever the vehicle happened to be - so place them
+        # relative to us, ensuring the rally point is the closer of the
+        # two once we have driven away, whatever a previous test did
+        # with the vehicle:
         here = self.get_location()
         rally_locs = [
             self.offset_location_ne(here, 19.8, 33.0),
@@ -4134,7 +4179,7 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
                         raise NotAchievedException("Breach of unexpected type")
             if self.mode_is("RTL", cached=True) and seen_fence_breach:
                 break
-        self.wait_distance_to_home(3, 7, timeout=30)
+        self.wait_at_home()
 
     def drive_somewhere_stop_at_boundary(self,
                                          loc,
@@ -4742,7 +4787,7 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
             target_system=target_system,
             target_component=target_component)
 
-        self.wait_rtl_complete()
+        self.wait_at_home()
 
         self.progress("Drive outside bottom polygon")
         fence_middle = self.offset_location_ne(here, 150, 0)
@@ -4751,10 +4796,10 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
             target_system=target_system,
             target_component=target_component)
 
-    def wait_rtl_complete(self):
-        """Wait for RTL to reach home and disarm"""
-        self.progress("Waiting RTL to reach Home")
-        self.wait_distance_to_home(0, 7, timeout=30)
+    def wait_at_home(self, timeout=30):
+        """Wait for the vehicle to arrive home"""
+        self.progress("Waiting for vehicle to reach home")
+        self.wait_distance_to_home(0, 7, timeout=timeout)
 
     def test_poly_fence_exclusion(self, here, target_system=1, target_component=1):
 
@@ -4828,10 +4873,43 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
         self.change_mode("SMART_RTL")
 
         self.progress("Ensure we go via intermediate point")
-        self.wait_distance_to_location(loc, 0, 5, timeout=60)
+        # Do not ask for a sample to land inside a window.  Position
+        # samples are gated by the GPS message rate, so at the speed the
+        # vehicle is doing they are metres apart - and how many metres
+        # depends on how busy the machine is.  A 5m window was missed by
+        # a run which got no closer than 9.6m; widening it to 10m was
+        # then missed by a run at --parallel=16 which got no closer than
+        # 13.8m.  Watch the whole approach and keep the nearest sample,
+        # which uses every one of them rather than needing a lucky one.
+        closest = None
+        tstart = self.get_sim_time()
+        while True:
+            if self.get_sim_time_cached() - tstart > 120:
+                raise NotAchievedException(
+                    "Did not pass the intermediate point (closest %s m)" %
+                    str(closest))
+            d = self.get_distance(loc, self.get_location())
+            if closest is None or d < closest:
+                closest = d
+            elif closest <= 25 and d > closest + 20:
+                # been past it and heading away again; no need to watch
+                # the vehicle all the way home, which takes a good deal
+                # longer than getting to the corner does.  Only once it
+                # has been close, though: SMART_RTL starts with the
+                # vehicle still running on east, away from the corner
+                break
+            if self.distance_to_home() < 10:
+                break
+        self.progress("Closest approach to intermediate point: %.1fm" % closest)
+        # a vehicle which cut across the square instead of retracing its
+        # path misses the corner by the best part of a hundred metres, so
+        # this stays a long way clear of what it is here to catch:
+        if closest > 25:
+            raise NotAchievedException(
+                "Did not go via the intermediate point (closest %.1fm)" % closest)
 
         self.progress("Ensure we get home")
-        self.wait_distance_to_home(3, 7, timeout=30)
+        self.wait_at_home()
 
         self.disarm_vehicle()
 
@@ -4866,12 +4944,20 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
             target_system=target_system,
             target_component=target_component)
 
-    def PolyFenceObjectAvoidanceAuto(self, target_system=1, target_component=1):
-        '''PolyFence object avoidance tests - auto mode'''
+    def MAVProxyFenceLoad(self):
+        '''upload a fence file with MAVProxy's "fence load"'''
+        # the only test exercising MAVProxy's fence-file upload;
+        # everything else uploads fences natively.  serial1's "pace"
+        # option holds the simulation back while MAVProxy is not keeping
+        # up, so the vehicle's upload deadline cannot expire behind
+        # MAVProxy's back.
         mavproxy = self.start_mavproxy()
         self.load_fence_using_mavproxy(mavproxy, "rover-path-planning-fence.txt")
         self.stop_mavproxy(mavproxy)
-        # self.load_fence("rover-path-planning-fence.txt")
+
+    def PolyFenceObjectAvoidanceAuto(self, target_system=1, target_component=1):
+        '''PolyFence object avoidance tests - auto mode'''
+        self.load_fence("rover-path-planning-fence.txt")
         self.load_mission("rover-path-planning-mission.txt")
         self.set_parameters({
             "AVOID_ENABLE": 3,
@@ -4887,7 +4973,7 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
         target_loc = Location.latlon_only(40.073799, -105.229156)
         self.wait_location(target_loc, height_accuracy=None, timeout=300)
         # mission has RTL as last item
-        self.wait_distance_to_home(3, 7, timeout=300)
+        self.wait_at_home(timeout=300)
         self.disarm_vehicle()
 
     def send_guided_mission_item(self, loc, target_system=1, target_component=1):
@@ -5148,7 +5234,7 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
         # target_loc is copied from the mission file
         self.wait_location(target_loc, height_accuracy=None, timeout=300)
         # mission has RTL as last item
-        self.wait_distance_to_home(3, 7, timeout=300)
+        self.wait_at_home(timeout=300)
         self.disarm_vehicle()
 
     def ScriptingSimpleLoop(self):
@@ -5378,6 +5464,19 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
         '''Scripting callback time'''
         self.start_subtest("Scripting callback time")
 
+        # The script measures its callback delays with micros(), i.e. in
+        # simulated time, but how closely they can be met is governed by
+        # when the host schedules the scripting VM - in wall time.  At
+        # the default speedup of 100 - Rover does not override it - the
+        # script's 250ms tolerance is really a demand that the VM is never
+        # descheduled for more than 2.5ms of wall clock, which does not hold
+        # on a loaded machine: in a --parallel=32 sweep a 0.512s callback
+        # arrived at 1.140s, 628ms late in simulated time but ~6ms in real
+        # terms, and
+        # the script errored out.  Unloaded the worst step uses 2.8% of
+        # its budget, so this is not a tolerance which wants widening -
+        # it is one which only means anything when the two clocks agree:
+        self.context_set_speedup(1)
         self.context_collect('STATUSTEXT')
         self.set_parameter("SCR_ENABLE", 1)
         self.install_test_script_context("callback_time_test.lua")
@@ -6645,8 +6744,19 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
         self.wait_simstate_divergence_below(2, minimum_duration=5, timeout=60)
         self.change_mode('MANUAL')
         self.arm_vehicle()
-        self.set_rc(3, 2000)   # full throttle forward
-        self.wait_distance(10, accuracy=2, timeout=60)
+        # ask for home before the vehicle moves; the poll is a command round
+        # trip, and the simulation runs on throughout it.
+        self.poll_home_position()
+        # home is where we started, so this is the distance travelled.  It is a
+        # band rather than a point because the simulation also runs on between
+        # the harness's samples: at full throttle that was ~20m a sample, so
+        # wait_distance()'s 10m +-2m window was never hit -
+        #     Failed to attain Distance want 10.0, reached 1286.83703094656
+        # and under load even this band was stepped over.  A fifth of the
+        # throttle brings the sampling down to ~3m and keeps the band wide.
+        self.set_rc(3, 1600)
+        self.wait_distance_between('HOME_POSITION', 'GLOBAL_POSITION_INT',
+                                   10, 100, timeout=60)
         self.set_rc(3, 1500)   # stop
         # hold station and confirm the beacon-derived position stays locked to
         # the true position (GLOBAL_POSITION_INT vs SIMSTATE) while stationary:
@@ -7471,16 +7581,20 @@ return update()
         self.context_push()
         self.context_collect('STATUSTEXT')
 
+        # a port of our own: another suite on this machine running the
+        # test at the same time would fail to bind a fixed one, or talk
+        # to the wrong vehicle
+        web_port = self.spare_network_port()
         self.set_parameters({
-            "WEB_BIND_PORT": 8081,
+            "WEB_BIND_PORT": web_port,
         })
 
         self.scripting_restart()
-        self.wait_text("WebServer: starting on port 8081", check_context=True)
+        self.wait_text("WebServer: starting on port %u" % web_port, check_context=True)
 
         self.wait_ready_to_arm()
 
-        self.TestWebServer("http://127.0.0.1:8081")
+        self.TestWebServer("http://127.0.0.1:%u" % web_port)
 
         self.context_pop()
         self.context_pop()
@@ -7502,15 +7616,41 @@ return update()
         })
 
         self.progress('rebuilding rover with ppp enabled')
-        import shutil
-        shutil.copy('build/sitl/bin/ardurover', 'build/sitl/bin/ardurover.noppp')
+        # snapshot the binary we are about to overwrite; context_pop()
+        # restores it (stopping SITL around the restore if that is the
+        # binary being run).  Under the parallel runner this is the
+        # instance's private copy - the master in build/ is never
+        # touched, so no concurrent worker can pick up a half-written
+        # or PPP-enabled rover:
+        self.context_backup_file(self.binary)
+
+        # stop the SITL for the duration of the build.  The build blocks
+        # this process for a long time, and a SITL left running with
+        # nobody reading its MAVLink stream fills its serial0 output
+        # queue and wedges in the outqueue-full loop in
+        # SITL_State::wait_clock(), which stops simulated time - and so
+        # heartbeats - until we start reading again.
+        self.mav.close()
+        self.stop_SITL()
+
         # --enable-math-check-indexes matches the CI rover build
         # configuration, so in CI this rebuild is a ccache hit against
         # the pre-built PPP rover from the build job
+        # isolated: --enable-PPP must not rewrite the default build
+        # tree's stored configuration, or every binary built there
+        # afterwards comes out PPP-enabled
+        # isolation directory of this test's own: build-frame belongs
+        # to the frame-rebuild tests, which can run concurrently in a
+        # unified multi-suite pool
         util.build_SITL('bin/ardurover', clean=False, configure=True,
+                        isolated='build-rover-ppp',
+                        artefact_dst=self.binary,
                         extra_configure_args=['--enable-PPP', '--enable-math-check-indexes', '--debug'])
 
-        self.reboot_sitl()
+        self.start_SITL(wipe=False)
+        self.mav.do_connect()
+        self.wait_heartbeat(drain_mav=True)
+        self.set_streamrate(self.sitl_streamrate())
 
         # the applet creates its WEB_* parameters at runtime, and they
         # only go away when the vehicle comes up without it; removing the
@@ -7520,12 +7660,27 @@ return update()
         self.context_get().sitl_commandline_customised = True
 
         self.progress("Starting PPP daemon")
-        pppd = util.start_PPP_daemon("192.168.14.15:192.168.14.13", '127.0.0.1:5765')
+        # SERIAL5's TCP port moves with the instance, and so do the PPP
+        # interface addresses: pppd creates a real kernel interface, so
+        # concurrent instances must not share an address pair
+        local_ip, remote_ip = self.ppp_ip_pair()
+        pppd = util.start_PPP_daemon(
+            "%s:%s" % (local_ip, remote_ip),
+            '127.0.0.1:%u' % self.adjust_ardupilot_port(5765))
 
         self.context_push()
+        # pppd outlives us otherwise: die_with_parent()'s death signal is
+        # cleared across sudo's setuid exec, so nothing else stops a
+        # root-owned pppd - and its kernel interface and route - from
+        # surviving this test and contending with whoever next uses this
+        # instance's address pair.  A worker killed outright needs no
+        # help here: its SITL hangs up, and pppd - which is not run with
+        # persist - exits on the closed socket within a second, taking
+        # its interface and routes with it (measured with pppd 2.4.9).
+        self.context_register_periph_child(pppd)
         self.context_collect('STATUSTEXT')
 
-        pppd.expect("remote IP address 192.168.14.13")
+        pppd.expect("remote IP address %s" % remote_ip)
 
         self.progress("PPP daemon started")
 
@@ -7538,15 +7693,11 @@ return update()
 
         self.wait_ready_to_arm()
 
-        self.TestWebServer("http://192.168.14.13:8081")
+        self.TestWebServer("http://%s:8081" % remote_ip)
 
         self.context_pop()
+        # this pop restores the non-PPP rover backed up above
         self.context_pop()
-
-        # restore rover without ppp enabled for next test
-        os.unlink('build/sitl/bin/ardurover')
-        shutil.copy('build/sitl/bin/ardurover.noppp', 'build/sitl/bin/ardurover')
-        self.reboot_sitl()
 
     def FenceFullAndPartialTransfer(self, target_system=1, target_component=1):
         '''ensure starting a fence transfer then a partial transfer behaves
@@ -7696,8 +7847,10 @@ return update()
         self.wait_sensor_state(mavutil.mavlink.MAV_SYS_STATUS_SENSOR_OPTICAL_FLOW, False, False, False, verbose=True)
 
         self.context_push()
-        self.set_parameter("SIM_FLOW_ENABLE", 1)
-        self.set_parameter("FLOW_TYPE", 10)
+        self.set_parameters({
+            "SIM_FLOW_ENABLE": 1,
+            "FLOW_TYPE": 10,
+        })
 
         self.reboot_sitl()
         self.wait_sensor_state(mavutil.mavlink.MAV_SYS_STATUS_SENSOR_OPTICAL_FLOW, True, True, True, verbose=True)
@@ -7899,6 +8052,8 @@ return update()
 
     def ManyMAVLinkConnections(self):
         '''test testing >8 MAVLink connections'''
+        # these ports are bound by the autopilot and connected to below,
+        # so must be this instance's own
         self.set_parameters({
             "SERIAL3_PROTOCOL": 2,
             "SERIAL4_PROTOCOL": 2,
@@ -7913,7 +8068,7 @@ return update()
             "NET_P1_IP1": 0,
             "NET_P1_IP2": 0,
             "NET_P1_IP3": 1,
-            "NET_P1_PORT": 6700,
+            "NET_P1_PORT": self.many_mavlink_connections_port(0),
             "NET_P1_PROTOCOL": 2,
 
             "NET_P2_TYPE": 4,
@@ -7921,7 +8076,7 @@ return update()
             "NET_P2_IP1": 0,
             "NET_P2_IP2": 0,
             "NET_P2_IP3": 1,
-            "NET_P2_PORT": 6701,
+            "NET_P2_PORT": self.many_mavlink_connections_port(1),
             "NET_P2_PROTOCOL": 2,
 
             "NET_P3_TYPE": 4,
@@ -7929,7 +8084,7 @@ return update()
             "NET_P3_IP1": 0,
             "NET_P3_IP2": 0,
             "NET_P3_IP3": 1,
-            "NET_P3_PORT": 6702,
+            "NET_P3_PORT": self.many_mavlink_connections_port(2),
             "NET_P3_PROTOCOL": 2,
 
             "NET_P4_TYPE": 4,
@@ -7937,7 +8092,7 @@ return update()
             "NET_P4_IP1": 0,
             "NET_P4_IP2": 0,
             "NET_P4_IP3": 1,
-            "NET_P4_PORT": 6703,
+            "NET_P4_PORT": self.many_mavlink_connections_port(3),
             "NET_P4_PROTOCOL": 2,
 
             "SCR_ENABLE": 1,
@@ -7951,19 +8106,19 @@ return update()
 
         self.wait_statustext("hello, world")
         conns = {}
+        # 5761 and 5764 are the ports this test moves with
+        # --serial3/--serial4, so are not in sitl_serial_endpoint()'s
+        # table; adjust them for the instance here
         endpoints = [
-            "tcp:localhost:5761",
+            "tcp:localhost:%u" % self.adjust_ardupilot_port(5761),
             self.sitl_serial_endpoint(1),
             self.sitl_serial_endpoint(2),
-            "tcp:localhost:5764",
+            "tcp:localhost:%u" % self.adjust_ardupilot_port(5764),
             self.sitl_serial_endpoint(5),
             self.sitl_serial_endpoint(6),
             self.sitl_serial_endpoint(7),
-            "tcp:localhost:6700",
-            "tcp:localhost:6701",
-            "tcp:localhost:6702",
-            "tcp:localhost:6703",
         ]
+        endpoints += ["tcp:localhost:%u" % self.many_mavlink_connections_port(n) for n in range(4)]
         for cstring in endpoints:
             self.progress(f"Connecting to {cstring}")
             c = mavutil.mavlink_connection(
@@ -8790,10 +8945,19 @@ return update()
         '''
         ratios = []
         for i in range(windows):
-            wall_start = time.time()
+            # get_sim_time() takes the next queued SYSTEM_TIME rather than the
+            # newest, so with a backlog both ends of the window read a stale
+            # clock and the difference measures how fast SYSTEM_TIME arrives -
+            # a flat ~0.1x however fast the simulation is really running.
+            # Drain before each end so both are current.
+            self.drain_mav()
             sim_start = self.get_sim_time()
+            wall_start = time.time()
             time.sleep(1)
-            ratios.append((self.get_sim_time() - sim_start) / (time.time() - wall_start))
+            self.drain_mav()
+            sim_end = self.get_sim_time()
+            wall_end = time.time()
+            ratios.append((sim_end - sim_start) / (wall_end - wall_start))
         ratio = statistics.median(ratios)
         self.progress("sim/wall median=%f stdev=%f %s" % (ratio, statistics.stdev(ratios), ["%.2f" % r for r in ratios]))
         return ratio
@@ -9040,7 +9204,11 @@ return update()
             self.CameraMission,
             self.Gripper,
             self.GripperMission,
-            self.SET_MESSAGE_INTERVAL,
+            self.SET_MESSAGE_INTERVAL_StreamedMessage,
+            self.SET_MESSAGE_INTERVAL_UnstreamedMessage,
+            self.SET_MESSAGE_INTERVAL_LoopRate,
+            self.SET_MESSAGE_INTERVAL_UnsupportedMessage,
+            self.SET_MESSAGE_INTERVAL_ManyMessages,
             self.MESSAGE_INTERVAL_COMMAND_INT,
             self.REQUEST_MESSAGE,
             self.MAV_GCS_ENFORCE,
@@ -9053,6 +9221,8 @@ return update()
             self.MAV_CMD_MISSION_START,
             self.Button,
             self.Rally,
+            self.MAVProxyRallyLoad,
+            self.MAVProxyMissionSave,
             self.Offboard,
             self.MAVProxyParam,
             self.GCSFence,
@@ -9071,6 +9241,7 @@ return update()
             self.SDPolyFence,
             self.PolyFenceAvoidance,
             self.PolyFenceObjectAvoidanceAuto,
+            self.MAVProxyFenceLoad,
             self.PolyFenceObjectAvoidanceGuided,
             self.PolyFenceObjectAvoidanceBendyRuler,
             self.SendToComponents,

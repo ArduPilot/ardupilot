@@ -215,6 +215,10 @@ class CoverageRunner(object):
                 "--timeout=" + str(TIMEOUT),
                 "--debug",
                 "--no-clean",
+                # run_build() built the vehicles with coverage; a test
+                # step otherwise derives its vehicle's build, which
+                # rebuilds it without
+                "--skip=build.*",
             ])
         # TODO add any other execution path/s we can to maximise the actually
         # used code, can we run other tests or things?  Replay, perhaps?

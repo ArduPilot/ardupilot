@@ -226,6 +226,79 @@ class AutoTestPlane(vehicle_test_suite.TestSuite):
         self.set_parameter("SIM_GPS1_ENABLE", 1)
         self.wait_ready_to_arm()
 
+    def EKFPosHorizRelStaleAfterFlight(self):
+        """Ensure the EKF stops claiming relative position without GPS after a flight.
+
+        NavEKF3 derives ESTIMATOR_POS_HORIZ_REL from doingWindRelNav,
+        which for a plane is (!tasTimeout && assume_zero_sideslip())
+        (AP_NavEKF3_Control.cpp).  tasTimeout is assigned in only three
+        places: the core reset, attAidLossCritical, and inside
+        FuseAirspeed().  Airspeed is not fused on the ground, because
+        setWindMagStateLearningMode() inhibits the wind states when
+        onGround, so FuseAirspeed() stops running and tasTimeout freezes
+        at whatever the last in-flight fusion left it - false.
+
+        The vehicle therefore goes on advertising a valid relative
+        position estimate however the GPS behaves, indefinitely, for the
+        rest of that EKF's life.  posAidLossCritical does not clear it;
+        only attAidLossCritical does, and that needs attitude aiding
+        loss.
+
+        This applies the same GPS failure twice, differing only in
+        whether we have flown in between.
+        """
+        def gps_off_settle_time(timeout=60):
+            """Kill the GPS; return how long until POS_HORIZ_REL clears, or None.
+
+            Restores the GPS before returning, so the caller can raise on
+            the result without leaving it disabled.
+            """
+            self.context_push()
+            self.set_parameter("SIM_GPS1_ENABLE", 0)
+            tstart = self.get_sim_time()
+            settle = None
+            last_flags = None
+            while self.get_sim_time_cached() - tstart < timeout:
+                m = self.assert_receive_message('EKF_STATUS_REPORT')
+                last_flags = m.flags
+                if not (m.flags & mavutil.mavlink.ESTIMATOR_POS_HORIZ_REL):
+                    settle = self.get_sim_time_cached() - tstart
+                    break
+            if settle is None:
+                self.progress("POS_HORIZ_REL still set after %us (flags=%u)" %
+                              (timeout, last_flags))
+            self.context_pop()
+            return settle
+
+        # a reboot leaves tasTimeout true, so this is an EKF which has
+        # never flown.  Wait for it to be using GPS before we take it
+        # away, or the baseline below proves nothing.  takeoff() does its
+        # own wait_ready_to_arm(), so this is the only one we need.
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+
+        self.start_subtest("Before flying, losing GPS clears POS_HORIZ_REL")
+        settle = gps_off_settle_time()
+        if settle is None:
+            raise NotAchievedException(
+                "Baseline failed: POS_HORIZ_REL never cleared even before flying, "
+                "so this test cannot demonstrate anything")
+        self.progress("Cleared after %.1fs" % settle)
+
+        self.start_subtest("Fly, so airspeed is fused and tasTimeout goes false")
+        self.takeoff(30, mode='TAKEOFF')
+        self.fly_home_land_and_disarm()
+
+        self.start_subtest("After flying, losing GPS should still clear POS_HORIZ_REL")
+        settle = gps_off_settle_time()
+        if settle is None:
+            raise NotAchievedException(
+                "POS_HORIZ_REL still valid with no GPS after a flight: the EKF is "
+                "reporting a relative position estimate on the strength of a "
+                "tasTimeout last evaluated in flight, and nothing on the ground "
+                "can clear it")
+        self.progress("Cleared after %.1fs" % settle)
+
     def fly_LOITER(self, num_circles=4, timeout=60):
         """Loiter where we are."""
         self.progress("Testing LOITER for %u turns" % num_circles)
@@ -1162,16 +1235,51 @@ class AutoTestPlane(vehicle_test_suite.TestSuite):
         })
 
         self.progress("check flaps are not deployed")
+        # collect from here, not from just before the deploy: the wait
+        # below consumes the sample which shows the flaps at min, and
+        # the next one to arrive is already on its way up, leaving
+        # nothing at min to time the slew from
+        self.context_collect('SERVO_OUTPUT_RAW')
         self.set_rc(flaps_ch, flaps_ch_min)
         self.wait_servo_channel_value(servo_ch, servo_ch_min, timeout=3)
         self.progress("deploy the flaps")
+        # time the slew from the servo samples' own timestamps rather
+        # than from a clock on this side.  set_rc() does not return
+        # until the vehicle confirms the new RC value, and its
+        # recv_match() discards the SERVO_OUTPUT_RAW arriving meanwhile,
+        # so on a busy machine neither side of that call is a usable
+        # start: after it most of the slew has already happened, leaving
+        # one sample interval to measure
+        #     Flaps Slew not working (0.100000 seconds)
+        # while before it the confirmation lag counts towards the slew,
+        # so the lower bound stops proving the flaps slewed at all.  The
+        # samples carry the time the vehicle produced them, so they do
+        # not care when we got round to reading them; collect across the
+        # command and measure from the last sample still at min to the
+        # first at max after it.
         self.set_rc(flaps_ch, flaps_ch_max)
-        tstart = self.get_sim_time()
         self.wait_servo_channel_value(servo_ch, servo_ch_max)
-        tstop = self.get_sim_time_cached()
-        delta_time = tstop - tstart
+        samples = self.context_stop_collecting('SERVO_OUTPUT_RAW')
+        field = "servo%u_raw" % servo_ch
+        times = [m.time_usec * 1.0e-6 for m in samples]
+        values = [getattr(m, field) for m in samples]
+        at_min = [x for x in range(len(values)) if values[x] == servo_ch_min]
+        if len(at_min) == 0:
+            raise NotAchievedException(
+                "Never saw the flaps at %u" % servo_ch_min)
+        left_min = at_min[-1]
+        at_max = [x for x in range(left_min, len(values))
+                  if values[x] == servo_ch_max]
+        if len(at_max) == 0:
+            raise NotAchievedException(
+                "Flaps never reached %u" % servo_ch_max)
+        delta_time = times[at_max[0]] - times[left_min]
+        # FLAP_SLEWRATE is 75%/s, so a full deploy takes 1.333s, and the
+        # bracket above can add up to two 0.1s sample intervals to that.
+        # Snapping measures one interval (0.101s with FLAP_SLEWRATE=0),
+        # so the lower bound has plenty of room to tell them apart.
         delta_time_min = 0.5
-        delta_time_max = 1.5
+        delta_time_max = 1.75
         if delta_time < delta_time_min or delta_time > delta_time_max:
             raise NotAchievedException((
                 "Flaps Slew not working (%f seconds)" % (delta_time,)))
@@ -2378,16 +2486,32 @@ class AutoTestPlane(vehicle_test_suite.TestSuite):
 
     def deadreckoning_main(self, disable_airspeed_sensor=False):
         self.context_push()
-        self.set_parameter("EK3_OPTIONS", 1)
-        self.set_parameter("AHRS_OPTIONS", 3)
-        self.set_parameter("LOG_REPLAY", 1)
+        self.set_parameters({
+            "EK3_OPTIONS": 1,
+            "AHRS_OPTIONS": 3,
+            "LOG_REPLAY": 1,
+        })
         self.reboot_sitl()
         self.wait_ready_to_arm()
 
         if disable_airspeed_sensor:
             max_allowed_divergence = 300
+            # the dead-reckoning excursion, and the tail of it while the EKF
+            # withholds the GPS it has got back, is the one quantity here which
+            # is legitimately large, and it depends on where in its orbit the
+            # vehicle was when GPS went away: measured between 95m and 300.1m
+            # over 171 runs, so 300 rejects a good flight about once in a
+            # hundred.  Its own limit, with room above what has been seen:
+            max_allowed_divergence_dead_reckoning = 400
         else:
             max_allowed_divergence = 150
+            max_allowed_divergence_dead_reckoning = 150
+        # while the GPS is being jammed the EKF is refusing to use it and
+        # navigating on its own, so the position the vehicle publishes
+        # should stay close to the truth.  Bounding that phase by the
+        # dead-reckoning figure above would hide a position glitch of
+        # hundreds of metres, which is what this test exists to catch:
+        max_allowed_divergence_jamming = 50
         # sample the published position as fast as the link allows; a
         # position glitch can last a single AHRS cycle, which the default
         # 10Hz GLOBAL_POSITION_INT rate usually steps over.  0.8*loop rate
@@ -2395,7 +2519,8 @@ class AutoTestPlane(vehicle_test_suite.TestSuite):
         fast_rate_hz = int(0.8 * self.get_parameter("SCHED_LOOP_RATE"))
         self.set_message_rate_hz('GLOBAL_POSITION_INT', fast_rate_hz)
         self.set_message_rate_hz('SIMSTATE', fast_rate_hz)
-        self.install_message_hook_context(vehicle_test_suite.TestSuite.ValidateGlobalPositionIntAgainstSimState(self, max_allowed_divergence=max_allowed_divergence))  # noqa
+        validator = vehicle_test_suite.TestSuite.ValidateGlobalPositionIntAgainstSimState(self, max_allowed_divergence=max_allowed_divergence, phase="flying with GPS")  # noqa
+        self.install_message_hook_context(validator)
 
         try:
             # wind is from the West:
@@ -2425,6 +2550,7 @@ class AutoTestPlane(vehicle_test_suite.TestSuite):
                 self.delay_sim_time(180, reason="wind learning without airspeed sensor")
             else:
                 self.delay_sim_time(20, reason="wind learning in orbit")
+            validator.set_phase("dead reckoning without GPS", max_allowed_divergence_dead_reckoning)
             self.set_parameter("SIM_GPS1_ENABLE", 0)
             self.progress("Continue orbit without GPS")
             self.delay_sim_time(20, reason="dead reckoning data collection")
@@ -2432,6 +2558,7 @@ class AutoTestPlane(vehicle_test_suite.TestSuite):
             self.wait_distance_to_home(100, 200, timeout=200)
             # go into LOITER to create additional time for a GPS re-enable test
             self.change_mode("LOITER")
+            validator.set_phase("recovering from GPS loss", max_allowed_divergence_dead_reckoning)
             self.set_parameter("SIM_GPS1_ENABLE", 1)
             t_enabled = self.get_sim_time()
             # The EKF should wait for GPS checks to pass when we are still able to navigate using dead reckoning
@@ -2442,10 +2569,14 @@ class AutoTestPlane(vehicle_test_suite.TestSuite):
             # wait for EKF and vehicle position to stabilise, then test response to jamming
             self.delay_sim_time(20, reason="EKF and position to stabilise")
 
-            self.set_parameter("AHRS_OPTIONS", 1)
-            self.set_parameter("SIM_GPS1_JAM", 1)
+            validator.set_phase("the GPS is jammed", max_allowed_divergence_jamming)
+            self.set_parameters({
+                "AHRS_OPTIONS": 1,
+                "SIM_GPS1_JAM": 1,
+            })
             self.delay_sim_time(13, reason="GPS jamming simulation")
             self.set_parameter("SIM_GPS1_JAM", 0)
+            validator.set_phase("recovering from GPS jamming", max_allowed_divergence)
             t_enabled = self.get_sim_time()
             # The EKF should wait for GPS checks to pass when we are still able to navigate using dead reckoning
             # to prevent bad GPS being used when coming back after loss of lock due to interence.
@@ -2465,6 +2596,51 @@ class AutoTestPlane(vehicle_test_suite.TestSuite):
 
         self.context_pop()
         self.reboot_sitl()
+
+    def DefaultAirspeedWindEstimate(self):
+        """check the airspeed ENABLE_DEFAULT_AIRSPEED assumes"""
+        # with no airspeed sensor the wind states are the only thing which can
+        # reconcile the assumed airspeed with the observed ground velocity, so
+        # the error in a wrong assumption lands in the wind estimate.
+        # takeoff() leaves the throttle at full, so the aircraft flies well
+        # above the midpoint of AIRSPEED_MIN and AIRSPEED_MAX.
+        self.set_parameters({
+            "ARSPD_USE": 0,
+            "FLIGHT_OPTIONS": 128,  # ENABLE_DEFAULT_AIRSPEED
+            "SIM_WIND_SPD": 10,
+            "SIM_WIND_DIR": 270,
+        })
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+        self.takeoff(50)
+        # zero-sideslip constrains only the crosswind component for a given
+        # heading, so the wind is observable only while the heading changes
+        self.change_mode('LOITER')
+        # a wrong assumption leaves the estimate ~5m/s out; 2m/s separates
+        # that from what a sound one gives
+        self.wait_message_field_values("WIND", {
+            "speed": 10,
+        }, epsilon=2, timeout=240, minimum_duration=10)
+
+        # the same again with the RC gone: read_radio() returns through
+        # control_failsafe() when the frames stop, without reaching the code
+        # which works the nudge out, so the nudge the aircraft is no longer
+        # being flown with has to be cleared there too.  The RTL is flown at
+        # cruise, and an assumption left at the nudged speed puts the
+        # difference into the wind estimate.
+        self.set_parameter("SIM_RC_FAIL", 1)  # no pulses at all
+        self.wait_mode('RTL')
+        # the estimate entering the RTL is the good one the loiter left
+        # behind, and a wrong assumption moves it only as fast as the wind
+        # states learn, so asserting straight away passes whatever the
+        # assumption is.  Give the error time to appear, then demand it did
+        # not: a stale nudge takes the estimate to about 14m/s in 2 minutes
+        self.delay_sim_time(60, "the wind estimate to follow the assumption")
+        self.wait_message_field_values("WIND", {
+            "speed": 10,
+        }, epsilon=2, timeout=30, minimum_duration=10)
+        # the landing is not part of this test
+        self.disarm_vehicle(force=True)
 
     def Deadreckoning(self):
         '''Test deadreckoning support'''
@@ -4022,21 +4198,33 @@ return update()
 
         self.set_parameters({
             "AHRS_EKF_TYPE": 10,        # SIM backend: returns actual 3D SITL wind
+        })
+
+        # The SIM AHRS backend returns actual 3D SITL wind, but the
+        # fallback logic prevents it being used until in flight.
+        #
+        # Take off in calm air and only then turn the wind on: with
+        # dir_z=45 the wind includes a ~7m/s updraft, stronger than the
+        # plane can sink against, so a takeoff which misses its
+        # target-altitude band on the way up - easy on a loaded machine -
+        # can never come back down to it.  The wind is only needed for
+        # the WIND-message measurement below.
+        self.takeoff(20, mode='TAKEOFF')
+        self.set_parameters({
             "SIM_WIND_SPD": wind_spd,
             "SIM_WIND_DIR": 45,
             "SIM_WIND_DIR_Z": wind_dir_z_deg,
         })
 
-        # The SIM AHRS backend returns actual 3D SITL wind, but the
-        # fallback logic prevents it being used until in flight.
-        self.takeoff(20, mode='TAKEOFF')
-
         # Without the fix, speed == wind_spd (3D magnitude ~10 m/s).
         # With the fix, speed == horizontal component (~7.07 m/s).
         # A tolerance of 1 m/s distinguishes the two clearly.
+        # the timeout must cover the simulated wind's ramp-up plus the
+        # full 10s hold: a loaded run converged late and was cut off
+        # having held good values for 9.1 of the required 10 seconds
         self.wait_message_field_values("WIND", {
             "speed": expected_horizontal,
-        }, epsilon=1, timeout=30, minimum_duration=10)
+        }, epsilon=1, timeout=60, minimum_duration=10)
 
         self.disarm_vehicle(force=True)
         self.reboot_sitl()
@@ -5932,9 +6120,16 @@ return update()
 
         # wait until we get home
         self.wait_distance_to_home(50, 100, timeout=200)
-        # now check we are now not in breach.  Allow as long as the check
-        # before the breach does: the default 5s has been seen to be too
-        # short here
+        # now check we are now not in breach.  The mode change into RTL
+        # was itself a mode change during a breach, so
+        # ArduPlane/mode.cpp calls AC_Fence::manual_recovery_start() for
+        # it - deliberately, see the comment there - and the fence then
+        # reports neither present nor enabled for
+        # AC_FENCE_MANUAL_RECOVERY_TIME_MIN, which is 10s.  Any further
+        # breach and mode change restarts that window.  The default 5s
+        # budget here is half of it, so an assertion landing inside a
+        # window could never pass however long the fence was healthy
+        # afterwards.
         self.assert_fence_sys_status(True, True, True, timeout=30)
         # Turn fence off with aux function
         self.run_auxfunc(
@@ -6220,55 +6415,80 @@ return update()
         self._MAV_CMD_DO_AUX_FUNCTION(run_cmd=self.run_cmd)
         self._MAV_CMD_DO_AUX_FUNCTION(run_cmd=self.run_cmd_int)
 
-    def FlyEachFrame(self):
-        '''Fly each supported internal frame'''
+    # frames FlyEachFrame cannot fly, and why.  These are turned into
+    # disabled_tests() entries, so they are reported as skips with their
+    # reason rather than being silently stepped over mid-test:
+    fly_each_frame_known_broken = {
+        "quadplane-can": "needs CAN periph",
+        "stratoblimp": "not expected to fly normally",
+        "glider": "needs balloon lift",
+    }
+
+    def FlyEachFrameTests(self):
+        '''a test per internal frame, each flying a basic mission'''
+        return self.tests_for_each_frame(self.FlyFrame)
+
+    def FlyFrame(self, frame):
+        '''Fly a supported internal frame'''
+        # every frame flies the same missions, so they live in one
+        # directory rather than one per per-frame test name:
+        self.set_current_test_name("FlyFrame")
         vinfo = vehicleinfo.VehicleInfo()
         vinfo_options = vinfo.options[self.vehicleinfo_key()]
-        known_broken_frames = {
-            "quadplane-can" : "needs CAN periph",
-            "stratoblimp" : "not expected to fly normally",
-            "glider" : "needs balloon lift",
-        }
-        for frame in sorted(vinfo_options["frames"].keys()):
-            self.start_subtest("Testing frame (%s)" % str(frame))
-            if frame in known_broken_frames:
-                self.progress("Actually, no I'm not - it is known-broken (%s)" %
-                              (known_broken_frames[frame]))
-                continue
-            frame_bits = vinfo_options["frames"][frame]
-            print("frame_bits: %s" % str(frame_bits))
-            if frame_bits.get("external", False):
-                self.progress("Actually, no I'm not - it is an external simulation")
-                continue
-            model = frame_bits.get("model", frame)
-            self.customise_SITL_commandline(
-                [],
-                model=model,
-                wipe=True,
-            )
-            mission_file = "basic.txt"
-            quadplane = self.get_parameter('Q_ENABLE')
-            if quadplane:
-                mission_file = "basic-quadplane.txt"
-            tailsitter = self.get_parameter('Q_TAILSIT_ENABLE')
-            if tailsitter:
-                # tailsitter needs extra re-boot to pick up the rotated AHRS view
-                self.reboot_sitl()
-            self.wait_ready_to_arm()
-            self.context_push()
-            # normal landings strike the ground at up to ~6m/s vertically
-            # (plane-jet); crashes are well over 10m/s
-            self.install_message_hook_context(vehicle_test_suite.TestSuite.FailFastHardGroundStrike(self, 10))
-            self.arm_vehicle()
-            self.fly_mission(mission_file, strict=False, quadplane=quadplane, mission_timeout=400.0)
-            self.wait_disarmed()
-            self.context_pop()
+        frame_bits = vinfo_options["frames"][frame]
+        self.progress("frame_bits: %s" % str(frame_bits))
+        model = frame_bits.get("model", frame)
+        self.customise_SITL_commandline(
+            [],
+            model=model,
+            wipe=True,
+        )
+        mission_file = "basic.txt"
+        quadplane = self.get_parameter('Q_ENABLE')
+        if quadplane:
+            mission_file = "basic-quadplane.txt"
+        tailsitter = self.get_parameter('Q_TAILSIT_ENABLE')
+        if tailsitter:
+            # tailsitter needs extra re-boot to pick up the rotated AHRS view
+            self.reboot_sitl()
+        self.wait_ready_to_arm()
+        self.context_push()
+        # normal landings strike the ground at up to ~6m/s vertically
+        # (plane-jet); crashes are well over 10m/s
+        self.install_message_hook_context(vehicle_test_suite.TestSuite.FailFastHardGroundStrike(self, 10))
+        self.arm_vehicle()
+        self.fly_mission(mission_file, strict=False, quadplane=quadplane, mission_timeout=400.0)
+        self.wait_disarmed()
+        self.context_pop()
 
-    def FlyEachFrameRCInput(self):
-        '''Confirm each internal frame can be controlled with RC in the
+    # frames FlyFrameRCInput cannot check, and why (see
+    # fly_each_frame_known_broken):
+    fly_each_frame_rc_input_known_broken = {
+        "stratoblimp": "not expected to fly normally",
+        "glider": "needs balloon lift",
+        "plane-ice": "ICE engine needs starting; different takeoff regime",
+        "quadplane-ice": "ICE engine needs starting; different takeoff regime",
+        "quadplane-can": "needs CAN periph",
+        "quadplane-copter_tailsitter": "tailsitter hover regime; nose-up attitude",
+    }
+
+    # frames whose model deliberately reverses the pilot's RC pitch/yaw
+    # input (models/plane-reverse-rc-pitch-yaw.parm); the nose responds
+    # opposite to the elevator stick.  RC roll input is never reversed.
+    rc_pitch_reversed_frames = (
+        "plane-elevrev",
+        "plane-redundant",  # reversed for the Volz serial-servo tests
+    )
+
+    def FlyEachFrameRCInputTests(self):
+        '''a test per internal frame, each checking RC input direction'''
+        return self.tests_for_each_frame(self.FlyFrameRCInput)
+
+    def FlyFrameRCInput(self, frame):
+        '''Confirm an internal frame can be controlled with RC in the
         expected direction.
 
-        FlyEachFrame flies AUTO missions, which never touch the sticks, so
+        FlyFrame flies AUTO missions, which never touch the sticks, so
         pilot-input direction (e.g. an RCn_REVERSED) is untested there.
         For every frame we check the autotest stick convention: elevator
         back (high RC2) pitches the nose up, aileron left (low RC1) banks
@@ -6277,48 +6497,23 @@ return update()
         expect the opposite pitch response.'''
         vinfo = vehicleinfo.VehicleInfo()
         vinfo_options = vinfo.options[self.vehicleinfo_key()]
-        known_broken_frames = {
-            "stratoblimp": "not expected to fly normally",
-            "glider": "needs balloon lift",
-            "plane-ice": "ICE engine needs starting; different takeoff regime",
-            "quadplane-ice": "ICE engine needs starting; different takeoff regime",
-            "quadplane-can": "needs CAN periph",
-            "quadplane-copter_tailsitter": "tailsitter hover regime; nose-up attitude",
-        }
-        # frames whose model deliberately reverses the pilot's RC pitch/yaw
-        # input (models/plane-reverse-rc-pitch-yaw.parm); the nose responds
-        # opposite to the elevator stick.  RC roll input is never reversed.
-        rc_pitch_reversed_frames = (
-            "plane-elevrev",
-            "plane-redundant",  # reversed for the Volz serial-servo tests
-        )
-        for frame in sorted(vinfo_options["frames"].keys()):
-            self.start_subtest("Testing frame (%s)" % str(frame))
-            if frame in known_broken_frames:
-                self.progress("Skipping known-broken frame (%s)" %
-                              (known_broken_frames[frame]))
-                continue
-            frame_bits = vinfo_options["frames"][frame]
-            if frame_bits.get("external", False):
-                self.progress("Skipping external simulation")
-                continue
-            model = frame_bits.get("model", frame)
-            self.customise_SITL_commandline([], model=model, wipe=True)
-            if self.get_parameter('Q_TAILSIT_ENABLE'):
-                # tailsitter needs extra re-boot to pick up the rotated AHRS view
-                self.reboot_sitl()
-            rc_reversed = frame in rc_pitch_reversed_frames
-            self.context_push()
-            self.install_message_hook_context(vehicle_test_suite.TestSuite.FailFastHardGroundStrike(self, 10))
-            if self.get_parameter('Q_ENABLE'):
-                self.check_rc_input_direction_vtol(rc_pitch_reversed=rc_reversed)
-            else:
-                self.check_rc_input_direction_fixedwing(rc_pitch_reversed=rc_reversed)
-            self.context_pop()
-        # we deliberately do not land each frame (some aerobatic frames do
-        # not land cleanly, and the direction check does not need it) -
-        # customise_SITL_commandline restarts SITL for the next frame.  Do
-        # a final reset so the harness sees a disarmed vehicle at the end:
+        frame_bits = vinfo_options["frames"][frame]
+        model = frame_bits.get("model", frame)
+        self.customise_SITL_commandline([], model=model, wipe=True)
+        if self.get_parameter('Q_TAILSIT_ENABLE'):
+            # tailsitter needs extra re-boot to pick up the rotated AHRS view
+            self.reboot_sitl()
+        rc_reversed = frame in self.rc_pitch_reversed_frames
+        self.context_push()
+        self.install_message_hook_context(vehicle_test_suite.TestSuite.FailFastHardGroundStrike(self, 10))
+        if self.get_parameter('Q_ENABLE'):
+            self.check_rc_input_direction_vtol(rc_pitch_reversed=rc_reversed)
+        else:
+            self.check_rc_input_direction_fixedwing(rc_pitch_reversed=rc_reversed)
+        self.context_pop()
+        # we deliberately do not land (some aerobatic frames do not land
+        # cleanly, and the direction check does not need it); reset so the
+        # harness sees a disarmed vehicle at the end:
         self.reset_SITL_commandline()
 
     def check_rc_input_direction_fixedwing(self, rc_pitch_reversed=False):
@@ -6579,9 +6774,39 @@ return update()
         # Check tuned values, targets derived from running tests multiple times and taking average
         # Expect within 2%
         # Note that I is not checked directly, its value is derived from P, FF, and TCONST which are all checked.
-        self.assert_parameter_value_pct("RLL_RATE_P", 1.222702146, 2)
+        # RLL_RATE_P, like PTCH_RATE_P below, lands on a lattice rather
+        # than a continuum: AP_AutoTune raises P by *1.3 per cycle until
+        # it sees oscillation, so neighbouring solutions differ by
+        # exactly that factor and no percentage tolerance small enough
+        # to be useful can span two of them.  Observed: 1.223 (common),
+        # 1.223/1.3 = 0.941 where the tune stopped one raise short, and
+        # 1.223*1.3 = 1.590 where it took one raise more.  The 2%
+        # tolerance around each is unchanged, so a real regression still
+        # has to land on the lattice to pass.
+        acceptable_rll_rate_p = [1.222702146, 0.940540112, 1.589512790]
+        rll_rate_p = self.get_parameter("RLL_RATE_P")
+        if not any(abs(rll_rate_p - v) <= v * 0.02 for v in acceptable_rll_rate_p):
+            raise NotAchievedException("RLL_RATE_P=%f is not an expected value" % rll_rate_p)
+
         self.assert_parameter_value_pct("RLL_RATE_FF", 0.229291457, 2)
-        self.assert_parameter_value_pct("RLL_RATE_D", 0.070284024, 2)
+
+        # RLL_RATE_D lands on a lattice as well, but not the same one the P
+        # gains do.  AP_AutoTune raises D by *1.3 while it sees no
+        # oscillation and, once it does, lowers it a single time by *0.35
+        # and pins D_limit.  A --parallel=40 run reported 0.024599, which
+        # is 0.070284*0.35 to nine figures: one LOWER_D, not a tune which
+        # stopped early.  PTCH_RATE_D below is the same lattice - its five
+        # entries are the nominal, *1.3, /1.3, and the *0.35 of two of
+        # those.
+        #
+        # Only these two have been observed for roll.  The raise and the
+        # lowering compose, so more rungs exist, but they are left out
+        # until one is actually seen - a tune landing anywhere else should
+        # still fail rather than be waved through.
+        acceptable_rll_rate_d = [0.070284024, 0.024599408]
+        rll_rate_d = self.get_parameter("RLL_RATE_D")
+        if not any(abs(rll_rate_d - v) <= v * 0.02 for v in acceptable_rll_rate_d):
+            raise NotAchievedException("RLL_RATE_D=%f is not an expected value" % rll_rate_d)
 
         self.assert_parameter_value_pct("PTCH_RATE_FF", 0.503520715, 5)
 
@@ -6782,9 +7007,12 @@ return update()
         # Throw the catapult.
         self.set_servo(7, 2000)
 
-        # Wait until we're midway through the climb.
-        test_alt = 50
-        self.wait_altitude(test_alt, test_alt+2, relative=True)
+        # Wait until we're midway through the climb.  The window has to
+        # be wider than the distance the aircraft climbs between altitude
+        # samples or it steps straight over it, carries on to the 100m
+        # the mission asks for, and we report where it levelled off:
+        #     Failed to attain Altitude want 51.0, reached 99.692
+        self.wait_altitude(50, 80, relative=True)
 
         # Ensure that by then the aircraft still goes at max allowed throttle.
         target_throttle = 1000+10*(self.get_parameter("TKOFF_THR_MAX"))
@@ -6829,9 +7057,12 @@ return update()
         # Throw the catapult.
         self.set_servo(7, 2000)
 
-        # Wait until we're midway through the climb.
-        test_alt = 50
-        self.wait_altitude(test_alt, test_alt+2, relative=True)
+        # Wait until we're midway through the climb.  The window has to
+        # be wider than the distance the aircraft climbs between altitude
+        # samples or it steps straight over it, carries on to the 100m
+        # the mission asks for, and we report where it levelled off:
+        #     Failed to attain Altitude want 51.0, reached 99.692
+        self.wait_altitude(50, 80, relative=True)
 
         # Ensure that by then the aircraft still goes at max allowed throttle.
         target_throttle = 1000+10*(self.get_parameter("TKOFF_THR_MAX"))
@@ -6884,8 +7115,8 @@ return update()
         self.assert_servo_channel_range(3, target_throttle-10, target_throttle+10)
 
         # Ensure that after that the aircraft does not go full throttle anymore.
-        test_alt = 50
-        self.wait_altitude(test_alt, test_alt+2, relative=True)
+        # wide enough that the climb cannot step over it between samples
+        self.wait_altitude(50, 80, relative=True)
         w = vehicle_test_suite.WaitAndMaintainServoChannelValue(
             self,
             3,  # throttle
@@ -6941,8 +7172,8 @@ return update()
         self.assert_servo_channel_range(3, target_throttle-10, target_throttle+10)
 
         # Ensure that after that the aircraft still goes to maximum throttle.
-        test_alt = 50
-        self.wait_altitude(test_alt, test_alt+2, relative=True)
+        # wide enough that the climb cannot step over it between samples
+        self.wait_altitude(50, 80, relative=True)
         target_throttle = 1000+10*(self.get_parameter("TKOFF_THR_MAX"))
         self.assert_servo_channel_range(3, target_throttle-10, target_throttle+10)
 
@@ -7260,15 +7491,18 @@ return update()
         # Throw the catapult.
         self.set_servo(7, 2000)
 
-        # Check whether we're at max throttle below TKOFF_LVL_ALT.
-        test_alt = self.get_parameter("TKOFF_LVL_ALT")-10
-        self.wait_altitude(test_alt, test_alt+2, relative=True)
+        # Check whether we're at max throttle below TKOFF_LVL_ALT.  As
+        # wide a window as staying below it allows: two metres is
+        # narrower than the gap between altitude samples.
+        lvl_alt = self.get_parameter("TKOFF_LVL_ALT")
+        self.wait_altitude(lvl_alt-20, lvl_alt-10, relative=True)
         target_throttle = 1000+10*(self.get_parameter("TKOFF_THR_MAX"))
         self.assert_servo_channel_range(3, target_throttle-10, target_throttle+10)
 
-        # Check whether we're still at max throttle past TKOFF_LVL_ALT.
-        test_alt = self.get_parameter("TKOFF_LVL_ALT")+10
-        self.wait_altitude(test_alt, test_alt+2, relative=True)
+        # Check whether we're still at max throttle past TKOFF_LVL_ALT,
+        # again staying ten metres clear of it.
+        lvl_alt = self.get_parameter("TKOFF_LVL_ALT")
+        self.wait_altitude(lvl_alt+10, lvl_alt+30, relative=True)
         target_throttle = 1000+10*(self.get_parameter("TKOFF_THR_MAX"))
         self.assert_servo_channel_range(3, target_throttle-10, target_throttle+10)
 
@@ -7313,15 +7547,18 @@ return update()
         # Throw the catapult.
         self.set_servo(7, 2000)
 
-        # Check whether we're at max throttle below TKOFF_LVL_ALT.
-        test_alt = self.get_parameter("TKOFF_LVL_ALT")-10
-        self.wait_altitude(test_alt, test_alt+2, relative=True)
+        # Check whether we're at max throttle below TKOFF_LVL_ALT.  As
+        # wide a window as staying below it allows: two metres is
+        # narrower than the gap between altitude samples.
+        lvl_alt = self.get_parameter("TKOFF_LVL_ALT")
+        self.wait_altitude(lvl_alt-20, lvl_alt-10, relative=True)
         target_throttle = 1000+10*(self.get_parameter("TKOFF_THR_MAX"))
         self.assert_servo_channel_range(3, target_throttle-10, target_throttle+10)
 
-        # Check whether we've receded from max throttle past TKOFF_LVL_ALT.
-        test_alt = self.get_parameter("TKOFF_LVL_ALT")+10
-        self.wait_altitude(test_alt, test_alt+2, relative=True)
+        # Check whether we've receded from max throttle past
+        # TKOFF_LVL_ALT, staying ten metres clear of it.
+        lvl_alt = self.get_parameter("TKOFF_LVL_ALT")
+        self.wait_altitude(lvl_alt+10, lvl_alt+30, relative=True)
         thr_min = 1000+10*(self.get_parameter("TKOFF_THR_MIN"))-1
         thr_max = 1000+10*(self.get_parameter("TKOFF_THR_MAX"))-10
         self.assert_servo_channel_range(3, thr_min, thr_max)
@@ -7374,9 +7611,11 @@ return update()
         # altitude through to our takeoff altitude:
         expected_takeoff_throttle = 1000+10*self.get_parameter("TKOFF_THR_MAX")
 
-        # Check whether we're at max throttle below TKOFF_LVL_ALT.
-        test_alt = self.get_parameter("TKOFF_LVL_ALT")-10
-        self.wait_altitude(test_alt, test_alt+2, relative=True)
+        # Check whether we're at max throttle below TKOFF_LVL_ALT.  As
+        # wide a window as staying below it allows: two metres is
+        # narrower than the gap between altitude samples.
+        lvl_alt = self.get_parameter("TKOFF_LVL_ALT")
+        self.wait_altitude(lvl_alt-20, lvl_alt-10, relative=True)
         w = vehicle_test_suite.WaitAndMaintainServoChannelValue(
             self,
             3,  # throttle
@@ -7386,9 +7625,10 @@ return update()
         )
         w.run()
 
-        # Check whether we're still at max throttle past TKOFF_LVL_ALT.
-        test_alt = self.get_parameter("TKOFF_LVL_ALT")+10
-        self.wait_altitude(test_alt, test_alt+2, relative=True)
+        # Check whether we're still at max throttle past TKOFF_LVL_ALT,
+        # again staying ten metres clear of it.
+        lvl_alt = self.get_parameter("TKOFF_LVL_ALT")
+        self.wait_altitude(lvl_alt+10, lvl_alt+30, relative=True)
 
         w = vehicle_test_suite.WaitAndMaintainServoChannelValue(
             self,
@@ -7427,15 +7667,18 @@ return update()
         self.wait_ready_to_arm()
         self.arm_vehicle()
 
-        # Check whether we're at max throttle below TKOFF_LVL_ALT.
-        test_alt = self.get_parameter("TKOFF_LVL_ALT")-10
-        self.wait_altitude(test_alt, test_alt+2, relative=True)
+        # Check whether we're at max throttle below TKOFF_LVL_ALT.  As
+        # wide a window as staying below it allows: two metres is
+        # narrower than the gap between altitude samples.
+        lvl_alt = self.get_parameter("TKOFF_LVL_ALT")
+        self.wait_altitude(lvl_alt-20, lvl_alt-10, relative=True)
         target_throttle = 1000+10*(self.get_parameter("THR_MAX"))
         self.assert_servo_channel_range(3, target_throttle-10, target_throttle+10)
 
-        # Check whether we're still at max throttle past TKOFF_LVL_ALT.
-        test_alt = self.get_parameter("TKOFF_LVL_ALT")+10
-        self.wait_altitude(test_alt, test_alt+2, relative=True)
+        # Check whether we're still at max throttle past TKOFF_LVL_ALT,
+        # again staying ten metres clear of it.
+        lvl_alt = self.get_parameter("TKOFF_LVL_ALT")
+        self.wait_altitude(lvl_alt+10, lvl_alt+30, relative=True)
         target_throttle = 1000+10*(self.get_parameter("THR_MAX"))
         self.assert_servo_channel_range(3, target_throttle-10, target_throttle+10)
 
@@ -8549,8 +8792,10 @@ return update()
             raise NotAchievedException("Bad relative alt %.1f" % relalt)
 
         self.progress("Setting low accuracy, glitching GPS")
-        self.set_parameter("SIM_GPS1_ACC", 40)
-        self.set_parameter("SIM_GPS1_GLTCH_Z", -47)
+        self.set_parameters({
+            "SIM_GPS1_ACC": 40,
+            "SIM_GPS1_GLTCH_Z": -47,
+        })
 
         self.progress("Waiting 10s for height update")
         self.delay_sim_time(10, reason="GPS altitude to update")
@@ -8632,6 +8877,9 @@ return update()
             self.binary,
             'plane',
             self.generic_mission_filepath_for_filename("flaps.txt"),
+            # it flies a SITL of its own; without our instance it binds
+            # instance 0's ports and collides with whatever is there
+            '--instance', str(self.instance),
         ], checkfail=True)
         self.start_SITL()
         # run_mission.py flew a SITL of its own in this directory, so the
@@ -9666,12 +9914,29 @@ return update()
         settled_alt = self.get_altitude(relative=False)
 
         self.set_home(self.offset_location_up(home, 40))
+        # timeout budgets the whole check, so it has to cover both the
+        # ten seconds of held altitude and however long the first
+        # in-range sample takes to turn up - wait_and_maintain_range()
+        # only starts its window at that first sample.  timeout=11 left
+        # one second for it, which is not enough under load: a failing
+        # run got its first sample 1.04s in and timed out with the
+        # window at 9.96s, having reported every sample inside the band
+        # and an average of 604.76 - itself inside the band, which is
+        # the giveaway that the altitude was never the problem.  Beware
+        # the progress line while reading such a failure: it formats the
+        # window with one decimal, so 9.96 prints as "maintain=10.0/10.0"
+        # and looks like a satisfied check.
+        #
+        # The assertion is unchanged - any out-of-range sample still
+        # resets the window, so the vehicle must hold altitude for ten
+        # continuous seconds; only the allowance for getting started
+        # grows.
         self.wait_altitude(
             settled_alt-5,
             settled_alt+5,
             relative=False,
             minimum_duration=10,
-            timeout=10.1,
+            timeout=20,
         )
 
         self.disarm_vehicle(force=True)
@@ -15892,8 +16157,19 @@ return update, 200
         # Ensure we go back through this loiter point
         self.wait_distance_to_waypoint(3, distance_min=90, distance_max=110, timeout=90) # North West Loiter
 
-        self.wait_distance_to_waypoint(5, distance_min=10, distance_max=20, timeout=90)  # South West Waypoint
-        self.wait_distance_to_waypoint(6, distance_min=10, distance_max=20, timeout=90)  # South East Waypoint
+        # a banded distance wait can miss a fast flyby: a leaked 1Hz
+        # position stream put ~22m between samples through this
+        # waypoint's 10m-wide acceptance band.  Pin the stream rate and
+        # track the closest approach continuously instead:
+        self.context_set_message_rate_hz(mavutil.mavlink.MAVLINK_MSG_ID_GLOBAL_POSITION_INT, 10)
+        # the bound reflects what the firmware guarantees: waypoints
+        # are accepted within WP_RADIUS (default 90m) with L1 corner
+        # anticipation; measured closest approaches span 12-52m
+        # depending on the loiter-exit geometry.  A mission which
+        # skips or instantly-accepts these waypoints misses them by
+        # many hundreds of metres:
+        self.wait_mission_waypoint_passed_within(5, 100, timeout=90)  # South West Waypoint
+        self.wait_mission_waypoint_passed_within(6, 100, timeout=90)  # South East Waypoint
 
         self.fly_home_land_and_disarm()
 
@@ -15998,8 +16274,10 @@ return update, 200
         self.wait_text("clear: Scaling spd", check_context=True)
 
         self.start_subsubtest("ArmCk: FOLL_SYSID must be set if FOLL_ENABLE = 1")
-        self.set_parameter("FOLL_ENABLE", 1)
-        self.set_parameter("FOLL_OFS_X", 10)
+        self.set_parameters({
+            "FOLL_ENABLE": 1,
+            "FOLL_OFS_X": 10,
+        })
         self.assert_prearm_failure("FOLL_SYSID not set", other_prearm_failures_fatal=False)
         self.set_parameter("FOLL_SYSID", 3)
         self.wait_text("clear: FOLL_SYSID not set", check_context=True)
@@ -16057,11 +16335,15 @@ return update, 200
         self.set_parameter("AIRSPEED_MIN", 10)
         self.wait_text("clear: stall < min", check_context=True)
         self.start_subsubtest("ArmCk: AIRSPEED cruise > max")
-        self.set_parameter("AIRSPEED_CRUISE", 40)
-        self.set_parameter("SCALING_SPEED", 40)
+        self.set_parameters({
+            "AIRSPEED_CRUISE": 40,
+            "SCALING_SPEED": 40,
+        })
         self.assert_prearm_failure("ArmCk: fail: stall < min", other_prearm_failures_fatal=False)
-        self.set_parameter("AIRSPEED_CRUISE", 22)
-        self.set_parameter("SCALING_SPEED", 22)
+        self.set_parameters({
+            "AIRSPEED_CRUISE": 22,
+            "SCALING_SPEED": 22,
+        })
         self.wait_text("clear: stall < min", check_context=True)
 
         self.start_subsubtest("ArmCk: AIRSPEED_MIN must be > AIRSPEED_STALL")
@@ -17845,6 +18127,7 @@ return update, 200
             self.TerrainLoiterToCircle,
             self.EK3HeightDatumResetFlushesBuffers,
             self.DeadreckoningNoAirSpeed,
+            self.DefaultAirspeedWindEstimate,
         ])
         return ret
 
@@ -17854,6 +18137,7 @@ return update, 200
             self.TestRCRelay,
             self.ThrottleFailsafe,
             self.NeedEKFToArm,
+            self.EKFPosHorizRelStaleAfterFlight,
             self.SoaringClimbRate,
             self.TestAutoSpeedFlaps,
             self.DO_REPOSITION,
@@ -17892,8 +18176,6 @@ return update, 200
             self.DCMFallbackAirspeedSensor,
             self.RTL_CLIMB_MIN,
             self.SmartBattery,
-            self.FlyEachFrame,
-            self.FlyEachFrameRCInput,
             self.RCDisableAirspeedUse,
             self.AHRS2NoSecondaryEstimate,
             self.LandingDrift,
@@ -18040,7 +18322,7 @@ return update, 200
             self.PID_TUNING_axes,
             self.CustomController,
             self.MissionItemTypes,
-        ] + self.AHRSTrimTests())
+        ] + self.AHRSTrimTests() + self.FlyEachFrameTests() + self.FlyEachFrameRCInputTests())
         return ret
 
     def UTMGlobalPositionWaypoint(self):
@@ -18135,6 +18417,11 @@ return update, 200
         # -- exactly the post-reset transient this test is meant to
         # rule out.  Reboot so the SITL aircraft is reliably on the
         # ground at the start of the test.
+        # update_calibration() sets the ground pressure from a single
+        # sample, which carries up to +/-SIM_BARO_RND of height noise -
+        # twice this test's threshold.  Null it so what is measured is the
+        # buffer flush and not a noise draw.
+        self.set_parameter("SIM_BARO_RND", 0)
         self.reboot_sitl()
         # this test never arms, so its boot only produces an onboard
         # log if disarmed logging is enabled.  LOG_DISARMED=1 is only a
@@ -18422,6 +18709,10 @@ return update, 200
             ret["MAVFTPCrcCompareMAVProxy"] = "needs a MAVProxy which has the ftp crclocal and crccmp commands; see https://github.com/ArduPilot/MAVProxy"  # noqa:E501
         if sys.platform == "darwin":
             ret["PPPPeriph"] = "PPP under SITL is unverified on macOS"
+        for (frame, reason) in self.fly_each_frame_known_broken.items():
+            ret["FlyFrame_%s" % frame] = reason
+        for (frame, reason) in self.fly_each_frame_rc_input_known_broken.items():
+            ret["FlyFrameRCInput_%s" % frame] = reason
         return ret
 
 

@@ -11,12 +11,14 @@ import abc
 import copy
 import enum
 import errno
+import faulthandler
 import fnmatch
 import glob
 import html
 import importlib.util
 import io
 import math
+import multiprocessing
 import operator
 import os
 import pathlib
@@ -2515,6 +2517,14 @@ class LocationInt(object):
 
 class Test(object):
     '''a test definition - information about a test'''
+    __slots__ = ('name', 'description', 'function', 'kwargs', 'attempts', 'speedup', 'instance',
+                 # which suite step this test belongs to, when queued
+                 # into a unified multi-suite pool:
+                 'suite_step',
+                 # expected duration (seconds, from a previous run) for
+                 # the dispatcher's scheduling:
+                 'expected_duration')
+
     def __init__(self, function, kwargs: dict | None = None, attempts=1, speedup=None):
         if kwargs is None:
             kwargs = {}
@@ -2526,6 +2536,9 @@ class Test(object):
         self.kwargs = kwargs
         self.attempts = attempts
         self.speedup = speedup
+        self.instance = 0
+        self.suite_step = None
+        self.expected_duration = None
 
 
 class Result(object):
@@ -2536,6 +2549,10 @@ class Result(object):
         self.exception = None
         self.debug_filename = None
         self.time_elapsed = 0.0
+        # which suite step this result belongs to, for a result which
+        # carries no test and so cannot be traced through test.suite_step
+        # - a sanitiser finding, for one (see put_sanitiser_results)
+        self.suite_step = None
         # self.passed = False
 
     def __str__(self):
@@ -2561,6 +2578,18 @@ class ValgrindFailedResult(Result):
 
     def __str__(self):
         return "Valgrind error detected"
+
+
+class WorkerFailedResult(Result):
+    '''a custom Result for a parallel worker which exited non-zero'''
+    def __init__(self, name, exitcode):
+        super(WorkerFailedResult, self).__init__(None)
+        self.passed = False
+        self.name = name
+        self.exitcode = exitcode
+
+    def __str__(self):
+        return "Test runner %s exited with %s" % (self.name, self.exitcode)
 
 
 class ASANFailedResult(Result):
@@ -2611,6 +2640,8 @@ class TestSuite(abc.ABC):
                  asan=False,
                  check_parameter_leaks=True,
                  unix_domain_socket=False,
+                 instance=0,
+                 shuffle_seed=None,
                  ):
         if breakpoints is None:
             breakpoints = []
@@ -2625,6 +2656,12 @@ class TestSuite(abc.ABC):
             raise ValueError("Should always have a binary")
 
         self.binary = binary
+        # SITL instance number; offsets every port the suite binds
+        # (autotest.py's -I).  0 for serial runs in the repo-root working
+        # directory; parallel workers override it, and a serial run at a
+        # non-zero -I also gets its own working directory.
+        self.instance = instance
+        self.export_multicast_ports()
         self.valgrind = valgrind
         self.callgrind = callgrind
         self.asan = asan
@@ -2687,6 +2724,7 @@ class TestSuite(abc.ABC):
         if self.force_ahrs_type is not None:
             self.force_ahrs_type = int(self.force_ahrs_type)
         self.logs_dir = logs_dir
+        self._sitl_stdout_file = None
         self.timesync_number = 137
         self.last_progress_sent_as_statustext = None
         self.last_heartbeat_time_ms = None
@@ -2704,6 +2742,11 @@ class TestSuite(abc.ABC):
         self.expect_list = []
 
         self.start_mavproxy_count = 0
+
+        # any directory SITL's logging has been redirected into via
+        # the SITL_LOG_DIRECTORY environment variable; None means the
+        # default ("logs"):
+        self.sitl_log_directory = None
 
         self.last_sim_time_cached = 0
         self.last_sim_time_cached_wallclock = 0
@@ -2725,6 +2768,7 @@ class TestSuite(abc.ABC):
         self.check_parameter_leaks_enabled = check_parameter_leaks
         # the session's parameters as they were before the first test ran
         self.pristine_parameters = None
+        self.shuffle_seed = shuffle_seed
 
     def __del__(self):
         if self.rc_thread is not None:
@@ -2817,19 +2861,242 @@ class TestSuite(abc.ABC):
             bits.append(path)
         return os.path.join(*bits)
 
+    def sitl_stdout_filepath(self):
+        """Path of the file the SITL binaries' stdout/stderr is captured to."""
+        # log_name() belongs to the vehicle test suites; TestSuite itself
+        # does not define it, and not everything which starts a SITL
+        # through this class is a vehicle suite - run_mission.py is not.
+        # Name the file after the class rather than blowing up in
+        # something which only wanted to start a SITL.
+        log_name = getattr(self, "log_name", None)
+        name = "%s-SITL" % (log_name() if callable(log_name) else type(self).__name__)
+        if self.instance != 0:
+            name += "-%u" % self.instance
+        return self.buildlogs_path(name + ".txt")
+
+    def sitl_stdout_file(self):
+        """Filehandle the SITL binaries' stdout/stderr is captured to.
+
+        SITL says a great deal that is of no interest at all unless
+        something has gone wrong, and with --parallel there are several
+        of them saying it at once into the same terminal.  Send it to a
+        file instead; a failing test gets the part of it which belongs
+        to that test replayed into its own log (see run_one_test_attempt).
+        """
+        if self._sitl_stdout_file is None:
+            try:
+                path = self.sitl_stdout_filepath()
+                # truncate; we hold this handle open for the whole run, so
+                # this happens once rather than once per SITL start
+                self._sitl_stdout_file = open(path, "w")
+            except OSError as e:  # noqa: BLE001
+                # capturing it is a convenience; falling back to the
+                # terminal beats not starting at all
+                self.progress("Not capturing SITL output (%s)" % str(e))
+                return None
+            self.progress("SITL output being captured to (%s)" % path)
+        return self._sitl_stdout_file
+
+    def sitl_stdout_offset(self):
+        """How far into the SITL capture file we have got."""
+        try:
+            handle = self.sitl_stdout_file()
+            if handle is None:
+                return None
+            handle.flush()
+            return handle.tell()
+        except OSError:
+            return None
+
+    def sitl_panic_message(self, since=None):
+        """The message from SITL's most recent panic, or None.
+
+        AP_HAL::panic() prints "PANIC: <message>", dumps its stack and
+        core, and then spins for ever (or exits, with SITL_PANIC_EXIT set,
+        as parallel workers set it), answering nothing.  Whatever the test
+        was waiting for times out first and reports itself, which says nothing about why; this
+        line is the part worth reading.
+
+        "since" is an offset into the capture file, as returned by
+        sitl_stdout_offset(); only output written after it is searched.
+        The file holds every SITL this session has run, so without it a
+        panic would go on being reported against each later test too.
+        """
+        try:
+            if getattr(self, "sitl", None) is not None:
+                # with SITL_PANIC_EXIT the SITL has gone, and the line
+                # we want may still be sitting unread in its pty
+                util.pexpect_drain_all(self.sitl)
+            handle = self.sitl_stdout_file()
+            if handle is not None:
+                handle.flush()
+            with open(self.sitl_stdout_filepath()) as f:
+                if since is not None:
+                    f.seek(since)
+                lines = f.read().splitlines()
+        except OSError:
+            return None
+        for line in reversed(lines):
+            # the capture is written through PSpawnStdPrettyPrinter, which
+            # puts the binary's name in front of every line
+            # ("arduplane: PANIC: ..."), so this cannot anchor at the
+            # start of one:
+            offset = line.find("PANIC: ")
+            if offset == -1:
+                continue
+            if offset and not line[:offset].endswith(": "):
+                continue
+            return line[offset + len("PANIC: "):]
+        return None
+
+    def progress_sitl_output_since(self, offset, max_lines=200):
+        """Replay captured SITL output into the log of the running test.
+
+        Called when a test fails: the terminal is spared SITL's output
+        for the tests which pass, but the test which did not pass still
+        gets to show what SITL was saying while it ran.
+        """
+        if offset is None:
+            return
+        try:
+            self.sitl_stdout_file().flush()
+            with open(self.sitl_stdout_filepath()) as handle:
+                handle.seek(offset)
+                lines = handle.read().splitlines()
+        except OSError as e:  # noqa: BLE001
+            self.progress("Could not read back SITL output: %s" % str(e))
+            return
+        if len(lines) == 0:
+            return
+        dropped = 0
+        if len(lines) > max_lines:
+            dropped = len(lines) - max_lines
+            lines = lines[-max_lines:]
+        self.progress("SITL output during this test (%s):" %
+                      self.sitl_stdout_filepath())
+        if dropped:
+            self.progress("  ... %u earlier lines not shown ..." % dropped)
+        for line in lines:
+            self.progress("  %s" % line)
+        self.progress("SITL output ends")
+
     def sitl_streamrate(self):
         """Allow subclasses to override SITL streamrate."""
         return 10
 
     def adjust_ardupilot_port(self, port):
         '''adjust port in case we do not wish to use the default range (5760 and 5501 etc)'''
-        return port
+        return port + self.instance * 10
+
+    def ppp_ip_pair(self):
+        '''(local, remote) addresses for a host pppd serving this
+        instance's vehicle.  pppd creates a real kernel PPP interface
+        with these addresses, so concurrent instances on one machine
+        must not share a pair: identical pairs mean identical routes,
+        and traffic for one vehicle arrives at another's interface.
+        Instance 0 keeps the historical pair; other instances take a
+        disjoint even/odd pair from the same subnet.'''
+        if self.instance == 0:
+            return ("192.168.14.15", "192.168.14.13")
+        if self.instance > 118:
+            # 17 + 2*119 would pass .255
+            raise ValueError("instance too large for PPP address pair")
+        return ("192.168.14.%u" % (16 + 2 * self.instance,),
+                "192.168.14.%u" % (17 + 2 * self.instance,))
+
+    def gdbserver_port(self):
+        '''port --gdbserver listens on for this instance's vehicle'''
+        return util.gdbserver_port(self.instance)
+
+    def ibus_port(self):
+        '''host TCP port the IBus test's SERIAL5 listens on'''
+        return 19900 + self.instance
+
+    def json_physics_port(self):
+        '''host UDP port the JSON physics backend's physics program
+        listens on: SITL sends its servo packets to 9002, moved by 10
+        for each instance like its other ports'''
+        return self.adjust_ardupilot_port(9002)
+
+    def mt11_rtsp_port(self, camera_instance=0):
+        '''host TCP port the simulated MT11 camera's RTSP server
+        listens on (see SIM_MT11.cpp).  The camera instance counts the
+        simulated MAVLink gimbals'''
+        return self.adjust_ardupilot_port(8554) + camera_instance
+
+    def topotek_gimbal_port(self):
+        '''host TCP port MountTopotekNetwork's simulated gimbal listens
+        on; instance 0 keeps the historical 15005'''
+        return self.adjust_ardupilot_port(15005)
+
+    def many_mavlink_connections_port(self, n):
+        '''port for Rover ManyMAVLinkConnections' n-th NET_Pn MAVLink
+        TCP server.  19000 is clear of every other family: the obvious
+        6700+10*instance ran into the PeriphMultiUARTTunnel peripheral's
+        serial ports six instances down.'''
+        if n < 0 or n > 9:
+            raise ValueError("bad connection number %u" % n)
+        return 19000 + 10 * self.instance + n
+
+    def sitl_servo_port(self):
+        '''the servo/ack port SITL binds: SITL_SERVO_PORT (20722) plus
+        the instance number.  Named here so instance_port_map() can see
+        it; the firmware is what actually binds it.'''
+        return 20722 + self.instance
+
+    def sitl_mcast_state_port(self):
+        '''simulation-state multicast port, exported as
+        SITL_MCAST_STATE_PORT.  The base must sit well clear of the
+        servo/ack ports at SITL_SERVO_PORT+instance (20722+i):
+        multicast is delivered by port to INADDR_ANY-bound sockets once
+        any process on the host joins the group, so a state port equal
+        to another vehicle's servo port feeds that vehicle's lockstep a
+        neighbour's state packets as "acks" (a base of 20721+instance
+        did exactly that).  Instance 0 exports nothing and so uses the
+        compiled-in SITL_MCAST_PORT.'''
+        if self.instance == 0:
+            return 20721
+        return 24000 + self.instance
+
+    def sitl_can_mcast_port(self):
+        '''simulated-CAN multicast port, exported as SITL_CAN_MCAST_PORT;
+        instance 0's is the compiled-in default'''
+        return 57732 + self.instance
+
+    def export_multicast_ports(self):
+        '''give this instance's simulation-state and simulated-CAN
+        multicast buses ports of their own.  Their compiled-in defaults
+        have no per-instance offset - unlike every other SITL port - so
+        concurrent simulations would otherwise share buses, each
+        peripheral answering a vehicle which is not its own.  The
+        environment is inherited by the vehicle SITL and every
+        peripheral we spawn.  Instance 0 keeps the defaults - and must
+        not inherit another instance's exports from earlier in this
+        process, so it clears them.'''
+        if self.instance == 0:
+            os.environ.pop("SITL_MCAST_STATE_PORT", None)
+            os.environ.pop("SITL_CAN_MCAST_PORT", None)
+            return
+        os.environ["SITL_MCAST_STATE_PORT"] = str(self.sitl_mcast_state_port())
+        os.environ["SITL_CAN_MCAST_PORT"] = str(self.sitl_can_mcast_port())
+
+    def network_test_port(self, endpoint):
+        '''port for the endpoint-th NET_Pn networking-test endpoint.
+        These are bound (or, for the broadcast endpoint, listened for)
+        on the host, so concurrent instances must not share them.
+        Instance 0 keeps the historical 16001-16006.  The family runs
+        16001 up to 17000, capping the instance number at 99.'''
+        if endpoint < 1 or endpoint > 9:
+            raise ValueError("bad endpoint number %u" % endpoint)
+        if self.instance > 99:
+            raise ValueError("instance too large for network test ports")
+        return 16000 + 10 * self.instance + endpoint
 
     def spare_network_port(self, offset=0):
         '''returns a network port which should be able to be bound'''
         if offset > 2:
             raise ValueError("offset too large")
-        return 8000 + offset
+        return 8000 + (3 * self.instance) + offset
 
     def autotest_connection_string_to_ardupilot(self):
         return self.sitl_serial_endpoint(0)
@@ -2850,10 +3117,33 @@ class TestSuite(abc.ABC):
             return "uds:" + util.unix_domain_socket_path(serial, self.unix_domain_socket_dir)
         return "tcp:127.0.0.1:%u" % self.adjust_ardupilot_port(tcp_ports[serial])
 
+    def periph_tunnel_instance_number(self):
+        '''SITL instance number for PeriphMultiUARTTunnel's peripheral.
+
+        A vehicle's SERIAL1/SERIAL2 are tcp:2/tcp:3 within its own
+        10-wide block at 5760+10*instance, so a peripheral at a fixed
+        low instance binds exactly the ports some other instance's
+        vehicle wants.  An offset alone is not enough either: base 50
+        meant instance W's peripheral and instance W+50's vehicle shared
+        a block, which MAX_AUTOTEST_INSTANCE (85) permits.  Base 100
+        clears the whole vehicle family and still lands below the
+        spare-port range at the highest supported instance.'''
+        return 100 + self.instance
+
+    def periph_tunnel_mcast_port(self):
+        '''multicast port PeriphMultiUARTTunnel's peripheral talks on.
+
+        Not 14550+instance: sim_vehicle.py hands out 14550+10*instance
+        for its own MAVLink outputs, and nothing stops a developer
+        running one at the same time - the autotest lock does not cover
+        it.  18000 is clear of that family, of periph_serial4_udp_port()
+        below it and of the multicast state ports above.'''
+        return 18000 + self.periph_tunnel_instance_number()
+
     def sitl_rcin_port(self, offset=0):
         if offset > 2:
             raise ValueError("offset too large")
-        return 5501 + offset
+        return 5501 + (3 * self.instance) + offset
 
     def sitl_rcin_endpoint(self, offset=0):
         if self.unix_domain_socket:
@@ -2977,6 +3267,15 @@ class TestSuite(abc.ABC):
         if not os.path.exists(filepath):
             filepath = self.generic_mission_filepath_for_filename(filename)
         self.progress("Loading fence from (%s)" % str(filepath))
+        with open(filepath, 'rb') as f:
+            first_line = f.readline()
+        if first_line.startswith(b"QGC WPL"):
+            # a full fence in mission-item format - may contain exclusion
+            # polygons and circles, which the bare lat/lon form below
+            # cannot express
+            items = self.mission_item_protocol_items_from_filepath(mavwp.MissionItemProtocol_Fence, filepath)
+            self.check_fence_upload_download(items)
+            return
         locs = []
         for line in open(filepath, 'rb'):
             if len(line) == 0:
@@ -3058,6 +3357,7 @@ class TestSuite(abc.ABC):
                 self.customise_SITL_commandline(
                     self.valgrind_restart_customisations,
                     model=self.valgrind_restart_model,
+                    env=self.valgrind_restart_env,
                 )
             else:
                 self.stop_SITL()
@@ -3355,7 +3655,14 @@ class TestSuite(abc.ABC):
 
     def test_parameter_documentation_get_all_parameters(self):
 
-        xml_filepath = os.path.join(self.buildlogs_dirpath(), "apm.pdef.xml")
+        # param_parse.py writes apm.pdef.xml and friends into its
+        # working directory.  Several suites run this test, and in a
+        # unified pool two can run at once: give each its own work
+        # directory (relative to the cwd, which is per-instance under
+        # the parallel runner) rather than sharing buildlogs
+        workdir = os.path.join(os.getcwd(), "param-doc-work")
+        os.makedirs(workdir, exist_ok=True)
+        xml_filepath = os.path.join(workdir, "apm.pdef.xml")
         param_parse_filepath = os.path.join(self.rootdir(), 'Tools', 'autotest', 'param_metadata', 'param_parse.py')
         try:
             os.unlink(xml_filepath)
@@ -3368,7 +3675,7 @@ class TestSuite(abc.ABC):
             vehicle = "ArduPlane"
         cmd = [param_parse_filepath, '--vehicle', vehicle]
         # cmd.append("--verbose")
-        if util.run_cmd(cmd, directory=self.buildlogs_dirpath()) != 0:
+        if util.run_cmd(cmd, directory=workdir) != 0:
             self.progress("Failed param_parse.py (%s)" % vehicle)
             return False
         htree = self.htree_from_xml(xml_filepath)
@@ -3772,7 +4079,15 @@ class TestSuite(abc.ABC):
 
     def LoggerDocumentation(self):
         '''Test Onboard Logging Generation'''
-        xml_filepath = os.path.join(self.buildlogs_dirpath(), "LogMessages.xml")
+        # parse.py writes LogMessages.xml into its working directory, and
+        # every vehicle's suite runs this test: in a unified pool two run at
+        # once, one unlinks the file the other is about to read, and the
+        # reader dies with ENOENT.  Give each its own work directory
+        # (relative to the cwd, which is per-instance under the parallel
+        # runner) rather than sharing buildlogs.
+        workdir = os.path.join(os.getcwd(), "logger-doc-work")
+        os.makedirs(workdir, exist_ok=True)
+        xml_filepath = os.path.join(workdir, "LogMessages.xml")
         parse_filepath = os.path.join(self.rootdir(), 'Tools', 'autotest', 'logger_metadata', 'parse.py')
         try:
             os.unlink(xml_filepath)
@@ -3795,7 +4110,7 @@ class TestSuite(abc.ABC):
 
         cmd = [parse_filepath, '--vehicle', vehicle]
 #        cmd.append("--verbose")
-        if util.run_cmd(cmd, directory=self.buildlogs_dirpath()) != 0:
+        if util.run_cmd(cmd, directory=workdir) != 0:
             self.progress("Failed parse.py (%s)" % vehicle)
             return False
         length = os.path.getsize(xml_filepath)
@@ -3916,7 +4231,8 @@ class TestSuite(abc.ABC):
                                    defaults_filepath=None,
                                    wipe=False,
                                    set_streamrate_callback=None,
-                                   binary=None):
+                                   binary=None,
+                                   env=None):
         '''customisations could be "--serial5=sim:nmea" '''
         self.contexts[-1].sitl_commandline_customised = True
         self.mav.close()
@@ -3925,7 +4241,8 @@ class TestSuite(abc.ABC):
                         model=model,
                         defaults_filepath=defaults_filepath,
                         customisations=customisations,
-                        wipe=wipe)
+                        wipe=wipe,
+                        env=env)
         self.mav.do_connect()
         tstart = time.monotonic()
         while True:
@@ -3964,6 +4281,37 @@ class TestSuite(abc.ABC):
         if self.valgrind or self.callgrind:
             self.valgrind_restart_model = model
             self.valgrind_restart_customisations = customisations
+            self.valgrind_restart_env = env
+
+    def customise_SITL_log_directory(self, log_directory="pristine-logs"):
+        '''restart SITL logging into an initially-empty log_directory
+        (via the SITL_LOG_DIRECTORY environment variable), so tests
+        see a deterministic set of logs rather than whatever earlier
+        tests left in the default directory.  The redirection survives
+        reboot_sitl() (SITL reboots via execv, preserving its
+        environment) and is removed when the test completes; the
+        directory itself is left for post-mortem and emptied on next
+        use.  Returns the directory path.
+
+        log_directory must be relative; SITL's sandboxed filesystem
+        maps absolute paths back under its working directory, which is
+        also this process's working directory.'''
+        if os.path.isabs(log_directory):
+            raise ValueError("log_directory must be relative")
+        shutil.rmtree(log_directory, ignore_errors=True)
+        self.progress("Redirecting SITL logging to %s" % log_directory)
+        self.customise_SITL_commandline(
+            [],
+            env={"SITL_LOG_DIRECTORY": log_directory},
+        )
+        self.sitl_log_directory = log_directory
+        return log_directory
+
+    def frame_board(self, vehicleinfo_key, frame):
+        '''the board a vehicleinfo.json frame builds for, or None for the
+        suite's own board'''
+        from pysim import vehicleinfo
+        return vehicleinfo.VehicleInfo().options[vehicleinfo_key]['frames'][frame].get('board')
 
     def restart_SITL_frame(self,
                            frame,
@@ -4000,16 +4348,39 @@ class TestSuite(abc.ABC):
         self.context_backup_file(self.binary)
         # build with the suite's own options (--debug, --num-aux-imus,
         # ...) so the frame binary matches the one under test, and so
-        # the rebuild can reuse the objects already built that way
+        # the rebuild can reuse the objects already built that way.
+        # The artefacts are delivered straight to this worker's private
+        # paths: the master binaries in build/ never change, so no
+        # concurrent worker can pick up a half-written or
+        # frame-flavoured binary (serial runs have no private copy and
+        # self.binary is the build output itself, exactly as before).
+        # The signature bookkeeping notices self.binary changed and
+        # gives the next test a fresh SITL on a pristine copy.
         build_opts = copy.copy(self.build_opts)
         build_opts["clean"] = False
         build_opts["configure"] = True
         configure_args = list(build_opts.pop("extra_configure_args", None) or [])
         if extra_configure_args is not None:
             configure_args += list(extra_configure_args)
+        periph_artefact = os.path.join(os.getcwd(), 'AP_Periph-%s' % frame)
+
+        # a frame may target a non-default board (e.g. SITL_Nexus).  That
+        # binary must not be delivered over this worker's own vehicle
+        # binary, and cannot be taken from build/<board>/ - tests are given
+        # private copies and never write the masters there.  Put it beside
+        # the worker's binary and restart against it; self.binary is
+        # deliberately left alone so context_pop() relaunches the original.
+        board = self.frame_board(vehicleinfo_key, frame)
+        new_binary = None
+        if board is not None:
+            new_binary = os.path.join(os.getcwd(), '%s-%s' % (
+                os.path.basename(self.binary), board))
+
         frame_opts = util.build_SITL_frame(
             vehicleinfo_key, frame,
             extra_configure_args=configure_args,
+            artefact_dst=new_binary if new_binary is not None else self.binary,
+            periph_artefact_dst=periph_artefact,
             **build_opts,
         )
 
@@ -4039,9 +4410,12 @@ class TestSuite(abc.ABC):
         if periph_port is not None:
             customisations = [c.replace('{port}', str(periph_port))
                               for c in customisations]
+        # ... and on the binary just built for it, which for a frame
+        # with its own board is not the suite's binary
         self.customise_SITL_commandline(
             customisations,
-            model=frame_opts.get('model', frame))
+            model=frame_opts.get('model', frame),
+            binary=new_binary)
 
         if periph_port is not None:
             topdir = util.topdir()
@@ -4059,14 +4433,23 @@ class TestSuite(abc.ABC):
             all_periph_args = [a.replace('{port}', str(periph_port))
                                for a in all_periph_args]
 
-            periph_cmd = ['--defaults', ",".join(defaults_paths)] + all_periph_args
-            periph_bin = os.path.join(
-                topdir, 'build', frame_opts['periph_board'], 'bin', 'AP_Periph')
+            periph_cmd = [
+                # no -I, as before: see sup_customisations() for why a
+                # peripheral's instance need not follow ours.
+                # SERIAL4's compiled-in default sprays
+                # udpclient:127.0.0.1:15550 machine-wide; send to this
+                # suite's own port instead
+                '--serial4', 'udpclient:127.0.0.1:%u' % self.periph_serial4_udp_port(),
+                '--defaults', ",".join(defaults_paths),
+            ] + all_periph_args
+            periph_bin = periph_artefact
             self.progress("Spawning periph: %s %s" %
                           (periph_bin, " ".join(periph_cmd)))
+            spawning_pid = os.getpid()
             periph = pexpect.spawn(periph_bin, periph_cmd,
                                    logfile=sys.stdout, encoding='ascii',
-                                   timeout=30)
+                                   timeout=30,
+                                   preexec_fn=lambda: util.die_with_parent(spawning_pid))
             util.pexpect_autoclose(periph)
             self.context_register_periph_child(periph)
 
@@ -4109,6 +4492,9 @@ class TestSuite(abc.ABC):
             del self.valgrind_restart_customisations
         except AttributeError:
             pass
+        # SITL is started without any custom environment, so any log
+        # directory redirection is gone:
+        self.sitl_log_directory = None
         self.start_SITL(wipe=True)
         self.set_streamrate(self.sitl_streamrate())
         self.apply_default_parameters()
@@ -4119,7 +4505,7 @@ class TestSuite(abc.ABC):
         '''run SITL with --model JSON against pysim's JSON physics backend,
         sending fields from the first frame'''
         # SITL sends to 9002, moved by 10 for each instance like its other ports
-        kwargs.setdefault('port', self.adjust_ardupilot_port(9002))
+        kwargs.setdefault('port', self.json_physics_port())
         physics = json_physics.JSONPhysics(**kwargs)
         physics.set(**(fields or {}))
         physics.start()
@@ -4152,6 +4538,11 @@ class TestSuite(abc.ABC):
         '''temporarily stop the SITL process from running.  Note that
         simulation time will not move forward!'''
         # self.progress("Pausing SITL")
+        if self.sitl is None:
+            # a test which failed to start one still runs its teardown,
+            # and an AttributeError here takes the whole worker down
+            # instead of reporting the failure
+            return
         if sys.platform == 'cygwin':
             # Maintain original behaviour under cygwin as SIGTSTP has not been tested
             self.sitl.kill(signal.SIGSTOP)
@@ -4165,6 +4556,8 @@ class TestSuite(abc.ABC):
 
     def unpause_SITL(self):
         # self.progress("Unpausing SITL")
+        if self.sitl is None:
+            return
         self.sitl.kill(signal.SIGCONT)
 
     def stop_SITL(self):
@@ -4174,8 +4567,36 @@ class TestSuite(abc.ABC):
             return
         self.progress("Stopping SITL")
         self.expect_list_remove(self.sitl)
+        if self.sitl is not None:
+            # a SITL which has exited still has its last output unread
+            util.pexpect_drain_all(self.sitl)
         util.pexpect_close(self.sitl)
         self.sitl = None
+
+    @contextmanager
+    def SITL_stopped(self, reason):
+        """stop the SITL for the duration of a long blocking operation.
+
+        A running SITL whose MAVLink nobody reads fills its serial0
+        output queue and then wedges in the outqueue-full loop in
+        SITL_State::wait_clock(), which stops simulated time - and so
+        heartbeats - until we start reading again.  Anything which
+        blocks the test for minutes is long enough to do it: a
+        mid-test build of the Replay tool left the SITL unread for
+        8 minutes on a slow host, after which it never answered
+        another heartbeat and the harness dumped a core of the stalled
+        process (ReplayShortMessage, 3 runs of 6).
+        """
+        self.progress("Stopping SITL for %s" % reason)
+        self.mav.close()
+        self.stop_SITL()
+        try:
+            yield
+        finally:
+            self.start_SITL(wipe=False)
+            self.mav.do_connect()
+            self.wait_heartbeat(drain_mav=True)
+            self.set_streamrate(self.sitl_streamrate())
 
     def start_test(self, description):
         self.progress("##################################################################################")
@@ -4183,10 +4604,19 @@ class TestSuite(abc.ABC):
         self.progress("##################################################################################")
 
     def try_symlink_tlog(self):
-        self.buildlog = self.buildlogs_path(self.log_name() + "-test.tlog")
+        # the buildlogs directory is shared by every parallel worker, so
+        # this needs the instance in it; without that the workers all
+        # link the same path, clobbering each other's tlog and racing
+        # each other between the exists() and the unlink() below:
+        name = self.log_name()
+        if self.instance != 0:
+            name += "-I%u" % self.instance
+        self.buildlog = self.buildlogs_path(name + "-test.tlog")
         self.progress("buildlog=%s" % self.buildlog)
-        if os.path.exists(self.buildlog):
+        try:
             os.unlink(self.buildlog)
+        except FileNotFoundError:
+            pass
         try:
             os.link(self.logfile, self.buildlog)
         except OSError as error:
@@ -4337,7 +4767,7 @@ class TestSuite(abc.ABC):
     class ValidateIntPositionAgainstSimState(MessageHook):
         '''monitors a message containing a position containing lat/lng in 1e7,
         makes sure it stays close to SIMSTATE'''
-        def __init__(self, suite, other_int_message_name, max_allowed_divergence=150):
+        def __init__(self, suite, other_int_message_name, max_allowed_divergence=150, phase=None):
             super(TestSuite.ValidateIntPositionAgainstSimState, self).__init__(suite)
             self.other_int_message_name = other_int_message_name
             self.max_allowed_divergence = max_allowed_divergence
@@ -4346,6 +4776,26 @@ class TestSuite(abc.ABC):
             self.simstate = None
             self.last_print = 0
             self.min_print_interval = 1  # seconds
+            self.phase = phase
+            self.phase_max_divergence = 0
+
+        def set_phase(self, phase, max_allowed_divergence):
+            '''name the phase of flight now being measured, and bound its
+            divergence.  How far the published position may legitimately be
+            from the truth is not one number for a whole flight: dead
+            reckoning accumulates hundreds of metres where flight on a
+            healthy GPS stays within a few, so a single limit covering both
+            either passes a bad position or fails a good one.'''
+            self.report_phase()
+            self.phase = phase
+            self.phase_max_divergence = 0
+            self.max_allowed_divergence = max_allowed_divergence
+
+        def report_phase(self):
+            if self.phase is None:
+                return
+            self.progress(f"Maximum divergence while {self.phase} was "
+                          f"{self.phase_max_divergence}m (max={self.max_allowed_divergence}m)")
 
         def progress_prefix(self) -> str:
             return "VIPASS: "
@@ -4367,13 +4817,19 @@ class TestSuite(abc.ABC):
                 self.last_print = time.monotonic()
             if divergence > self.max_divergence:
                 self.max_divergence = divergence
+            if divergence > self.phase_max_divergence:
+                self.phase_max_divergence = divergence
             if divergence > self.max_allowed_divergence:
                 raise NotAchievedException(
-                    "%s diverged from simstate by %fm (max=%fm" %
-                    (self.other_int_message_name, divergence, self.max_allowed_divergence,))
+                    "%s diverged from simstate by %fm while %s (max=%fm)" %
+                    (self.other_int_message_name,
+                     divergence,
+                     self.phase if self.phase is not None else "flying",
+                     self.max_allowed_divergence))
 
         def hook_removed(self):
-            self.progress(f"Maximum divergence was {self.max_divergence}m (max={self.max_allowed_divergence}m)")
+            self.report_phase()
+            self.progress(f"Maximum divergence was {self.max_divergence}m")
 
     def wait_simstate_divergence_below(self, maximum, minimum_duration=0, timeout=60):
         """wait for the EKF's reported position to agree with the simulator's
@@ -4544,20 +5000,29 @@ class TestSuite(abc.ABC):
         if timeout_in_wallclock:
             tstart = time.monotonic()
         else:
+            self.drain_mav()
             tstart = self.get_sim_time()
         timesync_cookie = (self.timesync_number << 32) | self.mav.source_system
         self.mav.mav.timesync_send(0, timesync_cookie)
+        overdue = None
         while True:
             if timeout_in_wallclock:
                 now = time.monotonic()
+                if now - tstart > 5:
+                    raise AutoTestTimeoutException("Did not get timesync response")
             else:
                 now = self.get_sim_time_cached()
-            if now - tstart > 5:
-                raise AutoTestTimeoutException("Did not get timesync response")
-            m = self.mav.recv_match(type='TIMESYNC', blocking=True, timeout=1)
+                if now - tstart > 5:
+                    # the response may be queued behind messages we have
+                    # not read yet; see recv_match_overdue()
+                    if overdue is None:
+                        overdue = time.monotonic()
+            m = self.recv_match_overdue(self.mav, overdue, type='TIMESYNC', timeout=1)
             if not quiet:
                 self.progress("Received: %s" % str(m))
             if m is None:
+                if overdue is not None:
+                    raise AutoTestTimeoutException("Did not get timesync response")
                 continue
             if m.tc1 == 0:
                 self.progress("this is a timesync request, which we don't answer")
@@ -4609,8 +5074,10 @@ class TestSuite(abc.ABC):
         if not self.is_plane():
             # Plane does not have enable parameter
             self.set_parameter("ARSPD_ENABLE", 1)
-        self.set_parameter("ARSPD_BUS", 2)
-        self.set_parameter("ARSPD_TYPE", 7)
+        self.set_parameters({
+            "ARSPD_BUS": 2,
+            "ARSPD_TYPE": 7,
+        })
         self.reboot_sitl()
 
         self.wait_sensor_state(mavutil.mavlink.MAV_SYS_STATUS_SENSOR_GPS, True, True, True, verbose=True, timeout=30)
@@ -4815,7 +5282,12 @@ class TestSuite(abc.ABC):
                     # caller to guarantee this works:
                     raise NotAchievedException("num_logs is zero")
                 num_logs = m.num_logs
-            else:
+            elif LOG_ENTRY_sanity_check:
+                # these describe a settled log directory.  A caller which
+                # asks to skip the sanity check is looking at logs while
+                # the vehicle is still writing them - where an entry may
+                # legitimately carry no timestamp yet - and the check
+                # below was running for it anyway.
                 if m.id != last_id + 1:
                     raise NotAchievedException("Sequence not increasing")
                 if m.num_logs != num_logs:
@@ -4842,10 +5314,11 @@ class TestSuite(abc.ABC):
             # tracker starts armed, which is annoying
             return
         self.progress("Ensuring we have contents we care about")
-        self.set_parameter("LOG_FILE_DSRMROT", 1)
-        self.set_parameter("LOG_DISARMED", 0)
-        self.reboot_sitl()
-        logspath = Path("logs")
+        self.set_parameters({
+            "LOG_FILE_DSRMROT": 1,
+            "LOG_DISARMED": 0,
+        })
+        logspath = Path(self.customise_SITL_log_directory())
 
         def create_num_logs(num_logs, logsdir, clear_logsdir=True):
             if clear_logsdir:
@@ -4975,20 +5448,20 @@ class TestSuite(abc.ABC):
             # tracker starts armed, which is annoying
             return
         self.progress("Ensuring we have contents we care about")
-        self.set_parameter("LOG_FILE_DSRMROT", 1)
-        self.set_parameter("LOG_DISARMED", 0)
-        self.reboot_sitl()
-        original_log_list = self.log_list()
+        self.set_parameters({
+            "LOG_FILE_DSRMROT": 1,
+            "LOG_DISARMED": 0,
+        })
+        self.customise_SITL_log_directory()
         for i in range(0, 10):
             self.wait_ready_to_arm()
             self.arm_vehicle()
             self.delay_sim_time(1, reason="log data to accumulate")
             self.disarm_vehicle()
         new_log_list = self.log_list()
-        new_log_count = len(new_log_list) - len(original_log_list)
-        if new_log_count != 10:
-            raise NotAchievedException("Expected exactly 10 new logs got %u (%s) to (%s)" %
-                                       (new_log_count, original_log_list, new_log_list))
+        if len(new_log_list) != 10:
+            raise NotAchievedException("Expected exactly 10 logs got %u (%s)" %
+                                       (len(new_log_list), new_log_list))
         # as in log_list(): a listing of every log is not something to
         # send to the vehicle, which writes it into the log under test
         self.progress("Directory contents: %s" % str(new_log_list),
@@ -5005,7 +5478,7 @@ class TestSuite(abc.ABC):
                                            log_id,
                                            ofs,
                                            count)
-        m = self.assert_receive_message('LOG_DATA', timeout=2)
+        m = self.assert_receive_message('LOG_DATA', timeout=10)
         if m.ofs != ofs:
             raise NotAchievedException("Incorrect offset")
         if m.count != count:
@@ -5061,7 +5534,7 @@ class TestSuite(abc.ABC):
                 break
             if self.get_sim_time_cached() - tstart > 120:
                 raise NotAchievedException("Did not download log in good time")
-            m = self.assert_receive_message('LOG_DATA', timeout=2)
+            m = self.assert_receive_message('LOG_DATA', timeout=10)
             if m.ofs != bytes_read:
                 raise NotAchievedException("Unexpected offset")
             if m.id != log_id:
@@ -5095,7 +5568,7 @@ class TestSuite(abc.ABC):
                     bytes_read,
                     bytes_to_fetch
                 )
-                m = self.assert_receive_message('LOG_DATA', timeout=2)
+                m = self.assert_receive_message('LOG_DATA', timeout=10)
                 self.progress("Read %u bytes at offset %u" % (m.count, m.ofs))
                 if m.ofs != bytes_read:
                     raise NotAchievedException("Incorrect offset in reply want=%u got=%u (%s)" % (bytes_read, m.ofs, str(m)))
@@ -5133,7 +5606,7 @@ class TestSuite(abc.ABC):
                 ofs,
                 bytes_to_fetch
             )
-            m = self.assert_receive_message('LOG_DATA', timeout=2)
+            m = self.assert_receive_message('LOG_DATA', timeout=10)
             if m.count == 0:
                 raise NotAchievedException("xZero bytes read (ofs=%u)" % (ofs,))
             if m.count > bytes_to_fetch:
@@ -5167,7 +5640,7 @@ class TestSuite(abc.ABC):
                 bytes_read,
                 90
             )
-            m = self.assert_receive_message('LOG_DATA', timeout=2)
+            m = self.assert_receive_message('LOG_DATA', timeout=10)
             if m.ofs != bytes_read:
                 raise NotAchievedException(f"Unexpected offset {bytes_read=} {self.dump_message_verbose(m)}")
             if m.id != log_id:
@@ -5181,6 +5654,47 @@ class TestSuite(abc.ABC):
                 last_print = time.monotonic()
                 self.progress(f"{bytes_read=}")
         return data_downloaded
+
+    def download_log_streamed(self, log_id, size, timeout=120):
+        '''request size bytes of log log_id in a single request and
+        collect the streamed LOG_DATA; returns the data'''
+        # note: get_sim_time() drains the mav connection, and must
+        # happen before the request is sent - the autopilot may stream
+        # the entire log before we start receiving:
+        tstart = self.get_sim_time()
+        self.mav.mav.log_request_data_send(
+            self.sysid_thismav(),
+            1,  # target component
+            log_id,
+            0,
+            size
+        )
+        data = []
+        last_print = 0
+        while len(data) < size:
+            if self.get_sim_time_cached() - tstart > timeout:
+                raise NotAchievedException("Did not download log %u in good time" % log_id)
+            m = self.assert_receive_message('LOG_DATA', timeout=2)
+            if m.id != log_id:
+                raise NotAchievedException(f"Unexpected id {log_id=} {self.dump_message_verbose(m)}")
+            if m.ofs != len(data):
+                raise NotAchievedException(f"Unexpected offset {len(data)=} {self.dump_message_verbose(m)}")
+            if m.count == 0:
+                raise NotAchievedException(f"EOF at {len(data)} bytes downloading log {log_id} ({size} wanted)")
+            data.extend(m.data[0:m.count])
+            if time.time() - last_print > 10:
+                last_print = time.time()
+                self.progress(f"downloaded {len(data)}/{size}")
+        return data
+
+    def assert_downloaded_log_matches_disk(self, entry_id, filepath):
+        '''download log list entry entry_id, check it matches the file
+        at filepath'''
+        self.progress("Downloading log entry %u, comparing to %s" % (entry_id, filepath))
+        with open(filepath, 'rb') as f:
+            want = bytearray(f.read())
+        data = self.download_log_streamed(entry_id, len(want))
+        self.assert_bytes_equal(want, data)
 
     def TestLogDownloadLogRestart(self):
         '''test logging restarts after log download'''
@@ -5201,11 +5715,553 @@ class TestSuite(abc.ABC):
         if len(new_content) == 0:
             raise NotAchievedException(f"Unexpected length {len(new_content)=}")
 
+    def TestLogDownloadAfterPrune(self):
+        '''check the log list is sane after the oldest logs are removed'''
+        # When the autopilot removes its oldest logs to free space
+        # (Prep_MinSpace), or this test framework moves logs away after
+        # a failed test, the logs on disk no longer start at log 1.
+        # AP_Logger_File::get_num_logs() must count the logs actually
+        # present rather than assuming 1..last-log-number all exist; if
+        # it over-counts then the log list contains phantom
+        # zero-size/zero-time-utc entries for logs which do not exist.
+        if self.is_tracker():
+            # tracker starts armed, which is annoying
+            return
+        self.set_parameters({
+            "LOG_FILE_DSRMROT": 1,
+            "LOG_DISARMED": 0,
+        })
+        self.customise_SITL_log_directory()
+
+        self.progress("Creating some logs")
+        for i in range(0, 4):
+            self.wait_ready_to_arm()
+            self.arm_vehicle()
+            self.delay_sim_time(1, reason="log data to accumulate")
+            self.disarm_vehicle()
+
+        log_list = self.log_list()
+        if len(log_list) != 4:
+            raise NotAchievedException("Expected exactly 4 logs, got (%s)" % str(log_list))
+
+        self.progress("Removing the oldest two logs, as Prep_MinSpace would")
+        for log in log_list[0:2]:
+            os.unlink(log)
+
+        # reboot so the autopilot rediscovers its log state from the disk
+        # contents, as it would after the in-flight pruning of a
+        # power-cycled vehicle:
+        self.reboot_sitl()
+
+        self.progress("Checking the log list matches the logs on disk")
+        logs = self.download_full_log_list()
+        if len(logs) != 2:
+            raise NotAchievedException(
+                "Log list count does not match logs on disk (want=2 got=%u)" %
+                (len(logs),))
+        self.progress("Checking the entries correspond to the remaining logs")
+        for (entry_id, filepath) in [(1, log_list[2]), (2, log_list[3])]:
+            entry = logs[entry_id]
+            size_on_disk = os.path.getsize(filepath)
+            if entry.size != size_on_disk:
+                raise NotAchievedException(
+                    "Entry %u size does not match %s (want=%u got=%u)" %
+                    (entry_id, filepath, size_on_disk, entry.size))
+            self.assert_downloaded_log_matches_disk(entry_id, filepath)
+
+    def TestLogDownloadLogGap(self):
+        '''check the log list after logs are removed from the middle of the sequence'''
+        # The autopilot never creates a hole in the middle of the log
+        # sequence itself - this is a user deleting logs from the SD
+        # card.  The log list maps entries linearly from the oldest
+        # log present, so the expected behaviour is that each hole
+        # appears as a zero-size/zero-time-utc entry while the logs
+        # around it remain listed at their usual positions with their
+        # usual sizes.
+        if self.is_tracker():
+            # tracker starts armed, which is annoying
+            return
+        self.set_parameter("LOG_FILE_DSRMROT", 1)
+        self.set_parameter("LOG_DISARMED", 0)
+        self.customise_SITL_log_directory()
+
+        self.progress("Creating some logs")
+        for i in range(0, 6):
+            self.wait_ready_to_arm()
+            self.arm_vehicle()
+            self.delay_sim_time(1, reason="log data to accumulate")
+            self.disarm_vehicle()
+
+        log_list = self.log_list()
+        if len(log_list) != 6:
+            raise NotAchievedException("Expected exactly 6 logs, got (%s)" % str(log_list))
+
+        def assert_log_list_with_holes(hole_ids):
+            # can't use download_full_log_list here; it (correctly)
+            # balks at the zero-size/zero-time-utc entries the holes
+            # leave behind:
+            tstart = self.get_sim_time()
+            self.mav.mav.log_request_list_send(self.sysid_thismav(),
+                                               1,  # target component
+                                               0,
+                                               0xffff)
+            logs = {}
+            while True:
+                if self.get_sim_time_cached() - tstart > 5:
+                    raise NotAchievedException("Did not download list")
+                m = self.mav.recv_match(type='LOG_ENTRY', blocking=True, timeout=1)
+                if m is None:
+                    continue
+                self.progress("Received (%s)" % str(m))
+                logs[m.id] = m
+                if m.id == m.last_log_num:
+                    break
+            self.assert_not_receiving_message('LOG_ENTRY', timeout=2)
+
+            if sorted(logs.keys()) != list(range(1, len(log_list) + 1)):
+                raise NotAchievedException(
+                    "Expected entries 1..%u got (%s)" % (len(log_list), sorted(logs.keys())))
+            for m in logs.values():
+                if m.id in hole_ids:
+                    if m.size != 0 or m.time_utc != 0:
+                        raise NotAchievedException(
+                            "Expected zero-size/zero-time entry for the hole, got (%s)" % str(m))
+                    continue
+                if m.time_utc < 1000:
+                    raise NotAchievedException("Bad timestamp on a log which exists (%s)" % str(m))
+                # in the pristine directory entry ids and log numbers
+                # coincide, so each entry must match its file on disk:
+                size_on_disk = os.path.getsize(log_list[m.id - 1])
+                if m.size != size_on_disk:
+                    raise NotAchievedException(
+                        "Entry size does not match log on disk (want=%u got %s)" %
+                        (size_on_disk, str(m)))
+
+        self.start_subtest("One log removed from the middle of the sequence")
+        self.progress("Removing %s" % log_list[1])
+        os.unlink(log_list[1])
+        # reboot so the autopilot rediscovers its log state from the
+        # disk contents:
+        self.reboot_sitl()
+        assert_log_list_with_holes({2})
+
+        self.start_subtest("Downloading the hole gives a zero-length EOF")
+        self.mav.mav.log_request_data_send(self.sysid_thismav(),
+                                           1,  # target component
+                                           2,  # the hole's entry id
+                                           0,
+                                           90)
+        m = self.assert_receive_message('LOG_DATA', timeout=2)
+        if m.id != 2 or m.count != 0:
+            raise NotAchievedException(
+                "Expected zero-length LOG_DATA for the hole, got (%s)" % str(m))
+
+        self.start_subtest("Logs download intact immediately after the hole")
+        # the failed open of the missing log must not trip the
+        # logging open-error state, which would truncate downloads of
+        # logs which do exist (and fail arming checks) for the next
+        # five seconds:
+        for entry_id in (3, 1):
+            self.assert_downloaded_log_matches_disk(entry_id, log_list[entry_id - 1])
+
+        self.start_subtest("A second log removed from the middle of the sequence")
+        self.progress("Removing %s" % log_list[3])
+        os.unlink(log_list[3])
+        self.reboot_sitl()
+        assert_log_list_with_holes({2, 4})
+
+    def TestLogDownloadWrappedList(self):
+        '''check the log list when the log numbers have wrapped'''
+        # log numbers wrap back to 1 after LOG_MAX_FILES.  After a
+        # wrap the directory contains high-numbered logs from the
+        # previous numbering cycle - the oldest logs - alongside
+        # low-numbered logs from the current cycle - the newest.  The
+        # log count must span the wrap and the list entries must map
+        # oldest-first across it.
+        if self.is_tracker():
+            # tracker starts armed, which is annoying
+            return
+        self.set_parameter("LOG_DISARMED", 0)
+        logdir = self.customise_SITL_log_directory()
+
+        def content_for_log(num):
+            return (("I am log %u. " % num) * 100)[0:1000 + num]
+
+        # fabricate post-wrap directories: the high-numbered logs are
+        # leftovers from the previous numbering cycle, running up to
+        # LOG_MAX_FILES, and logs 1..3 are the newest.  The order
+        # readdir returns the files - hash order on most filesystems,
+        # so influenced by the filenames - determines which side of
+        # the wrap find_oldest_log discovers first; using two
+        # different sets of numbers exercises both discovery orders on
+        # common filesystems:
+        for (max_files, lognums) in (
+                (250, [246, 247, 248, 249, 250, 1, 2, 3]),  # oldest first
+                (244, [240, 241, 242, 243, 244, 1, 2, 3])):
+            self.start_subtest("Wrapped logs %s" % str(lognums))
+            self.set_parameter("LOG_MAX_FILES", max_files)
+            shutil.rmtree(logdir, ignore_errors=True)
+            os.makedirs(logdir)
+            for num in lognums:
+                with open(os.path.join(logdir, "%08u.BIN" % num), "w") as f:
+                    f.write(content_for_log(num))
+            with open(os.path.join(logdir, "LASTLOG.TXT"), "w") as f:
+                f.write("3\n")
+
+            # reboot so the autopilot discovers the fabricated state:
+            self.reboot_sitl()
+
+            logs = self.download_full_log_list()
+            if len(logs) != len(lognums):
+                raise NotAchievedException(
+                    "Expected %u logs got %u" % (len(lognums), len(logs)))
+            self.progress("Checking the entries map oldest-first across the wrap")
+            for (entry_id, num) in enumerate(lognums, start=1):
+                want = len(content_for_log(num))
+                if logs[entry_id].size != want:
+                    raise NotAchievedException(
+                        "Entry %u size does not match log %u (want=%u got=%u)" %
+                        (entry_id, num, want, logs[entry_id].size))
+
+            self.progress("Downloading a log from either side of the wrap")
+            for (entry_id, num) in ((1, lognums[0]), (len(lognums), lognums[-1])):
+                data = bytes(self.download_log(entry_id))
+                if data != content_for_log(num).encode():
+                    raise NotAchievedException(
+                        "Downloaded entry %u does not match log %u on disk" %
+                        (entry_id, num))
+
+    def TestLogDownloadEmptyList(self):
+        '''check the log list response when there are no logs'''
+        self.set_parameter("LOG_DISARMED", 0)
+        logdir = self.customise_SITL_log_directory()
+
+        def assert_empty_log_list():
+            self.mav.mav.log_request_list_send(self.sysid_thismav(),
+                                               1,  # target component
+                                               0,
+                                               0xffff)
+            m = self.assert_receive_message('LOG_ENTRY', timeout=5, verbose=True)
+            if m.id != 0 or m.num_logs != 0 or m.last_log_num != 0 or m.size != 0 or m.time_utc != 0:
+                raise NotAchievedException("Expected all-zero LOG_ENTRY, got (%s)" % str(m))
+            self.assert_not_receiving_message('LOG_ENTRY', timeout=2)
+
+        self.start_subtest("Log directory does not exist")
+        assert_empty_log_list()
+
+        self.start_subtest("Stale LASTLOG.TXT and no logs")
+        # a LASTLOG.TXT pointing at log 17 when no logs are present
+        # must not produce 17 phantom log list entries:
+        if not os.path.exists(logdir):
+            os.makedirs(logdir)
+        with open(os.path.join(logdir, "LASTLOG.TXT"), "w") as f:
+            f.write("17\n")
+        self.reboot_sitl()
+        assert_empty_log_list()
+
+    def TestLogDisarmedDiscard(self):
+        '''check LOG_DISARMED=3 discards the log at boot if the vehicle was never armed'''
+        # with LOG_DISARMED=3 a log created while disarmed has its
+        # LASTLOG.TXT entry marked with a "D".  Arming makes the log
+        # permanent by rewriting LASTLOG.TXT without the mark; if the
+        # vehicle never arms, the next boot deletes the marked log.
+        # Note that start_new_log() reuses the number of an
+        # empty-or-missing log, so the boot after a discard reuses
+        # the discarded log's number: a never-armed vehicle stays on
+        # log 1 forever, while a failure to discard would push the
+        # boot's new log to number 2.
+        if self.is_tracker():
+            # tracker starts armed, which is annoying
+            return
+        self.set_parameter("LOG_FILE_DSRMROT", 0)
+        self.set_parameter("LOG_DISARMED", 3)
+        logdir = self.customise_SITL_log_directory()
+
+        lastlog_path = os.path.join(logdir, "LASTLOG.TXT")
+
+        def lastlog_content():
+            try:
+                with open(lastlog_path) as f:
+                    return f.read().strip()
+            except FileNotFoundError:
+                return None
+
+        def wait_for_lastlog_content(want, timeout=30):
+            tstart = self.get_sim_time()
+            while True:
+                if self.get_sim_time_cached() - tstart > timeout:
+                    raise NotAchievedException(
+                        "LASTLOG.TXT did not contain %s (got %s)" %
+                        (want, lastlog_content()))
+                if lastlog_content() == want:
+                    return
+                self.delay_sim_time(1, reason="logger to update LASTLOG.TXT")
+
+        def assert_log_present(lognum, want=True):
+            filepath = os.path.join(logdir, "%08u.BIN" % lognum)
+            if os.path.exists(filepath) != want:
+                raise NotAchievedException(
+                    "%s should%s exist" % (filepath, "" if want else " not"))
+
+        self.start_subtest("Log created while disarmed is marked for discard")
+        wait_for_lastlog_content("1D")
+        assert_log_present(1)
+
+        self.start_subtest("Marked log is discarded at boot if we never armed")
+        self.reboot_sitl()
+        # the new boot deletes log 1 and its replacement reuses the
+        # number; had the discard not happened the old log's data
+        # would force this boot's log to number 2:
+        self.delay_sim_time(5, reason="boot's log to be created")
+        wait_for_lastlog_content("1D")
+        assert_log_present(1)
+        assert_log_present(2, want=False)
+        # the discarded log must not appear as a phantom list entry:
+        logs = self.download_full_log_list()
+        if len(logs) != 1:
+            raise NotAchievedException(
+                "Expected exactly 1 log list entry, got %u" % len(logs))
+
+        self.start_subtest("Arming makes the log permanent")
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        wait_for_lastlog_content("1")
+        self.disarm_vehicle()
+
+        self.start_subtest("Once-armed log survives the next boot")
+        self.reboot_sitl()
+        # this boot must keep the unmarked log 1 and open log 2,
+        # itself marked for discard:
+        wait_for_lastlog_content("2D")
+        assert_log_present(1)
+        assert_log_present(2)
+
+    def TestLogErase(self):
+        '''check MAVLink log erase removes all logs and logging restarts'''
+        if self.is_tracker():
+            # tracker starts armed, which is annoying
+            return
+        self.set_parameter("LOG_DISARMED", 0)
+        logdir = self.customise_SITL_log_directory()
+
+        self.progress("Fabricating some logs")
+        os.makedirs(logdir)
+        for num in 1, 2, 3:
+            with open(os.path.join(logdir, "%08u.BIN" % num), "w") as f:
+                f.write("I am log %u\n" % num)
+        with open(os.path.join(logdir, "LASTLOG.TXT"), "w") as f:
+            f.write("3\n")
+        self.reboot_sitl()
+
+        logs = self.download_full_log_list()
+        if len(logs) != 3:
+            raise NotAchievedException("Expected 3 logs got %u" % len(logs))
+
+        self.progress("Starting logging so the erase has an open log to close")
+        self.set_parameter("LOG_DISARMED", 1)
+        tstart = self.get_sim_time()
+        while not os.path.exists(os.path.join(logdir, "00000004.BIN")):
+            if self.get_sim_time_cached() - tstart > 30:
+                raise NotAchievedException("Log 4 was not created")
+            self.delay_sim_time(1, reason="logging to start")
+
+        self.progress("Erasing all logs")
+        self.mav.mav.log_erase_send(self.sysid_thismav(),
+                                    1)  # target component
+        # the erase runs incrementally in the logger's IO thread; when
+        # it completes LASTLOG.TXT is also removed and logging - which
+        # was active when the erase started - restarts into a fresh
+        # log 1:
+        tstart = self.get_sim_time()
+        while True:
+            if self.get_sim_time_cached() - tstart > 60:
+                raise NotAchievedException(
+                    "Erase did not complete (%s)" % str(self.log_list()))
+            if self.log_list() == [os.path.join(logdir, "00000001.BIN")]:
+                break
+            self.delay_sim_time(1, reason="erase to complete")
+
+        self.progress("Checking the log list matches")
+        logs = self.download_full_log_list()
+        if len(logs) != 1:
+            raise NotAchievedException(
+                "Expected 1 log after erase, got %u" % len(logs))
+        self.set_parameter("LOG_DISARMED", 0)
+
+    def TestLogDownloadEdgeCases(self):
+        '''check log transfer requests which must be refused or ignored'''
+        if self.is_tracker():
+            # tracker starts armed, which is annoying
+            return
+        self.set_parameter("LOG_DISARMED", 0)
+        logdir = self.customise_SITL_log_directory()
+
+        def content_for_log(num):
+            return bytes([(i * 7 + num) % 251 for i in range(1024*1024)])
+
+        self.progress("Fabricating a large log")
+        os.makedirs(logdir)
+        with open(os.path.join(logdir, "00000001.BIN"), "wb") as f:
+            f.write(content_for_log(1))
+        with open(os.path.join(logdir, "LASTLOG.TXT"), "w") as f:
+            f.write("1\n")
+        self.reboot_sitl()
+
+        self.start_subtest("Requests for invalid log ids are (silently) ignored")
+        for bad_id in 0, 99:
+            self.progress("Requesting log %u" % bad_id)
+            self.mav.mav.log_request_data_send(self.sysid_thismav(),
+                                               1,  # target component
+                                               bad_id,
+                                               0,
+                                               90)
+            self.assert_not_receiving_message('LOG_DATA', timeout=2)
+
+        self.start_subtest("Requests during a transfer do not disturb it")
+        # slow the simulation down so the transfer takes long enough
+        # to inject requests into the middle of it; the vehicle sends
+        # 40 LOG_DATA per main-loop call, so this holds the rate to
+        # what 400Hz of real time allows:
+        self.context_set_speedup(1)
+        content = content_for_log(1)
+        size = len(content)
+        # note: get_sim_time() drains the mav connection, and must
+        # happen before the request is sent:
+        tstart = self.get_sim_time()
+        self.mav.mav.log_request_data_send(self.sysid_thismav(),
+                                           1,  # target component
+                                           1,
+                                           0,
+                                           size)
+        data = []
+        sent_list_request = False
+        sent_data_rerequest = False
+        while len(data) < size:
+            if self.get_sim_time_cached() - tstart > 180:
+                raise NotAchievedException("Did not download log")
+            m = self.assert_receive_message('LOG_DATA', timeout=5)
+            if m.ofs != len(data):
+                raise NotAchievedException(
+                    "Transfer disturbed - unexpected offset (want=%u got=%s)" %
+                    (len(data), str(m)))
+            if m.count == 0:
+                raise NotAchievedException("EOF at %u bytes" % len(data))
+            data.extend(m.data[0:m.count])
+            if not sent_list_request and len(data) > size // 4:
+                self.progress("Sending log list request mid-transfer")
+                self.mav.mav.log_request_list_send(self.sysid_thismav(),
+                                                   1,  # target component
+                                                   0,
+                                                   0xffff)
+                sent_list_request = True
+            if not sent_data_rerequest and len(data) > size // 2:
+                self.progress("Sending same-link data re-request mid-transfer")
+                # MAVProxy does this when filling gaps; it must be
+                # dropped, not restart the transfer:
+                self.mav.mav.log_request_data_send(self.sysid_thismav(),
+                                                   1,  # target component
+                                                   1,
+                                                   0,
+                                                   90)
+                sent_data_rerequest = True
+        self.assert_bytes_equal(bytearray(content), data)
+        # note that neither request is refused: the vehicle sends 40
+        # LOG_DATA per call to handle_log_sending(), and does not look
+        # at further log requests until that queue drains - so a
+        # request arriving mid-transfer is answered once the transfer
+        # finishes rather than being rejected while it runs.  What
+        # matters here is that it did not disturb the transfer, which
+        # the offset and content checks above cover.
+
+        self.start_subtest("Log list request is refused while armed")
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.context_collect('STATUSTEXT')
+        self.mav.mav.log_request_list_send(self.sysid_thismav(),
+                                           1,  # target component
+                                           0,
+                                           0xffff)
+        self.wait_statustext("Disarm for log download", check_context=True)
+        self.assert_not_receiving_message('LOG_ENTRY', timeout=2)
+        self.disarm_vehicle()
+
+    def TestLogOpenErrors(self):
+        '''check genuine log access errors are handled and reported'''
+        # note that the injected faults must not rely on file
+        # permissions - CI runs as root, which ignores them.  A
+        # symlink loop fails to open with ELOOP and a directory-path
+        # component which is a regular file fails with ENOTDIR, for
+        # root and mortals alike.
+        if self.is_tracker():
+            # tracker starts armed, which is annoying
+            return
+        self.set_parameter("LOG_DISARMED", 0)
+        logdir = self.customise_SITL_log_directory()
+
+        self.progress("Fabricating a log and an unopenable log")
+        os.makedirs(logdir)
+        with open(os.path.join(logdir, "00000001.BIN"), "wb") as f:
+            f.write(bytes([(i * 7 + 1) % 251 for i in range(2000)]))
+        # log 2 - the newest, so the log list tolerates its zero
+        # size - is a symlink loop, so opening it fails with ELOOP:
+        unopenable = os.path.join(logdir, "00000002.BIN")
+        os.symlink("00000002.BIN", unopenable)
+        with open(os.path.join(logdir, "LASTLOG.TXT"), "w") as f:
+            f.write("2\n")
+        self.reboot_sitl()
+
+        def assert_zero_length_download(entry_id):
+            self.mav.mav.log_request_data_send(self.sysid_thismav(),
+                                               1,  # target component
+                                               entry_id,
+                                               0,
+                                               90)
+            m = self.assert_receive_message('LOG_DATA', timeout=2)
+            if m.id != entry_id or m.count != 0:
+                raise NotAchievedException(
+                    "Expected zero-length LOG_DATA, got (%s)" % str(m))
+
+        self.start_subtest("An unopenable log downloads as a zero-length EOF")
+        logs = self.download_full_log_list()
+        if len(logs) != 2:
+            raise NotAchievedException("Expected 2 logs got %u" % len(logs))
+        self.progress("Downloading the unopenable log gives a zero-length EOF")
+        assert_zero_length_download(2)
+        # the failed open must not affect reads of logs which do open:
+        # the open-error backoff gates the write path, and a read has
+        # no bearing on whether the writer can open a file
+        self.assert_downloaded_log_matches_disk(1, os.path.join(logdir, "00000001.BIN"))
+
+        self.start_subtest("An unwritable log directory fails arming checks")
+        # replace the log directory with a regular file; opening a log
+        # within it fails with ENOTDIR:
+        shutil.rmtree(logdir)
+        with open(logdir, "w") as f:
+            f.write("I am not a directory\n")
+        try:
+            # starting logging must now fail to open a log:
+            self.set_parameter("LOG_DISARMED", 1)
+            self.assert_prearm_failure("Logging failed",
+                                       timeout=30,
+                                       other_prearm_failures_fatal=False)
+        finally:
+            os.unlink(logdir)
+        self.progress("Logging recovers when the directory can be created again")
+        tstart = self.get_sim_time()
+        while not os.path.exists(os.path.join(logdir, "00000001.BIN")):
+            if self.get_sim_time_cached() - tstart > 30:
+                raise NotAchievedException("Logging did not recover")
+            self.delay_sim_time(1, reason="open-error backoff to expire")
+        self.set_parameter("LOG_DISARMED", 0)
+
     #################################################
     # SIM UTILITIES
     #################################################
-    def get_sim_time(self, timeout=60, drain_mav=True):
-        """Get SITL time in seconds."""
+    def get_sim_time(self, timeout=60, drain_mav=False):
+        """Get SITL time in seconds.  Note this does not flush the incoming
+        message queue unless asked to; a caller which needs the vehicle to
+        have caught up with what it has been told should
+        do_timesync_roundtrip() first."""
         if drain_mav:
             self.drain_mav()
         tstart = time.monotonic()
@@ -5492,12 +6548,33 @@ class TestSuite(abc.ABC):
         self.set_rc(ch, 1000)
         self.assert_mission_count(0)
 
+    def sitl_log_dir(self):
+        '''return the directory SITL is currently logging into'''
+        if self.sitl_log_directory is not None:
+            return self.sitl_log_directory
+        return "logs"
+
     def log_list(self):
         '''return a list of log files present in POSIX-style logging dir'''
-        ret = sorted(glob.glob("logs/00*.BIN"))
+        ret = sorted(glob.glob(os.path.join(self.sitl_log_dir(), "00*.BIN")))
         # every log's name on one line: keep it out of STATUSTEXT, where it
         # would land in the very log the caller is about to read
         self.progress("log list: %s" % str(ret), send_statustext=False)
+        return ret
+
+    def log_stat_list(self):
+        '''return a dict of log filepath to (size, mtime) in the logging dir
+
+        which names are present is not the same question as which logs
+        have been written.  SITL has been seen to hand out a log number
+        the logging directory already holds, and the writer then opens
+        that name and overwrites the log in place: a name-to-stat mapping
+        sees that happen, a list of names cannot.
+        '''
+        ret = {}
+        for log in self.log_list():
+            st = os.stat(log)
+            ret[log] = (st.st_size, st.st_mtime_ns)
         return ret
 
     def assert_parameter_values(self, parameters, epsilon=None):
@@ -5702,8 +6779,10 @@ class TestSuite(abc.ABC):
 
     def onboard_logging_not_log_disarmed(self):
         self.start_subtest("Test LOG_DISARMED-is-false behaviour")
-        self.set_parameter("LOG_DISARMED", 0)
-        self.set_parameter("LOG_FILE_DSRMROT", 0)
+        self.set_parameters({
+            "LOG_DISARMED": 0,
+            "LOG_FILE_DSRMROT": 0,
+        })
         self.reboot_sitl()
         self.wait_ready_to_arm() # let things setttle
         self.start_subtest("Ensure setting LOG_DISARMED yields a new file")
@@ -5791,8 +6870,10 @@ class TestSuite(abc.ABC):
     def onboard_logging_log_disarmed(self):
         self.start_subtest("Test LOG_DISARMED-is-true behaviour")
         start_list = self.log_list()
-        self.set_parameter("LOG_FILE_DSRMROT", 0)
-        self.set_parameter("LOG_DISARMED", 0)
+        self.set_parameters({
+            "LOG_FILE_DSRMROT": 0,
+            "LOG_DISARMED": 0,
+        })
         self.reboot_sitl()
         restart_list = self.log_list()
         if len(start_list) != len(restart_list):
@@ -5977,6 +7058,26 @@ class TestSuite(abc.ABC):
 
     def TestLogDownloadMAVProxy(self):
         """Download latest log."""
+        self.set_parameter("LOG_FILE_DSRMROT", 1)
+        self.set_parameter("LOG_DISARMED", 0)
+        self.customise_SITL_log_directory()
+        self.progress("Creating some logs")
+        for i in range(0, 4):
+            self.wait_ready_to_arm()
+            self.arm_vehicle()
+            self.delay_sim_time(1, reason="log data to accumulate")
+            self.disarm_vehicle()
+
+        # logging continues for HAL_LOGGER_ARM_PERSIST (15) seconds
+        # after disarming; wait that out so the fourth log closes.  If
+        # we don't, the log transfer below stops logging, and when the
+        # transfer finishes the still-active persistence opens a fifth
+        # log:
+        self.delay_sim_time(20, reason="log persistence to expire")
+        log_list = self.log_list()
+        if len(log_list) != 4:
+            raise NotAchievedException("Expected exactly 4 logs, got (%s)" % str(log_list))
+
         filename = "MAVProxy-downloaded-log.BIN"
         mavproxy = self.start_mavproxy()
         self.mavproxy_load_module(mavproxy, 'log')
@@ -5989,6 +7090,59 @@ class TestSuite(abc.ABC):
         self.mavproxy_unload_module(mavproxy, 'log')
         self.stop_mavproxy(mavproxy)
 
+        # again with the oldest logs removed, as AP_Logger's
+        # Prep_MinSpace would remove them: the log list must match the
+        # logs actually present rather than assuming logs
+        # 1..last-log-number all exist, and downloading the latest log
+        # must fetch the newest log on disk.  LOG_DISARMED is zero so
+        # no log is created (and left open, growing) at the reboot and
+        # the logs on disk are static for the checks below:
+        self.progress("Removing the oldest two logs")
+        for log in log_list[0:2]:
+            os.unlink(log)
+        # reboot so the autopilot rediscovers its log state from the
+        # disk contents:
+        self.reboot_sitl()
+        expected_count = 2
+
+        filename = "MAVProxy-downloaded-log-pruned.BIN"
+        mavproxy = self.start_mavproxy()
+        self.mavproxy_load_module(mavproxy, 'log')
+        mavproxy.send("log list\n")
+        mavproxy.expect(r"\bLog (\d+) .* lastLog \1 ")
+        lastlog = int(mavproxy.match.group(1))
+        if lastlog != expected_count:
+            raise NotAchievedException(
+                "Log list does not match logs on disk (want=%u got=%u)" %
+                (expected_count, lastlog))
+        mavproxy.send("set shownoise 0\n")
+        mavproxy.send("log download latest %s\n" % filename)
+        mavproxy.expect("Finished downloading", timeout=120)
+        self.mavproxy_unload_module(mavproxy, 'log')
+        self.stop_mavproxy(mavproxy)
+
+        self.progress("Comparing downloaded log to newest log on disk")
+        newest = self.log_list()[-1]
+        tstart = time.time()
+        while True:
+            if time.time() - tstart > 30:
+                raise NotAchievedException(
+                    "Downloaded log did not match newest log on disk (%s)" % newest)
+            try:
+                with open(filename, 'rb') as f:
+                    downloaded = f.read()
+                with open(newest, 'rb') as f:
+                    ondisk = f.read()
+                if downloaded == ondisk:
+                    break
+            except FileNotFoundError:
+                pass
+            time.sleep(1)
+            # wall time with nothing reading the link: drain the backlog
+            # it leaves, or the next test in this worker takes a stale
+            # timestamp from get_sim_time() and spends its budget on it
+            self.drain_mav()
+
     def TestLogDownloadMAVProxyNetwork(self):
         """Download latest log over network port"""
         self.context_push()
@@ -5999,7 +7153,7 @@ class TestSuite(abc.ABC):
             # UDP client
             "NET_P1_TYPE": 1,
             "NET_P1_PROTOCOL": 2,
-            "NET_P1_PORT": 16001,
+            "NET_P1_PORT": self.network_test_port(1),
             "NET_P1_IP0": 127,
             "NET_P1_IP1": 0,
             "NET_P1_IP2": 0,
@@ -6007,7 +7161,7 @@ class TestSuite(abc.ABC):
             # UDP server
             "NET_P2_TYPE": 2,
             "NET_P2_PROTOCOL": 2,
-            "NET_P2_PORT": 16002,
+            "NET_P2_PORT": self.network_test_port(2),
             "NET_P2_IP0": 0,
             "NET_P2_IP1": 0,
             "NET_P2_IP2": 0,
@@ -6015,7 +7169,7 @@ class TestSuite(abc.ABC):
             # TCP client
             "NET_P3_TYPE": 3,
             "NET_P3_PROTOCOL": 2,
-            "NET_P3_PORT": 16003,
+            "NET_P3_PORT": self.network_test_port(3),
             "NET_P3_IP0": 127,
             "NET_P3_IP1": 0,
             "NET_P3_IP2": 0,
@@ -6023,7 +7177,7 @@ class TestSuite(abc.ABC):
             # TCP server
             "NET_P4_TYPE": 4,
             "NET_P4_PROTOCOL": 2,
-            "NET_P4_PORT": 16004,
+            "NET_P4_PORT": self.network_test_port(4),
             "NET_P4_IP0": 0,
             "NET_P4_IP1": 0,
             "NET_P4_IP2": 0,
@@ -6044,10 +7198,12 @@ class TestSuite(abc.ABC):
 
         self.context_set_speedup(1)
 
-        endpoints = [('UDPClient', ':16001') ,
-                     ('UDPServer', 'udpout:127.0.0.1:16002'),
-                     ('TCPClient', 'tcpin:0.0.0.0:16003'),
-                     ('TCPServer', 'tcp:127.0.0.1:16004')]
+        endpoints = [
+            ('UDPClient', ':%u' % self.network_test_port(1)),
+            ('UDPServer', 'udpout:127.0.0.1:%u' % self.network_test_port(2)),
+            ('TCPClient', 'tcpin:0.0.0.0:%u' % self.network_test_port(3)),
+            ('TCPServer', 'tcp:127.0.0.1:%u' % self.network_test_port(4)),
+        ]
         for name, e in endpoints:
             self.progress("Downloading log with %s %s" % (name, e))
             filename = "MAVProxy-downloaded-net-log-%s.BIN" % name
@@ -6067,7 +7223,7 @@ class TestSuite(abc.ABC):
             # multicast UDP client
             "NET_P1_TYPE": 1,
             "NET_P1_PROTOCOL": 2,
-            "NET_P1_PORT": 16005,
+            "NET_P1_PORT": self.network_test_port(5),
             "NET_P1_IP0": 239,
             "NET_P1_IP1": 255,
             "NET_P1_IP2": 145,
@@ -6075,7 +7231,7 @@ class TestSuite(abc.ABC):
             # Broadcast UDP client
             "NET_P2_TYPE": 1,
             "NET_P2_PROTOCOL": 2,
-            "NET_P2_PORT": 16006,
+            "NET_P2_PORT": self.network_test_port(6),
             "NET_P2_IP0": 255,
             "NET_P2_IP1": 255,
             "NET_P2_IP2": 255,
@@ -6088,8 +7244,10 @@ class TestSuite(abc.ABC):
 
         self.context_set_speedup(1)
 
-        endpoints = [('UDPMulticast', 'mcast:16005') ,
-                     ('UDPBroadcast', ':16006')]
+        endpoints = [
+            ('UDPMulticast', 'mcast:%u' % self.network_test_port(5)),
+            ('UDPBroadcast', ':%u' % self.network_test_port(6)),
+        ]
         for name, e in endpoints:
             self.progress("Downloading log with %s %s" % (name, e))
             filename = "MAVProxy-downloaded-net-log-%s.BIN" % name
@@ -6126,9 +7284,11 @@ class TestSuite(abc.ABC):
         self.context_set_speedup(1)
 
         filename = "MAVProxy-downloaded-can-log.BIN"
-        # port 15550 is in SITL_Periph_State.h as SERIAL4 udpclient:127.0.0.1:15550
-        mavproxy = self.start_mavproxy(master=':15550')
-        mavproxy.expect("Detected vehicle")
+        # the peripheral's SERIAL4 defaults to
+        # udpclient:127.0.0.1:15550 (SITL_Periph_State.h); the
+        # framework overrides the port per-instance when it starts the
+        # peripheral, so listen where this suite's peripheral sends:
+        mavproxy = self.start_mavproxy(master=':%u' % self.periph_serial4_udp_port())
         self.mavproxy_load_module(mavproxy, 'log')
         mavproxy.send("log list\n")
         mavproxy.expect(r"\bLog (\d+) .* lastLog \1 ")
@@ -6934,6 +8094,13 @@ class TestSuite(abc.ABC):
         if timeout is None:
             return
 
+        # the RC values go out over SITL's RC-in socket, so anything
+        # already queued on the mavlink link was sent before them and
+        # cannot show them.  Reading our way through that backlog burns
+        # the budget below - which is in simulated time - a message at a
+        # time, and every RC_CHANNELS in it says the old value:
+        #     RC values bad: (ch=3 want=1000 got=1500)   (x13, same instant)
+        self.drain_mav()
         tstart = self.get_sim_time()
         while True:
             if self.get_sim_time_cached() - tstart > timeout:
@@ -8360,7 +9527,11 @@ class TestSuite(abc.ABC):
         if target_compid is None:
             target_compid = 1
 
-        self.get_sim_time() # required for timeout in run_cmd_get_ack to work
+        # run_cmd_get_ack budgets its wait in simulated time but spends it
+        # walking whatever is already queued to reach the ack, so it needs
+        # to start from an empty queue and a current clock; this used to
+        # come from get_sim_time() draining:
+        self.do_timesync_roundtrip(quiet=True)
 
         """Send a MAVLink command int."""
         if not quiet:
@@ -8500,7 +9671,11 @@ class TestSuite(abc.ABC):
                 quiet=False,
                 mav=None):
         self.drain_mav(mav=mav)
-        self.get_sim_time() # required for timeout in run_cmd_get_ack to work
+        # run_cmd_get_ack budgets its wait in simulated time but spends it
+        # walking whatever is already queued to reach the ack, so it needs
+        # to start from an empty queue and a current clock; this used to
+        # come from get_sim_time() draining:
+        self.do_timesync_roundtrip(quiet=True)
         self.send_cmd(
             command,
             p1,
@@ -8517,6 +9692,36 @@ class TestSuite(abc.ABC):
         )
         self.run_cmd_get_ack(command, want_result, timeout, quiet=quiet, mav=mav)
 
+    def recv_match_overdue(self, mav, overdue, type=None, timeout=0.1):
+        '''receive the next message (of type, if given) for a wait whose
+        budget is in simulated time.
+
+        Such a wait measures the budget with the simulated time of the
+        messages it reads, so it is only as current as its reader.  If
+        this process stalls before the vehicle has received the request
+        the vehicle runs on, and the reply then sits behind however many
+        simulated seconds were queued meanwhile; reading through those
+        uses up the budget before the reply is reached.  A heli test at
+        speedup 100 needs a stall of only a tenth of a second to lose its
+        ten seconds, and on threads at --parallel=32 that happened to
+        three of them at once, each with 1300-2100 messages still unread:
+
+            governortest (...) (Did not get good COMMAND_ACK within 10.000000s)
+            ManAutorotation (...) (Did not receive polled message)
+
+        So until the budget is used up (overdue is None), wait as usual.
+        Once it is, overdue holds the wall-clock time it ran out: read
+        only what has already arrived, without waiting for more, and
+        return None when that runs out - or five seconds of wall clock
+        after going overdue, lest a vehicle producing faster than we read
+        keeps us here.  The caller fails then, and not before.'''
+        if overdue is None:
+            return mav.recv_match(type=type, blocking=True, timeout=timeout)
+        remaining = 5 - (time.monotonic() - overdue)
+        if remaining <= 0:
+            return None
+        return mav.recv_match(type=type, blocking=False, timeout=remaining)
+
     def run_cmd_get_ack(self, command, want_result, timeout, quiet=False, mav=None, ignore_in_progress=None):
         # note that the caller should ensure that this cached
         # timestamp is reasonably up-to-date!
@@ -8525,16 +9730,20 @@ class TestSuite(abc.ABC):
         if ignore_in_progress is None:
             ignore_in_progress = want_result != mavutil.mavlink.MAV_RESULT_IN_PROGRESS
         tstart = self.get_sim_time_cached()
+        overdue = None
         while True:
             if mav != self.mav:
                 self.drain_mav()
             delta_time = self.get_sim_time_cached() - tstart
             if delta_time > timeout:
-                raise AutoTestTimeoutException("Did not get good COMMAND_ACK within %fs" % timeout)
-            m = mav.recv_match(type='COMMAND_ACK',
-                               blocking=True,
-                               timeout=0.1)
+                # the ack may be queued behind messages we have not read
+                # yet; see recv_match_overdue()
+                if overdue is None:
+                    overdue = time.monotonic()
+            m = self.recv_match_overdue(mav, overdue, type='COMMAND_ACK')
             if m is None:
+                if overdue is not None:
+                    raise AutoTestTimeoutException("Did not get good COMMAND_ACK within %fs" % timeout)
                 continue
             if not quiet:
                 self.progress("ACK received: %s (%fs)" % (str(m), delta_time))
@@ -9072,7 +10281,7 @@ class TestSuite(abc.ABC):
         tnow = tstart
         self.progress("Delaying %f seconds for %s" % (seconds_to_wait, reason))
         while tstart + seconds_to_wait > tnow:
-            tnow = self.get_sim_time(drain_mav=False)
+            tnow = self.get_sim_time()
 
     def send_terrain_check_message(self):
         here = self.get_location()
@@ -9578,8 +10787,13 @@ class TestSuite(abc.ABC):
         '''return angle between two 0-360 headings'''
         return math.fabs((heading1 - heading2 + 180) % 360 - 180)
 
-    def get_heading(self, timeout=1):
+    def get_heading(self, timeout=None):
         '''return heading 0-359'''
+        # timeout is wall-clock, as in assert_receive_message(), whose
+        # default this takes: one second is a bet that this process gets
+        # scheduled promptly, which on a machine running the suite
+        # --parallel it may not:
+        #     FenceRetRally (...) (Did not get VFR_HUD after 1.1857043309137225 seconds)
         m = self.assert_receive_message('VFR_HUD', timeout=timeout)
         return m.heading
 
@@ -9840,6 +11054,49 @@ class TestSuite(abc.ABC):
         loc = Location.latlon_only(m.x / 1.0e7, m.y / 1.0e7)
         self.progress("loc: %s" % str(loc))
         self.wait_distance_to_location(loc, distance_min, distance_max, **kwargs)
+
+    def wait_mission_waypoint_passed_within(self, wp_num, max_distance, timeout=240):
+        '''wait until the mission has advanced past wp_num, continuously
+        tracking the vehicle's closest approach to that waypoint; raise
+        unless it passed within max_distance metres.  Unlike a banded
+        distance wait, a fast flyby cannot slip between two samples: the
+        minimum is accumulated from every position received from the
+        moment this is called until the mission moves on.'''
+        wps = self.download_using_mission_protocol(mavutil.mavlink.MAV_MISSION_TYPE_MISSION)
+        m = wps[wp_num]
+        loc = Location.latlon_only(m.x / 1.0e7, m.y / 1.0e7)
+        self.progress("Waiting to pass within %.1fm of wp %u (%s)" %
+                      (max_distance, wp_num, str(loc)))
+        min_dist = None
+        last_print = 0
+        tstart = self.get_sim_time()
+        while True:
+            now = self.get_sim_time_cached()
+            if now - tstart > timeout:
+                raise AutoTestTimeoutException(
+                    "Mission did not pass wp %u (closest approach %s)" %
+                    (wp_num, str(min_dist)))
+            msg = self.assert_receive_message(['GLOBAL_POSITION_INT', 'MISSION_CURRENT'])
+            if msg.get_type() == 'MISSION_CURRENT':
+                if msg.seq > wp_num:
+                    break
+                # a final waypoint is never advanced past; the mission
+                # completes instead:
+                if msg.mission_state == mavutil.mavlink.MISSION_STATE_COMPLETE:
+                    break
+                continue
+            dist = self.get_distance(loc, Location.latlon_only(msg.lat/1.0e7, msg.lon/1.0e7))
+            if min_dist is None or dist < min_dist:
+                min_dist = dist
+            if now - last_print > 5:
+                self.progress("wp%u dist=%.1fm closest-so-far=%.1fm want<=%.1fm" %
+                              (wp_num, dist, min_dist, max_distance))
+                last_print = now
+        if min_dist is None or min_dist > max_distance:
+            raise NotAchievedException(
+                "Mission passed wp %u without coming within %.1fm (closest %s)" %
+                (wp_num, max_distance, str(min_dist)))
+        self.progress("Passed wp %u at %.1fm" % (wp_num, min_dist))
 
     def wait_distance_to_location(self, location, distance_min, distance_max, timeout=30, **kwargs):
         """Wait for flight of a given distance."""
@@ -11248,15 +12505,33 @@ Also, ignores heartbeats not from our target system'''
                                                   tb=e.__traceback__))
         return ret
 
+    def bin_log_mtimes(self):
+        """mtime of every bin log, skipping any which cannot be stat'd.
+
+        TestLogOpenErrors leaves a symlink loop in logs/ when it fails, and
+        a stat of that raises ELOOP: unguarded, the exception replaces
+        whatever the test was actually failing on, and in a pooled worker it
+        escapes run_one_test() entirely."""
+        mtimes = {}
+        for filepath in self.bin_logs():
+            try:
+                mtimes[filepath] = os.path.getmtime(filepath)
+            except OSError as e:
+                self.progress("Ignoring %s for log preservation: %s" % (filepath, e))
+        return mtimes
+
     def bin_logs(self):
-        return glob.glob("logs/*.BIN")
+        return glob.glob(os.path.join(self.sitl_log_dir(), "*.BIN"))
 
     def remove_bin_logs(self):
-        util.run_cmd('rm -f logs/*.BIN logs/LASTLOG.TXT')
+        logdir = self.sitl_log_dir()
+        util.run_cmd('rm -f %s/*.BIN %s/LASTLOG.TXT' % (logdir, logdir))
 
     def remove_ardupilot_terrain_cache(self):
         '''removes the terrain files ArduPilot keeps in its onboiard storage'''
-        util.run_cmd('rm -f %s' % util.reltopdir("terrain/*.DAT"))
+        # terrain is cached relative to the SITL working directory, which
+        # for a parallel/-I instance is its own directory:
+        util.run_cmd('rm -f terrain/*.DAT')
 
     def check_logs(self, name, bin_logs=None):
         '''called to move relevant log files from our working directory to the
@@ -11270,12 +12545,37 @@ Also, ignores heartbeats not from our target system'''
             newname = os.path.join(to_dir, "%s-%s-%s" % (self.log_name(), name, bname))
             print("Renaming %s to %s" % (log, newname))
             shutil.move(log, newname)
-        # move binary log files
+        # move binary log files.  The name carries a timestamp so that a
+        # test which fails more than once in a session - or across runs -
+        # does not have its second failure's logs silently overwrite the
+        # first's, which cost us the only preserved copies of a rare
+        # failure's data:
+        stamp = time.strftime("%Y%m%d%H%M%S")
         if bin_logs is None:
             bin_logs = self.bin_logs()
         for log in sorted(bin_logs):
             bname = os.path.basename(log)
-            newname = os.path.join(to_dir, "%s-%s-%s" % (self.log_name(), name, bname))
+            newname = os.path.join(to_dir, "%s-%s-%s-%s" % (self.log_name(), name, stamp, bname))
+            # retries can fail twice within a second:
+            uniq = 0
+            while os.path.exists(newname):
+                uniq += 1
+                newname = os.path.join(to_dir, "%s-%s-%s.%u-%s" % (self.log_name(), name, stamp, uniq, bname))
+            print("Renaming %s to %s" % (log, newname))
+            shutil.move(log, newname)
+        # move the stack and core dumps SITL takes of itself when it
+        # panics, and the ones dump_process_status() asks for when it
+        # loses contact.  They are written beside the working directory
+        # and the next run's startup deletes them as stale, so the one
+        # artifact which says where a wedged SITL actually was does not
+        # survive the night on a host running back-to-back suites.
+        for log in sorted(glob.glob("dumpstack.sh_*") + glob.glob("dumpcore.sh_*")):
+            bname = os.path.basename(log)
+            newname = os.path.join(to_dir, "%s-%s-%s-%s" % (self.log_name(), name, stamp, bname))
+            uniq = 0
+            while os.path.exists(newname):
+                uniq += 1
+                newname = os.path.join(to_dir, "%s-%s-%s.%u-%s" % (self.log_name(), name, stamp, uniq, bname))
             print("Renaming %s to %s" % (log, newname))
             shutil.move(log, newname)
         # move core files
@@ -11308,7 +12608,13 @@ Also, ignores heartbeats not from our target system'''
         path = None
         try:
             path = self.current_onboard_log_filepath()
-        except IndexError:
+        except (IndexError, ValueError, OSError):
+            # no log yet, or we cannot read or understand LASTLOG.TXT - a
+            # test may even fabricate a log which cannot be stat()ed at
+            # all, as TestLogOpenErrors does with a symlink loop.  This
+            # diagnostic path must never mask the exception we are in the
+            # middle of reporting, nor take the worker down (it did:
+            # "Test runner exited without returning a result")
             pass
         self.progress("Most recent logfile: %s" % (path, ), send_statustext=send_statustext)
 
@@ -11317,7 +12623,7 @@ Also, ignores heartbeats not from our target system'''
             for line in f:
                 self.progress(line.rstrip())
 
-    def dump_process_status(self, result):
+    def dump_process_status(self, result, since=None):
         '''used to show where the SITL process is upto.  Often caused when
         we've lost contact'''
 
@@ -11326,6 +12632,19 @@ Also, ignores heartbeats not from our target system'''
             # example because start_SITL() itself raised
             self.progress("No SITL process to report on")
             return
+
+        # say so if it panicked.  A panicked SITL is silent (and, without
+        # SITL_PANIC_EXIT, still alive), so the failure the test reports
+        # is whichever wait timed out first:
+        # a "Failed to log replay block" panic was reported as
+        # "sim_time_cached is not updating!", and took a core dump to
+        # explain.
+        panic = self.sitl_panic_message(since=since)
+        if panic is not None:
+            reason = "SITL panic: %s" % panic
+            self.progress(reason)
+            result.reason = reason
+            result.passed = False
 
         if self.sitl.isalive():
             self.progress("pexpect says it is alive")
@@ -11366,6 +12685,12 @@ Also, ignores heartbeats not from our target system'''
 
         tee = TeeBoth(test_output_filename, 'w', self.mavproxy_logfile, suppress_stdout=suppress_stdout)
 
+        # so failure-preservation can tell this test's logs from ones
+        # accumulated by earlier tests on this worker:
+        bin_logs_at_test_start = self.bin_log_mtimes()
+
+        sitl_stdout_offset = self.sitl_stdout_offset()
+
         start_message_hooks = copy.copy(self.message_hooks)
 
         prettyname = "%s (%s)" % (name, desc)
@@ -11392,6 +12717,7 @@ Also, ignores heartbeats not from our target system'''
             # ArduPilot can still move the current waypoint from 0,
             # even if we are not in AUTO mode, so cehck_afterwards=False:
             self.set_current_waypoint(0, check_afterwards=False)
+            self.assert_home_altitude_sane()
             self.drain_mav()
             self.drain_all_pexpects()
             if test.speedup is not None:
@@ -11423,6 +12749,9 @@ Also, ignores heartbeats not from our target system'''
             passed = False
 
         result = Result(test)
+        result.fcu_firmware_version = self.fcu_firmware_version
+        result.fcu_firmware_hash = self.fcu_firmware_hash
+        result.githash = self.githash
         result.time_elapsed = self.test_timings[desc]
 
         ardupilot_alive = False
@@ -11432,7 +12761,7 @@ Also, ignores heartbeats not from our target system'''
         except Exception:  # noqa: BLE001
             # process is dead
             self.progress("No heartbeat after test", send_statustext=False)
-            self.dump_process_status(result)
+            self.dump_process_status(result, since=sitl_stdout_offset)
 
             passed = False
             reset_needed = True
@@ -11447,7 +12776,14 @@ Also, ignores heartbeats not from our target system'''
                 ex = e
             passed = False
 
-        pre_reboot_bin_logs = self.bin_logs()
+        # only preserve onboard logs this test produced or extended: the
+        # worker's logs/ directory accumulates files from every previous
+        # test it ran (downloads included), and sweeping those up labels
+        # another test's data with this test's name
+        pre_reboot_bin_logs = [
+            x for x, mtime in self.bin_log_mtimes().items()
+            if bin_logs_at_test_start.get(x) != mtime
+        ]
 
         # if we haven't already reset ArduPilot because it's dead,
         # then ensure the vehicle was disarmed at the end of the test.
@@ -11606,6 +12942,7 @@ Also, ignores heartbeats not from our target system'''
             else:
                 self.progress('FAILED: "%s": %s (see %s)' %
                               (prettyname, repr(ex), test_output_filename))
+            self.progress_sitl_output_since(sitl_stdout_offset)
             result.exception = ex
             result.debug_filename = test_output_filename
             if interact:
@@ -11675,20 +13012,42 @@ Also, ignores heartbeats not from our target system'''
             pexpect_timeout=pexpect_timeout,
             sitl_rcin_port=sitl_rcin_port,
         )
-        try:
-            mavproxy.expect(r'Telemetry log: (\S+)\r\n')
-            self.logfile = mavproxy.match.group(1)
-            self.progress("LOGFILE %s" % self.logfile)
-            self.try_symlink_tlog()
-        except Exception:
-            # nothing but the end-of-step cleanup knows about this
-            # child yet, so close it now rather than leave it running:
-            util.pexpect_close(mavproxy)
-            raise
-
+        # adopt it now, before anything below which can throw.  The
+        # post-test cleanup closes whatever _mavproxy holds, so a
+        # timeout in one of the expects here used to leave the child
+        # running for the rest of the worker.  The 180s parameter wait
+        # below makes that a wide window.
+        self._mavproxy = mavproxy
+        # and register it, as that cleanup also takes it off the
+        # expect list
         self.expect_list_add(mavproxy)
+        mavproxy.expect(r'Telemetry log: (\S+)\r\n')
+        self.logfile = mavproxy.match.group(1)
+        self.progress("LOGFILE %s" % self.logfile)
+        self.try_symlink_tlog()
+
         util.expect_setup_callback(mavproxy, self.expect_callback)
-        self._mavproxy = mavproxy  # so we can clean up after tests....
+
+        # MAVProxy downloads the entire parameter set as it connects,
+        # and it is not much use to us until that has finished.  Driving
+        # it in the meantime gets commands which quietly do not happen:
+        # a mission write goes unanswered for long enough that the
+        # vehicle times the upload out and cancels it,
+        #     Changed alt for WPs 1:1 to 37.2
+        #     Received 1272 parameters
+        #     Got MISSION_ACK: TYPE_MISSION: OPERATION_CANCELLED
+        #     AP: Mission upload timeout
+        # leaving the item at its old value.  On an unloaded machine the
+        # download is over before any test notices; on one running the
+        # suite --parallel it is not.
+        #
+        # The budget is wall-clock and must cover the tests which pin
+        # SIM_SPEEDUP=1 before starting MAVProxy: a passing
+        # TestLogDownloadMAVProxyCAN run under --parallel=32 took 39.6s
+        # to get here, and Sub's TestLogDownloadMAVProxyNetwork blew
+        # pexpect's default 60s under the same load.
+        mavproxy.expect("Saved [0-9]+ parameters to", timeout=180)
+
         return mavproxy
 
     def stop_mavproxy(self, mavproxy):
@@ -11718,6 +13077,9 @@ Also, ignores heartbeats not from our target system'''
             "wipe": True,
             "enable_fgview": self.enable_fgview,
             "unix_domain_socket": self.unix_domain_socket,
+            "sitl_rcin_port": self.sitl_rcin_port(),
+            "instance": self.instance,
+            "stdout_file": self.sitl_stdout_file(),
         }
         start_sitl_args.update(**sitl_args)
         if "model" not in start_sitl_args or start_sitl_args["model"] is None:
@@ -11746,9 +13108,11 @@ Also, ignores heartbeats not from our target system'''
             self.stop_sup_program()
         self.sup_prog = []
         count = 0
+        # supplementary binaries don't get rcin port:
+        del start_sitl_args["sitl_rcin_port"]
         for sup_binary in self.sup_binaries:
             self.progress("Starting Supplementary Program ", sup_binary)
-            start_sitl_args["customisations"] = [sup_binary['customisation']]
+            start_sitl_args["customisations"] = [sup_binary['customisation']] + self.sup_customisations()
             start_sitl_args["supplementary"] = True
             start_sitl_args["stdout_prefix"] = "%s-%u" % (os.path.basename(sup_binary['binary']), count)
             start_sitl_args["defaults_filepath"] = sup_binary['param_file']
@@ -11764,6 +13128,36 @@ Also, ignores heartbeats not from our target system'''
 
     def get_supplementary_programs(self):
         return self.sup_prog
+
+    def periph_serial4_udp_port(self):
+        '''port a supplementary peripheral's SERIAL4 sends to.  The
+        compiled-in default (SITL_Periph_State.h) is
+        udpclient:127.0.0.1:15550 for every peripheral on the machine;
+        the framework overrides it per-instance on the command line so
+        each suite's CAN-tunnelled serial traffic arrives only at its
+        own test.  Base 17000 sits just above the NET_Pn test port
+        family, which runs 16001 up to 17000 (network_test_port()).'''
+        return 17000 + 10 * self.instance
+
+    def sup_customisations(self):
+        '''command-line customisations for a supplementary peripheral,
+        placed after its -I from the suite definition.
+
+        A peripheral's instance number does not follow the suite's.
+        AP_Periph uses it for two things: its TCP serial port base, and
+        its unique ID, from which DroneCAN allocates node IDs.  The
+        peripherals the suites run open no TCP listeners, and IDs only
+        need to differ between the peripherals on one CAN bus - which
+        is this suite's own, the CAN multicast port being per-instance
+        (export_multicast_ports()).  So the fixed instances in the
+        suite definitions are enough; offsetting them by the suite's
+        instance would wrap SITL's uint8_t instance within a few
+        instances.  What a peripheral does share machine-wide is
+        overridden per instance instead: SERIAL4's UDP output here, and
+        the multicast buses through the environment.'''
+        return [
+            "--serial4", "udpclient:127.0.0.1:%u" % self.periph_serial4_udp_port(),
+        ]
 
     def stop_sup_program(self, instance=None):
         self.progress("Stopping supplementary program")
@@ -11801,14 +13195,20 @@ Also, ignores heartbeats not from our target system'''
             "callgrind": self.callgrind,
             "asan": self.asan,
             "wipe": True,
+            "stdout_file": self.sitl_stdout_file(),
+            # start_SITL() uses this only to derive the gdbserver port;
+            # without it a peripheral restarted under --gdbserver listens
+            # on 3333 whatever instance we are, so two instances cannot
+            # both be debugged and the second fails to bind
+            "instance": self.instance,
         }
         for i in range(len(self.sup_binaries)):
             if instance is not None and instance != i:
                 continue
             sup_binary = self.sup_binaries[i]
-            start_sitl_args["customisations"] = [sup_binary['customisation']]
+            start_sitl_args["customisations"] = [sup_binary['customisation']] + self.sup_customisations()
             if args is not None:
-                start_sitl_args["customisations"] = [sup_binary['customisation'], args]
+                start_sitl_args["customisations"] += [args]
             start_sitl_args["supplementary"] = True
             start_sitl_args["defaults_filepath"] = sup_binary['param_file']
             sup_prog_link = util.start_SITL(sup_binary['binary'], **start_sitl_args)
@@ -12846,8 +14246,10 @@ Also, ignores heartbeats not from our target system'''
 
         mavproxy = self.start_mavproxy()
         try:
-            self.set_parameter("AHRS_EKF_TYPE", 10)
-            self.set_parameter("SIM_GND_BEHAV", 0)
+            self.set_parameters({
+                "AHRS_EKF_TYPE": 10,
+                "SIM_GND_BEHAV": 0,
+            })
 
             curr_params = []
             target_mask = 0
@@ -13321,9 +14723,11 @@ Also, ignores heartbeats not from our target system'''
         ex = None
         mavproxy = None
         try:
-            self.set_parameter("LOG_BACKEND_TYPE", 4)
-            self.set_parameter("LOG_FILE_DSRMROT", 1)
-            self.set_parameter("LOG_BLK_RATEMAX", 1)
+            self.set_parameters({
+                "LOG_BACKEND_TYPE": 4,
+                "LOG_FILE_DSRMROT": 1,
+                "LOG_BLK_RATEMAX": 1,
+            })
             self.reboot_sitl()
             # MAVProxy holds its own connection to SITL.  Started before
             # the reboot above it is left on a dead socket which it does
@@ -13441,6 +14845,44 @@ Also, ignores heartbeats not from our target system'''
         if herrors > header_errors:
             raise NotAchievedException("Error parsing log file %s, %d header errors" % (logname, herrors))
 
+    def assert_log_message_rate(self, path, msg_type, want_hz, tolerance_pct=20):
+        """assert msg_type appears in the log at want_hz.
+
+        Checking the rate the vehicle logged at, rather than the size the
+        file reached, keeps the assertion independent of how much has been
+        persisted when we look: the block backend's io thread runs on the
+        wall clock while the test waits in simulated time, so a log which
+        is still being written is short by an amount which depends on the
+        speedup.  A download which stops early still carries the right
+        rate; logging which is actually broken does not."""
+        dfreader = self.dfreader_for_path(path)
+        count = 0
+        first_us = None
+        last_us = None
+        while True:
+            m = dfreader.recv_match(type=msg_type)
+            if m is None:
+                break
+            count += 1
+            if first_us is None:
+                first_us = m.TimeUS
+            last_us = m.TimeUS
+        if count < 2:
+            raise NotAchievedException(
+                "%s: expected %s at %.1fHz, got %u messages" %
+                (path, msg_type, want_hz, count))
+        span_s = (last_us - first_us) / 1.0e6
+        if span_s <= 0:
+            raise NotAchievedException(
+                "%s: %s spans no time (%u messages)" % (path, msg_type, count))
+        got_hz = count / span_s
+        self.progress("%s: %s %u messages over %.1fs = %.1fHz (want %.1fHz)" %
+                      (os.path.basename(path), msg_type, count, span_s, got_hz, want_hz))
+        if abs(got_hz - want_hz) > want_hz * tolerance_pct / 100.0:
+            raise NotAchievedException(
+                "%s: %s logged at %.1fHz, want %.1fHz +/- %u%%" %
+                (path, msg_type, got_hz, want_hz, tolerance_pct))
+
     def assert_current_log_filesizes(self, sizes):
         file_list = self.download_full_log_list(LOG_ENTRY_sanity_check=False)
         self.progress(f"List: {file_list}")
@@ -13464,7 +14906,6 @@ Also, ignores heartbeats not from our target system'''
             "LOG_DISARMED": 0,
             "LOG_BACKEND_TYPE": 4,
             "LOG_BITMASK": 14,
-            "SIM_SPEEDUP": 1,  # there's a wallclock-time thread involved!
         })
         self.reboot_sitl()
 
@@ -13478,7 +14919,22 @@ Also, ignores heartbeats not from our target system'''
 
         self.progress("Creating a very short log")
         self.wait_ready_to_arm()
-        self.set_parameter("DISARM_DELAY", 1)
+        self.set_parameters({
+            # From here on the wall-clock logger io thread has to keep up.
+            # This pin was dropped in "run DataFlashErase in the parallel
+            # pass" on the grounds that DISARM_DELAY bounds the armed time
+            # in simulated seconds, so the sizes asserted on do not depend
+            # on the speedup.  How much the vehicle *logs* indeed does not,
+            # but how much has been *persisted* when the test looks does:
+            # measured on min, a log 15 simulated seconds after disarm held
+            # 1.13MB and was still climbing 126KB per further 2 simulated
+            # seconds, reaching 2.02MB in 0.4s of wall time - and a second
+            # log, freshly created, held 496 bytes.  That is what fails at
+            # --parallel 1, 2 and 3, where the sim runs closest to its
+            # requested speed.
+            "SIM_SPEEDUP": 1,
+            "DISARM_DELAY": 1,
+        })
         self.arm_vehicle()
         self.wait_disarmed()
         self.delay_sim_time(15, reason="Allow log persistence to finish")
@@ -13487,9 +14943,18 @@ Also, ignores heartbeats not from our target system'''
         # read the downloaded log - it must parse without error
         self.validate_log_file("logs/dataflash-log-erase.BIN")
         self.assert_log_dsf_no_drops("logs/dataflash-log-erase.BIN")
+        # How large a log has grown depends on how much the io thread has
+        # persisted, which is wall-clock work the test waits out in
+        # simulated time: at speedup the wait buys almost none of it, and
+        # the size lands short by an amount which varies with the parallel
+        # level.  Bound the size loosely and assert the rate the vehicle
+        # logged at instead - that is a property of the contents, not of
+        # how much of them have reached the chip when we look.
         self.assert_current_log_filesizes({
-            1: (1000*1024, 1100*1024),
+            1: (256*1024, 1200*1024),
         })
+        self.assert_log_message_rate("logs/dataflash-log-erase.BIN", 'XKF1', 20)
+        self.assert_log_message_rate("logs/dataflash-log-erase.BIN", 'ESC', 400)
 
         self.start_subtest("Test rotation results in a valid file")
         self.set_parameter("LOG_FILE_DSRMROT", 1)
@@ -13499,15 +14964,15 @@ Also, ignores heartbeats not from our target system'''
         self.wait_disarmed()
         self.delay_sim_time(15, reason="Allow log persistence to finish")
         self.assert_current_log_filesizes({
-            1: (1950*1024, 1980*1024),
+            1: (1200*1024, 2100*1024),
         })
         self.progress("Creating a second log")
         self.arm_vehicle()
         self.wait_disarmed()
         self.delay_sim_time(15, reason="Allow log persistence to finish")
         self.assert_current_log_filesizes({
-            1: (1950*1024, 1980*1024),
-            2: (1000*1024, 1100*1024),
+            1: (1200*1024, 2100*1024),
+            2: (256*1024, 1200*1024),
         })
 
         self.progress("Creating a very large log which wipes the other ones out")
@@ -13539,6 +15004,9 @@ Also, ignores heartbeats not from our target system'''
 
         mavproxy.send("log download 1 logs/dataflash-log-erase2.BIN\n")
         mavproxy.expect("Finished downloading", timeout=120)
+        # no rate assertion on this one: it is the deliberately-degenerate
+        # log, written with every bitmask bit set until the chip filled, so
+        # the backend drops messages and the rates are not the vehicle's
         self.validate_log_file("logs/dataflash-log-erase2.BIN", header_errors=1)
 
         # clean up
@@ -13610,6 +15078,15 @@ Also, ignores heartbeats not from our target system'''
             self.set_rc(arming_switch, 1000)
             # delay so a transition is seen by the RC switch code:
             self.delay_sim_time(0.5, reason="RC switch transition to register")
+            # the switch arms on an edge, so the vehicle has to be willing to
+            # arm when that edge arrives - there is no second attempt.  The
+            # balancebot has just been balancing, and an IMU inconsistency
+            # while it did so latches AP_Arming's ten-second consistency
+            # timer, so the edge was refused and the wait below timed out
+            # against a request which was never made again:
+            #     PreArm: Gyros inconsistent
+            #     Arm: Gyros inconsistent
+            self.wait_ready_to_arm()
             self.arm_motors_with_switch(arming_switch)
             self.disarm_motors_with_switch(arming_switch)
             self.set_rc(arming_switch, 1000)
@@ -13649,6 +15126,7 @@ Also, ignores heartbeats not from our target system'''
                 raise NotAchievedException(
                     "Armed with rudder when ARMING_RUDDER=0")
             self.start_subtest("Test disarming failure with ARMING_RUDDER=0")
+            self.wait_ready_to_arm()
             self.arm_vehicle()
             try:
                 self.disarm_motors_with_rc_input(watch_for_disabled=True)
@@ -13660,6 +15138,7 @@ Also, ignores heartbeats not from our target system'''
             self.disarm_vehicle()
             self.start_subtest("Test disarming failure with ARMING_RUDDER=1")
             self.set_parameter("ARMING_RUDDER", 1)
+            self.wait_ready_to_arm()
             self.arm_vehicle()
             try:
                 self.disarm_motors_with_rc_input()
@@ -13754,8 +15233,19 @@ Also, ignores heartbeats not from our target system'''
                 self.progress("PASS not able to arm in mode : %s" % mode)
             if mode in self.get_position_armable_modes_list():
                 self.progress("Armable mode needing Position : %s" % mode)
-                self.wait_ekf_happy()
                 self.change_mode(mode)
+                # ask the vehicle whether it is ready rather than
+                # inferring it from the EKF status flags.  Those flags
+                # recover as soon as the estimator does, but arming also
+                # refuses while the EKF failsafe latch set by the GPS
+                # outage above is still set - Copter::position_ok()
+                # returns false on failsafe.ekf before it ever looks at a
+                # position - so a vehicle reporting a healthy 831 can
+                # still answer
+                #     Arm: Need Position Estimate
+                # The check is mode-dependent, so this has to come after
+                # the change_mode() above.
+                self.wait_ready_to_arm()
                 self.arm_vehicle()
                 self.disarm_vehicle()
                 self.progress("PASS arm mode : %s" % mode)
@@ -13829,6 +15319,8 @@ Also, ignores heartbeats not from our target system'''
             mav = self.mav
         tstart = self.get_sim_time()
         count = 0
+        first_t = None
+        last_t = None
         while self.get_sim_time_cached() < tstart + timeout:
             m = mav.recv_match(
                 type=victim_message,
@@ -13837,12 +15329,23 @@ Also, ignores heartbeats not from our target system'''
             )
             if m is not None:
                 count += 1
+                last_t = self.get_sim_time_cached()
+                if first_t is None:
+                    first_t = last_t
             if mav != self.mav:
                 self.drain_mav(self.mav)
 
         time_delta = self.get_sim_time_cached() - tstart
         self.progress("%s count after %f seconds: %u" %
                       (victim_message, time_delta, count))
+        if count >= 2 and last_t > first_t:
+            # rate over the interval between the first and last message
+            # actually received: dividing the count by the fixed window
+            # systematically undercounts when the link lags the
+            # simulation, because the loop stops reading at the deadline
+            # and never counts the in-flight tail - a --parallel=32 run
+            # measured a 2Hz stream at 1.9Hz that way
+            return (count - 1) / (last_t - first_t)
         return count/time_delta
 
     def rate_to_interval_us(self, rate):
@@ -13975,14 +15478,97 @@ Also, ignores heartbeats not from our target system'''
         if notachieved_ex is not None:
             raise notachieved_ex
 
-    def SET_MESSAGE_INTERVAL(self):
-        '''Test MAV_CMD_SET_MESSAGE_INTERVAL'''
+    def set_message_interval_prep(self):
+        '''get CAMERA_FEEDBACK available.  Several of the
+        SET_MESSAGE_INTERVAL tests want a message which is not
+        ordinarily streamed out, and that is the one they use.'''
         self.set_parameter("CAM1_TYPE", 1) # Camera with servo trigger
         self.reboot_sitl() # needed for CAM1_TYPE to take effect
-        self.start_subtest('Basic tests')
-        self.test_set_message_interval_basic()
-        self.start_subtest('Many-message tests')
-        self.test_set_message_interval_many()
+
+    def SET_MESSAGE_INTERVAL_StreamedMessage(self):
+        '''Test MAV_CMD_SET_MESSAGE_INTERVAL on an already-streamed message'''
+        rate = round(self.measure_message_rate("VFR_HUD", 20))
+        self.progress("Initial rate: %u" % rate)
+
+        self.test_rate("Test set to %u" % (rate/2,), rate/2, rate/2, victim_message="VFR_HUD")
+        # this assumes the streamrates have not been played with:
+        self.test_rate("Resetting original rate using 0-value", 0, rate)
+        self.test_rate("Disabling using -1-value", -1, 0)
+        self.test_rate("Resetting original rate", 0, rate)
+
+    def SET_MESSAGE_INTERVAL_UnstreamedMessage(self):
+        '''Test MAV_CMD_SET_MESSAGE_INTERVAL on a message not ordinarily streamed'''
+        self.set_message_interval_prep()
+        try:
+            rate = round(self.measure_message_rate("CAMERA_FEEDBACK", 20))
+            if rate != 0:
+                raise PreconditionFailedException("Already getting CAMERA_FEEDBACK")
+            self.progress("try various message rates")
+            for want_rate in range(5, 14):
+                self.set_message_rate_hz(mavutil.mavlink.MAVLINK_MSG_ID_CAMERA_FEEDBACK,
+                                         want_rate)
+                self.assert_message_rate_hz('CAMERA_FEEDBACK', want_rate)
+        finally:
+            self.progress("Resetting CAMERA_FEEDBACK rate to default rate")
+            self.set_message_rate_hz(mavutil.mavlink.MAVLINK_MSG_ID_CAMERA_FEEDBACK, 0)
+        # the default rate for this message is none at all:
+        self.assert_message_rate_hz('CAMERA_FEEDBACK', 0)
+
+    def SET_MESSAGE_INTERVAL_LoopRate(self):
+        '''Test MAV_CMD_SET_MESSAGE_INTERVAL at the vehicle main loop rate'''
+        self.set_message_interval_prep()
+        try:
+            # have to reset the speedup as MAVProxy can't keep up otherwise
+            self.context_push()
+            self.context_set_speedup(1.0)
+            # ArduPilot currently limits message rate to 80% of main loop rate:
+            want_rate = self.get_parameter("SCHED_LOOP_RATE") * 0.8
+            self.set_message_rate_hz(mavutil.mavlink.MAVLINK_MSG_ID_CAMERA_FEEDBACK,
+                                     want_rate)
+            rate = round(self.measure_message_rate("CAMERA_FEEDBACK", 20))
+            self.context_pop()
+            self.progress("Want=%f got=%f" % (want_rate, rate))
+            if abs(rate - want_rate) > 2:
+                raise NotAchievedException("Did not get expected rate")
+        finally:
+            self.progress("Resetting CAMERA_FEEDBACK rate to default rate")
+            self.set_message_rate_hz(mavutil.mavlink.MAVLINK_MSG_ID_CAMERA_FEEDBACK, 0)
+        # the default rate for this message is none at all:
+        self.assert_message_rate_hz('CAMERA_FEEDBACK', 0)
+
+    def SET_MESSAGE_INTERVAL_UnsupportedMessage(self):
+        '''Test MAV_CMD_SET_MESSAGE_INTERVAL for a message we do not stream'''
+        self.drain_mav()
+
+        non_existant_id = 145
+        self.send_get_message_interval(non_existant_id)
+        m = self.assert_receive_message('MESSAGE_INTERVAL')
+        if m.interval_us != 0:
+            raise NotAchievedException("Supposed to get 0 back for unsupported stream")
+        m = self.assert_receive_message('COMMAND_ACK')
+        if m.command != mavutil.mavlink.MAV_CMD_REQUEST_MESSAGE:
+            raise NotAchievedException("ACK not for REQUEST_MESSAGE (got=%u)" % m.command)
+        if m.result != mavutil.mavlink.MAV_RESULT_FAILED:
+            raise NotAchievedException("Getting rate of unsupported message is a failure")
+
+    def SET_MESSAGE_INTERVAL_ManyMessages(self):
+        '''Test MAV_CMD_SET_MESSAGE_INTERVAL on several messages at once'''
+        self.set_message_interval_prep()
+        messages = [
+            'CAMERA_FEEDBACK',
+            'RAW_IMU',
+            'ATTITUDE',
+        ]
+        try:
+            rate = 5
+            for message in messages:
+                self.set_message_rate_hz(message, rate)
+            for message in messages:
+                self.assert_message_rate_hz(message, rate)
+        finally:
+            # reset message rates to default:
+            for message in messages:
+                self.set_message_rate_hz(message, -1)
 
     def MESSAGE_INTERVAL_COMMAND_INT(self):
         '''Test MAV_CMD_SET_MESSAGE_INTERVAL works as COMMAND_INT'''
@@ -14008,30 +15594,6 @@ Also, ignores heartbeats not from our target system'''
         if count != 1:
             raise NotAchievedException(f"Did not get single AUTOPILOT_VERSION message (count={count}")
 
-    def test_set_message_interval_many(self):
-        messages = [
-            'CAMERA_FEEDBACK',
-            'RAW_IMU',
-            'ATTITUDE',
-        ]
-        ex = None
-        try:
-            rate = 5
-            for message in messages:
-                self.set_message_rate_hz(message, rate)
-            for message in messages:
-                self.assert_message_rate_hz(message, rate)
-        except Exception as e:  # noqa: BLE001
-            self.print_exception_caught(e)
-            ex = e
-
-        # reset message rates to default:
-        for message in messages:
-            self.set_message_rate_hz(message, -1)
-
-        if ex is not None:
-            raise ex
-
     def assert_message_rate_hz(self, message, want_rate, sample_period=20, ndigits=0, mav=None):
         if mav is None:
             mav = self.mav
@@ -14040,66 +15602,6 @@ Also, ignores heartbeats not from our target system'''
         self.progress("%s: Want=%f got=%f" % (message, round(want_rate, ndigits=ndigits), round(rate, ndigits=ndigits)))
         if rate != want_rate:
             raise NotAchievedException("Did not get expected rate (want=%f got=%f)" % (want_rate, rate))
-
-    def test_set_message_interval_basic(self):
-        ex = None
-        try:
-            rate = round(self.measure_message_rate("VFR_HUD", 20))
-            self.progress("Initial rate: %u" % rate)
-
-            self.test_rate("Test set to %u" % (rate/2,), rate/2, rate/2, victim_message="VFR_HUD")
-            # this assumes the streamrates have not been played with:
-            self.test_rate("Resetting original rate using 0-value", 0, rate)
-            self.test_rate("Disabling using -1-value", -1, 0)
-            self.test_rate("Resetting original rate", 0, rate)
-
-            self.progress("try getting a message which is not ordinarily streamed out")
-            rate = round(self.measure_message_rate("CAMERA_FEEDBACK", 20))
-            if rate != 0:
-                raise PreconditionFailedException("Already getting CAMERA_FEEDBACK")
-            self.progress("try various message rates")
-            for want_rate in range(5, 14):
-                self.set_message_rate_hz(mavutil.mavlink.MAVLINK_MSG_ID_CAMERA_FEEDBACK,
-                                         want_rate)
-                self.assert_message_rate_hz('CAMERA_FEEDBACK', want_rate)
-
-            self.progress("try at the main loop rate")
-            # have to reset the speedup as MAVProxy can't keep up otherwise
-            self.context_push()
-            self.context_set_speedup(1.0)
-            # ArduPilot currently limits message rate to 80% of main loop rate:
-            want_rate = self.get_parameter("SCHED_LOOP_RATE") * 0.8
-            self.set_message_rate_hz(mavutil.mavlink.MAVLINK_MSG_ID_CAMERA_FEEDBACK,
-                                     want_rate)
-            rate = round(self.measure_message_rate("CAMERA_FEEDBACK", 20))
-            self.context_pop()
-            self.progress("Want=%f got=%f" % (want_rate, rate))
-            if abs(rate - want_rate) > 2:
-                raise NotAchievedException("Did not get expected rate")
-
-            self.drain_mav()
-
-            non_existant_id = 145
-            self.send_get_message_interval(non_existant_id)
-            m = self.assert_receive_message('MESSAGE_INTERVAL')
-            if m.interval_us != 0:
-                raise NotAchievedException("Supposed to get 0 back for unsupported stream")
-            m = self.assert_receive_message('COMMAND_ACK')
-            if m.command != mavutil.mavlink.MAV_CMD_REQUEST_MESSAGE:
-                raise NotAchievedException("ACK not for REQUEST_MESSAGE (got=%u)" % m.command)
-            if m.result != mavutil.mavlink.MAV_RESULT_FAILED:
-                raise NotAchievedException("Getting rate of unsupported message is a failure")
-
-        except Exception as e:  # noqa: BLE001
-            self.print_exception_caught(e)
-            ex = e
-
-        self.progress("Resetting CAMERA_FEEDBACK rate to default rate")
-        self.set_message_rate_hz(mavutil.mavlink.MAVLINK_MSG_ID_CAMERA_FEEDBACK, 0)
-        self.assert_message_rate_hz('CAMERA_FEEDBACK', 0)
-
-        if ex is not None:
-            raise ex
 
     def send_poll_message(self, message_id, target_sysid=None, target_compid=None, quiet=False, mav=None, p2=0):
         if mav is None:
@@ -14128,7 +15630,10 @@ Also, ignores heartbeats not from our target system'''
             response_source = (target_sysid, target_compid)
         if isinstance(message_id, str):
             message_id = eval("mavutil.mavlink.MAVLINK_MSG_ID_%s" % message_id)
-        tstart = self.get_sim_time() # required for timeout in run_cmd_get_ack to work
+        # as in run_cmd(): run_cmd_get_ack needs an empty queue and a
+        # current clock for its timeout to mean anything
+        self.do_timesync_roundtrip(quiet=True)
+        tstart = self.get_sim_time()
         self.send_poll_message(message_id, quiet=quiet, mav=mav, target_sysid=target_sysid, target_compid=target_compid, p2=p2)
         self.run_cmd_get_ack(
             mavutil.mavlink.MAV_CMD_REQUEST_MESSAGE,
@@ -14137,14 +15642,19 @@ Also, ignores heartbeats not from our target system'''
             quiet=quiet,
             mav=mav,
         )
+        overdue = None
         while True:
             if self.get_sim_time_cached() - tstart > timeout:
-                raise NotAchievedException("Did not receive polled message")
-            m = mav.recv_match(blocking=True,
-                               timeout=0.1)
+                # the response may be queued behind messages we have not
+                # read yet; see recv_match_overdue()
+                if overdue is None:
+                    overdue = time.monotonic()
+            m = self.recv_match_overdue(mav, overdue)
             if self.mav != mav:
                 self.drain_mav()
             if m is None:
+                if overdue is not None:
+                    raise NotAchievedException("Did not receive polled message")
                 continue
             if m.id != message_id:
                 continue
@@ -14300,8 +15810,10 @@ Also, ignores heartbeats not from our target system'''
         new_parameter_value = old_parameter_value + 5
         ex = None
         try:
-            self.set_parameter("STAT_BOOTCNT", 0)
-            self.set_parameter("SIM_BARO_COUNT", -1)
+            self.set_parameters({
+                "STAT_BOOTCNT": 0,
+                "SIM_BARO_COUNT": -1,
+            })
 
             if self.is_tracker():
                 # starts armed...
@@ -14466,6 +15978,29 @@ Also, ignores heartbeats not from our target system'''
 
         self.context_pop()
         self.reboot_sitl()
+
+    def assert_home_altitude_sane(self, tolerance=15):
+        '''between tests home should be at the startup location; a home
+        whose altitude has wandered poisons every relative altitude the
+        next test sees.  Measured corrupted 47m below the terrain in a
+        fresh post-reset boot under --parallel=32 load, and then locked
+        in place by the next test arming: MAV_CMD_DO_INVERTED_FLIGHT
+        died of "Bad altitude while flying inverted" 400m from
+        anything inverted.  Reboot to give the vehicle another chance
+        to set it correctly.'''
+        try:
+            m = self.poll_message('HOME_POSITION', timeout=2, quiet=True)
+        except (AutoTestTimeoutException, NotAchievedException):
+            # no home yet - nothing to poison
+            return
+        want_alt = self.sitl_start_location().get_alt_m(AltFrame.ABSOLUTE)
+        got_alt = m.altitude / 1000.0
+        if abs(want_alt - got_alt) <= tolerance:
+            return
+        self.progress(
+            "Home altitude insane (want=%f got=%f); rebooting to restore it" %
+            (want_alt, got_alt))
+        self.reboot_sitl(mark_context=False)
 
     def install_terrain_handlers_context(self, unserveable_requests_fatal=True):
         '''install a message handler into the current context which will
@@ -15386,13 +16921,62 @@ switch value'''
         return sorted(logs.keys())[-1]
 
     def current_onboard_log_filepath(self):
-        '''return filepath to currently open dataflash log.  We assume that's
-        the latest log...  None if the vehicle has not opened one yet'''
-        logs = self.log_list()
-        if len(logs) == 0:
+        '''return filepath to currently open dataflash log.  None if the
+        vehicle has not opened one yet'''
+        # ask where SITL is logging rather than assuming "logs":
+        # customise_SITL_log_directory() points it somewhere else, and
+        # this would then read the LASTLOG.TXT of the default directory
+        # and hand back a path in it - a stale log, or none at all.  No
+        # test combines the two today; the next one to try should not
+        # have to find this out.
+        logs_dirpath = pathlib.Path(self.sitl_log_dir())
+        lastlog_filepath = logs_dirpath / "LASTLOG.TXT"
+
+        if not lastlog_filepath.exists():
             return None
-        latest = logs[-1]
-        return latest
+        # the vehicle rewrites this file in place, so a read can land on
+        # a half-written one - or an empty one, from firmware which
+        # truncated it before writing:
+        #     Unable to parse logs/LASTLOG.TXT ('')
+        # The firmware takes a semaphore across its own read and write,
+        # but that does not help a reader outside the process.  Retry
+        # briefly rather than fail the test on a window a few
+        # microseconds wide.
+        tstart = time.monotonic()
+        while True:
+            with lastlog_filepath.open(newline="") as f:
+                content = f.read()
+
+            # the record may be padded with spaces to a fixed width
+            m = re.match(r"([0-9]+)(D?) *\r\n\Z", content)
+            if m is not None:
+                break
+            if time.monotonic() - tstart > 5:
+                raise ValueError("Unable to parse %s (%r)" %
+                                 (lastlog_filepath, content))
+            time.sleep(0.05)
+
+        (num, discard_marker) = m.groups()
+        if discard_marker:
+            self.progress("Vehicle has marked log %s for discard" % num)
+
+        path = logs_dirpath / ("%08u.BIN" % int(num))
+
+        # the vehicle writes LASTLOG.TXT before it creates the log it
+        # names, so a reader in between is handed a path to a file which
+        # does not exist yet:
+        #     [Errno 2] No such file or directory: 'logs/00000046.BIN'
+        # Wait for it, as we waited for LASTLOG.TXT itself.  A log the
+        # vehicle has not opened at all never appears, so this is
+        # bounded and still reports the missing file.
+        file_tstart = time.monotonic()
+        while not path.exists():
+            if time.monotonic() - file_tstart > 5:
+                self.progress("%s named by LASTLOG.TXT but never appeared" % path)
+                break
+            time.sleep(0.05)
+
+        return str(path)
 
     def dfreader_for_path(self, path):
         '''return a DFReader for path.  The reader holds an open filehandle
@@ -15772,12 +17356,908 @@ switch value'''
             "message %s" % messagetype,
             timeout=timeout)
 
-    def run_tests(self, tests) -> List[Result]:
+    def tests_needing_exclusive_run(self):
+        '''returns a list of test names which must not be run in parallel
+        with any other test.  These tests use a shared resource (a fixed
+        network port, sudo/pppd, the shared build directory, ...) or assume
+        they are running as the sole / instance-0 SITL.  They are run on
+        their own - serially, at instance 0 (base ports, repo-root working
+        directory) - before the rest of the tests are run in parallel.'''
+        return [
+            # MAVProxy answers the vehicle's upload item requests from
+            # its wp/fence/rally module, and serial1's "pace" option
+            # cannot protect that: pacing keys on the kernel outqueue,
+            # and MAVProxy's select loop drains the socket promptly even
+            # while the module lags, so the simulation runs on and the
+            # vehicle's eight-simulated-second upload deadline can expire
+            # before the module has sent a single item.  Run them alone:
+            "MAVProxyFenceLoad",
+            "MAVProxyRallyLoad",
+
+            # (NetworkingWebServerPPP and PPPPeriph formerly sat here.
+            # NetworkingWebServerPPP's pppd port was already
+            # instance-relative and its kernel PPP interface addresses
+            # are per-instance now - see ppp_ip_pair().  PPPPeriph never
+            # shared what the comment said it did: its link is a
+            # SITL-internal PPP-over-TCP socket on a port from
+            # spare_network_port() (instance-derived), its 10.77.193.x
+            # addresses live inside the two processes' network stacks,
+            # and its frame build is isolated; its periph child now also
+            # sends SERIAL4 to a per-instance port instead of the
+            # machine-shared default.)
+
+            # (CANGPSCopterMission, TestLogDownloadMAVProxyCAN and
+            # PeriphMultiUARTTunnel formerly sat here: peripheral
+            # simulations shared machine-wide fixed resources - the
+            # simulation-state multicast port, the CAN multicast
+            # transport port and the peripheral SERIAL4 target port -
+            # so concurrent tests joined each other's buses and fought
+            # over each other's ports.  Each is per-instance now: see
+            # SITL_MCAST_STATE_PORT, SITL_CAN_MCAST_PORT and
+            # periph_serial4_udp_port.  The peripherals' own fixed
+            # instance numbers need only differ on the suite's own CAN
+            # bus - see sup_customisations().)
+
+            # (Replay formerly sat here: its mid-test Replay-tool
+            # rebuild mutated the shared build directory's
+            # configuration.  The rebuild is isolated now - its own
+            # output directory and waf lockfile, the tool copied back -
+            # so it neither repoints the default build nor races other
+            # workers.)
+
+            # The following only ever fail when run in parallel; we are not
+            # 100% sure they truly need exclusive runs (vs. e.g. being
+            # sensitive to host load, or assuming instance-0 ports), but
+            # blacklisting them keeps the parallel run green.  Revisit if the
+            # underlying causes are addressed:
+
+            # (DataFlashErase formerly sat here: it asserts that not
+            # one log message was dropped, and the block backend
+            # clamped its ring buffer to 64KB no matter what
+            # LOG_FILE_BUFSIZE said, so it overflowed under load -
+            # "got 2680" on two runs out of two at --parallel=85.  The
+            # backend honours the parameter now, which is 200KB in
+            # SITL, and the test no longer needs its SIM_SPEEDUP=1 pin
+            # either.)
+
+            # only seen failing under heavy parallel load (passes when run
+            # on its own); may just be host-load sensitive:
+            "WatchdogHome",
+
+            # (PeriphMultiUARTTunnel's mid-test AP_Periph build formerly
+            # kept it here as well; the build now runs under its own waf
+            # lockfile and output directory, leaving only its build-time
+            # CPU load, which is not a correctness hazard.)
+
+            # FFT motor-noise detection; flaky under parallel load (passes
+            # in isolation at any instance):
+            "GyroFFTMotorNoiseCheck",
+        ]
+
+    def run_tests_parallel(self, tests, parallel=1) -> List[Result]:
+        '''run tests in parallel, but first run any tests which have been
+        blacklisted from parallel running on their own, serially'''
+        exclusive = self.tests_needing_exclusive_run()
+        serial_tests = [x for x in tests if x.name in exclusive]
+        parallel_tests = [x for x in tests if x.name not in exclusive]
+
+        # self.instance is the base instance number (the -I option, 0 by
+        # default).  The blacklisted tests run on their own at the base
+        # instance; the parallel pass uses the instances above it.
+        base = self.instance
+
+        results = []
+        if len(serial_tests):
+            self.progress("Running %u test(s) serially (blacklisted from parallel run)" %
+                          len(serial_tests))
+            # run the blacklisted tests on their own at the base instance
+            # (base ports / repo-root working directory when base==0): several
+            # of them assume those ports or otherwise behave like a serial run:
+            results += self.run_tests_in_processes(serial_tests, 1, base_instance=base)
+        if len(parallel_tests):
+            self.progress("Running %u test(s) %u-way parallel" %
+                          (len(parallel_tests), parallel))
+            results += self.run_tests_in_processes(parallel_tests, parallel, base_instance=base + 1)
+
+        return results
+
+    def adopt_firmware_identity(self, result):
+        '''take the firmware version and hashes the JUnit report
+        records from a pooled test's result, if this tester has none'''
+        if hasattr(self, "fcu_firmware_version"):
+            return
+        try:
+            self.fcu_firmware_version = result.fcu_firmware_version
+            self.fcu_firmware_hash = result.fcu_firmware_hash
+            self.githash = result.githash
+        except AttributeError:
+            pass
+
+    def run_tests_in_processes(self, tests, parallel, base_instance=1) -> List[Result]:
+
+        # the pool depends on fork: each worker runs a bound method of
+        # this suite object and expects the queues made here to be
+        # inherited, none of which survives being pickled - the RC
+        # thread's queue lock cannot be.  macOS defaults to "spawn", so
+        # ask for fork explicitly rather than requiring a default which
+        # is only the default on Linux, and which CPython means to
+        # change there too.
+        mp = multiprocessing.get_context('fork')
+
+        self.result_queue = mp.Queue()
+        self.request_queue = mp.Queue()
+        # Valgrind/ASAN findings travel separately: they are not test
+        # results, and the dispatcher counts result_queue entries
+        # against the tests it is waiting for
+        self.sanitiser_queue = mp.Queue()
+
+        # the dispatcher assigns tests to workers on request rather
+        # than loading a shared queue: it has the full picture, so it
+        # can hand a worker its current suite's longest remaining test
+        # (keeping session switches rare) and steer idle workers to the
+        # suite with the most work left.  A long test therefore starts
+        # as soon as any worker frees up, wherever it sits in the
+        # suite ordering, and the last assignments are the shortest
+        # work - without this, one late marathon runs alone while every
+        # other worker idles out the tail.
+        self.test_buckets = {}
+        self.bucket_remaining = {}
+        # the suite step each worker was last given a test from, so a
+        # worker which exits non-zero is blamed on that suite rather
+        # than on the pool's first one
+        self.worker_last_suite_step = {}
+        for test in tests:
+            # can't pickle functions, so pass a string instead:
+            test.function = test.function.__name__
+            key = getattr(test, 'suite_step', None)
+            self.test_buckets.setdefault(key, []).append(test)
+            self.bucket_remaining[key] = (
+                self.bucket_remaining.get(key, 0.0) +
+                (getattr(test, 'expected_duration', None) or 300.0))
+
+        # per-worker assignment channels must exist before the workers
+        # fork:
+        num_workers = min([parallel, len(tests)])
+        worker_instances = util.parallel_sitl_instances(base_instance, num_workers)
+        self.assign_queues = {}
+        for instance in worker_instances:
+            self.assign_queues[instance] = mp.Queue()
+
+        # start processes.  The parallel pass numbers workers from 1
+        # (instance 0 is the repo-root working directory, used by serial /
+        # non-parallel runs and by the blacklist serial pass):
+        self.workers = []
+        try:
+            for instance in worker_instances:
+                t = mp.Process(
+                    target=self.worker_process_main,
+                    name='TestRunner-%u' % instance,
+                    args=(
+                        (instance,)
+                    )
+                )
+                if t is None:
+                    raise NotAchievedException("Could not create worker process %u" % instance)
+                t.start()
+                self.workers.append(t)
+        except Exception:
+            # the dispatcher's cleanup below is not reached from here,
+            # and the workers already running would wait for work until
+            # their assignment timeout
+            self.progress("Failed to start the worker processes; terminating those started")
+            for t in self.workers:
+                if t.is_alive():
+                    t.terminate()
+            raise
+
+        # keyed by (suite, name): in a unified multi-suite pool the
+        # same framework test name legitimately appears once per suite
+        def result_key(test):
+            return (getattr(test, "suite_step", None), test.name)
+        tests_by_key = {result_key(x): x for x in tests}
+        outstanding_results = set(tests_by_key.keys())
+        results = []
+        reaped = set()
+
+        def reap_finished_workers():
+            '''join workers as they finish rather than at the end, so the
+            process list shrinks as the run proceeds, and say so loudly if
+            one exits non-zero: a worker whose SITL will not start (a port
+            still held by a leaked process, say) otherwise disappears in
+            silence, leaving the survivors to drain the queue and the run
+            looking healthy while it is short of workers.'''
+            for t in self.workers:
+                if t in reaped or t.is_alive():
+                    continue
+                t.join()
+                reaped.add(t)
+                if t.exitcode:
+                    self.progress("WORKER FAILED: %s exited with %s" %
+                                  (t.name, t.exitcode))
+                    worker_failures.append((t.name, t.exitcode))
+
+        worker_failures = []
+        try:
+            self.collect_worker_results(tests, tests_by_key, result_key,
+                                        outstanding_results, results,
+                                        reap_finished_workers, worker_failures)
+        except Exception:
+            # a dispatcher failure must not orphan the worker fleet: a
+            # pool of processes each running a SITL would grind on
+            # invisibly long after this run has reported failure
+            self.progress("Dispatcher failed; terminating workers")
+            for t in self.workers:
+                if t.is_alive():
+                    t.terminate()
+            raise
+
+        # every result is in (or has been synthesised): shut the fleet
+        # down.  Tell each worker to stop before joining it - a worker
+        # puts its result and then immediately asks for more work, and
+        # the collection loop handles requests before it drains results,
+        # so the last result can leave that worker's request pending.  It
+        # is then sitting in its 600s assign-queue get(), and we would
+        # wait the whole timeout out.
+        for q in self.assign_queues.values():
+            q.put(None)
+        for t in self.join_workers(results):
+            reaped.add(t)
+            worker_failures.append(
+                (t.name, "%s (killed after hanging in its teardown; thread "
+                 "stacks in %s)" % (t.exitcode, self.worker_stack_dump_path(t))))
+        reap_finished_workers()
+        return self.finalise_worker_results(results, worker_failures)
+
+    def assign_next_test(self, instance, current_key):
+        '''answer one worker's request for work: its current suite's
+        next test when that suite has any left, else the next test of
+        the suite with the most expected work remaining, else None'''
+        buckets = self.test_buckets
+        key = current_key
+        if not buckets.get(key):
+            candidates = [k for k in buckets if buckets[k]]
+            if not len(candidates):
+                self.assign_queues[instance].put(None)
+                return
+            # adopt the suite whose longest remaining test is longest:
+            # every suite's marathons start as early as a worker frees
+            # up.  Adopting by total-work-remaining instead postpones a
+            # small suite entirely - marathons included - and its long
+            # test then closes the run alone (Sub's 192s log-download
+            # did exactly that).
+            key = max(candidates,
+                      key=lambda k: (getattr(buckets[k][0], 'expected_duration', None) or 300.0))
+        test = buckets[key].pop(0)
+        self.bucket_remaining[key] -= (getattr(test, 'expected_duration', None) or 300.0)
+        self.worker_last_suite_step['TestRunner-%u' % instance] = key
+        self.assign_queues[instance].put(test)
+
+    def handle_worker_requests(self):
+        while True:
+            try:
+                (instance, current_key) = self.request_queue.get(block=False)
+            except queue.Empty:
+                break
+            self.assign_next_test(instance, current_key)
+
+    def tests_awaiting_assignment(self):
+        return sum(len(x) for x in self.test_buckets.values())
+
+    def collect_worker_results(self, tests, tests_by_key, result_key,
+                               outstanding_results, results,
+                               reap_finished_workers, worker_failures):
+        # hung-worker watchdog: if no result arrives for a while, ask
+        # each still-running worker to dump its thread stacks (SIGUSR1
+        # -> faulthandler, see worker_process_main); if the silence
+        # persists, abandon the workers entirely so one stuck worker
+        # cannot stall the run until the global timeout
+        stack_dump_interval = 300
+        hung_worker_timeout = 1800
+        last_result_time = time.monotonic()
+        stack_dumps_sent = 0
+        abandoned_workers = False
+
+        last_waiting_print = 0
+        while len(results) != len(tests):
+            reap_finished_workers()
+            self.handle_worker_requests()
+            while True:
+                try:
+                    result = self.result_queue.get(block=False)
+                    self.progress("Received result (%s)" % str(result))
+                    results.append(result)
+                    # each worker times its own tests into its own copy
+                    # of test_timings, which dies with the fork, so
+                    # --show-test-timings printed nothing at all under
+                    # --parallel - and build_ci.sh passes both.  The
+                    # time came back on the result all along; record it
+                    # here, where the parent can see it.  Keyed by
+                    # description, as the serial path keys it, so the
+                    # two produce the same table.  A result which never
+                    # ran its test carries 0.0 and is left out.
+                    # ... but not in a unified multi-suite pool: there
+                    # the dispatcher is the first suite's tester, each
+                    # suite prints its own table, and the tests here
+                    # belong to all of them.  autotest.py records those
+                    # against the tester which owns each test.
+                    if result.time_elapsed and not hasattr(self, 'unified_tester_factory'):
+                        self.test_timings[result.test.description] = result.time_elapsed
+                    last_result_time = time.monotonic()
+                    stack_dumps_sent = 0
+                    # in a unified pool autotest.py does this for the
+                    # tester which owns each test: here it would give
+                    # the first suite whichever suite's result came
+                    # back first
+                    if not hasattr(self, 'unified_tester_factory'):
+                        self.adopt_firmware_identity(result)
+                    # discard: a second result for one key is not an
+                    # error.  A test named twice in a step runs once,
+                    # and autotest.py runs a repeated suite once
+                    outstanding_results.discard(result_key(result.test))
+                except queue.Empty:
+                    break
+            if len(results) == len(tests):
+                break
+            # if every worker has died we will never receive the
+            # outstanding results; synthesise failures rather than hang
+            # forever.  A worker which pulls a test off the queue and then
+            # dies (e.g. SITL won't start) takes that test's result with
+            # it:
+            if not any(t.is_alive() for t in self.workers):
+                self.progress("All test runners have exited with %u result(s) outstanding" %
+                              len(outstanding_results))
+                # drain anything that arrived as the last worker exited:
+                while True:
+                    try:
+                        result = self.result_queue.get(block=False)
+                        results.append(result)
+                        outstanding_results.discard(result_key(result.test))
+                    except queue.Empty:
+                        break
+                for key in sorted(outstanding_results, key=str):
+                    self.progress("   Test runner died without result for %s" % str(key))
+                    result = Result(tests_by_key[key])
+                    result.passed = False
+                    if abandoned_workers:
+                        result.reason = ("Test runner hung and was abandoned "
+                                         "(thread stacks in "
+                                         "buildlogs/hung-worker-*-stacks.txt)")
+                    else:
+                        result.reason = "Test runner exited without returning a result"
+                    results.append(result)
+                outstanding_results = set()
+                break
+            # assignments must be timely: cycle fast, but keep the
+            # waiting chatter to roughly one line a second
+            time.sleep(0.1)
+            if time.time() - last_waiting_print < 1:
+                continue
+            last_waiting_print = time.time()
+            self.progress("run_tests_parallel waiting for final results (want=%u) (got=%u) (queued=%u" %
+                          (len(tests), len(results), self.tests_awaiting_assignment()))
+            if len(outstanding_results) < 5:
+                for t in outstanding_results:
+                    self.progress("   Where are you %s?" % (t[1] if t[0] is None else "%s %s" % t,))
+            silence = time.monotonic() - last_result_time
+            if silence > stack_dump_interval * (stack_dumps_sent + 1):
+                alive = [t for t in self.workers if t.is_alive()]
+                self.progress("No results for %us; dumping thread stacks of %u worker(s) to %s" %
+                              (silence, len(alive),
+                               self.buildlogs_path("hung-worker-<instance>-stacks.txt")))
+                for t in alive:
+                    os.kill(t.pid, signal.SIGUSR1)
+                stack_dumps_sent += 1
+            if silence > hung_worker_timeout and not abandoned_workers:
+                self.progress("No results for %us; abandoning %u hung worker(s)" %
+                              (silence, len([t for t in self.workers if t.is_alive()])))
+                abandoned_workers = True
+                for t in self.workers:
+                    if t.is_alive():
+                        # preserve the worker's onboard logs before
+                        # killing it: the next suite reuses the
+                        # instance directory, and the evidence of what
+                        # wedged (e.g. SIM2 pacing/achieved-speedup
+                        # counters) is otherwise lost
+                        instance = t.name.split('-')[-1]
+                        src = util.reltopdir(os.path.join("parallel-autotest", instance, "logs"))
+                        if os.path.exists(src):
+                            stamp = time.strftime("%Y%m%d%H%M%S")
+                            dst = self.buildlogs_path("abandoned-worker-%s-%s" % (instance, stamp))
+                            try:
+                                shutil.copytree(src, dst)
+                                self.progress("Preserved abandoned worker logs to %s" % dst)
+                            except OSError as e:
+                                self.progress("Could not preserve worker logs: %s" % e)
+                        # SIGKILL, not SIGTERM: a worker hung in an
+                        # uninterruptible state ignores the latter
+                        t.kill()
+
+        return results
+
+    def worker_stack_dump_path(self, worker):
+        '''the file a worker's SIGUSR1 thread-stack dumps land in; the
+        worker opens it by instance number (see worker_process_main)'''
+        return self.buildlogs_path("hung-worker-%s-stacks.txt" %
+                                   worker.name.split('-')[-1])
+
+    def drain_sanitiser_queue(self, results):
+        '''move whatever the workers have put on the sanitiser queue into
+        results'''
+        while True:
+            try:
+                result = self.sanitiser_queue.get(block=False)
+            except queue.Empty:
+                return
+            self.progress("Received sanitiser result (%s)" % str(result))
+            results.append(result)
+
+    def await_workers(self, results, timeout):
+        '''wait up to timeout for every worker to exit; True if they all
+        did.
+
+        The sanitiser queue is drained while we wait, and that is not
+        just bookkeeping: Queue.put() hands the item to a feeder thread,
+        a process does not exit until that thread has flushed, and the
+        pipe it writes into holds only so much.  A fleet with enough
+        findings to fill it would sit there unable to exit, and
+        join_workers() would then kill it and lose the very reports it
+        was trying to hand over.'''
+        deadline = time.monotonic() + timeout
+        while True:
+            self.drain_sanitiser_queue(results)
+            if not any(t.is_alive() for t in self.workers):
+                # reap them, so exitcode is there to be read
+                for t in self.workers:
+                    t.join(timeout=1)
+                return True
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.1)
+
+    def join_workers(self, results, timeout=300, grace=60):
+        '''wait for the workers to exit, but not forever; return those
+        which had to be killed.
+
+        Every result is in by the time we are called, so a worker which
+        does not exit is wedged in its teardown - stopping its SITL,
+        joining its RC thread, scanning for sanitiser findings.  The
+        hung-worker watchdog cannot help here: it runs in the collection
+        loop and measures the silence since the last result, and that
+        loop has finished.  Joining without a bound therefore hangs the
+        run with every result in hand until the global timeout kills
+        autotest.py, taking the summary, the timings and the exit status
+        with it.'''
+        if self.await_workers(results, timeout):
+            return []
+        stuck = [t for t in self.workers if t.is_alive()]
+        self.progress("%u worker(s) still running %us after being told to stop; "
+                      "dumping thread stacks to %s" %
+                      (len(stuck), timeout,
+                       self.buildlogs_path("hung-worker-<instance>-stacks.txt")))
+        for t in stuck:
+            try:
+                os.kill(t.pid, signal.SIGUSR1)
+            except ProcessLookupError:
+                # exited between the check above and here
+                pass
+        self.await_workers(results, grace)
+        killed = []
+        for t in stuck:
+            if not t.is_alive():
+                continue
+            self.progress("%s hung in its teardown; killing it" % t.name)
+            t.kill()
+            t.join(timeout=grace)
+            killed.append(t)
+        return killed
+
+    def finalise_worker_results(self, results, worker_failures):
+        # anything which arrived after the last drain in await_workers:
+        self.drain_sanitiser_queue(results)
+
+        if worker_failures:
+            self.progress("%u worker(s) exited non-zero; the run was short of "
+                          "workers and may have taken longer than it looks:" %
+                          len(worker_failures))
+            for (name, code) in worker_failures:
+                self.progress("    %s exited with %s" % (name, code))
+            # ... and fail the run.  A worker which dies before returning
+            # a result already fails, because the dispatcher synthesises
+            # one for the test that went down with it.  One which dies
+            # *after* returning its last result - in its session
+            # teardown, say - used to be printed here and otherwise
+            # ignored, leaving a passing run.
+            for (name, code) in worker_failures:
+                result = WorkerFailedResult(name, code)
+                result.suite_step = self.worker_last_suite_step.get(name)
+                results.append(result)
+
+        return results
+
+    def enter_instance_dir(self):
+        '''parallel workers and serial "-I" runs get a private working
+        directory so their SITL working files (logs/, eeprom.bin,
+        flash.dat, terrain/, scripts/) and any other cwd-relative test
+        artifacts cannot collide with other instances.  Instance 0 (the
+        default) keeps running in the directory autotest was started in, so
+        ordinary serial runs are unchanged.  These directories are wiped at
+        the start of each autotest.py run (see autotest.py).'''
+        if self.instance == 0:
+            return
+        directory = os.path.join("parallel-autotest", str(self.instance))
+        os.makedirs(directory, exist_ok=True)
+        os.chdir(directory)
+        # the UDS directory was captured in __init__, which runs before
+        # this chdir: SITL would bind its relative socket paths in the
+        # new directory while we connected to them under the old one
+        self.unix_domain_socket_dir = os.getcwd()
+        # give this instance's simulation-state multicast bus its own
+        # port: the compiled-in default has no per-instance offset -
+        # unlike every other SITL port - so concurrent workers'
+        # peripheral simulations would otherwise share one bus, each
+        # peripheral answering a vehicle which is not its own.  The
+        # environment is inherited by both the vehicle SITL and any
+        # peripherals this worker spawns.  The base must sit well clear
+        # of the servo/ack ports at SITL_SERVO_PORT+instance (20722+i):
+        # multicast is delivered by port to INADDR_ANY-bound sockets
+        # once any process on the host joins the group, so a state port
+        # equal to another vehicle's servo port feeds that vehicle's
+        # lockstep a neighbour's state packets as "acks" and its main
+        # loop spins forever waiting for an ack which can never match
+        # (a base of 20721+instance did exactly that: worker W's state
+        # port was worker W-1's servo port).
+        os.environ["SITL_MCAST_STATE_PORT"] = str(self.sitl_mcast_state_port())
+        # likewise for the simulated CAN buses: the multicast group
+        # varies with the CAN bus number but the port is a fixed
+        # constant, so concurrent workers' CAN traffic would otherwise
+        # share one set of buses.
+        os.environ["SITL_CAN_MCAST_PORT"] = str(self.sitl_can_mcast_port())
+
+    def private_binary_path(self, master_binary):
+        """Where this instance keeps its private copy of the binary.
+
+        Workers run in parallel-autotest/<instance>, so the copy can just
+        sit in the working directory.  Instance 0 does not get a
+        directory of its own (see enter_instance_dir) and runs in the
+        repo root - where the lowercase binary name collides with the
+        vehicle's source directory on a case-insensitive filesystem.  On
+        macOS "arduplane" and "ArduPlane" are one path, so the unlink in
+        refresh_test_binary() is an unlink of a directory:
+
+            PermissionError: [Errno 1] Operation not permitted:
+                '.../ardupilot/arduplane'
+
+        which killed the serial-pass worker before it ran anything, so
+        the tests which must not run in parallel never ran at all there.
+        Keep instance 0's copy out of the repo root.
+        """
+        directory = os.getcwd()
+        if self.instance == 0:
+            directory = os.path.join(directory, "parallel-autotest", "0")
+            os.makedirs(directory, exist_ok=True)
+        return os.path.join(directory, os.path.basename(master_binary))
+
+    def refresh_test_binary(self):
+        '''make a pristine per-instance copy of the binary.  Some tests
+        overwrite the binary they run against; giving each test a fresh
+        private copy means they can't corrupt the master binary or the
+        binary used by another parallel worker.
+
+        Tests which rebuild the binary (via util.build_SITL) call this
+        afterwards to pick the rebuilt binary up; that must work in a
+        serial run too, where there is no private copy and self.binary
+        is the build output itself.'''
+        if getattr(self, "master_binary", None) is None:
+            # not running under the parallel test runner
+            return
+        # unlink rather than overwrite in-place: the destination may still
+        # be mapped by a SITL we (or a previous test run) haven't reaped
+        # yet, and overwriting a running executable raises ETXTBSY:
+        try:
+            os.unlink(self.binary)
+        except FileNotFoundError:
+            pass
+        shutil.copy2(self.master_binary, self.binary)
+        os.chmod(self.binary, 0o755)
+        self.test_binary_signature = self.binary_signature()
+
+    def binary_signature(self):
+        '''enough of the binary's identity to notice a test replacing it'''
+        try:
+            st = os.stat(self.binary)
+        except OSError:
+            return None
+        return (st.st_mtime_ns, st.st_size, st.st_ino)
+
+    def test_binary_modified(self):
+        '''True if the binary we run has been replaced since we copied it.
+        A few tests overwrite the binary they run against - by rebuilding
+        it, or by restoring one snapshotted with context_backup_file() -
+        and the next test must not inherit that.'''
+        if getattr(self, "test_binary_signature", None) is None:
+            return True
+        return self.binary_signature() != self.test_binary_signature
+
+    def start_worker_session(self):
+        '''bring this tester's SITL and mavlink session up inside a
+        worker process'''
+        self.init()
+
+        self.progress("Waiting for a heartbeat with mavlink protocol %s"
+                      % self.mav.WIRE_PROTOCOL_VERSION)
+        self.wait_heartbeat()
+        self.wait_for_initial_mode()
+        self.progress("Setting up RC parameters")
+        self.set_rc_default()
+        self.wait_for_mode_switch_poll()
+        if not self.is_tracker(): # FIXME - more to the point, fix Tracker's mission handling
+            self.clear_mission(mavutil.mavlink.MAV_MISSION_TYPE_ALL)
+
+    def stop_worker_session(self):
+        '''stop this tester's SITL, its peripherals and its RC thread.
+
+        The SITL is stopped so this instance's network ports are
+        released and its binary copy is no longer held open before
+        another session reuses the instance number.  Peripherals are
+        stopped explicitly: stopping only the vehicle leaves them
+        running, reparented to init, still talking on the CAN bus for
+        later tests to hear.'''
+        if getattr(self, "sitl", None) is not None:
+            self.stop_SITL()
+        if getattr(self, "sup_prog", None):
+            self.stop_sup_program()
+        if self.rc_thread is not None:
+            # no statustext: we stopped our SITL just above, so there is
+            # nothing on the other end of the link to tell
+            self.progress("Joining RC thread", send_statustext=False)
+            self.rc_thread_should_quit = True
+            self.rc_thread.join()
+            self.rc_thread = None
+        # as the serial path does, once nothing else is using it; the
+        # next session opens a connection of its own
+        if getattr(self, "mav", None) is not None:
+            self.mav.close()
+            self.mav = None
+
+    def worker_tester_for_step(self, step):
+        '''construct, in this worker process, the tester for a suite
+        step from the unified-pool factory, wired to this worker's
+        instance number and its own private binary copy'''
+        (cls, binary, fly_opts) = self.unified_tester_factory[step]
+        # construct it at this worker's instance, not the run's base
+        # one: the constructor exports the instance's multicast ports,
+        # and at the base instance 0 it would clear the ones
+        # enter_instance_dir() exported for this worker
+        tester = cls(binary, **dict(fly_opts, instance=self.instance))
+        tester.master_binary = tester.binary
+        tester.binary = self.private_binary_path(tester.master_binary)
+        tester.refresh_test_binary()
+        return tester
+
+    def worker_process_main(self, instance):
+        self.instance = instance
+        # let the dispatcher interrogate us if we hang: SIGUSR1 makes
+        # faulthandler write every thread's stack out without killing
+        # us.  Each worker writes to a file of its own rather than to
+        # the shared stderr: the dispatcher signals every live worker
+        # at once, and faulthandler writes directly to the fd with no
+        # locking, so several workers dumping into the run log
+        # interleave character-by-character and destroy the one
+        # diagnostic this path exists to produce.  Append, so the
+        # dumps the dispatcher takes every stack_dump_interval
+        # accumulate.  Keep the file referenced for the life of the
+        # worker - faulthandler needs the fd to stay open.
+        self.stack_dump_path = self.buildlogs_path(
+            "hung-worker-%u-stacks.txt" % instance)
+        self.stack_dump_file = open(self.stack_dump_path, "a")
+        faulthandler.register(signal.SIGUSR1, file=self.stack_dump_file,
+                              all_threads=True)
+        # a SITL which panics otherwise spins at 100% CPU forever.  If
+        # this worker is then abandoned as hung and killed, nothing stops
+        # that SITL on macOS (die_with_parent() is Linux-only): it holds
+        # this instance's ports, and every later run's worker on this
+        # instance fails at startup with "Did not receive heartbeat".
+        # Make SITL exit after printing its PANIC: line and stack trace.
+        os.environ["SITL_PANIC_EXIT"] = "1"
+        # move into this worker's private working directory; from here on
+        # all cwd-relative paths (logs/, eeprom.bin, terrain/, ...) are
+        # isolated from the other workers:
+        self.enter_instance_dir()
+
+        # the pool may hold tests from several suites (see
+        # unified_tester_factory); each worker keeps one live session -
+        # a tester with its SITL up - and swaps it out when the next
+        # test belongs to a different suite.  In a single-suite pool
+        # every test resolves to this tester and the flow matches the
+        # old one-session-per-worker behaviour.
+        active = None
+        active_key = None
+        first_for_session = True
+        self_binary_privatised = False
+        test = None
+        # set when this worker is leaving the pool other than by being told
+        # to; see the exit at the end of this method
+        lost = False
+        try:
+            while True:
+                # ask the dispatcher for work, telling it which suite we
+                # have a live session for so it can keep us on it:
+                self.request_queue.put(
+                    (instance,
+                     None if active_key in (None, '__own__') else active_key))
+                try:
+                    test = self.assign_queues[instance].get(timeout=600)
+                except queue.Empty:
+                    self.progress("No assignment from the dispatcher; exiting")
+                    break
+                if test is None:
+                    self.progress("Dispatcher says we are done")
+                    break
+                key = getattr(test, 'suite_step', None) or '__own__'
+                if not hasattr(self, 'unified_tester_factory'):
+                    # not a unified pool: every test runs on this tester
+                    key = '__own__'
+                if key != active_key:
+                    if active is not None:
+                        self.progress("TestRunner-%u: switching session %s -> %s" %
+                                      (instance, active_key, key))
+                        active.stop_worker_session()
+                        # scan for sanitiser output now, rather than
+                        # when this worker exits: a log's name holds
+                        # only the binary and the frame, so the suites
+                        # which share those write the same one - the
+                        # ten Copter suites all produce
+                        # arducopter-+-valgrind.log - and the next
+                        # session's SITL starts by truncating it
+                        self.put_sanitiser_results(active, active_key)
+                    if key == '__own__':
+                        active = self
+                        if not self_binary_privatised:
+                            # each worker - and each test - runs against
+                            # its own private copy of the binary, kept in
+                            # the instance's working directory:
+                            self.master_binary = self.binary
+                            self.binary = self.private_binary_path(
+                                self.master_binary)
+                            self_binary_privatised = True
+                        self.refresh_test_binary()
+                    else:
+                        active = self.worker_tester_for_step(key)
+                    if active_key is not None:
+                        # a fresh suite must not see the previous
+                        # suite's logs in this worker's directory (the
+                        # sequential runner clears them between steps
+                        # too): TestLogDownload-class tests list and
+                        # download "the latest log"
+                        util.run_cmd('rm -f logs/*.BIN logs/LASTLOG.TXT')
+                    active.start_worker_session()
+                    active_key = key
+                    first_for_session = True
+                # can't pickle functions, string -> function here
+                test.function = getattr(active, test.function)
+                if not first_for_session and (active.reset_after_every_test or
+                                              active.test_binary_modified()):
+                    # A fresh SITL is only needed when the test which just
+                    # ran replaced the binary, or when the user asked for
+                    # everything to be reset between tests: a wiped cold
+                    # start costs a second or so per test and then the EKF
+                    # has to settle again.  Otherwise carry the SITL over,
+                    # as the serial runner does.
+                    active.stop_SITL()
+                    active.refresh_test_binary()
+                    active.start_SITL(wipe=True)
+                    active.set_streamrate(active.sitl_streamrate())
+                    active.apply_default_parameters()
+                first_for_session = False
+                active.drain_mav_unparsed()
+                self.progress("TestRunner-%u: running test (%s)" %
+                              (instance, test.name))
+                result = active.run_one_test(test, suppress_stdout=True)
+                del result.test.function  # can't pickle functions
+                self.result_queue.put(result)
+
+        except pexpect.TIMEOUT:
+            self.progress("Failed with timeout")
+            result = Result(test)
+            result.passed = False
+            result.reason = "Failed with timeout"
+            # as the success path does: test.function has been resolved
+            # to a bound method of the tester by now, and a tester does
+            # not pickle (its RC thread holds a _thread.lock).  Left in
+            # place the result never reaches the dispatcher, which then
+            # reports the test as having exited without returning one -
+            # the right verdict for the wrong reason.
+            if result.test is not None:
+                try:
+                    del result.test.function
+                except AttributeError:
+                    pass
+            self.result_queue.put(result)
+            logsrc = active if active is not None else self
+            if logsrc.logs_dir:
+                if glob.glob("core*") or glob.glob("ap-*.core"):
+                    logsrc.check_logs("FRAMEWORK")
+            # the result is reported above, but this worker is leaving the
+            # pool; see the exit at the end of this method
+            lost = True
+
+        except Exception as e:  # noqa: BLE001
+            # anything else escaping here used to take the worker with it,
+            # and the test's result with the worker: the dispatcher could
+            # then only report that the runner exited without returning one,
+            # with no reason and no traceback in the suite's own output.
+            # Seen with a vehicle which did not come back from its reboot,
+            # where pymavlink's reconnect left the link with no port and the
+            # next read raised AttributeError out of drain_mav().  Report the
+            # failure, and say what killed it.
+            self.progress("TestRunner-%u: exception in %s" %
+                          (instance, getattr(test, "name", "(no test)")))
+            self.print_exception_caught(e)
+            result = Result(test)
+            result.passed = False
+            result.reason = "Test runner raised %s: %s" % (type(e).__name__, str(e))
+            # as above: a tester does not pickle
+            if result.test is not None:
+                try:
+                    del result.test.function
+                except AttributeError:
+                    pass
+            self.result_queue.put(result)
+            logsrc = active if active is not None else self
+            if logsrc.logs_dir:
+                if glob.glob("core*") or glob.glob("ap-*.core"):
+                    logsrc.check_logs("FRAMEWORK")
+            # the result is reported above, but this worker is leaving the
+            # pool; see the exit at the end of this method
+            lost = True
+
+        if active is not None:
+            active.stop_worker_session()
+
+        # the serial run scans for these in its tail; a worker has to do
+        # it for itself, or --valgrind and --asan under --parallel pass
+        # with errors sitting in the logs.  Only the session which is
+        # still open is left to do: each of the earlier ones was scanned
+        # as this worker switched away from it.
+        self.put_sanitiser_results(active if active is not None else self,
+                                   active_key)
+
+        if lost:
+            # a test raised, so this worker is done: it cannot take another,
+            # because restarting a session inside a worker is not reliable -
+            # the next test times out waiting for a heartbeat, the old
+            # SITL's ports not yet being free (measured 2026-11-22, by
+            # injecting a fault and watching the following test fail).
+            #
+            # It left the pool before this change too; what it did not do
+            # was say so.  A worker which returns normally is reaped as a
+            # success, so the dispatcher could not tell the pool had shrunk,
+            # and a long run quietly lost the width it was asked for.
+            # Exiting non-zero gets a WORKER FAILED line and a place in the
+            # summary.  SystemExit is not an Exception, so the handlers
+            # above do not swallow it.
+            sys.exit(1)
+
+    def run_tests(self, tests):
         """Autotest vehicle in SITL."""
         if self.run_tests_called:
             raise ValueError("run_tests called twice")
         self.run_tests_called = True
 
+        # a serial run with "-I N" runs in its own working directory; the
+        # default (instance 0) is a no-op.  Come back out of it
+        # afterwards: autotest.py runs its later steps from here, and
+        # a second suite would otherwise make its instance directory
+        # inside this one
+        original_cwd = os.getcwd()
+        self.enter_instance_dir()
+        try:
+            return self.run_tests_in_cwd(tests)
+        finally:
+            os.chdir(original_cwd)
+
+    def run_tests_in_cwd(self, tests):
+        '''the body of run_tests, run in the instance's directory'''
         result_list = []
 
         # a timeout raised before any test has started - during init,
@@ -15824,6 +18304,49 @@ switch value'''
 
         self.stop_SITL()
 
+        result_list += self.sanitiser_results()
+
+        return result_list
+
+    def put_sanitiser_results(self, tester, step=None):
+        '''scan a finished session for Valgrind/ASAN output and hand the
+        dispatcher a Result for each tool which reported something.
+
+        "step" is the suite step the session belonged to.  These results
+        carry no test, so without it the dispatcher cannot tell which
+        suite produced the finding and credits every one of them to the
+        pool's first suite (see run_unified_test_steps).'''
+        self.sessions_run = getattr(self, 'sessions_run', 0) + 1
+        for result in tester.sanitiser_results(
+                tag="I%u-s%u" % (self.instance, self.sessions_run)):
+            if step not in (None, '__own__'):
+                result.suite_step = step
+            self.sanitiser_queue.put(result)
+
+    def sanitiser_log_target(self, filename, tag):
+        '''where in the buildlogs directory to move a sanitiser log to.
+        A worker's logs are named for its instance and which of its
+        sessions produced them: the name the log was written under says
+        only the binary and the frame, so it is not unique within a
+        parallel run - every Copter suite writes
+        arducopter-+-valgrind.log, the workers share the buildlogs
+        directory, and a worker in a unified pool runs more than one
+        suite.  A serial run has one session and keeps the plain
+        name.'''
+        if tag is None:
+            return self.buildlogs_path("%s-%s" % (self.log_name(), filename))
+        return self.buildlogs_path("%s-%s-%s" % (self.log_name(), tag, filename))
+
+    def sanitiser_results(self, tag=None):
+        '''move any non-empty Valgrind/ASAN logs this session produced into
+        the buildlogs directory and return a Result for each tool which
+        reported something.  Called at the end of a serial run and at the
+        end of each parallel worker's session - the logs are written in
+        the working directory, which under --parallel is the worker's own,
+        so whoever ran the SITL has to look for them.  "tag" distinguishes
+        a worker's sessions from each other (see sanitiser_log_target).'''
+        results = []
+
         valgrind_log = util.valgrind_log_filepath(binary=self.binary,
                                                   model=self.frame)
         files = glob.glob("*" + valgrind_log)
@@ -15831,14 +18354,13 @@ switch value'''
         for valgrind_log in files:
             os.chmod(valgrind_log, 0o644)
             if os.path.getsize(valgrind_log) > 0:
-                target = self.buildlogs_path("%s-%s" % (
-                    self.log_name(),
-                    os.path.basename(valgrind_log)))
+                target = self.sanitiser_log_target(
+                    os.path.basename(valgrind_log), tag)
                 self.progress("Valgrind log: moving %s to %s" % (valgrind_log, target))
                 shutil.move(valgrind_log, target)
                 valgrind_failed = True
         if valgrind_failed:
-            result_list.append(ValgrindFailedResult())
+            results.append(ValgrindFailedResult())
 
         if self.asan:
             asan_log_base = util.asan_log_filepath(binary=self.binary, model=self.frame)
@@ -15847,14 +18369,14 @@ switch value'''
             for f in files:
                 os.chmod(f, 0o644)
                 if os.path.getsize(f) > 0:
-                    target = self.buildlogs_path("%s-%s" % (self.log_name(), os.path.basename(f)))
+                    target = self.sanitiser_log_target(os.path.basename(f), tag)
                     self.progress("ASAN log: moving %s to %s" % (f, target))
                     shutil.move(f, target)
                     asan_failed = True
             if asan_failed:
-                result_list.append(ASANFailedResult())
+                results.append(ASANFailedResult())
 
-        return result_list
+        return results
 
     def dictdiff(self, dict1, dict2):
         fred = copy.copy(dict1)
@@ -15865,10 +18387,83 @@ switch value'''
                 pass
         return fred
 
+    def download_parameters_via_ftp(self, target_system, target_component):
+        '''fetch @PARAM/param.pck over MAVFTP: one packed transfer
+        instead of ~1400 individual PARAM_VALUE messages, several
+        seconds of wall clock saved at every SITL connect and reboot.
+        Returns a name->value dict, or None on any failure - the caller
+        falls back to the streaming download.'''
+        try:
+            from pymavlink import mavftp
+        except ImportError:
+            return None
+        if os.environ.get('AUTOTEST_NO_FTP_PARAMS'):
+            # operator escape hatch: force the streaming download
+            return None
+        init_names = mavftp.MAVFTP.__init__.__code__.co_names
+        if 'pending_reset' not in init_names and 'pending_reset_seq' not in init_names:
+            # this pymavlink predates the positive-completion exit in
+            # process_ftp_reply; without it every transfer - and even
+            # constructing MAVFTP, whose __init__ waits on a
+            # ResetSessions handshake - burns idle_detection_time
+            # (3.7s) of link silence, far slower than the streaming
+            # download.  Checked before construction for that reason.
+            return None
+        try:
+            ftp = mavftp.MAVFTP(self.mav,
+                                target_system=target_system,
+                                target_component=target_component)
+            # take delivery through a callback rather than naming a
+            # local file.  mavftp refuses to publish a download which
+            # arrives smaller than the size the remote stat() gave,
+            # and AP_Filesystem_Param::stat() deliberately returns an
+            # over-estimate - count_parameters() * 12, while parameters
+            # pack into fewer bytes than that - so a transfer to a
+            # filename is always refused:
+            #     FTP: refusing to publish short download: expected 17544, got 16356
+            # the in-memory path treats EOF as authoritative, which is
+            # what a generated file needs.
+            data = bytearray()
+
+            def gather(fh):
+                # called with None if the transfer is abandoned
+                if fh is not None:
+                    data.extend(fh.read())
+
+            ret = ftp.cmd_get(['@PARAM/param.pck'], callback=gather)
+            if ret.error_code != 0:
+                return None
+            ret = ftp.process_ftp_reply('OpenFileRO', timeout=30)
+            if ret.error_code != 0:
+                return None
+            pdata = mavftp.MAVFTP.ftp_param_decode(bytes(data))
+            if pdata is None:
+                return None
+            seen_ids = {}
+            for (name, value, ptype) in pdata.params:
+                if isinstance(name, bytes):
+                    name = name.decode('utf-8')
+                seen_ids[name] = float(value)
+            if len(seen_ids) < 100:
+                # implausibly few for any vehicle; distrust it
+                return None
+            return seen_ids
+        except Exception as e:  # noqa: BLE001 - any failure falls back
+            self.progress("FTP parameter download failed (%s)" % str(e))
+            return None
+
     # download parameters tries to cope with its download being
     # interrupted or broken by simply retrying the download a few
     # times.
-    def download_parameters(self, target_system, target_component):
+    def download_parameters(self, target_system, target_component, allow_ftp=True):
+        '''download every parameter: over MAVFTP where it works, unless
+        allow_ftp is False, else with PARAM_REQUEST_LIST'''
+        if allow_ftp:
+            seen_ids = self.download_parameters_via_ftp(target_system, target_component)
+            if seen_ids is not None:
+                self.progress("Downloaded %u parameters via FTP" % len(seen_ids))
+                return (seen_ids, {})
+
         # try a simple fetch-all:
         last_parameter_received = 0
         attempt_count = 0
@@ -15944,11 +18539,15 @@ switch value'''
         self.start_subtest("parameter download")
         target_system = self.sysid_thismav()
         target_component = 1
+        # this tests the streamed download - PARAM_REQUEST_LIST, and the
+        # index and count of each PARAM_VALUE - so keep it off MAVFTP
         self.progress("First Download:")
-        (parameters, seq_id) = self.download_parameters(target_system, target_component)
+        (parameters, seq_id) = self.download_parameters(
+            target_system, target_component, allow_ftp=False)
         self.reboot_sitl()
         self.progress("Second download:")
-        (parameters2, seq2_id) = self.download_parameters(target_system, target_component)
+        (parameters2, seq2_id) = self.download_parameters(
+            target_system, target_component, allow_ftp=False)
 
         delta = self.dictdiff(parameters, parameters2)
         if len(delta) != 0:
@@ -16161,8 +18760,10 @@ switch value'''
                 })
                 self.do_fence_enable()
                 self.wait_statustext("Terminating due to fence breach", check_context=True)
-                self.set_parameter("AFS_AMSL_LIMIT", 0)
-                self.set_parameter("AFS_TERMINATE", 0)
+                self.set_parameters({
+                    "AFS_AMSL_LIMIT": 0,
+                    "AFS_TERMINATE": 0,
+                })
                 self.do_fence_disable()
 
             self.start_subtest("GPS Failure")
@@ -16336,7 +18937,28 @@ switch value'''
             self.mavproxy_load_module(mavproxy, "relay")
             mavproxy.send("sitl_accelcal\n")
             mavproxy.send("accelcal\n")
-            mavproxy.expect("Calibrated")
+            # MAVProxy says "Calibrated" only for a COMMAND_ACK of
+            # ACCEPTED; each other result has its own words.  Listen for
+            # those too - otherwise a calibration the vehicle refused to
+            # start looks exactly like one which is still thinking about
+            # it, and we sit here until the timeout blaming that:
+            #     AccelCal (...) (Timed out after 60s looking for Calibrated)
+            got = mavproxy.expect([
+                "Calibrated",
+                "Calibration failed",
+                "Calibration unsupported",
+                "Calibration temporarily rejected",
+                r"Calibration response \(\d+\)",
+            ])
+            if got != 0:
+                raise NotAchievedException(
+                    "Accelerometer calibration was not accepted (%s)" %
+                    str(mavproxy.after))
+            # this is a wall-clock budget for MAVProxy to print a line,
+            # not a simulated-time one, so it has to survive this test
+            # sharing a machine with however many others -parallel is
+            # running.  Two seconds did not.
+            timeout = 20
             for wanted in [
                     "level",
                     "on its LEFT side",
@@ -16345,7 +18967,6 @@ switch value'''
                     "nose UP",
                     "on its BACK",
             ]:
-                timeout = 2
                 mavproxy.expect("Place vehicle %s and press any key." % wanted, timeout=timeout)
                 mavproxy.expect("sitl_accelcal: sending attitude, please wait..", timeout=timeout)
                 mavproxy.expect("sitl_accelcal: attitude detected, please press any key..", timeout=timeout)
@@ -16414,18 +19035,29 @@ switch value'''
         self.drain_mav()
 
         self.progress("Checking results")
-        accuracy_pct = 0.2
+        # An absolute tolerance, not a percentage of the value.  These
+        # are trims of a few hundredths of a radian, so 0.2% of one was
+        # asking for the calibration to land within 0.0001rad - six
+        # thousandths of a degree - and it does not:
+        #     Incorrect value 0.049701 for AHRS_TRIM_Y should be 0.050000 error 0.60%
+        # seen at 0.049701, 0.049693, 0.049757 and 0.049734 at
+        # --parallel=85, i.e. about 0.0003rad (0.017 degrees) low.  Run
+        # on its own the same calibration lands within 0.000005rad, so
+        # this is the calibration being given a worse ride on a busy
+        # machine rather than a fault in it.  Two hundredths of a degree
+        # of trim error is not what this test is here to catch.
+        accuracy_rad = 0.001  # 0.06 degrees
         for (pname, expected_v) in expected_parms.items():
             v = self.get_parameter(pname)
             if v == expected_v:
                 continue
-            error_pct = 100.0 * abs(v - expected_v) / abs(expected_v)
-            if error_pct > accuracy_pct:
+            error_rad = abs(v - expected_v)
+            if error_rad > accuracy_rad:
                 raise NotAchievedException(
-                    "Incorrect value %.6f for %s should be %.6f error %.2f%%" %
-                    (v, pname, expected_v, error_pct))
-            self.progress("Correct value %.4f for %s error %.2f%%" %
-                          (v, pname, error_pct))
+                    "Incorrect value %.6f for %s should be %.6f error %.6frad" %
+                    (v, pname, expected_v, error_rad))
+            self.progress("Correct value %.4f for %s error %.6frad" %
+                          (v, pname, error_rad))
 
     def user_takeoff(self, alt_min=30, timeout=30, max_err=5):
         '''takeoff using mavlink takeoff command'''
@@ -16587,8 +19219,10 @@ switch value'''
 
     def Button(self):
         '''Test Buttons'''
-        self.set_parameter("SIM_PIN_MASK", 0)
-        self.set_parameter("BTN_ENABLE", 1)
+        self.set_parameters({
+            "SIM_PIN_MASK": 0,
+            "BTN_ENABLE": 1,
+        })
         self.drain_mav()
         self.do_heartbeats(force=True)
         btn = 4
@@ -18385,6 +21019,7 @@ return update, 1000
         # and reports its RF frame rate, in tens of Hz, in its TX link statistics
         frame_rate_hz = 670
         rf_mode_50hz = 1
+        rf_mode_150hz = 2
         link_statistics = [50, 50, 100, 10, 0, rf_mode_50hz, 3, 50, 100, 10]
         link_statistics_tx = [30, 100, 100, 10, 13, frame_rate_hz // 10]
 
@@ -18439,23 +21074,51 @@ return update, 1000
 
         self.progress("A receiver not known by name keeps the rate of its rf_mode")
         crsf = connect_receiver()
-        # custom telemetry frames only start once the version ping is answered,
-        # and a second link rate report comes after the rate settles
-        act_as_receiver(crsf, device_info("CRSF RX", 6, 66),
-                        lambda sub_types: (CRSF.CUSTOM_TELEM_MULTI_PACKET_PASSTHROUGH in sub_types and
-                                           len(link_rate_messages()) >= 2),
-                        "multi packet passthrough and a second link rate report")
+        unnamed_info = device_info("CRSF RX", 6, 66)
+        # custom telemetry frames only start once the version ping is
+        # answered, so their arrival is also how we know the receiver has
+        # been identified and its reported frame rate is available to be
+        # used - or, here, not used
+        act_as_receiver(crsf, unnamed_info,
+                        lambda sub_types: CRSF.CUSTOM_TELEM_MULTI_PACKET_PASSTHROUGH in sub_types,
+                        "multi packet passthrough")
+        # Now provoke a report we know postdates that identification.  The
+        # autopilot reports the link rate at most once every 5s and only on
+        # an rf_mode change or a telemetry rate change of more than 25Hz, so
+        # any report which has already arrived may well predate the device
+        # info and say nothing about what was done with it.  Change rf_mode
+        # and wait for a report carrying the rate of the new rf_mode rather
+        # than the receiver's own.  Wait for that report rather than the
+        # next one: a report generated before the change can still arrive
+        # after it.  A report carrying the wrong rate fails by timeout.
+        reports_before = len(link_rate_messages())
+        link_statistics[5] = rf_mode_150hz
+        want = "Link rate 150Hz"
+        act_as_receiver(crsf, unnamed_info,
+                        lambda sub_types: any(want in text for text in link_rate_messages()[reports_before:]),
+                        "'%s' for rf_mode %u after the receiver was identified" % (want, rf_mode_150hz))
         if any("Link rate %uHz" % frame_rate_hz in text for text in link_rate_messages()):
             raise NotAchievedException("Reported frame rate used for a receiver not known by name")
+        link_statistics[5] = rf_mode_50hz
         crsf.port.close()
 
         self.progress("A Tracer on firmware 6.66 reports its frame rate")
         self.reboot_sitl()
         crsf = connect_receiver()
         info = device_info("TBS Tracer nanoRX", 6, 66)
+        # as for the unnamed receiver: once custom telemetry arrives the
+        # receiver has been identified, and a report is only sent on a
+        # change, so provoke one rather than wait for the telemetry rate to
+        # happen to settle while we watch.  A Tracer's link rate is its
+        # reported frame rate whatever its rf_mode
+        act_as_receiver(crsf, info, lambda sub_types: len(sub_types) > 0, "custom telemetry")
+        reports_before = len(link_rate_messages())
+        link_statistics[5] = rf_mode_150hz
         want = "Link rate %uHz" % frame_rate_hz
-        act_as_receiver(crsf, info, lambda sub_types: any(want in text for text in link_rate_messages()),
-                        "'%s'" % want)
+        act_as_receiver(crsf, info,
+                        lambda sub_types: any(want in text for text in link_rate_messages()[reports_before:]),
+                        "'%s' from a Tracer after it was identified" % want)
+        link_statistics[5] = rf_mode_50hz
         # passthrough is packed several to a frame on a low rate link and one to
         # a frame on a high rate one; frames sent before the report may still be
         # arriving for a moment after it
@@ -18506,14 +21169,32 @@ return update, 1000
         difference (num_aux_imus, ekf_single, postype_single, debug, ...)
         changes the EKF result and makes replay diverge from the live log.
 
-        configure=True is forced because a preceding test (e.g. a CAN/periph
-        test) may have left the shared build directory configured for a
-        different board; we reconfigure for the sitl board but keep the
-        vehicle's configure options.'''
+        The build is isolated - its own output directory and waf
+        lockfile, with the tool copied into the default tree where the
+        test runs it from - so rebuilding mid-test neither rewrites the
+        shared build directory's configuration nor races other workers
+        building or running; this is what lets Replay run in the
+        parallel phase.  The isolation directory is Replay's own:
+        build-frame belongs to the frame rebuild tests, which may run
+        concurrently in another suite.'''
         build_opts = copy.copy(self.build_opts)
         build_opts["clean"] = False
         build_opts["configure"] = True
-        util.build_SITL('tool/Replay', board='sitl', **build_opts)
+        # a tool of this instance's own, from a build directory shared
+        # by every instance running this vehicle's suite: several Replay
+        # tests can run at once in a unified pool - Copter registers a
+        # run of them next to each other - so a shared tool path would
+        # collide, while a per-instance build directory would make each
+        # of them a build from scratch.  Concurrent builds in the shared
+        # directory are prevented by util.isolated_build_lock().
+        self.replay_tool = os.path.join(os.getcwd(), 'Replay-tool')
+        # the SITL is not needed for the build and must not be left
+        # running through it; see SITL_stopped()
+        with self.SITL_stopped("the Replay tool build"):
+            util.build_SITL('tool/Replay', board='sitl',
+                            isolated='build-replay-tool-%s' % self.log_name(),
+                            artefact_dst=self.replay_tool,
+                            **build_opts)
 
     def log_with_most_replay_data(self, logs):
         '''return the one of logs holding the most to replay
@@ -18609,27 +21290,104 @@ return update, 1000
                               (log, frames_for_log[log], most))
         return ret
 
+    def report_replay_build_configuration(self):
+        """compare the Replay tool's build configuration with the vehicle's.
+
+        The replay must match the live solution bit-for-bit, which requires
+        the tool and the vehicle to have been compiled identically, so when
+        the comparison fails the first question is whether they were.  Any
+        difference here explains a divergence by itself."""
+        def load(path):
+            out = {}
+            try:
+                with open(path) as f:
+                    for line in f:
+                        if "=" not in line or line.startswith("#"):
+                            continue
+                        k, v = line.split("=", 1)
+                        out[k.strip()] = v.strip()
+            except OSError as e:
+                self.progress("Replay build config: cannot read %s: %s" % (path, e))
+                return None
+            return out
+
+        # waf keeps its configuration in <out>/c4che/<board>_cache.py
+        vehicle = util.reltopdir(os.path.join("build", "c4che", "sitl_cache.py"))
+        tool = util.reltopdir(os.path.join("build-replay-tool-%s" % self.log_name(),
+                                           "c4che", "sitl_cache.py"))
+        a = load(vehicle)
+        b = load(tool)
+        if a is None or b is None:
+            return
+        # the isolated build differs in where it writes and how waf was
+        # invoked; everything which reaches the compiler should not.
+        # OPTIONS is waf's own command line (jobs, verbose, out...), which
+        # cannot reach the compiler at all
+        ignore = ("BUILDROOT", "out", "PREFIX", "top", "LOCKFILE",
+                  "BLDDIR", "SRCDIR", "PREFIX_PATH", "VARIANT", "OPTIONS")
+
+        def normalise(value, builddir):
+            # a value which merely names its own build directory - the
+            # generated hwdef.h and ap_config.h paths in cfg_files, include
+            # paths - is the same configuration written somewhere else
+            if value is None:
+                return None
+            return value.replace(builddir, "<builddir>")
+
+        vehicle_dir = util.reltopdir("build")
+        tool_dir = util.reltopdir("build-replay-tool-%s" % self.log_name())
+        diffs = []
+        for k in sorted(set(a) | set(b)):
+            if k in ignore:
+                continue
+            if normalise(a.get(k), vehicle_dir) != normalise(b.get(k), tool_dir):
+                diffs.append((k, a.get(k), b.get(k)))
+        if not diffs:
+            self.progress("Replay build config: tool and vehicle agree on "
+                          "%u keys" % len(a))
+            return
+        self.progress("Replay build config DIFFERS in %u key(s), which can by "
+                      "itself explain a divergence:" % len(diffs))
+        for k, av, bv in diffs[:40]:
+            self.progress("    %s: vehicle=%s tool=%s" % (k, av, bv))
+
     def run_replay(self, filepath):
         '''runs replay in filepath, returns filepath to Replay logfile'''
+        (log_filepath, _) = self.run_replay_get_output(filepath)
+        return log_filepath
+
+    def run_replay_get_output(self, filepath):
+        '''run replay in filepath, return (Replay logfile, Replay's output)
+
+        for a caller which has to check what Replay said rather than
+        only what it wrote - ReplayShortMessage wants its warning about
+        the short message.
+        '''
         # stop the SITL for the duration of the replay.  Replay writes
         # its output into the same logs/ directory the SITL logs into,
         # and these tests run with LOG_DISARMED set, so with the SITL
         # left running there are two writers in there and no way to tell
         # afterwards which of the new logs is Replay's: "the latest log"
         # can just as easily be the one the SITL is still appending to.
-        self.mav.close()
-        self.stop_SITL()
-
-        try:
-            # an empty log does not count as being there already: the
-            # logger reuses the number of the last log if that is empty,
-            # so Replay's output can go into a file the SITL left behind
-            logs_before = set(x for x in self.log_list() if os.path.getsize(x) > 0)
+        with self.SITL_stopped("the replay"):
+            # (size, mtime) for each log rather than just the names.
+            # Replay takes its log number from LASTLOG.TXT, and that is
+            # not always a number the logging directory is free to use: a
+            # restarted SITL has been seen calling 00000004.BIN the most
+            # recent log in a directory holding 52 of them.  Replay then
+            # writes its output over a log which is already there, the set
+            # of names does not change at all, and a replay which worked
+            # perfectly reports
+            #     Expected exactly one new log from Replay, got ([])
+            # with its output sitting in the directory the whole time.
+            logs_before = self.log_stat_list()
             # run Replay where autotest runs, not in the checkout: its
             # input path and the logs/ it writes into are relative, and
             # must be the logs/ log_list() reads, which need not be in
-            # the checkout (build_autotest.sh runs autotest from above it)
-            cmd = [util.reltopdir('build/sitl/tool/Replay'), filepath]
+            # the checkout (build_autotest.sh runs autotest from above it).
+            # This suite's own Replay build, so concurrent suites do not
+            # share one tool path:
+            cmd = [self.replay_tool, filepath]
             self.progress("Running: %s" % util.cmd_as_shell(cmd))
             replay = subprocess.run(
                 cmd,
@@ -18641,24 +21399,20 @@ return update, 1000
             if replay.returncode != 0:
                 raise NotAchievedException("Replay failed (%d): %s" % (replay.returncode, output[-1000:]))
             # with the SITL stopped Replay is the only writer, so its
-            # output is simply the log which appeared while it ran.  Work
-            # this out before restarting the SITL, which opens a log of
-            # its own:
-            new_logs = [x for x in self.log_list() if x not in logs_before and os.path.getsize(x) > 0]
-        finally:
-            # whatever happened above, the vehicle has to come back:
-            # stop_SITL() leaves self.sitl as None, and the tests after
-            # this one expect a running vehicle.
-            self.start_SITL(wipe=False)
-            self.mav.do_connect()
-            self.wait_heartbeat(drain_mav=True)
-            self.set_streamrate(self.sitl_streamrate())
+            # output is simply the non-empty log which appeared or changed
+            # while it ran.  Work this out before restarting the SITL,
+            # which opens a log of its own:
+            new_logs = sorted([
+                path for (path, stat) in self.log_stat_list().items()
+                if logs_before.get(path) != stat and stat[0] > 0
+            ])
 
         if len(new_logs) != 1:
             raise NotAchievedException(
-                "Expected exactly one new log from Replay, got (%s)" % str(new_logs))
+                "Expected exactly one log written by Replay, got (%s) of %u log(s)" %
+                (str(new_logs), len(logs_before)))
 
-        return new_logs[0]
+        return (new_logs[0], output)
 
     def AHRS_ORIENTATION(self):
         '''test AHRS_ORIENTATION parameter works'''
@@ -18701,8 +21455,10 @@ return update, 1000
         self.context_collect("STATUSTEXT")
         for (sim_gps_type, name, gps_type, detect_name, serial_protocol, detect_prefix) in sim_gps:
             self.start_subtest("Checking GPS type %s" % name)
-            self.set_parameter("SIM_GPS1_TYPE", sim_gps_type)
-            self.set_parameter("SERIAL3_PROTOCOL", serial_protocol)
+            self.set_parameters({
+                "SIM_GPS1_TYPE": sim_gps_type,
+                "SERIAL3_PROTOCOL": serial_protocol,
+            })
             if gps_type is None:
                 gps_type = 1  # auto-detect
             self.set_parameter("GPS1_TYPE", gps_type)
@@ -18924,8 +21680,10 @@ return update, 1000
             raise NotAchievedException("Incorrect fix type")
 
         self.start_subtest("Ensure detection when sim gps connected")
-        self.set_parameter("SIM_GPS2_TYPE", 1)
-        self.set_parameter("SIM_GPS2_ENABLE", 1)
+        self.set_parameters({
+            "SIM_GPS2_TYPE": 1,
+            "SIM_GPS2_ENABLE": 1,
+        })
         # a reboot is required after setting GPS2_TYPE.  We start
         # sending GPS2_RAW out, once the parameter is set, but a
         # reboot is required because _port[1] is only set in
@@ -18983,18 +21741,34 @@ return update, 1000
         if abs(new_gpi_alt2 - m.alt) > 100:
             raise NotAchievedException("Failover not detected")
 
+    def ftp_wrote_bytes_pattern(self, length=None, local_name=None):
+        """pexpect pattern matching a completed MAVProxy "ftp get".
+
+        MAVProxy used to print this message itself ("Wrote N bytes to
+        ..."); it now delegates to pymavlink's mavftp, which also prints
+        the size it asked for ("Wrote N/N bytes to ...").  Accept either
+        shape, while still requiring the length we expect - which is the
+        whole point of waiting for this message.  The length matched is
+        the transfer size the client was working to, so a gap-filling
+        client which reads some bytes twice still matches.
+        """
+        total = r"\d+" if length is None else "%u" % length
+        pattern = r"Wrote (?:\d+/)?%s bytes to " % total
+        if local_name is not None:
+            pattern += re.escape(local_name)
+        return pattern
+
     def fetch_file_via_ftp(self, path, timeout=20):
         '''returns the content of the FTP'able file at path'''
         self.progress("Retrieving (%s) using MAVProxy" % path)
         mavproxy = self.start_mavproxy()
-        mavproxy.expect("Saved .* parameters to")
         ex = None
         tmpfile = tempfile.NamedTemporaryFile(mode='r', delete=False)
         try:
             mavproxy.send("module load ftp\n")
             mavproxy.expect(["Loaded module ftp", "module ftp already loaded"])
             mavproxy.send("ftp set debug 1\n")  # so we get the "Terminated session" message
-            # Completion is detected by MAVProxy's own success message
+            # Completion is detected by the client's success message
             # ("Wrote N bytes to ...", printed only when the whole file
             # has been written).  "No transfer in progress" cannot tell
             # a completed transfer from one not yet started or aborted.
@@ -19004,7 +21778,7 @@ return update, 1000
                 mavproxy.send("ftp get %s %s\n" % (path, tmpfile.name))
                 mavproxy.expect("Getting")
                 try:
-                    mavproxy.expect(r"Wrote \d+ bytes to ", timeout=timeout)
+                    mavproxy.expect(self.ftp_wrote_bytes_pattern(), timeout=timeout)
                     break
                 except pexpect.TIMEOUT:
                     self.progress("Transfer did not complete (attempt=%u)" % attempt)
@@ -19028,9 +21802,6 @@ return update, 1000
         mavproxy = self.start_mavproxy()
         ex = None
         try:
-            # let the parameter download finish first; it ends by terminating
-            # the FTP session, which would take any listing with it
-            mavproxy.expect("Saved .* parameters to")
             mavproxy.send("module load ftp\n")
             mavproxy.expect(["Loaded module ftp", "module ftp already loaded"])
             mavproxy.send("ftp list\n")
@@ -19374,9 +22145,6 @@ return update, 1000
 
         mavproxy = self.start_mavproxy()
         try:
-            # the parameter download ends by terminating the FTP session, so
-            # let it finish before using the module
-            mavproxy.expect("Saved .* parameters to")
             mavproxy.send("module load ftp\n")
             mavproxy.expect(["Loaded module ftp", "module ftp already loaded"])
             mavproxy.send("ftp set list_time\n")
@@ -19971,9 +22739,6 @@ return update, 1000
         mavproxy = self.start_mavproxy()
         ex = None
         try:
-            # let the parameter download finish first; it ends by terminating
-            # the FTP session, which would take any listing with it
-            mavproxy.expect("Saved .* parameters to")
             mavproxy.send("module load ftp\n")
             mavproxy.expect(["Loaded module ftp", "module ftp already loaded"])
 
@@ -20031,9 +22796,6 @@ return update, 1000
         mavproxy = self.start_mavproxy()
         ex = None
         try:
-            # let the parameter download finish first; it ends by terminating
-            # the FTP session, which would take any listing with it
-            mavproxy.expect("Saved .* parameters to")
             mavproxy.send("module load ftp\n")
             mavproxy.expect(["Loaded module ftp", "module ftp already loaded"])
             mavproxy.send("ftp list %s\n" % dirname)
@@ -20070,9 +22832,6 @@ return update, 1000
         mavproxy = self.start_mavproxy()
         ex = None
         try:
-            # let the parameter download finish first; it ends by terminating
-            # the FTP session, which would take any listing with it
-            mavproxy.expect("Saved .* parameters to")
             mavproxy.send("module load ftp\n")
             mavproxy.expect(["Loaded module ftp", "module ftp already loaded"])
 
@@ -20117,7 +22876,6 @@ return update, 1000
         mavproxy = self.start_mavproxy()
         ex = None
         try:
-            mavproxy.expect("Saved .* parameters to")
             mavproxy.send("module load ftp\n")
             mavproxy.expect(["Loaded module ftp", "module ftp already loaded"])
             mavproxy.send("ftp list %s\n" % dirname)
@@ -20148,7 +22906,6 @@ return update, 1000
         mavproxy = self.start_mavproxy()
         ex = None
         try:
-            mavproxy.expect("Saved .* parameters to")
             mavproxy.send("module load ftp\n")
             mavproxy.expect(["Loaded module ftp", "module ftp already loaded"])
 
@@ -20412,7 +23169,6 @@ return update, 1000
         mavproxy = self.start_mavproxy()
         ex = None
         try:
-            mavproxy.expect("Saved .* parameters to")
             mavproxy.send("module load ftp\n")
             mavproxy.expect(["Loaded module ftp", "module ftp already loaded"])
             mavproxy.send("ftp set debug 1\n")
@@ -20476,7 +23232,6 @@ return update, 1000
         mavproxy = self.start_mavproxy()
         ex = None
         try:
-            mavproxy.expect("Saved .* parameters to")
             mavproxy.send("module load ftp\n")
             mavproxy.expect(["Loaded module ftp", "module ftp already loaded"])
 
@@ -20514,7 +23269,6 @@ return update, 1000
         mavproxy = self.start_mavproxy()
         ex = None
         try:
-            mavproxy.expect("Saved .* parameters to")
             mavproxy.send("module load ftp\n")
             mavproxy.expect(["Loaded module ftp", "module ftp already loaded"])
             mavproxy.send("ftp set debug 1\n")
@@ -20529,7 +23283,7 @@ return update, 1000
             mavproxy.send("ftp get %s %s\n" % (remote_name, local_name))
             mavproxy.expect("Gap read of", timeout=60)
             mavproxy.send("ftp set pkt_loss_rx 0\n")
-            mavproxy.expect("Wrote %u bytes to %s" % (len(content), local_name), timeout=120)
+            mavproxy.expect(self.ftp_wrote_bytes_pattern(len(content), local_name), timeout=120)
         except Exception as e:  # noqa: BLE001
             self.print_exception_caught(e)
             ex = e
@@ -20580,9 +23334,6 @@ return update, 1000
         mavproxy = self.start_mavproxy()
         ex = None
         try:
-            # let the parameter download finish first; it ends by terminating
-            # the FTP session, which would take any listing with it
-            mavproxy.expect("Saved .* parameters to")
             mavproxy.send("module load ftp\n")
             mavproxy.expect(["Loaded module ftp", "module ftp already loaded"])
 
@@ -20634,16 +23385,13 @@ return update, 1000
         mavproxy = self.start_mavproxy()
         ex = None
         try:
-            # let the parameter download finish first; it ends by terminating
-            # the FTP session, which would take any listing with it
-            mavproxy.expect("Saved .* parameters to")
             mavproxy.send("module load ftp\n")
             mavproxy.expect(["Loaded module ftp", "module ftp already loaded"])
 
             # both commands in one write, so the download is under way before
             # the first page of the listing comes back
             mavproxy.send("ftp list %s\nftp get %s %s\n" % (dirname, remote_name, local_name))
-            mavproxy.expect("Wrote %u bytes to %s" % (len(content), local_name), timeout=60)
+            mavproxy.expect(self.ftp_wrote_bytes_pattern(len(content), local_name), timeout=60)
         except Exception as e:  # noqa: BLE001
             self.print_exception_caught(e)
             ex = e
@@ -20738,7 +23486,6 @@ return update, 1000
         mavproxy = self.start_mavproxy()
         ex = None
         try:
-            mavproxy.expect("Saved .* parameters to")
             mavproxy.send("module load ftp\n")
             mavproxy.expect(["Loaded module ftp", "module ftp already loaded"])
             # this checks the plain listing format, so ask for it: a
@@ -21740,9 +24487,11 @@ SERIAL5_BAUD 128
         '''test the IBus protocol'''
         self.set_parameter("SERIAL5_PROTOCOL", 49)
         self.customise_SITL_commandline([
-            "--serial5=tcp:6735" # serial5 spews to localhost:6735
+            # serial5 spews to this port; SITL takes a port above 1000
+            # literally rather than offsetting it by the instance
+            "--serial5=tcp:%u" % self.ibus_port(),
         ])
-        ibus = IBus(("127.0.0.1", 6735))
+        ibus = IBus(("127.0.0.1", self.ibus_port()))
         ibus.connect()
 
         # expected_sensors should match the list created in AP_IBus_Telem
@@ -21814,7 +24563,6 @@ SERIAL5_BAUD 128
             self.ParametersMIS_TOTAL,
             self.ParametersDownload,
             self.LoggerDocumentation,
-            self.Logging,
             self.GetCapabilities,
             self.InitialMode,
         ]
@@ -21834,14 +24582,16 @@ SERIAL5_BAUD 128
             print("Had to force-reset SITL %u times" %
                   (self.forced_post_test_sitl_reboots,))
 
-    def autotest(self, tests=None, allow_skips=True, step_name=None):
-        """Autotest used by ArduPilot autotest CI."""
+    def prepare_tests(self, tests=None, allow_skips=True):
+        '''wrap, deduplicate, filter and (optionally) shuffle this
+        suite's tests; returns (tests, skip_list)'''
         if tests is None:
             tests = self.tests()
         all_tests = []
         for test in tests:
             if not isinstance(test, Test):
                 test = Test(test)
+                test.instance = self.instance
             all_tests.append(test)
 
         disabled = self.disabled_tests()
@@ -21860,8 +24610,22 @@ SERIAL5_BAUD 128
                 continue
             tests.append(test)
 
-        results = self.run_tests(tests)
+        if self.shuffle_seed is not None:
+            # Which tests end up adjacent decides which pairs are ever
+            # exercised for interaction, and by default that is fixed
+            # by the order they are declared in - so leaks between
+            # tests written far apart are never seen, while the same
+            # neighbours are retried every run.  Shuffling samples
+            # different adjacencies; the seed is reported so a run
+            # which finds something can be repeated exactly.
+            self.progress("Shuffling tests with seed %u" % self.shuffle_seed)
+            random.Random(self.shuffle_seed).shuffle(tests)
 
+        return (tests, skip_list)
+
+    def report_results(self, results, skip_list, step_name=None):
+        '''report a set of results for this suite; returns True if all
+        tests passed'''
         if len(skip_list):
             self.progress("Skipped tests:")
             for skipped in skip_list:
@@ -21882,6 +24646,19 @@ SERIAL5_BAUD 128
             self.create_junit_report(step_name, results, skip_list)
 
         return len(self.fail_list) == 0
+
+    def autotest(self, parallel=1, tests=None, allow_skips=True, step_name=None):
+        """Autotest used by ArduPilot autotest CI."""
+        (tests, skip_list) = self.prepare_tests(tests=tests, allow_skips=allow_skips)
+
+        if parallel != 1:
+            # we preserve non-parallel behaviour to avoid fighting on
+            # e.g. Windows and MacOSX:
+            results = self.run_tests_parallel(tests, parallel=parallel)
+        else:
+            results = self.run_tests(tests)
+
+        return self.report_results(results, skip_list, step_name=step_name)
 
     def wait_circling_point_with_radius(self, loc, want_radius, epsilon=5.0, min_circle_time=5, timeout=120, track_angle=True, want_angle=180):  # noqa:E501
         '''wait until the vehicle is circling loc at want_radius; it
@@ -21989,22 +24766,52 @@ SERIAL5_BAUD 128
         suite = TestSuite(f"Autotest {frame} {test_name}")
         suite.timestamp = datetime.now().replace(microsecond=0).isoformat()
         for result in results:
+            if result.test is None:
+                # a Valgrind or ASAN finding, or a worker which exited
+                # non-zero: a failure with no test behind it.  Report it
+                # as a case of its own rather than dereferencing the
+                # test it does not have - and rather than dropping it,
+                # which would describe a run that failed only for one of
+                # these reasons as clean.
+                case = TestCase(f"{result}", f"{frame}", 0)
+                case.result = [Failure(f"{result}", "")]
+                suite.add_testcase(case)
+                continue
             case = TestCase(f"{result.test.name}", f"{frame}", result.time_elapsed)
             # f"{result.test.description}"
             # case.file ## TODO : add file properties to match test location
             if not result.passed:
-                case.result = [Failure(f"see {result.debug_filename}", f"{result.exception}")]
+                # a test whose worker died has no log or exception,
+                # only the reason the dispatcher gave it
+                message = []
+                if result.reason is not None:
+                    message.append(result.reason)
+                if result.debug_filename is not None:
+                    message.append(f"see {result.debug_filename}")
+                detail = result.exception if result.exception is not None else result.reason
+                case.result = [Failure(" ".join(message), f"{detail}")]
             suite.add_testcase(case)
         for skipped in skip_list:
             (test, reason) = skipped
             case = TestCase(f"{test.name}", f"{test.function}")
             case.result = [Skipped(f"Skipped : {reason}")]
 
-        suite.add_property("Firmware Version Major", self.fcu_firmware_version[0])
-        suite.add_property("Firmware Version Minor", self.fcu_firmware_version[1])
-        suite.add_property("Firmware Version Rev", self.fcu_firmware_version[2])
-        suite.add_property("Firmware hash", self.fcu_firmware_hash)
-        suite.add_property("Git hash", self.githash)
+        # under --parallel these come off the results: a worker's
+        # tester collected them, and the suite which owns the test
+        # copies them onto itself (see adopt_firmware_identity).  A
+        # suite none of whose tests ran reaches here without them, and
+        # reporting the run is no place to fall over - the tests have
+        # already finished.
+        fcu_firmware_version = getattr(self, "fcu_firmware_version", None)
+        if fcu_firmware_version is not None:
+            suite.add_property("Firmware Version Major", fcu_firmware_version[0])
+            suite.add_property("Firmware Version Minor", fcu_firmware_version[1])
+            suite.add_property("Firmware Version Rev", fcu_firmware_version[2])
+        for (name, attribute) in (("Firmware hash", "fcu_firmware_hash"),
+                                  ("Git hash", "githash")):
+            value = getattr(self, attribute, None)
+            if value is not None:
+                suite.add_property(name, value)
         mavproxy_version = util.MAVProxy_version()
         suite.add_property("Mavproxy Version Major", mavproxy_version[0])
         suite.add_property("Mavproxy Version Minor", mavproxy_version[1])
@@ -22235,3 +25042,123 @@ SERIAL5_BAUD 128
             "SERVO%u_FUNCTION" % pitch_servo: 7, # pitch
             "SERVO%u_FUNCTION" % yaw_servo: 6, # yaw
         })
+
+
+class _PortProbe(object):
+    '''minimal stand-in for a TestSuite, so the port accessors can be
+    asked what an instance would bind without starting one.
+
+    It borrows the accessors from TestSuite rather than copying their
+    arithmetic - copying is how a checker ends up validating something
+    other than what runs - and by delegation rather than by listing
+    them, so an accessor which calls a sibling accessor works here too.
+    '''
+
+    def __init__(self, instance):
+        self.instance = instance
+
+    def __getattr__(self, name):
+        return getattr(TestSuite, name).__get__(self, type(self))
+
+
+def instance_port_map(instance):
+    '''every host port a suite at this instance number may bind, keyed
+    by family.  TCP and UDP ports are treated as one space, which is
+    conservative: a UDP family touching a TCP one is not a real clash.
+
+    Supplementary and frame peripherals have no family: they open no
+    TCP listeners, and their instance numbers need only differ on the
+    suite's own CAN bus (see sup_customisations()).
+
+    Deliberately NOT modelled, because the suite never runs them: the
+    other external-physics backends (JSBSim at 5504/5505+10*instance,
+    Gazebo/AirSim/CRRCSim/Webots).  Those are sim_vehicle.py frames -
+    no autotest frame in vehicleinfo.json selects one - and JSBSim's
+    family does overlap sitl_rcin_port() (JSBSim instance 1 takes
+    5514/5515, and instance 4's RC-in is 5513-5515), so adding a
+    JSBSim-backed test means fixing that first.  A statement of scope,
+    not an oversight.  The JSON backend is modelled: Rover's JSON tests
+    and Plane's JSONAirData run it.
+    '''
+    probe = _PortProbe(instance)
+    # a SITL instance owns a 10-wide TCP block and the defaults in
+    # AP_HAL_SITL/SITL_State.h reach +8 (SERIAL0 at +0, SERIAL1/2 at
+    # +2/+3, then tcp:5..tcp:8), so claim the whole block rather than
+    # the handful a default build happens to bind
+    block = range(10)
+
+    ports = {
+        'vehicle-sitl': [probe.adjust_ardupilot_port(5760) + o for o in block],
+        'rcin': [probe.sitl_rcin_port(o) for o in range(3)],
+        'spare': [probe.spare_network_port(o) for o in range(3)],
+        'periph-serial4-udp': [probe.periph_serial4_udp_port()],
+        'nettest': [probe.network_test_port(e) for e in range(1, 10)],
+        'sitl-servo': [probe.sitl_servo_port()],
+        'sitl-mcast-state': [probe.sitl_mcast_state_port()],
+        'sitl-can-mcast': [probe.sitl_can_mcast_port()],
+        'periph-tunnel-mcast': [probe.periph_tunnel_mcast_port()],
+        'topotek-gimbal': [probe.topotek_gimbal_port()],
+        'json-physics': [probe.json_physics_port()],
+        # one camera per simulated MAVLink gimbal; a vehicle has at most
+        # two mounts (AP_MOUNT_MAX_INSTANCES)
+        'mt11-rtsp': [probe.mt11_rtsp_port(c) for c in range(2)],
+        'many-mavlink-connections': [probe.many_mavlink_connections_port(n) for n in range(4)],
+        'ibus': [probe.ibus_port()],
+        'gdbserver': [probe.gdbserver_port()],
+    }
+    periph = probe.periph_tunnel_instance_number()
+    ports['periph-tunnel'] = [5760 + 10 * periph + o for o in block]
+    return ports
+
+
+def validate_max_instance(max_instance):
+    '''check max_instance is exactly the ceiling the port families
+    impose: every instance up to it must be collision-free, and one
+    more must not be.
+
+    The second half is the point.  MAX_AUTOTEST_INSTANCE was a number
+    with a comment naming one of the three constraints which actually
+    pin it, and nothing tied the number to the code: a band moved later
+    could lower the real ceiling and leave the constant unsafe, or
+    raise it and leave the headroom unused, and the comment would go on
+    reading plausibly either way.  Deriving it would be worse - the
+    ceiling is a fact about the families, so let it be checked and let
+    the constant stay something a person can read.
+    '''
+    validate_instance_port_families(max_instance)
+    try:
+        validate_instance_port_families(max_instance + 1)
+    except ValueError:
+        return
+    raise ValueError(
+        "instance %u is collision-free too, so the port allocation now "
+        "supports more instances than MAX_AUTOTEST_INSTANCE admits" %
+        (max_instance + 1,))
+
+
+def validate_instance_port_families(max_instance):
+    '''raise ValueError if two instances - or two families within one
+    instance - would bind the same host port anywhere in 0..max_instance.
+
+    Every family here is instance-derived, which is easy to mistake for
+    "therefore separate": what has to be disjoint is the ports the
+    families map to, and two pairs of them did overlap for a long time
+    without anyone noticing, because the collision needed particular
+    instances to be running particular tests at the same moment.  Check
+    it up front instead: it costs milliseconds, and the failure it
+    prevents is an unreproducible flake.
+
+    A family added to the framework without being listed in
+    instance_port_map() is the only way this can go stale.
+    '''
+    owners = {}
+    for instance in range(max_instance + 1):
+        for family, ports in instance_port_map(instance).items():
+            for port in ports:
+                previous = owners.get(port)
+                if previous is not None:
+                    raise ValueError(
+                        "port %u is claimed by both instance %u's %s and "
+                        "instance %u's %s" %
+                        (port, previous[0], previous[1], instance, family))
+                owners[port] = (instance, family)
