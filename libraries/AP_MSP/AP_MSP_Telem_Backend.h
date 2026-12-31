@@ -261,7 +261,9 @@ protected:
     virtual MSP::MSPCommandResult msp_process_out_battery_state(MSP::sbuf_t *dst);
     virtual MSP::MSPCommandResult msp_process_out_esc_sensor_data(MSP::sbuf_t *dst);
     virtual MSP::MSPCommandResult msp_process_out_rtc(MSP::sbuf_t *dst);
+#if AP_RC_CHANNEL_ENABLED
     virtual MSP::MSPCommandResult msp_process_out_rc(MSP::sbuf_t *dst);
+#endif  // AP_RC_CHANNEL_ENABLED
 #if AP_MSP_VIDEOTX_ENABLED
     virtual MSP::MSPCommandResult msp_process_out_vtx_config(MSP::sbuf_t *src, MSP::sbuf_t *dst);
     virtual MSP::MSPCommandResult msp_process_in_vtx_config(MSP::sbuf_t *src, MSP::sbuf_t *dst);

@@ -24,7 +24,9 @@ extern const AP_HAL::HAL& hal;
 static_assert(uint8_t(AP_Mount_Backend::Mode::RETRACT) == MAV_MOUNT_MODE_RETRACT, "Mode must match MAV_MOUNT_MODE");
 static_assert(uint8_t(AP_Mount_Backend::Mode::NEUTRAL) == MAV_MOUNT_MODE_NEUTRAL, "Mode must match MAV_MOUNT_MODE");
 static_assert(uint8_t(AP_Mount_Backend::Mode::MAVLINK_TARGETING) == MAV_MOUNT_MODE_MAVLINK_TARGETING, "Mode must match MAV_MOUNT_MODE");
+#if AP_RC_CHANNEL_ENABLED
 static_assert(uint8_t(AP_Mount_Backend::Mode::RC_TARGETING) == MAV_MOUNT_MODE_RC_TARGETING, "Mode must match MAV_MOUNT_MODE");
+#endif  // AP_RC_CHANNEL_ENABLED
 static_assert(uint8_t(AP_Mount_Backend::Mode::GPS_POINT) == MAV_MOUNT_MODE_GPS_POINT, "Mode must match MAV_MOUNT_MODE");
 static_assert(uint8_t(AP_Mount_Backend::Mode::SYSID_TARGET) == MAV_MOUNT_MODE_SYSID_TARGET, "Mode must match MAV_MOUNT_MODE");
 static_assert(uint8_t(AP_Mount_Backend::Mode::HOME_LOCATION) == MAV_MOUNT_MODE_HOME_LOCATION, "Mode must match MAV_MOUNT_MODE");
@@ -72,7 +74,9 @@ void AP_Mount_Backend::update()
     case Mode::RETRACT:
     case Mode::NEUTRAL:
     case Mode::MAVLINK_TARGETING:
+#if AP_RC_CHANNEL_ENABLED
     case Mode::RC_TARGETING:
+#endif  // AP_RC_CHANNEL_ENABLED
         break;
     case Mode::GPS_POINT:
     case Mode::SYSID_TARGET:
@@ -104,7 +108,9 @@ bool AP_Mount_Backend::set_mode(Mode mode)
     case Mode::RETRACT:
     case Mode::NEUTRAL:
     case Mode::MAVLINK_TARGETING:
+#if AP_RC_CHANNEL_ENABLED
     case Mode::RC_TARGETING:
+#endif  // AP_RC_CHANNEL_ENABLED
     case Mode::GPS_POINT:
     case Mode::SYSID_TARGET:
     case Mode::HOME_LOCATION:
@@ -115,6 +121,7 @@ bool AP_Mount_Backend::set_mode(Mode mode)
     return false;
 }
 
+#if AP_RC_CHANNEL_ENABLED
 // called when mount mode is RC-targetting, updates the mnt_target object from RC inputs:
 void AP_Mount_Backend::update_mnt_target_from_rc_target()
 {
@@ -179,6 +186,7 @@ void AP_Mount_Backend::update_mnt_target_from_rc_target()
         mnt_target.rate_rads.yaw = yaw_in * rc_rate_max_rads;
     }
 }
+#endif  // AP_RC_CHANNEL_ENABLED
 
 // called for stabilized mounts which use roll and pitch angle targets that are earth frame
 // to remove vehicle lean angle if pitch or roll is not locked, ie convert to actual body frame
@@ -363,6 +371,7 @@ void AP_Mount_Backend::update_poi_lock_target()
 // set yaw lock - sets the _yaw_lock variable and captures current earth frame heading of mount for targeting in RC Targeting mode
 void AP_Mount_Backend::set_yaw_lock(bool yaw_lock)
 {
+#if AP_RC_CHANNEL_ENABLED
     // if yaw not locked already, capture mount's earth frame heading for later possible use
     if (!_yaw_lock) {
         float roll_in, pitch_in, yaw_in;
@@ -375,6 +384,7 @@ void AP_Mount_Backend::set_yaw_lock(bool yaw_lock)
             _yaw_lock_heading_rad = wrap_PI(euler_yaw_ef_rad - radians(wrap_180((yaw_in + 1.0f) * 0.5f * (_params.yaw_angle_max - _params.yaw_angle_min) + _params.yaw_angle_min)));
         }
     }
+#endif  // AP_RC_CHANNEL_ENABLED
     _yaw_lock = yaw_lock;
  }
 
@@ -391,7 +401,14 @@ void AP_Mount_Backend::clear_roi_target()
     mode_has_roi |= (get_mode() == Mode::WPNEXT_OFFSET);
 #endif  // AP_MOUNT_ROI_WPNEXT_OFFSET_ENABLED
     if (mode_has_roi) {
+#if AP_RC_CHANNEL_ENABLED
         set_mode(_params.default_mode);
+#else
+        // the stored default may be RC targeting, which is not available
+        if (!set_mode(_params.default_mode)) {
+            set_mode(Mode::NEUTRAL);
+        }
+#endif  // AP_RC_CHANNEL_ENABLED
     }
 
     clear_roi_pending = true;
@@ -575,7 +592,9 @@ MAV_RESULT AP_Mount_Backend::handle_command_do_mount_control(const mavlink_comma
     switch (new_mode) {
     case MAV_MOUNT_MODE_RETRACT:
     case MAV_MOUNT_MODE_NEUTRAL:
+#if AP_RC_CHANNEL_ENABLED
     case MAV_MOUNT_MODE_RC_TARGETING:
+#endif  // AP_RC_CHANNEL_ENABLED
     case MAV_MOUNT_MODE_HOME_LOCATION:
         // simply set mode.  For now we can cast directly into our internal type
         set_mode((Mode)new_mode);
@@ -964,6 +983,7 @@ bool AP_Mount_Backend::calculate_poi_at_home_alt(Location &target_location)
 }
 #endif // AP_MOUNT_POI_LOCK_ENABLED
 
+#if AP_RC_CHANNEL_ENABLED
 // change to RC_TARGETING mode if rc inputs have changed by more than the dead zone
 // should be called on every update
 void AP_Mount_Backend::set_rctargeting_on_rcinput_change()
@@ -1011,7 +1031,9 @@ void AP_Mount_Backend::set_rctargeting_on_rcinput_change()
         last_rc_input.yaw_in = yaw_in;
     }
 }
+#endif  // AP_RC_CHANNEL_ENABLED
 
+#if AP_RC_CHANNEL_ENABLED
 // get pilot input (in the range -1 to +1) received through RC
 void AP_Mount_Backend::get_rc_input(float& roll_in, float& pitch_in, float& yaw_in) const
 {
@@ -1034,6 +1056,7 @@ void AP_Mount_Backend::get_rc_input(float& roll_in, float& pitch_in, float& yaw_
         yaw_in = yaw_ch->norm_input_dz();
     }
 }
+#endif  // AP_RC_CHANNEL_ENABLED
 
 // get angle targets (in radians) to a Location
 // returns true on success, false on failure
@@ -1176,9 +1199,11 @@ uint16_t AP_Mount_Backend::get_gimbal_device_flags() const
             break;        
         }
         break;
+#if AP_RC_CHANNEL_ENABLED
     case Mode::RC_TARGETING:
         yaw_lock_state = _yaw_lock;
         break;
+#endif  // AP_RC_CHANNEL_ENABLED
     case Mode::GPS_POINT:
     case Mode::SYSID_TARGET:
     case Mode::HOME_LOCATION:
@@ -1273,8 +1298,10 @@ void AP_Mount_Backend::update_mnt_target()
 // class to customise behaviour    
 void AP_Mount_Backend::_update_mnt_target()
 {
+#if AP_RC_CHANNEL_ENABLED
     // change to RC_TARGETING mode if RC input has changed
     set_rctargeting_on_rcinput_change();
+#endif  // AP_RC_CHANNEL_ENABLED
 
     switch (get_mode()) {
     case Mode::RETRACT:
@@ -1301,10 +1328,12 @@ void AP_Mount_Backend::_update_mnt_target()
         }
         return;
 
+#if AP_RC_CHANNEL_ENABLED
     case Mode::RC_TARGETING:
         // RC radio manual angle control, but with stabilization from the AHRS
         update_mnt_target_from_rc_target();
         return;
+#endif  // AP_RC_CHANNEL_ENABLED
 
     case Mode::GPS_POINT:
         // point mount to a GPS point given by the mission planner
@@ -1468,7 +1497,9 @@ bool AP_Mount_Backend::get_location_target(Location &_target_loc)
         case Mode::RETRACT:
         case Mode::NEUTRAL:
         case Mode::MAVLINK_TARGETING:
+#if AP_RC_CHANNEL_ENABLED
         case Mode::RC_TARGETING:
+#endif  // AP_RC_CHANNEL_ENABLED
             break;
     }
     return false;

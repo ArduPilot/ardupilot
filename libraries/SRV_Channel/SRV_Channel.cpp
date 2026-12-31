@@ -17,10 +17,15 @@
   ranges, trim and reversal
  */
 
+#include "SRV_Channel_config.h"
+
+#if AP_SRV_CHANNELS_ENABLED
+
+#include "SRV_Channel.h"
+
 #include <AP_HAL/AP_HAL.h>
 #include <AP_Math/AP_Math.h>
 #include <AP_Vehicle/AP_Vehicle_Type.h>
-#include "SRV_Channel.h"
 
 extern const AP_HAL::HAL& hal;
 
@@ -399,3 +404,5 @@ int8_t SRV_Channel::get_motor_num(void) const
     }
     return -1;
 }
+
+#endif  // AP_SRV_CHANNELS_ENABLED

@@ -1,0 +1,11 @@
+include ../sitl/hwdef.dat
+
+AUTOBUILD_TARGETS GenericVehicle
+
+# AP_GenericVehicle has no RC input, servo outputs or arming
+define AP_RC_CHANNEL_ENABLED 0
+define AP_SRV_CHANNELS_ENABLED 0
+define AP_ARMING_ENABLED 0
+
+# there is no AP_Mission object:
+define AP_MISSION_ENABLED 0

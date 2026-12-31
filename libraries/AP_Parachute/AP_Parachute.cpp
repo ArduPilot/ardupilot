@@ -111,7 +111,9 @@ void AP_Parachute::release()
     bool need_disarm = (_options.get() & uint32_t(Options::SkipDisarmBeforeParachuteRelease)) == 0;
     if (need_disarm) {
         // stop motors to avoid parachute tangling
+#if AP_ARMING_ENABLED
         AP::arming().disarm(AP_Arming::Method::PARACHUTE_RELEASE);
+#endif  // AP_ARMING_ENABLED
     }
 
     // set release time to current system time

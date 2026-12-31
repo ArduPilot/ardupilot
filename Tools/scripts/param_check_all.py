@@ -94,6 +94,7 @@ def check_sitl(skip: SkippedChecks | None = None):
         'Rover': 'Rover',
         'ArduSub': 'Sub',
         'AntennaTracker': 'Tracker',
+        'AP_GenericVehicle': 'AP_GenericVehicle',
         'sitl_periph_universal': 'AP_Periph',
         'sitl_periph_PPP': 'AP_Periph',
     }

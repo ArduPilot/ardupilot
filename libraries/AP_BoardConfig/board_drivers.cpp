@@ -496,7 +496,9 @@ void AP_BoardConfig::detect_fmuv6_variant()
                 spi_check_register("bmi088_g", BMI088REG_CHIPID, CHIPID_BMI088_G))) {
         state.board_type.set_and_notify(FMUV6_BOARD_CUAV_6X);
         DEV_PRINTF("Detected CUAV 6X\n");
+#if AP_PARAM_DEFAULTS_FILE_PARSING_ENABLED || AP_PARAM_DYNAMIC_ENABLED
         AP_Param::load_defaults_file("@ROMFS/param/CUAV_V6X_defaults.parm", false);
+#endif  // AP_PARAM_DEFAULTS_FILE_PARSING_ENABLED || AP_PARAM_DYNAMIC_ENABLED
     } else if (probe_compatible_imu_slot("icm45686-1", "lsm6dsv-1") &&
                probe_compatible_imu_slot("icm45686-2", "lsm6dsv-2") &&
                probe_compatible_imu_slot("icm45686-3", "lsm6dsv-3")) {

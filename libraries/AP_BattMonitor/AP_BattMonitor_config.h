@@ -5,6 +5,7 @@
 #include <AP_EFI/AP_EFI_config.h>
 #include <AP_Generator/AP_Generator_config.h>
 #include <AP_Torqeedo/AP_Torqeedo_config.h>
+#include <SRV_Channel/SRV_Channel_config.h>
 
 #ifndef AP_BATTERY_ENABLED
 #define AP_BATTERY_ENABLED 1
@@ -89,7 +90,7 @@
 #endif
 
 #ifndef AP_BATTERY_SYNTHETIC_CURRENT_ENABLED
-#define AP_BATTERY_SYNTHETIC_CURRENT_ENABLED AP_BATTERY_BACKEND_DEFAULT_ENABLED
+#define AP_BATTERY_SYNTHETIC_CURRENT_ENABLED AP_BATTERY_BACKEND_DEFAULT_ENABLED && AP_SRV_CHANNELS_ENABLED
 #endif
 
 #ifndef AP_BATTERY_SMBUS_SOLO_ENABLED

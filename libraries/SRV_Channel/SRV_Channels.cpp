@@ -17,12 +17,17 @@
   ranges, trim and reversal
  */
 
+#include "SRV_Channel_config.h"
+
+#if AP_SRV_CHANNELS_ENABLED
+
+#include "SRV_Channel.h"
+
 #include <AP_HAL/AP_HAL.h>
 #include <AP_Math/AP_Math.h>
 #include <AP_Scheduler/AP_Scheduler.h>
 #include <AP_Vehicle/AP_Vehicle_Type.h>
 
-#include "SRV_Channel.h"
 #include <AP_Logger/AP_Logger.h>
 #include <AP_KDECAN/AP_KDECAN.h>
 
@@ -589,3 +594,5 @@ SRV_Channels &srv()
 }
 
 };
+
+#endif  // AP_SRV_CHANNELS_ENABLED

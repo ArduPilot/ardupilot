@@ -37,7 +37,6 @@
 #include <AP_Declination/AP_Declination.h>     // ArduPilot Mega Declination Helper Library
 
 // Application dependencies
-#include <AP_GPS/AP_GPS.h>             // ArduPilot GPS library
 #include <AP_Logger/AP_Logger.h>          // ArduPilot Mega Flash Memory Library
 #include <AP_Baro/AP_Baro.h>
 #include <AP_Compass/AP_Compass.h>         // ArduPilot Mega Magnetometer Library
@@ -387,7 +386,6 @@ private:
     void one_hz_loop();
     void update_turn_counter();
     void read_AHRS(void);
-    void update_altitude();
     float get_smoothing_gain();
     void get_pilot_desired_lean_angles(float roll_in, float pitch_in, float &roll_out, float &pitch_out, float angle_max);
     float get_pilot_desired_yaw_rate(int16_t stick_angle) const;
@@ -434,6 +432,10 @@ private:
     bool verify_wait_delay();
     bool verify_within_distance();
     bool verify_yaw();
+
+#if AP_GPS_ENABLED
+    uint32_t gps_log_bit() const override { return MASK_LOG_GPS; }
+#endif
 
     void failsafe_sensors_check(void);
     void failsafe_crash_check();
@@ -491,7 +493,8 @@ private:
     void default_js_buttons(void);
     void clear_input_hold();
     bool jsbutton_function_is_assigned(JSButton::button_function_t function);
-    void read_barometer(void);
+
+    void update_barometer(void) override;
     void init_rangefinder(void);
     void read_rangefinder(void);
     void terrain_update();

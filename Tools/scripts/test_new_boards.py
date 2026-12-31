@@ -8,7 +8,7 @@ for each new hwdef file, build the board.
 Also validates each new board directory:
   - it contains a README.md (except ODID variants, which are exempt)
   - that README.md references at least one image added in this branch
-    (except AP_Periph boards, which need only the README, no image)
+    (except AP_Periph and SITL boards, which need only the README, no image)
   - a new bootloader hwdef (hwdef-bl.dat) has a matching prebuilt binary
     committed at Tools/bootloaders/<board>_bl.bin
   - defaults.parm does not set parameters that belong in hwdef.dat
@@ -211,7 +211,7 @@ class TestNewBoards(BuildScriptBase):
                                image_required: bool = True) -> None:
         '''A new board directory must contain a README.md.  Unless image_required
         is False, that README must also reference at least one local image that is
-        also added in this branch (AP_Periph boards need only the README).'''
+        also added in this branch (AP_Periph and SITL boards need only the README).'''
         readme_path = os.path.join(hwdef_dir, 'README.md')
         if not os.path.exists(readme_path):
             raise ValueError(f"Missing README.md for new board: {readme_path} does not exist")
@@ -339,7 +339,8 @@ class TestNewBoards(BuildScriptBase):
             existing_board = os.path.exists(main_hwdef) and main_hwdef not in added_files
             # ODID variants are exempt from the README requirement entirely.
             # AP_Periph boards must ship a README but are not required to embed
-            # an image.  All other boards require both a README and an image.
+            # an image, and nor are SITL boards, as there is nothing to show.
+            # All other boards require both a README and an image.
             if existing_board:
                 self.progress(f"README.md not required for existing board {board_name}")
             elif self.is_odid_board(board):
@@ -347,7 +348,7 @@ class TestNewBoards(BuildScriptBase):
             else:
                 self.check_new_board_readme(
                     board_name, hwdef_dir, added_files,
-                    image_required=not board.is_ap_periph,
+                    image_required=not board.is_ap_periph and board.hal != "SITL",
                 )
 
             defaults_parm_path = os.path.join(hwdef_dir, 'defaults.parm')

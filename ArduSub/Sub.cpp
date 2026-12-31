@@ -106,13 +106,11 @@ const AP_Scheduler::Task Sub::scheduler_tasks[] = {
 #if AP_SUB_RC_ENABLED
     SCHED_TASK(rc_loop,              50,    130,  3),
 #endif
-    SCHED_TASK_CLASS(AP_GPS, &sub.gps, update, 50, 200,   6),
 #if AP_OPTICALFLOW_ENABLED
     SCHED_TASK_CLASS(AP_OpticalFlow,          &sub.optflow,             update,         200, 160,   9),
 #endif
     SCHED_TASK(update_batt_compass,   10,    120,  12),
     SCHED_TASK(read_rangefinder,      20,    100,  15),
-    SCHED_TASK(update_altitude,       10,    100,  18),
 #if AP_SUB_RC_ENABLED
     SCHED_TASK_CLASS(RC_Channels, (RC_Channels*)&sub.g2.rc_channels, read_aux_all, 10,  50,  18),
 #endif
@@ -352,10 +350,20 @@ void Sub::read_AHRS()
 }
 
 // read baro and rangefinder altitude at 10hz
-void Sub::update_altitude()
+void Sub::update_barometer()
 {
     // read in baro altitude
-    read_barometer();
+    AP_Vehicle::update_barometer();
+
+    // If we are reading a positive altitude, the sensor needs calibration
+    // Even a few meters above the water we should have no significant depth reading
+    if (barometer.get_altitude() > 0) {
+        barometer.update_calibration();
+    }
+
+    if (ap.depth_sensor_present) {
+        sensor_health.depth = barometer.healthy(depth_sensor_idx);
+    }
 
 #if HAL_LOGGING_ENABLED
     if (should_log(MASK_LOG_CTUN)) {

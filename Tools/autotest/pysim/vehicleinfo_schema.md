@@ -23,7 +23,7 @@ parameter list without the source tree present.
 ```
 
 Top-level keys are vehicle names: `ArduCopter`, `ArduPlane`, `Rover`,
-`ArduSub`, `AntennaTracker`, `Helicopter`, `Blimp`, `sitl_periph_universal`,
+`ArduSub`, `AntennaTracker`, `Helicopter`, `Blimp`, `AP_GenericVehicle`, `sitl_periph_universal`,
 `sitl_periph_PPP`. Every vehicle except the `sitl_periph_*` boards needs a
 `default_frame`, which `sim_vehicle.py` uses when started without `-f`.
 
@@ -40,7 +40,7 @@ Top-level keys are vehicle names: `ArduCopter`, `ArduPlane`, `Rover`,
 | `external` | bool | no | True when the physics is simulated by an external program (Gazebo, AirSim, X-Plane, JSBSim, Scrimmage, etc.) and SITL is just the autopilot. Also used by the FlyEachFrame autotests to skip frames they can't fly, e.g. `calibration`. |
 | `model` | string | no | Physics model the SITL binary simulates for this frame. When `--model` is the frame name, SITL replaces it with this field and loads the frame's defaults. Defaults to the frame name. May embed a JSON model path (e.g. `"X:@ROMFS/models/freestyle.json"`). |
 | `frame_example_script` | string | no | Lua script in `libraries/AP_Scripting/examples/` that this frame uses for motor mixing, etc. |
-| `configure_target` | string | no | Used only by sitl_periph variants — overrides the `waf configure --board` target. |
+| `configure_target` | string | no | Used only by sitl_periph variants and AP_GenericVehicle — overrides the `waf configure --board` target. |
 | `extra_mavlink_cmds` | string | no | Extra commands fed to MAVProxy after startup. |
 
 `sitl-port` is computed at lookup time, not stored in the JSON.

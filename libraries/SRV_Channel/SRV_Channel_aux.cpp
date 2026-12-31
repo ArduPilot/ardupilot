@@ -15,6 +15,11 @@
 /*
   SRV_Channel_aux.cpp - handling of servo auxiliary functions
  */
+
+#include "SRV_Channel_config.h"
+
+#if AP_SRV_CHANNELS_ENABLED
+
 #include "SRV_Channel.h"
 
 #include <AP_Math/AP_Math.h>
@@ -31,7 +36,7 @@ extern const AP_HAL::HAL& hal;
 /// map a function to a servo channel and output it
 void SRV_Channel::output_ch(void)
 {
-#ifndef HAL_BUILD_AP_PERIPH
+#if AP_RC_CHANNEL_ENABLED && !defined(HAL_BUILD_AP_PERIPH)
     int8_t passthrough_from = -1;
     bool passthrough_mapped = false;
 
@@ -94,7 +99,7 @@ void SRV_Channel::output_ch(void)
             }
         }
     }
-#endif // HAL_BUILD_AP_PERIPH
+#endif  // AP_RC_CHANNEL_ENABLED && !defined(HAL_BUILD_AP_PERIPH)
 
     if (!(SRV_Channels::disabled_mask & (1U<<ch_num))) {
         hal.rcout->write(ch_num, output_pwm);
@@ -932,3 +937,5 @@ void SRV_Channels::set_rc_frequency(SRV_Channel::Function function, uint16_t fre
         hal.rcout->set_freq(mask, frequency_hz);
     }
 }
+
+#endif  // AP_SRV_CHANNELS_ENABLED

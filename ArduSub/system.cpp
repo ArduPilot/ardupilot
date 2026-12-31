@@ -23,7 +23,7 @@ void Sub::init_ardupilot()
     barometer.init();
 
 #if AP_FEATURE_BOARD_DETECT
-    // Detection won't work until after BoardConfig.init()
+    // Detection won't work until after boardconfig.init()
     switch (AP_BoardConfig::get_board_type()) {
     case AP_BoardConfig::PX4_BOARD_PIXHAWK2:
         AP_Param::set_default_by_name("BARO_EXT_BUS", 0);
@@ -65,10 +65,6 @@ void Sub::init_ardupilot()
      *  the RC library being initialised.
      */
     hal.scheduler->register_timer_failsafe(failsafe_check_static, 1000);
-
-    // Do GPS init
-    gps.set_log_gps_bit(MASK_LOG_GPS);
-    gps.init();
 
     AP::compass().set_log_bit(MASK_LOG_COMPASS);
     AP::compass().init();

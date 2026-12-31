@@ -73,19 +73,23 @@ bool AP_Mission::start_command_do_servorelayevents(const AP_Mission::Mission_Com
     }
 
     switch (cmd.id) {
+#if AP_SRV_CHANNELS_ENABLED
     case MAV_CMD_DO_SET_SERVO:
         return sre->do_set_servo(cmd.content.servo.channel, cmd.content.servo.pwm);
+#endif  // AP_SRV_CHANNELS_ENABLED
 
 #if AP_RELAY_ENABLED
     case MAV_CMD_DO_SET_RELAY:
         return sre->do_set_relay(cmd.content.relay.num, cmd.content.relay.state);
 #endif
 
+#if AP_SRV_CHANNELS_ENABLED
     case MAV_CMD_DO_REPEAT_SERVO:
         return sre->do_repeat_servo(cmd.content.repeat_servo.channel,
                                     cmd.content.repeat_servo.pwm,
                                     cmd.content.repeat_servo.repeat_count,
                                     cmd.content.repeat_servo.cycle_time * 1000.0f);
+#endif  // AP_SRV_CHANNELS_ENABLED
 
 #if AP_RELAY_ENABLED
     case MAV_CMD_DO_REPEAT_RELAY:

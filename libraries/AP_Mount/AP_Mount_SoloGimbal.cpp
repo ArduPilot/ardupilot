@@ -37,8 +37,10 @@ void AP_Mount_SoloGimbal::update()
         return;
     }
 
+#if AP_RC_CHANNEL_ENABLED
     // change to RC_TARGETING mode if RC input has changed
     set_rctargeting_on_rcinput_change();
+#endif  // AP_RC_CHANNEL_ENABLED
 
     // update based on mount mode
     switch(get_mode()) {
@@ -64,11 +66,13 @@ void AP_Mount_SoloGimbal::update()
             _gimbal.set_lockedToBody(false);
             break;
 
+#if AP_RC_CHANNEL_ENABLED
         // RC radio manual angle control, but with stabilization from the AHRS
         case Mode::RC_TARGETING:
             _gimbal.set_lockedToBody(false);
             update_mnt_target_from_rc_target();
             break;
+#endif  // AP_RC_CHANNEL_ENABLED
 
         // point mount to a GPS point given by the mission planner
         case Mode::GPS_POINT:

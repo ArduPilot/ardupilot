@@ -16,6 +16,7 @@
 #include <AP_Vehicle/AP_Vehicle_Type.h>
 #include <GCS_MAVLink/GCS.h>
 #include <RC_Channel/RC_Channel_config.h>
+#include <SRV_Channel/SRV_Channel_config.h>
 #include <AC_Fence/AC_Fence.h>
 #include <AP_Logger/AP_Logger.h>
 
@@ -490,9 +491,13 @@ bool AP_Mission::start_command(const Mission_Command& cmd)
         return start_command_do_gripper(cmd);
 #endif
 #if AP_SERVORELAYEVENTS_ENABLED
+#if AP_SRV_CHANNELS_ENABLED
     case MAV_CMD_DO_SET_SERVO:
+#endif  // AP_SRV_CHANNELS_ENABLED
     case MAV_CMD_DO_SET_RELAY:
+#if AP_SRV_CHANNELS_ENABLED
     case MAV_CMD_DO_REPEAT_SERVO:
+#endif  // AP_SRV_CHANNELS_ENABLED
     case MAV_CMD_DO_REPEAT_RELAY:
         return start_command_do_servorelayevents(cmd);
 #endif

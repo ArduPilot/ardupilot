@@ -2,6 +2,7 @@
 
 #include <AP_HAL/AP_HAL_Boards.h>
 #include <AP_Filesystem/AP_Filesystem_config.h>
+#include <RC_Channel/RC_Channel_config.h>
 
 #ifndef OSD_ENABLED
 #define OSD_ENABLED 1
@@ -12,7 +13,7 @@
 #endif
 
 #ifndef OSD_PARAM_ENABLED
-#define OSD_PARAM_ENABLED 1
+#define OSD_PARAM_ENABLED AP_RC_CHANNEL_ENABLED
 #endif
 
 #ifndef HAL_OSD_SIDEBAR_ENABLE

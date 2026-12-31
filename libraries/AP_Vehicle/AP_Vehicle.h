@@ -345,14 +345,16 @@ public:
 
 protected:
 
-    virtual void init_ardupilot() = 0;
+    virtual void init_ardupilot() {};
     virtual void load_parameters() = 0;
     void load_parameters(AP_Int16 &format_version, const uint16_t expected_format_version);
 
     virtual void set_control_channels() {}
 
+#if AP_BOARDCONFIG_SINGLETON_ENABLED
     // board specific config
-    AP_BoardConfig BoardConfig;
+    AP_BoardConfig boardconfig;
+#endif
 
 #if HAL_CANMANAGER_ENABLED
     // board specific config for CAN bus
@@ -371,8 +373,15 @@ protected:
     // sensor drivers
 #if AP_GPS_ENABLED
     AP_GPS gps;
+    virtual void update_gps();
+    virtual uint32_t gps_log_bit() const { return -1; }
 #endif
+#if AP_BARO_ENABLED
     AP_Baro barometer;
+    // the vehicles init and calibrate the barometer in init_ardupilot(),
+    // as where that must happen differs between them
+    virtual void update_barometer();
+#endif
 #if AP_COMPASS_ENABLED
     Compass compass;
 #endif
@@ -634,7 +643,7 @@ private:
 #endif
 
     bool done_safety_init;
-
+    bool emitted_rc_output_mode_banner;
 
     uint32_t _last_internal_errors;  // backup of AP_InternalError::internal_errors bitmask
 
@@ -663,5 +672,52 @@ extern const AP_HAL::HAL& hal;
 extern const AP_Param::Info vehicle_var_info[];
 
 #include "AP_Vehicle_Type.h"
+
+/*
+  AP_Vehicle objects which have their own top-level parameter key,
+  rather than being nested in AP_Vehicle::var_info.  They may use all
+  of AP_Param's nesting levels, whereas objects in AP_Vehicle::var_info
+  have one fewer available.  Each vehicle's var_info includes
+  PARAM_VEHICLE_OBJECTS, and its Parameters class must have a
+  k_param_ entry for each object.  Parameter documentation groups for
+  these are in AP_Vehicle.cpp.  Replay does not include this; it
+  declares only the objects it needs.
+ */
+#if AP_BARO_ENABLED
+#define AP_VEHICLE_BARO_INFO GOBJECT(barometer, "BARO", AP_Baro),
+#else
+#define AP_VEHICLE_BARO_INFO
+#endif  // AP_BARO_ENABLED
+
+#if AP_GPS_ENABLED
+#define AP_VEHICLE_GPS_INFO GOBJECT(gps, "GPS", AP_GPS),
+#else
+#define AP_VEHICLE_GPS_INFO
+#endif  // AP_GPS_ENABLED
+
+#if HAL_CANMANAGER_ENABLED
+#define AP_VEHICLE_CAN_INFO GOBJECT(can_mgr, "CAN_", AP_CANManager),
+#else
+#define AP_VEHICLE_CAN_INFO
+#endif  // HAL_CANMANAGER_ENABLED
+
+#if AP_BOARDCONFIG_SINGLETON_ENABLED
+#define AP_VEHICLE_BRD_INFO GOBJECTN(boardconfig, BoardConfig, "BRD_", AP_BoardConfig),
+#else
+#define AP_VEHICLE_BRD_INFO
+#endif  // AP_BOARDCONFIG_SINGLETON_ENABLED
+
+#if AP_AHRS_ENABLED
+#define AP_VEHICLE_AHRS_INFO GOBJECT(ahrs, "AHRS_", AP_AHRS),
+#else
+#define AP_VEHICLE_AHRS_INFO
+#endif  // AP_AHRS_ENABLED
+
+#define PARAM_VEHICLE_OBJECTS \
+    AP_VEHICLE_BARO_INFO \
+    AP_VEHICLE_GPS_INFO \
+    AP_VEHICLE_CAN_INFO \
+    AP_VEHICLE_BRD_INFO \
+    AP_VEHICLE_AHRS_INFO
 
 #endif  // AP_VEHICLE_ENABLED

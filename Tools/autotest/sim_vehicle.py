@@ -297,6 +297,7 @@ def kill_tasks():
             'ardurover',
             'arduplane',
             'arducopter'
+            'genericvehicle',
         }
         for vehicle in vinfo.options:
             for frame in vinfo.options[vehicle]["frames"]:
@@ -1909,7 +1910,8 @@ if True:
     if cmd_opts.vehicle_binary is not None:
         vehicle_binary = cmd_opts.vehicle_binary
     else:
-        binary_basedir = "build/sitl"
+        # must match the board configured in do_build_waf
+        binary_basedir = os.path.join("build", frame_infos.get("configure_target", "sitl"))
         vehicle_binary = os.path.join(root_dir,
                                       binary_basedir,
                                       frame_infos["waf_target"])

@@ -18,6 +18,7 @@
 #include <AP_RPM/AP_RPM_config.h>
 #include <AP_Terrain/AP_Terrain_config.h>
 #include <RC_Channel/RC_Channel_config.h>
+#include <SRV_Channel/SRV_Channel_config.h>
 
 const struct AP_Param::GroupInfo *GCS::_chan_var_info[MAVLINK_COMM_NUM_BUFFERS];
 
@@ -57,7 +58,7 @@ const struct AP_Param::GroupInfo *GCS::_chan_var_info[MAVLINK_COMM_NUM_BUFFERS];
 #define AP_MAV_DEFAULT_STREAM_RATE_EXTRA3 1
 #define AP_MAV_DEFAULT_STREAM_RATE_PARAMS 10
 #define AP_MAV_DEFAULT_STREAM_RATE_ADSB 5
-#elif APM_BUILD_COPTER_OR_HELI || APM_BUILD_TYPE(APM_BUILD_Blimp) || APM_BUILD_TYPE(APM_BUILD_Replay) || APM_BUILD_TYPE(APM_BUILD_AP_Periph)
+#elif APM_BUILD_COPTER_OR_HELI || APM_BUILD_TYPE(APM_BUILD_Blimp) || APM_BUILD_TYPE(APM_BUILD_Replay) || APM_BUILD_TYPE(APM_BUILD_AP_Periph) || APM_BUILD_TYPE(APM_BUILD_AP_GenericVehicle)
 #define AP_MAV_DEFAULT_STREAM_RATE_RAW_SENS 0
 #define AP_MAV_DEFAULT_STREAM_RATE_EXT_STAT 0
 #define AP_MAV_DEFAULT_STREAM_RATE_RC_CHAN 0
@@ -311,7 +312,9 @@ static const ap_message STREAM_RAW_CONTROLLER_msgs[] = {
 };
 
 static const ap_message STREAM_RC_CHANNELS_msgs[] = {
+#if AP_SRV_CHANNELS_ENABLED
     MSG_SERVO_OUTPUT_RAW,
+#endif  // AP_SRV_CHANNELS_ENABLED
 #if AP_RC_CHANNEL_ENABLED
     MSG_RC_CHANNELS,
 #if AP_MAVLINK_MSG_RC_CHANNELS_RAW_ENABLED
