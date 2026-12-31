@@ -165,7 +165,7 @@ void AP_SystemID::start()
 
 #if HAL_LOGGING_ENABLED
     AP::logger().WriteStreaming("SIDS", "TimeUS,Ax,Mag,FSt,FSp,TFin,TC,TR,TFout",
-                                "s--ssssss", "F--------", "QBfffffff",
+                                "s--zzssss", "F--------", "QBfffffff",
                                 AP_HAL::micros64(),
                                 uint8_t(start_axis),
                                 waveform_magnitude.get(),
@@ -459,7 +459,7 @@ void AP_SystemID::log_plane_data() const
 
     int16_t demanded_pitch = plane.nav_pitch_cd + int32_t(plane.g.pitch_trim * 100.0) + SRV_Channels::get_output_scaled(SRV_Channel::k_throttle) * plane.g.kff_throttle_to_pitch;
     AP::logger().WriteStreaming("SIDP", "TimeUS,DRll,Rll,DPit,Pit,rdes,r,pdes,p,Aile,Elev,aspd,eastas",
-                                "soooooooooooo", "F------------", "Qffffffffffff",
+                                "sddddkkkk----", "F------------", "Qffffffffffff",
                                 AP_HAL::micros64(),
                                 plane.nav_roll_cd * 0.01f,
                                 plane.ahrs.roll_sensor * 0.01f,
