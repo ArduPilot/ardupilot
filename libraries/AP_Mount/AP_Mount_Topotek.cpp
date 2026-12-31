@@ -467,8 +467,9 @@ void AP_Mount_Topotek::send_camera_settings(mavlink_channel_t chan, uint8_t came
 bool AP_Mount_Topotek::get_rangefinder_distance(float& distance_m) const
 {
     // if not healthy or negative distance return false
-    // healthy() checks attitude timeout which is in same message as rangefinder distance
-    if (!healthy() || (_measure_dist_m < 0)) {
+    // attitude and rangefinder distance arrive in separate messages, so each needs its own timeout
+    if (!healthy() || (_measure_dist_m < 0) ||
+        (AP_HAL::millis() - _last_measure_dist_ms >= AP_MOUNT_TOPOTEK_HEALTH_TIMEOUT_MS)) {
         return false;
     }
 
@@ -486,6 +487,9 @@ bool AP_Mount_Topotek::set_rangefinder_enable(bool enable)
 
     // 00:ranging stop, 01:ranging start, 02:single measurement, 03:continuous measurement
     // sample command: #TPUM2wLRF00
+    if (!enable) {
+        _measure_dist_m = -1.0f;
+    }
     return send_fixedlen_packet(AddressByte::LENS, AP_MOUNT_TOPOTEK_ID3CHAR_LRF, true, enable ? 3 : 0);
 }
 
@@ -950,6 +954,7 @@ void AP_Mount_Topotek::gimbal_dist_info_analyse()
         return;
     }
     _measure_dist_m = d0 * 10000.0 + d1 * 1000.0 + d2 * 100.0 + d3 * 10.0 + d4 + d5 * 0.1;
+    _last_measure_dist_ms = AP_HAL::millis();
 }
 
 // gimbal basic information analysis
