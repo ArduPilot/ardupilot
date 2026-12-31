@@ -14993,7 +14993,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             "SIM_IMU_RATE_ERR": 3,
             "FFT_ENABLE": 1,
             "FFT_MINHZ": 100,
-            "FFT_MAXHZ": 350,
+            "FFT_MAXHZ": 450,
             "FFT_SNR_REF": 10,
             "FFT_WINDOW_SIZE": 256,
             "FFT_WINDOW_OLAP": 0.75,
@@ -15014,12 +15014,15 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             "SIM_GYR1_RND": 0,
         })
         self.gyro_fft_sample_rate_check(1, 760)
+        # over the second IMU's Nyquist limit, and wanted again once the first is primary
+        self.assert_parameter_value("FFT_MAXHZ", 450)
 
         # at the second IMU's rate the first IMU's tone would read 190Hz
         self.start_subtest("Back to the first IMU in flight")
         self.set_parameters({
             "EK3_OPTIONS": 2,  # ManualLaneSwitch
             "SIM_GYR1_RND": 20,
+            "SIM_GYR2_RND": 0,
         })
         self.gyro_fft_sample_rate_check(0, 1000, switch_in_flight=True)
 
