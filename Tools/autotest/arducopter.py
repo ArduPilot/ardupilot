@@ -7520,6 +7520,25 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
                       (errors[0][1], ", ".join("%.2f" % e[0] for e in errors)))
         return errors
 
+    def flow_errors_after_last_aiding_start(self, text="EKF3 IMU0 started relative aiding"):
+        '''disarm; the speed and core 0's velocity error (m/s) at the last message with text, and 0.1 and 0.5 s on'''
+        disarm_us = int(self.get_sim_time() * 1e6)
+        self.disarm_vehicle(force=True)
+        self.wait_current_onboard_log_contains_message(
+            'ARM', condition='ARM.ArmState==0 and ARM.TimeUS>=%u' % disarm_us)
+        start_us = 0
+        dfreader = self.dfreader_for_current_onboard_log()
+        while True:
+            m = dfreader.recv_match(type='MSG')
+            if m is None:
+                break
+            if m.Message.startswith(text):
+                start_us = m.TimeUS
+        errors = self.flow_lane_errors_after(start_us, [0.0, 0.1, 0.5])
+        self.progress("speed %.2f m/s at '%s'; velocity error %s m/s at 0, 0.1 and 0.5 s" %
+                      (errors[0][1], text, ", ".join("%.2f" % e[0] for e in errors)))
+        return errors
+
     def EK3_FlowVelocityAtAidingStartOtherSource(self):
         '''A flow velocity set still waiting is dropped once another source holds the velocity'''
         self.set_parameters({
@@ -7567,6 +7586,67 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         for text in "flow velocity set at aiding start", "flow vel reset":
             if self.statustext_in_collections(text):
                 raise NotAchievedException("'%s' with odometry holding the velocity" % text)
+
+        # the start zeroes the velocity, so odometry that passed before it has not set the velocity since
+        self.start_subtest("odometry passing before the start does not stop the flow setting the velocity")
+        self.set_parameters({
+            "SIM_FLOW_QUAL": 51,
+            "SIM_FLOW_OFS_X": 0,
+            "SIM_VICON_TMASK": 8,
+            "EK3_VIS_VERR_MAX": 2,  # over 1 m/s, odometry is fused but does not start aiding by itself
+            "EK3_IMU_MASK": 1,
+        })
+        self.reboot_sitl()
+        self.wait_ready_to_arm(require_absolute=False, timeout=120)
+        self.takeoff(altitude_min=5, mode='ALT_HOLD', require_absolute=False, takeoff_throttle=1700)
+        self.context_clear_collection('STATUSTEXT')
+        self.set_parameters({
+            "SIM_FLOW_ENABLE": 0,
+            "SIM_VICON_TMASK": 0,
+        })
+        self.wait_statustext("EKF3 IMU0 stopped aiding", check_context=True, timeout=30)
+        self.set_rc(2, 1350)
+        self.delay_sim_time(4, "gather speed with no aiding")
+        self.set_parameter("SIM_VICON_TMASK", 8)
+        self.delay_sim_time(1, "the odometry to be fused")
+        self.context_clear_collection('STATUSTEXT')
+        self.set_parameter("SIM_FLOW_ENABLE", 1)
+        self.wait_statustext("EKF3 IMU0 started relative aiding", check_context=True, timeout=30)
+        self.delay_sim_time(3, "fly on with the flow")
+        self.set_rc(2, 1500)
+        errors = self.flow_errors_after_last_aiding_start()
+        if errors[0][1] < 2.5:
+            raise NotAchievedException("only %.2f m/s at the start of aiding, too slow to show it" % errors[0][1])
+        if errors[2][0] > 1.0:
+            raise NotAchievedException("velocity %.2f m/s out 0.5 s after aiding started" % errors[2][0])
+
+        # a knock puts the velocity along body X out, so odometry holds body Y alone, and the flow fault is on Y
+        self.start_subtest("the set leaves an axis odometry holds alone")
+        self.set_parameter("EK3_VIS_VERR_MAX", 0.9)
+        self.reboot_sitl()
+        self.wait_ready_to_arm(require_absolute=False, timeout=120)
+        self.takeoff(altitude_min=3, mode='ALT_HOLD', require_absolute=False, takeoff_throttle=1700)
+        self.context_clear_collection('STATUSTEXT')
+        self.set_parameters({
+            "SIM_FLOW_ENABLE": 0,
+            "SIM_VICON_TMASK": 0,
+        })
+        self.wait_statustext("EKF3 IMU0 stopped aiding", check_context=True, timeout=30)
+        self.set_parameter("SIM_FLOW_OFS_X", 3.0)  # over EK3_FLOW_MAX, so the set has to wait
+        self.context_clear_collection('STATUSTEXT')
+        self.send_set_parameter_direct("SIM_FLOW_ENABLE", 1)
+        self.wait_statustext("EKF3 IMU0 started relative aiding", check_context=True, timeout=30)
+        self.send_set_parameter_direct("SIM_ACC1_BIAS_X", 25)
+        self.delay_sim_time(0.5, "the knock")
+        self.send_set_parameter_direct("SIM_ACC1_BIAS_X", 0)
+        self.send_set_parameter_direct("SIM_VICON_TMASK", 8)
+        self.delay_sim_time(1.5, "odometry to pass on body Y")
+        self.send_set_parameter_direct("SIM_FLOW_OFS_X", 1.0)
+        self.wait_statustext("EKF3 IMU0 flow velocity set at aiding start", check_context=True, timeout=5)
+        self.delay_sim_time(1, "the error after it")
+        errors = self.flow_errors_after_last_aiding_start("EKF3 IMU0 flow velocity set at aiding start")
+        if errors[1][0] > 1.0:
+            raise NotAchievedException("velocity %.2f m/s out just after the set" % errors[1][0])
 
     def EK3_FlowVelocityAtAidingStart(self):
         '''Relative aiding started in flight takes its velocity from the flow, not zero'''
