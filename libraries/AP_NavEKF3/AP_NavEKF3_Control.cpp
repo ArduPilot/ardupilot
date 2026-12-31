@@ -1043,7 +1043,9 @@ void  NavEKF3_core::updateFilterStatus(void)
                                             (imuSampleTime_ms - tas.lastFailTime_ms) < 1000 &&
                                             (imuSampleTime_ms - tas.lastPassTime_ms) > 3000;
     status.flags.initalized = status.flags.initalized || healthy();
-    status.flags.dead_reckoning = (PV_AidingMode != AID_NONE) && doingWindRelNav && !((doingFlowNav && optflow_gnd_offset) || doingNormalGpsNav || doingBodyVelNav);
+    // flow data can arrive without being fused, as when flow is not a velocity source, and then bounds nothing
+    const bool flowFused = (imuSampleTime_ms - prevFlowFuseTime_ms) <= 5000;
+    status.flags.dead_reckoning = (PV_AidingMode != AID_NONE) && doingWindRelNav && !((doingFlowNav && flowFused && optflow_gnd_offset) || doingNormalGpsNav || doingBodyVelNav);
 
     filterStatus.value = status.value;
 }
