@@ -1589,7 +1589,8 @@ bool AP_AHRS::attitudes_consistent(char *failure_msg, const uint8_t failure_msg_
                 return false;
             }
         }
-        total_ekf_cores += ekf3.EKF3.activeCores();
+        // cores sharing an IMU share its errors, so they do not stand in for the check against DCM
+        total_ekf_cores += ekf3.EKF3.activeIMUs();
     }
 #endif
 
