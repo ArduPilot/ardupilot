@@ -166,7 +166,7 @@ const AP_Param::GroupInfo AP_Arming::var_info[] = {
     // @Param: OPTIONS
     // @DisplayName: Arming options
     // @Description: Options that can be applied to change arming behaviour
-    // @Description{Copter}: Options that can be applied to change arming behaviour. With Pending arm on switch, an arming switch moved high while a check is failing leaves the arm pending, and the vehicle arms as soon as every check passes, with no time limit and including when the safety switch is pressed. The request stands until the switch is moved low or a disarm is requested.
+    // @Description{Copter}: Options that can be applied to change arming behaviour. With Pending arm on switch, an arming switch moved high while a check is failing leaves the arm pending, and the vehicle arms as soon as every check passes, with no time limit and including when the safety switch is pressed. The request stands until the switch leaves its high position, a disarm is requested or RC input is lost for 1 s.
     // @Bitmask: 0:Disable prearm display,1:Do not send status text on state change,2:Skip IMU consistency checks when ICE motor running
     // @Bitmask{Copter}: 0:Disable prearm display,1:Do not send status text on state change,2:Skip IMU consistency checks when ICE motor running,3:Pending arm on switch
     // @User: Advanced
