@@ -21937,6 +21937,34 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.context_pop()
         self.reboot_sitl()
 
+    def DeadReckoningFailsafeUnusedFlow(self):
+        '''a flow sensor that is fitted but is not a velocity source does not stop the dead reckoning failsafe'''
+        self.install_terrain_handlers_context()
+        self.set_parameters({
+            "EK3_DRAG_BCOEF_X": 9.5,
+            "EK3_DRAG_BCOEF_Y": 9.5,
+            "EK3_DRAG_MCOEF": 0.082,
+            "EK3_OPTIONS": 1 << 2,   # OptflowMayUseTerrainAlt
+            "TERRAIN_ENABLE": 1,
+            "SIM_FLOW_ENABLE": 1,
+            "FLOW_TYPE": 10,
+            "SIM_WIND_DIR": 0,
+            "SIM_WIND_SPD": 5,
+        })
+        self.set_analog_rangefinder_parameters()
+        self.set_parameter("RNGFND1_MAX", 8)
+        self.reboot_sitl()
+        self.context_collect('STATUSTEXT')
+        self.takeoff(30, mode='LOITER')
+        # above the range finder's range the terrain database gives the flow its height
+        self.wait_ekf_flags(0, mavutil.mavlink.ESTIMATOR_POS_VERT_AGL, timeout=60)
+        self.delay_sim_time(30, "learn wind via drag fusion")
+        self.set_parameter("SIM_GPS1_ENABLE", 0)
+        self.wait_statustext("Dead Reckoning", check_context=True, timeout=30)
+        self.wait_mode('RTL', timeout=30)
+        self.disarm_vehicle(force=True)
+        self.reboot_sitl()
+
     def EK3_NoGPSLeakWhenNotSource(self):
         '''verify EKF does not leak GPS position when GPS is not the configured source'''
         # With EKF configured to use optical flow (POSXY source is
@@ -25481,6 +25509,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.DataFlashErase,
             self.WP_SPEED,
             self.DeadReckoningInWind,
+            self.DeadReckoningFailsafeUnusedFlow,
             self.ScriptCopterPosOffsets,
             self.MountSiyiZT30,
             self.CircleSpeed,
