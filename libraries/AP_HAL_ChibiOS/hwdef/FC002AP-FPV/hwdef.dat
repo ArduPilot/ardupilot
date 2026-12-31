@@ -65,6 +65,8 @@ BARO BMP581 SPI:baro
 # compass
 # also probe for external compasses
 define AP_COMPASS_PROBING_ENABLED 1
+# do not scan the internal bus, the onboard compass is declared below
+define AP_COMPASS_INTERNAL_BUS_PROBING_ENABLED 0
 # I2C2 (bus index 1) is internal
 define HAL_I2C_INTERNAL_MASK 2
 # onboard LIS3MDL on I2C2, SA1 pulled high -> address 0x1E.
@@ -165,15 +167,20 @@ PD15 TIM4_CH4  TIM4 PWM(10) GPIO(59)
 # -------------------------------------------------------#
 PC0 BATT_VOLTAGE_SENS ADC1 SCALE(1)
 PC1 BATT_CURRENT_SENS ADC1 SCALE(1)
+# ADC2 pad
+PA7 ADC2_SENS ADC1 SCALE(1)
 
 # define default battery setup (note external current sensor required)
 define HAL_BATT_VOLT_PIN 10  //adc channel
 define HAL_BATT_CURR_PIN 11  //adc channel
 define HAL_BATT_VOLT_SCALE 11.0
 define HAL_BATT_CURR_SCALE 59.5
+define HAL_BATT_MONITOR_DEFAULT 4
 # -------------------------------------------------------#
-#LED BLUE
-PE3 LED0 OUTPUT LOW
+# blue LED
+PE3 LED0 OUTPUT LOW GPIO(90)
+define AP_NOTIFY_GPIO_LED_1_ENABLED 1
+define AP_NOTIFY_GPIO_LED_1_PIN 90
 
 # GPIO output (RELAY/AUX)
 PD10 RELAY1 OUTPUT GPIO(60) LOW
@@ -196,8 +203,7 @@ PD2  SDMMC1_CMD SDMMC1
 
 # Enable FAT filesystem support (needs a microSD defined via SDMMC).
 define HAL_OS_FATFS_IO 1
-define HAL_PARAM_DEFAULTS_LOG_BACKEND_TYPE 1
 
 # -------------------------------------------------------#
-DMA_PRIORITY SPI4* TIM3* TIM2* TIM5* SPI2* SPI1*
+DMA_PRIORITY SPI4* TIM3* TIM2* TIM4* SPI2* SPI1*
 
