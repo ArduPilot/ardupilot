@@ -293,6 +293,15 @@ bool AP_Arming_Copter::parameter_checks(bool display_failure)
         }
 #endif
 
+#if AP_OPTICALFLOW_ENABLED && AP_RANGEFINDER_ENABLED
+        // the EKF's height does not go below the ground clearance, so a FLOW_ALT_MIN no higher never stops flow fusion
+        if (copter.optflow.enabled() && is_positive(copter.optflow.get_alt_min()) &&
+            copter.optflow.get_alt_min() <= copter.rangefinder.ground_clearance_orient(ROTATION_PITCH_270)) {
+            check_failed(Check::PARAMETERS, display_failure, "FLOW_ALT_MIN not above RNGFND GNDCLR");
+            return false;
+        }
+#endif
+
         // check adsb avoidance failsafe
 #if HAL_ADSB_ENABLED
         if (copter.failsafe.adsb) {
