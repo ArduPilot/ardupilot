@@ -955,7 +955,8 @@ private:
 
     // Reset horizontal velocity to the optical-flow-derived ground velocity. Used to recover from a
     // single-axis flow innovation lockout. Returns false if the tilt makes the solve ill conditioned.
-    bool ResetVelocityToFlow(const of_elements &ofDataDelayed, ftype range, const Vector3F &posOffsetBody);
+    // keepX and keepY hold the velocity along that body axis
+    bool ResetVelocityToFlow(const of_elements &ofDataDelayed, ftype range, const Vector3F &posOffsetBody, bool keepX, bool keepY);
 #endif
 
 #if EK3_FEATURE_OPTFLOW_FUSION
