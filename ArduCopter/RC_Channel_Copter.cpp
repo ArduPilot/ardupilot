@@ -662,7 +662,8 @@ bool RC_Channel_Copter::do_aux_function(const AuxFuncTrigger &trigger)
         case AUX_FUNC::ARMDISARM:
             if (ch_flag == AuxSwitchPos::HIGH) {
                 if (!copter.arming.arm(AP_Arming::Method::AUXSWITCH)) {
-                    if (copter.arming.option_enabled(AP_Arming::Option::PENDING_ARM_ON_SWITCH)) {
+                    if (trigger.source == AuxFuncTrigger::Source::RC &&
+                        copter.arming.option_enabled(AP_Arming::Option::PENDING_ARM_ON_SWITCH)) {
                         copter.arming.set_pending_arm(false);
                     }
                 }
@@ -675,7 +676,8 @@ bool RC_Channel_Copter::do_aux_function(const AuxFuncTrigger &trigger)
         case AUX_FUNC::ARMDISARM_AIRMODE:
             if (ch_flag == AuxSwitchPos::HIGH) {
                 if (!copter.arming.arm(AP_Arming::Method::AUXSWITCH)) {
-                    if (copter.arming.option_enabled(AP_Arming::Option::PENDING_ARM_ON_SWITCH)) {
+                    if (trigger.source == AuxFuncTrigger::Source::RC &&
+                        copter.arming.option_enabled(AP_Arming::Option::PENDING_ARM_ON_SWITCH)) {
                         copter.arming.set_pending_arm(true);
                     }
                 }
