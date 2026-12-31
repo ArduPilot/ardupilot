@@ -957,7 +957,8 @@ private:
     // single-axis flow innovation lockout, and to set the velocity when relative aiding starts in
     // flight. hgtVar is the variance of the height the range comes from (m^2). Returns false if the
     // tilt makes the solve ill conditioned.
-    bool ResetVelocityToFlow(const of_elements &ofDataDelayed, ftype range, ftype hgtVar, const Vector3F &posOffsetBody);
+    // keepX and keepY hold the velocity along that body axis
+    bool ResetVelocityToFlow(const of_elements &ofDataDelayed, ftype range, ftype hgtVar, const Vector3F &posOffsetBody, bool keepX, bool keepY);
     // restart the AGL Kalman filter from one range height (m), to be confirmed by the samples that follow
     void RestartAglKf(ftype hgt);
     // whether the range under a flow sample is fit to scale a velocity reset, and if not why not
