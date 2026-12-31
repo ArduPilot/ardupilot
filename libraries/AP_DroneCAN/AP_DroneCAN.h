@@ -84,6 +84,7 @@ class CANSensor;
 
 class AP_DroneCAN : public AP_CANDriver, public AP_ESC_Telem_Backend {
     friend class AP_DroneCAN_DNA_Server;
+    friend class AP_DroneCAN_Test;
 public:
     AP_DroneCAN(const int driver_index);
     ~AP_DroneCAN();
