@@ -175,11 +175,13 @@ void AP_Periph_FW::send_serial_monitor_data_instance(AP_Periph_FW::UARTMonitor &
     if (uart_monitor.locked) {
         /*
           when the port is locked nobody is reading the uart so the
-          monitor doesn't fill. We read here to ensure it fills
+          monitor doesn't fill. We read here to ensure it fills. What
+          does not fit in the buffer stays in the port
          */
         uint8_t buf[120];
         for (uint8_t i=0; i<8; i++) {
-            if (uart_monitor.uart->read_locked(buf, sizeof(buf), TUNNEL_LOCK_KEY) <= 0) {
+            const uint32_t n = MIN(sizeof(buf), uart_monitor.buffer->space());
+            if (n == 0 || uart_monitor.uart->read_locked(buf, n, TUNNEL_LOCK_KEY) <= 0) {
                 break;
             }
         }
