@@ -1380,6 +1380,12 @@ void Copter::load_parameters(void)
     }
 #endif  // AP_GROUNDEFFECT_ENABLED
 
+#if AP_OPTICALFLOW_ENABLED
+    // 0.05 m above RNGFNDx_GNDCLR's default, the height the EKF holds on the ground, so that flow is not fused in the
+    // last centimetres of a landing. The margin covers a copter resting tilted by up to 48 degrees
+    AP_Param::set_default_by_name("FLOW_ALT_MIN", 0.15f);
+#endif
+
     // setup AP_Param frame type flags
     AP_Param::set_frame_type_flags(AP_PARAM_FRAME_COPTER);
 }
