@@ -7541,6 +7541,72 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
                 raise NotAchievedException("'%s' with odometry Y holding the velocity" % text)
         self.disarm_vehicle(force=True)
 
+    def EK3_FlowLockoutKeepsOdometryAxis(self):
+        '''A flow lockout is recovered on the axis odometry fails on, and leaves the axis it holds alone'''
+        self.set_parameters({
+            "SIM_FLOW_ENABLE": 1,
+            "FLOW_TYPE": 10,
+            "SIM_GPS1_ENABLE": 0,
+            "SIM_TERRAIN": 0,
+            "SIM_FLOW_RND": 0.2,  # so one raw sample is well off the filtered velocity
+            "EK3_OPTIONS": 8,  # AglKfForOptflow
+            "EK3_IMU_MASK": 1,
+        })
+        self.configure_EKFs_to_use_optical_flow_instead_of_GPS()
+        self.set_parameters({
+            "EK3_SRC_OPTIONS": 1,  # FuseAllVelocities
+            "EK3_SRC2_POSXY": 0,
+            "EK3_SRC2_VELXY": 6,  # ExternalNav
+            "EK3_SRC2_POSZ": 1,
+            "EK3_SRC2_VELZ": 0,
+            "EK3_SRC2_YAW": 1,
+            "SIM_VICON_TMASK": 8,  # VISION_POSITION_DELTA
+            "VISO_TYPE": 1,
+            "SERIAL5_PROTOCOL": 2,
+        })
+        self.set_analog_rangefinder_parameters()
+        self.customise_SITL_commandline(["--serial5=sim:vicon:"])
+        self.wait_ready_to_arm(require_absolute=False, timeout=120)
+        self.takeoff(altitude_min=8, mode='ALT_HOLD', require_absolute=False, takeoff_throttle=1700)
+        self.delay_sim_time(5, "let the AGL KF converge before the knocks")
+        # a knock along body Y puts that velocity too far out for flow or odometry to pass, and the lockout
+        # is recovered once odometry has failed there for 5 s. Body X stays right throughout
+        for _ in range(4):
+            self.send_set_parameter_direct("SIM_ACC1_BIAS_Y", 25)
+            self.delay_sim_time(0.5, "the knock")
+            self.send_set_parameter_direct("SIM_ACC1_BIAS_Y", 0)
+            self.delay_sim_time(9, "a lockout and its recovery")
+        disarm_us = int(self.get_sim_time() * 1e6)
+        self.disarm_vehicle(force=True)
+        self.wait_current_onboard_log_contains_message(
+            'ARM', condition='ARM.ArmState==0 and ARM.TimeUS>=%u' % disarm_us)
+        # body X's velocity should not jump at a reset for body Y
+        dfreader = self.dfreader_for_current_onboard_log()
+        yaw = before = None
+        pending = False
+        steps_x, steps_y = [], []
+        while True:
+            m = dfreader.recv_match(type=['ATT', 'MSG', 'XKF1'])
+            if m is None:
+                break
+            if m.get_type() == 'ATT':
+                yaw = math.radians(m.Yaw)
+            elif m.get_type() == 'MSG':
+                pending |= "flow vel reset " in m.Message
+            elif yaw is not None:
+                now = (m.VN * math.cos(yaw) + m.VE * math.sin(yaw), m.VE * math.cos(yaw) - m.VN * math.sin(yaw))
+                if pending:
+                    steps_x.append(abs(now[0] - before[0]))
+                    steps_y.append(abs(now[1] - before[1]))
+                    pending = False
+                before = now
+        self.progress("velocity steps at a reset: body X %s, body Y %s m/s" %
+                      (["%.2f" % s for s in steps_x], ["%.2f" % s for s in steps_y]))
+        if len(steps_x) < 3 or max(steps_y) < 5:
+            raise NotAchievedException("too few or too small resets to judge")
+        if max(steps_x) > 0.4:
+            raise NotAchievedException("body X velocity jumped %.2f m/s at a reset for body Y" % max(steps_x))
+
     def EK3_FlowLockoutSlowRangeFinder(self):
         '''A steady range finder slower than the EKF polls it does not read as stale'''
         self.set_parameters({
@@ -25507,6 +25573,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.EK3_PerCoreLoggingGated,
             self.EK3_FlowAxisLockoutRecovery,
             self.EK3_FlowLockoutOtherVelocitySource,
+            self.EK3_FlowLockoutKeepsOdometryAxis,
             self.EK3_FlowLockoutSlowRangeFinder,
             self.EK3_FlowVelocityAtAidingStart,
             self.EK3_FlowVelocityAtAidingStartOtherSource,
