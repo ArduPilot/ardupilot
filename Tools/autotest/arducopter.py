@@ -25167,13 +25167,19 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.start_subtest("the arming function from anything but its RC switch leaves nothing pending")
         self.context_clear_collection('STATUSTEXT')
         self.set_parameter("ACRO_BAL_ROLL", -1)
-        self.run_auxfunc(153, 2, want_result=mavutil.mavlink.MAV_RESULT_ACCEPTED)
+        # a switch left high after a disarm must not carry another source's request either
+        self.set_rc(8, 2000)
+        self.wait_statustext("Arm pending", check_context=True)
+        self.run_cmd(mavutil.mavlink.MAV_CMD_COMPONENT_ARM_DISARM, p1=0)
         self.wait_statustext("Arm pending cancelled", check_context=True)
+        self.context_clear_collection('STATUSTEXT')
+        self.run_auxfunc(153, 2, want_result=mavutil.mavlink.MAV_RESULT_ACCEPTED)
         self.set_parameter("ACRO_BAL_ROLL", acro_bal_roll)
         self.wait_ready_to_arm()
         self.delay_sim_time(3, "several 250ms retries")
-        if self.armed():
-            raise NotAchievedException("armed with the switch low")
+        if self.statustext_in_collections("Arm pending") or self.armed():
+            raise NotAchievedException("a request from the GCS was left pending")
+        self.set_rc(8, 1000)
 
         self.start_subtest("losing the RC link cancels a pending arm with the throttle failsafe off")
         self.context_clear_collection('STATUSTEXT')
