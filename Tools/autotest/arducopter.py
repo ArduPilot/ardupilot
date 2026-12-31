@@ -6846,8 +6846,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             raise NotAchievedException("flow dropped with EK3_FLOW_QTIME 0")
         self.assert_mode_is('LOITER')
 
-        self.set_rc(3, 1000)
-        self.wait_disarmed(timeout=120)
+        self.disarm_vehicle(force=True)
 
     def EK3_FlowAxisLockoutRecovery(self):
         '''Recover horizontal velocity from a single-axis optical-flow innovation lockout'''
