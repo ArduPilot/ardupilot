@@ -980,6 +980,8 @@ private:
     bool flowResetHeight(FlowResetHeight &resetHgt) const;
     // true on a lane navigating on flow with a downward range finder, where the lockout recovery can run
     bool flowLockoutRecoveryConfigured() const;
+    // true if odometry or an external velocity holds a body axis's velocity in the relative aiding now running
+    bool velAxisHeldSinceStart(uint8_t axis) const;
     // set the horizontal velocity from a flow sample once relative aiding has started in flight; true if it did
     bool InitVelocityFromFlow(const of_elements &ofDataDelayed, ftype range, const Vector3F &posOffsetBody);
 #endif

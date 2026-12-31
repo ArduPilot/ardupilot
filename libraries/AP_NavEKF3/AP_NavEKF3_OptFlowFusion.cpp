@@ -67,12 +67,10 @@ void NavEKF3_core::SelectFlowFusion()
     // out on one axis by then is the lockout recovery's to put right. Ended ahead of the AGL KF
     // update, so a restart the set asked for ends with it
     const uint32_t FLOW_VEL_INIT_WAIT_MAX_MS = 5000;
-    // odometry or an external velocity that is passing has set the velocity already. Only recently, as
-    // one lost before aiding started is no reason to start from zero
-    const uint32_t OTHER_VEL_SOURCE_RECENT_MS = 500;
-    const bool otherVelSourceSet = (imuSampleTime_ms - MIN(otherVelPassTime_ms[0], otherVelPassTime_ms[1])) < OTHER_VEL_SOURCE_RECENT_MS;
+    // odometry or an external velocity holding both axes has set the velocity already
     if (flowVelInitPending &&
-        (otherVelSourceSet || (imuSampleTime_ms - flowVelInitStart_ms > FLOW_VEL_INIT_WAIT_MAX_MS))) {
+        ((velAxisHeldSinceStart(0) && velAxisHeldSinceStart(1)) ||
+         (imuSampleTime_ms - flowVelInitStart_ms > FLOW_VEL_INIT_WAIT_MAX_MS))) {
         flowVelInitPending = false;
         aglKfRestartRequested = false;
     }
@@ -995,6 +993,16 @@ bool NavEKF3_core::ResetVelocityToFlow(const of_elements &ofDataDelayed, ftype r
     return true;
 }
 
+// true if odometry or an external velocity holds the velocity along a body axis (0 X, 1 Y) in the
+// relative aiding now running. The start zeroes the velocity, so a pass from before it counts for
+// nothing, and nor does a first weak one after it, so give the source this long to pull it in
+bool NavEKF3_core::velAxisHeldSinceStart(uint8_t axis) const
+{
+    const uint32_t OTHER_VEL_SOURCE_RECENT_MS = 500;
+    return ((imuSampleTime_ms - flowVelInitStart_ms) >= OTHER_VEL_SOURCE_RECENT_MS) &&
+           ((imuSampleTime_ms - otherVelPassTime_ms[axis]) < OTHER_VEL_SOURCE_RECENT_MS);
+}
+
 // InitVelocityFromFlow - relative aiding that starts in flight from none starts at zero
 // horizontal velocity, with the variance of a stationary vehicle. A vehicle already moving, a
 // thrown one say, then has its flow rejected on the axis its motion lies along until a lockout
@@ -1004,7 +1012,7 @@ bool NavEKF3_core::ResetVelocityToFlow(const of_elements &ofDataDelayed, ftype r
 // agree with is restarted once, from the next new range reading, as it may have coasted through a
 // tumble on held or slant readings, and the samples that confirm the restart are waited for.
 // range is the sensor-axis range the flow is scaled by (m) and posOffsetBody the sensor's lever arm (m).
-// Returns true if it set the velocity
+// An axis another source holds is left to it. Returns true if it set the velocity
 bool NavEKF3_core::InitVelocityFromFlow(const of_elements &ofDataDelayed, ftype range, const Vector3F &posOffsetBody)
 {
     if (!frontend->option_is_enabled(NavEKF3::Option::AglKfForOptflow) || !aglKf.valid ||
@@ -1033,7 +1041,7 @@ bool NavEKF3_core::InitVelocityFromFlow(const of_elements &ofDataDelayed, ftype 
         aglKfRestartRequested = true;
         return false;
     }
-    if ((rangeState != FlowResetRange::Good) || !ResetVelocityToFlow(ofDataDelayed, range, resetHgt.var, posOffsetBody, false, false)) {
+    if ((rangeState != FlowResetRange::Good) || !ResetVelocityToFlow(ofDataDelayed, range, resetHgt.var, posOffsetBody, velAxisHeldSinceStart(0), velAxisHeldSinceStart(1))) {
         return false;
     }
     flowVelInitPending = false;
