@@ -38,6 +38,9 @@ protected:
     // horizontal avoidance handler
     bool handle_avoidance_horizontal(const AP_Avoidance::Obstacle *obstacle, bool allow_mode_change, Location &new_loc);
 
+    // true while the target altitude is one to climb to, away from a threat
+    bool climbing;
+
     // control mode before avoidance began
     enum Mode::Number prev_control_mode_number = Mode::Number::RTL;
 };

@@ -183,6 +183,7 @@ bool AP_Avoidance_Plane::check_flightmode(bool allow_mode_change)
 {
     // ensure plane is in avoid_adsb mode
     if (allow_mode_change && plane.control_mode != &plane.mode_avoidADSB) {
+        climbing = false;
         IGNORE_RETURN(plane.set_mode(plane.mode_avoidADSB, ModeReason::AVOIDANCE));
     }
 
@@ -250,6 +251,7 @@ bool AP_Avoidance_Plane::handle_avoidance_vertical(const AP_Avoidance::Obstacle 
      if (plane.current_loc.alt > obstacle->_location.alt) {
          // should climb, set alt demand to be 10m above us, climb rate will be TECS_CLMB_MAX
          new_loc.set_alt_cm(plane.current_loc.alt + 1000, Location::AltFrame::ABSOLUTE);
+         climbing = true;
          return true;
 
      } else if (plane.current_loc.alt > min_alt_cm) {
@@ -259,6 +261,15 @@ bool AP_Avoidance_Plane::handle_avoidance_vertical(const AP_Avoidance::Obstacle 
          // action nothing replaces this target, so the plane would
          // settle up to 10m below RTL alt.
          new_loc.set_alt_cm(MAX(plane.current_loc.alt - 1000, min_alt_cm), Location::AltFrame::ABSOLUTE);
+         climbing = false;
+         return true;
+
+     } else if (climbing) {
+         // the threat is now above us and we can't descend, so stop
+         // climbing towards it. Only once, so that we hold this altitude
+         // instead of drifting
+         new_loc.set_alt_cm(plane.current_loc.alt, Location::AltFrame::ABSOLUTE);
+         climbing = false;
          return true;
      }
 
