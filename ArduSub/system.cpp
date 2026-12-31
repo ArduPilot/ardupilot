@@ -281,6 +281,7 @@ bool Sub::should_log(uint32_t mask)
 // dummy method to avoid linking AFS
 #if AP_ADVANCEDFAILSAFE_ENABLED
 bool AP_AdvancedFailsafe::gcs_terminate(bool should_terminate, const char *reason) { return false; }
+bool AP_AdvancedFailsafe::should_crash_vehicle(void) { return false; }
 AP_AdvancedFailsafe *AP::advancedfailsafe() { return nullptr; }
 #endif
 
