@@ -33,7 +33,7 @@
 
 extern const AP_HAL::HAL& hal;
 
-bool StorageManager::last_io_failed;
+std::atomic<uint8_t> StorageManager::failed_files{0};
 
 /*
   the layouts below are carefully designed to ensure backwards
@@ -413,7 +413,7 @@ void StorageAccess::flush_file(void)
         return;
     }
 
-    if (StorageManager::last_io_failed &&
+    if (file->io_failed &&
         now_ms - file->last_io_fail_ms < 2000U) {
         // don't retry too fast
         return;
@@ -451,24 +451,28 @@ void StorageAccess::flush_file(void)
     }
     if (all_clean) {
         file->last_clean_ms = now_ms;
-        file->sync_failed = AP::FS().fsync(file->fd) != 0;
-        if (file->sync_failed) {
+        if (AP::FS().fsync(file->fd) != 0) {
             io_fail = true;
             // write the block again, to retry the fsync
             WITH_SEMAPHORE(file->sem);
             file->dirty_mask |= block_mask;
         }
     }
-    // a failed fsync is reported until one succeeds, not only until the next write
-    const bool failed = io_fail || file->sync_failed;
-    if (failed && !StorageManager::last_io_failed) {
-        GCS_SEND_TEXT(MAV_SEVERITY_ERROR, "Mission storage failed");
-    } else if (!failed && StorageManager::last_io_failed) {
-        GCS_SEND_TEXT(MAV_SEVERITY_ERROR, "Mission storage OK");
-    }
-    StorageManager::last_io_failed = failed;
+#if AP_HAVE_GCS_SEND_TEXT
+    const char *file_name = type == StorageManager::StorageFence ? "Fence" : "Mission";
+#endif
     if (io_fail) {
         file->last_io_fail_ms = now_ms;
+        if (!file->io_failed) {
+            file->io_failed = true;
+            StorageManager::failed_files++;
+            GCS_SEND_TEXT(MAV_SEVERITY_ERROR, "%s storage failed", file_name);
+        }
+    } else if (all_clean && file->io_failed) {
+        // only a successful sync of this file clears its failure
+        file->io_failed = false;
+        StorageManager::failed_files--;
+        GCS_SEND_TEXT(MAV_SEVERITY_INFO, "%s storage OK", file_name);
     }
 }
 #endif // AP_SDCARD_STORAGE_ENABLED
