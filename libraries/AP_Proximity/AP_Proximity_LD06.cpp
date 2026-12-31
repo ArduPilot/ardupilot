@@ -169,7 +169,7 @@ void AP_Proximity_LD06::parse_response_data()
     for (uint16_t i = START_PAYLOAD; i < START_PAYLOAD + MEASUREMENT_PAYLOAD_LENGTH * PAYLOAD_COUNT; i += MEASUREMENT_PAYLOAD_LENGTH) {
 
         // Gets the distance recorded and converts to meters
-        const float angle_deg = correct_angle_for_orientation(start_angle + angle_step * (i / MEASUREMENT_PAYLOAD_LENGTH));
+        const float angle_deg = correct_angle_for_orientation(start_angle + angle_step * ((i - START_PAYLOAD) / MEASUREMENT_PAYLOAD_LENGTH));
         const float distance_m = _dist_filt_mm.apply(UINT16_VALUE(_response[i + 1], _response[i])) * 0.001;
         const float confidence = _response[i + 2];
 
