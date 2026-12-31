@@ -7262,6 +7262,34 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             if self.max_dfreader_field('XKF5', 'NI') < 100:
                 raise NotAchievedException("no flow axis lockout was provoked")
 
+        # odometry holds the velocity along each body axis on its own.  With it off, a flow Y fault is taken up as
+        # velocity along body X, so once it is back it fails on X alone, and a flow X fault is still only its Y's to hold
+        self.start_subtest("VISION_POSITION_DELTA passing only on the axis the flow fault is on")
+        self.set_parameters({
+            "SIM_VICON_TMASK": 8,
+            "EK3_FLOW_QMIN": 0,
+            "SIM_FLOW_QUAL": 51,
+            "SIM_FLOW_OFS_X": 0,
+            "EK3_VIS_VERR_MAX": 0.1,  # so the odometry gate is well under the velocity the fault gives
+        })
+        self.reboot_sitl()
+        self.wait_ready_to_arm(require_absolute=False, timeout=120)
+        self.takeoff(altitude_min=3, mode='ALT_HOLD', require_absolute=False, takeoff_throttle=1700)
+        self.delay_sim_time(5, "let the AGL KF converge before injecting the fault")
+        self.context_clear_collection('STATUSTEXT')
+        self.set_parameter("SIM_VICON_TMASK", 0)
+        self.set_parameter("SIM_FLOW_OFS_Y", 1.0)
+        self.wait_statustext("flow vel reset", check_context=True, timeout=15)
+        self.set_parameter("SIM_VICON_TMASK", 8)
+        self.delay_sim_time(2, "odometry to be fused again")
+        self.context_clear_collection('STATUSTEXT')
+        self.set_parameter("SIM_FLOW_OFS_X", 1.0)
+        self.delay_sim_time(10, "twenty times the 500 ms a lockout takes to declare")
+        for text in "flow vel reset", "stopped aiding":
+            if self.statustext_in_collections(text):
+                raise NotAchievedException("'%s' with odometry Y holding the velocity" % text)
+        self.disarm_vehicle(force=True)
+
     def EK3_FlowLockoutSlowRangeFinder(self):
         '''A steady range finder slower than the EKF polls it does not read as stale'''
         self.set_parameters({
