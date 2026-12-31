@@ -552,7 +552,7 @@ const AP_Param::Info Copter::var_info[] = {
 
     // @Param: THROW_ALT_DCSND
     // @DisplayName: Throw mode target altitude to descend
-    // @Description: How far below the release point, where freefall began, a drop is arrested, and how far it falls level at zero throttle before the arrest begins. 0 hands control back as soon as possible: the arrest begins once the vehicle is upright, and the vehicle is then held at the height it stops at, or climbs back to the release point if it is below it; the hand-over then waits at most 3 s for the vertical speed to settle. Use 0 for hand launches, including tosses upwards, and 3-5 for carrier releases that need separation before the arrest. Above 0, with a usable EKF height the fall lasts at most 3 s from the start of uprighting, so a drop that is caught or lands short is still arrested; in constant position mode it is timed from freefall instead. Uprighting overshoots the target, so the position controller then makes a trajectory-limited climb back up to it, never above the release point. Heights are the EKF's: the release point is taken while the vehicle is held or carried, when the EKF height can be metres out. With EK3_MAG_CAL 8 a value above 0 stops the EKF aligning its yaw in flight after a drop.
+    // @Description: How far below the release point, where freefall began, a drop is arrested, and how far it falls level at zero throttle before the arrest begins. 0 hands control back as soon as possible: the arrest begins once the vehicle is upright, and the vehicle is then held at the height it stops at, or climbs back to the release point if it is below it; the hand-over then waits at most 3 s for the vertical speed to settle. Use 0 for hand launches, including tosses upwards, and 3-5 for carrier releases that need separation before the arrest. Above 0, with a usable EKF height the fall lasts at most 3 s from the start of uprighting, so a drop that is caught or lands short is still arrested; in constant position mode it is timed from freefall instead. Uprighting overshoots the target, so the position controller then makes a trajectory-limited climb back up to it, never above the release point. Heights are the EKF's: the release point is taken while the vehicle is held or carried, when the EKF height can be metres out. With EK3_MAG_CAL 8 the EKF aligns its yaw in flight only beyond 2.5 m from its takeoff height, so use 3 or more for that to happen in the drop.
     // @Range: 0 20
     // @Units: m
     // @User: Advanced
@@ -1206,7 +1206,7 @@ const AP_Param::GroupInfo ParametersG2::var_info2[] = {
     // @Param: THROW_DROP_CNF
     // @DisplayName: Drop confirmation time
     // @Description: Minimum freefall time (seconds) before drop detection triggers. Props remain off during this period unless THROW_MOT_START is 1. At 0, a 100ms minimum applies. For carrier drops use 0.5-1.0s to ensure separation before motors start. For hand drops 0 is normally sufficient as the spool-up freefall check provides additional verification. Independent of THROW_ALT_DCSND (altitude target). Only used when THROW_TYPE=1.
-    // @Range: 0 5
+    // @Range: 0 1
     // @Units: s
     // @Increment: 0.1
     // @User: Advanced
