@@ -25,7 +25,7 @@ void insertion_sort_uint16(uint16_t *data, uint16_t n)
 {
     for (uint16_t i=1; i<n; i++) {
         uint16_t temp = data[i];
-        int16_t j = i - 1;
+        int32_t j = i - 1;
 
         while (j >= 0 && data[j] > temp) {
             data[j+1] = data[j];
@@ -100,7 +100,7 @@ uint16_t remove_list_uint16(uint16_t *data, uint16_t n, const uint16_t *rem, uin
 uint16_t common_list_uint16(uint16_t *data, uint16_t n, const uint16_t *data2, uint16_t n2)
 {
     uint16_t common = 0;
-    for (uint8_t i=0; i<n2; i++) {
+    for (uint16_t i=0; i<n2; i++) {
         if (bisect_search_uint16(data, n, data2[i])) {
             common++;
         }
