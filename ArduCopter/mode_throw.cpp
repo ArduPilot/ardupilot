@@ -11,7 +11,7 @@
 // The ceiling cannot separate falling from handled on its own: above about 9
 // rad/s it admits a 1g reading.  The confirmation in throw_detected() carries
 // that, by requiring a sustained downward velocity change wherever a sample
-// needed the spin allowance.
+// was let in at half a g or more.
 static bool drop_body_in_freefall(float accel_mss, float gyro_rate)
 {
     constexpr float IMU_OFFSET_MAX_M = 0.06f;
@@ -660,18 +660,18 @@ bool ModeThrow::throw_detected()
     // For drops the body-frame magnitude is the primary check: it reads near
     // zero in freefall whatever the EKF is doing.  The earth-frame Z fallback
     // catches a vertical spin axis, where centripetal stays in the body XY
-    // plane.  Upward throws keep the earth-frame check.
+    // plane, and a drop at speed, where drag along the path keeps body |a|
+    // up.  Upward throws keep the earth-frame check.
     bool free_falling;
-    bool spin_admitted = false;
+    bool over_half_g = false;
     if (g2.throw_type == ThrowType::Drop) {
         const float accel_mss = copter.ins.get_accel().length();
         const float gyro_rate = copter.ins.get_gyro().length();
         const bool body_freefall = drop_body_in_freefall(accel_mss, gyro_rate);
-        const bool spin_freefall = fabsf(ahrs.get_accel_ef().z) < 0.5f * GRAVITY_MSS
-                                && gyro_rate > 10.0f;
-        free_falling = body_freefall || spin_freefall;
-        // at half a g or more only the spin allowances let the sample in
-        spin_admitted = free_falling && accel_mss >= 0.5f * GRAVITY_MSS;
+        const bool earth_z_freefall = fabsf(ahrs.get_accel_ef().z) < 0.5f * GRAVITY_MSS;
+        free_falling = body_freefall || earth_z_freefall;
+        // at half a g or more only the spin and drag allowances let the sample in
+        over_half_g = free_falling && accel_mss >= 0.5f * GRAVITY_MSS;
     } else {
         free_falling = ahrs.get_accel_ef().z > -0.25f * GRAVITY_MSS;
     }
@@ -696,7 +696,7 @@ bool ModeThrow::throw_detected()
     if (g2.throw_type == ThrowType::Drop) {
         // For drops, freefall detection is sufficient.  The no_throw_action
         // check (body accel < 1g) is redundant for body_freefall and would
-        // falsely block spin_freefall where centripetal acceleration
+        // falsely block earth_z_freefall where centripetal acceleration or drag
         // inflates body-frame magnitude above 1g.
         possible_throw_detected = free_falling && height_within_params;
     } else {
@@ -716,18 +716,18 @@ bool ModeThrow::throw_detected()
                 drop_confirm_start_ms = AP_HAL::millis();
                 drop_release_alt_m = pos_control->get_pos_estimate_U_m();
                 drop_confirm_start_vel_u_ms = pos_control->get_vel_estimate_U_ms();
-                drop_confirm_spun = false;
+                drop_confirm_over_half_g = false;
             }
-            drop_confirm_spun |= spin_admitted;
+            drop_confirm_over_half_g |= over_half_g;
             const float confirm_time_s = MAX(g2.throw_drop_confirm_time.get(), 0.0f);
             const uint32_t confirm_ms = MAX((uint32_t)THROW_DROP_CONFIRM_MS,
                                             (uint32_t)(confirm_time_s * 1000.0f));
             const uint32_t elapsed_ms = AP_HAL::millis() - drop_confirm_start_ms;
             const bool time_confirmed = (elapsed_ms >= confirm_ms);
-            // A window that never needed the spin allowance is plain freefall
+            // A window that stayed under half a g is plain freefall
             // on the IMU alone, so with no velocity aiding it keeps to the
             // timer rather than wait on an unaided vertical velocity.
-            if (!drop_confirm_spun && ahrs.configured_backend_has_status(AP_AHRS::Status::CONST_POS_MODE)) {
+            if (!drop_confirm_over_half_g && ahrs.configured_backend_has_status(AP_AHRS::Status::CONST_POS_MODE)) {
                 return time_confirmed;
             }
             // A falling vehicle sheds upward velocity at close to g; one being
@@ -781,15 +781,14 @@ bool ModeThrow::throw_in_freefall() const
         return body_in_freefall;
     }
     // Drop earth-frame fallback: the body ceiling is conservative on r;
-    // an unusually large IMU offset or spin beyond the design envelope
-    // can still push body |a| above cap.  Earth-Z accel reads ~0 in
-    // freefall regardless of spin but depends on AHRS attitude -- if
+    // an unusually large IMU offset, spin beyond the design envelope or
+    // drag at speed can still push body |a| above cap.  Earth-Z accel stays
+    // low through all three but depends on AHRS attitude -- if
     // unhealthy we fall back to "not in freefall" (conservative).
     if (!ahrs.configured_backend_has_status(AP_AHRS::Status::ATTITUDE_VALID)) {
         return false;
     }
-    return fabsf(ahrs.get_accel_ef().z) < 0.5f * GRAVITY_MSS
-        && gyro_rate > 10.0f;
+    return fabsf(ahrs.get_accel_ef().z) < 0.5f * GRAVITY_MSS;
 }
 
 // True while the vehicle is still gaining downward speed at a good fraction of
