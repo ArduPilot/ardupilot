@@ -23144,6 +23144,37 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.zero_throttle()
         self.reboot_sitl()
 
+    def ThrowDropAtSpeed(self):
+        '''Test that a drop at forward speed is detected although drag holds up the accelerometer reading'''
+        self.set_parameters({
+            "SIM_SHOVE_X": 14,
+            "SIM_SHOVE_Z": -11,
+            "THROW_TYPE": 1,           # drop
+            "THROW_NEXTMODE": 2,       # ALT_HOLD
+            "THROW_DROP_CNF": 1.0,
+        })
+        self.change_mode('THROW')
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.context_collect('STATUSTEXT')
+        try:
+            self.set_parameter("SIM_SHOVE_TIME", 30000)
+        except ValueError:
+            # the shove resets this to zero
+            pass
+        self.wait_altitude(60, 1000, timeout=60, relative=True)
+        self.wait_groundspeed(18, 100, timeout=20)
+        self.wait_statustext("Throw detected", check_context=True, timeout=30)
+        self.wait_statustext("Throw height achieved", check_context=True, timeout=30)
+        self.wait_mode('ALT_HOLD')
+        if self.statustext_in_collections("freefall lost"):
+            raise NotAchievedException("spool-up aborted on a genuine drop")
+        if self.statustext_in_collections("SIM Hit ground"):
+            raise NotAchievedException("the drop reached the ground")
+        self.disarm_vehicle(force=True)
+        self.zero_throttle()
+        self.reboot_sitl()
+
     def ThrowDropEKFFailsafePosHold(self):
         '''An EKF failsafe while a drop holds position is acted on only where a position is needed'''
         # Throw PosHold runs horizontal position control once it has a
@@ -23163,7 +23194,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             # a slow half-turn yaw alignment keeps the vehicle in PosHold
             "THROW_YAW_TYPE": 3,
             "THROW_YAW_DEG": 90,
-            "ATC_RATE_WPY_MAX": 20,
+            "ATC_RATE_WPY_MAX": 5,
         })
         self.drop_to_throw_poshold()
         self.set_parameter("FS_EKF_THRESH", 0.01)  # any variance trips the EKF failsafe
@@ -26092,6 +26123,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.ThrowStayHoldsRestoredPosition,
             self.ThrowDropArrestedShort,
             self.ThrowDropHeldSpinNoPosition,
+            self.ThrowDropAtSpeed,
             self.ThrowDropEKFFailsafePosHold,
             self.ThrowSrcSetHandoff,
             self.ThrowDropTwiceWithoutReentry,
