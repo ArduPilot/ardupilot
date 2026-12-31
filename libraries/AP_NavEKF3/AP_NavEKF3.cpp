@@ -1215,6 +1215,18 @@ bool NavEKF3::pre_arm_check(bool requires_position, char *failure_msg, uint8_t f
     return true;
 }
 
+// returns the number of different IMUs the active cores were started on. Cores sharing IMUs come
+// after a core for each IMU and start again from the first
+uint8_t NavEKF3::activeIMUs() const
+{
+    for (uint8_t i=1; i<num_cores; i++) {
+        if (coreImuIndex[i] == coreImuIndex[0]) {
+            return i;
+        }
+    }
+    return num_cores;
+}
+
 // returns the index of the primary core
 // return -1 if no primary core selected
 int8_t NavEKF3::getPrimaryCoreIndex(void) const

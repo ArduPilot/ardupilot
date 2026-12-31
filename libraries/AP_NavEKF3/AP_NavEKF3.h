@@ -45,6 +45,9 @@ public:
         return num_cores;
     }
 
+    // returns the number of different IMUs the active cores were started on
+    uint8_t activeIMUs() const;
+
     // Initialise the filter
     bool InitialiseFilter(void);
 
