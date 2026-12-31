@@ -25175,6 +25175,24 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         if self.armed():
             raise NotAchievedException("armed with the switch low")
 
+        self.start_subtest("losing the RC link cancels a pending arm with the throttle failsafe off")
+        self.context_clear_collection('STATUSTEXT')
+        self.set_parameters({
+            "FS_THR_ENABLE": 0,
+            "ACRO_BAL_ROLL": -1,
+        })
+        self.set_rc(8, 2000)
+        self.wait_statustext("Arm pending", check_context=True)
+        self.set_parameter("SIM_RC_FAIL", 1)
+        self.wait_statustext("Arm pending cancelled", check_context=True)
+        self.set_parameter("SIM_RC_FAIL", 0)
+        self.set_rc(8, 1000)
+        self.set_parameters({
+            "FS_THR_ENABLE": 1,
+            "ACRO_BAL_ROLL": acro_bal_roll,
+        })
+        self.wait_ready_to_arm()
+
         self.start_subtest("armed by another route just before the deadline: no EKF reset")
         self.context_clear_collection('STATUSTEXT')
         self.set_message_rate_hz('SYSTEM_TIME', 50)
