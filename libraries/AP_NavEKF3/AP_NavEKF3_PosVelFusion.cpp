@@ -12,6 +12,7 @@
 ********************************************************/
 
 // Reset XY velocity states to last GPS measurement if available or to zero if in constant position mode or if PV aiding is not absolute
+// Relative aiding starts from body odometry's velocity where there is one
 // Do not reset vertical velocity using GPS as there is baro alt available to constrain drift
 void NavEKF3_core::ResetVelocity(resetDataSource velResetSource)
 {
@@ -42,6 +43,19 @@ void NavEKF3_core::ResetVelocity(resetDataSource velResetSource)
         stateStruct.velocity.xy().zero();
         // set the variances using the measurement noise parameter
         Pmut[5][5] = Pmut[4][4] = sq(frontend->_gpsHorizVelNoise);
+#if EK3_FEATURE_BODY_ODOM
+        // body odometry's gate would go on rejecting it if a moving vehicle started from zero
+        if ((PV_AidingMode == AID_RELATIVE) && readyToUseBodyOdm() &&
+            (imuDataDelayed.time_ms - bodyOdm.dataDelayed.time_ms < 200)) {
+            // correct for the sensor's motion about the IMU, as FuseBodyVel() does
+            Vector3F velBody = bodyOdm.dataDelayed.vel;
+            if (imuDataDelayed.delAngDT > 0.001f) {
+                velBody -= (imuDataDelayed.delAng * (1.0f / imuDataDelayed.delAngDT)) % (bodyOdm.dataDelayed.body_offset - accelPosOffset);
+            }
+            stateStruct.velocity.xy() = prevTnb.mul_transpose(velBody).xy();
+            Pmut[5][5] = Pmut[4][4] = sq(MAX(frontend->_gpsHorizVelNoise, bodyOdm.dataDelayed.velErr));
+        }
+#endif
     } else {
         // reset horizontal velocity states to the GPS velocity if available
         if ((imuSampleTime_ms - lastTimeGpsReceived_ms < 250) && (velResetSource == resetDataSource::DEFAULT || velResetSource == resetDataSource::GPS)) {
@@ -2106,8 +2120,9 @@ void NavEKF3_core::SelectBodyOdomFusion()
     }
 
     // Check for body odometry data (aka visual position delta) at the fusion time horizon
-    const bool bodyOdomDataToFuse = bodyOdm.stored.recall(bodyOdm.dataDelayed, imuDataDelayed.time_ms);
-    if (bodyOdomDataToFuse && frontend->sources.useVelXYSource(AP_NavEKF_Source::SourceXY::EXTNAV, core_index)) {
+    // Recall it only where it is the source, as relative aiding starts from dataDelayed
+    if (frontend->sources.useVelXYSource(AP_NavEKF_Source::SourceXY::EXTNAV, core_index) &&
+        bodyOdm.stored.recall(bodyOdm.dataDelayed, imuDataDelayed.time_ms)) {
 
         // Fuse data into the main filter
         FuseBodyVel();
@@ -2136,6 +2151,7 @@ void NavEKF3_core::SelectBodyOdomFusion()
             // This is a hack to enable use of the existing body frame velocity fusion method
             // TODO write a dedicated observation model for wheel encoders
             bodyOdm.dataDelayed.vel = prevTnb * velNED;
+            bodyOdm.dataDelayed.time_ms = bodyOdm.wheelDataDelayed.time_ms;
             bodyOdm.dataDelayed.body_offset = bodyOdm.wheelDataDelayed.hub_offset;
             bodyOdm.dataDelayed.velErr = frontend->_wencOdmVelErr.get();
 
