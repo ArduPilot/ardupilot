@@ -379,6 +379,8 @@ AP_HW_SIMPLIFLY_NEO                  1251
 AP_HW_LEVIA_H7                       1268
 
 
+AP_HW_FC002AP_FPV                    1272
+
 AP_HW_GPILOT_P1						 1275
 
 # IDs 1280-1289 reserved for Aesir Electronics
