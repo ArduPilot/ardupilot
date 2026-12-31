@@ -847,6 +847,8 @@ void NavEKF3_core::FuseOptFlow(const of_elements &ofDataDelayed, bool really_fus
     // flow about body X measures the velocity along body Y, and about Y along X, so look at that axis alone
     const uint8_t lockedVelAxis = (imuSampleTime_ms - flowFuseTimeAxis_ms[0]) > (imuSampleTime_ms - flowFuseTimeAxis_ms[1]) ? 1 : 0;
     const bool otherVelSourcePassing = (imuSampleTime_ms - otherVelPassTime_ms[lockedVelAxis]) < OTHER_VEL_SOURCE_TIMEOUT_MS;
+    // where it holds the other axis alone, a reset of the locked one leaves that axis to it
+    const bool otherVelSourceHoldsPassingAxis = (imuSampleTime_ms - otherVelPassTime_ms[1 - lockedVelAxis]) < OTHER_VEL_SOURCE_TIMEOUT_MS;
     FlowResetHeight resetHgt;
     if (really_fuse && !flowVelResetUnhealthy && !otherVelSourcePassing && flowResetHeight(resetHgt) &&
         PV_AidingMode == AID_RELATIVE && takeOffDetected &&
@@ -886,7 +888,9 @@ void NavEKF3_core::FuseOptFlow(const of_elements &ofDataDelayed, bool really_fus
             flowVelResetUnhealthy = true;
             GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "EKF3 IMU%u flow quality %u too low to recover",
                           (unsigned)imu_index, (unsigned)ofDataDelayed.quality);
-        } else if (axisLockout && otherAxisPassed && ResetVelocityToFlow(ofDataDelayed, range, resetHgt.var, posOffsetBody)) {
+        } else if (axisLockout && otherAxisPassed && ResetVelocityToFlow(ofDataDelayed, range, resetHgt.var, posOffsetBody,
+                                                                         otherVelSourceHoldsPassingAxis && lockedVelAxis == 1,
+                                                                         otherVelSourceHoldsPassingAxis && lockedVelAxis == 0)) {
             flowVelResetAxis_ms[(stale0 > stale1) ? 0 : 1] = imuSampleTime_ms;
             flowFuseTimeAxis_ms[0] = flowFuseTimeAxis_ms[1] = imuSampleTime_ms;
             if (flowVelResetCount < UINT8_MAX) {
@@ -956,8 +960,9 @@ void NavEKF3_core::FuseOptFlow(const of_elements &ofDataDelayed, bool really_fus
 // Reset horizontal velocity to the velocity implied by the optical flow measurement, holding the
 // vertical velocity state. Inverts the flow observation model losPred = {relVelSensor.y,
 // -relVelSensor.x}/range for the two body axes flow constrains, then solves those two equations
-// for north and east velocity. Returns false when the tilt makes that system ill conditioned.
-bool NavEKF3_core::ResetVelocityToFlow(const of_elements &ofDataDelayed, ftype range, ftype hgtVar, const Vector3F &posOffsetBody)
+// for north and east velocity. Along a body axis to keep, the horizontal velocity stays the filter's
+// own, not one raw sample's. Returns false when the tilt makes that system ill conditioned.
+bool NavEKF3_core::ResetVelocityToFlow(const of_elements &ofDataDelayed, ftype range, ftype hgtVar, const Vector3F &posOffsetBody, bool keepX, bool keepY)
 {
     // for a rotation matrix this determinant equals prevTnb.c.z, so it is the usual flow tilt check
     const ftype det = prevTnb.a.x * prevTnb.b.y - prevTnb.a.y * prevTnb.b.x;
@@ -972,8 +977,9 @@ bool NavEKF3_core::ResetVelocityToFlow(const of_elements &ofDataDelayed, ftype r
     const ftype measBodyY =  ofDataDelayed.flowRadXYcomp.x * range - rotVelSensor.y;
 
     // move the known vertical state to the right hand side and solve for the horizontal velocity
-    const ftype rhsX = measBodyX - prevTnb.a.z * stateStruct.velocity.z;
-    const ftype rhsY = measBodyY - prevTnb.b.z * stateStruct.velocity.z;
+    const Vector2F &velNE = stateStruct.velocity.xy();
+    const ftype rhsX = keepX ? prevTnb.a.xy() * velNE : measBodyX - prevTnb.a.z * stateStruct.velocity.z;
+    const ftype rhsY = keepY ? prevTnb.b.xy() * velNE : measBodyY - prevTnb.b.z * stateStruct.velocity.z;
     stateStruct.velocity.x = (rhsX * prevTnb.b.y - rhsY * prevTnb.a.y) / det;
     stateStruct.velocity.y = (rhsY * prevTnb.a.x - rhsX * prevTnb.b.x) / det;
 
@@ -985,9 +991,11 @@ bool NavEKF3_core::ResetVelocityToFlow(const of_elements &ofDataDelayed, ftype r
     const ftype vertVar = P[6][6];
     const ftype fx = ofDataDelayed.flowRadXYcomp.x;
     const ftype fy = ofDataDelayed.flowRadXYcomp.y;
-    const ftype measVarX = flowVar + sq(fy) * rangeVar + sq(prevTnb.a.z) * vertVar;
-    const ftype measVarY = flowVar + sq(fx) * rangeVar + sq(prevTnb.b.z) * vertVar;
-    const ftype measCovXY = prevTnb.a.z * prevTnb.b.z * vertVar - fy * fx * rangeVar;
+    const ftype measVarX = keepX ? sq(prevTnb.a.x) * P[4][4] + 2.0f * prevTnb.a.x * prevTnb.a.y * P[4][5] + sq(prevTnb.a.y) * P[5][5] :
+                           flowVar + sq(fy) * rangeVar + sq(prevTnb.a.z) * vertVar;
+    const ftype measVarY = keepY ? sq(prevTnb.b.x) * P[4][4] + 2.0f * prevTnb.b.x * prevTnb.b.y * P[4][5] + sq(prevTnb.b.y) * P[5][5] :
+                           flowVar + sq(fx) * rangeVar + sq(prevTnb.b.z) * vertVar;
+    const ftype measCovXY = (keepX || keepY) ? 0.0f : prevTnb.a.z * prevTnb.b.z * vertVar - fy * fx * rangeVar;
     zeroStatesVarCov(4, 5);
     Pmut[4][4] = (sq(prevTnb.b.y) * measVarX - 2.0f * prevTnb.b.y * prevTnb.a.y * measCovXY +
                sq(prevTnb.a.y) * measVarY) / sq(det);
@@ -1047,7 +1055,7 @@ bool NavEKF3_core::InitVelocityFromFlow(const of_elements &ofDataDelayed, ftype 
         aglKfRestartRequested = true;
         return false;
     }
-    if ((rangeState != FlowResetRange::Good) || !ResetVelocityToFlow(ofDataDelayed, range, resetHgt.var, posOffsetBody)) {
+    if ((rangeState != FlowResetRange::Good) || !ResetVelocityToFlow(ofDataDelayed, range, resetHgt.var, posOffsetBody, false, false)) {
         return false;
     }
     flowVelInitPending = false;
