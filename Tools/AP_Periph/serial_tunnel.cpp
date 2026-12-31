@@ -27,6 +27,16 @@ extern const AP_HAL::HAL &hal;
 
 #define TUNNEL_LOCK_KEY 0xf2e460e4U
 
+#if AP_PERIPH_NETWORKING_ENABLED
+/*
+  port number of NET_P1 in a tunnel message, NET_P2 is the next one and
+  so on. The numbers from 21 which the serial manager has for them do
+  not fit in Targetted.serial_id, an int5
+ */
+#define TUNNEL_NET_PORT_1 11
+static_assert(SERIALMANAGER_MAX_PORTS <= TUNNEL_NET_PORT_1, "serial ports overlap the network ports");
+#endif
+
 #ifndef TUNNEL_DEBUG
 #define TUNNEL_DEBUG 0
 #endif
@@ -67,6 +77,22 @@ int8_t AP_Periph_FW::get_default_tunnel_serial_port(void) const
 }
 
 /*
+  get the port with a port number from a tunnel message
+ */
+static AP_HAL::UARTDriver *get_tunnel_uart(uint8_t uart_num)
+{
+#if AP_PERIPH_NETWORKING_ENABLED
+    if (uart_num >= TUNNEL_NET_PORT_1) {
+        return AP::serialmanager().get_serial_by_id(AP_SERIALMANAGER_NET_PORT_1 + uart_num - TUNNEL_NET_PORT_1);
+    }
+    if (uart_num >= SERIALMANAGER_MAX_PORTS) {
+        return nullptr;
+    }
+#endif
+    return hal.serial(uart_num);
+}
+
+/*
   handle tunnel data
  */
 void AP_Periph_FW::handle_tunnel_Targetted(CanardInstance* canard_ins, CanardRxTransfer* transfer)
@@ -90,7 +116,7 @@ void AP_Periph_FW::handle_tunnel_Targetted(CanardInstance* canard_ins, CanardRxT
     }
     auto &uart_monitor = uart_monitors[uart_num];
     if (uart_monitor.uart == nullptr) {
-        auto *uart = hal.serial(uart_num);
+        auto *uart = get_tunnel_uart(uart_num);
         if (uart == nullptr) {
             return;
         }

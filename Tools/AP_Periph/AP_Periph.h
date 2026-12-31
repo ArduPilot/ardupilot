@@ -581,7 +581,11 @@ public:
         uint8_t protocol;
         uint32_t baudrate;
         bool locked;
+#if AP_PERIPH_NETWORKING_ENABLED
+    } uart_monitors[16]; // all the port numbers which fit in Targetted.serial_id
+#else
     } uart_monitors[SERIALMANAGER_MAX_PORTS];
+#endif
     void send_serial_monitor_data_instance(UARTMonitor &monitor);
 #endif
 
