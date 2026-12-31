@@ -1,0 +1,17 @@
+// generated from rosidl_adapter/resource/msg.idl.em
+// with input from ardupilot_msgs/msg/FlightMode.msg
+// generated code does not contain a copyright notice
+
+#include "std_msgs/msg/Header.idl"
+
+module ardupilot_msgs {
+  module msg {
+    struct FlightMode {
+      std_msgs::msg::Header header;
+
+      uint8 mode;
+
+      uint8 vehicle_type;
+    };
+  };
+};
