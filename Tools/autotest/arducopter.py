@@ -6730,6 +6730,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             "FLOW_TYPE": 10,
             "SIM_GPS1_ENABLE": 0,
             "SIM_TERRAIN": 0,
+            "EK3_IMU_MASK": 1,  # XKF5 is logged for the primary core alone, so keep that core 0
         })
         self.configure_EKFs_to_use_optical_flow_instead_of_GPS()
         self.set_analog_rangefinder_parameters()
