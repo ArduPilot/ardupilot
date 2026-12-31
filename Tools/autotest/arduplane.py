@@ -3088,6 +3088,63 @@ class AutoTestPlane(vehicle_test_suite.TestSuite):
 
         self.fly_home_land_and_disarm()
 
+    def ADSBThreatChangesToAbove(self):
+        '''ADSB avoidance stops climbing when the threat is now above'''
+        self.set_parameters({
+            "ADSB_TYPE": 1,
+            "AVD_ENABLE": 1,
+            "AVD_F_RCVRY": 0,  # stay in AVOID_ADSB
+            "RTL_ALTITUDE": 200,  # above us, so we can't descend
+        })
+        self.reboot_sitl()
+        self.takeoff(60)
+
+        # height of the threat above the plane, None for no threat
+        threat_height = [None]
+        # target altitudes, each with our altitude at that time
+        targets = []
+
+        def follow_hook(mav, m):
+            if m.get_type() == 'POSITION_TARGET_GLOBAL_INT':
+                targets.append((m.alt, mav.messages['GLOBAL_POSITION_INT'].alt * 0.001))
+            if m.get_type() != 'GLOBAL_POSITION_INT' or threat_height[0] is None:
+                return
+            # the message is for a threat 10m above the location we give
+            alt = m.alt * 0.001 + threat_height[0] - 10
+            self.test_adsb_send_threatening_adsb_message(
+                Location(m.lat * 1e-7, m.lon * 1e-7, alt, AltFrame.ABSOLUTE))
+        self.install_message_hook_context(follow_hook)
+        self.set_message_rate_hz('GLOBAL_POSITION_INT', 10)
+        self.set_message_rate_hz('POSITION_TARGET_GLOBAL_INT', 10)
+
+        for action in (mavutil.mavlink.MAV_COLLISION_ACTION_ASCEND_OR_DESCEND,
+                       mavutil.mavlink.MAV_COLLISION_ACTION_MOVE_PERPENDICULAR):
+            self.start_subtest("action %u: threat below, then above" % action)
+            self.set_parameter("AVD_F_ACTION", action)
+            self.change_mode('LOITER')
+            self.wait_climbrate(-0.3, 0.3, minimum_duration=5, timeout=60)
+            alt = self.get_altitude(relative=True)
+            targets.clear()
+            threat_height[0] = -10
+            self.wait_mode('AVOID_ADSB')
+            self.wait_altitude(alt + 15, alt + 35, relative=True, timeout=60)
+            threat_height[0] = 40
+            self.wait_climbrate(-0.3, 0.3, minimum_duration=10, timeout=60)
+            # find our altitude when the last target was set, that should
+            # be the target
+            target = targets[-1][0]
+            for (t, a) in reversed(targets):
+                if abs(t - target) > 0.5:
+                    break
+                alt = a
+            self.progress("Last target %.1fm was set at %.1fm" % (target, alt))
+            if target - alt > 5:
+                raise NotAchievedException("Kept climbing %.1fm towards the threat" % (target - alt))
+            threat_height[0] = None
+            self.wait_for_collision_threat_to_clear()
+
+        self.fly_home_land_and_disarm()
+
     def ADSBAvoidanceFromFBWA(self):
         '''ADSB avoidance entered from FBWA holds the current altitude'''
         # FBWA doesn't update next_WP_loc, so its altitude can be very
@@ -17695,6 +17752,7 @@ return update, 200
             self.ADSBFailActionRTL,
             self.ADSBDescendStopsAtRTLAltitude,
             self.ADSBAscendOrDescend,
+            self.ADSBThreatChangesToAbove,
             self.ADSBAvoidanceFromFBWA,
             self.ADSBAvoidanceFollowsTerrain,
             self.FRSkyPassThroughSensorIDs,
