@@ -583,7 +583,7 @@ void AP_GyroFFT::update_parameters(bool force)
 
     // read the parameters once: they can be changed from another thread
     const int16_t min_hz = _fft_min_hz;
-    const int16_t max_hz = MIN(_fft_max_hz.get(), nyquist_limit_hz());
+    const int16_t max_hz = max_detection_hz();
 
     // on failure only clear valid: _config keeps the last good range, as
     // stop_notch_tune() uses its bins without checking valid
@@ -595,7 +595,6 @@ void AP_GyroFFT::update_parameters(bool force)
         return;
     }
 
-    _fft_max_hz.set(max_hz);
     _config._snr_threshold_db = _snr_threshold_db;
     _config._fft_min_hz = min_hz;
     _config._fft_max_hz = max_hz;
@@ -676,12 +675,6 @@ bool AP_GyroFFT::pre_arm_check(char *failure_msg, const uint8_t failure_msg_len)
         return true;
     }
 
-    // make sure the frequency maximum is below Nyquist
-    if (_fft_max_hz > _fft_sampling_rate_hz * 0.5f) {
-        hal.util->snprintf(failure_msg, failure_msg_len, "FFT config MAXHZ %dHz > %dHz", _fft_max_hz.get(), _fft_sampling_rate_hz / 2);
-        return false;
-    }
-
     // analysis is started in the main thread, don't trample on in-flight analysis
     if (_global_state._analysis_started) {
         hal.util->snprintf(failure_msg, failure_msg_len, "FFT still analyzing");
@@ -750,8 +743,8 @@ void AP_GyroFFT::update_freq_hover(float dt, float throttle_out)
     }
 
     // we have chosen to constrain the hover frequency to be within the range reachable by the third order expo polynomial.
-    _freq_hover_hz.set(constrain_float(_freq_hover_hz + (dt / (10.0f + dt)) * (get_weighted_noise_center_freq_hz() - _freq_hover_hz), _fft_min_hz, _fft_max_hz));
-    _bandwidth_hover_hz.set(constrain_float(_bandwidth_hover_hz + (dt / (10.0f + dt)) * (get_weighted_noise_center_bandwidth_hz() - _bandwidth_hover_hz), 0, _fft_max_hz * 0.5f));
+    _freq_hover_hz.set(constrain_float(_freq_hover_hz + (dt / (10.0f + dt)) * (get_weighted_noise_center_freq_hz() - _freq_hover_hz), _fft_min_hz, max_detection_hz()));
+    _bandwidth_hover_hz.set(constrain_float(_bandwidth_hover_hz + (dt / (10.0f + dt)) * (get_weighted_noise_center_bandwidth_hz() - _bandwidth_hover_hz), 0, max_detection_hz() * 0.5f));
     _throttle_ref.set(constrain_float(_throttle_ref + (dt / (10.0f + dt)) * (throttle_out * sq((float)_fft_min_hz.get() / _freq_hover_hz.get()) - _throttle_ref), 0.01f, 0.9f));
 }
 
@@ -922,7 +915,7 @@ float AP_GyroFFT::get_weighted_noise_center_freq_hz() const
         AP_Motors* motors = AP::motors();
         if (motors != nullptr && !is_zero(_throttle_ref)) {
             // FFT is not healthy, fallback to FFT's throttle-based estimate
-            return constrain_float(_fft_min_hz * MAX(1.0f, sqrtf(motors->get_throttle_out() / _throttle_ref)), _fft_min_hz, _fft_max_hz);
+            return constrain_float(_fft_min_hz * MAX(1.0f, sqrtf(motors->get_throttle_out() / _throttle_ref)), _fft_min_hz, max_detection_hz());
         }
 #endif
     }
@@ -958,7 +951,7 @@ uint8_t AP_GyroFFT::get_weighted_noise_center_frequencies_hz(uint8_t num_freqs, 
         AP_Motors* motors = AP::motors();
         if (motors != nullptr) {
             // FFT is not healthy, fallback to FFT's throttle-based estimate
-            freqs[0] = constrain_float(_fft_min_hz * MAX(1.0f, sqrtf(motors->get_throttle_out() / _throttle_ref)), _fft_min_hz, _fft_max_hz);
+            freqs[0] = constrain_float(_fft_min_hz * MAX(1.0f, sqrtf(motors->get_throttle_out() / _throttle_ref)), _fft_min_hz, max_detection_hz());
             return 1;
         }
 #endif
@@ -1471,9 +1464,9 @@ float AP_GyroFFT::self_test_bin_frequencies()
 
     for (uint16_t bin = _config._fft_start_bin; bin <= _config._fft_end_bin; bin++) {
         // the algorithm will only ever return values in this range
-        float frequency = constrain_float(bin * _state->_bin_resolution, _fft_min_hz, _fft_max_hz);
+        float frequency = constrain_float(bin * _state->_bin_resolution, _fft_min_hz, max_detection_hz());
         max_divergence = MAX(max_divergence, self_test(frequency, test_window)); // test bin centers
-        frequency = constrain_float(bin * _state->_bin_resolution - _state->_bin_resolution / 4, _fft_min_hz, _fft_max_hz);
+        frequency = constrain_float(bin * _state->_bin_resolution - _state->_bin_resolution / 4, _fft_min_hz, max_detection_hz());
         max_divergence = MAX(max_divergence, self_test(frequency, test_window)); // test bin off-centers
     }
 
