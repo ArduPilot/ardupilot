@@ -2,6 +2,7 @@
   wrappers around core memory allocation functions from libc
 */
 
+#include <stdint.h>
 #include <stdlib.h>
 #include <AP_HAL/AP_HAL.h>
 #include <new>
@@ -26,8 +27,11 @@ typedef struct {
 
 void *__wrap_malloc(size_t size)
 {
+    if (size > SIZE_MAX - sizeof(heap_header_t)) {
+        return nullptr;
+    }
     // fc_heap_alloc guarantees zero filled memory
-    auto *ret = (heap_header_t *)fc_heap_alloc(size+sizeof(heap_header_t));
+    auto *ret = (heap_header_t *)fc_heap_alloc(size + sizeof(heap_header_t));
     if (ret == nullptr) {
         return nullptr;
     }
@@ -50,5 +54,9 @@ void __wrap_free(void *ptr)
 
 void *__wrap_calloc(size_t nmemb, size_t size)
 {
-    return __wrap_malloc(nmemb*size);
+    // The new operators call calloc(nmemb, 1), which cannot overflow the product.
+    if (size > 1 && nmemb > SIZE_MAX / size) {
+        return nullptr;
+    }
+    return __wrap_malloc(nmemb * size);
 }
