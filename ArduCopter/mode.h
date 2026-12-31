@@ -1902,7 +1902,8 @@ public:
 
     bool requires_position() const override;
     bool has_manual_throttle() const override { return false; }
-    bool allows_arming(AP_Arming::Method method) const override { return true; };
+    // carried, the vehicle reads landed but has not landed, so disarm on landing must not disarm it
+    bool allows_arming(AP_Arming::Method method) const override { return method != AP_Arming::Method::LANDING || !is_carried(); }
     bool is_autopilot() const override { return false; }
     // held in the hand or under a carrier from arming until the throw or drop is detected
     bool is_carried() const override { return stage == Throw_Detecting; }
