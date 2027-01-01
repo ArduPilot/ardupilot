@@ -5285,6 +5285,49 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
                 "Came within %.1fm of terrain on the way to wp %u" %
                 (worst[0], worst_seq))
 
+    def VTOLWPBearingDegrees(self):
+        '''check vehicle:get_wp_bearing_deg() is in degrees in VTOL modes'''
+        self.install_script_content_context("wp-bearing.lua", """
+function update()
+    local bearing = vehicle:get_wp_bearing_deg()
+    if bearing then
+        gcs:send_named_float('WPBRG', bearing)
+    end
+    return update, 100
+end
+return update()
+""")
+        self.set_parameter("SCR_ENABLE", 1)
+        self.reboot_sitl()
+
+        self.takeoff(30, mode='QLOITER', timeout=60)
+
+        # fly north-east, so the bearing back to the waypoint controller's
+        # destination (where it was initialised, near home) is ~225 degrees:
+        self.set_rc_from_map({1: 1700, 2: 1300})
+        self.wait_distance_to_home(80, 120, timeout=60)
+        self.set_rc_from_map({1: 1500, 2: 1500})
+        self.delay_sim_time(10, reason="vehicle to stop")
+
+        home = self.home_position_as_location()
+        for i in range(10):
+            m = self.assert_receive_message(
+                'NAMED_VALUE_FLOAT',
+                condition="NAMED_VALUE_FLOAT.name=='WPBRG'",
+                timeout=5,
+            )
+            expected = self.bearing_to(home)
+            self.progress("WPBRG=%.1f expected=%.1f" % (m.value, expected))
+            if not 0 <= m.value <= 360:
+                raise NotAchievedException(
+                    "get_wp_bearing_deg() returned %.1f, not in degrees" % m.value)
+            if self.heading_delta(m.value, expected) > 20:
+                raise NotAchievedException(
+                    "get_wp_bearing_deg() returned %.1f, expected ~%.1f" %
+                    (m.value, expected))
+
+        self.fly_home_land_and_disarm(timeout=120)
+
     def VTOLMissionItemTypes(self):
         '''fly each way a QuadPlane lands a mission, and each way it returns
         to launch'''
@@ -5506,6 +5549,7 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             self.TiltrotorVectoringRoll,
             self.KalaupapaCanyonRun,
             self.VTOLMissionItemTypes,
+            self.VTOLWPBearingDegrees,
         ])
         return ret
 
