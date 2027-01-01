@@ -133,9 +133,10 @@ void AP_Filters::update()
     }
 }
 
+// return pointer to filter using 1-based index (1..AP_FILTER_NUM_FILTERS), or nullptr if invalid
 AP_Filter* AP_Filters::get_filter(uint8_t index)
 {
-    if (index >= AP_FILTER_NUM_FILTERS) {
+    if (index == 0 || index > AP_FILTER_NUM_FILTERS) {
         return nullptr;
     }
 

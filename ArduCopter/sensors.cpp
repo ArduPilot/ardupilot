@@ -4,8 +4,6 @@
 void Copter::read_barometer(void)
 {
     barometer.update();
-
-    baro_alt_m = barometer.get_altitude();
 }
 
 #if AP_RANGEFINDER_ENABLED
