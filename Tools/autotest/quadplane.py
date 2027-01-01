@@ -1966,7 +1966,10 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             "SERVO6_FUNCTION": 73,
             "SERVO6_REVERSED": 1,
         })
-        self.reboot_sitl()
+        # the reversed throttle output is at maximum, the simulated
+        # vehicle reads that as full throttle and will not stay at the
+        # startup location
+        self.reboot_sitl(startup_location_dist_max=1000000)
         self.assert_parameter_values({
             "SERVO3_FUNCTION": 70,
             "SERVO5_FUNCTION": 33,
