@@ -101,6 +101,11 @@ void Plane::failsafe_check(void)
         // setup flaperons
         flaperon_update();
 
+#if AP_ICENGINE_ENABLED
+        // the ICE controller is not running, it can not be overriding the throttle
+        ice_throttle_override = false;
+#endif
+
         servos_output();
 
         // in SITL we send through the servo outputs so we can verify
