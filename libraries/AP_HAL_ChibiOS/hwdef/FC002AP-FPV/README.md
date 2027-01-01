@@ -129,17 +129,17 @@ internal bus (bus 1) that is not available on a connector.
 
 ## UART Mapping
 
-| Port    | UART   | Connector             | Protocol | TX DMA | RX DMA |
-|---------|--------|-----------------------|----------|--------|--------|
-| SERIAL0 | USB    | USB                   | MAVLink2 | ✘      | ✘      |
-| SERIAL1 | USART1 | VTX                   | MAVLink2 | ✔      | ✔      |
-| SERIAL2 | USART2 | HD VTX (RX only), TX2 | MAVLink2 | ✔      | ✔      |
-| SERIAL3 | USART3 | GPS                   | GPS      | ✔      | ✔      |
-| SERIAL4 | UART4  | HD VTX                | GPS      | ✔      | ✔      |
-| SERIAL5 | UART5  | onboard OSD processor | None     | ✔      | ✔      |
-| SERIAL6 | USART6 | UART6                 | None     | ✔      | ✔      |
-| SERIAL7 | UART7  | ESC (RX only), TX7    | None     | ✔      | ✔      |
-| SERIAL8 | UART8  | TX8 and RX8 pads      | None     | ✔      | ✔      |
+| Port    | UART   | Connector             | Protocol    | TX DMA | RX DMA |
+|---------|--------|-----------------------|-------------|--------|--------|
+| SERIAL0 | USB    | USB                   | MAVLink2    | ✘      | ✘      |
+| SERIAL1 | USART1 | VTX                   | MAVLink2    | ✔      | ✔      |
+| SERIAL2 | USART2 | HD VTX (RX only), TX2 | MAVLink2    | ✔      | ✔      |
+| SERIAL3 | USART3 | GPS                   | GPS         | ✔      | ✔      |
+| SERIAL4 | UART4  | HD VTX                | GPS         | ✔      | ✔      |
+| SERIAL5 | UART5  | onboard OSD processor | DisplayPort | ✔      | ✔      |
+| SERIAL6 | USART6 | UART6                 | None        | ✔      | ✔      |
+| SERIAL7 | UART7  | ESC (RX only), TX7    | None        | ✔      | ✔      |
+| SERIAL8 | UART8  | TX8 and RX8 pads      | None        | ✔      | ✔      |
 
 SERIAL5 is connected to the onboard OSD processor, and is also on the TX5
 and RX5 pads.
@@ -163,13 +163,19 @@ SBUS output of an HD video system as RC input set SERIAL2_PROTOCOL to 23.
 
 The board has an onboard OSD processor that overlays the OSD on the analog
 video signal between the selected camera input and the video output on the
-VTX connector. The processor is connected to SERIAL5.
+VTX connector. The processor is connected to SERIAL5 and uses MSP
+DisplayPort at 115200 baud. The OSD is enabled by default with these
+settings:
+
+- SERIAL5_PROTOCOL 42
+- SERIAL5_BAUD 115
+- OSD_TYPE 5
 
 GPIO 63 selects the camera: low selects CAM1 and high selects CAM2. It can
 be controlled with a relay function, for example RELAY4_PIN = 63.
 
-For an HD video system connected to the HD VTX connector set
-SERIAL4_PROTOCOL to 42 (DisplayPort) and OSD_TYPE to 5.
+An HD video system connected to the HD VTX connector can use the same OSD
+type. Set SERIAL4_PROTOCOL to 42 (DisplayPort) and SERIAL5_PROTOCOL to -1.
 
 ## PWM Output
 
