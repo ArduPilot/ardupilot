@@ -108,7 +108,7 @@ void Tiltrotor::setup()
 
     quadplane.thrust_type = QuadPlane::ThrustType::TILTROTOR;
 
-    _is_vectored = tilt_mask != 0 && type == TILT_TYPE_VECTORED_YAW;
+    _is_vectored = get_tilt_mask() != 0 && type == TILT_TYPE_VECTORED_YAW;
 
     // true if a fixed forward motor is configured, either throttle, throttle left  or throttle right.
     _have_fw_motor = SRV_Channels::function_assigned(SRV_Channel::k_throttle) ||
@@ -116,9 +116,9 @@ void Tiltrotor::setup()
                      SRV_Channels::function_assigned(SRV_Channel::k_throttleRight);
 
     // All motors of a bicopter tilt, they are now run as forward motors via the tilt mask.
-    // Previously only zero or non-zero had any effect for a bicopter, zero still disables tilting.
-    if ((type == TILT_TYPE_BICOPTER) && (tilt_mask != 0)) {
-        tilt_mask.set_and_default((1U << AP_MOTORS_MOT_1) | (1U << AP_MOTORS_MOT_2) | (1U << AP_MOTORS_MOT_3));
+    // The parameter value is not used, set it to reflect the mask that is.
+    if (type == TILT_TYPE_BICOPTER) {
+        tilt_mask.set_and_default(get_tilt_mask());
     }
 
 
@@ -136,7 +136,7 @@ void Tiltrotor::setup()
         motors->disable_yaw_torque();
     }
 
-    if (tilt_mask != 0) {
+    if (get_tilt_mask() != 0) {
         // setup tilt compensation
         motors->set_thrust_compensation_callback(FUNCTOR_BIND_MEMBER(&Tiltrotor::tilt_compensate, void, float *, uint8_t));
         if (type == TILT_TYPE_VECTORED_YAW) {
@@ -200,6 +200,16 @@ void Tiltrotor::slew(float newtilt)
     SRV_Channels::set_output_scaled(SRV_Channel::k_motor_tilt, 1000 * current_tilt);
 }
 
+// return the mask of tilting motors, all motors of a bicopter tilt
+uint16_t Tiltrotor::get_tilt_mask() const
+{
+    if (type == TILT_TYPE_BICOPTER) {
+        // The parameter is not used, it may be changed at runtime
+        return (1U << AP_MOTORS_MOT_1) | (1U << AP_MOTORS_MOT_2) | (1U << AP_MOTORS_MOT_3);
+    }
+    return tilt_mask.get();
+}
+
 // return the current tilt value that represents forward flight
 // tilt wings can sustain forward flight with some amount of wing tilt
 float Tiltrotor::get_fully_forward_tilt() const
@@ -250,7 +260,7 @@ void Tiltrotor::continuous_update(void)
         }
         if (!quadplane.motor_test.running) {
             // the motors are all the way forward, start using them for fwd thrust
-            const uint32_t mask = is_zero(current_throttle) ? 0U : tilt_mask.get();
+            const uint32_t mask = is_zero(current_throttle) ? 0U : get_tilt_mask();
             motors->output_motor_mask(current_throttle, mask, plane.rudder_dt);
         }
         return;
@@ -370,7 +380,7 @@ void Tiltrotor::binary_update(void)
 
         float new_throttle = SRV_Channels::get_output_scaled(SRV_Channel::k_throttle)*0.01f;
         if (current_tilt >= 1) {
-            const uint32_t mask = is_zero(new_throttle) ? 0 : tilt_mask.get();
+            const uint32_t mask = is_zero(new_throttle) ? 0 : get_tilt_mask();
             // the motors are all the way forward, start using them for fwd thrust
             motors->output_motor_mask(new_throttle, mask, plane.rudder_dt);
         }
@@ -385,7 +395,7 @@ void Tiltrotor::binary_update(void)
  */
 void Tiltrotor::update(void)
 {
-    if (!enabled() || tilt_mask == 0) {
+    if (!enabled() || get_tilt_mask() == 0) {
         // no motors to tilt
         return;
     }
@@ -532,7 +542,7 @@ void Tiltrotor::tilt_compensate(float *thrust, uint8_t num_motors)
  */
 bool Tiltrotor::fully_fwd(void) const
 {
-    if (!enabled() || (tilt_mask == 0)) {
+    if (!enabled() || (get_tilt_mask() == 0)) {
         return false;
     }
     return (current_tilt >= get_fully_forward_tilt());
@@ -543,7 +553,7 @@ bool Tiltrotor::fully_fwd(void) const
  */
 bool Tiltrotor::fully_up(void) const
 {
-    if (!enabled() || (tilt_mask == 0)) {
+    if (!enabled() || (get_tilt_mask() == 0)) {
         return false;
     }
     return (current_tilt <= 0);

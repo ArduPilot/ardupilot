@@ -229,8 +229,8 @@ void Tailsitter::setup()
 
     quadplane.thrust_type = QuadPlane::ThrustType::TAILSITTER;
 
-    // The dual motor frame now uses the motor mask for forward flight, previously the mask had
-    // no effect and all motors were always used. Always enable all motors.
+    // The dual motor frame always uses all motors for forward flight, the mask has no effect.
+    // Set it to reflect the motors that are used.
     if (is_dual_motor_frame()) {
         motor_mask.set_and_default((1U << AP_MOTORS_MOT_1) | (1U << AP_MOTORS_MOT_2) | (1U << AP_MOTORS_MOT_3));
     }
@@ -362,7 +362,11 @@ void Tailsitter::output(void)
         if (!quadplane.assisted_flight) {
             // set AP_Motors throttles for forward flight
             // Output throttle to masked motors and zero all others
-            const uint32_t mask = uint32_t(motor_mask.get());
+            uint32_t mask = uint32_t(motor_mask.get());
+            if (is_dual_motor_frame()) {
+                // All motors are always used, the parameter may be changed at runtime
+                mask = (1U << AP_MOTORS_MOT_1) | (1U << AP_MOTORS_MOT_2) | (1U << AP_MOTORS_MOT_3);
+            }
             float rudder_dt = plane.rudder_dt;
             if (is_dual_motor_frame() && !is_positive(throttle)) {
                 // no differential thrust at zero throttle
