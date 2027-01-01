@@ -883,7 +883,7 @@ bool Plane::get_wp_bearing_deg(float &bearing) const
     }
 #if HAL_QUADPLANE_ENABLED
     if (quadplane.in_vtol_mode()) {
-        bearing = quadplane.using_wp_nav() ? quadplane.wp_nav->get_wp_bearing_to_destination_cd() : 0;
+        bearing = quadplane.using_wp_nav() ? degrees(quadplane.wp_nav->get_wp_bearing_to_destination_rad()) : 0;
         return true;
     }
 #endif
