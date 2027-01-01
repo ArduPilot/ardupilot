@@ -46,6 +46,11 @@ void AP_AdvancedFailsafe_Plane::terminate_vehicle(void)
         SRV_Channels::set_output_scaled(SRV_Channel::k_throttleLeft, 0.0);
         SRV_Channels::set_output_scaled(SRV_Channel::k_throttleRight, 0.0);
 
+#if AP_ICENGINE_ENABLED
+        // the engine is stopped by the termination, it no longer overrides the throttle
+        plane.ice_throttle_override = false;
+#endif
+
         SRV_Channels::set_output_limit(SRV_Channel::k_manual, SRV_Channel::Limit::TRIM);
         SRV_Channels::set_output_limit(SRV_Channel::k_none, SRV_Channel::Limit::TRIM);
     }
