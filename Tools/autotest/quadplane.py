@@ -1912,6 +1912,38 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
         self.assert_servo_channel_value(left, pwm_min)
         self.assert_servo_channel_value(3, pwm_min)
 
+    def TailsitterFrameClassRevert(self):
+        '''check output functions return to default when changing away
+        from the tailsitter frame class'''
+        # Q_TAILSIT_MOTMX is converted and saved
+        self.customise_SITL_commandline([], wipe=True)
+        quad_functions = {
+            "SERVO3_FUNCTION": 70,  # throttle
+            "SERVO5_FUNCTION": 33,  # motor 1
+            "SERVO6_FUNCTION": 34,  # motor 2
+            "SERVO7_FUNCTION": 35,  # motor 3
+            "SERVO8_FUNCTION": 36,  # motor 4
+        }
+        self.assert_parameter_values(quad_functions)
+
+        self.set_parameters({
+            "Q_FRAME_CLASS": 10,
+            "Q_TAILSIT_ENABLE": 1,
+        })
+        self.reboot_sitl()
+        # the default throttle output is converted to motor 3
+        self.assert_parameter_value("SERVO3_FUNCTION", 35)
+
+        self.set_parameters({
+            "Q_FRAME_CLASS": 1,
+            "Q_TAILSIT_ENABLE": 0,
+        })
+        self.reboot_sitl()
+        # the conversion of a default value must not be saved,
+        # otherwise motor 3 of the quad is left on the throttle output
+        self.assert_parameter_values(quad_functions)
+        self.wait_ready_to_arm()
+
     def TailsitterMotorSlew(self):
         '''check tailsitter motors slew in forward flight modes without
         having been in a VTOL mode'''
@@ -5699,6 +5731,7 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             self.TailsitterMotorOutputs,
             self.TailsitterParamConversion,
             self.TailsitterMotorSlew,
+            self.TailsitterFrameClassRevert,
             self.ICEngineRPMGovernor,
             self.MidAirDisarmDisallowed,
             self.GUIDEDToAUTO,
