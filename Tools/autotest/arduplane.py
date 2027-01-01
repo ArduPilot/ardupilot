@@ -2516,9 +2516,13 @@ class AutoTestPlane(vehicle_test_suite.TestSuite):
         # AFS_TERMINATE is saved by the code
         self.context_preserve_parameters(["AFS_TERMINATE"])
         throttle_min = self.get_parameter("SERVO3_MIN")
-        for require in 1, 2:
-            self.set_parameter("ARMING_REQUIRE", require)
+        left_min = self.get_parameter("SERVO9_MIN")
+        right_min = self.get_parameter("SERVO10_MIN")
+        for require in 1, 2, 0:
+            # takeoff needs to arm, with ARMING_REQUIRE=0 the vehicle is then never disarmed
+            self.set_parameter("ARMING_REQUIRE", 1 if require == 0 else require)
             self.takeoff(alt=50)
+            self.set_parameter("ARMING_REQUIRE", require)
             self.change_mode("CRUISE")
             self.set_rc(3, 1500)
             self.wait_servo_channel_value(3, throttle_min + 200, comparator=operator.gt, timeout=30)
@@ -2534,16 +2538,27 @@ class AutoTestPlane(vehicle_test_suite.TestSuite):
             self.context_push()
             self.install_message_hook_context(record_throttle)
             self.set_parameter("AFS_TERMINATE", 1)
-            self.wait_disarmed()
+            if require != 0:
+                self.wait_disarmed()
             self.delay_sim_time(5, "throttle to stay cut")
             self.context_pop()
 
             self.progress("ARMING_REQUIRE=%u throttle after termination: %s" % (require, throttle))
             self.progress("ARMING_REQUIRE=%u left and right after termination: %s" % (require, left_right))
-            # allow for a message sent before the termination, throttle must then be cut with no slew
-            for value in throttle[2:]:
-                if value > throttle_min:
+            # throttle must be cut with no slew
+            cut = False
+            for value in throttle:
+                if value <= throttle_min:
+                    cut = True
+                elif cut:
                     raise NotAchievedException("Throttle %u after termination" % value)
+            if not cut:
+                raise NotAchievedException("Throttle not cut by termination")
+            # the twin engine mix must not replace the throttle limit with the demand, this is
+            # only for a single output cycle before the disarm unless ARMING_REQUIRE=0
+            left, right = left_right[-1]
+            if require != 2 and (left > left_min or right > right_min):
+                raise NotAchievedException("Left/right throttle (%u, %u) after termination" % (left, right))
             if require == 2 and throttle[-1] != 0:
                 raise NotAchievedException("Expected zero PWM after termination, got %u" % throttle[-1])
 
