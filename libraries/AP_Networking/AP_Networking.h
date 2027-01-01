@@ -306,16 +306,11 @@ private:
 	        void on_recv();
 	        bool update();
 
-            // disconnect all clients and return true if any were disconnected, false if none were connected
-            bool disconnect_all_clients() {
-                if (client_count == 0) {
-                    return false;
-                }
+            void disconnect_all_clients() {
                 for (uint8_t i=0; i<ARRAY_SIZE(clients); i++) {
                     clients[i].disconnect();
                 }
                 client_count = 0;
-                return true;
             }
 
 	    private:

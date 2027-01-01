@@ -253,28 +253,25 @@ void AP_Networking::Port::udp_server_loop(void)
 
     bool active = false;
     while (true) {
-#if AP_NETWORKING_UDP_SERVER_MULTI_CLIENT_BAD_PORT_SHALL_DISCONNECT_ALL_CLIENTS
         const int32_t port_val = port.get();
-        if (port_val <= 0 || port_val > 65535) {
-            // invalid port number (ie, port == 0) means disabled. Disconnect all clients and clear buffers so new clients don't get old data.
+        if ((port_val <= 0) || (port_val > UINT16_MAX)) {
+            // invalid port number (ie, port == 0) means disabled. Disconnect all clients and stop servicing the socket
             connected = false;
-            const bool had_clients = udp_server_multi_client->disconnect_all_clients();
-            if (had_clients) {
-                GCS_SEND_TEXT(MAV_SEVERITY_INFO, "UDP[%u]: disconnected all clients", (unsigned)state.idx);
-            }
+            udp_server_multi_client->disconnect_all_clients();
             hal.scheduler->delay(1000);
-            WITH_SEMAPHORE(sem);
-            writebuffer->clear();
-            readbuffer->clear(); // same as _discard_input() but done here to not re-enter the semaphore
-            continue; // This intentionally skips update() and send_receive()
-        }
-#endif // AP_NETWORKING_UDP_SERVER_MULTI_CLIENT_BAD_PORT_SHALL_DISCONNECT_ALL_CLIENTS
 
-        if (!active) {
-            hal.scheduler->delay_microseconds(100);
-            connected = udp_server_multi_client->update();
+            // Continually drop any inbound data. Stale outbound
+            // data gets reset when the first client connects
+            WITH_SEMAPHORE(sem);
+            readbuffer->clear();
+
+        } else {
+            if (!active) {
+                hal.scheduler->delay_microseconds(100);
+                connected = udp_server_multi_client->update();
+            }
+            active = send_receive();
         }
-        active = send_receive();
     }
 }
 
@@ -406,6 +403,11 @@ bool AP_Networking::Port::send_receive(void)
             }
             if (accept) {
                 if (type == NetworkPortType::UDP_SERVER) {
+                    if (!connected) {
+                        // first client is connecting so lets clear out any stale data
+                        WITH_SEMAPHORE(sem);
+                        writebuffer->clear();
+                    }
                     connected = true;
                     // note, this on_recv() is not doing anything
                     // with the data, just updating the client list
