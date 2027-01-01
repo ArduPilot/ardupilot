@@ -1969,9 +1969,21 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
         for chan in range(5, 17):
             self.assert_parameter_value(f"SERVO{chan}_FUNCTION", 0)
 
+        # the right motor should not default to output 1 if the left
+        # motor cannot default to output 2, a single motor vehicle
+        # must still be able to arm
+        self.set_parameter("SERVO1_FUNCTION", 0)
+        self.reboot_sitl()
+        self.assert_parameter_values({
+            "SERVO1_FUNCTION": 0,
+            "SERVO2_FUNCTION": 19,
+        })
+        self.wait_ready_to_arm()
+
         # throttle right, throttle left and throttle should be
         # converted to motors 1, 2 and 3, all outputs should convert
         self.set_parameters({
+            "SERVO1_FUNCTION": 4,
             "SERVO5_FUNCTION": 74,
             "SERVO6_FUNCTION": 73,
             "SERVO7_FUNCTION": 74,
