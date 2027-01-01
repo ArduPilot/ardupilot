@@ -301,9 +301,9 @@ private:
             UDP_Server_Multi_Client(SocketAPM* port_sock, const uint16_t index) :
                 state_idx(index),
                 sock(port_sock) {}
-		
+
 	        ssize_t send_to_all_clients(const uint8_t* buf, const uint32_t len);
-	        void on_recv();
+	        bool on_recv();
 	        bool update();
 
             void disconnect_all_clients() {

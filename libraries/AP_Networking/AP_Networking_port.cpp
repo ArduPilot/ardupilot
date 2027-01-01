@@ -259,14 +259,14 @@ void AP_Networking::Port::udp_server_loop(void)
         const int32_t port_val = port.get();
         if ((port_val <= 0) || (port_val > UINT16_MAX)) {
             // invalid port number (ie, port == 0) means disabled. Disconnect all clients and stop servicing the socket
-            if (connected) {
-                WITH_SEMAPHORE(sem);
-                writes_enabled = false;
-                readbuffer->clear(); // need to clear this once because we're no longer calling send_receive()
-            }
             connected = false;
             udp_server_multi_client->disconnect_all_clients();
             hal.scheduler->delay(1000);
+
+            WITH_SEMAPHORE(sem);
+            writes_enabled = false;
+            readbuffer->clear();
+            writebuffer->clear();
 
         } else {
             if (!active) {
@@ -276,9 +276,8 @@ void AP_Networking::Port::udp_server_loop(void)
                 if (was_connected != connected) {
                     WITH_SEMAPHORE(sem);
                     writes_enabled = connected;
-
                     if (!connected) {
-                        // the last client has gone, the next one should not get old data
+                        // the last client has disconnected, the next connection should not get old data
                         writebuffer->clear();
                     }
                 }
@@ -413,14 +412,15 @@ bool AP_Networking::Port::send_receive(void)
                 uint32_t src_addr = 0;
                 uint16_t src_port = 0;
                 accept = sock->last_recv_address(src_addr, src_port) && (src_addr == ip.get_uint32());
+            } else if (type == NetworkPortType::UDP_SERVER) {
+                // Note, this on_recv() is not doing anything
+                // with the data, just updating the client list.
+                // If we're unable to receive then don't accept the data
+                accept = udp_server_multi_client->on_recv();
+                connected |= accept;
             }
+
             if (accept) {
-                if (type == NetworkPortType::UDP_SERVER) {
-                    connected = true;
-                    // note, this on_recv() is not doing anything
-                    // with the data, just updating the client list
-                    udp_server_multi_client->on_recv();
-                }
                 WITH_SEMAPHORE(sem);
                 if (type == NetworkPortType::UDP_SERVER) {
                     writes_enabled = true;
@@ -524,14 +524,15 @@ ssize_t AP_Networking::Port::UDP_Server_Multi_Client::send_to_all_clients(const 
 
 /*
   We've received a packet, check who it came from and update the client list.
-  This function dos not touch the data itself, just manages the client list
+  This function dos not touch the data itself, just manages the client list.
+  Returns TRUE if a valid client was updated or added.
  */
-void AP_Networking::Port::UDP_Server_Multi_Client::on_recv()
+bool AP_Networking::Port::UDP_Server_Multi_Client::on_recv()
 {
     uint32_t last_ip;
     uint16_t last_port = 0;
     if (!sock->last_recv_address(last_ip, last_port)) {
-        return;
+        return false;
     }
 
     // check if we know this address+port already. If not then
@@ -545,23 +546,27 @@ void AP_Networking::Port::UDP_Server_Multi_Client::on_recv()
         } else if (clients[i].ip == last_ip && clients[i].port == last_port) {
             // port and ip matches: this data is from a client that is already in our list
             clients[i].last_rx_ms = AP_HAL::millis();
-            return;
+            return true;
         }
     }
 
-    if (client_index < ARRAY_SIZE(clients)) {
-        // - it wasn't a client we already knew
-        // - we're not full
-        // - client_index is populated with an index of an available client slot
+    // - it wasn't a client we already knew
+    // - client_index is populated with an index of an available client slot
 
-        clients[client_index].connect(last_ip, last_port);
-        client_count++;
-
-        // announce new client
-        char last_ip_str[IP4_STR_LEN];
-        sock->inet_addr_to_str(last_ip, last_ip_str, sizeof(last_ip_str));
-        GCS_SEND_TEXT(MAV_SEVERITY_INFO, "UDP[%u] client %u connected %s:%u ", (unsigned)state_idx, (unsigned)client_index+1, last_ip_str, (unsigned)last_port);
+    if (client_index >= ARRAY_SIZE(clients)) {
+        // - we're full, can't add this new client
+        return false;
     }
+
+    clients[client_index].connect(last_ip, last_port);
+    client_count++;
+
+    // announce new client
+    char last_ip_str[IP4_STR_LEN];
+    sock->inet_addr_to_str(last_ip, last_ip_str, sizeof(last_ip_str));
+    GCS_SEND_TEXT(MAV_SEVERITY_INFO, "UDP[%u] client %u connected %s:%u ", (unsigned)state_idx, (unsigned)client_index+1, last_ip_str, (unsigned)last_port);
+
+    return true;
 }
 
 /*
