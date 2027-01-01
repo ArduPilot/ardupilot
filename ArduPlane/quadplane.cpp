@@ -1691,6 +1691,12 @@ void QuadPlane::update(void)
         return;
     }
 
+    // Set the looptime in the libaries that need it
+    const float last_loop_time_s = AP::scheduler().get_last_loop_time_s();
+    motors->set_dt_s(last_loop_time_s);
+    attitude_control->set_dt_s(last_loop_time_s);
+    pos_control->set_dt_s(last_loop_time_s);
+
     // keep motors interlock state upto date with E-stop
     motors->set_interlock(!SRV_Channels::get_emergency_stop());
 
@@ -1988,11 +1994,7 @@ void QuadPlane::motors_output(bool run_rate_controller)
         // see if we need to be in VTOL recovery
         assist.check_VTOL_recovery();
 
-        // run low level rate controllers that only require IMU data and set loop time
-        const float last_loop_time_s = AP::scheduler().get_last_loop_time_s();
-        motors->set_dt_s(last_loop_time_s);
-        attitude_control->set_dt_s(last_loop_time_s);
-        pos_control->set_dt_s(last_loop_time_s);
+        // run low level rate controllers that only require IMU data
         attitude_control->rate_controller_run();
         // reset sysid and other temporary inputs
         attitude_control->rate_controller_target_reset();
