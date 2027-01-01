@@ -362,9 +362,7 @@ void AP_PiccoloCAN::update()
                     .speed = servo.speed(),
                     .voltage = servo.voltage(),
                     .current = servo.current(),
-                    .duty_cycle = servo.dutyCycle(),
                     .motor_temperature_cdeg = int16_t(servo.temperature() * 100),
-                    .status_flags = err.errors,
                     .present_types = AP_Servo_Telem::TelemetryData::Types::COMMANDED_POSITION |
                                      AP_Servo_Telem::TelemetryData::Types::MEASURED_POSITION |
                                      AP_Servo_Telem::TelemetryData::Types::SPEED |
@@ -372,7 +370,9 @@ void AP_PiccoloCAN::update()
                                      AP_Servo_Telem::TelemetryData::Types::CURRENT |
                                      AP_Servo_Telem::TelemetryData::Types::DUTY_CYCLE |
                                      AP_Servo_Telem::TelemetryData::Types::MOTOR_TEMP |
-                                     AP_Servo_Telem::TelemetryData::Types::STATUS
+                                     AP_Servo_Telem::TelemetryData::Types::STATUS,
+                    .duty_cycle = servo.dutyCycle(),
+                    .status_flags = err.errors,
                 };
 
                 servo_telem->update_telem_data(ii, telem_data);
