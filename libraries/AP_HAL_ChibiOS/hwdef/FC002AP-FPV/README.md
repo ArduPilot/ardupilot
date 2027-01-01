@@ -38,7 +38,7 @@ photos above. Pin 1 of each connector is marked with a triangle on the
 board. All serial, I2C and GPIO signals use 3.3V logic.
 
 Every signal on a connector is also available on a solder pad with the same
-name. UART7, UART8, PWM outputs 5 to 10 and the three GPIOs are on solder
+name. UART7 TX, UART8, PWM outputs 5 to 10 and the three GPIOs are on solder
 pads only.
 
 ### ESC
@@ -53,6 +53,9 @@ pads only.
 | 6   | M2                  | +3.3V       |
 | 7   | M3                  | +3.3V       |
 | 8   | M4                  | +3.3V       |
+
+The R7 pin is the RX pin of SERIAL7 and is intended for ESC telemetry. It is
+the same signal as the RX7 pad.
 
 ### VTX
 
@@ -97,7 +100,7 @@ The UART6 connector is the 4 pin connector next to the GPS connector.
 | 3   | SERIAL6 RX (in)  | +3.3V |
 | 4   | SERIAL6 TX (out) | +3.3V |
 
-### CAN
+### CAN connector
 
 The CAN connector is the 4 pin connector next to the microSD card slot.
 
@@ -108,13 +111,19 @@ The CAN connector is the 4 pin connector next to the microSD card slot.
 | 3   | CAN_L  |      |
 | 4   | CAN_H  |      |
 
-The R7 pin is the RX pin of SERIAL7 and is intended for ESC telemetry. It is
-the same signal as the RX7 pad.
-
 ### CAM1, CAM2
 
 The two camera connectors supply 5V on pin 1 and take the analog video
 signal on pin 3.
+
+### USB switch and BEEP pad
+
+The slide switch next to the GPS connector selects which processor is
+connected to the USB connector: the flight controller, for normal use, or
+the onboard OSD processor, to update its firmware.
+
+The BEEP pad is connected to the flight controller for a buzzer. It is not
+used by ArduPilot.
 
 ### ADC1 and ADC2 pads
 
@@ -151,8 +160,9 @@ supports all serial RC protocols. PPM is not supported.
 
 For example, connect the receiver to the UART6 connector and set
 SERIAL6_PROTOCOL to 23. SBUS and other unidirectional protocols are
-connected to the RX pin. Bi-directional protocols such as CRSF/ELRS and
-SRXL2 need both the TX and RX pins. See
+connected to the RX pin. CRSF/ELRS needs both the TX and RX pins. SRXL2 is
+a one-wire protocol: connect it to the TX pin only and also set
+SERIAL6_OPTIONS to 4. See
 [Radio Control Systems](https://ardupilot.org/copter/docs/common-rc-systems.html)
 for details.
 
@@ -172,7 +182,8 @@ settings:
 - OSD_TYPE 5
 
 GPIO 63 selects the camera: low selects CAM1 and high selects CAM2. It can
-be controlled with a relay function, for example RELAY4_PIN = 63.
+be controlled with a relay function, for example set RELAY4_FUNCTION to 1,
+reboot, and then set RELAY4_PIN to 63.
 
 An HD video system connected to the HD VTX connector can use the same OSD
 type. Set SERIAL4_PROTOCOL to 42 (DisplayPort) and SERIAL5_PROTOCOL to -1.
