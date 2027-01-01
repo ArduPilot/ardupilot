@@ -1888,6 +1888,14 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             self.wait_servo_channel_value(left, pwm, epsilon=10, timeout=10)
             self.wait_servo_channel_value(3, pwm, epsilon=10, timeout=10)
 
+        self.progress("Motor mask should have no effect")
+        self.set_parameter("Q_TAILSIT_MOTMX", 0)
+        for rc, pwm in (2000, 2000), (1500, 1500):
+            self.set_rc(3, rc)
+            self.wait_servo_channel_value(right, pwm, epsilon=10, timeout=10)
+            self.wait_servo_channel_value(left, pwm, epsilon=10, timeout=10)
+            self.wait_servo_channel_value(3, pwm, epsilon=10, timeout=10)
+
         self.progress("Right rudder should increase left motor and reduce right")
         self.set_rc(3, 1500)
         self.set_rc(4, 2000)
@@ -1983,10 +1991,10 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
         self.reboot_sitl()
         self.assert_parameter_value("Q_TILT_MASK", 7)
 
-        # zero disables tilting and is not changed
+        # the mask is not used for a bicopter, zero is the same
         self.set_parameter("Q_TILT_MASK", 0)
         self.reboot_sitl()
-        self.assert_parameter_value("Q_TILT_MASK", 0)
+        self.assert_parameter_value("Q_TILT_MASK", 7)
 
         # the stored value is not changed, it returns when the
         # tiltrotor is disabled
