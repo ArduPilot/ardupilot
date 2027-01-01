@@ -259,27 +259,28 @@ void AP_Networking::Port::udp_server_loop(void)
         const int32_t port_val = port.get();
         if ((port_val <= 0) || (port_val > UINT16_MAX)) {
             // invalid port number (ie, port == 0) means disabled. Disconnect all clients and stop servicing the socket
+            if (connected) {
+                WITH_SEMAPHORE(sem);
+                writes_enabled = false;
+                readbuffer->clear(); // need to clear this once because we're no longer calling send_receive()
+            }
             connected = false;
             udp_server_multi_client->disconnect_all_clients();
             hal.scheduler->delay(1000);
-
-            // Continually drop any data, and accept no more outbound
-            // data until a client connects
-            WITH_SEMAPHORE(sem);
-            writes_enabled = false;
-            writebuffer->clear();
-            readbuffer->clear();
 
         } else {
             if (!active) {
                 hal.scheduler->delay_microseconds(100);
                 const bool was_connected = connected;
                 connected = udp_server_multi_client->update();
-                if (was_connected && !connected) {
-                    // the last client has gone, the next one should not get old data
+                if (was_connected != connected) {
                     WITH_SEMAPHORE(sem);
-                    writes_enabled = false;
-                    writebuffer->clear();
+                    writes_enabled = connected;
+
+                    if (!connected) {
+                        // the last client has gone, the next one should not get old data
+                        writebuffer->clear();
+                    }
                 }
             }
             active = send_receive();
@@ -556,12 +557,10 @@ void AP_Networking::Port::UDP_Server_Multi_Client::on_recv()
         clients[client_index].connect(last_ip, last_port);
         client_count++;
 
-#if AP_NETWORKING_UDP_SERVER_MULTI_CLIENT_ANNOUNCE_CLIENT_CONNECT_DISCONNECT
         // announce new client
         char last_ip_str[IP4_STR_LEN];
         sock->inet_addr_to_str(last_ip, last_ip_str, sizeof(last_ip_str));
         GCS_SEND_TEXT(MAV_SEVERITY_INFO, "UDP[%u] client %u connected %s:%u ", (unsigned)state_idx, (unsigned)client_index+1, last_ip_str, (unsigned)last_port);
-#endif // AP_NETWORKING_UDP_SERVER_MULTI_CLIENT_ANNOUNCE_CLIENT_CONNECT_DISCONNECT
     }
 }
 
@@ -598,11 +597,9 @@ bool AP_Networking::Port::UDP_Server_Multi_Client::update()
                 return true;
             }
 #endif // AP_NETWORKING_UDP_SERVER_MULTI_CLIENT_NEVER_DISCONNECT_LAST_CLIENT
-#if AP_NETWORKING_UDP_SERVER_MULTI_CLIENT_ANNOUNCE_CLIENT_CONNECT_DISCONNECT
             char ip_str[IP4_STR_LEN];
             sock->inet_addr_to_str(clients[i].ip, ip_str, sizeof(ip_str));
             GCS_SEND_TEXT(MAV_SEVERITY_INFO, "UDP[%u] %s:%u client %u disconnected", unsigned(state_idx), ip_str, (unsigned)clients[i].port, (unsigned)i+1);
-#endif // AP_NETWORKING_UDP_SERVER_MULTI_CLIENT_ANNOUNCE_CLIENT_CONNECT_DISCONNECT
             clients[i].disconnect();
             client_count--;
         }
