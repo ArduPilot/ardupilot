@@ -535,7 +535,7 @@ bool AP_ICEngine::throttle_override(float &percentage, const float base_throttle
 
     min_throttle_pct = idle_percent.get();
     #if AP_RPM_ENABLED
-        update_idle_governor(min_throttle_pct);
+        update_idle_governor(min_throttle_pct, percentage);
     #endif // AP_RPM_ENABLED
 
     if (state == ICE_RUNNING &&
@@ -638,7 +638,7 @@ bool AP_ICEngine::engine_control(float start_control, float cold_start, float he
   Update low throttle limit to ensure steady idle for IC Engines
   return a new min_throttle value
 */
-void AP_ICEngine::update_idle_governor(int8_t &min_throttle)
+void AP_ICEngine::update_idle_governor(int8_t &min_throttle, const float throttle)
 {
     if (!enable) {
         return;
@@ -688,7 +688,7 @@ void AP_ICEngine::update_idle_governor(int8_t &min_throttle)
     // Don't adjust idle point if the commanded throttle is above the
     // current idle throttle setpoint and the RPM is above the idle
     // RPM setpoint (Normal flight)
-    if (SRV_Channels::get_output_scaled(SRV_Channel::k_throttle) > min_throttle && !underspeed) {
+    if (throttle > min_throttle && !underspeed) {
         return;
     }
 

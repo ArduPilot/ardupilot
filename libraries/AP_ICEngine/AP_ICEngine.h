@@ -91,7 +91,7 @@ private:
 
 #if AP_RPM_ENABLED
     // update min throttle for idle governor
-    void update_idle_governor(int8_t &min_throttle);
+    void update_idle_governor(int8_t &min_throttle, const float throttle);
 
     // filter for RPM value
     LowPassFilterConstDtFloat _rpm_filter;
