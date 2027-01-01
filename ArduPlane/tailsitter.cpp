@@ -98,7 +98,7 @@ const AP_Param::GroupInfo Tailsitter::var_info[] = {
 
     // @Param: MOTMX
     // @DisplayName: Tailsitter motor mask
-    // @Description: Bitmask of motors to remain active in forward flight for a 'Copter' tailsitter. A 'Copter' tailsitter uses copter style motor layouts determined by Q_FRAME_CLASS and Q_FRAME_TYPE. The dual motor tailsitter frame, Q_FRAME_CLASS 10, uses motors 1, 2 and 3 and zero will be converted to enable all three.
+    // @Description: Bitmask of motors to remain active in forward flight for a 'Copter' tailsitter. A 'Copter' tailsitter uses copter style motor layouts determined by Q_FRAME_CLASS and Q_FRAME_TYPE. The dual motor tailsitter frame, Q_FRAME_CLASS 10, uses motors 1, 2 and 3 and these are always enabled.
     // @User: Standard
     // @Bitmask: 0:Motor 1, 1:Motor 2, 2:Motor 3, 3:Motor 4, 4:Motor 5, 5:Motor 6, 6:Motor 7, 7:Motor 8, 8:Motor 9, 9:Motor 10, 10:Motor 11, 11:Motor 12
     AP_GROUPINFO("MOTMX", 12, Tailsitter, motor_mask, 0),
@@ -229,10 +229,10 @@ void Tailsitter::setup()
 
     quadplane.thrust_type = QuadPlane::ThrustType::TAILSITTER;
 
-    // PARAMETER_CONVERSION - Added: Dec-2026
-    // The dual motor frame now uses the motor mask for forward flight, previously all motors were always used
-    if (is_dual_motor_frame() && (motor_mask == 0)) {
-        motor_mask.set_and_save((1U << AP_MOTORS_MOT_1) | (1U << AP_MOTORS_MOT_2) | (1U << AP_MOTORS_MOT_3));
+    // The dual motor frame now uses the motor mask for forward flight, previously the mask had
+    // no effect and all motors were always used. Always enable all motors.
+    if (is_dual_motor_frame()) {
+        motor_mask.set_and_default((1U << AP_MOTORS_MOT_1) | (1U << AP_MOTORS_MOT_2) | (1U << AP_MOTORS_MOT_3));
     }
 
     // Set tailsitter transition rate to match old calculation
