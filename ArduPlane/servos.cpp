@@ -866,6 +866,7 @@ void Plane::servos_throttle_disarmed(void)
     }
 
     if (zero_pwm) {
+        SRV_Channels::set_output_scaled(SRV_Channel::k_throttle, 0.0);
         SRV_Channels::set_output_limit(SRV_Channel::k_throttle, SRV_Channel::Limit::ZERO_PWM);
     } else {
         SRV_Channels::set_output_scaled(SRV_Channel::k_throttle, disarmed ? get_throttle_disarmed() : 0.0);
