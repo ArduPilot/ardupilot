@@ -1997,6 +1997,26 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
         self.reboot_sitl()
         self.assert_parameter_value("Q_TILT_MASK", 1)
 
+    def TailsitterParamConversionRepeat(self):
+        '''check conversion of tailsitter output functions gives the
+        same result on every boot'''
+        self.customise_SITL_commandline(
+            [],
+            defaults_filepath=self.model_defaults_filepath('plane-tailsitter'),
+            model="plane-tailsitter",
+            wipe=True,
+        )
+        # two throttle outputs, output 3 is throttle by default and
+        # output 9 is stored
+        self.set_parameter("SERVO9_FUNCTION", 70)
+        for boot in range(3):
+            self.reboot_sitl()
+            self.progress(f"Checking boot {boot + 1}")
+            self.assert_parameter_values({
+                "SERVO3_FUNCTION": 35,
+                "SERVO9_FUNCTION": 35,
+            })
+
     def TailsitterMotorSlew(self):
         '''check tailsitter motors slew in forward flight modes without
         having been in a VTOL mode'''
@@ -5787,6 +5807,7 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             self.TailsitterMotorOutputs,
             self.TailsitterParamConversion,
             self.TailsitterMotorSlew,
+            self.TailsitterParamConversionRepeat,
             self.BicopterTiltrotorTiltMask,
             self.TailsitterReversedThrottle,
             self.TailsitterFrameClassRevert,
