@@ -1912,6 +1912,41 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
         self.assert_servo_channel_value(left, pwm_min)
         self.assert_servo_channel_value(3, pwm_min)
 
+    def TailsitterMotorSlew(self):
+        '''check tailsitter motors slew in forward flight modes without
+        having been in a VTOL mode'''
+        self.customise_SITL_commandline(
+            [],
+            defaults_filepath=self.model_defaults_filepath('plane-tailsitter'),
+            model="plane-tailsitter",
+            wipe=True,
+        )
+        right = 5
+        left = 6
+        self.set_parameters({
+            f"SERVO{right}_FUNCTION": 33,
+            f"SERVO{left}_FUNCTION": 34,
+            "Q_M_SLEW_UP_TIME": 0.2,
+            "Q_M_SLEW_DN_TIME": 0.2,
+        })
+        self.reboot_sitl()
+
+        pwm_min = self.get_parameter("Q_M_PWM_MIN")
+        self.change_mode('MANUAL')
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+
+        # low throttle to stay on the ground
+        self.set_rc(3, 1200)
+        for chan in right, left, 3:
+            self.wait_servo_channel_value(chan, 1200, epsilon=10, timeout=10)
+
+        self.set_rc(3, 1000)
+        for chan in right, left, 3:
+            self.wait_servo_channel_value(chan, pwm_min, timeout=10)
+
+        self.disarm_vehicle()
+
     def TailsitterParamConversion(self):
         '''check conversion of dual motor tailsitter parameters'''
         self.customise_SITL_commandline(
@@ -5651,6 +5686,7 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             self.TailsitterTransition,
             self.TailsitterMotorOutputs,
             self.TailsitterParamConversion,
+            self.TailsitterMotorSlew,
             self.ICEngineRPMGovernor,
             self.MidAirDisarmDisallowed,
             self.GUIDEDToAUTO,
