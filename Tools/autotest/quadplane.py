@@ -1764,9 +1764,6 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
 
     def Tailsitter(self):
         '''tailsitter test'''
-        # the tailsitter frame converts and saves the throttle output
-        # function, wipe so this does not persist to other tests
-        self.customise_SITL_commandline([], wipe=True)
         self.set_parameter('Q_FRAME_CLASS', 10)
         self.set_parameter('Q_ENABLE', 1)
         self.set_parameter('Q_TAILSIT_ENABLE', 1)
@@ -1915,8 +1912,6 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
     def TailsitterFrameClassRevert(self):
         '''check output functions return to default when changing away
         from the tailsitter frame class'''
-        # Q_TAILSIT_MOTMX is converted and saved
-        self.customise_SITL_commandline([], wipe=True)
         quad_functions = {
             "SERVO3_FUNCTION": 70,  # throttle
             "SERVO5_FUNCTION": 33,  # motor 1
@@ -2021,7 +2016,9 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             "SERVO7_FUNCTION": 74,
             "SERVO8_FUNCTION": 73,
             "SERVO3_FUNCTION": 70,
-            "Q_TAILSIT_MOTMX": 0,
+            # the mask did not apply to this frame before the
+            # conversion, all motors are always enabled
+            "Q_TAILSIT_MOTMX": 3,
         })
         self.reboot_sitl()
         self.assert_parameter_values({
@@ -2033,12 +2030,13 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             "Q_TAILSIT_MOTMX": 7,
         })
 
-        # no conversion is done once the motors are assigned
+        # no conversion of functions is done once the motors are
+        # assigned, all motors are still enabled in the mask
         self.set_parameters({
             "SERVO7_FUNCTION": 74,
             "SERVO8_FUNCTION": 73,
             "SERVO9_FUNCTION": 70,
-            "Q_TAILSIT_MOTMX": 3,
+            "Q_TAILSIT_MOTMX": 1,
         })
         self.reboot_sitl()
         self.assert_parameter_values({
@@ -2048,7 +2046,7 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             "SERVO8_FUNCTION": 73,
             "SERVO3_FUNCTION": 35,
             "SERVO9_FUNCTION": 70,
-            "Q_TAILSIT_MOTMX": 3,
+            "Q_TAILSIT_MOTMX": 7,
         })
 
         # motor test did not work for throttle left and right as the
