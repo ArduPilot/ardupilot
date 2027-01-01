@@ -328,7 +328,9 @@ void AP_MotorsTailsitter::_output_test_seq(uint8_t motor_seq, int16_t pwm)
     switch (motor_seq) {
         case 1:
             // right throttle
-            rc_write(AP_MOTORS_MOT_1, pwm);
+            if (motor_enabled[AP_MOTORS_MOT_1]) {
+                rc_write(AP_MOTORS_MOT_1, pwm);
+            }
             break;
         case 2:
             // right tilt servo
@@ -336,7 +338,9 @@ void AP_MotorsTailsitter::_output_test_seq(uint8_t motor_seq, int16_t pwm)
             break;
         case 3:
             // left throttle
-            rc_write(AP_MOTORS_MOT_2, pwm);
+            if (motor_enabled[AP_MOTORS_MOT_2]) {
+                rc_write(AP_MOTORS_MOT_2, pwm);
+            }
             break;
         case 4:
             // left tilt servo
@@ -344,7 +348,9 @@ void AP_MotorsTailsitter::_output_test_seq(uint8_t motor_seq, int16_t pwm)
             break;
         case 5:
             // throttle
-            rc_write(AP_MOTORS_MOT_3, pwm);
+            if (motor_enabled[AP_MOTORS_MOT_3]) {
+                rc_write(AP_MOTORS_MOT_3, pwm);
+            }
             break;
         default:
             // do nothing
