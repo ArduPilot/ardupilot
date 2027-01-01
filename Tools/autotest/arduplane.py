@@ -2529,12 +2529,19 @@ class AutoTestPlane(vehicle_test_suite.TestSuite):
 
             throttle = []
             left_right = []
+            # number of samples recorded when the termination was reported
+            terminated = []
 
             def record_throttle(mav, m):
                 if m.get_type() == 'SERVO_OUTPUT_RAW':
                     throttle.append(m.servo3_raw)
                     left_right.append((m.servo9_raw, m.servo10_raw))
+                elif m.get_type() == 'PARAM_VALUE' and m.param_id == "AFS_TERMINATE" and m.param_value == 1:
+                    if len(terminated) == 0:
+                        terminated.append(len(throttle))
 
+            # sample fast enough to see a single output cycle, the reboot below resets the rate
+            self.set_streamrate(50)
             self.context_push()
             self.install_message_hook_context(record_throttle)
             self.set_parameter("AFS_TERMINATE", 1)
@@ -2543,6 +2550,9 @@ class AutoTestPlane(vehicle_test_suite.TestSuite):
             self.delay_sim_time(5, "throttle to stay cut")
             self.context_pop()
 
+            if len(terminated) == 0:
+                raise NotAchievedException("Termination not reported")
+            self.progress("ARMING_REQUIRE=%u termination reported after %u samples" % (require, terminated[0]))
             self.progress("ARMING_REQUIRE=%u throttle after termination: %s" % (require, throttle))
             self.progress("ARMING_REQUIRE=%u left and right after termination: %s" % (require, left_right))
             # throttle must be cut with no slew and never rise again, the twin engine mix must
@@ -2561,10 +2571,16 @@ class AutoTestPlane(vehicle_test_suite.TestSuite):
                         raise NotAchievedException("%s %u after termination" % (name, value))
                 if not cut:
                     raise NotAchievedException("%s not cut by termination" % name)
-                # a ramp would show as more than one sample between the demand and the cut
-                falling = [v for v in values if min_pwm < v < values[0] - 20]
-                if len(falling) > 1:
-                    raise NotAchievedException("%s slewed after termination: %s" % (name, falling))
+                # a ramp would show as samples above the cut after the termination is reported
+                slewing = [v for v in values[terminated[0]:] if v > min_pwm]
+                if len(slewing) > 2:
+                    raise NotAchievedException("%s slewed after termination: %s" % (name, slewing))
+            # left and right must cut with the throttle, not a output cycle later
+            first_cut = next(i for i, value in enumerate(throttle) if value <= throttle_min)
+            left, right = left_right[first_cut]
+            if left > left_min or right > right_min:
+                raise NotAchievedException(
+                    "Left/right throttle (%u, %u) when throttle cut by termination" % (left, right))
             if require == 2 and (throttle[-1] != 0 or left_right[-1] != (0, 0)):
                 raise NotAchievedException("Expected zero PWM after termination, got %u %s" % (throttle[-1], left_right[-1]))
 
