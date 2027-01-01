@@ -501,6 +501,10 @@ public:
     // data is good
     bool active_backend_configured_to_use_gps() const { return active_estimates->configured_to_use_gps; }
 
+    // true if the active estimator may be using external navigation for
+    // anything, whether or not the data is good
+    bool active_backend_configured_to_use_extnav() const;
+
     // set and save the ALT_M_NSE parameter value
     void set_alt_measurement_noise(float noise);
 

@@ -1978,6 +1978,18 @@ bool AP_AHRS::using_noncompass_for_yaw(void) const
     return active_estimates->using_noncompass_for_yaw;
 }
 
+// true if the active estimator may be using external navigation for anything, whether or not the data
+// is good. Only EKF3 has source sets that can say it is not
+bool AP_AHRS::active_backend_configured_to_use_extnav(void) const
+{
+#if HAL_NAVEKF3_AVAILABLE
+    if (active_EKF_type() == EKFType::THREE) {
+        return ekf3.EKF3.configuredToUseExtNav();
+    }
+#endif
+    return true;
+}
+
 // check if external nav is providing yaw
 bool AP_AHRS::using_extnav_for_yaw(void) const
 {
