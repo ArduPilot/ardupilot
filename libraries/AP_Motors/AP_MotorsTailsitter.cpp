@@ -42,11 +42,18 @@ void AP_MotorsTailsitter::init(motor_frame_class frame_class, motor_frame_type f
     SRV_Channels::convert_function(SRV_Channel::k_throttle, SRV_Channels::get_motor_function(AP_MOTORS_MOT_3));
 
     // setup default motor and servo mappings
-    // right motor is motor 1 and defaults to servo output 1
-    add_motor_num(AP_MOTORS_MOT_1);
+    // left and right motors must be used as a pair, only apply defaults if both will have an output
+    const SRV_Channel::Function right_function = SRV_Channels::get_motor_function(AP_MOTORS_MOT_1);
+    const SRV_Channel::Function left_function = SRV_Channels::get_motor_function(AP_MOTORS_MOT_2);
+    const bool right_available = SRV_Channels::function_assigned(right_function) || (SRV_Channels::channel_function(AP_MOTORS_MOT_1) == SRV_Channel::k_none);
+    const bool left_available = SRV_Channels::function_assigned(left_function) || (SRV_Channels::channel_function(AP_MOTORS_MOT_2) == SRV_Channel::k_none);
+    if (right_available && left_available) {
+        // right motor is motor 1 and defaults to servo output 1
+        add_motor_num(AP_MOTORS_MOT_1);
 
-    // left motor is motor 2 and defaults to servo output 2
-    add_motor_num(AP_MOTORS_MOT_2);
+        // left motor is motor 2 and defaults to servo output 2
+        add_motor_num(AP_MOTORS_MOT_2);
+    }
 
     // motor 3 is the average throttle with no differential thrust, it has no default output
 
