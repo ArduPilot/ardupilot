@@ -1628,6 +1628,12 @@ bool NavEKF3::configuredToUseGPSForPos(void) const
     return false;
 }
 
+// check if the primary core is configured to use external navigation for anything
+bool NavEKF3::configuredToUseExtNav(void) const
+{
+    return sources.usesExtNav(primary);
+}
+
 // write the raw optical flow measurements
 // rawFlowQuality is a measured of quality between 0 and 255, with 255 being the best quality
 // rawFlowRates are the optical flow rates in rad/sec about the X and Y sensor axes.
