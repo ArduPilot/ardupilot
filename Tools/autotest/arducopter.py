@@ -4357,6 +4357,9 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.wait_mode('RTL', timeout=5)
         self.assert_armed()
 
+        # the motors stay at idle in RTL until the throttle is raised
+        self.set_rc(3, 1500)
+
         # the altitude is still unavailable, so stop the fence acting again
         self.set_parameter("FENCE_ENABLE", 0)
         self.wait_disarmed()
