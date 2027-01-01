@@ -312,10 +312,10 @@ void Copter::parachute_check()
 
     // record baro alt if we have just started losing control
     if (control_loss_count == 1) {
-        baro_alt_start_m = baro_alt_m;
+        baro_alt_start_m = barometer.get_altitude();
 
     // exit if baro altitude change indicates we are not falling
-    } else if (baro_alt_m >= baro_alt_start_m) {
+    } else if (barometer.get_altitude() >= baro_alt_start_m) {
         control_loss_count = 0;
         return;
 

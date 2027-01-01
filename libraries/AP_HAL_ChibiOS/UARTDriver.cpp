@@ -696,7 +696,9 @@ void UARTDriver::_flush()
         if (!usb_debug_active())
 #endif
         {
+            chSysLock();
             sduSOFHookI((SerialUSBDriver*)sdef.serial);
+            chSysUnlock();
         }
 #endif
     } else {

@@ -236,6 +236,24 @@ def test_options_for_frame_falls_back_by_prefix(info):
     assert ret['model'] == 'octa-foo'
 
 
+def test_helicopter_frames_are_found_from_arducopter(info):
+    # sim_vehicle.py -v ArduCopter -f heli-dual
+    vinfo = vehicleinfo.VehicleInfo()
+    for frame_name in info['Helicopter']['frames']:
+        assert frame_name not in info['ArduCopter']['frames'], frame_name
+        assert vinfo.options_for_frame(frame_name, 'ArduCopter', no_overrides()) == \
+            vinfo.options_for_frame(frame_name, 'Helicopter', no_overrides()), frame_name
+
+
+def test_other_vehicles_do_not_share_frames(info):
+    vinfo = vehicleinfo.VehicleInfo()
+    for name, vehicle in info.items():
+        if name != 'ArduCopter':
+            assert vinfo.frames_for_vehicle(name) == vehicle['frames'], name
+    # must not build Copter when Rover was asked for
+    assert vinfo.options_for_frame('quad', 'Rover', no_overrides())['waf_target'] == 'bin/ardurover'
+
+
 def test_options_for_frame_does_not_change_the_loaded_options(info):
     vinfo = vehicleinfo.VehicleInfo()
     vinfo.options_for_frame('octa-foo', 'ArduCopter', no_overrides())
