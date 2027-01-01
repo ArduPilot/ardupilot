@@ -932,9 +932,9 @@ void NavEKF3_core::FuseVelPosNED()
             // from the measurement un-opposed if test threshold is exceeded.
             if (posCheckPassed || posTimeout || badIMUdata) {
                 // if timed out or outside the specified uncertainty radius, reset to the external sensor
-                // if velocity drift is being constrained, dont reset until gps passes quality checks
+                // if velocity drift is being constrained, dont reset to gps until it passes quality checks
                 const bool posVarianceIsTooLarge = (frontend->_gpsGlitchRadiusMax > 0) && (P[8][8] + P[7][7]) > sq(ftype(frontend->_gpsGlitchRadiusMax));
-                if ((posTimeout || posVarianceIsTooLarge) && (!velAiding || gpsGoodToAlign)) {
+                if ((posTimeout || posVarianceIsTooLarge) && (!velAiding || gpsGoodToAlign || (posxy_source_last == AP_NavEKF_Source::SourceXY::EXTNAV))) {
                     // reset the position to the current external sensor position
                     ResetPosition(resetDataSource::DEFAULT);
 
