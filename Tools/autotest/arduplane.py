@@ -2545,22 +2545,28 @@ class AutoTestPlane(vehicle_test_suite.TestSuite):
 
             self.progress("ARMING_REQUIRE=%u throttle after termination: %s" % (require, throttle))
             self.progress("ARMING_REQUIRE=%u left and right after termination: %s" % (require, left_right))
-            # throttle must be cut with no slew
-            cut = False
-            for value in throttle:
-                if value <= throttle_min:
-                    cut = True
-                elif cut:
-                    raise NotAchievedException("Throttle %u after termination" % value)
-            if not cut:
-                raise NotAchievedException("Throttle not cut by termination")
-            # the twin engine mix must not replace the throttle limit with the demand, this is
-            # only for a single output cycle before the disarm unless ARMING_REQUIRE=0
-            left, right = left_right[-1]
-            if require != 2 and (left > left_min or right > right_min):
-                raise NotAchievedException("Left/right throttle (%u, %u) after termination" % (left, right))
-            if require == 2 and throttle[-1] != 0:
-                raise NotAchievedException("Expected zero PWM after termination, got %u" % throttle[-1])
+            # throttle must be cut with no slew and never rise again, the twin engine mix must
+            # not replace the cut with the demand for left and right
+            outputs = (
+                ("Throttle", throttle, throttle_min),
+                ("Left throttle", [x[0] for x in left_right], left_min),
+                ("Right throttle", [x[1] for x in left_right], right_min),
+            )
+            for (name, values, min_pwm) in outputs:
+                cut = False
+                for value in values:
+                    if value <= min_pwm:
+                        cut = True
+                    elif cut:
+                        raise NotAchievedException("%s %u after termination" % (name, value))
+                if not cut:
+                    raise NotAchievedException("%s not cut by termination" % name)
+                # a ramp would show as more than one sample between the demand and the cut
+                falling = [v for v in values if min_pwm < v < values[0] - 20]
+                if len(falling) > 1:
+                    raise NotAchievedException("%s slewed after termination: %s" % (name, falling))
+            if require == 2 and (throttle[-1] != 0 or left_right[-1] != (0, 0)):
+                raise NotAchievedException("Expected zero PWM after termination, got %u %s" % (throttle[-1], left_right[-1]))
 
             self.set_parameter("AFS_TERMINATE", 0)
             self.set_rc(3, 1000)
