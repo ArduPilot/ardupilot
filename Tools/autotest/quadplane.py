@@ -2073,6 +2073,25 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
                 minimum_duration=15,
             )
 
+        self.start_subtest("ICEngine idle governor with raised throttle while disarmed")
+        # the idle governor should not use the pilots throttle when it is not being output
+        # a idle percentage allows the engine to keep running while disarmed
+        self.set_parameter("ICE_IDLE_PCT", 5)
+        self.set_parameter("ICE_OPTIONS", options & ~(1 << 2))
+        self.change_mode('MANUAL')
+        self.set_rc(3, 1500)
+        for idle_rpm in (1000, 1500):
+            self.set_parameter("ICE_IDLE_RPM", idle_rpm)
+            self.wait_rpm(
+                1,
+                idle_rpm - 1.1 * deadband,
+                idle_rpm + 1.1 * deadband,
+                timeout=60,
+                minimum_duration=15,
+            )
+        self.set_rc(3, 1000)
+        self.set_parameter("ICE_OPTIONS", options)
+
         self.start_subtest("ICEngine redline governor")
         self.change_mode('MANUAL')
         # The redline governor only works properly while armed
