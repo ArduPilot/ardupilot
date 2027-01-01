@@ -1939,6 +1939,37 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
         self.assert_parameter_values(quad_functions)
         self.wait_ready_to_arm()
 
+    def TailsitterReversedThrottle(self):
+        '''check a reversed throttle output is not converted to a motor'''
+        self.customise_SITL_commandline(
+            [],
+            defaults_filepath=self.model_defaults_filepath('plane-tailsitter'),
+            model="plane-tailsitter",
+            wipe=True,
+        )
+        # motor outputs do not support reversal, a reversed throttle
+        # would go to full throttle if converted
+        # throttle left and right were not scaled outputs, reversal
+        # had no effect so they are still converted
+        self.set_parameters({
+            "SERVO3_REVERSED": 1,
+            "SERVO5_FUNCTION": 74,
+            "SERVO5_REVERSED": 1,
+            "SERVO6_FUNCTION": 73,
+            "SERVO6_REVERSED": 1,
+        })
+        self.reboot_sitl()
+        self.assert_parameter_values({
+            "SERVO3_FUNCTION": 70,
+            "SERVO5_FUNCTION": 33,
+            "SERVO6_FUNCTION": 34,
+        })
+        pwm_min = self.get_parameter("Q_M_PWM_MIN")
+        self.assert_servo_channel_value(5, pwm_min)
+        self.assert_servo_channel_value(6, pwm_min)
+        self.assert_servo_channel_value(3, self.get_parameter("SERVO3_MAX"))
+        self.assert_prearm_failure("SERVO3 reversed, can't be Motor3", other_prearm_failures_fatal=False)
+
     def TailsitterMotorSlew(self):
         '''check tailsitter motors slew in forward flight modes without
         having been in a VTOL mode'''
@@ -5729,6 +5760,7 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             self.TailsitterMotorOutputs,
             self.TailsitterParamConversion,
             self.TailsitterMotorSlew,
+            self.TailsitterReversedThrottle,
             self.TailsitterFrameClassRevert,
             self.ICEngineRPMGovernor,
             self.MidAirDisarmDisallowed,
