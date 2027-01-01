@@ -20862,7 +20862,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.disarm_vehicle(force=True)
 
     def EK3TouchdownHeightNotSnapped(self):
-        '''the height is not reset to a baro in ground effect when optical flow aiding stops on the ground'''
+        '''the height is not reset to the baro when optical flow aiding stops while armed'''
         # When all aiding stops the EKF resets its height to the baro. Armed on the ground
         # that baro is in prop wash, so the reset puts the prop wash error into the height
         # with the vehicle on the ground, and with a recorded origin and no GPS the arm-time
@@ -20983,7 +20983,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         if abs(err_hover) > 0.6:
             raise NotAchievedException("the next flight carried a %.2f m height error" % err_hover)
 
-        self.start_subtest("in flight away from the ground: the height is still reset to the baro")
+        self.start_subtest("in flight: the height is not reset to the baro")
         h_ground = restart()
         self.change_mode('ALT_HOLD')
         self.arm_vehicle()
@@ -20996,8 +20996,8 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.set_parameter("SIM_FLOW_ENABLE", 1)
         land()
         self.disarm_vehicle(force=True)
-        if err > -10:
-            raise NotAchievedException("in flight, the height was not reset to the baro (%.2f m)" % err)
+        if abs(err) > 1.0:
+            raise NotAchievedException("in flight, the height was reset to the baro (%.2f m)" % err)
 
     def EKFSource(self):
         '''Check EKF Source Prearms work'''
