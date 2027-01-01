@@ -11243,6 +11243,97 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.mount_test_body(pitch_rc_neutral=1818, do_rate_tests=False,
                              constrain_sysid_target=False)
 
+    def NetworkUDPServerMultiClient(self):
+        '''check several clients, a restarted client and a late client on a UDP Server port'''
+        port = self.spare_network_port()
+        self.set_parameters({
+            "NET_ENABLE": 1,
+            "NET_P1_TYPE": 2,      # UDP server
+            "NET_P1_PROTOCOL": 2,  # MAVLink2
+            "NET_P1_PORT": port,
+            "NET_P1_IP0": 127,
+            "NET_P1_IP1": 0,
+            "NET_P1_IP2": 0,
+            "NET_P1_IP3": 1,
+        })
+        self.reboot_sitl()
+        # the clients are real sockets, so stay close to real time:
+        self.context_set_speedup(1)
+
+        clients = []
+
+        def connect(sysid):
+            '''each connection sends from a new source port'''
+            conn = mavutil.mavlink_connection(f"udpout:127.0.0.1:{port}", source_system=sysid, source_component=190)
+            clients.append(conn)
+            return conn
+
+        def send_command(conn, command, p1, p2=0):
+            conn.mav.command_long_send(1, 1, command, 0, p1, p2, 0, 0, 0, 0, 0)
+
+        def wait_ack(conn, timeout=5):
+            '''keep asking until there is an ACK for this client, return how long that took'''
+            tstart = self.get_sim_time()
+            last_request = 0
+            while True:
+                now = self.get_sim_time()
+                if now - tstart > timeout:
+                    raise NotAchievedException(f"Client {conn.source_system} got no ACK within {timeout}s")
+                if time.time() - last_request > 0.2:
+                    last_request = time.time()
+                    send_command(
+                        conn,
+                        mavutil.mavlink.MAV_CMD_REQUEST_MESSAGE,
+                        mavutil.mavlink.MAVLINK_MSG_ID_AUTOPILOT_VERSION)
+                while True:
+                    m = conn.recv_match(type='COMMAND_ACK', blocking=False)
+                    if m is None:
+                        break
+                    if m.target_system == conn.source_system:
+                        self.progress(f"Client {conn.source_system} got its ACK after {now - tstart:.1f}s")
+                        return now - tstart
+
+        try:
+            self.start_subtest("Two clients in use at once both get their own ACKs")
+            a = connect(201)
+            b = connect(202)
+            for conn in a, b, a, b:
+                wait_ack(conn)
+
+            self.start_subtest("A restarted client is answered straight away")
+            a.close()
+            a = connect(201)
+            took = wait_ack(a)
+            if took > 1:
+                raise NotAchievedException(f"Restarted client had to wait {took:.1f}s")
+
+            self.start_subtest("A client connecting after the others have gone gets no old data")
+            send_command(
+                a,
+                mavutil.mavlink.MAV_CMD_SET_MESSAGE_INTERVAL,
+                mavutil.mavlink.MAVLINK_MSG_ID_ATTITUDE,
+                100000)
+            self.delay_sim_time(20, reason="the clients to time out and old data to build up")
+            tstart = self.get_sim_time()
+            c = connect(203)
+            # not wait_ack(), which would throw away any old data:
+            c.mav.heartbeat_send(mavutil.mavlink.MAV_TYPE_GCS, mavutil.mavlink.MAV_AUTOPILOT_INVALID, 0, 0, 0)
+            count = 0
+            while count < 10:
+                now = self.get_sim_time()
+                if now - tstart > 10:
+                    raise NotAchievedException(f"Only got {count} ATTITUDE messages")
+                while True:
+                    m = c.recv_match(type='ATTITUDE', blocking=False)
+                    if m is None:
+                        break
+                    count += 1
+                    if m.time_boot_ms * 0.001 < tstart - 2:
+                        raise NotAchievedException(f"Got data from {tstart - m.time_boot_ms * 0.001:.1f}s before connecting")
+        finally:
+            for conn in clients:
+                conn.close()
+
     def MountTopotekNetwork(self):
         '''test Topotek gimbal connected via a network port rather than a serial port'''
         self.set_parameters({
@@ -28566,6 +28657,7 @@ return update, 1000
             self.GuidedEKFLaneChange,
             self.TerrainDBPreArm,
             self.MountTopotekNetwork,
+            self.NetworkUDPServerMultiClient,
             self.MountAVTCM62Dual,
             self.MountAVTCM62DualMission,
             self.MountAVTCM62DualImageStartCapture,
