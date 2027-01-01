@@ -81,6 +81,9 @@ private:
     void set_ignition(bool on);
     void set_starter(bool on);
 
+    // true if AFS is terminating the vehicle by deliberately crashing it
+    bool afs_terminating() const;
+
     enum ICE_State state;
 
     // Minimum throttle for idle (from idle_percent or idle governor)

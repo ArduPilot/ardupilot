@@ -353,13 +353,10 @@ void AP_ICEngine::update(void)
     }
 #endif
 
-#if AP_ADVANCEDFAILSAFE_ENABLED
     // Stop on AFS termination, the vehicle is being deliberately crashed
-    AP_AdvancedFailsafe *afs = AP::advancedfailsafe();
-    if ((afs != nullptr) && afs->should_crash_vehicle() && !afs->terminating_vehicle_via_landing()) {
+    if (afs_terminating()) {
         should_run = false;
     }
-#endif
 
     // Stop on emergency stop
     if (SRV_Channels::get_emergency_stop()) {
@@ -746,7 +743,19 @@ void AP_ICEngine::set_starter(bool on)
 bool AP_ICEngine::allow_throttle_while_disarmed() const
 {
     return option_set(Options::THROTTLE_WHILE_DISARMED) &&
-        hal.util->safety_switch_state() != AP_HAL::Util::SAFETY_DISARMED;
+        hal.util->safety_switch_state() != AP_HAL::Util::SAFETY_DISARMED &&
+        !afs_terminating();
+}
+
+// true if AFS is terminating the vehicle by deliberately crashing it
+bool AP_ICEngine::afs_terminating() const
+{
+#if AP_ADVANCEDFAILSAFE_ENABLED
+    AP_AdvancedFailsafe *afs = AP::advancedfailsafe();
+    return (afs != nullptr) && afs->should_crash_vehicle() && !afs->terminating_vehicle_via_landing();
+#else
+    return false;
+#endif
 }
 
 #if AP_RELAY_ENABLED
