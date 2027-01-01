@@ -1816,6 +1816,47 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
         self.wait_disarmed()
         self.delay_sim_time(10, reason="motors to fully disarm")
 
+    def TailsitterMotorTestNotEnabled(self):
+        '''check motor test does not output to motors which are assigned
+        without a reboot, these are not updated by the motors backend'''
+        self.customise_SITL_commandline(
+            [],
+            defaults_filepath=self.model_defaults_filepath('plane-tailsitter'),
+            model="plane-tailsitter",
+            wipe=True,
+        )
+        right = 5
+        left = 6
+        throttle = 3
+        self.set_parameter(f"SERVO{throttle}_FUNCTION", 0)
+        self.reboot_sitl(startup_location_dist_max=1000000)
+
+        # assign motors without a reboot
+        self.set_parameters({
+            f"SERVO{right}_FUNCTION": 33,
+            f"SERVO{left}_FUNCTION": 34,
+            f"SERVO{throttle}_FUNCTION": 35,
+        })
+        self.delay_sim_time(2, reason="outputs to settle")
+
+        pwm = 1300
+        for (seq, chan) in (1, right), (3, left), (5, throttle):
+            self.send_cmd(
+                mavutil.mavlink.MAV_CMD_DO_MOTOR_TEST,
+                p1=seq,
+                p2=mavutil.mavlink.MOTOR_TEST_THROTTLE_PWM,
+                p3=pwm,
+                p4=2, # timeout in seconds
+                p5=1, # number of motors to output
+            )
+            tstart = self.get_sim_time()
+            while self.get_sim_time_cached() - tstart < 5:
+                m = self.assert_receive_message('SERVO_OUTPUT_RAW')
+                value = getattr(m, f"servo{chan}_raw")
+                if value == pwm:
+                    raise NotAchievedException(f"motor test output on SERVO{chan} which is not enabled")
+            self.wait_disarmed()
+
     def TailsitterMotorOutputs(self):
         '''check motor outputs of a dual motor tailsitter'''
         self.customise_SITL_commandline(
@@ -5816,6 +5857,7 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             self.Tailsitter,
             self.TailsitterTransition,
             self.TailsitterMotorOutputs,
+            self.TailsitterMotorTestNotEnabled,
             self.TailsitterParamConversion,
             self.TailsitterMotorSlew,
             self.TailsitterParamConversionRepeat,
