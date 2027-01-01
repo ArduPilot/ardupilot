@@ -342,7 +342,9 @@ void NavEKF3_core::setAidingMode()
         }
         case AID_ABSOLUTE: {
             // Find the minimum time without data required to trigger any check
-            uint16_t minTestTime_ms = MIN(frontend->tiltDriftTimeMax_ms, MIN(frontend->posRetryTimeNoVel_ms,frontend->posRetryTimeUseVel_ms));
+            const uint16_t posRetryTimeNoVel_ms = (frontend->sources.getPosXYSource(core_index) == AP_NavEKF_Source::SourceXY::EXTNAV) ?
+                                                  frontend->extNavRetryTimeNoVel_ms : frontend->posRetryTimeNoVel_ms;
+            uint16_t minTestTime_ms = MIN(frontend->tiltDriftTimeMax_ms, MIN(posRetryTimeNoVel_ms,frontend->posRetryTimeUseVel_ms));
 
             // Check if optical flow data is being used
             bool optFlowUsed = (imuSampleTime_ms - prevFlowFuseTime_ms <= minTestTime_ms);
@@ -402,7 +404,7 @@ void NavEKF3_core::setAidingMode()
             if (!posAiding) {
                 uint16_t maxLossTime_ms;
                 if (!velAiding) {
-                    maxLossTime_ms = frontend->posRetryTimeNoVel_ms;
+                    maxLossTime_ms = posRetryTimeNoVel_ms;
                 } else {
                     maxLossTime_ms = frontend->posRetryTimeUseVel_ms;
                 }
