@@ -2899,6 +2899,44 @@ Please run: Tools/scripts/build_bootloaders.py %s
                                     (defaults_filepath, include_filepath))
         return ret
 
+    def check_defaults_content(self, content, defaults_filepath):
+        '''check default parameters for combinations which are not
+        converted at boot'''
+        params = {}
+        for line in content.splitlines():
+            line = line.split("#")[0]
+            fields = re.split(r"[\s,]+", line.strip())
+            if len(fields) < 2:
+                continue
+            try:
+                params[fields[0].upper()] = float(fields[1])
+            except ValueError:
+                continue
+
+        # The tailsitter motor backend uses motor functions, throttle
+        # functions are converted at boot but values from a defaults
+        # file are put back when it is reloaded.
+        tailsitter_backend = (
+            params.get("Q_FRAME_CLASS") == 10 or
+            params.get("Q_TILT_TYPE") == 3 or
+            params.get("FRAME_CLASS") == 10
+        )
+        if not tailsitter_backend:
+            return
+        replacements = {
+            70: "35 (Motor3)",
+            73: "34 (Motor2)",
+            74: "33 (Motor1)",
+        }
+        for name in sorted(params.keys()):
+            if re.match(r"^SERVO\d+_FUNCTION$", name) is None:
+                continue
+            replacement = replacements.get(params[name])
+            if replacement is None:
+                continue
+            self.error("%s: %s %u is not used by tailsitter or bicopter frames, use %s" %
+                       (defaults_filepath, name, params[name], replacement))
+
     def write_processed_defaults_file(self):
         # see if board has a defaults.parm file or a --default-parameters file was specified
         defaults_filename = os.path.join(os.path.dirname(self.hwdef[0]), 'defaults.parm')
@@ -2917,6 +2955,7 @@ Please run: Tools/scripts/build_bootloaders.py %s
             return None
 
         content = self.get_processed_defaults_file(defaults_abspath)
+        self.check_defaults_content(content, defaults_abspath)
 
         filepath = self.get_output_path("processed_defaults.parm")
         with open(filepath, "w") as processed_defaults_fh:
