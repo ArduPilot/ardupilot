@@ -97,6 +97,7 @@ GCS_Dummy _gcs;
 #if AP_ADVANCEDFAILSAFE_ENABLED
 AP_AdvancedFailsafe *AP::advancedfailsafe() { return nullptr; }
 bool AP_AdvancedFailsafe::gcs_terminate(bool should_terminate, const char *reason) { return false; }
+bool AP_AdvancedFailsafe::should_crash_vehicle(void) { return false; }
 #endif
 
 #if AP_LTM_TELEM_ENABLED
