@@ -13464,6 +13464,7 @@ Also, ignores heartbeats not from our target system'''
             "LOG_DISARMED": 0,
             "LOG_BACKEND_TYPE": 4,
             "LOG_BITMASK": 14,
+            "LOG_OPTIONS": 1,  # log storage, the sizes checked below include it
             "SIM_SPEEDUP": 1,  # there's a wallclock-time thread involved!
         })
         self.reboot_sitl()
