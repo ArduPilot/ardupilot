@@ -782,8 +782,9 @@ void Plane::servos_twin_engine_mix(void)
     rudder_dt = rud_gain * SRV_Channels::get_output_scaled(SRV_Channel::k_rudder) / SERVO_MAX;
 
 #if AP_ADVANCEDFAILSAFE_ENABLED
-    if (afs.should_crash_vehicle()) {
+    if (afs.should_crash_vehicle() && !afs.terminating_vehicle_via_landing()) {
         // when in AFS failsafe force rudder input for differential thrust to zero
+        // AFS forces max rudder
         rudder_dt = 0;
     }
 #endif
