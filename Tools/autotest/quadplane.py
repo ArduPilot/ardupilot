@@ -1970,6 +1970,33 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
         self.assert_servo_channel_value(3, self.get_parameter("SERVO3_MAX"))
         self.assert_prearm_failure("SERVO3 reversed, can't be Motor3", other_prearm_failures_fatal=False)
 
+    def BicopterTiltrotorTiltMask(self):
+        '''check the tilt mask of a bicopter tiltrotor'''
+        # all motors of a bicopter tilt, any non-zero mask should
+        # enable all three motors without saving the value
+        self.set_parameters({
+            "Q_FRAME_CLASS": 10,
+            "Q_TILT_ENABLE": 1,
+            "Q_TILT_TYPE": 3,
+            "Q_TILT_MASK": 1,
+        })
+        self.reboot_sitl()
+        self.assert_parameter_value("Q_TILT_MASK", 7)
+
+        # zero disables tilting and is not changed
+        self.set_parameter("Q_TILT_MASK", 0)
+        self.reboot_sitl()
+        self.assert_parameter_value("Q_TILT_MASK", 0)
+
+        # the stored value is not changed, it returns when the
+        # tiltrotor is disabled
+        self.set_parameters({
+            "Q_TILT_ENABLE": 0,
+            "Q_TILT_MASK": 1,
+        })
+        self.reboot_sitl()
+        self.assert_parameter_value("Q_TILT_MASK", 1)
+
     def TailsitterMotorSlew(self):
         '''check tailsitter motors slew in forward flight modes without
         having been in a VTOL mode'''
@@ -5760,6 +5787,7 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             self.TailsitterMotorOutputs,
             self.TailsitterParamConversion,
             self.TailsitterMotorSlew,
+            self.BicopterTiltrotorTiltMask,
             self.TailsitterReversedThrottle,
             self.TailsitterFrameClassRevert,
             self.ICEngineRPMGovernor,
