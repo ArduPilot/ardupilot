@@ -456,8 +456,8 @@ void NavEKF3_core::setAidingMode()
                 meaHgtAtTakeOff += (ftype)(ekfGpsRefHgt - 0.01 * (double)EKF_origin.alt);
             }
             // reset the vertical position state to faster recover from baro errors experienced during touchdown,
-            // but not to a baro in ground effect, which would put its prop wash error into the height
-            if (!(motorsArmed && (dal.get_takeoff_expected() || dal.get_touchdown_expected()) && !assume_zero_sideslip())) {
+            // but not while armed, when one sample of a disturbed baro would step the height the vehicle flies on
+            if (!motorsArmed) {
                 stateStruct.position.z = -meaHgtAtTakeOff;
             }
             // store the current height to be used to keep reporting
