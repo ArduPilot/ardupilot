@@ -232,6 +232,17 @@ bool AP_NavEKF_Source::haveVelZSource(uint8_t core_index) const
     return false;
 }
 
+// true if the core's source set uses external navigation for anything, whether or not it is delivering,
+// counting the other sets' velocities under FUSE_ALL_VELOCITIES
+bool AP_NavEKF_Source::usesExtNav(uint8_t core_index) const
+{
+    return getPosXYSource(core_index) == SourceXY::EXTNAV ||
+           getPosZSource(core_index) == SourceZ::EXTNAV ||
+           useVelXYSource(SourceXY::EXTNAV, core_index) ||
+           useVelZSource(SourceZ::EXTNAV, core_index) ||
+           getYawSource(core_index) == SourceYaw::EXTNAV;
+}
+
 // get yaw source
 AP_NavEKF_Source::SourceYaw AP_NavEKF_Source::getYawSource(uint8_t core_index) const
 {

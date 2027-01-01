@@ -94,6 +94,9 @@ public:
     // true if a velocity source is configured
     bool haveVelZSource(uint8_t core_index) const;
 
+    // true if the core's source set uses external navigation for anything, whether or not it is delivering
+    bool usesExtNav(uint8_t core_index) const;
+
     // get yaw source
     SourceYaw getYawSource(uint8_t core_index) const;
 
