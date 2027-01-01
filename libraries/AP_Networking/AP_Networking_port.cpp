@@ -128,6 +128,9 @@ void AP_Networking::Port::udp_client_init(void)
     packetise = (state.protocol == AP_SerialManager::SerialProtocol_MAVLink ||
                  state.protocol == AP_SerialManager::SerialProtocol_MAVLink2);
 
+    // a UDP client always has somewhere to send to
+    writes_enabled = true;
+
     thread_create(FUNCTOR_BIND_MEMBER(&AP_Networking::Port::udp_client_loop, void));
 }
 
@@ -260,15 +263,24 @@ void AP_Networking::Port::udp_server_loop(void)
             udp_server_multi_client->disconnect_all_clients();
             hal.scheduler->delay(1000);
 
-            // Continually drop any inbound data. Stale outbound
-            // data gets reset when the first client connects
+            // Continually drop any data, and accept no more outbound
+            // data until a client connects
             WITH_SEMAPHORE(sem);
+            writes_enabled = false;
+            writebuffer->clear();
             readbuffer->clear();
 
         } else {
             if (!active) {
                 hal.scheduler->delay_microseconds(100);
+                const bool was_connected = connected;
                 connected = udp_server_multi_client->update();
+                if (was_connected && !connected) {
+                    // the last client has gone, the next one should not get old data
+                    WITH_SEMAPHORE(sem);
+                    writes_enabled = false;
+                    writebuffer->clear();
+                }
             }
             active = send_receive();
         }
@@ -312,7 +324,7 @@ void AP_Networking::Port::tcp_server_loop(void)
                 connected = true;
                 {
                     WITH_SEMAPHORE(sem);
-                    tcp_writes_enabled = true;
+                    writes_enabled = true;
                 }
                 sock->reuseaddress();
             }
@@ -352,7 +364,7 @@ void AP_Networking::Port::tcp_client_loop(void)
                 GCS_SEND_TEXT(MAV_SEVERITY_INFO, "TCP[%u]: connected to %s:%u", unsigned(state.idx), dest, unsigned(port.get()));
                 sock->set_blocking(false);
                 WITH_SEMAPHORE(sem);
-                tcp_writes_enabled = true;
+                writes_enabled = true;
             } else {
                 delete sock;
                 sock = nullptr;
@@ -403,17 +415,15 @@ bool AP_Networking::Port::send_receive(void)
             }
             if (accept) {
                 if (type == NetworkPortType::UDP_SERVER) {
-                    if (!connected) {
-                        // first client is connecting so lets clear out any stale data
-                        WITH_SEMAPHORE(sem);
-                        writebuffer->clear();
-                    }
                     connected = true;
                     // note, this on_recv() is not doing anything
                     // with the data, just updating the client list
                     udp_server_multi_client->on_recv();
                 }
                 WITH_SEMAPHORE(sem);
+                if (type == NetworkPortType::UDP_SERVER) {
+                    writes_enabled = true;
+                }
                 readbuffer->write(buf, ret);
 
                 // Cant track dropped read packets because we only read in what there is space for
@@ -608,7 +618,7 @@ void AP_Networking::Port::tcp_disconnect(const char *reason)
     GCS_SEND_TEXT(MAV_SEVERITY_INFO, "TCP[%u]: %s", unsigned(state.idx), reason);
     {
         WITH_SEMAPHORE(sem);
-        tcp_writes_enabled = false;
+        writes_enabled = false;
         writebuffer->clear();
     }
     delete sock;
@@ -622,7 +632,7 @@ void AP_Networking::Port::tcp_disconnect(const char *reason)
 uint32_t AP_Networking::Port::txspace(void)
 {
     WITH_SEMAPHORE(sem);
-    if ((type == NetworkPortType::TCP_CLIENT || type == NetworkPortType::TCP_SERVER) && !tcp_writes_enabled) {
+    if (!writes_enabled) {
         return 0;
     }
     return writebuffer->space();
@@ -638,7 +648,7 @@ void AP_Networking::Port::_begin(uint32_t b, uint16_t rxS, uint16_t txS)
 size_t AP_Networking::Port::_write(const uint8_t *buffer, size_t size)
 {
     WITH_SEMAPHORE(sem);
-    if ((type == NetworkPortType::TCP_CLIENT || type == NetworkPortType::TCP_SERVER) && !tcp_writes_enabled) {
+    if (!writes_enabled) {
         return 0;
     }
     return writebuffer->write(buffer, size);
