@@ -115,11 +115,10 @@ void Tiltrotor::setup()
                      SRV_Channels::function_assigned(SRV_Channel::k_throttleLeft) ||
                      SRV_Channels::function_assigned(SRV_Channel::k_throttleRight);
 
-    // PARAMETER_CONVERSION - Added: Dec-2026
-    // all motors of a bicopter tilt, they are now run as forward motors via the tilt mask
-    const uint16_t bicopter_mask = (1U << AP_MOTORS_MOT_1) | (1U << AP_MOTORS_MOT_2) | (1U << AP_MOTORS_MOT_3);
-    if ((type == TILT_TYPE_BICOPTER) && ((tilt_mask.get() & bicopter_mask) != bicopter_mask)) {
-        tilt_mask.set_and_save(tilt_mask.get() | bicopter_mask);
+    // All motors of a bicopter tilt, they are now run as forward motors via the tilt mask.
+    // Previously only zero or non-zero had any effect for a bicopter, zero still disables tilting.
+    if ((type == TILT_TYPE_BICOPTER) && (tilt_mask != 0)) {
+        tilt_mask.set_and_default((1U << AP_MOTORS_MOT_1) | (1U << AP_MOTORS_MOT_2) | (1U << AP_MOTORS_MOT_3));
     }
 
 
