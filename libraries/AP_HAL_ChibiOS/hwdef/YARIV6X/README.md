@@ -15,7 +15,7 @@ YARI V6X autopilots are produced and sold by [YARI Robotics](https://yarirobotic
 - Modular architecture: Discrete IMU, FMU, and base boards linked by the Pixhawk Autopilot Bus (PAB) for clean routing, serviceability, and future upgrades.
 - High-performance MCU: STM32H743 running up to 480 MHz for fast control loops and advanced onboard applications.
 - True redundancy: Fully isolated sensor domains with dedicated buses and independent power control for fault containment.
-- Triple IMU array: Three synchronized, high-range ICM-45686 sensors (±32 g accelerometers, ±4000 dps gyros) with BalancedGyro™ technology for low drift and high resilience.
+- Triple IMU array: Three IMUs, with ICM-45686 and IIM-42653 sensors depending on the board revision.
 - Thermally stabilized IMUs: Actively temperature controlled IMU board maintains the IMU sensors at their optimal operating temperature for consistent accuracy.
 - Vibration isolation: Durable custom formulated foam material to offer optimal vibration damping characteristics for better IMU stability and accuracy.
 - Rugged enclosure: Precision CNC-machined aluminum housing for durability, thermal performance, and EMI shielding.
@@ -25,7 +25,7 @@ YARI V6X autopilots are produced and sold by [YARI Robotics](https://yarirobotic
 Autopilot Module
 
 - Sensors
-  - 3x Invensense ICM-45686 IMUs
+  - 3x Invensense IMUs: ICM-45686 and/or IIM-42653, depending on the board revision
   - 2x Invensense ICP-20100 Barometer
   - Bosch BMM350 Magnetometer
 - Processor: STM32H743IIK6 - 480MHz, 2MB Flash, 1MB RAM
@@ -116,6 +116,10 @@ For use with Power2 port update BATT_I2C_BUS = 2
 
 The YARI V6X autopilot has a built-in compass. Due to potential interference, the autopilot is usually used with an external I2C compass as part of a GPS/Compass combination.
 
+## External Barometers
+
+To use an external I2C barometer, set `BARO_PROBE_EXT` to include the desired sensor type and set `BARO_EXT_BUS` to the appropriate bus. Set `BARO_EXT_BUS` to -1 to probe all external I2C buses. For example, select the BMP581 bit (bit 13, value 8192) in `BARO_PROBE_EXT` for the optional YARI M10Q barometer. Reboot after changing these parameters.
+
 ## GPIOs
 
 The 8 FMU outputs can be used as GPIOs (relays, buttons, RPM etc). To use them you need to set the output’s `SERVOx_FUNCTION` to -1. See [GPIOs](https://ardupilot.org/copter/docs/common-gpios.html#common-gpios) page for more information.
@@ -154,4 +158,4 @@ Subsequently, you can update firmware with Mission Planner or QGroundcontrol.
 
 ## More Information
 
-[YARI Robotics Docs](https://yari-robotics.gitbook.io)
+[YARI Robotics Docs](https://docs.yarirobotics.com/products/flight-controllers/yari-v6x/)
