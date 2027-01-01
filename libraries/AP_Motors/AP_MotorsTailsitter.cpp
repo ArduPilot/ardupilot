@@ -39,7 +39,7 @@ void AP_MotorsTailsitter::init(motor_frame_class frame_class, motor_frame_type f
     // motors were previously output on throttle right, throttle left and throttle
     SRV_Channels::convert_function(SRV_Channel::k_throttleRight, SRV_Channels::get_motor_function(AP_MOTORS_MOT_1));
     SRV_Channels::convert_function(SRV_Channel::k_throttleLeft, SRV_Channels::get_motor_function(AP_MOTORS_MOT_2));
-    SRV_Channels::convert_function(SRV_Channel::k_throttle, SRV_Channels::get_motor_function(AP_MOTORS_MOT_3));
+    convert_throttle_function();
 
     // setup default motor and servo mappings
     // left and right motors must be used as a pair, only apply defaults if both will have an output
@@ -82,6 +82,29 @@ void AP_MotorsTailsitter::init(motor_frame_class frame_class, motor_frame_type f
     set_initialised_ok(frame_class == MOTOR_FRAME_TAILSITTER);
 }
 
+
+// convert outputs using the throttle function to motor 3
+void AP_MotorsTailsitter::convert_throttle_function()
+{
+    const SRV_Channel::Function motor_function = SRV_Channels::get_motor_function(AP_MOTORS_MOT_3);
+    if (SRV_Channels::function_assigned(motor_function)) {
+        // already have an output for this motor
+        return;
+    }
+
+    // The throttle was a scaled output supporting reversal, motor outputs do not.
+    // Converting a reversed output would swap its minimum and maximum.
+    // Skip the conversion and report in the arming check.
+    for (uint8_t i = 0; i < NUM_SERVO_CHANNELS; i++) {
+        const SRV_Channel *c = SRV_Channels::srv_channel(i);
+        if ((c != nullptr) && (c->get_function() == SRV_Channel::k_throttle) && c->get_reversed()) {
+            _reversed_throttle_output = i + 1;
+            return;
+        }
+    }
+
+    SRV_Channels::convert_function(SRV_Channel::k_throttle, motor_function);
+}
 
 /// Constructor
 AP_MotorsTailsitter::AP_MotorsTailsitter(uint16_t speed_hz) :
@@ -189,6 +212,12 @@ bool AP_MotorsTailsitter::arming_checks(size_t buflen, char *buffer) const
 {
     // run base class checks
     if (!AP_MotorsMulticopter::arming_checks(buflen, buffer)) {
+        return false;
+    }
+
+    // the throttle output was not converted to a motor output
+    if (_reversed_throttle_output != 0) {
+        hal.util->snprintf(buffer, buflen, "SERVO%u reversed, can't be Motor3", _reversed_throttle_output);
         return false;
     }
 

@@ -52,6 +52,9 @@ protected:
     // spin a motor at the pwm value specified
     void _output_test_seq(uint8_t motor_seq, int16_t pwm) override;
 
+    // convert outputs using the throttle function to motor 3
+    void convert_throttle_function();
+
     // calculated outputs
     float _throttle; // 0..1
     float _tilt_left;  // -1..1
@@ -64,6 +67,9 @@ protected:
 
     // true if differential thrust is available
     bool _has_diff_thrust;
+
+    // output number of a reversed throttle output that was not converted, zero if none
+    uint8_t _reversed_throttle_output;
 
 };
 
