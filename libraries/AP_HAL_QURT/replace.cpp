@@ -30,7 +30,7 @@ extern "C" {
         //usleep(20000);
     }
 
-    int pthread_cond_init(pthread_cond_t *cond, pthread_condattr_t *attr)
+    int pthread_cond_init(pthread_cond_t *cond, const pthread_condattr_t *attr)
     {
         return 0;
     }
