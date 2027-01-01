@@ -225,6 +225,9 @@ private:
     float   _steering;  // requested steering as a value from -4500 to +4500
     float   _throttle;  // requested throttle as a value from -100 to 100
     float   _throttle_prev; // throttle input from previous iteration
+    float   _throttle_left_prev; // previous left output for skid steering slew limiting (pre-asymmetry)
+    float   _throttle_right_prev; // previous right output for skid steering slew limiting (pre-asymmetry)
+    float   _power_limit_delta;  // change (percent) applied to _throttle by power_limit_throttle() this iteration (0 when inactive)
     float   _throttle_limit = 1.0f;  // used for current limiting
     bool    _scale_steering = true; // true if we should scale steering by speed or angle
     float   _lateral;  // requested lateral input as a value from -100 to +100
@@ -249,6 +252,7 @@ private:
     struct ReverseThrottle {
         float last_throttle;
         uint32_t last_output_ms;
+        bool output_delayed;
 
         // output with delay for reversal
         void output(SRV_Channel::Function function, float throttle, float delay);
