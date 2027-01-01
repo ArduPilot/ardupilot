@@ -2566,6 +2566,45 @@ class AutoTestPlane(vehicle_test_suite.TestSuite):
             self.set_rc(3, 1000)
             self.reboot_sitl(force=True)
 
+        self.start_subtest("ICE throttle while disarmed")
+        self.set_parameters({
+            "ICE_ENABLE": 1,
+            "RC11_OPTION": 179,
+            "ARMING_REQUIRE": 1,
+        })
+        self.set_rc(11, 1000)
+        self.reboot_sitl(force=True)
+        self.wait_ready_to_arm()
+        self.set_parameters({
+            "ICE_OPTIONS": 4,
+            "THR_MIN": 20,
+        })
+        self.change_mode("MANUAL")
+        self.context_collect("STATUSTEXT")
+        for engine_running in True, False:
+            self.set_parameter("ARMING_REQUIRE", 1)
+            self.arm_vehicle(force=True)
+            self.context_clear_collection("STATUSTEXT")
+            if engine_running:
+                # with the engine running ICE is not overriding the throttle
+                self.set_rc(11, 2000)
+                self.wait_statustext("Engine running", check_context=True, timeout=30)
+            self.set_parameter("AFS_TERMINATE", 1)
+            self.wait_disarmed()
+            if engine_running:
+                # termination must stop the engine even though it is allowed to run disarmed
+                self.wait_statustext("Stopped engine", check_context=True, timeout=10)
+            # throttle while disarmed must not apply THR_MIN during a termination
+            self.delay_sim_time(2, "throttle to settle")
+            self.assert_servo_channel_value(3, throttle_min)
+            self.set_parameter("ARMING_REQUIRE", 2)
+            self.delay_sim_time(2, "throttle to settle")
+            self.assert_servo_channel_value(3, 0)
+            self.set_rc(11, 1000)
+            self.set_parameter("AFS_TERMINATE", 0)
+            self.delay_sim_time(2, "termination to be aborted")
+        self.reboot_sitl(force=True)
+
     def MainFlight(self):
         '''Lots of things in one flight'''
         self.change_mode('MANUAL')
