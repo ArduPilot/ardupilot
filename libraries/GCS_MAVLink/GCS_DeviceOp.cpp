@@ -126,6 +126,12 @@ void GCS_MAVLINK::handle_device_op_write(const mavlink_message_t &msg)
         retcode = 5;
         goto fail;
     }
+    // register addresses are 8 bit, don't let a write run past 0xff and
+    // wrap round to the start of the bank
+    if (packet.regstart != 0xff && uint16_t(packet.regstart) + packet.count > 256) {
+        retcode = 5;
+        goto fail;
+    }
     if (!dev->get_semaphore()->take(10)) {
         retcode = 3;
         goto fail;        
