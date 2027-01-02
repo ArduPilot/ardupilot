@@ -293,7 +293,7 @@ void Sub::failsafe_leak_check()
     }
 
     // Do nothing if we have already triggered the failsafe action, or if the motors are disarmed
-    if (failsafe.leak) {
+    if (failsafe.leak || !motors.armed()) {
         return;
     }
 
@@ -302,7 +302,7 @@ void Sub::failsafe_leak_check()
     LOGGER_WRITE_ERROR(LogErrorSubsystem::FAILSAFE_LEAK, LogErrorCode::FAILSAFE_OCCURRED);
 
     // Handle failsafe action
-    if (failsafe.leak && g.failsafe_leak == FS_LEAK_SURFACE && motors.armed()) {
+    if (g.failsafe_leak == FS_LEAK_SURFACE) {
         set_mode(Mode::Number::SURFACE, ModeReason::LEAK_FAILSAFE);
     }
 }
