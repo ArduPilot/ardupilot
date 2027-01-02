@@ -401,6 +401,17 @@ void AP_InertialSensor_BMI270::read_fifo(void)
         return;
     }
 
+    if (!discarded_first_read) {
+        // the first read holds everything that accumulated since
+        // the FIFO was flushed at the end of init, which can be tens
+        // of milliseconds if the bus thread was asleep; delivering it
+        // would make the samples appear to arrive in a burst and skew
+        // the sample rate estimate, so discard it
+        discarded_first_read = true;
+        fifo_reset();
+        return;
+    }
+
     uint8_t data[fifo_length];
     if (!read_registers(BMI270_REG_FIFO_DATA, data, fifo_length)) {
         _inc_accel_error_count(accel_instance);
