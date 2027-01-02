@@ -153,6 +153,7 @@ static HAL_QURT::Callbacks *_callbacks;
 
 void HAL_QURT::main_thread(void)
 {
+    schedulerInstance.set_main_thread();
     sl_client_register_fatal_error_cb(crash_error_handler);
 
     // Let SLPI image send out it's initialization response before we

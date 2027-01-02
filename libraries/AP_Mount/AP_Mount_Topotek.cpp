@@ -1063,6 +1063,8 @@ bool AP_Mount_Topotek::send_fixedlen_packet(AddressByte address, const Identifie
 }
 
 // send variable length packet
+// @StackDynamicMax: 40
+// packets are at most AP_MOUNT_TOPOTEK_PACKETLEN_MAX
 bool AP_Mount_Topotek::send_variablelen_packet(HeaderType header, AddressByte address, const Identifier id, bool write, const uint8_t* databuff, uint8_t databuff_len)
 {
     // exit immediately if not initialised

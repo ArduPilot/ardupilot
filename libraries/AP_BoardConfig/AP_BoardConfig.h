@@ -46,7 +46,7 @@ public:
 
     // permit other libraries (in particular, GCS_MAVLink) to detect
     // that we're never going to boot properly:
-    static bool in_config_error(void) { return _in_error_loop; }
+    static bool in_config_error(void) { return __atomic_load_n(&_in_error_loop, __ATOMIC_SEQ_CST); }
 
 #if AP_FEATURE_BOARD_DETECT
     // valid types for BRD_TYPE: these values need to be in sync with the
@@ -302,8 +302,10 @@ private:
 
     // common method to throw errors
     static void throw_error(const char *err_str, const char *fmt, va_list arg) NORETURN;
+    static void throw_error_loop(const char *err_str, const char *fmt, va_list arg) NORETURN;
 
     static bool _in_error_loop;
+    static bool _error_loop_in_main;
 
 #if HAL_HAVE_IMU_HEATER
     struct {

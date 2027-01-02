@@ -2025,6 +2025,8 @@ AP_GPS_UBLOX::_configure_message_rate(uint8_t msg_class, uint8_t msg_id, uint8_t
 /*
  *  configure F9/M10 based key/value pair - VALSET
  */
+// @StackDynamicMax: 16
+// 8 byte header and a value of at most 8 bytes
 bool
 AP_GPS_UBLOX::_configure_valset(ConfigKey key, const void *value, uint8_t layers)
 {
@@ -2077,6 +2079,8 @@ AP_GPS_UBLOX::_configure_valget(ConfigKey key)
  *  When we handle the reply in _parse_gps we may then choose to set a
  *  MSG_CFG_VALSET back to the GPS if we don't like its response.
  */
+// @StackDynamicMax: 128
+// done_mask limits lists to 31 keys of 4 bytes
 bool
 AP_GPS_UBLOX::_configure_config_set(const config_list *list, uint8_t count, uint32_t unconfig_bit, uint8_t layers)
 {
@@ -2114,6 +2118,8 @@ AP_GPS_UBLOX::_configure_config_set(const config_list *list, uint8_t count, uint
  *  if the result needs to be validated then a subsequent _configure_config_set() can be
  *  issued which will get all the values and reset those that are not properly updated.
  */
+// @StackDynamicMax: 176
+// at most UBLOX_MAX_GNSS_CONFIG_BLOCKS*3 entries of 8 bytes
 bool
 AP_GPS_UBLOX::_configure_list_valset(const config_list *list, uint8_t count, uint8_t layers)
 {
