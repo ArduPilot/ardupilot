@@ -139,6 +139,9 @@ float AR_PivotTurn::get_turn_rate_rads(float desired_heading_deg, float dt)
     // handle pivot turns
     const float desired_turn_rate_rads = _atc.get_turn_rate_from_heading(radians(desired_heading_deg), radians(_rate_max));
 
+    // a pivot steers to a heading, so report it as one
+    _atc.record_desired_heading(radians(desired_heading_deg));
+
     // update flag so that it can be cleared
     check_activation(desired_heading_deg);
 

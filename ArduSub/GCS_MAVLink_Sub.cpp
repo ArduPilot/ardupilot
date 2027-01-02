@@ -81,16 +81,40 @@ void GCS_MAVLINK_Sub::send_banner()
 void GCS_MAVLINK_Sub::send_nav_controller_output() const
 {
     const Vector3f &targets = sub.attitude_control.get_att_target_euler_cd();
-    mavlink_msg_nav_controller_output_send(
-        chan,
-        targets.x * 1.0e-2f,
-        targets.y * 1.0e-2f,
-        targets.z * 1.0e-2f,
-        sub.wp_nav.get_wp_bearing_to_destination_cd() * 1.0e-2f,
-        MIN(sub.wp_nav.get_wp_distance_to_destination_cm() * 1.0e-2f, UINT16_MAX),
-        sub.pos_control.get_pos_error_U_cm() * 1.0e-2f,
-        0,
-        0);
+
+    mavlink_nav_controller_output_t pkt {};
+    pkt.nav_roll = targets.x * 1.0e-2f;
+    pkt.nav_pitch = targets.y * 1.0e-2f;
+    pkt.nav_bearing = targets.z * 1.0e-2f;
+    pkt.target_bearing = sub.wp_nav.get_wp_bearing_to_destination_cd() * 1.0e-2f;
+    pkt.wp_dist = MIN(sub.wp_nav.get_wp_distance_to_destination_cm() * 1.0e-2f, UINT16_MAX);
+    pkt.alt_error = sub.pos_control.get_pos_error_U_cm() * 1.0e-2f;
+    pkt.aspd_error = 0;
+    pkt.xtrack_error = 0;
+
+#if AP_MAVLINK_NAV_CONTROLLER_OUTPUT_SETPOINTS_ENABLED
+    // always set by a sender which fills in the setpoint fields, so a
+    // GCS can tell "nothing is controlled" from an old sender, or from
+    // a MAVLink 1 link which drops the fields
+    pkt.setpoint_flags = NAV_CONTROLLER_SETPOINT_FLAGS_1_THROUGH_4_SUPPORTED;
+
+    // nav_bearing above stays the desired heading for GCSs which
+    // predate the setpoint fields.  nav_alt is not sent: a sub's
+    // altitude is usually a depth below the surface, not AMSL.
+    // MANUAL and MOTOR_DETECT drive the motors directly, and SURFACE
+    // without a barometer only sets the throttle, leaving the
+    // attitude controller relaxed, so there is no heading setpoint
+    const bool attitude_controlled = sub.motors.armed() &&
+        sub.control_mode != Mode::Number::MANUAL &&
+        sub.control_mode != Mode::Number::MOTOR_DETECT &&
+        !(sub.control_mode == Mode::Number::SURFACE && sub.mode_surface.in_nobaro_mode());
+    if (attitude_controlled) {
+        pkt.nav_heading = wrap_360_cd(roundf(targets.z));
+        pkt.setpoint_flags |= NAV_CONTROLLER_SETPOINT_FLAGS_NAV_HEADING_VALID;
+    }
+#endif  // AP_MAVLINK_NAV_CONTROLLER_OUTPUT_SETPOINTS_ENABLED
+
+    mavlink_msg_nav_controller_output_send_struct(chan, &pkt);
 }
 
 // returns a Location to which the vehicle is currently heading, or

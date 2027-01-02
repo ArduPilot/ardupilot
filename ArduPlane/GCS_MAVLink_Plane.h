@@ -39,6 +39,12 @@ protected:
     uint64_t capabilities() const override;
 
     void send_nav_controller_output() const override;
+#if AP_MAVLINK_NAV_CONTROLLER_OUTPUT_SETPOINTS_ENABLED
+    void add_nav_controller_output_fixed_wing_setpoints(mavlink_nav_controller_output_t &pkt) const;
+#if HAL_QUADPLANE_ENABLED
+    void add_nav_controller_output_vtol_setpoints(mavlink_nav_controller_output_t &pkt, bool alt_error_from_pos_control) const;
+#endif  // HAL_QUADPLANE_ENABLED
+#endif  // AP_MAVLINK_NAV_CONTROLLER_OUTPUT_SETPOINTS_ENABLED
     void send_pid_tuning() override;
 
     void handle_manual_control_axes(const mavlink_manual_control_t &packet, const uint32_t tnow) override;

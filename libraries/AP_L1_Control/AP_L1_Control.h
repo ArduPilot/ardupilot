@@ -42,6 +42,9 @@ public:
     // return the heading error angle (centi-degrees) +ve to left of track
     int32_t bearing_error_cd(void) const override;
 
+    bool get_desired_cog_rad(float &cog_rad) const override;
+    bool get_desired_heading_rad(float &heading_rad) const override;
+
     float crosstrack_error_m(void) const override { return _crosstrack_error; }
     float crosstrack_error_integrator(void) const override { return _L1_xtrack_i; }
 
@@ -134,5 +137,20 @@ private:
 
     bool _reverse = false;
     float get_yaw() const;
+
+    // what the latest update steered by, for get_desired_cog_rad()
+    // and get_desired_heading_rad()
+    enum class Steering : uint8_t {
+        NONE,
+        COG,
+        HEADING,
+    };
+    struct {
+        Steering type;
+        float direction_rad;
+        uint32_t last_ms;
+    } _steering;
+    void _record_steering(Steering type, float direction_rad);
+    bool _steering_is_current(Steering type) const;
     int32_t get_yaw_sensor() const;
 };

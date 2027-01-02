@@ -165,6 +165,12 @@ public:
     // Returns true if the NE position controller has run in the last 5 control loop cycles.
     bool NE_is_active() const;
 
+    // Returns true if the NE velocity target was set to the velocity estimate
+    // (by initialising the controller or stopping velocity stabilisation) in
+    // this or the previous control loop, so is not a velocity the vehicle is
+    // being flown to.
+    bool NE_vel_target_is_estimate() const;
+
     // Disables NE position correction by setting the target position to the current position.
     // Useful to freeze positional control without disrupting velocity control.
     void NE_stop_pos_stabilisation();
@@ -729,6 +735,7 @@ protected:
     // internal variables
     float       _dt_s;                      // time difference (in seconds) since the last loop time
     uint32_t    _last_update_ne_ticks;      // ticks of last NE_update_controller call
+    uint32_t    _last_vel_target_reset_ne_ticks;    // ticks when the NE velocity target was last set to the estimate
     uint32_t    _last_update_d_ticks;       // ticks of last update_z_controller call
     float       _vel_max_ne_ms;             // max horizontal speed in m/s used for kinematic shaping
     float       _vel_max_up_ms;             // max climb rate in m/s used for kinematic shaping

@@ -559,6 +559,7 @@ void AC_PosControl::NE_init_controller()
 
     _vel_target_ned_ms.xy() = _vel_estimate_ned_ms.xy();
     _vel_desired_ned_ms.xy() = _vel_target_ned_ms.xy() - _vel_offset_ned_ms.xy();
+    _last_vel_target_reset_ne_ticks = AP::scheduler().ticks32();
 
     // Set desired acceleration to zero because raw acceleration is prone to noise
     _accel_desired_ned_mss.xy().zero();
@@ -680,6 +681,7 @@ void AC_PosControl::NE_stop_vel_stabilisation()
     
     _vel_target_ned_ms.xy() = _vel_estimate_ned_ms.xy();
     _vel_desired_ned_ms.xy() = _vel_target_ned_ms.xy() - _vel_offset_ned_ms.xy();
+    _last_vel_target_reset_ne_ticks = AP::scheduler().ticks32();
 
     // reset I terms
     _pid_vel_ne_m.reset_filter();
@@ -690,6 +692,15 @@ void AC_PosControl::NE_stop_vel_stabilisation()
 bool AC_PosControl::NE_is_active() const
 {
     const uint32_t dt_ticks = AP::scheduler().ticks32() - _last_update_ne_ticks;
+    return dt_ticks <= 1;
+}
+
+// Returns true if the NE velocity target was set to the velocity estimate in
+// this or the previous control loop.  NE_relax_velocity_controller() does that
+// every loop, as does NE_stop_vel_stabilisation() when called every loop.
+bool AC_PosControl::NE_vel_target_is_estimate() const
+{
+    const uint32_t dt_ticks = AP::scheduler().ticks32() - _last_vel_target_reset_ne_ticks;
     return dt_ticks <= 1;
 }
 

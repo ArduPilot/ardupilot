@@ -1900,6 +1900,11 @@ public:
     bool allows_arming(AP_Arming::Method method) const override { return true; };
     bool is_autopilot() const override { return false; }
 
+    // true once the attitude controller is flying the vehicle: until
+    // the throw is detected it is reset every loop, and while the
+    // motors spool up nothing is commanded
+    bool attitude_controlled() const { return stage >= Throw_Uprighting; }
+
     // Throw types
     enum class ThrowType {
         Upward = 0,

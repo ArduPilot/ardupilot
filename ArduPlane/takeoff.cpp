@@ -148,6 +148,15 @@ no_launch:
     return false;
 }
 
+// true if takeoff_calc_roll() levelled the wings in this or the
+// previous loop, so nothing is steered, whatever the navigation
+// controller was last asked to do
+bool Plane::takeoff_levelling_wings(void) const
+{
+    return steer_state.wings_levelled_ticks != 0 &&
+        AP::scheduler().ticks32() - steer_state.wings_levelled_ticks <= 1;
+}
+
 /*
   calculate desired bank angle during takeoff, setting nav_roll_cd
  */
@@ -157,6 +166,7 @@ void Plane::takeoff_calc_roll(void)
         // we don't yet have a heading to hold - just level
         // the wings until we get up enough speed to get a GPS heading
         nav_roll_cd = 0;
+        steer_state.wings_levelled_ticks = AP::scheduler().ticks32();
         return;
     }
 

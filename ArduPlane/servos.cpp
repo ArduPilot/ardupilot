@@ -976,16 +976,25 @@ void Plane::set_servos(void)
 }
 
 /*
+    true after an auto land and auto disarm, when LAND_THEN_NEUTRL sets
+    the control surface servos to neutral
+*/
+bool Plane::landing_servos_neutral(void) const
+{
+    return landing.get_then_servos_neutral() > 0 &&
+        control_mode == &mode_auto &&
+        landing.get_disarm_delay() > 0 &&
+        landing.is_complete() &&
+        !arming.is_armed();
+}
+
+/*
     This sets servos to neutral if it is a control surface servo in auto mode
 */
 void Plane::landing_neutral_control_surface_servos(void)
 {
-    if (!(landing.get_then_servos_neutral() > 0 &&
-            control_mode == &mode_auto &&
-            landing.get_disarm_delay() > 0 &&
-            landing.is_complete() &&
-            !arming.is_armed())) {
-                return;
+    if (!landing_servos_neutral()) {
+        return;
     }
 
 
