@@ -36,6 +36,9 @@ extern const AP_HAL::HAL &hal;
 #define SEG_DECEL_START         15
 #define SEG_DECEL_END           22
 
+// path length, in metres, that never limits a speed change
+#define LENGTH_UNLIMITED        1.0e9f
+
 // constructor
 SCurve::SCurve()
 {
@@ -412,7 +415,7 @@ void SCurve::set_speed_max(float speed_xy, float speed_up, float speed_down)
     add_segment_const_jerk(seg, 0.0f, 0.0f);
     if (Vend < segment[SEG_SPEED_CHANGE_END].end_vel) {
         float Jm, tj, t2, t4, t6;
-        calculate_path(snap_max, jerk_max, Vend, accel_max, segment[SEG_CONST].end_vel, Pend - segment[SEG_CONST].end_pos, Jm, tj, t2, t4, t6);
+        calculate_path(snap_max, jerk_max, Vend, accel_max, segment[SEG_CONST].end_vel, LENGTH_UNLIMITED, Jm, tj, t2, t4, t6);
         add_segments_jerk(seg, tj, -Jm, t6);
         add_segment_const_jerk(seg, t4, 0.0f);
         add_segments_jerk(seg, tj, Jm, t2);
@@ -423,7 +426,7 @@ void SCurve::set_speed_max(float speed_xy, float speed_up, float speed_down)
 
     // remove numerical errors
     segment[SEG_DECEL_END].end_accel = 0.0f;
-    segment[SEG_DECEL_END].end_vel = MAX(0.0f, segment[SEG_DECEL_END].end_vel);
+    segment[SEG_DECEL_END].end_vel = Vend;
 
     // add to constant velocity segment to end at the correct position
     extend_const_vel_to(Pend);
@@ -521,7 +524,7 @@ float SCurve::set_origin_speed_max(float speed)
 
     // remove numerical errors
     segment[SEG_DECEL_END].end_accel = 0.0f;
-    segment[SEG_DECEL_END].end_vel = MAX(0.0f, segment[SEG_DECEL_END].end_vel);
+    segment[SEG_DECEL_END].end_vel = 0.0f;
 
     // add to constant velocity segment to end at the correct position
     extend_const_vel_to(seg_length);
@@ -559,8 +562,9 @@ void SCurve::set_destination_speed_max(float speed)
     const float Vm = segment[SEG_CONST].end_vel;
     speed = MIN(speed, Vm);
 
+    // the leg finishes at its destination even if it is still decelerating, so the deceleration is built in full
     float Jm, tj, t2, t4, t6;
-    calculate_path(snap_max, jerk_max, speed, accel_max, Vm, seg_length * 0.5f, Jm, tj, t2, t4, t6);
+    calculate_path(snap_max, jerk_max, speed, accel_max, Vm, LENGTH_UNLIMITED, Jm, tj, t2, t4, t6);
 
     uint8_t seg = SEG_CONST;
     add_segment_const_jerk(seg, 0.0f, 0.0f);
@@ -571,7 +575,7 @@ void SCurve::set_destination_speed_max(float speed)
 
     // remove numerical errors
     segment[SEG_DECEL_END].end_accel = 0.0f;
-    segment[SEG_DECEL_END].end_vel = MAX(0.0f, segment[SEG_DECEL_END].end_vel);
+    segment[SEG_DECEL_END].end_vel = speed;
 
     // add to constant velocity segment to end at the correct position
     extend_const_vel_to(seg_length);
