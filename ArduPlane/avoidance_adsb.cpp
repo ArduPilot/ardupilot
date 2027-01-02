@@ -68,9 +68,12 @@ MAV_COLLISION_ACTION AP_Avoidance_Plane::handle_avoidance(const AP_Avoidance::Ob
 
         case MAV_COLLISION_ACTION_ASCEND_OR_DESCEND: {
             // climb or descend to avoid obstacle
+            // keep the previous mode's next_WP_loc here so the plane
+            // keeps heading for it (e.g. in AUTO) while changing height;
+            // when no vertical action is taken, loc is not used
             Location loc = plane.next_WP_loc;
             if (handle_avoidance_vertical(obstacle, failsafe_state_change, loc)) {
-                plane.set_guided_WP(loc);
+                set_altitude_WP(loc);
             } else {
                 actual_action = MAV_COLLISION_ACTION_NONE;
             }
@@ -78,9 +81,17 @@ MAV_COLLISION_ACTION AP_Avoidance_Plane::handle_avoidance(const AP_Avoidance::Ob
         }
         case MAV_COLLISION_ACTION_MOVE_HORIZONTALLY: {
             // move horizontally to avoid obstacle
+            // enter AVOID_ADSB before copying next_WP_loc: entering it
+            // targets the current location, while the previous mode's
+            // next_WP_loc can be stale (e.g. FBWA) and its altitude
+            // would be kept
+            if (!check_flightmode(failsafe_state_change)) {
+                actual_action = MAV_COLLISION_ACTION_NONE;
+                break;
+            }
             Location loc = plane.next_WP_loc;
             if (handle_avoidance_horizontal(obstacle, failsafe_state_change, loc)) {
-                plane.set_guided_WP(loc);
+                set_altitude_WP(loc);
             } else {
                 actual_action = MAV_COLLISION_ACTION_NONE;
             }
@@ -89,11 +100,18 @@ MAV_COLLISION_ACTION AP_Avoidance_Plane::handle_avoidance(const AP_Avoidance::Ob
         case MAV_COLLISION_ACTION_MOVE_PERPENDICULAR:
         {
             // move horizontally and vertically to avoid obstacle
+            // enter AVOID_ADSB before copying next_WP_loc: the previous
+            // mode's altitude would be kept whenever no vertical action
+            // is taken, see MOVE_HORIZONTALLY above
+            if (!check_flightmode(failsafe_state_change)) {
+                actual_action = MAV_COLLISION_ACTION_NONE;
+                break;
+            }
             Location loc = plane.next_WP_loc;
             const bool success_vert = handle_avoidance_vertical(obstacle, failsafe_state_change, loc);
             const bool success_hor = handle_avoidance_horizontal(obstacle, failsafe_state_change, loc);
             if (success_vert || success_hor) {
-                plane.set_guided_WP(loc);
+                set_altitude_WP(loc);
             } else {
                 actual_action = MAV_COLLISION_ACTION_NONE;
             }
@@ -165,11 +183,69 @@ bool AP_Avoidance_Plane::check_flightmode(bool allow_mode_change)
 {
     // ensure plane is in avoid_adsb mode
     if (allow_mode_change && plane.control_mode != &plane.mode_avoidADSB) {
-        IGNORE_RETURN(plane.set_mode(plane.mode_avoidADSB, ModeReason::AVOIDANCE));
+        climbing = false;
+#if AP_TERRAIN_AVAILABLE
+        // also true without TERRAIN_FOLLOW, e.g. in AUTO with a terrain
+        // altitude waypoint
+        following_terrain = plane.target_altitude.terrain_following;
+#endif
+        // entering AVOID_ADSB makes our altitude above sea level the
+        // target. Keep our height above terrain if we had one
+        if (plane.set_mode(plane.mode_avoidADSB, ModeReason::AVOIDANCE) && following_terrain) {
+            set_altitude_target(plane.next_WP_loc);
+        }
     }
 
     // check flight mode
     return (plane.control_mode == &plane.mode_avoidADSB);
+}
+
+// get our height above terrain, if we should be following terrain
+bool AP_Avoidance_Plane::get_terrain_following_height(float &height_m) const
+{
+#if AP_TERRAIN_AVAILABLE
+    // without terrain data at home the height can't be used for the
+    // altitude control
+    float unused;
+    return (following_terrain || plane.terrain_enabled_in_current_mode()) &&
+           !plane.terrain_disabled() &&
+           plane.terrain.height_above_terrain(height_m, true) &&
+           plane.terrain.height_relative_home_equivalent(height_m, unused, true);
+#else
+    return false;
+#endif
+}
+
+// head for loc's altitude straight away
+void AP_Avoidance_Plane::set_altitude_target(Location loc)
+{
+    // an absolute altitude would stop terrain following, so make the same
+    // change in height above the terrain below us
+    float height_m;
+    if (!loc.terrain_alt && get_terrain_following_height(height_m)) {
+        loc.set_alt_cm(height_m * 100 + loc.alt - plane.current_loc.alt, Location::AltFrame::ABOVE_TERRAIN);
+    }
+
+    // set prev_WP_loc's altitude too, as a terrain target is interpolated
+    // between the two
+    plane.reset_offset_altitude();
+    plane.prev_WP_loc.copy_alt_from(loc);
+    plane.next_WP_loc.copy_alt_from(loc);
+    plane.set_target_altitude_location(plane.next_WP_loc);
+}
+
+// fly to loc, heading for its altitude straight away
+void AP_Avoidance_Plane::set_altitude_WP(const Location &loc)
+{
+    // loc can be very far away, so don't have set_guided_WP() look up the
+    // terrain there; it makes the current altitude the target anyway
+    Location guided_loc = loc;
+    guided_loc.copy_alt_from(plane.current_loc);
+    plane.set_guided_WP(guided_loc);
+
+    // We are called at 10Hz, so with the current altitude as the target
+    // the plane would never climb or descend
+    set_altitude_target(loc);
 }
 
 bool AP_Avoidance_Plane::handle_avoidance_vertical(const AP_Avoidance::Obstacle *obstacle, bool allow_mode_change, Location &new_loc)
@@ -179,16 +255,44 @@ bool AP_Avoidance_Plane::handle_avoidance_vertical(const AP_Avoidance::Obstacle 
          return false;
      }
 
+     // lowest altitude to descend to. As in RTL, RTL_ALTITUDE is a
+     // height above terrain when following terrain
+     int32_t min_alt_cm = plane.get_RTL_altitude_cm();
+     float height_m;
+     if (plane.g.RTL_altitude >= 0 && get_terrain_following_height(height_m)) {
+         const int32_t min_terrain_alt_cm = plane.current_loc.alt + (plane.g.RTL_altitude - height_m) * 100;
+         // without TERRAIN_FOLLOW, RTL wouldn't go below RTL_ALTITUDE
+         // above home either
+         min_alt_cm = plane.terrain_enabled_in_current_mode() ? min_terrain_alt_cm : MAX(min_alt_cm, min_terrain_alt_cm);
+     }
+     // no action is taken below AVD_F_ALT_MIN, so don't target below it
+     if (_fail_altitude_min_m > 0) {
+         min_alt_cm = MAX(min_alt_cm, _fail_altitude_min_m * 100);
+     }
+
      // get best vector away from obstacle
      if (plane.current_loc.alt > obstacle->_location.alt) {
          // should climb, set alt demand to be 10m above us, climb rate will be TECS_CLMB_MAX
          new_loc.set_alt_cm(plane.current_loc.alt + 1000, Location::AltFrame::ABSOLUTE);
+         climbing = true;
          return true;
 
-     } else if (plane.current_loc.alt > plane.g.RTL_altitude*100) {
+     } else if (plane.current_loc.alt > min_alt_cm) {
          // should descend while above RTL alt
          // TODO: consider using a lower altitude than RTL_altitude since it's default (100m) is quite high
-         new_loc.set_alt_cm(plane.current_loc.alt - 1000, Location::AltFrame::ABSOLUTE);
+         // Don't target below RTL alt: once the guard above stops the
+         // action nothing replaces this target, so the plane would
+         // settle up to 10m below RTL alt.
+         new_loc.set_alt_cm(MAX(plane.current_loc.alt - 1000, min_alt_cm), Location::AltFrame::ABSOLUTE);
+         climbing = false;
+         return true;
+
+     } else if (climbing) {
+         // the threat is now above us and we can't descend, so stop
+         // climbing towards it. Only once, so that we hold this altitude
+         // instead of drifting
+         new_loc.set_alt_cm(plane.current_loc.alt, Location::AltFrame::ABSOLUTE);
+         climbing = false;
          return true;
      }
 

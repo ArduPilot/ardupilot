@@ -216,6 +216,9 @@ protected:
     // Note: v1 is NED
     static Vector3f perpendicular_neu_m(const Location &p1, const Vector3f &v1, const Location &p2);
 
+    // AMSL altitude below which no avoidance action is taken, 0 for none
+    AP_Int16 _fail_altitude_min_m;
+
 private:
 
     void send_collision_all(const AP_Avoidance::Obstacle &threat, MAV_COLLISION_ACTION behaviour) const;
@@ -271,7 +274,6 @@ private:
     AP_Int8     _fail_time_horizon_s;
     AP_Int16    _fail_distance_ne_m;
     AP_Int16    _fail_distance_d_m;
-    AP_Int16    _fail_altitude_min_m;
 
     AP_Int8     _warn_action;
     AP_Int8     _warn_time_horizon_s;
