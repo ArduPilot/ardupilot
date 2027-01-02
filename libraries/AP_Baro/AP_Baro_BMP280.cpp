@@ -12,9 +12,11 @@
    You should have received a copy of the GNU General Public License
    along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
-#include "AP_Baro_BMP280.h"
+#include "AP_Baro_config.h"
 
 #if AP_BARO_BMP280_ENABLED
+
+#include "AP_Baro_BMP280.h"
 
 #include <AP_Math/definitions.h>
 
@@ -46,27 +48,8 @@ extern const AP_HAL::HAL &hal;
 #define BMP280_REG_CONFIG    0xF5
 #define BMP280_REG_DATA      0xF7
 
-AP_Baro_BMP280::AP_Baro_BMP280(AP_Baro &baro, AP_HAL::Device &dev)
-    : AP_Baro_Backend(baro)
-    , _dev(&dev)
+bool AP_Baro_BMP280::init()
 {
-}
-
-AP_Baro_Backend *AP_Baro_BMP280::probe(AP_Baro &baro, AP_HAL::Device &dev)
-{
-    AP_Baro_BMP280 *sensor = NEW_NOTHROW AP_Baro_BMP280(baro, dev);
-    if (!sensor || !sensor->_init()) {
-        delete sensor;
-        return nullptr;
-    }
-    return sensor;
-}
-
-bool AP_Baro_BMP280::_init()
-{
-    if (!_dev) {
-        return false;
-    }
     WITH_SEMAPHORE(_dev->get_semaphore());
 
     _dev->set_speed(AP_HAL::Device::SPEED_HIGH);
@@ -110,11 +93,6 @@ bool AP_Baro_BMP280::_init()
 
     _dev->write_register((BMP280_REG_CONFIG & mask), BMP280_FILTER_COEFFICIENT << 2, true);
 
-    _instance = _frontend.register_sensor();
-
-    _dev->set_device_type(DEVTYPE_BARO_BMP280);
-    set_bus_id(_instance, _dev->get_bus_id());
-    
     // request 50Hz update
     _dev->register_periodic_callback(20 * AP_USEC_PER_MSEC, FUNCTOR_BIND_MEMBER(&AP_Baro_BMP280::_timer, void));
 
@@ -145,7 +123,7 @@ void AP_Baro_BMP280::update(void)
         return;
     }
 
-    _copy_to_frontend(_instance, _pressure_sum/_pressure_count, _temperature);
+    _copy_to_frontend(instance, _pressure_sum/_pressure_count, _temperature);
     _pressure_count = 0;
     _pressure_sum = 0;
 }

@@ -12,11 +12,17 @@
    You should have received a copy of the GNU General Public License
    along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
-#include "AP_Baro_MS5611.h"
+#include "AP_Baro_config.h"
 
 #if AP_BARO_MS56XX_ENABLED
 
+#include "AP_Baro_MS5611.h"
+
 #include <stdio.h>
+
+#include <AP_HAL/AP_HAL.h>
+#include <AP_HAL/Semaphores.h>
+#include <AP_HAL/Device.h>
 
 #include <AP_Math/AP_Math.h>
 #include <AP_Math/crc.h>
@@ -53,78 +59,24 @@ static const uint8_t CMD_MS56XX_PROM = 0xA0;
 static const uint8_t ADDR_CMD_CONVERT_PRESSURE = ADDR_CMD_CONVERT_D1_OSR1024;
 static const uint8_t ADDR_CMD_CONVERT_TEMPERATURE = ADDR_CMD_CONVERT_D2_OSR1024;
 
-/*
-  constructor
- */
-AP_Baro_MS56XX::AP_Baro_MS56XX(AP_Baro &baro, AP_HAL::Device &dev)
-    : AP_Baro_Backend(baro)
-    , _dev(&dev)
-{
-}
-
-// convenience methods for derivative classes to call.  Will free
-// sensor if it can't init it.
-AP_Baro_Backend *AP_Baro_MS56XX::_probe(AP_Baro &baro, AP_Baro_MS56XX *sensor)
-{
-    if (!sensor || !sensor->_init()) {
-        delete sensor;
-        return nullptr;
-    }
-    return sensor;
-}
-
 #if AP_BARO_MS5611_ENABLED
-AP_Baro_Backend *AP_Baro_MS5611::probe(AP_Baro &baro, AP_HAL::Device &dev)
+AP_Baro_Backend *AP_Baro_MS5611::probe(AP_HAL::Device &dev)
 {
 #if AP_BARO_MS5607_ENABLED
     /*
       cope with vendors substituting a MS5607 for a MS5611 on Pixhawk1 'clone' boards
      */
     if (AP::baro().option_enabled(AP_Baro::Options::TreatMS5611AsMS5607)) {
-        return _probe(baro, NEW_NOTHROW AP_Baro_MS5607(baro, dev));
+        return probe_sensor(NEW_NOTHROW AP_Baro_MS5607(dev));
     }
 #endif  // AP_BARO_MS5607_ENABLED
 
-    return _probe(baro, NEW_NOTHROW AP_Baro_MS5611(baro, dev));
+    return probe_sensor(NEW_NOTHROW AP_Baro_MS5611(dev));
 }
 #endif  // AP_BARO_MS5611_ENABLED
 
-#if AP_BARO_MS5607_ENABLED
-AP_Baro_Backend *AP_Baro_MS5607::probe(AP_Baro &baro, AP_HAL::Device &dev)
+bool AP_Baro_MS56XX::init()
 {
-    return _probe(baro, NEW_NOTHROW AP_Baro_MS5607(baro, dev));
-}
-#endif  // AP_BARO_MS5607_ENABLED
-
-#if AP_BARO_MS5637_ENABLED
-AP_Baro_Backend *AP_Baro_MS5637::probe(AP_Baro &baro, AP_HAL::Device &dev)
-{
-    return _probe(baro, NEW_NOTHROW AP_Baro_MS5637(baro, dev));
-}
-#endif  // AP_BARO_MS5637_ENABLED
-
-#if AP_BARO_MS5837_ENABLED
-AP_Baro_Backend *AP_Baro_MS5837::probe(AP_Baro &baro, AP_HAL::Device &dev)
-{
-    return _probe(baro, NEW_NOTHROW AP_Baro_MS5837(baro, dev));
-}
-
-bool AP_Baro_MS5837::_init()
-{
-    if (!AP_Baro_MS56XX::_init()) {
-        return false;
-    }
-    _frontend.set_type(_instance, AP_Baro::BARO_TYPE_WATER);
-    return true;
-}
-#endif // AP_BARO_MS5837_ENABLED
-
-bool AP_Baro_MS56XX::_init()
-{
-    if (!_dev) {
-        return false;
-    }
-
     _dev->get_semaphore()->take_blocking();
 
     // high retries for init
@@ -155,11 +107,6 @@ bool AP_Baro_MS56XX::_init()
     _state = 0;
 
     memset(&_accum, 0, sizeof(_accum));
-
-    _instance = _frontend.register_sensor();
-
-    _dev->set_device_type(devtype());
-    set_bus_id(_instance, _dev->get_bus_id());
 
     // lower retries for run
     _dev->set_retries(3);
@@ -390,7 +337,7 @@ void AP_Baro_MS5611::_calculate()
 
     float pressure = (_D1*SENS/2097152 - OFF)/32768;
     float temperature = TEMP * 0.01f;
-    _copy_to_frontend(_instance, pressure, temperature);
+    _copy_to_frontend(instance, pressure, temperature);
 }
 #endif  // AP_BARO_MS5611_ENABLED
 
@@ -430,7 +377,7 @@ void AP_Baro_MS5607::_calculate()
 
     float pressure = (_D1*SENS/2097152 - OFF)/32768;
     float temperature = TEMP * 0.01f;
-    _copy_to_frontend(_instance, pressure, temperature);
+    _copy_to_frontend(instance, pressure, temperature);
 }
 #endif  // AP_BARO_MS5607_ENABLED
 
@@ -467,7 +414,7 @@ void AP_Baro_MS5637::_calculate()
 
     int32_t pressure = ((int64_t)raw_pressure * SENS / (int64_t)2097152 - OFF) / (int64_t)32768;
     float temperature = TEMP * 0.01f;
-    _copy_to_frontend(_instance, (float)pressure, temperature);
+    _copy_to_frontend(instance, (float)pressure, temperature);
 }
 #endif  // AP_BARO_MS5637_ENABLED
 
@@ -475,7 +422,7 @@ void AP_Baro_MS5637::_calculate()
 // Calculate Temperature and compensated Pressure in real units (Celsius degrees*100, mbar*100).
 void AP_Baro_MS5837::_calculate()
 {
-    if (devtype() == DEVTYPE_BARO_MS5837_02BA) {
+    if (device_type() == DEVTYPE_BARO_MS5837_02BA) {
         _calculate_5837_02ba();
     } else {
         _calculate_5837_30ba();
@@ -521,7 +468,7 @@ void AP_Baro_MS5837::_calculate_5837_30ba()
     pressure = pressure * 10; // MS5837 only reports to 0.1 mbar
     float temperature = TEMP * 0.01f;
 
-    _copy_to_frontend(_instance, (float)pressure, temperature);
+    _copy_to_frontend(instance, (float)pressure, temperature);
 }
 // Calculate Temperature and compensated Pressure in real units (Celsius degrees*100, mbar*100).
 void AP_Baro_MS5837::_calculate_5837_02ba() {
@@ -547,13 +494,13 @@ void AP_Baro_MS5837::_calculate_5837_02ba() {
     int64_t pressure = ((((int64_t)_D1 * SENS) >> 21) - OFF) >> 15;
 
     // Update frontend with calculated values
-    _copy_to_frontend(_instance, (float)pressure, (float)TEMP / 100);
+    _copy_to_frontend(instance, (float)pressure, (float)TEMP / 100);
 }
 
 // Use pressure sensitivity as a proxy for range determination
 // High sensitivity for the same number size implies the lower-range sensor variant
 // Threshold determined from datasheet example values and some sample sensors
-AP_Baro_Backend::DevTypes AP_Baro_MS5837::devtype() const {
+AP_Baro_Backend::DevTypes AP_Baro_MS5837::device_type() const {
     if (_cal_reg.c1 > MS5837_30BA_02BA_SELECTION_THRESHOLD) {
         return DEVTYPE_BARO_MS5837_02BA;
     }

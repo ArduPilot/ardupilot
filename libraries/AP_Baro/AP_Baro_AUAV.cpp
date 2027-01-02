@@ -18,28 +18,8 @@
 
 extern const AP_HAL::HAL &hal;
 
-AP_Baro_AUAV::AP_Baro_AUAV(AP_Baro &baro, AP_HAL::Device *_dev)
-    : AP_Baro_Backend(baro)
-    , dev(_dev)
-{
-}
-
-AP_Baro_Backend *AP_Baro_AUAV::probe(AP_Baro &baro, AP_HAL::Device &_dev)
-{
-    AP_Baro_AUAV *sensor = NEW_NOTHROW AP_Baro_AUAV(baro, &_dev);
-    if (!sensor || !sensor->init()) {
-        delete sensor;
-        return nullptr;
-    }
-    return sensor;
-}
-
 bool AP_Baro_AUAV::init()
 {
-    if (!dev) {
-        return false;
-    }
-
     {
         // Take semaphore for i2c functions
         WITH_SEMAPHORE(dev->get_semaphore());
@@ -57,11 +37,6 @@ bool AP_Baro_AUAV::init()
             return false;
         }
     }
-
-    // Register sensor and set dev-id
-    instance = _frontend.register_sensor();
-    dev->set_device_type(DEVTYPE_BARO_AUAV);
-    set_bus_id(instance, dev->get_bus_id());
 
     dev->register_periodic_callback(50000,
                                      FUNCTOR_BIND_MEMBER(&AP_Baro_AUAV::timer, void));
