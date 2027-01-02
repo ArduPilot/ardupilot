@@ -929,8 +929,8 @@ bool AC_WPNav::set_spline_destination_NED_m(const Vector3p& destination_ned_m, b
                 // use velocity vector from end of previous spline segment
                 origin_vector_ned_m = _spline_this_leg.get_destination_vel();
             } else {
-                // use direction vector from previous straight-line segment
-                origin_vector_ned_m = (_destination_ned_m - _origin_ned_m).tofloat();
+                // use direction of travel at the end of the previous straight or arc segment
+                origin_vector_ned_m = _scurve_this_leg.get_destination_direction();
             }
         }
 
@@ -1002,8 +1002,8 @@ bool AC_WPNav::set_spline_destination_next_NED_m(const Vector3p& next_destinatio
         // use final velocity vector from current spline segment
         origin_vector_ned_m = _spline_this_leg.get_destination_vel();
     } else {
-        // use vector from previous origin to current destination
-        origin_vector_ned_m = (_destination_ned_m - _origin_ned_m).tofloat();
+        // use direction of travel at the end of the current straight or arc segment
+        origin_vector_ned_m = _scurve_this_leg.get_destination_direction();
     }
 
     // calculate destination velocity vector
