@@ -2705,6 +2705,7 @@ class TestSuite(abc.ABC):
 
         self.start_mavproxy_count = 0
 
+        self.last_time_boot_ms = None  # from most-recently-received message
         self.last_sim_time_cached = 0
         self.last_sim_time_cached_wallclock = 0
 
@@ -4415,6 +4416,9 @@ class TestSuite(abc.ABC):
     def message_hook(self, mav, msg):
         """Called as each mavlink msg is received."""
 #        print("msg: %s" % str(msg))
+        if self.message_has_sim_time(msg):
+            self.last_time_boot_ms = msg.time_boot_ms
+
         if msg.get_type() == 'STATUSTEXT':
             self.progress("AP: %s" % msg.text, send_statustext=False)
 
@@ -5204,6 +5208,14 @@ class TestSuite(abc.ABC):
     #################################################
     # SIM UTILITIES
     #################################################
+    def message_has_sim_time(self, m):
+        """Returns true if m carries the autopilot's time-since-boot."""
+        # other components on the vehicle (e.g. gimbals and cameras)
+        # have their own idea of boot time, so check the component too:
+        return (hasattr(m, "time_boot_ms") and
+                m.get_srcSystem() == self.sysid_thismav() and
+                m.get_srcComponent() == self.compid_thismav())
+
     def get_sim_time(self, timeout=60, drain_mav=True):
         """Get SITL time in seconds."""
         if drain_mav:
@@ -5212,22 +5224,21 @@ class TestSuite(abc.ABC):
         while True:
             self.drain_all_pexpects()
             if time.monotonic() - tstart > timeout:
-                raise AutoTestTimeoutException("Did not get SYSTEM_TIME message after %f seconds" % timeout)
+                raise AutoTestTimeoutException("Did not get boot-time-containing message after %f seconds" % timeout)
 
-            m = self.mav.recv_match(type='SYSTEM_TIME', blocking=True, timeout=0.1)
+            m = self.mav.recv_match(blocking=True, timeout=0.1)
             if m is None:
                 continue
-            if m.get_srcSystem() != self.sysid_thismav():
+            if not self.message_has_sim_time(m):
                 continue
 
             return m.time_boot_ms * 1.0e-3
 
     def get_sim_time_cached(self):
         """Get SITL time in seconds."""
-        x = self.mav.messages.get("SYSTEM_TIME", None)
-        if x is None:
+        if self.last_time_boot_ms is None:
             raise NotAchievedException("No cached time available (%s)" % (self.mav.sysid,))
-        ret = x.time_boot_ms * 1.0e-3
+        ret = self.last_time_boot_ms * 1.0e-3
         if ret != self.last_sim_time_cached:
             self.last_sim_time_cached = ret
             self.last_sim_time_cached_wallclock = time.monotonic()
@@ -10796,7 +10807,7 @@ Also, ignores heartbeats not from our target system'''
         # done, so we have to be careful not to read any traffic that
         # isn't checked for being our statustext.  That doesn't work
         # well with getting the current simulation time (which requires
-        # a new SYSTEM_TIME message), so we install a message hook
+        # a new message from the vehicle), so we install a message hook
         # which checks all incoming messages.
         self.progress("Waiting for text : %s" % text.lower())
         if check_context:
@@ -11159,6 +11170,7 @@ Also, ignores heartbeats not from our target system'''
             timeout = 20
             if self.gdb:
                 timeout = 20000
+            self.last_time_boot_ms = None
             self.mav = mavutil.mavlink_connection(
                 self.autotest_connection_string_to_ardupilot(),
                 retries=int(timeout/reconnect_delay),
@@ -18087,7 +18099,8 @@ switch value'''
         crsf = CRSF(("127.0.0.1", port))
         crsf.connect()
 
-        # an RC frame each time sim time moves on, which is at each SYSTEM_TIME.
+        # an RC frame each time sim time moves on, which is at least at each
+        # SYSTEM_TIME.
         # At 50Hz the port never goes the 150ms without a frame after which the
         # CRSF receiver counts as lost and the port is set up again, dropping
         # what was sent to it.  Sent as fast as the loop runs they fill the
@@ -18397,8 +18410,8 @@ return update, 1000
             return [m.text for m in self.context_collection('STATUSTEXT') if "Link rate" in m.text]
 
         def connect_receiver():
-            # sim time moves on at each SYSTEM_TIME, and an RC frame goes with
-            # each step; set after every boot, as a reboot drops the rate
+            # sim time moves on at least at each SYSTEM_TIME, and an RC frame
+            # goes with each step; set after every boot, as a reboot drops the rate
             self.context_set_message_rate_hz('SYSTEM_TIME', 50)
             crsf = CRSF(("127.0.0.1", port))
             tstart = self.get_sim_time_cached()
