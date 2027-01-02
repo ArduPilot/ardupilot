@@ -1449,9 +1449,12 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
     def SplineStart(self):
         '''the target does not step where a spline starts, after a straight leg or an arc'''
+        # the default log buffer can drop records on a busy machine, and a gap in the log fails the test
         self.set_parameters({
             "AUTO_OPTIONS": 3,
+            "LOG_FILE_BUFSIZE": 32767,
         })
+        self.reboot_sitl()
 
         def fly(items, speed_change=None):
             '''fly items to the end of their RTL, changing speed 4 s into the first leg if asked'''
@@ -1505,7 +1508,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             if m is None:
                 break
             if m.get_type() == 'MSG':
-                if m.Message.startswith("Mission: "):
+                if re.match(r"Mission: \d+ ", m.Message):
                     item = m.Message
                     if item.startswith("Mission: 3 "):
                         missions += 1
