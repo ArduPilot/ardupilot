@@ -71,10 +71,10 @@ protected:
         uint16_t latmmmm;
         uint16_t londddmm;
         uint16_t lonmmmm;
-        uint16_t alt_gps_meters;
-        uint16_t alt_gps_cm;
-        uint16_t alt_nav_meters;
-        uint16_t alt_nav_cm;
+        int16_t alt_gps_meters;
+        int16_t alt_gps_cm;
+        int16_t alt_nav_meters;
+        int16_t alt_nav_cm;
         int16_t speed_in_meter;
         uint16_t speed_in_centimeter;
         uint16_t yaw;
