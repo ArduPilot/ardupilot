@@ -1081,7 +1081,7 @@ MSPCommandResult AP_MSP_Telem_Backend::msp_process_out_battery_state(sbuf_t *dst
         uint8_t state;
         uint16_t voltage_cv;
     } battery {
-        cellcount : (uint8_t)constrain_int16((msp->_cellcount > 0 ? msp->_cellcount : battery_state.batt_cellcount), 0, 255),   // cell count 0 indicates battery not detected.
+        cellcount : uint8_t(msp->_cellcount > 0 ? msp->_cellcount : battery_state.batt_cellcount),   // cell count 0 indicates battery not detected.
         capacity_mah : (uint16_t)battery_state.batt_capacity_mah,                                                               // in mAh
         voltage_dv : (uint8_t)constrain_int16(battery_state.batt_voltage_v * 10, 0, 255),                                       // battery voltage V to dV
         mah : (uint16_t)MIN(battery_state.batt_consumed_mah, 0xFFFF),                                                           // milliamp hours drawn from battery

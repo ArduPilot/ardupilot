@@ -89,7 +89,7 @@ void BatteryBMS::update(void)
     }
 
     // update sleep timeout
-    periph.battery_lib.set_sleep_timeout(constrain_uint16(sleep_timeout_sec.get(), 0, INT16_MAX));
+    periph.battery_lib.set_sleep_timeout(MAX(0, sleep_timeout_sec.get()));
 
 #ifdef HAL_GPIO_PIN_BMS_BTN1
     // check and handle button press events
