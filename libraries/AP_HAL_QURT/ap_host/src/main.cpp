@@ -76,11 +76,11 @@ static void slpi_init(void);
 static uint32_t num_params = 0;
 static uint32_t expected_seq[MAX_MAVLINK_INSTANCES] = {0, 0};
 static RemoteUARTDriver remote_uarts[] = {
-    RemoteUARTDriver(0),
-    RemoteUARTDriver(1),
-    RemoteUARTDriver(2),
-    RemoteUARTDriver(3),
-    RemoteUARTDriver(4),
+    { 0 },
+    { 1 },
+    { 2 },
+    { 3 },
+    { 4 },
 };
 static_assert(sizeof(remote_uarts) / sizeof(remote_uarts[0]) == MAX_REMOTE_UART_INSTANCES,
               "remote_uarts size must match MAX_REMOTE_UART_INSTANCES");
