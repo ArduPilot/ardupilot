@@ -235,6 +235,17 @@ bool AP_Arming_Rover::mode_checks(bool report)
     return true;
 }
 
+// returns true if an RC failsafe should prevent arming.  The failsafe
+// stays latched if FS_THR_ENABLE is set to 0 while it is active, so
+// check that too
+bool AP_Arming_Rover::rc_failsafe_prevents_arming() const
+{
+    if (!rover.g.fs_throttle_enabled) {
+        return false;
+    }
+    return AP_Arming::rc_failsafe_prevents_arming();
+}
+
 // check motors are ready
 bool AP_Arming_Rover::motor_checks(bool report)
 {
