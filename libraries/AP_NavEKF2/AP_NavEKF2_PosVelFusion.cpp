@@ -559,6 +559,7 @@ void NavEKF2_core::FuseVelPosNED()
     // declare variables used by state and covariance update calculations
     Vector6 R_OBS; // Measurement variances used for fusion
     Vector6 R_OBS_DATA_CHECKS; // Measurement variances used for data checks only
+    Vector6 varInnovVelPos; // innovation variance output for a group of measurements
     ftype SK;
 
     // perform sequential fusion of GPS measurements. This assumes that the
@@ -950,7 +951,7 @@ void NavEKF2_core::selectHeightForFusion()
 
     // read baro height data from the sensor and check for new data in the buffer
     readBaroData();
-    baroDataToFuse = storedBaro.recall(baroDataDelayed, imuDataDelayed.time_ms);
+    const bool baroDataToFuse = storedBaro.recall(baroDataDelayed, imuDataDelayed.time_ms);
 
     bool rangeFinderDataIsFresh = (imuSampleTime_ms - rngValidMeaTime_ms < 500);
     // select height source
