@@ -447,6 +447,7 @@ protected:
 private:
     #define LOGGER_MAX_BACKENDS 2
     uint8_t _next_backend;
+    uint8_t _mavlink_backend = UINT8_MAX;
     AP_Logger_Backend *backends[LOGGER_MAX_BACKENDS];
     const AP_UInt32 *_log_bitmask;
 
@@ -456,6 +457,12 @@ private:
         MAVLINK    = (1<<1),
         BLOCK      = (1<<2),
     };
+
+    // Only replay destinations should delay EKF startup or trigger DAL retries.
+    bool skip_replay(uint8_t backend) const {
+        constexpr uint8_t replay_onboard_only = 2;
+        return log_replay() == replay_onboard_only && backend == _mavlink_backend;
+    }
 
     enum class RCLoggingFlags : uint8_t {
         HAS_VALID_INPUT = 1U<<0,  // true if the system is receiving good RC values

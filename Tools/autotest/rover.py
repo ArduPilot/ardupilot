@@ -9009,6 +9009,57 @@ return update()
                     'yaw': yaw,
                 }, epsilon=0.01)
 
+    def ReplayOnboardOnly(self):
+        """Check that LOG_REPLAY=2 keeps replay data off the MAVLink log."""
+        self.set_parameters({
+            "LOG_BACKEND_TYPE": 3,  # File and MAVLink
+            "LOG_DISARMED": 1,
+            "LOG_REPLAY": 2,
+        })
+        self.reboot_sitl()
+
+        # Replay must start even if the remote logger hasn't connected yet.
+        self.wait_ekf_happy()
+        self.assert_current_onboard_log_contains_message("RISI")
+
+        def ack(seqno):
+            self.mav.mav.remote_log_block_status_send(
+                self.sysid_thismav(), self.compid_thismav(), seqno, mavutil.mavlink.MAV_REMOTE_LOG_DATA_BLOCK_ACK)
+
+        blocks = {}
+        start = self.get_sim_time()
+        ack(mavutil.mavlink.MAV_REMOTE_LOG_DATA_BLOCK_START)
+        try:
+            while self.get_sim_time_cached() - start < 10:
+                block = self.assert_receive_message("REMOTE_LOG_DATA_BLOCK", timeout=5)
+                ack(block.seqno)
+                blocks[block.seqno] = bytes(block.data)
+        finally:
+            ack(mavutil.mavlink.MAV_REMOTE_LOG_DATA_BLOCK_STOP)
+
+        if not blocks or max(blocks) + 1 != len(blocks):
+            raise NotAchievedException("Missing MAVLink log blocks")
+        path = pathlib.Path(self.buildlogs_path("Rover-ReplayOnboardOnly-remote.bin"))
+        path.write_bytes(b''.join(blocks[i] for i in range(len(blocks))))
+        remote = self.dfreader_for_path(str(path))
+        # Both logs can have replay FMT definitions. Check actual records.
+        att_times = []
+        while True:
+            m = remote.recv_match(type=["ATT", "RFRH", "RFRF", "RISI"])
+            if m is None:
+                break
+            if m.get_type() != "ATT":
+                raise NotAchievedException("Replay record %s in MAVLink log" % m.get_type())
+            att_times.append(m.TimeUS)
+        if len(att_times) < 2:
+            raise NotAchievedException("Insufficient ATT records in MAVLink log")
+
+        # Make sure the onboard log continued to record replay during streaming.
+        onboard = self.dfreader_for_current_onboard_log()
+        condition = "%u <= RFRH.TimeUS <= %u" % (att_times[0], att_times[-1])
+        if onboard.recv_match(type="RFRH", condition=condition) is None:
+            raise NotAchievedException("No onboard replay frames during MAVLink logging")
+
     def tests(self):
         '''return list of all tests'''
         ret = super(AutoTestRover, self).tests()
@@ -9063,6 +9114,7 @@ return update()
             self.MotorTest,
             self.WheelEncoders,
             self.DataFlashOverMAVLink,
+            self.ReplayOnboardOnly,
             self.DataFlash,
             self.SkidSteer,
             self.MotorBoatSkidGuided,
