@@ -16249,6 +16249,7 @@ return update, 200
         '''PLane Follow Sanity Check, not a detailed test'''
         self.start_subtest("Plane Follow Script Load and Start")
 
+        self.install_test_script_context("pid_reset.lua")
         self.install_applet_script_context("plane_follow.lua")
         self.install_script_module_context(self.script_modules_source_path("pid.lua"), "pid.lua")
         self.install_script_module_context(self.script_modules_source_path("mavlink_attitude.lua"), "mavlink_attitude.lua")
@@ -16264,6 +16265,7 @@ return update, 200
 
         self.reboot_sitl()
 
+        self.wait_text("PID reset test passed", timeout=30, check_context=True)
         self.wait_text("Plane Follow .* script loaded", timeout=30, regex=True, check_context=True)
 
         self.wait_ready_to_arm()

@@ -1007,10 +1007,12 @@ function Update()
    if not target_is_far and target_attitude ~= nil and (now_ms:tofloat() - target_attitude.timestamp_ms) < ATTITUDE_MAX_AGE_MS then
       ff_roll = target_attitude.roll
    end
-   -- Update() returns early while follow is not active or the target is lost, so after a gap the old offset is stale
+   -- After a gap, discard the stale heading offset and don't integrate the new speed errors over the gap.
    if (now_ms - now_heading_ms):tofloat() > 1000 then
       hdg_ff_roll = 0.0
       hdg_ff = 0.0
+      pid_controller_distance.reset()
+      pid_controller_velocity.reset()
    end
    hdg_ff_roll = hdg_ff_roll + (ff_roll - hdg_ff_roll) * refresh_rate / (HDG_FF_FILTER_S + refresh_rate)
    local guided_p = GUIDED_P:get()

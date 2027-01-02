@@ -153,6 +153,7 @@ function PIDcontroller.PID_controller(kP,kI,kD,iMax,min,max)
     -- reset integrator to an initial value
     function self.reset(integrator)
        _I = integrator
+       _last_t_us = nil
        _reset_filter = true
     end
  
