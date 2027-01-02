@@ -82,6 +82,7 @@ end
 
 local state = {}
 state.last_read_us = uint32_t(0)
+state.last_fuel_us = uint32_t(0)
 state.total_fuel_cm3 = 0.0
 
 --[[
@@ -152,16 +153,21 @@ local function update_EFI()
    efi_state:ignition_voltage(state.batt*0.1)
 
    local now_us = micros()
-   local dt = (now_us - state.last_read_us):tofloat()*1.0e-6
-   state.last_read_us = now_us
+   if state.last_fuel_us == uint32_t(0) then
+      state.last_fuel_us = now_us
+   else
+      local dt = (now_us - state.last_fuel_us):tofloat()*1.0e-6
+      state.last_fuel_us = now_us
+      if dt > 0 then
+         local revs = (state.rpm / 60.0) * dt
+         local inj_time = revs * inj_time_ms * 0.001
+         local fuel_used_cm3 = EFI_DLA_LPS:get() * 1000.0 * inj_time
 
-   local revs = state.rpm * 60.0 * dt
-   local inj_time = revs * inj_time_ms * 0.001
-   local fuel_used_cm3 = EFI_DLA_LPS:get() * 0.001 * inj_time
+         state.total_fuel_cm3 = state.total_fuel_cm3 + fuel_used_cm3
 
-   state.total_fuel_cm3 = state.total_fuel_cm3 + fuel_used_cm3
-
-   efi_state:fuel_consumption_rate_cm3pm((fuel_used_cm3 / dt) * 60.0)
+         efi_state:fuel_consumption_rate_cm3pm((fuel_used_cm3 / dt) * 60.0)
+      end
+   end
    efi_state:estimated_consumed_fuel_volume_cm3(state.total_fuel_cm3)
    
    efi_state:cylinder_status(cylinder_state)
