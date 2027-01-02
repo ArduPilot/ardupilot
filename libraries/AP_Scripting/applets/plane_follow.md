@@ -4,18 +4,25 @@ This script implements follow functionality for Plane. The plane must be
 flying in fixed wing mode and will trigger on a scripting switch or AUX function.
 
 The target plane must be connected via MAVLink and sending mavlink updates to the chase/follow plane running this script.
+The updates must include the target's heading, as the GLOBAL_POSITION_INT messages of ArduPilot vehicles do. The yaw in
+ATTITUDE is not used. A target that sends no heading is not followed properly: the plane is steered as if the target were
+heading north, or still on the last heading received. With FOLL_OFS_TYPE 1 the updates of such a target are ignored.
 
-The MAVLINK_SYSID of the target must be set in FOLL_SYSID on the follow plane,
-and ==must be different== from the MAVLINK_SYSID of the following plane.
+The MAV_SYSID of the target must be set in FOLL_SYSID on the follow plane,
+and **must be different** from the MAV_SYSID of the following plane.
 
 | Parameter | Target Plane | Follow Plane |
 | --------- | ------------ | ------------ |
-| SYSID_THIS_MAV | 1 | 2 |
+| MAV_SYSID | 1 | 2 |
+| FOLL_ENABLE | n/a | 1 |
 | FOLL_SYSID | n/a | 1 |
+
+The script reads FOLL_SYSID only when it starts. Restart scripting or reboot the follow plane after
+changing it, otherwise the script does not use the roll of the new target.
 
 ## Parameters
 
-The script adds the following parameters to control it's behaviour. It uses
+The script adds the following parameters to control its behaviour. It uses
 the existing FOLL parameters that are used for the Copter FOLLOW mode. In addition
 the following "FOLLP" parameters are added.
 
@@ -69,25 +76,31 @@ FENCE_ACTION 7, while the throttle still follows the pilot's stick.
 
 ### FOLLP_TIMEOUT
 
-If the target is lost, this is the timeout to wait to re-aquire the target before
+If the target is lost, this is the timeout to wait to re-acquire the target before
 triggering FOLLP_FAIL_MODE. A target that stops transmitting only counts as lost after
 FOLL_TIMEOUT (3 seconds by default), so with the defaults the plane changes to
 FOLLP_FAIL_MODE about 13 seconds after the target's last position message.
 
+With FOLLP_TIMEOUT 0 there is no wait: once the target has been found, a single script update
+without it ends following, even if the target is still transmitting. The target turning at
+30 degrees of bank can cause this, and so can a jump in its position.
+
 During the wait the plane keeps the airspeed and altitude it was last sent and, after
-2 seconds, flies the target's last heading. It does not slow down, so with a long timeout
-it can overtake a target that has gone silent ahead of it.
+2 seconds, flies the target's last heading. If a turning target goes beyond FOLL_DIST_MAX,
+that heading can be about 2 seconds old with the default FOLL_ACCEL_H and FOLL_JERK_H, and
+older with a lower FOLL_JERK_H. The plane does not slow down, so with a long timeout it can
+overtake a target that has gone silent ahead of it.
 
 ### FOLLP_OVRSHT_DEG
 
-This is for the heuristic that uses the difference between the target vehicle heading
-and the follow vehicle heading to determine if the vehicle has overshot and should slow
-down and turn around. 75 degrees is a good start but tune for your circumstances.
+This is for the heuristic that uses the difference between the follow vehicle's heading and
+the direction to its offset position to determine if the vehicle has overshot. The angle is only
+used for steering, not for the speed. 75 degrees is a good start but tune for your circumstances.
 
 ### FOLLP_TURN_DEG
 
-This is for the heuristic that uses the difference between the target vehicle heading
-and the follow vehicle heading to determine if the target vehicle is executing a turn.
+This is for the heuristic that uses how much the target's heading has changed in the last
+2 seconds to determine if the target vehicle is executing a turn.
 15 degrees is a good start but tune for your circumstances.
 
 ### FOLLP_DIST_CLOSE
@@ -123,17 +136,17 @@ as the error. This is the D gain for the "D" PID controller.
 
 ### FOLLP_V_P
 
-The follow logic uses two PID controllers for controlling speed, the first uses velocity (V)
+The follow logic uses two PID controllers for controlling speed, the second uses velocity (V)
 as the error. This is the P gain for the "V" PID controller.
 
 ### FOLLP_V_I
 
-The follow logic uses two PID controllers for controlling speed, the first uses distance (V)
+The follow logic uses two PID controllers for controlling speed, the second uses velocity (V)
 as the error. This is the I gain for the "V" PID controller.
 
 ### FOLLP_V_D
 
-The follow logic uses two PID controllers for controlling speed, the first uses distance (V)
+The follow logic uses two PID controllers for controlling speed, the second uses velocity (V)
 as the error. This is the D gain for the "V" PID controller.
 
 ### FOLLP_LKAHD
@@ -145,7 +158,7 @@ Time to "lookahead" when calculating distance errors.
 Enable Lua scripting by setting `SCR_ENABLE = 1` on the FOLLOW plane.
 
 Install the plane_follow.lua script in the `APM/scripts` directory on the flight
-controller's microSD card on the FOLLOW plane. s
+controller's microSD card on the FOLLOW plane.
 
 Install the pid.lua, mavlink_attitude.lua files
 in the `APM/scripts/modules` directory on the SD card on the FOLLOW plane.
@@ -172,17 +185,22 @@ setting a fixed altitude for the following plane in FOLL_ALT_TYPE frame.
 
 The existing FOLL_YAW_BEHAVE and FOLL_POS_P parameters are ignored by Plane Follow.
 
-To ensure the follow plane gets timely updates from the target, the SRx_POSITION and SRx_EXTRA1
-telemetry stream rate parameters should be increased to increase the rate that the POSITION_TARGET_GLOBAL_INT
-and ATTITUDE mavlink messages are sent. The default value is 4Hz, a good value is probably 8Hz or 10Hz but
-some testing should be done to confirm the best rate for your telemetry radios and vehicles.
+To ensure the follow plane gets timely updates from the target, the MAVx_POSITION and MAVx_EXTRA1
+telemetry stream rate parameters on the target plane should be increased to increase the rate that the GLOBAL_POSITION_INT
+and ATTITUDE mavlink messages are sent. The default on Plane is 1Hz, a good value is probably 8Hz or 10Hz but
+some testing should be done to confirm the best rate for your telemetry radios and vehicles. Reboot the
+target plane after changing these parameters.
 
-To prevent Mission Planner, QGC, MAVproxy or any other ground control station connected to your plane
-from requesting a different stream rate, also set MAVx_OPTIONS bit 2 for the matching mavlink port.
+To prevent Mission Planner, QGC, MAVproxy or any other ground control station connected to the target plane
+from requesting a different stream rate, also set MAVx_OPTIONS bit 2 for the matching mavlink port, and keep
+the bits that are already set. The port then ignores REQUEST_DATA_STREAM, but a ground control station can
+still change the rate of a single message with MAV_CMD_SET_MESSAGE_INTERVAL.
 
-For example if your telemetry radio is connected to Telem1 = SERIAL1 then set
-MAV1_OPTIONS = 4
-MAV1_POSITION = 10
-MAV1_EXTRA1 = 10
+The number in `MAVx_` counts only the ports that use MAVLink. `MAV1_` is SERIAL0 (USB on most boards),
+so for a telemetry radio on Telem1 = SERIAL1 set on the target plane
+
+- MAV2_OPTIONS = 4, plus the value of any other bits already set
+- MAV2_POSITION = 10
+- MAV2_EXTRA1 = 10
 
 Ideally the connection is direct plane-to-plane and not routed via a Ground Control Station. This has been tested with 2x HolyBro SiK telemetry radios, one in each plane. RFD900 radios might work and LTE or other IP radio based connections will probably work well, but haven't been tested. Some users have reported using ESP32 WiFi modules configured with one of the radios set to be in station mode. Fast telemetry updates from the target to the following plane will give the best results.
