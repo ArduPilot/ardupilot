@@ -21,6 +21,11 @@ bool ModeTurtle::init(bool ignore_checks)
         return false;
     }
 
+    if (AP::arming().option_enabled(AP_Arming::Option::DENY_FORCED_ARMING)) {
+        gcs().send_text(MAV_SEVERITY_WARNING, "Turtle Mode: Forced arming disabled");
+        return false;
+    }
+
     // perform minimal arming checks
     if (!copter.mavlink_motor_control_check(*gcs().chan(0), true, "Turtle Mode")) {
         return false;
@@ -43,7 +48,7 @@ void ModeTurtle::arm_motors()
 {
     WITH_SEMAPHORE(msem);
 
-    if (hal.util->get_soft_armed()) {
+    if (hal.util->get_soft_armed() || AP::arming().option_enabled(AP_Arming::Option::DENY_FORCED_ARMING)) {
         return;
     }
 
