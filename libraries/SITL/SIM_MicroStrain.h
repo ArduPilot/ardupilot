@@ -44,6 +44,7 @@ protected:
     void put_float(MicroStrain_Packet&, float);
     void put_double(MicroStrain_Packet&, double);
     void put_int(MicroStrain_Packet&, uint16_t);
+    void put_gps_timestamp(MicroStrain_Packet&);
 
     // get timeval using simulation time
     static void simulation_timeval(struct timeval *tv);
