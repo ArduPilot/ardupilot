@@ -940,6 +940,8 @@ void SCurve::add_decel_segments(float vel_end)
     // the end speed is the one the deceleration was built for, as the rounded speed would be read back by a rebuild
     segment[SEG_DECEL_END].end_accel = 0.0f;
     segment[SEG_DECEL_END].end_vel = vel_end;
+    // the speed before the last segment, about 0.15 * Jm * tj^2, can round below zero at short jerk times
+    segment[SEG_DECEL_END-1].end_vel = MAX(0.0f, segment[SEG_DECEL_END-1].end_vel);
 
     // add to the constant velocity segment to end at the destination
     extend_const_vel_to(seg_length);

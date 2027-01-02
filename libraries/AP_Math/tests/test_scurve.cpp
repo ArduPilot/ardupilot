@@ -466,6 +466,30 @@ TEST(SCurveTrack, late_speed_change_ends_at_destination)
     EXPECT_NEAR((float)p.final_pos.x, 50.0f, 0.026f);
 }
 
+// At short jerk times the speed before the last segment of the deceleration, about 0.15 * Jm * tj^2, is below the rounding
+// of the speeds that lead to it. It must not go negative, which fails the path check and leaves a leg of zero length.
+TEST(SCurveTrack, short_jerk_time_keeps_the_leg)
+{
+    const Vector3p origin{0, 0, -20};
+    const struct {
+        float length, speed, accel, snap, jerk, end_speed;
+    } cases[] = {
+        {229.556915f, 11.1405869f, 0.97537744f, 39.7616959f, 0.14228864f, 0.0f},
+        {134.473923f, 13.698967f, 0.703397274f, 31.285265f, 0.141632318f, 0.0f},
+        {779.187195f, 21.3199081f, 0.570448399f, 31.6322536f, 0.13322632f, 2.0293653f},
+    };
+    for (const auto &c : cases) {
+        SCurve leg;
+        leg.calculate_track(origin, origin + Vector3p{c.length, 0, 0}, 0.0f,
+                            c.speed, 2.5f, 1.5f, c.accel, 1.0f, c.accel,
+                            c.snap, c.jerk);
+        leg.set_destination_speed_max(c.end_speed);
+        const LegPeak r = drive_leg(leg, origin);
+        EXPECT_TRUE(r.finished);
+        EXPECT_NEAR((float)(r.final_pos.x - origin.x), c.length, c.end_speed * 0.0025f + 0.001f) << "length " << c.length;
+    }
+}
+
 // A climbing arc must take its speed limit from the path it actually flies (the arc
 // length), not the shorter chord. This 180-degree arc of radius 20 m spans ~62.8 m
 // horizontally but only 40 m of chord; combined with a 10 m altitude change and a
