@@ -26,8 +26,8 @@ void Sub::motors_output()
     // are scaled values that only become PWM in calc_pwm()
     SRV_Channels::calc_pwm();
     SRV_Channels::output_ch_all();
-    // Only do motor matrix calculations when not controlling thrusters directly
-    if ((control_mode != Mode::Number::MOTOR_DETECT) && !ap.motor_test) {
+    // Only skip motor matrix calculations when armed and controlling thrusters directly
+    if (!motors.armed() || ((control_mode != Mode::Number::MOTOR_DETECT) && !ap.motor_test)) {
         motors.output();
     }
     srv.push();
@@ -71,6 +71,11 @@ bool Sub::init_motor_test()
 // Returns true if it is ok to proceed with new style motor test
 bool Sub::verify_motor_test()
 {
+    if (!motors.armed()) {
+        ap.motor_test = false;
+        return false;
+    }
+
     bool pass = true;
 
     // Require at least 2 Hz incoming do_set_motor requests
