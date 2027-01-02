@@ -18,3 +18,7 @@
 
 // AP_MSP_VIDEOTX_ENABLED defaults in AP_MSP/AP_MSP_config.h (included above)
 
+// the band and power tables a VTX declares for itself. Only MSP VTXs do, and
+// MSP VTX control needs it, so it follows that rather than being set on its own
+#define AP_VIDEOTX_DEVICE_TABLE_ENABLED (AP_VIDEOTX_ENABLED && AP_MSP_VIDEOTX_ENABLED)
+
