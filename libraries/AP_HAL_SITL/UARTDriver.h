@@ -116,7 +116,7 @@ private:
     void _uart_start_connection(void);
     void _check_reconnect();
     void _tcp_start_client(const char *address, uint16_t port);
-    void _udp_start_client(const char *address, uint16_t port);
+    void _udp_start_client(const char *address, uint16_t port, uint32_t mcast_if_addr = 0);
     void _udp_start_multicast(const char *address, uint16_t port);
     void _check_connection(void);
     static bool _select_check(int );
