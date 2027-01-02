@@ -541,6 +541,7 @@ void Sub::failsafe_radio_on_event()
     gcs().send_text(MAV_SEVERITY_WARNING, "RC Failsafe");
         switch(g.failsafe_throttle) {
         case FS_THR_SURFACE:
+            set_neutral_controls();
             set_mode(Mode::Number::SURFACE, ModeReason::RADIO_FAILSAFE);
             break;
         case FS_THR_WARN:

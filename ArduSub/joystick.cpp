@@ -860,6 +860,13 @@ void Sub::set_neutral_controls()
     channel_forward->set_radio_in(channel_forward->get_radio_trim());
     channel_lateral->set_radio_in(channel_lateral->get_radio_trim());
 
+    channel_roll->set_control_in(0);
+    channel_pitch->set_control_in(0);
+    channel_yaw->set_control_in(0);
+    channel_throttle->set_control_in(channel_throttle->get_control_mid());
+    channel_forward->set_control_in(0);
+    channel_lateral->set_control_in(0);
+
     // Clear pitch/roll trim settings
     pitchTrim = 0;
     rollTrim  = 0;

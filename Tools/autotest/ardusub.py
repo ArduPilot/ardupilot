@@ -419,6 +419,225 @@ return update, 100
         self.context_pop()
         self.reboot_sitl()
 
+    def RadioFailsafeNeutralControls(self):
+        '''Test radio and pilot-input failsafes neutralize all control inputs across modes'''
+        def get_climb():
+            return self.assert_receive_message('VFR_HUD', timeout=5).climb
+
+        def get_roll_deg():
+            return math.degrees(self.assert_receive_message('ATTITUDE', timeout=5).roll)
+
+        def all_thrusters_neutral():
+            m = self.assert_receive_message('SERVO_OUTPUT_RAW', timeout=5)
+            return all(getattr(m, f'servo{i}_raw') == 1500 for i in range(1, 7))
+
+        self.start_subtest("FS_THR_ENABLE=1 + SIM_RC_FAIL=1 resets control_in in ALT_HOLD")
+        self.context_push()
+        self.context_collect('STATUSTEXT')
+        self.set_parameters({
+            'FS_THR_ENABLE': 1,
+            'FS_PILOT_INPUT': 0,
+        })
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.change_mode('ALT_HOLD')
+
+        # Command descend and roll right before RC loss
+        self.set_rc(3, 1300)
+        self.set_rc(2, 1700)
+        self.delay_sim_time(2, reason="descend and roll before RC loss")
+
+        self.set_parameter('SIM_RC_FAIL', 1)
+        self.wait_statustext('RC Failsafe', check_context=True, timeout=10)
+
+        self.wait_and_maintain(
+            value_name="Climb rate",
+            target=0,
+            current_value_getter=get_climb,
+            accuracy=0.2,
+            minimum_duration=2,
+            timeout=10,
+        )
+        self.wait_and_maintain(
+            value_name="Roll angle (deg)",
+            target=0,
+            current_value_getter=get_roll_deg,
+            accuracy=3,
+            minimum_duration=2,
+            timeout=10,
+        )
+
+        self.set_parameter('SIM_RC_FAIL', 0)
+        self.wait_statustext('Radio Failsafe Cleared', check_context=True, timeout=10)
+        self.set_rc_default()
+        self.disarm_vehicle()
+        self.context_pop()
+
+        self.start_subtest("FS_PILOT_INPUT=1 resets roll control_in in ALT_HOLD")
+        self.context_push()
+        self.context_collect('STATUSTEXT')
+        self.set_parameters({
+            'MAV_GCS_SYSID': self.mav.source_system,
+            'FS_THR_ENABLE': 0,
+            'FS_PILOT_INPUT': 1,
+            'FS_PILOT_TIMEOUT': 1,
+        })
+        self.wait_ready_to_arm()
+        self.dive(-5, mode='ALT_HOLD')
+        # Stop simulated RC receiver frames so MANUAL_CONTROL is the sole pilot input
+        self.set_parameter('SIM_RC_FAIL', 1)
+
+        # Drive roll right via MANUAL_CONTROL extension (t=1000), then stop sending
+        tstart = self.get_sim_time()
+        while self.get_sim_time() - tstart < 2.0:
+            self.mav.mav.manual_control_send(1, 0, 0, 500, 0, 0, 0, 3, 0, 1000)
+            self.delay_sim_time(0.1, reason="send MANUAL_CONTROL roll")
+        if abs(get_roll_deg()) < 5:
+            raise NotAchievedException("Vehicle did not roll from MANUAL_CONTROL before failsafe")
+
+        self.wait_statustext('Lost manual control', check_context=True, timeout=10)
+        self.wait_and_maintain(
+            value_name="Roll angle after pilot input loss (deg)",
+            target=0,
+            current_value_getter=get_roll_deg,
+            accuracy=3,
+            minimum_duration=2,
+            timeout=10,
+        )
+        self.set_parameter('SIM_RC_FAIL', 0)
+        self.disarm_vehicle()
+        self.context_pop()
+
+        self.start_subtest("FS_THR_ENABLE=1 + SIM_RC_FAIL=2 (low throttle) in ALT_HOLD")
+        self.context_push()
+        self.context_collect('STATUSTEXT')
+        self.set_parameter('FS_THR_ENABLE', 1)
+        self.wait_ready_to_arm()
+        self.dive(-5, mode='ALT_HOLD')
+
+        self.set_parameter('SIM_RC_FAIL', 2)
+        self.wait_statustext('RC Failsafe', check_context=True, timeout=10)
+
+        self.wait_and_maintain(
+            value_name="Climb rate under low-throttle failsafe",
+            target=0,
+            current_value_getter=get_climb,
+            accuracy=0.2,
+            minimum_duration=4,
+            timeout=15,
+        )
+
+        self.set_parameter('SIM_RC_FAIL', 0)
+        self.wait_statustext('Radio Failsafe Cleared', check_context=True, timeout=10)
+        self.disarm_vehicle()
+        self.context_pop()
+
+        self.start_subtest("FS_THR_ENABLE=1 + SIM_RC_FAIL=2 in MANUAL + recovery")
+        self.context_push()
+        self.context_collect('STATUSTEXT')
+        self.set_parameter('FS_THR_ENABLE', 1)
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.change_mode('MANUAL')
+
+        self.set_parameter('SIM_RC_FAIL', 2)
+        self.wait_statustext('RC Failsafe', check_context=True, timeout=10)
+
+        # Low-throttle failsafe frames must not drive thrusters in MANUAL
+        self.wait_and_maintain(
+            value_name="Neutral thrusters in MANUAL during low-throttle failsafe",
+            target=True,
+            current_value_getter=all_thrusters_neutral,
+            accuracy=0.5,
+            minimum_duration=2,
+            timeout=10,
+        )
+
+        # Recover RC and verify pilot throttle regains control
+        self.set_parameter('SIM_RC_FAIL', 0)
+        self.wait_statustext('Radio Failsafe Cleared', check_context=True, timeout=10)
+        self.set_rc(3, 1300)
+        self.wait_and_maintain(
+            value_name="Non-neutral thrusters after RC recovery",
+            target=False,
+            current_value_getter=all_thrusters_neutral,
+            accuracy=0.5,
+            timeout=5,
+        )
+        self.set_rc_default()
+        self.disarm_vehicle()
+        self.context_pop()
+
+        self.start_subtest("FS_THR_ENABLE=2 (SURFACE) + SIM_RC_FAIL=2 holds at surface")
+        self.context_push()
+        self.context_collect('STATUSTEXT')
+        self.set_parameter('FS_THR_ENABLE', 2)
+        self.wait_ready_to_arm()
+        self.dive(-5, mode='ALT_HOLD')
+
+        self.set_parameter('SIM_RC_FAIL', 2)
+        self.wait_statustext('RC Failsafe', check_context=True, timeout=10)
+        self.wait_mode('SURFACE', timeout=10)
+        # Reaches surface and hands over to ALT_HOLD; must stay near surface (not dive back down)
+        self.wait_mode('ALT_HOLD', timeout=30)
+        self.wait_and_maintain(
+            value_name="Climb rate at surface after SURFACE -> ALT_HOLD",
+            target=0,
+            current_value_getter=get_climb,
+            accuracy=0.2,
+            minimum_duration=4,
+            timeout=15,
+        )
+        alt = self.assert_receive_message('VFR_HUD', timeout=5).alt
+        if alt < -1.5:
+            raise NotAchievedException(f"Vehicle descended after surfacing (alt={alt:.2f}m)")
+
+        self.set_parameter('SIM_RC_FAIL', 0)
+        self.wait_statustext('Radio Failsafe Cleared', check_context=True, timeout=10)
+        self.disarm_vehicle()
+        self.context_pop()
+
+        self.start_subtest("FS_THR_ENABLE=2 (SURFACE) + SIM_RC_FAIL=1 neutralizes active sticks")
+        self.context_push()
+        self.context_collect('STATUSTEXT')
+        self.set_parameters({
+            'FS_THR_ENABLE': 2,
+            'FS_PILOT_INPUT': 0,
+        })
+        self.wait_ready_to_arm()
+        self.dive(-5, mode='ALT_HOLD')
+
+        self.set_rc(2, 1700)
+        self.set_rc(3, 1300)
+        self.delay_sim_time(1.5, reason="roll and descend before RC loss")
+
+        self.set_parameter('SIM_RC_FAIL', 1)
+        self.wait_statustext('RC Failsafe', check_context=True, timeout=10)
+        self.wait_mode('SURFACE', timeout=10)
+        self.wait_and_maintain(
+            value_name="Roll angle while surfacing (deg)",
+            target=0,
+            current_value_getter=get_roll_deg,
+            accuracy=3,
+            minimum_duration=1,
+            timeout=10,
+        )
+        self.wait_mode('ALT_HOLD', timeout=30)
+        self.wait_and_maintain(
+            value_name="Climb rate at surface after SIM_RC_FAIL=1",
+            target=0,
+            current_value_getter=get_climb,
+            accuracy=0.2,
+            minimum_duration=3,
+            timeout=15,
+        )
+
+        self.set_parameter('SIM_RC_FAIL', 0)
+        self.wait_statustext('Radio Failsafe Cleared', check_context=True, timeout=10)
+        self.set_rc_default()
+        self.disarm_vehicle()
+        self.context_pop()
+
     # Tests actions and logic behind the radio failsafe
     def ThrottleFailsafe(self):
         '''Test RC and RC Failsafe'''
@@ -2187,6 +2406,7 @@ return update, 100
             self.MANUAL_CONTROL,
             self.LostManualControl,
             self.ThrottleFailsafe,
+            self.RadioFailsafeNeutralControls,
             self.AltitudeHold,
             self.Surftrak,
             self.SimTerrainSurftrak,
