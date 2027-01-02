@@ -36,10 +36,12 @@ using namespace ESP32;
 extern const AP_HAL::HAL& hal;
 
 bool Scheduler::_initialized = true;
+volatile bool Scheduler::_hal_initialized = false;
 
 Scheduler::Scheduler()
 {
     _initialized = false;
+    _hal_initialized = false;
 }
 
 Scheduler::~Scheduler()
@@ -333,7 +335,7 @@ void IRAM_ATTR Scheduler::_timer_thread(void *arg)
 void IRAM_ATTR Scheduler::_rcout_thread(void* arg)
 {
     Scheduler *sched = (Scheduler *)arg;
-    while (!_initialized) {
+    while (!_hal_initialized) {
         sched->delay_microseconds(1000);
     }
 
@@ -381,7 +383,7 @@ void IRAM_ATTR Scheduler::_run_timers()
 void IRAM_ATTR Scheduler::_rcin_thread(void *arg)
 {
     Scheduler *sched = (Scheduler *)arg;
-    while (!_initialized) {
+    while (!_hal_initialized) {
         sched->delay_microseconds(20000);
     }
     hal.rcin->init();
@@ -424,7 +426,7 @@ void IRAM_ATTR Scheduler::_io_thread(void* arg)
 #endif
     mount_sdcard();
     Scheduler *sched = (Scheduler *)arg;
-    while (!sched->_initialized) {
+    while (!sched->_hal_initialized) {
         sched->delay_microseconds(1000);
     }
 #ifdef SCHEDDEBUG
@@ -455,7 +457,7 @@ void Scheduler::_storage_thread(void* arg)
     printf("%s:%d start \n", __PRETTY_FUNCTION__, __LINE__);
 #endif
     Scheduler *sched = (Scheduler *)arg;
-    while (!sched->_initialized) {
+    while (!sched->_hal_initialized) {
         sched->delay_microseconds(10000);
     }
 #ifdef SCHEDDEBUG
@@ -489,7 +491,7 @@ void IRAM_ATTR Scheduler::_uart_thread(void *arg)
     printf("%s:%d start \n", __PRETTY_FUNCTION__, __LINE__);
 #endif
     Scheduler *sched = (Scheduler *)arg;
-    while (!sched->_initialized) {
+    while (!sched->_hal_initialized) {
         sched->delay_microseconds(2000);
     }
 #ifdef SCHEDDEBUG
@@ -553,6 +555,7 @@ void IRAM_ATTR Scheduler::_main_thread(void *arg)
     hal.analogin->init();
 #endif
     hal.rcout->init();
+    _hal_initialized = true;
 
     sched->callbacks->setup();
 
@@ -572,8 +575,8 @@ void IRAM_ATTR Scheduler::_main_thread(void *arg)
         // run stats periodically
 #ifdef SCHEDDEBUG
         sched->print_stats();
-#endif
         sched->print_main_loop_rate();
+#endif
 
         if (ESP_OK != esp_task_wdt_reset()) {
             printf("esp_task_wdt_reset() failed\n");

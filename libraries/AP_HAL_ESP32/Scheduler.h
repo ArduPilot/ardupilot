@@ -107,6 +107,7 @@ private:
     uint8_t _num_io_procs;
 
     static bool _initialized;
+    static volatile bool _hal_initialized;
 
     tskTaskControlBlock* _main_task_handle;
     tskTaskControlBlock* _timer_task_handle;
