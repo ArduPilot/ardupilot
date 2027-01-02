@@ -202,7 +202,10 @@ a full UART will need to be used with its SERIALx_PROTOCOL set to "23".
 
 The MUPilot supports up to 14 PWM outputs. First first 8 outputs (labelled
 "M1 to M8") are controlled by a dedicated STM32F103 IO controller. These 8
-outputs support all PWM output formats, but not DShot.
+outputs support all PWM output formats. DShot can be enabled on them by
+setting [BRD_IO_DSHOT](https://ardupilot.org/copter/docs/parameters.html#brd-io-dshot-load-dshot-fw-on-io) to 1
+and rebooting, which loads the DShot firmware onto the IO controller.
+Doing so disables PPM, DSM, iBus, SUMD, SRXL and ST24 input on the IO controller's RC input pin. SBUS and FPort on that pin, and DSM receivers on the DSM port, continue to work.
 
 The remaining 6 outputs (labelled A1 to A6) are the "auxiliary"
 outputs. These are directly attached to the STM32F765 and support all
@@ -233,14 +236,14 @@ The output levels of the auxiliary outputs can be selected by switch to be eithe
 The board has two dedicated power monitor ports on 6 pin
 connectors. The correct battery setting parameters are dependent on
 the type of power brick which is connected. The first is analog only, the second may be either analog or I2C, depending on baseboard jumpers.
-In order to enable monitoring, the BATT_MONITOR or BATT2_MONIOT parameter must be set. By default BATT_MONITOR is set to "4" for the included power module.
+In order to enable monitoring, the BATT_MONITOR or BATT2_MONITOR parameter must be set. By default BATT_MONITOR is set to "4" for the included power module.
 
 Default params for the first monitor are set and are:
 
-BATT_VOLT_PIN=2
-BATT_CURR_PIN=1
-BATT_VOLT_MULT=18.0
-BATT_AMP_PERVLT=24.0
+- BATT_VOLT_PIN = 2
+- BATT_CURR_PIN = 1
+- BATT_VOLT_MULT = 18.0
+- BATT_AMP_PERVLT = 24.0
 
 ## Compass
 
@@ -270,7 +273,7 @@ The numbering of the GPIOs for PIN variables in ArduPilot is:
 - AUX5 54
 - AUX6 55
 
-## Analog inputs
+## Analog Inputs
 
 The MUPilot has 7 analog inputs
 

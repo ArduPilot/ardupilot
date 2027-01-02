@@ -1,6 +1,37 @@
 #pragma once
 
+#include <AP_HAL/AP_HAL_Boards.h>
 #include "AP_InertialSensor_config.h"
+
+#define INS_MAX_BACKENDS  2*INS_MAX_INSTANCES
+#define INS_MAX_NOTCHES 12
+#ifndef INS_VIBRATION_CHECK_INSTANCES
+  #if HAL_MEM_CLASS >= HAL_MEM_CLASS_300
+    #define INS_VIBRATION_CHECK_INSTANCES INS_MAX_INSTANCES
+  #else
+    #define INS_VIBRATION_CHECK_INSTANCES 1
+  #endif
+#endif
+// The maximum we need to store is gyro-rate / loop-rate, worst case ArduCopter with BMI088 is 2000/400
+#define INS_MAX_GYRO_WINDOW_SAMPLES 8
+
+#define DEFAULT_IMU_LOG_BAT_MASK 0
+
+
+#if AP_INERTIALSENSOR_HARMONICNOTCH_ENABLED
+#ifndef HAL_INS_NUM_HARMONIC_NOTCH_FILTERS
+#if HAL_PROGRAM_SIZE_LIMIT_KB > 1024
+# define HAL_INS_NUM_HARMONIC_NOTCH_FILTERS 3
+#else
+# define HAL_INS_NUM_HARMONIC_NOTCH_FILTERS 2
+#endif
+#endif
+#endif
+
+// time for the estimated gyro rates to converge
+#ifndef HAL_INS_CONVERGANCE_MS
+#define HAL_INS_CONVERGANCE_MS 30000
+#endif
 
 // Gyro and Accelerometer calibration criteria
 #define AP_INERTIAL_SENSOR_ACCEL_VIBE_FLOOR_FILT_HZ     5.0f    // accel vibration floor filter hz
@@ -168,7 +199,7 @@ public:
     bool has_fft_notch() const;
 #endif
 #endif
-    uint16_t get_raw_gyro_rate_hz(uint8_t instance) const { return _gyro_raw_sample_rates[_first_usable_gyro]; }
+    uint16_t get_raw_gyro_rate_hz(uint8_t instance) const { return (instance < _gyro_count) ? _gyro_raw_sample_rates[instance] : 0; }
     uint16_t get_raw_gyro_rate_hz() const { return get_raw_gyro_rate_hz(_first_usable_gyro); }
     bool set_gyro_window_size(uint16_t size);
     // get accel offsets in m/s/s
@@ -186,6 +217,14 @@ public:
     const Vector3f &get_imu_pos_offset(void) const {
         return _accel_pos(_first_usable_accel);
     }
+
+    // return the gyro bias limit (rad/s) for this IMU instance.
+    // The EKF clamps its gyro bias state to this value.
+    float get_gyro_bias_limit_rads(uint8_t instance) const;
+
+    // return the initial gyro bias 1-sigma uncertainty (deg/s) for this
+    // IMU instance, used to seed the EKF's gyro bias covariance.
+    float get_gyro_bias_init_dps(uint8_t instance) const;
 
     // return the temperature if supported. Zero is returned if no
     // temperature is available
@@ -364,7 +403,7 @@ public:
         // Parameters
         AP_Int16 _required_count;
         uint16_t _real_required_count;
-        AP_Int8 _sensor_mask;
+        AP_UInt8 _sensor_mask;
         AP_Int8 _batch_options_mask;
 
         // Parameters controlling pushing data to AP_Logger:
@@ -376,7 +415,7 @@ public:
         // will loop back around to the first sensor after about
         // twenty seconds.
         AP_Int16 samples_per_msg;
-        AP_Int8 push_interval_ms;
+        AP_UInt8 push_interval_ms;
 
         // end Parameters
 
@@ -501,7 +540,10 @@ private:
 
     // Logging function
     void Write_IMU_instance(const uint64_t time_us, const uint8_t imu_instance) const;
-    
+
+    // look up the backend that owns the given gyro instance, or nullptr
+    const AP_InertialSensor_Backend *_find_gyro_backend(uint8_t instance) const;
+
     // backend objects
     AP_InertialSensor_Backend *_backends[INS_MAX_BACKENDS];
 
@@ -567,8 +609,8 @@ private:
 
     // IDs to uniquely identify each sensor: shall remain
     // the same across reboots
-    AP_Int32 _accel_id_old_param[INS_MAX_INSTANCES-INS_AUX_INSTANCES];
-    AP_Int32 _gyro_id_old_param[INS_MAX_INSTANCES-INS_AUX_INSTANCES];
+    AP_UInt32 _accel_id_old_param[INS_MAX_INSTANCES-INS_AUX_INSTANCES];
+    AP_UInt32 _gyro_id_old_param[INS_MAX_INSTANCES-INS_AUX_INSTANCES];
 
     // accelerometer scaling and offsets
     AP_Vector3f _accel_scale_old_param[INS_MAX_INSTANCES-INS_AUX_INSTANCES];
@@ -641,13 +683,13 @@ private:
     INS_PARAM_WRAPPER(_use);
 
     // control enable of fast sampling
-    AP_Int8     _fast_sampling_mask;
+    AP_UInt8    _fast_sampling_mask;
 
     // control enable of fast sampling
-    AP_Int8     _fast_sampling_rate;
+    AP_UInt8    _fast_sampling_rate;
 
     // control enable of detected sensors
-    AP_Int8     _enable_mask;
+    AP_UInt8    _enable_mask;
     
     // board orientation from AHRS
     enum Rotation _board_orientation;
@@ -790,7 +832,7 @@ private:
     INS_PARAM_WRAPPER(caltemp_gyro);
     INS_PARAM_WRAPPER(tcal);
 
-    AP_Int32 tcal_options;
+    AP_UInt32 tcal_options;
     bool tcal_learning;
 #endif
 
@@ -801,7 +843,7 @@ private:
         POST_FILTER         = (1U<<2),
         PRE_AND_POST_FILTER = (1U<<3),
     };
-    AP_Int16 raw_logging_options;
+    AP_UInt16 raw_logging_options;
     bool raw_logging_option_set(RAW_LOGGING_OPTION option) const {
         return (raw_logging_options.get() & int32_t(option)) != 0;
     }
@@ -827,9 +869,15 @@ public:
     void update_backend_filters();
     // are rate loop samples enabled for this instance?
     bool is_rate_loop_gyro_enabled(uint8_t instance) const;
+    // gyro instance feeding the rate loop
+    uint8_t get_rate_loop_gyro_instance() const;
     // is dynamic fifo enabled for this instance
     bool is_dynamic_fifo_enabled(uint8_t instance) const;
     // endif AP_INERTIALSENSOR_FAST_SAMPLE_WINDOW_ENABLED
+
+    uint8_t get_first_onboard_imu_instance() const { return _first_onboard_imu_instance; }
+private:
+    uint8_t _first_onboard_imu_instance;
 };
 
 namespace AP {

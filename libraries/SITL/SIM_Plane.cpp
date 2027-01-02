@@ -38,6 +38,13 @@ Plane::Plane(const char *frame_str) :
         coefficient = default_coefficients;
     }
 
+    // Chosen to approximately match a historical (simpler) battery model
+    constexpr float default_battery_resistance_ohm = 0.0145f;
+    battery.setup(sitl->batt_capacity_ah,
+                  default_battery_resistance_ohm,
+                  sitl->batt_voltage,
+                  ambient_outside_temperature_degC());
+
     mass = 2.0f;
 
     /*
@@ -101,9 +108,6 @@ Plane::Plane(const char *frame_str) :
     if (strstr(frame_str, "-3d")) {
         aerobatic = true;
         thrust_scale *= 1.5;
-        // setup parameters for plane-3d
-        AP_Param::load_defaults_file("@ROMFS/models/plane.parm", false);
-        AP_Param::load_defaults_file("@ROMFS/models/plane-3d.parm", false);
     }
 #endif
 
@@ -125,16 +129,16 @@ void Plane::load_coeffs(const char *model_json)
         fname = strdup(model_json);
     } else {
         IGNORE_RETURN(asprintf(&fname, "@ROMFS/models/%s", model_json));
-        if (AP::FS().stat(model_json, &st) != 0) {
+        if (fname == nullptr || AP::FS().stat(fname, &st) != 0) {
             AP_HAL::panic("%s failed to load", model_json);
         }
     }
     if (fname == nullptr) {
         AP_HAL::panic("%s failed to load", model_json);
     }
-    AP_JSON::value *obj = AP_JSON::load_json(model_json);
+    AP_JSON::value *obj = AP_JSON::load_json(fname);
     if (obj == nullptr) {
-        AP_HAL::panic("%s failed to load", model_json);
+        AP_HAL::panic("%s failed to load", fname);
     }
 
     enum class VarType {
@@ -208,7 +212,8 @@ void Plane::load_coeffs(const char *model_json)
 
     delete obj;
 
-    ::printf("Loaded plane aero coefficients from %s\n", model_json);
+    ::printf("Loaded plane aero coefficients from %s\n", fname);
+    free(fname);
 }
 
 void Plane::parse_float(AP_JSON::value val, const char* label, float &param) {
@@ -262,6 +267,17 @@ float Plane::dragCoeff(float alpha) const
     const float c_lift_0 = coefficient.c_lift_0;
     const float c_lift_a0 = coefficient.c_lift_a;
     const float oswald = coefficient.oswald;
+
+    if (tailsitter && fabsf(alpha) > M_PI_2) {
+        /*
+          the induced drag term grows without bound with alpha, giving
+          a drag coefficient of over 20 in the reverse flow of a
+          tailsitter descending tail-first, which stops it descending
+          without cutting its throttle.  Treat reverse flow as forward
+          flow at the mirrored angle of attack
+         */
+        alpha = copysignf(M_PI - fabsf(alpha), alpha);
+    }
     
 	double AR = pow(b,2)/s;
 	double c_drag_a = c_drag_p + pow(c_lift_0+c_lift_a0*alpha,2)/(M_PI*oswald*AR);
@@ -273,6 +289,7 @@ float Plane::dragCoeff(float alpha) const
 Vector3f Plane::getTorque(float inputAileron, float inputElevator, float inputRudder, float inputThrust, const Vector3f &force) const
 {
     float alpha = angle_of_attack;
+    float sideslip = beta;
 
 	//calculate aerodynamic torque
     float effective_airspeed = airspeed;
@@ -281,10 +298,16 @@ Vector3f Plane::getTorque(float inputAileron, float inputElevator, float inputRu
         /*
           tailsitters get airspeed from prop-wash
          */
-        effective_airspeed += inputThrust * 20;
+        const float propwash = inputThrust * 20;
+        effective_airspeed += propwash;
 
         // reduce effective angle of attack as thrust increases
         alpha *= constrain_float(1 - inputThrust, 0, 1);
+
+        // sideslip is relative to the prop-wash along the body x
+        // axis, otherwise it is arbitrary at low airspeed and the
+        // resulting moments overwhelm the control surfaces in hover
+        sideslip = atan2f(velocity_air_bf.y, velocity_air_bf.x + propwash);
     }
     
     const float s = coefficient.s;
@@ -325,9 +348,9 @@ Vector3f Plane::getTorque(float inputAileron, float inputElevator, float inputRu
 	}
 	else
 	{
-		la = qbar*b*(c_l_0 + c_l_b*beta + c_l_p*b*p/(2*effective_airspeed) + c_l_r*b*r/(2*effective_airspeed) + c_l_deltaa*inputAileron + c_l_deltar*inputRudder);
+		la = qbar*b*(c_l_0 + c_l_b*sideslip + c_l_p*b*p/(2*effective_airspeed) + c_l_r*b*r/(2*effective_airspeed) + c_l_deltaa*inputAileron + c_l_deltar*inputRudder);
 		ma = qbar*c*(c_m_0 + c_m_a*alpha + c_m_q*c*q/(2*effective_airspeed) + c_m_deltae*inputElevator);
-		na = qbar*b*(c_n_0 + c_n_b*beta + c_n_p*b*p/(2*effective_airspeed) + c_n_r*b*r/(2*effective_airspeed) + c_n_deltaa*inputAileron + c_n_deltar*inputRudder);
+		na = qbar*b*(c_n_0 + c_n_b*sideslip + c_n_p*b*p/(2*effective_airspeed) + c_n_r*b*r/(2*effective_airspeed) + c_n_deltaa*inputAileron + c_n_deltar*inputRudder);
 	}
 
 
@@ -447,6 +470,10 @@ void Plane::calculate_forces(const struct sitl_input &input, Vector3f &rot_accel
 
     if (ice_engine) {
         thrust = icengine.update(input);
+    } else {
+        if (battery_is_empty()) {
+            thrust = 0.0f;
+        }
     }
 
     // calculate angle of attack
@@ -516,11 +543,7 @@ void Plane::update(const struct sitl_input &input)
     update_wind(input);
     
     calculate_forces(input, rot_accel);
-
-    float throttle = reverse_thrust ? filtered_servo_angle(input, 2) : filtered_servo_range(input, 2);
-    battery_voltage = sitl->batt_voltage - 0.7*throttle;
-    battery_current = (battery_voltage/sitl->batt_voltage)*50.0f*sq(throttle);
-
+    update_battery(input);
     update_dynamics(rot_accel);
 
     /*
@@ -542,4 +565,14 @@ void Plane::update(const struct sitl_input &input)
 
     // update magnetic field
     update_mag_field_bf();
+}
+
+void Plane::update_battery(const struct sitl_input &input) {
+    battery.maybe_reset(sitl->batt_voltage, sitl->batt_capacity_ah);
+
+    float throttle = reverse_thrust ? filtered_servo_angle(input, 2) : filtered_servo_range(input, 2);
+    battery_current = 50.0f * sq(throttle);
+    battery.consume_energy(battery_current, AP_HAL::micros64());
+    battery_voltage = battery.get_voltage();
+    battery_temperature_degC = battery.get_temperature_degC();
 }

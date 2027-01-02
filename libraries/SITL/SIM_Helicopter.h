@@ -40,7 +40,7 @@ public:
 protected:
 
     void update_rotor_dynamics(Vector3f gyros, Vector2f ctrl_pos, Vector2f &tpp_angle, float dt);
-    float update_rpm(float curr_rpm, float throttle, float &engine_torque, float collective, float dt);
+    float update_rpm(float curr_rpm, float throttle, float &engine_torque, float &engine_rpm, float collective, float dt);
 
     // buffers to provide time delay
     struct servos_stored {
@@ -55,6 +55,14 @@ protected:
     ObjectBuffer<servos_stored> *servos_stored_buffer;
     void push_to_buffer(const uint16_t servos_input[16]);
     void pull_from_buffer(uint16_t servos_delayed[6]);
+
+    // Structure to hold the engine results of each step
+    struct EngineOutput {
+        float omega_next;    // Engine speed for the next step [rad/s]
+        float torque_brake;  // Net usable torque [N*m]
+    };
+
+    EngineOutput two_stroke_step(float u, float omega, float T_load, float dt);
 
 
 private:
@@ -80,12 +88,23 @@ private:
     uint8_t _time_delay;
     enum frame_types {
         HELI_FRAME_CONVENTIONAL,
+        HELI_FRAME_CONVENTIONAL_DDVPTAIL,
+        HELI_FRAME_CONVENTIONAL_DDFPTAIL,
         HELI_FRAME_DUAL,
         HELI_FRAME_COMPOUND,
         HELI_FRAME_BLADE360,
     } frame_type = HELI_FRAME_CONVENTIONAL;
     bool gas_heli = false;
     float nominal_rpm;
+
+    // sets power consumption of the helicopter in watts while rotors turning
+    float power_consumption_watts;
+    // battery resistance reference value in Ohms
+    float default_battery_resistance_ohm = 0.01;
+    void update_battery() override;
+    bool battery_is_empty() { return battery_voltage < 0.5f; };
+    
+    float _engine_rpm;
 };
 
 } // namespace SITL

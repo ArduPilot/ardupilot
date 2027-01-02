@@ -133,7 +133,9 @@ PA8  TIM1_CH1  TIM1 GPIO(77) LOW ALARM
 PC13 VBUS INPUT OPENDRAIN
 
 # default to all pins low to avoid ESD issues
-DEFAULTGPIO OUTPUT LOW PULLDOWN
+# disabled as it has no effect after the MCU line. Moving it before MCU would
+# change the state of all unlisted pins, so must be tested on hardware
+#DEFAULTGPIO OUTPUT LOW PULLDOWN
 
 #################################################
 ###                 DEVICES                   ###
@@ -178,7 +180,6 @@ define BOARD_RSSI_ANA_PIN 10
 
 # probe the i2c bus for all possible
 # external compass types
-define ALLOW_ARM_NO_COMPASS
 define AP_COMPASS_PROBING_ENABLED 1
 define HAL_I2C_INTERNAL_MASK 0
 define HAL_COMPASS_AUTO_ROT_DEFAULT 2

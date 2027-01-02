@@ -19,83 +19,124 @@ The script adds the following parameters to control it's behaviour. It uses
 the existing FOLL parameters that are used for the Copter FOLLOW mode. In addition
 the following "FOLLP" parameters are added.
 
-## FOLLP_FAIL_MODE
+### FOLLP_FAIL_MODE
 
 This is the mode the plane will change to if following fails. Failure happens
 if the following plane loses telemetry from the target, or the distance exceeds
-FOLL_DIST_MAX.
+FOLL_DIST_MAX, for longer than FOLLP_TIMEOUT. Following is then switched off, and
+does not resume if the target comes back: switch following off and on again.
 
-## FOLLP_EXIT_MODE
+If the plane refuses this mode, or the value is GUIDED or not a flight mode, it changes
+to RTL instead. A mode that is refused or does not exist is reported with the message
+"PFollow: FOLLP_FAIL_MODE (value) failed, trying RTL".
 
-The flight mode the plane will switch to if it exits following.
+If there has been no target since following was switched on, there is none to lose:
+the plane stays in GUIDED until the script finds the target.
 
-## FOLLP_ACT_FN
+### FOLLP_EXIT_MODE
+
+The flight mode the plane will switch to when following is switched off. It is only
+used while follow still has the GUIDED mode it was switched on in: if the pilot, the
+ground station, a failsafe or a fence has changed the mode since, that mode is kept.
+
+If the plane cannot change to this mode, because the value is not a flight mode or the
+plane refuses it, following is still switched off but the plane stays in GUIDED. The
+script then sends the message "PFollow: FOLLP_EXIT_MODE (value) failed, still GUIDED":
+select another mode.
+
+### FOLLP_ACT_FN
 
 The scripting action that will trigger the plane to start following. When this
 happens the plane will switch to GUIDED mode and the script will use guided mode
 commands to steer the plane towards the target.
 
-## FOLLP_TIMEOUT
+Following stops when the plane leaves that GUIDED mode, whether the pilot, the ground
+station, a failsafe or a fence changed the mode. The script sends the message "PFollow:
+paused, switch off and on to resume", and does not steer the plane again if it returns
+to GUIDED: switch following off and on again to resume.
+
+A fence breach with FENCE_ACTION 6 or 7 (GUIDED) does not stop following, because the
+plane is in GUIDED already. Use FENCE_ACTION 1 (RTL) if the fence has to stop it. With
+FENCE_ACTION 7 the throttle follows the pilot's stick from the breach until the plane leaves
+GUIDED: with the stick at idle the plane descends to the ground, although it is still following.
+
+Following cannot be switched on while the plane is in GUIDED because of a fence breach
+(FENCE_ACTION 6 or 7). Once the plane is back inside the fence, select another mode and
+then switch following on. Always select the other mode first: if the plane was already in
+GUIDED before the breach, following is refused only until the breach clears. It can then be
+switched on while the plane is still flying to the fence's return point and, with
+FENCE_ACTION 7, while the throttle still follows the pilot's stick.
+
+### FOLLP_TIMEOUT
 
 If the target is lost, this is the timeout to wait to re-aquire the target before
-triggering FOLLP_FAIL_MODE
+triggering FOLLP_FAIL_MODE. A target that stops transmitting only counts as lost after
+FOLL_TIMEOUT (3 seconds by default), so with the defaults the plane changes to
+FOLLP_FAIL_MODE about 13 seconds after the target's last position message.
 
-## FOLLP_OVRSHT_DEG
+During the wait the plane keeps the airspeed and altitude it was last sent and, after
+2 seconds, flies the target's last heading. It does not slow down, so with a long timeout
+it can overtake a target that has gone silent ahead of it.
+
+### FOLLP_OVRSHT_DEG
 
 This is for the heuristic that uses the difference between the target vehicle heading
 and the follow vehicle heading to determine if the vehicle has overshot and should slow
 down and turn around. 75 degrees is a good start but tune for your circumstances.
 
-## FOLLP_TURN_DEG
+### FOLLP_TURN_DEG
 
 This is for the heuristic that uses the difference between the target vehicle heading
 and the follow vehicle heading to determine if the target vehicle is executing a turn.
 15 degrees is a good start but tune for your circumstances.
 
-## FOLLP_DIST_CLOSE
+### FOLLP_DIST_CLOSE
 
 One of the most important heuristics the follow logic uses to match the heading and speed
 of the target plane is to trigger different behavior when the target location is "close".
 How close is determined by this value, likely a larger number makes more sense for larger
 and faster vehicles and lower values for smaller and slower vehicles. Tune for your circumstances.
 
-## FOLLP_ALT_OVR
+A target more than 4 times this distance away is too far for its heading and roll to matter,
+so the follow vehicle steers at the offset position and ignores them.
+
+### FOLLP_ALT_OVR
 
 The follow logic can have the follow vehicle track the altitude of the target, but setting a value
 in FOLLP_ALT_OVR allows the follow vehicle to follow at a fixed altitude regardless of the altitude
 of the target. The FOLLP_ALT_OVR is in meters in FOLL_ALT_TYPE frame.
 
-## FOLLP_D_P
+### FOLLP_D_P
 
 The follow logic uses two PID controllers for controlling speed, the first uses distance (D)
 as the error. This is the P gain for the "D" PID controller.
 
-## FOLLP_D_I
+### FOLLP_D_I
 
 The follow logic uses two PID controllers for controlling speed, the first uses distance (D)
 as the error. This is the I gain for the "D" PID controller.
 
-## FOLLP_D_D
+### FOLLP_D_D
 
 The follow logic uses two PID controllers for controlling speed, the first uses distance (D)
 as the error. This is the D gain for the "D" PID controller.
 
-## FOLLP_V_P
+### FOLLP_V_P
 
 The follow logic uses two PID controllers for controlling speed, the first uses velocity (V)
 as the error. This is the P gain for the "V" PID controller.
 
-## FOLLP_V_I
+### FOLLP_V_I
 
 The follow logic uses two PID controllers for controlling speed, the first uses distance (V)
 as the error. This is the I gain for the "V" PID controller.
 
-## FOLLP_V_D
+### FOLLP_V_D
 
 The follow logic uses two PID controllers for controlling speed, the first uses distance (V)
 as the error. This is the D gain for the "V" PID controller.
 
-## FOLLP_LKAHD
+### FOLLP_LKAHD
 
 Time to "lookahead" when calculating distance errors.
 

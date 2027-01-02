@@ -62,6 +62,7 @@ private:
 
     uint32_t descent_established_time_ms; // milliseconds
     uint32_t place_start_time_ms; // milliseconds
+    uint32_t release_time_ms; // milliseconds
     float descent_thrust_level;
     float descent_start_altitude_m;
     float descent_speed_ms;
@@ -168,7 +169,8 @@ public:
     virtual bool requires_terrain_failsafe() const { return false; }
 
     // functions for reporting to GCS
-    virtual bool get_wp(Location &loc) const { return false; };
+    virtual bool get_nav_target(NavTarget &target) const { return false; }
+    bool get_wp(Location &loc) const;
     virtual float wp_bearing_deg() const { return 0; }
     virtual float wp_distance_m() const { return 0.0f; }
     virtual float crosstrack_error_m() const { return 0.0f;}
@@ -261,6 +263,11 @@ protected:
         Flying
     };
     AltHoldModeState get_alt_hold_state_D_ms(float target_climb_rate_ms);
+
+    // Fills target from wp_nav, for the modes that navigate using it.
+    // oa_destination selects the object-avoidance-adjusted destination.
+    // Returns false if wp_nav holds no valid destination.
+    bool get_wpnav_target(NavTarget &target, bool oa_destination) const;
 
     // convenience references to avoid code churn in conversion:
     Parameters &g;
@@ -405,8 +412,8 @@ public:
     // Returns the throttle level to maintain altitude (excluding takeoff boost).
     float get_non_takeoff_throttle() const;
 
-    // Updates simple/super-simple heading reference based on current yaw and mode.
-    void update_simple_mode();
+    // Rotates roll/pitch pilot input if simple or super simple mode is active.
+    void apply_simple_mode(float &roll, float &pitch) const;
 
     // Requests a mode change with the specified reason; returns true if accepted.
     bool set_mode(Mode::Number mode, ModeReason reason);
@@ -528,6 +535,7 @@ private:
 
 };
 
+#if MODE_AUTO_ENABLED
 class ModeAuto : public Mode {
 
 public:
@@ -545,7 +553,7 @@ public:
     bool has_manual_throttle() const override { return false; }
     bool allows_arming(AP_Arming::Method method) const override;
     bool is_autopilot() const override { return true; }
-    bool in_guided_mode() const override { return _mode == SubMode::NAVGUIDED || _mode == SubMode::NAV_SCRIPT_TIME; }
+    bool in_guided_mode() const override { return _mode == SubMode::NAV_GUIDED || _mode == SubMode::NAV_SCRIPT_TIME; }
 #if FRAME_CONFIG == HELI_FRAME
     bool allows_inverted() const override { return true; };
 #endif
@@ -561,13 +569,14 @@ public:
 
     // Auto modes
     enum class SubMode : uint8_t {
+        STARTING,       // initial submode; holds position until the mission dispatches the first navigation submode
         TAKEOFF,
         WP,
         LAND,
         RTL,
         CIRCLE_MOVE_TO_EDGE,
         CIRCLE,
-        NAVGUIDED,
+        NAV_GUIDED,
         LOITER,
         LOITER_TO_ALT,
 #if AP_MISSION_NAV_PAYLOAD_PLACE_ENABLED && AC_PAYLOAD_PLACE_ENABLED
@@ -577,22 +586,13 @@ public:
         NAV_ATTITUDE_TIME,
     };
 
-    // set submode.  returns true on success, false on failure
+    // set the auto submode (rechecks the EKF failsafe when leaving NAV_ATTITUDE_TIME)
     void set_submode(SubMode new_submode);
 
     // pause continue in auto mode
     bool pause() override;
     bool resume() override;
     bool paused() const;
-
-    bool loiter_start();
-    void rtl_start();
-    void takeoff_start(const Location& dest_loc);
-    bool wp_start(const Location& dest_loc);
-    void land_start();
-    void circle_movetoedge_start(const Location &circle_center, float radius_m, bool ccw_turn);
-    void circle_start();
-    void nav_guided_start();
 
     bool is_landing() const override;
 
@@ -604,8 +604,6 @@ public:
     bool set_speed_down_ms(float speed_down_ms) override;
 
     bool requires_terrain_failsafe() const override { return true; }
-
-    void payload_place_start();
 
     // for GCS_MAVLink to call:
     bool do_guided(const AP_Mission::Mission_Command& cmd);
@@ -647,7 +645,7 @@ protected:
     float wp_distance_m() const override;
     float wp_bearing_deg() const override;
     float crosstrack_error_m() const override { return wp_nav->crosstrack_error_m();}
-    bool get_wp(Location &loc) const override;
+    bool get_nav_target(NavTarget &target) const override;
 
 private:
 
@@ -668,22 +666,29 @@ private:
 
     bool check_for_mission_change();    // detect external changes to mission
 
+    bool loiter_start();
+    void rtl_start();
+    void takeoff_start(const Location& dest_loc);
+    bool wp_start(const Location& dest_loc, float arc_rad = 0.0f);
+    void land_start();
+    void circle_movetoedge_start(const Location &circle_center, float radius_m);
+    void circle_start();
+    void nav_guided_start();
+
     void takeoff_run();
     void wp_run();
     void land_run();
     void rtl_run();
-    void circle_run();
     void nav_guided_run();
     void loiter_run();
     void loiter_to_alt_run();
     void nav_attitude_time_run();
 
-    // return the Location portion of a command.  If the command's lat and lon and/or alt are zero the default_loc's lat,lon and/or alt are returned instead
-    Location loc_from_cmd(const AP_Mission::Mission_Command& cmd, const Location& default_loc) const;
+    // get the Location portion of a command.  If the command's lat and lon and/or alt are zero the default_loc's lat,lon and/or alt are returned instead
+    // returns false if the location cannot be determined which only happens if the terrain data is unavailable
+    bool get_loc_from_cmd(const AP_Mission::Mission_Command& cmd, const Location& default_loc, Location& loc) const WARN_IF_UNUSED;
 
-    SubMode _mode = SubMode::TAKEOFF;   // controls which auto controller is run
-
-    bool shift_alt_to_current_alt(Location& target_loc) const;
+    SubMode _mode = SubMode::STARTING;   // controls which auto controller is run
 
     // subtract position controller offsets from target location
     // should be used when the location will be used as a target for the position controller
@@ -693,12 +698,12 @@ private:
     void do_nav_wp(const AP_Mission::Mission_Command& cmd);
     bool set_next_wp(const AP_Mission::Mission_Command& current_cmd, const Location &default_loc);
     void do_land(const AP_Mission::Mission_Command& cmd);
-    void do_loiter_unlimited(const AP_Mission::Mission_Command& cmd);
+    bool do_loiter_unlimited(const AP_Mission::Mission_Command& cmd);
     void do_circle(const AP_Mission::Mission_Command& cmd);
     void do_loiter_time(const AP_Mission::Mission_Command& cmd);
     void do_loiter_to_alt(const AP_Mission::Mission_Command& cmd);
     void do_spline_wp(const AP_Mission::Mission_Command& cmd);
-    void get_spline_from_cmd(const AP_Mission::Mission_Command& cmd, const Location& default_loc, Location& dest_loc, Location& next_dest_loc, bool& next_dest_loc_is_spline);
+    bool get_spline_from_cmd(const AP_Mission::Mission_Command& cmd, const Location& default_loc, Location& dest_loc, Location& next_dest_loc, bool& next_dest_loc_is_spline);
 #if AC_NAV_GUIDED
     void do_nav_guided_enable(const AP_Mission::Mission_Command& cmd);
     void do_guided_limits(const AP_Mission::Mission_Command& cmd);
@@ -719,7 +724,7 @@ private:
 #endif
     void do_payload_place(const AP_Mission::Mission_Command& cmd);
     void do_RTL(void);
-#if AP_SCRIPTING_ENABLED
+#if AP_EXTERNAL_BINDING_ENABLED
     void do_nav_script_time(const AP_Mission::Mission_Command& cmd);
 #endif
     void do_nav_attitude_time(const AP_Mission::Mission_Command& cmd);
@@ -741,7 +746,7 @@ private:
     bool verify_nav_guided_enable(const AP_Mission::Mission_Command& cmd);
 #endif
     bool verify_nav_delay(const AP_Mission::Mission_Command& cmd);
-#if AP_SCRIPTING_ENABLED
+#if AP_EXTERNAL_BINDING_ENABLED
     bool verify_nav_script_time();
 #endif
     bool verify_nav_attitude_time(const AP_Mission::Mission_Command& cmd);
@@ -767,18 +772,21 @@ private:
     uint32_t condition_start;
 
     // Land within Auto state
-    enum class State {
+    enum class LandState {
         FlyToLocation = 0,
         Descending = 1
     };
-    State state = State::FlyToLocation;
+    LandState land_state = LandState::FlyToLocation;
 
     bool waiting_to_start;  // true if waiting for vehicle to be armed or EKF origin before starting mission
 
     // True if we have entered AUTO to perform a DO_LAND_START landing sequence and we should report as AUTO RTL mode
     bool auto_RTL;
 
-#if AP_SCRIPTING_ENABLED
+    // True while an Auto RTL request is repositioning the mission, used to reject nested Auto RTL requests
+    bool auto_RTL_request_active;
+
+#if AP_EXTERNAL_BINDING_ENABLED
     // nav_script_time command variables
     struct {
         bool done;          // true once lua script indicates it has completed
@@ -809,8 +817,16 @@ private:
         float down;   // desired speed downwards in m/s. 0 if unset
     } desired_speed_override_ms;
 
-    float circle_last_num_complete;
+    // LOITER_TURNS state
+    struct {
+        float turns_signed;         // signed number of turns for the active LOITER_TURNS orbit (sign selects direction)
+        float radius_m;             // commanded LOITER_TURNS radius (0 = panorama; circle_nav's get_radius_m() falls back to the parameter so cannot express zero)
+        uint16_t turns_reported;    // number of whole orbit turns already announced to the GCS
+        uint32_t panorama_start_ms; // time the radius-0 panorama started
+        float panorama_rate_rads;   // yaw rate the radius-0 panorama was commanded at
+    } circle;
 };
+#endif  // MODE_AUTO_ENABLED
 
 #if AUTOTUNE_ENABLED
 /*
@@ -957,8 +973,8 @@ private:
 class ModeFlip : public Mode {
 
 public:
-    // inherit constructor
-    using Mode::Mode;
+    // need a constructor
+    ModeFlip(void);
     Number mode_number() const override { return Number::FLIP; }
 
     bool init(bool ignore_checks) override;
@@ -970,6 +986,10 @@ public:
     bool is_autopilot() const override { return false; }
     bool crash_check_enabled() const override { return false; }
 
+    void abandon_flip();
+
+    static const struct AP_Param::GroupInfo var_info[];
+
 protected:
 
     const char *name() const override { return "Flip"; }
@@ -977,7 +997,6 @@ protected:
 
 private:
 
-    // Flip
     Vector3f orig_attitude_euler_rad;   // original vehicle attitude before flip
 
     enum class FlipState : uint8_t {
@@ -988,11 +1007,15 @@ private:
         Recover,
         Abandon
     };
+    bool abandon_requested;
     FlipState _state;                   // current state of flip
     Mode::Number  orig_control_mode;    // flight mode when flip was initiated
-    uint32_t start_time_ms;             // time since flip began
+    uint32_t start_time_ms;
     int8_t roll_dir;                    // roll direction (-1 = roll left, 1 = roll right)
     int8_t pitch_dir;                   // pitch direction (-1 = pitch forward, 1 = pitch back)
+    AP_Float flip_rate_dps;              // rotational rate during flip
+
+    bool input_is_high_magnitude(RC_Channel &input) const;
 };
 
 
@@ -1124,7 +1147,7 @@ public:
     void hold_position();
     bool set_pos_NED_m(const Vector3p& pos_ned_m, bool use_yaw = false, float yaw_rad = 0.0, bool use_yaw_rate = false, float yaw_rate_rads = 0.0, bool yaw_relative = false, bool is_terrain_alt = false);
     bool set_destination(const Location& dest_loc, bool use_yaw = false, float yaw_rad = 0.0, bool use_yaw_rate = false, float yaw_rate_rads = 0.0, bool yaw_relative = false);
-    bool get_wp(Location &loc) const override;
+    bool get_nav_target(NavTarget &target) const override;
     void set_accel_NED_mss(const Vector3f& accel_ned_mss, bool use_yaw = false, float yaw_rad = 0.0, bool use_yaw_rate = false, float yaw_rate_rads = 0.0, bool yaw_relative = false, bool log_request = true);
     void set_vel_NED_ms(const Vector3f& vel_ned_ms, bool use_yaw = false, float yaw_rad = 0.0, bool use_yaw_rate = false, float yaw_rate_rads = 0.0, bool yaw_relative = false, bool log_request = true);
     void set_vel_accel_NED_m(const Vector3f& vel_ned_ms, const Vector3f& accel_ned_mss, bool use_yaw = false, float yaw_rad = 0.0, bool use_yaw_rate = false, float yaw_rate_rads = 0.0, bool yaw_relative = false, bool log_request = true);
@@ -1229,6 +1252,10 @@ private:
     void posvelaccel_control_run();
     void set_yaw_state_rad(bool use_yaw, float yaw_rad, bool use_yaw_rate, float yaw_rate_rads, bool relative_angle);
 
+    // returns the Pos and PosVelAccel position target as a Location.
+    // Returns false if there is no EKF origin to convert it with.
+    bool get_target_pos_loc(Location &loc) const;
+
     // controls which controller is run (pos or vel):
     SubMode guided_mode = SubMode::TakeOff;
      // used to send one time notification to ground station:
@@ -1239,7 +1266,7 @@ private:
     bool _paused;
 };
 
-#if AP_SCRIPTING_ENABLED
+#if AP_EXTERNAL_BINDING_ENABLED
 // Mode which behaves as guided with custom mode number and name
 class ModeGuidedCustom : public ModeGuided {
 public:
@@ -1314,6 +1341,7 @@ public:
     bool controlling_position() const { return control_position; }
 
     void set_land_pause(bool new_value) { land_pause = new_value; }
+    bool use_pilot_yaw() const override;
 
     // parameter accessors
     float get_land_speed_ms() const { return land_speed_ms.get(); }
@@ -1518,7 +1546,7 @@ public:
 #endif
 
     // for reporting to GCS
-    bool get_wp(Location &loc) const override;
+    bool get_nav_target(NavTarget &target) const override;
 
     bool use_pilot_yaw() const override;
 
@@ -1530,15 +1558,16 @@ public:
     enum class SubMode : uint8_t {
         STARTING,
         INITIAL_CLIMB,
-        RETURN_HOME,
-        LOITER_AT_HOME,
+        FLY_TO_RETURN_POINT,
+        HOLD_AT_RETURN_POINT,
         FINAL_DESCENT,
         LAND
     };
-    SubMode state() { return _state; }
 
-    // this should probably not be exposed
-    bool state_complete() const { return _state_complete; }
+    // true once RTL has completed its final stage: the final descent has reached
+    // RTL_ALT_FINAL, or the vehicle has landed and spooled to ground idle;
+    // used by ModeAuto::verify_RTL
+    bool is_complete() const;
 
     virtual bool is_landing() const override;
 
@@ -1582,11 +1611,18 @@ protected:
 
 private:
 
+    // advance_state - move to the next stage when the current one is complete
+    void advance_state();
+
+    // set_submode - performs all normal stage changes; sets _state, clears _state_complete and runs the stage's entry init
+    void set_submode(SubMode submode);
+
     void climb_start();
-    void return_start();
+    bool return_start();
+    bool run_wp_controllers();
     void climb_return_run();
-    void loiterathome_start();
-    void loiterathome_run();
+    void hold_at_return_point_start();
+    void hold_at_return_point_run();
     void build_path();
     void compute_return_target();
 
@@ -1596,7 +1632,7 @@ private:
     AP_Float alt_final_m;
     AP_Float climb_min_m;
 
-    SubMode _state = SubMode::INITIAL_CLIMB;  // records state of rtl (initial climb, returning home, etc)
+    SubMode _state = SubMode::STARTING;
     bool _state_complete = false; // set to true if the current state is completed
 
     struct {
@@ -1614,8 +1650,8 @@ private:
         TERRAINDATABASE = 2
     };
 
-    // Loiter timer - Records how long we have been in loiter
-    uint32_t _loiter_start_time;
+    // time the current stage was entered (set by set_submode); used by the hold timer
+    uint32_t _stage_start_ms;
 
     bool terrain_following_allowed;
 
@@ -1668,18 +1704,18 @@ protected:
     const char *name4() const override { return "SRTL"; }
 
     // for reporting to GCS
-    bool get_wp(Location &loc) const override;
+    bool get_nav_target(NavTarget &target) const override;
     float wp_distance_m() const override;
     float wp_bearing_deg() const override;
     float crosstrack_error_m() const override { return wp_nav->crosstrack_error_m();}
 
 private:
 
+    void set_submode(SubMode submode);
     void wait_cleanup_run();
     void path_follow_run();
     void pre_land_position_run();
-    void land();
-    SubMode smart_rtl_state = SubMode::PATH_FOLLOW;
+    SubMode smart_rtl_state = SubMode::WAIT_FOR_PATH_CLEANUP;
 
     // keep track of how long we have failed to get another return
     // point while following our path home.  If we take too long we
@@ -1964,7 +2000,7 @@ public:
     bool allows_arming(AP_Arming::Method method) const override { return false; }
     bool is_autopilot() const override { return true; }
 
-    bool set_velocity_NEU_ms(const Vector3f& velocity_neu_cms);
+    bool set_velocity_NEU_ms(const Vector3f& velocity_neu_ms);
 
 protected:
 
@@ -1977,12 +2013,12 @@ private:
 #endif  // AP_ADSB_AVOIDANCE_ENABLED
 
 #if MODE_FOLLOW_ENABLED
-class ModeFollow : public ModeGuided {
+class ModeFollow : public Mode {
 
 public:
 
     // inherit constructor
-    using ModeGuided::Mode;
+    using Mode::Mode;
     Number mode_number() const override { return Number::FOLLOW; }
 
     bool init(bool ignore_checks) override;
@@ -1997,15 +2033,25 @@ public:
     // Return true if this mode is enabled, used by MAVLink available modes
     bool enabled() const override;
 
+#if AP_COPTER_ADVANCED_FAILSAFE_ENABLED
+    // Return the type of this mode for use by advanced failsafe
+    AP_AdvancedFailsafe_Copter::control_mode afs_mode() const override { return AP_AdvancedFailsafe_Copter::control_mode::AFS_AUTO; }
+#endif
+
+    bool set_speed_NE_ms(float speed_ne_ms) override;
+    bool set_speed_up_ms(float speed_up_ms) override;
+    bool set_speed_down_ms(float speed_down_ms) override;
+
 protected:
 
     const char *name() const override { return "Follow"; }
     const char *name4() const override { return "FOLL"; }
 
     // for reporting to GCS
-    bool get_wp(Location &loc) const override;
+    bool get_nav_target(NavTarget &target) const override;
     float  wp_distance_m() const override;
     float wp_bearing_deg() const override;
+    float crosstrack_error_m() const override { return pos_control->crosstrack_error_m(); }
 
     uint32_t last_log_ms;   // system time of last time desired velocity was logging
 };

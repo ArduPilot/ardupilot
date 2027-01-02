@@ -13,14 +13,14 @@
 
 ### Sensors
 
-- Invensense IIM-42653 Industrial IMU with heater resistor
+- Invensense IIM-42653 (hwrev 0) or ST LSM6DSV32X (hwrev 1) IMU with heater resistor
 - Bosch BMP390 Barometer
 - ST IIS2MDC Magnetometer
 
 ### Power
 
 - 5.5V - 54V (2S - 12S) input
-- 12V, 2A output
+- 12V, 2A output (POWER AUX; on by default, optionally switchable via RELAY1)
 - 5V, 2A output. 300ma for main system, 200ma for heater
 
 ### Interfaces
@@ -234,17 +234,34 @@ The default battery parameters are:
 
 This autopilot has a built-in compass. The compass is the IIS2MDC
 
+## External IMU
+
+An ADIS16507, such as the ARK ADIS16507, connects to the SPI port. Set INS_ENABLE_MASK to 7 to use it. The mask's bits follow the IMU probe list, not the IMUs found. Bits 0 and 1 are the two internal IMU variants, and bit 2 is the ADIS16507, so the default of 3 skips its probe.
+
 ## OSD Support
 
 This flight controller has an MSP-DisplayPort output on a 6-pin DJI-compatible JST SH.
 
-## Motor Output
+An analog OSD that speaks the MAX7456 protocol, such as the ARK OSD, connects to the SPI port. Set OSD_TYPE to 1 to use it. To keep MSP DisplayPort on SERIAL2 as well, set OSD_TYPE2 to 5.
+
+An OSD that takes MSP DisplayPort, such as the ARK OSD, can instead connect to the TELEM port. Set SERIAL1_PROTOCOL to 42 and SERIAL1_BAUD to 115, and leave OSD_TYPE at 5.
+
+## PWM Output
 
 All outputs are capable of PWM and DShot. Motors 1-4 are capable of Bidirectional-DSHOT. All outputs in the motor groups below must be either PWM or DShot:
 
 - Motors 1-4  Group1 (TIM5)
 - Motors 5-8  Group2 (TIM8)
 - Motor 9     Group3 (TIM4)
+
+## 12V Peripheral Output (POWER AUX)
+
+The 12V pin on the **POWER AUX** connector is gated by a BEC enable pin. The pin is pre-mapped to GPIO 81 and configured as RELAY1. By default it is ON via `RELAY1_DEFAULT` = 1.
+
+- To change the default state to OFF, set `RELAY1_DEFAULT` = 0.
+- To make it controllable from the transmitter, set `RELAY1_FUNCTION` = 1 (Relay) and assign `RCx_OPTION` = 28 (Relay1 On/Off) to the channel you want to use as the switch.
+
+The VBAT pin on the same connector is a direct battery pass-through and is not controlled by firmware.
 
 ## Loading Firmware
 

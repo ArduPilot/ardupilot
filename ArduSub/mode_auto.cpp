@@ -65,13 +65,13 @@ void ModeAuto::run()
     }
 }
 
-// auto_wp_start - initialises waypoint controller to implement flying to a particular destination
-void ModeAuto::auto_wp_start(const Vector3f& destination)
+// auto_wp_start_NEU_cm - initialises waypoint controller to implement flying to a particular destination
+void ModeAuto::auto_wp_start_NEU_cm(const Vector3f& destination_neu_cm)
 {
     sub.auto_mode = Auto_WP;
 
     // initialise wpnav (no need to check return status because terrain data is not used)
-    sub.wp_nav.set_wp_destination_NEU_cm(destination, false);
+    sub.wp_nav.set_wp_destination_NEU_cm(destination_neu_cm, false);
 
     // initialise yaw
     // To-Do: reset the yaw only when the previous navigation command is not a WP.  this would allow removing the special check for ROI
@@ -187,11 +187,11 @@ void ModeAuto::auto_circle_movetoedge_start(const Location &circle_center, float
 
     // check our distance from edge of circle
     Vector3f circle_edge_neu_cm;
-    float dist_to_edge;
-    sub.circle_nav.get_closest_point_on_circle_NEU_cm(circle_edge_neu_cm, dist_to_edge);
+    float dist_to_edge_cm;
+    sub.circle_nav.get_closest_point_on_circle_NEU_cm(circle_edge_neu_cm, dist_to_edge_cm);
 
     // if more than 3m then fly to edge
-    if (dist_to_edge > 300.0f) {
+    if (dist_to_edge_cm > 300.0f) {
         // set the state to move to the edge of the circle
         sub.auto_mode = Auto_CircleMoveToEdge;
 
@@ -208,8 +208,8 @@ void ModeAuto::auto_circle_movetoedge_start(const Location &circle_center, float
         }
 
         // if we are outside the circle, point at the edge, otherwise hold yaw
-        float dist_to_center = get_horizontal_distance(inertial_nav.get_position_xy_cm().topostype(), sub.circle_nav.get_center_NEU_cm().xy());
-        if (dist_to_center > sub.circle_nav.get_radius_cm() && dist_to_center > 500) {
+        float dist_to_center_cm = get_horizontal_distance((position_control->get_pos_estimate_NED_m().xy() * 100.0f).tofloat(), sub.circle_nav.get_center_NEU_cm().xy().tofloat());
+        if (dist_to_center_cm > sub.circle_nav.get_radius_cm() && dist_to_center_cm > 500) {
             set_auto_yaw_mode(get_default_auto_yaw_mode(false));
         } else {
             // vehicle is within circle so hold yaw to avoid spinning as we move to edge of circle
@@ -226,8 +226,10 @@ void ModeAuto::auto_circle_start()
 {
     sub.auto_mode = Auto_Circle;
 
-    // initialise circle controller
-    sub.circle_nav.init_NEU_cm(sub.circle_nav.get_center_NEU_cm(), sub.circle_nav.center_is_terrain_alt(), sub.circle_nav.get_rate_degs());
+    // initialise circle controller.  the rate target is used rather
+    // than the rate parameter as auto_circle_movetoedge_start has
+    // signed it to give the direction the mission item asked for
+    sub.circle_nav.init_NEU_cm(sub.circle_nav.get_center_NEU_cm(), sub.circle_nav.center_is_terrain_alt(), sub.circle_nav.get_rate_target_degs());
 }
 
 // auto_circle_run - circle in AUTO flight mode
@@ -401,7 +403,7 @@ void ModeAuto::set_auto_yaw_roi(const Location &roi_location)
 #if HAL_MOUNT_ENABLED
         // check if mount type requires us to rotate the sub
         if (!sub.camera_mount.has_pan_control()) {
-            if (roi_location.get_vector_from_origin_NEU_cm(sub.roi_WP)) {
+            if (roi_location.get_vector_from_origin_NEU_cm(sub.roi_WP_neu_cm)) {
                 set_auto_yaw_mode(AUTO_YAW_ROI);
             }
         }
@@ -416,7 +418,7 @@ void ModeAuto::set_auto_yaw_roi(const Location &roi_location)
         //      4: point at a target given a target id (can't be implemented)
 #else
         // if we have no camera mount aim the sub at the location
-        if (roi_location.get_vector_from_origin_NEU_cm(sub.roi_WP)) {
+        if (roi_location.get_vector_from_origin_NEU_cm(sub.roi_WP_neu_cm)) {
             set_auto_yaw_mode(AUTO_YAW_ROI);
         }
 #endif  // HAL_MOUNT_ENABLED
@@ -439,9 +441,10 @@ bool ModeAuto::auto_terrain_recover_start()
         sub.auto_mode = Auto_TerrainRecover;
         break;
 
-        // Not connected or no data
-    default:
-        return false; // Rangefinder is not connected, or has stopped responding
+    case RangeFinder::Status::NotConnected:
+    case RangeFinder::Status::NoData:
+    case RangeFinder::Status::PoweredDown:
+        return false;
     }
 
     // Initialize recovery timeout time
@@ -474,7 +477,7 @@ bool ModeAuto::auto_terrain_recover_start()
 // If recovery fails revert to failsafe action
 void ModeAuto::auto_terrain_recover_run()
 {
-    float target_climb_rate = 0;
+    float target_climb_rate_cms = 0;
 
     // if not armed set throttle to zero and exit immediately
     if (!motors.armed()) {
@@ -492,18 +495,18 @@ void ModeAuto::auto_terrain_recover_run()
     switch (sub.rangefinder.status_orient(ROTATION_PITCH_270)) {
 
     case RangeFinder::Status::OutOfRangeLow:
-        target_climb_rate = sub.wp_nav.get_default_speed_up_cms();
+        target_climb_rate_cms = sub.wp_nav.get_default_speed_up_cms();
         rangefinder_recovery_ms = 0;
         break;
 
     case RangeFinder::Status::OutOfRangeHigh:
-        target_climb_rate = sub.wp_nav.get_default_speed_down_cms();
+        target_climb_rate_cms = -sub.wp_nav.get_default_speed_down_cms();
         rangefinder_recovery_ms = 0;
         break;
 
     case RangeFinder::Status::Good: // exit on success (recovered rangefinder data)
 
-        target_climb_rate = 0; // Attempt to hold current depth
+        target_climb_rate_cms = 0; // Attempt to hold current depth
 
         if (sub.rangefinder_state.alt_healthy) {
 
@@ -526,8 +529,9 @@ void ModeAuto::auto_terrain_recover_run()
         }
         break;
 
-        // Not connected, or no data
-    default:
+    case RangeFinder::Status::NotConnected:
+    case RangeFinder::Status::NoData:
+    case RangeFinder::Status::PoweredDown:
         // Terrain failsafe recovery has failed, terrain data is not available
         // and rangefinder is not connected, or has stopped responding
         gcs().send_text(MAV_SEVERITY_CRITICAL, "Terrain failsafe recovery failure: No Rangefinder!");
@@ -538,6 +542,7 @@ void ModeAuto::auto_terrain_recover_run()
 #else
     gcs().send_text(MAV_SEVERITY_CRITICAL, "Terrain failsafe recovery failure: No Rangefinder!");
     sub.failsafe_terrain_act();
+    return;
 #endif
 
     // exit on failure (timeout)
@@ -545,6 +550,7 @@ void ModeAuto::auto_terrain_recover_run()
         // Recovery has failed, revert to failsafe action
         gcs().send_text(MAV_SEVERITY_CRITICAL, "Terrain failsafe recovery timeout!");
         sub.failsafe_terrain_act();
+        return;
     }
 
     // run loiter controller
@@ -561,7 +567,7 @@ void ModeAuto::auto_terrain_recover_run()
 
     /////////////////////
     // update z target //
-    position_control->D_set_pos_target_from_climb_rate_cms(target_climb_rate);
+    position_control->D_set_pos_target_from_climb_rate_cms(target_climb_rate_cms);
     position_control->D_update_controller();
 
     ////////////////////////////

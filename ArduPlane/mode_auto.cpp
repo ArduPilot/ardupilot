@@ -20,6 +20,12 @@ bool ModeAuto::_enter()
     } else {
         plane.auto_state.vtol_mode = false;
     }
+
+    // initialise waypoint and spline controller so that WP_SPD parameter
+    // changes are picked up on mode entry, matching ArduCopter's mode_auto init
+    if (plane.quadplane.available()) {
+        plane.quadplane.wp_nav->wp_and_spline_init_m();
+    }
 #else
     plane.auto_state.vtol_mode = false;
 #endif
@@ -65,7 +71,7 @@ void ModeAuto::update()
     if (plane.mission.state() != AP_Mission::MISSION_RUNNING) {
         // this could happen if AP_Landing::restart_landing_sequence() returns false which would only happen if:
         // restart_landing_sequence() is called when not executing a NAV_LAND or there is no previous nav point
-        plane.set_mode(plane.mode_rtl, ModeReason::MISSION_END);
+        IGNORE_RETURN(plane.set_mode(plane.mode_rtl, ModeReason::MISSION_END));
         gcs().send_text(MAV_SEVERITY_INFO, "Aircraft in auto without a running mission");
         return;
     }
@@ -103,7 +109,7 @@ void ModeAuto::update()
         } else {
             plane.calc_throttle();
         }
-#if AP_SCRIPTING_ENABLED
+#if AP_EXTERNAL_BINDING_ENABLED
     } else if (nav_cmd_id == MAV_CMD_NAV_SCRIPT_TIME) {
         // NAV_SCRIPTING has a desired roll and pitch rate and desired throttle
         plane.nav_roll_cd = ahrs.roll_sensor;
@@ -131,7 +137,7 @@ void ModeAuto::navigate()
 
 bool ModeAuto::does_auto_navigation() const
 {
-#if AP_SCRIPTING_ENABLED
+#if AP_EXTERNAL_BINDING_ENABLED
    return (!plane.nav_scripting_active());
 #endif
    return true;
@@ -139,7 +145,7 @@ bool ModeAuto::does_auto_navigation() const
 
 bool ModeAuto::does_auto_throttle() const
 {
-#if AP_SCRIPTING_ENABLED
+#if AP_EXTERNAL_BINDING_ENABLED
    return (!plane.nav_scripting_active());
 #endif
    return true;
@@ -187,10 +193,6 @@ void ModeAuto::run()
         SRV_Channels::set_output_scaled(SRV_Channel::k_throttleLeft, 0.0);
         SRV_Channels::set_output_scaled(SRV_Channel::k_throttleRight, 0.0);
 
-        SRV_Channels::set_output_to_trim(SRV_Channel::k_throttle);
-        SRV_Channels::set_output_to_trim(SRV_Channel::k_throttleLeft);
-        SRV_Channels::set_output_to_trim(SRV_Channel::k_throttleRight);
-
         // Relax attitude control
         reset_controllers();
 
@@ -199,4 +201,21 @@ void ModeAuto::run()
         Mode::run();
 
     }
+}
+
+// true if throttle min/max limits should be applied
+bool ModeAuto::use_throttle_limits() const
+{
+    bool in_glider_pullup = false;
+#if AP_PLANE_GLIDER_PULLUP_ENABLED
+    in_glider_pullup = pullup.in_pullup();
+#endif
+
+    // Never apply limits in altitude wait, throttle is forced to zero above
+    if ((plane.mission.get_current_nav_cmd().id == MAV_CMD_NAV_ALTITUDE_WAIT) && !in_glider_pullup) {
+        return false;
+    }
+
+    // Else use base method
+    return Mode::use_throttle_limits();
 }

@@ -66,6 +66,7 @@ class AP_GPS
     friend class AP_GPS_Backend;
     friend class AP_GPS_DroneCAN;
     friend class AP_GPS_UBLOX_CFGv2;
+    friend class AP_GPS_Test;
 
 public:
     AP_GPS();
@@ -118,6 +119,10 @@ public:
     // convenience methods for working out what general type an instance is:
     bool is_rtk_base(uint8_t instance) const;
     bool is_rtk_rover(uint8_t instance) const;
+
+    // return the instance whose moving baseline rover solution provides the
+    // yaw reported for this instance by gps_yaw_deg
+    uint8_t yaw_source_instance(uint8_t instance) const;
 
     // params for an instance:
     class Params {
@@ -239,6 +244,15 @@ public:
         float relPosD;                     ///< Reported Vertical distance in meters
         float accHeading;                  ///< Reported Heading Accuracy in degrees
         uint32_t relposheading_ts;        ///< True if new data has been received since last time it was false
+
+#if AP_GPS_MB_YAW_OFFSET_ENABLED
+        // body-frame antenna offset used to calculate gps_yaw from a moving
+        // baseline, zero when gps_yaw is not derived from a moving baseline.
+        // gps_yaw is calculated assuming this offset is horizontal, so
+        // consumers with an attitude estimate can use this offset to correct
+        // gps_yaw for vehicle roll and pitch
+        Vector3f mb_yaw_offset;
+#endif
     };
 
     /// Startup initialisation.
@@ -493,6 +507,13 @@ public:
     // return a 3D vector defining the offset of the GPS antenna in meters relative to the body frame origin
     const Vector3f &get_antenna_offset(uint8_t instance) const;
 
+#if AP_GPS_MB_YAW_OFFSET_ENABLED
+    // return the body-frame moving baseline antenna offset used to calculate
+    // the yaw returned by gps_yaw_deg for this instance, zero when that yaw
+    // is not derived from a moving baseline
+    const Vector3f &get_mb_yaw_offset(uint8_t instance) const;
+#endif
+
     // lock out a GPS port, allowing another application to use the port
     void lock_port(uint8_t instance, bool locked);
 
@@ -615,8 +636,8 @@ protected:
     AP_Int8 _raw_data;
     AP_Int8 _save_config;
     AP_Int8 _auto_config;
-    AP_Int8 _blend_mask;
-    AP_Int16 _driver_options;
+    AP_UInt8 _blend_mask;
+    AP_UInt16 _driver_options;
     AP_Int8 _primary;
 
     uint32_t _log_gps_bit = -1;
@@ -635,7 +656,7 @@ protected:
 
     // check if an option is set
     bool option_set(const DriverOptions option) const {
-        return (uint16_t(_driver_options.get()) & uint16_t(option)) != 0;
+        return (_driver_options & uint16_t(option)) != 0;
     }
 
 private:
@@ -721,6 +742,11 @@ private:
 
     void update_instance(uint8_t instance);
 
+    // fold timing[instance].delta_time_ms into the delayed-frame counters
+    // used by is_healthy(). Only called when that delta is a real
+    // measurement of the interval between two messages
+    void update_frame_timing_health(uint8_t instance);
+
     /*
       buffer for re-assembling RTCM data for GPS injection.
       The 8 bit flags field in GPS_RTCM_DATA is interpreted as:
@@ -762,6 +788,9 @@ private:
     bool needs_uart(GPS_Type type) const;
 
 #if GPS_MAX_RECEIVERS > 1
+    // Selection priority is independent of the protocol fix-type numbering.
+    static uint8_t fix_type_priority(AP_GPS_FixType status);
+
     /// Update primary instance
     void update_primary(void);
 #endif

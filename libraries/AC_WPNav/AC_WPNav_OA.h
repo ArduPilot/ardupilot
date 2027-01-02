@@ -51,7 +51,7 @@ public:
     bool reached_wp_destination() const override;
 
     // Runs the waypoint navigation update loop, including OA path planning logic.
-    // Delegates to parent class if OA is not active or not required.
+    // Delegates to parent class if the leg is a circular orbit, or if OA is not active or not required.
     bool update_wpnav() override;
 
 protected:
@@ -61,6 +61,7 @@ protected:
     Vector3p    _origin_oabak_ned_m;            // backup of _origin_ned_m so it can be restored when oa completes
     Vector3p    _destination_oabak_ned_m;       // backup of _destination_ned_m so it can be restored when oa completes
     Vector3p    _next_destination_oabak_ned_m;  // backup of _next_destination_ned_m so it can be restored when oa completes
+    float       _next_arc_oabak_rad;            // backup of _next_arc_rad so it can be restored when oa completes
     bool        _is_terrain_alt_oabak;  // true if backup origin and destination z-axis are terrain altitudes
     Location    _oa_destination;        // intermediate destination during avoidance
     Location    _oa_next_destination;   // intermediate next destination during avoidance

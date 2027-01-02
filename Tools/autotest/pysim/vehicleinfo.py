@@ -1,528 +1,25 @@
 # flake8: noqa
+"""
+SITL vehicle info loader.
+
+The vehicle/frame data is the canonical source in vehicleinfo.json (which is
+also embedded in the SITL binary's ROMFS). This module loads that JSON and
+exposes the same interface that callers have always used.
+
+See vehicleinfo_schema.md for a description of the per-frame fields.
+"""
+
+import json
+import os
+
+_VEHICLEINFO_JSON = os.path.join(os.path.dirname(__file__), "vehicleinfo.json")
+
 
 class VehicleInfo(object):
 
     def __init__(self):
-        """
-        waf_target: option passed to waf's --target to create binary
-        default_params_filename: filename of default parameters file.  Taken to be relative to autotest dir.
-        extra_mavlink_cmds: extra parameters that will be passed to mavproxy
-        """
-        self.options = {
-    "ArduCopter": {
-        "default_frame": "quad",
-        "frames": {
-            # COPTER
-            "+": {
-                "waf_target": "bin/arducopter",
-                "default_params_filename": "default_params/copter.parm",
-            },
-            "quad": {
-                "model": "+",
-                "waf_target": "bin/arducopter",
-                "default_params_filename": "default_params/copter.parm",
-            },
-            "X": {
-                "waf_target": "bin/arducopter",
-                "default_params_filename": ["default_params/copter.parm",
-                                            "default_params/copter-X.parm"],
-            },
-            "bfx": {
-                "waf_target": "bin/arducopter",
-                "default_params_filename": ["default_params/copter.parm",
-                                            "default_params/copter-bfx.parm" ],
-            },
-            "djix": {
-                "waf_target": "bin/arducopter",
-                "default_params_filename": ["default_params/copter.parm",
-                                            "default_params/copter-djix.parm" ],
-            },
-            "cwx": {
-                "waf_target": "bin/arducopter",
-                "default_params_filename": ["default_params/copter.parm",
-                                            "default_params/copter-cwx.parm" ],
-            },
-            "hexa": {
-                "waf_target": "bin/arducopter",
-                "default_params_filename": ["default_params/copter.parm",
-                                            "default_params/copter-hexa.parm" ],
-            },
-            "hexax": {
-                "waf_target": "bin/arducopter",
-                "default_params_filename": ["default_params/copter.parm",
-                                            "default_params/copter-hexa.parm",
-                                            "default_params/copter-X.parm", ],
-            },
-            "hexa-cwx": {
-                "waf_target": "bin/arducopter",
-                "default_params_filename": [
-                    "default_params/copter.parm",
-                    "default_params/copter-hexa.parm",
-                    "default_params/copter-hexa-cwx.parm"
-                ],
-            },
-            "hexa-dji": {
-                "waf_target": "bin/arducopter",
-                "default_params_filename": [
-                    "default_params/copter.parm",
-                    "default_params/copter-hexa.parm",
-                    "default_params/copter-hexa-dji.parm"
-                ],
-            },
-             "octa-cwx": {
-                "waf_target": "bin/arducopter",
-                "default_params_filename": [
-                    "default_params/copter.parm",
-                    "default_params/copter-octa.parm",
-                    "default_params/copter-octa-cwx.parm"
-                ],
-            },
-            "octa-quad-cwx": {
-                "waf_target": "bin/arducopter",
-                "default_params_filename": [
-                    "default_params/copter.parm",
-                    "default_params/copter-octaquad.parm",
-                    "default_params/copter-octaquad-cwx.parm"
-                ],
-            },
-            "octa-quad": {
-                "waf_target": "bin/arducopter",
-                "default_params_filename": ["default_params/copter.parm",
-                                            "default_params/copter-octaquad.parm" ],
-            },
-            "octa-quad-cor": {
-                "waf_target": "bin/arducopter",
-                "default_params_filename": ["default_params/copter.parm",
-                                            "default_params/copter-octaquad-cor.parm" ],
-            },
-            "octa-quad-cw-cor": {
-                "waf_target": "bin/arducopter",
-                "default_params_filename": ["default_params/copter.parm",
-                                            "default_params/copter-octaquad-cw-cor.parm" ],
-            },
-            "octa": {
-                "waf_target": "bin/arducopter",
-                "default_params_filename": ["default_params/copter.parm",
-                                            "default_params/copter-octa.parm" ],
-            },
-            "octa-dji": {
-                "waf_target": "bin/arducopter",
-                "default_params_filename": [
-                    "default_params/copter.parm",
-                    "default_params/copter-octa.parm",
-                    "default_params/copter-octa-dji.parm"
-                ],
-            },
-            "deca": {
-                "waf_target": "bin/arducopter",
-                "default_params_filename": ["default_params/copter.parm",
-                                            "default_params/copter-deca.parm" ],
-            },
-            "deca-cwx": {
-                "waf_target": "bin/arducopter",
-                "default_params_filename": [
-                    "default_params/copter.parm",
-                    "default_params/copter-deca.parm",
-                    "default_params/copter-deca-cwx.parm"
-                 ],
-            },
-            "tri": {
-                "waf_target": "bin/arducopter",
-                "default_params_filename": ["default_params/copter.parm",
-                                            "default_params/copter-tri.parm" ],
-            },
-            "y6": {
-                "waf_target": "bin/arducopter",
-                "default_params_filename": ["default_params/copter.parm",
-                                            "default_params/copter-y6.parm" ],
-            },
-            "dodeca-hexa": {
-                "waf_target": "bin/arducopter",
-                "default_params_filename": ["default_params/copter.parm",
-                                            "default_params/copter-dodecahexa.parm" ],
-            },
-            "dotriaconta_octaquad_x": {
-                "waf_target": "bin/arducopter",
-                "default_params_filename": [
-                    "default_params/copter.parm",
-                    "default_params/copter-dotriaconta_octaquad_x.parm",
-                ],
-                "frame_example_script": "MotorMatrix_dotriaconta_octaquad_x.lua",
-            },
-            "hexadeca-octa": {
-                "waf_target": "bin/arducopter",
-                "default_params_filename": [
-                    "default_params/copter.parm",
-                    "default_params/copter-hexadeca_octa.parm"
-                ],
-                "frame_example_script": "MotorMatrix_hexadeca_octa.lua",
-            },
-            "hexadeca-octa-cwx": {
-                "waf_target": "bin/arducopter",
-                "default_params_filename": [
-                    "default_params/copter.parm",
-                    "default_params/copter-hexadeca_octa.parm",
-                    "default_params/copter-hexadeca_octa_cwx.parm"
-                ],
-                "frame_example_script": "MotorMatrix_hexadeca_octa_cw_x.lua",
-            },
-            # SIM
-            "IrisRos": {
-                "waf_target": "bin/arducopter",
-                "default_params_filename": "default_params/copter.parm",
-                "external": True,
-            },
-            "gazebo-iris": {
-                "waf_target": "bin/arducopter",
-                "default_params_filename": ["default_params/copter.parm",
-                                            "default_params/gazebo-iris.parm"],
-                "external": True,
-            },
-            "airsim-copter": {
-                "waf_target": "bin/arducopter",
-                "default_params_filename": ["default_params/copter.parm",
-                                            "default_params/airsim-quadX.parm"],
-                "external": True,
-            },
-            # HELICOPTER
-            "heli": {
-                "waf_target": "bin/arducopter-heli",
-                "default_params_filename": "default_params/copter-heli.parm",
-            },
-            "heli-gas": {
-                "waf_target": "bin/arducopter-heli",
-                "default_params_filename": ["default_params/copter-heli.parm",
-                                            "default_params/copter-heli-gas.parm"],
-            },
-            "heli-dual": {
-                "waf_target": "bin/arducopter-heli",
-                "default_params_filename": ["default_params/copter-heli.parm",
-                                            "default_params/copter-heli-dual.parm"],
-            },
-            "heli-blade360": {
-                "waf_target": "bin/arducopter-heli",
-                "default_params_filename": ["default_params/copter-heli.parm",
-                ],
-            },
-            "singlecopter": {
-                "waf_target": "bin/arducopter",
-                "default_params_filename": "default_params/copter-single.parm",
-            },
-            "coaxcopter": {
-                "waf_target": "bin/arducopter",
-                "default_params_filename": ["default_params/copter-single.parm",
-                                            "default_params/copter-coax.parm"],
-            },
-            "scrimmage-copter" : {
-                "waf_target": "bin/arducopter",
-                "default_params_filename": "default_params/copter.parm",
-                "external": True,
-            },
-            "calibration": {
-                "extra_mavlink_cmds": "module load sitl_calibration;",
-                "external": True,  # lies!  OTOH, hard to take off with this
-            },
-            "Callisto": {
-                "model": "octa-quad:@ROMFS/models/Callisto.json",
-                "waf_target": "bin/arducopter",
-                "default_params_filename": [
-                    "default_params/copter.parm",
-                    "default_params/copter-octaquad.parm",
-                    "models/Callisto.param",
-                ],
-            },
-            "quad-can": {
-                "waf_target": "bin/arducopter",
-                "default_params_filename": ["default_params/copter.parm", "default_params/quad-can.parm"],
-                "periph_params_filename": ["default_params/periph.parm", "default_params/quad-periph.parm"],
-            },
-            "freestyle": {
-                "model": "X:@ROMFS/models/freestyle.json",
-                "waf_target": "bin/arducopter",
-                "default_params_filename": [
-                    "default_params/copter.parm",
-                    "default_params/copter-X.parm",
-                    "models/freestyle.param",
-                ],
-            },
-        },
-    },
-    "Helicopter": {
-        "default_frame": "heli",
-        "frames": {
-            "heli": {
-                "waf_target": "bin/arducopter-heli",
-                "default_params_filename": "default_params/copter-heli.parm",
-            },
-            "heli-gas": {
-                "waf_target": "bin/arducopter-heli",
-                "default_params_filename": ["default_params/copter-heli.parm",
-                                            "default_params/copter-heli-gas.parm"],
-            },
-            "heli-dual": {
-                "waf_target": "bin/arducopter-heli",
-                "default_params_filename": ["default_params/copter-heli.parm",
-                                            "default_params/copter-heli-dual.parm"],
-            },
-            # "heli-compound": {
-            #     "waf_target": "bin/arducopter-heli",
-            #     "default_params_filename": ["default_params/copter-heli.parm",
-            #                                 "default_params/copter-heli-compound.parm"],
-            # },
-            "heli-blade360": {
-                "waf_target": "bin/arducopter-heli",
-                "default_params_filename": ["default_params/copter-heli.parm",
-                ],
-            },
-        },
-    },
-    "Blimp": {
-        "default_frame": "Blimp",
-        "frames": {
-            "Blimp": {
-                "waf_target": "bin/blimp",
-                "default_params_filename": "default_params/blimp.parm",
-            },
-        },
-    },
-    "ArduPlane": {
-        "default_frame": "plane",
-        "frames": {
-            # PLANE
-            "quadplane-tilttri": {
-                "waf_target": "bin/arduplane",
-                "default_params_filename": ["default_params/quadplane.parm",
-                                            "default_params/quadplane-tilttri.parm"],
-            },
-            "quadplane-tilttrivec": {
-                "waf_target": "bin/arduplane",
-                "default_params_filename": ["default_params/quadplane.parm",
-                                            "default_params/quadplane-tilttrivec.parm"],
-            },
-            "quadplane-tilthvec": {
-                "waf_target": "bin/arduplane",
-                "default_params_filename": ["models/plane.parm", "default_params/quadplane-tilthvec.parm"],
-            },
-            "quadplane-tri": {
-                "waf_target": "bin/arduplane",
-                "default_params_filename": ["default_params/quadplane.parm",
-                                            "default_params/quadplane-tri.parm"],
-            },
-            "quadplane-cl84" : {
-                "waf_target" : "bin/arduplane",
-                "default_params_filename": ["default_params/quadplane.parm",
-                                            "default_params/quadplane-cl84.parm"],
-            },
-            "quadplane": {
-                "waf_target": "bin/arduplane",
-                "default_params_filename": "default_params/quadplane.parm",
-            },
-            "quadplane-ice": {
-                "waf_target": "bin/arduplane",
-                "default_params_filename": ["default_params/quadplane.parm", "default_params/plane-ice.parm", "default_params/quadplane-ice.parm"],
-            },
-            "quadplane-can": {
-                "waf_target": "bin/arduplane",
-                "default_params_filename": ["default_params/quadplane.parm", "default_params/quadplane-can.parm"],
-                "periph_params_filename": ["default_params/periph.parm", "default_params/quadplane-periph.parm"],
-            },
-            "quadplane-tilt": {
-                "waf_target": "bin/arduplane",
-                "default_params_filename": ["default_params/quadplane.parm",
-                                            "default_params/quadplane-tilt.parm"],
-            },
-            "firefly": {
-                "waf_target": "bin/arduplane",
-                "default_params_filename": ["default_params/quadplane.parm",
-                                            "default_params/firefly.parm"]
-            },
-            "plane-elevon": {
-                "waf_target": "bin/arduplane",
-                "default_params_filename": ["models/plane.parm", "default_params/plane-elevons.parm"],
-            },
-            "plane-vtail": {
-                "waf_target": "bin/arduplane",
-                "default_params_filename": ["models/plane.parm", "default_params/plane-vtail.parm"],
-            },
-            "plane-tailsitter": {
-                "waf_target": "bin/arduplane",
-                "default_params_filename": "default_params/plane-tailsitter.parm",
-            },
-            "plane-jet": {
-                "waf_target": "bin/arduplane",
-                "default_params_filename": ["models/plane.parm", "default_params/plane-jet.parm"],
-            },
-            "plane-ice": {
-                "waf_target": "bin/arduplane",
-                "default_params_filename": ["models/plane.parm", "default_params/plane-ice.parm"],
-            },
-            "plane-3d": {
-                "waf_target": "bin/arduplane",
-                "default_params_filename": [], # defaults are loaded in SIM_Plane.cpp
-            },
-            "glider": {
-                "waf_target": "bin/arduplane",
-                "default_params_filename": "default_params/glider.parm",
-            },
-            "quadplane-copter_tailsitter": {
-                "waf_target": "bin/arduplane",
-                "default_params_filename": ["default_params/quadplane.parm","default_params/quadplane-copter_tailsitter.parm"],
-            },
-            "plane": {
-                "waf_target": "bin/arduplane",
-                "default_params_filename": "models/plane.parm",
-            },
-            "plane-dspoilers": {
-                "waf_target": "bin/arduplane",
-                "default_params_filename": ["models/plane.parm", "default_params/plane-dspoilers.parm"]
-            },
-            "plane-redundant": {
-                "waf_target": "bin/arduplane",
-                "default_params_filename": ["models/plane.parm", "default_params/plane-redundant.parm"]
-            },
-            "plane-soaring": {
-                "waf_target": "bin/arduplane",
-                "default_params_filename": ["models/plane.parm", "default_params/plane-soaring.parm"]
-            },
-            "gazebo-zephyr": {
-                "waf_target": "bin/arduplane",
-                "default_params_filename": "default_params/gazebo-zephyr.parm",
-                "external": True,
-            },
-            "last_letter": {
-                "waf_target": "bin/arduplane",
-                "default_params_filename": "models/plane.parm",
-                "external": True,
-            },
-            "CRRCSim": {
-                "waf_target": "bin/arduplane",
-                "default_params_filename": "models/plane.parm",
-                "external": True,
-            },
-            "jsbsim": {
-                "waf_target": "bin/arduplane",
-                "default_params_filename": "default_params/plane-jsbsim.parm",
-                "external": True,
-            },
-            "scrimmage-plane" : {
-                "waf_target": "bin/arduplane",
-                "default_params_filename": "models/plane.parm",
-                "external": True,
-            },
-            "calibration": {
-                "extra_mavlink_cmds": "module load sitl_calibration;",
-                "external": True,  # lies!  OTOH, hard to take off with this
-            },
-            "stratoblimp": {
-                "waf_target": "bin/arduplane",
-                "default_params_filename": "default_params/stratoblimp.parm",
-            },
-        },
-    },
-    "Rover": {
-        "default_frame": "rover",
-        "frames": {
-            # ROVER
-            "rover": {
-                "waf_target": "bin/ardurover",
-                "default_params_filename": "default_params/rover.parm",
-            },
-            "rover-skid": {
-                "waf_target": "bin/ardurover",
-                "default_params_filename": ["default_params/rover.parm",
-                                            "default_params/rover-skid.parm"],
-            },
-            "rover-omni3mecanum": {
-                "waf_target": "bin/ardurover",
-                "default_params_filename": ["default_params/rover.parm",
-                                            "default_params/rover-omni3mecanum.parm"],
-            },
-            "rover-vectored": {
-                "waf_target": "bin/ardurover",
-                "default_params_filename": ["default_params/rover.parm",
-                                            "default_params/rover-vectored.parm"],
-            },
-            "balancebot": {
-                "waf_target": "bin/ardurover",
-                "default_params_filename": ["default_params/rover.parm",
-                                            "default_params/rover-skid.parm",
-                                            "default_params/balancebot.parm"],
-            },
-            "motorboat": {
-                "waf_target": "bin/ardurover",
-                "default_params_filename": ["default_params/rover.parm",
-                                            "default_params/motorboat.parm"],
-            },
-            "motorboat-skid": {
-                "waf_target": "bin/ardurover",
-                "default_params_filename": ["default_params/rover.parm",
-                                            "default_params/motorboat.parm",
-                                            "default_params/rover-skid.parm"],
-            },
-            "sailboat": {
-                "waf_target": "bin/ardurover",
-                "default_params_filename": ["default_params/rover.parm",
-                                            "default_params/sailboat.parm"],
-            },
-            "sailboat-motor": {
-                "waf_target": "bin/ardurover",
-                "default_params_filename": ["default_params/rover.parm",
-                                            "default_params/sailboat-motor.parm"],
-            },
-            "gazebo-rover": {
-                "waf_target": "bin/ardurover",
-                "default_params_filename": ["default_params/rover.parm",
-                                            "default_params/rover-skid.parm"],
-                "external": True,
-            },
-            "airsim-rover": {
-                "waf_target": "bin/ardurover",
-                "default_params_filename": ["default_params/rover.parm",
-                                            "default_params/airsim-rover.parm"],
-                "external": True,
-            },
-            "calibration": {
-                "extra_mavlink_cmds": "module load sitl_calibration;",
-                "external": True,
-            },
-        },
-    },
-    "ArduSub": {
-        "default_frame": "vectored",
-        "frames": {
-            "vectored": {
-                "waf_target": "bin/ardusub",
-                "default_params_filename": "default_params/sub.parm",
-            },
-            "vectored_6dof": {
-                "waf_target": "bin/ardusub",
-                "default_params_filename": "default_params/sub-6dof.parm",
-            },
-            "gazebo-bluerov2": {
-                "waf_target": "bin/ardusub",
-                "default_params_filename": "default_params/sub.parm",
-            },
-        },
-    },
-    "AntennaTracker": {
-        "default_frame": "tracker",
-        "frames": {
-            "tracker": {
-                "waf_target": "bin/antennatracker",
-            },
-        },
-    },
-    "sitl_periph_universal": {
-        "frames": {
-            "universal": {
-                "configure_target": "sitl_periph_universal",
-                "waf_target": "bin/AP_Periph",
-                "default_params_filename": "default_params/periph.parm",
-                },
-            }
-    },
-}
-
+        with open(_VEHICLEINFO_JSON) as f:
+            self.options = json.load(f)
 
     def default_frame(self, vehicle):
         return self.options[vehicle]["default_frame"]
@@ -532,20 +29,32 @@ class VehicleInfo(object):
         default_frame = self.default_frame(vehicle)
         return self.options[vehicle]["frames"][default_frame]["waf_target"]
 
+    def frames_for_vehicle(self, vehicle):
+        """Return the frames which can be simulated from vehicle's source tree"""
+        frames = self.options[vehicle]["frames"]
+        if vehicle == "ArduCopter":
+            # the Helicopter frames are also built from the ArduCopter
+            # directory, so "-v ArduCopter -f heli" must find them
+            frames = {**self.options["Helicopter"]["frames"], **frames}
+        return frames
+
     def options_for_frame(self, frame, vehicle, opts):
         """Return information about how to sitl for frame e.g. build-type==sitl"""
         ret = None
-        frames = self.options[vehicle]["frames"]
+        frames = self.frames_for_vehicle(vehicle)
         if frame in frames:
-            ret = self.options[vehicle]["frames"][frame]
+            # copied, as the fields below are adjusted for this launch
+            ret = dict(frames[frame])
+            # SITL can resolve this frame's model and defaults by itself
+            ret["frame"] = frame
         else:
-            for p in ["octa", "tri", "y6", "firefly", "heli", "gazebo", "last_letter", "jsbsim", "quadplane", "plane-elevon", "plane-vtail", "plane", "airsim"]:
+            for p in ["octa", "tri", "y6", "firefly", "heli", "last_letter", "jsbsim", "quadplane", "plane-elevon", "plane-vtail", "plane", "airsim"]:
                 if frame.startswith(p):
-                    ret = self.options[vehicle]["frames"][p]
+                    ret = dict(frames[p])
                     break
         if ret is None:
             if frame.endswith("-heli"):
-                ret = self.options[vehicle]["frames"]["heli"]
+                ret = dict(frames["heli"])
         if ret is None:
             print("WARNING: no config for frame (%s)" % frame)
             ret = {}
@@ -571,5 +80,27 @@ class VehicleInfo(object):
 
         return ret
 
+    def _frame_named(self, name):
+        """True if name is a frame name or a frame's "model" field, in any vehicle"""
+        return any(name == key or name == frame.get("model")
+                   for vehicle in self.options.values()
+                   for key, frame in vehicle.get("frames", {}).items())
 
+    def sitl_resolves(self, model):
+        """True if SITL finds a frame for --model by itself; mirrors
+        SITL_State::resolve_defaults_from_romfs()"""
+        if self._frame_named(model):
+            return True
+        # drop ":<args>", then "-<variant>" suffixes one at a time
+        candidate = model.split(":")[0]
+        while not self._frame_named(candidate):
+            if "-" not in candidate:
+                return False
+            candidate = candidate.rsplit("-", 1)[0]
+        return True
 
+    def needs_defaults(self, frame_info, frame_given, model):
+        """True if sim_vehicle.py must pass the -f frame's defaults with
+        --defaults because SITL can't find a frame for the --model it gets"""
+        return (frame_given and "default_params_filename" in frame_info
+                and not self.sitl_resolves(model))

@@ -1,4 +1,5 @@
 #include <AP_HAL/AP_HAL.h>
+#include <AP_Common/AP_Common.h>
 
 #if CONFIG_HAL_BOARD == HAL_BOARD_SITL
 
@@ -9,6 +10,7 @@
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <fcntl.h>
+#include <unistd.h>
 
 #include "AP_HAL_SITL.h"
 #include "AP_HAL_SITL_Namespace.h"
@@ -34,6 +36,7 @@
 #include <AP_Logger/AP_Logger.h>
 #include <AP_RCProtocol/AP_RCProtocol_config.h>
 #include <AP_HAL/SIMState.h>
+#include <AP_HAL/utility/Socket_native.h>
 
 using namespace HALSITL;
 
@@ -137,13 +140,16 @@ static char *new_argv[100];
  */
 static bool watchdog_save(const uint32_t *data, uint32_t nwords)
 {
-    int fd = ::open("persistent.dat", O_WRONLY|O_CREAT|O_TRUNC, 0644);
+    int fd = ::open("persistent.dat.tmp", O_WRONLY|O_CREAT|O_TRUNC, 0644);
     bool ret = false;
     if (fd != -1) {
         if (::write(fd, data, nwords*4) == (ssize_t)(nwords*4)) {
             ret = true;
         }
         ::close(fd);
+    }
+    if (ret) {
+        ret = ::rename("persistent.dat.tmp", "persistent.dat") == 0;
     }
     return ret;
 }
@@ -169,7 +175,12 @@ static void sig_alrm(int signum)
 {
     static char env[] = "SITL_WATCHDOG_RESET=1";
     putenv(env);
-    printf("GOT SIGALRM\n");
+    // not printf: printf is not async-signal-safe, and this handler
+    // runs at an arbitrary point in the program - including inside
+    // stdio itself
+    static const char msg[] = "GOT SIGALRM\n";
+    IGNORE_RETURN(::write(2, msg, sizeof(msg)-1));
+    SocketAPM_native::cleanup_unix_paths();
     execv(new_argv[0], new_argv);
 }
 
@@ -246,8 +257,9 @@ void HAL_SITL::run(int argc, char * const argv[], Callbacks* callbacks) const
 
     // form a new argv, removing problem parameters. This is used for reboot
     uint8_t new_argv_offset = 0;
-    for (uint8_t i=0; i<ARRAY_SIZE(new_argv) && i<argc; i++) {
-        if (!strcmp(argv[i], "-w")) {
+    // leave room for the nullptr that ends the list for execv()
+    for (uint8_t i=0; i<ARRAY_SIZE(new_argv)-1 && i<argc; i++) {
+        if (!strcmp(argv[i], "-w") || !strcmp(argv[i], "--wipe")) {
             // don't wipe params on reboot
             continue;
         }
@@ -316,8 +328,23 @@ void HAL_SITL::run(int argc, char * const argv[], Callbacks* callbacks) const
 
 void HAL_SITL::actually_reboot()
 {
+#if HAL_SITL_WASM_ENABLED
+    // Emscripten cannot exec; terminate so the host can recreate the Worker.
+    abort();
+#else
+    // exec() closes every serial port's socket: hand what is queued to
+    // the peers first, so a reboot's COMMAND_ACK reaches the GCS. All
+    // ports together get at most 1s, inside the 2s SITL watchdog, as a
+    // port that never drains or a peer reading slower than a thread
+    // still writes would otherwise hold the reboot
+    const uint64_t deadline_ms = HALSITL::SITL_State_Common::wall_millis() + 1000;
+    for (uint8_t i=0; i<hal_sitl.num_serial; i++) {
+        ((HALSITL::UARTDriver *)hal_sitl.serial(i))->drain_before_exec(500, deadline_ms);
+    }
+    SocketAPM_native::cleanup_unix_paths();
     execv(new_argv[0], new_argv);
     AP_HAL::panic("PANIC: REBOOT FAILED: %s", strerror(errno));
+#endif
 }
 
 static HAL_SITL hal_sitl_inst;

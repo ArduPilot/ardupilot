@@ -68,6 +68,7 @@ The SULILLGH7-P1/P2 flight controller supports up to 16 PWM outputs.
 First 8 outputs (labelled 1 to 8) are controlled by a dedicated STM32F103 IO controller.
 The remaining 8 outputs (labelled 9 to 16) are the "auxiliary" outputs. These are directly attached to the STM32H753 FMU controller.
 All 16 outputs support normal PWM output formats. All 16 outputs support DShot, except 15 and 16.
+DShot on outputs 1-8 (IO controller) requires [BRD_IO_DSHOT](https://ardupilot.org/copter/docs/parameters.html#brd-io-dshot-load-dshot-fw-on-io) to be set to 1, followed by a reboot, which loads the DShot firmware onto the IO controller. Doing so disables PPM, DSM, iBus, SUMD, SRXL and ST24 input on the IO controller's RC input pin. SBUS and FPort on that pin, and DSM receivers on the DSM port, continue to work.
 
 The 8 IO PWM outputs are in 4 groups:
 
@@ -83,7 +84,7 @@ The 8 FMU PWM outputs are in 4 groups:
 
 Channels within the same group need to use the same output rate. If any channel in a group uses DShot then all channels in the group need to use DShot.
 
-## GPIO
+## GPIOs
 
 All PWM outputs can be used as GPIOs (relays, camera, RPM etc). To use them you need to set the output’s SERVOx_FUNCTION to -1. The numbering of the GPIOs for PIN variables in ArduPilot is:
 
@@ -120,7 +121,7 @@ These are set by default in the firmware and shouldn't need to be adjusted.
 
 The P1/P2 flight controllers have an integrated IST8310 high-precision magnetometer.
 
-## Analog inputs
+## Analog Inputs
 
 The P1/P2 flight controller has 2 analog inputs.
 

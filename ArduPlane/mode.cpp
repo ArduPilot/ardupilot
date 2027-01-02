@@ -26,7 +26,7 @@ void Mode::exit()
 
 bool Mode::enter()
 {
-#if AP_SCRIPTING_ENABLED
+#if AP_EXTERNAL_BINDING_ENABLED
     // reset nav_scripting.enabled
     plane.nav_scripting.enabled = false;
 #endif
@@ -70,9 +70,6 @@ bool Mode::enter()
     // zero initial pitch and highest airspeed on mode change
     plane.auto_state.highest_airspeed = 0;
     plane.auto_state.initial_pitch_cd = ahrs.pitch_sensor;
-
-    // disable taildrag takeoff on mode change
-    plane.auto_state.fbwa_tdrag_takeoff_mode = false;
 
     // wipe the takeoff rotation complete state
     plane.auto_state.rotation_complete = false;
@@ -173,7 +170,7 @@ bool Mode::enter()
 
 bool Mode::is_vtol_man_throttle() const
 {
-#if HAL_QUADPLANE_ENABLED
+#if AP_PLANE_TAILSITTER_ENABLED
     if (plane.quadplane.tailsitter.is_in_fw_flight() &&
         plane.quadplane.assisted_flight) {
         // We are a tailsitter that has fully transitioned to Q-assisted forward flight.
@@ -279,8 +276,8 @@ void Mode::run()
 void Mode::reset_controllers()
 {
     // reset integrators
-    plane.rollController.reset_I();
-    plane.pitchController.reset_I();
+    plane.rollController.reset();
+    plane.pitchController.reset();
     plane.yawController.reset_I();
 
     // reset steering controls
@@ -291,7 +288,7 @@ void Mode::reset_controllers()
     plane.TECS_controller.reset();
 }
 
-bool Mode::is_taking_off() const
+bool Mode::is_fixedwing_takeoff() const
 {
     return (plane.flight_stage == AP_FixedWing::FlightStage::TAKEOFF);
 }
@@ -321,7 +318,7 @@ void Mode::output_pilot_throttle()
 // true if throttle min/max limits should be applied
 bool Mode::use_throttle_limits() const
 {
-#if AP_SCRIPTING_ENABLED
+#if AP_EXTERNAL_BINDING_ENABLED
     if (plane.nav_scripting_active()) {
         return false;
     }
@@ -353,7 +350,7 @@ bool Mode::use_throttle_limits() const
 // true if voltage correction should be applied to throttle
 bool Mode::use_battery_compensation() const
 {
-#if AP_SCRIPTING_ENABLED
+#if AP_EXTERNAL_BINDING_ENABLED
     if (plane.nav_scripting_active()) {
         return false;
     }
@@ -391,7 +388,7 @@ bool Mode::allow_fw_systemid() const {
         return false;
     }
 
-    if (is_taking_off() || is_landing()) {
+    if (is_fixedwing_takeoff() || is_landing()) {
         // Taking off or landing
         return false;
     }

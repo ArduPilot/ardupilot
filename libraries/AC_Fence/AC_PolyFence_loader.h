@@ -31,6 +31,7 @@ enum class AC_PolyFenceType : uint8_t {
 #endif // #if AC_POLYFENCE_CIRCLE_INT_SUPPORT_ENABLED
     CIRCLE_EXCLUSION      = 93,
     CIRCLE_INCLUSION      = 92,
+    HOME_CIRCLE_INCLUSION = 91,
 };
 
 // a FenceItem is just a means of passing data about an item into
@@ -57,7 +58,7 @@ class AC_PolyFence_loader
 
 public:
 
-    AC_PolyFence_loader(AP_Int8 &total, const AP_Int16 &options) :
+    AC_PolyFence_loader(AP_Int8 &total, const AP_UInt16 &options) :
         _total(total),
         _options(options) {}
 
@@ -69,6 +70,7 @@ public:
     // methods primarily for MissionItemProtocol_Fence to use:
     // return the total number of points stored
     uint16_t num_stored_items() const { return _eeprom_item_count; }
+    // Read from the persistent storage into an item object
     bool get_item(const uint16_t seq, AC_PolyFenceItem &item) WARN_IF_UNUSED;
 
     ///
@@ -140,9 +142,6 @@ public:
     ///
     /// mavlink
     ///
-    /// handler for polygon fence messages with GCS
-    void handle_msg(class GCS_MAVLINK &link, const mavlink_message_t& msg);
-
     //  breached() - returns true if the vehicle has breached any fence
     bool breached() const WARN_IF_UNUSED;
     //  returns true if location is outside the boundary also returns the minimum distance to the fence
@@ -154,6 +153,12 @@ public:
         Vector2f breach_direction;
         return breached(loc, distance_outside_fence, breach_direction);
     }
+
+    // get_closest_loc_within_fence - finds the closest point to loc that does not breach
+    // any loaded inclusion/exclusion polygon or circle, expanded/contracted by margin_cm.
+    // if loc does not breach the fence then loc_closest is simply set to loc.
+    // returns false if no such point could be found (e.g. fence not loaded)
+    bool get_closest_loc_within_fence(const Location& loc, float margin_cm, Location& loc_closest) const WARN_IF_UNUSED;
 
     // returns true if a polygonal include fence could be returned
     bool inclusion_boundary_available() const WARN_IF_UNUSED {
@@ -185,7 +190,10 @@ public:
     bool load_from_storage() WARN_IF_UNUSED;
 
     // allow threads to lock against AHRS update
-    HAL_Semaphore &get_loaded_fence_semaphore(void) {
+    // const so that read-only callers (e.g. the scripted-avoidance distance queries)
+    // can lock before walking the loaded boundary arrays.  Taking a lock is not a
+    // logical mutation, hence the mutable member - as AP_Avoidance does with _rsem.
+    HAL_Semaphore &get_loaded_fence_semaphore(void) const {
         return _loaded_fence_sem;
     }
 
@@ -205,6 +213,16 @@ public:
                 get_inclusion_circle_count());
     }
 
+    // methods to support scripted fence checking and avoidance. Always declared
+    // (never behind a build guard - this header is included far too broadly for that
+    // to be safe, see AC_PolyFence_loader.cpp); the definition is gated instead.
+    // inclusion circles and polygons are queried together because FENCE_OPTIONS
+    // INCLUSION_UNION applies across both kinds at once; fence_type reports which kind
+    // the returned distance belongs to
+    float distance_line_to_inclusion(const Vector2f& start_NE_cm, const Vector2f &end_NE_cm,
+                                     AC_PolyFenceType &fence_type) const;
+    float distance_line_to_circle_exclusion(const Vector2f& start_NE_cm, const Vector2f &end_NE_cm) const;
+    float distance_line_to_polygon_exclusion(const Vector2f& start_NE_cm, const Vector2f &end_NE_cm) const;
 
 #if AP_SDCARD_STORAGE_ENABLED
     bool failed_sdcard_storage(void) const {
@@ -214,7 +232,7 @@ public:
 
 private:
     // multi-thread access support
-    HAL_Semaphore _loaded_fence_sem;
+    mutable HAL_Semaphore _loaded_fence_sem;
 
     /*
      * Fence storage Index related functions
@@ -343,8 +361,15 @@ private:
     class InclusionCircle {
     public:
         Vector2f pos_cm;    // vector offset from home in cm
-        Vector2l point;       // lat/lng of zone
+        Vector2l point;     // scaled lat/lng of zone; INT32_MAX signifies home-centered
         float radius;
+        bool is_home_centered() const WARN_IF_UNUSED {
+            return point.x == INT32_MAX && point.y == INT32_MAX;
+        }
+        void set_home_centered() {
+            point.x = INT32_MAX;
+            point.y = INT32_MAX;
+        }
     };
     InclusionCircle *_loaded_circle_inclusion_boundary;
 
@@ -365,7 +390,57 @@ private:
     bool scale_latlon_from_origin(const Location &origin,
                                   const Vector2l &point,
                                   Vector2f &pos_cm) const WARN_IF_UNUSED;
-   
+
+    // best point found so far by get_closest_loc_within_fence
+    struct ClosestCandidate {
+        bool found;
+        float dist_cm_sq;       // squared distance from the point being moved
+        Vector2f pos_cm;        // offset in cm from the fence origin
+    };
+
+    // helper for get_closest_loc_within_fence: finds the closest point to pos_cm that is inside the fence and,
+    // where possible, at least margin_cm from the edge of every loaded polygon and circle
+    //   pos_cm, closest_pos_cm: offsets in cm from the fence origin
+    // returns false if no candidate is inside the fence
+    bool find_closest_pos_within_fence(const Vector2f &pos_cm, float margin_cm, Vector2f &closest_pos_cm) const;
+
+    // helper for get_closest_loc_within_fence: tests candidate_pos_cm and keeps it as the best point that
+    // clears every boundary by margin_cm, and as the best point that is merely inside the fence, if it is
+    // closer to pos_cm than the best of each found so far
+    //   candidate_pos_cm, pos_cm: offsets in cm from the fence origin
+    void consider_candidate(const Vector2f &candidate_pos_cm, const Vector2f &pos_cm, float margin_cm,
+                            ClosestCandidate &best_clear, ClosestCandidate &best_inside) const;
+
+    // helper for get_closest_loc_within_fence: returns true if pos_cm (an offset in cm from the fence
+    // origin) is at least margin_cm from the edge of every loaded polygon and circle
+    bool clears_margin(const Vector2f &pos_cm, float margin_cm) const;
+
+    // helper for get_closest_loc_within_fence: returns the number of loaded inclusion and exclusion polygons
+    uint8_t offset_polygon_count() const;
+
+    // helper for get_closest_loc_within_fence: gets polygon idx (inclusion polygons first, then exclusion
+    // polygons) and the distance each of its edges must move to its left to move margin_cm into the fence
+    //   points, count: polygon vertices (unclosed), as offsets in cm from the fence origin
+    // returns false if the polygon has fewer than 3 vertices
+    bool get_offset_polygon(uint8_t idx, float margin_cm, const Vector2f *&points, uint16_t &count, float &inset_cm) const;
+
+    // helper for get_closest_loc_within_fence: returns the number of loaded inclusion and exclusion circles
+    uint8_t offset_circle_count() const;
+
+    // helper for get_closest_loc_within_fence: gets circle idx (inclusion circles first, then exclusion
+    // circles) with its radius changed so that its edge is margin_cm into the fence
+    //   center_pos_cm: offset in cm from the fence origin
+    // returns false if the circle could not be retrieved or an inclusion circle is smaller than margin_cm
+    bool get_offset_circle(uint8_t idx, float margin_cm, Vector2f &center_pos_cm, float &radius_cm) const;
+
+    // helper for get_closest_loc_within_fence: returns vertex i of the polygon moved to where its two
+    // neighbouring edges meet once each is moved inset_cm to its left.  At a near hairpin corner the
+    // move is limited, so that corner is less than inset_cm from its edges
+    //   points, count: polygon vertices (unclosed), as offsets in cm from the fence origin
+    //   i: index of the vertex to move
+    //   inset_cm: distance to move each edge to its left (the inside of a polygon with positive area)
+    Vector2f inset_vertex(const Vector2f *points, uint16_t count, uint16_t i, float inset_cm) const;
+
     // read_polygon_from_storage - reads vertex_count
     // latitude/longitude points from offset in permanent storage,
     // transforms them into an offset-from-origin and deposits the
@@ -375,27 +450,6 @@ private:
                                    const uint8_t vertex_count,
                                    Vector2f *&next_storage_point,
                                    Vector2l *&next_storage_point_lla) WARN_IF_UNUSED;
-
-#if AC_POLYFENCE_FENCE_POINT_PROTOCOL_SUPPORT
-    /*
-     * FENCE_POINT protocol compatibility
-     */
-    void handle_msg_fetch_fence_point(GCS_MAVLINK &link, const mavlink_message_t& msg);
-    void handle_msg_fence_point(GCS_MAVLINK &link, const mavlink_message_t& msg);
-    // contains_compatible_fence - returns true if the permanent fence
-    // storage contains fences that are compatible with the old
-    // FENCE_POINT protocol.
-    bool contains_compatible_fence() const WARN_IF_UNUSED;
-
-    // get_or_create_include_fence - returns a point to an include
-    // fence to be used for the FENCE_POINT-supplied polygon.  May
-    // format the storage appropriately.
-    FenceIndex *get_or_create_include_fence();
-    // get_or_create_include_fence - returns a point to a return point
-    // to be used for the FENCE_POINT-supplied return point.  May
-    // format the storage appropriately.
-    FenceIndex *get_or_create_return_point();
-#endif
 
     // primitives to write parts of fencepoints out:
     bool write_type_to_storage(uint16_t &offset, AC_PolyFenceType type) WARN_IF_UNUSED;
@@ -408,7 +462,7 @@ private:
     // _total - reference to FENCE_TOTAL parameter.  This is used
     // solely for compatibility with the FENCE_POINT protocol
     AP_Int8 &_total;
-    const AP_Int16 &_options;
+    const AP_UInt16 &_options;
     uint8_t _old_total;
 
 

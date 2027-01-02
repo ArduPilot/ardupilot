@@ -12,7 +12,9 @@ OSCILLATOR_HZ 16000000
 APJ_BOARD_ID TARGET_HW_MODALAI_FC_V1
 
 # default to all pins low to avoid ESD issues
-DEFAULTGPIO OUTPUT LOW PULLDOWN
+# disabled as it has no effect after the MCU line. Moving it before MCU would
+# change the state of all unlisted pins, so must be tested on hardware
+#DEFAULTGPIO OUTPUT LOW PULLDOWN
 
 FLASH_RESERVE_START_KB 32
 
@@ -170,7 +172,7 @@ define HAL_SPEKTRUM_PWR_ENABLED 1
 
 # setup for RCIN on USUART6, will auto-baud for 100000 and 115200 and
 # auto-switch inversion as needed
-define DEFAULT_SERIAL6_PROTOCOL 23
+define DEFAULT_SERIAL6_PROTOCOL SerialProtocol_RCIN
 define DEFAULT_SERIAL6_BAUD 115200
 
 # UART7 Telem 1, TELEM_UART_4W

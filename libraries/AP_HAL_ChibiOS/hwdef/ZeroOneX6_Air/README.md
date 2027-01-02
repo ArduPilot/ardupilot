@@ -71,7 +71,7 @@ The UARTs are marked Rn and Tn in the above pinouts. The Rn pin is the receive p
 | SERIAL5 | Telem3   | UART2   |DMA Enabled |
 | SERIAL6 | User    | UART4    |DMA Enabled |
 | SERIAL7 | Debug    | UART3    |DMA Enabled |
-| SERIAL8 | OTG-SLCAN| USB      |
+| SERIAL8 | OTG2     | USB      |
 
 ## RC Input
 
@@ -91,6 +91,7 @@ The X6_Air flight controller supports up to 15 PWM outputs.
 First 8 outputs (labelled M1 to M8) are controlled by a dedicated STM32F103 IO controller.
 The remaining 7 outputs (labelled A9 to A15) are the "auxiliary" outputs. These are directly attached to the STM32H753 FMU controller.
 All 15 outputs support normal PWM output formats. All outputs support DShot, except A15.
+DShot on M1-M8 requires [BRD_IO_DSHOT](https://ardupilot.org/copter/docs/parameters.html#brd-io-dshot-load-dshot-fw-on-io) to be set to 1, followed by a reboot, which loads the DShot firmware onto the IO controller.
 
 The M1-8 outputs are in 4 groups:
 
@@ -106,7 +107,7 @@ The A9-15 outputs are in 4 groups:
 
 Channels within the same group need to use the same output rate. If any channel in a group uses DShot then all channels in the group need to use DShot.
 
-## GPIO
+## GPIOs
 
 All PWM outputs can be used as GPIOs (relays, camera, RPM etc). To use them you need to set the output’s SERVOx_FUNCTION to -1. The numbering of the GPIOs for PIN variables in ArduPilot is:
 
@@ -139,11 +140,11 @@ All PWM outputs can be used as GPIOs (relays, camera, RPM etc). To use them you 
 The X6_Air flight controller has one six-pin power connectors, supporting CAN interface power supply.
 The autopilot defaults are setup for CAN Power Module use (normally supplied with autopilot):
 
-BATT_MONITOR=8
-CAN_P1_DRIVER=1
-CAN_P2_DRIVER=1
-CAN_D1_PROTOCOL=1
-CAN_D2_PROTOCOL=1
+- BATT_MONITOR = 8
+- CAN_P1_DRIVER = 1
+- CAN_P2_DRIVER = 1
+- CAN_D1_PROTOCOL = 1
+- CAN_D2_PROTOCOL = 1
 
 ## Compass
 
@@ -151,7 +152,7 @@ The X6_Air flight controller built-in industrial-grade electronic compass chip I
 interference, the autopilot is usually used with an external I2C compass as
 part of a GPS/Compass combination.
 
-## Analog inputs
+## Analog Inputs
 
 The X6_Air flight controller has 2 analog inputs.
 

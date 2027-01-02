@@ -9,22 +9,28 @@ void Sub::enable_motor_output()
 // motors_output - send output to motors library which will adjust and send to ESCs and servos
 void Sub::motors_output()
 {
-    // Motor detection mode controls the thrusters directly
-    if (control_mode == Mode::Number::MOTOR_DETECT){
-        return;
-    }
+    // Sub has no pre-takeoff RPM gate that asserts the spool-up block,
+    // so clear it every cycle before motors.output() runs output_logic().
+    // Without this the block set during ground-idle ramp would never clear
+    // and the spool would stay in GROUND_IDLE.
+    motors.set_spoolup_block(false);
+    
     // check if we are performing the motor test
     if (ap.motor_test) {
         verify_motor_test();
-    } else {
-        motors.set_interlock(true);
-        auto &srv = AP::srv();
-        srv.cork();
-        SRV_Channels::calc_pwm();
-        SRV_Channels::output_ch_all();
-        motors.output();
-        srv.push();
     }
+    motors.set_interlock(true);
+    auto &srv = AP::srv();
+    srv.cork();
+    // with MOT_PWM_TYPE PWMRange or PWMAngle the thruster outputs
+    // are scaled values that only become PWM in calc_pwm()
+    SRV_Channels::calc_pwm();
+    SRV_Channels::output_ch_all();
+    // Only do motor matrix calculations when not controlling thrusters directly
+    if ((control_mode != Mode::Number::MOTOR_DETECT) && !ap.motor_test) {
+        motors.output();
+    }
+    srv.push();
 }
 
 // Initialize new style motor test

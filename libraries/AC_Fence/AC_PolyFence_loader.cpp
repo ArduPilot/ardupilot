@@ -4,6 +4,7 @@
 
 #include <AP_Vehicle/AP_Vehicle_Type.h>
 #include <AP_BoardConfig/AP_BoardConfig.h>
+#include <AP_Avoidance/AP_Avoidance_config.h>
 
 #ifndef AC_FENCE_DUMMY_METHODS_ENABLED
 #define AC_FENCE_DUMMY_METHODS_ENABLED  (!(APM_BUILD_TYPE(APM_BUILD_Rover) | APM_BUILD_COPTER_OR_HELI | APM_BUILD_TYPE(APM_BUILD_ArduPlane) | APM_BUILD_TYPE(APM_BUILD_ArduSub) | (AP_FENCE_ENABLED == 1)))
@@ -110,6 +111,7 @@ bool AC_PolyFence_loader::find_storage_offset_for_seq(const uint16_t seq, uint16
 #endif  // AC_POLYFENCE_CIRCLE_INT_SUPPORT_ENABLED
     case AC_PolyFenceType::CIRCLE_INCLUSION:
     case AC_PolyFenceType::CIRCLE_EXCLUSION:
+    case AC_PolyFenceType::HOME_CIRCLE_INCLUSION:
         if (delta != 0) {
             INTERNAL_ERROR(AP_InternalError::error_t::flow_of_control);
             return false;
@@ -157,6 +159,10 @@ bool AC_PolyFence_loader::get_item(const uint16_t seq, AC_PolyFenceItem &item)
         }
         item.radius = fence_storage.read_float(offset);
         break;
+    case AC_PolyFenceType::HOME_CIRCLE_INCLUSION: {
+        item.radius = fence_storage.read_float(offset);
+        break;
+    }
 #if AC_POLYFENCE_CIRCLE_INT_SUPPORT_ENABLED
     case AC_PolyFenceType::CIRCLE_INCLUSION_INT:
     case AC_PolyFenceType::CIRCLE_EXCLUSION_INT:
@@ -296,8 +302,13 @@ bool AC_PolyFence_loader::breached(const Location& loc, float& distance_outside_
     for (uint8_t i=0; i<_num_loaded_circle_inclusion_boundaries; i++) {
         const InclusionCircle &circle = _loaded_circle_inclusion_boundary[i];
         Location circle_center;
-        circle_center.lat = circle.point.x;
-        circle_center.lng = circle.point.y;
+        if (circle.is_home_centered()) {
+            circle_center = AP::ahrs().get_home();
+        } else {
+            circle_center.lat = circle.point.x;
+            circle_center.lng = circle.point.y;
+        }
+
         const float diff_cm = loc.get_distance(circle_center)*100.0f;
         distance_outside_fence = MAX(distance_outside_fence, diff_cm*0.01f - circle.radius);
         if (diff_cm > circle.radius * 100.0f) {
@@ -327,6 +338,441 @@ bool AC_PolyFence_loader::breached(const Location& loc, float& distance_outside_
 
     // no fence breached
     return false;
+}
+
+#if AP_OA_SCRIPTING_ENABLED
+// returns the closest distance in metres from (start_NE_cm, end_NE_cm) to the inclusion fences,
+// positive while inside the inclusion and negative once it has been breached, or FLT_MAX when no
+// inclusion fence is loaded.  fence_type reports which kind of inclusion area the distance belongs
+// to, so a caller can name the fence it is avoiding.
+//
+// Circles and polygons are considered together because FENCE_OPTIONS INCLUSION_UNION spans both:
+// by default the inclusion areas intersect, so every one of them must be satisfied and the worst
+// clearance governs; with INCLUSION_UNION being inside any single area is legal, so the best
+// clearance governs instead.  Taking the minimum under union semantics would report a disjoint
+// area the vehicle is not required to be inside as a blocking fence, and because AC_Fence itself
+// correctly reports no breach, nothing downstream would correct it.
+float AC_PolyFence_loader::distance_line_to_inclusion(const Vector2f& start_NE_cm, const Vector2f &end_NE_cm,
+                                                      AC_PolyFenceType &fence_type) const
+{
+    const bool use_union = AC_Fence::option_enabled(AC_Fence::OPTIONS::INCLUSION_UNION, _options);
+    float distance_new_m = FLT_MAX;
+    bool found = false;
+
+    for (uint8_t i=0; i<_num_loaded_circle_inclusion_boundaries; i++) {
+        const InclusionCircle &circle = _loaded_circle_inclusion_boundary[i];
+        Vector2f centre_cm = circle.pos_cm;
+        if (circle.is_home_centered()) {
+            // Express home as an offset from EKF origin in the NE frame, matching
+            // start_NE_cm/end_NE_cm - see the identical pattern in get_inclusion_circle().
+            Location origin;
+            if (!AP::ahrs().get_origin(origin)) {
+                continue;   // cannot place this circle yet
+            }
+            centre_cm = origin.get_distance_NE(AP::ahrs().get_home()) * 100.0f;
+        }
+        // the segment is closest to exiting the circle at whichever endpoint
+        // lies farthest from the centre
+        const float far_cm = MAX((start_NE_cm - centre_cm).length(), (end_NE_cm - centre_cm).length());
+        const float distance_m = circle.radius - far_cm * 0.01f;
+        if (!found || (use_union ? (distance_m > distance_new_m) : (distance_m < distance_new_m))) {
+            distance_new_m = distance_m;
+            fence_type = AC_PolyFenceType::CIRCLE_INCLUSION;
+            found = true;
+        }
+    }
+
+    for (uint8_t i=0; i<_num_loaded_inclusion_boundaries; i++) {
+        const InclusionBoundary &boundary = _loaded_inclusion_boundary[i];
+        // Polygon_closest_distance_line() is signed only when the segment actually
+        // crosses the boundary (negative); a segment wholly outside (or wholly inside)
+        // returns a positive nearest-edge distance either way, and only that case needs
+        // the side sign applied - re-signing an already-negative crossing result would
+        // double-negate it. Establish the sign from the start point's own inside/outside
+        // test first, matching the pattern already used in AP_OABendyRuler.cpp's
+        // inclusion-polygon margin calculation.
+        const float sign = Polygon_outside(start_NE_cm, boundary.points, boundary.count) ? -1.0f : 1.0f;
+        const float raw_cm = Polygon_closest_distance_line(boundary.points, boundary.count, start_NE_cm, end_NE_cm);
+        const float distance_m = (raw_cm < 0) ? raw_cm * 0.01f : sign * raw_cm * 0.01f;
+        if (!found || (use_union ? (distance_m > distance_new_m) : (distance_m < distance_new_m))) {
+            distance_new_m = distance_m;
+            fence_type = AC_PolyFenceType::POLYGON_INCLUSION;
+            found = true;
+        }
+    }
+
+    // no inclusion fence loaded is no constraint at all
+    return found ? distance_new_m : FLT_MAX;
+}
+
+// returns distance_new_m the closest distance from (start_NE_cm, end_NE_cm) and any circle exclusion fence.
+// distance_new_m will be positive if we are outside the exclusion, or -ve if we have already breached
+// result is true if a fence is found or false if no fence is found
+float AC_PolyFence_loader::distance_line_to_circle_exclusion(const Vector2f& start_NE_cm, const Vector2f &end_NE_cm) const
+{
+    float distance_new_m = FLT_MAX;
+
+    for (uint8_t i=0; i<_num_loaded_circle_exclusion_boundaries; i++) {
+        const ExclusionCircle &circle = _loaded_circle_exclusion_boundary[i];
+        float distance_m = Vector2f::closest_distance_between_line_and_point(start_NE_cm, end_NE_cm, circle.pos_cm) * 0.01f - circle.radius;
+        distance_new_m = (distance_m < distance_new_m) ? distance_m : distance_new_m;
+    }
+    return distance_new_m;
+}
+
+// returns distance_new_m the closest distance from (start_NE_cm, end_NE_cm) and any polygon exclusion fence.
+// distance_new_m will be positive if we are outside the exclusion, or -ve if we have already breached
+// result is true if a fence is found or false if no fence is found
+float AC_PolyFence_loader::distance_line_to_polygon_exclusion(const Vector2f& start_NE_cm, const Vector2f &end_NE_cm) const
+{
+    float distance_new_m = FLT_MAX;
+
+    // check how far we are outside any polygon exclusion zone: Return the minimum distance;
+    for (uint8_t i=0; i<_num_loaded_exclusion_boundaries; i++) {
+        const ExclusionBoundary &boundary = _loaded_exclusion_boundary[i];
+        // Same signing rule as distance_line_to_inclusion() above: only an unsigned
+        // nearest-edge distance needs the side sign - a crossing is already negative
+        // from Polygon_closest_distance_line() itself.
+        const float sign = Polygon_outside(start_NE_cm, boundary.points, boundary.count) ? 1.0f : -1.0f;
+        const float raw_cm = Polygon_closest_distance_line(boundary.points, boundary.count, start_NE_cm, end_NE_cm);
+        const float distance_m = (raw_cm < 0) ? raw_cm * 0.01f : sign * raw_cm * 0.01f;
+        distance_new_m = (distance_m < distance_new_m) ? distance_m : distance_new_m;
+    }
+
+    return distance_new_m;
+}
+#else
+float AC_PolyFence_loader::distance_line_to_inclusion(const Vector2f& start_NE_cm, const Vector2f &end_NE_cm, AC_PolyFenceType &fence_type) const { return FLT_MAX; }
+float AC_PolyFence_loader::distance_line_to_circle_exclusion(const Vector2f& start_NE_cm, const Vector2f &end_NE_cm) const { return FLT_MAX; }
+float AC_PolyFence_loader::distance_line_to_polygon_exclusion(const Vector2f& start_NE_cm, const Vector2f &end_NE_cm) const { return FLT_MAX; }
+#endif  // AP_OA_SCRIPTING_ENABLED
+
+// finds the two points where circles cross.  returns false if they do not cross
+static bool circle_crossings(const Vector2f &center1, float radius1, const Vector2f &center2, float radius2, Vector2f &crossing1, Vector2f &crossing2)
+{
+    const Vector2f center1_to_2 = center2 - center1;
+    const float dist = center1_to_2.length();
+    if (is_zero(dist) || (dist > radius1 + radius2) || (dist < fabsf(radius1 - radius2))) {
+        return false;
+    }
+
+    // the crossings lie either side of the line between the centers, on a chord perpendicular to it
+    const Vector2f unit = center1_to_2 / dist;
+    const float chord_dist = (sq(dist) + sq(radius1) - sq(radius2)) / (2.0f * dist);
+    const float half_chord = safe_sqrt(sq(radius1) - sq(chord_dist));
+    const Vector2f chord_center = center1 + unit * chord_dist;
+    const Vector2f perpendicular {-unit.y, unit.x};
+    crossing1 = chord_center + perpendicular * half_chord;
+    crossing2 = chord_center - perpendicular * half_chord;
+    return true;
+}
+
+// get_closest_loc_within_fence - finds the closest point to loc that is inside the fence and,
+// where possible, at least margin_cm from the edge of every loaded polygon and circle.
+// if loc does not breach the fence then loc_closest is simply set to loc.
+// returns false if no such point could be found (e.g. fence not loaded)
+bool AC_PolyFence_loader::get_closest_loc_within_fence(const Location& loc, float margin_cm, Location& loc_closest) const
+{
+    if (!loaded() || total_fence_count() == 0) {
+        return false;
+    }
+
+    // if loc does not breach the fence then no adjustment is required
+    if (!breached(loc)) {
+        loc_closest = loc;
+        return true;
+    }
+
+    // calculate loc as an offset (in cm) from the fence origin
+    Vector2f pos_cm;
+    Vector2l latlon { loc.lat, loc.lng };
+    if (!scale_latlon_from_origin(loaded_origin, latlon, pos_cm)) {
+        return false;
+    }
+
+    // if the fence is too small for every candidate to clear margin_cm then all of them lie outside it,
+    // so the margin is halved until a point is found.  below 1cm clears_margin() accepts any point inside the fence
+    Vector2f closest_pos_cm;
+    for (float search_margin_cm = margin_cm; !find_closest_pos_within_fence(pos_cm, search_margin_cm, closest_pos_cm); search_margin_cm *= 0.5f) {
+        if (search_margin_cm < 1.0f) {
+            return false;
+        }
+    }
+
+    // return the caller's location moved horizontally, leaving its altitude and frame
+    // untouched so that the result matches the no adjustment case above
+    Location closest_loc = loaded_origin;
+    closest_loc.offset(closest_pos_cm.x * 0.01f, closest_pos_cm.y * 0.01f);
+    loc_closest = loc;
+    loc_closest.lat = closest_loc.lat;
+    loc_closest.lng = closest_loc.lng;
+    return true;
+}
+
+// helper for get_closest_loc_within_fence: finds the closest point to pos_cm that is inside the fence and,
+// where possible, at least margin_cm from the edge of every loaded polygon and circle
+bool AC_PolyFence_loader::find_closest_pos_within_fence(const Vector2f &pos_cm, float margin_cm, Vector2f &closest_pos_cm) const
+{
+    // each boundary is moved margin_cm into the fence.  the closest point is either the closest point
+    // on one of these moved boundaries or a point where two of them cross
+    ClosestCandidate best_clear {};
+    ClosestCandidate best_inside {};
+
+    // polygon edges: the closest point on each edge, and where it crosses every later edge and every circle
+    for (uint8_t p1 = 0; p1 < offset_polygon_count(); p1++) {
+        const Vector2f *points1;
+        uint16_t count1;
+        float inset1_cm;
+        if (!get_offset_polygon(p1, margin_cm, points1, count1, inset1_cm)) {
+            continue;
+        }
+        Vector2f start1_cm = inset_vertex(points1, count1, count1 - 1, inset1_cm);
+        for (uint16_t e1 = 0; e1 < count1; e1++) {
+            const Vector2f end1_cm = inset_vertex(points1, count1, e1, inset1_cm);
+            consider_candidate(Vector2f::closest_point(pos_cm, start1_cm, end1_cm), pos_cm, margin_cm, best_clear, best_inside);
+
+            for (uint8_t p2 = p1; p2 < offset_polygon_count(); p2++) {
+                const Vector2f *points2;
+                uint16_t count2;
+                float inset2_cm;
+                if (!get_offset_polygon(p2, margin_cm, points2, count2, inset2_cm)) {
+                    continue;
+                }
+                // within the same polygon only the edges after this one are tested
+                const uint16_t first_e2 = (p2 == p1) ? e1 + 1 : 0;
+                if (first_e2 >= count2) {
+                    continue;
+                }
+                Vector2f start2_cm = inset_vertex(points2, count2, (first_e2 + count2 - 1) % count2, inset2_cm);
+                for (uint16_t e2 = first_e2; e2 < count2; e2++) {
+                    const Vector2f end2_cm = inset_vertex(points2, count2, e2, inset2_cm);
+                    Vector2f crossing_cm;
+                    if (Vector2f::segment_intersection(start1_cm, end1_cm, start2_cm, end2_cm, crossing_cm)) {
+                        consider_candidate(crossing_cm, pos_cm, margin_cm, best_clear, best_inside);
+                    }
+                    start2_cm = end2_cm;
+                }
+            }
+
+            for (uint8_t c = 0; c < offset_circle_count(); c++) {
+                Vector2f center_cm;
+                float radius_cm;
+                if (!get_offset_circle(c, margin_cm, center_cm, radius_cm)) {
+                    continue;
+                }
+                // an edge can cross a circle twice and each call finds the crossing nearest its first argument
+                Vector2f crossing_cm;
+                if (Vector2f::circle_segment_intersection(start1_cm, end1_cm, center_cm, radius_cm, crossing_cm)) {
+                    consider_candidate(crossing_cm, pos_cm, margin_cm, best_clear, best_inside);
+                }
+                if (Vector2f::circle_segment_intersection(end1_cm, start1_cm, center_cm, radius_cm, crossing_cm)) {
+                    consider_candidate(crossing_cm, pos_cm, margin_cm, best_clear, best_inside);
+                }
+            }
+            start1_cm = end1_cm;
+        }
+    }
+
+    // circles: the closest point on each circle, and where it crosses every later circle
+    for (uint8_t c1 = 0; c1 < offset_circle_count(); c1++) {
+        Vector2f center1_cm;
+        float radius1_cm;
+        if (!get_offset_circle(c1, margin_cm, center1_cm, radius1_cm)) {
+            continue;
+        }
+        // a point at the centre has no closest direction, so north is used
+        const Vector2f center_to_pos_cm = pos_cm - center1_cm;
+        const Vector2f direction = center_to_pos_cm.is_zero() ? Vector2f{1.0f, 0.0f} : center_to_pos_cm.normalized();
+        consider_candidate(center1_cm + direction * radius1_cm, pos_cm, margin_cm, best_clear, best_inside);
+        for (uint8_t c2 = c1 + 1; c2 < offset_circle_count(); c2++) {
+            Vector2f center2_cm;
+            float radius2_cm;
+            if (!get_offset_circle(c2, margin_cm, center2_cm, radius2_cm)) {
+                continue;
+            }
+            Vector2f crossing1_cm, crossing2_cm;
+            if (circle_crossings(center1_cm, radius1_cm, center2_cm, radius2_cm, crossing1_cm, crossing2_cm)) {
+                consider_candidate(crossing1_cm, pos_cm, margin_cm, best_clear, best_inside);
+                consider_candidate(crossing2_cm, pos_cm, margin_cm, best_clear, best_inside);
+            }
+        }
+    }
+
+    // a point inside the fence that is closer than margin_cm to an edge is only used if no point clears every edge
+    const ClosestCandidate &best = best_clear.found ? best_clear : best_inside;
+    if (!best.found) {
+        return false;
+    }
+    closest_pos_cm = best.pos_cm;
+    return true;
+}
+
+// helper for get_closest_loc_within_fence: tests candidate_pos_cm and keeps it as the best point that
+// clears every boundary by margin_cm, and as the best point that is merely inside the fence, if it is
+// closer to pos_cm than the best of each found so far
+void AC_PolyFence_loader::consider_candidate(const Vector2f &candidate_pos_cm, const Vector2f &pos_cm, float margin_cm,
+                                             ClosestCandidate &best_clear, ClosestCandidate &best_inside) const
+{
+    const float dist_cm_sq = (candidate_pos_cm - pos_cm).length_squared();
+    const bool closer_than_clear = !best_clear.found || (dist_cm_sq < best_clear.dist_cm_sq);
+    const bool closer_than_inside = !best_inside.found || (dist_cm_sq < best_inside.dist_cm_sq);
+    if (!closer_than_clear && !closer_than_inside) {
+        return;
+    }
+
+    Location candidate_loc = loaded_origin;
+    candidate_loc.offset(candidate_pos_cm.x * 0.01f, candidate_pos_cm.y * 0.01f);
+    if (breached(candidate_loc)) {
+        return;
+    }
+
+    if (closer_than_inside) {
+        best_inside = {true, dist_cm_sq, candidate_pos_cm};
+    }
+    if (closer_than_clear && clears_margin(candidate_pos_cm, margin_cm)) {
+        best_clear = {true, dist_cm_sq, candidate_pos_cm};
+    }
+}
+
+// helper for get_closest_loc_within_fence: returns true if pos_cm (an offset in cm from the fence
+// origin) is at least margin_cm from the edge of every loaded polygon and circle
+bool AC_PolyFence_loader::clears_margin(const Vector2f &pos_cm, float margin_cm) const
+{
+    // 1cm allows for float error in points placed exactly on a moved boundary
+    const float min_dist_cm = margin_cm - 1.0f;
+
+    for (uint8_t i = 0; i < _num_loaded_inclusion_boundaries; i++) {
+        const InclusionBoundary &boundary = _loaded_inclusion_boundary[i];
+        Vector2f closest_vec_cm;
+        if (Polygon_closest_distance_point(boundary.points, boundary.count, pos_cm, closest_vec_cm) &&
+            (closest_vec_cm.length() < min_dist_cm)) {
+            return false;
+        }
+    }
+
+    for (uint8_t i = 0; i < _num_loaded_exclusion_boundaries; i++) {
+        const ExclusionBoundary &boundary = _loaded_exclusion_boundary[i];
+        Vector2f closest_vec_cm;
+        if (Polygon_closest_distance_point(boundary.points, boundary.count, pos_cm, closest_vec_cm) &&
+            (closest_vec_cm.length() < min_dist_cm)) {
+            return false;
+        }
+    }
+
+    for (uint8_t i = 0; i < get_inclusion_circle_count(); i++) {
+        Vector2f center_pos_cm;
+        float radius_m;
+        if (get_inclusion_circle(i, center_pos_cm, radius_m) &&
+            (fabsf((pos_cm - center_pos_cm).length() - (radius_m * 100.0f)) < min_dist_cm)) {
+            return false;
+        }
+    }
+
+    for (uint8_t i = 0; i < get_exclusion_circle_count(); i++) {
+        Vector2f center_pos_cm;
+        float radius_m;
+        if (get_exclusion_circle(i, center_pos_cm, radius_m) &&
+            (fabsf((pos_cm - center_pos_cm).length() - (radius_m * 100.0f)) < min_dist_cm)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// helper for get_closest_loc_within_fence: returns the number of loaded inclusion and exclusion polygons
+uint8_t AC_PolyFence_loader::offset_polygon_count() const
+{
+    return _num_loaded_inclusion_boundaries + _num_loaded_exclusion_boundaries;
+}
+
+// helper for get_closest_loc_within_fence: gets polygon idx (inclusion polygons first, then exclusion
+// polygons) and the distance each of its edges must move to its left to move margin_cm into the fence
+bool AC_PolyFence_loader::get_offset_polygon(uint8_t idx, float margin_cm, const Vector2f *&points, uint16_t &count, float &inset_cm) const
+{
+    // inclusion edges move inwards and exclusion edges move outwards
+    float move_cm;
+    if (idx < _num_loaded_inclusion_boundaries) {
+        points = _loaded_inclusion_boundary[idx].points;
+        count = _loaded_inclusion_boundary[idx].count;
+        move_cm = margin_cm;
+    } else {
+        idx -= _num_loaded_inclusion_boundaries;
+        if (idx >= _num_loaded_exclusion_boundaries) {
+            return false;
+        }
+        points = _loaded_exclusion_boundary[idx].points;
+        count = _loaded_exclusion_boundary[idx].count;
+        move_cm = -margin_cm;
+    }
+
+    if (Polygon_complete(points, count)) {
+        count--;
+    }
+    if (count < 3) {
+        return false;
+    }
+
+    // the sign of the polygon's area gives its winding, which decides which side of each edge is inside
+    float area_x2 = 0.0f;
+    for (uint16_t i = 0; i < count; i++) {
+        area_x2 += points[i] % points[(i + 1) % count];
+    }
+    inset_cm = is_negative(area_x2) ? -move_cm : move_cm;
+    return true;
+}
+
+// helper for get_closest_loc_within_fence: returns the number of loaded inclusion and exclusion circles
+uint8_t AC_PolyFence_loader::offset_circle_count() const
+{
+    return get_inclusion_circle_count() + get_exclusion_circle_count();
+}
+
+// helper for get_closest_loc_within_fence: gets circle idx (inclusion circles first, then exclusion
+// circles) with its radius changed so that its edge is margin_cm into the fence
+bool AC_PolyFence_loader::get_offset_circle(uint8_t idx, float margin_cm, Vector2f &center_pos_cm, float &radius_cm) const
+{
+    float radius_m;
+    if (idx < get_inclusion_circle_count()) {
+        if (!get_inclusion_circle(idx, center_pos_cm, radius_m)) {
+            return false;
+        }
+        radius_cm = (radius_m * 100.0f) - margin_cm;
+        return is_positive(radius_cm);
+    }
+    idx -= get_inclusion_circle_count();
+    if (!get_exclusion_circle(idx, center_pos_cm, radius_m)) {
+        return false;
+    }
+    radius_cm = (radius_m * 100.0f) + margin_cm;
+    return true;
+}
+
+// helper for get_closest_loc_within_fence: returns vertex i of the polygon moved to where its two
+// neighbouring edges meet once each is moved inset_cm to its left.  At a near hairpin corner the
+// move is limited, so that corner is less than inset_cm from its edges
+//   points, count: polygon vertices (unclosed), as offsets in cm from the fence origin
+//   i: index of the vertex to move
+//   inset_cm: distance to move each edge to its left (the inside of a polygon with positive area)
+Vector2f AC_PolyFence_loader::inset_vertex(const Vector2f *points, uint16_t count, uint16_t i, float inset_cm) const
+{
+    const Vector2f &vertex = points[i];
+    Vector2f edge_in = vertex - points[(i + count - 1) % count];
+    Vector2f edge_out = points[(i + 1) % count] - vertex;
+    if (edge_in.is_zero() || edge_out.is_zero()) {
+        return vertex;
+    }
+    edge_in.normalize();
+    edge_out.normalize();
+
+    // left-hand normal of each edge
+    const Vector2f normal_in {-edge_in.y, edge_in.x};
+    const Vector2f normal_out {-edge_out.y, edge_out.x};
+
+    // the moved edges meet at vertex + (normal_in + normal_out) * inset_cm / (1 + cos(turn angle)).
+    // limit the divisor so a near hairpin corner does not throw the point far away
+    const float divisor = MAX(1.0f + (normal_in * normal_out), 0.1f);
+    return vertex + (normal_in + normal_out) * (inset_cm / divisor);
 }
 
 bool AC_PolyFence_loader::formatted() const
@@ -405,6 +851,7 @@ bool AC_PolyFence_loader::scan_eeprom(scan_fn_t scan_fn)
         case AC_PolyFenceType::POLYGON_EXCLUSION:
         case AC_PolyFenceType::CIRCLE_INCLUSION:
         case AC_PolyFenceType::CIRCLE_EXCLUSION:
+        case AC_PolyFenceType::HOME_CIRCLE_INCLUSION:
 #if AC_POLYFENCE_CIRCLE_INT_SUPPORT_ENABLED
         case AC_PolyFenceType::CIRCLE_INCLUSION_INT:
         case AC_PolyFenceType::CIRCLE_EXCLUSION_INT:
@@ -443,6 +890,10 @@ bool AC_PolyFence_loader::scan_eeprom(scan_fn_t scan_fn)
             read_offset += 4; // for radius
             break;
         }
+        case AC_PolyFenceType::HOME_CIRCLE_INCLUSION:
+            // Home circle only has a radius
+            read_offset += 4; // for radius
+            break;
         case AC_PolyFenceType::RETURN_POINT:
             read_offset += 8; // for latlon
             break;
@@ -470,6 +921,7 @@ void AC_PolyFence_loader::scan_eeprom_count_fences(const AC_PolyFenceType type, 
     }
     case AC_PolyFenceType::CIRCLE_INCLUSION:
     case AC_PolyFenceType::CIRCLE_EXCLUSION:
+    case AC_PolyFenceType::HOME_CIRCLE_INCLUSION:
 #if AC_POLYFENCE_CIRCLE_INT_SUPPORT_ENABLED
     case AC_PolyFenceType::CIRCLE_INCLUSION_INT:
     case AC_PolyFenceType::CIRCLE_EXCLUSION_INT:
@@ -516,8 +968,7 @@ void AC_PolyFence_loader::scan_eeprom_index_fences(const AC_PolyFenceType type, 
 #endif  // AC_POLYFENCE_CIRCLE_INT_SUPPORT_ENABLED
     case AC_PolyFenceType::CIRCLE_INCLUSION:
     case AC_PolyFenceType::CIRCLE_EXCLUSION:
-        index.count = 1;
-        break;
+    case AC_PolyFenceType::HOME_CIRCLE_INCLUSION:
     case AC_PolyFenceType::RETURN_POINT:
         index.count = 1;
         break;
@@ -631,6 +1082,7 @@ uint16_t AC_PolyFence_loader::sum_of_polygon_point_counts_and_returnpoint()
 #endif  // AC_POLYFENCE_CIRCLE_INT_SUPPORT_ENABLED
         case AC_PolyFenceType::CIRCLE_INCLUSION:
         case AC_PolyFenceType::CIRCLE_EXCLUSION:
+        case AC_PolyFenceType::HOME_CIRCLE_INCLUSION:
             break;
         case AC_PolyFenceType::RETURN_POINT:
             ret += 1;
@@ -718,8 +1170,9 @@ bool AC_PolyFence_loader::load_from_storage()
 
     { // allocate storage for circular inclusion fences:
         uint32_t count = index_fence_count(AC_PolyFenceType::CIRCLE_INCLUSION);
+        count += index_fence_count(AC_PolyFenceType::HOME_CIRCLE_INCLUSION);
 #if AC_POLYFENCE_CIRCLE_INT_SUPPORT_ENABLED
-        count += index_fence_count(AC_PolyFenceType::CIRCLE_INCLUSION_INT)
+        count += index_fence_count(AC_PolyFenceType::CIRCLE_INCLUSION_INT);
 #endif  // AC_POLYFENCE_CIRCLE_INT_SUPPORT_ENABLED
         Debug("Fence: Allocating %u bytes for circ. inc. fences",
               (unsigned)(count * sizeof(InclusionCircle)));
@@ -734,7 +1187,7 @@ bool AC_PolyFence_loader::load_from_storage()
     { // allocate storage for circular exclusion fences:
         uint32_t count = index_fence_count(AC_PolyFenceType::CIRCLE_EXCLUSION);
 #if AC_POLYFENCE_CIRCLE_INT_SUPPORT_ENABLED
-        count += index_fence_count(AC_PolyFenceType::CIRCLE_EXCLUSION_INT)
+        count += index_fence_count(AC_PolyFenceType::CIRCLE_EXCLUSION_INT);
 #endif  // AC_POLYFENCE_CIRCLE_INT_SUPPORT_ENABLED
         Debug("Fence: Allocating %u bytes for circ. exc. fences",
               (unsigned)(count * sizeof(ExclusionCircle)));
@@ -868,6 +1321,25 @@ bool AC_PolyFence_loader::load_from_storage()
             _num_loaded_circle_inclusion_boundaries++;
             break;
         }
+        case AC_PolyFenceType::HOME_CIRCLE_INCLUSION: {
+            if (!AP::ahrs().home_is_set()) {
+                // technically we could look at this when we go to use
+                // the fence, but that's a lot of places to get
+                // correct!
+                return false;
+            }
+            InclusionCircle &circle = _loaded_circle_inclusion_boundary[_num_loaded_circle_inclusion_boundaries];
+            circle.set_home_centered();
+            // now read the radius
+            circle.radius = fence_storage.read_float(storage_offset);
+            if (!is_positive(circle.radius)) {
+                GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "AC_Fence: non-positive circle radius");
+                storage_valid = false;
+                break;
+            }
+            _num_loaded_circle_inclusion_boundaries++;
+            break;
+        }
         case AC_PolyFenceType::RETURN_POINT:
             if (_loaded_return_point != nullptr) {
                 GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "PolyFence: Multiple return points found");
@@ -957,8 +1429,20 @@ bool AC_PolyFence_loader::get_inclusion_circle(uint8_t index, Vector2f &center_p
     if (index >= _num_loaded_circle_inclusion_boundaries) {
         return false;
     }
-    center_pos_cm = _loaded_circle_inclusion_boundary[index].pos_cm;
-    radius =  _loaded_circle_inclusion_boundary[index].radius;
+    const auto &circle = _loaded_circle_inclusion_boundary[index];
+    if (circle.is_home_centered()) {
+        // Express home as an offset from EKF origin in the NE frame, matching
+        // the coordinate space callers (AC_Avoid, OA) expect.  Queried live so
+        // that avoidance tracks home if it is relocated during flight.
+        Location origin;
+        if (!AP::ahrs().get_origin(origin)) {
+            return false;
+        }
+        center_pos_cm = origin.get_distance_NE(AP::ahrs().get_home()) * 100.0f;
+    } else {
+        center_pos_cm = circle.pos_cm;
+    }
+    radius =  circle.radius;
     return true;
 }
 
@@ -1026,8 +1510,8 @@ bool AC_PolyFence_loader::validate_fence(const AC_PolyFenceItem *new_items, uint
         case AC_PolyFenceType::CIRCLE_INCLUSION:
         case AC_PolyFenceType::CIRCLE_EXCLUSION:
             if (expected_type_count) {
-               GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "Received incorrect type (want=%u got=%u)", (unsigned)expecting_type, (unsigned)new_items[i].type);
-               return false;
+                GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "Received incorrect type (want=%u got=%u)", (unsigned)expecting_type, (unsigned)new_items[i].type);
+                return false;
             }
             if (!is_positive(new_items[i].radius)) {
                 GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "Non-positive circle radius");
@@ -1035,7 +1519,17 @@ bool AC_PolyFence_loader::validate_fence(const AC_PolyFenceItem *new_items, uint
             }
             validate_latlon = true;
             break;
-
+        case AC_PolyFenceType::HOME_CIRCLE_INCLUSION:
+            if (expected_type_count) {
+               GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "Received incorrect type (want=%u got=%u)", (unsigned)expecting_type, (unsigned)new_items[i].type);
+               return false;
+            }
+            if (!is_positive(new_items[i].radius)) {
+                GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "Non-positive circle radius");
+                return false;
+            }
+            // Rely on the AHRS home checking.
+            break;
         case AC_PolyFenceType::RETURN_POINT:
             if (expected_type_count) {
                 GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "Received incorrect type (want=%u got=%u)", (unsigned)expecting_type, (unsigned)new_items[i].type);
@@ -1095,6 +1589,9 @@ uint16_t AC_PolyFence_loader::fence_storage_space_required(const AC_PolyFenceIte
         case AC_PolyFenceType::CIRCLE_INCLUSION:
         case AC_PolyFenceType::CIRCLE_EXCLUSION:
             ret += 12; // 4 radius, 4 lat, 4 lon
+            break;
+        case AC_PolyFenceType::HOME_CIRCLE_INCLUSION:
+            ret += 4; // radius
             break;
         case AC_PolyFenceType::RETURN_POINT:
             ret += 8; // 4 lat, 4 lon
@@ -1166,7 +1663,16 @@ bool AC_PolyFence_loader::write_fence(const AC_PolyFenceItem *new_items, uint16_
                 return false;
             }
             fence_storage.write_float(offset, new_item.radius);
-            offset += 4;
+            offset += 4; // radius is 4 bytes.
+            break;
+        }
+        case AC_PolyFenceType::HOME_CIRCLE_INCLUSION: {
+            total_vertex_count++; // useful to make number of lines in QGC file match FENCE_TOTAL
+            if (!write_type_to_storage(offset, new_item.type)) {
+                return false;
+            }
+            fence_storage.write_float(offset, new_item.radius);
+            offset += 4; // radius is 4 bytes.
             break;
         }
         case AC_PolyFenceType::RETURN_POINT:
@@ -1301,348 +1807,6 @@ AC_PolyFence_loader::FenceIndex *AC_PolyFence_loader::find_first_fence(const AC_
     return nullptr;
 }
 
-#if AC_POLYFENCE_FENCE_POINT_PROTOCOL_SUPPORT
-void AC_PolyFence_loader::handle_msg_fetch_fence_point(GCS_MAVLINK &link, const mavlink_message_t& msg)
-{
-    if (!check_indexed()) {
-        return;
-    }
-    if (!contains_compatible_fence()) {
-        link.send_text(MAV_SEVERITY_WARNING, "Vehicle contains advanced fences");
-        return;
-    }
-
-    if (_total != 0 && _total < 5) {
-        link.send_text(MAV_SEVERITY_WARNING, "Invalid FENCE_TOTAL");
-        return;
-    }
-
-    mavlink_fence_fetch_point_t packet;
-    mavlink_msg_fence_fetch_point_decode(&msg, &packet);
-
-    if (packet.idx >= _total) {
-        link.send_text(MAV_SEVERITY_WARNING, "Invalid fence point, index past total(%u >= %u)", packet.idx, _total.get());
-        return;
-    }
-
-    mavlink_fence_point_t ret_packet{};
-    ret_packet.target_system = msg.sysid;
-    ret_packet.target_component = msg.compid;
-    ret_packet.idx = packet.idx;
-    ret_packet.count = _total;
-
-    if (packet.idx == 0) {
-        // return point
-        Vector2l ret;
-        if (get_return_point(ret)) {
-            ret_packet.lat = ret.x * 1.0e-7f;
-            ret_packet.lng = ret.y * 1.0e-7f;
-        } else {
-            link.send_text(MAV_SEVERITY_WARNING, "Failed to get return point");
-        }
-    } else {
-        // find the inclusion fence:
-        const FenceIndex *inclusion_fence = find_first_fence(AC_PolyFenceType::POLYGON_INCLUSION);
-        if (inclusion_fence == nullptr) {
-            // nothing stored yet; just send back zeroes
-            ret_packet.lat = 0;
-            ret_packet.lng = 0;
-        } else {
-            uint8_t fencepoint_offset; // 1st idx is return point
-            if (packet.idx == _total-1) {
-                // the is the loop closure point - send the first point again
-                fencepoint_offset = 0;
-            } else {
-                fencepoint_offset = packet.idx - 1;
-            }
-            if (fencepoint_offset >= inclusion_fence->count) {
-                // we haven't been given a value for this item yet; we will return zeroes
-            } else {
-                uint16_t storage_offset = inclusion_fence->storage_offset;
-                storage_offset++; // skip over type
-                storage_offset++; // skip over count
-                storage_offset += 8*fencepoint_offset; // move to point we're interested in
-                Vector2l bob;
-                if (!read_latlon_from_storage(storage_offset, bob)) {
-                    link.send_text(MAV_SEVERITY_WARNING, "Fence read failed");
-#if CONFIG_HAL_BOARD == HAL_BOARD_SITL
-                    AP_HAL::panic("read failure");
-#endif
-                    return;
-                }
-                ret_packet.lat = bob[0] * 1.0e-7f;
-                ret_packet.lng = bob[1] * 1.0e-7f;
-            }
-        }
-    }
-
-    link.send_message(MAVLINK_MSG_ID_FENCE_POINT, (const char*)&ret_packet);
-}
-
-AC_PolyFence_loader::FenceIndex *AC_PolyFence_loader::get_or_create_return_point()
-{
-    if (!check_indexed()) {
-        return nullptr;
-    }
-    FenceIndex *return_point = find_first_fence(AC_PolyFenceType::RETURN_POINT);
-    if (return_point != nullptr) {
-        return return_point;
-    }
-
-    // if the inclusion fence exists we will move it in storage to
-    // avoid having to continually shift the return point forward as
-    // we receive fence points
-    uint16_t offset;
-    const FenceIndex *inclusion_fence = find_first_fence(AC_PolyFenceType::POLYGON_INCLUSION);
-    if (inclusion_fence != nullptr) {
-        offset = inclusion_fence->storage_offset;
-        // the "9"s below represent the size of a return point in storage
-        for (uint8_t i=0; i<inclusion_fence->count; i++) {
-            // we are shifting the last fence point first - so 'i=0'
-            // means the last point stored.
-            const uint16_t point_storage_offset = offset + 2 + (inclusion_fence->count-1-i) * 8;
-            Vector2l latlon;
-            uint16_t tmp_read_offs = point_storage_offset;
-            if (!read_latlon_from_storage(tmp_read_offs, latlon)) {
-                return nullptr;
-            }
-            uint16_t write_offset = point_storage_offset + 9;
-            if (!write_latlon_to_storage(write_offset, latlon)) {
-                return nullptr;
-            }
-        }
-        // read/write the count:
-        const uint8_t count = fence_storage.read_uint8(inclusion_fence->storage_offset+1);
-        fence_storage.write_uint8(inclusion_fence->storage_offset + 1 + 9, count);
-        // read/write the type:
-        const uint8_t t = fence_storage.read_uint8(inclusion_fence->storage_offset);
-        fence_storage.write_uint8(inclusion_fence->storage_offset + 9, t);
-
-        uint16_t write_offset = offset + 2 + 8*inclusion_fence->count + 9;
-        if (!write_eos_to_storage(write_offset)) {
-            return nullptr;
-        }
-    } else {
-        if (fence_storage.read_uint8(_eos_offset) != (uint8_t)AC_PolyFenceType::END_OF_STORAGE) {
-#if CONFIG_HAL_BOARD == HAL_BOARD_SITL
-            AP_HAL::panic("Expected end-of-storage marker at offset=%u",
-                          _eos_offset);
-#endif
-            return nullptr;
-        }
-        offset = _eos_offset;
-    }
-
-    if (!write_type_to_storage(offset, AC_PolyFenceType::RETURN_POINT)) {
-        return nullptr;
-    }
-    if (!write_latlon_to_storage(offset, Vector2l{0, 0})) {
-        return nullptr;
-    }
-    if (inclusion_fence == nullptr) {
-        if (!write_eos_to_storage(offset)) {
-            return nullptr;
-        }
-    }
-
-    if (!index_eeprom()) {
-#if CONFIG_HAL_BOARD == HAL_BOARD_SITL
-        AP_HAL::panic("Failed to index eeprom after moving inclusion fence for return point");
-#endif
-        return nullptr;
-    }
-
-    return_point = find_first_fence(AC_PolyFenceType::RETURN_POINT);
-    if (return_point == nullptr) {
-#if CONFIG_HAL_BOARD == HAL_BOARD_SITL
-        AP_HAL::panic("Failed to get return point after indexing");
-#endif
-    }
-    return return_point;
-}
-
-AC_PolyFence_loader::FenceIndex *AC_PolyFence_loader::get_or_create_include_fence()
-{
-    if (!check_indexed()) {
-        return nullptr;
-    }
-    FenceIndex *inclusion = find_first_fence(AC_PolyFenceType::POLYGON_INCLUSION);
-    if (inclusion != nullptr) {
-        return inclusion;
-    }
-    if (_total < 5) {
-        return nullptr;
-    }
-    if (!write_type_to_storage(_eos_offset, AC_PolyFenceType::POLYGON_INCLUSION)) {
-        return nullptr;
-    }
-    fence_storage.write_uint8(_eos_offset, 0);
-    _eos_offset++;
-    if (!write_eos_to_storage(_eos_offset)) {
-        return nullptr;
-    }
-
-    if (!index_eeprom()) {
-#if CONFIG_HAL_BOARD == HAL_BOARD_SITL
-        AP_HAL::panic("Failed to index eeprom after creating fence");
-#endif
-        return nullptr;
-    }
-    AC_PolyFence_loader::FenceIndex *ret = find_first_fence(AC_PolyFenceType::POLYGON_INCLUSION);
-#if CONFIG_HAL_BOARD == HAL_BOARD_SITL
-    if (ret == nullptr) {
-        AP_HAL::panic("Failed to index eeprom after creating fence");
-    }
-#endif
-    return ret;
-}
-
-void AC_PolyFence_loader::handle_msg_fence_point(GCS_MAVLINK &link, const mavlink_message_t& msg)
-{
-    if (!check_indexed()) {
-        return;
-    }
-
-    mavlink_fence_point_t packet;
-    mavlink_msg_fence_point_decode(&msg, &packet);
-
-    if (_total != 0 && _total < 5) {
-        link.send_text(MAV_SEVERITY_WARNING, "Invalid FENCE_TOTAL");
-        return;
-    }
-
-    if (packet.count != _total) {
-        link.send_text(MAV_SEVERITY_WARNING, "Invalid fence point, bad count (%u vs %u)", packet.count, _total.get());
-        return;
-    }
-
-    if (packet.idx >= _total) {
-        // this is a protocol failure
-        link.send_text(MAV_SEVERITY_WARNING, "Invalid fence point, index past total (%u >= %u)", packet.idx, _total.get());
-        return;
-    }
-
-    if (!check_latlng(packet.lat, packet.lng)) {
-        link.send_text(MAV_SEVERITY_WARNING, "Invalid fence point, bad lat or lng");
-        return;
-    }
-
-    if (!contains_compatible_fence()) {
-        // the GCS has started to upload using the old protocol;
-        // ensure we can accept it.  We must be able to index the
-        // fence, so it must be valid (minimum number of points)
-        if (!format()) {
-            return;
-        }
-    }
-
-    const Vector2l point{
-        (int32_t)(packet.lat*1.0e7f),
-        (int32_t)(packet.lng*1.0e7f)
-    };
-
-    if (packet.idx == 0) {
-        // this is the return point; if we have a return point then
-        // update it, otherwise create a return point fence thingy
-        const FenceIndex *return_point = get_or_create_return_point();
-        if (return_point == nullptr) {
-#if CONFIG_HAL_BOARD == HAL_BOARD_SITL
-            AP_HAL::panic("Didn't get return point");
-#endif
-            return;
-        }
-        uint16_t offset = return_point->storage_offset;
-        offset++; // don't overwrite the type!
-        if (!write_latlon_to_storage(offset, point)) {
-            link.send_text(MAV_SEVERITY_WARNING, "PolyFence: storage write failed");
-            return;
-        }
-    } else if (packet.idx == _total-1) {
-        /* this is the fence closing point. We use this to set the vertex
-           count of the inclusion fence
-        */
-        const FenceIndex *inclusion_fence = get_or_create_include_fence();
-        if (inclusion_fence == nullptr) {
-            return;
-        }
-        // write type and length
-        fence_storage.write_uint8(inclusion_fence->storage_offset, uint8_t(AC_PolyFenceType::POLYGON_INCLUSION));
-        fence_storage.write_uint8(inclusion_fence->storage_offset+1, packet.idx-1);
-        // and write end of storage marker
-        fence_storage.write_uint8(inclusion_fence->storage_offset+2+(packet.idx-1)*8, uint8_t(AC_PolyFenceType::END_OF_STORAGE));
-        void_index();
-    } else {
-        const FenceIndex *inclusion_fence = get_or_create_include_fence();
-        if (inclusion_fence == nullptr) {
-#if CONFIG_HAL_BOARD == HAL_BOARD_SITL
-            AP_HAL::panic("no inclusion fences found");
-#endif
-            return;
-        }
-        uint16_t offset = inclusion_fence->storage_offset;
-        offset++; // skip type
-        if (packet.idx > inclusion_fence->count) {
-            // expand the storage space
-            fence_storage.write_uint8(offset, packet.idx); // remembering that idx[0] is the return point....
-        }
-        offset++; // move past number of points
-        offset += (packet.idx-1)*8;
-        if (!write_latlon_to_storage(offset, point)) {
-            link.send_text(MAV_SEVERITY_WARNING, "PolyFence: storage write failed");
-            return;
-        }
-        if (_eos_offset < offset) {
-            if (!write_eos_to_storage(offset)) {
-                return;
-            }
-        }
-        void_index();
-    }
-}
-
-bool AC_PolyFence_loader::contains_compatible_fence() const
-{
-    // must contain a single inclusion fence with an optional return point
-    if (_index == nullptr) {
-        // this indicates no boundary points present
-        return true;
-    }
-    bool seen_return_point = false;
-    bool seen_poly_inclusion = false;
-    for (uint16_t i=0; i<_num_fences; i++) {
-        switch (_index[i].type) {
-        case AC_PolyFenceType::END_OF_STORAGE:
-#if CONFIG_HAL_BOARD == HAL_BOARD_SITL
-            AP_HAL::panic("end-of-storage marker found in loaded list");
-#endif
-            return false;
-        case AC_PolyFenceType::POLYGON_INCLUSION:
-            if (seen_poly_inclusion) {
-                return false;
-            }
-            seen_poly_inclusion = true;
-            break;
-#if AC_POLYFENCE_CIRCLE_INT_SUPPORT_ENABLED
-        case AC_PolyFenceType::CIRCLE_INCLUSION_INT:
-        case AC_PolyFenceType::CIRCLE_EXCLUSION_INT:
-#endif  // AC_POLYFENCE_CIRCLE_INT_SUPPORT_ENABLED
-        case AC_PolyFenceType::POLYGON_EXCLUSION:
-        case AC_PolyFenceType::CIRCLE_INCLUSION:
-        case AC_PolyFenceType::CIRCLE_EXCLUSION:
-            return false;
-        case AC_PolyFenceType::RETURN_POINT:
-            if (seen_return_point) {
-                return false;
-            }
-            seen_return_point = true;
-            break;
-        }
-    }
-    return true;
-}
-
-#endif // AC_POLYFENCE_FENCE_POINT_PROTOCOL_SUPPORT
-
 bool AC_PolyFence_loader::write_eos_to_storage(uint16_t &offset)
 {
     if (!write_type_to_storage(offset, AC_PolyFenceType::END_OF_STORAGE)) {
@@ -1652,37 +1816,8 @@ bool AC_PolyFence_loader::write_eos_to_storage(uint16_t &offset)
     return true;
 }
 
-/// handler for polygon fence messages with GCS
-void AC_PolyFence_loader::handle_msg(GCS_MAVLINK &link, const mavlink_message_t& msg)
-{
-    switch (msg.msgid) {
-#if AC_POLYFENCE_FENCE_POINT_PROTOCOL_SUPPORT
-    case MAVLINK_MSG_ID_FENCE_POINT:
-        handle_msg_fence_point(link, msg);
-        break;
-    case MAVLINK_MSG_ID_FENCE_FETCH_POINT:
-        handle_msg_fetch_fence_point(link, msg);
-        break;
-#endif
-    default:
-        break;
-    }
-}
-
 void AC_PolyFence_loader::update()
 {
-#if AC_POLYFENCE_FENCE_POINT_PROTOCOL_SUPPORT
-    // if an older GCS sets the fence point count to zero then clear the fence
-    if (_old_total != _total) {
-        _old_total = _total;
-        if (_total == 0 && _eeprom_fence_count) {
-            if (!format()) {
-                // we are in all sorts of trouble
-                return;
-            }
-        }
-    }
-#endif
     if (!load_from_storage()) {
         return;
     }
@@ -1700,20 +1835,15 @@ Vector2f* AC_PolyFence_loader::get_inclusion_polygon(uint16_t index, uint16_t &n
 bool AC_PolyFence_loader::get_exclusion_circle(uint8_t index, Vector2f &center_pos_cm, float &radius) const { return false; }
 bool AC_PolyFence_loader::get_inclusion_circle(uint8_t index, Vector2f &center_pos_cm, float &radius) const { return false; }
 
-void AC_PolyFence_loader::handle_msg(GCS_MAVLINK &link, const mavlink_message_t& msg) {};
-
 bool AC_PolyFence_loader::breached() const { return false; }
 bool AC_PolyFence_loader::breached(const Location& loc, float& distance_outside_fence, Vector2f& fence_direction) const { return false; }
+bool AC_PolyFence_loader::get_closest_loc_within_fence(const Location& loc, float margin_cm, Location& loc_closest) const { return false; }
 
 uint16_t AC_PolyFence_loader::max_items() const { return 0; }
 
 bool AC_PolyFence_loader::write_fence(const AC_PolyFenceItem *new_items, uint16_t count) { return false; }
 
 void AC_PolyFence_loader::update() {};
-
-#if AC_POLYFENCE_FENCE_POINT_PROTOCOL_SUPPORT
-bool AC_PolyFence_loader::get_return_point(Vector2l &ret) { return false; }
-#endif
 
 #endif // #if AC_FENCE_DUMMY_METHODS_ENABLED
 #endif // AP_FENCE_ENABLED

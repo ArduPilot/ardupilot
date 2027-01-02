@@ -97,6 +97,28 @@ void GCS_MAVLINK_Sub::send_nav_controller_output() const
 // would head in an autonomous mode
 bool GCS_MAVLINK_Sub::get_target_location(Location &loc) const
 {
+    // in Guided mode, only Guided_WP uses wp_nav; the other submodes keep
+    // their own targets. Guided_WP breaks out to the wp_nav return below.
+    if (sub.flightmode->in_guided_mode()) {
+        switch (sub.guided_mode) {
+        case Guided_WP:
+            break;
+        case Guided_PosVelAccel: {
+            Vector3f pos_neu_cm;
+            if (!sub.mode_guided.get_posvelaccel_target_NEU_cm(pos_neu_cm)) {
+                return false;
+            }
+            loc = Location(pos_neu_cm, Location::AltFrame::ABOVE_ORIGIN);
+            return true;
+        }
+        case Guided_Velocity:
+        case Guided_Angle:
+            // no fixed position target to report
+            return false;
+        }
+    }
+
+    // for non-guided modes (Auto, etc.) fall back to wp_nav as before
     return sub.wp_nav.is_active() && sub.wp_nav.get_wp_destination_loc(loc);
 }
 
@@ -107,7 +129,7 @@ int16_t GCS_MAVLINK_Sub::vfr_hud_throttle() const
 
 float GCS_MAVLINK_Sub::vfr_hud_alt() const
 {
-    return sub.get_alt_msl();
+    return sub.get_alt_msl_m();
 }
 
 // Work around to get temperature sensor data out
@@ -384,14 +406,10 @@ MAV_RESULT GCS_MAVLINK_Sub::handle_command_int_do_reposition(const mavlink_comma
         return MAV_RESULT_DENIED;
     }
 
-    // sanity check location
-    if (!check_latlng(packet.x, packet.y)) {
-        return MAV_RESULT_DENIED;
-    }
-
     Location request_location;
-    if (!location_from_command_t(packet, request_location)) {
-        return MAV_RESULT_DENIED;
+    const MAV_RESULT loc_result = location_from_command_int(packet, request_location);
+    if (loc_result != MAV_RESULT_ACCEPTED) {
+        return loc_result;
     }
 
     if (request_location.sanitize(sub.current_loc)) {
@@ -553,10 +571,31 @@ void GCS_MAVLINK_Sub::handle_manual_control_axes(const mavlink_manual_control_t 
 void GCS_MAVLINK_Sub::handle_message(const mavlink_message_t &msg)
 {
     switch (msg.msgid) {
+    case MAVLINK_MSG_ID_RC_CHANNELS_OVERRIDE:
+        handle_message_rc_channels_override(msg);
+        break;
+    case MAVLINK_MSG_ID_SET_ATTITUDE_TARGET:
+        handle_message_set_attitude_target(msg);
+        break;
+    case MAVLINK_MSG_ID_SET_POSITION_TARGET_LOCAL_NED:
+        handle_message_set_position_target_local_ned(msg);
+        break;
+    case MAVLINK_MSG_ID_SET_POSITION_TARGET_GLOBAL_INT:
+        handle_message_set_position_target_global_int(msg);
+        break;
+    case MAVLINK_MSG_ID_SYS_STATUS:
+        handle_message_sys_status(msg);
+        break;
+    default:
+        GCS_MAVLINK::handle_message(msg);
+        break;
+    }
+}
 
-    case MAVLINK_MSG_ID_RC_CHANNELS_OVERRIDE: {     // MAV ID: 70
+void GCS_MAVLINK_Sub::handle_message_rc_channels_override(const mavlink_message_t &msg)
+{
         if (!gcs().sysid_is_gcs(msg.sysid)) {
-            break;    // Only accept control from our gcs
+            return;    // Only accept control from our gcs
         }
 
         sub.failsafe.last_pilot_input_ms = AP_HAL::millis();
@@ -564,11 +603,10 @@ void GCS_MAVLINK_Sub::handle_message(const mavlink_message_t &msg)
         // from the ground station for failsafe purposes
         
         handle_rc_channels_override(msg);
-        break;
-    }
+}
 
-    
-    case MAVLINK_MSG_ID_SET_ATTITUDE_TARGET: { // MAV ID: 82
+void GCS_MAVLINK_Sub::handle_message_set_attitude_target(const mavlink_message_t &msg)
+{
         // decode packet
         mavlink_set_attitude_target_t packet;
         mavlink_msg_set_attitude_target_decode(&msg, &packet);
@@ -581,7 +619,7 @@ void GCS_MAVLINK_Sub::handle_message(const mavlink_message_t &msg)
 
         // ensure type_mask specifies to use attitude and thrust
         if ((packet.type_mask & ((1<<7)|(1<<6))) != 0) {
-            break;
+            return;
         }
 
         // convert thrust to climb rate
@@ -597,62 +635,116 @@ void GCS_MAVLINK_Sub::handle_message(const mavlink_message_t &msg)
             climb_rate_cms = (packet.thrust - 0.5f) * 2.0f * sub.wp_nav.get_default_speed_down_cms();
         }
         sub.mode_guided.guided_set_angle(Quaternion(packet.q[0],packet.q[1],packet.q[2],packet.q[3]), climb_rate_cms);
-        break;
-    }
+}
 
-    case MAVLINK_MSG_ID_SET_POSITION_TARGET_LOCAL_NED: {   // MAV ID: 84
+void GCS_MAVLINK_Sub::handle_message_set_position_target_local_ned(const mavlink_message_t &msg)
+{
         // decode packet
         mavlink_set_position_target_local_ned_t packet;
         mavlink_msg_set_position_target_local_ned_decode(&msg, &packet);
 
         // exit if vehicle is not in Guided mode or Auto-Guided mode
         if ((sub.control_mode != Mode::Number::GUIDED) && !(sub.control_mode == Mode::Number::AUTO && sub.auto_mode == Auto_NavGuided)) {
-            break;
+            return;
         }
 
         // check for supported coordinate frames
-        if (packet.coordinate_frame != MAV_FRAME_LOCAL_NED &&
-                packet.coordinate_frame != MAV_FRAME_LOCAL_OFFSET_NED &&
-                packet.coordinate_frame != MAV_FRAME_BODY_NED &&
-                packet.coordinate_frame != MAV_FRAME_BODY_OFFSET_NED &&
-                packet.coordinate_frame != MAV_FRAME_BODY_FRD) {
+        switch (packet.coordinate_frame) {
+        case MAV_FRAME_LOCAL_NED:
+        case MAV_FRAME_LOCAL_OFFSET_NED:
+#if AP_MAVLINK_MAV_FRAMES_BODY_NED_ENABLED
+        case MAV_FRAME_BODY_NED:
+        case MAV_FRAME_BODY_OFFSET_NED:
+#endif  // AP_MAVLINK_MAV_FRAMES_BODY_NED_ENABLED
+        case MAV_FRAME_BODY_FRD:
             break;
+        default:
+            return;
         }
 
         bool pos_ignore      = packet.type_mask & MAVLINK_SET_POS_TYPE_MASK_POS_IGNORE;
         bool vel_ignore      = packet.type_mask & MAVLINK_SET_POS_TYPE_MASK_VEL_IGNORE;
         bool acc_ignore      = packet.type_mask & MAVLINK_SET_POS_TYPE_MASK_ACC_IGNORE;
+        bool force_set       = packet.type_mask & MAVLINK_SET_POS_TYPE_MASK_FORCE;
         bool yaw_ignore      = packet.type_mask & MAVLINK_SET_POS_TYPE_MASK_YAW_IGNORE;
         bool yaw_rate_ignore = packet.type_mask & MAVLINK_SET_POS_TYPE_MASK_YAW_RATE_IGNORE;
 
+        // Force inputs are not supported
+        if (force_set && !acc_ignore) {
+            return;
+        }
+
         // prepare position
-        Vector3f pos_vector;
+        Vector3f pos_vector_neu_cm;
         if (!pos_ignore) {
             // convert to cm
-            pos_vector = Vector3f(packet.x * 100.0f, packet.y * 100.0f, -packet.z * 100.0f);
+            pos_vector_neu_cm = Vector3f(packet.x * 100.0f, packet.y * 100.0f, -packet.z * 100.0f);
             // rotate from body-frame if necessary
-            if (packet.coordinate_frame == MAV_FRAME_BODY_NED ||
-                    packet.coordinate_frame == MAV_FRAME_BODY_FRD ||
-                    packet.coordinate_frame == MAV_FRAME_BODY_OFFSET_NED) {
-                sub.rotate_body_frame_to_NE(pos_vector.x, pos_vector.y);
+            switch (packet.coordinate_frame) {
+            case MAV_FRAME_BODY_FRD:
+#if AP_MAVLINK_MAV_FRAMES_BODY_NED_ENABLED
+            case MAV_FRAME_BODY_NED:
+            case MAV_FRAME_BODY_OFFSET_NED:
+#endif  // AP_MAVLINK_MAV_FRAMES_BODY_NED_ENABLED
+                sub.rotate_body_frame_to_NE(pos_vector_neu_cm.x, pos_vector_neu_cm.y);
+                break;
+            default:
+                break;
             }
             // add body offset if necessary
-            if (packet.coordinate_frame == MAV_FRAME_LOCAL_OFFSET_NED ||
-                    packet.coordinate_frame == MAV_FRAME_BODY_NED ||
-                    packet.coordinate_frame == MAV_FRAME_BODY_FRD ||
-                    packet.coordinate_frame == MAV_FRAME_BODY_OFFSET_NED) {
-                pos_vector += sub.inertial_nav.get_position_neu_cm();
+            switch (packet.coordinate_frame) {
+            case MAV_FRAME_LOCAL_OFFSET_NED:
+#if AP_MAVLINK_MAV_FRAMES_BODY_NED_ENABLED
+            case MAV_FRAME_BODY_NED:
+            case MAV_FRAME_BODY_OFFSET_NED:
+#endif  // AP_MAVLINK_MAV_FRAMES_BODY_NED_ENABLED
+            case MAV_FRAME_BODY_FRD:
+            {
+                Vector3f pos_neu_cm = (sub.pos_control.get_pos_estimate_NED_m() * 100.0f).tofloat();
+                pos_neu_cm.z = -pos_neu_cm.z;
+                pos_vector_neu_cm += pos_neu_cm;
+                break;
+            }
+            default:
+                break;
             }
         }
 
         // prepare velocity
-        Vector3f vel_vector;
+        Vector3f vel_vector_neu_cms;
         if (!vel_ignore) {
             // convert to cm
-            vel_vector = Vector3f(packet.vx * 100.0f, packet.vy * 100.0f, -packet.vz * 100.0f);
+            vel_vector_neu_cms = Vector3f(packet.vx * 100.0f, packet.vy * 100.0f, -packet.vz * 100.0f);
             // rotate from body-frame if necessary
-            if (packet.coordinate_frame == MAV_FRAME_BODY_NED || packet.coordinate_frame == MAV_FRAME_BODY_FRD || packet.coordinate_frame == MAV_FRAME_BODY_OFFSET_NED) {
-                sub.rotate_body_frame_to_NE(vel_vector.x, vel_vector.y);
+            switch (packet.coordinate_frame) {
+            case MAV_FRAME_BODY_FRD:
+#if AP_MAVLINK_MAV_FRAMES_BODY_NED_ENABLED
+            case MAV_FRAME_BODY_NED:
+            case MAV_FRAME_BODY_OFFSET_NED:
+#endif  // AP_MAVLINK_MAV_FRAMES_BODY_NED_ENABLED
+                sub.rotate_body_frame_to_NE(vel_vector_neu_cms.x, vel_vector_neu_cms.y);
+                break;
+            default:
+                break;
+            }
+        }
+
+        // prepare acceleration
+        Vector3f acc_vector_neu_cmss;
+        if (!acc_ignore) {
+            // convert to cm/s/s
+            acc_vector_neu_cmss = Vector3f(packet.afx * 100.0f, packet.afy * 100.0f, -packet.afz * 100.0f);
+            // rotate from body-frame if necessary
+            switch (packet.coordinate_frame) {
+            case MAV_FRAME_BODY_FRD:
+#if AP_MAVLINK_MAV_FRAMES_BODY_NED_ENABLED
+            case MAV_FRAME_BODY_NED:
+            case MAV_FRAME_BODY_OFFSET_NED:
+#endif  // AP_MAVLINK_MAV_FRAMES_BODY_NED_ENABLED
+                sub.rotate_body_frame_to_NE(acc_vector_neu_cmss.x, acc_vector_neu_cmss.y);
+                break;
+            default:
+                break;
             }
         }
 
@@ -662,25 +754,32 @@ void GCS_MAVLINK_Sub::handle_message(const mavlink_message_t &msg)
         float yaw_rate_cds = 0.0f;
         if (!yaw_ignore) {
             yaw_cd = degrees(packet.yaw) * 100.0f;
-            yaw_relative = packet.coordinate_frame == MAV_FRAME_BODY_OFFSET_NED;
+            switch (packet.coordinate_frame) {
+#if AP_MAVLINK_MAV_FRAMES_BODY_NED_ENABLED
+            case MAV_FRAME_BODY_OFFSET_NED:
+                yaw_relative = true;
+                break;
+#endif  // AP_MAVLINK_MAV_FRAMES_BODY_NED_ENABLED
+            default:
+                break;
+            }
         }
         if (!yaw_rate_ignore) {
             yaw_rate_cds = degrees(packet.yaw_rate) * 100.0f;
         }
 
         // send request
-        if (!pos_ignore && !vel_ignore && acc_ignore) {
-            sub.mode_guided.guided_set_destination_posvel(pos_vector, vel_vector, !yaw_ignore, yaw_cd, !yaw_rate_ignore, yaw_rate_cds, yaw_relative);
+        if (!pos_ignore && !vel_ignore) {
+            sub.mode_guided.guided_set_posvelaccel_NEU_cm(pos_vector_neu_cm, vel_vector_neu_cms, acc_vector_neu_cmss, !yaw_ignore, yaw_cd, !yaw_rate_ignore, yaw_rate_cds, yaw_relative);
         } else if (pos_ignore && !vel_ignore && acc_ignore) {
-            sub.mode_guided.guided_set_velocity(vel_vector, !yaw_ignore, yaw_cd, !yaw_rate_ignore, yaw_rate_cds, yaw_relative);
+            sub.mode_guided.guided_set_velocity_NEU_cms(vel_vector_neu_cms, !yaw_ignore, yaw_cd, !yaw_rate_ignore, yaw_rate_cds, yaw_relative);
         } else if (!pos_ignore && vel_ignore && acc_ignore) {
-            sub.mode_guided.guided_set_destination(pos_vector, !yaw_ignore, yaw_cd, !yaw_rate_ignore, yaw_rate_cds, yaw_relative);
+            sub.mode_guided.guided_set_destination_NEU_cm(pos_vector_neu_cm, !yaw_ignore, yaw_cd, !yaw_rate_ignore, yaw_rate_cds, yaw_relative);
         }
+}
 
-        break;
-    }
-
-    case MAVLINK_MSG_ID_SET_POSITION_TARGET_GLOBAL_INT: {  // MAV ID: 86
+void GCS_MAVLINK_Sub::handle_message_set_position_target_global_int(const mavlink_message_t &msg)
+{
         // decode packet
         mavlink_set_position_target_global_int_t packet;
         mavlink_msg_set_position_target_global_int_decode(&msg, &packet);
@@ -689,62 +788,71 @@ void GCS_MAVLINK_Sub::handle_message(const mavlink_message_t &msg)
         if ((sub.control_mode != Mode::Number::GUIDED)
             && !(sub.control_mode == Mode::Number::AUTO && sub.auto_mode == Auto_NavGuided)
             && !(sub.control_mode == Mode::Number::ALT_HOLD)) {
-            break;
+            return;
         }
 
         bool z_ignore        = packet.type_mask & MAVLINK_SET_POS_TYPE_MASK_Z_IGNORE;
         bool pos_ignore      = packet.type_mask & MAVLINK_SET_POS_TYPE_MASK_POS_IGNORE;
         bool vel_ignore      = packet.type_mask & MAVLINK_SET_POS_TYPE_MASK_VEL_IGNORE;
         bool acc_ignore      = packet.type_mask & MAVLINK_SET_POS_TYPE_MASK_ACC_IGNORE;
+        bool force_set       = packet.type_mask & MAVLINK_SET_POS_TYPE_MASK_FORCE;
 
         /*
          * for future use:
-         * bool force           = packet.type_mask & MAVLINK_SET_POS_TYPE_MASK_FORCE;
          * bool yaw_ignore      = packet.type_mask & MAVLINK_SET_POS_TYPE_MASK_YAW_IGNORE;
          * bool yaw_rate_ignore = packet.type_mask & MAVLINK_SET_POS_TYPE_MASK_YAW_RATE_IGNORE;
          */
 
-        if (!z_ignore && sub.control_mode == Mode::Number::ALT_HOLD) { // Control only target depth when in ALT_HOLD
-            sub.pos_control.set_pos_desired_U_cm(packet.alt*100);
-            break;
+        // Force inputs are not supported
+        if (force_set && !acc_ignore) {
+            return;
         }
 
-        Vector3f pos_neu_cm;  // position (North, East, Up coordinates) in centimeters
+        if (!z_ignore && sub.control_mode == Mode::Number::ALT_HOLD) { // Control only target depth when in ALT_HOLD
+            sub.pos_control.set_pos_desired_U_cm(packet.alt*100);
+            return;
+        }
 
+        Location loc;
         if (!pos_ignore) {
             // sanity check location
             if (!check_latlng(packet.lat_int, packet.lon_int)) {
-                break;
+                return;
             }
             Location::AltFrame frame;
             if (!mavlink_coordinate_frame_to_location_alt_frame((MAV_FRAME)packet.coordinate_frame, frame)) {
                 // unknown coordinate frame
-                break;
+                return;
             }
-            const Location loc{
+            loc = {
                 packet.lat_int,
                 packet.lon_int,
                 int32_t(packet.alt*100),
                 frame,
             };
+        }
+
+        Vector3f acc_vector_neu_cmss;
+        if (!acc_ignore) {
+            acc_vector_neu_cmss = Vector3f(packet.afx * 100.0f, packet.afy * 100.0f, -packet.afz * 100.0f);
+        }
+
+        if (!pos_ignore && !vel_ignore) {
+            Vector3f pos_neu_cm;
             if (!loc.get_vector_from_origin_NEU_cm(pos_neu_cm)) {
-                break;
+                return;
             }
-        }
-
-        if (!pos_ignore && !vel_ignore && acc_ignore) {
-            sub.mode_guided.guided_set_destination_posvel(pos_neu_cm, Vector3f(packet.vx * 100.0f, packet.vy * 100.0f, -packet.vz * 100.0f));
+            sub.mode_guided.guided_set_posvelaccel_NEU_cm(pos_neu_cm, Vector3f(packet.vx * 100.0f, packet.vy * 100.0f, -packet.vz * 100.0f), acc_vector_neu_cmss);
         } else if (pos_ignore && !vel_ignore && acc_ignore) {
-            sub.mode_guided.guided_set_velocity(Vector3f(packet.vx * 100.0f, packet.vy * 100.0f, -packet.vz * 100.0f));
+            sub.mode_guided.guided_set_velocity_NEU_cms(Vector3f(packet.vx * 100.0f, packet.vy * 100.0f, -packet.vz * 100.0f));
         } else if (!pos_ignore && vel_ignore && acc_ignore) {
-            sub.mode_guided.guided_set_destination(pos_neu_cm);
+            sub.mode_guided.guided_set_destination(loc);
         }
+}
 
-        break;
-    }
-
+void GCS_MAVLINK_Sub::handle_message_sys_status(const mavlink_message_t &msg)
+{
     // Remote leak sensor support (e.g. in a separate enclosure), via MAVLink status messages.
-    case MAVLINK_MSG_ID_SYS_STATUS: {
         mavlink_sys_status_t packet;
         mavlink_msg_sys_status_decode(&msg, &packet);
         if ((msg.sysid == gcs().sysid_this_mav()) &&
@@ -753,18 +861,14 @@ void GCS_MAVLINK_Sub::handle_message(const mavlink_message_t &msg)
             !(packet.onboard_control_sensors_health_extended & MAV_SYS_STATUS_SENSOR_LEAK)) {
             sub.leak_detector.set_detect();
         }
-        break;
-    }
-
-    default:
-        GCS_MAVLINK::handle_message(msg);
-        break;
-    }     // end switch
-} // end handle mavlink
+}
 
 uint64_t GCS_MAVLINK_Sub::capabilities() const
 {
-    return (MAV_PROTOCOL_CAPABILITY_MISSION_FLOAT |
+    return (
+#if AP_MAVLINK_MSG_MISSION_ITEM_ENABLED
+            MAV_PROTOCOL_CAPABILITY_MISSION_FLOAT |
+#endif  // AP_MAVLINK_MSG_MISSION_ITEM_ENABLED
             MAV_PROTOCOL_CAPABILITY_MISSION_INT |
             MAV_PROTOCOL_CAPABILITY_SET_POSITION_TARGET_LOCAL_NED |
             MAV_PROTOCOL_CAPABILITY_SET_POSITION_TARGET_GLOBAL_INT |
@@ -788,12 +892,12 @@ MAV_RESULT GCS_MAVLINK_Sub::handle_flight_termination(const mavlink_command_int_
 
 int32_t GCS_MAVLINK_Sub::global_position_int_alt() const
 {
-    return static_cast<int32_t>(sub.get_alt_msl() * 1000.0f);
+    return static_cast<int32_t>(sub.get_alt_msl_m() * 1000.0f);
 }
 
 int32_t GCS_MAVLINK_Sub::global_position_int_relative_alt() const
 {
-    return static_cast<int32_t>(sub.get_alt_rel() * 1000.0f);
+    return static_cast<int32_t>(sub.get_alt_rel_m() * 1000.0f);
 }
 
 #if HAL_HIGH_LATENCY2_ENABLED
@@ -821,11 +925,10 @@ uint8_t GCS_MAVLINK_Sub::high_latency_tgt_heading() const
     return 0;      
 }
     
-uint16_t GCS_MAVLINK_Sub::high_latency_tgt_dist() const
+uint16_t GCS_MAVLINK_Sub::high_latency_tgt_dist_dam() const
 {
-    // return units are dm
     if (sub.control_mode == Mode::Number::AUTO || sub.control_mode == Mode::Number::GUIDED) {
-        return MIN(sub.wp_nav.get_wp_distance_to_destination_cm() * 0.001, UINT16_MAX);
+        return MIN(static_cast<uint16_t>(sub.wp_nav.get_wp_distance_to_destination_cm() * 1e-3), UINT16_MAX);
     }
     return 0;
 }

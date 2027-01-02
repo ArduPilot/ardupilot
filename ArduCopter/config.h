@@ -30,6 +30,8 @@
 #include <AP_ADSB/AP_ADSB_config.h>
 #include <AP_Follow/AP_Follow_config.h>
 #include <AC_Avoidance/AC_Avoidance_config.h>
+#include <AC_CustomControl/AC_CustomControl_config.h>
+#include <AP_Mission/AP_Mission_config.h>
 
 //////////////////////////////////////////////////////////////////////////////
 //////////////////////////////////////////////////////////////////////////////
@@ -41,8 +43,12 @@
 #error CONFIG_HAL_BOARD must be defined to build ArduCopter
 #endif
 
-#ifndef ARMING_DELAY_SEC
-    # define ARMING_DELAY_SEC 2.0f
+#ifdef ARMING_DELAY_SEC
+#error ARMING_DELAY_SEC has been replaced by ARMING_DELAY_MS
+#endif
+
+#ifndef ARMING_DELAY_MS
+    # define ARMING_DELAY_MS 2000
 #endif
 
 //////////////////////////////////////////////////////////////////////////////
@@ -74,12 +80,16 @@
  # define RANGEFINDER_FILT_DEFAULT 0.5f     // filter for rangefinder distance
 #endif
 
-#ifndef SURFACE_TRACKING_TIMEOUT_MS
- # define SURFACE_TRACKING_TIMEOUT_MS  1000 // surface tracking target alt will reset to current rangefinder alt after this many milliseconds without a good rangefinder alt
+#ifndef AP_SURFACEDISTANCE_GLITCH_NUM_SAMPLES_DEFAULT
+ # define AP_SURFACEDISTANCE_GLITCH_NUM_SAMPLES_DEFAULT  3 // number of rangefinder glitches in a row to take new reading
 #endif
 
-#ifndef MAV_SYSTEM_ID
- # define MAV_SYSTEM_ID          1
+#ifndef AP_SURFACEDISTANCE_GLITCH_ALT_M_DEFAULT
+ # define AP_SURFACEDISTANCE_GLITCH_ALT_M_DEFAULT 2.00     // amount of rangefinder change to be considered a glitch
+#endif
+
+#ifndef SURFACE_TRACKING_TIMEOUT_MS
+ # define SURFACE_TRACKING_TIMEOUT_MS  1000 // surface tracking target alt will reset to current rangefinder alt after this many milliseconds without a good rangefinder alt
 #endif
 
 // prearm GPS hdop check
@@ -133,9 +143,17 @@
 #endif
 
 //////////////////////////////////////////////////////////////////////////////
+// AltHold - fly vehicle with automatic altitude control
+#ifndef MODE_ALTHOLD_ENABLED
+# define MODE_ALTHOLD_ENABLED 1
+#endif
+
+//////////////////////////////////////////////////////////////////////////////
 // Auto mode - allows vehicle to trace waypoints and perform automated actions
+// Copter's one-and-only AP_Mission object is a member of ModeAuto, so the two
+// must be enabled and disabled together; see the checks below.
 #ifndef MODE_AUTO_ENABLED
-# define MODE_AUTO_ENABLED 1
+# define MODE_AUTO_ENABLED AP_MISSION_ENABLED
 #endif
 
 //////////////////////////////////////////////////////////////////////////////
@@ -570,6 +588,17 @@
   #error Follow Mode relies on AP_AVOIDANCE_ENABLED which is disabled
 #endif
 
+#if MODE_AUTO_ENABLED && !AP_MISSION_ENABLED
+  #error ModeAuto requires AP_MISSION_ENABLED which is disabled
+#endif  // MODE_AUTO_ENABLED && !AP_MISSION_ENABLED
+
+// Copter stores its AP_Mission object inside ModeAuto, so compiling ModeAuto
+// out would leave AP::mission() with nothing to return.  Disable
+// AP_MISSION_ENABLED rather than MODE_AUTO_ENABLED to remove mission support.
+#if AP_MISSION_ENABLED && !MODE_AUTO_ENABLED
+  #error AP_MISSION_ENABLED requires ModeAuto which is disabled
+#endif  // AP_MISSION_ENABLED && !MODE_AUTO_ENABLED
+
 #if MODE_AUTO_ENABLED && !MODE_GUIDED_ENABLED
   #error ModeAuto requires ModeGuided which is disabled
 #endif
@@ -594,10 +623,6 @@
   #error ADSB requires ModeGuided which is disabled
 #endif
 
-#if MODE_FOLLOW_ENABLED && !MODE_GUIDED_ENABLED
-  #error Follow requires ModeGuided which is disabled
-#endif
-
 #if MODE_GUIDED_NOGPS_ENABLED && !MODE_GUIDED_ENABLED
   #error ModeGuided-NoGPS requires ModeGuided which is disabled
 #endif
@@ -619,11 +644,16 @@
 #endif
 
 #ifndef TOY_MODE_ENABLED
-#define TOY_MODE_ENABLED 0
+// built in SITL so that it can be tested there
+#define TOY_MODE_ENABLED (CONFIG_HAL_BOARD == HAL_BOARD_SITL && FRAME_CONFIG != HELI_FRAME && MODE_ALTHOLD_ENABLED)
 #endif
 
 #if TOY_MODE_ENABLED && FRAME_CONFIG == HELI_FRAME
   #error Toy mode is not available on Helicopters
+#endif
+
+#if TOY_MODE_ENABLED && !MODE_ALTHOLD_ENABLED
+  #error Toy mode requires AltHold mode support
 #endif
 
 #ifndef HAL_FRAME_TYPE_DEFAULT
@@ -631,7 +661,7 @@
 #endif
 
 #ifndef AC_CUSTOMCONTROL_MULTI_ENABLED
-#define AC_CUSTOMCONTROL_MULTI_ENABLED FRAME_CONFIG == MULTICOPTER_FRAME && AP_CUSTOMCONTROL_ENABLED
+#define AC_CUSTOMCONTROL_MULTI_ENABLED FRAME_CONFIG == MULTICOPTER_FRAME && AP_COPTER_CUSTOMCONTROL_ENABLED
 #endif
 
 #ifndef AC_PAYLOAD_PLACE_ENABLED

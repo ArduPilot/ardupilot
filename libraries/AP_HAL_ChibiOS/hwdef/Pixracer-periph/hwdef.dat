@@ -42,7 +42,7 @@ define STM32_ADC_USE_ADC1 TRUE
 define HAL_DISABLE_ADC_DRIVER FALSE
 
 
-define AP_SCRIPTING_ENABLED 0
+define AP_SCRIPTING_LUA_ENABLED 0
 
 MAIN_STACK 0x2000
 PROCESS_STACK 0x6000
@@ -52,7 +52,9 @@ PROCESS_STACK 0x6000
 define HAL_PERIPH_LISTEN_FOR_SERIAL_UART_REBOOT_CMD_PORT 0
 
 # default to all pins low to avoid ESD issues
-DEFAULTGPIO OUTPUT LOW PULLDOWN
+# disabled as it has no effect after the MCU line. Moving it before MCU would
+# change the state of all unlisted pins, so must be tested on hardware
+#DEFAULTGPIO OUTPUT LOW PULLDOWN
 
 # --------- Peripherals -----------
 define AP_PERIPH_ADSB_ENABLED 1

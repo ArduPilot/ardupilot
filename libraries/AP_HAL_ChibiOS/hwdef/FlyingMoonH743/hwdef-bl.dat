@@ -20,6 +20,14 @@ SERIAL_ORDER OTG1 UART5
 PE3 LED_BOOTLOADER OUTPUT
 PE2 LED_ACTIVITY OUTPUT
 define HAL_LED_ON 1
+# hold the external GPIOs low while the bootloader runs, so a camera trigger, a
+# payload release or an engine start wired active-high does not see a pulse
+PC15 EXTERN_GPIO1 OUTPUT LOW GPIO(1)
+PC14 EXTERN_GPIO2 OUTPUT LOW GPIO(2)
+PC13 EXTERN_GPIO3 OUTPUT LOW GPIO(3)
+PE6  EXTERN_GPIO4 OUTPUT LOW GPIO(4)
+PE4  EXTERN_GPIO5 OUTPUT LOW GPIO(5)
+
 
 PA9 VBUS INPUT
 

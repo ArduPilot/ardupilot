@@ -611,7 +611,10 @@ void Tiltrotor::vectoring(void)
         SRV_Channels::set_output_scaled(SRV_Channel::k_tiltMotorRear,  1000 * constrain_float(base_output + mid,0,1));
     } else {
         const float yaw_out = motors->get_yaw()+motors->get_yaw_ff();
-        const float roll_out = motors->get_roll()+motors->get_roll_ff();
+        // the MotorsMatrix library normalises roll factor to 0.5, so
+        // we need to use the same factor here to keep the same roll
+        // gains when tilted as we have when not tilted
+        const float roll_out = (motors->get_roll()+motors->get_roll_ff()) * 0.5;
         const float yaw_range = zero_out;
 
         // Scaling yaw with throttle
@@ -627,11 +630,7 @@ void Tiltrotor::vectoring(void)
         const float tilt_rad = radians(current_tilt*90);
         const float sin_tilt = sinf(tilt_rad);
         const float cos_tilt = cosf(tilt_rad);
-        // the MotorsMatrix library normalises roll factor to 0.5, so
-        // we need to use the same factor here to keep the same roll
-        // gains when tilted as we have when not tilted
-        const float avg_roll_factor = 0.5;
-        float tilt_scale = throttle_scaler * yaw_out * cos_tilt + avg_roll_factor * roll_out * sin_tilt;
+        float tilt_scale = throttle_scaler * (yaw_out * cos_tilt - roll_out * sin_tilt);
 
         if (fabsf(tilt_scale) > 1.0) {
             tilt_scale = constrain_float(tilt_scale, -1.0, 1.0);
@@ -666,7 +665,7 @@ void Tiltrotor::vectoring(void)
  */
 void Tiltrotor::bicopter_output(void)
 {
-    if (type != TILT_TYPE_BICOPTER || quadplane.motor_test.running) {
+    if (!enabled() || type != TILT_TYPE_BICOPTER || quadplane.motor_test.running) {
         // don't override motor test with motors_output
         return;
     }
@@ -716,14 +715,24 @@ void Tiltrotor::bicopter_output(void)
  */
 void Tiltrotor::update_yaw_target(void)
 {
-    uint32_t now = AP_HAL::millis();
-    if (now - transition_yaw_set_ms > 100 ||
+    const uint32_t now = AP_HAL::millis();
+    const uint32_t dt_ms = now - transition_yaw_set_ms;
+    transition_yaw_set_ms = now;
+
+    // not called for a while: this is the start of a transition
+    const bool transition_started = dt_ms > 100;
+    if (transition_started ||
         !is_zero(quadplane.get_pilot_input_yaw_rate_cds())) {
         // lock initial yaw when transition is started or when
         // pilot commands a yaw change. This allows us to track
         // straight in transitions for tilt-vectored planes, but
         // allows for turns when level transition is not wanted
         transition_yaw_cd = quadplane.ahrs.yaw_sensor;
+    }
+    if (transition_started) {
+        // dt_ms is the time since the previous transition (or since
+        // boot); don't integrate the turn rate over it
+        return;
     }
 
     /*
@@ -733,13 +742,12 @@ void Tiltrotor::update_yaw_target(void)
     float aspeed;
     bool have_airspeed = quadplane.ahrs.airspeed_EAS(aspeed);
     if (have_airspeed && labs(plane.nav_roll_cd)>1000) {
-        float dt = (now - transition_yaw_set_ms) * 0.001;
+        float dt = dt_ms * 0.001;
         // calculate the yaw rate to achieve the desired turn rate
         const float airspeed_min = MAX(plane.aparm.airspeed_min,5);
         const float yaw_rate_cds = fixedwing_turn_rate(plane.nav_roll_cd*0.01, MAX(aspeed,airspeed_min))*100;
         transition_yaw_cd += yaw_rate_cds * dt;
     }
-    transition_yaw_set_ms = now;
 }
 
 

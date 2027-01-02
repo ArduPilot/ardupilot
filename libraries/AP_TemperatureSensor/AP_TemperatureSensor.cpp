@@ -34,6 +34,7 @@
 #include "AP_TemperatureSensor_DroneCAN.h"
 #include "AP_TemperatureSensor_MLX90614.h"
 #include "AP_TemperatureSensor_SHT3x.h"
+#include "AP_TemperatureSensor_TMP119.h"
 
 #include <AP_Logger/AP_Logger.h>
 #include <AP_Vehicle/AP_Vehicle_Type.h>
@@ -297,6 +298,11 @@ void AP_TemperatureSensor::init()
     for (uint8_t instance = 0; instance < AP_TEMPERATURE_SENSOR_MAX_INSTANCES; instance++) {
         _state[instance].instance = instance;
 
+        // zero the device ID before probing, the backend sets it once the
+        // sensor has been detected. The ID is not persisted, it is detected
+        // on each boot (as in AP_Baro)
+        _params[instance].bus_id.set(0);
+
         switch (get_type(instance)) {
 #if AP_TEMPERATURE_SENSOR_TSYS01_ENABLED
             case AP_TemperatureSensor_Params::Type::TSYS01:
@@ -337,6 +343,11 @@ void AP_TemperatureSensor::init()
 #if AP_TEMPERATURE_SENSOR_MLX90614_ENABLED
             case AP_TemperatureSensor_Params::Type::MLX90614:
                 drivers[instance] = NEW_NOTHROW AP_TemperatureSensor_MLX90614(*this, _state[instance], _params[instance]);
+                break;
+#endif
+#if AP_TEMPERATURE_SENSOR_TMP119_ENABLED
+            case AP_TemperatureSensor_Params::Type::TMP119:
+                drivers[instance] = NEW_NOTHROW AP_TemperatureSensor_TMP119(*this, _state[instance], _params[instance]);
                 break;
 #endif
             case AP_TemperatureSensor_Params::Type::NONE:

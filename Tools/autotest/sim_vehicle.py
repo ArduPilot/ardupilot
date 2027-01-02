@@ -293,6 +293,7 @@ def kill_tasks():
             'runsim.py',
             'AntennaTracker.elf',
             'scrimmage',
+            'last_letter_ardupilot',
             'ardurover',
             'arduplane',
             'arducopter'
@@ -331,6 +332,179 @@ def wait_unlimited():
 
 
 vinfo = vehicleinfo.VehicleInfo()
+
+
+def run_gui(cmd_opts):
+    try:
+        import wx
+    except ImportError:
+        progress("Error: wxPython could not be imported. GUI cannot start.")
+        sys.exit(1)
+
+    app = wx.App(False)
+    config = wx.Config("ArduPilotSITL")
+
+    locations = []
+    default_location = "CMAC"
+    loc_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'locations.txt')
+
+    if os.path.exists(loc_file):
+        with open(loc_file, 'r') as f:
+            for line in f:
+                line = line.strip()
+                if line and not line.startswith('#'):
+                    parts = line.split('=')
+                    if len(parts) > 0:
+                        locations.append(parts[0].strip())
+
+    locations.sort()
+    if default_location not in locations:
+        locations.insert(0, default_location)
+
+    target_location = cmd_opts.location or config.Read("last_location", default_location)
+
+    default_vehicle = cmd_opts.vehicle
+    if default_vehicle and default_vehicle in vinfo.options:
+        available_vehicles = [default_vehicle]
+    else:
+        available_vehicles = list(vinfo.options.keys())
+
+    frame = wx.Frame(None, title="ArduPilot SITL Launcher")
+    panel = wx.Panel(frame)
+    vbox = wx.BoxSizer(wx.VERTICAL)
+
+    vbox.Add(wx.StaticText(panel, label="Select Vehicle:"), flag=wx.LEFT | wx.TOP, border=10)
+    vehicle_combo = wx.ComboBox(panel, choices=available_vehicles, style=wx.CB_READONLY)
+    if available_vehicles:
+        if len(available_vehicles) == 1:
+            vehicle_combo.SetSelection(0)
+        else:
+            saved_vehicle = config.Read("last_vehicle", "")
+            if saved_vehicle and saved_vehicle in available_vehicles:
+                vehicle_combo.SetStringSelection(saved_vehicle)
+            else:
+                vehicle_combo.SetSelection(0)
+
+    vbox.Add(vehicle_combo, flag=wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, border=10)
+
+    vbox.Add(wx.StaticText(panel, label="Starting Location (-L):"), flag=wx.LEFT | wx.TOP, border=10)
+    location_combo = wx.ComboBox(panel, choices=locations, style=wx.CB_DROPDOWN)
+    location_combo.AutoComplete(locations)
+
+    if target_location in locations:
+        location_combo.SetSelection(locations.index(target_location))
+    else:
+        location_combo.SetValue(target_location)
+
+    vbox.Add(location_combo, flag=wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, border=10)
+
+    vbox.Add(wx.StaticText(panel, label="Aircraft Scenario (--aircraft):"), flag=wx.LEFT | wx.TOP, border=10)
+    history_str = config.Read("aircraft_history", "")
+    aircraft_history = [h for h in history_str.split(',') if h]
+
+    aircraft_combo = wx.ComboBox(panel, choices=aircraft_history, style=wx.CB_DROPDOWN)
+    aircraft_combo.AutoComplete(aircraft_history)
+    if cmd_opts.aircraft:
+        aircraft_combo.SetValue(cmd_opts.aircraft)
+    elif aircraft_history:
+        aircraft_combo.SetValue(aircraft_history[0])
+
+    vbox.Add(aircraft_combo, flag=wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, border=10)
+
+    options_sizer = wx.BoxSizer(wx.VERTICAL)
+
+    chk_mavproxy = wx.CheckBox(panel, label="Enable MAVProxy")
+    mavproxy_default = config.ReadBool("no_mavproxy", False)
+    should_enable = not cmd_opts.no_mavproxy and (cmd_opts.map or cmd_opts.console or not mavproxy_default)
+    chk_mavproxy.SetValue(should_enable)
+
+    chk_map = wx.CheckBox(panel, label="Enable MAVProxy map")
+    chk_map.SetValue(cmd_opts.map or config.ReadBool("map", True))
+
+    chk_console = wx.CheckBox(panel, label="Enable MAVProxy console")
+    chk_console.SetValue(cmd_opts.console or config.ReadBool("console", True))
+
+    chk_osd = wx.CheckBox(panel, label="Enable OSD")
+    chk_osd.SetValue(getattr(cmd_opts, 'OSD', False) or config.ReadBool("osd", False))
+
+    chk_wipe = wx.CheckBox(panel, label="Reset to Default Parameters (-w)")
+    chk_wipe.SetValue(cmd_opts.wipe_eeprom or config.ReadBool("wipe", False))
+
+    def on_mavproxy(event):
+        enabled = chk_mavproxy.GetValue()
+        chk_map.Enable(enabled)
+        chk_console.Enable(enabled)
+        if not enabled:
+            chk_map.SetValue(False)
+            chk_console.SetValue(False)
+        if event:
+            event.Skip()
+
+    chk_mavproxy.Bind(wx.EVT_CHECKBOX, on_mavproxy)
+    on_mavproxy(None)
+
+    options_sizer.Add(chk_mavproxy, flag=wx.ALL, border=5)
+    options_sizer.Add(chk_map, flag=wx.LEFT, border=25)
+    options_sizer.Add(chk_console, flag=wx.LEFT, border=25)
+    options_sizer.Add(chk_osd, flag=wx.ALL, border=5)
+    options_sizer.Add(wx.StaticLine(panel), flag=wx.EXPAND | wx.TOP | wx.BOTTOM, border=10)
+    options_sizer.Add(chk_wipe, flag=wx.ALL, border=5)
+
+    vbox.Add(options_sizer, flag=wx.LEFT | wx.RIGHT | wx.TOP | wx.EXPAND, border=10)
+
+    is_cancelled = True
+
+    def on_launch(event):
+        nonlocal is_cancelled
+        is_cancelled = False
+
+        config.WriteBool("console", chk_console.GetValue())
+        config.WriteBool("map", chk_map.GetValue())
+        config.WriteBool("osd", chk_osd.GetValue())
+        config.WriteBool("no_mavproxy", not chk_mavproxy.GetValue())
+        config.WriteBool("wipe", chk_wipe.GetValue())
+        config.Write("last_location", location_combo.GetValue())
+        config.Write("last_vehicle", vehicle_combo.GetStringSelection())
+
+        new_aircraft = aircraft_combo.GetValue().strip()
+        if new_aircraft:
+            if new_aircraft in aircraft_history:
+                aircraft_history.remove(new_aircraft)
+            aircraft_history.insert(0, new_aircraft)
+            config.Write("aircraft_history", ",".join(aircraft_history[:10]))
+
+        config.Flush()
+
+        if available_vehicles:
+            cmd_opts.vehicle = vehicle_combo.GetStringSelection()
+
+        selected_loc = location_combo.GetValue()
+        if selected_loc:
+            cmd_opts.location = selected_loc
+
+        if new_aircraft:
+            cmd_opts.aircraft = new_aircraft
+
+        cmd_opts.wipe_eeprom = chk_wipe.GetValue()
+        cmd_opts.console = chk_console.GetValue()
+        cmd_opts.map = chk_map.GetValue()
+        cmd_opts.OSD = chk_osd.GetValue()
+        cmd_opts.no_mavproxy = not chk_mavproxy.GetValue()
+
+        frame.Close()
+
+    btn_launch = wx.Button(panel, label="Launch SITL")
+    btn_launch.Bind(wx.EVT_BUTTON, on_launch)
+    vbox.Add(btn_launch, flag=wx.EXPAND | wx.ALL, border=15)
+
+    panel.SetSizer(vbox)
+    vbox.Fit(frame)
+
+    frame.Centre()
+    frame.Show()
+    app.MainLoop()
+
+    return not is_cancelled
 
 
 def do_build(opts, frame_options):
@@ -412,6 +586,12 @@ def do_build(opts, frame_options):
 
     if opts.enable_networking_tests:
         cmd_configure.append("--enable-networking-tests")
+
+    # Per-frame extra configure args from vehicleinfo.json (e.g. quadplane-PPP
+    # implies --enable-PPP so users don't have to pass it manually).
+    for arg in frame_options.get('configure_args', []):
+        if arg not in cmd_configure:
+            cmd_configure.append(arg)
 
     pieces = [shlex.split(x) for x in opts.waf_configure_args]
     for piece in pieces:
@@ -539,9 +719,9 @@ def find_geocoder_location(locname):
     from MAVProxy.modules.mavproxy_map import srtm
     downloader = srtm.SRTMDownloader()
     downloader.loadFileList()
-    start = time.time()
+    start = time.monotonic()
     alt = None
-    while time.time() - start < 5:
+    while time.monotonic() - start < 5:
         tile = downloader.getTile(int(math.floor(lat)), int(math.floor(lon)))
         if tile:
             alt = tile.getAltitudeFromLatLon(lat, lon)
@@ -552,8 +732,8 @@ def find_geocoder_location(locname):
     return [lat, lon, alt, 0.0]
 
 
-def find_location_by_name(locname):
-    """Search locations.txt for locname, return GPS coords"""
+def parse_locations():
+    """Yield (name, [lat, lon, alt, heading]) tuples from locations files."""
     locations_userpath = os.environ.get('ARDUPILOT_LOCATIONS',
                                         get_user_locations_path())
     locations_filepath = os.path.join(autotest_dir, "locations.txt")
@@ -568,8 +748,19 @@ def find_location_by_name(locname):
                 if len(line) == 0:
                     continue
                 (name, loc) = line.split("=")
-                if name == locname:
-                    return [(float)(x) for x in loc.split(",")]
+                yield (name, [float(x) for x in loc.split(",")])
+
+
+def list_locations():
+    """Return the location names from the user and autotest locations.txt"""
+    return [name for name, _ in parse_locations()]
+
+
+def find_location_by_name(locname):
+    """Search locations.txt for locname, return GPS coords"""
+    for name, loc in parse_locations():
+        if name == locname:
+            return loc
 
     # fallback to geocoder if available
     loc = find_geocoder_location(locname)
@@ -629,8 +820,8 @@ def run_in_terminal_window(name, cmd, **kw):
         out = out.decode('utf-8')
         p = re.compile('tab 1 of window id (.*)')
 
-        tstart = time.time()
-        while time.time() - tstart < 5:
+        tstart = time.monotonic()
+        while time.monotonic() - tstart < 5:
             tabs = p.findall(out)
 
             if len(tabs) > 0:
@@ -664,25 +855,31 @@ def start_antenna_tracker(opts):
     tracker_instance = 1
     oldpwd = os.getcwd()
     os.chdir(vehicledir)
-    tracker_serial0 = "tcp:127.0.0.1:" + str(5760 + 10 * tracker_instance)
+    if opts.unix_domain_socket:
+        tracker_serial0 = "uds:" + util.unix_domain_socket_path(0, vehicledir)
+    else:
+        tracker_serial0 = "tcp:127.0.0.1:" + str(5760 + 10 * tracker_instance)
     binary_basedir = "build/sitl"
     exe = os.path.join(root_dir,
                        binary_basedir,
                        "bin/antennatracker")
-    run_in_terminal_window("AntennaTracker",
-                           ["nice",
-                            exe,
-                            "-I" + str(tracker_instance),
-                            "--model=tracker",
-                            "--home=" + ",".join([str(x) for x in tracker_home])])
+    cmd = ["nice",
+           exe,
+           "-I" + str(tracker_instance),
+           "--model=tracker",
+           "--home=" + ",".join([str(x) for x in tracker_home])]
+    if opts.unix_domain_socket:
+        cmd.extend(util.unix_domain_socket_serial_args())
+    run_in_terminal_window("AntennaTracker", cmd)
     os.chdir(oldpwd)
 
 
 def start_CAN_Periph(opts, frame_info):
     """Compile and run the sitl_periph"""
 
-    progress("Preparing sitl_periph_universal")
-    options = vinfo.options["sitl_periph_universal"]['frames']['universal']
+    periph_board = frame_info.get('periph_board', 'sitl_periph_universal')
+    progress("Preparing %s" % periph_board)
+    options = vinfo.options[periph_board]['frames']['universal']
     defaults_path = frame_info.get('periph_params_filename', None)
     if defaults_path is None:
         defaults_path = options.get('default_params_filename', None)
@@ -695,9 +892,9 @@ def start_CAN_Periph(opts, frame_info):
 
     if not cmd_opts.no_rebuild:
         do_build(opts, options)
-    exe = os.path.join(root_dir, 'build/sitl_periph_universal', 'bin/AP_Periph')
+    exe = os.path.join(root_dir, 'build', periph_board, 'bin/AP_Periph')
     cmd = ["nice"]
-    cmd_name = "sitl_periph_universal"
+    cmd_name = periph_board
     if opts.valgrind:
         cmd_name += " (valgrind)"
         cmd.append("valgrind")
@@ -720,6 +917,12 @@ def start_CAN_Periph(opts, frame_info):
     if defaults_path is not None:
         cmd.append("--defaults")
         cmd.append(defaults_path)
+    # `{port}` in periph_extra_args is a placeholder for the periph TCP
+    # bridge port. sim_vehicle uses the plane's default SITL SERIAL5
+    # listen port (BASE_PORT + 5 = 5765); restart_SITL_frame() in
+    # vehicle_test_suite.py substitutes a dynamically-allocated port.
+    cmd.extend([a.replace('{port}', '5765')
+                for a in frame_info.get('periph_extra_args', [])])
     run_in_terminal_window(cmd_name, cmd)
 
 
@@ -777,7 +980,12 @@ def start_vehicle(binary, opts, stuff, spawns=None):
     cmd.append(binary)
     if opts.wipe_eeprom:
         cmd.append("-w")
-    cmd.extend(["--model", stuff["model"]])
+    if opts.model is None and "frame" in stuff:
+        # SITL maps the frame to its model and default parameters
+        model = stuff["frame"]
+    else:
+        model = stuff["model"]
+    cmd.extend(["--model", model])
     cmd.extend(["--speedup", str(opts.speedup)])
     if opts.sysid is not None:
         cmd.extend(["--sysid", str(opts.sysid)])
@@ -785,25 +993,25 @@ def start_vehicle(binary, opts, stuff, spawns=None):
         cmd.extend(["--slave", str(opts.slave)])
     if opts.enable_fgview:
         cmd.extend(["--enable-fgview"])
+    if opts.unix_domain_socket:
+        cmd.extend(util.unix_domain_socket_serial_args())
+        cmd.append("--rc-in-port=uds:APM-UDS-rcin")
     if opts.sitl_instance_args:
         # this could be a lot better:
         cmd.extend(opts.sitl_instance_args)
     if opts.mavlink_gimbal:
         cmd.append("--gimbal")
+    # the SITL binary resolves the per-frame default parameter files
+    # from its embedded vehicleinfo.json keyed by --model; only pass
+    # --defaults when it can't. Use --add-param-file or --param to
+    # layer extra parameters on top of the embedded defaults.
     path = None
-    if "default_params_filename" in stuff:
+    if vinfo.needs_defaults(stuff, frame_given, model):
         paths = stuff["default_params_filename"]
         if not isinstance(paths, list):
             paths = [paths]
-        paths = [util.relcurdir(os.path.join(autotest_dir, x)) for x in paths]
-        for x in paths:
-            if not os.path.isfile(x):
-                print("The parameter file (%s) does not exist" % (x,))
-                sys.exit(1)
-        if cmd_opts.count > 1 or opts.auto_sysid:
-            # we are in a subdirectory when using -n
-            paths = [os.path.join("..", x) for x in paths]
-        path = ",".join(paths)
+        # absolute, as each instance runs from its own directory
+        path = ",".join([os.path.join(autotest_dir, x) for x in paths])
         progress("Using defaults from (%s)" % (path,))
     if opts.flash_storage:
         cmd.append("--set-storage-flash-enabled 1")
@@ -818,12 +1026,14 @@ def start_vehicle(binary, opts, stuff, spawns=None):
                       (file,))
                 sys.exit(1)
 
-            if path is not None:
-                path += "," + str(file)
-            else:
-                path = str(file)
+            file = os.path.abspath(file)
 
-            progress("Adding parameters from (%s)" % (str(file),))
+            if path is not None:
+                path += "," + file
+            else:
+                path = file
+
+            progress("Adding parameters from (%s)" % (file,))
     if opts.param:
         param_file = tempfile.NamedTemporaryFile(mode='w', delete=False)
         atexit.register(os.unlink, param_file.name)
@@ -841,8 +1051,14 @@ def start_vehicle(binary, opts, stuff, spawns=None):
             path = str(param_dir)
 
     if opts.OSDMSP:
-        path += "," + os.path.join(root_dir, "libraries/AP_MSP/Tools/osdtest.parm")
-        path += "," + os.path.join(autotest_dir, "default_params/msposd.parm")
+        osd_paths = [
+            os.path.join(root_dir, "libraries/AP_MSP/Tools/osdtest.parm"),
+            os.path.join(autotest_dir, "default_params/msposd.parm"),
+        ]
+        if path is not None:
+            path += "," + ",".join(osd_paths)
+        else:
+            path = ",".join(osd_paths)
         subprocess.Popen([os.path.join(root_dir, "libraries/AP_MSP/Tools/msposd.py")])
 
     if path is not None and len(path) > 0:
@@ -893,9 +1109,9 @@ def start_mavproxy(opts, stuff):
     if under_cygwin():
         cmd.append("/usr/bin/cygstart")
         cmd.append("-w")
-        cmd.append("mavproxy.exe")
+        cmd.append(os.getenv('MAVPROXY_CMD', "mavproxy.exe"))
     else:
-        cmd.append("mavproxy.py")
+        cmd.append(util.mavproxy_cmd())
 
     if opts.valgrind:
         cmd.extend(['--retries', '10'])
@@ -909,7 +1125,7 @@ def start_mavproxy(opts, stuff):
     # This is run before the loop so it only runs once
     wsl2_host_ip_str = wsl2_host_ip()
 
-    for i in instances:
+    for i, i_dir in zip(instances, instance_dir):
         if not opts.no_extra_ports:
             ports = [14550 + 10 * i]
             for port in ports:
@@ -927,10 +1143,15 @@ def start_mavproxy(opts, stuff):
         if not opts.mcast:
             if opts.udp:
                 cmd.extend(["--master", ":" + str(5760 + 10 * i)])
+            elif opts.unix_domain_socket:
+                cmd.extend(["--master", "uds:" + util.unix_domain_socket_path(0, i_dir)])
             else:
                 cmd.extend(["--master", "tcp:127.0.0.1:" + str(5760 + 10 * i)])
         if stuff["sitl-port"] and not opts.no_rcin:
-            cmd.extend(["--sitl", "127.0.0.1:" + str(5501 + 10 * i)])
+            if opts.unix_domain_socket:
+                cmd.extend(["--sitl", "uds:" + util.unix_domain_socket_rcin_path(i_dir)])
+            else:
+                cmd.extend(["--sitl", "127.0.0.1:" + str(5501 + 10 * i)])
 
     if opts.tracker:
         cmd.extend(["--load-module", "tracker"])
@@ -1034,7 +1255,7 @@ vehicle_options_string = '|'.join(vinfo.options.keys())
 def generate_frame_help():
     ret = ""
     for vehicle in vinfo.options:
-        frame_options = sorted(vinfo.options[vehicle]["frames"].keys())
+        frame_options = sorted(vinfo.frames_for_vehicle(vehicle).keys())
         frame_options_string = '|'.join(frame_options)
         ret += "%s: %s\n" % (vehicle, frame_options_string)
     return ret
@@ -1092,7 +1313,14 @@ parser.add_option("-C", "--sim_vehicle_sh_compatible",
 parser.add_option("-P", "--param",
                   default=None,
                   action='append',
-                  help="set some param with the format PARAM=VALUE")
+                  help="set some param with the format PARAM=VALUE; "
+                       "layered on top of the per-frame defaults the "
+                       "binary loads from its embedded vehicleinfo.json")
+
+parser.add_option("--gui",
+                  action='store_true',
+                  default=False,
+                  help="start GUI launcher")
 
 group_build = optparse.OptionGroup(parser, "Build options")
 group_build.add_option("-N", "--no-rebuild",
@@ -1301,6 +1529,10 @@ group_sim.add_option("", "--udp",
                      action="store_true",
                      default=False,
                      help="Use UDP on 127.0.0.1:5760")
+group_sim.add_option("--unix-domain-socket", "--uds",
+                     action="store_true",
+                     default=False,
+                     help="Use Unix domain sockets; each instance requires a separate working directory")
 group_sim.add_option("", "--osd",
                      action='store_true',
                      dest='OSD',
@@ -1325,7 +1557,9 @@ group_sim.add_option("", "--add-param-file",
                      type='string',
                      action="append",
                      default=None,
-                     help="Add a parameters file to use")
+                     help="Add a parameters file to use; layered on "
+                     "top of the per-frame defaults the binary loads "
+                     "from its embedded vehicleinfo.json")
 group_sim.add_option("", "--no-extra-ports",
                      action='store_true',
                      dest='no_extra_ports',
@@ -1443,17 +1677,53 @@ group_completion.add_option("", "--list-frame",
                             type='string',
                             default=None,
                             help="List the vehicle frames")
+group_completion.add_option("", "--list-locations",
+                            action='store_true',
+                            help="List the locations")
 parser.add_option_group(group_completion)
 
 cmd_opts, cmd_args = parser.parse_args()
+
+cwd = os.getcwd()
+vehicle_dir_name = os.path.basename(cwd)
+in_vehicle_dir = vehicle_dir_name in vinfo.options
+
+if len(sys.argv) == 1 and not in_vehicle_dir:
+    cmd_opts.gui = True
+
+if cmd_opts.gui:
+    if cmd_opts.vehicle is None:
+        cwd = os.getcwd()
+        while cwd:
+            bname = os.path.basename(cwd)
+            if not bname:
+                break
+            if bname in vinfo.options:
+                cmd_opts.vehicle = bname
+                break
+            cwd = os.path.dirname(cwd)
+
+    launch_continued = run_gui(cmd_opts)
+
+    if not launch_continued:
+        progress("Launch cancelled by user.")
+        sys.exit(0)
+
+    if cmd_opts.vehicle == 'Helicopter':
+        cmd_opts.vehicle = 'ArduCopter'
+        if cmd_opts.frame is None:
+            cmd_opts.frame = 'heli'
 
 if cmd_opts.list_vehicle:
     print(' '.join(vinfo.options.keys()))
     sys.exit(1)
 if cmd_opts.list_frame:
-    frame_options = sorted(vinfo.options[cmd_opts.list_frame]["frames"].keys())
+    frame_options = sorted(vinfo.frames_for_vehicle(cmd_opts.list_frame).keys())
     frame_options_string = ' '.join(frame_options)
     print(frame_options_string)
+    sys.exit(1)
+if cmd_opts.list_locations:
+    print(' '.join(list_locations()))
     sys.exit(1)
 
 # clean up processes at exit:
@@ -1499,6 +1769,10 @@ if cmd_opts.sysid and cmd_opts.auto_sysid:
     print("Cannot use auto-sysid together with sysid")
     sys.exit(1)
 
+if cmd_opts.unix_domain_socket and (cmd_opts.mcast or cmd_opts.udp):
+    print("Cannot use unix domain sockets together with multicast or UDP")
+    sys.exit(1)
+
 # magically determine vehicle type (if required):
 if cmd_opts.vehicle is None:
     cwd = os.getcwd()
@@ -1531,12 +1805,21 @@ You could also try changing directory to e.g. the ArduCopter subdirectory
     sys.exit(1)
 
 # determine frame options (e.g. build type might be "sitl")
+frame_given = cmd_opts.frame is not None
 if cmd_opts.frame is None:
     cmd_opts.frame = vinfo.options[cmd_opts.vehicle]["default_frame"]
+
+if cmd_opts.frame.startswith("gazebo") and cmd_opts.model is None:
+    print("Gazebo frames use the JSON backend: add --model JSON")
+    sys.exit(1)
 
 frame_infos = vinfo.options_for_frame(cmd_opts.frame,
                                       cmd_opts.vehicle,
                                       cmd_opts)
+# calibration is flagged external only so autotests skip it; SITL simulates it
+if frame_infos.get("external") and cmd_opts.model is None and cmd_opts.frame != "calibration":
+    print("WARNING: frame %s needs an external simulator and no --model was given, using model %s" %
+          (cmd_opts.frame, frame_infos["model"]))
 
 vehicle_dir = os.path.realpath(os.path.join(root_dir, cmd_opts.vehicle))
 if not os.path.exists(vehicle_dir):

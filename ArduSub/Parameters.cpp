@@ -30,7 +30,7 @@ const AP_Param::Info Sub::var_info[] = {
     // @Units: cm
     // @Range: -100 0
     // @User: Standard
-    GSCALAR(surface_depth, "SURFACE_DEPTH", SURFACE_DEPTH_DEFAULT),
+    GSCALAR(surface_depth_cm, "SURFACE_DEPTH", SURFACE_DEPTH_DEFAULT_CM),
 
     // @Param: FORMAT_VERSION
     // @DisplayName: Eeprom format version number
@@ -106,7 +106,7 @@ const AP_Param::Info Sub::var_info[] = {
 
     // @Param: FS_THR_VALUE
     // @DisplayName: Throttle Failsafe Value
-    // @Description: The PWM level in microseconds on channel 3 below which throttle failsafe triggers
+    // @Description: The PWM level in microseconds on the throttle input channel at or below which throttle failsafe triggers
     // @Range: 910 1100
     // @Units: PWM
     // @Increment: 1
@@ -229,7 +229,7 @@ const AP_Param::Info Sub::var_info[] = {
     // @Range: 20 500
     // @Increment: 10
     // @User: Standard
-    GSCALAR(pilot_speed_up,     "PILOT_SPEED_UP",   PILOT_VELZ_MAX),
+    GSCALAR(pilot_speed_up_cms,     "PILOT_SPEED_UP",   PILOT_VELZ_MAX_CMS),
 
     // @Param: PILOT_SPEED_DN
     // @DisplayName: Pilot maximum vertical descending speed
@@ -238,7 +238,7 @@ const AP_Param::Info Sub::var_info[] = {
     // @Range: 20 500
     // @Increment: 10
     // @User: Standard
-    GSCALAR(pilot_speed_dn,     "PILOT_SPEED_DN",   0),
+    GSCALAR(pilot_speed_dn_cms,     "PILOT_SPEED_DN",   0),
 
     // @Param: PILOT_SPEED
     // @DisplayName: Pilot maximum horizontal speed
@@ -247,7 +247,7 @@ const AP_Param::Info Sub::var_info[] = {
     // @Range: 10 500
     // @Increment: 10
     // @User: Standard
-    GSCALAR(pilot_speed,     "PILOT_SPEED",   PILOT_SPEED_DEFAULT),
+    GSCALAR(pilot_speed_cms,     "PILOT_SPEED",   PILOT_SPEED_DEFAULT_CMS),
 
     // @Param: PILOT_ACCEL_Z
     // @DisplayName: Pilot vertical acceleration
@@ -256,7 +256,7 @@ const AP_Param::Info Sub::var_info[] = {
     // @Range: 50 500
     // @Increment: 10
     // @User: Standard
-    GSCALAR(pilot_accel_z,  "PILOT_ACCEL_Z",    PILOT_ACCEL_Z_DEFAULT),
+    GSCALAR(pilot_accel_z_cmss,  "PILOT_ACCEL_Z",    PILOT_ACCEL_Z_DEFAULT_CMSS),
 
     // @Param: THR_DZ
     // @DisplayName: Throttle deadzone
@@ -650,13 +650,13 @@ const AP_Param::Info Sub::var_info[] = {
 #if HAL_NAVEKF2_AVAILABLE
     // @Group: EK2_
     // @Path: ../libraries/AP_NavEKF2/AP_NavEKF2.cpp
-    GOBJECTN(ahrs.EKF2, NavEKF2, "EK2_", NavEKF2),
+    GOBJECTN(ahrs.ekf2.EKF2, NavEKF2, "EK2_", NavEKF2),
 #endif
 
 #if HAL_NAVEKF3_AVAILABLE
     // @Group: EK3_
     // @Path: ../libraries/AP_NavEKF3/AP_NavEKF3.cpp
-    GOBJECTN(ahrs.EKF3, NavEKF3, "EK3_", NavEKF3),
+    GOBJECTN(ahrs.ekf3.EKF3, NavEKF3, "EK3_", NavEKF3),
 #endif
 
     // @Group: MIS_
@@ -680,7 +680,7 @@ const AP_Param::Info Sub::var_info[] = {
     // @Description: Minimum depth to engage SURFTRAK mode
     // @Units: cm
     // @User: Standard
-    GSCALAR(surftrak_depth, "SURFTRAK_DEPTH", SURFTRAK_DEPTH_DEFAULT),
+    GSCALAR(surftrak_depth_cm, "SURFTRAK_DEPTH", SURFTRAK_DEPTH_DEFAULT_CM),
 #endif
 
 #if AP_TERRAIN_AVAILABLE
@@ -783,46 +783,27 @@ ParametersG2::ParametersG2()
     AP_Param::setup_object_defaults(this, var_info);
 }
 
-const AP_Param::ConversionInfo conversion_table[] = {
-    { Parameters::k_param_fs_batt_voltage,   0,      AP_PARAM_FLOAT,  "BATT_LOW_VOLT" },
-    { Parameters::k_param_fs_batt_mah,       0,      AP_PARAM_FLOAT,  "BATT_LOW_MAH" },
-    { Parameters::k_param_failsafe_battery_enabled,       0,      AP_PARAM_INT8,  "BATT_FS_LOW_ACT" },
-    { Parameters::k_param_compass_enabled_deprecated,       0,      AP_PARAM_INT8, "COMPASS_ENABLE" },
-};
-
 void Sub::load_parameters()
 {
     AP_Vehicle::load_parameters(g.format_version, Parameters::k_format_version);
 
-    AP_Param::convert_old_parameters(&conversion_table[0], ARRAY_SIZE(conversion_table));
-
     AP_Param::set_frame_type_flags(AP_PARAM_FRAME_SUB);
 
-    convert_old_parameters();
     AP_Param::set_defaults_from_table(defaults_table, ARRAY_SIZE(defaults_table));
     // We should ignore this parameter since ROVs are neutral buoyancy
     AP_Param::set_by_name("MOT_THST_HOVER", 0.5);
 
-    // PARAMETER_CONVERSION - Added: Mar-2022
-#if AP_FENCE_ENABLED
-    AP_Param::convert_class(g.k_param_fence_old, &fence, fence.var_info, 0, true);
-#endif
-
-    // PARAMETER_CONVERSION - Added: July-2025 for ArduPilot-4.7
+    // PARAMETER_CONVERSION - Added: Jul-2025 for ArduPilot-4.7
 #if AP_RPM_ENABLED
     AP_Param::convert_class(g.k_param_rpm_sensor_old, &rpm_sensor, rpm_sensor.var_info, 0, true, true);
 #endif
 
     static const AP_Param::G2ObjectConversion g2_conversions[] {
-#if AP_AIRSPEED_ENABLED
-    // PARAMETER_CONVERSION - Added: JAN-2022
-        { &airspeed, airspeed.var_info, 19 },
-#endif
 #if AP_STATS_ENABLED
     // PARAMETER_CONVERSION - Added: Jan-2024
         { &stats, stats.var_info, 1 },
 #endif
-#if AP_SCRIPTING_ENABLED
+#if AP_SCRIPTING_LUA_ENABLED
     // PARAMETER_CONVERSION - Added: Jan-2024
         { &scripting, scripting.var_info, 18 },
 #endif
@@ -881,20 +862,6 @@ void Sub::load_parameters()
         { 2, 21, AP_PARAM_FLOAT, "AHRS_ORIGIN_ALT" },   // ORIGIN_ALT moved to AHRS_ORIGIN_ALT
     };
     AP_Param::convert_old_parameters(&origin_conversion_info[0], ARRAY_SIZE(origin_conversion_info));
-}
-
-void Sub::convert_old_parameters()
-{
-    // attitude control filter parameter changes from _FILT to FLTE or FLTD
-    const AP_Param::ConversionInfo filt_conversion_info[] = {
-        // move ATC_RAT_RLL/PIT_FILT to FLTD, move ATC_RAT_YAW_FILT to FLTE
-        { Parameters::k_param_attitude_control, 385, AP_PARAM_FLOAT, "ATC_RAT_RLL_FLTE" },
-        { Parameters::k_param_attitude_control, 386, AP_PARAM_FLOAT, "ATC_RAT_PIT_FLTE" },
-        { Parameters::k_param_attitude_control, 387, AP_PARAM_FLOAT, "ATC_RAT_YAW_FLTE" },
-    };
-    AP_Param::convert_old_parameters(&filt_conversion_info[0], ARRAY_SIZE(filt_conversion_info));
-
-    SRV_Channels::upgrade_parameters();
 }
 
 #if LEAKDETECTOR_MAX_INSTANCES > 0

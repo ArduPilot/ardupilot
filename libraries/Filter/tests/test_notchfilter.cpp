@@ -3,6 +3,7 @@
 #include <Filter/Filter.h>
 #include <Filter/NotchFilter.h>
 #include <Filter/HarmonicNotchFilter.h>
+#include <Filter/AP_Filter.h>
 
 const AP_HAL::HAL& hal = AP_HAL::get_HAL();
 
@@ -361,6 +362,146 @@ TEST(NotchFilterTest, HarmonicNotchTest5)
                 phase_lags[6]);
     }
     fclose(f);
+}
+
+/*
+  test that a composite notch which needs more filters than
+  HAL_HNF_MAX_FILTERS stays inside the filter array.
+
+  update() checks that there is a spare filter once per harmonic, but
+  then writes one filter per notch of the composite, so a filter count
+  clamped to a value which is not a whole number of composites runs off
+  the end of the array.  Neither 78 nor 39 is a multiple of 5.
+ */
+TEST(NotchFilterTest, HarmonicNotchMaxFilters)
+{
+    const uint16_t rate_hz = 2000;
+    // the fundamental and the third harmonic
+    const uint16_t harmonics = 5;
+    // more sources than were allocated for, as happens when ESC
+    // telemetry arrives from more ESCs than there are motors.  This is
+    // INS_MAX_NOTCHES, the most AP_InertialSensor will ever pass in
+    const uint8_t num_centers = 12;
+
+    HarmonicNotchFilterParams notch_params {};
+    notch_params.set_options(uint16_t(HarmonicNotchFilterParams::Options::QuintupleNotch));
+    notch_params.set_attenuation(30);
+    notch_params.set_bandwidth_hz(25);
+    notch_params.set_center_freq_hz(50);
+    notch_params.set_freq_min_ratio(1.0);
+
+    HarmonicNotchFilter<float> filter {};
+    filter.allocate_filters(4, harmonics, notch_params.num_composite_notches());
+    filter.init(rate_hz, notch_params);
+
+    float centers[num_centers];
+    for (uint8_t i=0; i<num_centers; i++) {
+        centers[i] = 50 + i;
+    }
+    filter.update(num_centers, centers);
+
+    // run a sample through so that any filter written past the end of
+    // the array is used as well as written
+    filter.apply(1.0);
+}
+
+#if AP_FILTER_ENABLED
+/*
+  amplitude of a sine at the given frequency after the filter
+ */
+static float notch_output_amplitude(NotchFilterFloat &filter, float freq_hz, float rate_hz)
+{
+    float amplitude = 0;
+    for (uint32_t i=0; i<2000; i++) {
+        const float v = filter.apply(sinf(2 * M_PI * freq_hz * i / rate_hz));
+        if (i >= 1000) {
+            amplitude = MAX(amplitude, fabsf(v));
+        }
+    }
+    return amplitude;
+}
+
+/*
+  test that a PID notch whose centre has been above half the sample rate is
+  running again when the sample rate goes back to what it was
+ */
+TEST(NotchFilterTest, ParamsSampleRateRoundTrip)
+{
+    AP_NotchFilter_params params;
+    params._center_freq_hz.set(300);
+    params._quality.set(2);
+    params._attenuation_dB.set(40);
+
+    NotchFilterFloat filter {};
+    EXPECT_TRUE(params.setup_notch_filter(filter, 1000));
+    EXPECT_LT(notch_output_amplitude(filter, 300, 1000), 0.05);
+
+    // 300Hz cannot be filtered at 500Hz, so the filter passes its input
+    EXPECT_TRUE(params.setup_notch_filter(filter, 500));
+    EXPECT_FLOAT_EQ(filter.apply(0.25), 0.25);
+
+    EXPECT_TRUE(params.setup_notch_filter(filter, 1000));
+    EXPECT_LT(notch_output_amplitude(filter, 300, 1000), 0.05);
+}
+#endif // AP_FILTER_ENABLED
+
+// exposes a notch's coefficients to CoefficientsTest
+class NotchFilterCoefficients : public NotchFilter<float> {
+public:
+    using NotchFilter<float>::b0;
+    using NotchFilter<float>::b1;
+    using NotchFilter<float>::b2;
+    using NotchFilter<float>::a1;
+    using NotchFilter<float>::a2;
+};
+
+// compare one notch's coefficients with the exact design
+static void check_coefficients(float rate_hz, float center_hz, float A, float Q)
+{
+    // most of the error is the filter rounding omega to float, and the rest its
+    // float arithmetic; the worst point on this grid uses 92% of this with libm
+    const double tolerance = 6e-7;
+
+    SCOPED_TRACE(testing::Message() << center_hz << " Hz at " << rate_hz << " Hz, Q " << Q);
+
+    NotchFilterCoefficients filter {};
+    filter.init_with_A_and_Q(rate_hz, center_hz, A, Q);
+
+    const double omega = 2 * M_PI * double(center_hz) / double(rate_hz);
+    const double alpha = sin(omega) / (2 * double(Q));
+    const double a0 = 1 + alpha;
+    const double A2 = double(A) * double(A);
+    const double b1 = -2 * cos(omega) / a0;
+
+    EXPECT_NEAR(filter.b0, (1 + alpha * A2) / a0, tolerance);
+    EXPECT_NEAR(filter.b1, b1, tolerance);
+    EXPECT_NEAR(filter.b2, (1 - alpha * A2) / a0, tolerance);
+    EXPECT_NEAR(filter.a1, b1, tolerance);
+    EXPECT_NEAR(filter.a2, (1 - alpha) / a0, tolerance);
+}
+
+/*
+  compare a notch's five coefficients with the exact design from 1 Hz up to
+  just under Nyquist. Its outputs are not enough: b1 and a1 are equal, so at
+  low frequency the first outputs barely depend on the cosine, where a small
+  error in it makes the filter unstable. The low Q makes the coefficients
+  sensitive to the sine
+ */
+TEST(NotchFilterTest, CoefficientsTest)
+{
+    const float A = 0.1f;
+
+    for (const float Q : {0.5f, 4.0f}) {
+        for (const float rate_hz : {1000.0f, 1600.0f, 3200.0f, 8000.0f}) {
+            const float nyquist_hz = 0.5f * rate_hz;
+            for (float center_hz = 1; center_hz < nyquist_hz; center_hz *= 1.01f) {
+                check_coefficients(rate_hz, center_hz, A, Q);
+                ASSERT_FALSE(HasFailure());
+            }
+            check_coefficients(rate_hz, nextafterf(nyquist_hz, 0.0f), A, Q);
+            ASSERT_FALSE(HasFailure());
+        }
+    }
 }
 
 AP_GTEST_MAIN()

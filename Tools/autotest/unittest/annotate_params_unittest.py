@@ -501,6 +501,18 @@ PARAM_1\t100
         with self.assertRaises(SystemExit):
             update_parameter_documentation(self.doc_dict, self.temp_file.name)
 
+    def test_update_parameter_documentation_rejects_line_with_only_parameter_name(self):
+        param_file = pathlib.Path(self.temp_file.name)
+        original = "PARAM_1,100\nTEST_PARAM\n"
+        param_file.write_text(original, encoding="utf-8")
+
+        with self.assertLogs(level="ERROR") as logs, self.assertRaises(SystemExit) as error:
+            update_parameter_documentation(self.doc_dict, self.temp_file.name)
+
+        self.assertEqual(error.exception.code, "Invalid parameter name")
+        self.assertIn(f"Invalid parameter name TEST_PARAM on line 2 in file {param_file}", logs.output[0])
+        self.assertEqual(param_file.read_text(encoding="utf-8"), original)
+
     def test_update_parameter_documentation_too_long_parameter_name(self):
         # Write some initial content to the temporary file
         with open(self.temp_file.name, "w", encoding="utf-8") as file:

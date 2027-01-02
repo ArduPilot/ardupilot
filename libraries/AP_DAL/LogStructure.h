@@ -1,10 +1,23 @@
 #pragma once
 
+#include <AP_GPS/AP_GPS_config.h>
 #include <AP_Logger/LogStructure.h>
 #include <AP_Math/vector3.h>
 #include <AP_Math/vector2.h>
 #include <AP_Math/matrix3.h>
 #include <AP_Math/quaternion.h>
+
+// RGPK carries the antenna offset a moving baseline GPS yaw was calculated
+// from, which Replay needs only to reproduce the EKF3 correction of that yaw
+#ifndef AP_DAL_RGPK_LOGGING_ENABLED
+#define AP_DAL_RGPK_LOGGING_ENABLED AP_GPS_MB_YAW_OFFSET_ENABLED
+#endif
+
+#if AP_DAL_RGPK_LOGGING_ENABLED
+#define LOG_ID_FROM_DAL_RGPK LOG_RGPK_MSG,
+#else
+#define LOG_ID_FROM_DAL_RGPK
+#endif
 
 #define LOG_IDS_FROM_DAL \
     LOG_RFRH_MSG, \
@@ -19,6 +32,7 @@
     LOG_RFRN_MSG, \
     LOG_RISH_MSG, \
     LOG_RISI_MSG, \
+    LOG_RISJ_MSG, \
     LOG_RBRH_MSG, \
     LOG_RBRI_MSG, \
     LOG_RRNH_MSG, \
@@ -26,6 +40,7 @@
     LOG_RGPH_MSG, \
     LOG_RGPI_MSG, \
     LOG_RGPJ_MSG, \
+    LOG_ID_FROM_DAL_RGPK \
     LOG_RASH_MSG, \
     LOG_RASI_MSG, \
     LOG_RBCH_MSG, \
@@ -77,6 +92,8 @@ struct log_RFRF {
 // @FieldValueEnum: EKT: AP_DAL::EKFType
 // @Field: Flags: bitmask of boolean state
 // @FieldBitmaskEnum: Flags: AP_DAL::RFRNFlags
+// @Field: Flags2: more bitmask boolean state
+// @FieldBitmaskEnum: Flags2: AP_DAL::RFRNFlags2
 struct log_RFRN {
     int32_t lat;
     int32_t lng;
@@ -89,11 +106,12 @@ struct log_RFRN {
     uint8_t armed:1;
     uint8_t unused:1;  // was get_compass_is_null
     uint8_t fly_forward:1;
-    uint8_t ahrs_airspeed_sensor_enabled:1;
+    uint8_t ahrs_airspeed_sensor_enabled_unused:1;
     uint8_t opticalflow_enabled:1;
     uint8_t wheelencoder_enabled:1;
     uint8_t takeoff_expected:1;
     uint8_t touchdown_expected:1;
+    uint8_t vehicle_landed:1;
     uint8_t _end;
 };
 
@@ -136,6 +154,18 @@ struct log_RISI {
     uint8_t use_gyro:1;
     uint8_t get_delta_velocity_ret:1;
     uint8_t get_delta_angle_ret:1;
+    uint8_t instance;
+    uint8_t _end;
+};
+
+// @LoggerMessage: RISJ
+// @Description: Replay Inertial Sensor instance metadata (low-rate, only logged when changed)
+// @Field: GBL: gyro bias limit (rad/s) for the EKF gyro bias state clamp
+// @Field: GBI: initial gyro bias 1-sigma uncertainty (deg/s)
+// @Field: I: IMU instance
+struct log_RISJ {
+    float gyro_bias_limit;
+    float gyro_bias_init_dps;
     uint8_t instance;
     uint8_t _end;
 };
@@ -330,6 +360,20 @@ struct log_RGPJ {
     uint8_t _end;
 };
 
+#if AP_DAL_RGPK_LOGGING_ENABLED
+// @LoggerMessage: RGPK
+// @Description: Replay Data GPS Instance - moving baseline yaw antenna offset (low-rate, only logged when changed)
+// @Field: OX: moving baseline antenna offset used to calculate GPS yaw, X-axis
+// @Field: OY: moving baseline antenna offset used to calculate GPS yaw, Y-axis
+// @Field: OZ: moving baseline antenna offset used to calculate GPS yaw, Z-axis
+// @Field: I: GPS sensor instance number
+struct log_RGPK {
+    Vector3f mb_yaw_offset;
+    uint8_t instance;
+    uint8_t _end;
+};
+#endif  // AP_DAL_RGPK_LOGGING_ENABLED
+
 // @LoggerMessage: RASH
 // @Description: Replay Airspeed Sensor Header
 // @Field: Primary: airspeed instance number
@@ -472,6 +516,10 @@ struct log_RVOH {
 // @Field: PZ: body-frame offset, Z-axis
 // @Field: HgtOvr: sensor height override
 // @Field: Qual: flow quality measurement
+// @Field: U1: unused1
+// @Field: U2: unused2
+// @Field: U3: unused3
+// @Field: AltMin: altitude above terrain below which the sensor cannot focus
 struct log_ROFH {
     Vector2f rawFlowRates;
     Vector2f rawGyroRates;
@@ -479,6 +527,10 @@ struct log_ROFH {
     Vector3f posOffset;
     float heightOverride;
     uint8_t rawFlowQuality;
+    uint8_t unused1;    // 3 bytes of padding so altMin is aligned
+    uint8_t unused2;
+    uint8_t unused3;
+    float altMin;
     uint8_t _end;
 };
 
@@ -591,13 +643,21 @@ struct log_RTER {
 
 #define RLOG_SIZE(sname) 3+offsetof(struct log_ ##sname,_end)
 
+#if AP_DAL_RGPK_LOGGING_ENABLED
+#define LOG_STRUCTURE_FROM_DAL_RGPK                                    \
+    { LOG_RGPK_MSG, RLOG_SIZE(RGPK),                                   \
+      "RGPK", "fffB", "OX,OY,OZ,I", "---#", "----" },
+#else
+#define LOG_STRUCTURE_FROM_DAL_RGPK
+#endif
+
 #define LOG_STRUCTURE_FROM_DAL        \
     { LOG_RFRH_MSG, RLOG_SIZE(RFRH),                          \
       "RFRH", "QI", "TimeUS,TF", "s-", "F-" }, \
     { LOG_RFRF_MSG, RLOG_SIZE(RFRF),                          \
       "RFRF", "BB", "FTypes,Slow", "--", "--" }, \
     { LOG_RFRN_MSG, RLOG_SIZE(RFRN),                            \
-      "RFRN", "IIIfIfffBBB", "HLat,HLon,HAlt,E2T,AM,TX,TY,TZ,VC,EKT,Flags", "DUm-bddd---", "GGB--------" }, \
+      "RFRN", "IIIfIfffBBBB", "HLat,HLon,HAlt,E2T,AM,TX,TY,TZ,VC,EKT,Flags,Flags2", "DUm-bddd----", "GGB---------" }, \
     { LOG_REV2_MSG, RLOG_SIZE(REV2),                                   \
       "REV2", "B", "Event", "-", "-" }, \
     { LOG_RSO2_MSG, RLOG_SIZE(RSO2),                         \
@@ -616,6 +676,8 @@ struct log_RTER {
       "RISH", "HBBfBB", "LR,PG,PA,LD,AC,GC", "------", "------" }, \
     { LOG_RISI_MSG, RLOG_SIZE(RISI),                                   \
       "RISI", "ffffffffBB", "DVX,DVY,DVZ,DAX,DAY,DAZ,DVDT,DADT,Flags,I", "---------#", "----------" }, \
+    { LOG_RISJ_MSG, RLOG_SIZE(RISJ),                                   \
+      "RISJ", "ffB", "GBL,GBI,I", "--#", "---" }, \
     { LOG_RASH_MSG, RLOG_SIZE(RASH),                                   \
       "RASH", "BB", "Primary,NumInst", "--", "--" },  \
     { LOG_RASI_MSG, RLOG_SIZE(RASI),                                   \
@@ -634,6 +696,7 @@ struct log_RTER {
       "RGPI", "ffffBBBB", "OX,OY,OZ,Lg,Flags,Stat,NSats,I", "-------#", "--------" }, \
     { LOG_RGPJ_MSG, RLOG_SIZE(RGPJ),                                   \
       "RGPJ", "IffffffIiiiffHB", "TS,VX,VY,VZ,SA,Y,YA,YT,Lat,Lon,Alt,HA,VA,HD,I", "--------------#", "---------------" }, \
+    LOG_STRUCTURE_FROM_DAL_RGPK \
     { LOG_RMGH_MSG, RLOG_SIZE(RMGH),                                   \
       "RMGH", "fBBBBBBB", "Dec,Avail,NumInst,AutoDec,NumEna,LOE,C,FUsable", "--------", "--------" },  \
     { LOG_RMGI_MSG, RLOG_SIZE(RMGI),                                   \
@@ -645,7 +708,7 @@ struct log_RTER {
     { LOG_RVOH_MSG, RLOG_SIZE(RVOH),                                   \
       "RVOH", "fffIBB", "OX,OY,OZ,Del,H,Ena", "------", "------" }, \
     { LOG_ROFH_MSG, RLOG_SIZE(ROFH),                                   \
-      "ROFH", "ffffIffffB", "FX,FY,GX,GY,Tms,PX,PY,PZ,HgtOvr,Qual", "----------", "----------" }, \
+      "ROFH", "ffffIffffBBBBf", "FX,FY,GX,GY,Tms,PX,PY,PZ,HgtOvr,Qual,U1,U2,U3,AltMin", "--------------", "--------------" }, \
     { LOG_REPH_MSG, RLOG_SIZE(REPH),                                   \
       "REPH", "fffffffffIIH", "PX,PY,PZ,Q1,Q2,Q3,Q4,PEr,AEr,TS,RT,D", "------------", "------------" }, \
     { LOG_RSLL_MSG, RLOG_SIZE(RSLL),                         \

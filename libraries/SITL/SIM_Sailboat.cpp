@@ -100,19 +100,20 @@ float Sailboat::get_turn_circle(float steering) const
 // return yaw rate in deg/sec given a steering input (in the range -1 to +1) and speed in m/s
 float Sailboat::get_yaw_rate(float steering, float speed) const
 {
-    float rate = 0.0f;
-    if (is_zero(steering) || (!skid_steering && is_zero(speed))) {
-        return rate;
-    } 
-    
-    if (is_zero(speed) && skid_steering) {
-        rate = steering * M_PI * 5;
-    } else {
-        float d = get_turn_circle(steering);
-        float c = M_PI * d;
-        float t = c / speed;
-        rate = 360.0f / t;
+    if (skid_steering) {
+        return steering * M_PI * 5;
     }
+
+    float rate = 0.0f;
+    if (is_zero(steering) || is_zero(speed)) {
+        return rate;
+    }
+
+    float d = get_turn_circle(steering);
+    float c = M_PI * d;
+    float t = c / speed;
+    rate = 360.0f / t;
+
     return rate;
 }
 
@@ -264,14 +265,21 @@ void Sailboat::update(const struct sitl_input &input)
     dcm.rotate(gyro * delta_time);
     dcm.normalize();
 
-    // hull drag
-    float hull_drag = sq(speed) * 0.5f;
+    // hull drag: quadratic pressure drag plus a small linear (viscous)
+    // term. Purely quadratic drag decays like 1/t, so a drifting hull
+    // never actually comes to rest -- any impulse (waves, a throttle
+    // blip, a mode-change transient) leaves it coasting indefinitely.
+    // With the linear term a coasting hull covers a finite distance and
+    // decays exponentially at low speed, like a real displacement hull.
+    // The linear term is not negligible: it is 1/speed of the quadratic
+    // term (about 50-67% at 1.5-2m/s) and about 9% of total drag at 10m/s.
+    float hull_drag = sq(speed) * 0.5f + fabsf(speed) * 0.5f;
     if (!is_positive(speed)) {
         hull_drag *= -1.0f;
     }
 
     // throttle force (for motor sailing)
-    // gives throttle force == hull drag at 10m/s
+    // gives throttle force == hull drag at ~9.5m/s
     float throttle_force = 0.0f;
     if (motor_connected) {
         if (skid_steering) {
@@ -322,6 +330,9 @@ void Sailboat::update(const struct sitl_input &input)
     position += (velocity_ef * delta_time).todouble();
 
     // update lat/lon/altitude
+    // allow for changes in physics step
+    adjust_frame_time(constrain_float(sitl->loop_rate_hz, rate_hz-1, rate_hz+1));
+
     update_position();
     time_advance();
 
@@ -331,6 +342,7 @@ void Sailboat::update(const struct sitl_input &input)
     // update wave calculations
     update_wave(delta_time);
 
+    update_battery();
 }
 
 } // namespace SITL

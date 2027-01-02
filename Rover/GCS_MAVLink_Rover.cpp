@@ -501,40 +501,10 @@ MAV_RESULT GCS_MAVLINK_Rover::handle_command_int_packet(const mavlink_command_in
         }
         return MAV_RESULT_FAILED;
 
-#if AP_MAVLINK_MAV_CMD_NAV_SET_YAW_SPEED_ENABLED
-    case MAV_CMD_NAV_SET_YAW_SPEED:
-        send_received_message_deprecation_warning("MAV_CMD_NAV_SET_YAW_SPEED");
-        return handle_command_nav_set_yaw_speed(packet, msg);
-#endif
-
     default:
         return GCS_MAVLINK::handle_command_int_packet(packet, msg);
     }
 }
-
-#if AP_MAVLINK_MAV_CMD_NAV_SET_YAW_SPEED_ENABLED
-MAV_RESULT GCS_MAVLINK_Rover::handle_command_nav_set_yaw_speed(const mavlink_command_int_t &packet, const mavlink_message_t &msg)
-{
-        // param1 : yaw angle (may be absolute or relative)
-        // param2 : Speed - in metres/second
-        // param3 : 0 = param1 is absolute, 1 = param1 is relative
-
-        // exit if vehicle is not in Guided mode
-        if (!rover.control_mode->in_guided_mode()) {
-            return MAV_RESULT_FAILED;
-        }
-
-        // get final angle, 1 = Relative, 0 = Absolute
-        if (packet.param3 > 0) {
-            // relative angle
-            rover.mode_guided.set_desired_heading_delta_and_speed(packet.param1 * 100.0f, packet.param2);
-        } else {
-            // absolute angle
-            rover.mode_guided.set_desired_heading_and_speed(packet.param1 * 100.0f, packet.param2);
-        }
-        return MAV_RESULT_ACCEPTED;
-}
-#endif
 
 MAV_RESULT GCS_MAVLINK_Rover::handle_command_int_do_reposition(const mavlink_command_int_t &packet)
 {
@@ -543,16 +513,13 @@ MAV_RESULT GCS_MAVLINK_Rover::handle_command_int_do_reposition(const mavlink_com
         return MAV_RESULT_DENIED;
     }
 
-    // sanity check location
-    if (!check_latlng(packet.x, packet.y)) {
-        return MAV_RESULT_DENIED;
-    }
-    if (packet.x == 0 && packet.y == 0) {
-        return MAV_RESULT_DENIED;
+    Location requested_location {};
+    const MAV_RESULT loc_result = location_from_command_int(packet, requested_location);
+    if (loc_result != MAV_RESULT_ACCEPTED) {
+        return loc_result;
     }
 
-    Location requested_location {};
-    if (!location_from_command_t(packet, requested_location)) {
+    if (packet.x == 0 && packet.y == 0) {
         return MAV_RESULT_DENIED;
     }
 
@@ -664,8 +631,10 @@ void GCS_MAVLINK_Rover::handle_set_position_target_local_ned(const mavlink_messa
     switch (packet.coordinate_frame) {
     case MAV_FRAME_LOCAL_NED:
     case MAV_FRAME_LOCAL_OFFSET_NED:
+#if AP_MAVLINK_MAV_FRAMES_BODY_NED_ENABLED
     case MAV_FRAME_BODY_NED:
     case MAV_FRAME_BODY_OFFSET_NED:
+#endif  // AP_MAVLINK_MAV_FRAMES_BODY_NED_ENABLED
         break;
 
     default:
@@ -678,12 +647,20 @@ void GCS_MAVLINK_Rover::handle_set_position_target_local_ned(const mavlink_messa
     bool yaw_ignore = packet.type_mask & MAVLINK_SET_POS_TYPE_MASK_YAW_IGNORE;
     bool yaw_rate_ignore = packet.type_mask & MAVLINK_SET_POS_TYPE_MASK_YAW_RATE_IGNORE;
 
+#if !defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wswitch-unreachable"
+#endif
+
     // prepare target position
     Location target_loc = rover.current_loc;
     if (!pos_ignore) {
         switch (packet.coordinate_frame) {
+#if AP_MAVLINK_MAV_FRAMES_BODY_NED_ENABLED
         case MAV_FRAME_BODY_NED:
-        case MAV_FRAME_BODY_OFFSET_NED: {
+        case MAV_FRAME_BODY_OFFSET_NED:
+#endif  // AP_MAVLINK_MAV_FRAMES_BODY_NED_ENABLED
+        {
             // rotate from body-frame to NE frame
             const float ne_x = packet.x * rover.ahrs.cos_yaw() - packet.y * rover.ahrs.sin_yaw();
             const float ne_y = packet.x * rover.ahrs.sin_yaw() + packet.y * rover.ahrs.cos_yaw();
@@ -718,8 +695,15 @@ void GCS_MAVLINK_Rover::handle_set_position_target_local_ned(const mavlink_messa
         target_yaw_cd = degrees(atan2f(packet.vy, packet.vx)) * 100.0f;
 
         // rotate target yaw if provided in body-frame
-        if (packet.coordinate_frame == MAV_FRAME_BODY_NED || packet.coordinate_frame == MAV_FRAME_BODY_OFFSET_NED) {
+        switch (packet.coordinate_frame) {
+#if AP_MAVLINK_MAV_FRAMES_BODY_NED_ENABLED
+        case MAV_FRAME_BODY_NED:
+        case MAV_FRAME_BODY_OFFSET_NED:
+#endif  // AP_MAVLINK_MAV_FRAMES_BODY_NED_ENABLED
             target_yaw_cd = wrap_180_cd(target_yaw_cd + rover.ahrs.yaw_sensor);
+            break;
+        default:
+            break;
         }
     }
 
@@ -727,10 +711,22 @@ void GCS_MAVLINK_Rover::handle_set_position_target_local_ned(const mavlink_messa
     if (!yaw_ignore) {
         target_yaw_cd = degrees(packet.yaw) * 100.0f;
         // rotate target yaw if provided in body-frame
-        if (packet.coordinate_frame == MAV_FRAME_BODY_NED || packet.coordinate_frame == MAV_FRAME_BODY_OFFSET_NED) {
+        switch (packet.coordinate_frame) {
+#if AP_MAVLINK_MAV_FRAMES_BODY_NED_ENABLED
+        case MAV_FRAME_BODY_NED:
+        case MAV_FRAME_BODY_OFFSET_NED:
+#endif  // AP_MAVLINK_MAV_FRAMES_BODY_NED_ENABLED
             target_yaw_cd = wrap_180_cd(target_yaw_cd + rover.ahrs.yaw_sensor);
+            break;
+        default:
+            break;
         }
     }
+
+#if !defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
+
     // consume yaw rate
     float target_turn_rate_cds = 0.0f;
     if (!yaw_rate_ignore) {
@@ -794,12 +790,14 @@ void GCS_MAVLINK_Rover::handle_set_position_target_global_int(const mavlink_mess
     }
     // check for supported coordinate frames
     switch (packet.coordinate_frame) {
-    case MAV_FRAME_GLOBAL:
+#if AP_MAVLINK_GLOBAL_INT_FRAMES_ENABLED
     case MAV_FRAME_GLOBAL_INT:
-    case MAV_FRAME_GLOBAL_RELATIVE_ALT:
     case MAV_FRAME_GLOBAL_RELATIVE_ALT_INT:
-    case MAV_FRAME_GLOBAL_TERRAIN_ALT:
     case MAV_FRAME_GLOBAL_TERRAIN_ALT_INT:
+#endif  // AP_MAVLINK_GLOBAL_INT_FRAMES_ENABLED
+    case MAV_FRAME_GLOBAL:
+    case MAV_FRAME_GLOBAL_RELATIVE_ALT:
+    case MAV_FRAME_GLOBAL_TERRAIN_ALT:
         break;
 
     default:
@@ -904,7 +902,10 @@ void GCS_MAVLINK_Rover::handle_landing_target(const mavlink_landing_target_t &pa
 
 uint64_t GCS_MAVLINK_Rover::capabilities() const
 {
-    return (MAV_PROTOCOL_CAPABILITY_MISSION_FLOAT |
+    return (
+#if AP_MAVLINK_MSG_MISSION_ITEM_ENABLED
+            MAV_PROTOCOL_CAPABILITY_MISSION_FLOAT |
+#endif  // AP_MAVLINK_MSG_MISSION_ITEM_ENABLED
             MAV_PROTOCOL_CAPABILITY_MISSION_INT |
             MAV_PROTOCOL_CAPABILITY_COMMAND_INT |
             MAV_PROTOCOL_CAPABILITY_SET_POSITION_TARGET_LOCAL_NED |
@@ -924,12 +925,11 @@ uint8_t GCS_MAVLINK_Rover::high_latency_tgt_heading() const
     return 0;
 }
     
-uint16_t GCS_MAVLINK_Rover::high_latency_tgt_dist() const
+uint16_t GCS_MAVLINK_Rover::high_latency_tgt_dist_dam() const
 {
     const Mode *control_mode = rover.control_mode;
     if (rover.control_mode->is_autopilot_mode()) {
-        // return units are dm
-        return MIN((control_mode->get_distance_to_destination()) / 10, UINT16_MAX);
+        return MIN(static_cast<uint16_t>(control_mode->get_distance_to_destination() * 0.1), UINT16_MAX);
     }
     return 0;
 }

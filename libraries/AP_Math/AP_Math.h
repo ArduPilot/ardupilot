@@ -109,6 +109,22 @@ float safe_asin(const T v);
 template <typename T>
 float safe_sqrt(const T v);
 
+// use ArduPilot's own sincosf_fast(), in place of sinf() and cosf()
+#ifndef AP_MATH_SINCOSF_FAST_ENABLED
+#define AP_MATH_SINCOSF_FAST_ENABLED 0
+#endif
+
+// sine and cosine of an angle in radians, with sincosf()'s arguments; fast from -pi to pi when enabled
+#if AP_MATH_SINCOSF_FAST_ENABLED
+void sincosf_fast(float angle_rad, float *sin_out, float *cos_out);
+#else
+static inline void sincosf_fast(float angle_rad, float *sin_out, float *cos_out)
+{
+    *sin_out = sinf(angle_rad);
+    *cos_out = cosf(angle_rad);
+}
+#endif
+
 // matrix multiplication of two NxN matrices
 template <typename T>
 void mat_mul(const T *A, const T *B, T *C, uint16_t n);
@@ -309,6 +325,11 @@ static inline auto MAX(const A &one, const B &two) -> decltype(one > two ? one :
     return one > two ? one : two;
 }
 
+/*
+  time and frequency conversions on uint32_t
+  - the *_to_hz and hz_to_* helpers divide by their argument: it must not be 0
+  - usec_to_nsec() wraps for usec >= 4294968 (about 4.29 seconds)
+ */
 inline constexpr uint32_t hz_to_nsec(uint32_t freq)
 {
     return AP_NSEC_PER_SEC / freq;
@@ -410,7 +431,7 @@ uint16_t float2fixed(const float input, const uint8_t fractional_bits = 8);
  */
 float fixedwing_turn_rate(float bank_angle_deg, float airspeed);
 
-// convert degrees farenheight to Kelvin
+// convert degrees fahrenheit to Kelvin
 float degF_to_Kelvin(float temp_f);
 
 /*

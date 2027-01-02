@@ -30,7 +30,7 @@ extern const AP_HAL::HAL &hal;
 
 void AP_TemperatureSensor_SHT3x::init()
 {
-    constexpr char name[] = "SHT3x";
+    static constexpr char name[] = "SHT3x";
     (void)name;  // sometimes this is unused (e.g. HAL_GCS_ENABLED false)
 
     _dev = hal.i2c_mgr->get_device_ptr(_params.bus, _params.bus_address);
@@ -66,6 +66,9 @@ void AP_TemperatureSensor_SHT3x::init()
 
     // lower retries for run
     _dev->set_retries(3);
+
+    _dev->set_device_type(uint8_t(AP_TemperatureSensor_Params::Type::SHT3x));
+    set_bus_id(_dev->get_bus_id());
 
     /* Request 20Hz update */
     _dev->register_periodic_callback(50 * AP_USEC_PER_MSEC,

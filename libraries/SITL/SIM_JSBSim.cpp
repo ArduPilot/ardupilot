@@ -191,6 +191,9 @@ bool JSBSim::start_JSBSim(void)
 
     int p[2];
     int devnull = open("/dev/null", O_RDWR|O_CLOEXEC);
+    if (devnull == -1) {
+        AP_HAL::panic("Unable to open /dev/null");
+    }
     if (pipe(p) != 0) {
         AP_HAL::panic("Unable to create pipe");
     }
@@ -361,7 +364,7 @@ void JSBSim::send_servos(const struct sitl_input &input)
         elevator = (ch2-ch1)/2.0f;
         rudder   = (ch2+ch1)/2.0f;
     }
-    float wind_speed_fps = input.wind.speed / FEET_TO_METERS;
+    const auto wind_speed_fps = input.wind.speed / FEET_TO_METERS;
     asprintf(&buf,
              "set fcs/aileron-cmd-norm %f\n"
              "set fcs/elevator-cmd-norm %f\n"
@@ -373,7 +376,7 @@ void JSBSim::send_servos(const struct sitl_input &input)
              "set atmosphere/turbulence/milspec/severity %f\n"
              "iterate 1\n",
              aileron, elevator, rudder, throttle,
-             radians(input.wind.direction),
+             wrap_2PI(radians(input.wind.direction + 180)),
              wind_speed_fps,
              wind_speed_fps/3,
              input.wind.turbulence);
@@ -483,6 +486,7 @@ void JSBSim::update(const struct sitl_input &input)
     }
     send_servos(input);
     recv_fdm(input);
+    update_battery();
     adjust_frame_time(rate_hz);
     sync_frame_time();
     drain_control_socket();

@@ -153,20 +153,20 @@ Channels within the same group need to use the same output rate. If
 any channel in a group uses DShot then all channels in the group need
 to use DShot.
 
-## Battery Monitor Settings
+## Battery Monitoring
 
 These should already be set by default. However, if lost or changed:
 
 Enable Battery monitor with `BATT_MONITOR=4`, then reboot, then set:
 
-BATT_VOLT_PIN=2
-BATT_CURR_PIN=3
-BATT_VOLT_MULT=18.0
-BATT_AMP_PERVLT=24.0
-BATT2_VOLT_PIN=14
-BATT2_CURR_PIN=13
-BATT2_VOLT_MULT=18.0
-BATT2_AMP_PERVLT=24.0
+- BATT_VOLT_PIN = 2
+- BATT_CURR_PIN = 3
+- BATT_VOLT_MULT = 18.0
+- BATT_AMP_PERVLT = 24.0
+- BATT2_VOLT_PIN = 14
+- BATT2_CURR_PIN = 13
+- BATT2_VOLT_MULT = 18.0
+- BATT2_AMP_PERVLT = 24.0
 
 ## DroneCAN capability
 

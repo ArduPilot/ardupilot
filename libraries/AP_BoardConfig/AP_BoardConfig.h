@@ -1,5 +1,13 @@
 #pragma once
 
+#include <AP_HAL/AP_HAL_Boards.h>
+
+#include "IMU_heater_config.h"
+
+#ifndef HAL_WITH_IO_MCU_DSHOT
+#define HAL_WITH_IO_MCU_DSHOT HAL_WITH_IO_MCU_BIDIR_DSHOT
+#endif
+
 #include "AP_BoardConfig_config.h"
 #include <AP_Common/AP_Common.h>
 #include <AP_Param/AP_Param.h>
@@ -40,6 +48,7 @@ public:
     // that we're never going to boot properly:
     static bool in_config_error(void) { return _in_error_loop; }
 
+#if AP_FEATURE_BOARD_DETECT
     // valid types for BRD_TYPE: these values need to be in sync with the
     // values from the param description
     enum px4_board_type {
@@ -51,7 +60,7 @@ public:
         // PX4_BOARD_PIXRACER = 4,
         PX4_BOARD_PHMINI   = 5,
         PX4_BOARD_PH2SLIM  = 6,
-        PX4_BOARD_AEROFC   = 13,
+        // PX4_BOARD_AEROFC   = 13,
         // PX4_BOARD_PIXHAWK_PRO = 14,
         PX4_BOARD_AUAV21   = 20,
         // PX4_BOARD_PCNC1    = 21,
@@ -65,31 +74,28 @@ public:
         // VRX_BOARD_UBRAIN52 = 35,
         // VRX_BOARD_CORE10   = 36,
         // VRX_BOARD_BRAIN54  = 38,
-        PX4_BOARD_FMUV6    = 39,
+        // PX4_BOARD_FMUV6    = 39,
         FMUV6_BOARD_HOLYBRO_6X = 40,
         FMUV6_BOARD_CUAV_6X = 41,
         FMUV6_BOARD_HOLYBRO_6X_REV6 = 42,
-        FMUV6_BOARD_HOLYBRO_6X_45686 = 43,
+        FMUV6_BOARD_HOLYBRO_6X_REV8 = 43,
         PX4_BOARD_OLDDRIVERS = 100,
     };
 
+    static enum px4_board_type get_board_type(void) {
+        return px4_configured_board;
+    }
+#endif  // AP_FEATURE_BOARD_DETECT
+
     // set default value for BRD_SAFETY_MASK
     void set_default_safety_ignore_mask(uint32_t mask);
-
-    static enum px4_board_type get_board_type(void) {
-#if AP_FEATURE_BOARD_DETECT
-        return px4_configured_board;
-#else
-        return BOARD_TYPE_UNKNOWN;
-#endif
-    }
 
     // ask if IOMCU is enabled. This is a uint8_t to allow
     // developer debugging by setting BRD_IO_ENABLE=100 to avoid the
     // crc check of IO firmware on startup
     static uint8_t io_enabled(void) {
 #if HAL_WITH_IO_MCU
-        return _singleton?uint8_t(_singleton->state.io_enable.get()):0;
+        return _singleton?_singleton->state.io_enable.get():0;
 #else
         return 0;
 #endif
@@ -105,7 +111,7 @@ public:
 
     // get alternative config selection
     uint8_t get_alt_config(void) {
-        return uint8_t(_alt_config.get());
+        return _alt_config;
     }
 
     enum board_safety_button_option {
@@ -117,12 +123,12 @@ public:
 
     // return safety button options. Bits are in enum board_safety_button_option
     uint16_t get_safety_button_options(void) const {
-        return uint16_t(state.safety_option.get());
+        return state.safety_option;
     }
 
     // return the value of BRD_SAFETY_MASK
     uint16_t get_safety_mask(void) const {
-        return uint32_t(state.ignore_safety_channels.get());
+        return state.ignore_safety_channels;
     }
 
     uint32_t get_serial_number() const {
@@ -249,17 +255,19 @@ private:
 
     struct {
         AP_Int8 safety_enable;
-        AP_Int16 safety_option;
-        AP_Int32 ignore_safety_channels;
-#if CONFIG_HAL_BOARD == HAL_BOARD_CHIBIOS
+        AP_UInt16 safety_option;
+        AP_UInt32 ignore_safety_channels;
+#if AP_FEATURE_RTSCTS
         AP_Int8 ser_rtscts[9];
+#endif
+#if CONFIG_HAL_BOARD == HAL_BOARD_CHIBIOS
         AP_Int8 sbus_out_rate;
 #endif
 #if AP_CPU_IDLE_STATS_ENABLED
         AP_Int8 idle_stats;
 #endif
         AP_Int8 board_type;
-        AP_Int8 io_enable;
+        AP_UInt8 io_enable;
         AP_Int8 io_dshot;
     } state;
 
@@ -279,6 +287,8 @@ private:
     void validate_board_type(void);
     void board_autodetect(void);
     void detect_fmuv6_variant(void);
+    bool probe_lsm6dsv_family(const char *devname);
+    bool probe_compatible_imu_slot(const char *icm_devname, const char *lsm6_devname);
     bool check_ms5611(const char* devname);
 
 #endif // AP_FEATURE_BOARD_DETECT
@@ -333,11 +343,11 @@ private:
     AP_Int8 _sdcard_slowdown;
 #endif
 
-    AP_Int16 _boot_delay_ms;
+    AP_UInt16 _boot_delay_ms;
 
-    AP_Int32 _options;
+    AP_UInt32 _options;
 
-    AP_Int8  _alt_config;
+    AP_UInt8 _alt_config;
 };
 
 namespace AP {

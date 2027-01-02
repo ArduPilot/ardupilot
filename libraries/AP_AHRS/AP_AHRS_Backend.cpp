@@ -19,6 +19,7 @@
 
 #include <AP_Common/Location.h>
 #include <AP_HAL/AP_HAL.h>
+#include <AP_InertialSensor/AP_InertialSensor.h>
 #include <AP_Logger/AP_Logger.h>
 #include <AP_GPS/AP_GPS.h>
 #include <AP_Baro/AP_Baro.h>
@@ -26,10 +27,6 @@
 #include <AP_Vehicle/AP_Vehicle_Type.h>
 
 extern const AP_HAL::HAL& hal;
-
-void AP_AHRS_Backend::init()
-{
-}
 
 // return a smoothed and corrected gyro vector using the latest ins data (which may not have been consumed by the EKF yet)
 Vector3f AP_AHRS::get_gyro_latest(void) const
@@ -206,7 +203,9 @@ void AP_AHRS::update_AOA_SSA(void)
         return;
     }
 
-    aoa_wind = wind_estimate();
+    // use the wind estimate even if it is not marked valid; a zero or
+    // stale wind vector simply degrades the AOA/SSA estimate
+    IGNORE_RETURN(get_wind(aoa_wind));
 
     // Rotate vectors to the body frame and calculate velocity and wind
     const Matrix3f &rot = get_rotation_body_to_ned();
@@ -277,7 +276,7 @@ void AP_AHRS::Log_Write_Home_And_Origin()
 
 // get apparent to true airspeed ratio
 float AP_AHRS_Backend::get_EAS2TAS(void) {
-    return AP::baro()._get_EAS2TAS();
+    return AP::baro().get_EAS2TAS();
 }
 
 // return current vibration vector for primary IMU

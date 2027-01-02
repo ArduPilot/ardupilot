@@ -81,10 +81,13 @@ void AP_InertialSensor_SITL::generate_accel()
                                   sitl->state.yAccel,
                                   sitl->state.zAccel);
 
-        const Vector3f &accel_trim = sitl->accel_trim.get();
-        if (!accel_trim.is_zero()) {
+        // SIM_BRD_TRIM: simulate a rigid board mounting offset by rotating
+        // the sensor frame.  Applied to both accel (here) and gyro so the two
+        // stay consistent, as a real tilted mount would.
+        const Vector3f &board_trim = sitl->board_trim.get();
+        if (!board_trim.is_zero()) {
             Matrix3f trim_rotation;
-            trim_rotation.from_euler(accel_trim.x, accel_trim.y, 0);
+            trim_rotation.from_euler(board_trim.x, board_trim.y, board_trim.z);
             accel = trim_rotation.transposed() * accel;
         }
 
@@ -142,6 +145,10 @@ void AP_InertialSensor_SITL::generate_accel()
             while ((mbit = __builtin_ffs(mask)) != 0) {
                 const uint8_t motor = mbit-1;
                 mask &= ~(1U<<motor);
+                if (is_zero(sitl->state.rpm[motor])) {
+                    // a stopped motor does not vibrate
+                    continue;
+                }
                 uint32_t harmonics = uint32_t(sitl->vibe_motor_harmonics);
                 const float base_freq = calculate_noise(sitl->state.rpm[motor] / 60.0f, freq_variation);
                 while (harmonics != 0) {
@@ -260,6 +267,10 @@ void AP_InertialSensor_SITL::generate_gyro()
             while ((mbit = __builtin_ffs(mask)) != 0) {
                 const uint8_t motor = mbit-1;
                 mask &= ~(1U<<motor);
+                if (is_zero(sitl->state.rpm[motor])) {
+                    // a stopped motor does not vibrate
+                    continue;
+                }
                 uint32_t harmonics = uint32_t(sitl->vibe_motor_harmonics);
                 const float base_freq = calculate_noise(sitl->state.rpm[motor] / 60.0f, freq_variation);
                 while (harmonics != 0) {
@@ -276,6 +287,14 @@ void AP_InertialSensor_SITL::generate_gyro()
         }
 
         Vector3f gyro {p, q, r};
+
+        // SIM_BRD_TRIM: rigid board mounting offset, same rotation as accel:
+        const Vector3f &board_trim = sitl->board_trim.get();
+        if (!board_trim.is_zero()) {
+            Matrix3f trim_rotation;
+            trim_rotation.from_euler(board_trim.x, board_trim.y, board_trim.z);
+            gyro = trim_rotation.transposed() * gyro;
+        }
 
 #if HAL_INS_TEMPERATURE_CAL_ENABLE
         sitl->imu_tcal[gyro_instance].sitl_apply_gyro(get_temperature(), gyro);

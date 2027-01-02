@@ -29,10 +29,6 @@
 #   define RC_FAST_SPEED 490
 #endif
 
-#ifndef MAV_SYSTEM_ID
-# define MAV_SYSTEM_ID          1
-#endif
-
 // prearm GPS hdop check
 #ifndef GPS_HDOP_GOOD_DEFAULT
 # define GPS_HDOP_GOOD_DEFAULT         140     // minimum hdop that represents a good position.  used during pre-arm checks if fence is enabled
@@ -49,8 +45,8 @@
 #endif
 
 // pre-arm baro vs inertial nav max alt disparity
-#ifndef PREARM_MAX_ALT_DISPARITY_CM
-# define PREARM_MAX_ALT_DISPARITY_CM       100     // barometer and inertial nav altitude must be within this many centimeters
+#ifndef PREARM_MAX_ALT_DISPARITY_M
+# define PREARM_MAX_ALT_DISPARITY_M        1.0     // barometer and inertial nav altitude must be within this many meters
 #endif
 
 //////////////////////////////////////////////////////////////////////////////
@@ -123,8 +119,4 @@
 
 #ifndef CH_MODE_DEFAULT
 # define CH_MODE_DEFAULT   5
-#endif
-
-#ifndef HAL_FRAME_TYPE_DEFAULT
-#define HAL_FRAME_TYPE_DEFAULT Fins::MOTOR_FRAME_TYPE_AIRFISH
 #endif

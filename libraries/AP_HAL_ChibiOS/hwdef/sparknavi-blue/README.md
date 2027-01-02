@@ -64,7 +64,7 @@ The SparkNavi Blue autopilot is manufactured by [SparkNavi](https://www.sparknav
 
 USART2 (TELEM1) and USART3 (TELEM2) have CTS/RTS flow control pins.
 
-## RC input
+## RC Input
 
 RC input is configured on the RC IN/SBUS IN pin on the MAIN OUT connector. This pin supports all unidirectional RC protocols (PPM, SBUS, iBus, DSM, DSM2, DSM-X, SRXL, and SUMD). In addition, there is a dedicated Spektrum satellite port (SPKT) which supports software power control, allowing for binding of Spektrum satellite receivers.
 
@@ -77,13 +77,13 @@ For CRSF/ELRS, SRXL2, and bidirectional FPort with telemetry, a full UART such a
 
 Any UART can be used for RC system connections in ArduPilot also, and is compatible with all protocols except PPM. See [RC systems](https://ardupilot.org/copter/docs/common-rc-systems.html) for details.
 
-## PWM Outputs
+## PWM Output
 
 The SparkNavi Blue supports up to 14 PWM outputs.
 
 PWM1 to PWM8 outputs (labelled MAIN OUT are controlled by a dedicated STM32F103 IO controller. The remaining 6 outputs (labelled AUX OUT 1 to AUX OUT 6) are the "auxiliary" outputs. These are directly attached to the STM32H743 FMU controller.
 
-All 14 outputs support normal PWM and DShot output formats. PWM Outputs AUX 1 to AUX 6 support Bi-Directional DShot.
+All 14 outputs support normal PWM and DShot output formats. DShot on the MAIN OUT outputs (IO controller) requires [BRD_IO_DSHOT](https://ardupilot.org/copter/docs/parameters.html#brd-io-dshot-load-dshot-fw-on-io) to be set to 1, followed by a reboot, which loads the DShot firmware onto the IO controller. Doing so disables PPM, DSM, iBus, SUMD, SRXL and ST24 input on the IO controller's RC input pin. SBUS and FPort on that pin, and DSM receivers on the DSM port, continue to work. PWM Outputs AUX 1 to AUX 6 support Bi-Directional DShot.
 
 The 8 MAIN OUT outputs are in 3 groups:
 
@@ -133,7 +133,7 @@ If the ARSPD pin is used for analog airspeed  input. Set [ARSPD_PIN](https://ard
 | MAIN(7)        | 107         |
 | MAIN(8)        | 108         |
 
-## Battery Monitor
+## Battery Monitoring
 
 The board has dual internal voltage and current sensors connected to the POWER1 and POWER2 connectors. Maximum power input voltage: 6V.
 

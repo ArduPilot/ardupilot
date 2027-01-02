@@ -36,6 +36,7 @@
 #include <AP_Filesystem/AP_Filesystem.h>
 #include <stdio.h>
 #include <AP_ROMFS/AP_ROMFS.h>
+#include <AP_ROMFS/AP_ROMFS_config.h>
 
 #if CONFIG_HAL_BOARD == HAL_BOARD_SITL
     #include <SITL/SITL.h>
@@ -116,6 +117,7 @@ uint16_t AP_Param::num_read_only;
 bool AP_Param::eeprom_full;
 
 ObjectBuffer_TS<AP_Param::param_save> AP_Param::save_queue{30};
+HAL_Semaphore AP_Param::save_sem;
 bool AP_Param::registered_save_handler;
 
 bool AP_Param::done_all_default_params;
@@ -694,7 +696,9 @@ const struct AP_Param::Info *AP_Param::find_var_info_token(const ParamToken &tok
     return nullptr;
 }
 
-// return the storage size for a AP_PARAM_* type
+// return the storage size for a AP_PARAM_* type.
+// NOTE: if you add a type here, also add it to AP_Param_value_storage
+// (below) so the value buffers used during conversion stay big enough.
 uint8_t AP_Param::type_size(enum ap_var_type type)
 {
     switch (type) {
@@ -715,6 +719,23 @@ uint8_t AP_Param::type_size(enum ap_var_type type)
     Debug("unknown type %d\n", type);
     return 0;
 }
+
+// a union of every storable parameter type; an object of this type is
+// large enough and suitably aligned to hold the value of any single
+// parameter without assuming which type is largest.  Used as a value
+// buffer during parameter conversion.  Keep the members in sync with
+// type_size().
+union AP_Param_value_storage {
+    // Vector3f has a non-trivial constructor, so the union's default
+    // constructor would otherwise be deleted; the value is always filled
+    // in (read from EEPROM) before use.
+    AP_Param_value_storage() {}
+    int8_t i8;
+    int16_t i16;
+    int32_t i32;
+    float f;
+    Vector3f v3f;
+};
 
 /*
   extract 9 bit key from Param_header
@@ -850,9 +871,8 @@ void AP_Param::copy_name_info(const struct AP_Param::Info *info,
 }
 
 // Find a variable by name in a group
-AP_Param *
-AP_Param::find_group(const char *name, uint16_t vindex, ptrdiff_t group_offset,
-                     const struct GroupInfo *group_info, enum ap_var_type *ptype)
+bool AP_Param::find_group(const char *name, uint16_t vindex, ptrdiff_t group_offset,
+                          const struct GroupInfo *group_info, FoundParamInfo &found_param)
 {
     uint8_t type;
     for (uint8_t i=0;
@@ -872,17 +892,18 @@ AP_Param::find_group(const char *name, uint16_t vindex, ptrdiff_t group_offset,
                 continue;
             }
 
-            AP_Param *ap = find_group(name+strlen(group_info[i].name), vindex, new_offset, ginfo, ptype);
-            if (ap != nullptr) {
-                return ap;
+            if (find_group(name+strlen(group_info[i].name), vindex, new_offset, ginfo, found_param)) {
+                return true;
             }
         } else if (strcasecmp(name, group_info[i].name) == 0) {
             ptrdiff_t base;
             if (!get_base(var_info(vindex), base)) {
                 continue;
             }
-            *ptype = (enum ap_var_type)type;
-            return (AP_Param *)(base + group_info[i].offset + group_offset);
+            found_param.param = (AP_Param *)(base + group_info[i].offset + group_offset);
+            found_param.var_type = (enum ap_var_type)type;
+            found_param.flags = group_info[i].flags;
+            return true;
         } else if (type == AP_PARAM_VECTOR3F) {
             // special case for finding Vector3f elements
             uint8_t suffix_len = strnlen(group_info[i].name, AP_MAX_NAME_SIZE);
@@ -896,27 +917,22 @@ AP_Param::find_group(const char *name, uint16_t vindex, ptrdiff_t group_offset,
                     continue;
                 }
                 AP_Float *v = (AP_Float *)(base + group_info[i].offset + group_offset);
-                *ptype = AP_PARAM_FLOAT;
-                switch (name[suffix_len+1]) {
-                case 'X':
-                    return (AP_Float *)&v[0];
-                case 'Y':
-                    return (AP_Float *)&v[1];
-                case 'Z':
-                    return (AP_Float *)&v[2];
-                }
+                found_param.param = &v[name[suffix_len+1] - 'X'];
+                found_param.var_type = AP_PARAM_FLOAT;
+                found_param.flags = group_info[i].flags;
+                return true;
             }
         }
     }
-    return nullptr;
+    return false;
 }
 
 
 // Find a variable by name.
 //
-AP_Param *
-AP_Param::find(const char *name, enum ap_var_type *ptype, uint16_t *flags)
+bool AP_Param::find(const char *name, FoundParamInfo &found_param)
 {
+    found_param.param = nullptr;
     for (uint16_t i=0; i<_num_vars; i++) {
         const auto &info = var_info(i);
         uint8_t type = info.type;
@@ -929,45 +945,35 @@ AP_Param::find(const char *name, enum ap_var_type *ptype, uint16_t *flags)
             if (group_info == nullptr) {
                 continue;
             }
-            AP_Param *ap = find_group(name + len, i, 0, group_info, ptype);
-            if (ap != nullptr) {
-                if (flags != nullptr) {
-                    uint32_t group_element = 0;
-                    const struct GroupInfo *ginfo;
-                    struct GroupNesting group_nesting {};
-                    uint8_t idx;
-                    ap->find_var_info(&group_element, ginfo, group_nesting, &idx);
-                    if (ginfo != nullptr) {
-                        *flags = ginfo->flags;
-                    } else {
-                        *flags = 0;
-                    }
-                }
-                return ap;
+            if (find_group(name + len, i, 0, group_info, found_param)) {
+                return true;
             }
             // we continue looking as we want to allow top level
             // parameter to have the same prefix name as group
             // parameters, for example CAM_P_G
         } else if (strcasecmp(name, info.name) == 0) {
-            *ptype = (enum ap_var_type)type;
             ptrdiff_t base;
             if (!get_base(info, base)) {
-                return nullptr;
+                return false;
             }
-            if (flags != nullptr) {
-                *flags = 0;
-            }
-            return (AP_Param *)base;
+            found_param.param = (AP_Param *)base;
+            found_param.var_type = (enum ap_var_type)type;
+            found_param.flags = 0;
+            // an unused dynamic (scripting) slot has an empty name and a
+            // null pointer
+            return found_param.param != nullptr;
         }
     }
-    return nullptr;
+    return false;
 }
 
 // Find a variable by index. Note that this is quite slow.
 //
-AP_Param *
-AP_Param::find_by_index(uint16_t idx, enum ap_var_type *ptype, ParamToken *token)
+bool AP_Param::find_by_index(uint16_t idx, FoundParamToken &found_param)
 {
+    found_param.token = {};
+    ParamToken *token = &found_param.token;
+    enum ap_var_type *ptype = &found_param.var_type;
     AP_Param *ap;
     uint16_t count=0;
     for (ap=AP_Param::first(token, ptype);
@@ -975,12 +981,16 @@ AP_Param::find_by_index(uint16_t idx, enum ap_var_type *ptype, ParamToken *token
          ap=AP_Param::next_scalar(token, ptype)) {
         count++;
     }
-    return ap;    
+    found_param.param = ap;
+    return ap != nullptr;
 }
 
 // by-name equivalent of find_by_index()
-AP_Param* AP_Param::find_by_name(const char* name, enum ap_var_type *ptype, ParamToken *token)
+bool AP_Param::find_by_name(const char* name, FoundParamToken &found_param)
 {
+    found_param.token = {};
+    ParamToken *token = &found_param.token;
+    enum ap_var_type *ptype = &found_param.var_type;
     AP_Param *ap;
     for (ap = AP_Param::first(token, ptype);
          ap && *ptype != AP_PARAM_GROUP && *ptype != AP_PARAM_NONE;
@@ -1000,7 +1010,8 @@ AP_Param* AP_Param::find_by_name(const char* name, enum ap_var_type *ptype, Para
             }
         }
     }
-    return ap;
+    found_param.param = ap;
+    return ap != nullptr;
 }
 
 /*
@@ -1282,7 +1293,12 @@ void AP_Param::save(bool force_save)
 void AP_Param::save_io_handler(void)
 {
     struct param_save p;
-    while (save_queue.pop(p)) {
+    while (true) {
+        // Cover the pop as well as the write so flush() cannot miss an in-flight save.
+        WITH_SEMAPHORE(save_sem);
+        if (!save_queue.pop(p)) {
+            break;
+        }
         p.param->save_sync(p.force_save, true);
     }
     if (hal.scheduler->is_system_initialized()) {
@@ -1297,7 +1313,11 @@ void AP_Param::save_io_handler(void)
 void AP_Param::flush(void)
 {
     uint16_t counter = 200; // 2 seconds max
-    while (counter-- && save_queue.available()) {
+    while (counter--) {
+        if (save_queue.available() == 0 && save_sem.take_nonblocking()) {
+            save_sem.give();
+            break;
+        }
         hal.scheduler->expect_delay_ms(10);
         hal.scheduler->delay(10);
         hal.scheduler->expect_delay_ms(0);
@@ -1608,7 +1628,7 @@ void AP_Param::reload_defaults_file(bool last_pass)
     if (default_file) {
 #if AP_FILESYSTEM_FILE_READING_ENABLED
         load_defaults_file_from_filesystem(default_file, last_pass);
-#elif defined(HAL_HAVE_AP_ROMFS_EMBEDDED_H)
+#elif AP_ROMFS_ENABLED
         load_defaults_file_from_romfs(default_file, last_pass);
 #endif
     }
@@ -1643,7 +1663,7 @@ void AP_Param::load_defaults_file_from_filesystem(const char *default_file, bool
 }
 #endif  // AP_FILESYSTEM_FILE_READING_ENABLED
 
-#if defined(HAL_HAVE_AP_ROMFS_EMBEDDED_H)
+#if AP_ROMFS_ENABLED
 void AP_Param::load_defaults_file_from_romfs(const char *default_file, bool last_pass)
 {
     const char *prefix = "@ROMFS/";
@@ -1666,7 +1686,7 @@ void AP_Param::load_defaults_file_from_romfs(const char *default_file, bool last
     AP_ROMFS::free(text);
 
 }
-#endif  // HAL_HAVE_AP_ROMFS_EMBEDDED_H
+#endif  // AP_ROMFS_ENABLED
 
 /* 
    Load all variables from EEPROM for a particular object. This is
@@ -1985,8 +2005,10 @@ bool AP_Param::find_old_parameter(const struct ConversionInfo *info, AP_Param *v
 // convert one old vehicle parameter to new object parameter
 void AP_Param::convert_old_parameter(const struct ConversionInfo *info, float scaler, uint8_t flags)
 {
-    uint8_t old_value[type_size(info->type)];
-    AP_Param *ap = (AP_Param *)&old_value[0];
+    // a buffer large enough (and aligned) for any parameter value, which
+    // also avoids a VLA here
+    AP_Param_value_storage old_value;
+    AP_Param *ap = (AP_Param *)&old_value;
 
     if (!find_old_parameter(info, ap)) {
         // the old parameter isn't saved in the EEPROM. It was
@@ -1996,12 +2018,13 @@ void AP_Param::convert_old_parameter(const struct ConversionInfo *info, float sc
     }
 
     // find the new variable in the variable structures
-    enum ap_var_type ptype;
-    AP_Param *ap2 = find(&info->new_name[0], &ptype);
-    if (ap2 == nullptr) {
+    FoundParamInfo found;
+    if (!find(&info->new_name[0], found)) {
         DEV_PRINTF("Unknown conversion '%s'\n", info->new_name);
         return;
     }
+    AP_Param *ap2 = found.param;
+    const enum ap_var_type ptype = found.var_type;
 
     // see if we can load it from EEPROM
     if (!(flags & CONVERT_FLAG_FORCE) && ap2->configured_in_storage()) {
@@ -2013,9 +2036,12 @@ void AP_Param::convert_old_parameter(const struct ConversionInfo *info, float sc
     // see if they are the same type and no scaling applied
     if (ptype == info->type && is_equal(scaler, 1.0f) && flags == 0) {
         // copy the value over only if the new parameter does not already
-        // have the old value (via a default).
-        if (memcmp(ap2, ap, sizeof(old_value)) != 0) {
-            memcpy(ap2, ap, sizeof(old_value));
+        // have the old value (via a default).  Size the copy by the
+        // parameter type; old_value is large enough for any type, so
+        // sizeof() it would overrun the destination parameter.
+        const uint8_t value_size = type_size(info->type);
+        if (memcmp(ap2, ap, value_size) != 0) {
+            memcpy(ap2, ap, value_size);
             // and save
             ap2->save();
         }
@@ -2056,6 +2082,31 @@ void AP_Param::convert_old_parameters_scaled(const struct ConversionInfo *conver
     flush();
 }
 
+// convert old parameters to new object parameters, where every entry
+// in the table shares old_key
+void AP_Param::convert_old_parameters(uint16_t old_key, const struct ConversionInfoNoKey *conversion_table, uint8_t table_size, uint8_t flags)
+{
+    convert_old_parameters_scaled(old_key, conversion_table, table_size, 1.0f, flags);
+}
+
+// convert old parameters to new object parameters with scaling, where
+// every entry in the table shares old_key
+void AP_Param::convert_old_parameters_scaled(uint16_t old_key, const struct ConversionInfoNoKey *conversion_table, uint8_t table_size, float scaler, uint8_t flags)
+{
+    for (uint8_t i=0; i<table_size; i++) {
+        const ConversionInfo info {
+            old_key,
+            conversion_table[i].old_group_element,
+            conversion_table[i].type,
+            conversion_table[i].new_name
+        };
+        convert_old_parameter(&info, scaler, flags);
+    }
+    // we need to flush here to prevent a later set_default_by_name()
+    // causing a save to be done on a converted parameter
+    flush();
+}
+
 // move all parameters from a class to a new location
 // is_top_level: Is true if the class had its own top level key, param_key. It is false if the class was a subgroup
 void AP_Param::convert_class(uint16_t param_key, void *object_pointer,
@@ -2087,9 +2138,11 @@ void AP_Param::convert_class(uint16_t param_key, void *object_pointer,
 
         info.old_group_element = (idx << group_shift) + old_index;
 
-        uint8_t old_value[type_size(info.type)];
-        AP_Param *ap = (AP_Param *)&old_value[0];
-        
+        // a buffer large enough (and aligned) for any parameter value,
+        // which also avoids a VLA here
+        AP_Param_value_storage old_value;
+        AP_Param *ap = (AP_Param *)&old_value;
+
         if (!AP_Param::find_old_parameter(&info, ap)) {
             // the parameter wasn't set in the old eeprom
             continue;
@@ -2100,7 +2153,9 @@ void AP_Param::convert_class(uint16_t param_key, void *object_pointer,
             // user has already set a value, or previous conversion was done
             continue;
         }
-        memcpy(ap2, ap, sizeof(old_value));
+        // size the copy by the parameter type; old_value is large enough
+        // for any type, so sizeof() it would overrun the destination
+        memcpy(ap2, ap, type_size(info.type));
         // and save
         ap2->save();
     }
@@ -2175,11 +2230,12 @@ bool AP_Param::_convert_parameter_width(ap_var_type old_ptype, float scale_facto
         return false;
     }
 
-    // load the old value from EEPROM
-    uint8_t old_value[type_size(old_ptype)];
-    _storage.read_block(old_value, pofs+sizeof(phdr), sizeof(old_value));
-    
-    AP_Param *old_ap = (AP_Param *)&old_value[0];
+    // load the old value from EEPROM.  a buffer large enough (and aligned)
+    // for any parameter value also avoids a VLA here
+    AP_Param_value_storage old_value;
+    _storage.read_block(&old_value, pofs+sizeof(phdr), type_size(old_ptype));
+
+    AP_Param *old_ap = (AP_Param *)&old_value;
 
     if (!bitmask) {
         // Numeric conversion
@@ -2327,15 +2383,15 @@ bool AP_Param::count_defaults_in_file(const char *filename, uint16_t &num_defaul
     /*
       work out how many parameter default structures to allocate
      */
-    while (AP::FS().fgets(line, sizeof(line)-1, file_apfs)) {
+    while (AP::FS().fgets(line, sizeof(line), file_apfs)) {
         char *pname;
         float value;
         bool read_only;
         if (!parse_param_line(line, &pname, value, read_only)) {
             continue;
         }
-        enum ap_var_type var_type;
-        if (!find(pname, &var_type)) {
+        FoundParamInfo found;
+        if (!find(pname, found)) {
             continue;
         }
         num_defaults++;
@@ -2345,7 +2401,8 @@ bool AP_Param::count_defaults_in_file(const char *filename, uint16_t &num_defaul
     return true;
 }
 
-bool AP_Param::read_param_defaults_file(const char *filename, bool last_pass, uint16_t &idx)
+// done_all is cleared if any parameter in this file is not yet known
+bool AP_Param::read_param_defaults_file(const char *filename, bool last_pass, uint16_t &idx, bool &done_all)
 {
     // try opening the file both in the posix filesystem and using AP::FS
     int file_apfs = AP::FS().open(filename, O_RDONLY, true);
@@ -2354,18 +2411,16 @@ bool AP_Param::read_param_defaults_file(const char *filename, bool last_pass, ui
         return false;
     }
 
-    bool done_all = true;
     char line[100];
-    while (AP::FS().fgets(line, sizeof(line)-1, file_apfs)) {
+    while (AP::FS().fgets(line, sizeof(line), file_apfs)) {
         char *pname;
         float value;
         bool read_only;
         if (!parse_param_line(line, &pname, value, read_only)) {
             continue;
         }
-        enum ap_var_type var_type;
-        AP_Param *vp = find(pname, &var_type);
-        if (!vp) {
+        FoundParamInfo found;
+        if (!find(pname, found)) {
             if (last_pass) {
 #if ENABLE_DEBUG
                 ::printf("Ignored unknown param %s in defaults file %s\n",
@@ -2382,6 +2437,7 @@ bool AP_Param::read_param_defaults_file(const char *filename, bool last_pass, ui
             INTERNAL_ERROR(AP_InternalError::error_t::flow_of_control);
             break;
         }
+        AP_Param *vp = found.param;
         param_overrides[idx].object_ptr = vp;
         param_overrides[idx].value = value;
         param_overrides[idx].read_only = read_only;
@@ -2390,12 +2446,10 @@ bool AP_Param::read_param_defaults_file(const char *filename, bool last_pass, ui
         }
         idx++;
         if (!vp->configured_in_storage()) {
-            vp->set_float(value, var_type);
+            vp->set_float(value, found.var_type);
         }
     }
     AP::FS().close(file_apfs);
-
-    done_all_default_params = done_all;
 
     return true;
 }
@@ -2448,23 +2502,31 @@ bool AP_Param::load_defaults_file(const char *filename, bool last_pass)
         AP_HAL::panic("AP_Param: Failed to allocate mutable string");
     }
     uint16_t idx = 0;
+    // all defaults are applied only if every parameter in EVERY file was found; taking the
+    // last file's result alone would skip the reload a later dynamic object needs
+    bool done_all = true;
     for (char *pname = strtok_r(mutable_filename, ",", &saveptr);
          pname != nullptr;
          pname = strtok_r(nullptr, ",", &saveptr)) {
-        if (!read_param_defaults_file(pname, last_pass, idx)) {
+        if (!read_param_defaults_file(pname, last_pass, idx, done_all)) {
             free(mutable_filename);
             return false;
         }
     }
     free(mutable_filename);
+    done_all_default_params = done_all;
 
     num_param_overrides = num_defaults;
+
+#if AP_PARAM_DEFAULTS_ENABLED
+    purge_defaults_list_overrides();
+#endif
 
     return true;
 }
 #endif // AP_PARAM_DEFAULTS_FILE_PARSING_ENABLED
 
-#if AP_PARAM_MAX_EMBEDDED_PARAM > 0 || defined(HAL_HAVE_AP_ROMFS_EMBEDDED_H)
+#if AP_PARAM_MAX_EMBEDDED_PARAM > 0 || AP_ROMFS_ENABLED
 /*
   count the number of parameter defaults present in supplied string
  */
@@ -2500,8 +2562,8 @@ bool AP_Param::count_param_defaults(const volatile char *ptr, int32_t length, ui
             continue;
         }
 
-        enum ap_var_type var_type;
-        if (!find(pname, &var_type)) {
+        FoundParamInfo found;
+        if (!find(pname, found)) {
             continue;
         }
 
@@ -2563,9 +2625,8 @@ void AP_Param::load_param_defaults(const volatile char *ptr, int32_t length, boo
         if (!parse_param_line(line, &pname, value, read_only)) {
             continue;
         }
-        enum ap_var_type var_type;
-        AP_Param *vp = find(pname, &var_type);
-        if (!vp) {
+        FoundParamInfo found;
+        if (!find(pname, found)) {
             if (last_pass) {
 #if ENABLE_DEBUG && (AP_PARAM_MAX_EMBEDDED_PARAM > 0)
                 ::printf("Ignored unknown param %s from embedded region (offset=%u)\n",
@@ -2577,6 +2638,7 @@ void AP_Param::load_param_defaults(const volatile char *ptr, int32_t length, boo
             }
             continue;
         }
+        AP_Param *vp = found.param;
         param_overrides[idx].object_ptr = vp;
         param_overrides[idx].value = value;
         param_overrides[idx].read_only = read_only;
@@ -2585,12 +2647,16 @@ void AP_Param::load_param_defaults(const volatile char *ptr, int32_t length, boo
         }
         idx++;
         if (!vp->configured_in_storage()) {
-            vp->set_float(value, var_type);
+            vp->set_float(value, found.var_type);
         }
     }
     num_param_overrides = num_defaults;
+
+#if AP_PARAM_DEFAULTS_ENABLED
+    purge_defaults_list_overrides();
+#endif
 }
-#endif // AP_PARAM_MAX_EMBEDDED_PARAM > 0 || defined(HAL_HAVE_AP_ROMFS_EMBEDDED_H)
+#endif // AP_PARAM_MAX_EMBEDDED_PARAM > 0 || AP_ROMFS_ENABLED
 
 
 #if AP_PARAM_MAX_EMBEDDED_PARAM > 0
@@ -2680,8 +2746,7 @@ uint16_t AP_Param::count_parameters(void)
 {
     // if we haven't cached the parameter count yet...
     WITH_SEMAPHORE(_count_sem);
-    if (_parameter_count != 0 &&
-        _count_marker == _count_marker_done) {
+    if (count_is_current()) {
         return _parameter_count;
     }
     /*
@@ -2689,9 +2754,7 @@ uint16_t AP_Param::count_parameters(void)
       counting
      */
     uint8_t limit = 4;
-    while ((_parameter_count == 0 ||
-            _count_marker != _count_marker_done) &&
-           limit--) {
+    while (!count_is_current() && limit--) {
         AP_Param  *vp;
         AP_Param::ParamToken token {};
         uint16_t count = 0;
@@ -2724,11 +2787,12 @@ void AP_Param::invalidate_count(void)
  */
 bool AP_Param::set_default_by_name(const char *name, float value)
 {
-    enum ap_var_type vtype;
-    AP_Param *vp = find(name, &vtype);
-    if (vp == nullptr) {
+    FoundParamInfo found;
+    if (!find(name, found)) {
         return false;
     }
+    AP_Param *vp = found.param;
+    const enum ap_var_type vtype = found.var_type;
     switch (vtype) {
     case AP_PARAM_INT8:
         ((AP_Int8 *)vp)->set_default(value);
@@ -2767,11 +2831,12 @@ void AP_Param::set_defaults_from_table(const struct defaults_table_struct *table
  */
 bool AP_Param::set_by_name(const char *name, float value)
 {
-    enum ap_var_type vtype;
-    AP_Param *vp = find(name, &vtype);
-    if (vp == nullptr) {
+    FoundParamInfo found;
+    if (!find(name, found)) {
         return false;
     }
+    AP_Param *vp = found.param;
+    const enum ap_var_type vtype = found.var_type;
     switch (vtype) {
     case AP_PARAM_INT8:
         ((AP_Int8 *)vp)->set(value);
@@ -2797,11 +2862,12 @@ bool AP_Param::set_by_name(const char *name, float value)
  */
 bool AP_Param::get(const char *name, float &value)
 {
-    enum ap_var_type vtype;
-    AP_Param *vp = find(name, &vtype);
-    if (vp == nullptr) {
+    FoundParamInfo found;
+    if (!find(name, found)) {
         return false;
     }
+    AP_Param *vp = found.param;
+    const enum ap_var_type vtype = found.var_type;
     switch (vtype) {
     case AP_PARAM_INT8:
         value = ((AP_Int8 *)vp)->get();
@@ -2830,11 +2896,12 @@ bool AP_Param::get(const char *name, float &value)
  */
 bool AP_Param::set_and_save_by_name(const char *name, float value)
 {
-    enum ap_var_type vtype;
-    AP_Param *vp = find(name, &vtype);
-    if (vp == nullptr) {
+    FoundParamInfo found;
+    if (!find(name, found)) {
         return false;
     }
+    AP_Param *vp = found.param;
+    const enum ap_var_type vtype = found.var_type;
     switch (vtype) {
     case AP_PARAM_INT8:
         ((AP_Int8 *)vp)->set_and_save(value);
@@ -2860,11 +2927,12 @@ bool AP_Param::set_and_save_by_name(const char *name, float value)
  */
 bool AP_Param::set_and_save_by_name_ifchanged(const char *name, float value)
 {
-    enum ap_var_type vtype;
-    AP_Param *vp = find(name, &vtype);
-    if (vp == nullptr) {
+    FoundParamInfo found;
+    if (!find(name, found)) {
         return false;
     }
+    AP_Param *vp = found.param;
+    const enum ap_var_type vtype = found.var_type;
     switch (vtype) {
     case AP_PARAM_INT8:
         ((AP_Int8 *)vp)->set_and_save_ifchanged(value);
@@ -2900,6 +2968,36 @@ void AP_Param::check_default(AP_Param *ap, float *default_value)
         }
     }
 }
+
+/*
+  Remove default_list entries that are in param_overrides.  Constructors may
+  call add_default() before param_overrides is populated, leaving stale nodes.
+ */
+#if AP_PARAM_DEFAULTS_ENABLED
+void AP_Param::purge_defaults_list_overrides(void)
+{
+    defaults_list **prev = &default_list;
+    defaults_list *item = default_list;
+    while (item != nullptr) {
+        bool found = false;
+        for (uint16_t i = 0; i < num_param_overrides; i++) {
+            if (item->ap == param_overrides[i].object_ptr) {
+                found = true;
+                break;
+            }
+        }
+        if (found) {
+            *prev = item->next;
+            defaults_list *to_delete = item;
+            item = item->next;
+            delete to_delete;
+        } else {
+            prev = &item->next;
+            item = item->next;
+        }
+    }
+}
+#endif // AP_PARAM_DEFAULTS_ENABLED
 
 void AP_Param::add_default(AP_Param *ap, float v)
 {
@@ -3242,9 +3340,8 @@ bool AP_Param::add_param(uint8_t _key, uint8_t param_num, const char *pname, flo
     AP_Float &p = pvalues[param_num];
 
     // Check for conflicting name
-    enum ap_var_type existingType;
-    AP_Param* existingParam = find(fullName, &existingType);
-    if ((existingParam != nullptr) && ((existingType != AP_PARAM_FLOAT) || ((AP_Float*)existingParam != &p))) {
+    FoundParamInfo existing;
+    if (find(fullName, existing) && ((existing.var_type != AP_PARAM_FLOAT) || ((AP_Float*)existing.param != &p))) {
         // There is a existing parameter with this name (which is not this parameter from a previous script run)
         return false;
     }
@@ -3283,11 +3380,16 @@ bool AP_Param::add_param(uint8_t _key, uint8_t param_num, const char *pname, flo
     p.set_default(default_value);
     p.load();
 
-    // clear the hidden flag if set and invalidate the count
-    // so we recount the parameters
+    // clear the hidden flag, adding one to the count if the parameter
+    // was hidden, rather than invalidating it: a recount walks every
+    // parameter, so a script adding its parameters one at a time would
+    // pay for one each
+    WITH_SEMAPHORE(_count_sem);
+    if ((ginfo.flags & AP_PARAM_FLAG_HIDDEN) != 0 && count_is_current()) {
+        _parameter_count++;
+    }
     ginfo.flags = 0;
-    invalidate_count();
-    
+
     return true;
 }
 #endif

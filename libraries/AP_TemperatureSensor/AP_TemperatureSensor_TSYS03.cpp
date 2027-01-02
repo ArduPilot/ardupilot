@@ -35,7 +35,7 @@ static const uint8_t TSYS03_CMD_READ_ADC    = 0x00;
 
 void AP_TemperatureSensor_TSYS03::init()
 {
-    constexpr char name[] = "TSYS03";
+    static constexpr char name[] = "TSYS03";
     (void)name;  // sometimes this is unused (e.g. HAL_GCS_ENABLED false)
 
 #if AP_TEMPERATURE_SENSOR_TSYS03_ENFORCE_KNOWN_VALID_I2C_ADDRESS
@@ -68,6 +68,9 @@ void AP_TemperatureSensor_TSYS03::init()
 
     // lower retries for run
     _dev->set_retries(3);
+
+    _dev->set_device_type(uint8_t(AP_TemperatureSensor_Params::Type::TSYS03));
+    set_bus_id(_dev->get_bus_id());
 
     /* Request 20Hz update */
     // Max conversion time is 9.04 ms

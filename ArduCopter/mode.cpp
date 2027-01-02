@@ -41,8 +41,10 @@ Mode *Copter::mode_from_mode_num(const Mode::Number mode)
         case Mode::Number::STABILIZE:
             return &mode_stabilize;
 
+#if MODE_ALTHOLD_ENABLED
         case Mode::Number::ALT_HOLD:
             return &mode_althold;
+#endif
 
 #if MODE_AUTO_ENABLED
         case Mode::Number::AUTO:
@@ -156,7 +158,7 @@ Mode *Copter::mode_from_mode_num(const Mode::Number mode)
             break;
     }
 
-#if MODE_GUIDED_ENABLED && AP_SCRIPTING_ENABLED
+#if MODE_GUIDED_ENABLED && AP_EXTERNAL_BINDING_ENABLED
     // Check registered custom modes
     for (uint8_t i = 0; i < ARRAY_SIZE(mode_guided_custom); i++) {
         if ((mode_guided_custom[i] != nullptr) && (mode_guided_custom[i]->mode_number() == mode)) {
@@ -225,7 +227,9 @@ uint32_t Copter::get_available_mode_enabled_mask() const
         &copter.mode_acro,
 #endif
         &copter.mode_stabilize,
+#if MODE_ALTHOLD_ENABLED
         &copter.mode_althold,
+#endif
 #if MODE_CIRCLE_ENABLED
         &copter.mode_circle,
 #endif
@@ -309,7 +313,8 @@ uint32_t Copter::get_available_mode_enabled_mask() const
 // set_mode - change flight mode and perform any necessary initialisation
 // optional force parameter used to force the flight mode change (used only first time mode is set)
 // returns true if mode was successfully set
-// ACRO, STABILIZE, ALTHOLD, LAND, DRIFT and SPORT can always be set successfully but the return state of other flight modes should be checked and the caller should deal with failures appropriately
+// compiled-in ACRO, STABILIZE, ALTHOLD, LAND, DRIFT and SPORT modes can always be set successfully,
+// but the return state of other flight modes should be checked and the caller should deal with failures appropriately
 bool Copter::set_mode(Mode::Number mode, ModeReason reason)
 {
     // update last reason
@@ -361,7 +366,7 @@ bool Copter::set_mode(Mode::Number mode, ModeReason reason)
 #if FRAME_CONFIG == HELI_FRAME
     // do not allow helis to enter a non-manual throttle mode if the
     // rotor runup is not complete
-    if (!ignore_checks && !new_flightmode->has_manual_throttle() && !motors->rotor_runup_complete()) {
+    if (!ignore_checks && !new_flightmode->has_manual_throttle() && motors->get_spool_state() != AP_Motors::SpoolState::THROTTLE_UNLIMITED) {
         mode_change_failed(new_flightmode, "runup not complete");
         return false;
     }
@@ -404,20 +409,6 @@ bool Copter::set_mode(Mode::Number mode, ModeReason reason)
         mode_change_failed(new_flightmode, "need alt estimate");
         return false;
     }
-
-#if AP_FENCE_ENABLED
-    // may not be allowed to change mode if recovering from fence breach
-    if (!ignore_checks &&
-        fence.enabled() &&
-        fence.option_enabled(AC_Fence::OPTIONS::DISABLE_MODE_CHANGE) &&
-        fence.get_breaches() &&
-        motors->armed() &&
-        get_control_mode_reason() == ModeReason::FENCE_BREACHED &&
-        !ap.land_complete) {
-        mode_change_failed(new_flightmode, "in fence recovery");
-        return false;
-    }
-#endif
 
     if (rc().in_rc_failsafe() && !new_flightmode->allows_entry_in_rc_failsafe()) {
         mode_change_failed(new_flightmode, "in RC failsafe");
@@ -505,6 +496,11 @@ void Copter::update_flight_mode()
     pos_control->set_reset_handling_method(flightmode->move_vehicle_on_ekf_reset() ? AC_PosControl::EKFResetMethod::MoveVehicle : AC_PosControl::EKFResetMethod::MoveTarget);
 
     flightmode->run();
+
+    // hand this loop's gain scales and sysid inputs to the rate thread as soon as they are complete
+    if (using_rate_thread) {
+        attitude_control->record_rate_modifiers();
+    }
 }
 
 // exit_mode - high level call to organise cleanup as a flight mode is exited
@@ -558,35 +554,39 @@ void Mode::get_pilot_desired_lean_angles_rad(float &roll_out_rad, float &pitch_o
         return;
     }
 
-    //transform pilot's normalised roll or pitch stick input into a roll and pitch euler angle command
-    rc_input_to_roll_pitch_rad(channel_roll->norm_input_dz(), channel_pitch->norm_input_dz(), angle_max_rad,  angle_limit_rad, roll_out_rad, pitch_out_rad);
+    // fetch roll and pitch inputs
+    float roll_in_norm = channel_roll->norm_input_dz();
+    float pitch_in_norm = channel_pitch->norm_input_dz();
+
+    // apply SIMPLE mode transform to pilot inputs
+    apply_simple_mode(roll_in_norm, pitch_in_norm);
+
+    // transform pilot's normalised roll or pitch stick input into a roll and pitch euler angle command
+    rc_input_to_roll_pitch_rad(roll_in_norm, pitch_in_norm, angle_max_rad, angle_limit_rad, roll_out_rad, pitch_out_rad);
 }
 
 // transform pilot's roll or pitch input into a desired velocity
 Vector2f Mode::get_pilot_desired_velocity(float vel_max) const
 {
-    Vector2f vel_ne_ms;
-
     if (!rc().has_valid_input()) {
-        return vel_ne_ms;
+        return Vector2f();
     }
     // fetch roll and pitch inputs
-    float roll_out_norm = channel_roll->norm_input_dz();
-    float pitch_out_norm = channel_pitch->norm_input_dz();
-
-    // convert roll and pitch inputs into velocity in NE frame
-    vel_ne_ms = Vector2f(-pitch_out_norm, roll_out_norm);
-    if (vel_ne_ms.is_zero()) {
-        return vel_ne_ms;
+    float roll_norm = channel_roll->norm_input_dz();
+    float pitch_norm = channel_pitch->norm_input_dz();
+    if (is_zero(roll_norm) && is_zero(pitch_norm)) {
+        return Vector2f();
     }
-    vel_ne_ms = copter.ahrs.body_to_earth2D(vel_ne_ms);
 
-    // Transform square input range to circular output
-    // vel_scalar is the vector to the edge of the +- 1.0 square in the direction of the current input
-    Vector2f vel_scalar = vel_ne_ms / MAX(fabsf(vel_ne_ms.x), fabsf(vel_ne_ms.y));
-    // We scale the output by the ratio of the distance to the square to the unit circle and multiply by vel_max
-    vel_ne_ms *= vel_max / vel_scalar.length();
-    return vel_ne_ms;
+    // map the stick square onto a circle of radius vel_max
+    const float scale = vel_max * MAX(fabsf(roll_norm), fabsf(pitch_norm)) / norm(roll_norm, pitch_norm);
+    roll_norm *= scale;
+    pitch_norm *= scale;
+
+    // apply SIMPLE mode transform to pilot inputs
+    apply_simple_mode(roll_norm, pitch_norm);
+
+    return copter.ahrs.body_to_earth2D(Vector2f(-pitch_norm, roll_norm));
 }
 
 bool Mode::_TakeOff::triggered_ms(const float target_climb_rate_ms) const
@@ -777,14 +777,13 @@ void Mode::land_run_horizontal_control()
             LOGGER_WRITE_EVENT(LogEvent::LAND_CANCELLED_BY_PILOT);
             // exit land if throttle is high
             if (!set_mode(Mode::Number::LOITER, ModeReason::THROTTLE_LAND_ESCAPE)) {
+#if MODE_ALTHOLD_ENABLED
                 set_mode(Mode::Number::ALT_HOLD, ModeReason::THROTTLE_LAND_ESCAPE);
+#endif
             }
         }
 
         if (g.land_repositioning) {
-            // apply SIMPLE mode transform to pilot inputs
-            update_simple_mode();
-
             // convert pilot input to reposition velocity
             // use half maximum acceleration as the maximum velocity to ensure aircraft will
             // stop from full reposition speed in less than 1 second.
@@ -871,7 +870,9 @@ void Mode::precland_retry_position(const Vector3p &retry_pos_ned_m)
             LOGGER_WRITE_EVENT(LogEvent::LAND_CANCELLED_BY_PILOT);
             // exit land if throttle is high
             if (!set_mode(Mode::Number::LOITER, ModeReason::THROTTLE_LAND_ESCAPE)) {
+#if MODE_ALTHOLD_ENABLED
                 set_mode(Mode::Number::ALT_HOLD, ModeReason::THROTTLE_LAND_ESCAPE);
+#endif
             }
         }
 
@@ -953,6 +954,40 @@ void Mode::precland_run()
 float Mode::throttle_hover() const
 {
     return motors->get_throttle_hover();
+}
+
+// get_wp - convenience wrapper returning only the destination Location of the
+// setpoint reported by get_nav_target()
+bool Mode::get_wp(Location &loc) const
+{
+    NavTarget target;
+    if (!get_nav_target(target) || !target.has_position()) {
+        return false;
+    }
+    loc = target.loc;
+    return true;
+}
+
+// get_wpnav_target - fills target from wp_nav, for the modes that navigate
+// using it. Reports the destination only: the path velocity and
+// acceleration describe the current point on the leg, not the destination,
+// so they are left ignored. The destination is a Location because that is
+// what object avoidance produces.
+bool Mode::get_wpnav_target(NavTarget &target, bool oa_destination) const
+{
+    if (oa_destination) {
+        if (!wp_nav->get_oa_wp_destination(target.loc)) {
+            return false;
+        }
+    } else if (!wp_nav->get_wp_destination_loc(target.loc)) {
+        return false;
+    }
+
+    target.type_mask &= ~(POSITION_TARGET_TYPEMASK_X_IGNORE |
+                          POSITION_TARGET_TYPEMASK_Y_IGNORE |
+                          POSITION_TARGET_TYPEMASK_Z_IGNORE);
+
+    return true;
 }
 
 // transform pilot's manual throttle input to make hover throttle mid stick
@@ -1085,9 +1120,30 @@ float Mode::get_non_takeoff_throttle() const
     return copter.get_non_takeoff_throttle();
 }
 
-// Updates simple/super-simple heading reference based on current yaw and mode.
-void Mode::update_simple_mode(void) {
-    copter.update_simple_mode();
+// Rotates roll/pitch pilot input if simple or super simple mode is active.
+// roll and pitch may be in any units/scale; the rotation is scale-independent
+void Mode::apply_simple_mode(float &roll, float &pitch) const
+{
+    // exit immediately if not in simple mode
+    if (copter.simple_mode == Copter::SimpleMode::NONE) {
+        return;
+    }
+
+    float roll_out, pitch_out;
+
+    if (copter.simple_mode == Copter::SimpleMode::SIMPLE) {
+        // rotate roll, pitch input by -initial simple heading (i.e. north facing)
+        roll_out = roll*copter.simple_cos_yaw - pitch*copter.simple_sin_yaw;
+        pitch_out = roll*copter.simple_sin_yaw + pitch*copter.simple_cos_yaw;
+    } else {
+        // rotate roll, pitch input by -super simple heading (reverse of heading to home)
+        roll_out = roll*copter.super_simple_cos_yaw - pitch*copter.super_simple_sin_yaw;
+        pitch_out = roll*copter.super_simple_sin_yaw + pitch*copter.super_simple_cos_yaw;
+    }
+
+    // rotate roll, pitch input from north facing to vehicle's perspective
+    roll = roll_out*copter.ahrs.cos_yaw() + pitch_out*copter.ahrs.sin_yaw();
+    pitch = -roll_out*copter.ahrs.sin_yaw() + pitch_out*copter.ahrs.cos_yaw();
 }
 
 // Requests a mode change with the specified reason; returns true if accepted.

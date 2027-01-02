@@ -226,9 +226,21 @@ void ToyMode::update()
     bool power_button = false;
     bool left_change = false;
     
-    uint16_t ch5_in = RC_Channels::get_radio_in(CH_5);
-    uint16_t ch6_in = RC_Channels::get_radio_in(CH_6);
-    uint16_t ch7_in = RC_Channels::get_radio_in(CH_7);
+    uint16_t ch5_in = 0;
+    const auto *ch5 = rc().channel(CH_5);
+    if (ch5 != nullptr) {
+        ch5_in = ch5->get_radio_in();
+    }
+    uint16_t ch6_in = 0;
+    const auto *ch6 = rc().channel(CH_6);
+    if (ch6 != nullptr) {
+        ch6_in = ch6->get_radio_in();
+    }
+    uint16_t ch7_in = 0;
+    const auto *ch7 = rc().channel(CH_7);
+    if (ch7 != nullptr) {
+        ch7_in = ch7->get_radio_in();
+    }
 
     if (!rc().has_valid_input() || ch5_in < 900) {
         // failsafe handling is outside the scope of toy mode, it does
@@ -758,7 +770,7 @@ void ToyMode::trim_update(void)
     
     uint8_t need_trim = 0;
     for (uint8_t i=0; i<4; i++) {
-        RC_Channel *c = RC_Channels::rc_channel(i);
+        RC_Channel *c = rc().channel(i);
         if (c && abs(chan[i] - c->get_radio_trim()) > noise_limit) {
             need_trim |= 1U<<i;
         }
@@ -768,7 +780,7 @@ void ToyMode::trim_update(void)
     }
     for (uint8_t i=0; i<4; i++) {
         if (need_trim & (1U<<i)) {
-            RC_Channel *c = RC_Channels::rc_channel(i);
+            RC_Channel *c = rc().channel(i);
             c->set_and_save_radio_trim(chan[i]);
         }
     }
@@ -847,7 +859,7 @@ void ToyMode::throttle_adjust(float &throttle_control)
 
     // limit descent rate close to the ground
     float pos_d_m;  
-    if (AP::ahrs().get_relative_position_D_origin_float(pos_d_m)) {  
+    if (!AP::ahrs().get_relative_position_D_origin_float(pos_d_m)) {  
         // we do not know how high we are, let alone where the ground is  
         return;  
     }  
@@ -888,6 +900,7 @@ void ToyMode::throttle_adjust(float &throttle_control)
  */
 void ToyMode::blink_update(void)
 {
+#if AP_RELAY_ENABLED
     if (red_blink_pattern & (1U<<red_blink_index)) {
         copter.relay.on(1);
     } else {
@@ -898,6 +911,7 @@ void ToyMode::blink_update(void)
     } else {
         copter.relay.off(0);
     }
+#endif
     green_blink_index = (green_blink_index+1) % 16;
     red_blink_index = (red_blink_index+1) % 16;
     if (green_blink_index == 0 && green_blink_count > 0) {
@@ -957,6 +971,19 @@ void ToyMode::handle_message(const mavlink_message_t &msg)
     }
     mavlink_named_value_int_t m;
     mavlink_msg_named_value_int_decode(&msg, &m);
+    if (strncmp(m.name, "WIFICHAN", 10) == 0) {
+        // the radio needs this whether or not toy mode is enabled
+#if AP_RADIO_ENABLED
+        AP_Radio *radio = AP_Radio::get_singleton();
+        if (radio) {
+            radio->set_wifi_channel(m.value);
+        }
+#endif
+        return;
+    }
+    if (!enabled()) {
+        return;
+    }
     if (strncmp(m.name, "BLINKR", 10) == 0) {
         red_blink_pattern = (uint16_t)m.value;
         red_blink_count = m.value >> 16;
@@ -975,18 +1002,10 @@ void ToyMode::handle_message(const mavlink_message_t &msg)
         last_video_ms = AP_HAL::millis();
         // immediately update AP_Notify recording flag
         AP_Notify::flags.video_recording = true;
-    } else if (strncmp(m.name, "WIFICHAN", 10) == 0) {
-#if AP_RADIO_ENABLED
-        AP_Radio *radio = AP_Radio::get_singleton();
-        if (radio) {
-            radio->set_wifi_channel(m.value);
-        }
-#endif
     } else if (strncmp(m.name, "LOGDISARM", 10) == 0) {
-        enum ap_var_type vtype;
-        AP_Int8 *log_disarmed = (AP_Int8 *)AP_Param::find("LOG_DISARMED", &vtype);
-        if (log_disarmed) {
-            log_disarmed->set(int8_t(m.value));
+        AP_Param::FoundParamInfo found;
+        if (AP_Param::find("LOG_DISARMED", found)) {
+            ((AP_Int8 *)found.param)->set(int8_t(m.value));
         }
     }
 }
@@ -996,7 +1015,11 @@ void ToyMode::handle_message(const mavlink_message_t &msg)
  */
 void ToyMode::send_named_int(const char *name, int32_t value)
 {
-    mavlink_msg_named_value_int_send(MAVLINK_COMM_1, AP_HAL::millis(), name, value);
+    // the message copies its whole name field, so give it one rather
+    // than reading past the end of a shorter name
+    char buf[MAVLINK_MSG_NAMED_VALUE_INT_FIELD_NAME_LEN] {};
+    strncpy_noterm(buf, name, sizeof(buf));
+    mavlink_msg_named_value_int_send(MAVLINK_COMM_1, AP_HAL::millis(), buf, value);
 }
 
 /*

@@ -29,17 +29,23 @@
 
 #include <errno.h>
 #include <sys/ioctl.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/socket.h>
+#include <sys/un.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <sys/select.h>
 #include <termios.h>
 #include <sys/time.h>
 #include <arpa/inet.h>
+#if HAL_SITL_WASM_ENABLED
+#include <emscripten/emscripten.h>
+#endif
 
 #include "UARTDriver.h"
 #include "SITL_State.h"
+#include "SITL_Multicast.h"
 #if HAL_GCS_ENABLED
 #include <AP_HAL/utility/packetise.h>
 #endif
@@ -47,6 +53,7 @@
 #include <AP_Vehicle/AP_Vehicle_Type.h>
 #include <AP_Filesystem/AP_Filesystem.h>
 #include <AP_Common/ExpandingString.h>
+#include <AP_HAL/utility/Socket_native.h>
 
 extern const AP_HAL::HAL& hal;
 
@@ -87,6 +94,7 @@ void UARTDriver::_begin(uint32_t baud, uint16_t rxSpace, uint16_t txSpace)
            For example:
              tcp:5760:wait    // tcp listen on port 5760
              tcp:0:wait       // tcp listen on use base_port + 0
+             uds:APM-UDS-serial0:wait
              tcpclient:192.168.2.15:5762
              udpclient:127.0.0.1
              udpclient:127.0.0.1:14550
@@ -96,6 +104,7 @@ void UARTDriver::_begin(uint32_t baud, uint16_t rxSpace, uint16_t txSpace)
              sim:ParticleSensor_SDS021:
              file:/tmp/my-device-capture.BIN
              logic_async_csv:/tmp/logic_async.csv:
+             wasm
          */
         char *saveptr = nullptr;
         char *s = strdup(path);
@@ -116,6 +125,12 @@ void UARTDriver::_begin(uint32_t baud, uint16_t rxSpace, uint16_t txSpace)
             uint16_t port = atoi(args1);
             bool wait = (args2 && strcmp(args2, "wait") == 0);
             _tcp_start_connection(port, wait);
+        } else if (strcmp(devtype, "uds") == 0) {
+            if (args1 == nullptr || args1[0] == '\0') {
+                AP_HAL::panic("Invalid Unix domain socket path: %s", path);
+            }
+            bool wait = (args2 && strcmp(args2, "wait") == 0);
+            _unix_start_connection(args1, wait);
         } else if (strcmp(devtype, "tcpclient") == 0) {
             if (args2 == nullptr) {
                 AP_HAL::panic("Invalid tcp client path: %s", path);
@@ -124,8 +139,10 @@ void UARTDriver::_begin(uint32_t baud, uint16_t rxSpace, uint16_t txSpace)
             _tcp_start_client(args1, port);
         } else if (strcmp(devtype, "uart") == 0) {
             uint32_t baudrate = args2? atoi(args2) : baud;
-            ::printf("UART connection %s:%u\n", args1, baudrate);
-            _uart_path = strdup(args1);
+            if (_uart_path == nullptr) {
+                ::printf("UART connection %s:%u\n", args1, baudrate);
+                _uart_path = strdup(args1);
+            }
             _uart_baudrate = baudrate;
             _uart_start_connection();
         } else if (strcmp(devtype, "sim") == 0) {
@@ -150,6 +167,11 @@ void UARTDriver::_begin(uint32_t baud, uint16_t rxSpace, uint16_t txSpace)
                 ::printf("UDP multicast connection %s:%u\n", ip, port);
                 _udp_start_multicast(ip, port);
             }
+#if HAL_SITL_WASM_ENABLED
+        } else if (strcmp(devtype, "wasm") == 0) {
+            _connected = true;
+            _wasm = true;
+#endif
         } else if (strcmp(devtype,"none") == 0) {
             // skipping port
             ::printf("Skipping port %s\n", args1);
@@ -198,8 +220,6 @@ void UARTDriver::_begin(uint32_t baud, uint16_t rxSpace, uint16_t txSpace)
         _readbuffer.clear();
         _writebuffer.clear();
     }
-
-    _set_nonblocking(_fd);
 }
 
 void UARTDriver::_end()
@@ -226,10 +246,32 @@ uint32_t UARTDriver::txspace(void)
     return _writebuffer.space();
 }
 
+void UARTDriver::_set_flow_control(enum flow_control flow_control_setting)
+{
+    _flow_control = flow_control_setting;
+    if (_flow_control == FLOW_CONTROL_AUTO) {
+        // reset auto-detection state
+        _auto_flow_start_ms = 0;
+        _auto_flow_detected = false;
+    }
+    // If already connected on a real UART path, apply immediately
+    if (_uart_path && _connected && _fd != -1) {
+        struct termios t {};
+        if (tcgetattr(_fd, &t) == 0) {
+            if (_flow_control != FLOW_CONTROL_DISABLE) {
+                t.c_cflag |= CRTSCTS;
+            } else {
+                t.c_cflag &= ~CRTSCTS;
+            }
+            tcsetattr(_fd, TCSANOW, &t);
+        }
+    }
+}
+
 enum AP_HAL::UARTDriver::flow_control UARTDriver::get_flow_control(void)
 {
     if (_uart_path) {
-        return _sitlState->use_rtscts() ? FLOW_CONTROL_ENABLE : FLOW_CONTROL_DISABLE;
+        return _flow_control;
     }
     return FLOW_CONTROL_ENABLE;
 }
@@ -247,32 +289,39 @@ bool UARTDriver::_discard_input(void)
     return true;
 }
 
+/*
+  start sending what is queued and return, without waiting for the
+  peer to take it.
+
+  This is what flush() means on ChibiOS, where it wakes the UART thread
+  and returns. Waiting here could never work on the main thread: nothing
+  advances simulated time until we return, so the baud-rate limit
+  releases no bytes and any timeout measured on that clock never
+  expires.
+
+  A writer pass sends at most the contiguous part of the ring buffer, so
+  repeat it while it moves bytes and stop as soon as one sends nothing
+  (peer not reading, baud limit reached). A caller that changes baud
+  rate straight after flush(), as CRSF does, then loses nothing that the
+  peer could accept.
+ */
 void UARTDriver::_flush(void)
 {
-    // flush the write buffer - but don't fail and don't
-    // infinitely-loop.  This is not a good definition of "flush", but
-    // it was judged that we had to return from this function even if
-    // we hadn't actually done our job.
-    uint32_t start_ms = AP_HAL::millis();
-    while (AP_HAL::millis() - start_ms < 1000) {
-        if (_writebuffer.available() == 0) {
+    uint32_t pending = _writebuffer.available();
+    while (pending > 0) {
+        handle_writing_from_writebuffer_to_device();
+        const uint32_t now_pending = _writebuffer.available();
+        if (now_pending >= pending) {
             break;
         }
-        _timer_tick();
-    }
-
-    // ensure that the outbound TCP queue is also empty...
-    start_ms = AP_HAL::millis();
-    while (AP_HAL::millis() - start_ms < 1000) {
-        if (((HALSITL::UARTDriver*)hal.serial(0))->get_system_outqueue_length() == 0) {
-            break;
-        }
-        usleep(1000);
+        pending = now_pending;
     }
 }
 
 size_t UARTDriver::_write(const uint8_t *buffer, size_t size)
 {
+    // so the write buffer can not be cleared on reconnection mid-write
+    WITH_SEMAPHORE(write_mtx);
     const auto _txspace = txspace();
     if (_txspace < size) {
         size = _txspace;
@@ -406,6 +455,125 @@ void UARTDriver::_tcp_start_connection(uint16_t port, bool wait_for_connection)
 
 
 /*
+  start a Unix domain socket connection for the serial port. If
+  wait_for_connection is true then block until a client connects
+ */
+void UARTDriver::_unix_start_connection(const char *path, bool wait_for_connection)
+{
+    struct sockaddr_un listen_sockaddr {};
+
+    if (_connected) {
+        return;
+    }
+
+    _use_send_recv = true;
+    _is_unix_socket = true;
+
+    if (_console) {
+        _connected = true;
+        _use_send_recv = false;
+        _listen_fd = -1;
+        _fd = 1;
+        return;
+    }
+
+    if (_fd != -1) {
+        close(_fd);
+    }
+
+    if (_listen_fd == -1) {
+        if (strlen(path) >= sizeof(listen_sockaddr.sun_path)) {
+            fprintf(stderr, "Unix domain socket path is too long: %s\n", path);
+            exit(1);
+        }
+
+        listen_sockaddr.sun_family = AF_UNIX;
+        strncpy(listen_sockaddr.sun_path, path, sizeof(listen_sockaddr.sun_path) - 1);
+
+        _listen_fd = socket(AF_UNIX, SOCK_STREAM, 0);
+        if (_listen_fd == -1) {
+            fprintf(stderr, "socket failed - %s\n", strerror(errno));
+            exit(1);
+        }
+        if (fcntl(_listen_fd, F_SETFD, FD_CLOEXEC) == -1) {
+            fprintf(stderr, "fcntl failed on setting FD_CLOEXEC - %s\n", strerror(errno));
+            exit(1);
+        }
+
+        int ret = bind(_listen_fd, (struct sockaddr *)&listen_sockaddr, sizeof(listen_sockaddr));
+        if (ret == -1 && errno == EADDRINUSE) {
+            struct stat path_stat;
+            if (lstat(path, &path_stat) == 0 && S_ISSOCK(path_stat.st_mode)) {
+                int probe_fd = socket(AF_UNIX, SOCK_STREAM, 0);
+                int connect_ret = probe_fd == -1 ? -1 : connect(
+                    probe_fd,
+                    (struct sockaddr *)&listen_sockaddr,
+                    sizeof(listen_sockaddr));
+                int connect_errno = errno;
+                if (probe_fd != -1) {
+                    close(probe_fd);
+                }
+                if (connect_ret == -1 && connect_errno == ECONNREFUSED) {
+                    // A newly bound stream socket also refuses connections in
+                    // the brief interval before listen(). Give it time to
+                    // become live before treating the path as stale.
+                    usleep(100000);
+                    probe_fd = socket(AF_UNIX, SOCK_STREAM, 0);
+                    connect_ret = probe_fd == -1 ? -1 : connect(
+                        probe_fd,
+                        (struct sockaddr *)&listen_sockaddr,
+                        sizeof(listen_sockaddr));
+                    connect_errno = errno;
+                    if (probe_fd != -1) {
+                        close(probe_fd);
+                    }
+
+                    struct stat current_path_stat;
+                    if (connect_ret == -1 && connect_errno == ECONNREFUSED &&
+                        lstat(path, &current_path_stat) == 0 &&
+                        S_ISSOCK(current_path_stat.st_mode) &&
+                        current_path_stat.st_dev == path_stat.st_dev &&
+                        current_path_stat.st_ino == path_stat.st_ino &&
+                        unlink(path) == 0) {
+                        ret = bind(_listen_fd, (struct sockaddr *)&listen_sockaddr, sizeof(listen_sockaddr));
+                    }
+                }
+            }
+        }
+        if (ret == -1) {
+            fprintf(stderr, "bind failed on Unix domain socket %s - %s\n", path, strerror(errno));
+            exit(1);
+        }
+        SocketAPM_native::register_unix_path(_listen_fd, path);
+
+        if (listen(_listen_fd, 5) == -1) {
+            fprintf(stderr, "listen failed - %s\n", strerror(errno));
+            exit(1);
+        }
+
+        fprintf(stderr, "SERIAL%u on Unix domain socket %s\n", _portNumber, path);
+        fflush(stdout);
+    }
+
+    if (wait_for_connection) {
+        fprintf(stdout, "Waiting for connection ....\n");
+        fflush(stdout);
+        _fd = accept(_listen_fd, nullptr, nullptr);
+        if (_fd == -1) {
+            fprintf(stderr, "accept() error - %s", strerror(errno));
+            exit(1);
+        }
+        if (fcntl(_fd, F_SETFD, FD_CLOEXEC) == -1) {
+            fprintf(stderr, "fcntl failed on setting FD_CLOEXEC - %s\n", strerror(errno));
+            exit(1);
+        }
+        _connected = true;
+        fprintf(stdout, "Connection on Unix domain socket for SERIAL%u\n", _portNumber);
+    }
+}
+
+
+/*
   start a TCP client connection for the serial port. 
  */
 void UARTDriver::_tcp_start_client(const char *address, uint16_t port)
@@ -433,7 +601,12 @@ void UARTDriver::_tcp_start_client(const char *address, uint16_t port)
 
     constexpr auto one=1;
     int ret;
-    for (int attempt = 0; attempt < 3; ++attempt) {
+    // Retry for up to 30 seconds.  Companion processes (e.g. AP_Periph
+    // connecting to an ArduPlane SITL TCP listener for a PPP link) can be
+    // launched ahead of the peer's socket, so a few seconds of grace is
+    // not enough when the peer is also rebuilding.
+    constexpr uint8_t max_attempts = 30;
+    for (uint8_t attempt = 0; attempt < max_attempts; ++attempt) {
         _fd = socket(AF_INET, SOCK_STREAM, 0);
         if (_fd == -1) {
             fprintf(stderr, "socket failed - %s\n", strerror(errno));
@@ -512,6 +685,7 @@ void UARTDriver::_udp_start_client(const char *address, uint16_t port)
         fprintf(stderr, "fcntl failed on setting FD_CLOEXEC - %s\n", strerror(errno));
         exit(1);
     }
+    fcntl(_fd, F_SETFL, fcntl(_fd, F_GETFL, 0) | O_NONBLOCK);
 
     // try to setup for broadcast, this may fail if insufficient privileges
     int one = 1;
@@ -564,6 +738,7 @@ void UARTDriver::_udp_start_multicast(const char *address, uint16_t port)
         fprintf(stderr, "fcntl failed on setting FD_CLOEXEC - %s\n", strerror(errno));
         exit(1);
     }
+    fcntl(_mc_fd, F_SETFL, fcntl(_mc_fd, F_GETFL, 0) | O_NONBLOCK);
     int one = 1;
     if (setsockopt(_mc_fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one)) == -1) {
         fprintf(stderr, "setsockopt failed: %s\n", strerror(errno));
@@ -589,9 +764,15 @@ void UARTDriver::_udp_start_multicast(const char *address, uint16_t port)
         exit(1);
     }
 
+    // pin to one interface when SITL_MULTICAST_IF_ADDR is set (see
+    // SITL_Multicast.h). CAN_Multicast/SITL_Periph_State/the sim-state
+    // broadcast already do this; this UDP MAVLink mcast link
+    // (--serial5=mcast: etc) did not.
+    const uint32_t mcast_if_addr = sitl_multicast_interface_address();
+
     struct ip_mreq mreq {};
     mreq.imr_multiaddr.s_addr = inet_addr(address);
-    mreq.imr_interface.s_addr = htonl(INADDR_ANY);
+    mreq.imr_interface.s_addr = mcast_if_addr;
 
     ret = setsockopt(_mc_fd, IPPROTO_IP, IP_ADD_MEMBERSHIP, &mreq, sizeof(mreq));
     if (ret == -1) {
@@ -603,6 +784,18 @@ void UARTDriver::_udp_start_multicast(const char *address, uint16_t port)
 
     // now start the outgoing connection as an ordinary UDP connection
     _udp_start_client(address, port);
+
+    if (mcast_if_addr != 0) {
+        // also send on that interface; without this the routing table
+        // chooses for the outgoing side too
+        struct in_addr ifaddr {};
+        ifaddr.s_addr = mcast_if_addr;
+        if (setsockopt(_fd, IPPROTO_IP, IP_MULTICAST_IF, &ifaddr, sizeof(ifaddr)) == -1) {
+            fprintf(stderr, "multicast IP_MULTICAST_IF failed on port %u - %s\n",
+                    (unsigned)port, strerror(errno));
+            exit(1);
+        }
+    }
 }
 
 
@@ -643,7 +836,7 @@ void UARTDriver::_uart_start_connection(void)
     t.c_oflag &= ~(OPOST | ONLCR);
     t.c_lflag &= ~(ISIG | ICANON | IEXTEN | ECHO | ECHOE | ECHOK | ECHOCTL | ECHOKE);
     t.c_cc[VMIN] = 0;
-    if (_sitlState->use_rtscts()) {
+    if (_flow_control != FLOW_CONTROL_DISABLE) {
         t.c_cflag |= CRTSCTS;
     }
     tcsetattr(_fd, TCSANOW, &t);
@@ -670,10 +863,25 @@ void UARTDriver::_check_connection(void)
         _fd = accept(_listen_fd, nullptr, nullptr);
         if (_fd != -1) {
             int one = 1;
-            _connected = true;
-            setsockopt(_fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+            if (!_is_unix_socket) {
+                setsockopt(_fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+            }
             setsockopt(_fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
-            fcntl(_fd, F_SETFD, FD_CLOEXEC);
+            if (fcntl(_fd, F_SETFD, FD_CLOEXEC) == -1) {
+                fprintf(stderr, "fcntl failed on setting FD_CLOEXEC - %s\n", strerror(errno));
+                close(_fd);
+                _fd = -1;
+                return;
+            }
+            {
+                // a new client must not receive the backlog queued for the
+                // previous one. While we are disconnected txspace() returns
+                // 0, so new writes are refused, and the code that writes
+                // to or sends from the buffer holds write_mtx
+                WITH_SEMAPHORE(write_mtx);
+                _writebuffer.clear();
+            }
+            _connected = true;
             fprintf(stdout, "New connection on SERIAL%u\n", _portNumber);
         }
     }
@@ -705,11 +913,6 @@ bool UARTDriver::_select_check(int fd)
     return false;
 }
 
-void UARTDriver::_set_nonblocking(int fd)
-{
-    unsigned v = fcntl(fd, F_GETFL, 0);
-    fcntl(fd, F_SETFL, v | O_NONBLOCK);
-}
 
 bool UARTDriver::set_unbuffered_writes(bool on) {
     if (_fd == -1) {
@@ -792,9 +995,9 @@ uint16_t UARTDriver::read_from_async_csv(uint8_t *buffer, uint16_t space)
                         break;
                     }
                     if (!hex_twochars_to_uint8((const char*)&logic_async_csv.term[2], logic_async_csv.loaded_data.b)) {
-                        // invalid character
-                        retcode = AP_CSVReader::RetCode::ERROR;
-                        return 0;
+                        // invalid character; panic as we do for other
+                        // malformed-CSV cases rather than silently stopping
+                        AP_HAL::panic("Malformed CSV?");
                     }
                     break;
                 case 2:  // error
@@ -829,18 +1032,24 @@ uint16_t UARTDriver::read_from_async_csv(uint8_t *buffer, uint16_t space)
     return i;
 }
 
-void UARTDriver::handle_writing_from_writebuffer_to_device()
+void UARTDriver::handle_writing_from_writebuffer_to_device(bool ignore_baudlimit)
 {
+#if HAL_SITL_WASM_ENABLED
+    if (_wasm) {
+        return;
+    }
+#endif
+
     WITH_SEMAPHORE(write_mtx);
     if (!_connected) {
         _check_reconnect();
         return;
     }
-    ssize_t nwritten;
+    ssize_t nwritten = 0;
     uint32_t max_bytes = 10000;
 #if !defined(HAL_BUILD_AP_PERIPH)
     SITL::SIM *_sitl = AP::sitl();
-    if (_sitl && _sitl->telem_baudlimit_enable) {
+    if (_sitl && _sitl->telem_baudlimit_enable && !ignore_baudlimit) {
         // limit byte rate to configured baudrate
         // Byte rate is bit rate divided by 10. 8 bits of data + start/stop bits
         max_bytes = baud_limits.write.max_bytes(float(_uart_baudrate) * 0.1);
@@ -875,11 +1084,41 @@ void UARTDriver::handle_writing_from_writebuffer_to_device()
             if (_sim_serial_device != nullptr) {
                 nwritten = _sim_serial_device->write_to_device((const char*)readptr, navail);
             } else if (!_use_send_recv) {
-                nwritten = ::write(_fd, readptr, navail);
-                if (nwritten == -1 && errno != EAGAIN && _uart_path) {
-                    close(_fd);
-                    _fd = -1;
-                    _connected = false;
+                // For ENABLE/AUTO modes on a real UART, check CTS via ioctl
+                // before writing. This provides reliable flow control on
+                // platforms where kernel CRTSCTS may not work (e.g. macOS
+                // with USB-serial adapters).
+                bool cts_blocked = false;
+                if (_flow_control != FLOW_CONTROL_DISABLE) {
+                    int modem_bits = 0;
+                    if (ioctl(_fd, TIOCMGET, &modem_bits) == 0 &&
+                        !(modem_bits & TIOCM_CTS)) {
+                        // CTS deasserted - remote end asked us to stop sending
+                        cts_blocked = true;
+                    }
+                }
+                if (!cts_blocked) {
+                    nwritten = ::write(_fd, readptr, navail);
+                    if (nwritten == -1 && errno != EAGAIN && _uart_path) {
+                        close(_fd);
+                        _fd = -1;
+                        _connected = false;
+                    }
+                }
+                // AUTO flow control detection: mirror ChibiOS 500ms timeout logic
+                if (_flow_control == FLOW_CONTROL_AUTO && _uart_path) {
+                    if (_auto_flow_start_ms == 0) {
+                        _auto_flow_start_ms = AP_HAL::millis();
+                    }
+                    if (nwritten > 0 && !_auto_flow_detected) {
+                        // first successful write - CTS active
+                        ::printf("SERIAL%u: hardware flow control enabled\n", _portNumber);
+                        _auto_flow_detected = true;
+                    } else if (!_auto_flow_detected && AP_HAL::millis() - _auto_flow_start_ms > 500U) {
+                        // CTS never seen since AUTO was set - actually disable
+                        ::printf("SERIAL%u: hardware flow control not detected, disabled\n", _portNumber);
+                        _set_flow_control(FLOW_CONTROL_DISABLE);
+                    }
                 }
             } else {
                 nwritten = send(_fd, readptr, navail, MSG_DONTWAIT);
@@ -894,6 +1133,12 @@ void UARTDriver::handle_writing_from_writebuffer_to_device()
 
 void UARTDriver::handle_reading_from_device_to_readbuffer()
 {
+#if HAL_SITL_WASM_ENABLED
+    if (_wasm) {
+        return;
+    }
+#endif
+
     if (!_connected) {
         _check_reconnect();
         return;
@@ -1018,6 +1263,11 @@ uint64_t UARTDriver::receive_time_constraint_us(uint16_t nbytes)
 
 ssize_t UARTDriver::get_system_outqueue_length() const
 {
+#if HAL_SITL_WASM_ENABLED
+    if (_wasm) {
+        return 0;
+    }
+#endif
     if (!_connected) {
         return 0;
     }
@@ -1036,6 +1286,74 @@ ssize_t UARTDriver::get_system_outqueue_length() const
 #endif
 }
 
+/*
+  called by HAL_SITL::actually_reboot() just before exec(). exec()
+  closes every socket, so anything still in our write buffer is lost,
+  and if unread input is waiting when a TCP socket closes the kernel
+  sends a reset and discards what it had queued for the peer, such as
+  the COMMAND_ACK for the reboot.
+
+  Push the write buffer out ignoring the baud-rate limit, read and drop
+  any input, and wait for the socket queue to empty. Simulated time is
+  irrelevant now, so wait in wall-clock time, and give up once nothing
+  has moved for timeout_ms (a peer that has stopped reading), or at
+  deadline_ms (SITL_State_Common::wall_millis()) whatever happens
+ */
+void UARTDriver::drain_before_exec(uint32_t timeout_ms, uint64_t deadline_ms)
+{
+#if HAL_SITL_WASM_ENABLED
+    if (_wasm) {
+        return;
+    }
+#endif
+    uint64_t last_progress_ms = SITL_State_Common::wall_millis();
+    uint32_t last_buffered = UINT32_MAX;
+    ssize_t last_queued = SSIZE_MAX;
+    bool peer_closed = false;
+    while (_connected) {
+        handle_writing_from_writebuffer_to_device(true);
+        if (_use_send_recv && !_is_udp && _fd != -1 && !peer_closed) {
+            // capped, as a peer sending at full rate may never let recv()
+            // run dry
+            uint8_t discard[512];
+            ssize_t n = -1;
+            for (uint8_t i = 0; i < 64 && (n = recv(_fd, discard, sizeof(discard), MSG_DONTWAIT)) > 0; i++) {
+            }
+            // the peer has closed its side but may still read: stop
+            // reading, keep sending until done or timed out
+            peer_closed = (n == 0);
+        }
+        const uint32_t buffered = _writebuffer.available();
+        const ssize_t queued = get_system_outqueue_length();
+        if (buffered == 0 && queued == 0) {
+            return;
+        }
+        // a fall in either counts as progress: on a Unix socket TIOCOUTQ
+        // counts the kernel's allocation per write, so it can rise while
+        // data is moving
+        const uint64_t now_ms = SITL_State_Common::wall_millis();
+        if (now_ms >= deadline_ms) {
+            return;
+        }
+        if (buffered < last_buffered || queued < last_queued) {
+            last_progress_ms = now_ms;
+        } else if (now_ms - last_progress_ms >= timeout_ms) {
+            return;
+        }
+        last_buffered = buffered;
+        last_queued = queued;
+        usleep(1000);
+    }
+}
+
+ssize_t UARTDriver::get_system_outqueue_limit() const
+{
+    // AF_UNIX TIOCOUTQ includes per-write kernel accounting and data already
+    // delivered to the peer. Allow enough room for several full UART writes
+    // before applying the anti-lag throttle, while retaining the TCP limit.
+    return _is_unix_socket ? 65536 : 1024;
+}
+
 uint32_t UARTDriver::bw_in_bytes_per_second() const
 {
     // if connected, assume at least a 10/100Mbps connection if not limited
@@ -1047,6 +1365,70 @@ uint32_t UARTDriver::bw_in_bytes_per_second() const
     const uint32_t bitrate = (_connected && !baud_limit) ? 10E6 : _uart_baudrate;
     return bitrate/10; // convert bits to bytes minus overhead
 };
+
+#if HAL_SITL_WASM_ENABLED
+size_t UARTDriver::wasm_write(const uint8_t *buf, size_t len)
+{
+    if (!_wasm) {
+        return 0;
+    }
+    const size_t written = _readbuffer.write(buf, len);
+    if (written > 0) {
+        _receive_timestamp = AP_HAL::micros64();
+    }
+    return written;
+}
+
+size_t UARTDriver::wasm_read(uint8_t *buf, size_t max_len)
+{
+    return _wasm ? _writebuffer.read(buf, max_len) : 0;
+}
+
+size_t UARTDriver::wasm_read_available() const
+{
+    return _wasm ? _writebuffer.available() : 0;
+}
+
+static UARTDriver *wasm_serial(uint32_t serial_num)
+{
+    if (serial_num >= AP_HAL::HAL::num_serial) {
+        return nullptr;
+    }
+    return static_cast<UARTDriver *>(AP_HAL::get_HAL_mutable().serial(serial_num));
+}
+
+extern "C" {
+
+EMSCRIPTEN_KEEPALIVE size_t ardupilot_serial_write(uint32_t serial_num, const uint8_t *buf, size_t len)
+{
+    UARTDriver *uart = wasm_serial(serial_num);
+    return uart == nullptr ? 0 : uart->wasm_write(buf, len);
+}
+
+EMSCRIPTEN_KEEPALIVE size_t ardupilot_serial_read(uint32_t serial_num, uint8_t *buf, size_t max_len)
+{
+    UARTDriver *uart = wasm_serial(serial_num);
+    return uart == nullptr ? 0 : uart->wasm_read(buf, max_len);
+}
+
+EMSCRIPTEN_KEEPALIVE size_t ardupilot_serial_read_available(uint32_t serial_num)
+{
+    UARTDriver *uart = wasm_serial(serial_num);
+    return uart == nullptr ? 0 : uart->wasm_read_available();
+}
+
+EMSCRIPTEN_KEEPALIVE void *ardupilot_malloc(size_t size)
+{
+    return malloc(size);
+}
+
+EMSCRIPTEN_KEEPALIVE void ardupilot_free(void *ptr)
+{
+    free(ptr);
+}
+
+} // extern "C"
+#endif
 
 #if HAL_UART_STATS_ENABLED
 // request information on uart I/O for @SYS/uarts.txt for this uart
@@ -1066,4 +1448,3 @@ void UARTDriver::uart_info(ExpandingString &str, StatsTracker &stats, const uint
 #endif
 
 #endif // CONFIG_HAL_BOARD
-

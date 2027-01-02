@@ -22,6 +22,11 @@
 
 #if !defined(HAL_DEBUG_BUILD) || !HAL_DEBUG_BUILD
     #pragma GCC optimize("O2")
+    #ifdef __NO_MATH_ERRNO__
+        // GCC 10 drops the build's -fno-math-errno at the pragma above and
+        // then will not inline helpers defined before it, such as sq()
+        #pragma GCC optimize("no-math-errno")
+    #endif
 #endif
 
 #include "AP_NavEKF3_feature.h"
@@ -31,7 +36,7 @@
 #include <AP_NavEKF/AP_NavEKF_core_common.h>
 #include <AP_NavEKF/AP_NavEKF_Source.h>
 #include <AP_NavEKF/EKF_Buffer.h>
-#include <AP_InertialSensor/AP_InertialSensor.h>
+#include <AP_InertialSensor/AP_InertialSensor_config.h>
 #include <AP_RangeFinder/AP_RangeFinder.h>
 
 #include "AP_NavEKF/EKFGSF_yaw.h"
@@ -47,9 +52,6 @@
 #define MASK_GPS_HORIZ_SPD  (1<<7)
 
 #define earthRate 0.000072921f // earth rotation rate (rad/sec)
-
-// maximum allowed gyro bias (rad/sec)
-#define GYRO_BIAS_LIMIT 0.5f
 
 // initial accel bias uncertainty as a fraction of the state limit
 #define ACCEL_BIAS_LIM_SCALER 0.2f
@@ -73,6 +75,9 @@
 
 // number of seconds a request to reset the yaw to the GSF estimate is active before it times out
 #define YAW_RESET_TO_GSF_TIMEOUT_MS 5000
+
+// age at which a terrain altitude from the database is no longer used
+#define TERRAIN_SRTM_ALT_TIMEOUT_MS 5000
 
 // accuracy threshold applied to GSF yaw estimate use
 #define GSF_YAW_ACCURACY_THRESHOLD_DEG 15.0f
@@ -201,11 +206,11 @@ public:
     // returns true if wind state estimation is active
     bool getWind(Vector3f &wind) const;
 
-    // return earth magnetic field estimates in measurement units / 1000
+    // return the earth magnetic field estimate in the NED frame (milligauss)
     void getMagNED(Vector3f &magNED) const;
 
-    // return body magnetic field estimates in measurement units / 1000
-    void getMagXYZ(Vector3f &magXYZ) const;
+    // return the mag bias estimate in the body frame (milligauss)
+    void getMagBias(Vector3f &magBias) const;
 
     // return the index for the active sensors
     uint8_t getActiveAirspeed() const;
@@ -215,7 +220,7 @@ public:
     bool getMagOffsets(uint8_t mag_idx, Vector3f &magOffsets) const;
 
     // Return the last calculated latitude, longitude and height in WGS-84
-    // If a calculated location isn't available, return a raw GPS measurement
+    // If a calculated location isn't available and position source is GPS, return a raw GPS measurement
     // The status will return true if a calculation or raw measurement is available
     // The getFilterStatus() function provides a more detailed description of data health and must be checked if data is to be used for flight control
     bool getLLH(Location &loc) const;
@@ -241,12 +246,6 @@ public:
     // return estimated height above ground level
     // return false if ground height is not being estimated.
     bool getHAGL(float &HAGL) const;
-
-    // return the Euler roll, pitch and yaw angle in radians
-    void getEulerAngles(Vector3f &eulers) const;
-
-    // return the transformation matrix from XYZ (body) to NED axes
-    void getRotationBodyToNED(Matrix3f &mat) const;
 
     // return the quaternions defining the rotation from NED to XYZ (body) axes
     void getQuaternion(Quaternion &quat) const;
@@ -283,7 +282,8 @@ public:
     // msecFlowMeas is the scheduler time in msec when the optical flow data was received from the sensor.
     // posOffset is the XYZ flow sensor position in the body frame in m
     // heightOverride is the fixed height of the sensor above ground in m, when on rover vehicles. 0 if not used
-    void writeOptFlowMeas(const uint8_t rawFlowQuality, const Vector2f &rawFlowRates, const Vector2f &rawGyroRates, const uint32_t msecFlowMeas, const Vector3f &posOffset, float heightOverride);
+    // altMin is the altitude above terrain in m below which the sensor cannot focus. 0 if not used
+    void writeOptFlowMeas(const uint8_t rawFlowQuality, const Vector2f &rawFlowRates, const Vector2f &rawGyroRates, const uint32_t msecFlowMeas, const Vector3f &posOffset, float heightOverride, float altMin);
 
     // retrieve latest corrected optical flow samples (used for calibration)
     bool getOptFlowSample(uint32_t& timeStamp_ms, Vector2f& flowRate, Vector2f& bodyRate, Vector2f& losPred) const;
@@ -333,8 +333,10 @@ public:
      * all measurement lag and transmission delays.
      * type: An integer specifying Euler rotation order used to define the yaw angle.
      * type = 1 specifies a 312 (ZXY) rotation order, type = 2 specifies a 321 (ZYX) rotation order.
+     * antOffset: body-frame antenna offset the yaw angle was calculated from assuming the vehicle was
+     * level, zero (the default) when the measurement does not require attitude correction (m)
     */
-    void writeEulerYawAngle(float yawAngle, float yawAngleErr, uint32_t timeStamp_ms, uint8_t type);
+    void writeEulerYawAngle(float yawAngle, float yawAngleErr, uint32_t timeStamp_ms, uint8_t type, const Vector3f &antOffset=Vector3f());
 
     /*
     * Write position and quaternion data from an external navigation system
@@ -396,29 +398,22 @@ public:
     */
     void getFilterStatus(nav_filter_status &status) const;
 
-    // send an EKF_STATUS_REPORT message to GCS
-    void send_status_report(class GCS_MAVLINK &link) const;
+    // return a terrain altitude variance
+    bool getTerrainAltVariance(float &terrain_alt_variance) const;
 
     // provides the height limit to be observed by the control loops
     // returns false if no height limiting is required
     // this is needed to ensure the vehicle does not fly too high when using optical flow navigation
     bool getHeightControlLimit(float &height) const;
 
-    // return the amount of yaw angle change due to the last yaw angle reset in radians
-    // returns the time of the last yaw angle reset or 0 if no reset has ever occurred
-    uint32_t getLastYawResetAngle(float &yawAng) const;
+    // return the number of yaw resets performed by this core
+    uint16_t getYawResetCount(void) const { return yawResetCount; }
 
-    // return the amount of NE position change due to the last position reset in metres
-    // returns the time of the last reset or 0 if no reset has ever occurred
-    uint32_t getLastPosNorthEastReset(Vector2f &pos) const;
+    // return the number of NE position resets performed by this core
+    uint16_t getPosNorthEastResetCount(void) const { return posNEResetCount; }
 
-    // return the amount of D position change due to the last position reset in metres
-    // returns the time of the last reset or 0 if no reset has ever occurred
-    uint32_t getLastPosDownReset(float &posD) const;
-
-    // return the amount of NE velocity change due to the last velocity reset in metres/sec
-    // returns the time of the last reset or 0 if no reset has ever occurred
-    uint32_t getLastVelNorthEastReset(Vector2f &vel) const;
+    // return the number of D position resets performed by this core
+    uint16_t getPosDownResetCount(void) const { return posDResetCount; }
 
     // report any reason for why the backend is refusing to initialise
     const char *prearm_failure_reason(void) const;
@@ -441,13 +436,15 @@ public:
         // 5 was EXTERNAL_YAW (do not use)
         // 6 was EXTERNAL_YAW_FALLBACK (do not use)
         GROUND_AND_INFLIGHT = 7,
+        AFTER_FIRST_CLIMB_OR_DESCENT = 8,
     };
 
     // magnetometer fusion selections
     enum class MagFuseSel {
         NOT_FUSING = 0,
         FUSE_YAW = 1,
-        FUSE_MAG = 2
+        FUSE_MAG = 2,
+        FUSE_MAG_ANCHORED = 3
     };
 
     // are we using (aka fusing) a non-compass yaw?
@@ -488,7 +485,13 @@ public:
     // failure message
     // requires_position should be true if horizontal position configuration should be checked
     bool pre_arm_check(bool requires_position, char *failure_msg, uint8_t failure_msg_len) const;
-    
+
+    // clear the statesInitialised status which allows a reset and bootstrap alignment
+    void clearStatesInitialised(void) { statesInitialised = false; }
+
+    // return true if states have been initialised by a bootstrap alignment
+    bool isStatesInitialised(void) const { return statesInitialised; }
+
 private:
     EKFGSF_yaw *yawEstimator;
     AP_DAL &dal;
@@ -577,8 +580,8 @@ private:
         Vector3F    position;       // position of IMU in local NED earth frame (m)     7..9
         Vector3F    gyro_bias;      // body frame delta angle IMU bias vector (rad)     10..12
         Vector3F    accel_bias;     // body frame delta velocity IMU bias vector (m/sec) 13..15
-        Vector3F    earth_magfield; // earth frame magnetic field vector (Gauss)         16..18
-        Vector3F    body_magfield;  // body frame magnetic field vector (Gauss)          19..21
+        Vector3F    earth_magfield; // earth's magnetic field in the NED earth frame (Gauss) 16..18
+        Vector3F    mag_bias;       // vehicle magnetic interference and compass offset error in the body frame (Gauss) 19..21
         Vector2F    wind_vel;       // horizontal North East wind velocity vector in local NED earth frame (m/sec) 22..23
     };
 
@@ -644,6 +647,7 @@ private:
         Vector3F    bodyRadXYZ;     // body frame XYZ axis angular rates averaged across the optical flow measurement interval (rad/sec)
         Vector3F    body_offset;    // XYZ position of the optical flow sensor in body frame (m)
         float       heightOverride; // The fixed height of the sensor above ground in m, when on rover vehicles. 0 if not used
+        float       altMin;         // The altitude above terrain in m below which the sensor cannot focus. 0 if not used
     };
 
     struct vel_odm_elements : EKF_obs_element_t {
@@ -670,6 +674,10 @@ private:
         ftype         yawAng;         // yaw angle measurement (rad)
         ftype         yawAngErr;      // yaw angle 1SD measurement accuracy (rad)
         rotationOrder order;          // type specifiying Euler rotation order used, 0 = 321 (ZYX), 1 = 312 (ZXY)
+#if EK3_FEATURE_MOVING_BASELINE
+        Vector3F      antOffset;      // body-frame antenna offset the yaw measurement was calculated from assuming the
+                                      // vehicle was level, zero when the measurement does not require attitude correction (m)
+#endif
     };
 
     struct ext_nav_elements : EKF_obs_element_t {
@@ -730,11 +738,13 @@ private:
     // used to perform a reset of the quaternion state covariances only. Set to null for normal operation.
     void CovariancePrediction(Vector3F *rotVarVecPtr);
 
-    // force symmetry on the state covariance matrix
-    void ForceSymmetry();
-
     // constrain variances (diagonal terms) in the state covariance matrix
     void ConstrainVariances();
+
+    // actually do fusion to update statesArray from Kfusion and P from KHP.
+    // returns true and skips fusion if variances would be driven negative.
+    // force skips this negative check; passing true is probably a bug!
+    bool FinishFusion(ftype innov, bool force = false);
 
     // constrain states
     void ConstrainStates();
@@ -768,11 +778,8 @@ private:
     // fuse synthetic sideslip measurement of zero
     void FuseSideslip();
 
-    // zero specified range of rows in the state covariance matrix
-    void zeroRows(Matrix24 &covMat, uint8_t first, uint8_t last);
-
-    // zero specified range of columns in the state covariance matrix
-    void zeroCols(Matrix24 &covMat, uint8_t first, uint8_t last);
+    // zero specified state variances and covariances (row and column) in state covariance matrix
+    void zeroStatesVarCov(uint8_t first, uint8_t last);
 
     // Reset the stored output history to current data
     void StoreOutputReset(void);
@@ -854,6 +861,21 @@ private:
     // align the yaw angle for the quaternion states to the given yaw angle which should be at the fusion horizon
     void alignYawAngle(const yaw_elements &yawAngData);
 
+    // build the body-to-earth rotation matrix at the current state attitude with yaw
+    // set to zero, using the given Euler rotation order. Optionally returns the yaw
+    // angle removed. Returns false if the rotation order is not supported
+    bool buildTbnZeroYaw(rotationOrder order, Matrix3F &Tbn, ftype *yawAng=nullptr) const;
+
+#if EK3_FEATURE_MOVING_BASELINE
+    // correct a yaw measurement calculated from a moving baseline antenna offset for
+    // vehicle attitude using this core's attitude estimate at the fusion time horizon,
+    // inflating yawAngErr by the attitude uncertainty the correction introduces.
+    // returns false when the baseline is too close to vertical at the estimated
+    // attitude for the measurement to contain usable yaw information, or when the
+    // rotation order is not supported
+    bool correctGPSYawForAntennaOffset(yaw_elements &yawAngData) const;
+#endif // EK3_FEATURE_MOVING_BASELINE
+
     // update mag field states and associated variances using magnetomer and declination data
     void resetMagFieldStates();
 
@@ -907,9 +929,6 @@ private:
     // return true if the filter to be ready to use external nav data
     bool readyToUseExtNav(void) const;
 
-    // return true if we should use the range finder sensor
-    bool useRngFinder(void) const;
-
 #if EK3_FEATURE_OPTFLOW_FUSION
     // determine when to perform fusion of optical flow measurements
     void SelectFlowFusion();
@@ -919,7 +938,12 @@ private:
     void SelectBodyOdomFusion();
 
     // Estimate terrain offset using a single state EKF
-    void EstimateTerrainOffset(const of_elements &ofDataDelayed);
+    void EstimateTerrainOffset(const of_elements &ofDataDelayed, bool flowDataToFuse);
+
+#if EK3_FEATURE_OPTFLOW_AGL_KF
+    // Update the 2-state IMU-aided AGL Kalman filter (height + vertical velocity above ground)
+    void UpdateAglKf();
+#endif
 
 #if EK3_FEATURE_OPTFLOW_FUSION
     // fuse optical flow measurements into the main filter
@@ -950,16 +974,15 @@ private:
     // Control reset of yaw and magnetic field states
     void controlMagYawReset();
 
-    // set the latitude and longitude and height used to set the NED origin
-    // All NED positions calculated by the filter will be relative to this location
-    // returns false if the origin has already been set
-    bool setOrigin(const Location &loc);
-
     // Assess GPS data quality and set gpsGoodToAlign
     void calcGpsGoodToAlign(void);
 
     // set the class variable true if the delta angle bias variances are sufficiently small
     void checkGyroCalStatus(void);
+
+    // return true if GPS, compass or external nav yaw has been fused within the last 5 seconds. Optical
+    // flow must not learn the Z gyro bias without one, or it absorbs a flow error as a phantom bias
+    bool recentYawFusion(void) const;
 
     // update inflight calculaton that determines if GPS data is good enough for reliable navigation
     void calcGpsGoodForFlight(void);
@@ -1002,9 +1025,6 @@ private:
 
     // Select height data to be fused from the available baro, range finder and GPS sources
     void selectHeightForFusion();
-
-    // zero attitude state covariances, but preserve variances
-    void zeroAttCovOnly();
 
     // record all requested yaw resets completed
     void recordYawResetsCompleted();
@@ -1093,12 +1113,30 @@ private:
     uint32_t vertVelVarClipCounter; // counter used to control reset of vertical velocity variance following collapse against the lower limit
 
     ftype gpsNoiseScaler;           // Used to scale the  GPS measurement noise and consistency gates to compensate for operation with small satellite counts
-    Matrix24 P;                     // covariance matrix
+    Matrix24 Pmut;                  // covariance matrix, must remain symmetric and positive semi-definite
     EKF_IMU_buffer_t<imu_elements> storedIMU;      // IMU data buffer
     EKF_obs_buffer_t<gps_elements> storedGPS;      // GPS data buffer
     EKF_obs_buffer_t<mag_elements> storedMag;      // Magnetometer data buffer
     EKF_obs_buffer_t<baro_elements> storedBaro;    // Baro data buffer
-    EKF_obs_buffer_t<tas_elements> storedTAS;      // TAS data buffer
+
+    // true airspeed fusion
+    class AirspeedFusion {
+    public:
+        void InitialiseVariables(uint32_t now_ms);
+
+        EKF_obs_buffer_t<tas_elements> stored;      // TAS data buffer
+        tas_elements dataNew;           // TAS data at the current time horizon
+        tas_elements dataDelayed;       // TAS data at the fusion time horizon
+        bool dataToFuse;                // true when new airspeed data is waiting to be fused
+        ftype innov;                    // innovation output from fusion of airspeed measurements
+        ftype varInnov;                 // innovation variance output from fusion of airspeed measurements
+        ftype testRatio;                // sum of squares of true airspeed innovation divided by fail threshold
+        uint32_t prevStepTime_ms;       // time stamp of last TAS fusion step
+        uint32_t lastPassTime_ms;       // time stamp when airspeed measurement last passed innovation consistency check (msec)
+        uint32_t lastFailTime_ms;       // time stamp when airspeed measurement last failed innovation consistency check (msec)
+        uint32_t receivedTime_ms;       // time last TAS data was received (msec)
+    } tas;
+
 #if EK3_FEATURE_RANGEFINDER_MEASUREMENTS
     EKF_obs_buffer_t<range_elements> storedRange;  // Range finder data buffer
 #endif
@@ -1126,13 +1164,10 @@ private:
     bool fuseHgtData;               // this boolean causes the hgtMea measurements to be fused
     Vector3F innovMag;              // innovation output from fusion of X,Y,Z compass measurements
     Vector3F varInnovMag;           // innovation variance output from fusion of X,Y,Z compass measurements
-    ftype innovVtas;                // innovation output from fusion of airspeed measurements
-    ftype varInnovVtas;             // innovation variance output from fusion of airspeed measurements
     ftype defaultAirSpeed;          // default equivalent airspeed in m/s to be used if the measurement is unavailable. Do not use if not positive.
     ftype defaultAirSpeedVariance;  // default equivalent airspeed variance in (m/s)**2 to be used when defaultAirSpeed is specified. 
     bool magFusePerformed;          // boolean set to true when magnetometer fusion has been perfomred in that time step
     MagCal effectiveMagCal;         // the actual mag calibration being used as the default
-    uint32_t prevTasStep_ms;        // time stamp of last TAS fusion step
     uint32_t prevBetaDragStep_ms;   // time stamp of last synthetic sideslip fusion step
     ftype innovBeta;                // synthetic sideslip innovation (rad)
     uint32_t lastMagUpdate_us;      // last time compass was updated in usec
@@ -1140,17 +1175,15 @@ private:
     Vector3F velDotNED;             // rate of change of velocity in NED frame
     Vector3F velDotNEDfilt;         // low pass filtered velDotNED
     uint32_t imuSampleTime_ms;      // time that the last IMU value was taken
-    bool tasDataToFuse;             // true when new airspeed data is waiting to be fused
     uint32_t lastBaroReceived_ms;   // time last time we received baro height data
     uint16_t hgtRetryTime_ms;       // time allowed without use of height measurements before a height timeout is declared
     uint32_t lastVelPassTime_ms;    // time stamp when GPS velocity measurement last passed innovation consistency check (msec)
     uint32_t lastGpsPosPassTime_ms;    // time stamp when GPS position measurement last passed innovation consistency check (msec)
     uint32_t lastHgtPassTime_ms;    // time stamp when height measurement last passed innovation consistency check (msec)
-    uint32_t lastTasPassTime_ms;    // time stamp when airspeed measurement last passed innovation consistency check (msec)
-    uint32_t lastTasFailTime_ms;    // time stamp when airspeed measurement last failed innovation consistency check (msec)
     uint32_t lastTimeGpsReceived_ms;// last time we received GPS data
     uint32_t timeAtLastAuxEKF_ms;   // last time the auxiliary filter was run to fuse range or optical flow measurements
     uint32_t lastHealthyMagTime_ms; // time the magnetometer was last declared healthy
+    uint32_t last_mag_yaw_fuse_ms;  // time magnetometer data was last fused
     bool allMagSensorsFailed;       // true if all magnetometer sensors have timed out on this flight and we are no longer using magnetometer data
     uint32_t lastSynthYawTime_ms;   // time stamp when yaw observation was last fused (msec)
     uint32_t ekfStartTime_ms;       // time the EKF was started (msec)
@@ -1161,7 +1194,6 @@ private:
     ftype posTestRatio;             // sum of squares of GPS position innovation divided by fail threshold
     ftype hgtTestRatio;             // sum of squares of baro height innovation divided by fail threshold
     Vector3F magTestRatio;          // sum of squares of magnetometer innovations divided by fail threshold
-    ftype tasTestRatio;             // sum of squares of true airspeed innovation divided by fail threshold
     bool inhibitWindStates;         // true when wind states and covariances should not be used
     ftype lastAirspeedEstimate;     // last true airspeed estimate (m/s)
     bool lastAspdEstIsValid;        // true when the last true airspeed estimate is valid (m/s)
@@ -1185,8 +1217,7 @@ private:
     uint32_t lastGpsAidBadTime_ms;  // time in msec gps aiding was last detected to be bad
     ftype posDownAtTakeoff;         // flight vehicle vertical position sampled at transition from on-ground to in-air and used as a reference (m)
     bool useGpsVertVel;             // true if GPS vertical velocity should be used
-    ftype yawResetAngle;            // Change in yaw angle due to last in-flight yaw reset in radians. A positive value means the yaw angle has increased.
-    uint32_t lastYawReset_ms;       // System time at which the last yaw reset occurred. Returned by getLastYawResetAngle
+    uint16_t yawResetCount;         // number of yaw resets performed by this core
     bool tiltAlignComplete;         // true when tilt alignment is complete
     bool yawAlignComplete;          // true when yaw alignment is complete
     uint8_t yawAlignGpsValidCount;  // number of continuous good GPS velocity samples used for in flight yaw alignment
@@ -1200,8 +1231,6 @@ private:
     baro_elements baroDataDelayed;  // Baro data at the fusion time horizon
     range_elements rangeDataNew;    // Range finder data at the current time horizon
     range_elements rangeDataDelayed;// Range finder data at the fusion time horizon
-    tas_elements tasDataNew;        // TAS data at the current time horizon
-    tas_elements tasDataDelayed;    // TAS data at the fusion time horizon
     mag_elements magDataDelayed;    // Magnetometer data at the fusion time horizon
     gps_elements gpsDataNew;        // GPS data at the current time horizon
     gps_elements gpsDataDelayed;    // GPS data at the fusion time horizon
@@ -1213,7 +1242,6 @@ private:
     Vector3F posErrintegral;        // integral of output predictor NED position tracking error (m.sec)
     ftype badImuVelErrIntegral;     // integral of output predictor D velocity tracking error when bad IMU data is detected (m)
     ftype innovYaw;                 // compass yaw angle innovation (rad)
-    uint32_t timeTasReceived_ms;    // time last TAS data was received (msec)
     bool gpsGoodToAlign;            // true when the GPS quality can be used to initialise the navigation system
     uint32_t magYawResetTimer_ms;   // timer in msec used to track how long good magnetometer data is failing innovation consistency checks
     bool consistentMagData;         // true when the magnetometers are passing consistency checks
@@ -1228,12 +1256,10 @@ private:
     bool airDataFusionWindOnly;     // true when  sideslip and airspeed fusion is only allowed to modify the wind states
     Vector3F lastMagOffsets;        // Last magnetometer offsets from COMPASS_ parameters. Used to detect parameter changes.
     bool lastMagOffsetsValid;       // True when lastMagOffsets has been initialized
-    Vector2F posResetNE;            // Change in North/East position due to last in-flight reset in metres. Returned by getLastPosNorthEastReset
-    uint32_t lastPosReset_ms;       // System time at which the last position reset occurred. Returned by getLastPosNorthEastReset
-    Vector2F velResetNE;            // Change in North/East velocity due to last in-flight reset in metres/sec. Returned by getLastVelNorthEastReset
-    uint32_t lastVelReset_ms;       // System time at which the last velocity reset occurred. Returned by getLastVelNorthEastReset
-    ftype posResetD;                // Change in Down position due to last in-flight reset in metres. Returned by getLastPosDowntReset
-    uint32_t lastPosResetD_ms;      // System time at which the last position reset occurred. Returned by getLastPosDownReset
+    Vector2F posResetNE;            // Change in North/East position due to last in-flight reset in metres
+    ftype posResetD;                // Change in Down position due to last in-flight reset in metres
+    uint16_t posNEResetCount;       // number of NE position resets performed by this core
+    uint16_t posDResetCount;        // number of D position resets performed by this core
     ftype yawTestRatio;             // square of magnetometer yaw angle innovation divided by fail threshold
     QuaternionF prevQuatMagReset;    // Quaternion from the last time the magnetic field state reset condition test was performed
     ftype hgtInnovFiltState;        // state used for fitering of the height innovations used for pre-flight checks
@@ -1246,8 +1272,36 @@ private:
     Vector3F delVelCorrected;       // corrected IMU delta velocity vector at the EKF time horizon (m/s)
     bool magFieldLearned;           // true when the magnetic field has been learned
     uint32_t wasLearningCompass_ms; // time when we were last waiting for compass learn to complete
-    Vector3F earthMagFieldVar;      // NED earth mag field variances for last learned field (mGauss^2)
-    Vector3F bodyMagFieldVar;       // XYZ body mag field variances for last learned field (mGauss^2)
+    Vector3F earthMagFieldVar;      // NED earth mag field variances for last learned field (Gauss^2)
+    Vector3F magBiasVar;            // XYZ mag bias variances for last learned field (Gauss^2)
+
+    // LearnedMagField maintains the learned mag bias so it can be saved after landing
+    class LearnedMagField {
+    public:
+        // store the learned mag bias of the given compass and mark it as valid
+        void set(uint8_t idx, const Vector3F &field) {
+            mag_idx = idx;
+            mag_bias = field;
+            valid = true;
+        }
+
+        // retrieve the learned mag bias of the given compass
+        // returns true if the learned field is valid and for this compass, false otherwise
+        bool get(uint8_t idx, Vector3F &field) const {
+            if (!valid || idx != mag_idx) { return false; }
+            field = mag_bias;
+            return true;
+        }
+
+        // clear the learned mag bias and mark it as invalid
+        void clear() { valid = false; }
+
+    private:
+        uint8_t mag_idx;            // index of the compass the learned field is for
+        Vector3F mag_bias;          // learned mag bias in the body frame (Gauss)
+        bool valid;                 // true if the learned mag bias is valid, false otherwise
+    } learnedMagField;
+
     bool delAngBiasLearned;         // true when the gyro bias has been learned
     nav_filter_status filterStatus; // contains the status of various filter outputs
     ftype ekfOriginHgtVar;          // Variance of the EKF WGS-84 origin height estimate (m^2)
@@ -1294,6 +1348,7 @@ private:
     // variables added for optical flow fusion
     EKF_obs_buffer_t<of_elements> storedOF;    // OF data buffer
     bool flowDataValid;             // true while optical flow data is still fresh
+    bool flowRngBelowAltMin;        // true if the range used for fusing optical flow is below the altitude minimum
     Vector2F auxFlowObsInnov;       // optical flow rate innovation from 1-state terrain offset estimator
     uint32_t flowValidMeaTime_ms;   // time stamp from latest valid flow measurement (msec)
     uint32_t rngValidMeaTime_ms;    // time stamp from latest valid range measurement (msec)
@@ -1304,6 +1359,23 @@ private:
     uint32_t flowInnovTime_ms;      // system time that optical flow innovations and variances were recorded (to detect timeouts)
 #if EK3_FEATURE_OPTFLOW_FUSION
     ftype Popt;                     // Optical flow terrain height state covariance (m^2)
+#endif
+
+#if EK3_FEATURE_OPTFLOW_AGL_KF
+    // ---- 2-state AGL Kalman Filter ----
+    // Uses bias-corrected IMU delta-velocity for prediction and downward rangefinder
+    // as measurement, decoupled from the main filter's vertical position state.
+    // State: x = [hgt (m, +up), vel (m/s, +up)]
+    class AglKalmanFilter {
+    public:
+        void InitialiseVariables(ftype initialHgt);
+
+        ftype hgt;                      // AGL height estimate (m, positive up from ground)
+        ftype vel;                      // AGL velocity estimate (m/s, positive = climbing)
+        ftype cov[2][2];                // 2x2 covariance matrix (upper triangle, symmetric)
+        bool  valid;                    // true when RF has been fused within the last 5 s
+        uint32_t lastRngFuseTime_ms;    // timestamp of last successful RF fusion into AGL KF
+    } aglKf;
 #endif
     ftype terrainState;             // terrain position state (m)
     ftype prevPosN;                 // north position at last measurement
@@ -1327,6 +1399,8 @@ private:
     ftype hgtMea;                   // height measurement derived from either baro, gps or range finder data (m)
     bool inhibitGndState;           // true when the terrain position state is to remain constant
     uint32_t prevFlowFuseTime_ms;   // time both flow measurement components passed their innovation consistency checks
+    uint32_t flowWithheld_ms;       // time since the last flow fusion that the tilt check withheld samples for
+    uint32_t flowSampleTime_ms;     // time of the last flow sample, used or not
     Vector2 flowTestRatio;          // square of optical flow innovations divided by fail threshold used by main filter where >1.0 is a fail
     Vector2F auxFlowTestRatio;      // sum of squares of optical flow innovation divided by fail threshold used by 1-state terrain offset estimator
     ftype R_LOS;                    // variance of optical flow rate measurements (rad/sec)^2
@@ -1362,31 +1436,48 @@ private:
 #endif
 
     // body frame odometry fusion
-#if EK3_FEATURE_BODY_ODOM
-    EKF_obs_buffer_t<vel_odm_elements> storedBodyOdm;    // body velocity data buffer
-    vel_odm_elements bodyOdmDataNew;       // Body frame odometry data at the current time horizon
-    vel_odm_elements bodyOdmDataDelayed;  // Body  frame odometry data at the fusion time horizon
-#endif
-    uint32_t lastbodyVelPassTime_ms;    // time stamp when the body velocity measurement last passed innovation consistency checks (msec)
-    Vector3 bodyVelTestRatio;           // Innovation test ratios for body velocity XYZ measurements
-    Vector3 varInnovBodyVel;            // Body velocity XYZ innovation variances (m/sec)^2
-    Vector3 innovBodyVel;               // Body velocity XYZ innovations (m/sec)
-    uint32_t prevBodyVelFuseTime_ms;    // previous time all body velocity measurement components passed their innovation consistency checks (msec)
-    uint32_t bodyOdmMeasTime_ms;        // time body velocity measurements were accepted for input to the data buffer (msec)
-    bool bodyVelFusionDelayed;          // true when body frame velocity fusion has been delayed
-    bool bodyVelFusionActive;           // true when body frame velocity fusion is active
+    class BodyOdomFusion {
+    public:
+        void InitialiseVariables();
 
 #if EK3_FEATURE_BODY_ODOM
-    // wheel sensor fusion
-    EKF_obs_buffer_t<wheel_odm_elements> storedWheelOdm;    // body velocity data buffer
-    wheel_odm_elements wheelOdmDataDelayed;   // Body  frame odometry data at the fusion time horizon
+        EKF_obs_buffer_t<vel_odm_elements> stored;    // body velocity data buffer
+        vel_odm_elements dataNew;       // Body frame odometry data at the current time horizon
+        vel_odm_elements dataDelayed;  // Body  frame odometry data at the fusion time horizon
 #endif
+        uint32_t lastPassTime_ms;    // time stamp when the body velocity measurement last passed innovation consistency checks (msec)
+        Vector3 testRatio;           // Innovation test ratios for body velocity XYZ measurements
+        Vector3 varInnov;            // Body velocity XYZ innovation variances (m/sec)^2
+        Vector3 innov;               // Body velocity XYZ innovations (m/sec)
+        uint32_t prevFuseTime_ms;    // previous time all body velocity measurement components passed their innovation consistency checks (msec)
+        uint32_t measTime_ms;        // time body velocity measurements were accepted for input to the data buffer (msec)
+        bool fusionDelayed;          // true when body frame velocity fusion has been delayed
+        bool fusionActive;           // true when body frame velocity fusion is active
+
+#if EK3_FEATURE_BODY_ODOM
+        // wheel sensor fusion
+        EKF_obs_buffer_t<wheel_odm_elements> storedWheel;    // body velocity data buffer
+        wheel_odm_elements wheelDataDelayed;   // Body  frame odometry data at the fusion time horizon
+#endif
+    } bodyOdm;
 
     // GPS yaw sensor fusion
-    uint32_t yawMeasTime_ms;            // system time GPS yaw angle was last input to the data buffer
-    EKF_obs_buffer_t<yaw_elements> storedYawAng;    // GPS yaw angle buffer
-    yaw_elements yawAngDataNew;         // GPS yaw angle at the current time horizon
-    yaw_elements yawAngDataDelayed;     // GPS yaw angle at the fusion time horizon
+    class GpsYawFusion {
+    public:
+        void InitialiseVariables();
+
+        uint32_t measTime_ms;            // system time GPS yaw angle was last input to the data buffer
+        EKF_obs_buffer_t<yaw_elements> stored;    // GPS yaw angle buffer
+        yaw_elements dataNew;         // GPS yaw angle at the current time horizon
+        yaw_elements dataDelayed;     // GPS yaw angle at the fusion time horizon
+
+        uint32_t lastUseTime_ms; // last time the EKF attempted to use the GPS yaw
+        uint32_t lastFuseTime_ms; // last time the EKF successfully fused the GPS yaw
+        bool magFallbackOk;
+        bool magFallbackActive;
+        uint8_t fallbackGoodCounter;
+    } gpsYaw;
+
     yaw_elements yawAngDataStatic;      // yaw angle (regardless of yaw source) when the vehicle was last on ground and not moving
 
     // Range Beacon Sensor Fusion
@@ -1452,19 +1543,22 @@ private:
     } rngBcn{dal};
 #endif  // if EK3_FEATURE_BEACON_FUSION
 
-#if EK3_FEATURE_DRAG_FUSION
     // drag fusion for multicopter wind estimation
-    EKF_obs_buffer_t<drag_elements> storedDrag;
-    drag_elements dragSampleDelayed;
-    drag_elements dragDownSampled;	    // down sampled from filter prediction rate to observation rate
-    uint8_t dragSampleCount;	        // number of drag specific force samples accumulated at the filter prediction rate
-    ftype dragSampleTimeDelta;	        // time integral across all samples used to form _drag_down_sampled (sec)
-    Vector2F innovDrag;		            // multirotor drag measurement innovation (m/sec**2)
-	Vector2F innovDragVar;	            // multirotor drag measurement innovation variance ((m/sec**2)**2)
-	Vector2F dragTestRatio;		        // drag innovation consistency check ratio
+    class DragFusion {
+    public:
+#if EK3_FEATURE_DRAG_FUSION
+        EKF_obs_buffer_t<drag_elements> stored;
+        drag_elements sampleDelayed;
+        drag_elements downSampled;	    // down sampled from filter prediction rate to observation rate
+        uint8_t sampleCount;	        // number of drag specific force samples accumulated at the filter prediction rate
+        ftype sampleTimeDelta;	        // time integral across all samples used to form _drag_down_sampled (sec)
+        Vector2F innov;		            // multirotor drag measurement innovation (m/sec**2)
+        Vector2F innovVar;	            // multirotor drag measurement innovation variance ((m/sec**2)**2)
+        Vector2F testRatio;		        // drag innovation consistency check ratio
 #endif
-	uint32_t lastDragPassTime_ms;       // system time that drag samples were last successfully fused
-    bool dragFusionEnabled;
+        uint32_t lastPassTime_ms;       // system time that drag samples were last successfully fused
+        bool fusionEnabled;
+    } drag;
 
     // height source selection logic
     AP_NavEKF_Source::SourceZ activeHgtSource;  // active height source
@@ -1503,26 +1597,32 @@ private:
     bool dvelBiasAxisInhibit[3] {};		// true when IMU delta velocity bias states for a specific axis is de-activated
 	Vector3F dvelBiasAxisVarPrev;		// saved delta velocity XYZ bias variances (m/sec)**2
 
-#if EK3_FEATURE_EXTERNAL_NAV
     // external navigation fusion
-    EKF_obs_buffer_t<ext_nav_elements> storedExtNav; // external navigation data buffer
-    ext_nav_elements extNavDataDelayed; // External nav at the fusion time horizon
-    uint32_t extNavMeasTime_ms;         // time external measurements were accepted for input to the data buffer (msec)
-    uint32_t extNavLastPosResetTime_ms; // last time the external nav systen performed a position reset (msec)
-    bool extNavDataToFuse;              // true when there is new external nav data to fuse
-    bool extNavUsedForPos;              // true when the external nav data is being used as a position reference.
-    EKF_obs_buffer_t<ext_nav_vel_elements> storedExtNavVel;    // external navigation velocity data buffer
-    ext_nav_vel_elements extNavVelDelayed;  // external navigation velocity data at the fusion time horizon.  Already corrected for sensor position
-    uint32_t extNavVelMeasTime_ms;      // time external navigation velocity measurements were accepted for input to the data buffer (msec)
-    bool extNavVelToFuse;               // true when there is new external navigation velocity to fuse
-    Vector3F extNavVelInnov;            // external nav velocity innovations
-    Vector3F extNavVelVarInnov;         // external nav velocity innovation variances
-    uint32_t extNavVelInnovTime_ms;     // system time that external nav velocity innovations were recorded (to detect timeouts)
-    EKF_obs_buffer_t<yaw_elements> storedExtNavYawAng;  // external navigation yaw angle buffer
-    yaw_elements extNavYawAngDataDelayed;   // external navigation yaw angle at the fusion time horizon
-    uint32_t last_extnav_yaw_fusion_ms; // system time that external nav yaw was last fused
+    class ExternalNavFusion {
+    public:
+#if EK3_FEATURE_EXTERNAL_NAV
+        void InitialiseVariables();
+
+        EKF_obs_buffer_t<ext_nav_elements> stored; // external navigation data buffer
+        ext_nav_elements dataDelayed;       // External nav at the fusion time horizon
+        uint32_t measTime_ms;               // time external measurements were accepted for input to the data buffer (msec)
+        uint32_t lastPosResetTime_ms;       // last time the external nav systen performed a position reset (msec)
+        bool dataToFuse;                    // true when there is new external nav data to fuse
+        bool usedForPos;                    // true when the external nav data is being used as a position reference.
+        EKF_obs_buffer_t<ext_nav_vel_elements> storedVel;    // external navigation velocity data buffer
+        ext_nav_vel_elements velDelayed;    // external navigation velocity data at the fusion time horizon.  Already corrected for sensor position
+        uint32_t velMeasTime_ms;            // time external navigation velocity measurements were accepted for input to the data buffer (msec)
+        bool velToFuse;                     // true when there is new external navigation velocity to fuse
+        Vector3F velInnov;                  // external nav velocity innovations
+        Vector3F velVarInnov;               // external nav velocity innovation variances
+        uint32_t velInnovTime_ms;           // system time that external nav velocity innovations were recorded (to detect timeouts)
+        EKF_obs_buffer_t<yaw_elements> storedYawAng;  // external navigation yaw angle buffer
+        yaw_elements yawAngDataDelayed;     // external navigation yaw angle at the fusion time horizon
+        uint32_t lastYawUseTime_ms;         // system time that external nav yaw was last fused
+        uint32_t lastYawFuseTime_ms;        // system time that external nav yaw last passed its innovation check and was fused
 #endif // EK3_FEATURE_EXTERNAL_NAV
-    bool useExtNavVel;                  // true if external nav velocity should be used
+        bool useVel;                        // true if external nav velocity should be used
+    } extNav;
 
     // flags indicating severe numerical errors in innovation variance calculation for different fusion operations
     struct {
@@ -1596,18 +1696,15 @@ private:
     // vehicle specific initial gyro bias uncertainty
     ftype InitialGyroBiasUncertainty(void) const;
 
+    // get the gyro bias limit for this core's IMU
+    ftype getGyroBiasLimit(void) const;
+
     /*
       learn magnetometer biases from GPS yaw. Return true if the
       resulting mag vector is close enough to the one predicted by GPS
       yaw to use it for fallback
     */
     bool learnMagBiasFromGPS(void);
-
-    uint32_t last_gps_yaw_ms; // last time the EKF attempted to use the GPS yaw
-    uint32_t last_gps_yaw_fuse_ms; // last time the EKF successfully fused the GPS yaw
-    bool gps_yaw_mag_fallback_ok;
-    bool gps_yaw_mag_fallback_active;
-    uint8_t gps_yaw_fallback_good_counter;
 
     /*
     Update the on ground and not moving check.
@@ -1660,16 +1757,40 @@ private:
     bool yaw_source_reset;                          // true when the yaw source has changed but the yaw has not yet been reset
 
     // logging functions shared by cores:
+    // log XKF1: attitude, velocity, position, gyro bias and origin height
     void Log_Write_XKF1(uint64_t time_us) const;
+
+    // log XKF2: accel bias, wind velocity, earth and body frame magnetic field
     void Log_Write_XKF2(uint64_t time_us) const;
+
+    // log XKF3: velocity, position, magnetometer, airspeed and yaw innovations
     void Log_Write_XKF3(uint64_t time_us) const;
+
+    // log XKF4: square roots of the innovation test ratios, filter status, timeouts and faults
     void Log_Write_XKF4(uint64_t time_us) const;
+
+    // log XKF5: optical flow and range finder innovations, height above ground, output predictor errors.
+    // Also logs XKFA (AGL Kalman filter state) when that filter is enabled
     void Log_Write_XKF5(uint64_t time_us) const;
+
+    // log XKFS: selected sensor indices, active source set, GPS alignment and mag fusion status
     void Log_Write_XKFS(uint64_t time_us) const;
+
+    // log XKQ: attitude quaternion
     void Log_Write_Quaternion(uint64_t time_us) const;
+
+    // log XKF0: range beacon fusion diagnostics (primary core only)
     void Log_Write_Beacon(uint64_t time_us);
+
+    // log XKFD: body frame odometry innovations (primary core only)
     void Log_Write_BodyOdom(uint64_t time_us);
+
+    // log XKV1, XKV2: covariance matrix diagonal, i.e. state variances (primary core only, about 2Hz)
     void Log_Write_State_Variances(uint64_t time_us);
+
+    // log XKT: min and max IMU and EKF timing statistics (every 5 seconds)
     void Log_Write_Timing(uint64_t time_us);
+
+    // log XKY0, XKY1: Gaussian sum filter yaw estimates and weights (XKY0) and velocity innovations (XKY1)
     void Log_Write_GSF(uint64_t time_us);
 };

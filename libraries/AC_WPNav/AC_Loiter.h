@@ -107,6 +107,9 @@ protected:
     // - Resulting velocity and acceleration are sent to the position controller.
     void calc_desired_velocity(bool avoidance_on = true);
 
+    // Returns accel_turn_mss shortened so that |accel_pilot_mss + turn| does not exceed the pilot lean angle limit.
+    Vector2f limit_turn_accel(const Vector2f& accel_pilot_mss, const Vector2f& accel_turn_mss) const;
+
     // references and pointers to external libraries
     const AP_AHRS_View&     _ahrs;
     AC_PosControl&          _pos_control;
@@ -119,7 +122,7 @@ protected:
     AP_Float    _brake_accel_max_mss;   // Maximum braking acceleration (in m/s²) applied when pilot sticks are released.
     AP_Float    _brake_jerk_max_msss;   // Maximum braking jerk (in m/s³) applied during braking transitions after pilot release.
     AP_Float    _brake_delay_s;         // Delay in seconds before braking begins after sticks are centered. Prevents premature deceleration during brief pauses.
-    AP_Int8     _options;               // Loiter options bit mask
+    AP_UInt8    _options;               // Loiter options bit mask
 
     // Bitfields of LOITER_OPTIONS
     enum class LoiterOption {

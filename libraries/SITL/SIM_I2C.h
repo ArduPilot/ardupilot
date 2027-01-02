@@ -20,6 +20,7 @@
 #pragma once
 
 #include <AP_Param/AP_Param.h>
+#include <AP_HAL/Semaphores.h>
 
 #include "stdint.h"
 
@@ -28,8 +29,6 @@ namespace SITL {
 class I2C {
 public:
     I2C() {}
-
-    void init();
 
     // update i2c state
     void update(const class Aircraft &aircraft);
@@ -53,6 +52,16 @@ public:
     // end "the following"
 
 private:
+    // one-time setup of the simulated device table.  Self-guarded by
+    // initialised and called lazily from update()/ioctl() (either may
+    // run first), so the simulated bus needs no external init() call.
+    void init();
+    bool initialised;
+
+    // update() runs on the physics thread, but a transfer runs on the
+    // thread making it, which may be a free-running one (e.g. scripting)
+    HAL_Semaphore sem;
+
     int ioctl_rdwr(i2c_rdwr_ioctl_data *data);
 
 };

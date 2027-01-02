@@ -67,9 +67,9 @@ The SpeedyBee F405 AIO supports up to 5 PWM outputs. The pads for motor output E
 
 The PWM are in 3 groups:
 
-PWM 1-2: Group 1
-PWM 3-4: Group 2
-LED: Group 3
+- PWM 1-2: Group 1
+- PWM 3-4: Group 2
+- LED: Group 3
 
 Channels within the same group need to use the same output rate. If
 any channel in a group uses DShot then all channels in the group need
@@ -106,7 +106,7 @@ The board includes a NeoPixel LED pad.
 
 Firmware for this board can be found: [here](https://firmware.ardupilot.org) in sub-folders labeled “SpeedyBeeF405AIO”.
 
-## Loading Firmware (you will need to compile your own firmware)
+## Loading Firmware
 
 Initial firmware load can be done with DFU by plugging in USB with the
 bootloader button pressed. Then you should load the "with_bl.hex"

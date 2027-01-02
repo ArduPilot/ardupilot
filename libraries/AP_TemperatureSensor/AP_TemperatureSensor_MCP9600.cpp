@@ -62,7 +62,7 @@ static const uint8_t MCP9601_WHOAMI                 = 0x41;
 
 void AP_TemperatureSensor_MCP9600::init()
 {
-    constexpr char name[] = "MCP9600";
+    static constexpr char name[] = "MCP9600";
 
     _dev = hal.i2c_mgr->get_device_ptr(_params.bus, _params.bus_address);
     if (!_dev) {
@@ -90,6 +90,9 @@ void AP_TemperatureSensor_MCP9600::init()
 
     // lower retries for run
     _dev->set_retries(3);
+
+    _dev->set_device_type(uint8_t(AP_TemperatureSensor_Params::Type::MCP9600));
+    set_bus_id(_dev->get_bus_id());
 
     /* Request 5Hz update */
     _dev->register_periodic_callback(200 * AP_USEC_PER_MSEC,

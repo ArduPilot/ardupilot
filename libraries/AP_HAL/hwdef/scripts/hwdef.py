@@ -4,8 +4,7 @@ base class for hwdef processing
 AP_FLAKE8_CLEAN
 '''
 
-from __future__ import annotations
-
+import fnmatch
 import os
 import re
 import shlex
@@ -49,13 +48,32 @@ class Compass():
 
 
 class HWDef:
-    def __init__(self, quiet=False, outdir=None, hwdef: list | None = None):
+
+    # a line which contains none of shlex's special characters, and whose
+    # whitespace is only spaces and tabs, is split identically by
+    # str.split() and by shlex.split() in either posix mode:
+    NEEDS_SHLEX_RE = re.compile(r"""[\\'"]|[^\S \t]""")
+
+    @staticmethod
+    def split_line(line, posix=True):
+        '''shlex.split(), but taking a much cheaper path for the simple lines
+        which make up almost all of a hwdef.  shlex is a
+        character-at-a-time lexer written in Python, and parsing every
+        line of every hwdef with it is slow.'''
+        if HWDef.NEEDS_SHLEX_RE.search(line) is None:
+            return line.split()
+        return shlex.split(line, posix=posix)
+
+    def __init__(self, quiet=False, outdir=None, hwdef: list | None = None,
+                 build_option_defines: dict | None = None):
         if hwdef is None:
             hwdef = []
 
         self.outdir = outdir
         self.hwdef = hwdef
         self.quiet = quiet
+        # {define: 0 or 1} for the build options given to waf configure
+        self.build_option_defines = build_option_defines or {}
 
         # dictionary of all config lines, indexed by first word
         self.config = {}
@@ -68,6 +86,11 @@ class HWDef:
 
         # output lines:
         self.all_lines = []
+
+        # dictionary of romfs filename -> source filename for files added via
+        # the ROMFS / ROMFS_WILDCARD / ROMFS_DIRECTORY hwdef keywords;
+        # published to env_vars['ROMFS_FILES'] by write_ROMFS()
+        self.romfs = {}
 
         # integer defines
         self.intdefines = {}
@@ -91,6 +114,10 @@ class HWDef:
         self.seen_BARO_lines = set()
         self.seen_COMPASS_lines = set()
 
+    def board_name(self):
+        '''retrieves board name - assumes there's a hwdef!'''
+        return os.path.split(os.path.dirname(self.hwdef[0]))[-1]
+
     def is_int(self, str):
         '''check if a string is an integer'''
         try:
@@ -110,7 +137,7 @@ class HWDef:
         ret = []
         for line in lines:
             if line.startswith("include"):
-                a = shlex.split(line)
+                a = self.split_line(line)
                 if len(a) > 1 and a[0] == "include":
                     fname2 = os.path.relpath(os.path.join(os.path.dirname(fname), a[1]))
                     ret.extend(self.load_file_with_include(fname2))
@@ -165,6 +192,19 @@ class HWDef:
     def write_define(self, f, name, value):
         f.write(f"#define {name} {value}\n")
 
+    def apply_build_option_defines(self):
+        '''use the build option values for the script's own decisions too,
+        like whether to embed the bootloader, not only in hwdef.h'''
+        self.intdefines.update(self.build_option_defines)
+
+    def define_line(self, line):
+        '''the #define for a "define NAME value" line. A build option given
+        for NAME replaces the value, so that it matches the option's -D'''
+        name = line.split()[1]
+        if name in self.build_option_defines:
+            return f"#define {name} {self.build_option_defines[name]}\n"
+        return f"#define {line[7:]}\n"
+
     def write_hwdef_header(self, outfilename):
         '''write hwdef header file'''
         self.progress("Writing hwdef setup in %s" % outfilename)
@@ -188,6 +228,17 @@ class HWDef:
 
         self.write_hwdef_header_content(f)
 
+        f.write(f'''
+#ifndef HAL_BOARD_NAME
+#define HAL_BOARD_NAME "{self.board_name()}"
+#endif
+
+// allow for short names overridden in hwdef.dat
+#ifndef HAL_SHORT_BOARD_NAME
+#define HAL_SHORT_BOARD_NAME HAL_BOARD_NAME
+#endif
+''')
+
         f.close()
 
     def progress(self, message):
@@ -210,16 +261,19 @@ class HWDef:
             line = line.strip()
             if len(line) == 0 or line[0] == '#':
                 continue
-            a = shlex.split(line)
-            if a[0] == "include" and len(a) > 1:
-                include_file = a[1]
-                if include_file[0] != '/':
-                    dir = os.path.dirname(filename)
-                    include_file = os.path.normpath(
-                        os.path.join(dir, include_file))
-                self.process_file(include_file, depth+1)
-            else:
-                self.process_line(line, depth)
+            # only the include lines need splitting here; every other
+            # line is split once, by process_line:
+            if "include" in line:
+                a = self.split_line(line)
+                if a[0] == "include" and len(a) > 1:
+                    include_file = a[1]
+                    if include_file[0] != '/':
+                        dir = os.path.dirname(filename)
+                        include_file = os.path.normpath(
+                            os.path.join(dir, include_file))
+                    self.process_file(include_file, depth+1)
+                    continue
+            self.process_line(line, depth)
 
     def process_hwdefs(self):
         for fname in self.hwdef:
@@ -229,13 +283,22 @@ class HWDef:
     def run(self):
         # process input file
         self.process_hwdefs()
+        self.apply_build_option_defines()
 
         # write out hwdef.h
         self.write_hwdef_header(self.get_output_path("hwdef.h"))
 
-    def process_line(self, line, depth):
-        '''process one line of pin definition file'''
-        a = shlex.split(line, posix=False)
+        # publish any ROMFS files into env_vars so the waf build picks
+        # them up via process_hwdef_results. Subclasses that override
+        # run() and need ROMFS handling at a specific point in their
+        # flow should call self.write_ROMFS() directly there.
+        self.write_ROMFS()
+
+    def process_line(self, line, depth, a=None):
+        '''process one line of pin definition file.  a is the line already
+        split into words, if the caller has done that itself'''
+        if a is None:
+            a = self.split_line(line, posix=False)
 
         if a[0] == 'undef':
             return self.process_line_undef(line, depth, a)
@@ -255,6 +318,63 @@ class HWDef:
         elif a[0] == 'BARO':
             self.process_line_BARO(line, depth, a)
 
+        elif a[0] == 'ROMFS':
+            self.romfs_add(a[1], a[2])
+
+        elif a[0] == 'ROMFS_WILDCARD':
+            self.romfs_wildcard(a[1])
+
+        elif a[0] == 'ROMFS_DIRECTORY':
+            self.romfs_add_dir([a[1]], relative_to_base=True)
+
+    def romfs_add(self, romfs_filename, filename):
+        '''add a single file to ROMFS at romfs_filename, sourced from filename'''
+        self.romfs[romfs_filename] = filename
+
+    def romfs_wildcard(self, pattern):
+        '''add a set of files to ROMFS matching pattern (e.g. "models/*.parm");
+        the path is taken relative to the ardupilot repo root.'''
+        base_path = os.path.join(os.path.dirname(__file__), '..', '..', '..', '..')
+        (pattern_dir, pattern) = os.path.split(pattern)
+        for f in os.listdir(os.path.join(base_path, pattern_dir)):
+            if fnmatch.fnmatch(f, pattern):
+                self.romfs[f] = os.path.join(pattern_dir, f)
+
+    def romfs_add_dir(self, subdirs, relative_to_base=False):
+        '''recursively add a directory tree to ROMFS. subdirs are taken
+        relative to the hwdef.dat by default, or to the ardupilot repo
+        root when relative_to_base=True (the ROMFS_DIRECTORY hwdef
+        keyword uses relative_to_base=True).'''
+        for dirname in subdirs:
+            if relative_to_base:
+                romfs_dir = os.path.join(os.path.dirname(__file__), '..', '..', '..', '..', dirname)
+            else:
+                romfs_dir = os.path.join(os.path.dirname(self.hwdef[0]), dirname)
+            if not os.path.exists(romfs_dir):
+                continue
+            for root, dirs, files in os.walk(romfs_dir):
+                for f in files:
+                    if fnmatch.fnmatch(f, '*~'):
+                        # skip editor backup files
+                        continue
+                    fullpath = os.path.join(root, f)
+                    relpath = os.path.normpath(os.path.join(dirname, os.path.relpath(root, romfs_dir), f))
+                    if relative_to_base:
+                        relpath = relpath[len(dirname)+1:]
+                    self.romfs[relpath] = fullpath
+
+    def write_ROMFS(self):
+        '''publish ROMFS file list to env_vars so the waf build embeds them
+        via process_hwdef_results. Safe to call multiple times; subclasses
+        that need it at a specific point in their run() should call it
+        directly. Does nothing if no ROMFS files have been registered.'''
+        if not self.romfs:
+            return
+        romfs_list = []
+        for k in sorted(self.romfs.keys()):
+            romfs_list.append((k, self.romfs[k]))
+        self.env_vars['ROMFS_FILES'] = romfs_list
+
     def process_line_undef(self, line, depth, a):
         for u in a[1:]:
             self.progress("Removing %s" % u)
@@ -272,6 +392,8 @@ class HWDef:
             if u == 'BARO':
                 self.baro_list = []
                 self.seen_BARO_lines = set()
+            if u == 'ROMFS':
+                self.romfs = {}
 
     def process_line_env(self, line, depth, a):
         self.progress("Adding environment %s" % ' '.join(a[1:]))
@@ -279,11 +401,15 @@ class HWDef:
             self.error("Bad env line for %s" % a[0])
         name = a[1]
         value = ' '.join(a[2:])
+        if name == 'OPTIMIZE' and value == '-Os':
+            self.error("'env OPTIMIZE -Os' should not appear in hwdef files, as -Os is the default")
         self.env_vars[name] = value
 
     def get_stale_defines(self):
         '''returns a map with a stale define and a comment as to what to do about it'''
         return {
+            'AP_SCRIPTING_ENABLED': 'AP_SCRIPTING_ENABLED was renamed to AP_SCRIPTING_LUA_ENABLED; fix your hwdef file',
+            'ALLOW_ARM_NO_COMPASS': 'ALLOW_ARM_NO_COMPASS is no longer used; remove it from your hwdef (use ARMING_SKIPCHK to skip compass checks)',  # noqa:E501
             'HAL_COMPASS_DEFAULT': 'HAL_COMPASS_DEFAULT is no longer used; remove it from your hwdef',
             'HAL_NO_GCS': 'HAL_NO_GCS is no longer used; try "define HAL_GCS_ENABLED 0"',
             'HAL_NO_LOGGING': 'HAL_NO_LOGGING is no longer used; try "define HAL_LOGGING_ENABLED 0"',
@@ -297,11 +423,25 @@ class HWDef:
             'HAL_PICCOLO_CAN_ENABLE': 'HAL_PICCOLO_CAN_ENABLE was renamed to AP_PICCOLOCAN_ENABLED; fix your hwdef file',
             'HAL_PERIPH_ENABLE_NETWORKING': 'HAL_PERIPH_ENABLE_NETWORKING is no longer used; try "define AP_PERIPH_NETWORKING_ENABLED 1"',  # noqa:E501
             'HAL_PROBE_EXTERNAL_I2C_BAROS': 'HAL_PROBE_EXTERNAL_I2C_BAROS is no longer used; try "define AP_BARO_PROBE_EXTERNAL_I2C_BUSES 1"',  # noqa:E501
+            'CHIBIOS_BOARD_NAME': 'CHIBIOS_BOARD_NAME was renamed to HAL_BOARD_NAME; fix your hwdef file',
+            'CHIBIOS_SHORT_BOARD_NAME': 'CHIBIOS_SHORT_BOARD_NAME was renamed to HAL_SHORT_BOARD_NAME; fix your hwdef file',
         }
 
     def assert_good_define(self, name):
         if name in self.stale_defines:
             self.error(self.stale_defines[name])
+
+    def is_periph_fw(self):
+        return False
+
+    def validate_periph_defines(self):
+        '''error if any AP_PERIPH_* define is present on a non-AP_Periph board'''
+        if self.is_periph_fw():
+            return
+
+        for name in self.intdefines:
+            if name.startswith('AP_PERIPH_') and self.intdefines[name]:
+                self.error(f"define {name} is only valid on AP_Periph boards")
 
     def process_line_define(self, line, depth, a):
         # defines are currently written out a little haphazardly, but
@@ -311,6 +451,17 @@ class HWDef:
             # ensure that stale defines aren't introduced into hwdef files:
             name = result.group(1)
             self.assert_good_define(name)
+
+        # a serial port's default protocol must be given as a SerialProtocol_*
+        # name, not a bare number, so the value stays readable and is checked
+        # by AP_SerialManager_default_protocol_check.cpp.  Both DEFAULT_SERIALn
+        # and HAL_OTGn feed the DEFAULT_SERIALn value that file asserts on (the
+        # deprecated HAL_SERIALn form is rejected separately in
+        # AP_SerialManager.cpp):
+        result = re.match(r'define\s+((?:DEFAULT_SERIAL|HAL_OTG)[0-9]+_PROTOCOL)\s+(-?[0-9]+)\s*$', line)
+        if result is not None:
+            self.error("%s must use a SerialProtocol_* name, not the numeric value %s" %
+                       (result.group(1), result.group(2)))
 
         # extract numerical defines for processing by other parts of the script
         result = re.match(r'define\s*([A-Z_0-9]+)\s+([0-9]+)', line)
@@ -386,6 +537,13 @@ class HWDef:
         devlist = []
         wrapper = ''
         seen = set()
+        max_instance = -1
+        # INSTANCE numbers the IMU slots, so a board uses it on all of its
+        # IMU lines or on none. AUX lines are probed after the slots.
+        untagged = [dev for dev in self.imu_list if not dev[-1].startswith(("INSTANCE:", "AUX:"))]
+        if untagged and any(dev[-1].startswith("INSTANCE:") for dev in self.imu_list):
+            self.error("IMU lines must all have INSTANCE or none, but these have none: %s" %
+                       ", ".join(" ".join(dev) for dev in untagged))
         for dev in self.imu_list:
             if self.seen_str(dev) in seen:
                 self.error("Duplicate IMU: %s" % self.seen_str(dev))
@@ -396,6 +554,7 @@ class HWDef:
             aux_devid = -1
             if dev[-1].startswith("INSTANCE:"):
                 instance = int(dev[-1][9:])
+                max_instance = max(max_instance, instance)
                 dev = dev[:-1]
             if dev[-1].startswith("AUX:"):
                 aux_devid = int(dev[-1][4:])
@@ -421,6 +580,9 @@ class HWDef:
                 f.write(
                     '#define HAL_INS_PROBE%u %s ADD_BACKEND(AP_InertialSensor_%s::probe(*this,%s))\n'
                     % (n, wrapper, driver, ','.join(dev[1:])))
+        if max_instance >= 0:
+            # INS_ENABLE_MASK bits 0..max_instance belong to the INSTANCE probes
+            f.write('#define HAL_INS_INSTANCE_MASK_BITS %u\n' % (max_instance + 1))
         if len(devlist) > 0:
             if len(devlist) < 3:
                 self.write_defaulting_define(f, 'INS_MAX_INSTANCES', len(devlist))
@@ -444,8 +606,12 @@ class HWDef:
             if len(a) > 1 and a[1].startswith('probe'):
                 probe = a[1]
 
+            # these two are aliases:
+            if probe == 'probe_ICM20948_SPI':
+                probe = 'probe_ICM20948'
+
             expected_device_count = 1
-            if driver == 'AK09916' and probe == 'probe_ICM20948':
+            if driver == 'AK09916' and probe in {'probe_ICM20948', 'probe_ICM20948_I2C'}:
                 expected_device_count = 1
             elif driver == 'AK09916' and probe != 'probe':
                 expected_device_count = 0
@@ -453,6 +619,18 @@ class HWDef:
                 expected_device_count = 1
             elif driver == 'AK8963' and probe != 'probe':
                 expected_device_count = 0
+
+            # this maps from a driver name in the hwdef to an
+            # ArduPilot driver name.  This is useful if devices are
+            # believed to be identical but we want to reserve the
+            # option of differentiating later.  If you add something
+            # here, consider adding something to build_options.py
+            device_type_to_driver_mapping = {
+                "LIS2MDL": "IIS2MDC",
+            }
+
+            # apply mapping from hwdef driver to ArduPilot driver:
+            driver = device_type_to_driver_mapping.get(driver, driver)
 
             devlist = []
             for i in range(0, expected_device_count):
@@ -463,7 +641,7 @@ class HWDef:
                 elif d.startswith("I2C:"):
                     devlist.append(self.i2c_dev_to_object(d))
                 elif ((driver == 'AK8963' and probe == 'probe_mpu9250') or
-                      (driver == 'AK09916' and probe == 'probe_ICM20948') and
+                      (driver == 'AK09916' and probe in {'probe_ICM20948', 'probe_ICM20948_I2C'}) and
                       d.isdigit()):
                     devlist.append(d)
                 else:
@@ -513,30 +691,71 @@ class HWDef:
             n = len(devlist)+1
             devlist.append('HAL_MAG_PROBE%u' % n)
 
-            args = []
-            for dev in compass.devlist:
-                if isinstance(dev, I2CDev):
-                    if dev.buses_to_probe == 'SINGLE':
-                        busnum = str(dev.busnum)
-                    elif dev.buses_to_probe in {'ALL', 'ALL_EXTERNAL', 'ALL_INTERNAL'}:
-                        busnum = 'b'
-                    else:
-                        raise ValueError("Unexpected {buses_to_probe=}")
-                    args.extend(["GET_I2C_DEVICE(%s,0x%02x)" % (busnum, dev.busaddr)])
-                elif isinstance(dev, SPIDev):
-                    args.extend([f'hal.spi->get_device("{dev.name}")'])
-                elif dev.isdigit():
-                    args.extend([str(dev)])
+            def i2c_dev_as_arguments_string(dev):
+                if dev.buses_to_probe == 'SINGLE':
+                    busnum = str(dev.busnum)
+                elif dev.buses_to_probe in {'ALL', 'ALL_EXTERNAL', 'ALL_INTERNAL'}:
+                    busnum = 'b'
                 else:
-                    raise ValueError("unexpected devbit {dev=}")
+                    raise ValueError(f"Unexpected {dev.buses_to_probe=}")
+                return "%s, 0x%02x" % (busnum, dev.busaddr)
 
-            if compass.force_external is not None:
-                args.append(str(compass.force_external))
-            args.append(str(compass.rotation))
+            args = []
+            if probe == "probe":
+                for dev in compass.devlist:
+                    if isinstance(dev, I2CDev):
+                        compass_probe_method = 'probe_i2c_dev'
+                        args.append(f"DRIVER_{compass.driver}")
+                        args.append(f'AP_Compass_{compass.driver}::probe')
+                        args.append(i2c_dev_as_arguments_string(dev))
+                    elif isinstance(dev, SPIDev):
+                        compass_probe_method = 'probe_spi_dev'
+                        args.append(f"DRIVER_{compass.driver}")
+                        args.append(f'AP_Compass_{compass.driver}::probe')
+                        args.append(f'"{dev.name}"')
+                    else:
+                        raise ValueError(f"unexpected devbit {dev=}")
 
-            f.write(
-                '#define HAL_MAG_PROBE%u %s {add_backend(DRIVER_%s, AP_Compass_%s::%s(%s));RETURN_IF_NO_SPACE;}\n'
-                % (n, wrapper, driver, driver, probe, ','.join(args)))
+                if compass.force_external is not None:
+                    args.append(str(compass.force_external))
+                args.append(str(compass.rotation))
+            elif probe == 'probe_ICM20948':
+                compass_probe_method = 'probe_ak09916_via_icm20948'
+                if len(compass.devlist) != 1:
+                    raise ValueError(f"Expected exactly one device for {probe} ({compass.devlist=})")
+                if isinstance(compass.devlist[0], I2CDev):
+                    devstring = i2c_dev_as_arguments_string(compass.devlist[0])
+                else:
+                    devstring = compass.devlist[0]
+                args.append(devstring)
+                if compass.force_external is not None:
+                    args.append(str(compass.force_external))
+                args.append(str(compass.rotation))
+            elif probe == 'probe_ICM20948_I2C':
+                compass_probe_method = 'probe_ak09916_via_icm20948_i2c'
+                if len(compass.devlist) != 1 or not compass.devlist[0].isdigit():
+                    raise ValueError(f"Expected an IMU instance number for {probe} ({compass.devlist=})")
+                args.append(compass.devlist[0])
+                args.append(str(compass.rotation))
+            elif probe == 'probe_mpu9250':
+                compass_probe_method = 'probe_ak8963_via_mpu9250'
+                if len(compass.devlist) != 1:
+                    raise ValueError(f"Expected exactly one device for {probe} ({compass.devlist=})")
+                if isinstance(compass.devlist[0], I2CDev):
+                    devstring = i2c_dev_as_arguments_string(compass.devlist[0])
+                else:
+                    devstring = compass.devlist[0]
+                args.append(devstring)
+                if compass.force_external is not None:
+                    args.append(str(compass.force_external))
+                args.append(str(compass.rotation))
+            else:
+                raise ValueError(f"Unknown probe method {probe=}")
+
+            probe_call = f'{compass_probe_method}({", ".join(args)})'
+            f.write(f'#define HAL_MAG_PROBE{n} if (_driver_enabled(DRIVER_{driver})) '
+                    f'{{ {wrapper} {{{probe_call};RETURN_IF_NO_SPACE;}} }}\n')
+
             f.write(f"#undef AP_COMPASS_{driver}_ENABLED\n#define AP_COMPASS_{driver}_ENABLED 1\n")
         if len(devlist) > 0:
             f.write('#define HAL_MAG_PROBE_LIST %s\n\n' % ';'.join(devlist))

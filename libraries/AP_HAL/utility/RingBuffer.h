@@ -111,6 +111,7 @@ private:
 template <class T>
 class ObjectBuffer {
 public:
+#if HAL_HEAP_ENABLED
     ObjectBuffer(uint32_t _size = 0) {
         // we set size to 1 more than requested as the byte buffer
         // gives one less byte than requested. We round up to a full
@@ -119,6 +120,9 @@ public:
         buffer = NEW_NOTHROW ByteBuffer(((_size+1) * sizeof(T)));
         external_buf = false;
     }
+#else
+    ObjectBuffer(uint32_t _size = 0) = delete;
+#endif // HAL_HEAP_ENABLED
 
     ObjectBuffer(ByteBuffer *_buffer) :
     buffer(_buffer),
@@ -126,8 +130,11 @@ public:
     {}
 
     ~ObjectBuffer(void) {
-        if (!external_buf)
+#if HAL_HEAP_ENABLED
+        if (!external_buf) {
             delete buffer;
+        }
+#endif // HAL_HEAP_ENABLED
     }
 
     // return size of ringbuffer
@@ -225,9 +232,12 @@ public:
      */
     // !!! Note ObjectBuffer_TS is a duplicate of this update, in both places !!!
     bool push_force(const T *object, uint32_t n) {
-        uint32_t _space = buffer->space();
-        if (_space < sizeof(T)*n) {
-            buffer->advance(sizeof(T)*(n-_space));
+        const uint32_t _space = buffer->space();  // in bytes
+        const uint32_t needed = sizeof(T)*n;
+        if (_space < needed) {
+            // discard whole objects covering the shortfall
+            const uint32_t drop = (needed - _space + sizeof(T) - 1) / sizeof(T);
+            buffer->advance(sizeof(T)*drop);
         }
         return push(object, n);
     }
@@ -283,6 +293,7 @@ private:
 template <class T>
 class ObjectBuffer_TS {
 public:
+#if HAL_HEAP_ENABLED
     ObjectBuffer_TS(uint32_t _size = 0) {
         // we set size to 1 more than requested as the byte buffer
         // gives one less byte than requested. We round up to a full
@@ -293,6 +304,9 @@ public:
     ~ObjectBuffer_TS(void) {
         delete buffer;
     }
+#else
+    ObjectBuffer_TS(uint32_t _size = 0) = delete;
+#endif // HAL_HEAP_ENABLED
 
     // return size of ringbuffer
     uint32_t get_size(void) {
@@ -406,9 +420,12 @@ public:
     // !!! Note this is a duplicate of ObjectBuffer with semaphore, update in both places !!!
     bool push_force(const T *object, uint32_t n) {
         WITH_SEMAPHORE(sem);
-        uint32_t _space = buffer->space();
-        if (_space < sizeof(T)*n) {
-            buffer->advance(sizeof(T)*(n-_space));
+        const uint32_t _space = buffer->space();  // in bytes
+        const uint32_t needed = sizeof(T)*n;
+        if (_space < needed) {
+            // discard whole objects covering the shortfall
+            const uint32_t drop = (needed - _space + sizeof(T) - 1) / sizeof(T);
+            buffer->advance(sizeof(T)*drop);
         }
         return push(object, n);
     }

@@ -360,6 +360,7 @@ iomode_t palReadLineMode(ioline_t line)
     ioportid_t port = PAL_PORT(line);
     uint8_t pad = PAL_PAD(line);
     iomode_t ret = 0;
+    const syssts_t sts = chSysGetStatusAndLockX();
     ret |= (port->MODER >> (pad*2)) & 0x3;
     ret |= ((port->OTYPER >> pad)&1) << 2;
     ret |= ((port->OSPEEDR >> (pad*2))&3) << 3;
@@ -369,6 +370,7 @@ iomode_t palReadLineMode(ioline_t line)
     } else {
         ret |= ((port->AFRH >> ((pad-8)*4))&0xF) << 7;
     }
+    chSysRestoreStatusX(sts);
     return ret;
 }
 
@@ -379,10 +381,24 @@ void palLineSetPushPull(ioline_t line, enum PalPushPull pp)
 {
     ioportid_t port = PAL_PORT(line);
     uint8_t pad = PAL_PAD(line);
+    const syssts_t sts = chSysGetStatusAndLockX();
     port->PUPDR = (port->PUPDR & ~(3<<(pad*2))) | (pp<<(pad*2));
+    chSysRestoreStatusX(sts);
 }
 
 #endif // F7, H7, F4
+
+/*
+  set the mode of a pin. palSetLineMode() does an unlocked
+  read-modify-write of the port mode registers, which can corrupt the
+  mode of other pins on the same port if called concurrently
+ */
+void stm32_set_line_mode(ioline_t line, iomode_t mode)
+{
+    const syssts_t sts = chSysGetStatusAndLockX();
+    palSetLineMode(line, mode);
+    chSysRestoreStatusX(sts);
+}
 
 void stm32_cacheBufferInvalidate(const void *p, size_t size)
 {
@@ -451,7 +467,7 @@ void fault_printf(const char *fmt, ...)
     va_end(ap);
     fault_send_string(buffer);
 }
-#endif // HAL_GPIO_PIN_HARDFAULT
+#endif // HAL_GPIO_PIN_FAULT
 
 void system_halt_hook(void)
 {
@@ -515,18 +531,14 @@ bool stm32_rand_generate_blocking(unsigned char* output, unsigned int sz, uint32
     uint32_t run_until = hrt_micros32() + timeout_us;
     uint32_t val;
     while ((i < sz) && (hrt_micros32() < run_until)) {
-        /* If not aligned or there is odd/remainder */
-        if( (i + sizeof(uint32_t)) > sz ||
-            ((uint32_t)&output[i] % sizeof(uint32_t)) != 0) {
-            /* Single byte at a time */
-            if (stm32_rand_generate(&val)) {
-                output[i] = val;
-                i++;
-            }
-        } else {
-            /* Use native 32 bit copy instruction */
-            if (stm32_rand_generate((uint32_t*)&output[i])) {
-                i += sizeof(uint32_t);
+        if (stm32_rand_generate(&val)) {
+            const unsigned int remaining = sz - i;
+            if (remaining >= sizeof(val)) {
+                memcpy(&output[i], &val, sizeof(val));
+                i += sizeof(val);
+            } else {
+                memcpy(&output[i], &val, remaining);
+                i += remaining;
             }
         }
     }
@@ -541,23 +553,16 @@ unsigned int stm32_rand_generate_nonblocking(unsigned char* output, unsigned int
     unsigned int i = 0;
     uint32_t val;
     while (i < sz) {
-        /* If not aligned or there is odd/remainder */
-        if( (i + sizeof(uint32_t)) > sz ||
-            ((uint32_t)&output[i] % sizeof(uint32_t)) != 0) {
-            /* Single byte at a time */
-            if (stm32_rand_generate(&val)) {
-                output[i] = val;
-                i++;
-            } else {
-                break;
-            }
+        if (!stm32_rand_generate(&val)) {
+            break;
+        }
+        const unsigned int remaining = sz - i;
+        if (remaining >= sizeof(val)) {
+            memcpy(&output[i], &val, sizeof(val));
+            i += sizeof(val);
         } else {
-            /* Use native 32 bit copy instruction */
-            if (stm32_rand_generate((uint32_t*)&output[i])) {
-                i += sizeof(uint32_t);
-            } else {
-                break;
-            }
+            memcpy(&output[i], &val, remaining);
+            i += remaining;
         }
     }
     return i;

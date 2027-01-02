@@ -73,7 +73,7 @@ void MS5611::convert(float P_Pa, float Temp_C, uint32_t &D1, uint32_t &D2)
 
         const float Aux = sq(TEMP_forward - 2000);
         float OFF2  = 2.5 * Aux;
-        float SENS2 = 1.25 * Aux;
+        auto SENS2 = 1.25 * Aux;
         if (TEMP < -1500) {
             // extra compensation for temperatures below -15C
             OFF2  += 7 * sq(TEMP_forward + 1500);

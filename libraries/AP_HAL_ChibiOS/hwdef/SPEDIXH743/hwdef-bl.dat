@@ -31,7 +31,9 @@ PA13 JTMS-SWDIO SWD
 PA14 JTCK-SWCLK SWD
 
 # default to all pins low to avoid ESD issues
-DEFAULTGPIO OUTPUT LOW PULLDOWN
+# disabled as it has no effect after the MCU line. Moving it before MCU would
+# change the state of all unlisted pins, so must be tested on hardware
+#DEFAULTGPIO OUTPUT LOW PULLDOWN
 
 
 # Chip select pins
@@ -41,3 +43,6 @@ PE3 GYRO2_CS CS
 
 PC4 LED_BOOTLOADER OUTPUT LOW
 define HAL_LED_ON 0
+
+# VTX power switch (see hwdef.dat) - must be set here too or it floats during the bootloader
+PA2 VTX_SW OUTPUT GPIO(82) LOW

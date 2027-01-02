@@ -82,6 +82,7 @@ const uint32_t AP_GPS::_baudrates[] = {9600U, 115200U, 4800U, 19200U, 38400U, 57
 // right mode.
 const char AP_GPS::_initialisation_blob[] =
 #if AP_GPS_UBLOX_ENABLED
+    // enables NAV_SOL at rate 1 as well as setting 230400 baud
     UBLOX_SET_BINARY_230400
 #endif
 #if AP_GPS_SIRF_ENABLED
@@ -320,12 +321,6 @@ void AP_GPS::init()
 
     convert_parameters();
 
-    // Set new primary param based on old auto_switch use second option
-    if ((_auto_switch.get() == 3) && !_primary.configured()) {
-        _primary.set_and_save(1);
-        _auto_switch.set_and_save(0);
-    }
-
     // search for serial ports with gps protocol
     const auto &serial_manager = AP::serialmanager();
     uint8_t uart_idx = 0;
@@ -365,35 +360,35 @@ void AP_GPS::convert_parameters()
     }
 
     // table parameters to convert without scaling
-    static const AP_Param::ConversionInfo conversion_info[] {
-        // PARAMETER_CONVERSION - Added: Mar-2024 for 4.6
-        { k_param_gps_key, 0, AP_PARAM_INT8, "GPS1_TYPE" },
-        { k_param_gps_key, 1, AP_PARAM_INT8, "GPS2_TYPE" },
-        { k_param_gps_key, 10, AP_PARAM_INT8, "GPS1_GNSS_MODE" },
-        { k_param_gps_key, 12, AP_PARAM_INT8, "GPS2_GNSS_MODE" },
-        { k_param_gps_key, 14, AP_PARAM_INT16, "GPS1_RATE_MS" },
-        { k_param_gps_key, 15, AP_PARAM_INT16, "GPS2_RATE_MS" },
-        { k_param_gps_key, 16, AP_PARAM_VECTOR3F, "GPS1_POS" },
-        { k_param_gps_key, 17, AP_PARAM_VECTOR3F, "GPS2_POS" },
-        { k_param_gps_key, 18, AP_PARAM_INT16, "GPS1_DELAY_MS" },
-        { k_param_gps_key, 19, AP_PARAM_INT16, "GPS2_DELAY_MS" },
+    static const AP_Param::ConversionInfoNoKey conversion_info[] {
+        // PARAMETER_CONVERSION - Added: Mar-2024 for ArduPilot-4.6
+        { 0, AP_PARAM_INT8, "GPS1_TYPE" },
+        { 1, AP_PARAM_INT8, "GPS2_TYPE" },
+        { 10, AP_PARAM_INT8, "GPS1_GNSS_MODE" },
+        { 12, AP_PARAM_INT8, "GPS2_GNSS_MODE" },
+        { 14, AP_PARAM_INT16, "GPS1_RATE_MS" },
+        { 15, AP_PARAM_INT16, "GPS2_RATE_MS" },
+        { 16, AP_PARAM_VECTOR3F, "GPS1_POS" },
+        { 17, AP_PARAM_VECTOR3F, "GPS2_POS" },
+        { 18, AP_PARAM_INT16, "GPS1_DELAY_MS" },
+        { 19, AP_PARAM_INT16, "GPS2_DELAY_MS" },
 #if AP_GPS_SBF_ENABLED
-        { k_param_gps_key, 23, AP_PARAM_INT8, "GPS1_COM_PORT" },
-        { k_param_gps_key, 24, AP_PARAM_INT8, "GPS2_COM_PORT" },
+        { 23, AP_PARAM_INT8, "GPS1_COM_PORT" },
+        { 24, AP_PARAM_INT8, "GPS2_COM_PORT" },
 #endif
 
 #if HAL_ENABLE_DRONECAN_DRIVERS
-        { k_param_gps_key, 28, AP_PARAM_INT32, "GPS1_CAN_NODEID" },
-        { k_param_gps_key, 29, AP_PARAM_INT32, "GPS2_CAN_NODEID" },
-        { k_param_gps_key, 30, AP_PARAM_INT32, "GPS1_CAN_OVRIDE" },
-        { k_param_gps_key, 31, AP_PARAM_INT32, "GPS2_CAN_OVRIDE" },
+        { 28, AP_PARAM_INT32, "GPS1_CAN_NODEID" },
+        { 29, AP_PARAM_INT32, "GPS2_CAN_NODEID" },
+        { 30, AP_PARAM_INT32, "GPS1_CAN_OVRIDE" },
+        { 31, AP_PARAM_INT32, "GPS2_CAN_OVRIDE" },
 #endif
     };
-    AP_Param::convert_old_parameters(conversion_info, ARRAY_SIZE(conversion_info));
+    AP_Param::convert_old_parameters(k_param_gps_key, conversion_info, ARRAY_SIZE(conversion_info));
 
 #if GPS_MOVING_BASELINE
     // convert old MovingBaseline parameters
-    // PARAMETER_CONVERSION - Added: Mar-2024 for 4.6
+    // PARAMETER_CONVERSION - Added: Mar-2024 for ArduPilot-4.6
     for (uint8_t i=0; i<MIN(2, GPS_MAX_RECEIVERS); i++) {
         // the old _MB parameters were 25 and 26:
         const uint8_t old_index = 25 + i;
@@ -524,6 +519,7 @@ void AP_GPS::send_blob_start(uint8_t instance)
 
 #if AP_GPS_UBLOX_ENABLED
     if (type == GPS_TYPE_UBLOX && option_set(DriverOptions::UBX_Use115200)) {
+        // enables NAV_SOL at rate 1 as well as setting 115200 baud
         static const char blob[] = UBLOX_SET_BINARY_115200;
         send_blob_start(instance, blob, sizeof(blob));
         return;
@@ -537,7 +533,8 @@ void AP_GPS::send_blob_start(uint8_t instance)
         // we use 460800 when doing moving baseline as we need
         // more bandwidth. We don't do this if using UART2, as
         // in that case the RTCMv3 data doesn't go over the
-        // link to the flight controller
+        // link to the flight controller.  This blob also enables
+        // NAV_SOL at rate 1
         static const char blob[] = UBLOX_SET_BINARY_460800;
         send_blob_start(instance, blob, sizeof(blob));
         return;
@@ -843,6 +840,30 @@ bool AP_GPS::should_log() const
 
 
 /*
+  keep count of delayed frames and average frame delay for health
+  reporting. Must only be called when timing[instance].delta_time_ms is a
+  real measurement of the gap between two messages
+ */
+void AP_GPS::update_frame_timing_health(uint8_t instance)
+{
+    const uint16_t gps_max_delta_ms = 245; // 200 ms (5Hz) + 45 ms buffer
+    GPS_timing &t = timing[instance];
+
+    if (t.delta_time_ms > gps_max_delta_ms) {
+        t.delayed_count++;
+    } else {
+        t.delayed_count = 0;
+    }
+    if (t.delta_time_ms < 2000) {
+        if (t.average_delta_ms <= 0) {
+            t.average_delta_ms = t.delta_time_ms;
+        } else {
+            t.average_delta_ms = 0.98f * t.average_delta_ms + 0.02f * t.delta_time_ms;
+        }
+    }
+}
+
+/*
   update one GPS instance. This should be called at 10Hz or greater
  */
 void AP_GPS::update_instance(uint8_t instance)
@@ -882,7 +903,7 @@ void AP_GPS::update_instance(uint8_t instance)
     // if we did not get a message, and the idle timer of 2 seconds
     // has expired, re-initialise the GPS. This will cause GPS
     // detection to run again
-    bool data_should_be_logged = false;
+    bool new_data_or_timeout = false;
     if (!result) {
         if (tnow - timing[instance].last_message_time_ms > GPS_TIMEOUT_MS) {
             memset((void *)&state[instance], 0, sizeof(state[instance]));
@@ -891,6 +912,7 @@ void AP_GPS::update_instance(uint8_t instance)
             state[instance].vdop = GPS_UNKNOWN_DOP;
             timing[instance].last_message_time_ms = tnow;
             timing[instance].delta_time_ms = GPS_TIMEOUT_MS;
+            update_frame_timing_health(instance);
             // do not try to detect again if type is MAV or UAVCAN
             if (type == GPS_TYPE_MAV ||
                 type == GPS_TYPE_UAVCAN ||
@@ -906,7 +928,7 @@ void AP_GPS::update_instance(uint8_t instance)
             }
             // log this data as a "flag" that the GPS is no longer
             // valid (see PR#8144)
-            data_should_be_logged = true;
+            new_data_or_timeout = true;
         }
     } else {
         if (state[instance].corrected_timestamp_updated) {
@@ -923,15 +945,26 @@ void AP_GPS::update_instance(uint8_t instance)
             GCS_SEND_TEXT(MAV_SEVERITY_INFO, "GPS %d: detected %s", instance + 1, drivers[instance]->name());
         }
 
-        // delta will only be correct after parsing two messages
-        timing[instance].delta_time_ms = tnow - timing[instance].last_message_time_ms;
+        // delta will only be correct after parsing two messages.
+        //
+        const int32_t delta_ms = int32_t(tnow - timing[instance].last_message_time_ms);
         timing[instance].last_message_time_ms = tnow;
+        if (delta_ms < 0) {
+            // time went backwards, so we have no measurement of how long
+            // this message took to arrive. Leave the health counters
+            // alone rather than either counting a delayed frame or
+            // resetting delayed_count and masking a real stall
+            timing[instance].delta_time_ms = 0;
+        } else {
+            timing[instance].delta_time_ms = MIN(delta_ms, UINT16_MAX);
+            update_frame_timing_health(instance);
+        }
         // if GPS disabled for flight testing then don't update fix timing value
         if (state[instance].status >= AP_GPS_FixType::FIX_2D && !_force_disable_gps) {
             timing[instance].last_fix_time_ms = tnow;
         }
 
-        data_should_be_logged = true;
+        new_data_or_timeout = true;
     }
 
 #if GPS_MAX_RECEIVERS > 1
@@ -953,31 +986,12 @@ void AP_GPS::update_instance(uint8_t instance)
     }
 #endif
 
-    if (data_should_be_logged) {
-        // keep count of delayed frames and average frame delay for health reporting
-        const uint16_t gps_max_delta_ms = 245; // 200 ms (5Hz) + 45 ms buffer
-        GPS_timing &t = timing[instance];
-
-        if (t.delta_time_ms > gps_max_delta_ms) {
-            t.delayed_count++;
-        } else {
-            t.delayed_count = 0;
-        }
-        if (t.delta_time_ms < 2000) {
-            if (t.average_delta_ms <= 0) {
-                t.average_delta_ms = t.delta_time_ms;
-            } else {
-                t.average_delta_ms = 0.98f * t.average_delta_ms + 0.02f * t.delta_time_ms;
-            }
-        }
-    }
-
 #if HAL_LOGGING_ENABLED
-    if (data_should_be_logged && should_log()) {
+    if (new_data_or_timeout && should_log()) {
         Write_GPS(instance);
     }
 #else
-    (void)data_should_be_logged;
+    (void)new_data_or_timeout;
 #endif
 
 #if AP_RTC_ENABLED
@@ -1070,7 +1084,7 @@ void AP_GPS::update(void)
     if (primary_instance != old_primary) {
         AP::logger().Write_Event(LogEvent::GPS_PRIMARY_CHANGED);
     }
-#endif  // HAL_LOGING_ENABLED
+#endif  // HAL_LOGGING_ENABLED
 #endif  // GPS_MAX_RECEIVERS > 1
 
 #ifndef HAL_BUILD_AP_PERIPH
@@ -1080,10 +1094,26 @@ void AP_GPS::update(void)
 #endif
 }
 
+#if GPS_MAX_RECEIVERS > 1
+uint8_t AP_GPS::fix_type_priority(AP_GPS_FixType status)
+{
+    switch (status) {
+    case AP_GPS_FixType::PPP:
+        return 5;
+    case AP_GPS_FixType::RTK_FLOAT:
+        return 6;
+    case AP_GPS_FixType::RTK_FIXED:
+        return 7;
+    case AP_GPS_FixType::STATIC:
+        return 8;
+    default:
+        return uint8_t(status);
+    }
+}
+
 /*
   update primary GPS instance
  */
-#if GPS_MAX_RECEIVERS > 1
 void AP_GPS::update_primary(void)
 {
 #if AP_GPS_BLENDED_ENABLED
@@ -1159,7 +1189,7 @@ void AP_GPS::update_primary(void)
             // may be the old timestamp that triggered the loss of
             // blending
             const uint32_t delay_threshold = 400;
-            const bool higher_status = state[i].status > state[primary_instance].status;
+            const bool higher_status = fix_type_priority(state[i].status) > fix_type_priority(state[primary_instance].status);
             const bool old_data_primary = (now - state[primary_instance].last_gps_time_ms) > delay_threshold;
             const bool old_data = (now - state[i].last_gps_time_ms) > delay_threshold;
             const bool equal_status = state[i].status == state[primary_instance].status;
@@ -1201,7 +1231,7 @@ void AP_GPS::update_primary(void)
         if (i == primary_instance) {
             continue;
         }
-        if (state[i].status > state[primary_instance].status) {
+        if (fix_type_priority(state[i].status) > fix_type_priority(state[primary_instance].status)) {
             // we have a higher status lock, or primary is set to the blended GPS, change GPS
             primary_instance = i;
             _last_instance_swap_ms = now;
@@ -1979,16 +2009,27 @@ bool AP_GPS::is_rtk_rover(uint8_t instance) const
 }
 
 /*
+  return the instance whose moving baseline rover solution provides the yaw
+  reported for this instance by gps_yaw_deg
+ */
+uint8_t AP_GPS::yaw_source_instance(uint8_t instance) const
+{
+#if GPS_MAX_RECEIVERS > 1
+    if (is_rtk_base(instance) && is_rtk_rover(instance^1)) {
+        // the yaw for a base is provided by its paired rover
+        instance ^= 1;
+    }
+#endif
+    return instance;
+}
+
+/*
   get GPS based yaw
  */
 bool AP_GPS::gps_yaw_deg(uint8_t instance, float &yaw_deg, float &accuracy_deg, uint32_t &time_ms) const
 {
-#if GPS_MAX_RECEIVERS > 1
-    if (is_rtk_base(instance) && is_rtk_rover(instance^1)) {
-        // return the yaw from the rover
-        instance ^= 1;
-    }
-#endif
+    // the yaw for a base is reported from its paired rover
+    instance = yaw_source_instance(instance);
     if (!have_gps_yaw(instance)) {
         return false;
     }
@@ -2010,6 +2051,23 @@ bool AP_GPS::gps_yaw_deg(uint8_t instance, float &yaw_deg, float &accuracy_deg, 
     }
     return true;
 }
+
+#if AP_GPS_MB_YAW_OFFSET_ENABLED
+/*
+  get the body-frame moving baseline antenna offset used to calculate the yaw
+  returned by gps_yaw_deg, zero when that yaw is not derived from a moving
+  baseline. The yaw is calculated assuming the offset is horizontal, so
+  consumers with an attitude estimate can use this offset to correct the yaw
+  for vehicle roll and pitch
+ */
+const Vector3f &AP_GPS::get_mb_yaw_offset(uint8_t instance) const
+{
+    // resolve the same instance whose yaw gps_yaw_deg reports, so the offset
+    // always describes the yaw it accompanies
+    const uint8_t yaw_instance = yaw_source_instance(instance);
+    return state[yaw_instance].mb_yaw_offset;
+}
+#endif  // AP_GPS_MB_YAW_OFFSET_ENABLED
 
 /*
  * Old parameter metadata.  Until we have versioned parameters, keeping

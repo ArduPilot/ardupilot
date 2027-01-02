@@ -6,14 +6,8 @@
 
 #include <cstdio>
 #include <map>
-#include <vector>
-
-/*
-  this avoids an issue on stm32 with std::string
- */
-#undef _GLIBCXX_USE_C99_STDIO
 #include <string>
-#define _GLIBCXX_USE_C99_STDIO 1
+#include <vector>
 
 class AP_JSON
 {
@@ -55,9 +49,11 @@ public:
         ~value();
         value(const value &x);
         value &operator=(const value &x);
-        value(value &&x);
-        value &operator=(value &&x);
-        void swap(value &x);
+        // noexcept so a growing array moves its values instead of
+        // deep copying them
+        value(value &&x) noexcept;
+        value &operator=(value &&x) noexcept;
+        void swap(value &x) noexcept;
         template <typename T> bool is() const;
         template <typename T> const T &get() const;
         template <typename T> T &get();
@@ -66,8 +62,6 @@ public:
         bool evaluate_as_boolean() const;
         const value &get(const size_t idx) const;
         const value &get(const std::string &key) const;
-        value &get(const size_t idx);
-        value &get(const std::string &key);
 
         bool contains(const size_t idx) const;
         bool contains(const std::string &key) const;

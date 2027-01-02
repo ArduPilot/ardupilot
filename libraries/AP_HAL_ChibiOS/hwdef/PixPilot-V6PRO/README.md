@@ -125,24 +125,28 @@ The PixPilot-V6PRO flight controller is sold by a range of resellers listed at [
 | 5 | GND | GND |
 | 6 | GND | GND |
 
+## PWM Output
+
+The first 8 outputs (MAIN) are controlled by the STM32F103 IO controller and support all PWM output formats. DShot on these outputs requires [BRD_IO_DSHOT](https://ardupilot.org/copter/docs/parameters.html#brd-io-dshot-load-dshot-fw-on-io) to be set to 1, followed by a reboot, which loads the DShot firmware onto the IO controller. Doing so disables PPM, DSM, iBus, SUMD, SRXL and ST24 input on the IO controller's RC input pin. SBUS and FPort on that pin, and DSM receivers on the DSM port, continue to work.
+
 ## RC Input
 
 All compatible RC protocols can be decoded by attaching the Receiver's output to the SBUS input pin next to the Servo/Output VCC input connector. Note that some protocols such as CRSF or FPort including telemetry, require connection to, and setup of, one of the UARTs instead of this pin.
 
-## Battery Monitor Settings
+## Battery Monitoring
 
 These should already be set by default. However, if lost or changed:
 
 Enable Battery monitor with `BATT_MONITOR=4`, then reboot, then set:
 
-BATT_VOLT_PIN=14
-BATT_CURR_PIN=15
-BATT_VOLT_MULT=18.0
-BATT_AMP_PERVLT=24.0
-BATT2_VOLT_PIN=13
-BATT2_CURR_PIN=4
-BATT2_VOLT_MULT=18.0
-BATT2_AMP_PERVLT=24.0
+- BATT_VOLT_PIN = 14
+- BATT_CURR_PIN = 15
+- BATT_VOLT_MULT = 18.0
+- BATT_AMP_PERVLT = 24.0
+- BATT2_VOLT_PIN = 13
+- BATT2_CURR_PIN = 4
+- BATT2_VOLT_MULT = 18.0
+- BATT2_AMP_PERVLT = 24.0
 
 ## DroneCAN capability
 

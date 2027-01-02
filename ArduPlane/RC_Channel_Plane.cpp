@@ -44,7 +44,7 @@ void RC_Channel_Plane::do_aux_function_change_mode(const Mode::Number number,
     switch(ch_flag) {
     case AuxSwitchPos::HIGH: {
         // engage mode (if not possible we remain in current flight mode)
-        plane.set_mode_by_number(number, ModeReason::AUX_FUNCTION);
+        IGNORE_RETURN(plane.set_mode_by_number(number, ModeReason::AUX_FUNCTION));
         break;
     }
     default:
@@ -155,7 +155,6 @@ void RC_Channel_Plane::init_aux_function(const RC_Channel::AUX_FUNC ch_option,
     case AUX_FUNC::QRTL:
     case AUX_FUNC::QSTABILIZE:
 #endif
-    case AUX_FUNC::FBWA_TAILDRAGGER:
     case AUX_FUNC::FWD_THR:
     case AUX_FUNC::LANDING_FLARE:
 #if HAL_PARACHUTE_ENABLED
@@ -196,9 +195,13 @@ void RC_Channel_Plane::init_aux_function(const RC_Channel::AUX_FUNC ch_option,
 #endif
     case AUX_FUNC::TER_DISABLE:
     case AUX_FUNC::CROW_SELECT:
+    case AUX_FUNC::FBWA_TAILDRAGGER:
 #if AP_ICENGINE_ENABLED
     case AUX_FUNC::ICE_START_STOP:
 #endif
+#if AP_PLANE_CUSTOMCONTROL_ENABLED
+    case AUX_FUNC::CUSTOM_CONTROLLER:
+#endif // AP_PLANE_CUSTOMCONTROL_ENABLED
         run_aux_function(ch_option, ch_flag, AuxFuncTrigger::Source::INIT, ch_in);
         break;
 
@@ -301,8 +304,11 @@ bool RC_Channel_Plane::do_aux_function(const AuxFuncTrigger &trigger)
         break;
 #endif
 
-    case AUX_FUNC::FLAP:
     case AUX_FUNC::FBWA_TAILDRAGGER:
+        plane.mode_fbwa.set_tdrag_switch(ch_flag == AuxSwitchPos::HIGH);
+        break;
+
+    case AUX_FUNC::FLAP:
     case AUX_FUNC::AIRBRAKE:
         break; // input labels, nothing to do
 
@@ -456,6 +462,12 @@ bool RC_Channel_Plane::do_aux_function(const AuxFuncTrigger &trigger)
            plane.autotune_enable(false); 
         }
         break;
+
+#if AP_PLANE_CUSTOMCONTROL_ENABLED
+        case AUX_FUNC::CUSTOM_CONTROLLER:
+            plane.custom_control.set_custom_controller(ch_flag == AuxSwitchPos::HIGH);
+            break;
+#endif // AP_PLANE_CUSTOMCONTROL_ENABLED
 
     case AUX_FUNC::PRECISION_LOITER:
         // handled by lua scripting, just ignore here

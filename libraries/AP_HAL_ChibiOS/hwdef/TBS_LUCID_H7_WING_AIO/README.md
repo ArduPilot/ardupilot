@@ -90,19 +90,19 @@ LiPo batteries.
 
 The correct battery setting parameters are:
 
-BATT_MONITOR=4
-BATT_VOLT_PIN=10
-BATT_CURR_PIN=11
-BATT_VOLT_MULT=11.0
-BATT_AMP_PERVLT=40.0
+- BATT_MONITOR = 4
+- BATT_VOLT_PIN = 10
+- BATT_CURR_PIN = 11
+- BATT_VOLT_MULT = 11.0
+- BATT_AMP_PERVLT = 40.0
 
-Pads for a second analog battery monitor are provided. To use:
+Pads for a second analog - BATTery monitor are provided. To use:
 
-BATT2_MONITOR=4
-BATT2_VOLT_PIN=18
-BATT2_CURR_PIN=7
-BATT2_VOLT_MULT=11.0
-BATT2_AMP_PERVLT=as required
+- BATT2_MONITOR = 4
+- BATT2_VOLT_PIN = 18
+- BATT2_CURR_PIN = 7
+- BATT2_VOLT_MULT = 11.0
+- BATT2_AMP_PERVLT = as required
 
 ## Analog RSSI and AIRSPEED inputs
 
@@ -113,14 +113,14 @@ Analog Airspeed sensor would use ARSPD_PIN 4
 
 The TBS Lucid H7 Wing AIO does not have a builtin compass, but you can attach an external compass using I2C on the SDA and SCL pads.
 
-## VTX power control
+## VTX Power Control
 
 GPIO 81 controls the Vsw pins which can be set to output either VFC (9/12V) or 5V via a board jumper. Setting this GPIO high removes voltage supply to pins. RELAY2 is configured by default to control this GPIO and is low by default.
 
 GPIO 83 controls the VTX BEC output to pins marked "9V/12V"  included on the HD VTX connector and VFC pads and is included on the HD VTX connector. Setting this GPIO low removes voltage supply to this pin/pad.
 By default RELAY4 is configured to control this pin and sets the GPIO high.
 
-## Camera control
+## Camera Control
 
 GPIO 82 controls the camera output to the connectors marked "C1" and "C2". Setting this GPIO low switches the video input from C1 to C2. By default RELAY3 is configured to control this pin.
 

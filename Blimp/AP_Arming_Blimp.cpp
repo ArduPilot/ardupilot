@@ -35,7 +35,9 @@ bool AP_Arming_Blimp::run_pre_arm_checks(bool display_failure)
     }
 
 #pragma clang diagnostic push
+#if defined(__clang_major__) && __clang_major__ >= 14
 #pragma clang diagnostic ignored "-Wbitwise-instead-of-logical"
+#endif
     return parameter_checks(display_failure)
 #if AP_FENCE_ENABLED
            & fence_checks(display_failure)
@@ -60,9 +62,11 @@ bool AP_Arming_Blimp::barometer_checks(bool display_failure)
         // Do not check if intending to operate in a ground relative height mode as EKF will output a ground relative height
         // that may differ from the baro height due to baro drift.
         const auto &ahrs = AP::ahrs();
-        const bool using_baro_ref = !ahrs.has_status(AP_AHRS::Status::PRED_HORIZ_POS_REL) && ahrs.has_status(AP_AHRS::Status::PRED_HORIZ_POS_ABS);
+        const bool using_baro_ref = !ahrs.configured_backend_has_status(AP_AHRS::Status::PRED_HORIZ_POS_REL) && ahrs.configured_backend_has_status(AP_AHRS::Status::PRED_HORIZ_POS_ABS);
+        float pos_d_m = 0;
+        UNUSED_RESULT(AP::ahrs().get_relative_position_D_origin_float(pos_d_m));
         if (using_baro_ref) {
-            if (fabsf(blimp.inertial_nav.get_position_z_up_cm() - blimp.baro_alt) > PREARM_MAX_ALT_DISPARITY_CM) {
+            if (fabsf(-pos_d_m - blimp.barometer.get_altitude()) > PREARM_MAX_ALT_DISPARITY_M) {
                 check_failed(Check::BARO, display_failure, "Altitude disparity");
                 ret = false;
             }
@@ -195,7 +199,7 @@ bool AP_Arming_Blimp::gps_checks(bool display_failure)
 // check ekf attitude is acceptable
 bool AP_Arming_Blimp::pre_arm_ekf_attitude_check()
 {
-    return AP::ahrs().has_status(AP_AHRS::Status::ATTITUDE_VALID);
+    return AP::ahrs().configured_backend_has_status(AP_AHRS::Status::ATTITUDE_VALID);
 }
 
 // performs mandatory gps checks.  returns true if passed
@@ -225,7 +229,7 @@ bool AP_Arming_Blimp::mandatory_gps_checks(bool display_failure)
 
     // check for GPS glitch (as reported by EKF)
     nav_filter_status filt_status;
-    if (ahrs.get_filter_status(filt_status)) {
+    if (ahrs.get_filter_status_for_configured_backend(filt_status)) {
         if (filt_status.flags.gps_glitching) {
             check_failed(display_failure, "GPS glitching");
             return false;
@@ -321,7 +325,7 @@ bool AP_Arming_Blimp::arm(const AP_Arming::Method method, const bool do_arming_c
         AP::notify().update();
     }
 
-    send_arm_disarm_statustext("Arming motors"); //MIR kept in - usually only in SITL
+    send_arm_disarm_statustext("Arming motors"); //Kept in - usually only in SITL
 
     auto &ahrs = AP::ahrs();
 
@@ -331,17 +335,11 @@ bool AP_Arming_Blimp::arm(const AP_Arming::Method method, const bool do_arming_c
         // Reset EKF altitude if home hasn't been set yet (we use EKF altitude as substitute for alt above home)
         ahrs.resetHeightDatum();
         LOGGER_WRITE_EVENT(LogEvent::EKF_ALT_RESET);
-
-        // we have reset height, so arming height is zero
-        blimp.arming_altitude_m = 0;
     } else if (!ahrs.home_is_locked()) {
         // Reset home position if it has already been set before (but not locked)
         if (!blimp.set_home_to_current_location(false)) {
             // ignore failure
         }
-
-        // remember the height when we armed
-        blimp.arming_altitude_m = blimp.inertial_nav.get_position_z_up_cm() * 0.01;
     }
 
     hal.util->set_soft_armed(true);
@@ -388,20 +386,7 @@ bool AP_Arming_Blimp::disarm(const AP_Arming::Method method, bool do_disarm_chec
         return false;
     }
 
-    send_arm_disarm_statustext("Disarming motors"); //MIR keeping in - usually only in SITL
-
-    auto &ahrs = AP::ahrs();
-
-    // save compass offsets learned by the EKF if enabled
-    Compass &compass = AP::compass();
-    if (ahrs.use_compass() && compass.get_learn_type() == Compass::LearnType::COPY_FROM_EKF) {
-        for (uint8_t i=0; i<COMPASS_MAX_INSTANCES; i++) {
-            Vector3f magOffsets;
-            if (ahrs.getMagOffsets(i, magOffsets)) {
-                compass.set_and_save_offsets(i, magOffsets);
-            }
-        }
-    }
+    send_arm_disarm_statustext("Disarming motors"); //Keeping in - usually only in SITL
 
     // send disarm command to motors
     blimp.motors->armed(false);

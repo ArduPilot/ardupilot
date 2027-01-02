@@ -17,6 +17,7 @@
 #include "RCOutput.h"
 #include "RCInput.h"
 #include <AP_Scheduler/AP_Scheduler.h>
+#include <AP_SerialManager/AP_SerialManager.h>
 #include "Thread.h"
 
 using namespace QURT;
@@ -125,7 +126,7 @@ bool Scheduler::thread_create(AP_HAL::MemberProc proc, const char *name, uint32_
      */
     thread->set_auto_free(true);
 
-    DEV_PRINTF("Starting thread %s: Priority %u\n", name, thread_priority);
+    HAP_PRINTF("Starting thread %s: Priority %u\n", name, thread_priority);
 
     if (!thread->start(name, SCHED_FIFO, thread_priority)) {
         delete thread;
@@ -142,9 +143,11 @@ void Scheduler::delay_microseconds(uint16_t usec)
 
 void Scheduler::delay(uint16_t ms)
 {
-    uint64_t start = AP_HAL::micros64();
+    // a uint16_t delay cannot reach the 71 minute wrap of 32-bit microseconds
+    const uint32_t start_us = AP_HAL::micros();
+    const uint32_t delay_us = ms * 1000U;
 
-    while ((AP_HAL::micros64() - start)/1000 < ms) {
+    while (AP_HAL::micros() - start_us < delay_us) {
         delay_microseconds(1000);
         if (_min_delay_cb_ms <= ms) {
             if (in_main_thread()) {
@@ -297,10 +300,21 @@ void *Scheduler::_uart_thread(void *arg)
     while (true) {
         sched->delay_microseconds(200);
 
-        // process any pending serial bytes
+        // process any pending serial bytes on fixed HAL serial slots
         for (uint8_t i = 0; i < hal.num_serial; i++) {
             auto *p = hal.serial(i);
             if (p != nullptr) {
+                p->_timer_tick();
+            }
+        }
+
+        // and on any ports registered with AP_SerialManager (tunneled
+        // remote serial ports on QURT, networking ports, etc.). Hold
+        // port_sem since register_port() can splice this list at runtime.
+        {
+            auto &sm = AP::serialmanager();
+            WITH_SEMAPHORE(sm.port_sem);
+            for (auto *p = sm.registered_ports; p != nullptr; p = p->next) {
                 p->_timer_tick();
             }
         }

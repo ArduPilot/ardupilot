@@ -6,8 +6,6 @@ Check all default parameter files for all hwdef boards and sitl targets.
 AP_FLAKE8_CLEAN
 '''
 
-from __future__ import annotations
-
 import glob
 import os
 import sys
@@ -36,11 +34,16 @@ sitl_params_to_skip = set([
     'default_params/motorboat.parm',
     'default_params/sub.parm',
     'default_params/sub-6dof.parm',
+    # PPP-only AP_Periph params (NET_PPP_BAUD) are not in the default
+    # AP_Periph metadata, the same reason CubeRedPrimary-PPPGW and
+    # Pixhawk6X-PPPGW are in periph_hwdefs_to_skip above.
+    'default_params/periph-ppp.parm',
 ])
 
 frame_params_to_skip = set([
     'EFlight_Convergence.param',
     'WLToys_V383_HeliQuad.param',
+    'iflight-chimera7-4.2.param',
 ])
 
 
@@ -91,7 +94,8 @@ def check_sitl(skip: SkippedChecks | None = None):
         'Rover': 'Rover',
         'ArduSub': 'Sub',
         'AntennaTracker': 'Tracker',
-        'sitl_periph_universal': 'AP_Periph'
+        'sitl_periph_universal': 'AP_Periph',
+        'sitl_periph_PPP': 'AP_Periph',
     }
     directory = os.path.join(
         os.path.dirname(os.path.realpath(__file__)),

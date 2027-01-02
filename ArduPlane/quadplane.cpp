@@ -103,14 +103,6 @@ const AP_Param::GroupInfo QuadPlane::var_info[] = {
     // @User: Standard
     AP_GROUPINFO("ASSIST_SPEED", 24, QuadPlane, assist.speed, 0),
 
-    // @Param: YAW_RATE_MAX
-    // @DisplayName: Maximum yaw rate
-    // @Description: This is the maximum yaw rate for pilot input on rudder stick in degrees/second and weathervaning is limited to half of this value
-    // @Units: deg/s
-    // @Range: 50 500
-    // @Increment: 1
-    // @User: Standard
-
     // YAW_RATE_MAX index 25
 
     // @Param: LAND_FINAL_SPD
@@ -432,9 +424,11 @@ const AP_Param::GroupInfo QuadPlane::var_info2[] = {
     // 24: TAILSIT_RAT_FW
     // 25: TAILSIT_RAT_VT
 
+#if AP_PLANE_TAILSITTER_ENABLED
     // @Group: TAILSIT_
     // @Path: tailsitter.cpp
     AP_SUBGROUPINFO(tailsitter, "TAILSIT_", 26, QuadPlane, Tailsitter),
+#endif  // AP_PLANE_TAILSITTER_ENABLED
 
     // @Group: TILT_
     // @Path: tiltrotor.cpp
@@ -572,6 +566,13 @@ const AP_Param::GroupInfo QuadPlane::var_info2[] = {
     // @Bitmask: 1: Disable thrust loss detection in transtions and fixed wing modes. Thrust loss detection will only run in VTOL modes.
     AP_GROUPINFO("THRST_LOSS_OPT", 42, QuadPlane, thrust_loss.options, 0),
 
+    // @Param: RTL_PAUSE_TIME
+    // @DisplayName: Q RTL pause time.
+    // @Description: Time (in seconds) to pause in a VTOL loiter above landing point before starting final descent. Zero disables. This applies in VTOL landing in auto mode and QRTL mode.
+    // @Units: s
+    // @Range: 0 10
+    AP_GROUPINFO("RTL_PAUSE_TIME", 43, QuadPlane, qrtl_pause_time, 0),
+
     AP_GROUPEND
 };
 
@@ -599,55 +600,11 @@ static const struct AP_Param::defaults_table_struct defaults_table[] = {
     { "Q_LOIT_SPEED_MS",  5.0 },
     { "Q_WP_SPD",         5.0 },
     { "Q_WP_ACC",         1.0 },
-    { "Q_P_JERK_NE",      2   },
+    { "Q_P_NE_JERK",      2   },
     // lower rotational accel limits
     { "Q_A_ACC_R_MAX", 400 },
     { "Q_A_ACC_P_MAX", 400 },
     { "Q_A_ACC_Y_MAX", 100 },
-};
-
-/*
-  conversion table for quadplane parameters
- */
-const AP_Param::ConversionInfo q_conversion_table[] = {
-    // tailsitter params have moved but retain the same names
-    { Parameters::k_param_quadplane, 48,  AP_PARAM_INT8,  "Q_TAILSIT_ANGLE" },
-    { Parameters::k_param_quadplane, 61,  AP_PARAM_INT8,  "Q_TAILSIT_ANG_VT" },
-    { Parameters::k_param_quadplane, 50,  AP_PARAM_INT8,  "Q_TAILSIT_INPUT" },
-    { Parameters::k_param_quadplane, 53,  AP_PARAM_FLOAT, "Q_TAILSIT_VFGAIN" },
-    { Parameters::k_param_quadplane, 54,  AP_PARAM_FLOAT, "Q_TAILSIT_VHGAIN" },
-    { Parameters::k_param_quadplane, 56,  AP_PARAM_FLOAT, "Q_TAILSIT_VHPOW" },
-    { Parameters::k_param_quadplane, 251,   AP_PARAM_FLOAT, "Q_TAILSIT_GSCMAX" },
-    { Parameters::k_param_quadplane, 379,   AP_PARAM_FLOAT, "Q_TAILSIT_RLL_MX" },
-    { Parameters::k_param_quadplane, 635,   AP_PARAM_INT16, "Q_TAILSIT_MOTMX" },
-    { Parameters::k_param_quadplane, 1147,  AP_PARAM_INT16, "Q_TAILSIT_GSCMSK" },
-    { Parameters::k_param_quadplane, 1211,  AP_PARAM_FLOAT, "Q_TAILSIT_GSCMIN" },
-    { Parameters::k_param_quadplane, 1403,  AP_PARAM_FLOAT, "Q_TAILSIT_DSKLD" },
-    { Parameters::k_param_quadplane, 1595,  AP_PARAM_FLOAT, "Q_TAILSIT_RAT_FW" },
-    { Parameters::k_param_quadplane, 1659,  AP_PARAM_FLOAT, "Q_TAILSIT_RAT_FW" },
-
-    // tiltrotor params have moved but retain the same names
-    { Parameters::k_param_quadplane, 37,  AP_PARAM_INT16,  "Q_TILT_MASK" },
-    { Parameters::k_param_quadplane, 38,  AP_PARAM_INT16,  "Q_TILT_RATE_UP" },
-    { Parameters::k_param_quadplane, 39,  AP_PARAM_INT8,  "Q_TILT_MAX" },
-    { Parameters::k_param_quadplane, 47,  AP_PARAM_INT8,  "Q_TILT_TYPE" },
-    { Parameters::k_param_quadplane, 49,  AP_PARAM_INT16,  "Q_TILT_RATE_DN" },
-    { Parameters::k_param_quadplane, 55,  AP_PARAM_FLOAT,  "Q_TILT_YAW_ANGLE" },
-    { Parameters::k_param_quadplane, 1467,  AP_PARAM_FLOAT,  "Q_TILT_FIX_ANGLE" },
-    { Parameters::k_param_quadplane, 1531,  AP_PARAM_FLOAT,  "Q_TILT_FIX_GAIN" },
-
-    // PARAMETER_CONVERSION - Added: Jan-2022
-    { Parameters::k_param_quadplane, 33,  AP_PARAM_FLOAT, "Q_WVANE_GAIN" },     // Moved from quadplane to weathervane library
-    { Parameters::k_param_quadplane, 34,  AP_PARAM_FLOAT, "Q_WVANE_ANG_MIN" },  // Q_WVANE_MINROLL moved from quadplane to weathervane library
-
-    // PARAMETER_CONVERSION - Added: July-2022
-    { Parameters::k_param_quadplane, 25,  AP_PARAM_FLOAT, "Q_PLT_Y_RATE" },   // Moved from quadplane to command model library
-};
-
-// PARAMETER_CONVERSION - Added: Oct-2021
-const AP_Param::ConversionInfo mot_pwm_conversion_table[] = {
-    { Parameters::k_param_quadplane, 22,  AP_PARAM_INT16, "Q_M_PWM_MIN" },
-    { Parameters::k_param_quadplane, 23,  AP_PARAM_INT16, "Q_M_PWM_MAX" },
 };
 
 QuadPlane::QuadPlane(AP_AHRS &_ahrs) :
@@ -692,22 +649,37 @@ bool QuadPlane::setup(void)
       also saves memory when not in use
      */
     switch ((AP_Motors::motor_frame_class)frame_class) {
+#if AP_MOTORS_FRAME_QUAD_ENABLED
     case AP_Motors::MOTOR_FRAME_QUAD:
         setup_default_channels(4);
         break;
+#endif  // AP_MOTORS_FRAME_QUAD_ENABLED
+#if AP_MOTORS_FRAME_HEXA_ENABLED
     case AP_Motors::MOTOR_FRAME_HEXA:
         setup_default_channels(6);
         break;
+#endif  // AP_MOTORS_FRAME_HEXA_ENABLED
+#if AP_MOTORS_FRAME_OCTA_ENABLED || AP_MOTORS_FRAME_OCTAQUAD_ENABLED
+#if AP_MOTORS_FRAME_OCTA_ENABLED
     case AP_Motors::MOTOR_FRAME_OCTA:
+#endif  // AP_MOTORS_FRAME_OCTA_ENABLED
+#if AP_MOTORS_FRAME_OCTAQUAD_ENABLED
     case AP_Motors::MOTOR_FRAME_OCTAQUAD:
+#endif  // AP_MOTORS_FRAME_OCTAQUAD_ENABLED
         setup_default_channels(8);
         break;
+#endif  // AP_MOTORS_FRAME_OCTA_ENABLED || AP_MOTORS_FRAME_OCTAQUAD_ENABLED
+#if AP_MOTORS_FRAME_Y6_ENABLED
     case AP_Motors::MOTOR_FRAME_Y6:
         setup_default_channels(7);
         break;
+#endif  // AP_MOTORS_FRAME_Y6_ENABLED
+#if AP_MOTORS_FRAME_DECA_ENABLED
     case AP_Motors::MOTOR_FRAME_DECA:
         setup_default_channels(10);
         break;
+#endif  // AP_MOTORS_FRAME_DECA_ENABLED
+#if AP_MOTORS_FRAME_TRI_ENABLED
     case AP_Motors::MOTOR_FRAME_TRI:
         SRV_Channels::set_default_function(CH_5, SRV_Channel::k_motor1);
         SRV_Channels::set_default_function(CH_6, SRV_Channel::k_motor2);
@@ -715,9 +687,16 @@ bool QuadPlane::setup(void)
         SRV_Channels::set_default_function(CH_11, SRV_Channel::k_motor7);
         AP_Param::set_frame_type_flags(AP_PARAM_FRAME_TRICOPTER);
         break;
+#endif  // AP_MOTORS_FRAME_TRI_ENABLED
+#if AP_MOTORS_FRAME_TAILSITTER_ENABLED
     case AP_Motors::MOTOR_FRAME_TAILSITTER:
+#endif  // AP_MOTORS_FRAME_TAILSITTER_ENABLED
+#if AP_MOTORS_FRAME_SCRIPTING_MATRIX_ENABLED
     case AP_Motors::MOTOR_FRAME_SCRIPTING_MATRIX:
+#endif  // AP_MOTORS_FRAME_SCRIPTING_MATRIX_ENABLED
+#if AP_MOTORS_FRAME_DYNAMIC_SCRIPTING_MATRIX_ENABLED
     case AP_Motors::MOTOR_FRAME_DYNAMIC_SCRIPTING_MATRIX:
+#endif  // AP_MOTORS_FRAME_DYNAMIC_SCRIPTING_MATRIX_ENABLED
         break;
     default:
         AP_BoardConfig::config_error("Unsupported Q_FRAME_CLASS %u", (unsigned int)(frame_class.get()));
@@ -728,28 +707,40 @@ bool QuadPlane::setup(void)
         AP_BoardConfig::config_error("set TAILSIT_ENABLE 0 or TILT_ENABLE 0");
     }
 
+#if AP_MOTORS_FRAME_TAILSITTER_ENABLED && !AP_PLANE_TAILSITTER_ENABLED
+    // without tailsitter support only a bicopter tiltrotor may use the tailsitter frame
+    if (((AP_Motors::motor_frame_class)frame_class == AP_Motors::MOTOR_FRAME_TAILSITTER) &&
+        (tiltrotor.type != Tiltrotor::TILT_TYPE_BICOPTER)) {
+        AP_BoardConfig::config_error("Tailsitter support not compiled in");
+    }
+#endif  // AP_MOTORS_FRAME_TAILSITTER_ENABLED && !AP_PLANE_TAILSITTER_ENABLED
+
     switch ((AP_Motors::motor_frame_class)frame_class) {
-#if AP_MOTORS_TRI_ENABLED
+#if AP_MOTORS_FRAME_TRI_ENABLED
     case AP_Motors::MOTOR_FRAME_TRI:
         motors = NEW_NOTHROW AP_MotorsTri(rc_speed);
         motors_var_info = AP_MotorsTri::var_info;
         break;
-#endif  // AP_MOTORS_TRI_ENABLED
+#endif  // AP_MOTORS_FRAME_TRI_ENABLED
+#if AP_MOTORS_FRAME_TAILSITTER_ENABLED
     case AP_Motors::MOTOR_FRAME_TAILSITTER:
         // this is a duo-motor tailsitter
         tailsitter.tailsitter_motors = NEW_NOTHROW AP_MotorsTailsitter(rc_speed);
         motors = tailsitter.tailsitter_motors;
         motors_var_info = AP_MotorsTailsitter::var_info;
         break;
+#endif  // AP_MOTORS_FRAME_TAILSITTER_ENABLED
+#if AP_MOTORS_FRAME_DYNAMIC_SCRIPTING_MATRIX_ENABLED
     case AP_Motors::MOTOR_FRAME_DYNAMIC_SCRIPTING_MATRIX:
-#if AP_SCRIPTING_ENABLED
             motors = NEW_NOTHROW AP_MotorsMatrix_Scripting_Dynamic(plane.scheduler.get_loop_rate_hz());
             motors_var_info = AP_MotorsMatrix_Scripting_Dynamic::var_info;
-#endif // AP_SCRIPTING_ENABLED
             break;
+#endif  // AP_MOTORS_FRAME_DYNAMIC_SCRIPTING_MATRIX_ENABLED
     default:
+#if AP_MOTORS_MATRIX_ENABLED
         motors = NEW_NOTHROW AP_MotorsMatrix(rc_speed);
         motors_var_info = AP_MotorsMatrix::var_info;
+#endif  // AP_MOTORS_MATRIX_ENABLED
         break;
     }
 
@@ -799,12 +790,6 @@ bool QuadPlane::setup(void)
     motors->set_update_rate(rc_speed);
     attitude_control->parameter_sanity_check();
 
-    // Try to convert mot PWM params, if still invalid force conversion
-    AP_Param::convert_old_parameters(&mot_pwm_conversion_table[0], ARRAY_SIZE(mot_pwm_conversion_table));
-    if (!motors->check_mot_pwm_params()) {
-        AP_Param::convert_old_parameters(&mot_pwm_conversion_table[0], ARRAY_SIZE(mot_pwm_conversion_table), AP_Param::CONVERT_FLAG_FORCE);
-    }
-
     // setup the trim of any motors used by AP_Motors so I/O board
     // failsafe will disable motors
     uint32_t mask = plane.quadplane.motors->get_motor_mask();
@@ -817,9 +802,7 @@ bool QuadPlane::setup(void)
 
     setup_defaults();
 
-    AP_Param::convert_old_parameters(&q_conversion_table[0], ARRAY_SIZE(q_conversion_table));
-
-    // centi-conversions added January 2024
+    // PARAMETER_CONVERSION - Added: Jan-2024 for ArduPlane-4.5
     land_final_speed_ms.convert_centi_parameter(AP_PARAM_INT16);
     pilot_speed_z_max_up_ms.convert_centi_parameter(AP_PARAM_INT16);
     pilot_speed_z_max_dn_ms.convert_centi_parameter(AP_PARAM_INT16);
@@ -1070,23 +1053,6 @@ void QuadPlane::relax_attitude_control()
     // disable roll and yaw control for vectored tailsitters
     // if not a vectored tailsitter completely disable attitude control
     attitude_control->relax_attitude_controllers(!tailsitter.relax_pitch());
-}
-
-/*
-  check for an EKF yaw reset
- */
-void QuadPlane::check_yaw_reset(void)
-{
-    if (!initialised) {
-        return;
-    }
-    float yaw_angle_change_rad = 0.0f;
-    uint32_t new_ekfYawReset_ms = ahrs.getLastYawResetAngle(yaw_angle_change_rad);
-    if (new_ekfYawReset_ms != ekfYawReset_ms) {
-        attitude_control->inertial_frame_reset();
-        ekfYawReset_ms = new_ekfYawReset_ms;
-        LOGGER_WRITE_EVENT(LogEvent::EKF_YAW_RESET);
-    }
 }
 
 void QuadPlane::set_climb_rate_ms(float target_climb_rate_ms)
@@ -1518,7 +1484,9 @@ void SLT_Transition::update()
             if (plane.quadplane.tiltrotor.get_forward_throttle(throttle)) {
                 // Reset the TECS minimum throttle to match throttle of forward thrust motors
                 // and set the throttle channel slew rate limiter to prevent a sudden drop in throttle
-                plane.TECS_controller.set_throttle_min(throttle, true);
+                if (plane.control_mode->does_auto_throttle()) {
+                    plane.TECS_controller.set_throttle_min(throttle, true);
+                }
                 SRV_Channels::set_slew_last_scaled_output(SRV_Channel::k_throttle, throttle * 100);
                 SRV_Channels::set_output_scaled(SRV_Channel::k_throttle, throttle * 100);
             }
@@ -1562,12 +1530,13 @@ void SLT_Transition::update()
             } else {
                 switch (QuadPlane::TRANS_FAIL::ACTION(quadplane.transition_failure.action)) {
                     case QuadPlane::TRANS_FAIL::ACTION::QLAND:
-                        plane.set_mode(plane.mode_qland, ModeReason::VTOL_FAILED_TRANSITION);
+                        IGNORE_RETURN(plane.set_mode(plane.mode_qland, ModeReason::VTOL_FAILED_TRANSITION));
                         break;
 
                     case QuadPlane::TRANS_FAIL::ACTION::QRTL:
-                        plane.set_mode(plane.mode_qrtl, ModeReason::VTOL_FAILED_TRANSITION);
-                        quadplane.poscontrol.set_state(QuadPlane::QPOS_POSITION1);
+                        if (plane.set_mode(plane.mode_qrtl, ModeReason::VTOL_FAILED_TRANSITION)) {
+                            quadplane.poscontrol.set_state(QuadPlane::QPOS_POSITION1);
+                        }
                         break;
 
                     default:
@@ -1637,7 +1606,9 @@ void SLT_Transition::update()
             if (plane.quadplane.tiltrotor.get_forward_throttle(throttle)) {
                 // Reset the TECS minimum throttle to match throttle of forward thrust motors
                 // and set the throttle channel slew rate limiter to prevent a sudden drop in throttle
-                plane.TECS_controller.set_throttle_min(throttle, true);
+                if (plane.control_mode->does_auto_throttle()) {
+                    plane.TECS_controller.set_throttle_min(throttle, true);
+                }
                 SRV_Channels::set_slew_last_scaled_output(SRV_Channel::k_throttle, throttle * 100);
                 SRV_Channels::set_output_scaled(SRV_Channel::k_throttle, throttle * 100);
             }
@@ -1963,6 +1934,12 @@ void QuadPlane::update_throttle_hover()
  */
 void QuadPlane::motors_output(bool run_rate_controller)
 {
+    // QuadPlane has no pre-takeoff RPM gate that asserts the spool-up block,
+    // so clear it every cycle before motors->output() runs output_logic().
+    // Without this the block set during ground-idle ramp would never clear
+    // and the spool would stay in GROUND_IDLE.
+    motors->set_spoolup_block(false);
+
     /* Delay for ARMING_DELAY_MS after arming before allowing props to spin:
        1) for safety (OPTION_DELAY_ARMING)
        2) to allow motors to return to vertical (OPTION_DISARMED_TILT)
@@ -2225,10 +2202,14 @@ void QuadPlane::run_xy_controller(float accel_limit_mss)
 /*
   initialise QPOS_APPROACH
  */
-void QuadPlane::poscontrol_init_approach(void)
+void QuadPlane::poscontrol_init_approach(bool force_pos1)
 {
     const float dist = plane.current_loc.get_distance(plane.next_WP_loc);
-    if (option_is_set(QuadPlane::Option::DISABLE_APPROACH) ||
+    if (force_pos1) {
+        // caller has already decided, and reported, that we should go straight to QPOS_POSITION1
+        poscontrol.set_state(QPOS_POSITION1);
+
+    } else if (option_is_set(QuadPlane::Option::DISABLE_APPROACH) ||
         (is_positive(approach_distance_m) && dist < approach_distance_m)) {
         // go straight to QPOS_POSITION1
         poscontrol.set_state(QPOS_POSITION1);
@@ -2296,30 +2277,46 @@ void QuadPlane::PosControlState::set_state(enum position_control_state s)
         auto &qp = plane.quadplane;
         pilot_correction_done = false;
         // handle resets needed for when the state changes
-        if (s == QPOS_POSITION1) {
+        switch (s) {
+        case QPOS_POSITION1: {
             reached_wp_speed = false;
             // never do a rate reset, if attitude control is not active it will be automatically reset before running, see: last_att_control_ms
             // if it is active then the rate control should not be reset at all
             qp.attitude_control->reset_yaw_target_and_rate(false);
             pos1_speed_limit_ms = plane.ahrs.groundspeed_vector().length();
             done_accel_init = false;
-        } else if (s == QPOS_AIRBRAKE) {
+            break;
+        }
+        case QPOS_AIRBRAKE: {
             // start with zero integrator on vertical throttle
             qp.pos_control->D_get_accel_pid().set_integrator(0);
-        } else if (s == QPOS_LAND_DESCEND) {
+            break;
+        }
+        case QPOS_PAUSE:
+        case QPOS_LAND_DESCEND: {
             // reset throttle descent control
             qp.thr_ctrl_land = false;
             qp.land_descend_start_alt_m = plane.current_loc.alt*0.01;
             last_override_descent_ms = 0;
-        } else if (s == QPOS_LAND_ABORT) {
+            break;
+        }
+        case QPOS_LAND_ABORT: {
             // reset throttle descent control
             qp.thr_ctrl_land = false;
-        } else if (s == QPOS_LAND_FINAL) {
+            break;
+        }
+        case QPOS_LAND_FINAL: {
             // remember last pos reset to handle GPS glitch in LAND_FINAL
-            Vector2f rpos;
-            last_pos_reset_ms = plane.ahrs.getLastPosNorthEastReset(rpos);
+            ahrs_position_NE_reset_count = plane.ahrs.get_position_NE_reset_count();
             qp.landing_detect.land_start_ms = 0;
             qp.landing_detect.lower_limit_start_ms = 0;
+            break;
+        }
+        case QPOS_NONE:
+        case QPOS_APPROACH:
+        case QPOS_POSITION2:
+        case QPOS_LAND_COMPLETE:
+            break;
         }
         // double log to capture the state change
 #if HAL_LOGGING_ENABLED
@@ -2642,7 +2639,11 @@ void QuadPlane::vtol_position_controller(void)
                 target_speed_ne_ms = diff_wp_norm * approach_speed_ms;
                 
                 // adjust target yaw angle into the apparent wind
-                const Vector2f wind_ms = plane.ahrs.wind_estimate().xy();
+                Vector3f wind_ned_ms;
+                // use the estimate even if it is not marked valid, to
+                // preserve existing behaviour
+                IGNORE_RETURN(plane.ahrs.get_wind(wind_ned_ms));
+                const Vector2f wind_ms = wind_ned_ms.xy();
                 const Vector2f airspeed_ne_ms = plane.ahrs.groundspeed_vector() - wind_ms;
                 if (airspeed_ne_ms.length_squared() < 1) {
                     // Don't cause unpredictable yaw swings if the airspeed vector
@@ -2727,6 +2728,7 @@ void QuadPlane::vtol_position_controller(void)
     }
 
     case QPOS_POSITION2:
+    case QPOS_PAUSE:
     case QPOS_LAND_ABORT:
     case QPOS_LAND_DESCEND: {
         setup_target_position();
@@ -2772,8 +2774,7 @@ void QuadPlane::vtol_position_controller(void)
         } else {
             Vector2f zero;
             Vector2f vel_ne_ms = poscontrol.target_vel_ms.xy() + landing_velocity_ne_ms;
-            Vector2f rpos;
-            const uint32_t last_reset_ms = plane.ahrs.getLastPosNorthEastReset(rpos);
+            const uint16_t last_reset_count = plane.ahrs.get_position_NE_reset_count();
             /* we use velocity control when we may be touching the
               ground or if we've had a position reset from AHRS. This
               helps us handle a GPS glitch in the final land phase,
@@ -2781,7 +2782,7 @@ void QuadPlane::vtol_position_controller(void)
             */
             if (motors->limit.throttle_lower ||
                 motors->get_throttle() < 0.5*motors->get_throttle_hover() ||
-                last_reset_ms != poscontrol.last_pos_reset_ms) {
+                last_reset_count != poscontrol.ahrs_position_NE_reset_count) {
                 pos_control->input_vel_accel_NE_m(vel_ne_ms, zero);
             } else {
                 // otherwise use full pos control
@@ -2847,34 +2848,40 @@ void QuadPlane::vtol_position_controller(void)
             // FIXME: we have updated current_loc without updating the
             // health flag.  And why are we doing this here?!
             UNUSED_RESULT(plane.ahrs.get_location(plane.current_loc));
-            int32_t target_altitude_cm;
-            if (!plane.next_WP_loc.get_alt_cm(Location::AltFrame::ABOVE_ORIGIN,target_altitude_cm)) {
+            float target_altitude_m;
+            if (!plane.next_WP_loc.get_alt_m(Location::AltFrame::ABOVE_ORIGIN,target_altitude_m)) {
                 break;
             }
             if (poscontrol.slow_descent &&
                 plane.prev_WP_loc.get_distance(plane.next_WP_loc) > 50) {
                 // gradually descend as we approach target
                 plane.auto_state.wp_proportion = plane.current_loc.line_path_proportion(plane.prev_WP_loc, plane.next_WP_loc);
-                int32_t prev_alt_cm;
-                if (plane.prev_WP_loc.get_alt_cm(Location::AltFrame::ABOVE_ORIGIN,prev_alt_cm)) {
-                    target_altitude_cm = linear_interpolate(prev_alt_cm,
-                                                         target_altitude_cm,
-                                                         plane.auto_state.wp_proportion,
-                                                         0, 1);
+                float prev_alt_m;
+                if (plane.prev_WP_loc.get_alt_m(Location::AltFrame::ABOVE_ORIGIN, prev_alt_m)) {
+                    target_altitude_m = linear_interpolate(prev_alt_m,
+                                                           target_altitude_m,
+                                                           plane.auto_state.wp_proportion,
+                                                           0, 1);
                 }
             }
             float zero = 0;
-            float target_d_m = -target_altitude_cm * 0.01;
+            float target_d_m = -target_altitude_m;
             pos_control->input_pos_vel_accel_D_m(target_d_m, zero, 0);
         } else if (plane.control_mode == &plane.mode_qrtl) {
-            Location loc2 = loc;
-            loc2.change_alt_frame(Location::AltFrame::ABOVE_ORIGIN);
-            float target_d_m = -(loc2.alt * 0.01);
+            float loc_alt_m = loc.alt * 0.01;  // used if get_alt_m fails
+            UNUSED_RESULT(loc.get_alt_m(Location::AltFrame::ABOVE_ORIGIN, loc_alt_m));
+            float target_d_m = -loc_alt_m;
             float zero = 0;
             pos_control->input_pos_vel_accel_D_m(target_d_m, zero, 0);
         } else {
             set_climb_rate_ms(0);
         }
+        break;
+    }
+
+    case QPOS_PAUSE: {
+        // Hold zero climb rate for the duration of the pause
+        set_climb_rate_ms(0);
         break;
     }
 
@@ -3010,15 +3017,7 @@ void QuadPlane::assign_tilt_to_fwd_thr(void)
         nav_pitch_upper_limit_cd *= speed_scaler;
         nav_pitch_upper_limit_cd = MIN(nav_pitch_upper_limit_cd, angle_max_cd);
 
-        const float tconst = 0.5f;
-        const float dt = AP_HAL::millis() - q_pitch_limit_update_ms;
-        q_pitch_limit_update_ms = AP_HAL::millis();
-        if (is_positive(dt)) {
-            const float coef = dt / (dt + tconst);
-            q_bck_pitch_lim_cd = (1.0f - coef) * q_bck_pitch_lim_cd + coef * nav_pitch_upper_limit_cd;
-        }
-
-        plane.nav_pitch_cd = MIN(plane.nav_pitch_cd, (int32_t)q_bck_pitch_lim_cd);
+        plane.nav_pitch_cd = MIN(plane.nav_pitch_cd, (int32_t)nav_pitch_upper_limit_cd);
 
 #if HAL_LOGGING_ENABLED
         // @LoggerMessage: QBRK
@@ -3026,15 +3025,13 @@ void QuadPlane::assign_tilt_to_fwd_thr(void)
         // @Field: TimeUS: Time since system startup
         // @Field: SpdScaler: braking speed scaler
         // @Field: NPULCD: upper limit for navigation pitch
-        // @Field: QBPLCD: upper limit for back transition pitch
         // @Field: NPCD: demanded navigation pitch
         AP::logger().WriteStreaming("QBRK",
-                                "TimeUS,SpdScaler,NPULCD,QBPLCD,NPCD",  // labels
-                                "Qffii",    // fmt
+                                "TimeUS,SpdScaler,NPULCD,NPCD",  // labels
+                                "Qffi",    // fmt
                                 AP_HAL::micros64(),
                                 (double)speed_scaler,
                                 (double)nav_pitch_upper_limit_cd,
-                                (int32_t)q_bck_pitch_lim_cd,
                                 (int32_t)plane.nav_pitch_cd);
 #endif
     }
@@ -3288,10 +3285,47 @@ void QuadPlane::waypoint_controller(void)
 
     // call attitude controller
     disable_yaw_rate_time_constant();
-    attitude_control->input_euler_angle_roll_pitch_yaw_cd(plane.nav_roll_cd,
-                                                       plane.nav_pitch_cd,
-                                                       wp_nav->get_yaw(),
-                                                       true);
+
+    // Weathervane if enabled
+    const bool allow_weathervane =
+        transition->allow_weathervane() &&
+        motors->armed() &&
+        (motors->get_spool_state() == AP_Motors::SpoolState::THROTTLE_UNLIMITED) &&
+        !should_relax();
+
+    if (!allow_weathervane) {
+        // Reset weathervane controller
+        weathervane->reset();
+    }
+
+    float wv_output;
+    if (allow_weathervane &&
+        weathervane->get_yaw_out(wv_output,
+                                0,
+                                plane.relative_ground_altitude(RangeFinderUse::TAKEOFF_LANDING),
+                                pos_control->get_roll_cd(),
+                                pos_control->get_pitch_cd(),
+                                false,
+                                false)) {
+
+        // Yaw rate target from weathervane controller
+        float wv_yaw_rate_cds = scale_weathervane_output(wv_output);
+
+        // Apply auto mode slew limit
+        const float slew_limit_cds = rad_to_cd(attitude_control->get_slew_yaw_max_rads());
+        wv_yaw_rate_cds = constrain_float(wv_yaw_rate_cds, -slew_limit_cds, slew_limit_cds);
+
+        attitude_control->input_euler_angle_roll_pitch_euler_rate_yaw_cd(plane.nav_roll_cd,
+                                                                    plane.nav_pitch_cd,
+                                                                    wv_yaw_rate_cds);
+
+    } else {
+        // Yaw angle target from waypoint navigation
+        attitude_control->input_euler_angle_roll_pitch_yaw_cd(plane.nav_roll_cd,
+                                                        plane.nav_pitch_cd,
+                                                        wp_nav->get_yaw(),
+                                                        true);
+    }
 
     // climb based on altitude error
     set_climb_rate_ms(assist_climb_rate_cms() * 0.01);
@@ -3483,14 +3517,14 @@ bool QuadPlane::verify_vtol_takeoff(const AP_Mission::Mission_Command &cmd)
     // check for failure conditions
     if (is_positive(takeoff_failure_scalar) && ((now - takeoff_start_time_ms) > takeoff_time_limit_ms)) {
         gcs().send_text(MAV_SEVERITY_CRITICAL, "Failed to complete takeoff within time limit");
-        plane.set_mode(plane.mode_qland, ModeReason::VTOL_FAILED_TAKEOFF);
+        IGNORE_RETURN(plane.set_mode(plane.mode_qland, ModeReason::VTOL_FAILED_TAKEOFF));
         return false;
     }
 
 #if AP_AIRSPEED_ENABLED
     if (is_positive(maximum_takeoff_airspeed_ms) && (plane.airspeed.get_airspeed() > maximum_takeoff_airspeed_ms)) {
         gcs().send_text(MAV_SEVERITY_CRITICAL, "Failed to complete takeoff, excessive wind");
-        plane.set_mode(plane.mode_qland, ModeReason::VTOL_FAILED_TAKEOFF);
+        IGNORE_RETURN(plane.set_mode(plane.mode_qland, ModeReason::VTOL_FAILED_TAKEOFF));
         return false;
     }
 #endif
@@ -3622,6 +3656,9 @@ bool QuadPlane::verify_vtol_land(void)
         return true;
     }
 
+    // True if land descent should be started
+    bool start_descend = false;
+
     if (poscontrol.get_state() == QPOS_POSITION2) {
         // see if we should move onto the descend stage of landing
         const float descend_dist_threshold_m = 2.0;
@@ -3642,24 +3679,40 @@ bool QuadPlane::verify_vtol_land(void)
         
         if (reached_position &&
             (vel_ned_ms.xy() - approach_vel_ne_ms).length() < descend_speed_threshold_ms) {
-            poscontrol.set_state(QPOS_LAND_DESCEND);
-            poscontrol.pilot_correction_done = false;
             pos_control->set_lean_angle_max_cd(0);
             poscontrol.correction_ne_m.zero();
 #if AP_LANDINGGEAR_ENABLED
             plane.g2.landing_gear.deploy_for_landing();
 #endif
-            last_land_final_agl_m = plane.relative_ground_altitude(RangeFinderUse::TAKEOFF_LANDING);
-            gcs().send_text(MAV_SEVERITY_INFO,"Land descend started");
-            if (plane.control_mode == &plane.mode_auto) {
-                // set height to mission height, so we can use the mission
-                // WP height for triggering land final if no rangefinder
-                // available
-                plane.set_next_WP(plane.mission.get_current_nav_cmd().content.location);
+            // Start loitering if pause time is set else go directly to descent
+            if (is_positive(qrtl_pause_time.get())) {
+                poscontrol.set_state(QPOS_PAUSE);
+                gcs().send_text(MAV_SEVERITY_INFO,"Land pause started");
             } else {
-                plane.set_next_WP(plane.next_WP_loc);
-                plane.next_WP_loc.copy_alt_from(ahrs.get_home());
+                start_descend = true;
             }
+        }
+    }
+
+    // Check if loiter time has passed
+    if ((poscontrol.get_state() == QPOS_PAUSE) &&
+        (poscontrol.time_since_state_start_ms() > (qrtl_pause_time.get() * 1000))) {
+        start_descend = true;
+    }
+
+    // Move onto land descend state
+    if (start_descend) {
+        poscontrol.set_state(QPOS_LAND_DESCEND);
+        last_land_final_agl_m = plane.relative_ground_altitude(RangeFinderUse::TAKEOFF_LANDING);
+        gcs().send_text(MAV_SEVERITY_INFO,"Land descend started");
+        if (plane.control_mode == &plane.mode_auto) {
+            // set height to mission height, so we can use the mission
+            // WP height for triggering land final if no rangefinder
+            // available
+            plane.set_next_WP(plane.mission.get_current_nav_cmd().content.location);
+        } else {
+            plane.set_next_WP(plane.next_WP_loc);
+            plane.next_WP_loc.copy_alt_from(ahrs.get_home());
         }
     }
 
@@ -3758,7 +3811,7 @@ void QuadPlane::Log_Write_QControl_Tuning()
         target_climb_rate   : int16_t(target_climb_rate_ms * 100.0),
         climb_rate          : int16_t(inertial_nav.get_velocity_z_up_cms()),
         throttle_mix        : attitude_control->get_throttle_mix(),
-        transition_state    : transition->get_log_transition_state(),
+        transition_state    : uint8_t(transition->get_log_enum()),
         assist              : assist_flags,
     };
     plane.logger.WriteBlock(&pkt, sizeof(pkt));
@@ -3897,6 +3950,12 @@ float QuadPlane::forward_throttle_pct()
     return vel_forward.last_pct;
 }
 
+// Scale weathervane output into yaw rate in cds
+float QuadPlane::scale_weathervane_output(float wv_out) const
+{
+    return constrain_float(wv_out * (1/45.0), -100.0, 100.0) * command_model_pilot.get_rate() * 0.5;
+}
+
 /*
   get weathervaning yaw rate in cd/s
  */
@@ -3930,7 +3989,7 @@ float QuadPlane::get_weathervane_yaw_rate_cds(void)
                                      pos_control->get_pitch_cd(),
                                      is_takeoff,
                                      in_vtol_land_sequence())) {
-        return constrain_float(wv_output * (1/45.0), -100.0, 100.0) * command_model_pilot.get_rate() * 0.5;
+        return scale_weathervane_output(wv_output);
     }
 
     return 0.0;
@@ -3943,11 +4002,10 @@ void QuadPlane::guided_start(void)
 {
     guided_takeoff = false;
     setup_target_position();
-    int32_t from_alt;
-    int32_t to_alt;
     poscontrol_init_approach();
-    if (plane.current_loc.get_alt_cm(Location::AltFrame::ABSOLUTE, from_alt) && plane.next_WP_loc.get_alt_cm(Location::AltFrame::ABSOLUTE, to_alt)) {
-        poscontrol.slow_descent = from_alt > to_alt;
+    ftype current_loc_height_above_next_loc;
+    if (plane.current_loc.get_height_above(plane.next_WP_loc, current_loc_height_above_next_loc)) {
+        poscontrol.slow_descent = current_loc_height_above_next_loc > 0;
     } else {
         // default back to old method
         poscontrol.slow_descent = (plane.current_loc.alt > plane.next_WP_loc.alt);
@@ -4052,10 +4110,33 @@ bool QuadPlane::using_wp_nav(void) const
  */
 MAV_TYPE QuadPlane::get_mav_type(void) const
 {
-    if (mav_type.get() == 0) {
+    if (!available()) {
+        // Not enabled, must be a normal plane
         return MAV_TYPE_FIXED_WING;
     }
-    return MAV_TYPE(mav_type.get());
+    if (mav_type.get() != 0) {
+        // Override parameter set by user
+        return MAV_TYPE(mav_type.get());
+    }
+    if (tiltrotor.enabled()) {
+        // Tiltrotor specific type
+        return MAV_TYPE_VTOL_TILTROTOR;
+    }
+    if (tailsitter.enabled()) {
+        // Tailsitter specific types
+        switch (motors->get_frame_mav_type()) {
+        case MAV_TYPE_VTOL_TAILSITTER_DUOROTOR:
+            return MAV_TYPE_VTOL_TAILSITTER_DUOROTOR;
+
+        case MAV_TYPE_QUADROTOR:
+            return MAV_TYPE_VTOL_TAILSITTER_QUADROTOR;
+
+        default:
+            break;
+        }
+    }
+    // Default to normal plane
+    return MAV_TYPE_FIXED_WING;
 }
 
 /*
@@ -4212,16 +4293,24 @@ void QuadPlane::update_throttle_mix(void)
 bool QuadPlane::in_vtol_land_approach(void) const
 {
     if (plane.control_mode == &plane.mode_qrtl &&
-        poscontrol.get_state() <= QPOS_POSITION2) {
+        poscontrol.get_state() <= QPOS_PAUSE) {
         return true;
     }
-    if (in_vtol_auto()) {
-        if (is_vtol_land(plane.mission.get_current_nav_cmd().id) &&
-            (poscontrol.get_state() == QPOS_APPROACH ||
-             poscontrol.get_state() == QPOS_AIRBRAKE ||
-             poscontrol.get_state() == QPOS_POSITION1 ||
-             poscontrol.get_state() == QPOS_POSITION2)) {
-            return true;
+    if (in_vtol_auto() && is_vtol_land(plane.mission.get_current_nav_cmd().id)) {
+        switch (poscontrol.get_state()) {
+            case QPOS_APPROACH:
+            case QPOS_AIRBRAKE:
+            case QPOS_POSITION1:
+            case QPOS_POSITION2:
+            case QPOS_PAUSE:
+                return true;
+
+            case QPOS_NONE:
+            case QPOS_LAND_DESCEND:
+            case QPOS_LAND_ABORT:
+            case QPOS_LAND_FINAL:
+            case QPOS_LAND_COMPLETE:
+                break;
         }
     }
     return false;
@@ -4295,6 +4384,20 @@ bool QuadPlane::show_vtol_view() const
     return available() && transition->show_vtol_view() && !force_fw_control_recovery;
 }
 
+// return the transition state for logging
+Transition::LogEnum SLT_Transition::get_log_enum() const
+{
+    switch (transition_state) {
+    case State::AIRSPEED_WAIT:
+        return LogEnum::SLT_AIRSPEED_WAIT;
+    case State::TIMER:
+        return LogEnum::SLT_TIMER;
+    case State::DONE:
+        break;
+    }
+    return LogEnum::SLT_DONE;
+}
+
 // return true if we should show VTOL view
 bool SLT_Transition::show_vtol_view() const
 {
@@ -4304,14 +4407,14 @@ bool SLT_Transition::show_vtol_view() const
 
 /*
   return the PILOT_SPD_DN value if non zero, otherwise returns the PILOT_SPD_UP value.
-  return is in cm/s
+  return is in m/s
 */
-uint16_t QuadPlane::get_pilot_velocity_z_max_dn_m() const
+float QuadPlane::get_pilot_velocity_z_max_dn_m() const
 {
     if (is_zero(pilot_speed_z_max_dn_ms)) {
-        return abs(pilot_speed_z_max_up_ms);
+        return fabsf(pilot_speed_z_max_up_ms);
     }
-    return abs(pilot_speed_z_max_dn_ms);
+    return fabsf(pilot_speed_z_max_dn_ms);
 }
 
 /*
@@ -4435,9 +4538,12 @@ float QuadPlane::get_land_airspeed_ms(void)
     
     // calculate speed based on landing desired velocity
     Vector2f vel_ne_ms = landing_desired_closing_velocity_NE_ms();
-    const Vector2f wind_ms = plane.ahrs.wind_estimate().xy();
+    Vector3f wind_ned_ms;
+    // use the estimate even if it is not marked valid, to preserve
+    // existing behaviour
+    IGNORE_RETURN(plane.ahrs.get_wind(wind_ned_ms));
     const float eas2tas = plane.ahrs.get_EAS2TAS();
-    vel_ne_ms -= wind_ms;
+    vel_ne_ms -= wind_ned_ms.xy();
     vel_ne_ms /= eas2tas;
     return vel_ne_ms.length();
 }
@@ -4799,8 +4905,8 @@ void QuadPlane::setup_rp_fw_angle_gains(void)
 {
     const float mc_angR = attitude_control->get_angle_roll_p().kP();
     const float mc_angP = attitude_control->get_angle_pitch_p().kP();
-    const float fw_angR = 1.0/plane.rollController.tau();
-    const float fw_angP = 1.0/plane.pitchController.tau();
+    const float fw_angR = plane.rollController.get_angle_p();
+    const float fw_angP = plane.pitchController.get_angle_p();
 
     if (!is_positive(mc_angR) || !is_positive(mc_angP)) {
         // bad configuration, don't scale
@@ -4846,7 +4952,10 @@ bool QuadPlane::abort_landing(void)
         plane.in_auto_mission_id(MAV_CMD_NAV_PAYLOAD_PLACE) &&
         poscontrol.get_state() == QPOS_LAND_COMPLETE;
 
-    if (!payload_place_landed && !in_vtol_land_descent()) {
+    // Approach complete and paused before starting descent
+    const bool approach_pause = in_vtol_land_approach() && (poscontrol.get_state() == QPOS_PAUSE);
+
+    if (!payload_place_landed && !in_vtol_land_descent() && !approach_pause) {
         return false;
     }
     poscontrol.set_state(QuadPlane::QPOS_LAND_ABORT);

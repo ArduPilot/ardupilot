@@ -90,11 +90,12 @@ char MMLPlayer::next_char()
     return toupper(_string[_next]);
 }
 
-uint8_t MMLPlayer::next_number()
+uint16_t MMLPlayer::next_number()
 {
-    uint8_t ret = 0;
+    uint32_t ret = 0;
     while (isdigit(next_char())) {
-        ret = (ret*10) + (next_char() - '0');
+        // saturate rather than wrap so out-of-range values are caught
+        ret = MIN((ret*10) + (next_char() - '0'), uint32_t(UINT16_MAX));
         _next++;
     }
     return ret;
@@ -136,8 +137,8 @@ void MMLPlayer::next_action()
         return;
     }
 
-    uint8_t note = 0;
-    uint8_t note_length;
+    uint16_t note = 0;
+    uint16_t note_length;
 
     while (note == 0) {
         char c = next_char();
@@ -158,7 +159,7 @@ void MMLPlayer::next_action()
 
         switch (c) {
         case 'V': {
-            _volume = next_number();
+            _volume = MIN(next_number(), uint16_t(255));
             break;
         }
         case 'L': {
@@ -170,10 +171,7 @@ void MMLPlayer::next_action()
             break;
         }
         case 'O':
-            _octave = next_number();
-            if (_octave > 6) {
-                _octave = 6;
-            }
+            _octave = MIN(next_number(), uint16_t(6));
             break;
         case '<':
             if (_octave > 0) {
@@ -215,18 +213,20 @@ void MMLPlayer::next_action()
             break;
         case 'R':
         case 'P': {
-            uint8_t num = next_number();
+            uint16_t num = next_number();
             uint8_t dots = next_dots();
             start_silence(rest_duration(num, dots));
             return;
         }
-        case 'T':
-            _tempo = next_number();
-            if (_tempo < 32) {
+        case 'T': {
+            const uint16_t tempo = next_number();
+            if (tempo < 32 || tempo > 255) {
                 stop();
                 return;
             }
+            _tempo = tempo;
             break;
+        }
         case 'N':
             note = next_number();
             note_length = _default_note_length;
@@ -235,9 +235,9 @@ void MMLPlayer::next_action()
                 return;
             }
             if (note == 0) {
-                uint8_t num = next_number();
+                // a rest for the current note length
                 uint8_t dots = next_dots();
-                start_silence(rest_duration(num, dots));
+                start_silence(rest_duration(_default_note_length, dots));
                 return;
             }
             break;

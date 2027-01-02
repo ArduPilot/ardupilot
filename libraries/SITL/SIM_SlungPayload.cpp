@@ -66,7 +66,7 @@ const AP_Param::GroupInfo SlungPayloadSim::var_info[] = {
     // @Param: SYSID
     // @DisplayName: Slung Payload MAVLink system ID
     // @Description: Slung Payload MAVLink system id to distinguish it from others on the same network
-    // @Range: 0 255
+    // @Range: 0 4294967295
     // @User: Advanced
     AP_GROUPINFO("SYSID",   5, SlungPayloadSim,  sys_id, 2),
 
@@ -157,7 +157,7 @@ void SlungPayloadSim::send_report(void)
 
         mavlink_message_t msg;
         mavlink_msg_heartbeat_encode_status(
-            sys_id.get(),
+            sys_id,
             component_id,
             &mav_status,
             &msg,
@@ -379,8 +379,8 @@ void SlungPayloadSim::update_payload(const Vector3p& veh_pos, const Vector3f& ve
         velocity_air_NED -= wind_ef;
     }
     if (drag_coef > 0 && !velocity_air_NED.is_zero()) {
-        const float air_density = 1.225;    // 1.225 kg/m^3 (standard sea-level density)
-        const float surface_area_m2 = 0.07; // 30cm diameter sphere
+        const auto air_density = 1.225; // 1.225 kg/m^3 (standard sea-level density)
+        const auto surface_area_m2 = 0.07; // 30cm diameter sphere
         const float drag_force = 0.5 * drag_coef * air_density * velocity_air_NED.length_squared() * surface_area_m2;
         force_drag_NED = -velocity_air_NED.normalized() * drag_force;
     }

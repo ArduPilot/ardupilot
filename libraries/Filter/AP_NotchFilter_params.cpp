@@ -45,7 +45,11 @@ bool AP_NotchFilter_params::setup_notch_filter(NotchFilterFloat& filter, float s
         return false;
     }
 
-    if (!is_equal(sample_rate, filter.sample_freq_hz())
+    // a filter that is not running is tried again: an init() that fails,
+    // with the centre at or above half the sample rate, leaves the filter
+    // with the sample rate it had, so going back to that rate is no change
+    if (!filter.is_initialised()
+        || !is_equal(sample_rate, filter.sample_freq_hz())
         || !is_equal(_center_freq_hz.get(), filter.center_freq_hz())) {
         filter.init(sample_rate, _center_freq_hz, _center_freq_hz / _quality, _attenuation_dB);
     }

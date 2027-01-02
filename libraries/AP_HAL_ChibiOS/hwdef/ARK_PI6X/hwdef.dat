@@ -18,7 +18,9 @@ STORAGE_FLASH_PAGE 14
 env USE_ALT_RAM_MAP 1
 
 # default to all pins low to avoid ESD issues
-DEFAULTGPIO OUTPUT LOW PULLDOWN
+# disabled as it has no effect after the MCU line. Moving it before MCU would
+# change the state of all unlisted pins, so must be tested on hardware
+#DEFAULTGPIO OUTPUT LOW PULLDOWN
 
 # order of UARTs (and USB)
 # USB, Telem1, Telem2, GPS1, ESC Telem, RC
@@ -155,6 +157,3 @@ DMA_PRIORITY SDMMC* SPI*
 
 # enable FAT filesystem support (needs a microSD defined via SDMMC)
 define HAL_OS_FATFS_IO 1
-
-# bootloader embedding / bootloader flashing not available
-define AP_BOOTLOADER_FLASHING_ENABLED 0

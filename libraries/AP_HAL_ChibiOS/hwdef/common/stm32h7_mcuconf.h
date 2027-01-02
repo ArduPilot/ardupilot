@@ -452,11 +452,16 @@
 #define STM32_ADC_SAMPLES_SIZE              16
 #endif
 #define STM32_ADC_COMPACT_SAMPLES           FALSE
+#ifndef STM32_ADC_USE_ADC12
 #define STM32_ADC_USE_ADC12                 TRUE
+#endif
 #if !defined(STM32H750xx)
 #ifndef STM32_ADC_USE_ADC3
 #define STM32_ADC_USE_ADC3                  TRUE
 #endif
+#endif
+#if !defined(STM32_ADC_ADC3_USE_BDMA)
+#define STM32_ADC_ADC3_USE_BDMA             TRUE
 #endif
 #define STM32_ADC_ADC12_DMA_PRIORITY        2
 #define STM32_ADC_ADC3_DMA_PRIORITY         2

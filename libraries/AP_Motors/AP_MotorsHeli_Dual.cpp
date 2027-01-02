@@ -225,29 +225,10 @@ void AP_MotorsHeli_Dual::init_outputs()
 {
     if (!initialised_ok()) {
         // set rotor servo range
-        _main_rotor.init_servo();
+        _main_rotor.initialize();
     }
 
     set_initialised_ok(_frame_class == MOTOR_FRAME_HELI_DUAL);
-}
-
-// calculate_armed_scalars
-void AP_MotorsHeli_Dual::calculate_armed_scalars()
-{
-    // Set rsc mode specific parameters
-    if (_main_rotor._rsc_mode.get() == ROTOR_CONTROL_MODE_THROTTLECURVE || _main_rotor._rsc_mode.get() == ROTOR_CONTROL_MODE_AUTOTHROTTLE) {
-        _main_rotor.set_throttle_curve();
-    }
-    // keeps user from changing RSC mode while armed
-    if (_main_rotor._rsc_mode.get() != _main_rotor.get_control_mode()) {
-        _main_rotor.reset_rsc_mode_param();
-        _heliflags.save_rsc_mode = true;
-    }
-    // saves rsc mode parameter when disarmed if it had been reset while armed
-    if (_heliflags.save_rsc_mode && !armed()) {
-        _main_rotor._rsc_mode.save();
-        _heliflags.save_rsc_mode = false;
-    }
 }
 
 // calculate_scalars
@@ -289,9 +270,12 @@ void AP_MotorsHeli_Dual::calculate_scalars()
     // configure swashplate 2 and update scalars
     _swashplate2.configure();
 
-    // set mode of main rotor controller and trigger recalculation of scalars
-    _main_rotor.set_control_mode(static_cast<RotorControlMode>(_main_rotor._rsc_mode.get()));
+    // configure main rotor and update scalars
+    _main_rotor.configure();
+
+    // calculate armed scalars for both main rotors
     calculate_armed_scalars();
+
 }
 
 // Mix and output swashplates for tandem
@@ -352,24 +336,33 @@ void AP_MotorsHeli_Dual::mix_intermeshing(float pitch_input, float roll_input, f
 }
 
 // update_motor_controls - sends commands to motor controllers
-void AP_MotorsHeli_Dual::update_motor_control(AP_MotorsHeli_RSC::RotorControlState state)
+void AP_MotorsHeli_Dual::update_motor_control(AP_MotorsHeli_RSC::DesiredRSCSpoolState state)
 {
     // Send state update to motors
-    _main_rotor.output(state);
+    _main_rotor.update(_dt_s);
 
-    if (state == AP_MotorsHeli_RSC::RotorControlState::STOP) {
+    if (state == AP_MotorsHeli_RSC::DesiredRSCSpoolState::SHUT_DOWN) {
         // set engine run enable aux output to not run position to kill engine when disarmed
         SRV_Channels::set_output_limit(SRV_Channel::k_engine_run_enable, SRV_Channel::Limit::MIN);
     } else {
         // else if armed, set engine run enable output to run position
         SRV_Channels::set_output_limit(SRV_Channel::k_engine_run_enable, SRV_Channel::Limit::MAX);
     }
+}
 
-    // Check if rotors are run-up
-    set_rotor_runup_complete(_main_rotor.is_runup_complete());
+// update_spool_state - updates the spool state based on the desired state
+AP_Motors::SpoolState AP_MotorsHeli_Dual::update_spool_state(AP_MotorsHeli_RSC::DesiredRSCSpoolState state)
+{
 
-    // Check if rotors are spooled down
-    _heliflags.rotor_spooldown_complete = _main_rotor.is_spooldown_complete();
+    SpoolState main_rotor_state = _main_rotor.update_spool_state(state, _dt_s);
+
+    // Check if main rotor is run-up complete.  Tail rotor run-up is not included in check because currently
+    // the tail rotor in DDVP uses the same ramp and runup time as the main rotor.  This may need changed if 
+    // the RSC is used for DDFP tail rotors.
+    set_rotor_runup_complete(main_rotor_state == AP_MotorsHeli_RSC::RSCSpoolState::THROTTLE_UNLIMITED);
+
+    return main_rotor_state;
+
 }
 
 //
@@ -507,7 +500,7 @@ void AP_MotorsHeli_Dual::output_to_motors()
     _swashplate1.output();
     _swashplate2.output();
 
-    update_motor_control(get_rotor_control_state());
+    _main_rotor.output_to_servo();
 
 }
 
@@ -567,7 +560,7 @@ bool AP_MotorsHeli_Dual::arming_checks(size_t buflen, char *buffer) const
 
     // returns false if Phase Angle is outside of range for H3 swashplate 1
     if (_swashplate1.get_phase_angle() > 30 || _swashplate1.get_phase_angle() < -30){
-        hal.util->snprintf(buffer, buflen, "H_SW1_PHANG out of range");
+        hal.util->snprintf(buffer, buflen, "H_SW_PHANG out of range");
         return false;
     }
 
@@ -592,7 +585,7 @@ void AP_MotorsHeli_Dual::heli_motors_param_conversions(void)
         // Previous versions had phase angle for only the generic H3 swashplate.  Phase angle is now available for all swashplate 
         // types but needs to be converted for users of the generic H3 type.  Convert old H3 phase angle parameter to new parameter
         // applicable to all swashplate types.
-        const AP_Param::ConversionInfo sw1_phase_conversion_info[] = {
+        static const AP_Param::ConversionInfo sw1_phase_conversion_info[] {
             { 90, 532, AP_PARAM_INT16,  "H_SW_PHANG" },
         };
         uint8_t table_size = ARRAY_SIZE(sw1_phase_conversion_info);
@@ -605,7 +598,7 @@ void AP_MotorsHeli_Dual::heli_motors_param_conversions(void)
         // Previous versions had phase angle for only the generic H3 swashplate.  Phase angle is now available for all swashplate 
         // types but needs to be converted for users of the generic H3 type.  Convert old H3 phase angle parameter to new parameter
         // applicable to all swashplate types.
-        const AP_Param::ConversionInfo sw2_phase_conversion_info[] = {
+        static const AP_Param::ConversionInfo sw2_phase_conversion_info[] {
             { 90, 533, AP_PARAM_INT16,  "H_SW2_PHANG" },
         };
         uint8_t table_size = ARRAY_SIZE(sw2_phase_conversion_info);
@@ -621,8 +614,8 @@ void AP_MotorsHeli_Dual::heli_motors_param_conversions(void)
 void AP_MotorsHeli_Dual::Log_Write(void)
 {
     // write swashplate log
-    _swashplate1.write_log(get_cyclic_angle_scaler(), _collective_min_deg.get(), _collective_max_deg.get(), _collective_min.get(), _collective_max.get());
-    _swashplate2.write_log(get_cyclic_angle_scaler(), _collective_min_deg.get(), _collective_max_deg.get(), _collective2_min.get(), _collective2_max.get());
+    _swashplate1.write_log(_collective_min_deg.get(), _collective_max_deg.get(), _cyclic_max_deg.get(), _collective_min.get(), _collective_max.get(), _cyclic_max.get());
+    _swashplate2.write_log(_collective_min_deg.get(), _collective_max_deg.get(), _cyclic_max_deg.get(), _collective2_min.get(), _collective2_max.get(), _cyclic_max.get());
 
     // write RSC log
     _main_rotor.write_log();

@@ -3,11 +3,7 @@
 The **Aeromind6X** flight controller is a cutting-edge, indigenous solution developed by [Arkin Labs Private Limited](https://www.arkinlabs.in/).
 Featuring **Triple Redundant IMUs** and **Integrated High-Speed Ethernet**, it offers high reliability and fast data handling for advanced UAV applications. It also integrates with an **M3 Coprocessor**, allowing sensor expansion and future upgrades.
 
-<img
-  src="fc.png"
-  alt="FC Image"
-  style="width: 100%; height: auto; position: relative; margin-left: 10px;"
-/>
+![FC Image](fc.png)
 
 ---
 
@@ -118,14 +114,14 @@ RC input supports SBUS, PPM, and DSM protocols with dedicated ports available fo
 
 ---
 
-## PWM Outputs
+## PWM Output
 
 Supports up to **16 PWM outputs**:
 
 - **Main Outputs (M1-M8)**: via STM32F103 IO Processor
 - **Auxiliary Outputs (A1-A8)**: via STM32H753 FMU
 
-> **Note:** All outputs support both PWM and DShot protocols, except for outputs **A7** and **A8**, which are PWM-only. Outputs **M1-M8** are bi-directional DShot capable.
+> **Note:** All outputs support both PWM and DShot protocols, except for outputs **A7** and **A8**, which are PWM-only. Outputs **M1-M4** are bi-directional DShot capable. DShot on M1-M8 requires [BRD_IO_DSHOT](https://ardupilot.org/copter/docs/parameters.html#brd-io-dshot-load-dshot-fw-on-io) to be set to 1, followed by a reboot, which loads the DShot firmware onto the IO controller.
 ---
 
 ## Battery Monitoring

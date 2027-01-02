@@ -101,17 +101,17 @@ LiPo batteries.
 
 The correct battery setting parameters are set by default and are:
 
-BATT_MONITOR=4
-BATT_VOLT_PIN=10
-BATT_CURR_PIN=11
-BATT_VOLT_MULT=11.05
-BATT_AMP_PERVLT=50
+- BATT_MONITOR = 4
+- BATT_VOLT_PIN = 10
+- BATT_CURR_PIN = 11
+- BATT_VOLT_MULT = 11.05
+- BATT_AMP_PERVLT = 50
 
 ## Compass
 
 The JHEMCUF405Wing does not have a built-in compass, but you can attach an external compass using I2C on the SDA and SCL pads.
 
-## VTX power control
+## VTX Power Control
 
 GPIO 81 controls the VTX BEC output to pins marked "9V". Setting this GPIO high removes voltage supply to pins. `Relay2` controls this GPIO by default.
 

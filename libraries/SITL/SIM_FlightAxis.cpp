@@ -174,10 +174,9 @@ FlightAxis::FlightAxis(const char *frame_str) :
     for (uint8_t i=0; i<ARRAY_SIZE(sim_defaults); i++) {
         AP_Param::set_default_by_name(sim_defaults[i].name, sim_defaults[i].value);
         if (sim_defaults[i].save) {
-            enum ap_var_type ptype;
-            AP_Param *p = AP_Param::find(sim_defaults[i].name, &ptype);
-            if (!p->configured()) {
-                p->save();
+            AP_Param::FoundParamInfo found;
+            if (AP_Param::find(sim_defaults[i].name, found) && !found.param->configured()) {
+                found.param->save();
             }
         }
     }
@@ -356,7 +355,7 @@ void FlightAxis::start_controller()
 <RestoreOriginalControllerDevice><a>1</a><b>2</b></RestoreOriginalControllerDevice>
 </soap:Body>
 </soap:Envelope>)");
-    soap_request_end(1000UL);
+    free(soap_request_end(1000UL));
     if(option_is_set(Option::ResetPosition)) {
         soap_request_start("ResetAircraft", R"(<?xml version='1.0' encoding='UTF-8'?>
 <soap:Envelope xmlns:soap='http://schemas.xmlsoap.org/soap/envelope/' xmlns:xsd='http://www.w3.org/2001/XMLSchema' xmlns:xsi='http://www.w3.org/2001/XMLSchema-instance'>
@@ -364,7 +363,7 @@ void FlightAxis::start_controller()
 <ResetAircraft><a>1</a><b>2</b></ResetAircraft>
 </soap:Body>
 </soap:Envelope>)");
-        soap_request_end(1000UL);
+        free(soap_request_end(1000UL));
     }
     soap_request_start("InjectUAVControllerInterface", R"(<?xml version='1.0' encoding='UTF-8'?>
 <soap:Envelope xmlns:soap='http://schemas.xmlsoap.org/soap/envelope/' xmlns:xsd='http://www.w3.org/2001/XMLSchema' xmlns:xsi='http://www.w3.org/2001/XMLSchema-instance'>
@@ -372,7 +371,7 @@ void FlightAxis::start_controller()
 <InjectUAVControllerInterface><a>1</a><b>2</b></InjectUAVControllerInterface>
 </soap:Body>
 </soap:Envelope>)");
-    soap_request_end(1000UL);
+    free(soap_request_end(1000UL));
     activation_frame_counter = frame_counter;
     controller_started = true;
 }
@@ -412,7 +411,7 @@ void FlightAxis::send_request_message(const struct sitl_input &input)
 
         float roll_rate = swash1 - swash2;
         float pitch_rate = ((swash1+swash2) / 2.0f - swash3);
-        float col = (swash1 + swash2 + swash3) / 3.0;
+        const auto col = (swash1 + swash2 + swash3) / 3.0;
 
         scaled_servos[0] = constrain_float(roll_rate + 0.5, 0, 1);
         scaled_servos[1] = constrain_float(pitch_rate + 0.5, 0, 1);
@@ -656,6 +655,8 @@ void FlightAxis::update(const struct sitl_input &input)
 
     battery_voltage = MAX(state.m_batteryVoltage_VOLTS, 0);
     battery_current = MAX(state.m_batteryCurrentDraw_AMPS, 0);
+    // (temperature is not part of the protocol, so it is explicitly set constant here)
+    battery_temperature_degC = 0.0f;
     rpm[0] = state.m_heliMainRotorRPM;
     rpm[1] = state.m_propRPM;
     motor_mask = 3;
@@ -684,7 +685,7 @@ void FlightAxis::update(const struct sitl_input &input)
         const uint64_t glitch_max_us = 2000000;
         if (dt_us > glitch_threshold_us && dt_us < glitch_max_us) {
             // we've had a network glitch, compensate by advancing initial time
-            float adjustment_s = (dt_us-glitch_threshold_us)*1.0e-6;
+            const auto adjustment_s = (dt_us-glitch_threshold_us)*1.0e-6;
             initial_time_s += adjustment_s;
             printf("glitch %.2fs\n", adjustment_s);
             dt_us = glitch_threshold_us;
@@ -716,6 +717,10 @@ struct FlightAxis::state FlightAxis::interpolate_frame(struct state& new_state, 
 {
     struct state intermediate_state = old_state;
     double dt = new_state.m_currentPhysicsTime_SEC - old_state.m_currentPhysicsTime_SEC;
+    if (!is_positive(dt)) {
+        return new_state;
+    }
+
     double interval = new_time - old_state.m_currentPhysicsTime_SEC;
 
 #define INTERPOLATE(name) (intermediate_state.name = (old_state.name + interval * (new_state.name - old_state.name) / dt))

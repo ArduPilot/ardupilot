@@ -148,13 +148,6 @@ endif
 
 #	   $(TESTSRC) \
 #	   test.c
-ifneq ($(CRASHCATCHER),)
-LIBCC_CSRC = $(CRASHCATCHER)/Core/src/CrashCatcher.c \
-             $(HWDEF)/common/crashdump.c
-
-LIBCC_ASMXSRC = $(CRASHCATCHER)/Core/src/CrashCatcher_armv7m.S
-endif
-
 # C++ sources that can be compiled in ARM or THUMB mode depending on the global
 # setting.
 CPPSRC = $(sort $(ALLCPPSRC))
@@ -183,11 +176,15 @@ TCPPSRC =
 ASMSRC = $(ALLASMSRC)
 ASMXSRC = $(ALLXASMSRC)
 
+ifeq ($(ENABLE_CRASHDUMP),yes)
+CRASHCATCHER_ASMXSRC = $(HWDEF)/common/CrashCatcher_armv7m_asm.S
+endif
+
 INCDIR = $(CHIBIOS)/os/license \
          $(ALLINC) $(HWDEF)/common
 
-ifneq ($(CRASHCATCHER),)
-INCDIR += $(CRASHCATCHER)/include
+ifeq ($(ENABLE_CRASHDUMP),yes)
+INCDIR += $(AP_HAL)
 endif
 
 ifeq ($(USE_USB_MSD),yes)
@@ -240,7 +237,7 @@ CPPWARN = -Wall -Wextra -Wundef -Werror
 #
 
 # List all user C define here, like -D_DEBUG=1
-UDEFS = $(ENV_UDEFS) $(FATFS_FLAGS) -DHAL_BOARD_NAME=\"$(HAL_BOARD_NAME)\" \
+UDEFS = $(ENV_UDEFS) $(FATFS_FLAGS) \
         -DHAL_MAX_STACK_FRAME_SIZE=$(HAL_MAX_STACK_FRAME_SIZE)
 
 ifeq ($(ENABLE_ASSERTS),yes)
@@ -262,6 +259,13 @@ ifneq ($(AP_BOARD_START_TIME),)
  UDEFS += -DAP_BOARD_START_TIME=$(AP_BOARD_START_TIME)
 endif
 
+# as waf does for the C++ sources, pin line numbers in consistent builds
+ifeq ($(AP_CONSISTENT_BUILDS),yes)
+ UDEFS += -D__AP_LINE__=17
+else
+ UDEFS += -D__AP_LINE__=__LINE__
+endif
+
 # Define ASM defines here
 UADEFS =
 
@@ -271,6 +275,9 @@ endif
 
 # List all user directories here
 UINCDIR =
+
+USE_COPT += $(PICOLIBC_C_INCLUDE_FLAGS)
+USE_CPPOPT += $(PICOLIBC_CXX_INCLUDE_FLAGS)
 
 # List the user directory to look for the libraries here
 ULIBDIR =
@@ -282,3 +289,9 @@ ULIBS =
 # End of user defines
 ##############################################################################
 include $(HWDEF)/common/chibios_common.mk
+
+# ChibiOS intentionally fills the fixed-width USB MSD serial-number field
+# without a trailing NUL. Limit the warning suppression to that source file.
+ifeq ($(USE_USB_MSD),yes)
+$(OBJDIR)/hal_usb_msd.o: CWARN += -Wno-unterminated-string-initialization
+endif

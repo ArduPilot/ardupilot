@@ -84,6 +84,44 @@ void operator delete[](void * ptr)
     if (ptr) free(ptr);
 }
 
+#ifdef __cpp_aligned_new
+/*
+  C++17 new of a type aligned beyond __STDCPP_DEFAULT_NEW_ALIGNMENT__.
+  Over-allocate with calloc so the memory is zeroed, and keep the
+  calloc pointer just below the aligned block for delete
+ */
+static void *aligned_calloc(size_t size, std::align_val_t al)
+{
+    const size_t align = size_t(al);
+    if (size > SIZE_MAX - align - sizeof(void *)) {
+        return nullptr;
+    }
+    void *p = calloc(size + align + sizeof(void *), 1);
+    if (p == nullptr) {
+        return nullptr;
+    }
+    void **ret = (void **)((uintptr_t(p) + sizeof(void *) + align - 1) & ~uintptr_t(align - 1));
+    ret[-1] = p;
+    return ret;
+}
+
+static void aligned_free(void *ptr)
+{
+    if (ptr) free(((void **)ptr)[-1]);
+}
+
+void *operator new(size_t size, std::align_val_t al) { return aligned_calloc(size, al); }
+void *operator new[](size_t size, std::align_val_t al) { return aligned_calloc(size, al); }
+void *operator new(size_t size, std::align_val_t al, std::nothrow_t const &) noexcept { return aligned_calloc(size, al); }
+void *operator new[](size_t size, std::align_val_t al, std::nothrow_t const &) noexcept { return aligned_calloc(size, al); }
+void operator delete(void *ptr, std::align_val_t) noexcept { aligned_free(ptr); }
+void operator delete[](void *ptr, std::align_val_t) noexcept { aligned_free(ptr); }
+void operator delete(void *ptr, size_t, std::align_val_t) noexcept { aligned_free(ptr); }
+void operator delete[](void *ptr, size_t, std::align_val_t) noexcept { aligned_free(ptr); }
+void operator delete(void *ptr, std::align_val_t, std::nothrow_t const &) noexcept { aligned_free(ptr); }
+void operator delete[](void *ptr, std::align_val_t, std::nothrow_t const &) noexcept { aligned_free(ptr); }
+#endif  // __cpp_aligned_new
+
 #if defined(CYGWIN_BUILD) && CONFIG_HAL_BOARD == HAL_BOARD_SITL
 
 // intercept malloc to ensure memory so allocated is zeroed. this is rather
@@ -129,6 +167,16 @@ __attribute__((constructor(101))) static void hack_in_malloc() {
     if (res) {
         perror("hack_in_malloc() mprotect readable");
     }
+}
+
+#elif defined(__APPLE__) && CONFIG_HAL_BOARD == HAL_BOARD_SITL
+/*
+  Darwin's linker has no --wrap, so define malloc in the executable. With
+  two-level namespaces this only replaces our own references, like --wrap
+ */
+extern "C" void *malloc(size_t size)
+{
+    return calloc(1, size);
 }
 
 #elif CONFIG_HAL_BOARD != HAL_BOARD_CHIBIOS && CONFIG_HAL_BOARD != HAL_BOARD_QURT
@@ -180,3 +228,38 @@ void * WEAK mem_realloc(void *ptr, size_t old_size, size_t new_size)
 
     return new_ptr;
 }
+
+/*
+  the address sanitizer is unhappy about memory we allocate once and
+  deliberately never free.  Rather than turn leak checking off
+  altogether we list those allocations here; the sanitizer picks this
+  function up on its own, so no environment variable or external
+  suppressions file is needed.
+
+  Each entry is matched against every frame of the allocation stack, so
+  a source file name is enough.  Keep the list as tight as possible:
+  anything listed here stops being checked.
+ */
+#if AP_ADDRESS_SANITIZER_ENABLED
+extern "C" const char *__lsan_default_suppressions(void);
+extern "C" const char *__lsan_default_suppressions(void)
+{
+    return
+        // the EKF buffers are allocated when the EKF starts and live
+        // for as long as the vehicle does.  ekf_ring_buffer and
+        // ekf_imu_buffer have no destructor, so this covers the buffers
+        // the unit tests allocate as well as the flying ones - deleting
+        // one of these objects does not free what init() allocated
+        "leak:EKF_Buffer.cpp\n"
+
+        // sensor backends are allocated when the sensor is detected
+        // and are never destroyed
+        "leak:Compass::_detect_backends\n"
+
+        // the simulated serial devices, and the buffers they own, live
+        // for as long as the simulation does
+        "leak:create_serial_sim\n"
+        "leak:SITL::GPS::check_backend_allocation\n"
+        ;
+}
+#endif  // AP_ADDRESS_SANITIZER_ENABLED

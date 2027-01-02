@@ -31,6 +31,8 @@
 // Define periods between requests
 #define TRAMP_MIN_REQUEST_PERIOD_US (200 * 1000) // 200ms
 #define TRAMP_STATUS_REQUEST_PERIOD_US (1000 * 1000) // 1s
+// queries without a good reply that mean the baud rate is wrong, see update_baud_rate()
+#define TRAMP_MAX_BAD_REPLIES 5
 
 //#define TRAMP_DEBUG
 #ifdef TRAMP_DEBUG
@@ -77,17 +79,12 @@ void AP_Tramp::send_command(uint8_t cmd, uint16_t param)
     port->write(request_buffer, TRAMP_BUF_SIZE);
     port->flush();
 
-    _packets_sent++;
-
     debug("send command '%c': %u", cmd, param);
 }
 
 // Process response and return code if valid else 0
 char AP_Tramp::handle_response(void)
 {
-    _packets_rcvd++;
-    _packets_sent = _packets_rcvd;
-
     const uint8_t respCode = response_buffer[1];
 
     switch (respCode) {
@@ -101,6 +98,7 @@ char AP_Tramp::handle_response(void)
             device_limits.rf_power_max = response_buffer[6]|(response_buffer[7] << 8);
             debug("device limits: min freq: %u, max freq: %u, max power %u",
                 unsigned(device_limits.rf_freq_min), unsigned(device_limits.rf_freq_max), unsigned(device_limits.rf_power_max));
+            AP::vtx().set_provider_enabled(AP_VideoTX::VTXType::Tramp);
             return 'r';
         }
         break;
@@ -117,34 +115,37 @@ char AP_Tramp::handle_response(void)
 
             // update the vtx
             AP_VideoTX& vtx = AP::vtx();
-            bool update_pending = vtx.have_params_changed();
-            vtx.set_frequency_mhz(freq);
-
-            AP_VideoTX::VideoBand band;
-            uint8_t channel;
-            if (vtx.get_band_and_channel(freq, band, channel)) {
-                vtx.set_band(band);
-                vtx.set_channel(channel);
-            }
+            // again, as VTX_ENABLE may have been off until now
+            vtx.set_provider_enabled(AP_VideoTX::VTXType::Tramp);
+            vtx.reply_received(true);
+            vtx.set_frequency_and_channel(freq);
 
             vtx.set_power_mw(power);
-            if (pit_mode) {
-                vtx.set_options(vtx.get_options() | uint8_t(AP_VideoTX::VideoOptions::VTX_PITMODE));
-            } else {
-                vtx.set_options(vtx.get_options() & ~uint8_t(AP_VideoTX::VideoOptions::VTX_PITMODE));
+            vtx.set_actual_power_mw(cur_act_power);
+
+            // VTX-reported rf_power_max is unreliable, so warn on the user cap instead
+            if (!_act_power_warned && cur_act_power != 0) {
+                const uint16_t user_cap = vtx.get_max_power_mw();
+                const bool over_cap = (user_cap != 0 && cur_act_power > user_cap);
+                const bool over_request = (power != 0 && cur_act_power > power + (power / 2));
+                if (over_cap || over_request) {
+                    GCS_SEND_TEXT(MAV_SEVERITY_WARNING,
+                                  "VTX: requested %umW, actual %umW, cap %umW",
+                                  unsigned(power), unsigned(cur_act_power), unsigned(user_cap));
+                    _act_power_warned = true;
+                }
             }
+
+            // pit mode is the only option that Tramp has
+            vtx.set_options(vtx.get_configured_options());
+            vtx.set_pitmode(pit_mode);
 
             // make sure the configured values now reflect reality
-            // if they do then announce if there were changes
-            if (!vtx.set_defaults() && update_pending && !vtx.have_params_changed()) {
-                vtx.announce_vtx_settings();
-            }
+            vtx.set_defaults();
 
-            debug("device config: freq: %u, cfg pwr: %umw, act pwr: %umw, pitmode: %u",
-                unsigned(freq), unsigned(power), unsigned(cur_act_power), unsigned(pit_mode));
-
-            // update the "_configuration_finished" flag, otherwise OSD item VTX_POWER blinks forever
-            vtx.set_configuration_finished(!update_pending);
+            debug("device config: freq: %u, cfg pwr: %umw, act pwr: %umw, pitmode: %u, ctrl: 0x%02x",
+                unsigned(freq), unsigned(power), unsigned(cur_act_power),
+                unsigned(pit_mode), unsigned(cur_control_mode));
 
             return 'v';
         }
@@ -164,6 +165,15 @@ char AP_Tramp::handle_response(void)
 
     // Likely reading a request, return zero to indicate not accepted
     return 0;
+}
+
+// a reply could not be read. Until the VTX is found every query without a good
+// reply is counted as it is sent, and a command does not have a reply
+void AP_Tramp::reply_garbled()
+{
+    if (is_device_ready() && status != TrampStatus::TRAMP_STATUS_ONLINE_CONFIG) {
+        _num_bad_replies++;
+    }
 }
 
 // Reset receiver state machine
@@ -209,6 +219,7 @@ char AP_Tramp::receive_response()
                 receive_state = ReceiveState::S_WAIT_CODE;
             } else {
                 // Unexpected header, reset state machine
+                reply_garbled();
                 reset_receiver();
             }
             break;
@@ -218,7 +229,11 @@ char AP_Tramp::receive_response()
                 // Code is for response is one we're interested in, advance to data
                 receive_state = ReceiveState::S_DATA;
             } else {
-                // Unexpected code, reset state machine
+                // Unexpected code, reset state machine. A link without half
+                // duplex returns the commands that were sent
+                if (c != 'F' && c != 'P' && c != 'I') {
+                    reply_garbled();
+                }
                 reset_receiver();
             }
             break;
@@ -237,8 +252,11 @@ char AP_Tramp::receive_response()
 
                     // Check response valid else keep on reading
                     if (r != 0) {
+                        _num_bad_replies = 0;
                         return r;
                     }
+                } else {
+                    reply_garbled();
                 }
             }
             break;
@@ -258,6 +276,13 @@ void AP_Tramp::send_query(uint8_t cmd)
     // Reset receive buffer and issue command
     reset_receiver();
     send_command(cmd, 0);
+    if (cmd == 'v') {
+        AP::vtx().request_sent();
+    }
+    if (!is_device_ready()) {
+        // at the wrong baud rate there may be no reply at all
+        _num_bad_replies++;
+    }
 }
 
 void AP_Tramp::set_status(TrampStatus _status)
@@ -290,11 +315,15 @@ void AP_Tramp::process_requests()
         return;
     }
 
-    bool configUpdateRequired = false;
-
     // Read response from device
     const char replyCode = receive_response();
     const uint32_t now = AP_HAL::micros();
+
+    if (_num_bad_replies >= TRAMP_MAX_BAD_REPLIES && is_device_ready()) {
+        // the VTX is there but the baud rate is not close enough to its own, so
+        // look for it again. One that is not powered does not give bad replies
+        set_status(TrampStatus::TRAMP_STATUS_INIT);
+    }
 
 #ifdef TRAMP_DEBUG
     if (replyCode != 0) {
@@ -310,6 +339,8 @@ void AP_Tramp::process_requests()
             // Device replied to reset? request, enter init
             set_status(TrampStatus::TRAMP_STATUS_INIT);
         } else if ((now - last_time_us) >= TRAMP_MIN_REQUEST_PERIOD_US) {
+            update_baud_rate();
+
             // Min request period exceeded, issue another reset?
             send_query('r');
 
@@ -339,65 +370,27 @@ void AP_Tramp::process_requests()
         // Note after config a status update request is made, a new status
         // request is made, this request is handled above and should prevent
         // subsequent config updates if the config is now correct
-        if (retry_count > 0 && ((now - last_time_us) >= TRAMP_MIN_REQUEST_PERIOD_US)) {
-            AP_VideoTX& vtx = AP::vtx();
-            // Config retries remain and min request period exceeded, check freq
-            if (!is_race_lock_enabled() && vtx.update_frequency()) {
-                debug("Updating frequency to %uMhz", vtx.get_configured_frequency_mhz());
-                // Freq can be and needs to be updated, issue request
-                send_command('F', vtx.get_configured_frequency_mhz());
+        if ((now - last_time_us) >= TRAMP_MIN_REQUEST_PERIOD_US && send_change()) {
+            // Update last time
+            last_time_us = now;
 
-                // Set flag
-                configUpdateRequired = true;
-            } else if (!is_race_lock_enabled() && vtx.update_power()) {
-                debug("Updating power to %umw\n", vtx.get_configured_power_mw());
-                // Power can be and needs to be updated, issue request
-                send_command('P', vtx.get_configured_power_mw());
+            // Advance state
+            set_status(TrampStatus::TRAMP_STATUS_ONLINE_CONFIG);
+        } else if ((now - last_time_us) >= TRAMP_STATUS_REQUEST_PERIOD_US) {
+            // Request period exceeded, issue freq/power/pit query
+            send_query('v');
 
-                // Set flag
-                configUpdateRequired = true;
-            } else if (vtx.update_options()) {
-                // Pit mode needs to be updated, issue request
-                send_command('I', vtx.has_option(AP_VideoTX::VideoOptions::VTX_PITMODE) ? 0 : 1);
+            // Update last time
+            last_time_us = now;
+        } else if (replyCode == 'v') {
+            // Got reply, issue temp query
+            send_query('s');
 
-                // Set flag
-                configUpdateRequired = true;
-            }
+            // Wait for reply
+            set_status(TrampStatus::TRAMP_STATUS_ONLINE_MONITOR_TEMP);
 
-            if (configUpdateRequired) {
-                // Update required, decrement retry count
-                retry_count--;
-
-                // Update last time
-                last_time_us = now;
-
-                // Advance state
-                set_status(TrampStatus::TRAMP_STATUS_ONLINE_CONFIG);
-            } else {
-                // No update required, reset retry count
-                retry_count = 0;
-            }
-        }
-
-        /* Was a config update made? */
-        if (!configUpdateRequired) {
-            /* No, look to continue monitoring */
-            if ((now - last_time_us) >= TRAMP_STATUS_REQUEST_PERIOD_US) {
-                // Request period exceeded, issue freq/power/pit query
-                send_query('v');
-
-                // Update last time
-                last_time_us = now;
-            } else if (replyCode == 'v') {
-                // Got reply, issue temp query
-                send_query('s');
-
-                // Wait for reply
-                set_status(TrampStatus::TRAMP_STATUS_ONLINE_MONITOR_TEMP);
-
-                // Update last time
-                last_time_us = now;
-            }
+            // Update last time
+            last_time_us = now;
         }
 
         break;
@@ -439,52 +432,44 @@ bool AP_Tramp::is_device_ready()
     return status >= TrampStatus::TRAMP_STATUS_ONLINE_MONITOR_FREQPWRPIT;
 }
 
-void AP_Tramp::set_frequency(uint16_t freq)
+bool AP_Tramp::is_valid_frequency(uint16_t freq) const
 {
-    uint8_t freqValid;
-
-    // Check frequency valid
     if (device_limits.rf_freq_min != 0 && device_limits.rf_freq_max != 0) {
-        freqValid = (freq >= device_limits.rf_freq_min && freq <= device_limits.rf_freq_max);
-    } else {
-        freqValid = (freq >= VTX_TRAMP_MIN_FREQUENCY_MHZ && freq <= VTX_TRAMP_MAX_FREQUENCY_MHZ);
+        return freq >= device_limits.rf_freq_min && freq <= device_limits.rf_freq_max;
     }
+    return freq >= VTX_TRAMP_MIN_FREQUENCY_MHZ && freq <= VTX_TRAMP_MAX_FREQUENCY_MHZ;
+}
 
-    // Is frequency valid?
-    if (freqValid) {
-        // Requested freq changed, reset retry count
-        retry_count = VTX_TRAMP_MAX_RETRIES;
-    } else {
-        debug("requested frequency %u is invalid", freq);
-        // not valid reset to default
-        AP::vtx().set_configured_frequency_mhz(AP::vtx().get_frequency_mhz());
+// send the next change needed to match the configured VTX parameters, false
+// if there is none
+bool AP_Tramp::send_change()
+{
+    AP_VideoTX& vtx = AP::vtx();
+
+    switch (vtx.next_change(is_race_lock_enabled())) {
+    case AP_VideoTX::Change::OPTIONS:
+        send_command('I', vtx.get_configured_pitmode() ? 0 : 1);
+        return true;
+    case AP_VideoTX::Change::TUNING:
+        if (is_valid_frequency(vtx.get_configured_frequency_mhz())) {
+            send_command('F', vtx.get_configured_frequency_mhz());
+            return true;
+        }
+        vtx.change_refused(AP_VideoTX::Change::TUNING);
+        break;
+    case AP_VideoTX::Change::POWER:
+        send_command('P', vtx.get_configured_power_mw());
+        return true;
+    case AP_VideoTX::Change::NONE:
+        break;
     }
+    return false;
 }
 
 void AP_Tramp::update()
 {
     if (port == nullptr) {
         return;
-    }
-
-    AP_VideoTX& vtx = AP::vtx();
-
-    if (vtx.have_params_changed() && retry_count == 0) {
-        // check changes in the order they will be processed
-        if (vtx.update_frequency() || vtx.update_band() || vtx.update_channel()) {
-            if (vtx.update_frequency()) {
-                vtx.update_configured_channel_and_band();
-            } else {
-                vtx.update_configured_frequency();
-            }
-            set_frequency(vtx.get_configured_frequency_mhz());
-        }
-        else if (vtx.update_power()) {
-            retry_count = VTX_TRAMP_MAX_RETRIES;
-        }
-        else if (vtx.update_options()) {
-            retry_count = VTX_TRAMP_MAX_RETRIES;
-        }
     }
 
     process_requests();
@@ -496,9 +481,10 @@ void AP_Tramp::update_baud_rate()
     // on my Unify Pro32 the VTX will respond immediately on power up to a settings request, so 5 packets is easily more than enough
     // we want to bias autobaud to only frequency hop when the current frequency is clearly exhausted, but after that hop quickly
     // on a Foxeer Reaper Infinity the actual response baudrate is more like 9400, so auto-bauding down in the first instance.
-    if (_packets_sent - _packets_rcvd < 5) {
+    if (_num_bad_replies < TRAMP_MAX_BAD_REPLIES) {
         return;
     }
+    _num_bad_replies = 0;
 
     if (_smartbaud_direction == AutobaudDirection::UP
         && _smartbaud == VTX_TRAMP_SMARTBAUD_MAX) {
@@ -514,14 +500,12 @@ void AP_Tramp::update_baud_rate()
 
     port->discard_input();
     port->begin(_smartbaud);
-
-    _packets_sent = _packets_rcvd = 0;
 }
 
 
 bool AP_Tramp::init(void)
 {
-    if (AP::vtx().get_enabled() == 0) {
+    if (!AP::vtx().is_type_enabled(AP_VideoTX::VTXType::Tramp)) {
         debug("protocol is not active");
         return false;
     }
@@ -537,11 +521,9 @@ bool AP_Tramp::init(void)
         port->begin(AP_TRAMP_UART_BAUD, AP_TRAMP_UART_BUFSIZE_RX, AP_TRAMP_UART_BUFSIZE_TX);
         debug("port opened");
 
-        AP::vtx().set_provider_enabled(AP_VideoTX::VTXType::Tramp);
-
         return true;
     }
     return false;
 }
 
-#endif // VTX_TRAMP
+#endif // AP_TRAMP_ENABLED

@@ -141,17 +141,17 @@ Group #4
 RCIN solder pad location for board version 3.0.3
 ![RCIN solder pad location](rcin_303.jpg "RCIN solder pad location ")
 
-## Battery Monitor
+## Battery Monitoring
 
 The board has a external current and voltage sensor input. The sensors range from 0v to +6.6V.
 
 The default battery parameters are:
 
-BATT_MONITOR=4
-BATT_VOLT_PIN=13
-BATT_CURR_PIN=12
-BATT_VOLT_MULT=16.04981
-BATT_AMP_PERVLT=100
+- BATT_MONITOR = 4
+- BATT_VOLT_PIN = 13
+- BATT_CURR_PIN = 12
+- BATT_VOLT_MULT = 16.04981
+- BATT_AMP_PERVLT = 100
 
 ## Compass
 

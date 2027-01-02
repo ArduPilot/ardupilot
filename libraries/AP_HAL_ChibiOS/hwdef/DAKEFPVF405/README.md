@@ -79,11 +79,11 @@ sensor can read up to 130 Amps. The voltage sensor can handle up to 8S LiPo batt
 
 The correct battery setting parameters are:
 
-BATT_MONITOR=4
-BATT_VOLT_PIN=11
-BATT_CURR_PIN=10
-BATT_VOLT_MULT=11.0
-BATT_AMP_PERVLT=83.3
+- BATT_MONITOR = 4
+- BATT_VOLT_PIN =1 1
+- BATT_CURR_PIN = 10
+- BATT_VOLT_MULT = 11.0
+- BATT_AMP_PERVLT = 83.3
 
 ## RSSI
 
@@ -93,12 +93,12 @@ BATT_AMP_PERVLT=83.3
 
 The DAKEFPV F405 does not have a builtin compass, but you can attach an external compass using I2C on the SDA and SCL pads.
 
-## VTX power control
+## VTX Power Control
 
 GPIO 81 controls the VTX BEC output to pins marked "12V". Setting this GPIO low removes voltage supply to pins.
 By default RELAY2 is configured to control this pin and sets the GPIO high on boot.
 
-## Camera control
+## Camera Control
 
 GPIO 82 controls the camera output to the connectors marked "CAM1" and "CAM2". Setting this GPIO low switches the video output from CAM1 to CAM2. By default RELAY3 is configured to control this pin and sets the GPIO high on boot.
 

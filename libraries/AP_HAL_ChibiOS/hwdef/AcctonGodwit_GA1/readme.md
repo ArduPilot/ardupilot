@@ -19,9 +19,27 @@ Visit [Accton-IoT Godwit](https://www.accton-iot.com/godwit/) for more informati
 ### **Sensors**
 
 - Bosch BMI088 (vibration isolated)
-- TDK InvenSense ICM-42688-P x 2 (one vibration isolated)
+- Two of ICM-42688-P / ICM-45686 / ICM-56686 / LSM6DSK320X (one vibration isolated)
 - TDK Barometric Pressure and Temperature Sensor CP-20100 x 2 (one vibration isolated)
 - PNI RM3100 Geomagnetic Sensor (vibration isolated)
+
+INS_ENABLE_MASK has one bit for each IMU probe, whichever parts are fitted. The table assumes no external AHRS IMU, which on custom builds takes bit 0 and moves the rest up by one:
+
+| Bit | IMU |
+| --- | --- |
+| 0 | SPI2 (heated) ICM-42688-P / ICM-45686 / ICM-56686 |
+| 1 | SPI2 (heated) LSM6DSK320X |
+| 2 | BMI088 |
+| 3 | SPI1 ICM-42688-P / ICM-45686 / ICM-56686 |
+| 4 | SPI1 LSM6DSK320X |
+
+The SPI2 and SPI1 sockets each have two bits, one for each part they can hold, so clear both to disable that socket. The BMI088 has one bit (bit 2):
+
+- Disable the heated SPI2 IMU: 0x1C
+- Disable the BMI088: 0x7B
+- Disable the SPI1 IMU: 0x67
+
+The IMU heater regulates on IMU instance 0, the first IMU detected. That is the heated SPI2 IMU, unless it is disabled in INS_ENABLE_MASK or not detected at boot. Then the heater regulates on the next IMU detected: normally the BMI088 (for example with 0x1C), or the SPI1 IMU if the BMI088 is also disabled (for example with 0x18) or not detected.
 
 ### **Power**
 
@@ -78,7 +96,7 @@ Visit [Accton-IoT Godwit](https://www.accton-iot.com/godwit/) for more informati
 
 ## PWM Output
 
-PWM M1-M8 (IO Main PWM), A1-A8(FMU PWM). All these 16 support normal PWM output formats. FMU PWM A1-A6 can support DShot and B-Directional DShot. A1-A8(FMU PWM) are grouped as:
+PWM M1-M8 (IO Main PWM), A1-A8(FMU PWM). All these 16 support normal PWM output formats. FMU PWM A1-A6 can support DShot and B-Directional DShot. DShot on M1-M8 (IO Main PWM) requires [BRD_IO_DSHOT](https://ardupilot.org/copter/docs/parameters.html#brd-io-dshot-load-dshot-fw-on-io) to be set to 1, followed by a reboot, which loads the DShot firmware onto the IO controller. A1-A8(FMU PWM) are grouped as:
 
 - Group 1: A1, A2, A3, A4
 - Group 2: A5, A6
@@ -135,11 +153,11 @@ This universal controller does not provide power to the servos. To power them, a
 
 The autopilot defaults are setup to DroneCAN BatteryInfo:
 
-BATT_MONITOR=8
-CAN_P1_DRIVER=1
-CAN_P2_DRIVER=1
-CAN_D1_PROTOCOL=1
-CAN_D2_PROTOCOL=1
+- BATT_MONITOR = 8
+- CAN_P1_DRIVER = 1
+- CAN_P2_DRIVER = 1
+- CAN_D1_PROTOCOL = 1
+- CAN_D2_PROTOCOL = 1
 
 ## SD Card
 

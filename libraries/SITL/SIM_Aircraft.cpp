@@ -31,7 +31,6 @@
 #include <AP_BoardConfig/AP_BoardConfig.h>
 #include <AP_JSON/AP_JSON.h>
 #include <AP_Filesystem/AP_Filesystem.h>
-#include <AP_AHRS/AP_AHRS.h>
 #include <AP_HAL_SITL/HAL_SITL_Class.h>
 #include <AP_Vehicle/AP_Vehicle_Type.h>
 
@@ -60,8 +59,8 @@ Aircraft::Aircraft(const char *frame_str)
     last_wall_time_us = get_wall_time_us();
 
     // allow for orientation settings, such as with tailsitters
-    enum ap_var_type ptype;
-    ahrs_orientation = (AP_Int8 *)AP_Param::find("AHRS_ORIENTATION", &ptype);
+    AP_Param::FoundParamInfo found;
+    ahrs_orientation = AP_Param::find("AHRS_ORIENTATION", found) ? (AP_Int8 *)found.param : nullptr;
 
     // ahrs_orientation->get() returns ROTATION_NONE here, regardless of the actual value
     enum Rotation imu_rotation = ahrs_orientation?(enum Rotation)ahrs_orientation->get():ROTATION_NONE;
@@ -150,11 +149,6 @@ float Aircraft::ambient_outside_pressure_Pascal() const
 {
     // FIXME: this includes airflow-related things
     return AP::baro().get_pressure();
-}
-
-void Aircraft::set_precland(SIM_Precland *_precland) {
-    precland = _precland;
-    precland->set_default_location(home.lat * 1.0e-7f, home.lng * 1.0e-7f, static_cast<int16_t>(get_home_yaw()));
 }
 
 /*
@@ -306,7 +300,7 @@ void Aircraft::sync_frame_time(void)
     uint64_t now = get_wall_time_us();
     uint64_t dt_us = now - last_wall_time_us;
 
-    const float target_dt_us = 1.0e6/(rate_hz*target_speedup);
+    const auto target_dt_us = 1.0e6/(rate_hz*target_speedup);
 
     // accumulate sleep debt if we're running too fast
     sleep_debt_us += target_dt_us - dt_us;
@@ -329,7 +323,7 @@ void Aircraft::sync_frame_time(void)
     last_wall_time_us = get_wall_time_us();
 
     uint32_t now_ms = last_wall_time_us / 1000ULL;
-    float dt_wall = (now_ms - last_fps_report_ms) * 0.001;
+    const auto dt_wall = (now_ms - last_fps_report_ms) * 0.001;
     if (dt_wall > 0.01) {  // 0.01s average
         achieved_rate_hz = (frame_counter - last_frame_count) / dt_wall;
 #if 0
@@ -431,9 +425,9 @@ void Aircraft::fill_fdm(struct sitl_fdm &fdm)
     fdm.battery_current = battery_current;
     fdm.motor_mask = motor_mask | sitl->vibe_motor_mask;
     memcpy(fdm.rpm, rpm, sizeof(fdm.rpm));
-    fdm.rcin_chan_count = rcin_chan_count;
+    fdm.rcin_chan_count = MIN(rcin_chan_count, ARRAY_SIZE(fdm.rcin));
     fdm.range = rangefinder_range();
-    memcpy(fdm.rcin, rcin, rcin_chan_count * sizeof(float));
+    memcpy(fdm.rcin, rcin, fdm.rcin_chan_count * sizeof(float));
     fdm.bodyMagField = mag_bf;
 
     fdm.bodyMagField.rotate(sitl->imu_orientation);
@@ -586,6 +580,8 @@ float Aircraft::rangefinder_range() const
         altitude -= relPosSensorEF.z;
     }
 
+    altitude += sitl->sonar_offset;
+
     const auto orientation = (Rotation)sitl->sonar_rot.get();
 #if SITL_RANGEFINDER_AS_OBJECT_SENSOR
 
@@ -713,6 +709,13 @@ void Aircraft::update_home()
 
 void Aircraft::update_model(const struct sitl_input &input)
 {
+#ifdef AP_POWER_CONTROL_GPIO
+    if (hal.gpio->read(AP_POWER_CONTROL_GPIO) == AP_POWER_CONTROL_GPIO_VALUE_OFF) {
+        ::printf("Power off pin %u set, exiting\n", unsigned(AP_POWER_CONTROL_GPIO));
+        exit(0);
+    }
+#endif // AP_POWER_CONTROL_GPIO
+
     local_ground_level = 0.0f;
     if (sitl != nullptr) {
         update(input);
@@ -727,12 +730,6 @@ void Aircraft::update_model(const struct sitl_input &input)
 void Aircraft::update_dynamics(const Vector3f &rot_accel)
 {
     WITH_SEMAPHORE(pose_sem);
-
-    // update eas2tas and air density
-#if AP_AHRS_ENABLED
-    eas2tas = AP::ahrs().get_EAS2TAS();
-#endif
-    air_density = SSL_AIR_DENSITY / sq(eas2tas);
 
     const float delta_time = frame_time_us * 1.0e-6f;
 
@@ -1086,7 +1083,7 @@ bool Aircraft::Clamp::clamped(Aircraft &aircraft, const struct sitl_input &input
         return false;
     }
     const uint32_t clamp_idx = clamp_ch - 1;
-    if (clamp_idx > ARRAY_SIZE(input.servos)) {
+    if (clamp_idx >= ARRAY_SIZE(input.servos)) {
         return false;
     }
     const uint16_t servo_pos = input.servos[clamp_idx];
@@ -1103,7 +1100,7 @@ bool Aircraft::Clamp::clamped(Aircraft &aircraft, const struct sitl_input &input
         // re-clamp if < 10cm from home
         if (servo_pos > 1800 && !grab_attempted) {
             const Vector3d pos = aircraft.get_position_relhome();
-            const float distance_from_home = pos.length();
+            const auto distance_from_home = pos.length();
             // GCS_SEND_TEXT(MAV_SEVERITY_INFO, "SITL: Clamp: dist=%f", distance_from_home);
             if (distance_from_home < 0.5) {
                 GCS_SEND_TEXT(MAV_SEVERITY_INFO, "SITL: Clamp: grabbed vehicle");
@@ -1120,15 +1117,32 @@ bool Aircraft::Clamp::clamped(Aircraft &aircraft, const struct sitl_input &input
     return currently_clamped;
 }
 
+// simple battery consumption model
+// does not support the behavior documented by SIM_BATT_VOLTAGE and SIM_BATT_CAP_AH parameters
+void Aircraft::update_battery()
+{
+    // lose 0.7V at full throttle (from the user-specified voltage)
+    battery_voltage = sitl->batt_voltage - 0.7f * fabsf(sitl->throttle);
+    // assume 50A at full throttle
+    battery_current = 50.0f * fabsf(sitl->throttle);
+}
+
+void Aircraft::update_battery(const struct sitl_input &input)
+{
+    update_battery();
+}
+
 void Aircraft::update_external_payload(const struct sitl_input &input)
 {
     external_payload_mass = 0;
 
+#if AP_SIM_SPRAYER_ENABLED
     // update sprayer
-    if (sprayer && sprayer->is_enabled()) {
-        sprayer->update(input);
-        external_payload_mass += sprayer->payload_mass();
+    if (sitl->sprayer_sim.is_enabled()) {
+        sitl->sprayer_sim.update(input);
+        external_payload_mass += sitl->sprayer_sim.payload_mass();
     }
+#endif  // AP_SIM_SPRAYER_ENABLED
 
     {
         const float range = rangefinder_range();
@@ -1141,38 +1155,47 @@ void Aircraft::update_external_payload(const struct sitl_input &input)
     }
 
     // update i2c
-    if (i2c) {
-        i2c->update(*this);
-    }
+    sitl->i2c_sim.update(*this);
 
+#if AP_SIM_BUZZER_ENABLED
     // update buzzer
-    if (buzzer && buzzer->is_enabled()) {
-        buzzer->update(input);
+    if (sitl->buzzer_sim.is_enabled()) {
+        sitl->buzzer_sim.update(input);
     }
+#endif  // AP_SIM_BUZZER_ENABLED
 
     // update grippers
-    if (gripper && gripper->is_enabled()) {
-        gripper->set_alt(hagl());
-        gripper->update(input);
-        external_payload_mass += gripper->payload_mass();
+#if AP_SIM_GRIPPER_ENABLED
+    if (sitl->gripper_sim.is_enabled()) {
+        sitl->gripper_sim.set_alt(hagl());
+        sitl->gripper_sim.update(input);
+        external_payload_mass += sitl->gripper_sim.payload_mass();
     }
-    if (gripper_epm && gripper_epm->is_enabled()) {
-        gripper_epm->update(input);
-        external_payload_mass += gripper_epm->payload_mass();
+#endif  // AP_SIM_GRIPPER_ENABLED
+#if AP_SIM_GRIPPER_EPM_ENABLED
+    if (sitl->gripper_epm_sim.is_enabled()) {
+        sitl->gripper_epm_sim.update(input);
+        external_payload_mass += sitl->gripper_epm_sim.payload_mass();
     }
+#endif  // AP_SIM_GRIPPER_EPM_ENABLED
 
+#if AP_SIM_PARACHUTE_ENABLED
     // update parachute
-    if (parachute && parachute->is_enabled()) {
-        parachute->update(input);
+    if (sitl->parachute_sim.is_enabled()) {
+        sitl->parachute_sim.update(input);
         // TODO: add drag to vehicle, presumably proportional to velocity
     }
+#endif  // AP_SIM_PARACHUTE_ENABLED
 
-    if (precland && precland->is_enabled()) {
-        precland->update(get_location());
-        if (precland->_over_precland_base) {
-            local_ground_level += precland->_device_height;
+#if AP_SIM_PRECLAND_ENABLED
+    // update precland
+    if (sitl->precland_sim.is_enabled()) {
+        sitl->precland_sim.update(get_location());
+        if (sitl->precland_sim._over_precland_base) {
+            local_ground_level += sitl->precland_sim._device_height;
         }
     }
+#endif  // AP_SIM_PRECLAND_ENABLED
 
     // update RichenPower generator
     if (richenpower) {
@@ -1206,9 +1229,7 @@ void Aircraft::update_external_payload(const struct sitl_input &input)
     }
 
 #if AP_TEST_DRONECAN_DRIVERS
-    if (dronecan) {
-        dronecan->update();
-    }
+    sitl->dronecan_sim.update();
 #endif
 
 #if AP_SIM_GPIO_LED_1_ENABLED
@@ -1252,7 +1273,13 @@ void Aircraft::add_shove_forces(Vector3f &rot_accel, Vector3f &body_accel)
         body_accel.z += sitl->shove.z;
     } else {
         sitl->shove.start_ms = 0;
-        sitl->shove.t.set(0);
+        // save as well as set: the parameter was written to storage to
+        // ask for the shove, so clearing only the live value leaves
+        // storage still asking for one.  A GCS - or the test suite
+        // putting parameters back after a test - then sees the live
+        // value already at zero and has no reason to write, and the
+        // next reboot loads the old duration and shoves again.
+        sitl->shove.t.set_and_save(0);
     }
 }
 
@@ -1348,7 +1375,8 @@ void Aircraft::add_twist_forces(Vector3f &rot_accel)
         rot_accel.z += sitl->twist.z;
     } else {
         sitl->twist.start_ms = 0;
-        sitl->twist.t.set(0);
+        // save it, or the twist is applied again after a reboot
+        sitl->twist.t.set_and_save(0);
     }
 }
 

@@ -23,6 +23,7 @@ import hal_common
 
 # sys.path already set up at the top of boards.py
 import chibios_hwdef
+import boards
 
 _dynamic_env_data = {}
 def _load_dynamic_env_data(bld):
@@ -139,8 +140,9 @@ class upload_fw(Task.Task):
         return "Uploading"
 
 class set_default_parameters(Task.Task):
+    '''copy the ELF and embed the default parameters file in the copy'''
     color='CYAN'
-    always_run = True
+    vars = ['DEFAULT_PARAMETERS']
     def keyword(self):
         return "apj_tool"
     def run(self):
@@ -149,7 +151,8 @@ class set_default_parameters(Task.Task):
         apj_tool = self.env.APJ_TOOL
         sys.path.append(os.path.dirname(apj_tool))
         from apj_tool import embedded_defaults
-        defaults = embedded_defaults(self.inputs[0].abspath())
+        shutil.copyfile(self.inputs[0].abspath(), self.outputs[0].abspath())
+        defaults = embedded_defaults(self.outputs[0].abspath())
         if defaults.find():
             defaults.set_file(abs_default_parameters)
             defaults.save()
@@ -158,7 +161,7 @@ class set_default_parameters(Task.Task):
 class generate_bin(Task.Task):
     color='CYAN'
     # run_str="${OBJCOPY} -O binary ${SRC} ${TGT}"
-    always_run = True
+    vars = ['HAS_EXTERNAL_FLASH_SECTIONS']
     EXTF_MEMORY_START = 0x90000000
     EXTF_MEMORY_END  = 0x90FFFFFF
     INTF_MEMORY_START = 0x08000000
@@ -245,38 +248,106 @@ def to_unsigned(i):
         i += 2**32
     return i
 
-def sign_firmware(image, private_keyfile):
+def sign_firmware(img1, img2, extf_img, private_keyfile):
     '''sign firmware with private key'''
     try:
         import monocypher
     except ImportError:
         Logs.error("Please install monocypher with: python3 -m pip install pymonocypher==3.1.3.2")
-        return None
+        return None, None
 
     if monocypher.__version__ != "3.1.3.2":
         Logs.error("must use monocypher 3.1.3.2, please run: python3 -m pip install pymonocypher==3.1.3.2")
-        return None
+        return None, None
 
     try:
         key = open(private_keyfile, 'r').read()
     except Exception as ex:
         Logs.error("Failed to open %s" % private_keyfile)
-        return None
+        return None, None
     keytype = "PRIVATE_KEYV1:"
     if not key.startswith(keytype):
         Logs.error("Bad private key file %s" % private_keyfile)
-        return None
+        return None, None
     key = base64.b64decode(key[len(keytype):])
-    sig = monocypher.signature_sign(key, image)
+    sig = monocypher.signature_sign(key, img1 + img2)
     sig_len = len(sig)
-    sig_version = 30437
-    return struct.pack("<IQ64s", sig_len+8, sig_version, sig)
+    sig_version_internal_only = 30437
+    signed_descriptor = struct.pack("<IQ64s", sig_len+8, sig_version_internal_only, sig)
+    extf_signature = None
+    if extf_img:
+        signature_domain = b'ArduPilotFwSig2'
+        image_lengths = struct.pack('<III', len(img1), len(img2), len(extf_img))
+        image = signature_domain + image_lengths + img1 + img2 + extf_img
+        extf_sig = monocypher.signature_sign(key, image)
+        extf_signature = struct.pack("<IQ64s", len(extf_sig)+8, 30438, extf_sig)
+    return signed_descriptor, extf_signature
+
+
+def add_elf_load_segment(elf_path, address, size):
+    '''make an ELF section at address available to segment-based loaders'''
+    elf = bytearray(open(elf_path, 'rb').read())
+    if len(elf) < 52 or elf[:6] != b'\x7fELF\x01\x01':
+        raise Errors.WafError("expected a 32-bit little-endian ELF")
+
+    phoff, shoff = struct.unpack_from('<II', elf, 28)
+    phentsize, phnum = struct.unpack_from('<HH', elf, 42)
+    shentsize, shnum = struct.unpack_from('<HH', elf, 46)
+    if phentsize != 32 or shentsize != 40:
+        raise Errors.WafError("unexpected ELF header sizes")
+    if (phoff + phentsize * phnum > len(elf) or
+            shoff + shentsize * shnum > len(elf)):
+        raise Errors.WafError("ELF headers extend past end of file")
+
+    section_offset = None
+    section_header_offset = None
+    first_section_offset = len(elf)
+    for index in range(shnum):
+        header_offset = shoff + index * shentsize
+        section = struct.unpack_from('<IIIIIIIIII', elf, header_offset)
+        section_type, section_address = section[1], section[3]
+        file_offset, section_size = section[4], section[5]
+        if section_type != 8 and section_size != 0:
+            first_section_offset = min(first_section_offset, file_offset)
+        if section_type == 1 and section_address == address and section_size == size:
+            if section_offset is not None:
+                raise Errors.WafError("multiple matching ELF signature sections")
+            section_offset = file_offset
+            section_header_offset = header_offset
+    if section_offset is None:
+        raise Errors.WafError("ELF signature section not found")
+
+    # SHF_ALLOC makes section-based loaders such as GDB include the trailer.
+    section_flags = struct.unpack_from('<I', elf, section_header_offset + 8)[0]
+    struct.pack_into('<I', elf, section_header_offset + 8, section_flags | 2)
+
+    # Segment-based loaders such as OpenOCD only consider PT_LOAD entries.
+    new_header_offset = phoff + phentsize * phnum
+    if new_header_offset + phentsize > first_section_offset:
+        raise Errors.WafError("no room for ELF signature program header")
+    struct.pack_into(
+        '<IIIIIIII', elf, new_header_offset,
+        1, section_offset, address, address, size, size, 4, 1)
+    struct.pack_into('<H', elf, 44, phnum + 1)
+    open(elf_path, 'wb').write(elf)
+
+
+def find_app_descriptor(img, descriptor):
+    """Find the single zero-initialized application descriptor."""
+    marker = descriptor + bytes(16)
+    offset = img.find(marker)
+    if offset == -1:
+        return -1
+    if img.find(marker, offset + 1) != -1:
+        raise Errors.WafError("multiple zero-initialized APP_DESCRIPTOR markers")
+    return offset
 
 
 class set_app_descriptor(Task.Task):
     '''setup app descriptor in bin file'''
     color='BLUE'
-    always_run = True
+    # the descriptor embeds these, so changing one patches again
+    vars = ['AP_SIGNED_FIRMWARE', 'PRIVATE_KEY', 'APP_DESCRIPTOR_GITHASH']
     def keyword(self):
         return "app_descriptor"
     def run(self):
@@ -285,63 +356,104 @@ class set_app_descriptor(Task.Task):
         else:
             descriptor = b'\x40\xa2\xe4\xf1\x64\x68\x91\x06'
 
-        elf_file = self.inputs[0].abspath()
-        bin_file = self.inputs[1].abspath()
-        img = open(bin_file, 'rb').read()
-        offset = img.find(descriptor)
+        elf_in, bin_in = self.inputs[:2]
+        extf_img = bytearray()
+        if len(self.inputs) > 2:
+            extf_img = bytearray(open(self.inputs[2].abspath(), 'rb').read())
+        elf_out, bin_out = self.outputs
+
+        img = bytearray(open(bin_in.abspath(), 'rb').read())
+        extf_signature = None
+        image_size = 0
+        offset = find_app_descriptor(img, descriptor)
         if offset == -1:
             Logs.info("No APP_DESCRIPTOR found")
-            return
-        offset += len(descriptor)
-        # next 8 bytes is 64 bit CRC. We set first 4 bytes to
-        # CRC32 of image before descriptor and 2nd 4 bytes
-        # to CRC32 of image after descriptor. This is very efficient
-        # for bootloader to calculate
-        # after CRC comes image length and 32 bit git hash
-        upload_tools = self.env.get_flat('UPLOAD_TOOLS')
-        sys.path.append(upload_tools)
-        from uploader import crc32
-        if self.generator.bld.env.AP_SIGNED_FIRMWARE:
-            desc_len = 92
         else:
-            desc_len = 16
-        img1 = bytearray(img[:offset])
-        img2 = bytearray(img[offset+desc_len:])
-        crc1 = to_unsigned(crc32(img1))
-        crc2 = to_unsigned(crc32(img2))
-        githash = to_unsigned(int('0x' + os.environ.get('GIT_VERSION', self.generator.bld.git_head_hash(short=True)),16))
-        if self.generator.bld.env.AP_SIGNED_FIRMWARE:
-            sig = bytearray([0 for i in range(76)])
-            if self.generator.bld.env.PRIVATE_KEY:
-                sig_signed = sign_firmware(img1+img2, self.generator.bld.env.PRIVATE_KEY)
-                if sig_signed:
-                    Logs.info("Signed firmware")
-                    sig = sig_signed
-                else:
-                    self.generator.bld.fatal("Signing failed")
-            desc = struct.pack('<IIII76s', crc1, crc2, len(img), githash, sig)
-        else:
-            desc = struct.pack('<IIII', crc1, crc2, len(img), githash)
-        img = img[:offset] + desc + img[offset+desc_len:]
-        Logs.info("Applying APP_DESCRIPTOR %08x%08x" % (crc1, crc2))
-        open(bin_file, 'wb').write(img)
+            offset += len(descriptor)
+            # next 8 bytes is 64 bit CRC. We set first 4 bytes to
+            # CRC32 of image before descriptor and 2nd 4 bytes
+            # to CRC32 of image after descriptor. This is very efficient
+            # for bootloader to calculate
+            # after CRC comes image length and 32 bit git hash
+            upload_tools = self.env.get_flat('UPLOAD_TOOLS')
+            sys.path.append(upload_tools)
+            from uploader import crc32
+            if self.generator.bld.env.AP_SIGNED_FIRMWARE:
+                desc_len = 92
+            else:
+                desc_len = 16
+            # version, version_minor and board_id occupy four bytes after
+            # the descriptor body. The external image size follows them and
+            # is covered by both the internal CRC and firmware signature.
+            extf_size_offset = offset + desc_len + 4
+            struct.pack_into('<I', img, extf_size_offset, len(extf_img))
+            img1 = bytearray(img[:offset])
+            img2 = bytearray(img[offset+desc_len:])
+            crc1 = to_unsigned(crc32(img1))
+            crc2 = to_unsigned(crc32(img2))
+            githash = to_unsigned(int('0x' + self.env.APP_DESCRIPTOR_GITHASH, 16))
+            if self.generator.bld.env.AP_SIGNED_FIRMWARE:
+                sig = bytearray([0 for i in range(76)])
+                if self.generator.bld.env.PRIVATE_KEY:
+                    sig_signed, extf_signature = sign_firmware(img1, img2, extf_img, self.generator.bld.env.PRIVATE_KEY)
+                    if sig_signed:
+                        Logs.info("Signed firmware")
+                        sig = sig_signed
+                    else:
+                        self.generator.bld.fatal("Signing failed")
+                image_size = len(img)
+                desc = struct.pack('<IIII76s', crc1, crc2, image_size, githash, sig)
+            else:
+                desc = struct.pack('<IIII', crc1, crc2, len(img), githash)
+            img[offset:offset+desc_len] = desc
+            if self.generator.bld.env.AP_SIGNED_FIRMWARE and extf_signature:
+                img += extf_signature
+            Logs.info("Applying APP_DESCRIPTOR %08x%08x" % (crc1, crc2))
+        open(bin_out.abspath(), 'wb').write(img)
 
-        elf_img = open(elf_file,'rb').read()
-        zero_descriptor = descriptor + struct.pack("<IIII",0,0,0,0)
-        elf_ofs = elf_img.find(zero_descriptor)
-        if elf_ofs == -1:
-            Logs.info("No APP_DESCRIPTOR found in elf file")
-            return
-        elf_ofs += len(descriptor)
-        elf_img = elf_img[:elf_ofs] + desc + elf_img[elf_ofs+desc_len:]
-        Logs.info("Applying APP_DESCRIPTOR %08x%08x to elf" % (crc1, crc2))
-        open(elf_file, 'wb').write(elf_img)
+        elf_img = bytearray(open(elf_in.abspath(), 'rb').read())
+        if offset != -1:
+            elf_ofs = find_app_descriptor(elf_img, descriptor)
+            if elf_ofs == -1:
+                Logs.info("No APP_DESCRIPTOR found in elf file")
+            else:
+                elf_ofs += len(descriptor)
+                elf_img[elf_ofs:elf_ofs+desc_len] = desc
+                struct.pack_into('<I', elf_img, elf_ofs+desc_len+4, len(extf_img))
+                Logs.info("Applying APP_DESCRIPTOR %08x%08x to elf" % (crc1, crc2))
+        open(elf_out.abspath(), 'wb').write(elf_img)
+        if extf_signature:
+            # Keep direct ELF loading equivalent to loading the BIN: the
+            # bootloader reads this trailer immediately after the image.
+            signature_path = elf_out.abspath() + '.extf_signature'
+            open(signature_path, 'wb').write(extf_signature)
+            try:
+                signature_address = 0x08000000 + int(self.env.FLASH_RESERVE_START_KB) * 1024 + image_size
+                command = [
+                    self.env.get_flat('OBJCOPY'),
+                    '--add-section', '.extf_signature=' + signature_path,
+                    '--set-section-flags',
+                    '.extf_signature=readonly,data,contents',
+                    '--change-section-address',
+                    '.extf_signature=0x%08x' % signature_address,
+                    elf_out.abspath(), elf_out.abspath(),
+                ]
+                ret = self.exec_command(command)
+                if ret != 0:
+                    return ret
+                add_elf_load_segment(
+                    elf_out.abspath(), signature_address, len(extf_signature))
+            finally:
+                os.unlink(signature_path)
 
 
 class generate_apj(Task.Task):
     '''generate an apj firmware file'''
     color='CYAN'
-    always_run = True
+    # everything from env that the apj embeds
+    vars = ['APJ_BOARD_ID', 'APJ_BOARD_TYPE', 'BOARD', 'FLASH_TOTAL', 'EXT_FLASH_SIZE_MB',
+            'USBID', 'MANUFACTURER', 'BRAND_NAME', 'build_dates', 'AP_SIGNED_FIRMWARE',
+            'PRIVATE_KEY', 'HAS_EXTERNAL_FLASH_SECTIONS', 'GIT_HEAD_HASH']
     def keyword(self):
         return "apj_gen"
     def run(self):
@@ -366,7 +478,7 @@ class generate_apj(Task.Task):
             "flash_free": int(self.env.FLASH_TOTAL) - len(intf_img),
             "extflash_total": int(self.env.EXT_FLASH_SIZE_MB * 1024 * 1024),
             "extflash_free": int(self.env.EXT_FLASH_SIZE_MB * 1024 * 1024) - len(extf_img),
-            "git_identity": self.generator.bld.git_head_hash(short=True),
+            "git_identity": self.env.GIT_HEAD_HASH,
             "board_revision": 0,
             "USBID": self.env.USBID
         }
@@ -389,21 +501,19 @@ class generate_apj(Task.Task):
 class build_abin(Task.Task):
     '''build an abin file for skyviper firmware upload via web UI'''
     color='CYAN'
-    run_str='${TOOLS_SCRIPTS}/make_abin.sh ${SRC} ${TGT}'
-    always_run = True
+    run_str='${TOOLS_SCRIPTS}/make_abin.sh ${SRC[0].abspath()} ${TGT} ${ABIN_GIT_HASH}'
     def keyword(self):
         return "Generating"
     def __str__(self):
         return self.outputs[0].path_from(self.generator.bld.bldnode)
 
 class build_normalized_bins(Task.Task):
-    '''Move external flash binaries to regular location if regular bin is zero length'''
+    '''write the bin: the internal flash bin, or the external flash bin if the internal one is empty'''
     color='CYAN'
-    always_run = True
     def run(self):
-        if self.env.HAS_EXTERNAL_FLASH_SECTIONS and os.path.getsize(self.inputs[0].abspath()) == 0:
-                os.remove(self.inputs[0].abspath())
-                shutil.move(self.inputs[1].abspath(), self.inputs[0].abspath())
+        intf_bin, extf_bin = self.inputs
+        src = extf_bin if os.path.getsize(intf_bin.abspath()) == 0 else intf_bin
+        shutil.copyfile(src.abspath(), self.outputs[0].abspath())
 
     def keyword(self):
         return "bin cleanup"
@@ -412,7 +522,6 @@ class build_intel_hex(Task.Task):
     '''build an intel hex file for upload with DFU'''
     color='CYAN'
     run_str='${TOOLS_SCRIPTS}/make_intel_hex.py ${SRC} ${FLASH_RESERVE_START_KB}'
-    always_run = True
     def keyword(self):
         return "Generating"
     def __str__(self):
@@ -421,31 +530,76 @@ class build_intel_hex(Task.Task):
 @feature('ch_ap_program')
 @after_method('process_source')
 def chibios_firmware(self):
-    self.link_task.always_run = True
-
+    # every step below writes its own files and never modifies its inputs,
+    # so waf only reruns a step when what it reads has changed. waf orders
+    # the steps from their input and output files.
     link_output = self.link_task.outputs[0]
-    hex_task = None
+    # bootloader builds don't get an app descriptor patched in at all
+    do_patch = not self.bld.env.BOOTLOADER
 
+    elf = link_output
+    if do_patch or self.env.DEFAULT_PARAMETERS:
+        # link to a private file, the steps below write the final ELF
+        elf = self.bld.bldnode.find_or_declare('unpatched/' + link_output.name)
+        self.link_task.outputs = [elf]
+        # report the size of the final ELF, not the unpatched one
+        self.build_summary['binary'] = link_output.path_from(self.bld.bldnode)
+
+    if self.env.DEFAULT_PARAMETERS:
+        defaults_elf = link_output
+        if do_patch:
+            defaults_elf = self.bld.bldnode.find_or_declare('unpatched/' + link_output.name + '_defaults')
+        default_params_task = self.create_task('set_default_parameters', src=elf, tgt=defaults_elf)
+        params = self.bld.root.find_node(os.path.join(self.env.SRCROOT, self.env.get_flat('DEFAULT_PARAMETERS').replace("'", "")))
+        if params is not None:
+            default_params_task.dep_nodes.append(params)
+        # the step imports apj_tool, so an edit to it embeds the defaults again
+        default_params_task.dep_nodes.append(self.bld.root.find_node(self.env.APJ_TOOL))
+        elf = defaults_elf
+
+    bin_name = link_output.change_ext('.bin').name
+    final_bin = self.bld.bldnode.find_or_declare('bin/' + bin_name)
+    extf_bin = []
+    intf_bin = final_bin
     if self.bld.env.HAS_EXTERNAL_FLASH_SECTIONS:
-        bin_target = [self.bld.bldnode.find_or_declare('bin/' + link_output.change_ext('.bin').name),
-                      self.bld.bldnode.find_or_declare('bin/' + link_output.change_ext('_extf.bin').name)]
-    else:
-        bin_target = [self.bld.bldnode.find_or_declare('bin/' + link_output.change_ext('.bin').name)]
+        extf_bin = [self.bld.bldnode.find_or_declare('bin/' + link_output.change_ext('_extf.bin').name)]
+        # the final bin is chosen from the internal and external ones below
+        intf_bin = self.bld.bldnode.find_or_declare('patched/' + bin_name)
+    raw_bin = intf_bin
+    if do_patch:
+        raw_bin = self.bld.bldnode.find_or_declare('unpatched/' + bin_name)
     apj_target = self.bld.bldnode.find_or_declare('bin/' + link_output.change_ext('.apj').name)
 
-    generate_bin_task = self.create_task('generate_bin', src=link_output, tgt=bin_target)
-    generate_bin_task.set_run_after(self.link_task)
+    self.env.GIT_HEAD_HASH = self.bld.git_head_hash(short=True)
 
-    generate_apj_task = self.create_task('generate_apj', src=bin_target, tgt=apj_target)
-    generate_apj_task.set_run_after(generate_bin_task)
+    self.create_task('generate_bin', src=elf, tgt=[raw_bin] + extf_bin)
+
+    # we need to setup the app descriptor so the bootloader can validate the firmware
+    if do_patch:
+        self.env.APP_DESCRIPTOR_GITHASH = os.environ.get('GIT_VERSION', self.env.GIT_HEAD_HASH)
+        app_descriptor_task = self.create_task('set_app_descriptor',
+                                                src=[elf, raw_bin] + extf_bin,
+                                                tgt=[link_output, intf_bin])
+        # the step imports crc32 from uploader.py, so an edit to it patches again
+        app_descriptor_task.dep_nodes.append(self.bld.srcnode.find_node('Tools/scripts/uploader.py'))
+        if self.env.AP_SIGNED_FIRMWARE and self.env.PRIVATE_KEY:
+            # sign again when the key file changes
+            key = self.bld.root.find_node(os.path.abspath(self.env.PRIVATE_KEY))
+            if key is not None:
+                app_descriptor_task.dep_nodes.append(key)
+
+    self.create_task('generate_apj', src=[intf_bin] + extf_bin, tgt=apj_target)
 
     if self.env.BUILD_ABIN:
+        # the build directory may be outside the source tree, so the
+        # hash is found here rather than by the script
+        self.env.ABIN_GIT_HASH = self.bld.git_head_hash()
         abin_target = self.bld.bldnode.find_or_declare('bin/' + link_output.change_ext('.abin').name)
-        abin_task = self.create_task('build_abin', src=bin_target, tgt=abin_target)
-        abin_task.set_run_after(generate_apj_task)
+        abin_task = self.create_task('build_abin', src=[intf_bin] + extf_bin, tgt=abin_target)
+        abin_task.dep_nodes.append(self.bld.srcnode.find_node('Tools/scripts/make_abin.sh'))
 
-    cleanup_task = self.create_task('build_normalized_bins', src=bin_target)
-    cleanup_task.set_run_after(generate_apj_task)
+    if extf_bin:
+        self.create_task('build_normalized_bins', src=[intf_bin] + extf_bin, tgt=final_bin)
 
     bootloader_board = self.env.BOARD
     if self.bld.env.USE_BOOTLOADER_FROM_BOARD:
@@ -457,36 +611,18 @@ def chibios_firmware(self):
                 hex_target = self.bld.bldnode.find_or_declare('bin/' + link_output.change_ext('_with_bl.hex').name)
             else:
                 hex_target = self.bld.bldnode.find_or_declare('bin/' + link_output.change_ext('.hex').name)
-            hex_task = self.create_task('build_intel_hex', src=[bin_target[0], bootloader_bin], tgt=hex_target)
-            hex_task.set_run_after(cleanup_task)
+            hex_task = self.create_task('build_intel_hex', src=[final_bin, bootloader_bin], tgt=hex_target)
+            hex_task.dep_nodes.append(self.bld.srcnode.find_node('Tools/scripts/make_intel_hex.py'))
         else:
             print("Not embedding bootloader; %s does not exist" % bootloader_bin)
 
-    if self.env.DEFAULT_PARAMETERS:
-        default_params_task = self.create_task('set_default_parameters',
-                                               src=link_output)
-        default_params_task.set_run_after(self.link_task)
-        generate_bin_task.set_run_after(default_params_task)
-
-    # we need to setup the app descriptor so the bootloader can validate the firmware
-    if not self.bld.env.BOOTLOADER:
-        app_descriptor_task = self.create_task('set_app_descriptor', src=[link_output,bin_target[0]])
-        app_descriptor_task.set_run_after(generate_bin_task)
-        generate_apj_task.set_run_after(app_descriptor_task)
-        if hex_task is not None:
-            hex_task.set_run_after(app_descriptor_task)
-    else:
-        generate_apj_task.set_run_after(generate_bin_task)
-        if hex_task is not None:
-            hex_task.set_run_after(generate_bin_task)
-        
     if self.bld.options.upload:
-        _upload_task = self.create_task('upload_fw', src=apj_target)
-        _upload_task.set_run_after(generate_apj_task)
+        self.create_task('upload_fw', src=apj_target)
 
     if self.bld.options.upload_blueos:
-        _upload_task = self.create_task('upload_fw_blueos', src=link_output)
-        _upload_task.set_run_after(generate_apj_task)
+        # uploads the apj next to the ELF, so it waits for it
+        blueos_task = self.create_task('upload_fw_blueos', src=link_output)
+        blueos_task.dep_nodes.append(apj_target)
 
 def setup_canmgr_build(cfg):
     '''enable CANManager build. By doing this here we can auto-enable CAN in
@@ -538,6 +674,15 @@ def configure(cfg):
     #cfg.objcopy = cfg.find_program('%s-%s'%(cfg.env.TOOLCHAIN,'objcopy'), var='OBJCOPY', mandatory=True)
     cfg.find_program('arm-none-eabi-objcopy', var='OBJCOPY')
     env = cfg.env
+
+    # Flash and FATFS use the same crash dump in a mutually exclusive way.
+    # Selecting flash explicitly should override an SD-capable board's FATFS
+    # default, while explicitly selecting both still reaches the compile-time
+    # diagnostic.
+    if (cfg.options.enable_CRASHDUMP_FLASH and
+            not cfg.options.enable_CRASHDUMP_FATFS):
+        cfg.options.disable_CRASHDUMP_FATFS = True
+
     bldnode = cfg.bldnode.make_node(cfg.variant)
     def srcpath(path):
         return cfg.srcnode.make_node(path).abspath()
@@ -550,7 +695,6 @@ def configure(cfg):
     kw['features'] = Utils.to_list(kw.get('features', [])) + ['ch_ap_library']
 
     env.CH_ROOT = srcpath('modules/ChibiOS')
-    env.CC_ROOT = srcpath('modules/CrashDebug/CrashCatcher')
     env.AP_HAL_ROOT = srcpath('libraries/AP_HAL_ChibiOS')
     env.BUILDDIR = bldpath('modules/ChibiOS')
     env.BUILDROOT = bldpath('')
@@ -565,7 +709,6 @@ def configure(cfg):
 
     # relative paths to pass to make, relative to directory that make is run from
     env.CH_ROOT_REL = os.path.relpath(env.CH_ROOT, env.BUILDROOT)
-    env.CC_ROOT_REL = os.path.relpath(env.CC_ROOT, env.BUILDROOT)
     env.AP_HAL_REL = os.path.relpath(env.AP_HAL_ROOT, env.BUILDROOT)
     env.BUILDDIR_REL = os.path.relpath(env.BUILDDIR, env.BUILDROOT)
 
@@ -588,6 +731,29 @@ def configure(cfg):
         cfg.fatal("Failed to process hwdef.dat")
     hal_common.process_hwdef_results(cfg, hwdef_obj)
 
+    if env.IOMCU_BOOTLOADER:
+        # The F1 IOMCU ABI leaves only 4 KiB for ChibiOS and the protocol.
+        env.CHIBIOS_BUILD_FLAGS += ' USE_LTO=yes USE_OPT="-fomit-frame-pointer -ffat-lto-objects"'
+        env.CXXFLAGS += ['-flto', '-falign-functions=4']
+        env.LINKFLAGS += ['-flto']
+
+    crashdump_fatfs_enabled = env.ENABLE_CRASHDUMP_FATFS
+    crashdump_flash_enabled = env.ENABLE_CRASHDUMP_FLASH
+    if cfg.options.enable_CRASHDUMP_FATFS:
+        crashdump_fatfs_enabled = env.CRASHDUMP_FATFS_SUPPORTED
+    elif cfg.options.disable_CRASHDUMP_FATFS:
+        crashdump_fatfs_enabled = False
+    if cfg.options.enable_CRASHDUMP_FLASH:
+        crashdump_flash_enabled = True
+    elif cfg.options.disable_CRASHDUMP_FLASH:
+        crashdump_flash_enabled = False
+    if env.AP_PERIPH:
+        crashdump_fatfs_enabled = False
+        crashdump_flash_enabled = False
+    env.ENABLE_CRASHDUMP_FATFS = crashdump_fatfs_enabled
+    env.ENABLE_CRASHDUMP_FLASH = crashdump_flash_enabled
+    env.ENABLE_CRASHDUMP = crashdump_fatfs_enabled or crashdump_flash_enabled
+
     if env.DEBUG or env.DEBUG_SYMBOLS:
         env.CHIBIOS_BUILD_FLAGS += ' ENABLE_DEBUG_SYMBOLS=yes'
     if env.ENABLE_ASSERTS:
@@ -600,6 +766,8 @@ def configure(cfg):
         env.CHIBIOS_BUILD_FLAGS += ' USE_ASXOPT=-DCRT0_ENTRY_HOOK=TRUE'
     if env.AP_BOARD_START_TIME:
         env.CHIBIOS_BUILD_FLAGS += ' AP_BOARD_START_TIME=0x%x' % env.AP_BOARD_START_TIME
+    if env.CONSISTENT_BUILDS:
+        env.CHIBIOS_BUILD_FLAGS += ' AP_CONSISTENT_BUILDS=yes'
 
     if env.HAL_NUM_CAN_IFACES and not env.AP_PERIPH:
         setup_canmgr_build(cfg)
@@ -608,6 +776,17 @@ def configure(cfg):
     if env.HAL_NUM_CAN_IFACES and env.AP_PERIPH and int(env.HAL_NUM_CAN_IFACES)>1 and not env.BOOTLOADER:
         env.DEFINES += [ 'CANARD_MULTI_IFACE=1' ]
     setup_optimization(cfg.env)
+
+def get_build_option_value(env, name):
+    '''return the value of a build option, or None if it was not specified'''
+    enable_option = 'enable_' + name
+    disable_option = 'disable_' + name
+    if env.OPTIONS.get(enable_option, False) or env.OPTIONS.get(enable_option.lower(), False):
+        return 1
+    if env.OPTIONS.get(disable_option, False) or env.OPTIONS.get(disable_option.lower(), False):
+        return 0
+    return None
+
 
 def generate_hwdef_h(env):
     '''run chibios_hwdef.py'''
@@ -636,13 +815,29 @@ def generate_hwdef_h(env):
         outdir=hwdef_out,
         bootloader=bootloader_flag,
         signed_fw=bool(env.AP_SIGNED_FIRMWARE),
+        mass_storage_option=get_build_option_value(env, 'MASS_STORAGE'),
         hwdef=hwdef,
+        build_option_defines=boards.build_option_defines(env.OPTIONS),
         # stringify like old subprocess based invocation. note that no error is
         # generated if this path is missing!
         default_params_filepath=str(env.DEFAULT_PARAMETERS),
         quiet=False,
     )
     hwdef_obj.run()
+
+    if get_build_option_value(env, 'USB_debug_startup_wait') and not get_build_option_value(env, 'USB_debug'):
+        raise Errors.WafError('USB debug startup wait requires --enable-USB-debug')
+    if get_build_option_value(env, 'USB_debug'):
+        if (bootloader_flag or hwdef_obj.mcu_series != 'STM32H7xx' or
+                not hwdef_obj.dual_USB_enabled or 'OTG1' not in hwdef_obj.bytype or
+                hwdef_obj.get_mcu_config('STM32_OTG2_IS_OTG1', False)):
+            raise Errors.WafError('USB debug requires an STM32H7 application with dual CDC on OTG1')
+        if hwdef_obj.get_config('EXT_FLASH_SIZE_MB', default=0, type=int):
+            raise Errors.WafError('USB debug does not support external-flash boards')
+        if 'EXT_WDOG' in hwdef_obj.bylabel:
+            raise Errors.WafError('USB debug does not support external-watchdog boards')
+        with open(os.path.join(hwdef_out, 'hwdef.h'), 'a') as header:
+            header.write('\n#define AP_USB_DEBUG_ENABLED 1\n')
 
     return hwdef_obj
 
@@ -657,18 +852,28 @@ def pre_build(bld):
 def build(bld):
 
     # make ccache effective on ChibiOS builds
-    os.environ['CCACHE_IGNOREOPTIONS'] = '--specs=nano.specs --specs=nosys.specs'
+    if not bld.env.PICOLIBC:
+        os.environ['CCACHE_IGNOREOPTIONS'] = '--specs=nano.specs --specs=nosys.specs'
     
+    # one set of variables for every call into the ChibiOS makefiles.  lib
+    # runs pass again and both write include_dirs, so a variable only one of
+    # them has changes that file after waf has hashed it; ENABLE_CRASHDUMP,
+    # which adds AP_HAL to the include path, did exactly that
+    make_vars = "BUILDDIR='${BUILDDIR_REL}' BUILDROOT='${BUILDROOT}' CHIBIOS='${CH_ROOT_REL}' AP_HAL=${AP_HAL_REL} ${CHIBIOS_BUILD_FLAGS} ${HAL_MAX_STACK_FRAME_SIZE}"
+    if bld.env.ENABLE_CRASHDUMP:
+        make_vars += " ENABLE_CRASHDUMP=yes"
+
     bld(
         # create the file modules/ChibiOS/include_dirs
-        rule="touch Makefile && BUILDDIR=${BUILDDIR_REL} BUILDROOT=${BUILDROOT} CRASHCATCHER=${CC_ROOT_REL} CHIBIOS=${CH_ROOT_REL} AP_HAL=${AP_HAL_REL} ${CHIBIOS_BUILD_FLAGS} ${CHIBIOS_BOARD_NAME} ${MAKE} pass -f '${BOARD_MK}'",
+        rule="%s '${MAKE}' pass -f '${BOARD_MK}'" % make_vars,
         group='dynamic_sources',
         target=bld.bldnode.find_or_declare('modules/ChibiOS/include_dirs')
     )
 
     bld(
-        # create the file modules/ChibiOS/include_dirs
-        rule="echo // BUILD_FLAGS: ${BUILDDIR_REL} ${BUILDROOT} ${CC_ROOT_REL} ${CH_ROOT_REL} ${AP_HAL_REL} ${CHIBIOS_BUILD_FLAGS} ${CHIBIOS_BOARD_NAME} ${HAL_MAX_STACK_FRAME_SIZE} > chibios_flags.h",
+        # create the file chibios_flags.h: every ChibiOS object depends on
+        # it, so a change to the variables rebuilds them
+        rule="echo // BUILD_FLAGS: %s > chibios_flags.h" % make_vars,
         group='dynamic_sources',
         target=bld.bldnode.find_or_declare('chibios_flags.h')
     )
@@ -680,27 +885,22 @@ def build(bld):
                   bld.bldnode.find_or_declare('modules/ChibiOS/include_dirs')]
     common_src += bld.path.ant_glob('libraries/AP_HAL_ChibiOS/hwdef/common/*.[ch]')
     common_src += bld.path.ant_glob('libraries/AP_HAL_ChibiOS/hwdef/common/*.mk')
+    common_src += bld.path.ant_glob('libraries/AP_HAL_ChibiOS/hwdef/common/CrashCatcher_armv7m_asm.S')
     common_src += bld.path.ant_glob('modules/ChibiOS/os/hal/**/*.[ch]')
     common_src += bld.path.ant_glob('modules/ChibiOS/os/hal/**/*.mk')
     if bld.env.ROMFS_FILES:
         common_src += [bld.bldnode.find_or_declare('ap_romfs_embedded.h')]
 
+    ch_targets = [bld.bldnode.find_or_declare('modules/ChibiOS/libch.a')]
     if bld.env.ENABLE_CRASHDUMP:
-        ch_task = bld(
-            # build libch.a from ChibiOS sources and hwdef.h
-            rule="BUILDDIR='${BUILDDIR_REL}' BUILDROOT='${BUILDROOT}' CRASHCATCHER='${CC_ROOT_REL}' CHIBIOS='${CH_ROOT_REL}' AP_HAL=${AP_HAL_REL} ${CHIBIOS_BUILD_FLAGS} ${CHIBIOS_BOARD_NAME} ${HAL_MAX_STACK_FRAME_SIZE} '${MAKE}' -j%u lib -f '${BOARD_MK}'" % bld.options.jobs,
-            group='dynamic_sources',
-            source=common_src,
-            target=[bld.bldnode.find_or_declare('modules/ChibiOS/libch.a'), bld.bldnode.find_or_declare('modules/ChibiOS/libcc.a')]
-        )
-    else:
-        ch_task = bld(
-            # build libch.a from ChibiOS sources and hwdef.h
-            rule="BUILDDIR='${BUILDDIR_REL}' BUILDROOT='${BUILDROOT}' CHIBIOS='${CH_ROOT_REL}' AP_HAL=${AP_HAL_REL} ${CHIBIOS_BUILD_FLAGS} ${CHIBIOS_BOARD_NAME} ${HAL_MAX_STACK_FRAME_SIZE} '${MAKE}' -j%u lib -f '${BOARD_MK}'" % bld.options.jobs,
-            group='dynamic_sources',
-            source=common_src,
-            target=bld.bldnode.find_or_declare('modules/ChibiOS/libch.a')
-        )
+        ch_targets += [bld.bldnode.find_or_declare('modules/ChibiOS/obj/CrashCatcher_armv7m_asm.o')]
+    ch_task = bld(
+        # build libch.a from ChibiOS sources and hwdef.h
+        rule="%s '${MAKE}' -j%u lib -f '${BOARD_MK}'" % (make_vars, bld.options.jobs),
+        group='dynamic_sources',
+        source=common_src,
+        target=ch_targets
+    )
     ch_task.name = "ChibiOS_lib"
     DSP_LIBS = {
         'cortex-m4' : 'libarm_cortexM4lf_math.a',
@@ -713,16 +913,26 @@ def build(bld):
                         os.path.join(bld.env.BUILDROOT,'modules/ChibiOS/libDSP.a'))
         bld.env.LIB += ['DSP']
     bld.env.LIB += ['ch']
+    if bld.env.PICOLIBC:
+        # Keep the C++ runtime after ChibiOS so its ABI stubs
+        # take precedence. Retain the toolchain math library with Picolibc libc.
+        bld.env.LIB += [bld.env.PICOLIBC_STDCXX or 'stdc++_nano', 'm', 'c']
     bld.env.LIBPATH += ['modules/ChibiOS/']
     if bld.env.ENABLE_CRASHDUMP:
-        bld.env.LINKFLAGS += ['-Wl,-whole-archive', 'modules/ChibiOS/libcc.a', '-Wl,-no-whole-archive']
+        # Link the handler directly so it overrides ChibiOS's weak fault handler.
+        bld.env.LINKFLAGS += ['modules/ChibiOS/obj/CrashCatcher_armv7m_asm.o']
     # list of functions that will be wrapped to move them out of libc into our
     # own code
-    wraplist = ['sscanf', 'fprintf', 'snprintf', 'vsnprintf', 'vasprintf', 'asprintf', 'vprintf', 'scanf', 'printf']
+    wraplist = ['sscanf', 'fprintf', 'snprintf', 'vsnprintf', 'vasprintf', 'asprintf', 'vprintf', 'scanf', 'printf', 'fiprintf']
+    if bld.env.PICOLIBC:
+        wraplist += ['__errno', 'getenv']
 
-    # list of functions that we will give a link error for if they are
-    # used. This is to prevent accidental use of these functions
-    blacklist = ['_sbrk', '_sbrk_r', '_malloc_r', '_calloc_r', '_free_r', 'ftell', 'realloc',
+    # Functions rejected by the post-link symbol scan in production firmware.
+    # Examples, tools and SITL-on-hardware are allowed to use them.
+    blacklist = ['read', 'lseek', 'write', 'close', 'fstat', 'isatty',
+                 'raise', 'exit', '_Exit', '_exit', '_fini',
+                 'kill', '_kill', 'getpid', '_getpid',
+                 '_sbrk', '_sbrk_r', '_malloc_r', '_calloc_r', '_free_r', 'ftell', 'realloc',
                  'fopen', 'fflush', 'fwrite', 'fread', 'fputs', 'fgets',
                  'clearerr', 'fseek', 'ferror', 'fclose', 'tmpfile', 'getc', 'ungetc', 'feof',
                 'ftell', 'freopen', 'remove', 'vfprintf', 'vfprintf_r', 'fscanf',
@@ -731,6 +941,30 @@ def build(bld):
 
     # these functions use global state that is not thread safe
     blacklist += ['gmtime']
+    # Flight firmware must not acquire locks inside libc. Reject the hooks
+    # even if an archive supplies them, rather than relying only on link errors.
+    blacklist += [
+        '__retarget_lock_init', '__retarget_lock_init_recursive',
+        '__retarget_lock_close', '__retarget_lock_close_recursive',
+        '__retarget_lock_acquire', '__retarget_lock_acquire_recursive',
+        '__retarget_lock_try_acquire', '__retarget_lock_try_acquire_recursive',
+        '__retarget_lock_release', '__retarget_lock_release_recursive',
+        '__lock___libc_recursive_mutex',
+    ]
+    if not bld.env.SIM_ENABLED:
+        blacklist += ['abort']
 
-    for w in wraplist + blacklist:
+    # Include wrapped functions in the final scan because --wrap cannot catch
+    # references resolved within the same libc object.
+    bld.env.SYMBOLS_BLACKLIST = wraplist + blacklist
+    bld.env.SYMBOLS_BLACKLIST += ['_before_main']
+    if bld.env.PICOLIBC:
+        bld.env.SYMBOLS_BLACKLIST += [
+            '_impure_ptr', '__errno', '_calloc_r', '_free_r', '_malloc_r',
+            '_realloc_r',
+        ]
+    if not bld.env.CH_CFG_USE_HEAP:
+        bld.env.SYMBOLS_BLACKLIST += ['malloc', 'calloc', 'free']
+
+    for w in wraplist:
         bld.env.LINKFLAGS += ['-Wl,--wrap,%s' % w]
