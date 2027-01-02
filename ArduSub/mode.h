@@ -277,6 +277,7 @@ private:
     void guided_vel_control_run();
     void guided_posvelaccel_control_run();
     void guided_angle_control_run();
+    void update_attitude_control(float target_yaw_rate);
     void guided_pos_control_start();
     void guided_vel_control_start();
     void guided_posvelaccel_control_start();
