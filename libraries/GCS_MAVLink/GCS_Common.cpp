@@ -20,6 +20,7 @@
 #if HAL_GCS_ENABLED
 
 #include "GCS.h"
+#include "GlobalPositionIntCov.h"
 
 #include <AC_Fence/AC_Fence.h>
 #include <AP_Compass/AP_Compass.h>
@@ -1232,6 +1233,9 @@ ap_message GCS_MAVLINK::mavlink_id_to_ap_message_id(const uint32_t mavlink_id) c
 #if AP_MAVLINK_UTM_GLOBAL_POSITION_SENDING_ENABLED
         { MAVLINK_MSG_ID_UTM_GLOBAL_POSITION, MSG_UTM_GLOBAL_POSITION},
 #endif  // AP_MAVLINK_UTM_GLOBAL_POSITION_SENDING_ENABLED
+#if AP_MAVLINK_MSG_GLOBAL_POSITION_INT_COV_ENABLED
+        { MAVLINK_MSG_ID_GLOBAL_POSITION_INT_COV, MSG_GLOBAL_POSITION_INT_COV},
+#endif  // AP_MAVLINK_MSG_GLOBAL_POSITION_INT_COV_ENABLED
     };
 
     for (uint8_t i=0; i<ARRAY_SIZE(map); i++) {
@@ -6283,6 +6287,88 @@ void GCS_MAVLINK::send_global_position_int()
 #endif  // AP_AHRS_ENABLED
 }
 
+#if AP_MAVLINK_MSG_GLOBAL_POSITION_INT_COV_ENABLED
+void GCS_MAVLINK::send_global_position_int_cov()
+{
+    const AP_AHRS &ahrs = AP::ahrs();
+
+    const bool location_valid = ahrs.get_location(global_position_current_loc);
+    Vector3f vel;
+    const bool velocity_valid = ahrs.get_velocity_NED(vel);
+    if (!velocity_valid) {
+        vel.zero();
+    }
+    const bool state_valid = location_valid && velocity_valid;
+
+    mavlink_global_position_int_cov_t packet {
+        time_usec      : AP_HAL::micros64(),
+        lat            : global_position_current_loc.lat,   // in 1E7 degrees
+        lon            : global_position_current_loc.lng,   // in 1E7 degrees
+        alt            : global_position_int_alt(),         // millimeters above MSL
+        relative_alt   : global_position_int_relative_alt(),// millimeters above home
+        vx             : vel.x,                             // X speed m/s (+ve North)
+        vy             : vel.y,                             // Y speed m/s (+ve East)
+        vz             : vel.z,                             // Z speed m/s (+ve Down to match GLOBAL_POSITION_INT, though the spec says Z-up)
+        covariance     : {},
+        estimator_type : MAV_ESTIMATOR_TYPE_UNKNOWN,
+    };
+
+    // Technically inconsistent: P is for the EKF's delayed fusion-horizon state, not the current
+    // state sent here, so it slightly understates the current uncertainty.
+    bool have_covariance = false;
+    if (state_valid) {
+        switch (ahrs.get_location_source()) {
+        case AP_AHRS::LocationSource::ESTIMATOR:
+            switch (ahrs.active_EKF_type()) {
+#if AP_AHRS_DCM_ENABLED
+            case AP_AHRS::EKFType::DCM:
+#endif
+#if AP_AHRS_SIM_ENABLED
+            case AP_AHRS::EKFType::SIM:
+#endif
+#if AP_AHRS_DCM_ENABLED || AP_AHRS_SIM_ENABLED
+                packet.estimator_type = MAV_ESTIMATOR_TYPE_NAIVE;
+                break;
+#endif
+#if AP_AHRS_NAVEKF3_ENABLED
+            case AP_AHRS::EKFType::THREE:
+                packet.estimator_type = MAV_ESTIMATOR_TYPE_AUTOPILOT;
+                have_covariance = ahrs.get_pos_vel_covariance_NED(packet.covariance);
+                break;
+#endif
+            default:
+                break;
+            }
+            break;
+        case AP_AHRS::LocationSource::RAW_GPS: {
+            packet.estimator_type = MAV_ESTIMATOR_TYPE_GPS;
+#if AP_GPS_ENABLED
+            // the velocity is still the EKF's, so keep its block of P
+            float hacc, vacc;
+            if (AP::gps().horizontal_accuracy(hacc) && AP::gps().vertical_accuracy(vacc) &&
+                ahrs.get_pos_vel_covariance_NED(packet.covariance)) {
+                GlobalPositionIntCov::use_gps_position_accuracy(packet.covariance, hacc, vacc);
+                have_covariance = true;
+            }
+#endif
+            break;
+        }
+        case AP_AHRS::LocationSource::DCM:
+            packet.estimator_type = MAV_ESTIMATOR_TYPE_NAIVE;
+            break;
+        }
+    }
+
+    if (have_covariance) {
+        GlobalPositionIntCov::use_altitude_up(packet.covariance);
+    } else {
+        packet.covariance[0] = NaNf;
+    }
+
+    mavlink_msg_global_position_int_cov_send_struct(chan, &packet);
+}
+#endif  // AP_MAVLINK_MSG_GLOBAL_POSITION_INT_COV_ENABLED
+
 #if AP_MAVLINK_UTM_GLOBAL_POSITION_SENDING_ENABLED
 void GCS_MAVLINK::send_utm_global_position() const
 {
@@ -6799,6 +6885,13 @@ bool GCS_MAVLINK::try_send_message(const enum ap_message id)
         send_utm_global_position();
         break;
 #endif  // AP_MAVLINK_UTM_GLOBAL_POSITION_SENDING_ENABLED
+
+#if AP_MAVLINK_MSG_GLOBAL_POSITION_INT_COV_ENABLED
+    case MSG_GLOBAL_POSITION_INT_COV:
+        CHECK_PAYLOAD_SIZE(GLOBAL_POSITION_INT_COV);
+        send_global_position_int_cov();
+        break;
+#endif  // AP_MAVLINK_MSG_GLOBAL_POSITION_INT_COV_ENABLED
 
 #if AP_RPM_ENABLED
     case MSG_RPM:

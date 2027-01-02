@@ -177,6 +177,7 @@ public:
          */
         Location location;
         bool location_valid;
+        bool location_is_raw_gps;
 
         bool get_location(Location &loc) const {
             loc = location;

@@ -566,6 +566,31 @@ void GCS_MAVLINK_Tracker::send_global_position_int()
         tracker.ahrs.yaw_sensor); // compass heading in 1/100 degree
 }
 
+#if AP_MAVLINK_MSG_GLOBAL_POSITION_INT_COV_ENABLED
+void GCS_MAVLINK_Tracker::send_global_position_int_cov()
+{
+    if (!tracker.stationary) {
+        GCS_MAVLINK::send_global_position_int_cov();
+        return;
+    }
+
+    mavlink_global_position_int_cov_t packet {
+        time_usec      : AP_HAL::micros64(),
+        lat            : tracker.current_loc.lat,      // in 1E7 degrees
+        lon            : tracker.current_loc.lng,      // in 1E7 degrees
+        alt            : tracker.current_loc.alt * 10, // millimeters above MSL
+        relative_alt   : 0,                            // millimeters above home
+        vx             : 0.0f,                         // X speed m/s (+ve North)
+        vy             : 0.0f,                         // Y speed m/s (+ve East)
+        vz             : 0.0f,                         // Z speed m/s (+ve Down)
+        covariance     : { NaNf },
+        estimator_type : MAV_ESTIMATOR_TYPE_NAIVE,
+    };
+
+    mavlink_msg_global_position_int_cov_send_struct(chan, &packet);
+}
+#endif  // AP_MAVLINK_MSG_GLOBAL_POSITION_INT_COV_ENABLED
+
 // Send the mode with the given index (not mode number!) return the total number of modes
 // Index starts at 1
 uint8_t GCS_MAVLINK_Tracker::send_available_mode(uint8_t index) const

@@ -461,7 +461,7 @@ void AP_AHRS::update_state(void)
     update_trig();
 
     state.quat_ok = active_estimates->get_quaternion(state.quat);
-    state.location_ok = _get_location(state.location);
+    state.location_ok = _get_location(state.location, state.location_source);
 #if CONFIG_HAL_BOARD == HAL_BOARD_SITL
     if (state.location_ok && !state.location.initialised()) {
         AP_HAL::panic("uninitialised location returned by _get_location");
@@ -686,15 +686,20 @@ void AP_AHRS::reset()
 }
 
 // dead-reckoning support
-bool AP_AHRS::_get_location(Location &loc) const
+bool AP_AHRS::_get_location(Location &loc, LocationSource &source) const
 {
+    source = LocationSource::ESTIMATOR;
     if (active_estimates->get_location(loc)) {
+        if (active_estimates->location_is_raw_gps) {
+            source = LocationSource::RAW_GPS;
+        }
         return true;
     }
 
 #if AP_AHRS_DCM_ENABLED
     // fall back to position from DCM
     if (!always_use_EKF()) {
+        source = LocationSource::DCM;
         return dcm_estimates.get_location(loc);
     }
 #endif
@@ -1848,6 +1853,19 @@ bool AP_AHRS::get_pos_vel_uncertainty(float &pos_horiz_m, float &pos_vert_m, flo
 #if HAL_NAVEKF3_AVAILABLE
     case EKFType::THREE:
         return ekf3.EKF3.getPosVelUncertainty(pos_horiz_m, pos_vert_m, vel_m_s);
+#endif
+    default:
+        return false;
+    }
+}
+
+// get 6x6 NED position and velocity state error covariance matrix (row-major)
+bool AP_AHRS::get_pos_vel_covariance_NED(float cov[36]) const
+{
+    switch (active_EKF_type()) {
+#if HAL_NAVEKF3_AVAILABLE
+    case EKFType::THREE:
+        return ekf3.EKF3.getPosVelCovarianceNED(cov);
 #endif
     default:
         return false;

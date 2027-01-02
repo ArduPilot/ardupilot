@@ -224,6 +224,8 @@ public:
     // The status will return true if a calculation or raw measurement is available
     // The getFilterStatus() function provides a more detailed description of data health and must be checked if data is to be used for flight control
     bool getLLH(Location &loc) const;
+    // as above, but also reports whether the location is a raw GPS measurement
+    bool getLLH(Location &loc, bool &using_raw_gps) const;
 
     // return the latitude and longitude and height used to set the NED origin
     // All NED positions calculated by the filter are relative to this location
@@ -265,6 +267,10 @@ public:
     // vel_m_s:     1-sigma worst-case NED velocity uncertainty (m/s)
     // returns false if EKF is not yet initialised
     bool getPosVelUncertainty(float &pos_horiz_m, float &pos_vert_m, float &vel_m_s) const;
+
+    // return 6x6 row-major covariance of states [posN, posE, posD, velN, velE, velD] in m and m/s
+    // returns false if EKF is not yet initialised
+    bool getPosVelCovarianceNED(float cov[36]) const;
 
     // get a particular source's velocity innovations
     // returns true on success and results are placed in innovations and variances arguments

@@ -2,6 +2,7 @@
 
 #include "AP_NavEKF3.h"
 #include "AP_NavEKF3_core.h"
+#include "AP_NavEKF3_PosVelCovariance.h"
 #include <AP_DAL/AP_DAL.h>
 #include <GCS_MAVLink/GCS.h>
 
@@ -295,6 +296,14 @@ bool NavEKF3_core::getHAGL(float &HAGL) const
 // The getFilterStatus() function provides a more detailed description of data health and must be checked if data is to be used for flight control
 bool NavEKF3_core::getLLH(Location &loc) const
 {
+    bool using_raw_gps;
+    return getLLH(loc, using_raw_gps);
+}
+
+// as above, but also reports whether the location is a raw GPS measurement
+bool NavEKF3_core::getLLH(Location &loc, bool &using_raw_gps) const
+{
+    using_raw_gps = false;
     Location origin;
     // never fall back to reporting a GPS we are refusing to fuse
     const bool pos_from_GPS = (frontend->sources.getPosXYSource(core_index) == AP_NavEKF_Source::SourceXY::GPS) &&
@@ -316,6 +325,7 @@ bool NavEKF3_core::getLLH(Location &loc) const
             } else {
                 // We have been be doing inertial dead reckoning for too long so use raw GPS if available
                 if (pos_from_GPS && getGPSLLH(loc)) {
+                    using_raw_gps = true;
                     return true;
                 } else {
                     // Return the EKF estimate but mark it as invalid
@@ -329,6 +339,7 @@ bool NavEKF3_core::getLLH(Location &loc) const
         } else {
             // Return a raw GPS reading if available and the last recorded positon if not
             if (pos_from_GPS && getGPSLLH(loc)) {
+                using_raw_gps = true;
                 return true;
             } else {
                 loc.lat = EKF_origin.lat;
@@ -341,7 +352,8 @@ bool NavEKF3_core::getLLH(Location &loc) const
         }
     } else {
         // The EKF is not navigating so use raw GPS if available
-        return pos_from_GPS && getGPSLLH(loc);
+        using_raw_gps = pos_from_GPS && getGPSLLH(loc);
+        return using_raw_gps;
     }
 }
 
@@ -491,6 +503,16 @@ bool NavEKF3_core::getPosVelUncertainty(float &pos_horiz_m, float &pos_vert_m, f
     pos_vert_m  = sqrtF(P[9][9]);
     // Velocity: worst-case 1-sigma across NED components
     vel_m_s     = sqrtF(MAX(MAX(P[4][4], P[5][5]), P[6][6]));
+    return true;
+}
+
+// return 6x6 NED position and velocity state error covariance matrix (row-major)
+bool NavEKF3_core::getPosVelCovarianceNED(float cov[36]) const
+{
+    if (!statesInitialised) {
+        return false;
+    }
+    EKF3::copy_pos_vel_covariance(P, cov);
     return true;
 }
 

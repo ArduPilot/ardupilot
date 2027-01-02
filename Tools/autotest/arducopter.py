@@ -24482,6 +24482,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.MAV_CMD_MISSION_START_p1_p2,
             self.ScriptingFlipMode,
             self.UTMGlobalPosition,
+            self.GlobalPositionIntCov,
         ])
         return ret
 
@@ -31300,6 +31301,99 @@ gcs:send_text(6, 'VTX set')
             "flight_state": mavutil.mavlink.UTM_FLIGHT_STATE_AIRBORNE,
         }, poll=True)
         self.land_and_disarm()
+
+    def GlobalPositionIntCov(self):
+        '''test GLOBAL_POSITION_INT_COV message sending'''
+        def validate_covariance(cov):
+            if len(cov) != 36:
+                raise NotAchievedException(f"Expected 36 covariance elements, got {len(cov)}")
+            for idx, val in enumerate(cov):
+                if not math.isfinite(val):
+                    raise NotAchievedException(f"covariance[{idx}] is not finite: {val}")
+            for i in range(6):
+                var_i = cov[i * 6 + i]
+                if var_i <= 0:
+                    raise NotAchievedException(f"Diagonal variance cov[{i},{i}] not positive: {var_i}")
+                for j in range(i + 1, 6):
+                    c_ij = cov[i * 6 + j]
+                    c_ji = cov[j * 6 + i]
+                    if abs(c_ij - c_ji) > 1e-6:
+                        raise NotAchievedException(
+                            f"Covariance not symmetric at ({i},{j}): {c_ij} vs {c_ji}")
+                    var_j = cov[j * 6 + j]
+                    if c_ij * c_ij > var_i * var_j + 1e-6:
+                        raise NotAchievedException(
+                            f"Cauchy-Schwarz violated at ({i},{j}): {c_ij}^2 > {var_i}*{var_j}")
+
+        self.wait_ready_to_arm()
+
+        # Poll via MAV_CMD_REQUEST_MESSAGE and compare with GLOBAL_POSITION_INT
+        gpi = self.poll_message("GLOBAL_POSITION_INT")
+        m = self.poll_message("GLOBAL_POSITION_INT_COV")
+        if m.time_usec == 0:
+            raise NotAchievedException("time_usec is zero")
+        if m.estimator_type != mavutil.mavlink.MAV_ESTIMATOR_TYPE_AUTOPILOT:
+            raise NotAchievedException(
+                f"Expected estimator_type AUTOPILOT, got {m.estimator_type}")
+        if abs(m.lat - gpi.lat) > 50 or abs(m.lon - gpi.lon) > 50:
+            raise NotAchievedException(
+                f"lat/lon mismatch: ({m.lat},{m.lon}) vs ({gpi.lat},{gpi.lon})")
+        if abs(m.alt - gpi.alt) > 500 or abs(m.relative_alt - gpi.relative_alt) > 500:
+            raise NotAchievedException(
+                f"alt mismatch: ({m.alt},{m.relative_alt}) vs ({gpi.alt},{gpi.relative_alt})")
+        if (abs(m.vx - gpi.vx * 0.01) > 0.5 or
+                abs(m.vy - gpi.vy * 0.01) > 0.5 or
+                abs(m.vz - gpi.vz * 0.01) > 0.5):
+            raise NotAchievedException(
+                f"vel mismatch: ({m.vx},{m.vy},{m.vz}) vs ({gpi.vx*0.01},{gpi.vy*0.01},{gpi.vz*0.01})")
+        validate_covariance(m.covariance)
+
+        # Test streaming via MAV_CMD_SET_MESSAGE_INTERVAL
+        self.context_push()
+        self.context_set_message_rate_hz("GLOBAL_POSITION_INT_COV", 5)
+        m1 = self.assert_receive_message("GLOBAL_POSITION_INT_COV")
+        m2 = self.assert_receive_message("GLOBAL_POSITION_INT_COV")
+        if m2.time_usec <= m1.time_usec:
+            raise NotAchievedException(
+                f"time_usec did not advance: {m1.time_usec} -> {m2.time_usec}")
+        self.assert_message_rate_hz("GLOBAL_POSITION_INT_COV", 5)
+        self.context_pop()
+
+        # Verify in-flight
+        self.takeoff(altitude_min=10, mode="LOITER")
+        m_air = self.poll_message("GLOBAL_POSITION_INT_COV")
+        if m_air.relative_alt < 8000:
+            raise NotAchievedException(
+                f"Expected relative_alt >= 8000mm in air, got {m_air.relative_alt}")
+        validate_covariance(m_air.covariance)
+        self.land_and_disarm()
+
+        # losing the height source makes EKF3 fall back to reporting the raw GPS position
+        self.context_push()
+        self.context_set_message_rate_hz("GLOBAL_POSITION_INT_COV", 5)
+        self.set_parameters({
+            "SIM_BARO_DISABLE": 1,
+            "SIM_BAR2_DISABLE": 1,
+        })
+        m_gps = self.wait_message_field_values("GLOBAL_POSITION_INT_COV", {
+            "estimator_type": mavutil.mavlink.MAV_ESTIMATOR_TYPE_GPS,
+        }, timeout=30)
+        validate_covariance(m_gps.covariance)
+        gps_raw = self.poll_message("GPS_RAW_INT")
+        hacc = gps_raw.h_acc * 0.001
+        vacc = gps_raw.v_acc * 0.001
+        if (abs(m_gps.covariance[0] - 0.5 * hacc * hacc) > 0.01 or
+                abs(m_gps.covariance[7] - 0.5 * hacc * hacc) > 0.01 or
+                abs(m_gps.covariance[14] - vacc * vacc) > 0.01):
+            raise NotAchievedException(
+                f"Position variances {m_gps.covariance[0]},{m_gps.covariance[7]},{m_gps.covariance[14]} "
+                f"do not match GPS accuracy h={hacc} v={vacc}")
+        for i in range(3):
+            for j in range(6):
+                if i != j and m_gps.covariance[i * 6 + j] != 0:
+                    raise NotAchievedException(f"Expected zero GPS position cross-covariance at ({i},{j})")
+        self.context_pop()
+        self.reboot_sitl()
 
     def HomeAltResetTest(self):
         '''fly mission from cliff top to water, land, then RTL to cliff top'''

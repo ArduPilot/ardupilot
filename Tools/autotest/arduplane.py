@@ -18109,6 +18109,28 @@ return update, 200
         }, poll=True)
         self.fly_home_land_and_disarm()
 
+    def GlobalPositionIntCovDCM(self):
+        '''test GLOBAL_POSITION_INT_COV fallback labels when DCM is active'''
+        self.wait_ready_to_arm()
+        self.context_collect('STATUSTEXT')
+        self.set_parameter("AHRS_EKF_TYPE", 0)
+        self.wait_statustext("AHRS: DCM active", check_context=True)
+        m = self.poll_message("GLOBAL_POSITION_INT_COV")
+        if m.estimator_type != mavutil.mavlink.MAV_ESTIMATOR_TYPE_NAIVE:
+            raise NotAchievedException(
+                f"Expected estimator_type NAIVE for DCM, got {m.estimator_type}")
+        if not math.isnan(m.covariance[0]):
+            raise NotAchievedException(
+                f"Expected NaN covariance[0] for DCM, got {m.covariance[0]}")
+
+        self.set_parameter("SIM_GPS1_ENABLE", 0)
+        self.assert_receive_message("GPS_RAW_INT", condition="GPS_RAW_INT.fix_type < 3", timeout=10)
+        m = self.assert_received_message_field_values("GLOBAL_POSITION_INT_COV", {
+            "estimator_type": mavutil.mavlink.MAV_ESTIMATOR_TYPE_UNKNOWN,
+        }, poll=True)
+        if not math.isnan(m.covariance[0]):
+            raise NotAchievedException(f"Expected NaN covariance[0] without GPS, got {m.covariance[0]}")
+
     def EK3HeightDatumResetFlushesBuffers(self):
         '''Verify resetHeightDatum flushes baro and output observer buffers'''
         # Plane::update_home() runs every 5 s while disarmed (with
@@ -18366,6 +18388,7 @@ return update, 200
             self.PreflightRebootROMBootloader,
             self.UTMGlobalPosition,
             self.UTMGlobalPositionWaypoint,
+            self.GlobalPositionIntCovDCM,
             self.PPPPeriph,
             self.steplessAHRSSwitch,
             self.DO_REPOSITION_mode_change_refused,

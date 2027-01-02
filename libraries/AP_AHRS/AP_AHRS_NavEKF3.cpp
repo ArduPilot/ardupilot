@@ -154,7 +154,7 @@ void AP_AHRS_NavEKF3::get_results(AP_AHRS_Backend::Estimates &results)
     /*
      * position estimates
      */
-    results.location_valid = EKF3.getLLH(results.location);
+    results.location_valid = EKF3.getLLH(results.location, results.location_is_raw_gps);
 
     // origin-relative functions
     results.provides_common_origin = true;

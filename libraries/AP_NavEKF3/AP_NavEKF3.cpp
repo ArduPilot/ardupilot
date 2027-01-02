@@ -1444,6 +1444,15 @@ bool NavEKF3::getLLH(Location &loc) const
     return core[primary].getLLH(loc);
 }
 
+bool NavEKF3::getLLH(Location &loc, bool &using_raw_gps) const
+{
+    using_raw_gps = false;
+    if (!core) {
+        return false;
+    }
+    return core[primary].getLLH(loc, using_raw_gps);
+}
+
 // Return the latitude and longitude and height used to set the NED origin
 // All NED positions calculated by the filter are relative to this location
 // Returns false if the origin has not been set
@@ -1560,6 +1569,15 @@ bool NavEKF3::getPosVelUncertainty(float &pos_horiz_m, float &pos_vert_m, float 
         return false;
     }
     return core[primary].getPosVelUncertainty(pos_horiz_m, pos_vert_m, vel_m_s);
+}
+
+// return 6x6 NED position and velocity state error covariance matrix (row-major)
+bool NavEKF3::getPosVelCovarianceNED(float cov[36]) const
+{
+    if (core == nullptr) {
+        return false;
+    }
+    return core[primary].getPosVelCovarianceNED(cov);
 }
 
 // get a source's velocity innovations
