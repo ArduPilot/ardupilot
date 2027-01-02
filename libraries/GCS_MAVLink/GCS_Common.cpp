@@ -5661,10 +5661,10 @@ MAV_RESULT GCS_MAVLINK::handle_command_int_external_position_estimate(const mavl
 #if AP_AHRS_EXTERNAL_WIND_ESTIMATE_ENABLED
 MAV_RESULT GCS_MAVLINK::handle_command_int_external_wind_estimate(const mavlink_command_int_t &packet)
 {
-    if (packet.param1 < 0) {
+    if (!isfinite(packet.param1) || packet.param1 < 0) {
         return MAV_RESULT_DENIED;
     }
-    if (packet.param3 < 0 || packet.param3 > 360) {
+    if (!isfinite(packet.param3)|| packet.param3 < 0 || packet.param3 > 360) {
         return MAV_RESULT_DENIED;
     }
 
