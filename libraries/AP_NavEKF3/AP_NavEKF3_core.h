@@ -426,6 +426,9 @@ public:
     // critical for use by other subsystems.
     uint8_t getIMUIndex(void) const { return gyro_index_active; }
 
+    // return true if both the gyro and the accel in use are those of the IMU given
+    bool usingIMU(uint8_t index) const { return gyro_index_active == index && accel_index_active == index; }
+
     // values for EK3_MAG_CAL
     enum class MagCal {
         WHEN_FLYING = 0,

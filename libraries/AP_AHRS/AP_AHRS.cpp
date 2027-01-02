@@ -1938,6 +1938,15 @@ bool AP_AHRS::set_posvelyaw_source_set(AP_NavEKF_Source::SourceSetSelection sour
 #endif
 }
 
+#if AP_AHRS_NAVEKF3_ENABLED
+// prefer as primary the configured EKF's core on IMU imu_index until reboot. Only EKF3 offers it,
+// so with another estimator configured nothing is set and this returns false
+bool AP_AHRS::set_primary_imu_for_configured_backend(uint8_t imu_index)
+{
+    return configured_ekf_type() == EKFType::THREE && ekf3.EKF3.setPrimaryIMU(imu_index);
+}
+#endif  // AP_AHRS_NAVEKF3_ENABLED
+
 //returns active source set used, 0=primary, 1=secondary, 2=tertiary
 uint8_t AP_AHRS::get_posvelyaw_source_set() const
 {
