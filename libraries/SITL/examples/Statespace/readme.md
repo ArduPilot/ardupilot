@@ -74,6 +74,7 @@ The multirotor state space equations of motion are given below
     vertical accel = Zcol * (Dcollag - hover throttle) - 9.81 + Zw * w
 
 equations for lagged control inputs for modeling motor response
+
     Dlatlag_dot = -Lag * Dlatlag + Lag * _roll_in
     Dlonlag_dot = -Lag * Dlonlag + Lag * _pitch_in
     Dcollag_dot = -Lag * Dcollag + Lag * _throttle_in
@@ -87,6 +88,7 @@ used to model the rotor dynamics and if this is unknown for the the helicopter b
 be a reasonable estimate.
 
 Without a rotor model
+
     roll accel = Lu * u + Lv * v + Lq * q + Lp * p + Lr * r + Llon * _pitch_in + Llat * _roll_in
     pitch accel = Mu * u + Mv * v + Mq * q + Mp * p + Mlon * _pitch_in + Mlat * _roll_in
     yaw accel = Nv * v + Nw * w + Nr * r + Ncol * (_coll_in - hover_coll) + Nped * _yaw_in
@@ -96,6 +98,7 @@ Without a rotor model
     vertical accel = Zcol * (_coll_in - hover coll) - 9.81 + Zw * w
 
 With a rotor model
+
     roll accel = Lu * u + Lv * v + Lb1s * b1s
     pitch accel = Mu * u + Mv * v + Ma1s * a1s
     yaw accel = Nv * v + Nw * w + Nr * r + Ncol * (_coll_in - hover_coll) + Nped * _yaw_in
