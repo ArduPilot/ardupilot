@@ -1188,12 +1188,25 @@ public:
         VelAccel,
         Accel,
         Angle,
+#if AC_COPTER_MODEGUIDED_ORBIT_ENABLED
+        Orbit,
+#endif
     };
 
     SubMode submode() const { return guided_mode; }
 
     void angle_control_start();
     void angle_control_run();
+#if AC_COPTER_MODEGUIDED_ORBIT_ENABLED
+    // orbit_start - start orbiting around a location, resolving
+    // MAV_CMD_DO_ORBIT's defaults (see mode_guided.cpp)
+    // returns false if the orbit cannot be flown
+    bool orbit_start(const Location &requested_center, bool default_lat, bool default_lng, bool default_alt, float radius_m, float speed_ms, float turns, ORBIT_YAW_BEHAVIOUR yaw_behaviour);
+    void orbit_run();
+    void orbit_apply_yaw_behaviour();
+    bool orbit_yaw_to_center_rad(const Vector2p &pos_ne_m, float &yaw_rad) const;
+    bool circle_moving_to_edge() const { return _circle_moving_to_edge; }
+#endif  // AC_COPTER_MODEGUIDED_ORBIT_ENABLED
 
     // return guided mode timeout in milliseconds. Only used for velocity, acceleration, angle control, and angular rate control
     uint32_t get_timeout_ms() const;
@@ -1251,6 +1264,14 @@ private:
     void pause_control_run();
     void posvelaccel_control_run();
     void set_yaw_state_rad(bool use_yaw, float yaw_rad, bool use_yaw_rate, float yaw_rate_rads, bool relative_angle);
+#if AC_COPTER_MODEGUIDED_ORBIT_ENABLED
+    float _orbit_rate_degs = 20.0f;  // desired orbit rate in deg/s (signed for direction)
+    ORBIT_YAW_BEHAVIOUR _orbit_yaw_behaviour = ORBIT_YAW_BEHAVIOUR_HOLD_FRONT_TO_CIRCLE_CENTER;
+    float _orbit_turns;
+    float _orbit_initial_yaw_rad;  // heading held by ORBIT_YAW_BEHAVIOUR_HOLD_INITIAL_HEADING
+    // true while moving to circle edge before orbiting
+    bool _circle_moving_to_edge;
+#endif  // AC_COPTER_MODEGUIDED_ORBIT_ENABLED
 
     // returns the Pos and PosVelAccel position target as a Location.
     // Returns false if there is no EKF origin to convert it with.

@@ -32,6 +32,7 @@
 #include <AC_Avoidance/AC_Avoidance_config.h>
 #include <AC_CustomControl/AC_CustomControl_config.h>
 #include <AP_Mission/AP_Mission_config.h>
+#include <GCS_MAVLink/GCS_config.h>
 
 //////////////////////////////////////////////////////////////////////////////
 //////////////////////////////////////////////////////////////////////////////
@@ -194,6 +195,10 @@
 // Guided mode - control vehicle's position or angles from GCS
 #ifndef MODE_GUIDED_ENABLED
 # define MODE_GUIDED_ENABLED 1
+#endif
+
+#ifndef AC_COPTER_MODEGUIDED_ORBIT_ENABLED
+# define AC_COPTER_MODEGUIDED_ORBIT_ENABLED (MODE_GUIDED_ENABLED && MODE_CIRCLE_ENABLED && AP_MAVLINK_MAV_CMD_DO_ORBIT_ENABLED)
 #endif
 
 //////////////////////////////////////////////////////////////////////////////
