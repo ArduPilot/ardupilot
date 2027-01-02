@@ -32,7 +32,11 @@ public:
 
     Tailsitter(QuadPlane& _quadplane, AP_MotorsMulticopter*& _motors);
 
-    bool enabled() const { return (enable > 0) && setup_complete;}
+    // Return true if the tailsitter setup has run successfully
+    bool setup_complete() const { return setup_completed; }
+
+    // Return true if tailsitter is enabled and has been setup successfully
+    bool enabled() const { return (enable > 0) && setup_complete(); }
 
     void setup();
 
@@ -136,7 +140,7 @@ private:
     } log_data;
 
 
-    bool setup_complete;
+    bool setup_completed;
 
     // true if Q_FRAME_CLASS is the dual-motor tailsitter frame (AP_MotorsTailsitter)
     bool is_dual_motor_frame() const;

@@ -30,7 +30,11 @@ public:
 
     Tiltrotor(QuadPlane& _quadplane, AP_MotorsMulticopter*& _motors);
 
-    bool enabled() const { return (enable > 0) && setup_complete;}
+    // Return true if the tiltrotor setup has run successfully
+    bool setup_complete() const { return setup_completed; }
+
+    // Return true if tiltrotor is enabled and has been setup successfully
+    bool enabled() const { return (enable > 0) && setup_complete(); }
 
     void setup();
 
@@ -114,7 +118,7 @@ private:
         float front_right_tilt;
     };
 
-    bool setup_complete;
+    bool setup_completed;
 
     // true if a fixed forward motor is setup
     bool _have_fw_motor;

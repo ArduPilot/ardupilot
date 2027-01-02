@@ -41,6 +41,7 @@ protected:
     bool terrain_database_required() const override;
 
     bool quadplane_checks(bool display_failure);
+    bool quadplane_setup_checks(bool display_failure);
 #if AP_MISSION_ENABLED
     bool mission_checks(bool report) override;
 #endif  // AP_MISSION_ENABLED

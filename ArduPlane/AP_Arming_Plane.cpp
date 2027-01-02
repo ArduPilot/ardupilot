@@ -144,6 +144,10 @@ bool AP_Arming_Plane::mandatory_checks(bool display_failure)
 
     ret &= rc_received_if_enabled_check(display_failure);
 
+#if HAL_QUADPLANE_ENABLED
+    ret &= quadplane_setup_checks(display_failure);
+#endif
+
     // Call parent class checks
     ret &= AP_Arming::mandatory_checks(display_failure);
 
@@ -152,15 +156,44 @@ bool AP_Arming_Plane::mandatory_checks(bool display_failure)
 
 
 #if HAL_QUADPLANE_ENABLED
-bool AP_Arming_Plane::quadplane_checks(bool display_failure)
+// check quadplane, tailsitter and tiltrotor setup is valid and has completed,
+// this is a mandatory check as the vehicle is not flyable until rebooted
+bool AP_Arming_Plane::quadplane_setup_checks(bool display_failure)
 {
-    if (!plane.quadplane.enabled()) {
+    const bool enabled = plane.quadplane.enabled();
+
+    if (enabled != plane.quadplane.available()) {
+        check_failed(display_failure, "Q_ENABLE changed, reboot");
+        return false;
+    }
+
+    if (!enabled) {
+        // Don't run further checks if not enabled
         return true;
     }
 
-    if (!plane.quadplane.available()) {
-        check_failed(display_failure, "Quadplane enabled but not running");
+    if ((plane.quadplane.tailsitter.enable > 0) != plane.quadplane.tailsitter.setup_complete()) {
+        check_failed(display_failure, "Q_TAILSIT_ENABLE changed, reboot");
         return false;
+    }
+
+    if ((plane.quadplane.tiltrotor.enable > 0) != plane.quadplane.tiltrotor.setup_complete()) {
+        check_failed(display_failure, "Q_TILT_ENABLE changed, reboot");
+        return false;
+    }
+
+    return true;
+}
+
+bool AP_Arming_Plane::quadplane_checks(bool display_failure)
+{
+
+    if (!quadplane_setup_checks(display_failure)) {
+        return false;
+    }
+
+    if (!plane.quadplane.enabled()) {
+        return true;
     }
 
     bool ret = true;
@@ -174,23 +207,6 @@ bool AP_Arming_Plane::quadplane_checks(bool display_failure)
     if (!plane.quadplane.motors->arming_checks(ARRAY_SIZE(failure_msg), failure_msg)) {
         check_failed(display_failure, "Motors: %s", failure_msg);
         ret = false;
-    }
-
-    if ((plane.quadplane.tailsitter.enable > 0) && (plane.quadplane.tiltrotor.enable > 0)) {
-        check_failed(Check::PARAMETERS, display_failure, "set TAILSIT_ENABLE 0 or TILT_ENABLE 0");
-        ret = false;
-
-    } else {
-
-        if ((plane.quadplane.tailsitter.enable > 0) && !plane.quadplane.tailsitter.enabled()) {
-            check_failed(Check::PARAMETERS, display_failure, "tailsitter setup not complete, reboot");
-            ret = false;
-        }
-
-        if ((plane.quadplane.tiltrotor.enable > 0) && !plane.quadplane.tiltrotor.enabled()) {
-            check_failed(Check::PARAMETERS, display_failure, "tiltrotor setup not complete, reboot");
-            ret = false;
-        }
     }
 
     // ensure controllers are OK with us arming:
