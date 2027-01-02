@@ -481,6 +481,9 @@ void NavEKF3_core::setAidingMode()
                  // Reset time stamps
                 bodyOdm.lastPassTime_ms = imuSampleTime_ms;
                 bodyOdm.prevFuseTime_ms = imuSampleTime_ms;
+                for (auto &passTime_ms : bodyOdm.axisPassTime_ms) {
+                    passTime_ms = imuSampleTime_ms;
+                }
             }
             posTimeout = true;
             velTimeout = true;
@@ -604,7 +607,8 @@ bool NavEKF3_core::readyToUseBodyOdm(void) const
     }
 
     // Check for fresh visual odometry data that meets the accuracy required for alignment
-    bool visoDataGood = (imuSampleTime_ms - bodyOdm.measTime_ms < 200) && (bodyOdm.dataNew.velErr < 1.0f);
+    // It has to have reached the fusion time horizon, as the velocity is set from it when aiding starts
+    bool visoDataGood = (imuDataDelayed.time_ms - bodyOdm.dataDelayed.time_ms < 200) && (bodyOdm.dataDelayed.velErr < 1.0f);
 
     // Check for fresh wheel encoder data
     bool wencDataGood = (imuDataDelayed.time_ms - bodyOdm.wheelDataDelayed.time_ms < 200);

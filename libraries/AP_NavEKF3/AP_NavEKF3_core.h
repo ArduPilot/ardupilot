@@ -758,6 +758,9 @@ private:
     // fuse body frame velocity measurements
     void FuseBodyVel();
 
+    // time since body odometry last held the horizontal velocity (msec)
+    uint32_t bodyOdmHorizUnfused_ms() const;
+
 #if EK3_FEATURE_BEACON_FUSION
     // fuse range beacon measurements
     void FuseRngBcn();
@@ -1449,7 +1452,8 @@ private:
         Vector3 testRatio;           // Innovation test ratios for body velocity XYZ measurements
         Vector3 varInnov;            // Body velocity XYZ innovation variances (m/sec)^2
         Vector3 innov;               // Body velocity XYZ innovations (m/sec)
-        uint32_t prevFuseTime_ms;    // previous time all body velocity measurement components passed their innovation consistency checks (msec)
+        uint32_t axisPassTime_ms[3]; // last time each body velocity component passed its innovation consistency check (msec)
+        uint32_t prevFuseTime_ms;    // the older of axisPassTime_ms for the two body axes nearest horizontal (msec)
         uint32_t measTime_ms;        // time body velocity measurements were accepted for input to the data buffer (msec)
         bool fusionDelayed;          // true when body frame velocity fusion has been delayed
         bool fusionActive;           // true when body frame velocity fusion is active

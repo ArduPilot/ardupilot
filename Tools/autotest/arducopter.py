@@ -8172,6 +8172,88 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         if not self.current_onboard_log_contains_message("XKFD"):
             raise NotAchievedException("Did not find expected XKFD message")
 
+    def BodyFrameOdomKnock(self):
+        '''odometry recovers the velocity after a knock its gate rejects, in a hover and at speed'''
+        if self.get_parameter("AHRS_EKF_TYPE") != 3:
+            # only tested on this EKF
+            return
+
+        self.customise_SITL_commandline(["--serial5=sim:vicon:"])
+        self.set_parameters({
+            "EK3_SRC1_POSXY": 0,
+            "EK3_SRC1_VELXY": 6,
+            "EK3_SRC1_POSZ": 1,
+            "EK3_SRC1_VELZ": 0,
+            "GPS1_TYPE": 0,
+            "VISO_TYPE": 1,
+            "SERIAL5_PROTOCOL": 2,
+            "SIM_VICON_TMASK": 8,  # VISION_POSITION_DELTA
+            "EK3_IMU_MASK": 1,
+            "SIM_ACC1_BIAS_X": 0,
+            "SIM_ACC1_BIAS_Y": 0,
+        })
+        # the hover leaves body Z alone passing, the others leave the other horizontal axis passing too
+        for (name, stick, axes) in [("hover", None, "XY"), ("forward", 2, "X"), ("left", 1, "Y")]:
+            self.start_subtest(name)
+            self.reboot_sitl()
+            # the knock costs up to 10 m of height
+            self.takeoff(altitude_min=30, mode='ALT_HOLD', require_absolute=False, takeoff_throttle=1700)
+            if stick is not None:
+                self.set_rc(stick, 1300)
+            self.delay_sim_time(8, "get up to speed")
+            for axis in axes:
+                self.send_set_parameter_direct("SIM_ACC1_BIAS_%s" % axis, 25)
+            self.delay_sim_time(0.5, "the knock")
+            for axis in "XY":
+                self.send_set_parameter_direct("SIM_ACC1_BIAS_%s" % axis, 0)
+            knock_us = int(self.get_sim_time() * 1e6)
+            # past the 5 s timeout, and a second one if the restart did not hold
+            self.delay_sim_time(18, "the timeout, the restart and flight on it")
+            if stick is not None:
+                self.set_rc(stick, 1500)
+            disarm_us = int(self.get_sim_time() * 1e6)
+            self.disarm_vehicle(force=True)
+            self.delay_sim_time(2, "let the log catch up before reading it")
+
+            dfreader = self.dfreader_for_current_onboard_log()
+            truth = None
+            starts = []
+            stops = 0
+            errors = {}
+            while True:
+                m = dfreader.recv_match(type=['SIM2', 'XKF1', 'MSG'])
+                if m is None or m.TimeUS > disarm_us:
+                    break
+                if m.TimeUS < knock_us:
+                    continue
+                if m.get_type() == 'SIM2':
+                    truth = m
+                elif m.get_type() == 'MSG':
+                    if "started relative aiding" in m.Message:
+                        starts.append((m.TimeUS - knock_us) // 1000000)
+                        speed = math.hypot(truth.VN, truth.VE)
+                    elif "stopped aiding" in m.Message:
+                        stops += 1
+                elif truth is not None:
+                    error = math.hypot(m.VN - truth.VN, m.VE - truth.VE)
+                    if not math.isfinite(error):
+                        raise NotAchievedException("velocity is not finite")
+                    second = (m.TimeUS - knock_us) // 1000000
+                    errors[second] = max(errors.get(second, 0), error)
+            self.progress("%s: %u restarts, velocity error each second: %s" %
+                          (name, len(starts), " ".join("%.1f" % errors[k] for k in sorted(errors))))
+            if errors[2] < 5:
+                raise NotAchievedException("the knock left the velocity only %.1f m/s out" % errors[2])
+            # early enough that a second timeout would show
+            if stops != 1 or len(starts) != 1 or starts[0] > 11:
+                raise NotAchievedException("aiding stopped %u times, restarted at %s s" % (stops, starts))
+            if stick is not None and speed < 5:
+                raise NotAchievedException("only %.1f m/s at the restart" % speed)
+            after = max(errors[k] for k in errors if k > starts[0] + 1)
+            if after > 4:
+                raise NotAchievedException("velocity %.1f m/s out after the restart" % after)
+        self.reboot_sitl()
+
     def BodyFrameOdomDelay(self):
         """EKF3 relative aiding from VISION_POSITION_DELTA must not depend on VISO_DELAY_MS."""
 
@@ -24510,6 +24592,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.OpticalFlowTiltTurnRecovery,
             self.OpticalFlowTiltTimeoutNotFlying,
             self.BodyFrameOdom,
+            self.BodyFrameOdomKnock,
             self.BodyFrameOdomDelay,
             self.RTLSpeed,
             self.MountYawVehicleForMountROI,
