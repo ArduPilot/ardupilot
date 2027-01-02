@@ -774,3 +774,7 @@
 // This should be reported to the vehicle as ID 10 not ID 1.
 #define SERVO_TELEM_MAX_SERVOS 32
 #endif  // SERVO_TELEM_MAX_SERVOS
+
+#ifndef AP_NETWORKING_NUM_PORTS
+#define AP_NETWORKING_NUM_PORTS 8
+#endif  // AP_NETWORKING_NUM_PORTS

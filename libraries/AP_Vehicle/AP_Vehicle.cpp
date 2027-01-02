@@ -300,6 +300,32 @@ const AP_Param::GroupInfo AP_Vehicle::var_info[] = {
     AP_SUBGROUPINFO(beacon, "BCN", 33, AP_Vehicle, AP_Beacon),
 #endif  // AP_BEACON_ENABLED
 
+#if AP_NETWORKING_ENABLED && AP_NETWORKING_REGISTER_PORT_ENABLED
+#if AP_NETWORKING_NUM_PORTS > 4
+    // @Group: NET_P5_
+    // @Path: ../AP_Networking/AP_Networking_port.cpp
+    AP_SUBGROUPINFO(networking.ports[4], "NET_P5_", 34, AP_Vehicle, AP_Networking::Port),
+#endif
+
+#if AP_NETWORKING_NUM_PORTS > 5
+    // @Group: NET_P6_
+    // @Path: ../AP_Networking/AP_Networking_port.cpp
+    AP_SUBGROUPINFO(networking.ports[5], "NET_P6_", 35, AP_Vehicle, AP_Networking::Port),
+#endif
+
+#if AP_NETWORKING_NUM_PORTS > 6
+    // @Group: NET_P7_
+    // @Path: ../AP_Networking/AP_Networking_port.cpp
+    AP_SUBGROUPINFO(networking.ports[6], "NET_P7_", 36, AP_Vehicle, AP_Networking::Port),
+#endif
+
+#if AP_NETWORKING_NUM_PORTS > 7
+    // @Group: NET_P8_
+    // @Path: ../AP_Networking/AP_Networking_port.cpp
+    AP_SUBGROUPINFO(networking.ports[7], "NET_P8_", 37, AP_Vehicle, AP_Networking::Port),
+#endif
+#endif  // AP_NETWORKING_ENABLED && AP_NETWORKING_REGISTER_PORT_ENABLED
+
     AP_GROUPEND
 };
 
