@@ -72,19 +72,46 @@ bool AP_Mount_Servo::get_attitude_quaternion(Quaternion& att_quat)
     // not the same as target angles).
     float roll_rad = 0.0f;
     float pitch_rad = 0.0f;
-    float yaw_rad = 0.0f;
+    float yaw_rad;
     if (has_roll_control()) {
         roll_rad = constrain_float(_angle_bf_output_rad.x, radians(_params.roll_angle_min), radians(_params.roll_angle_max));
     }
     if (has_pitch_control()) {
         pitch_rad = constrain_float(_angle_bf_output_rad.y, radians(_params.pitch_angle_min), radians(_params.pitch_angle_max));
     }
-    if (has_pan_control()) {
-        yaw_rad = constrain_float(_angle_bf_output_rad.z, radians(_params.yaw_angle_min), radians(_params.yaw_angle_max));
+    IGNORE_RETURN(get_yaw_bf_rad(yaw_rad));
+
+    // self-stabilising gimbals are given horizon-relative roll and
+    // pitch, which is what we report
+    if (!requires_stabilization) {
+        att_quat.from_euler(roll_rad, pitch_rad, yaw_rad);
+        return true;
     }
 
-    // convert to quaternion
-    att_quat.from_euler(roll_rad, pitch_rad, yaw_rad);
+    // Servos move the camera relative to the vehicle.  The
+    // stabilisation in update_angle_outputs() holds the camera only
+    // if the servos are yaw (outermost), then roll, then pitch, so
+    // compose the demanded angles in that order.  Roll and pitch are
+    // reported relative to the horizon, so rotate by the vehicle's
+    // lean.
+    att_quat.from_vector312(roll_rad, pitch_rad, yaw_rad);
+    const AP_AHRS &ahrs = AP::ahrs();
+    Quaternion vehicle_lean_quat;
+    vehicle_lean_quat.from_euler(ahrs.get_roll_rad(), ahrs.get_pitch_rad(), 0.0f);
+    att_quat = vehicle_lean_quat * att_quat;
+
+    return true;
+}
+
+// get the pan servo angle in radians.  The Euler yaw of the reported
+// attitude is not the pan angle when the servos also roll and pitch
+// the camera.  returns true on success
+bool AP_Mount_Servo::get_yaw_bf_rad(float& yaw_bf_rad)
+{
+    yaw_bf_rad = 0.0f;
+    if (has_pan_control()) {
+        yaw_bf_rad = constrain_float(_angle_bf_output_rad.z, radians(_params.yaw_angle_min), radians(_params.yaw_angle_max));
+    }
     return true;
 }
 

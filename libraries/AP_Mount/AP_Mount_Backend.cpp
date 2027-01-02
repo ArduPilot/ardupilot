@@ -368,16 +368,27 @@ void AP_Mount_Backend::set_yaw_lock(bool yaw_lock)
         float roll_in, pitch_in, yaw_in;
         get_rc_input(roll_in, pitch_in, yaw_in);
          //adjust current ef mount heading by current RC yaw angle input and store for later use
-        Quaternion att_quat_bf_rad;
-        if (get_attitude_quaternion(att_quat_bf_rad)) {
-            const float euler_yaw_bf_rad = att_quat_bf_rad.get_euler_yaw();
-            const float euler_yaw_ef_rad = wrap_PI(euler_yaw_bf_rad + AP::ahrs().get_yaw_rad());
+        float yaw_bf_rad;
+        if (get_yaw_bf_rad(yaw_bf_rad)) {
+            const float euler_yaw_ef_rad = wrap_PI(yaw_bf_rad + AP::ahrs().get_yaw_rad());
             _yaw_lock_heading_rad = wrap_PI(euler_yaw_ef_rad - radians(wrap_180((yaw_in + 1.0f) * 0.5f * (_params.yaw_angle_max - _params.yaw_angle_min) + _params.yaw_angle_min)));
         }
     }
     _yaw_lock = yaw_lock;
  }
 
+
+// get the body-frame yaw the mount is pointing at, as an RC targeting
+// yaw angle, in radians.  returns true on success
+bool AP_Mount_Backend::get_yaw_bf_rad(float& yaw_bf_rad)
+{
+    Quaternion att_quat;
+    if (!get_attitude_quaternion(att_quat)) {
+        return false;
+    }
+    yaw_bf_rad = att_quat.get_euler_yaw();
+    return true;
+}
 
 // clear_roi_target - clears target location that mount should attempt to point towards
 void AP_Mount_Backend::clear_roi_target()
