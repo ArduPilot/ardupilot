@@ -453,7 +453,7 @@ void AR_WPNav::advance_wp_target_along_track(const Location &current_loc, float 
 
     // check if we've reached the waypoint
     if (!_reached_destination && s_finished) {
-        // "fast" waypoints are complete half way through the turn onto the next leg, or at the end of the leg if there is no turn
+        // "fast" waypoints are complete half way through the blend onto the next leg, or at the end of the leg if the two do not blend
         if (_fast_waypoint) {
             _reached_destination = true;
         } else {
