@@ -1447,6 +1447,93 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         if len(failures) > 0:
             raise NotAchievedException(f"{failures}")
 
+    def SplineStart(self):
+        '''the target does not step where a spline starts, after a straight leg or an arc'''
+        # the default log buffer can drop records on a busy machine, and a gap in the log fails the test
+        self.set_parameters({
+            "AUTO_OPTIONS": 3,
+            "LOG_FILE_BUFSIZE": 32767,
+        })
+        self.reboot_sitl()
+
+        def fly(items, speed_change=None):
+            '''fly items to the end of their RTL, changing speed 4 s into the first leg if asked'''
+            self.change_mode('STABILIZE')  # needed to ensure Copter mission state machine works
+            self.start_flying_simple_relhome_mission(items)
+            if speed_change is not None:
+                self.wait_current_waypoint(3, timeout=120)
+                self.delay_sim_time(4, reason="fly part of the leg")
+                self.run_cmd(mavutil.mavlink.MAV_CMD_DO_CHANGE_SPEED, p1=1, p2=speed_change, p3=-1)
+            self.wait_disarmed(timeout=300)
+
+        # the first leg starts from rest and is too short to slow down to the start speed of the spline
+        straight_then_spline = [
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 20),
+            self.create_MISSION_ITEM_INT(mavutil.mavlink.MAV_CMD_NAV_DELAY, p1=5),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 50, 0, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_SPLINE_WAYPOINT, 50, 40, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 10, 40, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_RETURN_TO_LAUNCH, 0, 0, 0),
+        ]
+        # the arc ends heading east and the spline carries on east
+        arc_then_spline = [
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 20),
+            self.create_MISSION_ITEM_INT(mavutil.mavlink.MAV_CMD_NAV_DELAY, p1=5),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 50, 0, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_ARC_WAYPOINT, 92, 42, 20, {"p1": 90}),
+            (mavutil.mavlink.MAV_CMD_NAV_SPLINE_WAYPOINT, 92, 102, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 92, 162, 20),
+            (mavutil.mavlink.MAV_CMD_NAV_RETURN_TO_LAUNCH, 0, 0, 0),
+        ]
+        self.start_subtest("Straight leg then spline")
+        fly(straight_then_spline)
+        self.start_subtest("Straight leg then spline, with a speed change on the way")
+        fly(straight_then_spline, speed_change=12)
+        self.start_subtest("Arc then spline")
+        fly(arc_then_spline)
+
+        # a gap in the log would look like a step of the target
+        self.assert_log_has_no_dropped_blocks(self.current_onboard_log_filepath())
+
+        # between the first leg and the RTL of each mission the target must move as far as its
+        # velocity says, and its velocity must not step
+        dfreader = self.dfreader_for_current_onboard_log()
+        item = None
+        north = None
+        previous = None
+        missions = 0
+        spline_starts = 0
+        while True:
+            m = dfreader.recv_match(type=['MSG', 'PSCN', 'PSCE'])
+            if m is None:
+                break
+            if m.get_type() == 'MSG':
+                if re.match(r"Mission: \d+ ", m.Message):
+                    item = m.Message
+                    if item.startswith("Mission: 3 "):
+                        missions += 1
+                continue
+            if m.get_type() == 'PSCN':
+                north = m
+                continue
+            if item is None or north is None or int(item.split()[1]) < 3 or item.endswith("RTL"):
+                previous = None
+                continue
+            now = (m.TimeUS * 1.0e-6, north.DPN, m.DPE, north.DVN, m.DVE, item)
+            if previous is not None:
+                dt = now[0] - previous[0]
+                position_step = math.hypot(now[1] - previous[1] - 0.5 * (now[3] + previous[3]) * dt,
+                                           now[2] - previous[2] - 0.5 * (now[4] + previous[4]) * dt)
+                velocity_step = math.hypot(now[3] - previous[3], now[4] - previous[4])
+                if position_step > 0.5 or velocity_step > 1.0:
+                    raise NotAchievedException(
+                        f"target stepped {position_step:.2f}m and {velocity_step:.2f}m/s in flight {missions} during {item}")
+                if item != previous[5] and item.endswith("SplineWP"):
+                    spline_starts += 1
+            previous = now
+        if spline_starts != 3:
+            raise NotAchievedException(f"expected to check three spline starts, checked {spline_starts}")
+
     # test circle speed - should be constant degrees/second:
     def CircleSpeed(self):
         '''test the consistent-ground-speed-circling works'''
@@ -24285,6 +24372,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.WPArcs2,
             self.WPArcDelay,
             self.WPArcSplineDefinedStart,
+            self.SplineStart,
             self.BatteryFailsafeBrakeLandNoGPS,
             self.AC_Avoidance_Proximity,
             self.AC_Avoidance_Fence,
