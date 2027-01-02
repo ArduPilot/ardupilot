@@ -48,6 +48,8 @@ public:
     };
 
     static const uint8_t MAX_SLIDING_WINDOW_SIZE = 8;
+    // the gyro axes an FFT state analyses in turn, each with its own sliding window
+    static const uint8_t NUM_AXES = 3;
 
     class FFTWindowState {
     public:
@@ -67,9 +69,9 @@ public:
         float* _derivative_freq_bins;
         // intermediate real FFT data
         float* _rfft_data;
-        // averaged frequency data via Welch's method
+        // averaged frequency data via Welch's method, _num_stored_freqs per axis
         float* _avg_freq_bins;
-        // sliding window of _bin_count frames
+        // sliding window, _sliding_window_size frames of _num_stored_freqs bins per axis
         float* _sliding_window;
         // three highest peaks
         FrequencyPeakData _peak_data[MAX_TRACKED_PEAKS];
@@ -81,10 +83,16 @@ public:
         bool _averaging;
         // number of samples in the average
         uint32_t _averaging_samples;
-        // current sliding window slice
-        uint8_t _current_slice;
-        // get a frequency bin from an arbitrary slice
-        float get_freq_bin(uint16_t idx) { return _sliding_window == nullptr ? _freq_bins[idx] : _avg_freq_bins[idx]; }
+        // each axis's current sliding window slice
+        uint8_t _current_slice[NUM_AXES];
+        // the axis the frame being analysed belongs to
+        uint8_t _axis;
+        // the averaged frequency data of the axis being analysed, within _avg_freq_bins
+        float* avg_freq_bins() { return &_avg_freq_bins[_axis * _num_stored_freqs]; }
+        // a frequency bin of the frame being analysed, averaged over its axis's sliding window if there is one
+        float get_freq_bin(uint16_t idx) { return _sliding_window == nullptr ? _freq_bins[idx] : avg_freq_bins()[idx]; }
+        // the axis the next frames belong to
+        void select_axis(uint8_t axis) { _axis = axis < NUM_AXES ? axis : 0; }
 
         void free_data_structures();
         virtual ~FFTWindowState();
