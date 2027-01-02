@@ -195,4 +195,40 @@ TEST(OwnPtrTest, Inheritance)
     EXPECT_EQ(42, own_a->_a);
 }
 
+TEST(OwnPtrTest, MoveAssignSelf)
+{
+    unsigned int deleted = 0;
+    TestDeleted *t = new TestDeleted{deleted};
+    {
+        AP_HAL::OwnPtr<TestDeleted> own(t);
+        // go through a reference so the compiler doesn't warn about
+        // the self-move
+        AP_HAL::OwnPtr<TestDeleted> &alias = own;
+        own = std::move(alias);
+        EXPECT_EQ(deleted, 0U);
+        EXPECT_EQ(own.get(), t);
+        if (deleted != 0) {
+            // already deleted: don't delete it a second time
+            own.leak();
+        }
+    }
+    EXPECT_EQ(deleted, 1U);
+}
+
+TEST(OwnPtrTest, AssignOwnRawPointer)
+{
+    unsigned int deleted = 0;
+    TestDeleted *t = new TestDeleted{deleted};
+    {
+        AP_HAL::OwnPtr<TestDeleted> own(t);
+        own = own.get();
+        EXPECT_EQ(deleted, 0U);
+        EXPECT_EQ(own.get(), t);
+        if (deleted != 0) {
+            own.leak();
+        }
+    }
+    EXPECT_EQ(deleted, 1U);
+}
+
 AP_GTEST_MAIN()
