@@ -66,6 +66,7 @@
 #include "AP_RangeFinder_LightWare_GRF.h"
 #include "AP_RangeFinder_LightWare_GRF_I2C.h"
 #include "AP_RangeFinder_DTS6012M.h"
+#include "AP_RangeFinder_9xVL53LXX.h"
 
 #include <AP_BoardConfig/AP_BoardConfig.h>
 #include <AP_Logger/AP_Logger.h>
@@ -386,6 +387,34 @@ __INITFUNC__ void RangeFinder::detect_instance(uint8_t instance, uint8_t& serial
 #endif
             }
         break;
+#if AP_RANGEFINDER_9XVL53LXX_ENABLED
+    case Type::VL53LXX_Array:
+        // give the sensor its address through the IO expander, then
+        // probe it like a single VL53L0X/VL53L1X on that bus
+        FOREACH_I2C(i) {
+            if (!AP_RangeFinder_9xVL53LXX::assign_address(i, params[instance].address,
+                                                          params[instance].pin,
+                                                          params[instance].orientation)) {
+                continue;
+            }
+#if AP_RANGEFINDER_VL53L0X_ENABLED
+            if (_add_backend(AP_RangeFinder_VL53L0X::detect(state[instance], params[instance],
+                                                            hal.i2c_mgr->get_device(i, params[instance].address)),
+                             instance)) {
+                break;
+            }
+#endif
+#if AP_RANGEFINDER_VL53L1X_ENABLED
+            if (_add_backend(AP_RangeFinder_VL53L1X::detect(state[instance], params[instance],
+                                                            hal.i2c_mgr->get_device(i, params[instance].address),
+                                                            AP_RangeFinder_VL53L1X::DistanceMode::Long),
+                             instance)) {
+                break;
+            }
+#endif
+        }
+        break;
+#endif  // AP_RANGEFINDER_9XVL53LXX_ENABLED
 #if AP_RANGEFINDER_BENEWAKE_TFMINIPLUS_ENABLED
     case Type::BenewakeTFminiPlus: {
         uint8_t addr = TFMINIPLUS_ADDR_DEFAULT;
