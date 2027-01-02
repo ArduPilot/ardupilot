@@ -193,9 +193,9 @@ const AP_Param::GroupInfo AP_DroneCAN::var_info[] = {
 
     // @Param: S1_IDX
     // @DisplayName: DroneCAN Serial1 index
-    // @Description: Serial port number on remote CAN node
-    // @Range: -1 100
-    // @Values: -1:Disabled,0:Serial0,1:Serial1,2:Serial2,3:Serial3,4:Serial4,5:Serial5,6:Serial6
+    // @Description: Serial port number on remote CAN node. The network ports of a node with networking, NET_P1 onwards, start at 11
+    // @Range: -1 15
+    // @Values: -1:Disabled,0:Serial0,1:Serial1,2:Serial2,3:Serial3,4:Serial4,5:Serial5,6:Serial6,11:Network Port1,12:Network Port2,13:Network Port3,14:Network Port4
     // @RebootRequired: True
     // @User: Advanced
     AP_GROUPINFO("S1_IDX", 12,  AP_DroneCAN, serial.ports[0].idx, -1),
@@ -225,7 +225,7 @@ const AP_Param::GroupInfo AP_DroneCAN::var_info[] = {
 
     // @Param: S2_IDX
     // @DisplayName: Serial port number on remote CAN node
-    // @Description: Serial port number on remote CAN node
+    // @Description: Serial port number on remote CAN node. The network ports of a node with networking, NET_P1 onwards, start at 11
     // @CopyFieldsFrom: CAN_D1_UC_S1_IDX
     AP_GROUPINFO("S2_IDX", 16,  AP_DroneCAN, serial.ports[1].idx, -1),
 
@@ -251,7 +251,7 @@ const AP_Param::GroupInfo AP_DroneCAN::var_info[] = {
 
     // @Param: S3_IDX
     // @DisplayName: Serial port number on remote CAN node
-    // @Description: Serial port number on remote CAN node
+    // @Description: Serial port number on remote CAN node. The network ports of a node with networking, NET_P1 onwards, start at 11
     // @CopyFieldsFrom: CAN_D1_UC_S1_IDX
     AP_GROUPINFO("S3_IDX", 20,  AP_DroneCAN, serial.ports[2].idx, 0),
 
