@@ -32,6 +32,11 @@ static constexpr uint8_t VTX_MAX_OPTIONS_ATTEMPTS = 60;
 // requests in a row without an answer after which the VTX may have been
 // powered off. Some do not answer every request
 static constexpr uint8_t VTX_MAX_LOST_REQUESTS = 3;
+#if AP_VIDEOTX_TABLE_ENABLED
+// a user band's channel is not used if it is outside of these
+static constexpr int16_t VTX_MIN_USER_FREQUENCY_MHZ = 1000;
+static constexpr int16_t VTX_MAX_USER_FREQUENCY_MHZ = 6000;
+#endif
 
 AP_VideoTX *AP_VideoTX::singleton;
 
@@ -46,7 +51,7 @@ const AP_Param::GroupInfo AP_VideoTX::var_info[] = {
     // @Param: POWER
     // @DisplayName: Video Transmitter Power Level
     // @Description: Video Transmitter Power Level. Different VTXs support different power levels, the power level chosen will be rounded down to the nearest supported power level
-    // @Range: 1 1000
+    // @Range: 1 32767
     AP_GROUPINFO("POWER",    2, AP_VideoTX, _power_mw, 0),
 
     // @Param: CHANNEL
@@ -60,7 +65,7 @@ const AP_Param::GroupInfo AP_VideoTX::var_info[] = {
     // @DisplayName: Video Transmitter Band
     // @Description: Video Transmitter Band
     // @User: Standard
-    // @Values: 0:Band A,1:Band B,2:Band E,3:Airwave,4:RaceBand,5:Low RaceBand,6:1G3 Band A,7:1G3 Band B,8:Band X,9:3G3 Band A,10:3G3 Band B
+    // @Values: 0:Band A,1:Band B,2:Band E,3:Airwave,4:RaceBand,5:Low RaceBand,6:1G3 Band A,7:1G3 Band B,8:Band X,9:3G3 Band A,10:3G3 Band B,11:User Band 1,12:User Band 2
     AP_GROUPINFO("BAND",  4, AP_VideoTX, _band, 0),
 
     // @Param: FREQ
@@ -80,7 +85,7 @@ const AP_Param::GroupInfo AP_VideoTX::var_info[] = {
 
     // @Param: MAX_POWER
     // @DisplayName: Video Transmitter Max Power Level
-    // @Description: Video Transmitter Maximum Power Level. Different VTXs support different power levels, this prevents the power aux switch from requesting too high a power level. The switch supports 6 power levels and the selected power will be a subdivision between 0 and this setting.
+    // @Description: Video Transmitter Maximum Power Level. Different VTXs support different power levels, this prevents the power aux switch from requesting too high a power level. The switch supports 6 power levels and the selected power will be a subdivision between 0 and this setting. The user-defined power table (VTX_PWRTBL_EN) is not limited by this.
     // @Range: 25 1000
     AP_GROUPINFO("MAX_POWER", 7, AP_VideoTX, _max_power_mw, 800),
 
@@ -91,6 +96,73 @@ const AP_Param::GroupInfo AP_VideoTX::var_info[] = {
     // @RebootRequired: True
     // @User: Advanced
     AP_GROUPINFO("TYPES", 8, AP_VideoTX, _types_allowed, uint8_t(CRSF | SmartAudio | Tramp | MSP)),
+
+#if AP_VIDEOTX_POWER_TABLE_ENABLED
+    // @Param: PWRTBL_EN
+    // @DisplayName: Enable user-defined VTX power table
+    // @Description: Enables the user-defined power table in VTX_PWRTBL1 to VTX_PWRTBL6, which replaces the built-in power levels and VTX_MAX_POWER for the VTX power aux switch. A value of -1 ignores a table entry and a 0 entry selects pit mode. The power channel's whole range (RCn_MIN to RCn_MAX) is split evenly between the used entries in slot order, so a pot or a switch can select them; a 6-position switch selects one entry per position when the channel's range is its default or calibrated to the switch. The table follows RCn_REVERSED, which the built-in power levels do not. Only transports that accept arbitrary power levels (IRC Tramp) can use levels outside the built-in list. Enabling or disabling the table, or adding or removing an entry, can change the power without the switch being moved. A new power for the selected entry is used once the switch has been moved to another entry and back, or after a reboot.
+    // @Values: 0:Disabled,1:Enabled
+    // @User: Advanced
+    AP_GROUPINFO("PWRTBL_EN", 9, AP_VideoTX, _power_table_enabled, 0),
+
+    // @Param: PWRTBL1
+    // @DisplayName: Video Transmitter Power Table Entry 1
+    // @Description: Power table entry 1 for the VTX power aux switch (RCn_OPTION = 94) when VTX_PWRTBL_EN is enabled. A value of -1 ignores this entry, 0 selects pit mode at this switch position, otherwise the power in mW.
+    // @Range: -1 32767
+    // @Units: mW
+    // @User: Advanced
+    AP_GROUPINFO("PWRTBL1", 10, AP_VideoTX, _power_table[0], -1),
+
+    // @Param: PWRTBL2
+    // @DisplayName: Video Transmitter Power Table Entry 2
+    // @Description: Power table entry 2 for the VTX power aux switch (RCn_OPTION = 94) when VTX_PWRTBL_EN is enabled. A value of -1 ignores this entry, 0 selects pit mode at this switch position, otherwise the power in mW.
+    // @Range: -1 32767
+    // @Units: mW
+    // @User: Advanced
+    AP_GROUPINFO("PWRTBL2", 11, AP_VideoTX, _power_table[1], -1),
+
+    // @Param: PWRTBL3
+    // @DisplayName: Video Transmitter Power Table Entry 3
+    // @Description: Power table entry 3 for the VTX power aux switch (RCn_OPTION = 94) when VTX_PWRTBL_EN is enabled. A value of -1 ignores this entry, 0 selects pit mode at this switch position, otherwise the power in mW.
+    // @Range: -1 32767
+    // @Units: mW
+    // @User: Advanced
+    AP_GROUPINFO("PWRTBL3", 12, AP_VideoTX, _power_table[2], -1),
+
+    // @Param: PWRTBL4
+    // @DisplayName: Video Transmitter Power Table Entry 4
+    // @Description: Power table entry 4 for the VTX power aux switch (RCn_OPTION = 94) when VTX_PWRTBL_EN is enabled. A value of -1 ignores this entry, 0 selects pit mode at this switch position, otherwise the power in mW.
+    // @Range: -1 32767
+    // @Units: mW
+    // @User: Advanced
+    AP_GROUPINFO("PWRTBL4", 13, AP_VideoTX, _power_table[3], -1),
+
+    // @Param: PWRTBL5
+    // @DisplayName: Video Transmitter Power Table Entry 5
+    // @Description: Power table entry 5 for the VTX power aux switch (RCn_OPTION = 94) when VTX_PWRTBL_EN is enabled. A value of -1 ignores this entry, 0 selects pit mode at this switch position, otherwise the power in mW.
+    // @Range: -1 32767
+    // @Units: mW
+    // @User: Advanced
+    AP_GROUPINFO("PWRTBL5", 14, AP_VideoTX, _power_table[4], -1),
+
+    // @Param: PWRTBL6
+    // @DisplayName: Video Transmitter Power Table Entry 6
+    // @Description: Power table entry 6 for the VTX power aux switch (RCn_OPTION = 94) when VTX_PWRTBL_EN is enabled. A value of -1 ignores this entry, 0 selects pit mode at this switch position, otherwise the power in mW.
+    // @Range: -1 32767
+    // @Units: mW
+    // @User: Advanced
+    AP_GROUPINFO("PWRTBL6", 15, AP_VideoTX, _power_table[5], -1),
+#endif  // AP_VIDEOTX_POWER_TABLE_ENABLED
+
+#if AP_VIDEOTX_TABLE_ENABLED
+    // @Group: BND1_
+    // @Path: AP_VideoTX_UserBand.cpp
+    AP_SUBGROUPINFO(_user_bands[0], "BND1_", 16, AP_VideoTX, AP_VideoTX::UserBand),
+
+    // @Group: BND2_
+    // @Path: AP_VideoTX_UserBand.cpp
+    AP_SUBGROUPINFO(_user_bands[1], "BND2_", 17, AP_VideoTX, AP_VideoTX::UserBand),
+#endif  // AP_VIDEOTX_TABLE_ENABLED
 
     AP_GROUPEND
 };
@@ -104,7 +176,11 @@ const AP_Param::GroupInfo AP_VideoTX::var_info[] = {
 
 extern const AP_HAL::HAL& hal;
 
-const char * AP_VideoTX::band_names[] = {"A","B","E","F","R","L","1G3_A","1G3_B","X","3G3_A","3G3_B"};
+const char * AP_VideoTX::band_names[] = {"A","B","E","F","R","L","1G3_A","1G3_B","X","3G3_A","3G3_B",
+#if AP_VIDEOTX_TABLE_ENABLED
+                                         "Y","Z",
+#endif
+                                        };
 
 const uint16_t AP_VideoTX::VIDEO_CHANNELS[AP_VideoTX::MAX_BANDS][VTX_MAX_CHANNELS] =
 {
@@ -189,14 +265,46 @@ bool AP_VideoTX::init(void)
 
 uint16_t AP_VideoTX::get_frequency_mhz(uint8_t band, uint8_t channel)
 {
-    return (band < MAX_BANDS && channel < VTX_MAX_CHANNELS) ? VIDEO_CHANNELS[band][channel] : 0;
+#if AP_VIDEOTX_TABLE_ENABLED
+    const int16_t user_frequency = get_user_frequency_mhz(band, channel);
+    if (user_frequency != 0) {
+        // a VTX is never sent one that is not plausible, as SmartAudio takes
+        // some of the bits to be flags
+        return (user_frequency >= VTX_MIN_USER_FREQUENCY_MHZ && user_frequency <= VTX_MAX_USER_FREQUENCY_MHZ) ? user_frequency : 0;
+    }
+#endif
+    return get_vtx_frequency_mhz(band, channel);
 }
+
+#if AP_VIDEOTX_TABLE_ENABLED
+// what the user bands have for a channel, 0 if it is not set in them. The last
+// one wins if both replace the same band
+NOINLINE int16_t AP_VideoTX::get_user_frequency_mhz(uint8_t band, uint8_t channel)
+{
+    if (singleton == nullptr || channel >= VTX_MAX_CHANNELS) {
+        return 0;
+    }
+    for (int8_t i = NUM_USER_BANDS - 1; i >= 0; i--) {
+        const auto &user_band = singleton->_user_bands[i];
+        const int8_t replace = user_band.replace;
+        const uint8_t user_index = (replace >= 0 && replace < MAX_BANDS) ? replace : MAX_BANDS + i;
+        if (user_index == band && user_band.frequency_mhz[channel] != 0) {
+            return user_band.frequency_mhz[channel];
+        }
+    }
+    return 0;
+}
+#endif  // AP_VIDEOTX_TABLE_ENABLED
 
 bool AP_VideoTX::get_band_and_channel(uint16_t freq, VideoBand& band, uint8_t& channel)
 {
-    for (uint8_t i = 0; i < AP_VideoTX::MAX_BANDS; i++) {
+    if (freq == 0) {
+        // a channel that is not used
+        return false;
+    }
+    for (uint8_t i = 0; i < NUM_BANDS; i++) {
         for (uint8_t j = 0; j < VTX_MAX_CHANNELS; j++) {
-            if (VIDEO_CHANNELS[i][j] == freq) {
+            if (get_frequency_mhz(i, j) == freq) {
                 band = VideoBand(i);
                 channel = j;
                 return true;
@@ -552,6 +660,12 @@ void AP_VideoTX::set_configured_tuning(AP_Int8 &param, uint8_t value)
 
 bool AP_VideoTX::is_tuning_taken_up() const
 {
+#if AP_VIDEOTX_TABLE_ENABLED
+    // the channel may have been given another frequency
+    if (_tuning_frequency_mhz != get_frequency_mhz(_band, _channel)) {
+        return false;
+    }
+#endif
     return _tuning_index == uint8_t(_band * VTX_MAX_CHANNELS + _channel) && _num_selected == _num_taken_up;
 }
 
@@ -567,17 +681,27 @@ void AP_VideoTX::update_configured_settings()
     const uint8_t num_selected = _num_selected;
     uint8_t band = _band;
     uint8_t channel = _channel;
-    const bool channel_changed = _tuning_index != uint8_t(band * VTX_MAX_CHANNELS + channel) || _num_taken_up != num_selected;
+    uint16_t channel_frequency_mhz = get_frequency_mhz(band, channel);
+    bool channel_changed = _tuning_index != uint8_t(band * VTX_MAX_CHANNELS + channel) || _num_taken_up != num_selected;
+#if AP_VIDEOTX_TABLE_ENABLED
+    // a channel that is given another frequency stays selected, even if
+    // another band has the old one
+    channel_changed |= _tuning_frequency_mhz != channel_frequency_mhz;
+#endif
     _num_taken_up = num_selected;
-    if (channel_changed || frequency_mhz != get_frequency_mhz(band, channel)) {
+    if (channel_changed || frequency_mhz != channel_frequency_mhz) {
         VideoBand frequency_band;
         if (!channel_changed && get_band_and_channel(frequency_mhz, frequency_band, channel)) {
             band = frequency_band;
+            channel_frequency_mhz = frequency_mhz;
             _band.set_and_save(band);
             _channel.set_and_save(channel);
         }
         _tuning_index = band * VTX_MAX_CHANNELS + channel;
-        _frequency_mhz.set_and_save_ifchanged(get_frequency_mhz(band, channel));
+#if AP_VIDEOTX_TABLE_ENABLED
+        _tuning_frequency_mhz = channel_frequency_mhz;
+#endif
+        _frequency_mhz.set_and_save_ifchanged(channel_frequency_mhz);
         _attempts[uint8_t(Change::TUNING)] = 0;
 
         if (_defaults_set && _frequency_mhz == _current_frequency) {
@@ -820,7 +944,7 @@ void AP_VideoTX::set_pitmode(bool pitmode)
 // record the band and channel that the VTX is on
 void AP_VideoTX::set_band_and_channel(uint8_t band, uint8_t channel)
 {
-    const uint16_t frequency_mhz = get_frequency_mhz(band, channel);
+    const uint16_t frequency_mhz = get_vtx_frequency_mhz(band, channel);
     if (frequency_mhz != 0) {
         _current_band = band;
         _current_channel = channel;
@@ -877,9 +1001,8 @@ bool AP_VideoTX::set_defaults()
             if (get_band_and_channel(_current_frequency, band, channel)) {
                 _current_band = band;
                 _current_channel = channel;
-            } else {
-                _current_frequency = calced_freq;
             }
+            // one that no band has is kept, so that the VTX is moved from it
         } else {
             _current_frequency = calced_freq;
         }
@@ -904,6 +1027,9 @@ bool AP_VideoTX::set_defaults()
         _band.set_and_save(_current_band);
         _channel.set_and_save(_current_channel);
     }
+#if AP_VIDEOTX_TABLE_ENABLED
+    _tuning_frequency_mhz = get_frequency_mhz(_band, _channel);
+#endif
     update_configured_settings();
 
     _defaults_set = true;
@@ -923,7 +1049,7 @@ void AP_VideoTX::announce_vtx_settings() const
     const uint8_t band = refused ? _current_band : _band.get();
     const uint8_t channel = refused ? _current_channel : _channel.get();
     GCS_SEND_TEXT(MAV_SEVERITY_INFO, "VTX: %s%d %dMHz, PWR: %dmW",
-        band < MAX_BANDS ? band_names[band] : "?", channel + 1, refused ? _current_frequency : _frequency_mhz.get(),
+        band < NUM_BANDS ? band_names[band] : "?", channel + 1, refused ? _current_frequency : _frequency_mhz.get(),
         has_option(VideoOptions::VTX_PITMODE) ? 0 : get_configured_power_mw());
 #endif
 }
@@ -947,7 +1073,8 @@ void AP_VideoTX::change_power(int8_t position)
     debug("looking for pos %d power level %d from %d", position, level, num_active_levels);
     uint16_t power = 0;
     for (uint8_t i = 0, j = 0; i < num_active_levels; i++, j++) {
-        while (j < VTX_MAX_POWER_LEVELS-1 && _power_levels[j].active == PowerActive::Inactive) {
+        while (j < VTX_MAX_POWER_LEVELS-1 &&
+               (_power_levels[j].active == PowerActive::Inactive || _power_levels[j].mw > _max_power_mw)) {
             j++;
         }
         if (i == level) {
@@ -961,7 +1088,50 @@ void AP_VideoTX::change_power(int8_t position)
         power = _max_power_mw;
         debug("selected power %dmw", power);
     }
+    set_switch_power_mw(power);
+}
 
+#if AP_VIDEOTX_POWER_TABLE_ENABLED
+// the number of power table entries that are used
+uint8_t AP_VideoTX::get_num_power_table_levels() const
+{
+    uint8_t num_levels = 0;
+    for (const auto &power_mw : _power_table) {
+        if (power_mw >= 0) {
+            num_levels++;
+        }
+    }
+    return num_levels;
+}
+
+// which of a number of levels an input from 0 to 1 is for, each having an
+// equal share of its range
+uint8_t AP_VideoTX::get_power_table_level(float input, uint8_t num_levels)
+{
+    if (num_levels == 0) {
+        return 0;
+    }
+    return MIN(uint8_t(constrain_float(input, 0, 1) * num_levels), num_levels - 1);
+}
+
+// change the video power to one of the used power table entries
+void AP_VideoTX::change_power_table_level(uint8_t level)
+{
+    if (!_enabled) {
+        return;
+    }
+    for (const auto &power_mw : _power_table) {
+        if (power_mw >= 0 && level-- == 0) {
+            set_switch_power_mw(power_mw);
+            return;
+        }
+    }
+}
+#endif  // AP_VIDEOTX_POWER_TABLE_ENABLED
+
+// set the power that is selected with a switch, 0 is pit mode
+void AP_VideoTX::set_switch_power_mw(uint16_t power)
+{
     if (power == 0) {
         if (!hal.util->get_soft_armed()) {    // don't allow pitmode to be entered if already armed
             set_configured_options(get_configured_options() | uint8_t(VideoOptions::VTX_PITMODE));

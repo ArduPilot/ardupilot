@@ -22,6 +22,8 @@
 
 #define VTX_MAX_CHANNELS 8
 #define VTX_MAX_POWER_LEVELS 10
+// entries in the user power table, one for each position of a 6 position switch
+#define VTX_USER_POWER_LEVELS 6
 
 /*
   AP_VideoTX represents the one video transmitter (VTX) on the vehicle. It
@@ -133,8 +135,15 @@ public:
         BAND_X,
         BAND_3G3_A,
         BAND_3G3_B,
-        MAX_BANDS
+        MAX_BANDS   // of those that VTXs have
     };
+#if AP_VIDEOTX_TABLE_ENABLED
+    // the user bands come after them, unless they replace one
+    static constexpr uint8_t NUM_USER_BANDS = 2;
+#else
+    static constexpr uint8_t NUM_USER_BANDS = 0;
+#endif
+    static constexpr uint8_t NUM_BANDS = MAX_BANDS + NUM_USER_BANDS;
 
     enum class PowerActive {
         Unknown,
@@ -170,9 +179,22 @@ public:
 
     static const uint16_t VIDEO_CHANNELS[MAX_BANDS][VTX_MAX_CHANNELS];
 
-    // 0 if there is no such band or channel
+    // 0 if there is no such band or channel, or it is a user band's that is not used
     static uint16_t get_frequency_mhz(uint8_t band, uint8_t channel);
     static bool get_band_and_channel(uint16_t freq, VideoBand& band, uint8_t& channel);
+    // the frequency that a VTX has for its own band and channel, 0 if it has no such one
+    static uint16_t get_vtx_frequency_mhz(uint8_t band, uint8_t channel) {
+        return (band < MAX_BANDS && channel < VTX_MAX_CHANNELS) ? VIDEO_CHANNELS[band][channel] : 0;
+    }
+    // the channel is set in a user band, so the VTX can only be set to it with its frequency
+    static bool is_user_channel(uint8_t band, uint8_t channel) {
+#if AP_VIDEOTX_TABLE_ENABLED
+        // the VTX does not have an added band, whatever is set in it
+        return band >= MAX_BANDS || get_user_frequency_mhz(band, channel) != 0;
+#else
+        return false;
+#endif
+    }
 
     void set_configured_frequency_mhz(uint16_t freq) { _frequency_mhz.set_and_save_ifchanged(freq); }
     uint16_t get_frequency_mhz() const { return _current_frequency; }
@@ -241,6 +263,13 @@ public:
     bool update_power() const;
     // change the video power based on switch input
     void change_power(int8_t position);
+#if AP_VIDEOTX_POWER_TABLE_ENABLED
+    // the power table is used in place of the powers that change_power() has
+    bool use_power_table() const { return _power_table_enabled != 0; }
+    uint8_t get_num_power_table_levels() const;
+    static uint8_t get_power_table_level(float input, uint8_t num_levels);
+    void change_power_table_level(uint8_t level);
+#endif
     // get / set the frequency band
     void set_configured_band(uint8_t band) { set_configured_tuning(_band, band); }
     uint8_t get_configured_band() const { return _band; }
@@ -304,6 +333,10 @@ public:
 
 private:
     uint8_t find_power(uint16_t power_mw) const;
+    void set_switch_power_mw(uint16_t power);
+#if AP_VIDEOTX_TABLE_ENABLED
+    static int16_t get_user_frequency_mhz(uint8_t band, uint8_t channel);
+#endif
     void set_configured_tuning(AP_Int8 &param, uint8_t value);
     bool is_tuning_taken_up() const;
     void update_configured_settings();
@@ -337,6 +370,26 @@ private:
     // another thread, and how many of them have been taken up
     uint8_t _num_selected;
     uint8_t _num_taken_up;
+
+#if AP_VIDEOTX_TABLE_ENABLED
+    // the user bands
+    struct UserBand {
+        UserBand() { AP_Param::setup_object_defaults(this, var_info); }
+        static const struct AP_Param::GroupInfo var_info[];
+        // the band it replaces the set channels of, or -1 to add it
+        AP_Int8 replace;
+        // 0 is not set and anything that is not plausible is not used
+        AP_Int16 frequency_mhz[VTX_MAX_CHANNELS];
+    } _user_bands[NUM_USER_BANDS];
+    // the frequency that the configured channel had when it was taken up
+    uint16_t _tuning_frequency_mhz;
+#endif
+
+#if AP_VIDEOTX_POWER_TABLE_ENABLED
+    // the powers that the power switch selects, 0 is pit mode and -1 is not used
+    AP_Int8 _power_table_enabled;
+    AP_Int16 _power_table[VTX_USER_POWER_LEVELS];
+#endif
 
     // vtx options
     AP_UInt16 _options;

@@ -30982,6 +30982,557 @@ gcs:send_text(6, 'VTX set')
             raise NotAchievedException("A VTX that may have been off was reported as refusing")
         self.reboot_sitl()
 
+    def SmartAudioVTXUserBands(self):
+        """test user bands on a simulated SmartAudio VTX"""
+        self.set_parameters({
+            "VTX_BND1_CH1": 5700,
+            "VTX_BND1_CH2": 5750,
+            "VTX_BND1_CH3": -1,
+        })
+        vtx = self.start_simulated_vtx(vehicle_test_suite.SmartAudioVTX, 37)
+        try:
+            self.start_subtest("A channel of an added band is only sent as a frequency")
+            tstart = time.time()
+            for (channel, frequency) in (0, 5700), (1, 5750), (0, 5700):
+                self.set_parameters({"VTX_BAND": 11, "VTX_CHANNEL": channel})
+                self.wait_vtx_frequency(vtx, frequency)
+                self.wait_parameter_value("VTX_FREQ", frequency)
+                self.wait_statustext("VTX: Y%u %uMHz" % (channel + 1, frequency), check_context=True, timeout=20)
+            if vtx.count("SET_CHANNEL", tstart) != 0:
+                raise NotAchievedException("VTX sent a channel that it does not have")
+            self.delay_sim_time(3, reason="VTX to settle")
+            tstart = time.time()
+            self.delay_sim_time(5, reason="no more to be sent")
+            if vtx.count("SET_FREQUENCY", tstart) != 0:
+                raise NotAchievedException("Still sending a frequency that the VTX is on")
+
+            self.start_subtest("A power is still sent with a channel selected that is not used")
+            tstart = time.time()
+            self.set_parameter("VTX_CHANNEL", 2)
+            self.set_parameter("VTX_POWER", 200)
+            self.wait_statustext("VTX: rejected frequency 0MHz", check_context=True, timeout=10)
+            self.delay_sim_time(10, reason="power to be sent")
+            if vtx.count("SET_FREQUENCY", tstart) + vtx.count("SET_CHANNEL", tstart) != 0 or vtx.frequency != 5700:
+                raise NotAchievedException("VTX sent a channel that is not used")
+            if vtx.power != 1:
+                raise NotAchievedException("VTX at power level %u" % vtx.power)
+
+            self.start_subtest("A standard band is gone back to")
+            self.set_parameters({"VTX_BAND": 4, "VTX_CHANNEL": 4})
+            self.wait_vtx_frequency(vtx, 5806)
+
+            self.start_subtest("A replaced channel is set to the user's frequency and not to the VTX's own")
+            self.set_parameters({"VTX_BND2_REPL": 4, "VTX_BND2_CH1": 5680})
+            # the VTX is set with a channel and with a frequency by turns
+            for (channel, frequency) in (0, 5680), (4, 5806), (3, 5769), (0, 5680), (4, 5806), (0, 5680):
+                self.set_parameter("VTX_CHANNEL", channel)
+                self.wait_vtx_frequency(vtx, frequency)
+                self.delay_sim_time(3, reason="settings to be read")
+        finally:
+            vtx.close()
+
+        # R1 is replaced and R3 is not to be used
+        self.set_parameters({"VTX_BND2_REPL": 4, "VTX_BND2_CH1": 5680, "VTX_BND2_CH3": -1})
+        for (name, band, channel, frequency, vtx_channel, vtx_frequency, vtx_mode) in (
+                ("on a frequency that no band has", 11, 1, 5750, 0, 5999, 1),
+                ("on the VTX's own frequency for a channel that is replaced", 4, 0, 5680, 4 * 8, 5658, 0),
+                ("on a channel that is not to be used", 4, 3, 5769, 4 * 8 + 2, 5732, 0),
+                # it still has the channel that it was on before it was set to a frequency
+                ("on the frequency of a channel that is not to be used", 4, 3, 5769, 4 * 8 + 3, 5732, 1),
+                ("on a frequency that a user band no longer has", 4, 3, 5769, 4 * 8 + 3, 5755, 1),
+                ("on the frequency of the last user channel to be cleared", 4, 2, 5732, 4 * 8 + 2, 5755, 1)):
+            self.start_subtest("A VTX found %s is moved" % name)
+            if "cleared" in name:
+                self.set_parameters({"VTX_BND%u_CH%u" % (i, j): 0 for i in (1, 2) for j in range(1, 9)})
+            # it is on the power, as changing that would have it asked where it is
+            self.set_parameters({"VTX_BAND": band, "VTX_CHANNEL": channel, "VTX_FREQ": frequency, "VTX_POWER": 25})
+            self.reboot_sitl()
+            vtx = vehicle_test_suite.SmartAudioVTX(("127.0.0.1", self.spare_network_port()), behaviour=["silent"])
+            with vtx.lock:
+                vtx.frequency = vtx_frequency
+                vtx.channel = vtx_channel
+                if vtx_mode == 1:
+                    vtx.user_frequency = vtx_frequency
+                    vtx.mode = 1
+            try:
+                # so that it answers one request and not all that were sent before it was there
+                self.delay_sim_time(5, reason="requests to be missed")
+                vtx.set_behaviour()
+                self.wait_vtx_frequency(vtx, frequency, timeout=30)
+                self.assert_parameter_values({"VTX_BAND": band, "VTX_CHANNEL": channel})
+            finally:
+                vtx.close()
+        self.reboot_sitl()
+
+    def TrampVTXUserBands(self):
+        """test user bands on a simulated Tramp VTX"""
+        vtx = self.start_simulated_vtx(vehicle_test_suite.TrampVTX, 44)
+        try:
+            self.start_subtest("An added band follows its parameters")
+            # 5800MHz is F4 as well, which must not be selected in its place
+            self.set_parameters({"VTX_BND1_CH1": 5800, "VTX_BND1_CH2": 5990})
+            self.set_parameters({"VTX_BAND": 11, "VTX_CHANNEL": 0})
+            self.wait_vtx_frequency(vtx, 5800)
+            self.set_parameter("VTX_BND1_CH1", 5790)
+            self.wait_vtx_frequency(vtx, 5790)
+            self.wait_parameter_value("VTX_FREQ", 5790)
+            self.assert_parameter_values({"VTX_BAND": 11, "VTX_CHANNEL": 0})
+
+            self.start_subtest("A channel that is not used is not sent, and is once it is given a frequency")
+            for frequency in -1, 0, 999, 6001:
+                sent = vtx.count("F")
+                self.set_parameter("VTX_BND1_CH1", frequency)
+                self.delay_sim_time(4, reason="any frequency to be sent")
+                if vtx.count("F") != sent or vtx.frequency != 5790:
+                    raise NotAchievedException("VTX sent a frequency for a channel at %d" % frequency)
+                self.assert_parameter_values({"VTX_BAND": 11, "VTX_CHANNEL": 0})
+            self.set_parameter("VTX_BND1_CH1", 5710)
+            self.wait_vtx_frequency(vtx, 5710)
+
+            self.start_subtest("A standard band has its set channels replaced")
+            self.set_parameters({"VTX_BAND": 4, "VTX_CHANNEL": 0})
+            self.wait_vtx_frequency(vtx, 5658)
+            self.set_parameters({"VTX_BND2_REPL": 4, "VTX_BND2_CH1": 5650, "VTX_BND2_CH3": -1})
+            self.wait_vtx_frequency(vtx, 5650)
+            self.wait_statustext("VTX: R1 5650MHz", check_context=True, timeout=20)
+            self.set_parameter("VTX_CHANNEL", 1)
+            self.wait_vtx_frequency(vtx, 5695)
+
+            self.start_subtest("The second user band is used if both replace the same channel")
+            self.set_parameters({"VTX_BND1_REPL": 4, "VTX_BND1_CH2": 5640, "VTX_BND2_CH2": 5630})
+            self.wait_vtx_frequency(vtx, 5630)
+            self.set_parameter("VTX_BND2_CH2", 0)
+            self.wait_vtx_frequency(vtx, 5640)
+
+            self.start_subtest("A frequency that is refused is tried again once the band has another")
+            vtx.set_behaviour("refuse_freq")
+            self.set_parameter("VTX_BND1_CH2", 5620)
+            self.wait_statustext("VTX: rejected frequency 5620MHz", check_context=True, timeout=40)
+            vtx.set_behaviour()
+            self.set_parameter("VTX_BND1_CH2", 5660)
+            self.wait_vtx_frequency(vtx, 5660)
+        finally:
+            vtx.close()
+
+        self.start_subtest("User bands and a channel that is not used are kept over a reboot")
+        self.set_parameter("VTX_CHANNEL", 2)
+        self.reboot_sitl()
+        vtx = vehicle_test_suite.TrampVTX(("127.0.0.1", self.spare_network_port()))
+        try:
+            self.delay_sim_time(15, reason="VTX to be found and any frequency sent")
+            self.assert_parameter_values({"VTX_BAND": 4, "VTX_CHANNEL": 2})
+            if vtx.count("F") != 0:
+                raise NotAchievedException("VTX sent a frequency for a channel that is not used")
+            self.set_parameter("VTX_CHANNEL", 1)
+            self.wait_vtx_frequency(vtx, 5660)
+        finally:
+            vtx.close()
+        self.reboot_sitl()
+
+    def CRSFVTXUserBands(self):
+        """test user bands on a simulated CRSF VTX"""
+        vtx = self.start_crsf_vtx(VTX_BND1_CH1=5700, VTX_BND1_CH2=5750)
+        self.run_crsf_vtx(vtx, 5)
+        vtx.write_vtx_telem()
+        self.run_crsf_vtx(vtx, 3)
+        self.set_parameter("VTX_BAND", 11)
+        self.run_crsf_vtx(vtx, 5, lambda: vtx.frequency == 5700)
+        for (channel, frequency) in (1, 5750), (0, 5700), (1, 5750):
+            self.change_crsf_vtx(vtx, "VTX_CHANNEL", channel, lambda: vtx.frequency == frequency)
+            if any(name == "CHANNEL" for (name, value) in vtx.commands):
+                raise NotAchievedException("VTX sent a channel that it does not have: %s" % vtx.commands)
+            self.run_crsf_vtx(vtx, 3)
+        for edit in True, False:
+            vtx.commands.clear()
+            self.run_crsf_vtx(vtx, 5)
+            if len(vtx.commands) != 0:
+                raise NotAchievedException("Sent %s to a VTX that needs nothing" % vtx.commands)
+            if edit:
+                # only the frequency of the selected channel is changed
+                self.change_crsf_vtx(vtx, "VTX_BND1_CH2", 5760, lambda: vtx.frequency == 5760)
+                self.run_crsf_vtx(vtx, 3)
+        self.assert_parameter_values({"VTX_BAND": 11, "VTX_CHANNEL": 1, "VTX_FREQ": 5760})
+        self.reboot_sitl()
+
+    def VTXPowerTable(self):
+        """test the user power table on the VTX power switch"""
+        # the entries that are not set are not used
+        self.set_parameters({
+            "RC8_OPTION": 94,
+            "RC8_MIN": 1000,
+            "RC8_MAX": 2000,
+            "VTX_PWRTBL_EN": 1,
+            "VTX_PWRTBL1": 0,
+            "VTX_PWRTBL2": 25,
+            "VTX_PWRTBL4": 350,
+            "VTX_PWRTBL5": 2500,
+        })
+        vtx = self.start_simulated_vtx(vehicle_test_suite.TrampVTX, 44, speedup=1)
+        self.context_collect('STATUSTEXT')
+
+        def wait_power(power, pitmode):
+            tstart = self.get_sim_time()
+            while vtx.pitmode != pitmode or (not pitmode and vtx.power != power):
+                if self.get_sim_time_cached() - tstart > 20:
+                    raise NotAchievedException("VTX at %umW, pit mode %s, want %umW, %s" %
+                                               (vtx.power, vtx.pitmode, power, pitmode))
+                self.delay_sim_time(0.5, reason="VTX to change power")
+        try:
+            self.start_subtest("Each entry has an equal share of the range")
+            for (pwm, power) in ((1125, 0), (1230, 0), (1270, 25), (1480, 25), (1520, 350), (1730, 350),
+                                 (1770, 2500), (1990, 2500), (1375, 25), (1010, 0), (1625, 350)):
+                self.set_rc(8, pwm)
+                self.delay_sim_time(2, reason="switch to settle")
+                wait_power(power, power == 0)
+                if power != 0:
+                    self.assert_parameter_value("VTX_POWER", power)
+
+            self.start_subtest("Nothing is sent until the input stays on an entry")
+            self.set_rc(8, 1375)
+            self.delay_sim_time(2, reason="switch to settle")
+            wait_power(25, False)
+            tstart = time.time()
+            for pwm in (1625, 1875) * 6:
+                self.set_rc_from_map({8: pwm}, timeout=None)
+                # sim time is not known closely enough for a wait this short
+                time.sleep(0.2)
+            if vtx.count("P", tstart) != 0:
+                raise NotAchievedException("Powers that were swept over were sent")
+            wait_power(2500, False)
+            self.set_rc(8, 1375)
+            self.delay_sim_time(2, reason="switch to settle")
+            wait_power(25, False)
+            tstart = time.time()
+            # an entry either side of an input that is out of range
+            for (pwm, seconds) in (1625, 0.2), (800, 0.5), (1625, 0.2), (1375, 1):
+                self.set_rc_from_map({8: pwm}, timeout=None)
+                time.sleep(seconds)
+            if vtx.count("P", tstart) != 0:
+                raise NotAchievedException("Power sent without the input staying on its entry")
+            self.set_rc(8, 1875)
+            wait_power(2500, False)
+
+            self.start_subtest("A table with nothing in it does not change the power")
+            self.set_parameters({"VTX_PWRTBL%u" % i: -1 for i in range(1, 7)})
+            self.set_rc(8, 1125)
+            self.delay_sim_time(5, reason="any change to be sent")
+            wait_power(2500, False)
+
+            self.start_subtest("Entries added to an empty table are used once the switch is moved")
+            self.set_parameters({"VTX_PWRTBL4": 100, "VTX_PWRTBL6": 400})
+            self.set_rc(8, 1100)
+            wait_power(100, False)
+            self.set_rc(8, 1900)
+            wait_power(400, False)
+
+            self.start_subtest("Only a power that is not the one asked for is warned of")
+            # 2500mW was over VTX_MAX_POWER, which the table is used in place of
+            if self.statustext_in_collections("VTX: requested"):
+                raise NotAchievedException("Warned of a power that is in the table")
+            with vtx.lock:
+                vtx.reported_power = 100
+            self.wait_statustext("VTX: requested 100mW, actual 400mW", check_context=True, timeout=20)
+            wait_power(400, False)
+
+            self.start_subtest("Without the table the built-in powers are used")
+            self.set_parameter("VTX_PWRTBL_EN", 0)
+            self.set_rc(8, 1815)
+            wait_power(800, False)
+
+            self.start_subtest("Enabling or disabling the table does not need the switch to be moved")
+            self.set_rc(8, 1900)
+            table = (0, 25, 100, 200, 400, 2500)
+            self.set_parameters({"VTX_PWRTBL%u" % (i + 1): table[i] for i in range(6)})
+            self.set_parameter("VTX_PWRTBL_EN", 1)
+            wait_power(2500, False)
+            self.set_parameter("VTX_PWRTBL_EN", 0)
+            wait_power(800, False)
+            self.set_rc(8, 1100)
+            wait_power(0, True)
+            self.set_parameters({"VTX_PWRTBL%u" % i: -1 for i in range(1, 7)})
+            self.set_parameter("VTX_PWRTBL3", 100)
+            self.set_parameter("VTX_PWRTBL_EN", 1)
+            wait_power(100, False)
+
+            self.start_subtest("VTX_MAX_POWER is kept to after a power that is not built in")
+            self.set_rc(8, 1900)
+            self.set_parameter("VTX_PWRTBL3", 350)
+            self.delay_sim_time(2, reason="switch to settle")
+            self.set_parameter("VTX_PWRTBL4", 350)
+            wait_power(350, False)
+            self.set_parameter("VTX_PWRTBL_EN", 0)
+            wait_power(800, False)
+
+            self.start_subtest("A range that is not valid does not select an entry")
+            self.set_parameters({"RC8_MIN": 2000, "VTX_PWRTBL_EN": 1})
+            self.delay_sim_time(5, reason="any change to be sent")
+            wait_power(800, False)
+            self.set_parameter("RC8_MIN", 1000)
+            wait_power(350, False)
+        finally:
+            vtx.close()
+        self.reboot_sitl()
+
+    def msp_vtx_config_frames(self, msp, seconds, poll=False):
+        '''MSP_VTX_CONFIG frames from the FC over the given time, as (kind,
+        band, channel, power, pitmode, freq, ready) tuples, band and channel one
+        based. kind is "reply" for MSPv1 replies to polls (sent when poll is
+        True) and "push" for MSPv2 frames an MSP DisplayPort link sends
+        unprompted; both are parsed from the raw stream, as they interleave'''
+        MSP_VTX_CONFIG = 88
+        buf = bytearray()
+        frames = []
+        tstart = self.get_sim_time()
+        while self.get_sim_time_cached() - tstart < seconds:
+            self.drain_mav()
+            if poll:
+                msp.send_command(MSP_VTX_CONFIG)
+            buf.extend(msp.do_read())
+            while True:
+                starts = [i for i in (buf.find(b'$M>'), buf.find(b'$X>')) if i >= 0]
+                if not starts:
+                    break
+                i = min(starts)
+                if buf[i+1] == ord('M'):
+                    if len(buf) < i + 5:
+                        break
+                    size = buf[i+3]
+                    cmd = buf[i+4]
+                    data_start = i + 5
+                    kind = "reply"
+                else:
+                    if len(buf) < i + 8:
+                        break
+                    cmd, size = struct.unpack("<HH", bytes(buf[i+4:i+8]))
+                    data_start = i + 8
+                    kind = "push"
+                end = data_start + size + 1
+                if len(buf) < end:
+                    break
+                data = bytes(buf[data_start:data_start+size])
+                del buf[:end]
+                if cmd == MSP_VTX_CONFIG and len(data) >= 8:
+                    (t, band, channel, power, pitmode, freq, ready) = struct.unpack("<BBBBBHB", data[:8])
+                    frames.append((kind, band, channel, power, pitmode, freq, ready))
+        return frames
+
+    def wait_msp_vtx_config_reply(self, msp, band, channel, freq, timeout=10):
+        '''poll MSP_VTX_CONFIG on an MSP DisplayPort link until the FC replies
+        with the given band, channel (one based) and frequency'''
+        tstart = self.get_sim_time()
+        last = None
+        while self.get_sim_time_cached() - tstart < timeout:
+            for f in self.msp_vtx_config_frames(msp, 0.5, poll=True):
+                if f[0] == "reply":
+                    last = f
+                    if f[1:3] == (band, channel) and f[5] == freq:
+                        return
+        raise NotAchievedException("MSP_VTX_CONFIG reply never matched band %u channel %u freq %u (last %s)" %
+                                   (band, channel, freq, str(last)))
+
+    def MSPVTXUserBands(self):
+        '''test MSP VTX control with user-defined VTX bands: an added band is
+        sent as a raw frequency, and selecting a disabled channel commands
+        nothing while power and pit mode changes still go out'''
+        MSP_SET_VTX_CONFIG = 89
+        self.set_parameters({
+            "SERIAL5_PROTOCOL": 42,  # MSP DisplayPort
+            "OSD_TYPE": 5,           # MSP DisplayPort
+            "VTX_ENABLE": 1,
+            "VTX_BND1_CH1": 5870,
+            "VTX_BND1_CH2": -1,
+            "VTX_BND1_CH3": 5900,
+        })
+        port = self.spare_network_port()
+        self.customise_SITL_commandline([
+            "--serial5=tcp:%u" % port  # serial5 listens on localhost port
+        ])
+        self.wait_ready_to_arm()
+        # what is pushed is read in real time
+        self.context_set_speedup(4)
+        msp = self.msp_connect(port)
+
+        def set_vtx_config(band, channel, freq, legacy=5870):
+            # MSP API 1.42 payload: band and channel one based, band 0 is a
+            # raw frequency. The legacy field is the raw frequency the VTX is
+            # on, which the 1.42 fields supersede
+            payload = struct.pack("<H", legacy)     # legacy field
+            payload += struct.pack("<BB", 1, 0)     # power index, pitmode
+            payload += struct.pack("<B", 0)         # lowPowerDisarm
+            payload += struct.pack("<H", 0)         # pitModeFreq
+            payload += struct.pack("<BBH", band, channel, freq)
+            return [(MSP_SET_VTX_CONFIG, payload)]
+
+        def pushes_in(seconds):
+            # (band, channel, power, pitmode, freq, ready) of the frames pushed
+            return [f[1:] for f in self.msp_vtx_config_frames(msp, seconds) if f[0] == "push"]
+
+        # the VTX reports a raw frequency, which is the added band
+        self.msp_send_until_parameters(msp, set_vtx_config(0, 0, 5870), {
+            "VTX_BAND": 11,
+            "VTX_CHANNEL": 0,
+            "VTX_FREQ": 5870,
+        })
+        self.wait_msp_vtx_config_reply(msp, 0, 1, 5870)
+
+        self.set_parameter("VTX_POWER", 800)
+        pushes = pushes_in(3)
+        if not any(p[0] == 0 and p[4] == 5870 for p in pushes):
+            raise NotAchievedException("added band not pushed as a raw frequency: %s" % pushes)
+        last_power = pushes[-1][2]
+
+        # a disabled channel is never commanded
+        self.set_parameter("VTX_CHANNEL", 1)
+        pushes = pushes_in(3)
+        if pushes:
+            raise NotAchievedException("disabled channel pushed: %s" % pushes)
+        self.wait_msp_vtx_config_reply(msp, 0, 1, 5870)
+
+        # but power and pit mode changes still go out, on the last channel
+        self.set_parameter("VTX_POWER", 25)
+        pushes = pushes_in(3)
+        if not any(p[2] != last_power and p[4] == 5870 for p in pushes):
+            raise NotAchievedException("power change not pushed on a disabled channel: %s" % pushes)
+        self.set_parameter("VTX_OPTIONS", 1)
+        pushes = pushes_in(3)
+        if not any(p[3] == 1 and p[4] == 5870 for p in pushes):
+            raise NotAchievedException("pit mode not pushed on a disabled channel: %s" % pushes)
+        self.set_parameter("VTX_OPTIONS", 0)
+
+        # after a move to another added channel, a disabled channel keeps
+        # that channel and its frequency, not the frequency before it
+        self.set_parameter("VTX_CHANNEL", 2)
+        pushes = pushes_in(3)
+        if not any(p[0] == 0 and p[4] == 5900 for p in pushes):
+            raise NotAchievedException("second added channel not pushed: %s" % pushes)
+        self.set_parameter("VTX_CHANNEL", 1)
+        pushes = pushes_in(3)
+        if pushes:
+            raise NotAchievedException("disabled channel pushed: %s" % pushes)
+        self.wait_msp_vtx_config_reply(msp, 0, 3, 5900)
+        self.set_parameter("VTX_POWER", 800)
+        pushes = pushes_in(3)
+        if not pushes or any(p[4] != 5900 for p in pushes):
+            raise NotAchievedException("power change pushed on another frequency: %s" % pushes)
+
+        # a VTX reporting an empty user band (Z, band 13 one based) is ignored
+        self.set_parameter("VTX_CHANNEL", 0)
+        for i in range(5):
+            msp.send_command(MSP_SET_VTX_CONFIG, set_vtx_config(13, 1, 0)[0][1])
+            self.delay_sim_time(0.2, reason="let the FC process the frame")
+        self.assert_parameter_values({"VTX_BAND": 11, "VTX_CHANNEL": 0, "VTX_FREQ": 5870})
+
+        # a band's new frequency is pushed, as is one for a channel that is
+        # replaced, which the VTX's own channel does not have
+        self.set_parameter("VTX_BND1_CH1", 5875)
+        if not any(p[0] == 0 and p[4] == 5875 for p in pushes_in(3)):
+            raise NotAchievedException("new frequency of an added band not pushed")
+        self.set_parameters({"VTX_BND2_REPL": 4, "VTX_BND2_CH1": 5680})
+        self.msp_send_until_parameters(msp, set_vtx_config(5, 1, 0), {"VTX_BAND": 4, "VTX_CHANNEL": 0, "VTX_FREQ": 5680})
+        self.wait_msp_vtx_config_reply(msp, 0, 1, 5680)
+
+        self.start_subtest("VTX on its own frequency for a replaced channel is moved")
+        self.reboot_sitl()
+        msp = self.msp_connect(port)
+        self.wait_ready_to_arm()
+        pushes = []
+        for i in range(5):
+            msp.send_command(MSP_SET_VTX_CONFIG, set_vtx_config(0, 0, 5658, legacy=5658)[0][1])
+            pushes += pushes_in(1)
+        if not any(p[0] == 0 and p[4] == 5680 for p in pushes):
+            raise NotAchievedException("replaced channel not pushed after boot: %s" % pushes)
+        self.assert_parameter_values({"VTX_BAND": 4, "VTX_CHANNEL": 0, "VTX_FREQ": 5680})
+
+        # a VTX that boots on a frequency the band table does not have, with
+        # a disabled channel configured, is left on its own frequency. That
+        # is sent as a raw frequency, as the band and channel would select a
+        # channel the user disabled
+        self.set_parameters({
+            "VTX_BND2_REPL": 0,
+            "VTX_BND2_CH1": -1,
+        })
+        for (name, band, channel) in ("added band", 11, 1), ("factory band", 0, 0):
+            self.start_subtest("VTX on an off-table frequency with a disabled %s channel configured" % name)
+            self.set_parameters({
+                "VTX_BAND": band,
+                "VTX_CHANNEL": channel,
+                "VTX_POWER": 25,
+                "VTX_FREQ": 5865,
+            })
+            self.reboot_sitl()
+            msp = self.msp_connect(port)
+            self.msp_send_until_parameters(msp, set_vtx_config(0, 0, 5999, legacy=5999), {
+                "VTX_BAND": band,
+                "VTX_CHANNEL": channel,
+                "VTX_FREQ": 0,
+            })
+            self.wait_msp_vtx_config_reply(msp, 0, channel + 1, 5999)
+            self.set_parameter("VTX_POWER", 800)
+            pushes = pushes_in(3)
+            if not pushes or any(p[0] != 0 or p[4] != 5999 for p in pushes):
+                raise NotAchievedException("power change not pushed on the VTX's own frequency: %s" % pushes)
+
+        self.start_subtest("A report of an empty band does not lose what the VTX is on")
+        msp.send_command(MSP_SET_VTX_CONFIG, set_vtx_config(13, 1, 0)[0][1])
+        self.set_parameter("VTX_POWER", 25)
+        self.delay_sim_time(1, reason="the FC to process the frame")
+        self.set_parameters({"VTX_BAND": 0, "VTX_CHANNEL": 0})
+        self.wait_msp_vtx_config_reply(msp, 0, 1, 5999)
+
+        self.start_subtest("Nothing is pushed while there is no frequency to give the VTX")
+        self.reboot_sitl()
+        msp = self.msp_connect(port)
+        self.wait_ready_to_arm()
+        for i in range(5):
+            msp.send_command(MSP_SET_VTX_CONFIG, set_vtx_config(13, 1, 0)[0][1])
+            self.delay_sim_time(0.2, reason="the FC to process the frame")
+        self.set_parameter("VTX_POWER", 800)
+        frames = self.msp_vtx_config_frames(msp, 3, poll=True)
+        if not frames or any(f[0] == "push" or f[6] != 0 for f in frames):
+            raise NotAchievedException("VTX given a channel with no frequency: %s" % frames)
+        # until the VTX says what it is on
+        msp.send_command(MSP_SET_VTX_CONFIG, set_vtx_config(0, 0, 5999, legacy=5999)[0][1])
+        # it can be behind the polls that were sent before it
+        self.wait_msp_vtx_config_reply(msp, 0, 1, 5999, timeout=30)
+        self.wait_parameter_value("VTX_POWER", 25)
+        self.set_parameter("VTX_POWER", 800)
+        pushes = pushes_in(3)
+        if not pushes or any(p[4] != 5999 or p[5] != 1 for p in pushes):
+            raise NotAchievedException("power change not pushed once there is a frequency: %s" % pushes)
+
+        self.start_subtest("A standard channel disabled with the VTX on an off-table frequency")
+        self.set_parameters({"VTX_BND2_REPL": 4, "VTX_BND2_CH1": 0, "VTX_BAND": 4, "VTX_CHANNEL": 0})
+        self.reboot_sitl()
+        msp = self.msp_connect(port)
+        self.wait_ready_to_arm()
+        for i in range(5):
+            msp.send_command(MSP_SET_VTX_CONFIG, set_vtx_config(0, 0, 5999, legacy=5999)[0][1])
+            self.delay_sim_time(1, reason="the FC to process the frame")
+        self.wait_parameter_value("VTX_POWER", 25)
+        self.set_parameter("VTX_BND2_CH1", -1)
+        self.set_parameter("VTX_POWER", 800)
+        pushes = pushes_in(3)
+        if not pushes or any(p[0] != 0 or p[4] != 5999 for p in pushes):
+            raise NotAchievedException("power change not pushed on the VTX's own frequency: %s" % pushes)
+
+        self.start_subtest("A user channel with the VTX's own frequency is sent as a frequency")
+        self.set_parameter("VTX_BND2_CH1", 5658)
+        self.wait_msp_vtx_config_reply(msp, 0, 1, 5658)
+
+        self.start_subtest("A VTX that polls stays on the last channel it was given")
+        self.set_parameters({"SERIAL5_PROTOCOL": 32, "VTX_BAND": 11, "VTX_CHANNEL": 0})
+        self.reboot_sitl()
+        msp = self.msp_connect(port)
+        self.msp_send_until_parameters(msp, set_vtx_config(0, 0, 5875), {"VTX_BAND": 11, "VTX_CHANNEL": 0})
+        self.set_parameter("VTX_CHANNEL", 2)
+        self.wait_msp_vtx_config_reply(msp, 0, 3, 5900)
+        self.set_parameter("VTX_CHANNEL", 1)
+        self.delay_sim_time(1, reason="the channel to be used")
+        replies = [f for f in self.msp_vtx_config_frames(msp, 2, poll=True) if f[0] == "reply"]
+        if not replies or any(f[1] != 0 or f[5] != 5900 for f in replies):
+            raise NotAchievedException("VTX not left on its last channel: %s" % replies)
+        self.reboot_sitl()
+
     def tests2b(self):
         '''return list of all tests'''
         ret = ([
@@ -31053,6 +31604,11 @@ gcs:send_text(6, 'VTX set')
             self.CRSFVTXReports,
             self.CRSFVTXAbsent,
             self.MSPVTXPower,
+            self.SmartAudioVTXUserBands,
+            self.TrampVTXUserBands,
+            self.CRSFVTXUserBands,
+            self.MSPVTXUserBands,
+            self.VTXPowerTable,
             self.OSDParamConfig,
             self.EKFBootstrapReset,
             self.RTL_ALT_FINAL_M,

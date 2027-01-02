@@ -901,18 +901,22 @@ void AP_CRSF_Telem::update_vtx_params()
             _telem.ext.command.payload[0] = AP_CRSF_Protocol::CRSF_COMMAND_VTX_PITMODE;
             _telem.ext.command.payload[1] = vtx.get_configured_pitmode();
             break;
-        case AP_VideoTX::Change::TUNING:
-            // not every VTX takes both, so use them by turns
-            if (_vtx_freq_update) {
+        case AP_VideoTX::Change::TUNING: {
+            // not every VTX takes both, so use them by turns. Only a
+            // frequency will do for a channel in a user band
+            const uint8_t band = vtx.get_configured_band();
+            const uint8_t channel = vtx.get_configured_channel();
+            if (_vtx_freq_update || AP_VideoTX::is_user_channel(band, channel)) {
                 _telem.ext.command.payload[0] = AP_CRSF_Protocol::CRSF_COMMAND_VTX_FREQ;
                 put_be16_ptr(&_telem.ext.command.payload[1], vtx.get_configured_frequency_mhz());
                 len++;
             } else {
                 _telem.ext.command.payload[0] = AP_CRSF_Protocol::CRSF_COMMAND_VTX_CHANNEL;
-                _telem.ext.command.payload[1] = vtx.get_configured_band() * VTX_MAX_CHANNELS + vtx.get_configured_channel();
+                _telem.ext.command.payload[1] = band * VTX_MAX_CHANNELS + channel;
             }
             _vtx_freq_update = !_vtx_freq_update;
             break;
+        }
         case AP_VideoTX::Change::POWER:
             if (_vtx_dbm_update) {
                 _telem.ext.command.payload[0] = AP_CRSF_Protocol::CRSF_COMMAND_VTX_POWER_DBM;
