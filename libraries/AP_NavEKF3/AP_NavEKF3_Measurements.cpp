@@ -246,7 +246,7 @@ void NavEKF3_core::writeOptFlowMeas(const uint8_t rawFlowQuality, const Vector2f
 *                      MAGNETOMETER                     *
 ********************************************************/
 
-// try changing compass, return true if a new compass is found
+// try changing to another compass
 void NavEKF3_core::tryChangeCompass(void)
 {
     const auto &compass = dal.compass();
@@ -259,19 +259,21 @@ void NavEKF3_core::tryChangeCompass(void)
         if (tempIndex >= maxCount) {
             tempIndex -= maxCount;
         }
-        tryChangeCompass(tempIndex);
+        if (tryChangeCompass(tempIndex)) {
+            return;
+        }
     }
 }
 
-// try changing to a specific compass index
-void NavEKF3_core::tryChangeCompass(uint8_t mag_index)
+// try changing to a specific compass index, returns true if changed
+bool NavEKF3_core::tryChangeCompass(uint8_t mag_index)
 {
     const auto &compass = dal.compass();
     const uint8_t maxCount = compass.get_count();
 
     if (mag_index >= maxCount) {
         // we assume the passed index should be valid
-        return;
+        return false;
     }
 
      // if the magnetometer is allowed to be used for yaw and has a different index, we start using it
@@ -295,8 +297,10 @@ void NavEKF3_core::tryChangeCompass(uint8_t mag_index)
         needMagBodyVarReset = true;
         // clear the learned magnetic field
         learnedMagField.clear();
-        return;
+        return true;
     }
+
+    return false;
 }
 
 // check for new magnetometer data and update store measurements if available
