@@ -39,8 +39,124 @@ void MMLPlayer::prepare_to_play_string(const char* string)
     _note_duration_us = 0;
 }
 
+#if AP_NOTIFY_SEND_TUNES_TO_GCS_ENABLED
+// skip spaces, and return the next character in upper case without
+// moving past it, as next_char()
+char MMLPlayer::scan_char(const char *string, size_t &next)
+{
+    while (string[next] != '\0' && isspace(string[next])) {
+        next++;
+    }
+    return toupper(string[next]);
+}
+
+// read a number, 0 if there is none, as next_number()
+uint16_t MMLPlayer::scan_number(const char *string, size_t &next)
+{
+    uint32_t ret = 0;
+    while (isdigit(scan_char(string, next))) {
+        ret = MIN((ret*10) + (scan_char(string, next) - '0'), uint32_t(UINT16_MAX));
+        next++;
+    }
+    return ret;
+}
+
+// move past any dots, as next_dots()
+void MMLPlayer::scan_dots(const char *string, size_t &next)
+{
+    while (scan_char(string, next) == '.') {
+        next++;
+    }
+}
+
+// true if a string repeats once played: the last "MB" or "MF" the
+// player reaches is "MB".  The string is read as next_action() reads it,
+// so a tune the player stops part way (e.g. at a tempo cut short by
+// truncation) is not repeating
+bool MMLPlayer::ends_repeating(const char* string)
+{
+    size_t next = 0;
+    bool repeat = false;
+    while (true) {
+        char c = scan_char(string, next);
+        if (c == '\0') {
+            return repeat;
+        }
+        next++;
+        switch (c) {
+        case 'V':
+        case 'O':
+            scan_number(string, next);
+            break;
+        case 'L':
+            if (scan_number(string, next) == 0) {
+                return false;
+            }
+            break;
+        case '<':
+        case '>':
+            break;
+        case 'M':
+            switch (scan_char(string, next)) {
+            case 'N':
+            case 'L':
+            case 'S':
+                break;
+            case 'F':
+                repeat = false;
+                break;
+            case 'B':
+                repeat = true;
+                break;
+            default:
+                return false;
+            }
+            next++;
+            break;
+        case 'R':
+        case 'P':
+            scan_number(string, next);
+            scan_dots(string, next);
+            break;
+        case 'T': {
+            const uint16_t tempo = scan_number(string, next);
+            if (tempo < 32 || tempo > 255) {
+                return false;
+            }
+            break;
+        }
+        case 'N':
+            if (scan_number(string, next) > 84) {
+                return false;
+            }
+            scan_dots(string, next);
+            break;
+        case 'A':
+        case 'B':
+        case 'C':
+        case 'D':
+        case 'E':
+        case 'F':
+        case 'G':
+            c = scan_char(string, next);
+            if (c == '#' || c == '+' || c == '-') {
+                next++;
+            }
+            scan_number(string, next);
+            scan_dots(string, next);
+            break;
+        default:
+            return false;
+        }
+    }
+}
+#endif  // AP_NOTIFY_SEND_TUNES_TO_GCS_ENABLED
+
 void MMLPlayer::play(const char* string)
 {
+#if AP_NOTIFY_SEND_TUNES_TO_GCS_ENABLED
+    _ends_repeating = ends_repeating(string);
+#endif  // AP_NOTIFY_SEND_TUNES_TO_GCS_ENABLED
     prepare_to_play_string(string);
     next_action();
 }
@@ -48,6 +164,9 @@ void MMLPlayer::play(const char* string)
 void MMLPlayer::stop()
 {
     _playing = false;
+    if (silent()) {
+        return;
+    }
     hal.util->toneAlarm_set_buzzer_tone(0,0,0);
 }
 
@@ -55,6 +174,9 @@ void MMLPlayer::start_silence(float duration)
 {
     _note_start_us = AP_HAL::micros();
     _note_duration_us = duration*1e6;
+    if (silent()) {
+        return;
+    }
     hal.util->toneAlarm_set_buzzer_tone(0, 0, 0);
 }
 
@@ -62,6 +184,9 @@ void MMLPlayer::start_note(float duration, float frequency, float volume)
 {
     _note_start_us = AP_HAL::micros();
     _note_duration_us = duration*1e6;
+    if (silent()) {
+        return;
+    }
     hal.util->toneAlarm_set_buzzer_tone(frequency, volume, _note_duration_us/1000U);
 
 #if HAL_ENABLE_DRONECAN_DRIVERS

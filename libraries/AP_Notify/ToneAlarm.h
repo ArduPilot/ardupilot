@@ -48,6 +48,12 @@ private:
     // timer task - runs at 1khz
     void _timer_task();
 
+#if AP_NOTIFY_SEND_TUNES_TO_GCS_ENABLED
+    // send a repeating tune we are still playing to the GCS again
+    void resend_repeating_tune_to_gcs();
+    uint32_t _gcs_tune_sent_ms;  // when the tune playing was last sent to the GCS, or checked
+#endif  // AP_NOTIFY_SEND_TUNES_TO_GCS_ENABLED
+
     /// tonealarm_type - bitmask of states we track
     struct tonealarm_type {
         uint16_t armed                 : 1;    // 0 = disarmed, 1 = armed

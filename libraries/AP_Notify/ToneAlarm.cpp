@@ -30,9 +30,14 @@
 
 extern const AP_HAL::HAL& hal;
 
-// Tunes follow the syntax of the Microsoft GWBasic/QBasic PLAY
-//   statement, with some exceptions and extensions.
-// See https://firmware.ardupilot.org/Tools/ToneTester/
+// a repeating tune we are playing is sent to the GCS this often, so a
+// GCS which misses the empty tune stopping it doesn't play it for ever:
+// GCSs end a repeating tune which is not sent again for 5 seconds
+#define AP_NOTIFY_GCS_TUNE_RESEND_MS 2000
+
+// Tunes are in the MAVLink QBasic 1.1 PLAY format:
+// https://mavlink.io/en/services/tune.html#mavlink_qbasic_play
+// Try them with https://firmware.ardupilot.org/Tools/ToneTester/
 const AP_ToneAlarm::Tone AP_ToneAlarm::_tones[] {
 #define AP_NOTIFY_TONE_QUIET_NEG_FEEDBACK 0
     { "MFT200L4<<<B#A#2", false },
@@ -107,7 +112,16 @@ bool AP_ToneAlarm::init()
     }
 #if AP_NOTIFY_TONEALARM_ENABLED
     if (!hal.util->toneAlarm_init(pNotify->get_buzzer_types())) {
-        return false;
+#if AP_NOTIFY_SEND_TUNES_TO_GCS_ENABLED
+        // with no working buzzer we still play tunes, silently, so
+        // they can be sent to the GCS
+        if (pNotify->option_is_set(AP_Notify::Option::SEND_TUNES_TO_GCS)) {
+            _mml_player.set_silent(true);
+        } else
+#endif  // AP_NOTIFY_SEND_TUNES_TO_GCS_ENABLED
+        {
+            return false;
+        }
     }
 #endif
 
@@ -168,7 +182,35 @@ void AP_ToneAlarm::play_tune(const char *str)
     strncpy(_tone_buf, str, AP_NOTIFY_TONEALARM_TONE_BUF_SIZE);
     _tone_buf[AP_NOTIFY_TONEALARM_TONE_BUF_SIZE-1] = 0;
     _mml_player.play(_tone_buf);
+
+#if AP_NOTIFY_SEND_TUNES_TO_GCS_ENABLED
+    AP::notify().tune_played(_tone_buf);
+    _gcs_tune_sent_ms = AP_HAL::millis();
+#endif  // AP_NOTIFY_SEND_TUNES_TO_GCS_ENABLED
 }
+
+#if AP_NOTIFY_SEND_TUNES_TO_GCS_ENABLED
+// every AP_NOTIFY_GCS_TUNE_RESEND_MS after a tune starts, send it to
+// the GCS again if it repeats
+void AP_ToneAlarm::resend_repeating_tune_to_gcs()
+{
+    if (AP_HAL::millis() - _gcs_tune_sent_ms < AP_NOTIFY_GCS_TUNE_RESEND_MS) {
+        return;
+    }
+    WITH_SEMAPHORE(_sem);
+    // a tune may have started since the check above
+    const uint32_t now_ms = AP_HAL::millis();
+    if (now_ms - _gcs_tune_sent_ms < AP_NOTIFY_GCS_TUNE_RESEND_MS) {
+        return;
+    }
+    // check again in AP_NOTIFY_GCS_TUNE_RESEND_MS
+    _gcs_tune_sent_ms = now_ms;
+    if (!_mml_player.repeating()) {
+        return;
+    }
+    AP::notify().tune_played(_tone_buf);
+}
+#endif  // AP_NOTIFY_SEND_TUNES_TO_GCS_ENABLED
 
 void AP_ToneAlarm::stop_cont_tone()
 {
@@ -200,6 +242,10 @@ void AP_ToneAlarm::update()
     }
 
     check_cont_tone();
+
+#if AP_NOTIFY_SEND_TUNES_TO_GCS_ENABLED
+    resend_repeating_tune_to_gcs();
+#endif  // AP_NOTIFY_SEND_TUNES_TO_GCS_ENABLED
 
     if (AP_Notify::flags.powering_off) {
         if (!flags.powering_off) {

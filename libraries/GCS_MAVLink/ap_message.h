@@ -9,6 +9,7 @@
 #include "GCS_config.h"
 
 #include <AP_AHRS/AP_AHRS_config.h>
+#include <AP_Notify/AP_Notify_config.h>
 #include <AP_Terrain/AP_Terrain_config.h>
 
 enum ap_message : uint8_t {
@@ -116,5 +117,8 @@ enum ap_message : uint8_t {
 #if AP_MAVLINK_UTM_GLOBAL_POSITION_SENDING_ENABLED
     MSG_UTM_GLOBAL_POSITION            = 101,
 #endif  // AP_MAVLINK_UTM_GLOBAL_POSITION_SENDING_ENABLED
+#if AP_NOTIFY_SEND_TUNES_TO_GCS_ENABLED
+    MSG_PLAY_TUNE                      = 102,
+#endif  // AP_NOTIFY_SEND_TUNES_TO_GCS_ENABLED
     MSG_LAST // MSG_LAST must be the last entry in this enum
 };
