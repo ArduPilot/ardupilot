@@ -7015,8 +7015,28 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.start_subtest("Its velocity is wrong: rejected, not flown on")
         fail_in_loiter("SIM_VICON_VGLI_X", 2, 0, 7)
 
+        self.start_subtest("Its vertical velocity is wrong, beside GPS: rejected, not climbed on")
+        self.set_parameters({
+            "EK3_SRC1_POSXY": 3,  # GPS
+            "EK3_SRC1_VELXY": 3,  # GPS
+        })
+        self.reboot_sitl()
+        self.takeoff(10, mode='LOITER')
+        alt = self.get_altitude(altitude_source="SIM_STATE.alt")
+        self.set_parameter("SIM_VICON_VGLI_Z", 10)
+        tstart = self.get_sim_time()
+        while self.get_sim_time() - tstart < 15:
+            climbed = self.get_altitude(altitude_source="SIM_STATE.alt") - alt
+            if abs(climbed) > 1:
+                raise NotAchievedException("climbed %.1f m on a wrong vertical velocity" % climbed)
+        self.disarm_vehicle(force=True)
+
         self.start_subtest("Its position jumps, without GPS: rejected, then taken as a reset, and Loiter flies on")
         self.set_parameters({
+            "SIM_VICON_VGLI_Z": 0,
+            "EK3_SRC1_POSXY": 6,  # external nav
+            "EK3_SRC1_VELXY": 6,  # external nav
+            "VISO_DELAY_MS": 250,  # the most, which makes the sample oldest at the reset
             "GPS1_TYPE": 0,
             "SIM_GPS1_ENABLE": 0,
         })
