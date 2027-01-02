@@ -42,6 +42,18 @@ public:
 
     bool update() override;
 
+#if AP_INERTIALSENSOR_GYRO_NOISE_CHECK_ENABLED
+    // the RMS noise BST-BMI270-DS000-08 table 12 gives at the 3.2kHz performance mode and
+    // 2000dps range the gyro is set to, 0.302 deg/s; the FIFO keeps every other sample
+    float expected_gyro_noise_dps() const override {
+        return 0.302f;
+    }
+    // the 751Hz bandwidth of normal filtering at 3.2kHz
+    float gyro_noise_bandwidth_hz() const override {
+        return 751.0f;
+    }
+#endif
+
 private:
     AP_InertialSensor_BMI270(AP_InertialSensor &imu,
                              AP_HAL::OwnPtr<AP_HAL::Device> dev,

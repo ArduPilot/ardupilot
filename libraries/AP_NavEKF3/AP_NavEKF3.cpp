@@ -747,7 +747,7 @@ const AP_Param::GroupInfo NavEKF3::var_info2[] = {
 
     // @Param: PRIMARY
     // @DisplayName: Primary core number
-    // @Description: The core number (index in IMU mask) that will be used as the primary EKF core on startup. While disarmed the EKF will force the use of this core. A value of 0 corresponds to the first IMU in EK3_IMU_MASK.
+    // @Description: The core number (index in IMU mask) that will be used as the primary EKF core on startup. While disarmed the EKF will force the use of this core. A value of 0 corresponds to the first IMU in EK3_IMU_MASK. Once the EKF Primary IMU auxiliary switch has chosen a core this is not used until reboot.
     // @Range: 0 2
     // @Increment: 1
     // @User: Advanced
@@ -772,7 +772,7 @@ const AP_Param::GroupInfo NavEKF3::var_info2[] = {
 
     // @Param: OPTIONS
     // @DisplayName: Optional EKF behaviour
-    // @Description: EKF optional behaviour. Bit 0 (JammingExpected): Setting JammingExpected will change the EKF behaviour such that if dead reckoning navigation is possible it will require the preflight alignment GPS quality checks controlled by EK3_GPS_CHECK and EK3_CHECK_SCALE to pass before resuming GPS use if GPS lock is lost for more than 2 seconds to prevent bad position estimate. Bit 1 (Manual lane switching): DANGEROUS – If enabled, this disables automatic lane switching. If the active lane becomes unhealthy, no automatic switching will occur. Users must manually set EK3_PRIMARY to change lanes. No health checks will be performed on the selected lane. Use with extreme caution.  Bit 2 (Optflow may use terrain alt): Terrain SRTM data will be used if the vehicle climbs above the rangefinder's range allowing optical flow to be used at higher altitudes. Bit 3 (AGL KF for optflow scaling): Use a 2-state IMU-aided AGL Kalman filter (height + vertical velocity, fused with rangefinder) to compute the height-above-ground used for optical flow velocity scaling, instead of terrainState-pd. This decouples optical flow scaling from errors in the main filter's vertical position state.
+    // @Description: EKF optional behaviour. Bit 0 (JammingExpected): Setting JammingExpected will change the EKF behaviour such that if dead reckoning navigation is possible it will require the preflight alignment GPS quality checks controlled by EK3_GPS_CHECK and EK3_CHECK_SCALE to pass before resuming GPS use if GPS lock is lost for more than 2 seconds to prevent bad position estimate. Bit 1 (Manual lane switching): DANGEROUS – If enabled, this disables automatic lane switching. If the active lane becomes unhealthy, no automatic switching will occur. Users must manually set EK3_PRIMARY, or use the EKF Primary IMU auxiliary switch, to change lanes; once the switch has been used EK3_PRIMARY has no effect until reboot. No health checks will be performed on the selected lane. Use with extreme caution.  Bit 2 (Optflow may use terrain alt): Terrain SRTM data will be used if the vehicle climbs above the rangefinder's range allowing optical flow to be used at higher altitudes. Bit 3 (AGL KF for optflow scaling): Use a 2-state IMU-aided AGL Kalman filter (height + vertical velocity, fused with rangefinder) to compute the height-above-ground used for optical flow velocity scaling, instead of terrainState-pd. This decouples optical flow scaling from errors in the main filter's vertical position state.
     // @Bitmask: 0:JammingExpected, 1:ManualLaneSwitching, 2:Optflow may use terrain alt, 3:AGL KF for optflow scaling
     // @User: Advanced
     AP_GROUPINFO("OPTIONS",  11, NavEKF3, _options, 0),
@@ -882,7 +882,7 @@ bool NavEKF3::InitialiseFilter(void)
     resetCoreErrors();
 
     // Set the primary initially to be users selected primary
-    primary = _primary_core < num_cores? _primary_core : 0;
+    primary = getUserPrimary();
 
     // invalidate shared origin
     common_origin_valid = false;
@@ -969,7 +969,7 @@ void NavEKF3::UpdateFilter(void)
         runCoreSelection = (imuSampleTime_us - lastUnhealthyTime_us) > 1E7;
     }
 
-    const uint8_t user_primary = _primary_core < num_cores? _primary_core : 0;
+    const uint8_t user_primary = getUserPrimary();
     bool lane_switching_enabled = true;
     if (option_is_enabled(Option::ManualLaneSwitch)) {
         lane_switching_enabled = false;
@@ -1162,6 +1162,76 @@ bool NavEKF3::setPosVelYawSourceSet(uint8_t source_set_idx)
     }
     dal.log_event3(AP_DAL::Event(uint8_t(AP_DAL::Event::setSourceSet0)+source_set_idx));
     return true;
+}
+
+// prefer as primary the first core running on IMU imu_index, in place of EK3_PRIMARY until reboot.
+// Returns false if no core is running on that IMU's gyro and accel, and while armed without EK3_OPTIONS bit 1, when
+// the primary would not move until disarmed. Only a selection taken is logged for Replay
+bool NavEKF3::setPrimaryIMU(uint8_t imu_index)
+{
+    if (dal.get_armed() && !option_is_enabled(Option::ManualLaneSwitch)) {
+        return false;
+    }
+    for (uint8_t i=0; i<num_cores; i++) {
+        // a core fallen back to this IMU from its own is not the one asked for, and returns to its own
+        if (coreImuIndex[i] == imu_index && core[i].usingIMU(imu_index)) {
+            dal.log_event3(AP_DAL::Event(uint8_t(AP_DAL::Event::setPrimaryIMU0)+imu_index));
+            primary_override = i + 1;
+            return true;
+        }
+    }
+    return false;
+}
+
+// the core the user wants as primary: the one chosen by setPrimaryIMU(), else EK3_PRIMARY
+uint8_t NavEKF3::getUserPrimary() const
+{
+    const uint8_t user_primary = primary_override != 0 ? primary_override - 1 : _primary_core;
+    return user_primary < num_cores ? user_primary : 0;
+}
+
+// true if setPrimaryIMU() has a core to choose for IMU imu_index, and it is healthy
+bool NavEKF3::hasHealthyCoreOnIMU(uint8_t imu_index) const
+{
+    for (uint8_t i = 0; i < num_cores; i++) {
+        if (coreImuIndex[i] == imu_index && core[i].usingIMU(imu_index)) {
+            return core[i].healthy();
+        }
+    }
+    return false;
+}
+
+// true if the primary can move to the core on IMU imu_index for its IMU alone, and be saved. With
+// EK3_AFFINITY set, or a source set per core (EK3_SRC_OPTIONS bit 3), the cores differ in other
+// sensors or sources too, and EK3_MAG_MASK, EK3_GSF_USE_MASK and the GSF yaw estimators the cores
+// started with can give two cores different compass fusion or yaw recovery, so a change of core
+// changes those; with EK3_OPTIONS bit 1 the core chosen is held whatever its health. EK3_PRIMARY is
+// saved as a core number, which an EK3_IMU_MASK changed since the cores started would put on
+// another IMU at the next boot
+bool NavEKF3::canChoosePrimaryByIMU(uint8_t imu_index) const
+{
+    if (_affinity != 0 || sources.source_per_core_enabled() || option_is_enabled(Option::ManualLaneSwitch)) {
+        return false;
+    }
+    uint8_t core_index = num_cores;
+    uint8_t started_mask = 0;
+    for (uint8_t i = 0; i < num_cores; i++) {
+        started_mask |= 1U << coreImuIndex[i];
+        if (coreImuIndex[i] == imu_index) {
+            core_index = i;
+        }
+    }
+    if (core_index >= num_cores || started_mask != uint8_t(_imuMask.get())) {
+        return false;
+    }
+    const auto same_as_primary = [&](uint8_t per_core_mask) {
+        return ((per_core_mask >> core_index) & 1U) == ((per_core_mask >> primary) & 1U);
+    };
+    // a core makes its GSF yaw estimator as it starts, so the cores' estimators decide now, and
+    // EK3_GSF_RUN_MASK, which a pending edit may have changed, at the next boot
+    const bool has_gsf = core[core_index].get_yawEstimator() != nullptr;
+    return same_as_primary(_magMask) && same_as_primary(_gsfUseMask) && same_as_primary(_gsfRunMask) &&
+           has_gsf == (core[primary].get_yawEstimator() != nullptr);
 }
 
 // Check basic filter health metrics and return a consolidated health status

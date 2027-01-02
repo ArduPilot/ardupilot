@@ -24,7 +24,16 @@ public:
     // detect the sensor
     static AP_InertialSensor_Backend *detect(AP_InertialSensor &imu, const uint16_t sample_rates[]);
 
+#if AP_INERTIALSENSOR_GYRO_NOISE_CHECK_ENABLED
+    // the noise generate_gyro() always adds, at the rate it delivers samples, and its bandwidth
+    float expected_gyro_noise_dps() const override;
+    float gyro_noise_bandwidth_hz() const override;
+#endif
+
 private:
+    // gyro samples generate_gyro() averages into each one it delivers
+    uint8_t gyro_samples_per_raw() const;
+
     bool init_sensor(void);
     void timer_update();
     float gyro_drift(void) const;

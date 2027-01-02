@@ -255,6 +255,28 @@ void AP_InertialSensor_Invensensev2::start()
     _dev->register_periodic_callback(1265625UL / _gyro_backend_rate_hz, FUNCTOR_BIND_MEMBER(&AP_InertialSensor_Invensensev2::_poll_data, void));
 }
 
+#if AP_INERTIALSENSOR_GYRO_NOISE_CHECK_ENABLED
+// see header for the per-part densities and datasheet references
+float AP_InertialSensor_Invensensev2::expected_gyro_noise_dps() const
+{
+    const float bw_root = sqrtf(gyro_noise_bandwidth_hz());
+    switch (_inv2_type) {
+    case Invensensev2_ICM20948:
+    case Invensensev2_ICM20648:
+        return 0.015f * bw_root;
+    case Invensensev2_ICM20649:
+        return 0.0175f * bw_root;
+    }
+    return 0;
+}
+
+// see header for the bandwidth with and without fast sampling
+float AP_InertialSensor_Invensensev2::gyro_noise_bandwidth_hz() const
+{
+    return _fast_sampling ? 12316.0f * _gyro_backend_rate_hz / 9000.0f : 187.6f;
+}
+#endif
+
 // get a startup banner to output to the GCS
 bool AP_InertialSensor_Invensensev2::get_output_banner(char* banner, uint8_t banner_len) {
     if (_fast_sampling) {
