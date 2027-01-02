@@ -201,7 +201,8 @@ AP_OAPathPlanner::OA_RetState AP_OAPathPlanner::mission_avoidance(const Location
                                          Location &result_destination,
                                          Location &result_next_destination,
                                          bool &result_dest_to_next_dest_clear,
-                                         OAPathPlannerUsed &path_planner_used)
+                                         OAPathPlannerUsed &path_planner_used,
+                                         const Location &reached_oa_destination)
 {
     // exit immediately if disabled or thread is not running from a failed init
     if (_type == OA_PATHPLAN_DISABLED || !_thread_created) {
@@ -222,6 +223,7 @@ AP_OAPathPlanner::OA_RetState AP_OAPathPlanner::mission_avoidance(const Location
     avoidance_request.origin = origin;
     avoidance_request.destination = destination;
     avoidance_request.next_destination = next_destination;
+    avoidance_request.reached_oa_destination = reached_oa_destination;
     avoidance_request.ground_speed_vec = AP::ahrs().groundspeed_vector();
     avoidance_request.request_time_ms = now;
 
@@ -338,7 +340,8 @@ void AP_OAPathPlanner::avoidance_thread()
                                                                                           origin_new,
                                                                                           destination_new,
                                                                                           next_destination_new,
-                                                                                          dest_to_next_dest_clear);
+                                                                                          dest_to_next_dest_clear,
+                                                                                          avoidance_request2.reached_oa_destination);
             switch (dijkstra_state) {
             case AP_OADijkstra::DIJKSTRA_STATE_NOT_REQUIRED:
                 res = OA_NOT_REQUIRED;
@@ -385,7 +388,8 @@ void AP_OAPathPlanner::avoidance_thread()
                                                                                           origin_new,
                                                                                           destination_new,
                                                                                           next_destination_new,
-                                                                                          dest_to_next_dest_clear);
+                                                                                          dest_to_next_dest_clear,
+                                                                                          avoidance_request2.reached_oa_destination);
             switch (dijkstra_state) {
             case AP_OADijkstra::DIJKSTRA_STATE_NOT_REQUIRED:
                 res = OA_NOT_REQUIRED;

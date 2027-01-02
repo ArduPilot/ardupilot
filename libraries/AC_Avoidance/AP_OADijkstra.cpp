@@ -47,13 +47,15 @@ AP_OADijkstra::AP_OADijkstra(AP_UInt16 &options) :
 // returns DIJKSTRA_STATE_SUCCESS and populates origin_new, destination_new and next_destination_new if avoidance is required
 // next_destination_new will be non-zero if there is a next destination
 // dest_to_next_dest_clear will be set to true if the path from (the input) destination to (input) next_destination is clear
+// reached_oa_destination is the intermediate destination the caller's navigation has completed, zero if none
 AP_OADijkstra::AP_OADijkstra_State AP_OADijkstra::update(const Location &current_loc,
                                                          const Location &destination,
                                                          const Location &next_destination,
                                                          Location& origin_new,
                                                          Location& destination_new,
                                                          Location& next_destination_new,
-                                                         bool& dest_to_next_dest_clear)
+                                                         bool& dest_to_next_dest_clear,
+                                                         const Location &reached_oa_destination)
 {
     WITH_SEMAPHORE(AP::fence()->polyfence().get_loaded_fence_semaphore());
 
@@ -234,10 +236,13 @@ AP_OADijkstra::AP_OADijkstra_State AP_OADijkstra::update(const Location &current
         // path to next destination clear state is still valid from previous calcs (was calced along with shortest path)
         dest_to_next_dest_clear = _dest_to_next_dest_clear;
 
-        // check if we should advance to next point for next iteration
+        // check if we should advance to next point for next iteration.  with fast waypoints the
+        // vehicle may cut the corner at this point by up to its waypoint radius, so it may never
+        // come near the point or cross the line through it, but the caller then reports the point reached
         const bool near_oa_wp = current_loc.get_distance(destination_new) <= 2.0f;
         const bool past_oa_wp = current_loc.past_interval_finish_line(origin_new, destination_new);
-        if (near_oa_wp || past_oa_wp) {
+        const bool oa_wp_reached = !reached_oa_destination.is_zero() && reached_oa_destination.same_latlon_as(destination_new);
+        if (near_oa_wp || past_oa_wp || oa_wp_reached) {
             _path_idx_returned++;
         }
         // log success
