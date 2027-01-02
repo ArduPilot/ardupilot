@@ -116,7 +116,7 @@ class DecodeWatchDog(object):
             return "Fault ICS Register"   # ?? FIXME: expand further
 
         def string_value(self):
-            return hex(int(self.value, 16))
+            return hex(int(self.value))
 
         def decode(self):
             return "[Below]"
@@ -154,11 +154,14 @@ class DecodeWatchDog(object):
 
     class ComponentIEHex(ComponentIE):
 
+        def prefix(self):
+            return "IE"
+
         def expansion(self):
             return "Internal Error Mask"
 
         def string_value(self):
-            return hex(int(self.value, 16))
+            return hex(int(self.value))
 
     class ComponentIEC(Component):
 
@@ -222,7 +225,8 @@ class DecodeWatchDog(object):
         # see if the supplied string is a statustext message:
         re_string = "(?:APM: )?WDG:"
         for component in self.components.keys():
-            re_string += " %s(?P<%s>[^ ]+)" % (component, component)
+            sep = ":?" if component == "TN" else ""
+            re_string += " %s%s(?P<%s>[^ ]+)" % (component, sep, component)
 
         # print("string: %s" % text)
         # print("re_string: %s" % re_string)
@@ -250,7 +254,7 @@ class DecodeWatchDog(object):
                     continue
                 value = value.strip()
 #                print("(%s)=(%s)" % (name, value))
-                if name in ["LR", "FICSR", "FA"]:
+                if name in ["LR", "FA"]:
                     value = int(value, 10)
                     value = hex(value)
                     value = value[2:]
@@ -273,7 +277,7 @@ class DecodeWatchDog(object):
                     continue
                 value = m.group(i+1)
                 # convert some things from base10 to hex:
-                if name in ["LR", "FICSR", "FA"]:
+                if name in ["LR", "FA"]:
                     value = int(value, 10)
                     value = hex(value)
                     value = value[2:]
