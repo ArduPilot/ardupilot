@@ -8,7 +8,7 @@ bool ModeAuto::_enter()
     // guided_wait_takeoff state
     if (plane.previous_mode == &plane.mode_guided &&
         quadplane.guided_wait_takeoff_on_mode_enter) {
-        if (!plane.mission.starts_with_takeoff_cmd()) {
+        if (!mission.starts_with_takeoff_cmd()) {
             gcs().send_text(MAV_SEVERITY_ERROR,"Takeoff waypoint required");
             quadplane.guided_wait_takeoff = true;
             return false;
@@ -31,12 +31,12 @@ bool ModeAuto::_enter()
 #endif
     plane.next_WP_loc = plane.prev_WP_loc = plane.current_loc;
     // start or resume the mission, based on MIS_AUTORESET
-    plane.mission.start_or_resume();
+    mission.start_or_resume();
 
     if (hal.util->was_watchdog_armed()) {
         if (hal.util->persistent_data.waypoint_num != 0) {
             gcs().send_text(MAV_SEVERITY_INFO, "Watchdog: resume WP %u", hal.util->persistent_data.waypoint_num);
-            plane.mission.set_current_cmd(hal.util->persistent_data.waypoint_num);
+            mission.set_current_cmd(hal.util->persistent_data.waypoint_num);
             hal.util->persistent_data.waypoint_num = 0;
         }
     }
@@ -50,12 +50,12 @@ bool ModeAuto::_enter()
 
 void ModeAuto::_exit()
 {
-    if (plane.mission.state() == AP_Mission::MISSION_RUNNING) {
-        plane.mission.stop();
+    if (mission.state() == AP_Mission::MISSION_RUNNING) {
+        mission.stop();
 
-        bool restart = plane.mission.get_current_nav_cmd().id == MAV_CMD_NAV_LAND;
+        bool restart = mission.get_current_nav_cmd().id == MAV_CMD_NAV_LAND;
 #if HAL_QUADPLANE_ENABLED
-        if (plane.quadplane.is_vtol_land(plane.mission.get_current_nav_cmd().id)) {
+        if (plane.quadplane.is_vtol_land(mission.get_current_nav_cmd().id)) {
             restart = false;
         }
 #endif
@@ -68,7 +68,7 @@ void ModeAuto::_exit()
 
 void ModeAuto::update()
 {
-    if (plane.mission.state() != AP_Mission::MISSION_RUNNING) {
+    if (mission.state() != AP_Mission::MISSION_RUNNING) {
         // this could happen if AP_Landing::restart_landing_sequence() returns false which would only happen if:
         // restart_landing_sequence() is called when not executing a NAV_LAND or there is no previous nav point
         IGNORE_RETURN(plane.set_mode(plane.mode_rtl, ModeReason::MISSION_END));
@@ -76,7 +76,7 @@ void ModeAuto::update()
         return;
     }
 
-    uint16_t nav_cmd_id = plane.mission.get_current_nav_cmd().id;
+    uint16_t nav_cmd_id = mission.get_current_nav_cmd().id;
 
 #if HAL_QUADPLANE_ENABLED
     if (plane.quadplane.in_vtol_auto()) {
@@ -130,7 +130,7 @@ void ModeAuto::update()
 void ModeAuto::navigate()
 {
     if (AP::ahrs().home_is_set()) {
-        plane.mission.update();
+        mission.update();
     }
 }
 
@@ -157,11 +157,12 @@ bool ModeAuto::_pre_arm_checks(size_t buflen, char *buffer) const
 #if HAL_QUADPLANE_ENABLED
     if (plane.quadplane.enabled()) {
         if (plane.quadplane.option_is_set(QuadPlane::Option::ONLY_ARM_IN_QMODE_OR_AUTO) &&
-                !plane.quadplane.is_vtol_takeoff(plane.mission.get_current_nav_cmd().id)) {
+                !plane.quadplane.is_vtol_takeoff(mission.get_current_nav_cmd().id)) {
             hal.util->snprintf(buffer, buflen, "not in VTOL takeoff");
             return false;
         }
-        if (!plane.mission.starts_with_takeoff_cmd()) {
+        // starts_with_takeoff_cmd() is not const, so go through the plane object
+        if (!plane.mode_auto.mission.starts_with_takeoff_cmd()) {
             hal.util->snprintf(buffer, buflen, "missing takeoff waypoint");
             return false;
         }
@@ -185,7 +186,7 @@ void ModeAuto::run()
     }
 #endif
     
-    if (plane.mission.get_current_nav_cmd().id == MAV_CMD_NAV_ALTITUDE_WAIT) {
+    if (mission.get_current_nav_cmd().id == MAV_CMD_NAV_ALTITUDE_WAIT) {
 
         wiggle_servos();
 
@@ -212,7 +213,7 @@ bool ModeAuto::use_throttle_limits() const
 #endif
 
     // Never apply limits in altitude wait, throttle is forced to zero above
-    if ((plane.mission.get_current_nav_cmd().id == MAV_CMD_NAV_ALTITUDE_WAIT) && !in_glider_pullup) {
+    if ((mission.get_current_nav_cmd().id == MAV_CMD_NAV_ALTITUDE_WAIT) && !in_glider_pullup) {
         return false;
     }
 

@@ -39,7 +39,7 @@ bool Plane::allow_reverse_thrust(void) const
     switch (control_mode->mode_number()) {
     case Mode::Number::AUTO:
         {
-        uint16_t nav_cmd = mission.get_current_nav_cmd().id;
+        uint16_t nav_cmd = mode_auto.mission.get_current_nav_cmd().id;
 
         // never allow reverse thrust during takeoff
         if (nav_cmd == MAV_CMD_NAV_TAKEOFF) {
@@ -71,7 +71,7 @@ bool Plane::allow_reverse_thrust(void) const
 
         // we are on a landing pattern
         allow |= reverse_thrust_enabled(UseReverseThrust::AUTO_LANDING_PATTERN) &&
-                mission.get_in_landing_sequence_flag();
+                mode_auto.mission.get_in_landing_sequence_flag();
         }
         break;
 

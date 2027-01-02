@@ -937,7 +937,7 @@ const AP_Param::Info Plane::var_info[] = {
 
     // @Group: MIS_
     // @Path: ../libraries/AP_Mission/AP_Mission.cpp
-    GOBJECT(mission, "MIS_",       AP_Mission),
+    GOBJECTN(mode_auto.mission, mission, "MIS_", AP_Mission),
 
 #if HAL_RALLY_ENABLED
     // @Group: RALLY_

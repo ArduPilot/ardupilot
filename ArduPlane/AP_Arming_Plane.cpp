@@ -123,8 +123,8 @@ bool AP_Arming_Plane::pre_arm_checks(bool display_failure)
        }
     }
 
-    if (plane.mission.get_in_landing_sequence_flag() &&
-        !plane.mission.starts_with_takeoff_cmd()) {
+    if (plane.mode_auto.mission.get_in_landing_sequence_flag() &&
+        !plane.mode_auto.mission.starts_with_takeoff_cmd()) {
         check_failed(display_failure,"In landing sequence");
         ret = false;
     }
@@ -338,7 +338,7 @@ bool AP_Arming_Plane::disarm(const AP_Arming::Method method, bool do_disarm_chec
     }
     if (plane.control_mode != &plane.mode_auto) {
         // reset the mission on disarm if we are not in auto
-        plane.mission.reset();
+        plane.mode_auto.mission.reset();
     }
 
     // suppress the throttle in auto-throttle modes
@@ -423,22 +423,22 @@ bool AP_Arming_Plane::mission_checks(bool report)
     // base checks
     bool ret = AP_Arming::mission_checks(report);
     if (plane.g.rtl_autoland == RtlAutoland::RTL_DISABLE) {
-        if (plane.mission.contains_item(MAV_CMD_DO_LAND_START)) {
+        if (plane.mode_auto.mission.contains_item(MAV_CMD_DO_LAND_START)) {
             ret = false;
             check_failed(Check::MISSION, report, "DO_LAND_START set and RTL_AUTOLAND disabled");
         }
-        if (plane.mission.contains_item(MAV_CMD_DO_RETURN_PATH_START)) {
+        if (plane.mode_auto.mission.contains_item(MAV_CMD_DO_RETURN_PATH_START)) {
             ret = false;
             check_failed(Check::MISSION, report, "DO_RETURN_PATH_START set and RTL_AUTOLAND disabled");
         }
     }
 #if HAL_QUADPLANE_ENABLED
     if (plane.quadplane.available()) {
-        const uint16_t num_commands = plane.mission.num_commands();
+        const uint16_t num_commands = plane.mode_auto.mission.num_commands();
         AP_Mission::Mission_Command prev_cmd {};
         for (uint16_t i=1; i<num_commands; i++) {
             AP_Mission::Mission_Command cmd;
-            if (!plane.mission.read_cmd_from_storage(i, cmd)) {
+            if (!plane.mode_auto.mission.read_cmd_from_storage(i, cmd)) {
                 break;
             }
             if (plane.is_land_command(cmd.id) &&
