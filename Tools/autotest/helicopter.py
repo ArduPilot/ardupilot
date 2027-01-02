@@ -1196,8 +1196,10 @@ class AutoTestHelicopter(AutoTestCopter):
 
     def AutoTune(self):
         """Test autotune mode"""
+        hover_roll_trim = self.get_parameter("ATC_HOVR_ROL_TRM")
         # test roll and pitch FF tuning
         self.set_parameters({
+            "ATC_HOVR_ROL_TRM": 700,  # 7 degrees exceeds the relaxed 5 degree levelling tolerance
             "ATC_ANG_RLL_P": 4.5,
             "ATC_RAT_RLL_P": 0,
             "ATC_RAT_RLL_I": 0.1,
@@ -1228,6 +1230,7 @@ class AutoTestHelicopter(AutoTestCopter):
         now = self.get_sim_time()
         self.progress("AUTOTUNE OK (%u seconds)" % (now - tstart))
         self.autotune_land_and_save_gains()
+        self.set_parameter("ATC_HOVR_ROL_TRM", hover_roll_trim)
 
         # test pitch rate P and Rate D tuning
         self.set_parameters({
