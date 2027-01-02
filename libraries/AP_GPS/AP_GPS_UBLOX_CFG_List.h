@@ -26,6 +26,15 @@ struct PACKED ubx_config_list {
 // epochs per RTCM output for moving baseline
 #define RTK_MB_RTCM_RATE 1
 
+/*
+  the config lists are members of a struct rather than file-scope
+  statics: a static array in a header gets its own copy in every source
+  file using it, and both AP_GPS_UBLOX.cpp and AP_GPS_UBLOX_CFGv2.cpp
+  use the moving baseline ones. They are defined once, in
+  AP_GPS_UBLOX.cpp
+ */
+struct AP_GPS_UBLOX_CFG_List {
+
 /**********************************************************************
  * Common UART config arrays (CFGv2 driver)                           *
  **********************************************************************/
@@ -199,3 +208,5 @@ static constexpr ubx_config_list config_L5_ovrd_ena[] = {
 static constexpr ubx_config_list config_L5_ovrd_dis[] = {
     { AP::UBXConfigKey::CFG_SIGNAL_L5_HEALTH_OVRD, 0 },
 };
+
+};  // struct AP_GPS_UBLOX_CFG_List

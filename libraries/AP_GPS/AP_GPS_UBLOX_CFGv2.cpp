@@ -938,37 +938,37 @@ bool AP_GPS_UBLOX_CFGv2::_init_common_cfg_list(bool check_only, uint32_t key_to_
     if (check_only) {
         // check_only path: scan arrays for key existence
         if (module < Module::SINGLE_UART_LAST) {
-            CHECK_ARRAY(config_common_uart)
+            CHECK_ARRAY(AP_GPS_UBLOX_CFG_List::config_common_uart)
 #if GPS_MOVING_BASELINE
             if (ubx_backend.role == AP_GPS::GPS_ROLE_MB_BASE) {
-                CHECK_ARRAY(config_MB_Base_uart1)
+                CHECK_ARRAY(AP_GPS_UBLOX_CFG_List::config_MB_Base_uart1)
             } else if (ubx_backend.role == AP_GPS::GPS_ROLE_MB_ROVER) {
-                CHECK_ARRAY(config_MB_Rover_uart1)
+                CHECK_ARRAY(AP_GPS_UBLOX_CFG_List::config_MB_Rover_uart1)
             }
 #endif
         } else {
             switch (portId) {
             case 2:
-                CHECK_ARRAY(config_common_uart1)
+                CHECK_ARRAY(AP_GPS_UBLOX_CFG_List::config_common_uart1)
 #if GPS_MOVING_BASELINE
                 if (ubx_backend._has_dual_antenna_heading) {
-                    CHECK_ARRAY(config_DAHeading_uart1)
+                    CHECK_ARRAY(AP_GPS_UBLOX_CFG_List::config_DAHeading_uart1)
                 } else if (ubx_backend.role == AP_GPS::GPS_ROLE_MB_BASE && !ubx_backend.mb_use_uart2()) {
-                    CHECK_ARRAY(config_MB_Base_uart1)
+                    CHECK_ARRAY(AP_GPS_UBLOX_CFG_List::config_MB_Base_uart1)
                 } else if (ubx_backend.role == AP_GPS::GPS_ROLE_MB_BASE && ubx_backend.mb_use_uart2()) {
-                    CHECK_ARRAY(config_MB_Base_uart2)
+                    CHECK_ARRAY(AP_GPS_UBLOX_CFG_List::config_MB_Base_uart2)
                 } else if (ubx_backend.role == AP_GPS::GPS_ROLE_MB_ROVER) {
-                    CHECK_ARRAY(config_MB_Rover_uart1)
+                    CHECK_ARRAY(AP_GPS_UBLOX_CFG_List::config_MB_Rover_uart1)
                 }
 #endif
                 break;
             case 3:
-                CHECK_ARRAY(config_common_uart2)
+                CHECK_ARRAY(AP_GPS_UBLOX_CFG_List::config_common_uart2)
 #if GPS_MOVING_BASELINE
                 if (ubx_backend.role == AP_GPS::GPS_ROLE_MB_BASE) {
-                    CHECK_ARRAY(config_MB_Base_uart2)
+                    CHECK_ARRAY(AP_GPS_UBLOX_CFG_List::config_MB_Base_uart2)
                 } else if (ubx_backend.role == AP_GPS::GPS_ROLE_MB_ROVER) {
-                    CHECK_ARRAY(config_MB_Rover_uart2)
+                    CHECK_ARRAY(AP_GPS_UBLOX_CFG_List::config_MB_Rover_uart2)
                 }
 #endif
                 break;
@@ -990,16 +990,16 @@ bool AP_GPS_UBLOX_CFGv2::_init_common_cfg_list(bool check_only, uint32_t key_to_
 
     // Normal push path: push static arrays then runtime values
     if (module < Module::SINGLE_UART_LAST) {
-        if (!_push_cfg_array(config_common_uart, ARRAY_SIZE(config_common_uart), item_index)) {
+        if (!_push_cfg_array(AP_GPS_UBLOX_CFG_List::config_common_uart, ARRAY_SIZE(AP_GPS_UBLOX_CFG_List::config_common_uart), item_index)) {
             return false;
         }
 #if GPS_MOVING_BASELINE
         if (ubx_backend.role == AP_GPS::GPS_ROLE_MB_BASE) {
-            if (!_push_cfg_array(config_MB_Base_uart1, ARRAY_SIZE(config_MB_Base_uart1), item_index)) {
+            if (!_push_cfg_array(AP_GPS_UBLOX_CFG_List::config_MB_Base_uart1, ARRAY_SIZE(AP_GPS_UBLOX_CFG_List::config_MB_Base_uart1), item_index)) {
                 return false;
             }
         } else if (ubx_backend.role == AP_GPS::GPS_ROLE_MB_ROVER) {
-            if (!_push_cfg_array(config_MB_Rover_uart1, ARRAY_SIZE(config_MB_Rover_uart1), item_index)) {
+            if (!_push_cfg_array(AP_GPS_UBLOX_CFG_List::config_MB_Rover_uart1, ARRAY_SIZE(AP_GPS_UBLOX_CFG_List::config_MB_Rover_uart1), item_index)) {
                 return false;
             }
         }
@@ -1007,40 +1007,40 @@ bool AP_GPS_UBLOX_CFGv2::_init_common_cfg_list(bool check_only, uint32_t key_to_
     } else {
         switch (portId) {
         case 2: // UART1
-            if (!_push_cfg_array(config_common_uart1, ARRAY_SIZE(config_common_uart1), item_index)) {
+            if (!_push_cfg_array(AP_GPS_UBLOX_CFG_List::config_common_uart1, ARRAY_SIZE(AP_GPS_UBLOX_CFG_List::config_common_uart1), item_index)) {
                 return false;
             }
 #if GPS_MOVING_BASELINE
             if (ubx_backend._has_dual_antenna_heading) {
-                if (!_push_cfg_array(config_DAHeading_uart1, ARRAY_SIZE(config_DAHeading_uart1), item_index)) {
+                if (!_push_cfg_array(AP_GPS_UBLOX_CFG_List::config_DAHeading_uart1, ARRAY_SIZE(AP_GPS_UBLOX_CFG_List::config_DAHeading_uart1), item_index)) {
                     return false;
                 }
             } else if (ubx_backend.role == AP_GPS::GPS_ROLE_MB_BASE && !ubx_backend.mb_use_uart2()) {
-                if (!_push_cfg_array(config_MB_Base_uart1, ARRAY_SIZE(config_MB_Base_uart1), item_index)) {
+                if (!_push_cfg_array(AP_GPS_UBLOX_CFG_List::config_MB_Base_uart1, ARRAY_SIZE(AP_GPS_UBLOX_CFG_List::config_MB_Base_uart1), item_index)) {
                     return false;
                 }
             } else if (ubx_backend.role == AP_GPS::GPS_ROLE_MB_BASE && ubx_backend.mb_use_uart2()) {
-                if (!_push_cfg_array(config_MB_Base_uart2, ARRAY_SIZE(config_MB_Base_uart2), item_index)) {
+                if (!_push_cfg_array(AP_GPS_UBLOX_CFG_List::config_MB_Base_uart2, ARRAY_SIZE(AP_GPS_UBLOX_CFG_List::config_MB_Base_uart2), item_index)) {
                     return false;
                 }
             } else if (ubx_backend.role == AP_GPS::GPS_ROLE_MB_ROVER) {
-                if (!_push_cfg_array(config_MB_Rover_uart1, ARRAY_SIZE(config_MB_Rover_uart1), item_index)) {
+                if (!_push_cfg_array(AP_GPS_UBLOX_CFG_List::config_MB_Rover_uart1, ARRAY_SIZE(AP_GPS_UBLOX_CFG_List::config_MB_Rover_uart1), item_index)) {
                     return false;
                 }
             }
 #endif
             break;
         case 3: // UART2
-            if (!_push_cfg_array(config_common_uart2, ARRAY_SIZE(config_common_uart2), item_index)) {
+            if (!_push_cfg_array(AP_GPS_UBLOX_CFG_List::config_common_uart2, ARRAY_SIZE(AP_GPS_UBLOX_CFG_List::config_common_uart2), item_index)) {
                 return false;
             }
 #if GPS_MOVING_BASELINE
             if (ubx_backend.role == AP_GPS::GPS_ROLE_MB_BASE) {
-                if (!_push_cfg_array(config_MB_Base_uart2, ARRAY_SIZE(config_MB_Base_uart2), item_index)) {
+                if (!_push_cfg_array(AP_GPS_UBLOX_CFG_List::config_MB_Base_uart2, ARRAY_SIZE(AP_GPS_UBLOX_CFG_List::config_MB_Base_uart2), item_index)) {
                     return false;
                 }
             } else if (ubx_backend.role == AP_GPS::GPS_ROLE_MB_ROVER) {
-                if (!_push_cfg_array(config_MB_Rover_uart2, ARRAY_SIZE(config_MB_Rover_uart2), item_index)) {
+                if (!_push_cfg_array(AP_GPS_UBLOX_CFG_List::config_MB_Rover_uart2, ARRAY_SIZE(AP_GPS_UBLOX_CFG_List::config_MB_Rover_uart2), item_index)) {
                     return false;
                 }
             }
