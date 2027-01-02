@@ -343,6 +343,19 @@ void ModeRTL::descent_start()
 #endif
 }
 
+// set_descent_target_alt_above_home_m - set the final descent target alt_m above home
+//      descent_run passes the target directly to the position controller so it is stored relative to the EKF origin
+bool ModeRTL::set_descent_target_alt_above_home_m(float alt_m)
+{
+    Location target = ahrs.get_home();
+    target.set_alt_m(alt_m, Location::AltFrame::ABOVE_HOME);
+    if (!target.change_alt_frame(Location::AltFrame::ABOVE_ORIGIN)) {
+        return false;
+    }
+    rtl_path.descent_target = target;
+    return true;
+}
+
 // descent_run - implements the final descent to the RTL_ALT_M
 //      called by rtl_run at 100hz or more
 void ModeRTL::descent_run()
