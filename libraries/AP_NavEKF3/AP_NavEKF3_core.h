@@ -70,6 +70,11 @@
 // learning limit for mag biases when using GPS yaw (Gauss)
 #define EK3_GPS_MAG_LEARN_LIMIT 0.02f
 
+// mag bias used by in-flight yaw alignment: X/Y converged to 5 mGauss (1-sigma) and within 0.2 of
+// the horizontal earth field, so a wrong value moves the heading by at most asin(0.2) = 11.5 deg
+#define EK3_ALIGN_MAG_BIAS_VAR 2.5e-5f
+#define EK3_ALIGN_MAG_BIAS_RATIO 0.2f
+
 // maximum number of yaw resets due to detected magnetic anomaly allowed per flight
 #define MAG_ANOMALY_RESET_MAX 2
 
@@ -882,6 +887,9 @@ private:
     // reset yaw based on magnetic field sample
     void setYawFromMag();
 
+    // mag bias to remove from the compass sample used by setYawFromMag()
+    Vector3F alignmentMagBias() const;
+
     // zero stored variables
     void InitialiseVariables();
 
@@ -1301,6 +1309,7 @@ private:
         Vector3F mag_bias;          // learned mag bias in the body frame (Gauss)
         bool valid;                 // true if the learned mag bias is valid, false otherwise
     } learnedMagField;
+    LearnedMagField alignMagBias; // converged mag bias, kept over landings for in-flight yaw alignment
 
     bool delAngBiasLearned;         // true when the gyro bias has been learned
     nav_filter_status filterStatus; // contains the status of various filter outputs
