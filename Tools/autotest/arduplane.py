@@ -18306,6 +18306,7 @@ return update, 200
             self.FenceEnableDisableAux,
             self.FenceNoFenceReturnPointInclusion,
             self.FRSkyMAVlite,
+            self.CRSFMAVlite,
             self.LTM,
             self.AdvancedFailsafe,
             self.DeepStall,

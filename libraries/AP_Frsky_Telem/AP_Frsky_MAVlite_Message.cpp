@@ -5,7 +5,9 @@
 #if HAL_WITH_FRSKY_TELEM_BIDIRECTIONAL
 bool AP_Frsky_MAVlite_Message::get_bytes(uint8_t *bytes, const uint8_t offset, const uint8_t count) const
 {
-    if (offset + count > MAVLITE_MAX_PAYLOAD_LEN) {
+    // only the bytes the message carries: a short message fails here rather than handing out
+    // whatever is left in the payload buffer
+    if (offset + count > MIN(len, (uint8_t)MAVLITE_MAX_PAYLOAD_LEN)) {
         return false;
     }
     memcpy(bytes, &payload[offset], count);
@@ -24,6 +26,9 @@ bool AP_Frsky_MAVlite_Message::set_bytes(const uint8_t *bytes, const uint8_t off
 
 bool AP_Frsky_MAVlite_Message::get_string(char* value, const uint8_t offset) const
 {
+    if (offset >= len) {
+        return false;
+    }
     if (get_bytes((uint8_t*)value, offset, MIN((uint8_t)16, len - offset))) {
         value[MIN((uint8_t)16, len - offset)] = 0x00; // terminator
         return true;
