@@ -109,7 +109,7 @@ bool VideoIn::allocate_buffers(uint32_t nbufs)
     ret = ioctl(_fd, VIDIOC_REQBUFS, &rb);
     if (ret < 0) {
         printf("Unable to request buffers: %s (%d).\n", strerror(errno), errno);
-        return ret;
+        return false;
     }
 
     buffers = (struct buffer *)calloc(rb.count, sizeof buffers[0]);
@@ -143,7 +143,7 @@ bool VideoIn::allocate_buffers(uint32_t nbufs)
             break;
         case V4L2_MEMORY_USERPTR:
             ret = posix_memalign(&buffers[i].mem, getpagesize(), buf.length);
-            if (ret < 0) {
+            if (ret != 0) {
                 hal.console->printf("Unable to allocate buffer %u (%d)\n", i,
                                     ret);
                 return false;
