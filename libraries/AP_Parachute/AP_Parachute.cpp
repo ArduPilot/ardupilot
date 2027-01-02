@@ -89,10 +89,16 @@ const AP_Param::GroupInfo AP_Parachute::var_info[] = {
 /// enabled - enable or disable parachute release
 void AP_Parachute::enabled(bool on_off)
 {
-    _enabled.set(on_off);
+    // clear release_time when disabling, or when enabling after being
+    // disabled, so that an old release time is not acted upon.  Enabling
+    // while already enabled must not cancel a pending release: by default
+    // release() has already stopped the motors, e.g. a PARACHUTE_3POS
+    // switch moved from release back to its middle position
+    if (!on_off || _enabled <= 0) {
+        _release_time = 0;
+    }
 
-    // clear release_time
-    _release_time = 0;
+    _enabled.set(on_off);
 
     LOGGER_WRITE_EVENT(_enabled ? LogEvent::PARACHUTE_ENABLED : LogEvent::PARACHUTE_DISABLED);
 }
