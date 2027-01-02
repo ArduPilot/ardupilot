@@ -112,6 +112,9 @@ userdata BattMonitorScript_State field consumed_mah float'skip_check write
 userdata BattMonitorScript_State field consumed_wh float'skip_check write
 userdata BattMonitorScript_State field temperature float'skip_check write
 userdata BattMonitorScript_State field state_of_health_pct uint8_t'skip_check write
+userdata BattMonitorScript_State field time_remaining uint32_t'skip_check write
+userdata BattMonitorScript_State field fault_bitmask uint32_t'skip_check write
+userdata BattMonitorScript_State field charging_state AP_BattMonitor::ChargingState'enum write AP_BattMonitor::ChargingState::UNKNOWN AP_BattMonitor::ChargingState::DISCHARGING
 
 singleton AP_BattMonitor rename battery
 singleton AP_BattMonitor depends AP_BATTERY_ENABLED
