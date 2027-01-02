@@ -28069,7 +28069,7 @@ return update()
         '''LOITER_TURNS orbits at WP_SPD, not at CIRCLE_RATE * radius'''
         radius = 20
         # CIRCLE_RATE is deliberately far too low to produce this speed: the orbit must ignore
-        # it and fly at WP_SPD, bounded only by the corner acceleration.  Deriving the speed
+        # it and fly at WP_SPD, bounded only by the corner acceleration and the jerk limit.  Deriving the speed
         # from the rate, as the orbit used to, would give radians(2) * 20 = 0.7 m/s.
         # WP_SPD is set explicitly so the check below does not track its default.
         self.set_parameters({
