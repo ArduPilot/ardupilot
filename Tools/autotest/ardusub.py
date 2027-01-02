@@ -1454,6 +1454,56 @@ return update, 100
         self.assert_parameter_value('TEMP1_DEV_ID', 0)
         self.assert_parameter_value('TEMP2_DEV_ID', 0)
 
+    def MountTilt(self):
+        """Check joystick rate control of the tilt mount and CamTilt telemetry."""
+        self.set_parameter("MAV_GCS_SYSID", self.mav.source_system)
+
+        # sub.parm maps buttons 7, 9 and 10 to centre, down and up.
+        def send(button=None):
+            buttons = 0 if button is None else 1 << button
+            self.mav.mav.manual_control_send(1, 0, 0, 500, 0, buttons)
+
+        def check_tilt(pwm):
+            self.wait_servo_channel_value(8, pwm, epsilon=5)
+            # CamTilt runs from 0 (up) to 1 (down).
+            expected = (1900 - pwm) / 800
+            value = self.assert_receive_named_value_float("CamTilt").value
+            if not math.isclose(value, expected, abs_tol=0.01):
+                raise NotAchievedException(f"CamTilt reported {value}, expected {expected}")
+
+        # Allow time to release the button before the mount reaches its limit.
+        self.context_set_speedup(8)
+        check_tilt(1500)
+        for button, direction in ((10, 1), (9, -1)):
+            # Measure between moving samples on the vehicle clock. sub.parm
+            # maps 90 degrees of travel to 800 us on SERVO8.
+            send(button)
+            travel = f"(SERVO_OUTPUT_RAW.servo8_raw - 1500) * {direction}"
+            start = self.assert_receive_message("SERVO_OUTPUT_RAW", condition=f"30 <= {travel} < 130")
+            end = self.assert_receive_message("SERVO_OUTPUT_RAW", condition=f"150 <= {travel} < 250")
+            send()
+            elapsed = ((end.time_usec - start.time_usec) & 0xffffffff) * 1.0e-6
+            rate = (end.servo8_raw - start.servo8_raw) * 90 / 800 / elapsed
+            expected = direction * 30
+            self.progress(f"Tilt rate {rate:.1f} deg/s")
+            if not math.isclose(rate, expected, abs_tol=3):
+                raise NotAchievedException(f"Tilt rate {rate} deg/s, expected {expected}")
+
+            self.delay_sim_time(0.2, reason="wait for the button release")
+            held = self.get_servo_channel_value(8)
+            if not 150 <= (held - 1500) * direction < 375:
+                raise NotAchievedException(f"Expected intermediate tilt, got {held} us")
+            self.delay_sim_time(0.5, reason="check tilt holds after release")
+            check_tilt(held)
+
+            send(button)
+            check_tilt(1500 + direction * 400)
+            send()
+            self.wait_rc_channel_value(8, 1500)  # release tilt before centring
+            send(7)
+            send()
+            check_tilt(1500)
+
     def MAV_mgs(self):
         '''test individual GCS backends timestamps'''
         self.reboot_sitl()
@@ -2191,6 +2241,7 @@ return update, 100
             self.Surftrak,
             self.SimTerrainSurftrak,
             self.SimTerrainMission,
+            self.MountTilt,
             self.RngfndQuality,
             self.PositionHold,
             self.ModeChanges,
