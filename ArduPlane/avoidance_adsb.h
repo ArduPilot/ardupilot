@@ -29,8 +29,11 @@ protected:
     // get our height above terrain, if we should be following terrain
     bool get_terrain_following_height(float &height_m) const;
 
+    // head for loc's altitude straight away
+    void set_altitude_target(Location loc);
+
     // fly to loc, heading for its altitude straight away
-    void set_altitude_WP(Location loc);
+    void set_altitude_WP(const Location &loc);
 
     // vertical avoidance handler
     bool handle_avoidance_vertical(const AP_Avoidance::Obstacle *obstacle, bool allow_mode_change, Location &new_loc);
@@ -40,6 +43,9 @@ protected:
 
     // true while the target altitude is one to climb to, away from a threat
     bool climbing;
+
+    // true if we were following terrain when avoidance began
+    bool following_terrain;
 
     // control mode before avoidance began
     enum Mode::Number prev_control_mode_number = Mode::Number::RTL;

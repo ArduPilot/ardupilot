@@ -91,7 +91,7 @@ MAV_COLLISION_ACTION AP_Avoidance_Plane::handle_avoidance(const AP_Avoidance::Ob
             }
             Location loc = plane.next_WP_loc;
             if (handle_avoidance_horizontal(obstacle, failsafe_state_change, loc)) {
-                plane.set_guided_WP(loc);
+                set_altitude_WP(loc);
             } else {
                 actual_action = MAV_COLLISION_ACTION_NONE;
             }
@@ -184,7 +184,16 @@ bool AP_Avoidance_Plane::check_flightmode(bool allow_mode_change)
     // ensure plane is in avoid_adsb mode
     if (allow_mode_change && plane.control_mode != &plane.mode_avoidADSB) {
         climbing = false;
-        IGNORE_RETURN(plane.set_mode(plane.mode_avoidADSB, ModeReason::AVOIDANCE));
+#if AP_TERRAIN_AVAILABLE
+        // also true without TERRAIN_FOLLOW, e.g. in AUTO with a terrain
+        // altitude waypoint
+        following_terrain = plane.target_altitude.terrain_following;
+#endif
+        // entering AVOID_ADSB makes our altitude above sea level the
+        // target. Keep our height above terrain if we had one
+        if (plane.set_mode(plane.mode_avoidADSB, ModeReason::AVOIDANCE) && following_terrain) {
+            set_altitude_target(plane.next_WP_loc);
+        }
     }
 
     // check flight mode
@@ -195,16 +204,20 @@ bool AP_Avoidance_Plane::check_flightmode(bool allow_mode_change)
 bool AP_Avoidance_Plane::get_terrain_following_height(float &height_m) const
 {
 #if AP_TERRAIN_AVAILABLE
-    return plane.terrain_enabled_in_current_mode() &&
+    // without terrain data at home the height can't be used for the
+    // altitude control
+    float unused;
+    return (following_terrain || plane.terrain_enabled_in_current_mode()) &&
            !plane.terrain_disabled() &&
-           plane.terrain.height_above_terrain(height_m, true);
+           plane.terrain.height_above_terrain(height_m, true) &&
+           plane.terrain.height_relative_home_equivalent(height_m, unused, true);
 #else
     return false;
 #endif
 }
 
-// fly to loc, heading for its altitude straight away
-void AP_Avoidance_Plane::set_altitude_WP(Location loc)
+// head for loc's altitude straight away
+void AP_Avoidance_Plane::set_altitude_target(Location loc)
 {
     // an absolute altitude would stop terrain following, so make the same
     // change in height above the terrain below us
@@ -213,6 +226,17 @@ void AP_Avoidance_Plane::set_altitude_WP(Location loc)
         loc.set_alt_cm(height_m * 100 + loc.alt - plane.current_loc.alt, Location::AltFrame::ABOVE_TERRAIN);
     }
 
+    // set prev_WP_loc's altitude too, as a terrain target is interpolated
+    // between the two
+    plane.reset_offset_altitude();
+    plane.prev_WP_loc.copy_alt_from(loc);
+    plane.next_WP_loc.copy_alt_from(loc);
+    plane.set_target_altitude_location(plane.next_WP_loc);
+}
+
+// fly to loc, heading for its altitude straight away
+void AP_Avoidance_Plane::set_altitude_WP(const Location &loc)
+{
     // loc can be very far away, so don't have set_guided_WP() look up the
     // terrain there; it makes the current altitude the target anyway
     Location guided_loc = loc;
@@ -220,12 +244,8 @@ void AP_Avoidance_Plane::set_altitude_WP(Location loc)
     plane.set_guided_WP(guided_loc);
 
     // We are called at 10Hz, so with the current altitude as the target
-    // the plane would never climb or descend. Set prev_WP_loc's altitude
-    // too, as a terrain target is interpolated between the two
-    plane.reset_offset_altitude();
-    plane.prev_WP_loc.copy_alt_from(loc);
-    plane.next_WP_loc.copy_alt_from(loc);
-    plane.set_target_altitude_location(plane.next_WP_loc);
+    // the plane would never climb or descend
+    set_altitude_target(loc);
 }
 
 bool AP_Avoidance_Plane::handle_avoidance_vertical(const AP_Avoidance::Obstacle *obstacle, bool allow_mode_change, Location &new_loc)
@@ -240,7 +260,10 @@ bool AP_Avoidance_Plane::handle_avoidance_vertical(const AP_Avoidance::Obstacle 
      int32_t min_alt_cm = plane.get_RTL_altitude_cm();
      float height_m;
      if (plane.g.RTL_altitude >= 0 && get_terrain_following_height(height_m)) {
-         min_alt_cm = plane.current_loc.alt + (plane.g.RTL_altitude - height_m) * 100;
+         const int32_t min_terrain_alt_cm = plane.current_loc.alt + (plane.g.RTL_altitude - height_m) * 100;
+         // without TERRAIN_FOLLOW, RTL wouldn't go below RTL_ALTITUDE
+         // above home either
+         min_alt_cm = plane.terrain_enabled_in_current_mode() ? min_terrain_alt_cm : MAX(min_alt_cm, min_terrain_alt_cm);
      }
      // no action is taken below AVD_F_ALT_MIN, so don't target below it
      if (_fail_altitude_min_m > 0) {
