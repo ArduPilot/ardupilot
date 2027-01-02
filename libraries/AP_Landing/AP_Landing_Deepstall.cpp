@@ -264,7 +264,7 @@ bool AP_Landing_Deepstall::verify_land(const Location &prev_WP_loc, Location &ne
         memcpy(&breakout_location, &current_loc, sizeof(Location));
         FALLTHROUGH;
     case DEEPSTALL_STAGE_FLY_TO_ARC:
-        if (current_loc.get_distance(arc_entry) > 2 * landing.aparm.loiter_radius) {
+        if (current_loc.get_distance(arc_entry) > abs(2 * landing.aparm.loiter_radius)) {
             landing.nav_controller->update_waypoint(breakout_location, arc_entry);
             return false;
         }
