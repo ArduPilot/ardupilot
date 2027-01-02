@@ -1703,6 +1703,88 @@ class AutoTestPlane(vehicle_test_suite.TestSuite):
         self.set_parameter("SIM_RC_FAIL", 0)
         self.fly_home_land_and_disarm()
 
+    def fly_autoland_reverse_thrust(self, use_rev_thrust, params=None, takeoff_alt=120, entry_params=None):
+        '''fly AUTOLAND on the reverse thrust model and return the lowest
+        throttle PWM before and during the final landing stage'''
+        # the reverse thrust sim model interprets throttle as an angle
+        # output: 1000 = full reverse, 1500 = zero thrust, 2000 = full forward
+        self.customise_SITL_commandline([], model="plane-revthrust", wipe=True)
+        self.set_parameters({
+            "THR_MIN": -100,      # negative THR_MIN enables reverse thrust
+            "SERVO3_MIN": 1000,
+            "SERVO3_TRIM": 1500,  # zero-thrust point for a reversible ESC
+            "SERVO3_MAX": 2000,
+            "USE_REV_THRUST": use_rev_thrust,
+        })
+        if params is not None:
+            self.set_parameters(params)
+        # TAKEOFF mode captures the autoland direction
+        self.takeoff(takeoff_alt, mode='TAKEOFF', timeout=180)
+
+        # EXTENDED_SYS_STATE reports LANDING once AUTOLAND is in its
+        # final landing stage (ModeAutoLand::is_landing()); latch it so
+        # ON_GROUND after touchdown does not count as approach
+        self.context_push()
+        self.context_set_message_rate_hz('EXTENDED_SYS_STATE', 10)
+        landing = False
+        min_pwm = {"approach": None, "landing": None}
+
+        def hook(mav, m):
+            nonlocal landing
+            if m.get_type() == 'EXTENDED_SYS_STATE':
+                if m.landed_state == mavutil.mavlink.MAV_LANDED_STATE_LANDING:
+                    landing = True
+                return
+            if m.get_type() != 'SERVO_OUTPUT_RAW':
+                return
+            if self.mav.flightmode != "AUTOLAND":
+                return
+            stage = "landing" if landing else "approach"
+            if min_pwm[stage] is None or m.servo3_raw < min_pwm[stage]:
+                min_pwm[stage] = m.servo3_raw
+
+        self.install_message_hook_context(hook)
+        if entry_params is not None:
+            self.set_parameters(entry_params)
+        self.change_mode("AUTOLAND")
+        self.wait_disarmed(timeout=600)
+        self.context_pop()
+
+        for stage, pwm in min_pwm.items():
+            if pwm is None:
+                raise NotAchievedException("No throttle output seen in AUTOLAND %s" % stage)
+            self.progress("USE_REV_THRUST=%u: lowest throttle PWM in AUTOLAND %s: %u" %
+                          (use_rev_thrust, stage, pwm))
+        return min_pwm
+
+    def AutoLandReverseThrust(self):
+        '''Ensure AUTOLAND only uses reverse thrust when USE_REV_THRUST allows it'''
+        # allow for rounding around SERVO3_TRIM
+        reverse_pwm = 1500 - 10
+
+        # no reverse thrust anywhere in AUTOLAND; the final landing stage
+        # asks TECS for less than zero thrust
+        min_pwm = self.fly_autoland_reverse_thrust(0)
+        for stage, pwm in min_pwm.items():
+            if pwm < reverse_pwm:
+                raise NotAchievedException("AUTOLAND %s used reverse thrust (PWM %u) with USE_REV_THRUST=0" %
+                                           (stage, pwm))
+
+        # AUTO_LAND only: no reverse thrust before the final landing
+        # stage. Entering AUTOLAND high and fast, then lowering the
+        # airspeed demand with a fast sink rate, makes the descent to
+        # AUTOLAND_WP_ALT ask TECS for less than zero thrust too, so this
+        # checks the is_landing() condition.
+        min_pwm = self.fly_autoland_reverse_thrust(
+            2,
+            params={"TECS_SINK_MAX": 15, "AIRSPEED_CRUISE": 22},
+            takeoff_alt=300,
+            entry_params={"AIRSPEED_CRUISE": 12},
+        )
+        if min_pwm["approach"] < reverse_pwm:
+            raise NotAchievedException("AUTOLAND approach used reverse thrust (PWM %u) with USE_REV_THRUST=2" %
+                                       min_pwm["approach"])
+
     def GlidePitchTarget(self):
         '''Ensure GLIDE holds STAB_PITCH_DOWN and ignores the flare switch'''
         self.set_parameters({
@@ -17939,6 +18021,7 @@ return update, 200
             Test(self.GCSFailsafe, speedup=8),
             self.GlideFailsafeThrottle,
             self.GlideFailsafeThrottleReverse,
+            self.AutoLandReverseThrust,
             self.GlidePitchTarget,
             self.RudderArmedTakeoffRequiresNeutralThrottle,
             self.MAV_CMD_DO_AUTOTUNE_ENABLE,
