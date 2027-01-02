@@ -88,12 +88,13 @@ void SplineCurve::set_origin_and_destination(const Vector3p &origin, const Vecto
     Vector3f spline_vel_unit;
     float spline_dt;
     float accel_max;
-    calc_dt_speed_max(0.0f, 0.0f, spline_dt, target_pos, spline_vel_unit, _origin_speed_max, accel_max);
+    // the speed at the origin is limited to one that can slow down to the speed at the destination, so the destination comes first
     if (_destination_vel.is_zero()) {
         _destination_speed_max = 0.0f;
     } else {
         calc_dt_speed_max(1.0f, 0.0f, spline_dt, target_pos, spline_vel_unit, _destination_speed_max, accel_max);
     }
+    calc_dt_speed_max(0.0f, 0.0f, spline_dt, target_pos, spline_vel_unit, _origin_speed_max, accel_max);
 }
 
 // move target location along track from origin to destination
