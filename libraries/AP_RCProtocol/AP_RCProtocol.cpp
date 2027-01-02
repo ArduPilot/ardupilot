@@ -244,8 +244,19 @@ void AP_RCProtocol::process_pulse_list(const uint32_t *widths, uint16_t n, bool 
 
 bool AP_RCProtocol::process_byte(uint8_t byte, uint32_t baudrate)
 {
+    return process_bytes(&byte, 1, baudrate);
+}
+
+/*
+  process count bytes read together from a UART at baudrate, giving them
+  to the detected protocol's backend, or to each enabled backend in turn
+  while searching. Returns true if a protocol is detected on bytes
+ */
+bool AP_RCProtocol::process_bytes(const uint8_t *bytes, uint16_t count, uint32_t baudrate)
+{
     uint32_t now = AP_HAL::millis();
-    bool searching = should_search(now);
+    // a block was read for the detected protocol, so only a single byte can start a search
+    const bool searching = count == 1 && should_search(now);
 
 #if AP_RC_CHANNEL_ENABLED
     rc_protocols_mask = rc().enabled_protocols();
@@ -263,12 +274,17 @@ bool AP_RCProtocol::process_byte(uint8_t byte, uint32_t baudrate)
 
     // first try current protocol
     if (_detected_protocol != AP_RCProtocol::NONE && !searching) {
-        backend[_detected_protocol]->process_byte(byte, baudrate);
+        backend[_detected_protocol]->process_bytes(bytes, count, baudrate);
         if (backend[_detected_protocol]->new_input()) {
             _new_input = true;
             _last_input_ms = now;
         }
         return true;
+    }
+
+    if (count > 1) {
+        // the protocol this block was read for has been disabled since
+        return false;
     }
 
     // otherwise scan all protocols
@@ -279,7 +295,7 @@ bool AP_RCProtocol::process_byte(uint8_t byte, uint32_t baudrate)
             }
             const uint32_t frame_count = backend[i]->get_rc_frame_count();
             const uint32_t input_count = backend[i]->get_rc_input_count();
-            backend[i]->process_byte(byte, baudrate);
+            backend[i]->process_bytes(bytes, count, baudrate);
             const uint32_t frame_count2 = backend[i]->get_rc_frame_count();
             if (frame_count2 > frame_count) {
                 if (requires_3_frames((rcprotocol_t)i) && frame_count2 < 3) {
@@ -391,11 +407,21 @@ void AP_RCProtocol::check_added_uart(void)
 
     uint32_t n = added.uart->available();
     n = MIN(n, 255U);
-    for (uint8_t i=0; i<n; i++) {
-        int16_t b = added.uart->read();
-        if (b >= 0) {
-            process_byte(uint8_t(b), current_baud);
+    // a block the size of the longest CRSF frame keeps the reads few and the RC thread's stack use small
+    uint8_t block[64];
+    // read a byte at a time while searching, then as many as the detected backend takes. This is
+    // decided before reading, as some backends time their replies from the bytes still unread in the UART
+    uint32_t read_len = 1;
+    if (!searching && _detected_protocol != AP_RCProtocol::NONE && protocol_enabled(_detected_protocol)) {
+        read_len = MIN(backend[_detected_protocol]->max_block_len(), sizeof(block));
+    }
+    while (n > 0) {
+        const ssize_t nread = added.uart->read(block, MIN(n, read_len));
+        if (nread <= 0) {
+            break;
         }
+        process_bytes(block, static_cast<uint16_t>(nread), current_baud);
+        n -= static_cast<uint32_t>(nread);
     }
     if (searching) {
         if (now - added.last_config_change_ms > 1000) {
