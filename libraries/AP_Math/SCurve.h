@@ -52,8 +52,8 @@ public:
     // initialise and clear the path
     void init();
 
-    // generate a trigonometric track in 3D space from origin to destination
-    // along a straight line, or a circular arc when arc_rad is not zero
+    // generate a trigonometric track in 3D space from origin to destination along a circular arc of angle arc_rad,
+    // or a straight line if the leg is vertical or arc_rad is within 1 degree of zero or a whole number of turns
     void calculate_track(const Vector3p &origin, const Vector3p &destination, float arc_rad,
                          float speed_xy, float speed_up, float speed_down,
                          float accel_xy, float accel_z, float accel_c,
@@ -114,7 +114,7 @@ public:
     // Am - maximum constant acceleration
     // Vm - maximum constant velocity
     // L - Length of the path
-    // Jm_out is the peak jerk used, lower than Jm when the change is too small for a full jerk pulse
+    // Jm_out is the peak jerk used, lower than Jm when Am, the speed change or L is too small for a full jerk pulse
     // tj_out, t2_out, t4_out, t6_out are the segment durations needed to achieve the kinematic path specified by the input variables
     // this is an internal function, static for test suite
     static void calculate_path(float Sm, float Jm, float V0, float Am, float Vm, float L, float &Jm_out, float &tj_out, float &t2_out, float &t4_out, float &t6_out);
