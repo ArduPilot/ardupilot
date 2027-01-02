@@ -1,0 +1,209 @@
+# hw definition file for processing by chibios_hwdef.py
+# Formosa Drone FC002AP-FPV
+
+# MCU class and specific type
+MCU STM32H7xx STM32H743xx
+
+# board ID. See Tools/AP_Bootloader/board_types.txt
+APJ_BOARD_ID AP_HW_FC002AP_FPV
+
+# USB setup
+USB_VENDOR 0x3909
+USB_PRODUCT 0x0006
+USB_STRING_MANUFACTURER "Gomax"
+USB_STRING_PRODUCT "FC-002-AP-FPV"
+
+# crystal frequency, setup to use external oscillator
+OSCILLATOR_HZ 8000000
+
+# mcu flash size
+FLASH_SIZE_KB 2048
+
+# ChibiOS system timer
+STM32_ST_USE_TIMER 12
+define CH_CFG_ST_RESOLUTION 16
+
+# leave 1 sectors free for bootloader
+FLASH_RESERVE_START_KB 128
+
+# use last 2 pages for flash storage
+# H743 has 16 pages of 128k each
+STORAGE_FLASH_PAGE 14
+define HAL_STORAGE_SIZE 32768
+
+#
+MCU_CLOCKRATE_MHZ 480
+# -------------------------------------------------------#
+# SWD
+PA13 JTMS-SWDIO SWD
+PA14 JTCK-SWCLK SWD
+# -------------------------------------------------------#
+# CAN1
+PD0 CAN1_RX CAN1
+PD1 CAN1_TX CAN1
+
+# CAN2
+#PB5 CAN2_RX CAN2
+#PB6 CAN2_TX CAN2
+# -------------------------------------------------------#
+# order of I2Cs
+I2C_ORDER I2C1 I2C2
+
+# I2C1 (external, GPS/compass connector J11)
+define STM32_I2C_USE_I2C1 TRUE
+PB7 I2C1_SDA I2C1
+PB6 I2C1_SCL I2C1
+
+# I2C2 (internal: MS5611 baro, LIS3MDL compass)
+PB10 I2C2_SCL I2C2
+PB11 I2C2_SDA I2C2
+
+# baro
+# MS5611 is on I2C2 (bus index 1)
+BARO MS5611 I2C:1:0x76
+BARO BMP581 SPI:baro
+# compass
+# also probe for external compasses
+define AP_COMPASS_PROBING_ENABLED 1
+# do not scan the internal bus, the onboard compass is declared below
+define AP_COMPASS_INTERNAL_BUS_PROBING_ENABLED 0
+# I2C2 (bus index 1) is internal
+define HAL_I2C_INTERNAL_MASK 2
+# onboard LIS3MDL on I2C2, SA1 pulled high -> address 0x1E.
+COMPASS LIS3MDL I2C:1:0x1E false ROTATION_ROLL_180_YAW_90
+# -------------------------------------------------------#
+# order of UARTs (and USB)
+SERIAL_ORDER OTG1 USART1 USART2 USART3 UART4 UART5 USART6 UART7 UART8
+
+# USB
+PA8 VBUS INPUT
+PA11 OTG_FS_DM OTG1
+PA12 OTG_FS_DP OTG1
+
+# USART1 (analog VTX connector J5, pads T1/X1)
+PA9  USART1_TX USART1
+PA10 USART1_RX USART1
+#define HAL_PARAM_DEFAULTS_SERIAL1_PROTOCOL 23
+
+# USART2 (TX: pad T2, RX: digital VTX connector J13 SBUS pin, pad X2)
+#PD3 USART2_CTS USART2
+#PD4 USART2_RTS USART2
+PD5 USART2_TX USART2
+PD6 USART2_RX USART2
+
+# USART3 (GPS connector J11, pads T3/X3)
+PD8  USART3_TX USART3
+PD9  USART3_RX USART3
+#PD11 USART3_CTS USART3
+#PD12 USART3_RTS USART3
+
+# UART4 (digital VTX connector J13, pads T4/X4)
+PB8 UART4_RX UART4
+PB9 UART4_TX UART4
+
+# UART5 (onboard OSD MCU STM32G431, pads T5/X5)
+PB12 UART5_RX UART5
+PB13 UART5_TX UART5
+# the onboard OSD processor uses MSP DisplayPort at 115200
+define DEFAULT_SERIAL5_PROTOCOL SerialProtocol_MSP_DisplayPort
+define DEFAULT_SERIAL5_BAUD 115
+define HAL_OSD_TYPE_DEFAULT 5
+
+# USART6 (connector J12, pads T6/X6)
+PC6 USART6_TX USART6
+PC7 USART6_RX USART6
+
+# UART7 (pads T7/X7)
+PE7 UART7_RX UART7
+PE8 UART7_TX UART7
+
+# UART8 (pads T8/X8)
+PE0 UART8_RX UART8
+PE1 UART8_TX UART8
+# -------------------------------------------------------#
+# SPI1 for Flash (W25Q128)
+PA4 FLASH_CS CS
+PA5 SPI1_SCK SPI1
+PA6 SPI1_MISO SPI1
+PD7 SPI1_MOSI SPI1
+
+# mark for using sd card
+#define HAL_INS_DEFAULT_AS_DATAFLASH 1
+#define HAL_LOGGING_DATAFLASH 1
+#define HAL_DATAFLASH_BLOCK_DRIVER 1
+
+# SPI2 for BMP581 baro
+PB4 BARO_CS CS
+PD3 SPI2_SCK SPI2
+PB14 SPI2_MISO SPI2
+PB15 SPI2_MOSI SPI2
+
+# SPI4 for ICM42688
+PE11 IMU_CS CS
+PE12 SPI4_SCK SPI4
+PE13 SPI4_MISO SPI4
+PE14 SPI4_MOSI SPI4
+
+# spi devices
+SPIDEV icm42688  SPI4 DEVID1 IMU_CS     MODE3 1*MHZ   16*MHZ
+SPIDEV dataflash SPI1 DEVID2 FLASH_CS   MODE3 32*MHZ  32*MHZ
+SPIDEV baro      SPI2 DEVID3 BARO_CS    MODE3 4*MHZ   4*MHZ
+
+# IMU
+IMU Invensensev3 SPI:icm42688 ROTATION_ROLL_180_YAW_90
+# -------------------------------------------------------#
+# motor
+PB0  TIM3_CH3  TIM3 PWM(1) GPIO(50)
+PB1  TIM3_CH4  TIM3 PWM(2) GPIO(51)
+PA0  TIM2_CH1  TIM2 PWM(3) GPIO(52)
+PA1  TIM2_CH2  TIM2 PWM(4) GPIO(53)
+PA2  TIM2_CH3  TIM2 PWM(5) GPIO(54)
+PA3  TIM2_CH4  TIM2 PWM(6) GPIO(55)
+PD12 TIM4_CH1  TIM4 PWM(7) GPIO(56)
+PD13 TIM4_CH2  TIM4 PWM(8) GPIO(57)
+PD14 TIM4_CH3  TIM4 PWM(9) GPIO(58)
+PD15 TIM4_CH4  TIM4 PWM(10) GPIO(59)
+
+# -------------------------------------------------------#
+PC0 BATT_VOLTAGE_SENS ADC1 SCALE(1)
+PC1 BATT_CURRENT_SENS ADC1 SCALE(1)
+# ADC2 pad
+PA7 ADC2_SENS ADC1 SCALE(1)
+
+# define default battery setup (note external current sensor required)
+define HAL_BATT_VOLT_PIN 10  //adc channel
+define HAL_BATT_CURR_PIN 11  //adc channel
+define HAL_BATT_VOLT_SCALE 11.0
+define HAL_BATT_CURR_SCALE 59.5
+define HAL_BATT_MONITOR_DEFAULT 4
+# -------------------------------------------------------#
+# blue LED
+PE3 LED0 OUTPUT LOW GPIO(90)
+define AP_NOTIFY_GPIO_LED_1_ENABLED 1
+define AP_NOTIFY_GPIO_LED_1_PIN 90
+
+# GPIO output (RELAY/AUX)
+PD10 RELAY1 OUTPUT GPIO(60) LOW
+PD11 RELAY2 OUTPUT GPIO(61) LOW
+PE6  RELAY3 OUTPUT GPIO(62) LOW
+# camera select for the video switch: LOW = CAM1, HIGH = CAM2
+PE5  CAM_SW OUTPUT GPIO(63) LOW
+
+# PWM output for buzzer
+#PA15 TIM2_CH1 TIM2 GPIO(77) ALARM
+
+# -------------------------------------------------------#
+# pins for SD card:
+PC8 SDMMC1_D0 SDMMC1
+PC9 SDMMC1_D1 SDMMC1
+PC10 SDMMC1_D2 SDMMC1
+PC11 SDMMC1_D3 SDMMC1
+PC12 SDMMC1_CK SDMMC1
+PD2  SDMMC1_CMD SDMMC1
+
+# Enable FAT filesystem support (needs a microSD defined via SDMMC).
+define HAL_OS_FATFS_IO 1
+
+# -------------------------------------------------------#
+DMA_PRIORITY SPI4* TIM3* TIM2* TIM4* SPI2* SPI1*
+
