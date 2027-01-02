@@ -38,7 +38,7 @@ void AP_Mount_MAVLink::send_target_message(uint32_t msgid, const char *pkt, uint
 {
     const int8_t target_rate_hz = _params.target_rate_hz.get();
     const uint32_t target_interval_ms =
-        1000U / constrain_int16(target_rate_hz, 1, 50);
+        1000U / constrain_int8(target_rate_hz, 1, 50);
     const uint32_t now_ms = AP_HAL::millis();
     if (_last_target_msgid == msgid &&
         memcmp(&_last_target, pkt, len) == 0 &&

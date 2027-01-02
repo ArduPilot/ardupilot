@@ -67,8 +67,8 @@ static float get_declination(float lat, float lon)
       stop one short of the end of the table.  At lat 90 or lon 180 the
       unconstrained index is the last entry and the +1 runs off the end
      */
-    const uint8_t latmin_index = constrain_int16((90 + latmin) / 5, 0, ARRAY_SIZE(dec_tbl) - 2);
-    const uint8_t lonmin_index = constrain_int16((180 + lonmin) / 5, 0, ARRAY_SIZE(dec_tbl[0]) - 2);
+    const uint8_t latmin_index = constrain_int16(int16_t((90 + latmin) / 5), 0, ARRAY_SIZE(dec_tbl) - 2);
+    const uint8_t lonmin_index = constrain_int16(int16_t((180 + lonmin) / 5), 0, ARRAY_SIZE(dec_tbl[0]) - 2);
 
     // take the corner position back from the index we are going to use,
     // so that the interpolation still lines up with the table when the

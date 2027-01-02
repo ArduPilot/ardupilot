@@ -43,7 +43,7 @@ void AP_RangeFinder_LightWareGRF::check_config(const MessageID &resp_cmd_id, con
     case ConfigStep::UPDATE_RATE:
         if (resp_cmd_id == MessageID::UPDATE_RATE && response_len >= 4) {
             const uint8_t response_update_rate = (uint8_t)UINT32_VALUE(response_buf[3], response_buf[2], response_buf[1], response_buf[0]);
-            const uint8_t expected = constrain_int16(update_rate, 1, GRF_MAX_RATE_HZ);
+            const uint8_t expected = constrain_int16(int16_t(update_rate.get()), 1, GRF_MAX_RATE_HZ);
             valid = (response_update_rate == expected);
         }
         break;
@@ -87,7 +87,7 @@ void AP_RangeFinder_LightWareGRF::configure_rangefinder()
 
     case ConfigStep::UPDATE_RATE: {
         // Cap to a sane ceiling so a misconfigured GRF_RATE doesn't go on the wire.
-        const uint8_t rate = constrain_int16(update_rate, 1, GRF_MAX_RATE_HZ);
+        const uint8_t rate = constrain_int16(int16_t(update_rate.get()), 1, GRF_MAX_RATE_HZ);
         const uint8_t payload[4] = {rate, 0, 0, 0};
         send_message((uint8_t)MessageID::UPDATE_RATE, true, payload, 4);
         break;

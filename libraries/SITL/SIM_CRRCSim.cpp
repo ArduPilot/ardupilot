@@ -63,10 +63,10 @@ void CRRCSim::send_servos_heli(const struct sitl_input &input)
 
     servo_packet pkt;
     pkt.roll_rate  = constrain_float(roll_rate, -0.5, 0.5);
-    pkt.pitch_rate = constrain_float(pitch_rate, -0.5, 0.5);
+    pkt.pitch_rate = constrain_double(pitch_rate, -0.5, 0.5);
     pkt.throttle   = constrain_float(rsc, 0, 1);
-    pkt.yaw_rate   = constrain_float(yaw_rate, -0.5, 0.5);
-    pkt.col_pitch  = constrain_float(col_pitch, -0.5, 0.5);
+    pkt.yaw_rate   = constrain_double(yaw_rate, -0.5, 0.5);
+    pkt.col_pitch  = constrain_double(col_pitch, -0.5, 0.5);
 
     sock.sendto(&pkt, sizeof(pkt), "127.0.0.1", 9002);
 }

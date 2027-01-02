@@ -205,7 +205,7 @@ void ModeAutoLand::update()
     case AutoLandStage::CLIMB:
         // Apply level roll limit in climb stage
         plane.roll_limit_cd = MIN(plane.roll_limit_cd, plane.g.level_roll_limit*100);
-        plane.nav_roll_cd = constrain_int16(plane.nav_roll_cd, -plane.roll_limit_cd, plane.roll_limit_cd);
+        plane.nav_roll_cd = constrain_int32(plane.nav_roll_cd, -plane.roll_limit_cd, plane.roll_limit_cd);
         break;
 
     case AutoLandStage::LOITER:

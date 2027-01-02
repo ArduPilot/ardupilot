@@ -764,7 +764,7 @@ bool AP_Mount_Siyi::send_zoom_mult(float zoom_mult)
 {
     // separate zoom_mult into integral and fractional parts
     float intpart;
-    uint8_t fracpart = (uint8_t)constrain_int16(modf(zoom_mult, &intpart) * 10, 0, UINT8_MAX);
+    uint8_t fracpart = (uint8_t)constrain_float(modf(zoom_mult, &intpart) * 10, 0, UINT8_MAX);
 
     // create and send 2 byte array
     const uint8_t zoom_mult_data[] {(uint8_t)(intpart), fracpart};
@@ -805,7 +805,7 @@ bool AP_Mount_Siyi::set_zoom(ZoomType zoom_type, float zoom_value)
     case ZoomType::PCT: {
         // absolute zoom
         float zoom_mult_max = get_zoom_mult_max();
-        if (is_positive(zoom_mult_max)) {
+        if (is_positive(zoom_mult_max) && !isnan(zoom_value)) {
             // convert zoom percentage (0~100) to target zoom multiple (e.g. 0~6x or 0~30x)
             const float zoom_mult = linear_interpolate(1, zoom_mult_max, zoom_value, 0, 100);
             if (send_zoom_mult(zoom_mult)) {

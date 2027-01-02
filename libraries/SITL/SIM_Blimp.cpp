@@ -402,7 +402,7 @@ void Blimp::update(const struct sitl_input &input)
   time_advance();
   update_mag_field_bf();
   // allow for changes in physics step
-  adjust_frame_time(constrain_float(sitl->loop_rate_hz, rate_hz-1, rate_hz+1));
+  adjust_frame_time(constrain_float(float(sitl->loop_rate_hz.get()), rate_hz-1, rate_hz+1));
 
   update_battery();
 }

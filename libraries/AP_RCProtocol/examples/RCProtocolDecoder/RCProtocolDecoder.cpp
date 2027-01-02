@@ -146,7 +146,7 @@ void loop()
             printf("%u: ", nchan);
             for (uint8_t j=0; j<nchan; j++) {
                 // normalize data for SITL
-                chan[j] = constrain_int16(chan[j], 1100, 1900);
+                chan[j] = constrain_uint16(chan[j], 1100, 1900);
                 printf("%04u ", chan[j]);
             }
             printf("\n");

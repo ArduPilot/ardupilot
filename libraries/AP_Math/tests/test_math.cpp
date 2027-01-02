@@ -314,60 +314,60 @@ TEST(MathTest, Constrain)
 {
     for (int i = 0; i < 1000; i++) {
         if (i < 250) {
-            EXPECT_EQ(250, constrain_float(i, 250, 500));
-            EXPECT_EQ(250, constrain_int16(i, 250, 500));
+            EXPECT_EQ(250, constrain_float(float(i), 250, 500));
+            EXPECT_EQ(250, constrain_int16(int16_t(i), 250, 500));
             EXPECT_EQ(250, constrain_int32(i, 250, 500));
-            EXPECT_EQ(250, constrain_int64(i, 250, 500));
+            EXPECT_EQ(250, constrain_int64(int64_t(i), 250, 500));
         } else if (i > 500) {
-            EXPECT_EQ(500, constrain_float(i, 250, 500));
-            EXPECT_EQ(500, constrain_int16(i, 250, 500));
+            EXPECT_EQ(500, constrain_float(float(i), 250, 500));
+            EXPECT_EQ(500, constrain_int16(int16_t(i), 250, 500));
             EXPECT_EQ(500, constrain_int32(i, 250, 500));
-            EXPECT_EQ(500, constrain_int64(i, 250, 500));
+            EXPECT_EQ(500, constrain_int64(int64_t(i), 250, 500));
         } else {
-            EXPECT_EQ(i, constrain_float(i, 250, 500));
-            EXPECT_EQ(i, constrain_int16(i, 250, 500));
+            EXPECT_EQ(i, constrain_float(float(i), 250, 500));
+            EXPECT_EQ(i, constrain_int16(int16_t(i), 250, 500));
             EXPECT_EQ(i, constrain_int32(i, 250, 500));
-            EXPECT_EQ(i, constrain_int64(i, 250, 500));
+            EXPECT_EQ(i, constrain_int64(int64_t(i), 250, 500));
         }
     }
 
     for (int i = 0; i <= 1000; i++) {
         int c = i - 1000;
         if (c < -250) {
-            EXPECT_EQ(-250, constrain_float(c, -250, -50));
-            EXPECT_EQ(-250, constrain_int16(c, -250, -50));
+            EXPECT_EQ(-250, constrain_float(float(c), -250, -50));
+            EXPECT_EQ(-250, constrain_int16(int16_t(c), -250, -50));
             EXPECT_EQ(-250, constrain_int32(c, -250, -50));
-            EXPECT_EQ(-250, constrain_int64(c, -250, -50));
+            EXPECT_EQ(-250, constrain_int64(int64_t(c), -250, -50));
         } else if(c > -50) {
-            EXPECT_EQ(-50, constrain_float(c, -250, -50));
-            EXPECT_EQ(-50, constrain_int16(c, -250, -50));
+            EXPECT_EQ(-50, constrain_float(float(c), -250, -50));
+            EXPECT_EQ(-50, constrain_int16(int16_t(c), -250, -50));
             EXPECT_EQ(-50, constrain_int32(c, -250, -50));
-            EXPECT_EQ(-50, constrain_int64(c, -250, -50));
+            EXPECT_EQ(-50, constrain_int64(int64_t(c), -250, -50));
         } else {
-            EXPECT_EQ(c, constrain_float(c, -250, -50));
-            EXPECT_EQ(c, constrain_int16(c, -250, -50));
+            EXPECT_EQ(c, constrain_float(float(c), -250, -50));
+            EXPECT_EQ(c, constrain_int16(int16_t(c), -250, -50));
             EXPECT_EQ(c, constrain_int32(c, -250, -50));
-            EXPECT_EQ(c, constrain_int64(c, -250, -50));
+            EXPECT_EQ(c, constrain_int64(int64_t(c), -250, -50));
         }
     }
 
     for (int i = 0; i <= 2000; i++) {
         int c = i - 1000;
         if (c < -250) {
-            EXPECT_EQ(-250, constrain_float(c, -250, 50));
-            EXPECT_EQ(-250, constrain_int16(c, -250, 50));
+            EXPECT_EQ(-250, constrain_float(float(c), -250, 50));
+            EXPECT_EQ(-250, constrain_int16(int16_t(c), -250, 50));
             EXPECT_EQ(-250, constrain_int32(c, -250, 50));
-            EXPECT_EQ(-250, constrain_int64(c, -250, 50));
+            EXPECT_EQ(-250, constrain_int64(int64_t(c), -250, 50));
         } else if(c > 50) {
-            EXPECT_EQ(50, constrain_float(c, -250, 50));
-            EXPECT_EQ(50, constrain_int16(c, -250, 50));
+            EXPECT_EQ(50, constrain_float(float(c), -250, 50));
+            EXPECT_EQ(50, constrain_int16(int16_t(c), -250, 50));
             EXPECT_EQ(50, constrain_int32(c, -250, 50));
-            EXPECT_EQ(50, constrain_int64(c, -250, 50));
+            EXPECT_EQ(50, constrain_int64(int64_t(c), -250, 50));
         } else {
-            EXPECT_EQ(c, constrain_float(c, -250, 50));
-            EXPECT_EQ(c, constrain_int16(c, -250, 50));
+            EXPECT_EQ(c, constrain_float(float(c), -250, 50));
+            EXPECT_EQ(c, constrain_int16(int16_t(c), -250, 50));
             EXPECT_EQ(c, constrain_int32(c, -250, 50));
-            EXPECT_EQ(c, constrain_int64(c, -250, 50));
+            EXPECT_EQ(c, constrain_int64(int64_t(c), -250, 50));
         }
     }
 
@@ -385,7 +385,7 @@ TEST(MathTest, Constrain)
     EXPECT_EQ(19.9f, constrain_value(19.8f, 19.9f, 20.1f));
 
     // test that constrain on 32 bit integer works correctly. Note the asymmetry
-    EXPECT_EQ(10,    constrain_int32( 0xFFFFFFFFU, 10U, 1200U));
+    EXPECT_EQ(10,    constrain_int32(int32_t(0xFFFFFFFFU), 10U, 1200U));
     EXPECT_EQ(1200U, constrain_uint32(0xFFFFFFFFU, 10U, 1200U));
 
 #if CONFIG_HAL_BOARD == HAL_BOARD_SITL && defined(HAL_DEBUG_BUILD)

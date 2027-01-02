@@ -913,7 +913,9 @@ void SRV_Channels::constrain_pwm(SRV_Channel::Function function)
     for (uint8_t i=0; i<NUM_SERVO_CHANNELS; i++) {
         SRV_Channel &c = channels[i];
         if (c.function == function) {
-            c.set_output_pwm(constrain_int16(c.output_pwm, c.servo_min, c.servo_max));
+            // int16_t is deliberate: a PWM of 32768 or more wraps negative and
+            // clamps to the low bound, as it did before constrain became type-safe
+            c.set_output_pwm(constrain_int16(int16_t(c.output_pwm), c.servo_min, c.servo_max));
         }
     }
 }

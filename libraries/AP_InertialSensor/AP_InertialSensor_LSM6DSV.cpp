@@ -533,8 +533,8 @@ uint16_t AP_InertialSensor_LSM6DSV::calculate_backend_rate(uint16_t base_rate_hz
     if (get_loop_rate_hz() > base_rate_hz * 2) {
         min_mult = 4;
     }
-    const uint8_t mult = constrain_int16(get_fast_sampling_rate(), min_mult, 8);
-    return constrain_int16(base_rate_hz * mult, base_rate_hz, 8000);
+    const uint8_t mult = constrain_int16(int16_t(get_fast_sampling_rate()), min_mult, 8);
+    return constrain_int16(int16_t(base_rate_hz * mult), base_rate_hz, 8000);
 }
 
 bool AP_InertialSensor_LSM6DSV::fifo_tag_supported_for_primary(const FifoTag tag)

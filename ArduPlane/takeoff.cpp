@@ -243,7 +243,7 @@ void Plane::takeoff_calc_pitch(void)
         // increase the robustness of hand launches, particularly
         // in cross-winds. If we start to roll over then we reduce
         // pitch demand until the roll recovers
-        float roll_error_rad = radians(constrain_float(fabsf(rollController.get_angle_error_deg()), 0.0, 90.0));
+        const float roll_error_rad = radians(constrain_float(fabsf(rollController.get_angle_error_deg()), 0.0, 90.0));
         float reduction = sq(cosf(roll_error_rad));
         nav_pitch_cd *= reduction;
 
