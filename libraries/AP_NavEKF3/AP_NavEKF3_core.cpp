@@ -1760,7 +1760,12 @@ void NavEKF3_core::CovariancePrediction(Vector3F *rotVarVecPtr)
     // growth by setting the predicted to the previous values
     // This prevent an ill conditioned matrix from occurring for long periods
     // without GPS
-    if ((P[7][7] + P[8][8]) > 1e4f) {
+#if HAL_WITH_EKF_DOUBLE
+    static constexpr ftype MAX_POS_VAR_SUM = 1.0e8;
+#else
+    static constexpr ftype MAX_POS_VAR_SUM = 1.0e4f;
+#endif
+    if ((P[7][7] + P[8][8]) > MAX_POS_VAR_SUM) {
         for (uint8_t i=7; i<=8; i++)
         {
             for (uint8_t j=0; j<=stateIndexLim; j++)
@@ -1917,7 +1922,12 @@ void NavEKF3_core::ConstrainVariances()
         }
     }
 
-    for (uint8_t i=7; i<=9; i++) Pmut[i][i] = constrain_ftype(P[i][i], POS_STATE_MIN_VARIANCE, 1.0e6); // NED position
+#if HAL_WITH_EKF_DOUBLE
+    static constexpr ftype POS_STATE_MAX_VARIANCE = 1.0e9;
+#else
+    static constexpr ftype POS_STATE_MAX_VARIANCE = 1.0e6f;
+#endif
+    for (uint8_t i=7; i<=9; i++) Pmut[i][i] = constrain_ftype(P[i][i], POS_STATE_MIN_VARIANCE, POS_STATE_MAX_VARIANCE); // NED position
 
     if (!inhibitDelAngBiasStates) {
         for (uint8_t i=10; i<=12; i++) Pmut[i][i] = constrain_ftype(P[i][i],0.0f,sq(0.175 * dtEkfAvg));
