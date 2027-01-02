@@ -68,6 +68,23 @@ from pysim import json_physics
 from pysim import util
 from pysim import vehicleinfo
 
+if sys.platform == 'darwin':
+    import ctypes
+
+    # <sys/proc_info.h> and <libproc.h>
+    PROC_PIDT_SHORTBSDINFO = 13
+    PROC_FLAG_TRACED = 2
+    proc_pidinfo = ctypes.CDLL(None).proc_pidinfo
+    proc_pidinfo.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int]
+
+    class ProcBsdShortInfo(ctypes.Structure):
+        _fields_ = [
+            ('ids_and_status', ctypes.c_uint32 * 4),
+            ('comm', ctypes.c_char * 16),
+            ('flags', ctypes.c_uint32),
+            ('credentials_and_reserved', ctypes.c_uint32 * 7),
+        ]
+
 
 # Enumeration convenience class for mavlink POSITION_TARGET_TYPEMASK
 class MAV_POS_TARGET_TYPE_MASK(enum.IntEnum):
@@ -4148,24 +4165,50 @@ class TestSuite(abc.ABC):
             finally:
                 physics.stop()
 
+    def sitl_under_debugger(self):
+        """Check on each pause as a debugger can attach or detach after startup."""
+        if self.gdb or self.gdbserver or self.lldb:
+            return True
+
+        if sys.platform.startswith('linux'):
+            try:
+                with open('/proc/%u/status' % self.sitl.pid, 'rb') as status:
+                    for line in status:
+                        if line.startswith(b'TracerPid:'):
+                            return line.split(b':', 1)[1].strip() != b'0'
+            except OSError:
+                pass
+        elif sys.platform == 'darwin':
+            info = ProcBsdShortInfo()
+            size = ctypes.sizeof(info)
+            if proc_pidinfo(self.sitl.pid, PROC_PIDT_SHORTBSDINFO, 0, ctypes.byref(info), size) == size:
+                return bool(info.flags & PROC_FLAG_TRACED)
+
+        # Preserve debugger behaviour if we cannot establish the tracing state.
+        return True
+
     def pause_SITL(self):
         '''temporarily stop the SITL process from running.  Note that
         simulation time will not move forward!'''
-        # self.progress("Pausing SITL")
-        if sys.platform == 'cygwin':
-            # Maintain original behaviour under cygwin as SIGTSTP has not been tested
-            self.sitl.kill(signal.SIGSTOP)
+        debugging = sys.platform != 'cygwin' and self.sitl_under_debugger()
+        # On macOS LLDB takes over as the parent, so pexpect.kill() cannot
+        # waitpid() the child. Skip both signals, even if LLDB detaches mid-drain.
+        self.skip_sitl_resume = sys.platform == 'darwin' and debugging
+        if self.skip_sitl_resume:
+            return
 
+        # pexpect creates an orphaned process group where SIGTSTP can be discarded.
+        if not debugging:
+            self.sitl.kill(signal.SIGSTOP)
         else:
-            # SIGTSTP can be ignored by GDB allowing easier debugging rather than having GDB break at every pause
-            # EG add:
+            # GDB can ignore these without interrupting the debugging session:
             # handle SIGTSTP nostop noprint pass
             # handle SIGCONT nostop noprint pass
             self.sitl.kill(signal.SIGTSTP)
 
     def unpause_SITL(self):
-        # self.progress("Unpausing SITL")
-        self.sitl.kill(signal.SIGCONT)
+        if not self.skip_sitl_resume:
+            self.sitl.kill(signal.SIGCONT)
 
     def stop_SITL(self):
         if self.sitl is None:
