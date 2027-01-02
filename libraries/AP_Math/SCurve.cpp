@@ -810,10 +810,11 @@ void SCurve::get_jerk_accel_vel_pos_at_time(float time_now, float &Jt_out, float
     uint8_t pnt = num_segs;
     float Jm, tj, T0, A0, V0, P0;
 
-    // find active segment at time_now
+    // find active segment at time_now, the first that ends after it
     for (uint8_t i = 0; i < num_segs; i++) {
-        if (time_now < segment[num_segs - 1 - i].end_time) {
-            pnt = num_segs - 1 - i;
+        if (time_now < segment[i].end_time) {
+            pnt = i;
+            break;
         }
     }
     if (pnt == 0) {
