@@ -2121,7 +2121,7 @@ bool AP_Arming::visodom_checks(bool display_failure) const
     }
 
 #if AP_AHRS_ENABLED
-    // a source set the vehicle is not flying on does not hold it on the ground
+    // a source set the vehicle cannot end up flying on does not hold it on the ground
     if (!AP::ahrs().active_backend_configured_to_use_extnav()) {
         return true;
     }
