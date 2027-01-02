@@ -21793,6 +21793,52 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         if len(in_frame):
             raise NotAchievedException("Origin logged before the end of the current frame: %s" % str(in_frame))
 
+    def ReplayOriginLateLog(self):
+        '''check Replay gives the EKFs their origin when logging starts after it was set'''
+        # with LOG_DISARMED=0 logging starts at arming, after the EKFs
+        # have their origin, so the log must still record the origin
+        # for the replayed EKFs to navigate on GPS
+        self.build_replay()
+        self.set_parameters({
+            "EK2_ENABLE": 1,
+            "LOG_REPLAY": 1,
+            "LOG_DISARMED": 0,
+            "LOG_DARM_RATEMAX": 0,
+            "LOG_FILE_RATEMAX": 0,
+            "LOG_FILE_BUFSIZE": 32767,
+        })
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.wait_sensor_state(mavutil.mavlink.MAV_SYS_STATUS_LOGGING, True, True, True)
+        log_filepath = self.current_onboard_log_filepath()
+        self.set_parameter("DISARM_DELAY", 0)
+        self.delay_sim_time(150, reason="replayed EKFs to align")
+        self.disarm_vehicle()
+        self.delay_sim_time(2, reason="log to be closed")
+
+        replay_log_filepath = self.run_replay(log_filepath)
+
+        # replayed cores are logged with 100 added to their index
+        horiz_pos_abs = 16  # NavFilterStatusBit.HORIZ_POS_ABS
+        dfreader = self.dfreader_for_path(replay_log_filepath)
+        seen = {}
+        while True:
+            m = dfreader.recv_match(type=['NKF4', 'XKF4'])
+            if m is None:
+                break
+            if m.C < 100:
+                continue
+            key = "%s[%u]" % (m.get_type(), m.C)
+            seen[key] = seen.get(key, False) or bool(m.SS & horiz_pos_abs)
+        self.progress("Replayed cores with an absolute position: %s" % str(seen))
+        for mtype in 'NKF4', 'XKF4':
+            if not any(k.startswith(mtype) for k in seen.keys()):
+                raise NotAchievedException("No replayed %s in %s" % (mtype, replay_log_filepath))
+        for (key, ok) in seen.items():
+            if not ok:
+                raise NotAchievedException("Replayed %s never had an absolute position" % key)
+
     def replay_setup(self):
         '''build the Replay tool and set the logging every replay test needs'''
         self.progress("Building Replay")
@@ -24341,6 +24387,8 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.BatteryInternalUseOnly,
             self.CommonOriginExternalAHRS,
             self.CommonOriginExternalAHRSReceives,
+            self.CommonOriginLateEKF,
+            self.CommonOriginAffinityLane,
             self.AHRSExternalNoAttitudeAirspeedIndex,
             self.TestTetherStuck,
             self.EK3_EXT_NAV_vel_without_vert,
@@ -26893,6 +26941,36 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             raise
         self.ftp_remove_file(script_path)
 
+    def BeaconOriginNotHome(self):
+        '''EKF3 offering a beacon system's origin must not move home'''
+        self.context_push()
+        # GPS stays EKF3's position source, with a fix from boot (the
+        # SITL GPS needs no probing); the beacon map origin is 0.0005
+        # degrees (about 55.6m) north of the vehicle:
+        self.set_parameters({
+            "GPS1_TYPE": 100,  # SITL
+            "BCN_TYPE": 10,  # SITL
+            "BCN_LATITUDE": SITL_START_LOCATION.lat + 0.0005,
+            "BCN_LONGITUDE": SITL_START_LOCATION.lng,
+            "BCN_ALT": SITL_START_LOCATION.get_alt_m(AltFrame.ABSOLUTE),
+            "BCN_ORIENT_YAW": 0,
+        })
+        self.context_collect('STATUSTEXT')
+        self.reboot_sitl(check_position=False)
+        self.wait_statustext("EKF3 IMU0 origin set", check_context=True, timeout=60)
+        self.delay_sim_time(5, reason="home to be set")
+        # the home set while disarmed; arming would move it to the
+        # vehicle again:
+        home = self.home_position_as_location()
+        truth = self.get_location('SIMSTATE')
+        error = self.get_distance(home, truth)
+        self.progress(f"home is {error:.2f}m from the vehicle")
+        if error > 2:
+            raise NotAchievedException(f"home is {error:.2f}m from the vehicle")
+
+        self.context_pop()
+        self.reboot_sitl()
+
     def CommonOrigin(self):
         """Test common origin between EKF2 and EKF3"""
         # start on EKF2
@@ -26944,6 +27022,12 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
                 ek2_origin.longitude != ek3_origin.longitude or
                 ek2_origin.altitude != ek3_origin.altitude):
             raise NotAchievedException("Did not get matching EK2 and EK3 origins")
+
+        # GPS_GLOBAL_ORIGIN is the AHRS's common origin whichever EKF
+        # is active, so also check EKF3 navigates from it: EKF3 sees the
+        # glitched GPS, so it is about 100m north of the common origin,
+        # where it would be at 0 from an origin of its own
+        self.assert_active_estimator_uses_origin(ek2_origin)
 
     def EKF2YawAt90Degrees(self):
         """EKF2 must still fuse yaw, and so take up GPS, facing exactly west"""
@@ -26997,6 +27081,8 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             'EAHRS_SENSORS': 0xD,        # GPS|BARO|COMPASS (exclude IMU)
             'AHRS_EKF_TYPE': 11,         # read the ExternalAHRS origin below
         })
+        # collect before the reboot so the start-up messages are caught
+        self.context_collect('STATUSTEXT')
         self.reboot_sitl()
 
         # The ExternalAHRS obtains an origin from its (un-glitched) GPS well
@@ -27015,16 +27101,31 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             raise NotAchievedException(
                 "ExternalAHRS origin too far from home (%.1fm) - glitched GPS won the race" % dist)
 
+        # let the EKFs pass their GPS checks, so they navigate on the
+        # glitched SITL GPS:
+        self.set_parameters({
+            'EK2_CHECK_SCALE': 100,
+            'EK3_CHECK_SCALE': 100,
+        })
+
         # each EKF must report the same origin: the common-origin code shared
         # the ExternalAHRS origin into them, so despite their own GPS being
         # glitched they hold the un-glitched ExternalAHRS origin
         for ekf_type, name in (3, "EKF3"), (2, "EKF2"):
+            self.wait_statustext("%s IMU0 is using GPS" % name, timeout=60, check_context=True)
             self.set_parameter('AHRS_EKF_TYPE', ekf_type)
+            self.wait_statustext("%s active" % name, timeout=60, check_context=True)
             ekf_origin = self.poll_message('GPS_GLOBAL_ORIGIN')
             if (ext_origin.latitude != ekf_origin.latitude or
                     ext_origin.longitude != ekf_origin.longitude or
                     ext_origin.altitude != ekf_origin.altitude):
                 raise NotAchievedException("%s did not adopt the ExternalAHRS origin" % name)
+            # GPS_GLOBAL_ORIGIN is the AHRS's common origin whichever
+            # EKF is active, so also check the EKF navigates from it:
+            # on the glitched GPS it is about 100m north of the
+            # ExternalAHRS origin, where it would be at 0 from an
+            # origin of its own
+            self.assert_active_estimator_uses_origin(ext_origin)
 
     def CommonOriginExternalAHRSReceives(self):
         '''ensure an EKF-established origin is shared into the ExternalAHRS'''
@@ -27080,6 +27181,82 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
                 saw_prearm = True
         if not saw_prearm:
             raise NotAchievedException("pre-arm checks did not run")
+
+    def assert_active_estimator_uses_origin(self, origin, max_error=5):
+        '''check the active estimator navigates from origin (a
+        GPS_GLOBAL_ORIGIN message).  GPS_GLOBAL_ORIGIN reports the
+        AHRS's common origin whichever estimator is active, so it can't
+        show which origin an EKF actually holds.  Instead, the active
+        estimator's position measured from origin must land on the GPS
+        fix: an EKF holding some other origin is off by the difference.'''
+        pos = self.poll_message('LOCAL_POSITION_NED')
+        gps = self.poll_message('GPS_RAW_INT')
+        origin_loc = Location.latlon_only(origin.latitude * 1e-7, origin.longitude * 1e-7)
+        estimated_loc = self.offset_location_ne(origin_loc, pos.x, pos.y)
+        gps_loc = Location.latlon_only(gps.lat * 1e-7, gps.lon * 1e-7)
+        error = self.get_distance(estimated_loc, gps_loc)
+        self.progress("Position from origin N=%.1f E=%.1f lands %.1fm from the GPS fix" % (pos.x, pos.y, error))
+        if error > max_error:
+            raise NotAchievedException(
+                "Active estimator is not navigating from the common origin (%.1fm off)" % error)
+
+    def CommonOriginLateEKF(self):
+        '''ensure an EKF which starts after the common origin is set still takes it'''
+        # EKF2 establishes the common origin while EKF3 is enabled but
+        # can not start, as it has no IMUs to run cores on, so it has no
+        # cores to take the origin.  EKF3 retries its start every update,
+        # so it starts once given an IMU, which is done here with the
+        # SITL GPS glitched about 100m: unless it is offered the common
+        # origin once it has started, it chooses its own glitched one.
+        self.set_parameters({
+            'EK2_ENABLE': 1,
+            'EK3_IMU_MASK': 0,
+        })
+        # collect before the reboot so the start-up messages are caught
+        self.context_collect('STATUSTEXT')
+        self.reboot_sitl()
+
+        self.wait_statustext("EKF2 IMU0 origin set", timeout=60, check_context=True)
+        self.wait_statustext("EKF2 IMU0 is using GPS", timeout=60, check_context=True)
+        # "AHRS: ... active" is only emitted when the active backend
+        # changes, so select EKF2 now rather than before the reboot:
+        self.set_parameter('AHRS_EKF_TYPE', 2)
+        self.wait_statustext("EKF2 active", timeout=60, check_context=True)
+        ek2_origin = self.poll_message('GPS_GLOBAL_ORIGIN')
+
+        self.set_parameters({
+            'SIM_GPS1_GLTCH_X': 0.001,  # about 100m
+            'EK3_IMU_MASK': 1,
+        })
+        self.wait_statustext("EKF3 IMU0 is using GPS", timeout=60, check_context=True)
+        self.set_parameter('AHRS_EKF_TYPE', 3)
+        self.wait_statustext("EKF3 active", timeout=60, check_context=True)
+
+        # EKF3 sees the glitched GPS, so from the common origin it is
+        # about 100m north; from an origin of its own it would be at 0:
+        self.progress("Common origin: %s" % str(ek2_origin))
+        self.assert_active_estimator_uses_origin(ek2_origin)
+
+    def CommonOriginAffinityLane(self):
+        '''check an EKF3 lane on a second GPS can establish the origin when the primary lane's GPS can not'''
+        # with GPS affinity the second lane uses the second GPS.  The
+        # first GPS has too few satellites for the primary lane to
+        # pass its GPS checks, so only the second lane can provide
+        # the origin; it must do so while the vehicle is disarmed,
+        # when the primary lane does not change
+        self.set_parameters({
+            "EK3_AFFINITY": 1,
+            "GPS2_TYPE": 1,
+            "SIM_GPS2_ENABLE": 1,
+            "SIM_GPS1_NUMSATS": 4,
+        })
+        self.context_collect('STATUSTEXT')
+        self.reboot_sitl()
+        self.wait_statustext("EKF3 IMU1 origin set", timeout=120, check_context=True)
+        origin = self.poll_message('GPS_GLOBAL_ORIGIN')
+        self.progress("Origin: %s" % str(origin))
+        if self.armed():
+            raise NotAchievedException("Expected to be disarmed")
 
     def AHRSExternalNoAttitudeAirspeedIndex(self):
         '''the External AHRS backend reports which airspeed sensor is in
@@ -31069,6 +31246,7 @@ gcs:send_text(6, 'VTX set')
             self.ReplayOpticalFlow,
             self.ReplayShortMessage,
             self.ReplayOriginFrame,
+            self.ReplayOriginLateLog,
             self.GroundEffectCompensation_touchDownExpected,
             self.GroundEffectCompensation_takeOffExpected,
             self.RTLStoppingDistanceSpeed,
@@ -31225,6 +31403,7 @@ gcs:send_text(6, 'VTX set')
             self.GuidedWeatherVane,
             self.LoggingFormat,
             self.CommonOrigin,
+            self.BeaconOriginNotHome,
             self.EKF2YawAt90Degrees,
             self.RC_OPTIONS_1_FS_THR_ENABLE_0,
             self.CompassLearnCopyFromEKFAffinity,

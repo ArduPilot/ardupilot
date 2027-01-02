@@ -43,7 +43,7 @@ bool AP_AHRS_NavEKF2::start()
     return EKF2.InitialiseFilter();
 }
 
-void AP_AHRS_NavEKF2::update()
+void AP_AHRS_NavEKF2::update(const Inputs &inputs)
 {
     if (!started) {
         started = start();
@@ -51,7 +51,20 @@ void AP_AHRS_NavEKF2::update()
     if (!started) {
         return;
     }
+
+    // EKF2 doesn't choose its own origin.  Give it the common origin
+    // before it runs, and again afterwards so that a core it resets
+    // while running has the origin again before its results are read;
+    // it ignores the origin when it already has it:
+    if (inputs.origin_ok) {
+        EKF2.setOriginLLH(inputs.origin);
+    }
+
     EKF2.UpdateFilter();
+
+    if (inputs.origin_ok) {
+        EKF2.setOriginLLH(inputs.origin);
+    }
 
     // check the current primary core; if it has changed then assume
     // our attitude is reset:
@@ -155,13 +168,15 @@ void AP_AHRS_NavEKF2::get_results(AP_AHRS_Backend::Estimates &results)
     results.location_valid = EKF2.getLLH(results.location);
 
     // origin-relative functions
-    results.provides_common_origin = true;
 
     // origin-relative position:
     results.position_NE_valid = EKF2.getPosNE(results.position_NE);
     results.position_NE_reset_count = position_NE_reset_tracker.count();
 
     results.position_D_valid = EKF2.getPosD(results.position_D);
+
+    // before it has an origin EKF2 offers one:
+    results.offered_origin_valid = EKF2.getOriginCandidate(results.offered_origin);
     results.position_D_reset_count = position_D_reset_tracker.count();
 
     results.hagl_valid = EKF2.getHAGL(results.hagl);

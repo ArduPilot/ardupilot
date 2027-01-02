@@ -186,7 +186,11 @@ public:
         /*
          * origin-relative functions
          */
-        bool provides_common_origin;
+        // the origin this backend offers, i.e. the point where its
+        // position is zero, if it can establish the common origin.  A
+        // backend with no origin yet offers the one it would choose:
+        Location offered_origin;
+        bool offered_origin_valid;
 
         // origin-relative position:
         Vector2p position_NE;
@@ -289,8 +293,17 @@ public:
         float hagl;
     };
 
+    // what AP_AHRS gives every backend's update(), as Estimates is
+    // what each backend gives back:
+    struct Inputs {
+        // the origin of the navigation frame, once AP_AHRS has one.
+        // Backends report origin-relative positions against it:
+        Location origin;
+        bool origin_ok;
+    };
+
     // Methods
-    virtual void update() = 0;
+    virtual void update(const Inputs &inputs) = 0;
 
     virtual void get_results(Estimates &results) = 0;
 
@@ -344,11 +357,6 @@ public:
     // get apparent to true airspeed ratio
     static float get_EAS2TAS(void);
     static float get_TAS2EAS(void) { return 1.0/get_EAS2TAS(); }
-
-    virtual bool set_origin(const Location &loc) {
-        return false;
-    }
-    virtual bool get_origin(Location &ret) const = 0;
 
     // return true if we will use compass for yaw
     virtual bool use_compass(void) = 0;
