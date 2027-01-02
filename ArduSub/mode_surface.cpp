@@ -31,6 +31,9 @@ void ModeSurface::run()
         return;
     }
 
+    // set desired spool state to throttle unlimited
+    motors.set_desired_spool_state(AP_Motors::DesiredSpoolState::THROTTLE_UNLIMITED);
+
     // If no barometer is available, use the surface_nobaro_thrust parameter to set the throttle output
     if (nobaro_mode) {
         float thrust_output = 0.5f + g2.surface_nobaro_thrust * 0.005f; // map -100, 100 to 0, 1
