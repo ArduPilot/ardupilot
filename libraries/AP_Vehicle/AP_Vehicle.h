@@ -460,7 +460,7 @@ protected:
     AP_OpenDroneID opendroneid;
 #endif
 
-#if HAL_MSP_ENABLED
+#if AP_MSP_TELEM_ENABLED
     AP_MSP msp;
 #endif
 

@@ -43,7 +43,7 @@
 
 #include "AP_MSP_Telem_Backend.h"
 
-#if HAL_MSP_ENABLED
+#if AP_MSP_TELEM_ENABLED
 
 class AP_MSP_Telem_DJI : public AP_MSP_Telem_Backend
 {
@@ -76,4 +76,4 @@ public:
     };
 };
 
-#endif //HAL_MSP_ENABLED
+#endif //AP_MSP_TELEM_ENABLED

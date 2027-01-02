@@ -409,6 +409,10 @@
 #ifndef HAL_MSP_ENABLED
 #define HAL_MSP_ENABLED AP_PERIPH_MSP_ENABLED
 #endif
+// AP_Periph sends MSP sensor packets itself, it doesn't use the telemetry backends:
+#ifndef AP_MSP_TELEM_ENABLED
+#define AP_MSP_TELEM_ENABLED 0
+#endif
 #ifndef AP_RELAY_ENABLED
 #define AP_RELAY_ENABLED AP_PERIPH_RELAY_ENABLED
 #endif

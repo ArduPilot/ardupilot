@@ -18,7 +18,7 @@
 
 #include "AP_MSP_config.h"
 
-#if HAL_MSP_ENABLED
+#if AP_MSP_TELEM_ENABLED
 
 #include <AP_RCTelemetry/AP_RCTelemetry.h>
 #include <AP_SerialManager/AP_SerialManager.h>
@@ -283,4 +283,4 @@ private:
 #endif  // AP_MSP_VIDEOTX_ENABLED
 };
 
-#endif  //HAL_MSP_ENABLED
+#endif  //AP_MSP_TELEM_ENABLED
