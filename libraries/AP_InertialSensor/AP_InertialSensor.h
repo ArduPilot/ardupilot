@@ -544,6 +544,9 @@ private:
     // look up the backend that owns the given gyro instance, or nullptr
     const AP_InertialSensor_Backend *_find_gyro_backend(uint8_t instance) const;
 
+    // look up the backend that owns the given accel instance, or nullptr
+    const AP_InertialSensor_Backend *_find_accel_backend(uint8_t instance) const;
+
     // backend objects
     AP_InertialSensor_Backend *_backends[INS_MAX_BACKENDS];
 
