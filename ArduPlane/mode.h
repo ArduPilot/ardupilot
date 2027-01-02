@@ -208,8 +208,38 @@ protected:
     AC_Loiter*& loiter_nav;
     QuadPlane& quadplane;
     QuadPlane::PosControlState &poscontrol;
+
+    // set nav_roll and nav_pitch from pilot input for VTOL modes
+    void set_vtol_roll_pitch_from_pilot();
+
+    // VTOL hover controller, used by QHover and by QLoiter and QLand for attitude recovery
+    void vtol_hover_run();
+
+    // VTOL loiter horizontal controller, used by QLoiter and QLand
+    void vtol_loiter_init();
+    void vtol_loiter_run_horizontal();
+
+    // run the attitude controller with nav_roll_cd, nav_pitch_cd and pilot yaw rate
+    void vtol_run_attitude_pilot_yaw();
+
+    // run the fixed wing controllers if a tailsitter is in the FW pull up phase of a VTOL transition
+    // returns true if the fixed wing controllers were run, the calling mode should then return
+    bool vtol_tailsitter_transition_run();
+
+    // stabilize roll and pitch with the fixed wing surfaces and center the rudder
+    void vtol_stabilize_fixed_wing();
+
+    // set motors to ground idle with the attitude and vertical controllers relaxed
+    void vtol_ground_idle();
 #endif
     AP_AHRS& ahrs;
+
+private:
+
+#if HAL_QUADPLANE_ENABLED
+    void set_vtol_tailsitter_roll_pitch(const float roll_input, const float pitch_input);
+    void set_vtol_limited_roll_pitch(const float roll_input, const float pitch_input);
+#endif
 };
 
 
@@ -776,9 +806,6 @@ public:
 protected:
 private:
 
-    void set_tailsitter_roll_pitch(const float roll_input, const float pitch_input);
-    void set_limited_roll_pitch(const float roll_input, const float pitch_input);
-
 };
 
 class ModeQHover : public Mode
@@ -812,10 +839,6 @@ protected:
 
 class ModeQLoiter : public Mode
 {
-friend class QuadPlane;
-friend class ModeQLand;
-friend class Plane;
-
 public:
 
     Number mode_number() const override { return Number::QLOITER; }
@@ -838,7 +861,6 @@ public:
 protected:
 
     bool _enter() override;
-    uint32_t last_target_loc_set_ms;
 
 #if AP_QUICKTUNE_ENABLED
     bool supports_quicktune() const override { return true; }
@@ -863,6 +885,11 @@ protected:
 
     bool _enter() override;
     bool _pre_arm_checks(size_t buflen, char *buffer) const override { return false; }
+
+private:
+
+    // set the vertical target for the landing descent and check for landing complete
+    void run_land_descent();
 };
 
 class ModeQRTL : public Mode

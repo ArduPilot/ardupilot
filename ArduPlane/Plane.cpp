@@ -972,7 +972,7 @@ bool Plane::update_target_location(const Location &old_loc, const Location &new_
 
 #if HAL_QUADPLANE_ENABLED
     if (control_mode == &mode_qland || control_mode == &mode_qloiter) {
-        mode_qloiter.last_target_loc_set_ms = AP_HAL::millis();
+        quadplane.poscontrol.last_target_loc_set_ms = AP_HAL::millis();
     }
 #endif
 

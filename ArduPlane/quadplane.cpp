@@ -1048,6 +1048,14 @@ void QuadPlane::run_z_controller(void)
     pos_control->D_update_controller();
 }
 
+// initialise the vertical speed and acceleration limits from the pilot limits
+void QuadPlane::init_pilot_vertical_limits()
+{
+    // All limits must be positive
+    pos_control->D_set_max_speed_accel_m(get_pilot_velocity_z_max_dn_m(), pilot_speed_z_max_up_ms, pilot_accel_z_mss);
+    pos_control->D_set_correction_speed_accel_m(get_pilot_velocity_z_max_dn_m(), pilot_speed_z_max_up_ms, pilot_accel_z_mss);
+}
+
 void QuadPlane::relax_attitude_control()
 {
     // disable roll and yaw control for vectored tailsitters
@@ -3122,9 +3130,7 @@ void QuadPlane::setup_target_position(void)
     poscontrol.target_ned_m.z = -(plane.next_WP_loc.alt - origin.alt) * 0.01;
 
     // set vertical speed and acceleration limits
-    // All limits must be positive
-    pos_control->D_set_max_speed_accel_m(get_pilot_velocity_z_max_dn_m(), pilot_speed_z_max_up_ms, pilot_accel_z_mss);
-    pos_control->D_set_correction_speed_accel_m(get_pilot_velocity_z_max_dn_m(), pilot_speed_z_max_up_ms, pilot_accel_z_mss);
+    init_pilot_vertical_limits();
 }
 
 /*
@@ -3425,9 +3431,7 @@ bool QuadPlane::do_vtol_takeoff(const AP_Mission::Mission_Command& cmd)
     throttle_wait = false;
 
     // set vertical speed and acceleration limits
-    // All limits must be positive
-    pos_control->D_set_max_speed_accel_m(get_pilot_velocity_z_max_dn_m(), pilot_speed_z_max_up_ms, pilot_accel_z_mss);
-    pos_control->D_set_correction_speed_accel_m(get_pilot_velocity_z_max_dn_m(), pilot_speed_z_max_up_ms, pilot_accel_z_mss);
+    init_pilot_vertical_limits();
 
     // initialise the vertical position controller
     pos_control->D_init_controller();

@@ -243,6 +243,9 @@ private:
     // set climb rate in position controller
     void set_climb_rate_ms(float target_climb_rate_ms);
 
+    // initialise the vertical speed and acceleration limits from the pilot limits
+    void init_pilot_vertical_limits();
+
     // get pilot desired yaw rate in cd/s
     float get_pilot_input_yaw_rate_cds(void) const;
 
@@ -521,6 +524,7 @@ private:
         bool done_accel_init;
         Vector2f velocity_match_ms;
         uint32_t last_velocity_match_ms;
+        uint32_t last_target_loc_set_ms;
         float target_speed_ms;
         float target_accel_mss;
         uint16_t ahrs_position_NE_reset_count;
