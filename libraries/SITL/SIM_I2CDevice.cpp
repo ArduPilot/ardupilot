@@ -242,7 +242,7 @@ void SITL::I2CRegisters_ConfigurableLength::set_register(uint8_t reg, uint8_t va
     if (reg_data_len[reg] != 1) {
         AP_HAL::panic("Invalid set_register len");
     }
-    reg_data[reg] = value << 24;
+    reg_data[reg] = value;
 }
 
 void SITL::I2CRegisters_ConfigurableLength::set_register(uint8_t reg, int8_t value)
@@ -254,7 +254,7 @@ void SITL::I2CRegisters_ConfigurableLength::set_register(uint8_t reg, int8_t val
     if (reg_data_len[reg] != 1) {
         AP_HAL::panic("Invalid set_register len");
     }
-    reg_data[reg] = value << 24;
+    reg_data[reg] = value;
 }
 
 int SITL::I2CRegisters_ConfigurableLength::rdwr(I2C::i2c_rdwr_ioctl_data *&data)
@@ -277,7 +277,7 @@ int SITL::I2CRegisters_ConfigurableLength::rdwr(I2C::i2c_rdwr_ioctl_data *&data)
         }
         const uint32_t register_value = reg_data[reg_addr];
         if (data->msgs[1].len == 1) {
-            data->msgs[1].buf[0] = register_value >> 24;
+            data->msgs[1].buf[0] = register_value & 0xff;
         } else if (data->msgs[1].len == 2) {
             const uint16_t v = htobe16(register_value & 0xffff);
             memcpy(&(data->msgs[1].buf[0]), &v, 2);
