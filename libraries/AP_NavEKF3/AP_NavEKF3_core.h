@@ -929,6 +929,9 @@ private:
     // return true if the filter to be ready to use external nav data
     bool readyToUseExtNav(void) const;
 
+    // return true if the filter is ready to use external nav velocity without a horizontal position source
+    bool readyToUseExtNavVel(void) const;
+
 #if EK3_FEATURE_OPTFLOW_FUSION
     // determine when to perform fusion of optical flow measurements
     void SelectFlowFusion();
