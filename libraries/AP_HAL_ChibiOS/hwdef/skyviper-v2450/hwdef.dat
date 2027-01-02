@@ -386,4 +386,9 @@ define AP_MISSION_NAV_PAYLOAD_PLACE_ENABLED 0
 # drive the LEDs); this also stops RCO2 (outputs 15-18) logging zeroes
 define NUM_SERVO_CHANNELS 8
 
+# do not act on safety commands - parachute release, flight termination
+# - which were addressed at some other component; this vehicle has no
+# parachute and should only terminate when told to directly:
+define AP_MAVLINK_COMMANDS_FOR_OTHER_COMPONENTS_ENABLED 0
+
 AUTOBUILD_TARGETS Copter
