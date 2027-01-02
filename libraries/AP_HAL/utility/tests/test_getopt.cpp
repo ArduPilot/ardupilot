@@ -125,6 +125,15 @@ TEST(GetOptLong, UnknownLongOption)
     EXPECT_EQ(gopt.optind, 2);
 }
 
+TEST(GetOptLong, UnknownLongOptionClearsOptopt)
+{
+    // optopt must not keep the character of an earlier short option
+    MAKE_ARGS("-h", "--bogus");
+    EXPECT_EQ(gopt.getoption(), 'h');
+    EXPECT_EQ(gopt.getoption(), GetOptLong::BADCH);
+    EXPECT_EQ(gopt.optopt, 0);
+}
+
 TEST(GetOptLong, LongOptionMissingArg)
 {
     MAKE_ARGS("--level");
@@ -151,6 +160,42 @@ TEST(GetOptLong, NonOptionStopsParsing)
     MAKE_ARGS("foo", "-h");
     EXPECT_EQ(gopt.getoption(), -1);
     EXPECT_EQ(gopt.optind, 1);
+}
+
+TEST(GetOptLong, LoneDashIsError)
+{
+    // no ArduPilot program reads stdin, so a lone "-" is rejected
+    // rather than silently stopping option parsing
+    MAKE_ARGS("-", "-h");
+    EXPECT_EQ(gopt.getoption(), GetOptLong::BADCH);
+    EXPECT_EQ(gopt.optopt, '-');
+    EXPECT_EQ(gopt.optind, 2);
+}
+
+TEST(GetOptLong, LoneDashAfterOption)
+{
+    MAKE_ARGS("-h", "-");
+    EXPECT_EQ(gopt.getoption(), 'h');
+    EXPECT_EQ(gopt.getoption(), GetOptLong::BADCH);
+    EXPECT_EQ(gopt.optind, 3);
+}
+
+TEST(GetOptLong, ColonIsNotAnOption)
+{
+    MAKE_ARGS("-:");
+    EXPECT_EQ(gopt.getoption(), GetOptLong::BADCH);
+    EXPECT_EQ(gopt.optopt, ':');
+    EXPECT_EQ(gopt.optind, 2);
+}
+
+TEST(GetOptLong, ColonIsNotAnOptionColonOptstring)
+{
+    // with a leading ':' in optstring, "-:" used to return ':', which
+    // is the same value as BADARG
+    const char *argv[] { "prog", "-:" };
+    GetOptLong gopt(ARRAY_SIZE(argv), (char* const*)argv, ":hL:", longopts);
+    EXPECT_EQ(gopt.getoption(), GetOptLong::BADCH);
+    EXPECT_EQ(gopt.optopt, ':');
 }
 
 TEST(GetOptLong, MixedOptions)

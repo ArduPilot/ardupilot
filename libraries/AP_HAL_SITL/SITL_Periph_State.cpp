@@ -68,6 +68,8 @@ void SITL_State::init(int argc, char * const argv[]) {
 
     GetOptLong gopt(argc, argv, "hI:M",
                     options);
+    // report which argument was wrong before printing usage
+    gopt.opterr = 1;
 
     while((opt = gopt.getoption()) != -1) {
         switch (opt) {

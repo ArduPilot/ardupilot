@@ -372,8 +372,10 @@ void HAL_Linux::run(int argc, char* const argv[], Callbacks* callbacks) const
         {0, false, 0, 0}
     };
 
-    GetOptLong gopt(argc, argv, "A:B:C:D:E:F:G:H:I:J:l:t:s:he:Sc:",
+    GetOptLong gopt(argc, argv, "A:B:C:D:E:F:G:H:I:J:l:t:s:hc:",
                     options);
+    // the parser reports which argument was wrong
+    gopt.opterr = 1;
 
     /*
       parse command line options
@@ -436,7 +438,7 @@ void HAL_Linux::run(int argc, char* const argv[], Callbacks* callbacks) const
             _usage();
             exit(0);
         default:
-            printf("Unknown option '%c'\n", (char)opt);
+            // GetOptLong has already printed the error
             exit(1);
         }
     }
