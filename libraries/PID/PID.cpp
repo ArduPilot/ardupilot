@@ -6,6 +6,7 @@
 #include "PID.h"
 #include <AP_HAL/AP_HAL.h>
 #include <AP_Math/AP_Math.h>
+#include <AP_Logger/AP_Logger.h>
 
 extern const AP_HAL::HAL& hal;
 
@@ -106,6 +107,13 @@ float PID::get_pid(float error, float scaler)
     }
 
     _pid_info.target = output;
+
+#if HAL_LOGGING_ENABLED
+    // pre-filter values are not available from this controller
+    _pid_info.target_raw = AP_Logger::quiet_nanf();
+    _pid_info.error_raw = AP_Logger::quiet_nanf();
+#endif
+
     return output;
 }
 

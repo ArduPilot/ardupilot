@@ -273,8 +273,10 @@ const struct LogStructure Blimp::log_structure[] = {
     // @LoggerMessage: PIDD,PIVN,PIVE,PIVD,PIVY
     // @Description: Proportional/Integral/Derivative gain values
     // @Field: TimeUS: Time since system startup
+    // @Field: TarRaw: desired value before target filtering, NaN if not available
     // @Field: Tar: desired value
     // @Field: Act: achieved value
+    // @Field: ErrRaw: error between target and achieved before error filtering, NaN if not available
     // @Field: Err: error between target and achieved
     // @Field: P: proportional part of PID
     // @Field: I: integral part of PID

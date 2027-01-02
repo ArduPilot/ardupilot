@@ -20,6 +20,7 @@
 #include <AP_AHRS/AP_AHRS.h>
 #include <AP_Math/AP_Math.h>
 #include <AP_HAL/AP_HAL.h>
+#include <AP_Logger/AP_Logger.h>
 #include "AP_SteerController.h"
 
 extern const AP_HAL::HAL& hal;
@@ -143,6 +144,12 @@ int32_t AP_SteerController::get_steering_out_rate(float desired_rate)
     float scaler = 1.0f / speed;
 
     _pid_info.target = desired_rate;
+
+#if HAL_LOGGING_ENABLED
+    // pre-filter values are not available from this controller
+    _pid_info.target_raw = AP_Logger::quiet_nanf();
+    _pid_info.error_raw = AP_Logger::quiet_nanf();
+#endif
 
 	// Calculate the steering rate error (deg/sec) and apply gain scaler
     // We do this in earth frame to allow for rover leaning over in hard corners

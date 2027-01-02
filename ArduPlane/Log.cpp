@@ -483,8 +483,10 @@ const struct LogStructure Plane::log_structure[] = {
 // @LoggerMessage: PIQA
 // @Description: QuadPlane Proportional/Integral/Derivative gain values for vertical acceleration
 // @Field: TimeUS: Time since system startup
+// @Field: TarRaw: desired value before target filtering, NaN if not available
 // @Field: Tar: desired value
 // @Field: Act: achieved value
+// @Field: ErrRaw: error between target and achieved before error filtering, NaN if not available
 // @Field: Err: error between target and achieved
 // @Field: P: proportional part of PID
 // @Field: I: integral part of PID
@@ -531,8 +533,10 @@ const struct LogStructure Plane::log_structure[] = {
 // @LoggerMessage: PIDG
 // @Description: Plane Proportional/Integral/Derivative gain values for Heading when using COMMAND_INT control.
 // @Field: TimeUS: Time since system startup
+// @Field: TarRaw: desired value before target filtering, NaN if not available
 // @Field: Tar: desired value
 // @Field: Act: achieved value
+// @Field: ErrRaw: error between target and achieved before error filtering, NaN if not available
 // @Field: Err: error between target and achieved
 // @Field: P: proportional part of PID
 // @Field: I: integral part of PID

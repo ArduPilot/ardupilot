@@ -23,6 +23,7 @@
 #include <GCS_MAVLink/GCS.h>
 #include <AP_Scheduler/AP_Scheduler.h>
 #include <AP_InertialSensor/AP_InertialSensor.h>
+#include <AP_Logger/AP_Logger.h>
 
 extern const AP_HAL::HAL& hal;
 
@@ -264,6 +265,12 @@ int32_t AP_YawController::get_servo_out(float scaler, bool disable_integrator)
         _integrator = 0;
     }
 
+#if HAL_LOGGING_ENABLED
+    // pre-filter values are not available from this controller
+    _pid_info.target_raw = AP_Logger::quiet_nanf();
+    _pid_info.error_raw = AP_Logger::quiet_nanf();
+#endif
+
     if (_K_D < 0.0001f) {
         // yaw damping is disabled, and the integrator is scaled by damping, so return 0
         return 0;
@@ -350,6 +357,7 @@ float AP_YawController::get_rate_out(float desired_rate, float scaler, bool disa
     pinfo.limit = limit_I;
 
     // fix the logged target and actual values to not have the scalers applied
+    pinfo.target_raw = desired_rate;
     pinfo.target = desired_rate;
     pinfo.actual = degrees(rate_z);
 

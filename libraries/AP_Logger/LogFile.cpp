@@ -491,8 +491,10 @@ void AP_Logger::Write_PID(uint8_t msg_type, const AP_PIDInfo &info)
     const struct log_PID pkt{
         LOG_PACKET_HEADER_INIT(msg_type),
         time_us         : AP_HAL::micros64(),
+        target_raw      : info.target_raw,
         target          : info.target,
         actual          : info.actual,
+        error_raw       : info.error_raw,
         error           : info.error,
         P               : info.P,
         I               : info.I,
