@@ -1485,7 +1485,8 @@ void AP_OSD_Screen::draw_bat_volt(uint8_t instance, VoltageType type, uint8_t x,
            backend->write(x,y, false, "%c---%c", SYMBOL(SYM_BATT_FULL) + p, SYMBOL(SYM_VOLT));
            return;
        } else {  // use autodetected cell count
-            v = v /  (uint8_t)(osd->max_battery_voltage * 0.2381 + 1);
+            // use 4.35V per cell, as AP_MSP does, because a fully charged cell can read a little over 4.2V
+            v = v / (uint8_t)(osd->max_battery_voltage / 4.35f + 1);
        }
        break;
     }
