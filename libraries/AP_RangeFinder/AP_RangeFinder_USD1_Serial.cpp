@@ -119,46 +119,45 @@ bool AP_RangeFinder_USD1_Serial::get_reading(float &reading_m)
     // read any available lines from the USD1_Serial
     float sum = 0;
     uint16_t count = 0;
-    bool hdr_found = false;
+
+    // V0 firmware uses 3-byte frames, while newer firmware uses 6-byte frames.
+    const uint8_t frame_len = (_version == 0 && _header != USD1_HDR) ? 3 : static_cast<uint8_t>(sizeof(_linebuf));
 
     for (auto i=0; i<8192; i++) {
         uint8_t c;
         if (!uart->read(c)) {
             break;
         }
-        if ((c == _header) && !hdr_found) {
-            // located header byte
-            _linebuf_len = 0;
-            hdr_found   = true;
+
+        // Wait for the frame header before collecting data.
+        if (_linebuf_len == 0) {
+            if (c == _header) {
+                _linebuf[0] = c;
+                _linebuf_len = 1;
+            }
+            continue;
         }
-        // decode index information
-        if (hdr_found) {
-            _linebuf[_linebuf_len++] = c;
 
-            if ((_linebuf_len < (sizeof(_linebuf)/sizeof(_linebuf[0]))) ||
-                (_version == 0 && _linebuf_len < 3)) {
-                /* don't process _linebuf until we've collected six bytes of data
-                 * (or 3 bytes for Version 0 firmware)
-                 */
-                continue;
-            } else {
-                if (_version == 0 && _header != USD1_HDR) {
-                    // parse data for Firmware Version #0
-                    sum += (_linebuf[2]&0x7F)*128 + (_linebuf[1]&0x7F);
-                    count++;
-                } else {
-                    // evaluate checksum
-                    if (((_linebuf[1] + _linebuf[2] + _linebuf[3] + _linebuf[4]) & 0xFF) == _linebuf[5]) {
-                        // if checksum passed, parse data for Firmware Version #1
-                        sum += _linebuf[3]*256 + _linebuf[2];
-                        count++;
-                    }
-                }
+        // Preserve incomplete frames across calls until the full frame is received.
+        _linebuf[_linebuf_len++] = c;
 
-                hdr_found = false;
-                _linebuf_len = 0;
+        if (_linebuf_len < frame_len) {
+            continue;
+        }
+
+        if (_version == 0 && _header != USD1_HDR) {
+            // Decode distance from the two data bytes in the V0 frame.
+            sum += (_linebuf[2] & 0x7F) * 128 + (_linebuf[1] & 0x7F);
+            count++;
+        } else {
+            // Validate the checksum before accepting the V1 measurement.
+            if (((_linebuf[1] + _linebuf[2] + _linebuf[3] + _linebuf[4]) & 0xFF) == _linebuf[5]) {
+                sum += _linebuf[3] * 256 + _linebuf[2];
+                count++;
             }
         }
+        // Reset the buffer length to prepare for the next frame.
+        _linebuf_len = 0;
     }
 
     if (count == 0) {
