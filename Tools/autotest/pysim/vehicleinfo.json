@@ -282,6 +282,18 @@
                     "default_params/copter-X.parm",
                     "models/freestyle.parm"
                 ]
+            },
+            "statespace-3DR_X8-M": {
+                "model": "statespace-multi:@ROMFS/models/3DR_X8-M.json",
+                "waf_target": "bin/arducopter",
+                "default_params_filename": [
+                    "default_params/copter.parm",
+                    "models/3DR_X8-M.parm"
+                ]
+            },
+            "statespace-multi": {
+                "waf_target": "bin/arducopter",
+                "default_params_filename": "default_params/copter.parm"
             }
         }
     },
@@ -333,6 +345,26 @@
                     "default_params/copter-heli.parm",
                     "default_params/copter-heliquad.parm"
                 ]
+            },
+            "statespace-heli-blade360": {
+                "model": "statespace-heli:@ROMFS/models/blade360.json",
+                "waf_target": "bin/arducopter-heli",
+                "default_params_filename": [
+                    "default_params/copter-heli.parm",
+                    "models/blade360.parm"
+                ]
+            },
+            "statespace-heli-bell206": {
+                "model": "statespace-heli:@ROMFS/models/bell206.json",
+                "waf_target": "bin/arducopter-heli",
+                "default_params_filename": [
+                    "default_params/copter-heli.parm",
+                    "models/bell206.parm"
+                ]
+            },
+            "statespace-heli": {
+                "waf_target": "bin/arducopter-heli",
+                "default_params_filename": "default_params/copter-heli.parm"
             }
         }
     },

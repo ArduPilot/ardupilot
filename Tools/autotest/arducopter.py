@@ -21551,6 +21551,9 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
     # disabled_tests() entries so the per-frame tests report as skipped:
     fly_each_frame_known_broken = {
         "quad-can" : "needs CAN periph",
+        'statespace-multi': "needs a model JSON file",
+        'statespace-heli': "wrong binary and needs a model JSON file",
+
     }
 
     def FlyEachFrameTests(self):
