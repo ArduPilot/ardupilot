@@ -549,6 +549,7 @@ void AP_InertialSensor_Backend::_notify_new_accel_raw_sample(uint8_t instance,
                                                              bool fsync_set)
 {
     if (has_been_killed(instance)) {
+        _accel_aux_valid = false;
         return;
     }
     float dt;
@@ -578,6 +579,7 @@ void AP_InertialSensor_Backend::_notify_new_accel_raw_sample(uint8_t instance,
             if (sample_us != 0) {
                 _imu._accel_last_sample_us[instance] = sample_us;
             }
+            _accel_aux_valid = false;
             return;
         }
 
@@ -731,16 +733,47 @@ void AP_InertialSensor_Backend::_notify_new_gyro_sensor_rate_sample(uint8_t inst
 #endif
 }
 
+void AP_InertialSensor_Backend::_set_accel_aux(const Vector3f &used, const Vector3f &other, uint8_t switched)
+{
+    _accel_aux_difference = other - used;
+    _accel_aux_switched = switched;
+    _accel_aux_valid = true;
+}
+
+// ACCA adds the scaled difference to ACC, so ACC must be the unfiltered
+// reading with the accel scale applied
+bool AP_InertialSensor_Backend::accel_aux_matches_acc() const
+{
+#if AP_INERTIALSENSOR_BATCHSAMPLER_ENABLED
+    if (_imu.batchsampler.doing_post_filter_logging()) {
+        return false;
+    }
+#endif
+    if (_imu._calibrating_accel) {
+        return false;
+    }
+#if HAL_INS_ACCELCAL_ENABLED
+    if (_imu._acal != nullptr && _imu._acal->running()) {
+        return false;
+    }
+#endif
+    return true;
+}
+
 void AP_InertialSensor_Backend::log_accel_raw(uint8_t instance, const uint64_t sample_us, const Vector3f &accel)
 {
 #if HAL_LOGGING_ENABLED
     AP_Logger *logger = AP_Logger::get_singleton();
     if (logger == nullptr) {
         // should not have been called
+        _accel_aux_valid = false;
         return;
     }
     if (should_log_imu_raw()) {
         Write_ACC(instance, sample_us, accel);
+        if (_accel_aux_valid && accel_aux_matches_acc()) {
+            Write_ACCA(instance, sample_us, accel);
+        }
     } else {
 #if AP_INERTIALSENSOR_BATCHSAMPLER_ENABLED
         if (!_imu.batchsampler.doing_sensor_rate_logging()) {
@@ -749,6 +782,8 @@ void AP_InertialSensor_Backend::log_accel_raw(uint8_t instance, const uint64_t s
 #endif
     }
 #endif
+    // the aux reading belongs to this sample only
+    _accel_aux_valid = false;
 }
 
 // increment accelerometer error_count

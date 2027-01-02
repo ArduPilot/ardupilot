@@ -606,6 +606,8 @@ private:
     // multipliers for data supplied via sensor-rate logging:
     uint16_t _accel_raw_sampling_multiplier[INS_MAX_INSTANCES];
     uint16_t _gyro_raw_sampling_multiplier[INS_MAX_INSTANCES];
+    // gyro multiplier for the batch sampler only; the FFT keeps the one above
+    uint16_t _gyro_batch_sampling_multiplier[INS_MAX_INSTANCES];
 
     // IDs to uniquely identify each sensor: shall remain
     // the same across reboots
