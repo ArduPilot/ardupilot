@@ -118,7 +118,8 @@ public:
     // Am - maximum constant acceleration
     // Vm - maximum constant velocity
     // L - Length of the path
-    // Jm_out is the peak jerk used, lower than Jm when Am, the speed change or L is too small for a full jerk pulse
+    // Jm_out is the peak jerk used, lower than Jm when Am, the speed change or L is too small for a full jerk pulse,
+    // with the jerk time shortened so the snap stays at Sm
     // tj_out, t2_out, t4_out, t6_out are the segment durations needed to achieve the kinematic path specified by the input variables
     // this is an internal function, static for test suite
     static void calculate_path(float Sm, float Jm, float V0, float Am, float Vm, float L, float &Jm_out, float &tj_out, float &t2_out, float &t4_out, float &t6_out);

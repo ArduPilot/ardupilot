@@ -13,11 +13,13 @@
 //
 // Paths exercised:
 //   B: V0 >= Vm
-//   C: At <= 0 (requires L < V0 approx, sign fix path)
+//   C: At <= 0 (requires L < V0 approx), a small change at full snap limited by the length
 //   D: At<Jm*tj, V0==0, solution=0
 //   E: At<Jm*tj, V0==0, solution=2
 //   F: At<Jm*tj, V0>0, solution=0
 //   G: At<Jm*tj, V0>0, solution=2
+// When At<Jm*tj the jerk time is shortened at full snap, so the expected values of paths C to G are the shortest
+// of the jerk times that meet the speed, acceleration and length limits, computed in double precision.
 //   H: At>=Jm*tj, solution=5
 //   I: At>=Jm*tj, solution=7
 struct PathTest {
@@ -35,11 +37,11 @@ static const PathTest path_tests[] = {
     {"B4_low",    62.8319, 10, 3,    5,  2,   100,    0, 0, 0, 0, 0},
     {"B5_round",  62.8319, 10, 9.99996f, 5,  10, 100,  0, 0, 0, 0, 0},
 
-    // ---- Path C: At <= 0 (sign fix) ----
-    {"C1_just",   62.8319, 10, 5,    5,  10,  4.9,    0, 0, 0, 0, 0},
-    {"C2_deep",   62.8319, 10, 8,    5,  10,  5,      0, 0, 0, 0, 0},
-    {"C3_v3",     62.8319, 10, 3,    5,  10,  2.9,    0, 0, 0, 0, 0},
-    {"C4_hiV0",   62.8319, 10, 9,    5,  10,  8,      0, 0, 0, 0, 0},
+    // ---- Path C: At <= 0, solution=0 ----
+    {"C1_just",   62.8319, 10, 5,    5,  10,  4.9,    8.985248f, 0.22463103f, 0, 0, 0},
+    {"C2_deep",   62.8319, 10, 8,    5,  10,  5,      6.1390386f, 0.15347585f, 0, 0, 0},
+    {"C3_v3",     62.8319, 10, 3,    5,  10,  2.9,    8.552201f, 0.21380486f, 0, 0, 0},
+    {"C4_hiV0",   62.8319, 10, 9,    5,  10,  8,      8.522532f, 0.21306315f, 0, 0, 0},
 
     // ---- Path D: At<Jm*tj, V0==0, solution=0 ----
     {"D1_tiny",   62.8319, 10, 0,    5,  10,  0.01,   3.55656075f, 0.08891395f, 0, 0, 0},
@@ -54,16 +56,16 @@ static const PathTest path_tests[] = {
     {"E4_lowAm",  62.8319, 10, 0,    1,    10,  50,    6.32455778f, 0.15811382f, 0, 9.52690887f, 0},
 
     // ---- Path F: At<Jm*tj, V0>0, solution=0 ----
-    {"F1_nearC",  62.8319, 10, 5,    5,  10,  5.1,    1.60006297f, 0.24999982f, 0, 0, 0},
-    {"F2_mid",    62.8319, 10, 1,    5,  10,  1.5,    8.00002861f, 0.24999982f, 0, 0, 0},
-    {"F3_v2",     62.8319, 10, 2,    5,  10,  2.3,    4.80003214f, 0.24999982f, 0, 0, 0},
-    {"F4_amBind", 62.8319, 10, 0.5,  2,  10,  0.8,    4.80001593f, 0.24999982f, 0, 0, 0},
+    {"F1_nearC",  62.8319, 10, 5,    5,  10,  5.1,    9.27497f, 0.23187408f, 0, 0, 0},
+    {"F2_mid",    62.8319, 10, 1,    5,  10,  1.5,    9.628433f, 0.24071065f, 0, 0, 0},
+    {"F3_v2",     62.8319, 10, 2,    5,  10,  2.3,    9.230978f, 0.23077428f, 0, 0, 0},
+    {"F4_amBind", 62.8319, 10, 0.5,  2,  10,  0.8,    8.732199f, 0.2183048f, 0, 0, 0},
 
     // ---- Path G: At<Jm*tj, V0>0, solution=2 ----
-    {"G1_deep",   62.8319, 10, 1,    2,  10,  50,     8.00000572f, 0.24999982f, 0, 4.00000000f, 0},
-    {"G2_mod",    62.8319, 10, 0.5,  2,  10,  10,     8.00000572f, 0.24999982f, 0, 2.16227818f, 0},
-    {"G3_nearF",  62.8319, 10, 2,    2,  10,  10,     8.00000572f, 0.24999982f, 0, 1.50000060f, 0},
-    {"G4_loV0",   62.8319, 10, 0.1,  2,  10,  50,     8.00000572f, 0.24999982f, 0, 4.44999981f, 0},
+    {"G1_deep",   62.8319, 10, 1,    2,  10,  50,     8.944275f, 0.2236067f, 0, 4.0527864f, 0},
+    {"G2_mod",    62.8319, 10, 0.5,  2,  10,  10,     8.944275f, 0.2236067f, 0, 2.2415676f, 0},
+    {"G3_nearF",  62.8319, 10, 2,    2,  10,  10,     8.944275f, 0.2236067f, 0, 1.5853719f, 0},
+    {"G4_loV0",   62.8319, 10, 0.1,  2,  10,  50,     8.944275f, 0.2236067f, 0, 4.5027866f, 0},
 
     // ---- Path H: At>=Jm*tj, solution=5 ----
     {"H1_nearI",  62.8319, 10, 0,    5,  3.7, 100,    10.0f, 0.24999982f, 0.24598742f, 0, 0.24598742f},
@@ -173,7 +175,7 @@ TEST(SCurveCalcPath, constraints)
         SCurve::calculate_path(t.Sm, t.Jm, t.V0, t.Am, t.Vm, t.L,
                                Jm_out, tj_out, t2_out, t4_out, t6_out);
 
-        // skip zero-output cases (paths B, C)
+        // skip zero-output cases (path B)
         if (is_zero(Jm_out) && is_zero(tj_out)) {
             continue;
         }
@@ -243,6 +245,121 @@ TEST(SCurveCalcPath, constraints)
         EXPECT_LE(peak_A, t.Am + tol) << "accel exceeded Am: " << t.name
             << " peak_A=" << peak_A << " Am=" << t.Am;
     }
+}
+
+// the positive root of 8 * Sm / pi * tj^4 + 4 * V0 * tj = L in double precision, by bisection, so the expected values
+// do not come from the closed form in calculate_path
+static double full_snap_length_root(double Sm, double V0, double L)
+{
+    const double pi = 3.141592653589793;
+    auto f = [&](double t) { return 8.0 * Sm / pi * t * t * t * t + 4.0 * V0 * t - L; };
+    double lo = 0.0;
+    double hi = 1.0;
+    while (f(hi) < 0.0) {
+        hi *= 2.0;
+    }
+    for (uint8_t i = 0; i < 200; i++) {
+        const double mid = 0.5 * (lo + hi);
+        if (f(mid) > 0.0) {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    return 0.5 * (lo + hi);
+}
+
+// a change too small for the full jerk pulse shortens the jerk time at full snap to the longest that meets the speed,
+// acceleration and length limits, from rest or at speed
+TEST(SCurveCalcPath, full_snap_small_changes)
+{
+    const double pi = 3.141592653589793;
+    float Jm_out, tj_out, t2_out, t4_out, t6_out;
+
+    // small speed changes from 5 m/s at the Copter defaults, jerk 1 m/s^3 and jerk time 0.2 s:
+    // the jerk time, peak jerk and duration of each
+    const float Sm_copter = M_PI * 1.0f / (2.0f * 0.2f);
+    const struct {
+        float dV, tj, Jm, time;
+    } table[] = {
+        {0.005f, 0.0794f, 0.397f, 0.317f},
+        {0.010f, 0.1000f, 0.500f, 0.400f},
+        {0.020f, 0.1260f, 0.630f, 0.504f},
+        {0.050f, 0.1710f, 0.855f, 0.684f},
+        {0.080f, 0.2000f, 1.000f, 0.800f},
+    };
+    for (const auto &r : table) {
+        SCurve::calculate_path(Sm_copter, 1.0f, 5.0f, 2.5f, 5.0f + r.dV, 100.0f, Jm_out, tj_out, t2_out, t4_out, t6_out);
+        EXPECT_NEAR(tj_out, r.tj, 5.0e-5f) << "dV " << r.dV;
+        EXPECT_NEAR(Jm_out, r.Jm, 5.0e-4f) << "dV " << r.dV;
+        EXPECT_NEAR(4.0f * tj_out + 2.0f * t2_out + t4_out, r.time, 5.0e-4f) << "dV " << r.dV;
+        // the change reaches the requested speed
+        EXPECT_NEAR(Jm_out * (tj_out + t2_out) * (2.0f * tj_out + t2_out + t4_out), r.dV, 2.0e-6f * 5.0f) << "dV " << r.dV;
+    }
+
+    // at 5 m/s over 2 m the full jerk pulse needs 4 m, so the length sets the jerk time: tj^4 + tj = 0.1
+    SCurve::calculate_path(Sm_copter, 1.0f, 5.0f, 2.5f, 10.0f, 2.0f, Jm_out, tj_out, t2_out, t4_out, t6_out);
+    EXPECT_NEAR(tj_out, full_snap_length_root(Sm_copter, 5.0, 2.0), 1.0e-6f);
+    EXPECT_NEAR(tj_out, 0.0999f, 5.0e-5f);
+
+    // a grid of speeds, lengths, accelerations, speed changes and snaps against the limits computed in double precision
+    const float V0s[] = {0.0f, 0.01f, 0.3f, 2.0f, 8.0f, 25.0f};
+    const float Ls[] = {0.001f, 0.05f, 1.0f, 10.0f, 300.0f};
+    const float Ams[] = {0.3f, 2.0f, 20.0f};
+    const float dVs[] = {0.0005f, 0.05f, 3.0f};
+    const float Sms[] = {0.5f, Sm_copter, 62.8319f};
+    uint16_t short_cases = 0;
+    for (const float Sm : Sms) {
+        // jerk time 0.25 s at full jerk
+        const float Jm = 2.0f * Sm * 0.25f / M_PI;
+        for (const float V0 : V0s) {
+            for (const float L : Ls) {
+                for (const float Am : Ams) {
+                    for (const float dV : dVs) {
+                        const float Vm = V0 + dV;
+                        SCurve::calculate_path(Sm, Jm, V0, Am, Vm, L, Jm_out, tj_out, t2_out, t4_out, t6_out);
+
+                        // jerk time of each limit at full snap
+                        const double tj_max = (double)Jm * pi / (2.0 * Sm);
+                        const double tj_speed = cbrt(pi * ((double)Vm - V0) / (4.0 * Sm));
+                        const double tj_accel = sqrt(pi * Am / (2.0 * Sm));
+                        const double tj_length = full_snap_length_root(Sm, V0, L);
+                        const double tj = MIN(MIN(tj_speed, tj_accel), tj_length);
+                        if (tj > tj_max * (1.0 - 1.0e-4)) {
+                            // the full jerk pulse fits, or nearly
+                            continue;
+                        }
+                        short_cases++;
+                        const double Jm_exp = 2.0 * Sm * tj / pi;
+                        double t4_exp = 0.0;
+                        if ((tj_accel < tj_speed) && (tj_accel < tj_length)) {
+                            // the acceleration limit sets the jerk time so the peak acceleration is held
+                            const double A = Jm_exp * tj;
+                            const double t4_v = (Vm - V0) / A - 2.0 * tj;
+                            const double t4_p = (sqrt(pow(A * 2.0 * tj - 2.0 * V0, 2.0) + 8.0 * A * L) - (3.0 * A * 2.0 * tj + 2.0 * V0)) / (2.0 * A);
+                            t4_exp = MAX(0.0, MIN(t4_v, t4_p));
+                        }
+                        EXPECT_NEAR(tj_out, tj, 2.0e-6 * tj) << "Sm " << Sm << " V0 " << V0 << " L " << L << " Am " << Am << " dV " << dV;
+                        EXPECT_NEAR(Jm_out, Jm_exp, 2.0e-6 * Jm_exp) << "Sm " << Sm << " V0 " << V0 << " L " << L << " Am " << Am << " dV " << dV;
+                        EXPECT_NEAR(t4_out, t4_exp, 2.0e-5 * MAX(1.0, t4_exp)) << "Sm " << Sm << " V0 " << V0 << " L " << L << " Am " << Am << " dV " << dV;
+                        EXPECT_TRUE(is_zero(t2_out) && is_zero(t6_out));
+
+                        // the change stays within the jerk, acceleration, speed and length limits
+                        const double tj_o = tj_out;
+                        const double A_out = (double)Jm_out * tj_o;
+                        const double dV_out = A_out * (2.0 * tj_o + t4_out);
+                        const double dist_out = (4.0 * tj_o + t4_out) * V0 + A_out * (4.0 * tj_o * tj_o + 3.0 * tj_o * t4_out + 0.5 * (double)t4_out * t4_out);
+                        EXPECT_LE(Jm_out, Jm * (1.0f + 2.0e-6f));
+                        EXPECT_LE(A_out, Am * (1.0 + 4.0e-6));
+                        EXPECT_LE(dV_out, dV + 4.0e-6 * Vm);
+                        EXPECT_LE(dist_out, L * (1.0 + 4.0e-6) + 1.0e-9);
+                    }
+                }
+            }
+        }
+    }
+    // the grid must exercise the full snap branch
+    EXPECT_GT(short_cases, 100);
 }
 
 // ---------------------------------------------------------------------------

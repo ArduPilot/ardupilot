@@ -39,6 +39,19 @@ extern const AP_HAL::HAL &hal;
 // path length, in metres, that never limits a speed change
 #define LENGTH_UNLIMITED        1.0e9f
 
+// return the jerk time of the full snap speed change from V0, with no constant jerk or acceleration, that covers exactly L:
+// the positive root of 8 * Sm / pi * tj^4 + 4 * V0 * tj = L, by Ferrari's method with the resolvent cubic
+// lambda^3 + c0 * lambda - c1^2 / 8 = 0, arranged so every step adds positive terms and stays accurate for any V0
+static float full_snap_jerk_time_for_length(float Sm, float V0, float L)
+{
+    const float c0 = M_PI * L / (8.0f * Sm);
+    const float c1 = M_PI * V0 / (2.0f * Sm);
+    const float C = cbrtf(sq(c1) * (1.0f / 16.0f) + sqrtf(sq(sq(c1)) * (1.0f / 256.0f) + c0 * sq(c0) * (1.0f / 27.0f)));
+    const float lambda = sq(c1) * 0.125f / (sq(C) + c0 * (1.0f / 3.0f) + sq(c0 / (3.0f * C)));
+    const float kappa = c0 / (lambda + sqrtf(sq(lambda) + c0));
+    return 2.0f * kappa / (sqrtf(2.0f * lambda) + sqrtf(2.0f * lambda + 4.0f * kappa));
+}
+
 // constructor
 SCurve::SCurve()
 {
@@ -953,7 +966,8 @@ void SCurve::add_decel_segments(float vel_end)
 // Am - maximum constant acceleration
 // Vm - maximum constant velocity
 // L - Length of the path
-// Jm_out is the peak jerk used, lower than Jm when Am, the speed change or L is too small for a full jerk pulse
+// Jm_out is the peak jerk used, lower than Jm when Am, the speed change or L is too small for a full jerk pulse,
+// with the jerk time shortened so the snap stays at Sm
 // tj_out, t2_out, t4_out, t6_out are the segment durations needed to achieve the kinematic path specified by the input variables
 void SCurve::calculate_path(float Sm, float Jm, float V0, float Am, float Vm, float L, float &Jm_out, float &tj_out,  float &t2_out, float &t4_out, float &t6_out)
 {
@@ -983,24 +997,21 @@ void SCurve::calculate_path(float Sm, float Jm, float V0, float Am, float Vm, fl
     float At = MIN(MIN(Am,
         (Vm - V0) / (2.0f * tj) ),
         (L - 4.0f * V0 * tj) / (4.0f * sq(tj)) );
-    if (!is_positive(At)) {
-        return;
-    }
-    if (fabsf(At) < Jm * tj) {
-        if (is_zero(V0)) {
-            // we do not have a solution for non-zero initial velocity
-            tj = MIN( MIN( MIN( tj,
-                powf((L * M_PI) / (8.0f * Sm), 1.0f / 4.0f) ),
-                powf((Vm * M_PI) / (4.0f * Sm), 1.0f / 3.0f) ),
-                safe_sqrt((Am * M_PI) / (2.0f * Sm)) );
-            Jm = 2.0f * Sm * tj / M_PI;
-            Am = Jm * tj;
-        } else {
-            // When doing speed change we use fixed tj and adjust Jm for small changes
-            Am = At;
-            Jm = Am / tj;
+    if (At < Jm * tj) {
+        // the full jerk pulse does not fit, so the jerk time is shortened at full snap, from rest or at speed,
+        // to the longest that keeps the change within the speed, acceleration and length limits
+        const float tj_speed = cbrtf(((Vm - V0) * M_PI) / (4.0f * Sm));
+        const float tj_accel = safe_sqrt((Am * M_PI) / (2.0f * Sm));
+        tj = MIN(MIN(tj, tj_speed), tj_accel);
+        bool hold_accel = tj_accel < tj_speed;
+        if (8.0f * Sm / M_PI * sq(sq(tj)) + 4.0f * V0 * tj > L) {
+            // the change without a hold is longer than L, so the length sets the jerk time
+            tj = full_snap_jerk_time_for_length(Sm, V0, L);
+            hold_accel = false;
         }
-        if ((Vm <= V0 + 2.0f * Am * tj) || (L <= 4.0f * V0 * tj + 4.0f * Am * sq(tj))) {
+        Jm = 2.0f * Sm * tj / M_PI;
+        Am = Jm * tj;
+        if (!hold_accel) {
             // solution = 0 - t6 t4 t2 = 0 0 0
             t2_out = 0.0f;
             t4_out = 0.0f;
