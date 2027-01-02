@@ -363,10 +363,15 @@ void AP_MotorsMulticopter::update_throttle_filter()
         _throttle_filter.reset(0.0f);
     }
 
-    float new_thr = _throttle_filter.get();
+    const float new_thr = _throttle_filter.get();
+    const uint32_t now_us = AP_HAL::micros();
 
-    if (!is_equal(last_thr, new_thr)) {
-        _throttle_slew.update(new_thr, AP_HAL::micros());
+    // Sample on a throttle change only, so that a throttle which steps slower than the loop rate
+    // gives a smooth slope. Also sample after a time with no change, so that the slope decays to
+    // zero when the throttle is constant.
+    if (!is_equal(last_thr, new_thr) || (now_us - _throttle_slew_last_us > AP_MOTORS_SLEW_SAMPLE_TIMEOUT_US)) {
+        _throttle_slew.update(new_thr, now_us);
+        _throttle_slew_last_us = now_us;
     }
 
     // calculate slope normalized from per-micro
