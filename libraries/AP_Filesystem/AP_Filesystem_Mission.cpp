@@ -410,24 +410,52 @@ bool AP_Filesystem_Mission::finish_upload(const rfile &r)
 }
 
 #if AP_MISSION_ENABLED
+// convert item i of an uploaded mission of num_items items, and check it
+static bool get_uploaded_mission_item(const uint8_t *items, uint16_t num_items, uint32_t i, AP_Mission::Mission_Command &cmd)
+{
+    const uint8_t item_size = MAVLINK_MSG_ID_MISSION_ITEM_INT_LEN;
+    mavlink_mission_item_int_t m {};
+    memcpy(&m, &items[i*item_size], item_size);
+    if (AP_Mission::mavlink_int_to_mission_cmd(m, cmd) != MAV_MISSION_ACCEPTED) {
+        return false;
+    }
+    if (cmd.id == MAV_CMD_DO_JUMP &&
+        (cmd.content.jump.target >= num_items || cmd.content.jump.target == 0)) {
+        return false;
+    }
+    return true;
+}
+
 bool AP_Filesystem_Mission::finish_upload_mission(const struct header &hdr, const rfile &r, const uint8_t *b)
 {
     auto &mission = AP::mission();
     WITH_SEMAPHORE(mission.get_semaphore());
-    if ((hdr.options & unsigned(Options::NO_CLEAR)) == 0) {
-        mission.clear();
+
+    const uint8_t *items = &b[sizeof(hdr)];
+
+    // check every item, and that they fit, before changing the mission
+    const bool full_upload = (hdr.options & unsigned(Options::NO_CLEAR)) == 0;
+    if (full_upload && hdr.start != 0) {
+        return false;
+    }
+    if (uint32_t(hdr.start) + hdr.num_items > mission.num_commands_max()) {
+        return false;
     }
     for (uint32_t i=0; i<hdr.num_items; i++) {
-        mavlink_mission_item_int_t m {};
         AP_Mission::Mission_Command cmd;
-        const uint8_t item_size = MAVLINK_MSG_ID_MISSION_ITEM_INT_LEN;
-        memcpy(&m, &b[sizeof(hdr)+i*item_size], item_size);
-        const MAV_MISSION_RESULT res = AP_Mission::mavlink_int_to_mission_cmd(m, cmd);
-        if (res != MAV_MISSION_ACCEPTED) {
+        if (!get_uploaded_mission_item(items, hdr.num_items, i, cmd)) {
             return false;
         }
-        if (cmd.id == MAV_CMD_DO_JUMP &&
-            (cmd.content.jump.target >= hdr.num_items || cmd.content.jump.target == 0)) {
+    }
+
+    if (full_upload) {
+        // replace the mission as a MAVLink mission upload does.
+        // clear() is not used as it refuses while the mission is running
+        mission.truncate(hdr.num_items);
+    }
+    for (uint32_t i=0; i<hdr.num_items; i++) {
+        AP_Mission::Mission_Command cmd;
+        if (!get_uploaded_mission_item(items, hdr.num_items, i, cmd)) {
             return false;
         }
         uint16_t idx = i + hdr.start;
