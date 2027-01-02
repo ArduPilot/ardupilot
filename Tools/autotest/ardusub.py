@@ -745,6 +745,60 @@ return update, 100
             self.set_parameter("MOT_THST_HOVER", value)
             self.AltitudeHold()
 
+    def MotorPWM(self):
+        '''Check normal and PWMAngle thruster outputs in MANUAL'''
+        self.context_push()
+        self.set_parameters({
+            'MOT_PWM_MIN': 1150,
+            'MOT_PWM_MAX': 1820,
+            'SERVO3_MIN': 1200,
+            # Keep neutral inside the simulated ESC dead zone during reboot.
+            'SERVO3_TRIM': 1520,
+            'SERVO3_MAX': 1800,
+            'SERVO4_MIN': 1160,
+            'SERVO4_TRIM': 1490,
+            'SERVO4_MAX': 1860,
+            'SERVO4_REVERSED': 1,
+        })
+
+        # Thrusters 3 and 4 both have positive forward thrust on the vectored frame.
+        def check_outputs(outputs):
+            self.set_rc_default()
+            self.change_mode('MANUAL')
+            self.wait_ready_to_arm()
+            self.arm_vehicle()
+            for forward, motor3, motor4 in outputs:
+                self.set_rc(Joystick.Forward, forward)
+                self.wait_message_field_values('SERVO_OUTPUT_RAW', {
+                    'servo3_raw': motor3,
+                    'servo4_raw': motor4,
+                }, minimum_duration=0.2, timeout=3)
+            self.disarm_vehicle()
+
+        self.start_subtest('Normal PWM uses motor limits and direction')
+        self.set_parameters({'MOT_PWM_TYPE': 0, 'MOT_3_DIRECTION': -1})
+        self.reboot_sitl()
+        check_outputs([
+            (1900, 1150, 1820),
+            (1700, 1325, 1660),
+            (1300, 1660, 1325),
+            (1100, 1820, 1150),
+            (1500, 1500, 1500),
+        ])
+
+        self.start_subtest('PWMAngle uses per-channel limits, trim and reversal')
+        self.set_parameters({'MOT_PWM_TYPE': 9, 'MOT_3_DIRECTION': 1})
+        self.reboot_sitl()
+        check_outputs([
+            (1900, 1800, 1160),
+            (1700, 1660, 1325),
+            (1300, 1360, 1675),
+            (1100, 1200, 1860),
+            (1500, 1520, 1490),
+        ])
+        self.context_pop()
+        self.reboot_sitl()
+
     def MotorDetect(self):
         '''Test MOTOR_DETECT mode detects and saves thruster directions'''
         self.context_push()
@@ -2201,6 +2255,7 @@ return update, 100
             self.mission_NAV_LOITER_TURNS,
             self.mission_NAV_LOITER_TURNS_ccw,
             self.MotorThrustHoverParameterIgnore,
+            self.MotorPWM,
             self.MotorDetect,
             self.SET_POSITION_TARGET_GLOBAL_INT,
             self.TestLogDownloadMAVProxy,
