@@ -7,8 +7,8 @@
 #define HAL_OS_SOCKETS 1
 
 // build AP_BLHeli for the SERVO_BLH_* params; passthrough is unsupported here
-#ifndef HAL_SUPPORT_RCOUT_SERIAL
-#define HAL_SUPPORT_RCOUT_SERIAL 1
+#ifndef AP_BLHELI_ENABLED
+#define AP_BLHELI_ENABLED 1
 #endif
 
 #define AP_FLASHSTORAGE_TYPE 3

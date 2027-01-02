@@ -425,6 +425,7 @@ class HWDef:
             'HAL_PROBE_EXTERNAL_I2C_BAROS': 'HAL_PROBE_EXTERNAL_I2C_BAROS is no longer used; try "define AP_BARO_PROBE_EXTERNAL_I2C_BUSES 1"',  # noqa:E501
             'CHIBIOS_BOARD_NAME': 'CHIBIOS_BOARD_NAME was renamed to HAL_BOARD_NAME; fix your hwdef file',
             'CHIBIOS_SHORT_BOARD_NAME': 'CHIBIOS_SHORT_BOARD_NAME was renamed to HAL_SHORT_BOARD_NAME; fix your hwdef file',
+            'HAL_SUPPORT_RCOUT_SERIAL': 'HAL_SUPPORT_RCOUT_SERIAL has been renamed to AP_BLHELI_ENABLED',
         }
 
     def assert_good_define(self, name):
