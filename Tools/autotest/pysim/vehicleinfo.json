@@ -340,10 +340,6 @@
             "statespace-multi": {
                 "waf_target": "bin/arducopter",
                 "default_params_filename": "default_params/copter.parm"
-            },
-            "statespace-heli": {
-                "waf_target": "bin/arducopter-heli",
-                "default_params_filename": "default_params/copter-heli.parm"
             }
         }
     },
