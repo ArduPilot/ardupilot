@@ -37,7 +37,7 @@ public:
     struct VisGraphItem {
         OAItemID id1;       // first item's id
         OAItemID id2;       // second item's id
-        float distance_cm;  // distance between the items
+        float distance_cm;  // distance between the items, plus any penalty for the path between them
     };
 
     // clear all elements from graph

@@ -31,6 +31,8 @@
 #define OA_DIJKSTRA_EXPANDING_ARRAY_ELEMENTS_PER_CHUNK  32      // expanding arrays for fence points and paths to destination will grow in increments of 20 elements
 #define OA_DIJKSTRA_POLYGON_SHORTPATH_NOTSET_IDX        255     // index use to indicate we do not have a tentative short path for a node
 #define OA_DIJKSTRA_ERROR_REPORTING_INTERVAL_MS         5000    // failure messages sent to GCS every 5 seconds
+#define OA_DIJKSTRA_MARGIN_COST                         100.0f  // each cm a path segment comes inside the fence margin costs as much as this many cm of extra path
+#define OA_DIJKSTRA_MARGIN_TOLERANCE_CM                 1.0f    // allowance for float error in points placed exactly on the margin
 
 /// Constructor
 AP_OADijkstra::AP_OADijkstra(AP_UInt16 &options) :
@@ -172,13 +174,18 @@ AP_OADijkstra::AP_OADijkstra_State AP_OADijkstra::update(const Location &current
         // which the vehicle has not reached yet, so it must be returned as a destination
         _path_idx_returned = _path_source_relocated ? 0 : 1;
 
-        // check if path from destination to next_destination intersects with a fence
+        // check if path from destination to next_destination intersects with a fence or comes inside the
+        // margin by more than its ends do.  if neither is true then no other path is better than the direct one
         _dest_to_next_dest_clear = false;
         if (!next_destination.is_zero()) {
             Vector2f seg_start, seg_end;
             if (destination.get_vector_xy_from_origin_NE_cm(seg_start) &&
                 next_destination.get_vector_xy_from_origin_NE_cm(seg_end)) {
-                _dest_to_next_dest_clear = !intersects_fence(seg_start, seg_end);
+                const float margin_cm = _polyfence_margin * 100.0f;
+                const float ends_shortfall_cm = MAX(get_margin_shortfall(seg_start, seg_start, margin_cm),
+                                                    get_margin_shortfall(seg_end, seg_end, margin_cm));
+                _dest_to_next_dest_clear = !intersects_fence(seg_start, seg_end) &&
+                                           (get_margin_shortfall(seg_start, seg_end, margin_cm) <= ends_shortfall_cm + OA_DIJKSTRA_MARGIN_TOLERANCE_CM);
             }
         }
     }
@@ -402,14 +409,20 @@ bool AP_OADijkstra::create_inclusion_polygon_with_margin(float margin_cm, AP_OAD
                 continue;
             }
 
+            // move the point out to where paths along both edges keep the margin.  sharp corners need two points
+            Vector2f corner_pts[2];
+            const uint8_t num_corner_pts = get_corner_points(boundary[j], before_pt, after_pt, temp_point, margin_cm, corner_pts);
+
             // expand array if required
-            if (!_inclusion_polygon_pts.expand_to_hold(_inclusion_polygon_numpoints + new_points + 1)) {
+            if (!_inclusion_polygon_pts.expand_to_hold(_inclusion_polygon_numpoints + new_points + num_corner_pts)) {
                 err_id = AP_OADijkstra_Error::DIJKSTRA_ERROR_OUT_OF_MEMORY;
                 return false;
             }
-            // add point
-            _inclusion_polygon_pts[_inclusion_polygon_numpoints + new_points] = temp_point;
-            new_points++;
+            // add points
+            for (uint8_t k = 0; k < num_corner_pts; k++) {
+                _inclusion_polygon_pts[_inclusion_polygon_numpoints + new_points] = corner_pts[k];
+                new_points++;
+            }
         }
 
         // update total number of points
@@ -503,14 +516,20 @@ bool AP_OADijkstra::create_exclusion_polygon_with_margin(float margin_cm, AP_OAD
                 continue;
             }
 
+            // move the point out to where paths along both edges keep the margin.  sharp corners need two points
+            Vector2f corner_pts[2];
+            const uint8_t num_corner_pts = get_corner_points(boundary[j], before_pt, after_pt, temp_point, margin_cm, corner_pts);
+
             // expand array if required
-            if (!_exclusion_polygon_pts.expand_to_hold(_exclusion_polygon_numpoints + new_points + 1)) {
+            if (!_exclusion_polygon_pts.expand_to_hold(_exclusion_polygon_numpoints + new_points + num_corner_pts)) {
                 err_id = AP_OADijkstra_Error::DIJKSTRA_ERROR_OUT_OF_MEMORY;
                 return false;
             }
-            // add point
-            _exclusion_polygon_pts[_exclusion_polygon_numpoints + new_points] = temp_point;
-            new_points++;
+            // add points
+            for (uint8_t k = 0; k < num_corner_pts; k++) {
+                _exclusion_polygon_pts[_exclusion_polygon_numpoints + new_points] = corner_pts[k];
+                new_points++;
+            }
         }
 
         // update total number of points
@@ -583,6 +602,62 @@ bool AP_OADijkstra::create_exclusion_circle_with_margin(float margin_cm, AP_OADi
     _exclusion_circle_update_ms = fence->polyfence().get_exclusion_circle_update_ms();
 
     return true;
+}
+
+// calculate the path points used to pass around a polygon corner while staying margin_cm from both of its edges
+// before_dir and after_dir are unit vectors from the corner along its two edges
+// fallback_pt is returned if no point near the corner is clear of the other fences
+// returns the number of points (1 or 2) written to points
+uint8_t AP_OADijkstra::get_corner_points(const Vector2f &corner, const Vector2f &before_dir, const Vector2f &after_dir, const Vector2f &fallback_pt, float margin_cm, Vector2f (&points)[2]) const
+{
+    // unit normals of the two edges, on the side that the path passes the corner
+    const Vector2f bisector = fallback_pt - corner;
+    if (!is_positive(bisector.length_squared())) {
+        // no margin or the edges are in line so there is no corner to pass
+        points[0] = fallback_pt;
+        return 1;
+    }
+    Vector2f before_normal{-before_dir.y, before_dir.x};
+    if (is_negative(before_normal * bisector)) {
+        before_normal = -before_normal;
+    }
+    Vector2f after_normal{-after_dir.y, after_dir.x};
+    if (is_negative(after_normal * bisector)) {
+        after_normal = -after_normal;
+    }
+
+    // offsets of the points for a margin of 1.  lines at the margin from each edge meet far away from a sharp
+    // corner so if the path turns by more than 90deg it is also kept at the margin from the corner itself
+    Vector2f offsets[2];
+    uint8_t num_points;
+    const float cos_turn = before_normal * after_normal;
+    if (is_negative(cos_turn)) {
+        const Vector2f mid_normal = bisector.normalized();
+        const float divisor = 1.0f + (before_normal * mid_normal);
+        offsets[0] = (before_normal + mid_normal) / divisor;
+        offsets[1] = (after_normal + mid_normal) / divisor;
+        num_points = 2;
+    } else {
+        offsets[0] = (before_normal + after_normal) / (1.0f + cos_turn);
+        num_points = 1;
+    }
+
+    // if another fence is too close then reduce the margin at this corner until the points fit in the gap
+    const uint8_t num_steps = 10;
+    for (uint8_t step = num_steps; step > 0; step--) {
+        const float step_margin_cm = margin_cm * step / num_steps;
+        bool clear = true;
+        for (uint8_t i = 0; i < num_points; i++) {
+            points[i] = corner + offsets[i] * step_margin_cm;
+            clear = clear && point_clears_fence(points[i], step_margin_cm);
+        }
+        if (clear) {
+            return num_points;
+        }
+    }
+
+    points[0] = fallback_pt;
+    return 1;
 }
 
 // returns total number of points across all fence types
@@ -743,6 +818,98 @@ bool AP_OADijkstra::intersects_exclusion(const Vector2f &seg_start, const Vector
     return false;
 }
 
+// returns the distance (in cm) that a line segment comes inside margin_cm of the closest fence, zero if it keeps the margin
+// the segment should not intersect any fence
+float AP_OADijkstra::get_margin_shortfall(const Vector2f &seg_start, const Vector2f &seg_end, float margin_cm) const
+{
+    const AC_Fence *fence = AC_Fence::get_singleton();
+    if (fence == nullptr) {
+        return 0.0f;
+    }
+
+    // only edges that come within the margin of the box around the segment need to be checked
+    const Vector2f box_min{MIN(seg_start.x, seg_end.x) - margin_cm, MIN(seg_start.y, seg_end.y) - margin_cm};
+    const Vector2f box_max{MAX(seg_start.x, seg_end.x) + margin_cm, MAX(seg_start.y, seg_end.y) + margin_cm};
+    float closest_sq = sq(margin_cm);
+
+    // inclusion polygons are followed by exclusion polygons
+    const uint8_t num_inclusion_polygons = fence->polyfence().get_inclusion_polygon_count();
+    const uint8_t num_exclusion_polygons = fence->polyfence().get_exclusion_polygon_count();
+    for (uint16_t i = 0; i < num_inclusion_polygons + num_exclusion_polygons; i++) {
+        uint16_t num_points = 0;
+        const Vector2f* boundary = (i < num_inclusion_polygons) ?
+                                   fence->polyfence().get_inclusion_polygon(i, num_points) :
+                                   fence->polyfence().get_exclusion_polygon(i - num_inclusion_polygons, num_points);
+        if (boundary == nullptr) {
+            continue;
+        }
+        for (uint16_t j = 0; j < num_points; j++) {
+            const Vector2f &edge_start = boundary[j];
+            const Vector2f &edge_end = boundary[(j + 1) % num_points];
+            if ((MAX(edge_start.x, edge_end.x) < box_min.x) || (MIN(edge_start.x, edge_end.x) > box_max.x) ||
+                (MAX(edge_start.y, edge_end.y) < box_min.y) || (MIN(edge_start.y, edge_end.y) > box_max.y)) {
+                continue;
+            }
+            closest_sq = MIN(closest_sq, Vector2f::closest_distance_between_lines_squared(edge_start, edge_end, seg_start, seg_end));
+        }
+    }
+    float closest_cm = safe_sqrt(closest_sq);
+
+    // the point furthest from an inclusion circle's center is always one end of the segment
+    Vector2f center_pos_cm;
+    float radius;
+    for (uint8_t i = 0; i < fence->polyfence().get_inclusion_circle_count(); i++) {
+        if (fence->polyfence().get_inclusion_circle(i, center_pos_cm, radius)) {
+            const float furthest_cm = MAX((seg_start - center_pos_cm).length(), (seg_end - center_pos_cm).length());
+            closest_cm = MIN(closest_cm, (radius * 100.0f) - furthest_cm);
+        }
+    }
+
+    for (uint8_t i = 0; i < fence->polyfence().get_exclusion_circle_count(); i++) {
+        if (fence->polyfence().get_exclusion_circle(i, center_pos_cm, radius)) {
+            const float dist_cm = Vector2f::closest_distance_between_line_and_point(seg_start, seg_end, center_pos_cm);
+            closest_cm = MIN(closest_cm, dist_cm - (radius * 100.0f));
+        }
+    }
+
+    const float shortfall_cm = margin_cm - MAX(closest_cm, 0.0f);
+    return (shortfall_cm > OA_DIJKSTRA_MARGIN_TOLERANCE_CM) ? shortfall_cm : 0.0f;
+}
+
+// returns true if a point is within the fence and at least margin_cm from its edges
+bool AP_OADijkstra::point_clears_fence(const Vector2f &point, float margin_cm) const
+{
+    const AC_Fence *fence = AC_Fence::get_singleton();
+    if (fence == nullptr) {
+        return false;
+    }
+
+    uint16_t num_points = 0;
+    for (uint8_t i = 0; i < fence->polyfence().get_inclusion_polygon_count(); i++) {
+        const Vector2f* boundary = fence->polyfence().get_inclusion_polygon(i, num_points);
+        if ((boundary != nullptr) && Polygon_outside(point, boundary, num_points)) {
+            return false;
+        }
+    }
+    for (uint8_t i = 0; i < fence->polyfence().get_exclusion_polygon_count(); i++) {
+        const Vector2f* boundary = fence->polyfence().get_exclusion_polygon(i, num_points);
+        if ((boundary != nullptr) && !Polygon_outside(point, boundary, num_points)) {
+            return false;
+        }
+    }
+
+    // the distance to circles is negative on their wrong side so these are covered by the margin check
+    return is_zero(get_margin_shortfall(point, point, margin_cm));
+}
+
+// returns the cost (in cm) of flying a line segment that does not intersect any fence.  this is its length
+// plus a penalty for coming inside the margin, so a path that keeps the margin is preferred
+// but a path through a gap too narrow for the margin can still be used
+float AP_OADijkstra::get_segment_cost(const Vector2f &seg_start, const Vector2f &seg_end) const
+{
+    return (seg_end - seg_start).length() + OA_DIJKSTRA_MARGIN_COST * get_margin_shortfall(seg_start, seg_end, _polyfence_margin * 100.0f);
+}
+
 // create visibility graph for all fence (with margin) points
 // returns true on success.  returns false on failure and err_id is updated
 // requires these functions to have been run create_inclusion_polygon_with_margin, create_exclusion_polygon_with_margin, create_exclusion_circle_with_margin
@@ -764,7 +931,7 @@ bool AP_OADijkstra::create_fence_visgraph(AP_OADijkstra_Error &err_id)
     // clear fence points visibility graph
     _fence_visgraph.clear();
 
-    // calculate distance from each point to all other points
+    // calculate cost of flying from each point to all other points
     for (uint8_t i = 0; i < total_numpoints() - 1; i++) {
         Vector2f start_seg;
         if (get_point(i, start_seg)) {
@@ -775,7 +942,7 @@ bool AP_OADijkstra::create_fence_visgraph(AP_OADijkstra_Error &err_id)
                     if (!intersects_fence(start_seg, end_seg)) {
                         if (!_fence_visgraph.add_item({AP_OAVisGraph::OATYPE_INTERMEDIATE_POINT, i},
                                                       {AP_OAVisGraph::OATYPE_INTERMEDIATE_POINT, j},
-                                                      (start_seg - end_seg).length())) {
+                                                      get_segment_cost(start_seg, end_seg))) {
                             // failure to add a point can only be caused by out-of-memory
                             err_id = AP_OADijkstra_Error::DIJKSTRA_ERROR_OUT_OF_MEMORY;
                             return false;
@@ -798,13 +965,13 @@ bool AP_OADijkstra::update_visgraph(AP_OAVisGraph& visgraph, const AP_OAVisGraph
     // clear visibility graph
     visgraph.clear();
 
-    // calculate distance from position to all inclusion/exclusion fence points
+    // calculate cost of flying from position to all inclusion/exclusion fence points
     for (uint8_t i = 0; i < total_numpoints(); i++) {
         Vector2f seg_end;
         if (get_point(i, seg_end)) {
             if (!intersects_fence(position, seg_end)) {
                 // line segment does not intersect with fences so add to visgraph
-                if (!visgraph.add_item(oaid, {AP_OAVisGraph::OATYPE_INTERMEDIATE_POINT, i}, (position - seg_end).length())) {
+                if (!visgraph.add_item(oaid, {AP_OAVisGraph::OATYPE_INTERMEDIATE_POINT, i}, get_segment_cost(position, seg_end))) {
                     return false;
                 }
             }
@@ -814,7 +981,7 @@ bool AP_OADijkstra::update_visgraph(AP_OAVisGraph& visgraph, const AP_OAVisGraph
     // add extra point to visibility graph if it doesn't intersect with polygon fence or exclusion polygons
     if (add_extra_position) {
         if (!intersects_fence(position, extra_position)) {
-            if (!visgraph.add_item(oaid, {AP_OAVisGraph::OATYPE_DESTINATION, 0}, (position - extra_position).length())) {
+            if (!visgraph.add_item(oaid, {AP_OAVisGraph::OATYPE_DESTINATION, 0}, get_segment_cost(position, extra_position))) {
                 return false;
             }
         }
@@ -918,7 +1085,7 @@ bool AP_OADijkstra::find_closest_node_idx(node_index &node_idx) const
         float dist_with_heuristics = FLT_MAX;
         if (convert_node_to_point(node.id, node_pos)) {
             // heuristics is is simple Euclidean distance from the node to the destination
-            // This should be admissible, therefore optimal path is guaranteed
+            // This should be admissible (a segment's cost is never less than its length), therefore optimal path is guaranteed
             const float heuristics = (node_pos-_path_destination).length();
             dist_with_heuristics = node.distance_cm + heuristics;
         } else {
