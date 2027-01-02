@@ -214,6 +214,15 @@ const AP_Param::GroupInfo AP_Logger::var_info[] = {
     // @RebootRequired: True
     AP_GROUPINFO("_MAX_FILES", 12, AP_Logger, _params.max_log_files, MAX_LOG_FILES),
 
+#if HAL_LOGGER_FILE_CONTENTS_ENABLED
+    // @Param: _OPTIONS
+    // @DisplayName: Logging options
+    // @Description: Options for what is logged. If the storage contents bit is set then @SYS/storage.bin is logged on each arming attempt. That file is a copy of persistent storage. If MAVLink signing is set up it includes the signing key, so do not share these logs. Crash dumps can also include the key, whatever this is set to, so do not share a log with a crash dump in it, or the dump file itself. Changes take effect at the next arming attempt.
+    // @Bitmask: 0:Log storage contents (includes MAVLink signing key)
+    // @User: Advanced
+    AP_GROUPINFO("_OPTIONS", 13, AP_Logger, _params.options, 0),
+#endif
+
     AP_GROUPEND
 };
 
@@ -1625,6 +1634,11 @@ void AP_Logger::prepare_at_arming_sys_file_logging()
         "APM/CrashDump.DAT",
     };
     for (const auto *name : log_content_filenames) {
+        // storage can contain the MAVLink signing key and logs are often
+        // shared, so only log it if the user has asked for it
+        if (strcmp(name, "@SYS/storage.bin") == 0 && !option_is_set(Option::LOG_STORAGE)) {
+            continue;
+        }
         log_file_content(at_arm_file_content, name);
     }
 }

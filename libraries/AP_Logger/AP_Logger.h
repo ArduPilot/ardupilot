@@ -363,7 +363,15 @@ public:
         AP_Float blk_ratemax;
         AP_Float disarm_ratemax;
         AP_UInt16 max_log_files;
+        AP_Int32 options;
     } _params;
+
+    enum class Option : uint32_t {
+        LOG_STORAGE = (1U<<0),
+    };
+    bool option_is_set(Option option) const {
+        return (uint32_t(_params.options.get()) & uint32_t(option)) != 0;
+    }
 
     const struct LogStructure *structure(uint16_t num) const;
     const struct UnitStructure *unit(uint16_t num) const;
