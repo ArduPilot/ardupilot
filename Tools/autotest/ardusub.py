@@ -870,6 +870,53 @@ return update, 100
 
         self.progress("Mission OK")
 
+    def Lights(self):
+        """Check independent joystick light levels, PWM ranges and reported brightness."""
+        self.set_parameters({
+            "MAV_GCS_SYSID": self.mav.source_system,
+            "SERVO9_FUNCTION": 181,  # Lights1
+            "SERVO9_MIN": 1100,
+            "SERVO9_MAX": 1900,
+            "SERVO10_FUNCTION": 182,  # Lights2
+            "SERVO10_MIN": 1200,
+            "SERVO10_MAX": 1800,
+            "BTN0_FUNCTION": 32,  # Lights1 brighter
+            "BTN1_FUNCTION": 33,  # Lights1 dimmer
+            "BTN2_FUNCTION": 35,  # Lights2 brighter
+            "BTN3_FUNCTION": 36,  # Lights2 dimmer
+            "JS_LIGHTS_STEPS": 4,
+        })
+        self.reboot_sitl()
+
+        def check_levels(first, second):
+            self.wait_servo_channel_value(9, int(1100 + 800 * first))
+            self.wait_servo_channel_value(10, int(1200 + 600 * second))
+            for name, expected in (("Lights1", first), ("Lights2", second)):
+                value = self.assert_receive_named_value_float(name).value
+                if not math.isclose(value, expected, abs_tol=0.001):
+                    raise NotAchievedException(f"{name} reported {value}, expected {expected}")
+
+        def press(button, first, second):
+            # Repeated packets with a held button should only cause one step.
+            for buttons in (1 << button, 1 << button, 0):
+                self.mav.mav.manual_control_send(1, 0, 0, 500, 0, buttons)
+            check_levels(first, second)
+
+        check_levels(0, 0)
+        press(0, 0.25, 0)
+        press(2, 0.25, 0.25)
+        press(1, 0, 0.25)
+        press(1, 0, 0.25)  # lower limit
+        press(0, 0.25, 0.25)  # one press must move away from the limit
+        press(1, 0, 0.25)
+        press(3, 0, 0)
+        self.set_parameter("JS_LIGHTS_STEPS", 2)
+        press(2, 0, 0.5)
+        press(2, 0, 1)
+        press(2, 0, 1)  # upper limit
+        press(3, 0, 0.5)
+        press(3, 0, 0)
+
     def GripperMission(self):
         '''Test gripper mission items'''
         self.load_mission("sub-gripper-mission.txt")
@@ -2196,6 +2243,7 @@ return update, 100
             self.ModeChanges,
             self.MAV_mgs,
             self.DiveMission,
+            self.Lights,
             self.GripperMission,
             self.DoubleCircle,
             self.mission_NAV_LOITER_TURNS,
