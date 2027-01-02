@@ -9,7 +9,11 @@
 // Return true if this mode is enabled, use by MAVLink available modes
 bool ModeTurtle::enabled() const
 {
+#if !AP_ARMING_FORCE_ARM_ENABLED
+    return false;
+#else
     return SRV_Channels::get_dshot_esc_type() != AP_HAL::RCOutput::DshotEscType::DSHOT_ESC_NONE;
+#endif  // !AP_ARMING_FORCE_ARM_ENABLED
 }
 
 bool ModeTurtle::init(bool ignore_checks)
@@ -17,7 +21,16 @@ bool ModeTurtle::init(bool ignore_checks)
     WITH_SEMAPHORE(msem);
 
     // do not enter the mode when already armed or when flying
-    if (motors->armed() || !enabled()) {
+    if (motors->armed()) {
+        return false;
+    }
+
+#if !AP_ARMING_FORCE_ARM_ENABLED
+    gcs().send_text(MAV_SEVERITY_WARNING, "Turtle Mode: Forced arming disabled");
+    return false;
+#endif  // !AP_ARMING_FORCE_ARM_ENABLED
+
+    if (!enabled()) {
         return false;
     }
 
@@ -46,6 +59,10 @@ void ModeTurtle::arm_motors()
     if (hal.util->get_soft_armed()) {
         return;
     }
+
+#if !AP_ARMING_FORCE_ARM_ENABLED
+    return;
+#endif  // !AP_ARMING_FORCE_ARM_ENABLED
 
     // stop the spoolup block activating
     motors->set_spoolup_block(false);

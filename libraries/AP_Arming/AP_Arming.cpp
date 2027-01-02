@@ -1932,6 +1932,17 @@ bool AP_Arming::arm(AP_Arming::Method method, const bool do_arming_checks)
 
     running_arming_checks = true;  // so we show Arm: rather than Disarm: in messages
 
+#if !AP_ARMING_FORCE_ARM_ENABLED
+    if (!do_arming_checks) {
+        check_failed(true, "Forced arming disabled");
+#if HAL_LOGGING_ENABLED
+        AP::logger().arming_failure();
+#endif
+        running_arming_checks = false;
+        return false;
+    }
+#endif  // !AP_ARMING_FORCE_ARM_ENABLED
+
     if ((!do_arming_checks && mandatory_checks(true)) || (pre_arm_checks(true) && arm_checks(method))) {
         armed = true;
         last_arm_time_us = AP_HAL::micros64();
