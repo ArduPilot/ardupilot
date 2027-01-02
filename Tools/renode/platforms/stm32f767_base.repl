@@ -41,6 +41,7 @@ sdmmc2: SD.STM32FSDMMC @ sysbus 0x40011C00
     IRQ -> nvic@103
 
 iwdg: Miscellaneous.AP_STM32_IWDG @ sysbus 0x40003000
+    WatchdogReset -> rcc@0
 
 nvicFix: Miscellaneous.AP_NVIC_RettobaseFix @ sysbus 0x60000000
     nvic: nvic
