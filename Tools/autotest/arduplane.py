@@ -16952,13 +16952,13 @@ return update, 200
 
         self.fly_home_land_and_disarm()
 
-    def send_set_position_target_local_ned_z(self, frame, z):
+    def send_set_position_target_local_ned_z(self, frame, z, type_mask=MAV_POS_TARGET_TYPE_MASK.ALT_ONLY):
         self.mav.mav.set_position_target_local_ned_send(
             0, # time_boot_ms
             self.sysid_thismav(),
             1, # target component
             frame,
-            MAV_POS_TARGET_TYPE_MASK.ALT_ONLY,
+            type_mask,
             0, # x
             0, # y
             z,
@@ -16995,6 +16995,18 @@ return update, 200
         self.send_set_position_target_local_ned_z(mavutil.mavlink.MAV_FRAME_LOCAL_NED, -30)
         assert_no_altitude_change_text()
 
+        self.start_subtest("ignored when z is masked out")
+        self.send_set_position_target_local_ned_z(
+            mavutil.mavlink.MAV_FRAME_LOCAL_OFFSET_NED,
+            -30,
+            type_mask=MAV_POS_TARGET_TYPE_MASK.ALT_ONLY | mavutil.mavlink.POSITION_TARGET_TYPEMASK_Z_IGNORE,
+        )
+        assert_no_altitude_change_text()
+
+        self.start_subtest("ignored when z is NaN")
+        self.send_set_position_target_local_ned_z(mavutil.mavlink.MAV_FRAME_LOCAL_OFFSET_NED, float("nan"))
+        assert_no_altitude_change_text()
+
         self.start_subtest("offset the altitude")
         want_alt = self.get_altitude(relative=True)
         for z in -30, 20:
@@ -17007,6 +17019,21 @@ return update, 200
                 raise NotAchievedException(f"Want target altitude near {want_alt} got {target_alt}")
             self.wait_altitude(target_alt-3, target_alt+3, relative=True, minimum_duration=10, timeout=60)
             want_alt = target_alt
+
+        self.start_subtest("repeated offsets are from the current altitude and don't accumulate")
+        want_alt = self.get_altitude(relative=True) + 20
+        self.context_clear_collection('STATUSTEXT')
+        for i in range(5):
+            self.send_set_position_target_local_ned_z(mavutil.mavlink.MAV_FRAME_LOCAL_OFFSET_NED, -20)
+        self.delay_sim_time(5, reason="vehicle to process messages")
+        texts = [m.text for m in self.context_collection('STATUSTEXT') if m.text.startswith("Change alt to")]
+        if len(texts) != 5:
+            raise NotAchievedException(f"Expected 5 altitude changes, got {texts}")
+        for text in texts:
+            target_alt = float(text.split()[-1])
+            if abs(target_alt - want_alt) > 5:
+                raise NotAchievedException(f"Want target altitude near {want_alt} got {target_alt}")
+        self.wait_altitude(want_alt-5, want_alt+5, relative=True, minimum_duration=10, timeout=60)
 
         self.fly_home_land_and_disarm()
 

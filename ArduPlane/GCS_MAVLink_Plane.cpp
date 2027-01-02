@@ -1085,8 +1085,21 @@ void GCS_MAVLINK_Plane::handle_set_position_target_local_ned(const mavlink_messa
             return;
         }
 
-        // just do altitude for now
-        plane.next_WP_loc.alt += -packet.z*100.0;
+        // just do altitude for now. The mask has ones for the fields
+        // to ignore, see the SET_POSITION_TARGET_LOCAL_NED type_mask
+        if ((packet.type_mask & POSITION_TARGET_TYPEMASK_Z_IGNORE) || !isfinite(packet.z)) {
+            return;
+        }
+
+        // the offset is from the vehicle's current position, not from
+        // the previous target, so repeated messages don't accumulate
+        Location loc {
+            0,  // lat
+            0,  // lng
+            float_to_int32(plane.current_loc.alt - packet.z * 100.0f),  // z is down, m -> cm
+            Location::AltFrame::ABSOLUTE,
+        };
+        handle_change_alt_request(loc);
         gcs().send_text(MAV_SEVERITY_INFO, "Change alt to %.1f",
                         (double)((plane.next_WP_loc.alt - plane.home.alt)*0.01));
     }
