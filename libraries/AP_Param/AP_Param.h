@@ -943,7 +943,8 @@ public:
         _value = v;
     }
 
-    // set a parameter that is an ENABLE param
+    // set a parameter that is, or may be, an ENABLE param; use this in
+    // place of set() where the parameter isn't known at compile time
     void set_enable(const T &v);
     
     /// Sets if the parameter is unconfigured

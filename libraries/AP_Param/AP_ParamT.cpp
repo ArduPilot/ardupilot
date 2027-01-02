@@ -28,16 +28,21 @@ static float default_as_float(const uint16_t &v) { return (float)(int16_t)v; }
 static float default_as_float(const uint32_t &v) { return (float)(int32_t)v; }
 #endif
 
-// set a parameter that is an ENABLE param
+// set a parameter that is, or may be, an ENABLE param.  Only a change
+// to or from zero hides or shows parameters, so only that costs a
+// recount.  The value is set before the count is invalidated so that
+// another thread can't count using the old value and have the result
+// taken as current.
 template<typename T, ap_var_type PT>
 void AP_ParamTBase<T, PT>::set_enable(const T &v) {
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wfloat-equal"
-    if (v != _value) {
+    const bool visibility_changed = (v == 0) != (_value == 0);
 #pragma GCC diagnostic pop
+    _value = v;
+    if (visibility_changed) {
         invalidate_count();
     }
-    _value = v;
 }
 
 // Sets if the parameter is unconfigured
@@ -47,7 +52,7 @@ void AP_ParamTBase<T, PT>::set_default(const T &v) {
     add_default(this, default_as_float(v));
 #endif
     if (!configured()) {
-        set(v);
+        set_enable(v);
     }
 }
 

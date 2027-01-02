@@ -841,7 +841,7 @@ bool NavEKF3::InitialiseFilter(void)
         // check if there is enough memory to create the EKF cores
         if (dal.available_memory() < sizeof(NavEKF3_core)*num_cores + 4096) {
             GCS_SEND_TEXT(MAV_SEVERITY_CRITICAL, "EKF3 not enough memory");
-            _enable.set(0);
+            _enable.set_enable(0);
             num_cores = 0;
             return false;
         }
@@ -849,7 +849,7 @@ bool NavEKF3::InitialiseFilter(void)
         //try to allocate from CCM RAM, fallback to Normal RAM if not available or full
         core = (NavEKF3_core*)dal.malloc_type(sizeof(NavEKF3_core)*num_cores, AP_DAL::MemoryType::FAST);
         if (core == nullptr) {
-            _enable.set(0);
+            _enable.set_enable(0);
             num_cores = 0;
             GCS_SEND_TEXT(MAV_SEVERITY_CRITICAL, "EKF3 allocation failed");
             return false;

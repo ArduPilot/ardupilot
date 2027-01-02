@@ -118,8 +118,8 @@ public:
     void update();
 
     // enable or disable avoidance
-    void enable() { _enabled.set(true); };
-    void disable() { _enabled.set(false); };
+    void enable() { _enabled.set_enable(true); };
+    void disable() { _enabled.set_enable(false); };
 
     // current overall threat level
     MAV_COLLISION_THREAT_LEVEL current_threat_level() const;
