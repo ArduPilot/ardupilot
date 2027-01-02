@@ -135,7 +135,7 @@ void AP_BattMonitor_DroneCAN::update_interim_state(const float voltage, const fl
 
     const uint32_t tnow = AP_HAL::micros();
 
-    if (!_has_battery_info_aux ||
+    if (!_has_aux_capacity ||
         !use_CAN_SoC()) {
         const uint32_t dt_us = tnow - _interim_state.last_time_micros;
 
@@ -171,6 +171,7 @@ void AP_BattMonitor_DroneCAN::handle_battery_info_aux(const ardupilot_equipment_
         _interim_state.consumed_wh = _full_charge_capacity_wh - _remaining_capacity_wh;
         _interim_state.time_remaining =  is_zero(_interim_state.current_amps) ? 0 : (remaining_capacity_ah / _interim_state.current_amps * 3600);
         _interim_state.has_time_remaining = true;
+        _has_aux_capacity = true;
     }
 
     _has_cell_voltages = true;
