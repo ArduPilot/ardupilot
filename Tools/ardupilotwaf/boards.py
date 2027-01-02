@@ -19,6 +19,7 @@ _board = None
 # modify our search path:
 sys.path.append(os.path.join(os.path.dirname(os.path.realpath(__file__)), '../../libraries/AP_HAL_ChibiOS/hwdef/scripts'))
 import chibios_hwdef
+import hwdef
 import build_options
 
 def build_option_value(options, opt):
@@ -789,6 +790,7 @@ def get_boards_names():
     add_dynamic_boards_linux()
     add_dynamic_boards_qurt()
     add_dynamic_boards_sitl()
+    add_dynamic_boards_from_hwdef_dir(MSPM0Board, 'libraries/AP_HAL_ChibiOS/MSPM0/hwdef')
 
     return sorted(list(_board_classes.keys()), key=str.lower)
 
@@ -1138,6 +1140,128 @@ class SITLBoard(Board):
         if fun:
             fun(bld)
         super().pre_build(bld)
+
+class MSPM0HWDef(hwdef.HWDef):
+    def write_hwdef_header_content(self, output):
+        for line in self.alllines:
+            if line.startswith('define '):
+                output.write(self.define_line(line))
+
+    def process_line(self, line, depth, a=None):
+        self.alllines.append(line)
+        super().process_line(line, depth, a)
+
+
+class MSPM0Board(Board):
+    abstract = True
+    toolchain = 'arm-none-eabi'
+
+    def configure_env(self, cfg, env):
+        super().configure_env(cfg, env)
+        sdk_root = os.environ.get('MSPM0_SDK')
+        if not sdk_root:
+            cfg.fatal('Set MSPM0_SDK to the Texas Instruments MSPM0 SDK 2.11.00.07 directory')
+        sdk_root = os.path.abspath(sdk_root)
+        sdk_source = os.path.join(sdk_root, 'source')
+        hal_dir = 'AP_HAL_ChibiOS/MSPM0'
+        driverlib = os.path.join(sdk_source, 'ti', 'driverlib', 'lib', 'gcc', 'm0p', 'mspm0gx51x')
+        if not os.path.isfile(
+                os.path.join(driverlib, 'driverlib.a')):
+            cfg.fatal('MSPM0_SDK must contain GCC DriverLib')
+        device = os.path.join(sdk_source, 'ti', 'devices', 'msp', 'm0p')
+        startup_dir = os.path.join(device, 'startup_system_files', 'gcc')
+        linker_script = os.path.join(device, 'linker_files', 'gcc', 'mspm0g3519.lds')
+        if not os.path.isfile(linker_script) or not os.path.isfile(
+                os.path.join(startup_dir, 'startup_mspm0g351x_gcc.c')):
+            cfg.fatal('MSPM0_SDK is missing the MSPM0G3519 GCC startup files')
+
+        board_dir = os.path.join(env.SRCROOT, 'libraries', hal_dir, 'hwdef', self.name)
+        definitions = [os.path.join(board_dir, 'hwdef.dat')]
+        if cfg.env.HWDEF_EXTRA:
+            definitions.append(cfg.env.HWDEF_EXTRA)
+        output_dir = cfg.bldnode.make_node(self.name)
+        output_dir.mkdir()
+        board_def = MSPM0HWDef(outdir=output_dir.abspath(), hwdef=definitions,
+                               build_option_defines=build_option_defines(vars(cfg.options)))
+        board_def.run()
+        env.append_value('cfg_files', output_dir.make_node('hwdef.h').abspath())
+        for path in sorted(board_def.loaded_files):
+            if path not in cfg.files:
+                with open(path, 'rb') as source:
+                    cfg.hash = Utils.h_list((cfg.hash, source.read()))
+                cfg.files.append(path)
+
+        env.BOARD_CLASS = 'MSPM0'
+        env.AP_PERIPH = int(board_def.env_vars['AP_PERIPH'])
+        env.AP_LIBRARIES += [hal_dir]
+        env.DEFINES.update(
+            CONFIG_HAL_BOARD='HAL_BOARD_MSPM0',
+            __MSPM0G3519__=1,
+            CANARD_ENABLE_CANFD=0,
+            CANARD_ENABLE_TAO_OPTION=1,
+            CANARD_MULTI_IFACE=0,
+            CANARD_ENABLE_DEADLINE=1,
+        )
+        env.INCLUDES += [
+            sdk_source,
+            os.path.join(sdk_source, 'third_party', 'CMSIS', 'Core', 'Include'),
+            startup_dir,
+            os.path.join(env.SRCROOT, 'libraries', hal_dir),
+        ]
+        env.DEFINES.update(MSPM0_CHIBIOS=1)
+        env.AP_LIBRARIES += [hal_dir + '/port']
+        env.INCLUDES += [os.path.join(env.SRCROOT, 'libraries', hal_dir, 'port')]
+        env.AS = cfg.env.CC
+        env.ASFLAGS = ['-c', '-mcpu=cortex-m0plus', '-mthumb', '-mfloat-abi=soft']
+        env.ASMPATH_ST = '-I%s'
+        env.AS_TGT_F = ['-o']
+        osdir = os.path.join(env.SRCROOT, 'modules', 'ChibiOS', 'os')
+        env.INCLUDES += [os.path.join(osdir, part) for part in (
+            'license', 'rt/include', 'oslib/include', 'common/portability/GCC',
+            'hal/include', 'hal/osal/rt-nil',
+            'common/ports/ARM-common', 'common/ports/ARMv6-M')]
+        env.LIBPATH += [driverlib]
+        env.LIB += [':driverlib.a']
+        arch = ['-mcpu=cortex-m0plus', '-mthumb', '-mfloat-abi=soft']
+        env.CFLAGS += arch
+        env.CXXFLAGS += arch + ['-fno-rtti', '-fno-threadsafe-statics', '-fno-use-cxa-atexit']
+        add_optimisation(env, '-Os')
+        env.LINKFLAGS += arch + ['--specs=nano.specs']
+        # Pull the board syscall object from the archive before Newlib.
+        env.LINKFLAGS += ['-Wl,-u,_write', '-Wl,-Map=AP_Periph.map']
+        # DriverLib fills this RAM table at startup. Exclude it from raw images.
+        with open(linker_script, 'r', encoding='utf-8') as source:
+            linker_data = source.read()
+        linker_data = re.sub(r'\.TrimTable\s*:', '.TrimTable (NOLOAD) :', linker_data)
+        layout = os.path.join(env.SRCROOT, 'libraries', hal_dir, 'FlashLayout.h')
+        with open(layout, 'r', encoding='utf-8') as source:
+            limits = dict(re.findall(r'#define\s+(MSPM0_\w+)\s+(0x[0-9A-Fa-f]+)U', source.read()))
+        app_start = limits['MSPM0_APP_START']
+        app_capacity = limits['MSPM0_APP_CAPACITY']
+        linker_data, changed = re.subn(r'FLASH(\s+\(RX\)\s*:\s*)ORIGIN = 0x00000000, LENGTH = 0x00080000',
+                                      rf'FLASH\g<1>ORIGIN = {app_start}, LENGTH = {app_capacity}', linker_data)
+        if changed != 1:
+            cfg.fatal('Unexpected TI SDK MAIN flash layout')
+        linker_data = linker_data.replace(' : 0x00000000);', f' : {app_start});', 1)
+        if layout not in cfg.files:
+            with open(layout, 'rb') as source:
+                cfg.hash = Utils.h_list((cfg.hash, source.read()))
+                cfg.files.append(layout)
+        generated_linker = output_dir.make_node('mspm0-app.lds')
+        generated_linker.write(linker_data)
+        env.append_value('cfg_files', generated_linker.abspath())
+        env.MSPM0_LINKER_SCRIPT = generated_linker.abspath()
+
+    def get_name(self):
+        return self.name
+
+    def build(self, bld):
+        super().build(bld)
+        script = bld.env.MSPM0_LINKER_SCRIPT
+        map_file = bld.bldnode.make_node('AP_Periph.map').abspath()
+        bld.env.LINKFLAGS += ['-nostartfiles', '-T' + script,
+                              '-Wl,--wrap,malloc,--gc-sections,-e,Reset_Handler,-u,Reset_Handler,-Map,' + map_file]
+
 
 class esp32(Board):
     abstract = True

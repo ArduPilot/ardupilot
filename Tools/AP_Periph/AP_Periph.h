@@ -131,7 +131,7 @@
 
 #include "Parameters.h"
 
-#if CONFIG_HAL_BOARD == HAL_BOARD_SITL
+#if CONFIG_HAL_BOARD == HAL_BOARD_SITL || CONFIG_HAL_BOARD == HAL_BOARD_MSPM0
 void stm32_watchdog_init();
 void stm32_watchdog_pat();
 #endif
@@ -184,6 +184,13 @@ public:
 
     void can_start();
     void can_update();
+#if CONFIG_HAL_BOARD == HAL_BOARD_MSPM0
+    bool mspm0_update_in_progress() const;
+    bool mspm0_accept_update_response(uint8_t source) const;
+    void mspm0_begin_firmware_update(CanardInstance *instance, CanardRxTransfer *transfer);
+    void mspm0_handle_file_read(CanardRxTransfer *transfer);
+    void mspm0_update_tick();
+#endif
     void can_mag_update();
     void can_gps_update();
     void send_moving_baseline_msg();
@@ -223,6 +230,8 @@ public:
     static ChibiOS::CANIface* can_iface_periph[HAL_NUM_CAN_IFACES];
 #elif CONFIG_HAL_BOARD == HAL_BOARD_SITL
     static HALSITL::CANIface* can_iface_periph[HAL_NUM_CAN_IFACES];
+#elif CONFIG_HAL_BOARD == HAL_BOARD_MSPM0
+    static AP_HAL::CANIface* can_iface_periph[HAL_NUM_CAN_IFACES];
 #endif
 
 #if AP_CAN_SLCAN_ENABLED
@@ -497,7 +506,11 @@ public:
     uint32_t last_efi_update_ms;
 #endif
 #if AP_PERIPH_MAG_ENABLED
+#if defined(AP_PERIPH_MAG_WITH_ID) && AP_PERIPH_MAG_WITH_ID
+    uint32_t last_mag_update_ms[COMPASS_MAX_INSTANCES];
+#else
     uint32_t last_mag_update_ms;
+#endif
 #endif
 #if AP_PERIPH_GPS_ENABLED
     uint32_t last_gps_update_ms;

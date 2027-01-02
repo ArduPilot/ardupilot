@@ -76,7 +76,11 @@
 extern const AP_HAL::HAL &hal;
 
 // baudrates to try to detect GPSes with
+#ifdef MSPM0_CHIBIOS
+const uint32_t AP_GPS::_baudrates[] = {230400U};
+#else
 const uint32_t AP_GPS::_baudrates[] = {9600U, 115200U, 4800U, 19200U, 38400U, 57600U, 230400U, 460800U};
+#endif
 
 // initialisation blobs to send to the GPS to try to get it into the
 // right mode.

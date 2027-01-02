@@ -17,6 +17,9 @@
 #if AP_COMPASS_BMM350_ENABLED
 
 #include <AP_HAL/AP_HAL.h>
+#ifdef MSPM0_CHIBIOS
+#include <AP_HAL/I2CDevice.h>
+#endif
 
 #include <AP_HAL/utility/sparse-endian.h>
 #include <AP_Math/AP_Math.h>
@@ -169,6 +172,12 @@ bool AP_Compass_BMM350::read_otp_data()
         otp_data[index] = be16toh(reg_data);
     }
 
+    decode_otp(otp_data);
+    return true;
+}
+
+void AP_Compass_BMM350::decode_otp(const uint16_t *otp_data)
+{
     // Update magnetometer offset and sensitivity data.
     // 12-bit unsigned integer to be left-aligned in a 16-bit integer
     _mag_comp.offset_coef.x = float(int16_t((otp_data[BMM350_MAG_OFFSET_X] & 0x0FFF) << 4) >> 4);
@@ -198,7 +207,6 @@ bool AP_Compass_BMM350::read_otp_data()
     _mag_comp.cross_axis.cross_z_x = float(int8_t(otp_data[BMM350_CROSS_Z_X])) * (1.0f / 800.0f);
     _mag_comp.cross_axis.cross_z_y = float(int8_t((otp_data[BMM350_CROSS_Z_Y] & 0xFF00) >> 8)) * (1.0f / 800.0f);
 
-    return true;
 }
 
 /**
@@ -214,6 +222,11 @@ bool AP_Compass_BMM350::wait_pmu_cmd_ready(const uint8_t cmd, const uint32_t tim
         if (!read_bytes(BMM350_REG_PMU_CMD_STATUS_0, &status, 1)) {
             return false;
         }
+#ifdef MSPM0_CHIBIOS
+        if (status & MSPM0::BMM350Recovery::pmu_illegal) {
+            return false;
+        }
+#endif
         if (((status & 0x01) == 0x00) && (((status & 0xE0) >> 5) == cmd)) {
             return true;
         }
@@ -240,7 +253,13 @@ bool AP_Compass_BMM350::mag_reset_and_wait()
         if (!_dev->write_register(BMM350_REG_PMU_CMD, BMM350_PMU_CMD_SUSPEND_MODE)) {
             return false;
         }
+#ifdef MSPM0_CHIBIOS
+        if (!wait_pmu_cmd_ready(BMM350_PMU_CMD_SUSPEND_MODE, 6)) {
+            return false;
+        }
+#else
         wait_pmu_cmd_ready(BMM350_PMU_CMD_SUSPEND_MODE, 6);
+#endif
     }
 
     // Set BR(bit reset) to PMU_CMD register
@@ -284,7 +303,13 @@ bool AP_Compass_BMM350::set_power_mode(const enum power_mode mode)
         }
         // Wait for sensor switch to suspend mode
         // Wait for maximum 6ms, it got from the official example, not explained in datasheet
+#ifdef MSPM0_CHIBIOS
+        if (!wait_pmu_cmd_ready(POWER_MODE_SUSPEND, 6)) {
+            return false;
+        }
+#else
         wait_pmu_cmd_ready(POWER_MODE_SUSPEND, 6);
+#endif
     }
 
     // Set PMU command to target mode
@@ -294,7 +319,13 @@ bool AP_Compass_BMM350::set_power_mode(const enum power_mode mode)
 
     // Wait for mode change. When switch from suspend mode to normal mode, we wait for at most 38ms.
     // It got from official example too
+#ifdef MSPM0_CHIBIOS
+    if (!wait_pmu_cmd_ready(mode, 38)) {
+        return false;
+    }
+#else
     wait_pmu_cmd_ready(mode, 38);
+#endif
 
     return true;
 }
@@ -382,7 +413,13 @@ bool AP_Compass_BMM350::init()
         goto err;
     }
     // Wait at most 20ms for update ODR and avg paramter
+#ifdef MSPM0_CHIBIOS
+    if (!wait_pmu_cmd_ready(BMM350_PMU_CMD_UPD_OAE, 20)) {
+        goto err;
+    }
+#else
     wait_pmu_cmd_ready(BMM350_PMU_CMD_UPD_OAE, 20);
+#endif
 
     // Enable measurement of 3 axis
     if (!_dev->write_register(BMM350_REG_PMU_CMD_AXIS_EN, 0x07)) {
@@ -399,6 +436,22 @@ bool AP_Compass_BMM350::init()
 
     _dev->get_semaphore()->give();
 
+    return attach();
+
+err:
+    _dev->get_semaphore()->give();
+    return false;
+}
+
+bool AP_Compass_BMM350::attach()
+{
+#ifdef MSPM0_CHIBIOS
+    // The single-threaded MSPM0 bus cannot invoke this callback until the
+    // next loop. Device destruction removes it if frontend registration fails.
+    if (!_dev->register_periodic_callback(10000U, FUNCTOR_BIND_MEMBER(&AP_Compass_BMM350::timer, void))) {
+        return false;
+    }
+#endif
     /* Register the compass instance in the frontend */
     _dev->set_device_type(DEVTYPE_BMM350);
     if (!register_compass(_dev->get_bus_id())) {
@@ -413,15 +466,91 @@ bool AP_Compass_BMM350::init()
         set_external(true);
     }
     
+#ifndef MSPM0_CHIBIOS
     // Call timer() at 100Hz
     _dev->register_periodic_callback(1000000U/100U, FUNCTOR_BIND_MEMBER(&AP_Compass_BMM350::timer, void));
-
+#endif
     return true;
-
-err:
-    _dev->get_semaphore()->give();
-    return false;
 }
+
+#ifdef MSPM0_CHIBIOS
+// Bus 0 is the only external bus on this target. Reuse one probe handle
+// while absent, transferring its ownership on successful registration.
+AP_Compass_Backend *AP_Compass_BMM350::discover(uint8_t occupied)
+{
+    static AP_HAL::I2CDevice *dev;
+    static AP_Compass_BMM350 *candidate;
+    static uint8_t slot;
+    static uint32_t next_ms;
+    const uint32_t now = AP_HAL::millis();
+    if (!candidate) {
+        if (int32_t(now - next_ms) < 0) {
+            return nullptr;
+        }
+        next_ms = now + 500U;
+        const uint8_t current = slot;
+        slot = (slot + 1U) % 4U;
+        if (occupied & (1U << current)) {
+            return nullptr;
+        }
+        const uint8_t address = BMM350_I2C_ADDR_MIN + current;
+        if (!dev) {
+            dev = MSPM0::BMM350Recovery::open_device(*hal.i2c_mgr, 0, address);
+            if (!dev) {
+                return nullptr;
+            }
+            dev->set_retries(0);
+        }
+        dev->set_address(address);
+        uint8_t id[3];
+        if (!dev->read_registers(BMM350_REG_CHIP_ID, id, 3) || id[2] != BMM350_CHIP_ID) {
+            return nullptr;
+        }
+        candidate = NEW_NOTHROW AP_Compass_BMM350(*dev, true, ROTATION_NONE);
+        if (candidate) {
+            candidate->recovery.begin(now);
+        }
+        return nullptr;
+    }
+    const auto result = candidate->recovery.step(*candidate->_dev, now);
+    if (result == MSPM0::BMM350Recovery::Result::pending) {
+        return nullptr;
+    }
+    auto *sensor = candidate;
+    candidate = nullptr;
+    if (result == MSPM0::BMM350Recovery::Result::ready) {
+        sensor->decode_otp(sensor->recovery.otp);
+        dev->set_retries(3);
+        if (sensor->attach()) {
+            dev = nullptr;
+            return sensor;
+        }
+    }
+    delete sensor;
+    delete dev;
+    dev = nullptr;
+    return nullptr;
+}
+
+void AP_Compass_BMM350::recover()
+{
+    _dev->set_retries(0);
+    recovery.begin(AP_HAL::millis());
+    failures = samples = 0;
+}
+
+void AP_Compass_BMM350::read()
+{
+    if (!recovery.active()) {
+        drain_accumulated_samples();
+        return;
+    }
+    if (recovery.step(*_dev, AP_HAL::millis()) == MSPM0::BMM350Recovery::Result::ready) {
+        decode_otp(recovery.otp);
+        _dev->set_retries(3);
+    }
+}
+#endif
 
 void AP_Compass_BMM350::timer()
 {
@@ -432,10 +561,39 @@ void AP_Compass_BMM350::timer()
         uint8_t temp[3];
     } data;
 
-    // Read out measurement data
-    if (!read_bytes(BMM350_REG_MAG_X_XLSB, (uint8_t *)&data, sizeof(data))) {
+#ifdef MSPM0_CHIBIOS
+    if (recovery.active()) {
         return;
     }
+    // A brownout can leave the device acknowledging reads in suspend mode.
+    // Check power after a failed sample and periodically during normal operation.
+    if (failures || ++samples >= 25) {
+        samples = 0;
+        uint8_t status;
+        if (!read_bytes(BMM350_REG_PMU_CMD_STATUS_0, &status, 1)) {
+            if (++failures >= 3) {
+                recover();
+            }
+            return;
+        }
+        if ((status & MSPM0::BMM350Recovery::pmu_illegal) || !(status & 0x08)) {
+            recover();
+            return;
+        }
+    }
+#endif
+    // Read out measurement data
+    if (!read_bytes(BMM350_REG_MAG_X_XLSB, (uint8_t *)&data, sizeof(data))) {
+#ifdef MSPM0_CHIBIOS
+        if (++failures >= 3) {
+            recover();
+        }
+#endif
+        return;
+    }
+#ifdef MSPM0_CHIBIOS
+    failures = 0;
+#endif
 
     // Converts 24-bit raw data to signed integer value
     const int32_t magx_raw = int32_t(((uint32_t)data.magx[0] << 8) + ((uint32_t)data.magx[1] << 16) + ((uint32_t)data.magx[2] << 24)) >> 8;

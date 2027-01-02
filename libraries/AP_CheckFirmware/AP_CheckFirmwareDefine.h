@@ -27,8 +27,15 @@ const app_descriptor_t app_descriptor = {
     .signature_length = 0,
     .signature = {},
 #endif
+#ifdef FW_MAJOR
+    // version.h defines these before including this file, but AP_CheckFirmware.h
+    // may already have been included without them and set APP_FW_* to 0.
+    .version_major = FW_MAJOR,
+    .version_minor = FW_MINOR,
+#else
     .version_major = APP_FW_MAJOR,
     .version_minor = APP_FW_MINOR,
+#endif
     .board_id = APJ_BOARD_ID,
     .extf_image_size = 0xffffffffU,
     .reserved = { 0xff, 0xff, 0xff, 0xff }

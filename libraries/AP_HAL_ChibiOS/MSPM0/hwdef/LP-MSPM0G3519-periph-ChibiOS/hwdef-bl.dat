@@ -1,0 +1,33 @@
+# LP-MSPM0G3519 bootloader definition used by build_firmware.py.
+env MSPM0_MCU MSPM0G3519
+env APJ_BOARD_ID 49000
+env APJ_BOARD_TYPE MSPM0G3519
+env MSPM0_SDK_STARTUP startup_mspm0g351x_gcc.c
+env MSPM0_SDK_LINKER mspm0g3519.lds
+
+# DroneCAN bootloader. It starts the application unless the image is bad, the
+# application asked for a hold, or the application was reset by its watchdog before
+# running 30 s. Otherwise it stays resident as a DroneCAN node that accepts a
+# firmware update. Node identity must match hwdef.dat and AP_Periph.
+define APJ_BOARD_ID 49000
+define CAN_APP_NODE_NAME "org.ardupilot.LP-MSPM0G3519-periph"
+
+# MCAN0 and transceiver pins, as in hwdef.dat. Until MCAN is configured the
+# transceiver is held silent (PB16 high, active-high CAN_SILENT) and CANTX recessive
+# (PA26 high), so the board never disturbs the bus while MCAN is not running.
+define MSPM0_CAN CANFD0
+define MSPM0_CAN_RX_IOMUX IOMUX_PINCM60
+define MSPM0_CAN_RX_FUNCTION IOMUX_PINCM60_PF_CANFD0_CANRX
+define MSPM0_CAN_TX_IOMUX IOMUX_PINCM59
+define MSPM0_CAN_TX_FUNCTION IOMUX_PINCM59_PF_CANFD0_CANTX
+define MSPM0_CAN_TX_PORT GPIOA
+define MSPM0_CAN_TX_PIN DL_GPIO_PIN_26
+define MSPM0_CAN_SILENT_IOMUX IOMUX_PINCM33
+define MSPM0_CAN_SILENT_PORT GPIOB
+define MSPM0_CAN_SILENT_PIN DL_GPIO_PIN_16
+
+# The bootloader starts at zero and loads the application at 32 KiB.
+# FlashLayout.h defines the partition limits used by the bootloader and application.
+env FLASH_RESERVE_START_KB 0
+env FLASH_BOOTLOADER_LOAD_KB 32
+env FLASH_SIZE_KB 512

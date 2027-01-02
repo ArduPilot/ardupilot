@@ -35,6 +35,11 @@
 #elif CONFIG_HAL_BOARD == HAL_BOARD_SITL
 #include <AP_HAL_SITL/CANSocketIface.h>
 #include <AP_HAL_SITL/AP_HAL_SITL.h>
+#elif CONFIG_HAL_BOARD == HAL_BOARD_MSPM0
+#include <AP_HAL_ChibiOS/MSPM0/BootComms.h>
+#include <AP_HAL_ChibiOS/MSPM0/Scheduler.h>
+#include <AP_HAL_ChibiOS/MSPM0/NativeHealth.h>
+static MSPM0::CanStartup native_can;
 #endif
 
 #define IFACE_ALL ((1U<<(HAL_NUM_CAN_IFACES))-1U)
@@ -86,7 +91,7 @@ extern AP_Periph_FW periph;
 static struct instance_t {
     uint8_t index;
 
-#if CONFIG_HAL_BOARD == HAL_BOARD_CHIBIOS
+#if CONFIG_HAL_BOARD == HAL_BOARD_CHIBIOS || CONFIG_HAL_BOARD == HAL_BOARD_MSPM0
     AP_HAL::CANIface* iface;
 #elif CONFIG_HAL_BOARD == HAL_BOARD_SITL
     HALSITL::CANIface* iface;
@@ -139,6 +144,8 @@ uint8_t user_set_node_id = HAL_CAN_DEFAULT_NODE_ID;
 ChibiOS::CANIface* AP_Periph_FW::can_iface_periph[HAL_NUM_CAN_IFACES];
 #elif CONFIG_HAL_BOARD == HAL_BOARD_SITL
 HALSITL::CANIface* AP_Periph_FW::can_iface_periph[HAL_NUM_CAN_IFACES];
+#elif CONFIG_HAL_BOARD == HAL_BOARD_MSPM0
+AP_HAL::CANIface* AP_Periph_FW::can_iface_periph[HAL_NUM_CAN_IFACES];
 #endif
 
 #if AP_CAN_SLCAN_ENABLED
@@ -386,6 +393,9 @@ void AP_Periph_FW::handle_param_executeopcode(CanardInstance* canard_instance, C
 
 void AP_Periph_FW::handle_begin_firmware_update(CanardInstance* canard_instance, CanardRxTransfer* transfer)
 {
+#if CONFIG_HAL_BOARD == HAL_BOARD_MSPM0
+    mspm0_begin_firmware_update(canard_instance, transfer);
+#else
 #if HAL_RAM_RESERVE_START >= 256
     // setup information on firmware request at start of ram
     auto *comms = (struct app_bootloader_comms *)HAL_RAM0_START;
@@ -431,6 +441,7 @@ void AP_Periph_FW::handle_begin_firmware_update(CanardInstance* canard_instance,
     set_fast_reboot((rtc_boot_magic)(RTC_BOOT_CANBL | canardGetLocalNodeID(canard_instance)));
     NVIC_SystemReset();
 #endif
+#endif // HAL_BOARD_MSPM0
 }
 
 void AP_Periph_FW::handle_allocation_response(CanardInstance* canard_instance, CanardRxTransfer* transfer)
@@ -813,6 +824,14 @@ void AP_Periph_FW::onTransferReceived(CanardInstance* canard_instance,
         return;
     }
 
+#if CONFIG_HAL_BOARD == HAL_BOARD_MSPM0
+    if (transfer->transfer_type == CanardTransferTypeResponse &&
+        transfer->data_type_id == UAVCAN_PROTOCOL_FILE_READ_ID) {
+        mspm0_handle_file_read(transfer);
+        return;
+    }
+#endif
+
     switch (transfer->data_type_id) {
     case UAVCAN_PROTOCOL_GETNODEINFO_ID:
         handle_get_node_info(canard_instance, transfer);
@@ -958,6 +977,20 @@ bool AP_Periph_FW::shouldAcceptTransfer(const CanardInstance* canard_instance,
         }
         return false;
     }
+
+#if CONFIG_HAL_BOARD == HAL_BOARD_MSPM0
+    if (transfer_type == CanardTransferTypeResponse) {
+        if (data_type_id == UAVCAN_PROTOCOL_FILE_READ_ID && mspm0_accept_update_response(source_node_id)) {
+            *out_data_type_signature = UAVCAN_PROTOCOL_FILE_READ_SIGNATURE;
+            return true;
+        }
+        return false;
+    }
+    if (data_type_id == UAVCAN_PROTOCOL_FILE_BEGINFIRMWAREUPDATE_ID &&
+        transfer_type != CanardTransferTypeRequest) {
+        return false;
+    }
+#endif
 
     switch (data_type_id) {
     case UAVCAN_PROTOCOL_GETNODEINFO_ID:
@@ -1225,8 +1258,7 @@ void AP_Periph_FW::processTx(void)
                   last 2 seconds
                  */
                 volatile const auto *stats = _ins.iface->get_statistics();
-                uint64_t last_transmit_us = stats->last_transmit_us;
-                if (stats == nullptr || AP_HAL::micros64() - last_transmit_us < 2000000UL) {
+                if (stats == nullptr || AP_HAL::micros64() - stats->last_transmit_us < 2000000UL) {
                     sent = false;
                 }
             } else {
@@ -1422,6 +1454,14 @@ void AP_Periph_FW::node_status_send(void)
 
         node_status.vendor_specific_status_code = MIN(hal.util->available_memory(), unsigned(UINT16_MAX));
 
+#if CONFIG_HAL_BOARD == HAL_BOARD_MSPM0
+        node_status.health = hal.storage->healthy() ? UAVCAN_PROTOCOL_NODESTATUS_HEALTH_OK :
+                                                   UAVCAN_PROTOCOL_NODESTATUS_HEALTH_WARNING;
+        node_status.mode = mspm0_update_in_progress() ? UAVCAN_PROTOCOL_NODESTATUS_MODE_SOFTWARE_UPDATE :
+                                                       UAVCAN_PROTOCOL_NODESTATUS_MODE_OPERATIONAL;
+        mspm0_boot_set_node_id(canardGetLocalNodeID(&dronecan.canard));
+#endif
+
         uint32_t len = uavcan_protocol_NodeStatus_encode(&node_status, buffer, !canfdout());
 
         canard_broadcast(UAVCAN_PROTOCOL_NODESTATUS_SIGNATURE,
@@ -1430,6 +1470,49 @@ void AP_Periph_FW::node_status_send(void)
                                 buffer,
                                 len);
     }
+#if CONFIG_HAL_BOARD == HAL_BOARD_MSPM0
+    static uint32_t last_stack_report_ms;
+    const uint32_t now_ms = AP_HAL::millis();
+    if (canardGetLocalNodeID(&dronecan.canard) != 0 &&
+        !mspm0_update_in_progress() && now_ms - last_stack_report_ms >= 10000U) {
+        last_stack_report_ms = now_ms;
+        const auto *scheduler = static_cast<const MSPM0::Scheduler *>(hal.scheduler);
+        const unsigned free_bytes = scheduler->main_task_stack_min_free_bytes();
+        const auto *stats = hal.can[0] ? hal.can[0]->get_statistics() : nullptr;
+        can_printf_severity(free_bytes < 1024U ? MAV_SEVERITY_WARNING : MAV_SEVERITY_INFO,
+#ifdef MSPM0_CHIBIOS
+                            "ChibiOS AP_Periph stack min free %u bytes rx_overflow %u",
+#else
+                            "AP_Periph stack min free %u bytes rx_overflow %u",
+#endif
+                            free_bytes, stats ? unsigned(stats->rx_overflow) : 0U);
+#ifdef MSPM0_CHIBIOS
+        static MSPM0::RxHealth previous {};
+        const auto rx = MSPM0::rx_health();
+        const bool changed = rx.uart_overruns != previous.uart_overruns ||
+                             rx.dma_overruns != previous.dma_overruns ||
+                             rx.dma_unstable != previous.dma_unstable;
+        can_printf_severity(changed ? MAV_SEVERITY_WARNING : MAV_SEVERITY_INFO,
+                            "GPS UART overrun %u DMA overrun %u DMA unstable %u",
+                            unsigned(rx.uart_overruns), unsigned(rx.dma_overruns), unsigned(rx.dma_unstable));
+        previous = rx;
+        static uint32_t reported;
+        if (reported != native_can.failures) {
+            static const char *const reasons[] = {"unknown", "interface", "bitrate", "HFCLK", "RAM", "MCAN"};
+            can_printf_severity(MAV_SEVERITY_WARNING, "CAN recovered after %u failures, last %s",
+                                unsigned(native_can.failures), reasons[unsigned(native_can.reason)]);
+            reported = native_can.failures;
+        }
+#endif
+        const uint8_t crash = mspm0_take_crash();
+        if (crash) {
+            static const char *const reasons[] = {"panic", "assert", "task overflow", "MSP guard"};
+            static const char *const contexts[] = {"startup", "AP_Periph", "IDLE", "exception"};
+            can_printf_severity(MAV_SEVERITY_ERROR, "Previous crash %s context %s",
+                                reasons[(crash >> 2) & 3], contexts[crash & 3]);
+        }
+    }
+#endif
 #if HAL_ENABLE_SENDING_STATS
     if (debug_option_is_set(AP_Periph_FW::DebugOptions::ENABLE_STATS)) {
         {
@@ -1697,6 +1780,8 @@ void AP_Periph_FW::can_start()
         can_iface_periph[i] = NEW_NOTHROW ChibiOS::CANIface();
 #elif CONFIG_HAL_BOARD == HAL_BOARD_SITL
         can_iface_periph[i] = NEW_NOTHROW HALSITL::CANIface();
+#elif CONFIG_HAL_BOARD == HAL_BOARD_MSPM0
+        can_iface_periph[i] = hal.can[i];
 #endif
         instances[i].iface = can_iface_periph[i];
         instances[i].index = i;
@@ -1709,6 +1794,10 @@ void AP_Periph_FW::can_start()
         can_protocol_cached[i] = g.can_protocol[i];
         CANSensor::set_periph(i, can_protocol_cached[i], can_iface_periph[i]);
 #endif
+#ifdef MSPM0_CHIBIOS
+        static_assert(HAL_NUM_CAN_IFACES == 1, "MSPM0 has one MCAN controller");
+        native_can.attempt(can_iface_periph[i], g.can_baudrate[i], AP_HAL::millis());
+#else
         if (can_iface_periph[i] != nullptr) {
 #if HAL_CANFD_SUPPORTED
             can_iface_periph[i]->init(g.can_baudrate[i], g.can_fdbaudrate[i]*1000000U);
@@ -1716,6 +1805,7 @@ void AP_Periph_FW::can_start()
             can_iface_periph[i]->init(g.can_baudrate[i]);
 #endif
         }
+#endif
     }
 
 #if AP_CAN_SLCAN_ENABLED
@@ -1914,9 +2004,80 @@ void AP_Periph_FW::apd_esc_telem_update()
 #endif // AP_PERIPH_ESC_APD_ENABLED
 #endif // AP_PERIPH_RC_OUT_ENABLED
 
+#ifdef MSPM0_CHIBIOS
+#include <AP_HAL_ChibiOS/MSPM0/RgbStatus.h>
+#include <AP_HAL_ChibiOS/MSPM0/CompassIdentity.h>
+extern unsigned m9n_can_state();
+extern void m9n_report(const char *, unsigned);
+#endif
 void AP_Periph_FW::can_update()
 {
     const uint32_t now = AP_HAL::millis();
+#ifdef MSPM0_CHIBIOS
+    static uint32_t rgb_ms;
+    if (now-rgb_ms >= 20U) {
+        rgb_ms=now;
+        const auto *bus=can_iface_periph[0];
+        const auto *stats=bus ? bus->get_statistics() : nullptr;
+        const bool sending=stats && stats->tx_success && AP_HAL::micros64()-stats->last_transmit_us<1500000U;
+        const unsigned fix=now-gps.last_message_time_ms()<1500U ? unsigned(gps.status()) : 0U;
+        bool mag_ok = compass.get_count() > 0;
+        for (uint8_t i = 0; i < compass.get_count() && i < COMPASS_MAX_INSTANCES; i++) {
+            mag_ok &= compass.healthy(i);
+        }
+        NodeRGB::update(now, fix, sending, mag_ok);
+    }
+    static uint32_t report_ms;
+    if (now-report_ms >= 1000U) {
+        report_ms = now;
+        const auto *iface = can_iface_periph[0];
+        const auto *st = iface ? iface->get_statistics() : nullptr;
+        char sensors[148] {};
+        unsigned used = 0;
+        for (uint8_t i = 0; i < compass.get_count() && i < COMPASS_MAX_INSTANCES; i++) {
+            const uint8_t address = AP_HAL::Device::devid_get_address(compass.get_dev_id(i));
+            if (MSPM0::CompassIdentity::sensor_id(address) == UINT8_MAX) {
+                continue;
+            }
+            const bool healthy = compass.healthy(i);
+            const auto field = healthy ? compass.get_field(i) : Vector3f{};
+            char axes[48] {};
+            if (healthy) {
+                hal.util->snprintf(axes, sizeof(axes), "%d/%d/%d mG",
+                                   int(field.x), int(field.y), int(field.z));
+            }
+            const int written = hal.util->snprintf(sensors + used, sizeof(sensors) - used,
+                "%s%s 0x%02X %s", used ? " | " : "", MSPM0::CompassIdentity::name(address),
+                unsigned(address), healthy ? axes : "stale");
+            if (written <= 0 || unsigned(written) >= sizeof(sensors) - used) {
+                break;
+            }
+            used += unsigned(written);
+        }
+        const auto rx = MSPM0::rx_health();
+        const bool active = st && st->tx_success && (AP_HAL::micros64()-st->last_transmit_us < 1500000U);
+        char msg[416];
+        const int len = hal.util->snprintf(msg,sizeof(msg),
+            "DroneCAN EXT %u %uk  %s  TX=%lu ERR=%lu BUSOFF=%lu CCCR=%x\r\n"
+            "Transfers  ChibiOS  GPS=%u SV=%u HDOPx100=%u DMAover=%lu UARTerr=%lu\r\n"
+            "I2C PC3/PC2: %s\r\n",
+            unsigned(canardGetLocalNodeID(&dronecan.canard)), unsigned(g.can_baudrate[0]/1000),
+            active ? "OK" : "WAIT", (unsigned long)(st ? st->tx_success : 0),
+            (unsigned long)(iface ? iface->getErrorCount() : 0), (unsigned long)(st ? st->num_busoff_err : 0), m9n_can_state(),
+            unsigned(gps.status()),unsigned(gps.num_sats()),unsigned(gps.get_hdop()),
+            (unsigned long)rx.dma_overruns,(unsigned long)rx.uart_overruns,
+            used ? sensors : "No compass detected");
+        if (len > 0 && unsigned(len)<sizeof(msg)) { m9n_report(msg,unsigned(len)); }
+    }
+    if (!native_can.attempt(can_iface_periph[0], g.can_baudrate[0], now)) {
+        // Keep parsing sensors without enqueueing frames for a stopped controller.
+        gps.update();
+        if (compass.available()) {
+            compass.read();
+        }
+        return;
+    }
+#endif
     const uint32_t led_pattern = 0xAAAA;
     const uint32_t led_change_period = 50;
     static uint8_t led_idx = 0;
@@ -1947,7 +2108,10 @@ void AP_Periph_FW::can_update()
         process1HzTasks(AP_HAL::micros64());
     }
 
-#if CONFIG_HAL_BOARD == HAL_BOARD_SITL
+#if CONFIG_HAL_BOARD == HAL_BOARD_MSPM0
+    mspm0_update_tick();
+    if (!mspm0_update_in_progress())
+#elif CONFIG_HAL_BOARD == HAL_BOARD_SITL
     if (!hal.run_in_maintenance_mode())
 #endif
     {
@@ -2036,6 +2200,8 @@ void AP_Periph_FW::can_update()
         prepare_reboot();
 #if CONFIG_HAL_BOARD == HAL_BOARD_CHIBIOS
         NVIC_SystemReset();
+#elif CONFIG_HAL_BOARD == HAL_BOARD_MSPM0
+        hal.scheduler->reboot(false);
 #elif CONFIG_HAL_BOARD == HAL_BOARD_SITL
         HAL_SITL::actually_reboot();
 #endif

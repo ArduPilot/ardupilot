@@ -11,6 +11,16 @@
 #define AP_COMPASS_ENABLED 1
 #endif
 
+// COMPASS_ORIENT for the first compass. AP_Periph omits it by default; a node that
+// rotates its own field before sending enables it.
+#ifndef AP_COMPASS_ORIENT_PARAM_ENABLED
+#ifdef HAL_BUILD_AP_PERIPH
+#define AP_COMPASS_ORIENT_PARAM_ENABLED 0
+#else
+#define AP_COMPASS_ORIENT_PARAM_ENABLED 1
+#endif
+#endif
+
 #ifndef AP_COMPASS_DIAGONALS_ENABLED
 #define AP_COMPASS_DIAGONALS_ENABLED 1
 #endif
