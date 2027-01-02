@@ -31,6 +31,8 @@ struct Guided_Limit {
 } static guided_limit;
 
 bool ModeGuided::takeoff_complete;      // true once takeoff has completed (used to trigger retracting of landing gear)
+ModeGuided::SubMode ModeGuided::guided_mode = ModeGuided::SubMode::TakeOff; // shared by all Guided-based modes, as the targets are
+bool ModeGuided::send_notification;     // true until the GCS has been told the WP destination was reached
 
 // init - initialise guided controller
 bool ModeGuided::init(bool ignore_checks)
