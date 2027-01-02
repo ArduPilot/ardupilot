@@ -1345,6 +1345,14 @@ const AP_Param::GroupInfo SIM::var_ins[] = {
     // @Units: deg
     AP_GROUPINFO("AHRS_OFF_YAW", 52, SIM, sim_ahrs_offset.yaw, 0),
 
+    // @Param: ACC_RANGE
+    // @DisplayName: Accelerometer range
+    // @Description: Full-scale range of the simulated accelerometers. Each axis of each raw sample is clipped to plus or minus this value, so vibration which exceeds the range is rectified into an offset as on a real sensor. Zero disables clipping.
+    // @Units: m/s/s
+    // @Range: 0 320
+    // @User: Advanced
+    AP_GROUPINFO("ACC_RANGE",    53, SIM, accel_range, 0),
+
     // the IMUT parameters must be last due to the enable parameters
 #if HAL_INS_TEMPERATURE_CAL_ENABLE
 

@@ -758,6 +758,10 @@ void NavEKF3_core::FuseVelPosNED()
     Vector6 R_OBS; // Measurement variances used for fusion
     Vector6 R_OBS_DATA_CHECKS; // Measurement variances used for data checks only
     ftype SK;
+    // factors by which the innovation variances used for fusion are
+    // increased to limit the state update when an innovation consistency
+    // check fails and EK3_GLITCH_RAD is not positive
+    ftype varInnovScale[6] {1, 1, 1, 1, 1, 1};
 
     // perform sequential fusion of measurements. This assumes that the
     // errors in the different velocity and position components are
@@ -862,8 +866,11 @@ void NavEKF3_core::FuseVelPosNED()
         // if vertical GPS velocity data and an independent height source is being used, check to see if the GPS vertical velocity and altimeter
         // innovations have the same sign and are outside limits. If so, then it is likely aliasing is affecting
         // the accelerometers and we should disable the GPS and barometer innovation consistency checks.
+        // When EK3_GLITCH_RAD is not positive the check is also made with GPS as the height source, so that
+        // GPS measurements failing their checks because of bad IMU data are not fused with reduced weight.
         const bool fuse_gps_vz = frontend->sources.useVelZSource(AP_NavEKF_Source::SourceZ::GPS, core_index) && gpsDataDelayed.have_vz;
-        if (fuse_gps_vz && fuseVelVertData && (frontend->sources.getPosZSource(core_index) != AP_NavEKF_Source::SourceZ::GPS)) {
+        if (fuse_gps_vz && fuseVelVertData &&
+            ((frontend->sources.getPosZSource(core_index) != AP_NavEKF_Source::SourceZ::GPS) || (frontend->_gpsGlitchRadiusMax <= 0))) {
             // calculate innovations for height and vertical GPS vel measurements
             const ftype hgtErr  = stateStruct.position.z - velPosObs[5];
             const ftype velDErr = stateStruct.velocity.z - velPosObs[2];
@@ -892,6 +899,35 @@ void NavEKF3_core::FuseVelPosNED()
             }
         }
 
+        // When EK3_GLITCH_RAD is not positive, check the GPS horizontal position and velocity innovations for
+        // bad IMU data in the same way. An accelerometer error drives the position and velocity estimates away
+        // from the GPS in the same direction, whereas while the estimate is following a GPS position glitch its
+        // velocity innovation opposes its position innovation.
+        if (fusePosData && fuseVelData && (frontend->_gpsGlitchRadiusMax <= 0) && (PV_AidingMode == AID_ABSOLUTE) &&
+            (frontend->sources.getPosXYSource(core_index) == AP_NavEKF_Source::SourceXY::GPS) &&
+            frontend->sources.useVelXYSource(AP_NavEKF_Source::SourceXY::GPS, core_index)) {
+            const Vector2F posErrNE{stateStruct.position.x - velPosObs[3], stateStruct.position.y - velPosObs[4]};
+            const Vector2F velErrNE{stateStruct.velocity.x - velPosObs[0], stateStruct.velocity.y - velPosObs[1]};
+            // as for the vertical check, step the test threshold up from 1 to 2 to 3 sigma after a previous event
+            const uint32_t timeSinceLastBadIMUHoriz_ms = imuSampleTime_ms - badIMUdataHoriz_ms;
+            ftype R_gain;
+            if (timeSinceLastBadIMUHoriz_ms > (BAD_IMU_DATA_HOLD_MS * 2)) {
+                R_gain = 9.0F;
+            } else if (timeSinceLastBadIMUHoriz_ms > ((BAD_IMU_DATA_HOLD_MS * 3) / 2)) {
+                R_gain = 4.0F;
+            } else {
+                R_gain = 1.0F;
+            }
+            if (((posErrNE * velErrNE) > 0.0F) &&
+                (posErrNE.length_squared() > R_gain * (R_OBS[3] + R_OBS[4])) &&
+                (velErrNE.length_squared() > R_gain * (R_OBS[0] + R_OBS[1]))) {
+                badIMUdataHoriz_ms = imuSampleTime_ms;
+            }
+            badIMUdataHoriz = (imuSampleTime_ms - badIMUdataHoriz_ms) < BAD_IMU_DATA_HOLD_MS;
+        } else {
+            badIMUdataHoriz = false;
+        }
+
         // Test horizontal position measurements
         if (fusePosData) {
             innovVelPos[3] = stateStruct.position.x - velPosObs[3];
@@ -912,13 +948,12 @@ void NavEKF3_core::FuseVelPosNED()
                 lastGpsPosPassTime_ms = imuSampleTime_ms;
             } else if ((frontend->_gpsGlitchRadiusMax <= 0) && (PV_AidingMode != AID_NONE)) {
                 // Handle the special case where the glitch radius parameter has been set to a non-positive number.
-                // The innovation variance is increased to limit the state update to an amount corresponding
-                // to a test ratio of 1.
+                // The innovation variance is increased by the square root of the test ratio, which limits
+                // the state update to about that from an innovation clipped to the gate size.
                 lastGpsPosPassTime_ms = imuSampleTime_ms;
-                varInnovVelPos[3] *= posTestRatio;
-                varInnovVelPos[4] *= posTestRatio;
+                varInnovScale[3] = sqrtF(posTestRatio);
+                varInnovScale[4] = sqrtF(posTestRatio);
                 posCheckPassed = true;
-                lastGpsPosPassTime_ms = imuSampleTime_ms;
             }
 
             // Use position data if healthy or timed out or bad IMU data
@@ -986,11 +1021,11 @@ void NavEKF3_core::FuseVelPosNED()
                 lastVelPassTime_ms = imuSampleTime_ms;
             } else if (frontend->_gpsGlitchRadiusMax <= 0) {
                 // Handle the special case where the glitch radius parameter has been set to a non-positive number.
-                // The innovation variance is increased to limit the state update to an amount corresponding
-                // to a test ratio of 1.
+                // The innovation variance is increased by the square root of the test ratio, which limits
+                // the state update to about that from an innovation clipped to the gate size.
                 lastGpsPosPassTime_ms = imuSampleTime_ms;
                 for (uint8_t i = 0; i<=imax; i++) {
-                    varInnovVelPos[i] *= velTestRatio;
+                    varInnovScale[i] = sqrtF(velTestRatio);
                 }
                 velCheckPassed = true;
                 lastVelPassTime_ms = imuSampleTime_ms;
@@ -1034,10 +1069,10 @@ void NavEKF3_core::FuseVelPosNED()
                 lastHgtPassTime_ms = imuSampleTime_ms;
             } else if ((frontend->_gpsGlitchRadiusMax <= 0) && !onGroundNotNavigating && (activeHgtSource == AP_NavEKF_Source::SourceZ::GPS)) {
                 // Handle the special case where the glitch radius parameter has been set to a non-positive number.
-                // The innovation variance is increased to limit the state update to an amount corresponding
-                // to a test ratio of 1.
+                // The innovation variance is increased by the square root of the test ratio, which limits
+                // the state update to about that from an innovation clipped to the gate size.
                 lastGpsPosPassTime_ms = imuSampleTime_ms;
-                varInnovVelPos[5] *= hgtTestRatio;
+                varInnovScale[5] = sqrtF(hgtTestRatio);
                 hgtCheckPassed = true;
                 lastHgtPassTime_ms = imuSampleTime_ms;
             }
@@ -1121,7 +1156,9 @@ void NavEKF3_core::FuseVelPosNED()
                 }
 
                 // calculate the Kalman gain and calculate innovation variances
-                varInnovVelPos[obsIndex] = P[stateIndex][stateIndex] + R_OBS[obsIndex];
+                // measurements failing their checks because of bad IMU data are fused at full weight
+                const ftype scale = (badIMUdata || badIMUdataHoriz) ? 1 : varInnovScale[obsIndex];
+                varInnovVelPos[obsIndex] = (P[stateIndex][stateIndex] + R_OBS[obsIndex]) * scale;
                 SK = 1.0f/varInnovVelPos[obsIndex];
 
                 uint32_t kalman_mask = (1<<10)-1; // values to calculate in Kfusion (others are set to zero)

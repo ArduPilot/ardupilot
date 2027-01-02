@@ -237,6 +237,8 @@ void NavEKF3_core::InitialiseVariables()
     dragTimeout = true;
     badIMUdata = false;
     badIMUdata_ms = 0;
+    badIMUdataHoriz = false;
+    badIMUdataHoriz_ms = 0;
     goodIMUdata_ms = 0;
     vertVelVarClipCounter = 0;
     finalInflightYawInit = false;
