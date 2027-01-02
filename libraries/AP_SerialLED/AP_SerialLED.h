@@ -21,6 +21,7 @@
 #include <AP_HAL/RCOutput.h>
 
 #include "AP_SerialLED_config.h"
+#include <SRV_Channel/SRV_Channel_config.h>
 
 #if AP_SERIALLED_ENABLED
 
@@ -34,7 +35,9 @@ class AP_SerialLED {
 public:
     // set number of LEDs per pin
     bool set_num_neopixel(uint8_t chan, uint8_t num_leds);
+#if AP_SRV_CHANNELS_ENABLED
     bool set_num_profiled(uint8_t chan, uint8_t num_leds);
+#endif  // AP_SRV_CHANNELS_ENABLED
     // set number of LEDs per pin in RGB mode
     bool set_num_neopixel_rgb(uint8_t chan, uint8_t num_leds);
 

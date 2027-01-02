@@ -8,6 +8,7 @@
 #endif
 #include <AP_SerialLED/AP_SerialLED_config.h>
 #include <AP_Scripting/AP_Scripting_config.h>
+#include <SRV_Channel/SRV_Channel_config.h>
 
 #ifndef AP_NOTIFY_DISCRETE_RGB_ENABLED
 #define AP_NOTIFY_DISCRETE_RGB_ENABLED 0
@@ -121,7 +122,7 @@
 
 // Serial LED backends:
 #ifndef AP_NOTIFY_PROFILED_ENABLED
-#define AP_NOTIFY_PROFILED_ENABLED AP_NOTIFY_SERIALLED_ENABLED
+#define AP_NOTIFY_PROFILED_ENABLED AP_NOTIFY_SERIALLED_ENABLED && AP_SRV_CHANNELS_ENABLED
 #endif
 
 #ifndef AP_NOTIFY_NEOPIXEL_ENABLED

@@ -12,6 +12,7 @@
 
 #include <AP_Param/AP_Param.h>
 #include <AP_Relay/AP_Relay.h>
+#include <SRV_Channel/SRV_Channel_config.h>
 
 class AP_ServoRelayEvents {
 public:
@@ -31,11 +32,15 @@ public:
         return _singleton;
     }
 
+#if AP_SRV_CHANNELS_ENABLED
     bool do_set_servo(uint8_t channel, uint16_t pwm);
+#endif  // AP_SRV_CHANNELS_ENABLED
 #if AP_RELAY_ENABLED
     bool do_set_relay(uint8_t relay_num, uint8_t state);
 #endif
+#if AP_SRV_CHANNELS_ENABLED
     bool do_repeat_servo(uint8_t channel, uint16_t servo_value, int16_t repeat, uint16_t delay_time_ms);
+#endif  // AP_SRV_CHANNELS_ENABLED
 #if AP_RELAY_ENABLED
     bool do_repeat_relay(uint8_t relay_num, int16_t count, uint32_t period_ms);
 #endif
@@ -50,7 +55,9 @@ private:
 #if AP_RELAY_ENABLED
         EVENT_TYPE_RELAY=0,
 #endif
+#if AP_SRV_CHANNELS_ENABLED
         EVENT_TYPE_SERVO=1
+#endif  // AP_SRV_CHANNELS_ENABLED
     };
 
     enum event_type type;
@@ -67,8 +74,10 @@ private:
     // RC channel for servos, relay number for relays
     uint8_t channel;
 
+#if AP_SRV_CHANNELS_ENABLED
 	// PWM for servos
 	uint16_t servo_value;
+#endif  // AP_SRV_CHANNELS_ENABLED
 };
 
 namespace AP {

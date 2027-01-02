@@ -119,7 +119,7 @@ void RCOutput::init()
         group.dshot_event_mask = EVENT_MASK(i);
 
         for (uint8_t j = 0; j < 4; j++ ) {
-#if !defined(IOMCU_FW)
+#if !defined(IOMCU_FW) && AP_SRV_CHANNELS_ENABLED
             uint8_t chan = group.chan[j];
             if (SRV_Channels::is_GPIO(chan+chan_offset)) {
                 group.chan[j] = CHAN_DISABLED;

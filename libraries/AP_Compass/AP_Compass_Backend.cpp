@@ -111,10 +111,13 @@ void AP_Compass_Backend::correct_field(Vector3f &mag)
       being applied so it can be logged correctly
     */    
     state.motor_offset.zero();
+#if AP_COMPASS_PER_MOTOR_ENABLED
     if (_compass._per_motor.enabled() && uint8_t(state.priority) == 0) {
         // per-motor correction is only valid for the first priority compass
         _compass._per_motor.compensate(state.motor_offset);
-    } else if (_compass._motor_comp_type == AP_COMPASS_MOT_COMP_THROTTLE) {
+    } else
+#endif  // AP_COMPASS_PER_MOTOR_ENABLED
+    if (_compass._motor_comp_type == AP_COMPASS_MOT_COMP_THROTTLE) {
         state.motor_offset = mot * _compass._thr;
     } else if (_compass._motor_comp_type == AP_COMPASS_MOT_COMP_CURRENT) {
         AP_BattMonitor &battery = AP::battery();

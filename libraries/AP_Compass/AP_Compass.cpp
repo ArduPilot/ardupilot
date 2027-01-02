@@ -523,7 +523,7 @@ const AP_Param::GroupInfo Compass::var_info[] = {
     AP_GROUPINFO("OFFS_MAX", 31, Compass, _offset_max, AP_COMPASS_OFFSETS_MAX_DEFAULT),
 #endif
 
-#if COMPASS_MOT_ENABLED
+#if AP_COMPASS_PER_MOTOR_ENABLED
     // @Group: PMOT
     // @Path: Compass_PerMotor.cpp
     AP_SUBGROUPINFO(_per_motor, "PMOT", 32, Compass, Compass_PerMotor),

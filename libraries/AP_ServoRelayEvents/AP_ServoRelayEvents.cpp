@@ -29,6 +29,7 @@
 
 extern const AP_HAL::HAL& hal;
 
+#if AP_SRV_CHANNELS_ENABLED
 bool AP_ServoRelayEvents::do_set_servo(uint8_t _channel, uint16_t pwm)
 {
     SRV_Channel *c = SRV_Channels::srv_channel(_channel-1);
@@ -65,6 +66,7 @@ bool AP_ServoRelayEvents::do_set_servo(uint8_t _channel, uint16_t pwm)
     c->ignore_small_rcin_changes();
     return true;
 }
+#endif  // AP_SRV_CHANNELS_ENABLED
 
 #if AP_RELAY_ENABLED
 bool AP_ServoRelayEvents::do_set_relay(uint8_t relay_num, uint8_t state)
@@ -93,6 +95,7 @@ bool AP_ServoRelayEvents::do_set_relay(uint8_t relay_num, uint8_t state)
 }
 #endif
 
+#if AP_SRV_CHANNELS_ENABLED
 bool AP_ServoRelayEvents::do_repeat_servo(uint8_t _channel, uint16_t _servo_value, 
                                           int16_t _repeat, uint16_t _delay_ms)
 {
@@ -131,6 +134,7 @@ bool AP_ServoRelayEvents::do_repeat_servo(uint8_t _channel, uint16_t _servo_valu
     update_events();
     return true;
 }
+#endif  // AP_SRV_CHANNELS_ENABLED
 
 #if AP_RELAY_ENABLED
 bool AP_ServoRelayEvents::do_repeat_relay(uint8_t relay_num, int16_t _repeat, uint32_t _delay_ms)
@@ -165,6 +169,7 @@ void AP_ServoRelayEvents::update_events(void)
     start_time_ms = AP_HAL::millis();
 
     switch (type) {
+#if AP_SRV_CHANNELS_ENABLED
     case EVENT_TYPE_SERVO: {
         SRV_Channel *c = SRV_Channels::srv_channel(channel-1);
         if (c != nullptr) {
@@ -177,6 +182,7 @@ void AP_ServoRelayEvents::update_events(void)
         }
         break;
     }
+#endif  // AP_SRV_CHANNELS_ENABLED
 
 #if AP_RELAY_ENABLED
     case EVENT_TYPE_RELAY: {

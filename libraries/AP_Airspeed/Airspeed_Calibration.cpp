@@ -122,12 +122,14 @@ void AP_Airspeed::update_calibration(uint8_t i, const Vector3f &vground, int16_t
         return;
     }
 
+#if AP_SRV_CHANNELS_ENABLED
     if (param[i].use == 2 && !is_zero(SRV_Channels::get_output_scaled(SRV_Channel::k_throttle))) {
         // special case for gliders with airspeed sensors behind the
         // propeller. Allow airspeed to be disabled when throttle is
         // running
         return;
     }
+#endif  // AP_SRV_CHANNELS_ENABLED
 
     // set state.z based on current ratio, this allows the operator to
     // override the current ratio in flight with autocal, which is
