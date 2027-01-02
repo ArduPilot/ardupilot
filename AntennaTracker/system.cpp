@@ -242,6 +242,7 @@ bool Tracker::should_log(uint32_t mask)
 #if AP_ADVANCEDFAILSAFE_ENABLED
 // dummy method to avoid linking AFS
 bool AP_AdvancedFailsafe::gcs_terminate(bool should_terminate, const char *reason) {return false;}
+bool AP_AdvancedFailsafe::should_crash_vehicle(void) { return false; }
 AP_AdvancedFailsafe *AP::advancedfailsafe() { return nullptr; }
 #endif  // AP_ADVANCEDFAILSAFE_ENABLED
 #if AP_ADSB_AVOIDANCE_ENABLED

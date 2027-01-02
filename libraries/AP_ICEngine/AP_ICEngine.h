@@ -81,6 +81,9 @@ private:
     void set_ignition(bool on);
     void set_starter(bool on);
 
+    // true if AFS is terminating the vehicle by deliberately crashing it
+    bool afs_terminating() const;
+
     enum ICE_State state;
 
     // Minimum throttle for idle (from idle_percent or idle governor)
@@ -88,7 +91,7 @@ private:
 
 #if AP_RPM_ENABLED
     // update min throttle for idle governor
-    void update_idle_governor(int8_t &min_throttle);
+    void update_idle_governor(int8_t &min_throttle, const float throttle);
 
     // filter for RPM value
     LowPassFilterConstDtFloat _rpm_filter;

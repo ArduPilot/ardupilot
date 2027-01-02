@@ -25,6 +25,7 @@
 #include <RC_Channel/RC_Channel.h>
 #include <AP_RPM/AP_RPM.h>
 #include <AP_Parachute/AP_Parachute.h>
+#include <AP_AdvancedFailsafe/AP_AdvancedFailsafe.h>
 #include <AP_Relay/AP_Relay.h>
 #include "AP_ICEngine.h"
 
@@ -352,6 +353,11 @@ void AP_ICEngine::update(void)
     }
 #endif
 
+    // Stop on AFS termination, the vehicle is being deliberately crashed
+    if (afs_terminating()) {
+        should_run = false;
+    }
+
     // Stop on emergency stop
     if (SRV_Channels::get_emergency_stop()) {
         // Throttle is already forced to 0 in this case, ignition should also be stopped.
@@ -529,7 +535,7 @@ bool AP_ICEngine::throttle_override(float &percentage, const float base_throttle
 
     min_throttle_pct = idle_percent.get();
     #if AP_RPM_ENABLED
-        update_idle_governor(min_throttle_pct);
+        update_idle_governor(min_throttle_pct, percentage);
     #endif // AP_RPM_ENABLED
 
     if (state == ICE_RUNNING &&
@@ -632,7 +638,7 @@ bool AP_ICEngine::engine_control(float start_control, float cold_start, float he
   Update low throttle limit to ensure steady idle for IC Engines
   return a new min_throttle value
 */
-void AP_ICEngine::update_idle_governor(int8_t &min_throttle)
+void AP_ICEngine::update_idle_governor(int8_t &min_throttle, const float throttle)
 {
     if (!enable) {
         return;
@@ -682,7 +688,7 @@ void AP_ICEngine::update_idle_governor(int8_t &min_throttle)
     // Don't adjust idle point if the commanded throttle is above the
     // current idle throttle setpoint and the RPM is above the idle
     // RPM setpoint (Normal flight)
-    if (SRV_Channels::get_output_scaled(SRV_Channel::k_throttle) > min_throttle && !underspeed) {
+    if (throttle > min_throttle && !underspeed) {
         return;
     }
 
@@ -737,7 +743,19 @@ void AP_ICEngine::set_starter(bool on)
 bool AP_ICEngine::allow_throttle_while_disarmed() const
 {
     return option_set(Options::THROTTLE_WHILE_DISARMED) &&
-        hal.util->safety_switch_state() != AP_HAL::Util::SAFETY_DISARMED;
+        hal.util->safety_switch_state() != AP_HAL::Util::SAFETY_DISARMED &&
+        !afs_terminating();
+}
+
+// true if AFS is terminating the vehicle by deliberately crashing it
+bool AP_ICEngine::afs_terminating() const
+{
+#if AP_ADVANCEDFAILSAFE_ENABLED
+    AP_AdvancedFailsafe *afs = AP::advancedfailsafe();
+    return (afs != nullptr) && afs->should_crash_vehicle() && !afs->terminating_vehicle_via_landing();
+#else
+    return false;
+#endif
 }
 
 #if AP_RELAY_ENABLED

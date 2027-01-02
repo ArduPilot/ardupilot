@@ -782,8 +782,9 @@ void Plane::servos_twin_engine_mix(void)
     rudder_dt = rud_gain * SRV_Channels::get_output_scaled(SRV_Channel::k_rudder) / SERVO_MAX;
 
 #if AP_ADVANCEDFAILSAFE_ENABLED
-    if (afs.should_crash_vehicle()) {
+    if (afs.should_crash_vehicle() && !afs.terminating_vehicle_via_landing()) {
         // when in AFS failsafe force rudder input for differential thrust to zero
+        // AFS forces max rudder
         rudder_dt = 0;
     }
 #endif
@@ -801,17 +802,74 @@ void Plane::servos_twin_engine_mix(void)
         throttle_left  = constrain_float(throttle + 50 * rudder_dt, 0, 100);
         throttle_right = constrain_float(throttle - 50 * rudder_dt, 0, 100);
     }
-    if (!arming.is_armed_and_safety_off()) {
-        if (arming.arming_required() == AP_Arming::Required::YES_ZERO_PWM) {
-            SRV_Channels::set_output_limit(SRV_Channel::k_throttleLeft, SRV_Channel::Limit::ZERO_PWM);
-            SRV_Channels::set_output_limit(SRV_Channel::k_throttleRight, SRV_Channel::Limit::ZERO_PWM);
-        } else {
-            SRV_Channels::set_output_scaled(SRV_Channel::k_throttleLeft, 0);
-            SRV_Channels::set_output_scaled(SRV_Channel::k_throttleRight, 0);
-        }
+    SRV_Channels::set_output_scaled(SRV_Channel::k_throttleLeft, throttle_left);
+    SRV_Channels::set_output_scaled(SRV_Channel::k_throttleRight, throttle_right);
+}
+
+/*
+  return true if throttle outputs should be zero PWM when disarmed,
+  this is the only check of ARMING_REQUIRE for throttle output
+ */
+bool Plane::throttle_disarmed_zero_pwm(void) const
+{
+    return arming.arming_required() == AP_Arming::Required::YES_ZERO_PWM;
+}
+
+/*
+  return the throttle percentage to output when disarmed
+ */
+float Plane::get_throttle_disarmed(void) const
+{
+#if AP_ICENGINE_ENABLED
+    if (g2.ice_control.allow_throttle_while_disarmed()) {
+        return MAX(aparm.throttle_min.get(), 0);
+    }
+#endif
+    return 0;
+}
+
+/*
+  set throttle outputs when disarmed or the safety switch is on, as
+  selected by ARMING_REQUIRE. This is the only place the throttle
+  outputs are overridden for the arming state, it must be the last
+  change to the throttle outputs before they are output
+ */
+void Plane::servos_throttle_disarmed(void)
+{
+    if (arming.is_armed_and_safety_off()) {
+        return;
+    }
+
+    const bool zero_pwm = throttle_disarmed_zero_pwm();
+    const bool disarmed = !arming.is_armed();
+
+    // Always set scaled even if overriding to zero pwm.
+    // This ensures slew limits and other functions using the scaled value pick up in the correct place
+    SRV_Channels::set_output_scaled(SRV_Channel::k_throttleLeft, 0.0);
+    SRV_Channels::set_output_scaled(SRV_Channel::k_throttleRight, 0.0);
+    if (zero_pwm) {
+        // Some ESCs get noisy (beep error msgs) if PWM == 0, in which case YES_MIN_PWM should be used
+        SRV_Channels::set_output_limit(SRV_Channel::k_throttleLeft, SRV_Channel::Limit::ZERO_PWM);
+        SRV_Channels::set_output_limit(SRV_Channel::k_throttleRight, SRV_Channel::Limit::ZERO_PWM);
+    }
+
+#if AP_ICENGINE_ENABLED
+    if (ice_throttle_override) {
+        // the ICE controller is allowed to run the engine when disarmed
+        return;
+    }
+#endif
+
+    if (!disarmed && (control_mode == &mode_manual)) {
+        // armed with the safety switch on, manual throttle is left for the safety switch to block
+        return;
+    }
+
+    if (zero_pwm) {
+        SRV_Channels::set_output_scaled(SRV_Channel::k_throttle, 0.0);
+        SRV_Channels::set_output_limit(SRV_Channel::k_throttle, SRV_Channel::Limit::ZERO_PWM);
     } else {
-        SRV_Channels::set_output_scaled(SRV_Channel::k_throttleLeft, throttle_left);
-        SRV_Channels::set_output_scaled(SRV_Channel::k_throttleRight, throttle_right);
+        SRV_Channels::set_output_scaled(SRV_Channel::k_throttle, disarmed ? get_throttle_disarmed() : 0.0);
     }
 }
 
@@ -903,17 +961,9 @@ void Plane::set_servos(void)
     set_throttle();
 
     if ((control_mode != &mode_manual) && !arming.is_armed_and_safety_off()) {
-        // Always set 0 scaled even if overriding to zero pwm.
-        // This ensures slew limits and other functions using the scaled value pick up in the correct place
+        // Set 0 scaled for functions using the scaled value below,
+        // the output for the arming state is set by servos_throttle_disarmed()
         SRV_Channels::set_output_scaled(SRV_Channel::k_throttle, 0.0);
-        SRV_Channels::set_output_scaled(SRV_Channel::k_throttleLeft, 0.0);
-        SRV_Channels::set_output_scaled(SRV_Channel::k_throttleRight, 0.0);
-
-        if (arming.arming_required() == AP_Arming::Required::YES_ZERO_PWM) {
-            SRV_Channels::set_output_limit(SRV_Channel::k_throttle, SRV_Channel::Limit::ZERO_PWM);
-            SRV_Channels::set_output_limit(SRV_Channel::k_throttleLeft, SRV_Channel::Limit::ZERO_PWM);
-            SRV_Channels::set_output_limit(SRV_Channel::k_throttleRight, SRV_Channel::Limit::ZERO_PWM);
-        }
     }
 
     // Warn AHRS if we might take off soon
@@ -928,41 +978,15 @@ void Plane::set_servos(void)
     // slew rate limit throttle
     throttle_slew_limit();
 
-    int8_t min_throttle = 0;
 #if AP_ICENGINE_ENABLED
-    if (g2.ice_control.allow_throttle_while_disarmed()) {
-        min_throttle = MAX(aparm.throttle_min.get(), 0);
-    }
     const float base_throttle = SRV_Channels::get_output_scaled(SRV_Channel::k_throttle);
-#endif
-
-    if (!arming.is_armed()) {
-        //Some ESCs get noisy (beep error msgs) if PWM == 0.
-        //This little segment aims to avoid this.
-        switch (arming.arming_required()) { 
-        case AP_Arming::Required::NO:
-            //keep existing behavior: do nothing to radio_out
-            //(don't disarm throttle channel even if AP_Arming class is)
-            break;
-
-        case AP_Arming::Required::YES_ZERO_PWM:
-            SRV_Channels::set_output_pwm(SRV_Channel::k_throttle, 0);
-            SRV_Channels::set_output_pwm(SRV_Channel::k_throttleLeft, 0);
-            SRV_Channels::set_output_pwm(SRV_Channel::k_throttleRight, 0);
-            break;
-
-        case AP_Arming::Required::YES_MIN_PWM:
-        default:
-            SRV_Channels::set_output_scaled(SRV_Channel::k_throttle, min_throttle);
-            SRV_Channels::set_output_scaled(SRV_Channel::k_throttleLeft, min_throttle);
-            SRV_Channels::set_output_scaled(SRV_Channel::k_throttleRight, min_throttle);
-            break;
-        }
+    float override_pct = base_throttle;
+    if (!arming.is_armed() && !throttle_disarmed_zero_pwm()) {
+        // when disarmed at min PWM the override is relative to the disarmed throttle
+        override_pct = get_throttle_disarmed();
     }
-
-#if AP_ICENGINE_ENABLED
-    float override_pct = SRV_Channels::get_output_scaled(SRV_Channel::k_throttle);
-    if (g2.ice_control.throttle_override(override_pct, base_throttle)) {
+    ice_throttle_override = g2.ice_control.throttle_override(override_pct, base_throttle);
+    if (ice_throttle_override) {
         // the ICE controller wants to override the throttle for starting, idle, or redline
         SRV_Channels::set_output_scaled(SRV_Channel::k_throttle, override_pct);
 #if HAL_QUADPLANE_ENABLED
@@ -1064,6 +1088,9 @@ void Plane::servos_output(void)
     if (g2.manual_rc_mask.get() != 0 && control_mode == &mode_manual) {
         SRV_Channels::copy_radio_in_out_mask(g2.manual_rc_mask);
     }
+
+    // set throttle outputs for the arming state, this must be the last change to the throttle
+    servos_throttle_disarmed();
 
     SRV_Channels::calc_pwm();
 
