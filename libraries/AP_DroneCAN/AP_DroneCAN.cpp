@@ -1209,7 +1209,7 @@ void AP_DroneCAN::gnss_send_yaw()
 
     float yaw_deg, yaw_acc_deg;
     uint32_t yaw_time_ms;
-    if (!gps.gps_yaw_deg(yaw_deg, yaw_acc_deg, yaw_time_ms) && yaw_time_ms != _gnss.last_lib_yaw_time_ms) {
+    if (!gps.gps_yaw_deg(yaw_deg, yaw_acc_deg, yaw_time_ms) || yaw_time_ms == _gnss.last_lib_yaw_time_ms) {
         return;
     }
 
