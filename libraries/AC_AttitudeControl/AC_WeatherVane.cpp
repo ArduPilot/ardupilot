@@ -18,13 +18,15 @@
     #define WVANE_PARAM_GAIN_DEFAULT 1
 #endif
 
+// Cutoff frequency of the filter applied to the angle before the deadzone
+#define WVANE_FILTER_CUTOFF_HZ 1.0
 
 const AP_Param::GroupInfo AC_WeatherVane::var_info[] = {
 
     // @Param: ENABLE
     // @DisplayName: Enable
     // @Description: Enable weather vaning.  When active, the aircraft will automatically yaw into wind when in a VTOL position controlled mode. Pilot yaw commands override the weathervaning action.
-    // @Values: -1:Only use during takeoffs or landing see weathervane takeoff and land override parameters,0:Disabled,1:Nose into wind,2:Nose or tail into wind,3:Side into wind,4:tail into wind
+    // @Values: -1:Only use during takeoffs or landing see weathervane takeoff and land override parameters,0:Disabled,1:Nose into wind,2:Nose or tail into wind,3:Side into wind,4:tail into wind,5:Zero sideslip
     // @User: Standard
     AP_GROUPINFO_FLAGS("ENABLE", 1, AC_WeatherVane, _direction, WVANE_PARAM_ENABLED, AP_PARAM_FLAG_ENABLE),
 
@@ -76,14 +78,14 @@ const AP_Param::GroupInfo AC_WeatherVane::var_info[] = {
     // @Param: TAKEOFF
     // @DisplayName: Takeoff override
     // @Description: Override the weather vaning behaviour when in takeoffs
-    // @Values: -1:No override,0:Disabled,1:Nose into wind,2:Nose or tail into wind,3:Side into wind,4:tail into wind
+    // @Values: -1:No override,0:Disabled,1:Nose into wind,2:Nose or tail into wind,3:Side into wind,4:tail into wind,5:Zero sideslip
     // @User: Standard
     AP_GROUPINFO("TAKEOFF", 7, AC_WeatherVane, _takeoff_direction, -1),
 
     // @Param: LAND
     // @DisplayName: Landing override
     // @Description: Override the weather vaning behaviour when in landing
-    // @Values: -1:No override,0:Disabled,1:Nose into wind,2:Nose or tail into wind,3:Side into wind,4:tail into wind
+    // @Values: -1:No override,0:Disabled,1:Nose into wind,2:Nose or tail into wind,3:Side into wind,4:tail into wind,5:Zero sideslip
     // @User: Standard
     AP_GROUPINFO("LAND", 8, AC_WeatherVane, _landing_direction, -1),
 
@@ -102,6 +104,7 @@ const AP_Param::GroupInfo AC_WeatherVane::var_info[] = {
 AC_WeatherVane::AC_WeatherVane(void)
 {
     AP_Param::setup_object_defaults(this, var_info);
+    angle_filter.set_cutoff_frequency(WVANE_FILTER_CUTOFF_HZ);
 }
 
 bool AC_WeatherVane::get_yaw_out(float &yaw_output, const int16_t pilot_yaw, const float hgt, const float roll_cdeg, const float pitch_cdeg, const bool is_takeoff, const bool is_landing)
@@ -146,26 +149,28 @@ bool AC_WeatherVane::get_yaw_out(float &yaw_output, const int16_t pilot_yaw, con
         }
     }
 
-    const uint32_t now = AP_HAL::millis();
-    if (now - last_check_ms > 250) {
+    const uint64_t now_us = AP_HAL::micros64();
+    const float dt = (now_us - last_check_us) * 1.0e-6;
+    last_check_us = now_us;
+    if (dt > 0.25) {
         // not run this function or reset recently
         reset();
+        return false;
     }
-    last_check_ms = now;
 
     /*
       Use a 2 second buffer to ensure weathervaning occurs once the vehicle has
       clearly achieved an acceptable condition.
     */
-    if (first_activate_ms == 0) {
-        first_activate_ms = now;
-    }
-    if (now - first_activate_ms < 2000) {
+    if (active_time_s < 2.0) {
+        active_time_s += dt;
         return false;
     }
 
-    const float deadzone_cdeg = _min_dz_ang_deg*100.0;
-    float output = 0.0;
+    const float deadzone_cdeg = _min_dz_ang_deg.get() * 100.0;
+
+    // Signed angle before filtering and deadzone
+    float angle_cdeg = 0.0;
     const char* dir_string = "";
 
     // should we enable pitch input for nose-in and tail-in?
@@ -178,44 +183,59 @@ bool AC_WeatherVane::get_yaw_out(float &yaw_output, const int16_t pilot_yaw, con
             return false;
 
         case Direction::NOSE_IN:
-            if (pitch_enable && is_positive(pitch_cdeg - deadzone_cdeg)) {
-                output = fabsf(roll_cdeg) + (pitch_cdeg - deadzone_cdeg);
-            } else {
-                output = MAX(fabsf(roll_cdeg) - deadzone_cdeg, 0.0);
+            angle_cdeg = fabsf(roll_cdeg);
+            if (pitch_enable) {
+                // Pitch has its own deadzone so a small pitch trim is ignored
+                angle_cdeg += MAX(pitch_cdeg - deadzone_cdeg, 0.0);
             }
             if (is_negative(roll_cdeg)) {
-                output *= -1.0;
+                angle_cdeg *= -1.0;
             }
             dir_string = "nose in";
             break;
 
         case Direction::NOSE_OR_TAIL_IN:
-            output = MAX(fabsf(roll_cdeg) - deadzone_cdeg, 0.0);
+            angle_cdeg = fabsf(roll_cdeg);
             if (is_negative(roll_cdeg) != is_positive(pitch_cdeg)) {
-                output *= -1.0;
+                angle_cdeg *= -1.0;
             }
             dir_string = "nose or tail in";
             break;
 
         case Direction::SIDE_IN:
-            output = MAX(fabsf(pitch_cdeg) - deadzone_cdeg, 0.0);
+            angle_cdeg = fabsf(pitch_cdeg);
             if (is_positive(pitch_cdeg) != is_positive(roll_cdeg)) {
-                output *= -1.0;
+                angle_cdeg *= -1.0;
             }
             dir_string = "side in";
             break;
 
         case Direction::TAIL_IN:
-            if (pitch_enable && is_negative(pitch_cdeg + deadzone_cdeg)) {
-                output = fabsf(roll_cdeg) - (pitch_cdeg + deadzone_cdeg);
-            } else {
-                output = MAX(fabsf(roll_cdeg) - deadzone_cdeg, 0.0);
+            angle_cdeg = fabsf(roll_cdeg);
+            if (pitch_enable) {
+                // Pitch has its own deadzone so a small pitch trim is ignored
+                angle_cdeg += MAX(-pitch_cdeg - deadzone_cdeg, 0.0);
             }
             if (is_positive(roll_cdeg)) {
-                output *= -1.0;
+                angle_cdeg *= -1.0;
             }
             dir_string = "tail in";
             break;
+
+        case Direction::ZERO_SIDESLIP: {
+            // Thrust has no body Y component, so any measured body Y specific force
+            // must be due to drag which we want to minimize
+            // Earth frame accel is already corrected for bias and AHRS trim, rotate it back to the vehicle body frame
+            const AP_AHRS &ahrs = AP::ahrs();
+            const float accel_y = ahrs.earth_to_body(ahrs.get_accel_ef()).y;
+
+            // Convert to the roll angle that would be needed to hold against the side force
+            // This gives similar deadzone and gain behaviour to the existing methods
+            // Wind from the right gives negative Y force and needs positive yaw
+            angle_cdeg = rad_to_cd(safe_asin(-accel_y / GRAVITY_MSS));
+            dir_string = "zero sideslip";
+            break;
+        }
     }
 
     if (active_msg_dir != dir) {
@@ -224,18 +244,24 @@ bool AC_WeatherVane::get_yaw_out(float &yaw_output, const int16_t pilot_yaw, con
         active_msg_dir = dir;
     }
 
-    // Slew output and apply gain
-    last_output = 0.98 * last_output + 0.02 * output * _gain;
-    yaw_output = last_output;
+    // Filter before the deadzone so noise on the input cannot dither through it
+    const float filtered_angle_cdeg = angle_filter.apply(angle_cdeg, dt);
+
+    // Apply deadzone, restore sign and apply gain
+    float output = MAX(fabsf(filtered_angle_cdeg) - deadzone_cdeg, 0.0);
+    if (is_negative(filtered_angle_cdeg)) {
+        output *= -1.0;
+    }
+    yaw_output = output * _gain;
     return true;
 }
 
 // Reset the weathervane controller
 void AC_WeatherVane::reset(void)
 {
-    last_output = 0;
+    angle_filter.reset(0.0);
     active_msg_dir = Direction::OFF;
-    first_activate_ms = 0;
-    last_check_ms = AP_HAL::millis();
+    active_time_s = 0.0;
+    last_check_us = AP_HAL::micros64();
 }
 
