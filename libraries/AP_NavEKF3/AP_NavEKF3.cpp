@@ -1880,6 +1880,19 @@ uint16_t NavEKF3::getPosDownResetCount(void)
     return pos_down_reset_data.count;
 }
 
+// Returns the sum (rad), wrapped to +-pi, of the primary core's output tracking corrections about the
+// earth vertical: how far the corrections that bring the output to the filter's delayed state have
+// rotated it beyond the bias-corrected gyros. This includes the earth rate the output predictor leaves
+// out, about 0.003 deg/s. Yaw resets are not included. Each core has its own sum, so a consumer takes
+// changes in it only while the primary core is unchanged
+float NavEKF3::getOutputYawCorrectionSum(void) const
+{
+    if (!core) {
+        return 0.0f;
+    }
+    return core[primary].getOutputYawCorrectionSum();
+}
+
 // Returns a count of yaw reset events; incremented when the primary core
 // changes and when the primary core resets its yaw
 uint16_t NavEKF3::getYawResetCount(void)

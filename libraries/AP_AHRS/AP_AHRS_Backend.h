@@ -101,6 +101,7 @@ public:
         Quaternion quaternion;
         uint16_t attitude_reset_count;  // counter incremented each time a sudden shift happens in attitude
         uint16_t yaw_reset_count;  // incremented when a sudden shift happens in yaw
+        float yaw_correction_sum_rad;  // sum of estimator yaw corrections, wrapped to +-pi; zero if not reported
 
         // true when the state estimates are significantly degraded by vibration:
         bool is_vibration_affected;

@@ -167,6 +167,9 @@ public:
     // handle reset of attitude from EKF since the last iteration
     void inertial_frame_reset();
 
+    // rotate the attitude target about the earth vertical by yaw_rad, as the estimate was rotated, so the attitude error is kept
+    void shift_attitude_target_yaw_rad(float yaw_rad);
+
     // Commands a body-frame roll angle (in centidegrees), an euler pitch angle (in centidegrees), and a yaw rate (in centidegrees/s).
     // See input_euler_rate_yaw_euler_angle_pitch_bf_roll_rad() for full details.
     // (implemented only in AC_AttitudeControl_TS for tailsitter quadplanes)
