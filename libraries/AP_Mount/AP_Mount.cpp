@@ -501,10 +501,17 @@ void AP_Mount::handle_gimbal_manager_set_attitude(const mavlink_message_t &msg)
         return;
     }
 
+    // if neither attitude nor rates were provided set the RC_TARGETING yaw lock state
+    if (isnan(packet.angular_velocity_x) && isnan(packet.angular_velocity_y) && isnan(packet.angular_velocity_z)) {
+        backend->set_yaw_lock(flags & GIMBAL_MANAGER_FLAGS_YAW_LOCK);
+        return;
+    }
+
     {
-        const float roll_rate_degs = degrees(packet.angular_velocity_x);
-        const float pitch_rate_degs = degrees(packet.angular_velocity_y);
-        const float yaw_rate_degs = degrees(packet.angular_velocity_z);
+        // a NaN rate means that axis is not controlled, so it gets no rate
+        const float roll_rate_degs = isnan(packet.angular_velocity_x) ? 0 : degrees(packet.angular_velocity_x);
+        const float pitch_rate_degs = isnan(packet.angular_velocity_y) ? 0 : degrees(packet.angular_velocity_y);
+        const float yaw_rate_degs = isnan(packet.angular_velocity_z) ? 0 : degrees(packet.angular_velocity_z);
         backend->set_rate_target(roll_rate_degs, pitch_rate_degs, yaw_rate_degs, flags & GIMBAL_MANAGER_FLAGS_YAW_LOCK);
         return;
     }
