@@ -29201,6 +29201,7 @@ return update, 1000
             self.PeriphMultiUARTTunnel,
             self.NavControllerOutputAltError,
             self.AmslAltPreservedOnRearmAtDifferentElevation,
+            self.ExtNavHeightAfterRearmAtDifferentElevation,
             self.HeightDatumKeptOnMidairRearm,
             self.MidairRearmLandedAtRest,
             self.FenceFloorMidairRearm,
@@ -29519,6 +29520,7 @@ return update()
         # not make the decision has to re-datum too.  EKF2 cannot tell that
         # its height input moved and would still report the cliff-top
         # altitude, which only shows up once something selects it
+        ekf3_pos_d = self.assert_receive_message('LOCAL_POSITION_NED').z
         self.context_collect('STATUSTEXT')
         self.set_parameter("AHRS_EKF_TYPE", 2)
         self.wait_statustext("AHRS: EKF2 active", check_context=True, timeout=30)
@@ -29528,10 +29530,48 @@ return update()
         # this has to assert past that window rather than straight after the
         # switch, or it passes whether the backend followed or not
         self.delay_sim_time(15, "let the EKF2 height fusion timeout expire")
-        # only the reported AMSL: EKF2 moves its core origin altitude in the
-        # reset while getOriginLLH() publishes the frontend's common origin,
-        # so origin minus local z does not agree there whether it followed or
-        # not.  That is EKF2 bookkeeping, and predates this change
+        self.assert_reported_amsl_matches_gps()
+        # fences and height above home use the height from the origin, which
+        # both EKFs publish at the cliff top
+        ekf2_pos_d = self.assert_receive_message('LOCAL_POSITION_NED').z
+        if abs(ekf2_pos_d - ekf3_pos_d) > 2:
+            raise NotAchievedException(
+                "EKF2 is %.1f m below the origin, EKF3 %.1f m" % (ekf2_pos_d, ekf3_pos_d))
+
+    def ExtNavHeightAfterRearmAtDifferentElevation(self):
+        '''external nav height must be right after a re-arm at a different elevation'''
+        # external nav heights are measured from the origin, which the re-arm
+        # leaves at the cliff top while it moves the EKF's own datum to the
+        # landing site, 90 m lower
+        self.install_terrain_handlers_context()
+        self.customise_SITL_commandline(["--home", "KalaupapaCliffs"], wipe=True)
+        self.set_parameters({
+            "AUTO_OPTIONS": 3,
+            "WP_SPD": 10,
+            "WP_SPD_DN": 5,
+            "TERRAIN_ENABLE": 1,
+            "SIM_TERRAIN": 1,
+            "VISO_TYPE": 2,
+            "SERIAL5_PROTOCOL": 2,
+            "EK3_SRC2_POSXY": 3,  # GPS
+            "EK3_SRC2_VELXY": 3,  # GPS
+            "EK3_SRC2_POSZ": 6,  # external nav
+            "EK3_SRC2_VELZ": 3,  # GPS
+            "EK3_SRC2_YAW": 1,  # compass
+        })
+        self.customise_SITL_commandline(["--home", "KalaupapaCliffs", "--serial5=sim:vicon"])
+        self.wait_ready_to_arm()
+        self.start_flying_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, 40),
+            (mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 200, 0, 40),
+            (mavutil.mavlink.MAV_CMD_NAV_LAND, 0, 0, 0),
+        ])
+        self.wait_disarmed(timeout=600)
+        self.arm_vehicle()
+        self.disarm_vehicle(force=True)
+        self.assert_reported_amsl_matches_gps()
+        self.run_cmd(mavutil.mavlink.MAV_CMD_SET_EKF_SOURCE_SET, 2)
+        self.delay_sim_time(15, "let the EKF settle on external nav height")
         self.assert_reported_amsl_matches_gps()
 
     def HeightDatumKeptOnMidairRearm(self):
