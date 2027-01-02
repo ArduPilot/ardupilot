@@ -20874,26 +20874,32 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         # Heights come from XKF1 and RFND in the onboard log, as without aiding there is no
         # LOCAL_POSITION_NED to read.
         def log_hgt(t0, t1):
-            # mean EKF height and range finder distance over sim time t0..t1
-            dfreader = self.dfreader_for_current_onboard_log()
-            hgt = []
-            rng = []
-            while True:
-                m = dfreader.recv_match(type=['XKF1', 'RFND'])
-                if m is None:
-                    break
-                t = m.TimeUS * 1.0e-6
-                if t < t0:
-                    continue
-                if t > t1:
-                    break
-                if m.get_type() == 'XKF1' and m.C == 0:
-                    hgt.append(-m.PD)
-                elif m.get_type() == 'RFND' and m.Instance == 0:
-                    rng.append(m.Dist)
-            if not hgt or not rng:
-                raise NotAchievedException("no XKF1 or RFND logged in %.1f..%.1f s" % (t0, t1))
-            return sum(hgt) / len(hgt), sum(rng) / len(rng)
+            # mean EKF height and range finder distance over sim time t0..t1, once
+            # the log, which is written in blocks, has got past t1
+            deadline = self.get_sim_time() + 30
+            while self.get_sim_time() < deadline:
+                dfreader = self.dfreader_for_current_onboard_log()
+                hgt = []
+                rng = []
+                while True:
+                    m = dfreader.recv_match(type=['XKF1', 'RFND'])
+                    if m is None:
+                        break
+                    t = m.TimeUS * 1.0e-6
+                    if t < t0:
+                        continue
+                    if t > t1:
+                        if not hgt or not rng:
+                            raise NotAchievedException("no XKF1 or RFND logged in %.1f..%.1f s" % (t0, t1))
+                        return sum(hgt) / len(hgt), sum(rng) / len(rng)
+                    if m.get_type() == 'XKF1' and m.C == 0:
+                        hgt.append(-m.PD)
+                    elif m.get_type() == 'RFND' and m.Instance == 0:
+                        rng.append(m.Dist)
+                dfreader.close()
+                self.dfreaders.remove(dfreader)
+                self.delay_sim_time(1, "the log to be written")
+            raise NotAchievedException("the log did not reach %.1f s" % t1)
 
         def baro_glitch(value):
             self.set_parameters({"SIM_BARO_GLITCH": value, "SIM_BAR2_GLITCH": value})
@@ -20906,7 +20912,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.wait_statustext("EKF3 IMU0 stopped aiding", check_context=True, timeout=15)
             self.delay_sim_time(1, "the output follows the reset state")
             now = self.get_sim_time()
-            return log_hgt(now - 0.5, now)
+            return now - 0.5, now
 
         def restart():
             self.context_clear_collection('STATUSTEXT')
@@ -20945,12 +20951,13 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
         self.start_subtest("disarmed: the height is reset to the baro, which has no prop wash")
         h_ground = restart()
-        hgt, rng = stop_aiding(-20)
+        window = stop_aiding(-20)
+        baro_glitch(0)
+        hgt, rng = log_hgt(*window)
         err = hgt - h_ground - rng
         self.progress("disarmed, height after aiding stopped %.2f m above the ground" % err)
         if err > -10:
             raise NotAchievedException("disarmed, the height was not reset to the baro (%.2f m)" % err)
-        baro_glitch(0)
         self.set_parameter("SIM_FLOW_ENABLE", 1)
 
         self.start_subtest("armed on the ground: the height is not reset to a baro in prop wash")
@@ -20960,9 +20967,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         climb_to(1.5)
         self.delay_sim_time(10, "hover")
         land()
-        hgt, rng = stop_aiding(-3)
-        err_ground = hgt - h_ground - rng
-        self.progress("landed, height after aiding stopped %.2f m above the ground" % err_ground)
+        window = stop_aiding(-3)
         # the prop wash ends as the motors stop
         baro_glitch(0)
         self.disarm_vehicle(force=True)
@@ -20973,11 +20978,15 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.delay_sim_time(5, "the first seconds of the hover")
         t0 = self.get_sim_time()
         self.delay_sim_time(5, "the hover the error is measured over")
-        hgt, rng = log_hgt(t0, self.get_sim_time())
-        err_hover = hgt - h_ground - rng
-        self.progress("next flight, height error %.2f m 5-10 s into the hover" % err_hover)
+        hover_window = t0, self.get_sim_time()
         land()
         self.disarm_vehicle(force=True)
+        hgt, rng = log_hgt(*window)
+        err_ground = hgt - h_ground - rng
+        self.progress("landed, height after aiding stopped %.2f m above the ground" % err_ground)
+        hgt, rng = log_hgt(*hover_window)
+        err_hover = hgt - h_ground - rng
+        self.progress("next flight, height error %.2f m 5-10 s into the hover" % err_hover)
         if abs(err_ground) > 1.0:
             raise NotAchievedException("landed, the height was reset to the baro (%.2f m)" % err_ground)
         if abs(err_hover) > 0.6:
@@ -20989,13 +20998,14 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.arm_vehicle()
         climb_to(4)
         self.delay_sim_time(10, "above the ground effect height, after the takeoff window")
-        hgt, rng = stop_aiding(-20)
-        err = hgt - h_ground - rng
-        self.progress("in flight, height after aiding stopped %.2f m above the range finder" % err)
+        window = stop_aiding(-20)
         baro_glitch(0)
         self.set_parameter("SIM_FLOW_ENABLE", 1)
         land()
         self.disarm_vehicle(force=True)
+        hgt, rng = log_hgt(*window)
+        err = hgt - h_ground - rng
+        self.progress("in flight, height after aiding stopped %.2f m above the range finder" % err)
         if abs(err) > 1.0:
             raise NotAchievedException("in flight, the height was reset to the baro (%.2f m)" % err)
 
