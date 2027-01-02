@@ -203,6 +203,15 @@ static uint32_t gen_dir_entry_mtime(const struct stat &st)
 // if it could not be stat'ed
 static bool gen_dir_entry_stat(const char *path, const struct dirent *entry, struct stat &st)
 {
+#if AP_FILESYSTEM_HAVE_DIRENT_STAT && AP_FILESYSTEM_HAVE_DIRENT_DTYPE
+    if (entry->d_stat_valid) {
+        // stat has to search the directory for the entry we already have.
+        // callers do this for every entry before the ones being sent
+        st.st_size = entry->d_size;
+        st.st_mtime = entry->d_mtime;
+        return true;
+    }
+#endif
 #ifdef MAX_NAME_LEN
     const uint8_t max_name_len = MIN(unsigned(MAX_NAME_LEN), 255U);
 #else
