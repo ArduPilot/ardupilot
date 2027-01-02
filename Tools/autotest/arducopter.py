@@ -6991,7 +6991,6 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             "EK3_SRC3_VELZ": 6,  # external nav
             "EK3_SRC3_YAW": 6,  # external nav
             "EK3_SRC_OPTIONS": 8,  # UsePerCoreEKFSources
-            "LOG_REPLAY": 1,
             "LOG_DISARMED": 1,
         })
         self.customise_SITL_commandline(["--serial5=sim:vicon"])
@@ -7042,6 +7041,27 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         sets = core_source_sets()
         if sets != {0: 0, 1: 1, 2: 2}:
             raise NotAchievedException("want three cores, got source sets %s" % str(sets))
+
+        self.start_subtest("A core that has lost its source does not take over from GPS in a glitch")
+        self.takeoff(10, mode='LOITER')
+        self.delay_sim_time(10, reason="lane selection to start")
+        self.set_parameter("SIM_VICON_FAIL", 1)
+        self.delay_sim_time(15, reason="the third core to lose its position")
+        self.context_clear_collection('STATUSTEXT')
+        self.set_parameter("SIM_GPS1_GLTCH_X", 0.00003)  # 3.3 m
+        self.delay_sim_time(2, reason="a short glitch")
+        self.set_parameter("SIM_GPS1_GLTCH_X", 0)
+        self.delay_sim_time(15, reason="any lane switch or failsafe")
+        self.assert_mode_is('LOITER')
+        if self.statustext_in_collections("EKF3 lane switch 2"):
+            raise NotAchievedException("switched to a core with no position")
+        self.disarm_vehicle(force=True)
+        self.set_parameters({
+            "SIM_VICON_FAIL": 0,
+            "SIM_VICON_P_SD": 0.02,  # a working source is never free of error
+        })
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
 
         self.start_subtest("The third core takes over when GPS is lost")
         self.takeoff(10, mode='LOITER')
