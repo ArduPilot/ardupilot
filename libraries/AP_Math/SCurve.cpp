@@ -36,6 +36,9 @@ extern const AP_HAL::HAL &hal;
 #define SEG_DECEL_START         15
 #define SEG_DECEL_END           22
 
+// path length, in metres, that never limits a speed change
+#define LENGTH_UNLIMITED        1.0e9f
+
 // constructor
 SCurve::SCurve()
 {
@@ -412,7 +415,7 @@ void SCurve::set_speed_max(float speed_xy, float speed_up, float speed_down)
     add_segment_const_jerk(seg, 0.0f, 0.0f);
     if (Vend < segment[SEG_SPEED_CHANGE_END].end_vel) {
         float Jm, tj, t2, t4, t6;
-        calculate_path(snap_max, jerk_max, Vend, accel_max, segment[SEG_CONST].end_vel, Pend - segment[SEG_CONST].end_pos, Jm, tj, t2, t4, t6);
+        calculate_path(snap_max, jerk_max, Vend, accel_max, segment[SEG_CONST].end_vel, LENGTH_UNLIMITED, Jm, tj, t2, t4, t6);
         add_segments_jerk(seg, tj, -Jm, t6);
         add_segment_const_jerk(seg, t4, 0.0f);
         add_segments_jerk(seg, tj, Jm, t2);
@@ -423,7 +426,7 @@ void SCurve::set_speed_max(float speed_xy, float speed_up, float speed_down)
 
     // remove numerical errors
     segment[SEG_DECEL_END].end_accel = 0.0f;
-    segment[SEG_DECEL_END].end_vel = MAX(0.0f, segment[SEG_DECEL_END].end_vel);
+    segment[SEG_DECEL_END].end_vel = Vend;
 
     // add to constant velocity segment to end at the correct position
     extend_const_vel_to(Pend);
@@ -521,7 +524,7 @@ float SCurve::set_origin_speed_max(float speed)
 
     // remove numerical errors
     segment[SEG_DECEL_END].end_accel = 0.0f;
-    segment[SEG_DECEL_END].end_vel = MAX(0.0f, segment[SEG_DECEL_END].end_vel);
+    segment[SEG_DECEL_END].end_vel = 0.0f;
 
     // add to constant velocity segment to end at the correct position
     extend_const_vel_to(seg_length);
@@ -559,8 +562,9 @@ void SCurve::set_destination_speed_max(float speed)
     const float Vm = segment[SEG_CONST].end_vel;
     speed = MIN(speed, Vm);
 
+    // the leg finishes at its destination even if it is still decelerating, so the deceleration is built in full
     float Jm, tj, t2, t4, t6;
-    calculate_path(snap_max, jerk_max, speed, accel_max, Vm, seg_length * 0.5f, Jm, tj, t2, t4, t6);
+    calculate_path(snap_max, jerk_max, speed, accel_max, Vm, LENGTH_UNLIMITED, Jm, tj, t2, t4, t6);
 
     uint8_t seg = SEG_CONST;
     add_segment_const_jerk(seg, 0.0f, 0.0f);
@@ -571,7 +575,7 @@ void SCurve::set_destination_speed_max(float speed)
 
     // remove numerical errors
     segment[SEG_DECEL_END].end_accel = 0.0f;
-    segment[SEG_DECEL_END].end_vel = MAX(0.0f, segment[SEG_DECEL_END].end_vel);
+    segment[SEG_DECEL_END].end_vel = speed;
 
     // add to constant velocity segment to end at the correct position
     extend_const_vel_to(seg_length);
@@ -634,10 +638,33 @@ bool SCurve::advance_target_along_track(SCurve &prev_leg, SCurve &next_leg, floa
     return s_finished;
 }
 
-// time has reached the end of the sequence
+// time has reached the end of the sequence, or a leg that ends at speed has reached its destination
+// slowing to a speed can take longer than stopping, so such a leg can arrive before the end of the sequence
 bool SCurve::finished() const
 {
-    return time >= time_end();
+    if (time >= time_end()) {
+        return true;
+    }
+    if (!is_positive(segment[SEG_DECEL_END].end_vel)) {
+        return false;
+    }
+    float Jt, At, Vt, Pt;
+    get_jerk_accel_vel_pos_at_time(time, Jt, At, Vt, Pt);
+    return Pt >= seg_length;
+}
+
+// return the direction of travel at the destination, with the length of the path flown
+// (the vector from the origin to the destination for a straight segment)
+Vector3f SCurve::get_destination_direction() const
+{
+    if (!is_arc_segment) {
+        return seg_delta;
+    }
+
+    // the radius at the end of the arc, turned a quarter turn into the direction of travel and scaled to the length of the arc
+    Vector2f center_to_destination_ne = -arc.center_ne;
+    center_to_destination_ne.rotate(arc.angle_rad);
+    return Vector3f{-center_to_destination_ne.y * arc.angle_rad, center_to_destination_ne.x * arc.angle_rad, seg_delta.z};
 }
 
 // return the angle swept around the arc so far, in radians, unsigned and unwrapped so it grows

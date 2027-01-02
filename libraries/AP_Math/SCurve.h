@@ -96,12 +96,16 @@ public:
     // advance_target_along_track returns true if vehicle has passed the apex of the corner
     bool advance_target_along_track(SCurve &prev_leg, SCurve &next_leg, float wp_radius, float accel_corner, bool fast_waypoint, float dt, Vector3p &target_pos, Vector3f &target_vel, Vector3f &target_accel) WARN_IF_UNUSED;
 
-    // time has reached the end of the sequence
+    // time has reached the end of the sequence, or a leg that ends at speed has reached its destination
     bool finished() const WARN_IF_UNUSED;
 
     // return the vector from the origin to the destination
     // (for an arc segment this is the chord between the endpoints, not the path flown)
     const Vector3f& get_origin_to_destination() const WARN_IF_UNUSED { return seg_delta; };
+
+    // return the direction of travel at the destination, with the length of the path flown
+    // (the vector from the origin to the destination for a straight segment)
+    Vector3f get_destination_direction() const WARN_IF_UNUSED;
 
     // return the angle swept around the arc so far, in radians, unsigned and unwrapped so it
     // grows past 2*pi on a multi-turn arc.  returns zero for a straight segment
