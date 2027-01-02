@@ -95,6 +95,25 @@ class Board:
                 not isinstance(self, chibios)):
             cfg.fatal('--enable-USB-debug requires an STM32H7 ChibiOS board')
 
+        # the vehicle's parameter metadata in its ROMFS, see ap_param_metadata().
+        # PARAM_METADATA names the compression, xz or gz; a board may opt in
+        # from its hwdef with "env PARAM_METADATA gz".
+        # cygwin has no weak symbols, which AP_ROMFS::vehicle_files() needs
+        param_metadata = cfg.env.PARAM_METADATA
+        if not param_metadata and (env.BOARD_CLASS in ('SITL', 'LINUX') and not cfg.env.AP_PERIPH and
+                                   cfg.env.DEST_OS != 'cygwin' and cfg.env.TOOLCHAIN != 'emscripten'):
+            param_metadata = 'xz'
+        if param_metadata and param_metadata not in ('xz', 'gz'):
+            cfg.fatal(f"PARAM_METADATA must be xz or gz, not {param_metadata!r}")
+        env.PARAM_METADATA = param_metadata or False
+        # "env PARAM_METADATA_FILTER 1" documents only the parameters the build
+        # has, found by walking a first link's var_info tables;
+        # PARAM_METADATA_KEEP lists prefixes of parameters scripts add
+        if cfg.env.PARAM_METADATA_FILTER and not param_metadata:
+            cfg.fatal("PARAM_METADATA_FILTER needs PARAM_METADATA")
+        if env.PARAM_METADATA:
+            env.DEFINES.update(AP_PARAM_METADATA_ENABLED=1)
+
         # Preserve our allocator's zero initialisation across construction.
         # scan-build compiles with gcc but analyses with clang, which rejects
         # -flifetime-dse and then silently skips the analysis
@@ -701,7 +720,7 @@ class Board:
 
     def pre_build(self, bld):
         '''pre-build hook that gets called before dynamic sources'''
-        if bld.env.ROMFS_FILES:
+        if bld.env.ROMFS_FILES or bld.env.PARAM_METADATA:
             self.embed_ROMFS_files(bld)
 
     def build(self, bld):

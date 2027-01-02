@@ -512,6 +512,117 @@ def post_link(self):
         _upload_task = self.create_task('upload_fw_blueos', src=link_output)
         _upload_task.set_run_after(self.link_task)
 
+class param_metadata(Task.Task):
+    '''run param_parse.py for the vehicle and embed its compressed JSON in AP_ROMFS'''
+    color = 'BLUE'
+    vars = ['PYTHON', 'ROMFS_UNCOMPRESSED', 'PARAM_METADATA', 'PARAM_METADATA_FILTER', 'PARAM_METADATA_KEEP']
+
+    def keyword(self):
+        return 'Generating'
+
+    def __str__(self):
+        return self.outputs[1].path_from(self.generator.bld.bldnode)
+
+    def run(self):
+        import embed
+        param_parse = self.generator.bld.srcnode.find_node('Tools/autotest/param_metadata/param_parse.py')
+        cpp, compressed = self.outputs
+        filtering = bool(self.env.PARAM_METADATA_FILTER)
+        cmd = self.env.PYTHON + [param_parse.abspath(), '--vehicle', self.generator.path.name, '--format', 'json']
+        if self.env.PARAM_METADATA == 'xz' and not filtering:
+            cmd += ['--compress']
+        # param_parse.py writes apm.pdef.json (and apm.pdef.json.xz with
+        # --compress) into its working directory, and returns the number of
+        # documentation errors
+        ret = self.exec_command(cmd, cwd=compressed.parent.abspath())
+        if ret:
+            return ret
+        if self.env.PARAM_METADATA == 'gz' or filtering:
+            import json
+            with open(compressed.parent.find_node('apm.pdef.json').abspath()) as f:
+                pdef = json.load(f)
+            if filtering:
+                pdef = self.filter(pdef)
+            # minified, and with no timestamp so builds are reproducible.
+            # Browsers decompress gzip natively, xz they cannot
+            minified = json.dumps(pdef, separators=(',', ':'), sort_keys=True).encode()
+            with open(compressed.abspath(), 'wb') as f:
+                if self.env.PARAM_METADATA == 'gz':
+                    import gzip
+                    f.write(gzip.compress(minified, compresslevel=9, mtime=0))
+                else:
+                    import lzma
+                    f.write(lzma.compress(minified, preset=9 | lzma.PRESET_EXTREME))
+        name = 'param/' + compressed.name
+        with open(cpp.abspath(), 'wb') as out:
+            embed.write_encode(out, '#include <AP_Common/AP_Common.h>\n#include <AP_ROMFS/AP_ROMFS.h>\n\n')
+            crc, size = embed.embed_file(out, compressed.abspath(), 0, name, self.env.ROMFS_UNCOMPRESSED)
+            embed.write_encode(out, f'''const AP_ROMFS::embedded_file *AP_ROMFS::vehicle_files(uint16_t &count)
+{{
+    static const embedded_file file {{ "{name}", sizeof(ap_romfs_0), {size}, {crc}, ap_romfs_0 }};
+    count = 1;
+    return &file;
+}}
+''')
+
+    def filter(self, pdef):
+        '''keep only the documentation of parameters the probe link has'''
+        sys.path.insert(0, self.generator.bld.srcnode.find_node('Tools/scripts').abspath())
+        import param_names_from_elf
+        probe = self.inputs[-1]
+        with open(probe.abspath(), 'rb') as f:
+            elf = param_names_from_elf.ELFFile(f)
+            cls, addr, size = param_names_from_elf.find_top_level(elf, None)
+            walker = param_names_from_elf.VarInfoWalker(elf)
+            walker.walk(addr, size // walker.info_size)
+        # parameters scripts add at run time are not in the ELF
+        keep = Utils.to_list(self.env.PARAM_METADATA_KEEP)
+        filtered = param_names_from_elf.filter_pdef(pdef, walker.names, walker.dynamic + keep)
+        Logs.info("%s: parameter metadata for %u of %u documented parameters" % (
+            self.generator.program_name,
+            sum(len(v) for k, v in filtered.items() if k != 'json'),
+            sum(len(v) for k, v in pdef.items() if k != 'json')))
+        return filtered
+
+@feature('ap_param_metadata')
+@before_method('process_source')
+def ap_param_metadata(self):
+    '''link the vehicle's parameter metadata into its ROMFS as @ROMFS/param/apm.pdef.json.xz (or .gz)'''
+    outdir = self.bld.bldnode.make_node('param_metadata/' + self.program_name)
+    outdir.mkdir()
+    cpp = outdir.make_node('param_metadata.cpp')
+    # everything param_parse.py reads the documentation from
+    docs = self.bld.srcnode.ant_glob('Tools/autotest/param_metadata/*.py libraries/**/*.cpp libraries/**/*.h '
+                                     'libraries/AP_Scripting/**/*.lua')
+    docs += self.path.ant_glob('*.cpp *.h')
+    compressed = outdir.make_node('apm.pdef.json.' + self.env.PARAM_METADATA)
+    self.param_metadata_task = self.create_task('param_metadata', src=docs, tgt=[cpp, compressed])
+    self.param_metadata_cpp = cpp
+    self.source = self.to_nodes(self.source) + [cpp]
+
+@feature('ap_param_metadata')
+@after_method('process_use', 'post_link')
+def ap_param_metadata_probe(self):
+    '''
+    with PARAM_METADATA_FILTER, link the program once without its metadata
+    and walk that ELF's var_info tables, so only the parameters the build
+    has are documented.  Its tables are the same as the final link's
+    '''
+    if not self.env.PARAM_METADATA_FILTER or not getattr(self, 'link_task', None):
+        return
+    objs = [t.outputs[0] for t in self.compiled_tasks if self.param_metadata_cpp not in t.inputs]
+    probe_elf = self.param_metadata_cpp.parent.make_node(self.program_name + '.probe.elf')
+    probe = self.create_task(self.link_task.__class__.__name__, src=objs, tgt=probe_elf)
+    probe.env = self.link_task.env.derive()
+    # its own map file, so the final link's is left alone
+    probe.env.LINKFLAGS = [re.sub(r'-Wl,-Map,[^,]*,', '-Wl,-Map,%s,' % (probe_elf.abspath() + '.map'), flag)
+                           for flag in self.link_task.env.LINKFLAGS]
+    probe.dep_nodes = list(getattr(self.link_task, 'dep_nodes', []))
+    for t in self.link_task.run_after:
+        probe.set_run_after(t)
+    self.param_metadata_task.inputs.append(probe_elf)
+    self.param_metadata_task.set_run_after(probe)
+
 @conf
 def ap_program(bld,
                program_groups='bin',
@@ -536,6 +647,9 @@ def ap_program(bld,
         kw['defines'].extend(get_legacy_defines(bld.path.name, ap_build_type))
 
     kw['features'] = kw.get('features', []) + bld.env.AP_PROGRAM_FEATURES + ['post_link']
+
+    if bld.env.PARAM_METADATA and vehicle_binary and bld.path.find_node('Parameters.cpp'):
+        kw['features'] += ['ap_param_metadata']
 
     program_groups = Utils.to_list(program_groups)
 

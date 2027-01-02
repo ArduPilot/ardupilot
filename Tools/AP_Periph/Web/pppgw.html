@@ -101,6 +101,10 @@ button, input { font: inherit; }
 .parameter-table th { background: var(--card); position: sticky; top: 0; z-index: 1; }
 .parameter-table tr.modified { background: color-mix(in srgb, var(--accent) 10%, transparent); }
 .parameter-name { font-family: ui-monospace, "SFMono-Regular", Consolas, monospace; }
+.parameter-description { color: var(--muted); font-size: .85rem; margin-top: .15rem; max-width: 26rem; }
+.parameter-hint { color: var(--muted); font-size: .85rem; margin-left: .35rem; }
+.parameter-bits { font-size: .85rem; margin-top: .3rem; }
+.parameter-bits label { display: block; }
 .parameter-value {
   background: var(--background);
   border: 1px solid var(--border);
@@ -120,6 +124,8 @@ button, input { font: inherit; }
   </style>
   <script>
 const PARAMETER_URL = '/@PARAM/param.pck?withdefaults=1';
+// gzipped apm.pdef.json, present when the board's hwdef has "env PARAM_METADATA gz"
+const METADATA_URL = '/@ROMFS/param/apm.pdef.json.gz';
 const PARAMETER_TYPES = {
   1: { name: 'int8', size: 1 },
   2: { name: 'int16', size: 2 },
@@ -127,6 +133,9 @@ const PARAMETER_TYPES = {
   4: { name: 'float', size: 4 }
 };
 let gatewayParameters = [];
+// parameter name -> documentation, or null when the firmware has none
+let parameterMetadata = null;
+let metadataLoad = null;
 let statusLoading = false;
 let statusTimer = null;
 let rebootPending = false;
@@ -327,6 +336,93 @@ function parameter_is_modified(parameter) {
   return parameter.value !== parameter.defaultValue;
 }
 
+// fetch and flatten the parameter documentation; a board without it keeps
+// the plain parameter table
+async function load_metadata() {
+  if (typeof DecompressionStream === 'undefined') {
+    return null;
+  }
+  try {
+    const response = await fetch(METADATA_URL);
+    if (!response.ok) {
+      return null;
+    }
+    const stream = response.body.pipeThrough(new DecompressionStream('gzip'));
+    const pdef = await new Response(stream).json();
+    const metadata = {};
+    for (const group in pdef) {
+      if (group !== 'json') {
+        Object.assign(metadata, pdef[group]);
+      }
+    }
+    return metadata;
+  } catch (metadataError) {
+    console.log('Parameter documentation unavailable: ' + metadataError.message);
+    return null;
+  }
+}
+
+function metadata_for(parameter) {
+  return parameterMetadata ? parameterMetadata[parameter.name] : undefined;
+}
+
+// a select for parameters documented with @Values, keeping any undocumented value
+function values_select(parameter, values) {
+  const select = document.createElement('select');
+  select.className = 'parameter-value';
+  const current = format_parameter_value(parameter.value, parameter.type);
+  const keys = Object.keys(values).sort(function(a, b) { return Number(a) - Number(b); });
+  if (!keys.some(function(key) { return Number(key) === Number(current); })) {
+    keys.unshift(current);
+  }
+  keys.forEach(function(key) {
+    const option = document.createElement('option');
+    option.value = key;
+    option.textContent = values[key] !== undefined ? key + ': ' + values[key] : key;
+    option.selected = Number(key) === Number(current);
+    select.appendChild(option);
+  });
+  return select;
+}
+
+// checkboxes for parameters documented with @Bitmask, kept in step with the value input
+function bitmask_checkboxes(bitmask, input) {
+  const details = document.createElement('details');
+  details.className = 'parameter-bits';
+  const summary = document.createElement('summary');
+  summary.textContent = 'Bits';
+  details.appendChild(summary);
+  const boxes = [];
+  Object.keys(bitmask).sort(function(a, b) { return Number(a) - Number(b); }).forEach(function(bit) {
+    const label = document.createElement('label');
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.dataset.bit = bit;
+    box.addEventListener('change', function() {
+      let value = Number(input.value) || 0;
+      const mask = 2 ** Number(bit);
+      const set = Math.floor(value / mask) % 2 === 1;
+      if (box.checked !== set) {
+        value += box.checked ? mask : -mask;
+      }
+      input.value = String(value);
+    });
+    boxes.push(box);
+    label.appendChild(box);
+    label.appendChild(document.createTextNode(' ' + bit + ': ' + bitmask[bit]));
+    details.appendChild(label);
+  });
+  function update() {
+    const value = Number(input.value) || 0;
+    boxes.forEach(function(box) {
+      box.checked = Math.floor(value / 2 ** Number(box.dataset.bit)) % 2 === 1;
+    });
+  }
+  input.addEventListener('input', update);
+  update();
+  return details;
+}
+
 async function load_parameters() {
   const refresh = document.getElementById('parameter-refresh');
   const error = document.getElementById('parameter-error');
@@ -341,6 +437,11 @@ async function load_parameters() {
       throw new Error('HTTP ' + response.status);
     }
     gatewayParameters = parse_packed_parameters(await response.arrayBuffer());
+    if (metadataLoad === null) {
+      count.textContent = 'Loading parameter documentation...';
+      metadataLoad = load_metadata();
+    }
+    parameterMetadata = await metadataLoad;
     document.getElementById('parameter-search').disabled = false;
     render_parameters();
   } catch (loadError) {
@@ -360,25 +461,61 @@ function render_parameters() {
   const count = document.getElementById('parameter-count');
   const query = document.getElementById('parameter-search').value.trim().toUpperCase();
   const filtered = gatewayParameters.filter(function(parameter) {
-    return parameter.name.toUpperCase().includes(query);
+    const metadata = metadata_for(parameter);
+    return parameter.name.toUpperCase().includes(query) ||
+           (metadata !== undefined && (metadata.DisplayName || '').toUpperCase().includes(query));
   });
   body.replaceChildren();
   filtered.forEach(function(parameter) {
     const row = document.createElement('tr');
     row.classList.toggle('modified', parameter_is_modified(parameter));
 
+    const metadata = metadata_for(parameter) || {};
     const name = document.createElement('td');
-    name.className = 'parameter-name';
-    name.textContent = parameter.name;
+    const nameText = document.createElement('div');
+    nameText.className = 'parameter-name';
+    nameText.textContent = parameter.name;
+    name.appendChild(nameText);
+    if (metadata.DisplayName) {
+      const description = document.createElement('div');
+      description.className = 'parameter-description';
+      description.textContent = metadata.DisplayName;
+      name.appendChild(description);
+    }
+    if (metadata.Description) {
+      name.title = metadata.Description;
+    }
     row.appendChild(name);
 
     const valueCell = document.createElement('td');
-    const value = document.createElement('input');
-    value.className = 'parameter-value';
-    value.type = 'number';
-    value.step = parameter.type === 4 ? 'any' : '1';
-    value.value = format_parameter_value(parameter.value, parameter.type);
+    let value;
+    if (metadata.Values) {
+      value = values_select(parameter, metadata.Values);
+    } else {
+      value = document.createElement('input');
+      value.className = 'parameter-value';
+      value.type = 'number';
+      value.step = parameter.type === 4 ? 'any' : '1';
+      value.value = format_parameter_value(parameter.value, parameter.type);
+    }
+    value.disabled = metadata.ReadOnly === 'True';
     valueCell.appendChild(value);
+    const hints = [];
+    if (metadata.Units) {
+      hints.push(metadata.Units);
+    }
+    if (metadata.Range) {
+      hints.push(metadata.Range.low + ' to ' + metadata.Range.high);
+    }
+    if (hints.length > 0) {
+      const hint = document.createElement('span');
+      hint.className = 'parameter-hint';
+      hint.textContent = hints.join(', ');
+      valueCell.appendChild(hint);
+    }
+    if (metadata.Bitmask && !metadata.Values) {
+      valueCell.appendChild(bitmask_checkboxes(metadata.Bitmask, value));
+    }
     row.appendChild(valueCell);
 
     const defaultValue = document.createElement('td');
@@ -395,6 +532,7 @@ function render_parameters() {
     save.className = 'button';
     save.type = 'button';
     save.textContent = 'Save';
+    save.disabled = metadata.ReadOnly === 'True';
     const result = document.createElement('span');
     result.className = 'save-result';
     save.addEventListener('click', function() {
@@ -438,7 +576,8 @@ async function save_parameter(parameter, input, button, result, row) {
     parameter.value = parameter.type === 4 ? Math.fround(reply.value) : reply.value;
     input.value = format_parameter_value(parameter.value, parameter.type);
     row.classList.toggle('modified', parameter_is_modified(parameter));
-    result.textContent = 'Saved';
+    const metadata = metadata_for(parameter) || {};
+    result.textContent = metadata.RebootRequired === 'True' ? 'Saved, reboot to apply' : 'Saved';
   } catch (saveError) {
     result.textContent = saveError.message;
     result.classList.add('error');
@@ -478,7 +617,7 @@ async function save_parameter(parameter, input, button, result, row) {
     <section id="tab-parameters" class="tab-panel" role="tabpanel">
       <div class="card">
         <div class="parameter-toolbar">
-          <input id="parameter-search" type="search" placeholder="Search parameter names" autocomplete="off" disabled>
+          <input id="parameter-search" type="search" placeholder="Search parameters" autocomplete="off" disabled>
           <button id="parameter-refresh" class="button" type="button">Refresh</button>
           <span id="parameter-count" class="message">Parameters have not been loaded</span>
         </div>
