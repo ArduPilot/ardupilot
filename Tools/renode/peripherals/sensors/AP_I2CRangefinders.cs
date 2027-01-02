@@ -137,6 +137,36 @@ namespace Antmicro.Renode.Peripherals.Sensors
         private const byte VersionMajor = 0x0C;
         private const ushort SignalStrength = 200;
     }
+    // Benewake TF-Nova I2C version and distance registers.
+    public class AP_TFNova : AP_I2CRegisterDevice
+    {
+        public AP_TFNova(IMachine machine)
+        {
+            physics = AP_PhysicsState.ForMachine(machine);
+            Reset();
+        }
+
+        public override void Reset()
+        {
+            base.Reset();
+            Registers[VersionMajor] = 1;
+        }
+
+        public override byte[] Read(int count = 1)
+        {
+            var distance = AP_I2CRangefinderPhysics.DistanceCentimetres(
+                physics, RangefinderIndex);
+            Registers[Distance] = (byte)distance;
+            Registers[Distance + 1] = (byte)(distance >> 8);
+            return base.Read(count);
+        }
+
+        public uint RangefinderIndex { get; set; }
+
+        private readonly AP_PhysicsState physics;
+        private const byte Distance = 0x00;
+        private const byte VersionMajor = 0x0C;
+    }
 
     // Benewake TFMini Plus command protocol at 0x10.
     public class AP_TFMiniPlusI2C : II2CPeripheral
