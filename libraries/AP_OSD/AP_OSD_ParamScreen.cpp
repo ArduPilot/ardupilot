@@ -602,7 +602,7 @@ void AP_OSD_ParamScreen::handle_write_msg(const mavlink_osd_param_config_t& pack
         return;
     }
     // set the parameter
-    bool ret = params[packet.osd_index - 1].set_by_name(packet.param_id, packet.config_type, packet.min_value, packet.max_value, packet.increment);
+    bool ret = params[packet.osd_index - 1].set_by_name(mavlink_string(packet.param_id).c_str(), packet.config_type, packet.min_value, packet.max_value, packet.increment);
     mavlink_msg_osd_param_config_reply_send(link.get_chan(), packet.request_id, ret ? OSD_PARAM_SUCCESS : OSD_PARAM_INVALID_PARAMETER);
 }
 

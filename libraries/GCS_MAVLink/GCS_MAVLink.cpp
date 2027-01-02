@@ -41,6 +41,12 @@ extern const AP_HAL::HAL& hal;
 #pragma GCC diagnostic pop
 #endif
 
+#ifdef MAVLINK_STRING_SEPARATE
+// the one copy of the string field helper (see GCS_MAVLink.h)
+#define MAVLINK_STRING_IMPLEMENTATION
+#include "include/mavlink/v2.0/mavlink_cpp_string.h"
+#endif  // MAVLINK_STRING_SEPARATE
+
 mavlink_message_t* mavlink_get_channel_buffer(uint8_t chan) {
 #if HAL_GCS_ENABLED
     GCS_MAVLINK *link = gcs().chan(chan);
