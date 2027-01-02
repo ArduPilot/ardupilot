@@ -420,3 +420,15 @@
 #ifndef AP_USB_DEBUG_STARTUP_WAIT_ENABLED
 #define AP_USB_DEBUG_STARTUP_WAIT_ENABLED 0
 #endif
+
+// AP_HAL::Flash::get_spare_pages(), for the flash image of Lua scripts.
+// It changes the class's layout, so it follows only a define every file
+// sees - the board's hwdef or the build's --define - never a library's
+// config header.
+#ifndef AP_HAL_FLASH_SPARE_PAGES_ENABLED
+#if defined(AP_SCRIPTING_LUA_IMAGE_ENABLED)
+#define AP_HAL_FLASH_SPARE_PAGES_ENABLED AP_SCRIPTING_LUA_IMAGE_ENABLED
+#else
+#define AP_HAL_FLASH_SPARE_PAGES_ENABLED 0
+#endif
+#endif

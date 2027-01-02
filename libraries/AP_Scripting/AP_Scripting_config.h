@@ -45,6 +45,20 @@
 #define AP_SCRIPTING_BINDING_VEHICLE_ENABLED 1
 #endif  // AP_SCRIPTING_BINDING_VEHICLE_ENABLED
 
+// run scripts from images of their compiled code, kept in spare flash,
+// rather than compiling them into the scripting heap
+#ifndef AP_SCRIPTING_LUA_IMAGE_ENABLED
+#define AP_SCRIPTING_LUA_IMAGE_ENABLED 0
+#endif
+
+#if AP_SCRIPTING_LUA_IMAGE_ENABLED && !AP_SCRIPTING_LUA_ENABLED
+#error AP_SCRIPTING_LUA_IMAGE_ENABLED requires AP_SCRIPTING_LUA_ENABLED
+#endif
+
+#if AP_SCRIPTING_LUA_IMAGE_ENABLED && !AP_HAL_FLASH_SPARE_PAGES_ENABLED
+#error AP_SCRIPTING_LUA_IMAGE_ENABLED requires AP_HAL_FLASH_SPARE_PAGES_ENABLED; set it with --define or in hwdef
+#endif
+
 // line-coverage instrumentation of Lua scripts, for use by autotest
 #ifndef AP_SCRIPTING_LUA_COVERAGE_ENABLED
 #define AP_SCRIPTING_LUA_COVERAGE_ENABLED 0

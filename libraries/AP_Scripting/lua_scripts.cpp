@@ -18,6 +18,7 @@
 #if AP_SCRIPTING_LUA_ENABLED
 
 #include "lua_scripts.h"
+#include "lua_image.h"
 #include <AP_HAL/AP_HAL.h>
 #include "AP_Scripting.h"
 #include <AP_Logger/AP_Logger.h>
@@ -54,6 +55,9 @@ static const char *get_error_object_message(lua_State *L) {
 
 lua_scripts::lua_scripts(const AP_Int32 &vm_steps, const AP_Int32 &heap_size, AP_UInt8 &debug_options)
     : _vm_steps(vm_steps),
+#if AP_SCRIPTING_LUA_IMAGE_ENABLED
+      _heap_size(heap_size),
+#endif
       _debug_options(debug_options)
 {
     const bool allow_heap_expansion = !option_is_set(AP_Scripting::DebugOption::DISABLE_HEAP_EXPANSION);
@@ -63,6 +67,24 @@ lua_scripts::lua_scripts(const AP_Int32 &vm_steps, const AP_Int32 &heap_size, AP
 lua_scripts::~lua_scripts() {
     _heap.destroy();
 }
+
+#if AP_SCRIPTING_LUA_IMAGE_ENABLED
+// how long an object a script dropped, such as an unclosed file, normally
+// waits at most to be finalized when running from an image. A full collection
+// followed every run before, about 40 a second for AutoAcro on an RP2350
+static constexpr uint32_t FULL_COLLECTION_INTERVAL_MS = 1000;
+
+/*
+  run a full collection, which finalizes everything the scripts dropped, and
+  note when it ran for the FULL_COLLECTION_INTERVAL_MS backstop
+ */
+void lua_scripts::collect_garbage(lua_State *L)
+{
+    lua_gc(L, LUA_GCCOLLECT, 0);
+    last_collection_ms = AP_HAL::millis();
+    ran_since_collection = false;
+}
+#endif
 
 #if AP_SCRIPTING_LUA_COVERAGE_ENABLED
 // Line coverage, for use by autotest.  Hit counts are kept in a
@@ -503,6 +525,9 @@ void lua_scripts::remove_script(lua_State *L, script_info *script) {
         // state will be nullptr when we are tearing down
         luaL_unref(L, LUA_REGISTRYINDEX, script->env_ref);
         luaL_unref(L, LUA_REGISTRYINDEX, script->run_ref);
+#if AP_SCRIPTING_LUA_IMAGE_ENABLED
+        removed_script_count++;
+#endif
     }
     _heap.deallocate(script->name);
     _heap.deallocate(script);
@@ -556,7 +581,18 @@ void lua_scripts::run(void) {
         return;
     }
 
+#if AP_SCRIPTING_LUA_IMAGE_ENABLED
+    // compiled code comes from the image, where there is one
+    const void *image = lua_image::prepare(alloc, AP_Scripting::get_singleton()->get_disabled_dir(), uint32_t(_heap_size.get()));
+    if (image != nullptr && option_is_set(AP_Scripting::DebugOption::RUNTIME_MSG)) {
+        GCS_SEND_TEXT(MAV_SEVERITY_DEBUG, "Lua: running from a %u KB image of %u files",
+                      unsigned(lua_imagesize(image) / 1024), unsigned(lua_imagecount(image)));
+    }
+    lua_State *L = (image != nullptr) ? lua_newimagestate(alloc, NULL, image) : lua_newstate(alloc, NULL);
+    running_from_image = (image != nullptr);
+#else
     lua_State *L = lua_newstate(alloc, NULL);
+#endif
     if (L == nullptr) {
         GCS_SEND_TEXT(MAV_SEVERITY_CRITICAL, "Lua: Couldn't allocate a lua state");
         return;
@@ -661,6 +697,16 @@ int lua_scripts::run_engine(lua_State *L) {
             const uint64_t now_ms = AP_HAL::millis64();
             if (now_ms < scripts->next_run_ms) {
                 const uint32_t delay_ms = scripts->next_run_ms - now_ms;
+#if AP_SCRIPTING_LUA_IMAGE_ENABLED
+                // the backstop falls due during this wait, so collect now
+                // rather than hold what a script dropped for the whole wait
+                if (ran_since_collection &&
+                    AP_HAL::timeout_remaining(last_collection_ms, uint32_t(now_ms), FULL_COLLECTION_INTERVAL_MS) <= delay_ms) {
+                    collect_garbage(L);
+                    // the collection took time, so work out the wait again
+                    continue;
+                }
+#endif
                 if (delay_ms > UINT16_MAX) {
                     // The delay method takes a uint16, so any longer delays must be done in sections (>65.535s)
                     hal.scheduler->delay(UINT16_MAX);
@@ -686,6 +732,10 @@ int lua_scripts::run_engine(lua_State *L) {
 #endif
 
             const int startMem = lua_gc(L, LUA_GCCOUNT, 0) * 1024 + lua_gc(L, LUA_GCCOUNTB, 0);
+#if AP_SCRIPTING_LUA_IMAGE_ENABLED
+            const unsigned int finalizers_before = lua_finalizersmade(L);
+            const uint32_t removed_before = removed_script_count;
+#endif
             const uint32_t loadEnd = AP_HAL::micros();
 
             // NOTE!  the base pointer of our scripts linked list,
@@ -704,8 +754,26 @@ int lua_scripts::run_engine(lua_State *L) {
             update_stats(script_name, runEnd - loadEnd, endMem, endMem - startMem);
 
 
-            // garbage collect after each script, this shouldn't matter, but seems to resolve a memory leak
+            // A full collection finalizes what scripts dropped: it closes and
+            // flushes files, frees the buffers a failed read leaves and drops
+            // DroneCAN subscriptions, none of which Lua's own pacing sees.
+            // Running from an image keeps most compiled code out of the heap,
+            // which leaves that pacing room to work, so there one follows only
+            // a run that gave an object a finalizer or ended a script, and
+            // otherwise comes at most FULL_COLLECTION_INTERVAL_MS after a run
+#if AP_SCRIPTING_LUA_IMAGE_ENABLED
+            if (!running_from_image ||
+                lua_finalizersmade(L) != finalizers_before ||
+                removed_script_count != removed_before ||
+                AP_HAL::timeout_expired(last_collection_ms, AP_HAL::millis(), FULL_COLLECTION_INTERVAL_MS)) {
+                collect_garbage(L);
+            } else {
+                ran_since_collection = true;
+            }
+#else
             lua_gc(L, LUA_GCCOLLECT, 0);
+#endif
+
 
         } else {
             if (option_is_set(AP_Scripting::DebugOption::NO_SCRIPTS_TO_RUN)) {
