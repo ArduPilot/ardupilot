@@ -8,6 +8,7 @@ import glob
 import os
 import signal
 import subprocess
+import tempfile
 import time
 import traceback
 
@@ -48,7 +49,23 @@ def asan_logs(filepath):
     return ret
 
 
-def run_example(name, filepath, valgrind=False, gdb=False, asan=False):
+# how much of the end of a failed example's output to show; some examples
+# print continuously
+MAX_OUTPUT_BYTES = 20000
+
+
+def print_output_tail(name, output):
+    """Print the end of the output an example wrote to the file output."""
+    size = output.seek(0, os.SEEK_END)
+    output.seek(max(0, size - MAX_OUTPUT_BYTES))
+    text = output.read().decode("utf-8", errors="replace")
+    print("Output of %s (last %u of %u bytes):" % (name, min(size, MAX_OUTPUT_BYTES), size))
+    print(text)
+    print("End of output of %s" % name)
+
+
+def run_example(name, filepath, output, valgrind=False, gdb=False, asan=False):
+    """Run an example, sending its stdout and stderr to the file output."""
     cmd = []
     if valgrind:
         cmd.append("valgrind")
@@ -62,8 +79,8 @@ def run_example(name, filepath, valgrind=False, gdb=False, asan=False):
         # failure of this one
         for old_log in glob.glob(asan_log_base(filepath) + ".*"):
             os.unlink(old_log)
-        # send the sanitizer report to a file; the example's own output
-        # goes to DEVNULL, so anything printed to stderr would be lost
+        # send the sanitizer report to a file of its own, so that it can
+        # be checked for separately from the example's output
         env = dict(os.environ)
         # print_suppressions=0 stops the summary of the leaks we
         # deliberately ignore being written to the log, which would
@@ -78,7 +95,7 @@ def run_example(name, filepath, valgrind=False, gdb=False, asan=False):
         # never finished before we terminate the example
         env["DEBUGINFOD_URLS"] = ""
     bob = subprocess.Popen(cmd, stdin=subprocess.DEVNULL,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           stdout=output, stderr=subprocess.STDOUT,
                            env=env)
 
     expect_exit = False
@@ -183,12 +200,14 @@ def run_examples(debug=False, valgrind=False, gdb=False, asan=False):
         filepath = os.path.join(dirpath, afile)
         if not os.path.isfile(filepath):
             continue
-        try:
-            run_example(afile, filepath, valgrind=valgrind, gdb=gdb, asan=asan)
-        except Exception as e:  # noqa: BLE001
-            print("Example failed with exception")
-            print_exception_stacktrace(e)
-            failures.append(afile)
+        with tempfile.TemporaryFile() as output:
+            try:
+                run_example(afile, filepath, output, valgrind=valgrind, gdb=gdb, asan=asan)
+            except Exception as e:  # noqa: BLE001
+                print("Example failed with exception")
+                print_exception_stacktrace(e)
+                print_output_tail(afile, output)
+                failures.append(afile)
         if asan:
             # a report can be left behind even when the example was
             # terminated normally, so check regardless of the outcome above
