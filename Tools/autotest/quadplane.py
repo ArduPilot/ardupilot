@@ -4353,6 +4353,289 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
         self.wait_disarmed(timeout=100)
         self.zero_throttle()
 
+    def tiltrotor_throttle_limits(self, model, num_tilt_motors, extra_params=None):
+        '''Check that the tilt motors of the given frame honour THR_MAX'''
+
+        # A tiltrotor's forward thrust is written straight to the motors by
+        # Tiltrotor::continuous_update() or Tiltrotor::binary_update(), which
+        # run from quadplane.update().  That is before set_throttle() applies
+        # the throttle limits, so a regression here lets the motors follow the
+        # raw pilot stick in a manual throttle mode while the throttle channel,
+        # and CTUN.ThO, carry on reading a correctly limited value.
+        self.customise_SITL_commandline(
+            [],
+            model=model,
+            wipe=True,
+        )
+
+        thr_max = 60
+        params = {
+            "THR_MAX": thr_max,
+        }
+        if extra_params is not None:
+            params.update(extra_params)
+        self.set_parameters(params)
+
+        self.takeoff(30, mode='QHOVER', timeout=120)
+        self.change_mode('FBWA')
+        # full throttle stick, which is well above THR_MAX
+        self.set_rc(3, 2000)
+        # the two tilt types report the end of the transition differently, so
+        # key off the airspeed the transition waits for rather than a
+        # statustext, then let the tilt reach fully forward and settle
+        self.wait_airspeed(14, 100, timeout=180)
+        self.delay_sim_time(20, reason="tilt motors to settle in forward flight")
+
+        class CheckTiltMotorThrottle(vehicle_test_suite.TestSuite.MessageHook):
+            '''Checks the tilt motors sit at THR_MAX, neither above nor below'''
+            def __init__(self, suite, num_motors, min_pwm, max_pwm):
+                super(CheckTiltMotorThrottle, self).__init__(suite)
+                self.num_motors = num_motors
+                self.min_pwm = min_pwm
+                self.max_pwm = max_pwm
+                self.num_samples = 0
+
+            def hook_removed(self):
+                if self.num_samples == 0:
+                    raise NotAchievedException("Did not get SERVO_OUTPUT_RAW")
+
+            def process(self, mav, m):
+                if m.get_type() != 'SERVO_OUTPUT_RAW':
+                    return
+
+                self.num_samples += 1
+                # the tilt motors are SERVO5 onwards.  output_motor_mask() adds
+                # rudder differential to the individual motors, which cancels
+                # in the mean, so the mean is the commanded thrust.
+                total = 0
+                for i in range(self.num_motors):
+                    total += getattr(m, 'servo%u_raw' % (5 + i))
+                mean_pwm = total / float(self.num_motors)
+
+                if mean_pwm > self.max_pwm:
+                    raise NotAchievedException(
+                        "Tilt motors above THR_MAX (%.0f > %u)" % (mean_pwm, self.max_pwm))
+                # the stick is at maximum, so the motors should be held right
+                # at THR_MAX.  Without this a regression that left them off,
+                # or badly under-commanded, would pass the check above.
+                if mean_pwm < self.min_pwm:
+                    raise NotAchievedException(
+                        "Tilt motors below THR_MAX (%.0f < %u)" % (mean_pwm, self.min_pwm))
+
+        self.set_message_rate_hz('SERVO_OUTPUT_RAW', 200)
+
+        self.context_push()
+        # Q_M_PWM_MIN/MAX are 1000/2000, and output_motor_mask() writes the
+        # thrust into that range directly.  Allow 1% either side for rounding.
+        self.install_message_hook_context(CheckTiltMotorThrottle(self,
+                                                                 num_tilt_motors,
+                                                                 1000 + 10*(thr_max-1),
+                                                                 1000 + 10*(thr_max+1)))
+        self.delay_sim_time(10, reason="check tilt motors honour THR_MAX")
+        self.context_pop()
+
+        # the full throttle leg leaves the vehicle a long way from home, too
+        # far for the fixed timeout in do_RTL(), so land in place instead
+        self.set_rc(3, 1000)
+        self.change_mode('QLAND')
+        self.wait_disarmed(timeout=200)
+
+    def TiltrotorThrottleLimits(self):
+        '''Ensure THR_MAX is applied to vectored tiltrotor forward thrust'''
+        # Q_TILT_TYPE 2, so Tiltrotor::continuous_update().  Q_TILT_MASK is
+        # 15, so all four motors provide the forward thrust.
+        self.tiltrotor_throttle_limits("quadplane-tilthvec", 4)
+
+    def TiltrotorBinaryThrottleLimits(self):
+        '''Ensure THR_MAX is applied to binary tiltrotor forward thrust'''
+        # Q_TILT_TYPE 1, so Tiltrotor::binary_update(), which is a separate
+        # output path from the vectored case above.  The frame defaults to
+        # type 0 (continuous), so it has to be set here.  Q_TILT_MASK is 3,
+        # so two motors provide the forward thrust.
+        #
+        # This frame settles around 15 m/s, below the default Q_ASSIST_SPEED,
+        # so assistance would never drop out and the transition would never
+        # complete.  Lower it so the vehicle reaches pure fixed wing flight.
+        self.tiltrotor_throttle_limits("quadplane-tilttri", 2,
+                                       extra_params={
+                                           "Q_ASSIST_SPEED": 10,
+                                           "Q_TILT_TYPE": 1,
+                                       })
+
+    def TiltrotorBinaryReverseThrottle(self):
+        '''Ensure reverse throttle does not spin the tilt motors of a binary tiltrotor'''
+        self.customise_SITL_commandline(
+            [],
+            model="quadplane-tilttri",
+            wipe=True,
+        )
+        self.set_parameters({
+            "Q_TILT_TYPE": 1,  # binary
+            "THR_MIN": -10,  # enables reverse thrust
+            "RC3_TRIM": 1500,  # with reverse thrust, mid-stick is zero throttle
+            "RUDD_DT_GAIN": 100,
+            "ARMING_RUDDER": 0,  # full left rudder must not disarm the vehicle
+        })
+        self.set_rc(3, 1500)
+        self.reboot_sitl()
+
+        # MANUAL does not apply the throttle limits, so the reverse throttle
+        # reaches Tiltrotor::binary_update()
+        self.change_mode('MANUAL')
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+
+        # the tilt motors are SERVO5 and SERVO6.  Check that they follow a
+        # small forward throttle, so the check below can't pass trivially
+        self.set_rc(3, 1600)
+        for channel in 5, 6:
+            self.wait_servo_channel_value(channel, 1050, comparator=operator.gt, timeout=30)
+
+        # rudder differential thrust is larger than this reverse throttle, so
+        # would spin one of the motors.  Try both directions.
+        self.set_rc(3, 1400)
+        for rudder in 1000, 2000:
+            self.set_rc(4, rudder)
+            self.delay_sim_time(2, reason="outputs to settle")
+            tstart = self.get_sim_time()
+            while self.get_sim_time_cached() - tstart < 3:
+                m = self.assert_receive_message('SERVO_OUTPUT_RAW')
+                if max(m.servo5_raw, m.servo6_raw) > 1010:
+                    raise NotAchievedException(
+                        "Tilt motor spinning with reverse throttle (%u, %u)" %
+                        (m.servo5_raw, m.servo6_raw))
+                # the check above would pass trivially if disarmed
+                if not self.armed():
+                    raise NotAchievedException("Disarmed during rudder check")
+
+        self.set_rc(4, 1500)
+        self.set_rc(3, 1500)
+        self.disarm_vehicle(force=True)
+
+    def TiltrotorBinaryAssistZeroThrottle(self):
+        '''Ensure zero forward throttle stops the tilt motors of a binary tiltrotor in Q assist'''
+        self.customise_SITL_commandline(
+            [],
+            model="quadplane-tilttri",
+            wipe=True,
+        )
+        self.set_parameters({
+            "Q_TILT_TYPE": 1,  # binary
+            "RUDD_DT_GAIN": 100,
+            "BATT_MONITOR": 4,  # needed by the battery cutoff
+        })
+        self.reboot_sitl()
+
+        self.takeoff(100, mode='QHOVER', timeout=180)
+        # force assistance on, so the VTOL mixer is always running
+        self.run_auxfunc(82, 2)
+
+        def check_tilt_motors_stopped(reason):
+            # The VTOL mixer drives all the motors in assisted flight, and
+            # Tiltrotor::binary_update() has to overwrite its output on the
+            # tilt motors, which are SERVO5 and SERVO6.  SERVO8 is the rear
+            # motor, which only spins when assistance is active.
+            self.delay_sim_time(1, reason="throttle change to take effect")
+            tstart = self.get_sim_time()
+            rear_max = 0
+            while self.get_sim_time_cached() - tstart < 3:
+                m = self.assert_receive_message('SERVO_OUTPUT_RAW')
+                rear_max = max(rear_max, m.servo8_raw)
+                if max(m.servo5_raw, m.servo6_raw) > 1010:
+                    raise NotAchievedException(
+                        "Tilt motors spinning with %s (%u, %u)" %
+                        (reason, m.servo5_raw, m.servo6_raw))
+            if rear_max < 1100:
+                raise NotAchievedException(
+                    "Assistance not active with %s (rear motor %u)" % (reason, rear_max))
+
+        self.start_subtest("Throttle limited to zero by the battery cutoff")
+        self.set_rc(3, 1500)
+        self.change_mode('CRUISE')
+        self.wait_airspeed(12, 100, timeout=60)
+        # the VTOL mixer keeps the tilt motors until the tilt has had time to
+        # complete, which is 90 degrees at Q_TILT_RATE_UP
+        self.delay_sim_time(10, reason="tilt motors to be fully forward")
+        # check the tilt motors do run as forward motors first
+        for channel in 5, 6:
+            self.wait_servo_channel_value(channel, 1200, comparator=operator.gt, timeout=30)
+        self.set_parameter("FWD_BAT_THR_CUT", 100)
+        check_tilt_motors_stopped("battery cutoff")
+        self.set_parameter("FWD_BAT_THR_CUT", 0)
+
+        self.start_subtest("Reverse throttle")
+        # with reverse thrust, mid-stick is zero throttle
+        self.set_parameters({
+            "THR_MIN": -10,
+            "RC3_TRIM": 1500,
+        })
+        self.set_rc(3, 1800)
+        self.change_mode('FBWA')
+        self.delay_sim_time(2, reason="throttle channel to pick up its new range")
+        for channel in 5, 6:
+            self.wait_servo_channel_value(channel, 1200, comparator=operator.gt, timeout=30)
+        self.set_rc(3, 1000)
+        check_tilt_motors_stopped("reverse throttle")
+
+        self.set_rc(3, 1500)
+        self.set_parameters({
+            "THR_MIN": 0,
+            "RC3_TRIM": 1000,
+        })
+        self.run_auxfunc(82, 1)
+        self.change_mode('QLAND')
+        self.wait_disarmed(timeout=300)
+
+    def TiltrotorAssistEndZeroThrottle(self):
+        '''Ensure tilt motors stop if throttle is limited to zero as Q assist ends'''
+        self.customise_SITL_commandline(
+            [],
+            model="quadplane-tilttri",
+            wipe=True,
+        )
+        self.set_parameters({
+            "Q_TILT_TYPE": 0,  # continuous
+            "BATT_MONITOR": 4,  # needed by the battery cutoff
+        })
+        self.reboot_sitl()
+
+        self.takeoff(100, mode='QHOVER', timeout=180)
+        self.set_rc(3, 1500)
+        self.change_mode('CRUISE')
+        self.wait_statustext("Transition FW done", timeout=120)
+        self.wait_airspeed(20, 100, timeout=60)
+
+        # force assistance on, and check the VTOL mixer is running using the
+        # rear motor, SERVO8
+        self.run_auxfunc(82, 2)
+        self.wait_servo_channel_value(8, 1100, comparator=operator.gt, timeout=30)
+        self.set_message_rate_hz('SERVO_OUTPUT_RAW', 100)
+        self.set_parameter("FWD_BAT_THR_CUT", 100)
+
+        # Now end the assistance.  Tiltrotor::continuous_update() has to
+        # overwrite the output the VTOL mixer left on the tilt motors, SERVO5
+        # and SERVO6, rather than leave it there while the mixer spools down.
+        self.context_collect('STATUSTEXT')
+        self.run_auxfunc(82, 0)
+        self.wait_statustext("Transition FW done", timeout=30, check_context=True)
+        tstart = None
+        while True:
+            m = self.assert_receive_message('SERVO_OUTPUT_RAW')
+            t = m.time_usec * 1.0e-6
+            if tstart is None:
+                tstart = t
+            if t - tstart > 2:
+                break
+            if t - tstart > 0.1 and max(m.servo5_raw, m.servo6_raw) > 1030:
+                raise NotAchievedException(
+                    "Tilt motors spinning after assistance with zero throttle (%u, %u)" %
+                    (m.servo5_raw, m.servo6_raw))
+
+        self.set_parameter("FWD_BAT_THR_CUT", 0)
+        self.run_auxfunc(82, 1)
+        self.change_mode('QLAND')
+        self.wait_disarmed(timeout=300)
+
     def CircuitStatusScript(self):
         '''test CircuitStatus lua driver against a CAN periph'''
         self.context_collect('STATUSTEXT')
@@ -5506,6 +5789,11 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             self.TiltrotorVectoringRoll,
             self.KalaupapaCanyonRun,
             self.VTOLMissionItemTypes,
+            self.TiltrotorThrottleLimits,
+            self.TiltrotorBinaryThrottleLimits,
+            self.TiltrotorBinaryReverseThrottle,
+            self.TiltrotorBinaryAssistZeroThrottle,
+            self.TiltrotorAssistEndZeroThrottle,
         ])
         return ret
 
