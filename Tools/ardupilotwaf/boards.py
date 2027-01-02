@@ -316,6 +316,11 @@ class Board:
         cfg.env.CFLAGS += ['-fprofile-arcs', '-ftest-coverage']
         cfg.env.CXXFLAGS += ['-fprofile-arcs', '-ftest-coverage']
         cfg.env.LINKFLAGS += ['-lgcov', '-coverage']
+        if '-Wl,--wrap,malloc' in cfg.env.LINKFLAGS:
+            # libgcov is linked after our own libraries, so a program
+            # which does not otherwise use malloc would not have pulled
+            # in the wrapper by the time libgcov asks for it
+            cfg.env.LINKFLAGS += ['-Wl,-u,__wrap_malloc']
         # cfg.env is post-merge, where DEFINES is a list of NAME=value
         cfg.env.DEFINES += ['HAL_COVERAGE_BUILD=1']
 
