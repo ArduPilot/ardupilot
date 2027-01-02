@@ -255,8 +255,8 @@ TEST(SCurveCalcPath, constraints)
 static const uint32_t MAX_DRIVE_ITERS = 50000;
 
 // drive a prepared leg to completion, returning the peak horizontal and vertical
-// target speed and the final target position
-struct LegPeak { float speed_xy; float speed_z; Vector3p final_pos; bool finished; };
+// target speed and the final target position and velocity
+struct LegPeak { float speed_xy; float speed_z; Vector3p final_pos; Vector3f final_vel; bool finished; };
 static LegPeak drive_leg(SCurve &leg, const Vector3p &origin)
 {
     SCurve prev, next;
@@ -276,6 +276,7 @@ static LegPeak drive_leg(SCurve &leg, const Vector3p &origin)
         r.speed_z = MAX(r.speed_z, fabsf(vel.z));
     }
     r.final_pos = pos;
+    r.final_vel = vel;
     r.finished = done;
     return r;
 }
@@ -349,6 +350,35 @@ TEST(SCurveTrack, climbing_arc_limit_from_arc_length)
     EXPECT_NEAR(p.speed_xy, speed_xy, 0.15f);
     // vertical rate stays within its limit
     EXPECT_LE(p.speed_z, speed_down + 0.02f);
+}
+
+// The direction of travel at the destination must be the direction the leg is flown in at its end, with the length of the
+// path: the origin to destination vector of a straight leg and the end tangent of an arc, in both directions of turn,
+// beyond a half circle and with a climb.
+TEST(SCurveTrack, destination_direction)
+{
+    const Vector3p origin{5, -3, -20};
+    const Vector3f delta_ne{30.0f, 12.0f, 0.0f};
+    for (const float angle_deg : {0.0f, 30.0f, -30.0f, 90.0f, -90.0f, 180.0f, -180.0f, 270.0f, -270.0f}) {
+        for (const float climb_d : {0.0f, 10.0f, -10.0f}) {
+            const Vector3f delta = delta_ne + Vector3f{0.0f, 0.0f, climb_d};
+            SCurve leg;
+            leg.calculate_track(origin, origin + delta.topostype(), radians(angle_deg),
+                                5.0f, 2.5f, 1.5f, 2.5f, 1.0f, 5.0f, 60.0f, 10.0f);
+            // end at speed so that the last velocity has a direction
+            leg.set_destination_speed_max(1.0f);
+            const LegPeak r = drive_leg(leg, origin);
+            EXPECT_TRUE(r.finished);
+
+            const Vector3f direction = leg.get_destination_direction();
+            EXPECT_LT((direction.normalized() - r.final_vel.normalized()).length(), 1.0e-3f) << "angle " << angle_deg << " climb " << climb_d;
+
+            // arc length from the chord and the angle
+            const float angle = radians(fabsf(angle_deg));
+            const float length_ne = is_zero(angle) ? delta.xy().length() : angle * delta.xy().length() / (2.0f * sinf(0.5f * angle));
+            EXPECT_NEAR(direction.length(), norm(length_ne, climb_d), 1.0e-3f) << "angle " << angle_deg << " climb " << climb_d;
+        }
+    }
 }
 
 // The projected velocity must equal the derivative of the projected position, including for a
