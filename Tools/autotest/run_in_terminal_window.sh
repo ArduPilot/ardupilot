@@ -22,8 +22,8 @@ if [ -n "$SITL_RITW_TERMINAL" ]; then
   # export SITL_RITW_TERMINAL="konsole -e"
 
   test -z "$TMPDIR" && TMPDIR="/tmp/"
-  FILENAME="ritw-`date '+%Y%m%d%H%M%S'`"
-  FILEPATH="$TMPDIR/$FILENAME"
+  # Unpredictable name, and refuse to reuse an existing path or follow a symlink.
+  FILEPATH=$(mktemp "${TMPDIR%/}/ritw-XXXXXX") || exit 1
   echo "#!/bin/sh" >"$FILEPATH"
   printf "%q " "$@" >>"$FILEPATH"
   chmod +x "$FILEPATH"
