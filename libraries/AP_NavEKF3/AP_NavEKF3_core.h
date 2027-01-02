@@ -1026,6 +1026,9 @@ private:
     // Select height data to be fused from the available baro, range finder and GPS sources
     void selectHeightForFusion();
 
+    // tell the operator when baro starts, and stops, standing in for the configured height source of the primary core
+    void reportHeightFallback(bool source_changed);
+
     // record all requested yaw resets completed
     void recordYawResetsCompleted();
 
@@ -1563,6 +1566,7 @@ private:
     // height source selection logic
     AP_NavEKF_Source::SourceZ activeHgtSource;  // active height source
     AP_NavEKF_Source::SourceZ prevHgtSource;    // previous height source used to detect changes in source
+    bool hgtFallbackActive;                     // true when baro is being fused in place of the configured height source
 
     // Movement detector
     bool takeOffDetected;           // true when takeoff for optical flow navigation has been detected

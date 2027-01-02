@@ -523,6 +523,10 @@ private:
     // last time of Log_Write
     uint64_t lastLogWrite_us;
 
+    // operator reports of the primary core falling back to baro height
+    bool hgtFallbackReported;       // true when the operator has been told of a fallback, and not of its end
+    uint32_t lastHgtFallback_ms;    // last time the primary core was in fallback
+
     struct {
         uint16_t count;               // count of yaw reset events passed to consumers
         uint16_t last_core_count;     // primary core's yaw reset count when count last changed
