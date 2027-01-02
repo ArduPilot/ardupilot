@@ -435,7 +435,7 @@ private:
 
 #if AP_COMPASS_CALIBRATION_FIXED_YAW_ENABLED
     /*
-      get mag field with the effects of offsets, diagonals and
+      get mag field with the effects of offsets, scale, diagonals and
       off-diagonals removed
     */
     bool get_uncorrected_field(uint8_t instance, Vector3f &field) const;
