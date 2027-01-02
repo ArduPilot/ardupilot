@@ -600,11 +600,14 @@ void AP_SmartRTL::detect_loops()
             }
         }
 
-        // find the closest distance between two line segments and the mid-point
+        // find the closest distance between two line segments and the closest point on the older segment
         dist_point dp = segment_segment_dist(_path[_prune.i], _path[_prune.i-1], _path[_prune.j-1], _path[_prune.j]);
         if (dp.distance < SMARTRTL_PRUNING_DELTA) {
-            // if there is a loop here, add to loop array
-            if (!add_loop(_prune.j, _prune.i-1, dp.midpoint)) {
+            // if there is a loop here, add to loop array.  it is joined at a point which is already on the path because
+            // repeated pruning would otherwise move the path away from where the vehicle has been.  if this is the older
+            // segment's first point then start from there so the path is not left with two points in the same place
+            const uint16_t start_index = (dp.closest_point == _path[_prune.j-1]) ? _prune.j-1 : _prune.j;
+            if (!add_loop(start_index, _prune.i-1, dp.closest_point)) {
                 // if the buffer is full, stop trying to prune
                 _prune.complete = true;
             }
@@ -724,8 +727,8 @@ bool AP_SmartRTL::remove_points_by_loops(uint16_t num_points_to_remove)
         i--;
         prune_loop_t loop = _prune.loops[i];
 
-        // midpoint goes into start_index (this is the end point of the first segment)
-        _path[loop.start_index] = loop.midpoint;
+        // junction goes into start_index (this is the end point of the first segment)
+        _path[loop.start_index] = loop.junction;
 
         // shift points after the end of the loop down by the number of points in the loop
         uint16_t loop_num_points_to_remove = loop.end_index - loop.start_index;
@@ -743,6 +746,20 @@ bool AP_SmartRTL::remove_points_by_loops(uint16_t num_points_to_remove)
             _path_sem.give();
             // we return true so thorough_cleanup does not get stuck
             return true;
+        }
+
+        // points beyond the loop have moved down the path so the counts of points already simplified and checked
+        // for loops must be reduced to match, otherwise the next points added are mistaken for ones already checked
+        uint16_t * const counts[] {
+            &_simplify.path_points_count, &_simplify.path_points_completed,
+            &_prune.path_points_count, &_prune.path_points_completed,
+        };
+        for (uint16_t *count : counts) {
+            if (*count > loop.end_index) {
+                *count -= loop_num_points_to_remove;
+            } else if (*count > loop.start_index) {
+                *count = loop.start_index;
+            }
         }
 
         // fix the indices of any existing prune loops
@@ -767,7 +784,7 @@ bool AP_SmartRTL::remove_points_by_loops(uint16_t num_points_to_remove)
 // add loop to loops array
 //  returns true if loop added successfully, false if loop array is full
 //  checks if loop overlaps with an existing loop, keeps only the longer loop
-bool AP_SmartRTL::add_loop(uint16_t start_index, uint16_t end_index, const Vector3f& midpoint)
+bool AP_SmartRTL::add_loop(uint16_t start_index, uint16_t end_index, const Vector3f& junction)
 {
     // if the buffer is full, return failure
     if (_prune.loops_count >= _prune.loops_max) {
@@ -780,8 +797,8 @@ bool AP_SmartRTL::add_loop(uint16_t start_index, uint16_t end_index, const Vecto
     }
 
     // create new loop structure and calculate length squared of loop
-    prune_loop_t new_loop = {start_index, end_index, midpoint, 0.0f};
-    new_loop.length_squared = midpoint.distance_squared(_path[start_index]) + midpoint.distance_squared(_path[end_index]);
+    prune_loop_t new_loop = {start_index, end_index, junction, 0.0f};
+    new_loop.length_squared = junction.distance_squared(_path[start_index]) + junction.distance_squared(_path[end_index]);
     for (uint16_t i = start_index; i < end_index; i++) {
         new_loop.length_squared += _path[i].distance_squared(_path[i+1]);
     }
@@ -824,11 +841,7 @@ bool AP_SmartRTL::add_loop(uint16_t start_index, uint16_t end_index, const Vecto
 
 /**
 *  Returns the closest distance in 3D space between any part of two input segments, defined from p1 to p2 and from p3 to p4.
-*  Also returns the point which is halfway between
-*
-*  Limitation: This function does not work for parallel lines. In this case, dist_point.distance will be FLT_MAX.
-*  This does not matter for the path cleanup algorithm because the pruning will still occur fine between the first
-*  parallel segment and a segment which is directly before or after the second segment.
+*  Also returns the point on the second segment (p3 to p4) which is closest to the first segment
 */
 AP_SmartRTL::dist_point AP_SmartRTL::segment_segment_dist(const Vector3f &p1, const Vector3f &p2, const Vector3f &p3, const Vector3f &p4)
 {
@@ -843,28 +856,23 @@ AP_SmartRTL::dist_point AP_SmartRTL::segment_segment_dist(const Vector3f &p1, co
     const float d = line1 * line_start_diff;
     const float e = line2 * line_start_diff;
 
-    // the parameter for the position on line1 and line2 which define the closest points.
+    // t1 and t2 are the positions (0 to 1) along line1 and line2 of the closest points
+    // start with the closest point to the infinite line through line2.  if the lines are parallel any point will do
     float t1 = 0.0f;
-    float t2 = 0.0f;
-
-    // if lines are almost parallel, return a garbage answer. This is irrelevant, since the loop
-    // could always be pruned start/end of the previous/subsequent line segment
-    if (is_zero((a*c)-(b*b))) {
-        return {FLT_MAX, Vector3f(0.0f, 0.0f, 0.0f)};
+    const float denominator = (a * c) - (b * b);
+    if (is_positive(denominator)) {
+        t1 = constrain_float((b * e - c * d) / denominator, 0.0f, 1.0f);
     }
 
-    t1 = (b * e - c * d) / (a * c - b * b);
-    t2 = (a * e - b * d) / (a * c - b * b);
-
-    // restrict both parameters between 0 and 1.
-    t1 = constrain_float(t1, 0.0f, 1.0f);
-    t2 = constrain_float(t2, 0.0f, 1.0f);
+    // constraining one point changes which point is closest to it on the other line, so t2 is calculated from
+    // the constrained t1, and t1 is then recalculated from the constrained t2
+    const float t2 = is_positive(c) ? constrain_float((b * t1 + e) / c, 0.0f, 1.0f) : 0.0f;
+    t1 = is_positive(a) ? constrain_float((b * t2 - d) / a, 0.0f, 1.0f) : 0.0f;
 
     // difference between two closest points
     const Vector3f dP = line_start_diff + line1 * t1 - line2 * t2;
 
-    const Vector3f midpoint = (p1 + (line1 * t1) + p3 + (line2 * t2)) / 2.0;
-    return {dP.length(), midpoint};
+    return {dP.length(), p3 + (line2 * t2)};
 }
 
 // de-activate SmartRTL, send warning to GCS and logger
