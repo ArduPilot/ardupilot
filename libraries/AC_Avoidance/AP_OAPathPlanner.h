@@ -35,6 +35,11 @@ public:
     /// returns true if all pre-takeoff checks have completed successfully
     bool pre_arm_check(char *failure_msg, uint8_t failure_msg_len) const;
 
+#if AP_FENCE_ENABLED
+    // discard the current route if Dijkstra can replan to an in-fence destination
+    bool request_dijkstra_replan(const Location &destination) WARN_IF_UNUSED;
+#endif
+
     // object avoidance processing return status enum
     enum OA_RetState : uint8_t {
         OA_NOT_REQUIRED = 0,            // object avoidance is not required
@@ -125,6 +130,7 @@ private:
     // internal variables used by front end
     HAL_Semaphore _rsem;            // semaphore for multi-thread use of avoidance_request and avoidance_result
     bool _thread_created;           // true once background thread has been created
+    bool _recalculate_path;         // protected by _rsem, consumed by the avoidance thread
     AP_OABendyRuler *_oabendyruler; // Bendy Ruler algorithm
     AP_OADijkstra *_oadijkstra;     // Dijkstra's algorithm
     AP_OADatabase _oadatabase;      // Database of dynamic objects to avoid

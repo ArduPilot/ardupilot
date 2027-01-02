@@ -22,6 +22,12 @@
 
 extern const AP_HAL::HAL& hal;
 
+void AR_WPNav_OA::init(float speed_max)
+{
+    _oa_active = false;
+    AR_WPNav::init(speed_max);
+}
+
 // update navigation
 void AR_WPNav_OA::update(float dt)
 {
@@ -29,11 +35,15 @@ void AR_WPNav_OA::update(float dt)
     // exit immediately if no current location, origin or destination
     Location current_loc;
     float speed;
-    if (!hal.util->get_soft_armed() || !is_destination_valid() || !AP::ahrs().get_location(current_loc) || !_atc.get_forward_speed(speed)) {
+    const bool navigating = hal.util->get_soft_armed() && is_destination_valid();
+    if (!navigating || !AP::ahrs().get_location(current_loc) || !_atc.get_forward_speed(speed)) {
         _desired_speed_limited = _atc.get_desired_speed_accel_limited(0.0f, dt);
         _desired_lat_accel = 0.0f;
         _desired_turn_rate_rads = 0.0f;
-        _oa_active = false;
+        // Retain the commanded destination across a temporary loss of position or speed.
+        if (!navigating) {
+            _oa_active = false;
+        }
         return;
     }
 
@@ -50,8 +60,8 @@ void AR_WPNav_OA::update(float dt)
     AP_OAPathPlanner *oa = AP_OAPathPlanner::get_singleton();
     if (oa != nullptr) {
         Location oa_origin_new, oa_destination_new, oa_next_destination_new;
-        AP_OAPathPlanner::OAPathPlannerUsed path_planner_used;
-        bool dest_to_next_dest_clear;
+        AP_OAPathPlanner::OAPathPlannerUsed path_planner_used = AP_OAPathPlanner::OAPathPlannerUsed::None;
+        bool dest_to_next_dest_clear = false;
         const AP_OAPathPlanner::OA_RetState oa_retstate = oa->mission_avoidance(current_loc,
                                                                                 _origin_oabak,
                                                                                 _destination_oabak,
@@ -65,9 +75,11 @@ void AR_WPNav_OA::update(float dt)
         switch (oa_retstate) {
 
         case AP_OAPathPlanner::OA_NOT_REQUIRED:
-            if (_oa_active) {
-                // object avoidance has become inactive so reset target to original destination
-                if (!AR_WPNav::set_desired_location(_destination_oabak)) {
+            // A direct route to the waypoint can still have a blocked onward leg.
+            if (_oa_active || (is_fast_waypoint() && !dest_to_next_dest_clear &&
+                               path_planner_used == AP_OAPathPlanner::OAPathPlannerUsed::Dijkstras)) {
+                const Location next_destination = dest_to_next_dest_clear ? _next_destination_oabak : Location();
+                if (!AR_WPNav::set_desired_location(_destination_oabak, next_destination)) {
                     // this should never happen because we should have an EKF origin and the destination must be valid
                     INTERNAL_ERROR(AP_InternalError::error_t::flow_of_control);
                     stop_vehicle = true;
@@ -79,9 +91,8 @@ void AR_WPNav_OA::update(float dt)
 
         case AP_OAPathPlanner::OA_PROCESSING:
         case AP_OAPathPlanner::OA_ERROR:
-            // during processing or in case of error, slow vehicle to a stop
+            // Stop without replacing the commanded destination with the intermediate point.
             stop_vehicle = true;
-            _oa_active = false;
             break;
 
         case AP_OAPathPlanner::OA_SUCCESS:
@@ -149,6 +160,23 @@ void AR_WPNav_OA::update(float dt)
     AR_WPNav::update(dt);
 }
 
+#if AP_OAPATHPLANNER_ENABLED && AP_FENCE_ENABLED
+bool AR_WPNav_OA::retry_after_fence_breach()
+{
+    if (!is_active() || !is_destination_valid() || reached_destination()) {
+        return false;
+    }
+
+    // Restart the leg even if the new route goes directly to the commanded waypoint.
+    const Location destination = _oa_active ? _destination_oabak : _destination;
+    AP_OAPathPlanner *oa = AP_OAPathPlanner::get_singleton();
+    if (oa == nullptr || !oa->request_dijkstra_replan(destination)) {
+        return false;
+    }
+    return set_desired_location(destination, _oa_active ? _next_destination_oabak : _next_destination);
+}
+#endif
+
 // set desired location and (optionally) next_destination
 // next_destination should be provided if known to allow smooth cornering
 bool AR_WPNav_OA::set_desired_location(const Location& destination, Location next_destination)
@@ -161,6 +189,19 @@ bool AR_WPNav_OA::set_desired_location(const Location& destination, Location nex
     }
 
     return ret;
+}
+
+bool AR_WPNav_OA::set_desired_location_expect_fast_update(const Location &destination)
+{
+    // Repeated GUIDED commands for the same point must not restart an avoidance leg.
+    if (_oa_active && destination.same_latlon_as(_destination_oabak)) {
+        return true;
+    }
+    if (!AR_WPNav::set_desired_location_expect_fast_update(destination)) {
+        return false;
+    }
+    _oa_active = false;
+    return true;
 }
 
 // true if vehicle has reached desired location. defaults to true because this is normally used by missions and we do not want the mission to become stuck

@@ -8,12 +8,21 @@ public:
     // re-use parent's constructor
     using AR_WPNav::AR_WPNav;
 
+    void init(float speed_max = 0) override;
+
     // update navigation
     void update(float dt) override;
+
+#if AP_OAPATHPLANNER_ENABLED && AP_FENCE_ENABLED
+    // restart the current leg from here after a polygon fence breach
+    bool retry_after_fence_breach() WARN_IF_UNUSED;
+#endif
 
     // set desired location and (optionally) next_destination
     // next_destination should be provided if known to allow smooth cornering
     bool set_desired_location(const Location &destination, Location next_destination = Location()) override WARN_IF_UNUSED;
+
+    bool set_desired_location_expect_fast_update(const Location &destination) override WARN_IF_UNUSED;
 
     // true if vehicle has reached desired location. defaults to true because this is normally used by missions and we do not want the mission to become stuck
     bool reached_destination() const override;
