@@ -45,6 +45,7 @@
 #include <AP_HAL/AP_HAL.h>
 #include <AP_Math/AP_Math.h>
 
+#include "DevicePaths.h"
 #include "PollerThread.h"
 #include "Scheduler.h"
 #include "Semaphores.h"
@@ -115,16 +116,25 @@ void I2CBus::end_cb()
 
 int I2CBus::open(uint8_t n)
 {
-    char path[sizeof("/dev/i2c-XXX")];
+    char path[256];
     int r;
 
     if (fd >= 0) {
         return -EBUSY;
     }
 
-    r = snprintf(path, sizeof(path), "/dev/i2c-%u", n);
-    if (r < 0 || r >= (int)sizeof(path)) {
-        return -EINVAL;
+    switch (DevicePaths::i2c(n, path, sizeof(path))) {
+    case DevicePaths::Result::NOT_MAPPED:
+        r = snprintf(path, sizeof(path), "/dev/i2c-%u", n);
+        if (r < 0 || r >= (int)sizeof(path)) {
+            return -EINVAL;
+        }
+        break;
+    case DevicePaths::Result::FOUND:
+        break;
+    case DevicePaths::Result::MISSING:
+        // a mapped bus never falls back to the host's numbered adapter
+        return -ENODEV;
     }
 
     fd = ::open(path, O_RDWR | O_CLOEXEC);

@@ -15,6 +15,7 @@
 #include "AnalogIn_ADS1115.h"
 #include "AnalogIn_IIO.h"
 #include "AnalogIn_Navio2.h"
+#include "DevicePaths.h"
 #include "GPIO.h"
 #include "I2CDevice.h"
 #include "OpticalFlow_Onboard.h"
@@ -119,6 +120,8 @@ static AnalogIn_IIO analogIn;
 #elif CONFIG_HAL_BOARD_SUBTYPE == HAL_BOARD_SUBTYPE_LINUX_NAVIO2 || \
       CONFIG_HAL_BOARD_SUBTYPE == HAL_BOARD_SUBTYPE_LINUX_EDGE
 static AnalogIn_Navio2 analogIn;
+#elif HAL_LINUX_ANALOGIN_IIO_ENABLED
+static AnalogIn_IIO analogIn;
 #else
 static Empty::AnalogIn analogIn;
 #endif
@@ -324,6 +327,8 @@ void _usage(void)
     printf("\tcpu affinity:\n");
     printf("\t                   --cpu-affinity 1 (single cpu) or 1,3 (multiple cpus) or 1-3 (range of cpus)\n");
     printf("\t                   -c 1 (single cpu) or 1,3 (multiple cpus) or 1-3 (range of cpus)\n");
+    printf("\tSPI/I2C bus to device path (glob allowed, comma separated):\n");
+    printf("\t                   --bus-path spi0.0=/dev/dln2/spidev-*,i2c1=/dev/dln2/i2c-*\n");
 }
 
 void HAL_Linux::run(int argc, char* const argv[], Callbacks* callbacks) const
@@ -339,6 +344,7 @@ void HAL_Linux::run(int argc, char* const argv[], Callbacks* callbacks) const
         CMDLINE_SERIAL7,
         CMDLINE_SERIAL8,
         CMDLINE_SERIAL9,
+        CMDLINE_BUS_PATH,
     };
 
     int opt;
@@ -368,6 +374,7 @@ void HAL_Linux::run(int argc, char* const argv[], Callbacks* callbacks) const
         {"storage-directory",   true,  0, 's'},
         {"defaults",            true,  0, 'd'},
         {"cpu-affinity",        true,  0, 'c'},
+        {"bus-path",            true,  0, CMDLINE_BUS_PATH},
         {"help",                false,  0, 'h'},
         {0, false, 0, 0}
     };
@@ -432,6 +439,12 @@ void HAL_Linux::run(int argc, char* const argv[], Callbacks* callbacks) const
             }
             Linux::Scheduler::from(scheduler)->set_cpu_affinity(cpu_affinity);
             break;
+        case CMDLINE_BUS_PATH:
+            if (!DevicePaths::add(gopt.optarg)) {
+                fprintf(stderr, "Bad --bus-path: %s\n", gopt.optarg);
+                exit(1);
+            }
+            break;
         case 'h':
             _usage();
             exit(0);
@@ -446,6 +459,8 @@ void HAL_Linux::run(int argc, char* const argv[], Callbacks* callbacks) const
     // can still stop the process proprely, although without proper
     // teardown.
     // This isn't perfect, but still prevents an unkillable process.
+
+    DevicePaths::print();
 
     scheduler->init();
     gpio->init();
