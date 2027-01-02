@@ -318,7 +318,7 @@ void Plane::calc_gndspeed_undershoot()
 }
 
 // method intended to be used by update_loiter
-void Plane::update_loiter_update_nav(uint16_t radius)
+void Plane::update_loiter_update_nav(float radius)
 {
 #if HAL_QUADPLANE_ENABLED
     if (loiter.start_time_ms != 0 &&
@@ -359,7 +359,7 @@ void Plane::update_loiter_update_nav(uint16_t radius)
     nav_controller->update_loiter(next_WP_loc, radius, loiter.direction);
 }
 
-void Plane::update_loiter(uint16_t radius)
+void Plane::update_loiter(float radius)
 {
     if (radius <= 1) {
         // if radius is <=1 then use the general loiter radius. if it's small, use default

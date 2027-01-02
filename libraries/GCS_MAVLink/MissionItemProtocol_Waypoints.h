@@ -27,6 +27,9 @@ public:
 
 protected:
 
+    // called when the GCS starts to write part of the mission
+    MAV_MISSION_RESULT allocate_update_resources() override WARN_IF_UNUSED;
+
     // clear_all_items() is called to clear all items on the vehicle
     bool clear_all_items() override WARN_IF_UNUSED;
 
