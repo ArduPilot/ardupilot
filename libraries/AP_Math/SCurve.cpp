@@ -876,11 +876,17 @@ void SCurve::calc_javp_for_segment_incr_jerk(float time_now, float tj, float Jm,
         return;
     }
     const float Alpha = Jm * 0.5f;
-    const float Beta = M_PI / tj;
-    Jt = Alpha * (1.0f - cosf(Beta * time_now));
-    At = A0 + Alpha * time_now - (Alpha / Beta) * sinf(Beta * time_now);
-    Vt = V0 + A0 * time_now + (Alpha * 0.5f) * (time_now * time_now) + (Alpha / (Beta * Beta)) * cosf(Beta * time_now) - Alpha / (Beta * Beta);
-    Pt = P0 + V0 * time_now + 0.5f * A0 * (time_now * time_now) + (-Alpha / (Beta * Beta)) * time_now + Alpha * (time_now * time_now * time_now) / 6.0f + (Alpha / (Beta * Beta * Beta)) * sinf(Beta * time_now);
+    const float k = tj * (1.0f / M_PI);         // 1 / Beta
+    const float bt = time_now / k;              // Beta * time_now
+    const float s = sinf(bt);
+    const float c = cosf(bt);
+    const float ak = Alpha * k;                 // Alpha / Beta
+    const float ak2 = ak * k;                   // Alpha / Beta^2
+    Jt = Alpha * (1.0f - c);
+    At = A0 + Alpha * time_now - ak * s;
+    // each change is summed before it is added to V0 or P0, so a small change is not lost to their rounding
+    Vt = V0 + (A0 * time_now + 0.5f * Alpha * sq(time_now) - ak2 * (1.0f - c));
+    Pt = P0 + (V0 * time_now + 0.5f * A0 * sq(time_now) + Alpha * (1.0f / 6.0f) * time_now * sq(time_now) - ak2 * (time_now - k * s));
 }
 
 // Calculate the jerk, acceleration, velocity and position at time time_now when running the decreasing jerk magnitude time segment based on a raised cosine profile
@@ -894,14 +900,18 @@ void SCurve::calc_javp_for_segment_decr_jerk(float time_now, float tj, float Jm,
         return;
     }
     const float Alpha = Jm * 0.5f;
-    const float Beta = M_PI / tj;
-    const float AT = Alpha * tj;
-    const float VT = Alpha * ((tj * tj) * 0.5f - 2.0f / (Beta * Beta));
-    const float PT = Alpha * ((-1.0f / (Beta * Beta)) * tj + (1.0f / 6.0f) * (tj * tj * tj));
-    Jt = Alpha * (1.0f - cosf(Beta * (time_now + tj)));
-    At = (A0 - AT) + Alpha * (time_now + tj) - (Alpha / Beta) * sinf(Beta * (time_now + tj));
-    Vt = (V0 - VT) + (A0 - AT) * time_now + 0.5f * Alpha * (time_now + tj) * (time_now + tj) + (Alpha / (Beta * Beta)) * cosf(Beta * (time_now + tj)) - Alpha / (Beta * Beta);
-    Pt = (P0 - PT) + (V0 - VT) * time_now + 0.5f * (A0 - AT) * (time_now * time_now) + (-Alpha / (Beta * Beta)) * (time_now + tj) + (Alpha / 6.0f) * (time_now + tj) * (time_now + tj) * (time_now + tj) + (Alpha / (Beta * Beta * Beta)) * sinf(Beta * (time_now + tj));
+    const float k = tj * (1.0f / M_PI);         // 1 / Beta
+    const float bt = time_now / k;              // Beta * time_now
+    const float s = sinf(bt);
+    const float c = cosf(bt);
+    const float ak = Alpha * k;                 // Alpha / Beta
+    const float ak2 = ak * k;                   // Alpha / Beta^2
+    // the second half of the raised cosine, written from the segment start, where the jerk is Jm
+    Jt = Alpha * (1.0f + c);
+    At = A0 + Alpha * time_now + ak * s;
+    // each change is summed before it is added to V0 or P0, so a small change is not lost to their rounding
+    Vt = V0 + (A0 * time_now + 0.5f * Alpha * sq(time_now) + ak2 * (1.0f - c));
+    Pt = P0 + (V0 * time_now + 0.5f * A0 * sq(time_now) + Alpha * (1.0f / 6.0f) * time_now * sq(time_now) + ak2 * (time_now - k * s));
 }
 
 // generate the segments for a path of length seg_length
