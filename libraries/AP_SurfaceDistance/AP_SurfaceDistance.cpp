@@ -126,6 +126,32 @@ void AP_SurfaceDistance::update()
 }
 
 /*
+  move the terrain offset with EKF height resets. A reset moves the EKF height
+  but not the vehicle or the surface, so the terrain offset and the inertial alt
+  of the last rangefinder sample are moved by the same amount
+ */
+void AP_SurfaceDistance::handle_ekf_reset()
+{
+    WITH_SEMAPHORE(sem);
+
+    // the estimate is used even if not valid (e.g. around an EKF lane switch) as AC_PosControl does
+    postype_t pos_d_m;
+    UNUSED_RESULT(AP::ahrs().get_relative_position_D_origin(pos_d_m));
+    const float pos_u_m = -float(pos_d_m);
+
+    const uint16_t reset_count = AP::ahrs().get_position_D_reset_count();
+    if (last_pos_set && (reset_count != ekf_pos_d_reset_count)) {
+        const float reset_u_m = pos_u_m - last_pos_u_m;
+        terrain_u_m += reset_u_m;
+        ref_pos_u_m += reset_u_m;
+        ekf_reset_shift_u_m += reset_u_m;
+    }
+    ekf_pos_d_reset_count = reset_count;
+    last_pos_u_m = pos_u_m;
+    last_pos_set = true;
+}
+
+/*
   get inertially interpolated rangefinder height. Inertial height is
   recorded whenever we update the rangefinder height, then we use the
   difference between the inertial height at that time and the current

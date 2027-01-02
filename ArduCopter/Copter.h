@@ -293,6 +293,7 @@ private:
         uint32_t last_glitch_cleared_ms;    // system time of last handle glitch recovery
         bool valid_for_logging;     // true if we have a desired target altitude
         bool reset_target;          // true if target should be reset because of change in surface being tracked
+        float last_ekf_reset_shift_u_m; // rangefinder terrain offset EKF reset shift when last updated
     } surface_tracking;
 #endif
 
