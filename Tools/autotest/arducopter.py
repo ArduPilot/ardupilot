@@ -24429,6 +24429,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.WaitAndMaintainAttitude_RCFlight,
             self.HomeCircleInclusionFence_MultipleHomeCircle,
             self.HomeCircleInclusionFence_Avoidance,
+            self.HomeCircleInclusionFence_OriginBeforeHome,
             self.HomeAltResetTest,
             self.EK3_PerCoreLogging,
             self.EK3_PerCoreLoggingGated,
@@ -25656,6 +25657,32 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         # proves nothing further, and set_home requires a post-test
         # reboot anyway
         self.reboot_sitl(force=True)
+
+    def HomeCircleInclusionFence_OriginBeforeHome(self):
+        '''Home circle fence loads cleanly when EKF origin is set before home'''
+        self.wait_ready_to_arm()
+        origin = self.assert_receive_message('GLOBAL_POSITION_INT')
+        self.check_fence_upload_download([
+            self.fence_item_NAV_FENCE_HOME_CIRCLE_INCLUSION(radius=50),
+        ])
+        self.set_parameters({
+            "FENCE_ENABLE": 1,
+            "FENCE_TYPE": 4,
+            "SIM_GPS1_ENABLE": 0,
+        })
+        self.context_collect('STATUSTEXT')
+        self.reboot_sitl(check_position=False)
+        # Without GPS, prompt system time and wait for EKF init before setting
+        # the origin while home is still unset.
+        self.mav.mav.system_time_send(int(time.time() * 1000000), 0)
+        self.delay_sim_time(5, reason="EKF to initialise")
+        self.mav.mav.set_gps_global_origin_send(1, origin.lat, origin.lon, origin.alt)
+        self.wait_statustext("EKF3 IMU0 origin set", check_context=True)
+        # Allow AC_PolyFence_loader::update() to run while home is still unset.
+        self.delay_sim_time(5, reason="fence loader to run before home is set")
+        self.set_parameter("SIM_GPS1_ENABLE", 1)
+        self.poll_home_position()
+        self.wait_ready_to_arm()
 
     def MAV_CMD_SET_EKF_SOURCE_SET(self):
         '''test setting of source sets using mavlink command'''
