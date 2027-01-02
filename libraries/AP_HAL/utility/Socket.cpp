@@ -190,6 +190,12 @@ bool SOCKET_CLASS_NAME::connect(const char *address, uint16_t port)
     int one = 1;
     make_sockaddr(address, port, sockaddr);
 
+    if (fd_in != -1) {
+        // close the extra socket created by an earlier connect()
+        CALL_PREFIX(close)(fd_in);
+        fd_in = -1;
+    }
+
     if (datagram && is_multicast_address(sockaddr)) {
         /*
           connect fd_in as a multicast UDP socket
@@ -215,7 +221,7 @@ bool SOCKET_CLASS_NAME::connect(const char *address, uint16_t port)
     
         ret = CALL_PREFIX(bind)(fd_in, (struct sockaddr *)&sockaddr_mc, sizeof(sockaddr));
         if (ret == -1) {
-            goto fail_multi;
+            goto fail;
         }
 
         mreq.imr_multiaddr.s_addr = sockaddr.sin_addr.s_addr;
@@ -223,7 +229,7 @@ bool SOCKET_CLASS_NAME::connect(const char *address, uint16_t port)
 
         ret = CALL_PREFIX(setsockopt)(fd_in, IPPROTO_IP, IP_ADD_MEMBERSHIP, &mreq, sizeof(mreq));
         if (ret == -1) {
-            goto fail_multi;
+            goto fail;
         }
 
         if (multicast_interface_address != 0) {
@@ -237,7 +243,7 @@ bool SOCKET_CLASS_NAME::connect(const char *address, uint16_t port)
             ifaddr.s_addr = multicast_interface_address;
             ret = CALL_PREFIX(setsockopt)(fd, IPPROTO_IP, IP_MULTICAST_IF, &ifaddr, sizeof(ifaddr));
             if (ret == -1) {
-                goto fail_multi;
+                goto fail;
             }
         }
     }
@@ -253,34 +259,39 @@ bool SOCKET_CLASS_NAME::connect(const char *address, uint16_t port)
         if (errno == EINPROGRESS) {
             pending_connect = true;
         }
-        return false;
+        goto fail;
     }
-    connected = true;
 
     if (datagram && sockaddr.sin_addr.s_addr == INADDR_BROADCAST) {
         // for bi-directional UDP broadcast we need 2 sockets
         struct sockaddr_in send_addr;
         socklen_t send_len = sizeof(send_addr);
         if (CALL_PREFIX(getsockname)(fd, (struct sockaddr *)&send_addr, &send_len) == -1) {
-            return false;
+            goto fail;
         }
         fd_in = CALL_PREFIX(socket)(AF_INET, SOCK_DGRAM, 0);
         if (fd_in == -1) {
-            goto fail_multi;
+            goto fail;
         }
         CALL_PREFIX(setsockopt)(fd_in, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
         // 2nd socket needs to be bound to wildcard
         send_addr.sin_addr.s_addr = INADDR_ANY;
         ret = CALL_PREFIX(bind)(fd_in, (struct sockaddr *)&send_addr, sizeof(send_addr));
         if (ret == -1) {
-            goto fail_multi;
+            goto fail;
         }
     }
+    connected = true;
     return true;
 
-fail_multi:
-    CALL_PREFIX(close)(fd_in);
-    fd_in = -1;
+fail:
+    if (fd_in != -1) {
+        // keep errno from the failed call for the caller
+        const int saved_errno = errno;
+        CALL_PREFIX(close)(fd_in);
+        fd_in = -1;
+        errno = saved_errno;
+    }
     return false;
 }
 #endif // !defined(HAL_BOOTLOADER_BUILD) || AP_NETWORKING_CAN_MCAST_ENABLED
