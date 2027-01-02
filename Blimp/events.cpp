@@ -94,7 +94,7 @@ void Blimp::failsafe_gcs_check()
         return;
     }
 
-    const uint32_t gcs_last_seen_ms = gcs().sysid_mygcs_last_seen_time_ms();
+    const uint32_t gcs_last_seen_ms = gcs().sysid_mygcs_failsafe_time_ms();
     if (gcs_last_seen_ms == 0) {
         return;
     }

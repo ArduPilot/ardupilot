@@ -1951,6 +1951,26 @@ void GCS_MAVLINK::raw_packetReceived(uint8_t framing_status,
     handle_message(msg);
 }
 
+// return true if it is time to send a timesync request on this link
+bool GCS_MAVLINK::should_send_timesync_request(const uint32_t tnow_ms) const
+{
+#if HAL_HIGH_LATENCY2_ENABLED
+    if (is_high_latency_link) {
+        return false;
+    }
+#endif  // HAL_HIGH_LATENCY2_ENABLED
+    if (is_private() || option_enabled(Option::UNICAST)) {
+        // these links only get requests if the GCS failsafe needs
+        // them, and only once our GCS has been seen on the link
+        if (!gcs().option_is_enabled(GCS::Option::TIMESYNC_BASED_FAILSAFE) ||
+            _sysid_gcs_last_seen_time_ms == 0) {
+            return false;
+        }
+    }
+
+    return tnow_ms - _timesync_request.last_sent_ms > _timesync_request.interval_ms;
+}
+
 void
 GCS_MAVLINK::update_receive(uint32_t max_time_us)
 {
@@ -2033,15 +2053,16 @@ GCS_MAVLINK::update_receive(uint32_t max_time_us)
 
     const uint32_t tnow = AP_HAL::millis();
 
-    // send a timesync message every 10 seconds; this is for data
-    // collection purposes
-#if HAL_HIGH_LATENCY2_ENABLED
-    if (tnow - _timesync_request.last_sent_ms > _timesync_request.interval_ms && !is_private() && !is_high_latency_link &&
-        !option_enabled(Option::UNICAST)) {
-#else
-    if (tnow - _timesync_request.last_sent_ms > _timesync_request.interval_ms && !is_private() &&
-        !option_enabled(Option::UNICAST)) {
-#endif // HAL_HIGH_LATENCY2_ENABLED
+    // magically update the rate at which we send timesyncs based on
+    // whether we are using it for failsafe or not:
+    if (gcs().option_is_enabled(GCS::Option::TIMESYNC_BASED_FAILSAFE)) {
+        // 10Hz, so that losing some packets does not cause a failsafe
+        _timesync_request.interval_ms = 100;
+    } else {
+        _timesync_request.interval_ms = 10000;
+    }
+
+    if (should_send_timesync_request(tnow)) {
         if (HAVE_PAYLOAD_SPACE(chan, TIMESYNC)) {
             send_timesync();
             _timesync_request.last_sent_ms = tnow;
@@ -3766,9 +3787,21 @@ void GCS_MAVLINK::handle_timesync(const mavlink_message_t &msg)
 
     if (tsync.tc1 != 0) {
         // this is a response to a timesync request
-        if (tsync.ts1 != _timesync_request.sent_ts1) {
-            // we didn't actually send the request.... or it's a
-            // response to an ancient request...
+        // ts1 is the time we sent the request, plus an offset based on
+        // our system ID; see send_timesync.  A response may arrive
+        // after we have sent further requests.
+        const uint64_t receive_time_ns = timesync_receive_timestamp_ns();
+        if (tsync.ts1 <= 0 ||
+            uint32_t(tsync.ts1 % 1000) != mavlink_system.sysid % 1000U ||
+            uint64_t(tsync.ts1) > AP_HAL::micros64() * 1000ULL + 999U) {
+            // we didn't send the request
+            return;
+        }
+        const uint64_t sent_time_ns = tsync.ts1 - (tsync.ts1 % 1000);
+        const uint64_t round_trip_time_us = receive_time_ns > sent_time_ns ?
+            (receive_time_ns - sent_time_ns) / 1000U : 0;
+        if (round_trip_time_us > 5000000U) {
+            // response to an ancient request
             return;
         }
 #if 0
@@ -3778,10 +3811,15 @@ void GCS_MAVLINK::handle_timesync(const mavlink_message_t &msg)
                         round_trip_time_us*0.001f);
 #endif
 
+        // a response from our GCS shows the link works both ways.
+        // Only newer requests count, so duplicate responses are ignored.
+        if (gcs().sysid_is_gcs(msg.sysid) &&
+            tsync.ts1 > _timesync_request.failsafe_ts1) {
+            _timesync_request.failsafe_ts1 = tsync.ts1;
+            gcs().received_timesync_response_from_sysid_gcs();
+        }
+
 #if HAL_LOGGING_ENABLED
-        const uint64_t receive_time_ns = timesync_receive_timestamp_ns();
-        const uint64_t round_trip_time_us = receive_time_ns > _timesync_request.sent_time_ns ?
-            (receive_time_ns - _timesync_request.sent_time_ns) * 0.001f : 0;
         AP_Logger *logger = AP_Logger::get_singleton();
         if (logger != nullptr) {
             AP::logger().Write(
@@ -3824,16 +3862,17 @@ void GCS_MAVLINK::handle_timesync(const mavlink_message_t &msg)
  */
 void GCS_MAVLINK::send_timesync()
 {
-    _timesync_request.sent_time_ns = AP_HAL::micros64() * 1000ULL;
+    const uint64_t sent_time_ns = AP_HAL::micros64() * 1000ULL;
     // Keep the request cookie separate from elapsed time, including if MAV_SYSID changes before the reply.
     // Limit the ID offset to less than one microsecond. IDs with the same remainder
     // can still collide if sent at the same microsecond timestamp, so this reduces
     // broadcast reply ambiguity without guaranteeing uniqueness.
-    _timesync_request.sent_ts1 = _timesync_request.sent_time_ns + (mavlink_system.sysid % 1000U);
+    const int64_t ts1 = sent_time_ns + (mavlink_system.sysid % 1000U);
+
     mavlink_msg_timesync_send(
         chan,
         0,
-        _timesync_request.sent_ts1
+        ts1
         );
 }
 

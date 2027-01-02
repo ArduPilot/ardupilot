@@ -2204,6 +2204,149 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.wait_mode("RTL")
         self.wait_rtl_complete()
 
+    def timesync_answer_hook(self, delay=0):
+        '''returns a message hook which answers the vehicle's TIMESYNC
+        requests, each delay simulated seconds after it is received'''
+        pending = []
+
+        def hook(mav, msg):
+            now = self.get_sim_time_cached()
+            if msg.get_type() == 'TIMESYNC' and msg.tc1 == 0:
+                pending.append((now + delay, msg.ts1))
+            while len(pending) and now >= pending[0][0]:
+                (_, ts1) = pending.pop(0)
+                self.mav.mav.timesync_send(
+                    int(now * 1000000000),  # tc1 = our timestamp in nanoseconds
+                    ts1  # echo back the vehicle's timestamp
+                )
+        return hook
+
+    def gcs_timesync_failsafe_init(self):
+        '''configure the vehicle to RTL when TIMESYNC replies stop'''
+        self.gcs_failsafe_init()
+        self.set_parameters({
+            'MAV_OPTIONS': 2,  # TIMESYNC_BASED_FAILSAFE
+            'FS_OPTIONS': 0,
+        })
+        self.setGCSfailsafe(1)
+
+    def assert_no_gcs_failsafe(self, duration, reason):
+        '''fail if a GCS failsafe is announced in the next duration seconds'''
+        self.context_push()
+        self.context_collect('STATUSTEXT')
+        self.delay_sim_time(duration, reason=reason)
+        if self.statustext_in_collections("GCS Failsafe"):
+            raise NotAchievedException("Unexpected GCS failsafe")
+        self.context_pop()
+
+    def GCSTimesyncFailsafe(self):
+        '''Test GCS Failsafe based on TIMESYNC responses'''
+        self.gcs_timesync_failsafe_init()
+        self.context_push()
+        self.install_message_hook_context(self.timesync_answer_hook())
+
+        self.change_mode('GUIDED')
+        self.wait_ready_to_arm()
+        self.takeoff(3, mode='GUIDED')
+        self.fly_guided_move_local(3, -4, 5)
+
+        self.start_subtest("TIMESYNC requests are sent at 10Hz")
+        self.context_push()
+        self.context_collect('TIMESYNC')
+        self.delay_sim_time(10, reason="TIMESYNC requests to be collected")
+        requests = [m for m in self.context_collection('TIMESYNC') if m.tc1 == 0]
+        self.context_pop()
+        if len(requests) < 80 or len(requests) > 110:
+            raise NotAchievedException(f"Expected about 100 TIMESYNC requests in 10s, got {len(requests)}")
+
+        self.start_subtest("No failsafe while answering TIMESYNC")
+        self.assert_no_gcs_failsafe(10, reason="failsafe to not trigger while answering TIMESYNC")
+        self.assert_mode("GUIDED")
+
+        self.start_subtest("Failsafe when answers stop, despite heartbeats")
+        self.context_pop()  # removes answer hook
+        self.context_push()
+        self.context_collect('STATUSTEXT')
+        self.wait_statustext("GCS Failsafe", timeout=30, check_context=True)
+        self.wait_mode("RTL", timeout=10)
+        self.context_pop()
+
+        self.start_subtest("Failsafe clears when answers resume")
+        self.context_push()
+        self.context_collect('STATUSTEXT')
+        self.install_message_hook_context(self.timesync_answer_hook())
+        self.wait_statustext("GCS Failsafe Cleared", timeout=30, check_context=True)
+        self.do_RTL()
+        self.context_pop()
+
+    def GCSTimesyncFailsafeNeverAnswered(self):
+        '''Test TIMESYNC-based GCS failsafe with a GCS which never answers TIMESYNC'''
+        self.change_mode('GUIDED')
+        self.wait_ready_to_arm()
+        self.context_collect('STATUSTEXT')
+        self.gcs_timesync_failsafe_init()
+        self.reboot_sitl()
+        self.wait_statustext("GCS Failsafe", timeout=60, check_context=True)
+        self.change_mode('GUIDED')
+        self.assert_prearm_failure("GCS failsafe on", other_prearm_failures_fatal=False)
+
+    def GCSTimesyncFailsafePrivateLink(self):
+        '''Test TIMESYNC-based GCS failsafe with the GCS on private and unicast links'''
+        # note that statustexts are not sent on these links, so the
+        # vehicle's mode is used to detect the failsafe
+
+        def set_link_options(value):
+            # these links are not sent the PARAM_VALUE broadcast when a
+            # parameter is set, so set it and then read it back
+            self.send_set_parameter_direct("MAV1_OPTIONS", value)
+            self.do_timesync_roundtrip()
+            self.assert_parameter_value("MAV1_OPTIONS", value)
+
+        self.gcs_timesync_failsafe_init()
+        for (name, options) in ("NO_FORWARD", 2), ("UNICAST", 16):
+            self.start_subtest(f"GCS on {name} link")
+            set_link_options(options)
+            if name == "NO_FORWARD":  # only read at boot
+                self.reboot_sitl()
+            self.context_push()
+            self.install_message_hook_context(self.timesync_answer_hook())
+            self.change_mode('GUIDED')
+            self.wait_ready_to_arm()
+            self.takeoff(10, mode='GUIDED')
+            self.delay_sim_time(15, reason="failsafe to not trigger while answering TIMESYNC")
+            self.assert_mode("GUIDED")
+            self.context_pop()  # removes answer hook
+            self.wait_mode("RTL", timeout=30)
+            self.wait_disarmed(timeout=120)
+            set_link_options(0)
+            self.reboot_sitl()
+
+    def GCSTimesyncFailsafeSlowAnswers(self):
+        '''Test TIMESYNC-based GCS failsafe with round trips longer than the request interval'''
+        self.gcs_timesync_failsafe_init()
+        self.context_push()
+        self.install_message_hook_context(self.timesync_answer_hook(delay=2.5))
+        self.assert_no_gcs_failsafe(30, reason="failsafe to not trigger with slow TIMESYNC answers")
+        self.context_pop()  # removes answer hook
+        self.context_collect('STATUSTEXT')
+        self.wait_statustext("GCS Failsafe", timeout=30, check_context=True)
+
+    def GCSTimesyncFailsafeEnableInFlight(self):
+        '''Test enabling TIMESYNC-based GCS failsafe does not itself trip the failsafe'''
+        self.install_message_hook_context(self.timesync_answer_hook(delay=0.2))
+        self.gcs_timesync_failsafe_init()
+        self.assert_no_gcs_failsafe(10, reason="TIMESYNC answers to be accepted")
+        self.set_parameter('MAV_OPTIONS', 0)
+        # requests are 10 seconds apart with the option off, so wait
+        # until the last answer is older than FS_GCS_TIMEOUT:
+        self.wait_message_field_values("TIMESYNC", {"tc1": 0}, timeout=30)
+        self.delay_sim_time(7, reason="last TIMESYNC answer to become stale")
+        self.context_collect('STATUSTEXT')
+        self.set_parameter('MAV_OPTIONS', 2)
+        self.delay_sim_time(10, reason="failsafe to not trigger after enabling option")
+        if self.statustext_in_collections("GCS Failsafe"):
+            raise NotAchievedException("Enabling option tripped GCS failsafe")
+
     def CustomController(self, timeout=300):
         '''Test Custom Controller'''
         self.progress("Configure custom controller parameters")
@@ -24440,6 +24583,11 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         ret = ([
             self.AuxFunctionsInMission,
             self.ThrowModeRPMMin,
+            self.GCSTimesyncFailsafe,
+            self.GCSTimesyncFailsafeNeverAnswered,
+            self.GCSTimesyncFailsafePrivateLink,
+            self.GCSTimesyncFailsafeSlowAnswers,
+            self.GCSTimesyncFailsafeEnableInFlight,
             self.StabilityPatch,
             self.AC_Avoidance_Proximity_AVOID_ALT_MIN,
             self.SetpointGlobalPos,

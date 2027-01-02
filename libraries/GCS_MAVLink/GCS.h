@@ -712,15 +712,15 @@ protected:
     void handle_device_op_read(const mavlink_message_t &msg);
     void handle_device_op_write(const mavlink_message_t &msg);
 
+    bool should_send_timesync_request(uint32_t tnow_ms) const;
     void send_timesync();
     // returns the time a timesync message was most likely received:
     uint64_t timesync_receive_timestamp_ns() const;
     void handle_timesync(const mavlink_message_t &msg);
     struct {
-        int64_t sent_ts1;
-        uint64_t sent_time_ns;
+        int64_t failsafe_ts1;  // newest ts1 whose response has updated the GCS failsafe
         uint32_t last_sent_ms;
-        const uint16_t interval_ms = 10000;
+        uint16_t interval_ms = 10000;
     }  _timesync_request;
 
     void handle_statustext(const mavlink_message_t &msg);
@@ -1235,15 +1235,37 @@ public:
      */
     bool sysid_is_gcs(uint32_t sysid) const;
 
+    // called when a timely response to one of our timesync requests
+    // is received from our GCS
+    void received_timesync_response_from_sysid_gcs() {
+        _failsafe_timesync_ms = AP_HAL::millis();
+    }
+
     // last time traffic was seen from my designated GCS.  traffic
     // includes heartbeats and some manual control messages.
     uint32_t sysid_mygcs_last_seen_time_ms() const {
+        return _sysid_gcs_last_seen_time_ms;
+    }
+    // time to base GCS failsafes on; zero if our GCS has never been
+    // seen.  This is the last time traffic was seen from our GCS, or
+    // the last timesync response if TIMESYNC_BASED_FAILSAFE is set.
+    uint32_t sysid_mygcs_failsafe_time_ms() const {
+        if (option_is_enabled(Option::TIMESYNC_BASED_FAILSAFE)) {
+            return _failsafe_timesync_ms;
+        }
         return _sysid_gcs_last_seen_time_ms;
     }
     // called when valid traffic has been seen from our GCS.  This is
     // usually only called from GCS_MAVLINK::sysid_mygcs_seen(..)!
     void sysid_mygcs_seen(uint32_t seen_time_ms) {
         _sysid_gcs_last_seen_time_ms = seen_time_ms;
+        // start the timesync failsafe timer when our GCS is first
+        // seen, so a GCS which never responds causes a failsafe.
+        // Keep it current while the option is not set so that setting
+        // the option does not immediately cause a failsafe.
+        if (_failsafe_timesync_ms == 0 || !option_is_enabled(Option::TIMESYNC_BASED_FAILSAFE)) {
+            _failsafe_timesync_ms = seen_time_ms;
+        }
     }
 
     void send_to_active_channels(uint32_t msgid, const char *pkt);
@@ -1300,6 +1322,7 @@ public:
 
     enum class Option {
       GCS_SYSID_ENFORCE = (1U << 0),
+      TIMESYNC_BASED_FAILSAFE   = (1U << 1),  // base failsafe on last seen timesync response from MAV_GCS_SYSID
     };
     bool option_is_enabled(Option option) const {
         return (mav_options & (uint16_t)option) != 0;
@@ -1420,6 +1443,10 @@ private:
     // identically named field in GCS_MAVLINK:: which is the most
     // recent time that backend saw traffic from MAV_GCS_SYSID
     uint32_t _sysid_gcs_last_seen_time_ms;
+    // last time we received a timesync response from our GCS; used if
+    // Option::TIMESYNC_BASED_FAILSAFE is set.  See sysid_mygcs_seen
+    // for when this is updated without a response.
+    uint32_t _failsafe_timesync_ms;
 
     void service_statustext(void);
 #if HAL_MEM_CLASS <= HAL_MEM_CLASS_192

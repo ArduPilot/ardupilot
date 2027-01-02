@@ -379,7 +379,7 @@ bool Plane::set_mode_by_number(const Mode::Number new_mode_number, const ModeRea
 
 void Plane::check_long_failsafe()
 {
-    const uint32_t gcs_last_seen_ms = gcs().sysid_mygcs_last_seen_time_ms();
+    const uint32_t gcs_last_seen_ms = gcs().sysid_mygcs_failsafe_time_ms();
     const uint32_t rc_last_seen_ms = failsafe.last_valid_rc_ms;
     const uint32_t tnow = millis();
     // only act on changes
