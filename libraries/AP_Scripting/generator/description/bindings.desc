@@ -455,12 +455,21 @@ singleton RC_Channels depends AP_RC_CHANNEL_ENABLED
 singleton RC_Channels rename rc
 singleton RC_Channels scheduler-semaphore
 singleton RC_Channels method get_pwm boolean uint8_t 1 NUM_RC_CHANNELS uint16_t'Null
-singleton RC_Channels method find_channel_for_option RC_Channel RC_Channel::AUX_FUNC'enum 0 UINT16_MAX
-singleton RC_Channels method run_aux_function boolean RC_Channel::AUX_FUNC'enum 0 UINT16_MAX RC_Channel::AuxSwitchPos'enum RC_Channel::AuxSwitchPos::LOW RC_Channel::AuxSwitchPos::HIGH RC_Channel::AuxFuncTrigger::Source::SCRIPTING'literal 0'literal
+singleton RC_Channels method find_channel_for_option RC_Channel AP_AuxFunc::Function'enum 0 UINT16_MAX
+singleton RC_Channels method run_aux_function boolean AP_AuxFunc::Function'enum 0 UINT16_MAX AP_AuxFunc::SwitchPos'enum AP_AuxFunc::SwitchPos::LOW AP_AuxFunc::SwitchPos::HIGH AP_AuxFunc::Trigger::Source::SCRIPTING'literal 0'literal
+singleton RC_Channels method run_aux_function deprecate Use auxfunc:run_function
 singleton RC_Channels method has_valid_input boolean
 singleton RC_Channels method lua_rc_channel RC_Channel uint8_t 1 NUM_RC_CHANNELS
 singleton RC_Channels method lua_rc_channel rename get_channel
-singleton RC_Channels method get_aux_cached boolean RC_Channel::AUX_FUNC'enum 0 UINT16_MAX uint8_t'Null
+singleton RC_Channels method get_aux_cached boolean AP_AuxFunc::Function'enum 0 UINT16_MAX uint8_t'Null
+singleton RC_Channels method get_aux_cached deprecate Use auxfunc:get_cached
+
+include AP_AuxFunc/AP_AuxFunc.h
+singleton AP_AuxFunc depends AP_AUXFUNC_ENABLED
+singleton AP_AuxFunc rename auxfunc
+singleton AP_AuxFunc scheduler-semaphore
+singleton AP_AuxFunc method run_function boolean AP_AuxFunc::Function'enum 0 UINT16_MAX AP_AuxFunc::SwitchPos'enum AP_AuxFunc::SwitchPos::LOW AP_AuxFunc::SwitchPos::HIGH AP_AuxFunc::Trigger::Source::SCRIPTING'literal 0'literal
+singleton AP_AuxFunc method get_cached boolean AP_AuxFunc::Function'enum 0 UINT16_MAX uint8_t'Null
 
 include AP_Scripting/AP_Scripting_SerialAccess.h
 -- don't let user create access objects

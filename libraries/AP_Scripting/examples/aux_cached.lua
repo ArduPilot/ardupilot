@@ -13,7 +13,7 @@ local AUX_FUNCTION_NUM = 302
 local last_aux_pos = nil
 
 function update()
-   local aux_pos = rc:get_aux_cached(AUX_FUNCTION_NUM)
+   local aux_pos = auxfunc:get_cached(AUX_FUNCTION_NUM)
    if aux_pos ~= last_aux_pos then
       last_aux_pos = aux_pos
       gcs:send_text(MAV_SEVERITY_INFO, string.format("Aux set to %u", aux_pos))
