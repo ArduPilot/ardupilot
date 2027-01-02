@@ -8876,9 +8876,14 @@ return update()
             self.delay_sim_time(4, reason="physics resumed")
             # drift_fraction: in no_lockstep SITL paces itself instead of
             # waiting for the physics, so the two clocks are only as close as
-            # the machine lets them be, and delay_sim_time() returns on the
-            # first SYSTEM_TIME past its deadline - which puts the SITL side
-            # exactly on the top of the physics window.  Measured over six
+            # the machine lets them be.  Where SITL's lead comes from is
+            # SIM_JSON's receive timeout: each recv() which times out after
+            # UDP_TIMEOUT_MS advances SITL by one 1/SIM_RATE_HZ frame - 10ms at
+            # the SIM_RATE_HZ 100 set above - while the physics has not moved,
+            # and SITL keeps that lead, so this fraction is coupled to
+            # SIM_RATE_HZ.  delay_sim_time() then returns on the first
+            # SYSTEM_TIME past its deadline, which puts the SITL side exactly
+            # on the top of the physics window.  Measured over six
             # Rover rounds at --parallel=32: sim 4.200000 every time against a
             # window of 4.100000-4.200000, with the physics holding real time
             # to within 0.04%.  So 50ms is the whole headroom in that
