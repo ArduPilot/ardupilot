@@ -6,7 +6,7 @@
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <dirent.h>
-#include <pthread.h>
+#include <string.h>
 #include "replace.h"
 #include "interface.h"
 #include "ap_host/src/protocol.h"
@@ -114,11 +114,6 @@ extern "C" {
         ret[n] = 0;
 
         return ret;
-    }
-
-    int pthread_cond_init(pthread_cond_t *cond, pthread_condattr_t *attr)
-    {
-        return 0;
     }
 
     // INVESTIGATE: What is this needed on QURT?
