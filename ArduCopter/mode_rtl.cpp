@@ -396,8 +396,11 @@ void ModeRTL::descent_run()
     // roll & pitch from waypoint controller, yaw rate from pilot
     attitude_control->input_thrust_vector_heading(pos_control->get_thrust_vector(), auto_yaw.get_heading());
 
-    // check if we've reached within 20cm of final altitude
-    _state_complete = fabsf(rtl_path.descent_target.alt * 0.01 - pos_control->get_pos_estimate_U_m()) < 0.2;
+    // check if we've reached within 20cm of final altitude and have almost stopped descending
+    // if we are still descending Auto will hold at a stopping point well below the final altitude
+    const bool reached_altitude = fabsf(rtl_path.descent_target.alt * 0.01 - pos_control->get_pos_estimate_U_m()) < 0.2;
+    const bool descent_stopped = fabsf(pos_control->get_vel_desired_U_ms()) < 0.1;
+    _state_complete = reached_altitude && descent_stopped;
 }
 
 // land_start - initialise controllers to hold over the return point
