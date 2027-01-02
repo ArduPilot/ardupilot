@@ -351,8 +351,10 @@ protected:
 
     virtual void set_control_channels() {}
 
+#if AP_BOARDCONFIG_SINGLETON_ENABLED
     // board specific config
-    AP_BoardConfig BoardConfig;
+    AP_BoardConfig boardconfig;
+#endif
 
 #if HAL_CANMANAGER_ENABLED
     // board specific config for CAN bus
@@ -634,7 +636,7 @@ private:
 #endif
 
     bool done_safety_init;
-
+    bool emitted_rc_output_mode_banner;
 
     uint32_t _last_internal_errors;  // backup of AP_InternalError::internal_errors bitmask
 
@@ -663,5 +665,24 @@ extern const AP_HAL::HAL& hal;
 extern const AP_Param::Info vehicle_var_info[];
 
 #include "AP_Vehicle_Type.h"
+
+/*
+  AP_Vehicle objects which have their own top-level parameter key,
+  rather than being nested in AP_Vehicle::var_info.  They may use all
+  of AP_Param's nesting levels, whereas objects in AP_Vehicle::var_info
+  have one fewer available.  Each vehicle's var_info includes
+  PARAM_VEHICLE_OBJECTS, and its Parameters class must have a
+  k_param_ entry for each object.  Parameter documentation groups for
+  these are in AP_Vehicle.cpp.  Replay does not include this; it
+  declares only the objects it needs.
+ */
+#if AP_BOARDCONFIG_SINGLETON_ENABLED
+#define AP_VEHICLE_BRD_INFO GOBJECTN(boardconfig, BoardConfig, "BRD_", AP_BoardConfig),
+#else
+#define AP_VEHICLE_BRD_INFO
+#endif  // AP_BOARDCONFIG_SINGLETON_ENABLED
+
+#define PARAM_VEHICLE_OBJECTS \
+    AP_VEHICLE_BRD_INFO
 
 #endif  // AP_VEHICLE_ENABLED

@@ -231,10 +231,6 @@ const AP_Param::Info Tracker::var_info[] = {
     GOBJECT(sitl, "SIM_", SITL::SIM),
 #endif
 
-    // @Group: BRD_
-    // @Path: ../libraries/AP_BoardConfig/AP_BoardConfig.cpp
-    GOBJECT(BoardConfig,            "BRD_",       AP_BoardConfig),
-
 #if HAL_MAX_CAN_PROTOCOL_DRIVERS
     // @Group: CAN_
     // @Path: ../libraries/AP_CANManager/AP_CANManager.cpp
@@ -510,6 +506,7 @@ const AP_Param::Info Tracker::var_info[] = {
     // @Group:
     // @Path: ../libraries/AP_Vehicle/AP_Vehicle.cpp
     PARAM_VEHICLE_INFO,
+    PARAM_VEHICLE_OBJECTS
 
 #if HAL_NAVEKF2_AVAILABLE
     // @Group: EK2_

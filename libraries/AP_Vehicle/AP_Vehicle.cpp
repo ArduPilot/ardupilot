@@ -29,6 +29,7 @@ extern AP_IOMCU iomcu;
 #endif
 #include <AP_Scripting/AP_Scripting.h>
 #include <SITL/SITL.h>
+#include <AP_BoardConfig/AP_BoardConfig.h>
 
 #define SCHED_TASK(func, rate_hz, max_time_micros, prio) SCHED_TASK_CLASS(AP_Vehicle, &vehicle, func, rate_hz, max_time_micros, prio)
 
@@ -300,6 +301,11 @@ const AP_Param::GroupInfo AP_Vehicle::var_info[] = {
     AP_SUBGROUPINFO(beacon, "BCN", 33, AP_Vehicle, AP_Beacon),
 #endif  // AP_BEACON_ENABLED
 
+    // parameters for the objects in PARAM_VEHICLE_OBJECTS:
+
+    // @Group: BRD_
+    // @Path: ../AP_BoardConfig/AP_BoardConfig.cpp
+
     AP_GROUPEND
 };
 
@@ -380,7 +386,7 @@ void AP_Vehicle::setup()
 
 #if AP_SERIALMANAGER_ENABLED
 #if HAL_WITH_IO_MCU
-    if (BoardConfig.io_enabled()) {
+    if (AP_BoardConfig::io_enabled()) {
         serial_manager.set_protocol_and_baud(HAL_UART_IOMCU_IDX, AP_SerialManager::SerialProtocol_IOMCU, 0);
     }
 #endif
@@ -409,7 +415,9 @@ void AP_Vehicle::setup()
     hal.scheduler->register_delay_callback(scheduler_delay_callback, 5);
 #endif
 
-    BoardConfig.init();
+#if AP_BOARDCONFIG_SINGLETON_ENABLED
+    boardconfig.init();
+#endif
 
 #if HAL_CANMANAGER_ENABLED
     can_mgr.init();
@@ -593,6 +601,7 @@ void AP_Vehicle::loop()
     G_Dt = 0.001;
 #endif
 
+#if AP_BOARDCONFIG_SINGLETON_ENABLED
     if (!done_safety_init) {
         /*
           disable safety if requested. This is delayed till after the
@@ -602,8 +611,11 @@ void AP_Vehicle::loop()
           range which could damage hardware
         */
         done_safety_init = true;
-        BoardConfig.init_safety();
-
+        boardconfig.init_safety();
+    }
+#endif  // AP_BOARDCONFIG_SINGLETON_ENABLED
+    if (!emitted_rc_output_mode_banner) {
+        emitted_rc_output_mode_banner = true;
         // send RC output mode info if available
         char banner_msg[50];
         if (hal.rcout->get_output_mode_banner(banner_msg, sizeof(banner_msg))) {
