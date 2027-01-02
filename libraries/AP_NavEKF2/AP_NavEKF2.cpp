@@ -941,7 +941,9 @@ bool NavEKF2::getPosD(postype_t &posD) const
     if (!core) {
         return false;
     }
-    return core[primary].getPosD(posD);
+    const bool ret = core[primary].getPosD(posD);
+    posD += core[primary].originPosD();
+    return ret;
 }
 
 // return NED velocity in m/s

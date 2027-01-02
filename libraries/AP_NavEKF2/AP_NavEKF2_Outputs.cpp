@@ -223,6 +223,13 @@ bool NavEKF2_core::getPosD(postype_t &posD) const
 
 }
 
+// return the D position of our origin relative to the common one that the frontend publishes (m).
+// Resetting the height datum moves ours and leaves the common one where it was
+ftype NavEKF2_core::originPosD(void) const
+{
+    return validOrigin ? (frontend->common_EKF_origin.alt - EKF_origin.alt) * 0.01f : 0;
+}
+
 // return the estimated height of body frame origin above ground level
 bool NavEKF2_core::getHAGL(float &HAGL) const
 {

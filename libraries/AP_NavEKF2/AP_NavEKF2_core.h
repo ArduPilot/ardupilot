@@ -121,6 +121,9 @@ public:
     // If false returned, do not use for flight control
     bool getPosD(postype_t &posD) const;
 
+    // return the D position of our origin relative to the common one (m)
+    ftype originPosD(void) const;
+
     // return NED velocity in m/s
     void getVelNED(Vector3f &vel) const;
 
