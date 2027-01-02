@@ -4262,6 +4262,7 @@ I2C_HWDEF_CLASSIFICATIONS = {
         'LIS2MDL': 'modelled',
         'LIS3MDL': 'modelled',
         'MMC3416': 'modelled',
+        'MMC5XX3': 'modelled',
         'QMC5883L': 'modelled',
         'QMC5883P': 'modelled',
         'RM3100': 'modelled',
