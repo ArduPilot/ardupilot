@@ -38,6 +38,15 @@ public:
 
     virtual uint16_t reading_interval_ms() const { return 200; } // 5Hz default
 
+    // a range for packet_for_alt() which makes it send what the
+    // sensor sends when no target is within its range, or NaN if this
+    // sensor has no way to report that
+    virtual float out_of_range_m() const { return nanf(""); }
+
+    // the serial port the autopilot talks to this rangefinder on, for
+    // SIM_SONAR_FMASK
+    void set_serial_port(uint8_t port) { serial_port = port; }
+
     // Rangefinders that return temperature most likely a depthfinder for boats
     virtual bool has_temperature() const { return false; }
     virtual uint32_t packet_for_temperature(float temperature, uint8_t *buffer, uint8_t buflen) { return 0; }; // 0 length packet by default
@@ -46,6 +55,7 @@ private:
     void send_temperature();
 
     uint32_t last_sent_ms;
+    uint8_t serial_port = UINT8_MAX;  // not on a serial port until told
 };
 
 }

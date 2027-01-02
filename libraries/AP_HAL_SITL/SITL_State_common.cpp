@@ -93,8 +93,12 @@ SITL::SerialDevice *SITL_State_Common::create_serial_sim(const char *name, const
         if (num_serial_rangefinders >= ARRAY_SIZE(serial_rangefinders)) {
             AP_HAL::panic("Too many simulated serial rangefinders");
         }
-        serial_rangefinders[num_serial_rangefinders] = definition.createfn();
-        return serial_rangefinders[num_serial_rangefinders++];
+        auto *rangefinder = definition.createfn();
+        if (rangefinder != nullptr) {
+            rangefinder->set_serial_port(portNumber);
+        }
+        serial_rangefinders[num_serial_rangefinders++] = rangefinder;
+        return rangefinder;
     }
 
     if (false) {

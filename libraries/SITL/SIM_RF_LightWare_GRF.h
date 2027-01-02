@@ -44,6 +44,9 @@ public:
 
     uint32_t packet_for_alt(float alt_m, uint8_t *buffer, uint8_t buflen) override;
 
+    // beyond 500m packet_for_alt() sends 500m with zero strength
+    float out_of_range_m() const override { return 510; }
+
     uint16_t reading_interval_ms() const override {
         return update_period_ms;
     }
