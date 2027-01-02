@@ -781,9 +781,12 @@ bool CANIface::readRxFIFO(uint8_t fifo_index)
     }
 
     frame.dlc = (frame_ptr[1] & DLC_MASK) >> 16;
+    if (!frame.isCanFDFrame() && frame.dlc > AP_HAL::CANFrame::NonFDCANMaxDataLen) {
+        frame.dlc = AP_HAL::CANFrame::NonFDCANMaxDataLen;
+    }
     uint8_t *data = (uint8_t*)&frame_ptr[2];
 
-    for (uint8_t i = 0; i < AP_HAL::CANFrame::dlcToDataLength(frame.dlc); i++) {
+    for (uint8_t i = 0; i < frame.dataLength(); i++) {
         frame.data[i] = data[i];
     }
 

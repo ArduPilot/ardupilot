@@ -355,7 +355,7 @@ void CanardInterface::processRx() {
                 continue;
             }
 
-            rx_frame.data_len = AP_HAL::CANFrame::dlcToDataLength(rxmsg.dlc);
+            rx_frame.data_len = rxmsg.dataLength();
             memcpy(rx_frame.data, rxmsg.data, rx_frame.data_len);
 #if HAL_CANFD_SUPPORTED
             rx_frame.canfd = rxmsg.canfd;
