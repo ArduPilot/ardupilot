@@ -553,6 +553,24 @@ void AP_AHRS::update_reset_counters()
     position_D_reset_tracker.update(active_estimates->position_D_reset_count);
 }
 
+// replace estimates with backend's latest results, carrying forward
+// whether it has ever been initialised and healthy
+void AP_AHRS::get_backend_results(AP_AHRS_Backend &backend, AP_AHRS_Backend::Estimates &estimates)
+{
+    const bool has_initialised = estimates.has_initialised;
+    estimates = {};
+    backend.get_results(estimates);
+    // the EKFs clear their initalized flag whenever they are
+    // unhealthy; latch it here so the "uninitialised" flags we send
+    // mean "never healthy since it started".  Some External AHRS
+    // backends report themselves initialised before they have any
+    // data, so require them to be healthy too:
+    estimates.has_initialised = has_initialised ||
+        (estimates.filter_status_valid &&
+         estimates.filter_status.flags.initalized &&
+         estimates.healthy);
+}
+
 // update run at loop rate
 void AP_AHRS::update(bool skip_ins_update)
 {
@@ -591,8 +609,7 @@ void AP_AHRS::update(bool skip_ins_update)
     // isn't enough time left.  Copy back their results while we are
     // at it.
     configured_backend->update();
-    *configured_estimates = {};
-    configured_backend->get_results(*configured_estimates);
+    get_backend_results(*configured_backend, *configured_estimates);
     // if we don't have an origin, maybe set one:
     try_set_common_origin(*configured_backend, *configured_estimates);
 
@@ -602,8 +619,7 @@ void AP_AHRS::update(bool skip_ins_update)
             continue;
         }
         backend_and_estimates.backend.update();
-        backend_and_estimates.estimates = {};
-        backend_and_estimates.backend.get_results(backend_and_estimates.estimates);
+        get_backend_results(backend_and_estimates.backend, backend_and_estimates.estimates);
         // if we don't have an origin, maybe set one:
         try_set_common_origin(backend_and_estimates.backend, backend_and_estimates.estimates);
     }
@@ -1640,7 +1656,7 @@ void AP_AHRS::resetHeightDatum(void)
     }
 }
 
-#if HAL_GCS_ENABLED
+#if AP_MAVLINK_MSG_EKF_STATUS_REPORT_ENABLED
 // send a EKF_STATUS_REPORT for configured EKF
 void AP_AHRS::send_ekf_status_report(GCS_MAVLINK &link) const
 {
@@ -1690,7 +1706,7 @@ void AP_AHRS::send_ekf_status_report(GCS_MAVLINK &link) const
     if (configured_estimates->filter_status.flags.pred_horiz_pos_abs) {
         flags |= EKF_PRED_POS_HORIZ_ABS;
     }
-    if (!configured_estimates->filter_status.flags.initalized) {
+    if (!configured_estimates->has_initialised) {
         flags |= EKF_UNINITIALIZED;
     }
     if (configured_estimates->filter_status.flags.gps_glitching) {
@@ -1710,7 +1726,107 @@ void AP_AHRS::send_ekf_status_report(GCS_MAVLINK &link) const
     // send message
     mavlink_msg_ekf_status_report_send_struct(link.get_chan(), &packet);
 }
-#endif  // HAL_GCS_ENABLED
+#endif  // AP_MAVLINK_MSG_EKF_STATUS_REPORT_ENABLED
+
+#if AP_MAVLINK_MSG_ESTIMATOR_STATUS_ENABLED
+// send an ESTIMATOR_STATUS for the configured EKF.  This carries the
+// same flags and innovation test ratios as EKF_STATUS_REPORT, plus
+// position accuracies
+void AP_AHRS::send_estimator_status(GCS_MAVLINK &link) const
+{
+    if (!configured_estimates->filter_status_valid) {
+        return;
+    }
+#if AP_AHRS_EXTERNAL_ENABLED
+    // External AHRS backends supply scaled sensor accuracies rather
+    // than innovation test ratios, so we send NaN ratios for them and
+    // do not need their variances:
+    const bool send_ratios = configured_ekf_type() != EKFType::EXTERNAL;
+#else
+    const bool send_ratios = true;
+#endif
+    if (send_ratios && !configured_estimates->variances_valid) {
+        return;
+    }
+
+    const nav_filter_status &status = configured_estimates->filter_status;
+    uint16_t flags = 0;
+    if (status.flags.attitude) {
+        flags |= ESTIMATOR_ATTITUDE;
+    }
+    if (status.flags.horiz_vel) {
+        flags |= ESTIMATOR_VELOCITY_HORIZ;
+    }
+    if (status.flags.vert_vel) {
+        flags |= ESTIMATOR_VELOCITY_VERT;
+    }
+    if (status.flags.horiz_pos_rel) {
+        flags |= ESTIMATOR_POS_HORIZ_REL;
+    }
+    if (status.flags.horiz_pos_abs) {
+        flags |= ESTIMATOR_POS_HORIZ_ABS;
+    }
+    if (status.flags.vert_pos) {
+        flags |= ESTIMATOR_POS_VERT_ABS;
+    }
+    if (status.flags.terrain_alt) {
+        flags |= ESTIMATOR_POS_VERT_AGL;
+    }
+    if (status.flags.const_pos_mode) {
+        flags |= ESTIMATOR_CONST_POS_MODE;
+    }
+    if (status.flags.pred_horiz_pos_rel) {
+        flags |= ESTIMATOR_PRED_POS_HORIZ_REL;
+    }
+    if (status.flags.pred_horiz_pos_abs) {
+        flags |= ESTIMATOR_PRED_POS_HORIZ_ABS;
+    }
+    if (status.flags.gps_glitching) {
+        flags |= ESTIMATOR_GPS_GLITCH;
+    }
+    if (configured_estimates->is_vibration_affected) {
+        // EKF3 has found the accelerometers' vertical velocity
+        // inconsistent with both GPS and height measurements:
+        flags |= ESTIMATOR_ACCEL_ERROR;
+    }
+    if (!configured_estimates->has_initialised) {
+        flags |= ESTIMATOR_UNINITIALIZED;
+    }
+
+    // like the rest of the message, position accuracies come from the
+    // configured EKF; they are NaN when unknown:
+    float pos_horiz_accuracy, pos_vert_accuracy, unused_vel_m_s;
+    if (!_get_pos_vel_uncertainty(configured_ekf_type(), pos_horiz_accuracy, pos_vert_accuracy, unused_vel_m_s)) {
+        pos_horiz_accuracy = NaNf;
+        pos_vert_accuracy = NaNf;
+    }
+
+    const Vector3f &magVar = configured_estimates->magVar;
+    mavlink_estimator_status_t packet {
+        time_usec : AP_HAL::micros64(),
+        vel_ratio : configured_estimates->velVar,
+        pos_horiz_ratio : configured_estimates->posVar,
+        pos_vert_ratio : configured_estimates->hgtVar,
+        mag_ratio : MAX(MAX(magVar.x, magVar.y), magVar.z),
+        hagl_ratio : configured_estimates->terrain_alt_variance_valid ? configured_estimates->terrain_alt_variance : NaNf,
+        tas_ratio : configured_estimates->tasVar,
+        pos_horiz_accuracy : pos_horiz_accuracy,
+        pos_vert_accuracy : pos_vert_accuracy,
+        flags : flags,
+    };
+
+    if (!send_ratios) {
+        packet.vel_ratio = NaNf;
+        packet.pos_horiz_ratio = NaNf;
+        packet.pos_vert_ratio = NaNf;
+        packet.mag_ratio = NaNf;
+        packet.hagl_ratio = NaNf;
+        packet.tas_ratio = NaNf;
+    }
+
+    mavlink_msg_estimator_status_send_struct(link.get_chan(), &packet);
+}
+#endif  // AP_MAVLINK_MSG_ESTIMATOR_STATUS_ENABLED
 
 // return origin for a specified EKF type
 bool AP_AHRS::_get_origin(EKFType type, Location &ret) const
@@ -1844,7 +1960,13 @@ void AP_AHRS::set_terrain_hgt_stable(bool stable)
 // get 1-sigma position and velocity uncertainty from the EKF state error covariance matrix P
 bool AP_AHRS::get_pos_vel_uncertainty(float &pos_horiz_m, float &pos_vert_m, float &vel_m_s) const
 {
-    switch (active_EKF_type()) {
+    return _get_pos_vel_uncertainty(active_EKF_type(), pos_horiz_m, pos_vert_m, vel_m_s);
+}
+
+// get 1-sigma position and velocity uncertainty for a specified EKF type
+bool AP_AHRS::_get_pos_vel_uncertainty(EKFType type, float &pos_horiz_m, float &pos_vert_m, float &vel_m_s) const
+{
+    switch (type) {
 #if HAL_NAVEKF3_AVAILABLE
     case EKFType::THREE:
         return ekf3.EKF3.getPosVelUncertainty(pos_horiz_m, pos_vert_m, vel_m_s);

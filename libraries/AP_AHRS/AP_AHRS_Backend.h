@@ -284,6 +284,10 @@ public:
         float control_height_limit_m;
         bool control_height_limit_valid; // false when no limiting is required
 
+        // true once the backend has been initialised and healthy at
+        // the same time.  Maintained by AP_AHRS, not by the backend:
+        bool has_initialised;
+
     private:
         bool hagl_valid;
         float hagl;
