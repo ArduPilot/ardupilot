@@ -315,11 +315,15 @@ private:
     // smoothing filter on the frequency fit
     LowPassFilterConstDtFloat _harmonic_fit_filter[XYZ_AXIS_COUNT];
 
-    // configured sampling rate
+    // sample rate of the analysed gyro data
     uint16_t _fft_sampling_rate_hz;
-    // highest frequency the FFT can analyse at the configured sample
+    // gyro instance the sample rate was last taken from
+    uint8_t _fft_gyro_instance;
+    // highest frequency the FFT can analyse at its sample
     // rate.  In whole Hz because MAXHZ is clamped to this, and is an AP_Int16
     uint16_t nyquist_limit_hz() const { return _fft_sampling_rate_hz * 48U / 100U; }
+    // FFT_MAXHZ held below the Nyquist limit, which moves with the gyro analysed
+    int16_t max_detection_hz() const { return MIN(_fft_max_hz.get(), nyquist_limit_hz()); }
     // number of cycles without a detected signal
     uint8_t _missed_cycles[XYZ_AXIS_COUNT][FrequencyPeak::MAX_TRACKED_PEAKS];
     // number of cycles where peaks have swapped places
