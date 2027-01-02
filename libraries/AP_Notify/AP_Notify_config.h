@@ -83,6 +83,13 @@
 #define AP_NOTIFY_IS31FL3195_ENABLED 1
 #endif
 
+// the IS31FL3193 cannot be read from, so it is probed by writing to it. Boards
+// that carry one opt in; nothing else should be writing to that address on the
+// off chance a compatible part is there.
+#ifndef AP_NOTIFY_IS31FL3193_ENABLED
+#define AP_NOTIFY_IS31FL3193_ENABLED 0
+#endif
+
 #ifndef AP_NOTIFY_MAVLINK_PLAY_TUNE_SUPPORT_ENABLED
 #define AP_NOTIFY_MAVLINK_PLAY_TUNE_SUPPORT_ENABLED HAL_GCS_ENABLED
 #endif

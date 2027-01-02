@@ -54,6 +54,85 @@ namespace Antmicro.Renode.Peripherals.Sensors
         protected int pointer;
     }
 
+    public class AP_IS31FL3193 : AP_I2CRegisterOutput
+    {
+        public AP_IS31FL3193()
+        {
+            Reset();
+        }
+
+        public override void Reset()
+        {
+            Array.Clear(registers, 0, registers.Length);
+            registers[Shutdown] = SoftwareShutdown;
+            registers[LedControl] = AllOutputs;
+            Latch();
+            WriteCount = 0;
+            pointer = 0;
+        }
+
+        // the part is write only
+        public override byte[] Read(int count = 1)
+        {
+            return new byte[0];
+        }
+
+        protected override void WriteRegister(byte register, byte value)
+        {
+            WriteCount++;
+            if(register == ResetRegister && value == UpdateKey)
+            {
+                var writes = WriteCount;
+                Reset();
+                WriteCount = writes;
+                return;
+            }
+            registers[register] = value;
+            if(register == DataUpdate && value == UpdateKey)
+            {
+                Latch();
+            }
+        }
+
+        // PWM and LED control writes are held until the data update register
+        // is written. The driver has blue on OUT1, red on OUT2, green on OUT3.
+        private void Latch()
+        {
+            Blue = registers[Pwm1];
+            Red = registers[Pwm2];
+            Green = registers[Pwm3];
+            outputs = registers[LedControl];
+        }
+
+        public int Red { get; private set; }
+        public int Green { get; private set; }
+        public int Blue { get; private set; }
+        public bool Initialized
+        {
+            get
+            {
+                return registers[Shutdown] == NormalOperation &&
+                    registers[LedMode] == PwmControl &&
+                    outputs == AllOutputs;
+            }
+        }
+
+        private byte outputs;
+        private const byte Shutdown = 0x00;
+        private const byte LedMode = 0x02;
+        private const byte Pwm1 = 0x04;
+        private const byte Pwm2 = 0x05;
+        private const byte Pwm3 = 0x06;
+        private const byte DataUpdate = 0x07;
+        private const byte LedControl = 0x1D;
+        private const byte ResetRegister = 0x2F;
+        private const byte UpdateKey = 0x00;
+        private const byte SoftwareShutdown = 0x01;
+        private const byte NormalOperation = 0x20;
+        private const byte PwmControl = 0x00;
+        private const byte AllOutputs = 0x07;
+    }
+
     public class AP_IS31FL3195 : AP_I2CRegisterOutput
     {
         public AP_IS31FL3195(byte address = 0x54)
