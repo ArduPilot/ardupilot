@@ -144,6 +144,7 @@ them only with good reason:
 | `FENCE_ENABLE` | `1` | **Required** for any fence avoidance — `find_threats()` only walks fences when the fence subsystem is enabled. |
 | `FENCE_TYPE` | bitmask | Selects which fences are active. Altitude-fence avoidance specifically needs **bit 0 (`ALT_MAX`)** and/or **bit 3 (`ALT_MIN`)**. |
 | `FENCE_ACTION` | non-zero (autopilot default RTL) | The autopilot's own breach response, active in **all** modes. It fires immediately on a fence breach and **pre-empts** planedaa's trapped-failsafe for the fence case. planedaa adds proactive avoidance and a `DAA_TRAP_ACT` backstop, but only in nav modes (AUTO/GUIDED/RTL/LOITER/CRUISE/FBWB), so keeping `FENCE_ACTION` non-zero is recommended as the all-mode backstop. Set `0` (report-only) only if planedaa should own the fence trap and you never rely on fence protection while hand-flying. |
+| `FENCE_OPTIONS` | bit 0 (`DISABLE_MODE_CHANGE`) **clear**, if `DAA_TRAP_ACT` is non-zero | Plane's default has bit 0 set. While armed, breached and in fence recovery (landing-sequence changes excepted) the core then refuses mode changes, including the trapped-failsafe's, so planedaa's fence trap stands down and never acts. Clear bit 0 to arm it. Clearing it also lets pilot and GCS mode changes leave fence recovery while still breached. With `DAA_TRAP_ACT=0` (the default) there is no trap to arm, so clearing gains nothing. |
 | `FENCE_ALT_MAX_TP` / `FENCE_ALT_MIN_TP` | frame | Frame of the altitude fences; set to match your intent (see terrain note below). |
 
 Altitude targets normally stay `DAA_MARGIN_ALT` inside the core safe altitude
@@ -671,12 +672,13 @@ first on a fence breach in every mode, it pre-empts the trap's fence case — le
 the trap as the nav-mode backstop for aircraft (and for fences too when
 `FENCE_ACTION=0`). The fence case additionally **stands down entirely** when
 `FENCE_ACTION` is non-zero _and_ `FENCE_OPTIONS` bit 0 (`DISABLE_MODE_CHANGE`) is
-set, because the core would refuse the trap's mode change anyway; the startup check
-reports this. The **hung** case is deliberately not stood down by that pairing: a hung
-vehicle never breaches, so the core fence library never acts and there is nothing to
-defer to — it is precisely the situation in which everything else has already declined
-to help. Still worth confirming against the startup messages rather than assuming the
-fence branch is armed.
+set, because the core would refuse the trap's mode change anyway. Plane's default has
+bit 0 set, so this is the default state: to arm the fence case, clear bit 0 (and set
+`DAA_TRAP_ACT` non-zero). Clearing it also lets pilot and GCS mode changes leave fence
+recovery while still breached. The **hung** case is deliberately not stood down by that
+pairing: a hung vehicle never breaches, so the core fence library never acts and there
+is nothing to defer to — it is precisely the situation in which everything else has
+already declined to help.
 
 Altitude-only avoidance does not run the HUNG progress watchdog: a mission loiter
 can deliberately hold a constant distance from its centre while DAA limits altitude.
