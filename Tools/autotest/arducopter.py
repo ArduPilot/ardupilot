@@ -24430,6 +24430,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.HomeCircleInclusionFence_MultipleHomeCircle,
             self.HomeCircleInclusionFence_Avoidance,
             self.HomeAltResetTest,
+            self.MissionLandAlt,
             self.EK3_PerCoreLogging,
             self.EK3_PerCoreLoggingGated,
         ])
@@ -31401,6 +31402,63 @@ gcs:send_text(6, 'VTX set')
             # reset SITL home back to the default location so the framework's
             # post-test reboot_sitl() location check passes
             self.customise_SITL_commandline([])
+
+    def MissionLandAlt(self):
+        '''check altitude in a NAV_LAND mission item is ignored'''
+        # Copter flies to the landing location at the altitude it
+        # already has (in the item's altitude frame), then descends.
+        # Follow sloping terrain near KalaupapaCliffs, giving the land
+        # item an altitude which is obvious if the vehicle uses it.
+        self.install_terrain_handlers_context()
+        self.set_analog_rangefinder_parameters()
+        self.set_parameter("AUTO_OPTIONS", 3)
+        # home altitude matches the terrain database, which SITL uses
+        # to work out the rangefinder reading:
+        self.customise_SITL_commandline(["--home", "21.16748,-156.88399522,4,0"])
+
+        takeoff_alt = 10
+        max_height = 2 * takeoff_alt
+        land_n = 120
+        land_e = -250
+        land_loc = self.offset_location_ne(self.home_position_as_location(), land_n, land_e)
+
+        heights = []
+        relative_alts = []
+
+        def check_height(mav, m):
+            if m.get_type() == 'GLOBAL_POSITION_INT':
+                relative_alts.append(m.relative_alt * 0.001)
+                return
+            if m.get_type() != 'TERRAIN_REPORT':
+                return
+            heights.append(m.current_height)
+            if m.current_height > max_height:
+                raise NotAchievedException(
+                    f"Climbed to {m.current_height:.1f}m above terrain (max={max_height}m)")
+
+        self.start_flying_simple_relhome_mission([
+            (mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, 0, 0, takeoff_alt),
+            (mavutil.mavlink.MAV_CMD_NAV_LAND, land_n, land_e, 1000, {
+                "frame": mavutil.mavlink.MAV_FRAME_GLOBAL_TERRAIN_ALT,
+            }),
+        ])
+        self.context_set_message_rate_hz('TERRAIN_REPORT', 5)
+        self.install_message_hook_context(check_height)
+        self.wait_disarmed()
+
+        if not heights:
+            raise NotAchievedException("Did not receive TERRAIN_REPORT")
+        self.progress(f"Maximum height above terrain: {max(heights):.1f}m")
+
+        # the terrain rises on the way to the landing location, so the
+        # vehicle must climb relative to home if it is following it:
+        max_relative_alt = max(relative_alts)
+        self.progress(f"Maximum altitude above home: {max_relative_alt:.1f}m")
+        if max_relative_alt < takeoff_alt + 5:
+            raise NotAchievedException(
+                f"Did not follow terrain (max altitude above home {max_relative_alt:.1f}m)")
+
+        self.assert_distance(self.get_location(), land_loc, 0, 5)
 
     def DroneCANLuaRequest(self):
         '''check Lua DroneCAN requests get every reply across the transfer ID wrap'''
