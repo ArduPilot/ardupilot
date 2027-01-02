@@ -15,6 +15,7 @@
 #pragma once
 
 #include "AP_RSSI_config.h"
+#include <RC_Channel/RC_Channel_config.h>
 
 #if AP_RSSI_ENABLED
 
@@ -28,8 +29,10 @@ public:
     enum class RssiType {
         TYPE_DISABLED      = 0,
         ANALOG_PIN         = 1,
+#if AP_RC_CHANNEL_ENABLED
         RC_CHANNEL_VALUE   = 2,
         RECEIVER           = 3,
+#endif  // AP_RC_CHANNEL_ENABLED
         PWM_PIN            = 4,
         TELEMETRY_RADIO_RSSI = 5,
     };
@@ -48,7 +51,16 @@ public:
     void init();
 
     // return true if rssi reading is enabled
-    bool enabled() const { return RssiType(rssi_type.get()) != RssiType::TYPE_DISABLED; }
+    bool enabled() const
+    {
+#if !AP_RC_CHANNEL_ENABLED
+        // RC channel (2) and receiver (3) RSSI are not available
+        if (rssi_type == 2 || rssi_type == 3) {
+            return false;
+        }
+#endif  // !AP_RC_CHANNEL_ENABLED
+        return RssiType(rssi_type.get()) != RssiType::TYPE_DISABLED;
+    }
 
     // Read the receiver RSSI value as a float 0.0f - 1.0f.
     // 0.0 represents weakest signal, 1.0 represents maximum signal.
@@ -90,8 +102,10 @@ private:
     // read the RSSI value from an analog pin - returns float in range 0.0 to 1.0
     float read_pin_rssi();
 
+#if AP_RC_CHANNEL_ENABLED
     // read the RSSI value from a PWM value on a RC channel
     float read_channel_rssi();
+#endif  // AP_RC_CHANNEL_ENABLED
 
     // read the PWM value from a pin
     float read_pwm_pin_rssi();

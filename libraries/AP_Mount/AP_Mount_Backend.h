@@ -344,8 +344,10 @@ protected:
     };
     bool option_set(Options opt) const { return (_params.options.get() & (uint8_t)opt) != 0; }
 
+#if AP_RC_CHANNEL_ENABLED
     // called when mount mode is RC-targetting, updates the mnt_target object from RC inputs:
     void update_mnt_target_from_rc_target();
+#endif  // AP_RC_CHANNEL_ENABLED
     
     //called to remove lean angle in roll/pitch mount angle to convert to bodyframe
     void adjust_mnt_target_if_RP_locked();
@@ -382,9 +384,11 @@ protected:
     // returns true if mavlink heartbeat should be suppressed for this gimbal (only used by Solo gimbal)
     virtual bool suppress_heartbeat() const { return false; }
 
+#if AP_RC_CHANNEL_ENABLED
     // change to RC_TARGETTING mode if rc inputs have changed by more than the dead zone
     // should be called on every update
     void set_rctargeting_on_rcinput_change();
+#endif  // AP_RC_CHANNEL_ENABLED
 
     // get angle targets (in radians) to ROI location
     // returns true on success, false on failure
@@ -439,8 +443,10 @@ protected:
 
 private:
 
+#if AP_RC_CHANNEL_ENABLED
     // get pilot input (in the range -1 to +1) received through RC
     void get_rc_input(float& roll_in, float& pitch_in, float& yaw_in) const;
+#endif  // AP_RC_CHANNEL_ENABLED
 
     // get angle targets (in radians) to a Location
     // returns true on success, false on failure
@@ -458,7 +464,9 @@ private:
 
     bool _yaw_lock;                 // yaw_lock used in RC_TARGETING mode. True if the gimbal's yaw target is maintained in earth-frame, if false (aka "follow") it is maintained in body-frame
 
+#if AP_RC_CHANNEL_ENABLED
     float _yaw_lock_heading_rad;            // mount earth frame direction captured upon calling set_yaw_lock
+#endif  // AP_RC_CHANNEL_ENABLED
 
 #if AP_MOUNT_POI_TO_LATLONALT_ENABLED
     struct {
@@ -492,6 +500,7 @@ private:
 
     uint32_t _last_warning_ms;      // system time of last warning sent to GCS
 
+#if AP_RC_CHANNEL_ENABLED
     // structure holding the last RC inputs
     struct {
         bool    initialised;
@@ -499,6 +508,7 @@ private:
         int16_t pitch_in;
         int16_t yaw_in;
     } last_rc_input;
+#endif  // AP_RC_CHANNEL_ENABLED
 
     // structure holding mavlink sysid and compid of controller of this gimbal
     // see MAV_CMD_DO_GIMBAL_MANAGER_CONFIGURE and GIMBAL_MANAGER_STATUS
