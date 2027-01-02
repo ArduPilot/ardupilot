@@ -458,7 +458,7 @@ void Sub::handle_jsbutton_press(uint8_t _button, bool shift, bool held)
 
     ////////////////////////////////////////////////
     // Servo functions
-#if AP_SERVORELAYEVENTS_ENABLED
+#if AP_SERVORELAYEVENTS_ENABLED && AP_ACTUATORS_ENABLED
     case JSButton::button_function_t::k_servo_1_inc:
         sub.g2.actuators.increase_actuator(0);
         break;
@@ -623,7 +623,7 @@ void Sub::handle_jsbutton_press(uint8_t _button, bool shift, bool held)
     case JSButton::button_function_t::k_servo_6_center:
         sub.g2.actuators.center_actuator(5);
         break;
-#endif  // AP_SERVORELAYEVENTS_ENABLED
+#endif  // AP_SERVORELAYEVENTS_ENABLED && AP_ACTUATORS_ENABLED
 
     case JSButton::button_function_t::k_roll_pitch_toggle:
         if (!held) {
@@ -691,7 +691,7 @@ void Sub::handle_jsbutton_release(uint8_t _button, bool shift) {
         relay.off(3);
         break;
 #endif
-#if AP_SERVORELAYEVENTS_ENABLED
+#if AP_SERVORELAYEVENTS_ENABLED && AP_ACTUATORS_ENABLED
     case JSButton::button_function_t::k_servo_1_min_momentary:
     case JSButton::button_function_t::k_servo_1_max_momentary:
     {
@@ -728,7 +728,7 @@ void Sub::handle_jsbutton_release(uint8_t _button, bool shift) {
         sub.g2.actuators.center_actuator(5);
     }
         break;
-#endif
+#endif  // AP_SERVORELAYEVENTS_ENABLED && AP_ACTUATORS_ENABLED
 
 #if AP_EXTERNAL_BINDING_ENABLED
     case JSButton::button_function_t::k_script_1:
