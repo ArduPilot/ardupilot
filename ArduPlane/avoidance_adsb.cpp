@@ -68,6 +68,9 @@ MAV_COLLISION_ACTION AP_Avoidance_Plane::handle_avoidance(const AP_Avoidance::Ob
 
         case MAV_COLLISION_ACTION_ASCEND_OR_DESCEND: {
             // climb or descend to avoid obstacle
+            // keep the previous mode's next_WP_loc here so the plane
+            // keeps heading for it (e.g. in AUTO) while changing height;
+            // when no vertical action is taken, loc is not used
             Location loc = plane.next_WP_loc;
             if (handle_avoidance_vertical(obstacle, failsafe_state_change, loc)) {
                 plane.set_guided_WP(loc);
@@ -78,6 +81,14 @@ MAV_COLLISION_ACTION AP_Avoidance_Plane::handle_avoidance(const AP_Avoidance::Ob
         }
         case MAV_COLLISION_ACTION_MOVE_HORIZONTALLY: {
             // move horizontally to avoid obstacle
+            // enter AVOID_ADSB before copying next_WP_loc: entering it
+            // targets the current location, while the previous mode's
+            // next_WP_loc can be stale (e.g. FBWA) and its altitude
+            // would be kept
+            if (!check_flightmode(failsafe_state_change)) {
+                actual_action = MAV_COLLISION_ACTION_NONE;
+                break;
+            }
             Location loc = plane.next_WP_loc;
             if (handle_avoidance_horizontal(obstacle, failsafe_state_change, loc)) {
                 plane.set_guided_WP(loc);
@@ -89,6 +100,13 @@ MAV_COLLISION_ACTION AP_Avoidance_Plane::handle_avoidance(const AP_Avoidance::Ob
         case MAV_COLLISION_ACTION_MOVE_PERPENDICULAR:
         {
             // move horizontally and vertically to avoid obstacle
+            // enter AVOID_ADSB before copying next_WP_loc: the previous
+            // mode's altitude would be kept whenever no vertical action
+            // is taken, see MOVE_HORIZONTALLY above
+            if (!check_flightmode(failsafe_state_change)) {
+                actual_action = MAV_COLLISION_ACTION_NONE;
+                break;
+            }
             Location loc = plane.next_WP_loc;
             const bool success_vert = handle_avoidance_vertical(obstacle, failsafe_state_change, loc);
             const bool success_hor = handle_avoidance_horizontal(obstacle, failsafe_state_change, loc);
@@ -185,10 +203,13 @@ bool AP_Avoidance_Plane::handle_avoidance_vertical(const AP_Avoidance::Obstacle 
          new_loc.set_alt_cm(plane.current_loc.alt + 1000, Location::AltFrame::ABSOLUTE);
          return true;
 
-     } else if (plane.current_loc.alt > plane.g.RTL_altitude*100) {
+     } else if (plane.current_loc.alt > plane.get_RTL_altitude_cm()) {
          // should descend while above RTL alt
          // TODO: consider using a lower altitude than RTL_altitude since it's default (100m) is quite high
-         new_loc.set_alt_cm(plane.current_loc.alt - 1000, Location::AltFrame::ABSOLUTE);
+         // Don't target below RTL alt: once the guard above stops the
+         // action nothing replaces this target, so the plane would
+         // settle up to 10m below RTL alt.
+         new_loc.set_alt_cm(MAX(plane.current_loc.alt - 1000, plane.get_RTL_altitude_cm()), Location::AltFrame::ABSOLUTE);
          return true;
      }
 
