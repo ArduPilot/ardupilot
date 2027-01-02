@@ -1159,7 +1159,7 @@ void SCurve::add_segment_const_jerk(uint8_t &index, float tj, float J0)
     const float T = segment[index - 1].end_time + tj;
     const float A = segment[index - 1].end_accel + J0 * tj;
     const float V = segment[index - 1].end_vel + segment[index - 1].end_accel * tj + 0.5f * J0 * sq(tj);
-    const float P = segment[index - 1].end_pos + segment[index - 1].end_vel * tj + 0.5f * segment[index - 1].end_accel * sq(tj) + (1.0f / 6.0f) * J0 * powf(tj, 3.0f);
+    const float P = segment[index - 1].end_pos + segment[index - 1].end_vel * tj + 0.5f * segment[index - 1].end_accel * sq(tj) + (1.0f / 6.0f) * J0 * tj * sq(tj);
     add_segment(index, T, SegmentType::CONSTANT_JERK, J, A, V, P);
 }
 
@@ -1178,18 +1178,20 @@ void SCurve::add_segment_incr_jerk(uint8_t &index, float tj, float Jm)
                     segment[index - 1].end_pos);
         return;
     }
-    const float Beta = M_PI / tj;
-    const float Alpha = Jm * 0.5f;
-    const float AT = Alpha * tj;
-    const float VT = Alpha * (sq(tj) * 0.5f - 2.0f / sq(Beta));
-    const float PT = Alpha * ((-1.0f / sq(Beta)) * tj + (1.0f / 6.0f) * powf(tj, 3.0f));
+    // acceleration, speed and position gained over the rising half pulse from zero acceleration
+    const float tj2 = sq(tj);
+    const float AT = Jm * 0.5f * tj;
+    const float VT = Jm * tj2 * (0.25f - 1.0f / (M_PI * M_PI));
+    const float PT = Jm * tj2 * tj * (1.0f / 12.0f - 0.5f / (M_PI * M_PI));
 
-    const float J = Jm;
+    const float A0 = segment[index - 1].end_accel;
+    const float V0 = segment[index - 1].end_vel;
     const float T = segment[index - 1].end_time + tj;
-    const float A = segment[index - 1].end_accel + AT;
-    const float V = segment[index - 1].end_vel + segment[index - 1].end_accel * tj + VT;
-    const float P = segment[index - 1].end_pos + segment[index - 1].end_vel * tj + 0.5f * segment[index - 1].end_accel * sq(tj) + PT;
-    add_segment(index, T, SegmentType::POSITIVE_JERK, J, A, V, P);
+    const float A = A0 + AT;
+    // each change is summed before it is added to V0 or the position, so a small change is not lost to their rounding
+    const float V = V0 + (A0 * tj + VT);
+    const float P = segment[index - 1].end_pos + (V0 * tj + 0.5f * A0 * tj2 + PT);
+    add_segment(index, T, SegmentType::POSITIVE_JERK, Jm, A, V, P);
 }
 
 // generate decreasing jerk magnitude time segment based on a raised cosine profile
@@ -1207,21 +1209,20 @@ void SCurve::add_segment_decr_jerk(uint8_t &index, float tj, float Jm)
                     segment[index - 1].end_pos);
         return;
     }
-    const float Beta = M_PI / tj;
-    const float Alpha = Jm * 0.5f;
-    const float AT = Alpha * tj;
-    const float VT = Alpha * (sq(tj) * 0.5f - 2.0f / sq(Beta));
-    const float PT = Alpha * ((-1.0f / sq(Beta)) * tj + (1.0f / 6.0f) * powf(tj, 3.0f));
-    const float A2T = Jm * tj;
-    const float V2T = Jm * sq(tj);
-    const float P2T = Alpha * ((-1.0f / sq(Beta)) * 2.0f * tj + (4.0f / 3.0f) * powf(tj, 3.0f));
+    // acceleration, speed and position gained over the falling half pulse from zero acceleration
+    const float tj2 = sq(tj);
+    const float AT = Jm * 0.5f * tj;
+    const float VT = Jm * tj2 * (0.25f + 1.0f / (M_PI * M_PI));
+    const float PT = Jm * tj2 * tj * (1.0f / 12.0f + 0.5f / (M_PI * M_PI));
 
-    const float J = Jm;
+    const float A0 = segment[index - 1].end_accel;
+    const float V0 = segment[index - 1].end_vel;
     const float T = segment[index - 1].end_time + tj;
-    const float A = (segment[index - 1].end_accel - AT) + A2T;
-    const float V = (segment[index - 1].end_vel - VT) + (segment[index - 1].end_accel - AT) * tj + V2T;
-    const float P = (segment[index - 1].end_pos - PT) + (segment[index - 1].end_vel - VT) * tj + 0.5f * (segment[index - 1].end_accel - AT) * sq(tj) + P2T;
-    add_segment(index, T, SegmentType::NEGATIVE_JERK, J, A, V, P);
+    const float A = A0 + AT;
+    // each change is summed before it is added to V0 or the position, so a small change is not lost to their rounding
+    const float V = V0 + (A0 * tj + VT);
+    const float P = segment[index - 1].end_pos + (V0 * tj + 0.5f * A0 * tj2 + PT);
+    add_segment(index, T, SegmentType::NEGATIVE_JERK, Jm, A, V, P);
 }
 
 // extend the constant velocity segment so the deceleration finishes at target_pos
