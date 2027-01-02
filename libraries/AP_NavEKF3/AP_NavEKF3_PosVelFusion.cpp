@@ -768,8 +768,10 @@ void NavEKF3_core::FuseVelPosNED()
     if (fuseVelData || fuseVelVertData || fusePosData || fuseHgtData) {
 #if EK3_FEATURE_EXTERNAL_NAV
         const bool extNavUsedForVel = extNav.velToFuse && frontend->sources.useVelXYSource(AP_NavEKF_Source::SourceXY::EXTNAV, core_index);
+        const bool extNavUsedForVelZ = extNav.velToFuse && frontend->sources.useVelZSource(AP_NavEKF_Source::SourceZ::EXTNAV, core_index);
 #else
         const bool extNavUsedForVel = false;
+        const bool extNavUsedForVelZ = false;
 #endif
 
         // estimate the velocity, horiz position and height measurement variances.
@@ -990,7 +992,7 @@ void NavEKF3_core::FuseVelPosNED()
             if (velTestRatio < 1.0) {
                 velCheckPassed = true;
                 lastVelPassTime_ms = imuSampleTime_ms;
-            } else if ((frontend->_gpsGlitchRadiusMax <= 0) && !extNavUsedForVel) {
+            } else if ((frontend->_gpsGlitchRadiusMax <= 0) && !extNavUsedForVel && !extNavUsedForVelZ) {
                 // Handle the special case where the glitch radius parameter has been set to a non-positive number.
                 // The innovation variance is increased to limit the state update to an amount corresponding
                 // to a test ratio of 1.
