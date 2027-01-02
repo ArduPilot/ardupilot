@@ -44,7 +44,36 @@ bool AP_Arming_Sub::pre_arm_checks(bool display_failure)
         return false;
     }
 
-    return AP_Arming::pre_arm_checks(display_failure);
+    return AP_Arming::pre_arm_checks(display_failure)
+        & failsafe_checks(display_failure);
+}
+
+bool AP_Arming_Sub::failsafe_checks(bool display_failure) const
+{
+    bool ret = true;
+
+    if (sub.failsafe.ekf) {
+        check_failed(display_failure, "EKF failsafe");
+        ret = false;
+    }
+    if (sub.failsafe.gcs) {
+        check_failed(display_failure, "GCS failsafe on");
+        ret = false;
+    }
+    if (sub.failsafe.pilot_input && sub.failsafe.last_pilot_input_ms != 0) {
+        check_failed(display_failure, "Pilot input failsafe");
+        ret = false;
+    }
+    if (sub.failsafe.leak) {
+        check_failed(display_failure, "Leak failsafe");
+        ret = false;
+    }
+    if (sub.failsafe.sensor_health) {
+        check_failed(display_failure, "Sensor health failsafe");
+        ret = false;
+    }
+
+    return ret;
 }
 
 bool AP_Arming_Sub::ins_checks(bool display_failure)

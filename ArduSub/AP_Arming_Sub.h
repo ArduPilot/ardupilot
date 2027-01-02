@@ -19,4 +19,5 @@ public:
 
 protected:
     bool ins_checks(bool display_failure) override;
+    bool failsafe_checks(bool display_failure) const;
 };
