@@ -767,6 +767,55 @@ TEST(SCurveTrack, set_speed_max_fits_the_leg)
     }
 }
 
+// A stop asked for while a speed change waits for the end of the acceleration, as Dijkstra's avoidance can on a leg into a
+// spline, at the Copter defaults. The leg must end at its destination, and be no slower than a leg that was always going to stop.
+TEST(SCurveTrack, stop_while_speed_change_waits)
+{
+    const float speed_xy = 8.0f, speed_up = 2.5f, speed_down = 1.5f;
+    const float jerk_max = 1.0f, snap_max = jerk_max * M_PI / (2.0f * 0.2f);
+    const Vector3p origin{0, 0, -20};
+
+    for (const float length : {30.0f, 40.0f, 50.0f, 60.0f, 80.0f, 100.0f, 120.0f}) {
+        for (const float new_speed : {3.0f, 5.0f, 10.0f, 12.0f}) {
+            // the first leg ends at speed until the stop is asked for, the second always ends at rest
+            SCurve legs[2], prev, next;
+            prev.init();
+            next.init();
+            for (SCurve &leg : legs) {
+                leg.calculate_track(origin, origin + Vector3p{length, 0, 0}, 0.0f,
+                                    speed_xy, speed_up, speed_down,
+                                    2.5f, 1.0f, 0.0f,
+                                    snap_max, jerk_max);
+            }
+            legs[0].set_destination_speed_max(speed_xy);
+
+            bool changed = false, stopped = false, done = false;
+            float x = 0.0f, max_lag = 0.0f;
+            for (uint32_t i = 0; i < MAX_DRIVE_ITERS && !done; i++) {
+                Vector3p pos[2] {origin, origin};
+                Vector3f vel, accel;
+                done = legs[0].advance_target_along_track(prev, next, 2.0f, 5.0f, false, 0.0025f, pos[0], vel, accel);
+                IGNORE_RETURN(legs[1].advance_target_along_track(prev, next, 2.0f, 5.0f, false, 0.0025f, pos[1], vel, accel));
+                x = (float)(pos[0].x - origin.x);
+                max_lag = MAX(max_lag, (float)(pos[1].x - pos[0].x));
+                if (!changed && x >= 12.0f) {
+                    for (SCurve &leg : legs) {
+                        leg.set_speed_max(new_speed, speed_up, speed_down);
+                    }
+                    changed = true;
+                }
+                if (!stopped && x >= 13.0f) {
+                    legs[0].set_destination_speed_max(0.0f);
+                    stopped = true;
+                }
+            }
+            EXPECT_TRUE(done && stopped) << "length " << length << " new speed " << new_speed;
+            EXPECT_NEAR(x, length, 0.001f) << "length " << length << " new speed " << new_speed;
+            EXPECT_LT(max_lag, 0.001f) << "length " << length << " new speed " << new_speed;
+        }
+    }
+}
+
 // At short jerk times the speed before the last segment of the deceleration, about 0.15 * Jm * tj^2, is below the rounding
 // of the speeds that lead to it. It must not go negative, which fails the path check and leaves a leg of zero length.
 TEST(SCurveTrack, short_jerk_time_keeps_the_leg)

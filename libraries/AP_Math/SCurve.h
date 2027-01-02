@@ -209,8 +209,13 @@ private:
     // calculate the deceleration from speed V0 to V1, with no limit on its length, and return the distance it covers
     float calc_decel(float V0, float V1, float &Jm_out, float &tj_out, float &t2_out, float &t4_out, float &t6_out) const;
 
+    // replace segments 8 to 22 with a speed change to vel_max and a deceleration to vel_end that ends at the destination
+    // a speed change that does not fit is not made, and the path is kept as it is
+    void add_speed_change_segments(float vel_end);
+
     // replace segments 15 to 22 with the cruise and a deceleration to vel_end that ends at the destination
-    void add_decel_segments(float vel_end);
+    // returns false if the deceleration does not fit and ends past the destination
+    bool add_decel_segments(float vel_end);
 
     // populate the canonical straight-segment geometry from seg_delta
     void set_straight_geometry();

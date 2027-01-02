@@ -375,11 +375,27 @@ void SCurve::set_speed_max(float speed_xy, float speed_up, float speed_down)
         add_decel_segments(segment[SEG_DECEL_END].end_vel);
     }
 
-    // adjust the speed change segments (8 to 14) for new speed, replacing any speed change that has not started
+    // adjust the speed change segments for new speed, replacing any speed change that has not started
+    add_speed_change_segments(Vend);
+
+    // catch calculation errors
+    if (!valid()) {
+#if CONFIG_HAL_BOARD == HAL_BOARD_SITL
+        ::printf("SCurve::set_speed_max invalid path\n");
+        debug();
+#endif
+        INTERNAL_ERROR(AP_InternalError::error_t::invalid_arg_or_result);
+        init();
+    }
+}
+
+// replace segments 8 to 22 with a speed change to vel_max and a deceleration to vel_end that ends at the destination
+void SCurve::add_speed_change_segments(float vel_end)
+{
     // L is the length left for the speed change, after the deceleration from the lower of the two speeds
     const float V0 = segment[SEG_ACCEL_END].end_vel;
     float Jm, tj, t2, t4, t6;
-    const float L = seg_length - segment[SEG_ACCEL_END].end_pos - calc_decel(MIN(V0, vel_max), Vend, Jm, tj, t2, t4, t6);
+    const float L = seg_length - segment[SEG_ACCEL_END].end_pos - calc_decel(MIN(V0, vel_max), vel_end, Jm, tj, t2, t4, t6);
     bool fits;
     if (vel_max < V0) {
         // a decrease is built in full
@@ -405,21 +421,11 @@ void SCurve::set_speed_max(float speed_xy, float speed_up, float speed_down)
         segment[SEG_SPEED_CHANGE_END].end_accel = 0.0f;
         segment[SEG_SPEED_CHANGE_END].end_vel = MIN(segment[SEG_SPEED_CHANGE_END].end_vel, vel_max);
 
-        add_decel_segments(Vend);
+        add_decel_segments(vel_end);
     } else if ((vel_max < V0) && (segment[SEG_SPEED_CHANGE_END].end_vel > V0)) {
         // a decrease that does not fit still cancels an increase that has not started
         fill_empty_segments(SEG_ACCEL_END+1, SEG_SPEED_CHANGE_END, SEG_ACCEL_END);
         add_decel_segments(segment[SEG_DECEL_END].end_vel);
-    }
-
-    // catch calculation errors
-    if (!valid()) {
-#if CONFIG_HAL_BOARD == HAL_BOARD_SITL
-        ::printf("SCurve::set_speed_max invalid path\n");
-        debug();
-#endif
-        INTERNAL_ERROR(AP_InternalError::error_t::invalid_arg_or_result);
-        init();
     }
 }
 
@@ -525,7 +531,13 @@ void SCurve::set_destination_speed_max(float speed)
         return;
     }
 
-    add_decel_segments(speed);
+    const bool change_waiting = (time <= segment[SEG_ACCEL_END].end_time) && (segment[SEG_ACCEL_END].end_time < segment[SEG_SPEED_CHANGE_END].end_time);
+    if (!add_decel_segments(speed) && change_waiting) {
+        // the speed change has not started and leaves too little room to slow down, so plan it again for the new end speed
+        fill_empty_segments(SEG_ACCEL_END+1, SEG_SPEED_CHANGE_END, SEG_ACCEL_END);
+        add_decel_segments(speed);
+        add_speed_change_segments(speed);
+    }
 
     // catch calculation errors
     if (!valid()) {
@@ -935,8 +947,8 @@ float SCurve::calc_decel(float V0, float V1, float &Jm_out, float &tj_out, float
 }
 
 // replace segments 15 to 22 with the cruise and a deceleration to vel_end that ends at the destination
-// a deceleration longer than the distance left starts straight away and ends past the destination
-void SCurve::add_decel_segments(float vel_end)
+// returns false if the deceleration is longer than the distance left, when it starts straight away and ends past the destination
+bool SCurve::add_decel_segments(float vel_end)
 {
     vel_end = MIN(vel_end, segment[SEG_SPEED_CHANGE_END].end_vel);
 
@@ -957,7 +969,9 @@ void SCurve::add_decel_segments(float vel_end)
     segment[SEG_DECEL_END-1].end_vel = MAX(0.0f, segment[SEG_DECEL_END-1].end_vel);
 
     // add to the constant velocity segment to end at the destination
+    const bool fits = segment[SEG_DECEL_END].end_pos <= seg_length;
     extend_const_vel_to(seg_length);
+    return fits;
 }
 
 // calculate the segment times for the trigonometric S-Curve path defined by:
