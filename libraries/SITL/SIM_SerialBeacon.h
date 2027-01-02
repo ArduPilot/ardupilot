@@ -20,7 +20,7 @@
 
 #include "SIM_config.h"
 
-#if AP_SIM_NOOPLOOP_ENABLED  // currently the only serial beacon
+#if AP_SIM_SERIALBEACON_ENABLED
 
 #include "SIM_SerialDevice.h"
 
@@ -52,4 +52,4 @@ private:
 
 }
 
-#endif  // AP_SIM_NOOPLOOP_ENABLED
+#endif  // AP_SIM_SERIALBEACON_ENABLED

@@ -48,7 +48,7 @@ void AP_Beacon_Backend::set_vehicle_position(const Vector3f& pos, float accuracy
 }
 
 // set individual beacon distance from vehicle in meters in NED frame
-void AP_Beacon_Backend::set_beacon_distance(uint8_t beacon_instance, float distance)
+void AP_Beacon_Backend::set_beacon_distance(uint8_t beacon_instance, float distance, float accuracy)
 {
     // sanity check instance
     if (beacon_instance >= AP_BEACON_MAX_BEACONS) {
@@ -62,7 +62,16 @@ void AP_Beacon_Backend::set_beacon_distance(uint8_t beacon_instance, float dista
 
     _frontend.beacon_state[beacon_instance].distance_update_ms = AP_HAL::millis();
     _frontend.beacon_state[beacon_instance].distance = distance;
+    _frontend.beacon_state[beacon_instance].distance_accuracy = accuracy;
     _frontend.beacon_state[beacon_instance].healthy = true;
+}
+
+// set the beacon origin for this boot, without saving the parameters
+void AP_Beacon_Backend::set_beacon_origin(const Location &loc)
+{
+    _frontend.origin_lat.set(loc.lat * 1.0e-7f);
+    _frontend.origin_lon.set(loc.lng * 1.0e-7f);
+    _frontend.origin_alt.set(loc.alt * 0.01f);
 }
 
 // set beacon's position

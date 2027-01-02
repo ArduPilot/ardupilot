@@ -374,6 +374,7 @@ public:
         AP_Float noise_horizontal; // horizontal noise radius in meters
         AP_Vector3f vel_glitch; // glitch offsets in NED velocity (m/s)
         AP_Int8 ubx_model; // see enum SITL::GPS_UBlox::Model
+        AP_Float undulation; // height of mean sea level above the WGS84 ellipsoid (m)
     };
     GPSParms gps[AP_SIM_MAX_GPS_SENSORS];
 
@@ -400,6 +401,22 @@ public:
     };
     ViconParms vicon;
 #endif  // AP_SIM_VICON_ENABLED
+
+#if AP_SIM_BEACON_MAVLINK_ENABLED
+    class BeaconMAVLinkParms {
+    public:
+        BeaconMAVLinkParms(void) {
+            AP_Param::setup_object_defaults(this, var_info);
+        }
+        static const struct AP_Param::GroupInfo var_info[];
+
+        AP_Float spread;    // north and east distance of the beacons from home (m)
+        AP_Float noise;     // 1-sigma range noise (m)
+        AP_Float rate_hz;   // rate at which each beacon range is sent (Hz)
+        AP_Int8 alt_type;   // reported beacon altitude frame, see RANGING_BEACON_ALT_TYPE
+    };
+    BeaconMAVLinkParms bcn_mavlink;
+#endif  // AP_SIM_BEACON_MAVLINK_ENABLED
 
     // physics model parameters
     class ModelParm {

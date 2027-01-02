@@ -34,13 +34,17 @@ public:
     // update
     virtual void update() = 0;
 
+    // handle mavlink message
+    virtual void handle_msg(const struct __mavlink_message &msg) {}
+
     // set vehicle position
     // pos should be in meters in NED frame from the beacon's local origin
     // accuracy_estimate is also in meters
     void set_vehicle_position(const Vector3f& pos, float accuracy_estimate);
 
     // set individual beacon distance from vehicle in meters in NED frame
-    void set_beacon_distance(uint8_t beacon_instance, float distance);
+    // accuracy is the 1-sigma accuracy of the distance in meters, zero if unknown
+    void set_beacon_distance(uint8_t beacon_instance, float distance, float accuracy = 0.0f);
 
     // set beacon's position
     // pos should be in meters in NED from the beacon's local origin
@@ -49,6 +53,9 @@ public:
     float get_beacon_origin_lat(void) const { return _frontend.origin_lat; }
     float get_beacon_origin_lon(void) const { return _frontend.origin_lon; }
     float get_beacon_origin_alt(void) const { return _frontend.origin_alt; }
+
+    // set the beacon origin for this boot, without saving the parameters
+    void set_beacon_origin(const Location &loc);
 
 protected:
 

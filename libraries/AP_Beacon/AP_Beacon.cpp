@@ -21,6 +21,7 @@
 #include "AP_Beacon_Pozyx.h"
 #include "AP_Beacon_Marvelmind.h"
 #include "AP_Beacon_Nooploop.h"
+#include "AP_Beacon_MAVLink.h"
 #include "AP_Beacon_SITL.h"
 
 #include <AP_Common/Location.h>
@@ -38,7 +39,7 @@ const AP_Param::GroupInfo AP_Beacon::var_info[] = {
     // @Param: _TYPE
     // @DisplayName: Beacon based position estimation device type
     // @Description: What type of beacon based position estimation device is connected
-    // @Values: 0:None,1:Pozyx,2:Marvelmind,3:Nooploop,10:SITL
+    // @Values: 0:None,1:Pozyx,2:Marvelmind,3:Nooploop,4:MAVLink,10:SITL
     // @User: Advanced
     AP_GROUPINFO_FLAGS("_TYPE",    0, AP_Beacon, _type, 0, AP_PARAM_FLAG_ENABLE),
 
@@ -111,6 +112,11 @@ void AP_Beacon::init(void)
     case Type::Nooploop:
         _driver = NEW_NOTHROW AP_Beacon_Nooploop(*this);
         break;
+#if AP_BEACON_MAVLINK_ENABLED
+    case Type::MAVLink:
+        _driver = NEW_NOTHROW AP_Beacon_MAVLink(*this);
+        break;
+#endif
 #if AP_BEACON_SITL_ENABLED
     case Type::SITL:
         _driver = NEW_NOTHROW AP_Beacon_SITL(*this);
@@ -146,6 +152,15 @@ void AP_Beacon::update(void)
 
     // update boundary for fence
     update_boundary_points();
+}
+
+// handle mavlink message
+void AP_Beacon::handle_msg(const mavlink_message_t &msg)
+{
+    if (!device_ready()) {
+        return;
+    }
+    _driver->handle_msg(msg);
 }
 
 // return origin of position estimate system
@@ -233,6 +248,15 @@ float AP_Beacon::beacon_distance(uint8_t beacon_instance) const
         return 0.0f;
     }
     return beacon_state[beacon_instance].distance;
+}
+
+// return 1-sigma accuracy of the distance to beacon in meters, zero if unknown
+float AP_Beacon::beacon_distance_accuracy(uint8_t beacon_instance) const
+{
+    if (beacon_instance >= num_beacons || !beacon_state[beacon_instance].healthy) {
+        return 0.0f;
+    }
+    return beacon_state[beacon_instance].distance_accuracy;
 }
 
 // return beacon position in meters

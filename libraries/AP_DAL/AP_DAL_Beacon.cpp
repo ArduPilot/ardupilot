@@ -27,6 +27,7 @@ void AP_DAL_Beacon::start_frame()
         Location loc;
         _RBCH.get_origin_returncode = bcon->get_origin(loc);
         _RBCH.enabled = bcon->enabled();
+        _RBCH.count = bcon->count();
         _RBCH.origin_lat = loc.lat;
         _RBCH.origin_lng = loc.lng;
         _RBCH.origin_alt = loc.alt;
@@ -42,6 +43,7 @@ void AP_DAL_Beacon::start_frame()
         RBCI.last_update_ms = bcon->beacon_last_update_ms(i);
         RBCI.position = bcon->beacon_position(i);
         RBCI.distance = bcon->beacon_distance(i);
+        RBCI.distance_accuracy = bcon->beacon_distance_accuracy(i);
         RBCI.healthy = bcon->beacon_healthy(i);
 
         WRITE_REPLAY_BLOCK_IFCHANGED(RBCI, RBCI, old_RBCI);
