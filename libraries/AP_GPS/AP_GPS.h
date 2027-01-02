@@ -541,6 +541,10 @@ public:
         return time_epoch_usec(primary_instance);
     }
 
+    // get UTC from GPS time, leaving utc_usec unchanged and returning false if the
+    // GPS has not had a fix for two minutes, as it then drifts from GPS time
+    bool get_utc_usec(uint64_t &utc_usec) const;
+
     uint64_t last_message_epoch_usec(uint8_t instance) const;
     uint64_t last_message_epoch_usec() const {
         return last_message_epoch_usec(primary_instance);

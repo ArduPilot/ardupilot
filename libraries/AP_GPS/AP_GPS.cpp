@@ -486,6 +486,26 @@ uint64_t AP_GPS::time_epoch_usec(uint8_t instance) const
     }
 }
 
+// GPS time is used for this long after the last fix
+#define GPS_UTC_HOLD_MS 120000U
+
+/**
+   get UTC from GPS time, for two minutes after the last fix
+ */
+bool AP_GPS::get_utc_usec(uint64_t &utc_usec) const
+{
+    const uint32_t fix_ms = last_fix_time_ms();
+    if ((fix_ms == 0) || ((AP_HAL::millis() - fix_ms) > GPS_UTC_HOLD_MS)) {
+        return false;
+    }
+    const uint64_t time_usec = time_epoch_usec();
+    if (time_usec == 0) {
+        return false;
+    }
+    utc_usec = time_usec;
+    return true;
+}
+
 /**
    calculate last message time since the unix epoch in microseconds
  */
