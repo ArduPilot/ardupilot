@@ -40,7 +40,7 @@ using namespace HALSITL;
  */
 void SITL_State::_sitl_setup()
 {
-#if !defined(__CYGWIN__) && !defined(__CYGWIN64__)
+#if !defined(__CYGWIN__) && !defined(__CYGWIN64__) && !defined(__EMSCRIPTEN__)
     _parent_pid = getppid();
 #endif
 
@@ -101,9 +101,11 @@ void SITL_State::_fdm_input_step(void)
     _fdm_input_local();
 
     /* make sure we die if our parent dies */
+#if !defined(__EMSCRIPTEN__) // No parent process for Emscripten
     if (kill(_parent_pid, 0) != 0) {
         exit(1);
     }
+#endif
 
     if (_scheduler->interrupts_are_blocked() || _sitl == nullptr) {
         return;
@@ -621,15 +623,6 @@ void SITL_State::handle_periph_ack(const struct sitl_mcast_ack &ack, ssize_t len
     }
     periph->last_ack_us = ack.timestamp_us;
     periph->last_heard_ms = wall_millis();
-}
-
-// wall-clock milliseconds; the simulation clock must not be used for
-// the lockstep eviction timeout as it is frozen while we wait
-uint64_t SITL_State::wall_millis(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return uint64_t(ts.tv_sec) * 1000ULL + ts.tv_nsec / 1000000ULL;
 }
 
 /*

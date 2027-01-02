@@ -129,6 +129,7 @@ bool AC_WPNav_OA::update_wpnav()
             _destination_oabak_ned_m = _destination_ned_m;
             _is_terrain_alt_oabak = _is_terrain_alt;
             _next_destination_oabak_ned_m = _next_destination_ned_m;
+            _next_arc_oabak_rad = _next_arc_rad;
         }
 
         // Convert backup path state to global Location objects for planner input
@@ -165,7 +166,7 @@ bool AC_WPNav_OA::update_wpnav()
                 if (dest_to_next_dest_clear && (oa_ptr->get_options() & AP_OAPathPlanner::OA_OPTION_FAST_WAYPOINTS)) {
                     // set next destination if non-zero
                     if (!_next_destination_oabak_ned_m.is_zero()) {
-                        set_wp_destination_next_NED_m(_next_destination_oabak_ned_m);
+                        set_wp_destination_next_NED_m(_next_destination_oabak_ned_m, _is_terrain_alt_oabak, _next_arc_oabak_rad);
                     }
                 }
                 _oa_state = oa_retstate;

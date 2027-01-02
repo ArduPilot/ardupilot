@@ -112,7 +112,7 @@ void Sub::failsafe_ekf_check()
     Vector3f magVar;
     float compass_variance;
     float vel_variance;
-    ahrs.get_variances(vel_variance, posVar, hgtVar, magVar, tasVar);
+    ahrs.get_variances_for_configured_backend(vel_variance, posVar, hgtVar, magVar, tasVar);
     compass_variance = magVar.length();
 
     if (compass_variance < g.fs_ekf_thresh && vel_variance < g.fs_ekf_thresh) {
@@ -185,6 +185,12 @@ void Sub::failsafe_pilot_input_check()
     }
 
     failsafe.pilot_input = true;
+
+    // last_pilot_input_ms stays zero until pilot input is first
+    // received; there is no manual control to lose before then
+    if (failsafe.last_pilot_input_ms == 0) {
+        return;
+    }
 
     LOGGER_WRITE_ERROR(LogErrorSubsystem::PILOT_INPUT, LogErrorCode::FAILSAFE_OCCURRED);
     gcs().send_text(MAV_SEVERITY_CRITICAL, "Lost manual control");

@@ -111,7 +111,7 @@ void VectorNav::send_imu_packet(void)
     pkt.timeStartup = AP_HAL::micros() * 1e3;
     
     
-    const float gyro_noise = 0.05;
+    const auto gyro_noise = 0.05;
 
     pkt.gyro[0] = radians(fdm.rollRate + rand_float() * gyro_noise);
     pkt.gyro[1] = radians(fdm.pitchRate + rand_float() * gyro_noise);

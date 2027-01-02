@@ -226,7 +226,7 @@ public:
         float p3;
     };
 
-#if AP_SCRIPTING_ENABLED
+#if AP_EXTERNAL_BINDING_ENABLED
     // Scripting NAV command old version of storage format
     struct PACKED nav_script_time_Command_tag0 {
         uint8_t command;
@@ -298,11 +298,14 @@ public:
     // MAV_CMD_VIDEO_START_CAPTURE support
     struct PACKED video_start_capture_Command {
         uint8_t video_stream_id;
+        uint8_t camera_id;
+        float status_frequency;
     };
 
     // MAV_CMD_VIDEO_STOP_CAPTURE support
     struct PACKED video_stop_capture_Command {
         uint8_t video_stream_id;
+        uint8_t camera_id;
     };
 
 #if AP_MISSION_MAV_CMD_DO_SET_ROI_WPNEXT_OFFSET_ENABLED
@@ -385,7 +388,7 @@ public:
         // do scripting
         scripting_Command scripting;
 
-#if AP_SCRIPTING_ENABLED
+#if AP_EXTERNAL_BINDING_ENABLED
         // nav scripting
         nav_script_time_Command nav_script_time;
 #endif
@@ -626,6 +629,14 @@ public:
         return _prev_nav_cmd_index;
     }
 
+    /// nav_cmd_follows_prev - true if the current nav command was started because the previous
+    ///     nav command completed or was skipped.  False if it was started from outside the sequence:
+    ///     mission start, resume, set_current_cmd or a restart of the current command
+    bool nav_cmd_follows_prev() const
+    {
+        return _flags.nav_cmd_follows_prev;
+    }
+
     /// get_prev_nav_cmd_with_wp_index - returns the previous "navigation" commands index that contains a waypoint (i.e. position in the mission command list)
     ///     if there was no previous nav command it returns AP_MISSION_CMD_INDEX_NONE
     ///     we do not return the entire command to save on RAM
@@ -707,12 +718,13 @@ public:
     bool jump_to_abort_landing_sequence(const Location &current_loc);
 
     // Scripting helpers for the above functions to fill in the location
-#if AP_SCRIPTING_ENABLED
+#if AP_EXTERNAL_BINDING_ENABLED
     bool jump_to_landing_sequence(void);
     bool jump_to_abort_landing_sequence(void);
 #endif
 
-    // find the closest point on the mission after a DO_RETURN_PATH_START and before DO_LAND_START or landing
+    // join the mission at the closest point after a DO_RETURN_PATH_START and before DO_LAND_START or landing
+    // if that point is part way along a leg the vehicle flies to it and then follows the leg
     bool jump_to_closest_mission_leg(const Location &current_loc);
 
     // check which is the shortest route to landing an RTL via a DO_LAND_START or continuing on the current mission plan
@@ -824,6 +836,15 @@ private:
 
     static bool stored_in_location(uint16_t id);
 
+    // record of how many times a do-jump command has been run. The mission keeps one set of these
+    // in _jump_tracking; look-aheads scan on a copy so the running mission is unaffected
+    struct jump_tracking_struct {
+        uint16_t index;                 // index of do-jump commands in mission
+        int16_t num_times_run;          // number of times this jump command has been run
+    };
+    // a full set of jump counters: the live set is _jump_tracking, look-aheads scan on a private copy
+    typedef jump_tracking_struct jump_tracking_array_t[AP_MISSION_MAX_NUM_DO_JUMP_COMMANDS];
+
     struct {
         uint16_t age;   // a value of 0 means we have never seen a tag. Once a tag is seen, age will increment every time the mission index changes.
         uint16_t tag;   // most recent tag that was successfully jumped to. Only valid if age > 0
@@ -832,11 +853,13 @@ private:
     struct Mission_Flags {
         mission_state state;
         bool nav_cmd_loaded;         // true if a "navigation" command has been loaded into _nav_cmd
+        bool nav_cmd_follows_prev;   // true if _nav_cmd was started because the previous nav command completed or was skipped
         bool do_cmd_loaded;          // true if a "do"/"conditional" command has been loaded into _do_cmd
         bool do_cmd_all_done;        // true if all "do"/"conditional" commands have been completed (stops unnecessary searching through eeprom for do commands)
         bool in_landing_sequence;   // true if the mission has jumped to a landing
         bool resuming_mission;      // true if the mission is resuming and set false once the aircraft attains the interrupted WP
         bool in_return_path;        // true if the mission has passed a DO_RETURN_PATH_START waypoint either in the course of the mission or via a `jump_to_closest_mission_leg` call
+        bool rejoining_return_path; // true while the current nav command is _rejoin.cmd, the virtual wp where the vehicle rejoins a return path leg
     } _flags;
 
     // mission WP resume history
@@ -869,16 +892,23 @@ private:
     ///     returns true if successfully advanced (can it ever be unsuccessful?)
     void advance_current_do_cmd();
 
-    /// get_next_cmd - gets next command found at or after start_index
+    /// get_next_cmd - gets next command found at or after scan_index
     ///     returns true if found, false if not found (i.e. mission complete)
     ///     accounts for do_jump commands
-    ///     increment_jump_num_times_if_found should be set to true if advancing the active navigation command
-    bool get_next_cmd(uint16_t start_index, Mission_Command& cmd, bool increment_jump_num_times_if_found, bool send_gcs_msg = true);
+    ///     scan_index is the caller's position in the mission, and is advanced by this function to
+    ///     the command the scan should resume from, so that a scan continued through this function
+    ///     follows jumps the same way the running mission does; unspecified on failure
+    ///     jump_state holds the jump counters the scan resolves jumps against: pass _jump_tracking to
+    ///     act on the running mission, or a private copy to look ahead without disturbing it.
+    ///     A look-ahead on a private cursor is not taking the jumps it follows, so it does not
+    ///     report them to the GCS either
+    bool get_next_cmd(uint16_t &scan_index, Mission_Command& cmd, jump_tracking_array_t &jump_state);
 
     /// get_next_do_cmd - gets next "do" or "conditional" command after start_index
     ///     returns true if found, false if not found
     ///     stops and returns false if it hits another navigation command before it finds the first do or conditional command
-    ///     accounts for do_jump commands but never increments the jump's num_times_run (get_next_nav_cmd is responsible for this)
+    ///     accounts for do_jump commands, following them on a private copy of the jump counters so the running
+    ///     mission's num_times_run is never changed (advance_current_nav_cmd is responsible for that)
     bool get_next_do_cmd(uint16_t start_index, Mission_Command& cmd);
 
     ///
@@ -889,10 +919,13 @@ private:
 
     /// get_jump_times_run - returns number of times the jump command has been run
     ///     return is signed to be consistent with do-jump cmd's repeat count which can be -1 (to signify to repeat forever)
-    int16_t get_jump_times_run(const Mission_Command& cmd);
+    ///     jump_state holds the counters to read: _jump_tracking for the running mission, or a private copy
+    int16_t get_jump_times_run(const Mission_Command& cmd, jump_tracking_array_t &jump_state);
 
     /// increment_jump_times_run - increments the recorded number of times the jump command has been run
-    void increment_jump_times_run(Mission_Command& cmd, bool send_gcs_msg = true);
+    ///     jump_state holds the counters to advance: _jump_tracking for the running mission, or a private copy.
+    ///     The jump is reported to the GCS only when the live counters are the ones being advanced
+    void increment_jump_times_run(Mission_Command& cmd, jump_tracking_array_t &jump_state);
 
     /// check_eeprom_version - checks version of missions stored in eeprom matches this library
     /// command list will be cleared if they do not match
@@ -906,7 +939,14 @@ private:
 
     // Approximate the distance traveled to return to the mission path. DO_JUMP commands are observed in look forward.
     // Stop searching once reaching a landing or do-land-start
-    bool distance_to_mission_leg(uint16_t index, uint16_t &search_remaining, float &rejoin_distance, uint16_t &rejoin_index, const Location& current_loc);
+    // If the closest point is part way along a leg, rejoin_leg_start_index is the index of the leg's first wp and rejoin_loc is the point, otherwise rejoin_leg_start_index is AP_MISSION_CMD_INDEX_NONE
+    bool distance_to_mission_leg(uint16_t index, uint16_t &search_remaining, float &rejoin_distance, uint16_t &rejoin_index, uint16_t &rejoin_leg_start_index, Location &rejoin_loc, const Location& current_loc);
+
+    // calculate the point the given proportion along the leg from start to end, returns false if the leg can not be rejoined part way
+    bool calc_rejoin_loc(const Location &start, const Mission_Command &end, const Vector3f &leg, float proportion, Location &rejoin_loc) const;
+
+    // start the mission from a virtual wp at rejoin_loc on the leg from leg_start_index to leg_end_index
+    bool start_return_path_rejoin(uint16_t leg_start_index, uint16_t leg_end_index, const Location &rejoin_loc);
 
     // calculate the location of a resume cmd wp
     bool calc_rewind_pos(Mission_Command& rewind_cmd);
@@ -919,6 +959,10 @@ private:
     /// sanity checks that the masked fields are not NaN's or infinite
     static MAV_MISSION_RESULT sanity_check_params(const mavlink_mission_item_int_t& packet);
 
+    /// get_next_nav_cmd, following jumps on the supplied jump_state instead of a fresh private copy
+    ///     jump_state is left advanced, so chained look-aheads can share one copy
+    bool get_next_nav_cmd(uint16_t start_index, Mission_Command& cmd, jump_tracking_array_t &jump_state);
+
     /// check if the next nav command is a takeoff, skipping delays
     bool is_takeoff_next(uint16_t start_index);
 
@@ -929,7 +973,7 @@ private:
 
     // parameters
     AP_Int16                _cmd_total;  // total number of commands in the mission
-    AP_Int16                _options;    // bitmask options for missions, currently for mission clearing on reboot but can be expanded as required
+    AP_UInt16               _options;    // bitmask options for missions, currently for mission clearing on reboot but can be expanded as required
     AP_Int8                 _restart;   // controls mission starting point when entering Auto mode (either restart from beginning of mission or resume from last command run)
 
     // internal variables
@@ -938,16 +982,19 @@ private:
     struct Mission_Command  _nav_cmd;   // current "navigation" command.  It's position in the command list is held in _nav_cmd.index
     struct Mission_Command  _do_cmd;    // current "do" command.  It's position in the command list is held in _do_cmd.index
     struct Mission_Command  _resume_cmd;  // virtual wp command that is used to resume mission if the mission needs to be rewound on resume.
+    // return path rejoin, valid while _flags.rejoining_return_path is set
+    struct {
+        Mission_Command cmd;        // virtual wp command at the point where the vehicle rejoins a return path leg
+        uint16_t leg_end_index;     // leg end to continue to if the mission changes during the rejoin
+        uint32_t change_time_ms;    // mission change time when the rejoin point was calculated
+    } _rejoin;
     uint16_t                _prev_nav_cmd_id;       // id of the previous "navigation" command. (WAYPOINT, LOITER_TO_ALT, ect etc)
     uint16_t                _prev_nav_cmd_index;    // index of the previous "navigation" command.  Rarely used which is why we don't store the whole command
     uint16_t                _prev_nav_cmd_wp_index; // index of the previous "navigation" command that contains a waypoint.  Rarely used which is why we don't store the whole command
     Location         _exit_position;  // the position in the mission that the mission was exited
 
     // jump related variables
-    struct jump_tracking_struct {
-        uint16_t index;                 // index of do-jump commands in mission
-        int16_t num_times_run;          // number of times this jump command has been run
-    } _jump_tracking[AP_MISSION_MAX_NUM_DO_JUMP_COMMANDS];
+    jump_tracking_array_t   _jump_tracking;
 
     // last time that mission changed
     uint32_t _last_change_time_ms;
@@ -980,6 +1027,7 @@ private:
     bool start_command_do_sprayer(const AP_Mission::Mission_Command& cmd);
     bool start_command_do_scripting(const AP_Mission::Mission_Command& cmd);
     bool start_command_do_gimbal_manager_pitchyaw(const AP_Mission::Mission_Command& cmd);
+    bool start_command_do_set_roi(const AP_Mission::Mission_Command &cmd);
     bool start_command_fence(const AP_Mission::Mission_Command& cmd);
 #if AP_MISSION_MAV_CMD_DO_SET_ROI_WPNEXT_OFFSET_ENABLED
     bool start_command_do_set_roi_wpnext_offset(const AP_Mission::Mission_Command& cmd);

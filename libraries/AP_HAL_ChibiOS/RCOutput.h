@@ -48,6 +48,12 @@ typedef uint64_t rcout_timer_t;
 
 #define RCOU_DSHOT_TIMING_DEBUG 0
 
+// DShot sends lock a DMA channel through Shared_DMA. Set to 0 where DShot is
+// sent without DMA, which leaves nothing to lock
+#ifndef AP_HAL_SHARED_DMA_FOR_DSHOT_ENABLED
+#define AP_HAL_SHARED_DMA_FOR_DSHOT_ENABLED AP_HAL_SHARED_DMA_ENABLED
+#endif
+
 class ChibiOS::RCOutput : public AP_HAL::RCOutput
 #ifdef HAL_WITH_BIDIR_DSHOT
   , AP_ESC_Telem_Backend
@@ -92,6 +98,9 @@ public:
     void     cork(void) override;
     void     push(void) override;
 
+    // prepare the backend for reboot; there's no way back from this
+    void     prepare_for_reboot(void) override;
+
     /*
       force the safety switch on, disabling PWM output from the IO board
      */
@@ -112,6 +121,7 @@ public:
     /*
       timer push (for oneshot min rate)
      */
+    using AP_HAL::RCOutput::timer_tick;
     void timer_tick(rcout_timer_t cycle_start_us, rcout_timer_t timeout_period_us);
 
     /*
@@ -286,6 +296,8 @@ public:
       trigger send of serial LED data
      */
     bool serial_led_send(const uint16_t chan) override;
+#else
+    using AP_HAL::RCOutput::serial_led_send;
 #endif
     /*
       rcout thread
@@ -622,6 +634,13 @@ private:
     }
 #endif // HAL_DSHOT_ENABLED
     bool corked;
+
+    // while set, no actuator value may reach a timer, from any thread.
+    // Set by prepare_for_reboot() and never cleared: the reset does
+    // that, along with the rest of RAM.  Serial LED output is not
+    // covered, deliberately: it drives no actuator.
+    bool outputs_frozen;
+
     // mask of channels that are running in high speed
     uint32_t fast_channel_mask;
     uint32_t io_fast_channel_mask;
@@ -782,7 +801,7 @@ private:
 };
 
 #if RCOU_DSHOT_TIMING_DEBUG
-#define TOGGLE_PIN_DEBUG(pin) do { palToggleLine(HAL_GPIO_LINE_GPIO ## pin); } while (0)
+#define TOGGLE_PIN_DEBUG(pin) do { stm32_toggle_line(HAL_GPIO_LINE_GPIO ## pin); } while (0)
 #else
 #define TOGGLE_PIN_DEBUG(pin) do {} while (0)
 #endif

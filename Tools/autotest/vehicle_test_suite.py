@@ -13,6 +13,7 @@ import enum
 import errno
 import fnmatch
 import glob
+import html
 import importlib.util
 import io
 import math
@@ -26,6 +27,7 @@ import shutil
 import signal
 import socket
 import struct
+import subprocess
 import sys
 import tempfile
 import threading
@@ -33,6 +35,7 @@ import time
 import traceback
 import zlib
 
+from contextlib import contextmanager
 from datetime import datetime
 from inspect import currentframe
 from inspect import getframeinfo
@@ -61,6 +64,7 @@ from pymavlink.mavftp import MAX_Payload as FTP_MAX_PAYLOAD
 from pymavlink.mavftp_op import FTP_OP
 from pymavlink.rotmat import Vector3
 
+from pysim import json_physics
 from pysim import util
 from pysim import vehicleinfo
 
@@ -346,7 +350,7 @@ class Context(object):
         self.original_heartbeat_interval_ms = None
         self.installed_scripts = []
         self.installed_modules = []
-        self.overridden_message_rates = {}
+        self.overridden_message_intervals = {}
         self.raising_debug_trap_on_exceptions = False
         # self.speedup value to restore on context_pop(); set by the
         # first context_set_speedup() call in this context (None means
@@ -386,6 +390,10 @@ class TeeBoth(object):
         self.file = None
 
     def write(self, data):
+        if self.file is None:
+            # see flush()
+            self.stdout.write(data)
+            return
         if isinstance(data, bytes):
             data = data.decode('ascii')
         self.file.write(data)
@@ -393,6 +401,14 @@ class TeeBoth(object):
             self.stdout.write(data)
 
     def flush(self):
+        # close() sets self.file to None, but anything still holding a
+        # reference to us keeps calling these.  logging.shutdown() does,
+        # at interpreter exit: without this guard a run which passed
+        # every test raises AttributeError on the way out, exits 1, and
+        # loses the "FAILED n tests" summary line it was about to be
+        # judged on.
+        if self.file is None:
+            return
         self.file.flush()
 
 
@@ -492,6 +508,327 @@ class Telem(object):
             if not self.connect():
                 return
         return self.update_read()
+
+
+class SimulatedVTX(Telem):
+    """A VTX on one of SITL's serial ports. It answers from its own thread,
+    as a VTX's replies are due within a fraction of a second, and records
+    the commands it is sent."""
+
+    def __init__(self, destination_address, behaviour=()):
+        # its messages are printed, as the connection to the vehicle belongs
+        # to another thread
+        super().__init__(destination_address, verbose=True)
+        self.lock = threading.Lock()
+        self.behaviour = set(behaviour)
+        self.commands = []
+        # how long replies take, and the ones not sent yet
+        self.reply_delay = 0
+        self.replies = []
+        self.failure = None
+        self.running = True
+        self.thread = threading.Thread(target=self.run, daemon=True)
+        self.thread.start()
+
+    def progress_tag(self):
+        return "VTX"
+
+    def run(self):
+        try:
+            while self.running:
+                self.update()
+                time.sleep(0.002)
+        except Exception as e:  # noqa: BLE001
+            # for close(), as a VTX that is sent nothing looks much the same
+            self.failure = e
+        finally:
+            # closed from this thread, which may have been connecting when
+            # close() was called
+            if self.port is not None:
+                self.port.close()
+
+    def close(self):
+        self.running = False
+        # until it has gone: its messages after a reboot has started can
+        # stop the reconnection to the vehicle
+        self.thread.join()
+        if self.failure is not None:
+            raise self.failure
+
+    def set_behaviour(self, *names):
+        """how the VTX misbehaves, see the subclasses. No names is a VTX
+        that does as it is asked"""
+        with self.lock:
+            self.behaviour = set(names)
+
+    def record(self, name, value):
+        self.commands.append((time.time(), name, value))
+
+    def count(self, name, since=0, value=None):
+        """commands of this name received, optionally since a wallclock time
+        and with this value"""
+        with self.lock:
+            return len([c for c in self.commands
+                        if c[1] == name and c[0] >= since and value in (None, c[2])])
+
+    def send_reply(self, frame):
+        if "mute" not in self.behaviour:
+            self.replies.append((time.time() + self.reply_delay, frame))
+
+    def update_read(self):
+        self.buffer += self.do_read()
+        with self.lock:
+            self.parse_buffer()
+            while self.replies and self.replies[0][0] <= time.time():
+                self.do_write(self.replies.pop(0)[1])
+
+
+class SmartAudioVTX(SimulatedVTX):
+    """A SmartAudio 2.0 VTX. Behaviours: silent (answers nothing), mute
+    (takes what it is sent, but answers nothing),
+    refuse_freq, refuse_channel and refuse_power (answers, but stays as it is),
+    corrupt (answers with a bad checksum), no_settings (answers
+    everything but a request for its settings), refuse_mode (answers, but
+    stays in or out of pit mode), same_channel (ignores the channel it had
+    before it was set with a frequency), locked (stays where it is until
+    unlocked is set, as the button on a VTX does), refuse_unlock (answers,
+    but stays locked) and refuse_pitmode (as refuse_mode, but unlocks)."""
+
+    # the settings reply's command for SmartAudio 2.0
+    SETTINGS_REPLY = 0x09
+    # 25mW
+    INITIAL_POWER = 0
+
+    CMD_GET_SETTINGS = 0x03
+    CMD_SET_POWER = 0x05
+    CMD_SET_CHANNEL = 0x07
+    CMD_SET_FREQUENCY = 0x09
+    CMD_SET_MODE = 0x0B
+    NAMES = {
+        CMD_GET_SETTINGS: "GET_SETTINGS",
+        CMD_SET_POWER: "SET_POWER",
+        CMD_SET_CHANNEL: "SET_CHANNEL",
+        CMD_SET_FREQUENCY: "SET_FREQUENCY",
+        CMD_SET_MODE: "SET_MODE",
+    }
+    # the frequencies a VTX's own channel indices select
+    BANDS = [
+        [5865, 5845, 5825, 5805, 5785, 5765, 5745, 5725],
+        [5733, 5752, 5771, 5790, 5809, 5828, 5847, 5866],
+        [5705, 5685, 5665, 5645, 5885, 5905, 5925, 5945],
+        [5740, 5760, 5780, 5800, 5820, 5840, 5860, 5880],
+        [5658, 5695, 5732, 5769, 5806, 5843, 5880, 5917],
+    ]
+
+    def __init__(self, destination_address, **kwargs):
+        self.frequency = 5732
+        # the frequency it was last set to as a frequency, which is the one
+        # its settings give while it is on a channel
+        self.user_frequency = 5600
+        self.channel = 4 * 8 + 2
+        self.power = self.INITIAL_POWER
+        # bit 0 is set while the VTX is on a user frequency
+        self.mode = 0
+        self.unlocked = False
+        super().__init__(destination_address, **kwargs)
+
+    @staticmethod
+    def crc8(data):
+        crc = 0
+        for b in data:
+            crc ^= b
+            for _ in range(8):
+                crc = ((crc << 1) ^ 0xD5) & 0xFF if crc & 0x80 else (crc << 1) & 0xFF
+        return crc
+
+    def reply(self, command, payload):
+        body = bytes([command, len(payload) + 1]) + bytes(payload)
+        crc = self.crc8(body)
+        if "corrupt" in self.behaviour:
+            crc ^= 0x5A
+        self.send_reply(bytes([0xAA, 0x55]) + body + bytes([crc]))
+
+    def parse_buffer(self):
+        while True:
+            start = self.buffer.find(b"\xAA\x55")
+            if start < 0:
+                self.buffer = self.buffer[-1:]
+                return
+            if len(self.buffer) < start + 4:
+                return
+            command = self.buffer[start + 2]
+            end = start + 4 + self.buffer[start + 3] + 1
+            if len(self.buffer) < end:
+                return
+            frame = self.buffer[start:end]
+            self.buffer = self.buffer[end:]
+            if self.crc8(frame[:-1]) == frame[-1]:
+                self.handle(command, frame[4:-1])
+
+    def settings(self):
+        # bit 4 is set once the VTX is unlocked
+        mode = self.mode | (0x10 if self.unlocked else 0)
+        frequency = self.frequency if self.mode & 0x01 else self.user_frequency
+        return [self.channel, self.power, mode, frequency >> 8, frequency & 0xFF]
+
+    def set_power(self, value):
+        """takes a power command's value and returns the value for its reply"""
+        if "refuse_power" not in self.behaviour:
+            self.power = value
+        return self.power
+
+    def handle(self, command, payload):
+        value = int.from_bytes(payload, "big") if payload else None
+        self.record(self.NAMES.get(command, hex(command)), value)
+        if "silent" in self.behaviour:
+            return
+        locked = "locked" in self.behaviour and not self.unlocked
+        if command == self.CMD_GET_SETTINGS:
+            if "no_settings" not in self.behaviour:
+                self.reply(self.SETTINGS_REPLY, self.settings())
+        elif command == self.CMD_SET_POWER:
+            self.reply(0x02, [self.set_power(payload[0]), 0x01])
+        elif command == self.CMD_SET_CHANNEL:
+            same = "same_channel" in self.behaviour and self.channel == payload[0]
+            if "refuse_channel" not in self.behaviour and not locked and not same:
+                self.channel = payload[0]
+                self.mode &= ~0x01
+                if self.channel < 40:
+                    self.frequency = self.BANDS[self.channel // 8][self.channel % 8]
+            self.reply(0x03, [self.channel, 0x01])
+        elif command == self.CMD_SET_FREQUENCY:
+            if "refuse_freq" not in self.behaviour and not locked and not value & 0xC000:
+                self.frequency = value
+                self.user_frequency = value
+                self.mode |= 0x01
+            self.reply(0x04, [self.frequency >> 8, self.frequency & 0xFF, 0x01])
+        elif command == self.CMD_SET_MODE:
+            # bit 0 puts the VTX in pit mode and bit 2 takes it out, which
+            # its settings give as bit 1
+            # bit 3 unlocks the VTX and without it the VTX is locked
+            if "refuse_unlock" not in self.behaviour and "refuse_mode" not in self.behaviour:
+                self.unlocked = bool(payload[0] & 0x08)
+            if "refuse_mode" in self.behaviour or "refuse_pitmode" in self.behaviour:
+                pass
+            elif payload[0] & 0x01:
+                self.mode |= 0x02
+            elif payload[0] & 0x04:
+                self.mode &= ~0x02
+            self.reply(0x05, [payload[0], 0x01])
+
+
+class SmartAudio1VTX(SmartAudioVTX):
+    """A SmartAudio 1.0 VTX, whose powers are values for its DAC: 7, 16, 25
+    and 40 for 25, 200, 500 and 800mW"""
+
+    SETTINGS_REPLY = 0x01
+    INITIAL_POWER = 7
+
+
+class SmartAudio21VTX(SmartAudioVTX):
+    """A SmartAudio 2.1 VTX, as TBS's newer VTXs are: it is given its power
+    in dBm and lists the levels it has in its settings reply."""
+
+    SETTINGS_REPLY = 0x11
+    # 0, 25, 100 and 400mW
+    POWER_LEVELS_DBM = [0, 14, 20, 26]
+
+    def __init__(self, destination_address, **kwargs):
+        self.power_dbm = 14
+        super().__init__(destination_address, **kwargs)
+
+    def settings(self):
+        return (super().settings() +
+                [self.power_dbm, len(self.POWER_LEVELS_DBM) - 1] + self.POWER_LEVELS_DBM)
+
+    def set_power(self, value):
+        dbm = value & 0x7F
+        if value & 0x80 and dbm in self.POWER_LEVELS_DBM:
+            self.power_dbm = dbm
+        return self.power_dbm
+
+
+class TrampVTX(SimulatedVTX):
+    """An IRC Tramp VTX. Behaviours: silent (answers nothing), mute (takes
+    what it is sent, but answers nothing), garble (takes what it is sent, but
+    its answers arrive as they do at the wrong baud rate), echo (returns
+    what it is sent, as a link wired without half duplex does), refuse_freq,
+    refuse_power and refuse_pit (ignores that command), and misreport_power
+    (takes the power but reports the nearest of the standard Tramp levels
+    below it, as some VTXs do)."""
+
+    STANDARD_POWERS = [25, 100, 200, 400, 600]
+
+    def __init__(self, destination_address, freq_max=6000, frequency=5732, **kwargs):
+        self.frequency = frequency
+        self.freq_max = freq_max
+        # with refuse_freq, how many more to refuse before taking one and
+        # going mute
+        self.refusals_left = None
+        self.power = 25
+        # the power it reports having been set to, if not the real one
+        self.reported_power = None
+        self.pitmode = False
+        self.race_lock = False
+        super().__init__(destination_address, **kwargs)
+
+    def reply(self, code, fields):
+        frame = bytearray(16)
+        frame[0] = 0x0F
+        frame[1] = ord(code)
+        for offset, value in fields:
+            frame[offset] = value & 0xFF
+            frame[offset + 1] = (value >> 8) & 0xFF
+        frame[14] = sum(frame[1:14]) & 0xFF
+        if "garble" in self.behaviour:
+            frame[1:] = [(b >> 1) | 0x80 for b in frame[1:]]
+        self.send_reply(bytes(frame))
+
+    def parse_buffer(self):
+        while len(self.buffer) >= 16:
+            if self.buffer[0] != 0x0F:
+                self.buffer = self.buffer[1:]
+                continue
+            frame = self.buffer[:16]
+            self.buffer = self.buffer[16:]
+            if "echo" in self.behaviour:
+                self.do_write(bytes(frame))
+            if sum(frame[1:14]) & 0xFF == frame[14] and frame[15] == 0:
+                self.handle(chr(frame[1]), frame[2] | (frame[3] << 8))
+
+    def handle(self, code, value):
+        if code in "FPIv":
+            self.record(code, value)
+        if "silent" in self.behaviour:
+            return
+        if code == 'r':
+            # frequency range and maximum power
+            self.reply('r', [(2, 5000), (4, self.freq_max), (6, 1000)])
+        elif code == 'v':
+            reported = self.power if self.reported_power is None else self.reported_power
+            self.reply('v', [(2, self.frequency), (4, reported), (6, self.pitmode << 8 | self.race_lock),
+                             (8, 0 if self.pitmode else self.power)])
+        elif code == 's':
+            self.reply('s', [(6, 40)])
+        elif code in "FP" and self.race_lock:
+            pass
+        elif code == 'F':
+            if "refuse_freq" not in self.behaviour:
+                self.frequency = value
+            elif self.refusals_left is not None:
+                self.refusals_left -= 1
+                if self.refusals_left < 0:
+                    self.refusals_left = None
+                    self.behaviour = set(["mute"])
+                    self.frequency = value
+        elif code == 'P' and "refuse_power" not in self.behaviour:
+            self.power = value
+            self.reported_power = None
+            if "misreport_power" in self.behaviour:
+                self.reported_power = max([p for p in self.STANDARD_POWERS if p <= value] or [25])
+        elif code == 'I' and "refuse_pit" not in self.behaviour:
+            # 0 puts the VTX in pit mode, 1 takes it out
+            self.pitmode = value == 0
 
 
 class IBusMessage(object):
@@ -636,6 +973,8 @@ class WaitAndMaintain(object):
         self.fn = fn
         self.fn_interval = fn_interval
         self.last_fn_run_time = 0
+        # what the loop last polled, so a timeout can say where it got to
+        self.last_current_value = None
 
     def run(self):
         self.announce_test_start()
@@ -644,6 +983,7 @@ class WaitAndMaintain(object):
         while True:
             now = self.test_suite.get_sim_time_cached()
             current_value = self.get_current_value()
+            self.last_current_value = current_value
             if now - self.last_progress_print > self.progress_print_interval:
                 self.print_progress(now, current_value)
                 self.last_progress_print = now
@@ -725,6 +1065,7 @@ class WaitAndMaintainLocation(WaitAndMaintain):
         self.height_accuracy = height_accuracy
         self.accuracy = accuracy
         self.location_source = location_source
+        self.closest_horizontal_error = None
 
     def target_alt_amsl_m(self):
         '''target altitude in metres AMSL'''
@@ -745,7 +1086,12 @@ class WaitAndMaintainLocation(WaitAndMaintain):
         return self.test_suite.get_location(self.location_source)
 
     def horizontal_error(self, value):
-        return self.test_suite.get_distance(value, self.target)
+        error = self.test_suite.get_distance(value, self.target)
+        # the closest approach says whether the vehicle was nearly there or
+        # never going to make it, which the final distance alone does not
+        if self.closest_horizontal_error is None or error < self.closest_horizontal_error:
+            self.closest_horizontal_error = error
+        return error
 
     def vertical_error(self, value):
         return math.fabs(value.get_alt_m(AltFrame.ABSOLUTE) - self.target_alt_amsl_m())
@@ -766,7 +1112,16 @@ class WaitAndMaintainLocation(WaitAndMaintain):
         return "Reached location"
 
     def timeoutexception(self):
-        return AutoTestTimeoutException("Failed to attain location")
+        where = ""
+        value = self.last_current_value
+        if value is not None:
+            where = (" (want %.7f,%.7f  got %.7f,%.7f  %.1fm away, closest %.1fm, "
+                     "accuracy %.1fm)" % (self.target.lat, self.target.lng,
+                                          value.lat, value.lng,
+                                          self.horizontal_error(value),
+                                          self.closest_horizontal_error,
+                                          self.accuracy))
+        return AutoTestTimeoutException("Failed to attain location" + where)
 
     def progress_text(self, current_value):
         if self.height_accuracy is not None:
@@ -1287,6 +1642,31 @@ class LTM(Telem):
 
 
 class CRSF(Telem):
+    # frame types, custom telemetry sub-types, addresses and the field types
+    # of the parameter menu protocol
+    FRAMETYPE_LINK_STATISTICS = 0x14
+    FRAMETYPE_RC_CHANNELS_PACKED = 0x16
+    FRAMETYPE_LINK_STATISTICS_TX = 0x1D
+    FRAMETYPE_DEVICE_PING = 0x28
+    FRAMETYPE_DEVICE_INFO = 0x29
+    FRAMETYPE_PARAMETER_ENTRY = 0x2B
+    FRAMETYPE_PARAMETER_READ = 0x2C
+    FRAMETYPE_PARAMETER_WRITE = 0x2D
+    FRAMETYPE_AP_CUSTOM_TELEM = 0x80
+    CUSTOM_TELEM_SINGLE_PACKET_PASSTHROUGH = 0xF0
+    CUSTOM_TELEM_MULTI_PACKET_PASSTHROUGH = 0xF2
+    # frames sent to the flight controller start with its address
+    ADDRESS_FLIGHT_CONTROLLER = 0xC8
+    ADDRESS_RADIO = 0xEA
+    ADDRESS_RECEIVER = 0xEC
+    FIELD_FOLDER = 11
+    FIELD_INFO = 12
+    FIELD_COMMAND = 13
+    FIELD_HIDDEN = 0x80
+    # a frame is at most 64 bytes, and its length byte counts all but the
+    # sync and length bytes
+    MAX_FRAME_LENGTH = 62
+
     def __init__(self, destination_address):
         super(CRSF, self).__init__(destination_address)
 
@@ -1303,8 +1683,101 @@ class CRSF(Telem):
     def write_data_id(self, dataid):
         self.do_write(self.data_id_map[dataid])
 
+    @staticmethod
+    def crc8_dvb_s2(data):
+        crc = 0
+        for b in data:
+            crc ^= b
+            for _ in range(8):
+                crc = ((crc << 1) ^ 0xD5) & 0xFF if crc & 0x80 else (crc << 1) & 0xFF
+        return crc
+
+    def write_frame(self, frame_type, payload):
+        '''send a frame to the flight controller'''
+        body = bytearray([frame_type]) + bytearray(payload)
+        self.do_write(bytearray([self.ADDRESS_FLIGHT_CONTROLLER, len(body) + 1]) + body +
+                      bytearray([self.crc8_dvb_s2(body)]))
+
+    def write_extended_frame(self, frame_type, destination, origin, payload):
+        '''send a frame carrying a destination and origin address'''
+        self.write_frame(frame_type, bytearray([destination, origin]) + bytearray(payload))
+
+    def write_rc_frame(self, value=992):
+        '''send 16 channels of packed 11-bit RC values'''
+        bits = 0
+        for i in range(16):
+            bits |= value << (11 * i)
+        self.write_frame(self.FRAMETYPE_RC_CHANNELS_PACKED, bits.to_bytes(22, 'little'))
+
+    def read_frames(self):
+        '''return a list of (type, payload) for the complete frames received'''
+        self.buffer += self.do_read()
+        frames = []
+        while len(self.buffer) >= 2:
+            length = self.buffer[1]
+            if length < 2 or length > self.MAX_FRAME_LENGTH:
+                self.buffer = self.buffer[1:]
+                continue
+            if len(self.buffer) < length + 2:
+                break
+            frame = self.buffer[2:length+2]
+            if self.crc8_dvb_s2(frame[:-1]) != frame[-1]:
+                self.buffer = self.buffer[1:]
+                continue
+            frames.append((frame[0], frame[1:-1]))
+            self.buffer = self.buffer[length+2:]
+        return frames
+
     def progress_tag(self):
         return "CRSF"
+
+
+class CRSFVTX(CRSF):
+    """A receiver with a CRSF VTX, which answers each command with what it is
+    then set to"""
+    ADDRESS_VTX = 0xCE
+    FRAMETYPE_VTX_TELEM = 0x10
+    FRAMETYPE_COMMAND = 0x32
+    COMMAND_VTX = 0x08
+    NAMES = {1: "CHANNEL", 2: "FREQ", 3: "POWER", 4: "PITMODE", 8: "POWER_DBM"}
+
+    def __init__(self, destination_address):
+        super().__init__(destination_address)
+        self.frequency = 5658
+        self.power_dbm = 20
+        self.pitmode = False
+        self.refuse = False
+        # not every VTX takes its power in dBm
+        self.takes_dbm = True
+        self.commands = []
+
+    def write_vtx_telem(self):
+        self.write_frame(self.FRAMETYPE_VTX_TELEM,
+                         struct.pack(">BBHB", self.ADDRESS_VTX, self.power_dbm, self.frequency, self.pitmode))
+
+    def update_vtx(self):
+        for (frame_type, payload) in self.read_frames():
+            if (frame_type != self.FRAMETYPE_COMMAND or payload[0] != self.ADDRESS_VTX or
+                    payload[2] != self.COMMAND_VTX):
+                continue
+            name = self.NAMES.get(payload[3], payload[3])
+            value = payload[4]
+            if name == "FREQ":
+                value = payload[4] << 8 | payload[5]
+            self.commands.append((name, value))
+            if not self.refuse:
+                if name == "CHANNEL":
+                    self.frequency = SmartAudioVTX.BANDS[value // 8][value % 8]
+                elif name == "FREQ":
+                    self.frequency = value
+                elif name == "POWER":
+                    # some take a level that is too high to be their highest
+                    self.power_dbm = [14, 23, 27, 29][min(value, 3)]
+                elif name == "POWER_DBM" and self.takes_dbm:
+                    self.power_dbm = value
+                elif name == "PITMODE":
+                    self.pitmode = bool(value)
+            self.write_vtx_telem()
 
 
 class DEVO(Telem):
@@ -1831,15 +2304,20 @@ class FRSkySPort(FRSky):
         # example, if you poll an unhealthy RPM sensor then we will
         # *never* get a response back.  So we must re-poll (which
         # moves onto the next sensor):
-        if now - self.poll_sent > 5:
+        # this timeout is in simulated seconds - get_time is
+        # get_sim_time_cached - while the gap between our own update()
+        # calls is wall-clock work, and five simulated seconds are 50ms
+        # of wall clock at speedup 100.  So it fires routinely when we
+        # already have our response and simply have not sent the next
+        # poll yet, which is not something to recover from: only a poll
+        # still waiting on an answer is.
+        if now - self.poll_sent > 5 and self.state == self.state_WANT_FRAME_TYPE:
             if self.last_poll_sensor is None:
                 self.progress("Re-polling (last poll sensor was None)")
             else:
                 msg = ("Re-polling (last_poll_sensor=0x%02x state=%s)" %
                        (self.last_poll_sensor, self.state))
                 self.progress(msg)
-            if self.state != self.state_WANT_FRAME_TYPE:
-                raise ValueError("Expected to be wanting a frame type when repolling (state=%s)" % str(self.state))
             self.state = self.state_SEND_POLL
 
         if self.state == self.state_SEND_POLL:
@@ -2141,7 +2619,7 @@ class TestSuite(abc.ABC):
         if build_opts is None:
             build_opts = {}
 
-        self.start_time = time.time()
+        self.start_time = time.monotonic()
 
         if binary is None:
             raise ValueError("Should always have a binary")
@@ -2165,6 +2643,8 @@ class TestSuite(abc.ABC):
             self.speedup = self.default_speedup()
         self.sup_binaries = sup_binaries
         self.reset_after_every_test = reset_after_every_test
+        # nothing has run against a SITL we have not started yet:
+        self.sitl_is_freshly_started = False
         self.force_32bit = force_32bit
         self.ubsan = ubsan
         self.ubsan_abort = ubsan_abort
@@ -2182,6 +2662,7 @@ class TestSuite(abc.ABC):
 
         self.mavproxy = None
         self._mavproxy = None  # for auto-cleanup on failed tests
+        self.mavproxy_ftp_listing_times = None  # probed on first use
         self.mav = None
         self.viewerip = viewerip
         self.use_map = use_map
@@ -2247,7 +2728,9 @@ class TestSuite(abc.ABC):
 
     def __del__(self):
         if self.rc_thread is not None:
-            self.progress("Joining RC thread in __del__")
+            # no statustext; we are being torn down and the vehicle may
+            # be long gone
+            self.progress("Joining RC thread in __del__", send_statustext=False)
             self.rc_thread_should_quit = True
             self.rc_thread.join()
             self.rc_thread = None
@@ -2257,7 +2740,7 @@ class TestSuite(abc.ABC):
 
     def progress(self, text, send_statustext=True):
         """Display autotest progress text."""
-        delta_time = time.time() - self.start_time
+        delta_time = time.monotonic() - self.start_time
         formatted_text = "AT-%06.1f: %s" % (delta_time, text)
         print(formatted_text)
         if (send_statustext and
@@ -2288,6 +2771,24 @@ class TestSuite(abc.ABC):
     def mavproxy_version(self):
         '''return the current version of mavproxy as a tuple e.g. (1,8,8)'''
         return util.MAVProxy_version()
+
+    def mavproxy_ftp_module_has_command(self, command):
+        '''return True if MAVProxy's ftp module implements "ftp <command>".
+
+        MAVProxy's version is no use for this: master and the newest
+        release both call themselves 1.8.74, so a version gate would
+        disable the test everywhere, including CI - which installs
+        MAVProxy from git master and so does have these commands.  Ask
+        the module what it can do instead; the answer changes by itself
+        when the local MAVProxy is updated.
+        '''
+        ret = util.MAVProxy_ftp_module_has_command(command)
+        if ret is None:
+            # couldn't ask the MAVProxy we will be running.  Assume the
+            # command is there and let the test run rather than silently
+            # dropping coverage:
+            return True
+        return ret
 
     def mavproxy_version_gt(self, major, minor, point):
         if os.getenv("AUTOTEST_FORCE_MAVPROXY_VERSION", None) is not None:
@@ -2383,6 +2884,24 @@ class TestSuite(abc.ABC):
     def vehicleinfo_key(self):
         return self.log_name()
 
+    def tests_for_each_frame(self, function):
+        '''return a Test for each of this vehicle's internal frames, each
+        one calling function(frame=<frame>).  Tests are named
+        "<function>_<frame>", so an individual frame can be run, skipped
+        via disabled_tests() or blacklisted from parallel running by
+        name.  Frames which are external simulations are omitted; they
+        need a simulator we do not have here.'''
+        frames = vehicleinfo.VehicleInfo().options[self.vehicleinfo_key()]["frames"]
+        ret = []
+        for frame in sorted(frames.keys()):
+            if frames[frame].get("external", False):
+                continue
+            test = Test(function, kwargs={"frame": frame})
+            test.name = "%s_%s" % (function.__name__, frame)
+            test.description = "%s (frame %s)" % (function.__doc__, frame)
+            ret.append(test)
+        return ret
+
     def repeatedly_apply_parameter_filepath(self, filepath):
         if False:
             return self.repeatedly_apply_parameter_filepath_mavproxy(filepath)
@@ -2443,7 +2962,14 @@ class TestSuite(abc.ABC):
         filepath = os.path.join(testdir, self.current_test_name_directory, filename)
         count = self.count_expected_fence_lines_in_filepath(filepath)
         mavproxy.send('fence load %s\n' % filepath)
-#        self.mavproxy.expect("Loaded %u (geo-)?fence" % count)
+        # getting the items up the link is MAVProxy's work, not the
+        # vehicle's, so wait for it in wall-clock time.  The budget in
+        # wait_parameter_value below is in simulated seconds, and at
+        # speedup those run out long before MAVProxy - sharing a
+        # machine with however many tests --parallel is running - has
+        # got around to sending them.  NB: MAVProxy counts the fence
+        # points, which is not the FENCE_TOTAL the vehicle ends up with.
+        mavproxy.expect(r"Sent all \d+ fence items")
         self.wait_parameter_value("FENCE_TOTAL", count, timeout=20)
 
     def load_fence(self, filename):
@@ -2514,9 +3040,9 @@ class TestSuite(abc.ABC):
         # we must make sure that stats have been reset - otherwise
         # when we reboot we'll reset statistics again and lose our
         # STAT_BOOTCNT increment:
-        tstart = time.time()
+        tstart = time.monotonic()
         while True:
-            if time.time() - tstart > 30:
+            if time.monotonic() - tstart > 30:
                 raise NotAchievedException("STAT_RESET did not go non-zero")
             if self.get_parameter('STAT_RESET', timeout_in_wallclock=True) != 0:
                 break
@@ -2604,6 +3130,54 @@ class TestSuite(abc.ABC):
             self.assert_simstate_location_is_at_startup_location(dist_max=startup_location_dist_max)
         if mark_context:
             self.context_get().context_pop_requires_reboot = True
+        # nothing has run against the vehicle since it booted.  A reboot
+        # during a test is undone by run_one_test_attempt() when the test
+        # returns; one from the teardown - including context_pop()'s -
+        # stands, and saves the next test rebooting again.
+        self.sitl_is_freshly_started = True
+
+    def reboot_sitl_or_reset(self, **kwargs):
+        """Reboot the vehicle, restarting SITL if the reboot does not come back.
+
+        For the paths which tidy up after a test has already failed.  An
+        exception raised there escapes run_one_test_attempt(), and
+        run_tests() catches only pexpect.TIMEOUT, so it would reach
+        autotest.py and abandon every remaining test for the vehicle -
+        losing a whole step's results to the cleanup of a single test.
+        """
+        try:
+            self.reboot_sitl(**kwargs)
+        except Exception as e:  # noqa: BLE001
+            self.progress("Reboot after failed test did not complete (%s); resetting SITL" %
+                          str(e))
+            self.reset_SITL_commandline()
+
+    def reboot_sitl_before_test(self):
+        """Reboot so the test starts from a fresh boot.
+
+        Whatever the last test left in the vehicle's RAM - its position,
+        EKF state, home, mission progress, learned values - does not
+        reach the next one.  SITL reboots by execing its own command
+        line again, so the simulator comes back at the startup location
+        as well; storage (parameters, missions, fence) is a file and
+        survives, which is what the teardown's clears are for.
+
+        The exec replaces the vehicle process alone, so a simulated
+        peripheral started alongside it (a DroneCAN GPS, say) keeps
+        running with the state it had; a test which cares restarts its
+        peripherals itself.
+
+        A SITL we have only just started needs no reboot: nothing has
+        run against it yet.
+        """
+        if not self.sitl_is_freshly_started:
+            self.progress("Rebooting before test")
+            # Tracker is not disarmed by the post-test teardown, so it
+            # can arrive here armed:
+            self.reboot_sitl(force=self.is_tracker(), mark_context=False)
+        # this SITL is about to have a test run against it, whether we
+        # rebooted it or not:
+        self.sitl_is_freshly_started = False
 
     def assert_armed(self):
         if not self.armed():
@@ -2616,7 +3190,7 @@ class TestSuite(abc.ABC):
         self.detect_and_handle_reboot(old_bootcount, required_bootcount=required_bootcount)
 
     def detect_and_handle_reboot(self, old_bootcount, required_bootcount=None, timeout=10):
-        tstart = time.time()
+        tstart = time.monotonic()
         if required_bootcount is None:
             required_bootcount = old_bootcount + 1
 
@@ -2626,7 +3200,7 @@ class TestSuite(abc.ABC):
         # vehicle boots, says everything it has to say and discards all
         # of it before it has heard from us.
         while True:
-            if time.time() - tstart > timeout:
+            if time.monotonic() - tstart > timeout:
                 raise AutoTestTimeoutException("Did not detect reboot")
             try:
                 # any request we send while the autopilot is restarting
@@ -2672,12 +3246,12 @@ class TestSuite(abc.ABC):
     def set_streamrate(self, streamrate, timeout=20, stream=mavutil.mavlink.MAV_DATA_STREAM_ALL):
         '''set MAV_DATA_STREAM_ALL; timeout is wallclock time'''
         self.do_timesync_roundtrip(timeout_in_wallclock=True)
-        tstart = time.time()
+        tstart = time.monotonic()
         while True:
-            if time.time() - tstart > timeout:
+            if time.monotonic() - tstart > timeout:
                 raise NotAchievedException("Failed to set streamrate")
             self.mav.mav.request_data_stream_send(
-                1,
+                self.sysid_thismav(),
                 1,
                 stream,
                 streamrate,
@@ -2689,9 +3263,9 @@ class TestSuite(abc.ABC):
                 break
 
     def set_streamrate_mavproxy(self, streamrate, timeout=10):
-        tstart = time.time()
+        tstart = time.monotonic()
         while True:
-            if time.time() - tstart > timeout:
+            if time.monotonic() - tstart > timeout:
                 raise AutoTestTimeoutException("stream rate change failed")
 
             self.mavproxy.send("set streamrate %u\n" % (streamrate))
@@ -2711,10 +3285,10 @@ class TestSuite(abc.ABC):
         self.progress("Waiting for SYSTEM_TIME for confirmation streams are working")
         self.drain_mav_unparsed()
         timeout = 60
-        tstart = time.time()
+        tstart = time.monotonic()
         while True:
             self.drain_all_pexpects()
-            if time.time() - tstart > timeout:
+            if time.monotonic() - tstart > timeout:
                 raise NotAchievedException("Did not get SYSTEM_TIME within %f seconds" % timeout)
             m = self.mav.recv_match(timeout=0.1)
             if m is None:
@@ -3145,6 +3719,13 @@ class TestSuite(abc.ABC):
 
         ret = set()
 
+        # NPTR is emitted with WriteCritical from H7-only memprotect-trace
+        # code, so our C++ parsing never finds it, but it is documented and
+        # must stay documented
+        ret.update([
+            "NPTR",
+        ])
+
         # messages not expected to be on particular vehicles.  Nothing
         # needs fixing below this point, unless you can come up with a
         # better way to avoid this list!
@@ -3295,6 +3876,11 @@ class TestSuite(abc.ABC):
             if name not in code_ids and name not in whitelist:
                 missing.append(name)
                 continue
+            if name not in code_ids:
+                # whitelisted and not parsed out of the C++ (e.g. a
+                # WriteCritical message), so there are no code labels to
+                # check the documentation against
+                continue
             for label in docco_ids[name]["labels"]:
                 if label not in code_ids[name]["labels"].split(","):
                     # "name" was found in the XML, so was found in an
@@ -3341,9 +3927,9 @@ class TestSuite(abc.ABC):
                         customisations=customisations,
                         wipe=wipe)
         self.mav.do_connect()
-        tstart = time.time()
+        tstart = time.monotonic()
         while True:
-            if time.time() - tstart > 30:
+            if time.monotonic() - tstart > 30:
                 raise NotAchievedException("Failed to customise")
             try:
                 m = self.wait_heartbeat(drain_mav=True)
@@ -3357,6 +3943,15 @@ class TestSuite(abc.ABC):
             set_streamrate_callback()
         else:
             self.set_streamrate(self.sitl_streamrate())
+
+        if wipe:
+            # the wipe discarded the parameters the suite relies on;
+            # reset_SITL_commandline restores these but we did not.
+            # Notably LOG_DISARMED reverts to 0, which leaves no log
+            # open, so arming has to open one - and that blocks the
+            # main loop (see AP_Logger_File::PrepForArming_start_logging)
+            # for long enough to trip the main loop failsafe.
+            self.set_parameters(self.default_parameter_list())
 
         # mode switch needs to be debounced; waiting for more
         # RC_CHANNELS doesn't necessarily mean we have done that, but
@@ -3403,10 +3998,19 @@ class TestSuite(abc.ABC):
             vehicleinfo_key = self.vehicleinfo_key()
 
         self.context_backup_file(self.binary)
+        # build with the suite's own options (--debug, --num-aux-imus,
+        # ...) so the frame binary matches the one under test, and so
+        # the rebuild can reuse the objects already built that way
+        build_opts = copy.copy(self.build_opts)
+        build_opts["clean"] = False
+        build_opts["configure"] = True
+        configure_args = list(build_opts.pop("extra_configure_args", None) or [])
+        if extra_configure_args is not None:
+            configure_args += list(extra_configure_args)
         frame_opts = util.build_SITL_frame(
             vehicleinfo_key, frame,
-            extra_configure_args=extra_configure_args,
-            clean=False, configure=True,
+            extra_configure_args=configure_args,
+            **build_opts,
         )
 
         periph_port = None
@@ -3417,11 +4021,27 @@ class TestSuite(abc.ABC):
         # periph, otherwise the periph's first connection attempts race
         # against the customise_SITL_commandline restart and the link can
         # come up only to be torn down by the SITL stop/start.
-        if customisations is not None:
-            if periph_port is not None:
-                customisations = [c.replace('{port}', str(periph_port))
-                                  for c in customisations]
-            self.customise_SITL_commandline(customisations)
+        # Restart on THIS frame.  Without passing it through, SITL comes
+        # back up on whatever model the previous test happened to leave
+        # behind - it is the suite's current frame, not an argument of
+        # the restart - and the frame's parameters are then missing.
+        # PPPPeriph duly booted a plane-elevrev left by an earlier test,
+        # brought networking up, and never started PPP:
+        #     PPPPeriph ... Failed to receive text: ppp[0]: started
+        # It passed whenever run on its own, where there was no previous
+        # test to inherit a frame from.
+        #
+        # Restart unconditionally too: the point of the call is to run on
+        # the frame's freshly-built binary, which does not happen at all
+        # if a caller passes no customisations.
+        if customisations is None:
+            customisations = []
+        if periph_port is not None:
+            customisations = [c.replace('{port}', str(periph_port))
+                              for c in customisations]
+        self.customise_SITL_commandline(
+            customisations,
+            model=frame_opts.get('model', frame))
 
         if periph_port is not None:
             topdir = util.topdir()
@@ -3494,6 +4114,40 @@ class TestSuite(abc.ABC):
         self.apply_default_parameters()
         self.progress("Reset SITL commandline to default")
 
+    @contextmanager
+    def JSON_physics(self, fields=None, **kwargs):
+        '''run SITL with --model JSON against pysim's JSON physics backend,
+        sending fields from the first frame'''
+        # SITL sends to 9002, moved by 10 for each instance like its other ports
+        kwargs.setdefault('port', self.adjust_ardupilot_port(9002))
+        physics = json_physics.JSONPhysics(**kwargs)
+        physics.set(**(fields or {}))
+        physics.start()
+        self.progress("JSON physics: listening on 127.0.0.1:%u" % physics.port)
+        try:
+            self.customise_SITL_commandline([], model="JSON", wipe=True)
+            yield physics
+        except Exception:
+            # a test which fails on values it never received reads exactly
+            # like one which failed on the values themselves - "Field never
+            # reached values" either way - so say whether SITL and the
+            # backend ever found each other before the failure propagates
+            if physics.packets == 0:
+                self.progress("JSON physics: SITL sent nothing to 127.0.0.1:%u; "
+                              "they never connected" % physics.port)
+            else:
+                self.progress("JSON physics: %u packet(s) arrived from SITL on "
+                              "127.0.0.1:%u" % (physics.packets, physics.port))
+            raise
+        finally:
+            # SITL blocks without its physics backend, so restore the
+            # default model before stopping it
+            physics.paused = False
+            try:
+                self.customise_SITL_commandline([])
+            finally:
+                physics.stop()
+
     def pause_SITL(self):
         '''temporarily stop the SITL process from running.  Note that
         simulation time will not move forward!'''
@@ -3514,6 +4168,10 @@ class TestSuite(abc.ABC):
         self.sitl.kill(signal.SIGCONT)
 
     def stop_SITL(self):
+        if self.sitl is None:
+            # already stopped, and nothing restarted it - for example
+            # run_replay()'s start_SITL() raised
+            return
         self.progress("Stopping SITL")
         self.expect_list_remove(self.sitl)
         util.pexpect_close(self.sitl)
@@ -3583,7 +4241,7 @@ class TestSuite(abc.ABC):
         if self.heartbeat_interval_ms() is None and not force:
             return
         x = self.mav.messages.get("SYSTEM_TIME", None)
-        now_wc = time.time()
+        now_wc = time.monotonic()
         if (force or
             x is None or
             self.last_heartbeat_time_ms is None or
@@ -3615,10 +4273,10 @@ class TestSuite(abc.ABC):
         def __init__(self, suite):
             self.suite = suite
 
-        def process(self):
+        def process(self, mav, m) -> None:
             pass
 
-        def progress_prefix(self):
+        def progress_prefix(self) -> str:
             return ""
 
         def progress(self, string):
@@ -3638,10 +4296,10 @@ class TestSuite(abc.ABC):
             self.texts = texts
             self.regex = regex
 
-        def progress_prefix(self):
+        def progress_prefix(self) -> str:
             return "FFST: "
 
-        def process(self, mav, m):
+        def process(self, mav, m) -> None:
             if m.get_type() != 'STATUSTEXT':
                 return
 
@@ -3652,6 +4310,29 @@ class TestSuite(abc.ABC):
                     found = text.lower() in m.text.lower()
                 if found:
                     raise NotAchievedException(f"Fail-fast text found: {m.text}")
+
+    class FailFastHardGroundStrike(MessageHook):
+        '''watches for the simulator's "SIM Hit ground" STATUSTEXT and
+        throws a NotAchievedException if the vehicle struck the ground
+        with a vertical speed above max_speed (m/s).  The message
+        reports only the vertical speed; horizontal speed is not
+        checked.  Normal touchdowns also produce the message, at low
+        speed.'''
+        def __init__(self, suite, max_speed: float):
+            super(TestSuite.FailFastHardGroundStrike, self).__init__(suite)
+            self.max_speed = max_speed
+
+        def progress_prefix(self) -> str:
+            return "FFHGS: "
+
+        def process(self, mav, m) -> None:
+            if m.get_type() != 'STATUSTEXT':
+                return
+            match = re.match(r"SIM Hit ground at ([-0-9.]+) m/s", m.text)
+            if match is None:
+                return
+            if abs(float(match.group(1))) > self.max_speed:
+                raise NotAchievedException(f"Hard ground strike (vertical >{self.max_speed}m/s): {m.text}")
 
     class ValidateIntPositionAgainstSimState(MessageHook):
         '''monitors a message containing a position containing lat/lng in 1e7,
@@ -3666,7 +4347,7 @@ class TestSuite(abc.ABC):
             self.last_print = 0
             self.min_print_interval = 1  # seconds
 
-        def progress_prefix(self):
+        def progress_prefix(self) -> str:
             return "VIPASS: "
 
         def process(self, mav, m):
@@ -3680,10 +4361,10 @@ class TestSuite(abc.ABC):
                 return
 
             divergence = self.suite.get_distance_int(self.gpi, self.simstate)
-            if (time.time() - self.last_print > self.min_print_interval or
+            if (time.monotonic() - self.last_print > self.min_print_interval or
                     divergence > self.max_divergence):
                 self.progress(f"distance(SIMSTATE,{self.other_int_message_name})={divergence:.5f}m")
-                self.last_print = time.time()
+                self.last_print = time.monotonic()
             if divergence > self.max_divergence:
                 self.max_divergence = divergence
             if divergence > self.max_allowed_divergence:
@@ -3693,6 +4374,35 @@ class TestSuite(abc.ABC):
 
         def hook_removed(self):
             self.progress(f"Maximum divergence was {self.max_divergence}m (max={self.max_allowed_divergence}m)")
+
+    def wait_simstate_divergence_below(self, maximum, minimum_duration=0, timeout=60):
+        """wait for the EKF's reported position to agree with the simulator's
+        to within `maximum` metres, held for `minimum_duration` seconds.
+
+        A gate for tests which arm as soon as the vehicle is armable and
+        then assert on position: the filter may still be converging, and
+        the residual lands in whatever the test measures next."""
+        tstart = self.get_sim_time()
+        good_since = None
+        divergence = None
+        while True:
+            now = self.get_sim_time_cached()
+            if now - tstart > timeout:
+                raise NotAchievedException(
+                    "position still %s from simstate after %us" %
+                    ("%.2fm" % divergence if divergence is not None else "unknown",
+                     timeout))
+            gpi = self.assert_receive_message('GLOBAL_POSITION_INT')
+            simstate = self.assert_receive_message('SIMSTATE')
+            divergence = self.get_distance_int(gpi, simstate)
+            if divergence > maximum:
+                good_since = None
+                continue
+            if good_since is None:
+                good_since = now
+                self.progress("position within %.2fm of simstate" % divergence)
+            if now - good_since >= minimum_duration:
+                return
 
     class ValidateGlobalPositionIntAgainstSimState(ValidateIntPositionAgainstSimState):
         def __init__(self, suite, **kwargs):
@@ -3748,7 +4458,7 @@ class TestSuite(abc.ABC):
         if mav is None:
             mav = self.mav
         count = 0
-        tstart = time.time()
+        tstart = time.monotonic()
         self.pause_SITL()
         # sometimes we recv() when the process is likely to go away..
         old_autoreconnect = mav.autoreconnect
@@ -3767,7 +4477,7 @@ class TestSuite(abc.ABC):
         self.unpause_SITL()
         if quiet:
             return
-        tdelta = time.time() - tstart
+        tdelta = time.monotonic() - tstart
         if tdelta == 0:
             rate = "instantly"
         else:
@@ -3786,7 +4496,7 @@ class TestSuite(abc.ABC):
             mav = self.mav
         self.in_drain_mav = True
         count = 0
-        tstart = time.time()
+        tstart = time.monotonic()
         timeout = 120
         failed_to_drain = False
         self.pause_SITL()
@@ -3803,7 +4513,7 @@ class TestSuite(abc.ABC):
             if receive_result is None:
                 break
             count += 1
-            if time.time() - tstart > timeout:
+            if time.monotonic() - tstart > timeout:
                 # ArduPilot can produce messages faster than we can
                 # consume them.  Until a better solution is found,
                 # just die if that seems to be the case:
@@ -3814,7 +4524,7 @@ class TestSuite(abc.ABC):
         if quiet:
             self.in_drain_mav = False
             return
-        tdelta = time.time() - tstart
+        tdelta = time.monotonic() - tstart
         if tdelta == 0:
             rate = "instantly"
         else:
@@ -3832,13 +4542,14 @@ class TestSuite(abc.ABC):
         if not quiet:
             self.progress("Doing timesync roundtrip")
         if timeout_in_wallclock:
-            tstart = time.time()
+            tstart = time.monotonic()
         else:
             tstart = self.get_sim_time()
-        self.mav.mav.timesync_send(0, self.timesync_number * 1000 + self.mav.source_system)
+        timesync_cookie = (self.timesync_number << 32) | self.mav.source_system
+        self.mav.mav.timesync_send(0, timesync_cookie)
         while True:
             if timeout_in_wallclock:
-                now = time.time()
+                now = time.monotonic()
             else:
                 now = self.get_sim_time_cached()
             if now - tstart > 5:
@@ -3848,15 +4559,11 @@ class TestSuite(abc.ABC):
                 self.progress("Received: %s" % str(m))
             if m is None:
                 continue
-            if m.ts1 % 1000 != self.mav.source_system:
-                self.progress("this isn't a response to our timesync (%s)" % (m.ts1 % 1000))
-                continue
             if m.tc1 == 0:
-                # this should also not happen:
                 self.progress("this is a timesync request, which we don't answer")
                 continue
-            if int(m.ts1 / 1000) != self.timesync_number:
-                self.progress("this isn't the one we just sent")
+            if m.ts1 != timesync_cookie:
+                self.progress("this isn't the timesync request we just sent")
                 continue
             if m.get_srcSystem() != self.mav.target_system:
                 self.progress("response from system other than our target (want=%u got=%u" %
@@ -3988,10 +4695,16 @@ class TestSuite(abc.ABC):
         if run_cmd is None:
             run_cmd = self.run_cmd
 
-        overridden_message_rates = self.context_get().overridden_message_rates
+        overridden_message_intervals = self.context_get().overridden_message_intervals
 
-        if id not in overridden_message_rates:
-            overridden_message_rates[id] = self.measure_message_rate(id)
+        if id not in overridden_message_intervals:
+            # ask the vehicle for the configured interval rather than
+            # measuring the arrival rate: a measurement on a loaded
+            # host reads low, and restoring that on context-pop bakes
+            # the wrong rate in for everything which follows.  The
+            # exception is "not streaming" (-1), which context_pop()
+            # restores as "back to the default" (0).
+            overridden_message_intervals[id] = self.get_message_interval(id, run_cmd=run_cmd)
 
         self.set_message_rate_hz(id, rate_hz, run_cmd=run_cmd)
 
@@ -4149,6 +4862,38 @@ class TestSuite(abc.ABC):
                     logfile.write(f"I AM LOG {ii}\n")
                     logfile.write('1' * ii)
 
+        def wait_logs_written(timeout=30):
+            """Wait for the logs on disk to stop growing.
+
+            The file backend hands the filesystem one _writebuf_chunk
+            (4096 bytes) per io_timer call, and that thread is paced by
+            wall clock, so a log the vehicle has finished with goes on
+            growing for some wall time afterwards - the ten simulated
+            seconds waited before some of these checks buy almost none of
+            it at speedup.  The vehicle stat()s each log as it builds the
+            list it sends us, so the list has to be asked for only once
+            the writing is done; otherwise the two stats straddle a write
+            and the sizes differ by a whole number of chunks.
+            """
+            tstart = time.monotonic()
+            sizes = None
+            while True:
+                previous = sizes
+                sizes = {p: p.stat().st_size for p in logspath.glob("*.BIN")}
+                if sizes == previous:
+                    return
+                if time.monotonic() - tstart > timeout:
+                    raise NotAchievedException(
+                        f"Logs still being written after {timeout}s")
+                time.sleep(0.5)
+                # that was wall time with nothing reading the link.  Clear
+                # the backlog it left: whatever the caller asks the vehicle
+                # for next takes its tstart from get_sim_time(), which would
+                # otherwise answer with the stale timestamp at the head of
+                # the backlog and spend that request's whole sim-time budget
+                # catching up.
+                self.drain_mav()
+
         def verify_logs(test_log_num):
             try:
                 wrap = False
@@ -4158,6 +4903,7 @@ class TestSuite(abc.ABC):
                     wrap = True
                     offset = test_log_num - max_logs_num
                     test_log_num = max_logs_num
+                wait_logs_written()
                 logs_dict = self.download_full_log_list(print_logs=False)
                 if len(logs_dict) != test_log_num:
                     raise NotAchievedException(
@@ -4167,12 +4913,9 @@ class TestSuite(abc.ABC):
                 for ii in range(start_log, test_log_num + 1 - offset):
                     log_i = logspath / Path(f"{str(ii + offset).zfill(8)}.BIN")
                     if logs_dict[ii].size != log_i.stat().st_size:
-                        logs_dict = self.download_full_log_list(print_logs=False)
-                        # sometimes we don't have finish writing the log, so get it again prevent failure
-                        if logs_dict[ii].size != log_i.stat().st_size:
-                            raise NotAchievedException(
-                                f"Log{ii} size mismatch : {logs_dict[ii].size} vs {log_i.stat().st_size}"
-                            )
+                        raise NotAchievedException(
+                            f"Log{ii} size mismatch : {logs_dict[ii].size} vs {log_i.stat().st_size}"
+                        )
                 if wrap:
                     self.progress("Checking wrapped logs size are matching")
                     for ii in range(1, offset):
@@ -4246,7 +4989,10 @@ class TestSuite(abc.ABC):
         if new_log_count != 10:
             raise NotAchievedException("Expected exactly 10 new logs got %u (%s) to (%s)" %
                                        (new_log_count, original_log_list, new_log_list))
-        self.progress("Directory contents: %s" % str(new_log_list))
+        # as in log_list(): a listing of every log is not something to
+        # send to the vehicle, which writes it into the log under test
+        self.progress("Directory contents: %s" % str(new_log_list),
+                      send_statustext=False)
 
         self.download_full_log_list()
         log_id = 5
@@ -4325,8 +5071,8 @@ class TestSuite(abc.ABC):
             data_downloaded.extend(m.data[0:m.count])
             bytes_read += m.count
             # self.progress("Read %u bytes at offset %u" % (m.count, m.ofs))
-            if time.time() - last_print > 10:
-                last_print = time.time()
+            if time.monotonic() - last_print > 10:
+                last_print = time.monotonic()
                 self.progress("Read %u/%u" % (bytes_read, bytes_to_read))
 
         self.progress("actual_bytes_len=%u data_downloaded_len=%u" %
@@ -4397,8 +5143,8 @@ class TestSuite(abc.ABC):
             backwards_data_downloaded = stuff
             bytes_read += m.count
             # self.progress("Read %u bytes at offset %u" % (m.count, m.ofs))
-            if time.time() - last_print > 10:
-                last_print = time.time()
+            if time.monotonic() - last_print > 10:
+                last_print = time.monotonic()
                 self.progress("xRead %u/%u" % (bytes_read, bytes_to_read))
 
         self.assert_bytes_equal(actual_bytes, backwards_data_downloaded, maxlen=bytes_to_read)
@@ -4431,8 +5177,8 @@ class TestSuite(abc.ABC):
             if m.count < 90:  # FIXME: constant
                 break
             # self.progress("Read %u bytes at offset %u" % (m.count, m.ofs))
-            if time.time() - last_print > 10:
-                last_print = time.time()
+            if time.monotonic() - last_print > 10:
+                last_print = time.monotonic()
                 self.progress(f"{bytes_read=}")
         return data_downloaded
 
@@ -4462,10 +5208,10 @@ class TestSuite(abc.ABC):
         """Get SITL time in seconds."""
         if drain_mav:
             self.drain_mav()
-        tstart = time.time()
+        tstart = time.monotonic()
         while True:
             self.drain_all_pexpects()
-            if time.time() - tstart > timeout:
+            if time.monotonic() - tstart > timeout:
                 raise AutoTestTimeoutException("Did not get SYSTEM_TIME message after %f seconds" % timeout)
 
             m = self.mav.recv_match(type='SYSTEM_TIME', blocking=True, timeout=0.1)
@@ -4484,12 +5230,12 @@ class TestSuite(abc.ABC):
         ret = x.time_boot_ms * 1.0e-3
         if ret != self.last_sim_time_cached:
             self.last_sim_time_cached = ret
-            self.last_sim_time_cached_wallclock = time.time()
+            self.last_sim_time_cached_wallclock = time.monotonic()
         else:
             timeout = 30
             if self.valgrind:
                 timeout *= 10
-            if time.time() - self.last_sim_time_cached_wallclock > timeout and not self.gdb:
+            if time.monotonic() - self.last_sim_time_cached_wallclock > timeout and not self.gdb:
                 raise AutoTestTimeoutException("sim_time_cached is not updating!")
         return ret
 
@@ -4749,7 +5495,9 @@ class TestSuite(abc.ABC):
     def log_list(self):
         '''return a list of log files present in POSIX-style logging dir'''
         ret = sorted(glob.glob("logs/00*.BIN"))
-        self.progress("log list: %s" % str(ret))
+        # every log's name on one line: keep it out of STATUSTEXT, where it
+        # would land in the very log the caller is about to read
+        self.progress("log list: %s" % str(ret), send_statustext=False)
         return ret
 
     def assert_parameter_values(self, parameters, epsilon=None):
@@ -4799,15 +5547,24 @@ class TestSuite(abc.ABC):
 
         return got == value
 
+    def message_field_value(self, m, fieldname):
+        '''m's value for fieldname, which may be "arrayname[index]"'''
+        if "[" in fieldname: # fieldname == "arrayname[index]"
+            assert fieldname[-1] == "]", fieldname
+            arrayname, index = fieldname.split("[", 1)
+            return getattr(m, arrayname)[int(index[:-1])]
+        return getattr(m, fieldname)
+
+    def message_field_value_string(self, m, fieldname):
+        '''fieldname's value in m for a diagnostic, or that it is not there'''
+        try:
+            return "%s" % (self.message_field_value(m, fieldname),)
+        except (AttributeError, IndexError):
+            return "(absent)"
+
     def message_has_field_values(self, m, fieldvalues, verbose=True, epsilon=None):
         for (fieldname, value) in fieldvalues.items():
-            if "[" in fieldname: # fieldname == "arrayname[index]"
-                assert fieldname[-1] == "]", fieldname
-                arrayname, index = fieldname.split("[", 1)
-                index = int(index[:-1])
-                got = getattr(m, arrayname)[index]
-            else:
-                got = getattr(m, fieldname)
+            got = self.message_field_value(m, fieldname)
 
             value_string = value
             got_string = got
@@ -4900,16 +5657,33 @@ class TestSuite(abc.ABC):
         tstart = self.get_sim_time_cached()
         pass_start = None
         last_debug = 0
+        last_m = None
         while True:
             now = self.get_sim_time_cached()
             if now - tstart > timeout:
-                raise NotAchievedException("Field never reached values")
+                # say which fields were wanted and what the last message
+                # actually carried: without it a failure is just "Field
+                # never reached values", which does not distinguish a value
+                # which was close from one which never moved - or from a
+                # message which never arrived at all
+                if last_m is None:
+                    seen = "no %s was received" % message
+                else:
+                    seen = "last %s had %s" % (message, ", ".join(
+                        "%s=%s" % (f, self.message_field_value_string(last_m, f))
+                        for f in sorted(fieldvalues)))
+                raise NotAchievedException(
+                    "Field never reached values: wanted %s%s; %s" % (
+                        ", ".join("%s=%s" % (f, fieldvalues[f]) for f in sorted(fieldvalues)),
+                        "" if epsilon is None else " (epsilon %s)" % epsilon,
+                        seen))
             m = self.assert_receive_message(
                 message,
                 instance=instance,
                 verbose=verbose,
                 very_verbose=very_verbose,
             )
+            last_m = m
             if self.message_has_field_values(m, fieldvalues, epsilon=epsilon, verbose=verbose):
                 if minimum_duration is not None:
                     if pass_start is None:
@@ -4936,11 +5710,26 @@ class TestSuite(abc.ABC):
         original_list = self.log_list()
         self.progress("original list: %s" % str(original_list))
         self.set_parameter("LOG_DISARMED", 1)
-        self.delay_sim_time(1, reason="LOG_DISARMED to take effect") # LOG_DISARMED is polled by the logger code
-        new_list = self.log_list()
+        # the logger polls LOG_DISARMED and then opens the file on its own
+        # thread, which is paced by wall clock - so a wait in simulated time
+        # guarantees nothing.  At CI speedup delay_sim_time(1) here bought
+        # 0.2s of wall clock and the file did not exist yet, which the old
+        # "!= 1" test then reported as "Got more than one new log".
+        tstart = time.monotonic()
+        while True:
+            new_list = self.log_list()
+            delta = len(new_list) - len(original_list)
+            if delta == 1:
+                break
+            if delta > 1:
+                raise NotAchievedException(
+                    "Got %u new logs after setting LOG_DISARMED, wanted 1" % delta)
+            if time.monotonic() - tstart > 30:
+                raise NotAchievedException(
+                    "No new log after setting LOG_DISARMED (still %u logs)" % len(new_list))
+            time.sleep(0.5)
+            self.drain_mav()
         self.progress("new list: %s" % str(new_list))
-        if len(new_list) - len(original_list) != 1:
-            raise NotAchievedException("Got more than one new log")
         self.set_parameter("LOG_DISARMED", 0)
         self.delay_sim_time(1, reason="LOG_DISARMED to be disabled") # LOG_DISARMED is polled by the logger code
         new_list = self.log_list()
@@ -5047,8 +5836,27 @@ class TestSuite(abc.ABC):
         if len(post_toggleon_list) != len(post_toggleoff_list):
             raise NotAchievedException("Log rotated when it shouldn't")
         self.progress("Checking log is now growing again")
-        if os.path.getsize(current_log_filepath) == current_log_filepath_size:
-            raise NotAchievedException("Log is not growing")
+        # the write buffer is flushed to disk by the IO thread on the
+        # wall clock; the simulated-time delay above can be a fraction
+        # of a wall second at speedup, so poll for growth rather than
+        # sampling once:
+        #     Log is not growing
+        # every gate here is paced by simulated time - LOG_DISARMED is
+        # polled, and a write chunk accumulates at the (simulated)
+        # disarmed logging rate before anything reaches the disk - so
+        # budget in simulated time too; wall-clock budgets (10s, then
+        # 30s) each proved too small on a thrashed 16-core machine at
+        # --parallel=32 where simulated time crawls
+        # sized to the write-chunk arithmetic: this test runs with
+        # LOG_DARM_RATEMAX=1, so disarmed data accumulates at roughly
+        # 60-200 bytes per simulated second and a 4KiB IO chunk can
+        # legitimately take over a simulated minute to fill before
+        # anything reaches the disk
+        tstart = self.get_sim_time()
+        while os.path.getsize(current_log_filepath) == current_log_filepath_size:
+            if self.get_sim_time_cached() - tstart > 240:
+                raise NotAchievedException("Log is not growing")
+            self.delay_sim_time(5, reason="log data to accumulate")
 
         # self.progress("Checking LOG_FILE_DSRMROT behaviour when log_DISARMED set")
         # self.set_parameter("LOG_FILE_DSRMROT", 1)
@@ -5085,9 +5893,19 @@ class TestSuite(abc.ABC):
         self.wait_ready_to_arm()
         self.arm_vehicle(force=True)
         # we might be relying on a thread to actually create the log
-        # file when doing forced-arming; give the file time to appear:
-        self.delay_sim_time(10, reason="log file to appear after forced arm")
+        # file when doing forced-arming; give the file time to appear.
+        # That thread gets the file onto disk in wall-clock time, so
+        # wait in wall-clock time: ten *simulated* seconds is a small
+        # fraction of a second of real time at speedup, and on a machine
+        # busy running --parallel tests the thread may well not have been
+        # scheduled at all within it.
+        tstart = time.monotonic()
         post_arming_list = self.log_list()
+        while len(post_arming_list) <= len(pre_arming_list):
+            if time.monotonic() - tstart > 30:
+                break
+            self.delay_sim_time(1, reason="log file to appear after forced arm")
+            post_arming_list = self.log_list()
         self.disarm_vehicle()
         if len(post_arming_list) <= len(pre_arming_list):
             raise NotAchievedException("Did not get a log on forced arm")
@@ -5399,17 +6217,18 @@ class TestSuite(abc.ABC):
             install_name = modulename
         self.context_get().installed_modules.append(os.path.basename(install_name))
 
-    def install_mavlink_module_context(self):
+    def install_mavlink_module_context(self, modulename="mavlink"):
         '''installs mavlink module which will be removed when the context goes
         away'''
-        self.install_mavlink_module()
-        self.context_get().installed_modules.append("mavlink")
+        self.install_mavlink_module(modulename)
+        self.context_get().installed_modules.append(modulename)
 
-    def install_applet_script_context(self, scriptname, **kwargs):
+    def install_applet_script_context(self, scriptname, install_name=None):
         '''installs an applet script which will be removed when the context goes
         away'''
-        self.install_applet_script(scriptname, **kwargs)
-        self.context_get().installed_scripts.append(scriptname)
+        self.install_applet_script(scriptname, install_name=install_name)
+        installed_name = install_name if install_name is not None else scriptname
+        self.context_get().installed_scripts.append(installed_name)
 
     def install_driver_script_context(self, scriptname, install_name=None):
         '''installs a driver script which will be removed when the context goes
@@ -5547,7 +6366,16 @@ class TestSuite(abc.ABC):
                                instance=None,
                                check_context=False):
         if timeout is None:
-            timeout = 1
+            # This is wall-clock, and it is waiting on a message which
+            # arrives at whatever rate the vehicle is streaming it - so
+            # one second is a bet that this process gets scheduled
+            # promptly, which on a machine running the suite --parallel
+            # it may not:
+            #     FenceAutoEnableDisableSwitch (...) (Did not get HOME_POSITION after 1.057077407836 seconds)
+            # Waiting longer costs nothing when the message does turn up,
+            # and nothing here relies on the wait expiring - absence is
+            # asserted with assert_not_receive_message().
+            timeout = 10
         if mav is None:
             mav = self.mav
 
@@ -5558,13 +6386,13 @@ class TestSuite(abc.ABC):
                 return collection[-1]
 
         m = None
-        tstart = time.time()  # timeout in wallclock
+        tstart = time.monotonic()  # timeout in wallclock
         while True:
             m = mav.recv_match(type=type, blocking=True, timeout=0.05, condition=condition)
             if m is not None:
                 if instance is None or getattr(m, m._instance_field) == instance:
                     break
-            elapsed_time = time.time() - tstart
+            elapsed_time = time.monotonic() - tstart
             if elapsed_time > timeout:
                 raise NotAchievedException("Did not get %s after %s seconds" %
                                            (type, elapsed_time))
@@ -5585,11 +6413,6 @@ class TestSuite(abc.ABC):
             if m.name != name:
                 continue
             return m
-
-    def assert_receive_named_value_float_value(self, name, value, epsilon=0.0001, timeout=10):
-        m = self.assert_receive_named_value_float_value(name, timeout=timeout)
-        if abs(m.value - value) > epsilon:
-            raise NotAchievedException("Bad %s want=%f got=%f" % (name, value, m.value))
 
     def assert_rally_files_same(self, file1, file2):
         self.progress("Comparing (%s) and (%s)" % (file1, file2, ))
@@ -5660,8 +6483,16 @@ class TestSuite(abc.ABC):
         path = os.path.join(testdir, self.current_test_name_directory, filename)
         mavproxy = self.start_mavproxy()
         mavproxy.send('rally load %s\n' % path)
+        # "Loaded" is MAVProxy reading the file; the points still have to
+        # go up the link, which is MAVProxy's work and so takes wall-clock
+        # time.  The delay_sim_time() which used to stand here budgeted
+        # that in simulated seconds, which shrink as the speedup rises -
+        # and then stop_mavproxy() took the transfer down with it, leaving
+        # the vehicle with RALLY_TOTAL=0.
         mavproxy.expect("Loaded")
-        self.delay_sim_time(10, reason="rally point transfer to complete")  # allow transfer to complete
+        mavproxy.expect(r"Sent all (\d+) rally items")
+        count = int(mavproxy.match.group(1))
+        self.wait_parameter_value("RALLY_TOTAL", count, timeout=20)
         self.stop_mavproxy(mavproxy)
 
     def load_sample_mission(self):
@@ -5797,21 +6628,46 @@ class TestSuite(abc.ABC):
         """Load a mission from a file to flight controller."""
         self.progress("Loading mission (%s)" % filename)
         path = os.path.join(testdir, filepath, filename)
-        tstart = self.get_sim_time()
+        # wall clock, not simulated: everything inside this loop is
+        # MAVProxy's work, and the de-dupe wait below is three seconds of
+        # wall clock - which at speedup is far more simulated time than a
+        # simulated-time budget of ten seconds ever allowed, so a single
+        # retry could never fit inside it:
+        #     Failed to load mission rover-gripper-mission.txt using MAVProxy
+        tstart = time.monotonic()
         while True:
-            t2 = self.get_sim_time()
-            if t2 - tstart > 10:
-                raise AutoTestTimeoutException("Failed to do waypoint thing")
+            if time.monotonic() - tstart > 60:
+                raise AutoTestTimeoutException(
+                    "Failed to load mission %s using MAVProxy" % filename)
             # the following hack is to get around MAVProxy statustext deduping:
-            while time.time() - self.last_wp_load < 3:
+            while time.monotonic() - self.last_wp_load < 3:
                 self.progress("Waiting for MAVProxy de-dupe timer to expire")
                 self.drain_mav()
                 time.sleep(0.1)
             mavproxy.send('wp load %s\n' % path)
             mavproxy.expect('Loaded ([0-9]+) waypoints from')
             load_count = mavproxy.match.group(1)
-            self.last_wp_load = time.time()
-            mavproxy.expect("Flight plan received")
+            self.last_wp_load = time.monotonic()
+            # "Flight plan received" comes from the vehicle only once the
+            # upload has completed.  If it does not complete the vehicle
+            # says so instead, and waiting out the timeout for a message
+            # which is never coming both costs a minute and reports the
+            # wait rather than the upload:
+            #     Timed out after 60s looking for Flight plan received
+            # while the log says
+            #     Got MISSION_ACK: TYPE_MISSION: OPERATION_CANCELLED
+            #     AP: Mission upload timeout
+            # Listen for those too and go round again; the loop above
+            # bounds how long we keep trying.
+            got = mavproxy.expect([
+                "Flight plan received",
+                "Mission upload timeout",
+                "Got MISSION_ACK: TYPE_MISSION: OPERATION_CANCELLED",
+            ])
+            if got != 0:
+                self.progress("Mission upload did not complete (%s); retrying" %
+                              str(mavproxy.after))
+                continue
             mavproxy.send('wp list\n')
             mavproxy.expect('Requesting ([0-9]+) waypoints')
             request_count = mavproxy.match.group(1)
@@ -6064,6 +6920,13 @@ class TestSuite(abc.ABC):
 
         if self.rc_thread is None:
             self.rc_thread = threading.Thread(target=self.rc_thread_main, name='RC')
+            # daemon: the quit flag is only set on the paths which join
+            # the thread, and a teardown which misses them (e.g. an
+            # exception during test cleanup) otherwise leaves the
+            # interpreter's shutdown waiting on this thread for ever -
+            # the whole worker process then hangs after its test has
+            # finished, and the parallel runner eventually abandons it
+            self.rc_thread.daemon = True
             if self.rc_thread is None:
                 raise NotAchievedException("Could not create thread")
             self.rc_thread.start()
@@ -6243,13 +7106,13 @@ class TestSuite(abc.ABC):
             timeout=30
         )
 
-    def armed(self, cached=False):
+    def armed(self, cached=False, poll=True):
         """Return True if vehicle is armed and safetyoff"""
         m = None
         if cached:
             m = self.mav.messages.get("HEARTBEAT", None)
         if m is None:
-            m = self.wait_heartbeat()
+            m = self.wait_heartbeat(poll=poll)
         return (m.base_mode & mavutil.mavlink.MAV_MODE_FLAG_SAFETY_ARMED) != 0
 
     def send_mavlink_arm_command(self):
@@ -6393,28 +7256,40 @@ class TestSuite(abc.ABC):
                           (delta, timeout))
             return
 
-    def wait_attitude(self, desroll=None, despitch=None, timeout=2, tolerance=10,
-                      message_type='ATTITUDE', use_cached_simtime=False):
-        '''wait for an attitude (degrees)'''
-        if desroll is None and despitch is None:
-            raise ValueError("despitch or desroll must be supplied")
+    def wait_attitude(self, desroll=None, despitch=None, desyaw=None, timeout=2, tolerance=10,
+                      message_type='ATTITUDE', use_cached_simtime=False, minimum_duration=None):
+        '''wait for an attitude (degrees).  If minimum_duration is
+        supplied the attitude must be held for that many seconds'''
+        if desroll is None and despitch is None and desyaw is None:
+            raise ValueError("desroll, despitch or desyaw must be supplied")
+        if minimum_duration is not None and minimum_duration >= timeout:
+            raise ValueError("minimum_duration must be less than timeout")
         if use_cached_simtime:
             tstart = self.get_sim_time()
         else:
             tstart = self.get_sim_time_cached()
+        achieved_start = None
         while True:
             if self.get_sim_time_cached() - tstart > timeout:
                 raise AutoTestTimeoutException("Failed to achieve attitude")
             m = self.assert_receive_message(message_type, timeout=60)
             roll_deg = math.degrees(m.roll)
             pitch_deg = math.degrees(m.pitch)
-            self.progress("wait_att[%s]: roll=%f desroll=%s pitch=%f despitch=%s" %
-                          (message_type, roll_deg, desroll, pitch_deg, despitch))
-            if desroll is not None and abs(roll_deg - desroll) > tolerance:
+            yaw_deg = math.degrees(m.yaw)
+            self.progress("wait_att[%s]: roll=%f desroll=%s pitch=%f despitch=%s yaw=%f desyaw=%s" %
+                          (message_type, roll_deg, desroll, pitch_deg, despitch, yaw_deg, desyaw))
+            if ((desroll is not None and abs(roll_deg - desroll) > tolerance) or
+                    (despitch is not None and abs(pitch_deg - despitch) > tolerance) or
+                    (desyaw is not None and self.heading_delta(yaw_deg, desyaw) > tolerance)):
+                achieved_start = None
                 continue
-            if despitch is not None and abs(pitch_deg - despitch) > tolerance:
-                continue
-            return
+            if minimum_duration is None:
+                return
+            now = self.get_sim_time_cached()
+            if achieved_start is None:
+                achieved_start = now
+            if now - achieved_start >= minimum_duration:
+                return
 
     def wait_attitude_quaternion(self,
                                  desroll=None,
@@ -6470,9 +7345,9 @@ class TestSuite(abc.ABC):
 
     def cpufailsafe_wait_servo_channel_value(self, channel, value, timeout=30):
         '''we get restricted messages while doing cpufailsafe, this working then'''
-        start = time.time()
+        start = time.monotonic()
         while True:
-            if time.time() - start > timeout:
+            if time.monotonic() - start > timeout:
                 raise NotAchievedException("Did not achieve value")
             m = self.assert_receive_message('SERVO_OUTPUT_RAW')
             channel_field = "servo%u_raw" % channel
@@ -6520,12 +7395,12 @@ class TestSuite(abc.ABC):
         # when we're in CPU lockup we don't get SYSTEM_TIME messages,
         # so get_sim_time breaks:
         self.send_cmd_enter_cpu_lockup()
-        start_time = time.time() # not sim time!
+        start_time = time.monotonic() # not sim time!
         self.context_push()
         self.context_collect("STATUSTEXT")
         while True:
             want = "Initialising ArduPilot"
-            if time.time() - start_time > 30:
+            if time.monotonic() - start_time > 30:
                 raise NotAchievedException("Did not get %s" % want)
             # we still need to parse the incoming messages:
             try:
@@ -6922,13 +7797,13 @@ class TestSuite(abc.ABC):
             # them to work!
             self.drain_mav(quiet=True)
             if timeout_in_wallclock:
-                tstart = time.time()
+                tstart = time.monotonic()
             else:
                 tstart = self.get_sim_time()
             self.send_get_parameter_direct(name)
             while True:
                 if timeout_in_wallclock:
-                    now = time.time()
+                    now = time.monotonic()
                 else:
                     now = self.get_sim_time_cached()
                     if tstart > now:
@@ -7005,6 +7880,29 @@ class TestSuite(abc.ABC):
         already = [p[0] for p in self.context_get().preserved_attributes]
         if name not in already:
             self.context_get().preserved_attributes.append((name, getattr(self, name)))
+
+    def wait_ekf_compass_variance_converged(self, maximum=0.2, minimum_duration=10, timeout=300):
+        """Wait for the EKF to settle its magnetic field estimate.
+
+        EKF_STATUS_REPORT's compass_variance is the same quantity the
+        XKF4.SM log field carries - max(magVar) from getVariances() -
+        so it can be compared against flight logs directly.  Measured
+        over the last 45s before disarm in CompassLearnCopyFromEKF: a
+        converged filter sits at 0.05 falling to 0.00, one which never
+        converged sat at 1.25 throughout.
+        """
+        def get_compass_variance():
+            m = self.assert_receive_message('EKF_STATUS_REPORT', timeout=10)
+            return m.compass_variance
+
+        self.wait_and_maintain_range(
+            value_name="EKF compass variance",
+            minimum=0,
+            maximum=maximum,
+            current_value_getter=get_compass_variance,
+            minimum_duration=minimum_duration,
+            timeout=timeout,
+        )
 
     def context_push(self):
         """Save a copy of the parameters."""
@@ -7269,8 +8167,16 @@ class TestSuite(abc.ABC):
                 self.remove_message_hook(hook)
         for script in dead.installed_scripts:
             self.remove_installed_script(script)
-        for (message_id, rate_hz) in dead.overridden_message_rates.items():
-            self.set_message_rate_hz(message_id, rate_hz)
+        for (message_id, interval_us) in dead.overridden_message_intervals.items():
+            if interval_us == -1:
+                # the vehicle reports -1 for a message it was not
+                # streaming when we asked.  Sending -1 back would
+                # disable the message for the rest of the session, even
+                # if its default is to be streamed; 0 means "back to the
+                # default".  Note that this does not put back a message
+                # which an outer context had deliberately disabled.
+                interval_us = 0
+            self.set_message_interval(message_id, interval_us)
         for module in dead.installed_modules:
             print("Removing module (%s)" % module)
             self.remove_installed_modules(module)
@@ -7357,6 +8263,24 @@ class TestSuite(abc.ABC):
         def __exit__(self, type, value, traceback):
             self.testsuite.context_pop()
             return False # re-raise any exception
+
+    @contextmanager
+    def mavlink_target_system_context(self):
+        """Use the connection's current target as sysid_thismav within this scope.
+
+        Tests remain responsible for changing/restoring vehicle parameters and
+        connection IDs. Preserve any enclosing override, including on failure.
+        """
+        had_override = 'sysid_thismav' in self.__dict__
+        previous = self.__dict__.get('sysid_thismav')
+        self.sysid_thismav = lambda: self.mav.target_system
+        try:
+            yield
+        finally:
+            if had_override:
+                self.sysid_thismav = previous
+            else:
+                del self.sysid_thismav
 
     def sysid_thismav(self):
         return 1
@@ -7472,6 +8396,42 @@ class TestSuite(abc.ABC):
                                  y,
                                  z)
         self.run_cmd_get_ack(command, want_result, timeout, mav=mav)
+
+    def check_do_reposition_unsupported_frames(self):
+        '''check COMMAND_INT DO_REPOSITION in a frame the vehicle can't
+        use is refused with MAV_RESULT_COMMAND_UNSUPPORTED_MAV_FRAME,
+        before the coordinates are looked at and without a mode change,
+        while a bad location in a global frame is still denied'''
+        UNSUPPORTED_FRAME = mavutil.mavlink.MAV_RESULT_COMMAND_UNSUPPORTED_MAV_FRAME
+        DENIED = mavutil.mavlink.MAV_RESULT_DENIED
+
+        self.wait_ready_to_arm()
+        mode = self.get_mode()
+
+        for (frame, x, y, want_result) in [
+                # 5m north/east
+                (mavutil.mavlink.MAV_FRAME_LOCAL_NED, 50000, 50000, UNSUPPORTED_FRAME),
+                (mavutil.mavlink.MAV_FRAME_BODY_FRD, 50000, 50000, UNSUPPORTED_FRAME),
+                (mavutil.mavlink.MAV_FRAME_MISSION, 50000, 50000, UNSUPPORTED_FRAME),
+                # frame is checked before the coordinates:
+                (mavutil.mavlink.MAV_FRAME_LOCAL_NED, 0, 0, UNSUPPORTED_FRAME),
+                (mavutil.mavlink.MAV_FRAME_LOCAL_NED, int(91e7), 0, UNSUPPORTED_FRAME),
+                # bad locations in a supported frame are still denied:
+                (mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT, 0, 0, DENIED),
+                (mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT, int(91e7), 0, DENIED),
+        ]:
+            self.run_cmd_int(
+                mavutil.mavlink.MAV_CMD_DO_REPOSITION,
+                p2=mavutil.mavlink.MAV_DO_REPOSITION_FLAGS_CHANGE_MODE,
+                x=x,
+                y=y,
+                z=10,
+                frame=frame,
+                want_result=want_result,
+            )
+
+        if self.get_mode() != mode:
+            raise NotAchievedException("Rejected DO_REPOSITION changed mode")
 
     def send_cmd(self,
                  command,
@@ -7755,7 +8715,13 @@ class TestSuite(abc.ABC):
         self.progress("Changing mode to %s" % mode)
         tstart = self.get_sim_time()
         self.send_cmd_do_set_mode(mode)
-        while not self.mode_is(mode):
+        # the polled heartbeat is generated after the command is
+        # processed, so a successful change is seen without waiting
+        # for a scheduled heartbeat.  If the vehicle refuses the mode
+        # change, pace the resends on the scheduled heartbeat instead:
+        poll = True
+        while not self.mode_is(mode, poll=poll):
+            poll = False
             custom_num = self.mav.messages['HEARTBEAT'].custom_mode
             self.progress("mav.flightmode=%s Want=%s custom=%u" % (
                 self.mav.flightmode, mode, custom_num))
@@ -7927,14 +8893,26 @@ class TestSuite(abc.ABC):
             if m.custom_mode == custom_mode:
                 return True
 
-    def reach_heading_manual(self, heading, turn_right=True):
-        """Manually direct the vehicle to the target heading."""
+    def reach_heading_manual(self, heading, turn_right=None):
+        """Manually direct the vehicle to the target heading.
+
+        turn_right selects the direction; None takes the short way.
+        """
+        if turn_right is None:
+            # We start from whatever heading the previous test left the
+            # vehicle on, so a fixed direction can mean a turn of up to
+            # 359 degrees, and wait_heading() only budgets 30s: a rover
+            # which started at 23 and was steered right needed 337
+            # degrees, managed 205 and timed out.  Choosing bounds the
+            # turn at 180.  Headings increase clockwise and >1500us is
+            # right on every vehicle below, so the two agree.
+            turn_right = (heading - self.get_heading()) % 360 <= 180
         if self.is_copter() or self.is_sub():
-            self.set_rc(4, 1580)
+            self.set_rc(4, 1580 if turn_right else 1420)
             self.wait_heading(heading)
             self.set_rc(4, 1500)
         if self.is_plane():
-            self.set_rc(1, 1800)
+            self.set_rc(1, 1800 if turn_right else 1200)
             self.wait_heading(heading)
             self.set_rc(1, 1500)
         if self.is_rover():
@@ -7944,18 +8922,58 @@ class TestSuite(abc.ABC):
             self.set_rc(1, steering_pwm)
             self.set_rc(3, 1550)
             self.wait_heading(heading)
-            self.set_rc(3, 1500)
-            self.set_rc(1, 1500)
+            self.set_rc_from_map({3: 1500, 1: 1500})
 
-    def assert_vehicle_location_is_at_startup_location(self, dist_max=1):
-        here = self.get_location()
+    def assert_vehicle_location_is_at_startup_location(self,
+                                                       dist_max=None,
+                                                       estimate_error_max=1):
+        '''check the vehicle is where the simulation put it, and that it
+        knows where it is.
+
+        These are two separate questions and want two separate
+        comparisons.  Whether a previous test left the vehicle somewhere
+        else is about where it *actually* is, so ask the simulator.
+        Whether the vehicle knows where it is is about the *estimate*, so
+        compare that against the simulator rather than against the startup
+        location - measuring the estimate against the startup location
+        adds the two errors together, and can fail on a vehicle which has
+        not moved at all.  TestGripperMission once read 1.138945m from the
+        startup location at --parallel=24, over its 1m limit, while the
+        simulator had the vehicle at 0.000000m from it.  That reading was
+        a cached GPS_RAW_INT, from before get_location() moved to
+        GLOBAL_POSITION_INT, but the estimate can be off in the same way.
+
+        The displacement limit is the one the framework enforces at the
+        end of every test (max_distance_from_startup_location_at_end_of_test),
+        unless the caller gives one.  For Copter that is 2m, where this
+        used to default to 1m.
+
+        A metre for the estimate is loose against what it actually does -
+        measured 0.000m on a fresh boot and 0.014m after Landing had flown
+        and put the vehicle down 1.27m from where it started - but it is
+        tight enough to catch the metre-scale disagreement above, which is
+        what this is for.
+        '''
+        if dist_max is None:
+            dist_max = self.max_distance_from_startup_location_at_end_of_test()
+            if dist_max is None:
+                dist_max = 1
+
         start_loc = self.sitl_start_location()
-        dist = self.get_distance(here, start_loc)
-        data = "dist=%f max=%f (here: %s start-loc: %s)" % (dist, dist_max, here, start_loc)
+        simstate_loc = self.get_location('SIMSTATE')
+        here = self.get_location()
 
+        dist = self.get_distance(simstate_loc, start_loc)
+        data = "dist=%f max=%f (simstate: %s start-loc: %s)" % (dist, dist_max, simstate_loc, start_loc)
         if dist > dist_max:
             raise NotAchievedException("Far from startup location: %s" % data)
         self.progress("Close to startup location: %s" % data)
+
+        error = self.get_distance(here, simstate_loc)
+        data = "error=%f max=%f (here: %s simstate: %s)" % (error, estimate_error_max, here, simstate_loc)
+        if error > estimate_error_max:
+            raise NotAchievedException("Position estimate far from simulated position: %s" % data)
+        self.progress("Position estimate close to simulated position: %s" % data)
 
     def max_distance_from_startup_location_at_end_of_test(self):
         '''how far a test may leave the vehicle from where the simulation
@@ -8340,7 +9358,7 @@ class TestSuite(abc.ABC):
                 target,
                 current_value_getter,
                 validator,
-                timeout=30,
+                timeout=timeout,
                 **kwargs
             )
         return self.wait_and_maintain_range(
@@ -8446,12 +9464,15 @@ class TestSuite(abc.ABC):
             "called_function",
             "minimum_duration",
             "altitude_source",
+            "drain_mav",
         ]))
 
         if print_diagnostics_as_target_not_range:
             target = (minimum + maximum) / 2
             accuracy = (maximum - minimum) / 2
-        tstart = self.get_sim_time()
+        # drain_mav=False suits a current_value_getter which reads queued
+        # messages: draining here to read the clock would discard them
+        tstart = self.get_sim_time(drain_mav=kwargs.get("drain_mav", True))
         achieving_duration_start = None
         sum_of_achieved_values = 0.0
         last_value = 0.0
@@ -8645,6 +9666,42 @@ class TestSuite(abc.ABC):
         att = self.assert_receive_message('ATTITUDE')
         return mavextra.gps_velocity_body(gri, att)
 
+    def get_speed_vector_yaw_frame(self, timeout=1):
+        """return the estimated speed vector rotated about yaw into the
+        vehicle's frame.  get_body_frame_velocity() reconstructs the
+        velocity from GPS_RAW_INT's ground speed and course-over-ground
+        and fakes the vertical component from pitch, neither of which
+        survives a vehicle moving at a fraction of a metre per second.
+        Only yaw is taken out: the vertical component is wanted as it is,
+        not projected onto a pitched airframe."""
+        vel = self.get_speed_vector(timeout=timeout)
+        att = self.assert_receive_message('ATTITUDE', timeout=timeout)
+        cos_yaw = math.cos(att.yaw)
+        sin_yaw = math.sin(att.yaw)
+        return Vector3(vel.x * cos_yaw + vel.y * sin_yaw,
+                       -vel.x * sin_yaw + vel.y * cos_yaw,
+                       vel.z)
+
+    def wait_speed_vector_yaw_frame(self, speed_vector, accuracy=0.3, timeout=30, **kwargs):
+        """Wait for a given speed vector in the vehicle's frame."""
+        def validator(value2, target2):
+            for (want, got) in (target2.x, value2.x), (target2.y, value2.y), (target2.z, value2.z):
+                if math.isnan(want):  # don't care about this axis
+                    continue
+                if not math.isfinite(got) or math.fabs(got - want) > accuracy:
+                    return False
+            return True
+
+        self.wait_and_maintain(
+            value_name="SpeedVectorYawFrame",
+            target=speed_vector,
+            current_value_getter=lambda: self.get_speed_vector_yaw_frame(timeout=timeout),
+            validator=lambda value2, target2: validator(value2, target2),
+            accuracy=accuracy,
+            timeout=timeout,
+            **kwargs
+        )
+
     def wait_speed_vector_bf(self, speed_vector, accuracy=0.2, timeout=30, **kwargs):
         """Wait for a given speed vector."""
         def get_speed_vector(timeout2):
@@ -8686,6 +9743,7 @@ class TestSuite(abc.ABC):
                      location_source: str = None,
                      frame: AltFrame = AltFrame.ABSOLUTE,
                      timeout: float = 60,
+                     drain_mav: bool = True,
                      ) -> Location:
         '''return the current vehicle location as a (frame-aware)
         Location, with the altitude taken in the requested frame.  Use
@@ -8694,11 +9752,19 @@ class TestSuite(abc.ABC):
         from a single GLOBAL_POSITION_INT, unlike mavfile.location()
         which mixes GPS_RAW_INT and VFR_HUD.  location_source of
         SIMSTATE returns a lat/lng-only Location as SIMSTATE carries no
-        altitude'''
-        # drain the link so the message we then block for reflects the
-        # current position rather than being one which has sat in the
-        # receive queue:
-        self.drain_mav()
+        altitude.
+
+        drain_mav=False skips the drain below.  The drain discards every
+        position which is already queued, and if we have been slow to
+        read the link those are the samples showing how the vehicle got
+        to where it is now.  A caller polling for the vehicle to reach a
+        position wants to see each of them more than it wants each
+        individual sample to be the freshest possible.'''
+        if drain_mav:
+            # drain the link so the message we then block for reflects
+            # the current position rather than being one which has sat
+            # in the receive queue:
+            self.drain_mav()
         if location_source == 'SIMSTATE':
             self.send_poll_message('SIMSTATE')
             m = self.assert_receive_message('SIMSTATE')
@@ -8710,14 +9776,18 @@ class TestSuite(abc.ABC):
         if location_source is not None and location_source != 'GLOBAL_POSITION_INT':
             raise ValueError(f"Unknown location source {location_source}")
         # the vehicle reports zero lat/lng until it has a position estimate;
-        # block until a real one arrives.
+        # block until a real one arrives.  "not zero" is not enough to tell
+        # a position from the absence of one: with no EKF origin the origin
+        # is 0,0 and GLOBAL_POSITION_INT carries that plus the local
+        # position, so what arrives is a few metres from 0,0 rather than
+        # 0,0 itself and passes a != 0 test.
         tstart = self.get_sim_time_cached()
         self.send_poll_message('GLOBAL_POSITION_INT')
         while True:
             m = self.assert_receive_message('GLOBAL_POSITION_INT', timeout=10)
             lat = m.lat * 1e-7
             lng = m.lon * 1e-7
-            if lat != 0 or lng != 0:
+            if abs(lat) > 0.01 or abs(lng) > 0.01:  # ~1km from 0,0
                 break
             if self.get_sim_time_cached() - tstart > timeout:
                 raise NotAchievedException("Only zero lat/lng from GLOBAL_POSITION_INT")
@@ -8734,10 +9804,19 @@ class TestSuite(abc.ABC):
 
     def wait_distance(self, distance, accuracy=2, timeout=30, location_source=None, **kwargs):
         """Wait for flight of a given distance."""
+        # the start must be where the vehicle is now, so this one does
+        # drain; a queued position would count movement from before we
+        # were called:
         start = self.get_location(location_source)
 
         def get_distance():
-            return self.get_distance(start, self.get_location(location_source))
+            # no drain: it discards the queued positions, so if we fall
+            # behind the simulation the samples inside the band can be
+            # thrown away unseen.  Rover.DriveSquare asks for 50m +-2m
+            # at full throttle, and was seen to go from short of the
+            # band to 202.79m between samples.
+            return self.get_distance(
+                start, self.get_location(location_source, drain_mav=False))
 
         def validator(value2, target2):
             return math.fabs(value2 - target2) <= accuracy
@@ -8749,6 +9828,7 @@ class TestSuite(abc.ABC):
             validator=lambda value2, target2: validator(value2, target2),
             accuracy=accuracy,
             timeout=timeout,
+            drain_mav=False,
             **kwargs
         )
 
@@ -8766,7 +9846,10 @@ class TestSuite(abc.ABC):
         assert distance_min <= distance_max, "Distance min should be less than distance max."
 
         def get_distance():
-            return self.get_distance(location, self.get_location())
+            # look at every position the vehicle reports: if we have been
+            # slow to read the link then discarding what is queued can
+            # take us straight past the distance we are waiting for
+            return self.get_distance(location, self.get_location(drain_mav=False))
 
         def validator(value2, target2=None):
             return distance_min <= value2 <= distance_max
@@ -8777,6 +9860,7 @@ class TestSuite(abc.ABC):
             current_value_getter=lambda: get_distance(),
             validator=lambda value2, target2: validator(value2, target2),
             accuracy=(distance_max - distance_min), timeout=timeout,
+            drain_mav=False,
             **kwargs
         )
 
@@ -8796,6 +9880,7 @@ class TestSuite(abc.ABC):
             current_value_getter=lambda: get_distance(),
             validator=lambda value2, target2: validator(value2, target2),
             accuracy=(distance_max - distance_min), timeout=timeout,
+            drain_mav=False,
             **kwargs
         )
 
@@ -9036,6 +10121,85 @@ class TestSuite(abc.ABC):
             raise NotAchievedException("Expected %s to be %u got %u" %
                                        (channel, value, m_value))
 
+    def radio_rc_channels_value_to_pwm(self, value):
+        '''convert a RADIO_RC_CHANNELS channel value (centered 13-bit; range
+        [-4096,4096], centre 0) into the PWM value ArduPilot derives from
+        it.  Mirrors AP_RCProtocol_MAVLinkRadio, including C's
+        truncation-towards-zero integer division.'''
+        scaled = value * 5
+        if scaled < 0:
+            return 1500 - ((-scaled) // 32)
+        return 1500 + (scaled // 32)
+
+    def send_radio_rc_channels(self, values, flags=0, count=None, time_last_update_ms=0):
+        '''send a RADIO_RC_CHANNELS message; values are in the centered
+        13-bit format the message specifies.  The message always carries 32
+        channels, so count - which defaults to the number of values supplied
+        - is the only thing saying how many of them are real.'''
+        if len(values) > 32:
+            raise ValueError("RADIO_RC_CHANNELS carries at most 32 channels")
+        if count is None:
+            count = len(values)
+        channels = list(values) + [0] * (32 - len(values))
+        self.mav.mav.radio_rc_channels_send(
+            self.mav.target_system,
+            self.mav.target_component,
+            time_last_update_ms,
+            flags,
+            count,
+            channels,
+        )
+
+    def radio_rc_channels_pump(self, values, flags, mtype, check, timeout, what, count=None):
+        '''feed RADIO_RC_CHANNELS messages to the vehicle until check()
+        returns True for a received message of type mtype.  The frames have
+        to keep flowing while we wait, or the vehicle simply loses RC.'''
+        tstart = self.get_sim_time()
+        while True:
+            if self.get_sim_time_cached() - tstart > timeout:
+                raise NotAchievedException("Timed out waiting for %s" % what)
+            self.send_radio_rc_channels(values, flags=flags, count=count)
+            m = self.mav.recv_match(type=mtype, blocking=True, timeout=0.05)
+            if m is None:
+                continue
+            if check(m):
+                return m
+
+    def assert_radio_rc_channels_maintains(self, values, flags, mtype, check, duration, what, count=None):
+        '''feed RADIO_RC_CHANNELS messages to the vehicle for duration
+        seconds, failing if check() is ever False for a received message of
+        type mtype - or if no such message turns up at all, which would
+        otherwise pass vacuously'''
+        seen = False
+        tstart = self.get_sim_time()
+        while self.get_sim_time_cached() - tstart < duration:
+            self.send_radio_rc_channels(values, flags=flags, count=count)
+            m = self.mav.recv_match(type=mtype, blocking=True, timeout=0.05)
+            if m is None:
+                continue
+            seen = True
+            if not check(m):
+                raise NotAchievedException(what)
+        if not seen:
+            raise NotAchievedException("No %s received while checking for %s" % (mtype, what))
+
+    def wait_radio_rc_channels_pwm(self, values, expected_pwm, expected_chancount, count=None, timeout=20):
+        '''feed RADIO_RC_CHANNELS until RC_CHANNELS reports expected_pwm in
+        its first len(expected_pwm) channels'''
+        def check(m):
+            if m.chancount != expected_chancount:
+                self.progress("RC_CHANNELS chancount=%u want=%u" %
+                              (m.chancount, expected_chancount))
+                return False
+            got = [getattr(m, "chan%u_raw" % (i+1)) for i in range(len(expected_pwm))]
+            if got != expected_pwm:
+                self.progress("RC_CHANNELS got=%s want=%s" % (got, expected_pwm))
+                return False
+            return True
+        return self.radio_rc_channels_pump(
+            values, 0, 'RC_CHANNELS', check, timeout,
+            "RC_CHANNELS to match RADIO_RC_CHANNELS", count=count)
+
     def _rc_overrides_send_single(self, chan, pwm):
         '''Send RC_CHANNELS_OVERRIDE targeting a single channel; others are UINT16_MAX (ignore)'''
         channels = [65535] * 18
@@ -9190,7 +10354,7 @@ class TestSuite(abc.ABC):
             wp_dist_m = m.wp_dist
 
             # if we changed mode, fail
-            if not self.mode_is('AUTO'):
+            if not self.mode_is('AUTO', poll=False):
                 self.progress(f"{self.mav.flightmode} vs {self.get_mode_from_mode_mapping(mode)}")
                 ignore_mode_change = (
                     (ignore_RTL_mode_change and self.mode_is('RTL', cached=True)) or
@@ -9229,16 +10393,18 @@ class TestSuite(abc.ABC):
         '''returns the most-recently received instance of message_type'''
         return self.mav.messages[message_type]
 
-    def mode_is(self, mode, cached=False, drain_mav=True, drain_mav_quietly=True):
+    def mode_is(self, mode, cached=False, drain_mav=True, drain_mav_quietly=True, poll=True):
         if not cached:
-            self.wait_heartbeat(drain_mav=drain_mav, quiet=drain_mav_quietly)
+            self.wait_heartbeat(drain_mav=drain_mav, quiet=drain_mav_quietly, poll=poll)
         return self.mav.messages['HEARTBEAT'].custom_mode == self.get_mode_from_mode_mapping(mode)
 
     def wait_mode(self, mode, timeout=60):
         """Wait for mode to change."""
         self.progress("Waiting for mode %s" % mode)
         tstart = self.get_sim_time()
-        while not self.mode_is(mode, drain_mav=False):
+        # poll=False: pace this loop on the scheduled heartbeat lest
+        # we spin at poll-round-trip rate, printing as we go
+        while not self.mode_is(mode, drain_mav=False, poll=False):
             custom_num = self.mav.messages['HEARTBEAT'].custom_mode
             self.progress("mav.flightmode=%s Want=%s custom=%u" % (
                 self.mav.flightmode, mode, custom_num))
@@ -9261,13 +10427,25 @@ class TestSuite(abc.ABC):
     def wait_gps_sys_status_not_present_or_enabled_and_healthy(self, timeout=30):
         self.progress("Waiting for GPS health")
         tstart = self.get_sim_time()
+        # the loop below says nothing when no SYS_STATUS arrives, so a
+        # timeout spent waiting for the message looks exactly like one
+        # spent waiting for the bits.  Count them and say which it was:
+        seen = 0
+        last = "no SYS_STATUS received"
         while True:
             now = self.get_sim_time_cached()
             if now - tstart > timeout:
-                raise AutoTestTimeoutException("GPS status bits did not become good")
+                raise AutoTestTimeoutException(
+                    "GPS status bits did not become good (%u SYS_STATUS in %us, %s)" %
+                    (seen, timeout, last))
             m = self.mav.recv_match(type='SYS_STATUS', blocking=True, timeout=1)
             if m is None:
                 continue
+            seen += 1
+            last = "last present=%u enabled=%u healthy=%u" % (
+                bool(m.onboard_control_sensors_present & mavutil.mavlink.MAV_SYS_STATUS_SENSOR_GPS),
+                bool(m.onboard_control_sensors_enabled & mavutil.mavlink.MAV_SYS_STATUS_SENSOR_GPS),
+                bool(m.onboard_control_sensors_health & mavutil.mavlink.MAV_SYS_STATUS_SENSOR_GPS))
             if (not (m.onboard_control_sensors_present & mavutil.mavlink.MAV_SYS_STATUS_SENSOR_GPS)):
                 self.progress("GPS not present")
                 if now > 20:
@@ -9376,7 +10554,15 @@ class TestSuite(abc.ABC):
 
     def assert_prearm_failure(self,
                               expected_statustext,
-                              timeout=5,
+                              # the arming code's report_immediately path
+                              # (MAV_CMD_RUN_PREARM_CHECKS) only re-displays
+                              # failures 4 seconds after the previous
+                              # display (AP_Arming.cpp), and a display can
+                              # fire and be drained just before our loop
+                              # starts - a 5s budget left the re-display
+                              # racing the deadline:
+                              #     Did not see failure-to-arm messages (seen_statustext=False ...)
+                              timeout=12,
                               ignore_prearm_failures: list | None = None,
                               other_prearm_failures_fatal=True):
         if ignore_prearm_failures is None:
@@ -9477,16 +10663,18 @@ class TestSuite(abc.ABC):
         self.total_waiting_to_arm_time += armable_time
         self.waiting_to_arm_count += 1
 
-    def wait_heartbeat(self, drain_mav=True, quiet=False, *args, **x):
+    def wait_heartbeat(self, drain_mav=True, quiet=False, poll=False, *args, **x):
         '''as opposed to mav.wait_heartbeat, raises an exception on timeout.
 Also, ignores heartbeats not from our target system'''
         if drain_mav:
             self.drain_mav(quiet=quiet)
+        if poll:
+            self.send_poll_message('HEARTBEAT', quiet=True)
         orig_timeout = x.get("timeout", 20)
         x["timeout"] = 1
-        tstart = time.time()
+        tstart = time.monotonic()
         while True:
-            if time.time() - tstart > orig_timeout and not self.gdb:
+            if time.monotonic() - tstart > orig_timeout and not self.gdb:
                 if not self.sitl_is_running():
                     self.progress("SITL is not running")
                 raise AutoTestTimeoutException("Did not receive heartbeat")
@@ -9573,7 +10761,15 @@ Also, ignores heartbeats not from our target system'''
             if regex:
                 if re.match(text, x.text):
                     return x
-            elif text.lower() in x.text.lower():
+                # fall through to the substring check: the live message
+                # handler in wait_statustext accepts anchored-regex OR
+                # substring, and whether a message is graded here or
+                # there is a matter of arrival timing.  With regex-only
+                # matching here, "clear: Motors EStopped" failed
+                # against a collected "ArmCk: clear: Motors EStopped"
+                # while the same message arriving live would have
+                # passed.
+            if text.lower() in x.text.lower():
                 return x
         return None
 
@@ -9631,13 +10827,13 @@ Also, ignores heartbeats not from our target system'''
 
         self.install_message_hook(mh)
         if wallclock_timeout:
-            tstart = time.time()
+            tstart = time.monotonic()
         else:
             tstart = self.get_sim_time()
         try:
             while not statustext_found:
                 if wallclock_timeout:
-                    now = time.time()
+                    now = time.monotonic()
                 else:
                     now = self.get_sim_time_cached()
                 if now - tstart > timeout:
@@ -9701,8 +10897,8 @@ Also, ignores heartbeats not from our target system'''
         self.progress("Copying (%s) to (%s)" % (source, dest))
         shutil.copytree(source, dest)
 
-    def install_mavlink_module(self):
-        dest = os.path.join("scripts", "modules", "mavlink")
+    def install_mavlink_module(self, modulename="mavlink"):
+        dest = os.path.join("scripts", "modules", modulename)
         ardupilotmega_xml = os.path.join(self.rootdir(), "modules", "mavlink",
                                          "message_definitions", "v1.0", "ardupilotmega.xml")
         mavgen.mavgen(mavgen.Opts(output=dest, wire_protocol='2.0', language='Lua', validate=False), [ardupilotmega_xml])
@@ -9751,8 +10947,144 @@ Also, ignores heartbeats not from our target system'''
                 os.unlink(dest)
         except IOError:
             pass
+
+    LUA_COVERAGE_STATS_FILE = os.path.join("scripts", "luacov.stats.out")
+
+    def install_lua_coverage_context(self):
+        '''install the luacov script, which saves Lua line coverage, for
+        the current context.  Coverage is only recorded by SITL builds
+        configured with --lua-coverage; call lua_coverage_report() once
+        the script under test has been exercised'''
+        try:
+            os.unlink(self.LUA_COVERAGE_STATS_FILE)
         except OSError:
             pass
+        self.install_script(os.path.join(self.rootdir(), "Tools", "autotest", "lua", "luacov.lua"), "luacov.lua")
+        self.context_get().installed_scripts.append("luacov.lua")
+
+        self.lua_coverage_status = None
+
+        def hook(mav, m):
+            if m.get_type() == 'STATUSTEXT' and m.text.startswith("luacov: "):
+                self.lua_coverage_status = m.text
+        self.install_message_hook_context(hook)
+
+    def lua_coverage_stats(self, started_after_ms):
+        '''parse the luacov stats file; returns a dict mapping Lua source
+        name to a dict mapping line number to hit count for every line
+        holding code.  Returns None if the file is missing, incomplete or
+        from a save started before started_after_ms (autopilot time)'''
+        try:
+            with open(self.LUA_COVERAGE_STATS_FILE) as f:
+                lines = f.read().splitlines()
+        except OSError:
+            return None
+        if len(lines) == 0 or not lines[0].startswith("# start "):
+            return None
+        if int(lines[0][len("# start "):]) < started_after_ms:
+            return None
+        result = {}
+        counts = None
+        for line in lines[1:]:
+            if line == "# end":
+                return result
+            if line.startswith("# "):
+                counts = result.setdefault(line[2:], {})
+                continue
+            try:
+                (line_number, count) = line.split()
+                counts[int(line_number)] = int(count)
+            except ValueError:
+                return None
+        return None
+
+    def lua_coverage_report(self, source_path, min_pct=100):
+        '''write an HTML coverage report for the Lua script at source_path
+        into buildlogs and check that at least min_pct percent of its
+        executable lines were run.  Does nothing if the firmware was not
+        built with --lua-coverage'''
+        if self.lua_coverage_status is None:
+            raise NotAchievedException("luacov.lua did not report its status")
+        if self.lua_coverage_status != "luacov: active":
+            self.progress("Not checking Lua coverage: %s" % self.lua_coverage_status)
+            return
+
+        # the stats are saved every second; make sure we read a complete
+        # save started after the code under test ran
+        tstart = self.get_sim_time()
+        while True:
+            coverage = self.lua_coverage_stats(started_after_ms=tstart * 1000)
+            if coverage is not None:
+                break
+            if self.get_sim_time_cached() - tstart > 30:
+                raise NotAchievedException("luacov stats were not saved")
+            self.delay_sim_time(1, reason="luacov to save stats")
+
+        script_name = os.path.basename(source_path)
+        hits = None
+        for src, counts in coverage.items():
+            if os.path.basename(src) == script_name:
+                hits = counts
+                break
+        if hits is None:
+            raise NotAchievedException("No coverage data found for %s" % script_name)
+
+        with open(source_path) as f:
+            source_lines = f.read().splitlines()
+
+        rows = []
+        missed = []
+        for i, text in enumerate(source_lines, start=1):
+            count = hits.get(i)
+            if count is None:
+                row_class = 'neutral'
+                count_str = ''
+            elif count > 0:
+                row_class = 'hit'
+                count_str = str(count)
+            else:
+                row_class = 'miss'
+                count_str = '0'
+                missed.append(i)
+            rows.append('<tr class="%s"><td class="lineno">%u</td><td class="count">%s</td><td>%s</td></tr>' %
+                        (row_class, i, count_str, html.escape(text)))
+
+        total = len(hits)
+        hit_count = total - len(missed)
+        pct = (100 * hit_count // total) if total else 100
+        summary = "%s: %u/%u executable lines hit (%u%%)" % (script_name, hit_count, total, pct)
+
+        html_out = self.buildlogs_path("%s-coverage.html" % os.path.splitext(script_name)[0])
+        with open(html_out, 'w') as f:
+            f.write('''<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Lua coverage: %s</title>
+<style>
+  body { font-family: monospace; background: #1e1e1e; color: #d4d4d4; margin: 20px; }
+  table { border-collapse: collapse; width: 100%%; }
+  td { padding: 1px 8px; white-space: pre; }
+  .lineno, .count { color: #858585; text-align: right; width: 4em; border-right: 1px solid #333; }
+  .hit { background: #1a2e1a; }
+  .hit .count { color: #4ec94e; }
+  .miss { background: #2e1a1a; }
+  .miss .count { color: #f44747; }
+</style>
+</head>
+<body>
+<h1>%s</h1>
+<table>
+%s
+</table>
+</body>
+</html>
+''' % (html.escape(script_name), html.escape(summary), "\n".join(rows)))
+        self.progress("%s; report in %s" % (summary, html_out))
+
+        if pct < min_pct:
+            raise NotAchievedException("%s coverage %u%% < required %u%%; missed lines: %s" %
+                                       (script_name, pct, min_pct, missed))
 
     def mavlink_connection_supports_reconnect_delay(self):
         '''returns True if pymavlink lets us choose how long it waits
@@ -9885,8 +11217,21 @@ Also, ignores heartbeats not from our target system'''
         else:
             text = text.encode("utf-8")
         seq = 0
-        while len(text):
-            self.mav.mav.statustext_send(mavutil.mavlink.MAV_SEVERITY_WARNING, text[:50], id=self.statustext_id, chunk_seq=seq)
+        # chunk_seq is a uint8, so nothing past the 256th chunk can be
+        # sent; the full text has already gone to our own output
+        while len(text) and seq <= 255:
+            try:
+                self.mav.mav.statustext_send(mavutil.mavlink.MAV_SEVERITY_WARNING, text[:50], id=self.statustext_id, chunk_seq=seq)  # noqa:E501
+            except OSError as e:
+                # the vehicle has gone away.  pymavlink answers a reset
+                # connection by trying to reconnect, and throws if it
+                # cannot; this text is a copy of something we have
+                # already printed, so it is not worth taking the run
+                # down for.  progress() checks self.mav.port, but that
+                # is still there after the peer has gone.
+                self.progress("Could not send statustext (%s)" % str(e),
+                              send_statustext=False)
+                return
             text = text[50:]
             seq += 1
         self.statustext_id += 1
@@ -9976,6 +11321,12 @@ Also, ignores heartbeats not from our target system'''
         '''used to show where the SITL process is upto.  Often caused when
         we've lost contact'''
 
+        if self.sitl is None:
+            # stop_SITL() was called and nothing restarted it, for
+            # example because start_SITL() itself raised
+            self.progress("No SITL process to report on")
+            return
+
         if self.sitl.isalive():
             self.progress("pexpect says it is alive")
             for tool in "dumpstack.sh", "dumpcore.sh":
@@ -9986,7 +11337,10 @@ Also, ignores heartbeats not from our target system'''
                     result.reason = reason
                     result.passed = False
         else:
-            self.progress("pexpect says it is dead")
+            # how it died is the whole question: a signal says it crashed
+            # or was killed, an exit status says it chose to go
+            self.progress("pexpect says it is dead (exitstatus=%s signalstatus=%s)" %
+                          (self.sitl.exitstatus, self.sitl.signalstatus))
 
         # try dumping the process status file for more information:
         status_filepath = "/proc/%u/status" % self.sitl.pid
@@ -10026,13 +11380,14 @@ Also, ignores heartbeats not from our target system'''
                 self.pristine_parameters is None):
             self.pristine_parameters = self.snapshot_parameters_for_leak_check()
 
-        start_time = time.time()
+        start_time = time.monotonic()
 
         hooks_removed = False
 
         ex = None
         try:
             self.check_rc_defaults()
+            self.reboot_sitl_before_test()
             self.change_mode(self.default_mode())
             # ArduPilot can still move the current waypoint from 0,
             # even if we are not in AUTO mode, so cehck_afterwards=False:
@@ -10053,10 +11408,14 @@ Also, ignores heartbeats not from our target system'''
                 if h not in start_message_hooks:
                     self.message_hooks.remove(h)
             hooks_removed = True
+        # a SITL the test restarted has had the rest of the test run
+        # against it, so it is not fresh for the next one; a restart by
+        # the teardown below marks it fresh again:
+        self.sitl_is_freshly_started = False
         # the test is done with any log it opened; release the
         # filehandles rather than holding them for the life of the run:
         self.close_dfreaders()
-        self.test_timings[desc] = time.time() - start_time
+        self.test_timings[desc] = time.monotonic() - start_time
         reset_needed = any(ctx.sitl_commandline_customised for ctx in self.contexts[old_contexts_length:])
 
         passed = True
@@ -10082,6 +11441,10 @@ Also, ignores heartbeats not from our target system'''
             self.context_pop(process_interaction_allowed=ardupilot_alive, hooks_already_removed=hooks_removed)
         except Exception as e:  # noqa: BLE001
             self.print_exception_caught(e, send_statustext=False)
+            # keep the exception if the test body did not supply one,
+            # otherwise the failure is reported with no reason at all
+            if ex is None:
+                ex = e
             passed = False
 
         pre_reboot_bin_logs = self.bin_logs()
@@ -10105,7 +11468,7 @@ Also, ignores heartbeats not from our target system'''
             else:
                 self.progress("Force-rebooting SITL")
                 self.zero_throttle()
-                self.reboot_sitl(startup_location_dist_max=1000000) # that'll learn it
+                self.reboot_sitl_or_reset(startup_location_dist_max=1000000) # that'll learn it
             passed = False
         elif ardupilot_alive and not passed:  # implicit reboot after a failed test:
             if reset_needed:
@@ -10114,7 +11477,7 @@ Also, ignores heartbeats not from our target system'''
                 reset_needed = False
             else:
                 self.progress("Test failed but ArduPilot process alive; rebooting")
-                self.reboot_sitl() # that'll learn it
+                self.reboot_sitl_or_reset() # that'll learn it
 
         # a test which wanders off and stops somewhere else hands the
         # next test a displaced vehicle.  ArduCopter's tests require the
@@ -10167,6 +11530,8 @@ Also, ignores heartbeats not from our target system'''
                     self.context_pop(process_interaction_allowed=ardupilot_alive, hooks_already_removed=hooks_removed)
                 except Exception as e:  # noqa: BLE001
                     self.print_exception_caught(e, send_statustext=False)
+                    if ex is None:
+                        ex = e
             self.progress("Done popping extra contexts")
 
         # make sure we don't leave around stray listeners:
@@ -10204,6 +11569,18 @@ Also, ignores heartbeats not from our target system'''
 
         if not self.is_tracker(): # FIXME - more to the point, fix Tracker's mission handling
             self.clear_mission(mavutil.mavlink.MAV_MISSION_TYPE_ALL)
+            if not self.is_blimp():
+                # clear_mission() uploads zero items, which leaves the
+                # current-nav-command index pointing into the old mission;
+                # Plane then resumes from it several items into the next
+                # test's mission.  Only MISSION_CLEAR_ALL resets it.
+                self.mav.mav.mission_clear_all_send(
+                    1, 1, mavutil.mavlink.MAV_MISSION_TYPE_MISSION)
+                self.assert_received_message_field_values('MISSION_ACK', {
+                    "target_system": self.mav.mav.srcSystem,
+                    "target_component": self.mav.mav.srcComponent,
+                    "type": mavutil.mavlink.MAV_MISSION_ACCEPTED,
+                })
             self.set_current_waypoint(0, check_afterwards=False)
 
         # report the result only once everything which can still fail
@@ -10236,6 +11613,29 @@ Also, ignores heartbeats not from our target system'''
                 self.mavproxy.interact()
 
         tee.close()
+
+        # the per-test output file is named for the test alone, so the
+        # next run of it overwrites the last - the next suite on this
+        # host, or the next point of a parallelism sweep.  A failure's
+        # own narration is then gone by morning: an overnight sweep left
+        # 63 failures whose reasons survived in the run summary but
+        # whose output, check_replay's complaint among it, did not.
+        # Keep a copy under the timestamp scheme the binary logs use.
+        if not passed:
+            stamp = time.strftime("%Y%m%d%H%M%S")
+            kept = self.buildlogs_path("%s-%s-%s.txt" % (self.log_name(), name, stamp))
+            uniq = 0
+            while os.path.exists(kept):
+                uniq += 1
+                kept = self.buildlogs_path("%s-%s-%s.%u.txt" % (self.log_name(), name, stamp, uniq))
+            try:
+                shutil.copy(test_output_filename, kept)
+                self.progress("Kept failing test's output as %s" % kept)
+                # send the reader to the copy: the summary outlives the
+                # file it was pointing at
+                result.debug_filename = kept
+            except OSError as e:  # noqa: BLE001
+                self.progress("Could not keep failing test's output: %s" % e)
 
         result.passed = passed
         return result
@@ -10275,10 +11675,16 @@ Also, ignores heartbeats not from our target system'''
             pexpect_timeout=pexpect_timeout,
             sitl_rcin_port=sitl_rcin_port,
         )
-        mavproxy.expect(r'Telemetry log: (\S+)\r\n')
-        self.logfile = mavproxy.match.group(1)
-        self.progress("LOGFILE %s" % self.logfile)
-        self.try_symlink_tlog()
+        try:
+            mavproxy.expect(r'Telemetry log: (\S+)\r\n')
+            self.logfile = mavproxy.match.group(1)
+            self.progress("LOGFILE %s" % self.logfile)
+            self.try_symlink_tlog()
+        except Exception:
+            # nothing but the end-of-step cleanup knows about this
+            # child yet, so close it now rather than leave it running:
+            util.pexpect_close(mavproxy)
+            raise
 
         self.expect_list_add(mavproxy)
         util.expect_setup_callback(mavproxy, self.expect_callback)
@@ -10328,6 +11734,7 @@ Also, ignores heartbeats not from our target system'''
             customisations.append("--sim-periph-lockstep")
             start_sitl_args["customisations"] = customisations
         self.sitl = util.start_SITL(binary, **start_sitl_args)
+        self.sitl_is_freshly_started = True
         self.expect_list_add(self.sitl)
         # stop the previous start's supplementary programs before we
         # forget them.  Simply resetting the list left them running,
@@ -10558,6 +11965,18 @@ Also, ignores heartbeats not from our target system'''
         )
         if m is None:
             raise NotAchievedException("Did not receive MISSION_ITEM_INT")
+        # check we were given the item we asked for, and that it was
+        # addressed to us; a stale item left over from someone else's
+        # transaction is not an answer to our request:
+        if m.seq != seq:
+            raise NotAchievedException("Received waypoint is out of sequence (want=%u got=%u)" %
+                                       (seq, m.seq))
+        if m.target_system != self.mav.source_system:
+            raise NotAchievedException("Wrong target system (want=%u got=%u)" %
+                                       (self.mav.source_system, m.target_system))
+        if m.target_component != self.mav.source_component:
+            raise NotAchievedException("Wrong target component (want=%u got=%u)" %
+                                       (self.mav.source_component, m.target_component))
         return m
 
     def download_using_mission_protocol(self, mission_type, verbose=False, timeout=10):
@@ -10575,7 +11994,11 @@ Also, ignores heartbeats not from our target system'''
                 raise NotAchievedException("Did not get MISSION_COUNT packet")
             m = self.mav.recv_match(blocking=True, timeout=0.2)
             if m is None:
-                raise NotAchievedException("Did not get MISSION_COUNT response")
+                # a quiet 0.2s of wall clock is not a failure - the
+                # vehicle may legitimately be busy (e.g. writing a
+                # 700-item fence to storage); the simulated-time check
+                # above bounds the wait
+                continue
             if verbose:
                 self.progress(str(m))
             if m.get_type() == 'MISSION_ACK':
@@ -10612,16 +12035,7 @@ Also, ignores heartbeats not from our target system'''
             self.progress("Requesting item %u (remaining=%u)" %
                           (next_to_request, len(remaining_to_receive)))
             m = self.assert_fetch_mission_item_int(target_system, target_component, next_to_request, mission_type)
-            if m.target_system != self.mav.source_system:
-                raise NotAchievedException("Wrong target system (want=%u got=%u)" %
-                                           (self.mav.source_system, m.target_system))
-            if m.target_component != self.mav.source_component:
-                raise NotAchievedException("Wrong target component")
             self.progress("Got (%s)" % str(m))
-            if m.mission_type != mission_type:
-                raise NotAchievedException("Received waypoint of wrong type")
-            if m.seq != next_to_request:
-                raise NotAchievedException("Received waypoint is out of sequence")
             self.progress("Item %u OK" % m.seq)
             timeout += 10  # we received an item; be generous with our timeouts
             items.append(m)
@@ -10791,7 +12205,14 @@ Also, ignores heartbeats not from our target system'''
 
         # HOME_POSITION is used as a surrogate for origin until we
         # start emitting GPS_GLOBAL_ORIGIN
-        self.wait_ekf_happy()
+        #
+        # the filter will not use GPS until the gyro bias is learned,
+        # which on Tracker takes 43 to 45.7 simulated seconds from
+        # boot.  This budget is counted from here rather than from
+        # boot, so the default 45 leaves only whatever the test spent
+        # getting this far - under four seconds in the tightest case
+        # measured.
+        self.wait_ekf_happy(timeout=120)
         orig_home = self.poll_home_position()
         if orig_home is None:
             raise AutoTestTimeoutException()
@@ -10999,7 +12420,8 @@ Also, ignores heartbeats not from our target system'''
             )
             mavproxy.send("sitl_magcal\n")
 
-        def do_prep_mag_cal_test(mavproxy, params):
+        def do_prep_mag_cal_test(params):
+            nonlocal mavproxy
             self.progress("Preparing the vehicle for magcal")
             MAG_OFS = 100
             MAG_DIA = 1.0
@@ -11029,11 +12451,33 @@ Also, ignores heartbeats not from our target system'''
                 ]
             self.progress("Setting calibration mode")
             self.wait_heartbeat()
+            # MAVProxy holds its own TCP connection to SITL, separate from
+            # the one this suite uses.  Restarting SITL underneath it
+            # leaves it on a dead socket which it does not notice until
+            # it next tries to use it - and a command sent into that
+            # window is simply lost, leaving us waiting out a timeout for
+            # a reply to something the vehicle never received.  Loading
+            # modules does not prove otherwise; that is MAVProxy talking
+            # to itself.  So stand it back up after the restart.
+            # It is None in between, so that the cleanup below does not
+            # drive a closed MAVProxy and raise over the real error.
+            self.stop_mavproxy(mavproxy)
+            mavproxy = None
+            # the EKF says "is using GPS" within a few seconds of the boot
+            # below, which can be while the restart is still reading the
+            # link or while we are standing MAVProxy up and loading its
+            # modules - so collect from before the boot rather than
+            # waiting out a timeout for something which has already been
+            # said.  Empty the collection too: on every mask but the
+            # first it holds what the previous boot said.
+            self.context_collect('STATUSTEXT')
+            self.context_clear_collection('STATUSTEXT')
             self.customise_SITL_commandline(["-M", "calibration"])
+            mavproxy = self.start_mavproxy()
             self.mavproxy_load_module(mavproxy, "sitl_calibration")
             self.mavproxy_load_module(mavproxy, "calibration")
             self.mavproxy_load_module(mavproxy, "relay")
-            self.wait_statustext("is using GPS", timeout=60)
+            self.wait_statustext("is using GPS", timeout=60, check_context=True)
             mavproxy.send("accelcalsimple\n")
             mavproxy.expect("Calibrated")
             # disable it to not interfert with calibration acceptation
@@ -11130,6 +12574,15 @@ Also, ignores heartbeats not from our target system'''
             self.start_subtest("Try magcal and make it failed")
             self.progress("Compass mask is %s" % "{0:b}".format(target_mask))
             old_cal_fit = self.get_parameter("COMPASS_CAL_FIT")
+            # the magcal subtests below assert on the MAG_CAL_PROGRESS
+            # stream (a rate-limited, coalescing deferred message paced
+            # by the wall clock) while the calibration itself runs in
+            # simulated time; at high speedup on a loaded machine a
+            # whole calibration can finish without a single progress
+            # message getting out.  Bound the sim:wall ratio for the
+            # calibration sequence so the stream can keep up.
+            self.context_push()
+            self.context_set_speedup(10)
             self.set_parameter("COMPASS_CAL_FIT", 0.001, add_to_context=False)
             reset_pos_and_start_magcal(mavproxy, target_mask)
             tstart = self.get_sim_time()
@@ -11137,12 +12590,22 @@ Also, ignores heartbeats not from our target system'''
             report_get = [0] * compass_tnumber
             # COMPASS_CAL_FIT=0.001 forces fitness > tolerance, so we expect
             # MAG_CAL_FAILED_RESIDUALS_HIGH.
-            MAG_CAL_FAILED_RESIDUALS_HIGH = mavutil.mavlink.MAG_CAL_FAILED_RESIDUALS_HIGH
+            # pymavlink releases up to at least 2.4.49 predate this
+            # MAG_CAL_STATUS enum entry; fall back to its value so the
+            # test does not depend on the installed pymavlink version
+            MAG_CAL_FAILED_RESIDUALS_HIGH = getattr(
+                mavutil.mavlink, 'MAG_CAL_FAILED_RESIDUALS_HIGH', 10)
             while True:
                 if self.get_sim_time_cached() - tstart > timeout:
                     raise NotAchievedException("Cannot receive enough MAG_CAL_PROGRESS")
                 m = self.assert_receive_message(["MAG_CAL_PROGRESS", "MAG_CAL_REPORT"], timeout=10)
                 if m.get_type() == "MAG_CAL_REPORT":
+                    if reached_pct[m.compass_id] == 0:
+                        # see the other subtests: reports re-broadcast
+                        # from a previous calibration must not be graded
+                        # as this one's
+                        self.progress("Ignoring stale report for compass %u" % m.compass_id)
+                        continue
                     if report_get[m.compass_id] == 0:
                         self.progress("Report: %s" % str(m))
                         if m.cal_status == MAG_CAL_FAILED_RESIDUALS_HIGH:
@@ -11183,8 +12646,25 @@ Also, ignores heartbeats not from our target system'''
                 }, add_to_context=False)
 
                 try:
+                    # the calibrations above have left their own
+                    # MAG_CAL_REPORTs behind.  Without dropping them the
+                    # loop below fills every slot from those and stops
+                    # before this calibration has reported anything, so
+                    # the check which follows grades the previous
+                    # calibration rather than this one - and passes or
+                    # fails on how promptly the earlier messages happened
+                    # to be consumed.
+                    #
+                    # A timesync roundtrip rather than drain_mav(): the
+                    # link is ordered, so everything the vehicle sent
+                    # before it answered us has arrived and been discarded
+                    # by the time the response does.  drain_mav() only
+                    # takes what has turned up so far, and pauses the
+                    # simulation to do it.
+                    self.do_timesync_roundtrip()
                     reset_pos_and_start_magcal(mavproxy, target_mask)
                     report_status = [None] * compass_tnumber
+                    progress_seen = [False] * compass_tnumber
                     tstart = self.get_sim_time()
                     while True:
                         if self.get_sim_time_cached() - tstart > timeout:
@@ -11192,7 +12672,22 @@ Also, ignores heartbeats not from our target system'''
                         m = self.mav.recv_match(type=["MAG_CAL_PROGRESS", "MAG_CAL_REPORT"], blocking=True, timeout=1)
                         if m is None:
                             continue
+                        if m.get_type() == "MAG_CAL_PROGRESS":
+                            progress_seen[m.compass_id] = True
+                            continue
                         if m.get_type() != "MAG_CAL_REPORT":
+                            continue
+                        # the firmware re-broadcasts unacknowledged
+                        # MAG_CAL_REPORTs from the previous calibration,
+                        # so the timesync drop above cannot defend
+                        # against re-sends arriving after it.  A report
+                        # for this calibration must follow this
+                        # calibration's progress for that compass; a run
+                        # graded three stale FAILED_RESIDUALS_HIGH
+                        # re-sends and concluded no compass had failed
+                        # on offsets.
+                        if not progress_seen[m.compass_id]:
+                            self.progress("Ignoring stale report for compass %u" % m.compass_id)
                             continue
 
                         report_status[m.compass_id] = m.cal_status
@@ -11205,7 +12700,11 @@ Also, ignores heartbeats not from our target system'''
                     # compass is expected to report FAILED_OFFSETS. Do not
                     # assume compass_id ordering here; some SITL setups can
                     # differ in instance mapping.
-                    MAG_CAL_FAILED_OFFSETS = mavutil.mavlink.MAG_CAL_FAILED_OFFSETS
+                    # pymavlink releases up to at least 2.4.49 predate
+                    # this MAG_CAL_STATUS enum entry; fall back to its
+                    # value (matching CompassCalibrator.h / common.xml)
+                    MAG_CAL_FAILED_OFFSETS = getattr(
+                        mavutil.mavlink, 'MAG_CAL_FAILED_OFFSETS', 8)
                     failed_offsets_idxs = []
                     for i, status in enumerate(report_status):
                         if status == MAG_CAL_FAILED_OFFSETS:
@@ -11244,6 +12743,11 @@ Also, ignores heartbeats not from our target system'''
             #################################################
             self.start_subtest("Try magcal and wait success")
             self.progress("Compass mask is %s" % "{0:b}".format(target_mask))
+            # this subtest asserts >=95% completion was reported before
+            # the SUCCESS report; the speedup bound pushed at the start
+            # of the calibration sequence (above) keeps the progress
+            # stream flowing:
+            #     Mag calibration report SUCCESS without >=95% completion (got 0%)
             reset_pos_and_start_magcal(mavproxy, target_mask)
             progress_count = [0] * compass_tnumber
             reached_pct = [0] * compass_tnumber
@@ -11254,6 +12758,15 @@ Also, ignores heartbeats not from our target system'''
                     raise NotAchievedException("Cannot receive enough MAG_CAL_PROGRESS")
                 m = self.assert_receive_message(["MAG_CAL_PROGRESS", "MAG_CAL_REPORT"], timeout=5)
                 if m.get_type() == "MAG_CAL_REPORT":
+                    if progress_count[m.compass_id] == 0:
+                        # the firmware re-broadcasts unacknowledged
+                        # reports from the previous calibration; one
+                        # arrived 0.1s after this calibration's start
+                        # command and was graded as a zero-progress
+                        # SUCCESS.  A report for this calibration must
+                        # follow this calibration's progress.
+                        self.progress("Ignoring stale report for compass %u" % m.compass_id)
+                        continue
                     if report_get[m.compass_id] == 0:
                         self.progress("Report: %s" % self.dump_message_verbose(m))
                         param_names = ["SIM_MAG1_ORIENT"]
@@ -11282,13 +12795,13 @@ Also, ignores heartbeats not from our target system'''
                     if new_pct != reached_pct[cid]:
                         reached_pct[cid] = new_pct
                         self.progress("Calibration progress compass ID %d: %s%%" % (cid, str(reached_pct[cid])))
+            self.context_pop()
             mavproxy.send("sitl_stop\n")
             mavproxy.send("sitl_attitude 0 0 0\n")
             self.progress("Checking that value aren't changed without acceptation")
             self.check_zero_mag_parameters(params)
             self.check_zeros_mag_orient()
             self.progress("Send acceptation and check value")
-            self.wait_heartbeat()
             self.run_cmd(
                 mavutil.mavlink.MAV_CMD_DO_ACCEPT_MAG_CAL,
                 p1=target_mask, # p1: mag_mask
@@ -11347,15 +12860,16 @@ Also, ignores heartbeats not from our target system'''
                 else:
                     target_mask |= (1 << run)
                     ntest_compass = run + 1
-                do_prep_mag_cal_test(mavproxy, curr_params)
+                do_prep_mag_cal_test(curr_params)
                 do_test_mag_cal(mavproxy, curr_params, ntest_compass)
 
         except Exception as e:  # noqa: BLE001
             self.progress("Caught exception: %s" %
                           self.get_exception_stacktrace(e))
             ex = e
-            self.mavproxy_unload_module(mavproxy, "relay")
-            self.mavproxy_unload_module(mavproxy, "sitl_calibration")
+            if mavproxy is not None:
+                self.mavproxy_unload_module(mavproxy, "relay")
+                self.mavproxy_unload_module(mavproxy, "sitl_calibration")
         if ex is not None:
             raise ex
 
@@ -11723,10 +13237,15 @@ Also, ignores heartbeats not from our target system'''
         '''Test DataFlash over MAVLink'''
         self.context_push()
         ex = None
-        mavproxy = self.start_mavproxy()
+        mavproxy = None
         try:
             self.set_parameter("LOG_BACKEND_TYPE", 2)
             self.reboot_sitl()
+            # as in DataFlash(): MAVProxy started before that reboot is
+            # left holding a dead socket, and the commands which start
+            # the logger below go nowhere - the vehicle then refuses to
+            # arm because logging never started
+            mavproxy = self.start_mavproxy()
             self.wait_ready_to_arm(check_prearm_bit=False)
             mavproxy.send('arm throttle\n')
             mavproxy.expect('PreArm: Logging failed')
@@ -11766,28 +13285,32 @@ Also, ignores heartbeats not from our target system'''
             self.print_exception_caught(e)
             self.disarm_vehicle()
             ex = e
-        self.mavproxy_unload_module(mavproxy, 'dataflash_logger')
+        # mavproxy is None if setup failed before it was started; the
+        # exception from that failure is the one to report
+        if mavproxy is not None:
+            self.mavproxy_unload_module(mavproxy, 'dataflash_logger')
 
-        # the following things won't work - but they shouldn't die either:
-        self.mavproxy_load_module(mavproxy, 'log')
+            # the following things won't work - but they shouldn't die either:
+            self.mavproxy_load_module(mavproxy, 'log')
 
-        self.progress("Try log list")
-        mavproxy.send("log list\n")
-        mavproxy.expect("No logs")
+            self.progress("Try log list")
+            mavproxy.send("log list\n")
+            mavproxy.expect("No logs")
 
-        self.progress("Try log erase")
-        mavproxy.send("log erase\n")
-        # no response to this...
+            self.progress("Try log erase")
+            mavproxy.send("log erase\n")
+            # no response to this...
 
-        self.progress("Try log download")
-        mavproxy.send("log download 1\n")
-        # no response to this...
+            self.progress("Try log download")
+            mavproxy.send("log download 1\n")
+            # no response to this...
 
-        self.mavproxy_unload_module(mavproxy, 'log')
+            self.mavproxy_unload_module(mavproxy, 'log')
 
         self.context_pop()
 
-        self.stop_mavproxy(mavproxy)
+        if mavproxy is not None:
+            self.stop_mavproxy(mavproxy)
         self.reboot_sitl()
         if ex is not None:
             raise ex
@@ -11796,12 +13319,22 @@ Also, ignores heartbeats not from our target system'''
         """Test DataFlash SITL backend"""
         self.context_push()
         ex = None
-        mavproxy = self.start_mavproxy()
+        mavproxy = None
         try:
             self.set_parameter("LOG_BACKEND_TYPE", 4)
             self.set_parameter("LOG_FILE_DSRMROT", 1)
             self.set_parameter("LOG_BLK_RATEMAX", 1)
             self.reboot_sitl()
+            # MAVProxy holds its own connection to SITL.  Started before
+            # the reboot above it is left on a dead socket which it does
+            # not notice until it next tries to use it, and the erase
+            # below is simply lost - the test then waits out its timeout
+            # for a "Chip erase complete" which was never asked for:
+            #     Timed out after 60s looking for Chip erase complete
+            # (an erase which does happen completes in well under a
+            # second).  Stand MAVProxy up after the reboot, as
+            # DataFlashErase() already does.
+            mavproxy = self.start_mavproxy()
             # First log created here, but we are in chip erase so ignored
             mavproxy.send("module load log\n")
             mavproxy.send("log erase\n")
@@ -11836,6 +13369,16 @@ Also, ignores heartbeats not from our target system'''
                 raise NotAchievedException(f"Expected positive log size got={size}")
             self.progress("Log size: %d" % size)
             self.reboot_sitl()
+            # ... and MAVProxy does not survive this reboot either: SITL
+            # execs itself, so every socket it held goes with it, and the
+            # log list below would be sent on a dead one and simply lost.
+            # The symptom is the same 60s wait for an answer which was
+            # never asked for:
+            #     Timed out after 60s looking for Log 1  numLogs 3 lastLog 3 size
+            self.stop_mavproxy(mavproxy)
+            mavproxy = None  # not ours to clean up if the next line raises
+            mavproxy = self.start_mavproxy()
+            mavproxy.send("module load log\n")
             # This starts a new log with a time of 0, wait for arm so that we can insert the correct time
             self.wait_ready_to_arm()
             # Third log created here
@@ -11855,8 +13398,11 @@ Also, ignores heartbeats not from our target system'''
         except Exception as e:  # noqa: BLE001
             self.print_exception_caught(e)
             ex = e
-        mavproxy.send("module unload log\n")
-        self.stop_mavproxy(mavproxy)
+        # mavproxy is None if we came to grief before standing it up;
+        # driving it then would raise over the top of the real error
+        if mavproxy is not None:
+            mavproxy.send("module unload log\n")
+            self.stop_mavproxy(mavproxy)
         self.context_pop()
         self.reboot_sitl()
         if ex is not None:
@@ -12112,7 +13658,6 @@ Also, ignores heartbeats not from our target system'''
                 raise NotAchievedException(
                     "Disarmed with rudder when ARMING_RUDDER=0")
             self.disarm_vehicle()
-            self.wait_heartbeat()
             self.start_subtest("Test disarming failure with ARMING_RUDDER=1")
             self.set_parameter("ARMING_RUDDER", 1)
             self.arm_vehicle()
@@ -12124,7 +13669,6 @@ Also, ignores heartbeats not from our target system'''
                 raise NotAchievedException(
                     "Disarmed with rudder with ARMING_RUDDER=1")
             self.disarm_vehicle()
-            self.wait_heartbeat()
             self.set_parameter("ARMING_RUDDER", 2)
 
             if self.is_copter():
@@ -12144,7 +13688,6 @@ Also, ignores heartbeats not from our target system'''
                 if self.armed():
                     raise NotAchievedException("Armed with switch when interlock enabled")
                 self.disarm_vehicle()
-                self.wait_heartbeat()
                 self.set_rc(arming_switch, 1000)
                 self.set_rc(interlock_channel, 1000)
                 if self.is_heli():
@@ -12214,7 +13757,6 @@ Also, ignores heartbeats not from our target system'''
                 self.wait_ekf_happy()
                 self.change_mode(mode)
                 self.arm_vehicle()
-                self.wait_heartbeat()
                 self.disarm_vehicle()
                 self.progress("PASS arm mode : %s" % mode)
                 self.progress("Not armable mode without Position : %s" % mode)
@@ -12344,10 +13886,10 @@ Also, ignores heartbeats not from our target system'''
         mav.mav.command_long_send(
             1,
             1,
-            mavutil.mavlink.MAV_CMD_GET_MESSAGE_INTERVAL,
+            mavutil.mavlink.MAV_CMD_REQUEST_MESSAGE,
             1,  # confirmation
+            mavutil.mavlink.MAVLINK_MSG_ID_MESSAGE_INTERVAL,
             float(victim_message),
-            0,
             0,
             0,
             0,
@@ -12425,6 +13967,8 @@ Also, ignores heartbeats not from our target system'''
             raise NotAchievedException("Did not read same interval back from autopilot: want=%d got=%d)" %
                                        (want, m.interval_us))
         m = self.assert_receive_message('COMMAND_ACK', mav=mav)
+        if m.command != mavutil.mavlink.MAV_CMD_REQUEST_MESSAGE:
+            raise NotAchievedException("ACK not for REQUEST_MESSAGE (got=%u)" % m.command)
         if m.result != mavutil.mavlink.MAV_RESULT_ACCEPTED:
             raise NotAchievedException("Expected ACCEPTED for reading message interval")
 
@@ -12541,6 +14085,8 @@ Also, ignores heartbeats not from our target system'''
             if m.interval_us != 0:
                 raise NotAchievedException("Supposed to get 0 back for unsupported stream")
             m = self.assert_receive_message('COMMAND_ACK')
+            if m.command != mavutil.mavlink.MAV_CMD_REQUEST_MESSAGE:
+                raise NotAchievedException("ACK not for REQUEST_MESSAGE (got=%u)" % m.command)
             if m.result != mavutil.mavlink.MAV_RESULT_FAILED:
                 raise NotAchievedException("Getting rate of unsupported message is a failure")
 
@@ -12570,13 +14116,16 @@ Also, ignores heartbeats not from our target system'''
             mav=mav,
         )
 
-    def poll_message(self, message_id, timeout=10, quiet=False, mav=None, target_sysid=None, target_compid=None, p2=0):
+    def poll_message(self, message_id, timeout=10, quiet=False, mav=None, target_sysid=None, target_compid=None, p2=0,
+                     response_source=None):
         if mav is None:
             mav = self.mav
         if target_sysid is None:
             target_sysid = self.sysid_thismav()
         if target_compid is None:
             target_compid = 1
+        if response_source is None:
+            response_source = (target_sysid, target_compid)
         if isinstance(message_id, str):
             message_id = eval("mavutil.mavlink.MAVLINK_MSG_ID_%s" % message_id)
         tstart = self.get_sim_time() # required for timeout in run_cmd_get_ack to work
@@ -12599,14 +14148,75 @@ Also, ignores heartbeats not from our target system'''
                 continue
             if m.id != message_id:
                 continue
-            if (m.get_srcSystem() != target_sysid or
-                    m.get_srcComponent() != target_compid):
+            if (m.get_srcSystem(), m.get_srcComponent()) != response_source:
                 continue
             return m
 
-    def get_messages_frame(self, msg_names):
+    def request_available_modes(self, index=0, timeout=10):
+        '''request AVAILABLE_MODES using MAV_CMD_REQUEST_MESSAGE.  index is
+        the 1-based mode_index wanted, 0 meaning every mode.  Returns the
+        messages received keyed by mode_index, which is empty if nothing
+        arrived within timeout'''
+        self.context_push()
+        try:
+            self.context_collect('AVAILABLE_MODES')
+            self.run_cmd(
+                mavutil.mavlink.MAV_CMD_REQUEST_MESSAGE,
+                p1=mavutil.mavlink.MAVLINK_MSG_ID_AVAILABLE_MODES,
+                p2=index,
+            )
+            tstart = self.get_sim_time()
+            ret = {}
+            while self.get_sim_time_cached() - tstart < timeout:
+                self.mav.recv_match(blocking=True, timeout=0.1)
+                ret = {}
+                for m in self.context_collection('AVAILABLE_MODES'):
+                    if m.mode_index in ret:
+                        raise NotAchievedException(f"Received mode_index {m.mode_index} twice")
+                    ret[m.mode_index] = m
+                if len(ret) == 0:
+                    continue
+                if index != 0:
+                    break
+                number_modes = next(iter(ret.values())).number_modes
+                if len(ret) == number_modes:
+                    break
+        finally:
+            self.context_pop()
+        for m in ret.values():
+            self.progress(str(m))
+        return ret
+
+    def assert_available_modes(self, expected_modes, not_user_selectable):
+        '''request every mode with AVAILABLE_MODES and check the modes
+        reported match expected_modes, a dict of custom_mode: mode_name.
+        not_user_selectable is the collection of custom_mode numbers
+        expected to carry MAV_MODE_PROPERTY_NOT_USER_SELECTABLE.  Returns
+        the messages keyed by mode_index'''
+        modes = self.request_available_modes()
+        want_count = len(expected_modes)
+        if sorted(modes.keys()) != list(range(1, want_count+1)):
+            raise NotAchievedException(f"Want mode_index 1..{want_count} got {sorted(modes.keys())}")
+        got_modes = {}
+        for m in modes.values():
+            if m.number_modes != want_count:
+                raise NotAchievedException(f"{m.mode_name}: want number_modes={want_count} got {m.number_modes}")
+            if m.custom_mode in got_modes:
+                raise NotAchievedException(f"custom_mode {m.custom_mode} reported twice")
+            got_modes[m.custom_mode] = m.mode_name
+            want_properties = 0
+            if m.custom_mode in not_user_selectable:
+                want_properties = mavutil.mavlink.MAV_MODE_PROPERTY_NOT_USER_SELECTABLE
+            if m.properties != want_properties:
+                raise NotAchievedException(f"{m.mode_name}: want properties={want_properties} got {m.properties}")
+        if got_modes != expected_modes:
+            raise NotAchievedException(f"Unexpected modes: want {expected_modes} got {got_modes}")
+        return modes
+
+    def get_messages_frame(self, msg_names, timeout=None):
         '''try to get a "frame" of named messages - a set of messages as close
-        in time as possible'''
+        in time as possible.  timeout is in seconds of simulation time;
+        None waits forever'''
         msgs = {}
 
         def get_msgs(mav, m):
@@ -12614,15 +14224,20 @@ Also, ignores heartbeats not from our target system'''
             if t in msg_names:
                 msgs[t] = m
         self.do_timesync_roundtrip()
+        tstart = self.get_sim_time()
         self.install_message_hook(get_msgs)
-        for msg_name in msg_names:
-            self.send_poll_message(msg_name)
-        while True:
-            self.mav.recv_match(blocking=True)
-            if len(msgs.keys()) == len(msg_names):
-                break
-
-        self.remove_message_hook(get_msgs)
+        try:
+            for msg_name in msg_names:
+                self.send_poll_message(msg_name)
+            while True:
+                self.mav.recv_match(blocking=True, timeout=0.1)
+                if len(msgs.keys()) == len(msg_names):
+                    break
+                if timeout is not None and self.get_sim_time_cached() - tstart > timeout:
+                    missing = set(msg_names) - set(msgs.keys())
+                    raise NotAchievedException(f"Did not receive {sorted(missing)} within {timeout}s")
+        finally:
+            self.remove_message_hook(get_msgs)
 
         return msgs
 
@@ -12647,7 +14262,7 @@ Also, ignores heartbeats not from our target system'''
                 self.clear_mission(mavutil.mavlink.MAV_MISSION_TYPE_MISSION)
             if not self.is_sub() and not self.is_tracker() and not self.is_blimp():
                 self.clear_mission(mavutil.mavlink.MAV_MISSION_TYPE_RALLY)
-            self.last_wp_load = time.time()
+            self.last_wp_load = time.monotonic()
             return
 
         self.mav.mav.mission_count_send(target_system,
@@ -12661,7 +14276,7 @@ Also, ignores heartbeats not from our target system'''
         })
 
         if mission_type == mavutil.mavlink.MAV_MISSION_TYPE_MISSION:
-            self.last_wp_load = time.time()
+            self.last_wp_load = time.monotonic()
 
     def clear_fence_using_mavproxy(self, mavproxy, timeout=10):
         mavproxy.send("fence clear\n")
@@ -13772,8 +15387,10 @@ switch value'''
 
     def current_onboard_log_filepath(self):
         '''return filepath to currently open dataflash log.  We assume that's
-        the latest log...'''
+        the latest log...  None if the vehicle has not opened one yet'''
         logs = self.log_list()
+        if len(logs) == 0:
+            return None
         latest = logs[-1]
         return latest
 
@@ -13782,10 +15399,47 @@ switch value'''
         (and an mmap) on the log until it is closed, so stash it for
         close_dfreaders() to release at the end of the test rather than
         leaking it for the life of the process.'''
-        ret = DFReader.DFReader_binary(path,
-                                       zero_time_base=True)
+        try:
+            ret = DFReader.DFReader_binary(path,
+                                           zero_time_base=True)
+        except struct.error as e:
+            # A log the vehicle is still writing can end part-way through
+            # a record, and pymavlink's fast indexer does not allow for
+            # that: it slices its mmap per record, and a memoryview slice
+            # clamps at the end of the buffer rather than raising, so a
+            # record whose length runs past the end of the file hands
+            # struct.unpack() a short buffer:
+            #     struct.error: unpack requires a buffer of 86 bytes
+            # (86 being an 89-byte FMT record less its 3-byte header).
+            # The legacy indexer checks for exactly this - "if
+            # len(body)+3 < mlen: break" - so fall back to it.
+            self.progress("Reading %s failed (%s); retrying with the legacy indexer" % (path, e))
+            old = os.environ.get("PYMAVLINK_FAST_INDEX")
+            os.environ["PYMAVLINK_FAST_INDEX"] = "0"
+            try:
+                ret = DFReader.DFReader_binary(path,
+                                               zero_time_base=True)
+            finally:
+                if old is None:
+                    del os.environ["PYMAVLINK_FAST_INDEX"]
+                else:
+                    os.environ["PYMAVLINK_FAST_INDEX"] = old
         self.dfreaders.append(ret)
         return ret
+
+    def close_dfreader(self, dfreader):
+        '''release one reader handed out by dfreader_for_path() now, instead
+        of leaving it to close_dfreaders() at the end of the test.  A loop
+        which opens a reader per poll otherwise holds a filehandle and an
+        mmap for every poll it has made.  Only call this for a reader whose
+        messages have been finished with: a DFMessage can read from the
+        reader's mmap, so closing one the caller is still holding a message
+        from is not safe.'''
+        dfreader.close()
+        try:
+            self.dfreaders.remove(dfreader)
+        except ValueError:
+            pass
 
     def close_dfreaders(self):
         '''close all readers handed out by dfreader_for_path()'''
@@ -13955,8 +15609,55 @@ switch value'''
                     "Insufficient %s/truth samples compared (%u)" % (key, ncompared))
             self.progress("Compared %u %s samples against simulator truth" % (ncompared, key))
 
+    def wait_dataflash_message(self, mtype, match, timeout=60, poll_interval=5,
+                               description=None):
+        """Poll the current onboard log until `match` accepts a message.
+
+        Reading the log once and giving up is not sound.  The log is
+        still being written, and what we are waiting for may not have
+        been flushed yet; worse, whether it has been *emitted* at all
+        can depend on scheduling we do not control.  Re-reading both
+        waits for it and - because our mavlink round-trips slow the
+        simulation down - gives the vehicle room to produce it.
+        """
+        tstart = self.get_sim_time()
+        while True:
+            dfreader = self.dfreader_for_current_onboard_log_if_written()
+            if dfreader is not None:
+                found = None
+                while True:
+                    m = dfreader.recv_match(type=mtype)
+                    if m is None:
+                        break
+                    if match(m):
+                        found = m
+                        break
+                if found is not None:
+                    # left open: the caller gets a message which may still
+                    # read from this reader's mmap
+                    return found
+                self.close_dfreader(dfreader)
+            if self.get_sim_time_cached() - tstart > timeout:
+                raise NotAchievedException(
+                    "Did not see %s in onboard log" %
+                    (description if description is not None else str(mtype)))
+            self.delay_sim_time(poll_interval,
+                                reason="waiting for %s in the onboard log" %
+                                (description if description is not None else str(mtype)))
+
     def dfreader_for_current_onboard_log(self):
         return self.dfreader_for_path(self.current_onboard_log_filepath())
+
+    def dfreader_for_current_onboard_log_if_written(self):
+        '''return a DFReader for the current onboard log, or None if the
+        vehicle has no log yet or has not yet written to it.  DFReader can't
+        mmap an empty file, so anything polling the log must treat None as
+        "not there yet".  The log is picked once, so the one checked is the
+        one opened even if the vehicle starts another in between'''
+        path = self.current_onboard_log_filepath()
+        if path is None or os.path.getsize(path) == 0:
+            return None
+        return self.dfreader_for_path(path)
 
     def assert_EV_count(self, event_id, count):
         '''assert the current onboard log holds count instances of EV.Id=event_id'''
@@ -13972,6 +15673,25 @@ switch value'''
             raise NotAchievedException("Want %u EV.Id=%u, got %u" %
                                        (count, event_id, found))
         self.progress("Found %u EV.Id=%u as expected" % (found, event_id))
+
+    def wait_message_in_current_onboard_log(self, msg_type, timeout=30):
+        '''return the first msg_type in the vehicle's current log, waiting for
+        it to turn up.  Having seen something over MAVLink does not mean
+        it has reached the log: that is written through a buffer, and
+        looking just the once is a coin toss - one run found NVI and
+        missed NVF and NVS, sent by the same script.'''
+        tstart = self.get_sim_time()
+        while True:
+            dfreader = self.dfreader_for_current_onboard_log_if_written()
+            if dfreader is not None:
+                m = dfreader.recv_match(type=msg_type)
+                if m is not None:
+                    # left open: m may still read from this reader's mmap
+                    return m
+                self.close_dfreader(dfreader)
+            if self.get_sim_time_cached() - tstart > timeout:
+                raise NotAchievedException("Did not find %s message" % msg_type)
+            self.delay_sim_time(1, reason="log to reach the disk")
 
     def assert_log_has_no_dropped_blocks(self, path):
         '''check the DSF.Dp (dropped-block) counter in a dataflash log is
@@ -14001,8 +15721,56 @@ switch value'''
         return m is not None
 
     def assert_current_onboard_log_contains_message(self, messagetype):
-        if not self.current_onboard_log_contains_message(messagetype):
-            raise NotAchievedException("Current onboard log does not contain message %s" % messagetype)
+        '''check the current onboard log contains messagetype.
+
+        This waits rather than looking once: the caller is asserting the
+        message *should* be there, and how much of the vehicle's
+        dataflash buffer has reached disk by now is not something the
+        caller controls (see wait_current_onboard_log_contains_message).
+        A test which wants a one-shot answer - checking a message is
+        absent, say - should call
+        current_onboard_log_contains_message().'''
+        self.wait_current_onboard_log_contains_message(messagetype)
+
+    def wait_current_onboard_log(self, scan, what, timeout=30):
+        '''wait for scan(dfreader) to accept the current onboard log.
+
+        Checking once is at the mercy of whatever the logger has put
+        on disk by then.  The vehicle buffers its dataflash writes and
+        drains them from its log_io thread, which gets to run as the
+        simulated clock advances, so how much of a burst has reached
+        the file when a test arrives at its check is not something the
+        test controls, and "not written yet" reads as "the vehicle
+        never wrote it".  Poll instead, letting simulated time run
+        between attempts so the logger keeps draining.  The deadline is
+        real time so that a vehicle which has stopped advancing its
+        clock cannot hang the test.
+
+        Each attempt closes its own reader: dfreader_for_path() stashes
+        them for close_dfreaders() at the end of the test, and polling
+        would otherwise leave an mmap per attempt open.'''
+        tstart = time.monotonic()
+        while True:
+            dfreader = self.dfreader_for_current_onboard_log_if_written()
+            if dfreader is not None:
+                try:
+                    found = scan(dfreader)
+                finally:
+                    self.close_dfreader(dfreader)
+                if found:
+                    return
+            if time.monotonic() - tstart > timeout:
+                raise NotAchievedException(
+                    "Current onboard log does not contain %s "
+                    "(waited %us)" % (what, timeout))
+            self.delay_sim_time(0.5, reason="let the logger flush %s" % what)
+
+    def wait_current_onboard_log_contains_message(self, messagetype, timeout=30):
+        '''wait for messagetype to appear in the current onboard log'''
+        self.wait_current_onboard_log(
+            lambda dfreader: dfreader.recv_match(type=messagetype) is not None,
+            "message %s" % messagetype,
+            timeout=timeout)
 
     def run_tests(self, tests) -> List[Result]:
         """Autotest vehicle in SITL."""
@@ -14113,7 +15881,11 @@ switch value'''
         debug = False
         while True:
             now = self.get_sim_time_cached()
-            if not start_done or now - last_parameter_received > 10:
+            # simulated-time gap after which the whole download is
+            # restarted.  Only four attempts are allowed, so leaving
+            # this at ten seconds spends them all on a host which
+            # merely stalls the stream rather than losing the request.
+            if not start_done or now - last_parameter_received > 30:
                 start_done = True
                 if attempt_count > 3:
                     raise AutoTestTimeoutException("Failed to download parameters  (have %s/%s) (seen_ids-count=%u)" %
@@ -14129,7 +15901,13 @@ switch value'''
                 expected_count = None
                 seen_ids = {}
                 id_seq = {}
-            m = self.mav.recv_match(type='PARAM_VALUE', blocking=True, timeout=10)
+            # wall-clock gap tolerance between consecutive parameters.
+            # While the download streams, the gap is 0.000s at the
+            # median and 0.175s at the 99th percentile; a loaded host
+            # stalls it for far longer - 23 to 29 seconds observed in
+            # one session at --parallel=17 on sixteen threads - so ten
+            # seconds fails a download that was going to finish.
+            m = self.mav.recv_match(type='PARAM_VALUE', blocking=True, timeout=60)
             if m is None:
                 raise AutoTestTimeoutException("tardy PARAM_VALUE (have %s/%s)" % (
                     str(count), str(expected_count)))
@@ -14315,6 +16093,18 @@ switch value'''
         if m is not None:
             raise PreconditionFailedException("Receiving %s messages" % message)
 
+    def received_pid_tuning_axes(self, duration=3):
+        '''return the set of PID_TUNING axes received over duration seconds'''
+        self.context_push()
+        try:
+            self.context_collect('PID_TUNING')
+            self.delay_sim_time(duration, reason="collect PID_TUNING")
+            axes = set([m.axis for m in self.context_collection('PID_TUNING')])
+        finally:
+            self.context_pop()
+        self.progress(f"PID_TUNING axes: {sorted(axes)}")
+        return axes
+
     def PIDTuning(self):
         '''Test PID Tuning'''
         self.assert_not_receiving_message('PID_TUNING', timeout=5)
@@ -14427,10 +16217,17 @@ switch value'''
         })
         self.delay_sim_time(10, reason="baro disable to take effect")
         self.start_subtest("Ensuring breaking GPS does now terminate")
+        # collect before breaking the GPS: termination follows within a
+        # few loops, so with a bare wait_statustext() - which only sees
+        # what arrives after it is called - the message can be emitted
+        # while set_parameters() is still confirming and be missed
+        # entirely.  How much simulated time that round trip covers
+        # grows with the achieved speedup, so this bit under load.
+        self.context_collect('STATUSTEXT')
         self.set_parameters({
             "SIM_GPS1_ENABLE": 0,
         })
-        self.wait_statustext("Terminating due to fence breach")
+        self.wait_statustext("Terminating due to fence breach", check_context=True)
 
     def drain_mav_seconds(self, seconds):
         tstart = self.get_sim_time_cached()
@@ -14520,7 +16317,20 @@ switch value'''
                     initial_params[ins_prefix + "_" + axis] = getattr(pre_value, axis.lower())
                     initial_params[sim_prefix + "_" + axis] = getattr(post_value, axis.lower())
             self.set_parameters(initial_params)
+            # MAVProxy holds its own TCP connection to SITL, separate from
+            # the one this suite uses.  Restarting SITL underneath it
+            # leaves it on a dead socket which it does not notice until
+            # it next tries to use it - and a command sent into that
+            # window is simply lost, leaving us waiting out a timeout for
+            # a reply to something the vehicle never received.  Loading
+            # modules does not prove otherwise; that is MAVProxy talking
+            # to itself.  So stand it back up after the restart.
+            # It is None in between, so that the cleanup below does not
+            # drive a closed MAVProxy and raise over the real error.
+            self.stop_mavproxy(mavproxy)
+            mavproxy = None
             self.customise_SITL_commandline(["-M", "calibration"])
+            mavproxy = self.start_mavproxy()
             self.mavproxy_load_module(mavproxy, "sitl_calibration")
             self.mavproxy_load_module(mavproxy, "calibration")
             self.mavproxy_load_module(mavproxy, "relay")
@@ -14562,10 +16372,11 @@ switch value'''
         except Exception as e:  # noqa: BLE001
             self.print_exception_caught(e)
             ex = e
-        self.mavproxy_unload_module(mavproxy, "relay")
-        self.mavproxy_unload_module(mavproxy, "calibration")
-        self.mavproxy_unload_module(mavproxy, "sitl_calibration")
-        self.stop_mavproxy(mavproxy)
+        if mavproxy is not None:
+            self.mavproxy_unload_module(mavproxy, "relay")
+            self.mavproxy_unload_module(mavproxy, "calibration")
+            self.mavproxy_unload_module(mavproxy, "sitl_calibration")
+            self.stop_mavproxy(mavproxy)
         if ex is not None:
             raise ex
 
@@ -14636,115 +16447,143 @@ switch value'''
         self.wait_attitude(desroll=0, despitch=0, message_type='SIM_STATE', tolerance=1, timeout=120)
         self.wait_attitude_quaternion(desroll=0, despitch=0, tolerance=1, timeout=120, message_type='SIM_STATE')
 
-    def ahrstrim_attitude_correctness(self):
-        self.wait_ready_to_arm()
+    # the simulated ExternalAHRS backends whose trimmed attitude is
+    # checked, one AHRSTrimAttitude test each:
+    ahrstrim_external_ahrs_configs = [
+        {
+            "name": "VectorNav",
+            "device": "VectorNav",
+            "eahrs_type": 1,
+        },
+        {
+            "name": "MicroStrain5",
+            "device": "MicroStrain5",
+            "eahrs_type": 2,
+        },
+        {
+            "name": "InertialLabs",
+            "device": "ILabs",
+            "eahrs_type": 5,
+        },
+        {
+            "name": "MicroStrain7",
+            "device": "MicroStrain7",
+            "eahrs_type": 7,
+        },
+        {
+            "name": "Aeron",
+            "device": "Aeron-PLX3",
+            "eahrs_type": 10,
+        },
+    ]
+
+    # the non-ExternalAHRS AHRS_EKF_TYPE values checked, one
+    # AHRSTrimAttitude test each:
+    ahrstrim_ahrs_ekf_types = (0, 2, 3)
+
+    # (roll, pitch) trims in degrees applied to each backend in turn:
+    ahrstrim_trims = ((0, 0), (9, 0), (2, -6), (10, 10))
+
+    # each backend is checked at each of these home headings:
+    ahrstrim_headings = (0, 90)
+
+    def ahrstrim_customise_home_heading(self, heading, customisations=()):
+        '''restart SITL sitting on the given heading.  Each restart replaces
+        the previous one's customisations, so any others which are
+        needed must be passed in here'''
         HOME = self.sitl_start_location()
-        for heading in 0, 90:
-            self.customise_SITL_commandline([
-                "--home", "%s,%s,%s,%s" % (HOME.lat,
-                                           HOME.lng,
-                                           HOME.get_alt_m(AltFrame.ABSOLUTE),
-                                           heading)
+        self.customise_SITL_commandline([
+            "--home", "%s,%s,%s,%s" % (HOME.lat,
+                                       HOME.lng,
+                                       HOME.get_alt_m(AltFrame.ABSOLUTE),
+                                       heading),
+            *customisations,
+        ])
+
+    def ahrstrim_check_trims(self, ahrs_type):
+        '''check attitude is reported level for each trim in turn'''
+        for (r, p) in self.ahrstrim_trims:
+            self.set_parameters({
+                'AHRS_TRIM_X': math.radians(r),
+                'AHRS_TRIM_Y': math.radians(p),
+                "SIM_BRD_TRIM_X": math.radians(r),
+                "SIM_BRD_TRIM_Y": math.radians(p),
+            })
+            self.reboot_sitl()
+            self.ahrstrim_attitude_correctness_test_attitude(ahrs_type)
+
+    def AHRSTrimAttitudeExternalAHRS(self, config):
+        '''AHRS trim attitude correctness for an ExternalAHRS backend'''
+        self.wait_ready_to_arm()
+        for heading in self.ahrstrim_headings:
+            self.start_subtest("Heading %u" % heading)
+            self.context_push()
+            self.ahrstrim_customise_home_heading(heading, [
+                "--serial4=sim:%s" % config["device"],
             ])
+            self.set_parameters({
+                "EAHRS_TYPE": config["eahrs_type"],
+                "SERIAL4_PROTOCOL": 36,  # ExternalAHRS protocol
+                "SERIAL4_BAUD": 230400,
+                "GPS1_TYPE": 21,  # External AHRS
+                "AHRS_EKF_TYPE": 11,  # ExternalAHRS
+                "INS_GYR_CAL": 1,
+                "EAHRS_SENSORS": 0xD,  # GPS|BARO|COMPASS (exclude IMU)
+            })
+            self.reboot_sitl()
+            self.delay_sim_time(5, reason="AHRS to initialise")
+            self.progress("Running accelcal")
+            self.run_cmd(
+                mavutil.mavlink.MAV_CMD_PREFLIGHT_CALIBRATION,
+                p5=4,
+                timeout=5,
+            )
+            self.wait_prearm_sys_status_healthy(timeout=120)
+            self.ahrstrim_check_trims(11)
+            self.context_pop()
 
-            # Test all simulated ExternalAHRS backends
-            external_ahrs_configs = [
-                {
-                    "name": "VectorNav",
-                    "device": "VectorNav",
-                    "eahrs_type": 1,
-                },
-                {
-                    "name": "MicroStrain5",
-                    "device": "MicroStrain5",
-                    "eahrs_type": 2,
-                },
-                {
-                    "name": "InertialLabs",
-                    "device": "ILabs",
-                    "eahrs_type": 5,
-                },
-                {
-                    "name": "MicroStrain7",
-                    "device": "MicroStrain7",
-                    "eahrs_type": 7,
-                },
-                {
-                    "name": "Aeron",
-                    "device": "Aeron-PLX3",
-                    "eahrs_type": 10,
-                },
-            ]
+    def AHRSTrimAttitude(self, ahrs_type):
+        '''AHRS trim attitude correctness for an AHRS_EKF_TYPE'''
+        self.wait_ready_to_arm()
+        for heading in self.ahrstrim_headings:
+            self.start_subtest("Heading %u" % heading)
+            self.ahrstrim_customise_home_heading(heading)
+            self.context_push()
+            self.set_parameter("AHRS_EKF_TYPE", ahrs_type)
+            self.reboot_sitl()
+            self.wait_prearm_sys_status_healthy(timeout=120)
+            self.ahrstrim_check_trims(ahrs_type)
+            self.context_pop()
 
-            self.start_subtest("ExternalAHRS backend attitude")
-            for config in external_ahrs_configs:
-                self.start_subsubtest("Testing ExternalAHRS backend: %s" % config["name"])
-                self.context_push()
-
-                self.customise_SITL_commandline([
-                    "--serial4=sim:%s" % config["device"],
-                ])
-                self.set_parameters({
-                    "EAHRS_TYPE": config["eahrs_type"],
-                    "SERIAL4_PROTOCOL": 36,  # ExternalAHRS protocol
-                    "SERIAL4_BAUD": 230400,
-                    "GPS1_TYPE": 21,  # External AHRS
-                    "AHRS_EKF_TYPE": 11,  # ExternalAHRS
-                    "INS_GYR_CAL": 1,
-                    "EAHRS_SENSORS": 0xD,  # GPS|BARO|COMPASS (exclude IMU)
-                })
-                self.reboot_sitl()
-                self.delay_sim_time(5, reason="AHRS to initialise")
-                self.progress("Running accelcal")
-                self.run_cmd(
-                    mavutil.mavlink.MAV_CMD_PREFLIGHT_CALIBRATION,
-                    p5=4,
-                    timeout=5,
-                )
-                self.wait_prearm_sys_status_healthy(timeout=120)
-
-                for (r, p) in [(0, 0), (9, 0), (2, -6), (10, 10)]:
-                    self.set_parameters({
-                        'AHRS_TRIM_X': math.radians(r),
-                        'AHRS_TRIM_Y': math.radians(p),
-                        "SIM_BRD_TRIM_X": math.radians(r),
-                        "SIM_BRD_TRIM_Y": math.radians(p),
-                    })
-                    self.reboot_sitl()
-                    self.ahrstrim_attitude_correctness_test_attitude(11)
-                self.context_pop()
-                # no reboot here: the restored parameters take effect at
-                # the next boot, which the following backend's
-                # customise_SITL_commandline (or the non-ExternalAHRS
-                # section's reboot) performs anyway
-
-            self.start_subtest("Testing non-ExternalAHRS backends")
-            for ahrs_type in [0, 2, 3]:
-                self.start_subsubtest("Testing AHRS_TYPE=%u" % ahrs_type)
-                self.context_push()
-                self.set_parameter("AHRS_EKF_TYPE", ahrs_type)
-                self.reboot_sitl()
-
-                self.wait_prearm_sys_status_healthy(timeout=120)
-                for (r, p) in [(0, 0), (9, 0), (2, -6), (10, 10)]:
-                    self.set_parameters({
-                        'AHRS_TRIM_X': math.radians(r),
-                        'AHRS_TRIM_Y': math.radians(p),
-                        "SIM_BRD_TRIM_X": math.radians(r),
-                        "SIM_BRD_TRIM_Y": math.radians(p),
-                    })
-                    self.reboot_sitl()
-                    self.ahrstrim_attitude_correctness_test_attitude(ahrs_type)
-
-                self.context_pop()
-
-    def AHRSTrim(self):
-        '''AHRS trim testing'''
-        self.start_subtest("Attitude Correctness")
-        self.ahrstrim_attitude_correctness()
-        self.delay_sim_time(5, reason="attitude trim test interval")
-        self.start_subtest("Preflight Calibration")
+    def AHRSTrimPreflightCal(self):
+        '''AHRS trim preflight calibration'''
+        # AP_InertialSensor::calibrate_trim() rejects a trim calibration
+        # made within 5s of the last one - and last_accel_cal_ms is zero
+        # until a calibration is done, so it also rejects one made in the
+        # first 5s of uptime.  That rejection is silent as far as the GCS
+        # is concerned (TEMPORARILY_REJECTED, no statustext), so without
+        # this wait we simply time out waiting for "Trim OK":
+        self.delay_sim_time(5, reason="trim calibration to be accepted")
         self.ahrstrim_preflight_cal()
+
+    def AHRSTrimTests(self):
+        '''a test per AHRS backend, plus the preflight-calibration test.
+        Each backend used to be a sub-subtest of one long AHRSTrim, which
+        serialised them all behind one test and let the first backend to
+        fail hide every backend after it.'''
+        ret = []
+        for config in self.ahrstrim_external_ahrs_configs:
+            test = Test(self.AHRSTrimAttitudeExternalAHRS, kwargs={"config": config})
+            test.name = "AHRSTrimAttitude_%s" % config["name"]
+            test.description = "%s (%s)" % (test.description, config["name"])
+            ret.append(test)
+        for ahrs_type in self.ahrstrim_ahrs_ekf_types:
+            test = Test(self.AHRSTrimAttitude, kwargs={"ahrs_type": ahrs_type})
+            test.name = "AHRSTrimAttitude_EKFType%u" % ahrs_type
+            test.description = "%s (AHRS_EKF_TYPE=%u)" % (test.description, ahrs_type)
+            ret.append(test)
+        ret.append(Test(self.AHRSTrimPreflightCal))
+        return ret
 
     def Button(self):
         '''Test Buttons'''
@@ -16078,6 +17917,127 @@ switch value'''
         self.check_msp_set_vtx_config(msp)
         self.reboot_sitl()
 
+    def SerialPassthroughRCIN(self):
+        '''check SERIAL_PASS passthrough onto an RC input port: data passes
+        intact both ways, and RC input resumes once passthrough ends'''
+        rx_port = self.spare_network_port()
+        host_port = self.spare_network_port(1)
+        self.set_parameters({
+            "SERIAL5_PROTOCOL": 23,  # RC input, where the receiver is
+            "RC_PROTOCOLS": 512,     # CRSF only, not SITL's own RC input
+        })
+        self.customise_SITL_commandline([
+            "--serial5=tcp:%u" % rx_port,    # the receiver
+            "--serial2=tcp:%u" % host_port,  # the host, e.g. a flashing tool
+        ])
+
+        def connect(port):
+            tstart = self.get_sim_time()
+            while True:
+                try:
+                    sock = socket.create_connection(("127.0.0.1", port), timeout=1)
+                    sock.setblocking(False)
+                    return sock
+                except OSError:
+                    if self.get_sim_time_cached() - tstart > 30:
+                        raise NotAchievedException("Could not connect to port %u" % port)
+                    self.delay_sim_time(0.5)
+
+        def crsf_rc_frame(value):
+            # 16 channels of 11 bits, all at value
+            bits = 0
+            nbits = 0
+            payload = bytearray()
+            for _ in range(16):
+                bits |= value << nbits
+                nbits += 11
+                while nbits >= 8:
+                    payload.append(bits & 0xFF)
+                    bits >>= 8
+                    nbits -= 8
+            body = bytes([0x16]) + payload  # RC_CHANNELS_PACKED
+            crc = 0
+            for b in body:
+                crc ^= b
+                for _ in range(8):
+                    crc = ((crc << 1) ^ 0xD5) & 0xFF if crc & 0x80 else (crc << 1) & 0xFF
+            return bytes([0xC8, len(body) + 1]) + body + bytes([crc])
+
+        def send_rc_until(sock, value, timeout=20):
+            # CRSF value v gives v*5/8+880 us
+            pwm = value * 5 // 8 + 880
+            frame = crsf_rc_frame(value)
+            tstart = self.get_sim_time()
+            while self.get_sim_time_cached() - tstart < timeout:
+                try:
+                    sock.send(frame)
+                except BlockingIOError:
+                    pass
+                m = self.mav.recv_match(type='RC_CHANNELS', blocking=True, timeout=0.05)
+                if m is not None and m.chan1_raw == pwm:
+                    return
+            raise NotAchievedException("RC input never reached %uus" % pwm)
+
+        def drain(sock):
+            try:
+                while sock.recv(4096):
+                    pass
+            except BlockingIOError:
+                pass
+
+        def transfer(src, dst, data, timeout=60):
+            sent = 0
+            got = bytearray()
+            tstart = self.get_sim_time()
+            while len(got) < len(data):
+                if self.get_sim_time_cached() - tstart > timeout:
+                    raise NotAchievedException("Only %u of %u bytes passed through" % (len(got), len(data)))
+                if sent < len(data):
+                    try:
+                        sent += src.send(data[sent:sent+1024])
+                    except BlockingIOError:
+                        pass
+                try:
+                    got += dst.recv(4096)
+                except BlockingIOError:
+                    pass
+                self.drain_mav(quiet=True)
+            if bytes(got) != data:
+                first = next(i for i in range(len(data)) if i >= len(got) or got[i] != data[i])
+                raise NotAchievedException("Passthrough data differs from byte %u" % first)
+
+        rx = connect(rx_port)
+        host = connect(host_port)
+        self.progress("Receiver detected as CRSF")
+        send_rc_until(rx, 992)
+
+        self.progress("Enabling passthrough between SERIAL2 and the RC input port")
+        self.set_parameters({
+            "SERIAL_PASSTIMO": 30,
+            "SERIAL_PASS1": 2,
+            "SERIAL_PASS2": 5,
+        })
+        # passthrough starts 1s after it is enabled
+        self.delay_sim_time(3, reason="passthrough to start")
+        drain(rx)
+        drain(host)
+
+        rand = random.Random(34)
+        to_rx = bytes(rand.getrandbits(8) for _ in range(64 * 1024))
+        to_host = bytes(rand.getrandbits(8) for _ in range(16 * 1024))
+        self.progress("Host to receiver")
+        transfer(host, rx, to_rx)
+        self.progress("Receiver to host")
+        transfer(rx, host, to_host)
+
+        self.progress("Disabling passthrough, RC input should resume")
+        self.set_parameter("SERIAL_PASS2", -1)
+        send_rc_until(rx, 1312)
+
+        rx.close()
+        host.close()
+        self.reboot_sitl()
+
     def CRSF(self):
         '''Test RC CRSF'''
         self.context_push()
@@ -16108,6 +18068,406 @@ switch value'''
         self.reboot_sitl()
         if ex is not None:
             raise ex
+
+    def crsf_parameter_menu_check(self, script=None):
+        '''read every CRSF parameter menu field and check each is in a folder
+        that lists it.  Returns the fields, a function to send a request
+        and wait for the reply, and the CRSF connection'''
+        if script is not None:
+            self.install_example_script_context(script)
+            self.set_parameter("SCR_ENABLE", 1)
+        self.set_parameters({
+            "SERIAL5_PROTOCOL": 23, # serial5 is RCIN input
+            "RC_PROTOCOLS": 512,    # CRSF only, so SITL's own RC input doesn't take over
+        })
+        port = self.spare_network_port()
+        self.customise_SITL_commandline([
+            "--serial5=tcp:%u" % port # serial5 reads from to localhost port
+        ])
+        crsf = CRSF(("127.0.0.1", port))
+        crsf.connect()
+
+        # an RC frame each time sim time moves on, which is at each SYSTEM_TIME.
+        # At 50Hz the port never goes the 150ms without a frame after which the
+        # CRSF receiver counts as lost and the port is set up again, dropping
+        # what was sent to it.  Sent as fast as the loop runs they fill the
+        # socket before SITL has accepted the connection, and the write fails
+        self.context_set_message_rate_hz('SYSTEM_TIME', 50)
+        last_rc_frame_time = None
+
+        def send_rc_frame():
+            nonlocal last_rc_frame_time
+            now = self.get_sim_time_cached()
+            if now != last_rc_frame_time:
+                crsf.write_rc_frame()
+                last_rc_frame_time = now
+
+        self.progress("Sending CRSF RC frames until RC input is decoded as CRSF")
+        self.context_collect('STATUSTEXT')
+        tstart = self.get_sim_time_cached()
+        while not any("decoding CRSF" in m.text for m in self.context_collection('STATUSTEXT')):
+            if self.get_sim_time_cached() - tstart > 10:
+                raise NotAchievedException("RC input not decoded as CRSF")
+            send_rc_frame()
+            crsf.read_frames()
+            self.drain_mav()
+
+        def request(frame_type, payload, want_type, check, what, want_reply=True):
+            # the request is resent every 0.5s until answered, as a transmitter
+            # does.  With want_reply False it is sent once and fails if answered
+            crsf.read_frames()  # replies to earlier requests are not for this one
+            tstart = self.get_sim_time_cached()
+            tsent = None
+            while self.get_sim_time_cached() - tstart < 10:
+                now = self.get_sim_time_cached()
+                if tsent is None or (want_reply and now - tsent >= 0.5):
+                    crsf.write_extended_frame(frame_type, CRSF.ADDRESS_FLIGHT_CONTROLLER, CRSF.ADDRESS_RADIO, payload)
+                    tsent = now
+                # a reply can go out after each frame SITL receives
+                send_rc_frame()
+                self.drain_mav()
+                for (t, p) in crsf.read_frames():
+                    if t == want_type and len(p) >= 4 and p[0] == CRSF.ADDRESS_RADIO and check(p):
+                        if not want_reply:
+                            raise NotAchievedException("Unexpected reply to %s" % what)
+                        return p
+            if want_reply:
+                raise NotAchievedException("No reply to %s" % what)
+            return None
+
+        info = request(CRSF.FRAMETYPE_DEVICE_PING, [], CRSF.FRAMETYPE_DEVICE_INFO, lambda p: True, "ping")
+        name_end = info.index(0, 2)
+        field_count = info[name_end + 13]
+        self.progress("Device %s has %u fields" % (info[2:name_end].decode(), field_count))
+
+        fields = {}
+        for field_id in range(field_count + 1):
+            p = request(CRSF.FRAMETYPE_PARAMETER_READ, [field_id, 0], CRSF.FRAMETYPE_PARAMETER_ENTRY,
+                        lambda p: p[2] == field_id, "field %u" % field_id)
+            parent = p[4]
+            field_type = p[5] & 0x7F
+            name_end = p.index(0, 6)
+            name = p[6:name_end].decode()
+            children = []
+            if field_type == CRSF.FIELD_FOLDER:
+                children = list(p[name_end+1:p.index(0xFF, name_end+1)])
+            self.progress("field %u: %s parent=%u children=%s" % (field_id, name, parent, children))
+            fields[field_id] = (name, parent, children)
+
+        for field_id in range(1, field_count + 1):
+            parent = fields[field_id][1]
+            if parent not in fields or field_id not in fields[parent][2]:
+                raise NotAchievedException("field %u has parent %u which does not list it" % (field_id, parent))
+        for field_id, (name, parent, children) in fields.items():
+            for child in children:
+                if child not in fields:
+                    raise NotAchievedException("field %u lists %u, beyond the %u fields" % (field_id, child, field_count))
+        return (fields, request, crsf)
+
+    def crsf_field_named(self, fields, name, parent=None):
+        '''return the number of the CRSF menu field called name, in the folder
+        called parent if given'''
+        for (field, (field_name, field_parent, children)) in fields.items():
+            if field_name == name and (parent is None or fields[field_parent][0] == parent):
+                return field
+        raise NotAchievedException("No CRSF menu field called %s" % name)
+
+    def crsf_field_hidden(self, request, field_id):
+        '''return True if the CRSF menu field is hidden from the menu'''
+        p = request(CRSF.FRAMETYPE_PARAMETER_READ, [field_id, 0], CRSF.FRAMETYPE_PARAMETER_ENTRY,
+                    lambda p: p[2] == field_id, "field %u" % field_id)
+        return bool(p[5] & CRSF.FIELD_HIDDEN)
+
+    def CRSFParameterMenu(self):
+        '''Test every CRSF parameter menu entry can be read and is in a folder that lists it'''
+        (fields, request, crsf) = self.crsf_parameter_menu_check()
+        # the root, the Parameters folder and the 18 OSD parameter slots
+        if len(fields) != 20:
+            raise NotAchievedException("Expected 20 fields, got %u" % len(fields))
+        # with no scripted menu the menu opens straight onto the OSD parameters,
+        # and the Parameters folder is answered but hidden
+        params = self.crsf_field_named(fields, "Parameters")
+        if not self.crsf_field_hidden(request, params):
+            raise NotAchievedException("Parameters folder shown with no scripted menu")
+        for field_id in range(params + 1, len(fields)):
+            if fields[field_id][1] != 0:
+                raise NotAchievedException("OSD parameter field %u is not in the root" % field_id)
+
+    def CRSFParameterMenuScripted(self):
+        '''Test the CRSF parameter menu with the scripted example menu'''
+        (fields, request, crsf) = self.crsf_parameter_menu_check(script="crsf-menu.lua")
+        names = [name for (name, parent, children) in fields.values()]
+        for want in "Example Menu", "Another Menu", "Beethoven":
+            if want not in names:
+                raise NotAchievedException("%s not in the menu" % want)
+        # beside a scripted menu the OSD parameters are in a Parameters folder at the root
+        params = self.crsf_field_named(fields, "Parameters", parent="root")
+        if self.crsf_field_hidden(request, params):
+            raise NotAchievedException("Parameters folder hidden beside a scripted menu")
+        osd_params = [f for f in fields if f != params and fields[f][1] == params]
+        if len(osd_params) != 18:
+            raise NotAchievedException("Expected 18 OSD parameter fields in the Parameters folder, got %u" % len(osd_params))
+
+        # writes come back through the script, which echoes the value
+        options = self.crsf_field_named(fields, "Options", parent="Example Menu")
+        self.context_collect('STATUSTEXT')
+        request(CRSF.FRAMETYPE_PARAMETER_WRITE, [options, 2], CRSF.FRAMETYPE_PARAMETER_WRITE,
+                lambda p: p[2] == options, "write to field %u" % options)
+        self.wait_statustext("Selected option 2", check_context=True)
+
+    def CRSFParameterMenuUnusedSlot(self):
+        '''Test a CRSF parameter menu slot with no parameter is answered but hidden'''
+        INFO_HIDDEN = CRSF.FIELD_INFO | CRSF.FIELD_HIDDEN
+
+        # a key that matches no parameter, as after loading another vehicle's parameters
+        self.set_parameter("OSD5_PARAM1_KEY", -1)
+        (fields, request, crsf) = self.crsf_parameter_menu_check()
+        # the root, the Parameters folder and the 18 OSD parameter slots
+        if len(fields) != 20:
+            raise NotAchievedException("Expected 20 fields, got %u" % len(fields))
+
+        p = request(CRSF.FRAMETYPE_PARAMETER_READ, [2, 0], CRSF.FRAMETYPE_PARAMETER_ENTRY, lambda p: p[2] == 2, "field 2")
+        if p[5] != INFO_HIDDEN:
+            raise NotAchievedException("field 2 has type 0x%02x, want hidden INFO" % p[5])
+
+        # a write to it has nothing to set, and the next slot, which has a
+        # parameter, still reads back and is not hidden
+        crsf.write_extended_frame(CRSF.FRAMETYPE_PARAMETER_WRITE, CRSF.ADDRESS_FLIGHT_CONTROLLER, CRSF.ADDRESS_RADIO, [2, 1])
+        p = request(CRSF.FRAMETYPE_PARAMETER_READ, [3, 0], CRSF.FRAMETYPE_PARAMETER_ENTRY, lambda p: p[2] == 3,
+                    "field 3 after a write to field 2")
+        if p[5] & CRSF.FIELD_HIDDEN:
+            raise NotAchievedException("field 3 has type 0x%02x, want a visible field" % p[5])
+
+    def CRSFParameterMenuChunks(self):
+        '''Test scripted CRSF menu fields come back whole however many chunks they need'''
+        # lengths around one and two chunks of 55 bytes
+        lengths = [10, 54, 55, 56, 109, 110, 111]
+        self.install_script_content_context("crsf-chunks.lua", """
+local INFO = %u
+local menu = crsf:add_menu("Chunks")
+for _, len in ipairs({%s}) do
+    local name = "L" .. len
+    menu:add_parameter(string.pack(">Bzz", INFO, name, string.rep("x", len - 3 - #name)))
+end
+
+local function update()
+    -- reads the script does not ask for are answered directly
+    crsf:get_menu_event(2)
+    return update, 100
+end
+
+return update, 1000
+""" % (CRSF.FIELD_INFO, ", ".join([str(length) for length in lengths])))
+        self.set_parameter("SCR_ENABLE", 1)
+        (fields, request, crsf) = self.crsf_parameter_menu_check()
+
+        for length in lengths:
+            name = "L%u" % length
+            field = self.crsf_field_named(fields, name)
+            want = bytes([CRSF.FIELD_INFO]) + name.encode() + b"\0" + b"x" * (length - 3 - len(name)) + b"\0"
+            p = request(CRSF.FRAMETYPE_PARAMETER_READ, [field, 0], CRSF.FRAMETYPE_PARAMETER_ENTRY,
+                        lambda p: p[2] == field, "%s chunk 0" % name)
+            chunks = p[3] + 1
+            # each chunk carries up to 55 bytes, the first after the parent folder
+            want_chunks = max(1, (length + 54) // 55)
+            if chunks != want_chunks:
+                raise NotAchievedException("%s is sent in %u chunks, want %u" % (name, chunks, want_chunks))
+            got = p[5:]  # after the parent folder, which only the first chunk carries
+            for chunk in range(1, chunks):
+                p = request(CRSF.FRAMETYPE_PARAMETER_READ, [field, chunk], CRSF.FRAMETYPE_PARAMETER_ENTRY,
+                            lambda p: p[2] == field and p[3] == chunks - 1 - chunk, "%s chunk %u" % (name, chunk))
+                got += p[4:]
+            self.progress("%s: %u bytes in %u chunks" % (name, len(got), chunks))
+            if bytes(got) != want:
+                raise NotAchievedException("%s came back as %s" % (name, bytes(got)))
+
+        # a chunk past the end is not answered.  Ask about the field read first,
+        # so that no late reply to an earlier read of it can still arrive
+        field = self.crsf_field_named(fields, "L10")
+        request(CRSF.FRAMETYPE_PARAMETER_READ, [field, 1], CRSF.FRAMETYPE_PARAMETER_ENTRY, lambda p: p[2] == field,
+                "L10 chunk 1", want_reply=False)
+
+    def CRSFParameterMenuLongCommandReply(self):
+        '''Test a scripted CRSF command reply too long for its frame is refused'''
+        START = 1
+        PROGRESS = 2
+
+        # a command entry packs to 8 bytes plus its info string, and 55 bytes
+        # fit after the parent folder in a settings entry
+        self.install_script_content_context("crsf-command.lua", """
+local COMMAND = %u
+local PROGRESS = %u
+local PARAMETER_WRITE = 2
+
+local function command_entry(status, info)
+    return string.pack(">BzBBz", COMMAND, "Cmd", status, 10, info)
+end
+
+local menu = crsf:add_menu("Long")
+local cmd = menu:add_parameter(command_entry(0, "Ready"))
+local writes = 0
+
+local function update()
+    local param, _, events = crsf:get_menu_event(PARAMETER_WRITE)
+    if (events & PARAMETER_WRITE) ~= 0 and param == cmd:id() then
+        -- the first reply is one byte too long, the next just fits
+        writes = writes + 1
+        local info_len = writes == 1 and 48 or 47
+        if not crsf:send_write_response(command_entry(PROGRESS, string.rep("x", info_len))) then
+            gcs:send_text(6, string.format("reply of %%d bytes refused", 8 + info_len))
+        end
+    end
+    return update, 100
+end
+
+return update, 1000
+""" % (CRSF.FIELD_COMMAND, PROGRESS))
+        self.set_parameter("SCR_ENABLE", 1)
+        (fields, request, crsf) = self.crsf_parameter_menu_check()
+
+        field = self.crsf_field_named(fields, "Cmd")
+        reply = bytes([CRSF.FIELD_COMMAND]) + b"Cmd\0" + bytes([PROGRESS, 10]) + b"x" * 47 + b"\0"
+        # the write is resent until answered, so the refused reply is followed by one that fits
+        p = request(CRSF.FRAMETYPE_PARAMETER_WRITE, [field, START], CRSF.FRAMETYPE_PARAMETER_ENTRY,
+                    lambda p: p[2] == field and len(p) > 10 and p[10] == PROGRESS, "the command")
+        if p[4] != fields[field][1] or bytes(p[5:]) != reply:
+            raise NotAchievedException("reply came back as %s" % bytes(p[4:]))
+        self.wait_statustext("reply of 56 bytes refused", check_context=True)
+
+    def CRSFParameterMenuFolderLimits(self):
+        '''Test scripted CRSF menus are limited to what their folders hold'''
+        self.install_script_content_context("crsf-folders.lua", """
+local INFO = %u
+local menu = crsf:add_menu("Sixteen chars ab")
+local entries = 0
+for i = 1, 40 do
+    if menu:add_parameter(string.pack(">Bzz", INFO, "P" .. i, "")) then
+        entries = entries + 1
+    end
+end
+local menus = 1
+for i = 1, 60 do
+    if crsf:add_menu("M" .. i) then
+        menus = menus + 1
+    end
+end
+gcs:send_text(6, string.format("added %%d entries and %%d menus", entries, menus))
+
+local function update()
+    -- reads the script does not ask for are answered directly
+    crsf:get_menu_event(2)
+    return update, 100
+end
+
+return update, 1000
+""" % CRSF.FIELD_INFO)
+        self.set_parameter("SCR_ENABLE", 1)
+        self.context_collect('STATUSTEXT')
+        self.crsf_parameter_menu_check()
+        # a menu with a 16 character name has room for 36 children, and the
+        # root folder for the Parameters folder and 47 menus
+        self.wait_statustext("added 36 entries and 47 menus", check_context=True)
+
+    def CRSFLinkRate(self):
+        '''Test the link rate of a CRSF receiver that reports its RF frame rate'''
+        self.set_parameters({
+            "SERIAL5_PROTOCOL": 23, # serial5 is RCIN input
+            "RC_PROTOCOLS": 512,    # CRSF only, so SITL's own RC input doesn't take over
+            "RC_OPTIONS": 256,      # CRSF custom telemetry, packed according to the link rate
+        })
+        port = self.spare_network_port()
+        self.customise_SITL_commandline([
+            "--serial5=tcp:%u" % port # serial5 is a localhost port the receiver connects to
+        ])
+        self.context_collect('STATUSTEXT')
+
+        # a receiver that leaves rf_mode at 1 (50Hz) in its link statistics
+        # and reports its RF frame rate, in tens of Hz, in its TX link statistics
+        frame_rate_hz = 670
+        rf_mode_50hz = 1
+        link_statistics = [50, 50, 100, 10, 0, rf_mode_50hz, 3, 50, 100, 10]
+        link_statistics_tx = [30, 100, 100, 10, 13, frame_rate_hz // 10]
+
+        def device_info(name, firmware_major, firmware_minor):
+            # name, serial number, hardware id, software id ending in the
+            # firmware version, field count and parameter version
+            return list(name.encode()) + [0] * 11 + [firmware_major, firmware_minor, 0, 0]
+
+        def link_rate_messages():
+            return [m.text for m in self.context_collection('STATUSTEXT') if "Link rate" in m.text]
+
+        def connect_receiver():
+            # sim time moves on at each SYSTEM_TIME, and an RC frame goes with
+            # each step; set after every boot, as a reboot drops the rate
+            self.context_set_message_rate_hz('SYSTEM_TIME', 50)
+            crsf = CRSF(("127.0.0.1", port))
+            tstart = self.get_sim_time_cached()
+            while not crsf.connect():
+                if self.get_sim_time_cached() - tstart > 10:
+                    raise NotAchievedException("Could not connect to the CRSF port")
+                self.drain_mav()
+            return crsf
+
+        def act_as_receiver(crsf, info, done, what, timeout=30):
+            '''send RC frames and both link statistics and answer the version
+            ping until done(sub_types) returns true, where sub_types are the
+            custom telemetry sub-types received.  This is not wait_statustext
+            because the receiver would be taken as lost without RC frames'''
+            sub_types = []
+            last_rc_frame_time = None
+            last_statistics_time = None
+            tstart = self.get_sim_time_cached()
+            while not done(sub_types):
+                now = self.get_sim_time_cached()
+                if now - tstart > timeout:
+                    raise NotAchievedException("No %s, got %s" % (what, link_rate_messages()))
+                if now != last_rc_frame_time:
+                    crsf.write_rc_frame()
+                    last_rc_frame_time = now
+                if last_statistics_time is None or now - last_statistics_time >= 0.1:
+                    crsf.write_frame(CRSF.FRAMETYPE_LINK_STATISTICS, link_statistics)
+                    crsf.write_frame(CRSF.FRAMETYPE_LINK_STATISTICS_TX, link_statistics_tx)
+                    last_statistics_time = now
+                for (frame_type, payload) in crsf.read_frames():
+                    if frame_type == CRSF.FRAMETYPE_DEVICE_PING and payload[0] == CRSF.ADDRESS_RECEIVER:
+                        crsf.write_extended_frame(CRSF.FRAMETYPE_DEVICE_INFO, CRSF.ADDRESS_FLIGHT_CONTROLLER,
+                                                  CRSF.ADDRESS_RECEIVER, info)
+                    elif frame_type == CRSF.FRAMETYPE_AP_CUSTOM_TELEM:
+                        sub_types.append(payload[0])
+                self.drain_mav()
+            return sub_types
+
+        self.progress("A receiver not known by name keeps the rate of its rf_mode")
+        crsf = connect_receiver()
+        # custom telemetry frames only start once the version ping is answered,
+        # and a second link rate report comes after the rate settles
+        act_as_receiver(crsf, device_info("CRSF RX", 6, 66),
+                        lambda sub_types: (CRSF.CUSTOM_TELEM_MULTI_PACKET_PASSTHROUGH in sub_types and
+                                           len(link_rate_messages()) >= 2),
+                        "multi packet passthrough and a second link rate report")
+        if any("Link rate %uHz" % frame_rate_hz in text for text in link_rate_messages()):
+            raise NotAchievedException("Reported frame rate used for a receiver not known by name")
+        crsf.port.close()
+
+        self.progress("A Tracer on firmware 6.66 reports its frame rate")
+        self.reboot_sitl()
+        crsf = connect_receiver()
+        info = device_info("TBS Tracer nanoRX", 6, 66)
+        want = "Link rate %uHz" % frame_rate_hz
+        act_as_receiver(crsf, info, lambda sub_types: any(want in text for text in link_rate_messages()),
+                        "'%s'" % want)
+        # passthrough is packed several to a frame on a low rate link and one to
+        # a frame on a high rate one; frames sent before the report may still be
+        # arriving for a moment after it
+        tstart = self.get_sim_time_cached()
+        act_as_receiver(crsf, info, lambda sub_types: self.get_sim_time_cached() - tstart > 1, "1s")
+        tstart = self.get_sim_time_cached()
+        sub_types = act_as_receiver(crsf, info, lambda sub_types: self.get_sim_time_cached() - tstart > 5,
+                                    "5s of custom telemetry")
+        if CRSF.CUSTOM_TELEM_SINGLE_PACKET_PASSTHROUGH not in sub_types:
+            raise NotAchievedException("No single packet passthrough: sub-types %s" % set(sub_types))
+        if CRSF.CUSTOM_TELEM_MULTI_PACKET_PASSTHROUGH in sub_types:
+            raise NotAchievedException("Multi packet passthrough from a Tracer")
 
     def CompassPrearms(self):
         '''test compass prearm checks'''
@@ -16155,16 +18515,150 @@ switch value'''
         build_opts["configure"] = True
         util.build_SITL('tool/Replay', board='sitl', **build_opts)
 
+    def log_with_most_replay_data(self, logs):
+        '''return the one of logs holding the most to replay
+
+        a test which reboots more than once leaves several new logs behind
+        and only one of them has the flight in it.  Picking by position in
+        that list is guesswork, and it was wrong: ReplayOpticalFlow took the
+        first new log and so replayed the 0.4-second log the reboot before
+        the flight had opened - 22 IMU records, 1442 of its 3110 messages the
+        startup parameter dump, no OF at all.  Replay faithfully replayed
+        nothing, the EKF never had enough data to initialise, and the check
+        reported that as a divergence of the estimator:
+
+            Mismatch in field XKF4.errRP: 0.0 0.14142347872257233
+
+        errRP is sqrt(tiltErrorVariance), which is only ever written by
+        CovariancePrediction(), so it reads as exactly 0.0 on a core which
+        has never run - and the same records carry FS=128, which is
+        NavFilterFaultBit::NOT_INITIALISED saying so outright.
+
+        Replay consumes the DAL records, so count those: the log with the
+        most replay frames in it is the one worth replaying.
+
+        Only use this where the other logs are startup stubs.  Where they
+        are flights in their own right the choice is arbitrary - see
+        logs_with_replay_data().
+        '''
+        best = None
+        best_frames = 0
+        for log in logs:
+            frames = self.replay_frame_count(log)
+            self.progress("%s: %u replay frame(s)" % (log, frames))
+            if frames > best_frames:
+                best_frames = frames
+                best = log
+        if best is None:
+            raise NotAchievedException(
+                "No replay data in any of (%s)" % str(logs))
+        return best
+
+    def replay_frame_count(self, log):
+        '''return the number of replay frames in log'''
+        if os.path.getsize(log) == 0:
+            # the vehicle has opened this one but not yet written to it,
+            # and DFReader can't mmap an empty file
+            return 0
+        frames = 0
+        dfreader = self.dfreader_for_path(log)
+        while True:
+            m = dfreader.recv_match(type=['RFRH'])
+            if m is None:
+                break
+            frames += 1
+        # read to EOF and no message escapes, so do not leave the reader
+        # (and its mmap) open for the rest of the test
+        self.close_dfreader(dfreader)
+        return frames
+
+    # a log holding less than this share of the frames of the fullest log
+    # is a stub rather than a flight; see logs_with_replay_data()
+    REPLAY_LOG_MIN_SHARE = 0.25
+
+    def logs_with_replay_data(self, logs):
+        '''return those of logs which hold a flight worth replaying, in log order
+
+        Where more than one of the logs a test leaves behind is a flight,
+        picking the fullest is arbitrary: Copter's beacon test flies each
+        beacon backend in turn, and one run left two flights of 48873 and
+        48987 frames - a margin of 0.23%, so which backend got its replay
+        checked was decided by noise.  Replay all of them instead.
+
+        The same run also left a 358-frame stub.  Replaying one of those is
+        worse than useless: there is not enough in it for the EKF to
+        initialise, and check_replay then reports the all-zero estimator
+        state as a divergence (which is how ReplayOpticalFlow used to fail).
+        So take only the logs holding a comparable amount of data, and
+        leave the stubs out.
+        '''
+        frames_for_log = {}
+        for log in logs:
+            frames_for_log[log] = self.replay_frame_count(log)
+            self.progress("%s: %u replay frame(s)" % (log, frames_for_log[log]))
+        most = max(frames_for_log.values(), default=0)
+        if most == 0:
+            raise NotAchievedException(
+                "No replay data in any of (%s)" % str(logs))
+        ret = []
+        for log in logs:
+            if frames_for_log[log] >= most * self.REPLAY_LOG_MIN_SHARE:
+                ret.append(log)
+            else:
+                self.progress("%s: too little to replay (%u of %u frames)" %
+                              (log, frames_for_log[log], most))
+        return ret
+
     def run_replay(self, filepath):
         '''runs replay in filepath, returns filepath to Replay logfile'''
-        util.run_cmd(
-            ['build/sitl/tool/Replay', filepath],
-            directory=util.topdir(),
-            checkfail=True,
-            show=True,
-            output=True,
-        )
-        return self.current_onboard_log_filepath()
+        # stop the SITL for the duration of the replay.  Replay writes
+        # its output into the same logs/ directory the SITL logs into,
+        # and these tests run with LOG_DISARMED set, so with the SITL
+        # left running there are two writers in there and no way to tell
+        # afterwards which of the new logs is Replay's: "the latest log"
+        # can just as easily be the one the SITL is still appending to.
+        self.mav.close()
+        self.stop_SITL()
+
+        try:
+            # an empty log does not count as being there already: the
+            # logger reuses the number of the last log if that is empty,
+            # so Replay's output can go into a file the SITL left behind
+            logs_before = set(x for x in self.log_list() if os.path.getsize(x) > 0)
+            # run Replay where autotest runs, not in the checkout: its
+            # input path and the logs/ it writes into are relative, and
+            # must be the logs/ log_list() reads, which need not be in
+            # the checkout (build_autotest.sh runs autotest from above it)
+            cmd = [util.reltopdir('build/sitl/tool/Replay'), filepath]
+            self.progress("Running: %s" % util.cmd_as_shell(cmd))
+            replay = subprocess.run(
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+            )
+            output = replay.stdout.decode('utf-8', errors='replace')
+            print(output)
+            if replay.returncode != 0:
+                raise NotAchievedException("Replay failed (%d): %s" % (replay.returncode, output[-1000:]))
+            # with the SITL stopped Replay is the only writer, so its
+            # output is simply the log which appeared while it ran.  Work
+            # this out before restarting the SITL, which opens a log of
+            # its own:
+            new_logs = [x for x in self.log_list() if x not in logs_before and os.path.getsize(x) > 0]
+        finally:
+            # whatever happened above, the vehicle has to come back:
+            # stop_SITL() leaves self.sitl as None, and the tests after
+            # this one expect a running vehicle.
+            self.start_SITL(wipe=False)
+            self.mav.do_connect()
+            self.wait_heartbeat(drain_mav=True)
+            self.set_streamrate(self.sitl_streamrate())
+
+        if len(new_logs) != 1:
+            raise NotAchievedException(
+                "Expected exactly one new log from Replay, got (%s)" % str(new_logs))
+
+        return new_logs[0]
 
     def AHRS_ORIENTATION(self):
         '''test AHRS_ORIENTATION parameter works'''
@@ -16223,6 +18717,54 @@ switch value'''
             distance = self.get_distance_int(orig, n)
             if distance > 1:
                 raise NotAchievedException(f"gps type {name} misbehaving")
+
+            # velocity is zero on the ground whether or not the
+            # backend parses it, so fly a constant-velocity leg.  It
+            # heads south-east so a swapped or sign-flipped axis
+            # changes the course:
+            self.takeoff(10, mode='GUIDED')
+            here = self.get_location(frame=AltFrame.ABOVE_HOME)
+            self.send_do_reposition(self.offset_location_ne(here, -300, 450))
+            # wait on the simulator's speed; VFR_HUD comes from the
+            # EKF, which a broken GPS velocity corrupts:
+            self.wait_and_maintain_range(
+                value_name="SIM_STATE groundspeed",
+                minimum=8,
+                maximum=100,
+                current_value_getter=self.get_sim_state_groundspeed,
+                minimum_duration=2,
+            )
+            self.check_gps_velocity_matches_truth(name)
+            self.land_and_disarm()
+
+    def get_sim_state_groundspeed(self):
+        m = self.poll_message('SIM_STATE', quiet=True)
+        return math.sqrt(m.vn**2 + m.ve**2)
+
+    def check_gps_velocity_matches_truth(self, name, samples=10, speed_tolerance=0.5, course_tolerance=5):
+        '''compare GPS_RAW_INT ground speed and course with the
+        simulator's velocity; the vehicle must be moving at a constant
+        velocity so GPS lag does not matter'''
+        for i in range(samples):
+            msgs = self.get_messages_frame(['GPS_RAW_INT', 'SIM_STATE'], timeout=10)
+            gps = msgs['GPS_RAW_INT']
+            sim = msgs['SIM_STATE']
+            sim_speed = math.sqrt(sim.vn**2 + sim.ve**2)
+            sim_course = math.degrees(math.atan2(sim.ve, sim.vn)) % 360
+            gps_speed = gps.vel * 0.01
+            if gps.cog == 65535:
+                raise NotAchievedException(f"{name}: GPS course unknown at {sim_speed:.2f}m/s")
+            gps_course = gps.cog * 0.01
+            self.progress(f"{name}: speed gps={gps_speed:.2f} sim={sim_speed:.2f} "
+                          f"course gps={gps_course:.1f} sim={sim_course:.1f}")
+            if abs(gps_speed - sim_speed) > speed_tolerance:
+                raise NotAchievedException(
+                    f"{name}: GPS speed {gps_speed:.2f}m/s, simulator {sim_speed:.2f}m/s")
+            course_error = self.heading_delta(gps_course, sim_course)
+            if course_error > course_tolerance:
+                raise NotAchievedException(
+                    f"{name}: GPS course {gps_course:.1f}deg, simulator {sim_course:.1f}deg")
+            self.delay_sim_time(0.5, "between GPS velocity samples")
 
     def wait_gps_satellite_count(self, messagename, count, timeout):
         """Wait for a GPS message to report a specific satellite count."""
@@ -16392,11 +18934,13 @@ switch value'''
         self.reboot_sitl()
         self.wait_statustext("GPS 1: detected u-blox", check_context=True)
         self.wait_statustext("GPS 2: detected u-blox", check_context=True)
-        m = self.assert_receive_message("GPS2_RAW")
+        # the link still holds GPS2_RAW messages streamed from before
+        # the second GPS came up, so assert on a current message rather
+        # than on whichever one happens to be at the head of the queue.
+        m = self.wait_message_field_values("GPS2_RAW", {
+            "fix_type": mavutil.mavlink.GPS_FIX_TYPE_RTK_FIXED,
+        })
         self.progress(self.dump_message_verbose(m))
-        # would be nice for it to take some time to get a fix....
-        if m.fix_type != mavutil.mavlink.GPS_FIX_TYPE_RTK_FIXED:
-            raise NotAchievedException("Incorrect fix type")
 
         GPS_NSATS_TIMEOUT_SEC = 3.0
         self.start_subtest("Check parameters are per-GPS")
@@ -16449,20 +18993,25 @@ switch value'''
         try:
             mavproxy.send("module load ftp\n")
             mavproxy.expect(["Loaded module ftp", "module ftp already loaded"])
-            mavproxy.send("ftp get %s %s\n" % (path, tmpfile.name))
-            mavproxy.expect("Getting")
-            tstart = self.get_sim_time()
-            while True:
-                now = self.get_sim_time()
-                if now - tstart > timeout:
-                    raise NotAchievedException("expected complete transfer")
-                self.progress("Polling status")
-                mavproxy.send("ftp status\n")
+            mavproxy.send("ftp set debug 1\n")  # so we get the "Terminated session" message
+            # Completion is detected by MAVProxy's own success message
+            # ("Wrote N bytes to ...", printed only when the whole file
+            # has been written).  "No transfer in progress" cannot tell
+            # a completed transfer from one not yet started or aborted.
+            # Timeouts here are wall-clock: everything is paced by
+            # MAVProxy and pexpect, not the simulation.
+            for attempt in range(3):
+                mavproxy.send("ftp get %s %s\n" % (path, tmpfile.name))
+                mavproxy.expect("Getting")
                 try:
-                    mavproxy.expect("No transfer in progress", timeout=1)
+                    mavproxy.expect(r"Wrote \d+ bytes to ", timeout=timeout)
                     break
-                except Exception:  # noqa: BLE001
-                    continue
+                except pexpect.TIMEOUT:
+                    self.progress("Transfer did not complete (attempt=%u)" % attempt)
+                    mavproxy.send("ftp cancel\n")
+                    mavproxy.expect("Terminated session")
+            else:
+                raise NotAchievedException("expected complete transfer")
         except Exception as e:  # noqa: BLE001
             self.print_exception_caught(e)
             ex = e
@@ -16503,12 +19052,17 @@ switch value'''
         if ex is not None:
             raise ex
 
+    # like OP_ListDirectory, but each file entry also carries its
+    # last-modification time.  Not in pymavlink yet; value from GCS_FTP.h
+    FTP_OP_ListDirectoryWithTime = 16
+
     # build opcode value->name lookup from pymavlink constants
     _ftp_opcode_names = {
         v: k[3:]  # strip "OP_" prefix
         for k, v in vars(mavftp_op).items()
         if k.startswith('OP_')
     }
+    _ftp_opcode_names[FTP_OP_ListDirectoryWithTime] = "ListDirectoryWithTime"
 
     def ftp_op_to_str(self, op):
         '''format an FTP_OP as a human-readable string'''
@@ -16803,10 +19357,43 @@ switch value'''
                 raise NotAchievedException(f"Empty entry in listing page ({payload})")
         return [entry.decode('utf-8') for entry in entries]
 
-    def ftp_list_dir(self, path):
+    def mavproxy_supports_ftp_listing_times(self):
+        """return True if MAVProxy's FTP module knows about listing times
+
+        MAVProxy gained the ListDirectoryWithTime opcode, the listing
+        continuation built from the listing's own state and the parsing of a
+        listing entry from its end all in the one change, and its version
+        number did not move with them - so there is nothing to compare a
+        version against, and the list_time setting is the signature to look
+        for.  An older MAVProxy reports it as an unknown setting.
+
+        The answer cannot change during a run, so it is probed once.
+        """
+        if self.mavproxy_ftp_listing_times is not None:
+            return self.mavproxy_ftp_listing_times
+
+        mavproxy = self.start_mavproxy()
+        try:
+            # the parameter download ends by terminating the FTP session, so
+            # let it finish before using the module
+            mavproxy.expect("Saved .* parameters to")
+            mavproxy.send("module load ftp\n")
+            mavproxy.expect(["Loaded module ftp", "module ftp already loaded"])
+            mavproxy.send("ftp set list_time\n")
+            i = mavproxy.expect(["Unknown setting 'list_time'", r"list_time\s+\d"])
+            self.mavproxy_ftp_listing_times = i == 1
+        finally:
+            self.stop_mavproxy(mavproxy)
+
+        return self.mavproxy_ftp_listing_times
+
+    def ftp_list_dir(self, path, with_time=False):
         '''list a remote directory via raw MAVLink FTP, paging through the
         listing as a GCS does.  returns (entries, page_count)'''
-        opcode = mavftp_op.OP_ListDirectory
+        if with_time:
+            opcode = self.FTP_OP_ListDirectoryWithTime
+        else:
+            opcode = mavftp_op.OP_ListDirectory
 
         seq = self.ftp_reset_sessions()
 
@@ -16840,30 +19427,44 @@ switch value'''
 
         return entries, page_count
 
-    def ftp_listing_files_and_dirs(self, entries):
-        '''pick an FTP directory listing apart into a {name: size} dict of
-        files and a set of directory names'''
+    def ftp_listing_files_and_dirs(self, entries, with_time=False):
+        '''pick an FTP directory listing apart into {name: (size, mtime)}
+        dicts, one of files and one of directories.  mtime is None when the
+        listing did not carry times, as is size for a directory in a plain
+        listing, which carries nothing but the name'''
         files = {}
-        dirs = set()
+        dirs = {}
         for entry in entries:
-            if entry[0] == 'D':
-                dirs.add(entry[1:])
-                continue
-            if entry[0] != 'F':
+            if entry[0] not in ('F', 'D'):
                 raise NotAchievedException(f"Unexpected listing entry ({entry})")
+            is_dir = entry[0] == 'D'
+            if is_dir and not with_time:
+                dirs[entry[1:]] = (None, None)
+                continue
             fields = entry[1:].split("\t")
-            if len(fields) != 2:
+            expected_field_count = 3 if with_time else 2
+            if len(fields) != expected_field_count:
                 raise NotAchievedException(
-                    f"Listing entry ({entry}) has {len(fields)} fields, expected 2")
+                    f"Listing entry ({entry}) has {len(fields)} fields, expected {expected_field_count}")
             name = fields[0]
-            if name in files:
+            into = dirs if is_dir else files
+            if name in into:
                 raise NotAchievedException(f"Duplicate listing entry for {name}")
-            files[name] = int(fields[1])
+            into[name] = (int(fields[1]), int(fields[2]) if with_time else None)
         return files, dirs
 
+    # a fixed base for the modification times we set on the files in a
+    # listing test, so the values we get back are unambiguous
+    ftp_listing_mtime_base = 1700000000  # 2023-11-14T22:13:20Z
+
+    # the subdirectory gets a time of its own, distinct from any file's, so
+    # that a directory entry carrying the wrong one is caught
+    ftp_listing_subdir_mtime = 1699913600  # 2023-11-13T22:13:20Z
+
     def create_ftp_listing_directory(self, dirname, subdirname, file_count):
-        '''populate dirname with file_count files of distinct sizes, plus a
-        subdirectory.  returns the expected {name: size} for the files'''
+        '''populate dirname with file_count files of distinct sizes and
+        modification times, plus a subdirectory.  returns the expected
+        {name: (size, mtime)} for the files'''
         if os.path.exists(dirname):
             shutil.rmtree(dirname)
         os.mkdir(dirname)
@@ -16872,30 +19473,707 @@ switch value'''
         for i in range(file_count):
             name = "listentry_%02u.txt" % i
             content = b"x" * (10 + i)
-            self.write_content_to_filepath(content, os.path.join(dirname, name))
-            expected[name] = len(content)
+            mtime = self.ftp_listing_mtime_base + i * 86400
+            filepath = os.path.join(dirname, name)
+            self.write_content_to_filepath(content, filepath)
+            os.utime(filepath, (mtime, mtime))
+            expected[name] = (len(content), mtime)
+        # set this last: creating the files above changes dirname's own time,
+        # though not the subdirectory's
+        os.utime(os.path.join(dirname, subdirname),
+                 (self.ftp_listing_subdir_mtime, self.ftp_listing_subdir_mtime))
         return expected
 
     def create_ftp_listing_pages(self, dirname, file_count):
         '''create a directory whose listing needs many packets, so that it is
-        still paging while the next command runs'''
+        still paging while the next command runs.  returns the total size of
+        the files created'''
         if os.path.exists(dirname):
             shutil.rmtree(dirname)
         os.mkdir(dirname)
+        # every file a different size, so the total the client reports only
+        # comes out right if it saw each entry exactly once - equal sizes
+        # would let a lost page and a repeated one cancel out
+        total = 0
         for i in range(file_count):
-            self.write_content_to_filepath(b"x", os.path.join(dirname, "entry_%03u.txt" % i))
+            content = b"x" * (i + 1)
+            self.write_content_to_filepath(content, os.path.join(dirname, "entry_%03u.txt" % i))
+            total += len(content)
+        return total
 
     def wait_for_path(self, path, present=True, timeout=20):
         '''wait for a path to appear or disappear.  the autopilot's filesystem
         root is our working directory under SITL, so an FTP command's effect
         can be seen directly'''
-        tstart = time.time()
-        while time.time() - tstart < timeout:
+        tstart = time.monotonic()
+        while time.monotonic() - tstart < timeout:
             if os.path.exists(path) == present:
                 return
+            # MAVProxy blocks in write() once the buffer behind its
+            # output fills, and then does not send the command we are
+            # waiting on.  Every other wait in here drains it.
+            self.drain_all_pexpects()
             time.sleep(0.1)
         raise NotAchievedException(
             "%s did not %s" % (path, "appear" if present else "go away"))
+
+    def MAVFTPListDirectoryFullPacket(self):
+        '''test an entry which exactly fills a listing packet is still sent'''
+
+        dirname = "ftp_full_packet_test"
+        content = b"x" * 10
+        # an entry is "F<name>\t<size>\0", and the payload of a listing reply
+        # holds 239 bytes
+        payload_len = 239
+        overhead = len("F") + len("\t") + len(str(len(content))) + len("\0")
+        names = {
+            "control": "control.txt",
+            # exactly fills the payload: sendable, and was being dropped
+            "exact": "exact_".ljust(payload_len - overhead, "x"),
+            # one byte too long for a packet of its own, so it can never be sent
+            "toolong": "toolong_".ljust(payload_len - overhead + 1, "x"),
+        }
+
+        if os.path.exists(dirname):
+            shutil.rmtree(dirname)
+        os.mkdir(dirname)
+        for name in names.values():
+            self.write_content_to_filepath(content, os.path.join(dirname, name))
+
+        try:
+            (entries, _) = self.ftp_list_dir(dirname)
+            (files, _) = self.ftp_listing_files_and_dirs(entries)
+
+            if names["exact"] not in files:
+                raise NotAchievedException(
+                    f"An entry of exactly {payload_len} bytes was not listed")
+            if names["toolong"] in files:
+                raise NotAchievedException(
+                    f"An entry of {payload_len + 1} bytes was listed")
+            # dropping the one which cannot be sent must not end the listing
+            if names["control"] not in files:
+                raise NotAchievedException("The listing ended early")
+        finally:
+            shutil.rmtree(dirname)
+
+    def MAVFTPListROMFS(self):
+        '''test FTP lists every file the build embeds in @ROMFS, and reads one'''
+
+        # the header the build generates names each file with its size
+        # once decompressed, which is the size a listing reports
+        header = util.reltopdir(os.path.join("build", "sitl", "ap_romfs_embedded.h"))
+        # these names are too long to list; MAVFTPListROMFSLongNames covers them
+        long_names = "autotest_fixtures/long_names"
+        with open(header) as f:
+            expected = {
+                name: int(size)
+                for (name, size) in re.findall(r'^\{ "([^"]+)", [^,]+, (\d+),', f.read(), re.MULTILINE)
+                if not name.startswith(long_names + "/")
+            }
+        if len(expected) == 0:
+            raise NotAchievedException(f"No ROMFS files found in {header}")
+
+        # walk the directories, as a GCS browsing @ROMFS would
+        listed = {}
+        todo = [""]
+        while len(todo):
+            subdir = todo.pop()
+            path = "@ROMFS/" + subdir if subdir else "@ROMFS"
+            (entries, _) = self.ftp_list_dir(path)
+            dir_entries = [entry[1:] for entry in entries if entry[0] == 'D']
+            if len(dir_entries) != len(set(dir_entries)):
+                raise NotAchievedException(f"{path} lists a directory more than once ({dir_entries})")
+            (files, dirs) = self.ftp_listing_files_and_dirs(entries)
+            prefix = subdir + "/" if subdir else ""
+            for (name, (size, mtime)) in files.items():
+                listed[prefix + name] = size
+            todo.extend(prefix + name for name in dirs
+                        if name not in (".", "..") and prefix + name != long_names)
+
+        missing = sorted(set(expected) - set(listed))
+        extra = sorted(set(listed) - set(expected))
+        if len(missing) or len(extra):
+            raise NotAchievedException(f"@ROMFS listing missing {missing}, extra {extra}")
+        wrong_size = sorted(name for name in expected if listed[name] != expected[name])
+        if len(wrong_size):
+            raise NotAchievedException(f"@ROMFS listing gave the wrong size for {wrong_size}")
+        self.progress(f"@ROMFS listed all {len(expected)} files")
+
+        # and a file can be read out of it.  this one is stored compressed,
+        # and is long enough to take many reads
+        name = "vehicleinfo.json"
+        with open(util.reltopdir(os.path.join("Tools", "autotest", "pysim", name)), "rb") as f:
+            source = f.read()
+        path = f"@ROMFS/{name}"
+        seq = self.ftp_reset_sessions()
+        reply = self.ftp_op(seq, mavftp_op.OP_OpenFileRO, self.ftp_path_bytes(path))
+        self.assert_ftp_ack(reply, f"OpenFileRO {path}")
+        data = bytearray()
+        while True:
+            reply = self.ftp_op(reply.seq, mavftp_op.OP_ReadFile, size=239, offset=len(data))
+            if reply.opcode == mavftp_op.OP_Nack:
+                self.assert_ftp_nack(reply, FtpError.EndOfFile, f"read of {path} at {len(data)}")
+                break
+            self.assert_ftp_ack(reply, f"read of {path} at {len(data)}")
+            if len(reply.payload) == 0 or len(data) > len(source):
+                raise NotAchievedException(f"read of {path} at {len(data)} is not making progress")
+            data.extend(reply.payload)
+        reply = self.ftp_op(reply.seq, mavftp_op.OP_TerminateSession)
+        self.assert_ftp_ack(reply, "TerminateSession")
+        if bytes(data) != source:
+            raise NotAchievedException(
+                f"Read {len(data)} bytes of {path}, which differ from its {len(source)} byte source")
+        self.progress(f"Read all {len(data)} bytes of {path}")
+
+    def MAVFTPListROMFSLongNames(self):
+        '''test listing ROMFS entries whose names are longer than a directory entry holds'''
+
+        # SITL's ROMFS holds a file and a directory each with a 300 character
+        # name.  neither name fits in a listing packet, so neither is
+        # listed, but finding them must not read or write past the names
+        # around them - run under --asan to check that
+        (entries, _) = self.ftp_list_dir("@ROMFS/autotest_fixtures/long_names")
+        if len(entries):
+            raise NotAchievedException(f"Listed an entry too long for a listing packet ({entries})")
+
+    def MAVFTPListROMFSMissingDirectory(self):
+        '''test listing ROMFS directories which are not there leaves @ROMFS listable'''
+
+        # ROMFS has four directory records, and each failed opendir used to
+        # keep one, so the fifth attempt, and every listing after it, failed
+        seq = self.ftp_reset_sessions()
+        for i in range(5):
+            reply = self.ftp_op(seq, mavftp_op.OP_ListDirectory, self.ftp_path_bytes("@ROMFS/no_such_directory"))
+            self.assert_ftp_nack(reply, FtpError.FileNotFound, f"listing a missing ROMFS directory, attempt {i+1}")
+            seq = reply.seq
+        (entries, _) = self.ftp_list_dir("@ROMFS")
+        if len(entries) == 0:
+            raise NotAchievedException("@ROMFS listed nothing after listing missing directories")
+
+    def MAVFTPListROMFSFile(self):
+        '''test listing a ROMFS file as though it were a directory is refused'''
+
+        # a file used to open as a directory, and listing it read on past
+        # the end of its name
+        seq = self.ftp_reset_sessions()
+        reply = self.ftp_op(seq, mavftp_op.OP_ListDirectory, self.ftp_path_bytes("@ROMFS/locations.txt"))
+        self.assert_ftp_nack(reply, FtpError.FileNotFound, "listing a ROMFS file")
+
+    def MAVFTPListDirectoryRoot(self):
+        '''test listing the root, whose path already ends in a separator'''
+
+        dirname = "ftp_root_test_dir"
+        filename = "ftp_root_test.txt"
+        content = b"root listing"
+
+        if os.path.exists(dirname):
+            shutil.rmtree(dirname)
+        os.mkdir(dirname)
+        self.write_content_to_filepath(content, filename)
+
+        try:
+            (entries, _) = self.ftp_list_dir("/")
+            (files, dirs) = self.ftp_listing_files_and_dirs(entries)
+
+            # the root's path already ends in a separator; adding another gave
+            # "//name", which stat'ed a different place entirely, and an entry
+            # which cannot be stat'ed is dropped - so every file in the root
+            # went missing and the listing came back with directories only
+            if filename not in files:
+                raise NotAchievedException(f"{filename} missing from the root listing")
+            if files[filename][0] != len(content):
+                raise NotAchievedException(
+                    f"{filename}: size {files[filename][0]}, expected {len(content)}")
+            if dirname not in dirs:
+                raise NotAchievedException(f"{dirname} missing from the root listing")
+        finally:
+            shutil.rmtree(dirname)
+            os.unlink(filename)
+
+    def MAVFTPShortReplyPadding(self):
+        '''test a short FTP reply carries no stale bytes past its size'''
+
+        dirname = "ftp_padding_test"
+        self.create_ftp_listing_pages(dirname, 20)
+
+        try:
+            seq = self.ftp_reset_sessions()
+
+            # list first, so the reply buffer is left holding entries
+            reply = self.ftp_op(seq, mavftp_op.OP_ListDirectory, self.ftp_path_bytes(dirname))
+            self.assert_ftp_ack(reply, "listing to fill the reply buffer")
+
+            # then ask past the end of the listing, which is answered with a
+            # one-byte EndOfFile NAK
+            path_bytes = self.ftp_path_bytes(dirname)
+            self.ftp_send(FTP_OP(
+                seq=reply.seq, session=0, opcode=mavftp_op.OP_ListDirectory,
+                size=len(path_bytes), req_opcode=0, burst_complete=0,
+                offset=1000, payload=path_bytes,
+            ))
+            m = self.mav.recv_match(type='FILE_TRANSFER_PROTOCOL', blocking=True, timeout=5)
+            if m is None:
+                raise NotAchievedException("No reply listing past the end")
+
+            raw = bytearray(m.payload)
+            size = raw[4]
+            opcode = raw[3]
+            if opcode != mavftp_op.OP_Nack:
+                raise NotAchievedException(f"Expected a Nack past the end, got opcode {opcode}")
+            if size != 1 or raw[12] != FtpError.EndOfFile:
+                raise NotAchievedException(
+                    f"Expected a one-byte EndOfFile Nack, got size={size} error={raw[12]}")
+
+            # everything after the error byte belongs to no reply at all
+            stale = bytes(raw[12 + size:]).rstrip(b"\0")
+            if stale:
+                raise NotAchievedException(
+                    f"Reply carried {len(stale)} bytes past its size: {stale[:32]!r}")
+        finally:
+            shutil.rmtree(dirname)
+
+    def MAVFTPMavLogDirectory(self):
+        '''test the @MAV_LOG virtual directory required by the FTP spec'''
+
+        # SITL's filesystem root is our working directory, and this board
+        # logs to "logs"
+        logdir = "logs"
+        subdirname = "mavlog_test_subdir"
+        filename = "mavlog_test.txt"
+        content = b"@MAV_LOG contents"
+        # a directory whose path under the alias is the longest a request can
+        # carry, holding a file whose name is about as long as a listing entry
+        # can carry
+        deep_dirname = "deep_".ljust(229, "d")
+        long_name = "long_".ljust(220, "n")
+
+        made_logdir = not os.path.exists(logdir)
+        if made_logdir:
+            os.mkdir(logdir)
+        subdirpath = os.path.join(logdir, subdirname)
+        filepath = os.path.join(logdir, filename)
+        deep_dirpath = os.path.join(logdir, deep_dirname)
+        for path in subdirpath, deep_dirpath:
+            if os.path.exists(path):
+                shutil.rmtree(path)
+            os.mkdir(path)
+        self.write_content_to_filepath(content, filepath)
+        self.write_content_to_filepath(content, os.path.join(deep_dirpath, long_name))
+
+        try:
+            self.progress("@MAV_LOG is mapped onto the log directory")
+            (entries, _) = self.ftp_list_dir("@MAV_LOG")
+            (files, dirs) = self.ftp_listing_files_and_dirs(entries)
+            if filename not in files:
+                raise NotAchievedException(f"{filename} missing from the @MAV_LOG listing")
+            if files[filename][0] != len(content):
+                raise NotAchievedException(
+                    f"{filename}: size {files[filename][0]}, expected {len(content)}")
+            if subdirname not in dirs:
+                raise NotAchievedException(f"{subdirname} missing from the @MAV_LOG listing")
+
+            # the spec gives its example path with a trailing slash, so both
+            # forms have to reach the same directory
+            for path in f"@MAV_LOG/{subdirname}", f"@MAV_LOG/{subdirname}/":
+                self.progress(f"a path below the alias is mapped too ({path})")
+                (entries, _) = self.ftp_list_dir(path)
+                (files, _) = self.ftp_listing_files_and_dirs(entries)
+                if len(files):
+                    raise NotAchievedException(f"Listing {path} found files {sorted(files)}")
+
+            self.progress("a path which is not there is NAKed FileNotFound")
+            seq = self.ftp_reset_sessions()
+            reply = self.ftp_op(seq, mavftp_op.OP_ListDirectory,
+                                self.ftp_path_bytes("@MAV_LOG/nosuchdirectory"))
+            self.assert_ftp_nack(reply, FtpError.FileNotFound, "listing a path which is not there")
+
+            self.progress("a file can be read through the alias")
+            reply = self.ftp_op(reply.seq, mavftp_op.OP_OpenFileRO,
+                                self.ftp_path_bytes(f"@MAV_LOG/{filename}"))
+            self.assert_ftp_ack(reply, "OpenFileRO through @MAV_LOG")
+            reply = self.ftp_op(reply.seq, mavftp_op.OP_ReadFile, size=len(content), offset=0)
+            self.assert_ftp_ack(reply, "ReadFile through @MAV_LOG")
+            if bytes(reply.payload) != content:
+                raise NotAchievedException(
+                    f"Read {bytes(reply.payload)} through @MAV_LOG, expected {content}")
+
+            # a listing stats each entry at the path it was asked for plus
+            # the entry's name, so under the alias that is the log directory,
+            # the longest path a request can carry and a long name on top
+            self.progress("a long name in a deep directory is listed through the alias")
+            aliased_deep_dirpath = f"@MAV_LOG/{deep_dirname}"
+            if len(aliased_deep_dirpath) != 238:
+                raise ValueError("the deep directory is not at the longest request path")
+            for path in deep_dirpath, aliased_deep_dirpath:
+                for with_time in False, True:
+                    (entries, _) = self.ftp_list_dir(path, with_time=with_time)
+                    (files, _) = self.ftp_listing_files_and_dirs(entries, with_time)
+                    if long_name not in files:
+                        raise NotAchievedException(
+                            f"A {len(long_name)} character name is missing from the listing of "
+                            f"{len(path)} character path {path[:12]}... with_time={with_time}")
+        finally:
+            shutil.rmtree(subdirpath)
+            shutil.rmtree(deep_dirpath)
+            os.unlink(filepath)
+            if made_logdir:
+                shutil.rmtree(logdir)
+
+    def MAVFTPListDirectoryWithTime(self):
+        '''test FTP directory listing with and without modification times'''
+
+        dirname = "ftp_listing_test"
+        subdirname = "subdir"
+
+        # enough files that a listing does not fit in a single packet, so we
+        # page through it as a GCS would
+        expected_files = self.create_ftp_listing_directory(dirname, subdirname, 20)
+
+        # a filesystem which does not know when a file was written stamps it
+        # with the FAT epoch rather than saying so, and FATFS with no RTC
+        # does exactly that. those must come back as the format's unknown 0
+        for (name, mtime) in ("unknown_fat_epoch.txt", 315532800), ("unknown_zero.txt", 0):
+            filepath = os.path.join(dirname, name)
+            self.write_content_to_filepath(b"x" * 10, filepath)
+            os.utime(filepath, (mtime, mtime))
+            expected_files[name] = (10, 0)
+
+        try:
+            for with_time in False, True:
+                self.progress("Listing %s with_time=%s" % (dirname, with_time))
+                (entries, page_count) = self.ftp_list_dir(dirname, with_time=with_time)
+                if page_count < 2:
+                    raise NotAchievedException(
+                        f"Expected listing to span multiple packets (got {page_count})")
+
+                (files, dirs) = self.ftp_listing_files_and_dirs(entries, with_time)
+
+                if subdirname not in dirs:
+                    raise NotAchievedException(f"{subdirname} missing from listing")
+                if with_time:
+                    # the listing format gives a directory a size and a time
+                    # just as it does a file; a directory has no meaningful
+                    # size, so it is sent as zero
+                    (dir_size, dir_mtime) = dirs[subdirname]
+                    if dir_size != 0:
+                        raise NotAchievedException(f"{subdirname}: size {dir_size}, expected 0")
+                    if dir_mtime != self.ftp_listing_subdir_mtime:
+                        raise NotAchievedException(
+                            f"{subdirname}: mtime {dir_mtime}, expected {self.ftp_listing_subdir_mtime}")
+                if sorted(files.keys()) != sorted(expected_files.keys()):
+                    raise NotAchievedException(
+                        f"Listed {sorted(files.keys())}, expected {sorted(expected_files.keys())}")
+
+                for (name, (size, mtime)) in sorted(files.items()):
+                    (expected_size, expected_mtime) = expected_files[name]
+                    if size != expected_size:
+                        raise NotAchievedException(f"{name}: size {size}, expected {expected_size}")
+                    if with_time and mtime != expected_mtime:
+                        raise NotAchievedException(f"{name}: mtime {mtime}, expected {expected_mtime}")
+
+            # a listing opcode we do not implement must be NAKed, as that is
+            # what tells a client talking to an older autopilot to fall back
+            # to a plain listing.  MAVFTPUnknownOpcodeNack covers which error
+            # code it should be
+            error = self.ftp_unsupported_opcode_error(127)
+            if error not in (FtpError.Fail, FtpError.UnknownCommand):
+                raise NotAchievedException(f"Expected an unsupported-opcode error, got {error}")
+        finally:
+            shutil.rmtree(dirname)
+
+    def MAVFTPListDirectoryWithTimeTabInName(self):
+        '''test a timed FTP listing sends a name containing a tab as a skip entry'''
+
+        dirname = "ftp_listing_tab_skip_test"
+        # a tab separates an entry's fields, so the spec has a name containing
+        # one sent as a skip entry, which still takes up an entry offset.
+        # enough other names to need several pages, so that a later request
+        # has to count the skip entry the same way when it reads past it
+        other_names = [f"page_{i:02d}.txt" for i in range(40)]
+
+        # a request can only read past the skip entry if something is listed
+        # after it, and where readdir puts a name depends on the filesystem:
+        # in name order, creation order, either reversed, or by hash.  a tab
+        # sorts before '.', so "page_20\tx.txt" comes just before
+        # "page_20.txt", and it is created halfway through too, which puts it
+        # mid-listing for all but hashing; for that, try other names
+        def tab_name_for(attempt):
+            return f"page_{20 + attempt:02d}\tx.txt"
+
+        if os.path.exists(dirname):
+            shutil.rmtree(dirname)
+        os.mkdir(dirname)
+        for i, name in enumerate(other_names):
+            if i == len(other_names) // 2:
+                self.write_content_to_filepath(b"x" * 10, os.path.join(dirname, tab_name_for(0)))
+            self.write_content_to_filepath(b"x" * 10, os.path.join(dirname, name))
+
+        try:
+            for attempt in range(10):
+                tab_name = tab_name_for(attempt)
+                tab_path = os.path.join(dirname, tab_name)
+                if attempt > 0:
+                    self.write_content_to_filepath(b"x" * 10, tab_path)
+                (entries, page_count) = self.ftp_list_dir(dirname, with_time=True)
+                skip_offsets = [i for i, entry in enumerate(entries) if entry[0] == 'S']
+                if len(skip_offsets) != 1 or entries[skip_offsets[0]] != "S":
+                    raise NotAchievedException(f"Expected one bare skip entry, got {entries}")
+                if skip_offsets[0] < len(entries) - 1:
+                    break
+                os.unlink(tab_path)
+            else:
+                raise NotAchievedException("Every tab-named file was listed last")
+            skip_offset = skip_offsets[0]
+            self.progress(f"skip entry at offset {skip_offset} of {len(entries)}, over {page_count} pages")
+
+            if page_count < 2:
+                raise NotAchievedException(f"Listing took {page_count} page(s), expected several")
+            if any(tab_name in entry for entry in entries):
+                raise NotAchievedException(f"A timed listing sent a name containing a tab ({entries})")
+            # each name exactly once: a skip entry counted differently by the
+            # requests after it duplicates or loses a name
+            (files, _) = self.ftp_listing_files_and_dirs(
+                [entry for entry in entries if entry[0] != 'S'], with_time=True)
+            if sorted(files.keys()) != other_names:
+                raise NotAchievedException(f"Timed listing gave {sorted(files.keys())}, expected {other_names}")
+
+            # and a request starting just past the skip entry starts with what
+            # followed it
+            seq = self.ftp_reset_sessions()
+            reply = self.ftp_op(seq, self.FTP_OP_ListDirectoryWithTime,
+                                self.ftp_path_bytes(dirname), offset=skip_offset + 1)
+            self.assert_ftp_ack(reply, "listing from just past the skip entry")
+            page = self.ftp_split_dir_page(bytes(reply.payload))
+            if page[0] != entries[skip_offset + 1]:
+                raise NotAchievedException(
+                    f"Listing from offset {skip_offset + 1} began {page[0]!r}, "
+                    f"expected {entries[skip_offset + 1]!r}")
+
+            # a plain listing is unchanged, and still sends the name as it is
+            (entries, _) = self.ftp_list_dir(dirname)
+            if f"F{tab_name}\t10" not in entries:
+                raise NotAchievedException(f"Plain listing did not send {tab_name!r} as it is ({entries})")
+        finally:
+            shutil.rmtree(dirname)
+
+    def MAVFTPListDirectoryLossyRetry(self):
+        '''test a directory listing completes over a link which drops replies'''
+
+        if not self.mavproxy_supports_ftp_listing_times():
+            self.progress("MAVProxy has no FTP listing-time support; skipping")
+            return
+
+        dirname = "ftp_lossy_listing_test"
+        file_count = 200
+
+        total_size = self.create_ftp_listing_pages(dirname, file_count)
+
+        mavproxy = self.start_mavproxy()
+        ex = None
+        try:
+            # let the parameter download finish first; it ends by terminating
+            # the FTP session, which would take any listing with it
+            mavproxy.expect("Saved .* parameters to")
+            mavproxy.send("module load ftp\n")
+            mavproxy.expect(["Loaded module ftp", "module ftp already loaded"])
+
+            # a listing has no retransmit of its own, so half the pages going
+            # missing must not leave it silently unfinished
+            mavproxy.send("ftp set debug 1\n")
+            mavproxy.send("ftp set list_time_timeout 0.5\n")
+            mavproxy.send("ftp set list_retries 20\n")
+            # a fixed seed: MAVProxy gives up after 10 retries of one request,
+            # which unseeded 50% loss reaches in about 1 run in 80
+            mavproxy.send("ftp set loss_seed 2\n")
+            mavproxy.send("ftp set pkt_loss_rx 50\n")
+            mavproxy.send("ftp list %s\n" % dirname)
+            # MAVProxy sums the sizes of the entries it listed, so the total
+            # only comes out right if every page arrived; expecting a bare
+            # "Total size" would pass on a listing which stopped early
+            mavproxy.expect(
+                re.escape("Total size %.2f kByte" % (total_size / 1024.0)),
+                timeout=120)
+            mavproxy.send("ftp set pkt_loss_rx 0\n")
+        except Exception as e:  # noqa: BLE001
+            self.print_exception_caught(e)
+            ex = e
+
+        self.stop_mavproxy(mavproxy)
+        shutil.rmtree(dirname)
+
+        if ex is not None:
+            raise ex
+
+    def MAVFTPListDirectoryWithTimeMAVProxyTabInName(self):
+        '''test MAVProxy passes over the skip entry a timed listing gives a name containing a tab'''
+
+        if not self.mavproxy_supports_ftp_listing_times():
+            self.progress("MAVProxy has no FTP listing-time support; skipping")
+            return
+
+        dirname = "ftp_listing_tab_test"
+        # a timed listing sends this name as a skip entry; the file listed
+        # after it shows the listing carried on past it
+        name = "tab\there.txt"
+        other_name = "zz_after_tab.txt"
+        content = b"x" * 10
+        mtime = self.ftp_listing_mtime_base
+
+        if os.path.exists(dirname):
+            shutil.rmtree(dirname)
+        os.mkdir(dirname)
+        for filename in name, other_name:
+            filepath = os.path.join(dirname, filename)
+            self.write_content_to_filepath(content, filepath)
+            os.utime(filepath, (mtime, mtime))
+        mtime_str = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(mtime))
+
+        mavproxy = self.start_mavproxy()
+        ex = None
+        try:
+            # let the parameter download finish first; it ends by terminating
+            # the FTP session, which would take any listing with it
+            mavproxy.expect("Saved .* parameters to")
+            mavproxy.send("module load ftp\n")
+            mavproxy.expect(["Loaded module ftp", "module ftp already loaded"])
+            mavproxy.send("ftp list %s\n" % dirname)
+            # MAVProxy's total counts only the entries it listed
+            mavproxy.expect(re.escape("   %s\t%u\t%s" % (other_name, len(content), mtime_str)), timeout=20)
+            mavproxy.expect(re.escape("Total size %.2f kByte" % (len(content) / 1024.0)), timeout=20)
+        except Exception as e:  # noqa: BLE001
+            self.print_exception_caught(e)
+            ex = e
+
+        self.stop_mavproxy(mavproxy)
+        shutil.rmtree(dirname)
+
+        if ex is not None:
+            raise ex
+
+    def MAVFTPListDirectoryWithTimeMAVProxy(self):
+        '''test MAVProxy shows FTP modification times, and can be told not to'''
+
+        if not self.mavproxy_supports_ftp_listing_times():
+            self.progress("MAVProxy has no FTP listing-time support; skipping")
+            return
+
+        dirname = "ftp_listing_mavproxy_test"
+        expected_files = self.create_ftp_listing_directory(dirname, "subdir", 20)
+
+        # pick one file to look for in MAVProxy's output
+        name = sorted(expected_files.keys())[0]
+        (size, mtime) = expected_files[name]
+        # MAVProxy shows the time in local time, as that is what the user is
+        # comparing against their own files
+        mtime_str = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(mtime))
+
+        mavproxy = self.start_mavproxy()
+        ex = None
+        try:
+            # let the parameter download finish first; it ends by terminating
+            # the FTP session, which would take any listing with it
+            mavproxy.expect("Saved .* parameters to")
+            mavproxy.send("module load ftp\n")
+            mavproxy.expect(["Loaded module ftp", "module ftp already loaded"])
+
+            self.progress("MAVProxy asks for modification times by default")
+            mavproxy.send("ftp list %s\n" % dirname)
+            mavproxy.expect(re.escape("   %s\t%u\t%s" % (name, size, mtime_str)))
+            mavproxy.expect("Total size")
+
+            self.progress("MAVProxy can be told not to ask for them")
+            mavproxy.send("ftp set list_time 0\n")
+            mavproxy.send("ftp list %s\n" % dirname)
+            # anchored at the end of the line, so a listing which did carry a
+            # time would not match
+            mavproxy.expect(re.escape("   %s\t%u" % (name, size)) + r"[\r\n]")
+            mavproxy.expect("Total size")
+        except Exception as e:  # noqa: BLE001
+            self.print_exception_caught(e)
+            ex = e
+
+        self.stop_mavproxy(mavproxy)
+        shutil.rmtree(dirname)
+
+        if ex is not None:
+            raise ex
+
+    def MAVFTPListDirectoryUnknownTimeMAVProxy(self):
+        '''test MAVProxy shows a file whose time the autopilot does not know'''
+
+        if not self.mavproxy_supports_ftp_listing_times():
+            self.progress("MAVProxy has no FTP listing-time support; skipping")
+            return
+
+        dirname = "ftp_unknown_time_test"
+        name = "unknown_time.txt"
+        if os.path.exists(dirname):
+            shutil.rmtree(dirname)
+        os.mkdir(dirname)
+        filepath = os.path.join(dirname, name)
+        self.write_content_to_filepath(b"x" * 10, filepath)
+        os.utime(filepath, (0, 0))
+
+        mavproxy = self.start_mavproxy()
+        ex = None
+        try:
+            mavproxy.expect("Saved .* parameters to")
+            mavproxy.send("module load ftp\n")
+            mavproxy.expect(["Loaded module ftp", "module ftp already loaded"])
+            mavproxy.send("ftp list %s\n" % dirname)
+            mavproxy.expect(re.escape("   %s\t10\t-" % name), timeout=30)
+            mavproxy.expect("Total size", timeout=30)
+        except Exception as e:  # noqa: BLE001
+            self.print_exception_caught(e)
+            ex = e
+
+        self.stop_mavproxy(mavproxy)
+        shutil.rmtree(dirname)
+
+        if ex is not None:
+            raise ex
+
+    def MAVFTPListDirectoryFallbackMAVProxy(self):
+        '''test MAVProxy drops back to a plain listing when no times come back'''
+
+        if not self.mavproxy_supports_ftp_listing_times():
+            self.progress("MAVProxy has no FTP listing-time support; skipping")
+            return
+
+        dirname = "ftp_fallback_test"
+        expected_files = self.create_ftp_listing_directory(dirname, "subdir", 3)
+        name = sorted(expected_files.keys())[0]
+        (size, _) = expected_files[name]
+
+        mavproxy = self.start_mavproxy()
+        ex = None
+        try:
+            mavproxy.expect("Saved .* parameters to")
+            mavproxy.send("module load ftp\n")
+            mavproxy.expect(["Loaded module ftp", "module ftp already loaded"])
+
+            # a server which ignores the timestamped opcode rather than NAKing
+            # it looks exactly like a link which is dropping the replies
+            mavproxy.send("ftp set debug 1\n")
+            mavproxy.send("ftp set list_time_timeout 0.5\n")
+            mavproxy.send("ftp set list_retries 3\n")
+            mavproxy.send("ftp set pkt_loss_rx 100\n")
+            mavproxy.send("ftp list %s\n" % dirname)
+            mavproxy.expect("no directory listing with time, retrying without", timeout=30)
+
+            # let the plain listing through, and it must complete
+            mavproxy.send("ftp set pkt_loss_rx 0\n")
+            mavproxy.expect(re.escape("   %s\t%u" % (name, size)) + r"[\r\n]", timeout=30)
+            mavproxy.expect("Total size", timeout=30)
+        except Exception as e:  # noqa: BLE001
+            self.print_exception_caught(e)
+            ex = e
+
+        self.stop_mavproxy(mavproxy)
+        shutil.rmtree(dirname)
+
+        if ex is not None:
+            raise ex
 
     def MAVFTPListDirectoryEdgeCases(self):
         '''test how FTP directory listing rejects and terminates'''
@@ -16932,6 +20210,24 @@ switch value'''
             reply = self.ftp_op(reply.seq, mavftp_op.OP_ListDirectory,
                                 self.ftp_path_bytes(dirname), size=255)
             self.assert_ftp_nack(reply, FtpError.InvalidDataSize, "oversized size")
+
+            self.progress("A directory with nothing in it lists without complaint")
+            emptyname = os.path.join(dirname, "empty")
+            os.mkdir(emptyname)
+            (entries, _) = self.ftp_list_dir(emptyname)
+            (files, dirs) = self.ftp_listing_files_and_dirs(entries)
+            if files:
+                raise NotAchievedException(f"Empty directory listed files {sorted(files)}")
+            # a POSIX filesystem offers . and .. here and FATFS does not;
+            # either is fine, anything else is not
+            if set(dirs) - {".", ".."}:
+                raise NotAchievedException(f"Empty directory listed {sorted(dirs)}")
+
+            self.progress('"." names the directory the vehicle was started in')
+            (entries, _) = self.ftp_list_dir(".")
+            (_, dirs) = self.ftp_listing_files_and_dirs(entries)
+            if dirname not in dirs:
+                raise NotAchievedException(f'{dirname} missing from the listing of "."')
         finally:
             shutil.rmtree(dirname)
 
@@ -17226,7 +20522,9 @@ switch value'''
             # a burst download which loses packets leaves holes, which are
             # filled with single reads rather than by starting over. keep the
             # loss modest: the client gives up if it is still short of a slow
-            # link's worth of gaps by the time its retries run out
+            # link's worth of gaps by the time its retries run out. a fixed
+            # seed makes the packets lost the same on every run
+            mavproxy.send("ftp set loss_seed 2\n")
             mavproxy.send("ftp set pkt_loss_rx 10\n")
             mavproxy.send("ftp get %s %s\n" % (remote_name, local_name))
             mavproxy.expect("Gap read of", timeout=60)
@@ -17257,6 +20555,10 @@ switch value'''
 
     def MAVFTPListDirectoryInterleavedPut(self):
         '''test an upload started during a directory listing is not corrupted'''
+
+        if not self.mavproxy_supports_ftp_listing_times():
+            self.progress("MAVProxy has no FTP listing-time support; skipping")
+            return
 
         dirname = "ftp_interleave_test"
         local_name = "ftp_interleave_local.dat"
@@ -17314,6 +20616,10 @@ switch value'''
 
     def MAVFTPListDirectoryInterleavedGet(self):
         '''test a download started during a directory listing is not corrupted'''
+
+        if not self.mavproxy_supports_ftp_listing_times():
+            self.progress("MAVProxy has no FTP listing-time support; skipping")
+            return
 
         dirname = "ftp_interleave_get_test"
         remote_name = "ftp_interleave_source.dat"
@@ -17375,19 +20681,47 @@ switch value'''
             name = ("longname_%02u_" % i).ljust(240, "x")
             self.write_content_to_filepath(b"x" * 10, os.path.join(dirname, name))
 
+        # an entry is "F<name>\t<size>\0", and a time costs another eleven
+        # bytes.  with a two digit size that puts the longest name which fits
+        # a packet at 234 plain and 223 with a time, so these two sit either
+        # side of the boundary a time introduces - and the shorter one fills
+        # a timed packet exactly
+        fits_both = "boundary_fits_".ljust(223, "x")
+        plain_only = "boundary_plain_".ljust(224, "x")
+        for name in fits_both, plain_only:
+            self.write_content_to_filepath(b"x" * 10, os.path.join(dirname, name))
+
         try:
-            # a name that long cannot be encoded into a packet at all, but
-            # dropping it must not end the listing
-            (entries, _) = self.ftp_list_dir(dirname)
-            (files, _) = self.ftp_listing_files_and_dirs(entries)
-            missing = sorted(set(expected_files.keys()) - set(files.keys()))
-            if len(missing):
-                raise NotAchievedException(f"Listing missing {missing}")
+            for with_time in False, True:
+                self.progress(f"Listing with_time={with_time}")
+                # a name that long cannot be encoded into a packet at all, but
+                # dropping it must not end the listing
+                (entries, _) = self.ftp_list_dir(dirname, with_time=with_time)
+                (files, _) = self.ftp_listing_files_and_dirs(entries, with_time)
+                missing = sorted(set(expected_files.keys()) - set(files.keys()))
+                if len(missing):
+                    raise NotAchievedException(f"Listing missing {missing}")
+
+                # the boundary is only a boundary if these land either side of
+                # it, so check they do rather than trusting the arithmetic
+                if fits_both not in files:
+                    raise NotAchievedException(
+                        f"A {len(fits_both)} character name did not fit "
+                        f"an entry with_time={with_time}")
+                if (plain_only in files) != (not with_time):
+                    raise NotAchievedException(
+                        f"A {len(plain_only)} character name "
+                        f"{'fitted' if with_time else 'did not fit'} "
+                        f"an entry with_time={with_time}")
         finally:
             shutil.rmtree(dirname)
 
     def MAVFTPListDirectoryTabInNameMAVProxy(self):
         '''test MAVProxy parses a listing entry whose filename contains a tab'''
+
+        if not self.mavproxy_supports_ftp_listing_times():
+            self.progress("MAVProxy has no FTP listing-time support; skipping")
+            return
 
         dirname = "ftp_listing_tab_test"
         # the size is the last tab-separated field of an entry, so a name
@@ -17407,6 +20741,10 @@ switch value'''
             mavproxy.expect("Saved .* parameters to")
             mavproxy.send("module load ftp\n")
             mavproxy.expect(["Loaded module ftp", "module ftp already loaded"])
+            # this checks the plain listing format, so ask for it: a
+            # MAVProxy which knows ListDirectoryWithTime asks for times
+            # by default and the entry would carry one
+            mavproxy.send("ftp set list_time 0\n")
             mavproxy.send("ftp list %s\n" % dirname)
             mavproxy.expect(re.escape("   %s\t%u" % (name, len(content))) + r"[\r\n]", timeout=20)
         except Exception as e:  # noqa: BLE001
@@ -17511,6 +20849,229 @@ switch value'''
             raise NotAchievedException("param.pck failed to decode")
 
         self.progress(f"param.pck: {len(pdata.params)} params OK")
+
+    def MAVFTPVirtualWriteBounds(self):
+        '''reject invalid virtual-file writes while preserving upload growth'''
+
+        # Empty parameter upload: magic, parameter count, total byte length.
+        param_header = struct.pack("<HHH", 0x671b, 0, 6)
+
+        # Empty mission upload: magic, type, NO_CLEAR, start, item count.
+        mission_header = struct.pack("<HHHHH", 0x763d, 0, 1, 0, 0)
+
+        cases = (
+            ("@PARAM/param.pck", param_header, 65535),
+            # Ten-byte header, 65535 records, and a trailing partial record.
+            ("@MISSION/mission.dat", mission_header, 10 + 65536 * 38 - 1),
+        )
+
+        seq = 0
+
+        def request(opcode, payload=None, offset=0):
+            nonlocal seq
+
+            reply = self.ftp_op(seq, opcode, payload, offset=offset)
+            if (reply.seq != (seq + 1) % 65536 or
+                    reply.req_opcode != opcode or reply.session != 0):
+                raise NotAchievedException(
+                    f"Unexpected FTP reply to opcode {opcode}: {reply}")
+            seq = reply.seq
+            return reply
+
+        for path, header, max_file_size in cases:
+            layouts = (
+                ("complete header", ((0, header),)),
+                ("split header", ((0, header[:2]), (2, header[2:]))),
+                ("out-of-order header", ((2, header[2:]), (0, header[:2]))),
+            )
+
+            for label, chunks in layouts:
+                self.start_subtest(f"{path}: {label}")
+                seq = 0
+
+                try:
+                    reply = request(mavftp_op.OP_ResetSessions)
+                    self.assert_ftp_ack(reply, "ResetSessions")
+
+                    reply = request(
+                        mavftp_op.OP_CreateFile,
+                        self.ftp_path_bytes(path),
+                    )
+                    self.assert_ftp_ack(reply, "CreateFile")
+
+                    for offset, chunk in chunks:
+                        reply = request(
+                            mavftp_op.OP_WriteFile,
+                            chunk,
+                            offset=offset,
+                        )
+                        self.assert_ftp_ack(reply, f"valid write at {offset}")
+
+                    invalid_writes = (
+                        (0xFFFFFF12, 239),  # Ending offset wraps to one.
+                        (0xFFFFFF11, 239),  # Ending offset wraps to zero.
+                        (0xFFFFFF12, 237),  # Ends at UINT32_MAX without wrapping.
+                        (max_file_size, 1),  # One byte beyond the format limit.
+                    )
+
+                    for offset, count in invalid_writes:
+                        reply = request(
+                            mavftp_op.OP_WriteFile,
+                            bytes([0xA5]) * count,
+                            offset=offset,
+                        )
+                        label = f"invalid write at {offset:#x}, count={count}"
+                        self.assert_ftp_nack(reply, FtpError.FailErrno, label)
+
+                        expected = bytes([int(FtpError.FailErrno), errno.EINVAL])
+                        if reply.size != 2 or bytes(reply.payload) != expected:
+                            raise NotAchievedException(
+                                f"{label}: expected FailErrno/EINVAL, "
+                                f"got {reply.payload}")
+
+                    # A fresh sequence forces the backend to handle this retry.
+                    reply = request(mavftp_op.OP_WriteFile, header, offset=0)
+                    self.assert_ftp_ack(reply, "valid retry after rejected writes")
+
+                    reply = request(mavftp_op.OP_TerminateSession)
+                    self.assert_ftp_ack(reply, "TerminateSession")
+
+                    self.wait_heartbeat(timeout=5)
+                finally:
+                    if self.sitl_is_running():
+                        self.ftp_reset_sessions()
+
+    def MAVFTPParamUploadBounds(self) -> None:
+        '''reject truncated parameter records and unsupported upload types'''
+
+        def record(ptype: int, suffix: bytes, value: bytes, common_len: int = 0) -> bytes:
+            return bytes([ptype, ((len(suffix) - 1) << 4) | common_len]) + suffix + value
+
+        seq = self.ftp_reset_sessions()
+
+        def upload(label: str, records: bytes, num_params: int, valid: bool) -> None:
+            nonlocal seq
+            self.start_subtest(label)
+            # Upload headers store the file length, not the available parameter count.
+            data = struct.pack('<HHH', 0x671b, num_params, 6 + len(records)) + records
+            reply = self.ftp_op(seq, mavftp_op.OP_CreateFile, self.ftp_path_bytes('@PARAM/param.pck'))
+            self.assert_ftp_ack(reply, 'CreateFile')
+            for offset in range(0, len(data), FTP_MAX_PAYLOAD):
+                reply = self.ftp_op(reply.seq, mavftp_op.OP_WriteFile,
+                                    data[offset:offset + FTP_MAX_PAYLOAD], offset=offset)
+                self.assert_ftp_ack(reply, 'WriteFile')
+            # Parsing happens on close, so accepting WriteFile is not sufficient.
+            reply = self.ftp_op(reply.seq, mavftp_op.OP_TerminateSession)
+            seq = reply.seq
+            if valid:
+                self.assert_ftp_ack(reply, label)
+            else:
+                self.assert_ftp_nack(reply, FtpError.FailErrno, label)
+                if len(reply.payload) != 2 or reply.payload[1] != errno.EINVAL:
+                    raise NotAchievedException(f'{label}: expected EINVAL, got {reply.payload}')
+
+        # AP_PARAM_INT8, INT16, INT32 and FLOAT respectively.
+        cases = [
+            (1, 'RC7_REVERSED', '<b', 0, 1),
+            (2, 'RC7_MIN', '<h', 1100, 1200),
+            (3, 'SERIAL5_BAUD', '<i', 57, 115),
+            (4, 'AHRS_RP_P', '<f', 0.125, 0.25),
+        ]
+        self.context_push()
+        try:
+            self.context_preserve_parameters([case[1] for case in cases] + ['RC7_MAX'])
+            self.set_parameters({case[1]: case[3] for case in cases})
+
+            for ptype, name, fmt, initial, value in cases:
+                complete = record(ptype, name.encode('ascii'), struct.pack(fmt, value))
+                # Every shorter prefix: missing/partial record header, name or value.
+                # The file header still matches the actual uploaded length.
+                for length in range(len(complete)):
+                    upload(f'{name}: truncated at {length}/{len(complete)} bytes',
+                           complete[:length], 1, valid=False)
+                    self.assert_parameter_value(name, initial)
+
+                upload(f'{name}: exact fit after rejected uploads', complete, 1, valid=True)
+                self.assert_parameter_value(name, value)
+
+            # Unknown names are skipped, but their records must still fit.
+            for ptype, _, fmt, _, value in cases:
+                complete = record(ptype, b'NO_SUCH_PARAM', struct.pack(fmt, value))
+                upload(f'unknown parameter: truncated type {ptype}', complete[:-1], 1, valid=False)
+
+            for ptype in [0] + list(range(5, 16)):
+                for name in (b'RC7_MIN', b'NO_SUCH_PARAM'):
+                    # A Vector3f-sized value, so type 5 is rejected for its
+                    # type and not for being truncated.
+                    bad = record(ptype, name, bytes(12))
+                    upload(f'unsupported type {ptype}: {name.decode()}', bad, 1, valid=False)
+            self.assert_parameter_value('RC7_MIN', 1200)
+
+            bad_prefix = record(2, b'RC7_MIN', struct.pack('<h', 1300), common_len=1)
+            upload('first record cannot reuse a previous name', bad_prefix, 1, valid=False)
+            self.assert_parameter_value('RC7_MIN', 1200)
+
+            previous = record(2, b'RC7_MIN', struct.pack('<h', 1200))
+            bad_prefix = record(2, b'X', struct.pack('<h', 1300), common_len=8)
+            upload('prefix longer than previous name', previous + bad_prefix, 2, valid=False)
+            self.assert_parameter_value('RC7_MIN', 1200)
+
+            # A rejected upload must not apply any of the records before the bad one.
+            good = record(2, b'RC7_MIN', struct.pack('<h', 1300))
+            bad_records = [
+                ('missing', b''),
+                ('truncated', record(2, b'RC7_MAX', struct.pack('<h', 1900))[:-1]),
+                ('flagged', bytes([0x12]) + record(2, b'RC7_MAX', struct.pack('<h', 1900))[1:]),
+                ('unsupported type', record(5, b'RC7_MAX', bytes(12))),
+                ('bad prefix', record(2, b'X', struct.pack('<h', 1900), common_len=8)),
+            ]
+            for label, bad in bad_records:
+                upload(f'valid record before a {label} record is not applied', good + bad, 2, valid=False)
+                self.assert_parameter_value('RC7_MIN', 1200)
+
+            longest_name = record(2, b'NO_SUCH_PARAM_AB', struct.pack('<h', 123))
+            complete = record(2, b'RC7_MIN', struct.pack('<h', 1250))
+            upload('maximum length name', longest_name + complete, 2, valid=True)
+            self.assert_parameter_value('RC7_MIN', 1250)
+            self.set_parameter('RC7_MIN', 1200)
+            too_long = record(2, b'DE', struct.pack('<h', 123), common_len=15)
+            upload('compressed name exceeds maximum length', longest_name + too_long, 2, valid=False)
+
+            prefix = record(2, b'NO_SUCH_PARAM', struct.pack('<h', 123))
+            complete = record(2, b'RC7_MIN', struct.pack('<h', 1250))
+            for length in (0, 1, 2, len(complete) - 1):
+                upload(f'second record: truncated at {length}/{len(complete)} bytes',
+                       prefix + complete[:length], 2, valid=False)
+                self.assert_parameter_value('RC7_MIN', 1200)
+
+            # Each supported skipped value must leave the following record aligned.
+            for ptype, _, fmt, _, value in cases:
+                self.set_parameter('RC7_MIN', 1200)
+                skipped = record(ptype, b'NO_SUCH_PARAM', struct.pack(fmt, value))
+                upload(f'skip unknown type {ptype}, then apply a known parameter',
+                       skipped + complete, 2, valid=True)
+                self.assert_parameter_value('RC7_MIN', 1250)
+
+            # Reuse RC7_ from the previous name; only MAX is stored in the next record.
+            compressed = record(2, b'RC7_MIN', struct.pack('<h', 1150))
+            compressed += record(2, b'MAX', struct.pack('<h', 1850), common_len=4)
+            upload('valid compressed names', compressed, 2, valid=True)
+            self.assert_parameter_values({'RC7_MIN': 1150, 'RC7_MAX': 1850})
+
+            compressed = record(2, b'RC7_', struct.pack('<h', 0))
+            compressed += record(2, b'MIN', struct.pack('<h', 1190), common_len=4)
+            upload('reuse the entire previous name', compressed, 2, valid=True)
+            self.assert_parameter_value('RC7_MIN', 1190)
+
+            converted = record(4, b'RC7_MIN', struct.pack('<f', 1175.0))
+            upload('valid value type conversion', converted, 1, valid=True)
+            self.assert_parameter_value('RC7_MIN', 1175)
+            upload('empty parameter list', b'', 0, valid=True)
+        finally:
+            try:
+                self.ftp_reset_sessions()
+            finally:
+                self.context_pop()
 
     def MAVFTPBadReadOffset(self):
         '''ask for a very large offset'''
@@ -18322,11 +21883,14 @@ SERIAL5_BAUD 128
 
         return len(self.fail_list) == 0
 
-    def wait_circling_point_with_radius(self, loc, want_radius, epsilon=5.0, min_circle_time=5, timeout=120, track_angle=True):
-        on_radius_start_heading = None
+    def wait_circling_point_with_radius(self, loc, want_radius, epsilon=5.0, min_circle_time=5, timeout=120, track_angle=True, want_angle=180):  # noqa:E501
+        '''wait until the vehicle is circling loc at want_radius; it
+        must stay within epsilon of that radius while accumulating both
+        min_circle_time seconds and want_angle degrees of heading
+        change.  Leaving the radius band resets both accumulators.'''
+        last_heading = None
         average_radius = 0.0
-        done_time = False
-        done_angle = False
+        accumulated_angle = 0.0
         tstart = self.get_sim_time()
         circle_time_start = tstart
         while True:
@@ -18337,42 +21901,79 @@ SERIAL5_BAUD 128
             got_radius = self.get_distance(loc, here)
             average_radius = 0.95*average_radius + 0.05*got_radius
             on_radius = abs(got_radius - want_radius) < epsilon
-            m = self.assert_receive_message('VFR_HUD')
-            heading = m.heading
-            on_string = "off"
-            got_angle = ""
-            if on_radius_start_heading is not None:
-                got_angle = "%0.2f" % abs(on_radius_start_heading - heading) # FIXME
-                on_string = "on"
-
-            want_angle = 180 # we don't actually get this (angle-substraction issue.  But we get enough...
-            got_circle_time = self.get_sim_time() - circle_time_start
+            heading = self.get_heading()
+            got_circle_time = now - circle_time_start
             bits = [
                 f"wait-circling: got-r={got_radius:.2f} want-r={want_radius}",
-                f"avg-r={average_radius} {on_string}",
+                f"avg-r={average_radius:.2f} {'on' if last_heading is not None else 'off'}",
                 f"t={got_circle_time:0.2f}/{min_circle_time}",
             ]
             if track_angle:
-                bits.append(f"want-a={want_angle:0.1f} got-a={got_angle}")
+                bits.append(f"want-a={want_angle:0.1f} got-a={abs(accumulated_angle):0.1f}")
 
             self.progress(" ".join(bits))
-            if on_radius:
-                if on_radius_start_heading is None:
-                    on_radius_start_heading = heading
-                    average_radius = got_radius
-                    circle_time_start = now
-                    continue
-                if abs(on_radius_start_heading - heading) > want_angle: # FIXME
-                    done_angle = True
-                if got_circle_time > min_circle_time:
-                    done_time = True
-                if not track_angle:
-                    done_angle = True
-                if done_time and done_angle:
-                    return
+            if not on_radius:
+                last_heading = None
+                accumulated_angle = 0.0
+                circle_time_start = now
                 continue
-            on_radius_start_heading = None
-            circle_time_start = now
+            if last_heading is None:
+                # just entered the radius band; start accumulating
+                average_radius = got_radius
+                circle_time_start = now
+                last_heading = heading
+                continue
+            # signed heading delta wrapped to [-180,180] so the
+            # accumulation is immune to the 0/360 discontinuity
+            accumulated_angle += (heading - last_heading + 180) % 360 - 180
+            last_heading = heading
+            done_time = got_circle_time > min_circle_time
+            done_angle = (not track_angle) or abs(accumulated_angle) > want_angle
+            if done_time and done_angle:
+                return
+
+    def wait_circle_direction(self,
+                              centre_loc,
+                              radius_m,
+                              ccw,
+                              sweep_deg=180,
+                              epsilon_m=10,
+                              timeout=180):
+        '''wait for vehicle to travel sweep_deg around centre_loc, raising if
+        it travels in the wrong direction.  Bearing is only accumulated
+        while the vehicle is within epsilon_m of the circle, so the
+        flight out to the edge of the circle is not counted'''
+        direction_name = "counter-clockwise" if ccw else "clockwise"
+        self.progress("Waiting for %udeg of %s circle" % (sweep_deg, direction_name))
+        # bearing from the centre increases as the vehicle flies clockwise:
+        want_sign = -1 if ccw else 1
+        tstart = self.get_sim_time()
+        swept_deg = 0
+        last_bearing = None
+        while True:
+            if self.get_sim_time_cached() - tstart > timeout:
+                raise NotAchievedException("Did not circle %s" % direction_name)
+            m = self.assert_receive_message('GLOBAL_POSITION_INT')
+            here = Location.latlon_only(m.lat * 1e-7, m.lon * 1e-7)
+            got_radius_m = self.get_distance(centre_loc, here)
+            if abs(got_radius_m - radius_m) > epsilon_m:
+                # vehicle is not on the circle; start accumulating again
+                last_bearing = None
+                swept_deg = 0
+                continue
+            bearing = self.get_bearing(centre_loc, here)
+            if last_bearing is not None:
+                swept_deg += (bearing - last_bearing + 180) % 360 - 180
+                self.progress("radius=%0.1f/%0.1f bearing=%0.1f swept=%0.1f/%d" %
+                              (got_radius_m, radius_m, bearing, swept_deg, want_sign * sweep_deg))
+                if -want_sign * swept_deg > 20:
+                    raise NotAchievedException(
+                        "Circling in wrong direction (swept %0.1fdeg, wanted %s)" %
+                        (swept_deg, direction_name))
+                if want_sign * swept_deg > sweep_deg:
+                    self.progress("Swept %0.1fdeg %s" % (swept_deg, direction_name))
+                    return
+            last_bearing = bearing
 
     def create_junit_report(self, test_name: str, results: List[Result], skip_list: List[Tuple[Test, Dict[str, str]]]) -> None:
         """Generate Junit report from the autotest results"""

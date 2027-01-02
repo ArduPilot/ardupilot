@@ -43,8 +43,12 @@
 #error CONFIG_HAL_BOARD must be defined to build ArduCopter
 #endif
 
-#ifndef ARMING_DELAY_SEC
-    # define ARMING_DELAY_SEC 2.0f
+#ifdef ARMING_DELAY_SEC
+#error ARMING_DELAY_SEC has been replaced by ARMING_DELAY_MS
+#endif
+
+#ifndef ARMING_DELAY_MS
+    # define ARMING_DELAY_MS 2000
 #endif
 
 //////////////////////////////////////////////////////////////////////////////
@@ -86,10 +90,6 @@
 
 #ifndef SURFACE_TRACKING_TIMEOUT_MS
  # define SURFACE_TRACKING_TIMEOUT_MS  1000 // surface tracking target alt will reset to current rangefinder alt after this many milliseconds without a good rangefinder alt
-#endif
-
-#ifndef MAV_SYSTEM_ID
- # define MAV_SYSTEM_ID          1
 #endif
 
 // prearm GPS hdop check
@@ -623,10 +623,6 @@
   #error ADSB requires ModeGuided which is disabled
 #endif
 
-#if MODE_FOLLOW_ENABLED && !MODE_GUIDED_ENABLED
-  #error Follow requires ModeGuided which is disabled
-#endif
-
 #if MODE_GUIDED_NOGPS_ENABLED && !MODE_GUIDED_ENABLED
   #error ModeGuided-NoGPS requires ModeGuided which is disabled
 #endif
@@ -648,7 +644,8 @@
 #endif
 
 #ifndef TOY_MODE_ENABLED
-#define TOY_MODE_ENABLED 0
+// built in SITL so that it can be tested there
+#define TOY_MODE_ENABLED (CONFIG_HAL_BOARD == HAL_BOARD_SITL && FRAME_CONFIG != HELI_FRAME && MODE_ALTHOLD_ENABLED)
 #endif
 
 #if TOY_MODE_ENABLED && FRAME_CONFIG == HELI_FRAME

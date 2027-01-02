@@ -520,9 +520,6 @@ PA12 OTG_FS_DP OTG1
 PA13 JTMS-SWDIO SWD
 PA14 JTCK-SWCLK SWD
 
-# default to all pins low to avoid ESD issues
-DEFAULTGPIO OUTPUT LOW PULLDOWN
-
 ''' % (board_name, mcuclass, mcu, board_id, flash_size, reserve_start))
 
     f.write("\n# Chip select pins\n")

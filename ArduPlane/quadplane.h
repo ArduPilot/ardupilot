@@ -1,10 +1,6 @@
 #pragma once
 
-#include <AP_HAL/AP_HAL_Boards.h>
-
-#ifndef HAL_QUADPLANE_ENABLED
-#define HAL_QUADPLANE_ENABLED 1
-#endif
+#include "config.h"
 
 #if HAL_QUADPLANE_ENABLED
 
@@ -152,7 +148,7 @@ public:
     // is throttle controlled landing descent active?
     bool thr_ctrl_land;
 
-    uint16_t get_pilot_velocity_z_max_dn_m() const;
+    float get_pilot_velocity_z_max_dn_m() const;
     
     struct PACKED log_QControl_Tuning {
         LOG_PACKET_HEADER;
@@ -321,7 +317,7 @@ private:
             QLAND,
             QRTL
         };
-        AP_Int16 timeout;
+        AP_UInt16 timeout;
         AP_Enum<ACTION> action;
         bool warned;
     } transition_failure;
@@ -434,8 +430,6 @@ private:
 
     float q_fwd_throttle; // forward throttle used in q modes
     float q_fwd_pitch_lim_cd; // forward pitch limit applied when using q_fwd_throttle
-    float q_bck_pitch_lim_cd; // backward pitch limit applied when using Q_BCK_PIT_LIM
-    uint32_t q_pitch_limit_update_ms; // last time the backward pitch limit was updated
 
     // when did we last run the attitude controller?
     uint32_t last_att_control_ms;
@@ -581,7 +575,7 @@ private:
     void set_alt_target_current(void);
 
     // additional options
-    AP_Int32 options;
+    AP_UInt32 options;
     enum class Option {
         LEVEL_TRANSITION=(1<<0),
         ALLOW_FW_TAKEOFF=(1<<1),
@@ -695,9 +689,10 @@ private:
     float get_land_airspeed_ms(void);
 
     /*
-      setup for landing approach
+      setup for landing approach, if force_pos1 is true go straight
+      to QPOS_POSITION1 without checking the distance to the destination
      */
-    void poscontrol_init_approach(void);
+    void poscontrol_init_approach(bool force_pos1 = false);
 
     /*
       calculate our closing velocity vector on the landing
@@ -752,7 +747,7 @@ private:
         uint16_t counter;
 
         // Options parameter and helper
-        AP_Int32 options;
+        AP_UInt32 options;
         enum class Option {
             DISABLED = (1<<0),
             VTOL_ONLY = (1<<1),

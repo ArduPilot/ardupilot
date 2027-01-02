@@ -45,6 +45,12 @@ void Sub::init_rc_in()
         cam_tilt_chan->set_override(1500, tnow);
     }
 #endif  // HAL_MOUNT_ENABLED
+
+    // treat the neutral overrides above as the baseline, so the first read_radio()
+    // does not count them as pilot input; last_pilot_input_ms stays zero
+    // until real pilot input (RC receiver, MANUAL_CONTROL,
+    // RC_CHANNELS_OVERRIDE, scripting or DDS overrides) arrives
+    rc().read_input();
 }
 
 // init_rc_out -- initialise motors and check if pilot wants to perform ESC calibration
@@ -102,7 +108,7 @@ void Sub::read_radio()
     set_failsafe_radio(true);
 }
 
-#define FS_COUNTER 3        // radio failsafe kicks in after 3 consecutive throttle values below failsafe_throttle_value
+#define FS_COUNTER 3        // radio failsafe kicks in after 3 consecutive throttle values at or below failsafe_throttle_value
 void Sub::set_throttle_and_failsafe(uint16_t throttle_pwm)
 {
     // if failsafe not enabled pass through throttle, clear RC failsafe if it exists, and exit
@@ -112,7 +118,7 @@ void Sub::set_throttle_and_failsafe(uint16_t throttle_pwm)
     }
 
     //check for low throttle value
-    if (throttle_pwm < (uint16_t)g.failsafe_throttle_value) {
+    if (throttle_pwm <= g.failsafe_throttle_value) {
 
         // if we are already in failsafe or motors not armed pass through throttle and exit
         if (failsafe.radio || !(rc().has_ever_seen_rc_input() || sub.motors.armed())) {

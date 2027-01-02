@@ -55,7 +55,7 @@ const AP_Param::GroupInfo ShipSim::var_info[] = {
     // @Param: SYSID
     // @DisplayName: System ID
     // @Description: System ID of the ship
-    // @Range: 1 255
+    // @Range: 1 4294967295
     AP_GROUPINFO("SYSID",     4, ShipSim,  sys_id, 17),
     // @Param: DSIZE
     // @DisplayName: Deck Size
@@ -82,7 +82,7 @@ void Ship::update(float delta_t)
     speed = constrain_float(sim->speed.get(), speed-dspeed_max, speed+dspeed_max);
 
     // calculate how far around the circle we go
-    float circumference = M_PI * sim->path_size.get();
+    const auto circumference = M_PI * sim->path_size.get();
     float dist = delta_t * speed;
     float dangle = (dist / circumference) * 360.0;
 
@@ -136,7 +136,7 @@ Vector2f ShipSim::get_ground_speed_adjustment(const Location &loc, float &yaw_ra
 
     // find center of the circle that the ship is on
     Location center = shiploc;
-    const float path_radius = path_size.get()*0.5;
+    const auto path_radius = path_size.get()*0.5;
     center.offset_bearing(ship.heading_deg+(ship.yaw_rate>0?90:-90), path_radius);
 
     // scale speed for ratio of distances
@@ -237,7 +237,7 @@ void ShipSim::send_report(void)
 
         mavlink_message_t msg;
         mavlink_msg_heartbeat_encode_status(
-            sys_id.get(),
+            sys_id,
             component_id,
             &mav_status,
             &msg,

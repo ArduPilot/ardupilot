@@ -8,13 +8,14 @@ bool ModeQRTL::_enter()
     // treat QRTL as QLAND if we are in guided wait takeoff state, to cope
     // with failsafes during GUIDED->AUTO takeoff sequence
     if (plane.quadplane.guided_wait_takeoff_on_mode_enter) {
-       plane.set_mode(plane.mode_qland, ModeReason::QLAND_INSTEAD_OF_RTL);
+       IGNORE_RETURN(plane.set_mode(plane.mode_qland, ModeReason::QLAND_INSTEAD_OF_RTL));
        return true;
     }
     submode = SubMode::RTL;
     approach_start.valid = false;
     plane.prev_WP_loc = plane.current_loc;
 
+    bool jump_to_pos1 = false;
     int32_t RTL_alt_abs_cm = plane.home.alt + quadplane.qrtl_alt_m*100UL;
     if (quadplane.motors->get_desired_spool_state() == AP_Motors::DesiredSpoolState::THROTTLE_UNLIMITED) {
         // VTOL motors are active, either in VTOL flight or assisted flight
@@ -40,9 +41,8 @@ bool ModeQRTL::_enter()
             submode = SubMode::climb;
             plane.next_WP_loc = plane.current_loc;
 #if AP_TERRAIN_AVAILABLE
-            int32_t curent_alt_terrain_cm;
-            if (use_terrain && plane.current_loc.get_alt_cm(Location::AltFrame::ABOVE_TERRAIN, curent_alt_terrain_cm)) {
-                plane.next_WP_loc.set_alt_cm(curent_alt_terrain_cm + dist_to_climb * 100UL, Location::AltFrame::ABOVE_TERRAIN);
+            if (use_terrain && plane.next_WP_loc.change_alt_frame(Location::AltFrame::ABOVE_TERRAIN)) {
+                plane.next_WP_loc.offset_up_m(dist_to_climb);
                 return true;
             }
 #endif
@@ -58,18 +58,17 @@ bool ModeQRTL::_enter()
 
             // we're close to destination and already running VTOL motors, don't transition and don't climb
             gcs().send_text(MAV_SEVERITY_INFO,"VTOL position1 d=%.1f r=%.1f", dist, radius);
-            poscontrol.set_state(QuadPlane::QPOS_POSITION1);
+            jump_to_pos1 = true;
         }
     }
 
     // use do_RTL() to setup next_WP_loc
     plane.do_RTL(RTL_alt_abs_cm);
-    quadplane.poscontrol_init_approach();
+    quadplane.poscontrol_init_approach(jump_to_pos1);
 
-    int32_t from_alt;
-    int32_t to_alt;
-    if (plane.current_loc.get_alt_cm(Location::AltFrame::ABSOLUTE,from_alt) && plane.next_WP_loc.get_alt_cm(Location::AltFrame::ABSOLUTE,to_alt)) {
-        poscontrol.slow_descent = from_alt > to_alt;
+    ftype current_loc_height_above_next_loc;
+    if (plane.current_loc.get_height_above(plane.next_WP_loc, current_loc_height_above_next_loc)) {
+        poscontrol.slow_descent = current_loc_height_above_next_loc > 0;
         return true;
     }
     // default back to old method
@@ -135,18 +134,20 @@ void ModeQRTL::run()
                 Location destination = plane.calc_best_rally_or_home_location(plane.current_loc, RTL_alt_abs_cm);
                 const float dist = plane.current_loc.get_distance(destination);
                 const float radius = get_VTOL_return_radius();
-                if (dist < radius) {
-                    // if close to home return at current target altitude
+
+                // if close to home enter pos1 and return at current target altitude
+                const bool jump_to_pos1 = dist < radius;
+                if (jump_to_pos1) {
                     int32_t target_alt_abs_cm;
                     if (plane.next_WP_loc.get_alt_cm(Location::AltFrame::ABSOLUTE, target_alt_abs_cm)) {
                         RTL_alt_abs_cm = MIN(RTL_alt_abs_cm, target_alt_abs_cm);
                     }
                     gcs().send_text(MAV_SEVERITY_INFO,"VTOL position1 d=%.1f r=%.1f", dist, radius);
-                    poscontrol.set_state(QuadPlane::QPOS_POSITION1);
                 }
 
                 plane.do_RTL(RTL_alt_abs_cm);
-                quadplane.poscontrol_init_approach();
+                quadplane.poscontrol_init_approach(jump_to_pos1);
+
                 if (plane.current_loc.get_height_above(plane.next_WP_loc, alt_diff)) {
                     poscontrol.slow_descent = is_positive(alt_diff);
                 } else {
@@ -209,11 +210,9 @@ bool ModeQRTL::calc_alt_delta_m(float &alt_delta_m) const
         return true;
     }
 #endif
-    int32_t current_alt_cm;
-    int32_t dest_alt_cm;
-    if (plane.current_loc.get_alt_cm(Location::AltFrame::ABSOLUTE, current_alt_cm) &&
-        plane.next_WP_loc.get_alt_cm(Location::AltFrame::ABSOLUTE, dest_alt_cm)) {
-        alt_delta_m = (current_alt_cm - dest_alt_cm) * 0.01;
+    ftype height_above_dest_m;
+    if (plane.current_loc.get_height_above(plane.next_WP_loc, height_above_dest_m)) {
+        alt_delta_m = height_above_dest_m;
         return true;
     }
     // no usable altitudes

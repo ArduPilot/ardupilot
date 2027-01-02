@@ -31,7 +31,9 @@ SERIAL_ORDER OTG1
 PA11 OTG_FS_DM OTG1
 PA12 OTG_FS_DP OTG1
 
-DEFAULTGPIO OUTPUT LOW PULLDOWN
+# disabled as it has no effect after the MCU line. Moving it before MCU would
+# change the state of all unlisted pins, so must be tested on hardware
+#DEFAULTGPIO OUTPUT LOW PULLDOWN
 
 # Add CS pins to ensure they are high in bootloader
 PA4 MPU6000_CS CS

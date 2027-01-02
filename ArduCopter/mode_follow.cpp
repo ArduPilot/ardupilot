@@ -147,6 +147,27 @@ void ModeFollow::run()
     attitude_control->input_thrust_vector_heading_rad(pos_control->get_thrust_vector(), yaw_rad, yaw_rate_rads);
 }
 
+bool ModeFollow::set_speed_NE_ms(float speed_ne_ms)
+{
+    pos_control->NE_set_max_speed_accel_m(speed_ne_ms, wp_nav->get_wp_acceleration_mss());
+    pos_control->NE_set_correction_speed_accel_m(speed_ne_ms, wp_nav->get_wp_acceleration_mss());
+    return true;
+}
+
+bool ModeFollow::set_speed_up_ms(float speed_up_ms)
+{
+    pos_control->D_set_max_speed_accel_m(wp_nav->get_default_speed_down_ms(), speed_up_ms, wp_nav->get_accel_D_mss());
+    pos_control->D_set_correction_speed_accel_m(wp_nav->get_default_speed_down_ms(), speed_up_ms, wp_nav->get_accel_D_mss());
+    return true;
+}
+
+bool ModeFollow::set_speed_down_ms(float speed_down_ms)
+{
+    pos_control->D_set_max_speed_accel_m(speed_down_ms, wp_nav->get_default_speed_up_ms(), wp_nav->get_accel_D_mss());
+    pos_control->D_set_correction_speed_accel_m(speed_down_ms, wp_nav->get_default_speed_up_ms(), wp_nav->get_accel_D_mss());
+    return true;
+}
+
 float ModeFollow::wp_distance_m() const
 {
     return g2.follow.get_distance_to_target_m();
@@ -157,11 +178,29 @@ float ModeFollow::wp_bearing_deg() const
     return g2.follow.get_bearing_to_target_deg();
 }
 
-// Returns target location with offset applied, for MAVLink reporting
-bool ModeFollow::get_wp(Location &loc) const
+// Returns the setpoint being tracked, with the follow offset applied
+bool ModeFollow::get_nav_target(NavTarget &target) const
 {
-    Vector3f vel_ned_ms;
-    return g2.follow.get_target_location_and_velocity_ofs(loc, vel_ned_ms);
+    // position, velocity and acceleration of the lead vehicle with the follow
+    // offset applied, read together under AP_Follow's semaphore because this
+    // is also called from the scripting and DDS threads. This is the estimate
+    // run() feeds to the position controller; the position is returned in the
+    // FOLL_ALT_TYPE frame that scripting has always received.
+    if (!g2.follow.get_target_location_vel_accel_ofs(target.loc, target.vel_ned_ms, target.accel_ned_mss)) {
+        return false;
+    }
+
+    target.type_mask &= ~(POSITION_TARGET_TYPEMASK_X_IGNORE |
+                          POSITION_TARGET_TYPEMASK_Y_IGNORE |
+                          POSITION_TARGET_TYPEMASK_Z_IGNORE |
+                          POSITION_TARGET_TYPEMASK_VX_IGNORE |
+                          POSITION_TARGET_TYPEMASK_VY_IGNORE |
+                          POSITION_TARGET_TYPEMASK_VZ_IGNORE |
+                          POSITION_TARGET_TYPEMASK_AX_IGNORE |
+                          POSITION_TARGET_TYPEMASK_AY_IGNORE |
+                          POSITION_TARGET_TYPEMASK_AZ_IGNORE);
+
+    return true;
 }
 
 #endif // MODE_FOLLOW_ENABLED

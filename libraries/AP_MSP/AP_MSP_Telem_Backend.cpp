@@ -644,10 +644,7 @@ void AP_MSP_Telem_Backend::msp_handle_baro(const MSP::msp_baro_data_message_t &p
 #if AP_AIRSPEED_MSP_ENABLED && AP_AIRSPEED_ENABLED
 void AP_MSP_Telem_Backend::msp_handle_airspeed(const MSP::msp_airspeed_data_message_t &pkt)
 {
-    auto *airspeed = AP::airspeed();
-    if (airspeed) {
-        airspeed->handle_msp(pkt);
-    }
+    AP::airspeed().handle_msp(pkt);
 }
 #endif
 
@@ -869,21 +866,27 @@ MSPCommandResult AP_MSP_Telem_Backend::msp_process_out_status(sbuf_t *dst)
 MSPCommandResult AP_MSP_Telem_Backend::msp_process_out_osd_canvas(sbuf_t *dst)
 {
     // report the canvas matching the current screen's text resolution so an HD
-    // goggle sizes its OSD grid correctly (TXT_RES 0:30x16, 1:50x18, 2:60x22)
+    // goggle sizes its OSD grid correctly (TXT_RES 0:30x16, 1:50x18, 2:60x22, 3:53x20)
     struct PACKED {
         uint8_t cols;
         uint8_t rows;
     } canvas { 30, 16 };
-#if OSD_ENABLED
+#if OSD_ENABLED && HAL_WITH_MSP_DISPLAYPORT
     const AP_OSD *osd = AP::osd();
     const AP_MSP *msp = AP::msp();
     if (osd != nullptr && msp != nullptr) {
-        switch (osd->screen[msp->_msp_status.current_screen].get_txt_resolution()) {
+        // the MSP thread that tracks _msp_status.current_screen is not running
+        // when DisplayPort is the only MSP backend, so follow the OSD directly
+        const uint8_t screen = osd->is_readonly_screen() ? osd->get_current_screen() : msp->_msp_status.current_screen;
+        switch (osd->screen[screen].get_txt_resolution()) {
         case 1:
             canvas = { 50, 18 };
             break;
         case 2:
             canvas = { 60, 22 };
+            break;
+        case 3:
+            canvas = { 53, 20 };
             break;
         default:
             break;
@@ -1191,35 +1194,60 @@ void AP_MSP_Telem_Backend::msp_vtx_set_pitmode(bool pitmode)
 // index 1 == 25mW. 14dBm (25mW), 20dBm (100mW), 26dBm (400mW), 29dBm (800mW)
 static const uint16_t msp_vtx_default_power_mw[] { 25, 100, 400, 800 };
 
-// apply a one-based betaflight power index, leaving power unchanged for 0
-void AP_MSP_Telem_Backend::msp_vtx_set_power_index(uint8_t index)
+uint16_t AP_MSP_Telem_Backend::msp_vtx_power_mw_for_index(uint8_t index) const
 {
-    AP_VideoTX& vtx = AP::vtx();
+    const AP_VideoTX& vtx = AP::vtx();
     // prefer the table the VTX declared for itself, fall back to the default
     uint16_t mw = vtx.get_power_mw_for_index(index);
     if (mw == 0 && index >= 1 && index <= ARRAY_SIZE(msp_vtx_default_power_mw)) {
         mw = msp_vtx_default_power_mw[index - 1];
     }
-    if (mw > 0) {
-        vtx.set_configured_power_mw(mw);
-    }
+    return mw;
 }
 
-// convert the configured power back to the one-based index, 0 if unmatched
+// convert the configured power back to the one-based index, 0 if 0mW/unmatched
 uint8_t AP_MSP_Telem_Backend::msp_vtx_get_power_index() const
 {
     const AP_VideoTX& vtx = AP::vtx();
     const uint16_t mw = vtx.get_configured_power_mw();
+    if (mw == 0) {
+        return 0;
+    }
     const uint8_t index = vtx.get_power_index_for_mw(mw);
     if (index > 0) {
         return index;
     }
+    // clamp to the highest supported level not exceeding mw rather than
+    // returning 0, which HDZero interprets as 0mW RF shutoff
+    const uint8_t nlevels = vtx.get_num_power_levels();
+    if (nlevels > 0) {
+        uint8_t best = 1;
+        uint16_t best_mw = 0;
+        uint8_t lowest_idx = 1;
+        uint16_t lowest_mw = UINT16_MAX;
+        for (uint8_t i = 1; i <= nlevels; i++) {
+            const uint16_t level_mw = vtx.get_power_mw_for_index(i);
+            if (level_mw == 0) {
+                continue;
+            }
+            if (level_mw < lowest_mw) {
+                lowest_mw = level_mw;
+                lowest_idx = i;
+            }
+            if (level_mw <= mw && level_mw >= best_mw) {
+                best_mw = level_mw;
+                best = i;
+            }
+        }
+        return best_mw > 0 ? best : lowest_idx;
+    }
+    uint8_t best = 1;
     for (uint8_t i = 0; i < ARRAY_SIZE(msp_vtx_default_power_mw); i++) {
-        if (mw == msp_vtx_default_power_mw[i]) {
-            return i + 1;
+        if (mw >= msp_vtx_default_power_mw[i]) {
+            best = i + 1;
         }
     }
-    return 0;
+    return best;
 }
 
 // store a frequency along with the matching band/channel; all setters are
@@ -1249,8 +1277,9 @@ MSPCommandResult AP_MSP_Telem_Backend::msp_process_in_vtx_config(sbuf_t *src, sb
 {
     AP_VideoTX& vtx = AP::vtx();
     // the user may have a VTX connected but not want AP to control it
-    // (for instance because they are using myVTX on the transmitter)
-    if (!vtx.get_enabled()) {
+    // (for instance because they are using myVTX on the transmitter), or may
+    // have handed VTX control to another transport via VTX_TYPES
+    if (!vtx.is_type_enabled(AP_VideoTX::VTXType::MSP)) {
         return MSP_RESULT_ERROR;
     }
 
@@ -1261,20 +1290,37 @@ MSPCommandResult AP_MSP_Telem_Backend::msp_process_in_vtx_config(sbuf_t *src, sb
         return MSP_RESULT_ERROR;
     }
 
+    bool has_band_chan;
+    uint8_t in_band;
+    uint8_t in_channel;
+    uint16_t in_freq_mhz;
+    uint8_t in_power_idx = 0;
+    uint16_t in_power_mw = 0;
+    bool in_pitmode = false;
+    bool has_power_pit = false;
+
     // the leading u16 is overloaded: values <= VTX_MSP_BANDCHAN_CHKVAL encode
     // band and channel (band = v/8, channel = v%8, both zero based internally),
     // larger values are a direct frequency in MHz
     const uint16_t VTX_MSP_BANDCHAN_CHKVAL = (7 << 3) + 7;
     const uint16_t freq_or_bandchan = sbuf_read_u16(src);
     if (freq_or_bandchan <= VTX_MSP_BANDCHAN_CHKVAL) {
-        msp_vtx_set_band_and_channel(freq_or_bandchan / VTX_MAX_CHANNELS, freq_or_bandchan % VTX_MAX_CHANNELS);
+        has_band_chan = true;
+        in_band = freq_or_bandchan / VTX_MAX_CHANNELS;
+        in_channel = freq_or_bandchan % VTX_MAX_CHANNELS;
+        in_freq_mhz = 0;
     } else {
-        msp_vtx_set_frequency(freq_or_bandchan);
+        has_band_chan = false;
+        in_band = 0;
+        in_channel = 0;
+        in_freq_mhz = freq_or_bandchan;
     }
 
     if (sbuf_bytes_remaining(src) >= 2) {
-        msp_vtx_set_power_index(sbuf_read_u8(src));
-        msp_vtx_set_pitmode(sbuf_read_u8(src) != 0);
+        in_power_idx = sbuf_read_u8(src);
+        in_power_mw = msp_vtx_power_mw_for_index(in_power_idx);
+        in_pitmode = (sbuf_read_u8(src) != 0);
+        has_power_pit = true;
     }
 
     // lowPowerDisarm - not supported, consume to stay aligned
@@ -1295,18 +1341,71 @@ MSPCommandResult AP_MSP_Telem_Backend::msp_process_in_vtx_config(sbuf_t *src, sb
         const uint8_t channel = sbuf_read_u8(src);
         const uint16_t freq = sbuf_read_u16(src);
         if (band > 0) {
-            msp_vtx_set_band_and_channel(band - 1, channel > 0 ? channel - 1 : 0);
+            has_band_chan = true;
+            in_band = band - 1;
+            in_channel = channel > 0 ? channel - 1 : 0;
+            in_freq_mhz = 0;
         } else {
-            msp_vtx_set_frequency(freq);
+            has_band_chan = false;
+            in_band = 0;
+            in_channel = 0;
+            in_freq_mhz = freq;
         }
     }
+
+    // ignore duplicate unchanged MSP_SET_VTX_CONFIG frames from the air unit so
+    // periodic resends neither spam STATUSTEXT nor overwrite FC-side changes
+    if (_vtx_reported.valid
+        && has_band_chan == _vtx_reported.has_band_chan
+        && in_band == _vtx_reported.band
+        && in_channel == _vtx_reported.channel
+        && in_freq_mhz == _vtx_reported.freq_mhz
+        && has_power_pit == _vtx_reported.has_power_pit
+        && (!has_power_pit || (in_power_idx == _vtx_reported.power_idx
+                               && in_power_mw == _vtx_reported.power_mw
+                               && in_pitmode == _vtx_reported.pitmode))) {
+        return MSP_RESULT_ACK;
+    }
+    _vtx_reported = {
+        in_band, in_channel, in_freq_mhz, in_power_mw,
+        in_power_idx, in_pitmode, has_band_chan, has_power_pit, true
+    };
+
+    const bool was_received = _vtx_config_received;
+    const uint8_t prev_band = vtx.get_configured_band();
+    const uint8_t prev_channel = vtx.get_configured_channel();
+    const uint16_t prev_freq_mhz = vtx.get_configured_frequency_mhz();
+    const uint16_t prev_power_mw = vtx.get_configured_power_mw();
+    const bool prev_pitmode = vtx.get_configured_pitmode();
+
+    if (has_band_chan) {
+        msp_vtx_set_band_and_channel(in_band, in_channel);
+    } else {
+        msp_vtx_set_frequency(in_freq_mhz);
+    }
+    if (has_power_pit) {
+        if (in_power_mw > 0) {
+            vtx.set_configured_power_mw(in_power_mw);
+        }
+        msp_vtx_set_pitmode(in_pitmode);
+    }
+
+    const bool changed = (vtx.get_configured_band() != prev_band)
+                         || (vtx.get_configured_channel() != prev_channel)
+                         || (vtx.get_configured_frequency_mhz() != prev_freq_mhz)
+                         || (vtx.get_configured_power_mw() != prev_power_mw)
+                         || (vtx.get_configured_pitmode() != prev_pitmode);
 
     vtx.set_provider_enabled(AP_VideoTX::VTXType::MSP);
     // the VTX has pushed its own config, so the boot handshake is complete and
     // we may now advertise readiness and push config changes back to it
     _vtx_config_received = true;
-    // make sure the configured values now reflect reality
-    if (!vtx.set_defaults()) {
+    // make sure the configured values now reflect reality; if set_defaults()
+    // populated unconfigured VTX_* parameters from _current_*, invalidate
+    // _vtx_reported so the air unit's next resend repairs them
+    if (vtx.set_defaults()) {
+        _vtx_reported.valid = false;
+    } else if (!was_received || changed) {
         vtx.announce_vtx_settings();
     }
     // seed the push snapshot with the VTX's own values so we only push once the
@@ -1418,7 +1517,7 @@ MSPCommandResult AP_MSP_Telem_Backend::msp_process_out_vtx_config(sbuf_t *src, s
 MSPCommandResult AP_MSP_Telem_Backend::msp_process_in_vtxtable_powerlevel(sbuf_t *src, sbuf_t *dst)
 {
     AP_VideoTX& vtx = AP::vtx();
-    if (!vtx.get_enabled()) {
+    if (!vtx.is_type_enabled(AP_VideoTX::VTXType::MSP)) {
         return MSP_RESULT_ERROR;
     }
 
@@ -1601,14 +1700,14 @@ void AP_MSP_Telem_Backend::msp_displayport_release()
 
 void AP_MSP_Telem_Backend::msp_displayport_clear_screen()
 {
-    const uint8_t subcmd[] = { msp_displayport_subcmd_e::MSP_DISPLAYPORT_CLEAR_SCREEN };
+    static const uint8_t subcmd[] { msp_displayport_subcmd_e::MSP_DISPLAYPORT_CLEAR_SCREEN };
 
     msp_send_packet(MSP_DISPLAYPORT, MSP::MSP_V1, subcmd, sizeof(subcmd), false);
 }
 
 void AP_MSP_Telem_Backend::msp_displayport_draw_screen()
 {
-    const uint8_t subcmd[] = { msp_displayport_subcmd_e::MSP_DISPLAYPORT_DRAW_SCREEN };
+    static const uint8_t subcmd[] { msp_displayport_subcmd_e::MSP_DISPLAYPORT_DRAW_SCREEN };
     msp_send_packet(MSP_DISPLAYPORT, MSP::MSP_V1, subcmd, sizeof(subcmd), false);
 }
 

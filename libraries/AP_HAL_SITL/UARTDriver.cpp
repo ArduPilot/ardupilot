@@ -39,6 +39,9 @@
 #include <termios.h>
 #include <sys/time.h>
 #include <arpa/inet.h>
+#if HAL_SITL_WASM_ENABLED
+#include <emscripten/emscripten.h>
+#endif
 
 #include "UARTDriver.h"
 #include "SITL_State.h"
@@ -101,6 +104,7 @@ void UARTDriver::_begin(uint32_t baud, uint16_t rxSpace, uint16_t txSpace)
              sim:ParticleSensor_SDS021:
              file:/tmp/my-device-capture.BIN
              logic_async_csv:/tmp/logic_async.csv:
+             wasm
          */
         char *saveptr = nullptr;
         char *s = strdup(path);
@@ -163,6 +167,11 @@ void UARTDriver::_begin(uint32_t baud, uint16_t rxSpace, uint16_t txSpace)
                 ::printf("UDP multicast connection %s:%u\n", ip, port);
                 _udp_start_multicast(ip, port);
             }
+#if HAL_SITL_WASM_ENABLED
+        } else if (strcmp(devtype, "wasm") == 0) {
+            _connected = true;
+            _wasm = true;
+#endif
         } else if (strcmp(devtype,"none") == 0) {
             // skipping port
             ::printf("Skipping port %s\n", args1);
@@ -237,7 +246,7 @@ uint32_t UARTDriver::txspace(void)
     return _writebuffer.space();
 }
 
-void UARTDriver::set_flow_control(enum flow_control flow_control_setting)
+void UARTDriver::_set_flow_control(enum flow_control flow_control_setting)
 {
     _flow_control = flow_control_setting;
     if (_flow_control == FLOW_CONTROL_AUTO) {
@@ -280,32 +289,39 @@ bool UARTDriver::_discard_input(void)
     return true;
 }
 
+/*
+  start sending what is queued and return, without waiting for the
+  peer to take it.
+
+  This is what flush() means on ChibiOS, where it wakes the UART thread
+  and returns. Waiting here could never work on the main thread: nothing
+  advances simulated time until we return, so the baud-rate limit
+  releases no bytes and any timeout measured on that clock never
+  expires.
+
+  A writer pass sends at most the contiguous part of the ring buffer, so
+  repeat it while it moves bytes and stop as soon as one sends nothing
+  (peer not reading, baud limit reached). A caller that changes baud
+  rate straight after flush(), as CRSF does, then loses nothing that the
+  peer could accept.
+ */
 void UARTDriver::_flush(void)
 {
-    // flush the write buffer - but don't fail and don't
-    // infinitely-loop.  This is not a good definition of "flush", but
-    // it was judged that we had to return from this function even if
-    // we hadn't actually done our job.
-    uint32_t start_ms = AP_HAL::millis();
-    while (AP_HAL::millis() - start_ms < 1000) {
-        if (_writebuffer.available() == 0) {
+    uint32_t pending = _writebuffer.available();
+    while (pending > 0) {
+        handle_writing_from_writebuffer_to_device();
+        const uint32_t now_pending = _writebuffer.available();
+        if (now_pending >= pending) {
             break;
         }
-        _timer_tick();
-    }
-
-    // ensure that the outbound TCP queue is also empty...
-    start_ms = AP_HAL::millis();
-    while (AP_HAL::millis() - start_ms < 1000) {
-        if (((HALSITL::UARTDriver*)hal.serial(0))->get_system_outqueue_length() == 0) {
-            break;
-        }
-        usleep(1000);
+        pending = now_pending;
     }
 }
 
 size_t UARTDriver::_write(const uint8_t *buffer, size_t size)
 {
+    // so the write buffer can not be cleared on reconnection mid-write
+    WITH_SEMAPHORE(write_mtx);
     const auto _txspace = txspace();
     if (_txspace < size) {
         size = _txspace;
@@ -857,6 +873,14 @@ void UARTDriver::_check_connection(void)
                 _fd = -1;
                 return;
             }
+            {
+                // a new client must not receive the backlog queued for the
+                // previous one. While we are disconnected txspace() returns
+                // 0, so new writes are refused, and the code that writes
+                // to or sends from the buffer holds write_mtx
+                WITH_SEMAPHORE(write_mtx);
+                _writebuffer.clear();
+            }
             _connected = true;
             fprintf(stdout, "New connection on SERIAL%u\n", _portNumber);
         }
@@ -1008,8 +1032,14 @@ uint16_t UARTDriver::read_from_async_csv(uint8_t *buffer, uint16_t space)
     return i;
 }
 
-void UARTDriver::handle_writing_from_writebuffer_to_device()
+void UARTDriver::handle_writing_from_writebuffer_to_device(bool ignore_baudlimit)
 {
+#if HAL_SITL_WASM_ENABLED
+    if (_wasm) {
+        return;
+    }
+#endif
+
     WITH_SEMAPHORE(write_mtx);
     if (!_connected) {
         _check_reconnect();
@@ -1019,7 +1049,7 @@ void UARTDriver::handle_writing_from_writebuffer_to_device()
     uint32_t max_bytes = 10000;
 #if !defined(HAL_BUILD_AP_PERIPH)
     SITL::SIM *_sitl = AP::sitl();
-    if (_sitl && _sitl->telem_baudlimit_enable) {
+    if (_sitl && _sitl->telem_baudlimit_enable && !ignore_baudlimit) {
         // limit byte rate to configured baudrate
         // Byte rate is bit rate divided by 10. 8 bits of data + start/stop bits
         max_bytes = baud_limits.write.max_bytes(float(_uart_baudrate) * 0.1);
@@ -1087,7 +1117,7 @@ void UARTDriver::handle_writing_from_writebuffer_to_device()
                     } else if (!_auto_flow_detected && AP_HAL::millis() - _auto_flow_start_ms > 500U) {
                         // CTS never seen since AUTO was set - actually disable
                         ::printf("SERIAL%u: hardware flow control not detected, disabled\n", _portNumber);
-                        set_flow_control(FLOW_CONTROL_DISABLE);
+                        _set_flow_control(FLOW_CONTROL_DISABLE);
                     }
                 }
             } else {
@@ -1103,6 +1133,12 @@ void UARTDriver::handle_writing_from_writebuffer_to_device()
 
 void UARTDriver::handle_reading_from_device_to_readbuffer()
 {
+#if HAL_SITL_WASM_ENABLED
+    if (_wasm) {
+        return;
+    }
+#endif
+
     if (!_connected) {
         _check_reconnect();
         return;
@@ -1227,6 +1263,11 @@ uint64_t UARTDriver::receive_time_constraint_us(uint16_t nbytes)
 
 ssize_t UARTDriver::get_system_outqueue_length() const
 {
+#if HAL_SITL_WASM_ENABLED
+    if (_wasm) {
+        return 0;
+    }
+#endif
     if (!_connected) {
         return 0;
     }
@@ -1243,6 +1284,66 @@ ssize_t UARTDriver::get_system_outqueue_length() const
     }
     return size;
 #endif
+}
+
+/*
+  called by HAL_SITL::actually_reboot() just before exec(). exec()
+  closes every socket, so anything still in our write buffer is lost,
+  and if unread input is waiting when a TCP socket closes the kernel
+  sends a reset and discards what it had queued for the peer, such as
+  the COMMAND_ACK for the reboot.
+
+  Push the write buffer out ignoring the baud-rate limit, read and drop
+  any input, and wait for the socket queue to empty. Simulated time is
+  irrelevant now, so wait in wall-clock time, and give up once nothing
+  has moved for timeout_ms (a peer that has stopped reading), or at
+  deadline_ms (SITL_State_Common::wall_millis()) whatever happens
+ */
+void UARTDriver::drain_before_exec(uint32_t timeout_ms, uint64_t deadline_ms)
+{
+#if HAL_SITL_WASM_ENABLED
+    if (_wasm) {
+        return;
+    }
+#endif
+    uint64_t last_progress_ms = SITL_State_Common::wall_millis();
+    uint32_t last_buffered = UINT32_MAX;
+    ssize_t last_queued = SSIZE_MAX;
+    bool peer_closed = false;
+    while (_connected) {
+        handle_writing_from_writebuffer_to_device(true);
+        if (_use_send_recv && !_is_udp && _fd != -1 && !peer_closed) {
+            // capped, as a peer sending at full rate may never let recv()
+            // run dry
+            uint8_t discard[512];
+            ssize_t n = -1;
+            for (uint8_t i = 0; i < 64 && (n = recv(_fd, discard, sizeof(discard), MSG_DONTWAIT)) > 0; i++) {
+            }
+            // the peer has closed its side but may still read: stop
+            // reading, keep sending until done or timed out
+            peer_closed = (n == 0);
+        }
+        const uint32_t buffered = _writebuffer.available();
+        const ssize_t queued = get_system_outqueue_length();
+        if (buffered == 0 && queued == 0) {
+            return;
+        }
+        // a fall in either counts as progress: on a Unix socket TIOCOUTQ
+        // counts the kernel's allocation per write, so it can rise while
+        // data is moving
+        const uint64_t now_ms = SITL_State_Common::wall_millis();
+        if (now_ms >= deadline_ms) {
+            return;
+        }
+        if (buffered < last_buffered || queued < last_queued) {
+            last_progress_ms = now_ms;
+        } else if (now_ms - last_progress_ms >= timeout_ms) {
+            return;
+        }
+        last_buffered = buffered;
+        last_queued = queued;
+        usleep(1000);
+    }
 }
 
 ssize_t UARTDriver::get_system_outqueue_limit() const
@@ -1264,6 +1365,70 @@ uint32_t UARTDriver::bw_in_bytes_per_second() const
     const uint32_t bitrate = (_connected && !baud_limit) ? 10E6 : _uart_baudrate;
     return bitrate/10; // convert bits to bytes minus overhead
 };
+
+#if HAL_SITL_WASM_ENABLED
+size_t UARTDriver::wasm_write(const uint8_t *buf, size_t len)
+{
+    if (!_wasm) {
+        return 0;
+    }
+    const size_t written = _readbuffer.write(buf, len);
+    if (written > 0) {
+        _receive_timestamp = AP_HAL::micros64();
+    }
+    return written;
+}
+
+size_t UARTDriver::wasm_read(uint8_t *buf, size_t max_len)
+{
+    return _wasm ? _writebuffer.read(buf, max_len) : 0;
+}
+
+size_t UARTDriver::wasm_read_available() const
+{
+    return _wasm ? _writebuffer.available() : 0;
+}
+
+static UARTDriver *wasm_serial(uint32_t serial_num)
+{
+    if (serial_num >= AP_HAL::HAL::num_serial) {
+        return nullptr;
+    }
+    return static_cast<UARTDriver *>(AP_HAL::get_HAL_mutable().serial(serial_num));
+}
+
+extern "C" {
+
+EMSCRIPTEN_KEEPALIVE size_t ardupilot_serial_write(uint32_t serial_num, const uint8_t *buf, size_t len)
+{
+    UARTDriver *uart = wasm_serial(serial_num);
+    return uart == nullptr ? 0 : uart->wasm_write(buf, len);
+}
+
+EMSCRIPTEN_KEEPALIVE size_t ardupilot_serial_read(uint32_t serial_num, uint8_t *buf, size_t max_len)
+{
+    UARTDriver *uart = wasm_serial(serial_num);
+    return uart == nullptr ? 0 : uart->wasm_read(buf, max_len);
+}
+
+EMSCRIPTEN_KEEPALIVE size_t ardupilot_serial_read_available(uint32_t serial_num)
+{
+    UARTDriver *uart = wasm_serial(serial_num);
+    return uart == nullptr ? 0 : uart->wasm_read_available();
+}
+
+EMSCRIPTEN_KEEPALIVE void *ardupilot_malloc(size_t size)
+{
+    return malloc(size);
+}
+
+EMSCRIPTEN_KEEPALIVE void ardupilot_free(void *ptr)
+{
+    free(ptr);
+}
+
+} // extern "C"
+#endif
 
 #if HAL_UART_STATS_ENABLED
 // request information on uart I/O for @SYS/uarts.txt for this uart

@@ -121,10 +121,9 @@ Morse::Morse(const char *frame_str) :
     for (uint8_t i=0; i<ARRAY_SIZE(sim_defaults); i++) {
         AP_Param::set_default_by_name(sim_defaults[i].name, sim_defaults[i].value);
         if (sim_defaults[i].save) {
-            enum ap_var_type ptype;
-            AP_Param *p = AP_Param::find(sim_defaults[i].name, &ptype);
-            if (!p->configured()) {
-                p->save();
+            AP_Param::FoundParamInfo found;
+            if (AP_Param::find(sim_defaults[i].name, found) && !found.param->configured()) {
+                found.param->save();
             }
         }
     }
@@ -389,7 +388,7 @@ void Morse::output_rover_skid(const struct sitl_input &input)
     const float max_speed = 2;
 
     const float steering_rps = (motor1 - motor2) * radians(steer_rate_max_dps);
-    const float speed_ms = 0.5*(motor1 + motor2) * max_speed;
+    const auto speed_ms = 0.5*(motor1 + motor2) * max_speed;
 
     // construct a JSON packet for v and w
     char buf[60];
@@ -477,7 +476,7 @@ void Morse::update(const struct sitl_input &input)
     }
 
     if (dt_s < 0.00001f) {
-        float delta_time = 0.001;
+        auto delta_time = 0.001;
         // don't go past the next expected frame
         if (delta_time + extrapolated_s > average_frame_time_s) {
             delta_time = average_frame_time_s - extrapolated_s;

@@ -83,7 +83,7 @@ void ADSB_Vehicle::update(const class Aircraft &aircraft, float delta_t)
         initialised = false;
     }
 
-    position += velocity_ef * delta_t;
+    position += (velocity_ef * delta_t).todouble();
     if (position.z > 0) {
         // it has crashed! reset
         initialised = false;
@@ -176,7 +176,7 @@ void ADSB::send_report(const class Aircraft &aircraft)
         for (uint8_t i=0; i<ret; i++) {
             mavlink_message_t msg;
             mavlink_status_t status;
-            if (mavlink_frame_char_buffer(&mavlink.rxmsg, &mavlink.status,
+            if (mavlink_parse_char_buffer(&mavlink.rxmsg, &mavlink.status,
                                           buf[i],
                                           &msg, &status) == MAVLINK_FRAMING_OK) {
                 switch (msg.msgid) {
@@ -216,7 +216,11 @@ void ADSB::send_report(const class Aircraft &aircraft)
                                                   &mavlink.status,
                                                   &msg, &heartbeat);
 
-        write_to_autopilot((char*)&msg.magic, len);
+        uint8_t msgbuf[len];
+        len = mavlink_msg_to_send_buffer(msgbuf, &msg);
+        if (len > 0) {
+            write_to_autopilot((char*)msgbuf, len);
+        }
 
         last_heartbeat_ms = now;
     }

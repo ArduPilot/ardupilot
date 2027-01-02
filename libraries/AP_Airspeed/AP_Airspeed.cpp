@@ -108,14 +108,6 @@ const AP_Param::GroupInfo AP_Airspeed::var_info[] = {
 #endif
     // slots 0-9 (and 63) were previously used by params before being refactored into AP_Airspeed_Params
 
-    // @Param: _TUBE_ORDER
-    // @DisplayName: Control pitot tube order
-    // @Description: This parameter allows you to control whether the order in which the tubes are attached to your pitot tube matters. If you set this to 0 then the first (often the top) connector on the sensor needs to be the stagnation pressure (the pressure at the tip of the pitot tube). If set to 1 then the second (often the bottom) connector needs to be the stagnation pressure. If set to 2 (the default) then the airspeed driver will accept either order. The reason you may wish to specify the order is it will allow your airspeed sensor to detect if the aircraft is receiving excessive pressure on the static port compared to the stagnation port such as during a stall, which would otherwise be seen as a positive airspeed.
-    // @User: Advanced
-    // @Values: 0:Normal,1:Swapped,2:Auto Detect
-
-    // tube order param had to be shortened so is not preserved in per group descriptions 
-
 #if AIRSPEED_MAX_SENSORS > 1
     // @Param: _PRIMARY
     // @DisplayName: Primary airspeed sensor
@@ -445,7 +437,7 @@ void AP_Airspeed::allocate()
 #endif  // AP_AIRSPEED_ASP5033_ENABLED
 #if AP_AIRSPEED_DRONECAN_ENABLED
         case TYPE_UAVCAN:
-            sensor[i] = AP_Airspeed_DroneCAN::probe(*this, i, uint32_t(param[i].bus_id.get()));
+            sensor[i] = AP_Airspeed_DroneCAN::probe(*this, i, param[i].bus_id);
             break;
 #endif  // AP_AIRSPEED_DRONECAN_ENABLED
 #if AP_AIRSPEED_NMEA_ENABLED
@@ -1139,7 +1131,7 @@ void AP_Airspeed::handle_msp(const MSP::msp_airspeed_data_message_t &pkt) {}
 
 bool AP_Airspeed::all_healthy(void) const { return false; }
 void AP_Airspeed::init(void) {};
-AP_Airspeed::AP_Airspeed() {}
+AP_Airspeed::AP_Airspeed() { _singleton = this; }
 
 #if AP_AIRSPEED_SCRIPTING_ENABLED
 AP_Airspeed_Backend *AP_Airspeed::get_backend(uint8_t id) const { return nullptr; }
@@ -1152,9 +1144,9 @@ AP_Airspeed *AP_Airspeed::_singleton;
 
 namespace AP {
 
-AP_Airspeed *airspeed()
+AP_Airspeed &airspeed()
 {
-    return AP_Airspeed::get_singleton();
+    return *AP_Airspeed::get_singleton();
 }
 
 };

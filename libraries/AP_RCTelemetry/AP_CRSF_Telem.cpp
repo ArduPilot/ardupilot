@@ -504,7 +504,7 @@ bool AP_CRSF_Telem::is_packet_ready(uint8_t idx, bool queue_empty)
         return false;
     case VTX_PARAMETERS:
 #if AP_VIDEOTX_ENABLED
-        return AP::vtx().have_params_changed() ||_vtx_power_change_pending || _vtx_freq_change_pending || _vtx_options_change_pending;
+        return AP::vtx().is_provider_enabled(AP_VideoTX::VTXType::CRSF) && AP::vtx().is_update_needed();
 #else
         return false;
 #endif
@@ -666,18 +666,15 @@ void AP_CRSF_Telem::process_vtx_frame(VTXFrame* vtx) {
     // the user may have a VTX connected but not want AP to control it
     // (for instance because they are using myVTX on the transmitter), or may
     // have handed VTX control to another transport via VTX_TYPES
-    if (!apvtx.get_enabled() || !apvtx.is_type_enabled(AP_VideoTX::VTXType::CRSF)) {
+    if (!apvtx.is_type_enabled(AP_VideoTX::VTXType::CRSF)) {
         return;
     }
 
     apvtx.set_provider_enabled(AP_VideoTX::VTXType::CRSF);
 
-    apvtx.set_band(vtx->band);
-    apvtx.set_channel(vtx->channel);
+    apvtx.set_band_and_channel(vtx->band, vtx->channel);
     if (vtx->is_in_user_frequency_mode) {
-        apvtx.set_frequency_mhz(vtx->user_frequency);
-    } else {
-        apvtx.set_frequency_mhz(AP_VideoTX::get_frequency_mhz(vtx->band, vtx->channel));
+        apvtx.set_frequency_and_channel(vtx->user_frequency);
     }
     // 14dBm (25mW), 20dBm (100mW), 26dBm (400mW), 29dBm (800mW)
     switch (vtx->power) {
@@ -694,17 +691,11 @@ void AP_CRSF_Telem::process_vtx_frame(VTXFrame* vtx) {
             apvtx.set_power_mw(800);
             break;
     }
-    if (vtx->is_in_pitmode) {
-        apvtx.set_options(apvtx.get_options() | uint8_t(AP_VideoTX::VideoOptions::VTX_PITMODE));
-    } else {
-        apvtx.set_options(apvtx.get_options() & ~uint8_t(AP_VideoTX::VideoOptions::VTX_PITMODE));
-    }
+    apvtx.set_pitmode(vtx->is_in_pitmode);
+    // this may only be the receiver, and the VTX cannot be asked for it
+    apvtx.reply_received(false);
     // make sure the configured values now reflect reality
-    if (!apvtx.set_defaults() && (_vtx_power_change_pending || _vtx_freq_change_pending || _vtx_options_change_pending)) {
-        AP::vtx().announce_vtx_settings();
-    }
-
-    _vtx_power_change_pending = _vtx_freq_change_pending = _vtx_options_change_pending = false;
+    apvtx.set_defaults();
 }
 
 void AP_CRSF_Telem::process_vtx_telem_frame(VTXTelemetryFrame* vtx)
@@ -714,34 +705,21 @@ void AP_CRSF_Telem::process_vtx_telem_frame(VTXTelemetryFrame* vtx)
 
     AP_VideoTX& apvtx = AP::vtx();
 
-    if (!apvtx.get_enabled() || !apvtx.is_type_enabled(AP_VideoTX::VTXType::CRSF)) {
+    if (!apvtx.is_type_enabled(AP_VideoTX::VTXType::CRSF)) {
         return;
     }
 
     apvtx.set_provider_enabled(AP_VideoTX::VTXType::CRSF);
 
-    apvtx.set_frequency_mhz(vtx->frequency);
-
-    AP_VideoTX::VideoBand band;
-    uint8_t channel;
-    if (AP_VideoTX::get_band_and_channel(vtx->frequency, band, channel)) {
-        apvtx.set_band(uint8_t(band));
-        apvtx.set_channel(channel);
-    }
+    apvtx.set_frequency_and_channel(vtx->frequency);
 
     apvtx.set_power_dbm(vtx->power);
 
-    if (vtx->pitmode) {
-        apvtx.set_options(apvtx.get_options() | uint8_t(AP_VideoTX::VideoOptions::VTX_PITMODE));
-    } else {
-        apvtx.set_options(apvtx.get_options() & ~uint8_t(AP_VideoTX::VideoOptions::VTX_PITMODE));
-    }
+    apvtx.set_pitmode(vtx->pitmode);
+    // this may only be the receiver, and the VTX cannot be asked for it
+    apvtx.reply_received(false);
     // make sure the configured values now reflect reality
-    if (!apvtx.set_defaults() && (_vtx_power_change_pending || _vtx_freq_change_pending || _vtx_options_change_pending)) {
-        AP::vtx().announce_vtx_settings();
-    }
-
-    _vtx_power_change_pending = _vtx_freq_change_pending = _vtx_options_change_pending = false;
+    apvtx.set_defaults();
 }
 #endif  // AP_VIDEOTX_ENABLED
 
@@ -781,7 +759,8 @@ void AP_CRSF_Telem::process_device_info_frame(ParameterDeviceInfoFrame* info)
     */
     // get the terminator of the device name string
     const uint8_t offset = strnlen((char*)info->payload,42U);
-    if (strncmp((char*)info->payload, "Tracer", 6) == 0) {
+    // Tracer firmware 6.66 names the receiver "TBS Tracer nanoRX" where 6.48 named it "Tracer nanoRX"
+    if (strncmp((char*)info->payload, "Tracer", 6) == 0 || strncmp((char*)info->payload, "TBS Tracer", 10) == 0) {
         _crsf_version.protocol = AP_CRSF_Protocol::ProtocolType::PROTOCOL_TRACER;
     } else if (strncmp((char*)&info->payload[offset+1], "ELRS", 4) == 0) {
         // ELRS magic number is ELRS encoded in the serial number
@@ -904,83 +883,60 @@ void AP_CRSF_Telem::update_vtx_params()
 {
     AP_VideoTX& vtx = AP::vtx();
 
-    // This function does ugly things with the vtx parameters which will upset other providers
-    if (!vtx.get_enabled() || !vtx.is_provider_enabled(AP_VideoTX::VTXType::CRSF)) {
+    // the VTX is another provider's
+    if (!vtx.is_provider_enabled(AP_VideoTX::VTXType::CRSF)) {
         return;
     }
 
-    _vtx_freq_change_pending = vtx.update_band() || vtx.update_channel() || vtx.update_frequency() || _vtx_freq_change_pending;
-    // don't update the power if we are supposed to be in pitmode as this will take us out of pitmode
-    const bool pitmode = vtx.get_configured_options() & uint8_t(AP_VideoTX::VideoOptions::VTX_PITMODE);
-    _vtx_power_change_pending = !pitmode && (vtx.update_power() || _vtx_power_change_pending);
-    _vtx_options_change_pending = vtx.update_options() || _vtx_options_change_pending;
-
-    if (_vtx_freq_change_pending || _vtx_power_change_pending || _vtx_options_change_pending) {
-        // make the desired frequency match the desired band and channel
-        if (_vtx_freq_change_pending) {
-            if (vtx.update_band() || vtx.update_channel()) {
-                vtx.update_configured_frequency();
-            } else {
-                vtx.update_configured_channel_and_band();
-            }
-        }
-
-        debug("update_params(): freq %d->%d, chan: %d->%d, band: %d->%d, pwr: %d->%d, opts: %d->%d",
-            vtx.get_frequency_mhz(),  vtx.get_configured_frequency_mhz(),
-            vtx.get_channel(), vtx.get_configured_channel(),
-            vtx.get_band(), vtx.get_configured_band(),
-            vtx.get_power_mw(), vtx.get_configured_power_mw(),
-            vtx.get_options(), vtx.get_configured_options());
-
+    const AP_VideoTX::Change change = vtx.next_change(false);
+    if (change != AP_VideoTX::Change::NONE) {
         _telem_type = AP_CRSF_Protocol::CRSF_FRAMETYPE_COMMAND;
         _telem.ext.command.destination = AP_CRSF_Protocol::CRSF_ADDRESS_VTX;
         _telem.ext.command.origin = AP_CRSF_Protocol::CRSF_ADDRESS_FLIGHT_CONTROLLER;
         _telem.ext.command.command_id = AP_CRSF_Protocol::CRSF_COMMAND_VTX;
 
         uint8_t len = 5;
-        // prioritize option changes so that the pilot can get in and out of pitmode
-        if (_vtx_options_change_pending) {
+        switch (change) {
+        case AP_VideoTX::Change::OPTIONS:
             _telem.ext.command.payload[0] = AP_CRSF_Protocol::CRSF_COMMAND_VTX_PITMODE;
-            if (vtx.get_configured_options() & uint8_t(AP_VideoTX::VideoOptions::VTX_PITMODE)) {
-                _telem.ext.command.payload[1] = 1;
+            _telem.ext.command.payload[1] = vtx.get_configured_pitmode();
+            break;
+        case AP_VideoTX::Change::TUNING:
+            // not every VTX takes both, so use them by turns
+            if (_vtx_freq_update) {
+                _telem.ext.command.payload[0] = AP_CRSF_Protocol::CRSF_COMMAND_VTX_FREQ;
+                put_be16_ptr(&_telem.ext.command.payload[1], vtx.get_configured_frequency_mhz());
+                len++;
             } else {
-                _telem.ext.command.payload[1] = 0;
+                _telem.ext.command.payload[0] = AP_CRSF_Protocol::CRSF_COMMAND_VTX_CHANNEL;
+                _telem.ext.command.payload[1] = vtx.get_configured_band() * VTX_MAX_CHANNELS + vtx.get_configured_channel();
             }
-        } else if (_vtx_freq_change_pending && _vtx_freq_update) {
-            _telem.ext.command.payload[0] = AP_CRSF_Protocol::CRSF_COMMAND_VTX_FREQ;
-            _telem.ext.command.payload[1] = (vtx.get_frequency_mhz() & 0xFF00) >> 8;
-            _telem.ext.command.payload[2] = (vtx.get_frequency_mhz() & 0xFF);
-            _vtx_freq_update = false;
-            len++;
-        } else if (_vtx_freq_change_pending) {
-            _telem.ext.command.payload[0] = AP_CRSF_Protocol::CRSF_COMMAND_VTX_CHANNEL;
-            _telem.ext.command.payload[1] = vtx.get_configured_band() * VTX_MAX_CHANNELS + vtx.get_configured_channel();
-            _vtx_freq_update = true;
-        } else if (_vtx_power_change_pending && _vtx_dbm_update) {
-            _telem.ext.command.payload[0] = AP_CRSF_Protocol::CRSF_COMMAND_VTX_POWER_DBM;
-            _telem.ext.command.payload[1] = vtx.get_configured_power_dbm();
-            _vtx_dbm_update = false;
-        } else if (_vtx_power_change_pending) {
-            _telem.ext.command.payload[0] = AP_CRSF_Protocol::CRSF_COMMAND_VTX_POWER;
-            if (vtx.get_configured_power_mw() < 26) {
-                vtx.set_configured_power_mw(25);
-            } else if (vtx.get_configured_power_mw() < 201) {
-                if (vtx.get_configured_power_mw() < 101) {
-                    vtx.set_configured_power_mw(100);
-                } else {
-                    vtx.set_configured_power_mw(200);
-                }
-            } else if (vtx.get_configured_power_mw() < 501) {
-                if (vtx.get_configured_power_mw() < 401) {
-                    vtx.set_configured_power_mw(400);
-                } else {
-                    vtx.set_configured_power_mw(500);
-                }
+            _vtx_freq_update = !_vtx_freq_update;
+            break;
+        case AP_VideoTX::Change::POWER:
+            if (_vtx_dbm_update) {
+                _telem.ext.command.payload[0] = AP_CRSF_Protocol::CRSF_COMMAND_VTX_POWER_DBM;
+                _telem.ext.command.payload[1] = vtx.get_configured_power_dbm();
             } else {
-                vtx.set_configured_power_mw(800);
+                _telem.ext.command.payload[0] = AP_CRSF_Protocol::CRSF_COMMAND_VTX_POWER;
+                // rounded down to a power that has a level, or up to the lowest.
+                // These are fixed, as what the VTX reports changes the table's
+                static const struct {
+                    uint16_t mw;
+                    uint8_t level;
+                } levels[] { {800, 3}, {500, 2}, {400, 2}, {200, 1}, {100, 1}, {25, 0} };
+                for (const auto &level : levels) {
+                    if (vtx.get_configured_power_mw() >= level.mw || level.level == 0) {
+                        vtx.set_configured_power_mw(level.mw);
+                        _telem.ext.command.payload[1] = level.level;
+                        break;
+                    }
+                }
             }
-            _telem.ext.command.payload[1] = vtx.get_configured_power_level();
-            _vtx_dbm_update = true;
+            _vtx_dbm_update = !_vtx_dbm_update;
+            break;
+        case AP_VideoTX::Change::NONE:
+            break;
         }
         _telem_pending = true;
         // calculate command crc
@@ -1184,10 +1140,12 @@ void AP_CRSF_Telem::calc_device_info() {
     put_be32_ptr(&_telem.ext.info.payload[n], fwver.os_sw_version);   // software id
     n += 4;
 #if OSD_PARAM_ENABLED
-    _telem.ext.info.payload[n] = AP_OSD_ParamScreen::NUM_PARAMS * AP_OSD_NUM_PARAM_SCREENS; // param count
+    // param count, the Parameters folder and the OSD parameters in it
+    _telem.ext.info.payload[n] = AP_OSD_ParamScreen::NUM_PARAMS * AP_OSD_NUM_PARAM_SCREENS + 1;
 #if AP_CRSF_SCRIPTING_ENABLED
-    for (ScriptedMenu* m = &scripted_menus; m != nullptr; m = m->next_menu) {
-        _telem.ext.info.payload[n] += m->num_params;
+    {
+        WITH_SEMAPHORE(scr_sem);
+        _telem.ext.info.payload[n] += next_scripted_id - SCRIPTED_MENU_START_ID;
     }
 #endif // AP_CRSF_SCRIPTING_ENABLED
     n++;
@@ -1267,6 +1225,22 @@ void AP_CRSF_Telem::calc_bind() {
     _telem_pending = true;
 }
 
+/*
+  the folder the OSD parameters are listed from. With a scripted menu they
+  go in the Parameters folder beside it; with none they are listed from the
+  root, so the menu opens straight onto them, and the Parameters folder is
+  still answered, hidden, as a transmitter reads every field in turn
+ */
+uint8_t AP_CRSF_Telem::osd_param_folder() const
+{
+#if AP_CRSF_SCRIPTING_ENABLED
+    if (scripted_menus.next_menu != nullptr) {
+        return PARAMETER_MENU_ID;
+    }
+#endif
+    return 0;
+}
+
 // return parameter information
 void AP_CRSF_Telem::calc_parameter() {
 #if OSD_PARAM_ENABLED
@@ -1290,22 +1264,20 @@ void AP_CRSF_Telem::calc_parameter() {
         _telem.ext.param_entry.payload[idx++] = 't';
         _telem.ext.param_entry.payload[idx++] = 0; // null terminator
 
-#if AP_CRSF_SCRIPTING_ENABLED
-        if (scripted_menus.next_menu != nullptr) {
-            _telem.ext.param_entry.payload[idx++] = PARAMETER_MENU_ID; // root parameter screen ardupilot menu
-            for (ScriptedMenu* m = scripted_menus.next_menu; m != nullptr; m = m->next_menu) {
-                if (m->parent_id == 0) {
-                    _telem.ext.param_entry.payload[idx++] = m->id;   // scripted menus
-                }
-            }
-        } else
-#endif // AP_CRSF_SCRIPTING_ENABLED
-        {
-            // write out all of the ids we are going to send
+        _telem.ext.param_entry.payload[idx++] = PARAMETER_MENU_ID; // root parameter screen ardupilot menu
+        if (osd_param_folder() == 0) {
+            // no scripted menu, so the menu opens straight onto the OSD parameters
             for (uint8_t i = 0; i < AP_OSD_ParamScreen::NUM_PARAMS * AP_OSD_NUM_PARAM_SCREENS; i++) {
                 _telem.ext.param_entry.payload[idx++] = PARAMETER_MENU_ID + i + 1;
             }
         }
+#if AP_CRSF_SCRIPTING_ENABLED
+        for (ScriptedMenu* m = scripted_menus.next_menu; m != nullptr; m = m->next_menu) {
+            if (m->parent_id == 0) {
+                _telem.ext.param_entry.payload[idx++] = m->id;   // scripted menus
+            }
+        }
+#endif // AP_CRSF_SCRIPTING_ENABLED
         _telem.ext.param_entry.payload[idx] = 0xFF; // terminator
 
         _telem_size = sizeof(AP_CRSF_Telem::ParameterSettingsEntryHeader) + 1 + idx;
@@ -1315,19 +1287,19 @@ void AP_CRSF_Telem::calc_parameter() {
         return;
     }
 
-#if AP_CRSF_SCRIPTING_ENABLED
-    // root folder request
-    if (scripted_menus.next_menu != nullptr && _param_request.param_num == PARAMETER_MENU_ID) {
+    // Parameters folder request, answered hidden and empty when the OSD parameters are in the root
+    if (_param_request.param_num == PARAMETER_MENU_ID) {
+        const bool shown = osd_param_folder() == PARAMETER_MENU_ID;
         _telem.ext.param_entry.header.param_num = PARAMETER_MENU_ID;
         _telem.ext.param_entry.header.chunks_left = 0;
         _telem.ext.param_entry.payload[idx++] = 0; // parent folder
-        _telem.ext.param_entry.payload[idx++] = ParameterType::FOLDER; // type
+        _telem.ext.param_entry.payload[idx++] = ParameterType::FOLDER | (shown ? 0 : PARAMETER_HIDDEN); // type
         // name
         strncpy((char*)&_telem.ext.param_entry.payload[idx], "Parameters", ARRAY_SIZE(_telem.ext.param_entry.payload) - idx - 1);
         idx += strlen("Parameters");
         _telem.ext.param_entry.payload[idx++] = 0; // null terminator
         // write out all of the ids we are going to send
-        for (uint8_t i = 0; i < AP_OSD_ParamScreen::NUM_PARAMS * AP_OSD_NUM_PARAM_SCREENS; i++) {
+        for (uint8_t i = 0; shown && i < AP_OSD_ParamScreen::NUM_PARAMS * AP_OSD_NUM_PARAM_SCREENS; i++) {
             _telem.ext.param_entry.payload[idx++] = PARAMETER_MENU_ID + i + 1;
         }
         _telem.ext.param_entry.payload[idx] = 0xFF; // terminator
@@ -1339,6 +1311,7 @@ void AP_CRSF_Telem::calc_parameter() {
         return;
     }
 
+#if AP_CRSF_SCRIPTING_ENABLED
     // scripted menu folder request indexed as the set of parameter ids from SCRIPTED_MENU_START_ID
     AP_CRSF_Telem::ScriptedMenu* menu = scripted_menus.find_menu(_param_request.param_num);
 
@@ -1370,20 +1343,35 @@ void AP_CRSF_Telem::calc_parameter() {
     }
 #endif // AP_CRSF_SCRIPTING_ENABLED
 
+    // the fields after the Parameters folder are the OSD parameter slots
+    const uint8_t slot = _param_request.param_num - (PARAMETER_MENU_ID + 1);
+    if (slot >= AP_OSD_ParamScreen::NUM_PARAMS * AP_OSD_NUM_PARAM_SCREENS) {
+        return;
+    }
+
     AP_OSD* osd = AP::osd();
-
-    if (osd == nullptr) {
-        return;
-    }
-
-    AP_OSD_ParamSetting* setting = osd->get_setting((_param_request.param_num - (PARAMETER_MENU_ID + 1)) / AP_OSD_ParamScreen::NUM_PARAMS,
-        (_param_request.param_num - (PARAMETER_MENU_ID + 1)) % AP_OSD_ParamScreen::NUM_PARAMS);
-
-    if (setting == nullptr) {
-        return;
-    }
+    AP_OSD_ParamSetting* setting = osd == nullptr ? nullptr :
+        osd->get_setting(slot / AP_OSD_ParamScreen::NUM_PARAMS, slot % AP_OSD_ParamScreen::NUM_PARAMS);
 
     _telem.ext.param_entry.header.param_num = _param_request.param_num;
+
+    // a slot is still answered when the vehicle has no OSD or its parameter can't be found, as a
+    // transmitter waits for every field in turn, but as a hidden INFO field since there is nothing to show
+    if (setting == nullptr || setting->_param == nullptr) {
+        _telem.ext.param_entry.header.chunks_left = 0;
+        _telem.ext.param_entry.payload[idx++] = osd_param_folder(); // parent folder
+        _telem.ext.param_entry.payload[idx++] = ParameterType::INFO | PARAMETER_HIDDEN;
+        strncpy((char*)&_telem.ext.param_entry.payload[idx], "Unused", ARRAY_SIZE(_telem.ext.param_entry.payload) - idx - 1);
+        idx += strlen("Unused") + 1;
+        _telem.ext.param_entry.payload[idx] = 0; // empty info
+
+        _telem_size = sizeof(AP_CRSF_Telem::ParameterSettingsEntryHeader) + 1 + idx;
+        _telem_type = AP_CRSF_Protocol::CRSF_FRAMETYPE_PARAMETER_SETTINGS_ENTRY;
+        _pending_request.frame_type = 0;
+        _telem_pending = true;
+        return;
+    }
+
 #if HAL_CRSF_TELEM_TEXT_SELECTION_ENABLED
     if (setting->get_custom_metadata() != nullptr) {
         calc_text_selection(setting, _param_request.param_chunk);
@@ -1391,7 +1379,7 @@ void AP_CRSF_Telem::calc_parameter() {
     }
 #endif
     _telem.ext.param_entry.header.chunks_left = 0;
-    _telem.ext.param_entry.payload[idx++] = 0; // parent folder
+    _telem.ext.param_entry.payload[idx++] = osd_param_folder(); // parent folder
     idx++;  // leave a gap for the type
     setting->copy_name_camel_case((char*)&_telem.ext.param_entry.payload[idx], 17);
     idx += strnlen((char*)&_telem.ext.param_entry.payload[idx], 16) + 1;
@@ -1488,8 +1476,7 @@ bool AP_CRSF_Telem::calc_scripted_parameter()
     _telem.ext.param_entry.header.param_num = spw.param_num;
 
     // For a WRITE to a non-COMMAND parameter, the response type is PARAMETER_WRITE (0x2D).
-    if (spw.type == ScriptedParameterEvents::PARAMETER_WRITE &&
-        !(spw.param->length > 0 && spw.param->data[0] == ParameterType::COMMAND)) {
+    if (spw.type == ScriptedParameterEvents::PARAMETER_WRITE && !spw.param->is_command()) {
 
         memcpy((uint8_t*)_telem.ext.param_write.payload, spw.payload.payload, MIN(spw.payload.payload_length, 57));
         idx += spw.payload.payload_length;
@@ -1503,20 +1490,26 @@ bool AP_CRSF_Telem::calc_scripted_parameter()
         if (spw.type == ScriptedParameterEvents::PARAMETER_WRITE) { // COMMAND type
             _telem.ext.param_entry.header.chunks_left = 0;
             _telem.ext.param_entry.payload[idx++] = spw.param->parent_id;
-            memcpy((uint8_t*)&_telem.ext.param_entry.payload[idx], spw.payload.payload, MIN(spw.payload.payload_length, 57-idx));
-            idx += spw.payload.payload_length;
+            // as much of the reply from lua as fits after the parent folder
+            const uint8_t len = MIN(spw.payload.payload_length, ARRAY_SIZE(_telem.ext.param_entry.payload) - idx);
+            memcpy((uint8_t*)&_telem.ext.param_entry.payload[idx], spw.payload.payload, len);
+            idx += len;
         } else { // READ type
+            // each chunk carries up to CHUNK_SIZE bytes of the data, the first after the parent folder id
             const uint8_t CHUNK_SIZE = 55;  // This wastes a byte on chunks > 0 but makes the maths easier
-            const uint8_t chunks = ((spw.param->length) / CHUNK_SIZE) + 1;  // includes the extra byte for the parent folder id
+            const uint16_t chunks = MAX(1, (spw.param->length + CHUNK_SIZE - 1) / CHUNK_SIZE);
+            if (spw.param_chunk >= chunks) {
+                return true; // the chunk asked for is past the end, so there is nothing to send
+            }
             _telem.ext.param_entry.header.chunks_left = (chunks - 1) - spw.param_chunk;
 
             if (spw.param_chunk == 0) {
                 _telem.ext.param_entry.payload[idx++] = spw.param->parent_id; // parent folder only in first chunk
             }
 
-            const uint8_t chunk_len = _telem.ext.param_entry.header.chunks_left > 0 ? CHUNK_SIZE : (spw.param->length + 1) % CHUNK_SIZE;
-            memcpy((uint8_t*)&_telem.ext.param_entry.payload[idx],
-                    &spw.param->data[spw.param_chunk * CHUNK_SIZE], chunk_len);
+            const uint16_t offset = spw.param_chunk * CHUNK_SIZE;
+            const uint8_t chunk_len = MIN(CHUNK_SIZE, spw.param->length - offset);
+            memcpy((uint8_t*)&_telem.ext.param_entry.payload[idx], &spw.param->data[offset], chunk_len);
             idx += chunk_len;
         }
         _telem_size = sizeof(AP_CRSF_Telem::ParameterSettingsEntryHeader) + idx;
@@ -1628,7 +1621,7 @@ void AP_CRSF_Telem::calc_text_selection(AP_OSD_ParamSetting* param, uint8_t chun
     // chunk the output
     BufferChunker chunker(_telem.ext.param_entry.payload, CHUNK_SIZE, chunk);
 
-    chunker.put_byte(0);  // parent folder
+    chunker.put_byte(osd_param_folder());  // parent folder
     chunker.put_byte(ParameterType::TEXT_SELECTION);  // parameter type
 
     char name[17];
@@ -1706,7 +1699,8 @@ void AP_CRSF_Telem::process_param_write_frame(ParameterSettingsWriteFrame* write
     AP_OSD_ParamSetting* param = osd->get_setting((write_frame->param_num - (PARAMETER_MENU_ID + 1)) / AP_OSD_ParamScreen::NUM_PARAMS,
         (write_frame->param_num - (PARAMETER_MENU_ID + 1)) % AP_OSD_ParamScreen::NUM_PARAMS);
 
-    if (param == nullptr) {
+    // a slot whose parameter can't be found has nothing to write
+    if (param == nullptr || param->_param == nullptr) {
         return;
     }
 
@@ -1872,12 +1866,18 @@ bool AP_CRSF_Telem::send_write_response(uint8_t length, const char* data)
         memcpy((char*)spw.param->data, data, length);
         spw.param->length = length;
         break;
-    case ScriptedParameterEvents::PARAMETER_WRITE:
+    case ScriptedParameterEvents::PARAMETER_WRITE: {
+        // a COMMAND is answered with a settings entry, which has room for the reply after its parent folder
+        static constexpr uint8_t MAX_COMMAND_REPLY_LEN = sizeof(ParameterSettingsEntry::payload) - 1;
+        if (spw.param->is_command() && length > MAX_COMMAND_REPLY_LEN) {
+            return false;
+        }
         // For a WRITE response, Lua provides the data for the response packet.
         // This is stored in the payload field of the queued request.
         memcpy(spw.payload.payload, data, MIN(length, sizeof(spw.payload.payload)));
         spw.payload.payload_length = MIN(length, sizeof(spw.payload.payload));
         break;
+    }
     }
 
     // Update the object in the queue with the new data
@@ -1921,7 +1921,12 @@ AP_CRSF_Telem::ScriptedParameter* AP_CRSF_Telem::ScriptedMenu::find_parameter(ui
 // called from lua
 AP_CRSF_Telem::ScriptedParameter* AP_CRSF_Telem::ScriptedMenu::add_parameter(uint8_t length, const char* data)
 {
-    WITH_SEMAPHORE(AP::crsf_telem()->get_semaphore());
+    AP_CRSF_Telem* telem = AP::crsf_telem();
+    WITH_SEMAPHORE(telem->get_semaphore());
+
+    if (telem->scripted_ids_exhausted() || folder_full()) {
+        return nullptr;
+    }
 
     ScriptedParameter* new_params = (ScriptedParameter*)mem_realloc(params,
         sizeof(ScriptedParameter) * num_params,
@@ -1932,7 +1937,6 @@ AP_CRSF_Telem::ScriptedParameter* AP_CRSF_Telem::ScriptedMenu::add_parameter(uin
     num_params++;
     params = new_params;
     ScriptedParameter& param = params[num_params-1];
-    param.id = id + num_params;
     param.parent_id = id;
     param.length = length;
     if (length > 0) {
@@ -1945,9 +1949,18 @@ AP_CRSF_Telem::ScriptedParameter* AP_CRSF_Telem::ScriptedMenu::add_parameter(uin
 
         memcpy((char*)param.data, data, length);
     }
+    // taken only once nothing can fail, as a gap in the ids would stall a transmitter
+    param.id = telem->next_scripted_id++;
     debug("adding menu item %d", param.id);
 
     return &param;
+}
+
+// a menu's folder entry is its parent, type, name and NUL, a byte for each child and the 0xFF after
+// them, and has to fit in the payload of one settings entry
+bool AP_CRSF_Telem::ScriptedMenu::folder_full() const
+{
+    return num_params + strnlen(name, MAX_SCRIPTED_MENU_NAME_LEN) + 4U >= sizeof(ParameterSettingsEntry::payload);
 }
 
 AP_CRSF_Telem::ScriptedMenu* AP_CRSF_Telem::ScriptedMenu::find_menu(uint8_t param_num)
@@ -1994,11 +2007,16 @@ AP_CRSF_Telem::ScriptedMenu::~ScriptedMenu()
 // called from lua
 AP_CRSF_Telem::ScriptedMenu* AP_CRSF_Telem::ScriptedMenu::add_menu(const char* menu_name, uint8_t size, uint8_t parent_menu)
 {
-    WITH_SEMAPHORE(AP::crsf_telem()->get_semaphore());
+    AP_CRSF_Telem* telem = AP::crsf_telem();
+    WITH_SEMAPHORE(telem->get_semaphore());
 
     // find the menu to create
     ScriptedMenu* tail = this;
     for (; tail->next_menu != nullptr; tail = tail->next_menu) {
+    }
+
+    if (telem->scripted_ids_exhausted()) {
+        return nullptr;
     }
 
     ScriptedMenu* menu = NEW_NOTHROW ScriptedMenu(menu_name, size, parent_menu);
@@ -2006,14 +2024,18 @@ AP_CRSF_Telem::ScriptedMenu* AP_CRSF_Telem::ScriptedMenu::add_menu(const char* m
         return nullptr;
     }
 
-    menu->id = tail->id == 0 ? SCRIPTED_MENU_START_ID : tail->id + MAX_SCRIPTED_MENU_SIZE + 1;
-    tail->next_menu = menu;
-
-    // dummy parameter for a submenu
     if (parent_menu != 0) {
+        // a submenu takes the id of the dummy parameter linking it into its parent
         ScriptedParameter* param = add_parameter(0, nullptr);
-        param->id = menu->id;
+        if (param == nullptr) {
+            delete menu;
+            return nullptr;
+        }
+        menu->id = param->id;
+    } else {
+        menu->id = telem->next_scripted_id++;
     }
+    tail->next_menu = menu;
     return menu;
 }
 
@@ -2118,6 +2140,19 @@ AP_CRSF_Telem::ScriptedMenu* AP_CRSF_Telem::add_menu(const char* name)
 {
     WITH_SEMAPHORE(scr_sem);
 
+    // the root folder entry is its parent, type, "root" and NUL, the Parameters folder, a byte for
+    // each top level menu and the 0xFF after them, and has to fit in the payload of one settings entry
+    static constexpr uint8_t MAX_TOP_LEVEL_MENUS = sizeof(ParameterSettingsEntry::payload) - 9;
+    uint8_t top_level_menus = 0;
+    for (ScriptedMenu* m = scripted_menus.next_menu; m != nullptr; m = m->next_menu) {
+        if (m->parent_id == 0) {
+            top_level_menus++;
+        }
+    }
+    if (top_level_menus >= MAX_TOP_LEVEL_MENUS) {
+        return nullptr;
+    }
+
     // create a new menu
     ScriptedMenu* new_menu = scripted_menus.add_menu(name, 2, 0);
     debug("adding menu %d", new_menu->id);
@@ -2138,6 +2173,11 @@ void AP_CRSF_Telem::clear_menus()
         m = next;
     }
     scripted_menus.next_menu = nullptr;
+    next_scripted_id = SCRIPTED_MENU_START_ID;
+    // requests still queued point at the parameters just freed
+    inbound_params.clear();
+    outbound_params.clear();
+    ready_params.clear();
 }
 
 #ifdef CRSF_DEBUG

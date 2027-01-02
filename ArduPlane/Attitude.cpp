@@ -112,8 +112,8 @@ bool Plane::stick_mixing_enabled(void)
         }
     }
 
-    if (failsafe.rc_failsafe && g.fs_action_short == FS_ACTION_SHORT_FBWA) {
-        // don't do stick mixing in FBWA glide mode
+    // No stick mixing in glide mode
+    if (control_mode == &mode_glide) {
         return false;
     }
 
@@ -187,11 +187,13 @@ float Plane::stabilize_roll_get_roll_out()
  */
 void Plane::stabilize_pitch()
 {
-    int8_t force_elevator = takeoff_tail_hold();
-    if (force_elevator != 0) {
+    if (takeoff_tail_hold()) {
         // we are holding the tail down during takeoff. Just convert
         // from a percentage to a -4500..4500 centidegree angle
-        SRV_Channels::set_output_scaled(SRV_Channel::k_elevator, 45*force_elevator);
+        SRV_Channels::set_output_scaled(SRV_Channel::k_elevator, 45*g.takeoff_tdrag_elevator);
+
+        // the pitch controller is not being run, reset it
+        pitchController.reset();
         return;
     }
 
@@ -250,9 +252,11 @@ float Plane::stabilize_pitch_get_pitch_out()
        - flare switch high
        - throttle stick at zero thrust
        - in fixed wing non auto-throttle mode
+       - not in GLIDE mode, which sets its own pitch target
     */
     if (!quadplane_in_frwd_transition &&
         !control_mode->is_vtol_mode() &&
+        control_mode != &mode_glide &&
         !control_mode->does_auto_throttle() &&
         flare_mode == FlareMode::ENABLED_PITCH_TARGET &&
         throttle_at_zero()) {
@@ -445,7 +449,7 @@ void Plane::stabilize()
     if (control_mode == &mode_training ||
             control_mode == &mode_manual) {
         plane.control_mode->run();
-#if AP_SCRIPTING_ENABLED
+#if AP_EXTERNAL_BINDING_ENABLED
     } else if (nav_scripting_active()) {
         // scripting is in control of roll and pitch rates and throttle
         const float speed_scaler = get_speed_scaler();
@@ -703,7 +707,7 @@ void Plane::apply_load_factor_roll_limits(void)
         // no roll limits when inverted
         return;
     }
-#if HAL_QUADPLANE_ENABLED
+#if AP_PLANE_TAILSITTER_ENABLED
     if (quadplane.tailsitter.active()) {
         // no limits while hovering
         return;

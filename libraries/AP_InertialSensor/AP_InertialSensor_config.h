@@ -8,8 +8,31 @@
    than 1 then redundant sensors may be available
  */
 
+#ifndef INS_AUX_INSTANCES
+#define INS_AUX_INSTANCES 0
+#endif
+
+#ifndef INS_MAX_INSTANCES
+#define INS_MAX_INSTANCES (3+INS_AUX_INSTANCES)
+#endif
+
+#if INS_MAX_INSTANCES < 3 && INS_AUX_INSTANCES > 0
+#error "INS_AUX_INSTANCES must be zero if INS_MAX_INSTANCES is less than 3"
+#endif
+
+#if INS_MAX_INSTANCES > 3 && INS_AUX_INSTANCES == 0
+#error "INS_AUX_INSTANCES must be non-zero if INS_MAX_INSTANCES is greater than 3"
+#endif
+
+#define XYZ_AXIS_COUNT    3
+
 #ifndef AP_INERTIALSENSOR_ENABLED
 #define AP_INERTIALSENSOR_ENABLED 1
+#endif
+
+// number of INS_ENABLE_MASK bits reserved for INSTANCE probes, set by hwdef
+#ifndef HAL_INS_INSTANCE_MASK_BITS
+#define HAL_INS_INSTANCE_MASK_BITS 0
 #endif
 
 #ifndef HAL_INS_TEMPERATURE_CAL_ENABLE

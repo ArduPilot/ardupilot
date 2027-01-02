@@ -72,7 +72,7 @@
 #include <Filter/AP_Filter.h>
 #include <AP_Stats/AP_Stats.h>              // statistics library
 #include <AP_DDS/AP_DDS_config.h>
-#if AP_SCRIPTING_ENABLED
+#if AP_SCRIPTING_LUA_ENABLED
 #include <AP_Scripting/AP_Scripting.h>
 #endif
 
@@ -125,7 +125,7 @@ public:
     void loop() override final;
 
     // set_mode *must* set control_mode_reason
-    virtual bool set_mode(const uint8_t new_mode, const ModeReason reason) = 0;
+    virtual bool set_mode(const uint8_t new_mode, const ModeReason reason) WARN_IF_UNUSED = 0;
     virtual uint8_t get_mode() const = 0;
 
     ModeReason get_control_mode_reason() const {
@@ -182,15 +182,15 @@ public:
     // returns true if the vehicle has crashed
     virtual bool is_crashed() const;
 
-#if AP_SCRIPTING_ENABLED || AP_EXTERNAL_CONTROL_ENABLED
+#if AP_EXTERNAL_BINDING_ENABLED || AP_EXTERNAL_CONTROL_ENABLED
     // Method to takeoff for use by external control
     virtual bool start_takeoff(const float alt_m) { return false; }
     // Method to control vehicle position for use by external control
     virtual bool set_target_location(const Location& target_loc) { return false; }
     // Get target location for use by external control
     virtual bool get_target_location(Location& target_loc) { return false; }
-#endif // AP_SCRIPTING_ENABLED || AP_EXTERNAL_CONTROL_ENABLED
-#if AP_SCRIPTING_ENABLED
+#endif // AP_EXTERNAL_BINDING_ENABLED || AP_EXTERNAL_CONTROL_ENABLED
+#if AP_EXTERNAL_BINDING_ENABLED
     /*
       methods to control vehicle for use by scripting
     */
@@ -242,6 +242,14 @@ public:
     // It's up to the Lua script to ensure the provided location makes sense
     virtual bool set_crosstrack_start(const Location &new_start_location) { return false; }
 
+    // Allow scripting to temporarily disable horizontal crosstrack path-following
+    // (e.g. to fly a direct current-position-to-target line) without touching
+    // prev_WP_loc, which vertical glide-slope calculations also depend on.
+    // get_crosstrack_enabled() returns false (not supported) on vehicles that don't
+    // override it; enabled is only valid when this returns true.
+    virtual bool set_crosstrack_enabled(bool enabled) { return false; }
+    virtual bool get_crosstrack_enabled(bool &enabled) const { return false; }
+
     // control outputs enumeration
     enum class ControlOutput {
         Roll = 1,
@@ -265,7 +273,7 @@ public:
     };
     virtual custom_mode_state* register_custom_mode(const uint8_t number, const char* full_name, const char* short_name) { return nullptr; }
 
-#endif // AP_SCRIPTING_ENABLED
+#endif // AP_EXTERNAL_BINDING_ENABLED
 
     // returns true if vehicle is in the process of landing
     virtual bool is_landing() const { return false; }
@@ -273,12 +281,22 @@ public:
     // returns true if vehicle is in the process of taking off
     virtual bool is_taking_off() const { return false; }
 
-    // zeroing the RC outputs can prevent unwanted motor movement:
-    virtual bool should_zero_rc_outputs_on_reboot() const { return false; }
-
     // reboot the vehicle in an orderly manner, doing various cleanups
     // and flashing LEDs as appropriate
     void reboot(bool hold_in_bootloader);
+
+#if HAL_ENABLE_DFU_BOOT
+    // as reboot(), but into the MCU's ROM (DFU) bootloader
+    void reboot_to_rom_bootloader();
+#endif  // HAL_ENABLE_DFU_BOOT
+
+#if AP_POWEROFF_ENABLED
+    void poweroff_start();
+    void poweroff();
+
+    // true if a delayed power off has been started
+    bool poweroff_pending() const;
+#endif // AP_POWEROFF_ENABLED
 
     /*
       get the distance to next wp in meters
@@ -370,9 +388,9 @@ protected:
 
 #if HAL_LOGGING_ENABLED
     AP_Logger logger;
-    AP_Int32 bitmask_unused;
+    AP_UInt32 bitmask_unused;
     // method supplied by vehicle to provide log bitmask:
-    virtual const AP_Int32 &get_log_bitmask() { return bitmask_unused; }
+    virtual const AP_UInt32 &get_log_bitmask() { return bitmask_unused; }
     virtual const struct LogStructure *get_log_structures() const { return nullptr; }
     virtual uint8_t get_num_log_structures() const { return 0; }
 #endif
@@ -509,7 +527,7 @@ protected:
     AP_TemperatureSensor temperature_sensor;
 #endif
 
-#if AP_SCRIPTING_ENABLED
+#if AP_SCRIPTING_LUA_ENABLED
     AP_Scripting scripting;
 #endif
 
@@ -577,7 +595,7 @@ protected:
 #endif // AP_INERTIALSENSOR_HARMONICNOTCH_ENABLED
 
     // Bitmask of modes to disable from gcs
-    AP_Int32 flight_mode_GCS_block;
+    AP_UInt32 flight_mode_GCS_block;
 
 private:
 
@@ -589,6 +607,9 @@ private:
     // if there's been a watchdog reset, notify the world via a
     // statustext:
     void send_watchdog_reset_statustext();
+
+    // the cleanups done before any reboot
+    void prepare_for_reboot();
 
 #if AP_INERTIALSENSOR_HARMONICNOTCH_ENABLED
     // update the harmonic notch for throttle based notch
@@ -625,6 +646,12 @@ private:
     AP_Filters filters;
 #endif
 
+#if AP_POWEROFF_ENABLED
+    void poweroff_update();
+#if AP_POWEROFF_DELAY_MS
+    uint32_t _poweroff_start_ms;
+#endif // AP_POWEROFF_DELAY_MS
+#endif // AP_POWEROFF_ENABLED
 };
 
 namespace AP {

@@ -272,8 +272,10 @@ Util::FlashBootloader Util::flash_bootloader()
     // the end of the sector
     const int32_t space_available = hal.flash->getpagesize(0) - int32_t(fw_size);
     ExpandingString persistent_params {}, old_persistent_params {};
-    if (get_persistent_params(persistent_params) &&
-        space_available >= persistent_params.get_length() &&
+    // only store them if they fit in page 0 after the bootloader
+    const bool store_persistent_params = get_persistent_params(persistent_params) &&
+        space_available >= int32_t(persistent_params.get_length());
+    if (store_persistent_params &&
         (!load_persistent_params(old_persistent_params) ||
          strcmp(persistent_params.get_string(),
                 old_persistent_params.get_string()) != 0)) {
@@ -323,7 +325,7 @@ Util::FlashBootloader Util::flash_bootloader()
         }
         Debug("Flash OK\n");
 #if HAL_ENABLE_SAVE_PERSISTENT_PARAMS
-        if (persistent_params.get_length()) {
+        if (store_persistent_params && persistent_params.get_length()) {
             const uint32_t ofs = hal.flash->getpagesize(0) - persistent_params.get_length();
             hal.flash->write(addr+ofs, persistent_params.get_string(), persistent_params.get_length());
         }
@@ -350,8 +352,8 @@ bool Util::get_system_id(char buf[50])
 
     memcpy(serialid, (const void *)UDID_START, 12);
     // avoid board names greater than 23 chars (sizeof includes null char, so allow 24 bytes total)
-    static_assert(sizeof(CHIBIOS_SHORT_BOARD_NAME) <= 24, "CHIBIOS_SHORT_BOARD_NAME must be 23 characters or less");
-    strncpy(board_name, CHIBIOS_SHORT_BOARD_NAME, 23);
+    static_assert(sizeof(HAL_SHORT_BOARD_NAME) <= 24, "HAL_SHORT_BOARD_NAME must be 23 characters or less");
+    strncpy(board_name, HAL_SHORT_BOARD_NAME, 23);
     board_name[23] = 0;
 
     // this format is chosen to match the format used by HAL_PX4
@@ -386,7 +388,7 @@ __RAMFUNC__ void Util::thread_info(ExpandingString &str)
 #if HAL_ENABLE_THREAD_STATISTICS
     uint64_t cumulative_cycles = currcore->kernel_stats.m_crit_isr.cumulative;
     for (thread_t *tp = chRegFirstThread(); tp; tp = chRegNextThread(tp)) {
-        if (tp->stats.best > 0) { // not run
+        if (tp->stats.n > 0) { // has run since the last read
             cumulative_cycles += (uint64_t)tp->stats.cumulative;
         }
     }
@@ -423,7 +425,7 @@ __RAMFUNC__ void Util::thread_info(ExpandingString &str)
         }
 #if HAL_ENABLE_THREAD_STATISTICS
         time_measurement_t stats = tp->stats;
-        if (tp->stats.best > 0) { // not run
+        if (stats.n > 0) { // has run since the last read
             str.printf("%-13.13s PRI=%3u sp=%p STACK=%4u/%4u LOAD=%4.1f%%%s\n",
                         tp->name, unsigned(tp->realprio), tp->wabase,
                         unsigned(stack_free(tp->wabase)), unsigned(total_stack),
@@ -431,7 +433,7 @@ __RAMFUNC__ void Util::thread_info(ExpandingString &str)
                         // more than a loop slice is bad for everyone else, warn on
                         // more than a 200Hz slice so that only the worst offenders are identified
                         // also don't do this for the main or idle threads
-                        tp != chThdGetSelfX() && unsigned(RTC2US(STM32_HSECLK, stats.worst)) > 5000
+                        tp != chThdGetSelfX() && unsigned(RTC2US(HAL_EXPECTED_SYSCLOCK, stats.worst)) > 5000
                             && tp != get_main_thread() && tp->realprio != 1 ? "*" : "");
         } else {
             str.printf("%-13.13s PRI=%3u sp=%p STACK=%4u/%4u\n",
@@ -624,9 +626,9 @@ void Util::apply_persistent_params(void) const
                 bool new_acc_id = strncmp(pname, "INS", 3) == 0 &&
                     strcmp(pname+strlen(pname)-6, "ACC_ID") == 0;
                 if (legacy_acc_id || new_acc_id) {
-                    enum ap_var_type ptype;
-                    AP_Int32 *ap = (AP_Int32 *)AP_Param::find(pname, &ptype);
-                    if (ap && ptype == AP_PARAM_INT32) {
+                    AP_Param::FoundParamInfo found;
+                    if (AP_Param::find(pname, found) && found.var_type == AP_PARAM_INT32) {
+                        AP_Int32 *ap = (AP_Int32 *)found.param;
                         if (ap->get() != int32_t(value)) {
                             // the accelerometer ID has changed since
                             // this persistent data was saved. Stop
@@ -723,25 +725,25 @@ bool Util::get_random_vals(uint8_t* data, size_t size)
 #if HAL_USE_HW_RNG && defined(RNG)
     size_t true_random_vals = stm32_rand_generate_nonblocking(data, size);
     if (true_random_vals != size) {
-        if (!(true_random_vals % 2)) {
+        if ((size - true_random_vals) % sizeof(uint16_t)) {
             data[true_random_vals] = (uint8_t)(get_random16() & 0xFF);
             true_random_vals++;
         }
-        while(true_random_vals < size) {
-            uint16_t val = get_random16();
-            memcpy(&data[true_random_vals], &val, sizeof(uint16_t));
-            true_random_vals+=sizeof(uint16_t);
+        while (true_random_vals < size) {
+            const uint16_t val = get_random16();
+            memcpy(&data[true_random_vals], &val, sizeof(val));
+            true_random_vals += sizeof(val);
         }
     }
 #else
     size_t true_random_vals = 0;
-    while(true_random_vals < size) {
-        uint16_t val = get_random16();
-        memcpy(&data[true_random_vals], &val, sizeof(uint16_t));
-        true_random_vals+=sizeof(uint16_t);
+    while (size - true_random_vals >= sizeof(uint16_t)) {
+        const uint16_t val = get_random16();
+        memcpy(&data[true_random_vals], &val, sizeof(val));
+        true_random_vals += sizeof(val);
     }
-    if (size % 2) {
-        data[size-1] = get_random16() & 0xFF;
+    if (true_random_vals < size) {
+        data[true_random_vals] = get_random16() & 0xFF;
     }
 #endif
     return true;

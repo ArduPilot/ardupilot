@@ -89,6 +89,9 @@ SECTIONS
            positive isn't found by the bootloader (eg. ROMFS) */
         KEEP(*(.apsec_data));
         KEEP(*(.app_descriptor));
+        PROVIDE(__usb_debug_text_start = .);
+        *USB_Debug.cpp*.o(.text .text.*)
+        PROVIDE(__usb_debug_text_end = .);
         *(.text)
         *(.text.*)
         *(.rodata)
@@ -213,6 +216,8 @@ SECTIONS
     /* The crash log uses the unused part of a flash section.*/
     .crash_log (NOLOAD) :
     {
+        /* signed mixed-flash images append a 76-byte signature trailer */
+        . += 76;
         . = ALIGN(32);
         __crash_log_base__ = .;
         . = ORIGIN(flash) + LENGTH(flash);

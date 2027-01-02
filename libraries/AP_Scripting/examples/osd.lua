@@ -90,6 +90,10 @@ else
     gcs:send_text(6, "OSD script: using MAX7456 symbols")
 end
 
+-- AUTO mode number, indexed by firmware type (2:Copter, 3:Plane, 13:Heli)
+-- Other vehicles do not provide vehicle:get_target_location(), so always show home
+local MODE_AUTO = ({[2] = 3, [3] = 10, [13] = 3})[FWVersion:type()]
+
 ------------------------------------------------------------
 -- Helper function to get arrow character for a given angle
 -- angle_deg: direction in degrees (0 = North, 90 = East, etc)
@@ -124,8 +128,8 @@ local function get_bearing_deg(loc1, loc2)
     if not loc1 or not loc2 then
         return nil
     end
-    -- get_bearing returns centidegrees
-    return loc1:get_bearing(loc2) * 0.01
+    -- get_bearing returns radians
+    return math.deg(loc1:get_bearing(loc2))
 end
 
 ------------------------------------------------------------
@@ -158,13 +162,11 @@ local function update()
 
     -- Get current vehicle location and heading
     local current_loc = ahrs:get_location()
-    local heading_deg = ahrs:get_yaw_rad() * 57.2958  -- radians to degrees
+    local heading_deg = math.deg(ahrs:get_yaw_rad())
 
     -- Only show waypoint info if we have a mission loaded and are in AUTO mode
     local dominated_by_vehicle_mode = function()
-        local mode = vehicle:get_mode()
-        -- AUTO mode is typically 3 for copter, check if navigating
-        return mode == 3  -- AUTO
+        return vehicle:get_mode() == MODE_AUTO
     end
 
     local has_mission = mission and mission:num_commands() > 1

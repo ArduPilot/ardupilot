@@ -70,6 +70,7 @@ public:
 #if MODE_AUTOLAND_ENABLED
         AUTOLAND      = 26,
 #endif
+        GLIDE = 27,
 
     // Mode number 30 reserved for "offboard" for external/lua control.
     };
@@ -150,8 +151,8 @@ public:
     // true if is landing 
     virtual bool is_landing() const { return false; }
 
-    // true if is taking 
-    virtual bool is_taking_off() const;
+    // true if in a fixed wing takeoff
+    virtual bool is_fixedwing_takeoff() const;
 
     // true if throttle min/max limits should be applied
     virtual bool use_throttle_limits() const;
@@ -298,6 +299,9 @@ public:
     // does this mode support fixed wing systemid?
     bool supports_fw_systemid() const override { return true; }
 #endif
+
+    // true if throttle min/max limits should be applied
+    bool use_throttle_limits() const override;
 
 protected:
 
@@ -463,6 +467,8 @@ public:
 protected:
 
     bool _enter() override;
+
+    virtual bool loiter_alt_control_enabled() const;
 };
 
 #if HAL_QUADPLANE_ENABLED
@@ -481,6 +487,8 @@ protected:
     bool _enter() override;
 
     void navigate() override;
+
+    bool loiter_alt_control_enabled() const override { return false; }
 
 private:
     void switch_qland();
@@ -633,6 +641,21 @@ public:
     // true if mode allows landing direction to be set on first takeoff after arm in this mode 
     bool allows_autoland_direction_capture() const override { return true; }
 #endif
+
+    // true if in FBWA taildragger takeoff mode
+    bool is_fixedwing_takeoff() const override { return tdrag_takeoff_mode; }
+
+    // set the position of the FBWA taildragger takeoff switch
+    void set_tdrag_switch(bool high);
+
+protected:
+
+    void _exit() override;
+
+private:
+
+    // in FBWA taildragger takeoff mode
+    bool tdrag_takeoff_mode;
 
 };
 
@@ -1002,6 +1025,8 @@ public:
 
     void navigate() override;
 
+    void update_target_altitude() override;
+
     bool allows_throttle_nudging() const override { return true; }
 
     bool does_auto_navigation() const override { return true; }
@@ -1024,7 +1049,7 @@ public:
     AP_Int16 final_wp_alt;
     AP_Int16 final_wp_dist;
     AP_Int16 landing_dir_off;
-    AP_Int8  options;
+    AP_UInt8 options;
     AP_Int16 terrain_alt_min;
 
     // Bitfields of AUTOLAND_OPTIONS
@@ -1087,3 +1112,24 @@ protected:
 };
 
 #endif
+
+// Glide mode that maintains 0 roll, STAB_PITCH_DOWN pitch and zero throttle.
+// There is no pilot input.
+// This is a failsafe mode.
+class ModeGlide : public Mode
+{
+public:
+
+    Number mode_number() const override { return Number::GLIDE; }
+    const char *name() const override { return "Glide"; }
+    const char *name4() const override { return "GLID"; }
+
+    // methods that affect movement of the vehicle in this mode
+    void update() override;
+
+    void run() override;
+
+    // true if throttle min/max limits should be applied
+    bool use_throttle_limits() const override;
+
+};

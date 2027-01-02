@@ -227,8 +227,9 @@ MAV_RESULT GCS_MAVLINK_Blimp::handle_command_int_do_reposition(const mavlink_com
     }
 
     Location request_location {};
-    if (!location_from_command_t(packet, request_location)) {
-        return MAV_RESULT_DENIED;
+    const MAV_RESULT loc_result = location_from_command_int(packet, request_location);
+    if (loc_result != MAV_RESULT_ACCEPTED) {
+        return loc_result;
     }
 
     if (request_location.sanitize(blimp.current_loc)) {
@@ -250,17 +251,6 @@ MAV_RESULT GCS_MAVLINK_Blimp::handle_command_int_packet(const mavlink_command_in
         return GCS_MAVLINK::handle_command_int_packet(packet, msg);
     }
 }
-
-#if AP_MAVLINK_COMMAND_LONG_ENABLED
-bool GCS_MAVLINK_Blimp::mav_frame_for_command_long(MAV_FRAME &frame, MAV_CMD packet_command) const
-{
-    if (packet_command == MAV_CMD_NAV_TAKEOFF) {
-        frame = MAV_FRAME_GLOBAL_RELATIVE_ALT;
-        return true;
-    }
-    return GCS_MAVLINK::mav_frame_for_command_long(frame, packet_command);
-}
-#endif
 
 void GCS_MAVLINK_Blimp::handle_message(const mavlink_message_t &msg)
 {
@@ -294,7 +284,10 @@ float GCS_MAVLINK_Blimp::vfr_hud_alt() const
 
 uint64_t GCS_MAVLINK_Blimp::capabilities() const
 {
-    return (MAV_PROTOCOL_CAPABILITY_MISSION_FLOAT |
+    return (
+#if AP_MAVLINK_MSG_MISSION_ITEM_ENABLED
+            MAV_PROTOCOL_CAPABILITY_MISSION_FLOAT |
+#endif  // AP_MAVLINK_MSG_MISSION_ITEM_ENABLED
             MAV_PROTOCOL_CAPABILITY_MISSION_INT |
             MAV_PROTOCOL_CAPABILITY_COMMAND_INT |
             MAV_PROTOCOL_CAPABILITY_SET_POSITION_TARGET_LOCAL_NED |

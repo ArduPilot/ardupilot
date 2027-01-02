@@ -88,7 +88,9 @@ STORAGE_FLASH_PAGE 14
 define HAL_STORAGE_SIZE 32768
 
 # default to all pins low to avoid ESD issues
-DEFAULTGPIO OUTPUT LOW PULLDOWN
+# disabled as it has no effect after the MCU line. Moving it before MCU would
+# change the state of all unlisted pins, so must be tested on hardware
+#DEFAULTGPIO OUTPUT LOW PULLDOWN
 
 # ST Zio connector configuration (CN7, CN8, CN9, CN10)
 # These connectors provide Arduino Uno V3 compatibility

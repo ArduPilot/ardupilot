@@ -42,6 +42,17 @@ const AP_Param::GroupInfo AP_ESC_Telem::var_info[] = {
     // @User: Standard
     AP_GROUPINFO("_MAV_OFS", 1, AP_ESC_Telem, mavlink_offset, 0),
     
+#if HAL_LOGGING_ENABLED
+    // @Param: _LOG_RATE
+    // @DisplayName: ESC Telemetry logging rate
+    // @Description: Rate at which ESC telemetry is written to the onboard log as ESC, ESCX and EDT2 messages. An ESC is only logged when it has new data. The telemetry is checked at least 100 times a second, or every main loop when SCHED_LOOP_RATE is lower than 100, in which case the most it can log is SCHED_LOOP_RATE. Lower values reduce the log size. 0 disables ESC telemetry logging.
+    // @Units: Hz
+    // @Range: 0 100
+    // @Increment: 1
+    // @User: Advanced
+    AP_GROUPINFO("_LOG_RATE", 2, AP_ESC_Telem, log_rate_hz, 100),
+#endif
+
     AP_GROUPEND
 };
 
@@ -80,13 +91,17 @@ float AP_ESC_Telem::get_average_motor_rpm(uint32_t servo_channel_mask) const
     return rpm_avg;
 }
 
-// return all the motor frequencies in Hz for dynamic filtering
-uint8_t AP_ESC_Telem::get_motor_frequencies_hz(uint8_t nfreqs, float* freqs) const
+// return motor frequencies selected in mask in Hz for dynamic filtering
+uint8_t AP_ESC_Telem::get_motor_frequencies_hz(uint8_t nfreqs, float* freqs, uint32_t servo_channel_mask) const
 {
     uint8_t valid_escs = 0;
 
     // average the rpm of each motor as reported by BLHeli and convert to Hz
     for (uint8_t i = 0; i < ESC_TELEM_MAX_ESCS && valid_escs < nfreqs; i++) {
+        if (!BIT_IS_SET(servo_channel_mask, i)) {
+            // Skip ESCs not enabled in mask
+            continue;
+        }
         float rpm;
         if (get_rpm(i, rpm)) {
             freqs[valid_escs++] = rpm * (1.0f / 60.0f);
@@ -198,7 +213,7 @@ bool AP_ESC_Telem::get_rpm(uint8_t esc_index, float& rpm) const
         const float slew = MIN(1.0f, (now - rpmdata.last_update_us) * rpmdata.update_rate_hz * (1.0f / 1e6f));
         rpm = (rpmdata.prev_rpm + (rpmdata.rpm - rpmdata.prev_rpm) * slew);
 
-#if AP_SCRIPTING_ENABLED
+#if AP_EXTERNAL_BINDING_ENABLED
         if ((1U<<esc_index) & rpm_scale_mask) {
             rpm *= rpm_scale_factor[esc_index];
         }
@@ -668,17 +683,18 @@ uint16_t AP_ESC_Telem::merge_edt2_stress(uint16_t old_stress, uint16_t new_stres
 
 #endif // AP_EXTENDED_DSHOT_TELEM_V2_ENABLED
 
-void AP_ESC_Telem::update()
+void AP_ESC_Telem::write_log()
 {
 #if HAL_LOGGING_ENABLED
     AP_Logger *logger = AP_Logger::get_singleton();
+    const bool logging_enabled = logger != nullptr && logger->logging_enabled();
     const uint64_t now_us64 = AP_HAL::micros64();
 
     for (uint8_t i = 0; i < ESC_TELEM_MAX_ESCS; i++) {
         const volatile AP_ESC_Telem_Backend::RpmData &rpmdata = _rpm_data[i];
         volatile AP_ESC_Telem_Backend::TelemetryData &telemdata = _telem_data[i];
         // Push received telemetry data into the logging system
-        if (logger && logger->logging_enabled()) {
+        if (logging_enabled) {
             if (telemdata.last_update_ms != _last_telem_log_ms[i]
                 || rpmdata.last_update_us != _last_rpm_log_us[i]) {
 
@@ -728,25 +744,16 @@ void AP_ESC_Telem::update()
                          AP_ESC_Telem_Backend::TelemetryType::FLAGS |
                          AP_ESC_Telem_Backend::TelemetryType::POWER_PERCENTAGE);
                 if (has_ext_data) {
-                    // @LoggerMessage: ESCX
-                    // @Description: ESC extended telemetry data
-                    // @Field: TimeUS: Time since system startup
-                    // @Field: Instance: starts from 0
-                    // @Field: inpct: input duty cycle in percent
-                    // @Field: outpct: output duty cycle in percent
-                    // @Field: flags: manufacturer-specific status flags
-                    // @Field: Pwr: Power percentage
-                    AP::logger().WriteStreaming("ESCX",
-                                                "TimeUS,Instance,inpct,outpct,flags,Pwr",
-                                                "s"     "#"      "%"   "%"    "-"   "%",
-                                                "F"     "-"      "-"   "-"    "-"   "-",
-                                                "Q"     "B"      "B"   "B"    "I"   "B",
-                                                AP_HAL::micros64(),
-                                                i,
-                                                telemdata.input_duty,
-                                                telemdata.output_duty,
-                                                telemdata.flags,
-                                                telemdata.power_percentage);
+                    const struct log_EscX pkt_escx{
+                        LOG_PACKET_HEADER_INIT(uint8_t(LOG_ESCX_MSG)),
+                        time_us          : now_us64,
+                        instance         : i,
+                        input_duty       : telemdata.input_duty,
+                        output_duty      : telemdata.output_duty,
+                        flags            : telemdata.flags,
+                        power_percentage : telemdata.power_percentage,
+                    };
+                    AP::logger().WriteBlock(&pkt_escx, sizeof(pkt_escx));
                 }
 #endif //AP_EXTENDED_ESC_TELEM_ENABLED
 
@@ -798,19 +805,36 @@ void AP_ESC_Telem::update()
         }
     }
 #endif  // HAL_LOGGING_ENABLED
+}
+
+void AP_ESC_Telem::update()
+{
+#if HAL_LOGGING_ENABLED
+    if (log_rate_hz > 0) {
+        const uint32_t interval_us = 1000000U / uint32_t(log_rate_hz.get());
+        const uint32_t elapsed_us = AP_HAL::micros() - _last_log_us;
+        if (elapsed_us >= interval_us) {
+            // step by the interval and stay at most one behind, so scheduling jitter does not lower the rate
+            _last_log_us += (elapsed_us < 2 * interval_us) ? interval_us : elapsed_us - interval_us;
+            write_log();
+        }
+    }
+#endif
 
     for (uint8_t i = 0; i < ESC_TELEM_MAX_ESCS; i++) {
         // copy the last_updated_us timestamp to avoid any race issues
         const uint32_t last_updated_us = _rpm_data[i].last_update_us;
-        const uint32_t now_us = AP_HAL::micros();
-        // Invalidate RPM data if not received for too long
-        if (AP_HAL::timeout_expired(last_updated_us, now_us, ESC_RPM_DATA_TIMEOUT_US)) {
+        // Invalidate RPM data if not received for too long.  Only
+        // valid data can time out, which saves reading the clock for
+        // the many ESC slots which never report
+        if (_rpm_data[i].data_valid &&
+            AP_HAL::timeout_expired(last_updated_us, AP_HAL::micros(), ESC_RPM_DATA_TIMEOUT_US)) {
             _rpm_data[i].data_valid = false;
         }
         const uint32_t last_telem_data_ms = _telem_data[i].last_update_ms;
-        const uint32_t now_ms = AP_HAL::millis();
         // Invalidate telemetry data if not received for too long
-        if (AP_HAL::timeout_expired(last_telem_data_ms, now_ms, ESC_TELEM_DATA_TIMEOUT_MS)) {
+        if (_telem_data[i].any_data_valid &&
+            AP_HAL::timeout_expired(last_telem_data_ms, AP_HAL::millis(), ESC_TELEM_DATA_TIMEOUT_MS)) {
             _telem_data[i].any_data_valid = false;
         }
     }
@@ -841,7 +865,7 @@ bool AP_ESC_Telem::was_rpm_data_ever_reported(const volatile AP_ESC_Telem_Backen
     return instance.last_update_us > 0;
 }
 
-#if AP_SCRIPTING_ENABLED
+#if AP_EXTERNAL_BINDING_ENABLED
 /*
   set RPM scale factor from script
 */

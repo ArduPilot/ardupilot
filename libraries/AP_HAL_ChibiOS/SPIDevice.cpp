@@ -254,7 +254,10 @@ bool SPIDevice::clock_pulse(uint32_t n)
     if (!cs_forced) {
         //special mode to init sdcard without cs asserted
         bus.semaphore.take_blocking();
-        acquire_bus(true, true);
+        if (!acquire_bus(true, true)) {
+            bus.semaphore.give();
+            return false;
+        }
         osalSysLock();
         spiStartIgnoreI(spi_devices[device_desc.bus].driver, n);
         msg = osalThreadSuspendTimeoutS(&spi_devices[device_desc.bus].driver->thread, TIME_US2I(timeout_us));
@@ -390,7 +393,7 @@ void SPIBus::stop_peripheral(void)
         // Clock polarity is 1, so we need to set the clock line high before spi reset
         palSetLine(sbus.sck_line);
     }
-    palSetLineMode(sbus.sck_line, PAL_MODE_OUTPUT_PUSHPULL);
+    stm32_set_line_mode(sbus.sck_line, PAL_MODE_OUTPUT_PUSHPULL);
 #endif
     spiStop(sbus.driver);
     spi_started = false;
@@ -409,7 +412,7 @@ void SPIBus::start_peripheral(void)
     spiStart(spi_devices[bus].driver, &spicfg);
 #if HAL_SPI_SCK_SAVE_RESTORE
     // restore sck pin mode from stop_peripheral()
-    palSetLineMode(spi_devices[bus].sck_line, sck_mode);
+    stm32_set_line_mode(spi_devices[bus].sck_line, sck_mode);
 #endif
     spi_started = true;
 }

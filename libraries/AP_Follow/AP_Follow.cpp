@@ -83,7 +83,7 @@ const AP_Param::GroupInfo AP_Follow::var_info[] = {
     // @Param: _SYSID
     // @DisplayName: Follow target's mavlink system id
     // @Description: Follow target's mavlink system id. Zero means no target has been selected and following is inactive.
-    // @Range: 0 255
+    // @Range: 0 4294967295
     // @User: Standard
     AP_GROUPINFO("_SYSID", 3, AP_Follow, _sysid, 0),
 
@@ -228,6 +228,15 @@ AP_Follow::AP_Follow() :
     AP_Param::setup_object_defaults(this, var_info);
 }
 
+// convert parameters. Must be called before anything reads FOLL_SYSID,
+// which includes mode entry at startup, so this is done from the vehicle's
+// load_parameters() rather than lazily on first use
+void AP_Follow::convert_params()
+{
+    // PARAMETER_CONVERSION - Added: Jul-2026 for ArduPilot-4.8 - 32 bit sysids
+    _sysid.convert_parameter_width(AP_PARAM_INT16);
+}
+
 
 //==============================================================================
 // Target Estimation Update Functions
@@ -260,8 +269,9 @@ void AP_Follow::update_estimates()
     const float dt = (now - _last_location_update_ms) * 0.001f;
 
     // project target's position and velocity forward using simple kinematics
-    Vector3f delta_pos_m = _target_vel_ned_ms * dt + _target_accel_ned_mss * 0.5f * sq(dt);
-    Vector3f delta_vel_ms = _target_accel_ned_mss * dt;
+    Vector3f delta_pos_m;
+    Vector3f delta_vel_ms;
+    project_target(dt, delta_pos_m, delta_vel_ms);
     float delta_heading_rad = radians(_target_heading_rate_degs) * dt;
 
     // calculate time since last estimation update
@@ -452,6 +462,14 @@ bool AP_Follow::get_target_location_and_velocity(Location &loc, Vector3f &vel_ne
 // Retrieves the target's estimated global location including configured offsets, and estimated velocity,  for LUA bindings.
 bool AP_Follow::get_target_location_and_velocity_ofs(Location &loc, Vector3f &vel_ned)
 {
+    Vector3f accel_ned_mss;
+    return get_target_location_vel_accel_ofs(loc, vel_ned, accel_ned_mss);
+}
+
+// Retrieves the target's estimated global location including configured offsets, in the
+// FOLL_ALT_TYPE frame, with the matching estimated velocity and acceleration.
+bool AP_Follow::get_target_location_vel_accel_ofs(Location &loc, Vector3f &vel_ned_ms, Vector3f &accel_ned_mss)
+{
     WITH_SEMAPHORE(_follow_sem);
 
     if (!have_target()) {
@@ -461,7 +479,8 @@ bool AP_Follow::get_target_location_and_velocity_ofs(Location &loc, Vector3f &ve
         return false;
     }
 
-    vel_ned = _ofs_estimate_vel_ned_ms;
+    vel_ned_ms = _ofs_estimate_vel_ned_ms;
+    accel_ned_mss = _ofs_estimate_accel_ned_mss;
 
     // give the caller the frame FOLL_ALT_TYPE asks for
     return loc.change_alt_frame(_alt_type);
@@ -583,8 +602,8 @@ bool AP_Follow::should_handle_message(const mavlink_message_t &msg) const
         return false;
     }
 
-    // skip message if not from our target.  a _sysid of zero means no target
-    // has been selected, so no message is ever accepted
+    // skip message if not from our target.  a zero _sysid means no
+    // target has been selected, so no message is ever accepted
     if (msg.sysid != _sysid) {
         return false;
     }
@@ -605,9 +624,16 @@ bool AP_Follow::estimate_error_too_large() const
     const float vel_thresh_horiz_ms = calc_max_velocity_change(_accel_max_ne_mss.get(), _jerk_max_ne_msss.get(), timeout_sec);
     const float vel_thresh_vert_ms  = calc_max_velocity_change(_accel_max_d_mss.get(), _jerk_max_d_msss.get(), timeout_sec);
 
+    // project the sample to the estimate's time so timestamp jitter doesn't reset a healthy estimate,
+    // signed because the jitter-corrected sample time can be slightly later than the last estimate
+    const float dt = int32_t(_last_estimation_update_ms - _last_location_update_ms) * 0.001f;
+    Vector3f delta_pos_m;
+    Vector3f delta_vel_ms;
+    project_target(dt, delta_pos_m, delta_vel_ms);
+
     // Calculate current position and velocity errors
-    const Vector3f pos_error = _estimate_pos_ned_m.tofloat() - _target_pos_ned_m.tofloat();
-    const Vector3f vel_error = _estimate_vel_ned_ms - _target_vel_ned_ms;
+    const Vector3f pos_error = _estimate_pos_ned_m.tofloat() - (_target_pos_ned_m.tofloat() + delta_pos_m);
+    const Vector3f vel_error = _estimate_vel_ned_ms - (_target_vel_ned_ms + delta_vel_ms);
 
     const Vector2f pos_error_xy = pos_error.xy();
     const float pos_error_z = pos_error.z;
@@ -621,6 +647,13 @@ bool AP_Follow::estimate_error_too_large() const
     const bool vel_vert_bad = fabsf(vel_error_z) > vel_thresh_vert_ms;
 
     return pos_horiz_bad || vel_horiz_bad || pos_vert_bad || vel_vert_bad;
+}
+
+// Projects the last received target position and velocity forward by dt seconds at constant acceleration.
+void AP_Follow::project_target(float dt, Vector3f &delta_pos_m, Vector3f &delta_vel_ms) const
+{
+    delta_pos_m = _target_vel_ned_ms * dt + _target_accel_ned_mss * 0.5f * sq(dt);
+    delta_vel_ms = _target_accel_ned_mss * dt;
 }
 
 // Calculates max velocity change under trapezoidal or triangular acceleration profile (jerk-limited).
@@ -971,12 +1004,13 @@ bool AP_Follow::have_target_data(void) const
     }
 
     // no target system has been configured
-    if (_sysid == 0) {
+    const uint32_t target_sysid = _sysid;
+    if (target_sysid == 0) {
         return false;
     }
 
     // we have not yet accepted an update from the configured system
-    if (_sysid_of_data != _sysid) {
+    if (_sysid_of_data != target_sysid) {
         return false;
     }
 

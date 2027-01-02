@@ -21,7 +21,7 @@
  *
  */
 
-#include <AP_InertialSensor/AP_InertialSensor.h>
+#include <AP_InertialSensor/AP_InertialSensor_config.h>
 #include "AP_AHRS_config.h"
 
 #if AP_AHRS_DCM_ENABLED
@@ -91,6 +91,10 @@ public:
 
 private:
 
+    // DCM maintains _last_airspeed_TAS in its drift correction; use it
+    // directly rather than recomputing from the published velocity:
+    bool synthetic_airspeed_EAS(const Estimates &results, float &airspeed_ret, AirspeedEstimateType &type) override;
+
     // Get a derivative of the vertical position in m/s which is kinematically consistent with the vertical position is required by some control loops.
     // This is different to the vertical velocity from the EKF which is not always consistent with the vertical position due to the various errors that are being corrected for.
     bool get_vert_pos_rate_D(float &velocity) const;
@@ -139,26 +143,6 @@ private:
 
     // update our wind estimate from the latest GPS velocity and attitude:
     void estimate_wind(void);
-
-    // returns true if DCM should consume airspeed data
-    static bool airspeed_sensor_enabled(void) {
-    #if AP_AIRSPEED_ENABLED
-        const AP_Airspeed *_airspeed = AP::airspeed();
-        return _airspeed != nullptr && _airspeed->use() && _airspeed->healthy();
-    #else
-        return false;
-    #endif
-    }
-
-    // returns true if DCM should consume airspeed data
-    static bool airspeed_sensor_enabled(uint8_t airspeed_index) {
-    #if AP_AIRSPEED_ENABLED
-        const AP_Airspeed *_airspeed = AP::airspeed();
-        return _airspeed != nullptr && _airspeed->use(airspeed_index) && _airspeed->healthy(airspeed_index);
-    #else
-        return false;
-    #endif
-    }
 
     // primary representation of attitude of board used for all inertial calculations
     Matrix3f _dcm_matrix;

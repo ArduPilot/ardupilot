@@ -26,6 +26,7 @@ import errno
 import json
 import os
 import secrets
+import select
 import shutil
 import signal
 import socket
@@ -48,6 +49,10 @@ import fat_image
 import gen_board
 import renode_data
 
+from process_utils import arm_parent_death_signal
+
+EXT_FLASH_BASE = gen_board.EXT_FLASH_BASE
+SHF_ALLOC = 0x2
 IOMCU_FLASH_BASE = 0x08000000
 IOMCU_FLASH_SIZE = 64 * 1024
 IOMCU_APP_OFFSET = 4 * 1024
@@ -427,7 +432,7 @@ def firmware_format(source):
              '(expected APJ, BIN, HEX, or ELF)' % source)
 
 
-def _decode_apj(source, maximum_size, expected_board_id):
+def _read_apj(source, expected_board_id):
     try:
         descriptor = json.loads(source.read_text())
         if not isinstance(descriptor, dict):
@@ -439,14 +444,22 @@ def _decode_apj(source, maximum_size, expected_board_id):
             raise ValueError(
                 'APJ board ID %u does not match target board ID %u' %
                 (board_id, expected_board_id))
-        compressed = base64.b64decode(descriptor['image'], validate=True)
+        return descriptor
+    except (KeyError, OSError, TypeError, ValueError,
+            binascii.Error, zlib.error) as error:
+        sys.exit('failed to decode firmware %s: %s' % (source, error))
+
+
+def _decode_apj_field(source, descriptor, field, size_field, maximum_size):
+    try:
+        compressed = base64.b64decode(descriptor[field], validate=True)
         decompressor = zlib.decompressobj()
         firmware = decompressor.decompress(compressed, maximum_size + 1)
         if len(firmware) > maximum_size or not decompressor.eof:
             raise ValueError('expanded APJ image exceeds target flash')
         if decompressor.unused_data:
             raise ValueError('APJ image has trailing compressed data')
-        image_size = int(descriptor['image_size'])
+        image_size = int(descriptor[size_field])
         if image_size != len(firmware):
             raise ValueError(
                 'APJ image_size is %u but image contains %u bytes' %
@@ -455,6 +468,40 @@ def _decode_apj(source, maximum_size, expected_board_id):
     except (KeyError, OSError, TypeError, ValueError,
             binascii.Error, zlib.error) as error:
         sys.exit('failed to decode firmware %s: %s' % (source, error))
+
+
+def _decode_apj(source, maximum_size, expected_board_id):
+    descriptor = _read_apj(source, expected_board_id)
+    return _decode_apj_field(
+        source, descriptor, 'image', 'image_size', maximum_size)
+
+
+def make_apj_external_binary(source, destination, maximum_size,
+                             expected_board_id=None):
+    '''Decode an APJ external-flash image, returning None when absent.'''
+    descriptor = _read_apj(Path(source), expected_board_id)
+    if 'extf_image' not in descriptor:
+        return None
+    firmware = _decode_apj_field(
+        source, descriptor, 'extf_image', 'extf_image_size', maximum_size)
+    Path(destination).write_bytes(firmware)
+    return Path(destination)
+
+
+def elf_sections_from(path, address):
+    '''Names of the allocated ELF sections at or above address.'''
+    data = Path(path).read_bytes()
+    shoff, = struct.unpack_from('<I', data, 0x20)
+    shentsize, shnum, shstrndx = struct.unpack_from('<HHH', data, 0x2E)
+    sections = [struct.unpack_from('<IIIII', data, shoff + i * shentsize)
+                for i in range(shnum)]
+    names = sections[shstrndx][4]
+    found = []
+    for name, _type, flags, addr, _offset in sections:
+        if flags & SHF_ALLOC and addr >= address:
+            end = data.index(b'\0', names + name)
+            found.append(data[names + name:end].decode())
+    return found
 
 
 def make_firmware_binary(source, destination, app_base=None, flash_size=None,
@@ -503,10 +550,13 @@ def make_firmware_binary(source, destination, app_base=None, flash_size=None,
     objcopy = shutil.which('arm-none-eabi-objcopy') or shutil.which('objcopy')
     if objcopy is None:
         sys.exit('objcopy is required to make the Renode flash overlay')
+    # external flash sections are loaded from the ELF into their own memory
+    removed = ['--remove-section=%s' % name
+               for name in elf_sections_from(source, EXT_FLASH_BASE)]
     try:
         subprocess.check_call(
-            [objcopy, '-O', 'binary', '--gap-fill=0xff',
-             str(source), str(destination)],
+            [objcopy, '-O', 'binary', '--gap-fill=0xff'] + removed +
+            [str(source), str(destination)],
             stderr=subprocess.STDOUT,
         )
     except (OSError, subprocess.CalledProcessError) as error:
@@ -625,7 +675,7 @@ def renode_cpu_threads(root_pid):
     return threads
 
 
-def stop_renode_process(process):
+def stop_renode_process(process, timeout=5):
     if process.poll() is not None:
         return
     if os.name == 'posix':
@@ -633,7 +683,7 @@ def stop_renode_process(process):
     else:
         process.terminate()
     try:
-        process.wait(timeout=5)
+        process.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
         if os.name == 'posix':
             os.killpg(process.pid, signal.SIGKILL)
@@ -642,33 +692,120 @@ def stop_renode_process(process):
         process.wait()
 
 
-def run_renode(cmd, env, cpusel):
-    '''Run Renode, optionally pinning only its emulated CPU thread.'''
-    process = subprocess.Popen(
-        cmd, env=env, start_new_session=(os.name == 'posix'))
-    pinned = set()
+# Renode stops a failed -e command list but keeps running, so a model that
+# fails to compile would leave a silent, idle emulator. Run the setup
+# commands from the monitor's Python and exit with this code on the first
+# failure instead.
+STARTUP_FAILED = 3
+
+STARTUP_SCRIPT = '''import System
+from Antmicro.Renode.UserInterface import CommandInteractionEater
+commands = [%s]
+interaction = monitor.Interaction
+for command in commands:
+    # nested scripts report errors through monitor.Interaction
+    eater = CommandInteractionEater()
+    monitor.Interaction = eater
     try:
-        if cpusel is None:
-            return process.wait()
+        ok = monitor.Parse(command, eater)
+    finally:
+        monitor.Interaction = interaction
+    output = eater.GetContents()
+    for character in output or '':
+        interaction.Write(character)
+    if not ok:
+        System.Console.Error.WriteLine(
+            'Renode startup command failed: %%s\\n%%s' %% (command, eater.GetError()))
+        System.Console.Error.Flush()
+        System.Environment.Exit(%u)
+'''
+
+
+def make_startup_script(path, commands):
+    '''Write a monitor Python script that runs commands and exits on failure.'''
+    # IronPython 2 reads the script as ASCII
+    literals = ', '.join('u' + ascii(command) for command in commands)
+    path.write_text(STARTUP_SCRIPT % (literals, STARTUP_FAILED))
+    return path
+
+
+def output_pipe_disconnected(streams=(sys.stdout, sys.stderr)):
+    '''Return true when a captured output pipe no longer has a reader.'''
+    if not hasattr(select, 'poll'):
+        return False
+    poller = select.poll()
+    registered = False
+    for stream in streams:
+        try:
+            fd = stream.fileno()
+            mode = os.fstat(fd).st_mode
+        except (AttributeError, OSError, ValueError):
+            continue
+        if not stat.S_ISFIFO(mode):
+            continue
+        poller.register(fd, select.POLLERR | select.POLLHUP | select.POLLNVAL)
+        registered = True
+    if not registered:
+        return False
+    failure = select.POLLERR | select.POLLHUP | select.POLLNVAL
+    return any(events & failure for _fd, events in poller.poll(0))
+
+
+def run_renode(cmd, env, cpusel, launcher_pid):
+    '''Run Renode, optionally pinning only its emulated CPU thread.'''
+    process = None
+    # a signal while Popen runs is deferred so the child is always reaped
+    launching = True
+    pending = []
+    if os.name == 'posix':
+        # Renode runs in its own session, so stop it if we are terminated
+        def terminate(signum, frame):
+            if launching:
+                pending.append(signum)
+                return
+            raise SystemExit(128 + signum)
+        signal.signal(signal.SIGTERM, terminate)
+        signal.signal(signal.SIGHUP, terminate)
+    pinned = set()
+    # keep our banner ahead of Renode's output when redirected
+    sys.stdout.flush()
+    try:
+        run_pid = os.getpid()
+        process = subprocess.Popen(
+            cmd, env=env, start_new_session=(os.name == 'posix'),
+            preexec_fn=(lambda: arm_parent_death_signal(run_pid))
+            if sys.platform.startswith('linux') else None)
+        launching = False
+        if pending:
+            raise SystemExit(128 + pending[0])
         while process.poll() is None:
-            live_threads = renode_cpu_threads(process.pid)
-            pinned.intersection_update(live_threads)
-            for thread_id in sorted(live_threads - pinned):
-                try:
-                    os.sched_setaffinity(thread_id, {cpusel})
-                except ProcessLookupError:
-                    continue
-                pinned.add(thread_id)
-                print('pinned Renode emulation thread %u to host CPU %u' %
-                      (thread_id, cpusel))
+            if os.getppid() != launcher_pid:
+                raise SystemExit('Renode launcher parent exited')
+            if output_pipe_disconnected():
+                raise SystemExit('Renode launcher output disconnected')
+            if cpusel is not None:
+                live_threads = renode_cpu_threads(process.pid)
+                pinned.intersection_update(live_threads)
+                for thread_id in sorted(live_threads - pinned):
+                    try:
+                        os.sched_setaffinity(thread_id, {cpusel})
+                    except ProcessLookupError:
+                        continue
+                    pinned.add(thread_id)
+                    print('pinned Renode emulation thread %u to host CPU %u' %
+                          (thread_id, cpusel))
             time.sleep(0.05 if not pinned else 0.5)
         return process.returncode
-    except BaseException:
-        stop_renode_process(process)
+    except BaseException as error:
+        if process is not None:
+            # our parent typically SIGKILLs us 5s after SIGTERM, so be quicker
+            stop_renode_process(
+                process, timeout=1 if isinstance(error, SystemExit) else 5)
         raise
 
 
 def main():
+    launcher_pid = os.getppid()
     root = Path(__file__).resolve().parents[2]
     boards = gen_board.supported_boards(root)
 
@@ -745,6 +882,13 @@ def main():
                              'Renode after manifestation')
     parser.add_argument('--usbip-port', type=int, default=3240,
                         help='USB/IP server port (default: 3240)')
+    esc_group = parser.add_mutually_exclusive_group()
+    esc_group.add_argument('--esc-sim', action='store_true',
+                           help='answer DShot outputs with built-in AM32-style '
+                                'bidirectional DShot/EDT ESCs')
+    esc_group.add_argument('--esc-signal-port', type=int, metavar='PORT',
+                           help='bridge DShot outputs to AM32 SITL/ESCSim style UDP '
+                                'ESCs; servo output N uses PORT+10*(N-1) (ESCSim: 57733)')
     parser.add_argument('--real-iomcu', action='store_true',
                         help='run the real IOMCU bootloader and firmware in a second machine')
     parser.add_argument('--iomcu-bootloader',
@@ -753,6 +897,9 @@ def main():
                         help='erase the IOMCU application so the FMU uploads it at startup')
     parser.add_argument('--port', type=int,
                         help='telnet monitor on this port instead of the interactive console')
+    parser.add_argument('--rc-channels', metavar='PWM,...',
+                        help='switch on the emulated R/C transmitter with these '
+                             'channel PWM values (SBUS receiver)')
     parser.add_argument('--exec', dest='extra', action='append', default=[],
                         help='extra monitor command to run after start (repeatable)')
     parser.add_argument('--gdb', action='store_true',
@@ -809,6 +956,14 @@ def main():
                          (args.cpusel, ','.join(str(cpu) for cpu in sorted(allowed))))
     if args.num_imus is not None and args.num_imus < 0:
         parser.error('--num-imus cannot be negative')
+    if args.rc_channels is not None:
+        try:
+            rc_channels = [int(value) for value in args.rc_channels.split(',')]
+        except ValueError:
+            parser.error('--rc-channels must be comma separated PWM values')
+        if not 1 <= len(rc_channels) <= 16 or not all(
+                800 <= value <= 2200 for value in rc_channels):
+            parser.error('--rc-channels takes 1 to 16 values from 800 to 2200')
 
     if args.reverse_debug and not args.gdb:
         parser.error('--reverse-debug requires --gdb')
@@ -909,7 +1064,8 @@ def main():
             sigrok=args.sigrok, sigrok_channels=sigrok_channels,
             num_imus=args.num_imus, imu_names=args.imu_names,
             real_iomcu=args.real_iomcu,
-            attachments=attachments, uds=args.uds)
+            attachments=attachments, uds=args.uds,
+            esc_signal_port=args.esc_signal_port, esc_sim=args.esc_sim)
     except (OSError, ValueError) as error:
         sys.exit('failed to generate Renode board: %s' % error)
     if args.hold_bootloader and generated['family'] not in ('h743', 'h757'):
@@ -1009,6 +1165,16 @@ def main():
         'sysbus LoadBinary @%s 0x08000000' % flash_img,
         'sysbus LoadBinary @%s 0x%08X' % (mcu_id_bin, generated['uid_address']),
     ]
+    ext_flash_mb = hwdef_value(generated['hwdef_h'], 'EXT_FLASH_SIZE_MB') or 0
+    if image_format == 'apj' and ext_flash_mb:
+        external_bin = make_apj_external_binary(
+            firmware, outdir / 'current-external-firmware.bin',
+            ext_flash_mb << 20,
+            hwdef_value(generated['hwdef_h'], 'APJ_BOARD_ID'))
+        if external_bin is not None:
+            initial_loads.append(
+                'sysbus LoadBinary @%s 0x%08X' %
+                (external_bin, EXT_FLASH_BASE))
     persistent_regions = [
         ('persistentFlash', flash_img, 0x08000000, flash_size),
     ]
@@ -1141,16 +1307,28 @@ def main():
             '{ uart: usart2 }"',
             'sysbus LoadBinary @%s 0x%08X' %
             (iomcu_flash, IOMCU_FLASH_BASE),
-            'gpioPortB OnGPIO 5 false',
-            'gpioPortC OnGPIO 14 true',
-            'gpioPortC OnGPIO 15 false',
-            'cpu VectorTableOffset 0x%08X' % IOMCU_FLASH_BASE,
+            # the FMU resets the IOMCU; without this it halts fetching
+            # its vector table from the unmapped address 0
+            'macro reset "cpu VectorTableOffset 0x%08X; '
+            'gpioPortB OnGPIO 5 false; gpioPortC OnGPIO 14 true; '
+            'gpioPortC OnGPIO 15 false"' % IOMCU_FLASH_BASE,
+            'runMacro $reset',
             'cpu PerformanceInMips 60',
             'connector Connect sysbus.iomcuUart iomcuHub',
             'machine LoadPlatformDescription @%s' % iomcu_persistence_repl,
+            'machine LoadPlatformDescription @%s' %
+            generated['iomcu_peripherals'],
+            'emulation CreateUARTHub "iomcuRcinHub"',
+            'connector Connect sysbus.usart3 iomcuRcinHub',
+            'connector Connect sysbus.iomcuSbus iomcuRcinHub',
             'emulation SetGlobalSerialExecution true',
             'emulation SetGlobalQuantum "%s"' % IOMCU_GLOBAL_QUANTUM,
             'mach set "ardupilot"',
+        ]
+    if args.rc_channels is not None and not generated['is_periph']:
+        commands += [
+            'rcInput SetChannels "%s"' % args.rc_channels,
+            'rcInput Enabled true',
         ]
     if args.unthrottled:
         commands.append('emulation SetGlobalAdvanceImmediately true')
@@ -1281,6 +1459,8 @@ def main():
     else:
         print('serial:  SERIAL%s/%s on tcp:localhost:%u' %
               (generated['serial_index'], generated['serial'], args.uart_port))
+    if generated['serial'] is not None and not generated['serial_mavlink']:
+        print('serial:  no UART speaks MAVLink by default')
     print('time:    %s' % ('unthrottled' if args.unthrottled else 'paced at 1x'))
     if args.watchdog:
         print('watchdog: reset enforced')
@@ -1317,7 +1497,17 @@ def main():
     for attachment in generated['attachments']:
         print('device:  %s on %s' % (
             attachment['device']['name'], attachment['port']['name']))
-    cmd = [renode, '--disable-xwt'] + monitor + ['-e', '; '.join(commands)]
+    # 'start' runs from the -e list: running it from a startup script
+    # deadlocks with the Python peripheral hooks
+    startup = ['include @%s' % make_startup_script(state_dir / 'startup.py', commands)]
+    if 'start' in commands:
+        split = commands.index('start')
+        startup = [
+            'include @%s' % make_startup_script(state_dir / 'startup.py', commands[:split]),
+            'start',
+            'include @%s' % make_startup_script(state_dir / 'post-start.py', commands[split + 1:]),
+        ]
+    cmd = [renode, '--disable-xwt'] + monitor + ['-e', '; '.join(startup)]
     if args.dfu:
         try:
             dfu_device = dfu.DfuDevice(
@@ -1353,7 +1543,7 @@ def main():
                 '--node-id', str(node_id),
             ]))
         try:
-            ret = run_renode(cmd, env, args.cpusel)
+            ret = run_renode(cmd, env, args.cpusel, launcher_pid)
         except KeyboardInterrupt:
             ret = 130
         except OSError as error:

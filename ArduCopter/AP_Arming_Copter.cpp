@@ -116,7 +116,7 @@ bool AP_Arming_Copter::rc_throttle_failsafe_checks(bool display_failure) const
     }
 
     // check throttle is not too low - must be above failsafe throttle
-    if (copter.channel_throttle->get_radio_in() < copter.g.failsafe_throttle_value) {
+    if (copter.channel_throttle->get_radio_in() <= copter.g.failsafe_throttle_value) {
         check_failed(Check::RC, display_failure, "%s below failsafe", rc_item);
         return false;
     }
@@ -137,11 +137,11 @@ bool AP_Arming_Copter::barometer_checks(bool display_failure)
         // Do not check if intending to operate in a ground relative height mode as EKF will output a ground relative height
         // that may differ from the baro height due to baro drift.
         const auto &ahrs = AP::ahrs();
-        const bool using_baro_ref = !ahrs.has_status(AP_AHRS::Status::PRED_HORIZ_POS_REL) && ahrs.has_status(AP_AHRS::Status::PRED_HORIZ_POS_ABS);
+        const bool using_baro_ref = !ahrs.configured_backend_has_status(AP_AHRS::Status::PRED_HORIZ_POS_REL) && ahrs.configured_backend_has_status(AP_AHRS::Status::PRED_HORIZ_POS_ABS);
         float pos_d_m = 0;
         UNUSED_RESULT(AP::ahrs().get_relative_position_D_origin_float(pos_d_m));
         if (using_baro_ref) {
-            if (fabsf(-pos_d_m - copter.baro_alt_m) > PREARM_MAX_ALT_DISPARITY_M) {
+            if (fabsf(-pos_d_m - copter.barometer.get_altitude()) > PREARM_MAX_ALT_DISPARITY_M) {
                 check_failed(Check::BARO, display_failure, "Altitude disparity");
                 ret = false;
             }
@@ -406,7 +406,7 @@ bool AP_Arming_Copter::gps_checks(bool display_failure)
 // check ekf attitude is acceptable
 bool AP_Arming_Copter::pre_arm_ekf_attitude_check()
 {
-    return AP::ahrs().has_status(AP_AHRS::Status::ATTITUDE_VALID);
+    return AP::ahrs().configured_backend_has_status(AP_AHRS::Status::ATTITUDE_VALID);
 }
 
 #if HAL_PROXIMITY_ENABLED
@@ -481,7 +481,7 @@ bool AP_Arming_Copter::mandatory_position_checks(bool display_failure)
     // check for GPS glitch (as reported by EKF)
     // this can only be true if the EKF is using the GPS
     nav_filter_status filt_status;
-    if (ahrs.get_filter_status(filt_status)) {
+    if (ahrs.get_filter_status_for_configured_backend(filt_status)) {
         if (filt_status.flags.gps_glitching) {
             check_failed(display_failure, "GPS glitching");
             return false;
@@ -492,7 +492,7 @@ bool AP_Arming_Copter::mandatory_position_checks(bool display_failure)
     if (copter.g.fs_ekf_thresh > 0.0f) {
         float vel_variance, pos_variance, hgt_variance, tas_variance;
         Vector3f mag_variance;
-        ahrs.get_variances(vel_variance, pos_variance, hgt_variance, mag_variance, tas_variance);
+        ahrs.get_variances_for_configured_backend(vel_variance, pos_variance, hgt_variance, mag_variance, tas_variance);
         const struct {
             const char *name;
             float value;
@@ -776,7 +776,9 @@ bool AP_Arming_Copter::arm(const AP_Arming::Method method, const bool do_arming_
     copter.arm_time_ms = millis();
 
     // Start the arming delay
+#if ARMING_DELAY_MS > 0
     copter.ap.in_arming_delay = true;
+#endif
 
     // assumed armed without a arming, switch. Overridden in switches.cpp
     copter.ap.armed_with_airmode_switch = false;
@@ -832,7 +834,9 @@ bool AP_Arming_Copter::disarm(const AP_Arming::Method method, bool do_disarm_che
 
     hal.util->set_soft_armed(false);
 
+#if ARMING_DELAY_MS > 0
     copter.ap.in_arming_delay = false;
+#endif
 
 #if AUTOTUNE_ENABLED
     // Possibly save auto tuned parameters

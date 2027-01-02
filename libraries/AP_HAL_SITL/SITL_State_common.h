@@ -30,6 +30,7 @@
 #include <SITL/SIM_Topotek.h>
 #include <SITL/SIM_Viewpro.h>
 #include <SITL/SIM_AVT_CM62.h>
+#include <SITL/SIM_MT11.h>
 
 #include <SITL/SIM_Frsky_D.h>
 #include <SITL/SIM_CRSF.h>
@@ -81,6 +82,10 @@ class HALSITL::SITL_State_Common {
     friend class HALSITL::GPIO;
 public:
     virtual void init(int argc, char * const argv[]) = 0;
+
+    // monotonic wall-clock milliseconds, for waits that must not use
+    // the simulation clock as it is frozen while we wait
+    static uint64_t wall_millis(void);
 
     enum vehicle_type {
         NONE,
