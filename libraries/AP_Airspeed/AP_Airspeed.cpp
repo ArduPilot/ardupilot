@@ -55,6 +55,7 @@
 #include "AP_Airspeed_AUAV.h"
 #include "AP_Airspeed_External.h"
 #include "AP_Airspeed_Scripting.h"
+#include "AP_Airspeed_AS4525.h"
 #include "AP_Airspeed_SITL.h"
 extern const AP_HAL::HAL &hal;
 
@@ -73,6 +74,13 @@ extern const AP_HAL::HAL &hal;
   #define ARSPD_DEFAULT_PIN 1
  #elif AP_AIRSPEED_MS4525_ENABLED
   #define ARSPD_DEFAULT_TYPE TYPE_I2C_MS4525
+  #ifdef HAL_DEFAULT_AIRSPEED_PIN
+      #define ARSPD_DEFAULT_PIN HAL_DEFAULT_AIRSPEED_PIN
+  #else
+     #define ARSPD_DEFAULT_PIN 15
+  #endif
+ #elif AP_AIRSPEED_AS4525_ENABLED
+  #define ARSPD_DEFAULT_TYPE TYPE_I2C_AS4525
   #ifdef HAL_DEFAULT_AIRSPEED_PIN
       #define ARSPD_DEFAULT_PIN HAL_DEFAULT_AIRSPEED_PIN
   #else
@@ -473,6 +481,11 @@ void AP_Airspeed::allocate()
             sensor[i] = NEW_NOTHROW AP_Airspeed_Scripting(*this, i);
             break;
 #endif  // AP_AIRSPEED_SCRIPTING_ENABLED
+#if AP_AIRSPEED_AS4525_ENABLED
+        case TYPE_I2C_AS4525:
+            sensor[i] = NEW_NOTHROW AP_Airspeed_AS4525(*this, i);
+            break;
+#endif  // AP_AIRSPEED_AS4525_ENABLED
         }
         if (sensor[i] && !sensor[i]->init()) {
             GCS_SEND_TEXT(MAV_SEVERITY_ERROR, "Airspeed %u init failed", i + 1);
