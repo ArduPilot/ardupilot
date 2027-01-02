@@ -649,6 +649,20 @@ bool SCurve::finished() const
     return Pt >= seg_length;
 }
 
+// return the direction of travel at the destination, with the length of the path flown
+// (the vector from the origin to the destination for a straight segment)
+Vector3f SCurve::get_destination_direction() const
+{
+    if (!is_arc_segment) {
+        return seg_delta;
+    }
+
+    // the radius at the end of the arc, turned a quarter turn into the direction of travel and scaled to the length of the arc
+    Vector2f center_to_destination_ne = -arc.center_ne;
+    center_to_destination_ne.rotate(arc.angle_rad);
+    return Vector3f{-center_to_destination_ne.y * arc.angle_rad, center_to_destination_ne.x * arc.angle_rad, seg_delta.z};
+}
+
 // return the angle swept around the arc so far, in radians, unsigned and unwrapped so it grows
 // past 2*pi on a multi-turn arc.  returns zero for a straight segment
 float SCurve::get_arc_angle_covered_rad() const

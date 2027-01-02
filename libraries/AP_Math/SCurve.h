@@ -103,6 +103,10 @@ public:
     // (for an arc segment this is the chord between the endpoints, not the path flown)
     const Vector3f& get_origin_to_destination() const WARN_IF_UNUSED { return seg_delta; };
 
+    // return the direction of travel at the destination, with the length of the path flown
+    // (the vector from the origin to the destination for a straight segment)
+    Vector3f get_destination_direction() const WARN_IF_UNUSED;
+
     // return the angle swept around the arc so far, in radians, unsigned and unwrapped so it
     // grows past 2*pi on a multi-turn arc.  returns zero for a straight segment
     float get_arc_angle_covered_rad() const WARN_IF_UNUSED;
