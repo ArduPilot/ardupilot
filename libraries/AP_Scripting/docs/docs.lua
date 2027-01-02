@@ -4336,7 +4336,7 @@ function visual_odom:quality() end
 -- servo telemetry class
 servo_telem = {}
 
--- get servo telem for the given servo number
+-- Get cached servo telemetry. Check the relevant timestamp for freshness.
 ---@param servo_index integer -- 0 indexed servo number
 ---@return ServoTelemetryData_ud|nil
 function servo_telem:get_telem(servo_index) end
@@ -4354,7 +4354,11 @@ local ServoTelemetryData_ud = {}
 ---@return ServoTelemetryData_ud
 function ServoTelemetryData() end
 
--- Get timestamp of last telem update
+-- Get the timestamp of the last update carrying measured_position
+---@return uint32_t_ud -- milliseconds since boot
+function ServoTelemetryData_ud:last_position_ms() end
+
+-- Get the timestamp of the last update to any telemetry field
 ---@return uint32_t_ud -- milliseconds since boot
 function ServoTelemetryData_ud:last_update_ms() end
 

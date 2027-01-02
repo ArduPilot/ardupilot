@@ -41,23 +41,22 @@ bool AP_Servo_Telem::TelemetryData::present(const uint16_t type_mask) const vola
 // callback to update the data in the frontend, should be called by the driver when new data is available
 void AP_Servo_Telem::update_telem_data(const uint8_t servo_index, const TelemetryData& new_data)
 {
-    // telemetry data are not protected by a semaphore even though updated from different threads
-    // each element is a primitive type and the timestamp is only updated at the end, thus a caller
-    // can only get slightly more up-to-date information that perhaps they were expecting or might
-    // read data that has just gone stale - both of these are safe and avoid the overhead of locking
-
     if (servo_index >= ARRAY_SIZE(_telem_data) || (new_data.present_types == 0)) {
         return;
     }
+    // Publish each field and its timestamp together, including across different drivers.
+    WITH_SEMAPHORE(_sem);
     active_mask |= 1U << servo_index;
 
-    volatile TelemetryData &telemdata = _telem_data[servo_index];
+    TelemetryData &telemdata = _telem_data[servo_index];
 
+    const uint32_t now_ms = AP_HAL::millis();
     if (new_data.present(TelemetryData::Types::COMMANDED_POSITION)) {
         telemdata.command_position = new_data.command_position;
     }
     if (new_data.present(TelemetryData::Types::MEASURED_POSITION)) {
         telemdata.measured_position = new_data.measured_position;
+        telemdata.last_position_ms = now_ms;
     }
     if (new_data.present(TelemetryData::Types::FORCE)) {
         telemdata.force = new_data.force;
@@ -85,7 +84,7 @@ void AP_Servo_Telem::update_telem_data(const uint8_t servo_index, const Telemetr
     }
 
     telemdata.present_types |= new_data.present_types;
-    telemdata.last_update_ms = AP_HAL::millis();
+    telemdata.last_update_ms = now_ms;
 }
 
 void AP_Servo_Telem::update()
@@ -101,14 +100,22 @@ void AP_Servo_Telem::write_log()
     AP_Logger *logger = AP_Logger::get_singleton();
 
     // Check logging is available and enabled
-    if ((logger == nullptr) || !logger->logging_enabled() || active_mask == 0) {
+    if ((logger == nullptr) || !logger->logging_enabled()) {
         return;
     }
 
     const uint64_t now_us = AP_HAL::micros64();
-
+    uint32_t mask;
+    {
+        WITH_SEMAPHORE(_sem);
+        mask = active_mask;
+    }
+    // Release the telemetry lock before calling the logger.
     for (uint8_t i = 0; i < ARRAY_SIZE(_telem_data); i++) {
-        const volatile TelemetryData &telemdata = _telem_data[i];
+        TelemetryData telemdata;
+        if ((mask & (1U << i)) == 0 || !get_telem(i, telemdata)) {
+            continue;
+        }
 
         if (telemdata.last_update_ms == _last_telem_log_ms[i]) {
             // No new data since last log call, skip
@@ -141,25 +148,26 @@ void AP_Servo_Telem::write_log()
 #endif  // HAL_LOGGING_ENABLED
 
 // Fill in telem structure if telem is available, return false if not
-bool AP_Servo_Telem::get_telem(const uint8_t servo_index, TelemetryData& telem) const volatile
+bool AP_Servo_Telem::get_telem(const uint8_t servo_index, TelemetryData& telem) const
 {
     // Check for valid index
     if (servo_index >= ARRAY_SIZE(_telem_data)) {
         return false;
     }
 
-    // Check if data has ever been received for the servo index provided
-    if (!is_active(servo_index)) {
+    WITH_SEMAPHORE(_sem);
+    if ((active_mask & (1U << servo_index)) == 0) {
         return false;
     }
 
-    telem = *const_cast<TelemetryData*>(&_telem_data[servo_index]);
+    telem = _telem_data[servo_index];
     return true;
 }
 
-bool AP_Servo_Telem::is_active(const uint8_t servo_index) const volatile
+bool AP_Servo_Telem::is_active(const uint8_t servo_index) const
 {
-    return (active_mask & (1U << servo_index)) != 0;
+    WITH_SEMAPHORE(_sem);
+    return servo_index < ARRAY_SIZE(_telem_data) && (active_mask & (1U << servo_index)) != 0;
 }
 
 // Get the AP_Servo_Telem singleton
