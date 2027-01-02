@@ -3,6 +3,7 @@
 #if AP_SIM_GPS_TRIMBLE_ENABLED
 
 #include "SIM_GPS_Trimble.h"
+#include <GCS_MAVLink/GCS.h>
 
 #include <SITL/SITL.h>
 #include <AP_HAL/utility/sparse-endian.h>
@@ -273,8 +274,9 @@ bool DCOL_Parser::dcol_parse(const char data_in) {
         }
         break;
     case Parse_State::WAITING_ON_PACKET_TYPE:
-        if (data_in == (uint8_t)Packet_Type::COMMAND_APPFILE) {
-            packet_type = Packet_Type::COMMAND_APPFILE;
+        if (data_in == (uint8_t)Packet_Type::COMMAND_APPFILE ||
+            data_in == (uint8_t)Packet_Type::LOGGING_CONTROL) {
+            packet_type = static_cast<Packet_Type>(data_in);
         } else {
             // Unsupported command in this simulator.
             INTERNAL_ERROR(AP_InternalError::error_t::flow_of_control);
@@ -346,9 +348,26 @@ bool DCOL_Parser::parse_payload() {
     bool success = false;
     if (packet_type == Packet_Type::COMMAND_APPFILE) {
         success = parse_cmd_appfile();
+    } else if (packet_type == Packet_Type::LOGGING_CONTROL) {
+        success = parse_cmd_logging();
     }
 
     return success;
+}
+
+bool DCOL_Parser::parse_cmd_logging() {
+    // action byte, then the null-terminated name "DEFAULT"
+    constexpr uint8_t START = 0x08;
+    constexpr uint8_t STOP = 0x09;
+    constexpr uint8_t logging_payload_sz = 9;
+    if (expected_payload_length != logging_payload_sz ||
+        (payload[0] != START && payload[0] != STOP) ||
+        memcmp(&payload[1], "DEFAULT", 8) != 0) {
+        return false;
+    }
+    // reported so autotests can check what the driver asked for
+    GCS_SEND_TEXT(MAV_SEVERITY_INFO, "SIM_GSOF: logging %s", payload[0] == START ? "started" : "stopped");
+    return true;
 }
 
 bool DCOL_Parser::parse_cmd_appfile() {
