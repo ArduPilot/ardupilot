@@ -88,13 +88,30 @@ bool ModeFlowHold::enabled() const
 }
 
 
-// flowhold_init - initialise flowhold controller
-bool ModeFlowHold::init(bool ignore_checks)
+// _pre_arm_checks - FlowHold can't be flown without healthy optical flow
+bool ModeFlowHold::_pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const
 {
-    if (!enabled() || !copter.optflow.healthy()) {
+    if (!enabled()) {
+        hal.util->snprintf(failure_msg, failure_msg_len, "optical flow not enabled");
         return false;
     }
+    if (!copter.optflow.healthy()) {
+        hal.util->snprintf(failure_msg, failure_msg_len, "optical flow not healthy");
+        return false;
+    }
+    return true;
+}
 
+// _enter_checks - FlowHold can't be flown without healthy optical flow
+bool ModeFlowHold::_enter_checks(char *failure_msg, uint8_t failure_msg_len) const
+{
+    // the same checks as for arming
+    return _pre_arm_checks(failure_msg, failure_msg_len);
+}
+
+// flowhold_init - initialise flowhold controller
+void ModeFlowHold::enter()
+{
     // set vertical speed and acceleration limits
     pos_control->D_set_max_speed_accel_m(get_pilot_speed_dn_ms(), get_pilot_speed_up_ms(), get_pilot_accel_D_mss());
     pos_control->D_set_correction_speed_accel_m(get_pilot_speed_dn_ms(), get_pilot_speed_up_ms(), get_pilot_accel_D_mss());
@@ -115,8 +132,6 @@ bool ModeFlowHold::init(bool ignore_checks)
     // start with INS height
     last_ins_height_m = pos_control->get_pos_estimate_U_m();
     height_offset_m = 0;
-
-    return true;
 }
 
 /*

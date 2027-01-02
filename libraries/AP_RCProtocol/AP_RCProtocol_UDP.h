@@ -44,6 +44,11 @@ private:
     uint16_t pwm_input[16];
     uint8_t num_channels;
 
+    // true after a simulated loss of RC pulses until a fresh packet
+    // arrives.  A real receiver reports the current stick positions
+    // when it reconnects, not those from before the loss
+    bool waiting_for_fresh_input;
+
     void set_default_pwm_input_values();
 
 #if AP_RCPROTOCOL_FDM_ENABLED

@@ -78,30 +78,58 @@ bool ModeSystemId::enabled() const
     return axis != 0;
 }
 
-// systemId_init - initialise systemId controller
-bool ModeSystemId::init(bool ignore_checks)
+// _pre_arm_checks - system identification can only be started in flight
+bool ModeSystemId::_pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const
+{
+    hal.util->snprintf(failure_msg, failure_msg_len, "must be flying");
+    return false;
+}
+
+// _enter_checks - returns true if system identification may be started now
+bool ModeSystemId::_enter_checks(char *failure_msg, uint8_t failure_msg_len) const
 {
     // check if enabled
     if (!enabled()) {
-        gcs().send_text(MAV_SEVERITY_WARNING, "No axis selected, SID_AXIS = 0");
+        hal.util->snprintf(failure_msg, failure_msg_len, "No axis selected, SID_AXIS = 0");
         return false;
     }
 
     // ensure we are flying
-    if (!copter.motors->armed() || !copter.ap.auto_armed || copter.ap.land_complete) {
-        gcs().send_text(MAV_SEVERITY_WARNING, "Aircraft must be flying");
+    if (!copter.ap.auto_armed || copter.ap.land_complete) {
+        hal.util->snprintf(failure_msg, failure_msg_len, "Aircraft must be flying");
         return false;
+    }
+
+    if (!is_poscontrol_axis_type()) {
+        // Can only switch into System ID Axes 1-13 with a flight mode that has manual throttle
+        if (!copter.flightmode->has_manual_throttle()) {
+            hal.util->snprintf(failure_msg, failure_msg_len, "Axis requires manual throttle");
+            return false;
+        }
+    } else {
+        // Can only switch into System ID Axes 14-19 from Loiter flight mode
+        if (copter.flightmode->mode_number() != Mode::Number::LOITER) {
+            hal.util->snprintf(failure_msg, failure_msg_len, "Axis requires switch from Loiter");
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// systemId_init - initialise systemId controller
+void ModeSystemId::enter()
+{
+    // may be entered while disarmed, in which case it does nothing
+    // and the pre-arm checks stop arming
+    entered_disarmed = !motors->armed();
+    if (entered_disarmed) {
+        return;
     }
 
     if (!is_poscontrol_axis_type()) {
 
         // System ID is being done on the attitude control loops
-
-        // Can only switch into System ID Axes 1-13 with a flight mode that has manual throttle
-        if (!copter.flightmode->has_manual_throttle()) {
-            gcs().send_text(MAV_SEVERITY_WARNING, "Axis requires manual throttle");
-            return false;
-        }
 
 #if FRAME_CONFIG == HELI_FRAME
         copter.input_manager.set_use_stab_col(true);
@@ -110,12 +138,6 @@ bool ModeSystemId::init(bool ignore_checks)
     } else {
 
         // System ID is being done on the position control loops
-
-        // Can only switch into System ID Axes 14-19 from Loiter flight mode
-        if (copter.flightmode->mode_number() != Mode::Number::LOITER) {
-            gcs().send_text(MAV_SEVERITY_WARNING, "Axis requires switch from Loiter");
-            return false;
-        }
 
         // set horizontal speed and acceleration limits
         pos_control->NE_set_max_speed_accel_m(wp_nav->get_default_speed_NE_ms(), wp_nav->get_wp_acceleration_mss());
@@ -150,13 +172,16 @@ bool ModeSystemId::init(bool ignore_checks)
 #if HAL_LOGGING_ENABLED
     copter.Log_Write_SysID_Setup(axis, waveform_magnitude, frequency_start, frequency_stop, time_fade_in, time_const_freq, time_record, time_fade_out);
 #endif
-
-    return true;
 }
 
 // systemId_exit - clean up systemId controller before exiting
 void ModeSystemId::exit()
 {
+    // nothing was changed if we entered while disarmed
+    if (entered_disarmed) {
+        return;
+    }
+
     // reset the feedforward enabled parameter to the initialized state
     attitude_control->bf_feedforward(att_bf_feedforward);
 }
@@ -165,6 +190,11 @@ void ModeSystemId::exit()
 // should be called at 100hz or more
 void ModeSystemId::run()
 {
+    if (entered_disarmed) {
+        make_safe_ground_handling();
+        return;
+    }
+
     float target_roll_rad = 0.0f;
     float target_pitch_rad = 0.0f;
     float target_yaw_rate_rads = 0.0f;

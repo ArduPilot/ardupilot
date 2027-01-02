@@ -67,14 +67,12 @@ void ModeAcro::run()
     attitude_control->set_throttle_out(pilot_desired_throttle, false, copter.g.throttle_filt);
 }
 
-bool ModeAcro::init(bool ignore_checks)
+void ModeAcro::enter()
 {
     if (g2.acro_options.get() & uint8_t(AcroOptions::AIR_MODE)) {
         disable_air_mode_reset = false;
         copter.air_mode = AirMode::AIRMODE_ENABLED;
     }
-
-    return true;
 }
 
 void ModeAcro::exit()

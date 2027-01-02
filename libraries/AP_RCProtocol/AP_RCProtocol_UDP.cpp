@@ -101,6 +101,11 @@ void AP_RCProtocol_UDP::update()
     }
 
     if (sitl->rc_fail == SITL::SIM::SITL_RCFail_NoPulses) {
+        waiting_for_fresh_input = true;
+        return;
+    }
+    if (waiting_for_fresh_input) {
+        // don't report the values from before the loss of pulses
         return;
     }
     if (sitl->rc_fail == SITL::SIM::SITL_RCFail_Protocol_Fail_Bit_Set) {
@@ -198,6 +203,7 @@ void AP_RCProtocol_UDP::read_all_socket_input(void)
         pwm_input[i] = pwm;
     }
     num_channels = pwm_pkt_num_channels;  // or ARRAY_SIZE(pwm_input)?
+    waiting_for_fresh_input = false;
 }
 
 #endif // AP_RCPROTOCOL_UDP_ENABLED

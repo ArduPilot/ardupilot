@@ -77,14 +77,19 @@ void ModeRTL::convert_params()
  * and the lower implementation of the waypoint or landing controllers within those states
  */
 
-// init - initialise rtl controller
-bool ModeRTL::init(bool ignore_checks)
+// returns true if RTL mode may be entered now
+bool ModeRTL::_enter_checks(char *failure_msg, uint8_t failure_msg_len) const
 {
-    if (!ignore_checks) {
-        if (!AP::ahrs().home_is_set()) {
-            return false;
-        }
+    if (!AP::ahrs().home_is_set()) {
+        hal.util->snprintf(failure_msg, failure_msg_len, "home not set");
+        return false;
     }
+    return true;
+}
+
+// enter - initialise rtl controller
+void ModeRTL::enter()
+{
     // initialise waypoint and spline controller
     wp_nav->wp_and_spline_init_m(speed_ms.get());
     _state = SubMode::STARTING;
@@ -100,8 +105,6 @@ bool ModeRTL::init(bool ignore_checks)
     // initialise precland state machine
     copter.precland_statemachine.init();
 #endif
-
-    return true;
 }
 
 // re-start RTL with terrain following disabled
@@ -202,7 +205,7 @@ void ModeRTL::set_submode(SubMode submode)
 
     switch (submode) {
     case SubMode::STARTING:
-        // not used: init() and restart_without_terrain() enter STARTING directly with
+        // not used: enter() and restart_without_terrain() enter STARTING directly with
         // _state_complete set, and advance_state() then builds the path
         break;
     case SubMode::INITIAL_CLIMB:

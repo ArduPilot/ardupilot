@@ -555,7 +555,7 @@ public:
     void start_or_resume();
 
     /// check mission starts with a takeoff command
-    bool starts_with_takeoff_cmd();
+    bool starts_with_takeoff_cmd() const;
 
     /// reset - reset mission to the first command
     void reset();
@@ -902,7 +902,7 @@ private:
     ///     act on the running mission, or a private copy to look ahead without disturbing it.
     ///     A look-ahead on a private cursor is not taking the jumps it follows, so it does not
     ///     report them to the GCS either
-    bool get_next_cmd(uint16_t &scan_index, Mission_Command& cmd, jump_tracking_array_t &jump_state);
+    bool get_next_cmd(uint16_t &scan_index, Mission_Command& cmd, jump_tracking_array_t &jump_state) const;
 
     /// get_next_do_cmd - gets next "do" or "conditional" command after start_index
     ///     returns true if found, false if not found
@@ -920,12 +920,12 @@ private:
     /// get_jump_times_run - returns number of times the jump command has been run
     ///     return is signed to be consistent with do-jump cmd's repeat count which can be -1 (to signify to repeat forever)
     ///     jump_state holds the counters to read: _jump_tracking for the running mission, or a private copy
-    int16_t get_jump_times_run(const Mission_Command& cmd, jump_tracking_array_t &jump_state);
+    int16_t get_jump_times_run(const Mission_Command& cmd, jump_tracking_array_t &jump_state) const;
 
     /// increment_jump_times_run - increments the recorded number of times the jump command has been run
     ///     jump_state holds the counters to advance: _jump_tracking for the running mission, or a private copy.
     ///     The jump is reported to the GCS only when the live counters are the ones being advanced
-    void increment_jump_times_run(Mission_Command& cmd, jump_tracking_array_t &jump_state);
+    void increment_jump_times_run(Mission_Command& cmd, jump_tracking_array_t &jump_state) const;
 
     /// check_eeprom_version - checks version of missions stored in eeprom matches this library
     /// command list will be cleared if they do not match
@@ -961,10 +961,10 @@ private:
 
     /// get_next_nav_cmd, following jumps on the supplied jump_state instead of a fresh private copy
     ///     jump_state is left advanced, so chained look-aheads can share one copy
-    bool get_next_nav_cmd(uint16_t start_index, Mission_Command& cmd, jump_tracking_array_t &jump_state);
+    bool get_next_nav_cmd(uint16_t start_index, Mission_Command& cmd, jump_tracking_array_t &jump_state) const;
 
     /// check if the next nav command is a takeoff, skipping delays
-    bool is_takeoff_next(uint16_t start_index);
+    bool is_takeoff_next(uint16_t start_index) const;
 
     // pointer to main program functions
     mission_cmd_fn_t        _cmd_start_fn;  // pointer to function which will be called when a new command is started

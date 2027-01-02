@@ -11,13 +11,6 @@
  * each source are only accepted and processed in the appropriate flight mode.
  */
 
-// initialise avoid_adsb controller
-bool ModeAvoidADSB::init(const bool ignore_checks)
-{
-    // re-use guided mode
-    return ModeGuided::init(ignore_checks);
-}
-
 bool ModeAvoidADSB::set_velocity_NEU_ms(const Vector3f& velocity_neu_ms)
 {
     // check flight mode
