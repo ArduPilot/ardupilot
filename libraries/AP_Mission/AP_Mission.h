@@ -907,8 +907,9 @@ private:
     /// get_next_do_cmd - gets next "do" or "conditional" command after start_index
     ///     returns true if found, false if not found
     ///     stops and returns false if it hits another navigation command before it finds the first do or conditional command
-    ///     accounts for do_jump commands, following them on a private copy of the jump counters so the running
-    ///     mission's num_times_run is never changed (advance_current_nav_cmd is responsible for that)
+    ///     accounts for do_jump commands, following them on _do_jump_tracking so they resolve the way they did when
+    ///     the nav command was loaded; the running mission's num_times_run is never changed (advance_current_nav_cmd
+    ///     is responsible for that)
     bool get_next_do_cmd(uint16_t start_index, Mission_Command& cmd);
 
     ///
@@ -995,6 +996,10 @@ private:
 
     // jump related variables
     jump_tracking_array_t   _jump_tracking;
+    // the jump counters as they stood when the scan that loaded the nav command passed _do_cmd. The
+    // do commands still to run follow on from _do_cmd along that same path, but by then _jump_tracking
+    // also holds the jumps taken after _do_cmd, so a look-ahead on it can resolve those jumps differently
+    jump_tracking_array_t   _do_jump_tracking;
 
     // last time that mission changed
     uint32_t _last_change_time_ms;
