@@ -564,7 +564,8 @@ public:
     void reset_jump_counters() { init_jump_tracking(); }
 
     /// clear - clears out mission
-    bool clear();
+    ///     returns false, leaving the mission unchanged, if it is running while armed
+    bool clear() WARN_IF_UNUSED;
 
     /// truncate - truncate any mission items beyond given index
     void truncate(uint16_t index);
