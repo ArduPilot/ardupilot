@@ -90,6 +90,10 @@ void Plane::init_ardupilot()
     quadplane.setup();
 #endif
 
+#if AP_FENCE_BREACH_ACTIONS_ENABLED
+    fence_init();
+#endif  // AP_FENCE_BREACH_ACTIONS_ENABLED
+
     AP_Param::reload_defaults_file(true);
 
     // ALT_OFFSET always starts at zero, independently of FLIGHT_OPTIONS.
@@ -287,6 +291,7 @@ bool Plane::set_mode(Mode &new_mode, const ModeReason reason)
         fence.option_enabled(AC_Fence::OPTIONS::DISABLE_MODE_CHANGE) &&
         fence.get_breaches() &&
         in_fence_recovery() &&
+        reason != ModeReason::FENCE_BREACHED &&
         !mode_reason_is_landing_sequence(reason)) {
         gcs().send_text(MAV_SEVERITY_NOTICE,"Mode change to %s denied, in fence recovery", new_mode.name());
         AP_Notify::events.user_mode_change_failed = 1;

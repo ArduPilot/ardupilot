@@ -67,7 +67,7 @@ const AP_Param::GroupInfo AC_Fence::var_info[] = {
 
     // @Param: ACTION
     // @DisplayName: Fence Action
-    // @Description: What action should be taken when fence is breached
+    // @Description: What action should be taken when fence is breached. Polygon and circle fence areas uploaded with their own breach actions take those instead; this action is used for the other fences, and for an area whose actions are the default or cannot be taken.
     // @Values{Copter}: 0:Report Only,1:RTL or Land,2:Always Land,3:SmartRTL or RTL or Land,4:Brake or Land,5:SmartRTL or Land,9:Auto DO_RETURN_PATH_START/DO_LAND_START or RTL or Land
     // @Values{Rover}: 0:Report Only,1:RTL or Hold,2:Hold,3:SmartRTL or RTL or Hold,4:SmartRTL or Hold,5:Terminate,6:Loiter or Hold
     // @Values{Plane}: 0:Report Only,1:RTL,6:Guided,7:GuidedThrottlePass,8:AUTOLAND if possible else RTL
@@ -865,7 +865,7 @@ bool AC_Fence::auto_enable_fence_floor()
 // check_fence_polygon - returns true if the poly fence is freshly
 // breached.  That includes being inside exclusion zones and outside
 // inclusions zones
-bool AC_Fence::check_fence_polygon()
+bool AC_Fence::check_fence_polygon(bool hold)
 {
     if (!(get_enabled_fences() & AC_FENCE_TYPE_POLYGON)) {
         // not enabled; no breach
@@ -875,11 +875,39 @@ bool AC_Fence::check_fence_polygon()
 
     const bool was_breached = _breached_fences & AC_FENCE_TYPE_POLYGON;
 
+#if AP_FENCE_BREACH_ACTIONS_ENABLED
+    // each area's actions are taken when that area becomes breached
+    uint8_t actions[AC_POLYFENCE_NUM_BREACH_ACTIONS];
+    const bool new_area = _last_fence_check_loc_valid && _poly_loader.update_breached_areas(_last_fence_check_loc, hold, actions);
+#endif  // AP_FENCE_BREACH_ACTIONS_ENABLED
+
     if (_last_fence_check_loc_valid && _poly_loader.breached(_last_fence_check_loc, _polygon_breach_distance_m, _polygon_nearest_point)) {
         if (!was_breached) {
+#if AP_FENCE_BREACH_ACTIONS_ENABLED
+            if (new_area) {
+                memcpy(_polygon_breach_actions, actions, sizeof(_polygon_breach_actions));
+            } else if (!_poly_loader.get_breached_area_actions(_polygon_breach_actions)) {
+                // get_breached_area_actions() finds an area already
+                // breached while the polygon fence was off (or its
+                // breach cleared), whose actions then apply; there is none
+                memset(_polygon_breach_actions, MAV_FENCE_ACTION_DEFAULT, sizeof(_polygon_breach_actions));
+            }
+#endif  // AP_FENCE_BREACH_ACTIONS_ENABLED
             record_breach(AC_FENCE_TYPE_POLYGON);
             return true;
         }
+#if AP_FENCE_BREACH_ACTIONS_ENABLED
+        // a further area breached while the polygon fence is already
+        // breached is reported, so that its actions are taken, if it
+        // has actions of its own; areas without them breach the fence
+        // as they always have
+        if (new_area && actions[0] != MAV_FENCE_ACTION_DEFAULT) {
+            memcpy(_polygon_breach_actions, actions, sizeof(_polygon_breach_actions));
+            record_breach(AC_FENCE_TYPE_POLYGON);
+            _new_area_breached = true;
+            return true;
+        }
+#endif  // AP_FENCE_BREACH_ACTIONS_ENABLED
         return false;
     } else if (_polygon_breach_distance_m < 0 && fabsf(_polygon_breach_distance_m) < get_margin_ne_m()) {
         record_margin_breach(AC_FENCE_TYPE_POLYGON);
@@ -955,6 +983,7 @@ bool AC_Fence::check_fence_circle()
 uint8_t AC_Fence::check(bool disable_auto_fences)
 {
     uint8_t ret = 0;
+    _new_area_breached = false;
     uint8_t disabled_fences = disable_auto_fences ? get_auto_disable_fences() : 0;
     uint8_t fences_to_disable = disabled_fences & _enabled_fences;
 
@@ -1022,6 +1051,13 @@ uint8_t AC_Fence::check(bool disable_auto_fences)
     // update the location at the time the check was made
     _last_fence_check_loc_valid = AP::ahrs().get_location(_last_fence_check_loc);
 
+    // breaches are ignored during the pilot's manual recovery period.
+    // The pilot may start it, in another thread, during this check: it
+    // then counts from the next one
+    const uint32_t manual_recovery_start_ms = _manual_recovery_start_ms;
+    const bool recovering = manual_recovery_start_ms != 0 &&
+        (AP_HAL::millis() - manual_recovery_start_ms) < AC_FENCE_MANUAL_RECOVERY_TIME_MIN;
+
     // maximum altitude fence check
     if (!(disabled_fences & AC_FENCE_TYPE_ALT_MAX) && check_fence_alt_max()) {
         ret |= AC_FENCE_TYPE_ALT_MAX;
@@ -1044,26 +1080,65 @@ uint8_t AC_Fence::check(bool disable_auto_fences)
     }
 
     // polygon fence check
-    if (!(disabled_fences & AC_FENCE_TYPE_POLYGON) && check_fence_polygon()) {
+    if (!(disabled_fences & AC_FENCE_TYPE_POLYGON) && check_fence_polygon(recovering)) {
         ret |= AC_FENCE_TYPE_POLYGON;
     }
 
+#if AP_FENCE_BREACH_ACTIONS_ENABLED
+    if (manual_recovery_start_ms == 0) {
+        // drop any areas marked during a recovery period cut short
+        _poly_loader.clear_pending_areas();
+    }
+#endif  // AP_FENCE_BREACH_ACTIONS_ENABLED
+
     // check if pilot is attempting to recover manually
     // this is done last so that _breached_fences is correct
-    if (_manual_recovery_start_ms != 0) {
+    if (manual_recovery_start_ms != 0) {
         // we ignore any fence breaches during the manual recovery period which is about 10 seconds
-        if ((AP_HAL::millis() - _manual_recovery_start_ms) < AC_FENCE_MANUAL_RECOVERY_TIME_MIN) {
-            // hold new breaches (e.g. of a backup fence) until the period ends
-            _manual_recovery_breaches |= ret;
+        if (recovering) {
+            // hold new breaches (e.g. of a backup fence) until the
+            // period ends, except a further area breached while the
+            // polygon fence already was: the fence stays breached if
+            // that area is left again, so the loader holds those
+            _manual_recovery_breaches |= _new_area_breached ? (ret & ~AC_FENCE_TYPE_POLYGON) : ret;
+            _new_area_breached = false;
             _poly_loader.get_loaded_fence_semaphore().give();
             return 0;
         }
         // recovery period has passed so reset manual recovery time
         // and report any held breaches which are still current
         _manual_recovery_start_ms = 0;
-        ret |= _manual_recovery_breaches & _breached_fences;
+        const uint8_t held_breaches = _manual_recovery_breaches & _breached_fences;
         _manual_recovery_breaches = 0;
+#if AP_FENCE_BREACH_ACTIONS_ENABLED
+        // an area breached during the period and not left since, with
+        // actions of its own, has those taken now
+        uint8_t actions[AC_POLYFENCE_NUM_BREACH_ACTIONS];
+        if (_poly_loader.take_pending_area(actions) && (get_enabled_fences() & AC_FENCE_TYPE_POLYGON)) {
+            memcpy(_polygon_breach_actions, actions, sizeof(_polygon_breach_actions));
+            ret |= AC_FENCE_TYPE_POLYGON;
+            _new_area_breached = true;
+        } else if ((held_breaches & AC_FENCE_TYPE_POLYGON) && !(ret & AC_FENCE_TYPE_POLYGON)) {
+            // the polygon fence was breached during the period by
+            // areas without actions of their own
+            memset(_polygon_breach_actions, MAV_FENCE_ACTION_DEFAULT, sizeof(_polygon_breach_actions));
+        }
+#endif  // AP_FENCE_BREACH_ACTIONS_ENABLED
+        ret |= held_breaches;
     }
+
+#if AP_FENCE_BREACH_ACTIONS_ENABLED
+    if (ret != 0) {
+        // only polygon and circle areas carry their own actions; with
+        // another fence (FENCE_RADIUS or altitude) breached in the
+        // same check, FENCE_ACTION applies to the whole breach
+        if (ret == AC_FENCE_TYPE_POLYGON) {
+            memcpy(_breach_actions, _polygon_breach_actions, sizeof(_breach_actions));
+        } else {
+            memset(_breach_actions, MAV_FENCE_ACTION_DEFAULT, sizeof(_breach_actions));
+        }
+    }
+#endif  // AP_FENCE_BREACH_ACTIONS_ENABLED
 
     _poly_loader.get_loaded_fence_semaphore().give();
 
@@ -1133,6 +1208,40 @@ void AC_Fence::record_breach(uint8_t fence_type)
 
     // update bitmask
     _breached_fences |= fence_type;
+}
+
+#if AP_FENCE_BREACH_ACTIONS_ENABLED
+bool AC_Fence::breach_action_supported(uint8_t action) const
+{
+    if (action == MAV_FENCE_ACTION_DEFAULT) {
+        return true;
+    }
+    return action < 16 && (_supported_breach_actions & (1U << action)) != 0;
+}
+#endif  // AP_FENCE_BREACH_ACTIONS_ENABLED
+
+bool AC_Fence::breach_has_own_actions() const
+{
+#if AP_FENCE_BREACH_ACTIONS_ENABLED
+    return _breach_actions[0] != MAV_FENCE_ACTION_DEFAULT;
+#else
+    return false;
+#endif  // AP_FENCE_BREACH_ACTIONS_ENABLED
+}
+
+bool AC_Fence::breach_is_report_only() const
+{
+#if AP_FENCE_BREACH_ACTIONS_ENABLED
+    switch (_breach_actions[0]) {
+    case MAV_FENCE_ACTION_DEFAULT:
+        break;
+    case MAV_FENCE_ACTION_REPORT:
+        return true;
+    default:
+        return false;
+    }
+#endif  // AP_FENCE_BREACH_ACTIONS_ENABLED
+    return _action == Action::REPORT_ONLY;
 }
 
 /// record_margin_breach - update margin_breach bitmask, time and count
@@ -1383,6 +1492,11 @@ uint8_t AC_Fence::get_enabled_fences() const { return 0; }
 bool AC_Fence::pre_arm_check(char *failure_msg, const uint8_t failure_msg_len) const  { return true; }
 bool AC_Fence::terrain_database_required() const { return false; }
 uint8_t AC_Fence::check(bool disable_auto_fences) { return 0; }
+#if AP_FENCE_BREACH_ACTIONS_ENABLED
+bool AC_Fence::breach_action_supported(uint8_t action) const { return false; }
+#endif  // AP_FENCE_BREACH_ACTIONS_ENABLED
+bool AC_Fence::breach_has_own_actions() const { return false; }
+bool AC_Fence::breach_is_report_only() const { return true; }
 bool AC_Fence::check_location_within_fence(const Location& loc) { return true; }
 float AC_Fence::get_breach_distance(uint8_t fence_type) const { return 0.0; }
 bool AC_Fence::get_breach_direction_NED(uint8_t fence_type, Vector3f& direction, Location& fence_check_pos) const { return false; }

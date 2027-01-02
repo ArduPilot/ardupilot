@@ -577,7 +577,12 @@ bool AP_Logger_Backend::Write_FencePoint(uint8_t total, uint8_t sequence, const 
         latitude        : fence_point.loc.x,
         longitude       : fence_point.loc.y,
         vertex_count    : fence_point.vertex_count,
-        radius          : fence_point.radius
+        radius          : fence_point.radius,
+        actions         : {
+            fence_point.actions[0],
+            fence_point.actions[1],
+            fence_point.actions[2],
+        },
     };
     return WriteBlock(&pkt_fence, sizeof(pkt_fence));
 }

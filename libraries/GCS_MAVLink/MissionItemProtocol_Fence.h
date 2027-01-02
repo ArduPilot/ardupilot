@@ -36,6 +36,10 @@ protected:
 private:
     class AC_Fence &_fence;
 
+#if AP_FENCE_BREACH_ACTIONS_ENABLED
+    static MAV_MISSION_RESULT convert_breach_actions(const mavlink_mission_item_int_t &mission_item_int, class AC_PolyFenceItem &ret);
+#endif  // AP_FENCE_BREACH_ACTIONS_ENABLED
+
     uint16_t item_count() const override;
     uint16_t max_items() const override;
 

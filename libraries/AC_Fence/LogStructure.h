@@ -16,6 +16,9 @@
 // @Field: Lng: point longitude
 // @Field: Count: vertex cound in polygon if applicable
 // @Field: Radius: radius of circle if applicable
+// @Field: A1: breach action (MAVLink MAV_FENCE_ACTION) if applicable
+// @Field: A2: fallback breach action (MAVLink MAV_FENCE_ACTION) if applicable
+// @Field: A3: second fallback breach action (MAVLink MAV_FENCE_ACTION) if applicable
 
 struct PACKED log_Fence {
     LOG_PACKET_HEADER;
@@ -27,12 +30,13 @@ struct PACKED log_Fence {
     int32_t longitude;
     uint8_t vertex_count;
     float radius;
+    uint8_t actions[3];
 };
 
 #if AP_FENCE_ENABLED
 #define LOG_STRUCTURE_FROM_FENCE \
     { LOG_FENCE_MSG, sizeof(log_Fence), \
-      "FNCE", "QBBBLLBf", "TimeUS,Tot,Seq,Type,Lat,Lng,Count,Radius", "s---DU-m", "F---GG--" },
+      "FNCE", "QBBBLLBfBBB", "TimeUS,Tot,Seq,Type,Lat,Lng,Count,Radius,A1,A2,A3", "s---DU-m---", "F---GG-----" },
 #else
 #define LOG_STRUCTURE_FROM_FENCE
 #endif
