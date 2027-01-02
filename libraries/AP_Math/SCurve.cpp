@@ -973,8 +973,9 @@ void SCurve::calculate_path(float Sm, float Jm, float V0, float Am, float Vm, fl
         return;
     }
 
-    if (V0 >= Vm) {
+    if (V0 >= Vm * (1.0f - 5.0e-6f)) {
         // no velocity change so all segments are zero length
+        // two equal speeds can differ by rounding, by up to 4.6e-6 of the speed
         return;
     }
 
