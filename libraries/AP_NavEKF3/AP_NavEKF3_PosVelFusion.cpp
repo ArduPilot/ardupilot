@@ -308,6 +308,14 @@ void NavEKF3_core::ResetHeight(void)
     // set the variances to the measurement variance
     Pmut[9][9] = posDownObsNoise;
 
+#if EK3_FEATURE_OPTFLOW_AGL_KF
+    // a height restarted from one range, as after a height timeout, is confirmed as one restarted
+    // at a switch to the range finder is
+    if (activeHgtSource == AP_NavEKF_Source::SourceZ::RANGEFINDER) {
+        rngHgtRestartConfirm = AGLKF_RESTART_CONFIRM_SAMPLES;
+    }
+#endif
+
     // Reset the vertical velocity state using GPS vertical velocity if we are airborne
     // Check that GPS vertical velocity data is available and can be used
     if (inFlight &&
@@ -995,6 +1003,9 @@ void NavEKF3_core::FuseVelPosNED()
                 velCheckPassed = true;
                 lastVelPassTime_ms = imuSampleTime_ms;
             }
+            if (velCheckPassed && (PV_AidingMode == AID_RELATIVE) && !fusingStationaryZeroVel) {
+                otherVelPassTime_ms[0] = otherVelPassTime_ms[1] = imuSampleTime_ms;
+            }
 
             // Use velocity data if healthy, timed out or when IMU fault has been detected
             // Always fuse data if bad IMU to prevent aliasing and clipping pulling the state estimate away
@@ -1227,6 +1238,27 @@ void NavEKF3_core::selectHeightForFusion()
     // This data is used by both height and optical flow fusion processing
     readRangeFinder();
     rangeDataToFuse = storedRange.recall(rangeDataDelayed,imuDataDelayed.time_ms);
+    if (rangeDataToFuse && !rangeDataDelayed.repeated) {
+        // a backend reports its last reading until the next arrives, and a reading stays in the median's
+        // window for three samples, so the median can be the reading either of the last two samples was.
+        // Judged on the samples recalled, as a recall keeps only the newest of those due, and a new
+        // reading dropped for its own copy would never count. A log from before reading times were kept
+        // counts every sample
+        uint32_t *lastReadTime_ms = rngLastReadTime_ms[rangeDataDelayed.sensor_idx];
+        const uint32_t readTime_ms = rangeDataDelayed.readTime_ms;
+        rangeDataDelayed.repeated = dal.rangefinder()->have_reading_time(rangeDataDelayed.sensor_idx) &&
+                                    (readTime_ms == lastReadTime_ms[0] || readTime_ms == lastReadTime_ms[1]);
+        lastReadTime_ms[1] = lastReadTime_ms[0];
+        lastReadTime_ms[0] = readTime_ms;
+    }
+#if EK3_FEATURE_OPTFLOW_AGL_KF
+    if (rangeDataToFuse && !rangeDataDelayed.repeated) {
+        rngNewReadingTime_ms = imuSampleTime_ms;
+    }
+    if (rangeDataToFuse) {
+        rngAtSensor_m = rangeDataDelayed.rng;
+    }
+#endif
 
     // correct range data for the body frame position offset relative to the IMU
     // the corrected reading is the reading that would have been taken if the sensor was
@@ -1442,12 +1474,36 @@ void NavEKF3_core::selectHeightForFusion()
         fuseHgtData = false;
     }
 
+#if EK3_FEATURE_OPTFLOW_AGL_KF
+    // a height restarted from one range as the range finder became the height source is confirmed as
+    // the terrain estimate's is, by a run of later samples that agree with it, and one the height
+    // gate would reject does not agree. The sample it restarted from is the one at the switch below
+    if ((activeHgtSource == AP_NavEKF_Source::SourceZ::RANGEFINDER) && (prevHgtSource == activeHgtSource) &&
+        fuseHgtData && (rngHgtRestartConfirm != 0)) {
+        const ftype innov = stateStruct.position.z - velPosObs[5];
+        const ftype innovVar = P[9][9] + posDownObsNoise;
+        // the sigma is read by value: MIN() binding the static constexpr member by reference would need
+        // it defined out of class under C++11, and Replay's build fails to link without that
+        const ftype agreeSigma = MIN(MAX(0.01f * (ftype)frontend->_hgtInnovGate, 1.0f), ftype(aglKfRestartConfirmSigma));
+        if (sq(innov) > sq(agreeSigma) * innovVar) {
+            rngHgtRestartConfirm = AGLKF_RESTART_CONFIRM_SAMPLES;
+        } else if (!rangeDataDelayed.repeated) {
+            rngHgtRestartConfirm--;
+        }
+    }
+#endif
+
     // detect changes in source and reset height
     if ((activeHgtSource != prevHgtSource) && fuseHgtData) {
         prevHgtSource = activeHgtSource;
         // a baro in ground effect is no height to reset to, so a switch to it keeps the height held
         if (activeHgtSource != AP_NavEKF_Source::SourceZ::BARO || !baroInGndEffect) {
             ResetPositionD(-hgtMea);
+#if EK3_FEATURE_OPTFLOW_AGL_KF
+            if (activeHgtSource == AP_NavEKF_Source::SourceZ::RANGEFINDER) {
+                rngHgtRestartConfirm = AGLKF_RESTART_CONFIRM_SAMPLES;
+            }
+#endif
         }
     }
 
@@ -2028,6 +2084,9 @@ void NavEKF3_core::FuseBodyVel()
         // calculate the innovation consistency test ratio
         // TODO add tuning parameter for gate
         bodyOdm.testRatio[obsIndex] = sq(bodyOdm.innov[obsIndex]) / (sq(5.0f) * bodyOdm.varInnov[obsIndex]);
+        if (obsIndex < 2 && bodyOdm.testRatio[obsIndex] < 1.0f) {
+            otherVelPassTime_ms[obsIndex] = imuSampleTime_ms;
+        }
 
         // Check the innovation for consistency and don't fuse if out of bounds
         // TODO also apply angular velocity magnitude check
