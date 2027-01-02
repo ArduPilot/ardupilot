@@ -1551,6 +1551,35 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.set_rc(2, 1500)
         self.do_RTL()
 
+    def CircleMountROI(self):
+        '''CIRCLE_OPTIONS points the mount at the circle center, but not in a panorama'''
+        self.install_terrain_handlers_context()  # the ROI is on the ground
+        self.setup_servo_mount()
+        self.set_parameters({
+            "MNT1_PITCH_MIN": -90,
+            "MNT1_PITCH_MAX": 90,
+            "CIRCLE_OPTIONS": 8,  # make mount ROI the center of the circle
+            "CIRCLE_RATE": 5,  # slow, so the vehicle hardly leans
+            "CIRCLE_RADIUS_M": 0,
+        })
+        self.reboot_sitl()  # to handle MNT1_TYPE changing
+
+        self.takeoff(20, mode='LOITER')
+        self.hover()  # circle mode uses throttle input
+
+        # a zero radius is a panorama.  The center is directly below the
+        # vehicle, so the mount must stay where it is:
+        self.change_mode('CIRCLE')
+        self.wait_mount_roll_pitch_yaw_deg(p=0, minimum_duration=10)
+
+        # with the radius equal to the altitude the center is 45 degrees down:
+        self.change_mode('LOITER')
+        self.set_parameter("CIRCLE_RADIUS_M", 20)
+        self.change_mode('CIRCLE')
+        self.wait_mount_roll_pitch_yaw_deg(p=-45, minimum_duration=5)
+
+        self.do_RTL()
+
     # test copter-circle-speed lua script:
     def LuaCopterCircleSpeed(self):
         '''test the consistent-ground-speed-circling works'''
@@ -24613,6 +24642,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.ScriptMountDriver,
             self.CircleManualControlEntryRight,
             self.CirclePilotRadiusZero,
+            self.CircleMountROI,
             self.MissionIndexValidity,
             self.SDCardStorageSmallerThanInternal,
             self.MAV_CMD_DO_SET_MISSION_CURRENT_no_nav_command,

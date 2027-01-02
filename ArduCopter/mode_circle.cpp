@@ -23,7 +23,8 @@ bool ModeCircle::init(bool ignore_checks)
 
 #if HAL_MOUNT_ENABLED
     // Check if the CIRCLE_OPTIONS parameter have roi_at_center
-    if (copter.circle_nav->roi_at_center()) {
+    // skip panoramas (zero radius), the mount would just point straight down
+    if (copter.circle_nav->roi_at_center() && is_positive(copter.circle_nav->get_radius_target_m())) {
         const Vector3p &pos_ned_m { copter.circle_nav->get_center_NED_m() };
         Location circle_center;
         if (!AP::ahrs().get_location_from_origin_offset_NED(circle_center, pos_ned_m)) {
