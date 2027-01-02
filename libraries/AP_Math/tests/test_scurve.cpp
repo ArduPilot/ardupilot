@@ -74,7 +74,7 @@ static const PathTest path_tests[] = {
     {"H4_v0p",    62.8319, 10, 2,    5,  5.5, 100,    10.0f, 0.24999982f, 0.22966957f, 0, 0.22966957f},
 
     // ---- Path I: At>=Jm*tj, solution=7 ----
-    {"I1_nearH",  62.8319, 10, 0,    5,  3.8, 100,    10.0f, 0.24999982f, 0.25000018f, 0.01000018f, 0.25000018f},
+    {"I1_nearH",  62.8319, 10, 0,    5,  3.8, 100,    10.0f, 0.24999982f, 0.25000018f, 0.010000169f, 0.25000018f},
     {"I2_deep",   62.8319, 10, 0,    5,  10,  100,    10.0f, 0.24999982f, 0.25000018f, 1.25000024f, 0.25000018f},
     {"I3_v0p",    62.8319, 10, 2,    5,  10,  100,    10.0f, 0.24999982f, 0.25000018f, 0.85000020f, 0.25000018f},
     {"I4_lowAm",  62.8319, 10, 0,    3,  5,   100,    10.0f, 0.24999982f, 0.05000019f, 1.11666679f, 0.05000019f},
@@ -154,6 +154,140 @@ TEST(SCurveCalcPath, coverage_and_outputs)
         EXPECT_FLOAT_EQ(t4_out, t.exp_t4) << "t4 mismatch: " << t.name;
         EXPECT_FLOAT_EQ(t6_out, t.exp_t6) << "t6 mismatch: " << t.name;
     }
+}
+
+// when the length sets the time the peak acceleration is held, the change must cover exactly the length, including at high
+// speed and low acceleration, where the hold is a small difference of large terms
+TEST(SCurveCalcPath, hold_covers_length)
+{
+    const float V0s[] = {0.0f, 2.0f, 8.0f, 25.0f};
+    const float dVs[] = {0.5f, 5.0f, 20.0f};
+    const float Ams[] = {0.3f, 1.0f, 3.0f};
+    const float Ls[] = {1.0f, 10.0f, 30.0f, 100.0f, 1000.0f};
+    // jerk times of 0.025 s, where every acceleration here is held at the full jerk, and 3.14 s, where none is
+    const float Sms[] = {62.8319f, 0.5f};
+    uint16_t length_holds = 0;
+    for (const float Sm : Sms) {
+        for (const float V0 : V0s) {
+            for (const float dV : dVs) {
+                for (const float Am : Ams) {
+                    for (const float L : Ls) {
+                        float Jm_out, tj_out, t2_out, t4_out, t6_out;
+                        SCurve::calculate_path(Sm, 1.0f, V0, Am, V0 + dV, L, Jm_out, tj_out, t2_out, t4_out, t6_out);
+                        if (is_zero(Jm_out)) {
+                            continue;
+                        }
+
+                        // distance of the change from V0 with the jerk pulses the code chose and a hold of x, in double precision
+                        const double A = (double)Jm_out * ((double)tj_out + t2_out);
+                        const double u = 2.0 * tj_out + t2_out;
+                        auto dist = [&](double x) { return (2.0 * u + x) * (V0 + 0.5 * A * (u + x)); };
+
+                        // the hold that reaches the speed, and the hold that covers the length by bisection
+                        const double t4_v = (double)dV / A - u;
+                        double t4_p = 0.0;
+                        if (dist(0.0) < L) {
+                            double lo = 0.0;
+                            double hi = 1.0;
+                            while (dist(hi) < L) {
+                                hi *= 2.0;
+                            }
+                            for (uint8_t i = 0; i < 200; i++) {
+                                const double mid = 0.5 * (lo + hi);
+                                if (dist(mid) > L) {
+                                    hi = mid;
+                                } else {
+                                    lo = mid;
+                                }
+                            }
+                            t4_p = 0.5 * (lo + hi);
+                        }
+                        const double t4_exp = MAX(0.0, MIN(t4_v, t4_p));
+                        if ((t4_p < t4_v) && is_positive(t4_p)) {
+                            length_holds++;
+                        }
+
+                        // only changes that hold the peak acceleration, not those that lower it to fit and leave a rounding gap
+                        const double speed = V0 + A * (u + t4_exp);
+                        if (!is_positive(t4_out) && (t4_exp * speed < 1.0e-3 * L)) {
+                            continue;
+                        }
+
+                        // the error in the hold, as a distance at the speed reached, must be within single precision rounding of L
+                        EXPECT_NEAR(t4_out * speed, t4_exp * speed, 1.0e-6 * L)
+                            << "Sm " << Sm << " V0 " << V0 << " dV " << dV << " Am " << Am << " L " << L;
+                        EXPECT_LE(dist(t4_out), L * (1.0 + 1.0e-6))
+                            << "Sm " << Sm << " V0 " << V0 << " dV " << dV << " Am " << Am << " L " << L;
+                    }
+                }
+            }
+        }
+    }
+    // the grid must exercise holds set by the length
+    EXPECT_GT(length_holds, 20);
+}
+
+// when the length sets the peak acceleration of a change at speed, the change must cover exactly the length,
+// including at high speed and low jerk, where the root of the cubic is a small difference of large terms
+TEST(SCurveCalcPath, peak_accel_covers_length)
+{
+    const float V0s[] = {0.0f, 2.0f, 8.0f, 25.0f, 45.0f, 60.0f};
+    const float Lscales[] = {1.01f, 1.1f, 1.5f, 3.0f, 10.0f, 100.0f};
+    // jerk times of 0.025 s and 0.2 s at a jerk of 1 m/s^3, and 0.0025 s at 0.2 m/s^3
+    const struct {
+        float Sm, Jm;
+    } limits[] = {{62.8319f, 1.0f}, {7.853982f, 1.0f}, {125.6637f, 0.2f}};
+    uint16_t length_set = 0;
+    for (const auto &lim : limits) {
+        const float Sm = lim.Sm;
+        const float Jm = lim.Jm;
+        const double tj = (double)Jm * M_PI / (2.0 * Sm);
+        for (const float V0 : V0s) {
+            for (const float Lscale : Lscales) {
+                // from the shortest length that allows the full jerk pulse, with acceleration and speed limits that do not bind
+                const float L = Lscale * (4.0 * V0 * tj + 4.0 * Jm * tj * tj * tj);
+                if (L < 0.001f) {
+                    // calculate_path rejects a length this short from rest as an invalid input
+                    continue;
+                }
+                const float Am = 1000.0f;
+                const float Vm = V0 + 1000.0f;
+                float Jm_out, tj_out, t2_out, t4_out, t6_out;
+                SCurve::calculate_path(Sm, Jm, V0, Am, Vm, L, Jm_out, tj_out, t2_out, t4_out, t6_out);
+
+                // distance of the change from V0 with the peak acceleration A and no hold, in double precision
+                auto dist = [&](double A) { const double u = tj + A / Jm; return u * (2.0 * V0 + A * u); };
+
+                // the peak acceleration that covers L, by bisection
+                double lo = 0.0;
+                double hi = 1.0;
+                while (dist(hi) < L) {
+                    hi *= 2.0;
+                }
+                for (uint8_t i = 0; i < 200; i++) {
+                    const double mid = 0.5 * (lo + hi);
+                    if (dist(mid) > L) {
+                        hi = mid;
+                    } else {
+                        lo = mid;
+                    }
+                }
+                const double A_exp = 0.5 * (lo + hi);
+                if (A_exp < Jm * tj * (1.0 + 1.0e-4)) {
+                    // the full jerk pulse barely fits, so the change is at the boundary of the shorter pulse
+                    continue;
+                }
+                length_set++;
+
+                const double A_out = (double)Jm_out * ((double)tj_out + t2_out);
+                EXPECT_TRUE(is_zero(t4_out)) << "Sm " << Sm << " V0 " << V0 << " L " << L;
+                EXPECT_NEAR(A_out, A_exp, 2.0e-6 * A_exp) << "Sm " << Sm << " V0 " << V0 << " L " << L;
+                EXPECT_NEAR(dist(A_out), L, 4.0e-6 * L) << "Sm " << Sm << " V0 " << V0 << " L " << L;
+            }
+        }
+    }
+    // the grid must exercise peak accelerations set by the length
+    EXPECT_GT(length_set, 60);
 }
 
 // Verify that calculate_path outputs, when applied through add_segments logic,

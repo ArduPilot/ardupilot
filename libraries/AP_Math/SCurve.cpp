@@ -1023,13 +1023,15 @@ void SCurve::calculate_path(float Sm, float Jm, float V0, float Am, float Vm, fl
     float At = MIN(MIN(Am,
         (Vm - V0) / (2.0f * tj) ),
         (L - 4.0f * V0 * tj) / (4.0f * sq(tj)) );
+    bool hold_accel;
     if (At < Jm * tj) {
         // the full jerk pulse does not fit, so the jerk time is shortened at full snap, from rest or at speed,
         // to the longest that keeps the change within the speed, acceleration and length limits
         const float tj_speed = cbrtf(((Vm - V0) * M_PI) / (4.0f * Sm));
         const float tj_accel = safe_sqrt((Am * M_PI) / (2.0f * Sm));
         tj = MIN(MIN(tj, tj_speed), tj_accel);
-        bool hold_accel = tj_accel < tj_speed;
+        // solution = 2 if the acceleration limit sets the jerk time, otherwise solution = 0
+        hold_accel = tj_accel < tj_speed;
         if (8.0f * Sm / M_PI * sq(sq(tj)) + 4.0f * V0 * tj > L) {
             // the change without a hold is longer than L, so the length sets the jerk time
             tj = full_snap_jerk_time_for_length(Sm, V0, L);
@@ -1037,35 +1039,40 @@ void SCurve::calculate_path(float Sm, float Jm, float V0, float Am, float Vm, fl
         }
         Jm = 2.0f * Sm * tj / M_PI;
         Am = Jm * tj;
-        if (!hold_accel) {
-            // solution = 0 - t6 t4 t2 = 0 0 0
-            t2_out = 0.0f;
-            t4_out = 0.0f;
-            t6_out = 0.0f;
-        } else {
-            // solution = 2 - t6 t4 t2 = 0 1 0
-            t2_out = 0.0f;
-            t4_out = MIN(-(V0 - Vm + Am * tj + (Am * Am) / Jm) / Am, MAX(((Am * Am) * (-3.0f / 2.0f) + safe_sqrt((Am * Am * Am * Am) * (1.0f / 4.0f) + (Jm * Jm) * (V0 * V0) + (Am * Am) * (Jm * Jm) * (tj * tj) * (1.0f / 4.0f) + Am * (Jm * Jm) * L * 2.0f - (Am * Am) * Jm * V0 + (Am * Am * Am) * Jm * tj * (1.0f / 2.0f) - Am * (Jm * Jm) * V0 * tj) - Jm * V0 - Am * Jm * tj * (3.0f / 2.0f)) / (Am * Jm), ((Am * Am) * (-3.0f / 2.0f) - safe_sqrt((Am * Am * Am * Am) * (1.0f / 4.0f) + (Jm * Jm) * (V0 * V0) + (Am * Am) * (Jm * Jm) * (tj * tj) * (1.0f / 4.0f) + Am * (Jm * Jm) * L * 2.0f - (Am * Am) * Jm * V0 + (Am * Am * Am) * Jm * tj * (1.0f / 2.0f) - Am * (Jm * Jm) * V0 * tj) - Jm * V0 - Am * Jm * tj * (3.0f / 2.0f)) / (Am * Jm)));
-            t4_out = MAX(t4_out, 0.0f);
-            t6_out = 0.0f;
-        }
+        t2_out = 0.0f;
     } else {
-        if ((Vm < V0 + Am * tj + (Am * Am) / Jm) || (L < 1.0f / (Jm * Jm) * (Am * Am * Am + Am * Jm * (V0 * 2.0f + Am * tj * 2.0f)) + V0 * tj * 2.0f + Am * (tj * tj))) {
-            // solution = 5 - t6 t4 t2 = 1 0 1
-            Am = MIN(MIN(Am, MAX(Jm * (tj + safe_sqrt((V0 * -4.0f + Vm * 4.0f + Jm * (tj * tj)) / Jm)) * (-1.0f / 2.0f), Jm * (tj - safe_sqrt((V0 * -4.0f + Vm * 4.0f + Jm * (tj * tj)) / Jm)) * (-1.0f / 2.0f))), Jm * tj * (-2.0f / 3.0f) + ((Jm * Jm) * (tj * tj) * (1.0f / 9.0f) - Jm * V0 * (2.0f / 3.0f)) * 1.0f / powf(safe_sqrt(powf(- (Jm * Jm) * L * (1.0f / 2.0f) + (Jm * Jm * Jm) * (tj * tj * tj) * (8.0f / 2.7E1f) - Jm * tj * ((Jm * Jm) * (tj * tj) + Jm * V0 * 2.0f) * (1.0f / 3.0f) + (Jm * Jm) * V0 * tj, 2.0f) - powf((Jm * Jm) * (tj * tj) * (1.0f / 9.0f) - Jm * V0 * (2.0f / 3.0f), 3.0f)) + (Jm * Jm) * L * (1.0f / 2.0f) - (Jm * Jm * Jm) * (tj * tj * tj) * (8.0f / 2.7E1f) + Jm * tj * ((Jm * Jm) * (tj * tj) + Jm * V0 * 2.0f) * (1.0f / 3.0f) - (Jm * Jm) * V0 * tj, 1.0f / 3.0f) + powf(safe_sqrt(powf(- (Jm * Jm) * L * (1.0f / 2.0f) + (Jm * Jm * Jm) * (tj * tj * tj) * (8.0f / 2.7E1f) - Jm * tj * ((Jm * Jm) * (tj * tj) + Jm * V0 * 2.0f) * (1.0f / 3.0f) + (Jm * Jm) * V0 * tj, 2.0f) - powf((Jm * Jm) * (tj * tj) * (1.0f / 9.0f) - Jm * V0 * (2.0f / 3.0f), 3.0f)) + (Jm * Jm) * L * (1.0f / 2.0f) - (Jm * Jm * Jm) * (tj * tj * tj) * (8.0f / 2.7E1f) + Jm * tj * ((Jm * Jm) * (tj * tj) + Jm * V0 * 2.0f) * (1.0f / 3.0f) - (Jm * Jm) * V0 * tj, 1.0f / 3.0f));
-            // t2 can round below zero when Am is Jm * tj
-            t2_out = MAX(0.0f, Am / Jm - tj);
-            t4_out = 0.0f;
-            t6_out = t2_out;
+        // duration of the full jerk pulse that raises the acceleration to Am
+        const float u = tj + Am / Jm;
+        if ((Vm < V0 + Am * u) || (L < u * (2.0f * V0 + Am * u))) {
+            // solution = 5: lower the peak acceleration to the speed root or the distance root
+            const float A_v = 0.5f * Jm * (safe_sqrt(sq(tj) + 4.0f * (Vm - V0) / Jm) - tj);
+            // distance root by Cardano: A_p = C + K / C - 2 * Jm * tj / 3
+            const float K = sq(Jm * tj) * (1.0f / 9.0f) - Jm * V0 * (2.0f / 3.0f);
+            const float h = -0.5f * sq(Jm) * L - (1.0f / 27.0f) * Jm * sq(Jm * tj) * tj + (1.0f / 3.0f) * sq(Jm) * V0 * tj;
+            const float C = cbrtf(safe_sqrt(sq(h) - K * sq(K)) - h);
+            // C + K / C written as -2 * h / (C^2 - K + (K / C)^2), which adds positive terms at speed where K < 0 and the sum would cancel
+            const float A_p = -2.0f * h / (sq(C) - K + sq(K / C)) - (2.0f / 3.0f) * Jm * tj;
+            Am = MIN(MIN(Am, A_v), A_p);
+            hold_accel = false;
         } else {
-            // solution = 7 - t6 t4 t2 = 1 1 1
-            // t2 can round below zero when Am is Jm * tj
-            t2_out = MAX(0.0f, Am / Jm - tj);
-            t4_out = MIN(-(V0 - Vm + Am * tj + (Am * Am) / Jm) / Am, MAX(((Am * Am) * (-3.0f / 2.0f) + safe_sqrt((Am * Am * Am * Am) * (1.0f / 4.0f) + (Jm * Jm) * (V0 * V0) + (Am * Am) * (Jm * Jm) * (tj * tj) * (1.0f / 4.0f) + Am * (Jm * Jm) * L * 2.0f - (Am * Am) * Jm * V0 + (Am * Am * Am) * Jm * tj * (1.0f / 2.0f) - Am * (Jm * Jm) * V0 * tj) - Jm * V0 - Am * Jm * tj * (3.0f / 2.0f)) / (Am * Jm), ((Am * Am) * (-3.0f / 2.0f) - safe_sqrt((Am * Am * Am * Am) * (1.0f / 4.0f) + (Jm * Jm) * (V0 * V0) + (Am * Am) * (Jm * Jm) * (tj * tj) * (1.0f / 4.0f) + Am * (Jm * Jm) * L * 2.0f - (Am * Am) * Jm * V0 + (Am * Am * Am) * Jm * tj * (1.0f / 2.0f) - Am * (Jm * Jm) * V0 * tj) - Jm * V0 - Am * Jm * tj * (3.0f / 2.0f)) / (Am * Jm)));
-            t4_out = MAX(t4_out, 0.0f);
-            t6_out = t2_out;
+            // solution = 7
+            hold_accel = true;
         }
+        // t2 can round below zero when Am is Jm * tj
+        t2_out = MAX(0.0f, Am / Jm - tj);
     }
+    if (hold_accel) {
+        // hold the peak acceleration for the shorter of the time that reaches Vm and the time that covers L
+        const float u = tj + t2_out + tj;
+        const float t4_v = (Vm - V0) / Am - u;
+        // positive root of Am * t4^2 + (3 * Am * u + 2 * V0) * t4 = 2 * (L - u * (Am * u + 2 * V0)),
+        // in the form that adds positive terms so it stays accurate at high speed and low acceleration
+        const float t4_p = 4.0f * (L - u * (Am * u + 2.0f * V0)) / (safe_sqrt(sq(Am * u - 2.0f * V0) + 8.0f * Am * L) + 3.0f * Am * u + 2.0f * V0);
+        t4_out = MAX(MIN(t4_v, t4_p), 0.0f);
+    } else {
+        t4_out = 0.0f;
+    }
+    t6_out = t2_out;
     tj_out = tj;
     Jm_out = Jm;
 
