@@ -1489,6 +1489,9 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.start_subtest("Arc then spline")
         fly(arc_then_spline)
 
+        # a gap in the log would look like a step of the target
+        self.assert_log_has_no_dropped_blocks(self.current_onboard_log_filepath())
+
         # between the first leg and the RTL of each mission the target must move as far as its
         # velocity says, and its velocity must not step
         dfreader = self.dfreader_for_current_onboard_log()
@@ -1496,6 +1499,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         north = None
         previous = None
         missions = 0
+        spline_starts = 0
         while True:
             m = dfreader.recv_match(type=['MSG', 'PSCN', 'PSCE'])
             if m is None:
@@ -1512,7 +1516,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             if item is None or north is None or int(item.split()[1]) < 3 or item.endswith("RTL"):
                 previous = None
                 continue
-            now = (m.TimeUS * 1.0e-6, north.DPN, m.DPE, north.DVN, m.DVE)
+            now = (m.TimeUS * 1.0e-6, north.DPN, m.DPE, north.DVN, m.DVE, item)
             if previous is not None:
                 dt = now[0] - previous[0]
                 position_step = math.hypot(now[1] - previous[1] - 0.5 * (now[3] + previous[3]) * dt,
@@ -1521,9 +1525,11 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
                 if position_step > 0.5 or velocity_step > 1.0:
                     raise NotAchievedException(
                         f"target stepped {position_step:.2f}m and {velocity_step:.2f}m/s in flight {missions} during {item}")
+                if item != previous[5] and item.endswith("SplineWP"):
+                    spline_starts += 1
             previous = now
-        if missions != 3:
-            raise NotAchievedException(f"expected three missions in the log, got {missions}")
+        if spline_starts != 3:
+            raise NotAchievedException(f"expected to check three spline starts, checked {spline_starts}")
 
     # test circle speed - should be constant degrees/second:
     def CircleSpeed(self):
