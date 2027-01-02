@@ -61,10 +61,13 @@ public:
 
     float distance() const { return _RRNI.distance; }
 
+    float ground_clearance() const { return _RRNI.ground_clearance; }
+
     const Vector3f &get_pos_offset() const { return _RRNI.pos_offset; }
 
     // DAL methods:
     void start_frame(AP_RangeFinder_Backend *backend);
+    void mark_disconnected();
 
 private:
 

@@ -64,6 +64,9 @@
 #define EKF3_MAG_FINAL_RESET_ALT 2.5f
 #define EKF3_MAG_FINAL_RESET_ALT_SUB 0.5f
 
+// minimum expected range finder reading when on the ground (m).  Lower values can cause problems with optical flow processing
+#define EK3_RNG_ON_GND_MIN 0.05f
+
 // learning rate for mag biases when using GPS yaw
 #define EK3_GPS_MAG_LEARN_RATE 0.005f
 
@@ -625,6 +628,7 @@ private:
 
     struct range_elements : EKF_obs_element_t {
         ftype       rng;            // distance measured by the range sensor (m)
+        ftype       rngOnGnd;       // expected reading of this range sensor when the vehicle is on the ground (m)
         uint8_t     sensor_idx;     // integer either 0 or 1 uniquely identifying up to two range sensors
     };
 

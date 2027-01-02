@@ -129,11 +129,11 @@ void NavEKF3_core::EstimateTerrainOffset(const of_elements &ofDataDelayed, bool 
         if (rangeDataToFuse) {
             // reset terrain state if rangefinder data not fused for 5 seconds
             if (imuSampleTime_ms - gndHgtValidTime_ms > 5000) {
-                terrainState = MAX(rangeDataDelayed.rng * prevTnb.c.z, rngOnGnd) + stateStruct.position.z;
+                terrainState = MAX(rangeDataDelayed.rng * prevTnb.c.z, rangeDataDelayed.rngOnGnd) + stateStruct.position.z;
             }
 
             // predict range
-            ftype predRngMeas = MAX((terrainState - stateStruct.position[2]),rngOnGnd) / prevTnb.c.z;
+            ftype predRngMeas = MAX((terrainState - stateStruct.position[2]), rangeDataDelayed.rngOnGnd) / prevTnb.c.z;
             // Copy required states to local variable names
             ftype q0 = stateStruct.quat[0]; // quaternion at optical flow measurement time
             ftype q1 = stateStruct.quat[1]; // quaternion at optical flow measurement time
@@ -151,7 +151,7 @@ void NavEKF3_core::EstimateTerrainOffset(const of_elements &ofDataDelayed, bool 
             varInnovRng = (R_RNG + Popt/sq(SK_RNG));
 
             // constrain terrain height to be below the vehicle
-            terrainState = MAX(terrainState, stateStruct.position[2] + rngOnGnd);
+            terrainState = MAX(terrainState, stateStruct.position[2] + rangeDataDelayed.rngOnGnd);
 
             // Calculate the measurement innovation
             innovRng = predRngMeas - rangeDataDelayed.rng;
@@ -165,7 +165,7 @@ void NavEKF3_core::EstimateTerrainOffset(const of_elements &ofDataDelayed, bool 
                 terrainState -= K_RNG * innovRng;
 
                 // constrain the state
-                terrainState = MAX(terrainState, stateStruct.position[2] + rngOnGnd);
+                terrainState = MAX(terrainState, stateStruct.position[2] + rangeDataDelayed.rngOnGnd);
 
                 // correct the covariance
                 Popt = Popt - sq(Popt)/(SK_RNG*(R_RNG + Popt/sq(SK_RNG))*(sq(q0) - sq(q1) - sq(q2) + sq(q3)));
@@ -909,7 +909,7 @@ void NavEKF3_core::UpdateAglKf()
     // prediction unreliable.  Re-initialise directly from the rangefinder.
     if (imuSampleTime_ms - aglKf.lastRngFuseTime_ms > aglKfRngTimeout_ms) {
         // Tilt-corrected AGL directly from rangefinder reading
-        aglKf.hgt = MAX(rangeDataDelayed.rng * prevTnb.c.z, rngOnGnd);
+        aglKf.hgt = MAX(rangeDataDelayed.rng * prevTnb.c.z, rangeDataDelayed.rngOnGnd);
         aglKf.vel = 0.0f;                          // assume stationary on reset
         aglKf.cov[0][0] = sq(frontend->_rngNoise); // initialise h uncertainty to RF noise
         aglKf.cov[0][1] = aglKf.cov[1][0] = 0.0f;
@@ -924,7 +924,7 @@ void NavEKF3_core::UpdateAglKf()
     // Observation model: z = h_agl,  H = [1, 0]
     //   z_meas = rng * cos(tilt) = rng * prevTnb.c.z
     //
-    const ftype hgtMeas = MAX(rangeDataDelayed.rng * prevTnb.c.z, rngOnGnd);
+    const ftype hgtMeas = MAX(rangeDataDelayed.rng * prevTnb.c.z, rangeDataDelayed.rngOnGnd);
 
     // Measurement noise variance R (reuse EK3_RNG_M_NSE)
     const ftype measNoiseVar = sq(frontend->_rngNoise);
@@ -954,7 +954,7 @@ void NavEKF3_core::UpdateAglKf()
     // State update:  x += K * hgtInnov
     aglKf.hgt += Kh * hgtInnov;
     aglKf.vel += Kv * hgtInnov;
-    aglKf.hgt  = MAX(aglKf.hgt, rngOnGnd);  // enforce physical constraint after update
+    aglKf.hgt  = MAX(aglKf.hgt, rangeDataDelayed.rngOnGnd);  // enforce physical constraint after update
 
     // Covariance update P = (I-KH)*P*(I-KH)' + K*R*K'
     // With H = [1, 0], (I-KH) = [[1-Kh, 0], [-Kv, 1]]:
