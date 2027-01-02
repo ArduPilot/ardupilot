@@ -274,7 +274,7 @@ const AP_Param::GroupInfo NavEKF3::var_info[] = {
 
     // @Param: MAG_CAL
     // @DisplayName: Magnetometer default fusion mode
-    // @Description: This determines when the filter will use the 3-axis magnetometer fusion model that estimates both earth and body fixed magnetic field states and when it will use a simpler magnetic heading fusion model that does not use magnetic field states. The 3-axis magnetometer fusion is only suitable for use when the external magnetic field environment is stable. EK3_MAG_CAL = 0 uses heading fusion on ground, 3-axis fusion in-flight, and is the default setting for Plane users. EK3_MAG_CAL = 1 uses 3-axis fusion only when manoeuvring. EK3_MAG_CAL = 2 uses heading fusion at all times, is recommended if the external magnetic field is varying and is the default for rovers. EK3_MAG_CAL = 3 uses heading fusion on the ground and 3-axis fusion after the first in-air field and yaw reset has completed, and is the default for copters. EK3_MAG_CAL = 4 uses 3-axis fusion at all times. EK3_MAG_CAL = 7 uses 3-axis fusion on the ground and after the first in-air field and yaw reset has completed. This allows the magnetic field to be learned on the ground before takeoff (useful when swapping batteries with different magnetic signatures) while inhibiting learning during the initial climb when motor magnetic interference is strongest. While disarmed and stationary the yaw is additionally anchored to the measured magnetic heading, since a stationary vehicle gives the 3-axis fusion no way to separate a yaw error from the body field states. A body field component perpendicular to the horizontal earth field is not separable from yaw by a heading measurement, so it appears as a heading offset rather than being learned. EK3_MAG_CAL = 8 is the same as EK3_MAG_CAL = 3 but also allows the first in-air field and yaw reset after descending more than 2.5m below the takeoff height, for vehicles dropped in Throw mode (THROW_TYPE = 1). Do not use it if ground effect can make the height read low while still on the takeoff surface. NOTE : Use of simple heading magnetometer fusion makes vehicle compass calibration and alignment errors harder for the EKF to detect which reduces the sensitivity of the Copter EKF failsafe algorithm. NOTE: The fusion mode can be forced to 2 for specific EKF cores using the EK3_MAG_MASK parameter. NOTE: limited operation without a magnetometer or any other yaw sensor is possible by setting all COMPASS_USE, COMPASS_USE2, COMPASS_USE3, etc parameters to 0 and setting COMPASS_ENABLE to 0. If this is done, the EK3_GSF_RUN and EK3_GSF_USE masks must be set to the same as EK3_IMU_MASK. A yaw angle derived from IMU and GPS velocity data using a Gaussian Sum Filter (GSF) will then be used to align the yaw when flight commences and there is sufficient movement.
+    // @Description: This determines when the filter will use the 3-axis magnetometer fusion model that estimates both earth and body fixed magnetic field states and when it will use a simpler magnetic heading fusion model that does not use magnetic field states. The 3-axis magnetometer fusion is only suitable for use when the external magnetic field environment is stable. EK3_MAG_CAL = 0 uses heading fusion on ground, 3-axis fusion in-flight, and is the default setting for Plane users. EK3_MAG_CAL = 1 uses 3-axis fusion only when manoeuvring. EK3_MAG_CAL = 2 uses heading fusion at all times, is recommended if the external magnetic field is varying and is the default for rovers. EK3_MAG_CAL = 3 uses heading fusion on the ground and 3-axis fusion after the first in-air field and yaw reset has completed, and is the default for copters. EK3_MAG_CAL = 4 uses 3-axis fusion at all times. EK3_MAG_CAL = 7 uses 3-axis fusion on the ground and after the first in-air field and yaw reset has completed. This allows the magnetic field to be learned on the ground before takeoff (useful when swapping batteries with different magnetic signatures) while inhibiting learning during the initial climb when motor magnetic interference is strongest. While disarmed and stationary the yaw is additionally anchored to the measured magnetic heading, since a stationary vehicle gives the 3-axis fusion no way to separate a yaw error from the body field states. A body field component perpendicular to the horizontal earth field is not separable from yaw by a heading measurement, so it appears as a heading offset rather than being learned. EK3_MAG_CAL = 8 is the same as EK3_MAG_CAL = 3 but also allows the first in-air field and yaw reset after descending more than 2.5m below the takeoff height, for vehicles dropped in Throw mode (THROW_TYPE = 1). Do not use it if ground effect can make the height read low while still on the takeoff surface. NOTE : Use of simple heading magnetometer fusion makes vehicle compass calibration and alignment errors harder for the EKF to detect which reduces the sensitivity of the Copter EKF failsafe algorithm. NOTE: The fusion mode can be forced to 2 for specific EKF cores using the EK3_MAG_MASK parameter. NOTE: limited operation without a magnetometer or any other yaw sensor is possible by setting all COMPASS_USE, COMPASS_USE2, COMPASS_USE3, etc parameters to 0 and setting COMPASS_ENABLE to 0. If this is done, EK3_GSF_RUN_MASK and EK3_GSF_USE_MASK must have a bit set for every EKF3 core that uses GPS for position and velocity: 1 for the first core, 2 for the second and 4 for the third, added together. A yaw angle derived from IMU and GPS velocity data using a Gaussian Sum Filter (GSF) will then be used to align the yaw when flight commences and there is sufficient movement.
     // @Values: 0:When flying,1:When manoeuvring,2:Never,3:After first climb yaw reset,4:Always,5:Use external yaw sensor (Deprecated in 4.1+ see EK3_SRCn_YAW),6:External yaw sensor with compass fallback (Deprecated in 4.1+ see EK3_SRCn_YAW),7:On ground and after first climb yaw reset,8:After first climb or descent yaw reset
     // @User: Advanced
     // @RebootRequired: True
@@ -430,7 +430,7 @@ const AP_Param::GroupInfo NavEKF3::var_info[] = {
 
     // @Param: IMU_MASK
     // @DisplayName: Bitmask of active IMUs
-    // @Description: 1 byte bitmap of IMUs to use in EKF3. A separate instance of EKF3 will be started for each IMU selected. Set to 1 to use the first IMU only (default), set to 2 to use the second IMU only, set to 3 to use the first and second IMU. Additional IMU's can be used up to a maximum of 6 if memory and processing resources permit. There may be insufficient memory and processing resources to run multiple instances. If this occurs EKF3 will fail to start.
+    // @Description: 1 byte bitmap of IMUs to use in EKF3. A separate instance of EKF3 will be started for each IMU selected, and EK3_SRC_OPTIONS bit 4 can start more on the same IMUs. Set to 1 to use the first IMU only (default), set to 2 to use the second IMU only, set to 3 to use the first and second IMU. Additional IMU's can be used up to a maximum of 6 if memory and processing resources permit. There may be insufficient memory and processing resources to run multiple instances. If this occurs EKF3 will fail to start.
     // @Bitmask: 0:FirstIMU,1:SecondIMU,2:ThirdIMU,3:FourthIMU,4:FifthIMU,5:SixthIMU
     // @User: Advanced
     // @RebootRequired: True
@@ -747,7 +747,7 @@ const AP_Param::GroupInfo NavEKF3::var_info2[] = {
 
     // @Param: PRIMARY
     // @DisplayName: Primary core number
-    // @Description: The core number (index in IMU mask) that will be used as the primary EKF core on startup. While disarmed the EKF will force the use of this core. A value of 0 corresponds to the first IMU in EK3_IMU_MASK.
+    // @Description: The core number (index in IMU mask) that will be used as the primary EKF core on startup. While disarmed the EKF will force the use of this core. A value of 0 corresponds to the first IMU in EK3_IMU_MASK. Cores added by EK3_SRC_OPTIONS bit 4 are numbered after those.
     // @Range: 0 2
     // @Increment: 1
     // @User: Advanced
@@ -818,7 +818,7 @@ bool NavEKF3::InitialiseFilter(void)
 
     if (core == nullptr) {
 
-        // don't run multiple filters for 1 IMU
+        // only run filters on IMUs that are present
         uint8_t mask = (1U<<ins.get_accel_count())-1;
         _imuMask.set_and_default(_imuMask.get() & mask);
         
@@ -836,6 +836,16 @@ bool NavEKF3::InitialiseFilter(void)
                 coreImuIndex[num_cores] = i;
                 num_cores++;
             }
+        }
+
+        // run the source sets left without a core on the same IMUs, in order
+        static_assert(AP_NAKEKF_SOURCE_SET_MAX <= MAX_EKF_CORES, "more source sets than cores");
+        const uint8_t num_imus = num_cores;
+        const uint8_t cores_required = sources.cores_required();
+        while (num_imus > 0 && num_cores < cores_required) {
+            coreSetupRequired[num_cores] = true;
+            coreImuIndex[num_cores] = coreImuIndex[num_cores - num_imus];
+            num_cores++;
         }
 
         // check if there is enough memory to create the EKF cores
@@ -926,6 +936,11 @@ bool NavEKF3::coreBetterScore(uint8_t new_core, uint8_t current_core) const
         // yaw alignment is next most critical, if one is yaw aligned
         // and the other isn't then use the yaw aligned lane
         return newCore.have_aligned_yaw();
+    }
+    if (newCore.own_source_lost() != oldCore.own_source_lost()) {
+        // a lane with nothing to fuse has no errors to score, so never
+        // prefer it to one that has a position
+        return oldCore.own_source_lost();
     }
     // if both cores are aligned then look at relative error scores
     return coreRelativeErrors[new_core] < coreRelativeErrors[current_core];
@@ -1077,7 +1092,11 @@ void NavEKF3::checkLaneSwitch(void)
             // an alternative core is available for selection only if healthy and if states have been updated on this time step
             bool altCoreAvailable = newCore.healthy() && newCore.have_aligned_yaw() && newCore.have_aligned_tilt();
             float altErrorScore = newCore.errorScore();
-            if (altCoreAvailable && altErrorScore < lowestErrorScore && altErrorScore < 0.9) {
+            // a position counts for more than a lower score
+            const bool altSourceLost = newCore.own_source_lost();
+            const bool altCoreBetter = (altSourceLost != core[newPrimaryIndex].own_source_lost()) ?
+                                       !altSourceLost : (altErrorScore < lowestErrorScore);
+            if (altCoreAvailable && altCoreBetter && altErrorScore < 0.9) {
                 newPrimaryIndex = coreIndex;
                 lowestErrorScore = altErrorScore;
             }
@@ -1197,6 +1216,11 @@ bool NavEKF3::pre_arm_check(bool requires_position, char *failure_msg, uint8_t f
         dal.snprintf(failure_msg, failure_msg_len, "no EKF3 cores");
         return false;
     }
+    // cores are only started at boot, so a source set brought into use since then has none
+    if (sources.cores_required() > num_cores) {
+        dal.snprintf(failure_msg, failure_msg_len, "EK3_SRC set has no core, reboot");
+        return false;
+    }
     for (uint8_t i = 0; i < num_cores; i++) {
         if (!core[i].healthy()) {
             const char *failure = core[i].prearm_failure_reason();
@@ -1213,6 +1237,18 @@ bool NavEKF3::pre_arm_check(bool requires_position, char *failure_msg, uint8_t f
         }
     }
     return true;
+}
+
+// returns the number of different IMUs the active cores were started on. Cores sharing IMUs come
+// after a core for each IMU and start again from the first
+uint8_t NavEKF3::activeIMUs() const
+{
+    for (uint8_t i=1; i<num_cores; i++) {
+        if (coreImuIndex[i] == coreImuIndex[0]) {
+            return i;
+        }
+    }
+    return num_cores;
 }
 
 // returns the index of the primary core

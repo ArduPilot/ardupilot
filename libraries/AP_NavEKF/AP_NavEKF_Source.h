@@ -50,7 +50,8 @@ public:
         FUSE_ALL_VELOCITIES = (1 << 0),                 // fuse all velocities configured in source sets
         ALIGN_EXTNAV_POS_WHEN_USING_OPTFLOW = (1 << 1),  // align position of inactive sources to ahrs when using optical flow
         // reserved = (1 << 2),                          // reserved for future use
-        SRC_PER_CORE = (1 << 3)                         // use a separate source set for each core
+        SRC_PER_CORE = (1 << 3),                        // use a separate source set for each core
+        SHARE_IMUS = (1 << 4)                           // with SRC_PER_CORE, run a core for each source set in use, sharing IMUs
     };
 
     enum class SourceSetSelection : uint8_t {
@@ -129,6 +130,9 @@ public:
 
     // returns true if each core uses its own source set (SRC_PER_CORE option)
     bool source_per_core_enabled() const { return option_is_set(SourceOptions::SRC_PER_CORE); }
+
+    // returns the number of cores needed to run every source set in use, 0 if cores should not share IMUs
+    uint8_t cores_required() const;
 
     static const struct AP_Param::GroupInfo var_info[];
 

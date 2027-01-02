@@ -135,8 +135,8 @@ const AP_Param::GroupInfo AP_NavEKF_Source::var_info[] = {
 
     // @Param: _OPTIONS
     // @DisplayName: EKF Source Options
-    // @Description: EKF Source Options. Bit 0: Fuse all velocity sources present in EK3_SRCx_VEL_. Bit 1: Align external navigation position when using optical flow. Bit 3: Use SRC per core. By default, EKF source selection is controlled via the EK3_SRC parameters, allowing only one source to be active at a time across all cores (switchable via MAVLink, Lua, or RC). Enabling this bit maps EKF core 1 to SRC1, core 2 to SRC2, etc., allowing each core to run independently with a dedicated source. A source set selection is then refused, as each core keeps its own set; EK3_PRIMARY sets the preferred core.
-    // @Bitmask: 0:FuseAllVelocities, 1:AlignExtNavPosWhenUsingOptFlow, 3: UsePerCoreEKFSources
+    // @Description: EKF Source Options. Bit 0: Fuse all velocity sources present in EK3_SRCx_VEL_. Bit 1: Align external navigation position when using optical flow. Bit 3: Use SRC per core. By default, EKF source selection is controlled via the EK3_SRC parameters, allowing only one source to be active at a time across all cores (switchable via MAVLink, Lua, or RC). Enabling this bit maps EKF core 1 to SRC1, core 2 to SRC2, etc., allowing each core to run independently with a dedicated source. A source set selection is then refused, as each core keeps its own set; EK3_PRIMARY sets the preferred core. Bit 4: With bit 3, run a core for every source set up to the last one with a POSXY or VELXY source, even with fewer IMUs than sets, so leave no unused set before it. The extra cores reuse the IMUs in EK3_IMU_MASK in order, so they protect against losing a source but not an IMU. Each needs the memory and CPU time of another core, and EKF3 will fail to start if there is not enough memory for all of them. A change to bit 4 takes effect on reboot.
+    // @Bitmask: 0:FuseAllVelocities, 1:AlignExtNavPosWhenUsingOptFlow, 3: UsePerCoreEKFSources, 4: ShareIMUsBetweenCores
     // @User: Advanced
     AP_GROUPINFO("_OPTIONS", 16, AP_NavEKF_Source, _options, 0),
 
@@ -253,6 +253,23 @@ AP_NavEKF_Source::SourceZ AP_NavEKF_Source::getPosZSource(uint8_t core_index) co
     }
 #endif
     return _source_set[getActiveSourceSet(core_index)].posz;
+}
+
+// returns the number of cores needed to run every source set in use, 0 if cores should not share IMUs.
+// A set is in use if it has a horizontal source, as POSZ defaults to baro on every set. A core runs
+// the set with its own index, so an unused set before the last one in use still takes a core
+uint8_t AP_NavEKF_Source::cores_required() const
+{
+    if (!option_is_set(SourceOptions::SRC_PER_CORE) || !option_is_set(SourceOptions::SHARE_IMUS)) {
+        return 0;
+    }
+    for (uint8_t i=AP_NAKEKF_SOURCE_SET_MAX; i>0; i--) {
+        const auto &src = _source_set[i-1];
+        if (src.posxy != SourceXY::NONE || src.velxy != SourceXY::NONE) {
+            return i;
+        }
+    }
+    return 0;
 }
 
 // align position of inactive sources to ahrs

@@ -6974,6 +6974,114 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         if max_SH_core0 < 0.9:
             raise NotAchievedException("BARO glitch did not raise SH in core 0")
 
+    def EKF3SRCPerCoreSharedIMU(self):
+        '''run a third source set on a third core with two IMUs, and fly on it when the others fail'''
+        self.set_parameters({
+            "EK3_IMU_MASK": 3,
+            "VISO_TYPE": 2,
+            "SERIAL5_PROTOCOL": 2,
+            "EK3_SRC2_POSXY": 3,  # GPS
+            "EK3_SRC2_VELXY": 3,  # GPS
+            "EK3_SRC2_POSZ": 1,  # baro
+            "EK3_SRC2_VELZ": 3,  # GPS
+            "EK3_SRC2_YAW": 1,  # compass
+            "EK3_SRC3_POSXY": 6,  # external nav
+            "EK3_SRC3_VELXY": 6,  # external nav
+            "EK3_SRC3_POSZ": 6,  # external nav
+            "EK3_SRC3_VELZ": 6,  # external nav
+            "EK3_SRC3_YAW": 6,  # external nav
+            "EK3_SRC_OPTIONS": 8,  # UsePerCoreEKFSources
+            "LOG_DISARMED": 1,
+        })
+        self.customise_SITL_commandline(["--serial5=sim:vicon"])
+
+        def core_source_sets():
+            '''return the source set each core logged in the current log'''
+            dfreader = self.dfreader_for_current_onboard_log()
+            sets = {}
+            while True:
+                m = dfreader.recv_match(type='XKFS')
+                if m is None:
+                    return sets
+                sets[m.C] = m.SS
+
+        self.start_subtest("A core per IMU without the option")
+        self.wait_ready_to_arm()
+        sets = core_source_sets()
+        if sets != {0: 0, 1: 1}:
+            raise NotAchievedException("want two cores, got source sets %s" % str(sets))
+
+        self.start_subtest("Arming is refused until the third core is started by a reboot")
+        self.set_parameter("EK3_SRC_OPTIONS", 24)  # UsePerCoreEKFSources, ShareIMUsBetweenCores
+        self.assert_prearm_failure("EK3_SRC set has no core")
+
+        self.start_subtest("A set with only its default height source gets no core")
+        self.context_push()
+        self.set_parameters({
+            "EK3_IMU_MASK": 1,
+            "EK3_SRC3_POSXY": 0,
+            "EK3_SRC3_VELXY": 0,
+            "EK3_SRC3_POSZ": 1,  # baro, the default
+            "EK3_SRC3_VELZ": 0,
+            "EK3_SRC3_YAW": 0,
+        })
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+        sets = core_source_sets()
+        if sets != {0: 0, 1: 1}:
+            raise NotAchievedException("want two cores on one IMU, got source sets %s" % str(sets))
+        self.context_pop()
+
+        self.start_subtest("A core per source set with the option")
+        self.context_collect('STATUSTEXT')
+        self.reboot_sitl()
+        # only the third set uses external nav, so this is the third core, back on the first IMU
+        self.wait_statustext("EKF3 IMU0 is using external nav data", check_context=True)
+        self.wait_ready_to_arm()
+        sets = core_source_sets()
+        if sets != {0: 0, 1: 1, 2: 2}:
+            raise NotAchievedException("want three cores, got source sets %s" % str(sets))
+
+        self.start_subtest("A core that has lost its source does not take over from GPS in a glitch")
+        self.takeoff(10, mode='LOITER')
+        self.delay_sim_time(10, reason="lane selection to start")
+        self.set_parameter("SIM_VICON_FAIL", 1)
+        self.delay_sim_time(15, reason="the third core to lose its position")
+        self.context_clear_collection('STATUSTEXT')
+        self.set_parameter("SIM_GPS1_GLTCH_X", 0.00003)  # 3.3 m
+        self.delay_sim_time(2, reason="a short glitch")
+        self.set_parameter("SIM_GPS1_GLTCH_X", 0)
+        self.delay_sim_time(15, reason="any lane switch or failsafe")
+        self.assert_mode_is('LOITER')
+        if self.statustext_in_collections("EKF3 lane switch 2"):
+            raise NotAchievedException("switched to a core with no position")
+        self.disarm_vehicle(force=True)
+        self.set_parameters({
+            "SIM_VICON_FAIL": 0,
+            "SIM_VICON_P_SD": 0.02,  # a working source is never free of error
+        })
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+
+        self.start_subtest("The third core takes over when GPS is lost")
+        self.takeoff(10, mode='LOITER')
+        self.delay_sim_time(10, reason="lane selection to start")
+        self.context_clear_collection('STATUSTEXT')
+        start = self.get_location('SIMSTATE')
+        self.set_parameter("SIM_GPS1_ENABLE", 0)
+        self.wait_statustext("EKF3 lane switch 2", check_context=True, timeout=60)
+        self.context_clear_collection('STATUSTEXT')
+        tstart = self.get_sim_time()
+        while self.get_sim_time() - tstart < 20:
+            moved = self.get_distance(start, self.get_location('SIMSTATE'))
+            if moved > 2:
+                raise NotAchievedException("moved %.1f m on the third core" % moved)
+        self.assert_mode_is('LOITER')
+        if self.statustext_in_collections("EKF3 lane switch"):
+            raise NotAchievedException("left the third core")
+        self.disarm_vehicle(force=True)
+        self.reboot_sitl()
+
     def EKF3SRCPerCoreSelection(self):
         '''a source set selection is refused while each EKF core runs its own set'''
         # core 1 runs the second set, so give it the first set's sources for the cores to agree before arming
@@ -31101,6 +31209,7 @@ gcs:send_text(6, 'VTX set')
             self.OSDFirstBackendFails,
             self.TestEKF3CompassFailover,
             self.EKF3SRCPerCore,
+            self.EKF3SRCPerCoreSharedIMU,
             self.EKF3SRCPerCoreSelection,
             self.ToyModeDescentLimit,
         ])

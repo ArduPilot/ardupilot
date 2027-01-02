@@ -59,6 +59,13 @@ bool NavEKF3_core::pre_arm_check(bool requires_position, char *failure_msg, uint
     return true;
 }
 
+// return true if this core runs its own source set and has no horizontal position from it, absolute
+// or relative. Cores that share their sources lose them together, so for them error scores still decide
+bool NavEKF3_core::own_source_lost(void) const
+{
+    return frontend->sources.source_per_core_enabled() && !filterStatus.flags.horiz_pos_rel;
+}
+
 // Return a consolidated error score where higher numbers represent larger errors
 // Intended to be used by the front-end to determine which is the primary EKF
 float NavEKF3_core::errorScore() const
