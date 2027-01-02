@@ -52,6 +52,7 @@ private:
                         enum Rotation rotation);
 
     bool check_whoami();
+    bool clear_hard_iron();
     void timer();
     bool init();
 
