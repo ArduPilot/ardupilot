@@ -128,6 +128,10 @@ protected:
     // save dev_id, used by SITL
     void save_dev_id();
 
+#if AP_COMPASS_SITL_ENABLED
+    void init_sim_offsets(const Vector3f &offsets);
+#endif
+
     // set external state for an instance
     void set_external(bool external);
 

@@ -231,6 +231,17 @@ void AP_Compass_Backend::save_dev_id()
     _compass._state[Compass::StateIndex(instance)].dev_id.save();
 }
 
+#if AP_COMPASS_SITL_ENABLED
+void AP_Compass_Backend::init_sim_offsets(const Vector3f &offsets)
+{
+    // The backend instance is a state slot, not a compass priority.
+    auto &offset = _compass._state[Compass::StateIndex(instance)].offset;
+    if (offset.get().is_zero()) {
+        offset.set(offsets);
+    }
+}
+#endif
+
 /*
   set external for an instance
 */
