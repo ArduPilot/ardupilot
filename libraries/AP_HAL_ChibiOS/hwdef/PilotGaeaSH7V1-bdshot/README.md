@@ -19,27 +19,11 @@ The PilotGaeaSH7V1-bdshot is a flight controller designed and produced by PilotG
 - 5V/1.5A BEC for main power supply
 - 8V/1.5A BEC for powering Video Transmitter
 
-## Mechanical
-
-- Dimensions: 36 x 36 x 17 mm
-- Weight: 10.5g
-
-## Physical and pinout
+## Pinout
 
 ![PilotGaeaSH7V1-bdshot front view](./PilotGaea_front_view_Pin.jpg)
 
 ![PilotGaeaSH7V1-bdshot rear view](./PilotGaea_rear_view_Pin.jpg)
-
-## Power supply
-
-The PilotGaeaSH7V1-bdshot supports 3-8s Li battery input. It has 2 ways of BEC, which result in 3 ways of power supplies. Please see the table below.
-
-| Power symbol | Power source | Max power (current) |
-| :--- | :--- | :--- |
-| BAT | directly from battery | |
-| 5V | from 5V BEC | 7.5W (1.5A) |
-| 8V | from 8V BEC, controlled by MCU | 12W (1.5A) |
-| 4V5 | from USB or 5V BEC, diodes isolate the two powers | 4.7W (1A) |
 
 ## UART Mapping
 
@@ -67,11 +51,7 @@ RC input can be attached to any UART port. To reassign it:
 1. Set the target port protocol to RC input (e.g., `SERIALn_PROTOCOL` = 23).
 2. Change `SERIAL6_PROTOCOL` to a different protocol (e.g., -1 or 2) to avoid resource conflicts.
 
-## OSD Support
-
-The PilotGaeaSH7V1-bdshot Supports onboard analog OSD using the AT7456 chip. The composited image is output via the VTX pin.  Simultaneous HD VTX DisplayPort is supported via SERIAL6.
-
-## PWM Output and DShot
+## PWM Output
 
 The PilotGaeaSH7V1-bdshot supports up to **11 physical PWM outputs**, organized into **6 independent timer groups**. All groups support DShot, but **Bi-directional DShot (BDShot)** is fully optimized for **Groups 1-4 (Outputs 1-8)**.
 
@@ -121,6 +101,26 @@ To enable the second monitor, set the parameters below and **reboot** the flight
 - `BATT2_CURR_PIN`: **7**
 - `BATT2_VOLT_MULT`: **21.0**
 - `BATT2_AMP_PERVLT`: **40.0**
+
+## Mechanical
+
+- Dimensions: 36 x 36 x 17 mm
+- Weight: 10.5g
+
+## Power supply
+
+The PilotGaeaSH7V1-bdshot supports 3-8s Li battery input. It has 2 ways of BEC, which result in 3 ways of power supplies. Please see the table below.
+
+| Power symbol | Power source | Max power (current) |
+| :--- | :--- | :--- |
+| BAT | directly from battery | |
+| 5V | from 5V BEC | 7.5W (1.5A) |
+| 8V | from 8V BEC, controlled by MCU | 12W (1.5A) |
+| 4V5 | from USB or 5V BEC, diodes isolate the two powers | 4.7W (1A) |
+
+## OSD Support
+
+The PilotGaeaSH7V1-bdshot Supports onboard analog OSD using the AT7456 chip. The composited image is output via the VTX pin.  Simultaneous HD VTX DisplayPort is supported via SERIAL6.
 
 ## Compass
 

@@ -16,6 +16,10 @@ The MicoAir743-Lite is a flight controller designed and produced by [MicoAir Tec
 - 1 I2C
 - 1 SWD
 
+## Pinout
+
+![MicoAir H743 Lite Ports Connection](MicoAir743-Lite_Ports_Connection.jpg)
+
 ## UART Mapping
 
 - SERIAL0 -> USB
@@ -43,14 +47,6 @@ The UART6  is compatible with all ArduPilot supported receiver protocols,
 - SRXL2 requires a connection to TX6 and automatically provides telemetry. Set SERIAL6_OPTIONS to "4".
 
 Any UART can also be used for RC system connections in ArduPilot and is compatible with all protocols except PPM. See Radio Control Systems for details.
-
-## OSD Support
-
-The MicoAir743-Lite doesn’t have an onboard OSD chip, but DisplayPort OSD is available on the HD VTX connector, See below.
-
-## VTX Support
-
-The SH1.0-6P connector supports a DJI Air Unit / HD VTX connection. Protocol defaults to DisplayPort. Pin 1 of the connector is 9v so be careful not to connect this to a peripheral requiring 5v.
 
 ## PWM Output
 
@@ -86,6 +82,14 @@ The default battery parameters are:
 - BATT_VOLT_MULT 21.12
 - BATT_AMP_PERVLT 40.2 (may need adjustment according to ESC used)
 
+## OSD Support
+
+The MicoAir743-Lite doesn’t have an onboard OSD chip, but DisplayPort OSD is available on the HD VTX connector, See below.
+
+## VTX Support
+
+The SH1.0-6P connector supports a DJI Air Unit / HD VTX connection. Protocol defaults to DisplayPort. Pin 1 of the connector is 9v so be careful not to connect this to a peripheral requiring 5v.
+
 ## Compass
 
 The MicoAir743-Lite doesn’t have a built-in compass sensor, but you can attach an external compass using I2C on the SDA and SCL connector.
@@ -101,10 +105,6 @@ The MicoAir743-Lite has an on board Bluetooth module connected to UART8(SERIAL8)
 - Dimensions: 36 x 36 x 8 mm
 
 - Weight: 10g
-
-## Ports Connector
-
-![MicoAir H743 Lite Ports Connection](MicoAir743-Lite_Ports_Connection.jpg)
 
 ## Loading Firmware
 

@@ -1,11 +1,10 @@
-
 # ORBITH743
 
 ![ORBITH743](orbith743.jpg "ORBITH743")
 
 The above image and some content courtesy of [orbitteknoloji.com.tr](https://orbitteknoloji.com.tr/)
 
-## Specifications
+## Features
 
 ### **Processor**
 
@@ -46,6 +45,10 @@ The above image and some content courtesy of [orbitteknoloji.com.tr](https://orb
 
 - 30.5 mm x 30.5 mm
 
+## Pinout
+
+![ORBITH743 Wiring](orbith743-wiring.jpg "ORBITH743 Wiring")
+
 ## UART Mapping
 
 - `SERIAL0` = USB (MAVLink2)  
@@ -73,6 +76,39 @@ RC input is configured by default on `SERIAL5` (UART5). The 4V5 pin is powered b
 
 Any UART can be used for RC system connections in ArduPilot. See the [common RC systems](https://ardupilot.org) documentation for details.
 
+## PWM Output
+
+All motor outputs (M1-M8) support:
+
+- DShot
+- Bi-directional DShot (for BIDIR motors)
+- PWM
+
+> **Important:** Mixing DShot and PWM within the same timer group is **not allowed**. Groups must be uniformly configured. Output timer groups are:  
+1/2, 3/4, 5/6, 7/8.
+
+Servo outputs (Outputs 9-12, marked S1-S4) on PA15, PB3, PD12, and PD13 (TIM2 and TIM4 timers) are PWM only. Output 13 (marked LED) is in a separate group and supports PWM/DShot or serial LED operation.
+
+## Battery Monitoring
+
+These are set by default. If reset:
+
+Enable battery monitor with `BATT_MONITOR=4`, then reboot, then set:
+
+**First battery monitor is enabled by default:**
+
+- BATT_VOLT_PIN = 10
+- BATT_CURR_PIN = 11
+- BATT_VOLT_MULT = 10.1
+- BATT_AMP_PERVLT = 80.0
+
+**The second battery monitor is not enabled by default, but its parameter defaults have been set:**
+
+- BATT2_VOLT_PIN = 4
+- BATT2_CURR_PIN = 18
+- BATT2_VOLT_MULT = 10.1
+- BATT2_AMP_PERVLT = 80.0
+
 ## RSSI
 
 Analog inputs are supported.
@@ -88,19 +124,6 @@ The ORBITH743 has an onboard OSD using a MAX7456 chip and is enabled by default.
 ## DJI Video and OSD
 
 An **SH1.0 6P** connector supports a standard DJI HD VTX. `SERIAL3` is configured by default for DisplayPort. Pin 1 provides 10V which is controlled by GPIO81 -**do not** connect peripherals that require 5V to this pin.
-
-## DShot Capability
-
-All motor outputs (M1-M8) support:
-
-- DShot
-- Bi-directional DShot (for BIDIR motors)
-- PWM
-
-> **Important:** Mixing DShot and PWM within the same timer group is **not allowed**. Groups must be uniformly configured. Output timer groups are:  
-1/2, 3/4, 5/6, 7/8.
-
-Servo outputs (Outputs 9-12, marked S1-S4) on PA15, PB3, PD12, and PD13 (TIM2 and TIM4 timers) are PWM only. Output 13 (marked LED) is in a separate group and supports PWM/DShot or serial LED operation.
 
 ## GPIOs
 
@@ -159,26 +182,6 @@ This board does **not** include GPS or compass modules. An [external GPS/compass
 <!-- -->
 > **Tip:** The 4V5 pin can power both RC and GPS for bench setup (without battery), as long as the total current does not exceed USB limits (typically 1A).
 
-## Battery Monitoring
-
-These are set by default. If reset:
-
-Enable battery monitor with `BATT_MONITOR=4`, then reboot, then set:
-
-**First battery monitor is enabled by default:**
-
-- BATT_VOLT_PIN = 10
-- BATT_CURR_PIN = 11
-- BATT_VOLT_MULT = 10.1
-- BATT_AMP_PERVLT = 80.0
-
-**The second battery monitor is not enabled by default, but its parameter defaults have been set:**
-
-- BATT2_VOLT_PIN = 4
-- BATT2_CURR_PIN = 18
-- BATT2_VOLT_MULT = 10.1
-- BATT2_AMP_PERVLT = 80.0
-
 ## Where to Buy
 
 - [orbitteknoloji.com.tr](https://orbitteknoloji.com.tr)
@@ -191,7 +194,3 @@ Follow [this guide](https://ardupilot.org/copter/docs/common-loading-firmware-on
 Firmware can be found in [ArduPilot firmware repo](https://firmware.ardupilot.org) under the `ORBITH743` sub-folder.
 
 > **Note:** If the board fails to initialize after powering up, refer to [H7 troubleshooting section](https://ardupilot.org/copter/docs/common-when-problems-arise.html) in the ArduPilot docs.
-
-## Wiring Diagram
-
-![ORBITH743 Wiring](orbith743-wiring.jpg "ORBITH743 Wiring")

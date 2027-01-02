@@ -7,7 +7,7 @@ Featuring **Triple Redundant IMUs** and **Integrated High-Speed Ethernet**, it o
 
 ---
 
-## Specifications
+## Features
 
 ### Main Processors
 
@@ -45,47 +45,6 @@ Featuring **Triple Redundant IMUs** and **Integrated High-Speed Ethernet**, it o
 
 ---
 
-## Interfaces
-
-### Debug Ports
-
-- FMU-Debug
-- IO-Debug
-
-### Communication Interfaces
-
-- Ethernet
-- 3x Telemetry Ports (TELEM1, TELEM2, TELEM3)
-- 2x CAN (UAVCAN)
-
-### Actuator Outputs
-
-- 8x Main Outputs (via IO Processor)
-- 8x Auxiliary Outputs (direct from FMU)
-
-### RC Input
-
-- SBUS
-- PPM
-- DSM
-- RSSI
-
-### Power Inputs
-
-- 2x SMBUS (I2C)
-- 2x UAVCAN
-- SBUS In
-- PPM In
-
-### Other Ports
-
-- 2x USB Ports
-  - 1x USB Type-C
-  - 1x JST-GH
-- 1x TF Card Slot (MicroSD, for flight logs)
-
----
-
 ## Pinout
 
 ![Pinout Diagram](Pinout.png)
@@ -108,7 +67,7 @@ Featuring **Triple Redundant IMUs** and **Integrated High-Speed Ethernet**, it o
 
 ---
 
-## RC Input Configuration
+## RC Input
 
 RC input supports SBUS, PPM, and DSM protocols with dedicated ports available for each. For bi-directional protocols, UART4 or other telemetry ports can be configured to handle the connection. For more details, refer to the [ArduPilot documentation](https://ardupilot.org/plane/docs/common-rc-systems.html)
 
@@ -127,6 +86,47 @@ Supports up to **16 PWM outputs**:
 ## Battery Monitoring
 
 Includes **two I2C power monitor ports** using 6-pin connectors. Configuration is defaulted for the first monitor to be INA2XX I2C type power monitor.
+
+---
+
+## Interfaces
+
+### Debug Ports
+
+- FMU-Debug
+- IO-Debug
+
+### Communication Interfaces
+
+- Ethernet
+- 3x Telemetry Ports (TELEM1, TELEM2, TELEM3)
+- 2x CAN (UAVCAN)
+
+### Actuator Outputs
+
+- 8x Main Outputs (via IO Processor)
+- 8x Auxiliary Outputs (direct from FMU)
+
+### RC Input Protocols
+
+- SBUS
+- PPM
+- DSM
+- RSSI
+
+### Power Inputs
+
+- 2x SMBUS (I2C)
+- 2x UAVCAN
+- SBUS In
+- PPM In
+
+### Other Ports
+
+- 2x USB Ports
+  - 1x USB Type-C
+  - 1x JST-GH
+- 1x TF Card Slot (MicroSD, for flight logs)
 
 ---
 

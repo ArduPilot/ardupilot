@@ -5,10 +5,6 @@ This system usually uses a "CUBE" autopilot as its primary FMU, but can use an o
 For more information on DCS2.Pilot board see:
 [Airvolute documentation](https://docs.airvolute.com/dronecore-autopilot/dcs2)
 
-## Where to Buy
-
-info@airvolute.com
-
 ## Features
 
 - MCU: STM32H743
@@ -23,11 +19,7 @@ info@airvolute.com
 - USB connection onboard with Jetson Host
 - Ethernet
 
-## DCS2.Pilot peripherals diagram
-
-![DC2 Pilot peripherals](https://github.com/vrsanskytom/ardupilot/blob/hwdef_for_airvolute_dcs2/libraries/AP_HAL_ChibiOS/hwdef/Airvolute-DCS2/DC2.Pilot%20peripherals.png)
-
-## DCS2.Pilot onboard FMU related connectors pinout
+## Pinout
 
 ### Top side
 
@@ -120,6 +112,29 @@ Channels within the same group need to use the same output rate. If any channel 
 
    Connector for standard microSD memory card. This card is primarily used to store flight data and logs.
 
+## UART Mapping
+
+- SERIAL0 -> USB (Default baud: 115200)
+- SERIAL1 -> UART1 (FMU SEC) (Default baud: 57600, Default protocol: Mavlink2 (2))
+- SERIAL2 -> UART2 (FMU SEC) (Default baud: 57600, Default protocol: Mavlink2 (2))
+- SERIAL3 -> UART3 (RX pin only labeled as PPM on PPM connector) (Since this is a secondary FMU, default protocol is set to NONE instead of RCIN (23))
+
+UARTs do not have RTS/CTS. UARTs 1 and 2 are routed to FMU_SEC. connector.
+
+<!-- TODO: add RC Input content -->
+
+<!-- TODO: add PWM Output content -->
+
+<!-- TODO: add Battery Monitoring content -->
+
+## Where to Buy
+
+info@airvolute.com
+
+## DCS2.Pilot peripherals diagram
+
+![DC2 Pilot peripherals](https://github.com/vrsanskytom/ardupilot/blob/hwdef_for_airvolute_dcs2/libraries/AP_HAL_ChibiOS/hwdef/Airvolute-DCS2/DC2.Pilot%20peripherals.png)
+
 ## Other connectors
 
 ### CAN 1, CAN 2 connectors
@@ -139,15 +154,6 @@ Matching connector JST GHR-04V-S.
 | 2 | CAN_H |
 | 3 | CAN_L |
 | 4 | GND |
-
-## UART Mapping
-
-- SERIAL0 -> USB (Default baud: 115200)
-- SERIAL1 -> UART1 (FMU SEC) (Default baud: 57600, Default protocol: Mavlink2 (2))
-- SERIAL2 -> UART2 (FMU SEC) (Default baud: 57600, Default protocol: Mavlink2 (2))
-- SERIAL3 -> UART3 (RX pin only labeled as PPM on PPM connector) (Since this is a secondary FMU, default protocol is set to NONE instead of RCIN (23))
-
-UARTs do not have RTS/CTS. UARTs 1 and 2 are routed to FMU_SEC. connector.
 
 ## Loading Firmware
 

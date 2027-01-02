@@ -22,12 +22,7 @@ The MUPilot flight controller is sold by [MUGIN UAV](http://https://www.muginuav
 - voltage monitoring for servo rail and Vcc
 - two dedicated power input ports for external power bricks
 
-## Mechanical
-
-- 91mm x 46mm x 31mm
-- 106g
-
-## Connectors
+## Pinout
 
 ![MUPilot Pinout1](MUPilot-pinout1.png "Pinout1")
 
@@ -244,6 +239,11 @@ Default params for the first monitor are set and are:
 - BATT_CURR_PIN = 1
 - BATT_VOLT_MULT = 18.0
 - BATT_AMP_PERVLT = 24.0
+
+## Mechanical
+
+- 91mm x 46mm x 31mm
+- 106g
 
 ## Compass
 

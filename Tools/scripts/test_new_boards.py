@@ -9,6 +9,8 @@ Also validates each new board directory:
   - it contains a README.md (except ODID variants, which are exempt)
   - that README.md references at least one image added in this branch
     (except AP_Periph boards, which need only the README, no image)
+  - that README.md has the required sections, in the required order
+    (except AP_Periph and SITL boards)
   - a new bootloader hwdef (hwdef-bl.dat) has a matching prebuilt binary
     committed at Tools/bootloaders/<board>_bl.bin
   - defaults.parm does not set parameters that belong in hwdef.dat
@@ -207,6 +209,51 @@ class TestNewBoards(BuildScriptBase):
         hwdef = board.get_hwdef()
         return hwdef.intdefines.get('AP_OPENDRONEID_ENABLED', 0) == 1
 
+    # sections a new board's README.md must have, in this order; other
+    # sections may appear anywhere.  Each tuple: (heading regex, display label)
+    REQUIRED_README_HEADINGS = [
+        (re.compile(r'^# \S'),                                 '# <board name>'),
+        (re.compile(r'^## (Features|Specifications)\s*$'),     '## Features (or ## Specifications)'),
+        (re.compile(r'^## Pinout\s*$'),                        '## Pinout'),
+        (re.compile(r'^## UART Mapping\s*$'),                  '## UART Mapping'),
+        (re.compile(r'^## RC [Ii]nput\s*$'),                   '## RC Input'),
+        (re.compile(r'^## PWM Outputs?\s*$'),                  '## PWM Output'),
+        (re.compile(r'^## Battery Monitoring\s*$'),            '## Battery Monitoring'),
+    ]
+
+    def check_readme_headings(self, board_name: str, content: str) -> None:
+        '''raises ValueError unless content has all of the required headings,
+        in the required order'''
+        fence_re = re.compile(r'^\s*(`{3,}|~{3,})')
+        headings = []
+        in_fence = False
+        for line in content.splitlines():
+            if fence_re.match(line):
+                in_fence = not in_fence
+            elif not in_fence and re.match(r'^#{1,2} ', line):
+                headings.append(line)
+
+        missing = []
+        found = []  # (position in file, label), in required order
+        for (heading_re, label) in self.REQUIRED_README_HEADINGS:
+            for (i, heading) in enumerate(headings):
+                if heading_re.match(heading):
+                    found.append((i, label))
+                    break
+            else:
+                missing.append(label)
+
+        if missing:
+            raise ValueError(
+                f"README.md for new board {board_name} is missing required headings: {', '.join(missing)}"
+            )
+
+        if found != sorted(found):
+            raise ValueError(
+                f"README.md for new board {board_name} has required headings in the wrong order; "
+                f"expected: {', '.join(label for (_, label) in found)}"
+            )
+
     def check_new_board_readme(self, board_name: str, hwdef_dir: str, added_files: Set[str],
                                image_required: bool = True) -> None:
         '''A new board directory must contain a README.md.  Unless image_required
@@ -340,6 +387,7 @@ class TestNewBoards(BuildScriptBase):
             # ODID variants are exempt from the README requirement entirely.
             # AP_Periph boards must ship a README but are not required to embed
             # an image.  All other boards require both a README and an image.
+            # SITL and AP_Periph boards are exempt from the heading requirements.
             if existing_board:
                 self.progress(f"README.md not required for existing board {board_name}")
             elif self.is_odid_board(board):
@@ -349,6 +397,9 @@ class TestNewBoards(BuildScriptBase):
                     board_name, hwdef_dir, added_files,
                     image_required=not board.is_ap_periph,
                 )
+                if not board.is_ap_periph and board.hal != 'SITL':
+                    with open(os.path.join(hwdef_dir, 'README.md'), encoding="utf-8", errors="replace") as fh:
+                        self.check_readme_headings(board_name, fh.read())
 
             defaults_parm_path = os.path.join(hwdef_dir, 'defaults.parm')
             if os.path.exists(defaults_parm_path):

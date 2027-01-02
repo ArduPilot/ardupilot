@@ -9,7 +9,7 @@ Contact the [manufacturer](https://thepeach.kr/) for hardware support or complia
 
 ![ThePeach_R1](./main.png)
 
-## Specifications
+## Features
 
 - Main Processor: STM32F427VIT6
   - 32bit ARM Cortex-M4, 168 MHz 256 KB RAM 2 MB Flash memory
@@ -46,7 +46,7 @@ Contact the [manufacturer](https://thepeach.kr/) for hardware support or complia
   - Dimensions: 49.2 x 101 x 18.2mm
   - Weight: 100g
 
-## Connectors
+## Pinout
 
 ![pinmap_top](./pinmap.png)
 
@@ -61,6 +61,12 @@ Contact the [manufacturer](https://thepeach.kr/) for hardware support or complia
 | USART6 | /dev/ttyS4 | PX4IO                      |
 | UART7  | /dev/ttys5 | Debug console              |
 | UART8  | /dev/ttyS6 | TELEM4                     |
+
+<!-- TODO: add RC Input content -->
+
+<!-- TODO: add PWM Output content -->
+
+<!-- TODO: add Battery Monitoring content -->
 
 ## Voltage Ratings
 

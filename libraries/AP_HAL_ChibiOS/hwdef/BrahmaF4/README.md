@@ -1,4 +1,3 @@
-
 # Brahma F4 Flight Controller
 
  F4 is a flight controller manufactured by [Darkmatter®](https://thedarkmatter.in)
@@ -16,7 +15,7 @@
 - 5V Power Out: 2.0A max
 - 9V Power Out: 2.0A max
 
-## Pinout for BRAHMA F405
+## Pinout
 
 ![BrahmaF405](BRAHMA_F405-diagram.jpg "DM_BrahmaF4")
 
@@ -47,11 +46,6 @@ The UARTs are marked Rx and Tx in the above pinouts.
 
 Any UART can be used for RC system connections in ArduPilot also, and is compatible with all protocols except PPM. See Radio Control Systems for details.
 
-## OSD Support
-
-- ANALOG OSD (MAX7456) (SPI1) (Preconfigured)
-- DIGITAL OSD (MSP)    (UART4 can be used for MSP Displayport by changing [SERIAL4_PROTOCOL](https://ardupilot.org/copter/docs/parameters.html#serial4-protocol-serial4-protocol-selection) to "42")
-
 ## PWM Output
 
 The autopilot supports up to 9 PWM outputs (PWM 9 is defaulted to serial LED support). Outputs are available a standard ESC JST-SH connectors and solder pads for M5-M8. All outputs support all PWM types. PWM 1-4 and 6-9 support DShot. PWM 1-4 support bi-directional dshot.
@@ -81,6 +75,11 @@ The default battery configuration is:
 - BATT_VOLT_MULT 11
 - BATT_CURR_PIN 13
 - BATT_CURR_MULT 37
+
+## OSD Support
+
+- ANALOG OSD (MAX7456) (SPI1) (Preconfigured)
+- DIGITAL OSD (MSP)    (UART4 can be used for MSP Displayport by changing [SERIAL4_PROTOCOL](https://ardupilot.org/copter/docs/parameters.html#serial4-protocol-serial4-protocol-selection) to "42")
 
 ## Compass & Baro
 

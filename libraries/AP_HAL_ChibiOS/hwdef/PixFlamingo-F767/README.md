@@ -25,7 +25,7 @@ Contact dheeranlabs@gmail.com for sales
   - Buzzer port
   - USB-C port
 
-## Connectors
+## Pinout
 
 ### POWER ADC
 
@@ -131,6 +131,26 @@ The PWM is in 5 groups:
 - PWM 9 in group3
 - PWM 10 in group4
 
+## Battery Monitoring
+
+The board has voltage and current sensor inputs on the POWER_ADC connector.
+
+The correct battery setting parameters are:
+
+Enable Battery monitor.
+
+BATT_MONITOR =4
+
+Then reboot.
+
+BATT_VOLT_PIN 11
+
+BATT_CURR_PIN 10
+
+BATT_VOLT_MULT 10.1 (may need adjustment if supplied monitor is not used)
+
+BATT_AMP_PERVLT 17.0 (may need adjustment if supplied monitor is not used)
+
 ## GPIOs
 
 All 10 PWM channels can be used for GPIO functions (relays, buttons, RPM etc).
@@ -155,26 +175,6 @@ The PixFlamingo-F767 flight controller has 4 analog inputs
 - ADC Pin11   -> Battery Voltage
 - ADC Pin14   -> ADC 3V3 Sense
 - ADC Pin15 -> ADC 6V6 Sense
-
-## Battery Monitoring
-
-The board has voltage and current sensor inputs on the POWER_ADC connector.
-
-The correct battery setting parameters are:
-
-Enable Battery monitor.
-
-BATT_MONITOR =4
-
-Then reboot.
-
-BATT_VOLT_PIN 11
-
-BATT_CURR_PIN 10
-
-BATT_VOLT_MULT 10.1 (may need adjustment if supplied monitor is not used)
-
-BATT_AMP_PERVLT 17.0 (may need adjustment if supplied monitor is not used)
 
 ## Build the FC
 

@@ -218,6 +218,14 @@ RC input is configured on the RX6 (UART6_RX) pin. It supports all RC protocols e
 - CRSF also requires a TX6 connection, in addition to RX6, and automatically provides telemetry. Set [SERIAL6_OPTIONS](https://ardupilot.org/copter/docs/parameters.html#serial6-options-serial6-options)
 - SRXL2 requires a connection to TX6 and automatically provides telemetry. Set [SERIAL6_OPTIONS](https://ardupilot.org/copter/docs/parameters.html#serial6-options-serial6-options) to “4”. =3.
 
+## PWM Output
+
+All outputs are capable of PWM and DShot. Motors 1-4 are capable of Bidirectional-DSHOT. All outputs in the motor groups below must be either PWM or DShot:
+
+- Motors 1-4  Group1 (TIM5)
+- Motors 5-8  Group2 (TIM8)
+- Motor 9     Group3 (TIM4)
+
 ## Battery Monitoring
 
 The board has a internal voltage sensor and connections on the ESC connector for an external current sensor input. The board supports up to 12S LiPo batteries.
@@ -245,14 +253,6 @@ This flight controller has an MSP-DisplayPort output on a 6-pin DJI-compatible J
 An analog OSD that speaks the MAX7456 protocol, such as the ARK OSD, connects to the SPI port. Set OSD_TYPE to 1 to use it. To keep MSP DisplayPort on SERIAL2 as well, set OSD_TYPE2 to 5.
 
 An OSD that takes MSP DisplayPort, such as the ARK OSD, can instead connect to the TELEM port. Set SERIAL1_PROTOCOL to 42 and SERIAL1_BAUD to 115, and leave OSD_TYPE at 5.
-
-## PWM Output
-
-All outputs are capable of PWM and DShot. Motors 1-4 are capable of Bidirectional-DSHOT. All outputs in the motor groups below must be either PWM or DShot:
-
-- Motors 1-4  Group1 (TIM5)
-- Motors 5-8  Group2 (TIM8)
-- Motor 9     Group3 (TIM4)
 
 ## 12V Peripheral Output (POWER AUX)
 

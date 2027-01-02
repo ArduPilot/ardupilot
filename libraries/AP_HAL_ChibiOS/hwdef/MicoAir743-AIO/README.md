@@ -15,9 +15,9 @@ The MicoAir743-AIO is a flight controller designed and produced by [MicoAir Tech
 - 1 I2C
 - 1 SWD
 
-## Physical
+## Pinout
 
-![MicoAir H743 AIO Physical Size](MicoAir743-AIO_Physical_Size.jpg)
+![MicoAir H743 AIO Ports Connection](MicoAir743-AIO_Ports_Connection.jpg)
 
 ## UART Mapping
 
@@ -33,10 +33,6 @@ The MicoAir743-AIO is a flight controller designed and produced by [MicoAir Tech
 ## RC Input
 
 The default RC input is configured on the UART6. The SBus input on the HD VTX connector is tied to RX6.
-
-## VTX Support
-
-The SH1.0-6P connector supports a DJI Air Unit / HD VTX connection. Protocol defaults to DisplayPort. Pin 1 of the connector is 12v so be careful not to connect this to a peripheral requiring 5v.
 
 ## PWM Output
 
@@ -69,6 +65,14 @@ The default battery parameters are:
 - BATT_VOLT_MULT 21.2
 - BATT_AMP_PERVLT 14.14
 
+## Physical
+
+![MicoAir H743 AIO Physical Size](MicoAir743-AIO_Physical_Size.jpg)
+
+## VTX Support
+
+The SH1.0-6P connector supports a DJI Air Unit / HD VTX connection. Protocol defaults to DisplayPort. Pin 1 of the connector is 12v so be careful not to connect this to a peripheral requiring 5v.
+
 ## Compass
 
 The MicoAir743-AIO does not have a built-in compass, but you can attach an external compass using I2C on the SDA and SCL connector.
@@ -78,10 +82,6 @@ The MicoAir743-AIO does not have a built-in compass, but you can attach an exter
 - Mounting: 25.5 x 25.5mm, Φ3mm
 - Dimensions: 36 x 36 x 8 mm
 - Weight: 10g
-
-## Ports Connector
-
-![MicoAir H743 AIO Ports Connection](MicoAir743-AIO_Ports_Connection.jpg)
 
 ## Loading Firmware
 
