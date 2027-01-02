@@ -65,6 +65,7 @@ void SCurve::init()
     jerk_max = 0.0f;
     accel_max = 0.0f;
     accel_c_max = 0.0f;
+    accel_z_max = 0.0f;
     vel_max = 0.0f;
     time = 0.0f;
     num_segs = SEG_INIT;
