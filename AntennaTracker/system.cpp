@@ -1,8 +1,5 @@
 #include "Tracker.h"
 
-// mission storage
-static const StorageAccess wp_storage(StorageManager::StorageMission);
-
 void Tracker::init_ardupilot()
 {
     // initialise notify
@@ -60,7 +57,7 @@ void Tracker::init_ardupilot()
 
     // see if EEPROM has a default location as well
     if (current_loc.lat == 0 && current_loc.lng == 0) {
-        get_home_eeprom(current_loc);
+        IGNORE_RETURN(get_home_eeprom(current_loc));
     }
 
     hal.scheduler->delay(1000); // Why????
@@ -83,29 +80,16 @@ void Tracker::init_ardupilot()
 */
 bool Tracker::get_home_eeprom(Location &loc) const
 {
-    // Find out proper location in memory by using the start_byte position + the index
-    // --------------------------------------------------------------------------------
     if (g.command_total.get() == 0) {
         return false;
     }
 
-    // read WP position
-    loc = {
-        int32_t(wp_storage.read_uint32(5)),
-        int32_t(wp_storage.read_uint32(9)),
-        int32_t(wp_storage.read_uint32(1)),
-        Location::AltFrame::ABSOLUTE
-    };
-
-    return true;
+    return AP_AHRS::read_home_from_storage(loc);
 }
 
 bool Tracker::set_home_eeprom(const Location &temp)
 {
-    wp_storage.write_byte(0, 0);
-    wp_storage.write_uint32(1, temp.alt);
-    wp_storage.write_uint32(5, temp.lat);
-    wp_storage.write_uint32(9, temp.lng);
+    AP_AHRS::write_home_to_storage(temp);
 
     // Now have a home location in EEPROM
     g.command_total.set_and_save(1); // At most 1 entry for HOME

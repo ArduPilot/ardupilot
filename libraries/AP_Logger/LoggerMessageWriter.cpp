@@ -333,6 +333,15 @@ void LoggerMessageWriter_WriteSysInfo::process() {
         if (! _logger_backend->Write_MessageF("Param space used: %u/%u", AP_Param::storage_used(), AP_Param::storage_size())) {
             return; // call me again
         }
+#if AP_MISSION_ENABLED
+        stage = Stage::MISSION_STORAGE;
+        FALLTHROUGH;
+
+    case Stage::MISSION_STORAGE:
+        if (! _logger_backend->Write_Mission_Storage()) {
+            return; // call me again
+        }
+#endif // AP_MISSION_ENABLED
         stage = Stage::RC_PROTOCOL;
         FALLTHROUGH;
 
