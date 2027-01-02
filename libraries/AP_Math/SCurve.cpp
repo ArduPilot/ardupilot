@@ -36,6 +36,22 @@ extern const AP_HAL::HAL &hal;
 #define SEG_DECEL_START         15
 #define SEG_DECEL_END           22
 
+// path length, in metres, that never limits a speed change
+#define LENGTH_UNLIMITED        1.0e9f
+
+// return the jerk time of the full snap speed change from V0, with no constant jerk or acceleration, that covers exactly L:
+// the positive root of 8 * Sm / pi * tj^4 + 4 * V0 * tj = L, by Ferrari's method with the resolvent cubic
+// lambda^3 + c0 * lambda - c1^2 / 8 = 0, arranged so every step adds positive terms and stays accurate for any V0
+static float full_snap_jerk_time_for_length(float Sm, float V0, float L)
+{
+    const float c0 = M_PI * L / (8.0f * Sm);
+    const float c1 = M_PI * V0 / (2.0f * Sm);
+    const float C = cbrtf(sq(c1) * (1.0f / 16.0f) + sqrtf(sq(sq(c1)) * (1.0f / 256.0f) + c0 * sq(c0) * (1.0f / 27.0f)));
+    const float lambda = sq(c1) * 0.125f / (sq(C) + c0 * (1.0f / 3.0f) + sq(c0 / (3.0f * C)));
+    const float kappa = c0 / (lambda + sqrtf(sq(lambda) + c0));
+    return 2.0f * kappa / (sqrtf(2.0f * lambda) + sqrtf(2.0f * lambda + 4.0f * kappa));
+}
+
 // constructor
 SCurve::SCurve()
 {
@@ -49,6 +65,7 @@ void SCurve::init()
     jerk_max = 0.0f;
     accel_max = 0.0f;
     accel_c_max = 0.0f;
+    accel_z_max = 0.0f;
     vel_max = 0.0f;
     time = 0.0f;
     num_segs = SEG_INIT;
@@ -221,7 +238,7 @@ void SCurve::generate_path(float speed_xy, float speed_up, float speed_down,
         return;
     }
 
-    add_segments(seg_length);
+    add_segments();
 
     // catch calculation errors
     if (!valid()) {
@@ -272,15 +289,14 @@ void SCurve::set_speed_max(float speed_xy, float speed_up, float speed_down)
 
     // re-calculate the s-curve path based on update speeds
 
-    const float Pend = segment[SEG_DECEL_END].end_pos;
-    float Vend = MIN(vel_max, segment[SEG_DECEL_END].end_vel);
+    const float Vend = MIN(vel_max, segment[SEG_DECEL_END].end_vel);
 
     if (is_zero(time)) {
         // path has not started so we can recompute the path
         const float Vstart = MIN(vel_max, segment[SEG_INIT].end_vel);
         num_segs = SEG_INIT;
         add_segment(num_segs, 0.0f, SegmentType::CONSTANT_JERK, 0.0f, 0.0f, 0.0f, 0.0f);
-        add_segments(Pend);
+        add_segments();
         set_origin_speed_max(Vstart);
         set_destination_speed_max(Vend);
         return;
@@ -310,7 +326,7 @@ void SCurve::set_speed_max(float speed_xy, float speed_up, float speed_down)
         // in the constant speed phase
         // overwrite the acceleration and speed change phases with the current position and velocity
 
-        // set initial segment to last acceleration segment
+        // set initial segment to the end of the speed change segments
         segment[SEG_INIT].seg_type = SegmentType::CONSTANT_JERK;
         segment[SEG_INIT].jerk_ref = 0.0f;
         segment[SEG_INIT].end_time = segment[SEG_SPEED_CHANGE_END].end_time;
@@ -331,7 +347,7 @@ void SCurve::set_speed_max(float speed_xy, float speed_up, float speed_down)
         }
     }
 
-    // adjust the INIT and ACCEL segments for new speed
+    // adjust the ACCEL segments for new speed
     if ((time <= segment[SEG_ACCEL_MAX].end_time) && is_positive(segment[SEG_ACCEL_MAX].end_time - segment[SEG_ACCEL_MAX-1].end_time) && (vel_max < segment[SEG_ACCEL_END].end_vel) && is_positive(segment[SEG_ACCEL_MAX].end_accel) ) {
         // path has not finished constant positive acceleration segment
         // reduce velocity as close to target velocity as possible
@@ -342,7 +358,7 @@ void SCurve::set_speed_max(float speed_xy, float speed_up, float speed_down)
         const float Vmin = segment[SEG_ACCEL_END].end_vel - segment[SEG_ACCEL_MAX].end_accel * (segment[SEG_ACCEL_MAX].end_time - MAX(time, segment[SEG_ACCEL_MAX-1].end_time));
 
         float Jm, tj, t2, t4, t6;
-        calculate_path(snap_max, jerk_max, Vstart, accel_max, MAX(Vmin, vel_max), Pend * 0.5f, Jm, tj, t2, t4, t6);
+        calculate_path(snap_max, jerk_max, Vstart, accel_max, MAX(Vmin, vel_max), seg_length * 0.5f, Jm, tj, t2, t4, t6);
 
         uint8_t seg = SEG_INIT+1;
         add_segments_jerk(seg, tj, Jm, t2);
@@ -353,80 +369,14 @@ void SCurve::set_speed_max(float speed_xy, float speed_up, float speed_down)
         segment[SEG_ACCEL_END].end_accel = 0.0f;
 
         // add empty speed adjust segments
-        fill_empty_segments(SEG_ACCEL_END+1, SEG_CONST, SEG_ACCEL_END);
+        fill_empty_segments(SEG_ACCEL_END+1, SEG_SPEED_CHANGE_END, SEG_ACCEL_END);
 
-        calculate_path(snap_max, jerk_max, 0.0f, accel_max, MAX(Vmin, vel_max), Pend * 0.5f, Jm, tj, t2, t4, t6);
-
-        seg = SEG_CONST + 1;
-        add_segments_jerk(seg, tj, -Jm, t6);
-        add_segment_const_jerk(seg, t4, 0.0f);
-        add_segments_jerk(seg, tj, Jm, t2);
-
-        // remove numerical errors
-        segment[SEG_DECEL_END].end_accel = 0.0f;
-        segment[SEG_DECEL_END].end_vel = MAX(0.0f, segment[SEG_DECEL_END].end_vel);
-
-        // add to constant velocity segment to end at the correct position
-        extend_const_vel_to(Pend);
+        // the deceleration from the lower speed is shorter than the one it replaces, so it fits
+        add_decel_segments(segment[SEG_DECEL_END].end_vel);
     }
 
-    // adjust the speed change segments (8 to 14) for new speed
-    // start with empty speed adjust segments
-    fill_empty_segments(SEG_ACCEL_END+1, SEG_SPEED_CHANGE_END, SEG_ACCEL_END);
-    if (!is_equal(vel_max, segment[SEG_ACCEL_END].end_vel)) {
-        // add velocity adjustment
-        // check there is enough time to make velocity change
-        // we use the approximation that the time will be distance/max_vel and 8 jerk segments
-        const float L = segment[SEG_CONST].end_pos - segment[SEG_ACCEL_END].end_pos;
-        float Jm = 0;
-        float tj = 0;
-        float t2 = 0;
-        float t4 = 0;
-        float t6 = 0;
-        float jerk_time = MIN(powf((fabsf(vel_max - segment[SEG_ACCEL_END].end_vel) * M_PI) / (4.0f * snap_max), 1.0f / 3.0f), jerk_max * M_PI / (2.0f * snap_max));
-        if ((vel_max < segment[SEG_ACCEL_END].end_vel) && (jerk_time * 12.0f < L / segment[SEG_ACCEL_END].end_vel)) {
-            // we have a problem here with small segments.
-            calculate_path(snap_max, jerk_max, vel_max, accel_max, segment[SEG_ACCEL_END].end_vel, L * 0.5f, Jm, tj, t6, t4, t2);
-            Jm = -Jm;
-
-        } else if ((vel_max > segment[SEG_ACCEL_END].end_vel) && (L / (jerk_time * 12.0f) > segment[SEG_ACCEL_END].end_vel)) {
-            float Vm = MIN(vel_max, L / (jerk_time * 12.0f));
-            calculate_path(snap_max, jerk_max, segment[SEG_ACCEL_END].end_vel, accel_max, Vm, L * 0.5f, Jm, tj, t2, t4, t6);
-        }
-
-        uint8_t seg = SEG_ACCEL_END + 1;
-        if (!is_zero(Jm) && !is_negative(t2) && !is_negative(t4) && !is_negative(t6)) {
-            add_segments_jerk(seg, tj, Jm, t2);
-            add_segment_const_jerk(seg, t4, 0.0f);
-            add_segments_jerk(seg, tj, -Jm, t6);
-
-            // remove numerical errors
-            segment[SEG_SPEED_CHANGE_END].end_accel = 0.0f;
-        }
-    }
-
-    // add deceleration segments
-    // earlier check should ensure that we should always have sufficient time to stop
-    uint8_t seg = SEG_CONST;
-    Vend = MIN(Vend, segment[SEG_SPEED_CHANGE_END].end_vel);
-    add_segment_const_jerk(seg, 0.0f, 0.0f);
-    if (Vend < segment[SEG_SPEED_CHANGE_END].end_vel) {
-        float Jm, tj, t2, t4, t6;
-        calculate_path(snap_max, jerk_max, Vend, accel_max, segment[SEG_CONST].end_vel, Pend - segment[SEG_CONST].end_pos, Jm, tj, t2, t4, t6);
-        add_segments_jerk(seg, tj, -Jm, t6);
-        add_segment_const_jerk(seg, t4, 0.0f);
-        add_segments_jerk(seg, tj, Jm, t2);
-    } else {
-        // No deceleration is required
-        fill_empty_segments(SEG_CONST+1, SEG_DECEL_END, SEG_CONST);
-    }
-
-    // remove numerical errors
-    segment[SEG_DECEL_END].end_accel = 0.0f;
-    segment[SEG_DECEL_END].end_vel = MAX(0.0f, segment[SEG_DECEL_END].end_vel);
-
-    // add to constant velocity segment to end at the correct position
-    extend_const_vel_to(Pend);
+    // adjust the speed change segments for new speed, replacing any speed change that has not started
+    add_speed_change_segments(Vend);
 
     // catch calculation errors
     if (!valid()) {
@@ -436,6 +386,46 @@ void SCurve::set_speed_max(float speed_xy, float speed_up, float speed_down)
 #endif
         INTERNAL_ERROR(AP_InternalError::error_t::invalid_arg_or_result);
         init();
+    }
+}
+
+// replace segments 8 to 22 with a speed change to vel_max and a deceleration to vel_end that ends at the destination
+void SCurve::add_speed_change_segments(float vel_end)
+{
+    // L is the length left for the speed change, after the deceleration from the lower of the two speeds
+    const float V0 = segment[SEG_ACCEL_END].end_vel;
+    float Jm, tj, t2, t4, t6;
+    const float L = seg_length - segment[SEG_ACCEL_END].end_pos - calc_decel(MIN(V0, vel_max), vel_end, Jm, tj, t2, t4, t6);
+    bool fits;
+    if (vel_max < V0) {
+        // a decrease is built in full
+        fits = calc_decel(V0, vel_max, Jm, tj, t6, t4, t2) <= L;
+        Jm = -Jm;
+    } else {
+        // an increase lengthens the deceleration, so it uses half of L and leaves the rest for that
+        fits = is_positive(L * 0.5f);
+        if (fits) {
+            calculate_path(snap_max, jerk_max, V0, accel_max, vel_max, L * 0.5f, Jm, tj, t2, t4, t6);
+        }
+    }
+
+    // a speed change that does not fit is not made, and the path is kept as it is
+    if (fits) {
+        uint8_t seg = SEG_ACCEL_END + 1;
+        add_segments_jerk(seg, tj, Jm, t2);
+        add_segment_const_jerk(seg, t4, 0.0f);
+        add_segments_jerk(seg, tj, -Jm, t6);
+
+        // remove numerical errors
+        // a speed rounded above the new limit would add a short deceleration back to it
+        segment[SEG_SPEED_CHANGE_END].end_accel = 0.0f;
+        segment[SEG_SPEED_CHANGE_END].end_vel = MIN(segment[SEG_SPEED_CHANGE_END].end_vel, vel_max);
+
+        add_decel_segments(vel_end);
+    } else if ((vel_max < V0) && (segment[SEG_SPEED_CHANGE_END].end_vel > V0)) {
+        // a decrease that does not fit still cancels an increase that has not started
+        fill_empty_segments(SEG_ACCEL_END+1, SEG_SPEED_CHANGE_END, SEG_ACCEL_END);
+        add_decel_segments(segment[SEG_DECEL_END].end_vel);
     }
 }
 
@@ -507,24 +497,9 @@ float SCurve::set_origin_speed_max(float speed)
         segment[i].end_pos += dPstart;
     }
 
-    // add empty speed change segments and constant speed segment
+    // add empty speed change segments and the deceleration to rest
     fill_empty_segments(SEG_ACCEL_END+1, SEG_SPEED_CHANGE_END, SEG_ACCEL_END);
-
-    seg = SEG_CONST;
-    add_segment_const_jerk(seg, 0.0f, 0.0f);
-
-    calculate_path(snap_max, jerk_max, 0.0f, accel_max, segment[SEG_CONST].end_vel, seg_length * 0.5f, Jm, tj, t2, t4, t6);
-
-    add_segments_jerk(seg, tj, -Jm, t6);
-    add_segment_const_jerk(seg, t4, 0.0f);
-    add_segments_jerk(seg, tj, Jm, t2);
-
-    // remove numerical errors
-    segment[SEG_DECEL_END].end_accel = 0.0f;
-    segment[SEG_DECEL_END].end_vel = MAX(0.0f, segment[SEG_DECEL_END].end_vel);
-
-    // add to constant velocity segment to end at the correct position
-    extend_const_vel_to(seg_length);
+    add_decel_segments(0.0f);
 
     // catch calculation errors
     if (!valid()) {
@@ -556,25 +531,13 @@ void SCurve::set_destination_speed_max(float speed)
         return;
     }
 
-    const float Vm = segment[SEG_CONST].end_vel;
-    speed = MIN(speed, Vm);
-
-    float Jm, tj, t2, t4, t6;
-    calculate_path(snap_max, jerk_max, speed, accel_max, Vm, seg_length * 0.5f, Jm, tj, t2, t4, t6);
-
-    uint8_t seg = SEG_CONST;
-    add_segment_const_jerk(seg, 0.0f, 0.0f);
-
-    add_segments_jerk(seg, tj, -Jm, t6);
-    add_segment_const_jerk(seg, t4, 0.0f);
-    add_segments_jerk(seg, tj, Jm, t2);
-
-    // remove numerical errors
-    segment[SEG_DECEL_END].end_accel = 0.0f;
-    segment[SEG_DECEL_END].end_vel = MAX(0.0f, segment[SEG_DECEL_END].end_vel);
-
-    // add to constant velocity segment to end at the correct position
-    extend_const_vel_to(seg_length);
+    const bool change_waiting = (time <= segment[SEG_ACCEL_END].end_time) && (segment[SEG_ACCEL_END].end_time < segment[SEG_SPEED_CHANGE_END].end_time);
+    if (!add_decel_segments(speed) && change_waiting) {
+        // the speed change has not started and leaves too little room to slow down, so plan it again for the new end speed
+        fill_empty_segments(SEG_ACCEL_END+1, SEG_SPEED_CHANGE_END, SEG_ACCEL_END);
+        add_decel_segments(speed);
+        add_speed_change_segments(speed);
+    }
 
     // catch calculation errors
     if (!valid()) {
@@ -594,7 +557,7 @@ void SCurve::set_destination_speed_max(float speed)
 // dt is the time increment the vehicle will move along the path
 // target_pos should be set to this segment's origin and it will be updated to the current position target
 // target_vel and target_accel are updated with new targets
-// returns true if vehicle has passed the apex of the corner
+// returns true when this leg has finished, or on a fast waypoint once the target is half way through the blend onto next_leg
 bool SCurve::advance_target_along_track(SCurve &prev_leg, SCurve &next_leg, float wp_radius, float accel_corner, bool fast_waypoint, float dt, Vector3p &target_pos, Vector3f &target_vel, Vector3f &target_accel)
 {
     prev_leg.move_to_pos_vel_accel(dt, target_pos, target_vel, target_accel);
@@ -626,7 +589,7 @@ bool SCurve::advance_target_along_track(SCurve &prev_leg, SCurve &next_leg, floa
     } else if (!is_zero(next_leg.get_time_elapsed())) {
         next_leg.move_from_pos_vel_accel(dt, target_pos, target_vel, target_accel);
         if (next_leg.get_time_elapsed() >= get_time_remaining()) {
-            // consider the current leg finished when we have passed half way through the turn between legs
+            // consider the current leg finished when we have passed half way through the blend between legs
             s_finished = true;
         }
     }
@@ -634,10 +597,33 @@ bool SCurve::advance_target_along_track(SCurve &prev_leg, SCurve &next_leg, floa
     return s_finished;
 }
 
-// time has reached the end of the sequence
+// time has reached the end of the sequence, or a leg that ends at speed has reached its destination
+// slowing to a speed can take longer than stopping, so such a leg can arrive before the end of the sequence
 bool SCurve::finished() const
 {
-    return time >= time_end();
+    if (time >= time_end()) {
+        return true;
+    }
+    if (!is_positive(segment[SEG_DECEL_END].end_vel)) {
+        return false;
+    }
+    float Jt, At, Vt, Pt;
+    get_jerk_accel_vel_pos_at_time(time, Jt, At, Vt, Pt);
+    return Pt >= seg_length;
+}
+
+// return the direction of travel at the destination, with the length of the path flown
+// (the vector from the origin to the destination for a straight segment)
+Vector3f SCurve::get_destination_direction() const
+{
+    if (!is_arc_segment) {
+        return seg_delta;
+    }
+
+    // the radius at the end of the arc, turned a quarter turn into the direction of travel and scaled to the length of the arc
+    Vector2f center_to_destination_ne = -arc.center_ne;
+    center_to_destination_ne.rotate(arc.angle_rad);
+    return Vector3f{-center_to_destination_ne.y * arc.angle_rad, center_to_destination_ne.x * arc.angle_rad, seg_delta.z};
 }
 
 // return the angle swept around the arc so far, in radians, unsigned and unwrapped so it grows
@@ -660,7 +646,7 @@ float SCurve::get_arc_angle_covered_rad() const
     return fabsf(arc.angle_rad) * (scurve_P1 / seg_length);
 }
 
-// increment time pointer and return the position, velocity and acceleration vectors relative to the origin
+// increment time pointer and add the position, velocity and acceleration relative to the origin to pos, vel and accel
 void SCurve::move_from_pos_vel_accel(float dt, Vector3p &pos, Vector3f &vel, Vector3f &accel)
 {
     advance_time(dt);
@@ -670,7 +656,7 @@ void SCurve::move_from_pos_vel_accel(float dt, Vector3p &pos, Vector3f &vel, Vec
     project_scurve_onto_track(scurve_A1, scurve_V1, scurve_P1, pos, vel, accel);
 }
 
-// increment time pointer and return the position, velocity and acceleration vectors relative to the destination
+// increment time pointer and add the position, velocity and acceleration relative to the destination to pos, vel and accel
 void SCurve::move_to_pos_vel_accel(float dt, Vector3p &pos, Vector3f &vel, Vector3f &accel)
 {
     advance_time(dt);
@@ -681,7 +667,7 @@ void SCurve::move_to_pos_vel_accel(float dt, Vector3p &pos, Vector3f &vel, Vecto
     pos -= seg_delta.topostype();
 }
 
-// return the position, velocity and acceleration vectors relative to the origin at a specified time along the path
+// add the position, velocity and acceleration relative to the origin at time_now to pos, vel and accel
 void SCurve::move_from_time_pos_vel_accel(float time_now, Vector3p &pos, Vector3f &vel, Vector3f &accel)
 {
     float scurve_P1 = 0.0f;
@@ -824,10 +810,11 @@ void SCurve::get_jerk_accel_vel_pos_at_time(float time_now, float &Jt_out, float
     uint8_t pnt = num_segs;
     float Jm, tj, T0, A0, V0, P0;
 
-    // find active segment at time_now
+    // find active segment at time_now, the first that ends after it
     for (uint8_t i = 0; i < num_segs; i++) {
-        if (time_now < segment[num_segs - 1 - i].end_time) {
-            pnt = num_segs - 1 - i;
+        if (time_now < segment[i].end_time) {
+            pnt = i;
+            break;
         }
     }
     if (pnt == 0) {
@@ -890,11 +877,17 @@ void SCurve::calc_javp_for_segment_incr_jerk(float time_now, float tj, float Jm,
         return;
     }
     const float Alpha = Jm * 0.5f;
-    const float Beta = M_PI / tj;
-    Jt = Alpha * (1.0f - cosf(Beta * time_now));
-    At = A0 + Alpha * time_now - (Alpha / Beta) * sinf(Beta * time_now);
-    Vt = V0 + A0 * time_now + (Alpha * 0.5f) * (time_now * time_now) + (Alpha / (Beta * Beta)) * cosf(Beta * time_now) - Alpha / (Beta * Beta);
-    Pt = P0 + V0 * time_now + 0.5f * A0 * (time_now * time_now) + (-Alpha / (Beta * Beta)) * time_now + Alpha * (time_now * time_now * time_now) / 6.0f + (Alpha / (Beta * Beta * Beta)) * sinf(Beta * time_now);
+    const float k = tj * (1.0f / M_PI);         // 1 / Beta
+    const float bt = time_now / k;              // Beta * time_now
+    const float s = sinf(bt);
+    const float c = cosf(bt);
+    const float ak = Alpha * k;                 // Alpha / Beta
+    const float ak2 = ak * k;                   // Alpha / Beta^2
+    Jt = Alpha * (1.0f - c);
+    At = A0 + Alpha * time_now - ak * s;
+    // each change is summed before it is added to V0 or P0, so a small change is not lost to their rounding
+    Vt = V0 + (A0 * time_now + 0.5f * Alpha * sq(time_now) - ak2 * (1.0f - c));
+    Pt = P0 + (V0 * time_now + 0.5f * A0 * sq(time_now) + Alpha * (1.0f / 6.0f) * time_now * sq(time_now) - ak2 * (time_now - k * s));
 }
 
 // Calculate the jerk, acceleration, velocity and position at time time_now when running the decreasing jerk magnitude time segment based on a raised cosine profile
@@ -908,31 +901,35 @@ void SCurve::calc_javp_for_segment_decr_jerk(float time_now, float tj, float Jm,
         return;
     }
     const float Alpha = Jm * 0.5f;
-    const float Beta = M_PI / tj;
-    const float AT = Alpha * tj;
-    const float VT = Alpha * ((tj * tj) * 0.5f - 2.0f / (Beta * Beta));
-    const float PT = Alpha * ((-1.0f / (Beta * Beta)) * tj + (1.0f / 6.0f) * (tj * tj * tj));
-    Jt = Alpha * (1.0f - cosf(Beta * (time_now + tj)));
-    At = (A0 - AT) + Alpha * (time_now + tj) - (Alpha / Beta) * sinf(Beta * (time_now + tj));
-    Vt = (V0 - VT) + (A0 - AT) * time_now + 0.5f * Alpha * (time_now + tj) * (time_now + tj) + (Alpha / (Beta * Beta)) * cosf(Beta * (time_now + tj)) - Alpha / (Beta * Beta);
-    Pt = (P0 - PT) + (V0 - VT) * time_now + 0.5f * (A0 - AT) * (time_now * time_now) + (-Alpha / (Beta * Beta)) * (time_now + tj) + (Alpha / 6.0f) * (time_now + tj) * (time_now + tj) * (time_now + tj) + (Alpha / (Beta * Beta * Beta)) * sinf(Beta * (time_now + tj));
+    const float k = tj * (1.0f / M_PI);         // 1 / Beta
+    const float bt = time_now / k;              // Beta * time_now
+    const float s = sinf(bt);
+    const float c = cosf(bt);
+    const float ak = Alpha * k;                 // Alpha / Beta
+    const float ak2 = ak * k;                   // Alpha / Beta^2
+    // the second half of the raised cosine, written from the segment start, where the jerk is Jm
+    Jt = Alpha * (1.0f + c);
+    At = A0 + Alpha * time_now + ak * s;
+    // each change is summed before it is added to V0 or P0, so a small change is not lost to their rounding
+    Vt = V0 + (A0 * time_now + 0.5f * Alpha * sq(time_now) + ak2 * (1.0f - c));
+    Pt = P0 + (V0 * time_now + 0.5f * A0 * sq(time_now) + Alpha * (1.0f / 6.0f) * time_now * sq(time_now) + ak2 * (time_now - k * s));
 }
 
-// generate the segments for a path of length L
+// generate the segments for a path of length seg_length
 // the path consists of 23 segments
 // 1 initial segment
 // 7 segments forming the acceleration S-Curve
 // 7 segments forming the velocity change S-Curve
-// 1 constant velocity S-Curve
+// 1 constant velocity segment
 // 7 segments forming the deceleration S-Curve
-void SCurve::add_segments(float L)
+void SCurve::add_segments()
 {
-    if (is_zero(L)) {
+    if (is_zero(seg_length)) {
         return;
     }
 
     float Jm, tj, t2, t4, t6;
-    calculate_path(snap_max, jerk_max, 0.0f, accel_max, vel_max, L * 0.5f, Jm, tj, t2, t4, t6);
+    calculate_path(snap_max, jerk_max, 0.0f, accel_max, vel_max, seg_length * 0.5f, Jm, tj, t2, t4, t6);
 
     add_segments_jerk(num_segs, tj, Jm, t2);
     add_segment_const_jerk(num_segs, t4, 0.0f);
@@ -946,25 +943,57 @@ void SCurve::add_segments(float L)
         add_segment_const_jerk(num_segs, 0.0f, 0.0f);
     }
 
-    const float t15 = MAX(0.0f, (L - 2.0f * segment[SEG_SPEED_CHANGE_END].end_pos) / segment[SEG_SPEED_CHANGE_END].end_vel);
-    add_segment_const_jerk(num_segs, t15, 0.0f);
+    add_decel_segments(0.0f);
+    num_segs = segments_max;
+}
 
-    add_segments_jerk(num_segs, tj, -Jm, t6);
-    add_segment_const_jerk(num_segs, t4, 0.0f);
-    add_segments_jerk(num_segs, tj, Jm, t2);
+// calculate the deceleration from speed V0 to V1, with no limit on its length, and return the distance it covers
+// it is the speed change from V1 up to V0 flown in reverse, so Jm, tj, t2, t4 and t6 describe that change
+float SCurve::calc_decel(float V0, float V1, float &Jm_out, float &tj_out, float &t2_out, float &t4_out, float &t6_out) const
+{
+    calculate_path(snap_max, jerk_max, V1, accel_max, V0, LENGTH_UNLIMITED, Jm_out, tj_out, t2_out, t4_out, t6_out);
+
+    // a speed change is symmetric about its mid point, so it covers its average speed times its duration
+    return 0.5f * (V0 + V1) * (4.0f * tj_out + t2_out + t4_out + t6_out);
+}
+
+// replace segments 15 to 22 with the cruise and a deceleration to vel_end that ends at the destination
+// returns false if the deceleration is longer than the distance left, when it starts straight away and ends past the destination
+bool SCurve::add_decel_segments(float vel_end)
+{
+    vel_end = MIN(vel_end, segment[SEG_SPEED_CHANGE_END].end_vel);
+
+    float Jm, tj, t2, t4, t6;
+    calc_decel(segment[SEG_SPEED_CHANGE_END].end_vel, vel_end, Jm, tj, t2, t4, t6);
+
+    uint8_t seg = SEG_CONST;
+    add_segment_const_jerk(seg, 0.0f, 0.0f);
+    add_segments_jerk(seg, tj, -Jm, t6);
+    add_segment_const_jerk(seg, t4, 0.0f);
+    add_segments_jerk(seg, tj, Jm, t2);
 
     // remove numerical errors
+    // the end speed is the one the deceleration was built for, as the rounded speed would be read back by a rebuild
     segment[SEG_DECEL_END].end_accel = 0.0f;
-    segment[SEG_DECEL_END].end_vel = 0.0f;
+    segment[SEG_DECEL_END].end_vel = vel_end;
+    // the speed before the last segment, about 0.15 * Jm * tj^2, can round below zero at short jerk times
+    segment[SEG_DECEL_END-1].end_vel = MAX(0.0f, segment[SEG_DECEL_END-1].end_vel);
+
+    // add to the constant velocity segment to end at the destination
+    const bool fits = segment[SEG_DECEL_END].end_pos <= seg_length;
+    extend_const_vel_to(seg_length);
+    return fits;
 }
 
 // calculate the segment times for the trigonometric S-Curve path defined by:
-// Sm - duration of the raised cosine jerk profile
+// Sm - maximum value of the snap profile
 // Jm - maximum value of the raised cosine jerk profile
 // V0 - initial velocity magnitude
 // Am - maximum constant acceleration
 // Vm - maximum constant velocity
 // L - Length of the path
+// Jm_out is the peak jerk used, lower than Jm when Am, the speed change or L is too small for a full jerk pulse,
+// with the jerk time shortened so the snap stays at Sm
 // tj_out, t2_out, t4_out, t6_out are the segment durations needed to achieve the kinematic path specified by the input variables
 void SCurve::calculate_path(float Sm, float Jm, float V0, float Am, float Vm, float L, float &Jm_out, float &tj_out,  float &t2_out, float &t4_out, float &t6_out)
 {
@@ -984,8 +1013,9 @@ void SCurve::calculate_path(float Sm, float Jm, float V0, float Am, float Vm, fl
         return;
     }
 
-    if (V0 >= Vm) {
-        // no velocity change so all segments as zero length
+    if (V0 >= Vm * (1.0f - 5.0e-6f)) {
+        // no velocity change so all segments are zero length
+        // two equal speeds can differ by rounding, by up to 4.6e-6 of the speed
         return;
     }
 
@@ -993,50 +1023,57 @@ void SCurve::calculate_path(float Sm, float Jm, float V0, float Am, float Vm, fl
     float At = MIN(MIN(Am,
         (Vm - V0) / (2.0f * tj) ),
         (L - 4.0f * V0 * tj) / (4.0f * sq(tj)) );
-    if (!is_positive(At)) {
-        return;
-    }
-    if (fabsf(At) < Jm * tj) {
-        if (is_zero(V0)) {
-            // we do not have a solution for non-zero initial velocity
-            tj = MIN( MIN( MIN( tj,
-                powf((L * M_PI) / (8.0f * Sm), 1.0f / 4.0f) ),
-                powf((Vm * M_PI) / (4.0f * Sm), 1.0f / 3.0f) ),
-                safe_sqrt((Am * M_PI) / (2.0f * Sm)) );
-            Jm = 2.0f * Sm * tj / M_PI;
-            Am = Jm * tj;
-        } else {
-            // When doing speed change we use fixed tj and adjust Jm for small changes
-            Am = At;
-            Jm = Am / tj;
+    // a solution is numbered by the bits t6 t4 t2: 5 is 101, which uses t6 and t2 but not t4
+    bool hold_accel;
+    if (At < Jm * tj) {
+        // the full jerk pulse does not fit, so the jerk time is shortened at full snap, from rest or at speed,
+        // to the longest that keeps the change within the speed, acceleration and length limits
+        const float tj_speed = cbrtf(((Vm - V0) * M_PI) / (4.0f * Sm));
+        const float tj_accel = safe_sqrt((Am * M_PI) / (2.0f * Sm));
+        tj = MIN(MIN(tj, tj_speed), tj_accel);
+        // solution = 2 if the acceleration limit sets the jerk time, otherwise solution = 0
+        hold_accel = tj_accel < tj_speed;
+        if (8.0f * Sm / M_PI * sq(sq(tj)) + 4.0f * V0 * tj > L) {
+            // the change without a hold is longer than L, so the length sets the jerk time
+            tj = full_snap_jerk_time_for_length(Sm, V0, L);
+            hold_accel = false;
         }
-        if ((Vm <= V0 + 2.0f * Am * tj) || (L <= 4.0f * V0 * tj + 4.0f * Am * sq(tj))) {
-            // solution = 0 - t6 t4 t2 = 0 0 0
-            t2_out = 0.0f;
-            t4_out = 0.0f;
-            t6_out = 0.0f;
-        } else {
-            // solution = 2 - t6 t4 t2 = 0 1 0
-            t2_out = 0.0f;
-            t4_out = MIN(-(V0 - Vm + Am * tj + (Am * Am) / Jm) / Am, MAX(((Am * Am) * (-3.0f / 2.0f) + safe_sqrt((Am * Am * Am * Am) * (1.0f / 4.0f) + (Jm * Jm) * (V0 * V0) + (Am * Am) * (Jm * Jm) * (tj * tj) * (1.0f / 4.0f) + Am * (Jm * Jm) * L * 2.0f - (Am * Am) * Jm * V0 + (Am * Am * Am) * Jm * tj * (1.0f / 2.0f) - Am * (Jm * Jm) * V0 * tj) - Jm * V0 - Am * Jm * tj * (3.0f / 2.0f)) / (Am * Jm), ((Am * Am) * (-3.0f / 2.0f) - safe_sqrt((Am * Am * Am * Am) * (1.0f / 4.0f) + (Jm * Jm) * (V0 * V0) + (Am * Am) * (Jm * Jm) * (tj * tj) * (1.0f / 4.0f) + Am * (Jm * Jm) * L * 2.0f - (Am * Am) * Jm * V0 + (Am * Am * Am) * Jm * tj * (1.0f / 2.0f) - Am * (Jm * Jm) * V0 * tj) - Jm * V0 - Am * Jm * tj * (3.0f / 2.0f)) / (Am * Jm)));
-            t4_out = MAX(t4_out, 0.0f);
-            t6_out = 0.0f;
-        }
+        Jm = 2.0f * Sm * tj / M_PI;
+        Am = Jm * tj;
+        t2_out = 0.0f;
     } else {
-        if ((Vm < V0 + Am * tj + (Am * Am) / Jm) || (L < 1.0f / (Jm * Jm) * (Am * Am * Am + Am * Jm * (V0 * 2.0f + Am * tj * 2.0f)) + V0 * tj * 2.0f + Am * (tj * tj))) {
-            // solution = 5 - t6 t4 t2 = 1 0 1
-            Am = MIN(MIN(Am, MAX(Jm * (tj + safe_sqrt((V0 * -4.0f + Vm * 4.0f + Jm * (tj * tj)) / Jm)) * (-1.0f / 2.0f), Jm * (tj - safe_sqrt((V0 * -4.0f + Vm * 4.0f + Jm * (tj * tj)) / Jm)) * (-1.0f / 2.0f))), Jm * tj * (-2.0f / 3.0f) + ((Jm * Jm) * (tj * tj) * (1.0f / 9.0f) - Jm * V0 * (2.0f / 3.0f)) * 1.0f / powf(safe_sqrt(powf(- (Jm * Jm) * L * (1.0f / 2.0f) + (Jm * Jm * Jm) * (tj * tj * tj) * (8.0f / 2.7E1f) - Jm * tj * ((Jm * Jm) * (tj * tj) + Jm * V0 * 2.0f) * (1.0f / 3.0f) + (Jm * Jm) * V0 * tj, 2.0f) - powf((Jm * Jm) * (tj * tj) * (1.0f / 9.0f) - Jm * V0 * (2.0f / 3.0f), 3.0f)) + (Jm * Jm) * L * (1.0f / 2.0f) - (Jm * Jm * Jm) * (tj * tj * tj) * (8.0f / 2.7E1f) + Jm * tj * ((Jm * Jm) * (tj * tj) + Jm * V0 * 2.0f) * (1.0f / 3.0f) - (Jm * Jm) * V0 * tj, 1.0f / 3.0f) + powf(safe_sqrt(powf(- (Jm * Jm) * L * (1.0f / 2.0f) + (Jm * Jm * Jm) * (tj * tj * tj) * (8.0f / 2.7E1f) - Jm * tj * ((Jm * Jm) * (tj * tj) + Jm * V0 * 2.0f) * (1.0f / 3.0f) + (Jm * Jm) * V0 * tj, 2.0f) - powf((Jm * Jm) * (tj * tj) * (1.0f / 9.0f) - Jm * V0 * (2.0f / 3.0f), 3.0f)) + (Jm * Jm) * L * (1.0f / 2.0f) - (Jm * Jm * Jm) * (tj * tj * tj) * (8.0f / 2.7E1f) + Jm * tj * ((Jm * Jm) * (tj * tj) + Jm * V0 * 2.0f) * (1.0f / 3.0f) - (Jm * Jm) * V0 * tj, 1.0f / 3.0f));
-            t2_out = Am / Jm - tj;
-            t4_out = 0.0f;
-            t6_out = t2_out;
+        // duration of the full jerk pulse that raises the acceleration to Am
+        const float u = tj + Am / Jm;
+        if ((Vm < V0 + Am * u) || (L < u * (2.0f * V0 + Am * u))) {
+            // solution = 5: lower the peak acceleration to the speed root or the distance root
+            const float A_v = 0.5f * Jm * (safe_sqrt(sq(tj) + 4.0f * (Vm - V0) / Jm) - tj);
+            // distance root by Cardano: A_p = C + K / C - 2 * Jm * tj / 3
+            const float K = sq(Jm * tj) * (1.0f / 9.0f) - Jm * V0 * (2.0f / 3.0f);
+            const float h = -0.5f * sq(Jm) * L - (1.0f / 27.0f) * Jm * sq(Jm * tj) * tj + (1.0f / 3.0f) * sq(Jm) * V0 * tj;
+            const float C = cbrtf(safe_sqrt(sq(h) - K * sq(K)) - h);
+            // C + K / C written as -2 * h / (C^2 - K + (K / C)^2), which adds positive terms at speed where K < 0 and the sum would cancel
+            const float A_p = -2.0f * h / (sq(C) - K + sq(K / C)) - (2.0f / 3.0f) * Jm * tj;
+            Am = MIN(MIN(Am, A_v), A_p);
+            hold_accel = false;
         } else {
-            // solution = 7 - t6 t4 t2 = 1 1 1
-            t2_out = Am / Jm - tj;
-            t4_out = MIN(-(V0 - Vm + Am * tj + (Am * Am) / Jm) / Am, MAX(((Am * Am) * (-3.0f / 2.0f) + safe_sqrt((Am * Am * Am * Am) * (1.0f / 4.0f) + (Jm * Jm) * (V0 * V0) + (Am * Am) * (Jm * Jm) * (tj * tj) * (1.0f / 4.0f) + Am * (Jm * Jm) * L * 2.0f - (Am * Am) * Jm * V0 + (Am * Am * Am) * Jm * tj * (1.0f / 2.0f) - Am * (Jm * Jm) * V0 * tj) - Jm * V0 - Am * Jm * tj * (3.0f / 2.0f)) / (Am * Jm), ((Am * Am) * (-3.0f / 2.0f) - safe_sqrt((Am * Am * Am * Am) * (1.0f / 4.0f) + (Jm * Jm) * (V0 * V0) + (Am * Am) * (Jm * Jm) * (tj * tj) * (1.0f / 4.0f) + Am * (Jm * Jm) * L * 2.0f - (Am * Am) * Jm * V0 + (Am * Am * Am) * Jm * tj * (1.0f / 2.0f) - Am * (Jm * Jm) * V0 * tj) - Jm * V0 - Am * Jm * tj * (3.0f / 2.0f)) / (Am * Jm)));
-            t4_out = MAX(t4_out, 0.0f);
-            t6_out = t2_out;
+            // solution = 7
+            hold_accel = true;
         }
+        // t2 can round below zero when Am is Jm * tj
+        t2_out = MAX(0.0f, Am / Jm - tj);
     }
+    if (hold_accel) {
+        // hold the peak acceleration for the shorter of the time that reaches Vm and the time that covers L
+        const float u = tj + t2_out + tj;
+        const float t4_v = (Vm - V0) / Am - u;
+        // positive root of Am * t4^2 + (3 * Am * u + 2 * V0) * t4 = 2 * (L - u * (Am * u + 2 * V0)),
+        // in the form that adds positive terms so it stays accurate at high speed and low acceleration
+        const float t4_p = 4.0f * (L - u * (Am * u + 2.0f * V0)) / (safe_sqrt(sq(Am * u - 2.0f * V0) + 8.0f * Am * L) + 3.0f * Am * u + 2.0f * V0);
+        t4_out = MAX(MIN(t4_v, t4_p), 0.0f);
+    } else {
+        t4_out = 0.0f;
+    }
+    t6_out = t2_out;
     tj_out = tj;
     Jm_out = Jm;
 
@@ -1055,7 +1092,7 @@ void SCurve::calculate_path(float Sm, float Jm, float V0, float Am, float Vm, fl
         // @LoggerMessage: SCVE
         // @Description: Debug message for SCurve internal error
         // @Field: TimeUS: Time since system startup
-        // @Field: Sm: duration of the raised cosine jerk profile
+        // @Field: Sm: maximum value of the snap profile
         // @Field: Jm: maximum value of the raised cosine jerk profile
         // @Field: V0: initial velocity magnitude
         // @Field: Am: maximum constant acceleration
@@ -1132,7 +1169,7 @@ void SCurve::add_segment_const_jerk(uint8_t &index, float tj, float J0)
     const float T = segment[index - 1].end_time + tj;
     const float A = segment[index - 1].end_accel + J0 * tj;
     const float V = segment[index - 1].end_vel + segment[index - 1].end_accel * tj + 0.5f * J0 * sq(tj);
-    const float P = segment[index - 1].end_pos + segment[index - 1].end_vel * tj + 0.5f * segment[index - 1].end_accel * sq(tj) + (1.0f / 6.0f) * J0 * powf(tj, 3.0f);
+    const float P = segment[index - 1].end_pos + segment[index - 1].end_vel * tj + 0.5f * segment[index - 1].end_accel * sq(tj) + (1.0f / 6.0f) * J0 * tj * sq(tj);
     add_segment(index, T, SegmentType::CONSTANT_JERK, J, A, V, P);
 }
 
@@ -1151,18 +1188,20 @@ void SCurve::add_segment_incr_jerk(uint8_t &index, float tj, float Jm)
                     segment[index - 1].end_pos);
         return;
     }
-    const float Beta = M_PI / tj;
-    const float Alpha = Jm * 0.5f;
-    const float AT = Alpha * tj;
-    const float VT = Alpha * (sq(tj) * 0.5f - 2.0f / sq(Beta));
-    const float PT = Alpha * ((-1.0f / sq(Beta)) * tj + (1.0f / 6.0f) * powf(tj, 3.0f));
+    // acceleration, speed and position gained over the rising half pulse from zero acceleration
+    const float tj2 = sq(tj);
+    const float AT = Jm * 0.5f * tj;
+    const float VT = Jm * tj2 * (0.25f - 1.0f / (M_PI * M_PI));
+    const float PT = Jm * tj2 * tj * (1.0f / 12.0f - 0.5f / (M_PI * M_PI));
 
-    const float J = Jm;
+    const float A0 = segment[index - 1].end_accel;
+    const float V0 = segment[index - 1].end_vel;
     const float T = segment[index - 1].end_time + tj;
-    const float A = segment[index - 1].end_accel + AT;
-    const float V = segment[index - 1].end_vel + segment[index - 1].end_accel * tj + VT;
-    const float P = segment[index - 1].end_pos + segment[index - 1].end_vel * tj + 0.5f * segment[index - 1].end_accel * sq(tj) + PT;
-    add_segment(index, T, SegmentType::POSITIVE_JERK, J, A, V, P);
+    const float A = A0 + AT;
+    // each change is summed before it is added to V0 or the position, so a small change is not lost to their rounding
+    const float V = V0 + (A0 * tj + VT);
+    const float P = segment[index - 1].end_pos + (V0 * tj + 0.5f * A0 * tj2 + PT);
+    add_segment(index, T, SegmentType::POSITIVE_JERK, Jm, A, V, P);
 }
 
 // generate decreasing jerk magnitude time segment based on a raised cosine profile
@@ -1180,21 +1219,20 @@ void SCurve::add_segment_decr_jerk(uint8_t &index, float tj, float Jm)
                     segment[index - 1].end_pos);
         return;
     }
-    const float Beta = M_PI / tj;
-    const float Alpha = Jm * 0.5f;
-    const float AT = Alpha * tj;
-    const float VT = Alpha * (sq(tj) * 0.5f - 2.0f / sq(Beta));
-    const float PT = Alpha * ((-1.0f / sq(Beta)) * tj + (1.0f / 6.0f) * powf(tj, 3.0f));
-    const float A2T = Jm * tj;
-    const float V2T = Jm * sq(tj);
-    const float P2T = Alpha * ((-1.0f / sq(Beta)) * 2.0f * tj + (4.0f / 3.0f) * powf(tj, 3.0f));
+    // acceleration, speed and position gained over the falling half pulse from zero acceleration
+    const float tj2 = sq(tj);
+    const float AT = Jm * 0.5f * tj;
+    const float VT = Jm * tj2 * (0.25f + 1.0f / (M_PI * M_PI));
+    const float PT = Jm * tj2 * tj * (1.0f / 12.0f + 0.5f / (M_PI * M_PI));
 
-    const float J = Jm;
+    const float A0 = segment[index - 1].end_accel;
+    const float V0 = segment[index - 1].end_vel;
     const float T = segment[index - 1].end_time + tj;
-    const float A = (segment[index - 1].end_accel - AT) + A2T;
-    const float V = (segment[index - 1].end_vel - VT) + (segment[index - 1].end_accel - AT) * tj + V2T;
-    const float P = (segment[index - 1].end_pos - PT) + (segment[index - 1].end_vel - VT) * tj + 0.5f * (segment[index - 1].end_accel - AT) * sq(tj) + P2T;
-    add_segment(index, T, SegmentType::NEGATIVE_JERK, J, A, V, P);
+    const float A = A0 + AT;
+    // each change is summed before it is added to V0 or the position, so a small change is not lost to their rounding
+    const float V = V0 + (A0 * tj + VT);
+    const float P = segment[index - 1].end_pos + (V0 * tj + 0.5f * A0 * tj2 + PT);
+    add_segment(index, T, SegmentType::NEGATIVE_JERK, Jm, A, V, P);
 }
 
 // extend the constant velocity segment so the deceleration finishes at target_pos
@@ -1245,7 +1283,7 @@ bool SCurve::valid() const
 
     for (uint8_t i = 0; i < num_segs; i++) {
         // jerk_ref should be finite (i.e. not NaN or infinity)
-        // time, accel, vel and pos should finite and not negative
+        // time, accel, vel and pos should be finite and vel should not be negative
         if (!isfinite(segment[i].jerk_ref) ||
             !isfinite(segment[i].end_time) ||
             !isfinite(segment[i].end_accel) ||
