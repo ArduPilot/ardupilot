@@ -138,6 +138,8 @@ bool AC_PolyFence_loader::find_storage_offset_for_seq(const uint16_t seq, uint16
 
 bool AC_PolyFence_loader::get_item(const uint16_t seq, AC_PolyFenceItem &item)
 {
+    WITH_SEMAPHORE(_index_sem);
+
     if (!check_indexed()) {
         return false;
     }
@@ -1101,6 +1103,8 @@ uint16_t AC_PolyFence_loader::sum_of_polygon_point_counts_and_returnpoint()
 
 bool AC_PolyFence_loader::load_from_storage()
 {
+    WITH_SEMAPHORE(_index_sem);
+
     if (!check_indexed()) {
         return false;
     }
@@ -1604,6 +1608,8 @@ uint16_t AC_PolyFence_loader::fence_storage_space_required(const AC_PolyFenceIte
 
 bool AC_PolyFence_loader::write_fence(const AC_PolyFenceItem *new_items, uint16_t count)
 {
+    WITH_SEMAPHORE(_index_sem);
+
     if (!validate_fence(new_items, count)) {
         GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "Fence validation failed");
         return false;
@@ -1617,6 +1623,7 @@ bool AC_PolyFence_loader::write_fence(const AC_PolyFenceItem *new_items, uint16_
     if (!format()) {
         return false;
     }
+    _change_count++;
 
     uint16_t total_vertex_count = 0;
     uint16_t offset = 4; // skipping magic
@@ -1689,6 +1696,13 @@ bool AC_PolyFence_loader::write_fence(const AC_PolyFenceItem *new_items, uint16_
         return false;
     }
 
+    // format() zeroed the fence and item counts; count what we have
+    // just written so they are right now rather than after the next
+    // reindex
+    if (!count_eeprom_fences()) {
+        return false;
+    }
+
 #if CONFIG_HAL_BOARD == HAL_BOARD_SITL
     // sanity-check the EEPROM in SITL to make sure we can read what
     // we've just written.
@@ -1715,12 +1729,16 @@ bool AC_PolyFence_loader::write_fence(const AC_PolyFenceItem *new_items, uint16_
     }
     _total.set_and_save(new_total);
 
+    _change_count++;
+
     return true;
 }
 
 
 bool AC_PolyFence_loader::get_return_point(Vector2l &ret)
 {
+    WITH_SEMAPHORE(_index_sem);
+
     if (!check_indexed()) {
         return false;
     }
