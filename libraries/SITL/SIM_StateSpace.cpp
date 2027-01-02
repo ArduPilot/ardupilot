@@ -109,14 +109,6 @@ namespace SITL {
 StateSpace::StateSpace(const char *frame_str) :
     Aircraft(frame_str)
 {
-    const char *colon = strchr(frame_str, ':');
-    size_t slen = strlen(frame_str);
-    if (colon != nullptr && slen > 5 && strcmp(&frame_str[slen-5], ".json") == 0) {
-        load_frame_params(colon+1);
-    } else {
-        AP_HAL::panic("Model filename was missing");
-    }
-
     ground_behavior = GROUND_BEHAVIOR_NO_MOVEMENT;
     lock_step_scheduled = true;
 }
@@ -215,11 +207,11 @@ void StateSpace::apply_time_delays(ControlInputs &controls, float dt)
     controls.yaw = _servo_delayed_ped;
 }
 
-// helicopter model; the base class has loaded the model by the time
-// the parameters are checked here
 StateSpace_Heli::StateSpace_Heli(const char *frame_str) :
     StateSpace(frame_str)
 {
+    load_frame_params(frame_str);
+
     motor_mask |= (1U<<0);
 
     if (model.nominal_rpm <= 0.0f) {
@@ -233,6 +225,26 @@ StateSpace_Heli::StateSpace_Heli(const char *frame_str) :
     if (model.coll_max - model.coll_min > 0.0f) {
         hover_coll = (model.coll_hover - model.coll_min) / (model.coll_max - model.coll_min);
     }
+}
+
+void StateSpace_Heli::add_frame_vars(std::vector<json_search> &vars)
+{
+    add_frame_var(vars, "Yb1s", model.Yb1s);
+    add_frame_var(vars, "Xa1s", model.Xa1s);
+    add_frame_var(vars, "Lb1s", model.Lb1s);
+    add_frame_var(vars, "Ma1s", model.Ma1s);
+    add_frame_var(vars, "tf", model.tf);
+    add_frame_var(vars, "Lfa1s", model.Lfa1s);
+    add_frame_var(vars, "Mfb1s", model.Mfb1s);
+    add_frame_var(vars, "Lflt", model.Lflt);
+    add_frame_var(vars, "Lflg", model.Lflg);
+    add_frame_var(vars, "Mflt", model.Mflt);
+    add_frame_var(vars, "Mflg", model.Mflg);
+    add_frame_var(vars, "hover_lean", model.hover_lean);
+    add_frame_var(vars, "nominal_rpm", model.nominal_rpm);
+    add_frame_var(vars, "coll_max", model.coll_max);
+    add_frame_var(vars, "coll_min", model.coll_min);
+    add_frame_var(vars, "coll_hover", model.coll_hover);
 }
 
 // turn the swashplate and tail servo outputs into control inputs
@@ -280,6 +292,19 @@ void StateSpace_Heli::calculate_forces(const struct sitl_input &input, const Con
     float lateral_x_thrust = model.Xa1s * _tpp_angle.y + model.Xu * velocity_air_bf.x + model.Xlon * _pitch_in;
     float vertical_thrust = (model.Zcol * (_coll_in - hover_coll) - GRAVITY_MSS) * sq(rpm[0]/model.nominal_rpm) + velocity_air_bf.z * model.Zw;
     accel_body = Vector3f(lateral_x_thrust, lateral_y_thrust, vertical_thrust);
+}
+
+StateSpace_Multi::StateSpace_Multi(const char *frame_str) :
+    StateSpace(frame_str)
+{
+    load_frame_params(frame_str);
+}
+
+void StateSpace_Multi::add_frame_vars(std::vector<json_search> &vars)
+{
+    add_frame_var(vars, "Lag", model.Lag);
+    add_frame_var(vars, "Lead", model.Lead);
+    add_frame_var(vars, "thr_hover", model.thr_hover);
 }
 
 // turn the motor outputs into control inputs
@@ -460,8 +485,15 @@ void StateSpace::pull_from_buffer_ped(float &servo_delayed)
 /*
   load frame specific parameters from a json file if available
  */
-void StateSpace::load_frame_params(const char *model_json)
+void StateSpace::load_frame_params(const char *frame_str)
 {
+    const char *colon = strchr(frame_str, ':');
+    size_t slen = strlen(frame_str);
+    if (colon == nullptr || slen <= 5 || strcmp(&frame_str[slen-5], ".json") != 0) {
+        AP_HAL::panic("Model filename was missing");
+    }
+    const char *model_json = colon + 1;
+
     char *fname = nullptr;
     struct stat st;
     if (AP::FS().stat(model_json, &st) == 0) {
@@ -480,18 +512,7 @@ void StateSpace::load_frame_params(const char *model_json)
         AP_HAL::panic("%s failed to load", fname);
     }
 
-    enum class VarType {
-        FLOAT,
-        UINT16_T
-    };
-
-    struct json_search {
-        const char *label;
-        void *ptr;
-        VarType t;
-    };
-
-    json_search vars[] = {
+    std::vector<json_search> vars = {
     #define FRAME_VAR(s) { #s, &model.s, VarType::FLOAT }
         // common 6DOF state space derivatives
         FRAME_VAR(Lu),
@@ -523,39 +544,17 @@ void StateSpace::load_frame_params(const char *model_json)
         FRAME_VAR(time_delay_rp),
         FRAME_VAR(time_delay_ped),
         FRAME_VAR(time_delay_col),
-
-        // Multi specific derivatives
-        FRAME_VAR(Lag),
-        FRAME_VAR(Lead),
-        FRAME_VAR(thr_hover),
-
-        // Heli specific derivatives
-        FRAME_VAR(Yb1s),
-        FRAME_VAR(Xa1s),
-        FRAME_VAR(Lb1s),
-        FRAME_VAR(Ma1s),
-        FRAME_VAR(tf),
-        FRAME_VAR(Lfa1s),
-        FRAME_VAR(Mfb1s),
-        FRAME_VAR(Lflt),
-        FRAME_VAR(Lflg),
-        FRAME_VAR(Mflt),
-        FRAME_VAR(Mflg),
-        FRAME_VAR(hover_lean),
-        FRAME_VAR(nominal_rpm),
-        FRAME_VAR(coll_max),
-        FRAME_VAR(coll_min),
-        FRAME_VAR(coll_hover),
     };
+    add_frame_vars(vars);
 
-    for (uint8_t i=0; i<ARRAY_SIZE(vars); i++) {
-        auto v = obj->get(vars[i].label);
+    for (const auto &var : vars) {
+        auto v = obj->get(var.label);
         if (v.is<AP_JSON::null>()) {
             // use default value
             continue;
         }
-        if (vars[i].t == VarType::FLOAT) {
-            parse_float(v, vars[i].label, *((float *)vars[i].ptr));
+        if (var.t == VarType::FLOAT) {
+            parse_float(v, var.label, *((float *)var.ptr));
         }
     }
 
@@ -563,6 +562,11 @@ void StateSpace::load_frame_params(const char *model_json)
 
     ::printf("Loaded model params from %s\n", fname);
     free(fname);
+}
+
+void StateSpace::add_frame_var(std::vector<json_search> &vars, const char *label, float &param)
+{
+    vars.push_back({ label, &param, VarType::FLOAT });
 }
 
 void StateSpace::parse_float(AP_JSON::value val, const char* label, float &param) {

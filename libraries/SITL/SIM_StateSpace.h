@@ -20,6 +20,7 @@
 
 #include "SIM_Aircraft.h"
 #include <AP_JSON/AP_JSON.h>
+#include <vector>
 
 namespace SITL {
 
@@ -36,6 +37,17 @@ public:
 
 protected:
 
+    enum class VarType {
+        FLOAT,
+        UINT16_T
+    };
+
+    struct json_search {
+        const char *label;
+        void *ptr;
+        VarType t;
+    };
+
     // inputs to the state space model
     struct ControlInputs {
         float roll;
@@ -49,6 +61,10 @@ protected:
 
     // run the equations of motion; must set accel_body and rot_accel (rad/s/s, body frame)
     virtual void calculate_forces(const struct sitl_input &input, const ControlInputs &controls, float dt, Vector3f &rot_accel) = 0;
+
+    virtual void add_frame_vars(std::vector<json_search> &vars) = 0;
+    void add_frame_var(std::vector<json_search> &vars, const char *label, float &param);
+    void load_frame_params(const char *frame_str);
 
 private:
 
@@ -81,7 +97,6 @@ private:
     void push_to_buffer_col(const ControlInputs &controls);
     void pull_from_buffer_col(float &servo_delayed);
 
-    void load_frame_params(const char *model_json);
     void parse_float(AP_JSON::value val, const char* label, float &param);
 
 protected:
@@ -165,6 +180,7 @@ public:
 protected:
     void get_control_inputs(const struct sitl_input &input, ControlInputs &controls) override;
     void calculate_forces(const struct sitl_input &input, const ControlInputs &controls, float dt, Vector3f &rot_accel) override;
+    void add_frame_vars(std::vector<json_search> &vars) override;
 
 private:
     void update_rotor_dynamics(Vector3f gyros, Vector2f ctrl_pos, Vector2f &tpp_angle, float dt);
@@ -183,7 +199,7 @@ private:
  */
 class StateSpace_Multi : public StateSpace {
 public:
-    using StateSpace::StateSpace;
+    StateSpace_Multi(const char *frame_str);
 
     /* static object creator */
     static Aircraft *create(const char *frame_str) {
@@ -193,6 +209,7 @@ public:
 protected:
     void get_control_inputs(const struct sitl_input &input, ControlInputs &controls) override;
     void calculate_forces(const struct sitl_input &input, const ControlInputs &controls, float dt, Vector3f &rot_accel) override;
+    void add_frame_vars(std::vector<json_search> &vars) override;
 
 private:
     // control inputs lagged by the motor response
