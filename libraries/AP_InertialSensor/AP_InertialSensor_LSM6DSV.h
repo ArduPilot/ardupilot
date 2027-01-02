@@ -41,6 +41,8 @@ public:
     void start() override;
     bool update() override;
     bool get_output_banner(char* banner, uint8_t banner_len) override;
+    // set the read rate for a primary or non-primary IMU
+    void set_primary(bool _is_primary) override;
 
 private:
     enum class FifoTag : uint8_t {
@@ -82,8 +84,9 @@ private:
     bool hardware_init();
     bool check_whoami();
     bool reset_device();
-    bool configure_gyro();
-    bool configure_accel();
+    // set the full scale and filters for a sample rate in Hz
+    bool configure_gyro(uint16_t rate_hz);
+    bool configure_accel(uint16_t rate_hz);
     bool configure_primary_fifo();
     bool wait_for_data_ready();
 
@@ -98,6 +101,8 @@ private:
     void check_register_monitor();
     void update_temperature();
     uint8_t odr_code_for_rate(uint16_t rate_hz) const;
+    // accel LPF2 bandwidth bits for CTRL8 at a sample rate in Hz
+    uint8_t accel_lpf2_bw_for_rate(uint16_t rate_hz) const;
     uint16_t calculate_backend_rate(uint16_t base_rate_hz) const;
 
     static bool fifo_tag_supported_for_primary(FifoTag tag);
