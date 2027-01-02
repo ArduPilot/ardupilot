@@ -40,8 +40,8 @@ bool Buzzer::init()
 
     // set initial boot states. This prevents us issuing a arming
     // warning in plane and rover on every boot
-    _flags.armed = AP_Notify::flags.armed;
-    _flags.failsafe_battery = AP_Notify::flags.failsafe_battery;
+    _flags.armed = AP_Notify::flag_is_set(AP_Notify::Flag::ARMED);
+    _flags.failsafe_battery = AP_Notify::flag_is_set(AP_Notify::Flag::BATTERY_FAILSAFE);
     return true;
 }
 
@@ -55,7 +55,7 @@ void Buzzer::update()
 void Buzzer::update_pattern_to_play()
 {
     // check for arming failed event
-    if (AP_Notify::events.arming_failed) {
+    if (AP_Notify::event_triggered(AP_Notify::Event::ARMING_FAILED)) {
         // arming failed buzz
         play_pattern(SINGLE_BUZZ);
         return;
@@ -67,20 +67,20 @@ void Buzzer::update_pattern_to_play()
     }
 
     // initializing?
-    if (_flags.gyro_calibrated != AP_Notify::flags.gyro_calibrated) {
-        _flags.gyro_calibrated = AP_Notify::flags.gyro_calibrated;
+    if (_flags.gyro_calibrated != AP_Notify::flag_is_set(AP_Notify::Flag::GYRO_CALIBRATED)) {
+        _flags.gyro_calibrated = AP_Notify::flag_is_set(AP_Notify::Flag::GYRO_CALIBRATED);
         play_pattern(INIT_GYRO);
     }
 
     // check if prearm check are good
-    if (AP_Notify::flags.pre_arm_check  && !_flags.pre_arm_check) {
+    if (AP_Notify::flag_is_set(AP_Notify::Flag::PRE_ARMS_OK)  && !_flags.pre_arm_check) {
         _flags.pre_arm_check = true;
         play_pattern(PRE_ARM_GOOD);
     }
 
     // check if armed status has changed
-    if (_flags.armed != AP_Notify::flags.armed) {
-        _flags.armed = AP_Notify::flags.armed;
+    if (_flags.armed != AP_Notify::flag_is_set(AP_Notify::Flag::ARMED)) {
+        _flags.armed = AP_Notify::flag_is_set(AP_Notify::Flag::ARMED);
         if (_flags.armed) {
             // double buzz when armed
             play_pattern(ARMING_BUZZ);
@@ -92,8 +92,8 @@ void Buzzer::update_pattern_to_play()
     }
 
     // check ekf bad
-    if (_flags.ekf_bad != AP_Notify::flags.ekf_bad) {
-        _flags.ekf_bad = AP_Notify::flags.ekf_bad;
+    if (_flags.ekf_bad != AP_Notify::flag_is_set(AP_Notify::Flag::EKF_BAD)) {
+        _flags.ekf_bad = AP_Notify::flag_is_set(AP_Notify::Flag::EKF_BAD);
         if (_flags.ekf_bad) {
             // ekf bad warning buzz
             play_pattern(EKF_BAD);
@@ -102,13 +102,13 @@ void Buzzer::update_pattern_to_play()
     }
 
     // if vehicle lost was enabled, starting beep
-    if (AP_Notify::flags.vehicle_lost) {
+    if (AP_Notify::flag_is_set(AP_Notify::Flag::VEHICLE_LOST)) {
         play_pattern(DOUBLE_BUZZ);
         return;
     }
 
     // if battery failsafe constantly single buzz
-    if (AP_Notify::flags.failsafe_battery) {
+    if (AP_Notify::flag_is_set(AP_Notify::Flag::BATTERY_FAILSAFE)) {
         play_pattern(SINGLE_BUZZ);
         return;
     }

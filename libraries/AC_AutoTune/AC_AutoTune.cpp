@@ -556,10 +556,10 @@ void AC_AutoTune::control_attitude()
                     mode = TuneMode::FINISHED;
                     update_gcs(AUTOTUNE_MESSAGE_SUCCESS);
                     LOGGER_WRITE_EVENT(LogEvent::AUTOTUNE_SUCCESS);
-                    AP_Notify::events.autotune_complete = true;
+                    AP_Notify::event(AP_Notify::Event::AUTOTUNE_COMPLETE);
                     load_gains(GainType::ORIGINAL); // Reset for landing
                 } else {
-                    AP_Notify::events.autotune_next_axis = true;
+                    AP_Notify::event(AP_Notify::Event::AUTOTUNE_NEXT_AXIS);
                     reset_update_gain_variables();
                 }
             }

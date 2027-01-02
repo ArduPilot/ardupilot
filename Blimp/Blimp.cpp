@@ -209,7 +209,7 @@ void Blimp::one_hz_loop()
     // update assigned functions and enable auxiliary servos
     AP::srv().enable_aux_servos();
 
-    AP_Notify::flags.flying = !ap.land_complete;
+    AP_Notify::set_flag(AP_Notify::Flag::FLYING, !ap.land_complete);
 
     // tell AHRS flying state
     set_likely_flying(arming.is_armed_and_safety_off());

@@ -27,10 +27,10 @@ void setup()
 #endif
 
     // turn on initialising notification
-    AP_Notify::flags.initialising = true;
-    AP_Notify::flags.gps_status = AP_GPS_FixType::NONE;
-    AP_Notify::flags.armed = 1;
-    AP_Notify::flags.pre_arm_check = 1;
+    AP_Notify::set_flag(AP_Notify::Flag::INITIALISING, true);
+    AP_Notify::set_gps_status(AP_GPS_FixType::NONE);
+    AP_Notify::set_flag(AP_Notify::Flag::ARMED, true);
+    AP_Notify::set_flag(AP_Notify::Flag::PRE_ARMS_OK, true);
 }
 
 void loop()

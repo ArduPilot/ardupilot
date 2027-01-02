@@ -22,7 +22,6 @@
 #include <AP_BoardConfig/AP_BoardConfig.h>
 #include <AP_BattMonitor/AP_BattMonitor.h>
 #include <AP_Compass/AP_Compass.h>
-#include <AP_Notify/AP_Notify.h>
 #include <GCS_MAVLink/GCS.h>
 #include <GCS_MAVLink/GCS_MAVLink.h>
 #include <AP_Mission/AP_Mission.h>
@@ -927,11 +926,17 @@ bool AP_Arming::rc_in_calibration_check(bool report)
     return true;
 }
 
+// returns true if an RC failsafe should prevent arming
+bool AP_Arming::rc_failsafe_prevents_arming() const
+{
+    return rc().in_rc_failsafe();
+}
+
 bool AP_Arming::manual_transmitter_checks(bool report)
 {
     if (check_enabled(Check::RC)) {
 
-        if (AP_Notify::flags.failsafe_radio) {
+        if (rc_failsafe_prevents_arming()) {
             check_failed(Check::RC, report, "Radio failsafe on");
             return false;
         }

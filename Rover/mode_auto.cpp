@@ -606,7 +606,7 @@ bool ModeAuto::start_command(const AP_Mission::Mission_Command& cmd)
 void ModeAuto::exit_mission()
 {
     // play a tone
-    AP_Notify::events.mission_complete = 1;
+    AP_Notify::event(AP_Notify::Event::MISSION_COMPLETE);
     // send message
     GCS_SEND_TEXT(MAV_SEVERITY_NOTICE, "Mission Complete");
 

@@ -35,11 +35,11 @@ void setup(void)
     toshiba_led.pNotify = &notify;
 
     // turn on initialising notification
-    AP_Notify::flags.initialising = false;
-    AP_Notify::flags.save_trim = true;
-    AP_Notify::flags.gps_status = AP_GPS_FixType::NONE;
-    AP_Notify::flags.armed = 1;
-    AP_Notify::flags.pre_arm_check = 1;
+    AP_Notify::set_flag(AP_Notify::Flag::INITIALISING, false);
+    AP_Notify::set_flag(AP_Notify::Flag::SAVE_TRIM, true);
+    AP_Notify::set_gps_status(AP_GPS_FixType::NONE);
+    AP_Notify::set_flag(AP_Notify::Flag::ARMED, true);
+    AP_Notify::set_flag(AP_Notify::Flag::PRE_ARMS_OK, true);
 }
 
 void loop(void)

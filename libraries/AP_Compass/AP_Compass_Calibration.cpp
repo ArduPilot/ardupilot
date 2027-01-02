@@ -27,7 +27,7 @@ void Compass::cal_update()
         }
         num_compass++;
         if (_calibrator[i]->failed()) {
-            AP_Notify::events.compass_cal_failed = 1;
+            AP_Notify::event(AP_Notify::Event::COMPASS_CAL_FAILED);
         }
 
         if (_calibrator[i]->running()) {
@@ -49,7 +49,7 @@ void Compass::cal_update()
         _accept_calibration(uint8_t(i));
     }
 
-    AP_Notify::flags.compass_cal_running = running;
+    AP_Notify::set_flag(AP_Notify::Flag::COMPASS_CAL_RUNNING, running);
 
     if (is_calibrating()) {
         _cal_has_run = true;
@@ -103,7 +103,7 @@ bool Compass::_start_calibration(uint8_t i, bool retry, float delay)
         }
     }
     if (!is_calibrating()) {
-        AP_Notify::events.initiated_compass_cal = 1;
+        AP_Notify::event(AP_Notify::Event::INITIATED_COMPASS_CAL);
     }
 
     if (_rotate_auto) {
@@ -184,13 +184,12 @@ bool Compass::start_calibration_all(bool retry, bool autosave, float delay, bool
 
 void Compass::_cancel_calibration(uint8_t i)
 {
-    AP_Notify::events.initiated_compass_cal = 0;
     Priority prio = Priority(i);
     if (_calibrator[prio] == nullptr) {
         return;
     }
     if (_calibrator[prio]->running() || _calibrator[prio]->get_state().status == CompassCalibrator::Status::WAITING_TO_START) {
-        AP_Notify::events.compass_cal_canceled = 1;
+        AP_Notify::event(AP_Notify::Event::COMPASS_CAL_CANCELED);
     }
     _cal_saved[prio] = false;
     _calibrator[prio]->stop();
@@ -240,7 +239,7 @@ bool Compass::_accept_calibration(uint8_t i)
         }
 
         if (!is_calibrating()) {
-            AP_Notify::events.compass_cal_saved = 1;
+            AP_Notify::event(AP_Notify::Event::COMPASS_CAL_SAVED);
         }
         return true;
     } else {

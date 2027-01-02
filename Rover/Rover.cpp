@@ -480,10 +480,10 @@ void Rover::one_second_loop(void)
     AP::srv().enable_aux_servos();
 
     // update notify flags
-    AP_Notify::flags.pre_arm_check = arming.pre_arm_checks(false);
-    AP_Notify::flags.pre_arm_gps_check = true;
-    AP_Notify::flags.armed = arming.is_armed();
-    AP_Notify::flags.flying = arming.is_armed_and_safety_off();
+    AP_Notify::set_flag(AP_Notify::Flag::PRE_ARMS_OK, arming.pre_arm_checks(false));
+    AP_Notify::set_flag(AP_Notify::Flag::PRE_ARM_GPS_CHECK, true);
+    AP_Notify::set_flag(AP_Notify::Flag::ARMED, arming.is_armed());
+    AP_Notify::set_flag(AP_Notify::Flag::FLYING, arming.is_armed_and_safety_off());
 
 #if AP_ROVER_AUTO_ARM_ONCE_ENABLED
     handle_auto_arm_once();

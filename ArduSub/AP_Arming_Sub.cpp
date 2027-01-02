@@ -85,14 +85,14 @@ bool AP_Arming_Sub::arm(AP_Arming::Method method, bool do_arming_checks)
         // check throttle is within trim+/- dz, ie centered throttle
         if (!sub.channel_throttle->in_trim_dz()) {
            check_failed(Check::RC, true, "%s not centered/close to trim", rc_item);
-           AP_Notify::events.arming_failed = true;
+           AP_Notify::event(AP_Notify::Event::ARMING_FAILED);
            in_arm_motors = false;
            return false;
         }
     }
 
     if (!AP_Arming::arm(method, do_arming_checks)) {
-        AP_Notify::events.arming_failed = true;
+        AP_Notify::event(AP_Notify::Event::ARMING_FAILED);
         in_arm_motors = false;
         return false;
     }
@@ -106,7 +106,7 @@ bool AP_Arming_Sub::arm(AP_Arming::Method method, bool do_arming_checks)
     sub.mainloop_failsafe_disable();
 
     // notify that arming will occur (we do this early to give plenty of warning)
-    AP_Notify::flags.armed = true;
+    AP_Notify::set_flag(AP_Notify::Flag::ARMED, true);
     // call notify update a few times to ensure the message gets out
     for (uint8_t i=0; i<=10; i++) {
         AP::notify().update();

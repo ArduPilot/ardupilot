@@ -64,7 +64,7 @@ void Rover::failsafe_trigger(uint8_t failsafe_type, const char* type_str, bool o
     failsafe.triggered &= failsafe.bits;
 
     if (failsafe_type == FAILSAFE_EVENT_GCS) {
-        AP_Notify::flags.failsafe_gcs = on;
+        AP_Notify::set_flag(AP_Notify::Flag::GCS_FAILSAFE, on);
     }
 
     if ((failsafe.triggered == 0) &&

@@ -79,7 +79,7 @@ void ModeTurtle::exit()
     disarm_motors();
 
     // turn off notify leds
-    AP_Notify::flags.esc_calibration = false;
+    AP_Notify::set_flag(AP_Notify::Flag::ESC_CALIBRATION, false);
 }
 
 void ModeTurtle::disarm_motors()
@@ -193,7 +193,7 @@ void ModeTurtle::output_to_motors()
         disarm_motors();
 
         // turn off notify leds
-        AP_Notify::flags.esc_calibration = false;
+        AP_Notify::set_flag(AP_Notify::Flag::ESC_CALIBRATION, false);
         return;
     }
 
@@ -210,7 +210,7 @@ void ModeTurtle::output_to_motors()
     }
 
     // turn on notify leds
-    AP_Notify::flags.esc_calibration = true;
+    AP_Notify::set_flag(AP_Notify::Flag::ESC_CALIBRATION, true);
 
     arm_motors();
 

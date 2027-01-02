@@ -122,7 +122,7 @@ void AP_Parachute::release()
     _release_initiated = true;
 
     // update AP_Notify
-    AP_Notify::flags.parachute_release = true;
+    AP_Notify::set_flag(AP_Notify::Flag::PARACHUTE_RELEASED, true);
 }
 
 /// update - shuts off the trigger should be called at about 10hz
@@ -175,7 +175,7 @@ void AP_Parachute::update()
         _release_in_progress = false;
         _release_time = 0;
         // update AP_Notify
-        AP_Notify::flags.parachute_release = false;
+        AP_Notify::set_flag(AP_Notify::Flag::PARACHUTE_RELEASED, false);
     }
 }
 

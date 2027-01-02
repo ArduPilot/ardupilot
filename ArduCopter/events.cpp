@@ -396,7 +396,7 @@ void Copter::set_mode_RTL_or_land_with_pause(ModeReason reason)
 #if MODE_RTL_ENABLED
     // attempt to switch to RTL, if this fails then switch to Land
     if (set_mode(Mode::Number::RTL, reason)) {
-        AP_Notify::events.failsafe_mode_change = 1;
+        AP_Notify::event(AP_Notify::Event::FAILSAFE_MODE_CHANGE);
         return;
     }
 #endif
@@ -411,7 +411,7 @@ void Copter::set_mode_SmartRTL_or_land_with_pause(ModeReason reason)
 #if MODE_SMARTRTL_ENABLED
     // attempt to switch to SMART_RTL, if this failed then switch to Land
     if (set_mode(Mode::Number::SMART_RTL, reason)) {
-        AP_Notify::events.failsafe_mode_change = 1;
+        AP_Notify::event(AP_Notify::Event::FAILSAFE_MODE_CHANGE);
         return;
     }
 #endif
@@ -427,7 +427,7 @@ void Copter::set_mode_SmartRTL_or_RTL(ModeReason reason)
     // attempt to switch to SmartRTL, if this failed then attempt to RTL
     // if that fails, then land
     if (set_mode(Mode::Number::SMART_RTL, reason)) {
-        AP_Notify::events.failsafe_mode_change = 1;
+        AP_Notify::event(AP_Notify::Event::FAILSAFE_MODE_CHANGE);
         return;
     }
 #endif
@@ -441,7 +441,7 @@ void Copter::set_mode_auto_do_land_start_or_RTL(ModeReason reason)
 {
 #if MODE_AUTO_ENABLED
     if (set_mode(Mode::Number::AUTO_RTL, reason)) {
-        AP_Notify::events.failsafe_mode_change = 1;
+        AP_Notify::event(AP_Notify::Event::FAILSAFE_MODE_CHANGE);
         return;
     }
 #endif
@@ -456,7 +456,7 @@ void Copter::set_mode_brake_or_land_with_pause(ModeReason reason)
 {
 #if MODE_BRAKE_ENABLED
     if (set_mode(Mode::Number::BRAKE, reason)) {
-        AP_Notify::events.failsafe_mode_change = 1;
+        AP_Notify::event(AP_Notify::Event::FAILSAFE_MODE_CHANGE);
         return;
     }
 #endif
