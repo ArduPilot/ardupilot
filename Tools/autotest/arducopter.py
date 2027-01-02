@@ -6974,6 +6974,93 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         if max_SH_core0 < 0.9:
             raise NotAchievedException("BARO glitch did not raise SH in core 0")
 
+    def EK3_ExtNavLostOrWrong(self):
+        '''external navigation that stops, or is wrong with EK3_GLITCH_RAD 0, ends Loiter as optical flow does'''
+        self.set_parameters({
+            "VISO_TYPE": 2,
+            "SERIAL5_PROTOCOL": 2,
+            "EK3_IMU_MASK": 1,
+            "EK3_GLITCH_RAD": 0,  # uses GPS that fails its check rather than rejecting it
+            "EK3_SRC1_POSXY": 6,  # external nav
+            "EK3_SRC1_VELXY": 6,  # external nav
+            "EK3_SRC1_POSZ": 1,  # baro
+            "EK3_SRC1_VELZ": 6,  # external nav
+            "EK3_SRC1_YAW": 1,  # compass
+            "FS_EKF_ACTION": 2,  # AltHold
+        })
+        self.customise_SITL_commandline(["--serial5=sim:vicon"])
+
+        def fail_in_loiter(name, value, min_s, max_s):
+            self.wait_ready_to_arm()
+            self.takeoff(5, mode='LOITER')
+            self.delay_sim_time(10, reason="the hover to settle")
+            start = self.get_location('SIMSTATE')
+            tstart = self.get_sim_time()
+            self.set_parameter(name, value)
+            self.wait_mode('ALT_HOLD', timeout=30)
+            took = self.get_sim_time() - tstart
+            moved = self.get_distance(start, self.get_location('SIMSTATE'))
+            self.progress("%s: AltHold after %.1f s, moved %.1f m" % (name, took, moved))
+            if not min_s < took < max_s:
+                raise NotAchievedException("AltHold after %.1f s" % took)
+            if moved > 1:
+                raise NotAchievedException("moved %.1f m before AltHold" % moved)
+            self.disarm_vehicle(force=True)
+            self.set_parameter(name, 0)
+            self.reboot_sitl()
+
+        self.start_subtest("It stops: given up after 5 s")
+        fail_in_loiter("SIM_VICON_FAIL", 1, 4.5, 7.5)
+
+        self.start_subtest("Its velocity is wrong: rejected, not flown on")
+        fail_in_loiter("SIM_VICON_VGLI_X", 2, 0, 7)
+
+        self.start_subtest("Its vertical velocity is wrong, beside GPS: rejected, not climbed on")
+        self.set_parameters({
+            "EK3_SRC1_POSXY": 3,  # GPS
+            "EK3_SRC1_VELXY": 3,  # GPS
+        })
+        self.reboot_sitl()
+        self.takeoff(10, mode='LOITER')
+        alt = self.get_altitude(altitude_source="SIM_STATE.alt")
+        self.set_parameter("SIM_VICON_VGLI_Z", 10)
+        tstart = self.get_sim_time()
+        while self.get_sim_time() - tstart < 15:
+            climbed = self.get_altitude(altitude_source="SIM_STATE.alt") - alt
+            if abs(climbed) > 1:
+                raise NotAchievedException("climbed %.1f m on a wrong vertical velocity" % climbed)
+        self.disarm_vehicle(force=True)
+
+        self.start_subtest("Its position jumps, without GPS: rejected, then taken as a reset, and Loiter flies on")
+        self.set_parameters({
+            "SIM_VICON_VGLI_Z": 0,
+            "EK3_SRC1_POSXY": 6,  # external nav
+            "EK3_SRC1_VELXY": 6,  # external nav
+            "VISO_DELAY_MS": 250,  # the most, which makes the sample oldest at the reset
+            "GPS1_TYPE": 0,
+            "SIM_GPS1_ENABLE": 0,
+        })
+        self.reboot_sitl()
+        self.set_origin(SITL_START_LOCATION)
+        self.wait_ready_to_arm()
+        self.takeoff(5, mode='LOITER')
+        self.delay_sim_time(10, reason="the hover to settle")
+        start = self.get_location('SIMSTATE')
+        north = self.assert_receive_message('LOCAL_POSITION_NED').x
+        self.set_parameter("SIM_VICON_GLIT_X", 5)
+        tstart = self.get_sim_time()
+        while self.get_sim_time() - tstart < 20:
+            moved = self.get_distance(start, self.get_location('SIMSTATE'))
+            if moved > 1:
+                raise NotAchievedException("moved %.1f m after a position jump" % moved)
+        if not self.mode_is('LOITER'):
+            raise NotAchievedException("left Loiter after a position jump")
+        north_change = self.assert_receive_message('LOCAL_POSITION_NED').x - north
+        if abs(north_change - 5) > 1:
+            raise NotAchievedException("EKF position changed by %.1f m, not 5 m" % north_change)
+        self.disarm_vehicle(force=True)
+        self.reboot_sitl()
+
     def EKF3SRCPerCoreSelection(self):
         '''a source set selection is refused while each EKF core runs its own set'''
         # core 1 runs the second set, so give it the first set's sources for the cores to agree before arming
@@ -31102,6 +31189,7 @@ gcs:send_text(6, 'VTX set')
             self.TestEKF3CompassFailover,
             self.EKF3SRCPerCore,
             self.EKF3SRCPerCoreSelection,
+            self.EK3_ExtNavLostOrWrong,
             self.ToyModeDescentLimit,
         ])
         return ret
