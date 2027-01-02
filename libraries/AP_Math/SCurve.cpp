@@ -1023,6 +1023,7 @@ void SCurve::calculate_path(float Sm, float Jm, float V0, float Am, float Vm, fl
     float At = MIN(MIN(Am,
         (Vm - V0) / (2.0f * tj) ),
         (L - 4.0f * V0 * tj) / (4.0f * sq(tj)) );
+    // a solution is numbered by the bits t6 t4 t2: 5 is 101, which uses t6 and t2 but not t4
     bool hold_accel;
     if (At < Jm * tj) {
         // the full jerk pulse does not fit, so the jerk time is shortened at full snap, from rest or at speed,
