@@ -358,6 +358,7 @@ void NavEKF3_core::InitialiseVariables()
     terrainHgtStable = true;
     ekfOriginHgtVar = 0.0f;
     ekfGpsRefHgt = 0.0;
+    resetDatumPosD = 0;
     velOffsetNED.zero();
     posOffsetNED.zero();
     ZERO_FARRAY(velPosObs);

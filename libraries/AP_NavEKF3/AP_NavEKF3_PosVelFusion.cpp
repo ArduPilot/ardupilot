@@ -427,6 +427,9 @@ bool NavEKF3_core::resetHeightDatum(void)
         }
     }
 
+    // external nav heights stay relative to the public origin
+    resetDatumPosD = localDatumPosD();
+
     // move a live terrain estimate with the datum - the ground did not shift
     // relative to the vehicle - because ConstrainStates() will not re-floor it
     // while the rangefinder is the height source. Without one, floor it here
@@ -477,6 +480,7 @@ void NavEKF3_core::CorrectExtNavForSensorOffset(ext_nav_elements &ext_nav_data)
 
     // external nav data is against the public_origin, so convert to offset from EKF_origin
     ext_nav_data.pos.xy() += EKF_origin.get_distance_NE_ftype(public_origin);
+    ext_nav_data.pos.z -= resetDatumPosD;
 
 #if HAL_VISUALODOM_ENABLED
     const auto *visual_odom = dal.visualodom();
