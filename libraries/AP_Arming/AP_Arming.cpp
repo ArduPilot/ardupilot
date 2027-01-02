@@ -2120,6 +2120,13 @@ bool AP_Arming::visodom_checks(bool display_failure) const
         return true;
     }
 
+#if AP_AHRS_ENABLED
+    // a source set the vehicle cannot end up flying on does not hold it on the ground
+    if (!AP::ahrs().active_backend_configured_to_use_extnav()) {
+        return true;
+    }
+#endif
+
     AP_VisualOdom *visual_odom = AP::visualodom();
     if (visual_odom != nullptr) {
         char fail_msg[MAVLINK_MSG_STATUSTEXT_FIELD_TEXT_LEN+1];

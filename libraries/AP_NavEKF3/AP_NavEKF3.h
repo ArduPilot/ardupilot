@@ -358,6 +358,9 @@ public:
     // check if configured to use GPS for position estimation
     bool configuredToUseGPSForPos(void) const;
 
+    // check if a core that may be flown on is configured to use external navigation for anything
+    bool configuredToUseExtNav(void) const;
+
     // Writes the default equivalent airspeed and 1-sigma uncertainty in m/s to be used in forward flight if a measured airspeed is required and not available.
     void writeDefaultAirSpeed(float airspeed, float uncertainty);
 

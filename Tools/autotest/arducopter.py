@@ -6974,6 +6974,47 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         if max_SH_core0 < 0.9:
             raise NotAchievedException("BARO glitch did not raise SH in core 0")
 
+    def ArmingVisoOnlyWhenUsed(self):
+        '''failed visual odometry stops arming only when a source set that may be flown on uses it'''
+        self.set_parameters({
+            "VISO_TYPE": 2,
+            "SERIAL5_PROTOCOL": 2,
+            "EK3_IMU_MASK": 3,
+            "EK3_SRC2_POSXY": 6,  # external nav
+            "EK3_SRC2_VELXY": 6,  # external nav
+            "EK3_SRC2_POSZ": 1,  # baro
+            "EK3_SRC2_VELZ": 6,  # external nav
+            "EK3_SRC2_YAW": 1,  # compass
+        })
+        self.customise_SITL_commandline(["--serial5=sim:vicon"])
+        self.wait_ready_to_arm()
+
+        self.start_subtest("The set in use is the one that counts")
+        self.set_parameter("SIM_VICON_FAIL", 1)
+        self.delay_sim_time(3, reason="visual odometry to be unhealthy")
+        self.wait_ready_to_arm()
+        self.run_cmd(mavutil.mavlink.MAV_CMD_SET_EKF_SOURCE_SET, 2)
+        self.assert_prearm_failure("VisOdom: not healthy", other_prearm_failures_fatal=False)
+        self.run_cmd(mavutil.mavlink.MAV_CMD_SET_EKF_SOURCE_SET, 1)
+        self.wait_ready_to_arm()
+
+        self.start_subtest("With a set per core, it is every core's, as the EKF may switch to any of them")
+        self.set_parameters({
+            "EK3_SRC_OPTIONS": 8,  # UsePerCoreEKFSources
+            "SIM_VICON_FAIL": 0,
+        })
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+        self.set_parameter("SIM_VICON_FAIL", 1)
+        self.delay_sim_time(3, reason="visual odometry to be unhealthy")
+        self.assert_prearm_failure("VisOdom: not healthy", other_prearm_failures_fatal=False)
+
+        self.start_subtest("With manual lane switching, it is the primary core's")
+        self.set_parameter("EK3_OPTIONS", 2)  # ManualLaneSwitching
+        self.wait_ready_to_arm()
+        self.set_parameter("EK3_PRIMARY", 1)
+        self.assert_prearm_failure("VisOdom: not healthy", other_prearm_failures_fatal=False)
+
     def EKF3SRCPerCoreSelection(self):
         '''a source set selection is refused while each EKF core runs its own set'''
         # core 1 runs the second set, so give it the first set's sources for the cores to agree before arming
@@ -31102,6 +31143,7 @@ gcs:send_text(6, 'VTX set')
             self.TestEKF3CompassFailover,
             self.EKF3SRCPerCore,
             self.EKF3SRCPerCoreSelection,
+            self.ArmingVisoOnlyWhenUsed,
             self.ToyModeDescentLimit,
         ])
         return ret
