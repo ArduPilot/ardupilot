@@ -96,7 +96,7 @@ public:
     // advance_target_along_track returns true if vehicle has passed the apex of the corner
     bool advance_target_along_track(SCurve &prev_leg, SCurve &next_leg, float wp_radius, float accel_corner, bool fast_waypoint, float dt, Vector3p &target_pos, Vector3f &target_vel, Vector3f &target_accel) WARN_IF_UNUSED;
 
-    // time has reached the end of the sequence
+    // time has reached the end of the sequence, or a leg that ends at speed has reached its destination
     bool finished() const WARN_IF_UNUSED;
 
     // return the vector from the origin to the destination

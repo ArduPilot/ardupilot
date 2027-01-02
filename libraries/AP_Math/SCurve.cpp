@@ -634,10 +634,19 @@ bool SCurve::advance_target_along_track(SCurve &prev_leg, SCurve &next_leg, floa
     return s_finished;
 }
 
-// time has reached the end of the sequence
+// time has reached the end of the sequence, or a leg that ends at speed has reached its destination
+// slowing to a speed can take longer than stopping, so such a leg can arrive before the end of the sequence
 bool SCurve::finished() const
 {
-    return time >= time_end();
+    if (time >= time_end()) {
+        return true;
+    }
+    if (!is_positive(segment[SEG_DECEL_END].end_vel)) {
+        return false;
+    }
+    float Jt, At, Vt, Pt;
+    get_jerk_accel_vel_pos_at_time(time, Jt, At, Vt, Pt);
+    return Pt >= seg_length;
 }
 
 // return the angle swept around the arc so far, in radians, unsigned and unwrapped so it grows
