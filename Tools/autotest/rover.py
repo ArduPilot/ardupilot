@@ -5835,6 +5835,161 @@ Brakes have negligible effect (with=%0.2fm without=%0.2fm delta=%0.2fm)
         self.disarm_vehicle()
         self.context_pop()
 
+    def SlewRateSkid(self):
+        '''Test slew rate for skid steering vehicles.
+        Test gets flaky if speedup is too high.'''
+        self.context_push()
+        self.context_set_speedup(25)
+        self.customise_SITL_commandline([], model="rover-skid")
+
+        # increase the message rate for servo outputs to improve test accuracy
+        self.context_set_message_rate_hz('SERVO_OUTPUT_RAW', 20)
+
+        self.change_mode("MANUAL")
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+
+        self.start_subtest("Test no slew behavior whilst turning hard right")
+        roll_channel = 1
+        roll_max = 2000
+        roll_min = 1000
+        roll_trim = 1500
+        left_servo_channel = 1
+        right_servo_channel = 3
+        self.set_parameter("MOT_SLEWRATE", 0)
+        # Hard right turn
+        self.set_rc(roll_channel, roll_max)
+        tstart = self.get_sim_time()
+        self.wait_servo_channel_value(right_servo_channel, roll_min)
+        self.wait_servo_channel_value(left_servo_channel, roll_max)
+        tstop = self.get_sim_time()
+        achieved_time = tstop - tstart
+        self.progress("achieved_time: %0.1fs" % achieved_time)
+        if achieved_time > 0.6:
+            raise NotAchievedException("Output response should be instant, got %f" % achieved_time)
+        self.set_rc(roll_channel, roll_trim)
+        self.wait_servo_channel_value(left_servo_channel, roll_trim)
+        self.wait_servo_channel_value(right_servo_channel, roll_trim)
+
+        self.start_subtest("Test 100% slew rate whilst turning hard right")
+        self.set_parameter("MOT_SLEWRATE", 100)
+        self.set_rc(roll_channel, roll_max)
+        tstart = self.get_sim_time()
+        self.wait_servo_channel_value(right_servo_channel, roll_min)
+        tstop = self.get_sim_time()
+        achieved_time = tstop - tstart
+        self.progress("achieved_time: %0.1fs" % achieved_time)
+        if achieved_time < 0.75 or achieved_time > 2.0:
+            raise NotAchievedException("Output response should be 1s, got %f" % achieved_time)
+        self.set_rc(roll_channel, roll_trim)
+        self.wait_servo_channel_value(left_servo_channel, roll_trim)
+
+        self.start_subtest("Test 50% slew rate")
+        self.set_parameter("MOT_SLEWRATE", 50)
+        self.set_rc(roll_channel, roll_max)
+        tstart = self.get_sim_time()
+        self.wait_servo_channel_value(left_servo_channel, roll_max, timeout=10)
+        tstop = self.get_sim_time()
+        achieved_time = tstop - tstart
+        self.progress("achieved_time: %0.1fs" % achieved_time)
+        if achieved_time < 1.75 or achieved_time > 2.25:
+            raise NotAchievedException("Output response should be 2s, got %f" % achieved_time)
+        self.set_rc(roll_channel, roll_trim)
+        self.wait_servo_channel_value(left_servo_channel, roll_trim, timeout=4)
+        self.wait_servo_channel_value(right_servo_channel, roll_trim, timeout=4)
+
+        self.start_subtest("Test REV_DELAY with THR_MIN returns to neutral and allows reverse")
+        self.set_parameter("MOT_THR_MIN", 20)
+        self.set_parameter("MOT_REV_DELAY", 0.5)
+        self.set_parameter("MOT_SLEWRATE", 100)
+
+        self.set_rc(roll_channel, roll_max)
+        self.wait_servo_channel_value(left_servo_channel, roll_max - 1, comparator=operator.ge, timeout=4)
+        self.wait_servo_channel_value(right_servo_channel, roll_min + 1, comparator=operator.le, timeout=4)
+
+        self.set_rc(roll_channel, roll_trim)
+        self.wait_servo_channel_value(left_servo_channel, roll_trim, timeout=6)
+        self.wait_servo_channel_value(right_servo_channel, roll_trim, timeout=6)
+
+        self.set_rc(roll_channel, roll_min)
+        self.wait_servo_channel_value(left_servo_channel, roll_min + 1, comparator=operator.le, timeout=6)
+        self.wait_servo_channel_value(right_servo_channel, roll_max - 1, comparator=operator.ge, timeout=6)
+
+        self.set_rc(roll_channel, roll_trim)
+        self.wait_servo_channel_value(left_servo_channel, roll_trim, timeout=6)
+        self.wait_servo_channel_value(right_servo_channel, roll_trim, timeout=6)
+
+        self.start_subtest("Test MOT_THST_ASYM slew is symmetric across pivot reversal")
+        # With asymmetry the reverse motor is scaled to a larger PWM magnitude.
+        # The slew must operate on the pre-asymmetry value so both motors ramp at
+        # the same rate and neither overshoots into reverse during the transition.
+        self.set_parameter("MOT_THST_ASYM", 2.0)
+        self.set_parameter("MOT_SLEWRATE", 100)
+        self.set_parameter("MOT_THR_MIN", 0)
+        self.set_parameter("MOT_REV_DELAY", 0)
+        # settle into a hard right pivot (right servo ~1000, left servo ~1750)
+        self.set_rc(roll_channel, roll_max)
+        self.wait_servo_channel_value(right_servo_channel, roll_min, timeout=3)
+        # reverse to hard left; with pre-asymmetry slew the pre-asymmetry range
+        # is 100 %pts so this should take ~1 s at slewrate=100
+        self.set_rc(roll_channel, roll_min)
+        tstart = self.get_sim_time()
+        # wait for right servo to cross above 1650 (~75 % of the way to its +50 % target)
+        self.wait_servo_channel_value(right_servo_channel, 1650, comparator=operator.ge, timeout=3)
+        achieved_time = self.get_sim_time() - tstart
+        self.progress("MOT_THST_ASYM pivot reversal to 1650: %.2fs" % achieved_time)
+        # 1650us is 30 %pt before asymmetry: pre-asymmetry is 0.80s,
+        # and full 100 %pt travel with asymmetry is 1.30s
+        if achieved_time > 1.0:
+            raise NotAchievedException(
+                "Pivot reversal slowed by asymmetry, expected <1.0s got %.2fs" % achieved_time)
+        self.set_rc(roll_channel, roll_trim)
+        self.wait_servo_channel_value(left_servo_channel, roll_trim, timeout=5)
+        self.wait_servo_channel_value(right_servo_channel, roll_trim, timeout=5)
+        self.set_parameter("MOT_THST_ASYM", 1.0)
+
+        self.start_subtest("Test MOT_SLEWRATE does not impede battery power limit response")
+        # The power limiter must reach the motors immediately when it fires; the
+        # slew must not gate its reductions.  Drive full forward and wait for the
+        # outputs to reach full speed before enabling the watt cap so the drop
+        # starts from a known high value.
+        self.set_parameter("MOT_SLEWRATE", 25)
+        self.set_parameter("SIM_BATT_VOLTAGE", 12.0)
+        throttle_channel = 3
+        self.set_rc(throttle_channel, roll_max)
+        # wait for motors to ramp up to full forward output before capping
+        self.wait_servo_channel_value(left_servo_channel, 1950, comparator=operator.ge, timeout=5)
+        self.wait_servo_channel_value(right_servo_channel, 1950, comparator=operator.ge, timeout=5)
+        # A SITL battery with 12 V / 10 A per motor means ~240 W at full throttle;
+        # cap at 1 W to force an immediate cut to near-neutral output
+        self.set_parameter("BATT_WATT_MAX", 1.0)
+        tstart = self.get_sim_time()
+        # wait for both motors to fall well below half-forward (power-limited near neutral)
+        self.wait_servo_channel_value(left_servo_channel, 1600, comparator=operator.le, timeout=5)
+        achieved_time = self.get_sim_time() - tstart
+        self.progress("Power limit response time: %.2fs" % achieved_time)
+        # at 25 %/s slew the same drop would take >3 s; power bypass should do it in <1 s
+        if achieved_time > 1.5:
+            raise NotAchievedException(
+                "Power limit response slowed by slew, expected <1.5s got %.2fs" % achieved_time)
+        # Hold full forward for several seconds.  A power-limit integration bug
+        # can continue moving the saved outputs towards reverse well after the
+        # initial cut.
+        self.delay_sim_time(5, reason="battery power limit settle")
+        left_pwm = self.get_servo_channel_value(left_servo_channel)
+        right_pwm = self.get_servo_channel_value(right_servo_channel)
+        if left_pwm < roll_trim or right_pwm < roll_trim:
+            raise NotAchievedException(
+                "Power limit drove motors into reverse: left=%uus right=%uus" %
+                (left_pwm, right_pwm))
+        self.set_rc(throttle_channel, roll_trim)
+        self.wait_servo_channel_value(left_servo_channel, roll_trim, timeout=5)
+        self.wait_servo_channel_value(right_servo_channel, roll_trim, timeout=5)
+        self.set_parameter("BATT_WATT_MAX", 0)
+
+        self.disarm_vehicle(force=True)
+        self.context_pop()
+
     def SET_ATTITUDE_TARGET(self, target_sysid=None, target_compid=1):
         '''Test handling of SET_ATTITUDE_TARGET'''
         if target_sysid is None:
@@ -9085,6 +9240,7 @@ return update()
             self.ScriptingAuxFunc,
             self.ScriptingSerialLoopback,
             self.ScriptingCallbackTime,
+            self.SlewRateSkid,
             self.ScriptingMAVLink,
             self.ScriptingSteeringAndThrottle,
             self.MissionFrames,
