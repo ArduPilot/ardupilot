@@ -1581,11 +1581,18 @@ return update, 100
         self.wait_altitude(altitude_min=-10, altitude_max=-9, relative=False, timeout=60)
         self.set_rc(Joystick.Throttle, 1500)
 
+        # lean the vehicle before SURFACE takes over; baro-less SURFACE
+        # must still actively level it
+        self.set_rc(Joystick.Roll, 2000)
+        self.wait_roll(30, accuracy=5, absolute_value=True, minimum_duration=1, timeout=20)
+
         self.setGCSfailsafe(4)
         self.set_parameter("SIM_BARO_DISABLE", 1)
         self.set_heartbeat_rate(0)
         self.wait_mode("SURFACE")
+        self.set_rc(Joystick.Roll, 1500)
         self.progress("Surface mode engaged")
+        self.wait_roll(0, accuracy=10, absolute_value=True, minimum_duration=5, timeout=30)
         self.wait_altitude(altitude_min=-1, altitude_max=0, relative=False, timeout=60)
         self.progress("Vehicle resurfaced")
         self.set_heartbeat_rate(self.speedup)
