@@ -43,6 +43,16 @@ IMU BMI270 SPI:bmi270 ROTATION_ROLL_180_YAW_90
 # one Baro:
 BARO BMP280 I2C:0:0x76
 
+# distance sensors
+define AP_RANGEFINDER_BACKEND_DEFAULT_ENABLED 0
+define AP_RANGEFINDER_VL53L3CX_ENABLED 1
+define VL53L3CX_XSHUT_FORWARD  GPIO_NUM_9
+define VL53L3CX_XSHUT_DOWN     GPIO_NUM_7
+define HAL_RANGEFINDER_VL53L3CX_INT_DOWN GPIO_NUM_6
+define HAL_RANGEFINDER_VL53L3CX_INT_FORWARD GPIO_NUM_8
+define HAL_BOARD_INIT_HOOK_DEFINE void stampfly_board_init(void);
+define HAL_BOARD_INIT_HOOK_CALL stampfly_board_init();
+
 # HARDWARE UARTS. UART 0 apparently goes over USB? so we assign it to pins we
 # don't have mapped to anything. might be fixable in the HAL...
 # UART 1 (SERIAL3) is the black grove connector
