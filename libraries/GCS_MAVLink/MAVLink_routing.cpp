@@ -186,6 +186,13 @@ bool MAVLink_routing::forward(GCS_MAVLINK &in_link,
                                             (target_component == mavlink_system.compid));
     bool process_locally = match_system && match_component;
 
+    // never relay SETUP_SIGNING: it carries the secret key in clear, and
+    // the MAVLink signing spec forbids forwarding it. Only handle it
+    // locally when it is addressed to us
+    if (msg.msgid == MAVLINK_MSG_ID_SETUP_SIGNING) {
+        return process_locally;
+    }
+
     // Don't forward data from a private channel unless a Gopro
     // camera is connected to a Solo gimbal.
     const bool from_private_channel = in_link.is_private();
