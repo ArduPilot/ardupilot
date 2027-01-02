@@ -10,15 +10,16 @@ class AP_ESC_Telem_Backend {
 public:
 
     struct TelemetryData {
+        // ordered so that no padding is needed with or without the
+        // optional fields, and in the order the drivers initialise them
         int16_t  temperature_cdeg;  // centi-degrees C, negative values allowed
+        uint16_t types;             // telemetry types present
         float voltage;              // Volt
         float current;              // Ampere
         float consumption_mah;      // milli-Ampere.hours
         uint32_t usage_s;           // usage seconds
-        int16_t  motor_temp_cdeg;   // centi-degrees C, negative values allowed
         uint32_t last_update_ms;    // last update time in milliseconds, determines whether active
-        uint16_t types;             // telemetry types present
-        uint16_t count;             // number of times updated
+        int16_t  motor_temp_cdeg;   // centi-degrees C, negative values allowed
 #if AP_EXTENDED_DSHOT_TELEM_V2_ENABLED
         uint16_t edt2_status;       // status reported by Extended DShot Telemetry v2
         uint16_t edt2_stress;       // stress reported in dedicated messages by Extended DShot Telemetry v2
@@ -32,6 +33,8 @@ public:
 
         // set to false if no data has been received within the timeout period
         bool any_data_valid;
+
+        uint16_t count;             // number of times updated
 
         // return true if the data is stale
         bool stale() const volatile;

@@ -32,13 +32,12 @@ public:
         float speed;                    // Speed degrees per second
         float voltage;                  // Voltage in volts
         float current;                  // Current draw in Ampere
-        uint8_t duty_cycle;             // duty cycle 0% to 100%
-        int16_t motor_temperature_cdeg; // centi-degrees C, negative values allowed
-        int16_t pcb_temperature_cdeg;   // centi-degrees C, negative values allowed
-        uint8_t status_flags;           // Type specific status flags
 
         // last update time in milliseconds, determines data is stale
         uint32_t last_update_ms;
+
+        int16_t motor_temperature_cdeg; // centi-degrees C, negative values allowed
+        int16_t pcb_temperature_cdeg;   // centi-degrees C, negative values allowed
 
         // telemetry types present
         enum Types {
@@ -54,6 +53,11 @@ public:
             STATUS             = 1 << 9,
         };
         uint16_t present_types;
+
+        // the byte-sized fields last, to avoid padding: this array is kept
+        // per servo
+        uint8_t duty_cycle;             // duty cycle 0% to 100%
+        uint8_t status_flags;           // Type specific status flags
 
         // return true if the requested types of data are available
         bool present(const uint16_t type_mask) const volatile;

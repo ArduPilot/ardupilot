@@ -1398,11 +1398,11 @@ void AP_DroneCAN::handle_actuator_status(const CanardRxTransfer& transfer, const
         .measured_position = degrees(msg.position),
         .force = msg.force,
         .speed = msg.speed,
-        .duty_cycle = msg.power_rating_pct,
         .present_types = AP_Servo_Telem::TelemetryData::Types::MEASURED_POSITION |
                          AP_Servo_Telem::TelemetryData::Types::FORCE |
                          AP_Servo_Telem::TelemetryData::Types::SPEED |
-                         AP_Servo_Telem::TelemetryData::Types::DUTY_CYCLE
+                         AP_Servo_Telem::TelemetryData::Types::DUTY_CYCLE,
+        .duty_cycle = msg.power_rating_pct,
     };
 
     servo_telem->update_telem_data(msg.actuator_id - 1, telem_data);
@@ -1427,10 +1427,10 @@ void AP_DroneCAN::handle_circuit_status(const CanardRxTransfer& transfer, const 
             const AP_Servo_Telem::TelemetryData telem_data {
                 .voltage = msg.voltage,
                 .current = msg.current,
-                .status_flags = msg.error_flags,
                 .present_types = AP_Servo_Telem::TelemetryData::Types::VOLTAGE |
                                  AP_Servo_Telem::TelemetryData::Types::CURRENT |
-                                 AP_Servo_Telem::TelemetryData::Types::STATUS
+                                 AP_Servo_Telem::TelemetryData::Types::STATUS,
+                .status_flags = msg.error_flags,
             };
             servo_telem->update_telem_data(servo_index, telem_data);
         }
@@ -1482,14 +1482,14 @@ void AP_DroneCAN::handle_himark_servoinfo(const CanardRxTransfer& transfer, cons
         .current = msg.current * 0.01,
         .motor_temperature_cdeg = int16_t(((msg.motor_temp * 0.2) - 40) * 100),
         .pcb_temperature_cdeg = int16_t(((msg.pcb_temp * 0.2) - 40) * 100),
-        .status_flags = msg.error_status,
         .present_types = AP_Servo_Telem::TelemetryData::Types::COMMANDED_POSITION |
                          AP_Servo_Telem::TelemetryData::Types::MEASURED_POSITION |
                          AP_Servo_Telem::TelemetryData::Types::VOLTAGE |
                          AP_Servo_Telem::TelemetryData::Types::CURRENT |
                          AP_Servo_Telem::TelemetryData::Types::MOTOR_TEMP |
                          AP_Servo_Telem::TelemetryData::Types::PCB_TEMP |
-                         AP_Servo_Telem::TelemetryData::Types::STATUS
+                         AP_Servo_Telem::TelemetryData::Types::STATUS,
+        .status_flags = msg.error_status,
     };
 
     // servo_id is zero indexed, matching its position in the ServoCmd array sent by SRV_send_himark
@@ -1509,13 +1509,13 @@ void AP_DroneCAN::handle_actuator_status_Volz(const CanardRxTransfer& transfer, 
         .measured_position = degrees(msg.actual_position),
         .voltage = msg.voltage * 0.2,
         .current = msg.current * 0.025,
-        .duty_cycle = uint8_t(msg.motor_pwm * (100.0/255.0)),
         .motor_temperature_cdeg = int16_t((msg.motor_temperature - 50) * 100),
         .present_types = AP_Servo_Telem::TelemetryData::Types::MEASURED_POSITION |
                          AP_Servo_Telem::TelemetryData::Types::VOLTAGE |
                          AP_Servo_Telem::TelemetryData::Types::CURRENT |
                          AP_Servo_Telem::TelemetryData::Types::DUTY_CYCLE |
-                         AP_Servo_Telem::TelemetryData::Types::MOTOR_TEMP
+                         AP_Servo_Telem::TelemetryData::Types::MOTOR_TEMP,
+        .duty_cycle = uint8_t(msg.motor_pwm * (100.0/255.0)),
     };
 
     servo_telem->update_telem_data(msg.actuator_id - 1, telem_data);
