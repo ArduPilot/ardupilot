@@ -255,9 +255,12 @@ void Plane::rc_failsafe_short_off_event()
 void Plane::failsafe_long_off_event(ModeReason reason)
 {
     long_failsafe_pending = false;
-    // We're back in radio contact with RC or GCS
+    // We're back in radio contact with RC or GCS. An RC long failsafe
+    // may have taken over from a GCS failsafe, so clear the GCS flag
+    // here too; check_long_failsafe() raises it again if the GCS is
+    // still lost
+    AP_Notify::flags.failsafe_gcs = false;
     if (reason == ModeReason:: GCS_FAILSAFE) {
-        AP_Notify::flags.failsafe_gcs = false;
         gcs().send_text(MAV_SEVERITY_WARNING, "GCS Failsafe Cleared");
     }
     else {
