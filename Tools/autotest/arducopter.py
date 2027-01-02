@@ -6998,7 +6998,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.run_cmd(mavutil.mavlink.MAV_CMD_SET_EKF_SOURCE_SET, 1)
         self.wait_ready_to_arm()
 
-        self.start_subtest("With a set per core, it is the primary core's")
+        self.start_subtest("With a set per core, it is every core's, as the EKF may switch to any of them")
         self.set_parameters({
             "EK3_SRC_OPTIONS": 8,  # UsePerCoreEKFSources
             "SIM_VICON_FAIL": 0,
@@ -7007,6 +7007,10 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.wait_ready_to_arm()
         self.set_parameter("SIM_VICON_FAIL", 1)
         self.delay_sim_time(3, reason="visual odometry to be unhealthy")
+        self.assert_prearm_failure("VisOdom: not healthy", other_prearm_failures_fatal=False)
+
+        self.start_subtest("With manual lane switching, it is the primary core's")
+        self.set_parameter("EK3_OPTIONS", 2)  # ManualLaneSwitching
         self.wait_ready_to_arm()
         self.set_parameter("EK3_PRIMARY", 1)
         self.assert_prearm_failure("VisOdom: not healthy", other_prearm_failures_fatal=False)
