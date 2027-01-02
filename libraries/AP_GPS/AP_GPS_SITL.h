@@ -18,6 +18,7 @@
 #include "GPS_Backend.h"
 
 #include <SITL/SITL.h>
+#include <SITL/SIM_GPS.h>
 
 #if AP_SIM_GPS_ENABLED
 
@@ -35,6 +36,12 @@ public:
 private:
 
     uint32_t last_update_ms;
+
+    // samples with the SIM_GPSn_ errors and faults applied, used
+    // when SIM_GPSn_TYPE is 100
+    SITL::GPS_Model model;
+    // true while the samples come from model
+    bool model_in_use;
 };
 
 #endif  // AP_SIM_GPS_ENABLED
