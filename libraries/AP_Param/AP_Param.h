@@ -651,6 +651,7 @@ protected:
     static void add_default(AP_Param *ap, float v);
 
 private:
+    friend class ParamValidation;
     static AP_Param *_singleton;
 
     /// EEPROM header
@@ -775,6 +776,9 @@ private:
     static uint16_t             get_key(const Param_header &phdr);
     static void                 set_key(Param_header &phdr, uint16_t key);
     static bool                 is_sentinel(const Param_header &phrd);
+#if AP_PARAM_STORAGE_BAK_ENABLED
+    static bool                 validate_storage(const StorageAccess &storage, bool require_records = false);
+#endif
     static bool                 scan(
                                     const struct Param_header *phdr,
                                     uint16_t *pofs);
@@ -838,7 +842,10 @@ private:
     void send_parameter(const char *name, enum ap_var_type param_header_type, uint8_t idx) const;
 
     static StorageAccess        _storage;
+#if AP_PARAM_STORAGE_BAK_ENABLED
     static StorageAccess        _storage_bak;
+    static bool                 params_restored_pending;
+#endif
     static uint16_t             _num_vars;
     static uint16_t             _parameter_count;
     static uint16_t             _count_marker;

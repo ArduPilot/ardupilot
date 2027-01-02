@@ -5,3 +5,34 @@ def build(bld):
     bld.ap_find_tests(
         use='ap',
     )
+
+    if not bld.env.HAS_GTEST:
+        return
+
+    features = []
+    if bld.cmd == 'check':
+        features.append('test')
+
+    # Build a second copy of test_param_validation with backup storage enabled
+    # so AP_PARAM_STORAGE_BAK_ENABLED recovery paths run on linux and sitl.
+    bld.ap_program(
+        features=features,
+        includes=[bld.srcnode.abspath() + '/tests/'],
+        source=[
+            'test_param_validation.cpp',
+            '../AP_Param.cpp',
+            '../../StorageManager/StorageManager.cpp',
+        ],
+        defines=[
+            'STORAGE_NUM_AREAS=18',
+            'AP_PARAM_STORAGE_BAK_ENABLED=1',
+            'APM_BUILD_DIRECTORY=APM_BUILD_UNKNOWN',
+        ],
+        use=['ap', 'GTEST'],
+        program_name='test_param_validation_bak',
+        program_groups='tests',
+        use_legacy_defines=False,
+        vehicle_binary=False,
+        idx=100,
+        cxxflags=['-Wno-undef'],
+    )
