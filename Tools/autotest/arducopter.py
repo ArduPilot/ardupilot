@@ -6975,7 +6975,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             raise NotAchievedException("BARO glitch did not raise SH in core 0")
 
     def ArmingVisoOnlyWhenUsed(self):
-        '''failed visual odometry stops arming only when the source set being flown on uses it'''
+        '''failed visual odometry stops arming only when a source set that may be flown on uses it'''
         self.set_parameters({
             "VISO_TYPE": 2,
             "SERIAL5_PROTOCOL": 2,
