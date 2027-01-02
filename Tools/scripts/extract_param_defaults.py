@@ -56,7 +56,7 @@ def parse_arguments(args=None):
                         help='Component ID for qgcs output format. Defaults to 1.',
                         )
     parser.add_argument('bin_file', help='The ArduPilot .bin log file to read')
-    args, _ = parser.parse_known_args(args)
+    args = parser.parse_args(args)
 
     if args.sort == '':
         args.sort = args.format

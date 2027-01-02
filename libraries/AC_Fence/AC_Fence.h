@@ -38,6 +38,7 @@ public:
         GUIDED               = 6, // guided mode, with target waypoint as fence return point
         GUIDED_THROTTLE_PASS = 7, // guided mode, but pilot retains manual throttle control
         AUTOLAND_OR_RTL      = 8, // fixed wing autoland,if enabled, or RTL
+        AUTO_RTL_OR_RTL      = 9, // Auto DO_RETURN_PATH_START/DO_LAND_START, if that fails, RTL, and if that still fails, land
     };
 
     enum class AutoEnable : uint8_t
@@ -71,9 +72,14 @@ public:
     /// returns a bitmask of fences that were changed
     uint8_t enable(bool value, uint8_t fence_types, bool update_auto_mask = true);
 
-    /// enable_configured - allows configured fences to be enabled/disabled.
+    /// enable_configured - enable/disable the fence as a whole: whatever
+    /// FENCE_TYPE holds now, and whatever it comes to hold while the fence
+    /// stays enabled.  The command names every type and enable() masks it by
+    /// the configuration, which is what an RC switch or a GCS enable means;
+    /// passing the configured set instead would freeze the command to the
+    /// types configured at the moment it arrived.
     /// returns a bitmask of fences that were changed
-    uint8_t enable_configured(bool value) { return enable(value, _configured_fences, true); }
+    uint8_t enable_configured(bool value) { return enable(value, AC_FENCE_ALL_FENCES, true); }
 
     /// auto_enabled - automaticaly enable/disable fence depending of flight status
     AutoEnable auto_enabled() const { return static_cast<AutoEnable>(_auto_enabled.get()); }
@@ -206,6 +212,17 @@ public:
     bool sys_status_enabled() const;
     bool sys_status_failed() const;
 
+    // distance in metres from the line segment (start_NE_cm, end_NE_cm) to the nearest
+    // fence of each kind, or FLT_MAX if none is loaded. Positive while inside an
+    // inclusion area or outside an exclusion one, negative once breached. Always
+    // declared (never behind a build guard - AC_Fence.h is included far too broadly
+    // for that to be safe, see AC_Fence.cpp); the definition is gated instead.
+    float distance_line_to_home_inclusion(const Vector2f& start_NE_cm, const Vector2f &end_NE_cm) const;
+    float distance_line_to_inclusion(const Vector2f &start_NE_cm, const Vector2f &end_NE_cm,
+                                     AC_PolyFenceType &fence_type) const;
+    float distance_line_to_circle_exclusion(const Vector2f &start_NE_cm, const Vector2f &end_NE_cm) const;
+    float distance_line_to_polygon_exclusion(const Vector2f &start_NE_cm, const Vector2f &end_NE_cm) const;
+
     AC_PolyFence_loader &polyfence();
     const AC_PolyFence_loader &polyfence() const;
 
@@ -214,8 +231,8 @@ public:
         INCLUSION_UNION = 1U << 1,
         NOTIFY_MARGIN_BREACH = 1U << 2,
     };
-    static bool option_enabled(OPTIONS opt, const AP_Int16 &options) {
-        return (options.get() & int16_t(opt)) != 0;
+    static bool option_enabled(OPTIONS opt, const AP_UInt16 &options) {
+        return (options & uint16_t(opt)) != 0;
     }
     bool option_enabled(OPTIONS opt) const {
         return option_enabled(opt, _options);
@@ -287,7 +304,23 @@ private:
     AP_Int8         _enabled;           // overall feature control
     AP_Int8         _auto_enabled;      // top level flag for auto enabling fence
     uint8_t         _last_auto_enabled; // value of auto_enabled last time we checked
-    AP_Int8         _configured_fences; // bit mask holding which fences are enabled
+    AP_UInt8        _configured_fences; // bit mask holding which fences are enabled
+    uint8_t         _last_configured_fences; // value of _configured_fences last time we checked
+    // the fence types commanded on - by MAV_CMD_DO_FENCE_ENABLE, an RC
+    // switch, or an auto-enable - independent of what FENCE_TYPE holds.  The
+    // three masks are distinct: _configured_fences is FENCE_TYPE itself, this
+    // is the command alone, and _enabled_fences is what is actually enforced:
+    // this set masked by the configuration, except that FENCE_ENABLE takes
+    // precedence when FENCE_TYPE changes, so a type configured while it is set
+    // is enforced even if the fence was disabled at runtime.  _enabled_fences
+    // is not simply everything configured: a runtime disable empties it with
+    // FENCE_ENABLE still set, and the floor stays out of it until its altitude
+    // is reached.
+    // The command cannot be recovered from _enabled_fences, because
+    // de-configuring a type empties that mask without the fence having been
+    // commanded off, and commanding one type off - the floor on landing, say -
+    // must not stop the rest being enforced once they are configured again.
+    uint8_t         _commanded_fences;
     AP_Enum<Action> _action;            // recovery action specified by user
     AP_Float        _alt_max_m;         // altitude upper limit in meters
     AP_Float        _alt_min_m;         // altitude lower limit in meters
@@ -297,7 +330,7 @@ private:
     AP_Int8         _total;             // number of polygon points saved in eeprom
     AP_Int8         _ret_rally;         // return to fence return point or rally point/home
     AP_Int16        _ret_altitude;      // return to this altitude
-    AP_Int16        _options;           // options bitmask, see OPTIONS enum
+    AP_UInt16       _options;           // options bitmask, see OPTIONS enum
     AP_Float        _notify_freq;       // margin notification frequency
     AP_Enum<Location::AltFrame> _alt_max_type;  // altitude max frame type
     AP_Enum<Location::AltFrame> _alt_min_type;  // altitude min frame type
@@ -333,6 +366,7 @@ private:
     uint32_t _last_margin_breach_notify_sent_ms;  // last time we sent a message about newly-breaching the fences
 
     uint32_t        _manual_recovery_start_ms;  // system time in milliseconds that pilot re-took manual control
+    uint8_t         _manual_recovery_breaches;  // bitmask of new breaches held back during manual recovery
 
     enum class MinAltState
     {

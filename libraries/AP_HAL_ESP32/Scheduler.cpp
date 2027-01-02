@@ -203,8 +203,10 @@ bool Scheduler::thread_create(AP_HAL::MemberProc proc, const char *name, uint32_
 
 void IRAM_ATTR Scheduler::delay(uint16_t ms)
 {
-    uint64_t start = AP_HAL::micros64();
-    while ((AP_HAL::micros64() - start)/1000 < ms) {
+    // a uint16_t delay cannot reach the 71 minute wrap of 32-bit microseconds
+    const uint32_t start_us = AP_HAL::micros();
+    const uint32_t delay_us = ms * 1000U;
+    while (AP_HAL::micros() - start_us < delay_us) {
         delay_microseconds(1000);
         if (_min_delay_cb_ms <= ms) {
             if (in_main_thread()) {

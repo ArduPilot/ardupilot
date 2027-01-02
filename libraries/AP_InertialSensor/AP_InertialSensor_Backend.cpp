@@ -7,9 +7,6 @@
 #include "AP_InertialSensor_Backend.h"
 #include <AP_Logger/AP_Logger.h>
 #include <AP_BoardConfig/AP_BoardConfig.h>
-#if AP_MODULE_SUPPORTED
-#include <AP_Module/AP_Module.h>
-#endif
 #include <stdio.h>
 
 #ifndef AP_HEATER_IMU_INSTANCE
@@ -228,7 +225,7 @@ void AP_InertialSensor_Backend::save_gyro_window(const uint8_t instance, const V
 /*
   apply harmonic notch and low pass gyro filters
  */
-void AP_InertialSensor_Backend::apply_gyro_filters(const uint8_t instance, const Vector3f &gyro)
+Vector3f AP_InertialSensor_Backend::apply_gyro_filters(const uint8_t instance, const Vector3f &gyro)
 {
     uint8_t filter_phase = 0;
     save_gyro_window(instance, gyro, filter_phase++);
@@ -288,6 +285,7 @@ void AP_InertialSensor_Backend::apply_gyro_filters(const uint8_t instance, const
 #else
     _imu._gyro_filtered[instance] = gyro_filtered;
 #endif
+    return gyro_filtered;
 }
 
 void AP_InertialSensor_Backend::_notify_new_gyro_raw_sample(uint8_t instance,
@@ -332,11 +330,6 @@ void AP_InertialSensor_Backend::_notify_new_gyro_raw_sample(uint8_t instance,
         sample_us = _imu._gyro_last_sample_us[instance];
     }
 
-#if AP_MODULE_SUPPORTED
-    // call gyro_sample hook if any
-    AP_Module::call_hook_gyro_sample(instance, dt, gyro);
-#endif
-
     // push gyros if optical flow present
     if (hal.opticalflow) {
         hal.opticalflow->push_gyro(gyro.x, gyro.y, dt);
@@ -355,6 +348,7 @@ void AP_InertialSensor_Backend::_notify_new_gyro_raw_sample(uint8_t instance,
     delta_coning = delta_coning % delta_angle;
     delta_coning *= 0.5f;
 
+    Vector3f gyro_filtered;
     {
         WITH_SEMAPHORE(_sem);
 
@@ -381,13 +375,13 @@ void AP_InertialSensor_Backend::_notify_new_gyro_raw_sample(uint8_t instance,
         _imu._last_raw_gyro[instance] = gyro;
 
         // apply gyro filters and sample for FFT
-        apply_gyro_filters(instance, gyro);
+        gyro_filtered = apply_gyro_filters(instance, gyro);
 
         _imu._new_gyro_data[instance] = true;
     }
 
     // 5us
-    log_gyro_raw(instance, sample_us, gyro, _imu._gyro_filtered[instance]);
+    log_gyro_raw(instance, sample_us, gyro, gyro_filtered);
     update_primary();
 }
 
@@ -423,11 +417,6 @@ void AP_InertialSensor_Backend::_notify_new_delta_angle(uint8_t instance, const 
 
     _rotate_and_correct_gyro(instance, gyro);
 
-#if AP_MODULE_SUPPORTED
-    // call gyro_sample hook if any
-    AP_Module::call_hook_gyro_sample(instance, dt, gyro);
-#endif
-
     // push gyros if optical flow present
     if (hal.opticalflow) {
         hal.opticalflow->push_gyro(gyro.x, gyro.y, dt);
@@ -446,6 +435,7 @@ void AP_InertialSensor_Backend::_notify_new_delta_angle(uint8_t instance, const 
     delta_coning = delta_coning % delta_angle;
     delta_coning *= 0.5f;
 
+    Vector3f gyro_filtered;
     {
         WITH_SEMAPHORE(_sem);
         uint64_t now = AP_HAL::micros64();
@@ -470,12 +460,12 @@ void AP_InertialSensor_Backend::_notify_new_delta_angle(uint8_t instance, const 
         _imu._last_raw_gyro[instance] = gyro;
 
         // apply gyro filters and sample for FFT
-        apply_gyro_filters(instance, gyro);
+        gyro_filtered = apply_gyro_filters(instance, gyro);
 
         _imu._new_gyro_data[instance] = true;
     }
 
-    log_gyro_raw(instance, sample_us, gyro, _imu._gyro_filtered[instance]);
+    log_gyro_raw(instance, sample_us, gyro, gyro_filtered);
     update_primary();
 }
 
@@ -596,11 +586,6 @@ void AP_InertialSensor_Backend::_notify_new_accel_raw_sample(uint8_t instance,
         sample_us = _imu._accel_last_sample_us[instance];
     }
 
-#if AP_MODULE_SUPPORTED
-    // call accel_sample hook if any
-    AP_Module::call_hook_accel_sample(instance, dt, accel, fsync_set);
-#endif    
-    
     _imu.calc_vibration_and_clipping(instance, accel, dt);
 
     {
@@ -675,11 +660,6 @@ void AP_InertialSensor_Backend::_notify_new_delta_velocity(uint8_t instance, con
 
     _rotate_and_correct_accel(instance, accel);
 
-#if AP_MODULE_SUPPORTED
-    // call accel_sample hook if any
-    AP_Module::call_hook_accel_sample(instance, dt, accel, false);
-#endif    
-    
     _imu.calc_vibration_and_clipping(instance, accel, dt);
 
     {

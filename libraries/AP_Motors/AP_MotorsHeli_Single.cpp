@@ -641,7 +641,7 @@ void AP_MotorsHeli_Single::heli_motors_param_conversions(void)
         // Previous versions had phase angle for only the generic H3 swashplate.  Phase angle is now available for all swashplate 
         // types but needs to be converted for users of the generic H3 type.  Convert old H3 phase angle parameter to new parameter
         // applicable to all swashplate types.
-        const AP_Param::ConversionInfo sw_phase_conversion_info[] = {
+        static const AP_Param::ConversionInfo sw_phase_conversion_info[] {
             { 90, 532, AP_PARAM_INT16,  "H_SW_PHANG" },
         };
         uint8_t table_size = ARRAY_SIZE(sw_phase_conversion_info);
@@ -682,11 +682,7 @@ bool AP_MotorsHeli_Single::use_tail_RSC() const
 void AP_MotorsHeli_Single::Log_Write(void)
 {
     // Write swash plate logging
-    // For single heli we have to apply an additional cyclic scaler of sqrt(2.0) because the
-    // definition of when we achieve _cyclic_max is different to dual heli. In single, _cyclic_max
-    // is limited at sqrt(2.0), in dual it is limited at 1.0
-    float cyclic_angle_scaler = get_cyclic_angle_scaler() * sqrtf(2.0);
-    _swashplate.write_log(cyclic_angle_scaler, _collective_min_deg.get(), _collective_max_deg.get(), _collective_min.get(), _collective_max.get());
+    _swashplate.write_log(_collective_min_deg.get(), _collective_max_deg.get(), _cyclic_max_deg.get(), _collective_min.get(), _collective_max.get(), _cyclic_max.get());
 
     // Write RSC logging
     _main_rotor.write_log();

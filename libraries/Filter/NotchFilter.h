@@ -40,6 +40,9 @@ public:
     void reset();
     float center_freq_hz() const { return _center_freq_hz; }
     float sample_freq_hz() const { return _sample_freq_hz; }
+    // false while the filter passes its input through, as after an init()
+    // that could not be done
+    bool is_initialised() const { return initialised; }
 
     // calculate attenuation and quality from provided center frequency and bandwidth
     static void calculate_A_and_Q(float center_freq_hz, float bandwidth_hz, float attenuation_dB, float& A, float& Q); 

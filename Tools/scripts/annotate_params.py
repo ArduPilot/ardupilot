@@ -287,8 +287,7 @@ def extract_parameter_name_and_validate(line: str, filename: str, line_nr: int) 
         logging.error("Invalid line %d in file %s: %s", line_nr, filename, line)
         raise SystemExit("Invalid line in input file")
     param_len = len(param_name)
-    param_sep = line[param_len] # the character following the parameter name must be a separator
-    if param_sep not in {',', ' ', '\t'}:
+    if param_len == len(line) or line[param_len] not in {',', ' ', '\t'}:
         logging.error("Invalid parameter name %s on line %d in file %s", param_name, line_nr,
                       filename)
         raise SystemExit("Invalid parameter name")

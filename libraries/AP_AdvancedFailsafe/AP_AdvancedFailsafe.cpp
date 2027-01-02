@@ -514,7 +514,7 @@ void AP_AdvancedFailsafe::max_range_update(void)
     }
     
     // check distance from first location
-    float distance_km = _first_location.get_distance(AP::gps().location()) * 0.001;
+    const auto distance_km = _first_location.get_distance(AP::gps().location()) * 0.001;
     if (distance_km > _max_range_km) {
         uint32_t now = AP_HAL::millis();
         if (now - _term_range_notice_ms > 5000) {

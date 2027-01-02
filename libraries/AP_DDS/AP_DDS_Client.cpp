@@ -1,4 +1,5 @@
 #include "AP_DDS_config.h"
+#include "AP_DDS_Client_Key.h"
 
 #if AP_DDS_ENABLED
 
@@ -336,6 +337,7 @@ bool AP_DDS_Client::update_topic(sensor_msgs_msg_NavSatFix& msg, const uint8_t i
         return true;
     case AP_GPS_FixType::FIX_2D:
     case AP_GPS_FixType::FIX_3D:
+    case AP_GPS_FixType::PPP:
         msg.status.status = 0; // STATUS_FIX
         break;
     case AP_GPS_FixType::DGPS:
@@ -1137,8 +1139,6 @@ void AP_DDS_Client::on_request(uxrSession* uxr_session, uxrObjectId object_id, u
         for (size_t i = 0; i < set_parameter_request.parameters_size; i++) {
             param = set_parameter_request.parameters[i];
 
-            enum ap_var_type var_type;
-
             // set parameter
             AP_Param *vp;
             char param_key[AP_MAX_NAME_SIZE + 1];
@@ -1170,13 +1170,14 @@ void AP_DDS_Client::on_request(uxrSession* uxr_session, uxrObjectId object_id, u
             }
 
             // find existing param to get the old value
-            uint16_t parameter_flags = 0;
-            vp = AP_Param::find(param_key, &var_type, &parameter_flags);
-            if (vp == nullptr || param_isnan || param_isinf) {
+            AP_Param::FoundParamInfo found;
+            if (!AP_Param::find(param_key, found) || param_isnan || param_isinf) {
                 set_parameter_response.results[i].successful = false;
                 strncpy(set_parameter_response.results[i].reason, "Parameter not found", sizeof(set_parameter_response.results[i].reason));
                 continue;
             }
+            vp = found.param;
+            uint16_t parameter_flags = found.flags;
 
             // Add existing parameter checks used in GCS_Param.cpp
             if (parameter_flags & AP_PARAM_FLAG_INTERNAL_USE_ONLY) {
@@ -1250,12 +1251,14 @@ void AP_DDS_Client::on_request(uxrSession* uxr_session, uxrObjectId object_id, u
             strncpy(param_key, (char *)get_parameters_request.names[i], AP_MAX_NAME_SIZE);
             param_key[AP_MAX_NAME_SIZE] = 0;
 
-            vp = AP_Param::find(param_key, &var_type);
-            if (vp == nullptr) {
+            AP_Param::FoundParamInfo found;
+            if (!AP_Param::find(param_key, found)) {
                 get_parameters_response.values[i].type = ParameterType::PARAMETER_NOT_SET;
                 successful_read &= false;
                 continue;
             }
+            vp = found.param;
+            var_type = found.var_type;
 
             switch (var_type) {
             case AP_PARAM_INT8: {
@@ -1333,7 +1336,7 @@ void AP_DDS_Client::main_loop(void)
         }
         // If using UDP, check if the network is active before proceeding
         // not applicable for SITL, which doesn't use AP_Networking
-#if AP_DDS_UDP_ENABLED && !AP_NETWORKING_BACKEND_SITL
+#if AP_DDS_UDP_ENABLED && !AP_NETWORKING_BACKEND_SITL && (CONFIG_HAL_BOARD != HAL_BOARD_LINUX)
         if (!is_using_serial) {
             const auto &network = AP::network();
             if (network.get_ip_active() == 0) {
@@ -1460,7 +1463,7 @@ bool AP_DDS_Client::init_transport()
 bool AP_DDS_Client::init_session()
 {
     // init session
-    const uint32_t client_key = key_base | (uint32_t)gcs().sysid_this_mav(); // unique client key based on MAV_SYSID
+    const uint32_t client_key = AP_DDS::client_key_from_sysid(gcs().sysid_this_mav());
     uxr_init_session(&session, comm, client_key);
 
     // Register topic callbacks
@@ -1496,10 +1499,10 @@ bool AP_DDS_Client::init_session()
     return true;
 }
 
-void AP_DDS_Client::dds_format_name(char* buf, const char* dds_prefix, const uint8_t sysid, const char* name, bool use_sysid_ns)
+void AP_DDS_Client::dds_format_name(char* buf, const char* dds_prefix, const uint32_t sysid, const char* name, bool use_sysid_ns)
 {
     if (use_sysid_ns) {
-        snprintf(buf, AP_DDS_MAX_NAME_LEN, "%s/%s/v%u/%s", dds_prefix, participant_name_prefix, sysid, name);
+        snprintf(buf, AP_DDS_MAX_NAME_LEN, "%s/%s/v%u/%s", dds_prefix, participant_name_prefix, (unsigned)sysid, name);
     } else {
         snprintf(buf, AP_DDS_MAX_NAME_LEN, "%s/%s/%s", dds_prefix, participant_name_prefix, name);
     }
@@ -1509,7 +1512,7 @@ bool AP_DDS_Client::create()
 {
     WITH_SEMAPHORE(csem);
 
-    const uint8_t sysid = gcs().sysid_this_mav();
+    const uint32_t sysid = gcs().sysid_this_mav();
     const bool use_sysid_ns = use_ns.get() != 0;
 
     // Participant
@@ -1519,7 +1522,7 @@ bool AP_DDS_Client::create()
     };
     char participant_name[AP_DDS_MAX_NAME_LEN];
     if (use_sysid_ns) {
-        snprintf(participant_name, sizeof(participant_name), "%s_v%u", participant_name_prefix, sysid);
+        snprintf(participant_name, sizeof(participant_name), "%s_v%u", participant_name_prefix, (unsigned)sysid);
     } else {
         snprintf(participant_name, sizeof(participant_name), "%s", participant_name_prefix);
     }

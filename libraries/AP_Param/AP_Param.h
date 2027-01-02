@@ -66,7 +66,7 @@
 
 // allow for dynamically added tables when scripting enabled
 #ifndef AP_PARAM_DYNAMIC_ENABLED
-#define AP_PARAM_DYNAMIC_ENABLED AP_SCRIPTING_ENABLED
+#define AP_PARAM_DYNAMIC_ENABLED AP_EXTERNAL_BINDING_ENABLED
 #endif
 
 // maximum number of dynamically created tables (from scripts)
@@ -238,6 +238,16 @@ public:
         const char *new_name;
     };
 
+    // as ConversionInfo, but for tables where every entry shares an
+    // old key which is supplied separately - e.g. one found at runtime
+    // with find_top_level_key_by_pointer().  Keeping the key out of
+    // the table allows the table to be a compile-time constant.
+    struct ConversionInfoNoKey {
+        uint32_t old_group_element; // index in old object
+        enum ap_var_type type; // AP_PARAM_*
+        const char *new_name;
+    };
+
     // param default table element
     struct defaults_table_struct {
         const char *name;   // parameter name
@@ -318,16 +328,29 @@ public:
     /// Uses token to look up AP_Param::Info for the variable
     void copy_name_token(const ParamToken &token, char *buffer, size_t bufferSize, bool force_scalar=false) const;
 
+    /// a variable found by find()
+    struct FoundParamInfo {
+        AP_Param *param;    // nullptr if the variable was not found
+        ap_var_type var_type;
+        uint16_t flags;
+    };
+
+    /// a variable found by find_by_index() or find_by_name()
+    struct FoundParamToken {
+        AP_Param *param;    // nullptr if the variable was not found
+        ap_var_type var_type;
+        ParamToken token;
+    };
+
     /// Find a variable by name.
     ///
     /// If the variable has no name, it cannot be found by this interface.
     ///
     /// @param  name            The full name of the variable to be found.
-    /// @param  flags           If non-null will be filled with parameter flags
-    /// @return                 A pointer to the variable, or nullptr if
-    ///                         it does not exist.
+    /// @param  found_param     Filled in with the variable, its type and its flags
+    /// @return                 true if the variable was found
     ///
-    static AP_Param * find(const char *name, enum ap_var_type *ptype, uint16_t *flags = nullptr);
+    static bool find(const char *name, FoundParamInfo &found_param) WARN_IF_UNUSED;
 
     /// set a default value by name
     ///
@@ -368,13 +391,13 @@ public:
     ///
     ///
     /// @param  idx             The index of the variable
-    /// @return                 A pointer to the variable, or nullptr if
-    ///                         it does not exist.
+    /// @param  found_param     Filled in with the variable, its type and its token
+    /// @return                 true if the variable was found
     ///
-    static AP_Param * find_by_index(uint16_t idx, enum ap_var_type *ptype, ParamToken *token);
+    static bool find_by_index(uint16_t idx, FoundParamToken &found_param) WARN_IF_UNUSED;
 
     // by-name equivalent of find_by_index()
-    static AP_Param* find_by_name(const char* name, enum ap_var_type *ptype, ParamToken *token);
+    static bool find_by_name(const char* name, FoundParamToken &found_param) WARN_IF_UNUSED;
 
     /// Find a variable by pointer
     ///
@@ -477,6 +500,9 @@ public:
     static void         convert_old_parameters(const struct ConversionInfo *conversion_table, uint8_t table_size, uint8_t flags=0);
     // convert old vehicle parameters to new object parameters with scaling - assumes we use the same scaling factor for all values in the table
     static void         convert_old_parameters_scaled(const ConversionInfo *conversion_table, uint8_t table_size, float scaler, uint8_t flags);
+    // as above, for tables whose entries all share the old key old_key
+    static void         convert_old_parameters(uint16_t old_key, const ConversionInfoNoKey *conversion_table, uint8_t table_size, uint8_t flags=0);
+    static void         convert_old_parameters_scaled(uint16_t old_key, const ConversionInfoNoKey *conversion_table, uint8_t table_size, float scaler, uint8_t flags);
 
     // convert an object which was stored in a vehicle's G2 into a new
     // object in AP_Vehicle.cpp:
@@ -739,12 +765,12 @@ private:
                                     char *buffer,
                                     size_t buffer_size,
                                     uint8_t idx) const;
-    static AP_Param *           find_group(
+    static bool                 find_group(
                                     const char *name,
                                     uint16_t vindex,
                                     ptrdiff_t group_offset,
                                     const struct GroupInfo *group_info,
-                                    enum ap_var_type *ptype);
+                                    FoundParamInfo &found_param);
     static void                 write_sentinel(uint16_t ofs);
     static uint16_t             get_key(const Param_header &phdr);
     static void                 set_key(Param_header &phdr, uint16_t key);
@@ -779,7 +805,7 @@ private:
      */
     static bool count_defaults_in_file(const char *filename, uint16_t &num_defaults);
     static bool count_param_defaults(const volatile char *ptr, int32_t length, uint16_t &count);
-    static bool read_param_defaults_file(const char *filename, bool last_pass, uint16_t &idx);
+    static bool read_param_defaults_file(const char *filename, bool last_pass, uint16_t &idx, bool &done_all);
 
     // load a defaults.parm using AP_FileSystem:
     static void load_defaults_file_from_filesystem(const char *filename, bool lastpass);
@@ -819,6 +845,12 @@ private:
     static uint16_t             _count_marker_done;
     static HAL_Semaphore        _count_sem;
     static const struct Info *  _var_info;
+
+    // true if _parameter_count is the count of the parameters as they
+    // are now; the caller holds _count_sem
+    static bool count_is_current(void) {
+        return _parameter_count != 0 && _count_marker == _count_marker_done;
+    }
 
 #if AP_PARAM_DYNAMIC_ENABLED
     // allow for a dynamically allocated var table
@@ -862,6 +894,7 @@ private:
         bool force_save;
     };
     static ObjectBuffer_TS<struct param_save> save_queue;
+    static HAL_Semaphore save_sem;
     static bool registered_save_handler;
 
     // background function for saving parameters
@@ -1095,6 +1128,16 @@ AP_PARAMDEF(float, Float, AP_PARAM_FLOAT);    // defines AP_Float, requires spec
 AP_PARAMDEF(int8_t, Int8, AP_PARAM_INT8);     // defines AP_Int8
 AP_PARAMDEF(int16_t, Int16, AP_PARAM_INT16);  // defines AP_Int16
 AP_PARAMDEF(int32_t, Int32, AP_PARAM_INT32);  // defines AP_Int32
+
+// unsigned types share the storage type of the signed type of the same size
+AP_PARAMDEF(uint8_t, UInt8, AP_PARAM_INT8);    // defines AP_UInt8
+AP_PARAMDEF(uint16_t, UInt16, AP_PARAM_INT16); // defines AP_UInt16
+AP_PARAMDEF(uint32_t, UInt32, AP_PARAM_INT32); // defines AP_UInt32
+
+// generic code accesses unsigned params via the signed type of the same size
+static_assert(sizeof(AP_UInt8) == sizeof(AP_Int8), "AP_UInt8 size");
+static_assert(sizeof(AP_UInt16) == sizeof(AP_Int16), "AP_UInt16 size");
+static_assert(sizeof(AP_UInt32) == sizeof(AP_Int32), "AP_UInt32 size");
 
 // declare a non-scalar type
 // this is used in AP_Math.h

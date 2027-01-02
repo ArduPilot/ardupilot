@@ -524,11 +524,13 @@ void AP_DroneCAN_DNA_Server::handle_allocation(const CanardRxTransfer& transfer,
         return; // not first part but we are expecting one, ignore
     }
 
-    last_alloc_msg_ms = now;
     if ((rcvd_unique_id_offset + msg.unique_id.len) > sizeof(rcvd_unique_id)) {
-        rcvd_unique_id_offset = 0; // reset state, request contains an over-long ID
+        // Another node with the same UID prefix may have sent a late follow-up.
+        // Keep waiting for the current allocation sequence until its original timeout.
         return;
     }
+
+    last_alloc_msg_ms = now;
 
     // save the new portion of the unique ID
     memcpy(&rcvd_unique_id[rcvd_unique_id_offset], msg.unique_id.data, msg.unique_id.len);

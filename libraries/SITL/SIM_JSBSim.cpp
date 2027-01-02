@@ -364,7 +364,7 @@ void JSBSim::send_servos(const struct sitl_input &input)
         elevator = (ch2-ch1)/2.0f;
         rudder   = (ch2+ch1)/2.0f;
     }
-    float wind_speed_fps = input.wind.speed / FEET_TO_METERS;
+    const auto wind_speed_fps = input.wind.speed / FEET_TO_METERS;
     asprintf(&buf,
              "set fcs/aileron-cmd-norm %f\n"
              "set fcs/elevator-cmd-norm %f\n"
@@ -376,7 +376,7 @@ void JSBSim::send_servos(const struct sitl_input &input)
              "set atmosphere/turbulence/milspec/severity %f\n"
              "iterate 1\n",
              aileron, elevator, rudder, throttle,
-             radians(input.wind.direction),
+             wrap_2PI(radians(input.wind.direction + 180)),
              wind_speed_fps,
              wind_speed_fps/3,
              input.wind.turbulence);

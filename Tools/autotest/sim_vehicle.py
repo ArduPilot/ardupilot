@@ -366,8 +366,6 @@ def run_gui(cmd_opts):
     default_vehicle = cmd_opts.vehicle
     if default_vehicle and default_vehicle in vinfo.options:
         available_vehicles = [default_vehicle]
-        if default_vehicle == 'ArduCopter' and 'Helicopter' in vinfo.options:
-            available_vehicles.append('Helicopter')
     else:
         available_vehicles = list(vinfo.options.keys())
 
@@ -721,9 +719,9 @@ def find_geocoder_location(locname):
     from MAVProxy.modules.mavproxy_map import srtm
     downloader = srtm.SRTMDownloader()
     downloader.loadFileList()
-    start = time.time()
+    start = time.monotonic()
     alt = None
-    while time.time() - start < 5:
+    while time.monotonic() - start < 5:
         tile = downloader.getTile(int(math.floor(lat)), int(math.floor(lon)))
         if tile:
             alt = tile.getAltitudeFromLatLon(lat, lon)
@@ -822,8 +820,8 @@ def run_in_terminal_window(name, cmd, **kw):
         out = out.decode('utf-8')
         p = re.compile('tab 1 of window id (.*)')
 
-        tstart = time.time()
-        while time.time() - tstart < 5:
+        tstart = time.monotonic()
+        while time.monotonic() - tstart < 5:
             tabs = p.findall(out)
 
             if len(tabs) > 0:
@@ -982,7 +980,12 @@ def start_vehicle(binary, opts, stuff, spawns=None):
     cmd.append(binary)
     if opts.wipe_eeprom:
         cmd.append("-w")
-    cmd.extend(["--model", stuff["model"]])
+    if opts.model is None and "frame" in stuff:
+        # SITL maps the frame to its model and default parameters
+        model = stuff["frame"]
+    else:
+        model = stuff["model"]
+    cmd.extend(["--model", model])
     cmd.extend(["--speedup", str(opts.speedup)])
     if opts.sysid is not None:
         cmd.extend(["--sysid", str(opts.sysid)])
@@ -999,10 +1002,17 @@ def start_vehicle(binary, opts, stuff, spawns=None):
     if opts.mavlink_gimbal:
         cmd.append("--gimbal")
     # the SITL binary resolves the per-frame default parameter files
-    # from its embedded vehicleinfo.json keyed by --model, so we no
-    # longer pass --defaults here. Use --add-param-file or --param to
+    # from its embedded vehicleinfo.json keyed by --model; only pass
+    # --defaults when it can't. Use --add-param-file or --param to
     # layer extra parameters on top of the embedded defaults.
     path = None
+    if vinfo.needs_defaults(stuff, frame_given, model):
+        paths = stuff["default_params_filename"]
+        if not isinstance(paths, list):
+            paths = [paths]
+        # absolute, as each instance runs from its own directory
+        path = ",".join([os.path.join(autotest_dir, x) for x in paths])
+        progress("Using defaults from (%s)" % (path,))
     if opts.flash_storage:
         cmd.append("--set-storage-flash-enabled 1")
         cmd.append("--set-storage-posix-enabled 0")
@@ -1099,9 +1109,9 @@ def start_mavproxy(opts, stuff):
     if under_cygwin():
         cmd.append("/usr/bin/cygstart")
         cmd.append("-w")
-        cmd.append("mavproxy.exe")
+        cmd.append(os.getenv('MAVPROXY_CMD', "mavproxy.exe"))
     else:
-        cmd.append("mavproxy.py")
+        cmd.append(util.mavproxy_cmd())
 
     if opts.valgrind:
         cmd.extend(['--retries', '10'])
@@ -1245,7 +1255,7 @@ vehicle_options_string = '|'.join(vinfo.options.keys())
 def generate_frame_help():
     ret = ""
     for vehicle in vinfo.options:
-        frame_options = sorted(vinfo.options[vehicle]["frames"].keys())
+        frame_options = sorted(vinfo.frames_for_vehicle(vehicle).keys())
         frame_options_string = '|'.join(frame_options)
         ret += "%s: %s\n" % (vehicle, frame_options_string)
     return ret
@@ -1701,13 +1711,14 @@ if cmd_opts.gui:
 
     if cmd_opts.vehicle == 'Helicopter':
         cmd_opts.vehicle = 'ArduCopter'
-        cmd_opts.frame = 'heli'
+        if cmd_opts.frame is None:
+            cmd_opts.frame = 'heli'
 
 if cmd_opts.list_vehicle:
     print(' '.join(vinfo.options.keys()))
     sys.exit(1)
 if cmd_opts.list_frame:
-    frame_options = sorted(vinfo.options[cmd_opts.list_frame]["frames"].keys())
+    frame_options = sorted(vinfo.frames_for_vehicle(cmd_opts.list_frame).keys())
     frame_options_string = ' '.join(frame_options)
     print(frame_options_string)
     sys.exit(1)
@@ -1794,12 +1805,21 @@ You could also try changing directory to e.g. the ArduCopter subdirectory
     sys.exit(1)
 
 # determine frame options (e.g. build type might be "sitl")
+frame_given = cmd_opts.frame is not None
 if cmd_opts.frame is None:
     cmd_opts.frame = vinfo.options[cmd_opts.vehicle]["default_frame"]
+
+if cmd_opts.frame.startswith("gazebo") and cmd_opts.model is None:
+    print("Gazebo frames use the JSON backend: add --model JSON")
+    sys.exit(1)
 
 frame_infos = vinfo.options_for_frame(cmd_opts.frame,
                                       cmd_opts.vehicle,
                                       cmd_opts)
+# calibration is flagged external only so autotests skip it; SITL simulates it
+if frame_infos.get("external") and cmd_opts.model is None and cmd_opts.frame != "calibration":
+    print("WARNING: frame %s needs an external simulator and no --model was given, using model %s" %
+          (cmd_opts.frame, frame_infos["model"]))
 
 vehicle_dir = os.path.realpath(os.path.join(root_dir, cmd_opts.vehicle))
 if not os.path.exists(vehicle_dir):

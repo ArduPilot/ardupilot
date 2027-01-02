@@ -686,6 +686,25 @@ class ChibiOSHWDef(hwdef.HWDef):
                     self.error("Badly formed config value %s (got %s)" % (name, ret))
         return ret
 
+    def get_boolean_define(self, name):
+        '''return an explicit boolean hwdef define, or None if absent'''
+        if name in self.build_option_defines:
+            value = str(self.build_option_defines[name])
+        else:
+            value = None
+            for line in reversed(self.alllines):
+                fields = self.split_line(line, posix=False)
+                if len(fields) >= 3 and fields[0] == 'define' and fields[1] == name:
+                    value = fields[2]
+                    break
+        if value is None:
+            return None
+        if value in ('1', 'TRUE'):
+            return True
+        if value in ('0', 'FALSE'):
+            return False
+        self.error("define %s must be a boolean value" % name)
+
     def get_mcu_config(self, name, required=False):
         '''get a value from the mcu dictionary'''
         lib = self.get_mcu_lib(self.mcu_type)
@@ -882,8 +901,8 @@ class ChibiOSHWDef(hwdef.HWDef):
         storage_flash_page = self.get_config('STORAGE_FLASH_PAGE', default=None, type=int, required=False)
         if storage_flash_page is not None:
             return storage_flash_page
-        if self.is_bootloader_fw() and self.hwdef[0].find("-bl") != -1:
-            hwdefdat = self.hwdef[0].replace("-bl", "")
+        if self.is_bootloader_fw() and os.path.basename(self.hwdef[0]).find("-bl") != -1:
+            hwdefdat = os.path.join(os.path.dirname(self.hwdef[0]), os.path.basename(self.hwdef[0]).replace("-bl", ""))
             if os.path.exists(hwdefdat):
                 ret = None
                 lines = self.load_file_with_include(hwdefdat)
@@ -986,7 +1005,6 @@ class ChibiOSHWDef(hwdef.HWDef):
 
     def write_mcu_config(self, f):
         '''write MCU config defines'''
-        f.write('#define CHIBIOS_BOARD_NAME "%s"\n' % os.path.basename(os.path.dirname(self.hwdef[0])))
         f.write('// MCU type (ChibiOS define)\n')
         f.write('#define %s_MCUCONF\n' % self.get_config('MCU'))
         mcu_subtype = self.get_config('MCU', 1)
@@ -1047,8 +1065,13 @@ class ChibiOSHWDef(hwdef.HWDef):
             f.write('#define HAL_USE_FATFS FALSE\n\n')
             f.write('#define HAL_USE_SDC FALSE\n')
             self.build_flags.append('USE_FATFS=no')
+        otghs_as_otg1 = str(self.env_vars.get('STM32_OTGHS_AS_OTG1', '')).lower() in ('1', 'true')
+        if otghs_as_otg1:
+            serial_order = self.get_config('SERIAL_ORDER', required=False, aslist=True) or []
+            if any(dev.startswith('OTG2') for dev in serial_order):
+                self.error('STM32_OTGHS_AS_OTG1 is not supported with dual CDC (OTG2 in SERIAL_ORDER)')
         if 'OTG1' in self.bytype:
-            if self.get_mcu_config('STM32_OTG2_IS_OTG1', False) is not None:
+            if self.get_mcu_config('STM32_OTG2_IS_OTG1', False) is not None or otghs_as_otg1:
                 f.write('#define STM32_USB_USE_OTG2                  TRUE\n')
                 f.write('#define STM32_OTG2_IS_OTG1                  TRUE\n')
             else:
@@ -1086,8 +1109,11 @@ class ChibiOSHWDef(hwdef.HWDef):
                 f.write("#ifndef %s\n#define %s %s\n#endif\n" % (d, d, v))
         else:
             defines = {}
-        # enable RNG for all H7 chips
-        if self.mcu_series.startswith("STM32H7") and 'HAL_USE_HW_RNG' not in defines.keys():
+        # Signed firmware needs true randomness for key management. The HAL
+        # implementation remains unavailable on MCUs with no RNG peripheral.
+        if ((self.mcu_series.startswith("STM32H7") or
+             (self.signed_fw and self.is_normal_fw())) and
+                'HAL_USE_HW_RNG' not in defines.keys()):
             f.write("#define HAL_USE_HW_RNG TRUE\n")
         elif 'HAL_USE_HW_RNG' not in defines.keys():
             f.write("#define HAL_USE_HW_RNG FALSE\n")
@@ -1132,7 +1158,7 @@ class ChibiOSHWDef(hwdef.HWDef):
                     using_chibios_can = True
                 if d.split()[1] == 'AP_REBOOT_MASS_STORAGE_ENABLED':
                     continue
-                f.write('#define %s\n' % d[7:])
+                f.write(self.define_line(d))
 
         if self.intdefines.get('AP_NETWORKING_ENABLED', 0) == 1:
             self.enable_networking(f)
@@ -1305,6 +1331,8 @@ class ChibiOSHWDef(hwdef.HWDef):
         for v in build_info.keys():
             self.build_flags.append('%s=%s' % (v, build_info[v]))
 
+        heap_enabled = self.get_boolean_define('CH_CFG_USE_HEAP')
+
         # setup for bootloader build
         if self.is_bootloader_fw():
             f.write('''
@@ -1373,6 +1401,14 @@ class ChibiOSHWDef(hwdef.HWDef):
 #define CH_CFG_USE_HEAP FALSE
 #endif
 ''')
+                if heap_enabled is None:
+                    heap_enabled = False
+        if heap_enabled is None:
+            # Match chconf.h when neither hwdef nor the bootloader defaults set CH_CFG_USE_HEAP.
+            heap_enabled = True
+        self.env_vars['CH_CFG_USE_HEAP'] = int(heap_enabled)
+        f.write('#define HAL_HEAP_ENABLED %u\n' % heap_enabled)
+
         if self.env_vars.get('ROMFS_UNCOMPRESSED', False):
             f.write('#define HAL_ROMFS_UNCOMPRESSED\n')
 
@@ -2303,7 +2339,24 @@ INCLUDE common.ld
         '''write ADC config defines'''
         f.write('// ADC config\n')
         adc_chans = [[], [], []]
-        analogset = {252, 253, 254} # reserved values for VSENSE, VREF and VBAT in H7
+        analogset = set()
+
+        # If MCU monitoring is enabled add pins (from H7 reference manual)
+        defines = self.get_mcu_config('DEFINES', False)
+        mcu_monitoring = defines and defines.get('HAL_WITH_MCU_MONITORING') == '1'
+        if mcu_monitoring:
+            # VBAT4
+            adc_chans[2].append((17, 252, "1", "H7 Internal VBAT4", ""))
+            analogset.add(252)
+
+            # VSENSE
+            adc_chans[2].append((18, 253, "1", "H7 Internal VSENSE", ""))
+            analogset.add(253)
+
+            # VREFINT
+            adc_chans[2].append((19, 254, "1", "H7 Internal VREFINT", ""))
+            analogset.add(254)
+
         for label in self.bylabel:
             p = self.bylabel[label]
             if not p.type.startswith('ADC'):
@@ -2361,13 +2414,17 @@ INCLUDE common.ld
         if vdd[-1] == 'U':
             vdd = vdd[:-1]
         vdd = float(vdd) * 0.01
-        f.write('#define HAL_ANALOG_PINS \\\n')
-        for (chan, analog, scale, label, portpin) in adc_chans[0]:
-            scale_str = '%.2f/4096' % vdd
-            if scale is not None and scale != '1':
-                scale_str = scale + '*' + scale_str
-            f.write('{ %2u, %2u, %12s }, /* %s %s */ \\\n' %
-                    (chan, analog, scale_str,  portpin, label))
+        if len(adc_chans[0]) > 0:
+            f.write('#define HAL_ANALOG_PINS \\\n')
+            for (chan, analog, scale, label, portpin) in adc_chans[0]:
+                scale_str = '%.2f/4096' % vdd
+                if scale is not None and scale != '1':
+                    scale_str = scale + '*' + scale_str
+                f.write('{ %2u, %2u, %12s }, /* %s %s */ \\\n' %
+                        (chan, analog, scale_str,  portpin, label))
+        else:
+            f.write('#define STM32_ADC_USE_ADC12 FALSE\n')
+
         f.write('\n\n')
         if len(adc_chans[1]) > 0:
             f.write('#define STM32_ADC_SAMPLES_SIZE 32\n')
@@ -2956,6 +3013,10 @@ Please run: Tools/scripts/build_bootloaders.py %s
             self.error("ALT() invalid for %s" % a[0])
 
         if a[0] == 'DEFAULTGPIO':
+            if self.mcu_type is not None:
+                # the MCU line has already created all pins using the previous default
+                self.error("DEFAULTGPIO must come before the MCU line, as it has no effect after it. Move it before MCU "
+                           "(this changes the state of all unlisted pins, so test on hardware), or remove it")
             self.default_gpio = a[1:]
             return
 
@@ -3201,6 +3262,9 @@ Please run: Tools/scripts/build_bootloaders.py %s
         self.process_hwdefs()
 
         self.validate_periph_defines()
+        # after validate_periph_defines(), which checks the board's own
+        # defines only, as it did before build options were applied
+        self.apply_build_option_defines()
 
         if "MCU" not in self.config:
             self.error("Missing MCU type in config")

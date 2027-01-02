@@ -76,7 +76,13 @@ bool AP_InertialSensor::is_rate_loop_gyro_enabled(uint8_t instance) const
     if (!fast_rate_buffer_enabled || fast_rate_buffer == nullptr) {
         return false;
     }
-    return fast_rate_buffer->use_rate_loop_gyro_samples() && instance == AP::ahrs().get_primary_gyro_index();
+    return fast_rate_buffer->use_rate_loop_gyro_samples() && instance == get_rate_loop_gyro_instance();
+}
+
+// the gyro instance whose samples are pushed to the rate loop
+uint8_t AP_InertialSensor::get_rate_loop_gyro_instance() const
+{
+    return AP::ahrs().get_primary_gyro_index();
 }
 
 // whether or not to use the dynamic fifo
@@ -132,12 +138,16 @@ bool AP_InertialSensor::push_next_gyro_sample(const Vector3f& gyro)
     /*
         tell the rate thread we have a new sample
     */
-    WITH_SEMAPHORE(fast_rate_buffer->_mutex);
+    {
+        WITH_SEMAPHORE(fast_rate_buffer->_mutex);
 
-    if (!fast_rate_buffer->_rate_loop_gyro_window.push(gyro)) {
-        debug("dropped rate loop sample");
+        if (!fast_rate_buffer->_rate_loop_gyro_window.push(gyro)) {
+            debug("dropped rate loop sample");
+        }
+        fast_rate_buffer->rate_decimation_count = 0;
     }
-    fast_rate_buffer->rate_decimation_count = 0;
+    // signal after releasing the mutex, or the higher-priority rate thread
+    // wakes only to block on it and bounce back via priority inheritance
     fast_rate_buffer->_notifier.signal();
     return true;
 }

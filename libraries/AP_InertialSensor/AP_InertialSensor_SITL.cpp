@@ -145,6 +145,10 @@ void AP_InertialSensor_SITL::generate_accel()
             while ((mbit = __builtin_ffs(mask)) != 0) {
                 const uint8_t motor = mbit-1;
                 mask &= ~(1U<<motor);
+                if (is_zero(sitl->state.rpm[motor])) {
+                    // a stopped motor does not vibrate
+                    continue;
+                }
                 uint32_t harmonics = uint32_t(sitl->vibe_motor_harmonics);
                 const float base_freq = calculate_noise(sitl->state.rpm[motor] / 60.0f, freq_variation);
                 while (harmonics != 0) {
@@ -263,6 +267,10 @@ void AP_InertialSensor_SITL::generate_gyro()
             while ((mbit = __builtin_ffs(mask)) != 0) {
                 const uint8_t motor = mbit-1;
                 mask &= ~(1U<<motor);
+                if (is_zero(sitl->state.rpm[motor])) {
+                    // a stopped motor does not vibrate
+                    continue;
+                }
                 uint32_t harmonics = uint32_t(sitl->vibe_motor_harmonics);
                 const float base_freq = calculate_noise(sitl->state.rpm[motor] / 60.0f, freq_variation);
                 while (harmonics != 0) {

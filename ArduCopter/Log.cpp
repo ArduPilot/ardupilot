@@ -59,7 +59,7 @@ void Copter::Log_Write_Control_Tuning()
         throttle_hover          : motors->get_throttle_hover(),
         desired_alt             : des_alt_m,
         inav_alt                : float(pos_control->get_pos_estimate_U_m()),
-        baro_alt                : baro_alt_m,
+        baro_alt                : barometer.get_altitude(),
         desired_rangefinder_alt : desired_rangefinder_alt_m,
 #if AP_RANGEFINDER_ENABLED
         rangefinder_alt         : surface_tracking.get_dist_for_logging(),

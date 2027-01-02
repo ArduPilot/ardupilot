@@ -25,6 +25,7 @@
 #include <AP_BoardConfig/AP_BoardConfig.h>
 #include <AP_Arming/AP_Arming.h>
 #include <AP_Vehicle/AP_Vehicle.h>
+#include <AP_InertialSensor/AP_InertialSensor.h>
 #if APM_BUILD_COPTER_OR_HELI || APM_BUILD_TYPE(APM_BUILD_ArduPlane)
 #include <AP_Motors/AP_Motors.h>
 #endif
@@ -154,7 +155,7 @@ const AP_Param::GroupInfo AP_GyroFFT::var_info[] = {
 
     // @Param: HMNC_PEAK
     // @DisplayName: FFT harmonic peak target
-    // @Description: The FFT harmonic peak target that should be returned by FTN1.PkAvg. The resulting value will be used by the harmonic notch if configured to track the FFT frequency. By default the appropriate peak is auto-detected based on the harmonic fit between peaks and the energy-weighted average frequency on roll on pitch is used. Setting this to 1 will always target the highest energy peak. Setting this to 2 will target the highest energy peak that is lower in frequency than the highest energy peak. Setting this to 3 will target the highest energy peak that is higher in frequency than the highest energy peak. Setting this to 4 will target the highest energy peak on the roll axis only and only the roll frequency will be used (some vehicles have a much more pronounced peak on roll). Setting this to 5 will target the highest energy peak on the pitch axis only and only the pitch frequency will be used (some vehicles have a much more pronounced peak on roll).
+    // @Description: The FFT harmonic peak target that should be returned by FTN1.PkAvg. The resulting value will be used by the harmonic notch if configured to track the FFT frequency. By default the appropriate peak is auto-detected based on the harmonic fit between peaks and the energy-weighted average frequency on roll and pitch is used. Setting this to 1 will always target the highest energy peak. Setting this to 2 will target the highest energy peak that is lower in frequency than the highest energy peak. Setting this to 3 will target the highest energy peak that is higher in frequency than the highest energy peak. Setting this to 4 will target the highest energy peak on the roll axis only and only the roll frequency will be used (some vehicles have a much more pronounced peak on roll). Setting this to 5 will target the highest energy peak on the pitch axis only and only the pitch frequency will be used (some vehicles have a much more pronounced peak on pitch).
     // @Values: 0:Auto,1:Center Frequency,2:Lower-Shoulder Frequency,3:Upper-Shoulder Frequency,4:Roll-Axis,5:Pitch-Axis
     // @User: Advanced
     AP_GROUPINFO("HMNC_PEAK", 13, AP_GyroFFT, _harmonic_peak, 0),
@@ -428,6 +429,11 @@ void AP_GyroFFT::update()
     }
 }
 
+uint16_t AP_GyroFFT::get_available_samples(uint8_t axis)
+{
+    return _sample_mode == 0 ?_ins->get_raw_gyro_window(axis).available() : _downsampled_gyro_data[axis].available();
+}
+
 // analyse gyro data using FFT, returns number of samples still held
 // called from FFT thread
 uint16_t AP_GyroFFT::run_cycle()
@@ -437,6 +443,12 @@ uint16_t AP_GyroFFT::run_cycle()
     }
 
     if (!_sem.take(HAL_SEMAPHORE_BLOCK_FOREVER)) {
+        return 0;
+    }
+
+    // before start_analysis(): returning after it would leave _analysis_started set
+    if (!_config.valid) {
+        _sem.give();
         return 0;
     }
 
@@ -555,17 +567,31 @@ void AP_GyroFFT::update_parameters(bool force)
 
     WITH_SEMAPHORE(_sem);
 
-    // don't allow MAXHZ to go to Nyquist
-    _fft_max_hz.set(MIN(_fft_max_hz, _fft_sampling_rate_hz * 0.48));
+    // read the parameters once: they can be changed from another thread
+    const int16_t min_hz = _fft_min_hz;
+    const int16_t max_hz = MIN(_fft_max_hz.get(), nyquist_limit_hz());
+
+    // on failure only clear valid: _config keeps the last good range, as
+    // stop_notch_tune() uses its bins without checking valid
+    if (min_hz >= max_hz) {
+        // the parameters were just configured badly, or we don't get
+        // data fast enough to run an FFT above the minimum configured
+        // frequency
+        _config.valid = false;
+        return;
+    }
+
+    _fft_max_hz.set(max_hz);
     _config._snr_threshold_db = _snr_threshold_db;
-    _config._fft_min_hz = _fft_min_hz;
-    _config._fft_max_hz = _fft_max_hz;
+    _config._fft_min_hz = min_hz;
+    _config._fft_max_hz = max_hz;
     // determine the start FFT bin for all frequency detection
-    _config._fft_start_bin = MAX(floorf(_fft_min_hz.get() / _state->_bin_resolution), 1);
+    _config._fft_start_bin = MAX(floorf(min_hz / _state->_bin_resolution), 1);
     // determine the endt FFT bin for all frequency detection
-    _config._fft_end_bin = MIN(ceilf(_fft_max_hz.get() / _state->_bin_resolution), _state->_bin_count);
+    _config._fft_end_bin = MIN(ceilf(max_hz / _state->_bin_resolution), _state->_bin_count);
     // actual attenuation from the db value
     _config._attenuation_cutoff = powf(10.0f, -_attenuation_power_db * 0.1f);
+    _config.valid = true;
 }
 
 // thread for processing gyro data via FFT
@@ -615,9 +641,31 @@ bool AP_GyroFFT::pre_arm_check(char *failure_msg, const uint8_t failure_msg_len)
         return true;
     }
 
+    // before _calibrated: the config can go bad after the self-test has passed.
+    // check the parameters too, as _config.valid is only updated at 1Hz
+    // the limit comes first as no value of MAXHZ can fix that
+    if (_fft_min_hz >= nyquist_limit_hz()) {
+        hal.util->snprintf(failure_msg, failure_msg_len, "FFT config MINHZ must be < %uHz", unsigned(nyquist_limit_hz()));
+        return false;
+    }
+    if (_fft_min_hz >= _fft_max_hz) {
+        hal.util->snprintf(failure_msg, failure_msg_len, "FFT config MINHZ >= MAXHZ");
+        return false;
+    }
+    if (!_config.valid) {
+        hal.util->snprintf(failure_msg, failure_msg_len, "FFT config invalid");
+        return false;
+    }
+
     // already calibrated
     if (_calibrated) {
         return true;
+    }
+
+    // make sure the frequency maximum is below Nyquist
+    if (_fft_max_hz > _fft_sampling_rate_hz * 0.5f) {
+        hal.util->snprintf(failure_msg, failure_msg_len, "FFT config MAXHZ %dHz > %dHz", _fft_max_hz.get(), _fft_sampling_rate_hz / 2);
+        return false;
     }
 
     // analysis is started in the main thread, don't trample on in-flight analysis
@@ -629,12 +677,6 @@ bool AP_GyroFFT::pre_arm_check(char *failure_msg, const uint8_t failure_msg_len)
     // still calibrating noise so not ready
     if (_global_state._noise_needs_calibration) {
         hal.util->snprintf(failure_msg, failure_msg_len, "FFT calibrating noise");
-        return false;
-    }
-
-    // make sure the frequency maximum is below Nyquist
-    if (_fft_max_hz > _fft_sampling_rate_hz * 0.5f) {
-        hal.util->snprintf(failure_msg, failure_msg_len, "FFT config MAXHZ %dHz > %dHz", _fft_max_hz.get(), _fft_sampling_rate_hz / 2);
         return false;
     }
 

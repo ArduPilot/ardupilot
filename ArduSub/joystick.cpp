@@ -56,6 +56,25 @@ void Sub::transform_manual_control_to_rc_override(int16_t x, int16_t y, int16_t 
             int16_t aux5,
             int16_t aux6)
 {
+    // MANUAL_CONTROL uses INT16_MAX to mark an axis as invalid
+    // (e.g. a joystick without that axis).  As other vehicles do in
+    // GCS_MAVLINK::manual_override(), the channel an invalid axis
+    // drives is released rather than overridden.  An invalid x or y
+    // leaves the attitude-mode trim unchanged; for input hold an
+    // invalid axis counts as neutral.
+    const bool x_valid = x != INT16_MAX;
+    const bool y_valid = y != INT16_MAX;
+    const bool z_valid = z != INT16_MAX;
+    const bool r_valid = r != INT16_MAX;
+    if (!x_valid) {
+        x = 0;
+    }
+    if (!y_valid) {
+        y = 0;
+    }
+    if (!z_valid) {
+        z = 500;  // 500 is neutral for throttle
+    }
 
     float rpyScale = 0.4*gain; // Scale -1000-1000 to -400-400 with gain
     float throttleScale = 0.8*gain*g.throttle_gain; // Scale 0-1000 to 0-800 times gain
@@ -94,8 +113,12 @@ void Sub::transform_manual_control_to_rc_override(int16_t x, int16_t y, int16_t 
     // attitude mode:
     if (roll_pitch_flag == 1) {
     // adjust roll/pitch trim with joystick input instead of forward/lateral
-        pitchTrim = -x * rpyScale;
-        rollTrim  =  y * rpyScale;
+        if (x_valid) {
+            pitchTrim = -x * rpyScale;
+        }
+        if (y_valid) {
+            rollTrim  =  y * rpyScale;
+        }
     }
 
     uint32_t tnow = AP_HAL::millis();
@@ -116,17 +139,18 @@ void Sub::transform_manual_control_to_rc_override(int16_t x, int16_t y, int16_t 
         xTot = x + xTrim;
     }
 
-    channel_pitch->set_override(constrain_int16(s + pitchTrim + rpyCenter,1100,1900), tnow);
-    channel_roll->set_override(constrain_int16(t + rollTrim  + rpyCenter,1100,1900), tnow);
+    channel_pitch->set_override(constrain_int16(s * rpyScale + pitchTrim + rpyCenter,1100,1900), tnow);
+    channel_roll->set_override(constrain_int16(t * rpyScale + rollTrim  + rpyCenter,1100,1900), tnow);
 
-    channel_throttle->set_override(constrain_int16((zTot)*throttleScale+throttleBase,1100,1900), tnow);
-    channel_yaw->set_override(constrain_int16(r*rpyScale+rpyCenter,1100,1900), tnow);
+    // an override value of 0 releases the channel
+    channel_throttle->set_override(z_valid ? constrain_int16((zTot)*throttleScale+throttleBase,1100,1900) : 0, tnow);
+    channel_yaw->set_override(r_valid ? constrain_int16(r*rpyScale+rpyCenter,1100,1900) : 0, tnow);
 
     // maneuver mode:
     if (roll_pitch_flag == 0) {
         // adjust forward and lateral with joystick input instead of roll and pitch
-        channel_forward->set_override(constrain_int16((xTot)*rpyScale+rpyCenter,1100,1900), tnow);
-        channel_lateral->set_override(constrain_int16((yTot)*rpyScale+rpyCenter,1100,1900), tnow);
+        channel_forward->set_override(x_valid ? constrain_int16((xTot)*rpyScale+rpyCenter,1100,1900) : 0, tnow);
+        channel_lateral->set_override(y_valid ? constrain_int16((yTot)*rpyScale+rpyCenter,1100,1900) : 0, tnow);
     } else {
         // neutralize forward and lateral input while we are adjusting roll and pitch
         channel_forward->set_override(constrain_int16(xTrim*rpyScale+rpyCenter,1100,1900), tnow);
@@ -201,7 +225,7 @@ void Sub::handle_jsbutton_press(uint8_t _button, bool shift, bool held)
     case JSButton::button_function_t::k_mount_center:
         camera_mount.set_angle_target(0, 0, 0, false);
         // for some reason the call to set_angle_targets changes the mode to mavlink targeting!
-        camera_mount.set_mode(MAV_MOUNT_MODE_RC_TARGETING);
+        camera_mount.set_mode(AP_Mount::Mode::RC_TARGETING);
         break;
     case JSButton::button_function_t::k_mount_tilt_up:
         cam_tilt = 1900;
@@ -632,7 +656,7 @@ void Sub::handle_jsbutton_press(uint8_t _button, bool shift, bool held)
         // Not implemented
         break;
 
-#if AP_SCRIPTING_ENABLED
+#if AP_EXTERNAL_BINDING_ENABLED
     case JSButton::button_function_t::k_script_1:
         sub.script_buttons[0].press();
         break;
@@ -645,7 +669,7 @@ void Sub::handle_jsbutton_press(uint8_t _button, bool shift, bool held)
     case JSButton::button_function_t::k_script_4:
         sub.script_buttons[3].press();
         break;
-#endif // AP_SCRIPTING_ENABLED
+#endif // AP_EXTERNAL_BINDING_ENABLED
     }
 }
 
@@ -706,7 +730,7 @@ void Sub::handle_jsbutton_release(uint8_t _button, bool shift) {
         break;
 #endif
 
-#if AP_SCRIPTING_ENABLED
+#if AP_EXTERNAL_BINDING_ENABLED
     case JSButton::button_function_t::k_script_1:
         sub.script_buttons[0].release();
         break;
@@ -719,7 +743,7 @@ void Sub::handle_jsbutton_release(uint8_t _button, bool shift) {
     case JSButton::button_function_t::k_script_4:
         sub.script_buttons[3].release();
         break;
-#endif // AP_SCRIPTING_ENABLED
+#endif // AP_EXTERNAL_BINDING_ENABLED
     }
 }
 
@@ -876,7 +900,7 @@ bool Sub::jsbutton_function_is_assigned(JSButton::button_function_t function)
     return shift_is_assigned && function_is_assigned_to_shift;
 }
 
-#if AP_SCRIPTING_ENABLED
+#if AP_EXTERNAL_BINDING_ENABLED
 bool Sub::is_button_pressed(uint8_t index)
 {
     return script_buttons[index - 1].is_pressed();
@@ -886,4 +910,4 @@ uint8_t Sub::get_and_clear_button_count(uint8_t index)
 {
     return script_buttons[index - 1].get_and_clear_count();
 }
-#endif // AP_SCRIPTING_ENABLED
+#endif // AP_EXTERNAL_BINDING_ENABLED

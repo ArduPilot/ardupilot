@@ -83,6 +83,9 @@ static const struct {
 #define streq(a, b) (!strcmp(a, b))
 SITL::SerialDevice *SITL_State_Common::create_serial_sim(const char *name, const char *arg, const uint8_t portNumber)
 {
+#if AP_SIM_AVT_CM62_ENABLED || AP_SIM_MT11_ENABLED
+    static uint8_t mavlink_gimbal_count;
+#endif // AP_SIM_AVT_CM62_ENABLED || AP_SIM_MT11_ENABLED
     for (const auto &definition : serial_rangefinder_definitions) {
         if (!streq(definition.name, name)) {
             continue;
@@ -251,12 +254,21 @@ SITL::SerialDevice *SITL_State_Common::create_serial_sim(const char *name, const
 #endif  // AP_SIM_VIEWPRO_ENABLED
 #if AP_SIM_AVT_CM62_ENABLED
     } else if (streq(name, "avt_cm62_gimbal")) {
-        static uint8_t mavlink_gimbal_count;
         const auto avt_cm62 = NEW_NOTHROW SITL::AVT_CM62();
         avt_cm62->set_instance(mavlink_gimbal_count++);
         sitl_model->add_gimbal_sim(*avt_cm62);
         return avt_cm62;
 #endif  // AP_SIM_AVT_CM62_ENABLED
+#if AP_SIM_MT11_ENABLED
+    } else if (streq(name, "mt11")) {
+        const auto mt11 = NEW_NOTHROW SITL::MT11();
+        if (mt11 == nullptr) {
+            AP_HAL::panic("Failed to allocate MT11 simulator");
+        }
+        mt11->set_instance(mavlink_gimbal_count++);
+        sitl_model->add_gimbal_sim(*mt11);
+        return mt11;
+#endif  // AP_SIM_MT11_ENABLED
     } else if (streq(name, "megasquirt")) {
         if (efi_ms != nullptr) {
             AP_HAL::panic("Only one megasquirt at a time");
@@ -552,6 +564,13 @@ void SITL_State_Common::set_voltage_current_pins(float voltage, float current_am
     // fake battery2 as just a 25% gain on the first one
     voltage2_pin_voltage = voltage_pin_voltage * 0.25f;
     current2_pin_voltage = current_pin_voltage * 0.25f;
+}
+
+uint64_t SITL_State_Common::wall_millis(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return uint64_t(ts.tv_sec) * 1000ULL + ts.tv_nsec / 1000000ULL;
 }
 
 #endif // HAL_BOARD_SITL

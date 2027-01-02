@@ -1156,6 +1156,19 @@ function Location_ud:change_alt_frame(desired_frame) end
 ---| '3' # ABOVE_TERRAIN
 function Location_ud:set_alt_m(alt, frame) end
 
+-- get altitude (in metres) in the desired frame. Returns nil on failure, which can only
+-- happen if the original frame or desired frame is:
+-- - above-terrain and the terrain database can't supply terrain height amsl
+-- - above-home and home is not set
+-- - above-origin and origin is not set
+---@param frame integer -- altitude frame
+---| '0' # ABSOLUTE
+---| '1' # ABOVE_HOME
+---| '2' # ABOVE_ORIGIN
+---| '3' # ABOVE_TERRAIN
+---@return number|nil -- altitude in specified frame
+function Location_ud:get_alt_m(frame) end
+
 -- Given a Location this calculates the north and east distance between the two locations in meters.
 ---@param loc Location_ud -- location to compare with
 ---@return Vector2f_ud -- North east distance vector in meters
@@ -2221,7 +2234,6 @@ function quadplane:in_vtol_land_descent() end
 ---@return boolean
 function quadplane:abort_landing() end
 
-
 -- desc
 LED = {}
 
@@ -2930,6 +2942,19 @@ function vehicle:is_landing() end
 ---@return boolean -- true on success
 function vehicle:set_crosstrack_start(new_start_location) end
 
+-- Temporarily enable/disable horizontal crosstrack path-following without touching
+-- the previous target location (unlike set_crosstrack_start above), so a vertical
+-- glide-slope calculation that also depends on it is left undisturbed. Save the
+-- prior state with get_crosstrack_enabled() and restore it when done.
+---@param enabled boolean
+---@return boolean -- true on success
+function vehicle:set_crosstrack_enabled(enabled) end
+
+-- Get whether horizontal crosstrack path-following is currently enabled.
+-- Returns nil if the vehicle does not support this.
+---@return boolean|nil
+function vehicle:get_crosstrack_enabled() end
+
 -- Register a custom mode. This behaves like guided mode but will report with a custom number and name
 ---@param number integer -- mode number to use, should be over 100
 ---@param full_name string -- Full mode name
@@ -3023,12 +3048,12 @@ function gcs:set_message_interval(port_num, msg_id, interval_us) end
 ---| '16' # MAV_TYPE_FLAPPING_WING=16, /* Flapping wing | */
 ---| '17' # MAV_TYPE_KITE=17, /* Kite | */
 ---| '18' # MAV_TYPE_ONBOARD_CONTROLLER=18, /* Onboard companion controller | */
----| '19' # MAV_TYPE_VTOL_DUOROTOR=19, /* Two-rotor VTOL using control surfaces in vertical operation in addition. Tailsitter. | */
----| '20' # MAV_TYPE_VTOL_QUADROTOR=20, /* Quad-rotor VTOL using a V-shaped quad config in vertical operation. Tailsitter. | */
+---| '19' # MAV_TYPE_VTOL_TAILSITTER_DUOROTOR=19, /* Two-rotor VTOL using control surfaces in vertical operation in addition. Tailsitter. | */
+---| '20' # MAV_TYPE_VTOL_TAILSITTER_QUADROTOR=20, /* Quad-rotor VTOL using a V-shaped quad config in vertical operation. Tailsitter. | */
 ---| '21' # MAV_TYPE_VTOL_TILTROTOR=21, /* Tiltrotor VTOL | */
----| '22' # MAV_TYPE_VTOL_RESERVED2=22, /* VTOL reserved 2 | */
----| '23' # MAV_TYPE_VTOL_RESERVED3=23, /* VTOL reserved 3 | */
----| '24' # MAV_TYPE_VTOL_RESERVED4=24, /* VTOL reserved 4 | */
+---| '22' # MAV_TYPE_VTOL_FIXEDROTOR=22, /* VTOL with separate fixed rotors for hover and cruise flight | */
+---| '23' # MAV_TYPE_VTOL_TAILSITTER=23, /* Tailsitter VTOL | */
+---| '24' # MAV_TYPE_VTOL_TILTWING=24, /* Tiltwing VTOL | */
 ---| '25' # MAV_TYPE_VTOL_RESERVED5=25, /* VTOL reserved 5 | */
 ---| '26' # MAV_TYPE_GIMBAL=26, /* Gimbal | */
 ---| '27' # MAV_TYPE_ADSB=27, /* ADSB system | */
@@ -3047,7 +3072,14 @@ function gcs:set_message_interval(port_num, msg_id, interval_us) end
 ---| '40' # MAV_TYPE_IMU=40, /* IMU | */
 ---| '41' # MAV_TYPE_GPS=41, /* GPS | */
 ---| '42' # MAV_TYPE_WINCH=42, /* Winch | */
----| '43' # MAV_TYPE_ENUM_END=43, /*  | */
+---| '43' # MAV_TYPE_GENERIC_MULTIROTOR=43, /* Generic multirotor that does not fit into a specific type or whose type is unknown | */
+---| '44' # MAV_TYPE_ILLUMINATOR=44, /* Illuminator. An illuminator is a light source that is used for lighting up dark areas external to the system: e.g. a torch or searchlight (as opposed to a light source for illuminating the system itself, e.g. an indicator light). | */
+---| '45' # MAV_TYPE_SPACECRAFT_ORBITER=45, /* Orbiter spacecraft. Includes satellites orbiting terrestrial and extra-terrestrial bodies. Follows NASA Spacecraft Classification. | */
+---| '46' # MAV_TYPE_GROUND_QUADRUPED=46, /* A generic four-legged ground vehicle (e.g., a robot dog). | */
+---| '47' # MAV_TYPE_VTOL_GYRODYNE=47, /* VTOL hybrid of helicopter and autogyro. It has a main rotor for lift and separate propellers for forward flight. The rotor must be powered for hover but can autorotate in cruise flight. See: https://en.wikipedia.org/wiki/Gyrodyne | */
+---| '48' # MAV_TYPE_GRIPPER=48, /* Gripper | */
+---| '49' # MAV_TYPE_RADIO=49, /* Radio | */
+---| '50' # MAV_TYPE_ENUM_END=50, /*  | */
 function gcs:frame_type() end
 
 -- get the throttle value in %
@@ -3803,11 +3835,12 @@ function ahrs:set_home(loc) end
 ---@return Vector3f_ud|nil
 function ahrs:get_vel_innovations_and_variances_for_source(source) end
 
--- desc
+-- set the EKF position, velocity and yaw source set, returning false if it was not selected
 ---@param source_set_idx integer
 ---| '0' # PRIMARY
 ---| '1' # SECONDARY
 ---| '2' # TERTIARY
+---@return boolean
 function ahrs:set_posvelyaw_source_set(source_set_idx) end
 
 -- desc
@@ -4090,12 +4123,16 @@ function mavlink:register_rx_msgid(msg_id) end
 function mavlink:receive_chan() end
 
 -- sends mavlink message, to use this function the call should be like this:
--- mavlink:send(chan, mavlink_msgs.encode("MSG_NAME", {param1 = value1, param2 = value2, ...}})
+-- mavlink:send_chan(chan, mavlink_msgs.encode("MSG_NAME", {param1 = value1, param2 = value2, ...}))
+-- To override the target, first capture both encode() results, then pass the target:
+-- local msgid, payload = mavlink_msgs.encode("MSG_NAME", message)
+-- mavlink:send_chan(chan, msgid, payload, target_system)
 ---@param chan integer
 ---@param msgid integer
 ---@param message string
+---@param target_system? uint32_t_ud|integer -- overrides the payload target and supplies the wide header; requires a target-system field. Signed Lua integers preserve their uint32 bit pattern.
 ---@return boolean|nil -- True if send was successful, false if send was not successful, nil if channel does not exist
-function mavlink:send_chan(chan, msgid, message) end
+function mavlink:send_chan(chan, msgid, message, target_system) end
 
 -- Block a given MAV_CMD from being processed by ArduPilot
 ---@param comand_id integer
@@ -4549,7 +4586,7 @@ function osd:flush() end
 -- clear the OSD buffer
 function osd:clear() end
 
--- request a screen redraw
+-- clear the buffer and draw the normal OSD screen into it; flush() shows it with anything written after it
 function osd:draw_screen() end
 
 -- get the aspect ratio correction factor
@@ -4563,4 +4600,126 @@ function osd:get_screen() end
 -- check if display is disabled
 ---@return boolean
 function osd:display_disabled() end
+
+-- OAScripting class for ObjectAvoidance scripting interface
+OAScripting = {}
+
+-- find the threats (obstacles and fences) closest to a line (start_loc, end_loc)
+---@param start_loc Location_ud -- Location of the start of the line
+---@param end_loc Location_ud -- Location of the end of the line to check
+---@param lookahead_m number -- the furthest distance out from the line to check
+---@return number|nil distance_min_m -- distance to the closest threat found, or nil if none
+---@return OAObstacle_ud|nil obstacle -- the closest threat found
+function OAScripting:find_threats(start_loc, end_loc, lookahead_m) end
+
+-- As find_threats(), but AP_Avoidance (ADS-B/MAVLink) contacts only, excluding one
+-- specific contact by its src_id - for re-checking whether a DIFFERENT contact is still
+-- a conflict after the single-winner result of an earlier find_threats() call was
+-- dismissed as non-conflicting.
+---@param start_loc Location_ud -- Location of the start of the line
+---@param end_loc Location_ud -- Location of the end of the line to check
+---@param lookahead_m number -- the furthest distance out from the line to check
+---@param exclude_src_id integer -- src_id of the one contact to ignore
+---@return number|nil distance_min_m -- distance to the closest remaining threat found, or nil if none
+---@return OAObstacle_ud|nil obstacle -- the closest remaining threat found
+function OAScripting:find_threats_excluding(start_loc, end_loc, lookahead_m, exclude_src_id) end
+
+-- As find_threats(), but fences only - immune to being masked by a moving obstacle
+-- (ADS-B/MAVLink traffic) that happens to be closer along the same line. Checks the
+-- WHOLE line, not just its endpoint.
+---@param start_loc Location_ud -- Location of the start of the line
+---@param end_loc Location_ud -- Location of the end of the line to check
+---@param lookahead_m number -- the furthest distance out from the line to check
+---@return number|nil distance_min_m -- distance to the closest fence found, or nil if none
+---@return OAObstacle_ud|nil obstacle -- the closest fence found
+function OAScripting:find_fence_threats(start_loc, end_loc, lookahead_m) end
+
+-- find the aircraft closest to a Location
+---@param vehicle_loc Location_ud -- Location to search for aircraft
+---@param lookahead_m number -- the furthest horizontal distance out from vehicle_loc to check
+---@param vertical_lookahead_m number -- the largest altitude difference (m) to accept, i.e. the full vertical gate (e.g. AVD_WCLR_Z + margin)
+---@return number|nil distance_min_m -- distance to the closest aircraft found, or nil if none
+---@return OAObstacle_ud|nil aircraft -- the closest aircraft found
+function OAScripting:find_aircraft(vehicle_loc, lookahead_m, vertical_lookahead_m) end
+
+-- closest distance to the nearest fence boundary edge of the given fence category
+---@param loc Location_ud -- Location to measure the distance from
+---@param fence_type integer -- OBSTACLE_TYPE FENCE_* value to scope the search to that fence category; 0 or any non-fence value searches all polygon/circle fences
+---@return number|nil distance_m -- signed clearance in m to the nearest matching fence boundary edge - positive is clear, negative means already in breach of that boundary - or nil if none is loaded
+function OAScripting:fence_distance(loc, fence_type) end
+
+-- OAObstacle is a userdata object that holds obstacle information managed by OAScripting
+-- it is returned by calls to OAScripting methods, it can't be created or manipulated in Lua
+-- fields are accessed as getter/setter methods, eg obstacle:obstacle_type() to read
+---@class (exact) OAObstacle_ud
+local OAObstacle_ud = {}
+
+-- create OAObstacle object
+---@return OAObstacle_ud
+function OAObstacle() end
+
+-- get timestamp_ms field - time the obstacle was last updated in ms
+---@return integer
+function OAObstacle_ud:timestamp_ms() end
+
+-- set timestamp_ms field
+---@param value integer
+function OAObstacle_ud:timestamp_ms(value) end
+
+-- get src_id field - the MAV_SYSID of the obstacle if relevant
+---@return integer
+function OAObstacle_ud:src_id() end
+
+-- set src_id field
+---@param value integer
+function OAObstacle_ud:src_id(value) end
+
+-- get icao_code field - the ICAO code for an ADS-B aircraft
+---@return integer
+function OAObstacle_ud:icao_code() end
+
+-- set icao_code field
+---@param value integer
+function OAObstacle_ud:icao_code(value) end
+
+-- get emitter_type field - the ADSB_EMITTER_TYPE of the obstacle
+---@return integer
+function OAObstacle_ud:emitter_type() end
+
+-- set emitter_type field
+---@param value integer
+function OAObstacle_ud:emitter_type(value) end
+
+-- get obstacle_type field - the AP_OAAvoidance::ObstacleType of the obstacle
+---@return integer -- obstacle type
+---| '0'  # GENERAL
+---| '1'  # UNCREWED_AIRCRAFT
+---| '2'  # CREWED_AIRCRAFT
+---| '3'  # FENCE_HOME
+---| '4'  # FENCE_CIRCLE_INCLUSION
+---| '5'  # FENCE_CIRCLE_EXCLUSION
+---| '6'  # FENCE_POLYGON_INCLUSION
+---| '7'  # FENCE_POLYGON_EXCLUSION
+---| '8'  # FENCE_CUSTOM
+---| '9'  # PROXIMITY
+---| '10' # AIS
+---| '11' # FENCE_ALT_MAX
+---| '12' # FENCE_ALT_MIN
+function OAObstacle_ud:obstacle_type() end
+
+-- set obstacle_type field
+---@param value integer
+function OAObstacle_ud:obstacle_type(value) end
+
+-- get location field - the Location of this obstacle
+---@return Location_ud
+function OAObstacle_ud:location() end
+
+-- get position_NED_m field - position of this obstacle NED in meters from origin
+---@return Vector3f_ud
+function OAObstacle_ud:position_NED_m() end
+
+-- get velocity_NED_ms field - velocity of this obstacle in meters/second NED from origin
+---@return Vector3f_ud
+function OAObstacle_ud:velocity_NED_ms() end
 

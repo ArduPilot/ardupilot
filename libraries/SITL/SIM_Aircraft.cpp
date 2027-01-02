@@ -59,8 +59,8 @@ Aircraft::Aircraft(const char *frame_str)
     last_wall_time_us = get_wall_time_us();
 
     // allow for orientation settings, such as with tailsitters
-    enum ap_var_type ptype;
-    ahrs_orientation = (AP_Int8 *)AP_Param::find("AHRS_ORIENTATION", &ptype);
+    AP_Param::FoundParamInfo found;
+    ahrs_orientation = AP_Param::find("AHRS_ORIENTATION", found) ? (AP_Int8 *)found.param : nullptr;
 
     // ahrs_orientation->get() returns ROTATION_NONE here, regardless of the actual value
     enum Rotation imu_rotation = ahrs_orientation?(enum Rotation)ahrs_orientation->get():ROTATION_NONE;
@@ -300,7 +300,7 @@ void Aircraft::sync_frame_time(void)
     uint64_t now = get_wall_time_us();
     uint64_t dt_us = now - last_wall_time_us;
 
-    const float target_dt_us = 1.0e6/(rate_hz*target_speedup);
+    const auto target_dt_us = 1.0e6/(rate_hz*target_speedup);
 
     // accumulate sleep debt if we're running too fast
     sleep_debt_us += target_dt_us - dt_us;
@@ -323,7 +323,7 @@ void Aircraft::sync_frame_time(void)
     last_wall_time_us = get_wall_time_us();
 
     uint32_t now_ms = last_wall_time_us / 1000ULL;
-    float dt_wall = (now_ms - last_fps_report_ms) * 0.001;
+    const auto dt_wall = (now_ms - last_fps_report_ms) * 0.001;
     if (dt_wall > 0.01) {  // 0.01s average
         achieved_rate_hz = (frame_counter - last_frame_count) / dt_wall;
 #if 0
@@ -425,9 +425,9 @@ void Aircraft::fill_fdm(struct sitl_fdm &fdm)
     fdm.battery_current = battery_current;
     fdm.motor_mask = motor_mask | sitl->vibe_motor_mask;
     memcpy(fdm.rpm, rpm, sizeof(fdm.rpm));
-    fdm.rcin_chan_count = rcin_chan_count;
+    fdm.rcin_chan_count = MIN(rcin_chan_count, ARRAY_SIZE(fdm.rcin));
     fdm.range = rangefinder_range();
-    memcpy(fdm.rcin, rcin, rcin_chan_count * sizeof(float));
+    memcpy(fdm.rcin, rcin, fdm.rcin_chan_count * sizeof(float));
     fdm.bodyMagField = mag_bf;
 
     fdm.bodyMagField.rotate(sitl->imu_orientation);
@@ -709,6 +709,13 @@ void Aircraft::update_home()
 
 void Aircraft::update_model(const struct sitl_input &input)
 {
+#ifdef AP_POWER_CONTROL_GPIO
+    if (hal.gpio->read(AP_POWER_CONTROL_GPIO) == AP_POWER_CONTROL_GPIO_VALUE_OFF) {
+        ::printf("Power off pin %u set, exiting\n", unsigned(AP_POWER_CONTROL_GPIO));
+        exit(0);
+    }
+#endif // AP_POWER_CONTROL_GPIO
+
     local_ground_level = 0.0f;
     if (sitl != nullptr) {
         update(input);
@@ -1076,7 +1083,7 @@ bool Aircraft::Clamp::clamped(Aircraft &aircraft, const struct sitl_input &input
         return false;
     }
     const uint32_t clamp_idx = clamp_ch - 1;
-    if (clamp_idx > ARRAY_SIZE(input.servos)) {
+    if (clamp_idx >= ARRAY_SIZE(input.servos)) {
         return false;
     }
     const uint16_t servo_pos = input.servos[clamp_idx];
@@ -1093,7 +1100,7 @@ bool Aircraft::Clamp::clamped(Aircraft &aircraft, const struct sitl_input &input
         // re-clamp if < 10cm from home
         if (servo_pos > 1800 && !grab_attempted) {
             const Vector3d pos = aircraft.get_position_relhome();
-            const float distance_from_home = pos.length();
+            const auto distance_from_home = pos.length();
             // GCS_SEND_TEXT(MAV_SEVERITY_INFO, "SITL: Clamp: dist=%f", distance_from_home);
             if (distance_from_home < 0.5) {
                 GCS_SEND_TEXT(MAV_SEVERITY_INFO, "SITL: Clamp: grabbed vehicle");
@@ -1368,7 +1375,8 @@ void Aircraft::add_twist_forces(Vector3f &rot_accel)
         rot_accel.z += sitl->twist.z;
     } else {
         sitl->twist.start_ms = 0;
-        sitl->twist.t.set(0);
+        // save it, or the twist is applied again after a reboot
+        sitl->twist.t.set_and_save(0);
     }
 }
 

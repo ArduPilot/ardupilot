@@ -72,6 +72,12 @@ public:
     // set maximum velocity and re-calculate the path using these limits
     void set_speed_max(float speed_xy, float speed_up, float speed_down);
 
+    // set maximum speed, accel, jerk and snap and re-calculate the path using the existing origin and destination
+    // returns false (and leaves the path unchanged) if the path has already started or is zero length
+    bool set_limits(float speed_xy, float speed_up, float speed_down,
+                    float accel_xy, float accel_z, float accel_c,
+                    float snap_maximum, float jerk_maximum);
+
     // set the maximum vehicle speed at the origin
     // returns the expected speed at the origin which will always be equal or lower than speed
     float set_origin_speed_max(float speed);

@@ -42,13 +42,13 @@ extern const AP_HAL::HAL& hal;
 
 bool AP_RangeFinder_Benewake_TFMiniPlus::init()
 {
-    const uint8_t CMD_FW_VERSION[] =         { 0x5A, 0x04, 0x01, 0x5F };
-    const uint8_t CMD_SYSTEM_RESET[] =       { 0x5A, 0x04, 0x04, 0x62 };
-    const uint8_t CMD_OUTPUT_FORMAT_CM[] =   { 0x5A, 0x05, 0x05, 0x01, 0x65 };
-    const uint8_t CMD_ENABLE_DATA_OUTPUT[] = { CMD_ENABLE_DATA_OUT };
-    const uint8_t CMD_FRAME_RATE_250HZ[] =   { 0x5A, 0x06, 0x03, 0xFA, 0x00, 0x5D };
-    const uint8_t CMD_SAVE_SETTINGS[] =      { 0x5A, 0x04, 0x11, 0x6F };
-    const uint8_t *cmds[] = {
+    static const uint8_t CMD_FW_VERSION[]         { 0x5A, 0x04, 0x01, 0x5F };
+    static const uint8_t CMD_SYSTEM_RESET[]       { 0x5A, 0x04, 0x04, 0x62 };
+    static const uint8_t CMD_OUTPUT_FORMAT_CM[]   { 0x5A, 0x05, 0x05, 0x01, 0x65 };
+    static const uint8_t CMD_ENABLE_DATA_OUTPUT[] { CMD_ENABLE_DATA_OUT };
+    static const uint8_t CMD_FRAME_RATE_250HZ[]   { 0x5A, 0x06, 0x03, 0xFA, 0x00, 0x5D };
+    static const uint8_t CMD_SAVE_SETTINGS[]      { 0x5A, 0x04, 0x11, 0x6F };
+    static const uint8_t * const cmds[] {
         CMD_OUTPUT_FORMAT_CM,
         CMD_FRAME_RATE_250HZ,
         CMD_ENABLE_DATA_OUTPUT,
@@ -184,12 +184,12 @@ void AP_RangeFinder_Benewake_TFMiniPlus::timer()
         bool success;
         if (power_down) {
             // Send power down command
-            const uint8_t CMD_DISABLE[] = { CMD_DISABLE_DATA_OUT };
+            static const uint8_t CMD_DISABLE[] { CMD_DISABLE_DATA_OUT };
             success = dev.transfer(CMD_DISABLE, sizeof(CMD_DISABLE), nullptr, 0);
 
         } else {
             // Send power up command
-            const uint8_t CMD_ENABLE[] = { CMD_ENABLE_DATA_OUT };
+            static const uint8_t CMD_ENABLE[] { CMD_ENABLE_DATA_OUT };
             success = dev.transfer(CMD_ENABLE, sizeof(CMD_ENABLE), nullptr, 0);
         }
 
@@ -207,7 +207,7 @@ void AP_RangeFinder_Benewake_TFMiniPlus::timer()
         return;
     }
 
-    uint8_t CMD_READ_MEASUREMENT[] = { 0x5A, 0x05, 0x00, 0x07, 0x66 };
+    static const uint8_t CMD_READ_MEASUREMENT[] { 0x5A, 0x05, 0x00, 0x07, 0x66 };
     union {
         struct PACKED {
             uint8_t header1;

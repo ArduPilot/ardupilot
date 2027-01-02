@@ -60,7 +60,6 @@ on:
       - '.valgrindrc'
       - 'Dockerfile'
       - 'Vagrantfile'
-      - 'Makefile'
       # Remove some directories check
       - '.vscode/**'
       # Remove change on other workflows
@@ -126,7 +125,6 @@ on:
       - '.valgrindrc'
       - 'Dockerfile'
       - 'Vagrantfile'
-      - 'Makefile'
       # Remove some directories check
       - '.vscode/**'
       # Remove change on other workflows
@@ -173,6 +171,7 @@ jobs:
             signing,
             CubeOrange-PPP,
             CubeOrange-EKF2,
+            mavlink-deprecations,
             SOHW,
             Pixhawk6X-PPPGW,
             new-check,

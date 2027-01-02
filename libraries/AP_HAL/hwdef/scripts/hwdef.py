@@ -4,8 +4,6 @@ base class for hwdef processing
 AP_FLAKE8_CLEAN
 '''
 
-from __future__ import annotations
-
 import fnmatch
 import os
 import re
@@ -66,13 +64,16 @@ class HWDef:
             return line.split()
         return shlex.split(line, posix=posix)
 
-    def __init__(self, quiet=False, outdir=None, hwdef: list | None = None):
+    def __init__(self, quiet=False, outdir=None, hwdef: list | None = None,
+                 build_option_defines: dict | None = None):
         if hwdef is None:
             hwdef = []
 
         self.outdir = outdir
         self.hwdef = hwdef
         self.quiet = quiet
+        # {define: 0 or 1} for the build options given to waf configure
+        self.build_option_defines = build_option_defines or {}
 
         # dictionary of all config lines, indexed by first word
         self.config = {}
@@ -112,6 +113,10 @@ class HWDef:
         # members used to ensure we don't have duplicate sensors defined:
         self.seen_BARO_lines = set()
         self.seen_COMPASS_lines = set()
+
+    def board_name(self):
+        '''retrieves board name - assumes there's a hwdef!'''
+        return os.path.split(os.path.dirname(self.hwdef[0]))[-1]
 
     def is_int(self, str):
         '''check if a string is an integer'''
@@ -187,6 +192,19 @@ class HWDef:
     def write_define(self, f, name, value):
         f.write(f"#define {name} {value}\n")
 
+    def apply_build_option_defines(self):
+        '''use the build option values for the script's own decisions too,
+        like whether to embed the bootloader, not only in hwdef.h'''
+        self.intdefines.update(self.build_option_defines)
+
+    def define_line(self, line):
+        '''the #define for a "define NAME value" line. A build option given
+        for NAME replaces the value, so that it matches the option's -D'''
+        name = line.split()[1]
+        if name in self.build_option_defines:
+            return f"#define {name} {self.build_option_defines[name]}\n"
+        return f"#define {line[7:]}\n"
+
     def write_hwdef_header(self, outfilename):
         '''write hwdef header file'''
         self.progress("Writing hwdef setup in %s" % outfilename)
@@ -209,6 +227,17 @@ class HWDef:
 ''')
 
         self.write_hwdef_header_content(f)
+
+        f.write(f'''
+#ifndef HAL_BOARD_NAME
+#define HAL_BOARD_NAME "{self.board_name()}"
+#endif
+
+// allow for short names overridden in hwdef.dat
+#ifndef HAL_SHORT_BOARD_NAME
+#define HAL_SHORT_BOARD_NAME HAL_BOARD_NAME
+#endif
+''')
 
         f.close()
 
@@ -254,6 +283,7 @@ class HWDef:
     def run(self):
         # process input file
         self.process_hwdefs()
+        self.apply_build_option_defines()
 
         # write out hwdef.h
         self.write_hwdef_header(self.get_output_path("hwdef.h"))
@@ -378,6 +408,8 @@ class HWDef:
     def get_stale_defines(self):
         '''returns a map with a stale define and a comment as to what to do about it'''
         return {
+            'AP_SCRIPTING_ENABLED': 'AP_SCRIPTING_ENABLED was renamed to AP_SCRIPTING_LUA_ENABLED; fix your hwdef file',
+            'ALLOW_ARM_NO_COMPASS': 'ALLOW_ARM_NO_COMPASS is no longer used; remove it from your hwdef (use ARMING_SKIPCHK to skip compass checks)',  # noqa:E501
             'HAL_COMPASS_DEFAULT': 'HAL_COMPASS_DEFAULT is no longer used; remove it from your hwdef',
             'HAL_NO_GCS': 'HAL_NO_GCS is no longer used; try "define HAL_GCS_ENABLED 0"',
             'HAL_NO_LOGGING': 'HAL_NO_LOGGING is no longer used; try "define HAL_LOGGING_ENABLED 0"',
@@ -391,6 +423,8 @@ class HWDef:
             'HAL_PICCOLO_CAN_ENABLE': 'HAL_PICCOLO_CAN_ENABLE was renamed to AP_PICCOLOCAN_ENABLED; fix your hwdef file',
             'HAL_PERIPH_ENABLE_NETWORKING': 'HAL_PERIPH_ENABLE_NETWORKING is no longer used; try "define AP_PERIPH_NETWORKING_ENABLED 1"',  # noqa:E501
             'HAL_PROBE_EXTERNAL_I2C_BAROS': 'HAL_PROBE_EXTERNAL_I2C_BAROS is no longer used; try "define AP_BARO_PROBE_EXTERNAL_I2C_BUSES 1"',  # noqa:E501
+            'CHIBIOS_BOARD_NAME': 'CHIBIOS_BOARD_NAME was renamed to HAL_BOARD_NAME; fix your hwdef file',
+            'CHIBIOS_SHORT_BOARD_NAME': 'CHIBIOS_SHORT_BOARD_NAME was renamed to HAL_SHORT_BOARD_NAME; fix your hwdef file',
         }
 
     def assert_good_define(self, name):
@@ -503,6 +537,13 @@ class HWDef:
         devlist = []
         wrapper = ''
         seen = set()
+        max_instance = -1
+        # INSTANCE numbers the IMU slots, so a board uses it on all of its
+        # IMU lines or on none. AUX lines are probed after the slots.
+        untagged = [dev for dev in self.imu_list if not dev[-1].startswith(("INSTANCE:", "AUX:"))]
+        if untagged and any(dev[-1].startswith("INSTANCE:") for dev in self.imu_list):
+            self.error("IMU lines must all have INSTANCE or none, but these have none: %s" %
+                       ", ".join(" ".join(dev) for dev in untagged))
         for dev in self.imu_list:
             if self.seen_str(dev) in seen:
                 self.error("Duplicate IMU: %s" % self.seen_str(dev))
@@ -513,6 +554,7 @@ class HWDef:
             aux_devid = -1
             if dev[-1].startswith("INSTANCE:"):
                 instance = int(dev[-1][9:])
+                max_instance = max(max_instance, instance)
                 dev = dev[:-1]
             if dev[-1].startswith("AUX:"):
                 aux_devid = int(dev[-1][4:])
@@ -538,6 +580,9 @@ class HWDef:
                 f.write(
                     '#define HAL_INS_PROBE%u %s ADD_BACKEND(AP_InertialSensor_%s::probe(*this,%s))\n'
                     % (n, wrapper, driver, ','.join(dev[1:])))
+        if max_instance >= 0:
+            # INS_ENABLE_MASK bits 0..max_instance belong to the INSTANCE probes
+            f.write('#define HAL_INS_INSTANCE_MASK_BITS %u\n' % (max_instance + 1))
         if len(devlist) > 0:
             if len(devlist) < 3:
                 self.write_defaulting_define(f, 'INS_MAX_INSTANCES', len(devlist))
@@ -561,8 +606,12 @@ class HWDef:
             if len(a) > 1 and a[1].startswith('probe'):
                 probe = a[1]
 
+            # these two are aliases:
+            if probe == 'probe_ICM20948_SPI':
+                probe = 'probe_ICM20948'
+
             expected_device_count = 1
-            if driver == 'AK09916' and probe == 'probe_ICM20948':
+            if driver == 'AK09916' and probe in {'probe_ICM20948', 'probe_ICM20948_I2C'}:
                 expected_device_count = 1
             elif driver == 'AK09916' and probe != 'probe':
                 expected_device_count = 0
@@ -592,7 +641,7 @@ class HWDef:
                 elif d.startswith("I2C:"):
                     devlist.append(self.i2c_dev_to_object(d))
                 elif ((driver == 'AK8963' and probe == 'probe_mpu9250') or
-                      (driver == 'AK09916' and probe == 'probe_ICM20948') and
+                      (driver == 'AK09916' and probe in {'probe_ICM20948', 'probe_ICM20948_I2C'}) and
                       d.isdigit()):
                     devlist.append(d)
                 else:
@@ -642,33 +691,71 @@ class HWDef:
             n = len(devlist)+1
             devlist.append('HAL_MAG_PROBE%u' % n)
 
-            args = []
-            for dev in compass.devlist:
-                if isinstance(dev, I2CDev):
-                    if dev.buses_to_probe == 'SINGLE':
-                        busnum = str(dev.busnum)
-                    elif dev.buses_to_probe in {'ALL', 'ALL_EXTERNAL', 'ALL_INTERNAL'}:
-                        busnum = 'b'
-                    else:
-                        raise ValueError("Unexpected {buses_to_probe=}")
-                    args.extend(["GET_I2C_DEVICE(%s,0x%02x)" % (busnum, dev.busaddr)])
-                elif isinstance(dev, SPIDev):
-                    args.extend([f'hal.spi->get_device("{dev.name}")'])
-                elif dev.isdigit():
-                    args.extend([str(dev)])
+            def i2c_dev_as_arguments_string(dev):
+                if dev.buses_to_probe == 'SINGLE':
+                    busnum = str(dev.busnum)
+                elif dev.buses_to_probe in {'ALL', 'ALL_EXTERNAL', 'ALL_INTERNAL'}:
+                    busnum = 'b'
                 else:
-                    raise ValueError("unexpected devbit {dev=}")
+                    raise ValueError(f"Unexpected {dev.buses_to_probe=}")
+                return "%s, 0x%02x" % (busnum, dev.busaddr)
 
-            if compass.force_external is not None:
-                args.append(str(compass.force_external))
-            args.append(str(compass.rotation))
+            args = []
+            if probe == "probe":
+                for dev in compass.devlist:
+                    if isinstance(dev, I2CDev):
+                        compass_probe_method = 'probe_i2c_dev'
+                        args.append(f"DRIVER_{compass.driver}")
+                        args.append(f'AP_Compass_{compass.driver}::probe')
+                        args.append(i2c_dev_as_arguments_string(dev))
+                    elif isinstance(dev, SPIDev):
+                        compass_probe_method = 'probe_spi_dev'
+                        args.append(f"DRIVER_{compass.driver}")
+                        args.append(f'AP_Compass_{compass.driver}::probe')
+                        args.append(f'"{dev.name}"')
+                    else:
+                        raise ValueError(f"unexpected devbit {dev=}")
 
-            f.write(
-                '''#define HAL_MAG_PROBE%u %s \\
-                    if (_driver_enabled(DRIVER_%s)) { \\
-                        {add_backend(DRIVER_%s, AP_Compass_%s::%s(%s));RETURN_IF_NO_SPACE;} \\
-                    }\n'''
-                % (n, wrapper, driver, driver, driver, probe, ','.join(args)))
+                if compass.force_external is not None:
+                    args.append(str(compass.force_external))
+                args.append(str(compass.rotation))
+            elif probe == 'probe_ICM20948':
+                compass_probe_method = 'probe_ak09916_via_icm20948'
+                if len(compass.devlist) != 1:
+                    raise ValueError(f"Expected exactly one device for {probe} ({compass.devlist=})")
+                if isinstance(compass.devlist[0], I2CDev):
+                    devstring = i2c_dev_as_arguments_string(compass.devlist[0])
+                else:
+                    devstring = compass.devlist[0]
+                args.append(devstring)
+                if compass.force_external is not None:
+                    args.append(str(compass.force_external))
+                args.append(str(compass.rotation))
+            elif probe == 'probe_ICM20948_I2C':
+                compass_probe_method = 'probe_ak09916_via_icm20948_i2c'
+                if len(compass.devlist) != 1 or not compass.devlist[0].isdigit():
+                    raise ValueError(f"Expected an IMU instance number for {probe} ({compass.devlist=})")
+                args.append(compass.devlist[0])
+                args.append(str(compass.rotation))
+            elif probe == 'probe_mpu9250':
+                compass_probe_method = 'probe_ak8963_via_mpu9250'
+                if len(compass.devlist) != 1:
+                    raise ValueError(f"Expected exactly one device for {probe} ({compass.devlist=})")
+                if isinstance(compass.devlist[0], I2CDev):
+                    devstring = i2c_dev_as_arguments_string(compass.devlist[0])
+                else:
+                    devstring = compass.devlist[0]
+                args.append(devstring)
+                if compass.force_external is not None:
+                    args.append(str(compass.force_external))
+                args.append(str(compass.rotation))
+            else:
+                raise ValueError(f"Unknown probe method {probe=}")
+
+            probe_call = f'{compass_probe_method}({", ".join(args)})'
+            f.write(f'#define HAL_MAG_PROBE{n} if (_driver_enabled(DRIVER_{driver})) '
+                    f'{{ {wrapper} {{{probe_call};RETURN_IF_NO_SPACE;}} }}\n')
+
             f.write(f"#undef AP_COMPASS_{driver}_ENABLED\n#define AP_COMPASS_{driver}_ENABLED 1\n")
         if len(devlist) > 0:
             f.write('#define HAL_MAG_PROBE_LIST %s\n\n' % ';'.join(devlist))

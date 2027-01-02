@@ -755,7 +755,7 @@ bool AP_InertialSensor::register_gyro(uint8_t &instance, uint16_t raw_sample_rat
 
     // Loop over the existing instances and check if the instance already exists
     for (uint8_t instance_to_check = 0; instance_to_check < _gyro_count; instance_to_check++) {
-        if ((uint32_t)_gyro_id(instance_to_check) == id) {
+        if (_gyro_id(instance_to_check) == id) {
             // if it does, then bail
             return false;
         }
@@ -767,12 +767,12 @@ bool AP_InertialSensor::register_gyro(uint8_t &instance, uint16_t raw_sample_rat
 
     bool saved = _gyro_id(_gyro_count).load();
 
-    if (saved && (uint32_t)_gyro_id(_gyro_count) != id) {
+    if (saved && _gyro_id(_gyro_count) != id) {
         // inconsistent gyro id - mark it as needing calibration
         _gyro_cal_ok[_gyro_count] = false;
     }
 
-    _gyro_id(_gyro_count).set((int32_t) id);
+    _gyro_id(_gyro_count).set(id);
 
 #if CONFIG_HAL_BOARD == HAL_BOARD_SITL
     if (!saved) {
@@ -823,7 +823,7 @@ bool AP_InertialSensor::register_accel(uint8_t &instance, uint16_t raw_sample_ra
 
     // Loop over the existing instances and check if the instance already exists
     for (uint8_t instance_to_check = 0; instance_to_check < _accel_count; instance_to_check++) {
-        if ((uint32_t)_accel_id(instance_to_check) == id) {
+        if (_accel_id(instance_to_check) == id) {
             // if it does, then bail
             return false;
         }
@@ -838,14 +838,14 @@ bool AP_InertialSensor::register_accel(uint8_t &instance, uint16_t raw_sample_ra
     if (!saved) {
         // inconsistent accel id
         _accel_id_ok[_accel_count] = false;
-    } else if ((uint32_t)_accel_id(_accel_count) != id) {
+    } else if (_accel_id(_accel_count) != id) {
         // inconsistent accel id
         _accel_id_ok[_accel_count] = false;
     } else {
         _accel_id_ok[_accel_count] = true;
     }
 
-    _accel_id(_accel_count).set((int32_t) id);
+    _accel_id(_accel_count).set(id);
 
 #if CONFIG_HAL_BOARD == HAL_BOARD_SITL || (CONFIG_HAL_BOARD == HAL_BOARD_CHIBIOS && AP_SIM_ENABLED)
         // assume this is the same sensor and save its ID to allow seamless
@@ -1050,11 +1050,18 @@ AP_InertialSensor::init(uint16_t loop_rate)
             } else
 #endif
             {
+                // Note that this ignores fixedwing motors on plane.
                 AP_Motors *motors = AP::motors();
                 if (motors != nullptr) {
+#if HAL_WITH_ESC_TELEM
+                    // Both masks are aligned to servo channels, so it is safe to & them.
+                    const uint8_t num_motors = __builtin_popcount(motors->get_motor_mask() & notch.params.esc_mask());
+#else
+                    const uint8_t num_motors = __builtin_popcount(motors->get_motor_mask());
+#endif
                     // Always have at least one notch, this allows the filter to alocate and then be expanded at runtime if the number of motors is changed
                     // Never have more than INS_MAX_NOTCHES
-                    notch.num_dynamic_notches = MAX(MIN(__builtin_popcount(motors->get_motor_mask()), INS_MAX_NOTCHES), 1);
+                    notch.num_dynamic_notches = MAX(MIN(num_motors, INS_MAX_NOTCHES), 1);
                 }
             }
             // avoid harmonics unless actually configured by the user
@@ -1154,28 +1161,50 @@ AP_InertialSensor::detect_backends(void)
     }
 #endif
 
+#if AP_SIM_INS_ENABLED
+    // simulated IMUs have no INSTANCE, so they start at bit 0
     uint8_t probe_count __attribute__((unused)) = 0;
-    uint8_t enable_mask __attribute__((unused)) = uint8_t(_enable_mask.get());
+#else
+    // INSTANCE probes use their instance number as the INS_ENABLE_MASK bit;
+    // all other probes take the bits after those, in probe order
+    uint8_t probe_count __attribute__((unused)) = HAL_INS_INSTANCE_MASK_BITS;
+#endif
+    uint8_t enable_mask __attribute__((unused)) = _enable_mask;
     uint8_t found_mask __attribute__((unused)) = 0;
+    // INSTANCE slots disabled in INS_ENABLE_MASK, whose numbers pass to the next slots
+    uint8_t instances_disabled __attribute__((unused)) = 0;
 
     /*
       use ADD_BACKEND() macro to allow for INS_ENABLE_MASK for enabling/disabling INS backends
      */
-#define ADD_BACKEND(x) do { \
-        if (((1U<<probe_count)&enable_mask) && _add_backend(x)) { \
-            found_mask |= (1U<<probe_count); \
+#define ADD_BACKEND_MASK_BIT(x, bit) do { \
+        if (((1U<<(bit))&enable_mask) && _add_backend(x)) { \
+            found_mask |= (1U<<(bit)); \
         } \
+} while (0)
+
+#define ADD_BACKEND(x) do { \
+        ADD_BACKEND_MASK_BIT(x, probe_count); \
         probe_count++; \
 } while (0)
 
 // Can be used by adding INSTANCE:<num> keyword in hwdef.
 // This keyword is used to denote the instance number of the sensor
 // while probing. Probing is skipped if the instance number doesn't match the
-// backend count. Its important the IMUs are listed in order of precedence globally
-// (i.e. INSTANCE:0 IMUs are listed before INSTANCE:1 IMUs) and locally (i.e. IMUs
-// on the same bus are listed in order of detection precedence)
+// backend count plus the instances disabled before it, so a disabled instance
+// lets the next ones move up. Its important the IMUs are listed in order of
+// precedence globally (i.e. INSTANCE:0 IMUs are listed before INSTANCE:1 IMUs)
+// and locally (i.e. IMUs on the same bus are listed in order of detection precedence)
 
-#define ADD_BACKEND_INSTANCE(x, instance) if (instance == _backend_count) { ADD_BACKEND(x); }
+#define ADD_BACKEND_INSTANCE(x, instance) do { \
+        if (instance == _backend_count + instances_disabled) { \
+            if ((1U<<(instance)) & enable_mask) { \
+                ADD_BACKEND_MASK_BIT(x, instance); \
+            } else { \
+                instances_disabled++; \
+            } \
+        } \
+} while (0)
 
 // Can be used by adding AUX:<devid> keyword in hwdef.
 // AUX:<devid> keyword is used to check for the presence of the sensor
@@ -1187,7 +1216,7 @@ AP_InertialSensor::detect_backends(void)
 #define ADD_BACKEND_AUX(x, devid) do { \
         bool init_aux = true; \
         for (uint8_t i=0; i<_backend_count; i++) { \
-            if (((uint32_t)_accel_id(i) == devid) || ((uint32_t)_gyro_id(i) == devid)) { \
+            if ((_accel_id(i) == devid) || (_gyro_id(i) == devid)) { \
                 init_aux = false; \
             } \
         } \
@@ -1259,21 +1288,6 @@ AP_InertialSensor::detect_backends(void)
         ADD_BACKEND(AP_InertialSensor_Invensensev2::probe(*this, hal.spi->get_device("icm20948"), ROTATION_YAW_270));
         break;
 
-    case AP_BoardConfig::PX4_BOARD_FMUV6:
-        _fast_sampling_mask.set_default(1);
-        ADD_BACKEND(AP_InertialSensor_Invensense::probe(*this, hal.spi->get_device("icm20689"), ROTATION_NONE));
-        ADD_BACKEND(AP_InertialSensor_Invensense::probe(*this, hal.spi->get_device("icm20602"), ROTATION_NONE));
-        // allow for either BMI055 or BMI088
-        ADD_BACKEND(AP_InertialSensor_BMI055::probe(*this,
-                                                    hal.spi->get_device("bmi055_a"),
-                                                    hal.spi->get_device("bmi055_g"),
-                                                    ROTATION_ROLL_180_YAW_90));
-        ADD_BACKEND(AP_InertialSensor_BMI088::probe(*this,
-                                                    hal.spi->get_device("bmi055_a"),
-                                                    hal.spi->get_device("bmi055_g"),
-                                                    ROTATION_ROLL_180_YAW_90));
-        break;
-
     case AP_BoardConfig::PX4_BOARD_PHMINI:
         // PHMINI uses ICM20608 on the ACCEL_MAG device and a MPU9250 on the old MPU6000 CS line
         _fast_sampling_mask.set_default(3);
@@ -1291,11 +1305,6 @@ AP_InertialSensor::detect_backends(void)
     case AP_BoardConfig::PX4_BOARD_PH2SLIM:
         _fast_sampling_mask.set_default(1);
         ADD_BACKEND(AP_InertialSensor_Invensense::probe(*this, hal.spi->get_device(HAL_INS_MPU9250_NAME), ROTATION_YAW_270));
-        break;
-
-    case AP_BoardConfig::PX4_BOARD_AEROFC:
-        _fast_sampling_mask.set_default(1);
-        ADD_BACKEND(AP_InertialSensor_Invensense::probe(*this, hal.spi->get_device(HAL_INS_MPU6500_NAME), ROTATION_YAW_270));
         break;
 
     default:

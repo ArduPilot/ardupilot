@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 
 def build(bld):
+    # the full libstdc++ fallback can't link this into firmware without simulation
+    if (bld.env.BOARD_CLASS == 'ChibiOS' and bld.env.PICOLIBC_STDCXX == 'stdc++' and
+            'AP_SIM_ENABLED=1' not in bld.env.DEFINES):
+        return
     bld.ap_example(
         use='ap',
     )

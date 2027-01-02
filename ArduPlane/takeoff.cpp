@@ -62,7 +62,7 @@ bool Plane::auto_takeoff_check(void)
     }
 
     bool do_takeoff_attitude_check = !(flight_option_enabled(FlightOptions::DISABLE_TOFF_ATTITUDE_CHK));
-#if HAL_QUADPLANE_ENABLED
+#if AP_PLANE_TAILSITTER_ENABLED
     // disable attitude check on tailsitters
     do_takeoff_attitude_check &= !quadplane.tailsitter.enabled();
 #endif
@@ -115,7 +115,12 @@ bool Plane::auto_takeoff_check(void)
         // Check aircraft attitude for bad launch
         if (ahrs.pitch_sensor <= -3000 || ahrs.pitch_sensor >= 4500 ||
             (!fly_inverted() && labs(ahrs.roll_sensor) > 3000)) {
-            gcs().send_text(MAV_SEVERITY_WARNING, "Bad launch AUTO");
+            // reached on every loop while the attitude stays bad
+            if (AP_HAL::timeout_expired(takeoff_state.bad_launch_report_ms, now, 2000U)) {
+                GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "Bad launch AUTO, pitch %d roll %d",
+                              int(roundf(ahrs.get_pitch_deg())), int(roundf(ahrs.get_roll_deg())));
+                takeoff_state.bad_launch_report_ms = now;
+            }
             takeoff_state.accel_event_counter = 0;
             goto no_launch;
         }
@@ -333,28 +338,26 @@ int16_t Plane::get_takeoff_pitch_min_cd(void)
 }
 
 /*
-  return a tail hold percentage during initial takeoff for a tail
-  dragger
+  return true if the tail should be held down during initial takeoff
+  for a tail dragger, the elevator is fixed at TKOFF_TDRAG_ELEV
 
   This can be used either in auto-takeoff or in FBWA mode with
-  FBWA_TDRAG_CHAN enabled
+  the FBWA taildragger takeoff RC option
  */
-int8_t Plane::takeoff_tail_hold(void)
+bool Plane::takeoff_tail_hold(void)
 {
-    bool in_takeoff = ((plane.flight_stage == AP_FixedWing::FlightStage::TAKEOFF) ||
-                       (control_mode == &mode_fbwa && auto_state.fbwa_tdrag_takeoff_mode));
-    if (!in_takeoff) {
+    if (!control_mode->is_fixedwing_takeoff()) {
         // not in takeoff
-        return 0;
+        return false;
     }
     if (g.takeoff_tdrag_elevator == 0) {
         // no takeoff elevator set
-        goto return_zero;
+        return false;
     }
     if (auto_state.highest_airspeed >= g.takeoff_tdrag_speed1) {
         // we've passed speed1. We now raise the tail and aim for
-        // level pitch. Return 0 meaning no fixed elevator setting
-        goto return_zero;
+        // level pitch. Return false meaning no fixed elevator setting
+        return false;
     }
     if (ahrs.pitch_sensor > auto_state.initial_pitch_cd + 1000) {
         // the pitch has gone up by more then 10 degrees over the
@@ -362,17 +365,10 @@ int8_t Plane::takeoff_tail_hold(void)
         // early liftoff, perhaps due to a bad setting of
         // g.takeoff_tdrag_speed1. Go to level flight to prevent a
         // stall
-        goto return_zero;
+        return false;
     }
     // we are holding the tail down
-    return g.takeoff_tdrag_elevator;
-
-return_zero:
-    if (auto_state.fbwa_tdrag_takeoff_mode) {
-        gcs().send_text(MAV_SEVERITY_NOTICE, "FBWA tdrag off");
-        auto_state.fbwa_tdrag_takeoff_mode = false;
-    }
-    return 0;
+    return true;
 }
 
 #if AP_LANDINGGEAR_ENABLED

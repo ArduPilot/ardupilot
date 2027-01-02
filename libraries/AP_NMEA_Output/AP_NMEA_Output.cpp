@@ -31,6 +31,7 @@
 #include <stdio.h>
 #include <time.h>
 #include <AP_AHRS/AP_AHRS_config.h>
+#include <AP_InertialSensor/AP_InertialSensor.h>
 
 #if AP_AHRS_ENABLED
 #include <AP_AHRS/AP_AHRS.h>
@@ -195,6 +196,7 @@ void AP_NMEA_Output::update()
                 fix_quality = 2;
                 break;
             case AP_GPS_FixType::RTK_FLOAT:
+            case AP_GPS_FixType::PPP: // Same GGA quality as Septentrio PPP output.
                 fix_quality = 5;
                 break;
             case AP_GPS_FixType::RTK_FIXED:
@@ -226,7 +228,7 @@ void AP_NMEA_Output::update()
 #if AP_AHRS_ENABLED
         const Vector2f speed = ahrs.groundspeed_vector();
         const float speed_knots = speed.length() * M_PER_SEC_TO_KNOTS;
-        const float heading = wrap_360(degrees(atan2f(speed.x, speed.y)));
+        const float heading = wrap_360(degrees(speed.angle()));
 #else
         const float speed_knots = gps.ground_speed() * M_PER_SEC_TO_KNOTS;
         const float heading = gps.ground_course();
@@ -263,7 +265,8 @@ void AP_NMEA_Output::update()
         // 0 = no position
         // 1 = All non-RTK fixed integer positions
         // 2 = RTK fixed integer positions
-        const uint8_t gps_status_flag = (gps_status >= AP_GPS_FixType::RTK_FIXED) ? 2 :
+        const uint8_t gps_status_flag = (gps_status == AP_GPS_FixType::RTK_FIXED ||
+                                        gps_status == AP_GPS_FixType::STATIC) ? 2 :
                                                     (gps_status >= AP_GPS_FixType::FIX_2D ? 1 : 0);
 
         // INS Status Flag:

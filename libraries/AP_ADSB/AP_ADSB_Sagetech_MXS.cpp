@@ -51,6 +51,8 @@
 #define SAGETECH_VFOM_UNKNOWN                       (151.0f)
 #define SAGETECH_HPL_UNKNOWN                        (38000.0f)
 
+const uint8_t AP_ADSB_Sagetech_MXS::rf_capable_flags_default;
+
 bool AP_ADSB_Sagetech_MXS::detect() 
 {
     return AP::serialmanager().have_serial(AP_SerialManager::SerialProtocol_ADSB, 0);
@@ -161,7 +163,7 @@ void AP_ADSB_Sagetech_MXS::update()
         send_gps_msg();
 
     } else if ((now_ms - last.packet_targetReq >= SAGETECH_TARGETREQ_MSG_RATE) && 
-            ((mxs_state.treq.icao != (uint32_t)_frontend._special_ICAO_target) || (mxs_state.treq.maxTargets != (uint16_t)_frontend.in_state.list_size_param))) {
+            ((mxs_state.treq.icao != _frontend._special_ICAO_target) || (mxs_state.treq.maxTargets != _frontend.in_state.list_size_param))) {
         send_targetreq_msg();
     }
 }
@@ -385,10 +387,13 @@ void AP_ADSB_Sagetech_MXS::auto_config_installation()
 
 void AP_ADSB_Sagetech_MXS::auto_config_flightid()
 {
-    if (!strlen(_frontend.out_state.cfg.callsign)) {
+    // the callsign is at most 8 characters; when set from
+    // UAVIONIX_ADSB_OUT_CFG its 9th byte is copied as-is and need not be NUL
+    const char *callsign = _frontend.out_state.cfg.callsign;
+    if (strnlen(callsign, sizeof(_frontend.out_state.cfg.callsign) - 1) == 0) {
         snprintf(mxs_state.fid.flightId, sizeof(mxs_state.fid.flightId), "%-8s", "TESTMXS0");
     } else {
-        snprintf(mxs_state.fid.flightId, sizeof(mxs_state.fid.flightId), "%-8s", _frontend.out_state.cfg.callsign);
+        snprintf(mxs_state.fid.flightId, sizeof(mxs_state.fid.flightId), "%-8.8s", callsign);
     }
     last.msg.type = SG_MSG_TYPE_HOST_FLIGHT;
 
@@ -531,10 +536,14 @@ void AP_ADSB_Sagetech_MXS::send_install_msg()
 
 void AP_ADSB_Sagetech_MXS::send_flight_id_msg()
 {
-    if (!strlen((char*) _frontend.out_state.ctrl.callsign)) {
+    // copied from UAVIONIX_ADSB_OUT_CONTROL.flight_id: 8 bytes, not
+    // NUL-terminated when all 8 are used
+    const char *callsign = (const char *)_frontend.out_state.ctrl.callsign;
+    static_assert(sizeof(_frontend.out_state.ctrl.callsign) == 8, "flight ID is 8 characters");
+    if (strnlen(callsign, sizeof(_frontend.out_state.ctrl.callsign)) == 0) {
         return;
     }
-    snprintf(mxs_state.fid.flightId, sizeof(mxs_state.fid.flightId), "%-8s", (char*) _frontend.out_state.ctrl.callsign);
+    snprintf(mxs_state.fid.flightId, sizeof(mxs_state.fid.flightId), "%-8.8s", callsign);
 
     last.msg.type = SG_MSG_TYPE_HOST_FLIGHT;
 
@@ -615,22 +624,17 @@ void AP_ADSB_Sagetech_MXS::send_gps_msg()
     // Get Vehicle Longitude and Latitude and Convert to string
     const int32_t longitude = _frontend._my_loc.lng;
     const int32_t latitude =  _frontend._my_loc.lat;
-    const double lon_deg = longitude * (double)1.0e-7 * (longitude < 0 ? -1 : 1);
-    const double lon_minutes = (lon_deg - int(lon_deg)) * 60;
-    snprintf((char*)&gps.longitude, 12, "%03u%02u.%05u", (unsigned)lon_deg, (unsigned)lon_minutes, unsigned((lon_minutes - (int)lon_minutes) * 1.0E5));
-
-    const double lat_deg = latitude * (double)1.0e-7 * (latitude < 0 ? -1 : 1);
-    const double lat_minutes = (lat_deg - int(lat_deg)) * 60;
-    snprintf((char*)&gps.latitude, 11, "%02u%02u.%05u", (unsigned)lat_deg, (unsigned)lat_minutes, unsigned((lat_minutes - (int)lat_minutes) * 1.0E5));
+    format_longitude(gps.longitude, sizeof(gps.longitude), longitude);
+    format_latitude(gps.latitude, sizeof(gps.latitude), latitude);
 
     const Vector2f speed = _frontend._my_loc.groundspeed_vector();
     const float speed_knots = speed.length() * M_PER_SEC_TO_KNOTS;
-    snprintf((char*)&gps.grdSpeed, 7, "%03u.%02u", (unsigned)speed_knots, unsigned((speed_knots - (int)speed_knots) * 1.0E2));
+    format_speed_knots(gps.grdSpeed, sizeof(gps.grdSpeed), speed_knots);
 
     if (!is_zero(speed_knots)) {
         cog = wrap_360(degrees(speed.angle()));
     }
-    snprintf((char*)&gps.grdTrack, 9, "%03u.%04u", unsigned(cog), unsigned((cog - (int)cog) * 1.0E4));
+    format_track_deg(gps.grdTrack, sizeof(gps.grdTrack), cog);
 
 
     gps.latNorth = (latitude >= 0 ? true: false);
@@ -638,13 +642,8 @@ void AP_ADSB_Sagetech_MXS::send_gps_msg()
 
     gps.gpsValid = ap_gps.status() >=  AP_GPS_FixType::FIX_2D;
 
-    uint64_t time_usec = ap_gps.epoch_from_rtc_us;
     if (ap_gps.have_epoch_from_rtc_us) {
-        const time_t time_sec = time_usec * 1E-6;
-        struct tm tmd {};
-        struct tm* tm = gmtime_r(&time_sec, &tmd);
-
-        snprintf((char*)&gps.timeOfFix, 11, "%02u%02u%06.3f", tm->tm_hour, tm->tm_min, tm->tm_sec + (time_usec % 1000000) * 1.0e-6);
+        format_time_of_day(gps.timeOfFix, sizeof(gps.timeOfFix), ap_gps.epoch_from_rtc_us);
     } else {
         strncpy(gps.timeOfFix, "      .   ", 11);
     }

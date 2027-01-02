@@ -67,7 +67,9 @@ static AP_SerialManager serial_manager;
 
 const AP_HAL::HAL& hal = AP_HAL::get_HAL();
 
+#if AP_VIDEOTX_ENABLED
 static AP_VideoTX vtx; // for set_vtx functions
+#endif  // AP_VIDEOTX_ENABLED
 
 static AP_RCProtocol *rcprot;
 
@@ -329,6 +331,8 @@ static void test_random(void)
 //Main loop where the action takes place
 #if defined(__clang_major__)
 // clang doesn't understand -Wframe-larger-than=
+#elif defined(__SANITIZE_ADDRESS__)
+// the sanitizer's redzones push the frame well past the limit
 #else
 #pragma GCC diagnostic error "-Wframe-larger-than=2000"
 #endif
