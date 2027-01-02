@@ -139,6 +139,9 @@ bool AP_Arming_Sub::arm(AP_Arming::Method method, bool do_arming_checks)
     // finally actually arm the motors
     sub.motors.armed(true);
 
+    // clear latched failsafe flags so any still-active fault re-evaluates
+    sub.failsafe_clear_on_arm();
+
 #if HAL_LOGGING_ENABLED
     // log flight mode in case it was changed while vehicle was disarmed
     AP::logger().Write_Mode((uint8_t)sub.control_mode, sub.control_mode_reason);
