@@ -223,6 +223,7 @@ SECTIONS
         lib/lib*.a:AP_NavEKF3_core.*(.text* .rodata*)
         lib/lib*.a:AP_NavEKF3_Outputs.*(.text* .rodata*)
         lib/lib*.a:AP_NavEKF3_Measurements.*(.text* .rodata*)
+        lib/lib*.a:AP_NavEKF3_CovariancePrediction.*(.text* .rodata*)
         lib/lib*.a:EKF*.*(.text* .rodata*)
          /* flash ops in RAM so that both banks can be erased */
         lib/lib*.a:flash.*(.text* .rodata*)
