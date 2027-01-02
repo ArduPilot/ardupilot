@@ -20,6 +20,7 @@
  */
 #pragma once
 
+#include <atomic>
 #include <AP_HAL/AP_HAL.h>
 #include <AP_BoardConfig/AP_BoardConfig_config.h>
 
@@ -66,11 +67,12 @@ public:
     static void erase(void);
 
     static bool storage_failed(void) {
-        return last_io_failed;
+        return failed_files.load() != 0;
     }
 
 private:
-    static bool last_io_failed;
+    // Updated by the IO thread and read by the arming checks.
+    static std::atomic<uint8_t> failed_files;
 
     struct StorageArea {
         StorageType type;
@@ -124,10 +126,7 @@ private:
     uint16_t total_size;
 
 #if AP_SDCARD_STORAGE_ENABLED
-    /*
-      support for storage regions on microSD. Only the StorageMission
-      for now
-     */
+    // Mission and fence storage can each have a microSD file.
     struct FileStorage {
         HAL_Semaphore sem;
         int fd;
@@ -140,8 +139,8 @@ private:
         // copy of the block being written to the card. Keep it after a word
         // sized member, as SDMMC writes unaligned data a sector at a time
         uint8_t write_buffer[1024];
-        // the last fsync failed
-        bool sync_failed;
+        // set by a failed write or fsync, until an fsync succeeds
+        bool io_failed;
     } *file;
 
     void flush_file(void);
