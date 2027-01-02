@@ -89,7 +89,9 @@ static uint32_t srxlFailsafeChMask;  // Tracks all active channels for use durin
 #endif
 static SrxlBindData srxlBindInfo;
 static SrxlReceiverStats srxlRx;
+#ifdef SRXL_INCLUDE_MASTER_CODE
 static uint16_t srxlTelemSuppressCount;
+#endif
 
 #ifdef SRXL_INCLUDE_FWD_PGM_CODE
 static SrxlFullID srxlFwdPgmDevice;  // Device that should accept Forward Programming connection by default
@@ -1011,8 +1013,8 @@ bool srxlParsePacket(uint8_t busIndex, uint8_t* packet, uint8_t length)
 #endif
         }
 
-        srxlTelemSuppressCount = 0;
 #ifdef SRXL_INCLUDE_MASTER_CODE
+        srxlTelemSuppressCount = 0;
         srxlSuppressInternalTelemetry(&pTelem->payload);
 #endif
         break;

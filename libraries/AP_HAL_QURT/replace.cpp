@@ -1,12 +1,14 @@
 #include <stdio.h>
 #include <stdint.h>
+#include <stdarg.h>
+#include <pthread.h>
 #include <stdlib.h>
 #include <unistd.h>
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <dirent.h>
-#include <pthread.h>
+#include <string.h>
 #include "replace.h"
 #include "interface.h"
 #include "ap_host/src/protocol.h"
@@ -28,95 +30,7 @@ extern "C" {
         //usleep(20000);
     }
 
-    /**
-       QURT doesn't have strnlen()
-    **/
-    size_t strnlen(const char *s, size_t max)
-    {
-        size_t len;
-
-        for (len = 0; len < max; len++) {
-            if (s[len] == '\0') {
-                break;
-            }
-        }
-        return len;
-    }
-
-    int vasprintf(char **ptr, const char *format, va_list ap)
-    {
-        int ret;
-        va_list ap2;
-
-        va_copy(ap2, ap);
-        ret = vsnprintf(nullptr, 0, format, ap2);
-        va_end(ap2);
-        if (ret < 0) {
-            return ret;
-        }
-
-        (*ptr) = (char *)malloc(ret+1);
-        if (!*ptr) {
-            return -1;
-        }
-
-        va_copy(ap2, ap);
-        ret = vsnprintf(*ptr, ret+1, format, ap2);
-        va_end(ap2);
-
-        return ret;
-    }
-
-    int asprintf(char **ptr, const char *format, ...)
-    {
-        va_list ap;
-        int ret;
-
-        *ptr = nullptr;
-        va_start(ap, format);
-        ret = vasprintf(ptr, format, ap);
-        va_end(ap);
-
-        return ret;
-    }
-
-    void *memmem(const void *haystack, size_t haystacklen,
-                 const void *needle, size_t needlelen)
-    {
-        if (needlelen == 0) {
-            return const_cast<void*>(haystack);
-        }
-        while (haystacklen >= needlelen) {
-            char *p = (char *)memchr(haystack, *(const char *)needle,
-                                     haystacklen-(needlelen-1));
-            if (!p) {
-                return NULL;
-            }
-            if (memcmp(p, needle, needlelen) == 0) {
-                return p;
-            }
-            haystack = p+1;
-            haystacklen -= (p - (const char *)haystack) + 1;
-        }
-        return NULL;
-    }
-
-    char *strndup(const char *s, size_t n)
-    {
-        char *ret;
-
-        n = strnlen(s, n);
-        ret = (char*)malloc(n+1);
-        if (!ret) {
-            return NULL;
-        }
-        memcpy(ret, s, n);
-        ret[n] = 0;
-
-        return ret;
-    }
-
-    int pthread_cond_init(pthread_cond_t *cond, pthread_condattr_t *attr)
+    int pthread_cond_init(pthread_cond_t *cond, const pthread_condattr_t *attr)
     {
         return 0;
     }
@@ -132,8 +46,6 @@ extern "C" {
     {
         return 0;
     }
-
-    char *__wrap_strdup(const char *s);
 }
 
 extern "C" int qurt_ardupilot_main(int argc, char* const argv[]);
@@ -242,14 +154,6 @@ int __wrap_printf(const char *fmt, ...)
     qurt_printf_to_host(buf);
 
     return 0;
-}
-
-/*
-  free() on strdup return on QURT causes a memory fault
- */
-char *__wrap_strdup(const char *s)
-{
-    return strndup(s, strlen(s));
 }
 
 /*

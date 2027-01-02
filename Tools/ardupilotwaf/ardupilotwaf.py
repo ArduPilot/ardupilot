@@ -337,7 +337,7 @@ class check_elf_symbols(Task.Task):
             'vehicle_binary', 'ALLOW_NONFLIGHT_SYMBOLS', 'SIM_ENABLED',
             'LINKFLAGS', 'DEST_OS', 'NM',
             'PICOLIBC', 'PICOLIBC_LIB', 'PICOLIBC_MAP_PATH', 'PICOLIBC_MODE', 'NEWLIB_LIBM',
-            'PICOLIBC_STDCXX',
+            'PICOLIBC_STDCXX', 'BOARD_CLASS',
             'TOOLCHAIN']
     color='CYAN'
     def keyword(self):
@@ -356,7 +356,8 @@ class check_elf_symbols(Task.Task):
         check_blacklist = (self.env.SYMBOLS_BLACKLIST and self.env.vehicle_binary and
                            not self.env.ALLOW_NONFLIGHT_SYMBOLS and not self.env.SIM_ENABLED)
         check_picolibc = self.env.PICOLIBC and self.env.TOOLCHAIN != 'emscripten'
-        if not (check_cxx or check_malloc or check_blacklist or check_picolibc):
+        check_qurt = self.env.BOARD_CLASS == 'QURT'
+        if not (check_cxx or check_malloc or check_blacklist or check_picolibc or check_qurt):
             return
 
         nmout = subprocess.check_output(self.env.NM + ['-C', elfpath], text=True)
@@ -422,6 +423,19 @@ class check_elf_symbols(Task.Task):
                 raise Errors.WafError("Picolibc archive missing from %s" % map_path)
 
         defined_functions = {name for name, kind in symbols if kind in ('T', 't')}
+        if check_qurt:
+            # A shared-object link accepts unresolved functions. Do not silently
+            # fall back to the DSP's parsers or mix its allocator with fc_heap.
+            private = {'atof', 'strtod', 'strtof', 'strtol', 'strtoul', 'memmem', 'strnlen',
+                       'strdup', 'strndup', 'asprintf', 'vasprintf', 'vfprintf'}
+            allocators = {'malloc', 'calloc', 'realloc', 'free'}
+            wrappers = {'__wrap_' + name for name in allocators}
+            unexpected = {name for name, kind in symbols
+                          if name in allocators or (name in private and kind != 't') or
+                          (name in wrappers and kind not in ('T', 't'))}
+            if unexpected:
+                raise Errors.WafError("Unexpected QuRT libc symbols in %s: %s" %
+                                      (elfpath, ', '.join(sorted(unexpected))))
         if self.env.PICOLIBC_MODE == 'sitl' and check_picolibc:
             symbol_prefix = '_' if self.env.DEST_OS == 'darwin' else ''
             parser_pairs = {
@@ -492,6 +506,9 @@ def post_link(self):
     setup tasks to run after link stage
     '''
     link_output = self.link_task.outputs[0]
+
+    if self.env.BOARD_CLASS == 'QURT':
+        self.link_task.dep_nodes.extend(self.bld.root.find_node(path) for path in self.env.QURT_LINK_INPUTS)
 
     map_path = None
     if self.env.BOARD_CLASS == 'ChibiOS':

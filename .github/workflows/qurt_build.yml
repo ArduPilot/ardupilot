@@ -25,6 +25,7 @@ on:
       - 'Tools/CPUInfo/**'
       - 'Tools/debug/**'
       - 'Tools/environment_install/**'
+      - '!Tools/environment_install/install-qurt-prereqs-ubuntu.sh'
       - 'Tools/FilterTestTool/**'
       - 'Tools/Frame_params/**'
       - 'Tools/geotag/**'
@@ -93,6 +94,7 @@ on:
       - 'Tools/CPUInfo/**'
       - 'Tools/debug/**'
       - 'Tools/environment_install/**'
+      - '!Tools/environment_install/install-qurt-prereqs-ubuntu.sh'
       - 'Tools/FilterTestTool/**'
       - 'Tools/Frame_params/**'
       - 'Tools/geotag/**'
@@ -149,16 +151,19 @@ permissions:
 
 jobs:
   build:
-    if: github.repository == 'ArduPilot/ardupilot'
-    runs-on: 'ardupilot-qurt'
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
           submodules: 'recursive'
+          persist-credentials: false
 
-      - name: Build QURT
+      - name: Build the QuRT toolchain image
+        run: Tools/environment_install/install-qurt-prereqs-ubuntu.sh --docker
+
+      - name: Build and package QuRT
         run: |
-          set -ex
+          docker run --rm -i -v "$GITHUB_WORKSPACE:/usr/local/workspace" voxl-docker-dsp-build:v0.2 bash -ex <<'EOF'
           ./waf configure --board ModalAI-VOXL2
           ./waf copter
           ./waf plane
@@ -170,6 +175,7 @@ jobs:
           libraries/AP_HAL_QURT/packaging/make_package.sh ArduCopter arducopter
           libraries/AP_HAL_QURT/packaging/make_package.sh ArduPlane arduplane
           libraries/AP_HAL_QURT/packaging/make_package.sh Rover ardurover
+          EOF
 
       - name: Archive build
         uses: actions/upload-artifact@v7

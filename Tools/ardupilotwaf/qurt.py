@@ -56,11 +56,19 @@ def configure(cfg):
         cfg.fatal("Failed to process hwdef.dat")
     hal_common.process_hwdef_results(cfg, hwdef_obj)
 
-def build(bld):
-    AARCH64_SDK_DIR = "/opt/aarch64-sdk/gcc-linaro-7.5.0-2019.12-x86_64_aarch64-linux-gnu"
-    AARCH64_CC = AARCH64_SDK_DIR + "/bin/aarch64-linux-gnu-gcc"
-    AARCH64_CXX = AARCH64_SDK_DIR + "/bin/aarch64-linux-gnu-g++"
+    # VOXL2 runs glibc 2.27. A current distro compiler linked against a
+    # newer glibc produces a host executable that won't start on the board.
+    prefix = os.environ.get('QURT_AARCH64_PREFIX', '~/.local/opt/qurt-aarch64/bin/aarch64-linux-')
+    env.QURT_AARCH64_PREFIX = os.path.expanduser(prefix)
+    for tool in ('gcc', 'g++'):
+        compiler = env.QURT_AARCH64_PREFIX + tool
+        if not os.access(compiler, os.X_OK):
+            cfg.fatal(f"Missing AArch64 compiler {compiler}. See libraries/AP_HAL_QURT/README.md")
 
+
+def build(bld):
+    AARCH64_CC = bld.env.QURT_AARCH64_PREFIX + "gcc"
+    AARCH64_CXX = bld.env.QURT_AARCH64_PREFIX + "g++"
     STUB_C = bld.srcnode.make_node('libraries/AP_HAL_QURT/ap_host/libslpi-link-api/src/slpi_link_stub.c')
     STUB_INC = bld.srcnode.make_node('libraries/AP_HAL_QURT/ap_host/libslpi-link-api/inc')
     STUB_SO = bld.bldnode.find_or_declare('slpi_link_stub.so')
@@ -79,7 +87,8 @@ def build(bld):
 
     bld(
         # build ap_host
-        source=[STUB_SO, MAIN_CPP, UART_CPP],
+        source=[STUB_SO, MAIN_CPP, IFADDR_CPP, UART_CPP] +
+               bld.srcnode.ant_glob('libraries/AP_HAL_QURT/ap_host/src/*.h') + STUB_INC.ant_glob('*.h'),
         rule="%s -I%s %s %s %s %s -lpthread -o %s" % (AARCH64_CXX, STUB_INC.abspath(),
                                           MAIN_CPP.abspath(), IFADDR_CPP.abspath(), UART_CPP.abspath(), STUB_SO.abspath(), AP_HOST.abspath()),
         target=[AP_HOST],
