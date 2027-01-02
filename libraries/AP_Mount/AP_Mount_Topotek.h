@@ -284,6 +284,7 @@ private:
     Vector3f _current_angle_rad;                                // current angles in radians received from gimbal (x=roll, y=pitch, z=yaw)
     uint32_t _last_current_angle_ms;                            // system time (in milliseconds) that angle information received from the gimbal
     uint32_t _last_req_current_info_ms;                         // system time that this driver last requested current gimbal infomation
+    uint32_t _last_measure_dist_ms;                             // system time (in milliseconds) that a rangefinder distance was received
     uint8_t _last_req_step;                                     // 10hz request loop step (different requests are sent at various steps)
     uint8_t _stop_order_count;                                  // number of stop commands sent since target rates became zero
     float _measure_dist_m = -1.0f;                              // latest rangefinder distance (in meters)
