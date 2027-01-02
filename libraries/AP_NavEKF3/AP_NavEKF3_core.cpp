@@ -288,6 +288,7 @@ void NavEKF3_core::InitialiseVariables()
     gpsPosAccuracy = 0.0f;
     gpsHgtAccuracy = 0.0f;
     baroHgtOffset = 0.0f;
+    baroHgtOffsetNeedsInit = false;
     rngOnGnd = 0.05f;
 #if EK3_FEATURE_OPTFLOW_AGL_KF
     aglKf.InitialiseVariables(rngOnGnd);
@@ -357,6 +358,7 @@ void NavEKF3_core::InitialiseVariables()
     terrainHgtStable = true;
     ekfOriginHgtVar = 0.0f;
     ekfGpsRefHgt = 0.0;
+    resetDatumPosD = 0;
     velOffsetNED.zero();
     posOffsetNED.zero();
     ZERO_FARRAY(velPosObs);

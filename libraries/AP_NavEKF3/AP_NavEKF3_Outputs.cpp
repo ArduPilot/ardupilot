@@ -259,6 +259,17 @@ bool NavEKF3_core::getPosD_local(postype_t &posD) const
 
 }
 
+// return the D position of the datum our local heights are measured from, relative to the public origin (m).
+// Resetting the height datum moves the local one and leaves the public origin where it was
+ftype NavEKF3_core::localDatumPosD(void) const
+{
+    Location local_origin;
+    if (!getOriginLLH(local_origin)) {
+        return 0;
+    }
+    return (public_origin.alt - local_origin.alt) * 0.01;
+}
+
 // Write the last calculated D position of the body frame origin relative to the public origin
 // Return true if the estimate is valid
 bool NavEKF3_core::getPosD(postype_t &posD) const
@@ -266,10 +277,7 @@ bool NavEKF3_core::getPosD(postype_t &posD) const
     bool ret = getPosD_local(posD);
 
     // adjust posD for difference between our origin and the public_origin
-    Location local_origin;
-    if (getOriginLLH(local_origin)) {
-        posD += (public_origin.alt - local_origin.alt) * 0.01;
-    }
+    posD += localDatumPosD();
 
     return ret;
 }
@@ -335,7 +343,9 @@ bool NavEKF3_core::getLLH(Location &loc) const
                 loc.lng = EKF_origin.lng;
                 loc.offset(lastKnownPositionNE.x + posOffsetNED.x,
                            lastKnownPositionNE.y + posOffsetNED.y);
-                loc.alt = EKF_origin.alt - lastKnownPositionD*100.0;
+                // the reference height, not EKF_origin.alt, for the same
+                // reason as the estimate above: the datum reset moves them apart
+                loc.alt = origin.alt - lastKnownPositionD*100.0;
                 return false;
             }
         }
