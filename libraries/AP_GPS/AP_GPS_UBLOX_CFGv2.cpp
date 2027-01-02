@@ -1052,7 +1052,7 @@ bool AP_GPS_UBLOX_CFGv2::_init_common_cfg_list(bool check_only, uint32_t key_to_
     }
 
     // Runtime-value entries
-    PUSH_RUNTIME(CFG_RATE_MEAS, ubx_backend.params.rate_ms)
+    PUSH_RUNTIME(CFG_RATE_MEAS, ubx_backend.gps.get_rate_ms(ubx_backend.state.instance))
     PUSH_RUNTIME(CFG_NAVSPG_DYNMODEL, ubx_backend.gps._navfilter)
 
     if (ubx_backend.gps._min_elevation != -100) {

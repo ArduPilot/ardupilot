@@ -611,11 +611,6 @@ const AP_Param::Info Sub::var_info[] = {
     // @Path: ../libraries/AP_Baro/AP_Baro.cpp
     GOBJECT(barometer, "BARO", AP_Baro),
 
-    // GPS driver
-    // @Group: GPS
-    // @Path: ../libraries/AP_GPS/AP_GPS.cpp
-    GOBJECT(gps, "GPS", AP_GPS),
-
     // Leak detector
     // @Group: LEAK
     // @Path: ../libraries/AP_LeakDetector/AP_LeakDetector.cpp
@@ -718,6 +713,7 @@ const AP_Param::Info Sub::var_info[] = {
     // @Group:
     // @Path: ../libraries/AP_Vehicle/AP_Vehicle.cpp
     PARAM_VEHICLE_INFO,
+    PARAM_VEHICLE_OBJECTS
 
 #if HAL_GCS_ENABLED
     // @Group: MAV

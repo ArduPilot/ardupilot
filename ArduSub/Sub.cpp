@@ -106,7 +106,6 @@ const AP_Scheduler::Task Sub::scheduler_tasks[] = {
 #if AP_SUB_RC_ENABLED
     SCHED_TASK(rc_loop,              50,    130,  3),
 #endif
-    SCHED_TASK_CLASS(AP_GPS, &sub.gps, update, 50, 200,   6),
 #if AP_OPTICALFLOW_ENABLED
     SCHED_TASK_CLASS(AP_OpticalFlow,          &sub.optflow,             update,         200, 160,   9),
 #endif
