@@ -4,6 +4,15 @@
 #include <GCS_MAVLink/GCS_config.h>
 #include <AP_RangeFinder/AP_RangeFinder_config.h>
 
+// Opt in per board: the ST firmware alone takes about 84 KiB.
+#ifndef AP_PROXIMITY_VL53L7CX_ENABLED
+#define AP_PROXIMITY_VL53L7CX_ENABLED 0
+#endif
+
+#ifndef AP_PROXIMITY_VL53L7CX_BUS
+#define AP_PROXIMITY_VL53L7CX_BUS 0
+#endif
+
 #ifndef HAL_PROXIMITY_ENABLED
 #define HAL_PROXIMITY_ENABLED HAL_PROGRAM_SIZE_LIMIT_KB > 1024
 #endif

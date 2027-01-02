@@ -212,9 +212,12 @@ PROXIMITY_DEVICES = {
     'rplidar-a2-proximity',
     'teraranger-tower-evo-proximity',
     'teraranger-tower-proximity',
+    'vl53l7cx-proximity',
 }
 PROXIMITY_SENSOR_IDS = {
     'cygbot-d1-proximity': {10, 11, 17},
+    # 60 degree field of view: forward sector plus both neighbours.
+    'vl53l7cx-proximity': {10, 11, 17},
 }
 GPS_DEVICES = {
     'erb-gps': 'ERB',
