@@ -888,6 +888,12 @@ public:
 
     float get_VTOL_return_radius() const;
 
+    // height to climb in VTOL flight before returning from dist_m away
+    float get_VTOL_return_climb_m(float dist_m) const;
+
+    // true once any climb is done and next_WP_loc is the destination
+    bool returning() const { return submode == SubMode::RTL; }
+
 protected:
 
     bool _enter() override;
@@ -899,6 +905,8 @@ private:
         climb,
         RTL,
     } submode;
+
+    bool use_terrain_for_climb() const;
 
     // current height above the QRTL destination altitude, in the same
     // frame (terrain-relative if QRTL is terrain following, else absolute)
