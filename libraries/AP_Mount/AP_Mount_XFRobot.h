@@ -134,6 +134,15 @@ private:
         return NATIVE_ANGLES_ONLY;
     };
 
+    // Convert body-relative RC angles to earth-frame targets for ANGLE_CONTROL.
+    // A held target already includes vehicle lean, so only adjust fresh RC input.
+    bool apply_bf_roll_pitch_adjustments_in_rc_targeting() const override
+    {
+        return get_mode() == Mode::RC_TARGETING &&
+               mnt_target.target_type == MountTargetType::ANGLE &&
+               !rc().in_rc_failsafe() && rc().has_valid_input();
+    }
+
     // send_target_angles
     void send_target_angles(const MountAngleTarget& angle_target_rad) override;
 
