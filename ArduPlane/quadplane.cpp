@@ -2845,9 +2845,6 @@ void QuadPlane::vtol_position_controller(void)
             }
         }
         if (plane.control_mode == &plane.mode_guided || vtol_loiter_auto) {
-            // FIXME: we have updated current_loc without updating the
-            // health flag.  And why are we doing this here?!
-            UNUSED_RESULT(plane.ahrs.get_location(plane.current_loc));
             float target_altitude_m;
             if (!plane.next_WP_loc.get_alt_m(Location::AltFrame::ABOVE_ORIGIN,target_altitude_m)) {
                 break;
