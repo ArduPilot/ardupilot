@@ -1939,6 +1939,9 @@ private:
     bool nextmode_attempted;
     uint32_t free_fall_start_ms;    // system time free fall was detected
     float free_fall_start_vel_u_ms;     // vertical velocity when free fall was detected
+    float target_pos_u_m;            // target altitude for height stabilisation
+    float target_reset_u_m;          // position controller's EKF reset shift when target_pos_u_m was last aligned with it
+    bool target_below;               // true if the height stabilisation target is below the starting height (drop), latched when height stabilisation starts
 };
 
 #if MODE_TURTLE_ENABLED

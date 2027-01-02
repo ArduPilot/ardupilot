@@ -1758,6 +1758,7 @@ void AC_PosControl::D_handle_ekf_reset()
             // Reset U controller desired position and velocity to preserve actual position control during Loiter, PosHold, etc.
             _pos_desired_ned_m.z += delta_pos_estimate_d_m;
             _vel_desired_ned_ms.z += delta_vel_estimate_d_ms;
+            _pos_desired_reset_d_m += delta_pos_estimate_d_m;
             break;
         case EKFResetMethod::MoveVehicle:
             // Move the change in estimate into the offsest to move the aircraft to our new estimate smoothly during Auto, Guided, etc.
