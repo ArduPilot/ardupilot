@@ -19,6 +19,12 @@ uint16_t millis16();
 uint64_t micros64();
 uint64_t millis64();
 
+#if AP_CLOCK_DRIFT_CORRECTION_ENABLED
+// Only clock observers use raw time. All normal timestamps stay in HAL time.
+uint64_t micros64_raw();
+void set_clock_drift(int32_t ppm);
+#endif
+
 // only defined and used on SITL, but declared here for historical reasons
 void dump_stack_trace();
 void dump_core_file();

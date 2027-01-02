@@ -300,6 +300,13 @@ void Scheduler::_run_io_procs()
  */
 void Scheduler::stop_clock(uint64_t time_usec)
 {
+    if (_sitlState->_sitl != nullptr) {
+        time_usec = _sitlState->_sitl->drifted_time_us(time_usec);
+    }
+#if AP_CLOCK_DRIFT_CORRECTION_ENABLED
+    _raw_clock_usec = time_usec;
+    time_usec = clock_drift_time(&_clock, time_usec);
+#endif
     _stopped_clock_usec = time_usec;
     if (_sitlState->_sitl != nullptr && time_usec - _last_io_run > 10000) {
         _last_io_run = time_usec;

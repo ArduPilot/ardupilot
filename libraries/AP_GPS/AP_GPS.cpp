@@ -289,6 +289,41 @@ AP_GPS::AP_GPS()
     _singleton = this;
 }
 
+#if AP_CLOCK_DRIFT_CORRECTION_ENABLED
+void AP_GPS::update_clock(const GPS_State &s)
+{
+    if (AP_BoardConfig::clock_drift_fixed() || s.status < AP_GPS_FixType::FIX_3D || s.time_week == 0 ||
+        s.clock_sample_us == 0 || s.clock_sample_tow_ms != s.time_week_ms) {
+        return;
+    }
+    // Remove the polling delay using the original UART/CAN timestamp. Only
+    // this short interval is in disciplined time, never the fitting baseline.
+    const uint64_t age_us = AP_HAL::micros64() - s.clock_sample_us;
+    if (age_us > 100000) {
+        return;
+    }
+    const uint32_t raw_us = AP_HAL::micros64_raw() - clock_observer.raw_age_us(age_us);
+    int32_t ppm;
+    if (clock_observer.update(s.time_week_ms, raw_us, ppm)) {
+        AP_HAL::set_clock_drift(ppm);
+#if HAL_LOGGING_ENABLED
+        if (should_log()) {
+            // @LoggerMessage: GCLK
+            // @Description: Change in controller oscillator error estimated from GPS1
+            // @Field: TimeUS: Time since system startup
+            // @Field: RawUS: Uncorrected controller time since startup
+            // @Field: PPM: Applied oscillator error in parts per million, positive for a fast clock
+            AP::logger().Write("GCLK", "TimeUS,RawUS,PPM", "ss-", "FF-", "QQi",
+                               AP_HAL::micros64(), AP_HAL::micros64_raw(), ppm);
+        }
+#endif
+    }
+    if (clock_observer.stable_estimate(ppm)) {
+        AP_BoardConfig::save_clock_drift(ppm);
+    }
+}
+#endif
+
 // return true if a specific type of GPS uses a UART
 bool AP_GPS::needs_uart(GPS_Type type) const
 {
@@ -311,6 +346,9 @@ bool AP_GPS::needs_uart(GPS_Type type) const
 /// Startup initialisation.
 void AP_GPS::init()
 {
+#if AP_CLOCK_DRIFT_CORRECTION_ENABLED
+    clock_observer.init(AP_BoardConfig::boot_clock_drift());
+#endif
     // set the default for the first GPS according to define:
     params[0].type.set_default(HAL_GPS1_TYPE_DEFAULT);
 
@@ -931,6 +969,12 @@ void AP_GPS::update_instance(uint8_t instance)
             new_data_or_timeout = true;
         }
     } else {
+#if AP_CLOCK_DRIFT_CORRECTION_ENABLED
+        // Stick to one physical receiver across navigation primary changes.
+        if (instance == 0 && !_force_disable_gps) {
+            update_clock(state[instance]);
+        }
+#endif
         if (state[instance].corrected_timestamp_updated) {
             // set the timestamp for this messages based on
             // set_uart_timestamp() or per specific transport in backend

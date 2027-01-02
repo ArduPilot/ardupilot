@@ -172,7 +172,18 @@ public:
         SKIP_BOARD_VALIDATION = (1<<7),
         DISABLE_ARMING_GPIO = (1<<8),
         IO_SAFETY_PINS_AS_PROFILED = (1<<9),
+#if AP_CLOCK_DRIFT_CORRECTION_ENABLED
+        AUTO_SAVE_CLOCK_DRIFT = (1<<10),
+#endif
     };
+
+#if AP_CLOCK_DRIFT_CORRECTION_ENABLED
+    // AP_Periph supplies the same settings from its own parameter table.
+    static void init_clock_drift(AP_Int32 &drift, const AP_UInt32 &options);
+    static int32_t boot_clock_drift();
+    static bool clock_drift_fixed();
+    static void save_clock_drift(int32_t ppm);
+#endif
 
     //return true if arming gpio output is disabled
     static bool arming_gpio_disabled(void) {
@@ -346,6 +357,9 @@ private:
     AP_UInt16 _boot_delay_ms;
 
     AP_UInt32 _options;
+#if AP_CLOCK_DRIFT_CORRECTION_ENABLED
+    AP_Int32 _clock_drift;
+#endif
 
     AP_UInt8 _alt_config;
 };

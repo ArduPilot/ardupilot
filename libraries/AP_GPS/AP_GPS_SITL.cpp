@@ -33,7 +33,7 @@ extern const AP_HAL::HAL& hal;
  */
 static void simulation_timeval(struct timeval *tv)
 {
-    uint64_t now = AP_HAL::micros64();
+    uint64_t now = AP::sitl()->simulation_time_us();
     static uint64_t first_usec;
     static struct timeval first_tv;
     if (first_usec == 0) {
@@ -60,7 +60,7 @@ static void gps_time(uint16_t *time_week, uint32_t *time_week_ms)
 
 bool AP_GPS_SITL::read(void)
 {
-    const uint32_t now = AP_HAL::millis();
+    const uint32_t now = AP::sitl()->simulation_time_ms();
     if (now - last_update_ms < 200) {
         return false;
     }
@@ -112,7 +112,7 @@ bool AP_GPS_SITL::read(void)
     // state.vertical_accuracy = pkt.vertical_pos_accuracy;
     // state.speed_accuracy = pkt.horizontal_vel_accuracy;
 
-    state.last_gps_time_ms = now;
+    state.last_gps_time_ms = AP_HAL::millis();
 
     return true;
 }

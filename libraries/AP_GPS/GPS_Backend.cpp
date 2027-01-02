@@ -243,12 +243,24 @@ void AP_GPS_Backend::check_new_itow(uint32_t itow, uint32_t msg_length)
 
         // get the time the packet arrived on the UART
         uint64_t uart_us;
+#if AP_CLOCK_DRIFT_CORRECTION_ENABLED
+        // PPS can be intermittent. Keep the oscillator fit on UART arrivals
+        // even when the navigation timestamp below uses a PPS edge.
+        if (port != nullptr) {
+            state.clock_sample_us = port->receive_time_constraint_us(msg_length);
+            state.clock_sample_tow_ms = itow;
+        }
+#endif
         if (_last_pps_time_us != 0 && (state.status >= AP_GPS_FixType::FIX_2D)) {
             // pps is only reliable when we have some sort of GPS fix
             uart_us = _last_pps_time_us;
             _last_pps_time_us = 0;
         } else if (port) {
+#if AP_CLOCK_DRIFT_CORRECTION_ENABLED
+            uart_us = state.clock_sample_us;
+#else
             uart_us = port->receive_time_constraint_us(msg_length);
+#endif
         } else {
             uart_us = AP_HAL::micros64();
         }

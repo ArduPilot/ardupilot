@@ -757,6 +757,53 @@ on the selected core. For example:
 Tools/renode/run.py CubeOrange --cpusel 6
 ```
 
+Use `--clock-drift PPM` to vary the external oscillator by up to ±100000
+parts per million. Positive values make HSE-derived clocks run fast.
+Both `launch.py` and `run.py` accept the option. It affects the main MCU's
+RCC-derived timers and peripherals, including UART clocks. Renode virtual
+time, the simulated GPS and a separate IOMCU remain independent. For example,
+to simulate a board gaining 2.5 ms per second, run
+
+```sh
+Tools/renode/run.py MatekH743-bdshot --clock-drift 2500 --device '{"port":"SERIAL3","device":"ublox-gps"}'
+```
+
+To test the optional HAL correction, configure the firmware with
+`./waf configure --board Pixhawk6X --enable-Clock-Drift-Correction`, build
+with `./waf copter`, then use the command above with `Pixhawk6X`. Correction
+defaults to off. SITL uses the same build option and the signed
+`SIM_CLOCK_DRIFT` parameter for injection.
+
+The observer needs a 3D fix on GPS1 and a time of week paired with a UART
+arrival (for example, u-blox) or a DroneCAN Fix2 arrival with GNSS UTC.
+After about 40 seconds of consistent observations it can adjust the clock
+rate by up to 10000 ppm in either direction. It retains the last rate
+through GPS outages. With GPS logging enabled, `GCLK` records each rate
+change. Check the slope of `GPS.TimeUS` against `GPS.GMS` before and after
+acquisition. The offset accumulated before acquisition remains in place.
+
+With correction compiled in, `BRD_CLOCK_DRIFT` sets the initial oscillator
+error at boot in signed ppm (−10000 to +10000). It works in SITL and on
+AP_Periph too. For a board measured at +2538 ppm, set it to `2538` and
+reboot. Use the settled `GCLK.PPM` or calculate the error from an
+uncorrected log as `1000000 * (board_elapsed / GPS_elapsed - 1)`, with both
+intervals in seconds. This calibration is specific to the board.
+
+- With `BRD_OPTIONS` bit 10 clear, a nonzero value fixes the rate. Zero
+  allows GPS to correct the running clock without saving.
+- Set bit 10 (1024), preserving the other bits, to refine the starting rate
+  and save a stable estimate while disarmed. The observer needs about two
+  minutes of continuous data and saves at most once per boot. Changes below
+  50 ppm are ignored for storage unless returning to zero. Automatic
+  correction can clear a saved calibration when the observed error falls
+  below 50 ppm in magnitude.
+
+Check the initial value in the log's `PARM` records. `GCLK` reports subsequent
+GPS adjustments. Values outside the specified range are ignored at startup
+and prevent automatic saving until a valid value is set and the board reboots.
+On AP_Periph only bit 10 of `BRD_OPTIONS` is used. A node assumes it is
+disarmed until it receives DroneCAN ArmingStatus.
+
 Use `--num-imus N` to limit sensor emulation to the first N distinct IMUs in
 the board's hwdef. Barometers and other sensors are unaffected. This is useful
 for reducing the peripheral workload on boards with several redundant IMUs:

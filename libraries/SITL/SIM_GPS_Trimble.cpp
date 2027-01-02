@@ -16,7 +16,7 @@ void GPS_Trimble::publish(const GPS_Data *d)
 {
     // This logic is to populate output buffer only with enabled channels.
     // It also only sends each channel at the configured rate.
-    const uint64_t now = AP_HAL::millis();
+    const uint64_t now = _sitl->simulation_time_ms();
     uint8_t buf[MAX_PAYLOAD_SIZE] = {};
     uint8_t payload_sz = 0;
     uint8_t offset = 0;

@@ -387,7 +387,7 @@ const AP_Param::GroupInfo AP_BoardConfig::var_info[] = {
     // @Param: OPTIONS
     // @DisplayName: Board options
     // @Description: Board specific option flags
-    // @Bitmask: 0:Enable hardware watchdog, 1:Disable MAVftp, 2:Enable set of internal parameters, 3:Enable Debug Pins, 4:Unlock flash on reboot, 5:Write protect firmware flash on reboot, 6:Write protect bootloader flash on reboot, 7:Skip board validation, 8:Disable board arming gpio output change on arm/disarm, 9:Use safety pins as profiled
+    // @Bitmask: 0:Enable hardware watchdog, 1:Disable MAVftp, 2:Enable set of internal parameters, 3:Enable Debug Pins, 4:Unlock flash on reboot, 5:Write protect firmware flash on reboot, 6:Write protect bootloader flash on reboot, 7:Skip board validation, 8:Disable board arming gpio output change on arm/disarm, 9:Use safety pins as profiled, 10:Automatically save GPS clock drift when clock correction is compiled in
     // @User: Advanced
     AP_GROUPINFO("OPTIONS", 19, AP_BoardConfig, _options, HAL_BRD_OPTIONS_DEFAULT),
 
@@ -491,11 +491,69 @@ const AP_Param::GroupInfo AP_BoardConfig::var_info[] = {
     AP_GROUPINFO("IDLE_STATS", 33, AP_BoardConfig, state.idle_stats, 0),
 #endif
 
+#if AP_CLOCK_DRIFT_CORRECTION_ENABLED
+    // @Param: CLOCK_DRIFT
+    // @DisplayName: Board clock drift (ppm)
+    // @Description: Oscillator error in parts per million. Enter a positive value for a fast clock. Applied at boot. With BRD_OPTIONS bit 10 clear, a nonzero value is fixed and zero allows GPS correction without saving. With bit 10 set, GPS can refine and save the calibration while disarmed. Automatic correction can clear estimates below 50 ppm.
+    // @Range: -10000 10000
+    // @Increment: 1
+    // @Calibration: 1
+    // @RebootRequired: True
+    // @User: Advanced
+    AP_GROUPINFO("CLOCK_DRIFT", 34, AP_BoardConfig, _clock_drift, 0),
+#endif
+
     AP_GROUPEND
 };
 
+#if AP_CLOCK_DRIFT_CORRECTION_ENABLED
+static struct {
+    AP_Int32 *param;
+    const AP_UInt32 *options;
+    int32_t boot_ppm;
+    bool saved;
+} clock_settings;
+
+void AP_BoardConfig::init_clock_drift(AP_Int32 &drift, const AP_UInt32 &options)
+{
+    const int32_t ppm = drift.get();
+    if (ppm < -10000 || ppm > 10000) {
+        // Ignore an invalid calibration, leaving GPS free to correct the clock.
+        return;
+    }
+    clock_settings = {&drift, &options, ppm, false};
+    AP_HAL::set_clock_drift(ppm);
+}
+
+int32_t AP_BoardConfig::boot_clock_drift()
+{
+    return clock_settings.boot_ppm;
+}
+
+bool AP_BoardConfig::clock_drift_fixed()
+{
+    return clock_settings.boot_ppm != 0 && (*clock_settings.options & AUTO_SAVE_CLOCK_DRIFT) == 0;
+}
+
+void AP_BoardConfig::save_clock_drift(int32_t ppm)
+{
+    // Limit storage writes and leave any pending manual edit intact.
+    if (clock_settings.param == nullptr || clock_settings.saved ||
+        (*clock_settings.options & AUTO_SAVE_CLOCK_DRIFT) == 0 ||
+        hal.util->get_soft_armed() || clock_settings.param->get() != clock_settings.boot_ppm ||
+        (ppm != 0 && abs(ppm - clock_settings.boot_ppm) < 50) || ppm == clock_settings.boot_ppm) {
+        return;
+    }
+    clock_settings.param->set_and_save_ifchanged(ppm);
+    clock_settings.saved = true;
+}
+#endif // AP_CLOCK_DRIFT_CORRECTION_ENABLED
+
 void AP_BoardConfig::init()
 {
+#if AP_CLOCK_DRIFT_CORRECTION_ENABLED
+    init_clock_drift(_clock_drift, _options);
+#endif
     board_setup();
 
 #if AP_RTC_ENABLED

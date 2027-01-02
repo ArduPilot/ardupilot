@@ -107,7 +107,12 @@ bool BinarySemaphore::wait(uint32_t timeout_us)
     // any amount of time even on systems with a 16 bit timer
     while (timeout_us > 0) {
         const uint32_t us = MIN(timeout_us, 60000U);
-        if (chBSemWaitTimeout(sem, TIME_US2I(us)) == MSG_OK) {
+#if AP_CLOCK_DRIFT_CORRECTION_ENABLED
+        const uint32_t wait_us = raw_delay_us(us);
+#else
+        const uint32_t wait_us = us;
+#endif
+        if (chBSemWaitTimeout(sem, TIME_US2I(wait_us)) == MSG_OK) {
             return true;
         }
         timeout_us -= us;

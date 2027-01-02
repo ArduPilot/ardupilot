@@ -25,6 +25,9 @@
 #include <AP_Common/Location.h>
 #include <AP_Param/AP_Param.h>
 #include "GPS_detect_state.h"
+#if AP_CLOCK_DRIFT_CORRECTION_ENABLED
+#include "AP_GPS_Clock.h"
+#endif
 #include <AP_Math/AP_Math.h>
 #include <AP_MSP/msp.h>
 #include <AP_ExternalAHRS/AP_ExternalAHRS.h>
@@ -224,6 +227,10 @@ public:
         bool announced_detection;           ///< true once we have announced GPS has been seen to the user
         uint64_t last_corrected_gps_time_us;///< the system time we got the last corrected GPS timestamp, microseconds
         bool corrected_timestamp_updated;  ///< true if the corrected timestamp has been updated
+#if AP_CLOCK_DRIFT_CORRECTION_ENABLED
+        uint64_t clock_sample_us;          ///< local arrival before jitter correction
+        uint32_t clock_sample_tow_ms;
+#endif
         uint32_t lagged_sample_count;       ///< number of samples with 50ms more lag than expected
 
         // all the following fields must only all be filled by RTK capable backend drivers
@@ -661,6 +668,10 @@ protected:
 
 private:
     static AP_GPS *_singleton;
+#if AP_CLOCK_DRIFT_CORRECTION_ENABLED
+    AP_GPS_Clock clock_observer;
+    void update_clock(const GPS_State &s);
+#endif
     HAL_Semaphore rsem;
 
     // returns the desired gps update rate in milliseconds

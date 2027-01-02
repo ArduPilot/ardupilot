@@ -339,6 +339,15 @@ void AP_GPS_DroneCAN::handle_fix2_msg(const uavcan_equipment_gnss_Fix2& msg, uin
                 uint64_t gps_ms = epoch_ms - UNIX_OFFSET_MSEC;
                 interim_state.time_week = (uint16_t)(gps_ms / AP_MSEC_PER_WEEK);
                 interim_state.time_week_ms = (uint32_t)(gps_ms - (interim_state.time_week) * AP_MSEC_PER_WEEK);
+#if AP_CLOCK_DRIFT_CORRECTION_ENABLED
+                if (msg.status == UAVCAN_EQUIPMENT_GNSS_FIX2_STATUS_3D_FIX) {
+                    // Whole-second fixes can take over 50 ms longer to publish.
+                    // Remove that delay before the observer checks for clock jumps.
+                    interim_state.clock_sample_us = fix2_timing.sample_us(timestamp_usec + NATIVE_TIME_OFFSET,
+                                                                         msg.timestamp.usec, msg.gnss_timestamp.usec);
+                    interim_state.clock_sample_tow_ms = interim_state.time_week_ms;
+                }
+#endif
             }
         }
 

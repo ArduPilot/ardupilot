@@ -19,3 +19,9 @@
  */
 
 #include "HAL_ChibiOS_Class.h"
+
+#if AP_CLOCK_DRIFT_CORRECTION_ENABLED
+namespace ChibiOS {
+uint32_t raw_delay_us(uint16_t usec);
+}
+#endif

@@ -844,6 +844,8 @@ class Launcher:
             '--uart-port', str(self.args.uart_port),
             '--no-device-sidecars',
         ]
+        if getattr(self.args, 'clock_drift', 0):
+            command += ['--clock-drift', str(self.args.clock_drift)]
         if self.uds:
             command.append('--uds')
         if self.args.renode:
@@ -1531,6 +1533,8 @@ def main():
     parser.add_argument('--state-dir', help='persistent state directory passed to run.py')
     parser.add_argument('--monitor-port', type=int, default=12390)
     parser.add_argument('--uart-port', type=int, default=5762)
+    parser.add_argument('--clock-drift', type=int, default=0, metavar='PPM',
+                        help='external oscillator error in ppm passed to run.py')
     parser.add_argument('--usbip-port', type=int, default=3240)
     parser.add_argument('--physics-binary',
                         help='standalone renode-physics executable')

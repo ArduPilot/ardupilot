@@ -833,6 +833,8 @@ def main():
     parser.add_argument('--cpusel', type=int, metavar='N',
                         help='pin only Renode\'s emulated MCU CPU thread to '
                              'host CPU N')
+    parser.add_argument('--clock-drift', type=int, default=0, metavar='PPM',
+                        help='external oscillator error in ppm (positive runs fast)')
     parser.add_argument('--num-imus', type=int, metavar='N',
                         help='emulate at most the first N IMUs from the hwdef')
     parser.add_argument('--imu', dest='imu_names', action='append', metavar='NAME',
@@ -1065,7 +1067,8 @@ def main():
             num_imus=args.num_imus, imu_names=args.imu_names,
             real_iomcu=args.real_iomcu,
             attachments=attachments, uds=args.uds,
-            esc_signal_port=args.esc_signal_port, esc_sim=args.esc_sim)
+            esc_signal_port=args.esc_signal_port, esc_sim=args.esc_sim,
+            clock_drift=args.clock_drift)
     except (OSError, ValueError) as error:
         sys.exit('failed to generate Renode board: %s' % error)
     if args.hold_bootloader and generated['family'] not in ('h743', 'h757'):

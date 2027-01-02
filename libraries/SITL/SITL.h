@@ -282,6 +282,13 @@ public:
     AP_Float buoyancy; // submarine buoyancy in Newtons
     AP_Int16 loop_rate_hz;
     AP_Int16 loop_time_jitter_us;
+#if CONFIG_HAL_BOARD == HAL_BOARD_SITL
+    AP_Int32 clock_drift;
+    // Called only by Scheduler::stop_clock(), once per simulation time step.
+    uint64_t drifted_time_us(uint64_t time_us);
+#endif
+    uint64_t simulation_time_us() const;
+    uint32_t simulation_time_ms() const { return simulation_time_us() / 1000U; }
     AP_Int32 on_hardware_output_enable_mask;  // mask of output channels passed through to actual hardware
     AP_Int16 on_hardware_relay_enable_mask;   // mask of relays passed through to actual hardware
 
@@ -706,6 +713,13 @@ public:
      */
     bool set_pose(uint8_t instance, const Location &loc, const Quaternion &quat,
                   const Vector3f &velocity_ef, const Vector3f &gyro_rads);
+
+#if CONFIG_HAL_BOARD == HAL_BOARD_SITL
+private:
+    uint64_t _simulation_time_us;
+    int64_t _clock_offset_us;
+    int32_t _clock_remainder;
+#endif
 };
 
 } // namespace SITL

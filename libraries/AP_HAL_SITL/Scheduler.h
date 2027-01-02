@@ -3,6 +3,9 @@
 #include <AP_HAL/AP_HAL.h>
 #if CONFIG_HAL_BOARD == HAL_BOARD_SITL
 #include "AP_HAL_SITL_Namespace.h"
+#if AP_CLOCK_DRIFT_CORRECTION_ENABLED
+#include <AP_HAL/utility/clock_drift.h>
+#endif
 #include <sys/time.h>
 #include <pthread.h>
 
@@ -48,6 +51,13 @@ public:
     }
 
     uint64_t stopped_clock_usec() const { return _stopped_clock_usec; }
+
+#if AP_CLOCK_DRIFT_CORRECTION_ENABLED
+    uint64_t raw_clock_usec() const { return _raw_clock_usec; }
+    void set_clock_drift(int32_t ppm) {
+        clock_drift_set_rate(&_clock, _raw_clock_usec, clock_drift_rate(ppm));
+    }
+#endif
 
     static void _run_io_procs();
     static bool _should_exit;
@@ -96,6 +106,10 @@ private:
     
     bool _initialized;
     uint64_t _stopped_clock_usec;
+#if AP_CLOCK_DRIFT_CORRECTION_ENABLED
+    uint64_t _raw_clock_usec;
+    struct clock_drift _clock;
+#endif
     uint64_t _last_io_run;
     pthread_t _main_ctx;
 

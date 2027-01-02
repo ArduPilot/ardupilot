@@ -23,6 +23,9 @@
 #include <AP_HAL/AP_HAL.h>
 #include <AP_HAL/AP_HAL_Boards.h>
 #include "AP_Periph.h"
+#if AP_CLOCK_DRIFT_CORRECTION_ENABLED
+#include <AP_BoardConfig/AP_BoardConfig.h>
+#endif
 #include <stdio.h>
 
 #if CONFIG_HAL_BOARD == HAL_BOARD_CHIBIOS
@@ -102,6 +105,9 @@ void AP_Periph_FW::init()
     hal.serial(3)->begin(115200, 128, 256);
 
     load_parameters();
+#if AP_CLOCK_DRIFT_CORRECTION_ENABLED
+    AP_BoardConfig::init_clock_drift(g.brd_clock_drift, g.brd_options);
+#endif
 
     stm32_watchdog_pat();
 

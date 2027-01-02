@@ -16,6 +16,8 @@
  */
 #include <AP_gtest.h>
 
+#include <AP_GPS/AP_GPS_Clock.h>
+#include <AP_GPS/AP_GPS_DroneCAN.h>
 #include <AP_GPS/AP_GPS_NMEA.h>
 #include <AP_GPS/AP_GPS_Blended.h>
 #include <memory>
@@ -311,6 +313,105 @@ TEST(AP_GPS_NMEA, term_number_does_not_wrap)
     body += KSXT_21_FIELDS;
     AP_GPS_NMEA_Test::feed(nmea, body, false);
     EXPECT_TRUE(AP_GPS_NMEA_Test::is_rmc(nmea));
+}
+
+TEST(GPSClock, RateAndHoldover)
+{
+    for (int32_t error : {-6631, 0, 2500, 12000}) {
+        AP_GPS_Clock observer {};
+        int32_t ppm = 0;
+        uint32_t raw = UINT32_MAX - 10000000;
+        for (uint32_t i = 0; i < 500; i++) {
+            // Periodic queueing delay, and a raw counter wrap during acquisition.
+            const uint32_t arrival = raw + (i % 5 == 0 ? 8000 : 0);
+            observer.update(100000 + i*200, arrival, ppm);
+            raw += 200000 + error/5;
+        }
+        EXPECT_NEAR(ppm, error > 10000 ? 0 : error, 5);
+        const int32_t held = ppm;
+        EXPECT_FALSE(observer.update(300000, raw + 100000000, ppm));
+        EXPECT_FALSE(observer.update(300000, raw + 100000001, ppm));
+        EXPECT_FALSE(observer.update(0, raw + 100200000, ppm));
+        EXPECT_EQ(ppm, held);
+    }
+}
+
+#if AP_GPS_DRONECAN_ENABLED && AP_CLOCK_DRIFT_CORRECTION_ENABLED
+TEST(GPSClock, Fix2PublicationDelay)
+{
+    AP_GPS_Fix2Timing timing {};
+    AP_GPS_Clock observer {};
+    int32_t ppm = 0;
+    for (uint32_t i = 0; i <= 600; i++) {
+        // A 5 Hz receiver on a board running 400 ppm slow. Whole-second
+        // publication delays would reset the observer twice per second.
+        const uint64_t gnss_us = 1700000000000000ULL + i*200000;
+        const uint32_t delay_us = i % 5 == 0 ? 65000 : 8000;
+        const uint64_t arrival_us = 1000000 + i*199920 + delay_us;
+        const uint64_t sample_us = timing.sample_us(arrival_us, gnss_us + delay_us, gnss_us);
+        observer.update(i*200, sample_us, ppm);
+    }
+    EXPECT_TRUE(observer.stable_estimate(ppm));
+    EXPECT_EQ(ppm, -400);
+}
+
+TEST(GPSClock, Fix2TimestampValidity)
+{
+    AP_GPS_Fix2Timing timing {};
+    EXPECT_EQ(timing.sample_us(1000, 0, 100000), 0U);
+    EXPECT_EQ(timing.sample_us(5000, 110000, 100000), 0U);
+    EXPECT_EQ(timing.sample_us(200000, 200000, 100000), 100000U);
+    EXPECT_EQ(timing.sample_us(200000, 200001, 100000), 0U);
+    EXPECT_EQ(timing.sample_us(200000, 100000, 100000), 0U);
+    EXPECT_EQ(timing.sample_us(200000, 99999, 100000), 0U);
+
+    // A node without a synchronised publication timestamp uses CAN arrival.
+    AP_GPS_Fix2Timing unsynced {};
+    for (uint32_t i = 1; i < 5; i++) {
+        EXPECT_EQ(unsynced.sample_us(i*200000, 0, i*200000), 0U);
+    }
+    EXPECT_EQ(unsynced.sample_us(1000000, 0, 1000000), 1000000U);
+    EXPECT_EQ(unsynced.sample_us(1200000, 1210000, 1200000), 1200000U);
+}
+#endif
+
+TEST(GPSClock, DelayAfterAcquisition)
+{
+    for (int32_t error : {-8000, 8000}) {
+        AP_GPS_Clock observer {};
+        int32_t ppm = 0;
+        for (uint32_t i = 0; i < 900; i++) {
+            // After lock, introduce variable delay smaller than the drift
+            // per sample at both ends of each window.
+            const uint32_t delay = i < 250 || i % 25 == 12 ? 0 : (i / 25) * 40;
+            observer.update(i*200, i*(200000 + error/5) + delay, ppm);
+            if (i >= 250) {
+                EXPECT_EQ(ppm, error);
+                EXPECT_EQ(observer.raw_age_us(100000), uint32_t(100000 + error/10));
+            }
+        }
+    }
+}
+
+TEST(GPSClock, PersistenceRequiresFreshFit)
+{
+    AP_GPS_Clock observer {};
+    observer.init(-2500);
+    EXPECT_EQ(observer.raw_age_us(100000), 99750U);
+    int32_t ppm = 0;
+    for (uint32_t i = 0; i < 600; i++) {
+        observer.update(i*200, i*200500, ppm);
+        EXPECT_FALSE(observer.stable_estimate(ppm));
+    }
+    // The rate has already settled. A full fit is useful even without a change.
+    EXPECT_EQ(ppm, 2500);
+    EXPECT_FALSE(observer.update(120000, 120300000, ppm));
+    EXPECT_TRUE(observer.stable_estimate(ppm));
+    EXPECT_EQ(ppm, 2500);
+    EXPECT_FALSE(observer.update(120000, 120300000, ppm));
+    EXPECT_FALSE(observer.stable_estimate(ppm));
+    EXPECT_FALSE(observer.update(125000, 125312500, ppm));
+    EXPECT_FALSE(observer.stable_estimate(ppm));
 }
 
 AP_GTEST_MAIN()

@@ -138,6 +138,7 @@ def test_build_command_contains_selected_options(tmp_path):
         renode='/opt/renode/renode',
         data_cache='/tmp/ardupilot-renode-cache/data',
         state_dir='/tmp/ardupilot-renode-launch-test',
+        clock_drift=-2500,
     )
     launcher = launch.Launcher(args)
     launcher.board = 'CubeOrangePlus'
@@ -172,6 +173,7 @@ def test_build_command_contains_selected_options(tmp_path):
         'CubeOrangePlus',
     ]
     assert command[command.index('--cpusel') + 1] == str(launcher.cpu)
+    assert command[command.index('--clock-drift') + 1] == '-2500'
     assert [command[index + 1] for index, value in enumerate(command)
             if value == '--imu'] == launcher.imu_names
     assert command[command.index('--data-cache') + 1] == args.data_cache
@@ -575,6 +577,18 @@ def test_timer_actuators_start_at_output_one_without_iomcu(tmp_path):
     assert 'timer3Actuators: Miscellaneous.AP_STM32_Timer_Actuators' in repl
     assert '    output3: 0\n' in repl
     assert '    output4: 1\n' in repl
+
+
+@pytest.mark.parametrize('board', ['MatekH743-bdshot', 'MatekF765-Wing', 'MatekG474-GPS'])
+@pytest.mark.parametrize('ppm', [0, 2500, -6631])
+def test_clock_drift(tmp_path, board, ppm):
+    generated = gen_board.generate(launch.ROOT, board, tmp_path, clock_drift=ppm)
+    assert '    hseFrequency: %u\n' % (8000000 + 8 * ppm) in generated['repl'].read_text()
+
+
+def test_clock_drift_out_of_range(tmp_path):
+    with pytest.raises(ValueError, match='clock drift'):
+        gen_board.generate(launch.ROOT, 'CubeOrange', tmp_path, clock_drift=-100001)
 
 
 def test_system_timer_compare_zero_is_kept_enabled(tmp_path):

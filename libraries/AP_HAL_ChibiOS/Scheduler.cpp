@@ -165,7 +165,19 @@ void Scheduler::delay_microseconds(uint16_t usec)
         return;
     }
     uint32_t ticks;
+#if AP_CLOCK_DRIFT_CORRECTION_ENABLED
+    uint32_t raw_us = raw_delay_us(usec);
+#if CH_CFG_ST_RESOLUTION == 16
+    // On 1 MHz 16-bit timers the scaled delay can exceed one full wrap.
+    if (raw_us > TIME_MAX_INTERVAL) {
+        chThdSleep(chTimeUS2I(60000));
+        raw_us -= 60000;
+    }
+#endif
+    ticks = chTimeUS2I(raw_us);
+#else
     ticks = chTimeUS2I(usec);
+#endif
     if (ticks == 0) {
         // calling with ticks == 0 causes a hard fault on ChibiOS
         ticks = 1;
