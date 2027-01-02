@@ -298,6 +298,11 @@ public:
     // retrieve and clear accelerometer clipping count
     uint32_t get_accel_clip_count(uint8_t instance) const;
 
+#if AP_INERTIALSENSOR_CLIP_WARNING_ENABLED
+    // warn the user if an accelerometer keeps clipping while armed, called at 1Hz
+    void update_clip_warning();
+#endif
+
     // check for vibration movement. True when all axis show nearly zero movement
     bool is_still();
 
@@ -753,6 +758,15 @@ private:
     uint32_t _accel_clip_count[INS_MAX_INSTANCES];
     LowPassFilterVector3f _accel_vibe_floor_filter[INS_VIBRATION_CHECK_INSTANCES];
     LowPassFilterVector3f _accel_vibe_filter[INS_VIBRATION_CHECK_INSTANCES];
+
+#if AP_INERTIALSENSOR_CLIP_WARNING_ENABLED
+    struct {
+        uint32_t last_count[INS_MAX_INSTANCES]; // _accel_clip_count at the last check
+        uint8_t checks[INS_MAX_INSTANCES];      // checks in a row that found the accelerometer clipping
+        uint32_t last_warn_ms;                  // time of the last warning, zero if there has been none
+        bool was_armed;                         // true if the vehicle was armed at the last check
+    } _clip_warning;
+#endif
 
     // peak hold detector state for primary accel
     struct PeakHoldState {

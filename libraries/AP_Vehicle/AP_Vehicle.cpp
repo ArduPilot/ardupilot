@@ -1201,6 +1201,10 @@ void AP_Vehicle::one_Hz_update(void)
     scripting.update();
 #endif
 
+#if AP_INERTIALSENSOR_CLIP_WARNING_ENABLED
+    ins.update_clip_warning();
+#endif
+
 #if HAL_LOGGING_ENABLED && HAL_UART_STATS_ENABLED
     // Log data rates of physical and virtual serial ports
     hal.util->uart_log();
