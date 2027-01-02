@@ -4,6 +4,7 @@
 
 #include "AP_Gripper_Servo.h"
 #include "AP_Gripper_EPM.h"
+#include "AP_Gripper_ServoRate.h"
 
 extern const AP_HAL::HAL& hal;
 
@@ -26,7 +27,7 @@ const AP_Param::GroupInfo AP_Gripper::var_info[] = {
     // @DisplayName: Gripper Type
     // @Description: Gripper enable/disable
     // @User: Standard
-    // @Values: 0:None,1:Servo,2:EPM
+    // @Values: 0:None,1:Servo,2:EPM,3:ServoRate
     AP_GROUPINFO("TYPE", 1, AP_Gripper, config.type, 0),
 
     // @Param: GRAB
@@ -121,6 +122,11 @@ void AP_Gripper::init()
         backend = NEW_NOTHROW AP_Gripper_EPM(config);
         break;
 #endif
+#if AP_GRIPPER_SERVO_RATE_ENABLED
+    case 3:
+        backend = NEW_NOTHROW AP_Gripper_ServoRate(config);
+        break;
+#endif
     default:
         break;
     }
@@ -146,6 +152,17 @@ PASS_TO_BACKEND(release)
 PASS_TO_BACKEND(update)
 
 #undef PASS_TO_BACKEND
+
+bool AP_Gripper::hold()
+{
+    if (!enabled()) {
+        return false;
+    }
+    if (backend != nullptr) {
+        return backend->hold();
+    }
+    return false;
+}
 
 
 #define PASS_TO_BACKEND(function_name)        \
