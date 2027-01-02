@@ -1089,7 +1089,9 @@ TEST_F(ObjectArrayTest, IndexingAllowsInPlaceModification)
 {
     ASSERT_TRUE(a.push(1));
     ASSERT_TRUE(a.push(2));
-    *a[1] = 20;
+    uint32_t *p = a[1];
+    ASSERT_NE(nullptr, p);
+    *p = 20;
     EXPECT_EQ((std::vector<uint32_t>{1, 20}), contents());
 }
 
