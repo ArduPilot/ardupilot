@@ -1,0 +1,273 @@
+/*
+ * This file is free software: you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the
+ * Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This file is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+ * See the GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along
+ * with this program.  If not, see <http://www.gnu.org/licenses/>.
+ */
+
+/*
+  Copter-specific OSD parameter metadata registration
+ */
+
+#include <AP_OSD/AP_OSD_config.h>
+
+#if OSD_PARAM_ENABLED
+
+#include <AP_OSD/AP_OSD.h>
+
+#include <SRV_Channel/SRV_Channel.h>
+#include <AP_Vehicle/AP_Vehicle_Type.h>
+#include <AP_Notify/AP_Notify_config.h>
+#include <AP_LandingGear/AP_LandingGear_config.h>
+#include <AP_Generator/AP_Generator_config.h>
+#include "Copter.h"
+
+static const AP_OSD_ParamSetting::ParamMetadata::NamedValue servo_names[] {
+    { SRV_Channel::k_none, "NONE" },
+    { SRV_Channel::k_manual, "RCPASS" },
+#if HAL_MOUNT_ENABLED
+    { SRV_Channel::k_mount_pan, "MNT_PAN" },
+    { SRV_Channel::k_mount_tilt, "MNT_TLT" },
+    { SRV_Channel::k_mount_roll, "MNT_RLL" },
+    { SRV_Channel::k_mount_open, "MNT_OPEN" },
+#endif
+#if AP_CAMERA_ENABLED
+    { SRV_Channel::k_cam_trigger, "CAM_TRG" },
+#endif
+#if HAL_MOUNT_ENABLED
+    { SRV_Channel::k_mount2_pan, "MNT2_PAN" },
+    { SRV_Channel::k_mount2_tilt, "MNT2_TLT" },
+    { SRV_Channel::k_mount2_roll, "MNT2_RLL" },
+    { SRV_Channel::k_mount2_open, "MNT2_OPEN" },
+#endif
+#if HAL_SPRAYER_ENABLED
+    { SRV_Channel::k_sprayer_pump, "SPR_PMP" },
+    { SRV_Channel::k_sprayer_spinner, "SPR_SPIN" },
+#endif
+#if HAL_PARACHUTE_ENABLED
+    { SRV_Channel::k_parachute_release, "PARACHT" },
+#endif
+#if AP_GRIPPER_ENABLED
+    { SRV_Channel::k_gripper, "GRIP" },
+#endif
+#if AP_LANDINGGEAR_ENABLED
+    { SRV_Channel::k_landing_gear_control, "GEAR" },
+#endif
+    { SRV_Channel::k_engine_run_enable, "ENG_RUN_EN" },
+    { SRV_Channel::k_heli_rsc, "HELI_RSC" },
+    { SRV_Channel::k_heli_tail_rsc, "HELI_TAIL_RSC" },
+#if HAL_GENERATOR_ENABLED
+    { SRV_Channel::k_generator_control, "GEN_CTRL" },
+#endif
+    { SRV_Channel::k_ignition, "IGN" },
+    { SRV_Channel::k_throttle, "THR" },
+    { SRV_Channel::k_throttleLeft, "THR_L" },
+    { SRV_Channel::k_throttleRight, "THR_R" },
+    { SRV_Channel::k_tiltMotorLeft, "TLTMOT_L" },
+    { SRV_Channel::k_tiltMotorRight, "TLTMOT_R" },
+    { SRV_Channel::k_boost_throttle, "BOOST_THR" },
+#if AP_WINCH_ENABLED
+    { SRV_Channel::k_winch, "WINCH" },
+#endif
+#if AP_CAMERA_ENABLED
+    { SRV_Channel::k_cam_iso, "CAM_ISO" },
+    { SRV_Channel::k_cam_aperture, "CAM_APTR" },
+    { SRV_Channel::k_cam_focus, "CAM_FOC" },
+    { SRV_Channel::k_cam_shutter_speed, "CAM_SH_SPD" },
+#endif
+    { SRV_Channel::k_roll_out, "RAT_RLL" },
+    { SRV_Channel::k_pitch_out, "RAT_PIT" },
+    { SRV_Channel::k_thrust_out, "RAT_THRST" },
+    { SRV_Channel::k_yaw_out, "RAT_YAW" },
+#if AP_NOTIFY_PROFILED_ENABLED
+    { SRV_Channel::k_ProfiLED_Clock, "PRLED_CLK" },
+#endif
+#if AP_WINCH_ENABLED
+    { SRV_Channel::k_winch_clutch, "WNCH_CL" },
+#endif
+    { SRV_Channel::k_min, "MIN" },
+    { SRV_Channel::k_trim, "TRIM" },
+    { SRV_Channel::k_max, "MAX" },
+    { SRV_Channel::k_alarm, "ALARM" },
+    { SRV_Channel::k_alarm_inverted, "ALARM_INV" },
+#if AP_CAMERA_ENABLED
+    { SRV_Channel::k_cam_zoom, "CAM_ZOOM" },
+#endif
+};
+static const AP_OSD_ParamSetting::ParamMetadata::NumberedName servo_numbered_names[] {
+    { SRV_Channel::k_motor1, SRV_Channel::k_motor8, 1, "MOT_%u" },
+    { SRV_Channel::k_rcin1, SRV_Channel::k_rcin16, 1, "RCIN_%u" },
+    { SRV_Channel::k_motor9, SRV_Channel::k_motor12, 9, "MOT_%u" },
+#if AP_EXTERNAL_BINDING_ENABLED
+    { SRV_Channel::k_scripting1, SRV_Channel::k_scripting16, 1, "SCRPT_%u" },
+#endif
+#if AP_NOTIFY_NEOPIXEL_ENABLED
+    { SRV_Channel::k_LED_neopixel1, SRV_Channel::k_LED_neopixel4, 1, "NEOPX_%u" },
+#endif
+#if AP_NOTIFY_PROFILED_ENABLED
+    { SRV_Channel::k_ProfiLED_1, SRV_Channel::k_ProfiLED_3, 1, "PRLED_%u" },
+#endif
+    { SRV_Channel::k_rcin1_mapped, SRV_Channel::k_rcin16_mapped, 1, "RCIN%u_SCL" },
+    { SRV_Channel::k_motor13, SRV_Channel::k_motor32, 13, "MOT_%u" },
+};
+
+struct CopterServoFunctionMeta : AP_OSD_ParamSetting::ParamMetadata {
+    constexpr CopterServoFunctionMeta() : AP_OSD_ParamSetting::ParamMetadata(0, SRV_Channel::k_cam_zoom, 1) {}
+    const char *name_for_value(uint8_t v, char *buf, uint8_t buflen) const override {
+        return name_from_tables(servo_names, ARRAY_SIZE(servo_names),
+                                servo_numbered_names, ARRAY_SIZE(servo_numbered_names), v, buf, buflen);
+    }
+};
+static const CopterServoFunctionMeta meta_servo_function;
+
+struct CopterFlightModesMeta : AP_OSD_ParamSetting::ParamMetadata {
+    constexpr CopterFlightModesMeta() : AP_OSD_ParamSetting::ParamMetadata(0, 28, 1) {}
+    const char *name_for_value(uint8_t v, char *buf, uint8_t buflen) const override {
+        switch (Mode::Number(v)) {
+        case Mode::Number::STABILIZE:                  return "STAB";
+#if MODE_ACRO_ENABLED
+        case Mode::Number::ACRO:                       return "ACRO";
+#endif
+        case Mode::Number::ALT_HOLD:                   return "ALTHOLD";
+#if MODE_AUTO_ENABLED
+        case Mode::Number::AUTO:                       return "AUTO";
+        case Mode::Number::AUTO_RTL:                   return "AUTORTL";
+#endif
+#if MODE_GUIDED_ENABLED
+        case Mode::Number::GUIDED:                     return "GUIDED";
+#endif
+#if MODE_LOITER_ENABLED
+        case Mode::Number::LOITER:                     return "LOIT";
+#endif
+#if MODE_RTL_ENABLED
+        case Mode::Number::RTL:                        return "RTL";
+#endif
+#if MODE_CIRCLE_ENABLED
+        case Mode::Number::CIRCLE:                     return "CIRC";
+#endif
+        case Mode::Number::LAND:                       return "LAND";
+#if MODE_DRIFT_ENABLED
+        case Mode::Number::DRIFT:                      return "DRFT";
+#endif
+#if MODE_SPORT_ENABLED
+        case Mode::Number::SPORT:                      return "SPORT";
+#endif
+#if MODE_FLIP_ENABLED
+        case Mode::Number::FLIP:                       return "FLIP";
+#endif
+#if AUTOTUNE_ENABLED
+        case Mode::Number::AUTOTUNE:                   return "ATUN";
+#endif
+#if MODE_POSHOLD_ENABLED
+        case Mode::Number::POSHOLD:                    return "POSHLD";
+#endif
+#if MODE_BRAKE_ENABLED
+        case Mode::Number::BRAKE:                      return "BRAKE";
+#endif
+#if MODE_THROW_ENABLED
+        case Mode::Number::THROW:                      return "THROW";
+#endif
+#if AP_ADSB_AVOIDANCE_ENABLED
+        case Mode::Number::AVOID_ADSB:                 return "AVD_ADSB";
+#endif
+#if MODE_GUIDED_NOGPS_ENABLED
+        case Mode::Number::GUIDED_NOGPS:               return "GUID_NOGPS";
+#endif
+#if MODE_SMARTRTL_ENABLED
+        case Mode::Number::SMART_RTL:                  return "SMRTRTL";
+#endif
+#if MODE_FLOWHOLD_ENABLED
+        case Mode::Number::FLOWHOLD:                   return "FLOHOLD";
+#endif
+#if MODE_FOLLOW_ENABLED
+        case Mode::Number::FOLLOW:                     return "FOLLOW";
+#endif
+#if MODE_ZIGZAG_ENABLED
+        case Mode::Number::ZIGZAG:                     return "ZIGZAG";
+#endif
+#if MODE_SYSTEMID_ENABLED
+        case Mode::Number::SYSTEMID:                   return "SYSID";
+#endif
+#if MODE_AUTOROTATE_ENABLED
+        case Mode::Number::AUTOROTATE:                 return "HELI_ARO";
+#endif
+#if MODE_TURTLE_ENABLED
+        case Mode::Number::TURTLE:                     return "TRTLE";
+#endif
+        default: return nullptr;
+        }
+    }
+};
+static const CopterFlightModesMeta meta_flt_modes;
+
+struct CopterFailsafeOptionsMeta : AP_OSD_ParamSetting::ParamMetadata {
+    constexpr CopterFailsafeOptionsMeta() : AP_OSD_ParamSetting::ParamMetadata(0, 3, 1) {}
+    const char *name_for_value(uint8_t v, char *buf, uint8_t buflen) const override {
+        switch (v) {
+        case 0:  return "NONE";
+        case 1:  return "CONT_RCFS";
+        case 2:  return "CONT_GCSFS";
+        case 3:  return "CONT_RC/GCSFS";
+        case 4:  return "CONT_GUID_RC";
+        case 8:  return "CONT_LAND";
+        case 15: return "CONT_CTRL_GCS";
+        case 18: return "CONTNUE";
+        default: return nullptr;
+        }
+    }
+};
+static const CopterFailsafeOptionsMeta meta_fs_options;
+
+struct CopterFailsafeActionMeta : AP_OSD_ParamSetting::ParamMetadata {
+    constexpr CopterFailsafeActionMeta() : AP_OSD_ParamSetting::ParamMetadata(0, 7, 1) {}
+    const char *name_for_value(uint8_t v, char *buf, uint8_t buflen) const override {
+        switch ((Copter::FailsafeAction)v) {
+        case Copter::FailsafeAction::NONE:               return "NONE";
+        case Copter::FailsafeAction::LAND:               return "LAND";
+        case Copter::FailsafeAction::RTL:                return "RTL";
+        case Copter::FailsafeAction::SMARTRTL:           return "SRTL_RTL";
+        case Copter::FailsafeAction::SMARTRTL_LAND:      return "SRTL_LAND";
+        case Copter::FailsafeAction::TERMINATE:          return "TERM";
+        case Copter::FailsafeAction::AUTO_DO_LAND_START: return "DO_LAND_ST";
+        case Copter::FailsafeAction::BRAKE_LAND:         return "BRK_LAND";
+        }
+        return nullptr;
+    }
+};
+static const CopterFailsafeActionMeta meta_fs_act;
+
+struct CopterThrFailsafeActionMeta : AP_OSD_ParamSetting::ParamMetadata {
+    constexpr CopterThrFailsafeActionMeta() : AP_OSD_ParamSetting::ParamMetadata(0, 7, 1) {}
+    const char *name_for_value(uint8_t v, char *buf, uint8_t buflen) const override {
+        switch (Parameters::FS_THR_Action(v)) {
+        case Parameters::FS_THR_Action::DISABLED:                return "NONE";
+        case Parameters::FS_THR_Action::ALWAYS_RTL:              return "RTL";
+        case Parameters::FS_THR_Action::CONTINUE_MISSION:        return "CONT";
+        case Parameters::FS_THR_Action::ALWAYS_LAND:             return "LAND";
+        case Parameters::FS_THR_Action::ALWAYS_SMARTRTL_OR_RTL:  return "SRTL_RTL";
+        case Parameters::FS_THR_Action::ALWAYS_SMARTRTL_OR_LAND: return "SRTL_LAND";
+        case Parameters::FS_THR_Action::AUTO_RTL_OR_RTL:         return "DO_LAND_ST";
+        case Parameters::FS_THR_Action::BRAKE_OR_LAND:           return "BRK_LAND";
+        }
+        return nullptr;
+    }
+};
+static const CopterThrFailsafeActionMeta meta_thr_fs_act;
+
+const AP_OSD_ParamSetting::VehicleMetadata AP_OSD_ParamSetting::vehicle_metadata {
+    meta_servo_function,    // SERVO_FUNCTION
+    meta_flt_modes,         // FLIGHT_MODE
+    meta_fs_options,        // FAILSAFE_ACTION
+    meta_fs_act,            // FAILSAFE_ACTION_1
+    meta_thr_fs_act,        // FAILSAFE_ACTION_2
+};
+
+#endif  // OSD_PARAM_ENABLED
