@@ -31,7 +31,7 @@ const AP_Param::GroupInfo AC_WPNav::var_info[] = {
 
     // @Param: JERK
     // @DisplayName: Waypoint Jerk
-    // @Description: Defines the horizontal jerk in m/s/s used during missions
+    // @Description: Defines the horizontal jerk in m/s/s/s used during missions. On Copter it also limits the speed of arc waypoints and LOITER_TURNS circles
     // @Units: m/s/s/s
     // @Range: 1 20
     // @User: Standard

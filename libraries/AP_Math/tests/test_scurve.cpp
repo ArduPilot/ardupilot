@@ -371,6 +371,51 @@ TEST(SCurveTrack, arc_velocity_matches_position_derivative)
     EXPECT_LT(max_err, 0.05f);
 }
 
+// The arc speed limit (k * jerk_max * R^2)^(1/3), k = 983/864 - 5 * sqrt(10) / 54, holds the jerk on an arc, including the
+// turning of the acceleration, to twice the jerk limit, on a leg built at full speed and on one raised by set_speed_max.
+TEST(SCurveTrack, arc_jerk_speed_limit)
+{
+    const Vector3p origin{10, 0, -50};
+    const Vector3p dest{-10, 0, -50};   // half circle of radius 10 m
+    const float jerk_max = 1.0f;
+    const float snap_max = jerk_max * M_PI / (2.0f * 0.2f);
+    const float speed_limit = powf(0.844928f * jerk_max * sq(10.0f), 1.0f / 3.0f);   // 4.39 m/s, below sqrt(5 * 10)
+
+    for (const bool raise_speed : {false, true}) {
+        SCurve leg;
+        leg.calculate_track(origin, dest, M_PI,
+                            raise_speed ? 2.0f : 10.0f, 2.5f, 1.5f,   // speed xy, up, down
+                            2.5f, 1.0f, 5.0f,                        // accel xy, z, corner
+                            snap_max, jerk_max);
+        if (raise_speed) {
+            leg.set_speed_max(10.0f, 2.5f, 1.5f);
+        }
+
+        SCurve prev, next;
+        prev.init();
+        next.init();
+        const float dt = 0.0025f;
+        Vector3f accel_prev;
+        float peak_speed = 0.0f, peak_jerk = 0.0f;
+        bool done = false;
+        for (uint32_t i = 0; i < MAX_DRIVE_ITERS && !done; i++) {
+            Vector3p pos = origin;
+            Vector3f vel, accel;
+            done = leg.advance_target_along_track(prev, next, 2.0f, 5.0f, false, dt, pos, vel, accel);
+            if (i > 0) {
+                peak_jerk = MAX(peak_jerk, (accel - accel_prev).length() / dt);
+            }
+            accel_prev = accel;
+            peak_speed = MAX(peak_speed, vel.xy().length());
+        }
+        const char *name = raise_speed ? "set_speed_max" : "calculate_track";
+        EXPECT_TRUE(done) << name;
+        EXPECT_NEAR(peak_speed, speed_limit, 0.01f) << name;
+        EXPECT_LE(peak_jerk, 2.0f * jerk_max * 1.005f) << name;
+        EXPECT_GT(peak_jerk, 1.99f * jerk_max) << name;
+    }
+}
+
 // ---------------------------------------------------------------------------
 // calculate_circle_track: full-circle / multi-turn arc geometry
 // ---------------------------------------------------------------------------

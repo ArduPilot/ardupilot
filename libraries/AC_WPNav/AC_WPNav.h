@@ -208,7 +208,7 @@ public:
     // distance from that origin to the center. turns_signed is the signed number of turns (its sign
     // selects direction and its magnitude may exceed 1 for multiple turns). dest_d_m is the altitude
     // (NED down) at the end of the orbit and is_terrain_alt selects the altitude frame. The orbit is
-    // flown at the waypoint speed, limited by the corner acceleration through the arc radius.
+    // flown at the waypoint speed, limited through the arc radius by the corner acceleration and the jerk limit.
     // Returns false if a terrain-frame transition is required but terrain data is unavailable.
     // Not virtual: AC_WPNav_OA holds its avoidance state inactive for the whole orbit in
     // update_wpnav() instead of overriding here, which lets the linker drop this and the

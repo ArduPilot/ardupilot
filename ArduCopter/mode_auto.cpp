@@ -655,8 +655,8 @@ void ModeAuto::circle_start()
     const bool is_terrain_alt = copter.circle_nav->center_is_terrain_alt();
 
     // start the S-curve orbit leg (origin is the current wp_nav destination, on the circle edge).
-    // The orbit is flown at the waypoint speed like any other leg, limited by the corner
-    // acceleration through the arc radius
+    // The orbit is flown at the waypoint speed like any other leg, limited through the arc
+    // radius by the corner acceleration and the jerk limit
     if (!wp_nav->set_circle_destination_NED_m(center_ned_m.xy().tofloat(), circle.turns_signed, center_ned_m.z, is_terrain_alt)) {
         // failure to set destination can only be because of missing terrain data
         copter.failsafe_terrain_on_event();
