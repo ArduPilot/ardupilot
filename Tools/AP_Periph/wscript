@@ -44,6 +44,8 @@ def build(bld):
                      'StorageManager',
                      'AP_FlashStorage',
                      'AP_RAMTRON',
+                     'AP_PageEEPROM',
+                     'AP_PageEEPROM_AB',
                      'AP_GPS',
                      'AP_GSOF',
                      'AP_Networking',
