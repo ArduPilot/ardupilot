@@ -848,6 +848,63 @@ bool AP_DDS_Client::update_topic(ardupilot_msgs_msg_Status& msg)
     }
 }
 #endif // AP_DDS_STATUS_PUB_ENABLED
+
+#if AP_DDS_ARMING_STATE_PUB_ENABLED
+bool AP_DDS_Client::update_topic(ardupilot_msgs_msg_ArmingState& msg)
+{
+    const bool armed = hal.util->get_soft_armed();
+    const uint64_t timestamp = AP_HAL::millis64();
+
+    msg.armed = armed;
+
+    const bool changed = !arming_state_initialized || last_arming_state_armed != armed;
+
+    if (changed) {
+        last_arming_state_armed = armed;
+        arming_state_initialized = true;
+    }
+
+    if (changed || timestamp - last_arming_state_publish_time_ms > DELAY_STATUS_TOPIC_MS * 5) {
+
+        last_arming_state_publish_time_ms = timestamp;
+        update_topic(msg.header.stamp);
+        return true;
+    }
+
+    return false;
+}
+#endif // AP_DDS_ARMING_STATE_PUB_ENABLED
+
+#if AP_DDS_FLIGHT_MODE_PUB_ENABLED
+bool AP_DDS_Client::update_topic(ardupilot_msgs_msg_FlightMode& msg)
+{
+    const auto &vehicle = AP::vehicle();
+
+    const uint8_t mode = vehicle->get_mode();
+    const uint8_t vehicle_type = static_cast<uint8_t>(AP::fwversion().vehicle_type);
+
+    const uint64_t timestamp = AP_HAL::millis64();
+
+    msg.mode = mode;
+    msg.vehicle_type = vehicle_type;
+
+    const bool changed = !flight_mode_initialized || last_flight_mode != mode || last_flight_mode_vehicle_type != vehicle_type;
+
+    if (changed) {
+        last_flight_mode = mode;
+        last_flight_mode_vehicle_type = vehicle_type;
+        flight_mode_initialized = true;
+    }
+
+    if (changed || timestamp - last_flight_mode_publish_time_ms > DELAY_STATUS_TOPIC_MS * 5) {
+        last_flight_mode_publish_time_ms = timestamp;
+        update_topic(msg.header.stamp);
+        return true;
+    }
+
+    return false;
+}
+#endif // AP_DDS_FLIGHT_MODE_PUB_ENABLED
 /*
   start the DDS thread
  */
@@ -1929,6 +1986,40 @@ void AP_DDS_Client::write_status_topic()
 }
 #endif // AP_DDS_STATUS_PUB_ENABLED
 
+#if AP_DDS_ARMING_STATE_PUB_ENABLED
+void AP_DDS_Client::write_arming_state_topic()
+{
+    WITH_SEMAPHORE(csem);
+    if (connected) {
+        ucdrBuffer ub {};
+        const uint32_t topic_size = ardupilot_msgs_msg_ArmingState_size_of_topic(&arming_state_topic, 0);
+
+        uxr_prepare_output_stream(&session, reliable_out, topics[to_underlying(TopicIndex::ARMING_STATE_PUB)].dw_id, &ub, topic_size);
+        const bool success = ardupilot_msgs_msg_ArmingState_serialize_topic(&ub, &arming_state_topic);
+        if (!success) {
+            // TODO Investigate serialization failures during bootup.
+        }
+    }
+}
+#endif // AP_DDS_ARMING_STATE_PUB_ENABLED
+
+#if AP_DDS_FLIGHT_MODE_PUB_ENABLED
+void AP_DDS_Client::write_flight_mode_topic()
+{
+    WITH_SEMAPHORE(csem);
+    if (connected) {
+        ucdrBuffer ub {};
+        const uint32_t topic_size = ardupilot_msgs_msg_FlightMode_size_of_topic(&flight_mode_topic, 0);
+
+        uxr_prepare_output_stream(&session, reliable_out, topics[to_underlying(TopicIndex::FLIGHT_MODE_PUB)].dw_id, &ub, topic_size);
+        const bool success = ardupilot_msgs_msg_FlightMode_serialize_topic(&ub, &flight_mode_topic);
+        if (!success) {
+            // TODO Investigate serialization failures during bootup.
+        }
+    }
+}
+#endif // AP_DDS_FLIGHT_MODE_PUB_ENABLED
+
 void AP_DDS_Client::update()
 {
     WITH_SEMAPHORE(csem);
@@ -2025,6 +2116,16 @@ void AP_DDS_Client::update()
         last_goal_time_ms = cur_time_ms;
     }
 #endif // AP_DDS_GOAL_PUB_ENABLED
+#if AP_DDS_ARMING_STATE_PUB_ENABLED
+    if (update_topic(arming_state_topic)) {
+        write_arming_state_topic();
+    }
+#endif // AP_DDS_ARMING_STATE_PUB_ENABLED
+#if AP_DDS_FLIGHT_MODE_PUB_ENABLED
+    if (update_topic(flight_mode_topic)) {
+        write_flight_mode_topic();
+    }
+#endif // AP_DDS_FLIGHT_MODE_PUB_ENABLED
 #if AP_DDS_STATUS_PUB_ENABLED
     if (cur_time_ms - last_status_check_time_ms > DELAY_STATUS_TOPIC_MS) {
         if (update_topic(status_topic)) {

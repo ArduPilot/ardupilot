@@ -62,6 +62,12 @@ enum class TopicIndex: uint8_t {
 #if AP_DDS_STATUS_PUB_ENABLED
     STATUS_PUB,
 #endif // AP_DDS_STATUS_PUB_ENABLED
+#if AP_DDS_ARMING_STATE_PUB_ENABLED
+    ARMING_STATE_PUB,
+#endif
+#if AP_DDS_FLIGHT_MODE_PUB_ENABLED
+    FLIGHT_MODE_PUB,
+#endif
 #if AP_DDS_JOY_SUB_ENABLED
     JOY_SUB,
 #endif // AP_DDS_JOY_SUB_ENABLED
@@ -354,6 +360,42 @@ constexpr struct AP_DDS_Client::Topic_table AP_DDS_Client::topics[] = {
         },
     },
 #endif // AP_DDS_STATUS_PUB_ENABLED
+#if AP_DDS_ARMING_STATE_PUB_ENABLED
+    {
+        .topic_id = to_underlying(TopicIndex::ARMING_STATE_PUB),
+        .pub_id = to_underlying(TopicIndex::ARMING_STATE_PUB),
+        .sub_id = to_underlying(TopicIndex::ARMING_STATE_PUB),
+        .dw_id = uxrObjectId{.id = to_underlying(TopicIndex::ARMING_STATE_PUB),.type = UXR_DATAWRITER_ID},
+        .dr_id = uxrObjectId{.id = to_underlying(TopicIndex::ARMING_STATE_PUB),.type = UXR_DATAREADER_ID},
+        .topic_rw = Topic_rw::DataWriter,
+        .topic_name = "arming_state",
+        .type_name = "ardupilot_msgs::msg::dds_::ArmingState_",
+        .qos = {
+            .durability = UXR_DURABILITY_TRANSIENT_LOCAL,
+            .reliability = UXR_RELIABILITY_RELIABLE,
+            .history = UXR_HISTORY_KEEP_LAST,
+            .depth = 1,
+        },
+    },
+#endif
+#if AP_DDS_FLIGHT_MODE_PUB_ENABLED
+    {
+        .topic_id = to_underlying(TopicIndex::FLIGHT_MODE_PUB),
+        .pub_id = to_underlying(TopicIndex::FLIGHT_MODE_PUB),
+        .sub_id = to_underlying(TopicIndex::FLIGHT_MODE_PUB),
+        .dw_id = uxrObjectId{.id = to_underlying(TopicIndex::FLIGHT_MODE_PUB),.type = UXR_DATAWRITER_ID},
+        .dr_id = uxrObjectId{.id = to_underlying(TopicIndex::FLIGHT_MODE_PUB),.type = UXR_DATAREADER_ID},
+        .topic_rw = Topic_rw::DataWriter,
+        .topic_name = "flight_mode",
+        .type_name = "ardupilot_msgs::msg::dds_::FlightMode_",
+        .qos = {
+            .durability = UXR_DURABILITY_TRANSIENT_LOCAL,
+            .reliability = UXR_RELIABILITY_RELIABLE,
+            .history = UXR_HISTORY_KEEP_LAST,
+            .depth = 1,
+        },
+    },
+#endif
 #if AP_DDS_JOY_SUB_ENABLED
     {
         .topic_id = to_underlying(TopicIndex::JOY_SUB),

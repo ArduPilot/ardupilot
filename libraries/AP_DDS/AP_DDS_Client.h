@@ -32,6 +32,12 @@
 #if AP_DDS_STATUS_PUB_ENABLED
 #include "ardupilot_msgs/msg/Status.h"
 #endif // AP_DDS_STATUS_PUB_ENABLED
+#if AP_DDS_ARMING_STATE_PUB_ENABLED
+#include "ardupilot_msgs/msg/ArmingState.h"
+#endif
+#if AP_DDS_FLIGHT_MODE_PUB_ENABLED
+#include "ardupilot_msgs/msg/FlightMode.h"
+#endif
 #if AP_DDS_JOY_SUB_ENABLED
 #include "sensor_msgs/msg/Joy.h"
 #endif // AP_DDS_JOY_SUB_ENABLED
@@ -239,6 +245,29 @@ private:
     //! @brief Serialize the current status and publish to the IO stream(s)
     void write_status_topic();
 #endif // AP_DDS_STATUS_PUB_ENABLED
+
+#if AP_DDS_ARMING_STATE_PUB_ENABLED
+    ardupilot_msgs_msg_ArmingState arming_state_topic {};
+
+    bool last_arming_state_armed {};
+    bool arming_state_initialized {};
+    uint64_t last_arming_state_publish_time_ms {};
+
+    bool update_topic(ardupilot_msgs_msg_ArmingState& msg);
+    void write_arming_state_topic();
+#endif
+
+#if AP_DDS_FLIGHT_MODE_PUB_ENABLED
+    ardupilot_msgs_msg_FlightMode flight_mode_topic {};
+
+    uint8_t last_flight_mode {};
+    uint8_t last_flight_mode_vehicle_type {};
+    bool flight_mode_initialized {};
+    uint64_t last_flight_mode_publish_time_ms {};
+
+    bool update_topic(ardupilot_msgs_msg_FlightMode& msg);
+    void write_flight_mode_topic();
+#endif
 
 #if AP_DDS_STATIC_TF_PUB_ENABLED
     // outgoing transforms
