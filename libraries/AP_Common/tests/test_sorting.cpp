@@ -18,7 +18,7 @@ static int comp16(const uint16_t *v1, const uint16_t *v2) {
 
 static void check_equal(const uint16_t *a1, const uint16_t *a2, uint16_t n)
 {
-    for (uint8_t j=0; j<n; j++) {
+    for (uint16_t j=0; j<n; j++) {
         EXPECT_EQ(a1[j], a2[j]);
     }
 }
@@ -147,9 +147,94 @@ TEST(Sorting, remove)
         uint16_t r1 = remove_list_uint16(a1, n, a3, n2);
         uint16_t r2 = dumb_remove_list(a2, n, a3, n2);
         EXPECT_EQ(r1, r2);
-        for (uint8_t j=0; j<r1; j++) {
+        for (uint16_t j=0; j<r1; j++) {
             EXPECT_EQ(a1[j], a2[j]);
         }
+    }
+}
+
+// a dumb version of common_list_uint16()
+static uint16_t dumb_common_list(const uint16_t *data, uint16_t n, const uint16_t *data2, uint16_t n2)
+{
+    uint16_t common = 0;
+    for (uint16_t i=0; i<n2; i++) {
+        for (uint16_t j=0; j<n; j++) {
+            if (data[j] == data2[i]) {
+                common++;
+                break;
+            }
+        }
+    }
+    return common;
+}
+
+TEST(Sorting, common)
+{
+    for (uint16_t i=0; i<1000; i++) {
+        const uint8_t maxval = 100;
+        uint16_t n = 1 + (unsigned(random()) % 100);
+        uint16_t n2 = 1 + (unsigned(random()) % 100);
+        uint16_t a1[n];
+        uint16_t a2[n2];
+        for (uint16_t j=0; j<n; j++) {
+            a1[j] = unsigned(random()) % maxval;
+        }
+        for (uint16_t j=0; j<n2; j++) {
+            a2[j] = unsigned(random()) % maxval;
+        }
+        insertion_sort_uint16(a1, n);
+        insertion_sort_uint16(a2, n2);
+        EXPECT_EQ(common_list_uint16(a1, n, a2, n2), dumb_common_list(a1, n, a2, n2));
+    }
+
+    // regression test for uint8_t loop overflow when n2 >= 256
+    uint16_t big1[300];
+    uint16_t big2[300];
+    for (uint16_t i=0; i<300; i++) {
+        big1[i] = i * 2;
+        big2[i] = i;
+    }
+    EXPECT_EQ(common_list_uint16(big1, 300, big2, 300), 150U);
+    EXPECT_EQ(common_list_uint16(big2, 300, big2, 300), 300U);
+}
+
+TEST(Sorting, edge_cases)
+{
+    uint16_t single[1] = {42};
+    uint16_t other[1] = {99};
+
+    // zero-length inputs should be safe no-ops
+    insertion_sort_uint16(nullptr, 0);
+    EXPECT_EQ(remove_duplicates_uint16(nullptr, 0), 0U);
+    EXPECT_FALSE(bisect_search_uint16(nullptr, 0, 42));
+    EXPECT_EQ(remove_list_uint16(nullptr, 0, single, 1), 0U);
+    EXPECT_EQ(remove_list_uint16(single, 1, nullptr, 0), 1U);
+    EXPECT_EQ(common_list_uint16(nullptr, 0, single, 1), 0U);
+    EXPECT_EQ(common_list_uint16(single, 1, nullptr, 0), 0U);
+    EXPECT_EQ(common_list_uint16(nullptr, 0, nullptr, 0), 0U);
+
+    // single-element inputs
+    insertion_sort_uint16(single, 1);
+    EXPECT_EQ(single[0], 42U);
+    EXPECT_EQ(remove_duplicates_uint16(single, 1), 1U);
+    EXPECT_TRUE(bisect_search_uint16(single, 1, 42));
+    EXPECT_FALSE(bisect_search_uint16(single, 1, 41));
+    EXPECT_FALSE(bisect_search_uint16(single, 1, 43));
+    EXPECT_EQ(common_list_uint16(single, 1, other, 1), 0U);
+    EXPECT_EQ(common_list_uint16(single, 1, single, 1), 1U);
+    EXPECT_EQ(remove_list_uint16(single, 1, other, 1), 1U);
+    EXPECT_EQ(remove_list_uint16(single, 1, single, 1), 0U);
+
+    // regression test for int16_t inner-index overflow in insertion_sort_uint16() when n > 32768
+    static uint16_t large_arr[32770];
+    for (uint16_t i=0; i<32770; i++) {
+        large_arr[i] = i;
+    }
+    large_arr[32768] = 32769;
+    large_arr[32769] = 32768;
+    insertion_sort_uint16(large_arr, 32770);
+    for (uint16_t i=0; i<32770; i++) {
+        EXPECT_EQ(large_arr[i], i);
     }
 }
 
