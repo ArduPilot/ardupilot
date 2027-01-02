@@ -336,6 +336,13 @@ const AP_Param::Info Rover::var_info[] = {
     GOBJECT(_gcs,           "MAV",  GCS),
 #endif
 
+    // @Param: RTL_OPTIONS
+    // @DisplayName: RTL mode options
+    // @Description: Options that can be applied to change RTL mode behaviour
+    // @Bitmask: 0:Switch to Hold on arrival
+    // @User: Standard
+    GSCALAR(rtl_options, "RTL_OPTIONS", 0),
+
     AP_VAREND
 };
 

@@ -737,6 +737,14 @@ protected:
     bool send_notification; // used to send one time notification to ground station
     bool _loitering;        // true if loitering at end of RTL
 
+private:
+
+    enum class Options : uint32_t {
+        HoldOnArrival = (1U << 0),
+    };
+
+    // returns true if RTL_OPTIONS bit set to switch to Hold on arrival
+    bool hold_on_arrival() const;
 };
 
 class ModeSmartRTL : public Mode
