@@ -163,9 +163,14 @@ void Plane::failsafe_ekf_event()
         return;
     }
 
-    if (quadplane.in_vtol_auto()) {
-        // the pilot is not controlling via sticks so switch to QLAND
-        IGNORE_RETURN(plane.set_mode(mode_qland, ModeReason::EKF_FAILSAFE));
+    if (quadplane.in_vtol_auto() ||
+        control_mode == &mode_qland ||
+        control_mode == &mode_qrtl) {
+        // the pilot is not controlling via sticks so switch to (or
+        // continue) QLAND, without the untrusted position estimate
+        if (plane.set_mode(mode_qland, ModeReason::EKF_FAILSAFE)) {
+            mode_qland.set_no_position();
+        }
     } else {
         // the pilot is controlling via sticks so fallback to QHOVER
         IGNORE_RETURN(plane.set_mode(mode_qhover, ModeReason::EKF_FAILSAFE));
