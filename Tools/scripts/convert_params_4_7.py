@@ -46,7 +46,7 @@ VEHICLES = (COPTER, PLANE)
 
 LATEST_PATCH = 1
 
-# Suffixes of the AC_PID_Basic (PSC_VELZ_) and AC_PID_2D (PSC_VELXY_) controllers.
+# Suffixes of the cut down AC_PID (PSC_VELZ_) and AC_PID_2D (PSC_VELXY_) controllers.
 PID_BASIC_SUFFIXES = ('P', 'I', 'IMAX', 'FLTE', 'D', 'FLTD', 'FF')
 # Suffixes of the AC_PID (PSC_ACCZ_) controller.
 PID_FULL_SUFFIXES = ('P', 'I', 'D', 'FF', 'IMAX', 'FLTT', 'FLTE', 'FLTD', 'SMAX', 'PDMX', 'D_FF', 'NTF', 'NEF')

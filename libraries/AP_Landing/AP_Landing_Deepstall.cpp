@@ -151,7 +151,7 @@ const AP_Param::GroupInfo AP_Landing_Deepstall::var_info[] = {
     // @DisplayName: IMax
     // @Description: Maximum integrator value
     // @User: Standard
-    AP_SUBGROUPINFO(ds_PID, "", 14, AP_Landing_Deepstall, PID),
+    AP_SUBGROUPINFO_TABLE(ds_PID, "", 14, AP_Landing_Deepstall, AC_PID, var_info_minimal),
 
     // @Param: ABORTALT
     // @DisplayName: Deepstall minimum abort altitude
@@ -178,7 +178,7 @@ const AP_Param::GroupInfo AP_Landing_Deepstall::var_info[] = {
 void AP_Landing_Deepstall::do_land(const AP_Mission::Mission_Command& cmd, const float relative_altitude)
 {
     stage = DEEPSTALL_STAGE_FLY_TO_LANDING;
-    ds_PID.reset();
+    reset_pid();
     L1_xtrack_i = 0.0f;
     hold_level = false; // come out of yaw lock
 
@@ -456,14 +456,22 @@ bool AP_Landing_Deepstall::send_deepstall_message(mavlink_channel_t chan) const
     return true;
 }
 
-const AP_PIDInfo& AP_Landing_Deepstall::get_pid_info(void) const
+// returns the steering PID info, nullptr if the PID is not in use
+const AP_PIDInfo* AP_Landing_Deepstall::get_pid_info(void) const
 {
-    return ds_PID.get_pid_info();
+    if (stage < DEEPSTALL_STAGE_LAND) {
+        // the steering PID only runs in the land stage
+        return nullptr;
+    }
+    return &ds_PID.get_pid_info();
 }
 
 #if HAL_LOGGING_ENABLED
 void AP_Landing_Deepstall::Log(void) const {
     const AP_PIDInfo& pid_info = ds_PID.get_pid_info();
+    // the steering PID only runs in the land stage, log NaN when it is not in use
+    const bool pid_active = stage >= DEEPSTALL_STAGE_LAND;
+
     struct log_DSTL pkt = {
         LOG_PACKET_HEADER_INIT(LOG_DSTL_MSG),
         time_us          : AP_HAL::micros64(),
@@ -478,10 +486,10 @@ void AP_Landing_Deepstall::Log(void) const {
                              constrain_float(predicted_travel_distance * 1e2f, (float)INT16_MIN, (float)INT16_MAX) : 0),
         l1_i             : stage >= DEEPSTALL_STAGE_LAND ? L1_xtrack_i : 0.0f,
         loiter_sum_cd    : stage >= DEEPSTALL_STAGE_ESTIMATE_WIND ? loiter_sum_cd : 0,
-        desired          : pid_info.target,
-        P                : pid_info.P,
-        I                : pid_info.I,
-        D                : pid_info.D,
+        desired          : pid_active ? pid_info.target : AP_Logger::quiet_nanf(),
+        P                : pid_active ? pid_info.P : AP_Logger::quiet_nanf(),
+        I                : pid_active ? pid_info.I : AP_Logger::quiet_nanf(),
+        D                : pid_active ? pid_info.D : AP_Logger::quiet_nanf(),
     };
     AP::logger().WriteBlock(&pkt, sizeof(pkt));
 }
@@ -492,7 +500,7 @@ bool AP_Landing_Deepstall::terminate(void) {
     // if we were not in a deepstall, mark us as being in one
     if(!landing.flags.in_progress || stage != DEEPSTALL_STAGE_LAND) {
         stall_entry_time = AP_HAL::millis();
-        ds_PID.reset();
+        reset_pid();
         L1_xtrack_i = 0.0f;
         landing.flags.in_progress = true;
         stage = DEEPSTALL_STAGE_LAND;
@@ -669,7 +677,58 @@ float AP_Landing_Deepstall::update_steering()
                                     (double)current_loc.get_distance(landing_point));
 #endif // DEBUG_PRINTS
 
-    return ds_PID.get_pid(error);
+    return update_pid(error);
+}
+
+// zero the integrator and restart the derivative
+void AP_Landing_Deepstall::reset_pid()
+{
+    ds_PID.reset_I();
+    ds_PID.reset_filter();
+}
+
+// run the PID on the given error using the time since it was last run
+float AP_Landing_Deepstall::update_pid(float error)
+{
+    const uint64_t now_us = AP_HAL::micros64();
+    const uint64_t dt_us = now_us - last_pid_us;
+    float dt = 0.0;
+    if (last_pid_us == 0 || dt_us > 1000000) {
+        // if the PID hasn't been used for a full second then zero the integrator
+        ds_PID.reset_I();
+
+    } else if (dt_us == 0) {
+        // no time has passed since the last update, P only leaving the integrator and derivative untouched
+        const float output = error * ds_PID.kP();
+        ds_PID.set_target_rate(output);
+        return output;
+
+    } else {
+        dt = uint32_t(dt_us) / 1.0e6f;
+    }
+    last_pid_us = now_us;
+
+    const bool valid_dt = is_positive(dt);
+    if (!valid_dt) {
+        // P only without a valid time step
+        ds_PID.reset_filter();
+    }
+    const float output = ds_PID.update_error(error, dt);
+    if (!valid_dt) {
+        // the derivative restarts on the first update with a valid time step
+        ds_PID.reset_filter();
+    }
+
+    // the output is logged as the target
+    ds_PID.set_target_rate(output);
+
+    return output;
+}
+
+void AP_Landing_Deepstall::convert_parameters()
+{
+    // PARAMETER_CONVERSION - Added: Dec-2026 for move from PID to AC_PID, IMAX changed from int16 to float
+    ds_PID.kIMAX().convert_parameter_width(AP_PARAM_INT16);
 }
 
 #endif  // HAL_LANDING_DEEPSTALL_ENABLED

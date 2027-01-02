@@ -7,7 +7,7 @@
 #include <AP_Motors/AP_MotorsHeli_RSC.h>
 #include <Filter/LowPassFilter.h>
 #include <AC_PID/AC_P.h>
-#include <AC_PID/AC_PID_Basic.h>
+#include <AC_PID/AC_PID.h>
 #include <AC_AttitudeControl/AC_AttitudeControl.h>
 
 class AC_Autorotation
@@ -77,7 +77,7 @@ private:
 
     // Forward speed controller
     void update_forward_speed_controller(float pilot_norm_accel);
-    AC_PID_Basic _fwd_speed_pid{2.0, 2.0, 0.2, 0.1, 4.0, 0.0, 10.0};  // PID object for vel to accel controller, Default values for kp, ki, kd, kff, imax, filt E Hz, filt D Hz
+    AC_PID _fwd_speed_pid{2.0, 2.0, 0.2, 0.1, 4.0, 0.0, 0.0, 10.0};  // PID object for vel to accel controller, Default values for kp, ki, kd, kff, imax, filt T Hz, filt E Hz, filt D Hz
     bool _limit_accel;      // flag used for limiting integrator wind up if vehicle is against an accel or angle limit
     float _desired_vel_ms;  // (m/s) This is the velocity that we want.  This is the variable that is set by the invoking function to request a certain speed
     float _target_vel_ms;   // (m/s) This is the acceleration constrained velocity that we are allowed

@@ -160,6 +160,9 @@
 // an object
 #define AP_SUBGROUPINFO(element, name, idx, thisclazz, elclazz) { name, AP_VAROFFSET(thisclazz, element), { group_info : elclazz::var_info }, AP_PARAM_FLAG_NESTED_OFFSET, idx, AP_PARAM_GROUP }
 
+// declare a subgroup entry in a group var_info using one of the alternative parameter tables of the element's class
+#define AP_SUBGROUPINFO_TABLE(element, name, idx, thisclazz, elclazz, vinfo) { name, AP_VAROFFSET(thisclazz, element), { group_info : elclazz::vinfo }, AP_PARAM_FLAG_NESTED_OFFSET, idx, AP_PARAM_GROUP }
+
 // declare a second parameter table for the same object
 #define AP_SUBGROUPEXTENSION(name, idx, clazz, vinfo) { name, 0, { group_info : clazz::vinfo }, AP_PARAM_FLAG_NESTED_OFFSET, idx, AP_PARAM_GROUP }
 

@@ -64,6 +64,10 @@ public:
     // If `limit` is true, the integrator is allowed to shrink but not grow.
     float update_all(float target, float measurement, float dt, bool limit = false, float pd_scale = 1.0f, float i_scale = 1.0f);
 
+    // Computes the PID output using a target and measurement input, with the integrator limited by direction.
+    // If `limit_neg` is true the integrator may only increase, if `limit_pos` is true it may only decrease.
+    float update_all_limit_dir(float target, float measurement, float dt, bool limit_neg, bool limit_pos, float pd_scale = 1.0f, float i_scale = 1.0f);
+
     // Computes the PID output from an error input only (target assumed to be zero).
     // Applies error filtering and updates the derivative and integrator.
     // Target and measurement must be set separately for logging.
@@ -77,6 +81,7 @@ public:
     float get_ff() const;
     float get_ff_component() const;
     float get_dff_component() const;
+    float get_error() const { return _error; }
 
     // Used to fully zero the I term between mode changes or initialization
     void reset_I();
@@ -155,11 +160,18 @@ public:
     // parameter var table
     static const struct AP_Param::GroupInfo var_info[];
 
+    // Cut down parameter tables, for use with AP_SUBGROUPINFO_TABLE.
+    // Parameters that are not in the table stay at their defaults.
+    // P, I, IMAX, FLTE, D, FLTD and FF
+    static const struct AP_Param::GroupInfo var_info_basic[];
+    // P, I, D and IMAX
+    static const struct AP_Param::GroupInfo var_info_minimal[];
+
 protected:
 
     // Updates the integrator based on current error and dt.
-    // If `limit` is true, the integrator is only allowed to shrink to avoid wind-up.
-    void update_i(float dt, bool limit, float i_scale = 1.0f);
+    // If `limit_neg` is true the integrator may only increase, if `limit_pos` is true it may only decrease.
+    void update_i(float dt, bool limit_neg, bool limit_pos, float i_scale = 1.0f);
 
     // parameters
     AP_Float _kp;
