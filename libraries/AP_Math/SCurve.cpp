@@ -594,7 +594,7 @@ void SCurve::set_destination_speed_max(float speed)
 // dt is the time increment the vehicle will move along the path
 // target_pos should be set to this segment's origin and it will be updated to the current position target
 // target_vel and target_accel are updated with new targets
-// returns true when this leg has finished, or on a fast waypoint once the target has passed the mid point of the turn onto next_leg
+// returns true when this leg has finished, or on a fast waypoint once the target is half way through the blend onto next_leg
 bool SCurve::advance_target_along_track(SCurve &prev_leg, SCurve &next_leg, float wp_radius, float accel_corner, bool fast_waypoint, float dt, Vector3p &target_pos, Vector3f &target_vel, Vector3f &target_accel)
 {
     prev_leg.move_to_pos_vel_accel(dt, target_pos, target_vel, target_accel);
@@ -626,7 +626,7 @@ bool SCurve::advance_target_along_track(SCurve &prev_leg, SCurve &next_leg, floa
     } else if (!is_zero(next_leg.get_time_elapsed())) {
         next_leg.move_from_pos_vel_accel(dt, target_pos, target_vel, target_accel);
         if (next_leg.get_time_elapsed() >= get_time_remaining()) {
-            // consider the current leg finished when we have passed half way through the turn between legs
+            // consider the current leg finished when we have passed half way through the blend between legs
             s_finished = true;
         }
     }
