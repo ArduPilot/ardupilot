@@ -21,6 +21,20 @@ import sys
 import time
 import traceback
 
+# use the pymavlink in modules/mavlink rather than a pip-installed one: the Lua MAVLink
+# module autotest generates has to match the message layout the firmware is built with
+if "pymavlink" in sys.modules:
+    raise RuntimeError("pymavlink was imported before modules/mavlink was put first on the path")
+else:
+    pymavlink_dir = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "modules", "mavlink")
+    if not os.path.exists(os.path.join(pymavlink_dir, "pymavlink", "mavutil.py")):
+        raise RuntimeError("modules/mavlink and its pymavlink submodule are not initialised, "
+                           "run: git submodule update --init --recursive")
+    sys.path.insert(0, pymavlink_dir)
+    import pymavlink_dialects
+    pymavlink_dialects.refresh(pymavlink_dir)
+    pymavlink_state = pymavlink_dialects.submodule_state(pymavlink_dir)
+
 from pymavlink.generator import mavtemplate
 
 import antennatracker
@@ -782,6 +796,10 @@ def run_tests(steps):
         print(">>>> RUNNING STEP: %s at %s" % (step, time.asctime()))
         try:
             success = run_step(step)
+            if step.startswith("build.") and pymavlink_state != pymavlink_dialects.submodule_state(pymavlink_dir):
+                print("The build moved modules/mavlink to a different commit after autotest loaded pymavlink; "
+                      "restart autotest so that it uses the updated pymavlink")
+                sys.exit(1)
             testinstance = None
             if isinstance(success, tuple):
                 (success, testinstance) = success
