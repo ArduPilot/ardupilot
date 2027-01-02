@@ -203,7 +203,7 @@ void Sailboat::update(const struct sitl_input &input)
     // Note than the SITL wind direction is defined as the direction the wind is travelling to
     // This is accounted for in these calculations
     Vector3f wind_apparent_ef = velocity_ef - wind_ef;
-    const float wind_apparent_dir_ef = degrees(atan2f(wind_apparent_ef.y, wind_apparent_ef.x));
+    const float wind_apparent_dir_ef = degrees(wind_apparent_ef.xy().angle());
     const float wind_apparent_speed = safe_sqrt(sq(wind_apparent_ef.x)+sq(wind_apparent_ef.y));
 
     float roll, pitch, yaw;

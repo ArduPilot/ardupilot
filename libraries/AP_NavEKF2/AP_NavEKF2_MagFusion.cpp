@@ -185,10 +185,10 @@ void NavEKF2_core::realignYawGPS()
         stateStruct.quat.to_euler(eulerAngles.x, eulerAngles.y, eulerAngles.z);
 
         // calculate course yaw angle
-        ftype velYaw = atan2F(stateStruct.velocity.y,stateStruct.velocity.x);
+        ftype velYaw = stateStruct.velocity.xy().angle();
 
         // calculate course yaw angle from GPS velocity
-        ftype gpsYaw = atan2F(gpsDataDelayed.vel.y,gpsDataDelayed.vel.x);
+        ftype gpsYaw = gpsDataDelayed.vel.xy().angle();
 
         // Check the yaw angles for consistency
         ftype yawErr = MAX(fabsF(wrap_PI(gpsYaw - velYaw)),fabsF(wrap_PI(gpsYaw - eulerAngles.z)));
@@ -767,7 +767,7 @@ void NavEKF2_core::fuseEulerYaw()
             // Use measured mag components rotated into earth frame to measure yaw
             Tbn_zeroYaw.from_euler(euler321.x, euler321.y, 0.0f);
             Vector3F magMeasNED = Tbn_zeroYaw*magDataDelayed.mag;
-            measured_yaw = wrap_PI(-atan2F(magMeasNED.y, magMeasNED.x) + MagDeclination());
+            measured_yaw = wrap_PI(-magMeasNED.xy().angle() + MagDeclination());
         } else if (extNavUsedForYaw) {
             // Get the yaw angle  from the external vision data
             R_YAW = sq(extNavDataDelayed.angErr);
@@ -822,7 +822,7 @@ void NavEKF2_core::fuseEulerYaw()
             // Use measured mag components rotated into earth frame to measure yaw
             Tbn_zeroYaw.from_euler312(euler312.x, euler312.y, 0.0f);
             Vector3F magMeasNED = Tbn_zeroYaw*magDataDelayed.mag;
-            measured_yaw = wrap_PI(-atan2F(magMeasNED.y, magMeasNED.x) + MagDeclination());
+            measured_yaw = wrap_PI(-magMeasNED.xy().angle() + MagDeclination());
         } else if (extNavUsedForYaw) {
             // Get the yaw angle  from the external vision data
             R_YAW = sq(extNavDataDelayed.angErr);

@@ -1028,7 +1028,7 @@ AP_AHRS_DCM::drift_correction(float deltat)
     const float tilt = GA_e.xy().length();
 
     // equation 11
-    const float theta = atan2f(GA_b[besti].y, GA_b[besti].x);
+    const float theta = GA_b[besti].xy().angle();
 
     // equation 12
     const Vector3f GA_e2 = Vector3f(cosf(theta)*tilt, sinf(theta)*tilt, GA_e.z);
@@ -1182,7 +1182,7 @@ void AP_AHRS_Backend::estimate_wind(const Vector3f &velocity, const Vector3f &fu
         _last_fuse = fuselageDirection;
         _last_vel = velocity;
 
-        const float theta = atan2f(velocityDiff.y, velocityDiff.x) - atan2f(fuselageDirectionDiff.y, fuselageDirectionDiff.x);
+        const float theta = velocityDiff.xy().angle() - fuselageDirectionDiff.xy().angle();
         const float sintheta = sinf(theta);
         const float costheta = cosf(theta);
 

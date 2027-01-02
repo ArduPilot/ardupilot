@@ -466,7 +466,7 @@ void AP_WindVane::update_true_wind_speed_and_direction()
     Vector2f wind_true_vec = Vector2f(wind_apparent_vec.x + veh_velocity.x, wind_apparent_vec.y + veh_velocity.y);
 
     // calculate true speed and direction
-    _direction_true_raw = wrap_PI(atan2f(wind_true_vec.y, wind_true_vec.x) - radians(180));
+    _direction_true_raw = wrap_PI(wind_true_vec.angle() - radians(180));
     _speed_true_raw = wind_true_vec.length();
 }
 
@@ -487,7 +487,7 @@ void AP_WindVane::update_apparent_wind_dir_from_true()
     Vector2f wind_apparent_vec = Vector2f(wind_true_vec.x - veh_velocity.x, wind_true_vec.y - veh_velocity.y);
 
     // calculate apartment speed and direction
-    _direction_apparent_raw = wrap_PI(atan2f(wind_apparent_vec.y, wind_apparent_vec.x) - radians(180) - AP::ahrs().get_yaw_rad());
+    _direction_apparent_raw = wrap_PI(wind_apparent_vec.angle() - radians(180) - AP::ahrs().get_yaw_rad());
     _speed_apparent_raw = wind_apparent_vec.length();
 }
 

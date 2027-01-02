@@ -256,7 +256,7 @@ void AP_Proximity_MAV::handle_obstacle_distance_3d_msg(const mavlink_message_t &
     const Vector3f obstacle(obstacle_FRD.x, obstacle_FRD.y, obstacle_FRD.z * -1.0f);
 
     // extract yaw and pitch from Obstacle Vector
-    const float yaw = wrap_360(degrees(atan2f(obstacle.y, obstacle.x)));
+    const float yaw = wrap_360(degrees(obstacle.xy().angle()));
     const float pitch = wrap_180(degrees(M_PI_2 - atan2f(obstacle.xy().length(), obstacle.z))); 
 
     if (ignore_reading(pitch, yaw, obstacle_distance, false)) {
