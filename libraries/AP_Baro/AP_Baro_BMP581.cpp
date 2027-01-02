@@ -20,39 +20,43 @@
 
 extern const AP_HAL::HAL &hal;
 
-#define BMP581_ID                     0x50
+#define BMP581_ID 0x50
+#define BMP585_ID 0x51
 
-#define BMP581_REG_CHIP_ID            0x01
-#define BMP581_REG_REV_ID             0x02
-#define BMP581_REG_CHIP_STATUS        0x11
-#define BMP581_REG_DRIVE_CONFIG       0x13
-#define BMP581_REG_INT_CONFIG         0x14
-#define BMP581_REG_INT_SOURCE         0x15
-#define BMP581_REG_FIFO_CONFIG        0x16
-#define BMP581_REG_FIFO_COUNT         0x17
-#define BMP581_REG_FIFO_SEL           0x18
-#define BMP581_REG_TEMP_DATA_XLSB     0x1D
-#define BMP581_REG_TEMP_DATA_LSB      0x1E
-#define BMP581_REG_TEMP_DATA_MSB      0x1F
-#define BMP581_REG_PRESS_DATA_XLSB    0x20
-#define BMP581_REG_PRESS_DATA_LSB     0x21
-#define BMP581_REG_PRESS_DATA_MSB     0x22
-#define BMP581_REG_INT_STATUS         0x27
-#define BMP581_REG_STATUS             0x28
-#define BMP581_REG_FIFO_DATA          0x29
-#define BMP581_REG_NVM_ADDR           0x2B
-#define BMP581_REG_NVM_DATA_LSB       0x2C
-#define BMP581_REG_NVM_DATA_MSB       0x2D
-#define BMP581_REG_DSP_CONFIG         0x30
-#define BMP581_REG_DSP_IIR            0x31
-#define BMP581_REG_OOR_THR_P_LSB      0x32
-#define BMP581_REG_OOR_THR_P_MSB      0x33
-#define BMP581_REG_OOR_RANGE          0x34
-#define BMP581_REG_OOR_CONFIG         0x35
-#define BMP581_REG_OSR_CONFIG         0x36
-#define BMP581_REG_ODR_CONFIG         0x37
-#define BMP581_REG_OSR_EFF            0x38
-#define BMP581_REG_CMD                0x7E
+#define BMP581_CMD_SOFT_RESET 0xB6
+#define BMP581_SOFT_RESET_DELAY_MS 10
+
+#define BMP581_REG_CHIP_ID 0x01
+#define BMP581_REG_REV_ID 0x02
+#define BMP581_REG_CHIP_STATUS 0x11
+#define BMP581_REG_DRIVE_CONFIG 0x13
+#define BMP581_REG_INT_CONFIG 0x14
+#define BMP581_REG_INT_SOURCE 0x15
+#define BMP581_REG_FIFO_CONFIG 0x16
+#define BMP581_REG_FIFO_COUNT 0x17
+#define BMP581_REG_FIFO_SEL 0x18
+#define BMP581_REG_TEMP_DATA_XLSB 0x1D
+#define BMP581_REG_TEMP_DATA_LSB 0x1E
+#define BMP581_REG_TEMP_DATA_MSB 0x1F
+#define BMP581_REG_PRESS_DATA_XLSB 0x20
+#define BMP581_REG_PRESS_DATA_LSB 0x21
+#define BMP581_REG_PRESS_DATA_MSB 0x22
+#define BMP581_REG_INT_STATUS 0x27
+#define BMP581_REG_STATUS 0x28
+#define BMP581_REG_FIFO_DATA 0x29
+#define BMP581_REG_NVM_ADDR 0x2B
+#define BMP581_REG_NVM_DATA_LSB 0x2C
+#define BMP581_REG_NVM_DATA_MSB 0x2D
+#define BMP581_REG_DSP_CONFIG 0x30
+#define BMP581_REG_DSP_IIR 0x31
+#define BMP581_REG_OOR_THR_P_LSB 0x32
+#define BMP581_REG_OOR_THR_P_MSB 0x33
+#define BMP581_REG_OOR_RANGE 0x34
+#define BMP581_REG_OOR_CONFIG 0x35
+#define BMP581_REG_OSR_CONFIG 0x36
+#define BMP581_REG_ODR_CONFIG 0x37
+#define BMP581_REG_OSR_EFF 0x38
+#define BMP581_REG_CMD 0x7E
 
 AP_Baro_BMP581::AP_Baro_BMP581(AP_Baro &baro, AP_HAL::Device &dev)
     : AP_Baro_Backend(baro)
@@ -97,11 +101,19 @@ bool AP_Baro_BMP581::init()
 
     switch (whoami) {
     case BMP581_ID:
+    case BMP585_ID:
         _dev->set_device_type(DEVTYPE_BARO_BMP581);
         break;
     default:
         return false;
     }
+
+    // Reset the sensor to a known state
+    if (!_dev->write_register(BMP581_REG_CMD, BMP581_CMD_SOFT_RESET)) {
+        return false;
+    }
+
+    hal.scheduler->delay(BMP581_SOFT_RESET_DELAY_MS);
 
     uint8_t status;
     if (!_dev->read_registers(BMP581_REG_STATUS, &status, 1)) {
@@ -146,25 +158,9 @@ bool AP_Baro_BMP581::init()
 void AP_Baro_BMP581::timer(void)
 {
     uint8_t buf[6];
-    uint8_t buf2[6];
 
-    // read twice, make sure results are consistent; corruption has
-    // been seen from data on this sensor
     if (!_dev->read_registers(BMP581_REG_TEMP_DATA_XLSB, buf, sizeof(buf))) {
         return;
-    }
-    if (!_dev->read_registers(BMP581_REG_TEMP_DATA_XLSB, buf2, sizeof(buf2))) {
-        return;
-    }
-    if (memcmp(buf, buf2, ARRAY_SIZE(buf)) != 0) {
-        // we didn't get the same data twice.  Reject.  See if we can
-        // git a third measurement to match the second:
-        if (!_dev->read_registers(BMP581_REG_TEMP_DATA_XLSB, buf, sizeof(buf))) {
-            return;
-        }
-        if (memcmp(buf, buf2, ARRAY_SIZE(buf)) != 0) {
-            return;
-        }
     }
 
     WITH_SEMAPHORE(_sem);
@@ -186,6 +182,7 @@ void AP_Baro_BMP581::timer(void)
 // transfer data to the frontend
 void AP_Baro_BMP581::update(void)
 {
+
     WITH_SEMAPHORE(_sem);
 
     if (pressure_count == 0) {
@@ -193,11 +190,11 @@ void AP_Baro_BMP581::update(void)
     }
 
     _copy_to_frontend(instance,
-                      pressure_sum/pressure_count,
+                      pressure_sum / pressure_count,
                       temperature);
 
     pressure_sum = 0;
     pressure_count = 0;
 }
 
-#endif  // AP_BARO_BMP581_ENABLED
+#endif // AP_BARO_BMP581_ENABLED
