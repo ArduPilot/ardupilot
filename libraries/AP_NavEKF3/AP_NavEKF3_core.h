@@ -472,6 +472,9 @@ public:
         return yawAlignComplete;
     }
 
+    // return true if this core runs its own source set and has no horizontal position from it
+    bool own_source_lost(void) const;
+
     void Log_Write(uint64_t time_us);
 
     // returns true when the state estimates are significantly degraded by vibration

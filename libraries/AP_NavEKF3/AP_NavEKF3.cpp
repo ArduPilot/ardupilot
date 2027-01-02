@@ -937,6 +937,11 @@ bool NavEKF3::coreBetterScore(uint8_t new_core, uint8_t current_core) const
         // and the other isn't then use the yaw aligned lane
         return newCore.have_aligned_yaw();
     }
+    if (newCore.own_source_lost() != oldCore.own_source_lost()) {
+        // a lane with nothing to fuse has no errors to score, so never
+        // prefer it to one that has a position
+        return oldCore.own_source_lost();
+    }
     // if both cores are aligned then look at relative error scores
     return coreRelativeErrors[new_core] < coreRelativeErrors[current_core];
 }
@@ -1087,7 +1092,11 @@ void NavEKF3::checkLaneSwitch(void)
             // an alternative core is available for selection only if healthy and if states have been updated on this time step
             bool altCoreAvailable = newCore.healthy() && newCore.have_aligned_yaw() && newCore.have_aligned_tilt();
             float altErrorScore = newCore.errorScore();
-            if (altCoreAvailable && altErrorScore < lowestErrorScore && altErrorScore < 0.9) {
+            // a position counts for more than a lower score
+            const bool altSourceLost = newCore.own_source_lost();
+            const bool altCoreBetter = (altSourceLost != core[newPrimaryIndex].own_source_lost()) ?
+                                       !altSourceLost : (altErrorScore < lowestErrorScore);
+            if (altCoreAvailable && altCoreBetter && altErrorScore < 0.9) {
                 newPrimaryIndex = coreIndex;
                 lowestErrorScore = altErrorScore;
             }
