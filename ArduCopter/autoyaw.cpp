@@ -170,26 +170,30 @@ void Mode::AutoYaw::set_yaw_angle_offset_deg(const float yaw_angle_offset_deg)
 }
 
 // set_roi - sets the yaw to look at roi_ned_m for auto mode
-void Mode::AutoYaw::set_roi(const Location &roi_location)
+void Mode::AutoYaw::set_roi(const Location &roi_location, bool update_mount)
 {
     // if location is zero lat, lon and altitude turn off ROI
     if (!roi_location.initialised()) {
         // set auto yaw mode back to default assuming the active command is a waypoint command.  A more sophisticated method is required to ensure we return to the proper yaw control for the active command
         auto_yaw.set_mode_to_default(false);
 #if HAL_MOUNT_ENABLED
-        // switch off the camera tracking if enabled
-        copter.camera_mount.clear_roi_target();
+        if (update_mount) {
+            // switch off the camera tracking if enabled
+            copter.camera_mount.clear_roi_target();
+        }
 #endif  // HAL_MOUNT_ENABLED
     } else {
 #if HAL_MOUNT_ENABLED
         // check if mount type requires us to rotate the quad
-        if (!copter.camera_mount.has_pan_control()) {
+        if (!update_mount || !copter.camera_mount.has_pan_control()) {
             if (roi_location.get_vector_from_origin_NED_m(roi_ned_m)) {
                 auto_yaw.set_mode(Mode::ROI);
             }
         }
-        // send the command to the camera mount
-        copter.camera_mount.set_roi_target(roi_location);
+        if (update_mount) {
+            // send the command to the camera mount
+            copter.camera_mount.set_roi_target(roi_location);
+        }
 
         // TO-DO: expand handling of the do_nav_roi to support all modes of the MAVLink.  Currently we only handle mode 4 (see below)
         //      0: do nothing

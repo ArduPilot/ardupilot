@@ -580,6 +580,15 @@ MAV_RESULT AP_Mount::handle_command_do_set_roi(const mavlink_command_int_t &pack
     return MAV_RESULT_ACCEPTED;
 }
 
+bool AP_Mount::has_pan_control_for_mavlink_gimbal_id(float gimbal_device_id) const
+{
+    const AP_Mount_Backend *backend = mount_device_from_mavlink_gimbal_id(gimbal_device_id);
+    if (backend == nullptr) {
+        return false;
+    }
+    return backend->has_pan_control();
+}
+
 MAV_RESULT AP_Mount::handle_command_do_set_roi_sysid(const mavlink_command_int_t &packet)
 {
     if (!isfinite(packet.param1) || packet.param1 < 1 || packet.param1 > AP_FLOAT_INT_MAX ||

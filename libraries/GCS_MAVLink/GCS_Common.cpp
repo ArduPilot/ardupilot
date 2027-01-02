@@ -5694,7 +5694,8 @@ MAV_RESULT GCS_MAVLINK::handle_command_do_set_roi(const mavlink_command_int_t &p
 
 // Handle the mount selector for ROI_LOCATION and ROI_NONE. Keep the legacy
 // vehicle-yaw behaviour for an unspecified selector; explicitly addressed ROI
-// must only change the selected mount, including on Copter and Sub.
+// only changes the selected mount here.  Vehicles may override this to also
+// yaw towards the ROI when the selected mount has no pan control.
 MAV_RESULT GCS_MAVLINK::handle_command_do_set_roi_location(const mavlink_command_int_t &packet)
 {
     if (isinf(packet.param1)) {

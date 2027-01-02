@@ -222,6 +222,9 @@ public:
     // Handle ROI_LOCATION/NONE addressed to a particular mount.
     MAV_RESULT handle_command_do_set_roi(const mavlink_command_int_t &packet, const Location &roi_loc);
 
+    // returns true if the mount selected by gimbal_device_id exists and has pan control
+    bool has_pan_control_for_mavlink_gimbal_id(float gimbal_device_id) const;
+
     // handling of set_roi_sysid message
     MAV_RESULT handle_command_do_set_roi_sysid(const mavlink_command_int_t &packet);
 

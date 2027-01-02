@@ -441,6 +441,27 @@ MAV_RESULT GCS_MAVLINK_Copter::handle_command_do_set_roi(const Location &roi_loc
     return MAV_RESULT_ACCEPTED;
 }
 
+// handles ROI_LOCATION/NONE, also updating vehicle yaw for non-panning gimbals
+MAV_RESULT GCS_MAVLINK_Copter::handle_command_do_set_roi_location(const mavlink_command_int_t &packet)
+{
+    const MAV_RESULT res = GCS_MAVLINK::handle_command_do_set_roi_location(packet);
+#if HAL_MOUNT_ENABLED
+    if (res != MAV_RESULT_ACCEPTED || isnan(packet.param1) || is_zero(packet.param1)) {
+        return res;
+    }
+    if (copter.camera_mount.has_pan_control_for_mavlink_gimbal_id(packet.param1)) {
+        return res;
+    }
+    Location roi_loc;
+    if (packet.command == MAV_CMD_DO_SET_ROI_LOCATION &&
+        location_from_command_int(packet, roi_loc) != MAV_RESULT_ACCEPTED) {
+        return res;
+    }
+    copter.flightmode->auto_yaw.set_roi(roi_loc, false);
+#endif  // HAL_MOUNT_ENABLED
+    return res;
+}
+
 // rejects a reboot while ESC calibration on the next boot is set to auto
 MAV_RESULT GCS_MAVLINK_Copter::handle_preflight_reboot(const mavlink_command_int_t &packet, const mavlink_message_t &msg)
 {
