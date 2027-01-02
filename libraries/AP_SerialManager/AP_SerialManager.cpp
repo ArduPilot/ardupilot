@@ -490,13 +490,6 @@ void AP_SerialManager::init()
                                          AP_SERIALMANAGER_GPS_BUFSIZE_RX,
                                          AP_SERIALMANAGER_GPS_BUFSIZE_TX);
                     break;
-                case SerialProtocol_AlexMos:
-                    // Note baudrate is hardcoded to 115200
-                    state[i].baud.set_and_default(AP_SERIALMANAGER_ALEXMOS_BAUD / 1000);   // update baud param in case user looks at it
-                    uart->begin(AP_SERIALMANAGER_ALEXMOS_BAUD,
-                                         AP_SERIALMANAGER_ALEXMOS_BUFSIZE_RX,
-                                         AP_SERIALMANAGER_ALEXMOS_BUFSIZE_TX);
-                    break;
                 case SerialProtocol_Gimbal:
                     // Note baudrate is hardcoded to 115200
                     state[i].baud.set_and_default(AP_SERIALMANAGER_GIMBAL_BAUD / 1000);     // update baud param in case user looks at it
@@ -514,14 +507,6 @@ void AP_SerialManager::init()
                     // ESC telemetry protocol from BLHeli32 ESCs. Note that baudrate is hardcoded to 115200
                     state[i].baud.set_and_default(115200 / 1000);
                     uart->begin(state[i].baudrate(), 30, 30);
-                    uart->set_flow_control(AP_HAL::UARTDriver::FLOW_CONTROL_DISABLE);
-                    break;
-
-                case SerialProtocol_Robotis:
-                    uart->begin(state[i].baudrate(),
-                                         AP_SERIALMANAGER_ROBOTIS_BUFSIZE_RX,
-                                         AP_SERIALMANAGER_ROBOTIS_BUFSIZE_TX);
-                    uart->set_unbuffered_writes(true);
                     uart->set_flow_control(AP_HAL::UARTDriver::FLOW_CONTROL_DISABLE);
                     break;
 
