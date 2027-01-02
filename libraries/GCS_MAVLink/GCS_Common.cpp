@@ -964,6 +964,43 @@ void GCS_MAVLINK::handle_radio_status(const mavlink_message_t &msg)
 #endif
 }
 
+#if HAL_GCS_GUIDED_MISSION_REQUESTS_ENABLED
+void GCS_MAVLINK::handle_mission_item_guided_mode_request(const mavlink_message_t &msg, const mavlink_mission_item_int_t &mission_item_int)
+{
+    const uint8_t current = mission_item_int.current;
+
+    const uint32_t now_ms = AP_HAL::millis();
+    if (now_ms - last_guided_mission_request_received_ms > 60000) {
+        GCS_SEND_TEXT(MAV_SEVERITY_NOTICE, "Guided mode mission request received; use %s instead",
+                      current == 3 ? "MAV_CMD_DO_CHANGE_ALTITUDE" : "SET_POSITION_TARGET_GLOBAL_INT");
+        last_guided_mission_request_received_ms = now_ms;
+    }
+
+    struct AP_Mission::Mission_Command cmd = {};
+    MAV_MISSION_RESULT result = AP_Mission::mavlink_int_to_mission_cmd(mission_item_int, cmd);
+    if (result != MAV_MISSION_ACCEPTED) {
+        //decode failed
+        send_mission_ack(msg, MAV_MISSION_TYPE_MISSION, result);
+        return;
+    }
+    // guided or change-alt
+    if (current == 2) {
+        // current = 2 is a flag to tell us this is a "guided mode"
+        // waypoint and not for the mission
+        result = (handle_guided_request(cmd) ? MAV_MISSION_ACCEPTED
+                  : MAV_MISSION_ERROR) ;
+    } else if (current == 3) {
+        //current = 3 is a flag to tell us this is a alt change only
+        // add home alt if needed
+        handle_change_alt_request(cmd.content.location);
+
+        // verify we received the command
+        result = MAV_MISSION_ACCEPTED;
+    }
+    send_mission_ack(msg, MAV_MISSION_TYPE_MISSION, result);
+}
+#endif  // HAL_GCS_GUIDED_MISSION_REQUESTS_ENABLED
+
 #if AP_MAVLINK_MSG_MISSION_ITEM_ENABLED
 void GCS_MAVLINK::handle_mission_item(const mavlink_message_t &msg)
 {
@@ -1004,35 +1041,17 @@ void GCS_MAVLINK::handle_mission_item_int(const mavlink_message_t &msg, const ma
 {
     const MAV_MISSION_TYPE type = (MAV_MISSION_TYPE)mission_item_int.mission_type;
 
-#if AP_MISSION_ENABLED
     const uint8_t current = mission_item_int.current;
 
     if (type == MAV_MISSION_TYPE_MISSION && (current == 2 || current == 3)) {
-        struct AP_Mission::Mission_Command cmd = {};
-        MAV_MISSION_RESULT result = AP_Mission::mavlink_int_to_mission_cmd(mission_item_int, cmd);
-        if (result != MAV_MISSION_ACCEPTED) {
-            //decode failed
-            send_mission_ack(msg, MAV_MISSION_TYPE_MISSION, result);
-            return;
-        }
-        // guided or change-alt
-        if (current == 2) {
-            // current = 2 is a flag to tell us this is a "guided mode"
-            // waypoint and not for the mission
-            result = (handle_guided_request(cmd) ? MAV_MISSION_ACCEPTED
-                      : MAV_MISSION_ERROR) ;
-        } else if (current == 3) {
-            //current = 3 is a flag to tell us this is a alt change only
-            // add home alt if needed
-            handle_change_alt_request(cmd.content.location);
-
-            // verify we received the command
-            result = MAV_MISSION_ACCEPTED;
-        }
-        send_mission_ack(msg, MAV_MISSION_TYPE_MISSION, result);
+#if HAL_GCS_GUIDED_MISSION_REQUESTS_ENABLED
+        handle_mission_item_guided_mode_request(msg, mission_item_int);
+#else
+        // never treat these as part of a mission upload
+        send_mission_ack(msg, MAV_MISSION_TYPE_MISSION, MAV_MISSION_UNSUPPORTED);
+#endif  // HAL_GCS_GUIDED_MISSION_REQUESTS_ENABLED
         return;
     }
-#endif
 
     // not a guided-mode reqest
     MissionItemProtocol *prot = gcs().get_prot_for_mission_type(type);
