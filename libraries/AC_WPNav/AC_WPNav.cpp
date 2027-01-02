@@ -647,7 +647,7 @@ bool AC_WPNav::advance_wp_target_along_track(float dt)
     // check if waypoint has been reached based on mode and radius
     if (!_flags.reached_destination) {
         if (s_finished) {
-            // "fast" waypoints are complete half way through the turn onto the next leg, or at the end of the leg if there is no turn
+            // "fast" waypoints are complete half way through the blend onto the next leg, or at the end of the leg if the two do not blend
             if (_flags.fast_waypoint) {
                 _flags.reached_destination = true;
             } else {
