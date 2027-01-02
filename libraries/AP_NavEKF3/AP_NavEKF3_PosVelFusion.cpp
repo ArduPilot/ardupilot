@@ -1113,6 +1113,7 @@ void NavEKF3_core::FuseVelPosNED()
                             gndEffectHgtResetSuppressStart_ms = imuSampleTime_ms;
                         }
                         lastHgtPassTime_ms = imuSampleTime_ms;
+                        hgtTimeout = false;
                     } else {
                         ResetHeight();
                     }
