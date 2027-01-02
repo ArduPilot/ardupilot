@@ -85,6 +85,25 @@ static const char* do_subnormal_format(uint32_t val_hex) {
     return buf;
 }
 
+/*
+  output cut off in the middle of literal text, a string argument or a
+  number's digits, each of which reaches the buffer in one write
+ */
+TEST(vsnprintf_Test, TruncatedRuns)
+{
+    char output[6];
+    EXPECT_EQ(hal.util->snprintf(output, ARRAY_SIZE(output), "abcdefgh"), 8);
+    EXPECT_STREQ(output, "abcde");
+    EXPECT_EQ(hal.util->snprintf(output, ARRAY_SIZE(output), "abc%sdef", "XYZ"), 9);
+    EXPECT_STREQ(output, "abcXY");
+    EXPECT_EQ(hal.util->snprintf(output, ARRAY_SIZE(output), "ab%u", 123456U), 8);
+    EXPECT_STREQ(output, "ab123");
+    EXPECT_EQ(hal.util->snprintf(output, ARRAY_SIZE(output), "%s", "abcde"), 5);
+    EXPECT_STREQ(output, "abcde");
+    EXPECT_EQ(hal.util->snprintf(output, 1, "abc"), 3);
+    EXPECT_STREQ(output, "");
+}
+
 TEST(vsnprintf_Test, SubnormalFormat)
 {
     // arbitrary small number (1e-31)
