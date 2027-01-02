@@ -48,4 +48,5 @@ public:
     AP_UInt8    options;            // mount options bitmask
     AP_Int8     attitude_rate_hz;    // MAVLink vehicle attitude rate sent to gimbal
     AP_Int8     target_rate_hz;      // MAVLink target rate sent to gimbal
+    AP_Float    slew_rate_degs;      // maximum rate of change of the angle target (only used by servo backend)
 };

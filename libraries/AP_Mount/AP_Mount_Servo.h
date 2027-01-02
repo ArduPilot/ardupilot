@@ -58,6 +58,15 @@ private:
     // update body-frame angle outputs from earth-frame targets
     void update_angle_outputs(const MountAngleTarget& angle_rad);
 
+    // return the roll and pitch angles to subtract from the setpoint to stabilize the mount
+    Vector2f get_stabilization_rad(const MountAngleTarget& angle_rad, float yaw_bf_rad) const;
+
+    // move the setpoint towards the angle target, at no more than the slew rate
+    // update_setpoint_yaw returns the new yaw setpoint in body-frame, within the travel limits
+    float update_setpoint_yaw(const MountAngleTarget& target_rad, float max_step_rad);
+    float get_next_setpoint_rad(float setpoint_rad, float target_rad, float min_rad, float max_rad, float max_step_rad) const;
+    void update_setpoint_roll_pitch(const MountAngleTarget& target_rad, const Vector2f& stabilization_rad, float max_step_rad);
+
     ///  moves servo with the given function id to the specified angle.  all angles are in body-frame and degrees * 10
     void move_servo(uint8_t rc, int16_t angle, int16_t angle_min, int16_t angle_max);
 
@@ -70,5 +79,11 @@ private:
     SRV_Channel::Function    _pan_idx;   // SRV_Channel mount pan  function index
 
     Vector3f _angle_bf_output_rad;  // final body frame output angle in radians
+
+    // slew rate limit.  The setpoint is the angle target after the limit and before the stabilization
+    MountAngleTarget _setpoint_rad;
+    MountTargetType _setpoint_type; // type of the target that the setpoint follows
+    uint32_t _setpoint_update_us;   // system time of the last setpoint update
+    bool _setpoint_initialised;     // true after the first setpoint update
 };
 #endif // HAL_MOUNT_SERVO_ENABLED
