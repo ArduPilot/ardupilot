@@ -392,6 +392,10 @@ void SCurve::set_speed_max(float speed_xy, float speed_up, float speed_down)
         segment[SEG_SPEED_CHANGE_END].end_vel = MIN(segment[SEG_SPEED_CHANGE_END].end_vel, vel_max);
 
         add_decel_segments(Vend);
+    } else if ((vel_max < V0) && (segment[SEG_SPEED_CHANGE_END].end_vel > V0)) {
+        // a decrease that does not fit still cancels an increase that has not started
+        fill_empty_segments(SEG_ACCEL_END+1, SEG_SPEED_CHANGE_END, SEG_ACCEL_END);
+        add_decel_segments(segment[SEG_DECEL_END].end_vel);
     }
 
     // catch calculation errors

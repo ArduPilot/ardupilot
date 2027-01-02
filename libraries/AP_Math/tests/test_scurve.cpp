@@ -632,6 +632,8 @@ TEST(SCurveTrack, set_speed_max_fits_the_leg)
     fly({79.5f, 0.0f, 22.0f, 3.0f, 27.0f, 8.0f, 72.0f, 3.0f});
     // the change back to the speed the leg accelerates to removes the waiting change
     fly({100.0f, 0.0f, 22.0f, 3.0f, 27.0f, 10.0f, 50.0f, 10.0f});
+    // the change to 3 m/s does not fit before the spline, but it still cancels the waiting change to 12 m/s
+    fly({68.0f, 10.0f, 12.0f, 12.0f, 13.0f, 3.0f, 50.0f, 10.0f});
 
     // legs that end at speed, including those too short to slow to it
     for (const float length : {20.0f, 40.0f, 50.0f, 67.0f, 120.0f}) {
