@@ -133,7 +133,7 @@ void Plane::fence_check()
 #if MODE_AUTOLAND_ENABLED
             if (control_mode == &mode_autoland) {
                 // Already landing
-                return;
+                goto fence_check_complete;
             }
             if ((fence_act == AC_Fence::Action::AUTOLAND_OR_RTL) && set_mode(mode_autoland, ModeReason::FENCE_BREACHED)) {
                 break;
