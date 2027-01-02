@@ -66,8 +66,11 @@ void ModeSmartRTL::set_submode(SubMode submode)
 // perform cleanup required when leaving smart_rtl
 void ModeSmartRTL::exit()
 {
-    // restore last point if we hadn't reached it
-    if (smart_rtl_state == SubMode::PATH_FOLLOW && !dest_NED_backup.is_zero()) {
+    // restore last point if we hadn't reached it.  The final point
+    // is flown to in PRELAND_POSITION
+    const bool flying_to_point = smart_rtl_state == SubMode::PATH_FOLLOW ||
+                                 smart_rtl_state == SubMode::PRELAND_POSITION;
+    if (flying_to_point && !dest_NED_backup.is_zero()) {
         if (!g2.smart_rtl.add_point(dest_NED_backup)) {
             GCS_SEND_TEXT(MAV_SEVERITY_ERROR, "SmartRTL: lost one point");
         }
