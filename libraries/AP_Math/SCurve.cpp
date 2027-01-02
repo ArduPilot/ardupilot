@@ -185,9 +185,20 @@ void SCurve::set_arc_geometry(const Vector2f &center_ne_rel, float radius, float
     seg_length = safe_sqrt(sq(seg_delta.z) + sq(arc.length_ne));
 }
 
+// arc speed^3 <= k * jerk_max * radius^2 keeps the jerk on an arc leg, including the turning of the acceleration,
+// within twice jerk_max (a blend with the next leg at a fast waypoint can exceed it). k = 983/864 - 5 * sqrt(10) / 54
+#define ARC_JERK_SPEED_K        0.844928f
+
+// return the highest horizontal speed on an arc of the given radius that keeps the centripetal
+// acceleration within accel_c and the jerk within twice jerk_max
+static float arc_speed_max(float radius, float accel_c, float jerk_max)
+{
+    return MIN(safe_sqrt(accel_c * radius), cbrtf(ARC_JERK_SPEED_K * jerk_max * sq(radius)));
+}
+
 // build the jerk-limited S-curve profile for the already-configured geometry
 // (is_arc_segment, arc.*, seg_delta, seg_length). Applies the corner-acceleration
-// speed limit for arcs, derives the speed and acceleration limits from the path
+// and jerk speed limits for arcs, derives the speed and acceleration limits from the path
 // actually flown (arc length plus vertical component), then builds and verifies the
 // segment profile. On error the path is left zero length.
 void SCurve::generate_path(float speed_xy, float speed_up, float speed_down,
@@ -196,8 +207,9 @@ void SCurve::generate_path(float speed_xy, float speed_up, float speed_down,
 {
     if (is_arc_segment) {
         // limit horizontal speed so centripetal acceleration stays within the corner acceleration limit
+        // and the jerk within twice the jerk limit
         accel_c_max = is_positive(accel_c) ? accel_c : accel_xy;
-        speed_xy = MIN(speed_xy, safe_sqrt(accel_c_max * arc.radius_ne));
+        speed_xy = MIN(speed_xy, arc_speed_max(arc.radius_ne, accel_c_max, jerk_maximum));
     }
 
     // set snap and jerk maxima
@@ -249,7 +261,8 @@ void SCurve::set_speed_max(float speed_xy, float speed_up, float speed_down)
 
     if (is_arc_segment) {
         // limit horizontal speed so centripetal acceleration stays within the corner acceleration limit
-        speed_xy = MIN(speed_xy, safe_sqrt(accel_c_max * arc.radius_ne));
+        // and the jerk within twice the jerk limit
+        speed_xy = MIN(speed_xy, arc_speed_max(arc.radius_ne, accel_c_max, jerk_max));
     }
 
     // segment accelerations can not be changed after segment creation.
