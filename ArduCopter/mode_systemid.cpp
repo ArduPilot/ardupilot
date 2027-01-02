@@ -78,9 +78,23 @@ bool ModeSystemId::enabled() const
     return axis != 0;
 }
 
+// _pre_arm_checks - system identification can only be started in flight
+bool ModeSystemId::_pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const
+{
+    hal.util->snprintf(failure_msg, failure_msg_len, "must be flying");
+    return false;
+}
+
 // systemId_init - initialise systemId controller
 bool ModeSystemId::init(bool ignore_checks)
 {
+    // may be entered while disarmed, in which case it does nothing
+    // and the pre-arm checks stop arming
+    entered_disarmed = !motors->armed();
+    if (entered_disarmed) {
+        return true;
+    }
+
     // check if enabled
     if (!enabled()) {
         gcs().send_text(MAV_SEVERITY_WARNING, "No axis selected, SID_AXIS = 0");
@@ -157,6 +171,11 @@ bool ModeSystemId::init(bool ignore_checks)
 // systemId_exit - clean up systemId controller before exiting
 void ModeSystemId::exit()
 {
+    // nothing was changed if we entered while disarmed
+    if (entered_disarmed) {
+        return;
+    }
+
     // reset the feedforward enabled parameter to the initialized state
     attitude_control->bf_feedforward(att_bf_feedforward);
 }
@@ -165,6 +184,11 @@ void ModeSystemId::exit()
 // should be called at 100hz or more
 void ModeSystemId::run()
 {
+    if (entered_disarmed) {
+        make_safe_ground_handling();
+        return;
+    }
+
     float target_roll_rad = 0.0f;
     float target_pitch_rad = 0.0f;
     float target_yaw_rate_rads = 0.0f;

@@ -182,6 +182,31 @@ void Copter::mode_change_failed(const Mode *mode, const char *reason)
     }
 }
 
+// pre_arm_checks - returns true if the vehicle may be armed in this
+// mode now.  If it may not, a reason is written into failure_msg.  See
+// mode.h
+bool Mode::pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const
+{
+    if (failure_msg_len > 0) {
+        failure_msg[0] = '\0';
+    }
+
+    // a mode which needs pilot input can't be flown in RC failsafe
+    if (rc().in_rc_failsafe() && !allows_entry_in_rc_failsafe()) {
+        hal.util->snprintf(failure_msg, failure_msg_len, "in RC failsafe");
+        return false;
+    }
+
+    if (!_pre_arm_checks(failure_msg, failure_msg_len)) {
+        if (failure_msg_len > 0 && failure_msg[0] == '\0') {
+            // if no message is provided add a generic one
+            hal.util->snprintf(failure_msg, failure_msg_len, "not ready to arm");
+        }
+        return false;
+    }
+    return true;
+}
+
 // Check if this mode can be entered from the GCS
 bool Copter::gcs_mode_enabled(const Mode::Number mode_num)
 {
@@ -410,7 +435,11 @@ bool Copter::set_mode(Mode::Number mode, ModeReason reason)
         return false;
     }
 
-    if (rc().in_rc_failsafe() && !new_flightmode->allows_entry_in_rc_failsafe()) {
+    // modes needing pilot input may be entered while disarmed; the
+    // mode pre-arm checks stop arming while in RC failsafe
+    if (!ignore_checks &&
+        rc().in_rc_failsafe() &&
+        !new_flightmode->allows_entry_in_rc_failsafe()) {
         mode_change_failed(new_flightmode, "in RC failsafe");
         return false;
     }

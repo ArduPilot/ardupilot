@@ -88,10 +88,26 @@ bool ModeFlowHold::enabled() const
 }
 
 
+// _pre_arm_checks - FlowHold can't be flown without healthy optical flow
+bool ModeFlowHold::_pre_arm_checks(char *failure_msg, uint8_t failure_msg_len) const
+{
+    if (!enabled()) {
+        hal.util->snprintf(failure_msg, failure_msg_len, "optical flow not enabled");
+        return false;
+    }
+    if (!copter.optflow.healthy()) {
+        hal.util->snprintf(failure_msg, failure_msg_len, "optical flow not healthy");
+        return false;
+    }
+    return true;
+}
+
 // flowhold_init - initialise flowhold controller
 bool ModeFlowHold::init(bool ignore_checks)
 {
-    if (!enabled() || !copter.optflow.healthy()) {
+    // may be entered while disarmed without optical flow; the pre-arm
+    // checks stop arming until it is healthy
+    if (!ignore_checks && (!enabled() || !copter.optflow.healthy())) {
         return false;
     }
 
