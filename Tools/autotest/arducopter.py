@@ -6615,6 +6615,20 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         })
         self.configure_EKFs_to_use_optical_flow_instead_of_GPS()
         self.set_analog_rangefinder_parameters()
+        self.reboot_sitl()
+
+        self.start_subtest("A FLOW_ALT_MIN no higher than the range finder's ground clearance fails pre-arm")
+        self.assert_parameter_value("FLOW_ALT_MIN", 0.15, epsilon=0.001)
+        self.wait_ready_to_arm(require_absolute=False, timeout=120)
+        gndclr_m = self.get_parameter("RNGFND1_GNDCLR")
+        self.set_parameter("RNGFND1_GNDCLR", 0.2)
+        self.assert_prearm_failure("FLOW_ALT_MIN not above RNGFND GNDCLR", other_prearm_failures_fatal=False)
+        # 0 turns the limit off, and is kept over the default across a reboot
+        self.set_parameter("FLOW_ALT_MIN", 0)
+        self.reboot_sitl()
+        self.assert_parameter_value("FLOW_ALT_MIN", 0)
+        self.wait_ready_to_arm(require_absolute=False, timeout=120)
+        self.set_parameter("RNGFND1_GNDCLR", gndclr_m)
 
         hover_alt_m = 2.0
 
