@@ -161,6 +161,9 @@ public:
     // get position D from local origin
     bool getPosD_local(postype_t &posD) const;
 
+    // return the D position of the datum our local heights are measured from, relative to the public origin (m)
+    ftype localDatumPosD(void) const;
+
     // Write the last calculated D position relative to the public origin
     // If a calculated solution is not available, use the best available data and return false
     // If false returned, do not use for flight control
@@ -193,9 +196,11 @@ public:
 
     // Resets the baro so that it reads zero at the current height
     // Resets the EKF height to zero
-    // Adjusts the EKF origin height so that the EKF height + origin height is the same as before
+    // Adjusts the reference height ekfGpsRefHgt so that the reported height stays
+    // consistent; EKF_origin itself is not moved
     // Returns true if the height datum reset has been performed
-    // If using a range finder for height no reset is performed and it returns false
+    // No reset is performed (and false is returned) unless on the ground with baro or GPS
+    // as the height source and OGN_HGT_MASK bit 2 clear
     bool resetHeightDatum(void);
 
     // return the horizontal speed limit in m/s set by optical flow sensor limits
@@ -1155,6 +1160,7 @@ private:
     bool prevInFlight;              // value inFlight from previous frame - used to detect transition
     bool manoeuvring;               // boolean true when the flight vehicle is performing horizontal changes in velocity
     bool fusingStationaryZeroVel;   // true when fusing synthetic zero velocity while stationary on ground
+    bool fusingGndEffectHgtRef;     // true when fusing the held height in place of a baro corrupted by ground effect
     Vector6 innovVelPos;            // innovation output for a group of measurements
     Vector6 varInnovVelPos;         // innovation variance output for a group of measurements
     Vector6 velPosObs;              // observations for combined velocity and positon group of measurements (3x1 m , 3x1 m/s)
@@ -1306,6 +1312,7 @@ private:
     nav_filter_status filterStatus; // contains the status of various filter outputs
     ftype ekfOriginHgtVar;          // Variance of the EKF WGS-84 origin height estimate (m^2)
     double ekfGpsRefHgt;            // floating point representation of the WGS-84 reference height used to convert GPS height to local height (m)
+    ftype resetDatumPosD;           // localDatumPosD() at the last height datum reset, zero before one (m)
     uint32_t lastOriginHgtTime_ms;  // last time the ekf's WGS-84 origin height was corrected
     Vector3F outputTrackError;      // attitude (rad), velocity (m/s) and position (m) tracking error magnitudes from the output observer
     Vector3F velOffsetNED;          // This adds to the earth frame velocity estimate at the IMU to give the velocity at the body origin (m/s)
@@ -1426,6 +1433,7 @@ private:
 
     // Range finder
     ftype baroHgtOffset;                    // offset applied when when switching to use of Baro height
+    bool baroHgtOffsetNeedsInit;            // true when a datum reset has left baroHgtOffset to be taken from the next baro sample
     ftype rngOnGnd;                         // Expected range finder reading in metres when vehicle is on ground
     uint32_t lastRngMeasTime_ms;            // Timestamp of last range measurement
     bool terrainHgtStable;                  // true when the terrain height is stable enough to be used as a height reference
@@ -1571,6 +1579,8 @@ private:
 
     // baro ground effect
     ftype meaHgtAtTakeOff;            // height measured at commencement of takeoff
+    ftype posDownGndEffectRef;        // vertical position held from before ground effect began, fused in place of the corrupted baro (m)
+    uint32_t gndEffectHgtResetSuppressStart_ms; // time the ground effect height reset suppression first engaged (msec), zero when not suppressing
 
     // control of post takeoff magnetic field and heading resets
     bool finalInflightYawInit;      // true when the final post takeoff initialisation of yaw angle has been performed

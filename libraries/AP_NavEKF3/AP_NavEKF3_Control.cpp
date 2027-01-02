@@ -456,8 +456,11 @@ void NavEKF3_core::setAidingMode()
                 // baro height is fused with the EKF origin height correction applied to the measurement
                 meaHgtAtTakeOff += (ftype)(ekfGpsRefHgt - 0.01 * (double)EKF_origin.alt);
             }
-            // reset the vertical position state to faster recover from baro errors experienced during touchdown
-            stateStruct.position.z = -meaHgtAtTakeOff;
+            // reset the vertical position state to faster recover from baro errors experienced during touchdown,
+            // but not while armed, when one sample of a disturbed baro would step the height the vehicle flies on
+            if (!motorsArmed) {
+                stateStruct.position.z = -meaHgtAtTakeOff;
+            }
             // store the current height to be used to keep reporting
             // the last known position
             lastKnownPositionD = stateStruct.position.z;
