@@ -229,10 +229,10 @@ public:
     } Function;
 
     // check if a function is valid for indexing into functions
-    static bool valid_function(Function fn) {
+    static bool valid_function(Function fn) WARN_IF_UNUSED {
         return fn >= k_none && fn < k_nr_aux_servo_functions;
     }
-    bool valid_function(void) const {
+    bool valid_function(void) const WARN_IF_UNUSED {
         return valid_function(function);
     }
     
@@ -260,7 +260,7 @@ public:
     void set_range(uint16_t high);
 
     // return true if the channel is reversed
-    bool get_reversed(void) const {
+    bool get_reversed(void) const WARN_IF_UNUSED {
         return reversed != 0;
     }
 
@@ -284,13 +284,13 @@ public:
     }
 
     // return true if function is for a multicopter motor
-    static bool is_motor(Function function);
+    static bool is_motor(Function function) WARN_IF_UNUSED;
 
     // return true if function is for anything that should be stopped in a e-stop situation, ie is dangerous
-    static bool should_e_stop(Function function);
+    static bool should_e_stop(Function function) WARN_IF_UNUSED;
 
     // return true if function is for a control surface
-    static bool is_control_surface(Function function);
+    static bool is_control_surface(Function function) WARN_IF_UNUSED;
 
     // return the function of a channel
     SRV_Channel::Function get_function(void) const {
@@ -308,7 +308,7 @@ public:
     // return true if the SERVOn_FUNCTION has been configured in
     // either storage or a defaults file. This is used for upgrade of
     // parameters in plane
-    bool function_configured(void) const {
+    bool function_configured(void) const WARN_IF_UNUSED {
         return function.configured();
     }
 
@@ -405,7 +405,7 @@ public:
     static void set_output_pwm_chan(uint8_t chan, uint16_t value);
 
     // get output value for a specific channel as a pwm value
-    static bool get_output_pwm_chan(uint8_t chan, uint16_t &value);
+    static bool get_output_pwm_chan(uint8_t chan, uint16_t &value) WARN_IF_UNUSED;
     
     // set output value for a specific function channel as a pwm value for specified override time in ms
     static void set_output_pwm_chan_timeout(uint8_t chan, uint16_t value, uint16_t timeout_ms);
@@ -421,7 +421,7 @@ public:
     static float get_slew_limited_output_scaled(SRV_Channel::Function function);
 
     // get pwm output for the first channel of the given function type.
-    static bool get_output_pwm(SRV_Channel::Function function, uint16_t &value);
+    static bool get_output_pwm(SRV_Channel::Function function, uint16_t &value) WARN_IF_UNUSED;
 
     // get normalised output (-1 to 1 with 0 at mid point of servo_min/servo_max)
     // Value is taken from pwm value.  Returns zero on error.
@@ -446,7 +446,7 @@ public:
     void set_esc_scaling_for(SRV_Channel::Function function);
 
     // return true when auto_trim enabled
-    bool auto_trim_enabled(void) const { return auto_trim; }
+    bool auto_trim_enabled(void) const WARN_IF_UNUSED { return auto_trim; }
 
     // adjust trim of a channel by a small increment
     void adjust_trim(SRV_Channel::Function function, float v);
@@ -470,7 +470,7 @@ public:
     static void set_output_pwm_trimmed(SRV_Channel::Function function, int16_t value);
 
     // get the input for a channel function from the pwm value of the first matching channel
-    static bool get_output_pwm_trimmed(SRV_Channel::Function function, uint16_t &pwm);
+    static bool get_output_pwm_trimmed(SRV_Channel::Function function, uint16_t &pwm) WARN_IF_UNUSED;
 
     // set and save the trim for a function channel to the output value
     static void set_trim_to_servo_out_for(SRV_Channel::Function function);
@@ -497,7 +497,7 @@ public:
     static void set_output_limit(SRV_Channel::Function function, SRV_Channel::Limit limit);
 
     // return true if a function is assigned to a channel
-    static bool function_assigned(SRV_Channel::Function function);
+    static bool function_assigned(SRV_Channel::Function function) WARN_IF_UNUSED;
 
     // set a servo_out value, and angle range, then calc_pwm
     static void move_servo(SRV_Channel::Function function,
@@ -581,16 +581,16 @@ public:
     static void set_digital_outputs(uint32_t dig_mask, uint32_t rev_mask);
 
     // return true if all of the outputs in mask are digital
-    static bool have_digital_outputs(uint32_t mask) { return mask != 0 && (mask & digital_mask) == mask; }
+    static bool have_digital_outputs(uint32_t mask) WARN_IF_UNUSED { return mask != 0 && (mask & digital_mask) == mask; }
 
     // return true if any of the outputs are digital
-    static bool have_digital_outputs() { return digital_mask != 0; }
+    static bool have_digital_outputs() WARN_IF_UNUSED { return digital_mask != 0; }
 
     // Set E - stop
     static void set_emergency_stop(bool state);
 
     // get E - stop
-    static bool get_emergency_stop() { return emergency_stop;}
+    static bool get_emergency_stop() WARN_IF_UNUSED { return emergency_stop;}
 
     // singleton for Lua
     static SRV_Channels *get_singleton(void) {
@@ -605,20 +605,20 @@ public:
     void init(uint32_t motor_mask = 0, AP_HAL::RCOutput::output_mode mode = AP_HAL::RCOutput::MODE_PWM_NONE);
 
     // return true if a channel is set to type GPIO
-    static bool is_GPIO(uint8_t channel);
+    static bool is_GPIO(uint8_t channel) WARN_IF_UNUSED;
 
     // return true if a channel is set to type alarm
-    static bool is_alarm(uint8_t channel) {
+    static bool is_alarm(uint8_t channel) WARN_IF_UNUSED {
         return channel_function(channel) == SRV_Channel::k_alarm;
     }
 
     // return true if a channel is set to type alarm inverted
-    static bool is_alarm_inverted(uint8_t channel) {
+    static bool is_alarm_inverted(uint8_t channel) WARN_IF_UNUSED {
         return channel_function(channel) == SRV_Channel::k_alarm_inverted;
     }
 
     // return true if 32 channels are enabled
-    static bool have_32_channels() {
+    static bool have_32_channels() WARN_IF_UNUSED {
 #if NUM_SERVO_CHANNELS >= 17
         return _singleton->enable_32_channels.get() > 0;
 #else
@@ -700,7 +700,7 @@ private:
 #endif
 
     // return true if passthrough is disabled
-    static bool passthrough_disabled(void) {
+    static bool passthrough_disabled(void) WARN_IF_UNUSED {
         return disabled_passthrough;
     }
 

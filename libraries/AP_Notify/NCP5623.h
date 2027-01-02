@@ -25,7 +25,7 @@ public:
     NCP5623(uint8_t bus);
     bool init(void) override;
 protected:
-    bool hw_set_rgb(uint8_t r, uint8_t g, uint8_t b) override;
+    bool hw_set_rgb(uint8_t r, uint8_t g, uint8_t b) override WARN_IF_UNUSED;
 private:
     AP_HAL::OwnPtr<AP_HAL::I2CDevice> _dev;
     void _timer(void);

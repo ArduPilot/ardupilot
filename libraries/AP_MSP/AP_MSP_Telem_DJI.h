@@ -51,12 +51,12 @@ class AP_MSP_Telem_DJI : public AP_MSP_Telem_Backend
 public:
     bool init_uart() override;
     // implementation specific helpers
-    bool is_scheduler_enabled() const override;
+    bool is_scheduler_enabled() const override WARN_IF_UNUSED;
     AP_SerialManager::SerialProtocol get_serial_protocol() const override { return AP_SerialManager::SerialProtocol::SerialProtocol_DJI_FPV; };
     uint32_t get_osd_flight_mode_bitmask(void) override;
     void hide_osd_items(void) override;
 
-    bool get_rssi(float &rssi) const override;
+    bool get_rssi(float &rssi) const override WARN_IF_UNUSED;
     void update_home_pos(home_state_t &home_state) override;
     void update_battery_state(battery_state_t &_battery_state) override;
     void update_gps_state(gps_state_t &gps_state) override;

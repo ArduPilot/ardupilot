@@ -36,10 +36,10 @@ public:
     virtual void handle_EFI_message(const mavlink_message_t &msg) {};
 
 #if AP_EXTERNAL_BINDING_ENABLED
-    virtual bool handle_scripting(const EFI_State &efi_state) { return false; }
+    virtual bool handle_scripting(const EFI_State &efi_state) WARN_IF_UNUSED { return false; }
 #endif
 
-    virtual bool healthy() const;
+    virtual bool healthy() const WARN_IF_UNUSED;
 
 protected:
     // Copies internal state to the frontend state

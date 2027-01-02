@@ -57,12 +57,12 @@ public:
     // AP_ExternalAHRS_backend interface
     int8_t      get_port() const override;
     const char *get_name() const override;
-    bool        healthy() const override;
-    bool        initialised() const override;
-    bool        pre_arm_check(char *failure_msg, uint8_t failure_msg_len) const override;
+    bool        healthy() const override WARN_IF_UNUSED;
+    bool        initialised() const override WARN_IF_UNUSED;
+    bool        pre_arm_check(char *failure_msg, uint8_t failure_msg_len) const override WARN_IF_UNUSED;
     void        get_filter_status(nav_filter_status &status) const override;
     bool        get_variances(float &velVar, float &posVar, float &hgtVar,
-                              Vector3f &magVar, float &tasVar) const override;
+                              Vector3f &magVar, float &tasVar) const override WARN_IF_UNUSED;
     // Parse from the main thread too: stamps are set at parse time, so with
     // only the reader thread parsing, healthy() measures its scheduling, not
     // data freshness. Same as other backends; no-op where reads are owner-gated.
@@ -265,13 +265,13 @@ private:
     static AP_GPS_FixType fix_type_from_status(uint32_t status);
 
     // EXTD_GNSS freshness. Caller must hold arn_sem.
-    bool extd_fresh_locked() const;
+    bool extd_fresh_locked() const WARN_IF_UNUSED;
 
     // utility
     void send_deferred_messages(const AeronDeferredMsgs &msgs);
     // Sends only the requested queries. Returns false if a request could
     // not be written to the UART in full.
-    bool query_ext_sensors(bool want_mag, bool want_asp);
+    bool query_ext_sensors(bool want_mag, bool want_asp) WARN_IF_UNUSED;
     void check_for_query_ext_sensors();
 
     // UART interface (read-only after construction)

@@ -136,7 +136,7 @@ public:
     NavEKF3_core(class NavEKF3 *_frontend, class AP_DAL &dal);
 
     // setup this core backend
-    bool setup_core(uint8_t _imu_index, uint8_t _core_index);
+    bool setup_core(uint8_t _imu_index, uint8_t _core_index) WARN_IF_UNUSED;
     
     // Initialise the states from accelerometer and magnetometer data (if present)
     // This method can only be used when the vehicle is static
@@ -147,7 +147,7 @@ public:
     void UpdateFilter(bool predict);
 
     // Check basic filter health metrics and return a consolidated health status
-    bool healthy(void) const;
+    bool healthy(void) const WARN_IF_UNUSED;
 
     // Return a consolidated error score where higher numbers are less healthy
     // Intended to be used by the front-end to determine which is the primary EKF
@@ -159,7 +159,7 @@ public:
     bool getPosNE(Vector2p &posNE) const;
 
     // get position D from local origin
-    bool getPosD_local(postype_t &posD) const;
+    bool getPosD_local(postype_t &posD) const WARN_IF_UNUSED;
 
     // Write the last calculated D position relative to the public origin
     // If a calculated solution is not available, use the best available data and return false
@@ -171,11 +171,11 @@ public:
 
     // return estimate of true airspeed vector in body frame in m/s
     // returns false if estimate is unavailable
-    bool getAirSpdVec(Vector3f &vel) const;
+    bool getAirSpdVec(Vector3f &vel) const WARN_IF_UNUSED;
 
     // return the innovation in m/s, innovation variance in (m/s)^2 and age in msec of the last TAS measurement processed
     // returns false if the data is unavailable
-    bool getAirSpdHealthData(float &innovation, float &innovationVariance, uint32_t &age_ms) const;
+    bool getAirSpdHealthData(float &innovation, float &innovationVariance, uint32_t &age_ms) const WARN_IF_UNUSED;
 
     // Return the rate of change of vertical position in the down direction (dPosD/dt) in m/s
     // This can be different to the z component of the EKF velocity state because it will fluctuate with height errors and corrections in the EKF
@@ -196,7 +196,7 @@ public:
     // Adjusts the EKF origin height so that the EKF height + origin height is the same as before
     // Returns true if the height datum reset has been performed
     // If using a range finder for height no reset is performed and it returns false
-    bool resetHeightDatum(void);
+    bool resetHeightDatum(void) WARN_IF_UNUSED;
 
     // return the horizontal speed limit in m/s set by optical flow sensor limits
     // return the scale factor to be applied to navigation velocity gains to compensate for increase in velocity noise with height when using optical flow
@@ -217,18 +217,18 @@ public:
 
     // Return estimated magnetometer offsets
     // Return true if magnetometer offsets are valid
-    bool getMagOffsets(uint8_t mag_idx, Vector3f &magOffsets) const;
+    bool getMagOffsets(uint8_t mag_idx, Vector3f &magOffsets) const WARN_IF_UNUSED;
 
     // Return the last calculated latitude, longitude and height in WGS-84
     // If a calculated location isn't available and position source is GPS, return a raw GPS measurement
     // The status will return true if a calculation or raw measurement is available
     // The getFilterStatus() function provides a more detailed description of data health and must be checked if data is to be used for flight control
-    bool getLLH(Location &loc) const;
+    bool getLLH(Location &loc) const WARN_IF_UNUSED;
 
     // return the latitude and longitude and height used to set the NED origin
     // All NED positions calculated by the filter are relative to this location
     // Returns false if the origin has not been set
-    bool getOriginLLH(Location &loc) const;
+    bool getOriginLLH(Location &loc) const WARN_IF_UNUSED;
 
     // set the latitude and longitude and height used to set the NED origin
     // All NED positions calculated by the filter will be relative to this location
@@ -238,14 +238,14 @@ public:
     // Set the EKF's NE horizontal position states and their corresponding variances from a supplied WGS-84 location and uncertainty
     // The altitude element of the location is not used.
     // Returns true if the set was successful
-    bool setLatLng(const Location &loc, float posAccuracy, uint32_t timestamp_ms);
+    bool setLatLng(const Location &loc, float posAccuracy, uint32_t timestamp_ms) WARN_IF_UNUSED;
 
     // Popoluates the WMM data structure with the field at the given location
     void setEarthFieldFromLocation(const Location &loc);
 
     // return estimated height above ground level
     // return false if ground height is not being estimated.
-    bool getHAGL(float &HAGL) const;
+    bool getHAGL(float &HAGL) const WARN_IF_UNUSED;
 
     // return the quaternions defining the rotation from NED to XYZ (body) axes
     void getQuaternion(Quaternion &quat) const;
@@ -264,7 +264,7 @@ public:
     // pos_vert_m:  1-sigma vertical position uncertainty (m)
     // vel_m_s:     1-sigma worst-case NED velocity uncertainty (m/s)
     // returns false if EKF is not yet initialised
-    bool getPosVelUncertainty(float &pos_horiz_m, float &pos_vert_m, float &vel_m_s) const;
+    bool getPosVelUncertainty(float &pos_horiz_m, float &pos_vert_m, float &vel_m_s) const WARN_IF_UNUSED;
 
     // get a particular source's velocity innovations
     // returns true on success and results are placed in innovations and variances arguments
@@ -272,7 +272,7 @@ public:
 
     // should we use the compass? This is public so it can be used for
     // reporting via ahrs.use_compass()
-    bool use_compass(void) const;
+    bool use_compass(void) const WARN_IF_UNUSED;
 
     // write the raw optical flow measurements
     // rawFlowQuality is a measured of quality between 0 and 255, with 255 being the best quality
@@ -286,7 +286,7 @@ public:
     void writeOptFlowMeas(const uint8_t rawFlowQuality, const Vector2f &rawFlowRates, const Vector2f &rawGyroRates, const uint32_t msecFlowMeas, const Vector3f &posOffset, float heightOverride, float altMin);
 
     // retrieve latest corrected optical flow samples (used for calibration)
-    bool getOptFlowSample(uint32_t& timeStamp_ms, Vector2f& flowRate, Vector2f& bodyRate, Vector2f& losPred) const;
+    bool getOptFlowSample(uint32_t& timeStamp_ms, Vector2f& flowRate, Vector2f& bodyRate, Vector2f& losPred) const WARN_IF_UNUSED;
 
     /*
      * Write body frame linear and angular displacement measurements from a visual odometry sensor
@@ -399,12 +399,12 @@ public:
     void getFilterStatus(nav_filter_status &status) const;
 
     // return a terrain altitude variance
-    bool getTerrainAltVariance(float &terrain_alt_variance) const;
+    bool getTerrainAltVariance(float &terrain_alt_variance) const WARN_IF_UNUSED;
 
     // provides the height limit to be observed by the control loops
     // returns false if no height limiting is required
     // this is needed to ensure the vehicle does not fly too high when using optical flow navigation
-    bool getHeightControlLimit(float &height) const;
+    bool getHeightControlLimit(float &height) const WARN_IF_UNUSED;
 
     // return the number of yaw resets performed by this core
     uint16_t getYawResetCount(void) const { return yawResetCount; }
@@ -463,19 +463,19 @@ public:
     void EKFGSF_requestYawReset();
 
     // return true if we are tilt aligned
-    bool have_aligned_tilt(void) const {
+    bool have_aligned_tilt(void) const WARN_IF_UNUSED {
         return tiltAlignComplete;
     }
 
     // return true if we are yaw aligned
-    bool have_aligned_yaw(void) const {
+    bool have_aligned_yaw(void) const WARN_IF_UNUSED {
         return yawAlignComplete;
     }
 
     void Log_Write(uint64_t time_us);
 
     // returns true when the state estimates are significantly degraded by vibration
-    bool isVibrationAffected() const { return badIMUdata; }
+    bool isVibrationAffected() const WARN_IF_UNUSED { return badIMUdata; }
 
     // get a yaw estimator instance
     const EKFGSF_yaw *get_yawEstimator(void) const { return yawEstimator; }
@@ -484,13 +484,13 @@ public:
     // checks, in which case the buffer will be populated with a
     // failure message
     // requires_position should be true if horizontal position configuration should be checked
-    bool pre_arm_check(bool requires_position, char *failure_msg, uint8_t failure_msg_len) const;
+    bool pre_arm_check(bool requires_position, char *failure_msg, uint8_t failure_msg_len) const WARN_IF_UNUSED;
 
     // clear the statesInitialised status which allows a reset and bootstrap alignment
     void clearStatesInitialised(void) { statesInitialised = false; }
 
     // return true if states have been initialised by a bootstrap alignment
-    bool isStatesInitialised(void) const { return statesInitialised; }
+    bool isStatesInitialised(void) const WARN_IF_UNUSED { return statesInitialised; }
 
 private:
     EKFGSF_yaw *yawEstimator;
@@ -864,7 +864,7 @@ private:
     // build the body-to-earth rotation matrix at the current state attitude with yaw
     // set to zero, using the given Euler rotation order. Optionally returns the yaw
     // angle removed. Returns false if the rotation order is not supported
-    bool buildTbnZeroYaw(rotationOrder order, Matrix3F &Tbn, ftype *yawAng=nullptr) const;
+    bool buildTbnZeroYaw(rotationOrder order, Matrix3F &Tbn, ftype *yawAng=nullptr) const WARN_IF_UNUSED;
 
 #if EK3_FEATURE_MOVING_BASELINE
     // correct a yaw measurement calculated from a moving baseline antenna offset for
@@ -873,7 +873,7 @@ private:
     // returns false when the baseline is too close to vertical at the estimated
     // attitude for the measurement to contain usable yaw information, or when the
     // rotation order is not supported
-    bool correctGPSYawForAntennaOffset(yaw_elements &yawAngData) const;
+    bool correctGPSYawForAntennaOffset(yaw_elements &yawAngData) const WARN_IF_UNUSED;
 #endif // EK3_FEATURE_MOVING_BASELINE
 
     // update mag field states and associated variances using magnetomer and declination data
@@ -904,13 +904,13 @@ private:
     void ResetHeight(void);
 
     // return true if we should use the airspeed sensor
-    bool useAirspeed(void) const;
+    bool useAirspeed(void) const WARN_IF_UNUSED;
 
     // return true if the vehicle code has requested the filter to be ready for flight
-    bool readyToUseGPS(void) const;
+    bool readyToUseGPS(void) const WARN_IF_UNUSED;
 
     // return true if the filter to be ready to use the beacon range measurements
-    bool readyToUseRangeBeacon(void) const;
+    bool readyToUseRangeBeacon(void) const WARN_IF_UNUSED;
 
     // Check for filter divergence
     void checkDivergence(void);
@@ -920,14 +920,14 @@ private:
 
 #if EK3_FEATURE_OPTFLOW_FUSION
     // return true if the filter is ready to start using optical flow measurements for position and velocity estimation
-    bool readyToUseOptFlow(void) const;
+    bool readyToUseOptFlow(void) const WARN_IF_UNUSED;
 #endif
 
     // return true if the filter is ready to start using body frame odometry measurements
-    bool readyToUseBodyOdm(void) const;
+    bool readyToUseBodyOdm(void) const WARN_IF_UNUSED;
 
     // return true if the filter to be ready to use external nav data
-    bool readyToUseExtNav(void) const;
+    bool readyToUseExtNav(void) const WARN_IF_UNUSED;
 
 #if EK3_FEATURE_OPTFLOW_FUSION
     // determine when to perform fusion of optical flow measurements
@@ -982,7 +982,7 @@ private:
 
     // return true if GPS, compass or external nav yaw has been fused within the last 5 seconds. Optical
     // flow must not learn the Z gyro bias without one, or it absorbs a flow error as a phantom bias
-    bool recentYawFusion(void) const;
+    bool recentYawFusion(void) const WARN_IF_UNUSED;
 
     // update inflight calculaton that determines if GPS data is good enough for reliable navigation
     void calcGpsGoodForFlight(void);
@@ -1087,14 +1087,14 @@ private:
     bool EKFGSF_resetMainFilterYaw(bool emergency_reset);
 
     // returns true on success and populates yaw (in radians) and yawVariance (rad^2)
-    bool EKFGSF_getYaw(ftype &yaw, ftype &yawVariance) const;
+    bool EKFGSF_getYaw(ftype &yaw, ftype &yawVariance) const WARN_IF_UNUSED;
 
     // Fusion of body frame X and Y axis drag specific forces for multi-rotor wind estimation
     void FuseDragForces();
     void SelectDragFusion();
     void SampleDragData(const imu_elements &imu);
 
-    bool getGPSLLH(Location &loc) const;
+    bool getGPSLLH(Location &loc) const WARN_IF_UNUSED;
 
     // Variables
     bool statesInitialised;         // boolean true when filter states have been initialised
@@ -1287,7 +1287,7 @@ private:
 
         // retrieve the learned mag bias of the given compass
         // returns true if the learned field is valid and for this compass, false otherwise
-        bool get(uint8_t idx, Vector3F &field) const {
+        bool get(uint8_t idx, Vector3F &field) const WARN_IF_UNUSED {
             if (!valid || idx != mag_idx) { return false; }
             field = mag_bias;
             return true;
@@ -1691,7 +1691,7 @@ private:
     uint32_t last_filter_ok_ms;
     
     // should we assume zero sideslip?
-    bool assume_zero_sideslip(void) const;
+    bool assume_zero_sideslip(void) const WARN_IF_UNUSED;
 
     // vehicle specific initial gyro bias uncertainty
     ftype InitialGyroBiasUncertainty(void) const;
@@ -1704,7 +1704,7 @@ private:
       resulting mag vector is close enough to the one predicted by GPS
       yaw to use it for fallback
     */
-    bool learnMagBiasFromGPS(void);
+    bool learnMagBiasFromGPS(void) WARN_IF_UNUSED;
 
     /*
     Update the on ground and not moving check.

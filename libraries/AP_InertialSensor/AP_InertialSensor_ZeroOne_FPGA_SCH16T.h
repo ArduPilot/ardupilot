@@ -155,7 +155,7 @@ private:
     void fill_fpga_frame(FpgaFrame& frame, uint8_t cmd, uint16_t reg_addr, uint16_t ram_addr);
     uint8_t wait_direct_busy();
     uint16_t _sch16t_read_status(uint16_t addr);
-    bool fpga_test();
+    bool fpga_test() WARN_IF_UNUSED;
 
     AP_HAL::OwnPtr<AP_HAL::Device> dev;
     AP_HAL::Device::PeriodicHandle periodic_handle;

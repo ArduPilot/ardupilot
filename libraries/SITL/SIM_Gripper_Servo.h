@@ -36,8 +36,8 @@ public:
 
     void set_alt(float alt) {altitude = alt;};
     static const struct AP_Param::GroupInfo var_info[];
-    bool is_enabled() const {return static_cast<bool>(gripper_enable);}
-    bool is_jaw_open() const {return jaw_open;}
+    bool is_enabled() const WARN_IF_UNUSED {return static_cast<bool>(gripper_enable);}
+    bool is_jaw_open() const WARN_IF_UNUSED {return jaw_open;}
 
 private:
     static constexpr int16_t SIM_GRIPPER_GRAB_PWM_DEFAULT = 2000;
@@ -58,7 +58,7 @@ private:
 
     uint64_t last_update_us;
 
-    bool should_report() const;
+    bool should_report() const WARN_IF_UNUSED;
 
     // dangle load from a string:
     const float string_length = 2.0f; // metres

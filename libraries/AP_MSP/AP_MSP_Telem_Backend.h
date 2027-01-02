@@ -196,11 +196,11 @@ protected:
 #endif  // AP_MSP_VIDEOTX_ENABLED
 
     // passthrough WFQ scheduler
-    bool is_packet_ready(uint8_t idx, bool queue_empty) override;
+    bool is_packet_ready(uint8_t idx, bool queue_empty) override WARN_IF_UNUSED;
     void process_packet(uint8_t idx) override;
     void adjust_packet_weight(bool queue_empty) override {}
     void setup_wfq_scheduler(void) override;
-    bool get_next_msg_chunk(void) override
+    bool get_next_msg_chunk(void) override WARN_IF_UNUSED
     {
         return true;
     }
@@ -208,7 +208,7 @@ protected:
     // telemetry helpers
     uint8_t calc_cell_count(float battery_voltage);
     virtual float get_vspeed_ms(void) const;
-    virtual bool get_rssi(float &rssi) const;
+    virtual bool get_rssi(float &rssi) const WARN_IF_UNUSED;
     virtual void update_home_pos(home_state_t &home_state);
     virtual void update_battery_state(battery_state_t &_battery_state);
     virtual void update_gps_state(gps_state_t &gps_state);
@@ -237,10 +237,10 @@ protected:
     // custom masks are needed for vendor specific settings
     virtual uint32_t get_osd_flight_mode_bitmask(void);
 
-    virtual bool is_scheduler_enabled() const = 0;                            // only osd backends should allow a push type telemetry
-    virtual bool use_msp_thread() const {return true;};                       // is this backend hanlded by the MSP thread?
+    virtual bool is_scheduler_enabled() const WARN_IF_UNUSED = 0;                            // only osd backends should allow a push type telemetry
+    virtual bool use_msp_thread() const WARN_IF_UNUSED {return true;};                       // is this backend hanlded by the MSP thread?
     virtual AP_SerialManager::SerialProtocol get_serial_protocol() const = 0;
-    virtual bool displaying_stats_screen() const;
+    virtual bool displaying_stats_screen() const WARN_IF_UNUSED;
 
     // implementation specific MSP out command processing
     virtual MSP::MSPCommandResult msp_process_out_api_version(MSP::sbuf_t *dst);
@@ -268,7 +268,7 @@ protected:
     virtual MSP::MSPCommandResult msp_process_in_vtxtable_powerlevel(MSP::sbuf_t *src, MSP::sbuf_t *dst);
     // true when a VTX config push is due this scheduler tick (push on change,
     // then repeat MSP_VTX_CONFIG_PUSH_COUNT times)
-    bool vtx_should_push_config();
+    bool vtx_should_push_config() WARN_IF_UNUSED;
 #endif  // AP_MSP_VIDEOTX_ENABLED
 
 private:

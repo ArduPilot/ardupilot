@@ -36,14 +36,14 @@ public:
     void update() override;
 
     // set zoom specified as a rate or percentage
-    bool set_zoom(ZoomType zoom_type, float zoom_value) override;
+    bool set_zoom(ZoomType zoom_type, float zoom_value) override WARN_IF_UNUSED;
 
     // set focus specified as rate, percentage or auto
     // focus in = -1, focus hold = 0, focus out = 1
     SetFocusResult set_focus(FocusType focus_type, float focus_value) override;
 
     // entry point to actually take a picture.  returns true on success
-    bool trigger_pic() override;
+    bool trigger_pic() override WARN_IF_UNUSED;
 
     // send camera settings message to GCS
     void send_camera_settings(mavlink_channel_t chan) const override;

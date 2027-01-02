@@ -32,12 +32,12 @@ public:
 
     using AP_GPS_Backend::AP_GPS_Backend;
 
-    bool read() override;
+    bool read() override WARN_IF_UNUSED;
     void handle_msp(const MSP::msp_gps_data_message_t &pkt) override;
 
     const char *name() const override { return "MSP"; }
 
-    bool get_lag(float &lag_sec) const override;
+    bool get_lag(float &lag_sec) const override WARN_IF_UNUSED;
 
 private:
     bool new_data;

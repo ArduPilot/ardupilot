@@ -14,7 +14,7 @@ public:
     Semaphore();
     bool give() override;
     bool take(uint32_t timeout_ms) override;
-    bool take_nonblocking() override;
+    bool take_nonblocking() override WARN_IF_UNUSED;
 protected:
     pthread_mutex_t _lock;
 };
@@ -24,7 +24,7 @@ class BinarySemaphore : public AP_HAL::BinarySemaphore {
 public:
     BinarySemaphore(bool initial_state=false);
 
-    bool wait(uint32_t timeout_us) override;
+    bool wait(uint32_t timeout_us) override WARN_IF_UNUSED;
     bool wait_blocking(void) override;
     void signal(void) override;
 

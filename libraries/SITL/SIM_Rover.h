@@ -65,7 +65,7 @@ private:
     float calc_lat_accel(float steering_angle, float speed);
 
     void update_battery() override;
-    bool battery_is_empty() { return battery_voltage < 0.5f; };
+    bool battery_is_empty() WARN_IF_UNUSED { return battery_voltage < 0.5f; };
 };
 
 } // namespace SITL

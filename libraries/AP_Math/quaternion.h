@@ -138,7 +138,7 @@ public:
     void normalize();
 
     // Checks if each element of the quaternion is zero
-    bool is_zero(void) const;
+    bool is_zero(void) const WARN_IF_UNUSED;
 
     // zeros the quaternion to [0, 0, 0, 0], an invalid quaternion
     // See initialize() if you want the zero rotation quaternion
@@ -147,7 +147,7 @@ public:
     // Checks if the quaternion is unit_length within a tolerance
     // Returns True: if its magnitude is close to unit length +/- 1E-3
     // This limit is somewhat greater than sqrt(FLT_EPSL)
-    bool is_unit_length(void) const;
+    bool is_unit_length(void) const WARN_IF_UNUSED;
 
     // initialise the quaternion to no rotation
     void initialise()

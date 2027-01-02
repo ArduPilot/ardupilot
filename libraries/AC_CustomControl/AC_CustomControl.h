@@ -30,7 +30,7 @@ public:
     void motor_set(Vector3f motor_out);
     void set_custom_controller(bool enabled);
     void reset_main_att_controller(void);
-    bool is_safe_to_run(void);
+    bool is_safe_to_run(void) WARN_IF_UNUSED;
     void log_switch(void);
 
     // set the PID notch sample rates

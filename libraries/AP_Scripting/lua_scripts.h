@@ -49,7 +49,7 @@ public:
     CLASS_NO_COPY(lua_scripts);
 
     // return true if initialisation failed
-    bool heap_allocated() const { return _heap.available(); }
+    bool heap_allocated() const WARN_IF_UNUSED { return _heap.available(); }
 
     // run scripts, does not return unless an error occured
     void run(void);
@@ -74,7 +74,7 @@ private:
        script_info *next;
     } script_info;
 
-    bool load_script(lua_State *L, script_info *new_script);
+    bool load_script(lua_State *L, script_info *new_script) WARN_IF_UNUSED;
 
     void reset_loop_overtime(lua_State *L);
 
@@ -96,7 +96,7 @@ private:
     const AP_Int32 & _vm_steps;
     AP_UInt8 & _debug_options;
 
-    bool option_is_set(AP_Scripting::DebugOption option) const {
+    bool option_is_set(AP_Scripting::DebugOption option) const WARN_IF_UNUSED {
         return (_debug_options & uint8_t(option)) != 0;
     }
 

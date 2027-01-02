@@ -131,10 +131,10 @@ private:
 
     // Core Logic
     void reset_parser(); // Does not reset packet and parse error counters
-    bool parse_single_byte(uint8_t byte); // Return true if it was the last byte of a valid packet
+    bool parse_single_byte(uint8_t byte) WARN_IF_UNUSED; // Return true if it was the last byte of a valid packet
     void handle_invalid_packet(); // Robust error recovery (memmove)
-    bool buffer_contains_valid_packet() const;
-    bool validate_checksum() const;
+    bool buffer_contains_valid_packet() const WARN_IF_UNUSED;
+    bool validate_checksum() const WARN_IF_UNUSED;
 
     // Decoders
     void decode_packet(Measurement& measurement);

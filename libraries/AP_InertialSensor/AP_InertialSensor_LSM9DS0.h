@@ -52,13 +52,13 @@ private:
         A_SCALE_16G,
     };
 
-    bool _accel_data_ready();
-    bool _gyro_data_ready();
+    bool _accel_data_ready() WARN_IF_UNUSED;
+    bool _gyro_data_ready() WARN_IF_UNUSED;
 
     void _poll_data();
 
-    bool _init_sensor();
-    bool _hardware_init();
+    bool _init_sensor() WARN_IF_UNUSED;
+    bool _hardware_init() WARN_IF_UNUSED;
 
     void _gyro_init();
     void _accel_init();

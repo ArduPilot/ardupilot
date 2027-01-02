@@ -21,13 +21,13 @@ protected:
     }
 
     virtual float model_dist_max_cm() const = 0;
-    virtual bool has_signal_byte() const { return false; }
+    virtual bool has_signal_byte() const WARN_IF_UNUSED { return false; }
 
 private:
 
     // get a reading
     // distance returned in reading_m
-    bool get_reading(float &reading_m) override;
+    bool get_reading(float &reading_m) override WARN_IF_UNUSED;
 
     uint8_t linebuf[10];
     uint8_t linebuf_len;

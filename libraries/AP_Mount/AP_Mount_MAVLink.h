@@ -32,10 +32,10 @@ public:
     void update() override;
 
     // return true if healthy
-    bool healthy() const override;
+    bool healthy() const override WARN_IF_UNUSED;
 
     // has_pan_control
-    bool has_pan_control() const override { return yaw_range_valid(); }
+    bool has_pan_control() const override WARN_IF_UNUSED { return yaw_range_valid(); }
 
     // handle GIMBAL_DEVICE_INFORMATION message
     void handle_gimbal_device_information(const mavlink_message_t &msg) override;
@@ -69,13 +69,13 @@ protected:
     };
 
     // get attitude as a quaternion.  returns true on success
-    bool get_attitude_quaternion(Quaternion& att_quat) override;
+    bool get_attitude_quaternion(Quaternion& att_quat) override WARN_IF_UNUSED;
 
 private:
 
     // returns true if the camera is reporting that it has the
     // capability indicated by flag
-    bool has_capability(GIMBAL_DEVICE_CAP_FLAGS flag) const {
+    bool has_capability(GIMBAL_DEVICE_CAP_FLAGS flag) const WARN_IF_UNUSED {
         return device_capapability_flags & flag;
     }
 
@@ -87,7 +87,7 @@ private:
 
     // start sending ATTITUDE and AUTOPILOT_STATE_FOR_GIMBAL_DEVICE to gimbal
     // returns true on success, false on failure to start sending
-    bool start_sending_attitude_to_gimbal();
+    bool start_sending_attitude_to_gimbal() WARN_IF_UNUSED;
 
     // send GIMBAL_DEVICE_SET_ATTITUDE to gimbal to command gimbal to retract (aka relax)
     void send_target_retracted() override;

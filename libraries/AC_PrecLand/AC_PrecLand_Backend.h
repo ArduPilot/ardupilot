@@ -28,7 +28,7 @@ public:
 
     // provides a unit vector towards the target in body frame
     //  returns same as have_los_meas()
-    bool get_los_meas(Vector3f& vec_unit, AC_PrecLand::VectorFrame& frame) const {
+    bool get_los_meas(Vector3f& vec_unit, AC_PrecLand::VectorFrame& frame) const WARN_IF_UNUSED {
         if (!_los_meas.valid) {
             return false;
         }

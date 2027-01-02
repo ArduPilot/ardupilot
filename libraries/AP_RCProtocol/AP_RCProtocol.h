@@ -112,18 +112,18 @@ public:
     friend class AP_RCProtocol_Backend;
 
     void init();
-    bool valid_serial_prot() const
+    bool valid_serial_prot() const WARN_IF_UNUSED
     {
         return _valid_serial_prot;
     }
-    bool should_search(uint32_t now_ms) const;
+    bool should_search(uint32_t now_ms) const WARN_IF_UNUSED;
     void process_pulse(uint32_t width_s0, uint32_t width_s1);
     void process_pulse_list(const uint32_t *widths, uint16_t n, bool need_swap);
     bool process_byte(uint8_t byte, uint32_t baudrate);
     void process_handshake(uint32_t baudrate);
     void update(void);
 
-    bool failsafe_active() const {
+    bool failsafe_active() const WARN_IF_UNUSED {
         return _failsafe_active;
     }
     void set_failsafe_active(bool active) {
@@ -143,7 +143,7 @@ public:
 #endif
 
     // for protocols without strong CRCs we require 3 good frames to lock on
-    bool requires_3_frames(enum rcprotocol_t p) {
+    bool requires_3_frames(enum rcprotocol_t p) WARN_IF_UNUSED {
         switch (p) {
 #if AP_RCPROTOCOL_DSM_ENABLED
         case DSM:
@@ -224,7 +224,7 @@ public:
     uint8_t num_channels();
     uint16_t read(uint8_t chan);
     void read(uint16_t *pwm, uint8_t n);
-    bool new_input();
+    bool new_input() WARN_IF_UNUSED;
     void start_bind();
     int16_t get_RSSI(void) const;
     int16_t get_rx_link_quality(void) const;
@@ -242,7 +242,7 @@ public:
 
     // add a UART for RCIN
     void add_uart(AP_HAL::UARTDriver* uart);
-    bool has_uart() const { return added.uart != nullptr; }
+    bool has_uart() const WARN_IF_UNUSED { return added.uart != nullptr; }
 
     // set allowed RC protocols
     void set_rc_protocols(uint32_t mask) {
@@ -285,12 +285,12 @@ private:
     void check_added_uart(void);
 
     // return true if a specific protocol is enabled
-    bool protocol_enabled(enum rcprotocol_t protocol) const;
+    bool protocol_enabled(enum rcprotocol_t protocol) const WARN_IF_UNUSED;
 
     // explicitly investigate a backend for data, as opposed to
     // feeding the backend a byte (or pulse-train) at a time and
     // having them make an "add_input" callback):
-    bool detect_async_protocol(rcprotocol_t protocol);
+    bool detect_async_protocol(rcprotocol_t protocol) WARN_IF_UNUSED;
 
     enum rcprotocol_t _detected_protocol = NONE;
     uint32_t _disabled_for_pulses;

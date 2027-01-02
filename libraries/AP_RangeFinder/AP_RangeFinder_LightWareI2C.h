@@ -42,23 +42,23 @@ private:
     bool write_bytes(uint8_t *write_buf_u8, uint32_t len_u8);
     void sf20_disable_address_tagging();
     bool sf20_send_and_expect(const char* send, const char* expected_reply);
-    bool sf20_set_lost_signal_confirmations();
+    bool sf20_set_lost_signal_confirmations() WARN_IF_UNUSED;
     void sf20_get_version(const char* send_msg, const char *reply_prefix, char *reply, uint8_t reply_len);
     bool sf20_wait_on_reply(uint8_t *rx_two_bytes);
     bool init() override;
-    bool legacy_init();
-    bool sf20_init();
+    bool legacy_init() WARN_IF_UNUSED;
+    bool sf20_init() WARN_IF_UNUSED;
     void sf20_init_streamRecovery();
     void legacy_timer();
     void sf20_timer();
 
     // get a reading
-    bool legacy_get_reading(float &reading_m);
-    bool sf20_get_reading(float &reading_m);
+    bool legacy_get_reading(float &reading_m) WARN_IF_UNUSED;
+    bool sf20_get_reading(float &reading_m) WARN_IF_UNUSED;
     bool sf20_parse_stream(uint8_t *stream_buf,
                            size_t *p_num_processed_chars,
                            const char *string_identifier,
-                           float &val);
+                           float &val) WARN_IF_UNUSED;
 };
 
 #endif  // AP_RANGEFINDER_LWI2C_ENABLED

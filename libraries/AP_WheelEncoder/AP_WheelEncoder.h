@@ -74,10 +74,10 @@ public:
     uint8_t num_sensors(void) const { return num_instances; }
 
     // return true if healthy
-    bool healthy(uint8_t instance) const;
+    bool healthy(uint8_t instance) const WARN_IF_UNUSED;
 
     // return true if the instance is enabled
-    bool enabled(uint8_t instance) const;
+    bool enabled(uint8_t instance) const WARN_IF_UNUSED;
 
     // get the counts per revolution of the encoder
     uint16_t get_counts_per_revolution(uint8_t instance) const;

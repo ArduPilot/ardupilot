@@ -43,7 +43,7 @@ public:
     void clear();
 
     // returns true if accel calibrator is running
-    bool running();
+    bool running() WARN_IF_UNUSED;
 
     // set Accel calibrator to start collecting samples in the next cycle
     void collect_sample();
@@ -121,7 +121,7 @@ private:
 
     // private methods
     // check sanity of including the sample and add it to buffer if test is passed
-    bool accept_sample(const Vector3f& sample);
+    bool accept_sample(const Vector3f& sample) WARN_IF_UNUSED;
 
     // reset to calibrator state before the start of calibration
     void reset_state();
@@ -130,7 +130,7 @@ private:
     void set_status(enum accel_cal_status_t);
 
     // determines if the result is acceptable
-    bool accept_result() const;
+    bool accept_result() const WARN_IF_UNUSED;
 
     // returns number of parameters are required for selected Fit type
     uint8_t get_num_params() const;

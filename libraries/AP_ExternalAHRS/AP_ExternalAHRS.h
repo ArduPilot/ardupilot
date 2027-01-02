@@ -118,21 +118,21 @@ public:
     } state;
 
     // accessors for AP_AHRS
-    bool enabled() const;
-    bool healthy(void) const;
-    bool initialised(void) const;
-    bool get_quaternion(Quaternion &quat);
-    bool get_origin(Location &loc);
+    bool enabled() const WARN_IF_UNUSED;
+    bool healthy(void) const WARN_IF_UNUSED;
+    bool initialised(void) const WARN_IF_UNUSED;
+    bool get_quaternion(Quaternion &quat) WARN_IF_UNUSED;
+    bool get_origin(Location &loc) WARN_IF_UNUSED;
     bool set_origin(const Location &loc);
-    bool get_location(Location &loc);
+    bool get_location(Location &loc) WARN_IF_UNUSED;
     Vector2f get_groundspeed_vector();
-    bool get_velocity_NED(Vector3f &vel);
-    bool get_speed_down(float &speedD);
-    bool pre_arm_check(char *failure_msg, uint8_t failure_msg_len) const;
+    bool get_velocity_NED(Vector3f &vel) WARN_IF_UNUSED;
+    bool get_speed_down(float &speedD) WARN_IF_UNUSED;
+    bool pre_arm_check(char *failure_msg, uint8_t failure_msg_len) const WARN_IF_UNUSED;
     void get_filter_status(nav_filter_status &status) const;
-    bool get_gyro(Vector3f &gyro);
-    bool get_accel(Vector3f &accel);
-    bool get_variances(float &velVar, float &posVar, float &hgtVar, Vector3f &magVar, float &tasVar) const;
+    bool get_gyro(Vector3f &gyro) WARN_IF_UNUSED;
+    bool get_accel(Vector3f &accel) WARN_IF_UNUSED;
+    bool get_variances(float &velVar, float &posVar, float &hgtVar, Vector3f &magVar, float &tasVar) const WARN_IF_UNUSED;
 
     // update backend
     void update();
@@ -185,7 +185,7 @@ public:
     }
 
     // check if a sensor type is enabled
-    bool has_sensor(AvailableSensor sensor) const {
+    bool has_sensor(AvailableSensor sensor) const WARN_IF_UNUSED {
         return (sensors & uint16_t(sensor)) != 0;
     }
 
@@ -196,7 +196,7 @@ protected:
         SBG_EKF_AS_GNSS = 1U << 1,
         SENSAITION_INS = 1U << 2,
     };
-    bool option_is_set(OPTIONS option) const { return (options.get() & int32_t(option)) != 0; }
+    bool option_is_set(OPTIONS option) const WARN_IF_UNUSED { return (options.get() & int32_t(option)) != 0; }
 
 private:
     AP_ExternalAHRS_backend *backend;

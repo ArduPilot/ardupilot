@@ -44,7 +44,7 @@ public:
 
 private:
 
-    bool check_synced();
+    bool check_synced() WARN_IF_UNUSED;
     bool synced;
 };
 

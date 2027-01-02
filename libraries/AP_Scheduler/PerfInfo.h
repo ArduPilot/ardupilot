@@ -48,7 +48,7 @@ public:
     void allocate_task_info(uint8_t num_tasks);
     void free_task_info();
     // whether or not we have task info allocated
-    bool has_task_info() { return _task_info != nullptr; }
+    bool has_task_info() WARN_IF_UNUSED { return _task_info != nullptr; }
     // return a task info
     const TaskInfo* get_task_info(uint8_t task_index) const {
         return (_task_info && task_index < _num_tasks) ? &_task_info[task_index] : nullptr;

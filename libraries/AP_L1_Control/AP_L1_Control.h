@@ -53,7 +53,7 @@ public:
     void update_loiter(const class Location &center_WP, float radius, int8_t loiter_direction) override;
     void update_heading_hold(int32_t navigation_heading_cd) override;
     void update_level_flight(void) override;
-    bool reached_loiter_target(void) override;
+    bool reached_loiter_target(void) override WARN_IF_UNUSED;
 
     // set the default NAVL1_PERIOD
     void set_default_period(float period) {
@@ -63,7 +63,7 @@ public:
     void set_data_is_stale(void) override {
         _data_is_stale = true;
     }
-    bool data_is_stale(void) const override {
+    bool data_is_stale(void) const override WARN_IF_UNUSED {
         return _data_is_stale;
     }
 

@@ -92,16 +92,16 @@ public:
 
     // Return uavcan from @driver_index or nullptr if it's not ready or doesn't exist
     static AP_DroneCAN *get_dronecan(uint8_t driver_index);
-    bool prearm_check(char* fail_msg, uint8_t fail_msg_len) const;
+    bool prearm_check(char* fail_msg, uint8_t fail_msg_len) const WARN_IF_UNUSED;
 
     __INITFUNC__ void init(uint8_t driver_index) override;
     bool add_interface(AP_HAL::CANIface* can_iface) override;
 
     // add an 11 bit auxillary driver
-    bool add_11bit_driver(CANSensor *sensor) override;
+    bool add_11bit_driver(CANSensor *sensor) override WARN_IF_UNUSED;
 
     // handler for outgoing frames for auxillary drivers
-    bool write_aux_frame(AP_HAL::CANFrame &out_frame, const uint32_t timeout_us) override;
+    bool write_aux_frame(AP_HAL::CANFrame &out_frame, const uint32_t timeout_us) override WARN_IF_UNUSED;
     
     uint8_t get_driver_index() const { return _driver_index; }
 
@@ -119,7 +119,7 @@ public:
     void SRV_push_servos(void);
 
     ///// LED /////
-    bool led_write(uint8_t led_index, uint8_t red, uint8_t green, uint8_t blue);
+    bool led_write(uint8_t led_index, uint8_t red, uint8_t green, uint8_t blue) WARN_IF_UNUSED;
 
     // buzzer
     void set_buzzer_tone(float frequency, float duration_s);
@@ -133,9 +133,9 @@ public:
     // get or set param value
     // returns true on success, false on failure
     // failures occur when waiting on node to respond to previous get or set request
-    bool set_parameter_on_node(uint8_t node_id, const char *name, float value, ParamGetSetFloatCb *cb);
-    bool set_parameter_on_node(uint8_t node_id, const char *name, int32_t value, ParamGetSetIntCb *cb);
-    bool set_parameter_on_node(uint8_t node_id, const char *name, const string &value, ParamGetSetStringCb *cb);
+    bool set_parameter_on_node(uint8_t node_id, const char *name, float value, ParamGetSetFloatCb *cb) WARN_IF_UNUSED;
+    bool set_parameter_on_node(uint8_t node_id, const char *name, int32_t value, ParamGetSetIntCb *cb) WARN_IF_UNUSED;
+    bool set_parameter_on_node(uint8_t node_id, const char *name, const string &value, ParamGetSetStringCb *cb) WARN_IF_UNUSED;
     bool get_parameter_on_node(uint8_t node_id, const char *name, ParamGetSetFloatCb *cb);
     bool get_parameter_on_node(uint8_t node_id, const char *name, ParamGetSetIntCb *cb);
     bool get_parameter_on_node(uint8_t node_id, const char *name, ParamGetSetStringCb *cb);
@@ -159,13 +159,13 @@ public:
     };
 
     // check if a option is set
-    bool option_is_set(Options option) const {
+    bool option_is_set(Options option) const WARN_IF_UNUSED {
         return (_options & uint16_t(option)) != 0;
     }
 
     // check if a option is set and if it is then reset it to
     // 0. return true if it was set
-    bool check_and_reset_option(Options option);
+    bool check_and_reset_option(Options option) WARN_IF_UNUSED;
 
     CanardInterface& get_canard_iface() { return canard_iface; }
 
@@ -187,7 +187,7 @@ public:
 #endif
 
 #if AP_EXTERNAL_BINDING_ENABLED
-    bool get_FlexDebug(uint8_t node_id, uint16_t msg_id, uint32_t &timestamp_us, dronecan_protocol_FlexDebug &msg) const;
+    bool get_FlexDebug(uint8_t node_id, uint16_t msg_id, uint32_t &timestamp_us, dronecan_protocol_FlexDebug &msg) const WARN_IF_UNUSED;
 #endif
 
 private:
@@ -415,7 +415,7 @@ private:
     Canard::Subscriber<com_hobbywing_esc_StatusMsg1> esc_hobbywing_StatusMSG1_listener{esc_hobbywing_StatusMSG1_cb, _driver_index};
     Canard::ObjCallback<AP_DroneCAN, com_hobbywing_esc_StatusMsg2> esc_hobbywing_StatusMSG2_cb{this, &AP_DroneCAN::handle_hobbywing_StatusMsg2};
     Canard::Subscriber<com_hobbywing_esc_StatusMsg2> esc_hobbywing_StatusMSG2_listener{esc_hobbywing_StatusMSG2_cb, _driver_index};
-    bool hobbywing_find_esc_index(uint8_t node_id, uint8_t &esc_index) const;
+    bool hobbywing_find_esc_index(uint8_t node_id, uint8_t &esc_index) const WARN_IF_UNUSED;
     void handle_hobbywing_GetEscID(const CanardRxTransfer& transfer, const com_hobbywing_esc_GetEscID& msg);
     void handle_hobbywing_StatusMsg1(const CanardRxTransfer& transfer, const com_hobbywing_esc_StatusMsg1& msg);
     void handle_hobbywing_StatusMsg2(const CanardRxTransfer& transfer, const com_hobbywing_esc_StatusMsg2& msg);
@@ -441,7 +441,7 @@ private:
 #if AP_EXTENDED_ESC_TELEM_ENABLED
     void handle_esc_ext_status(const CanardRxTransfer& transfer, const uavcan_equipment_esc_StatusExtended& msg);
 #endif
-    static bool is_esc_data_index_valid(const uint8_t index);
+    static bool is_esc_data_index_valid(const uint8_t index) WARN_IF_UNUSED;
     void handle_debug(const CanardRxTransfer& transfer, const uavcan_protocol_debug_LogMessage& msg);
     void handle_param_get_set_response(const CanardRxTransfer& transfer, const uavcan_protocol_param_GetSetResponse& rsp);
     void handle_param_save_response(const CanardRxTransfer& transfer, const uavcan_protocol_param_ExecuteOpcodeResponse& rsp);

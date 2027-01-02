@@ -38,7 +38,7 @@ public:
     AP_WheelRateControl(const AP_WheelEncoder &wheel_encoder_ref);
 
     // returns true if a wheel encoder and rate control PID are available for this instance
-    bool enabled(uint8_t instance);
+    bool enabled(uint8_t instance) WARN_IF_UNUSED;
 
     // get throttle output in the range -100 to +100 given a desired rate expressed as a percentage of the rate_max (-100 to +100)
     // instance can be 0 or 1

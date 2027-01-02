@@ -23,19 +23,19 @@ public:
 
 
 private:
-    bool _init();
+    bool _init() WARN_IF_UNUSED;
 
     void _cmd_read_pressure();
     void _cmd_read_temp();
-    bool _read_pressure();
+    bool _read_pressure() WARN_IF_UNUSED;
     void _read_temp();
     void _calculate();
-    bool _data_ready();
+    bool _data_ready() WARN_IF_UNUSED;
 
     void _timer(void);
 
     uint16_t _read_prom_word(uint8_t word);
-    bool     _read_prom(uint16_t *prom);
+    bool     _read_prom(uint16_t *prom) WARN_IF_UNUSED;
 
 
     AP_HAL::Device *_dev;

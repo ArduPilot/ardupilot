@@ -72,7 +72,7 @@ public:
 
     virtual bool wait(uint32_t timeout_us) WARN_IF_UNUSED = 0 ;
     virtual bool wait_blocking() = 0;
-    virtual bool wait_nonblocking() { return wait(0); }
+    virtual bool wait_nonblocking() WARN_IF_UNUSED { return wait(0); }
 
     virtual void signal() = 0;
     virtual void signal_ISR() { signal(); }

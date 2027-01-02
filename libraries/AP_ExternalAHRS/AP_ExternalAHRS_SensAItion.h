@@ -36,11 +36,11 @@ public:
     const char* get_name() const override;
 
     // Health & Status Interface
-    bool healthy() const override;
-    bool initialised() const override;
-    bool pre_arm_check(char *failure_msg, uint8_t failure_msg_len) const override;
+    bool healthy() const override WARN_IF_UNUSED;
+    bool initialised() const override WARN_IF_UNUSED;
+    bool pre_arm_check(char *failure_msg, uint8_t failure_msg_len) const override WARN_IF_UNUSED;
     void get_filter_status(nav_filter_status &status) const override;
-    bool get_variances(float &velVar, float &posVar, float &hgtVar, Vector3f &magVar, float &tasVar) const override;
+    bool get_variances(float &velVar, float &posVar, float &hgtVar, Vector3f &magVar, float &tasVar) const override WARN_IF_UNUSED;
 
     // GPS Interface
     uint8_t num_gps_sensors() const override;

@@ -40,12 +40,12 @@ class AP_PiccoloCAN_ESC : public AP_PiccoloCAN_Device, public AP_ESC_Telem_Backe
 {
 public:
 
-    virtual bool handle_can_frame(AP_HAL::CANFrame &frame) override;
+    virtual bool handle_can_frame(AP_HAL::CANFrame &frame) override WARN_IF_UNUSED;
 
-    bool is_sw_inhibited(void) const { return status.statusA.status.swInhibit; }
-    bool is_hw_inhibited(void) const { return status.statusA.status.hwInhibit; }
+    bool is_sw_inhibited(void) const WARN_IF_UNUSED { return status.statusA.status.swInhibit; }
+    bool is_hw_inhibited(void) const WARN_IF_UNUSED { return status.statusA.status.hwInhibit; }
 
-    virtual bool is_enabled(void) const override { return !is_sw_inhibited() && !is_hw_inhibited(); }
+    virtual bool is_enabled(void) const override WARN_IF_UNUSED { return !is_sw_inhibited() && !is_hw_inhibited(); }
 
     float voltage() { return (float) status.statusB.voltage * 0.01f; }      // Convert to V
     float current() { return (float) status.statusB.current * 0.01f; }      // Convert to A

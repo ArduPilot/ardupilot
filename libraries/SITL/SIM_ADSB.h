@@ -39,7 +39,7 @@ public:
 
     const Location &get_location() const;  // return vehicle absolute location
     // return earth-frame vehicle velocity:
-    bool velocity(Vector3F &ret) const { ret = velocity_ef; return true; }
+    bool velocity(Vector3F &ret) const WARN_IF_UNUSED { ret = velocity_ef; return true; }
 
     uint32_t ICAO_address;
     Vector3F velocity_ef; // NED

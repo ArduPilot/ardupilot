@@ -45,8 +45,8 @@ private:
     /*
      initialise hardware layer
      */
-    bool accel_init();
-    bool gyro_init();
+    bool accel_init() WARN_IF_UNUSED;
+    bool gyro_init() WARN_IF_UNUSED;
 
     /*
       initialise driver

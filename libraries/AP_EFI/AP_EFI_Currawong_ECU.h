@@ -40,7 +40,7 @@ public:
     }
 
 private:
-    bool handle_message(AP_HAL::CANFrame &frame);
+    bool handle_message(AP_HAL::CANFrame &frame) WARN_IF_UNUSED;
 
     static AP_EFI_Currawong_ECU* _singleton;
 

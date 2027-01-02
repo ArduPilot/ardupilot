@@ -19,7 +19,7 @@ protected:
     void update(const class Aircraft &aircraft) override;
 
     // the device must leave its COLD state before it accepts commands
-    bool update_from_power_on() const override { return true; }
+    bool update_from_power_on() const override WARN_IF_UNUSED { return true; }
 
 private:
 

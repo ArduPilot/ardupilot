@@ -43,27 +43,27 @@ public:
     void update() override;
 
     // return true if healthy
-    bool healthy() const override;
+    bool healthy() const override WARN_IF_UNUSED;
 
     // return true if this mount accepts roll targets
-    bool has_roll_control() const override { return false; }
+    bool has_roll_control() const override WARN_IF_UNUSED { return false; }
 
     // has_pan_control - returns true if this mount can control its pan (required for multicopters)
-    bool has_pan_control() const override { return yaw_range_valid(); };
+    bool has_pan_control() const override WARN_IF_UNUSED { return yaw_range_valid(); };
 
     //
     // camera controls
     //
 
     // take a picture.  returns true on success
-    bool take_picture() override;
+    bool take_picture() override WARN_IF_UNUSED;
 
     // start or stop video recording
     // set start_recording = true to start record, false to stop recording
-    bool record_video(bool start_recording) override;
+    bool record_video(bool start_recording) override WARN_IF_UNUSED;
 
     // set zoom specified as a rate or percentage
-    bool set_zoom(ZoomType zoom_type, float zoom_value) override;
+    bool set_zoom(ZoomType zoom_type, float zoom_value) override WARN_IF_UNUSED;
 
     // set focus specified as rate, percentage or auto
     // focus in = -1, focus hold = 0, focus out = 1
@@ -72,16 +72,16 @@ public:
     // set tracking to none, point or rectangle (see TrackingType enum)
     // if POINT only p1 is used, if RECTANGLE then p1 is top-left, p2 is bottom-right
     // p1,p2 are in range 0 to 1.  0 is left or top, 1 is right or bottom
-    bool set_tracking(TrackingType tracking_type, const Vector2f& p1, const Vector2f& p2) override;
+    bool set_tracking(TrackingType tracking_type, const Vector2f& p1, const Vector2f& p2) override WARN_IF_UNUSED;
 
     // set camera lens as a value from 0 to 5
-    bool set_lens(uint8_t lens) override;
+    bool set_lens(uint8_t lens) override WARN_IF_UNUSED;
 
     // set_camera_source is functionally the same as set_lens except primary and secondary lenses are specified by type
     // primary and secondary sources use the AP_Camera::CameraSource enum cast to uint8_t
-    bool set_camera_source(uint8_t primary_source, uint8_t secondary_source) override;
+    bool set_camera_source(uint8_t primary_source, uint8_t secondary_source) override WARN_IF_UNUSED;
 
-    bool has_camera_information() const override { return true; }
+    bool has_camera_information() const override WARN_IF_UNUSED { return true; }
     // return camera vendor name
     void get_camera_vendor_name(char *buf, uint8_t buflen) const override { strncpy(buf, "Viewpro", buflen); }
     // return camera model name
@@ -113,10 +113,10 @@ public:
     //
 
     // get rangefinder distance.  Returns true on success
-    bool get_rangefinder_distance(float& distance_m) const override;
+    bool get_rangefinder_distance(float& distance_m) const override WARN_IF_UNUSED;
 
     // enable/disable rangefinder.  Returns true on success
-    bool set_rangefinder_enable(bool enable) override;
+    bool set_rangefinder_enable(bool enable) override WARN_IF_UNUSED;
 
 protected:
 
@@ -126,7 +126,7 @@ protected:
     };
 
     // get attitude as a quaternion.  returns true on success
-    bool get_attitude_quaternion(Quaternion& att_quat) override;
+    bool get_attitude_quaternion(Quaternion& att_quat) override WARN_IF_UNUSED;
 
 private:
 
@@ -376,7 +376,7 @@ private:
     // set gimbal's lock vs follow mode
     // lock should be true if gimbal should maintain an earth-frame target
     // lock is false to follow / maintain a body-frame target
-    bool set_lock(bool lock);
+    bool set_lock(bool lock) WARN_IF_UNUSED;
 
     // send communication configuration command (aka U packet), gimbal will respond with a V packet
     bool send_comm_config_cmd(CommConfigCmd cmd);
@@ -388,16 +388,16 @@ private:
     void send_target_angles(const MountAngleTarget &angle_rad) override;
 
     // send camera command, affected image sensor and value (e.g. zoom speed)
-    bool send_camera_command(ImageSensor img_sensor, CameraCommand cmd, uint8_t value, LRFCommand lrf_cmd = LRFCommand::NO_ACTION);
+    bool send_camera_command(ImageSensor img_sensor, CameraCommand cmd, uint8_t value, LRFCommand lrf_cmd = LRFCommand::NO_ACTION) WARN_IF_UNUSED;
 
     // send camera command2 and corresponding value (e.g. zoom as absolute value)
-    bool send_camera_command2(CameraCommand2 cmd, uint16_t value);
+    bool send_camera_command2(CameraCommand2 cmd, uint16_t value) WARN_IF_UNUSED;
 
     // send tracking command and corresponding value (normally zero)
-    bool send_tracking_command(TrackingCommand cmd, uint8_t value);
+    bool send_tracking_command(TrackingCommand cmd, uint8_t value) WARN_IF_UNUSED;
 
     // send camera command2 and corresponding parameter values
-    bool send_tracking_command2(TrackingCommand2 cmd, int16_t param1, int16_t param2);
+    bool send_tracking_command2(TrackingCommand2 cmd, int16_t param1, int16_t param2) WARN_IF_UNUSED;
 
     // send vehicle attitude and position to gimbal
     bool send_m_ahrs();

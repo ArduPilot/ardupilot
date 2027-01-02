@@ -49,7 +49,7 @@ class AP_DroneCAN_DNA_Server
         void reset();
 
         // return true if the given node ID is registered
-        bool is_registered(uint8_t node_id) {
+        bool is_registered(uint8_t node_id) WARN_IF_UNUSED {
             return node_registered.get(node_id);
         }
 
@@ -57,7 +57,7 @@ class AP_DroneCAN_DNA_Server
         void init_server(uint8_t own_node_id, const uint8_t own_unique_id[], uint8_t own_unique_id_len);
 
         // handle processing the node info message. returns true if from a duplicate node
-        bool handle_node_info(uint8_t source_node_id, const uint8_t unique_id[]);
+        bool handle_node_info(uint8_t source_node_id, const uint8_t unique_id[]) WARN_IF_UNUSED;
 
         // handle the allocation message. returns the allocated node ID, or 0 if allocation failed
         uint8_t handle_allocation(const uint8_t unique_id[]);
@@ -79,7 +79,7 @@ class AP_DroneCAN_DNA_Server
         void delete_registration(uint8_t node_id);
 
         // return true if the given node ID has a registration
-        bool check_registration(uint8_t node_id);
+        bool check_registration(uint8_t node_id) WARN_IF_UNUSED;
 
         // read the given node ID's registration's record
         void read_record(NodeRecord &record, uint8_t node_id);
@@ -165,7 +165,7 @@ public:
     bool init(uint8_t own_unique_id[], uint8_t own_unique_id_len, uint8_t node_id);
 
     //report the server state, along with failure message if any
-    bool prearm_check(char* fail_msg, uint8_t fail_msg_len) const;
+    bool prearm_check(char* fail_msg, uint8_t fail_msg_len) const WARN_IF_UNUSED;
 
     // canard message handler callbacks
     void handle_allocation(const CanardRxTransfer& transfer, const uavcan_protocol_dynamic_node_id_Allocation& msg);

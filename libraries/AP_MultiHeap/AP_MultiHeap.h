@@ -21,7 +21,7 @@ public:
     void destroy(void);
 
     // return true if the heap is available for operations
-    bool available(void) const;
+    bool available(void) const WARN_IF_UNUSED;
 
     // allocate memory within heaps
     void *allocate(uint32_t size);

@@ -43,7 +43,7 @@ public:
 
     uint32_t packet_for_alt(float alt_m, uint8_t *buffer, uint8_t buflen) override;
 
-    bool has_temperature() const override { return true; }
+    bool has_temperature() const override WARN_IF_UNUSED { return true; }
     uint32_t packet_for_temperature(float temperature, uint8_t *buffer, uint8_t buflen) override;
 
 private:

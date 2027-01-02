@@ -37,7 +37,7 @@ public:
     CLASS_NO_COPY(AP_ONVIF);
     
     // Start ONVIF client with username, password and service host url
-    bool start(const char *user, const char *pass, const char *httphostname);
+    bool start(const char *user, const char *pass, const char *httphostname) WARN_IF_UNUSED;
 
     // Turn ONVIF camera to mentioned pan, tilt and zoom, normalised 
     // between limits
@@ -55,16 +55,16 @@ public:
 private:
 
     // prepares security header of SOAP message going to be sent immmediately after
-    bool set_credentials();
+    bool set_credentials() WARN_IF_UNUSED;
 
     // convert error message from gSOAP lib into human readable string and print
     void report_error();
 
     // detect onvif server present on the network
-    bool probe_onvif_server();
+    bool probe_onvif_server() WARN_IF_UNUSED;
 
     // Generate Random Nonce value
-    bool rand_nonce(char *nonce, size_t noncelen);
+    bool rand_nonce(char *nonce, size_t noncelen) WARN_IF_UNUSED;
 
     Vector2f pan_tilt_limit_min;
     Vector2f pan_tilt_limit_max;

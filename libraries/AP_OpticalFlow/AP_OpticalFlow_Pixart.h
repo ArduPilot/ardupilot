@@ -64,7 +64,7 @@ private:
     static constexpr float flow_pixel_scaling = 1.26e-3;
 
     // setup sensor
-    bool setup_sensor(void);
+    bool setup_sensor(void) WARN_IF_UNUSED;
     
     void reg_write(uint8_t reg, uint8_t value);
     uint8_t reg_read(uint8_t reg);

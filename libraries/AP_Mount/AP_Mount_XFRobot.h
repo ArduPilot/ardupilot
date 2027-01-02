@@ -23,33 +23,33 @@ public:
     void update() override;
 
     // return true if healthy
-    bool healthy() const override;
+    bool healthy() const override WARN_IF_UNUSED;
 
     // has_pan_control - returns true if this mount can control its pan (required for multicopters)
-    bool has_pan_control() const override { return yaw_range_valid(); };
+    bool has_pan_control() const override WARN_IF_UNUSED { return yaw_range_valid(); };
 
     // has_roll_control - returns true if this mount can control its roll
-    bool has_roll_control() const override { return roll_range_valid(); };
+    bool has_roll_control() const override WARN_IF_UNUSED { return roll_range_valid(); };
 
     // has_pitch_control - returns true if this mount can control its tilt
-    bool has_pitch_control() const override { return pitch_range_valid(); };
+    bool has_pitch_control() const override WARN_IF_UNUSED { return pitch_range_valid(); };
 
     //
     // camera controls for gimbals that include a camera
     //
 
     // take a picture.  returns true on success
-    bool take_picture() override;
+    bool take_picture() override WARN_IF_UNUSED;
 
     // start or stop video recording.  returns true on success
     // set start_recording = true to start record, false to stop recording
-    bool record_video(bool start_recording) override;
+    bool record_video(bool start_recording) override WARN_IF_UNUSED;
 
     // set zoom specified as a rate or percentage
-    bool set_zoom(ZoomType zoom_type, float zoom_value) override;
+    bool set_zoom(ZoomType zoom_type, float zoom_value) override WARN_IF_UNUSED;
 
     // set camera lens to cycle through pic-in-pic modes
-    bool set_lens(uint8_t lens) override;
+    bool set_lens(uint8_t lens) override WARN_IF_UNUSED;
 
     // set focus specified as rate, percentage or auto
     // focus in = -1, focus hold = 0, focus out = 1
@@ -58,7 +58,7 @@ public:
 protected:
 
     // get attitude as a quaternion.  returns true on success
-    bool get_attitude_quaternion(Quaternion& att_quat) override;
+    bool get_attitude_quaternion(Quaternion& att_quat) override WARN_IF_UNUSED;
 
 private:
 
@@ -139,7 +139,7 @@ private:
 
     // send simple (1byte) command to gimbal (e.g. take pic, start recording)
     // returns true on success, false on failure to send
-    bool send_simple_command(FunctionOrder order, uint8_t param);
+    bool send_simple_command(FunctionOrder order, uint8_t param) WARN_IF_UNUSED;
 
     // check for recording timeout
     void check_recording_timeout();

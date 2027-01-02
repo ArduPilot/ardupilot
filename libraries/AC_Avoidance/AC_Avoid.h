@@ -42,7 +42,7 @@ public:
     }
 
     // return true if any avoidance feature is enabled
-    bool enabled() const { return _enabled != AC_AVOID_DISABLED; }
+    bool enabled() const WARN_IF_UNUSED { return _enabled != AC_AVOID_DISABLED; }
 
     // parameter conversion
     void convert_params();
@@ -92,7 +92,7 @@ public:
 
     // enable/disable proximity based avoidance
     void proximity_avoidance_enable(bool on_off) { _proximity_enabled = on_off; }
-    bool proximity_avoidance_enabled() const { return (_proximity_enabled && (_enabled & AC_AVOID_USE_PROXIMITY_SENSOR) > 0); }
+    bool proximity_avoidance_enabled() const WARN_IF_UNUSED { return (_proximity_enabled && (_enabled & AC_AVOID_USE_PROXIMITY_SENSOR) > 0); }
     void proximity_alt_avoidance_enable(bool on_off) { _proximity_alt_enabled = on_off; }
 
     // helper functions
@@ -116,7 +116,7 @@ public:
     float get_min_alt() const { return _alt_min_m; }
 
     // return true if limiting is active
-    bool limits_active() const {return (AP_HAL::millis() - _last_limit_time) < AC_AVOID_ACTIVE_LIMIT_TIMEOUT_MS;};
+    bool limits_active() const WARN_IF_UNUSED {return (AP_HAL::millis() - _last_limit_time) < AC_AVOID_ACTIVE_LIMIT_TIMEOUT_MS;};
 
     static const struct AP_Param::GroupInfo var_info[];
 

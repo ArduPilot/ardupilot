@@ -42,7 +42,7 @@
 // macros used to determine if a message will fit in the space available.
 
 void gcs_out_of_space_to_send(mavlink_channel_t chan);
-bool check_payload_size(mavlink_channel_t chan, uint16_t max_payload_len);
+bool check_payload_size(mavlink_channel_t chan, uint16_t max_payload_len) WARN_IF_UNUSED;
 
 // important note: despite the names, these messages do NOT check to
 // see if the payload will fit in the buffer.  They check to see if
@@ -117,7 +117,7 @@ struct NavTarget {
 
     // true if the vehicle has cleared the position ignore bits, meaning loc
     // holds the commanded position
-    bool has_position() const {
+    bool has_position() const WARN_IF_UNUSED {
         return (type_mask & (POSITION_TARGET_TYPEMASK_X_IGNORE |
                              POSITION_TARGET_TYPEMASK_Y_IGNORE |
                              POSITION_TARGET_TYPEMASK_Z_IGNORE)) == 0;
@@ -137,7 +137,7 @@ public:
     uint16_t num_intervals() const {
         return _num_intervals;
     }
-    bool get_interval_for_ap_message_id(ap_message id, uint16_t &interval) const;
+    bool get_interval_for_ap_message_id(ap_message id, uint16_t &interval) const WARN_IF_UNUSED;
     ap_message id_at(uint8_t ofs) const;
     uint16_t interval_at(uint8_t ofs) const;
 
@@ -183,7 +183,7 @@ private:
     uint8_t requesting_compid;
     mavlink_channel_t chan;
 
-    bool send_ack(MAV_RESULT result);
+    bool send_ack(MAV_RESULT result) WARN_IF_UNUSED;
 
     static GCS_MAVLINK_InProgress in_progress_tasks[1];
 
@@ -222,13 +222,13 @@ public:
     void        queued_mission_request_send();
 
 #if AP_GCS_MAVLINK1_ENABLED
-    bool sending_mavlink1() const;
+    bool sending_mavlink1() const WARN_IF_UNUSED;
 #else
-    bool sending_mavlink1() const { return false; }
+    bool sending_mavlink1() const WARN_IF_UNUSED { return false; }
 #endif  // AP_GCS_MAVLINK1_ENABLED
 
     // returns true if we are requesting any items from the GCS:
-    bool requesting_mission_items() const;
+    bool requesting_mission_items() const WARN_IF_UNUSED;
 
     /// Check for available transmit space
     uint16_t txspace() const {
@@ -241,7 +241,7 @@ public:
         return MIN(_port->txspace(), 8192U);
     }
 
-    bool check_payload_size(uint16_t max_payload_len);
+    bool check_payload_size(uint16_t max_payload_len) WARN_IF_UNUSED;
 
     // this is called when we discover we'd like to send something but can't:
     void out_of_space_to_send() { out_of_space_to_send_count++; }
@@ -325,14 +325,14 @@ public:
         NUM_STREAMS
     };
 
-    bool is_high_bandwidth() { return chan == MAVLINK_COMM_0; }
+    bool is_high_bandwidth() WARN_IF_UNUSED { return chan == MAVLINK_COMM_0; }
     // return true if this channel has hardware flow control
-    bool have_flow_control();
+    bool have_flow_control() WARN_IF_UNUSED;
 
-    bool is_active() const {
+    bool is_active() const WARN_IF_UNUSED {
         return GCS_MAVLINK::active_channel_mask() & (1 << (chan-MAVLINK_COMM_0));
     }
-    bool is_streaming() const {
+    bool is_streaming() const WARN_IF_UNUSED {
         return sending_bucket_id != no_bucket_to_send;
     }
 
@@ -348,7 +348,7 @@ public:
         return last_radio_status.remrssi_ms;
     }
     static float telemetry_radio_rssi(); // 0==no signal, 1==full signal
-    static bool last_txbuf_is_greater(uint8_t txbuf_limit);
+    static bool last_txbuf_is_greater(uint8_t txbuf_limit) WARN_IF_UNUSED;
 
     // mission item index to be sent on queued msg, delayed or not
     uint16_t mission_item_reached_index = AP_MISSION_CMD_INDEX_NONE;
@@ -368,7 +368,7 @@ public:
     void send_mcu_status(void);
 #endif
     void send_battery_status(const uint8_t instance) const;
-    bool send_battery_status();
+    bool send_battery_status() WARN_IF_UNUSED;
     void send_distance_sensor();
     // send_rangefinder sends only if a downward-facing instance is
     // found.  Rover overrides this!
@@ -417,10 +417,10 @@ public:
     void send_position_target_global_int();
     // returns the navigation setpoint the vehicle is currently commanding,
     // including which of its dimensions are actually being commanded
-    virtual bool get_nav_target(NavTarget &target) const { return false; }
+    virtual bool get_nav_target(NavTarget &target) const WARN_IF_UNUSED { return false; }
     // returns a Location to which the vehicle is currently heading,
     // or would head to in an autonomous mode
-    virtual bool get_target_location(Location &loc) const { return false; }
+    virtual bool get_target_location(Location &loc) const WARN_IF_UNUSED { return false; }
     virtual void send_position_target_local_ned() { };
     void send_servo_output_raw();
     void send_accelcal_vehicle_position(uint32_t position);
@@ -458,7 +458,7 @@ public:
         _locked = _lock;
     }
     // returns true if this channel isn't available for MAVLink
-    bool locked() const {
+    bool locked() const WARN_IF_UNUSED {
         return _locked;
     }
 
@@ -477,14 +477,14 @@ public:
     static void set_channel_private(mavlink_channel_t chan);
 
     // return true if channel is private
-    static bool is_private(mavlink_channel_t _chan) {
+    static bool is_private(mavlink_channel_t _chan) WARN_IF_UNUSED {
         return (mavlink_private & (1U<<(unsigned)_chan)) != 0;
     }
     
     // return true if channel is private
-    bool is_private(void) const { return is_private(chan); }
+    bool is_private(void) const WARN_IF_UNUSED { return is_private(chan); }
 
-    bool is_unicast() const { return option_enabled(Option::UNICAST); }
+    bool is_unicast() const WARN_IF_UNUSED { return option_enabled(Option::UNICAST); }
 
 #if HAL_HIGH_LATENCY2_ENABLED
     // true if this is a high latency link
@@ -506,13 +506,13 @@ public:
       search for a component in the routing table with given mav_type and retrieve it's sysid, compid and channel
       returns if a matching component is found
      */
-    static bool find_by_mavtype(uint8_t mav_type, uint32_t &sysid, uint8_t &compid, mavlink_channel_t &channel) { return routing.find_by_mavtype(mav_type, sysid, compid, channel); }
+    static bool find_by_mavtype(uint8_t mav_type, uint32_t &sysid, uint8_t &compid, mavlink_channel_t &channel) WARN_IF_UNUSED { return routing.find_by_mavtype(mav_type, sysid, compid, channel); }
 
     /*
       search for the first vehicle or component in the routing table with given mav_type and component id and retrieve its sysid and channel
       returns true if a match is found
      */
-    static bool find_by_mavtype_and_compid(uint8_t mav_type, uint8_t compid, uint32_t &sysid, mavlink_channel_t &channel) { return routing.find_by_mavtype_and_compid(mav_type, compid, sysid, channel); }
+    static bool find_by_mavtype_and_compid(uint8_t mav_type, uint8_t compid, uint32_t &sysid, mavlink_channel_t &channel) WARN_IF_UNUSED { return routing.find_by_mavtype_and_compid(mav_type, compid, sysid, channel); }
     // same as above, but returns a pointer to the GCS_MAVLINK object
     // corresponding to the channel
     static GCS_MAVLINK *find_by_mavtype_and_compid(uint8_t mav_type, uint8_t compid, uint32_t &sysid);
@@ -544,11 +544,11 @@ public:
 protected:
 
     bool mavlink_coordinate_frame_to_location_alt_frame(MAV_FRAME coordinate_frame,
-                                                        Location::AltFrame &frame);
+                                                        Location::AltFrame &frame) WARN_IF_UNUSED;
 
     // overridable method to check for packet acceptance. Allows for
     // enforcement of GCS sysid
-    bool accept_packet(const mavlink_status_t &status, const mavlink_message_t &msg) const;
+    bool accept_packet(const mavlink_status_t &status, const mavlink_message_t &msg) const WARN_IF_UNUSED;
     MAV_RESULT set_ekf_origin(const Location& loc);
 
     virtual uint8_t base_mode() const = 0;
@@ -572,7 +572,7 @@ protected:
 
     void handle_heartbeat(const mavlink_message_t &msg);
 
-    virtual bool persist_streamrates() const { return false; }
+    virtual bool persist_streamrates() const WARN_IF_UNUSED { return false; }
     void handle_request_data_stream(const mavlink_message_t &msg);
 
     AP_UInt16 options;
@@ -583,7 +583,7 @@ protected:
         FORWARD_BAD_CRC           = (1U << 3),  // forward mavlink packets that don't pass CRC
         UNICAST                   = (1U << 4),  // addressed forwarding only; no default telemetry streams
     };
-    bool option_enabled(Option option) const {
+    bool option_enabled(Option option) const WARN_IF_UNUSED {
         return options & static_cast<uint16_t>(option);
     }
     void enable_option(Option option) {
@@ -605,8 +605,8 @@ protected:
 
 #if AP_HOME_ENABLED
     MAV_RESULT handle_command_do_set_home(const mavlink_command_int_t &packet);
-    bool set_home_to_current_location(bool lock);
-    bool set_home(const Location& loc, bool lock);
+    bool set_home_to_current_location(bool lock) WARN_IF_UNUSED;
+    bool set_home(const Location& loc, bool lock) WARN_IF_UNUSED;
 #endif
 
 #if AP_ARMING_ENABLED
@@ -648,7 +648,7 @@ protected:
     void handle_param_set(const mavlink_message_t &msg);
     void handle_param_request_list(const mavlink_message_t &msg);
     void handle_param_request_read(const mavlink_message_t &msg);
-    virtual bool params_ready() const { return true; }
+    virtual bool params_ready() const WARN_IF_UNUSED { return true; }
     void handle_rc_channels_override(const mavlink_message_t &msg);
     void handle_system_time_message(const mavlink_message_t &msg);
     void handle_common_rally_message(const mavlink_message_t &msg);
@@ -689,7 +689,7 @@ protected:
     // reset a message interval via mavlink:
     MAV_RESULT handle_command_set_message_interval(const mavlink_command_int_t &packet);
     MAV_RESULT handle_command_get_message_interval(const mavlink_command_int_t &packet);
-    bool get_ap_message_interval(ap_message id, uint16_t &interval_ms) const;
+    bool get_ap_message_interval(ap_message id, uint16_t &interval_ms) const WARN_IF_UNUSED;
     MAV_RESULT handle_command_request_message(const mavlink_command_int_t &packet);
 
     MAV_RESULT handle_START_RX_PAIR(const mavlink_command_int_t &packet);
@@ -732,7 +732,7 @@ protected:
     } statustext_chunking;
     void handle_named_value(const mavlink_message_t &msg) const;
 
-    bool telemetry_delayed() const;
+    bool telemetry_delayed() const WARN_IF_UNUSED;
 
     MAV_RESULT handle_command_run_prearm_checks(const mavlink_command_int_t &packet);
     MAV_RESULT handle_command_flash_bootloader(const mavlink_command_int_t &packet);
@@ -791,7 +791,7 @@ protected:
     // default empty handling of LANDING_TARGET
     virtual void handle_landing_target(const mavlink_landing_target_t &packet, uint32_t timestamp_ms) { }
     // vehicle-overridable message send function
-    virtual bool try_send_message(enum ap_message id);
+    virtual bool try_send_message(enum ap_message id) WARN_IF_UNUSED;
     virtual void send_global_position_int();
 
 #if AP_MAVLINK_UTM_GLOBAL_POSITION_SENDING_ENABLED
@@ -799,7 +799,7 @@ protected:
 #endif  // AP_MAVLINK_UTM_GLOBAL_POSITION_SENDING_ENABLED
 
     // message sending functions:
-    bool try_send_mission_message(enum ap_message id);
+    bool try_send_mission_message(enum ap_message id) WARN_IF_UNUSED;
     void handle_data_packet(const mavlink_message_t &msg);
 
     // these two methods are called after current_loc is updated:
@@ -850,10 +850,10 @@ protected:
     // this method ensures the passed-in structure is entirely
     // initialised.
     virtual void convert_COMMAND_LONG_to_COMMAND_INT(const mavlink_command_long_t &in, mavlink_command_int_t &out, MAV_FRAME frame = MAV_FRAME_GLOBAL_RELATIVE_ALT);
-    bool mav_frame_for_command_long(MAV_FRAME &fame, MAV_CMD packet_command) const;
+    bool mav_frame_for_command_long(MAV_FRAME &fame, MAV_CMD packet_command) const WARN_IF_UNUSED;
     // returns true if the vehicle handles command only when sent via
     // COMMAND_INT; COMMAND_LONG is refused with MAV_RESULT_COMMAND_INT_ONLY
-    virtual bool command_int_only(MAV_CMD command) const { return false; }
+    virtual bool command_int_only(MAV_CMD command) const WARN_IF_UNUSED { return false; }
     MAV_RESULT try_command_long_as_command_int(const mavlink_command_long_t &packet, const mavlink_message_t &msg);
 #endif
 
@@ -904,11 +904,11 @@ private:
     void service_statustext(void);
 
     MAV_RESULT handle_servorelay_message(const mavlink_command_int_t &packet);
-    bool send_relay_status() const;
+    bool send_relay_status() const WARN_IF_UNUSED;
 
-    static bool command_long_stores_location(const MAV_CMD command);
+    static bool command_long_stores_location(const MAV_CMD command) WARN_IF_UNUSED;
 
-    bool calibrate_gyros();
+    bool calibrate_gyros() WARN_IF_UNUSED;
 
     /// The stream we are communicating over
     AP_HAL::UARTDriver *_port;
@@ -976,10 +976,10 @@ private:
     // returns true if it is OK to send a message while we are in
     // delay callback.  In particular, when we are doing sensor init
     // we still send heartbeats.
-    bool should_send_message_in_delay_callback(const ap_message id) const;
+    bool should_send_message_in_delay_callback(const ap_message id) const WARN_IF_UNUSED;
 
     // if true is returned, interval will contain the default interval for id
-    bool get_default_interval_for_ap_message(const ap_message id, uint16_t &interval) const;
+    bool get_default_interval_for_ap_message(const ap_message id, uint16_t &interval) const WARN_IF_UNUSED;
     //  if true is returned, interval will contain the default interval for id
     // returns an interval in milliseconds for any ap_message in stream id
     uint16_t get_interval_for_stream(GCS_MAVLINK::streams id) const;
@@ -1014,7 +1014,7 @@ private:
     // the interval specified in "deferred"
     uint16_t get_reschedule_interval_ms(const deferred_message_bucket_t &deferred) const;
 
-    bool do_try_send_message(const ap_message id);
+    bool do_try_send_message(const ap_message id) WARN_IF_UNUSED;
 
     // time when we missed sending a parameter for GCS
     static uint32_t reserve_param_space_start_ms;
@@ -1068,7 +1068,7 @@ private:
 
     void send_distance_sensor(const class AP_RangeFinder_Backend *sensor, const uint8_t instance) const;
 
-    virtual bool handle_guided_request(AP_Mission::Mission_Command &cmd) { return false; };
+    virtual bool handle_guided_request(AP_Mission::Mission_Command &cmd) WARN_IF_UNUSED { return false; };
     virtual void handle_change_alt_request(Location &location) {};
     void handle_common_mission_message(const mavlink_message_t &msg);
 
@@ -1102,9 +1102,9 @@ private:
 
     static StorageAccess _signing_storage;
     static bool signing_key_save(const struct SigningKey &key);
-    static bool signing_key_load(struct SigningKey &key);
+    static bool signing_key_load(struct SigningKey &key) WARN_IF_UNUSED;
     void load_signing_key(void);
-    bool signing_enabled(void) const;
+    bool signing_enabled(void) const WARN_IF_UNUSED;
     static void save_signing_timestamp(bool force_save_now);
 #endif  // AP_MAVLINK_SIGNING_ENABLED
 
@@ -1171,8 +1171,8 @@ private:
         // Sent in AVAILABLE_MODES_MONITOR msg
         uint8_t available_modes_sequence;
     } available_modes;
-    bool send_available_modes();
-    bool send_available_mode_monitor();
+    bool send_available_modes() WARN_IF_UNUSED;
+    bool send_available_mode_monitor() WARN_IF_UNUSED;
     void available_modes_changed();
 
 };
@@ -1233,7 +1233,7 @@ public:
     /*
       return true if a MAVLink system ID is a GCS
      */
-    bool sysid_is_gcs(uint32_t sysid) const;
+    bool sysid_is_gcs(uint32_t sysid) const WARN_IF_UNUSED;
 
     // last time traffic was seen from my designated GCS.  traffic
     // includes heartbeats and some manual control messages.
@@ -1301,13 +1301,13 @@ public:
     enum class Option {
       GCS_SYSID_ENFORCE = (1U << 0),
     };
-    bool option_is_enabled(Option option) const {
+    bool option_is_enabled(Option option) const WARN_IF_UNUSED {
         return (mav_options & (uint16_t)option) != 0;
     }
 
     // returns true if attempts to set parameters via PARAM_SET or via
     // file upload in mavftp should be honoured:
-    bool get_allow_param_set() const {
+    bool get_allow_param_set() const WARN_IF_UNUSED {
         return allow_param_set;
     }
     // can be used to force sets via PARAM_SET or via mavftp file
@@ -1316,7 +1316,7 @@ public:
         allow_param_set = new_allowed;
     }
 
-    bool out_of_time() const;
+    bool out_of_time() const WARN_IF_UNUSED;
 
 #if AP_FRSKY_TELEM_ENABLED
     // frsky backend
@@ -1349,10 +1349,10 @@ public:
     void update_passthru();
 
     void get_sensor_status_flags(uint32_t &present, uint32_t &enabled, uint32_t &health);
-    virtual bool vehicle_initialised() const { return true; }
+    virtual bool vehicle_initialised() const WARN_IF_UNUSED { return true; }
 
-    virtual bool simple_input_active() const { return false; }
-    virtual bool supersimple_input_active() const { return false; }
+    virtual bool simple_input_active() const WARN_IF_UNUSED { return false; }
+    virtual bool supersimple_input_active() const WARN_IF_UNUSED { return false; }
 
     // set message interval for a given serial port and message id
     // this function is for use by lua scripts, most consumers should use the channel level function
@@ -1363,7 +1363,7 @@ public:
 #if HAL_HIGH_LATENCY2_ENABLED
     bool high_latency_link_enabled;
     void enable_high_latency_connections(bool enabled);
-    bool get_high_latency_status();
+    bool get_high_latency_status() WARN_IF_UNUSED;
 #endif // HAL_HIGH_LATENCY2_ENABLED
 
     uint32_t sysid_this_mav() const { return sysid; }

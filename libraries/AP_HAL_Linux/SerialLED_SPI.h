@@ -48,16 +48,16 @@ public:
     bool init(const char *spi_device, uint8_t num_channels);
 
     // Check if initialized
-    bool initialized() const { return _initialized; }
+    bool initialized() const WARN_IF_UNUSED { return _initialized; }
 
     // Configure number of LEDs on a channel
-    bool set_num_leds(uint16_t chan, uint8_t num_leds, AP_HAL::RCOutput::output_mode mode);
+    bool set_num_leds(uint16_t chan, uint8_t num_leds, AP_HAL::RCOutput::output_mode mode) WARN_IF_UNUSED;
 
     // Set RGB data for an LED (led=-1 sets all LEDs)
-    bool set_rgb_data(uint16_t chan, int8_t led, uint8_t red, uint8_t green, uint8_t blue);
+    bool set_rgb_data(uint16_t chan, int8_t led, uint8_t red, uint8_t green, uint8_t blue) WARN_IF_UNUSED;
 
     // Send LED data via SPI
-    bool send(uint16_t chan);
+    bool send(uint16_t chan) WARN_IF_UNUSED;
 
     // Get number of channels supported
     uint8_t num_channels() const { return _num_channels; }
@@ -96,13 +96,13 @@ private:
     };
 
     // Open and configure the SPI device
-    bool open_spi();
+    bool open_spi() WARN_IF_UNUSED;
 
     // Encode LED data to SPI buffer
     void encode_led_data(uint8_t channel);
 
     // Send data via SPI
-    bool send_spi(uint8_t channel);
+    bool send_spi(uint8_t channel) WARN_IF_UNUSED;
 
     const char *_spi_device;
     uint8_t _num_channels;

@@ -127,15 +127,15 @@ public:
         }
         uint64_t time_epoch_usec() const { return epoch_us; }
 
-        bool speed_accuracy(float &sacc) const;
-        bool horizontal_accuracy(float &hacc) const;
-        bool vertical_accuracy(float &vacc) const;
+        bool speed_accuracy(float &sacc) const WARN_IF_UNUSED;
+        bool horizontal_accuracy(float &hacc) const WARN_IF_UNUSED;
+        bool vertical_accuracy(float &vacc) const WARN_IF_UNUSED;
 
         uint8_t num_sats() const { return satellites; }
 
         // methods to make us look like the AP::ahrs() singleton:
         const Vector2f &groundspeed_vector() const { return vel_ned.xy(); }
-        bool get_vert_pos_rate_D(float &velocity) const {
+        bool get_vert_pos_rate_D(float &velocity) const WARN_IF_UNUSED {
             velocity = vertRateD;
             return vertRateD_is_valid;
         }
@@ -176,7 +176,7 @@ public:
     Location get_location(const adsb_vehicle_t &vehicle) const;
 
     // ADSB is considered enabled if there are any configured backends
-    bool enabled() const {
+    bool enabled() const WARN_IF_UNUSED {
         for (uint8_t instance=0; instance<detected_num_instances; instance++) {
             if (_type[instance] > 0) {
                 return true;
@@ -185,15 +185,15 @@ public:
         return false;
     }
 
-    bool init_failed() const {
+    bool init_failed() const WARN_IF_UNUSED {
         return _init_failed;
     }
 
-    bool healthy() {
+    bool healthy() WARN_IF_UNUSED {
         return check_startup();
     }
 
-    bool next_sample(adsb_vehicle_t &obstacle);
+    bool next_sample(adsb_vehicle_t &obstacle) WARN_IF_UNUSED;
 
     // handle a adsb_vehicle_t from an external source
     void handle_adsb_vehicle(const adsb_vehicle_t &vehicle);
@@ -204,11 +204,11 @@ public:
     void send_adsb_out_status(const mavlink_channel_t chan) const;
 
     // when true, a vehicle with that ICAO was found in database and the vehicle is populated.
-    bool get_vehicle_by_ICAO(const uint32_t icao, adsb_vehicle_t &vehicle) const;
+    bool get_vehicle_by_ICAO(const uint32_t icao, adsb_vehicle_t &vehicle) const WARN_IF_UNUSED;
 
     uint32_t get_special_ICAO_target() const { return _special_ICAO_target; };
     void set_special_ICAO_target(const uint32_t new_icao_target) { _special_ICAO_target.set(new_icao_target); };
-    bool is_special_vehicle(uint32_t icao) const { return _special_ICAO_target != 0 && (_special_ICAO_target == icao); }
+    bool is_special_vehicle(uint32_t icao) const WARN_IF_UNUSED { return _special_ICAO_target != 0 && (_special_ICAO_target == icao); }
 
     // confirm a value is a valid callsign
     static bool is_valid_callsign(uint16_t octal) WARN_IF_UNUSED;
@@ -222,7 +222,7 @@ public:
 
     // Trigger a Mode 3/A transponder IDENT. This should only be done when requested to do so by an Air Traffic Controller.
     // See wikipedia for IDENT explanation https://en.wikipedia.org/wiki/Transponder_(aeronautics)
-    bool ident_start();
+    bool ident_start() WARN_IF_UNUSED;
 
     AP_ADSB::Type get_type(uint8_t instance) const;
 
@@ -233,13 +233,13 @@ private:
     void init();
 
     // check to see if we are initialized (and possibly do initialization)
-    bool check_startup();
+    bool check_startup() WARN_IF_UNUSED;
 
     // compares current vector against vehicle_list to detect threats
     void determine_furthest_aircraft(void);
 
     // return index of given vehicle if ICAO_ADDRESS matches. return -1 if no match
-    bool find_index(const adsb_vehicle_t &vehicle, uint16_t *index) const;
+    bool find_index(const adsb_vehicle_t &vehicle, uint16_t *index) const WARN_IF_UNUSED;
 
     // remove a vehicle from the list
     void delete_vehicle(const uint16_t index);

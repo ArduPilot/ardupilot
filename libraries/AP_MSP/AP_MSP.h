@@ -65,7 +65,7 @@ public:
         VTX_HIGH_POWER = 1U<<4,
     };
 
-    bool is_option_enabled(const Option option) const;
+    bool is_option_enabled(const Option option) const WARN_IF_UNUSED;
 
     static AP_MSP *get_singleton(void)
     {
@@ -93,7 +93,7 @@ private:
         uint8_t current_screen;                                 // defaults to screen 0
     } _msp_status;
 
-    bool init_backend(uint8_t backend_idx, AP_HAL::UARTDriver *uart, AP_SerialManager::SerialProtocol protocol);
+    bool init_backend(uint8_t backend_idx, AP_HAL::UARTDriver *uart, AP_SerialManager::SerialProtocol protocol) WARN_IF_UNUSED;
     void update_osd_item_settings();
     void loop(void);
     AP_MSP_Telem_Backend* find_protocol(const AP_SerialManager::SerialProtocol protocol) const;

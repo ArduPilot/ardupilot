@@ -210,22 +210,22 @@ private:
 #endif
     void print_settings(const Settings* settings);
 
-    bool send_change();
+    bool send_change() WARN_IF_UNUSED;
     void update_vtx_settings(const Settings& settings);
 
-    bool ignore_crc() const { return AP::vtx().has_option(AP_VideoTX::VideoOptions::VTX_SA_IGNORE_CRC); }
+    bool ignore_crc() const WARN_IF_UNUSED { return AP::vtx().has_option(AP_VideoTX::VideoOptions::VTX_SA_IGNORE_CRC); }
 
     // looping over requests
     void loop();
     // send a frame over the wire
     void send_request(const Frame& requestFrame, uint8_t size);
     // receive a frame response over the wire
-    bool read_response(uint8_t *response_buffer);
+    bool read_response(uint8_t *response_buffer) WARN_IF_UNUSED;
     // parses the response and updates the vtx settings
-    bool parse_frame_response(const uint8_t *buffer);
-    bool parse_response_buffer(const uint8_t *buffer, uint8_t buffer_length);
+    bool parse_frame_response(const uint8_t *buffer) WARN_IF_UNUSED;
+    bool parse_response_buffer(const uint8_t *buffer, uint8_t buffer_length) WARN_IF_UNUSED;
     // get last reading from the fifo queue
-    bool get_readings(AP_VideoTX *vtx_dest);
+    bool get_readings(AP_VideoTX *vtx_dest) WARN_IF_UNUSED;
 
     // command functions
     // request settings

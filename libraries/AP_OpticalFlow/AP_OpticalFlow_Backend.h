@@ -72,7 +72,7 @@ protected:
     };
 
     // returns true if an option is enabled
-    bool option_is_enabled(Option option) const {
+    bool option_is_enabled(Option option) const WARN_IF_UNUSED {
         return (frontend._options & (uint16_t)option) != 0;
     }
 

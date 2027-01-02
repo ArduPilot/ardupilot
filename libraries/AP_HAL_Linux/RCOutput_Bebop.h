@@ -91,7 +91,7 @@ private:
     void _start_prop();
     void _toggle_gpio(uint8_t mask);
     void _set_ref_speed(uint16_t rpm[BEBOP_BLDC_MOTORS_NUM]);
-    bool _get_info(struct bldc_info *info);
+    bool _get_info(struct bldc_info *info) WARN_IF_UNUSED;
     void _stop_prop();
     void _clear_error();
     void _play_sound(uint8_t sound);

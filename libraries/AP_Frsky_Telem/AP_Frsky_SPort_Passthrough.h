@@ -38,20 +38,20 @@ public:
     }
 
     bool init() override;
-    bool init_serial_port() override;
+    bool init_serial_port() override WARN_IF_UNUSED;
 
     // passthrough WFQ scheduler
-    bool is_packet_ready(uint8_t idx, bool queue_empty) override;
+    bool is_packet_ready(uint8_t idx, bool queue_empty) override WARN_IF_UNUSED;
     void process_packet(uint8_t idx) override;
     void adjust_packet_weight(bool queue_empty) override;
     // setup ready for passthrough operation
     void setup_wfq_scheduler(void) override;
 
-    bool get_next_msg_chunk(void) override;
+    bool get_next_msg_chunk(void) override WARN_IF_UNUSED;
 
-    bool get_telem_data(sport_packet_t* packet_array, uint8_t &packet_count, const uint8_t max_size) override;
+    bool get_telem_data(sport_packet_t* packet_array, uint8_t &packet_count, const uint8_t max_size) override WARN_IF_UNUSED;
 #if HAL_WITH_FRSKY_TELEM_BIDIRECTIONAL
-    bool set_telem_data(const uint8_t frame, const uint16_t appid, const uint32_t data) override;
+    bool set_telem_data(const uint8_t frame, const uint16_t appid, const uint32_t data) override WARN_IF_UNUSED;
 #endif //HAL_WITH_FRSKY_TELEM_BIDIRECTIONAL
 
     void queue_text_message(MAV_SEVERITY severity, const char *text) override
@@ -161,14 +161,14 @@ private:
 
     // create an object to handle incoming mavlite messages; a
     // callback method is provided to allow the handler to send responses
-    bool send_message(const AP_Frsky_MAVlite_Message &txmsg);
+    bool send_message(const AP_Frsky_MAVlite_Message &txmsg) WARN_IF_UNUSED;
     AP_Frsky_MAVliteMsgHandler mavlite{FUNCTOR_BIND_MEMBER(&AP_Frsky_SPort_Passthrough::send_message, bool, const AP_Frsky_MAVlite_Message &)};
 #endif
     void set_sensor_id(AP_Int8 idx, uint8_t &sensor);
     void send_sport_frame(uint8_t frame, uint16_t appid, uint32_t data);
 
     // true if we need to respond to the last polling byte
-    bool is_passthrough_byte(const uint8_t byte) const;
+    bool is_passthrough_byte(const uint8_t byte) const WARN_IF_UNUSED;
 
     uint8_t _paramID;
 

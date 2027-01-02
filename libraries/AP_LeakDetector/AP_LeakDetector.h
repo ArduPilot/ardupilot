@@ -25,7 +25,7 @@ public:
     };
 
     // Return current status
-    bool get_status(void) const { return _status; }
+    bool get_status(void) const WARN_IF_UNUSED { return _status; }
 
     // Set status externally, ie via mavlink message from subsystems
     void set_detect(void);

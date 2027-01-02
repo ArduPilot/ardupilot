@@ -38,18 +38,18 @@ public:
     virtual float distance_min_m() const = 0;
 
     // get distance upwards in meters. returns true on success
-    virtual bool get_upward_distance(float &distance) const { return false; }
+    virtual bool get_upward_distance(float &distance) const WARN_IF_UNUSED { return false; }
 
     // handle mavlink messages
     virtual void handle_msg(const mavlink_message_t &msg) {}
 
 #if AP_EXTERNAL_BINDING_ENABLED
     // handle scripting obstacle messages
-    virtual bool set_distance_min_max(float min, float max) { return false; }
+    virtual bool set_distance_min_max(float min, float max) WARN_IF_UNUSED { return false; }
     // this is in body frame
-    virtual bool handle_script_distance_msg(float dist_m, float yaw_deg, float pitch_deg, bool push_to_boundary) { return false; }
-    virtual bool handle_script_3d_msg(const Vector3f &vec_to_obstacle, bool push_to_boundary) { return false; }
-    virtual bool update_virtual_boundary() { return false; }
+    virtual bool handle_script_distance_msg(float dist_m, float yaw_deg, float pitch_deg, bool push_to_boundary) WARN_IF_UNUSED { return false; }
+    virtual bool handle_script_3d_msg(const Vector3f &vec_to_obstacle, bool push_to_boundary) WARN_IF_UNUSED { return false; }
+    virtual bool update_virtual_boundary() WARN_IF_UNUSED { return false; }
 #endif
 
     // return the type of sensor
@@ -68,11 +68,11 @@ protected:
     // yaw is the horizontal body-frame angle (in degrees) to the obstacle (0=directly ahead of the vehicle, 90 is to the right of the vehicle)
     // Also checks if obstacle is near land or out of range
     // angles should be in degrees and in the range of 0 to 360, distance should be in meteres
-    bool ignore_reading(float pitch, float yaw, float distance_m, bool check_for_ign_area = true) const;
-    bool ignore_reading(float yaw, float distance_m, bool check_for_ign_area = true) const { return ignore_reading(0.0f, yaw, distance_m, check_for_ign_area); }
+    bool ignore_reading(float pitch, float yaw, float distance_m, bool check_for_ign_area = true) const WARN_IF_UNUSED;
+    bool ignore_reading(float yaw, float distance_m, bool check_for_ign_area = true) const WARN_IF_UNUSED { return ignore_reading(0.0f, yaw, distance_m, check_for_ign_area); }
 
     // database helpers. All angles are in degrees
-    static bool database_prepare_for_push(Vector3f &current_pos, Matrix3f &body_to_ned);
+    static bool database_prepare_for_push(Vector3f &current_pos, Matrix3f &body_to_ned) WARN_IF_UNUSED;
     // Note: "angle" refers to yaw (in body frame) towards the obstacle
     static void database_push(float angle, float pitch, float distance);
     static void database_push(float angle, float distance) {

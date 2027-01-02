@@ -132,7 +132,7 @@ public:
         return control_mode_reason;
     }
 
-    virtual bool current_mode_requires_mission() const { return false; }
+    virtual bool current_mode_requires_mission() const WARN_IF_UNUSED { return false; }
 
     // perform any notifications required to indicate a mode change
     // failed due to a bad mode number being supplied.  This can
@@ -164,7 +164,7 @@ public:
       thinks we are flying at the moment. Not guaranteed to be
       accurate
     */
-    bool get_likely_flying(void) const {
+    bool get_likely_flying(void) const WARN_IF_UNUSED {
         return likely_flying;
     }
 
@@ -180,75 +180,75 @@ public:
     }
 
     // returns true if the vehicle has crashed
-    virtual bool is_crashed() const;
+    virtual bool is_crashed() const WARN_IF_UNUSED;
 
 #if AP_EXTERNAL_BINDING_ENABLED || AP_EXTERNAL_CONTROL_ENABLED
     // Method to takeoff for use by external control
-    virtual bool start_takeoff(const float alt_m) { return false; }
+    virtual bool start_takeoff(const float alt_m) WARN_IF_UNUSED { return false; }
     // Method to control vehicle position for use by external control
-    virtual bool set_target_location(const Location& target_loc) { return false; }
+    virtual bool set_target_location(const Location& target_loc) WARN_IF_UNUSED { return false; }
     // Get target location for use by external control
-    virtual bool get_target_location(Location& target_loc) { return false; }
+    virtual bool get_target_location(Location& target_loc) WARN_IF_UNUSED { return false; }
 #endif // AP_EXTERNAL_BINDING_ENABLED || AP_EXTERNAL_CONTROL_ENABLED
 #if AP_EXTERNAL_BINDING_ENABLED
     /*
       methods to control vehicle for use by scripting
     */
-    virtual bool set_target_pos_NED(const Vector3f& target_pos_ned_m, bool use_yaw, float yaw_deg, bool use_yaw_rate, float yaw_rate_degs, bool yaw_relative, bool is_terrain_alt) { return false; }
-    virtual bool set_target_posvel_NED(const Vector3f& target_pos_ned_m, const Vector3f& target_vel_ned_ms) { return false; }
-    virtual bool set_target_posvelaccel_NED(const Vector3f& target_pos_ned_m, const Vector3f& target_vel_ned_ms, const Vector3f& target_accel_ned_mss, bool use_yaw, float yaw_deg, bool use_yaw_rate, float yaw_rate_degs, bool yaw_relative) { return false; }
-    virtual bool set_target_velocity_NED(const Vector3f& vel_ned_ms, bool align_yaw_to_target = false) { return false; }
-    virtual bool set_target_velaccel_NED(const Vector3f& target_vel_ned_ms, const Vector3f& target_accel_ned_mss, bool use_yaw, float yaw_deg, bool use_yaw_rate, float yaw_rate_degs, bool yaw_relative) { return false; }
-    virtual bool set_target_angle_and_climbrate(float roll_deg, float pitch_deg, float yaw_deg, float climb_rate_ms, bool use_yaw_rate, float yaw_rate_degs) { return false; }
-    virtual bool set_target_rate_and_throttle(float roll_rate_dps, float pitch_rate_dps, float yaw_rate_dps, float throttle) { return false; }
-    virtual bool set_target_angle_and_rate_and_throttle(float roll_deg, float pitch_deg, float yaw_deg, float roll_rate_degs, float pitch_rate_degs, float yaw_rate_degs, float throttle) { return false; }
+    virtual bool set_target_pos_NED(const Vector3f& target_pos_ned_m, bool use_yaw, float yaw_deg, bool use_yaw_rate, float yaw_rate_degs, bool yaw_relative, bool is_terrain_alt) WARN_IF_UNUSED { return false; }
+    virtual bool set_target_posvel_NED(const Vector3f& target_pos_ned_m, const Vector3f& target_vel_ned_ms) WARN_IF_UNUSED { return false; }
+    virtual bool set_target_posvelaccel_NED(const Vector3f& target_pos_ned_m, const Vector3f& target_vel_ned_ms, const Vector3f& target_accel_ned_mss, bool use_yaw, float yaw_deg, bool use_yaw_rate, float yaw_rate_degs, bool yaw_relative) WARN_IF_UNUSED { return false; }
+    virtual bool set_target_velocity_NED(const Vector3f& vel_ned_ms, bool align_yaw_to_target = false) WARN_IF_UNUSED { return false; }
+    virtual bool set_target_velaccel_NED(const Vector3f& target_vel_ned_ms, const Vector3f& target_accel_ned_mss, bool use_yaw, float yaw_deg, bool use_yaw_rate, float yaw_rate_degs, bool yaw_relative) WARN_IF_UNUSED { return false; }
+    virtual bool set_target_angle_and_climbrate(float roll_deg, float pitch_deg, float yaw_deg, float climb_rate_ms, bool use_yaw_rate, float yaw_rate_degs) WARN_IF_UNUSED { return false; }
+    virtual bool set_target_rate_and_throttle(float roll_rate_dps, float pitch_rate_dps, float yaw_rate_dps, float throttle) WARN_IF_UNUSED { return false; }
+    virtual bool set_target_angle_and_rate_and_throttle(float roll_deg, float pitch_deg, float yaw_deg, float roll_rate_degs, float pitch_rate_degs, float yaw_rate_degs, float throttle) WARN_IF_UNUSED { return false; }
 
     // command throttle percentage and roll, pitch, yaw target
     // rates. For use with scripting controllers
     virtual void set_target_throttle_rate_rpy(float throttle_pct, float roll_rate_dps, float pitch_rate_dps, float yaw_rate_dps) {}
     virtual void set_rudder_offset(float rudder_pct, bool run_yaw_rate_controller) {}
-    virtual bool nav_scripting_enable(uint8_t mode) {return false;}
+    virtual bool nav_scripting_enable(uint8_t mode) WARN_IF_UNUSED {return false;}
 
-    virtual bool update_target_location(const Location &old_loc, const Location &new_loc) { return false; }
+    virtual bool update_target_location(const Location &old_loc, const Location &new_loc) WARN_IF_UNUSED { return false; }
 
     // circle mode controls (only used by scripting with Copter)
-    virtual bool get_circle_radius(float &radius_m) { return false; }
-    virtual bool set_circle_rate(float rate_dps) { return false; }
+    virtual bool get_circle_radius(float &radius_m) WARN_IF_UNUSED { return false; }
+    virtual bool set_circle_rate(float rate_dps) WARN_IF_UNUSED { return false; }
 
     // get or set steering and throttle (-1 to +1) (for use by scripting with Rover)
-    virtual bool set_steering_and_throttle(float steering, float throttle) { return false; }
-    virtual bool get_steering_and_throttle(float& steering, float& throttle) { return false; }
+    virtual bool set_steering_and_throttle(float steering, float throttle) WARN_IF_UNUSED { return false; }
+    virtual bool get_steering_and_throttle(float& steering, float& throttle) WARN_IF_UNUSED { return false; }
 
     // set turn rate in deg/sec and speed in meters/sec (for use by scripting with Rover)
-    virtual bool set_desired_turn_rate_and_speed(float turn_rate_degs, float speed_ms) { return false; }
+    virtual bool set_desired_turn_rate_and_speed(float turn_rate_degs, float speed_ms) WARN_IF_UNUSED { return false; }
 
    // set auto mode speed in meters/sec (for use by scripting with Copter/Rover)
-    virtual bool set_desired_speed(float speed_ms) { return false; }
+    virtual bool set_desired_speed(float speed_ms) WARN_IF_UNUSED { return false; }
 
     // support for NAV_SCRIPT_TIME mission command
-    virtual bool nav_script_time(uint16_t &id, uint8_t &cmd, float &arg1, float &arg2, int16_t &arg3, int16_t &arg4) { return false; }
+    virtual bool nav_script_time(uint16_t &id, uint8_t &cmd, float &arg1, float &arg2, int16_t &arg3, int16_t &arg4) WARN_IF_UNUSED { return false; }
     virtual void nav_script_time_done(uint16_t id) {}
 
     // allow for VTOL velocity matching of a target
-    virtual bool set_velocity_match(const Vector2f &velocity_ne_ms) { return false; }
+    virtual bool set_velocity_match(const Vector2f &velocity_ne_ms) WARN_IF_UNUSED { return false; }
 
     // returns true if the EKF failsafe has triggered
-    virtual bool has_ekf_failsafed() const { return false; }
+    virtual bool has_ekf_failsafed() const WARN_IF_UNUSED { return false; }
 
     // allow for landing descent rate to be overridden by a script, may be -ve to climb
-    virtual bool set_land_descent_rate(float descent_rate_ms) { return false; }
+    virtual bool set_land_descent_rate(float descent_rate_ms) WARN_IF_UNUSED { return false; }
 
     // Allow for scripting to have control over the crosstracking when exiting and resuming missions or guided flight
     // It's up to the Lua script to ensure the provided location makes sense
-    virtual bool set_crosstrack_start(const Location &new_start_location) { return false; }
+    virtual bool set_crosstrack_start(const Location &new_start_location) WARN_IF_UNUSED { return false; }
 
     // Allow scripting to temporarily disable horizontal crosstrack path-following
     // (e.g. to fly a direct current-position-to-target line) without touching
     // prev_WP_loc, which vertical glide-slope calculations also depend on.
     // get_crosstrack_enabled() returns false (not supported) on vehicles that don't
     // override it; enabled is only valid when this returns true.
-    virtual bool set_crosstrack_enabled(bool enabled) { return false; }
-    virtual bool get_crosstrack_enabled(bool &enabled) const { return false; }
+    virtual bool set_crosstrack_enabled(bool enabled) WARN_IF_UNUSED { return false; }
+    virtual bool get_crosstrack_enabled(bool &enabled) const WARN_IF_UNUSED { return false; }
 
     // control outputs enumeration
     enum class ControlOutput {
@@ -265,7 +265,7 @@ public:
 
     // get control output (for use in scripting)
     // returns true on success and control_value is set to a value in the range -1 to +1
-    virtual bool get_control_output(AP_Vehicle::ControlOutput control_output, float &control_value) { return false; }
+    virtual bool get_control_output(AP_Vehicle::ControlOutput control_output, float &control_value) WARN_IF_UNUSED { return false; }
 
     // Register a custom mode with given number and names, return a structure which the script can edit
     struct custom_mode_state {
@@ -276,10 +276,10 @@ public:
 #endif // AP_EXTERNAL_BINDING_ENABLED
 
     // returns true if vehicle is in the process of landing
-    virtual bool is_landing() const { return false; }
+    virtual bool is_landing() const WARN_IF_UNUSED { return false; }
 
     // returns true if vehicle is in the process of taking off
-    virtual bool is_taking_off() const { return false; }
+    virtual bool is_taking_off() const WARN_IF_UNUSED { return false; }
 
     // reboot the vehicle in an orderly manner, doing various cleanups
     // and flashing LEDs as appropriate
@@ -295,31 +295,31 @@ public:
     void poweroff();
 
     // true if a delayed power off has been started
-    bool poweroff_pending() const;
+    bool poweroff_pending() const WARN_IF_UNUSED;
 #endif // AP_POWEROFF_ENABLED
 
     /*
       get the distance to next wp in meters
       return false if failed or n/a
      */
-    virtual bool get_wp_distance_m(float &distance) const { return false; }
+    virtual bool get_wp_distance_m(float &distance) const WARN_IF_UNUSED { return false; }
 
 #if AP_MOUNT_ROI_WPNEXT_OFFSET_ENABLED
     // return the lat/lon/alt etc of waypoint location:
-    virtual bool get_wp_location(Location &loc) const { return false; }
+    virtual bool get_wp_location(Location &loc) const WARN_IF_UNUSED { return false; }
 #endif  // AP_MOUNT_ROI_WPNEXT_OFFSET_ENABLED
 
     /*
       get the current wp bearing in degrees
       return false if failed or n/a
      */
-    virtual bool get_wp_bearing_deg(float &bearing) const { return false; }
+    virtual bool get_wp_bearing_deg(float &bearing) const WARN_IF_UNUSED { return false; }
 
     /*
       get the current wp crosstrack error in meters
       return false if failed or n/a
      */
-    virtual bool get_wp_crosstrack_error_m(float &xtrack_error) const { return false; }
+    virtual bool get_wp_crosstrack_error_m(float &xtrack_error) const WARN_IF_UNUSED { return false; }
 
 #if HAL_WITH_FRSKY_TELEM_BIDIRECTIONAL
     AP_Frsky_Parameters frsky_parameters;
@@ -328,7 +328,7 @@ public:
     /*
       Returns the pan and tilt for use by onvif camera in scripting
      */
-    virtual bool get_pan_tilt_norm(float &pan_norm, float &tilt_norm) const { return false; }
+    virtual bool get_pan_tilt_norm(float &pan_norm, float &tilt_norm) const WARN_IF_UNUSED { return false; }
 
     // Returns roll, pitch, and yaw for OSD Horizon, Plane overrides to correct for VTOL view and fixed wing PTCH_TRIM_DEG
     virtual void get_osd_attitude_rad(float &roll, float &pitch, float &yaw);
@@ -558,7 +558,7 @@ protected:
 #if HAL_WITH_ESC_TELEM
     // code common to multiple vehicles which ensures ESC telemetry is
     // reporting that all motors are performing.
-    bool motors_takeoff_check(float rpm_min, float rpm_max);
+    bool motors_takeoff_check(float rpm_min, float rpm_max) WARN_IF_UNUSED;
     // state for takeoff_check:
     struct {
         uint32_t warning_ms;
@@ -579,7 +579,7 @@ protected:
 #endif
 
     // Check if this mode can be entered from the GCS
-    bool block_GCS_mode_change(uint8_t mode_num, const uint8_t *mode_list, uint8_t mode_list_length) const;
+    bool block_GCS_mode_change(uint8_t mode_num, const uint8_t *mode_list, uint8_t mode_list_length) const WARN_IF_UNUSED;
 
 #if HAL_GCS_ENABLED
     // Return mask of enabled modes, order does not matter, its just for tracking changes

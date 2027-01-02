@@ -53,7 +53,7 @@ public:
     void start() override;
 
     // get a startup banner to output to the GCS
-    bool get_output_banner(char* banner, uint8_t banner_len) override;
+    bool get_output_banner(char* banner, uint8_t banner_len) override WARN_IF_UNUSED;
 
     // get the gyro backend rate in Hz at which the FIFO is being read
     uint16_t get_gyro_backend_rate_hz() const override {
@@ -77,34 +77,34 @@ private:
                               enum Rotation rotation);
 
     /* Initialize sensor*/
-    bool _init();
-    bool _hardware_init();
-    bool _check_whoami();
+    bool _init() WARN_IF_UNUSED;
+    bool _hardware_init() WARN_IF_UNUSED;
+    bool _check_whoami() WARN_IF_UNUSED;
 
     void _set_filter_and_scaling(void);
     void _fifo_reset();
-    bool _has_auxiliary_bus();
+    bool _has_auxiliary_bus() WARN_IF_UNUSED;
 
     /* Read samples from FIFO (FIFO enabled) */
     void _read_fifo();
 
     /* Check if there's data available by either reading DRDY pin or register */
-    bool _data_ready();
+    bool _data_ready() WARN_IF_UNUSED;
 
     /* Poll for new data (non-blocking) */
     void _poll_data();
 
     /* Read and write functions taking the differences between buses into
      * account */
-    bool _block_read(uint16_t reg, uint8_t *buf, uint32_t size);
+    bool _block_read(uint16_t reg, uint8_t *buf, uint32_t size) WARN_IF_UNUSED;
     uint8_t _register_read(uint16_t reg);
     void _register_write(uint16_t reg, uint8_t val, bool checked=false);
-    bool _select_bank(uint8_t bank);
+    bool _select_bank(uint8_t bank) WARN_IF_UNUSED;
 
-    bool _accumulate(uint8_t *samples, uint8_t n_samples);
-    bool _accumulate_sensor_rate_sampling(uint8_t *samples, uint8_t n_samples);
+    bool _accumulate(uint8_t *samples, uint8_t n_samples) WARN_IF_UNUSED;
+    bool _accumulate_sensor_rate_sampling(uint8_t *samples, uint8_t n_samples) WARN_IF_UNUSED;
 
-    bool _check_raw_temp(int16_t t2);
+    bool _check_raw_temp(int16_t t2) WARN_IF_UNUSED;
 
     int16_t _raw_temp;
     

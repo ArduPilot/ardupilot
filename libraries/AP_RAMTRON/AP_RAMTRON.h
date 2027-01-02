@@ -17,7 +17,7 @@ public:
 
     // read from device
     // this will retry RAMTRON_RETRIES times until two successive reads return the same data
-    bool read(uint32_t offset, uint8_t * const buf, uint32_t size);
+    bool read(uint32_t offset, uint8_t * const buf, uint32_t size) WARN_IF_UNUSED;
 
     // write to device
     bool write(uint32_t offset, uint8_t const * const buf, uint32_t size);
@@ -42,9 +42,9 @@ private:
     uint8_t id = UINT8_MAX;
 
     // perform a single device initialisation
-    bool _init(void);
+    bool _init(void) WARN_IF_UNUSED;
     // perform a single device read
-    bool _read(uint32_t offset, uint8_t * const buf, uint32_t size);
+    bool _read(uint32_t offset, uint8_t * const buf, uint32_t size) WARN_IF_UNUSED;
 
     void send_offset(uint8_t cmd, uint32_t offset) const;
 };

@@ -142,13 +142,13 @@ public:
     ~AP_GPS_UBLOX() override;
 
     // Methods
-    bool read() override;
+    bool read() override WARN_IF_UNUSED;
 
     AP_GPS_FixType highest_supported_status(void) override { return AP_GPS_FixType::RTK_FIXED; }
 
-    static bool _detect(struct UBLOX_detect_state &state, uint8_t data);
+    static bool _detect(struct UBLOX_detect_state &state, uint8_t data) WARN_IF_UNUSED;
 
-    bool is_configured(void) const override {
+    bool is_configured(void) const override WARN_IF_UNUSED {
 #if CONFIG_HAL_BOARD != HAL_BOARD_SITL
         if (!gps._auto_config) {
             return true;
@@ -164,7 +164,7 @@ public:
 #endif // CONFIG_HAL_BOARD != HAL_BOARD_SITL
     }
 
-    bool get_error_codes(uint32_t &error_codes) const override {
+    bool get_error_codes(uint32_t &error_codes) const override WARN_IF_UNUSED {
 #if AP_GPS_UBLOX_CFGV2_ENABLED
         if (!_legacy_cfg_supported) {
             return false;
@@ -180,16 +180,16 @@ public:
 #endif
 
     // get the velocity lag, returns true if the driver is confident in the returned value
-    bool get_lag(float &lag_sec) const override;
+    bool get_lag(float &lag_sec) const override WARN_IF_UNUSED;
 
     const char *name() const override { return "u-blox"; }
 
     // support for retrieving RTCMv3 data from a moving baseline base
-    bool get_RTCMV3(const uint8_t *&bytes, uint16_t &len) override;
+    bool get_RTCMV3(const uint8_t *&bytes, uint16_t &len) override WARN_IF_UNUSED;
     void clear_RTCMV3(void) override;
 
     // ublox specific healthy checks
-    bool is_healthy(void) const override;
+    bool is_healthy(void) const override WARN_IF_UNUSED;
     
 private:
     // u-blox UBX protocol essentials
@@ -908,9 +908,9 @@ private:
     uint8_t         _disable_counter;
 
     // Buffer parse & GPS state update
-    bool        _parse_gps();
+    bool        _parse_gps() WARN_IF_UNUSED;
 #if AP_GPS_UBLOX_CFGV2_ENABLED
-    bool        _legacy_config_update(void);
+    bool        _legacy_config_update(void) WARN_IF_UNUSED;
     bool        _legacy_cfg_supported = true;
 #endif
     // used to update fix between status and position packets
@@ -926,12 +926,12 @@ private:
 
     bool        _configure_message_rate(uint8_t msg_class, uint8_t msg_id, uint8_t rate);
     bool        _configure_valset(ConfigKey key, const void *value, uint8_t layers=UBX_VALSET_LAYER_ALL);
-    bool        _configure_list_valset(const config_list *list, uint8_t count, uint8_t layers=UBX_VALSET_LAYER_ALL);
+    bool        _configure_list_valset(const config_list *list, uint8_t count, uint8_t layers=UBX_VALSET_LAYER_ALL) WARN_IF_UNUSED;
     bool        _configure_valget(ConfigKey key);
     void        _configure_rate(void);
     static void _update_checksum(uint8_t *data, uint16_t len, uint8_t &ck_a, uint8_t &ck_b);
     bool        _send_message(uint8_t msg_class, uint8_t msg_id, const void *msg, uint16_t size);
-    bool        _request_message_rate(uint8_t msg_class, uint8_t msg_id);
+    bool        _request_message_rate(uint8_t msg_class, uint8_t msg_id) WARN_IF_UNUSED;
     void        _request_next_config(void);
     void        _request_port(void);
     void        _request_version(void);
@@ -951,7 +951,7 @@ private:
 
 #if GPS_MOVING_BASELINE
     // see if we should use uart2 for moving baseline config
-    bool mb_use_uart2(void) const {
+    bool mb_use_uart2(void) const WARN_IF_UNUSED {
         return option_set(AP_GPS::DriverOptions::UBX_MBUseUart2)?true:false;
     }
 #endif
@@ -961,16 +961,16 @@ private:
 
     // configure a set of config key/value pairs. The unconfig_bit corresponds to
     // a bit in _unconfigured_messages
-    bool _configure_config_set(const config_list *list, uint8_t count, uint32_t unconfig_bit, uint8_t layers=UBX_VALSET_LAYER_ALL);
+    bool _configure_config_set(const config_list *list, uint8_t count, uint32_t unconfig_bit, uint8_t layers=UBX_VALSET_LAYER_ALL) WARN_IF_UNUSED;
 
     // find index in active_config list
     int8_t find_active_config_index(ConfigKey key) const;
 
     // return true if GPS is capable of F9 config
-    bool supports_F9_config(void) const;
+    bool supports_F9_config(void) const WARN_IF_UNUSED;
 
     // is the config key a GNSS key
-    bool is_gnss_key(ConfigKey key) const;
+    bool is_gnss_key(ConfigKey key) const WARN_IF_UNUSED;
 
     // populate config_GNSS for F9P
     uint8_t populate_F9_gnss(void);

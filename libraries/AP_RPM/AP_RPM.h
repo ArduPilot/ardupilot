@@ -98,14 +98,14 @@ public:
         return state[instance].signal_quality;
     }
 
-    bool healthy(uint8_t instance) const;
+    bool healthy(uint8_t instance) const WARN_IF_UNUSED;
 
-    bool enabled(uint8_t instance) const;
+    bool enabled(uint8_t instance) const WARN_IF_UNUSED;
 
     static AP_RPM *get_singleton() { return _singleton; }
 
     // check settings are valid
-    bool arming_checks(size_t buflen, char *buffer) const;
+    bool arming_checks(size_t buflen, char *buffer) const WARN_IF_UNUSED;
 
 #if AP_RPM_STREAM_ENABLED
     // Return the sensor id to use for streaming over DroneCAN, negative number disables

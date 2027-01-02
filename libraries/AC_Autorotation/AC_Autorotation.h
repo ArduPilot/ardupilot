@@ -19,7 +19,7 @@ public:
 
     void init(void);
 
-    bool enabled(void) const { return _param_enable.get() > 0; }
+    bool enabled(void) const WARN_IF_UNUSED { return _param_enable.get() > 0; }
 
     // Init and run entry phase controller
     void init_entry(void);
@@ -33,19 +33,19 @@ public:
     void run_landed(void);
 
     // Arming checks for autorotation, mostly checking for miss-configurations
-    bool arming_checks(size_t buflen, char *buffer) const;
+    bool arming_checks(size_t buflen, char *buffer) const WARN_IF_UNUSED;
 
     // Logging of lower rate autorotation specific variables
     void log_write_autorotation(void) const;
 
     // Returns true if we have met the autorotation-specific reasons to think we have landed
-    bool check_landed(void);
+    bool check_landed(void) WARN_IF_UNUSED;
 
     // Dynamically update time step used in autorotation controllers
     void set_dt(float delta_sec);
 
     // Helper to get measured head speed that has been normalised by head speed set point
-    bool get_norm_head_speed(float& norm_rpm) const;
+    bool get_norm_head_speed(float& norm_rpm) const WARN_IF_UNUSED;
 
     // User Settable Parameters
     static const struct AP_Param::GroupInfo var_info[];

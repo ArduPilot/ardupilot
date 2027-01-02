@@ -50,10 +50,10 @@ private:
     bool init();
     bool _configure();
 
-    bool _reset();
-    bool _setup_mode(uint8_t mode, bool checked = false);
-    bool _check_id();
-    bool _set_sensordrive(uint8_t sensordrive);
+    bool _reset() WARN_IF_UNUSED;
+    bool _setup_mode(uint8_t mode, bool checked = false) WARN_IF_UNUSED;
+    bool _check_id() WARN_IF_UNUSED;
+    bool _set_sensordrive(uint8_t sensordrive) WARN_IF_UNUSED;
     static int32_t combine_axis_bytes(uint8_t hl, uint8_t hm, uint8_t hh);
 
     void _update();

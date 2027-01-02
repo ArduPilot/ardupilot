@@ -388,7 +388,7 @@ public:
     Vector3f rate_bf_targets() const { return _ang_vel_body_rads + _sysid_ang_vel_body_rads; }
 
     // Copy the body-frame rate target (in rad/s) if it has been published since seq
-    bool get_ang_vel_body_rads(Vector3f& ang_vel_body_rads, uint32_t& seq) const;
+    bool get_ang_vel_body_rads(Vector3f& ang_vel_body_rads, uint32_t& seq) const WARN_IF_UNUSED;
 
     // return the angular velocity of the target (setpoint) attitude rad/s
     const Vector3f& get_rate_ef_target_rads() const { return _euler_rate_target_rads; }
@@ -400,7 +400,7 @@ public:
     void bf_feedforward_save(bool enable_or_disable) { _rate_bf_ff_enabled.set_and_save(enable_or_disable); }
 
     // Return body-frame feed forward setting
-    bool get_bf_feedforward() { return _rate_bf_ff_enabled; }
+    bool get_bf_feedforward() WARN_IF_UNUSED { return _rate_bf_ff_enabled; }
 
     // Enable or disable body-frame feed forward
     void accel_limiting(bool enable_or_disable);
@@ -470,7 +470,7 @@ public:
 
     // Returns true if throttle RPY mix is at its minimum value.
     // Used to determine if attitude control should be reduced in favor of vertical thrust.
-    virtual bool is_throttle_mix_min() const { return true; }
+    virtual bool is_throttle_mix_min() const WARN_IF_UNUSED { return true; }
 
     // control rpy throttle mix
     virtual void set_throttle_mix_min() {}
@@ -502,7 +502,7 @@ public:
     virtual void set_inverted_flight(bool inverted) {}
 
     // enable accessor for inverted flight flag on backends that support it
-    virtual bool get_inverted_flight() { return false;}
+    virtual bool get_inverted_flight() WARN_IF_UNUSED { return false;}
 
     // get the slew rate value for roll, pitch and yaw, for oscillation detection in lua scripts
     void get_rpy_srate(float &roll_srate, float &pitch_srate, float &yaw_srate);

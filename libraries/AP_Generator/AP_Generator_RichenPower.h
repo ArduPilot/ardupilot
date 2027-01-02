@@ -34,9 +34,9 @@ public:
     void update(void) override;
 
     // methods to control the generator state:
-    bool stop(void) override;
-    bool idle(void) override;
-    bool run(void) override;
+    bool stop(void) override WARN_IF_UNUSED;
+    bool idle(void) override WARN_IF_UNUSED;
+    bool run(void) override WARN_IF_UNUSED;
 
     // method to send a GENERATOR_STATUS mavlink message
     void send_generator_status(const GCS_MAVLINK &channel) override;
@@ -44,14 +44,14 @@ public:
     // prearm checks to ensure generator is good for arming.  Note
     // that if the generator has never sent us a message then these
     // automatically pass!
-    bool pre_arm_check(char *failmsg, uint8_t failmsg_len) const override;
+    bool pre_arm_check(char *failmsg, uint8_t failmsg_len) const override WARN_IF_UNUSED;
 
     // Update front end with voltage, current, and rpm values
     void update_frontend_readings(void);
 
     // healthy returns true if the generator is not present, or it is
     // present, providing telemetry and not indicating an errors.
-    bool healthy() const override;
+    bool healthy() const override WARN_IF_UNUSED;
 
 private:
 
@@ -179,7 +179,7 @@ private:
 
     // returns true if the generator should be allowed to move into
     // the "run" (high-RPM) state:
-    bool generator_ok_to_run() const;
+    bool generator_ok_to_run() const WARN_IF_UNUSED;
     // returns an amount of synthetic heat required for the generator
     // to move into the "run" state:
     static constexpr float heat_required_for_run();

@@ -151,7 +151,7 @@ protected:
 private:
 
     // get a reading
-    bool get_reading(float &reading_m) override;
+    bool get_reading(float &reading_m) override WARN_IF_UNUSED;
 
     void move_preamble_in_buffer(uint8_t search_start_pos);
 

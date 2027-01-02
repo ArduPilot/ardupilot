@@ -9,6 +9,7 @@
 #pragma once
 
 #include <stdint.h>
+#include <AP_Common/AP_Common.h>
 
 /*
   polynomial fit with X axis type xtype and yaxis type vtype (must be a vector)
@@ -18,7 +19,7 @@ class PolyFit
 {
 public:
     void update(xtype x, vtype y);
-    bool get_polynomial(vtype res[order]) const;
+    bool get_polynomial(vtype res[order]) const WARN_IF_UNUSED;
 
 private:
     xtype mat[order][order];

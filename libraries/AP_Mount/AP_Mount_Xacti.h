@@ -38,37 +38,37 @@ public:
     void update() override;
 
     // return true if healthy
-    bool healthy() const override;
+    bool healthy() const override WARN_IF_UNUSED;
 
     // has_pan_control - returns true if this mount can control its pan (required for multicopters)
-    bool has_pan_control() const override { return yaw_range_valid(); };
+    bool has_pan_control() const override WARN_IF_UNUSED { return yaw_range_valid(); };
 
     //
     // camera controls
     //
 
     // take a picture.  returns true on success
-    bool take_picture() override;
+    bool take_picture() override WARN_IF_UNUSED;
 
     // start or stop video recording
     // set start_recording = true to start record, false to stop recording
-    bool record_video(bool start_recording) override;
+    bool record_video(bool start_recording) override WARN_IF_UNUSED;
 
     // set zoom specified as a rate or percentage
-    bool set_zoom(ZoomType zoom_type, float zoom_value) override;
+    bool set_zoom(ZoomType zoom_type, float zoom_value) override WARN_IF_UNUSED;
 
     // set focus specified as rate, percentage or auto
     // focus in = -1, focus hold = 0, focus out = 1
     SetFocusResult set_focus(FocusType focus_type, float focus_value) override;
 
     // set camera lens as a value from 0 to 5
-    bool set_lens(uint8_t lens) override;
+    bool set_lens(uint8_t lens) override WARN_IF_UNUSED;
 
     // set_camera_source is functionally the same as set_lens except primary and secondary lenses are specified by type
     // primary and secondary sources use the AP_Camera::CameraSource enum cast to uint8_t
-    bool set_camera_source(uint8_t primary_source, uint8_t secondary_source) override;
+    bool set_camera_source(uint8_t primary_source, uint8_t secondary_source) override WARN_IF_UNUSED;
 
-    bool has_camera_information() const override { return true; }
+    bool has_camera_information() const override WARN_IF_UNUSED { return true; }
     // return camera vendor name
     void get_camera_vendor_name(char *buf, uint8_t buflen) const override { strncpy(buf, "Xacti", buflen); }
     // return camera model name
@@ -86,7 +86,7 @@ public:
     void send_camera_settings(mavlink_channel_t chan, uint8_t camera_device_id) const override;
 
     // subscribe to Xacti DroneCAN messages
-    static bool subscribe_msgs(AP_DroneCAN* ap_dronecan);
+    static bool subscribe_msgs(AP_DroneCAN* ap_dronecan) WARN_IF_UNUSED;
 
     // xacti specific message handlers
     static void handle_gimbal_attitude_status(AP_DroneCAN* ap_dronecan, const CanardRxTransfer& transfer, const com_xacti_GimbalAttitudeStatus &msg);
@@ -95,7 +95,7 @@ public:
 protected:
 
     // get attitude as a quaternion.  returns true on success
-    bool get_attitude_quaternion(Quaternion& att_quat) override;
+    bool get_attitude_quaternion(Quaternion& att_quat) override WARN_IF_UNUSED;
 
     // Xacti can send either rates or angles
     uint8_t natively_supported_mount_target_types() const override {
@@ -135,8 +135,8 @@ private:
     FUNCTOR_DECLARE(param_int_cb, bool, AP_DroneCAN*, const uint8_t, const char*, int32_t &);
     FUNCTOR_DECLARE(param_string_cb, bool, AP_DroneCAN*, const uint8_t, const char*, AP_DroneCAN::string &);
     FUNCTOR_DECLARE(param_save_cb, void, AP_DroneCAN*, const uint8_t, bool);
-    bool handle_param_get_set_response_int(AP_DroneCAN* ap_dronecan, const uint8_t node_id, const char* name, int32_t &value);
-    bool handle_param_get_set_response_string(AP_DroneCAN* ap_dronecan, const uint8_t node_id, const char* name, AP_DroneCAN::string &value);
+    bool handle_param_get_set_response_int(AP_DroneCAN* ap_dronecan, const uint8_t node_id, const char* name, int32_t &value) WARN_IF_UNUSED;
+    bool handle_param_get_set_response_string(AP_DroneCAN* ap_dronecan, const uint8_t node_id, const char* name, AP_DroneCAN::string &value) WARN_IF_UNUSED;
     void handle_param_save_response(AP_DroneCAN* ap_dronecan, const uint8_t node_id, bool success);
 
     // param enum.  If enum is updated also update _param_names definition in cpp
@@ -159,12 +159,12 @@ private:
     const char* get_param_name_str(Param param) const;
 
     // helper function to get and set parameters
-    bool set_param_int32(Param param, int32_t param_value);
-    bool set_param_string(Param param, const AP_DroneCAN::string& param_value);
-    bool get_param_string(Param param);
+    bool set_param_int32(Param param, int32_t param_value) WARN_IF_UNUSED;
+    bool set_param_string(Param param, const AP_DroneCAN::string& param_value) WARN_IF_UNUSED;
+    bool get_param_string(Param param) WARN_IF_UNUSED;
 
     // process queue of set parameter items. returns true if set-parameter message was sent
-    bool process_set_param_int32_queue();
+    bool process_set_param_int32_queue() WARN_IF_UNUSED;
 
     // send gimbal control message via DroneCAN
     // mode is 2:angle control or 3:rate control
@@ -174,30 +174,30 @@ private:
 
     // send vehicle attitude to gimbal via DroneCAN.  now_ms is current system time
     // returns true if sent so that we avoid immediately trying to also send other messages
-    bool send_copter_att_status(uint32_t now_ms);
+    bool send_copter_att_status(uint32_t now_ms) WARN_IF_UNUSED;
 
     // update zoom rate controller.  now_ms is current system time
     // returns true if sent so that we avoid immediately trying to also send other messages
-    bool update_zoom_rate_control(uint32_t now_ms);
+    bool update_zoom_rate_control(uint32_t now_ms) WARN_IF_UNUSED;
 
     // request firmware version.  now_ms is current system time
     // returns true if sent so that we avoid immediately trying to also send other messages
-    bool request_firmware_version(uint32_t now_ms);
+    bool request_firmware_version(uint32_t now_ms) WARN_IF_UNUSED;
 
     // request parameters used to determine camera capabilities.  now_ms is current system time
     // returns true if a param get/set was sent so that we avoid sending other messages
-    bool request_capabilities(uint32_t now_ms);
+    bool request_capabilities(uint32_t now_ms) WARN_IF_UNUSED;
 
     // set date and time.  now_ms is current system time
-    bool set_datetime(uint32_t now_ms);
+    bool set_datetime(uint32_t now_ms) WARN_IF_UNUSED;
 
     // request status.  now_ms is current system time
     // returns true if sent so that we avoid immediately trying to also send other messages
-    bool request_status(uint32_t now_ms);
+    bool request_status(uint32_t now_ms) WARN_IF_UNUSED;
 
     // check if safe to send message (if messages sent too often camera will not respond)
     // now_ms is current system time
-    bool is_safe_to_send(uint32_t now_ms) const;
+    bool is_safe_to_send(uint32_t now_ms) const WARN_IF_UNUSED;
 
     // internal variables
     bool _initialised;                              // true once the driver has been initialised

@@ -55,7 +55,7 @@ private:
     void assert_register_values();
 
     void add_fifo(const char *name, uint8_t reg, I2CRegisters::RegMode mode);
-    bool write_to_fifo(uint8_t fifo, uint8_t *value, uint8_t valuelen);
+    bool write_to_fifo(uint8_t fifo, uint8_t *value, uint8_t valuelen) WARN_IF_UNUSED;
 
     int rdwr_fifo(I2C::i2c_rdwr_ioctl_data *&data);
     static const uint8_t fifo_len = 64;

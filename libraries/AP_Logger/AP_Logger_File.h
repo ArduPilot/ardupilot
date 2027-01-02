@@ -37,13 +37,13 @@ public:
 
     // initialisation
     void Init() override;
-    bool CardInserted(void) const override;
+    bool CardInserted(void) const override WARN_IF_UNUSED;
 
     // erase handling
     void EraseAll() override;
 
     /* Write a block of data at current offset */
-    bool _WritePrioritisedBlock(const void *pBuffer, uint16_t size, bool is_critical) override;
+    bool _WritePrioritisedBlock(const void *pBuffer, uint16_t size, bool is_critical) override WARN_IF_UNUSED;
     uint32_t bufferspace_available() override;
 
     // high level interface
@@ -63,15 +63,15 @@ public:
     void periodic_fullrate() override;
 
     // this method is used for mavlink system status and arming checks
-    bool logging_failed() const override;
+    bool logging_failed() const override WARN_IF_UNUSED;
 
-    bool logging_started(void) const override { return _write_fd != -1; }
+    bool logging_started(void) const override WARN_IF_UNUSED { return _write_fd != -1; }
     void io_timer(void) override;
 
 protected:
 
-    bool WritesOK() const override;
-    bool StartNewLogOK() const override;
+    bool WritesOK() const override WARN_IF_UNUSED;
+    bool StartNewLogOK() const override WARN_IF_UNUSED;
     void PrepForArming_start_logging() override;
 
 private:
@@ -92,11 +92,11 @@ private:
     bool _last_write_failed;
 
     uint32_t _io_timer_heartbeat;
-    bool io_thread_alive() const;
+    bool io_thread_alive() const WARN_IF_UNUSED;
     uint8_t io_thread_warning_decimation_counter;
 
     // do we have a recent open error?
-    bool recent_open_error(void) const;
+    bool recent_open_error(void) const WARN_IF_UNUSED;
 
     // possibly time-consuming preparations handling
     void Prep_MinSpace();
@@ -105,10 +105,10 @@ private:
 
     void ensure_log_directory_exists();
 
-    bool file_exists(const char *filename) const;
-    bool log_exists(const uint16_t lognum) const;
+    bool file_exists(const char *filename) const WARN_IF_UNUSED;
+    bool log_exists(const uint16_t lognum) const WARN_IF_UNUSED;
 
-    bool dirent_to_log_num(const dirent *de, uint16_t &log_num) const;
+    bool dirent_to_log_num(const dirent *de, uint16_t &log_num) const WARN_IF_UNUSED;
     bool write_lastlog_file(uint16_t log_num);
 
     // write buffer

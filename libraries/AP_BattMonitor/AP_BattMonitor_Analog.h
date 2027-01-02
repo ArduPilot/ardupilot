@@ -17,10 +17,10 @@ public:
     virtual void read() override;
 
     /// returns true if battery monitor provides consumed energy info
-    virtual bool has_consumed_energy() const override { return has_current(); }
+    virtual bool has_consumed_energy() const override WARN_IF_UNUSED { return has_current(); }
 
     /// returns true if battery monitor provides current info
-    virtual bool has_current() const override;
+    virtual bool has_current() const override WARN_IF_UNUSED;
 
     virtual void init(void) override {}
 

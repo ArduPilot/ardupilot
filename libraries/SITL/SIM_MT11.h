@@ -85,7 +85,7 @@ private:
     uint8_t get_video_stream_count() const override { return 2; }
     bool get_video_stream_information(
         uint8_t stream_id,
-        mavlink_video_stream_information_t &info) const override;
+        mavlink_video_stream_information_t &info) const override WARN_IF_UNUSED;
 
     MT11_RTSPServer *_rtsp_server;
 

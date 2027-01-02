@@ -195,7 +195,7 @@ private:
         uint32_t state3;
         uint32_t signature3;
 #endif
-        bool signature_ok(void) const;
+        bool signature_ok(void) const WARN_IF_UNUSED;
         SectorState get_state() const;
         void set_state(SectorState state);
     };

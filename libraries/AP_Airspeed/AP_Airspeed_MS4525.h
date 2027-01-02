@@ -41,10 +41,10 @@ public:
     bool init() override;
 
     // return the current differential_pressure in Pascal
-    bool get_differential_pressure(float &pressure) override;
+    bool get_differential_pressure(float &pressure) override WARN_IF_UNUSED;
 
     // return the current temperature in degrees C, if available
-    bool get_temperature(float &temperature) override;
+    bool get_temperature(float &temperature) override WARN_IF_UNUSED;
 
 private:
     void _measure();
@@ -64,7 +64,7 @@ private:
     uint32_t _measurement_started_ms;
     AP_HAL::I2CDevice *_dev;
 
-    bool probe(uint8_t bus, uint8_t address);
+    bool probe(uint8_t bus, uint8_t address) WARN_IF_UNUSED;
 };
 
 #endif  // AP_AIRSPEED_MS4525_ENABLED

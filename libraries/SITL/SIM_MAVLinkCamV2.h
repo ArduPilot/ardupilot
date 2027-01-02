@@ -43,7 +43,7 @@ protected:
 
     virtual uint8_t get_video_stream_count() const { return 0; }
     virtual bool get_video_stream_information(
-        uint8_t, mavlink_video_stream_information_t &) const { return false; }
+        uint8_t, mavlink_video_stream_information_t &) const WARN_IF_UNUSED { return false; }
 
     // transport — combined device class wires these to the shared serial link
     virtual void camera_send_mavlink_message(const mavlink_message_t &msg) = 0;
@@ -55,7 +55,7 @@ private:
     void send_camera_information(uint32_t target_sysid, uint8_t target_compid);
     void send_camera_settings();
     void send_camera_capture_status();
-    bool send_video_stream_information(uint8_t stream_id);
+    bool send_video_stream_information(uint8_t stream_id) WARN_IF_UNUSED;
     void send_camera_command_ack(uint32_t target_sysid, uint8_t target_compid,
                                   MAV_CMD cmd, MAV_RESULT result);
 

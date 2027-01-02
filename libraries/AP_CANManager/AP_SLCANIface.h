@@ -45,16 +45,16 @@ class CANIface: public AP_HAL::CANIface
     const char* processCommand(char* cmd);
 
     // pushes received frame into queue, false if failed
-    bool push_Frame(AP_HAL::CANFrame &frame);
+    bool push_Frame(AP_HAL::CANFrame &frame) WARN_IF_UNUSED;
 
     // Methods to handle different types of frames,
     // return true if successfully received frame type
-    bool handle_FrameRTRStd(const char* cmd);
-    bool handle_FrameRTRExt(const char* cmd);
-    bool handle_FrameDataStd(const char* cmd);
-    bool handle_FrameDataExt(const char* cmd, bool canfd);
+    bool handle_FrameRTRStd(const char* cmd) WARN_IF_UNUSED;
+    bool handle_FrameRTRExt(const char* cmd) WARN_IF_UNUSED;
+    bool handle_FrameDataStd(const char* cmd) WARN_IF_UNUSED;
+    bool handle_FrameDataExt(const char* cmd, bool canfd) WARN_IF_UNUSED;
 
-    bool handle_FDFrameDataExt(const char* cmd);
+    bool handle_FDFrameDataExt(const char* cmd) WARN_IF_UNUSED;
 
     // Parsing bytes received on the serial port
     inline void addByte(const uint8_t byte);
@@ -102,7 +102,7 @@ public:
     }
 
     // Initialisation of SLCAN Passthrough method of operation
-    bool init_passthrough(uint8_t i);
+    bool init_passthrough(uint8_t i) WARN_IF_UNUSED;
 
     void set_can_iface(AP_HAL::CANIface* can_iface)
     {
@@ -112,13 +112,13 @@ public:
     void reset_params();
 
     // Overriden methods
-    bool set_event_handle(AP_HAL::BinarySemaphore *sem_handle) override;
+    bool set_event_handle(AP_HAL::BinarySemaphore *sem_handle) override WARN_IF_UNUSED;
     uint32_t getErrorCount() const override;
     void get_stats(ExpandingString &) override;
-    bool is_busoff() const override;
+    bool is_busoff() const override WARN_IF_UNUSED;
     void flush_tx() override;
     void clear_rx() override;
-    bool is_initialized() const override;
+    bool is_initialized() const override WARN_IF_UNUSED;
     bool select(bool &read, bool &write,
                 const AP_HAL::CANFrame* const pending_tx,
                 uint64_t blocking_deadline) override;
@@ -136,7 +136,7 @@ protected:
     bool add_to_rx_queue(const AP_HAL::CANIface::CanRxItem &frm) override {
         return rx_queue_.push(frm);
     }
-    bool is_enabled() const {
+    bool is_enabled() const WARN_IF_UNUSED {
         return (_port != nullptr) && _enabled;
     }
 };

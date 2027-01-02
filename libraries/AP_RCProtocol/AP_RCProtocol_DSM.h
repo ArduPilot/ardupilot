@@ -38,12 +38,12 @@ public:
 private:
     void _process_byte(uint32_t timestamp_ms, uint8_t byte);
     void dsm_decode();
-    bool dsm_decode_channel(uint16_t raw, unsigned shift, unsigned *channel, unsigned *value);
+    bool dsm_decode_channel(uint16_t raw, unsigned shift, unsigned *channel, unsigned *value) WARN_IF_UNUSED;
     void dsm_guess_format(bool reset, const uint8_t dsm_frame[16], unsigned frame_channels);
     bool dsm_parse_byte(uint32_t frame_time_ms, uint8_t b, uint16_t *values,
-                        uint16_t *num_values, uint16_t max_channels);
+                        uint16_t *num_values, uint16_t max_channels) WARN_IF_UNUSED;
     bool dsm_decode(uint32_t frame_time_ms, const uint8_t dsm_frame[16],
-                    uint16_t *values, uint16_t *num_values, uint16_t max_values);
+                    uint16_t *values, uint16_t *num_values, uint16_t max_values) WARN_IF_UNUSED;
 
     /**< Channel resolution, 0=unknown, 10=10 bit, 11=11 bit */
     uint8_t channel_shift;

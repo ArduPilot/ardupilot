@@ -23,13 +23,13 @@ public:
     void update();
 
     // check if the last healthy range finder reading is too old to be considered valid
-    bool data_stale(void);
+    bool data_stale(void) WARN_IF_UNUSED;
 
     // helper to check that rangefinder was last reported as enabled and healthy
-    bool enabled_and_healthy(void) const;
+    bool enabled_and_healthy(void) const WARN_IF_UNUSED;
 
     // get inertially interpolated rangefinder height
-    bool get_rangefinder_height_interpolated_m(float& height_m) const;
+    bool get_rangefinder_height_interpolated_m(float& height_m) const WARN_IF_UNUSED;
 
     bool enabled;                           // not to be confused with rangefinder enabled, this state is to be set by the vehicle.
     bool alt_healthy;                       // true if we can trust the altitude from the rangefinder

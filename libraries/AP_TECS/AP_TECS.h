@@ -142,7 +142,7 @@ public:
     void set_pitch_min(const float pitch_min);
 
     // true if set_pitch_min() was called for the next control cycle
-    bool pitch_min_is_set() const { return _PITCHminf_ext_set; }
+    bool pitch_min_is_set() const WARN_IF_UNUSED { return _PITCHminf_ext_set; }
 
     // set maximum pitch override, in degrees.
     // it is applicable for one control cycle only
@@ -162,7 +162,7 @@ public:
     void offset_altitude(const float alt_offset);
 
     // Return true if airspeed should be used
-    bool use_airspeed() const;
+    bool use_airspeed() const WARN_IF_UNUSED;
 
     // this supports the TECS_* user settable parameters
     static const struct AP_Param::GroupInfo var_info[];
@@ -222,7 +222,7 @@ private:
         DESCENT_SPEEDUP = (1<<1)
     };
 
-    bool option_is_set(const Option option) const {
+    bool option_is_set(const Option option) const WARN_IF_UNUSED {
         return (_options.get() & int32_t(option)) != 0;
     }
 

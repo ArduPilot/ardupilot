@@ -18,7 +18,7 @@ public:
     CLASS_NO_COPY(AP_Camera_SoloGimbal);
 
     // entry point to actually take a picture.  returns true on success
-    bool trigger_pic() override;
+    bool trigger_pic() override WARN_IF_UNUSED;
 
     // momentary switch to change camera between picture and video modes
     void cam_mode_toggle() override;

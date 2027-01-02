@@ -25,10 +25,10 @@ public:
     void set_orientation(enum Rotation orientation, bool is_external, bool fix_orientation, bool always_45_deg);
 
     // running is true if actively calculating offsets, diagonals or offdiagonals
-    bool running();
+    bool running() WARN_IF_UNUSED;
 
     // failed is true if any terminal failure state is hit
-    bool failed();
+    bool failed() WARN_IF_UNUSED;
 
 
     // update the state machine and calculate offsets, diagonals and offdiagonals
@@ -104,7 +104,7 @@ protected:
     Rotation auto_rotation_index(uint8_t n) const;
 
     // return true if this is a right angle rotation
-    bool right_angle_rotation(Rotation r) const;
+    bool right_angle_rotation(Rotation r) const WARN_IF_UNUSED;
 
 private:
 
@@ -156,8 +156,8 @@ private:
     void pull_sample();
 
     // returns true if sample should be added to buffer
-    bool accept_sample(const Vector3f &sample, uint16_t skip_index = UINT16_MAX);
-    bool accept_sample(const CompassSample &sample, uint16_t skip_index = UINT16_MAX);
+    bool accept_sample(const Vector3f &sample, uint16_t skip_index = UINT16_MAX) WARN_IF_UNUSED;
+    bool accept_sample(const CompassSample &sample, uint16_t skip_index = UINT16_MAX) WARN_IF_UNUSED;
 
     // returns specific failure Status if fit is unacceptable, SUCCESS if acceptable
     Status fit_acceptable_status() const;
@@ -169,7 +169,7 @@ private:
     void initialize_fit();
 
     // true if enough samples have been collected and fitting has begun (aka runniong())
-    bool _fitting() const;
+    bool _fitting() const WARN_IF_UNUSED;
 
     // thins out samples between step one and step two
     void thin_samples();
@@ -200,10 +200,10 @@ private:
 
     // calculate compass orientation
     Vector3f calculate_earth_field(CompassSample &sample, enum Rotation r);
-    bool calculate_orientation();
+    bool calculate_orientation() WARN_IF_UNUSED;
 
     // fix radius to compensate for sensor scaling errors
-    bool fix_radius();
+    bool fix_radius() WARN_IF_UNUSED;
 
     // update methods to read write intermediate structures, called inside thread
     inline void update_cal_status();
@@ -211,7 +211,7 @@ private:
     inline void update_cal_settings();
 
     // running method for use in thread
-    bool _running() const;
+    bool _running() const WARN_IF_UNUSED;
 
     uint8_t _compass_idx;                   // index of the compass providing data
     Status _status;                         // current state of calibrator

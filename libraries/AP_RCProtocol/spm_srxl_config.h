@@ -120,7 +120,7 @@ void srxlReceivedChannelData(SrxlChannelData* pChannelData, bool isFailsafe);
 
 // User-provided callback routine to handle reception of a bound data report (either requested or unprompted).
 // Return true if you want this bind information set automatically for all other receivers on all SRXL buses.
-bool srxlOnBind(SrxlFullID device, SrxlBindData info);
+bool srxlOnBind(SrxlFullID device, SrxlBindData info) WARN_IF_UNUSED;
 
 // User-provided callback routine to handle reception of a VTX control packet.
 void srxlOnVtx(SrxlVtxData* pVtxData);

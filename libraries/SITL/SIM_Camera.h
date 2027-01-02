@@ -28,7 +28,7 @@ public:
     uint8_t mode() const { return _mode; }
 
     void set_recording(bool recording) { _recording = recording; }
-    bool recording() const { return _recording; }
+    bool recording() const WARN_IF_UNUSED { return _recording; }
 
 private:
     uint16_t _shot_count {};

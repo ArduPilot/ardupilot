@@ -80,7 +80,7 @@ public:
 
     /// called from AP_Arming; should return false if arming should be
     /// disallowed
-    bool pre_arm_check(char *failure_msg, const uint8_t failure_msg_len) const;
+    bool pre_arm_check(char *failure_msg, const uint8_t failure_msg_len) const WARN_IF_UNUSED;
 
 #if HAL_AP_FETTEC_ESC_BEEP
     /**
@@ -417,7 +417,7 @@ private:
         @param length number of bytes to transmit
         @return false there's no space in the UART for this message
     */
-    bool transmit(const uint8_t* bytes, const uint8_t length);
+    bool transmit(const uint8_t* bytes, const uint8_t length) WARN_IF_UNUSED;
 
     template <typename T>
     bool transmit(const PackedMessage<T> &msg) {
@@ -498,6 +498,6 @@ private:
     void consume_bytes(const uint8_t n);
 
     /// returns true if the first message in the buffer is OK
-    bool buffer_contains_ok(const uint8_t length);
+    bool buffer_contains_ok(const uint8_t length) WARN_IF_UNUSED;
 };
 #endif // AP_FETTEC_ONEWIRE_ENABLED

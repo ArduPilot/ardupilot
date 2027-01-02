@@ -163,7 +163,7 @@ public:
     void input_pos_vel_accel_NE_m(Vector2p& pos_ne_m, Vector2f& vel_ne_ms, const Vector2f& accel_ne_mss, bool limit_output = true);
 
     // Returns true if the NE position controller has run in the last 5 control loop cycles.
-    bool NE_is_active() const;
+    bool NE_is_active() const WARN_IF_UNUSED;
 
     // Disables NE position correction by setting the target position to the current position.
     // Useful to freeze positional control without disrupting velocity control.
@@ -284,7 +284,7 @@ public:
     void D_set_alt_target_with_slew_m(float pos_u_m);
 
     // Returns true if the U-axis controller has run in the last 5 control loop cycles.
-    bool D_is_active() const;
+    bool D_is_active() const WARN_IF_UNUSED;
 
     // Runs the vertical (U-axis) position controller.
     // Computes output acceleration based on position and velocity errors using PID correction.
@@ -459,20 +459,20 @@ public:
     // Sets additional position, velocity, and acceleration offsets in meters (NED frame) for scripting.
     // Offsets are added to the controller’s internal target.
     // Used in LUA
-    bool set_posvelaccel_offset(const Vector3f &pos_offset_NED_m, const Vector3f &vel_offset_NED_ms, const Vector3f &accel_offset_NED_mss);
+    bool set_posvelaccel_offset(const Vector3f &pos_offset_NED_m, const Vector3f &vel_offset_NED_ms, const Vector3f &accel_offset_NED_mss) WARN_IF_UNUSED;
 
     // Retrieves current scripted offsets in meters (NED frame).
     // Used in LUA
 
-    bool get_posvelaccel_offset(Vector3f &pos_offset_NED_m, Vector3f &vel_offset_NED_ms, Vector3f &accel_offset_NED_mss);
+    bool get_posvelaccel_offset(Vector3f &pos_offset_NED_m, Vector3f &vel_offset_NED_ms, Vector3f &accel_offset_NED_mss) WARN_IF_UNUSED;
 
     // Retrieves current target velocity (NED frame, m/s) including any scripted offset.
     // Used in LUA
-    bool get_vel_target(Vector3f &vel_target_NED_ms);
+    bool get_vel_target(Vector3f &vel_target_NED_ms) WARN_IF_UNUSED;
 
     // Retrieves current target acceleration (NED frame, m/s²) including any scripted offset.
     // Used in LUA
-    bool get_accel_target(Vector3f &accel_target_NED_mss);
+    bool get_accel_target(Vector3f &accel_target_NED_mss) WARN_IF_UNUSED;
 #endif
 
     // Sets NE offset targets in meters, m/s, and m/s².
@@ -611,7 +611,7 @@ public:
     float get_estimated_accel_U_mss() const { return -get_estimated_accel_D_mss(); }
 
     // Returns true if the requested forward pitch is limited by the configured tilt constraint.
-    bool get_fwd_pitch_is_limited() const;
+    bool get_fwd_pitch_is_limited() const WARN_IF_UNUSED;
 
     // Sets artificial NE position disturbance in meters.
     void set_disturb_pos_NE_m(const Vector2f& disturb_pos_m) { _disturb_pos_ne_m = disturb_pos_m; }
@@ -788,7 +788,7 @@ protected:
     float       _angle_max_override_rad;
 
     // return true if on a real vehicle or SITL with lock-step scheduling
-    bool has_good_timing(void) const;
+    bool has_good_timing(void) const WARN_IF_UNUSED;
 
 private:
     // Internal log writer for PSCx (North, East, Down tracking).

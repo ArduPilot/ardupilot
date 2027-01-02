@@ -103,10 +103,10 @@ public:
     // these functions should not be used by Copter which holds the armed state in the motors library
     Required arming_required() const;
     virtual bool arm(AP_Arming::Method method, bool do_arming_checks=true);
-    virtual bool arm_force(AP_Arming::Method method) { return arm(method, false); }
+    virtual bool arm_force(AP_Arming::Method method) WARN_IF_UNUSED { return arm(method, false); }
     virtual bool disarm(AP_Arming::Method method, bool do_disarm_checks=true);
-    bool is_armed() const;
-    bool is_armed_and_safety_off() const;
+    bool is_armed() const WARN_IF_UNUSED;
+    bool is_armed_and_safety_off() const WARN_IF_UNUSED;
 
     // Returns the time since boot (in microseconds) that we armed. Returns 0 if disarmed.
     uint64_t arm_time_us() const { return is_armed() ? last_arm_time_us : 0; }
@@ -114,18 +114,18 @@ public:
     // get bitmask of enabled checks
     uint32_t get_enabled_checks() const;
     // return if all checks are enabled, enabling all changes arming logic slightly
-    bool all_checks_enabled() const;
+    bool all_checks_enabled() const WARN_IF_UNUSED;
     // return if all checks are set as skipped, skipping all changes arming logic slightly
-    bool should_skip_all_checks() const { return get_enabled_checks() == 0; }
+    bool should_skip_all_checks() const WARN_IF_UNUSED { return get_enabled_checks() == 0; }
 
     // pre_arm_checks() is virtual so it can be modified in a vehicle specific subclass
     virtual bool pre_arm_checks(bool report);
-    bool get_last_prearm_checks_result() const { return last_prearm_checks_result; }
+    bool get_last_prearm_checks_result() const WARN_IF_UNUSED { return last_prearm_checks_result; }
 
     // some arming checks have side-effects, or require some form of state
     // change to have occurred, and thus should not be done as pre-arm
     // checks.  Those go here:
-    virtual bool arm_checks(AP_Arming::Method method);
+    virtual bool arm_checks(AP_Arming::Method method) WARN_IF_UNUSED;
 
     // get expected magnetic field strength
     uint16_t compass_magfield_expected() const;
@@ -141,7 +141,7 @@ public:
 
 #if AP_ARMING_AUX_AUTH_ENABLED
     // auxiliary authorisation methods
-    bool get_aux_auth_id(uint8_t& auth_id);
+    bool get_aux_auth_id(uint8_t& auth_id) WARN_IF_UNUSED;
     void set_aux_auth_passed(uint8_t auth_id);
     void set_aux_auth_failed(uint8_t auth_id, const char* fail_msg);
     void reset_all_aux_auths();
@@ -163,13 +163,13 @@ public:
         DISABLE_STATUSTEXT_ON_STATE_CHANGE = (1U << 1),
         SKIP_IMU_CONSISTENCY_ICE_RUNNING   = (1U << 2),
     };
-    bool option_enabled(Option option) const {
+    bool option_enabled(Option option) const WARN_IF_UNUSED {
         return (_arming_options & uint32_t(option)) != 0;
     }
 
     void send_arm_disarm_statustext(const char *string) const;
 
-    static bool method_is_GCS(Method method) {
+    static bool method_is_GCS(Method method) WARN_IF_UNUSED {
         return (method == Method::MAVLINK || method == Method::DDS);
     }
 
@@ -195,101 +195,101 @@ protected:
     uint32_t                last_accel_pass_ms;
     uint32_t                last_gyro_pass_ms;
 
-    virtual bool barometer_checks(bool report);
+    virtual bool barometer_checks(bool report) WARN_IF_UNUSED;
 
-    bool airspeed_checks(bool report);
+    bool airspeed_checks(bool report) WARN_IF_UNUSED;
 
-    bool logging_checks(bool report);
+    bool logging_checks(bool report) WARN_IF_UNUSED;
 
 #if AP_INERTIALSENSOR_ENABLED
-    virtual bool ins_checks(bool report);
+    virtual bool ins_checks(bool report) WARN_IF_UNUSED;
 #endif
 
-    bool compass_checks(bool report);
+    bool compass_checks(bool report) WARN_IF_UNUSED;
 
-    virtual bool gps_checks(bool report);
+    virtual bool gps_checks(bool report) WARN_IF_UNUSED;
 
-    bool battery_checks(bool report);
+    bool battery_checks(bool report) WARN_IF_UNUSED;
 
-    bool hardware_safety_check(bool report);
+    bool hardware_safety_check(bool report) WARN_IF_UNUSED;
 
-    virtual bool board_voltage_checks(bool report);
+    virtual bool board_voltage_checks(bool report) WARN_IF_UNUSED;
 
-    virtual bool rc_calibration_checks(bool report);
+    virtual bool rc_calibration_checks(bool report) WARN_IF_UNUSED;
 
-    bool rc_in_calibration_check(bool report);
+    bool rc_in_calibration_check(bool report) WARN_IF_UNUSED;
 
-    bool rc_arm_checks(AP_Arming::Method method);
+    bool rc_arm_checks(AP_Arming::Method method) WARN_IF_UNUSED;
 
-    bool rc_option_checks(bool report);
+    bool rc_option_checks(bool report) WARN_IF_UNUSED;
 
-    bool manual_transmitter_checks(bool report);
+    bool manual_transmitter_checks(bool report) WARN_IF_UNUSED;
 
 #if AP_MISSION_ENABLED
-    virtual bool mission_checks(bool report);
+    virtual bool mission_checks(bool report) WARN_IF_UNUSED;
 #endif  // AP_MISSION_ENABLED
 
-    bool terrain_checks(bool report) const;
+    bool terrain_checks(bool report) const WARN_IF_UNUSED;
 
     // expected to return true if the terrain database is required to have
     // all data loaded
-    virtual bool terrain_database_required() const;
+    virtual bool terrain_database_required() const WARN_IF_UNUSED;
 
-    bool rangefinder_checks(bool report);
+    bool rangefinder_checks(bool report) WARN_IF_UNUSED;
 
-    bool fence_checks(bool report);
+    bool fence_checks(bool report) WARN_IF_UNUSED;
 
 #if HAL_HAVE_IMU_HEATER
-    bool heater_min_temperature_checks(bool report);
+    bool heater_min_temperature_checks(bool report) WARN_IF_UNUSED;
 #endif
 
-    bool camera_checks(bool display_failure);
+    bool camera_checks(bool display_failure) WARN_IF_UNUSED;
 
-    bool osd_checks(bool display_failure) const;
+    bool osd_checks(bool display_failure) const WARN_IF_UNUSED;
 
-    bool mount_checks(bool display_failure) const;
+    bool mount_checks(bool display_failure) const WARN_IF_UNUSED;
 
 #if AP_ARMING_AUX_AUTH_ENABLED
-    bool aux_auth_checks(bool display_failure);
+    bool aux_auth_checks(bool display_failure) WARN_IF_UNUSED;
 #endif
 
-    bool generator_checks(bool report) const;
+    bool generator_checks(bool report) const WARN_IF_UNUSED;
 
-    bool opendroneid_checks(bool display_failure);
+    bool opendroneid_checks(bool display_failure) WARN_IF_UNUSED;
     
-    bool serial_protocol_checks(bool display_failure);
+    bool serial_protocol_checks(bool display_failure) WARN_IF_UNUSED;
     
-    bool estop_checks(bool display_failure);
+    bool estop_checks(bool display_failure) WARN_IF_UNUSED;
 
 #if AP_POWEROFF_ENABLED && AP_VEHICLE_ENABLED
-    bool poweroff_checks(bool display_failure) const;
+    bool poweroff_checks(bool display_failure) const WARN_IF_UNUSED;
 #endif // AP_POWEROFF_ENABLED && AP_VEHICLE_ENABLED
 
 #if AP_ARMING_CRASHDUMP_ACK_ENABLED
-    bool crashdump_checks(bool report);
+    bool crashdump_checks(bool report) WARN_IF_UNUSED;
 #endif
 
-    virtual bool system_checks(bool report);
+    virtual bool system_checks(bool report) WARN_IF_UNUSED;
 
-    bool can_checks(bool report);
+    bool can_checks(bool report) WARN_IF_UNUSED;
 
-    bool fettec_checks(bool display_failure) const;
+    bool fettec_checks(bool display_failure) const WARN_IF_UNUSED;
 
 #if HAL_PROXIMITY_ENABLED
-    virtual bool proximity_checks(bool report) const;
+    virtual bool proximity_checks(bool report) const WARN_IF_UNUSED;
 #endif
 
-    bool servo_checks(bool report) const;
-    bool rc_checks_copter_sub(bool display_failure, const class RC_Channel *channels[4]) const;
+    bool servo_checks(bool report) const WARN_IF_UNUSED;
+    bool rc_checks_copter_sub(bool display_failure, const class RC_Channel *channels[4]) const WARN_IF_UNUSED;
 
-    bool visodom_checks(bool report) const;
-    bool disarm_switch_checks(bool report) const;
+    bool visodom_checks(bool report) const WARN_IF_UNUSED;
+    bool disarm_switch_checks(bool report) const WARN_IF_UNUSED;
 
     // mandatory checks that cannot be bypassed.  This function will only be called if ARMING_SKIPCHK skips all or arming forced
-    virtual bool mandatory_checks(bool report);
+    virtual bool mandatory_checks(bool report) WARN_IF_UNUSED;
 
     // returns true if a particular check is enabled
-    bool check_enabled(const AP_Arming::Check check) const;
+    bool check_enabled(const AP_Arming::Check check) const WARN_IF_UNUSED;
     // handle the case where a check fails
     void check_failed(const AP_Arming::Check check, bool report, const char *fmt, ...) const FMT_PRINTF(4, 5);
     void check_failed(bool report, const char *fmt, ...) const FMT_PRINTF(3, 4);
@@ -302,8 +302,8 @@ private:
     static AP_Arming *_singleton;
 
 #if AP_INERTIALSENSOR_ENABLED
-    bool ins_accels_consistent(const class AP_InertialSensor &ins);
-    bool ins_gyros_consistent(const class AP_InertialSensor &ins);
+    bool ins_accels_consistent(const class AP_InertialSensor &ins) WARN_IF_UNUSED;
+    bool ins_gyros_consistent(const class AP_InertialSensor &ins) WARN_IF_UNUSED;
 #endif
 
     // check if we should keep logging after disarming
@@ -352,7 +352,7 @@ private:
     void update_arm_gpio();
 
 #if !AP_GPS_BLENDED_ENABLED
-    bool blending_auto_switch_checks(bool report);
+    bool blending_auto_switch_checks(bool report) WARN_IF_UNUSED;
 #endif
 
 #if AP_ARMING_CRASHDUMP_ACK_ENABLED

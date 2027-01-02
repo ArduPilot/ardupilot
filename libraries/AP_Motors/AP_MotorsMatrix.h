@@ -37,7 +37,7 @@ public:
     virtual bool        init(uint8_t expected_num_motors);
 
     // Set throttle factor from scripting
-    bool                set_throttle_factor(int8_t motor_num, float throttle_factor);
+    bool                set_throttle_factor(int8_t motor_num, float throttle_factor) WARN_IF_UNUSED;
 #elif AP_MOTORS_FRAME_6DOF_SCRIPTING_ENABLED || AP_MOTORS_FRAME_DYNAMIC_SCRIPTING_MATRIX_ENABLED
     // methods over-ridden by Dynamic-Scripting and Scripting-6DOF
     // which don't call the base-class methods:
@@ -106,7 +106,7 @@ public:
 
     // pull values direct, (examples only)
     float get_thrust_rpyt_out(uint8_t i) const;
-    bool get_factors(uint8_t i, float &roll, float &pitch, float &yaw, float &throttle, uint8_t &testing_order) const;
+    bool get_factors(uint8_t i, float &roll, float &pitch, float &yaw, float &throttle, uint8_t &testing_order) const WARN_IF_UNUSED;
 
 protected:
     // output - sends commands to the motors
@@ -164,13 +164,13 @@ private:
     float boost_ratio(float boost_value, float normal_value) const;
 
     // setup motors matrix
-    bool setup_quad_matrix(motor_frame_type frame_type);
-    bool setup_hexa_matrix(motor_frame_type frame_type);
-    bool setup_octa_matrix(motor_frame_type frame_type);
-    bool setup_deca_matrix(motor_frame_type frame_type);
-    bool setup_dodecahexa_matrix(motor_frame_type frame_type);
-    bool setup_y6_matrix(motor_frame_type frame_type);
-    bool setup_octaquad_matrix(motor_frame_type frame_type);
+    bool setup_quad_matrix(motor_frame_type frame_type) WARN_IF_UNUSED;
+    bool setup_hexa_matrix(motor_frame_type frame_type) WARN_IF_UNUSED;
+    bool setup_octa_matrix(motor_frame_type frame_type) WARN_IF_UNUSED;
+    bool setup_deca_matrix(motor_frame_type frame_type) WARN_IF_UNUSED;
+    bool setup_dodecahexa_matrix(motor_frame_type frame_type) WARN_IF_UNUSED;
+    bool setup_y6_matrix(motor_frame_type frame_type) WARN_IF_UNUSED;
+    bool setup_octaquad_matrix(motor_frame_type frame_type) WARN_IF_UNUSED;
 
     static AP_MotorsMatrix *_singleton;
 };

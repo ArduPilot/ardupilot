@@ -28,7 +28,7 @@ public:
     */
     bool check_and_forward(uint8_t framing_status,
                            class GCS_MAVLINK &link,
-                           const mavlink_message_t &msg);
+                           const mavlink_message_t &msg) WARN_IF_UNUSED;
 
     /*
       send a MAVLink message to all components with this vehicle's system id
@@ -43,13 +43,13 @@ public:
       search for the first vehicle or component in the routing table with given mav_type and retrieve it's sysid, compid and channel
       returns true if a match is found
      */
-    bool find_by_mavtype(uint8_t mavtype, uint32_t &sysid, uint8_t &compid, mavlink_channel_t &channel);
+    bool find_by_mavtype(uint8_t mavtype, uint32_t &sysid, uint8_t &compid, mavlink_channel_t &channel) WARN_IF_UNUSED;
 
     /*
       search for the first vehicle or component in the routing table with given mav_type and component id and retrieve its sysid and channel
       returns true if a match is found
      */
-    bool find_by_mavtype_and_compid(uint8_t mavtype, uint8_t compid, uint32_t &sysid, mavlink_channel_t &channel) const;
+    bool find_by_mavtype_and_compid(uint8_t mavtype, uint8_t compid, uint32_t &sysid, mavlink_channel_t &channel) const WARN_IF_UNUSED;
 
 private:
     // a simple linear routing table. We don't expect to have a lot of

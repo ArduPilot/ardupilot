@@ -23,7 +23,7 @@ public:
     float distance_min_m() const override { return _distance_min; }
 
     // get distance upwards in meters. returns true on success
-    bool get_upward_distance(float &distance) const override;
+    bool get_upward_distance(float &distance) const override WARN_IF_UNUSED;
 
 private:
 

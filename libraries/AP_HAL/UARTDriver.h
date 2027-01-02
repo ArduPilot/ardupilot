@@ -59,8 +59,8 @@ public:
     void end();
     void flush();
 
-    virtual bool is_initialized() = 0;
-    virtual bool tx_pending() = 0;
+    virtual bool is_initialized() WARN_IF_UNUSED = 0;
+    virtual bool tx_pending() WARN_IF_UNUSED = 0;
 
     // lock a port for exclusive use. Use a key of 0 to unlock
     bool lock_port(uint32_t write_key, uint32_t read_key);
@@ -104,7 +104,7 @@ public:
         OPTION_NOSTREAMOVERRIDE_old   = (1U<<12), // moved to GCS_MAVLINK::Option
     };
 
-    bool option_is_set(Option option) const {
+    bool option_is_set(Option option) const WARN_IF_UNUSED {
         return (_last_options & (uint16_t)option) != 0;
     }
 
@@ -119,7 +119,7 @@ public:
     virtual enum flow_control get_flow_control(void) { return FLOW_CONTROL_DISABLE; }
 
     // Return true if flow control is currently enabled
-    bool flow_control_enabled() { return flow_control_enabled(get_flow_control()); }
+    bool flow_control_enabled() WARN_IF_UNUSED { return flow_control_enabled(get_flow_control()); }
 
     /*
       set the parity and stop bits. If the port is locked these are
@@ -143,7 +143,7 @@ public:
       milliseconds. Return true if n bytes are available, false if
       timeout
      */
-    virtual bool wait_timeout(uint16_t n, uint32_t timeout_ms) { return false; }
+    virtual bool wait_timeout(uint16_t n, uint32_t timeout_ms) WARN_IF_UNUSED { return false; }
 
     /*
      * Optional method to control the update of the motors. Derived classes
@@ -173,12 +173,12 @@ public:
     /*
       return true if this UART has DMA enabled on both RX and TX
      */
-    virtual bool is_dma_enabled() const { return false; }
+    virtual bool is_dma_enabled() const WARN_IF_UNUSED { return false; }
 
     /*
       return true if this UART has DMA enabled on RX
      */
-    virtual bool is_rx_dma_enabled() const { return is_dma_enabled(); }
+    virtual bool is_rx_dma_enabled() const WARN_IF_UNUSED { return is_dma_enabled(); }
 
     /*
       return true if this port carries its data over a network
@@ -191,7 +191,7 @@ public:
       itself cares - e.g. a gimbal which is told which of its own
       interfaces to send its replies out of.
      */
-    virtual bool is_network_port() const { return false; }
+    virtual bool is_network_port() const WARN_IF_UNUSED { return false; }
 
 #if HAL_UART_STATS_ENABLED
     // Helper to keep track of data usage since last call
@@ -245,12 +245,12 @@ public:
     /*
       return true if the port is currently locked for writing
      */
-    bool is_write_locked(void) const {
+    bool is_write_locked(void) const WARN_IF_UNUSED {
         return lock_write_key != 0;
     }
 
     // check that the current thread owns the uart making certain operations possible
-    virtual bool is_owned_by_current_thread() const { return true; }
+    virtual bool is_owned_by_current_thread() const WARN_IF_UNUSED { return true; }
 
 protected:
     // key for a locked port
@@ -289,17 +289,17 @@ protected:
     virtual uint32_t _available() = 0;
 
     // discard incoming data on the port
-    virtual bool _discard_input(void) = 0;
+    virtual bool _discard_input(void) WARN_IF_UNUSED = 0;
 
     // backend line setting methods
-    virtual bool _set_options(uint16_t options) { _last_options = options; return options==0; }
+    virtual bool _set_options(uint16_t options) WARN_IF_UNUSED { _last_options = options; return options==0; }
     virtual void _set_flow_control(enum flow_control flow_control_setting) {}
     virtual void _configure_parity(uint8_t v) {}
     // a backend records the stop bits it sets in _stop_bits
     virtual void _set_stop_bits(int n) { _stop_bits = n; }
 
     // Helper to check if flow control is enabled given the passed setting
-    bool flow_control_enabled(enum flow_control flow_control_setting) const;
+    bool flow_control_enabled(enum flow_control flow_control_setting) const WARN_IF_UNUSED;
 
 #if HAL_UART_STATS_ENABLED
     // Getters for cumulative tx and rx counts

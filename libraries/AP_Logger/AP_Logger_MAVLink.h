@@ -29,16 +29,16 @@ public:
 
     // in actual fact, we throw away everything until a client connects.
     // This stops calls to start_new_log from the vehicles
-    bool logging_started() const override { return _initialised; }
+    bool logging_started() const override WARN_IF_UNUSED { return _initialised; }
 
     void stop_logging() override;
 
     /* Write a block of data at current offset */
     bool _WritePrioritisedBlock(const void *pBuffer, uint16_t size,
-                               bool is_critical) override;
+                               bool is_critical) override WARN_IF_UNUSED;
 
     // initialisation
-    bool CardInserted(void) const override { return true; }
+    bool CardInserted(void) const override WARN_IF_UNUSED { return true; }
 
     // erase handling
     void EraseAll() override {}
@@ -59,7 +59,7 @@ public:
 protected:
 
     void push_log_blocks() override;
-    bool WritesOK() const override;
+    bool WritesOK() const override WARN_IF_UNUSED;
 
 private:
 
@@ -69,7 +69,7 @@ private:
         uint32_t last_sent;
         struct dm_block *next;
     };
-    bool send_log_block(struct dm_block &block);
+    bool send_log_block(struct dm_block &block) WARN_IF_UNUSED;
     void handle_ack(const GCS_MAVLINK &link, const mavlink_message_t &msg, uint32_t seqno);
     void handle_retry(uint32_t block_num);
     void do_resends(uint32_t now);
@@ -83,10 +83,10 @@ private:
     };
     typedef struct dm_block_queue dm_block_queue_t ;
     void enqueue_block(dm_block_queue_t &queue, struct dm_block *block);
-    bool queue_has_block(dm_block_queue_t &queue, struct dm_block *block);
+    bool queue_has_block(dm_block_queue_t &queue, struct dm_block *block) WARN_IF_UNUSED;
     struct dm_block *dequeue_seqno(dm_block_queue_t &queue, uint32_t seqno);
-    bool free_seqno_from_queue(uint32_t seqno, dm_block_queue_t &queue);
-    bool send_log_blocks_from_queue(dm_block_queue_t &queue);
+    bool free_seqno_from_queue(uint32_t seqno, dm_block_queue_t &queue) WARN_IF_UNUSED;
+    bool send_log_blocks_from_queue(dm_block_queue_t &queue) WARN_IF_UNUSED;
     uint8_t stack_size(struct dm_block *stack);
     uint8_t queue_size(dm_block_queue_t queue);
     
@@ -114,8 +114,8 @@ private:
     } stats;
 
     // these methods are used for mavlink system status and arming checks
-    bool logging_enabled() const override { return true; }
-    bool logging_failed() const override;
+    bool logging_enabled() const override WARN_IF_UNUSED { return true; }
+    bool logging_failed() const override WARN_IF_UNUSED;
 
     const GCS_MAVLINK *_link;
 

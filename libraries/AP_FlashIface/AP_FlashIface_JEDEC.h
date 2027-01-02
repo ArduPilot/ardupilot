@@ -78,7 +78,7 @@ public:
      * @retval true             if the operation succeeded.
      *
      */
-    bool start_program_page(uint32_t page, const uint8_t *data, uint32_t &delay_us, uint32_t &timeout_us) override;
+    bool start_program_page(uint32_t page, const uint8_t *data, uint32_t &delay_us, uint32_t &timeout_us) override WARN_IF_UNUSED;
 
     /**
      * @details Tries to program as much as possible starting from the offset
@@ -97,7 +97,7 @@ public:
      *
      */
     bool start_program_offset(uint32_t offset, const uint8_t* data, uint32_t size, uint32_t &programming,
-                              uint32_t &delay_us, uint32_t &timeout_us) override;
+                              uint32_t &delay_us, uint32_t &timeout_us) override WARN_IF_UNUSED;
 
     // Erase Methods
 
@@ -112,7 +112,7 @@ public:
      * @retval true             if the operation succeeded.
      *
      */
-    bool start_mass_erase(uint32_t &delay_ms, uint32_t &timeout_ms) override;
+    bool start_mass_erase(uint32_t &delay_ms, uint32_t &timeout_ms) override WARN_IF_UNUSED;
 
     /**
      * @details Gets number bytes that can erased in one go(sector size)
@@ -160,7 +160,7 @@ public:
      * @retval true             if the operation succeeded.
      *
      */
-    bool start_sector_erase(uint32_t sector, uint32_t &delay_ms, uint32_t &timeout_ms) override;
+    bool start_sector_erase(uint32_t sector, uint32_t &delay_ms, uint32_t &timeout_ms) override WARN_IF_UNUSED;
 
     /**
      * @details Tries to erase as much as possible starting from the offset
@@ -180,7 +180,7 @@ public:
      *
      */
     bool start_erase_offset(uint32_t offset, uint32_t size, uint32_t &erasing,
-                            uint32_t &delay_ms, uint32_t &timeout_ms) override;
+                            uint32_t &delay_ms, uint32_t &timeout_ms) override WARN_IF_UNUSED;
 
 
     /**
@@ -192,7 +192,7 @@ public:
      * @retval true             if the operation succeeded.
      *
      */
-    bool verify_sector_erase(uint32_t sector) override;
+    bool verify_sector_erase(uint32_t sector) override WARN_IF_UNUSED;
 
 
     /**
@@ -204,7 +204,7 @@ public:
      * @retval true             if the device is busy.
      *
      */
-    bool is_device_busy() override;
+    bool is_device_busy() override WARN_IF_UNUSED;
 
 
     /**
@@ -216,17 +216,17 @@ public:
      * @retval true             the device has entered XIP mode.
      *
      */
-    bool start_xip_mode(void** addr) override;
+    bool start_xip_mode(void** addr) override WARN_IF_UNUSED;
 
     bool stop_xip_mode() override;
 protected:
     void reset_device();
 
     // Does initial configuration to bring up and setup chip
-    bool detect_device();
+    bool detect_device() WARN_IF_UNUSED;
 
     // Configures device to normal working state, currently 4-4-4 WSPI
-    bool configure_device();
+    bool configure_device() WARN_IF_UNUSED;
 
     // Enables commands that modify flash data or settings
     bool write_enable();
@@ -239,16 +239,16 @@ protected:
 
     // Read modify write register
     bool modify_reg(uint8_t read_ins, uint8_t write_ins,
-                    uint8_t mask, uint8_t va_list);
+                    uint8_t mask, uint8_t va_list) WARN_IF_UNUSED;
 
     // reads a register value of chip using instruction
     bool read_reg(uint8_t read_ins, uint8_t &read_val);
 
     // sends instruction to write a register value in the chip
-    bool write_reg(uint8_t read_ins, uint8_t write_val);
+    bool write_reg(uint8_t read_ins, uint8_t write_val) WARN_IF_UNUSED;
 
     // Sends WSPI command without data
-    bool send_cmd(uint8_t ins);
+    bool send_cmd(uint8_t ins) WARN_IF_UNUSED;
 
     // Is device in wide spi mode
     enum class WSPIMode {

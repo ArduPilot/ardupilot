@@ -15,7 +15,7 @@ public:
 
     void start_bind() override;
 
-    bool active() const {
+    bool active() const WARN_IF_UNUSED {
         return ever_seen_input && AP_HAL::micros() - last_iomcu_us < 400000;
     }
 

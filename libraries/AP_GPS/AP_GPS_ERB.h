@@ -30,15 +30,15 @@ public:
     using AP_GPS_Backend::AP_GPS_Backend;
 
     // Methods
-    bool read() override;
+    bool read() override WARN_IF_UNUSED;
 
     AP_GPS_FixType highest_supported_status(void) override { return AP_GPS_FixType::RTK_FIXED; }
 
 #if HAL_GCS_ENABLED
-    bool supports_mavlink_gps_rtk_message() const override { return true; }
+    bool supports_mavlink_gps_rtk_message() const override WARN_IF_UNUSED { return true; }
 #endif
 
-    static bool _detect(struct ERB_detect_state &state, uint8_t data);
+    static bool _detect(struct ERB_detect_state &state, uint8_t data) WARN_IF_UNUSED;
 
     const char *name() const override { return "ERB"; }
 
@@ -149,7 +149,7 @@ private:
     bool _new_speed:1;
 
     // Buffer parse & GPS state update
-    bool _parse_gps();
+    bool _parse_gps() WARN_IF_UNUSED;
 
     // used to update fix between status and position packets
     AP_GPS_FixType next_fix = AP_GPS_FixType::NONE;

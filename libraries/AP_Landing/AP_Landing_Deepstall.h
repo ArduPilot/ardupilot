@@ -85,27 +85,27 @@ private:
     void verify_abort_landing(const Location &prev_WP_loc, Location &next_WP_loc, bool &throttle_suppressed);
     bool verify_land(const Location &prev_WP_loc, Location &next_WP_loc, const Location &current_loc,
             const float height, const float sink_rate, const float wp_proportion, const uint32_t last_flying_ms,
-            const bool is_armed, const bool is_flying, const bool rangefinder_state_in_range);
+            const bool is_armed, const bool is_flying, const bool rangefinder_state_in_range) WARN_IF_UNUSED;
     void setup_landing_glide_slope(const Location &prev_WP_loc, const Location &next_WP_loc,
             const Location &current_loc, int32_t &target_altitude_offset_cm);
-    bool override_servos(void);
+    bool override_servos(void) WARN_IF_UNUSED;
     bool request_go_around(void);
-    bool get_target_altitude_location(Location &location);
+    bool get_target_altitude_location(Location &location) WARN_IF_UNUSED;
     float get_target_airspeed_ms(void) const;
-    bool is_throttle_suppressed(void) const;
-    bool is_flying_forward(void) const;
-    bool is_on_approach(void) const;
-    bool terminate(void);
+    bool is_throttle_suppressed(void) const WARN_IF_UNUSED;
+    bool is_flying_forward(void) const WARN_IF_UNUSED;
+    bool is_on_approach(void) const WARN_IF_UNUSED;
+    bool terminate(void) WARN_IF_UNUSED;
     void Log(void) const;
 
-    bool send_deepstall_message(mavlink_channel_t chan) const;
+    bool send_deepstall_message(mavlink_channel_t chan) const WARN_IF_UNUSED;
 
     const AP_PIDInfo& get_pid_info(void) const;
 
     //private helpers
     void build_approach_path(bool use_current_heading);
     float predict_travel_distance(const Vector3f wind, const float height, const bool print);
-    bool verify_breakout(const Location &current_loc, const Location &target_loc, const float height_error) const;
+    bool verify_breakout(const Location &current_loc, const Location &target_loc, const float height_error) const WARN_IF_UNUSED;
     float update_steering(void);
 
     #define DEEPSTALL_LOITER_ALT_TOLERANCE 5.0f

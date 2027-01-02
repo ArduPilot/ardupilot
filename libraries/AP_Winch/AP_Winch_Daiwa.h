@@ -38,7 +38,7 @@ public:
     using AP_Winch_Backend::AP_Winch_Backend;
 
     // true if winch is healthy
-    bool healthy() const override;
+    bool healthy() const override WARN_IF_UNUSED;
 
     // initialise the winch
     void init() override;

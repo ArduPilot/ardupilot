@@ -30,10 +30,10 @@ public:
     void set_rangefinder_terrain_U_m(bool use, bool healthy, float terrain_u_m) { _rangefinder_available = use; _rangefinder_healthy = healthy; _rangefinder_terrain_u_m = terrain_u_m;}
 
     // Returns true if rangefinder is enabled and may be used for terrain following.
-    bool rangefinder_used() const { return _rangefinder_use; }
+    bool rangefinder_used() const WARN_IF_UNUSED { return _rangefinder_use; }
 
     // Returns true if rangefinder is enabled and currently healthy.
-    bool rangefinder_used_and_healthy() const { return _rangefinder_use && _rangefinder_healthy; }
+    bool rangefinder_used_and_healthy() const WARN_IF_UNUSED { return _rangefinder_use && _rangefinder_healthy; }
 
     // Returns the expected source of terrain data when using alt-above-terrain commands.
     // Used by systems like ModeRTL to determine which terrain provider is active.
@@ -47,14 +47,14 @@ public:
     // Returns terrain offset in meters above the EKF origin at the current position.
     // Positive values mean terrain lies above the EKF origin altitude.
     // Source may be rangefinder or terrain database depending on availability.
-    bool get_terrain_U_m(float& terrain_u_m);
-    bool get_terrain_D_m(float& terrain_d_m);
+    bool get_terrain_U_m(float& terrain_u_m) WARN_IF_UNUSED;
+    bool get_terrain_D_m(float& terrain_d_m) WARN_IF_UNUSED;
 
     // Converts _origin_ned_m.z between the terrain-relative and origin-relative altitude frames
     // and re-seeds the position controller's terrain offset to match.  Call only when the new
     // leg's frame differs from the current one.
     // Returns false if terrain data is required but unavailable.
-    bool convert_origin_to_alt_frame(bool is_terrain_alt);
+    bool convert_origin_to_alt_frame(bool is_terrain_alt) WARN_IF_UNUSED;
 
     // Returns the terrain following altitude margin in meters.
     // Vehicle will stop if distance from target altitude exceeds this margin.
@@ -63,7 +63,7 @@ public:
     // Converts a Location to a NED position vector in meters from the EKF origin.
     // Sets `is_terrain_alt` to true if the resulting Z position is relative to terrain.
     // Returns false if terrain data is unavailable or conversion fails.
-    bool get_vector_NED_m(const Location &loc, Vector3p &pos_from_origin_ned_m, bool &is_terrain_alt);
+    bool get_vector_NED_m(const Location &loc, Vector3p &pos_from_origin_ned_m, bool &is_terrain_alt) WARN_IF_UNUSED;
 
     ///
     /// waypoint controller
@@ -89,7 +89,7 @@ public:
     void set_resume() { _paused = false; }
 
     // Returns true if waypoint navigation is currently paused via set_pause().
-    bool paused() { return _paused; }
+    bool paused() WARN_IF_UNUSED { return _paused; }
 
     // Sets the climb speed for waypoint navigation in m/s.
     // Updates the vertical controller with the new ascent rate limit.
@@ -161,29 +161,29 @@ public:
 
     // Returns true if origin.z and destination.z are specified as altitudes above terrain.
     // Returns false if altitudes are relative to the EKF origin.
-    bool origin_and_destination_are_terrain_alt() const { return _is_terrain_alt; }
+    bool origin_and_destination_are_terrain_alt() const WARN_IF_UNUSED { return _is_terrain_alt; }
 
     // Sets the current waypoint destination using a Location object.
     // Converts global coordinates to NED position and sets destination.
     // arc_rad specifies the signed arc angle in radians for an ARC_WAYPOINT segment (0 for straight path)
     // Returns false if conversion fails (e.g. missing terrain data).
-    bool set_wp_destination_loc(const Location& destination, float arc_rad = 0.0);
+    bool set_wp_destination_loc(const Location& destination, float arc_rad = 0.0) WARN_IF_UNUSED;
 
     // Sets the next waypoint destination using a Location object.
     // Converts global coordinates to NED position and preloads the trajectory.
     // arc_rad specifies the signed arc angle in radians for an ARC_WAYPOINT segment (0 for straight path)
     // Returns false if conversion fails or terrain data is unavailable.
-    bool set_wp_destination_next_loc(const Location& destination, float arc_rad = 0.0);
+    bool set_wp_destination_next_loc(const Location& destination, float arc_rad = 0.0) WARN_IF_UNUSED;
 
     // Gets the current waypoint destination as a Location object.
     // Altitude frame will be ABOVE_TERRAIN or ABOVE_ORIGIN depending on path configuration.
     // Returns false if origin is not set or coordinate conversion fails.
-    bool get_wp_destination_loc(Location& destination) const;
+    bool get_wp_destination_loc(Location& destination) const WARN_IF_UNUSED;
 
     // Returns the waypoint destination adjusted for object avoidance.
     // In the base class this is identical to get_wp_destination_loc().
     // Used to unify the AC_WPNav and AC_WPNav_OA interfaces.
-    virtual bool get_oa_wp_destination(Location& destination) const { return get_wp_destination_loc(destination); }
+    virtual bool get_oa_wp_destination(Location& destination) const WARN_IF_UNUSED { return get_wp_destination_loc(destination); }
 
     // Sets waypoint destination using NEU position vector in centimeters from EKF origin.
     // See set_wp_destination_NED_m() for full details.
@@ -213,7 +213,7 @@ public:
     // Not virtual: AC_WPNav_OA holds its avoidance state inactive for the whole orbit in
     // update_wpnav() instead of overriding here, which lets the linker drop this and the
     // S-curve arc builder behind it from vehicles that never fly an orbit.
-    bool set_circle_destination_NED_m(const Vector2f& center_ne_m, float turns_signed, float dest_d_m, bool is_terrain_alt);
+    bool set_circle_destination_NED_m(const Vector2f& center_ne_m, float turns_signed, float dest_d_m, bool is_terrain_alt) WARN_IF_UNUSED;
 
     // Returns the angle swept around the current circular-orbit leg so far, in radians.
     // Unsigned and unwrapped, so it grows past 2*pi on a multi-turn orbit.
@@ -253,11 +253,11 @@ public:
 
     // Returns true if the vehicle has reached the waypoint destination.
     // A waypoint is considered reached when the vehicle comes within the defined radius threshold.
-    virtual bool reached_wp_destination() const { return _flags.reached_destination; }
+    virtual bool reached_wp_destination() const WARN_IF_UNUSED { return _flags.reached_destination; }
 
     // Returns true if the vehicle's horizontal (NE) distance to the waypoint is less than the waypoint radius.
     // Uses the waypoint radius in meters for comparison.
-    bool reached_wp_destination_NE() const {
+    bool reached_wp_destination_NE() const WARN_IF_UNUSED {
         return get_wp_distance_to_destination_m() < _wp_radius_m;
     }
 
@@ -275,7 +275,7 @@ public:
 
     // Returns true if update_wpnav() has been called within the last 200 ms.
     // Used to check if waypoint navigation is currently active.
-    bool is_active() const;
+    bool is_active() const WARN_IF_UNUSED;
 
     // Forces a stop at the next waypoint instead of continuing to the subsequent one.
     // Used by Dijkstra’s object avoidance when the future path is obstructed.
@@ -290,24 +290,24 @@ public:
     // Sets the current spline waypoint using global coordinates.
     // Converts `destination` and `next_destination` to NED position vectors and sets up a spline between them.
     // Returns false if conversion from location to vector fails.
-    bool set_spline_destination_loc(const Location& destination, const Location& next_destination, bool next_is_spline);
+    bool set_spline_destination_loc(const Location& destination, const Location& next_destination, bool next_is_spline) WARN_IF_UNUSED;
 
     // Sets the next spline segment using global coordinates.
     // Converts the next and next-next destinations to NED position vectors and initializes the spline transition.
     // Returns false if any conversion from location to vector fails.
-    bool set_spline_destination_next_loc(const Location& next_destination, const Location& next_next_destination, bool next_next_is_spline);
+    bool set_spline_destination_next_loc(const Location& next_destination, const Location& next_next_destination, bool next_next_is_spline) WARN_IF_UNUSED;
 
     // Sets the current spline waypoint using NED position vectors in meters.
     // Initializes a spline path from `destination_ned_m` to `next_destination_ned_m`, respecting terrain altitude framing.
     // Both waypoints must use the same altitude frame (either above terrain or above origin).
     // Returns false if terrain altitude cannot be determined when required.
-    bool set_spline_destination_NED_m(const Vector3p& destination_ned_m, bool is_terrain_alt, const Vector3p& next_destination_ned_m, bool next_terrain_alt, bool next_is_spline);
+    bool set_spline_destination_NED_m(const Vector3p& destination_ned_m, bool is_terrain_alt, const Vector3p& next_destination_ned_m, bool next_terrain_alt, bool next_is_spline) WARN_IF_UNUSED;
 
     // Sets the next spline segment using NED position vectors in meters.
     // Creates a spline path from the current destination to `next_destination_ned_m`, and prepares transition toward `next_next_destination_ned_m`.
     // All waypoints must use the same altitude frame (above terrain or origin).
     // Returns false if terrain data is missing and required.
-    bool set_spline_destination_next_NED_m(const Vector3p& next_destination_ned_m, bool next_is_terrain_alt, const Vector3p& next_next_destination_ned_m, bool next_next_is_terrain_alt, bool next_next_is_spline);
+    bool set_spline_destination_next_NED_m(const Vector3p& next_destination_ned_m, bool next_is_terrain_alt, const Vector3p& next_next_destination_ned_m, bool next_next_is_terrain_alt, bool next_next_is_spline) WARN_IF_UNUSED;
 
     ///
     /// shared methods
@@ -344,7 +344,7 @@ public:
     // Advances the target location along the current path segment.
     // Updates target position, velocity, and acceleration based on jerk-limited profile (or spline).
     // Returns true if the update succeeded (e.g., terrain data was available).
-    bool advance_wp_target_along_track(float dt);
+    bool advance_wp_target_along_track(float dt) WARN_IF_UNUSED;
 
     // Updates the current and next path segment to reflect new speed and acceleration limits.
     // Should be called after modifying NE/U controller limits or vehicle configuration.

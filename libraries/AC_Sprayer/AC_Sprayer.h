@@ -45,10 +45,10 @@ public:
     void run(bool true_false);
 
     /// running - returns true if spraying is currently permitted
-    bool running() const { return _flags.running; }
+    bool running() const WARN_IF_UNUSED { return _flags.running; }
 
     /// spraying - returns true if spraying is actually happening
-    bool spraying() const { return _flags.spraying; }
+    bool spraying() const WARN_IF_UNUSED { return _flags.spraying; }
 
     /// test_pump - set to true to turn on pump as if travelling at 1m/s as a test
     void test_pump(bool true_false) { _flags.testing = true_false; }

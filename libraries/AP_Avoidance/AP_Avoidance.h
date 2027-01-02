@@ -146,10 +146,10 @@ public:
                                 ) const;
 
     // utility functions for classifying ADSB emmitter_type values
-    static bool is_adsb_aircraft(uint8_t emitter_type);
-    static bool is_adsb_uav(uint8_t emitter_type);
+    static bool is_adsb_aircraft(uint8_t emitter_type) WARN_IF_UNUSED;
+    static bool is_adsb_uav(uint8_t emitter_type) WARN_IF_UNUSED;
     // ADS-B surface (ground) vehicle categories - deliberately not avoided by an airborne vehicle
-    static bool is_ground_vehicle(uint8_t emitter_type);
+    static bool is_ground_vehicle(uint8_t emitter_type) WARN_IF_UNUSED;
     // true if this is a crewed-aircraft or UAV contact whose own altitude and groundspeed say
     // "parked/taxiing", regardless of what category it broadcasts as - real crewed aircraft
     // near a runway keep reporting an airborne emitter type even stationary on the ground, so
@@ -159,7 +159,7 @@ public:
     // single-closest-obstacle search and mask a real one. Never true for a fixed-hazard type
     // like POINT_OBSTACLE: those are always stationary at ground level by design, and are
     // meant to be avoided regardless of reported speed.
-    bool is_parked(const Obstacle &obstacle) const;
+    bool is_parked(const Obstacle &obstacle) const WARN_IF_UNUSED;
 
     // True if this contact's reported position (lat/lng/alt together) has not changed at
     // all for AVD_LOC_STALE_S, whether or not messages are still arriving - a live
@@ -170,7 +170,7 @@ public:
     // embedded timestamp. Nothing about a stale contact can be trusted, so it is excluded
     // from avoidance entirely, the same way is_parked() is - not folded into is_parked()
     // itself since the two are independent reasons to distrust a contact, not a package deal.
-    bool is_location_stale(const Obstacle &obstacle) const;
+    bool is_location_stale(const Obstacle &obstacle) const WARN_IF_UNUSED;
 #endif // AP_OA_SCRIPTING_ENABLED
 
     // for holding parameters
@@ -207,10 +207,10 @@ protected:
     MAV_COLLISION_ACTION mav_avoidance_action() { return _latest_action; }
 
     // get target destination that best gets vehicle away from the nearest obstacle
-    bool get_destination_perpendicular(const AP_Avoidance::Obstacle *obstacle, Vector3f &newdest_neu, const float wp_speed_xy, const float wp_speed_z, const uint8_t _minimum_avoid_height);
+    bool get_destination_perpendicular(const AP_Avoidance::Obstacle *obstacle, Vector3f &newdest_neu, const float wp_speed_xy, const float wp_speed_z, const uint8_t _minimum_avoid_height) WARN_IF_UNUSED;
 
     // get unit vector away from the nearest obstacle
-    bool get_vector_perpendicular(const AP_Avoidance::Obstacle *obstacle, Vector3f &vec_neu_unit) const;
+    bool get_vector_perpendicular(const AP_Avoidance::Obstacle *obstacle, Vector3f &vec_neu_unit) const WARN_IF_UNUSED;
 
     // helper functions to calculate destination to get us away from obstacle
     // Note: v1 is NED
@@ -229,7 +229,7 @@ private:
     static constexpr uint8_t _low_velocity_threshold = 1; // meters/second
 
     // check to see if we are initialised (and possibly do initialisation)
-    bool check_startup();
+    bool check_startup() WARN_IF_UNUSED;
 
     // initialize _obstacle_list
     void init();
@@ -250,7 +250,7 @@ private:
 
     // returns true if the obstacle should be considered more of a
     // threat than the current most serious threat
-    bool obstacle_is_more_serious_threat(const AP_Avoidance::Obstacle &obstacle) const;
+    bool obstacle_is_more_serious_threat(const AP_Avoidance::Obstacle &obstacle) const WARN_IF_UNUSED;
 
     // internal variables
     AP_Avoidance::Obstacle *_obstacles;

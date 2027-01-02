@@ -39,10 +39,10 @@ public:
     CLASS_NO_COPY(AP_Winch);
 
     // indicate whether this module is enabled
-    bool enabled() const;
+    bool enabled() const WARN_IF_UNUSED;
 
     // true if winch is healthy
-    bool healthy() const;
+    bool healthy() const WARN_IF_UNUSED;
 
     // initialise the winch
     void init();
@@ -71,7 +71,7 @@ public:
 #endif
 
     // returns true if pre arm checks have passed
-    bool pre_arm_check(char *failmsg, uint8_t failmsg_len) const;
+    bool pre_arm_check(char *failmsg, uint8_t failmsg_len) const WARN_IF_UNUSED;
 
     static AP_Winch *get_singleton();
 

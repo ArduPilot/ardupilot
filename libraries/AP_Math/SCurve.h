@@ -76,7 +76,7 @@ public:
     // returns false (and leaves the path unchanged) if the path has already started or is zero length
     bool set_limits(float speed_xy, float speed_up, float speed_down,
                     float accel_xy, float accel_z, float accel_c,
-                    float snap_maximum, float jerk_maximum);
+                    float snap_maximum, float jerk_maximum) WARN_IF_UNUSED;
 
     // set the maximum vehicle speed at the origin
     // returns the expected speed at the origin which will always be equal or lower than speed

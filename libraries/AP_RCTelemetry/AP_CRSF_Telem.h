@@ -193,7 +193,7 @@ public:
         uint16_t length;
         const char* data;
         // true if the script packed this parameter as a COMMAND
-        bool is_command() const { return length > 0 && data[0] == ParameterType::COMMAND; }
+        bool is_command() const WARN_IF_UNUSED { return length > 0 && data[0] == ParameterType::COMMAND; }
     };
 
     // each menu contains a number of parameters and has a name
@@ -214,9 +214,9 @@ public:
         ~ScriptedMenu();
         ScriptedParameter* find_parameter(uint8_t param_num);
         ScriptedMenu* find_menu(uint8_t param_num);
-        bool remove_menu(uint8_t param_num);
+        bool remove_menu(uint8_t param_num) WARN_IF_UNUSED;
         // true once another child would not fit in this menu's folder entry
-        bool folder_full() const;
+        bool folder_full() const WARN_IF_UNUSED;
 
         void dump_structure(uint8_t indent);
         ScriptedMenu() {}
@@ -253,8 +253,8 @@ public:
     HAL_Semaphore& get_semaphore() { return scr_sem; }
 
     void clear_menus();
-    bool process_scripted_param_write(ParameterSettingsWriteFrame* write, uint8_t length);
-    bool process_scripted_param_read(ParameterSettingsReadFrame* read);
+    bool process_scripted_param_write(ParameterSettingsWriteFrame* write, uint8_t length) WARN_IF_UNUSED;
+    bool process_scripted_param_read(ParameterSettingsReadFrame* read) WARN_IF_UNUSED;
     void dump_menu_structure();
 
     // public API called from lua
@@ -268,9 +268,9 @@ public:
     // pop a menu event from the inbound queue and add to the outbound queue for processing via lua
     void pop_menu_event();
     // send a new response from the first item in the outbound queueu
-    bool send_write_response(uint8_t length, const char* data);
+    bool send_write_response(uint8_t length, const char* data) WARN_IF_UNUSED;
     // send a generic response from the first item in the outbound queue
-    bool send_response();
+    bool send_response() WARN_IF_UNUSED;
 #endif
 
     // Frame to hold passthrough telemetry
@@ -335,17 +335,17 @@ public:
     const char* get_protocol_string() const { return AP::crsf()->get_protocol_string(_crsf_version.protocol); }
 
     // is the current protocol ELRS?
-    bool is_elrs() const { return _crsf_version.protocol == AP_RCProtocol_CRSF::ProtocolType::PROTOCOL_ELRS; }
+    bool is_elrs() const WARN_IF_UNUSED { return _crsf_version.protocol == AP_RCProtocol_CRSF::ProtocolType::PROTOCOL_ELRS; }
     // is the current protocol Tracer?
-    bool is_tracer() const { return _crsf_version.protocol == AP_RCProtocol_CRSF::ProtocolType::PROTOCOL_TRACER; }
+    bool is_tracer() const WARN_IF_UNUSED { return _crsf_version.protocol == AP_RCProtocol_CRSF::ProtocolType::PROTOCOL_TRACER; }
 
     // Process a frame from the CRSF protocol decoder
-    static bool process_frame(AP_RCProtocol_CRSF::FrameType frame_type, void* data, uint8_t length);
+    static bool process_frame(AP_RCProtocol_CRSF::FrameType frame_type, void* data, uint8_t length) WARN_IF_UNUSED;
     // get next telemetry data for external consumers of SPort data
-    static bool get_telem_data(AP_RCProtocol_CRSF::Frame* frame, bool is_tx_active);
+    static bool get_telem_data(AP_RCProtocol_CRSF::Frame* frame, bool is_tx_active) WARN_IF_UNUSED;
     // start bind request
     void start_bind() { _bind_request_pending = true; }
-    bool bind_in_progress() { return _bind_request_pending;}
+    bool bind_in_progress() WARN_IF_UNUSED { return _bind_request_pending;}
 
 private:
 
@@ -368,7 +368,7 @@ private:
     };
 
     // passthrough WFQ scheduler
-    bool is_packet_ready(uint8_t idx, bool queue_empty) override;
+    bool is_packet_ready(uint8_t idx, bool queue_empty) override WARN_IF_UNUSED;
     void process_packet(uint8_t idx) override;
     void adjust_packet_weight(bool queue_empty) override;
     void setup_custom_telemetry();
@@ -392,9 +392,9 @@ private:
     // the folder the OSD parameters are listed from, the Parameters folder or the root
     uint8_t osd_param_folder() const;
 #if AP_CRSF_SCRIPTING_ENABLED
-    bool calc_scripted_parameter();
+    bool calc_scripted_parameter() WARN_IF_UNUSED;
     // true once every id a scripted field can have has been given out
-    bool scripted_ids_exhausted() const { return next_scripted_id > MAX_SCRIPTED_ID; }
+    bool scripted_ids_exhausted() const WARN_IF_UNUSED { return next_scripted_id > MAX_SCRIPTED_ID; }
     // id given to the next scripted menu or parameter
     uint8_t next_scripted_id = SCRIPTED_MENU_START_ID;
 #endif
@@ -406,11 +406,11 @@ private:
     void get_single_packet_passthrough_telem_data();
     void get_multi_packet_passthrough_telem_data(uint8_t size = PASSTHROUGH_MULTI_PACKET_FRAME_MAX_SIZE);
     void calc_status_text();
-    bool process_rf_mode_changes();
+    bool process_rf_mode_changes() WARN_IF_UNUSED;
     uint8_t get_custom_telem_frame_id() const;
     AP_RCProtocol_CRSF::RFMode get_rf_mode() const;
     uint16_t get_telemetry_rate() const;
-    bool is_high_speed_telemetry(const AP_RCProtocol_CRSF::RFMode rf_mode) const;
+    bool is_high_speed_telemetry(const AP_RCProtocol_CRSF::RFMode rf_mode) const WARN_IF_UNUSED;
 
     void process_vtx_frame(VTXFrame* vtx);
     void process_vtx_telem_frame(VTXTelemetryFrame* vtx);
@@ -426,13 +426,13 @@ private:
     // setup the scheduler for parameters download
     void enter_scheduler_params_mode();
     void exit_scheduler_params_mode();
-    bool should_enter_scheduler_params_mode() const;
+    bool should_enter_scheduler_params_mode() const WARN_IF_UNUSED;
     void disable_tx_entries();
     void enable_tx_entries();
 
     // get next telemetry data for external consumers
-    bool _get_telem_data(AP_RCProtocol_CRSF::Frame* data, bool is_tx_active);
-    bool _process_frame(AP_RCProtocol_CRSF::FrameType frame_type, void* data, uint8_t length);
+    bool _get_telem_data(AP_RCProtocol_CRSF::Frame* data, bool is_tx_active) WARN_IF_UNUSED;
+    bool _process_frame(AP_RCProtocol_CRSF::FrameType frame_type, void* data, uint8_t length) WARN_IF_UNUSED;
 
     TelemetryPayload _telem;
     uint8_t _telem_size;

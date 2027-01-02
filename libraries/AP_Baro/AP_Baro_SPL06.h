@@ -31,7 +31,7 @@ public:
 
 private:
 
-    bool _init(void);
+    bool _init(void) WARN_IF_UNUSED;
     void _timer(void);
     void _update_temperature(int32_t);
     void _update_pressure(int32_t);

@@ -62,20 +62,20 @@ public:
     virtual void init() = 0;
 
     // returns true if communicating with the motor
-    virtual bool healthy() = 0;
+    virtual bool healthy() WARN_IF_UNUSED = 0;
 
     // clear motor errors
     virtual void clear_motor_error() = 0;
 
     // get latest battery status info.  returns true on success and populates arguments
     virtual bool get_batt_info(float &voltage, float &current_amps, float &temp_C, uint8_t &pct_remaining) const WARN_IF_UNUSED = 0;
-    virtual bool get_batt_capacity_Ah(uint16_t &amp_hours) const = 0;
+    virtual bool get_batt_capacity_Ah(uint16_t &amp_hours) const WARN_IF_UNUSED = 0;
 
    protected:
 
     // parameter helper functions
     AP_Torqeedo::ConnectionType get_type() const { return (AP_Torqeedo::ConnectionType)_params.type.get(); }
-    bool option_enabled(AP_Torqeedo::options opt) const { return (_params.options & (uint16_t)opt) != 0; }
+    bool option_enabled(AP_Torqeedo::options opt) const WARN_IF_UNUSED { return (_params.options & (uint16_t)opt) != 0; }
 
     AP_Torqeedo_Params &_params;    // parameters for this backend
     uint8_t _instance;              // this instance's number

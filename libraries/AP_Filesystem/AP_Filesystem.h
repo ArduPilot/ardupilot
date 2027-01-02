@@ -126,7 +126,7 @@ public:
         uint32_t mtime;
         uint32_t atime;
         uint32_t ctime;
-        bool is_directory(void) const {
+        bool is_directory(void) const WARN_IF_UNUSED {
             return (mode & S_IFMT) == S_IFDIR;
         }
     } stat_t;
@@ -163,13 +163,13 @@ public:
     // is the full size of buf, including the space required for the
     // null terminator, so up to buflen-1 characters are returned.  cr
     // or lf terminates the line and is consumed but not returned.
-    bool fgets(char *buf, uint8_t buflen, int fd);
+    bool fgets(char *buf, uint8_t buflen, int fd) WARN_IF_UNUSED;
 
     // run crc32 over file with given name, returns true if successful
     bool crc32(const char *fname, uint32_t& checksum) WARN_IF_UNUSED;
 
     // format filesystem.  This is async, monitor get_format_status for progress
-    bool format(void);
+    bool format(void) WARN_IF_UNUSED;
 
     // retrieve status of format process:
     AP_Filesystem_Backend::FormatStatus get_format_status() const;
@@ -215,7 +215,7 @@ private:
         CLASS_NO_COPY(ResolvedPath);
 
         // false (with errno set) if an alias path could not be built; the caller must fail
-        bool valid(void) const { return _path != nullptr; }
+        bool valid(void) const WARN_IF_UNUSED { return _path != nullptr; }
 
         const Backend &backend(void) const { return *_backend; }
         const char *path(void) const { return _path; }

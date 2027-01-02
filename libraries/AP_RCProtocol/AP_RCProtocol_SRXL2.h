@@ -49,7 +49,7 @@ private:
 
     void _process_byte(uint32_t timestamp_us, uint8_t byte);
     void _bootstrap(uint8_t device_id);
-    bool is_bootstrapped() const { return _device_id != 0; }
+    bool is_bootstrapped() const WARN_IF_UNUSED { return _device_id != 0; }
 
     uint8_t _buffer[SRXL2_FRAMELEN_MAX];       /* buffer for raw srxl frame data in correct order --> buffer[0]=byte0  buffer[1]=byte1  */
     uint8_t _buflen;                          /* length in number of bytes of received srxl dataframe in buffer  */

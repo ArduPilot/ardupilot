@@ -51,7 +51,7 @@ public:
     Vector3f get_motor_angular_factors(int motor_number);
 
     // returns true if motor is enabled
-    bool motor_is_enabled(int motor_number);
+    bool motor_is_enabled(int motor_number) WARN_IF_UNUSED;
 
     bool set_reversed(int motor_number, bool reversed);
 

@@ -31,7 +31,7 @@ protected:
 
     // it is essential that anyone relying on the base-class update to
     // implement this:
-    virtual bool get_reading(float &reading_m) = 0;
+    virtual bool get_reading(float &reading_m) WARN_IF_UNUSED = 0;
 
     // returns 0-100 or -1. This virtual method is for
     // serial drivers and is a companion to the previous method get_reading().

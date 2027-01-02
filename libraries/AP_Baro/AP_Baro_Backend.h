@@ -16,7 +16,7 @@ public:
 
     //  Check that the baro valid by using a mean filter.
     // If the value further that filter_range from mean value, it is rejected.
-    bool pressure_ok(float press);
+    bool pressure_ok(float press) WARN_IF_UNUSED;
     uint32_t get_error_count() const { return _error_count; }
 
 #if AP_BARO_MSP_ENABLED

@@ -55,7 +55,7 @@ public:
 
     // copy the backend specific symbol set to the OSD lookup table
     virtual void init_symbol_set(uint8_t *symbols, const uint8_t size);
-    virtual bool is_compatible_with_backend_type(AP_OSD::osd_types type) const = 0;
+    virtual bool is_compatible_with_backend_type(AP_OSD::osd_types type) const WARN_IF_UNUSED = 0;
     virtual AP_OSD::osd_types get_backend_type() const = 0;
 
     // called by the OSD thread once
@@ -66,7 +66,7 @@ public:
 
 #if OSD_ENABLED && AP_EXTERNAL_BINDING_ENABLED
     // passthrough OSD functions for use by scripting
-    bool display_disabled() const { return _osd.display_disabled(); }
+    bool display_disabled() const WARN_IF_UNUSED { return _osd.display_disabled(); }
     uint8_t get_screen() const { return _osd.get_screen(); }
     void draw_screen() { _osd.draw_screen(); }
 
@@ -89,7 +89,7 @@ protected:
     }
 
     //check option
-    bool check_option(uint32_t option) const
+    bool check_option(uint32_t option) const WARN_IF_UNUSED
     {
         return (_osd.options & option) != 0;
     }

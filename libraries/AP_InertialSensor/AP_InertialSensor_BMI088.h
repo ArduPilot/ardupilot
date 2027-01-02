@@ -45,8 +45,8 @@ private:
     /*
      initialise hardware layer
      */
-    bool accel_init();
-    bool gyro_init();
+    bool accel_init() WARN_IF_UNUSED;
+    bool gyro_init() WARN_IF_UNUSED;
 
     /*
       initialise driver
@@ -67,12 +67,12 @@ private:
     /*
       write to an accelerometer register with retries
      */
-    bool write_accel_register(uint8_t reg, uint8_t v);
+    bool write_accel_register(uint8_t reg, uint8_t v) WARN_IF_UNUSED;
 
     /*
       configure accel registers
      */
-    bool setup_accel_config(void);
+    bool setup_accel_config(void) WARN_IF_UNUSED;
 
     AP_HAL::OwnPtr<AP_HAL::Device> dev_accel;
     AP_HAL::Device::PeriodicHandle accel_periodic_handle;

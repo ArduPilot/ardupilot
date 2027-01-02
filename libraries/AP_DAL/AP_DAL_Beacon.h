@@ -14,7 +14,7 @@ public:
         return _RBCH.count;
     }
 
-    bool get_origin(Location &loc) const {
+    bool get_origin(Location &loc) const WARN_IF_UNUSED {
         loc.zero();
         loc.lat = _RBCH.origin_lat;
         loc.lng = _RBCH.origin_lng;
@@ -23,12 +23,12 @@ public:
     }
 
     // return beacon enabled
-    bool enabled(void) const {
+    bool enabled(void) const WARN_IF_UNUSED {
         return _RBCH.enabled;
     }
 
     // return beacon health
-    bool beacon_healthy(uint8_t i) const {
+    bool beacon_healthy(uint8_t i) const WARN_IF_UNUSED {
         return _RBCI[i].healthy;
     }
 
@@ -48,7 +48,7 @@ public:
     }
 
     // return vehicle position in NED from position estimate system's origin in meters
-    bool get_vehicle_position_ned(Vector3f& pos, float& accuracy_estimate) const {
+    bool get_vehicle_position_ned(Vector3f& pos, float& accuracy_estimate) const WARN_IF_UNUSED {
         pos = _RBCH.vehicle_position_ned;
         accuracy_estimate = _RBCH.accuracy_estimate;
         return _RBCH.get_vehicle_position_ned_returncode;

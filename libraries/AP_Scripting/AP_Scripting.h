@@ -61,14 +61,14 @@ public:
 
     void update();
 
-    bool enabled(void) const { return _enable != 0; };
-    bool should_run(void) const { return enabled() && !_stop; }
+    bool enabled(void) const WARN_IF_UNUSED { return _enable != 0; };
+    bool should_run(void) const WARN_IF_UNUSED { return enabled() && !_stop; }
 
 #if HAL_MAVLINK_BINDINGS_ENABLED
     void handle_message(const mavlink_message_t &msg, const mavlink_channel_t chan);
 
     // Check if command ID is blocked
-    bool is_handling_command(uint16_t cmd_id);
+    bool is_handling_command(uint16_t cmd_id) WARN_IF_UNUSED;
 #endif
 
     static AP_Scripting * get_singleton(void) { return _singleton; }
@@ -81,7 +81,7 @@ public:
 
     void handle_mission_command(const class AP_Mission::Mission_Command& cmd);
 
-    bool arming_checks(size_t buflen, char *buffer) const;
+    bool arming_checks(size_t buflen, char *buffer) const WARN_IF_UNUSED;
     
     void restart_all(void);
     void stop(void) { _stop = true; }
@@ -196,7 +196,7 @@ private:
 
     AP_Enum<ThreadPriority> _thd_priority;
 
-    bool option_is_set(DebugOption option) const {
+    bool option_is_set(DebugOption option) const WARN_IF_UNUSED {
         return (_debug_options & uint8_t(option)) != 0;
     }
 

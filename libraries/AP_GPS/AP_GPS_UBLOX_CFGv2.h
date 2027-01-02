@@ -103,13 +103,13 @@ public:
         }
 
         // get value by key
-        bool get(ConfigKey key, uint64_t &value) const;
+        bool get(ConfigKey key, uint64_t &value) const WARN_IF_UNUSED;
 
         // set value by key
-        bool set(ConfigKey key, uint64_t value);
+        bool set(ConfigKey key, uint64_t value) WARN_IF_UNUSED;
 
         // get key at byte offset, returns next offset or 0 if end
-        bool get_key_at_offset(uint16_t &offset, ConfigKey &key) const;
+        bool get_key_at_offset(uint16_t &offset, ConfigKey &key) const WARN_IF_UNUSED;
 
         // Push raw value for a key (length is inferred from key's size bits)
         bool push(const ConfigKey key, const uint64_t value);
@@ -168,7 +168,7 @@ public:
     void process_valget_byte(uint8_t byte);
     // called when VALGET response is fully received or timed out
     void process_valget_complete(bool success);
-    bool valget_active() const { return _valget_in_progress; }
+    bool valget_active() const WARN_IF_UNUSED { return _valget_in_progress; }
 
     // handle ACK/NACK for CFG-VALSET/VALDEL messages
     void handle_cfg_ack(uint8_t msg_id);
@@ -183,7 +183,7 @@ public:
     }
 private:
     bool using_legacy_config() const;
-    bool skip_cfgv2() const;
+    bool skip_cfgv2() const WARN_IF_UNUSED;
 
     // List of All signals supported by u-blox
     // Used for identifying supported signals and configuring them
@@ -202,7 +202,7 @@ private:
 
     uint32_t _last_request_time;
 
-    bool _identify_module();
+    bool _identify_module() WARN_IF_UNUSED;
     Module module;
 
     // bit masks of supported and enabled constellations and signals
@@ -236,15 +236,15 @@ private:
     // Signal names aligned with UBLOX_SIGNALS indices
     static const char* const SIGNAL_NAMES[];
     bool _request_common_cfg();
-    bool set_common_cfg();
-    bool is_common_cfg_needed();
+    bool set_common_cfg() WARN_IF_UNUSED;
+    bool is_common_cfg_needed() WARN_IF_UNUSED;
 
     // Common config packed buffer management
     bool _init_common_cfg_list(bool check_only = false, uint32_t key_to_check = 0);
     // push entries from a static const config_list array into _common_cfg
-    bool _push_cfg_array(const ubx_config_list *entries, uint16_t count, uint16_t &item_index);
+    bool _push_cfg_array(const ubx_config_list *entries, uint16_t count, uint16_t &item_index) WARN_IF_UNUSED;
     // check if a key exists in a static const config_list array
-    static bool _key_in_array(const ubx_config_list *entries, uint16_t count, uint32_t key);
+    static bool _key_in_array(const ubx_config_list *entries, uint16_t count, uint32_t key) WARN_IF_UNUSED;
     bool fetch_all_config();
 
     bool _valget_in_progress;
@@ -280,7 +280,7 @@ private:
     bool _request_cfg_group(ConfigKey group, ConfigLayer layer);
     // send a CFG-VALSET made of repeated [key:uint32][value:N] pairs in 'bytes'
     // streams without allocating a new combined buffer
-    bool _send_valset_bytes(const uint8_t *bytes, uint16_t size, ConfigLayer layers);
+    bool _send_valset_bytes(const uint8_t *bytes, uint16_t size, ConfigLayer layers) WARN_IF_UNUSED;
 
     bool _send_reset(uint16_t navBbrMask, uint8_t resetMode);
 

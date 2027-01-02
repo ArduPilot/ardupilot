@@ -79,7 +79,7 @@ protected:
     float run_rate_control(float desired_rate_degs, float scaler, bool disable_integrator, bool ground_mode);
 
     // Return true if the airspeed should be considered as under speed
-    virtual bool is_underspeed() const = 0;
+    virtual bool is_underspeed() const WARN_IF_UNUSED = 0;
 
     // Return the airspeed in m/s
     float get_airspeed() const;
@@ -91,10 +91,10 @@ protected:
     virtual float get_measured_rate_rads() const = 0;
 
     // Return true if input shaping should be used
-    bool should_apply_input_shaping() const;
+    bool should_apply_input_shaping() const WARN_IF_UNUSED;
 
     // Return true if rate limits should be applied
-    virtual bool should_apply_rate_limits() const = 0;
+    virtual bool should_apply_rate_limits() const WARN_IF_UNUSED = 0;
 
     // Apply positive and negative rate limits to passed in value
     float rate_limit_degs(float rate_degs) const;

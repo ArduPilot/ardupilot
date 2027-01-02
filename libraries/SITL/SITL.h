@@ -224,7 +224,7 @@ public:
     // the caller has a compass priority index, which is not a
     // simulated-sensor index once COMPASS_PRIO*_ID reorders things;
     // take the device id so the two cannot be confused
-    bool get_mag_offsets_for_devid(uint32_t devid, Vector3f &offsets) const;
+    bool get_mag_offsets_for_devid(uint32_t devid, Vector3f &offsets) const WARN_IF_UNUSED;
 
     AP_Float sonar_glitch;// probability between 0-1 that any given sonar sample will read as max distance
     AP_Float sonar_noise; // in metres
@@ -705,7 +705,7 @@ public:
       used by scripting to control simulated aircraft position
      */
     bool set_pose(uint8_t instance, const Location &loc, const Quaternion &quat,
-                  const Vector3f &velocity_ef, const Vector3f &gyro_rads);
+                  const Vector3f &velocity_ef, const Vector3f &gyro_rads) WARN_IF_UNUSED;
 };
 
 } // namespace SITL

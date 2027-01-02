@@ -148,15 +148,15 @@ public:
 
     // MAVLink identity, with legacy numbered selectors accepted on input.
     uint8_t get_device_id(uint8_t instance) const;
-    bool get_instance_from_device_id(float device_id, uint8_t &instance) const;
+    bool get_instance_from_device_id(float device_id, uint8_t &instance) const WARN_IF_UNUSED;
 
     // get_mount_type - returns the type of mount
     Type get_mount_type() const { return get_mount_type(_primary); }
     Type get_mount_type(uint8_t instance) const;
 
     // has_pan_control - returns true if the mount has yaw control (required for copters)
-    bool has_pan_control() const { return has_pan_control(_primary); }
-    bool has_pan_control(uint8_t instance) const;
+    bool has_pan_control() const WARN_IF_UNUSED { return has_pan_control(_primary); }
+    bool has_pan_control(uint8_t instance) const WARN_IF_UNUSED;
 
     // get_mode - returns current mode of mount (i.e. Retracted, Neutral, RC_Targeting, GPS Point)
     using Mode = AP_Mount_Params::Mode;
@@ -247,7 +247,7 @@ public:
 
 #if AP_MOUNT_POI_TO_LATLONALT_ENABLED
     // get poi information.  Returns true on success and fills in gimbal attitude, location and poi location
-    bool get_poi(uint8_t instance, Quaternion &quat, Location &loc, Location &poi_loc) const;
+    bool get_poi(uint8_t instance, Quaternion &quat, Location &loc, Location &poi_loc) const WARN_IF_UNUSED;
 #endif
 
     // get attitude as a quaternion.  returns true on success.
@@ -257,7 +257,7 @@ public:
 
     // get mount's current attitude in euler angles in degrees.  yaw angle is in body-frame
     // returns true on success
-    bool get_attitude_euler(uint8_t instance, float& roll_deg, float& pitch_deg, float& yaw_bf_deg);
+    bool get_attitude_euler(uint8_t instance, float& roll_deg, float& pitch_deg, float& yaw_bf_deg) WARN_IF_UNUSED;
 
     // run pre-arm check.  returns false on failure and fills in failure_msg
     // any failure_msg returned will not include a prefix
@@ -265,13 +265,13 @@ public:
 
 #if AP_EXTERNAL_BINDING_ENABLED
     // get target rate in deg/sec. returns true on success
-    bool get_rate_target(uint8_t instance, float& roll_degs, float& pitch_degs, float& yaw_degs, bool& yaw_is_earth_frame);
+    bool get_rate_target(uint8_t instance, float& roll_degs, float& pitch_degs, float& yaw_degs, bool& yaw_is_earth_frame) WARN_IF_UNUSED;
 
     // get target angle in deg. returns true on success
-    bool get_angle_target(uint8_t instance, float& roll_deg, float& pitch_deg, float& yaw_deg, bool& yaw_is_earth_frame);
+    bool get_angle_target(uint8_t instance, float& roll_deg, float& pitch_deg, float& yaw_deg, bool& yaw_is_earth_frame) WARN_IF_UNUSED;
 
     // get mount target location. returns true on success
-    bool get_location_target(uint8_t instance, Location& target_loc);
+    bool get_location_target(uint8_t instance, Location& target_loc) WARN_IF_UNUSED;
 #endif
 
     // accessors for scripting backends and logging
@@ -295,14 +295,14 @@ public:
     //
 
     // take a picture
-    bool take_picture(uint8_t instance);
+    bool take_picture(uint8_t instance) WARN_IF_UNUSED;
 
     // start or stop video recording
     // set start_recording = true to start record, false to stop recording
-    bool record_video(uint8_t instance, bool start_recording);
+    bool record_video(uint8_t instance, bool start_recording) WARN_IF_UNUSED;
 
     // set zoom specified as a rate or percentage
-    bool set_zoom(uint8_t instance, ZoomType zoom_type, float zoom_value);
+    bool set_zoom(uint8_t instance, ZoomType zoom_type, float zoom_value) WARN_IF_UNUSED;
 
     // set focus specified as rate, percentage or auto
     // focus in = -1, focus hold = 0, focus out = 1
@@ -311,15 +311,15 @@ public:
     // set tracking to none, point or rectangle (see TrackingType enum)
     // if POINT only p1 is used, if RECTANGLE then p1 is top-left, p2 is bottom-right
     // p1,p2 are in range 0 to 1.  0 is left or top, 1 is right or bottom
-    bool set_tracking(uint8_t instance, TrackingType tracking_type, const Vector2f& p1, const Vector2f& p2);
+    bool set_tracking(uint8_t instance, TrackingType tracking_type, const Vector2f& p1, const Vector2f& p2) WARN_IF_UNUSED;
 
     // set camera lens as a value from 0 to 5
-    bool set_lens(uint8_t instance, uint8_t lens);
+    bool set_lens(uint8_t instance, uint8_t lens) WARN_IF_UNUSED;
 
 #if HAL_MOUNT_SET_CAMERA_SOURCE_ENABLED
     // set_camera_source is functionally the same as set_lens except primary and secondary lenses are specified by type
     // primary and secondary sources use the AP_Camera::CameraSource enum cast to uint8_t
-    bool set_camera_source(uint8_t instance, uint8_t primary_source, uint8_t secondary_source);
+    bool set_camera_source(uint8_t instance, uint8_t primary_source, uint8_t secondary_source) WARN_IF_UNUSED;
 #endif
 
     // send camera information message to GCS
@@ -338,14 +338,14 @@ public:
 
     // change camera settings not normally used by autopilot
     // setting values from AP_Camera::Setting enum
-    bool change_setting(uint8_t instance, CameraSetting setting, float value);
+    bool change_setting(uint8_t instance, CameraSetting setting, float value) WARN_IF_UNUSED;
 
     //
     // rangefinder
     //
 
     // get rangefinder distance.  Returns true on success
-    bool get_rangefinder_distance(uint8_t instance, float& distance_m) const;
+    bool get_rangefinder_distance(uint8_t instance, float& distance_m) const WARN_IF_UNUSED;
 
     // enable/disable rangefinder.  Returns true on success
     bool set_rangefinder_enable(uint8_t instance, bool enable);

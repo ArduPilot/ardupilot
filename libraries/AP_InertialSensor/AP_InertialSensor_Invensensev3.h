@@ -29,7 +29,7 @@ public:
 
     void start() override;
     // get a startup banner to output to the GCS
-    bool get_output_banner(char* banner, uint8_t banner_len) override;
+    bool get_output_banner(char* banner, uint8_t banner_len) override WARN_IF_UNUSED;
 
     enum class Invensensev3_Type : uint8_t {
         ICM40609 = 0, // No HiRes
@@ -55,8 +55,8 @@ private:
                                    enum Rotation rotation);
 
     /* Initialize sensor*/
-    bool hardware_init();
-    bool check_whoami();
+    bool hardware_init() WARN_IF_UNUSED;
+    bool check_whoami() WARN_IF_UNUSED;
 
     void set_filter_and_scaling(void);
     void set_filter_and_scaling_icm42670(void);
@@ -67,7 +67,7 @@ private:
     /* Read samples from FIFO */
     void read_fifo();
 
-    bool block_read(uint8_t reg, uint8_t *buf, uint32_t size);
+    bool block_read(uint8_t reg, uint8_t *buf, uint32_t size) WARN_IF_UNUSED;
     uint8_t register_read(uint8_t reg);
     void register_write(uint8_t reg, uint8_t val, bool checked=false);
 
@@ -81,8 +81,8 @@ private:
     uint8_t register_read_bank_icm456xy(uint16_t bank_addr, uint16_t reg);
     void register_write_bank_icm456xy(uint16_t bank_addr, uint16_t reg, uint8_t val);
 
-    bool accumulate_samples(const struct FIFOData *data, uint8_t n_samples);
-    bool accumulate_highres_samples(const struct FIFODataHighRes *data, uint8_t n_samples);
+    bool accumulate_samples(const struct FIFOData *data, uint8_t n_samples) WARN_IF_UNUSED;
+    bool accumulate_highres_samples(const struct FIFODataHighRes *data, uint8_t n_samples) WARN_IF_UNUSED;
 
     // get the gyro backend rate in Hz at which the FIFO is being read
     uint16_t get_gyro_backend_rate_hz() const override {

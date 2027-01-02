@@ -47,7 +47,7 @@ public:
     const Vector3p& get_center_NED_m() const { return _center_ned_m; }
 
     // Returns true if the circle center altitude is relative to terrain height.
-    bool center_is_terrain_alt() const { return _is_terrain_alt; }
+    bool center_is_terrain_alt() const WARN_IF_UNUSED { return _is_terrain_alt; }
 
     // Returns the circle radius in centimeters.
     // See get_radius_m() for full details.
@@ -115,7 +115,7 @@ public:
 
     // Returns true if the circle controller's update() function has run recently.
     // Used by vehicle code to determine if yaw and position outputs are valid.
-    bool is_active() const;
+    bool is_active() const WARN_IF_UNUSED;
 
     // Returns the closest point on the circle to the vehicle's current position in centimeters.
     // See get_closest_point_on_circle_NED_m() for full details.
@@ -138,15 +138,15 @@ public:
 
     // Returns true if pilot stick control of circle radius and rate is enabled.
     // See pilot_control_enabled() for flag logic.
-    bool pilot_control_enabled() const { return (_options.get() & CircleOptions::MANUAL_CONTROL) != 0; }
+    bool pilot_control_enabled() const WARN_IF_UNUSED { return (_options.get() & CircleOptions::MANUAL_CONTROL) != 0; }
 
     // Returns true if the mount ROI is fixed at the circle center.
     // See roi_at_center() for flag logic.
-    bool roi_at_center() const { return (_options.get() & CircleOptions::ROI_AT_CENTER) != 0; }
+    bool roi_at_center() const WARN_IF_UNUSED { return (_options.get() & CircleOptions::ROI_AT_CENTER) != 0; }
 
     // Returns true if the vehicle yaw should align with the direction of travel (tangent)
     // rather than facing the circle center.
-    bool face_direction_of_travel() const { return (_options.get() & CircleOptions::FACE_DIRECTION_OF_TRAVEL) != 0; }
+    bool face_direction_of_travel() const WARN_IF_UNUSED { return (_options.get() & CircleOptions::FACE_DIRECTION_OF_TRAVEL) != 0; }
 
     // Sets rangefinder terrain offset (in centimeters) above EKF origin.
     // See set_rangefinder_terrain_U_m() for full details.
@@ -189,7 +189,7 @@ private:
     // Returns terrain offset in meters above the EKF origin at the current position.
     // Positive values indicate terrain is above the EKF origin altitude.
     // Terrain source may be rangefinder or terrain database.
-    bool get_terrain_U_m(float& terrain_u_m);
+    bool get_terrain_U_m(float& terrain_u_m) WARN_IF_UNUSED;
 
     // references to inertial nav and ahrs libraries
     const AP_AHRS_View&         _ahrs;

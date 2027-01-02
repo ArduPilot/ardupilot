@@ -125,7 +125,7 @@ public:
     Status get_status() const;
 
     // prearm checks
-    bool prearm_healthy(char *failure_msg, const uint8_t failure_msg_len) const;
+    bool prearm_healthy(char *failure_msg, const uint8_t failure_msg_len) const WARN_IF_UNUSED;
 
     // get maximum and minimum distances (in meters)
     float distance_max_m() const;
@@ -136,17 +136,17 @@ public:
     //
 
     // get distances in PROXIMITY_MAX_DIRECTION directions. used for sending distances to ground station
-    bool get_horizontal_distances(Proximity_Distance_Array &prx_dist_array) const;
+    bool get_horizontal_distances(Proximity_Distance_Array &prx_dist_array) const WARN_IF_UNUSED;
 
     // get total number of obstacles, used in GPS based Simple Avoidance
     uint8_t get_obstacle_count() const;
 
     // get vector to obstacle based on obstacle_num passed, used in GPS based Simple Avoidance
-    bool get_obstacle(uint8_t obstacle_num, Vector3f& vec_to_obstacle) const;
+    bool get_obstacle(uint8_t obstacle_num, Vector3f& vec_to_obstacle) const WARN_IF_UNUSED;
 
     // returns shortest distance to "obstacle_num" obstacle, from a line segment formed between "seg_start" and "seg_end"
     // returns FLT_MAX if it's an invalid instance.
-    bool closest_point_from_segment_to_obstacle(uint8_t obstacle_num, const Vector3f& seg_start, const Vector3f& seg_end, Vector3f& closest_point) const;
+    bool closest_point_from_segment_to_obstacle(uint8_t obstacle_num, const Vector3f& seg_start, const Vector3f& seg_end, Vector3f& closest_point) const WARN_IF_UNUSED;
 
     // get distance and angle to closest object (used for pre-arm check)
     //   returns true on success, false if no valid readings
@@ -154,10 +154,10 @@ public:
 
     // get number of objects
     uint8_t get_object_count() const;
-    bool get_object_angle_and_distance(uint8_t object_number, float& angle_deg, float &distance) const;
+    bool get_object_angle_and_distance(uint8_t object_number, float& angle_deg, float &distance) const WARN_IF_UNUSED;
 
     // get obstacle pitch and angle for a particular obstacle num
-    bool get_obstacle_info(uint8_t obstacle_num, float &angle_deg, float &pitch, float &distance) const;
+    bool get_obstacle_info(uint8_t obstacle_num, float &angle_deg, float &pitch, float &distance) const WARN_IF_UNUSED;
 
     //
     // mavlink related methods
@@ -167,17 +167,17 @@ public:
     void handle_msg(const mavlink_message_t &msg);
 
     // methods for mavlink SYS_STATUS message (send_sys_status)
-    bool sensor_present() const;
-    bool sensor_enabled() const;
-    bool sensor_failed() const;
+    bool sensor_present() const WARN_IF_UNUSED;
+    bool sensor_enabled() const WARN_IF_UNUSED;
+    bool sensor_failed() const WARN_IF_UNUSED;
 
     //
     // support for upwards and downwards facing sensors
     //
 
     // get distance upwards in meters. returns true on success
-    bool get_upward_distance(uint8_t instance, float &distance_m) const;
-    bool get_upward_distance(float &distance_m) const;
+    bool get_upward_distance(uint8_t instance, float &distance_m) const WARN_IF_UNUSED;
+    bool get_upward_distance(float &distance_m) const WARN_IF_UNUSED;
 
     // set alt as read from downward facing rangefinder. Tilt is already adjusted for
     void set_rangefinder_alt(bool use, bool healthy, float alt_cm);
@@ -207,7 +207,7 @@ public:
     AP_Proximity_Boundary_3D boundary;
 
     // Check if Obstacle defined by body-frame yaw and pitch is near ground
-    bool check_obstacle_near_ground(float pitch, float yaw, float distance) const;
+    bool check_obstacle_near_ground(float pitch, float yaw, float distance) const WARN_IF_UNUSED;
 
     // get proximity address (for AP_Periph CAN)
     uint8_t get_address(uint8_t id) const {
@@ -226,7 +226,7 @@ private:
     uint8_t num_instances;
 
     // return true if the given instance exists
-    bool valid_instance(uint8_t i) const;
+    bool valid_instance(uint8_t i) const WARN_IF_UNUSED;
 
     // parameters for all instances
     AP_Int8 _raw_log_enable;                    // enable logging raw distances
@@ -235,7 +235,7 @@ private:
     AP_Float _alt_min_m;                        // Minimum altitude -in meters- below which proximity should not work.
 
     // get alt from rangefinder in meters. This reading is corrected for vehicle tilt
-    bool get_rangefinder_alt(float &alt_m) const;
+    bool get_rangefinder_alt(float &alt_m) const WARN_IF_UNUSED;
 
     struct RangeFinderState {
         bool use;                               // true if enabled

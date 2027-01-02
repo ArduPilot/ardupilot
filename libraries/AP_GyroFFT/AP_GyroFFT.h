@@ -63,12 +63,12 @@ public:
     // thread for processing gyro data via FFT
     void update_thread();
     // start the update thread
-    bool start_update_thread();
+    bool start_update_thread() WARN_IF_UNUSED;
     // is the subsystem enabled
-    bool enabled() const { return _enable; }
+    bool enabled() const WARN_IF_UNUSED { return _enable; }
 
     // check at startup that standard frequencies can be detected
-    bool pre_arm_check(char *failure_msg, const uint8_t failure_msg_len);
+    bool pre_arm_check(char *failure_msg, const uint8_t failure_msg_len) WARN_IF_UNUSED;
     // make sure calibration is set done
     bool prepare_for_arming();
     // called when hovering to determine the average peak frequency and reference value
@@ -112,11 +112,11 @@ public:
     // post filter mask of IMUs
     bool using_post_filter_samples() const { return (_options & uint32_t(Options::FFTPostFilter)) != 0; }
     // post filter mask of IMUs
-    bool check_esc_noise() const { return (_options & uint32_t(Options::ESCNoiseCheck)) != 0; }
+    bool check_esc_noise() const WARN_IF_UNUSED { return (_options & uint32_t(Options::ESCNoiseCheck)) != 0; }
     // look for a frequency in the detected noise
     float has_noise_at_frequency_hz(float freq) const;
     static float calculate_notch_frequency(float* freqs, uint16_t numpeaks, float harmonic_fit, uint8_t& harmonics);
-    static bool is_harmonic_of(float harmonic, float fundamental, uint8_t mult, float _fit) {
+    static bool is_harmonic_of(float harmonic, float fundamental, uint8_t mult, float _fit) WARN_IF_UNUSED {
         const float fit = 100.0f * fabsf(harmonic - fundamental * mult) / harmonic;
         return (isfinite(fit) && fit < _fit);
     }
@@ -171,7 +171,7 @@ private:
         FrequencyData(const AP_GyroFFT& gyrofft, const EngineConfig& config);
         float get_weighted_frequency(FrequencyPeak i) const { return frequency[i]; }
         float get_signal_to_noise(FrequencyPeak i) const { return snr[i]; }
-        bool is_valid(FrequencyPeak i) const { return valid[i]; }
+        bool is_valid(FrequencyPeak i) const WARN_IF_UNUSED { return valid[i]; }
     private:
         float frequency[FrequencyPeak::MAX_TRACKED_PEAKS];
         float snr[FrequencyPeak::MAX_TRACKED_PEAKS];
@@ -202,10 +202,10 @@ private:
     uint8_t calculate_tracking_peaks(float& weighted_peak_freq_hz, bool calibrating, const EngineConfig& config);
     uint8_t calculate_tracking_peaks(float& weighted_center_freq_hz, const FrequencyData& freqs, const EngineConfig& config);
     // calculate noise peak frequency characteristics
-    bool calculate_filtered_noise(FrequencyPeak target_peak, FrequencyPeak source_peak, const FrequencyData& freqs, const EngineConfig& config);
+    bool calculate_filtered_noise(FrequencyPeak target_peak, FrequencyPeak source_peak, const FrequencyData& freqs, const EngineConfig& config) WARN_IF_UNUSED;
     void update_snr_values(const FrequencyData& freqs);
     // get the weighted frequency
-    bool get_weighted_frequency(FrequencyPeak peak, float& weighted_peak_freq_hz, float& snr, const EngineConfig& config) const;
+    bool get_weighted_frequency(FrequencyPeak peak, float& weighted_peak_freq_hz, float& snr, const EngineConfig& config) const WARN_IF_UNUSED;
     // return the tracked noise peak
     FrequencyPeak get_tracked_noise_peak() const;
     // calculate the distance matrix between the current estimates and the current cycle
@@ -221,9 +221,9 @@ private:
     // detect the provided frequency
     float self_test(float frequency, FloatBuffer& test_window);
     // whether to run analysis or not
-    bool analysis_enabled() const { return _initialized && _analysis_enabled && _thread_created; };
+    bool analysis_enabled() const WARN_IF_UNUSED { return _initialized && _analysis_enabled && _thread_created; };
     // whether analysis can be run again or not
-    bool start_analysis();
+    bool start_analysis() WARN_IF_UNUSED;
     // return samples available in the gyro window
     uint16_t get_available_samples(uint8_t axis);
     void update_parameters(bool force);

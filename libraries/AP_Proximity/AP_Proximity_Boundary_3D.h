@@ -34,7 +34,7 @@
 struct Proximity_Distance_Array {
     uint8_t orientation[PROXIMITY_MAX_DIRECTION]; // orientation (i.e. rough direction) of the distance (see MAV_SENSOR_ORIENTATION)
     float distance[PROXIMITY_MAX_DIRECTION];      // distance in meters
-    bool valid(uint8_t offset) const {
+    bool valid(uint8_t offset) const WARN_IF_UNUSED {
         // returns true if the distance stored at offset is valid
         return (offset < 8 && (offset_valid & (1U<<offset)));
     };
@@ -59,7 +59,7 @@ public:
 	    Face(uint8_t _layer, uint8_t _sector) { layer = _layer; sector = _sector; }
 
 	    // return true if face has valid layer and sector values
-	    bool valid() const { return ((layer < PROXIMITY_NUM_LAYERS) && (sector < PROXIMITY_NUM_SECTORS)); }
+	    bool valid() const WARN_IF_UNUSED { return ((layer < PROXIMITY_NUM_LAYERS) && (sector < PROXIMITY_NUM_SECTORS)); }
 
 	    // comparison operator
 	    bool operator ==(const Face &other) const { return ((layer == other.layer) && (sector == other.sector)); }
@@ -100,35 +100,35 @@ public:
     void check_face_timeout();
 
     // get distance for a face.  returns true on success and fills in distance argument with distance in meters
-    bool get_distance(const Face &face, float &distance) const;
+    bool get_distance(const Face &face, float &distance) const WARN_IF_UNUSED;
 
     // Get the total number of obstacles
     uint8_t get_obstacle_count() const;
 
     // Returns a body frame vector (in cm) to an obstacle
     // False is returned if the obstacle_num provided does not produce a valid obstacle
-    bool get_obstacle(uint8_t obstacle_num, Vector3f& vec_to_boundary) const;
+    bool get_obstacle(uint8_t obstacle_num, Vector3f& vec_to_boundary) const WARN_IF_UNUSED;
 
     // Returns a body frame vector (in cm) nearest to obstacle, in betwen seg_start and seg_end
     // True is returned if the segment intersects a plane formed by considering the "closest point" as normal vector to the plane.
-    bool closest_point_from_segment_to_obstacle(uint8_t obstacle_num, const Vector3f& seg_start, const Vector3f& seg_end, Vector3f& closest_point) const;
+    bool closest_point_from_segment_to_obstacle(uint8_t obstacle_num, const Vector3f& seg_start, const Vector3f& seg_end, Vector3f& closest_point) const WARN_IF_UNUSED;
 
     // get distance and angle to closest object (used for pre-arm check)
     //   returns true on success, false if no valid readings
-    bool get_closest_object(float& angle_deg, float &distance) const;
+    bool get_closest_object(float& angle_deg, float &distance) const WARN_IF_UNUSED;
 
     // get number of objects horizontally
     uint8_t get_horizontal_object_count() const;
-    bool get_horizontal_object_angle_and_distance(uint8_t object_number, float& angle_deg, float &distance) const;
+    bool get_horizontal_object_angle_and_distance(uint8_t object_number, float& angle_deg, float &distance) const WARN_IF_UNUSED;
 
     // get obstacle info for AP_Periph
-    bool get_obstacle_info(uint8_t obstacle_num, float &angle_deg, float &pitch_deg, float &distance) const;
+    bool get_obstacle_info(uint8_t obstacle_num, float &angle_deg, float &pitch_deg, float &distance) const WARN_IF_UNUSED;
 
     // get number of layers
     uint8_t get_num_layers() const { return PROXIMITY_NUM_LAYERS; }
 
     // get raw and filtered distances in 8 directions per layer.
-    bool get_layer_distances(uint8_t layer_number, float dist_max, Proximity_Distance_Array &prx_dist_array, Proximity_Distance_Array &prx_filt_dist_array) const;
+    bool get_layer_distances(uint8_t layer_number, float dist_max, Proximity_Distance_Array &prx_dist_array, Proximity_Distance_Array &prx_filt_dist_array) const WARN_IF_UNUSED;
 
     // pass down filter cut-off freq from params
     void set_filter_freq(float filt_freq) { _filter_freq = filt_freq; }
@@ -165,7 +165,7 @@ private:
     void set_filtered_distance(const Face &face, float distance);
 
     // Return filtered distance for the passed in face
-    bool get_filtered_distance(const Face &face, float &distance) const;
+    bool get_filtered_distance(const Face &face, float &distance) const WARN_IF_UNUSED;
 
     Vector3f _sector_edge_vector[PROXIMITY_NUM_LAYERS][PROXIMITY_NUM_SECTORS];
     Vector3f _boundary_points[PROXIMITY_NUM_LAYERS][PROXIMITY_NUM_SECTORS];

@@ -213,7 +213,7 @@ public:
       used by scripting to control simulated aircraft position
      */
     static bool set_pose(uint8_t instance, const Location &loc, const Quaternion &quat,
-                         const Vector3f &velocity_ef, const Vector3f &gyro_rads);
+                         const Vector3f &velocity_ef, const Vector3f &gyro_rads) WARN_IF_UNUSED;
 
 protected:
     SIM *sitl;
@@ -323,7 +323,7 @@ protected:
 
     float ground_height_difference() const;
 
-    virtual bool on_ground() const;
+    virtual bool on_ground() const WARN_IF_UNUSED;
 
     // returns height above ground level in metres
     float hagl() const;  // metres
@@ -386,7 +386,7 @@ protected:
     // clamp support
     class Clamp {
     public:
-        bool clamped(class Aircraft&, const struct sitl_input &input);  // true if the vehicle is currently clamped down
+        bool clamped(class Aircraft&, const struct sitl_input &input) WARN_IF_UNUSED;  // true if the vehicle is currently clamped down
     private:
         bool currently_clamped;
         bool grab_attempted;  // avoid warning multiple times about missed grab

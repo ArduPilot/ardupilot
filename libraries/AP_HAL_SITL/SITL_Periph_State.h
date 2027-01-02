@@ -75,7 +75,7 @@ public:
 
     uint8_t get_instance() const { return _instance; }
 
-    bool run_in_maintenance_mode() const { return _maintenance; }
+    bool run_in_maintenance_mode() const WARN_IF_UNUSED { return _maintenance; }
 
 private:
 

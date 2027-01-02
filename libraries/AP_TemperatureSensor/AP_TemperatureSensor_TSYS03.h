@@ -39,7 +39,7 @@ public:
 
 private:
     // reset device
-    bool reset(void) const;
+    bool reset(void) const WARN_IF_UNUSED;
 
     // begin an ADC conversion (min:7.40ms typ:8.22ms max:9.04ms)
     void start_next_sample();

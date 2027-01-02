@@ -210,7 +210,7 @@ public:
     void init(const AP_UInt32 &log_bitmask, const struct LogStructure *structure, uint8_t num_types);
     void set_num_types(uint8_t num_types) { _num_types = num_types; }
 
-    bool CardInserted(void);
+    bool CardInserted(void) WARN_IF_UNUSED;
     bool _log_pause;
 
     // pause logging if aux switch is active and log rate limit enabled
@@ -225,13 +225,13 @@ public:
     void WriteBlock(const void *pBuffer, uint16_t size);
 
     /* Write block of data at current offset and return true if first backend succeeds*/
-    bool WriteBlock_first_succeed(const void *pBuffer, uint16_t size);
+    bool WriteBlock_first_succeed(const void *pBuffer, uint16_t size) WARN_IF_UNUSED;
 
     /* Write an *important* block of data at current offset */
     void WriteCriticalBlock(const void *pBuffer, uint16_t size);
 
     /* Write a block of replay data at current offset */
-    bool WriteReplayBlock(uint8_t msg_id, const void *pBuffer, uint16_t size);
+    bool WriteReplayBlock(uint8_t msg_id, const void *pBuffer, uint16_t size) WARN_IF_UNUSED;
 
     // high level interface
     uint16_t find_last_log() const;
@@ -244,7 +244,7 @@ public:
     void PrepForArming();
 
     void EnableWrites(bool enable) { _writes_enabled = enable; }
-    bool WritesEnabled() const { return _writes_enabled; }
+    bool WritesEnabled() const WARN_IF_UNUSED { return _writes_enabled; }
 
     void StopLogging();
 
@@ -311,9 +311,9 @@ public:
     void Write_PID(uint8_t msg_type, const class AP_PIDInfo &info);
 
     // returns true if logging of a message should be attempted
-    bool should_log(uint32_t mask) const;
+    bool should_log(uint32_t mask) const WARN_IF_UNUSED;
 
-    bool logging_started(void) const;
+    bool logging_started(void) const WARN_IF_UNUSED;
 
 #if CONFIG_HAL_BOARD == HAL_BOARD_SITL || CONFIG_HAL_BOARD == HAL_BOARD_LINUX
     // currently only AP_Logger_File support this:
@@ -326,7 +326,7 @@ public:
 
     // We may need to make sure data is loggable before starting the
     // EKF; when allow_start_ekf we should be able to log that data
-    bool allow_start_ekf() const;
+    bool allow_start_ekf() const WARN_IF_UNUSED;
 
     // number of blocks that have been dropped
     uint32_t num_dropped(void) const;
@@ -334,8 +334,8 @@ public:
     // access to public parameters
     void set_force_log_disarmed(bool force_logging) { _force_log_disarmed = force_logging; }
     void set_long_log_persist(bool b) { _force_long_log_persist = b; }
-    bool log_while_disarmed(void) const;
-    bool in_log_persistance(void) const;
+    bool log_while_disarmed(void) const WARN_IF_UNUSED;
+    bool in_log_persistance(void) const WARN_IF_UNUSED;
     uint8_t log_replay(void) const { return _params.log_replay; }
 
     vehicle_startup_message_Writer _vehicle_messages;
@@ -371,9 +371,9 @@ public:
 
     // methods for mavlink SYS_STATUS message (update_sensor_status_flags) and
     // arming checks. these cover all backends.
-    bool logging_present() const;
-    bool logging_enabled() const;
-    bool logging_failed() const;
+    bool logging_present() const WARN_IF_UNUSED;
+    bool logging_enabled() const WARN_IF_UNUSED;
+    bool logging_failed() const WARN_IF_UNUSED;
 
     // notify logging subsystem of an arming failure. This triggers
     // logging for HAL_LOGGER_ARM_PERSIST seconds
@@ -385,16 +385,16 @@ public:
     }
 
     void set_vehicle_armed(bool armed_state);
-    bool vehicle_is_armed() const { return _armed; }
+    bool vehicle_is_armed() const WARN_IF_UNUSED { return _armed; }
 
     void handle_log_send();
-    bool in_log_download() const;
+    bool in_log_download() const WARN_IF_UNUSED;
 
     static float quiet_nanf() { return NaNf; } // "AR"
     static double quiet_nan() { return nan("0x4152445550490a"); } // "ARDUPI"
 
     // returns true if msg_type is associated with a message
-    bool msg_type_in_use(uint8_t msg_type) const;
+    bool msg_type_in_use(uint8_t msg_type) const WARN_IF_UNUSED;
 
     // calculate the length of a message using fields specified in
     // fmt; includes the message header. returns -1 on on error.
@@ -478,7 +478,7 @@ private:
     int16_t find_free_msg_type() const;
 
     // fill LogStructure with information about msg_type
-    bool fill_logstructure(struct LogStructure &logstruct, const uint8_t msg_type) const;
+    bool fill_logstructure(struct LogStructure &logstruct, const uint8_t msg_type) const WARN_IF_UNUSED;
 
     bool _armed;
 
@@ -487,7 +487,7 @@ private:
     static AP_Logger *_singleton;
 
 #if CONFIG_HAL_BOARD == HAL_BOARD_SITL
-    bool validate_structure(const struct LogStructure *logstructure, int16_t offset);
+    bool validate_structure(const struct LogStructure *logstructure, int16_t offset) WARN_IF_UNUSED;
     void validate_structures(const struct LogStructure *logstructures, const uint8_t num_types);
     void dump_structure_field(const struct LogStructure *logstructure, const char *label, const uint8_t fieldnum);
     void dump_structures(const struct LogStructure *logstructures, const uint8_t num_types);
@@ -496,11 +496,11 @@ private:
                                   const char *labels,
                                   const char *units,
                                   const char *mults,
-                                  const char *fmt) const;
+                                  const char *fmt) const WARN_IF_UNUSED;
     const char* unit_name(const uint8_t unit_id);
     double multiplier_name(const uint8_t multiplier_id);
     bool seen_ids[256] = { };
-    bool labels_string_is_good(const char *labels) const;
+    bool labels_string_is_good(const char *labels) const WARN_IF_UNUSED;
 #endif
 
     bool _writes_enabled:1;
@@ -523,7 +523,7 @@ private:
 
     void start_io_thread(void);
     void io_thread();
-    bool check_crash_dump_save(void);
+    bool check_crash_dump_save(void) WARN_IF_UNUSED;
 
 #if HAL_LOGGER_FILE_CONTENTS_ENABLED
     // support for logging file content
@@ -609,7 +609,7 @@ private:
     void end_log_transfer();
     void handle_log_send_listing(); // handle LISTING state
     void handle_log_sending(); // handle SENDING state
-    bool handle_log_send_data(); // send data chunk to client
+    bool handle_log_send_data() WARN_IF_UNUSED; // send data chunk to client
 
     void get_log_info(uint16_t log_num, uint32_t &size, uint32_t &time_utc);
 

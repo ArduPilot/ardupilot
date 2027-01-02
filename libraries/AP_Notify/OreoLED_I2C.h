@@ -115,14 +115,14 @@ private:
     void send_sync();
 
     // functions to set LEDs to specific patterns.  These functions return true if no further updates should be made to LEDs this iteration
-    bool slow_counter(void);
-    bool mode_firmware_update(void);
-    bool mode_init(void);
-    bool mode_failsafe_radio(void);
-    bool mode_failsafe_gcs(void);
+    bool slow_counter(void) WARN_IF_UNUSED;
+    bool mode_firmware_update(void) WARN_IF_UNUSED;
+    bool mode_init(void) WARN_IF_UNUSED;
+    bool mode_failsafe_radio(void) WARN_IF_UNUSED;
+    bool mode_failsafe_gcs(void) WARN_IF_UNUSED;
     bool set_standard_colors(void);
-    bool mode_failsafe_batt(void);
-    bool mode_auto_flight(void);
+    bool mode_failsafe_batt(void) WARN_IF_UNUSED;
+    bool mode_auto_flight(void) WARN_IF_UNUSED;
     bool mode_pilot_flight(void);
 
     // Clear the desired state

@@ -217,7 +217,7 @@ public:
     T length(void) const;
 
     // limit xy component vector to a given length. returns true if vector was limited
-    bool limit_length_xy(T max_length);
+    bool limit_length_xy(T max_length) WARN_IF_UNUSED;
 
     // normalizes this vector
     void normalize()
@@ -314,7 +314,7 @@ public:
     static void segment_to_segment_closest_point(const Vector3<T>& seg1_start, const Vector3<T>& seg1_end, const Vector3<T>& seg2_start, const Vector3<T>& seg2_end, Vector3<T>& closest_point);
 
     // Returns true if the passed 3D segment passes through a plane defined by plane normal, and a point on the plane
-    static bool segment_plane_intersect(const Vector3<T>& seg_start, const Vector3<T>& seg_end, const Vector3<T>& plane_normal, const Vector3<T>& plane_point);
+    static bool segment_plane_intersect(const Vector3<T>& seg_start, const Vector3<T>& seg_end, const Vector3<T>& plane_normal, const Vector3<T>& plane_point) WARN_IF_UNUSED;
 };
 
 // check if all elements are zero

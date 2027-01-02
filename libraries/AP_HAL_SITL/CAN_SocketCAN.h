@@ -10,8 +10,8 @@
 class CAN_SocketCAN : public CAN_Transport {
 public:
     bool init(uint8_t instance) override;
-    bool send(const AP_HAL::CANFrame &frame) override;
-    bool receive(AP_HAL::CANFrame &frame) override;
+    bool send(const AP_HAL::CANFrame &frame) override WARN_IF_UNUSED;
+    bool receive(AP_HAL::CANFrame &frame) override WARN_IF_UNUSED;
     int get_read_fd(void) const override {
         return fd;
     }

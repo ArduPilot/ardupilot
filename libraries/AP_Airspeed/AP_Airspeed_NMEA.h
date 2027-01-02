@@ -17,13 +17,13 @@ public:
     bool init(void) override;
 
     // this reads airspeed directly
-    bool has_airspeed() override {return true;}
+    bool has_airspeed() override WARN_IF_UNUSED {return true;}
 
     // read the from the sensor
-    bool get_airspeed(float &airspeed) override;
+    bool get_airspeed(float &airspeed) override WARN_IF_UNUSED;
 
     // return the current temperature in degrees C
-    bool get_temperature(float &temperature) override;
+    bool get_temperature(float &temperature) override WARN_IF_UNUSED;
 
 
 private:
@@ -33,11 +33,11 @@ private:
     // add a single character to the buffer and attempt to decode
     // returns true if a complete sentence was successfully decoded
     // distance should be pulled directly from _distance_m member
-    bool decode(char c);
+    bool decode(char c) WARN_IF_UNUSED;
 
     // decode the just-completed term
     // returns true if new sentence has just passed checksum test and is validated
-    bool decode_latest_term();
+    bool decode_latest_term() WARN_IF_UNUSED;
 
     // enum for handled messages
     enum sentence_types : uint8_t {

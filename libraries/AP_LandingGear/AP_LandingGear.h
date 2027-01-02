@@ -49,7 +49,7 @@ public:
     void init();
 
     /// returns true if the landing gear is deployed
-    bool deployed();
+    bool deployed() WARN_IF_UNUSED;
     
     enum LG_LandingGear_State {
         LG_UNKNOWN = -1,
@@ -79,7 +79,7 @@ public:
     
     void update(float height_above_ground_m);
     
-    bool check_before_land(void);
+    bool check_before_land(void) WARN_IF_UNUSED;
 
     // retract after takeoff or deploy for landing depending on the OPTIONS parameter
     void retract_after_takeoff();

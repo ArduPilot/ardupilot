@@ -27,13 +27,13 @@ public:
 
     void register_timer_failsafe(AP_HAL::Proc, uint32_t period_us) override;
 
-    bool in_main_thread() const override;
-    bool is_system_initialized() override { return _initialized; };
+    bool in_main_thread() const override WARN_IF_UNUSED;
+    bool is_system_initialized() override WARN_IF_UNUSED { return _initialized; };
     void set_system_initialized() override;
 
     void reboot(bool hold_in_bootloader) override;
 
-    bool interrupts_are_blocked(void) const {
+    bool interrupts_are_blocked(void) const WARN_IF_UNUSED {
         return _nested_atomic_ctr != 0;
     }
 
@@ -65,7 +65,7 @@ public:
      * threads.
      */
     // a couple of helper functions to cope with SITL's time stepping
-    bool semaphore_wait_hack_required() const;
+    bool semaphore_wait_hack_required() const WARN_IF_UNUSED;
 
     // get the name of the current thread, or nullptr if not known
     const char *get_current_thread_name(void) const;

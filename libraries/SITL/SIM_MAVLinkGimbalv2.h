@@ -65,7 +65,7 @@ protected:
 
     static Quaternion attitude_status_quaternion(const Matrix3f &vehicle_dcm,
                                                 const Matrix3f &gimbal_dcm, bool yaw_is_ef);
-    static bool decode_yaw_frame(uint16_t flags, bool &yaw_is_ef);
+    static bool decode_yaw_frame(uint16_t flags, bool &yaw_is_ef) WARN_IF_UNUSED;
     static Quaternion attitude_target_quaternion(const Matrix3f &vehicle_dcm,
                                                 const Quaternion &target, bool yaw_is_ef);
     static Vector3f rate_target_body(const Matrix3f &vehicle_dcm, const Matrix3f &gimbal_dcm,

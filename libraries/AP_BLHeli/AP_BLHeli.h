@@ -45,11 +45,11 @@ public:
     void update(void);
     void init(uint32_t motor_mask, AP_HAL::RCOutput::output_mode mode);
     void update_telemetry(void);
-    bool process_input(uint8_t b);
+    bool process_input(uint8_t b) WARN_IF_UNUSED;
 
     static const struct AP_Param::GroupInfo var_info[];
 
-    bool has_bidir_dshot(uint8_t esc_index) const {
+    bool has_bidir_dshot(uint8_t esc_index) const WARN_IF_UNUSED {
         return channel_bidir_dshot_mask.get() & (1U << motor_map[esc_index]);
     }
 
@@ -271,20 +271,20 @@ private:
     void msp_process_command(void);
     void blheli_send_reply(const uint8_t *buf, uint16_t len);
     uint16_t BL_CRC(const uint8_t *buf, uint16_t len);
-    bool isMcuConnected(void);
+    bool isMcuConnected(void) WARN_IF_UNUSED;
     void setDisconnected(void);
     bool BL_SendBuf(const uint8_t *buf, uint16_t len);
-    bool BL_ReadBuf(uint8_t *buf, uint16_t len);
+    bool BL_ReadBuf(uint8_t *buf, uint16_t len) WARN_IF_UNUSED;
     uint8_t BL_GetACK(uint16_t timeout_ms=2);
-    bool BL_SendCMDSetAddress();
-    bool BL_ReadA(uint8_t cmd, uint8_t *buf, uint16_t n);
-    bool BL_ConnectEx(void);
+    bool BL_SendCMDSetAddress() WARN_IF_UNUSED;
+    bool BL_ReadA(uint8_t cmd, uint8_t *buf, uint16_t n) WARN_IF_UNUSED;
+    bool BL_ConnectEx(void) WARN_IF_UNUSED;
     bool BL_SendCMDKeepAlive(void);
     bool BL_PageErase(void);
     void BL_SendCMDRunRestartBootloader(void);
     uint8_t BL_SendCMDSetBuffer(const uint8_t *buf, uint16_t nbytes);
     bool BL_WriteA(uint8_t cmd, const uint8_t *buf, uint16_t nbytes, uint32_t timeout);
-    bool BL_WriteFlash(const uint8_t *buf, uint16_t n);
+    bool BL_WriteFlash(const uint8_t *buf, uint16_t n) WARN_IF_UNUSED;
     bool BL_VerifyFlash(const uint8_t *buf, uint16_t n);
     void blheli_process_command(void);
     void run_connection_test(uint8_t chan);
@@ -292,7 +292,7 @@ private:
     void log_bidir_telemetry(void);
 
     // protocol handler hook
-    bool protocol_handler(uint8_t , AP_HAL::UARTDriver *);
+    bool protocol_handler(uint8_t , AP_HAL::UARTDriver *) WARN_IF_UNUSED;
 };
 
 #endif // HAL_SUPPORT_RCOUT_SERIAL

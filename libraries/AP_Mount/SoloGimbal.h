@@ -62,8 +62,8 @@ public:
 
     void update_fast();
 
-    bool present();
-    bool aligned();
+    bool present() WARN_IF_UNUSED;
+    bool aligned() WARN_IF_UNUSED;
 
     void set_lockedToBody(bool val) { _lockedToBody = val; }
 
@@ -97,13 +97,13 @@ private:
     void readVehicleDeltaAngle(uint8_t ins_index, Vector3f &dAng);
 
     void _acal_save_calibrations() override;
-    bool _acal_get_ready_to_sample() override;
-    bool _acal_get_saving() override;
+    bool _acal_get_ready_to_sample() override WARN_IF_UNUSED;
+    bool _acal_get_saving() override WARN_IF_UNUSED;
     AccelCalibrator* _acal_get_calibrator(uint8_t instance) override;
 
     gimbal_mode_t get_mode();
 
-    bool joints_near_limits() const;
+    bool joints_near_limits() const WARN_IF_UNUSED;
 
     // private member variables
     SoloGimbalEKF            _ekf;      // state of small EKF for gimbal

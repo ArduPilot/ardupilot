@@ -93,7 +93,7 @@ public:
         return ahrs.get_location(loc);
     }
 
-    bool get_wind(Vector3f &wind) {
+    bool get_wind(Vector3f &wind) WARN_IF_UNUSED {
         return ahrs.get_wind(wind);
     }
 

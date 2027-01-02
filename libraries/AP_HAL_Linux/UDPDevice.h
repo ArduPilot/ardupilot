@@ -8,7 +8,7 @@ public:
     UDPDevice(const char *ip, uint16_t port, bool bcast, bool input);
     virtual ~UDPDevice();
 
-    virtual bool open() override;
+    virtual bool open() override WARN_IF_UNUSED;
     virtual bool close() override;
     virtual void set_blocking(bool blocking) override;
     virtual void set_speed(uint32_t speed) override;
