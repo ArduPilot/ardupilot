@@ -119,8 +119,6 @@ StateSpace::StateSpace(const char *frame_str) :
 
     ground_behavior = GROUND_BEHAVIOR_NO_MOVEMENT;
     lock_step_scheduled = true;
-
-    motor_mask |= (1U<<0);
 }
 
 /*
@@ -222,6 +220,8 @@ void StateSpace::apply_time_delays(ControlInputs &controls, float dt)
 StateSpace_Heli::StateSpace_Heli(const char *frame_str) :
     StateSpace(frame_str)
 {
+    motor_mask |= (1U<<0);
+
     if (model.nominal_rpm <= 0.0f) {
         AP_HAL::panic("Invalid nominal_rpm for heli frame: %s", frame_str);
     }
