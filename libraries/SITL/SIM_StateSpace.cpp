@@ -276,7 +276,7 @@ void StateSpace_Heli::calculate_forces(const struct sitl_input &input, const Con
     rot_accel.y = _tpp_angle.y * model.Ma1s + model.Mu * velocity_air_bf.x + model.Mv * velocity_air_bf.y + model.Mlon * _pitch_in + model.Mlat * _roll_in + model.Mq * gyro.y + model.Mp * gyro.x;
     rot_accel.z = model.Nv * velocity_air_bf.y + model.Nr * gyro.z + sq(rpm[0]/model.nominal_rpm) * model.Nped * _yaw_in + model.Nw * velocity_air_bf.z + sq(rpm[0]/model.nominal_rpm) * model.Ncol * (_coll_in - hover_coll);
 
-    float lateral_y_thrust = model.Yb1s * _tpp_angle.x + model.Yv * velocity_air_bf.y + model.Yp * gyro.x + model.Yr * gyro.z - model.hover_lean * 0.01745 * GRAVITY_MSS + model.Ylat * _roll_in;
+    float lateral_y_thrust = model.Yb1s * _tpp_angle.x + model.Yv * velocity_air_bf.y + model.Yp * gyro.x + model.Yr * gyro.z - radians(model.hover_lean) * GRAVITY_MSS + model.Ylat * _roll_in;
     float lateral_x_thrust = model.Xa1s * _tpp_angle.y + model.Xu * velocity_air_bf.x + model.Xlon * _pitch_in;
     float vertical_thrust = (model.Zcol * (_coll_in - hover_coll) - GRAVITY_MSS) * sq(rpm[0]/model.nominal_rpm) + velocity_air_bf.z * model.Zw;
     accel_body = Vector3f(lateral_x_thrust, lateral_y_thrust, vertical_thrust);
@@ -356,21 +356,21 @@ void StateSpace_Heli::update_rotor_dynamics(Vector3f gyros, Vector2f ctrl_pos, V
 float StateSpace_Heli::update_rpm(float curr_rpm, float throttle, float nom_rpm, float dt)
 {
     if (throttle > 0.25) {
-        motor_status = 3; // throttle unlimited
-    } else if (motor_status == 3 && throttle <= 0.25 && throttle > 0.15) {
-        motor_status = 2; // autorotational window
+        motor_state = motor_state::THROTTLE_UNLIMITED;
+    } else if (motor_state == motor_state::THROTTLE_UNLIMITED && throttle <= 0.25 && throttle > 0.15) {
+        motor_state = motor_state::AUTOROTATION;
     } else if (throttle <= 0.15) {
-        motor_status = 1; // idle
+        motor_state = motor_state::IDLE;
     }
 
     float runup_time = 8.0f;
-    if (motor_status == 2) {
+    if (motor_state == motor_state::AUTOROTATION) {
         runup_time = 2.0f;
     }
 
         // ramp speed estimate towards control out
         float runup_increment = dt / runup_time;
-        if (motor_status > 2) {
+        if (motor_state == motor_state::THROTTLE_UNLIMITED) {
             if (rotor_runup_output < 1.0f) {
                 rotor_runup_output += runup_increment;
             } else {

@@ -21,7 +21,6 @@
 #include "SIM_Aircraft.h"
 #include <AP_JSON/AP_JSON.h>
 
-
 namespace SITL {
 
 /*
@@ -155,6 +154,14 @@ public:
         return NEW_NOTHROW StateSpace_Heli(frame_str);
     }
 
+    // desired spool states
+    enum class motor_state : uint8_t {
+        SHUT_DOWN = 0,              // all motors should move to stop
+        IDLE = 1,            // all motors should move to ground idle
+        AUTOROTATION = 2,     // motors should move to being a state where throttle is constrained to allow autorotation (e.g. by start up procedure)
+        THROTTLE_UNLIMITED = 3,     // motors should move to being a state where throttle is unconstrained (e.g. by start up procedure)
+    };
+
 protected:
     void get_control_inputs(const struct sitl_input &input, ControlInputs &controls) override;
     void calculate_forces(const struct sitl_input &input, const ControlInputs &controls, float dt, Vector3f &rot_accel) override;
@@ -168,7 +175,7 @@ private:
 
     // rotor speed state
     float rotor_runup_output;
-    uint8_t motor_status;
+    motor_state motor_state;
 };
 
 /*
