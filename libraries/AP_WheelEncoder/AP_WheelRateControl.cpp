@@ -208,8 +208,9 @@ bool AP_WheelRateControl::enabled(uint8_t instance)
     if ((instance > 1) || (_enabled == 0)) {
         return false;
     }
-    // wheel encoder enabled
-    return _wheel_encoder.enabled(instance);
+    // wheel encoder enabled and providing readings, so a stream that
+    // stops falls back to plain throttle rather than holding its last rate
+    return _wheel_encoder.enabled(instance) && _wheel_encoder.healthy(instance);
 }
 
 // get throttle output in the range -100 to +100 given a desired rate expressed as a percentage of the rate_max (-100 to +100)
@@ -225,13 +226,13 @@ float AP_WheelRateControl::get_rate_controlled_throttle(uint8_t instance, float 
 
     // check for timeout
     uint32_t now = AP_HAL::millis();
-    if (now - _last_update_ms > AP_WHEEL_RATE_CONTROL_TIMEOUT_MS) {
+    if (now - _last_update_ms[instance] > AP_WHEEL_RATE_CONTROL_TIMEOUT_MS) {
         rate_pid.reset_filter();
         rate_pid.reset_I();
         _limit[instance].lower = false;
         _limit[instance].upper = false;
     }
-    _last_update_ms = now;
+    _last_update_ms[instance] = now;
 
     // convert desired rate as a percentage to radians/sec
     float desired_rate = desired_rate_pct * 0.01f * get_rate_max_rads();
