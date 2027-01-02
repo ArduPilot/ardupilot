@@ -51,6 +51,22 @@ uint64_t JitterCorrection::correct_offboard_timestamp_usec(uint64_t offboard_use
 {
     int64_t diff_us = int64_t(local_usec) - int64_t(offboard_usec);
 
+    if (initialised && (drift_step_us > 0 || catchup_remaining_us > 0)) {
+        // advance smoothly toward the tracked offset to compensate for
+        // steady clock drift without introducing large step jumps; cap
+        // total upward slew at 35ms/sample so step shifts recover quickly
+        // while staying under the 45ms frame-timing margin at 5Hz
+        const int64_t max_step_us = 35000;
+        int64_t step_us = drift_step_us;
+        if (catchup_remaining_us > 0) {
+            const int64_t max_catchup_us = (max_step_us > step_us) ? (max_step_us - step_us) : 0;
+            const int64_t add_us = (catchup_remaining_us < max_catchup_us) ? catchup_remaining_us : max_catchup_us;
+            step_us += add_us;
+            catchup_remaining_us -= add_us;
+        }
+        link_offset_usec += step_us;
+    }
+
     if (!initialised ||
         diff_us < link_offset_usec) {
         // this message arrived from the remote system with a
@@ -58,6 +74,9 @@ uint64_t JitterCorrection::correct_offboard_timestamp_usec(uint64_t offboard_use
         // future. We know that isn't possible, so we adjust down the
         // correction value
         link_offset_usec = diff_us;
+        // stop any upward catch-up slew so we don't keep pushing past
+        // the true minimum after a transient lag event clears
+        catchup_remaining_us = 0;
         initialised = true;
     }
 
@@ -68,6 +87,7 @@ uint64_t JitterCorrection::correct_offboard_timestamp_usec(uint64_t offboard_use
         // to assume the message had maximum lag
         estimate_us = local_usec - (max_lag_ms*1000U);
         link_offset_usec = estimate_us - offboard_usec;
+        catchup_remaining_us = 0;
     }
 
     if (min_sample_counter == 0) {
@@ -80,11 +100,26 @@ uint64_t JitterCorrection::correct_offboard_timestamp_usec(uint64_t offboard_use
     if (min_sample_counter == convergence_loops) {
         // we have the requested number of samples of the transport
         // lag for convergence. To account for long term clock drift
-        // we set the diff we will use in future to this value
-        link_offset_usec = min_sample_us;
+        // without introducing a single-sample step jump, estimate the
+        // drift rate from consecutive window minimums and slew smoothly
+        if (have_prev_min) {
+            const int64_t delta_min_us = min_sample_us - prev_min_sample_us;
+            drift_step_us = (delta_min_us > 0) ? (delta_min_us / int64_t(convergence_loops)) : 0;
+            // min_sample_us is from the start of the window that just
+            // completed, so project forward by one window of drift and
+            // slew any remaining deficit smoothly
+            const int64_t target_offset_us = min_sample_us + (drift_step_us * int64_t(convergence_loops));
+            catchup_remaining_us = (target_offset_us > link_offset_usec) ? (target_offset_us - link_offset_usec) : 0;
+        } else {
+            have_prev_min = true;
+            // first completed window: no slope estimate yet, slew
+            // smoothly toward min_sample_us if link_offset_usec is behind
+            catchup_remaining_us = (min_sample_us > link_offset_usec) ? (min_sample_us - link_offset_usec) : 0;
+        }
+        prev_min_sample_us = min_sample_us;
         min_sample_counter = 0;
     }
-    
+
     return uint64_t(estimate_us);
 }
 
