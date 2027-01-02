@@ -8,6 +8,7 @@ bool ModeRTL::_enter()
     plane.rtl.done_climb = false;
 #if HAL_QUADPLANE_ENABLED
     plane.vtol_approach_s.approach_stage = Plane::VTOLApproach::Stage::RTL;
+    reset_fence_recovery();
 
     // Quadplane specific checks
     if (plane.quadplane.available()) {
@@ -27,8 +28,19 @@ bool ModeRTL::_enter()
         // if VTOL landing is expected and quadplane motors are active and within QRTL radius and under QRTL altitude then switch to QRTL
         const bool vtol_landing = (plane.quadplane.rtl_mode == QuadPlane::RTL_MODE::SWITCH_QRTL) || (plane.quadplane.rtl_mode == QuadPlane::RTL_MODE::VTOL_APPROACH_QRTL);
         if (vtol_landing && (quadplane.motors->get_desired_spool_state() == AP_Motors::DesiredSpoolState::THROTTLE_UNLIMITED)) {
+            const float distance_m = plane.current_loc.get_distance(plane.next_WP_loc);
+            // Preserve the mode 1 radius handoff when already in VTOL flight.
+            // Fixed-wing assist and tailsitters can also run the VTOL motors at full spool.
+            if (quadplane.rtl_mode == QuadPlane::RTL_MODE::SWITCH_QRTL &&
+                !quadplane.in_assisted_flight() && !quadplane.tailsitter.is_in_fw_flight() &&
+                distance_m < qrtl_switch_radius() &&
+                defer_qrtl_for_fence()) {
+                IGNORE_RETURN(plane.set_mode(plane.mode_qrtl, ModeReason::QRTL_INSTEAD_OF_RTL));
+                return true;
+            }
+
             float alt_m;
-            if ((plane.current_loc.get_distance(plane.next_WP_loc) < plane.mode_qrtl.get_VTOL_return_radius()) &&
+            if ((distance_m < plane.mode_qrtl.get_VTOL_return_radius()) &&
                 plane.current_loc.get_alt_m(Location::AltFrame::ABOVE_HOME, alt_m) && (alt_m < plane.quadplane.qrtl_alt_m)) {
                 IGNORE_RETURN(plane.set_mode(plane.mode_qrtl, ModeReason::QRTL_INSTEAD_OF_RTL));
                 return true;
@@ -78,7 +90,21 @@ void ModeRTL::navigate()
 {
 #if HAL_QUADPLANE_ENABLED
     if (plane.quadplane.available()) {
-        if (plane.quadplane.rtl_mode == QuadPlane::RTL_MODE::VTOL_APPROACH_QRTL) {
+        const int8_t rtl_mode = plane.quadplane.rtl_mode;
+        const bool vtol_approach = rtl_mode == QuadPlane::RTL_MODE::VTOL_APPROACH_QRTL;
+        const bool recovery_eligible = rtl_mode == QuadPlane::RTL_MODE::SWITCH_QRTL ||
+                                       (vtol_approach && plane.vtol_approach_s.approach_stage == Plane::VTOLApproach::Stage::RTL);
+        const bool defer_landing = recovery_eligible && defer_qrtl_for_fence();
+        if (!defer_landing || vtol_approach != fence_recovery_vtol_approach) {
+            reset_fence_recovery();
+        }
+        fence_recovery_vtol_approach = vtol_approach;
+
+        if (vtol_approach) {
+            if (defer_landing && fence_recovery_in_progress(false)) {
+                plane.nav_controller->update_waypoint(plane.current_loc, plane.next_WP_loc);
+                return;
+            }
             // VTOL approach landing
             AP_Mission::Mission_Command cmd;
             cmd.content.location = plane.next_WP_loc;
@@ -89,7 +115,12 @@ void ModeRTL::navigate()
             return;
         }
 
-        if ((AP_HAL::millis() - plane.last_mode_change_ms > 1000) && switch_QRTL()) {
+        const bool recovering = defer_landing && fence_recovery_in_progress(true);
+        if (recovering && plane.g.rtl_autoland == RtlAutoland::RTL_DISABLE) {
+            plane.nav_controller->update_waypoint(plane.current_loc, plane.next_WP_loc);
+            return;
+        }
+        if (!recovering && (AP_HAL::millis() - plane.last_mode_change_ms > 1000) && switch_QRTL()) {
             return;
         }
     }
@@ -139,6 +170,65 @@ void ModeRTL::navigate()
 }
 
 #if HAL_QUADPLANE_ENABLED
+bool ModeRTL::defer_qrtl_for_fence() const
+{
+#if AP_FENCE_ENABLED
+    // An RTL destination outside the fence cannot clear the breach.
+    constexpr uint8_t horizontal_fences = AC_FENCE_TYPE_CIRCLE | AC_FENCE_TYPE_POLYGON;
+    return plane.fence.get_action() != AC_Fence::Action::REPORT_ONLY &&
+           (plane.fence.get_breaches() & plane.fence.get_enabled_fences() & horizontal_fences) &&
+           plane.fence.check_location_within_fence(plane.next_WP_loc, horizontal_fences);
+#else
+    return false;
+#endif
+}
+
+uint16_t ModeRTL::qrtl_switch_radius() const
+{
+    const uint16_t radius = abs(plane.g.rtl_radius);
+    return radius == 0 ? abs(plane.aparm.loiter_radius) : radius;
+}
+
+void ModeRTL::reset_fence_recovery()
+{
+    fence_recovery_turn_ms = 0;
+    fence_recovery_progress_ms = 0;
+}
+
+bool ModeRTL::fence_recovery_in_progress(bool wait_for_turn)
+{
+    constexpr uint32_t turn_grace_ms = 30000;
+    constexpr uint32_t progress_timeout_ms = 30000;
+    constexpr float progress_step_m = 5.0f;
+    const uint32_t now = AP_HAL::millis();
+    if (fence_recovery_progress_ms == 0) {
+        if (wait_for_turn) {
+            if (fence_recovery_turn_ms == 0) {
+                fence_recovery_turn_ms = now;
+            }
+            // Give the outbound turn its own bounded window before measuring
+            // inward progress.
+            const Vector2f to_destination = plane.current_loc.get_distance_NE(plane.next_WP_loc);
+            if (now - fence_recovery_turn_ms < turn_grace_ms &&
+                !is_positive(plane.ahrs.groundspeed_vector() * to_destination)) {
+                return true;
+            }
+        }
+        fence_recovery_progress_ms = now;
+        fence_recovery_best_distance_m = plane.current_loc.get_distance(plane.next_WP_loc);
+    }
+    // Once progress stalls, allow the regular approach to take over.
+    if (now - fence_recovery_progress_ms >= progress_timeout_ms) {
+        return false;
+    }
+    const float distance_m = plane.current_loc.get_distance(plane.next_WP_loc);
+    if (distance_m < fence_recovery_best_distance_m - progress_step_m) {
+        fence_recovery_progress_ms = now;
+        fence_recovery_best_distance_m = distance_m;
+    }
+    return true;
+}
+
 // Switch to QRTL if enabled and within radius
 bool ModeRTL::switch_QRTL()
 {
@@ -146,10 +236,7 @@ bool ModeRTL::switch_QRTL()
         return false;
     }
 
-    uint16_t qrtl_radius = abs(plane.g.rtl_radius);
-    if (qrtl_radius == 0) {
-        qrtl_radius = abs(plane.aparm.loiter_radius);
-    }
+    const uint16_t qrtl_radius = qrtl_switch_radius();
 
     // In RTL, a QuadPlane can switch to QRTL inside the RTL radius, which
     // falls back to the waypoint loiter radius when RTL_RADIUS is zero.
