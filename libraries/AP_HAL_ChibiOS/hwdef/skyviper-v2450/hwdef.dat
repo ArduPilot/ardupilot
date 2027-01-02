@@ -386,4 +386,8 @@ define AP_MISSION_NAV_PAYLOAD_PLACE_ENABLED 0
 # drive the LEDs); this also stops RCO2 (outputs 15-18) logging zeroes
 define NUM_SERVO_CHANNELS 8
 
+# its u-blox starts at 9600 after power-off: probe there first
+# (GPS1_PROBE_BAUDS in defaults.parm limits the rest)
+define DEFAULT_SERIAL3_BAUD 9600
+
 AUTOBUILD_TARGETS Copter
