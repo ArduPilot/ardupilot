@@ -1335,7 +1335,7 @@ namespace Antmicro.Renode.Peripherals.Sensors
                 fifo.Enqueue(Lsm6dsvGyroTag);
                 PushVector(gyro, LsmGyroScale);
                 fifo.Enqueue(Lsm6dsvAccelTag);
-                PushVector(accel, Accel16GScale);
+                PushVector(accel, chip == Chip.Lsm6dsv ? Lsm6dsvAccelScale() : Accel16GScale);
                 break;
             }
         }
@@ -1377,6 +1377,19 @@ namespace Antmicro.Renode.Peripherals.Sensors
         private byte Dequeue()
         {
             return fifo.Count > 0 ? fifo.Dequeue() : (byte)0;
+        }
+
+        // FS_XL is 2/4/8/16g, or 4/8/16/32g on a 32X with its variant bit set; a
+        // 32X with the bit cleared uses the 16X codes, as #34484 reports
+        private double Lsm6dsvAccelScale()
+        {
+            var control8 = registers[Lsm6dsvControl8];
+            var fullScaleG = 2 << (control8 & 0x03);
+            if(lsm6dsv32x && (control8 & Lsm6dsv32xVariantBit) != 0)
+            {
+                fullScaleG *= 2;
+            }
+            return Gravity * fullScaleG / 32768.0;
         }
 
         private void PushVector(float[] value, double scale)
@@ -1479,6 +1492,7 @@ namespace Antmicro.Renode.Peripherals.Sensors
         private const byte Lsm6dsvControl3 = 0x12;
         private const byte Lsm6dsvControl8 = 0x17;
         private const byte Lsm6dsv32xControl8Reset = 0x04;
+        private const byte Lsm6dsv32xVariantBit = 0x04;
         private const byte Lsm6dsvFifoStatus1 = 0x1B;
         private const byte Lsm6dsvFifoStatus2 = 0x1C;
         private const byte Lsm6dsvStatus = 0x1E;

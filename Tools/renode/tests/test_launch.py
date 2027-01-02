@@ -813,6 +813,20 @@ def test_lsm6dsv_whoami_from_device_name(device_name, whoami):
         '    rotation: 0', '    whoAmI: 0x%02X' % whoami])]
 
 
+@pytest.mark.parametrize('driver, device_name, defines, is_32x', [
+    ('LSM6DSV', 'imu', {}, False),
+    ('LSM6DSV', 'imu', {'LSM6DSV32X_ACCEL_32G_ENABLED': '0'}, False),
+    ('LSM6DSV', 'imu', {'LSM6DSV32X_ACCEL_32G_ENABLED': '1'}, True),
+    ('LSM6DSV', 'imu', {'LSM6DSV32X_ACCEL_32G_ENABLED': 'TRUE'}, True),
+    ('LSM6DSV', 'lsm6dsk320x', {'LSM6DSV32X_ACCEL_32G_ENABLED': '1'}, False),
+    ('ASM330', 'imu', {'LSM6DSV32X_ACCEL_32G_ENABLED': '1'}, False)])
+def test_lsm6dsv32x_fitted_when_board_runs_it_at_32g(driver, device_name, defines, is_32x):
+    children = gen_board._imu_children(
+        [driver, 'SPI:' + device_name, 'ROTATION_NONE'], [(device_name, 'SPI1', None)],
+        defines, 'imu0')
+    assert ('    Lsm6dsv32x: true' in children[0][4]) == is_32x
+
+
 @pytest.mark.parametrize('device_name, product', [
     ('adis16470', None), ('adis16477', 0x405D), ('adis16507', 0x407B)])
 def test_adis1647x_product_from_device_name(device_name, product):
